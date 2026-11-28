@@ -1,0 +1,132 @@
+{
+  "change": "surface-migration-batch2-v1",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "键位面唯一真相源",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "67 条默认键位由数据面提供",
+          "kind": "exact",
+          "assert": "`keybindings` 面返回 67 项，id 集合与迁移前 `SHORTCUTS` 逐条相等（含 global-quick-open）",
+          "source": "计划 §3 M4 / 实测 src/lib/shortcuts.ts:68"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "显示与派发同源",
+          "kind": "state-machine",
+          "assert": "改 `global-quick-open` 的 label 为「测试打开」后，`?` 总览与菜单 tooltip 显示「测试打开」，旧 label 出现 0 次",
+          "source": "#1780 / DS-12"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "重映射生效并重启保持",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "改文件重映射生效",
+          "kind": "state-machine",
+          "assert": "把 `global-doc-property-toggle` 从 `⌘⇧Y` 改为 `⌘⇧U` 后：`⌘⇧U` 切换属性面板，`⌘⇧Y` 触发 0 次；重启后仍为 `⌘⇧U`",
+          "source": "#1780 / DS-12"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "默认键位组合不变",
+          "kind": "exact",
+          "assert": "未改文件时 67 条键位串与迁移前逐条相等（如 global-quick-open=`⌘P`、file-save=`⌘S`、media-mute=`M`）",
+          "source": "navigation 快捷键家族"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "冲突拒绝与半生效回滚",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "冲突键被拒",
+          "kind": "state-machine",
+          "assert": "把 2 个全局项都设为 `⌘⇧Y` 后，后写入项被过滤并出现 1 条告警，先写入项仍由 `⌘⇧Y` 触发",
+          "source": "#1780 / DS-12"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "半生效整体回滚",
+          "kind": "state-machine",
+          "assert": "注入 1 条无法注册的键位后，全部绑定回到上一份可用表：`⌘K` 仍打开 AI 浮层，坏键位不生效且出现告警",
+          "source": "design D4"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "全端可重映射",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "网格键可重映射",
+          "kind": "state-machine",
+          "assert": "把 `nav-vertical` 改为 `n/m` 后，网格里 `n` 下移、`m` 上移，`j/k` 移动选中 0 次",
+          "source": "实测 GridView.tsx:354"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "媒体键可重映射",
+          "kind": "state-machine",
+          "assert": "把 `media-mute` 改为 `Q` 后，播放器聚焦时 `Q` 静音、`M` 静音 0 次",
+          "source": "实测 VideoPlayer.tsx:1156"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "局部键可重映射",
+          "kind": "state-machine",
+          "assert": "把 `local-doc-menu-pick` 改为 `⌘⌥1–9` 后，文档菜单里 `⌘⌥1` 直选首项；菜单未打开时该键不抢全局",
+          "source": "实测 SuggestMenu.tsx:82"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "反棘轮门禁",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "注入违规必红",
+          "kind": "exact",
+          "assert": "在扫描名单文件新增 1 段含 id+label 的菜单数组后，`check-surface-constants` 退 1 并输出该文件与行号",
+          "source": "计划 §3 M3"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "基线只减不增",
+          "kind": "exact",
+          "assert": "删除 1 条基线项后门禁通过；新增 1 条未登记项后退 1",
+          "source": "DS-14"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "新建默认面与 C-4",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "默认只写最小 frontmatter",
+          "kind": "exact",
+          "assert": "未配置模板时新建文档内容只含 title/created/updated 三项 frontmatter，正文为 0 个字符",
+          "source": "C-4 MODIFIED"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "文件名模式与模板生效",
+          "kind": "state-machine",
+          "assert": "`filenamePattern` 为 `笔记-{date}` 时新标题匹配该模式；`templateId` 指向 1 个模板时初始内容等于模板内容",
+          "source": "DS-13"
+        }
+      ]
+    }
+  ]
+}
