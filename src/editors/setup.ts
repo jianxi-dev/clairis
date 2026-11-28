@@ -165,7 +165,7 @@ export function createExtensions(fileKind: FileKind): Extension[] {
         decorCompartment.of(fullDecorations()),
       ];
     case "html":
-      return [...base, html(), horizontalToolbar()];
+      return [...base, html(), horizontalToolbar({ language: "html" })];
     case "text":
       return base; // Plain text, no language extension
     default:

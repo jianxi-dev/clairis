@@ -6,14 +6,14 @@ async function boot(page: Page): Promise<void> {
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
   await page.evaluate(() => {
     window.__biaoyue_openFile__(
-      "/tmp/command-catalog.css",
+      "/tmp/command-catalog.html",
       "第一行内容\n第二行内容",
-      "command-catalog.css",
+      "command-catalog.html",
     );
   });
   await page.waitForTimeout(300);
   await page.evaluate(() => {
-    window.__biaoyue_store__.getState().setEditorMode("edit");
+    window.__biaoyue_store__.getState().setEditorMode("source");
   });
 }
 

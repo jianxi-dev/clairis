@@ -11,6 +11,8 @@ registerCommand({
   label: "插入片段",
   icon: "quote",
   scope: "editor",
+  // 片段是 HTML 引用块：只在 HTML 编辑器出现，避免在 CSS/Python/JSON 里插入错语言内容。
+  when: ({ language }) => language === "html",
   run: ({ view }) => {
     if (!view) return false;
     const { from, to } = view.state.selection.main;

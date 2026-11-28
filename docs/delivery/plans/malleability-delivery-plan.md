@@ -19,13 +19,13 @@ source_of_truth: supporting
 |---|---|---|---|---|
 | **B1 品质地基** | Q0 token 门禁 · Q1 四条交互条款 · Q4 交付验收模板 | ✅ | 3 天 | 无（可与任何功能并行） |
 | **B2 基件** | Q2 四基件 + `/showcase` · Q3 图标纪检 | ✅ | 5 天 | Q0/Q1 |
-| **B3 可发现可调用** | M1 命令目录 · M2 AI 发现与地图注入 | ⬜ | 4–7 天 | B1（Q0 的 token 约束） |
+| **B3 可发现可调用** | M1 命令目录 · M2 AI 发现与地图注入 | ✅ | 4–7 天 | B1（Q0 的 token 约束） |
 | **B4 迁移补口** | M3 反向棘轮 · M4 键位面 · M5 导出/新建默认 | ⬜ | 7–10 天 | M1 |
 | **B5 插件** | M6 manifest v2 + 贡献注册 + 权限 | ⬜ | 6–9 天 | M1、M3 |
 | **B6 管线补全** | M7 loader 元数据 + dir/package 形态 | ⬜ | 4–6 天 | 可并行 |
 | **B7 治理示范** | Q5 专项治理闭环（px 字面量专项） | ⬜ | 2–3 天 | Q0（基线） |
 
-> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1`、票 #1646 / #1706 / #1708–#1713 与合并 PR。B1 已交付；B2 已交付（Top3 迁移收敛为 6 处无子菜单项；页签右键菜单含导出子菜单，因 Menu 缺子菜单能力拆至后续 change）。
+> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1` / `command-catalog-v1`、票 #1646 / #1706 / #1708–#1713 / #1766 与合并 PR。B1/B2/B3 已交付并归档；B4 起待开。
 
 ---
 
@@ -168,14 +168,14 @@ source_of_truth: supporting
 
 ## 3. 待完成项（具体化）
 
-### M1 命令目录 ⬜（3–5 天）
+### M1 命令目录 ✅（3–5 天）
 
 - **目标效果**：全站动作有唯一 id 目录；菜单/工具条/轮盘/键位/插件都只引用命令 id；新增「插片段」这类动作不再改消费端代码。
 - **做法**：`src/lib/commands/registry.ts` 定义 `CommandDef { id, label, icon, scope: global|editor|pane, when?, run, args? }`；`run` 按类型分派（`insertSnippet` / `applyTemplate` / `setConfig` / `runExport` / `openPath` / `aiPrompt`）。现 `editors/orchestration/commands.ts`（32 行，仅格式命令）并入；`menu_action_allowed` 从「默认菜单 action 集合」改为「命令目录白名单」。
 - **判据**：新增一个声明式命令（插片段）只需加一条目录项 + 一个数据引用，菜单/工具条即可用；未登记 action 被拒；e2e 菜单项执行一次。
 - **依赖**：无（B3 先做）。
 
-### M2 AI 发现与地图注入 ⬜（1–2 天）
+### M2 AI 发现与地图注入 ✅（1–2 天）
 
 - **目标效果**：AI 自己知道「有哪些面、怎么改、示例是什么」，不再靠人告诉。
 - **做法**：① 新增工具 `list_data_surfaces`，返回 `{id, path, shape, merge, writable, schemaVersion, example}`；② `run_agent_turn` 组装 system prompt 时注入：`SKILL_MAP` 生成物 + 面清单 + 用户备注（`SKILL.local.md`，不覆盖系统指令）；③ `SKILL_MAP` 从「只写」改为「生成 + 注入」，内容由 registry 驱动。
@@ -262,8 +262,8 @@ source_of_truth: supporting
 | Q3 | ✅ | `node scripts/check-icons.mjs` 退 0 + `docs/design/system/decisions.md` 11 行裁决 |
 | Q4 | ✅ | 模板存在 + ≥2 PR 使用 |
 | Q5 | ⬜ | 基线下降数字 + 复盘 |
-| M1 | ⬜ | 声明式命令 e2e + 未登记 action 拒绝用例 |
-| M2 | ⬜ | `list_data_surfaces` 返回 7 面 + 注入断言 |
+| M1 | ✅ | 目录 42 条 + 菜单白名单改读 + insert-snippet 注册表/工具条 |
+| M2 | ✅ | `list_data_surfaces` 7 面 + system prompt 注入 + 单测 |
 | M3 | ⬜ | `check-surface-constants` 注入违规必红 |
 | M4 | ⬜ | 重映射 e2e + 冲突拒绝 + 半生效回滚用例 |
 | M5 | ⬜ | 改文件导出菜单变化 e2e |

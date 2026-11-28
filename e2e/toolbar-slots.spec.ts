@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = "/";
 
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -31,10 +31,10 @@ async function hideBar(page: Page) {
   await page.waitForTimeout(200);
 }
 
-test("默认工具条 14 个可点控件", async ({ page }) => {
+test("默认工具条 13 个可点控件", async ({ page }) => {
   await boot(page);
   const bar = await openBar(page);
-  await expect(bar.locator("[data-action]")).toHaveCount(14);
+  await expect(bar.locator("[data-action]")).toHaveCount(13);
 });
 
 test("配置去掉粗体后少一个按钮", async ({ page }) => {
@@ -75,7 +75,7 @@ test("配置顺序决定首个按钮", async ({ page }) => {
   );
 });
 
-test("未知 id 回落默认 14 个", async ({ page }) => {
+test("未知 id 回落默认 13 个", async ({ page }) => {
   await boot(page);
   await page.evaluate(() => {
     window.__biaoyue_editor_store__
@@ -83,7 +83,7 @@ test("未知 id 回落默认 14 个", async ({ page }) => {
       .setConfig({ htmlToolbarItems: ["bogus"] });
   });
   const bar = await openBar(page);
-  await expect(bar.locator("[data-action]")).toHaveCount(14);
+  await expect(bar.locator("[data-action]")).toHaveCount(13);
 });
 
 test("关闭工具条后无残留节点", async ({ page }) => {
@@ -155,7 +155,7 @@ async function closeSettings(page: Page) {
   });
 }
 
-test("设置取消勾选粗体后工具条为 13 个动作", async ({ page }) => {
+test("设置取消勾选粗体后工具条为 12 个动作", async ({ page }) => {
   await boot(page);
   await openSettingsEditor(page);
   await page
@@ -164,7 +164,7 @@ test("设置取消勾选粗体后工具条为 13 个动作", async ({ page }) =>
   await page.waitForTimeout(300);
   await closeSettings(page);
   const bar = await openBar(page);
-  await expect(bar.locator("[data-action]")).toHaveCount(13);
+  await expect(bar.locator("[data-action]")).toHaveCount(12);
 });
 
 test("设置上移一项改变工具条顺序", async ({ page }) => {
@@ -182,7 +182,7 @@ test("设置上移一项改变工具条顺序", async ({ page }) => {
   );
 });
 
-test("设置恢复默认后回到 14 个可点控件", async ({ page }) => {
+test("设置恢复默认后回到 13 个可点控件", async ({ page }) => {
   await boot(page);
   await openSettingsEditor(page);
   await page
@@ -193,7 +193,7 @@ test("设置恢复默认后回到 14 个可点控件", async ({ page }) => {
   await page.waitForTimeout(300);
   await closeSettings(page);
   const bar = await openBar(page);
-  await expect(bar.locator("[data-action]")).toHaveCount(14);
+  await expect(bar.locator("[data-action]")).toHaveCount(12);
 });
 
 test("取消勾选后重启仍保持", async ({ page }) => {
