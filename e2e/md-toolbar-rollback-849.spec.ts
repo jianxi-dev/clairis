@@ -30,6 +30,7 @@ const ROLLBACK_ACTIONS = [
   "format-strike",
   "format-code",
   "format-link",
+  "insert-snippet",
   "align-left",
   "align-center",
   "align-right",

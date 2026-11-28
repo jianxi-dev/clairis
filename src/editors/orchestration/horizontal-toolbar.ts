@@ -20,6 +20,8 @@ import { useAiEntryStore } from "../../hooks/useAiEntry";
 import { useEditorStore } from "../../stores/editorStore";
 import { resolveToolbarOrder, type ToolbarSlotItem } from "./slots";
 import { getSurfaceItems } from "../../lib/dataSurfaces/store";
+import { executeCommand } from "../../lib/commands/registry";
+import "../../lib/commands/builtins";
 
 const SHOW_DELAY_MS = 90;
 
@@ -225,7 +227,10 @@ export function horizontalToolbar(options?: { copyOnly?: boolean }) {
             id: item.id,
             label: item.label,
             icon: item.icon,
-            run: () => commands[item.id](),
+            run: () => {
+              if (executeCommand(item.id, { view })) return;
+              commands[item.id]?.();
+            },
           }),
         );
       }
