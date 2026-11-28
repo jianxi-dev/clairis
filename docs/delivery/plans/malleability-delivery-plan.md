@@ -2,7 +2,7 @@
 title: "数据文件化 / 插件化 / 品质线：交付实施与对账方案"
 type: delivery
 status: draft
-last_updated: 2026-11-27
+last_updated: 2026-11-28
 source_of_truth: supporting
 ---
 
@@ -25,6 +25,8 @@ source_of_truth: supporting
 | **B6 管线补全** | M7 loader 元数据 + dir/package 形态 | ⬜ | 4–6 天 | 可并行 |
 | **B7 治理示范** | Q5 专项治理闭环（px 字面量专项） | ⬜ | 2–3 天 | Q0（基线） |
 
+> 状态对账：2026-11-28，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1`、票 #1646 / #1706 / #1708–#1713 与合并 PR。B1 已交付；B2 交付 6/7，2.6 剩页签右键菜单迁移（阻塞于 Menu 缺子菜单）。
+
 ---
 
 ## 1. 品质线（Q0–Q5）
@@ -45,7 +47,7 @@ source_of_truth: supporting
 - 机检：`node scripts/check-tokens.mjs` 绿；故意在组件写 `#ff0000` → 退 1；删一个 token 定义 → 退 1；调低对比度 → 退 1 并列出对与数值。
 - 人工：`spec.md` §7.8 条款存在；`verify.sh` 输出含 3c。
 
-**现状**：⬜ 无 `tokens.ts`、无 `check-tokens.mjs`；`verify.sh` 现有 8 个检查段（tsc / eslint / vitest / css-manifest / docs-gate / cargo check / 两套 e2e），无色值门禁。
+**现状**：✅ 已由 `ui-quality-gate-v1` 交付：`src/styles/tokens.ts`（类型化键集）+ `scripts/check-tokens.mjs`（A 裸色值 / B 双向对账 / C 对比度，实测退 0）+ `verify.sh` 3c Token Gate；存量色值进基线，只减不增。
 
 ### Q1 四条交互条款 ✅（1 天）
 
@@ -58,7 +60,7 @@ source_of_truth: supporting
 4. **Esc 只退场**：Esc 只关闭最上层，不触发保存/删除。守护：e2e 逐层关闭断言。
 
 **完成判据**：`interaction.md` 四条各带守护指针；`window.alert`/`confirm` 零命中；e2e 新增 ≥4 条且绿；§8 已 supersede。
-**现状**：⬜ 无 `interaction.md`；`spec.md` §7.3 只有人工「审美七问」，§8 明确「不做交互规范」。
+**现状**：✅ 已交付：`docs/design/system/interaction.md` 四条各带守护指针，`spec.md` §8 已 supersede 为引用该文件；`window.alert/confirm` 全仓 0 命中；`e2e/interaction-guards.spec.ts` 逐层用例在跑。
 
 ### Q2 四基件 + 样板间 🚧（4 天）
 
@@ -74,9 +76,9 @@ source_of_truth: supporting
 3. `/showcase` 路由（仅 dev）：4 基件 × 6 态（default/hover/active/disabled/loading/focus）× 明暗双主题；每态挂 `data-showcase` 锚点供 e2e 截图。
 
 **完成判据**：`/showcase` 可打开；e2e 截 4 基件 × 6 态；迁移清单逐项勾；新代码 review 禁止自造 button 类字符串（列入 PR 模板）。
-**现状**：⬜ `src/ui` 只有 `icons.ts`；全仓 236 个裸 `<button>`，无 `.btn*` 统一类；`useMenuPos` 只有视口/面板夹紧，无 12 向与嵌套仲裁。
+**现状**：🚧 四基件已交付（`Button` / `IconButton` / `Menu` + `useAnchoredPosition` + `useLayerDismiss` + `PortalScope` / `useTipMeasure` + `tipPlacement` 与 TooltipLayer 消费；未单独建 `Tooltip.tsx`），`/?showcase` 四基件 × 六态 × 明暗已交付；Top3 迁移完成 6/7（设置页 3 按钮 + 阅读轨 3 图标按钮），剩页签右键菜单——其导出子菜单需要 `Menu` 目前没有的子菜单能力，票 #1713 仍 OPEN，change #1706 因此未归档。
 
-### Q3 图标纪检 ⬜（1 天）
+### Q3 图标纪检 ✅（1 天）
 
 **目标效果**：尺寸只有 14/18/24 三档（12 仅角标）；同一动作永远同一图标；面/线不混用；两套图标表同源。
 
@@ -86,7 +88,7 @@ source_of_truth: supporting
 - 11 个高频 18px 图标人工裁决一轮（面/线、笔画粗细），结论追加 `docs/design/system/decisions.md`。
 
 **完成判据**：脚本绿；12px 仅豁免清单内；裁决表 11 行。
-**现状**：⬜ 无脚本；两表有对账测试雏形但未覆盖尺寸与动作映射。
+**现状**：✅ 已由 2.5 / #1711 交付：`scripts/check-icons.mjs` 四项（两表概念键 / 尺寸白名单 / 动作映射唯一 / 孤儿键）+ `scripts/icon-baseline.json`；11 个高频 18px 图标裁决全部「保持」，落 `docs/design/system/decisions.md` 一行汇总 + 11 行明细；脚本实测退 0。
 
 ### Q4 交付验收模板 ✅（0.5 天，随 Q0 一起）
 
@@ -95,7 +97,7 @@ source_of_truth: supporting
 **具体做法**：`docs/delivery/ui-verification-template.md` 要求三件证据——① 截图对（明/暗 × 1280/400 窄窗，标出关键态）；② 关键路径 e2e 或手工步骤清单（逐步可复现）；③ 计算样式断言（字号/色值/尺寸来自 token，非肉眼）。接入 PR 模板与 G3「交付对账」：缺证据即退。
 
 **完成判据**：模板存在；至少 2 个新 PR 按模板提交；PR 模板含三件证据勾选。
-**现状**：⬜ 无模板；G3 交付对账只要求功能点清单。
+**现状**：✅ 已交付：`docs/delivery/ui-verification-template.md`；PR 模板已挂「三件证据齐全」与 `.artifacts/<票号>/state-coverage.json ≥4 态` 勾选项，2.x 各票 PR 按此提交。
 
 ### Q5 专项治理闭环（示范一次）⬜（2–3 天）
 
@@ -206,11 +208,13 @@ source_of_truth: supporting
 - **判据**：一个包同时贡献菜单项 + 主题 token + 片段；停用即移除；权限不足被拒；旧包仍可用。
 - **依赖**：M1、M3。
 
-### M7 loader 元数据与 dir/package 形态 🚧（4–6 天）
+### M7 loader 元数据与 dir/package 形态 ⬜（4–6 天）
 
 - **做法**：`SurfaceSpec` 增 `merge/unknownPolicy/reload/defaultSource/snapshot`；加载器支持 `dir`（snippets/templates 逐项、单文件失败跳过）与 `package`（extensions）；`schemaVersion` 迁移失败回最后快照。
 - **判据**：一个 dir 型面接入只写 validator + 消费者；坏文件跳过并聚合告警；迁移失败可回滚。
 - **依赖**：可并行。
+
+**现状**：⬜ 通用 `SurfaceSpec` 仍只有 `id/default_file/shape`；面级 merge 语义与快照/恢复已随 D3/D5 交付，但计划要求的 `merge/unknownPolicy/reload/defaultSource/snapshot` 元数据、`schemaVersion` 迁移与 dir/package 加载形态未开始。
 
 ---
 
@@ -254,8 +258,8 @@ source_of_truth: supporting
 | D6 | ✅ | tool_schemas 6 项 + 面级 AI 用例 |
 | Q0 | ✅ | `node scripts/check-tokens.mjs`（A/B/C 三项） |
 | Q1 | ✅ | `interaction.md` 四条守护 + e2e ≥4 + alert 零命中 |
-| Q2 | 🚧 | `/showcase` 截图 + 迁移清单 + review 判据 |
-| Q3 | ⬜ | `node scripts/check-icons.mjs` + 11 行裁决 |
+| Q2 | 🚧 | 四基件 + `/?showcase` 已交付；Top3 迁移 6/7，剩页签右键菜单（待 Menu 子菜单） |
+| Q3 | ✅ | `node scripts/check-icons.mjs` 退 0 + `docs/design/system/decisions.md` 11 行裁决 |
 | Q4 | ✅ | 模板存在 + ≥2 PR 使用 |
 | Q5 | ⬜ | 基线下降数字 + 复盘 |
 | M1 | ⬜ | 声明式命令 e2e + 未登记 action 拒绝用例 |
@@ -264,7 +268,7 @@ source_of_truth: supporting
 | M4 | ⬜ | 重映射 e2e + 冲突拒绝 + 半生效回滚用例 |
 | M5 | ⬜ | 改文件导出菜单变化 e2e |
 | M6 | ⬜ | 一个包三贡献 e2e + 停用移除 + 旧包兼容 |
-| M7 | ⬜ | dir 面接入用例 + 坏文件跳过告警 |
+| M7 | ⬜ | 通用 SurfaceSpec 元数据与 dir/package 未开始；面级快照/merge 已随 D3/D5 交付 |
 
 ## 7. 风险与明确不做
 
