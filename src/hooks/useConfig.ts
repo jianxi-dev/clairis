@@ -8,6 +8,7 @@ import {
   useDocPropertyPanelStore,
 } from "../stores/docPropertyPanel";
 import { isTauriEnv } from "../utils/tauri";
+import { widthProbe } from "../utils/widthProbe";
 import { log } from "../utils/log";
 import type {
   AppConfig,
@@ -266,6 +267,9 @@ export function scheduleExternalReload(now: number = Date.now()): void {
   if (configInteractionDepth > 0) return;
   // 有未落盘的本地改动：此刻读盘一定是旧值，先推迟，等保存落地后再读（#1748）。
   if (hasUnsavedLocalChanges()) {
+    widthProbe("EVT_DEFER", {
+      w: useEditorStore.getState().config.readerWidth ?? null,
+    });
     if (deferredReloadTimer) return;
     deferredReloadTimer = setTimeout(() => {
       deferredReloadTimer = null;
@@ -414,6 +418,10 @@ export async function saveAppConfig(): Promise<void> {
     // AI 视图改写规格（layout-portal 9.1）
     aiViewSpec: useStore.getState().captureViewSpec(),
   };
+  widthProbe("SAVE", {
+    w: config.readerWidth,
+    mem: es.config.readerWidth ?? null,
+  });
   try {
     await invoke("save_config", { config });
     // 写成功后刷新「已知磁盘值」，后续 echo 重载才不会被误判为「有未保存改动」。
@@ -782,6 +790,10 @@ export function applyRustConfig(raw: RustAppConfig): void {
   // 断开「重载 → 保存 → watcher → 重载」的自持环。
   lastAppliedFingerprint = configFingerprint(useEditorStore.getState().config);
   lastRemoteApplyAt = Date.now();
+  widthProbe("APPLY", {
+    raw: raw.readerWidth ?? null,
+    now: useEditorStore.getState().config.readerWidth ?? null,
+  });
 }
 
 /**
@@ -865,7 +877,13 @@ export function useConfig() {
     if (!isTauriEnv()) return;
     let unlisten: (() => void) | undefined;
     let cancelled = false;
-    listen("config-changed", () => reloadAppConfig())
+    listen("config-changed", () => {
+      widthProbe("EVT", {
+        elapsed: Date.now() - lastLocalSaveAt,
+        w: useEditorStore.getState().config.readerWidth ?? null,
+      });
+      reloadAppConfig();
+    })
       .then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
@@ -904,6 +922,7 @@ export function useConfig() {
         lastAppliedFingerprint !== null &&
         configFingerprint(useEditorStore.getState().config) ===
           lastAppliedFingerprint;
+      widthProbe("SCHED", { w: useEditorStore.getState().config.readerWidth, mode: unchanged ? "echo-skip" : "save" });
       if (unchanged) return;
     }
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
