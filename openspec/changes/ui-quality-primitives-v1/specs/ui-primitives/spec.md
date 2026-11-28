@@ -75,14 +75,14 @@
 
 ### Requirement: UP-5 基件迁移与「不自造 button」判据
 
-Top3 迁移 SHALL 覆盖 7 处：Button×3（设置页）、IconButton×3（编辑器工具条 2 + AI 面板 1）、Menu×1（页签右键菜单，含 3 项），逐域列清单勾销。迁移后全仓裸 `<button>` 总数 SHALL 下降 ≥7（236 → ≤229）。新代码 SHALL NOT 自造 button 类字符串（PR 模板判据）；每屏 primary 按钮 ≤1 作 review 判据，不机检。
+Top3 迁移 SHALL 覆盖 6 处（设置页 Button×3、阅读轨 IconButton×3），逐域列清单勾销；这 6 个调用点 SHALL 由基件渲染（`.bp-btn` / `.bp-icon-btn`），不再保留裸 `<button>`。页签右键菜单（含导出子菜单）不在本 change 迁移：Menu 基件没有子菜单能力，硬迁会丢导出子菜单、悬停翻转与既有 e2e 钩子，转交后续「Menu 子菜单能力 + 页签菜单迁移」change，本 change 不扩张 Menu 的能力边界。全仓裸 `<button>` 计数随并发功能与基件自身实现变化，不作绝对阈值；新代码 SHALL NOT 自造 button 类字符串（PR 模板判据）；每屏 primary 按钮 ≤1 作 review 判据，不机检。
 
-#### Scenario: 迁移总数下降
+#### Scenario: 迁移面由基件渲染
 
-- **WHEN** 迁移完成后跑 `grep -rn "<button" --include='*.tsx' src | wc -l`
-- **THEN** 结果 SHALL ≤ 229
+- **WHEN** 跑 `npx playwright test e2e/primitives-migration.spec.ts`
+- **THEN** 6 个迁移控件 SHALL 由 Button / IconButton 渲染（`.bp-btn` / `.bp-icon-btn`），禁用语义与命中区不变
 
 #### Scenario: 迁移面可点
 
-- **WHEN** `npm run dev` 打开设置页 / 编辑器工具条 / AI 面板 / 页签右键菜单
-- **THEN** 7 处迁移面 SHALL 行为与迁移前一致（逐处截图对）
+- **WHEN** `npm run dev` 打开设置页 / 阅读轨
+- **THEN** 6 处迁移面 SHALL 行为与迁移前一致（逐处截图对）

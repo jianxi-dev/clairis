@@ -24,12 +24,12 @@ B1 已交付归档（`ui-quality-gate-v1`）：`scripts/check-tokens.mjs` 存在
 - Q2 基件 C：`useTipMeasure` hook（收敛 `TooltipLayer` 探针）+ above/below 自动翻转 + left/right 兜底。
 - Q2 `/showcase`：dev-only 对照场，4 基件 × 6 态 × 明暗双主题，每态挂 `data-showcase` 锚点。
 - Q3 图标纪检：`scripts/check-icons.mjs` 四项检查（两表概念键集合相等 / 尺寸白名单 / 动作→图标映射唯一 / 无孤儿键）+ 11 个高频 18px 图标裁决。
-- Top3 迁移：Button×3（设置页）+ IconButton×3（编辑器工具条 2 + AI 面板 1）+ Menu×1（页签右键菜单，含 3 项），逐域列清单勾销。
+- Top3 迁移：Button×3（设置页）+ IconButton×3（阅读轨动作），逐域列清单勾销；页签右键菜单（含导出子菜单）拆至后续「Menu 子菜单能力 + 页签菜单迁移」change。
 
 **Non-Goals**
 
 - 不实现 B3 命令目录（M1）、不做 M6 插件、不做 M3/M4/M5/M7。
-- 不全量迁移 236 个 button（只迁 D6 点名的 7 处，见决策默认表）。
+- 不全量迁移 236 个 button（只迁 D6 点名的 6 处无子菜单项，见决策默认表）；不扩 Menu 子菜单能力（属后续 change）。
 - 不引入路由库（`react-router` 等）、不新增任何依赖、不动 Rust。
 - 不实现 Q5 px 专项、不迁移存量裸色值 / 1px 横线 / `window.prompt`。
 - 不改 `docs/design/system/spec.md` §2.1 的尺寸档（12 仅角标已是现状条款，本 change 只加门禁）。
@@ -81,11 +81,11 @@ B1 已交付归档（`ui-quality-gate-v1`）：`scripts/check-tokens.mjs` 存在
 
 ### D6 迁移范围
 
-**做法**：计划写「每类先替换重复最多的 3 处」，点名四个面（设置页按钮 56 个 `<button>`、页签右键菜单、编辑器工具条、AI 面板）。**默认 = Button×3（设置页）+ IconButton×3（编辑器工具条 2 + AI 面板 1）+ Menu×1（页签右键菜单，含 3 项）**；不迁移其余 230+ 个 button。
+**做法**：计划写「每类先替换重复最多的 3 处」，点名四个面（设置页按钮 56 个 `<button>`、页签右键菜单、编辑器工具条、AI 面板）。**2026-11-29 范围修订**：实际交付收敛为 6 处无子菜单项——Button×3（设置页）+ IconButton×3（阅读轨动作）；页签右键菜单含「导出」二级子菜单（悬停展开、按空间翻转、`flushTabContent` 先落盘），2.2 交付的 `Menu` 只有平面 items，硬迁会丢子菜单与既有 e2e 钩子，故拆至后续「Menu 子菜单能力 + 页签菜单迁移」change；编辑器工具条是 CM6 `ViewPlugin` 直拼 DOM，不在 React 迁移面内。
 
 **为什么**：迁移是演示基件可用，不是全量重构；4 个面各留一处对照截图即可证明可迁移性。全量迁移 236 处会把 4 天的基件工作膨胀成 10 天，且与后续 B3–B7 的功能改动混在一起。
 
-**怎么验**：迁移清单逐项勾销（票面列 7 处 + 各自前后截图）；`grep -rn "<button" --include='*.tsx' src` 总数下降 ≥7（236 → ≤229）；新代码 review 禁止自造 button 类字符串（PR 模板判据）。
+**怎么验**：迁移清单逐项勾销（票面列 6 处 + 各面前后截图）；6 个调用点由基件渲染（`e2e/primitives-migration.spec.ts` 2 条断言 `.bp-btn` / `.bp-icon-btn` 与命中区）；PR #1744 diff 显示两文件删除 6 处裸 `<button>`、新增 0（两文件仍有未迁存量：SettingsView 56→53、ReadingRail 22→19，不在本票范围）；全仓计数只作参考（迁移前 236，当前 243：并发功能新增 + 基件自身 3 个 `<button>`），不设绝对阈值；新代码 review 禁止自造 button 类字符串（PR 模板判据）。
 
 ### D7 Q3 图标裁决口径
 
@@ -127,5 +127,5 @@ B1 已交付归档（`ui-quality-gate-v1`）：`scripts/check-tokens.mjs` 存在
 | # | 判断点 | 默认取值 | 理由 |
 |---|---|---|---|
 | D5 | `/showcase` 落地形态 | `?showcase` 查询参数 + `import.meta.env.DEV` 守卫，在 `src/main.tsx` 分流 | 仓内无路由库；引入路由器为 4 天基件工作背上 1 个新依赖与整仓重排风险；与既有 `?window=overlay` 同构 |
-| D6 | 迁移范围 | Button×3（设置页）+ IconButton×3（编辑器工具条 2 + AI 面板 1）+ Menu×1（页签右键菜单，含 3 项），共 7 处 | 迁移是演示基件可用，不是全量重构；4 个面各留一处对照截图即可证明可迁移性；全量 236 处会膨胀到 10 天 |
+| D6 | 迁移范围 | Button×3（设置页）+ IconButton×3（阅读轨动作），共 6 处；页签右键菜单拆至后续 change | 迁移是演示基件可用，不是全量重构；子菜单能力属 Menu 扩展，需独立验收 |
 | D7 | 11 个高频 18px 图标裁决口径 | 以 spec §2.1/§2.2/§2.4 既有契约为准，逐条给「保持 / 修正」结论，不新增人工等待点 | spec 已是裁决来源，再开一轮人工裁决等于重复立法；结论可追溯、不阻塞 change |
