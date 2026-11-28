@@ -1,0 +1,120 @@
+{
+  "change": "command-catalog-v1",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "命令目录单一来源（CMD-1 / 任务 1.1）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "默认菜单非 preset action 未登记数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "实测 35 项 / 33 action"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "目录 id 重复数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "方案 D1"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "未登记 action 被拒用例数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "方案 D2"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "默认菜单项数（迁移后）",
+          "kind": "exact",
+          "assert": "35",
+          "source": "实测 menus.default.json"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "声明式命令执行（CMD-2 / 任务 1.2）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "工具条「插入片段」按钮数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "方案 D3"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "未知命令执行后文档变更数",
+          "kind": "state-machine",
+          "assert": "0",
+          "source": "方案 D3"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "既有格式命令工具条保留数",
+          "kind": "exact",
+          "assert": "12",
+          "source": "实测 html-toolbar 12 项"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "list_data_surfaces（CMD-3 / 任务 2.1）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "工具返回面数",
+          "kind": "exact",
+          "assert": "7",
+          "source": "实测 SURFACES 7 行"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "每面字段数（id/path/shape/merge/writable/schemaVersion/example）",
+          "kind": "exact",
+          "assert": "7",
+          "source": "方案 D4"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "未知面 id 拒绝用例数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "方案 D4"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "prompt 注入（CMD-3 / 任务 2.2）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "system prompt 含面 id 数",
+          "kind": "exact",
+          "assert": "7",
+          "source": "方案 D5"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "本地备注「不覆盖系统指令」标注数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "方案 D5"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "无 SKILL.local.md 时构建失败数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "方案 D5"
+        }
+      ]
+    }
+  ]
+}
