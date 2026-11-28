@@ -208,7 +208,7 @@ export function horizontalToolbar(options?: { copyOnly?: boolean; language?: str
     const commands = toolbarCommands(view);
     const commandContext = () => ({
       view,
-      language: activeLanguage() ?? options?.language,
+      language: options?.language ?? activeLanguage(),
     });
     let bar: HTMLDivElement | null = null;
     let timer = 0;
