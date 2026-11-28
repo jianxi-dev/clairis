@@ -39,6 +39,7 @@ import {
   undoOnce,
 } from "./editors/keybindings";
 import { saveAppConfig, useConfig } from "./hooks/useConfig";
+import { installWidthProbe, widthProbe } from "./utils/widthProbe";
 import { getPaneModeItems } from "./lib/dataSurfaces/store";
 import { flushAllContent, flushTabContent } from "./editors/contentSync";
 import { RAIL_KIND_ORDER } from "./lib/railView";
@@ -103,6 +104,9 @@ function App() {
 
   // Init config loading + theme on mount
   const { setTheme, scheduleSave } = useConfig();
+  useEffect(() => {
+    installWidthProbe();
+  }, []);
   const theme = useEditorStore((s) => s.config.theme ?? "system");
   const paneMode = useEditorStore((s) => s.config.paneMode ?? "standard");
   const scene = useStore((s) => s.scene);
@@ -1237,6 +1241,10 @@ function App() {
           }
           onPopupOpenChange={handleStatusBarPopupOpen}
           onSetReaderWidth={(w) => {
+            widthProbe("SET", {
+              to: w,
+              prev: useEditorStore.getState().config.readerWidth ?? null,
+            });
             useEditorStore.getState().setConfig({ readerWidth: w });
             scheduleSave();
           }}
