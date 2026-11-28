@@ -512,17 +512,17 @@ function createLanguageExtension(kind: FileKind) {
         blockHandle(),
       ];
     case "html":
-      return [html(), horizontalToolbar()];
+      return [html(), horizontalToolbar({ language: "html" })];
     case "css":
-      return [css(), horizontalToolbar()];
+      return [css(), horizontalToolbar({ language: "css" })];
     case "python":
-      return [python(), horizontalToolbar()];
+      return [python(), horizontalToolbar({ language: "python" })];
     case "json":
-      return [json(), horizontalToolbar()];
+      return [json(), horizontalToolbar({ language: "json" })];
     case "javascript":
-      return [javascript({ typescript: true }), horizontalToolbar()];
+      return [javascript({ typescript: true }), horizontalToolbar({ language: "javascript" })];
     case "yaml":
-      return [yaml(), horizontalToolbar()];
+      return [yaml(), horizontalToolbar({ language: "yaml" })];
     default:
       // 纯文本 / CSV：选区工具条只保留「复制」（#921）。
       return [horizontalToolbar({ copyOnly: true })];

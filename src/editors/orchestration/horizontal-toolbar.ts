@@ -20,7 +20,12 @@ import { useAiEntryStore } from "../../hooks/useAiEntry";
 import { useEditorStore } from "../../stores/editorStore";
 import { resolveToolbarOrder, type ToolbarSlotItem } from "./slots";
 import { getSurfaceItems } from "../../lib/dataSurfaces/store";
-import { executeCommand } from "../../lib/commands/registry";
+import { useStore } from "../../stores";
+import {
+  executeCommand,
+  hasCommand,
+  isCommandEnabled,
+} from "../../lib/commands/registry";
 import "../../lib/commands/builtins";
 
 const SHOW_DELAY_MS = 90;
@@ -176,9 +181,35 @@ function toolbarCommands(view: EditorView): Record<string, () => void> {
   };
 }
 
-export function horizontalToolbar(options?: { copyOnly?: boolean }) {
+const EXTENSION_LANGUAGE: Record<string, string> = {
+  html: "html",
+  htm: "html",
+  css: "css",
+  py: "python",
+  json: "json",
+  js: "javascript",
+  ts: "javascript",
+  tsx: "javascript",
+  jsx: "javascript",
+  yaml: "yaml",
+  yml: "yaml",
+  md: "markdown",
+};
+
+function activeLanguage(): string | undefined {
+  const state = useStore.getState();
+  const tab = state.activeTabId ? state.tabs[state.activeTabId] : null;
+  const ext = tab?.path?.split(".").pop()?.toLowerCase();
+  return ext ? EXTENSION_LANGUAGE[ext] : undefined;
+}
+
+export function horizontalToolbar(options?: { copyOnly?: boolean; language?: string }) {
   return ViewPlugin.define((view) => {
     const commands = toolbarCommands(view);
+    const commandContext = () => ({
+      view,
+      language: activeLanguage() ?? options?.language,
+    });
     let bar: HTMLDivElement | null = null;
     let timer = 0;
     let pointerDown = false;
@@ -218,6 +249,9 @@ export function horizontalToolbar(options?: { copyOnly?: boolean }) {
       for (const id of order) {
         const item = items.find((entry) => entry.id === id);
         if (!item) continue;
+        if (hasCommand(item.id) && !isCommandEnabled(item.id, commandContext())) {
+          continue;
+        }
         if (lastGroup !== null && item.group !== lastGroup) {
           root.appendChild(separator());
         }
@@ -228,7 +262,7 @@ export function horizontalToolbar(options?: { copyOnly?: boolean }) {
             label: item.label,
             icon: item.icon,
             run: () => {
-              if (executeCommand(item.id, { view })) return;
+              if (executeCommand(item.id, commandContext())) return;
               commands[item.id]?.();
             },
           }),
