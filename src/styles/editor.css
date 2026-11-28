@@ -1952,7 +1952,7 @@ html[data-pane-scale-active="true"]
   :is(
     .biaoyue-outline,
     .dpb-menu,
-    .tab-context-menu,
+    .tab-context-menu:not([data-menu-nested]),
     .tab-info,
     .context-menu,
     .search-float,
