@@ -98,6 +98,72 @@ pub fn find_surface(id: &str) -> Option<&'static SurfaceSpec> {
     SURFACES.iter().find(|spec| spec.id == id)
 }
 
+impl SurfaceShape {
+    fn as_str(self) -> &'static str {
+        match self {
+            SurfaceShape::Toolbar => "toolbar",
+            SurfaceShape::Menu => "menu",
+            SurfaceShape::Icon => "icon",
+            SurfaceShape::Capsule => "capsule",
+            SurfaceShape::ReaderPreset => "reader-preset",
+            SurfaceShape::CareScale => "care-scale",
+            SurfaceShape::PaneMode => "pane-mode",
+        }
+    }
+}
+
+impl SurfaceSpec {
+    fn merge_strategy(&self) -> &'static str {
+        match self.shape {
+            SurfaceShape::Toolbar => "items-replace",
+            SurfaceShape::Menu => "by-group",
+            SurfaceShape::Icon => "object-merge",
+            SurfaceShape::Capsule
+            | SurfaceShape::ReaderPreset
+            | SurfaceShape::CareScale
+            | SurfaceShape::PaneMode => "by-id",
+        }
+    }
+
+    /// 面元数据：供 `list_data_surfaces` 与后续 loader 共用。
+    pub fn meta(&self) -> SurfaceMeta {
+        let value: Value = serde_json::from_str(embedded_json(self)).unwrap_or(Value::Null);
+        let example = value
+            .get("items")
+            .and_then(|v| v.as_array())
+            .and_then(|items| items.first())
+            .cloned()
+            .map(|v| serde_json::to_string(&v).unwrap_or_default())
+            .unwrap_or_default();
+        SurfaceMeta {
+            id: self.id,
+            path: self.default_file,
+            shape: self.shape.as_str(),
+            merge: self.merge_strategy(),
+            writable: true,
+            schema_version: 1,
+            example: example.chars().take(400).collect(),
+        }
+    }
+}
+
+/// 数据面元数据（AI 发现面用）。
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SurfaceMeta {
+    pub id: &'static str,
+    pub path: &'static str,
+    pub shape: &'static str,
+    pub merge: &'static str,
+    pub writable: bool,
+    pub schema_version: u32,
+    pub example: String,
+}
+
+pub fn surface_metas() -> Vec<SurfaceMeta> {
+    SURFACES.iter().map(SurfaceSpec::meta).collect()
+}
+
 /// 工具条项，形状与前端 `ToolbarSlotItem` 对齐（id/label/icon/group）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SurfaceItem {
@@ -2484,6 +2550,22 @@ mod tests {
         let items = materialize(menus_spec(), base);
         assert_eq!(items, embedded_defaults_json(menus_spec()));
         assert_eq!(items.len(), 35);
+    }
+
+    #[test]
+    fn 数据面元数据_七面字段齐全() {
+        let metas = surface_metas();
+        assert_eq!(metas.len(), 7);
+        for meta in metas {
+            assert!(!meta.id.is_empty());
+            assert!(meta.path.ends_with(".json"));
+            assert!(!meta.shape.is_empty());
+            assert!(!meta.merge.is_empty());
+            assert!(meta.writable);
+            assert_eq!(meta.schema_version, 1);
+            assert!(!meta.example.is_empty(), "面 {} 缺示例", meta.id);
+            assert!(meta.example.chars().count() <= 400);
+        }
     }
 
     #[test]
