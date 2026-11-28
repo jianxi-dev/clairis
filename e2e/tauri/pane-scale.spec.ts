@@ -965,3 +965,39 @@ test("#1640 提示在触发点上方、状态栏浮窗不压状态栏（large）
     `浮窗下缘 ${panelBottom} 不得压到状态栏顶 ${barTop}`,
   ).toBeLessThanOrEqual(barTop + 1);
 });
+
+test("#1756 大档：导出二级菜单只随父菜单缩放一次（自身 scale=1，行高与父项一致）", async ({
+  page,
+}) => {
+  await boot1606(page, "large");
+  await page.locator("[data-tab-id]").first().click({ button: "right" });
+  await expect(page.locator("[data-tab-menu]")).toBeVisible({ timeout: 5000 });
+  await page.locator('[data-menu-item="export"]').hover();
+  const sub = page.getByTestId("pane-export-submenu");
+  await expect(sub).toBeVisible({ timeout: 3000 });
+
+  const m = await page.evaluate(() => {
+    const parent = document.querySelector("[data-tab-menu]");
+    const submenu = document.querySelector(
+      '[data-testid="pane-export-submenu"]',
+    );
+    const row = document.querySelector('[data-menu-item="export"]');
+    const subRow = submenu?.querySelector("button");
+    const scaleOf = (el: Element | null) =>
+      el ? getComputedStyle(el).scale : null;
+    const h = (el: Element | null) =>
+      el ? el.getBoundingClientRect().height : 0;
+    return {
+      parentScale: scaleOf(parent),
+      subScale: scaleOf(submenu),
+      rowH: h(row),
+      subRowH: h(subRow),
+    };
+  });
+
+  // 父菜单随 chrome 缩放；嵌套二级菜单不得再自带 scale（否则 1.2×1.2）。
+  expect(m.parentScale).toBe("1.2");
+  expect(m.subScale === "none" || m.subScale === "1").toBe(true);
+  expect(m.rowH).toBeGreaterThan(30);
+  expect(Math.abs(m.subRowH - m.rowH)).toBeLessThanOrEqual(1);
+});

@@ -871,6 +871,7 @@ export default function TabBar({
                     {exportOpen && (
                       <div
                         data-testid="pane-export-submenu"
+                        data-menu-nested=""
                         role="menu"
                         ref={exportSubmenuRef}
                         className="tab-context-menu absolute min-w-[132px] border py-1 text-xs shadow-lg"
