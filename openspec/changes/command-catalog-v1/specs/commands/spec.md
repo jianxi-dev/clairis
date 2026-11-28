@@ -16,12 +16,12 @@
 
 ### Requirement: CMD-2 声明式命令执行
 
-TS 注册表 SHALL 以 `CommandDef { id, label, icon, scope, run }` 声明命令；`executeCommand(id, ctx)` 对未登记 id SHALL 返回 `false` 且不产生编辑；`insert-snippet` SHALL 作为 `editor` 命令接入文字工具条，选中文本后点击 SHALL 把选区替换为引用片段。
+TS 注册表 SHALL 以 `CommandDef { id, label, icon, scope, run }` 声明命令；`executeCommand(id, ctx)` 对未登记 id SHALL 返回 `false` 且不产生编辑；`insert-snippet` SHALL 作为 `editor` 命令接入文字工具条，选中文本后点击 SHALL 把选区替换为 `<blockquote>` 片段。
 
 #### Scenario: 插入片段
 
 - **WHEN** dev server 打开编辑器、选中一段文字并点击工具条的「插入片段」
-- **THEN** 选区 SHALL 被替换为 `> [!note] 片段` 引用块，取消选择后工具条消失，正文无重复残留
+- **THEN** 选区 SHALL 被替换为 `<blockquote><p>片段：…</p></blockquote>`，取消选择后工具条消失，正文无重复残留
 
 #### Scenario: 未知命令不改文档
 

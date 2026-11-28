@@ -36,6 +36,7 @@ describe("数据面归一化（html-toolbar）", () => {
       "format-strike",
       "format-code",
       "format-link",
+      "insert-snippet",
       "align-left",
       "align-center",
       "align-right",
@@ -78,8 +79,8 @@ describe("数据面归一化（html-toolbar）", () => {
 describe("默认文件 ↔ TS 类型对账", () => {
   it("默认文件项数形状与 ToolbarSlotItem 对齐", () => {
     const items = defaultSurface.items as ToolbarSlotItem[];
-    // 12 = 回归红线：默认集合项数契约（与 Rust 校验上限一致）
-    expect(items).toHaveLength(12);
+    // 13 = 回归红线：默认集合项数契约（新增 insert-snippet 后）
+    expect(items).toHaveLength(13);
     for (const item of items) {
       expect(typeof item.id).toBe("string");
       expect(typeof item.label).toBe("string");
@@ -101,6 +102,7 @@ describe("默认文件 ↔ TS 类型对账", () => {
       "format-strike",
       "format-code",
       "format-link",
+      "insert-snippet",
       "align-left",
       "align-center",
       "align-right",

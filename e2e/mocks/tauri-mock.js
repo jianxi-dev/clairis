@@ -88,6 +88,7 @@ var DEFAULT_SURFACE_ITEMS = [
   { id: "format-strike", label: "删除线", icon: "strike", group: "format" },
   { id: "format-code", label: "行内代码", icon: "code", group: "format" },
   { id: "format-link", label: "链接", icon: "link", group: "format" },
+  { id: "insert-snippet", label: "插入片段", icon: "quote", group: "format" },
   { id: "align-left", label: "左对齐", icon: "alignLeft", group: "align" },
   { id: "align-center", label: "居中", icon: "alignCenter", group: "align" },
   { id: "align-right", label: "右对齐", icon: "alignRight", group: "align" },

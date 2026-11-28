@@ -12,7 +12,7 @@
   - 守护：默认菜单项数与迁移前一致；未登记 action 被拒；目录 id 唯一
 - [ ] 1.2 注册表 + 插入片段
   - 新增 `src/lib/commands/registry.ts`（`CommandDef`/`registerCommand`/`executeCommand`，执行传 ctx 不捕获 view）
-  - `insert-snippet` 注册为 editor 命令；`html-toolbar.default.json` 增项；`horizontal-toolbar.ts` 先走注册表再回落本地表
+  - `insert-snippet` 注册为 editor 命令（选中文本 → `<blockquote>` 片段）；`html-toolbar.default.json` 增项；`horizontal-toolbar.ts` 先走注册表再回落本地表
   - 守护：选中文本点击后变引用片段；未知 id 不改文档；12 个既有格式命令行为不变
 
 ## 2. AI 面发现（M2）
