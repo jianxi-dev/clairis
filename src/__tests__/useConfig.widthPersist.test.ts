@@ -156,4 +156,43 @@ describe("配置保存：重载守卫不得吞掉用户的宽度调整（#1748�
 
     expect(useEditorStore.getState().config.readerWidth).toBe(1400);
   });
+
+  it("读盘在飞时完成保存：过期结果不得覆盖新值（#1748 真机日志时序）", async () => {
+    let pendingLoad: ((v: unknown) => void) | null = null;
+    let loadCalls = 0;
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "load_config") {
+        loadCalls += 1;
+        if (loadCalls === 1) return Promise.resolve(rustConfig(1080));
+        // 后续读盘挂起，由测试决定何时返回（模拟慢读盘）
+        return new Promise((resolve) => {
+          pendingLoad = resolve as (v: unknown) => void;
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    const { result } = renderHook(() => useConfig());
+    await waitFor(() => expect(listenHandler).not.toBeNull());
+    await waitFor(() =>
+      expect(useEditorStore.getState().config.readerWidth).toBe(1080),
+    );
+
+    // 1) 先让一次读盘起飞（重置 echo 窗口 → 立即 reload），此时磁盘仍是 1080
+    __resetEchoScheduler();
+    act(() => listenHandler?.());
+    await waitFor(() => expect(pendingLoad).not.toBeNull(), { timeout: 2000 });
+
+    // 2) 用户改宽度并完成保存（磁盘变 1200），读盘仍在飞
+    act(() => {
+      useEditorStore.getState().setConfig({ readerWidth: 1200 });
+      result.current.scheduleSave();
+    });
+    await waitFor(() => expect(lastSavedWidth()).toBe(1200), { timeout: 2000 });
+
+    // 3) 那次「早于保存」的读盘现在才返回旧值 1080 —— 必须被丢弃
+    act(() => pendingLoad?.(rustConfig(1080) as never));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(useEditorStore.getState().config.readerWidth).toBe(1200);
+  });
 });

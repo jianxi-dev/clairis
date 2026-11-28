@@ -211,10 +211,35 @@ export function __resetRemoteApplyGuard(): void {
   lastAppliedFingerprint = null;
 }
 
-/** 实际执行一次全量重载（force 越过 echo 窗口）。 */
+/** 重载序号：并发重载时只让最新一次生效。 */
+let loadSeq = 0;
+/** 保存纪元：每完成一次落盘 +1，用来识别「读盘期间发生过保存」的过期快照。 */
+let saveEpoch = 0;
+
+/**
+ * 实际执行一次全量重载（force 越过 echo 窗口）。
+ *
+ * bug #1748（真机日志定位）：读盘是异步的，结果返回时可能**已经过期**——
+ * `SAVE 1020` 之后 22ms 的 `APPLY raw=960` 就是「保存前发起的 load 在保存后才返回」。
+ * 因此应用前必须校验：期间没有保存、没有被更新的重载取代、也没有未保存的本地改动。
+ */
 function performReload(): void {
+  const seq = ++loadSeq;
+  const epochAtStart = saveEpoch;
   invoke<RustAppConfig>("load_config")
-    .then(applyRustConfig)
+    .then((raw) => {
+      if (seq !== loadSeq) return;
+      const savedDuringLoad = saveEpoch !== epochAtStart;
+      if (savedDuringLoad || hasUnsavedLocalChanges()) {
+        widthProbe("APPLY_DROP", {
+          raw: raw.readerWidth ?? null,
+          savedDuringLoad,
+        });
+        scheduleExternalReload();
+        return;
+      }
+      applyRustConfig(raw);
+    })
     .catch((e) => log.error("Config", "Failed to reload config", e));
 }
 
@@ -426,6 +451,8 @@ export async function saveAppConfig(): Promise<void> {
     await invoke("save_config", { config });
     // 写成功后刷新「已知磁盘值」，后续 echo 重载才不会被误判为「有未保存改动」。
     lastAppliedFingerprint = configFingerprint(useEditorStore.getState().config);
+    // 保存纪元 +1：期间仍在飞的读盘结果一律作废（#1748）。
+    saveEpoch += 1;
   } catch (e) {
     log.error("Config", "Failed to save config", e);
   }
