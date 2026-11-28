@@ -308,6 +308,23 @@ pub fn tool_schemas() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "list_data_surfaces",
+                "description": "列出已登记数据面的元数据：id、默认文件、形状、合并策略、是否可写、schemaVersion、示例。可选 id 过滤；未知 id 报错。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "description": "可选数据面 id；省略返回全部 7 面"
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "patch_data_surface",
                 "description": "改写已登记数据面的用户覆盖集合。id 必须是已登记数据面（当前已登记: html-toolbar, menus, icons, capsules, reader-presets, care-scale, pane-modes）。list 型面（html-toolbar / menus / capsules）patch 为 {\"items\":[\"id\",...]} 整体替换；对象数组型面（menus / capsules / reader-presets / care-scale / pane-modes）patch 为 {\"items\":[{...}]}，每项按 id 与默认项深合并（允许只写 {id,label} 这类部分项）；map 型面（icons）patch 为 {\"items\":{\"概念键\":{...}}} 逐键深合并，接受默认集合外的新概念键。reader-presets / care-scale / pane-modes 按 id 并入现有有效集合（只改一条不清空其余）。写入走校验+快照+原子写，只作用于 user 覆盖层，不改默认源文件。",
                 "parameters": {
@@ -725,6 +742,28 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
                 "defaults": crate::surfaces::embedded_defaults_json(surface_id),
                 "warnings": loaded.warnings,
             });
+            Ok(tool_ok(value))
+        }
+        "list_data_surfaces" => {
+            let metas = match args.get("id").and_then(|v| v.as_str()) {
+                Some(id) => match crate::surfaces::find_surface(id) {
+                    Some(spec) => vec![spec.meta()],
+                    None => {
+                        return Ok(tool_err(&AgentError::validation(
+                            "id",
+                            format!(
+                                "数据面未登记: {id}（当前已登记: {}）",
+                                registered_surface_ids()
+                            ),
+                        )));
+                    }
+                },
+                None => crate::surfaces::surface_metas(),
+            };
+            let value = serde_json::to_value(metas).map_err(|e| AgentError::Io {
+                context: "list_data_surfaces".into(),
+                message: e.to_string(),
+            })?;
             Ok(tool_ok(value))
         }
         "patch_data_surface" => {
@@ -1270,9 +1309,48 @@ mod tests {
                 "list_snapshots",
                 "restore_surface_snapshot",
                 "read_data_surface",
+                "list_data_surfaces",
                 "patch_data_surface",
             ]
         );
+    }
+
+    #[test]
+    fn list_data_surfaces_返回七面与七个字段() {
+        let dir = temp_base("list_surfaces");
+        let raw = dispatch_tool(dir.path(), "list_data_surfaces", &json!({})).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        let arr = parsed["result"].as_array().expect("result 应为数组");
+        assert_eq!(arr.len(), 7);
+        for item in arr {
+            for key in [
+                "id",
+                "path",
+                "shape",
+                "merge",
+                "writable",
+                "schemaVersion",
+                "example",
+            ] {
+                assert!(item.get(key).is_some(), "缺字段 {key}: {item}");
+            }
+            assert!(!item["example"].as_str().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn list_data_surfaces_未知id报错() {
+        let dir = temp_base("list_surfaces_bad");
+        let raw = dispatch_tool(
+            dir.path(),
+            "list_data_surfaces",
+            &json!({ "id": "not-a-surface" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false));
+        assert!(raw.contains("数据面未登记"), "got {raw}");
     }
 
     #[test]
@@ -1568,18 +1646,28 @@ mod tests {
             .find(|i| i["id"] == json!("wide"))
             .unwrap();
         assert_eq!(written_wide["fontSize"], json!(21));
-        assert_eq!(written["items"].as_array().unwrap().len(), 3, "其余两套不应被清空");
+        assert_eq!(
+            written["items"].as_array().unwrap().len(),
+            3,
+            "其余两套不应被清空"
+        );
         // 默认层不被改写
         let read_back: Value = serde_json::from_str(
-            &dispatch_tool(base, "read_data_surface", &json!({ "id": "reader-presets" })).unwrap(),
+            &dispatch_tool(
+                base,
+                "read_data_surface",
+                &json!({ "id": "reader-presets" }),
+            )
+            .unwrap(),
         )
         .unwrap();
         let defaults = read_back["result"]["defaults"].as_array().unwrap();
-        let default_wide = defaults
-            .iter()
-            .find(|i| i["id"] == json!("wide"))
-            .unwrap();
-        assert_eq!(default_wide["fontSize"], json!(19), "默认文件字节不应被改写");
+        let default_wide = defaults.iter().find(|i| i["id"] == json!("wide")).unwrap();
+        assert_eq!(
+            default_wide["fontSize"],
+            json!(19),
+            "默认文件字节不应被改写"
+        );
     }
 
     #[test]
@@ -1619,7 +1707,12 @@ mod tests {
         let back_parsed: Value = serde_json::from_str(&back).unwrap();
         assert_eq!(back_parsed["ok"], json!(true), "got {back}");
         let read_back: Value = serde_json::from_str(
-            &dispatch_tool(base, "read_data_surface", &json!({ "id": "reader-presets" })).unwrap(),
+            &dispatch_tool(
+                base,
+                "read_data_surface",
+                &json!({ "id": "reader-presets" }),
+            )
+            .unwrap(),
         )
         .unwrap();
         let wide = read_back["result"]["effective"]
@@ -1665,7 +1758,8 @@ mod tests {
         .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
-        let written: Value = serde_json::from_str(&std::fs::read_to_string(&user_file).unwrap()).unwrap();
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&user_file).unwrap()).unwrap();
         assert_eq!(written["paneMode"], json!("hardcore"));
         assert_eq!(written["paneScale"], json!("large"));
 
@@ -1674,7 +1768,6 @@ mod tests {
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["result"]["paneMode"], json!("hardcore"));
         assert_eq!(parsed["result"]["paneScale"], json!("large"));
-
     }
 
     #[test]
@@ -1766,10 +1859,7 @@ mod tests {
         )
         .unwrap();
         let defaults = read_back["result"]["defaults"].as_array().unwrap();
-        let default_large = defaults
-            .iter()
-            .find(|i| i["id"] == json!("large"))
-            .unwrap();
+        let default_large = defaults.iter().find(|i| i["id"] == json!("large")).unwrap();
         assert_eq!(default_large["scale"], json!(1.2), "默认文件字节不应被改写");
     }
 
@@ -1786,7 +1876,10 @@ mod tests {
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
         let effective = parsed["result"]["effective"].as_array().unwrap();
-        let large = effective.iter().find(|i| i["id"] == json!("large")).unwrap();
+        let large = effective
+            .iter()
+            .find(|i| i["id"] == json!("large"))
+            .unwrap();
         assert_eq!(large["scale"], json!(1.3), "1.32 → 最近步长 1.30");
     }
 
@@ -1814,7 +1907,10 @@ mod tests {
         assert!(!override_path.exists(), "重置后覆盖文件应删除");
         let effective = parsed["result"]["effective"].as_array().unwrap();
         assert_eq!(effective.len(), 3);
-        let large = effective.iter().find(|i| i["id"] == json!("large")).unwrap();
+        let large = effective
+            .iter()
+            .find(|i| i["id"] == json!("large"))
+            .unwrap();
         assert_eq!(large["scale"], json!(1.2), "重置后不应残留旧值");
 
         let back = dispatch_tool(
@@ -1906,7 +2002,11 @@ mod tests {
             .iter()
             .find(|i| i["id"] == json!("hardcore"))
             .unwrap();
-        assert_eq!(default_hardcore["revealMs"], json!(3000), "默认文件字节不应被改写");
+        assert_eq!(
+            default_hardcore["revealMs"],
+            json!(3000),
+            "默认文件字节不应被改写"
+        );
     }
 
     #[test]
@@ -1933,7 +2033,10 @@ mod tests {
         assert!(!override_path.exists(), "重置后覆盖文件应删除");
         let effective = parsed["result"]["effective"].as_array().unwrap();
         assert_eq!(effective.len(), 3);
-        let hardcore = effective.iter().find(|i| i["id"] == json!("hardcore")).unwrap();
+        let hardcore = effective
+            .iter()
+            .find(|i| i["id"] == json!("hardcore"))
+            .unwrap();
         assert_eq!(hardcore["revealMs"], json!(3000), "重置后不应残留旧值");
 
         let back = dispatch_tool(
@@ -1954,7 +2057,11 @@ mod tests {
             .iter()
             .find(|i| i["id"] == json!("hardcore"))
             .unwrap();
-        assert_eq!(hardcore["revealMs"], json!(5000), "回滚应恢复写入前的覆盖值");
+        assert_eq!(
+            hardcore["revealMs"],
+            json!(5000),
+            "回滚应恢复写入前的覆盖值"
+        );
     }
 
     #[test]
@@ -1980,7 +2087,11 @@ mod tests {
         )
         .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(parsed["ok"], json!(false), "hardcore revealMs=0 应拒绝: {raw}");
+        assert_eq!(
+            parsed["ok"],
+            json!(false),
+            "hardcore revealMs=0 应拒绝: {raw}"
+        );
         assert!(
             !base.join("user").join("pane-modes.json").exists(),
             "拒绝时不得产生任何写入"
@@ -2020,7 +2131,10 @@ mod tests {
             let parsed: Value = serde_json::from_str(&raw).unwrap();
             assert_eq!(parsed["ok"], json!(false), "{bad_value} 应拒绝: {raw}");
             assert!(
-                parsed["error"]["message"].as_str().unwrap().contains("pane-modes"),
+                parsed["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("pane-modes"),
                 "错误应指明面 id: {raw}"
             );
             assert_eq!(
@@ -2502,7 +2616,10 @@ mod tests {
         .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
-        assert!(!base.join("user").join("menus.json").exists(), "覆盖文件应被删除");
+        assert!(
+            !base.join("user").join("menus.json").exists(),
+            "覆盖文件应被删除"
+        );
         assert_eq!(
             parsed["result"]["effective"].as_array().unwrap().len(),
             35,
