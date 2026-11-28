@@ -445,10 +445,22 @@ test("#1606 大档：阅读轨 / 大纲菜单 / 文档属性面板 / 状态栏�
   ).toBeCloseTo(1.2, 5);
   await shot1606(page, "01-large-outline");
 
-  // 文档属性面板：固定宿主（预览态 + frontmatter）。
+  // 文档属性面板：固定宿主（预览态 + frontmatter）。它随正文，不随 chrome
+  // 缩放（#1754）：大档下有效缩放仍为 1，且字段字号 = 正文计算字号。
   const dpb = page.locator(".dpb-panel").first();
   await expect(dpb).toBeVisible({ timeout: 5000 });
-  expect(await chromeZoom(page, ".dpb-panel")).toBeCloseTo(1.2, 5);
+  expect(await chromeZoom(page, ".dpb-panel")).toBeCloseTo(1, 5);
+  expect(
+    await page.evaluate(() => {
+      const panel = document.querySelector(".dpb-panel");
+      const body = document.querySelector(".preview-content");
+      return Boolean(
+        panel &&
+          body &&
+          getComputedStyle(panel).fontSize === getComputedStyle(body).fontSize,
+      );
+    }),
+  ).toBe(true);
   await shot1606(page, "02-large-dpb");
 
   // 状态栏浮窗：悬停底部热区唤出状态栏，再悬停主题入口展开菜单。
@@ -529,7 +541,8 @@ test("#1606 小档：代表性面 zoom 0.9（阅读轨 / 大纲 / 文档属性 /
   await expect(page.locator(".dpb-panel").first()).toBeVisible({
     timeout: 5000,
   });
-  expect(await chromeZoom(page, ".dpb-panel")).toBeCloseTo(0.9, 5);
+  // 属性卡不在缩放白名单，保持与正文同字号（#1754）。
+  expect(await chromeZoom(page, ".dpb-panel")).toBeCloseTo(1, 5);
 
   await page.getByTestId("status-hotzone").hover();
   await expect(page.getByTestId("status-bar")).toBeVisible({ timeout: 3000 });

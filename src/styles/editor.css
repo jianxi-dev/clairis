@@ -1929,12 +1929,13 @@ html[data-pane-mode="hardcore"][data-pane-revealed="true"]
  * scale 写 `--pane-scale-factor`，并在因子 ≠ 1 时设 data-pane-scale-active。
  * 属性驱动、与 id 无关；medium（1.0）不设 active，规则不施加。
  */
-/* in-flow chrome：zoom 让布局与命中区一起重排（不涉及视口锚点）。 */
+/* in-flow chrome：zoom 让布局与命中区一起重排（不涉及视口锚点）。
+   .dpb-panel 刻意不在白名单：它是正文顶端的内联卡片，字段字号必须随正文
+   （doc-property-panel A-4）；放大会让属性文字比正文大（#1754）。 */
 html[data-pane-scale-active="true"] .app-chrome,
 html[data-pane-scale-active="true"] .app-status-bar,
 html[data-pane-scale-active="true"] [data-testid="settings-scene"],
 html[data-pane-scale-active="true"] .rail-root,
-html[data-pane-scale-active="true"] .dpb-panel,
 html[data-pane-scale-active="true"] [data-ai-docked] {
   zoom: var(--pane-scale-factor, 1);
 }
