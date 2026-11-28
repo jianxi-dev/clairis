@@ -1,0 +1,257 @@
+{
+  "schemaVersion": 1,
+  "commands": [
+    {
+      "id": "addField",
+      "label": "添加字段",
+      "icon": "plus",
+      "scope": "global"
+    },
+    {
+      "id": "ai-polish",
+      "label": "润色",
+      "icon": "sparkle",
+      "scope": "editor"
+    },
+    {
+      "id": "ai-rewrite",
+      "label": "改写",
+      "icon": "edit",
+      "scope": "editor"
+    },
+    {
+      "id": "ai-translate",
+      "label": "翻译",
+      "icon": "globe",
+      "scope": "editor"
+    },
+    {
+      "id": "align-center",
+      "label": "居中",
+      "icon": "alignCenter",
+      "scope": "editor"
+    },
+    {
+      "id": "align-left",
+      "label": "左对齐",
+      "icon": "alignLeft",
+      "scope": "editor"
+    },
+    {
+      "id": "align-right",
+      "label": "右对齐",
+      "icon": "alignRight",
+      "scope": "editor"
+    },
+    {
+      "id": "capsule-bg",
+      "label": "背景色",
+      "icon": "droplet",
+      "scope": "editor"
+    },
+    {
+      "id": "capsule-font",
+      "label": "字色",
+      "icon": "tune",
+      "scope": "editor"
+    },
+    {
+      "id": "clear-format",
+      "label": "清除格式",
+      "icon": "brush",
+      "scope": "editor"
+    },
+    {
+      "id": "closeOthers",
+      "label": "关闭其他",
+      "icon": "closeOthers",
+      "scope": "global"
+    },
+    {
+      "id": "closePreview",
+      "label": "关闭预览",
+      "icon": "close",
+      "scope": "pane"
+    },
+    {
+      "id": "closeTab",
+      "label": "关闭",
+      "icon": "close",
+      "scope": "global"
+    },
+    {
+      "id": "copyPath",
+      "label": "复制路径",
+      "icon": "copyPath",
+      "scope": "pane"
+    },
+    {
+      "id": "export",
+      "label": "导出",
+      "icon": "export",
+      "scope": "global"
+    },
+    {
+      "id": "exportDocx",
+      "label": "Word",
+      "icon": "exportWord",
+      "scope": "global"
+    },
+    {
+      "id": "exportHtml",
+      "label": "HTML",
+      "icon": "html",
+      "scope": "global"
+    },
+    {
+      "id": "exportMdpkg",
+      "label": ".mdpkg",
+      "icon": "exportMdpkg",
+      "scope": "global"
+    },
+    {
+      "id": "exportPdf",
+      "label": "PDF",
+      "icon": "pdf",
+      "scope": "global"
+    },
+    {
+      "id": "exportPng",
+      "label": "图片",
+      "icon": "image",
+      "scope": "global"
+    },
+    {
+      "id": "exportZip",
+      "label": "ZIP",
+      "icon": "exportZip",
+      "scope": "global"
+    },
+    {
+      "id": "format-bold",
+      "label": "粗体",
+      "icon": "bold",
+      "scope": "editor"
+    },
+    {
+      "id": "format-code",
+      "label": "行内代码",
+      "icon": "code",
+      "scope": "editor"
+    },
+    {
+      "id": "format-italic",
+      "label": "斜体",
+      "icon": "italic",
+      "scope": "editor"
+    },
+    {
+      "id": "format-link",
+      "label": "链接",
+      "icon": "link",
+      "scope": "editor"
+    },
+    {
+      "id": "format-strike",
+      "label": "删除线",
+      "icon": "strike",
+      "scope": "editor"
+    },
+    {
+      "id": "format-underline",
+      "label": "下划线",
+      "icon": "underline",
+      "scope": "editor"
+    },
+    {
+      "id": "insert-snippet",
+      "label": "插入片段",
+      "icon": "quote",
+      "scope": "editor"
+    },
+    {
+      "id": "locate",
+      "label": "定位",
+      "icon": "locate",
+      "scope": "pane"
+    },
+    {
+      "id": "moveTo",
+      "label": "移动到…",
+      "icon": "moveTo",
+      "scope": "pane"
+    },
+    {
+      "id": "new-file",
+      "label": "新建文件",
+      "icon": "file",
+      "scope": "global"
+    },
+    {
+      "id": "openFolder",
+      "label": "打开所在文件夹",
+      "icon": "folder",
+      "scope": "global"
+    },
+    {
+      "id": "previewTab",
+      "label": "悬浮小窗",
+      "icon": "pip",
+      "scope": "pane"
+    },
+    {
+      "id": "print",
+      "label": "打印",
+      "icon": "print",
+      "scope": "global"
+    },
+    {
+      "id": "reload",
+      "label": "刷新",
+      "icon": "refresh",
+      "scope": "global"
+    },
+    {
+      "id": "reveal",
+      "label": "打开文件位置",
+      "icon": "locate",
+      "scope": "global"
+    },
+    {
+      "id": "saveAs",
+      "label": "另存为…",
+      "icon": "export",
+      "scope": "global"
+    },
+    {
+      "id": "share",
+      "label": "分享",
+      "icon": "share",
+      "scope": "global"
+    },
+    {
+      "id": "source",
+      "label": "源码模式",
+      "icon": "code",
+      "scope": "pane"
+    },
+    {
+      "id": "splitDown",
+      "label": "下分",
+      "icon": "splitDown",
+      "scope": "pane"
+    },
+    {
+      "id": "splitRight",
+      "label": "右分",
+      "icon": "splitRight",
+      "scope": "pane"
+    },
+    {
+      "id": "undockAi",
+      "label": "脱离为小窗",
+      "icon": "export",
+      "scope": "pane"
+    }
+  ]
+}

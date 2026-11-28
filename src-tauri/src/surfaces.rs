@@ -432,33 +432,34 @@ pub fn validate_icon_item(entry: &Value) -> Option<IconSpec> {
     Some(spec)
 }
 
-/// 菜单合法动作：唯一来源是内置默认文件里的动作集合；`preset:` 前缀
-/// （AI 浮窗预设）承载动态 id，按前缀放行（DS-4 未知 action 过滤）。
+/// 命令目录（唯一来源）：内置 `commands.default.json` 的 id 集合。
+/// 菜单/工具条/胶囊只引用 id，不再各自维护动作白名单。
+const COMMANDS_DEFAULT: &str = include_str!("resources/commands.default.json");
+
+fn command_catalog_ids() -> &'static std::collections::HashSet<String> {
+    static IDS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| {
+        let value: Value = serde_json::from_str(COMMANDS_DEFAULT).unwrap_or(Value::Null);
+        value
+            .get("commands")
+            .and_then(|v| v.as_array())
+            .map(|commands| {
+                commands
+                    .iter()
+                    .filter_map(|item| item.get("id")?.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// 菜单合法动作：查命令目录；`preset:` 前缀（AI 浮窗预设）承载动态 id，
+/// 按前缀放行（DS-4 未知 action 过滤）。
 fn menu_action_allowed(action: &str) -> bool {
     if action.starts_with("preset:") {
         return true;
     }
-    static ALLOWED: std::sync::OnceLock<std::collections::HashSet<String>> =
-        std::sync::OnceLock::new();
-    let allowed = ALLOWED.get_or_init(|| {
-        let raw = embedded_json(&SurfaceSpec {
-            id: "menus",
-            default_file: "menus.json",
-            shape: SurfaceShape::Menu,
-        });
-        let value: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
-        value
-            .get("items")
-            .and_then(|v| v.as_array())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.get("action")?.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    });
-    allowed.contains(action)
+    command_catalog_ids().contains(action)
 }
 
 /// 校验单个菜单项：缺字段 / 类型错 / 未知 action / 未知 group → None。
@@ -604,8 +605,8 @@ pub fn validate_pane_mode(entry: &Value) -> Option<PaneModeSpec> {
         return None;
     }
     let reveal_ms = obj.get("revealMs")?.as_u64()? as u32;
-    let reveal_ok = reveal_ms == 0
-        || (PANE_MODE_REVEAL_MIN..=PANE_MODE_REVEAL_MAX).contains(&reveal_ms);
+    let reveal_ok =
+        reveal_ms == 0 || (PANE_MODE_REVEAL_MIN..=PANE_MODE_REVEAL_MAX).contains(&reveal_ms);
     if !reveal_ok || (id == PANE_MODE_REVEAL_DISABLED_ID && reveal_ms == 0) {
         return None;
     }
@@ -2157,10 +2158,7 @@ mod tests {
         let base = dir.path();
         // 构造 > 256KB 的合法 JSON（items 里塞大量无关键）
         let filler = "x".repeat(SURFACE_OVERRIDE_MAX_BYTES as usize + 1024);
-        write_menus_user(
-            base,
-            &format!(r#"{{"items":[],"filler":"{filler}"}}"#),
-        );
+        write_menus_user(base, &format!(r#"{{"items":[],"filler":"{filler}"}}"#));
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(loaded.items.len(), 35, "超限覆盖应被忽略，回落默认 35 项");
     }
@@ -2232,7 +2230,11 @@ mod tests {
         );
         let loaded = load_surface(rp_spec(), dir.path());
         assert_eq!(loaded.items.len(), 1);
-        assert_eq!(loaded.items[0]["width"], json!(1280), "1273 → 最近步长 1280");
+        assert_eq!(
+            loaded.items[0]["width"],
+            json!(1280),
+            "1273 → 最近步长 1280"
+        );
     }
 
     #[test]
@@ -2482,6 +2484,62 @@ mod tests {
         let items = materialize(menus_spec(), base);
         assert_eq!(items, embedded_defaults_json(menus_spec()));
         assert_eq!(items.len(), 35);
+    }
+
+    #[test]
+    fn 命令目录_id唯一且非空() {
+        let value: Value = serde_json::from_str(COMMANDS_DEFAULT).expect("命令目录必须是合法 JSON");
+        let commands = value
+            .get("commands")
+            .and_then(|v| v.as_array())
+            .expect("命令目录必须有 commands 数组");
+        let mut seen = std::collections::HashSet::new();
+        for command in commands {
+            let id = command
+                .get("id")
+                .and_then(|v| v.as_str())
+                .expect("命令缺 id");
+            assert!(!id.is_empty(), "命令 id 不可为空");
+            assert!(seen.insert(id), "命令 id 重复: {id}");
+            assert!(
+                matches!(
+                    command.get("scope").and_then(|v| v.as_str()),
+                    Some("global" | "editor" | "pane")
+                ),
+                "命令 {id} 的 scope 非法"
+            );
+        }
+    }
+
+    #[test]
+    fn 默认菜单_action_全部在命令目录() {
+        let menus = embedded_json(&SurfaceSpec {
+            id: "menus",
+            default_file: "menus.json",
+            shape: SurfaceShape::Menu,
+        });
+        let value: Value = serde_json::from_str(menus).unwrap();
+        let missing: Vec<String> = value
+            .get("items")
+            .and_then(|v| v.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.get("action")?.as_str())
+                    .filter(|action| !action.starts_with("preset:"))
+                    .filter(|action| !command_catalog_ids().contains(*action))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(missing.is_empty(), "默认菜单 action 未登记: {missing:?}");
+    }
+
+    #[test]
+    fn 未登记_action_被命令目录拒绝() {
+        assert!(!menu_action_allowed("unknown-action-xyz"));
+        assert!(menu_action_allowed("source"));
+        assert!(menu_action_allowed("preset:any-new"));
     }
 
     #[test]
@@ -3199,7 +3257,11 @@ mod tests {
             ids, table,
             "load_all 必须逐面返回登记表全集（新增面只追加表行即可被发现）"
         );
-        assert_eq!(ids.len(), 7, "T4 + 阅读预设 + 关爱缩放 + 窗格模式后应登记七面");
+        assert_eq!(
+            ids.len(),
+            7,
+            "T4 + 阅读预设 + 关爱缩放 + 窗格模式后应登记七面"
+        );
     }
 
     #[test]
@@ -3266,5 +3328,3 @@ mod tests {
         assert_eq!(names.len(), SURFACE_SNAPSHOT_LIMIT, "快照限量 10 份");
     }
 }
-
-
