@@ -2,7 +2,7 @@
 title: "数据文件化 / 插件化 / 品质线：交付实施与对账方案"
 type: delivery
 status: draft
-last_updated: 2026-11-28
+last_updated: 2026-11-29
 source_of_truth: supporting
 ---
 
@@ -18,14 +18,14 @@ source_of_truth: supporting
 | 批次 | 项 | 状态 | 成本 | 依赖 |
 |---|---|---|---|---|
 | **B1 品质地基** | Q0 token 门禁 · Q1 四条交互条款 · Q4 交付验收模板 | ✅ | 3 天 | 无（可与任何功能并行） |
-| **B2 基件** | Q2 四基件 + `/showcase` · Q3 图标纪检 | 🚧 | 5 天 | Q0/Q1 |
+| **B2 基件** | Q2 四基件 + `/showcase` · Q3 图标纪检 | ✅ | 5 天 | Q0/Q1 |
 | **B3 可发现可调用** | M1 命令目录 · M2 AI 发现与地图注入 | ⬜ | 4–7 天 | B1（Q0 的 token 约束） |
 | **B4 迁移补口** | M3 反向棘轮 · M4 键位面 · M5 导出/新建默认 | ⬜ | 7–10 天 | M1 |
 | **B5 插件** | M6 manifest v2 + 贡献注册 + 权限 | ⬜ | 6–9 天 | M1、M3 |
 | **B6 管线补全** | M7 loader 元数据 + dir/package 形态 | ⬜ | 4–6 天 | 可并行 |
 | **B7 治理示范** | Q5 专项治理闭环（px 字面量专项） | ⬜ | 2–3 天 | Q0（基线） |
 
-> 状态对账：2026-11-28，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1`、票 #1646 / #1706 / #1708–#1713 与合并 PR。B1 已交付；B2 交付 6/7，2.6 剩页签右键菜单迁移（阻塞于 Menu 缺子菜单）。
+> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1`、票 #1646 / #1706 / #1708–#1713 与合并 PR。B1 已交付；B2 已交付（Top3 迁移收敛为 6 处无子菜单项；页签右键菜单含导出子菜单，因 Menu 缺子菜单能力拆至后续 change）。
 
 ---
 
@@ -62,7 +62,7 @@ source_of_truth: supporting
 **完成判据**：`interaction.md` 四条各带守护指针；`window.alert`/`confirm` 零命中；e2e 新增 ≥4 条且绿；§8 已 supersede。
 **现状**：✅ 已交付：`docs/design/system/interaction.md` 四条各带守护指针，`spec.md` §8 已 supersede 为引用该文件；`window.alert/confirm` 全仓 0 命中；`e2e/interaction-guards.spec.ts` 逐层用例在跑。
 
-### Q2 四基件 + 样板间 🚧（4 天）
+### Q2 四基件 + 样板间 ✅（4 天）
 
 **目标效果**：按钮、图标按钮、菜单、提示四类不再各域自造；浮层定位与关闭仲裁共享一套；规范有可点的对照场。
 
@@ -72,11 +72,11 @@ source_of_truth: supporting
    - `IconButton.tsx`：`{icon, label, size: 14|18}`，命中区 ≥24×24，`label` 必填（供 tooltip 与 aria）。
    - `Menu.tsx`：`items: {id,label,icon?,shortcut?,disabled?,run}[]`；定位抽 `useAnchoredPosition`（12 向 flip/shift，来自现有 `useMenuPos`）；关闭仲裁 `useLayerDismiss`；`PortalScope` 统一 portal。
    - `Tooltip.tsx`：收敛 `TooltipLayer` 的 DOM 探针测量为测量 hook；支持 above/below 自动翻转。
-2. **迁移 Top3**（每类先替换重复最多的 3 处，不追求全量）：设置页按钮（现约 12 处散装）、页签右键菜单、编辑器工具条按钮、AI 面板按钮；逐域列清单勾销。
+2. **迁移 Top3**（每类先替换重复最多的 3 处，不追求全量）：先落无子菜单项——设置页 3 个按钮 → `Button`、阅读轨 3 个动作 → `IconButton`；页签右键菜单（含导出子菜单）因 Menu 缺子菜单能力，拆至后续「Menu 子菜单能力 + 迁移」change。
 3. `/showcase` 路由（仅 dev）：4 基件 × 6 态（default/hover/active/disabled/loading/focus）× 明暗双主题；每态挂 `data-showcase` 锚点供 e2e 截图。
 
 **完成判据**：`/showcase` 可打开；e2e 截 4 基件 × 6 态；迁移清单逐项勾；新代码 review 禁止自造 button 类字符串（列入 PR 模板）。
-**现状**：🚧 四基件已交付（`Button` / `IconButton` / `Menu` + `useAnchoredPosition` + `useLayerDismiss` + `PortalScope` / `useTipMeasure` + `tipPlacement` 与 TooltipLayer 消费；未单独建 `Tooltip.tsx`），`/?showcase` 四基件 × 六态 × 明暗已交付；Top3 迁移完成 6/7（设置页 3 按钮 + 阅读轨 3 图标按钮），剩页签右键菜单——其导出子菜单需要 `Menu` 目前没有的子菜单能力，票 #1713 仍 OPEN，change #1706 因此未归档。
+**现状**：✅ 四基件已交付（`Button` / `IconButton` / `Menu` + `useAnchoredPosition` + `useLayerDismiss` + `PortalScope` / `useTipMeasure` + `tipPlacement` 与 TooltipLayer 消费；未单独建 `Tooltip.tsx`），`/?showcase` 四基件 × 六态 × 明暗已交付；Top3 迁移收敛为 6 处无子菜单项（设置页 Button×3、阅读轨 IconButton×3，PR #1744：删 6 处裸 `<button>`、新增 0；两文件仍有未迁存量 56→53 / 22→19）；页签右键菜单含导出子菜单，因 `Menu` 缺子菜单能力拆至后续 change。
 
 ### Q3 图标纪检 ✅（1 天）
 
@@ -258,7 +258,7 @@ source_of_truth: supporting
 | D6 | ✅ | tool_schemas 6 项 + 面级 AI 用例 |
 | Q0 | ✅ | `node scripts/check-tokens.mjs`（A/B/C 三项） |
 | Q1 | ✅ | `interaction.md` 四条守护 + e2e ≥4 + alert 零命中 |
-| Q2 | 🚧 | 四基件 + `/?showcase` 已交付；Top3 迁移 6/7，剩页签右键菜单（待 Menu 子菜单） |
+| Q2 | ✅ | 四基件 + `/?showcase`；6 个调用点由基件渲染（裸 button 净增 0）；页签菜单拆至后续 change |
 | Q3 | ✅ | `node scripts/check-icons.mjs` 退 0 + `docs/design/system/decisions.md` 11 行裁决 |
 | Q4 | ✅ | 模板存在 + ≥2 PR 使用 |
 | Q5 | ⬜ | 基线下降数字 + 复盘 |

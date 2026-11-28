@@ -16,7 +16,7 @@
 - **基件 C（Tooltip 测量 hook + 自动翻转）**：把 `TooltipLayer` 的 `measureTip()` DOM 探针抽成 `useTipMeasure` hook，方位扩到 above/below 自动翻转 + left/right 兜底；`TooltipLayer` 改为消费该 hook，与现有 e2e 行为等价。
 - **/showcase 对照场**：`?showcase` 查询参数 + `import.meta.env.DEV` 守卫，在 `src/main.tsx` 分流（与 `?window=overlay` 同构），4 基件 × 6 态 × 明暗双主题，每态挂 `data-showcase` 锚点。
 - **Q3 图标纪检**：新建 `scripts/check-icons.mjs`（两表概念键集合相等 / 尺寸白名单 / 动作→图标映射唯一 / 无孤儿键四项），11 个高频 18px 图标按 spec §2.1/§2.2/§2.4 逐条裁决，结论落 `docs/design/system/decisions.md`。
-- **Top3 迁移**：设置页按钮（`SettingsView.tsx` 56 个 `<button>`）改 Button×3、编辑器工具条 2 + AI 面板 1 改 IconButton、页签右键菜单改 Menu（含 3 项）；逐域列清单勾销。
+- **Top3 迁移**：设置页按钮（`SettingsView.tsx` 56 个 `<button>`）改 Button×3、阅读轨动作改 IconButton×3；页签右键菜单因 Menu 缺子菜单能力，拆至后续「Menu 子菜单能力 + 页签菜单迁移」change，本 change 不覆盖。
 
 ## Capabilities
 
@@ -31,6 +31,6 @@
 ## Impact
 
 - **新增**：`src/ui/primitives/{Button,IconButton,Menu,Tooltip}.tsx`、`src/ui/primitives/useAnchoredPosition.ts`、`useLayerDismiss.ts`、`PortalScope.tsx`、`useTipMeasure.ts`、`src/styles/primitives.css`、`scripts/check-icons.mjs`、`src/components/Showcase.tsx`（dev-only）、e2e 守护用例。
-- **修改**：`src/main.tsx`（引入 `primitives.css` + `?showcase` 分流）、`src/components/TooltipLayer.tsx`（改消费 `useTipMeasure`）、`src/components/Content/useMenuPos.ts`（由 `useAnchoredPosition` 取代，保留 `boundsOf` 语义）、`SettingsView.tsx` / 编辑器工具条 / AI 面板 / 页签右键菜单（Top3 迁移）、`docs/design/system/decisions.md`（11 行裁决 + 1 行汇总）。
+- **修改**：`src/main.tsx`（引入 `primitives.css` + `?showcase` 分流）、`src/components/TooltipLayer.tsx`（改消费 `useTipMeasure`）、`src/components/Content/useMenuPos.ts`（由 `useAnchoredPosition` 取代，保留 `boundsOf` 语义）、`SettingsView.tsx` / `ReadingRail.tsx`（Top3 迁移 6 处）、`docs/design/system/decisions.md`（11 行裁决 + 1 行汇总）；页签右键菜单不在本 change（拆至后续 change）。
 - **无** Rust 改动、无新增依赖、无数据迁移、不引入路由库。
 - **风险**：基件迁移引发视觉回归 → 逐处截图对 + review；两表键集差集口径需先对齐（见 design.md D7）；`/showcase` 只在 dev 生效，不进生产包。

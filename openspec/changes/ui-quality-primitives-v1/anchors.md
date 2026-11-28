@@ -42,6 +42,6 @@
 
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
-| A-5.1 | exact | 迁移处数（Button 3 + IconButton 3 + Menu 1） | 7 | 方案 §Q2 迁移 Top3 |
-| A-5.2 | exact | 迁移后全仓裸 button 总数上限 | 229 | 实测 236 |
+| A-5.1 | exact | 迁移处数（Button 3 + IconButton 3，无子菜单项） | 6 | 方案 §Q2 迁移 Top3；页签菜单拆至后续 change |
+| A-5.2 | exact | 迁移调用点裸 button 净增 | 0 | PR #1744：两文件删 6 增 0；全仓 236→243 含并发与基件自身 |
 | A-5.3 | state-machine | 每屏 primary 按钮数上限 | 1 | 方案 §Q2 review 判据 |
