@@ -21,7 +21,7 @@
   - `surfaces.rs` 增 `surface_meta`（id/path/shape/merge/writable/schemaVersion/example，7 面）
   - `ai_agent.rs` 注册工具 schema + dispatch；返回 7 项、字段齐全
   - 守护：未知面 id 拒绝；example 非空；7 面 id 与 `SURFACES` 一致
-- [ ] 2.2 prompt 注入
+- [x] 2.2 prompt 注入
   - `ai_agent_cmd.rs` 增 `build_system_context`（SKILL_MAP + 面清单 + `SKILL.local.md` 标注不覆盖）
   - `run_agent_turn` 注入 system 消息；纯函数单测
   - 守护：注入含 7 个面 id；本地备注标注为背景；无备注时不报错

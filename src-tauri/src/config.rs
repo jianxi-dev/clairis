@@ -1150,8 +1150,8 @@ pub(crate) fn clear_user_keys_at(base: &Path, keys: &[&str]) -> Result<(), AppEr
         return Ok(());
     }
     snapshot_user(base)?;
-    let data = serde_json::to_vec_pretty(&Value::Object(obj))
-        .map_err(|e| json_err("user config", e))?;
+    let data =
+        serde_json::to_vec_pretty(&Value::Object(obj)).map_err(|e| json_err("user config", e))?;
     atomic_write(&user_path(base), &data)?;
     prune_snapshots(base)?;
     Ok(())
@@ -1195,7 +1195,7 @@ pub fn seed_skill_map(app: &AppHandle) {
     }
 }
 
-const SKILL_MAP: &str = r#"# Biaoyue 配置地图
+pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 
 这是标月的配置心智地图，供 AI agent 读取。配置分三层，都位于应用配置目录下：
 
