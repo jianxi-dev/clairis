@@ -12,6 +12,21 @@ import { useEditorStore } from "../stores/editorStore";
 import { useStore } from "../stores/index";
 import { isTauriEnv } from "./tauri";
 
+/**
+ * 默认休眠：只有显式开启才取证，避免开发时持续往文档目录写 `.width-debug.log`。
+ * 开启：dev 控制台 `localStorage.setItem("biaoyue:width-probe", "1")` 后重启。
+ */
+const OPT_IN_KEY = "biaoyue:width-probe";
+
+function probeEnabled(): boolean {
+  if (!import.meta.env.DEV || typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(OPT_IN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 const lines: string[] = [];
 let installed = false;
 let flushTimer: number | null = null;
@@ -49,7 +64,7 @@ async function flush(): Promise<void> {
 
 /** 记一条宽度事件。事件名大写，data 里带 t（ms 相对时间）。 */
 export function widthProbe(event: string, data: Record<string, unknown> = {}): void {
-  if (!import.meta.env.DEV || typeof window === "undefined") return;
+  if (!probeEnabled()) return;
   lines.push(
     `${event} ${JSON.stringify({ t: Math.round(performance.now()), ...data })}`,
   );
@@ -58,7 +73,7 @@ export function widthProbe(event: string, data: Record<string, unknown> = {}): v
 
 /** 订阅 store，捕获**任何**来源的 readerWidth 变化（含未预期来源）。 */
 export function installWidthProbe(): void {
-  if (!import.meta.env.DEV || installed) return;
+  if (installed || !probeEnabled()) return;
   installed = true;
   useEditorStore.subscribe((next, prev) => {
     const from = prev.config.readerWidth;
