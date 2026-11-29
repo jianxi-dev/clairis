@@ -50,12 +50,94 @@ pub enum SurfaceShape {
     NewDoc,
 }
 
-/// 单个已登记面：id、默认文件名、项形状。校验器随形状而定。
+/// 面合并策略（声明层；`load_surface` 仍按 `shape` 分派）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeStrategy {
+    ItemsReplace,
+    ByGroup,
+    ObjectMerge,
+    ById,
+}
+
+impl MergeStrategy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MergeStrategy::ItemsReplace => "items-replace",
+            MergeStrategy::ByGroup => "by-group",
+            MergeStrategy::ObjectMerge => "object-merge",
+            MergeStrategy::ById => "by-id",
+        }
+    }
+}
+
+/// 未知项处理策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnknownPolicy {
+    Filter,
+}
+
+impl UnknownPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UnknownPolicy::Filter => "filter",
+        }
+    }
+}
+
+/// 变更生效方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadPolicy {
+    Watcher,
+}
+
+impl ReloadPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReloadPolicy::Watcher => "watcher",
+        }
+    }
+}
+
+/// 默认集合来源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultSource {
+    Embedded,
+}
+
+impl DefaultSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DefaultSource::Embedded => "embedded",
+        }
+    }
+}
+
+/// 快照策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotPolicy {
+    Enabled,
+}
+
+impl SnapshotPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SnapshotPolicy::Enabled => "enabled",
+        }
+    }
+}
+
+/// 单个已登记面：id、默认文件名、项形状与声明式元数据。校验器随形状而定；
+/// 元数据只描述行为，不参与 `load_surface` 分派。
 #[derive(Debug, PartialEq, Eq)]
 pub struct SurfaceSpec {
     pub id: &'static str,
     pub default_file: &'static str,
     pub shape: SurfaceShape,
+    pub merge: MergeStrategy,
+    pub unknown_policy: UnknownPolicy,
+    pub reload: ReloadPolicy,
+    pub default_source: DefaultSource,
+    pub snapshot: SnapshotPolicy,
 }
 
 /// 面登记表（唯一真相源；前端 `SUPPORTED_SURFACES` 由对账测试与本表锁定）。
@@ -64,46 +146,91 @@ pub static SURFACES: &[SurfaceSpec] = &[
         id: "html-toolbar",
         default_file: "html-toolbar.json",
         shape: SurfaceShape::Toolbar,
+        merge: MergeStrategy::ItemsReplace,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
     },
     SurfaceSpec {
         id: "menus",
         default_file: "menus.json",
         shape: SurfaceShape::Menu,
+        merge: MergeStrategy::ByGroup,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
     },
     SurfaceSpec {
         id: "icons",
         default_file: "icons.json",
         shape: SurfaceShape::Icon,
+        merge: MergeStrategy::ObjectMerge,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
     },
     SurfaceSpec {
         id: "capsules",
         default_file: "capsules.json",
         shape: SurfaceShape::Capsule,
+        merge: MergeStrategy::ById,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
     },
     SurfaceSpec {
         id: "reader-presets",
         default_file: "reader-presets.json",
         shape: SurfaceShape::ReaderPreset,
+        merge: MergeStrategy::ById,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
     },
     SurfaceSpec {
         id: "care-scale",
         default_file: "care-scale.json",
         shape: SurfaceShape::CareScale,
+        merge: MergeStrategy::ById,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
     },
     SurfaceSpec {
         id: "pane-modes",
         default_file: "pane-modes.json",
         shape: SurfaceShape::PaneMode,
+        merge: MergeStrategy::ById,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
     },
     SurfaceSpec {
         id: "keybindings",
         default_file: "keybindings.json",
         shape: SurfaceShape::Keybinding,
+        merge: MergeStrategy::ById,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
     },
     SurfaceSpec {
         id: "new-doc",
         default_file: "new-doc.json",
         shape: SurfaceShape::NewDoc,
+        merge: MergeStrategy::ItemsReplace,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
     },
 ];
 
@@ -129,16 +256,7 @@ impl SurfaceShape {
 
 impl SurfaceSpec {
     fn merge_strategy(&self) -> &'static str {
-        match self.shape {
-            SurfaceShape::Toolbar | SurfaceShape::NewDoc => "items-replace",
-            SurfaceShape::Menu => "by-group",
-            SurfaceShape::Icon => "object-merge",
-            SurfaceShape::Capsule
-            | SurfaceShape::ReaderPreset
-            | SurfaceShape::CareScale
-            | SurfaceShape::PaneMode
-            | SurfaceShape::Keybinding => "by-id",
-        }
+        self.merge.as_str()
     }
 
     /// 面元数据：供 `list_data_surfaces` 与后续 loader 共用。
@@ -156,6 +274,10 @@ impl SurfaceSpec {
             path: self.default_file,
             shape: self.shape.as_str(),
             merge: self.merge_strategy(),
+            unknown_policy: self.unknown_policy.as_str(),
+            reload: self.reload.as_str(),
+            default_source: self.default_source.as_str(),
+            snapshot: self.snapshot.as_str(),
             writable: true,
             schema_version: 1,
             example: example.chars().take(400).collect(),
@@ -171,6 +293,10 @@ pub struct SurfaceMeta {
     pub path: &'static str,
     pub shape: &'static str,
     pub merge: &'static str,
+    pub unknown_policy: &'static str,
+    pub reload: &'static str,
+    pub default_source: &'static str,
+    pub snapshot: &'static str,
     pub writable: bool,
     pub schema_version: u32,
     pub example: String,
@@ -3290,11 +3416,242 @@ mod tests {
             assert!(meta.path.ends_with(".json"));
             assert!(!meta.shape.is_empty());
             assert!(!meta.merge.is_empty());
+            assert!(!meta.unknown_policy.is_empty());
+            assert!(!meta.reload.is_empty());
+            assert!(!meta.default_source.is_empty());
+            assert!(!meta.snapshot.is_empty());
             assert!(meta.writable);
             assert_eq!(meta.schema_version, 1);
             assert!(!meta.example.is_empty(), "面 {} 缺示例", meta.id);
             assert!(meta.example.chars().count() <= 400);
         }
+    }
+
+    /// 迁移前 `merge_strategy()` 的 shape 分派（对账基准，独立于登记表字段，
+    /// 手改表值不会带动它，漂移即红）。
+    fn legacy_merge_for_shape(shape: SurfaceShape) -> &'static str {
+        match shape {
+            SurfaceShape::Toolbar | SurfaceShape::NewDoc => "items-replace",
+            SurfaceShape::Menu => "by-group",
+            SurfaceShape::Icon => "object-merge",
+            SurfaceShape::Capsule
+            | SurfaceShape::ReaderPreset
+            | SurfaceShape::CareScale
+            | SurfaceShape::PaneMode
+            | SurfaceShape::Keybinding => "by-id",
+        }
+    }
+
+    #[test]
+    fn 面元数据_merge值等于shape旧映射() {
+        for spec in SURFACES {
+            assert_eq!(
+                spec.merge.as_str(),
+                legacy_merge_for_shape(spec.shape),
+                "面 {} 的 merge 元数据与 shape 实际分派漂移",
+                spec.id
+            );
+            assert_eq!(
+                spec.merge_strategy(),
+                spec.merge.as_str(),
+                "面 {} 的 merge_strategy 必须返回声明字段",
+                spec.id
+            );
+        }
+    }
+
+    #[test]
+    fn 面元数据_五字段非空且缺省值正确() {
+        for spec in SURFACES {
+            assert!(!spec.merge.as_str().is_empty(), "面 {} 缺 merge", spec.id);
+            assert_eq!(spec.unknown_policy.as_str(), "filter", "面 {}", spec.id);
+            assert_eq!(spec.reload.as_str(), "watcher", "面 {}", spec.id);
+            assert_eq!(
+                spec.default_source.as_str(),
+                "embedded",
+                "面 {} 的 defaultSource 必须为 embedded",
+                spec.id
+            );
+            assert_eq!(spec.snapshot.as_str(), "enabled", "面 {}", spec.id);
+        }
+    }
+
+    #[test]
+    fn 面元数据_五个新字段按camelCase派生() {
+        for meta in surface_metas() {
+            let value = serde_json::to_value(&meta).unwrap();
+            for key in [
+                "merge",
+                "unknownPolicy",
+                "reload",
+                "defaultSource",
+                "snapshot",
+            ] {
+                assert!(
+                    value
+                        .get(key)
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| !s.is_empty()),
+                    "面 {} 元数据缺字段 {key}: {value}",
+                    meta.id
+                );
+            }
+            assert_eq!(value["unknownPolicy"], json!("filter"));
+            assert_eq!(value["reload"], json!("watcher"));
+            assert_eq!(value["defaultSource"], json!("embedded"));
+            assert_eq!(value["snapshot"], json!("enabled"));
+        }
+    }
+
+    // ── 每种 merge 类型各一条行为夹具：标签 == 实际 load_surface 行为 ──
+
+    #[test]
+    fn 对账_items_replace_工具条覆盖即全量替换() {
+        let dir = temp_base("merge_meta_toolbar");
+        let base = dir.path();
+        materialize(toolbar_spec(), base);
+        write_user(
+            base,
+            r#"{"htmlToolbarItems":["format-bold","format-italic"]}"#,
+        );
+        let loaded = load_surface(toolbar_spec(), base);
+        assert_eq!(toolbar_spec().merge.as_str(), "items-replace");
+        assert_eq!(
+            item_ids(&loaded.items),
+            vec!["format-bold", "format-italic"]
+        );
+        assert_eq!(loaded.warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn 对账_by_group_菜单同组整体替换且他组保留() {
+        let dir = temp_base("merge_meta_menu");
+        let base = dir.path();
+        let defaults = materialize(menus_spec(), base);
+        let default_pane = group_ids(&defaults, "pane-header");
+        let default_export = group_ids(&defaults, "export-submenu");
+        assert!(default_pane.len() > 2);
+        write_menus_user(
+            base,
+            r#"{"items":[
+                {"id":"pane-new-file","group":"pane-header"},
+                {"id":"pane-share","group":"pane-header"}
+            ]}"#,
+        );
+        let loaded = load_surface(menus_spec(), base);
+        assert_eq!(menus_spec().merge.as_str(), "by-group");
+        assert_eq!(
+            group_ids(&loaded.items, "pane-header"),
+            vec!["pane-new-file", "pane-share"],
+            "同组覆盖应整体替换该组"
+        );
+        assert_eq!(
+            group_ids(&loaded.items, "export-submenu"),
+            default_export,
+            "未覆盖的组必须保留默认"
+        );
+    }
+
+    #[test]
+    fn 对账_object_merge_图标覆盖逐键深合并() {
+        let dir = temp_base("merge_meta_icon");
+        let base = dir.path();
+        let defaults = materialize(icons_spec(), base);
+        let default_close = defaults
+            .iter()
+            .find(|i| i.get("key").and_then(|v| v.as_str()) == Some("close"))
+            .expect("默认 close 图标");
+        let default_close_s = default_close.get("s").cloned();
+        assert!(default_close_s.is_some(), "默认 close 须带 s 路径");
+        write_icons_user(base, r#"{"items":{"close":{"label":"关窗"}}}"#);
+        let loaded = load_surface(icons_spec(), base);
+        assert_eq!(icons_spec().merge.as_str(), "object-merge");
+        let close = loaded
+            .items
+            .iter()
+            .find(|i| i.get("key").and_then(|v| v.as_str()) == Some("close"))
+            .expect("close 必在有效集合");
+        assert_eq!(close.get("label").and_then(|v| v.as_str()), Some("关窗"));
+        assert_eq!(
+            close.get("s").cloned(),
+            default_close_s,
+            "未覆盖的路径字段必须由深合并保留"
+        );
+        assert_eq!(loaded.items.len(), defaults.len());
+    }
+
+    #[test]
+    fn 对账_by_id_胶囊覆盖按id深合并且清单即集合() {
+        let dir = temp_base("merge_meta_capsule");
+        let base = dir.path();
+        let defaults = materialize(capsules_spec(), base);
+        let default_bold = defaults
+            .iter()
+            .find(|i| i.get("id").and_then(|v| v.as_str()) == Some("format-bold"))
+            .expect("默认 format-bold 胶囊")
+            .clone();
+        write_capsules_user(base, r#"{"items":[{"id":"format-bold","label":"粗体"}]}"#);
+        let loaded = load_surface(capsules_spec(), base);
+        assert_eq!(capsules_spec().merge.as_str(), "by-id");
+        assert_eq!(loaded.items.len(), 1, "覆盖清单即有效集合，未列项不补回");
+        let bold = &loaded.items[0];
+        assert_eq!(bold.get("label").and_then(|v| v.as_str()), Some("粗体"));
+        assert_eq!(
+            bold.get("icon"),
+            default_bold.get("icon"),
+            "同 id 未覆盖字段必须由深合并保留"
+        );
+        assert_eq!(bold.get("order"), default_bold.get("order"));
+    }
+
+    #[test]
+    fn 迁移前_load_all输出与逐面加载及内嵌默认严格一致() {
+        let dir = temp_base("load_all_merge_meta");
+        let base = dir.path();
+        let loaded = load_all(base);
+        assert_eq!(loaded.len(), SURFACES.len());
+        for (load, spec) in loaded.iter().zip(SURFACES) {
+            let single = load_surface(spec, base);
+            assert_eq!(load.id, single.id);
+            assert_eq!(load.items, single.items, "面 {} load_all 项漂移", spec.id);
+            assert_eq!(
+                load.warnings, single.warnings,
+                "面 {} load_all 告警漂移",
+                spec.id
+            );
+            assert_eq!(
+                load.items,
+                embedded_defaults_json(spec),
+                "面 {} 空覆盖时应等于内嵌默认",
+                spec.id
+            );
+        }
+    }
+
+    #[test]
+    fn 迁移前_改错merge元数据不影响load_surface输出() {
+        let dir = temp_base("merge_meta_wrong");
+        let base = dir.path();
+        let real = menus_spec();
+        let wrong = SurfaceSpec {
+            id: real.id,
+            default_file: real.default_file,
+            shape: real.shape,
+            merge: MergeStrategy::ById,
+            unknown_policy: UnknownPolicy::Filter,
+            reload: ReloadPolicy::Watcher,
+            default_source: DefaultSource::Embedded,
+            snapshot: SnapshotPolicy::Enabled,
+        };
+        write_menus_user(
+            base,
+            r#"{"items":[{"id":"pane-new-file","group":"pane-header"}]}"#,
+        );
+        let expected = load_surface(real, base);
+        let actual = load_surface(&wrong, base);
+        assert_eq!(actual.id, expected.id);
+        assert_eq!(actual.items, expected.items);
+        assert_eq!(actual.warnings, expected.warnings);
     }
 
     #[test]
@@ -3324,11 +3681,7 @@ mod tests {
 
     #[test]
     fn 默认菜单_action_全部在命令目录() {
-        let menus = embedded_json(&SurfaceSpec {
-            id: "menus",
-            default_file: "menus.json",
-            shape: SurfaceShape::Menu,
-        });
+        let menus = embedded_json(menus_spec());
         let value: Value = serde_json::from_str(menus).unwrap();
         let missing: Vec<String> = value
             .get("items")
