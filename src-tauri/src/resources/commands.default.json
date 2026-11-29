@@ -252,6 +252,300 @@
       "label": "脱离为小窗",
       "icon": "export",
       "scope": "pane"
+    },
+    {
+      "id": "quick-open",
+      "label": "快速打开",
+      "icon": "search",
+      "scope": "global"
+    },
+    {
+      "id": "toggle-reading-rail",
+      "label": "阅读空间",
+      "icon": "chevronLeft",
+      "scope": "global"
+    },
+    {
+      "id": "toggle-rail-pin",
+      "label": "固定 / 取消固定左边栏",
+      "icon": "pin",
+      "scope": "global"
+    },
+    {
+      "id": "toggle-rail-pin-hidden",
+      "label": "左边栏固定隐藏 / 取消",
+      "icon": "pinOff",
+      "scope": "global"
+    },
+    {
+      "id": "open-grid",
+      "label": "网格概览",
+      "icon": "grid",
+      "scope": "global"
+    },
+    {
+      "id": "toggle-ai-overlay",
+      "label": "AI 快捷浮层",
+      "icon": "sparkle",
+      "scope": "global"
+    },
+    {
+      "id": "toggle-ai-form",
+      "label": "AI 小窗·停靠",
+      "icon": "sparkle",
+      "scope": "global"
+    },
+    {
+      "id": "open-settings",
+      "label": "设置",
+      "icon": "settings",
+      "scope": "global"
+    },
+    {
+      "id": "toggle-preview",
+      "label": "悬浮预览开关",
+      "icon": "eye",
+      "scope": "global"
+    },
+    {
+      "id": "toggle-property-bar",
+      "label": "属性面板显隐",
+      "icon": "docPropertyVariant",
+      "scope": "global"
+    },
+    {
+      "id": "toggle-shortcuts",
+      "label": "快捷键总览",
+      "icon": "keyboardHints",
+      "scope": "global"
+    },
+    {
+      "id": "dismiss-layer",
+      "label": "层级关闭",
+      "icon": "close",
+      "scope": "global"
+    },
+    {
+      "id": "filter-type",
+      "label": "类型过滤",
+      "icon": "search",
+      "scope": "global"
+    },
+    {
+      "id": "cycle-editor-mode",
+      "label": "循环预览 / 编辑 / 源码",
+      "icon": "code",
+      "scope": "pane"
+    },
+    {
+      "id": "toggle-pdf-toolbar",
+      "label": "PDF 按钮栏固定显示 / 隐藏",
+      "icon": "pin",
+      "scope": "pane"
+    },
+    {
+      "id": "open-file",
+      "label": "打开",
+      "icon": "folder",
+      "scope": "global"
+    },
+    {
+      "id": "save-file",
+      "label": "保存",
+      "icon": "file",
+      "scope": "global"
+    },
+    {
+      "id": "new-tab",
+      "label": "新页签",
+      "icon": "plus",
+      "scope": "global"
+    },
+    {
+      "id": "toggle-pin-file",
+      "label": "收藏",
+      "icon": "heart",
+      "scope": "global"
+    },
+    {
+      "id": "open-selected",
+      "label": "打开选中",
+      "icon": "enterKey",
+      "scope": "pane"
+    },
+    {
+      "id": "toggle-fullscreen-pane",
+      "label": "全屏当前格",
+      "icon": "expand",
+      "scope": "pane"
+    },
+    {
+      "id": "toggle-reading-mode",
+      "label": "沉浸",
+      "icon": "immersive",
+      "scope": "global"
+    },
+    {
+      "id": "grid-move-vertical",
+      "label": "上下整行",
+      "icon": "arrowUp",
+      "scope": "pane"
+    },
+    {
+      "id": "grid-move-horizontal",
+      "label": "行内左右",
+      "icon": "width",
+      "scope": "pane"
+    },
+    {
+      "id": "grid-page",
+      "label": "整页",
+      "icon": "chevronDown",
+      "scope": "pane"
+    },
+    {
+      "id": "grid-edge",
+      "label": "首尾",
+      "icon": "home",
+      "scope": "pane"
+    },
+    {
+      "id": "grid-open",
+      "label": "打开",
+      "icon": "enterKey",
+      "scope": "pane"
+    },
+    {
+      "id": "grid-search",
+      "label": "搜索",
+      "icon": "search",
+      "scope": "pane"
+    },
+    {
+      "id": "show-card-numbers",
+      "label": "显示编号",
+      "icon": "keyboardHints",
+      "scope": "pane"
+    },
+    {
+      "id": "open-card",
+      "label": "当前格打开",
+      "icon": "enterKey",
+      "scope": "pane"
+    },
+    {
+      "id": "split-card-right",
+      "label": "右分打开",
+      "icon": "splitRight",
+      "scope": "pane"
+    },
+    {
+      "id": "split-card-down",
+      "label": "下分打开",
+      "icon": "splitDown",
+      "scope": "pane"
+    },
+    {
+      "id": "ai-study-page",
+      "label": "生成学习页",
+      "icon": "sparkle",
+      "scope": "global"
+    },
+    {
+      "id": "ai-quick-capture",
+      "label": "快速捕获",
+      "icon": "sparkle",
+      "scope": "global"
+    },
+    {
+      "id": "media-toggle-play",
+      "label": "播放 / 暂停",
+      "icon": "play",
+      "scope": "pane"
+    },
+    {
+      "id": "media-seek-back",
+      "label": "快退 5s",
+      "icon": "prev",
+      "scope": "pane"
+    },
+    {
+      "id": "media-seek-forward",
+      "label": "快进 5s",
+      "icon": "next",
+      "scope": "pane"
+    },
+    {
+      "id": "media-volume-up",
+      "label": "音量 +",
+      "icon": "volume",
+      "scope": "pane"
+    },
+    {
+      "id": "media-volume-down",
+      "label": "音量 −",
+      "icon": "volume",
+      "scope": "pane"
+    },
+    {
+      "id": "media-toggle-fullscreen",
+      "label": "全屏",
+      "icon": "fullscreen",
+      "scope": "pane"
+    },
+    {
+      "id": "media-toggle-mute",
+      "label": "静音",
+      "icon": "volumeMute",
+      "scope": "pane"
+    },
+    {
+      "id": "media-prev-next",
+      "label": "上一集 / 下一集",
+      "icon": "playlist",
+      "scope": "pane"
+    },
+    {
+      "id": "media-cycle-loop",
+      "label": "循环模式",
+      "icon": "loopPlaylist",
+      "scope": "pane"
+    },
+    {
+      "id": "media-next-subtitle",
+      "label": "字幕轨道",
+      "icon": "subtitle",
+      "scope": "pane"
+    },
+    {
+      "id": "media-toggle-subtitle-position",
+      "label": "字幕上 / 下",
+      "icon": "subtitle",
+      "scope": "pane"
+    },
+    {
+      "id": "media-timestamp-note",
+      "label": "时间戳笔记",
+      "icon": "timestampNote",
+      "scope": "pane"
+    },
+    {
+      "id": "doc-menu-pick",
+      "label": "文档链接菜单直选",
+      "icon": "enterKey",
+      "scope": "pane"
+    },
+    {
+      "id": "tag-menu-pick",
+      "label": "标签建议菜单直选",
+      "icon": "enterKey",
+      "scope": "pane"
+    },
+    {
+      "id": "search-row-pick",
+      "label": "搜索结果直选",
+      "icon": "enterKey",
+      "scope": "pane"
     }
   ]
 }

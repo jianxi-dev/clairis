@@ -6,15 +6,15 @@
 
 ## 1. 键位面（expand）
 
-- [ ] 1.1 键位面登记 + 默认集迁面 + 显示同源
-  - 新增 `src-tauri/src/resources/keybindings.default.json`：67 条默认键位（id/keys/command/family/label/core/decision/remappable），默认值与 `SHORTCUTS` 逐条一致
+- [x] 1.1 键位面登记 + 默认集迁面 + 显示同源
+  - 新增 `src-tauri/src/resources/keybindings.default.json`：62 条默认键位（id/keys/command/context/kind/family/label/core/decision/implemented/remappable），默认值与 `SHORTCUTS` 逐条一致
   - `src-tauri/src/surfaces.rs`：`SurfaceShape::Keybinding` + 登记 + `validate_keybinding_item`（command ∈ 命令目录、同 `(scope,context)` 重复 chord、三修饰键）；`embedded_json` 分支
-  - `src-tauri/src/resources/commands.default.json`：补全 67 条键位引用的 App/网格/媒体/局部命令 id（本票只登记，执行体随 2.x 接线）
+  - `src-tauri/src/resources/commands.default.json`：补全 62 条键位引用的 App/网格/媒体/局部命令 id（本票只登记，执行体随 2.x 接线）
   - `src/lib/dataSurfaces/loader.ts`：`KeybindingSpec` + 归一化；`SUPPORTED_SURFACES` 与 Rust 表对账
   - `src/lib/keybindings/resolver.ts`：键位串解析（修饰键/字母/数字/命名键/区间/备选）→ chord 集合；`resolveShortcut` / `matchesChord`
   - `src/lib/shortcuts.ts`：`SHORTCUTS` 改由面派生（expand 期保留代码默认作回落）；总览/设置/tooltip 消费方式不变
   - 接线归属：本票完成面→前端加载器→显示消费的整条接线；派发接线由 2.x 各自负责
-  - 守护：`cargo test` 面登记/校验/命令 id 齐全；`vitest` 解析器；e2e 改 label 后总览文案变化；默认 67 条显示不变
+  - 守护：`cargo test` 面登记/校验/命令 id 齐全；`vitest` 解析器；e2e 改 label 后总览文案变化；默认 62 条显示不变
   - **数据面**: 规格,存储,校验,桥接,消费
 
 ## 2. 派发迁移（migrate）

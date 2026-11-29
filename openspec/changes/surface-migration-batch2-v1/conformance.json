@@ -7,9 +7,9 @@
       "anchors": [
         {
           "id": "A-1.1",
-          "claim": "67 条默认键位由数据面提供",
+          "claim": "62 条默认键位由数据面提供",
           "kind": "exact",
-          "assert": "`keybindings` 面返回 67 项，id 集合与迁移前 `SHORTCUTS` 逐条相等（含 global-quick-open）",
+          "assert": "`keybindings` 面返回 62 项，id 集合与迁移前 `SHORTCUTS` 逐条相等（含 global-quick-open）",
           "source": "计划 §3 M4 / 实测 src/lib/shortcuts.ts:68"
         },
         {
@@ -36,7 +36,7 @@
           "id": "A-2.2",
           "claim": "默认键位组合不变",
           "kind": "exact",
-          "assert": "未改文件时 67 条键位串与迁移前逐条相等（如 global-quick-open=`⌘P`、file-save=`⌘S`、media-mute=`M`）",
+          "assert": "未改文件时 62 条键位串与迁移前逐条相等（如 global-quick-open=`⌘P`、file-save=`⌘S`、media-mute=`M`）",
           "source": "navigation 快捷键家族"
         }
       ]

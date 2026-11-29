@@ -189,6 +189,12 @@ function menuItems() {
     : cloneJson(DEFAULT_MENU_ITEMS);
 }
 
+// 键位面：未注入时返回空数组，应用回落代码默认 62 条（既有 e2e 计数断言不变）。
+function keybindingItems() {
+  var override = window.__biaoyue_keybindings__;
+  return Array.isArray(override) ? cloneJson(override) : [];
+}
+
 function surfaceItems() {
   var override = window.__biaoyue_surface_items__;
   return Array.isArray(override)
@@ -622,6 +628,7 @@ function mockInvoke(cmd, args) {
       { id: "reader-presets", items: readerPresets(), warnings: [] },
       { id: "care-scale", items: careScaleItems(), warnings: [] },
       { id: "pane-modes", items: paneModes(), warnings: [] },
+      { id: "keybindings", items: keybindingItems(), warnings: [] },
     ];
   }
   if (cmd === "list_extensions") {

@@ -1,0 +1,819 @@
+{
+  "id": "keybindings",
+  "items": [
+    {
+      "id": "global-quick-open",
+      "keys": {
+        "global": "⌘P"
+      },
+      "command": "quick-open",
+      "kind": "chord",
+      "family": "global",
+      "label": "快速打开",
+      "core": true,
+      "implemented": true,
+      "remappable": true,
+      "decision": "页签 / 最近文件 / 命令；统一文件面板见 B-3"
+    },
+    {
+      "id": "global-reading-rail",
+      "keys": {
+        "global": "⌘\\"
+      },
+      "command": "toggle-reading-rail",
+      "kind": "chord",
+      "family": "global",
+      "label": "阅读空间",
+      "core": true,
+      "implemented": true,
+      "remappable": true,
+      "decision": "折叠态不切沉浸阅读（⌘⇧F 专责）"
+    },
+    {
+      "id": "global-rail-pin",
+      "keys": {
+        "global": "⌘⌥\\"
+      },
+      "command": "toggle-rail-pin",
+      "kind": "chord",
+      "family": "global",
+      "label": "固定 / 取消固定左边栏",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "global-rail-pin-hidden",
+      "keys": {
+        "global": "⌘⇧X"
+      },
+      "command": "toggle-rail-pin-hidden",
+      "kind": "chord",
+      "family": "global",
+      "label": "左边栏固定隐藏 / 取消",
+      "core": false,
+      "implemented": true,
+      "remappable": true,
+      "decision": "网格概览/门户下同样生效，不被场景门拦截（#924）"
+    },
+    {
+      "id": "global-grid",
+      "keys": {
+        "global": "⌘⇧\\"
+      },
+      "command": "open-grid",
+      "kind": "chord",
+      "family": "global",
+      "label": "网格概览",
+      "core": true,
+      "implemented": true,
+      "remappable": true,
+      "decision": "旧右侧栏切换已移除，归网格概览"
+    },
+    {
+      "id": "global-ai-overlay",
+      "keys": {
+        "global": "⌘K"
+      },
+      "command": "toggle-ai-overlay",
+      "kind": "chord",
+      "family": "global",
+      "label": "AI 快捷浮层",
+      "core": true,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "global-ai-bubble",
+      "keys": {
+        "global": "⌘⇧A"
+      },
+      "command": "toggle-ai-form",
+      "kind": "chord",
+      "family": "global",
+      "label": "AI 小窗·停靠",
+      "core": true,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "global-settings",
+      "keys": {
+        "global": "⌘,"
+      },
+      "command": "open-settings",
+      "kind": "chord",
+      "family": "global",
+      "label": "设置",
+      "core": true,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "global-preview-toggle",
+      "keys": {
+        "global": "⌘⇧V"
+      },
+      "command": "toggle-preview",
+      "kind": "chord",
+      "family": "global",
+      "label": "悬浮预览开关",
+      "core": false,
+      "implemented": true,
+      "remappable": true,
+      "decision": "旧向下分屏让位 ⌘⌥↓"
+    },
+    {
+      "id": "global-doc-property-toggle",
+      "keys": {
+        "global": "⌘⇧Y"
+      },
+      "command": "toggle-property-bar",
+      "kind": "chord",
+      "family": "global",
+      "label": "属性面板显隐",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "global-shortcuts",
+      "keys": {
+        "global": "?"
+      },
+      "command": "toggle-shortcuts",
+      "kind": "chord",
+      "family": "global",
+      "label": "快捷键总览",
+      "core": true,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "global-escape",
+      "keys": {
+        "global": "Esc"
+      },
+      "command": "dismiss-layer",
+      "kind": "chord",
+      "family": "global",
+      "label": "层级关闭",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "type-filter-markdown",
+      "keys": {
+        "global": "⌥1"
+      },
+      "command": "filter-type",
+      "kind": "chord",
+      "family": "typeFilter",
+      "label": "Markdown",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "type-filter-html",
+      "keys": {
+        "global": "⌥2"
+      },
+      "command": "filter-type",
+      "kind": "chord",
+      "family": "typeFilter",
+      "label": "HTML",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "type-filter-text",
+      "keys": {
+        "global": "⌥3"
+      },
+      "command": "filter-type",
+      "kind": "chord",
+      "family": "typeFilter",
+      "label": "文本",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "type-filter-pdf",
+      "keys": {
+        "global": "⌥4"
+      },
+      "command": "filter-type",
+      "kind": "chord",
+      "family": "typeFilter",
+      "label": "PDF",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "type-filter-video",
+      "keys": {
+        "global": "⌥5"
+      },
+      "command": "filter-type",
+      "kind": "chord",
+      "family": "typeFilter",
+      "label": "视频",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "type-filter-image",
+      "keys": {
+        "global": "⌥6"
+      },
+      "command": "filter-type",
+      "kind": "chord",
+      "family": "typeFilter",
+      "label": "图片",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "type-filter-code",
+      "keys": {
+        "global": "⌥7"
+      },
+      "command": "filter-type",
+      "kind": "chord",
+      "family": "typeFilter",
+      "label": "代码",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "type-filter-audio",
+      "keys": {
+        "global": "⌥8"
+      },
+      "command": "filter-type",
+      "kind": "chord",
+      "family": "typeFilter",
+      "label": "音频",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "type-filter-all",
+      "keys": {
+        "global": "⌥0"
+      },
+      "command": "filter-type",
+      "kind": "chord",
+      "family": "typeFilter",
+      "label": "全部",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "mode-cycle",
+      "keys": {
+        "global": "⌘⇧M"
+      },
+      "command": "cycle-editor-mode",
+      "kind": "chord",
+      "family": "mode",
+      "label": "循环预览 / 编辑 / 源码",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "mode-pdf-toolbar-pin",
+      "keys": {
+        "global": "⌘⇧D"
+      },
+      "command": "toggle-pdf-toolbar",
+      "kind": "chord",
+      "family": "mode",
+      "label": "PDF 按钮栏固定显示 / 隐藏",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "file-open",
+      "keys": {
+        "global": "⌘O"
+      },
+      "command": "open-file",
+      "kind": "chord",
+      "family": "file",
+      "label": "打开",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "file-save",
+      "keys": {
+        "global": "⌘S"
+      },
+      "command": "save-file",
+      "kind": "chord",
+      "family": "file",
+      "label": "保存",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "file-new",
+      "keys": {
+        "global": "⌘N"
+      },
+      "command": "new-file",
+      "kind": "chord",
+      "family": "file",
+      "label": "新建",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "file-new-tab",
+      "keys": {
+        "global": "⌘T"
+      },
+      "command": "new-tab",
+      "kind": "chord",
+      "family": "file",
+      "label": "新页签",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "file-close-tab",
+      "keys": {
+        "global": "⌘W"
+      },
+      "command": "closeTab",
+      "kind": "chord",
+      "family": "file",
+      "label": "关页签 / 格",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "file-pin",
+      "keys": {
+        "global": "⌘⇧P"
+      },
+      "command": "toggle-pin-file",
+      "kind": "chord",
+      "family": "file",
+      "label": "收藏",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "workspace-open-selected",
+      "keys": {
+        "global": "⌘↵"
+      },
+      "command": "open-selected",
+      "kind": "chord",
+      "family": "workspace",
+      "label": "打开选中",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "workspace-split-right",
+      "keys": {
+        "global": "⌘⌥→"
+      },
+      "command": "splitRight",
+      "kind": "chord",
+      "family": "workspace",
+      "label": "右分",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "workspace-split-down",
+      "keys": {
+        "global": "⌘⌥↓"
+      },
+      "command": "splitDown",
+      "kind": "chord",
+      "family": "workspace",
+      "label": "下分",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "workspace-fullscreen",
+      "keys": {
+        "global": "⌘⇧↵"
+      },
+      "command": "toggle-fullscreen-pane",
+      "kind": "chord",
+      "family": "workspace",
+      "label": "全屏当前格",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "workspace-immersive",
+      "keys": {
+        "global": "⌘⇧F"
+      },
+      "command": "toggle-reading-mode",
+      "kind": "chord",
+      "family": "workspace",
+      "label": "沉浸",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "nav-vertical",
+      "keys": {
+        "global": "j/k"
+      },
+      "command": "grid-move-vertical",
+      "kind": "chord",
+      "family": "navigation",
+      "label": "上下整行",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "nav-horizontal",
+      "keys": {
+        "global": "h/l"
+      },
+      "command": "grid-move-horizontal",
+      "kind": "chord",
+      "family": "navigation",
+      "label": "行内左右",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "nav-page",
+      "keys": {
+        "global": "PageUp/PageDown"
+      },
+      "command": "grid-page",
+      "kind": "chord",
+      "family": "navigation",
+      "label": "整页",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "nav-edge",
+      "keys": {
+        "global": "Home/End"
+      },
+      "command": "grid-edge",
+      "kind": "chord",
+      "family": "navigation",
+      "label": "首尾",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "nav-open",
+      "keys": {
+        "global": "Enter"
+      },
+      "command": "grid-open",
+      "kind": "chord",
+      "family": "navigation",
+      "label": "打开",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "nav-search",
+      "keys": {
+        "global": "/"
+      },
+      "command": "grid-search",
+      "kind": "chord",
+      "family": "navigation",
+      "label": "搜索",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "card-show-numbers",
+      "keys": {
+        "global": "按住 ⌘"
+      },
+      "command": "show-card-numbers",
+      "kind": "hold",
+      "family": "card",
+      "label": "显示编号",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "card-open",
+      "keys": {
+        "global": "⌘1–9"
+      },
+      "command": "open-card",
+      "kind": "chord",
+      "family": "card",
+      "label": "当前格打开",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "card-split-right",
+      "keys": {
+        "global": "⌘⇧1–9"
+      },
+      "command": "split-card-right",
+      "kind": "chord",
+      "family": "card",
+      "label": "右分打开",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "card-split-down",
+      "keys": {
+        "global": "⌘⌥1–9"
+      },
+      "command": "split-card-down",
+      "kind": "chord",
+      "family": "card",
+      "label": "下分打开",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "ai-study-page",
+      "keys": {
+        "global": "⌘⇧E"
+      },
+      "command": "ai-study-page",
+      "kind": "chord",
+      "family": "ai",
+      "label": "生成学习页",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "ai-translate",
+      "keys": {
+        "global": "⌘⇧T"
+      },
+      "command": "ai-translate",
+      "kind": "chord",
+      "family": "ai",
+      "label": "翻译",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "ai-quick-capture",
+      "keys": {
+        "global": "⌘⇧."
+      },
+      "command": "ai-quick-capture",
+      "kind": "chord",
+      "family": "ai",
+      "label": "快速捕获",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-play-pause",
+      "keys": {
+        "global": "空格"
+      },
+      "command": "media-toggle-play",
+      "kind": "chord",
+      "family": "media",
+      "label": "播放 / 暂停",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-seek-back",
+      "keys": {
+        "global": "←"
+      },
+      "command": "media-seek-back",
+      "kind": "chord",
+      "family": "media",
+      "label": "快退 5s",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-seek-forward",
+      "keys": {
+        "global": "→"
+      },
+      "command": "media-seek-forward",
+      "kind": "chord",
+      "family": "media",
+      "label": "快进 5s",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-volume-up",
+      "keys": {
+        "global": "↑"
+      },
+      "command": "media-volume-up",
+      "kind": "chord",
+      "family": "media",
+      "label": "音量 +",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-volume-down",
+      "keys": {
+        "global": "↓"
+      },
+      "command": "media-volume-down",
+      "kind": "chord",
+      "family": "media",
+      "label": "音量 −",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-fullscreen",
+      "keys": {
+        "global": "F"
+      },
+      "command": "media-toggle-fullscreen",
+      "kind": "chord",
+      "family": "media",
+      "label": "全屏",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-mute",
+      "keys": {
+        "global": "M"
+      },
+      "command": "media-toggle-mute",
+      "kind": "chord",
+      "family": "media",
+      "label": "静音",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-prev-next",
+      "keys": {
+        "global": "N / P"
+      },
+      "command": "media-prev-next",
+      "kind": "chord",
+      "family": "media",
+      "label": "上一集 / 下一集",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-loop",
+      "keys": {
+        "global": "L"
+      },
+      "command": "media-cycle-loop",
+      "kind": "chord",
+      "family": "media",
+      "label": "循环模式",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-subtitle-track",
+      "keys": {
+        "global": "C"
+      },
+      "command": "media-next-subtitle",
+      "kind": "chord",
+      "family": "media",
+      "label": "字幕轨道",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-subtitle-position",
+      "keys": {
+        "global": "X"
+      },
+      "command": "media-toggle-subtitle-position",
+      "kind": "chord",
+      "family": "media",
+      "label": "字幕上 / 下",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "media-timestamp-note",
+      "keys": {
+        "global": "T"
+      },
+      "command": "media-timestamp-note",
+      "kind": "chord",
+      "family": "media",
+      "label": "时间戳笔记",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "local-doc-menu-pick",
+      "keys": {
+        "local": "⌘1–9"
+      },
+      "command": "doc-menu-pick",
+      "kind": "chord",
+      "family": "local",
+      "label": "文档链接菜单直选",
+      "core": false,
+      "implemented": true,
+      "remappable": true,
+      "context": "属性面板 [[ 文档菜单打开"
+    },
+    {
+      "id": "local-tag-menu-pick",
+      "keys": {
+        "local": "⌘1–9"
+      },
+      "command": "tag-menu-pick",
+      "kind": "chord",
+      "family": "local",
+      "label": "标签建议菜单直选",
+      "core": false,
+      "implemented": true,
+      "remappable": true,
+      "context": "属性面板标签建议菜单打开"
+    },
+    {
+      "id": "local-search-row-pick",
+      "keys": {
+        "local": "⌘1–9"
+      },
+      "command": "search-row-pick",
+      "kind": "chord",
+      "family": "local",
+      "label": "搜索结果直选",
+      "core": false,
+      "implemented": true,
+      "remappable": true,
+      "context": "搜索浮窗打开且焦点在浮窗内"
+    }
+  ]
+}

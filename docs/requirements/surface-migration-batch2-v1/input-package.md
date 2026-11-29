@@ -13,7 +13,7 @@
 
 ## 一手证据
 
-- 键位注册表 67 条：`src/lib/shortcuts.ts:68-541`；显示消费 `ShortcutOverlay.tsx`、`SettingsView.tsx`、`menu-shortcuts.ts`。
+- 键位注册表 62 条：`src/lib/shortcuts.ts:77-550`；显示消费 `ShortcutOverlay.tsx`、`SettingsView.tsx`、`menu-shortcuts.ts`。
 - 实际派发：`src/App.tsx:587-984`（App 层）；`src/components/GridView.tsx:354-500`（j/k/h/l/Home/End/PageUp/PageDown/Enter/⌘1–9）；`src/components/Content/VideoPlayer.tsx:1155-1195`（Artplayer `hotkey.add`）；`src/components/Content/SuggestMenu.tsx:82`、`SearchReplacePanel.tsx:608`、`DocPropertyBar.tsx:1999`（局部 ⌘1–9）。
 - 命令目录 42 条：`src-tauri/src/resources/commands.default.json`；缺 `open-file / save-file / new-tab / close-tab / toggle-*` 等 App 级命令。
 - 导出子菜单 6 项：`src-tauri/src/resources/menus.default.json`（`export-submenu`）；校验 `src-tauri/src/surfaces.rs:520-530`（`menu_action_allowed`）。
@@ -26,7 +26,7 @@
 2. **计划 export-menu 面 vs DS-5**：DS-5 明定 `menus` 覆盖导出子菜单；新建 `export-menu` 面会形成双真相。裁决：复用 `menus`，只补证明与拒绝用例。
 3. **计划「替代 newDocVisible」vs P-2**：`newDocVisible` 是 `propertyBar` 配置键，P-2 明定全局设置。裁决：暂缓迁面，保留原键。
 4. **计划 M3 文件名单过时**：`slots.ts` / `paneHeaderMenu.ts` 已无常量。裁决：按真实存量重定扫描名单与基线。
-5. **M4 范围**：原建议仅 App 层；维护者裁定全做（67 条全部可重映射）。
+5. **M4 范围**：原建议仅 App 层；维护者裁定全做（62 条全部可重映射）。
 
 ## 验收锚点
 
