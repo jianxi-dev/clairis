@@ -3,7 +3,6 @@
 ## Purpose
 
 把「交付品质」落成可机检的门禁与条款：设计 token 正反向对账与语义色对比度（UQ-1）；四条交互条款及守护（UQ-2）；UI 交付三件证据（UQ-3）；门禁在 pre-commit、交付前验证与 CI 三处接线（UQ-4）。用户可感知的结果是：新写的裸色值、原生对话框、1px 横线与不可点控件都有统一判据，配色与可读性不再靠肉眼验收。
-
 ## Requirements
 ### Requirement: UQ-1 设计 token 门禁
 
@@ -95,4 +94,33 @@ UI 交付 PR SHALL 附三件证据：① 明/暗 × 1280/400 截图对，标关�
 
 - **WHEN** 查看 `spec.md` §8
 - **THEN** 该节 SHALL 不再写「不机检 §7 判据」，改为指向 §7.8 与 `interaction.md`
+
+### Requirement: UQ-5 样式层 px 字面量纪律
+
+`src/styles/` 下的 CSS SHALL 以设计刻度 token 取代 px 字面量，并以基线栅栏锁定存量。首期 SHALL 落地 `--space-4` / `--space-8` 两个间距 token（值 SHALL 与 `docs/design/system/spec.md` §3 逐字一致），并 SHALL 将样式层「间距类」与「圆角类」的 `4px` / `8px` 字面量替换为对应 token 引用。替换 SHALL 值等价：同一元素在替换前后 `padding` / `gap` / `border-radius` 的计算值 SHALL 相等。栅栏 SHALL 覆盖 `src/**/*.css` 并排除 `src/styles/tokens.css`；样式层 px 总量、任一分类计数、以及新增含 px 的 CSS 文件 SHALL NOT 超过基线。TS/TSX 内联 px SHALL 只进报告，不设栅栏。
+
+#### Scenario: 新增 px 字面量被拒
+
+- **WHEN** 在任一 `src/styles/*.css` 声明里新增一处 `padding: 4px`
+- **THEN** `node scripts/check-px.mjs` SHALL 退 1，并打印该 `file:line`
+
+#### Scenario: 基线只减不增
+
+- **WHEN** 样式层总量高于 `scripts/px-baseline.json` 的 `total`
+- **THEN** 栅栏 SHALL 退 1；`--update-baseline` 在总量上升时 SHALL 拒写并退 1
+
+#### Scenario: token 值等价
+
+- **WHEN** 对任一被替换元素读取 `getComputedStyle` 的 `padding` / `gap` / `border-radius`
+- **THEN** 计算值 SHALL 等于替换前的字面量（如 `4px`），不得出现 `var(...)` 未解析或空值
+
+#### Scenario: 门禁接线在位
+
+- **WHEN** 查看 `scripts/verify.sh`、`.github/workflows/ci.yml` 与 `.husky/pre-commit`
+- **THEN** 三者 SHALL 分别含「3g. Px Gate」段、`check-px` 步骤与 `check-px` 快速档调用
+
+#### Scenario: token 键集对账不回退
+
+- **WHEN** 运行 `node scripts/check-tokens.mjs`
+- **THEN** A/B/C SHALL 全绿（`tokens.ts` 键集包含 `space-4` / `space-8`，且无异味对比度回退）
 
