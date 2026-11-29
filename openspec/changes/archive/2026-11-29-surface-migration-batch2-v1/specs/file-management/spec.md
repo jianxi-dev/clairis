@@ -9,6 +9,11 @@
 - **WHEN** 用户按 `Cmd+N` 且未配置模板
 - **THEN** 应用 SHALL 打开一个初始内容只含 title/created/updated 三项 frontmatter 的新建编辑页，SHALL NOT 含正文文案
 
+#### Scenario: 新建为纯空白页
+
+- **WHEN** 用户按 `Cmd+N` 且未配置模板
+- **THEN** 应用 SHALL 打开一个只含 title/created/updated 三项 frontmatter 的新建编辑页，SHALL NOT 插入正文问候语或模板内容（原「纯空白页」行为已由最小 frontmatter 取代）
+
 #### Scenario: 配置模板后套用
 
 - **WHEN** `new-doc` 面配置了模板后再按 `Cmd+N`

@@ -360,3 +360,4 @@ openspec status --change <name>   # 单个变更工件完成度
 | `TODOS.md` | 评审遗留缺陷清单 | 🗒 活（缺陷清单） | 缺陷已登记本节；修复后逐项勾销 |
 
 > 历史：本表取代 `docs/MVP-需求跟踪表.md`（已 superseded，仅作历史对照）。
+- 键位面与反棘轮及新建默认域（`surface-migration-batch2-v1`）：8/8 票合并（PR #1790–#1797），DS-12..14 键位面/反棘轮 + C-4 新建默认 + navigation 快捷键家族；已归档 `openspec/changes/archive/2026-11-29-surface-migration-batch2-v1`
