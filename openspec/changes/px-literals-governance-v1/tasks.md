@@ -14,4 +14,4 @@
 
 ## 4. 两页复盘与状态收口
 
-- [ ] 4.1 新增 `docs/delivery/px-governance-retro.md`（2 页：口径 / 前后数字 / 方法 / 可复制四步 / 遗留）；更新计划 §Q5 状态与 `docs/delivery/requirements-status.md`。
+- [x] 4.1 新增 `docs/delivery/px-governance-retro.md`（2 页：口径 / 前后数字 / 方法 / 可复制四步 / 遗留）；更新计划 §Q5 状态与 `docs/delivery/requirements-status.md`。
