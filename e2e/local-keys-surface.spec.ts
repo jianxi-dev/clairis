@@ -94,6 +94,12 @@ test("改 local-doc-menu-pick=⌥1–9：Alt+1 直选第一项，Esc 关闭", as
   await setMode(page, "edit");
   const row = await openMenu(page);
 
+  const menuRows = page.locator(
+    '[data-testid="dpb-doc-menu"] [data-testid="dpb-doc-menu-row"]',
+  );
+  await expect(menuRows.nth(1).locator(".dpb-menu-key")).toHaveText("⌥2");
+  await shot(page, "04-remap-labels");
+
   await page.keyboard.press("Alt+1");
   await expect(row.locator(".dpb-link-chip-text").last()).toHaveText(
     "[[list.md]]",
