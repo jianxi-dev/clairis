@@ -32,7 +32,7 @@
 
 ## 4. schemaVersion 与回滚
 
-- [ ] 4.1 schemaVersion 迁移与快照回滚 + 告警（ui-surface）
+- [x] 4.1 schemaVersion 迁移与快照回滚 + 告警（ui-surface）
   - `src-tauri/src/surfaces.rs`：面默认/用户文件顶层解析可选 `schemaVersion`（缺省 1）；未知更高版本先 `snapshot_surface` 拍快照，回滚最近快照，无快照回落内嵌默认，聚合一条含 `schemaVersion` 的告警，不崩溃
   - 迁移保持通用（当前无 1→2 变换）；不改 `commands.default.json` 的现有语义
   - 守护：`cargo test` 覆盖「有快照回滚」「无快照回落默认 + 告警」两条路径；`npm run tauri dev` 下迁移失败提示可观测、旧值无残留

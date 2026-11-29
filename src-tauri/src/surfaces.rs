@@ -506,6 +506,9 @@ fn is_surface_snapshot_name(name: &str) -> bool {
 /// 每个面的覆盖快照保留最新 10 份（与 `config::SNAPSHOT_LIMIT` 同额）。
 pub(crate) const SURFACE_SNAPSHOT_LIMIT: usize = 10;
 
+/// 当前支持的数据面文件 `schemaVersion`（缺省即本值，design D6）。
+pub const SUPPORTED_SURFACE_SCHEMA: u32 = 1;
+
 // ── 形状校验（DS-4）────────────────────────────────────────────
 
 /// 工具条合法动作 id（与 `resources/html-toolbar.default.json` 唯一默认源对账，
@@ -2248,6 +2251,79 @@ pub fn load_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
     if spec.default_source == DefaultSource::Package {
         return load_package_surface(spec, base);
     }
+    let schema_version = override_schema_version(spec, base);
+    if schema_version > SUPPORTED_SURFACE_SCHEMA {
+        return rollback_unsupported_schema(spec, base, schema_version);
+    }
+    load_embedded_surface(spec, base)
+}
+
+fn override_schema_version(spec: &SurfaceSpec, base: &Path) -> u32 {
+    let path = user_override_path(base, spec);
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > SURFACE_OVERRIDE_MAX_BYTES {
+            return SUPPORTED_SURFACE_SCHEMA;
+        }
+    }
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return SUPPORTED_SURFACE_SCHEMA;
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|value| value.get("schemaVersion").and_then(Value::as_u64))
+        .map(|version| u32::try_from(version).unwrap_or(u32::MAX))
+        .unwrap_or(SUPPORTED_SURFACE_SCHEMA)
+}
+
+fn rollback_unsupported_schema(spec: &SurfaceSpec, base: &Path, version: u32) -> SurfaceLoad {
+    if restore_latest_snapshot(spec, base) {
+        let mut loaded = load_embedded_surface(spec, base);
+        loaded
+            .warnings
+            .push(unsupported_schema_warning(spec, version, "最近快照"));
+        return loaded;
+    }
+    SurfaceLoad {
+        id: spec.id.to_string(),
+        items: embedded_defaults_json(spec),
+        warnings: vec![unsupported_schema_warning(spec, version, "内嵌默认")],
+    }
+}
+
+fn restore_latest_snapshot(spec: &SurfaceSpec, base: &Path) -> bool {
+    let latest = match list_surface_snapshots(base, spec.id) {
+        Ok(names) => names.into_iter().last(),
+        Err(e) => {
+            warn!(id = %spec.id, error = %e, "数据面快照目录不可读，回落内嵌默认");
+            return false;
+        }
+    };
+    let Some(name) = latest else {
+        return false;
+    };
+    let target = user_override_path(base, spec);
+    if let Some(parent) = target.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return false;
+        }
+    }
+    match std::fs::copy(surface_snapshot_path(base, spec.id, &name), &target) {
+        Ok(_) => true,
+        Err(e) => {
+            warn!(id = %spec.id, snapshot = %name, error = %e, "数据面快照回滚失败，回落内嵌默认");
+            false
+        }
+    }
+}
+
+fn unsupported_schema_warning(spec: &SurfaceSpec, version: u32, target: &str) -> String {
+    format!(
+        "面 {}: schemaVersion {} 高于当前支持 {}，已回滚到{}",
+        spec.id, version, SUPPORTED_SURFACE_SCHEMA, target
+    )
+}
+
+fn load_embedded_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
     let defaults = materialize(spec, base);
     let over = user_override(spec, base);
     let mut loaded = match over {
@@ -4616,6 +4692,148 @@ mod tests {
         }
         let names = list_surface_snapshots(base, "capsules").unwrap();
         assert_eq!(names.len(), SURFACE_SNAPSHOT_LIMIT, "快照限量 10 份");
+    }
+
+    // ── schemaVersion 迁移回滚（surface-loader-complete-v1 / 4.1）──────
+
+    #[test]
+    fn schemaVersion_高于支持_有快照回滚最近快照且恰一条告警() {
+        let dir = temp_base("schema_rollback_snapshot");
+        let base = dir.path();
+        let spec = toolbar_spec();
+        let override_path = user_override_path(base, spec);
+
+        write_user(
+            base,
+            r#"{"schemaVersion":1,"htmlToolbarItems":["format-bold","format-italic"]}"#,
+        );
+        snapshot_surface(base, spec).unwrap();
+        assert_eq!(list_surface_snapshots(base, spec.id).unwrap().len(), 1);
+
+        write_user(
+            base,
+            r#"{"schemaVersion":2,"htmlToolbarItems":["format-bold"]}"#,
+        );
+        let loaded = load_surface(spec, base);
+
+        assert_eq!(
+            item_ids(&loaded.items),
+            vec!["format-bold", "format-italic"],
+            "有效集合应严格等于最近快照内容"
+        );
+        assert_eq!(
+            loaded.warnings.len(),
+            1,
+            "回滚只聚合一条告警: {:?}",
+            loaded.warnings
+        );
+        assert!(loaded.warnings[0].contains("schemaVersion 2"));
+        assert!(loaded.warnings[0].contains("最近快照"));
+        assert_eq!(
+            list_surface_snapshots(base, spec.id).unwrap().len(),
+            1,
+            "检测到坏版本时不得再拍快照"
+        );
+        assert!(override_path.exists(), "不得删除用户覆盖文件");
+        let restored = std::fs::read_to_string(&override_path).unwrap();
+        assert!(
+            restored.contains("format-italic"),
+            "覆盖文件应恢复为快照内容: {restored}"
+        );
+        assert!(
+            !restored.contains("\"schemaVersion\":2"),
+            "坏版本值不得残留: {restored}"
+        );
+    }
+
+    #[test]
+    fn schemaVersion_高于支持_无快照回落内嵌默认且恰一条告警() {
+        let dir = temp_base("schema_rollback_default");
+        let base = dir.path();
+        let spec = toolbar_spec();
+        let override_path = user_override_path(base, spec);
+
+        write_user(
+            base,
+            r#"{"schemaVersion":2,"htmlToolbarItems":["format-bold"]}"#,
+        );
+        assert!(list_surface_snapshots(base, spec.id).unwrap().is_empty());
+
+        let loaded = load_surface(spec, base);
+        assert_eq!(
+            loaded.items.len(),
+            embedded_defaults_json(spec).len(),
+            "无快照时项数应严格等于默认项数"
+        );
+        assert_eq!(loaded.items, embedded_defaults_json(spec));
+        assert_eq!(
+            loaded.warnings.len(),
+            1,
+            "回滚只聚合一条告警: {:?}",
+            loaded.warnings
+        );
+        assert!(loaded.warnings[0].contains("schemaVersion 2"));
+        assert!(loaded.warnings[0].contains("内嵌默认"));
+        assert!(override_path.exists(), "不得删除用户覆盖文件");
+        let raw = std::fs::read_to_string(&override_path).unwrap();
+        assert!(
+            raw.contains("\"schemaVersion\":2"),
+            "无快照时应原样保留覆盖文件: {raw}"
+        );
+    }
+
+    #[test]
+    fn schemaVersion_1或缺省_正常合并且无告警() {
+        let dir = temp_base("schema_v1");
+        let base = dir.path();
+        write_user(
+            base,
+            r#"{"schemaVersion":1,"htmlToolbarItems":["format-bold"]}"#,
+        );
+        let loaded = load_surface(toolbar_spec(), base);
+        assert_eq!(item_ids(&loaded.items), vec!["format-bold"]);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+
+        let dir2 = temp_base("schema_absent");
+        let base2 = dir2.path();
+        write_user(base2, r#"{"htmlToolbarItems":["format-italic"]}"#);
+        let loaded2 = load_surface(toolbar_spec(), base2);
+        assert_eq!(item_ids(&loaded2.items), vec!["format-italic"]);
+        assert!(loaded2.warnings.is_empty(), "{:?}", loaded2.warnings);
+    }
+
+    #[test]
+    fn schemaVersion_高于支持_不崩溃且不影响其他面() {
+        let bad = temp_base("schema_bad_multi");
+        let bad_base = bad.path();
+        let capsules = find_surface("capsules").expect("capsules 必登记");
+        std::fs::create_dir_all(bad_base.join("user")).unwrap();
+        std::fs::write(
+            user_override_path(bad_base, capsules),
+            r#"{"schemaVersion":2,"items":[]}"#,
+        )
+        .unwrap();
+
+        let loaded = load_all(bad_base);
+        assert_eq!(loaded.len(), SURFACES.len());
+
+        let clean = temp_base("schema_clean_multi");
+        let expected = load_all(clean.path());
+        for (actual, expect) in loaded.iter().zip(expected.iter()) {
+            assert_eq!(actual.id, expect.id);
+            if actual.id == "capsules" {
+                assert_eq!(actual.items, embedded_defaults_json(capsules));
+                assert_eq!(actual.warnings.len(), 1);
+                assert!(actual.warnings[0].contains("schemaVersion"));
+            } else {
+                assert_eq!(actual.items, expect.items, "面 {} 不应受影响", actual.id);
+                assert_eq!(
+                    actual.warnings, expect.warnings,
+                    "面 {} 不应受影响",
+                    actual.id
+                );
+            }
+        }
     }
 
     // ── keybindings（surface-migration-batch2-v1 / DS-12）─────────────
