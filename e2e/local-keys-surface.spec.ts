@@ -167,6 +167,11 @@ test.afterAll(() => {
             screenshot: join(ART, "03-default-cmd2-pick.png"),
             assertion: "passed",
           },
+          {
+            state: "remap-labels",
+            screenshot: join(ART, "04-remap-labels.png"),
+            assertion: "passed",
+          },
         ],
       },
       null,
