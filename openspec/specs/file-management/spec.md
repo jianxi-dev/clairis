@@ -68,12 +68,22 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 ### Requirement: C-4 新建文档
 
-`Cmd+N` SHALL 建立一个空白编辑页，初始内容为空字符串（`""`），不插入任何默认问候语或模板内容；新建文档 SHALL 默认为 Markdown 类型（`.md`），页签 SHALL 显示 Markdown 类型图标（SHALL NOT 显示文本图标）。新建 SHALL 使用户进入工作区栏目页（SHALL NOT 停留在首页/门户场景）。首次保存时 SHALL 由用户选择路径与文件名；若配置中存在默认保存路径，保存对话框的初始目录 SHALL 为该路径，文件名 SHALL 预填页签标题。设置页 SHALL 提供默认保存路径的读取、选择与清除入口，该值 SHALL 持久化并在重启后保持。内置示例文件经由独立释放机制提供（见 application-shell 域 B-4），不进入新建文档流程。
+`Cmd+N` SHALL 建立一个新建编辑页，初始内容 SHALL 为最小 frontmatter（`title`/`created`/`updated`），SHALL NOT 插入正文问候语或默认正文模板；若 `new-doc` 数据面显式配置了模板，初始内容 SHALL 为模板内容。默认标题 SHALL 由 `new-doc` 面的文件名模式决定，未配置时为「未命名」。新建文档 SHALL 默认为 Markdown 类型（`.md`），页签 SHALL 显示 Markdown 类型图标（SHALL NOT 显示文本图标）。新建 SHALL 使用户进入工作区栏目页（SHALL NOT 停留在首页/门户场景）。首次保存时 SHALL 由用户选择路径与文件名；若配置中存在默认保存路径，保存对话框的初始目录 SHALL 为该路径，文件名 SHALL 预填页签标题。设置页 SHALL 提供默认保存路径的读取、选择与清除入口，该值 SHALL 持久化并在重启后保持。内置示例文件经由独立释放机制提供（见 application-shell 域 B-4），不进入新建文档流程。
+
+#### Scenario: 新建为最小 frontmatter
+
+- **WHEN** 用户按 `Cmd+N` 且未配置模板
+- **THEN** 应用 SHALL 打开一个初始内容只含 title/created/updated 三项 frontmatter 的新建编辑页，SHALL NOT 含正文文案
 
 #### Scenario: 新建为纯空白页
 
-- **WHEN** 用户按 `Cmd+N`
-- **THEN** 应用 SHALL 打开一个初始内容为空字符串的空白编辑页，不含默认文案
+- **WHEN** 用户按 `Cmd+N` 且未配置模板
+- **THEN** 应用 SHALL 打开一个只含 title/created/updated 三项 frontmatter 的新建编辑页，SHALL NOT 插入正文问候语或模板内容（原「纯空白页」行为已由最小 frontmatter 取代）
+
+#### Scenario: 配置模板后套用
+
+- **WHEN** `new-doc` 面配置了模板后再按 `Cmd+N`
+- **THEN** 新文档初始内容 SHALL 为该模板内容
 
 #### Scenario: 默认 Markdown 与图标
 
