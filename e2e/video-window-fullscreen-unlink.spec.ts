@@ -228,8 +228,8 @@ test("用户显式入口保留：双击视频进网页全屏，再按 F 键退�
     .toBeGreaterThanOrEqual(1);
   await record(page, "03-explicit-video-fullscreen");
 
-  // #1230：独立页签无全屏按钮，退出走 F 键显式入口（双击进入时 isFocus 已置）。
-  await page.keyboard.press("f");
+  // #1859：独立页签已恢复全屏按钮，退出走控制条显式入口（双击进入时 isFocus 已置）。
+  await page.locator('.art-control[data-name="fullscreen"]').click();
   await expect(player).not.toHaveClass(/art-fullscreen-web/);
   await record(page, "04-explicit-video-fullscreen-exit");
 });

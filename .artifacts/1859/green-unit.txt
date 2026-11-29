@@ -1,0 +1,16 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+ RUN  v4.1.11 /Users/mason/ToHighs/clairis
+
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+
+ Test Files  1 passed (1)
+      Tests  6 passed (6)
+   Start at  05:14:42
+   Duration  1.59s (transform 551ms, setup 69ms, import 813ms, tests 138ms, environment 489ms)
+

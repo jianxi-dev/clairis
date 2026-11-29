@@ -1,5 +1,15 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    setDecorations: vi.fn(async () => {}),
+    setFullscreen: vi.fn(async () => {}),
+    isFullscreen: vi.fn(async () => false),
+    onResized: vi.fn(async () => () => {}),
+  }),
+}));
+
 import VideoPlayer from "../components/Content/VideoPlayer";
 
 afterEach(() => cleanup());
@@ -18,23 +28,38 @@ async function renderPlayer(embedded?: boolean) {
   return view;
 }
 
-describe("VideoPlayer embedded 上下文控件显隐（#1230）", () => {
-  it("默认（未传 embedded）不注册宽度与全屏控件", async () => {
+describe("VideoPlayer 控件显隐：全屏全上下文可用，宽度档仅 embedded（#1859）", () => {
+  it("默认（未传 embedded）注册全屏、不注册宽度档", async () => {
     const { container } = await renderPlayer();
+    expect(container.querySelector("[data-name='fullscreen']")).not.toBeNull();
     expect(container.querySelector("[data-name='width']")).toBeNull();
-    expect(container.querySelector("[data-name='fullscreen']")).toBeNull();
   });
 
-  it("embedded=false 显式传入同样不注册", async () => {
+  it("embedded=false 显式传入同样注册全屏、不注册宽度档", async () => {
     const { container } = await renderPlayer(false);
+    expect(container.querySelector("[data-name='fullscreen']")).not.toBeNull();
     expect(container.querySelector("[data-name='width']")).toBeNull();
-    expect(container.querySelector("[data-name='fullscreen']")).toBeNull();
   });
 
   it("embedded=true 注册宽度与全屏控件", async () => {
     const { container } = await renderPlayer(true);
     expect(container.querySelector("[data-name='width']")).not.toBeNull();
     expect(container.querySelector("[data-name='fullscreen']")).not.toBeNull();
+  });
+
+  it("独立页签点击全屏控件进入网页全屏态", async () => {
+    const { container } = await renderPlayer(false);
+    const player = container.querySelector(".art-video-player")!;
+    const control = container.querySelector("[data-name='fullscreen']")!;
+    fireEvent.click(control);
+    await waitFor(() => {
+      expect(player.classList.contains("art-fullscreen-web")).toBe(true);
+    });
+    // 退出全屏，避免 widthMode 残留污染同文件后续用例
+    fireEvent.click(control);
+    await waitFor(() => {
+      expect(player.classList.contains("art-fullscreen-web")).toBe(false);
+    });
   });
 
   it("embedded=true 宽度档菜单恰好两档", async () => {

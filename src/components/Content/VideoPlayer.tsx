@@ -58,7 +58,7 @@ interface VideoPlayerProps {
   url: string;
   /** 文件类型：video / audio（audio 显示频谱图） */
   fileKind?: "video" | "audio";
-  /** MD 内嵌视频上下文：仅此上下文提供「满页面宽度 / 全屏」两项能力 */
+  /** MD 内嵌视频上下文：仅此上下文提供「满页面宽度」档（#1859；全屏全上下文可用） */
   embedded?: boolean;
 }
 
@@ -1038,25 +1038,21 @@ export default function VideoPlayer({
             this.proxy($control, "click", () => openNote());
           },
         },
-        ...(embeddedRef.current
-          ? [
-              {
-                name: "fullscreen",
-                position: "right",
-                index: 78,
-                html: controlSvg("fullscreen"),
-                tooltip: "全屏",
-                mounted: function (this: Artplayer, $control: HTMLElement) {
-                  $control.dataset.name = "fullscreen";
-                  this.proxy($control, "click", () => {
-                    const player = artRef.current;
-                    if (!player) return;
-                    player.fullscreenWeb = !player.fullscreenWeb;
-                  });
-                },
-              },
-            ]
-          : []),
+        {
+          name: "fullscreen",
+          position: "right",
+          index: 78,
+          html: controlSvg("fullscreen"),
+          tooltip: "全屏",
+          mounted: function (this: Artplayer, $control: HTMLElement) {
+            $control.dataset.name = "fullscreen";
+            this.proxy($control, "click", () => {
+              const player = artRef.current;
+              if (!player) return;
+              player.fullscreenWeb = !player.fullscreenWeb;
+            });
+          },
+        },
         {
           name: "hints",
           position: "right",

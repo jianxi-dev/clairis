@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "standalone-controls-has-fullscreen-no-width",
+      "screenshot": ".artifacts/1859/01-standalone-controls.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T21:19:24Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "standalone-fullscreen-entered",
+      "screenshot": ".artifacts/1859/02-standalone-fullscreen.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T21:19:33Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "standalone-fullscreen-exited",
+      "screenshot": ".artifacts/1859/03-standalone-exit.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T21:19:33Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "embedded-width-and-fullscreen",
+      "screenshot": ".artifacts/1859/04-embedded-width-fullscreen.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T21:19:33Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "embedded-width-menu-two-items",
+      "screenshot": ".artifacts/1859/05-embedded-width-menu.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T21:19:33Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
