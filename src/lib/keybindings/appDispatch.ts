@@ -11,7 +11,12 @@
 
 import type { KeybindingSpec } from "../dataSurfaces/loader";
 import { FALLBACK_SHORTCUTS, type ShortcutDef } from "../shortcuts";
-import { chordFromEvent, chordsOf, usesThreeModifiers } from "./resolver";
+import {
+  chordFromEvent,
+  chordsOf,
+  parseChordSet,
+  usesThreeModifiers,
+} from "./resolver";
 
 /** 面未加载时的命令映射：与 `FALLBACK_SHORTCUTS` 同 id 顺序一一对应。 */
 export const APP_FALLBACK_COMMANDS: Record<string, string> = {
@@ -209,6 +214,13 @@ export function matchAppBinding(
   >,
 ): KeybindingSpec | null {
   const chord = chordFromEvent(event);
+  // 裸字母：事件统一大写（`j` → `J`），面里可能写小写；无 Shift 时优先小写项。
+  // 顺序必须先小写后原样：面里同时有 `n`（导航）与 `N`（媒体）时，无 Shift 的
+  // 物理键是 `n`，不能被大写媒体项先截走。
+  if (!event.shiftKey && /^[A-Z]$/.test(chord)) {
+    const lower = currentMap.get(chord.toLowerCase());
+    if (lower !== undefined) return lower;
+  }
   const hit = currentMap.get(chord);
   if (hit !== undefined) return hit;
   // Shift+\ 在部分布局下事件 key 是 `|`；注册表展示形是 `\`，归一后重查。
@@ -220,8 +232,8 @@ export function matchAppBinding(
   // Control 与 Command 在注册表里同义（⌘ 是 mac 展示形，⌃ 是非 mac 兼容）：
   // 事件带 ctrl 而注册表是 ⌘ 时，把 ⌃ 归一为 ⌘ 再查一次。
   if (!chord.includes("⌃")) return null;
-  const normalized = chord.replace(/⌃/g, "⌘");
-  return currentMap.get(normalized) ?? null;
+  const alias = parseChordSet(chord.replace(/⌃/g, "⌘"))?.[0];
+  return alias !== undefined ? (currentMap.get(alias) ?? null) : null;
 }
 
 /** 当前映射只读视图（测试用）。 */

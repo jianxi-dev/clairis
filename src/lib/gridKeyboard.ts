@@ -167,3 +167,41 @@ export function digitFromCode(code: string): number | null {
   const match = /^(?:Digit|Numpad)([1-9])$/.exec(code);
   return match ? Number(match[1]) : null;
 }
+
+/**
+ * 命令 → 方向/端点映射（纯逻辑，供 GridView 按面派发时取「第几个备选 chord」）。
+ *
+ * 键位项把同一命令的多个备选 chord 按语义顺序书写（`j/k`、`h/l`、
+ * `PageUp/PageDown`、`Home/End`），`chordsOf` 展开后顺序即书写顺序；
+ * 事件命中第几个 chord，就取第几个方向。顺序约定：
+ * - grid-move-vertical：下 / 上（j / k）
+ * - grid-move-horizontal：左 / 右（h / l）
+ * - grid-page：上 / 下（PageUp / PageDown）
+ * - grid-edge：首 / 尾（Home / End）
+ *
+ * 返回 `1 | -1 | null`（方向族）或 `"start" | "end" | null`（端点族）；
+ * 未知命令 / 越界索引返回 null（调用方据此不动作）。
+ */
+export function directionFor(
+  command: string,
+  chordIndex: number,
+): 1 | -1 | null {
+  if (chordIndex !== 0 && chordIndex !== 1) return null;
+  switch (command) {
+    case "grid-move-vertical":
+      return chordIndex === 0 ? 1 : -1;
+    case "grid-move-horizontal":
+      return chordIndex === 0 ? -1 : 1;
+    case "grid-page":
+      return chordIndex === 0 ? -1 : 1;
+    default:
+      return null;
+  }
+}
+
+/** 端点族（grid-edge）：命中第几个备选 chord → 首 / 尾；越界返回 null。 */
+export function edgeFor(chordIndex: number): "start" | "end" | null {
+  if (chordIndex === 0) return "start";
+  if (chordIndex === 1) return "end";
+  return null;
+}

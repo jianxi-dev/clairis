@@ -27,7 +27,7 @@
   - 守护：e2e 改文件重映射 `global-doc-property-toggle` → `⌘⇧J` 生效、`⌘⇧Y` 失效、重启保持；冲突被拒；注入坏键位整体回滚
   - **数据面**: 消费
 
-- [ ] 2.2 网格键盘读面
+- [x] 2.2 网格键盘读面
   - `GridView.tsx`：`j/k/h/l`、`Home/End`、`PageUp/PageDown`、`Enter`、`⌘1–9`/`⌘⇧1–9`/`⌘⌥1–9` 从面取键；几何算法不动
   - 接线归属：网格 keydown switch 在本票接通
   - 守护：e2e 改 `nav-vertical` 后网格新键移动选中；卡片直开三组修饰键仍按面生效
