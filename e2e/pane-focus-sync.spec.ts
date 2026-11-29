@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 
 /**
  * #1836 活动格状态不同步（B4 + D8）真实浏览器用例。
@@ -134,6 +134,7 @@ test("点击右格正文后 ⌘F 浮窗开在右格、⌘⇧↵ 全屏右格（#
   page,
 }) => {
   await boot(page);
+  mkdirSync(".artifacts/1836", { recursive: true });
 
   // 左格打开文档 → 右分 → 右格打开文档。
   await openDoc(page, "/tmp/fs/left.md", DOC_LEFT);
@@ -150,6 +151,7 @@ test("点击右格正文后 ⌘F 浮窗开在右格、⌘⇧↵ 全屏右格（#
   // 两格都切到编辑态，CM 正文可点可聚焦。
   await setPaneEditorMode(page, left, "edit");
   await setPaneEditorMode(page, right, "edit");
+  await page.screenshot({ path: ".artifacts/1836/01-two-panes-edit.png" });
 
   // 制造「focusedPaneId 停在左格」的前置：点击左格正文（onMouseDownCapture
   // 走 focusPane → focusedPaneId=左格；CM focus 也落左格）。
@@ -172,6 +174,7 @@ test("点击右格正文后 ⌘F 浮窗开在右格、⌘⇧↵ 全屏右格（#
   await expect
     .poll(async () => (await storeState(page)).focusedPaneId)
     .toBe(right);
+  await page.screenshot({ path: ".artifacts/1836/02-right-focused.png" });
 
   // D8：⌘F 搜索浮窗必须在右格可见（此前错开在左格）。两格各自挂一份浮窗，
   // 只有 openPaneId 命中的那份 display:flex，其余 display:none——断言可见性而非存在。
@@ -184,6 +187,7 @@ test("点击右格正文后 ⌘F 浮窗开在右格、⌘⇧↵ 全屏右格（#
   );
   await expect(rightFloat).toBeVisible();
   await expect(leftFloat).toBeHidden();
+  await page.screenshot({ path: ".artifacts/1836/03-search-float-right.png" });
 
   // 关闭浮窗，避免其输入框抢焦点影响后续全屏断言。
   await page.keyboard.press("Escape");
@@ -205,10 +209,12 @@ test("点击右格正文后 ⌘F 浮窗开在右格、⌘⇧↵ 全屏右格（#
     "data-fullscreen",
     "false",
   );
+  await page.screenshot({ path: ".artifacts/1836/04-fullscreen-right.png" });
 
   // Esc 还原。
   await page.keyboard.press("Escape");
   await expect
     .poll(async () => (await storeState(page)).fullscreenPaneId)
     .toBeNull();
+  await page.screenshot({ path: ".artifacts/1836/05-restored.png" });
 });
