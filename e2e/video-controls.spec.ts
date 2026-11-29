@@ -87,27 +87,33 @@ test("控制条顺序：上下集夹住播放键，截图→画中画", async ({
 });
 
 /**
- * #1230：独立视频页签是 standalone 上下文，控制条 SHALL NOT 出现「满页面宽度」
- * 与「全屏」两个图标——两项能力只提供给 MD 内嵌视频上下文。
+ * #1859（supersede #1230）：独立视频页签是 standalone 上下文，控制条仍提供
+ * 「全屏」按钮（点击进网页全屏），但「满页面宽度」档仍 embedded-only。
  * 快捷键不变：F 仍可进出网页全屏并联动窗口全屏。
  */
-test("[#1230] 独立视频页签不显示宽度/全屏图标，F 快捷键仍生效", async ({
+test("[#1859] 独立视频页签有全屏按钮、无宽度档，点击进全屏", async ({
   page,
 }) => {
   await openMedia(page, "/Users/test/clip.mp4");
   await installFullscreenSpy(page);
 
+  // 宽度档仍 embedded-only：独立页签节点数严格为 0
   await expect(page.locator(".art-control[data-name='width']")).toHaveCount(0);
-  await expect(
-    page.locator(".art-control[data-name='fullscreen']"),
-  ).toHaveCount(0);
+  // 全屏按钮恢复：独立页签存在且唯一
+  const fullscreen = page.locator(".art-control[data-name='fullscreen']");
+  await expect(fullscreen).toHaveCount(1);
 
   const player = page.locator(".art-video-player").first();
-  // ArtPlayer 仅在点击命中容器后置 isFocus，快捷键才会响应
+  await fullscreen.click();
+  await expect(player).toHaveClass(/art-fullscreen-web/);
+  await expect.poll(() => fsCallCount(page)).toBeGreaterThanOrEqual(1);
+  await fullscreen.click();
+  await expect(player).not.toHaveClass(/art-fullscreen-web/);
+
+  // 快捷键不变：F 仍可进出网页全屏（ArtPlayer 仅在点击命中容器后置 isFocus）
   await player.click();
   await page.keyboard.press("f");
   await expect(player).toHaveClass(/art-fullscreen-web/);
-  await expect.poll(() => fsCallCount(page)).toBeGreaterThanOrEqual(1);
   await page.keyboard.press("f");
   await expect(player).not.toHaveClass(/art-fullscreen-web/);
 });

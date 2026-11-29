@@ -1,0 +1,10 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 5 tests using 2 workers
+
+[1/5] e2e/video-window-fullscreen-unlink.spec.ts:165:1 › 双击页签条空白：窗口进全屏而视频保持原位（#1148）
+[2/5] e2e/video-fullscreen-note.spec.ts:55:1 › 全屏后时间戳窗口仍可见且层级在播放器之上
+[3/5] e2e/video-window-fullscreen-unlink.spec.ts:196:1 › 对照：仅窗口 resize、原生未全屏 → 视频不网页全屏
+[4/5] e2e/video-window-fullscreen-unlink.spec.ts:215:1 › 用户显式入口保留：双击视频进网页全屏，再按 F 键退出
+[5/5] e2e/video-window-fullscreen-unlink.spec.ts:237:1 › 后台格：媒体移出视口后窗口全屏 + resize 也不带动（#1148）
+  5 passed (4.5s)

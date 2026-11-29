@@ -1,0 +1,20 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 15 tests using 1 worker
+
+[1/15] e2e/video-controls.spec.ts:63:1 › 控制条顺序：上下集夹住播放键，截图→画中画
+[2/15] e2e/video-controls.spec.ts:94:1 › [#1859] 独立视频页签有全屏按钮、无宽度档，点击进全屏
+[3/15] e2e/video-controls.spec.ts:121:1 › 截图直接写剪贴板并弹胶囊提示，不调用另存为
+[4/15] e2e/video-controls.spec.ts:163:1 › 切换文件后缩略图源跟随新视频
+[5/15] e2e/video-controls.spec.ts:177:1 › 上一集与下一集可点击且不打断播放器
+[6/15] e2e/video-controls.spec.ts:187:1 › 音频文件不显示截图与画中画
+[7/15] e2e/video-controls.spec.ts:195:1 › 控制条 38px、右侧按钮与图标统一尺寸
+[8/15] e2e/video-controls.spec.ts:264:1 › 进度条悬停显示当前位置缩略图，移开消失
+[9/15] e2e/video-controls.spec.ts:282:1 › 全屏态仍有二级菜单
+[10/15] e2e/video-controls.spec.ts:293:1 › 二级菜单 hover 显隐且以鼠标为中心，快捷键浮层 168px
+[11/15] e2e/video-controls.spec.ts:322:1 › 快捷键总览含媒体家族条目
+[12/15] e2e/video-controls.spec.ts:332:1 › 倍速菜单收窄到 88px，旋转按钮逆时针 90°
+[13/15] e2e/video-controls.spec.ts:353:1 › 全屏下指针滑入底部显示按钮栏与浮层，画面无 letterbox
+[14/15] e2e/video-controls.spec.ts:481:1 › [#901] 字幕面板只列与当前视频同名的字幕
+[15/15] e2e/video-controls.spec.ts:551:1 › [#905] 截图控件是 camera 图形，与播放角标 play 不同形
+  15 passed (21.1s)
