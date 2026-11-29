@@ -15,7 +15,7 @@
 
 ## 2. dir 形态
 
-- [ ] 2.1 dir 形态加载适配（复用 snippets/templates 扫描器；夹具证明只写 validator + 消费者）（no-ui-impact）
+- [x] 2.1 dir 形态加载适配（复用 snippets/templates 扫描器；夹具证明只写 validator + 消费者）（no-ui-impact）
   - `src-tauri/src/surfaces.rs`：`defaultSource=dir` 的适配分支，调用既有 `scan_snippets`（`extensions.rs:237`）/ `scan_templates`（`extensions.rs:272`）并映射为有效集合；单文件失败跳过并聚合告警
   - 不重写 `scan_snippets` / `scan_templates`；不新增生产 dir 面
   - 夹具：`#[cfg(test)]` 注册一个 dir 面（仅 `SurfaceSpec` + 消费者读取），断言 3 文件中 1 个非法 → 2 项有效 + 1 条聚合告警
