@@ -1,0 +1,16 @@
+{
+  "files": {
+    "src/editors/orchestration/block-convert.ts": {
+      "ALL_ITEMS": 9
+    },
+    "src/editors/orchestration/block-menu.ts": {
+      "ALIGN_INDENT_ITEMS": 5
+    },
+    "src/lib/aiViewSpec.ts": {
+      "SPEC_PRESETS": 6
+    },
+    "src/lib/shortcuts.ts": {
+      "FALLBACK_SHORTCUTS": 62
+    }
+  }
+}

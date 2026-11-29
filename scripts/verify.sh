@@ -89,6 +89,26 @@ else
   FAIL=1
 fi
 
+# 3f. Surface Constants Gate
+echo ""
+echo "── 3f. Surface Constants Gate ──"
+if node scripts/check-surface-constants.mjs; then
+  echo "  ✅ Surface constants gate"
+else
+  echo "  ❌ Surface constants gate failures"
+  FAIL=1
+fi
+
+# 3f. Surface Constants Gate
+echo ""
+echo "── 3f. Surface Constants Gate ──"
+if node scripts/check-surface-constants.mjs; then
+  echo "  ✅ Surface constants gate"
+else
+  echo "  ❌ Surface constants gate failures"
+  FAIL=1
+fi
+
 # 4. Rust
 echo ""
 echo "── 4. Rust ──"

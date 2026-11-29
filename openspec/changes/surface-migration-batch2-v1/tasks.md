@@ -47,7 +47,7 @@
 
 ## 3. 门禁与补口
 
-- [ ] 3.1 反棘轮门禁 + 基线 + verify 接线
+- [x] 3.1 反棘轮门禁 + 基线 + verify 接线
   - 新增 `scripts/check-surface-constants.mjs`：显式文件名单 + 「数组/对象字面量含 id+label 或 id+icon」规则；命中列位置并退 1
   - 新增 `scripts/surface-constants-baseline.json`：按真实存量登记（`block-convert.ts`、`block-menu.ts`、`aiViewSpec.ts`；`shortcuts.ts` 在 contract 后应清零）
   - `scripts/verify.sh`：新增 3f 段；`scripts/check-surface-constants.test.sh` 注入违规 fixture
