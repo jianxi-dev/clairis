@@ -31,8 +31,11 @@ import {
   SEARCH_FLOAT_MIN,
   resizeSearchFloat,
 } from "../../lib/searchFloatResize";
-import { digitFromCode } from "../../lib/gridKeyboard";
 import { activateLocalContext } from "../../lib/shortcuts";
+import {
+  localDigitLabel,
+  localPickDigit,
+} from "../../lib/keybindings/localHotkeys";
 import { renderInlineWithHit } from "../../renderers/inline";
 import Icon from "../Icon";
 import { useSearchFloatStore } from "../../stores/searchFloat";
@@ -399,7 +402,9 @@ export default function SearchReplacePanel({
     (index: number): string => {
       if (index === safeSelected) return "↵";
       const rel = index - firstVisibleIndex;
-      return rel >= 0 && rel < SEARCH_FLOAT_MAX_ROWS ? `⌘${rel + 1}` : "";
+      return rel >= 0 && rel < SEARCH_FLOAT_MAX_ROWS
+        ? localDigitLabel("local-search-row-pick", rel)
+        : "";
     },
     [safeSelected, firstVisibleIndex],
   );
@@ -590,7 +595,6 @@ export default function SearchReplacePanel({
     const root = rootRef.current;
     if (!root) return;
     const onKey = (event: KeyboardEvent) => {
-      const meta = event.metaKey || event.ctrlKey;
       let handled = true;
       if (event.key === "ArrowDown") {
         if (hits.length === 0) handled = false;
@@ -604,8 +608,8 @@ export default function SearchReplacePanel({
         else handled = false;
       } else if (event.key === "Escape") {
         close();
-      } else if (meta) {
-        const digit = digitFromCode(event.code);
+      } else {
+        const digit = localPickDigit("local-search-row-pick", event);
         if (digit !== null && digit >= 1 && digit <= hits.length) {
           const target = Math.min(
             firstVisibleIndexRef.current + digit - 1,
@@ -617,8 +621,6 @@ export default function SearchReplacePanel({
         } else {
           handled = false;
         }
-      } else {
-        handled = false;
       }
       if (handled) {
         event.preventDefault();

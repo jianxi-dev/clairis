@@ -6,8 +6,11 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { digitFromCode } from "../../lib/gridKeyboard";
 import { activateLocalContext } from "../../lib/shortcuts";
+import {
+  localDigitLabel,
+  localPickDigit,
+} from "../../lib/keybindings/localHotkeys";
 import { useAnchoredPosition } from "../../ui/primitives/useAnchoredPosition";
 
 export interface SuggestRow {
@@ -25,6 +28,7 @@ interface SuggestMenuProps {
   onClose: () => void;
   anchor: { x: number; y: number } | null;
   context: string;
+  localId: string;
   hostRef: RefObject<HTMLElement | null>;
   testId: string;
   rowTestId: string;
@@ -47,6 +51,7 @@ export default function SuggestMenu({
   onClose,
   anchor,
   context,
+  localId,
   hostRef,
   testId,
   rowTestId,
@@ -70,7 +75,6 @@ export default function SuggestMenu({
     const host = hostRef.current;
     if (!host) return;
     const onKey = (e: KeyboardEvent) => {
-      const meta = e.metaKey || e.ctrlKey;
       let handled = true;
       if (e.key === "ArrowDown") onMove(1);
       else if (e.key === "ArrowUp") onMove(-1);
@@ -78,11 +82,11 @@ export default function SuggestMenu({
         if (rows.length > 0) onPick(selected);
         else onEmptyEnter?.();
       } else if (e.key === "Escape") onClose();
-      else if (meta) {
-        const digit = digitFromCode(e.code);
+      else {
+        const digit = localPickDigit(localId, e);
         if (digit !== null && digit <= rows.length) onPick(digit - 1);
         else handled = false;
-      } else handled = false;
+      }
 
       if (handled) {
         e.preventDefault();
@@ -91,7 +95,7 @@ export default function SuggestMenu({
     };
     host.addEventListener("keydown", onKey, { capture: true });
     return () => host.removeEventListener("keydown", onKey, { capture: true });
-  }, [hostRef, rows, selected, onPick, onMove, onEmptyEnter, onClose]);
+  }, [hostRef, rows, selected, onPick, onMove, onEmptyEnter, onClose, localId]);
 
   useLayoutEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -135,7 +139,7 @@ export default function SuggestMenu({
             {row.icon ? <span className="dpb-menu-ico">{row.icon}</span> : null}
             <span className="dpb-menu-label">{row.label}</span>
             <span className="dpb-menu-key">
-              {i === selected ? "⏎" : `⌘${i + 1}`}
+              {i === selected ? "⏎" : localDigitLabel(localId, i)}
             </span>
           </button>
         ))

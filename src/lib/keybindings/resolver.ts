@@ -157,6 +157,7 @@ export function chordFromEvent(event: {
  *  字符（`|`、`?`），不收敛则 `⌘⇧\` 之类的绑定永不命中。
  */
 const SHIFTED_SYMBOL: Record<string, string> = {
+  "!": "1",
   "|": "\\",
   "?": "/",
   ":": ";",
