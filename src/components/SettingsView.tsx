@@ -86,6 +86,8 @@ interface ExtensionPackage {
   version: string;
   description: string;
   source: "builtin" | "ai" | "user";
+  kind: "config" | "registry" | "skill";
+  permissions: string[];
   enabled: boolean;
   dir: string | null;
   skill: string;
@@ -565,7 +567,7 @@ function ExtensionsSection({
                 >
                   <div className="flex items-center gap-3">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="truncate text-sm text-[var(--app-text)]">
                           {pkg.name}
                         </span>
@@ -575,6 +577,21 @@ function ExtensionsSection({
                         >
                           {SOURCE_LABELS[pkg.source]}
                         </span>
+                        <span
+                          data-testid="extension-kind"
+                          className="shrink-0 rounded border border-[var(--app-border)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-3)]"
+                        >
+                          {pkg.kind}
+                        </span>
+                        {pkg.permissions.map((scope) => (
+                          <span
+                            key={scope}
+                            data-testid="extension-permission"
+                            className="shrink-0 rounded bg-[var(--app-sunken)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-3)]"
+                          >
+                            {scope}
+                          </span>
+                        ))}
                       </div>
                       {pkg.description && (
                         <p className="mt-0.5 truncate text-xs text-[var(--app-text-3)]">

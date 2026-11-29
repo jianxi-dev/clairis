@@ -6,7 +6,7 @@
 
 ## 1. manifest v2 与兼容读取
 
-- [ ] 1.1 manifest v2 字段与兼容读取 + 列表/设置显示 kind 与权限
+- [x] 1.1 manifest v2 字段与兼容读取 + 列表/设置显示 kind 与权限
   - `src-tauri/src/extension_packages.rs`：`ExtensionManifest` 增 `schemaVersion`（`#[serde(default = "default_schema_version")]`，缺省 1）、`kind`（缺省 `skill`）、`contributes`（缺省空）、`permissions`（缺省空）、`minAppVersion`（缺省空）；`ExtensionPackage` 增 `kind` 与 `permissions` 字段
   - `validate_manifest`（`extension_packages.rs:118`）：校验 `kind ∈ {config, registry, skill}`；`schemaVersion` 只接受 1|2；`source` 原语义不变
   - 旧包兼容：缺 `schemaVersion` → 1、缺 `kind` → `skill`、缺 `contributes`/`permissions` → 空；旧 5 字段包导入/列出/启用行为不变

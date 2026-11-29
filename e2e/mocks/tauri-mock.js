@@ -271,6 +271,8 @@ var extensionPackages = [
     version: "1.0.0",
     description: "内置阅读扩展",
     source: "builtin",
+    kind: "skill",
+    permissions: [],
     enabled: true,
     dir: null,
     skill: "# 阅读增强\n\n内置扩展：提供阅读辅助能力。",
@@ -281,6 +283,8 @@ var extensionPackages = [
     version: "1.0.0",
     description: "内置大纲扩展",
     source: "builtin",
+    kind: "skill",
+    permissions: [],
     enabled: true,
     dir: null,
     skill: "# 大纲导航\n\n内置扩展：提供文档大纲导航。",
@@ -735,12 +739,16 @@ function mockInvoke(cmd, args) {
   if (cmd === "import_extension_package" && args && args.path) {
     var base = String(args.path).split("/").pop() || "extension";
     var existing = findExtensionPackage(base);
+    var overrides = window.__biaoyue_extension_manifests__ || {};
+    var meta = overrides[base] || {};
     var imported = {
       id: base,
       name: base,
       version: "1.0.0",
       description: "从 " + args.path + " 导入",
       source: "user",
+      kind: meta.kind || "skill",
+      permissions: meta.permissions || [],
       enabled: true,
       dir: args.path,
       skill: "# " + base + "\n\n用户导入的扩展。",
@@ -766,6 +774,11 @@ function mockInvoke(cmd, args) {
     return "/tmp/extensions-export/" + args.id + ".zip";
   }
   if (cmd === "pick_extension_source" && args) {
+    var next = window.__biaoyue_next_extension_source__;
+    if (typeof next === "string" && next) {
+      window.__biaoyue_next_extension_source__ = null;
+      return next;
+    }
     if (args.kind === "folder") return "/tmp/extensions-import/demo";
     if (args.kind === "zip") return "/tmp/extensions-import/demo.zip";
     return null;
@@ -781,6 +794,8 @@ function mockInvoke(cmd, args) {
           version: "1.0.0",
           description: "AI 生成的扩展",
           source: "ai",
+          kind: "skill",
+          permissions: [],
           enabled: true,
           dir: "/tmp/extensions-ai/" + id,
           skill: "# " + (prompt.slice(0, 20) || "AI 扩展") + "\n\n" + prompt,
