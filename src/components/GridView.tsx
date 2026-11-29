@@ -16,6 +16,8 @@ import {
 } from "../lib/gridView";
 import {
   digitFromCode,
+  directionFor,
+  edgeFor,
   moveHorizontal,
   moveVertical,
   pageStep,
@@ -23,6 +25,13 @@ import {
   type GridBox,
   type GridViewport,
 } from "../lib/gridKeyboard";
+import {
+  matchAppBinding,
+  syncAppBindings,
+} from "../lib/keybindings/appDispatch";
+import { chordIndexFor } from "../lib/keybindings/resolver";
+import { getSurfaceItems, getSurfacesVersion } from "../lib/dataSurfaces/store";
+import type { KeybindingSpec } from "../lib/dataSurfaces/loader";
 import {
   PREVIEW_DEFAULT_H,
   PREVIEW_DEFAULT_W,
@@ -372,19 +381,15 @@ export default function GridView({
       node?.scrollIntoView({ block: "nearest" });
     };
 
-    const moveSelection = (key: "j" | "k" | "h" | "l") => {
+    const moveSelection = (dir: 1 | -1, axis: "vertical" | "horizontal") => {
       const boxes = readBoxes();
       if (boxes.length === 0) return;
       const current = useStore.getState().gridSelectedPath;
       if (!current) return;
       const next =
-        key === "j"
-          ? moveVertical(boxes, current, 1)
-          : key === "k"
-            ? moveVertical(boxes, current, -1)
-            : key === "h"
-              ? moveHorizontal(boxes, current, -1)
-              : moveHorizontal(boxes, current, 1);
+        axis === "vertical"
+          ? moveVertical(boxes, current, dir)
+          : moveHorizontal(boxes, current, dir);
       if (!next) return;
       useStore.getState().setGridSelectedPath(next);
       requestAnimationFrame(() => scrollSelectedIntoView(next));
@@ -433,67 +438,122 @@ export default function GridView({
 
       if (e.key === "Meta" || e.key === "Control") return;
 
-      if (meta) {
+      // 键位从面取：每次 keydown 幂等同步，热重载的面同一键即生效。
+      syncAppBindings(
+        getSurfaceItems<KeybindingSpec>("keybindings"),
+        getSurfacesVersion(),
+      );
+      let spec = matchAppBinding(e);
+      // 编号态会按住 ⌘/Ctrl；PageUp/PageDown 的旧语义不因这个 hold 修饰键失效。
+      // 此时事件 chord 带修饰键、不在面内，故按无修饰键重算 spec 与下标。
+      const barePageEvent = {
+        key: e.key,
+        code: e.code,
+        metaKey: false,
+        altKey: e.altKey,
+        ctrlKey: false,
+        shiftKey: e.shiftKey,
+      };
+      if (spec === null && (e.key === "PageUp" || e.key === "PageDown")) {
+        spec = matchAppBinding(barePageEvent);
+      }
+
+      if (
+        spec?.command === "open-card" ||
+        spec?.command === "split-card-right" ||
+        spec?.command === "split-card-down"
+      ) {
+        if (typing) return;
         const digit = digitFromCode(e.code);
-        if (digit !== null) {
-          if (typing) return;
-          e.preventDefault();
-          computeSequence();
-          const path = sequenceRef.current[digit - 1];
-          if (!path) return;
-          if (e.altKey) splitItem(path, "col");
-          else if (e.shiftKey) splitItem(path, "row");
-          else openItem(path);
-          return;
-        }
+        if (digit === null) return;
+        e.preventDefault();
+        computeSequence();
+        const path = sequenceRef.current[digit - 1];
+        if (!path) return;
+        if (spec.command === "split-card-down") splitItem(path, "col");
+        else if (spec.command === "split-card-right") splitItem(path, "row");
+        else openItem(path);
+        return;
       }
 
       if (typing) {
-        if (e.key === "PageDown" || e.key === "PageUp") {
-          e.preventDefault();
-          pageScroll(e.key === "PageDown" ? 1 : -1);
+        // 输入态只放行整页滚动，其余网格命令不抢键。
+        if (spec?.command === "grid-page") {
+          const dir = directionFor(
+            "grid-page",
+            chordIndexFor(barePageEvent, spec),
+          );
+          if (dir !== null) {
+            e.preventDefault();
+            pageScroll(dir);
+          }
         }
         return;
       }
 
-      switch (e.key) {
-        case "j":
-        case "k":
-        case "h":
-        case "l": {
-          if (meta || e.altKey) return;
+      // Tab 不在 62 条面内，保持硬编码（循环筛选控件）。
+      if (e.key === "Tab") {
+        if (meta || e.altKey) return;
+        e.preventDefault();
+        cycleFilterControl(e.shiftKey ? -1 : 1);
+        return;
+      }
+
+      // Enter 的 ⌘/⇧ 变体不在面内（面只登记 nav-open 本身），保持旧语义。
+      if (e.key === "Enter" && (meta || e.shiftKey)) {
+        const path = useStore.getState().gridSelectedPath;
+        if (!path) return;
+        e.preventDefault();
+        if (meta) splitItem(path, "row");
+        else locateInRail(path);
+        return;
+      }
+
+      if (spec === null) return;
+
+      // 备选 chord 的顺序即面里的书写顺序（j/k、h/l、PageUp/PageDown、
+      // Home/End），命中第几个就取第几个方向 / 端点。
+      const chordIndex =
+        spec.command === "grid-page"
+          ? chordIndexFor(barePageEvent, spec)
+          : chordIndexFor(e, spec);
+
+      switch (spec.command) {
+        case "grid-move-vertical": {
+          const dir = directionFor("grid-move-vertical", chordIndex);
+          if (dir === null) return;
           e.preventDefault();
-          moveSelection(e.key);
+          moveSelection(dir, "vertical");
           return;
         }
-        case "Home":
-        case "End": {
-          if (meta || e.altKey) return;
+        case "grid-move-horizontal": {
+          const dir = directionFor("grid-move-horizontal", chordIndex);
+          if (dir === null) return;
           e.preventDefault();
-          jumpToEdge(e.key === "Home" ? "start" : "end");
+          moveSelection(dir, "horizontal");
           return;
         }
-        case "PageDown":
-        case "PageUp": {
-          if (e.altKey) return;
+        case "grid-page": {
+          const dir = directionFor("grid-page", chordIndex);
+          if (dir === null) return;
           e.preventDefault();
-          pageScroll(e.key === "PageDown" ? 1 : -1);
+          pageScroll(dir);
           return;
         }
-        case "Enter": {
-          if (e.altKey) return;
+        case "grid-edge": {
+          const edge = edgeFor(chordIndex);
+          if (edge === null) return;
+          e.preventDefault();
+          jumpToEdge(edge);
+          return;
+        }
+        case "grid-open": {
           const path = useStore.getState().gridSelectedPath;
           if (!path) return;
           e.preventDefault();
           if (meta) splitItem(path, "row");
           else if (e.shiftKey) locateInRail(path);
           else openItem(path);
-          return;
-        }
-        case "Tab": {
-          if (meta || e.altKey) return;
-          e.preventDefault();
-          cycleFilterControl(e.shiftKey ? -1 : 1);
           return;
         }
         default:

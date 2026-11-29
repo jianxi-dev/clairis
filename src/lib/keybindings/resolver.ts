@@ -89,7 +89,12 @@ export function usesThreeModifiers(chord: string): boolean {
   return chord.includes("⌘") && chord.includes("⌥") && chord.includes("⇧");
 }
 
-/** 键位项的全部 chord（global + local，区间/备选展开）。 */
+/**
+ * 键位项的全部 chord（global + local，区间/备选展开）。
+ *
+ * 单字母键体统一大写，与 `chordFromEvent` 的展示形对齐（事件侧 `j` → `J`）；
+ * 否则按面派发时备选下标恒为 -1。键位串本身保持原大小写（`j/k` 仍读作 `j/k`）。
+ */
 export function chordsOf(spec: KeybindingSpec): string[] {
   const out: string[] = [];
   for (const raw of [spec.keys.global, spec.keys.local]) {
@@ -122,6 +127,7 @@ export function resolveShortcut(
 /** 键盘事件 → 规范化 chord（`⌘⇧P` 形式；单字母键统一大写）。 */
 export function chordFromEvent(event: {
   key: string;
+  code?: string;
   metaKey: boolean;
   altKey: boolean;
   ctrlKey: boolean;
@@ -132,7 +138,13 @@ export function chordFromEvent(event: {
   if (event.altKey) modifiers += "⌥";
   if (event.ctrlKey) modifiers += "⌃";
   if (event.shiftKey) modifiers += "⇧";
-  const key = event.key;
+  // mac 的 Option+数字会给出符号键（Option+2 → `™`），但 code 恒为 Digit2；
+  // 注册表按数字书写，取 code 的数字才能命中 ⌥1–9 / ⌘⌥1–9。
+  const digitCode =
+    event.code !== undefined
+      ? /^(?:Digit|Numpad)([0-9])$/.exec(event.code)
+      : null;
+  const key = event.altKey && digitCode !== null ? digitCode[1] : event.key;
   const named = baseSymbol(namedKey(key), event.shiftKey);
   const body =
     named.length === 1 && /[a-z]/.test(named) ? named.toUpperCase() : named;
@@ -170,6 +182,37 @@ const SHIFTED_SYMBOL: Record<string, string> = {
 function baseSymbol(named: string, shiftKey: boolean): string {
   if (!shiftKey) return named;
   return SHIFTED_SYMBOL[named] ?? named;
+}
+
+/**
+ * 事件在键位项备选 chord 中的下标（0 起）；用于「第几个备选 = 哪个方向」。
+ * 精确命中优先；裸字母事件是大写、面里可能写小写，再按小写重试；
+ * Ctrl 作为 ⌘ 别名再试一次。未命中返回 -1。
+ */
+export function chordIndexFor(
+  event: {
+    key: string;
+    code?: string;
+    metaKey: boolean;
+    altKey: boolean;
+    ctrlKey: boolean;
+    shiftKey: boolean;
+  },
+  spec: KeybindingSpec,
+): number {
+  const chord = chordFromEvent(event);
+  const chords = chordsOf(spec);
+  const exact = chords.indexOf(chord);
+  if (exact >= 0) return exact;
+  if (!event.shiftKey && /^[A-Z]$/.test(chord)) {
+    const lower = chords.indexOf(chord.toLowerCase());
+    if (lower >= 0) return lower;
+  }
+  if (event.ctrlKey && !event.metaKey) {
+    const alias = parseChordSet(chord.replace(/⌃/g, "⌘"))?.[0];
+    return alias !== undefined ? chords.indexOf(alias) : -1;
+  }
+  return -1;
 }
 
 /** 事件 key → 展示形（`Escape` → `Esc`，`Space` → `空格`，方向 → 箭头）。 */
