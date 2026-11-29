@@ -44,20 +44,32 @@ import { getPaneModeItems } from "./lib/dataSurfaces/store";
 import { flushAllContent, flushTabContent } from "./editors/contentSync";
 import { RAIL_KIND_ORDER } from "./lib/railView";
 import type { RailState } from "./lib/railView";
-import type { FileTypeKind } from "./lib/fileType";
 import { installCropJumpProbe } from "./utils/cropJumpProbe";
 import { log } from "./utils/log";
 import { popOverlay, pushOverlay } from "./lib/overlayGate";
 import { loadExtensionBundle } from "./lib/extensions/bundle";
 import type { ExtensionBundle } from "./lib/extensions/bundle";
 import { loadSurfaces } from "./lib/dataSurfaces/loader";
-import { reloadSurface, setSurfaces } from "./lib/dataSurfaces/store";
+import {
+  getSurfaceItems,
+  getSurfacesVersion,
+  reloadSurface,
+  setSurfaces,
+} from "./lib/dataSurfaces/store";
+import type { KeybindingSpec } from "./lib/dataSurfaces/loader";
+import {
+  matchAppBinding,
+  reportBindingWarnings,
+  syncAppBindings,
+} from "./lib/keybindings/appDispatch";
+import { notifyApp } from "./lib/appNotice";
+import AppNotice from "./components/AppNotice";
+import { applyThemeTokens } from "./lib/extensions/theme-tokens";
 import {
   applyTemplatePlaceholders,
   todayStamp,
 } from "./lib/extensions/templates";
 import type { Template } from "./lib/extensions/templates";
-import { applyThemeTokens } from "./lib/extensions/theme-tokens";
 import type { Scene } from "./types";
 
 const isTauri =
@@ -76,14 +88,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
     tag === "SELECT" ||
     el.isContentEditable === true
   );
-}
-
-/** ⌥1–8 → 八类；⌥0 → null（全部）；非数字键 → undefined。 */
-function kindFromDigitCode(code: string): FileTypeKind | null | undefined {
-  const m = /^Digit([0-8])$/.exec(code);
-  if (!m) return undefined;
-  const n = Number(m[1]);
-  return n === 0 ? null : RAIL_KIND_ORDER[n - 1];
 }
 
 /** 底边热区高度，与 editor.css 的 .status-hotzone 同源（设计系统 §3 `--space-16`）。 */
@@ -207,7 +211,8 @@ function App() {
   useEffect(() => {
     if (!hardcoreRevealed) return;
     const arm = () => {
-      if (hardcoreTimer.current !== null) window.clearTimeout(hardcoreTimer.current);
+      if (hardcoreTimer.current !== null)
+        window.clearTimeout(hardcoreTimer.current);
       const items = getPaneModeItems();
       const hit = items.find((item) => item.id === paneMode);
       const revealMs = hit?.revealMs === 0 ? 3000 : (hit?.revealMs ?? 3000);
@@ -435,8 +440,8 @@ function App() {
     setPickerOpen(false);
   }, []);
 
-  // ── Capture Overlay — Cmd+Shift+. global shortcut ─────────────────
-
+  // ── Capture Overlay — 键盘入口已并入下方键位派发表（ai-quick-capture）──
+  // 仅保留窗口桥：独立捕获窗口 / 外部驱动仍用它切换浮层。
   useEffect(() => {
     const captureOverlayStore = useCaptureOverlayStore.getState();
 
@@ -445,22 +450,7 @@ function App() {
         captureOverlayStore.toggle();
       };
 
-    const capturePeriodHandler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === ".") {
-        e.preventDefault();
-        e.stopPropagation();
-        captureOverlayStore.toggle();
-      }
-    };
-
-    document.addEventListener("keydown", capturePeriodHandler, {
-      capture: true,
-    });
-
     return () => {
-      document.removeEventListener("keydown", capturePeriodHandler, {
-        capture: true,
-      });
       delete (window as unknown as Record<string, unknown>)
         .__biaoyue_toggle_capture__;
     };
@@ -585,18 +575,43 @@ function App() {
   }, [handleScaleDelta]);
 
   useEffect(() => {
+    // 固定隐藏是 collapsed 的强化态：其它可见性快捷键先取消隐藏，
+    // 再按「视 hidden = collapsed」走既有语义。
+    const revealIfHidden = (): boolean => {
+      const es = useEditorStore.getState();
+      if (es.config.railPinHidden ?? false) {
+        es.setConfig({ railPinHidden: false });
+        void saveAppConfig();
+        return true;
+      }
+      return false;
+    };
+
     const handler = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey;
       const store = useStore.getState();
 
+      // 键位面热应用：每次 keydown 幂等同步（同版本不重建），告警经 store 去重。
+      const { warnings } = syncAppBindings(
+        getSurfaceItems<KeybindingSpec>("keybindings"),
+        getSurfacesVersion(),
+      );
+      reportBindingWarnings(warnings, getSurfacesVersion(), notifyApp);
+
+      const spec = matchAppBinding(e);
+
+      // ? 键：注册表 chord 是 `?`，但 Shift+/ 的事件 chord 是 `⇧/`；
+      // 与非 meta/alt 的问号键语义一致，单独识别（既有行为）。
+      const questionKey = e.key === "?" || (e.key === "/" && e.shiftKey);
+      if (questionKey && !meta && !e.altKey && !isEditableTarget(e.target)) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
       // Cmd/Ctrl+P：阻止浏览器原生打印，改为打开快速打开（页签/最近文件/命令）。
       // 已打开时再按一次关闭；输入法组合态（e.isComposing）不拦截，避免打断上屏。
-      if (
-        meta &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === "p" &&
-        !e.isComposing
-      ) {
+      if (spec?.command === "quick-open" && !e.isComposing) {
         e.preventDefault();
         setQuickOpenQuery("");
         setQuickOpenOpen((v) => !v);
@@ -606,144 +621,8 @@ function App() {
       // 快速打开打开时，其余全局快捷键让位（Esc/↑↓/Enter 由 QuickOpen 自行拦截）。
       if (quickOpenOpen) return;
 
-      const questionKey = e.key === "?" || (e.key === "/" && e.shiftKey);
-      if (questionKey && !meta && !e.altKey && !isEditableTarget(e.target)) {
-        e.preventDefault();
-        setShortcutsOpen((v) => !v);
-        return;
-      }
-
-      if (e.altKey && !meta && !e.shiftKey) {
-        if (isEditableTarget(e.target)) return;
-        const kind = kindFromDigitCode(e.code);
-        if (kind !== undefined) {
-          e.preventDefault();
-          if (store.scene === "grid") {
-            store.setGridTypeFilter(kind);
-          } else if (store.scene === "workspace") {
-            store.setRailChip(kind ?? "all");
-            store.setRailSection("category");
-            if (store.railState === "collapsed") store.setRailState("hover");
-          }
-          return;
-        }
-      }
-
-      // Cmd+Shift+\ : 打开网格概览（任意场景可用，门户里也能直接进）
-      if (meta && e.shiftKey && (e.key === "\\" || e.key === "|")) {
-        e.preventDefault();
-        openGridOverview();
-        return;
-      }
-
-      // Cmd+Shift+X: 左边栏固定隐藏 / 取消（C3 / D14）。隐藏后箭头热区收起，滑入不唤出。
-      if (meta && e.shiftKey && e.key.toLowerCase() === "x") {
-        // 设置场景是覆盖层：底下 rails 不可见，静默改隐藏态用户无从察觉（对抗复审 #924 越界）。
-        if (store.scene === "settings") return;
-        e.preventDefault();
-        const es = useEditorStore.getState();
-        const next = !(es.config.railPinHidden ?? false);
-        es.setConfig({ railPinHidden: next });
-        if (next) store.setRailState("collapsed");
-        void saveAppConfig();
-        return;
-      }
-
-      // 门户/网格是覆盖层：底下的编辑器不可见，快捷键作用上去用户看不见后果
-      // （⌘W 关掉隐藏页签、⌘B 改隐藏文档……）。这里只放行不触碰隐藏状态的键。
-      if (store.scene !== "workspace") {
-        if (!meta) return;
-        const k = e.key.toLowerCase();
-        if (!["o", "n", ",", "p", "k", "a"].includes(k)) return;
-      }
-
-      // Cmd+O: Open file
-      if (meta && e.key === "o") {
-        e.preventDefault();
-        handleOpenFile();
-      }
-
-      // Cmd+S: Save
-      if (meta && e.key === "s") {
-        e.preventDefault();
-        handleSaveFile();
-      }
-
-      // Cmd+N: New file
-      if (meta && e.key === "n") {
-        e.preventDefault();
-        handleNewFile();
-      }
-
-      // Cmd+T: New tab in the focused pane
-      if (meta && !e.shiftKey && e.key.toLowerCase() === "t") {
-        e.preventDefault();
-        store.newTab();
-      }
-
-      // Cmd+W: Close active tab
-      if (meta && e.key === "w" && activeTabId) {
-        e.preventDefault();
-        store.closeTab(activeTabId);
-      }
-
-      // 固定隐藏是 collapsed 的强化态：其它可见性快捷键先取消隐藏，
-      // 再按「视 hidden = collapsed」走既有语义。
-      const revealIfHidden = (): boolean => {
-        const es = useEditorStore.getState();
-        if (es.config.railPinHidden ?? false) {
-          es.setConfig({ railPinHidden: false });
-          void saveAppConfig();
-          return true;
-        }
-        return false;
-      };
-
-      // Cmd+Alt+\ : 固定 / 取消固定左边栏（layout-portal 6.1 / D4）。
-      // 钉住 ↔ 悬停；折叠态先展开为钉住。必须排在 ⌘\ 之前（同键，先判 alt）。
-      if (meta && e.altKey && e.key === "\\") {
-        e.preventDefault();
-        const base = revealIfHidden() ? "collapsed" : store.railState;
-        store.setRailState(base === "pinned" ? "hover" : "pinned");
-        return;
-      }
-
-      // Cmd+\ : 统一切换左边栏可见性——折叠态切到钉住，钉住 / 悬停切到折叠。
-      // 不再在折叠态兼作沉浸阅读（沉浸阅读由 ⌘⇧F 专责）。
-      if (meta && e.key === "\\") {
-        e.preventDefault();
-        const base = revealIfHidden() ? "collapsed" : store.railState;
-        store.setRailState(base === "collapsed" ? "pinned" : "collapsed");
-        return;
-      }
-
-      // Cmd+Shift+T : Toggle chrome visibility inside immersive mode — A-5
-      // 沉浸态保留旧语义；非沉浸态让位给 AI 翻译（layout-portal 15.1 裁定）。
-      if (
-        meta &&
-        e.shiftKey &&
-        e.key.toLowerCase() === "t" &&
-        store.readingMode
-      ) {
-        e.preventDefault();
-        store.setImmersiveChromeVisible(!store.immersiveChromeVisible);
-      }
-
-      if (
-        meta &&
-        e.shiftKey &&
-        e.key.toLowerCase() === "t" &&
-        !store.readingMode
-      ) {
-        e.preventDefault();
-        store.setScene("workspace");
-        const ai = useAiEntryStore.getState();
-        ai.setInput("翻译选中的内容");
-        ai.openOverlay();
-      }
-
-      // Cmd+Shift+U: hardcore 档临时显现 chrome（G-9）。readingMode 优先：
-      // 沉浸态不接管，仍走 ⌘⇧T 的沉浸显隐语义。
+      // ⌘⇧U hardcore 临时显现刻意不入键位注册表（见 FALLBACK_SHORTCUTS 注释），
+      // 保持硬编码；readingMode 优先，沉浸态不接管。
       if (
         meta &&
         e.shiftKey &&
@@ -757,197 +636,324 @@ function App() {
         return;
       }
 
-      // Cmd+Shift+E: 生成学习页（layout-portal 15.1）
-      if (meta && e.shiftKey && e.key.toLowerCase() === "e") {
-        e.preventDefault();
-        store.setScene("workspace");
-        const ai = useAiEntryStore.getState();
-        ai.setInput("把这篇文档整理成一份学习页：要点、例子、自测题。");
-        ai.openOverlay();
-      }
-
-      // Cmd+Shift+S: collapse panes back to a single root leaf
-      if (meta && e.shiftKey && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        store.collapsePanes();
-      }
-
-      // Cmd+Shift+H: split the focused pane right
-      if (meta && e.shiftKey && e.key.toLowerCase() === "h") {
-        e.preventDefault();
-        store.splitPane("row");
-      }
-
-      // Cmd+Shift+V: 悬浮预览总开关（layout-portal 8.1）。
-      // 旧「向下分屏」的 ⌘⇧V 已移除——它与 ⌘⌥↓ 语义重复，让位给预览开关。
-      if (meta && e.shiftKey && e.key.toLowerCase() === "v") {
-        e.preventDefault();
-        store.togglePreviewEnabled();
-      }
-
-      // Cmd+Shift+Y: 属性面板显隐（doc-property-panel / P-2）。
-      // 只切显示状态，不改文档内容；隐藏时面板位置显示恢复提示。
-      if (meta && e.shiftKey && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        useDocPropertyPanelStore.getState().toggleHidden();
-      }
-
-      // Cmd/Ctrl+F：自研搜索浮窗（#981 / S-1）。CM6 内置 searchKeymap 已移除，
-      // 全局接管开关；仅工作区生效（设置 / 门户 / 网格没有编辑器窗格）。
-      if (
-        meta &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === "f" &&
-        !e.isComposing &&
-        store.scene === "workspace"
-      ) {
-        e.preventDefault();
-        useSearchFloatStore.getState().toggle(store.focusedPaneId || "main");
-        return;
-      }
-
-      // Cmd+Shift+F: 沉浸阅读开关（layout-portal 15.1）
-      if (meta && e.shiftKey && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        store.setReadingMode(!store.readingMode);
-      }
-
-      // Cmd+Shift+P: 收藏当前文件（layout-portal 15.1）
-      if (meta && e.shiftKey && e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        const tab = store.activeTabId ? store.tabs[store.activeTabId] : null;
-        if (tab?.path) store.togglePinnedPath(tab.path);
-      }
-
-      // Cmd+Shift+D 的 ⌘⇧D 分支已移到下方 document capture 阶段（见 captureHandler）：
-      // PDF 视图是 shadow DOM，内部控件可能消费按键，window 冒泡阶段收不到。
-
-      // Cmd+Alt+Right / Cmd+Alt+Down: split the focused pane (layout-portal 3.1)
-      if (meta && e.altKey && e.key === "ArrowRight") {
-        e.preventDefault();
-        store.splitPane("row");
-      }
-      if (meta && e.altKey && e.key === "ArrowDown") {
-        e.preventDefault();
-        store.splitPane("col");
-      }
-
-      // Cmd+Shift+Enter: fullscreen the focused pane
-      if (meta && e.shiftKey && e.key === "Enter") {
-        e.preventDefault();
-        store.toggleFullscreenPane();
-      }
-
-      // Cmd+Shift+M: Toggle editor mode
-      if (meta && e.shiftKey && e.key.toLowerCase() === "m") {
-        e.preventDefault();
-        const current = activeTab?.editorMode || "preview";
-        const next =
-          current === "preview"
-            ? "edit"
-            : current === "edit"
-              ? "source"
-              : "preview";
-        store.setEditorMode(next);
-      }
-
-      // Cmd+Z / Cmd+Shift+Z：焦点不在编辑器时把撤销/重做转给活动编辑器
-      if (meta && !e.altKey && e.key.toLowerCase() === "z") {
-        const inEditor =
-          e.target instanceof Element && e.target.closest(".cm-editor");
+      // 以下键位不在 62 条注册表内（编辑器/原生菜单级，M4 范围外），保持硬编码；
+      // 与原实现一致，只在工作区生效（网格/设置是覆盖层）。
+      if (store.scene === "workspace") {
+        // Cmd/Ctrl+F：自研搜索浮窗（#981 / S-1）。
         if (
-          !inEditor &&
-          !isEditableTarget(e.target) &&
-          activeTab?.editorMode !== "preview"
+          meta &&
+          !e.shiftKey &&
+          e.key.toLowerCase() === "f" &&
+          !e.isComposing
         ) {
-          // 目标必须是**当前聚焦格**的编辑器。`getActiveEditorView()` 返回最后
-          // 一次 CM6 聚焦的面板；分屏下点另一格的页头（focusPane 只更新
-          // focusedPaneId，不碰 CM6 焦点）后，撤销会落到上一格的文档上（#915）。
-          const view =
-            getEditorView(store.focusedPaneId) ?? getActiveEditorView();
-          if (view) {
-            e.preventDefault();
-            if (e.shiftKey) redoOnce(view);
-            else undoOnce(view);
-            view.focus();
-          }
-        }
-      }
-
-      // Cmd+B: Bold
-      if (meta && e.key === "b") {
-        e.preventDefault();
-        const view = getActiveEditorView();
-        if (view && activeTab?.editorMode !== "preview") {
-          toggleBold(view);
-        }
-      }
-
-      // Cmd/Ctrl+= / - / 0：markdown/文本/编辑态走字号，图片/HTML/PDF 预览走帧缩放
-      if (meta && (e.key === "=" || e.key === "-" || e.key === "0")) {
-        e.preventDefault();
-        const delta = e.key === "0" ? 0 : e.key === "=" ? 1 : -1;
-        handleScaleDelta(delta);
-      }
-
-      // Cmd+,: 打开设置场景
-      if (meta && e.key === ",") {
-        e.preventDefault();
-        openSettings();
-        return;
-      }
-
-      if (meta && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        useAiEntryStore.getState().toggleOverlay();
-      }
-
-      // Cmd+Shift+A: 切换 AI 小窗 ⇄ 停靠窗格
-      if (meta && e.shiftKey && e.key.toLowerCase() === "a") {
-        e.preventDefault();
-        useAiEntryStore.getState().toggleForm();
-      }
-
-      // Escape: 待确认改动 → 取消；否则按形态关闭 AI；再否则退回全屏/阅读态
-      if (e.key === "Escape") {
-        if (shortcutsOpen) {
-          setShortcutsOpen(false);
+          e.preventDefault();
+          useSearchFloatStore.getState().toggle(store.focusedPaneId || "main");
           return;
         }
-        const ai = useAiEntryStore.getState();
-        if (ai.pendingConfirm) {
-          ai.cancelPendingSubmit();
-        } else if (ai.form === "docked") {
-          ai.undock();
-          ai.closeBubble();
-        } else if (ai.bubbleOpen) {
-          ai.closeBubble();
-        } else if (hardcoreRevealedRef.current) {
-          hideHardcore();
-        } else if (store.fullscreenPaneId) {
-          store.toggleFullscreenPane();
-        } else if (readingMode) {
-          store.setReadingMode(false);
+        // Cmd+Shift+F: 沉浸阅读开关
+        if (meta && e.shiftKey && e.key.toLowerCase() === "f") {
+          e.preventDefault();
+          store.setReadingMode(!store.readingMode);
+          return;
         }
+        // Cmd+Shift+S: 收拢窗格到单一根叶
+        if (meta && e.shiftKey && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          store.collapsePanes();
+          return;
+        }
+        // Cmd+Shift+H: 向右分屏
+        if (meta && e.shiftKey && e.key.toLowerCase() === "h") {
+          e.preventDefault();
+          store.splitPane("row");
+          return;
+        }
+        // Cmd+Z / Cmd+Shift+Z：焦点不在编辑器时把撤销/重做转给活动编辑器
+        if (meta && !e.altKey && e.key.toLowerCase() === "z") {
+          const inEditor =
+            e.target instanceof Element && e.target.closest(".cm-editor");
+          if (
+            !inEditor &&
+            !isEditableTarget(e.target) &&
+            activeTab?.editorMode !== "preview"
+          ) {
+            const view =
+              getEditorView(store.focusedPaneId) ?? getActiveEditorView();
+            if (view) {
+              e.preventDefault();
+              if (e.shiftKey) redoOnce(view);
+              else undoOnce(view);
+              view.focus();
+            }
+          }
+          return;
+        }
+        // Cmd+B: Bold
+        if (meta && e.key === "b") {
+          e.preventDefault();
+          const view = getActiveEditorView();
+          if (view && activeTab?.editorMode !== "preview") {
+            toggleBold(view);
+          }
+          return;
+        }
+        // Cmd/Ctrl+= / - / 0：markdown/文本/编辑态走字号，预览走帧缩放
+        if (meta && (e.key === "=" || e.key === "-" || e.key === "0")) {
+          e.preventDefault();
+          const delta = e.key === "0" ? 0 : e.key === "=" ? 1 : -1;
+          handleScaleDelta(delta);
+          return;
+        }
+      }
+
+      if (spec === null) return;
+      const command = spec.command;
+
+      // 门户/网格是覆盖层：底下的编辑器不可见，只放行不触碰隐藏状态的命令。
+      if (store.scene !== "workspace") {
+        const allowed = new Set([
+          "quick-open",
+          "open-file",
+          "new-file",
+          "open-settings",
+          "open-grid",
+          "toggle-ai-overlay",
+          "toggle-ai-form",
+          "toggle-shortcuts",
+          "filter-type",
+        ]);
+        if (!allowed.has(command)) return;
+      }
+
+      switch (command) {
+        case "toggle-rail-pin-hidden":
+          // 设置场景是覆盖层：底下 rails 不可见，静默改隐藏态用户无从察觉（#924）。
+          if (store.scene === "settings") return;
+          e.preventDefault();
+          {
+            const es = useEditorStore.getState();
+            const next = !(es.config.railPinHidden ?? false);
+            es.setConfig({ railPinHidden: next });
+            if (next) store.setRailState("collapsed");
+            void saveAppConfig();
+          }
+          return;
+
+        case "open-grid":
+          e.preventDefault();
+          openGridOverview();
+          return;
+
+        case "filter-type": {
+          if (isEditableTarget(e.target)) return;
+          const kind =
+            spec.id === "type-filter-all"
+              ? null
+              : RAIL_KIND_ORDER.find(
+                  (k) => k === spec.id.slice("type-filter-".length),
+                );
+          if (kind === undefined) return;
+          e.preventDefault();
+          if (store.scene === "grid") {
+            store.setGridTypeFilter(kind);
+          } else if (store.scene === "workspace") {
+            store.setRailChip(kind ?? "all");
+            store.setRailSection("category");
+            if (store.railState === "collapsed") store.setRailState("hover");
+          }
+          return;
+        }
+        case "open-file":
+          e.preventDefault();
+          handleOpenFile();
+          return;
+
+        case "save-file":
+          e.preventDefault();
+          handleSaveFile();
+          return;
+
+        case "new-file":
+          e.preventDefault();
+          handleNewFile();
+          return;
+
+        case "new-tab":
+          e.preventDefault();
+          store.newTab();
+          return;
+
+        case "closeTab":
+          if (activeTabId) {
+            e.preventDefault();
+            store.closeTab(activeTabId);
+          }
+          return;
+
+        case "toggle-reading-rail": {
+          e.preventDefault();
+          const base = revealIfHidden() ? "collapsed" : store.railState;
+          store.setRailState(base === "collapsed" ? "pinned" : "collapsed");
+          return;
+        }
+
+        case "toggle-rail-pin": {
+          e.preventDefault();
+          const base = revealIfHidden() ? "collapsed" : store.railState;
+          store.setRailState(base === "pinned" ? "hover" : "pinned");
+          return;
+        }
+
+        case "ai-translate":
+          if (store.readingMode) {
+            e.preventDefault();
+            store.setImmersiveChromeVisible(!store.immersiveChromeVisible);
+            return;
+          }
+          e.preventDefault();
+          store.setScene("workspace");
+          {
+            const ai = useAiEntryStore.getState();
+            ai.setInput("翻译选中的内容");
+            ai.openOverlay();
+          }
+          return;
+
+        case "ai-study-page":
+          e.preventDefault();
+          store.setScene("workspace");
+          {
+            const ai = useAiEntryStore.getState();
+            ai.setInput("把这篇文档整理成一份学习页：要点、例子、自测题。");
+            ai.openOverlay();
+          }
+          return;
+
+        case "toggle-preview":
+          e.preventDefault();
+          store.togglePreviewEnabled();
+          return;
+
+        case "toggle-property-bar":
+          e.preventDefault();
+          useDocPropertyPanelStore.getState().toggleHidden();
+          return;
+
+        case "toggle-reading-mode":
+          e.preventDefault();
+          store.setReadingMode(!store.readingMode);
+          return;
+
+        case "toggle-pin-file":
+          e.preventDefault();
+          {
+            const tab = store.activeTabId
+              ? store.tabs[store.activeTabId]
+              : null;
+            if (tab?.path) store.togglePinnedPath(tab.path);
+          }
+          return;
+
+        case "splitRight":
+          e.preventDefault();
+          store.splitPane("row");
+          return;
+
+        case "splitDown":
+          e.preventDefault();
+          store.splitPane("col");
+          return;
+
+        case "toggle-fullscreen-pane":
+          e.preventDefault();
+          store.toggleFullscreenPane();
+          return;
+
+        case "cycle-editor-mode":
+          e.preventDefault();
+          {
+            const current = activeTab?.editorMode || "preview";
+            const next =
+              current === "preview"
+                ? "edit"
+                : current === "edit"
+                  ? "source"
+                  : "preview";
+            store.setEditorMode(next);
+          }
+          return;
+
+        case "open-settings":
+          e.preventDefault();
+          openSettings();
+          return;
+
+        case "toggle-ai-overlay":
+          e.preventDefault();
+          useAiEntryStore.getState().toggleOverlay();
+          return;
+
+        case "toggle-ai-form":
+          e.preventDefault();
+          useAiEntryStore.getState().toggleForm();
+          return;
+
+        case "ai-quick-capture":
+          e.preventDefault();
+          useCaptureOverlayStore.getState().toggle();
+          return;
+
+        case "dismiss-layer":
+          if (e.key === "Escape") {
+            if (shortcutsOpen) {
+              setShortcutsOpen(false);
+              return;
+            }
+            const ai = useAiEntryStore.getState();
+            if (ai.pendingConfirm) {
+              ai.cancelPendingSubmit();
+            } else if (ai.form === "docked") {
+              ai.undock();
+              ai.closeBubble();
+            } else if (ai.bubbleOpen) {
+              ai.closeBubble();
+            } else if (hardcoreRevealedRef.current) {
+              hideHardcore();
+            } else if (store.fullscreenPaneId) {
+              store.toggleFullscreenPane();
+            } else if (readingMode) {
+              store.setReadingMode(false);
+            }
+          }
+          return;
+
+        default:
+          // 未接线的命令（网格/媒体/局部/卡片）不吞键：交给既有消费者。
+          return;
       }
     };
 
     window.addEventListener("keydown", handler);
 
-    // Capture-phase listener for Cmd+I (macOS WKWebView intercepts it)
+    // Capture-phase listener：⌘I / ⌘B / ⌘Z / ⌘± 走 CM6 既有语义，仅把
+    // chord 查表路由到面（键位可重映射）；⌘⇧D PDF 固定保持 capture 阶段。
+    // Capture-phase listener：⌘I 是 WKWebView 拦截键，保持硬编码 capture；
+    // ⌘⇧D PDF 按钮栏固定从面取 chord（PDF 是 shadow DOM，内部控件可能消费按键）。
     const captureHandler = (e: KeyboardEvent) => {
+      const { warnings } = syncAppBindings(
+        getSurfaceItems<KeybindingSpec>("keybindings"),
+        getSurfacesVersion(),
+      );
+      reportBindingWarnings(warnings, getSurfacesVersion(), notifyApp);
       if ((e.metaKey || e.ctrlKey) && e.key === "i") {
         e.preventDefault();
         e.stopPropagation();
         const view = getActiveEditorView();
         if (view) toggleItalic(view);
+        return;
       }
-      // Cmd+Shift+D: PDF 按钮栏固定显示 / 隐藏（仅活动 PDF 视图，视图级状态）。
-      // 与 Cmd+I 同阶段：PDF 视图是 shadow DOM，内部控件可能消费按键。
       if (
-        (e.metaKey || e.ctrlKey) &&
-        e.shiftKey &&
-        e.key.toLowerCase() === "d" &&
+        matchAppBinding(e)?.command === "toggle-pdf-toolbar" &&
         activeTab?.fileKind === "pdf" &&
         activeTab.path
       ) {
@@ -1162,6 +1168,7 @@ function App() {
   return (
     <div className={`${rootClass} app-root`}>
       <TooltipLayer />
+      <AppNotice />
       <div className="relative flex-1 flex min-w-0 overflow-hidden app-shell">
         <ReadingRail
           onOpenPath={handleOpenPath}
@@ -1219,7 +1226,9 @@ function App() {
             }
           }}
         />
-      ) : paneMode === "hardcore" && !hardcoreRevealed && !readingMode ? null : (
+      ) : paneMode === "hardcore" &&
+        !hardcoreRevealed &&
+        !readingMode ? null : (
         <StatusBar
           theme={theme}
           readingMode={readingMode}

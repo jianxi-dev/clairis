@@ -13,7 +13,7 @@
 
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
-| A-2.1 | state-machine | 改文件重映射生效 | 把 `global-doc-property-toggle` 从 `⌘⇧Y` 改为 `⌘⇧U` 后：`⌘⇧U` 切换属性面板，`⌘⇧Y` 触发 0 次；重启后仍为 `⌘⇧U` | #1780 / DS-12 |
+| A-2.1 | state-machine | 改文件重映射生效 | 把 `global-doc-property-toggle` 从 `⌘⇧Y` 改为 `⌘⇧J` 后：`⌘⇧J` 切换属性面板，`⌘⇧Y` 触发 0 次；重启后仍为 `⌘⇧J` | #1780 / DS-12 |
 | A-2.2 | exact | 默认键位组合不变 | 未改文件时 62 条键位串与迁移前逐条相等（如 global-quick-open=`⌘P`、file-save=`⌘S`、media-mute=`M`） | navigation 快捷键家族 |
 
 ## R-3 冲突拒绝与半生效回滚

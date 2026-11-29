@@ -8,8 +8,8 @@
 
 #### Scenario: 改文件重映射并重启保持
 
-- **WHEN** 用户把 `global-doc-property-toggle` 的 global 键从 `⌘⇧Y` 改为 `⌘⇧U` 并重启应用
-- **THEN** `⌘⇧U` SHALL 切换属性面板显隐，`⌘⇧Y` SHALL 不再触发该动作
+- **WHEN** 用户把 `global-doc-property-toggle` 的 global 键从 `⌘⇧Y` 改为 `⌘⇧J` 并重启应用
+- **THEN** `⌘⇧J` SHALL 切换属性面板显隐，`⌘⇧Y` SHALL 不再触发该动作
 
 #### Scenario: 冲突键被拒
 

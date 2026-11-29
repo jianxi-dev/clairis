@@ -29,7 +29,7 @@
           "id": "A-2.1",
           "claim": "改文件重映射生效",
           "kind": "state-machine",
-          "assert": "把 `global-doc-property-toggle` 从 `⌘⇧Y` 改为 `⌘⇧U` 后：`⌘⇧U` 切换属性面板，`⌘⇧Y` 触发 0 次；重启后仍为 `⌘⇧U`",
+          "assert": "把 `global-doc-property-toggle` 从 `⌘⇧Y` 改为 `⌘⇧J` 后：`⌘⇧J` 切换属性面板，`⌘⇧Y` 触发 0 次；重启后仍为 `⌘⇧J`",
           "source": "#1780 / DS-12"
         },
         {

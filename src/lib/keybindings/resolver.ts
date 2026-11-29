@@ -133,10 +133,43 @@ export function chordFromEvent(event: {
   if (event.ctrlKey) modifiers += "⌃";
   if (event.shiftKey) modifiers += "⇧";
   const key = event.key;
-  const named = namedKey(key);
+  const named = baseSymbol(namedKey(key), event.shiftKey);
   const body =
     named.length === 1 && /[a-z]/.test(named) ? named.toUpperCase() : named;
   return `${canonicalModifierOrder(modifiers)}${body}`;
+}
+
+/**
+ *  shift 产生的符号键收敛到未 shift 的基键：`|` → `\`、`?` → `/`。
+ *  注册表用基键书写（`⌘⇧\`、`?`），而浏览器对 Shift+符号键给的是 shift 后
+ *  字符（`|`、`?`），不收敛则 `⌘⇧\` 之类的绑定永不命中。
+ */
+const SHIFTED_SYMBOL: Record<string, string> = {
+  "|": "\\",
+  "?": "/",
+  ":": ";",
+  '"': "'",
+  "<": ",",
+  ">": ".",
+  "{": "[",
+  "}": "]",
+  "~": "`",
+  _: "-",
+  "+": "=",
+  "@": "2",
+  "#": "3",
+  $: "4",
+  "%": "5",
+  "^": "6",
+  "&": "7",
+  "*": "8",
+  "(": "9",
+  ")": "0",
+};
+
+function baseSymbol(named: string, shiftKey: boolean): string {
+  if (!shiftKey) return named;
+  return SHIFTED_SYMBOL[named] ?? named;
 }
 
 /** 事件 key → 展示形（`Escape` → `Esc`，`Space` → `空格`，方向 → 箭头）。 */
