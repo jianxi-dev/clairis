@@ -21,11 +21,11 @@ source_of_truth: supporting
 | **B2 基件**     | Q2 四基件 + `/showcase` · Q3 图标纪检      | ✅   | 5 天    | Q0/Q1             |
 | **B3 可发现可调用** | M1 命令目录 · M2 AI 发现与地图注入             | ✅   | 4–7 天  | B1（Q0 的 token 约束） |
 | **B4 迁移补口** | M3 反向棘轮 · M4 键位面 · M5 导出/新建默认 | ✅ | 7–10 天 | M1 |
-| **B5 插件**     | M6 manifest v2 + 贡献注册 + 权限          | ⬜   | 6–9 天  | M1、M3             |
+| **B5 插件**     | M6 manifest v2 + 贡献注册 + 权限          | ✅   | 6–9 天  | M1、M3             |
 | **B6 管线补全**   | M7 loader 元数据 + dir/package 形态      | ⬜   | 4–6 天  | 可并行               |
 | **B7 治理示范**   | Q5 专项治理闭环（px 字面量专项）                 | ⬜   | 2–3 天  | Q0（基线）            |
 
-> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1` / `command-catalog-v1` / `surface-migration-batch2-v1`、票 #1646 / #1706 / #1708–#1713 / #1766 / #1780–#1788 与合并 PR。B1–B4 已交付并归档（B4 归档 PR #1798，spec issue #1780）；下一步 B5 `extension-package-v2`（M6）。
+> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1` / `command-catalog-v1` / `surface-migration-batch2-v1` / `extension-package-v2`、票 #1646 / #1706 / #1708–#1713 / #1766 / #1780–#1788 / #1799–#1803 与合并 PR。B1–B5 已交付并归档（B5 spec issue #1799，归档 2026-11-29）；下一步 B6 `surface-loader-complete-v1`（M7）。Obsidian 插件兼容已另立裁决票 #1804，不阻塞本计划。
 
 ---
 
@@ -205,11 +205,12 @@ source_of_truth: supporting
 - **依赖**：M1。
 - **现状**：✅ 已由 `surface-migration-batch2-v1` / #1787、#1788（PR #1796、#1797）交付。**偏差（非遗漏）**：导出子菜单未新建独立 `export-menu.default.json`，而是沿用 `menus` 面的 `export-submenu` 组（6 项：docx/mdpkg/png/pdf/html/zip），补「改文件立即生效 + 未知命令拒绝」用例；新建默认落 `src-tauri/src/resources/new-doc.default.json`（`filenamePattern/templateId/initialContent`），C-4 条款改 MODIFIED。
 
-### M6 插件 manifest v2 ⬜（6–9 天）
+### M6 插件 manifest v2 ✅（6–9 天）
 
-- **做法**：`ExtensionManifest` 增 `schemaVersion/kind/contributes/permissions/minAppVersion`；`contributes` 仅允许 D2 声明（菜单项/工具条项/主题 token/片段，全部引用命令 id 或数据面）；权限 scope 按面定义（`menus:add`、`theme:write`、`snippets:add`）；启用态迁 `settings.extensions.<id>.enabled`；旧包（5 字段）兼容读取；**零代码执行**。
+- **做法**：`ExtensionManifest` 增 `schemaVersion/kind/contributes/permissions/minAppVersion`；`contributes` 仅允许 D2 声明（菜单项/工具条项/主题 token/片段，全部引用命令 id 或数据面）；权限 scope 按面定义（`menus:add`、`toolbar:add`、`theme:write`、`snippets:add`）；启用态迁 `settings.extensions.<id>.enabled`；旧包（5 字段）兼容读取；**零代码执行**。
 - **判据**：一个包同时贡献菜单项 + 主题 token + 片段；停用即移除；权限不足被拒；旧包仍可用。
 - **依赖**：M1、M3。
+- **现状**：✅ 已由 `extension-package-v2` / #1800–#1803（PR #1806–#1809）交付：manifest v2 字段与旧包兼容；contributes 四类校验 + 命令目录/分组/声明 token 校验 + scope 白名单，加载期投影到 `menus`/`html-toolbar`/主题/片段且不写用户面文件；启用态迁 `settings.extensions`、旧 `.disabled` 只读兼容、停用即移除；`minAppVersion` 高于宿主 0.4.0 时跳过并聚合告警。**偏差（非遗漏）**：设计稿 `type` 采用为 `kind`；目录保持 `extensions/`（未迁 `data/plugins/`）；工具条贡献复用默认工具条已有项（新增命令需 label/icon/group 来源，另票）。**待裁决**：Obsidian 插件兼容见 #1804（含 `main.js` 执行，与零代码执行冲突）。
 
 ### M7 loader 元数据与 dir/package 形态 ⬜（4–6 天）
 
@@ -270,7 +271,7 @@ source_of_truth: supporting
 | M3 | ✅ | `node scripts/check-surface-constants.mjs` 退 0 + baseline 只减不增 + verify.sh 接线 |
 | M4 | ✅ | keybindings 面 62 条 + 重映射 e2e + 冲突拒绝 + 半生效回滚用例 |
 | M5 | ✅ | `menus` 面 export-submenu 热更新 e2e + new-doc 面与 C-4 |
-| M6 | ⬜ | 一个包三贡献 e2e + 停用移除 + 旧包兼容 |
+| M6 | ✅ | 三贡献包 e2e + 停用移除 + 旧包兼容 + minAppVersion 拒绝（20/29 态证据） |
 | M7 | ⬜ | 通用 SurfaceSpec 元数据与 dir/package 未开始；面级快照/merge 已随 D3/D5 交付 |
 
 ## 7. 风险与明确不做
