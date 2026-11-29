@@ -1,0 +1,194 @@
+{
+  "task": "1802-extensions",
+  "states": [
+    {
+      "state": "01-builtins",
+      "screenshot": ".artifacts/1802/01-builtins.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:47.348Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "02-imported",
+      "screenshot": ".artifacts/1802/02-imported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:47.396Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "03-toggled",
+      "screenshot": ".artifacts/1802/03-toggled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:47.454Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "04-exported",
+      "screenshot": ".artifacts/1802/04-exported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:47.489Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "05-preview",
+      "screenshot": ".artifacts/1802/05-preview.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:47.531Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "06-removed",
+      "screenshot": ".artifacts/1802/06-removed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:47.571Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "07-reimported",
+      "screenshot": ".artifacts/1802/07-reimported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:47.620Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "08-generating",
+      "screenshot": ".artifacts/1802/08-generating.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:48.634Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "09-ai-row",
+      "screenshot": ".artifacts/1802/09-ai-row.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:48.955Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "10-ai-preview",
+      "screenshot": ".artifacts/1802/10-ai-preview.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:49.016Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "11-cancelled",
+      "screenshot": ".artifacts/1802/11-cancelled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:49.088Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "12-v2-kind-permissions",
+      "screenshot": ".artifacts/1802/12-v2-kind-permissions.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:50.087Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "13-v2-reopened",
+      "screenshot": ".artifacts/1802/13-v2-reopened.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:50.147Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "14-contributions-imported",
+      "screenshot": ".artifacts/1802/14-contributions-imported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:51.078Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "15-contribution-pane-menu",
+      "screenshot": ".artifacts/1802/15-contribution-pane-menu.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:51.201Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "16-contribution-slash-snippet",
+      "screenshot": ".artifacts/1802/16-contribution-slash-snippet.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:51.283Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "17-contribution-toolbar-warning",
+      "screenshot": ".artifacts/1802/17-contribution-toolbar-warning.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:52.245Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "18-contribution-toolbar-not-projected",
+      "screenshot": ".artifacts/1802/18-contribution-toolbar-not-projected.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:52.287Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "19-contribution-bad-action-warning",
+      "screenshot": ".artifacts/1802/19-contribution-bad-action-warning.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:53.236Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "20-contribution-bad-action-absent",
+      "screenshot": ".artifacts/1802/20-contribution-bad-action-absent.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:53.358Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "21-enabled-contributions",
+      "screenshot": ".artifacts/1802/21-enabled-contributions.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:54.416Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "22-disabled-contributions-gone",
+      "screenshot": ".artifacts/1802/22-disabled-contributions-gone.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:54.574Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "23-reenabled-contributions",
+      "screenshot": ".artifacts/1802/23-reenabled-contributions.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:54.724Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "24-legacy-marker-disabled",
+      "screenshot": ".artifacts/1802/24-legacy-marker-disabled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:55.662Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "25-settings-beats-legacy-marker",
+      "screenshot": ".artifacts/1802/25-settings-beats-legacy-marker.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:55.720Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "26-enabled-state-survives-reload",
+      "screenshot": ".artifacts/1802/26-enabled-state-survives-reload.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:56.457Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "27-patch-config-extension-enabled",
+      "screenshot": ".artifacts/1802/27-patch-config-extension-enabled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:43:57.470Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}

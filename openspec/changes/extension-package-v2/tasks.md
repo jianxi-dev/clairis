@@ -28,7 +28,7 @@
 
 ## 3. 启用态迁移
 
-- [ ] 3.1 启用态迁 settings.extensions + 停用即移除贡献 + 旧 .disabled 兼容
+- [x] 3.1 启用态迁 settings.extensions + 停用即移除贡献 + 旧 .disabled 兼容
   - `src-tauri/src/config.rs`：`AppConfig` 增 `extensions: HashMap<String, ExtensionState>`（`ExtensionState { enabled: bool }`），`#[serde(default)]` 且 `AppConfig::default()` 给 `HashMap::new()`（勿用 `Option` + `skip_serializing_if`，否则 `patch_config` 报未知键）；`nested_defaults`（`:1021`）登记 `"extensions": {}`；`validate_config`（`:630`）加 `enabled` 布尔校验
   - `extension_packages.rs`：`package_enabled`（`:160`）读取优先级改为 `settings.extensions.<id>.enabled` > 旧 `.disabled` 标记 > 默认启用；`set_extension_package_enabled_at`（`:534`）改写 settings（经 `apply_patch_at` 语义），旧标记只读兼容、不清除
   - 停用即移除投影：`list_extension_packages_at`（`:231`）返回 `enabled=false` 的包，投影消费端（2.1 的 `load_surface` / bundle 注入）跳过其贡献
