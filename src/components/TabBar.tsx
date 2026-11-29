@@ -25,10 +25,12 @@ import { noticeDurationMs } from "../hooks/useConfig";
 import { useEditorStore } from "../stores/editorStore";
 import { useDocPropertyPanelStore } from "../stores/docPropertyPanel";
 import { revealInFinder } from "../lib/finder";
-import { runExportAction } from "../lib/exportActions";
+import { isExportMenuAction, runExportAction } from "../lib/exportActions";
 import { printMarkdownPreview } from "../lib/printPreview";
 import { flushTabContent } from "../editors/contentSync";
-import { getMenuItems } from "../lib/dataSurfaces/store";
+import { useMenuItems } from "../lib/dataSurfaces/store";
+import { notifyApp } from "../lib/appNotice";
+import { log } from "../utils/log";
 import type { ExportMenuAction } from "../lib/paneHeaderMenu";
 import { menuShortcut } from "../lib/menu-shortcuts";
 import { isTauriEnv } from "../utils/tauri";
@@ -110,6 +112,8 @@ function TabMuteButton({ tabId, path }: { tabId: string; path: string }) {
     </button>
   );
 }
+
+const warnedUnknownExportActions = new Set<string>();
 
 export default function TabBar({
   tabs,
@@ -429,8 +433,24 @@ export default function TabBar({
       : "markdown"
     : "text";
 
-  const tabMenuItems = getMenuItems("tab-context");
-  const exportMenuItems = getMenuItems("export-submenu");
+  const tabMenuItems = useMenuItems("tab-context");
+  const rawExportItems = useMenuItems("export-submenu");
+  const unknownExportKey = rawExportItems
+    .filter((item) => !isExportMenuAction(item.action))
+    .map((item) => item.action)
+    .join("|");
+  useEffect(() => {
+    if (unknownExportKey === "") return;
+    for (const action of unknownExportKey.split("|")) {
+      if (warnedUnknownExportActions.has(action)) continue;
+      warnedUnknownExportActions.add(action);
+      log.warn("Export", `未知导出动作已过滤: ${action}`);
+      notifyApp(`导出菜单包含未知动作「${action}」，已忽略`);
+    }
+  }, [unknownExportKey]);
+  const exportMenuItems = rawExportItems.filter((item) =>
+    isExportMenuAction(item.action),
+  );
 
   const { pos: menuPos, ref: menuPosRef } = useAnchoredPosition<HTMLDivElement>(
     menu ? { x: menu.x, y: menu.y } : null,
@@ -454,7 +474,10 @@ export default function TabBar({
           useStore.getState().openPreview({
             path,
             title: tab.title,
-            x: Math.max(8, Math.min(rect.right + 12, window.innerWidth - w - 8)),
+            x: Math.max(
+              8,
+              Math.min(rect.right + 12, window.innerWidth - w - 8),
+            ),
             y: Math.max(8, Math.min(rect.top, window.innerHeight - h - 8)),
             w,
             h,
@@ -932,9 +955,11 @@ export default function TabBar({
                     data-menu-item={item.action}
                     className="w-full flex items-center gap-2 text-left px-3 py-1.5 hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
                     disabled={needsPath && !tabs[menu.tabId]?.path}
-                    title={needsPath && !tabs[menu.tabId]?.path
-                      ? "此页签尚未保存，无路径可用"
-                      : item.label}
+                    title={
+                      needsPath && !tabs[menu.tabId]?.path
+                        ? "此页签尚未保存，无路径可用"
+                        : item.label
+                    }
                     onClick={() => {
                       if (runTabAction(item.action)) closeMenu();
                     }}
