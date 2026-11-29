@@ -22,10 +22,10 @@ source_of_truth: supporting
 | **B3 可发现可调用** | M1 命令目录 · M2 AI 发现与地图注入             | ✅   | 4–7 天  | B1（Q0 的 token 约束） |
 | **B4 迁移补口** | M3 反向棘轮 · M4 键位面 · M5 导出/新建默认 | ✅ | 7–10 天 | M1 |
 | **B5 插件**     | M6 manifest v2 + 贡献注册 + 权限          | ✅   | 6–9 天  | M1、M3             |
-| **B6 管线补全**   | M7 loader 元数据 + dir/package 形态      | ⬜   | 4–6 天  | 可并行               |
+| **B6 管线补全**   | M7 loader 元数据 + dir/package 形态      | ✅   | 4–6 天  | 可并行               |
 | **B7 治理示范**   | Q5 专项治理闭环（px 字面量专项）                 | ⬜   | 2–3 天  | Q0（基线）            |
 
-> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1` / `command-catalog-v1` / `surface-migration-batch2-v1` / `extension-package-v2`、票 #1646 / #1706 / #1708–#1713 / #1766 / #1780–#1788 / #1799–#1803 与合并 PR。B1–B5 已交付并归档（B5 spec issue #1799，归档 2026-11-29）；下一步 B6 `surface-loader-complete-v1`（M7）。Obsidian 插件兼容已另立裁决票 #1804，不阻塞本计划。
+> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1` / `command-catalog-v1` / `surface-migration-batch2-v1` / `extension-package-v2` / `surface-loader-complete-v1`、票 #1646 / #1706 / #1708–#1713 / #1766 / #1780–#1788 / #1799–#1803 / #1811–#1815 与合并 PR。B1–B6 已交付并归档（B6 spec issue #1811，归档 2026-11-29）；下一步 B7 `Q5 px 专项治理`（2–3 天，可穿插）。Obsidian 插件兼容已另立研究票 #1804，暂缓决策，不阻塞本计划。
 
 ---
 
@@ -212,13 +212,12 @@ source_of_truth: supporting
 - **依赖**：M1、M3。
 - **现状**：✅ 已由 `extension-package-v2` / #1800–#1803（PR #1806–#1809）交付：manifest v2 字段与旧包兼容；contributes 四类校验 + 命令目录/分组/声明 token 校验 + scope 白名单，加载期投影到 `menus`/`html-toolbar`/主题/片段且不写用户面文件；启用态迁 `settings.extensions`、旧 `.disabled` 只读兼容、停用即移除；`minAppVersion` 高于宿主 0.4.0 时跳过并聚合告警。**偏差（非遗漏）**：设计稿 `type` 采用为 `kind`；目录保持 `extensions/`（未迁 `data/plugins/`）；工具条贡献复用默认工具条已有项（新增命令需 label/icon/group 来源，另票）。**待裁决**：Obsidian 插件兼容见 #1804（含 `main.js` 执行，与零代码执行冲突）。
 
-### M7 loader 元数据与 dir/package 形态 ⬜（4–6 天）
+### M7 loader 元数据与 dir/package 形态 ✅（4–6 天）
 
 - **做法**：`SurfaceSpec` 增 `merge/unknownPolicy/reload/defaultSource/snapshot`；加载器支持 `dir`（snippets/templates 逐项、单文件失败跳过）与 `package`（extensions）；`schemaVersion` 迁移失败回最后快照。
 - **判据**：一个 dir 型面接入只写 validator + 消费者；坏文件跳过并聚合告警；迁移失败可回滚。
 - **依赖**：可并行。
-
-**现状**：⬜ 通用 `SurfaceSpec` 仍只有 `id/default_file/shape`；面级 merge 语义与快照/恢复已随 D3/D5 交付，但计划要求的 `merge/unknownPolicy/reload/defaultSource/snapshot` 元数据、`schemaVersion` 迁移与 dir/package 加载形态未开始。
+- **现状**：✅ 已由 `surface-loader-complete-v1` / #1812–#1815（PR #1817–#1820）交付：五字段元数据 + 独立旧映射对账（表值漂移即红）；`defaultSource=dir` 复用 snippets/templates 扫描器、每 `*.json` 一项、坏文件聚合一条告警；`defaultSource=package` 复用扩展包启用贡献、停用即移除；`schemaVersion` 未知更高版本回滚最近快照（无则内嵌默认）+ 单条告警、不删文件。**偏差（非遗漏）**：设计 D2 原写「迁移前拍快照」，实测按此会固化坏文件，改为「回滚检测前已存在的最近快照」；4.1 票由 `ui-surface` 校正为 `no-ui-impact`（告警只经 `log.warn`，无界面态）。
 
 ---
 
@@ -272,7 +271,7 @@ source_of_truth: supporting
 | M4 | ✅ | keybindings 面 62 条 + 重映射 e2e + 冲突拒绝 + 半生效回滚用例 |
 | M5 | ✅ | `menus` 面 export-submenu 热更新 e2e + new-doc 面与 C-4 |
 | M6 | ✅ | 三贡献包 e2e + 停用移除 + 旧包兼容 + minAppVersion 拒绝（20/29 态证据） |
-| M7 | ⬜ | 通用 SurfaceSpec 元数据与 dir/package 未开始；面级快照/merge 已随 D3/D5 交付 |
+| M7 | ✅ | 五字段对账 + dir/package 适配 + schemaVersion 回滚（363 Rust 用例） |
 
 ## 7. 风险与明确不做
 
