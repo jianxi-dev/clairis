@@ -1,0 +1,522 @@
+{
+  "change": "editor-surface-batch24",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "A1 独立图片无级缩放与复用放大层",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "独立图片查看态滚轮/捏合连续无级缩放，步进 <10%，区间 0.2–20×",
+          "kind": "state-machine",
+          "assert": "0.2–20",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "缩放后图片宽度可超容器宽，容器横向滚动",
+          "kind": "state-machine",
+          "assert": "'overflow-x: auto'",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "双击复位保留（缩放倍率回到 1）",
+          "kind": "exact",
+          "assert": "1",
+          "source": "issue#1835"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "A2 独立图片复用 md 放大层并移除提示",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "独立图片页签打开即进入与 md 双击相同的放大层容器",
+          "kind": "exact",
+          "assert": "data-testid=\"image-maximize\"",
+          "source": "spec:reading:预览态图片双击查看"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "图下「滚轮/双指捏合缩放 · 双击复位」提示文案节点不存在",
+          "kind": "exact",
+          "assert": "0",
+          "source": "issue#1835"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "B2 大纲项按级别用标题字体",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "大纲项计算 `font-family` 等于该级别 `--heading-h{n}-font` 的值（未配置回落 `--type-font-sans`），非 `inherit`",
+          "kind": "exact",
+          "assert": "var(--heading-h2-font)",
+          "source": "spec:editing:E-10"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "正文滚动时当前视口顶部标题项 `data-current` 为 `true`",
+          "kind": "state-machine",
+          "assert": "'data-current=true'",
+          "source": "spec:editing:E-10"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "C1 正文字体配置",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "设置写入 `body_font` 后重启，正文计算 `font-family` 等于该原始族名",
+          "kind": "state-machine",
+          "assert": "'font-family=原始族名'",
+          "source": "spec:configuration:标题字体逐级配置"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "未配置 `body_font` 时正文计算 `font-family` 等于 `--type-font-sans`",
+          "kind": "exact",
+          "assert": "'var(--type-font-sans)'",
+          "source": "spec:configuration:标题字体逐级配置"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "标题字体不受 `body_font` 影响（标题计算 `font-family` 不等于 `body_font`）",
+          "kind": "exact",
+          "assert": "'font-family ≠ body_font'",
+          "source": "spec:configuration:标题字体逐级配置"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "C2 字体候选名以自身字形呈现",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "候选 `<span>` 计算 `font-family` 等于该字体原始族名（非 `inherit`）",
+          "kind": "exact",
+          "assert": "'font-family=原始族名'",
+          "source": "screenshot:字体样式截图.png"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "D1 搜索浮窗右栏停靠",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "浮窗拖到窗格右缘 24px 阈值内吸附为右栏面板态",
+          "kind": "state-machine",
+          "assert": "'position=right-dock'",
+          "source": "spec:search-replace-float:S-1"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "拖离右缘后恢复浮窗态",
+          "kind": "state-machine",
+          "assert": "'position=floating'",
+          "source": "spec:search-replace-float:S-1"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "D2 搜索前台 ↑↓ 切换结果",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "浮窗打开且前台、焦点在编辑器时 `keydown ↑/↓` 使 `activeIndex` 变化",
+          "kind": "state-machine",
+          "assert": "'activeIndex 递增'",
+          "source": "spec:search-replace-float:S-5"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "浮窗关闭后编辑器 ↑↓ 行为不变（不切换 `activeIndex`）",
+          "kind": "state-machine",
+          "assert": "'activeIndex 不变'",
+          "source": "spec:search-replace-float:S-5"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "D3 悬停预览开关默认关 + 左半触发",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "`search_hover_preview` 默认值为 `false`",
+          "kind": "exact",
+          "assert": "'false'",
+          "source": "spec:search-replace-float:S-3"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "开启后指针在结果行左半（x < 行宽 50%）唤出预览卡",
+          "kind": "state-machine",
+          "assert": "预览卡节点数=1",
+          "source": "spec:search-replace-float:S-3"
+        },
+        {
+          "id": "A-8.3",
+          "claim": "开启后指针在结果行右半（x ≥ 行宽 50%）不唤出预览卡",
+          "kind": "state-machine",
+          "assert": "预览卡节点数=0",
+          "source": "spec:search-replace-float:S-4"
+        }
+      ]
+    },
+    {
+      "id": "R-9",
+      "text": "D4 空查询隐藏 + 标题栏收起",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "空查询时结果区节点不存在",
+          "kind": "exact",
+          "assert": "0",
+          "source": "spec:search-replace-float:S-3"
+        },
+        {
+          "id": "A-9.2",
+          "claim": "有查询时双击标题栏收起为「输入 + 命中分布条」",
+          "kind": "state-machine",
+          "assert": "结果区节点数=0",
+          "source": "spec:search-replace-float:S-3"
+        },
+        {
+          "id": "A-9.3",
+          "claim": "点分布条刻度或重新输入后结果区恢复",
+          "kind": "state-machine",
+          "assert": "结果区节点数≥1",
+          "source": "spec:search-replace-float:S-3"
+        }
+      ]
+    },
+    {
+      "id": "R-10",
+      "text": "E1 页签「复制文件」到剪贴板",
+      "anchors": [
+        {
+          "id": "A-10.1",
+          "claim": "页签右键菜单项数 12 → 13，含「复制文件」",
+          "kind": "exact",
+          "assert": "13",
+          "source": "spec:navigation:页签条与格头"
+        },
+        {
+          "id": "A-10.2",
+          "claim": "点击「复制文件」后系统剪贴板含该文件引用",
+          "kind": "state-machine",
+          "assert": "剪贴板含 1 个文件引用",
+          "source": "spec:file-management:C-16"
+        },
+        {
+          "id": "A-10.3",
+          "claim": "点击后磁盘不新增文件",
+          "kind": "exact",
+          "assert": "新增文件数 = 0",
+          "source": "spec:file-management:C-16"
+        }
+      ]
+    },
+    {
+      "id": "R-11",
+      "text": "E3 「移动到…」右折箭头",
+      "anchors": [
+        {
+          "id": "A-11.1",
+          "claim": "菜单项图标计算 `d` 路径为纯右折箭头（非文件夹 + 箭头两段）",
+          "kind": "exact",
+          "assert": "path 段数=1",
+          "source": "screenshot:移动到图标.png"
+        }
+      ]
+    },
+    {
+      "id": "R-12",
+      "text": "E4 复制图标弱化 + hover 高亮",
+      "anchors": [
+        {
+          "id": "A-12.1",
+          "claim": "复制图标默认计算色等于新增弱化色档（比 `--app-text-3` 更淡）",
+          "kind": "exact",
+          "assert": "var(--app-text-4)",
+          "source": "spec:navigation:页签条与格头"
+        },
+        {
+          "id": "A-12.2",
+          "claim": "hover 时复制图标计算色等于 `--app-text`",
+          "kind": "exact",
+          "assert": "'color=var(--app-text)'",
+          "source": "spec:navigation:页签条与格头"
+        },
+        {
+          "id": "A-12.3",
+          "claim": "标题与路径计算 `text-align` 为 `left`",
+          "kind": "exact",
+          "assert": "'text-align=left'",
+          "source": "spec:navigation:页签条与格头"
+        }
+      ]
+    },
+    {
+      "id": "R-13",
+      "text": "F1 画面按钮图标",
+      "anchors": [
+        {
+          "id": "A-13.1",
+          "claim": "「画面」按钮 `innerHTML` 图标为「显示器 + 播放三角」",
+          "kind": "exact",
+          "assert": "path 含 2 段（显示器+三角）",
+          "source": "screenshot:视频画面图标.png"
+        }
+      ]
+    },
+    {
+      "id": "R-14",
+      "text": "F2 播放列表增删",
+      "anchors": [
+        {
+          "id": "A-14.1",
+          "claim": "播放列表头部出现「+ 添加当前视频」按钮",
+          "kind": "state-machine",
+          "assert": "节点数=1",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-14.2",
+          "claim": "「+」把当前视频入列",
+          "kind": "state-machine",
+          "assert": "列表项数 +1",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-14.3",
+          "claim": "「−」移除选中项",
+          "kind": "state-machine",
+          "assert": "列表项数 −1",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-14.4",
+          "claim": "列表状态持久化到派生 state（非 config）",
+          "kind": "exact",
+          "assert": "'state/state.json 含列表'",
+          "source": "issue#1835"
+        }
+      ]
+    },
+    {
+      "id": "R-15",
+      "text": "F3 独立页签恢复全屏",
+      "anchors": [
+        {
+          "id": "A-15.1",
+          "claim": "独立视频页签控制条存在全屏按钮",
+          "kind": "state-machine",
+          "assert": "节点数=1",
+          "source": "spec:file-management:C-6"
+        },
+        {
+          "id": "A-15.2",
+          "claim": "点击全屏按钮后进入全屏态",
+          "kind": "state-machine",
+          "assert": "'fullscreen=true'",
+          "source": "spec:file-management:C-6"
+        },
+        {
+          "id": "A-15.3",
+          "claim": "独立页签不出现「满页面宽度」档（宽度档仍 embedded-only）",
+          "kind": "exact",
+          "assert": "0",
+          "source": "spec:file-management:C-6"
+        }
+      ]
+    },
+    {
+      "id": "R-16",
+      "text": "F4 左半亮度指示",
+      "anchors": [
+        {
+          "id": "A-16.1",
+          "claim": "左半调亮度时左上角出现亮度指示浮层",
+          "kind": "state-machine",
+          "assert": "浮层节点数=1",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-16.2",
+          "claim": "亮度指示浮层约 1.5–2s 后淡出",
+          "kind": "state-machine",
+          "assert": "1.5–2s",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-16.3",
+          "claim": "亮度指示图标节点与音量指示图标不同",
+          "kind": "exact",
+          "assert": "'两图标 path 不相等'",
+          "source": "issue#1835"
+        }
+      ]
+    },
+    {
+      "id": "R-17",
+      "text": "F5 对比度滑条",
+      "anchors": [
+        {
+          "id": "A-17.1",
+          "claim": "画面调整面板亮度下滑块下存在对比度滑块",
+          "kind": "exact",
+          "assert": "节点数=1",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-17.2",
+          "claim": "对比度范围 60%–160%、默认 100%",
+          "kind": "exact",
+          "assert": "60–160 / 100",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-17.3",
+          "claim": "拖动对比度后画面 `filter` 含 `contrast(...)`",
+          "kind": "state-machine",
+          "assert": "'filter 含 contrast('",
+          "source": "issue#1835"
+        }
+      ]
+    },
+    {
+      "id": "R-18",
+      "text": "F6 点击模型",
+      "anchors": [
+        {
+          "id": "A-18.1",
+          "claim": "单击画面切换控制条显隐且不切换播放/暂停",
+          "kind": "state-machine",
+          "assert": "'paused=false'",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-18.2",
+          "claim": "右键切换播放/暂停",
+          "kind": "state-machine",
+          "assert": "'paused 取反'",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-18.3",
+          "claim": "双击进入全屏且不触发暂停",
+          "kind": "state-machine",
+          "assert": "'fullscreen=true 且 paused 不变'",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-18.4",
+          "claim": "右键菜单节点不存在",
+          "kind": "exact",
+          "assert": "0",
+          "source": "issue#1835"
+        }
+      ]
+    },
+    {
+      "id": "R-19",
+      "text": "F7 随机播放",
+      "anchors": [
+        {
+          "id": "A-19.1",
+          "claim": "循环控件出现随机态",
+          "kind": "exact",
+          "assert": "节点数=1",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-19.2",
+          "claim": "开启随机后下一首为随机选择，一轮内不重复",
+          "kind": "state-machine",
+          "assert": "一轮内重复数=0",
+          "source": "issue#1835"
+        }
+      ]
+    },
+    {
+      "id": "R-20",
+      "text": "F9 悬浮窗/MD 内嵌统一 embedded",
+      "anchors": [
+        {
+          "id": "A-20.1",
+          "claim": "悬浮窗挂 `VideoPlayer` 且 `embedded=true`",
+          "kind": "state-machine",
+          "assert": "'embedded=true'",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-20.2",
+          "claim": "MD 内嵌挂 `VideoPlayer` 且 `embedded=true`",
+          "kind": "state-machine",
+          "assert": "'embedded=true'",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-20.3",
+          "claim": "悬浮窗显示当前视频并在当前播放位置续播",
+          "kind": "state-machine",
+          "assert": "currentTime > 0.1",
+          "source": "issue#1835"
+        }
+      ]
+    },
+    {
+      "id": "R-21",
+      "text": "F11 PiP 可拖进度",
+      "anchors": [
+        {
+          "id": "A-21.1",
+          "claim": "画中画为自绘置顶迷你窗",
+          "kind": "state-machine",
+          "assert": "迷你窗节点数=1",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-21.2",
+          "claim": "窗内进度条可拖动并 seek",
+          "kind": "state-machine",
+          "assert": "'currentTime 变化'",
+          "source": "issue#1835"
+        },
+        {
+          "id": "A-21.3",
+          "claim": "原生 PiP 调用不再触发",
+          "kind": "exact",
+          "assert": "requestPictureInPicture 调用数 = 0",
+          "source": "issue#1835"
+        }
+      ]
+    },
+    {
+      "id": "R-22",
+      "text": "F13 统一播放器能力",
+      "anchors": [
+        {
+          "id": "A-22.1",
+          "claim": "两处均使用 `VideoPlayer`(ArtPlayer) 一套实现，无第二套播放器引擎",
+          "kind": "exact",
+          "assert": "VideoPlayer 挂载数 = 2",
+          "source": "issue#1835"
+        }
+      ]
+    }
+  ]
+}
