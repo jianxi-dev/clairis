@@ -131,7 +131,7 @@ test.describe("菜单面（六处接线）", () => {
       item.id === "tab-close"
         ? { ...item, order: 1 }
         : item.id === "tab-preview"
-          ? { ...item, order: 12 }
+          ? { ...item, order: 13 }
           : item,
     );
     await boot(page, reordered);
@@ -139,7 +139,7 @@ test.describe("菜单面（六处接线）", () => {
     const rows = page.locator(
       "[data-tab-menu] > button, [data-tab-menu] > [data-export-row]",
     );
-    await expect(rows).toHaveCount(12);
+    await expect(rows).toHaveCount(13);
     const labels = await rows.evaluateAll((els) =>
       els.map((el) => el.textContent?.trim() ?? ""),
     );
@@ -159,7 +159,9 @@ test.describe("菜单面（六处接线）", () => {
     await expect(submenu).toBeVisible({ timeout: 3000 });
     const order = await submenu
       .locator("[data-export-item]")
-      .evaluateAll((els) => els.map((el) => el.getAttribute("data-export-item")));
+      .evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-export-item")),
+      );
     expect(order).toEqual([
       "exportDocx",
       "exportMdpkg",

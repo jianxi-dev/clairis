@@ -100,7 +100,7 @@ test.describe("页签右键菜单「悬浮小窗」（ui-polish-batch8 6.1）", 
     await page.locator('[role="tab"]').first().click({ button: "right" });
 
     const items = page.locator("[data-tab-menu] > button");
-    await expect(items).toHaveCount(11);
+    await expect(items).toHaveCount(12);
     await expect(items.first()).toHaveText(/悬浮小窗/);
     expect(await items.first().locator("svg").count()).toBe(1);
 
@@ -125,9 +125,11 @@ test.describe("页签右键菜单：复制路径与移动到（ui-polish-batch12
     await page.locator('[role="tab"]').first().click({ button: "right" });
 
     const items = page.locator("[data-tab-menu] > button");
-    await expect(items).toHaveCount(11);
+    await expect(items).toHaveCount(12);
+    await expect(items.nth(4)).toHaveText(/打印/);
     await expect(items.nth(5)).toHaveText(/复制路径/);
-    await expect(items.nth(7)).toHaveText(/移动到…/);
+    await expect(items.nth(6)).toHaveText(/复制文件/);
+    await expect(items.nth(8)).toHaveText(/移动到…/);
 
     await page.evaluate(() => {
       const w = window as unknown as Record<string, any>;
@@ -154,7 +156,7 @@ test.describe("页签右键菜单：复制路径与移动到（ui-polish-batch12
     await boot(page);
     await page.locator('[role="tab"]').first().click({ button: "right" });
     const items = page.locator("[data-tab-menu] > button");
-    await items.nth(7).click();
+    await items.nth(8).click();
 
     await expect
       .poll(() =>
@@ -180,7 +182,7 @@ test.describe("页签右键菜单：复制路径与移动到（ui-polish-batch12
 });
 
 test.describe("页签右键菜单文件动作（editor-surface-batch18 1.1）", () => {
-  test("导出 < 打印+1 < 复制路径 < 打开文件位置，刷新 < 关闭", async ({
+  test("导出 < 打印+1 < 复制路径 < 复制文件 < 打开文件位置，刷新 < 关闭", async ({
     page,
   }) => {
     await boot(page);
@@ -189,7 +191,7 @@ test.describe("页签右键菜单文件动作（editor-surface-batch18 1.1）", 
     const rows = page.locator(
       "[data-tab-menu] > button, [data-tab-menu] > [data-export-row]",
     );
-    await expect(rows).toHaveCount(12);
+    await expect(rows).toHaveCount(13);
     const labels = await rows.evaluateAll((els) =>
       els.map((el) => el.textContent?.trim() ?? ""),
     );
@@ -197,6 +199,7 @@ test.describe("页签右键菜单文件动作（editor-surface-batch18 1.1）", 
     const exportIdx = idx("导出");
     const printIdx = idx("打印");
     const copyIdx = idx("复制路径");
+    const copyFileIdx = idx("复制文件");
     const revealIdx = idx("打开文件位置");
     const reloadIdx = idx("刷新");
     const closeIdx = idx("关闭");
@@ -206,7 +209,8 @@ test.describe("页签右键菜单文件动作（editor-surface-batch18 1.1）", 
     expect(revealIdx).toBeGreaterThanOrEqual(0);
     expect(reloadIdx).toBeGreaterThanOrEqual(0);
     expect(exportIdx).toBeLessThan(copyIdx);
-    expect(copyIdx).toBeLessThan(revealIdx);
+    expect(copyIdx).toBeLessThan(copyFileIdx);
+    expect(copyFileIdx).toBeLessThan(revealIdx);
     expect(reloadIdx).toBeLessThan(closeIdx);
 
     for (const name of ["导出", "打印", "打开文件位置", "刷新"]) {

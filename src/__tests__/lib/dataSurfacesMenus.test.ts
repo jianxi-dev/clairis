@@ -9,7 +9,11 @@ import {
   resetSurfaces,
   setSurfaces,
 } from "../../lib/dataSurfaces/store";
-import { normalizeSurface, toMenuItem, type SurfacePayload } from "../../lib/dataSurfaces/loader";
+import {
+  normalizeSurface,
+  toMenuItem,
+  type SurfacePayload,
+} from "../../lib/dataSurfaces/loader";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => null),
@@ -51,7 +55,7 @@ describe("菜单面（menus）", () => {
       "pane-header": 6,
       "ai-pane": 1,
       "export-submenu": 6,
-      "tab-context": 12,
+      "tab-context": 13,
       "preview-context": 4,
       "ai-float-presets": 6,
     });
@@ -123,7 +127,7 @@ describe("菜单面（menus）", () => {
     const empty = normalizeSurface(menusPayload(), []);
     setSurfaces([empty]);
     expect(getMenuItems("pane-header")).toHaveLength(6);
-    expect(getMenuItems("tab-context")).toHaveLength(12);
+    expect(getMenuItems("tab-context")).toHaveLength(13);
   });
 
   it("坏项（缺 action / 未知 group）在加载时被过滤", () => {
@@ -131,8 +135,23 @@ describe("菜单面（menus）", () => {
       id: "menus",
       items: [
         ...(defaultMenus.items as Record<string, unknown>[]),
-        { id: "x", group: "pane-header", order: 99, label: "X", icon: "file", enabled: true },
-        { id: "y", group: "nope", order: 1, label: "Y", icon: "file", action: "a", enabled: true },
+        {
+          id: "x",
+          group: "pane-header",
+          order: 99,
+          label: "X",
+          icon: "file",
+          enabled: true,
+        },
+        {
+          id: "y",
+          group: "nope",
+          order: 1,
+          label: "Y",
+          icon: "file",
+          action: "a",
+          enabled: true,
+        },
       ] as SurfacePayload["items"],
       warnings: [],
     };
@@ -175,10 +194,14 @@ describe("菜单面（menus）", () => {
       resolve(HERE, "../../lib/aiViewSpec.ts"),
       "utf8",
     );
-    const block = source.match(/export const SPEC_PRESETS[^=]*=\s*\[([\s\S]*?)\n\];/);
+    const block = source.match(
+      /export const SPEC_PRESETS[^=]*=\s*\[([\s\S]*?)\n\];/,
+    );
     expect(block).not.toBeNull();
     const ids = [...block![1].matchAll(/id:\s*"([^"]+)"/g)].map((m) => m[1]);
-    const labels = [...block![1].matchAll(/label:\s*"([^"]+)"/g)].map((m) => m[1]);
+    const labels = [...block![1].matchAll(/label:\s*"([^"]+)"/g)].map(
+      (m) => m[1],
+    );
     setSurfaces([menusPayload()]);
     const presets = getMenuItems("ai-float-presets");
     expect(presets.map((i) => i.action.slice("preset:".length))).toEqual(ids);

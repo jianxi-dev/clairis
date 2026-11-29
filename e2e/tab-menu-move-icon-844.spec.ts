@@ -51,7 +51,7 @@ test.describe("移动到图标与打开文件位置去重（A-13.1）", () => {
     await boot(page);
     await openTabMenu(page);
 
-    const move = await iconPaths(page, "move");
+    const move = await iconPaths(page, "moveTo");
     const reveal = await iconPaths(page, "reveal");
     expect(move.length).toBeGreaterThan(0);
     expect(reveal.length).toBeGreaterThan(0);
@@ -69,9 +69,9 @@ test.describe("移动到图标与打开文件位置去重（A-13.1）", () => {
     await boot(page);
     await openTabMenu(page);
 
-    const icon = page.locator('[data-menu-item="move"] svg');
+    const icon = page.locator('[data-menu-item="moveTo"] svg');
     await expect(icon).toHaveAttribute("data-icon", "moveTo");
-    const move = await iconPaths(page, "move");
+    const move = await iconPaths(page, "moveTo");
     expect(move.length, "移动到图标缺箭头分段").toBeGreaterThanOrEqual(2);
 
     const folder = ICONS.folder.parts ?? [
@@ -142,14 +142,14 @@ test.describe("导出二级 hover 展开与并集收起（#910 supersede A-13.3�
 });
 
 test.describe("菜单整体仍就绪", () => {
-  test("右键菜单打开且顶层 12 行", async ({ page }) => {
+  test("右键菜单打开且顶层 13 行", async ({ page }) => {
     await boot(page);
     await openTabMenu(page);
     await expect(
       page.locator(
         "[data-tab-menu] > button, [data-tab-menu] > [data-export-row]",
       ),
-    ).toHaveCount(12);
+    ).toHaveCount(13);
     await shot(page, "menu-open");
   });
 });

@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "menu-open-13",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1854/menu-open-13.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T23:22:38Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "menu-order-copy-file",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1854/menu-order-copy-file.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T23:22:38Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "copy-file-clicked",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1854/copy-file-clicked.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T23:22:38Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "non-macos-12",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1854/non-macos-12.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T23:22:40Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "unsaved-disabled",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1854/unsaved-disabled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T23:22:41Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
