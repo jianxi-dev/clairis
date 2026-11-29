@@ -23,9 +23,9 @@ source_of_truth: supporting
 | **B4 迁移补口** | M3 反向棘轮 · M4 键位面 · M5 导出/新建默认 | ✅ | 7–10 天 | M1 |
 | **B5 插件**     | M6 manifest v2 + 贡献注册 + 权限          | ✅   | 6–9 天  | M1、M3             |
 | **B6 管线补全**   | M7 loader 元数据 + dir/package 形态      | ✅   | 4–6 天  | 可并行               |
-| **B7 治理示范**   | Q5 专项治理闭环（px 字面量专项）                 | ⬜   | 2–3 天  | Q0（基线）            |
+| **B7 治理示范**   | Q5 专项治理闭环（px 字面量专项）                 | ✅   | 2–3 天  | Q0（基线）            |
 
-> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1` / `command-catalog-v1` / `surface-migration-batch2-v1` / `extension-package-v2` / `surface-loader-complete-v1`、票 #1646 / #1706 / #1708–#1713 / #1766 / #1780–#1788 / #1799–#1803 / #1811–#1815 与合并 PR。B1–B6 已交付并归档（B6 spec issue #1811，归档 2026-11-29）；下一步 B7 `Q5 px 专项治理`（2–3 天，可穿插）。Obsidian 插件兼容已另立研究票 #1804，暂缓决策，不阻塞本计划。
+> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1` / `command-catalog-v1` / `surface-migration-batch2-v1` / `extension-package-v2` / `surface-loader-complete-v1`、票 #1646 / #1706 / #1708–#1713 / #1766 / #1780–#1788 / #1799–#1803 / #1811–#1815 与合并 PR。B1–B6 已交付并归档（B6 spec issue #1811，归档 2026-11-29）；B7 `Q5 px 专项治理` 已于 2026-11-29 完成（`px-literals-governance-v1`）。Obsidian 插件兼容已另立研究票 #1804，暂缓决策，不阻塞本计划。
 
 ---
 
@@ -99,14 +99,14 @@ source_of_truth: supporting
 **完成判据**：模板存在；至少 2 个新 PR 按模板提交；PR 模板含三件证据勾选。
 **现状**：✅ 已交付：`docs/delivery/ui-verification-template.md`；PR 模板已挂「三件证据齐全」与 `.artifacts/<票号>/state-coverage.json ≥4 态` 勾选项，2.x 各票 PR 按此提交。
 
-### Q5 专项治理闭环（示范一次）⬜（2–3 天）
+### Q5 专项治理闭环（示范一次）✅（2–3 天）
 
 **目标效果**：证明「扫描 → 量化 → 分批修 → 规则沉淀 → 栅栏」闭环能跑通，可复制到其他专项。
 
-**具体做法**：首个专项选**样式层 px 字面量**（实测 1247 处 / 80 种取值）。`scripts/check-px.mjs` 先 report-only 量化 → 按域分批替换为 token（先 4/8px 两个高频值）→ 数字进基线 → Q0 的 A 检查加「px 基线只减不增」。
+**具体做法**：首个专项选**样式层 px 字面量**（2026-11-29 实测：原始 grep 1257 处 / 96 种；剥注释后 1184 处 / 91 种）。`scripts/check-px.mjs` 先 report-only 量化 → 按域分批替换为 token（先 4/8px 两个高频值）→ 数字进基线 → Q0 的 A 检查加「px 基线只减不增」。
 
 **完成判据**：首期高频值替换完成；基线数字下降并锁死；一份 2 页专项复盘。
-**现状**：⬜ 无脚本、无基线。
+**现状**：✅ 已由 `px-literals-governance-v1` 交付（4 张票 PR #1828 量化扫描器 / #1829 值等价 token 化 / #1830 px 栅栏 / #1831 本复盘）。`scripts/check-px.mjs` 支持 `--report` / 强制 / `--update-baseline` / `--selftest`（自检 14 项）；`scripts/px-baseline.json` 锁定 `total` 1019；`--space-4/8` 落地 `tokens.css`，7 个样式文件 160 条声明 / 165 个值等价替换；门禁接 `verify.sh` 3g / CI `Px gate` / pre-commit 快速档；复盘见 `docs/delivery/px-governance-retro.md`。
 
 ---
 
@@ -246,7 +246,7 @@ source_of_truth: supporting
 | 新 UI 组件使用基件 | 无基件，236 个裸 button | 新代码 100% 走基件（review 判据） |
 | 图标尺寸档 | 12/14/18/24 四档 | 14/18/24（12 仅 3 处角标豁免→0） |
 | UI PR 三件证据 | 无要求 | 100% 齐全（截图对 + 步骤 + 计算样式） |
-| 样式层 px 字面量 | 1247 处 / 80 种 | 高频值 token 化，季度下降 ≥30% |
+| 样式层 px 字面量 | 1019 处 / 91 种（2026-11-29） | 高频值 token 化，季度下降 ≥30% |
 | 未登记代码常量 | 无门禁 | 新增 0（反棘轮） |
 
 ## 6. 每项对账速查
@@ -264,7 +264,7 @@ source_of_truth: supporting
 | Q2 | ✅ | 四基件 + `/?showcase`；6 个调用点由基件渲染（裸 button 净增 0）；页签菜单拆至后续 change |
 | Q3 | ✅ | `node scripts/check-icons.mjs` 退 0 + `docs/design/system/decisions.md` 11 行裁决 |
 | Q4 | ✅ | 模板存在 + ≥2 PR 使用 |
-| Q5 | ⬜ | 基线下降数字 + 复盘 |
+| Q5 | ✅ | `node scripts/check-px.mjs` 退 0（1019，基线 1019）+ `docs/delivery/px-governance-retro.md` |
 | M1 | ✅ | 目录 42 条 + 菜单白名单改读 + insert-snippet 注册表/工具条 |
 | M2 | ✅ | `list_data_surfaces` 7 面 + system prompt 注入 + 单测 |
 | M3 | ✅ | `node scripts/check-surface-constants.mjs` 退 0 + baseline 只减不增 + verify.sh 接线 |
