@@ -100,6 +100,7 @@ export const SUPPORTED_SURFACES = [
   "care-scale",
   "pane-modes",
   "keybindings",
+  "new-doc",
 ] as const;
 
 /** 菜单六处消费端分组（与 Rust `MENU_GROUPS` 对账）。 */
@@ -113,6 +114,27 @@ export const MENU_GROUPS = [
 ] as const;
 
 export type MenuGroup = (typeof MENU_GROUPS)[number];
+
+/** 新建默认面（C-4/D8）：文件名模式 / 模板 id / 初始内容。 */
+export interface NewDocSpec {
+  filenamePattern: string;
+  templateId: string;
+  initialContent: string;
+}
+
+/** 校验/归一新建默认面；缺 filenamePattern 返回 null。 */
+export function toNewDocSpec(raw: unknown): NewDocSpec | null {
+  if (!isRecord(raw)) return null;
+  const pattern =
+    typeof raw.filenamePattern === "string" ? raw.filenamePattern.trim() : "";
+  if (pattern === "") return null;
+  return {
+    filenamePattern: pattern,
+    templateId: typeof raw.templateId === "string" ? raw.templateId : "",
+    initialContent:
+      typeof raw.initialContent === "string" ? raw.initialContent : "",
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -427,6 +449,14 @@ function parseItems(id: string, rawItems: unknown[]): unknown[] {
     const out: KeybindingSpec[] = [];
     for (const entry of rawItems) {
       const item = toKeybindingSpec(entry);
+      if (item !== null) out.push(item);
+    }
+    return out;
+  }
+  if (id === "new-doc") {
+    const out: NewDocSpec[] = [];
+    for (const entry of rawItems) {
+      const item = toNewDocSpec(entry);
       if (item !== null) out.push(item);
     }
     return out;

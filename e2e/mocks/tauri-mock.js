@@ -97,6 +97,15 @@ var DEFAULT_SURFACE_ITEMS = [
 // ── 数据面（menus）mock state ───────────────────────────────
 // 默认集合与 src-tauri/src/resources/menus.default.json 逐项一致；
 // 测试用 window.__biaoyue_menu_items__ 覆盖默认项（整组替换）。
+var DEFAULT_NEW_DOC_ITEMS = [
+  { filenamePattern: "未命名", templateId: "", initialContent: "" },
+];
+
+function newDocItems() {
+  var override = window.__biaoyue_new_doc__;
+  return Array.isArray(override) ? cloneJson(override) : cloneJson(DEFAULT_NEW_DOC_ITEMS);
+}
+
 var DEFAULT_MENU_ITEMS = [
   { id: "pane-new-file", group: "pane-header", order: 1, label: "新建文件", icon: "file", action: "new-file", enabled: true },
   { id: "pane-share", group: "pane-header", order: 2, label: "分享", icon: "share", action: "share", enabled: true },
@@ -193,6 +202,15 @@ function menuItems() {
 function keybindingItems() {
   var override = window.__biaoyue_keybindings__;
   return Array.isArray(override) ? cloneJson(override) : [];
+}
+
+var DEFAULT_NEW_DOC = [
+  { filenamePattern: "未命名", templateId: "", initialContent: "" },
+];
+
+function newDocItems() {
+  var override = window.__biaoyue_new_doc__;
+  return Array.isArray(override) ? cloneJson(override) : cloneJson(DEFAULT_NEW_DOC);
 }
 
 function surfaceItems() {
@@ -629,6 +647,7 @@ function mockInvoke(cmd, args) {
       { id: "care-scale", items: careScaleItems(), warnings: [] },
       { id: "pane-modes", items: paneModes(), warnings: [] },
       { id: "keybindings", items: keybindingItems(), warnings: [] },
+      { id: "new-doc", items: newDocItems(), warnings: [] },
     ];
   }
   if (cmd === "list_extensions") {

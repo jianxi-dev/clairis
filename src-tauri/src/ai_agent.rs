@@ -495,6 +495,9 @@ fn write_list_override(
             crate::surfaces::SurfaceShape::PaneMode => {
                 crate::surfaces::validate_pane_mode(&merged).is_some()
             }
+            crate::surfaces::SurfaceShape::NewDoc => {
+                crate::surfaces::validate_new_doc(&merged).is_some()
+            }
             crate::surfaces::SurfaceShape::Toolbar => {
                 crate::surfaces::validate_toolbar_item(&merged).is_some()
             }
@@ -1316,13 +1319,13 @@ mod tests {
     }
 
     #[test]
-    fn list_data_surfaces_返回八面与八个字段() {
+    fn list_data_surfaces_返回九面与八个字段() {
         let dir = temp_base("list_surfaces");
         let raw = dispatch_tool(dir.path(), "list_data_surfaces", &json!({})).unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
         let arr = parsed["result"].as_array().expect("result 应为数组");
-        assert_eq!(arr.len(), 8);
+        assert_eq!(arr.len(), 9);
         for item in arr {
             for key in [
                 "id",

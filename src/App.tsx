@@ -51,6 +51,7 @@ import { loadExtensionBundle } from "./lib/extensions/bundle";
 import type { ExtensionBundle } from "./lib/extensions/bundle";
 import { loadSurfaces } from "./lib/dataSurfaces/loader";
 import {
+  getNewDocSpec,
   getSurfaceItems,
   getSurfacesVersion,
   reloadSurface,
@@ -345,7 +346,24 @@ function App() {
   }, [activeTab?.id, activeTab?.fileKind]);
 
   const handleNewFile = useCallback(() => {
-    if (templates.length > 0) {
+    const spec = getNewDocSpec();
+    const date = todayStamp();
+    const title = (spec.filenamePattern.trim() || "未命名")
+      .replace(/\{\{date\}\}/g, date)
+      .replace(/\{date\}/g, date);
+    const template = spec.templateId
+      ? templates.find((item) => item.name === spec.templateId)
+      : undefined;
+    if (template) {
+      useStore
+        .getState()
+        .newTabWith(
+          title,
+          applyTemplatePlaceholders(template.body, { title, date }),
+        );
+      return;
+    }
+    if (templates.length > 0 && spec.templateId === "") {
       setPickerOpen(true);
       return;
     }
