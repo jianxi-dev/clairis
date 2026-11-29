@@ -1041,7 +1041,16 @@ export default function ContentArea({
           if (!typing) flushTabContent(tabId);
         }),
         EditorView.domEventHandlers({
-          focus: () => setActivePanel(panelId),
+          // CM 聚焦即「活动格」：除模块级 lastActivePanel（editorRef 消费者）外，
+          // 必须同步 store.focusedPaneId——⌘F 与 ⌘⇧↵ 都读它（#1836 B4/D8）。
+          // 走 focusPane 而非只写 focusedPaneId：它同时把 activeTabId /
+          // lastTabsPaneId 对齐到本格，与鼠标 onMouseDownCapture 的既有语义一致
+          // （否则 CM 聚焦的格与「新建页签落点」会分裂）。focusPane 只改 store
+          // 不触碰 DOM 焦点，不会回头再触发本 handler，无环。
+          focus: () => {
+            setActivePanel(panelId);
+            useStore.getState().focusPane(panelId);
+          },
           paste: (event, view) =>
             handlePaste(view, event, {
               getDocPath: () => tabPathRef.current,

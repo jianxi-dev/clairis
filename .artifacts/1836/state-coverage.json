@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "双格编辑态",
+      "screenshot": ".artifacts/1836/01-two-panes-edit.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T20:49:30Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "右格获得焦点后",
+      "screenshot": ".artifacts/1836/02-right-focused.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T20:49:30Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "⌘F 搜索浮窗落右格",
+      "screenshot": ".artifacts/1836/03-search-float-right.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T20:49:30Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "⌘⇧↵ 全屏右格",
+      "screenshot": ".artifacts/1836/04-fullscreen-right.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T20:49:30Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "Esc 还原双格",
+      "screenshot": ".artifacts/1836/05-restored.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T20:49:30Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
