@@ -46,6 +46,8 @@ export const TOKEN_NAMES = [
   "shadow-dialog",
   "shadow-menu",
   "shadow-panel",
+  "space-4",
+  "space-8",
   "tab-info-width",
   "tab-max-width",
   "tab-min-width",

@@ -90,7 +90,7 @@
 .dpb-tag {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-4);
   border: 1px solid var(--dpb-tag-bd, var(--app-border));
   background: var(--dpb-tag-bg, var(--app-sunken));
   color: var(--dpb-tag-fg, var(--app-text-2));
@@ -224,7 +224,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   flex-wrap: wrap;
 }
 
@@ -233,7 +233,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-4);
 }
 
 .dpb-a-title {
@@ -255,8 +255,8 @@
   flex-wrap: wrap;
   gap: 6px 16px;
   align-items: center;
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: var(--space-8);
+  padding-top: var(--space-8);
   border-top: 1px dashed var(--app-border);
 }
 
@@ -264,7 +264,7 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-4);
   min-width: 0;
   max-width: 100%;
   min-height: var(--dpb-chip-height);
@@ -335,7 +335,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   padding: 7px 12px;
   background: var(--app-sunken);
   border-bottom: 1px solid var(--app-border);
@@ -351,7 +351,7 @@
   margin-left: auto;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-4);
   align-items: center;
 }
 
@@ -495,7 +495,7 @@
   align-items: center;
   gap: 16px;
   height: var(--dpb-footer-height);
-  margin-top: var(--space-4, 4px);
+  margin-top: var(--space-4);
   border-top: 1px dashed var(--app-border);
   font-size: var(--dpb-footer-font-size, 11px);
   line-height: 1;
@@ -745,7 +745,7 @@
 .dpb-menu.dpb-dt-panel {
   width: max-content;
   max-width: calc(100vw - 16px);
-  gap: var(--dpb-cal-gap, 8px);
+  gap: var(--dpb-cal-gap);
   padding: 10px;
   max-height: none;
   overflow: visible;
@@ -754,13 +754,13 @@
 .dpb-dt-main {
   display: flex;
   align-items: flex-start;
-  gap: var(--dpb-cal-gap, 8px);
+  gap: var(--dpb-cal-gap);
 }
 
 .dpb-dt-cal-col {
   display: flex;
   flex-direction: column;
-  gap: var(--dpb-cal-gap, 8px);
+  gap: var(--dpb-cal-gap);
   width: var(--dpb-cal-width, 300px);
 }
 
@@ -768,7 +768,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--dpb-cal-gap, 8px);
+  gap: var(--dpb-cal-gap);
 }
 
 .dpb-dt-head-mid {
@@ -829,7 +829,7 @@
 .dpb-dt-views {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--dpb-cal-gap, 8px);
+  gap: var(--dpb-cal-gap);
 }
 
 .dpb-dt-wd {
@@ -879,7 +879,7 @@
 .dpb-dt-time {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  gap: var(--space-4);
   width: var(--dpb-cal-wheels, 76px);
   flex: 0 0 auto;
 }
@@ -943,13 +943,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--dpb-cal-gap, 8px);
+  gap: var(--dpb-cal-gap);
 }
 
 .dpb-dt-foot-btns {
   display: inline-flex;
   align-items: center;
-  gap: var(--dpb-cal-gap, 8px);
+  gap: var(--dpb-cal-gap);
 }
 
 .dpb-dt-today {
@@ -1063,7 +1063,7 @@
   min-width: 132px;
   max-height: min(320px, calc(100vh - 16px));
   overflow-y: auto;
-  padding: 4px;
+  padding: var(--space-4);
   border: 1px solid var(--app-border);
   border-radius: var(--radius-8);
   background: var(--app-surface);
@@ -1073,9 +1073,9 @@
 .dpb-menu-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   width: 100%;
-  padding: 5px 8px;
+  padding: 5px var(--space-8);
   border: 0;
   border-radius: var(--radius-4);
   background: transparent;
@@ -1202,7 +1202,7 @@
   color: var(--app-text-2);
   border-radius: var(--radius-full);
   font-size: 11px;
-  padding: 2px 4px 2px 9px;
+  padding: 2px var(--space-4) 2px 9px;
   white-space: nowrap;
 }
 
@@ -1262,7 +1262,7 @@
 .dpb-menu-add {
   display: flex;
   width: 100%;
-  padding-top: 4px;
+  padding-top: var(--space-4);
   margin-top: 2px;
   border-top: 1px solid var(--app-border);
 }
@@ -1333,7 +1333,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-4);
   min-height: 22px;
   font-size: 11px;
   border: 1px solid transparent;
@@ -1376,10 +1376,10 @@
   z-index: 5;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-4);
   flex-wrap: nowrap;
   max-width: calc(100% - 32px);
-  padding: 5px 8px;
+  padding: 5px var(--space-8);
   /* 中性表面色：不与选中行同色（#1262） */
   border: 1px solid var(--app-border);
   border-radius: var(--radius-full);
@@ -1464,7 +1464,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  padding: var(--space-4) var(--space-8);
   border: 1px solid var(--app-border);
   border-radius: var(--radius-4);
   background: var(--app-surface);
@@ -1481,7 +1481,7 @@
  * 面板自身 max-width 取 --type-measure（见 .dpb-panel）。 */
 .cm-dpb-embed {
   width: 100%;
-  padding: 12px 0 4px;
+  padding: 12px 0 var(--space-4);
 }
 
 .cm-dpb-embed .dpb-panel {
