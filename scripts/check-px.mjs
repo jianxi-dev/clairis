@@ -1,24 +1,25 @@
 #!/usr/bin/env node
 /**
- * check-px.mjs — 样式层 px 字面量量化扫描器（px-literals-governance-v1 / 票 #1823）
+ * check-px.mjs — 样式层 px 字面量栅栏（px-literals-governance-v1 / 票 #1823 量化、#1825 接线）
  *
- * 本票只做 report-only 量化：剥离注释、按属性名分类，覆盖 src 下全部 CSS 并排除
+ * 扫描口径与 #1823 一致：剥离注释、按属性名分类，覆盖 src 下全部 CSS 并排除
  * src/styles/tokens.css（刻度定义源，纳入会造成「定义即违例」自指循环）。
- * 强制栅栏（总量/分类/新文件三判据）在票 #1825 接线，本脚本恒退 0。
+ * 默认强制（design §4 三判据 + --update-baseline 只减不增）；--report 只读恒退 0。
  *
  * 用法：
- *   node scripts/check-px.mjs                  report-only 人读汇总，退 0
- *   node scripts/check-px.mjs --report           同上
- *   node scripts/check-px.mjs --report --json     只打印一个 JSON 对象，退 0
+ *   node scripts/check-px.mjs                  强制栅栏，退 0/1
+ *   node scripts/check-px.mjs --report           只读人读汇总，恒退 0
+ *   node scripts/check-px.mjs --report --json     只打印一个 JSON 对象，恒退 0
  *   node scripts/check-px.mjs --update-baseline   由真实树重生成 scripts/px-baseline.json
+ *                                                   （新总量 > 旧总量时拒写退 1；--force 覆盖）
  *   node scripts/check-px.mjs --only=css          语义与默认一致（CSS 是唯一纳管面），
  *                                                 保留开关供 pre-commit 显式表达意图
  *   node scripts/check-px.mjs --selftest          在 os.tmpdir() 造夹具树自检，退 0/1
  *
- * 退出码：0 报告 / 1 自检失败 / 2 用法错误。
+ * 退出码：0 通过 / 1 栅栏失败或自检失败 / 2 用法错误。
  */
 
-import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -28,6 +29,10 @@ const BASELINE_VERSION = 1;
 const SCAN_ROOT = "src";
 const CSS_EXT = ".css";
 const EXCLUDED_CSS = "src/styles/tokens.css";
+// 自检/夹具基线允许用环境变量覆盖，避免写仓库基线。
+const BASELINE_PATH = process.env.CHECK_PX_BASELINE
+  ? resolve(process.env.CHECK_PX_BASELINE)
+  : resolve(ROOT, BASELINE_FILE);
 
 // 分类按属性名精确匹配（design §2）。顺序：radius / border / size / spacing 优先，
 // 其余落入 other；用 Set 精确匹配避免 padding-inline 误判成 padding 之外的属性。
@@ -94,10 +99,11 @@ function classify(prop) {
 }
 
 const USAGE = `用法：
-  node scripts/check-px.mjs                  report-only 人读汇总，退 0
-  node scripts/check-px.mjs --report           同上
-  node scripts/check-px.mjs --report --json     只打印一个 JSON 对象，退 0
-  node scripts/check-px.mjs --update-baseline   由真实树重生成 scripts/px-baseline.json
+  node scripts/check-px.mjs                  强制栅栏，退 0/1
+  node scripts/check-px.mjs --report           只读人读汇总，恒退 0
+  node scripts/check-px.mjs --report --json     只打印一个 JSON 对象，恒退 0
+  node scripts/check-px.mjs --update-baseline   重生成 scripts/px-baseline.json（只减不增）
+  node scripts/check-px.mjs --update-baseline --force  允许总量上升（留痕）
   node scripts/check-px.mjs --only=css          语义与默认一致（CSS 是唯一纳管面）
   node scripts/check-px.mjs --selftest          夹具树自检`;
 
@@ -107,7 +113,7 @@ function fail2(message) {
 }
 
 function parseArgs(argv) {
-  const args = { report: false, json: false, updateBaseline: false, selftest: false, only: null };
+  const args = { report: false, json: false, updateBaseline: false, force: false, selftest: false, only: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--report") {
@@ -116,6 +122,8 @@ function parseArgs(argv) {
       args.json = true;
     } else if (arg === "--update-baseline") {
       args.updateBaseline = true;
+    } else if (arg === "--force") {
+      args.force = true;
     } else if (arg === "--selftest") {
       args.selftest = true;
     } else if (arg === "--only") {
@@ -248,6 +256,7 @@ function scanTree(rootDir) {
   const byClass = emptyClassCounts();
   const byValueClass = new Map();
   const perFile = new Map();
+  const perFileHits = new Map();
   let total = 0;
 
   for (const file of files) {
@@ -264,6 +273,7 @@ function scanTree(rootDir) {
       total += 1;
     }
     perFile.set(rel, { total: hits.length, byClass: fileCounts });
+    perFileHits.set(rel, hits);
   }
 
   return {
@@ -273,6 +283,7 @@ function scanTree(rootDir) {
     byValueClass: Object.fromEntries([...byValueClass.entries()].sort((a, b) => a[0].localeCompare(b[0]))),
     files: Object.fromEntries([...perFile.entries()].sort((a, b) => a[0].localeCompare(b[0]))),
     fileList: files.map((f) => toPosix(relative(rootDir, f))).sort(),
+    perFileHits: Object.fromEntries(perFileHits),
   };
 }
 
@@ -323,11 +334,12 @@ function buildReport() {
     byClass: css.byClass,
     byValueClass: css.byValueClass,
     files: css.files,
+    perFileHits: css.perFileHits,
   };
 }
 
 function printHuman(report) {
-  console.log("px 量化扫描（report-only，票 #1823；强制栅栏在 #1825 接线）");
+  console.log("px 量化扫描（report-only；强制栅栏见默认模式，票 #1825）");
   console.log(`  范围：src/**/*.css，排除 ${EXCLUDED_CSS}（共 ${report.scope.files.length} 个文件）`);
   console.log(`  样式层 px 总量：${report.total}（去注释后；原始 grep 含注释会更高）`);
   console.log(`  TS/TSX 内联 px（仅报告，不计入总量）：${report.scope.ts.total}`);
@@ -340,7 +352,20 @@ function printHuman(report) {
   }
 }
 
-function writeBaseline(report) {
+function readBaselineAt(path) {
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function readBaseline() {
+  return readBaselineAt(BASELINE_PATH);
+}
+
+function writeBaseline(report, path = BASELINE_PATH) {
   const payload = {
     version: BASELINE_VERSION,
     generatedAt: new Date().toISOString(),
@@ -351,7 +376,74 @@ function writeBaseline(report) {
     byValueClass: report.byValueClass,
     files: report.files,
   };
-  writeFileSync(resolve(ROOT, BASELINE_FILE), `${JSON.stringify(payload, null, 2)}\n`);
+  writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`);
+}
+
+/**
+ * 强制判定（design §4）。返回违规行数组；空数组 = 通过。
+ * (a) 总量超基线 → 只列「相对基线增长的文件」，按增量降序，逐条 file:line: value (class)，
+ *     封顶 40 行 + 余量提示。基线外的新文件由 (c) 点名，此处跳过避免重复。
+ * (b) 任一分类超基线 → 分类 <k>: <now> > 基线 <base>
+ * (c) 基线外的新 CSS 文件含 px → 新文件 <path> 含 <n> 处 px（基线无此文件）
+ */
+function enforce(report, baseline) {
+  const violations = [];
+  const baseTotal = baseline?.total ?? 0;
+  const baseFiles = baseline?.files ?? {};
+  const grown = [];
+  let totalGrownHits = 0;
+  for (const [file, info] of Object.entries(report.files)) {
+    if (!(file in baseFiles)) continue;
+    const delta = info.total - (baseFiles[file]?.total ?? 0);
+    if (delta > 0) {
+      const hits = report.perFileHits[file] ?? [];
+      grown.push({ file, delta, hits });
+      totalGrownHits += hits.length;
+    }
+  }
+  grown.sort((a, b) => b.delta - a.delta || a.file.localeCompare(b.file));
+  if (report.total > baseTotal || grown.length > 0) {
+    const CAP = 40;
+    const PER_FILE = 5;
+    let emitted = 0;
+    let shownHits = 0;
+    for (const g of grown) {
+      const base = baseFiles[g.file]?.total ?? 0;
+      // 先给增量摘要：即使具体行落到 cap 之外，也能看出是哪个文件、涨了多少。
+      violations.push(`${g.file}: 增长 +${g.delta} 处（现 ${g.hits.length} / 基线 ${base}）`);
+      emitted += 1;
+      const sorted = [...g.hits].sort((a, b) => a.line - b.line);
+      // 取尾部命中：追加写在文件末尾是最常见的增长方式（也是 AC 注入用例的形态）。
+      // 中段插入会让后续行号整体下移，此时靠摘要行 + git diff 定位，不猜具体行。
+      const want = Math.max(1, Math.min(g.delta, PER_FILE));
+      for (const hit of sorted.slice(-want)) {
+        if (emitted >= CAP) break;
+        violations.push(`${g.file}:${hit.line}: ${hit.value} (${classify(hit.prop)})`);
+        emitted += 1;
+        shownHits += 1;
+      }
+      if (emitted >= CAP) break;
+    }
+    if (totalGrownHits > shownHits) {
+      violations.push(`...还有 ${totalGrownHits - shownHits} 处（git diff 可定位新增行）`);
+    }
+  }
+  const baseByClass = baseline?.byClass ?? {};
+  for (const k of CLASSES) {
+    const now = report.byClass[k] ?? 0;
+    const base = baseByClass[k] ?? 0;
+    if (now > base) violations.push(`分类 ${k}: ${now} > 基线 ${base}`);
+  }
+  for (const [file, info] of Object.entries(report.files)) {
+    if (info.total > 0 && !(file in baseFiles)) {
+      violations.push(`新文件 ${file} 含 ${info.total} 处 px（基线无此文件）`);
+    }
+  }
+  return violations;
+}
+
+function printEnforceFailures(violations) {
+  for (const v of violations) console.log(v);
 }
 
 // ── 自检 ───────────────────────────────────────────────────────────────────
@@ -381,6 +473,98 @@ function runSelftest() {
     ["(f) __tests__ 被排除", !result.fileList.some((f) => f.includes("__tests__"))],
     ["(g) margin: 8px 4px 计两次", result.byValueClass["8px|spacing"] === 1 && result.byValueClass["4px|spacing"] === 2],
   ];
+
+  // ── 强制栅栏自检：在夹具树内造临时基线，不写仓库基线 ──
+  const baselinePath = join(dir, "baseline.json");
+  const mkBaseline = (total, byClass, files) =>
+    writeFileSync(baselinePath, JSON.stringify({ version: 1, total, byClass, files }, null, 2));
+
+  const scan = () => scanTree(dir);
+  const runEnforce = (report, baseline) => enforce(report, baseline);
+
+  // (h) 同量同分类 → 通过
+  const sameReport = scan();
+  const sameBaseline = {
+    total: sameReport.total,
+    byClass: { ...sameReport.byClass },
+    files: Object.fromEntries(Object.entries(sameReport.files).map(([f, i]) => [f, { total: i.total }])),
+  };
+  checks.push(["(h) 同量同分类 → 无违规", runEnforce(sameReport, sameBaseline).length === 0]);
+
+  // (i) 总量 +1（a.css 增长）→ 违规且含 file:line
+  const grownReport = scan();
+  grownReport.total += 1;
+  grownReport.files["src/styles/a.css"].total += 1;
+  grownReport.perFileHits["src/styles/a.css"] = [
+    ...grownReport.perFileHits["src/styles/a.css"],
+    { value: "4px", prop: "padding", line: 99 },
+  ];
+  const grownViolations = runEnforce(grownReport, sameBaseline);
+  checks.push([
+    "(i) 总量 +1 → 违规且含 file:line",
+    grownViolations.length > 0 && grownViolations.some((v) => v.includes("src/styles/a.css:99")),
+  ]);
+
+  // (j) 分类 +1（总量不变）→ 违规
+  const classReport = scan();
+  classReport.byClass.spacing += 1;
+  const classViolations = runEnforce(classReport, sameBaseline);
+  checks.push([
+    "(j) 分类 +1 → 违规",
+    classViolations.some((v) => v.startsWith("分类 spacing:")),
+  ]);
+
+  // (k) 新文件含 px → 违规
+  const newFileReport = scan();
+  newFileReport.files["src/styles/new.css"] = { total: 1, byClass: emptyClassCounts() };
+  newFileReport.perFileHits["src/styles/new.css"] = [{ value: "4px", prop: "width", line: 1 }];
+  const newFileViolations = runEnforce(newFileReport, sameBaseline);
+  checks.push([
+    "(k) 新文件含 px → 违规",
+    newFileViolations.some((v) => v.startsWith("新文件 src/styles/new.css")),
+  ]);
+
+  // (n) 违规列表优先点名增长文件（不被大文件吃满 cap）
+  const bigHits = Array.from({ length: 50 }, (_, i) => ({ value: "4px", prop: "padding", line: i + 1 }));
+  const twoFileReport = {
+    total: 51,
+    byClass: { spacing: 51, radius: 0, size: 0, border: 0, other: 0 },
+    files: {
+      "src/styles/a.css": { total: 50, byClass: { spacing: 50, radius: 0, size: 0, border: 0, other: 0 } },
+      "src/styles/b.css": { total: 1, byClass: { spacing: 1, radius: 0, size: 0, border: 0, other: 0 } },
+    },
+    perFileHits: { "src/styles/a.css": bigHits, "src/styles/b.css": [{ value: "4px", prop: "padding", line: 7 }] },
+  };
+  const twoFileBaseline = {
+    total: 50,
+    byClass: { spacing: 50, radius: 0, size: 0, border: 0, other: 0 },
+    files: {
+      "src/styles/a.css": { total: 50, byClass: { spacing: 50, radius: 0, size: 0, border: 0, other: 0 } },
+      "src/styles/b.css": { total: 0, byClass: { spacing: 0, radius: 0, size: 0, border: 0, other: 0 } },
+    },
+  };
+  const grownList = runEnforce(twoFileReport, twoFileBaseline);
+  checks.push([
+    "(n) 违规列表优先点名增长文件",
+    grownList.some((v) => v.startsWith("src/styles/b.css:7:")),
+  ]);
+
+  // (l) --update-baseline 总量上升 → 拒写（显式传夹具基线路径，不写仓库基线）
+  mkBaseline(sameReport.total - 1, sameBaseline.byClass, sameBaseline.files);
+  const before = readFileSync(baselinePath, "utf8");
+  const refused = enforceUpdateBaseline(sameReport, baselinePath, false);
+  const after = readFileSync(baselinePath, "utf8");
+  checks.push([
+    "(l) --update-baseline 总量上升 → 拒写且文件不变",
+    refused === 1 && before === after,
+  ]);
+
+  // (m) --update-baseline 总量下降 → 允许写
+  const lowerReport = scan();
+  lowerReport.total -= 1;
+  const allowed = enforceUpdateBaseline(lowerReport, baselinePath, false);
+  checks.push(["(m) --update-baseline 总量下降 → 允许写", allowed === 0]);
+
   let pass = true;
   for (const [label, ok] of checks) {
     console.log(`${ok ? "PASS" : "FAIL"} ${label}`);
@@ -388,6 +572,30 @@ function runSelftest() {
   }
   rmSync(dir, { recursive: true, force: true });
   process.exit(pass ? 0 : 1);
+}
+
+/**
+ * --update-baseline 的写盘守卫（design §4.4）：新总量必须 <= 旧总量，否则拒写退 1。
+ * 无基线时直接写。返回进程退出码（0 已写 / 1 拒写）。
+ */
+function enforceUpdateBaseline(report, baselinePath, force) {
+  const old = readBaselineAt(baselinePath);
+  if (old && report.total > old.total && !force) {
+    console.log(`拒绝：总量 ${report.total} > 基线 ${old.total}（只减不增）`);
+    return 1;
+  }
+  if (force && old && report.total > old.total) {
+    console.log(`警告：--force 允许总量上升 ${old.total} → ${report.total}`);
+  }
+  writeBaseline(report, baselinePath);
+  if (baselinePath !== BASELINE_PATH) {
+    // 自检写的是夹具基线，不报「已写入仓库基线」误导。
+    return 0;
+  }
+  console.log(
+    `已写入 ${BASELINE_FILE}：total=${report.total}，byClass=${JSON.stringify(report.byClass)}`,
+  );
+  return 0;
 }
 
 // ── 入口 ───────────────────────────────────────────────────────────────────
@@ -401,17 +609,33 @@ if (args.selftest) {
 const report = buildReport();
 
 if (args.json) {
-  process.stdout.write(`${JSON.stringify(report)}\n`);
+  // --report --json 语义：只打印报告 JSON，恒退 0（--json 单独出现亦同）。
+  // perFileHits 是栅栏内部记录，不进报告 JSON（保持与 #1823 输出逐字一致）。
+  const jsonReport = { ...report };
+  delete jsonReport.perFileHits;
+  process.stdout.write(`${JSON.stringify(jsonReport)}\n`);
   process.exit(0);
 }
 
 if (args.updateBaseline) {
-  writeBaseline(report);
-  console.log(
-    `已写入 ${BASELINE_FILE}：total=${report.total}，byClass=${JSON.stringify(report.byClass)}`,
-  );
+  process.exit(enforceUpdateBaseline(report, BASELINE_PATH, args.force));
+}
+
+if (args.report) {
+  printHuman(report);
   process.exit(0);
 }
 
-printHuman(report);
+// 默认：强制栅栏
+const baseline = readBaseline();
+if (!baseline) {
+  console.error(`缺少基线 ${BASELINE_FILE}；先跑 node scripts/check-px.mjs --update-baseline`);
+  process.exit(1);
+}
+const violations = enforce(report, baseline);
+if (violations.length > 0) {
+  printEnforceFailures(violations);
+  process.exit(1);
+}
+console.log(`✅ px 栅栏通过：${report.total} 处（基线 ${baseline.total}）`);
 process.exit(0);

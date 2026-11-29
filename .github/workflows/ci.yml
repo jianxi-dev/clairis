@@ -40,6 +40,10 @@ jobs:
       - name: Token gate
         run: node scripts/check-tokens.mjs
 
+      # #1825：样式层 px 栅栏（只减不增；基线 scripts/px-baseline.json）。
+      - name: Px gate
+        run: node scripts/check-px.mjs
+
       # #1648：交互门禁（零横线 / 原生对话框零新增）。
       - name: Interaction gate
         run: node scripts/check-interaction.mjs

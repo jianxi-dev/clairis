@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-29T12:56:25.994Z",
+  "generatedAt": "2026-11-29T13:44:56.536Z",
   "scope": {
     "files": [
       "src/styles/doc-property.css",
@@ -18,7 +18,7 @@
       "total": 333
     }
   },
-  "total": 1184,
+  "total": 1019,
   "byValue": {
     "-10000px": 1,
     "-13px": 2,
@@ -88,7 +88,7 @@
     "44px": 1,
     "460px": 1,
     "48px": 1,
-    "4px": 102,
+    "4px": 8,
     "54px": 1,
     "5px": 17,
     "600px": 1,
@@ -106,15 +106,15 @@
     "7px": 3,
     "80px": 1,
     "88px": 1,
-    "8px": 89,
+    "8px": 18,
     "90px": 2,
     "92px": 2,
     "999px": 5,
     "9px": 3
   },
   "byClass": {
-    "spacing": 412,
-    "radius": 68,
+    "spacing": 281,
+    "radius": 34,
     "size": 272,
     "border": 4,
     "other": 428
@@ -231,9 +231,7 @@
     "460px|size": 1,
     "48px|size": 1,
     "4px|other": 4,
-    "4px|radius": 27,
     "4px|size": 4,
-    "4px|spacing": 67,
     "54px|size": 1,
     "5px|other": 2,
     "5px|spacing": 15,
@@ -256,9 +254,7 @@
     "80px|size": 1,
     "88px|size": 1,
     "8px|other": 6,
-    "8px|radius": 7,
     "8px|size": 12,
-    "8px|spacing": 64,
     "90px|other": 1,
     "90px|size": 1,
     "92px|size": 2,
@@ -267,9 +263,9 @@
   },
   "files": {
     "src/styles/doc-property.css": {
-      "total": 226,
+      "total": 198,
       "byClass": {
-        "spacing": 94,
+        "spacing": 66,
         "radius": 0,
         "size": 48,
         "border": 1,
@@ -277,19 +273,19 @@
       }
     },
     "src/styles/editor.css": {
-      "total": 718,
+      "total": 611,
       "byClass": {
-        "spacing": 259,
-        "radius": 54,
+        "spacing": 181,
+        "radius": 25,
         "size": 160,
         "border": 0,
         "other": 245
       }
     },
     "src/styles/player.css": {
-      "total": 19,
+      "total": 18,
       "byClass": {
-        "spacing": 2,
+        "spacing": 1,
         "radius": 0,
         "size": 14,
         "border": 0,
@@ -297,9 +293,9 @@
       }
     },
     "src/styles/primitives.css": {
-      "total": 37,
+      "total": 31,
       "byClass": {
-        "spacing": 12,
+        "spacing": 6,
         "radius": 0,
         "size": 13,
         "border": 0,
@@ -317,20 +313,20 @@
       }
     },
     "src/styles/reader.css": {
-      "total": 68,
+      "total": 65,
       "byClass": {
         "spacing": 1,
-        "radius": 5,
+        "radius": 2,
         "size": 12,
         "border": 3,
         "other": 47
       }
     },
     "src/styles/search-float.css": {
-      "total": 108,
+      "total": 88,
       "byClass": {
-        "spacing": 43,
-        "radius": 8,
+        "spacing": 25,
+        "radius": 6,
         "size": 23,
         "border": 0,
         "other": 34
