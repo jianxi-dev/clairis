@@ -33,6 +33,7 @@ export const BRIGHTNESS_MIN = 0.3;
 export const BRIGHTNESS_MAX = 2;
 export const VOLUME_MIN = 0;
 export const VOLUME_MAX = 1;
+export const SEEK_MIN = 0;
 
 export function clampBrightness(value: number): number {
   return Math.min(BRIGHTNESS_MAX, Math.max(BRIGHTNESS_MIN, value));
@@ -40,4 +41,8 @@ export function clampBrightness(value: number): number {
 
 export function clampVolume(value: number): number {
   return Math.min(VOLUME_MAX, Math.max(VOLUME_MIN, value));
+}
+
+export function clampSeek(value: number, duration: number): number {
+  return Math.min(duration, Math.max(SEEK_MIN, value));
 }

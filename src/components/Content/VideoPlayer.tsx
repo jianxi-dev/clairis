@@ -10,6 +10,7 @@ import { iconSvg, type IconName } from "../../ui/icons";
 import { isMediaMuted, setMediaMuted, subscribeMediaMute } from "./mediaMute";
 import {
   clampBrightness,
+  clampSeek,
   clampVolume,
   wheelGestureSide,
   wheelGestureStep,
@@ -17,6 +18,9 @@ import {
 import { mediaDirOf, readSavedMediaIndex, saveMediaIndex } from "./mediaIndex";
 import { reconcileFullscreen } from "../../lib/fullscreenReconcile";
 import { isTauriEnv } from "../../utils/tauri";
+import { mediaHotkeyBindings } from "../../lib/keybindings/mediaHotkeys";
+import { getSurfaceItems } from "../../lib/dataSurfaces/store";
+import type { KeybindingSpec } from "../../lib/dataSurfaces/loader";
 
 /**
  * 媒体预览播放器（ArtPlayer 封装）
@@ -34,9 +38,10 @@ import { isTauriEnv } from "../../utils/tauri";
  * - 音频：频谱图（Web Audio AnalyserNode + canvas）+ 音符 poster 兜底
  * - 时间戳笔记：可拖动/可调整大小的输入窗，写入 inbox 或插入当前 md 编辑器
  *
- * 快捷键（仅播放器聚焦时生效，不干扰编辑器）：
- * 空格 播放/暂停 · ←/→ 快退/快进 · ↑/↓ 音量 · Esc 退出全屏（内置）
- * F 全屏 · M 静音 · N/P 上一集/下一集 · L 循环模式 · C 字幕轨道 · X 字幕位置 · T 时间戳笔记
+ * 快捷键（仅播放器聚焦时生效，不干扰编辑器）：12 条媒体键由 `keybindings` 面
+ * 解析出的 event.code 逐条注册（面未加载回落默认集），内置热键已关。
+ * 空格 播放/暂停 · ←/→ 快退/快进 · ↑/↓ 音量 · F 全屏 · M 静音 · N/P 上一集/下一集 ·
+ * L 循环模式 · C 字幕轨道 · X 字幕位置 · T 时间戳笔记
  */
 
 interface MediaEntry {
@@ -828,7 +833,9 @@ export default function VideoPlayer({
       autoPlayback: false,
       // 每格播放器独立：Artplayer 默认 mutex 会在新视频起播时暂停其他实例。
       mutex: false,
-      hotkey: true,
+      // 热键读面：Artplayer 内置热键（Space/方向键/M/F）关闭，全部 12 条媒体键
+      // 由下方按 `keybindings` 面解析出的 code 逐条注册。
+      hotkey: false,
       lang: "zh-cn",
       theme: "#6366f1",
       ...(initialKind === "audio" ? { poster: AUDIO_POSTER } : {}),
@@ -1152,30 +1159,88 @@ export default function VideoPlayer({
     };
     document.addEventListener("fullscreenchange", onNativeFullscreen);
 
-    art.hotkey.add("KeyF", toggleFullscreenWeb);
-    art.hotkey.add("KeyM", () => {
-      setMediaMuted(filePath, !art.muted);
+    // 媒体热键读面：按 `keybindings` 面的媒体条目逐条注册（面未加载回落默认集）。
+    // 动作按 command 查表；`media-prev-next` 的两个 code 依面串书写顺序取方向
+    // （首项 = 下一集，次项 = 上一集）。
+    const actionFor = (command: string): (() => void) | null => {
+      switch (command) {
+        case "media-toggle-play":
+          return () => {
+            if (art.video.paused) void art.play()?.catch?.(() => {});
+            else art.pause();
+          };
+        case "media-seek-back":
+          return () => {
+            art.currentTime = clampSeek(art.currentTime - 5, art.duration);
+          };
+        case "media-seek-forward":
+          return () => {
+            art.currentTime = clampSeek(art.currentTime + 5, art.duration);
+          };
+        case "media-volume-up":
+          return () => {
+            art.volume = clampVolume(art.volume + 0.1);
+          };
+        case "media-volume-down":
+          return () => {
+            art.volume = clampVolume(art.volume - 0.1);
+          };
+        case "media-toggle-fullscreen":
+          return toggleFullscreenWeb;
+        case "media-toggle-mute":
+          return () => {
+            setMediaMuted(filePath, !art.muted);
+          };
+        case "media-prev-next":
+          return null;
+        case "media-cycle-loop":
+          return () => cycleLoop();
+        case "media-next-subtitle":
+          return () => {
+            const subs = subtitleRef.current;
+            if (subs.length === 0) return;
+            const idx = subs.findIndex(
+              (s) => s.name === activeSubtitleRef.current,
+            );
+            void selectSubtitle(subs[(idx + 1) % subs.length].path);
+          };
+        case "media-toggle-subtitle-position":
+          return () => toggleSubtitlePos();
+        case "media-timestamp-note":
+          return () => openNote();
+        default:
+          return null;
+      }
+    };
+
+    for (const binding of mediaHotkeyBindings(
+      getSurfaceItems<KeybindingSpec>("keybindings"),
+    )) {
+      const action = actionFor(binding.command);
+      if (action !== null) {
+        for (const code of binding.codes) art.hotkey.add(code, action);
+        continue;
+      }
+      // media-prev-next：首 code 下一集，次 code 上一集。
+      const [nextCode, prevCode] = binding.codes;
+      if (nextCode !== undefined) {
+        art.hotkey.add(nextCode, () => {
+          void playIndex(currentIndexRef.current + 1);
+        });
+      }
+      if (prevCode !== undefined) {
+        art.hotkey.add(prevCode, () => {
+          void playIndex(currentIndexRef.current - 1);
+        });
+      }
+    }
+
+    // Esc 退出网页全屏：Artplayer 内置热键已关，Esc 不在 12 条面内，保持兼容。
+    art.hotkey.add("Escape", () => {
+      if (art.fullscreenWeb) toggleFullscreenWeb();
     });
 
-    // 播放列表切集 / 循环模式
-    art.hotkey.add("KeyN", () => {
-      void playIndex(currentIndexRef.current + 1);
-    });
-    art.hotkey.add("KeyP", () => {
-      void playIndex(currentIndexRef.current - 1);
-    });
-    art.hotkey.add("KeyL", () => cycleLoop());
-
-    // 字幕：C 切轨道，X 切换上下位置
-    art.hotkey.add("KeyC", () => {
-      const subs = subtitleRef.current;
-      if (subs.length === 0) return;
-      const idx = subs.findIndex((s) => s.name === activeSubtitleRef.current);
-      void selectSubtitle(subs[(idx + 1) % subs.length].path);
-    });
-    art.hotkey.add("KeyX", () => toggleSubtitlePos());
-
-    art.hotkey.add("KeyT", () => openNote());
+    // 面外增强键（截图/画中画/画面/播放列表/旋转/倍速）保持硬编码。
     art.hotkey.add("KeyS", () => void captureFrame());
     art.hotkey.add("KeyI", () => {
       togglePictureInPicture(art.video);

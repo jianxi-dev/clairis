@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   BRIGHTNESS_MAX,
   BRIGHTNESS_MIN,
+  SEEK_MIN,
   VOLUME_MAX,
   VOLUME_MIN,
   clampBrightness,
+  clampSeek,
   clampVolume,
   wheelGestureSide,
   wheelGestureStep,
@@ -48,5 +50,17 @@ describe("clampBrightness / clampVolume 边界", () => {
     expect(clampVolume(0.7)).toBe(0.7);
     expect(clampVolume(-1)).toBe(VOLUME_MIN);
     expect(clampVolume(2)).toBe(VOLUME_MAX);
+  });
+});
+
+describe("clampSeek 边界", () => {
+  it("播放位置收敛到 0–duration", () => {
+    expect(clampSeek(5, 30)).toBe(5);
+    expect(clampSeek(-5, 30)).toBe(SEEK_MIN);
+    expect(clampSeek(40, 30)).toBe(30);
+  });
+
+  it("duration 为 0（元数据未就绪）时归 0", () => {
+    expect(clampSeek(5, 0)).toBe(SEEK_MIN);
   });
 });
