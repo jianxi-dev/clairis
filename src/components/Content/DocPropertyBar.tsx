@@ -381,7 +381,9 @@ function TypeSelector({ field, editable, onPick }: TypeSelectorProps) {
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const { pos: menuPos, ref: menuRef } = useAnchoredPosition(open ? anchor : null);
+  const { pos: menuPos, ref: menuRef } = useAnchoredPosition(
+    open ? anchor : null,
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -927,7 +929,9 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
   const parsedDraft = splitDatetime(draft);
   const datePart = parsedDraft.date;
   const timePart = parsedDraft.time ? parsedDraft.time.slice(0, 5) : "00:00";
-  const { pos, ref: panelRef } = useAnchoredPosition(editing && anchor ? anchor : null);
+  const { pos, ref: panelRef } = useAnchoredPosition(
+    editing && anchor ? anchor : null,
+  );
 
   useEffect(
     () => () => {
@@ -1267,204 +1271,204 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
               top: (pos ?? anchor ?? { x: 0, y: 0 }).y,
             }}
           >
-          <span className="dpb-dt-main">
-            <span className="dpb-dt-cal-col">
-              <span className="dpb-dt-head">
-                <button
-                  type="button"
-                  className="dpb-dt-nav"
-                  data-testid="dpb-cal-prev"
-                  aria-label={
-                    view === "day"
-                      ? "上一月"
-                      : view === "month"
-                        ? "上一年"
-                        : "上一页"
-                  }
-                  onClick={() => shiftPeriod(-1)}
-                >
-                  ‹
-                </button>
-                <span className="dpb-dt-head-mid">
+            <span className="dpb-dt-main">
+              <span className="dpb-dt-cal-col">
+                <span className="dpb-dt-head">
                   <button
                     type="button"
-                    className="dpb-dt-title-btn"
-                    data-testid="dpb-cal-year"
-                    onClick={() => {
-                      setYearPage(Math.floor(cal.year / 12) * 12);
-                      setView("year");
-                    }}
+                    className="dpb-dt-nav"
+                    data-testid="dpb-cal-prev"
+                    aria-label={
+                      view === "day"
+                        ? "上一月"
+                        : view === "month"
+                          ? "上一年"
+                          : "上一页"
+                    }
+                    onClick={() => shiftPeriod(-1)}
                   >
-                    {view === "year"
-                      ? `${yearPage}–${yearPage + 11}`
-                      : cal.year}
-                    年
+                    ‹
                   </button>
-                  {view !== "year" && (
+                  <span className="dpb-dt-head-mid">
                     <button
                       type="button"
                       className="dpb-dt-title-btn"
-                      data-testid="dpb-cal-month"
-                      onClick={() => setView("month")}
-                    >
-                      {cal.month + 1}月
-                    </button>
-                  )}
-                </span>
-                <button
-                  type="button"
-                  className="dpb-dt-nav"
-                  data-testid="dpb-cal-next"
-                  aria-label={
-                    view === "day"
-                      ? "下一月"
-                      : view === "month"
-                        ? "下一年"
-                        : "下一页"
-                  }
-                  onClick={() => shiftPeriod(1)}
-                >
-                  ›
-                </button>
-              </span>
-              {view === "day" ? (
-                <span
-                  className="dpb-dt-grid"
-                  data-testid="dpb-cal-grid"
-                  onKeyDown={(e) => {
-                    if (e.key === "ArrowLeft") {
-                      e.preventDefault();
-                      moveDay(-1);
-                    } else if (e.key === "ArrowRight") {
-                      e.preventDefault();
-                      moveDay(1);
-                    } else if (e.key === "ArrowUp") {
-                      e.preventDefault();
-                      moveDay(-7);
-                    } else if (e.key === "ArrowDown") {
-                      e.preventDefault();
-                      moveDay(7);
-                    }
-                  }}
-                >
-                  {CAL_WEEKDAYS.map((w) => (
-                    <span key={w} className="dpb-dt-wd">
-                      {w}
-                    </span>
-                  ))}
-                  {cells.map((cell, i) =>
-                    cell === null ? (
-                      <span
-                        key={`blank-${i}`}
-                        className="dpb-dt-cell dpb-dt-blank"
-                      />
-                    ) : (
-                      <button
-                        key={cell.date}
-                        type="button"
-                        className={`dpb-dt-cell${
-                          cell.date === datePart ? " dpb-dt-cell-sel" : ""
-                        }`}
-                        data-testid="dpb-cal-day"
-                        data-date={cell.date}
-                        aria-pressed={cell.date === datePart}
-                        autoFocus={cell.date === focusDate}
-                        tabIndex={cell.date === focusDate ? 0 : -1}
-                        onClick={() => pickDay(cell.date)}
-                      >
-                        {cell.day}
-                      </button>
-                    ),
-                  )}
-                </span>
-              ) : view === "month" ? (
-                <span className="dpb-dt-views" data-testid="dpb-cal-months">
-                  {Array.from({ length: 12 }, (_, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      className={`dpb-dt-cell${
-                        i === cal.month ? " dpb-dt-cell-sel" : ""
-                      }`}
-                      data-testid="dpb-cal-month-cell"
-                      aria-pressed={i === cal.month}
+                      data-testid="dpb-cal-year"
                       onClick={() => {
-                        setCal({ year: cal.year, month: i });
-                        setView("day");
+                        setYearPage(Math.floor(cal.year / 12) * 12);
+                        setView("year");
                       }}
                     >
-                      {i + 1}月
+                      {view === "year"
+                        ? `${yearPage}–${yearPage + 11}`
+                        : cal.year}
+                      年
                     </button>
-                  ))}
-                </span>
-              ) : (
-                <span className="dpb-dt-views" data-testid="dpb-cal-years">
-                  {Array.from({ length: 12 }, (_, i) => {
-                    const y = yearPage + i;
-                    return (
+                    {view !== "year" && (
                       <button
-                        key={y}
+                        type="button"
+                        className="dpb-dt-title-btn"
+                        data-testid="dpb-cal-month"
+                        onClick={() => setView("month")}
+                      >
+                        {cal.month + 1}月
+                      </button>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="dpb-dt-nav"
+                    data-testid="dpb-cal-next"
+                    aria-label={
+                      view === "day"
+                        ? "下一月"
+                        : view === "month"
+                          ? "下一年"
+                          : "下一页"
+                    }
+                    onClick={() => shiftPeriod(1)}
+                  >
+                    ›
+                  </button>
+                </span>
+                {view === "day" ? (
+                  <span
+                    className="dpb-dt-grid"
+                    data-testid="dpb-cal-grid"
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowLeft") {
+                        e.preventDefault();
+                        moveDay(-1);
+                      } else if (e.key === "ArrowRight") {
+                        e.preventDefault();
+                        moveDay(1);
+                      } else if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        moveDay(-7);
+                      } else if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        moveDay(7);
+                      }
+                    }}
+                  >
+                    {CAL_WEEKDAYS.map((w) => (
+                      <span key={w} className="dpb-dt-wd">
+                        {w}
+                      </span>
+                    ))}
+                    {cells.map((cell, i) =>
+                      cell === null ? (
+                        <span
+                          key={`blank-${i}`}
+                          className="dpb-dt-cell dpb-dt-blank"
+                        />
+                      ) : (
+                        <button
+                          key={cell.date}
+                          type="button"
+                          className={`dpb-dt-cell${
+                            cell.date === datePart ? " dpb-dt-cell-sel" : ""
+                          }`}
+                          data-testid="dpb-cal-day"
+                          data-date={cell.date}
+                          aria-pressed={cell.date === datePart}
+                          autoFocus={cell.date === focusDate}
+                          tabIndex={cell.date === focusDate ? 0 : -1}
+                          onClick={() => pickDay(cell.date)}
+                        >
+                          {cell.day}
+                        </button>
+                      ),
+                    )}
+                  </span>
+                ) : view === "month" ? (
+                  <span className="dpb-dt-views" data-testid="dpb-cal-months">
+                    {Array.from({ length: 12 }, (_, i) => (
+                      <button
+                        key={i}
                         type="button"
                         className={`dpb-dt-cell${
-                          y === cal.year ? " dpb-dt-cell-sel" : ""
+                          i === cal.month ? " dpb-dt-cell-sel" : ""
                         }`}
-                        data-testid="dpb-cal-year-cell"
-                        aria-pressed={y === cal.year}
+                        data-testid="dpb-cal-month-cell"
+                        aria-pressed={i === cal.month}
                         onClick={() => {
-                          setCal({ year: y, month: cal.month });
-                          setYearPage(Math.floor(y / 12) * 12);
-                          setView("month");
+                          setCal({ year: cal.year, month: i });
+                          setView("day");
                         }}
                       >
-                        {y}
+                        {i + 1}月
                       </button>
-                    );
-                  })}
+                    ))}
+                  </span>
+                ) : (
+                  <span className="dpb-dt-views" data-testid="dpb-cal-years">
+                    {Array.from({ length: 12 }, (_, i) => {
+                      const y = yearPage + i;
+                      return (
+                        <button
+                          key={y}
+                          type="button"
+                          className={`dpb-dt-cell${
+                            y === cal.year ? " dpb-dt-cell-sel" : ""
+                          }`}
+                          data-testid="dpb-cal-year-cell"
+                          aria-pressed={y === cal.year}
+                          onClick={() => {
+                            setCal({ year: y, month: cal.month });
+                            setYearPage(Math.floor(y / 12) * 12);
+                            setView("month");
+                          }}
+                        >
+                          {y}
+                        </button>
+                      );
+                    })}
+                  </span>
+                )}
+              </span>
+              {!dateOnly && (
+                <span className="dpb-dt-time">
+                  <TimeWheel
+                    label="小时"
+                    testId="dpb-time-hour"
+                    value={hour}
+                    max={23}
+                    onChange={changeHour}
+                  />
+                  <TimeWheel
+                    label="分钟"
+                    testId="dpb-time-minute"
+                    value={minute}
+                    max={59}
+                    onChange={changeMinute}
+                  />
                 </span>
               )}
             </span>
-            {!dateOnly && (
-              <span className="dpb-dt-time">
-                <TimeWheel
-                  label="小时"
-                  testId="dpb-time-hour"
-                  value={hour}
-                  max={23}
-                  onChange={changeHour}
-                />
-                <TimeWheel
-                  label="分钟"
-                  testId="dpb-time-minute"
-                  value={minute}
-                  max={59}
-                  onChange={changeMinute}
-                />
+            <span className="dpb-dt-foot">
+              <span className="dpb-dt-foot-btns">
+                <button
+                  type="button"
+                  className="dpb-dt-today"
+                  data-testid="dpb-cal-today"
+                  onClick={pickToday}
+                >
+                  今天
+                </button>
+                <button
+                  type="button"
+                  className="dpb-dt-today dpb-dt-clear"
+                  data-testid="dpb-dt-clear"
+                  onClick={clearNow}
+                >
+                  清除
+                </button>
               </span>
-            )}
-          </span>
-          <span className="dpb-dt-foot">
-            <span className="dpb-dt-foot-btns">
-              <button
-                type="button"
-                className="dpb-dt-today"
-                data-testid="dpb-cal-today"
-                onClick={pickToday}
-              >
-                今天
-              </button>
-              <button
-                type="button"
-                className="dpb-dt-today dpb-dt-clear"
-                data-testid="dpb-dt-clear"
-                onClick={clearNow}
-              >
-                清除
-              </button>
+              <span className="dpb-dt-hint" tabIndex={0}>
+                Esc 取消 · Enter 保存 · 点击外部保存
+              </span>
             </span>
-            <span className="dpb-dt-hint" tabIndex={0}>
-              Esc 取消 · Enter 保存 · 点击外部保存
-            </span>
-          </span>
           </span>,
           document.body,
         )}
@@ -1943,6 +1947,7 @@ function LinkListEditor({ field, onCommit }: EditorProps) {
           onClose={exitEdit}
           anchor={anchor}
           context="属性面板 [[ 文档菜单打开"
+          localId="local-doc-menu-pick"
           hostRef={wrapRef}
           testId="dpb-doc-menu"
           rowTestId="dpb-doc-menu-row"
@@ -2506,6 +2511,7 @@ function TagEditor({
           onClose={exitEdit}
           anchor={anchor}
           context="属性面板标签建议菜单打开"
+          localId="local-tag-menu-pick"
           hostRef={wrapRef}
           testId="dpb-tag-menu"
           rowTestId="dpb-tag-menu-row"
@@ -2653,7 +2659,9 @@ function TemplateMenuButton({ templates, onApply }: TemplateMenuButtonProps) {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const { pos: menuPos, ref: menuRef } = useAnchoredPosition(open ? anchor : null);
+  const { pos: menuPos, ref: menuRef } = useAnchoredPosition(
+    open ? anchor : null,
+  );
 
   useEffect(() => {
     if (!open) return;

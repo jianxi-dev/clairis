@@ -39,7 +39,7 @@
   - 守护：e2e 改 `media-mute` 后新键静音、旧键不静音；其余媒体键逐条仍生效
   - **数据面**: 消费
 
-- [ ] 2.4 局部上下文键位读面
+- [x] 2.4 局部上下文键位读面
   - `SuggestMenu.tsx` / `SearchReplacePanel.tsx` / `DocPropertyBar.tsx`：局部 `⌘1–9` 从面按 local id 取键；`activateLocalContext` 语义不变
   - 接线归属：三处局部菜单在本票接通
   - 守护：e2e 改 `local-doc-menu-pick` 后属性面板文档菜单新键直选；未激活上下文时新键不抢全局
