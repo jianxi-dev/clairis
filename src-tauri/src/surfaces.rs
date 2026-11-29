@@ -103,6 +103,7 @@ impl ReloadPolicy {
 pub enum DefaultSource {
     Embedded,
     Dir,
+    Package,
 }
 
 impl DefaultSource {
@@ -110,6 +111,7 @@ impl DefaultSource {
         match self {
             DefaultSource::Embedded => "embedded",
             DefaultSource::Dir => "dir",
+            DefaultSource::Package => "package",
         }
     }
 }
@@ -2198,10 +2200,53 @@ fn load_json_dir_items(spec: &SurfaceSpec, base: &Path, warnings: &mut Vec<Strin
     items
 }
 
-/// 加载单个面：物化默认 ← 用户覆盖。dir 面无单一默认文件，走独立适配分支。
+/// package 形态加载：复用扩展包管线，无物化、无用户覆盖。
+///
+/// 决策（3.1）：`spec.default_file` 即贡献类别；启用态由 `enabled_contributions`
+/// 从 `settings.extensions` 读取，停用包的贡献自然消失。warnings 原样透传。
+fn load_package_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
+    let (contributions, warnings) = crate::extension_packages::enabled_contributions(base);
+    let items: Vec<Value> = match spec.default_file {
+        "menus" => contributions.menus,
+        "toolbar" => contributions
+            .toolbar
+            .into_iter()
+            .map(Value::String)
+            .collect(),
+        "theme" => contributions
+            .theme
+            .into_iter()
+            .map(|(key, value)| serde_json::json!({ "key": key, "value": value }))
+            .collect(),
+        "snippets" => contributions
+            .snippets
+            .into_iter()
+            .filter_map(|snippet| serde_json::to_value(snippet).ok())
+            .collect(),
+        category => {
+            let mut warnings = warnings;
+            warnings.push(format!("package 面 {}: 未知贡献类别 {}", spec.id, category));
+            return SurfaceLoad {
+                id: spec.id.to_string(),
+                items: Vec::new(),
+                warnings,
+            };
+        }
+    };
+    SurfaceLoad {
+        id: spec.id.to_string(),
+        items,
+        warnings,
+    }
+}
+
+/// 加载单个面：物化默认 ← 用户覆盖。dir/package 面无单一默认文件，走独立适配分支。
 pub fn load_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
     if spec.default_source == DefaultSource::Dir {
         return load_dir_surface(spec, base);
+    }
+    if spec.default_source == DefaultSource::Package {
+        return load_package_surface(spec, base);
     }
     let defaults = materialize(spec, base);
     let over = user_override(spec, base);
@@ -5054,6 +5099,172 @@ mod tests {
                 spec.default_source,
                 DefaultSource::Dir,
                 "面 {} 不得在生产登记表使用 dir 默认源（2.1 仅夹具证明）",
+                spec.id
+            );
+        }
+    }
+
+    // ── package 形态（复用扩展包管线；本 change 仅夹具登记）──────────────
+    //
+    // 决策（3.1）：package 面复用 `enabled_contributions`，`spec.default_file`
+    // 即贡献类别（`menus` / `toolbar` / `theme` / `snippets`）；启用态走
+    // `settings.extensions`，停用即移除该包贡献。不注册生产 package 面。
+
+    fn package_fixture_spec(
+        id: &'static str,
+        category: &'static str,
+        shape: SurfaceShape,
+    ) -> SurfaceSpec {
+        SurfaceSpec {
+            id,
+            default_file: category,
+            shape,
+            merge: MergeStrategy::ById,
+            unknown_policy: UnknownPolicy::Filter,
+            reload: ReloadPolicy::Watcher,
+            default_source: DefaultSource::Package,
+            snapshot: SnapshotPolicy::Enabled,
+        }
+    }
+
+    fn write_package(base: &Path, id: &str, contributes: Value, permissions: &[&str]) {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({
+            "id": id,
+            "name": format!("{id} 包"),
+            "version": "1.0.0",
+            "description": "d",
+            "source": "user",
+            "schemaVersion": 2,
+            "kind": "config",
+            "contributes": contributes,
+            "permissions": permissions,
+        });
+        std::fs::write(
+            dir.join("manifest.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("SKILL.md"), "# 包\n").unwrap();
+    }
+
+    #[test]
+    fn package面_menus贡献并入有效集合() {
+        let dir = temp_base("pkg_menus");
+        let base = dir.path();
+        write_package(
+            base,
+            "pkg-menus",
+            json!({"menus": [{
+                "id": "pkg-menu-one",
+                "group": "pane-header",
+                "label": "包菜单",
+                "icon": "sparkle",
+                "action": "toggle-preview"
+            }]}),
+            &["menus:add"],
+        );
+
+        let spec = package_fixture_spec("pkg-menus", "menus", SurfaceShape::Menu);
+        let load = load_surface(&spec, base);
+
+        assert_eq!(item_ids(&load.items), vec!["pkg-menu-one"]);
+        assert!(load.warnings.is_empty(), "got {:?}", load.warnings);
+    }
+
+    #[test]
+    fn package面_停用移除项且重新启用恢复() {
+        let dir = temp_base("pkg_toggle");
+        let base = dir.path();
+        write_package(
+            base,
+            "pkg-toggle",
+            json!({"menus": [{
+                "id": "pkg-toggle-menu",
+                "group": "pane-header",
+                "label": "可停用菜单",
+                "icon": "sparkle",
+                "action": "toggle-preview"
+            }]}),
+            &["menus:add"],
+        );
+
+        let spec = package_fixture_spec("pkg-toggle", "menus", SurfaceShape::Menu);
+        assert_eq!(load_surface(&spec, base).items.len(), 1);
+
+        crate::extension_packages::set_extension_package_enabled_at(base, "pkg-toggle", false)
+            .unwrap();
+        assert_eq!(
+            load_surface(&spec, base).items.len(),
+            0,
+            "停用后包贡献必须移除"
+        );
+
+        crate::extension_packages::set_extension_package_enabled_at(base, "pkg-toggle", true)
+            .unwrap();
+        assert_eq!(
+            load_surface(&spec, base).items.len(),
+            1,
+            "重新启用后贡献必须恢复"
+        );
+    }
+
+    #[test]
+    fn package面_theme贡献映射为键值项() {
+        let dir = temp_base("pkg_theme");
+        let base = dir.path();
+        write_package(
+            base,
+            "pkg-theme",
+            json!({"theme": {"accent": "#c2410c"}}),
+            &["theme:write"],
+        );
+
+        let spec = package_fixture_spec("pkg-theme", "theme", SurfaceShape::Capsule);
+        let load = load_surface(&spec, base);
+
+        assert_eq!(
+            load.items,
+            vec![json!({"key": "--app-accent", "value": "#c2410c"})]
+        );
+        assert!(load.warnings.is_empty(), "got {:?}", load.warnings);
+    }
+
+    #[test]
+    fn package面_未知贡献类别_空项且恰一条告警() {
+        let dir = temp_base("pkg_unknown");
+        let base = dir.path();
+        write_package(
+            base,
+            "pkg-unknown",
+            json!({"menus": [{
+                "id": "pkg-unknown-menu",
+                "group": "pane-header",
+                "label": "菜单",
+                "icon": "sparkle",
+                "action": "toggle-preview"
+            }]}),
+            &["menus:add"],
+        );
+
+        let spec = package_fixture_spec("pkg-unknown", "unknown-category", SurfaceShape::Menu);
+        let load = load_surface(&spec, base);
+
+        assert!(load.items.is_empty());
+        assert_eq!(load.warnings.len(), 1, "got {:?}", load.warnings);
+        assert!(load.warnings[0].contains("未知贡献类别"));
+        assert!(load.warnings[0].contains("unknown-category"));
+    }
+
+    #[test]
+    fn 注册表_现有九面均非package默认源() {
+        assert_eq!(SURFACES.len(), 9);
+        for spec in SURFACES {
+            assert_ne!(
+                spec.default_source,
+                DefaultSource::Package,
+                "面 {} 不得在生产登记表使用 package 默认源（3.1 仅夹具证明）",
                 spec.id
             );
         }

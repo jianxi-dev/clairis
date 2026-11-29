@@ -24,7 +24,7 @@
 
 ## 3. package 形态
 
-- [ ] 3.1 package 形态加载适配（复用扩展包管线）（no-ui-impact）
+- [x] 3.1 package 形态加载适配（复用扩展包管线）（no-ui-impact）
   - `src-tauri/src/surfaces.rs`：`defaultSource=package` 的适配分支，调用既有 `list_extension_packages_at`（`extension_packages.rs:673`）/ `enabled_contributions`（`:499`）；启用态与贡献不变
   - 不重写扩展包管线；不改变 `settings.extensions` 语义
   - 守护：`cargo test` 真依赖用例覆盖启用/停用前后项数变化；`menus` 贡献投影与 DS-5 既有行为一致
