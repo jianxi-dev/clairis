@@ -62,7 +62,7 @@
   - 守护：e2e `export-menu-surface.spec.ts`；未知 action 不出现且告警可读
   - **数据面**: 消费
 
-- [ ] 3.3 新建默认面 + C-4 落地
+- [x] 3.3 新建默认面 + C-4 落地
   - 新增 `src-tauri/src/resources/new-doc.default.json` + `SurfaceShape::NewDoc` + 校验（filenamePattern/templateId/initialContent）
   - `src/stores/index.ts`：新建流程读面；默认写最小 frontmatter，模板仅在配置时套用；标题按文件名模式
   - `src/lib/dataSurfaces` 增 `NewDocSpec` 与消费；设置页不新增改键 UI（面由文件/AI 改）

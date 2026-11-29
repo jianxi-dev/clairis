@@ -47,6 +47,7 @@ pub enum SurfaceShape {
     CareScale,
     PaneMode,
     Keybinding,
+    NewDoc,
 }
 
 /// 单个已登记面：id、默认文件名、项形状。校验器随形状而定。
@@ -99,6 +100,11 @@ pub static SURFACES: &[SurfaceSpec] = &[
         default_file: "keybindings.json",
         shape: SurfaceShape::Keybinding,
     },
+    SurfaceSpec {
+        id: "new-doc",
+        default_file: "new-doc.json",
+        shape: SurfaceShape::NewDoc,
+    },
 ];
 
 pub fn find_surface(id: &str) -> Option<&'static SurfaceSpec> {
@@ -116,6 +122,7 @@ impl SurfaceShape {
             SurfaceShape::CareScale => "care-scale",
             SurfaceShape::PaneMode => "pane-mode",
             SurfaceShape::Keybinding => "keybinding",
+            SurfaceShape::NewDoc => "new-doc",
         }
     }
 }
@@ -123,7 +130,7 @@ impl SurfaceShape {
 impl SurfaceSpec {
     fn merge_strategy(&self) -> &'static str {
         match self.shape {
-            SurfaceShape::Toolbar => "items-replace",
+            SurfaceShape::Toolbar | SurfaceShape::NewDoc => "items-replace",
             SurfaceShape::Menu => "by-group",
             SurfaceShape::Icon => "object-merge",
             SurfaceShape::Capsule
@@ -272,6 +279,7 @@ fn embedded_json(spec: &SurfaceSpec) -> &'static str {
         SurfaceShape::CareScale => include_str!("resources/care-scale.default.json"),
         SurfaceShape::PaneMode => include_str!("resources/pane-modes.default.json"),
         SurfaceShape::Keybinding => include_str!("resources/keybindings.default.json"),
+        SurfaceShape::NewDoc => include_str!("resources/new-doc.default.json"),
     }
 }
 
@@ -294,6 +302,7 @@ pub(crate) fn user_override_path(base: &Path, spec: &SurfaceSpec) -> PathBuf {
         SurfaceShape::CareScale => base.join("user").join("care-scale.json"),
         SurfaceShape::PaneMode => base.join("user").join("pane-modes.json"),
         SurfaceShape::Keybinding => base.join("user").join("keybindings.json"),
+        SurfaceShape::NewDoc => base.join("user").join("new-doc.json"),
     }
 }
 
@@ -700,6 +709,38 @@ pub fn validate_pane_mode(entry: &Value) -> Option<PaneModeSpec> {
     })
 }
 
+/// 新建默认面项（D8）：标题文件名模式 / 模板 id / 初始内容。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NewDocSpec {
+    pub filename_pattern: String,
+    #[serde(default)]
+    pub template_id: String,
+    #[serde(default)]
+    pub initial_content: String,
+}
+
+pub fn validate_new_doc(entry: &Value) -> Option<NewDocSpec> {
+    let obj = entry.as_object()?;
+    let pattern = obj.get("filenamePattern")?.as_str()?.trim();
+    if pattern.is_empty() {
+        return None;
+    }
+    Some(NewDocSpec {
+        filename_pattern: pattern.to_string(),
+        template_id: obj
+            .get("templateId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        initial_content: obj
+            .get("initialContent")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    })
+}
+
 /// 键位项（DS-12）：`keys` 是 `{global?, local?}` 对象（global 必填），
 /// `command` 引用命令目录，`kind` 区分 `chord`（默认）与 `hold`。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1007,6 +1048,7 @@ fn parse_default_json(spec: &SurfaceSpec, raw: &str) -> (Vec<Value>, Vec<String>
             SurfaceShape::ReaderPreset => validate_reader_preset(entry).is_some(),
             SurfaceShape::CareScale => validate_care_scale(entry).is_some(),
             SurfaceShape::PaneMode => validate_pane_mode(entry).is_some(),
+            SurfaceShape::NewDoc => validate_new_doc(entry).is_some(),
             SurfaceShape::Keybinding => {
                 if validate_keybinding_item(entry).is_none() {
                     false
@@ -1082,7 +1124,8 @@ pub fn embedded_defaults(spec: &SurfaceSpec) -> Vec<SurfaceItem> {
         | SurfaceShape::ReaderPreset
         | SurfaceShape::CareScale
         | SurfaceShape::PaneMode
-        | SurfaceShape::Keybinding => Vec::new(),
+        | SurfaceShape::Keybinding
+        | SurfaceShape::NewDoc => Vec::new(),
     }
 }
 
@@ -1215,7 +1258,8 @@ fn user_override(spec: &SurfaceSpec, base: &Path) -> Option<Override> {
         | SurfaceShape::ReaderPreset
         | SurfaceShape::CareScale
         | SurfaceShape::PaneMode
-        | SurfaceShape::Keybinding => {
+        | SurfaceShape::Keybinding
+        | SurfaceShape::NewDoc => {
             let value = read_override_file(spec, base)?;
             let items = value.get("items")?.as_array()?;
             Some(Override::Items(items.clone()))
@@ -1454,6 +1498,7 @@ fn merge_object_list_surface(
             },
             SurfaceShape::PaneMode => validate_pane_mode(&merged).is_some(),
             SurfaceShape::Keybinding => validate_keybinding_item(&merged).is_some(),
+            SurfaceShape::NewDoc => validate_new_doc(&merged).is_some(),
             _ => false,
         };
         if !ok {
@@ -1852,6 +1897,78 @@ fn merge_map_surface(
         warnings,
     }
 }
+/// 新建默认面合并（D8）：单配置面，覆盖数组首项即全量配置（无 id 语义）。
+/// 覆盖首项与默认项深合并（缺省字段回落默认），非法项过滤并聚合告警；
+/// 空覆盖 / 全非法回落完整默认。
+fn merge_new_doc_surface(
+    spec: &SurfaceSpec,
+    defaults: &[Value],
+    over: Option<&[Value]>,
+) -> SurfaceLoad {
+    let fallback = || SurfaceLoad {
+        id: spec.id.to_string(),
+        items: defaults.to_vec(),
+        warnings: Vec::new(),
+    };
+    let Some(list) = over else {
+        return fallback();
+    };
+    if list.is_empty() {
+        return fallback();
+    }
+    let mut invalid: Vec<String> = Vec::new();
+    let mut out: Vec<Value> = Vec::new();
+    for entry in list {
+        let partial = match entry {
+            Value::Object(_) => entry.clone(),
+            _ => {
+                invalid.push("(非对象)".into());
+                continue;
+            }
+        };
+        let base = defaults.first().cloned().unwrap_or_else(|| {
+            serde_json::json!({
+                "filenamePattern": "未命名",
+                "templateId": "",
+                "initialContent": ""
+            })
+        });
+        let merged = deep_merge(&base, &partial);
+        if validate_new_doc(&merged).is_none() {
+            invalid.push(
+                merged
+                    .get("filenamePattern")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("(缺 filenamePattern)")
+                    .to_string(),
+            );
+            continue;
+        }
+        out.push(merged);
+        break;
+    }
+    let mut warnings = Vec::new();
+    if !invalid.is_empty() {
+        warnings.push(format!(
+            "非法动作项已过滤（{}）: {}",
+            spec.id,
+            invalid.join(", ")
+        ));
+    }
+    if out.is_empty() {
+        return SurfaceLoad {
+            id: spec.id.to_string(),
+            items: defaults.to_vec(),
+            warnings,
+        };
+    }
+    SurfaceLoad {
+        id: spec.id.to_string(),
+        items: out,
+        warnings,
+    }
+}
+
 /// 加载单个面：物化默认 ← 用户覆盖。
 pub fn load_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
     let defaults = materialize(spec, base);
@@ -1862,6 +1979,7 @@ pub fn load_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
         Some(Override::Items(items)) => match spec.shape {
             SurfaceShape::Menu => merge_menu_surface(spec, &defaults, Some(&items)),
             SurfaceShape::Keybinding => merge_keybindings_surface(spec, &defaults, Some(&items)),
+            SurfaceShape::NewDoc => merge_new_doc_surface(spec, &defaults, Some(&items)),
             _ => merge_object_list_surface(spec, &defaults, Some(&items)),
         },
         Some(Override::Map(entries)) => merge_map_surface(spec, &defaults, Some(&entries)),
@@ -2853,6 +2971,88 @@ mod tests {
         std::fs::write(&path, json).unwrap();
     }
 
+    // ── new-doc（surface-migration-batch2-v1 / D8）────────────────
+
+    fn new_doc_spec() -> &'static SurfaceSpec {
+        find_surface("new-doc").expect("new-doc 已登记")
+    }
+
+    fn write_new_doc_user(base: &Path, json: &str) {
+        let path = base.join("user").join("new-doc.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json).unwrap();
+    }
+
+    #[test]
+    fn new_doc_校验_合法项逐字段() {
+        let spec = validate_new_doc(&json!({
+            "filenamePattern": "笔记-{{date}}",
+            "templateId": "meeting",
+            "initialContent": "# 标题\n"
+        }))
+        .expect("合法项应通过");
+        assert_eq!(spec.filename_pattern, "笔记-{{date}}");
+        assert_eq!(spec.template_id, "meeting");
+        assert_eq!(spec.initial_content, "# 标题\n");
+    }
+
+    #[test]
+    fn new_doc_校验_可选字段缺省为空串() {
+        let spec = validate_new_doc(&json!({ "filenamePattern": "未命名" }))
+            .expect("仅 filenamePattern 即合法");
+        assert_eq!(spec.filename_pattern, "未命名");
+        assert_eq!(spec.template_id, "");
+        assert_eq!(spec.initial_content, "");
+    }
+
+    #[test]
+    fn new_doc_校验_缺模式或空模式被拒() {
+        assert!(validate_new_doc(&json!({})).is_none());
+        assert!(validate_new_doc(&json!({ "filenamePattern": "" })).is_none());
+        assert!(validate_new_doc(&json!({ "filenamePattern": "   " })).is_none());
+        assert!(validate_new_doc(&json!({ "filenamePattern": 7 })).is_none());
+        assert!(validate_new_doc(&json!([])).is_none());
+    }
+
+    #[test]
+    fn new_doc_内嵌默认_一项且字段齐全() {
+        let items = embedded_defaults_json(new_doc_spec());
+        assert_eq!(items.len(), 1, "默认恰一项");
+        assert_eq!(
+            items[0]["filenamePattern"].as_str(),
+            Some("未命名"),
+            "默认文件名模式为「未命名」"
+        );
+        assert_eq!(items[0]["templateId"].as_str(), Some(""));
+        assert_eq!(items[0]["initialContent"].as_str(), Some(""));
+    }
+
+    #[test]
+    fn new_doc_用户覆盖_改名生效且缺省字段回落默认() {
+        let dir = temp_base("new_doc_override");
+        write_new_doc_user(
+            dir.path(),
+            r#"{"items":[{"filenamePattern":"日记-{date}"}]}"#,
+        );
+        let loaded = load_surface(new_doc_spec(), dir.path());
+        assert_eq!(loaded.items.len(), 1);
+        assert_eq!(
+            loaded.items[0]["filenamePattern"].as_str(),
+            Some("日记-{date}")
+        );
+        assert_eq!(loaded.items[0]["templateId"].as_str(), Some(""));
+        assert!(loaded.warnings.is_empty());
+    }
+
+    #[test]
+    fn new_doc_空覆盖回落默认() {
+        let dir = temp_base("new_doc_empty");
+        write_new_doc_user(dir.path(), r#"{"items":[]}"#);
+        let loaded = load_surface(new_doc_spec(), dir.path());
+        assert_eq!(loaded.items.len(), 1, "空覆盖回落默认一项");
+        assert_eq!(loaded.items[0]["filenamePattern"].as_str(), Some("未命名"));
+    }
+
     #[test]
     fn pane_modes_默认三档逐值() {
         let dir = temp_base("pm_default");
@@ -3011,9 +3211,9 @@ mod tests {
     }
 
     #[test]
-    fn 数据面元数据_八面字段齐全() {
+    fn 数据面元数据_九面字段齐全() {
         let metas = surface_metas();
-        assert_eq!(metas.len(), 8);
+        assert_eq!(metas.len(), 9);
         for meta in metas {
             assert!(!meta.id.is_empty());
             assert!(meta.path.ends_with(".json"));
@@ -3799,8 +3999,8 @@ mod tests {
         );
         assert_eq!(
             ids.len(),
-            8,
-            "T4 + 阅读预设 + 关爱缩放 + 窗格模式 + 键位后应登记八面"
+            9,
+            "T4 + 阅读预设 + 关爱缩放 + 窗格模式 + 键位 + 新建默认后应登记九面"
         );
     }
 

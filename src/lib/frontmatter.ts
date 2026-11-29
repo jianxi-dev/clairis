@@ -210,9 +210,10 @@ export function mergeManagedDates(
 }
 
 /** 新建文档默认 frontmatter（P-7）：标题占位空串 + 创建 / 修改日期。 */
-export function newDocFrontmatter(now: Date = new Date()): string {
+export function newDocFrontmatter(now: Date = new Date(), title = ""): string {
   const stamp = todayStamp(now);
-  return `---\ntitle: ""\ncreated: ${stamp}\nupdated: ${stamp}\n---\n`;
+  const safe = title.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `---\ntitle: "${safe}"\ncreated: ${stamp}\nupdated: ${stamp}\n---\n`;
 }
 
 /**

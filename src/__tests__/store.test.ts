@@ -300,9 +300,9 @@ describe("新建默认与标题联动（P-7）", () => {
       "created",
       "updated",
     ]);
-    expect(parsed.fields[0].value).toBe("");
+    expect(parsed.fields[0].value).toBe("未命名");
+    expect(tab.title).toBe("未命名");
   });
-
   it("新建时传入正文不覆盖", () => {
     useStore.getState().newTabWith("笔记", "# 正文");
     const tab = Object.values(useStore.getState().tabs)[0];

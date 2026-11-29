@@ -75,6 +75,8 @@ import {
   setFrontmatterField,
 } from "../lib/frontmatter";
 import { splitStemExt } from "../lib/pathName";
+import { getNewDocSpec } from "../lib/dataSurfaces/store";
+import { todayStamp } from "../lib/extensions/templates";
 import {
   getDecorationBuildCount,
   getDecorationBuildMs,
@@ -910,12 +912,20 @@ export const useStore = create<AppStore>((set, get) => ({
     });
   },
 
-  newTab: () => get().newTabWith("未命名", ""),
+  newTab: () => {
+    const spec = getNewDocSpec();
+    const date = todayStamp();
+    const title = (spec.filenamePattern.trim() || "未命名")
+      .replace(/\{\{date\}\}/g, date)
+      .replace(/\{date\}/g, date);
+    get().newTabWith(title, spec.initialContent);
+  },
 
   newTabWith: (title: string, content: string) => {
     const state = get();
     const id = generateId();
-    const body = content.trim() === "" ? newDocFrontmatter() : content;
+    const body =
+      content.trim() === "" ? newDocFrontmatter(new Date(), title) : content;
     const tab: Tab = {
       id,
       title,

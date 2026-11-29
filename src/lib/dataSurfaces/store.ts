@@ -24,6 +24,8 @@ import {
   toCapsuleItem,
   toIconSpec,
   toMenuItem,
+  toNewDocSpec,
+  type NewDocSpec,
 } from "./loader";
 
 export type {
@@ -109,6 +111,19 @@ export function getMenuItems(group: string): MenuItem[] {
   }
   out.sort((a, b) => a.order - b.order);
   return out;
+}
+
+const DEFAULT_NEW_DOC: NewDocSpec = {
+  filenamePattern: "未命名",
+  templateId: "",
+  initialContent: "",
+};
+
+/** 新建默认面：取第一项并归一，缺失即回落默认。 */
+export function getNewDocSpec(): NewDocSpec {
+  return (
+    toNewDocSpec(getSurfaceItems<unknown>("new-doc")[0]) ?? DEFAULT_NEW_DOC
+  );
 }
 
 /** 取阅读预设面有效项（保持面数据的数组顺序）。 */
