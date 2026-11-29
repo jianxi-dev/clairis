@@ -273,6 +273,8 @@ var extensionPackages = [
     source: "builtin",
     kind: "skill",
     permissions: [],
+    contributes: {},
+    warnings: [],
     enabled: true,
     dir: null,
     skill: "# 阅读增强\n\n内置扩展：提供阅读辅助能力。",
@@ -285,6 +287,8 @@ var extensionPackages = [
     source: "builtin",
     kind: "skill",
     permissions: [],
+    contributes: {},
+    warnings: [],
     enabled: true,
     dir: null,
     skill: "# 大纲导航\n\n内置扩展：提供文档大纲导航。",
@@ -301,6 +305,265 @@ function findExtensionPackage(id) {
     if (extensionPackages[i].id === id) return extensionPackages[i];
   }
   return null;
+}
+
+var MOCK_EXTRA_COMMANDS = ["toggle-preview"];
+var MOCK_DECLARED_TOKENS = {
+  accent: true,
+  "accent-soft": true,
+  bg: true,
+  surface: true,
+  sunken: true,
+  text: true,
+  "text-strong": true,
+  "text-2": true,
+  "text-3": true,
+  border: true,
+  "border-strong": true,
+  radius: true,
+  shadow: true,
+};
+
+function mockCommandSet() {
+  if (window.__biaoyue_mock_command_set__)
+    return window.__biaoyue_mock_command_set__;
+  var set = {};
+  DEFAULT_MENU_ITEMS.forEach(function (item) {
+    set[item.action] = true;
+  });
+  DEFAULT_SURFACE_ITEMS.forEach(function (item) {
+    set[item.id] = true;
+  });
+  MOCK_EXTRA_COMMANDS.forEach(function (id) {
+    set[id] = true;
+  });
+  window.__biaoyue_mock_command_set__ = set;
+  return set;
+}
+
+function mockNormalizeToken(key) {
+  var name = key.indexOf("--app-") === 0 ? key.slice(6) : key;
+  if (!/^[a-z0-9-]+$/.test(name)) return null;
+  if (!MOCK_DECLARED_TOKENS[name]) return null;
+  return "--app-" + name;
+}
+
+function mockValidColor(value) {
+  if (typeof value !== "string") return false;
+  var v = value.trim();
+  if (!v) return false;
+  if (/^#[0-9a-fA-F]{3}$/.test(v) || /^#[0-9a-fA-F]{6}$/.test(v)) return true;
+  if (/^(rgb|rgba|hsl|hsla)\(.*\)$/.test(v)) return true;
+  return /^[a-zA-Z]+$/.test(v);
+}
+
+var MENU_GROUPS = [
+  "pane-header",
+  "ai-pane",
+  "export-submenu",
+  "tab-context",
+  "preview-context",
+  "ai-float-presets",
+];
+
+function mockContributionAudit(contributes, permissions, id) {
+  var result = {
+    menus: [],
+    toolbar: [],
+    theme: {},
+    snippets: [],
+    warnings: [],
+  };
+  if (!contributes || typeof contributes !== "object") return result;
+  var perms = Array.isArray(permissions) ? permissions : [];
+  var hasScope = function (scope) {
+    return perms.indexOf(scope) >= 0;
+  };
+  var category = function (key) {
+    return Array.isArray(contributes[key]) ? contributes[key] : [];
+  };
+
+  var menus = category("menus");
+  if (menus.length > 0) {
+    if (!hasScope("menus:add")) {
+      result.warnings.push(id + ": 缺少 menus:add 权限，已跳过 menus 贡献");
+    } else {
+      var rejectedMenus = 0;
+      var firstMenu = "";
+      var commands = mockCommandSet();
+      menus.forEach(function (entry) {
+        if (!entry || typeof entry !== "object") {
+          rejectedMenus += 1;
+          if (!firstMenu) firstMenu = "菜单项非对象";
+          return;
+        }
+        var action = typeof entry.action === "string" ? entry.action : "";
+        var okAction = action.indexOf("preset:") === 0 || !!commands[action];
+        var orderOk =
+          !("order" in entry) ||
+          (typeof entry.order === "number" &&
+            Number.isInteger(entry.order) &&
+            entry.order >= 0);
+        var enabledOk =
+          !("enabled" in entry) || typeof entry.enabled === "boolean";
+        if (
+          !entry.id ||
+          !entry.group ||
+          MENU_GROUPS.indexOf(entry.group) < 0 ||
+          !entry.label ||
+          !entry.icon ||
+          !okAction ||
+          !orderOk ||
+          !enabledOk
+        ) {
+          rejectedMenus += 1;
+          if (!firstMenu)
+            firstMenu = "命令目录中不存在 " + (action || "(缺 action)");
+          return;
+        }
+        var item = cloneJson(entry);
+        if (typeof item.order !== "number") item.order = 900;
+        if (typeof item.enabled !== "boolean") item.enabled = true;
+        result.menus.push(item);
+      });
+      if (rejectedMenus > 0) {
+        result.warnings.push(
+          id +
+            ": menus 贡献有 " +
+            rejectedMenus +
+            " 项被拒（" +
+            firstMenu +
+            "）",
+        );
+      }
+    }
+  }
+
+  var toolbar = category("toolbar");
+  if (toolbar.length > 0) {
+    if (!hasScope("toolbar:add")) {
+      result.warnings.push(id + ": 缺少 toolbar:add 权限，已跳过 toolbar 贡献");
+    } else {
+      var rejectedToolbar = 0;
+      var firstToolbar = "";
+      var toolbarCommands = mockCommandSet();
+      toolbar.forEach(function (entry) {
+        if (typeof entry === "string" && toolbarCommands[entry]) {
+          result.toolbar.push(entry);
+        } else {
+          rejectedToolbar += 1;
+          if (!firstToolbar) firstToolbar = "未知命令 id " + String(entry);
+        }
+      });
+      if (rejectedToolbar > 0) {
+        result.warnings.push(
+          id +
+            ": toolbar 贡献有 " +
+            rejectedToolbar +
+            " 项被拒（" +
+            firstToolbar +
+            "）",
+        );
+      }
+    }
+  }
+
+  var theme = contributes.theme;
+  if (theme && typeof theme === "object" && Object.keys(theme).length > 0) {
+    if (!hasScope("theme:write")) {
+      result.warnings.push(id + ": 缺少 theme:write 权限，已跳过 theme 贡献");
+    } else {
+      var rejectedTheme = 0;
+      var firstTheme = "";
+      Object.keys(theme).forEach(function (key) {
+        var normalized = mockNormalizeToken(key);
+        if (normalized === null || !mockValidColor(theme[key])) {
+          rejectedTheme += 1;
+          if (!firstTheme) firstTheme = "token " + key + " 未声明或值非法";
+          return;
+        }
+        result.theme[normalized] = String(theme[key]).trim();
+      });
+      if (rejectedTheme > 0) {
+        result.warnings.push(
+          id +
+            ": theme 贡献有 " +
+            rejectedTheme +
+            " 项被拒（" +
+            firstTheme +
+            "）",
+        );
+      }
+    }
+  }
+
+  var snippets = category("snippets");
+  if (snippets.length > 0) {
+    if (!hasScope("snippets:add")) {
+      result.warnings.push(
+        id + ": 缺少 snippets:add 权限，已跳过 snippets 贡献",
+      );
+    } else {
+      var rejectedSnippets = 0;
+      var firstSnippet = "";
+      snippets.forEach(function (entry) {
+        if (
+          !entry ||
+          typeof entry !== "object" ||
+          typeof entry.id !== "string" ||
+          !/^[a-z0-9-]+$/.test(entry.id) ||
+          typeof entry.body !== "string"
+        ) {
+          rejectedSnippets += 1;
+          if (!firstSnippet) firstSnippet = "片段 id 或 body 非法";
+          return;
+        }
+        var keywords = [];
+        if (entry.keywords !== undefined && entry.keywords !== null) {
+          if (
+            !Array.isArray(entry.keywords) ||
+            entry.keywords.some(function (k) {
+              return typeof k !== "string";
+            })
+          ) {
+            rejectedSnippets += 1;
+            if (!firstSnippet) firstSnippet = "片段 keywords 类型非法";
+            return;
+          }
+          keywords = entry.keywords.slice();
+        }
+        result.snippets.push({
+          id: entry.id,
+          label:
+            typeof entry.label === "string" && entry.label !== ""
+              ? entry.label
+              : entry.id,
+          keywords: keywords,
+          body: entry.body,
+        });
+      });
+      if (rejectedSnippets > 0) {
+        result.warnings.push(
+          id +
+            ": snippets 贡献有 " +
+            rejectedSnippets +
+            " 项被拒（" +
+            firstSnippet +
+            "）",
+        );
+      }
+    }
+  }
+
+  return result;
+}
+
+function mockPackageContributions(pkg) {
+  return mockContributionAudit(
+    pkg.contributes || {},
+    pkg.permissions || [],
+    pkg.id,
+  );
 }
 
 // 系统钥匙串 mock：只存 service:account → key，绝不落配置/存储
@@ -642,9 +905,40 @@ function mockInvoke(cmd, args) {
     if (window.__biaoyue_surface_error__) {
       return Promise.reject(new Error("mock load_surfaces 失败"));
     }
+    var toolbar = surfaceItems();
+    var menus = menuItems();
+    for (var pi = 0; pi < extensionPackages.length; pi++) {
+      var pkg = extensionPackages[pi];
+      if (pkg.source === "builtin" || !pkg.enabled) continue;
+      var audit = mockPackageContributions(pkg);
+      audit.menus.forEach(function (item) {
+        if (
+          !menus.some(function (existing) {
+            return existing.id === item.id;
+          })
+        ) {
+          menus.push(cloneJson(item));
+        }
+      });
+      audit.toolbar.forEach(function (id) {
+        if (
+          toolbar.some(function (existing) {
+            return existing.id === id;
+          })
+        ) {
+          return;
+        }
+        for (var ti = 0; ti < DEFAULT_SURFACE_ITEMS.length; ti++) {
+          if (DEFAULT_SURFACE_ITEMS[ti].id === id) {
+            toolbar.push(cloneJson(DEFAULT_SURFACE_ITEMS[ti]));
+            break;
+          }
+        }
+      });
+    }
     return [
-      { id: "html-toolbar", items: surfaceItems(), warnings: [] },
-      { id: "menus", items: menuItems(), warnings: [] },
+      { id: "html-toolbar", items: toolbar, warnings: [] },
+      { id: "menus", items: menus, warnings: [] },
       { id: "icons", items: iconItems(), warnings: [] },
       { id: "capsules", items: capsuleItems(), warnings: [] },
       { id: "reader-presets", items: readerPresets(), warnings: [] },
@@ -655,16 +949,41 @@ function mockInvoke(cmd, args) {
     ];
   }
   if (cmd === "list_extensions") {
-    // 测试通过 window.__biaoyue_extensions__ 注入用户片段；未注入时返回空快照。
     var ext = window.__biaoyue_extensions__;
-    if (!ext)
-      return {
-        snippets: [],
-        templates: [],
-        theme: { tokens: {}, warnings: [] },
-        warnings: [],
-      };
-    return ext;
+    var snippets = ext && Array.isArray(ext.snippets) ? cloneJson(ext.snippets) : [];
+    var templates =
+      ext && Array.isArray(ext.templates) ? cloneJson(ext.templates) : [];
+    var tokens =
+      ext && ext.theme && ext.theme.tokens ? cloneJson(ext.theme.tokens) : {};
+    var themeWarnings =
+      ext && ext.theme && Array.isArray(ext.theme.warnings)
+        ? ext.theme.warnings.slice()
+        : [];
+    var warnings = ext && Array.isArray(ext.warnings) ? ext.warnings.slice() : [];
+    for (var ei = 0; ei < extensionPackages.length; ei++) {
+      var extPkg = extensionPackages[ei];
+      if (extPkg.source === "builtin" || !extPkg.enabled) continue;
+      var extAudit = mockPackageContributions(extPkg);
+      extAudit.snippets.forEach(function (snippet) {
+        if (
+          !snippets.some(function (existing) {
+            return existing.id === snippet.id;
+          })
+        ) {
+          snippets.push(snippet);
+        }
+      });
+      Object.keys(extAudit.theme).forEach(function (key) {
+        if (!(key in tokens)) tokens[key] = extAudit.theme[key];
+      });
+      if (Array.isArray(extPkg.warnings)) warnings = warnings.concat(extPkg.warnings);
+    }
+    return {
+      snippets: snippets,
+      templates: templates,
+      theme: { tokens: tokens, warnings: themeWarnings },
+      warnings: warnings,
+    };
   }
   if (cmd === "save_file" && args) {
     // 记录写盘内容，供 e2e 断言"存下来的字节里没有编辑痕迹"
@@ -741,6 +1060,12 @@ function mockInvoke(cmd, args) {
     var existing = findExtensionPackage(base);
     var overrides = window.__biaoyue_extension_manifests__ || {};
     var meta = overrides[base] || {};
+    var contributes = meta.contributes || {};
+    var permissions = Array.isArray(meta.permissions) ? meta.permissions : [];
+    var audit = mockContributionAudit(contributes, permissions, base);
+    var warnings = Array.isArray(meta.warnings)
+      ? meta.warnings.slice()
+      : audit.warnings;
     var imported = {
       id: base,
       name: base,
@@ -748,7 +1073,9 @@ function mockInvoke(cmd, args) {
       description: "从 " + args.path + " 导入",
       source: "user",
       kind: meta.kind || "skill",
-      permissions: meta.permissions || [],
+      permissions: permissions,
+      contributes: contributes,
+      warnings: warnings,
       enabled: true,
       dir: args.path,
       skill: "# " + base + "\n\n用户导入的扩展。",
@@ -796,6 +1123,8 @@ function mockInvoke(cmd, args) {
           source: "ai",
           kind: "skill",
           permissions: [],
+          contributes: {},
+          warnings: [],
           enabled: true,
           dir: "/tmp/extensions-ai/" + id,
           skill: "# " + (prompt.slice(0, 20) || "AI 扩展") + "\n\n" + prompt,

@@ -520,7 +520,10 @@ function createLanguageExtension(kind: FileKind) {
     case "json":
       return [json(), horizontalToolbar({ language: "json" })];
     case "javascript":
-      return [javascript({ typescript: true }), horizontalToolbar({ language: "javascript" })];
+      return [
+        javascript({ typescript: true }),
+        horizontalToolbar({ language: "javascript" }),
+      ];
     case "yaml":
       return [yaml(), horizontalToolbar({ language: "yaml" })];
     default:
@@ -1080,6 +1083,16 @@ export default function ContentArea({
       viewRef.current = null;
     };
   }, [panelId]);
+
+  useEffect(() => {
+    const reload = () => {
+      void loadUserExtensions(invoke).then((commands) => {
+        setUserSlashCommands(commands);
+      });
+    };
+    window.addEventListener("extensions-changed", reload);
+    return () => window.removeEventListener("extensions-changed", reload);
+  }, []);
 
   /**
    * `.html` 的「编辑」走可视化面板，CM6 退到源码模式（design D7）。

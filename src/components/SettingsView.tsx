@@ -88,6 +88,8 @@ interface ExtensionPackage {
   source: "builtin" | "ai" | "user";
   kind: "config" | "registry" | "skill";
   permissions: string[];
+  contributes: Record<string, unknown>;
+  warnings: string[];
   enabled: boolean;
   dir: string | null;
   skill: string;
@@ -98,6 +100,11 @@ const SOURCE_LABELS: Record<ExtensionPackage["source"], string> = {
   ai: "AI 生成",
   user: "用户导入",
 };
+
+function notifyExtensionsChanged(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("extensions-changed"));
+}
 
 const SECTIONS = [
   { id: "appearance", label: "外观" },
@@ -357,6 +364,7 @@ function ExtensionsSection({
           path: target,
         });
         await refresh();
+        notifyExtensionsChanged();
         setNotice(`已导入扩展：${target}`);
       } catch {
         setNotice("导入失败，请重试。");
@@ -419,6 +427,7 @@ function ExtensionsSection({
         enabled,
       });
       await refresh();
+      notifyExtensionsChanged();
     } catch {
       /* 开关失败时保留原状态 */
     }
@@ -428,6 +437,7 @@ function ExtensionsSection({
     try {
       await invoke("remove_extension_package", { id });
       await refresh();
+      notifyExtensionsChanged();
       setNotice("已卸载扩展。");
     } catch {
       setNotice("卸载失败，请重试。");
@@ -472,6 +482,7 @@ function ExtensionsSection({
         return;
       }
       await refresh();
+      notifyExtensionsChanged();
       setNotice("已生成扩展。");
     } catch {
       if (run === aiRunRef.current) setNotice("生成失败，请重试。");
@@ -596,6 +607,14 @@ function ExtensionsSection({
                       {pkg.description && (
                         <p className="mt-0.5 truncate text-xs text-[var(--app-text-3)]">
                           {pkg.description}
+                        </p>
+                      )}
+                      {pkg.warnings.length > 0 && (
+                        <p
+                          data-testid="extension-contribution-warning"
+                          className="mt-1 text-xs text-[var(--app-accent)]"
+                        >
+                          {pkg.warnings.join("；")}
                         </p>
                       )}
                     </div>

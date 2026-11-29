@@ -539,6 +539,31 @@ fn command_catalog_ids() -> &'static std::collections::HashSet<String> {
     })
 }
 
+pub(crate) fn command_id_allowed(id: &str) -> bool {
+    command_catalog_ids().contains(id)
+}
+
+fn embedded_toolbar_items() -> &'static Vec<Value> {
+    static ITEMS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    ITEMS.get_or_init(|| {
+        let value: Value =
+            serde_json::from_str(include_str!("resources/html-toolbar.default.json"))
+                .unwrap_or(Value::Null);
+        value
+            .get("items")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+    })
+}
+
+pub(crate) fn toolbar_item_by_id(id: &str) -> Option<Value> {
+    embedded_toolbar_items()
+        .iter()
+        .find(|item| item.get("id").and_then(|v| v.as_str()) == Some(id))
+        .cloned()
+}
+
 /// 菜单合法动作：查命令目录；`preset:` 前缀（AI 浮窗预设）承载动态 id，
 /// 按前缀放行（DS-4 未知 action 过滤）。
 fn menu_action_allowed(action: &str) -> bool {
@@ -1994,10 +2019,56 @@ pub fn load_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
 
 /// 加载全部已登记面。
 pub fn load_all(base: &Path) -> Vec<SurfaceLoad> {
-    SURFACES
+    let mut loads: Vec<SurfaceLoad> = SURFACES
         .iter()
         .map(|spec| load_surface(spec, base))
-        .collect()
+        .collect();
+
+    let (contributions, _) = crate::extension_packages::enabled_contributions(base);
+    for load in &mut loads {
+        if load.id == "menus" {
+            let mut known: std::collections::HashSet<String> = load
+                .items
+                .iter()
+                .filter_map(|item| item.get("id")?.as_str().map(str::to_string))
+                .collect();
+            for menu in &contributions.menus {
+                let Some(id) = menu.get("id").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                if known.contains(id) {
+                    load.warnings
+                        .push(format!("菜单项 {id} 已存在，已跳过重复贡献"));
+                    continue;
+                }
+                known.insert(id.to_string());
+                load.items.push(menu.clone());
+            }
+        } else if load.id == "html-toolbar" {
+            let mut known: std::collections::HashSet<String> = load
+                .items
+                .iter()
+                .filter_map(|item| item.get("id")?.as_str().map(str::to_string))
+                .collect();
+            for id in &contributions.toolbar {
+                if known.contains(id) {
+                    load.warnings
+                        .push(format!("工具条项 {id} 已存在，已跳过重复贡献"));
+                    continue;
+                }
+                match toolbar_item_by_id(id) {
+                    Some(item) => {
+                        known.insert(id.clone());
+                        load.items.push(item);
+                    }
+                    None => load
+                        .warnings
+                        .push(format!("工具条项 {id} 无默认定义，已跳过")),
+                }
+            }
+        }
+    }
+    loads
 }
 
 /// 面文件指纹（mtime, len）；文件不存在返回 None。
@@ -4348,5 +4419,83 @@ mod tests {
                 .expect("默认项必有 command");
             assert!(catalog.contains(command), "command 未登记: {command}");
         }
+    }
+
+    fn write_extension_package(base: &Path, id: &str, contributes: Value, permissions: &[&str]) {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            json!({
+                "id": id,
+                "name": format!("{id} 包"),
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 2,
+                "kind": "config",
+                "contributes": contributes,
+                "permissions": permissions,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("SKILL.md"), "# 包\n").unwrap();
+    }
+
+    #[test]
+    fn load_all_投影启用包菜单与工具条贡献且不写用户面文件() {
+        let dir = temp_base("ext_contrib");
+        let base = dir.path();
+        write_user(base, r#"{"htmlToolbarItems":["format-bold"]}"#);
+        write_extension_package(
+            base,
+            "pkg-a",
+            json!({
+                "menus": [{
+                    "id": "pkg-menu",
+                    "group": "pane-header",
+                    "label": "包命令",
+                    "icon": "sparkle",
+                    "action": "toggle-preview"
+                }],
+                "toolbar": ["ai-rewrite"]
+            }),
+            &["menus:add", "toolbar:add"],
+        );
+
+        let all = load_all(base);
+
+        let menus = all.iter().find(|s| s.id == "menus").unwrap();
+        let ids = item_ids(&menus.items);
+        assert!(ids.contains(&"pkg-menu"), "菜单未投影: {ids:?}");
+
+        let toolbar = all.iter().find(|s| s.id == "html-toolbar").unwrap();
+        assert_eq!(item_ids(&toolbar.items), vec!["format-bold", "ai-rewrite"]);
+        assert!(toolbar.warnings.is_empty(), "got {:?}", toolbar.warnings);
+
+        assert!(!base.join("user").join("menus.json").exists());
+    }
+
+    #[test]
+    fn load_all_跳过重复工具条贡献并告警() {
+        let dir = temp_base("ext_dup");
+        let base = dir.path();
+        write_extension_package(
+            base,
+            "pkg-dup",
+            json!({"toolbar": ["format-bold"]}),
+            &["toolbar:add"],
+        );
+
+        let all = load_all(base);
+        let toolbar = all.iter().find(|s| s.id == "html-toolbar").unwrap();
+        let bold = item_ids(&toolbar.items)
+            .iter()
+            .filter(|id| **id == "format-bold")
+            .count();
+        assert_eq!(bold, 1);
+        assert_eq!(toolbar.warnings.len(), 1, "got {:?}", toolbar.warnings);
+        assert!(toolbar.warnings[0].contains("format-bold"));
     }
 }

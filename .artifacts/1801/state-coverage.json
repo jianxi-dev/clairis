@@ -1,0 +1,145 @@
+{
+  "task": "1801-extensions",
+  "states": [
+    {
+      "state": "01-builtins",
+      "screenshot": ".artifacts/1801/01-builtins.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:31.461Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "02-imported",
+      "screenshot": ".artifacts/1801/02-imported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:31.500Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "03-toggled",
+      "screenshot": ".artifacts/1801/03-toggled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:31.550Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "04-exported",
+      "screenshot": ".artifacts/1801/04-exported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:31.585Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "05-preview",
+      "screenshot": ".artifacts/1801/05-preview.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:31.634Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "06-removed",
+      "screenshot": ".artifacts/1801/06-removed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:31.674Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "07-reimported",
+      "screenshot": ".artifacts/1801/07-reimported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:31.717Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "08-generating",
+      "screenshot": ".artifacts/1801/08-generating.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:32.692Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "09-ai-row",
+      "screenshot": ".artifacts/1801/09-ai-row.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:33.011Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "10-ai-preview",
+      "screenshot": ".artifacts/1801/10-ai-preview.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:33.061Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "11-cancelled",
+      "screenshot": ".artifacts/1801/11-cancelled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:33.119Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "12-v2-kind-permissions",
+      "screenshot": ".artifacts/1801/12-v2-kind-permissions.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:34.084Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "13-v2-reopened",
+      "screenshot": ".artifacts/1801/13-v2-reopened.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:34.142Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "14-contributions-imported",
+      "screenshot": ".artifacts/1801/14-contributions-imported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:35.084Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "15-contribution-pane-menu",
+      "screenshot": ".artifacts/1801/15-contribution-pane-menu.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:35.222Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "16-contribution-slash-snippet",
+      "screenshot": ".artifacts/1801/16-contribution-slash-snippet.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:35.304Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "17-contribution-toolbar-warning",
+      "screenshot": ".artifacts/1801/17-contribution-toolbar-warning.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:36.245Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "18-contribution-toolbar-not-projected",
+      "screenshot": ".artifacts/1801/18-contribution-toolbar-not-projected.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:36.284Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "19-contribution-bad-action-warning",
+      "screenshot": ".artifacts/1801/19-contribution-bad-action-warning.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:37.219Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "20-contribution-bad-action-absent",
+      "screenshot": ".artifacts/1801/20-contribution-bad-action-absent.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T09:18:37.356Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}
