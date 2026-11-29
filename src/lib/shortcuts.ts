@@ -39,6 +39,8 @@ export interface ShortcutDef {
   scope?: ShortcutScope;
   /** 局部键的生效上下文描述；scope 为 local 时必填。 */
   context?: string;
+  /** 键位类型：chord（默认）/ hold（按住修饰键）。 */
+  kind?: "chord" | "hold";
   /** 设置页「核心快捷键」展示的 7 条。 */
   core?: boolean;
   /** 冲突裁定说明：仅在有旧绑定竞争时填写，总览浮层会显示。 */
@@ -384,6 +386,7 @@ export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
   {
     id: "card-show-numbers",
     keys: "按住 ⌘",
+    kind: "hold",
     label: "显示编号",
     family: "card",
     implemented: true,
