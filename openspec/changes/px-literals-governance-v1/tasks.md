@@ -2,7 +2,7 @@
 
 ## 1. 量化：check-px report-only + 基线快照
 
-- [ ] 1.1 新增 `scripts/check-px.mjs`（剥离注释、按属性分类、`--report` / `--update-baseline` / `--only=css`），生成 `scripts/px-baseline.json`；报告覆盖 7 个 CSS 文件并排除 `tokens.css`，TS/TSX 只报告；新增脚本自测（注入 4px → 计数 +1；注释内 px 不计）。
+- [x] 1.1 新增 `scripts/check-px.mjs`（剥离注释、按属性分类、`--report` / `--update-baseline` / `--only=css`），生成 `scripts/px-baseline.json`；报告覆盖 7 个 CSS 文件并排除 `tokens.css`，TS/TSX 只报告；新增脚本自测（注入 4px → 计数 +1；注释内 px 不计）。
 
 ## 2. 高频值 token 化（4px / 8px）
 
