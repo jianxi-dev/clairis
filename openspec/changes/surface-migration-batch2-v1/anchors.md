@@ -6,7 +6,7 @@
 
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
-| A-1.1 | exact | 67 条默认键位由数据面提供 | `keybindings` 面返回 67 项，id 集合与迁移前 `SHORTCUTS` 逐条相等（含 global-quick-open） | 计划 §3 M4 / 实测 src/lib/shortcuts.ts:68 |
+| A-1.1 | exact | 62 条默认键位由数据面提供 | `keybindings` 面返回 62 项，id 集合与迁移前 `SHORTCUTS` 逐条相等（含 global-quick-open） | 计划 §3 M4 / 实测 src/lib/shortcuts.ts:68 |
 | A-1.2 | state-machine | 显示与派发同源 | 改 `global-quick-open` 的 label 为「测试打开」后，`?` 总览与菜单 tooltip 显示「测试打开」，旧 label 出现 0 次 | #1780 / DS-12 |
 
 ## R-2 重映射生效并重启保持
@@ -14,7 +14,7 @@
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-2.1 | state-machine | 改文件重映射生效 | 把 `global-doc-property-toggle` 从 `⌘⇧Y` 改为 `⌘⇧U` 后：`⌘⇧U` 切换属性面板，`⌘⇧Y` 触发 0 次；重启后仍为 `⌘⇧U` | #1780 / DS-12 |
-| A-2.2 | exact | 默认键位组合不变 | 未改文件时 67 条键位串与迁移前逐条相等（如 global-quick-open=`⌘P`、file-save=`⌘S`、media-mute=`M`） | navigation 快捷键家族 |
+| A-2.2 | exact | 默认键位组合不变 | 未改文件时 62 条键位串与迁移前逐条相等（如 global-quick-open=`⌘P`、file-save=`⌘S`、media-mute=`M`） | navigation 快捷键家族 |
 
 ## R-3 冲突拒绝与半生效回滚
 

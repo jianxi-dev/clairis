@@ -93,7 +93,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn system_context_包含七面与本地备注标注() {
+    fn system_context_包含八面与本地备注标注() {
         let base = std::env::temp_dir().join(format!("biaoyue-skill-ctx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
@@ -106,6 +106,7 @@ mod tests {
             "reader-presets",
             "care-scale",
             "pane-modes",
+            "keybindings",
         ] {
             assert!(ctx.contains(id), "缺面 {id}");
         }

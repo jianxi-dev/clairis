@@ -3,13 +3,13 @@ import Icon from "./Icon";
 import {
   SHORTCUT_FAMILY_LABELS,
   SHORTCUT_FAMILY_ORDER,
-  shortcutsByFamily,
+  useShortcuts,
 } from "../lib/shortcuts";
 
 /**
- * 快捷键总览浮层（layout-portal 15.1 / R-10.3）。
+ * 快捷键总览浮层（layout-portal 15.1 / R-10.3；DS-12 读面）。
  *
- * `?` 全局开关（App 层处理），全表与 `SHORTCUTS` 注册表严格相等；按家族分组，
+ * `?` 全局开关（App 层处理），全表与 `keybindings` 数据面严格相等；按家族分组，
  * 冲突裁定项在行内显示 `data-testid="shortcut-decision"`。z-index 高于设置场景。
  */
 export default function ShortcutOverlay({
@@ -32,6 +32,8 @@ export default function ShortcutOverlay({
     return () =>
       window.removeEventListener("keydown", onKey, { capture: true });
   }, [open, onClose]);
+
+  const shortcuts = useShortcuts();
 
   if (!open) return null;
 
@@ -65,7 +67,9 @@ export default function ShortcutOverlay({
 
         <div className="flex-1 overflow-y-auto px-4 py-3">
           {SHORTCUT_FAMILY_ORDER.map((family) => {
-            const items = shortcutsByFamily(family);
+            const items = shortcuts.filter(
+              (shortcut) => shortcut.family === family,
+            );
             if (items.length === 0) return null;
             return (
               <section

@@ -2,7 +2,7 @@
 
 ### Requirement: DS-12 键位面
 
-应用 SHALL 登记 `keybindings` 数据面，作为全部快捷键显示与派发的唯一真相源。面项 SHALL 含 `id`、`keys`（`global` 必填、`local` 可选）、`command`、`family`、`label`、`remappable`；`command` SHALL 引用 `commands` 目录中已登记的 id。默认集合 SHALL 与现行 67 条快捷键一致，且 SHALL 全部可重映射。
+应用 SHALL 登记 `keybindings` 数据面，作为全部快捷键显示与派发的唯一真相源。面项 SHALL 含 `id`、`keys`（`global` 必填、`local` 可选）、`command`、`family`、`label`、`remappable`，局部键 SHALL 带 `context`，`kind` SHALL 区分 `chord`（默认）与 `hold`；`command` SHALL 引用 `commands` 目录中已登记的 id。默认集合 SHALL 与现行 62 条快捷键一致，且 SHALL 全部可重映射。
 
 加载时 SHALL 校验：`command` 存在、同作用域同上下文无重复 chord、任一 chord 不使用 `⌘+⌥+⇧` 三修饰键；非法项 SHALL 被过滤并聚合为一条告警。应用 SHALL 先构建完整绑定表、全量校验后原子替换，并回读比对；任一项失败 SHALL 保留上一份可用绑定，SHALL NOT 出现部分生效。快捷键总览、设置页核心条目与菜单 tooltip SHALL 读取同一份有效集合。
 

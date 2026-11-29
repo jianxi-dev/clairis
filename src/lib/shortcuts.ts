@@ -1,11 +1,19 @@
 /**
- * 快捷键注册表（layout-portal 15.1 / R-10）。
+ * 快捷键注册表（layout-portal 15.1 / R-10；DS-12 迁面）。
  *
- * 唯一真相源：实际 keymap 绑定、tooltip 键位显示、`?` 总览浮层、设置快捷键区
- * 都从这里渲染。新增/调整快捷键只改本文件，四处消费点自动同源。
+ * 显示真相源是 `keybindings` 数据面：`getShortcuts()` / `useShortcuts()`
+ * 从面派生，面未加载（纯浏览器 / 老版本）时回落 `FALLBACK_SHORTCUTS`。
+ * `SHORTCUTS` 保留为回落别名，供既有导入方与 e2e 断言继续使用。
  *
  * 设计规则（批准设计 §11）：单 ⌘ 高频 / ⌘⇧ 二级 / ⌘⌥ 分栏 / ⌥ 过滤 / 不用三修饰键。
  */
+
+import { useSyncExternalStore } from "react";
+import {
+  getSurfaceItems,
+  getSurfacesVersion,
+  subscribeSurfaces,
+} from "./dataSurfaces/store";
 
 export type ShortcutFamily =
   | "global"
@@ -65,7 +73,8 @@ export const SHORTCUT_FAMILY_ORDER: readonly ShortcutFamily[] = [
   "local",
 ];
 
-export const SHORTCUTS: readonly ShortcutDef[] = [
+/** 代码默认集（迁面前的唯一真相源；面未加载时回落此表，DS-12 expand 期保留）。 */
+export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
   // ── 全局（10）─────────────────────────────────────────────
   {
     id: "global-quick-open",
@@ -540,14 +549,81 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   },
 ];
 
+/** 面未加载时的回落别名；既有导入方与 e2e 断言继续可用。 */
+export const SHORTCUTS: readonly ShortcutDef[] = FALLBACK_SHORTCUTS;
+
+/** 键位族必须与 `SHORTCUT_FAMILY_ORDER` 一致（面数据带 family 时也校验）。 */
+const FAMILIES = new Set<string>(SHORTCUT_FAMILY_ORDER);
+
+/** 面项 → 显示条目；family 不在注册表内则丢弃。 */
+function fromKeybindingSpec(spec: KeybindingSpecLike): ShortcutDef | null {
+  if (!FAMILIES.has(spec.family)) return null;
+  const keys =
+    spec.keys.global !== undefined ? spec.keys.global : (spec.keys.local ?? "");
+  const out: ShortcutDef = {
+    id: spec.id,
+    keys,
+    label: spec.label,
+    family: spec.family as ShortcutFamily,
+    implemented: spec.implemented,
+  };
+  const scope = spec.keys.local !== undefined ? "local" : "global";
+  if (scope === "local") {
+    out.scope = "local";
+    if (spec.context !== undefined) out.context = spec.context;
+  }
+  if (spec.core) out.core = true;
+  if (spec.decision !== undefined) out.decision = spec.decision;
+  return out;
+}
+
+/** 面项形状（与 `KeybindingSpec` 结构相同，避免循环 import 类型）。 */
+interface KeybindingSpecLike {
+  id: string;
+  keys: { global?: string; local?: string };
+  command: string;
+  kind: string;
+  family: string;
+  label: string;
+  context?: string;
+  core: boolean;
+  decision?: string;
+  implemented: boolean;
+  remappable: boolean;
+}
+
+/** 当前有效键位：面派生优先，面未加载 / 为空回落代码默认。 */
+export function getShortcuts(): readonly ShortcutDef[] {
+  const items = getSurfaceItems<KeybindingSpecLike>("keybindings");
+  if (items.length === 0) return FALLBACK_SHORTCUTS;
+  const derived: ShortcutDef[] = [];
+  for (const item of items) {
+    const shortcut = fromKeybindingSpec(item);
+    if (shortcut !== null) derived.push(shortcut);
+  }
+  return derived.length === 0 ? FALLBACK_SHORTCUTS : derived;
+}
+
+/**
+ * 订阅面变化的 React hook：面热应用（`surfaces-changed`）后返回新的键位表。
+ */
+export function useShortcuts(): readonly ShortcutDef[] {
+  useSyncExternalStore(
+    subscribeSurfaces,
+    getSurfacesVersion,
+    getSurfacesVersion,
+  );
+  return getShortcuts();
+}
+
 /** 设置页「核心快捷键」的 7 条。 */
 export function coreShortcuts(): ShortcutDef[] {
-  return SHORTCUTS.filter((s) => s.core);
+  return getShortcuts().filter((s) => s.core);
 }
 
 /** 按家族取条目（总览浮层与设置完整列表共用）。 */
 export function shortcutsByFamily(family: ShortcutFamily): ShortcutDef[] {
-  return SHORTCUTS.filter((s) => s.family === family);
+  return getShortcuts().filter((s) => s.family === family);
 }
 
 const activeLocalContexts = new Set<string>();
@@ -567,7 +643,7 @@ export function isLocalContextActive(context: string): boolean {
 /** 该局部键在其上下文激活时生效（未激活或 id/context 不匹配返回 false）。 */
 export function isLocalShortcutActive(id: string, context: string): boolean {
   if (!activeLocalContexts.has(context)) return false;
-  return SHORTCUTS.some(
+  return getShortcuts().some(
     (s) => s.id === id && s.scope === "local" && s.context === context,
   );
 }

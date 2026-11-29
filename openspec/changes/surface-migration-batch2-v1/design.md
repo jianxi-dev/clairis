@@ -1,6 +1,6 @@
 ## Context
 
-键位现状是「显示一套、派发多套」：`src/lib/shortcuts.ts` 的 `SHORTCUTS`（67 条）只被总览浮层、设置页、菜单 tooltip 消费；真正按键在 `App.tsx` 约 30 条 if 分支、`GridView.tsx` 的 keydown switch、`VideoPlayer.tsx` 的 Artplayer `hotkey.add`、以及属性面板/搜索浮窗/标签建议的局部 `⌘1–9`。数据面底座（`SURFACES` + `load_surfaces` + 面级热应用 + 快照）已就绪，`menus` 已覆盖导出子菜单；缺口是把键位纳入同一底座，并给数据面消费端加反向棘轮。
+键位现状是「显示一套、派发多套」：`src/lib/shortcuts.ts` 的 `SHORTCUTS`（62 条）只被总览浮层、设置页、菜单 tooltip 消费；真正按键在 `App.tsx` 约 30 条 if 分支、`GridView.tsx` 的 keydown switch、`VideoPlayer.tsx` 的 Artplayer `hotkey.add`、以及属性面板/搜索浮窗/标签建议的局部 `⌘1–9`。数据面底座（`SURFACES` + `load_surfaces` + 面级热应用 + 快照）已就绪，`menus` 已覆盖导出子菜单；缺口是把键位纳入同一底座，并给数据面消费端加反向棘轮。
 
 约束：默认键位组合不变（navigation 规格已定）；`propertyBar.newDocVisible` 留在 `propertyBar` 配置键（P-2）；C-4 的「空字符串」与现状最小 frontmatter 冲突需在本 change 裁决。
 
@@ -8,7 +8,7 @@
 
 **Goals:**
 
-- `keybindings` 成为键位唯一真相源：显示与派发同源，67 条全部可重映射。
+- `keybindings` 成为键位唯一真相源：显示与派发同源，62 条全部可重映射。
 - 四类消费端（App / 网格 / 媒体 / 局部）统一走解析器；半生效整体回滚。
 - 加载即校验：命令 id 存在、同作用域同上下文键冲突拒绝、三修饰键拒绝。
 - 数据面消费端不得回潮常量：反棘轮门禁 + 基线只减不增。
@@ -29,7 +29,7 @@
 
 ### D2 面项形状与键位串语法
 
-项：`{id, keys:{global, local?}, command, when?, family, label, core?, decision?, remappable}`。
+项：`{id, keys:{global, local?}, command, when?, context?, kind?, family, label, core?, decision?, implemented?, remappable}`；`local` 键必带 `context`，`kind` 取 `chord`（默认）或 `hold`（如「按住 ⌘」）。
 键位串：修饰键固定顺序 `⌘ ⌥ ⇧`（`⌃` 兼容非 mac），后接键 token：字母 / 数字 / 命名键（Enter、Esc、Tab、Space、方向、PageUp/PageDown、Home/End、`/`、`\`、`,`、`.`、`[`、`]`）/ 区间（`1–9`）/ 备选（`Home/End`、`N / P`）。解析为 chord 集合；显示串与匹配器由同一解析结果生成。
 
 ### D3 校验分层
@@ -72,8 +72,8 @@ Rust（`surfaces.rs`）校验项形状、`command` ∈ 命令目录、同 `(scop
 
 | 落点 | 位置 | 载体/符号 | 判据 |
 |---|---|---|---|
-| 规格 | D1/D2/D3/D8 | — | DS-12/DS-13/DS-14、navigation 快捷键家族、C-4 三处 delta 先于实现；键位默认值与现行 67 条一致 |
-| 存储 | src-tauri/src/resources/keybindings.default.json | global-quick-open | 67 条默认键位；id 与 `SHORTCUTS` 一致；`new-doc.default.json` 同批登记 |
+| 规格 | D1/D2/D3/D8 | — | DS-12/DS-13/DS-14、navigation 快捷键家族、C-4 三处 delta 先于实现；键位默认值与现行 62 条一致 |
+| 存储 | src-tauri/src/resources/keybindings.default.json | global-quick-open | 62 条默认键位；id 与 `SHORTCUTS` 一致；`new-doc.default.json` 同批登记 |
 | 校验 | src-tauri/src/surfaces.rs | Keybinding | 未登记 command / 同上下文重复 chord / 三修饰键被过滤并聚合告警 |
 | 桥接 | src/lib/dataSurfaces/loader.ts | KeybindingSpec | 前端面清单与 `SURFACES` 对账；`surfaces-changed` 触发重载 |
 | 消费 | src/lib/keybindings/resolver.ts | resolveShortcut | 四类派发统一读面；无第二套键位常量 |

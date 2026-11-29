@@ -1239,9 +1239,9 @@ pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 | `propAliasMap` | 对象：键名非空且不含 `:` `#`、值 ∈ 八类类型（不含 `unknown`）；缺省回落内置别称 |
 | `openaiEndpoint` / `openaiModel` | 任意字符串 |
 
-## 数据面（七面）
+## 数据面（八面）
 
-已登记七个数据面，默认集合的唯一来源都是仓库内 `resources/<id>.default.json`
+已登记八个数据面，默认集合的唯一来源都是仓库内 `resources/<id>.default.json`
 （首次运行物化到 `defaults/surfaces/<id>.json`，不可手改，损坏自动回落内嵌默认）。
 有效集合 = 默认 ← 用户覆盖，未知 id 会被过滤并聚合为一条告警。
 
@@ -1254,6 +1254,7 @@ pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 | `reader-presets` | 阅读预设（id/label/fontSize/width/skin） | `user/reader-presets.json` 的 `items` 数组 | `{"items":[{"id":"wide","fontSize":21}]}` 按 id 并入（对象项） |
 | `care-scale` | 关爱缩放（id/label/scale） | `user/care-scale.json` 的 `items` 数组 | `{"items":[{"id":"large","scale":1.35}]}` 按 id 并入（对象项） |
 | `pane-modes` | 窗格模式（id/label/hotzonePx/revealMs/hintLinePx） | `user/pane-modes.json` 的 `items` 数组 | `{"items":[{"id":"hardcore","revealMs":5000}]}` 按 id 并入（对象项） |
+| `keybindings` | 键位（id/keys{global,local}/command/kind/family/label/context?/core/decision?/implemented/remappable） | `user/keybindings.json` 的 `items` 数组 | `{"items":[{"id":"global-doc-property-toggle","keys":{"global":"⌘⇧U"}}]}` 按 id 并入（对象项） |
 
 用 `patch_data_surface` 改写覆盖集合（只写 user 层，不动默认文件；写前自动快照）：
 
@@ -1263,6 +1264,7 @@ pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 - `reader-presets` 回滚：`restore_surface_snapshot({"id": "reader-presets"})` → `user/reader-presets.json` 回到写前状态。
 - `care-scale` 回滚：`restore_surface_snapshot({"id": "care-scale"})` → `user/care-scale.json` 回到写前状态。
 - `pane-modes` 回滚：`restore_surface_snapshot({"id": "pane-modes"})` → `user/pane-modes.json` 回到写前状态。
+- `keybindings` 回滚：`restore_surface_snapshot({"id": "keybindings"})` → `user/keybindings.json` 回到写前状态。
 
 ```json
 { "id": "menus", "patch": { "items": [ {"id": "pane-new-file", "label": "新建"}, {"id": "pane-source", "label": "查看源码"} ] } }

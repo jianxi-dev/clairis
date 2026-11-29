@@ -72,8 +72,7 @@ import Icon from "./Icon";
 import {
   SHORTCUT_FAMILY_LABELS,
   SHORTCUT_FAMILY_ORDER,
-  coreShortcuts,
-  shortcutsByFamily,
+  useShortcuts,
 } from "../lib/shortcuts";
 import pkg from "../../package.json";
 
@@ -709,6 +708,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const [active, setActive] = useState<SectionId>("appearance");
   const [capabilities, setCapabilities] = useState(listCapabilities);
   const [showFullShortcuts, setShowFullShortcuts] = useState(false);
+  const shortcuts = useShortcuts();
 
   const theme = useEditorStore((s) => s.config.theme ?? "system");
   const readerFontSize = useEditorStore((s) => s.config.readerFontSize ?? 17);
@@ -2511,8 +2511,8 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                 <p className="mt-2 text-xs text-[var(--app-text-3)]">
                   简易：顶栏、状态栏、阅读轨与栏目头按钮恒显；常规：状态栏默认隐藏，指针移到底边唤出，阅读轨按自身状态、栏目头按钮仅悬停显现；硬核：顶栏、状态栏、阅读轨与栏目头按钮全部隐藏，按
                   Cmd+Shift+U 临时一并显现，3 秒无操作或 Esc
-                  收起。悬停预览不受档位影响，仍由预览开关控制；选区胶囊、命令面板等瞬态浮层不受影响。参数（热区/显现时长/提示线）可由 AI
-                  在边界内调整
+                  收起。悬停预览不受档位影响，仍由预览开关控制；选区胶囊、命令面板等瞬态浮层不受影响。参数（热区/显现时长/提示线）可由
+                  AI 在边界内调整
                 </p>
               </section>
 
@@ -3109,20 +3109,22 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                 核心快捷键
               </h2>
               <ul className="divide-y divide-[var(--app-border)] border-y border-[var(--app-border)]">
-                {coreShortcuts().map((shortcut) => (
-                  <li
-                    key={shortcut.id}
-                    data-testid="shortcut-core"
-                    className="flex items-center justify-between py-2"
-                  >
-                    <span className="text-sm text-[var(--app-text)]">
-                      {shortcut.label}
-                    </span>
-                    <kbd className="rounded border border-[var(--app-border-strong)] bg-[var(--app-sunken)] px-2 py-0.5 text-xs text-[var(--app-text-2)]">
-                      {shortcut.keys}
-                    </kbd>
-                  </li>
-                ))}
+                {shortcuts
+                  .filter((shortcut) => shortcut.core)
+                  .map((shortcut) => (
+                    <li
+                      key={shortcut.id}
+                      data-testid="shortcut-core"
+                      className="flex items-center justify-between py-2"
+                    >
+                      <span className="text-sm text-[var(--app-text)]">
+                        {shortcut.label}
+                      </span>
+                      <kbd className="rounded border border-[var(--app-border-strong)] bg-[var(--app-sunken)] px-2 py-0.5 text-xs text-[var(--app-text-2)]">
+                        {shortcut.keys}
+                      </kbd>
+                    </li>
+                  ))}
               </ul>
               <button
                 type="button"
@@ -3135,7 +3137,9 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
               {showFullShortcuts && (
                 <div data-testid="shortcuts-full" className="mt-4 space-y-4">
                   {SHORTCUT_FAMILY_ORDER.map((family) => {
-                    const items = shortcutsByFamily(family);
+                    const items = shortcuts.filter(
+                      (shortcut) => shortcut.family === family,
+                    );
                     if (items.length === 0) return null;
                     return (
                       <div key={family}>

@@ -35,7 +35,8 @@ use tracing::{info, warn};
 use crate::config::config_base;
 
 /// 面项形状。`menu` 由 T2 追加，`icon` 由 T3 追加，`capsule` 由 T4 追加，
-/// `care-scale` 由 pane-tuning-values-v1 / 1.1 追加，`pane-modes` 由 1.2 追加。
+/// `care-scale` 由 pane-tuning-values-v1 / 1.1 追加，`pane-modes` 由 1.2 追加，
+/// `keybinding` 由 surface-migration-batch2-v1 / 1.1 追加。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceShape {
     Toolbar,
@@ -45,6 +46,7 @@ pub enum SurfaceShape {
     ReaderPreset,
     CareScale,
     PaneMode,
+    Keybinding,
 }
 
 /// 单个已登记面：id、默认文件名、项形状。校验器随形状而定。
@@ -92,6 +94,11 @@ pub static SURFACES: &[SurfaceSpec] = &[
         default_file: "pane-modes.json",
         shape: SurfaceShape::PaneMode,
     },
+    SurfaceSpec {
+        id: "keybindings",
+        default_file: "keybindings.json",
+        shape: SurfaceShape::Keybinding,
+    },
 ];
 
 pub fn find_surface(id: &str) -> Option<&'static SurfaceSpec> {
@@ -108,6 +115,7 @@ impl SurfaceShape {
             SurfaceShape::ReaderPreset => "reader-preset",
             SurfaceShape::CareScale => "care-scale",
             SurfaceShape::PaneMode => "pane-mode",
+            SurfaceShape::Keybinding => "keybinding",
         }
     }
 }
@@ -121,7 +129,8 @@ impl SurfaceSpec {
             SurfaceShape::Capsule
             | SurfaceShape::ReaderPreset
             | SurfaceShape::CareScale
-            | SurfaceShape::PaneMode => "by-id",
+            | SurfaceShape::PaneMode
+            | SurfaceShape::Keybinding => "by-id",
         }
     }
 
@@ -262,6 +271,7 @@ fn embedded_json(spec: &SurfaceSpec) -> &'static str {
         }
         SurfaceShape::CareScale => include_str!("resources/care-scale.default.json"),
         SurfaceShape::PaneMode => include_str!("resources/pane-modes.default.json"),
+        SurfaceShape::Keybinding => include_str!("resources/keybindings.default.json"),
     }
 }
 
@@ -283,6 +293,7 @@ pub(crate) fn user_override_path(base: &Path, spec: &SurfaceSpec) -> PathBuf {
         SurfaceShape::ReaderPreset => base.join("user").join("reader-presets.json"),
         SurfaceShape::CareScale => base.join("user").join("care-scale.json"),
         SurfaceShape::PaneMode => base.join("user").join("pane-modes.json"),
+        SurfaceShape::Keybinding => base.join("user").join("keybindings.json"),
     }
 }
 
@@ -689,6 +700,291 @@ pub fn validate_pane_mode(entry: &Value) -> Option<PaneModeSpec> {
     })
 }
 
+/// 键位项（DS-12）：`keys` 是 `{global?, local?}` 对象（global 必填），
+/// `command` 引用命令目录，`kind` 区分 `chord`（默认）与 `hold`。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeybindingSpec {
+    pub id: String,
+    pub keys: KeybindingKeys,
+    pub command: String,
+    pub kind: String,
+    pub family: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    #[serde(default)]
+    pub core: bool,
+    #[serde(default)]
+    pub decision: Option<String>,
+    pub implemented: bool,
+    pub remappable: bool,
+}
+
+/// 键位作用域表：`global` / `local` 至少其一；局部键带 `context`。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeybindingKeys {
+    #[serde(default)]
+    pub global: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local: Option<String>,
+}
+
+/// 键位串 → 规范化 chord 集合：修饰键任意顺序收敛到 `⌘⌥⌃⇧`，备选 `/` 拆成
+/// 多 chord。裸 `/`（搜索键）是合法单键，不当作备选分隔符；`按住 ⌘` 这类 hold
+/// 前缀剥掉后取修饰键。返回 `None` 表示无法解析。
+pub(crate) fn expand_chords(raw: &str) -> Option<Vec<String>> {
+    let trimmed = raw.trim();
+    if trimmed == "/" {
+        return Some(vec!["/".to_string()]);
+    }
+    let trimmed = trimmed
+        .strip_prefix("按住 ")
+        .or_else(|| trimmed.strip_prefix("按住"))
+        .unwrap_or(trimmed)
+        .trim();
+    if trimmed == "/" {
+        return Some(vec!["/".to_string()]);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for alternative in trimmed.split('/') {
+        let chord = parse_single_chord(alternative.trim())?;
+        for expanded in expand_numeric_range(&chord) {
+            if !out.contains(&expanded) {
+                out.push(expanded);
+            }
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// 解析单个 chord（不含 `/`）：展开数字区间，规范化修饰键顺序。
+fn parse_single_chord(raw: &str) -> Option<String> {
+    let mut rest = raw.trim();
+    let mut modifiers = String::new();
+    loop {
+        let head = match rest.chars().next() {
+            Some(head) => head,
+            None if modifiers.is_empty() => return None,
+            None => break,
+        };
+        let matched = match head {
+            '⌘' => Some('⌘'),
+            '⌥' => Some('⌥'),
+            '⌃' => Some('⌃'),
+            '⇧' => Some('⇧'),
+            _ => None,
+        };
+        match matched {
+            Some(symbol) => {
+                if !modifiers.contains(symbol) {
+                    modifiers.push(symbol);
+                }
+                rest = &rest[head.len_utf8()..];
+            }
+            None => break,
+        }
+    }
+    let canonical_modifiers = canonical_modifier_order(&modifiers);
+    let body = rest.trim();
+    if body.is_empty() {
+        if canonical_modifiers.is_empty() {
+            return None;
+        }
+        return Some(canonical_modifiers);
+    }
+    Some(format!("{canonical_modifiers}{body}"))
+}
+
+/// 把修饰键集合收敛到规范展示顺序 `⌘⌥⌃⇧`。
+fn canonical_modifier_order(modifiers: &str) -> String {
+    let mut out = String::new();
+    for symbol in ['⌘', '⌥', '⌃', '⇧'] {
+        if modifiers.contains(symbol) {
+            out.push(symbol);
+        }
+    }
+    out
+}
+
+/// 把含数字区间的 chord 展开为具体 chord 集合（`⌘1–9` → `⌘1..⌘9`）。
+pub(crate) fn expand_numeric_range(chord: &str) -> Vec<String> {
+    let split_at = chord
+        .char_indices()
+        .find(|(_, c)| *c == '–' || *c == '-')
+        .map(|(index, c)| (index, c.len_utf8()));
+    let Some((index, width)) = split_at else {
+        return vec![chord.to_string()];
+    };
+    let left = &chord[..index];
+    let right = &chord[index + width..];
+    let suffix_number = |part: &str| -> Option<(u32, String)> {
+        let digits: String = part
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if digits.is_empty() {
+            return None;
+        }
+        let number = digits
+            .chars()
+            .rev()
+            .collect::<String>()
+            .parse::<u32>()
+            .ok()?;
+        let prefix_len = part.len() - digits.len();
+        Some((number, part[..prefix_len].to_string()))
+    };
+    let Some((start, prefix)) = suffix_number(left) else {
+        return vec![chord.to_string()];
+    };
+    let Some((end, _)) = suffix_number(right) else {
+        return vec![chord.to_string()];
+    };
+    if start > end || end - start > 32 {
+        return vec![chord.to_string()];
+    }
+    (start..=end)
+        .map(|digit| format!("{prefix}{digit}"))
+        .collect()
+}
+
+/// 三修饰键 ⌘⌥⇧ 同时出现即违规（设计规则 §11：不用三修饰键）。
+fn uses_three_modifiers(chord: &str) -> bool {
+    chord.contains('⌘') && chord.contains('⌥') && chord.contains('⇧')
+}
+
+/// 校验单个键位项：缺字段 / 类型错 / 未知 command / 三修饰键 → None。
+/// `pub` 供 `ai_agent` 写边界复用同一校验。
+pub fn validate_keybinding_item(entry: &Value) -> Option<KeybindingSpec> {
+    let obj = entry.as_object()?;
+    let id = obj.get("id")?.as_str()?;
+    let label = obj.get("label")?.as_str()?;
+    let command = obj.get("command")?.as_str()?;
+    let family = obj.get("family")?.as_str()?;
+    if id.is_empty() || label.is_empty() || command.is_empty() || family.is_empty() {
+        return None;
+    }
+    if !command_catalog_ids().contains(command) {
+        return None;
+    }
+    let kind = obj
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("chord")
+        .to_string();
+    if kind != "chord" && kind != "hold" {
+        return None;
+    }
+    let keys = obj.get("keys")?.as_object()?;
+    let global = keys
+        .get("global")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .filter(|s| !s.is_empty());
+    let local = keys
+        .get("local")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .filter(|s| !s.is_empty());
+    if global.is_none() && local.is_none() {
+        return None;
+    }
+    let context = obj
+        .get("context")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .filter(|s| !s.is_empty());
+    if local.is_some() && context.is_none() {
+        return None;
+    }
+    let core = obj.get("core").and_then(|v| v.as_bool()).unwrap_or(false);
+    let decision = obj
+        .get("decision")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let implemented = obj.get("implemented")?.as_bool()?;
+    let remappable = obj.get("remappable")?.as_bool()?;
+    let spec = KeybindingSpec {
+        id: id.to_string(),
+        keys: KeybindingKeys {
+            global: global.unwrap_or_default(),
+            local,
+        },
+        command: command.to_string(),
+        kind,
+        family: family.to_string(),
+        label: label.to_string(),
+        context,
+        core,
+        decision,
+        implemented,
+        remappable,
+    };
+    if !keybinding_chords_ok(&spec) {
+        return None;
+    }
+    Some(spec)
+}
+
+/// 单个键位项的全部 chord 是否都合法（可解析、无三修饰键）。
+fn keybinding_chords_ok(spec: &KeybindingSpec) -> bool {
+    let mut raws = Vec::new();
+    if !spec.keys.global.is_empty() {
+        raws.push(spec.keys.global.as_str());
+    }
+    if let Some(local) = &spec.keys.local {
+        raws.push(local.as_str());
+    }
+    for raw in raws {
+        let Some(chords) = expand_chords(raw) else {
+            return false;
+        };
+        for chord in chords {
+            for expanded in expand_numeric_range(&chord) {
+                if uses_three_modifiers(&expanded) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// 同 `(scope, context)` 内 chord 是否重复（区间/备选展开后比较）。
+/// 返回 `false` 表示有重复。
+pub(crate) fn keybindings_conflict_free(items: &[Value]) -> bool {
+    let mut seen: std::collections::HashSet<(String, String, String)> =
+        std::collections::HashSet::new();
+    for entry in items {
+        let Some(spec) = validate_keybinding_item(entry) else {
+            continue;
+        };
+        let mut raws = vec![("global".to_string(), spec.keys.global.clone())];
+        if let Some(local) = &spec.keys.local {
+            raws.push(("local".to_string(), local.clone()));
+        }
+        for (scope, raw) in raws {
+            let Some(chords) = expand_chords(&raw) else {
+                continue;
+            };
+            let context = spec.context.clone().unwrap_or_default();
+            for chord in chords {
+                for expanded in expand_numeric_range(&chord) {
+                    if !seen.insert((scope.clone(), context.clone(), expanded)) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 /// 解析并校验内嵌 / 物化默认 JSON，返回 `(有效项, 被过滤项的告警)`。
 /// 形状不对（非数组 / 缺 items 键）视为无默认（调用方回落空集合并告警）。
 fn parse_default_json(spec: &SurfaceSpec, raw: &str) -> (Vec<Value>, Vec<String>) {
@@ -711,6 +1007,26 @@ fn parse_default_json(spec: &SurfaceSpec, raw: &str) -> (Vec<Value>, Vec<String>
             SurfaceShape::ReaderPreset => validate_reader_preset(entry).is_some(),
             SurfaceShape::CareScale => validate_care_scale(entry).is_some(),
             SurfaceShape::PaneMode => validate_pane_mode(entry).is_some(),
+            SurfaceShape::Keybinding => {
+                if validate_keybinding_item(entry).is_none() {
+                    false
+                } else {
+                    let mut candidate = valid.clone();
+                    candidate.push(entry.clone());
+                    if keybindings_conflict_free(&candidate) {
+                        true
+                    } else {
+                        rejected.push(
+                            entry
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("(缺 id)")
+                                .to_string(),
+                        );
+                        false
+                    }
+                }
+            }
         };
         if ok {
             valid.push(entry.clone());
@@ -765,7 +1081,8 @@ pub fn embedded_defaults(spec: &SurfaceSpec) -> Vec<SurfaceItem> {
         | SurfaceShape::Capsule
         | SurfaceShape::ReaderPreset
         | SurfaceShape::CareScale
-        | SurfaceShape::PaneMode => Vec::new(),
+        | SurfaceShape::PaneMode
+        | SurfaceShape::Keybinding => Vec::new(),
     }
 }
 
@@ -897,7 +1214,8 @@ fn user_override(spec: &SurfaceSpec, base: &Path) -> Option<Override> {
         | SurfaceShape::Capsule
         | SurfaceShape::ReaderPreset
         | SurfaceShape::CareScale
-        | SurfaceShape::PaneMode => {
+        | SurfaceShape::PaneMode
+        | SurfaceShape::Keybinding => {
             let value = read_override_file(spec, base)?;
             let items = value.get("items")?.as_array()?;
             Some(Override::Items(items.clone()))
@@ -1074,6 +1392,33 @@ fn merge_object_list_surface(
             Some(default_item) => deep_merge(default_item, &partial),
             None => partial.clone(),
         };
+        // keybindings 的 `keys` 是作用域表：覆盖只写 `label` 时不得清空默认键位，
+        // 但只写 `keys.global` 时须整体替换该作用域表（不能与默认 local 键混用）。
+        if spec.shape == SurfaceShape::Keybinding {
+            let over_keys = partial.get("keys").and_then(|v| v.as_object());
+            if let Some(over_keys) = over_keys {
+                let default_keys = base
+                    .and_then(|item| item.get("keys"))
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
+                let mut next_keys = default_keys.clone();
+                for (scope, value) in over_keys {
+                    match value {
+                        Value::Null => {
+                            next_keys.remove(scope);
+                        }
+                        Value::String(_) => {
+                            next_keys.insert(scope.clone(), value.clone());
+                        }
+                        _ => {}
+                    }
+                }
+                if !next_keys.is_empty() {
+                    merged["keys"] = Value::Object(next_keys);
+                }
+            }
+        }
         // hardcore 的 revealMs=0 只可能来自覆盖显式写入（默认 3000 不会被深合并
         // 成 0）；在深合并前对部分项判定，避免默认值掩盖越界写入。
         if spec.shape == SurfaceShape::PaneMode
@@ -1108,6 +1453,7 @@ fn merge_object_list_surface(
                 None => false,
             },
             SurfaceShape::PaneMode => validate_pane_mode(&merged).is_some(),
+            SurfaceShape::Keybinding => validate_keybinding_item(&merged).is_some(),
             _ => false,
         };
         if !ok {
@@ -1137,6 +1483,117 @@ fn merge_object_list_surface(
             items: defaults.to_vec(),
             warnings,
         };
+    }
+    SurfaceLoad {
+        id: spec.id.to_string(),
+        items: out,
+        warnings,
+    }
+}
+
+/// 键位面合并（DS-12）：**按 id 并入**——覆盖只改给出的项，未列出的默认项
+/// 保留（用户手写一条重映射不会清空其余键位）。覆盖可只写部分字段；`keys`
+/// 是作用域表，按作用域替换（写 `global` 不清空默认 `local`，`null` 删除该
+/// 作用域）。每并入一项后做同 `(scope, context)` 冲突检测，冲突项拒绝并保留
+/// 原默认项；未知 id 与非法项各聚合为一条告警；空覆盖回落完整默认。
+fn merge_keybindings_surface(
+    spec: &SurfaceSpec,
+    defaults: &[Value],
+    over: Option<&[Value]>,
+) -> SurfaceLoad {
+    let fallback = || SurfaceLoad {
+        id: spec.id.to_string(),
+        items: defaults.to_vec(),
+        warnings: Vec::new(),
+    };
+    let Some(list) = over else {
+        return fallback();
+    };
+    if list.is_empty() {
+        return fallback();
+    }
+    let mut out: Vec<Value> = defaults.to_vec();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut unknown: Vec<String> = Vec::new();
+    let mut invalid: Vec<String> = Vec::new();
+    for entry in list {
+        let Some(partial) = entry.as_object() else {
+            invalid.push("(非对象)".into());
+            continue;
+        };
+        let Some(id) = partial.get("id").and_then(|v| v.as_str()) else {
+            invalid.push("(缺 id)".into());
+            continue;
+        };
+        if !seen.insert(id.to_string()) {
+            continue;
+        }
+        let Some(pos) = out
+            .iter()
+            .position(|item| item.get("id").and_then(|v| v.as_str()) == Some(id))
+        else {
+            if !unknown.contains(&id.to_string()) {
+                unknown.push(id.to_string());
+            }
+            continue;
+        };
+        let base = out[pos].clone();
+        let mut merged = deep_merge(&base, entry);
+        if let Some(over_keys) = partial.get("keys").and_then(|v| v.as_object()) {
+            let mut keys = base
+                .get("keys")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            let mut keys_ok = true;
+            for (scope, value) in over_keys {
+                match value {
+                    Value::Null => {
+                        keys.remove(scope);
+                    }
+                    Value::String(_) => {
+                        keys.insert(scope.clone(), value.clone());
+                    }
+                    _ => keys_ok = false,
+                }
+            }
+            if !keys_ok {
+                invalid.push(id.to_string());
+                continue;
+            }
+            if keys.is_empty() {
+                merged.as_object_mut().map(|obj| obj.remove("keys"));
+            } else {
+                merged["keys"] = Value::Object(keys);
+            }
+        }
+        if validate_keybinding_item(&merged).is_none() {
+            invalid.push(id.to_string());
+            continue;
+        }
+        let mut candidate: Vec<Value> = out
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != pos)
+            .map(|(_, item)| item.clone())
+            .collect();
+        candidate.push(merged.clone());
+        if !keybindings_conflict_free(&candidate) {
+            invalid.push(id.to_string());
+            continue;
+        }
+        out[pos] = merged;
+    }
+    let mut warnings = Vec::new();
+    if !unknown.is_empty() {
+        warnings.push(format!("未知动作 id: {}", unknown.join(", ")));
+    }
+    if !invalid.is_empty() {
+        warnings.push(format!(
+            "非法动作项已过滤（{}）: {}",
+            spec.id,
+            invalid.join(", ")
+        ));
     }
     SurfaceLoad {
         id: spec.id.to_string(),
@@ -1404,6 +1861,7 @@ pub fn load_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
         Some(Override::Ids(ids)) => merge_list_surface(spec, &defaults, Some(&ids)),
         Some(Override::Items(items)) => match spec.shape {
             SurfaceShape::Menu => merge_menu_surface(spec, &defaults, Some(&items)),
+            SurfaceShape::Keybinding => merge_keybindings_surface(spec, &defaults, Some(&items)),
             _ => merge_object_list_surface(spec, &defaults, Some(&items)),
         },
         Some(Override::Map(entries)) => merge_map_surface(spec, &defaults, Some(&entries)),
@@ -2553,9 +3011,9 @@ mod tests {
     }
 
     #[test]
-    fn 数据面元数据_七面字段齐全() {
+    fn 数据面元数据_八面字段齐全() {
         let metas = surface_metas();
-        assert_eq!(metas.len(), 7);
+        assert_eq!(metas.len(), 8);
         for meta in metas {
             assert!(!meta.id.is_empty());
             assert!(meta.path.ends_with(".json"));
@@ -3341,8 +3799,8 @@ mod tests {
         );
         assert_eq!(
             ids.len(),
-            7,
-            "T4 + 阅读预设 + 关爱缩放 + 窗格模式后应登记七面"
+            8,
+            "T4 + 阅读预设 + 关爱缩放 + 窗格模式 + 键位后应登记八面"
         );
     }
 
@@ -3408,5 +3866,287 @@ mod tests {
         }
         let names = list_surface_snapshots(base, "capsules").unwrap();
         assert_eq!(names.len(), SURFACE_SNAPSHOT_LIMIT, "快照限量 10 份");
+    }
+
+    // ── keybindings（surface-migration-batch2-v1 / DS-12）─────────────
+
+    fn keybindings_spec() -> &'static SurfaceSpec {
+        find_surface("keybindings").expect("keybindings 必登记")
+    }
+
+    fn write_keybindings_user(base: &Path, json: &str) {
+        let path = base.join("user").join("keybindings.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json).unwrap();
+    }
+
+    fn keybinding_entry(id: &str, global: &str, command: &str) -> Value {
+        json!({
+            "id": id,
+            "keys": { "global": global },
+            "command": command,
+            "kind": "chord",
+            "family": "global",
+            "label": "测试",
+            "implemented": true,
+            "remappable": true,
+        })
+    }
+
+    #[test]
+    fn keybindings_内嵌默认_条数与SHORTCUTS一致且全部可解析() {
+        let items = embedded_defaults_json(keybindings_spec());
+        assert_eq!(items.len(), 62, "默认键位与 SHORTCUTS 逐条一致");
+        for entry in &items {
+            assert!(
+                validate_keybinding_item(entry).is_some(),
+                "默认项必须通过校验: {:?}",
+                entry.get("id")
+            );
+        }
+        assert!(
+            keybindings_conflict_free(&items),
+            "默认集合内部不得有键冲突"
+        );
+    }
+
+    #[test]
+    fn keybindings_校验器_合法项通过() {
+        let entry = keybinding_entry("x", "⌘P", "quick-open");
+        assert!(validate_keybinding_item(&entry).is_some());
+    }
+
+    #[test]
+    fn keybindings_校验器_未知command被拒() {
+        let entry = keybinding_entry("x", "⌘P", "not-a-command");
+        assert!(validate_keybinding_item(&entry).is_none());
+    }
+
+    #[test]
+    fn keybindings_校验器_三修饰键被拒() {
+        let entry = keybinding_entry("x", "⌘⌥⇧P", "quick-open");
+        assert!(validate_keybinding_item(&entry).is_none());
+    }
+
+    #[test]
+    fn keybindings_校验器_缺字段被拒() {
+        let mut entry = keybinding_entry("x", "⌘P", "quick-open");
+        entry.as_object_mut().unwrap().remove("command");
+        assert!(validate_keybinding_item(&entry).is_none());
+        let mut entry = keybinding_entry("x", "⌘P", "quick-open");
+        entry.as_object_mut().unwrap().remove("remappable");
+        assert!(validate_keybinding_item(&entry).is_none());
+    }
+
+    #[test]
+    fn keybindings_冲突_同作用域同上下文重复被拒() {
+        let items = vec![
+            keybinding_entry("a", "⌘P", "quick-open"),
+            keybinding_entry("b", "⌘P", "open-settings"),
+        ];
+        assert!(!keybindings_conflict_free(&items));
+    }
+
+    #[test]
+    fn keybindings_冲突_不同局部上下文允许同键() {
+        let mut a = keybinding_entry("a", "⌘1", "doc-menu-pick");
+        a["keys"] = json!({ "local": "⌘1" });
+        a["context"] = json!("属性面板 [[ 文档菜单打开");
+        let mut b = keybinding_entry("b", "⌘1", "tag-menu-pick");
+        b["keys"] = json!({ "local": "⌘1" });
+        b["context"] = json!("属性面板标签建议菜单打开");
+        assert!(keybindings_conflict_free(&vec![a, b]));
+    }
+
+    #[test]
+    fn keybindings_冲突_区间展开后重复被拒() {
+        let items = vec![
+            keybinding_entry("a", "⌘1–9", "open-card"),
+            keybinding_entry("b", "⌘3", "split-card-right"),
+        ];
+        assert!(!keybindings_conflict_free(&items));
+    }
+
+    #[test]
+    fn keybindings_非法默认项被过滤并聚合告警() {
+        let raw = r#"{"items":[
+            {"id":"ok","keys":{"global":"⌘P"},"command":"quick-open","family":"global","label":"好项","implemented":true,"remappable":true},
+            {"id":"bad","keys":{"global":"⌘J"},"command":"not-a-command","family":"global","label":"坏项","implemented":true,"remappable":true}
+        ]}"#;
+        let (valid, warnings) = parse_default_json(keybindings_spec(), raw);
+        assert_eq!(valid.len(), 1);
+        assert!(
+            warnings.iter().any(|warning| warning.contains("bad")),
+            "应聚合告警并含被过滤 id: {warnings:?}"
+        );
+        assert_eq!(warnings.len(), 1, "多项非法聚合为一条告警");
+    }
+
+    #[test]
+    fn keybindings_物化_首次写文件且与内嵌逐值一致() {
+        let dir = temp_base("kb_materialize");
+        let base = dir.path();
+        let items = materialize(keybindings_spec(), base);
+        assert_eq!(items, embedded_defaults_json(keybindings_spec()));
+        let path = surface_file_path(base, keybindings_spec());
+        assert!(path.exists());
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let (parsed, warnings) = parse_default_json(keybindings_spec(), &raw);
+        assert!(warnings.is_empty(), "默认文件不应有告警: {warnings:?}");
+        assert_eq!(parsed, items);
+    }
+
+    #[test]
+    fn keybindings_用户覆盖_单项并入且未列出项保留() {
+        let dir = temp_base("kb_override");
+        let base = dir.path();
+        materialize(keybindings_spec(), base);
+        write_keybindings_user(
+            base,
+            r#"{"items":[{"id":"global-quick-open","label":"测试打开"}]}"#,
+        );
+        let loaded = load_surface(keybindings_spec(), base);
+        assert_eq!(loaded.items.len(), 62, "未列出的默认项必须保留");
+        let find = |id: &str| {
+            loaded
+                .items
+                .iter()
+                .find(|item| item.get("id").and_then(|v| v.as_str()) == Some(id))
+                .unwrap_or_else(|| panic!("{id} 必在有效集合"))
+        };
+        let quick = find("global-quick-open");
+        assert_eq!(
+            quick.get("label").and_then(|v| v.as_str()),
+            Some("测试打开")
+        );
+        assert_eq!(
+            quick
+                .get("keys")
+                .and_then(|v| v.get("global"))
+                .and_then(|v| v.as_str()),
+            Some("⌘P"),
+            "只写 label 不得清空 keys"
+        );
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(
+            find("file-save")
+                .get("keys")
+                .and_then(|v| v.get("global"))
+                .and_then(|v| v.as_str()),
+            Some("⌘S")
+        );
+    }
+
+    #[test]
+    fn keybindings_用户覆盖_未知id过滤并告警() {
+        let dir = temp_base("kb_override_unknown");
+        let base = dir.path();
+        materialize(keybindings_spec(), base);
+        write_keybindings_user(base, r#"{"items":[{"id":"nope","label":"未知"}]}"#);
+        let loaded = load_surface(keybindings_spec(), base);
+        assert_eq!(loaded.items.len(), 62);
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("nope")),
+            "未知 id 应聚合为告警: {:?}",
+            loaded.warnings
+        );
+    }
+
+    #[test]
+    fn keybindings_用户覆盖_键冲突被拒且保留默认() {
+        let dir = temp_base("kb_override_conflict");
+        let base = dir.path();
+        materialize(keybindings_spec(), base);
+        write_keybindings_user(
+            base,
+            r#"{"items":[{"id":"global-doc-property-toggle","keys":{"global":"⌘P"}}]}"#,
+        );
+        let loaded = load_surface(keybindings_spec(), base);
+        let target = loaded
+            .items
+            .iter()
+            .find(|item| {
+                item.get("id").and_then(|v| v.as_str()) == Some("global-doc-property-toggle")
+            })
+            .expect("目标项必在有效集合");
+        assert_eq!(
+            target
+                .get("keys")
+                .and_then(|v| v.get("global"))
+                .and_then(|v| v.as_str()),
+            Some("⌘⇧Y"),
+            "冲突覆盖被拒后保留默认键位"
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("global-doc-property-toggle")),
+            "冲突项应聚合为告警: {:?}",
+            loaded.warnings
+        );
+    }
+
+    #[test]
+    fn keybindings_空覆盖回落默认() {
+        let dir = temp_base("kb_empty");
+        let base = dir.path();
+        let defaults = materialize(keybindings_spec(), base);
+        write_keybindings_user(base, r#"{"items":[]}"#);
+        let loaded = load_surface(keybindings_spec(), base);
+        assert_eq!(loaded.items, defaults);
+    }
+
+    #[test]
+    fn keybindings_默认文件损坏回落内嵌() {
+        let dir = temp_base("kb_corrupt");
+        let base = dir.path();
+        let path = surface_file_path(base, keybindings_spec());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not-json").unwrap();
+        let items = materialize(keybindings_spec(), base);
+        assert_eq!(items, embedded_defaults_json(keybindings_spec()));
+    }
+
+    #[test]
+    fn keybindings_扩展区间与备选() {
+        assert_eq!(
+            expand_chords("⌘1–9").unwrap(),
+            vec!["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"]
+        );
+        assert_eq!(
+            expand_numeric_range("⌘1–9"),
+            vec!["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"]
+        );
+        assert_eq!(
+            expand_chords("N / P").unwrap(),
+            vec!["N".to_string(), "P".to_string()]
+        );
+        assert_eq!(
+            expand_chords("⇧⌘P").unwrap(),
+            vec!["⌘⇧P".to_string()],
+            "修饰键任意顺序收敛到规范顺序"
+        );
+        assert_eq!(
+            expand_chords("按住 ⌘").unwrap(),
+            vec!["⌘".to_string()],
+            "hold 项暴露修饰键本身"
+        );
+    }
+
+    #[test]
+    fn keybindings_默认command全部在命令目录() {
+        let items = embedded_defaults_json(keybindings_spec());
+        let catalog = command_catalog_ids();
+        for entry in &items {
+            let command = entry
+                .get("command")
+                .and_then(|v| v.as_str())
+                .expect("默认项必有 command");
+            assert!(catalog.contains(command), "command 未登记: {command}");
+        }
     }
 }

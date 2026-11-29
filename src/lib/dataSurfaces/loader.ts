@@ -59,6 +59,27 @@ export interface CapsuleItemSpec {
   order: number;
 }
 
+/** 键位作用域表：`global` / `local` 至少其一；局部键带 `context`。 */
+export interface KeybindingKeys {
+  global?: string;
+  local?: string;
+}
+
+/** 键位项（DS-12）：`command` 引用命令目录，`kind` 区分 `chord` / `hold`。 */
+export interface KeybindingSpec {
+  id: string;
+  keys: KeybindingKeys;
+  command: string;
+  kind: "chord" | "hold";
+  family: string;
+  label: string;
+  context?: string;
+  core: boolean;
+  decision?: string;
+  implemented: boolean;
+  remappable: boolean;
+}
+
 /** 归一化后的面：items 为原始项（消费端按面 id 解释）。 */
 export interface NormalizedSurface {
   id: string;
@@ -78,6 +99,7 @@ export const SUPPORTED_SURFACES = [
   "reader-presets",
   "care-scale",
   "pane-modes",
+  "keybindings",
 ] as const;
 
 /** 菜单六处消费端分组（与 Rust `MENU_GROUPS` 对账）。 */
@@ -322,6 +344,51 @@ export function toCapsuleItem(raw: unknown): CapsuleItemSpec | null {
   return { id, label, icon: icon as IconName, order };
 }
 
+/** 宽松解析单个键位项；缺字段、类型错、未知 kind 返回 null（DS-12）。 */
+export function toKeybindingSpec(raw: unknown): KeybindingSpec | null {
+  if (!isRecord(raw)) return null;
+  const { id, keys, command, kind, family, label } = raw;
+  if (typeof id !== "string" || id === "") return null;
+  if (!isRecord(keys)) return null;
+  const globalKeys = typeof keys.global === "string" ? keys.global : undefined;
+  const localKeys = typeof keys.local === "string" ? keys.local : undefined;
+  if (globalKeys === undefined && localKeys === undefined) return null;
+  if (globalKeys !== undefined && globalKeys === "") return null;
+  if (localKeys !== undefined && localKeys === "") return null;
+  if (typeof command !== "string" || command === "") return null;
+  if (kind !== undefined && kind !== "chord" && kind !== "hold") return null;
+  if (typeof family !== "string" || family === "") return null;
+  if (typeof label !== "string" || label === "") return null;
+  const context =
+    typeof raw.context === "string" && raw.context !== ""
+      ? raw.context
+      : undefined;
+  if (localKeys !== undefined && context === undefined) return null;
+  const core = raw.core === true;
+  const decision =
+    typeof raw.decision === "string" && raw.decision !== ""
+      ? raw.decision
+      : undefined;
+  if (typeof raw.implemented !== "boolean") return null;
+  if (typeof raw.remappable !== "boolean") return null;
+  return {
+    id,
+    keys: {
+      ...(globalKeys !== undefined ? { global: globalKeys } : {}),
+      ...(localKeys !== undefined ? { local: localKeys } : {}),
+    },
+    command,
+    kind: kind ?? "chord",
+    family,
+    label,
+    ...(context !== undefined ? { context } : {}),
+    core,
+    ...(decision !== undefined ? { decision } : {}),
+    implemented: raw.implemented,
+    remappable: raw.remappable,
+  };
+}
+
 /** 按面 id 解析 item；形状不对的项被丢弃（不整体失败）。 */
 function parseItems(id: string, rawItems: unknown[]): unknown[] {
   if (id === "reader-presets") {
@@ -352,6 +419,14 @@ function parseItems(id: string, rawItems: unknown[]): unknown[] {
     const out: PaneModeSpec[] = [];
     for (const entry of rawItems) {
       const item = toPaneModeItem(entry);
+      if (item !== null) out.push(item);
+    }
+    return out;
+  }
+  if (id === "keybindings") {
+    const out: KeybindingSpec[] = [];
+    for (const entry of rawItems) {
+      const item = toKeybindingSpec(entry);
       if (item !== null) out.push(item);
     }
     return out;
