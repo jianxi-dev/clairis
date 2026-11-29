@@ -379,6 +379,20 @@ function App() {
     });
   }, []);
 
+  useEffect(() => {
+    const reload = () => {
+      void loadExtensionBundle(invoke).then((bundle: ExtensionBundle) => {
+        setTemplates(bundle.templates);
+        applyThemeTokens(bundle.themeTokens);
+      });
+      void loadSurfaces(invoke)
+        .then((list) => setSurfaces(list))
+        .catch((e) => log.warn("App", "扩展变更后数据面加载失败", e));
+    };
+    window.addEventListener("extensions-changed", reload);
+    return () => window.removeEventListener("extensions-changed", reload);
+  }, []);
+
   // 数据面：启动拉有效集合；`surfaces-changed` 只重载对应面，不走全量 config-changed 重放（DS-2）。
   useEffect(() => {
     if (!isTauri) {

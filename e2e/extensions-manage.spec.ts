@@ -76,6 +76,23 @@ async function openExtensions(page: Page, expected = 2): Promise<void> {
   );
 }
 
+async function openMarkdownForEditing(page: Page, target: string) {
+  await page.evaluate((p) => {
+    (window as unknown as Record<string, unknown>).__biaoyue_openFile__(
+      p,
+      "",
+      p.split("/").pop(),
+    );
+  }, target);
+  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
+  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
+    await modeBtn.click();
+  const content = page.locator(".cm-content");
+  await content.waitFor({ state: "visible", timeout: 10000 });
+  await content.click();
+  return content;
+}
+
 interface MockExtensionPackage {
   id: string;
   name: string;
@@ -308,4 +325,190 @@ test("扩展 v2：列表显示 kind 与权限 scope，重开设置不残留", as
     "menus:add",
   );
   await record(page, "13-v2-reopened");
+});
+
+test("扩展贡献：菜单、主题与片段在导入后立即投影", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSettings(page);
+  await openExtensions(page);
+
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_next_extension_source__?: string;
+      __biaoyue_extension_manifests__?: Record<string, unknown>;
+    };
+    w.__biaoyue_next_extension_source__ = "/tmp/extensions-import/contrib-all";
+    w.__biaoyue_extension_manifests__ = {
+      "contrib-all": {
+        kind: "config",
+        permissions: ["menus:add", "theme:write", "snippets:add"],
+        contributes: {
+          menus: [
+            {
+              id: "pkg-menu",
+              group: "pane-header",
+              label: "包命令",
+              icon: "sparkle",
+              action: "toggle-preview",
+            },
+          ],
+          theme: { accent: "#c2410c" },
+          snippets: [
+            {
+              id: "pkg-snippet",
+              label: "包片段",
+              keywords: ["pkg"],
+              body: "# hi",
+            },
+          ],
+        },
+      },
+    };
+  });
+
+  const rows = page.locator('[data-testid="extension-row"]');
+  await page.locator('[data-testid="extensions-import-folder"]').click();
+  await expect(rows).toHaveCount(3);
+  const row = page.locator(
+    '[data-testid="extension-row"][data-extension-id="contrib-all"]',
+  );
+  await expect(row).toBeVisible();
+  await expect(
+    page.locator('[data-testid="extension-contribution-warning"]'),
+  ).toHaveCount(0);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            document.querySelector("style#user-theme-tokens")?.textContent ??
+            "",
+        ),
+      { timeout: 5000 },
+    )
+    .toMatch(/--app-accent:\s*#c2410c/);
+  await record(page, "14-contributions-imported");
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+
+  await openMarkdownForEditing(page, "/Users/test/contrib-menu.md");
+  await page.locator('[data-testid="pane-header"]').first().hover();
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  const paneMenu = page.locator('[data-testid="pane-menu"]');
+  await expect(paneMenu).toBeVisible();
+  await expect(paneMenu).toContainText("包命令");
+  await record(page, "15-contribution-pane-menu");
+  await page.keyboard.press("Escape");
+  await expect(paneMenu).toHaveCount(0);
+
+  await openMarkdownForEditing(page, "/Users/test/contrib-snippet.md");
+  await page.keyboard.type("/pkg-snippet");
+  const slashItems = page.locator(".mdb-slash-grid-menu .mdb-slash-item");
+  await expect(slashItems.filter({ hasText: "包片段" })).toHaveCount(1);
+  await record(page, "16-contribution-slash-snippet");
+});
+
+test("扩展贡献：工具条缺 scope 时聚合告警且不投影", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>).__biaoyue_surface_items__ =
+      [];
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSettings(page);
+  await openExtensions(page);
+
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_next_extension_source__?: string;
+      __biaoyue_extension_manifests__?: Record<string, unknown>;
+    };
+    w.__biaoyue_next_extension_source__ =
+      "/tmp/extensions-import/contrib-toolbar-noscope";
+    w.__biaoyue_extension_manifests__ = {
+      "contrib-toolbar-noscope": {
+        contributes: { toolbar: ["format-bold"] },
+        permissions: ["menus:add"],
+      },
+    };
+  });
+
+  await page.locator('[data-testid="extensions-import-folder"]').click();
+  const row = page.locator(
+    '[data-testid="extension-row"][data-extension-id="contrib-toolbar-noscope"]',
+  );
+  await expect(row).toBeVisible();
+  const warning = row.locator('[data-testid="extension-contribution-warning"]');
+  await expect(warning).toHaveCount(1);
+  await expect(warning).toContainText("toolbar");
+  await record(page, "17-contribution-toolbar-warning");
+
+  await page.locator('[data-settings-nav="editor"]').click();
+  await expect(
+    page.locator('[data-testid="settings-toolbar-items"]'),
+  ).toBeVisible();
+  await expect(
+    page.locator('[data-testid="toolbar-item-row-format-bold"]'),
+  ).toHaveCount(0);
+  await record(page, "18-contribution-toolbar-not-projected");
+});
+
+test("扩展贡献：未知菜单 action 被拒并告警，不进入菜单", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSettings(page);
+  await openExtensions(page);
+
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_next_extension_source__?: string;
+      __biaoyue_extension_manifests__?: Record<string, unknown>;
+    };
+    w.__biaoyue_next_extension_source__ =
+      "/tmp/extensions-import/contrib-bad-action";
+    w.__biaoyue_extension_manifests__ = {
+      "contrib-bad-action": {
+        contributes: {
+          menus: [
+            {
+              id: "pkg-bad-menu",
+              group: "pane-header",
+              label: "坏命令",
+              icon: "sparkle",
+              action: "no-such-action",
+              order: 901,
+            },
+          ],
+        },
+        permissions: ["menus:add"],
+      },
+    };
+  });
+
+  await page.locator('[data-testid="extensions-import-folder"]').click();
+  const row = page.locator(
+    '[data-testid="extension-row"][data-extension-id="contrib-bad-action"]',
+  );
+  await expect(row).toBeVisible();
+  const warning = row.locator('[data-testid="extension-contribution-warning"]');
+  await expect(warning).toHaveCount(1);
+  await record(page, "19-contribution-bad-action-warning");
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+  await openMarkdownForEditing(page, "/Users/test/contrib-bad-action.md");
+  await page.locator('[data-testid="pane-header"]').first().hover();
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  const paneMenu = page.locator('[data-testid="pane-menu"]');
+  await expect(paneMenu).toBeVisible();
+  await expect(paneMenu).not.toContainText("坏命令");
+  await record(page, "20-contribution-bad-action-absent");
 });

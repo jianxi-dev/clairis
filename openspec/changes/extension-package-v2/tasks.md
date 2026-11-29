@@ -17,7 +17,7 @@
 
 ## 2. 贡献声明与投影
 
-- [ ] 2.1 contributes 校验与加载期投影（四类贡献 + 命令目录校验 + scope 白名单）
+- [x] 2.1 contributes 校验与加载期投影（四类贡献 + 命令目录校验 + scope 白名单）
   - `src-tauri/src/extension_packages.rs`：`contributes` 四类（`menus` / `toolbar` / `theme` / `snippets`）；菜单项 `action` 必须 ∈ `command_catalog_ids`（`surfaces.rs:525`）；主题 token 必须过 `DECLARED_TOKENS` + `is_valid_color`（`extensions.rs:70`、`:105`）；片段 id 必须匹配 `[a-z0-9-]+`
   - 权限 scope：`menus:add` / `toolbar:add` / `theme:write` / `snippets:add`；未声明对应 scope 的贡献项被拒并聚合告警（包仍列出）
   - 加载期投影：菜单项注入 `load_surface("menus")` 有效集合（`surfaces.rs:1973`）、工具条项注入 `html-toolbar`、主题 token 注入 `applyThemeTokens` 输入（`theme-tokens.ts:104`）、片段注入 `scan_extensions` 的 snippets（`extensions.rs:366`）

@@ -12,6 +12,7 @@
 //! - `<config_base>/exports/<id>-<timestamp>.zip`（导出产物）
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use tauri::AppHandle;
@@ -90,11 +91,42 @@ pub struct ExtensionPackage {
     /// "config" | "registry" | "skill"
     pub kind: String,
     pub permissions: Vec<String>,
+    pub contributes: serde_json::Value,
+    pub warnings: Vec<String>,
     pub enabled: bool,
     /// null for built-ins
     pub dir: Option<String>,
     /// full SKILL.md text
     pub skill: String,
+}
+
+/// `contributes` 的形状（schemaVersion 2）：
+///
+/// ```json
+/// {"menus":[{"id":"pkg-menu","group":"pane-header","label":"包命令","icon":"sparkle","action":"toggle-preview","order":900}],
+///  "toolbar":["format-bold"],
+///  "theme":{"accent":"#c2410c"},
+///  "snippets":[{"id":"pkg-snippet","label":"包片段","keywords":["pkg"],"body":"# hi"}]}
+/// ```
+///
+/// 菜单 `enabled` 缺省 `true`、`order` 缺省 `900`；每类贡献需对应权限 scope
+/// （`menus:add` / `toolbar:add` / `theme:write` / `snippets:add`）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptedContributions {
+    pub menus: Vec<serde_json::Value>,
+    pub toolbar: Vec<String>,
+    pub theme: BTreeMap<String, String>,
+    pub snippets: Vec<PackageSnippet>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageSnippet {
+    pub id: String,
+    pub label: String,
+    pub keywords: Vec<String>,
+    pub body: String,
 }
 
 // ── 错误辅助 ─────────────────────────────────────────────────
@@ -178,6 +210,287 @@ fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), AppError> {
     Ok(())
 }
 
+fn has_scope(permissions: &[String], scope: &str) -> bool {
+    permissions.iter().any(|p| p == scope)
+}
+
+fn menu_with_defaults(raw: &serde_json::Value) -> serde_json::Value {
+    let mut value = raw.clone();
+    if let Some(map) = value.as_object_mut() {
+        if !map.contains_key("order") {
+            map.insert("order".into(), serde_json::json!(900));
+        }
+        if !map.contains_key("enabled") {
+            map.insert("enabled".into(), serde_json::json!(true));
+        }
+    }
+    value
+}
+
+fn parse_package_snippet(raw: &serde_json::Value) -> Result<PackageSnippet, String> {
+    let obj = raw.as_object().ok_or_else(|| "非对象".to_string())?;
+    let id = obj
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少 id".to_string())?;
+    if !is_valid_id(id) {
+        return Err(format!("id {id:?} 格式非法"));
+    }
+    let body = obj
+        .get("body")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| format!("片段 {id} 缺少 body"))?;
+    let keywords = match obj.get("keywords") {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(serde_json::Value::Array(list)) => list
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| format!("片段 {id} 的 keywords 含非字符串"))?,
+        Some(_) => return Err(format!("片段 {id} 的 keywords 类型非法")),
+    };
+    let label = obj
+        .get("label")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(id)
+        .to_string();
+    Ok(PackageSnippet {
+        id: id.to_string(),
+        label,
+        keywords,
+        body: body.to_string(),
+    })
+}
+
+fn accept_parts(
+    contributes: &serde_json::Value,
+    permissions: &[String],
+    package_id: &str,
+) -> (AcceptedContributions, Vec<String>) {
+    let mut accepted = AcceptedContributions::default();
+    let mut warnings = Vec::new();
+    let Some(obj) = contributes.as_object() else {
+        if !contributes.is_null() && contributes != &serde_json::json!({}) {
+            warnings.push(format!("{package_id}: contributes 不是对象，已忽略"));
+        }
+        return (accepted, warnings);
+    };
+
+    if let Some(menus) = obj.get("menus") {
+        match menus.as_array() {
+            Some(list) if !list.is_empty() => {
+                if !has_scope(permissions, "menus:add") {
+                    warnings.push(format!(
+                        "{package_id}: 缺少 menus:add 权限，已跳过 menus 贡献"
+                    ));
+                } else {
+                    let mut rejected = 0usize;
+                    let mut first = String::new();
+                    for entry in list {
+                        let normalized = menu_with_defaults(entry);
+                        match crate::surfaces::validate_menu_item(&normalized) {
+                            Some(item) => {
+                                if let Ok(value) = serde_json::to_value(&item) {
+                                    accepted.menus.push(value);
+                                }
+                            }
+                            None => {
+                                let id = entry
+                                    .get("id")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("(缺 id)");
+                                if rejected == 0 {
+                                    first = format!("菜单项 {id} 非法（group/action 不在目录）");
+                                }
+                                rejected += 1;
+                            }
+                        }
+                    }
+                    if rejected > 0 {
+                        warnings.push(format!(
+                            "{package_id}: menus 贡献有 {rejected} 项被拒（{first}）"
+                        ));
+                    }
+                }
+            }
+            Some(_) => {}
+            None => warnings.push(format!("{package_id}: menus 必须是数组")),
+        }
+    }
+
+    if let Some(toolbar) = obj.get("toolbar") {
+        match toolbar.as_array() {
+            Some(list) if !list.is_empty() => {
+                if !has_scope(permissions, "toolbar:add") {
+                    warnings.push(format!(
+                        "{package_id}: 缺少 toolbar:add 权限，已跳过 toolbar 贡献"
+                    ));
+                } else {
+                    let mut rejected = 0usize;
+                    let mut first = String::new();
+                    for entry in list {
+                        match entry.as_str() {
+                            Some(id) if crate::surfaces::command_id_allowed(id) => {
+                                accepted.toolbar.push(id.to_string())
+                            }
+                            Some(id) => {
+                                if rejected == 0 {
+                                    first = format!("未知命令 id {id}");
+                                }
+                                rejected += 1;
+                            }
+                            None => {
+                                if rejected == 0 {
+                                    first = "工具条项必须是字符串 id".to_string();
+                                }
+                                rejected += 1;
+                            }
+                        }
+                    }
+                    if rejected > 0 {
+                        warnings.push(format!(
+                            "{package_id}: toolbar 贡献有 {rejected} 项被拒（{first}）"
+                        ));
+                    }
+                }
+            }
+            Some(_) => {}
+            None => warnings.push(format!("{package_id}: toolbar 必须是数组")),
+        }
+    }
+
+    if let Some(theme) = obj.get("theme") {
+        match theme.as_object() {
+            Some(map) if !map.is_empty() => {
+                if !has_scope(permissions, "theme:write") {
+                    warnings.push(format!(
+                        "{package_id}: 缺少 theme:write 权限，已跳过 theme 贡献"
+                    ));
+                } else {
+                    let mut rejected = 0usize;
+                    let mut first = String::new();
+                    for (key, value) in map {
+                        let normalized = crate::extensions::normalize_token_key(key);
+                        let valid = match (normalized, value.as_str()) {
+                            (Some(normalized), Some(value))
+                                if crate::extensions::is_valid_color(value) =>
+                            {
+                                accepted.theme.insert(normalized, value.to_string());
+                                true
+                            }
+                            _ => false,
+                        };
+                        if !valid {
+                            if rejected == 0 {
+                                first = format!("token {key:?} 未声明或值非法");
+                            }
+                            rejected += 1;
+                        }
+                    }
+                    if rejected > 0 {
+                        warnings.push(format!(
+                            "{package_id}: theme 贡献有 {rejected} 项被拒（{first}）"
+                        ));
+                    }
+                }
+            }
+            Some(_) => {}
+            None => warnings.push(format!("{package_id}: theme 必须是对象")),
+        }
+    }
+
+    if let Some(snippets) = obj.get("snippets") {
+        match snippets.as_array() {
+            Some(list) if !list.is_empty() => {
+                if !has_scope(permissions, "snippets:add") {
+                    warnings.push(format!(
+                        "{package_id}: 缺少 snippets:add 权限，已跳过 snippets 贡献"
+                    ));
+                } else {
+                    let mut rejected = 0usize;
+                    let mut first = String::new();
+                    for entry in list {
+                        match parse_package_snippet(entry) {
+                            Ok(snippet) => accepted.snippets.push(snippet),
+                            Err(reason) => {
+                                if rejected == 0 {
+                                    first = reason;
+                                }
+                                rejected += 1;
+                            }
+                        }
+                    }
+                    if rejected > 0 {
+                        warnings.push(format!(
+                            "{package_id}: snippets 贡献有 {rejected} 项被拒（{first}）"
+                        ));
+                    }
+                }
+            }
+            Some(_) => {}
+            None => warnings.push(format!("{package_id}: snippets 必须是数组")),
+        }
+    }
+
+    (accepted, warnings)
+}
+
+/// 校验 manifest 的 `contributes`：按权限 scope 放行四类贡献，逐项校验并聚合告警。
+pub fn accept_contributions(manifest: &ExtensionManifest) -> (AcceptedContributions, Vec<String>) {
+    accept_parts(&manifest.contributes, &manifest.permissions, &manifest.id)
+}
+
+/// 合并所有启用中的非内置包的贡献；告警带包 id 前缀。
+pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>) {
+    let mut merged = AcceptedContributions::default();
+    let mut warnings = Vec::new();
+    let packages = match list_extension_packages_at(base) {
+        Ok(packages) => packages,
+        Err(_) => return (merged, warnings),
+    };
+
+    for package in packages {
+        if package.source == "builtin" || !package.enabled {
+            continue;
+        }
+        let (accepted, package_warnings) =
+            accept_parts(&package.contributes, &package.permissions, &package.id);
+        for menu in accepted.menus {
+            let id = menu.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if !merged
+                .menus
+                .iter()
+                .any(|existing| existing.get("id").and_then(|v| v.as_str()) == Some(id))
+            {
+                merged.menus.push(menu);
+            }
+        }
+        for id in accepted.toolbar {
+            if !merged.toolbar.contains(&id) {
+                merged.toolbar.push(id);
+            }
+        }
+        for (key, value) in accepted.theme {
+            merged.theme.entry(key).or_insert(value);
+        }
+        for snippet in accepted.snippets {
+            if !merged.snippets.iter().any(|s| s.id == snippet.id) {
+                merged.snippets.push(snippet);
+            }
+        }
+        for warning in package_warnings {
+            if warning.starts_with(&package.id) {
+                warnings.push(warning);
+            } else {
+                warnings.push(format!("{}: {}", package.id, warning));
+            }
+        }
+    }
+
+    (merged, warnings)
+}
+
 // ── 读取单个包目录 ───────────────────────────────────────────
 
 /// 读取 `dir/manifest.json` 与 `dir/SKILL.md`。任一缺失或非法都报错。
@@ -223,6 +536,8 @@ fn locate_zip_root(dir: &Path) -> Option<PathBuf> {
 }
 
 fn to_package(manifest: ExtensionManifest, dir: &Path, skill: String) -> ExtensionPackage {
+    let (_, warnings) = accept_contributions(&manifest);
+    let contributes = manifest.contributes.clone();
     ExtensionPackage {
         id: manifest.id,
         name: manifest.name,
@@ -231,6 +546,8 @@ fn to_package(manifest: ExtensionManifest, dir: &Path, skill: String) -> Extensi
         source: manifest.source,
         kind: manifest.kind,
         permissions: manifest.permissions,
+        contributes,
+        warnings,
         enabled: package_enabled(dir),
         dir: Some(dir.to_string_lossy().into_owned()),
         skill,
@@ -249,6 +566,8 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             source: "builtin".into(),
             kind: "skill".into(),
             permissions: Vec::new(),
+            contributes: default_contributes(),
+            warnings: Vec::new(),
             enabled: true,
             dir: None,
             skill: BUILTIN_READING_SKILL.into(),
@@ -261,6 +580,8 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             source: "builtin".into(),
             kind: "skill".into(),
             permissions: Vec::new(),
+            contributes: default_contributes(),
+            warnings: Vec::new(),
             enabled: true,
             dir: None,
             skill: BUILTIN_OUTLINE_SKILL.into(),
@@ -457,6 +778,8 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
     })?;
     drop(_temp);
 
+    let (_, warnings) = accept_contributions(&manifest);
+    let contributes = manifest.contributes.clone();
     Ok(ExtensionPackage {
         id: manifest.id,
         name: manifest.name,
@@ -465,6 +788,8 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         source: manifest.source,
         kind: manifest.kind,
         permissions: manifest.permissions,
+        contributes,
+        warnings,
         enabled: package_enabled(&target),
         dir: Some(target.to_string_lossy().into_owned()),
         skill,
@@ -777,6 +1102,8 @@ pub fn generate_extension_package_at(
         source: "ai".into(),
         kind: "skill".into(),
         permissions: Vec::new(),
+        contributes: default_contributes(),
+        warnings: Vec::new(),
         enabled: true,
         dir: Some(dir.to_string_lossy().into_owned()),
         skill,
@@ -1508,5 +1835,293 @@ mod tests {
         let manifest = v2_manifest("skill", 3);
         let err = validate_manifest(&manifest).expect_err("不支持的 schemaVersion 应被拒绝");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    // ── contributes（#1801）─────────────────────────────────────
+
+    fn manifest_with(contributes: serde_json::Value, permissions: &[&str]) -> ExtensionManifest {
+        ExtensionManifest {
+            id: "pkg-demo".into(),
+            name: "贡献包".into(),
+            version: "1.0.0".into(),
+            description: "d".into(),
+            source: "user".into(),
+            schema_version: 2,
+            kind: "config".into(),
+            contributes,
+            permissions: permissions.iter().map(|s| s.to_string()).collect(),
+            min_app_version: String::new(),
+        }
+    }
+
+    fn write_contribution_package(
+        base: &Path,
+        id: &str,
+        contributes: serde_json::Value,
+        permissions: &[&str],
+        disabled: bool,
+    ) -> PathBuf {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": format!("{id} 包"),
+            "version": "1.0.0",
+            "description": "d",
+            "source": "user",
+            "schemaVersion": 2,
+            "kind": "config",
+            "contributes": contributes,
+            "permissions": permissions,
+        });
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(SKILL_FILE), "# 包\n").unwrap();
+        if disabled {
+            std::fs::write(dir.join(DISABLED_MARKER), b"").unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn accept_contributions_accepts_four_categories_with_scopes() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "menus": [{
+                    "id": "pkg-menu",
+                    "group": "pane-header",
+                    "label": "包命令",
+                    "icon": "sparkle",
+                    "action": "toggle-preview"
+                }],
+                "toolbar": ["format-bold"],
+                "theme": {"accent": "#c2410c"},
+                "snippets": [{
+                    "id": "pkg-snippet",
+                    "label": "包片段",
+                    "keywords": ["pkg"],
+                    "body": "# hi"
+                }]
+            }),
+            &["menus:add", "toolbar:add", "theme:write", "snippets:add"],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(accepted.menus.len(), 1);
+        assert_eq!(accepted.menus[0]["order"], serde_json::json!(900));
+        assert_eq!(accepted.menus[0]["enabled"], serde_json::json!(true));
+        assert_eq!(
+            accepted.menus[0]["action"],
+            serde_json::json!("toggle-preview")
+        );
+        assert_eq!(accepted.toolbar, vec!["format-bold".to_string()]);
+        assert_eq!(
+            accepted.theme.get("--app-accent").map(String::as_str),
+            Some("#c2410c")
+        );
+        assert_eq!(accepted.snippets.len(), 1);
+        assert_eq!(accepted.snippets[0].id, "pkg-snippet");
+        assert_eq!(accepted.snippets[0].label, "包片段");
+        assert_eq!(accepted.snippets[0].keywords, vec!["pkg".to_string()]);
+        assert_eq!(accepted.snippets[0].body, "# hi");
+    }
+
+    #[test]
+    fn accept_contributions_missing_scope_skips_category_with_one_warning() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "menus": [{
+                    "id": "pkg-menu",
+                    "group": "pane-header",
+                    "label": "包命令",
+                    "icon": "sparkle",
+                    "action": "toggle-preview"
+                }],
+                "snippets": [{"id": "pkg-snippet", "body": "# hi"}]
+            }),
+            &[],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert!(accepted.menus.is_empty());
+        assert!(accepted.snippets.is_empty());
+        assert_eq!(warnings.len(), 2, "每个非空类别一条告警：{warnings:?}");
+        assert!(warnings
+            .iter()
+            .any(|w| { w.contains("pkg-demo") && w.contains("menus:add") && w.contains("menus") }));
+        assert!(warnings.iter().any(|w| {
+            w.contains("pkg-demo") && w.contains("snippets:add") && w.contains("snippets")
+        }));
+    }
+
+    #[test]
+    fn accept_contributions_rejects_unknown_menu_action_and_aggregates() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "menus": [
+                    {
+                        "id": "pkg-ok",
+                        "group": "pane-header",
+                        "label": "可用命令",
+                        "icon": "sparkle",
+                        "action": "toggle-preview"
+                    },
+                    {
+                        "id": "pkg-bad",
+                        "group": "pane-header",
+                        "label": "坏命令",
+                        "icon": "sparkle",
+                        "action": "definitely-not-a-command"
+                    }
+                ]
+            }),
+            &["menus:add"],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert_eq!(accepted.menus.len(), 1);
+        assert_eq!(accepted.menus[0]["id"], serde_json::json!("pkg-ok"));
+        assert_eq!(warnings.len(), 1, "逐项拒绝聚合成一条：{warnings:?}");
+        assert!(warnings[0].contains("1 项"), "got {warnings:?}");
+        assert!(warnings[0].contains("pkg-bad"), "got {warnings:?}");
+    }
+
+    #[test]
+    fn accept_contributions_rejects_invalid_toolbar_and_theme_and_aggregates() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "toolbar": ["format-bold", "not-a-command"],
+                "theme": {
+                    "accent": "#c2410c",
+                    "unknown-token": "#fff",
+                    "bg": "url(http://evil)"
+                }
+            }),
+            &["toolbar:add", "theme:write"],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert_eq!(accepted.toolbar, vec!["format-bold".to_string()]);
+        assert_eq!(accepted.theme.len(), 1);
+        assert!(accepted.theme.contains_key("--app-accent"));
+        assert_eq!(warnings.len(), 2, "每个类别一条聚合告警：{warnings:?}");
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("toolbar") && w.contains("1 项") && w.contains("not-a-command")));
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("theme") && w.contains("2 项")));
+    }
+
+    #[test]
+    fn accept_contributions_validates_snippet_id_and_body() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "snippets": [
+                    {"id": "ok-snippet", "body": "正文"},
+                    {"id": "Bad_ID", "body": "坏 id"},
+                    {"id": "no-body"}
+                ]
+            }),
+            &["snippets:add"],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert_eq!(accepted.snippets.len(), 1);
+        assert_eq!(accepted.snippets[0].id, "ok-snippet");
+        assert_eq!(accepted.snippets[0].label, "ok-snippet");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("snippets") && warnings[0].contains("2 项"));
+    }
+
+    #[test]
+    fn enabled_contributions_merges_only_enabled_non_builtin_and_prefixes_warnings() {
+        let dir = temp_base("contrib-merge");
+        let base = dir.path().to_path_buf();
+        write_contribution_package(
+            &base,
+            "pkg-on",
+            serde_json::json!({
+                "menus": [{
+                    "id": "pkg-on-menu",
+                    "group": "pane-header",
+                    "label": "启用菜单",
+                    "icon": "sparkle",
+                    "action": "toggle-preview"
+                }],
+                "theme": {"accent": "#c2410c"},
+                "snippets": [{"id": "pkg-on-snippet", "body": "# on"}]
+            }),
+            &["menus:add", "theme:write", "snippets:add"],
+            false,
+        );
+        write_contribution_package(
+            &base,
+            "pkg-off",
+            serde_json::json!({
+                "menus": [{
+                    "id": "pkg-off-menu",
+                    "group": "pane-header",
+                    "label": "停用菜单",
+                    "icon": "sparkle",
+                    "action": "toggle-preview"
+                }]
+            }),
+            &["menus:add"],
+            true,
+        );
+        write_contribution_package(
+            &base,
+            "pkg-bad",
+            serde_json::json!({"toolbar": ["format-bold"]}),
+            &["menus:add"],
+            false,
+        );
+
+        let (accepted, warnings) = enabled_contributions(&base);
+
+        assert_eq!(accepted.menus.len(), 1);
+        assert_eq!(accepted.menus[0]["id"], serde_json::json!("pkg-on-menu"));
+        assert_eq!(
+            accepted.theme.get("--app-accent").map(String::as_str),
+            Some("#c2410c")
+        );
+        assert_eq!(accepted.snippets.len(), 1);
+        assert_eq!(accepted.snippets[0].id, "pkg-on-snippet");
+        assert!(accepted.toolbar.is_empty());
+        assert_eq!(warnings.len(), 1, "got {warnings:?}");
+        assert!(warnings[0].contains("pkg-bad") && warnings[0].contains("toolbar:add"));
+    }
+
+    #[test]
+    fn list_extension_packages_carries_contributes_and_warnings() {
+        let dir = temp_base("contrib-list");
+        let base = dir.path().to_path_buf();
+        write_contribution_package(
+            &base,
+            "pkg-warn",
+            serde_json::json!({"toolbar": ["format-bold"]}),
+            &[],
+            false,
+        );
+
+        let packages = list_extension_packages_at(&base).unwrap();
+        let pkg = packages.iter().find(|p| p.id == "pkg-warn").unwrap();
+
+        assert_eq!(
+            pkg.contributes["toolbar"][0],
+            serde_json::json!("format-bold")
+        );
+        assert_eq!(pkg.warnings.len(), 1);
+        assert!(pkg.warnings[0].contains("toolbar:add"));
     }
 }

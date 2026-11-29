@@ -85,7 +85,7 @@ const DECLARED_TOKENS: &[&str] = &[
 
 /// 把 `theme.toml` 里的键规范化成 `--app-<name>`。
 /// `accent` 与 `--app-accent` 两种写法等价；未声明或形状非法返回 `None`。
-fn normalize_token_key(key: &str) -> Option<String> {
+pub(crate) fn normalize_token_key(key: &str) -> Option<String> {
     let name = key.strip_prefix("--app-").unwrap_or(key);
     if name.is_empty()
         || !name
@@ -102,7 +102,7 @@ fn normalize_token_key(key: &str) -> Option<String> {
 
 /// 颜色白名单：`#rgb` / `#rrggbb` / `rgb(` / `rgba(` / `hsl(` / `hsla(` / 具名色。
 /// 明确拒绝 `url(` / `expression(` / `var(` 等可注入 CSS 的值。
-fn is_valid_color(value: &str) -> bool {
+pub(crate) fn is_valid_color(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() {
         return false;
@@ -365,9 +365,29 @@ fn scan_theme(dir: &Path) -> ThemeTokens {
 /// 扫描用户扩展目录，返回快照。任何缺失/非法都只记录 warning，不报错。
 pub fn scan_extensions(config_dir: &Path) -> ExtensionsSnapshot {
     let mut warnings = Vec::new();
-    let snippets = scan_snippets(config_dir, &mut warnings);
+    let mut snippets = scan_snippets(config_dir, &mut warnings);
     let templates = scan_templates(config_dir, &mut warnings);
-    let theme = scan_theme(config_dir);
+    let mut theme = scan_theme(config_dir);
+
+    let (contributions, package_warnings) =
+        crate::extension_packages::enabled_contributions(config_dir);
+    for snippet in contributions.snippets {
+        if snippets.iter().any(|existing| existing.id == snippet.id) {
+            continue;
+        }
+        snippets.push(Snippet {
+            id: snippet.id.clone(),
+            label: snippet.label,
+            keywords: snippet.keywords,
+            icon: None,
+            body: snippet.body,
+            path: format!("extension:{}", snippet.id),
+        });
+    }
+    for (key, value) in contributions.theme {
+        theme.tokens.entry(key).or_insert(value);
+    }
+    warnings.extend(package_warnings);
 
     ExtensionsSnapshot {
         snippets,
@@ -687,5 +707,105 @@ mod tests {
         assert!(snapshot.snippets.is_empty());
         assert!(snapshot.templates.is_empty());
         assert!(snapshot.warnings.is_empty());
+    }
+
+    fn write_extension_package(
+        base: &Path,
+        id: &str,
+        contributes: serde_json::Value,
+        permissions: &[&str],
+    ) {
+        write_file(
+            base,
+            &format!("extensions/{id}/manifest.json"),
+            &serde_json::json!({
+                "id": id,
+                "name": format!("{id} 包"),
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 2,
+                "kind": "config",
+                "contributes": contributes,
+                "permissions": permissions,
+            })
+            .to_string(),
+        );
+        write_file(base, &format!("extensions/{id}/SKILL.md"), "# 包\n");
+    }
+
+    #[test]
+    fn package_theme_tokens_and_snippets_merge_without_overriding_user_files() {
+        let dir = temp_dir("package_contrib");
+        let base = dir.path();
+        write_file(base, "theme.toml", "[tokens]\naccent = \"#111111\"\n");
+        write_file(
+            base,
+            "snippets/pkg-snippet.md",
+            "---\nid: pkg-snippet\nlabel: 用户片段\n---\n用户正文\n",
+        );
+        write_extension_package(
+            base,
+            "pkg",
+            serde_json::json!({
+                "theme": {"accent": "#c2410c", "bg": "#ffffff"},
+                "snippets": [
+                    {"id": "pkg-snippet", "body": "包正文"},
+                    {"id": "pkg-extra", "label": "包片段", "body": "# extra"}
+                ]
+            }),
+            &["theme:write", "snippets:add"],
+        );
+
+        let snapshot = scan_extensions(base);
+
+        assert!(snapshot.warnings.is_empty(), "got {:?}", snapshot.warnings);
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#111111")
+        );
+        assert_eq!(
+            snapshot.theme.tokens.get("--app-bg").map(String::as_str),
+            Some("#ffffff")
+        );
+        assert_eq!(snapshot.snippets.len(), 2);
+        let existing = snapshot
+            .snippets
+            .iter()
+            .find(|s| s.id == "pkg-snippet")
+            .unwrap();
+        assert_eq!(existing.body, "用户正文\n");
+        let extra = snapshot
+            .snippets
+            .iter()
+            .find(|s| s.id == "pkg-extra")
+            .unwrap();
+        assert_eq!(extra.body, "# extra");
+        assert_eq!(extra.label, "包片段");
+    }
+
+    #[test]
+    fn package_contributions_without_scope_flow_warnings_into_snapshot() {
+        let dir = temp_dir("package_warn");
+        let base = dir.path();
+        write_extension_package(
+            base,
+            "pkg",
+            serde_json::json!({"toolbar": ["format-bold"]}),
+            &[],
+        );
+
+        let snapshot = scan_extensions(base);
+
+        assert_eq!(snapshot.warnings.len(), 1, "got {:?}", snapshot.warnings);
+        assert!(
+            snapshot.warnings[0].contains("pkg") && snapshot.warnings[0].contains("toolbar:add"),
+            "got {:?}",
+            snapshot.warnings
+        );
     }
 }
