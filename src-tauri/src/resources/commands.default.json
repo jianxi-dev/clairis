@@ -86,6 +86,12 @@
       "scope": "pane"
     },
     {
+      "id": "copyFile",
+      "label": "复制文件",
+      "icon": "copyFile",
+      "scope": "pane"
+    },
+    {
       "id": "export",
       "label": "导出",
       "icon": "export",

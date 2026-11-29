@@ -134,6 +134,7 @@
 | 落点 | 位置 | 载体 / 符号 | 判据 |
 |---|---|---|---|
 | 存储 | src-tauri/src/resources/menus.default.json | `tab-copy-file` | 菜单项 id/label/icon/action 齐全；12→13 项硬断言同步 |
+| 存储 | src-tauri/src/resources/commands.default.json | `copyFile` | 命令目录登记新 action；`validate_menu_item` 的 `menu_action_allowed` 才放行 |
 | 存储 | src-tauri/src/resources/icons.default.json | `moveTo`, `copyPath`, `copyFile` | 概念键唯一；与 `ui/icons.ts` 逐字一致 |
 | 桥接 | src/lib/dataSurfaces/loader.ts | `MenuItem`, `IconSpec` | 未知 id 过滤并聚合告警；顺序即显示顺序 |
 | 消费 | src/components/TabBar.tsx | `useMenuItems` | 菜单渲染读面数据，不留兜底常量数组 |

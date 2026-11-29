@@ -1490,8 +1490,8 @@ mod tests {
         .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
-        // 有效集合：格头组两项 + 其余五组默认（12+4+6+1+6=29）
-        assert_eq!(parsed["result"]["effective"].as_array().unwrap().len(), 31);
+        // 有效集合：格头组两项 + 其余五组默认（13+4+6+1+6=30）
+        assert_eq!(parsed["result"]["effective"].as_array().unwrap().len(), 32);
         // 覆盖文件只含被补丁的组
         assert_eq!(menus_override_groups(base), vec!["pane-header".to_string()]);
         let written: Value = serde_json::from_str(
@@ -2349,7 +2349,7 @@ mod tests {
     fn read_data_surface_returns_three_sections_for_all_four() {
         for (id, len) in [
             ("html-toolbar", 12),
-            ("menus", 35),
+            ("menus", 36),
             ("icons", 135),
             ("capsules", 12),
         ] {
@@ -2629,8 +2629,8 @@ mod tests {
         );
         assert_eq!(
             parsed["result"]["effective"].as_array().unwrap().len(),
-            35,
-            "有效集合应回落默认 35 项"
+            36,
+            "有效集合应回落默认 36 项"
         );
     }
 

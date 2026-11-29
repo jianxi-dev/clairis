@@ -25,6 +25,7 @@ import { noticeDurationMs } from "../hooks/useConfig";
 import { useEditorStore } from "../stores/editorStore";
 import { useDocPropertyPanelStore } from "../stores/docPropertyPanel";
 import { revealInFinder } from "../lib/finder";
+import { canCopyFile, copyFileToClipboard } from "../lib/clipboard";
 import { isExportMenuAction, runExportAction } from "../lib/exportActions";
 import { printMarkdownPreview } from "../lib/printPreview";
 import { flushTabContent } from "../editors/contentSync";
@@ -61,6 +62,7 @@ const PATH_GATED = new Set([
   "export",
   "print",
   "copyPath",
+  "copyFile",
   "reveal",
   "moveTo",
   "reload",
@@ -433,7 +435,9 @@ export default function TabBar({
       : "markdown"
     : "text";
 
-  const tabMenuItems = useMenuItems("tab-context");
+  const tabMenuItems = useMenuItems("tab-context").filter(
+    (item) => item.action !== "copyFile" || canCopyFile(),
+  );
   const rawExportItems = useMenuItems("export-submenu");
   const unknownExportKey = rawExportItems
     .filter((item) => !isExportMenuAction(item.action))
@@ -509,6 +513,12 @@ export default function TabBar({
           if (path) {
             void navigator.clipboard.writeText(path).catch(() => undefined);
           }
+          return true;
+        case "copyFile":
+          if (!path) return false;
+          void copyFileToClipboard(path)
+            .then(() => showNotice("已复制文件"))
+            .catch((e) => showNotice(`复制文件失败：${String(e)}`));
           return true;
         case "reveal":
           if (path) revealInFinder(path);
@@ -943,6 +953,10 @@ export default function TabBar({
               }
               const needsPath = PATH_GATED.has(item.action);
               const showDivider = item.action === "addField";
+              const noPathReason =
+                item.action === "copyFile"
+                  ? "此页签尚未保存，无文件可复制"
+                  : "此页签尚未保存，无路径可用";
               return (
                 <Fragment key={item.id}>
                   {showDivider && (
@@ -957,7 +971,7 @@ export default function TabBar({
                     disabled={needsPath && !tabs[menu.tabId]?.path}
                     title={
                       needsPath && !tabs[menu.tabId]?.path
-                        ? "此页签尚未保存，无路径可用"
+                        ? noPathReason
                         : item.label
                     }
                     onClick={() => {

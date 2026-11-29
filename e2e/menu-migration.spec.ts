@@ -43,14 +43,14 @@ async function openTabMenu(page: Page): Promise<void> {
   await expect(page.locator("[data-tab-menu]")).toHaveCount(1);
 }
 
-test.describe("页签右键菜单：12 项与顺序", () => {
-  test("顶层恰好 12 项，导出 < 打印+1 < 复制路径 < 打开文件位置，刷新 < 关闭", async ({
+test.describe("页签右键菜单：13 项与顺序", () => {
+  test("顶层恰好 13 项，导出 < 打印+1 < 复制路径 < 复制文件 < 打开文件位置，刷新 < 关闭", async ({
     page,
   }) => {
     await boot(page);
     await openTabMenu(page);
 
-    await expect(menuRows(page)).toHaveCount(12);
+    await expect(menuRows(page)).toHaveCount(13);
 
     const labels = await menuRows(page).evaluateAll((els) =>
       els.map((el) => el.textContent?.trim() ?? ""),
@@ -63,6 +63,7 @@ test.describe("页签右键菜单：12 项与顺序", () => {
       "导出",
       "打印",
       "复制路径",
+      "复制文件",
       "打开文件位置",
       "移动到…",
       "刷新",
@@ -76,7 +77,8 @@ test.describe("页签右键菜单：12 项与顺序", () => {
     expect(exportIdx).toBeGreaterThanOrEqual(0);
     expect(printIdx).toBe(exportIdx + 1);
     expect(exportIdx).toBeLessThan(idx("复制路径"));
-    expect(idx("复制路径")).toBeLessThan(idx("打开文件位置"));
+    expect(idx("复制路径")).toBeLessThan(idx("复制文件"));
+    expect(idx("复制文件")).toBeLessThan(idx("打开文件位置"));
     expect(idx("刷新")).toBeLessThan(idx("关闭"));
 
     await shot(page, "tab-menu-open");
