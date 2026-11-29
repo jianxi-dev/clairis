@@ -33,7 +33,7 @@
   - 守护：e2e 改 `nav-vertical` 后网格新键移动选中；卡片直开三组修饰键仍按面生效
   - **数据面**: 消费
 
-- [ ] 2.3 媒体热键读面
+- [x] 2.3 媒体热键读面
   - `VideoPlayer.tsx`：Artplayer `hotkey:false`；按面解析出的 `event.code` 逐条 `hotkey.add`（12 条媒体键）
   - 接线归属：播放器热键注册在本票接通
   - 守护：e2e 改 `media-mute` 后新键静音、旧键不静音；其余媒体键逐条仍生效
