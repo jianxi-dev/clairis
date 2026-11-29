@@ -15,17 +15,17 @@ source_of_truth: supporting
 
 品质线放第一（用户 2026-11-27 裁定：交付品质是当前首要问题），其余按依赖排。
 
-| 批次 | 项 | 状态 | 成本 | 依赖 |
-|---|---|---|---|---|
-| **B1 品质地基** | Q0 token 门禁 · Q1 四条交互条款 · Q4 交付验收模板 | ✅ | 3 天 | 无（可与任何功能并行） |
-| **B2 基件** | Q2 四基件 + `/showcase` · Q3 图标纪检 | ✅ | 5 天 | Q0/Q1 |
-| **B3 可发现可调用** | M1 命令目录 · M2 AI 发现与地图注入 | ✅ | 4–7 天 | B1（Q0 的 token 约束） |
-| **B4 迁移补口** | M3 反向棘轮 · M4 键位面 · M5 导出/新建默认 | ⬜ | 7–10 天 | M1 |
-| **B5 插件** | M6 manifest v2 + 贡献注册 + 权限 | ⬜ | 6–9 天 | M1、M3 |
-| **B6 管线补全** | M7 loader 元数据 + dir/package 形态 | ⬜ | 4–6 天 | 可并行 |
-| **B7 治理示范** | Q5 专项治理闭环（px 字面量专项） | ⬜ | 2–3 天 | Q0（基线） |
+| 批次            | 项                                   | 状态  | 成本     | 依赖                |
+| ------------- | ----------------------------------- | --- | ------ | ----------------- |
+| **B1 品质地基**   | Q0 token 门禁 · Q1 四条交互条款 · Q4 交付验收模板 | ✅   | 3 天    | 无（可与任何功能并行）       |
+| **B2 基件**     | Q2 四基件 + `/showcase` · Q3 图标纪检      | ✅   | 5 天    | Q0/Q1             |
+| **B3 可发现可调用** | M1 命令目录 · M2 AI 发现与地图注入             | ✅   | 4–7 天  | B1（Q0 的 token 约束） |
+| **B4 迁移补口** | M3 反向棘轮 · M4 键位面 · M5 导出/新建默认 | ✅ | 7–10 天 | M1 |
+| **B5 插件**     | M6 manifest v2 + 贡献注册 + 权限          | ⬜   | 6–9 天  | M1、M3             |
+| **B6 管线补全**   | M7 loader 元数据 + dir/package 形态      | ⬜   | 4–6 天  | 可并行               |
+| **B7 治理示范**   | Q5 专项治理闭环（px 字面量专项）                 | ⬜   | 2–3 天  | Q0（基线）            |
 
-> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1` / `command-catalog-v1`、票 #1646 / #1706 / #1708–#1713 / #1766 与合并 PR。B1/B2/B3 已交付并归档；B4 起待开。
+> 状态对账：2026-11-29，依据 change `ui-quality-gate-v1` / `ui-quality-primitives-v1` / `command-catalog-v1` / `surface-migration-batch2-v1`、票 #1646 / #1706 / #1708–#1713 / #1766 / #1780–#1788 与合并 PR。B1–B4 已交付并归档（B4 归档 PR #1798，spec issue #1780）；下一步 B5 `extension-package-v2`（M6）。
 
 ---
 
@@ -182,25 +182,28 @@ source_of_truth: supporting
 - **判据**：AI 在无提示下能答出「有哪些面、改菜单怎么写」；Rust 用例断言注入内容包含 7 个面 id；工具返回结构固定。
 - **依赖**：无（与 M1 并行）。
 
-### M3 反向棘轮门禁 ⬜（1–2 天）
+### M3 反向棘轮门禁 ✅（1–2 天）
 
 - **目标效果**：不允许「数据面旁边又长出一份代码常量」。
 - **做法**：`scripts/check-surface-constants.mjs` 只扫 3–5 个注册文件（`slots.ts`、`paneHeaderMenu.ts`、`shortcuts.ts`、`floating-toolbar.ts`、`exportActions.ts`），命中「数组/对象字面量含 id+label/icon」即失败；存量进 baseline；接 `verify.sh`。
 - **判据**：新增一段硬编码菜单数组 → 退 1；基线只减不增。
 - **依赖**：M1（命令目录稳定后基线才好定）。
+- **现状**：✅ 已由 `surface-migration-batch2-v1` / #1786（PR #1795）交付：`scripts/check-surface-constants.mjs` + `scripts/surface-constants-baseline.json`，`verify.sh` 第 95/105 行两处接线（pre-commit 与全量各一）。
 
-### M4 键位面 ⬜（3–5 天）
+### M4 键位面 ✅（3–5 天）
 
 - **目标效果**：键位可文件化，AI 可重映射；改错不半生效。
 - **做法**：`resources/keybindings.default.json`（`{id, keys:{global?,local?}, command, when?}`）；校验：id 必须存在于命令目录、键冲突检测、作用域；应用时**重注册**并做半生效检测（注册后回读比对，失败整体回滚）。`shortcuts.ts` 常量迁面。
 - **判据**：改文件重映射一个快捷键且重启保持；冲突键被拒并提示；半生效（部分注册失败）整体回滚。
 - **依赖**：M1。
+- **现状**：✅ 已由 `surface-migration-batch2-v1` / #1781–#1785（PR #1791–#1794）交付：`src-tauri/src/resources/keybindings.default.json`（`{id, items}` 62 条）；App 层派发改读面 + 冲突拒绝 + 原子回滚；网格键盘 / 媒体热键 / 局部上下文三类派发同源。
 
-### M5 导出菜单 / 新建默认 ⬜（2–3 天）
+### M5 导出菜单 / 新建默认 ✅（2–3 天）
 
 - **做法**：`resources/export-menu.default.json`（`{id,label,icon,command,order}`）+ 消费端改读；新建默认迁 `resources/new-doc.default.json`（模板/文件名模式/初始内容），替代 `newDocVisible` 布尔。
 - **判据**：改文件后导出菜单顺序/文案立即变化；新建文档套模板生效。
 - **依赖**：M1。
+- **现状**：✅ 已由 `surface-migration-batch2-v1` / #1787、#1788（PR #1796、#1797）交付。**偏差（非遗漏）**：导出子菜单未新建独立 `export-menu.default.json`，而是沿用 `menus` 面的 `export-submenu` 组（6 项：docx/mdpkg/png/pdf/html/zip），补「改文件立即生效 + 未知命令拒绝」用例；新建默认落 `src-tauri/src/resources/new-doc.default.json`（`filenamePattern/templateId/initialContent`），C-4 条款改 MODIFIED。
 
 ### M6 插件 manifest v2 ⬜（6–9 天）
 
@@ -264,9 +267,9 @@ source_of_truth: supporting
 | Q5 | ⬜ | 基线下降数字 + 复盘 |
 | M1 | ✅ | 目录 42 条 + 菜单白名单改读 + insert-snippet 注册表/工具条 |
 | M2 | ✅ | `list_data_surfaces` 7 面 + system prompt 注入 + 单测 |
-| M3 | ⬜ | `check-surface-constants` 注入违规必红 |
-| M4 | ⬜ | 重映射 e2e + 冲突拒绝 + 半生效回滚用例 |
-| M5 | ⬜ | 改文件导出菜单变化 e2e |
+| M3 | ✅ | `node scripts/check-surface-constants.mjs` 退 0 + baseline 只减不增 + verify.sh 接线 |
+| M4 | ✅ | keybindings 面 62 条 + 重映射 e2e + 冲突拒绝 + 半生效回滚用例 |
+| M5 | ✅ | `menus` 面 export-submenu 热更新 e2e + new-doc 面与 C-4 |
 | M6 | ⬜ | 一个包三贡献 e2e + 停用移除 + 旧包兼容 |
 | M7 | ⬜ | 通用 SurfaceSpec 元数据与 dir/package 未开始；面级快照/merge 已随 D3/D5 交付 |
 
