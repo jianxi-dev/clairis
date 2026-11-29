@@ -6,7 +6,7 @@
 
 ## 1. 元数据
 
-- [ ] 1.1 SurfaceSpec 五字段元数据 + 派生 + 对账测试（no-ui-impact）
+- [x] 1.1 SurfaceSpec 五字段元数据 + 派生 + 对账测试（no-ui-impact）
   - `src-tauri/src/surfaces.rs`：`SurfaceSpec` 增 `merge`、`unknownPolicy`、`reload`、`defaultSource`、`snapshot` 五个声明式字段（`&'static str` 或小枚举）；`SURFACES` 9 面逐项填值，`defaultSource` 全部为 `embedded`
   - 派生：`SurfaceSpec::meta` / `surface_metas` 透出五字段；不改变现有 `merge_strategy` 分派
   - 对账：新增 `validate_surface_meta`（或等价 `#[test]`）逐面断言 `merge` 表值等于 `load_surface` 实际分派（Menu→by-group、Icon→object-merge、Toolbar/NewDoc→items-replace、其余→by-id）

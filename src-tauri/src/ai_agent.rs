@@ -1319,7 +1319,7 @@ mod tests {
     }
 
     #[test]
-    fn list_data_surfaces_返回九面与八个字段() {
+    fn list_data_surfaces_返回九面与全部元数据字段() {
         let dir = temp_base("list_surfaces");
         let raw = dispatch_tool(dir.path(), "list_data_surfaces", &json!({})).unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
@@ -1332,6 +1332,10 @@ mod tests {
                 "path",
                 "shape",
                 "merge",
+                "unknownPolicy",
+                "reload",
+                "defaultSource",
+                "snapshot",
                 "writable",
                 "schemaVersion",
                 "example",
