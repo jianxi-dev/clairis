@@ -91,6 +91,8 @@ pub struct ExtensionPackage {
     /// "config" | "registry" | "skill"
     pub kind: String,
     pub permissions: Vec<String>,
+    /// `manifest.minAppVersion` 原样投影；空串表示无版本约束。
+    pub min_app_version: String,
     pub contributes: serde_json::Value,
     pub warnings: Vec<String>,
     pub enabled: bool,
@@ -212,6 +214,48 @@ fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), AppError> {
 
 fn has_scope(permissions: &[String], scope: &str) -> bool {
     permissions.iter().any(|p| p == scope)
+}
+
+/// 宿主应用版本（与 `tauri.conf.json` 的 version 一致）。
+const HOST_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// 把 `"0.4.0"` 拆成数字段；非数字段按 0 处理，避免引入版本解析依赖。
+fn version_segments(version: &str) -> Vec<u64> {
+    version
+        .trim()
+        .split('.')
+        .map(|part| part.trim().parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// 数字段逐位比较；缺失段按 0 补齐（`"0.3"` < `"0.4.0"`）。
+fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let left = version_segments(a);
+    let right = version_segments(b);
+    let len = left.len().max(right.len());
+    for index in 0..len {
+        let l = left.get(index).copied().unwrap_or(0);
+        let r = right.get(index).copied().unwrap_or(0);
+        match l.cmp(&r) {
+            Ordering::Equal => continue,
+            other => return other,
+        }
+    }
+    Ordering::Equal
+}
+
+/// `min_app_version` 高于宿主版本时返回 true；空串 / 非法段视为无约束。
+fn min_version_too_high(min_app_version: &str) -> bool {
+    let min = min_app_version.trim();
+    !min.is_empty() && compare_versions(min, HOST_APP_VERSION) == std::cmp::Ordering::Greater
+}
+
+fn version_gate_reason(min_app_version: &str) -> String {
+    format!(
+        "最低版本 {} 高于当前 {HOST_APP_VERSION}",
+        min_app_version.trim()
+    )
 }
 
 fn menu_with_defaults(raw: &serde_json::Value) -> serde_json::Value {
@@ -438,6 +482,16 @@ fn accept_parts(
 
 /// 校验 manifest 的 `contributes`：按权限 scope 放行四类贡献，逐项校验并聚合告警。
 pub fn accept_contributions(manifest: &ExtensionManifest) -> (AcceptedContributions, Vec<String>) {
+    if min_version_too_high(&manifest.min_app_version) {
+        return (
+            AcceptedContributions::default(),
+            vec![format!(
+                "包 {}: {}",
+                manifest.id,
+                version_gate_reason(&manifest.min_app_version)
+            )],
+        );
+    }
     accept_parts(&manifest.contributes, &manifest.permissions, &manifest.id)
 }
 
@@ -452,6 +506,14 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
 
     for package in packages {
         if package.source == "builtin" || !package.enabled {
+            continue;
+        }
+        if min_version_too_high(&package.min_app_version) {
+            warnings.push(format!(
+                "{}: {}",
+                package.id,
+                version_gate_reason(&package.min_app_version)
+            ));
             continue;
         }
         let (accepted, package_warnings) =
@@ -555,6 +617,7 @@ fn to_package(
         source: manifest.source,
         kind: manifest.kind,
         permissions: manifest.permissions,
+        min_app_version: manifest.min_app_version,
         contributes,
         warnings,
         enabled: package_enabled(dir, settings),
@@ -575,6 +638,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             source: "builtin".into(),
             kind: "skill".into(),
             permissions: Vec::new(),
+            min_app_version: String::new(),
             contributes: default_contributes(),
             warnings: Vec::new(),
             enabled: true,
@@ -589,6 +653,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             source: "builtin".into(),
             kind: "skill".into(),
             permissions: Vec::new(),
+            min_app_version: String::new(),
             contributes: default_contributes(),
             warnings: Vec::new(),
             enabled: true,
@@ -803,6 +868,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         source: manifest.source,
         kind: manifest.kind,
         permissions: manifest.permissions,
+        min_app_version: manifest.min_app_version,
         contributes,
         warnings,
         enabled: package_enabled(&target, &settings),
@@ -1112,6 +1178,7 @@ pub fn generate_extension_package_at(
         source: "ai".into(),
         kind: "skill".into(),
         permissions: Vec::new(),
+        min_app_version: String::new(),
         contributes: default_contributes(),
         warnings: Vec::new(),
         enabled: true,
@@ -1932,6 +1999,212 @@ mod tests {
         let manifest = v2_manifest("skill", 3);
         let err = validate_manifest(&manifest).expect_err("不支持的 schemaVersion 应被拒绝");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    // ── minAppVersion 版本门（#1803）────────────────────────────
+
+    #[test]
+    fn compare_versions_orders_numeric_segments() {
+        use std::cmp::Ordering;
+        assert_eq!(compare_versions("0.4.0", "0.4.0"), Ordering::Equal);
+        assert_eq!(compare_versions("9.9.9", "0.4.0"), Ordering::Greater);
+        assert_eq!(compare_versions("0.3", "0.4.0"), Ordering::Less);
+        assert_eq!(compare_versions("0", "0.0.0"), Ordering::Equal);
+        assert_eq!(compare_versions("0.4.0.1", "0.4.0"), Ordering::Greater);
+    }
+
+    #[test]
+    fn min_version_gate_only_rejects_higher_versions() {
+        assert!(!min_version_too_high(""), "空串 = 无约束");
+        assert!(!min_version_too_high("   "), "空白 = 无约束");
+        assert!(!min_version_too_high("0.3"), "低版本应放行");
+        assert!(!min_version_too_high("0.4.0"), "等于宿主版本应放行");
+        assert!(!min_version_too_high("not-a-version"), "非法段按 0 处理");
+        assert!(min_version_too_high("0.4.1"));
+        assert!(min_version_too_high("9.9.9"));
+    }
+
+    #[test]
+    fn accept_contributions_high_min_version_returns_empty_and_one_warning() {
+        let mut manifest = manifest_with(
+            serde_json::json!({
+                "menus": [{
+                    "id": "pkg-menu",
+                    "group": "pane-header",
+                    "label": "包命令",
+                    "icon": "sparkle",
+                    "action": "toggle-preview"
+                }],
+                "theme": {"accent": "#c2410c"},
+                "snippets": [{"id": "pkg-snippet", "body": "# hi"}]
+            }),
+            &["menus:add", "theme:write", "snippets:add"],
+        );
+        manifest.min_app_version = "9.9.9".into();
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert_eq!(accepted, AcceptedContributions::default());
+        assert_eq!(warnings.len(), 1, "只产出一条版本告警：{warnings:?}");
+        assert!(warnings[0].contains("包 pkg-demo"), "got {warnings:?}");
+        assert!(warnings[0].contains("最低版本 9.9.9"), "got {warnings:?}");
+        assert!(
+            warnings[0].contains(HOST_APP_VERSION),
+            "告警应包含宿主版本：{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn accept_contributions_equal_min_version_passes() {
+        let mut manifest = manifest_with(
+            serde_json::json!({
+                "menus": [{
+                    "id": "pkg-menu",
+                    "group": "pane-header",
+                    "label": "包命令",
+                    "icon": "sparkle",
+                    "action": "toggle-preview"
+                }]
+            }),
+            &["menus:add"],
+        );
+        manifest.min_app_version = HOST_APP_VERSION.into();
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(accepted.menus.len(), 1);
+    }
+
+    fn write_versioned_contribution_package(
+        base: &Path,
+        id: &str,
+        contributes: serde_json::Value,
+        permissions: &[&str],
+        min_app_version: &str,
+    ) -> PathBuf {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": format!("{id} 包"),
+            "version": "1.0.0",
+            "description": "d",
+            "source": "user",
+            "schemaVersion": 2,
+            "kind": "config",
+            "contributes": contributes,
+            "permissions": permissions,
+            "minAppVersion": min_app_version,
+        });
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(SKILL_FILE), "# 包\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn enabled_contributions_skips_high_version_package_but_merges_others() {
+        let dir = temp_base("min-version-enabled");
+        let base = dir.path().to_path_buf();
+        let all_scopes = ["menus:add", "toolbar:add", "theme:write", "snippets:add"];
+        write_versioned_contribution_package(
+            &base,
+            "aaa-high",
+            serde_json::json!({
+                "menus": [{
+                    "id": "high-menu",
+                    "group": "pane-header",
+                    "label": "高版本菜单",
+                    "icon": "sparkle",
+                    "action": "toggle-preview"
+                }],
+                "toolbar": ["format-bold"],
+                "theme": {"accent": "#7c3aed"},
+                "snippets": [{"id": "high-snippet", "body": "# high"}]
+            }),
+            &all_scopes,
+            "9.9.9",
+        );
+        write_versioned_contribution_package(
+            &base,
+            "zzz-ok",
+            serde_json::json!({
+                "menus": [{
+                    "id": "ok-menu",
+                    "group": "pane-header",
+                    "label": "正常菜单",
+                    "icon": "sparkle",
+                    "action": "toggle-preview"
+                }],
+                "toolbar": ["format-italic"],
+                "theme": {"accent": "#0f766e"},
+                "snippets": [{"id": "ok-snippet", "body": "# ok"}]
+            }),
+            &all_scopes,
+            HOST_APP_VERSION,
+        );
+
+        let (merged, warnings) = enabled_contributions(&base);
+
+        assert!(merged
+            .menus
+            .iter()
+            .all(|m| m.get("id").and_then(|v| v.as_str()) != Some("high-menu")));
+        assert!(merged
+            .menus
+            .iter()
+            .any(|m| m.get("id").and_then(|v| v.as_str()) == Some("ok-menu")));
+        assert_eq!(merged.toolbar, vec!["format-italic".to_string()]);
+        assert_eq!(
+            merged.theme.get("--app-accent").map(String::as_str),
+            Some("#0f766e")
+        );
+        assert!(merged.snippets.iter().all(|s| s.id != "high-snippet"));
+        assert!(merged.snippets.iter().any(|s| s.id == "ok-snippet"));
+        assert_eq!(warnings.len(), 1, "只有高版本包告警：{warnings:?}");
+        assert!(warnings[0].starts_with("aaa-high"), "got {warnings:?}");
+        assert!(warnings[0].contains("9.9.9"), "got {warnings:?}");
+        assert!(warnings[0].contains(HOST_APP_VERSION), "got {warnings:?}");
+    }
+
+    #[test]
+    fn import_projects_min_app_version_and_version_warning() {
+        let dir = temp_base("min-version-import");
+        let base = dir.path().to_path_buf();
+        let src = write_versioned_contribution_package(
+            &base,
+            "imp-high",
+            serde_json::json!({"menus": [{
+                "id": "imp-menu",
+                "group": "pane-header",
+                "label": "导入菜单",
+                "icon": "sparkle",
+                "action": "toggle-preview"
+            }]}),
+            &["menus:add"],
+            "9.9.9",
+        );
+
+        let package = import_extension_package_at(&base, src.to_str().unwrap()).unwrap();
+
+        assert_eq!(package.min_app_version, "9.9.9");
+        assert_eq!(package.warnings.len(), 1, "got {:?}", package.warnings);
+        assert!(package.warnings[0].contains("9.9.9"));
+    }
+
+    #[test]
+    fn listed_builtins_have_no_min_version_constraint() {
+        let dir = temp_base("min-version-builtins");
+        let base = dir.path().to_path_buf();
+        let packages = list_extension_packages_at(&base).unwrap();
+        assert!(packages
+            .iter()
+            .filter(|p| p.source == "builtin")
+            .all(|p| p.min_app_version.is_empty()));
     }
 
     // ── contributes（#1801）─────────────────────────────────────

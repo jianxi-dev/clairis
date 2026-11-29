@@ -88,6 +88,7 @@ interface ExtensionPackage {
   source: "builtin" | "ai" | "user";
   kind: "config" | "registry" | "skill";
   permissions: string[];
+  minAppVersion: string;
   contributes: Record<string, unknown>;
   warnings: string[];
   enabled: boolean;

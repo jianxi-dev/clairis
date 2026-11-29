@@ -776,3 +776,169 @@ test("patch_config 写 extensions.<id>.enabled 关闭开关且无未知键报错
   ).not.toContainText("未知配置键");
   await record(page, "27-patch-config-extension-enabled");
 });
+
+test("扩展 minAppVersion：过高跳过全部贡献并告警，改回相等后恢复", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await boot(page);
+  await openSettings(page);
+  await openExtensions(page);
+
+  const scopes = ["menus:add", "theme:write", "snippets:add"];
+
+  await importContributionPackage(page, "min-high", {
+    kind: "config",
+    permissions: scopes,
+    minAppVersion: "9.9.9",
+    contributes: {
+      menus: [
+        {
+          id: "min-high-menu",
+          group: "pane-header",
+          label: "高版本菜单",
+          icon: "sparkle",
+          action: "toggle-preview",
+        },
+      ],
+      theme: { accent: "#7c3aed" },
+      snippets: [
+        {
+          id: "min-high-snippet",
+          label: "高版本片段",
+          keywords: ["high"],
+          body: "# high",
+        },
+      ],
+    },
+  });
+  await importContributionPackage(page, "min-ok", {
+    kind: "config",
+    permissions: scopes,
+    minAppVersion: "0.4.0",
+    contributes: {
+      menus: [
+        {
+          id: "min-ok-menu",
+          group: "pane-header",
+          label: "正常菜单",
+          icon: "sparkle",
+          action: "toggle-preview",
+        },
+      ],
+      theme: { accent: "#0f766e" },
+      snippets: [
+        {
+          id: "min-ok-snippet",
+          label: "正常片段",
+          keywords: ["ok"],
+          body: "# ok",
+        },
+      ],
+    },
+  });
+
+  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(4);
+  const highRow = page.locator(
+    '[data-testid="extension-row"][data-extension-id="min-high"]',
+  );
+  const okRow = page.locator(
+    '[data-testid="extension-row"][data-extension-id="min-ok"]',
+  );
+  await expect(highRow).toBeVisible();
+
+  const highWarning = highRow.locator(
+    '[data-testid="extension-contribution-warning"]',
+  );
+  await expect(highWarning).toHaveCount(1);
+  await expect(highWarning).toContainText("最低版本 9.9.9");
+  await expect(highWarning).toContainText("0.4.0");
+  await expect(
+    okRow.locator('[data-testid="extension-contribution-warning"]'),
+  ).toHaveCount(0);
+  await expect(
+    page.locator('[data-testid="extension-contribution-warning"]'),
+  ).toHaveCount(1);
+
+  await expect
+    .poll(() => themeTokenText(page), { timeout: 5000 })
+    .toMatch(/--app-accent:\s*#0f766e/);
+  await expect
+    .poll(() => themeTokenText(page), { timeout: 5000 })
+    .not.toMatch(/#7c3aed/);
+  await record(page, "28-min-version-high-warning");
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+  await openMarkdownForEditing(page, "/Users/test/min-version.md");
+  await page.locator('[data-testid="pane-header"]').first().hover();
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  let paneMenu = page.locator('[data-testid="pane-menu"]');
+  await expect(paneMenu).toBeVisible();
+  await expect(paneMenu).toContainText("正常菜单");
+  await expect(paneMenu).not.toContainText("高版本菜单");
+  await page.keyboard.press("Escape");
+  await expect(paneMenu).toHaveCount(0);
+
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("/min-ok-snippet");
+  let slashItems = page.locator(".mdb-slash-grid-menu .mdb-slash-item");
+  await expect(slashItems.filter({ hasText: "正常片段" })).toHaveCount(1);
+  await expect(slashItems.filter({ hasText: "高版本片段" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press("Meta+,");
+  await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
+  await openExtensions(page, 4);
+  await importContributionPackage(page, "min-high", {
+    kind: "config",
+    permissions: scopes,
+    minAppVersion: "0.4.0",
+    contributes: {
+      menus: [
+        {
+          id: "min-high-menu",
+          group: "pane-header",
+          label: "高版本菜单",
+          icon: "sparkle",
+          action: "toggle-preview",
+        },
+      ],
+      theme: { accent: "#7c3aed" },
+      snippets: [
+        {
+          id: "min-high-snippet",
+          label: "高版本片段",
+          keywords: ["high"],
+          body: "# high",
+        },
+      ],
+    },
+  });
+
+  await expect(highWarning).toHaveCount(0);
+  await expect(
+    page.locator('[data-testid="extension-contribution-warning"]'),
+  ).toHaveCount(0);
+  await expect
+    .poll(() => themeTokenText(page), { timeout: 5000 })
+    .toMatch(/--app-accent:\s*#7c3aed/);
+  await record(page, "29-min-version-equal-restored");
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+  await openMarkdownForEditing(page, "/Users/test/min-version-restored.md");
+  await page.locator('[data-testid="pane-header"]').first().hover();
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  paneMenu = page.locator('[data-testid="pane-menu"]');
+  await expect(paneMenu).toContainText("高版本菜单");
+  await expect(paneMenu).toContainText("正常菜单");
+  await page.keyboard.press("Escape");
+  await expect(paneMenu).toHaveCount(0);
+
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("/min-high-snippet");
+  slashItems = page.locator(".mdb-slash-grid-menu .mdb-slash-item");
+  await expect(slashItems.filter({ hasText: "高版本片段" })).toHaveCount(1);
+  await page.keyboard.press("Escape");
+});
