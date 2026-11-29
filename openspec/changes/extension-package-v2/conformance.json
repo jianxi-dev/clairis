@@ -1,0 +1,133 @@
+{
+  "change": "extension-package-v2",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "manifest v2 字段与旧包兼容",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "v2 字段集",
+          "kind": "exact",
+          "assert": "`ExtensionManifest` 序列化键集 = 原 5 字段 + `schemaVersion`/`kind`/`contributes`/`permissions`/`minAppVersion`，共 10 键",
+          "source": "实测 src-tauri/src/extension_packages.rs:50-57"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "旧包缺省值",
+          "kind": "state-machine",
+          "assert": "缺字段的 5 字段包导入后 `schemaVersion=1`、`kind=\"skill\"`、`contributes=[]`、`permissions=[]`，且列表默认启用",
+          "source": "计划 §3 M6 / EXT-V2-1"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "设置页显示 kind 与权限",
+          "kind": "exact",
+          "assert": "打开设置·扩展后，每个包行显示 1 个 kind 徽章（`config`/`registry`/`skill`）与 0–4 个权限 scope",
+          "source": "实测 src/components/SettingsView.tsx:562-583"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "贡献声明、命令目录校验与权限 scope 白名单",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "缺 scope 被拒",
+          "kind": "state-machine",
+          "assert": "声明工具条贡献但未声明 `toolbar:add` 时，该贡献被拒并出现 1 条聚合告警，其余贡献仍生效",
+          "source": "EXT-V2-2"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "未知命令 id 被拒",
+          "kind": "state-machine",
+          "assert": "菜单项 `action` 不在命令目录（91 项）时被拒并告警，其余贡献不受影响",
+          "source": "实测 src-tauri/src/surfaces.rs:525-549"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "四类 scope 名",
+          "kind": "exact",
+          "assert": "scope 集合严格等于 `menus:add`/`toolbar:add`/`theme:write`/`snippets:add` 4 个字符串",
+          "source": "计划 §3 M6（补 toolbar:add）"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "加载期投影与停用移除",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "停用即移除",
+          "kind": "state-machine",
+          "assert": "关闭启用后，该包的菜单项/工具条项/主题 token/片段同时消失（4 类各 0 残留），默认项不残留",
+          "source": "EXT-V2-3 / navigation 扩展管理"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "不写用户面文件",
+          "kind": "exact",
+          "assert": "启用含贡献包前后，`user/menus.json` 与 `menus.default.json` 的 sha256 逐字节相等",
+          "source": "design D3 / data-surface §三约束 4"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "主题 token 生效",
+          "kind": "state-machine",
+          "assert": "声明 `accent = \"#c2410c\"` 的包启用后，`style#user-theme-tokens` 的文本含 `--app-accent: #c2410c`",
+          "source": "实测 src/lib/extensions/theme-tokens.ts:104-125"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "启用态归属",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "settings 优先于旧标记",
+          "kind": "state-machine",
+          "assert": "包目录含 `.disabled` 且 `settings.extensions.<id>.enabled` 为 1（true）时包为启用，`.disabled` 文件仍存在（未被删除）",
+          "source": "EXT-V2-4 / 实测 extension_packages.rs:160-162"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "补丁写启用态",
+          "kind": "state-machine",
+          "assert": "`patch_config` 写 `{\"extensions\":{\"<id>\":{\"enabled\":false}}}` 返回成功，不出现「未知配置键 extensions」，该包贡献随即移除",
+          "source": "实测 src-tauri/src/config.rs:1061-1086"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "白名单可见",
+          "kind": "exact",
+          "assert": "`known_config_keys()` 的顶层键集含 `extensions` 共 1 项（默认序列化可见，非 `Option`+`skip_serializing_if`）",
+          "source": "实测 src-tauri/src/config.rs:1044-1046"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "零代码执行与 minAppVersion 拒绝路径",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "版本过高跳过并告警",
+          "kind": "state-machine",
+          "assert": "`minAppVersion` 高于宿主版本 0.4.0（`src-tauri/tauri.conf.json:4` 的 `version`）时，该包贡献全部跳过且设置页出现 1 条可读告警，其他包正常",
+          "source": "EXT-V2-5 / 实测 src-tauri/tauri.conf.json:4"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "零代码执行",
+          "kind": "exact",
+          "assert": "贡献消费路径只读 JSON 声明；包内脚本/命令执行次数为 0",
+          "source": "design D7 / 实测 extension_packages.rs:4"
+        }
+      ]
+    }
+  ]
+}
