@@ -38,7 +38,7 @@
 
 ## 4. 拒绝路径
 
-- [ ] 4.1 minAppVersion 拒绝与坏包聚合告警（设置页可见）
+- [x] 4.1 minAppVersion 拒绝与坏包聚合告警（设置页可见）
   - `src-tauri/src/extension_packages.rs`：`minAppVersion` 与宿主版本比较（取 `src-tauri/tauri.conf.json` 的 `version`）；高于宿主 → 跳过该包全部贡献并聚合告警，不崩溃、不影响其他包
   - 坏包聚合：缺 scope / 未知命令 id / 非法 token / minAppVersion 过高 → 统一聚合为一条可读告警，经 `list_extension_packages` 返回给设置页
   - `src/components/SettingsView.tsx`：告警显示在扩展区（复用 `extension-notice`，`:652`）

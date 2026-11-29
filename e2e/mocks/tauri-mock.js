@@ -273,6 +273,7 @@ var extensionPackages = [
     source: "builtin",
     kind: "skill",
     permissions: [],
+    minAppVersion: "",
     contributes: {},
     warnings: [],
     enabled: true,
@@ -287,6 +288,7 @@ var extensionPackages = [
     source: "builtin",
     kind: "skill",
     permissions: [],
+    minAppVersion: "",
     contributes: {},
     warnings: [],
     enabled: true,
@@ -462,7 +464,37 @@ var MENU_GROUPS = [
   "ai-float-presets",
 ];
 
-function mockContributionAudit(contributes, permissions, id) {
+// 与 src-tauri/Cargo.toml（tauri.conf.json）的 version 保持同步。
+var HOST_APP_VERSION = "0.4.0";
+
+function mockVersionSegments(version) {
+  return String(version)
+    .trim()
+    .split(".")
+    .map(function (part) {
+      var t = part.trim();
+      return /^\d+$/.test(t) ? parseInt(t, 10) : 0;
+    });
+}
+
+function mockCompareVersions(a, b) {
+  var left = mockVersionSegments(a);
+  var right = mockVersionSegments(b);
+  var len = Math.max(left.length, right.length);
+  for (var i = 0; i < len; i++) {
+    var l = i < left.length ? left[i] : 0;
+    var r = i < right.length ? right[i] : 0;
+    if (l !== r) return l > r ? 1 : -1;
+  }
+  return 0;
+}
+
+function mockMinVersionTooHigh(minAppVersion) {
+  var min = typeof minAppVersion === "string" ? minAppVersion.trim() : "";
+  return min !== "" && mockCompareVersions(min, HOST_APP_VERSION) > 0;
+}
+
+function mockContributionAudit(contributes, permissions, id, minAppVersion) {
   var result = {
     menus: [],
     toolbar: [],
@@ -470,6 +502,17 @@ function mockContributionAudit(contributes, permissions, id) {
     snippets: [],
     warnings: [],
   };
+  if (mockMinVersionTooHigh(minAppVersion)) {
+    result.warnings.push(
+      "包 " +
+        id +
+        ": 最低版本 " +
+        minAppVersion +
+        " 高于当前 " +
+        HOST_APP_VERSION,
+    );
+    return result;
+  }
   if (!contributes || typeof contributes !== "object") return result;
   var perms = Array.isArray(permissions) ? permissions : [];
   var hasScope = function (scope) {
@@ -659,6 +702,7 @@ function mockPackageContributions(pkg) {
     pkg.contributes || {},
     pkg.permissions || [],
     pkg.id,
+    pkg.minAppVersion,
   );
 }
 
@@ -1177,7 +1221,14 @@ function mockInvoke(cmd, args) {
     var meta = overrides[base] || {};
     var contributes = meta.contributes || {};
     var permissions = Array.isArray(meta.permissions) ? meta.permissions : [];
-    var audit = mockContributionAudit(contributes, permissions, base);
+    var minAppVersion =
+      typeof meta.minAppVersion === "string" ? meta.minAppVersion : "";
+    var audit = mockContributionAudit(
+      contributes,
+      permissions,
+      base,
+      minAppVersion,
+    );
     var warnings = Array.isArray(meta.warnings)
       ? meta.warnings.slice()
       : audit.warnings;
@@ -1194,6 +1245,7 @@ function mockInvoke(cmd, args) {
       source: "user",
       kind: meta.kind || "skill",
       permissions: permissions,
+      minAppVersion: minAppVersion,
       contributes: contributes,
       warnings: warnings,
       enabled: extensionEnabledFor(base),
@@ -1250,6 +1302,7 @@ function mockInvoke(cmd, args) {
           source: "ai",
           kind: "skill",
           permissions: [],
+          minAppVersion: "",
           contributes: {},
           warnings: [],
           enabled: true,
