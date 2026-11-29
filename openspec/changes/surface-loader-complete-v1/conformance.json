@@ -1,0 +1,85 @@
+{
+  "change": "surface-loader-complete-v1",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "SurfaceSpec 元数据与行为对账",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "五字段在 9 个面全部声明且对账一致",
+          "kind": "exact",
+          "assert": "`SURFACES` 9 个面的 `SurfaceSpec` 各含 `merge`/`unknownPolicy`/`reload`/`defaultSource`/`snapshot` 非空；`defaultSource` 9 面均为 `embedded`；`validate_surface_meta` 断言 `Menu → \"by-group\"`、`Icon → \"object-merge\"` 逐面相等",
+          "source": "计划 §3 M7 / DS-15 / `src-tauri/src/surfaces.rs:55`"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "元数据不改变按 shape 分派",
+          "kind": "state-machine",
+          "assert": "把 `menus` 的 `merge` 元数据改为 `\"by-id\"` 后，`load_surface` 仍按 shape 合并，输出 26 个默认菜单项不变，测试断言新值未生效",
+          "source": "DS-15 / `src-tauri/src/surfaces.rs:1998`"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "dir 形态加载",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "坏文件跳过并聚合为 1 条告警",
+          "kind": "exact",
+          "assert": "夹具 dir 面含 3 个文件、其中 1 个非法时，`load_surface` 返回 2 个有效项 + 1 条聚合告警；应用不崩溃",
+          "source": "DS-16 / `src-tauri/src/extensions.rs:237`"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "dir 面接入只写 validator + 消费者",
+          "kind": "state-machine",
+          "assert": "测试夹具新增 1 个 dir 面（仅 `SurfaceSpec` + 消费者读取）后，该面有效项为 3，且 `scan_snippets`/`scan_templates` 实现未改，`cargo test` 通过",
+          "source": "DS-16 / `src-tauri/src/extensions.rs:272`"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "package 形态加载",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "停用即移除该包贡献",
+          "kind": "exact",
+          "assert": "停用 1 个贡献 2 个项的扩展包后，`package` 面有效集合减少 2 项，其余项与停用前逐项相等",
+          "source": "DS-17 / `src-tauri/src/extension_packages.rs:673`"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "启用态与贡献语义不变",
+          "kind": "state-machine",
+          "assert": "同一包在启用与停用间切换后，`menus` 贡献投影与 DS-5 既有行为一致，`package` 面项数 = 当前启用包贡献数",
+          "source": "DS-17 / `src-tauri/src/extension_packages.rs:499`"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "schemaVersion 与迁移回滚",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "未知更高版本回滚最近快照",
+          "kind": "exact",
+          "assert": "面文件 `schemaVersion=2` 且存在至少 1 份快照时，有效集合回到最近 1 份快照内容，输出 1 条含 `schemaVersion` 的告警，进程不崩溃",
+          "source": "DS-18 / `src-tauri/src/surfaces.rs:332`"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "无快照回落内嵌默认",
+          "kind": "state-machine",
+          "assert": "面文件 `schemaVersion=2` 且无任何快照时，有效集合回到内嵌默认（项数 = 默认项数），输出 1 条告警",
+          "source": "DS-18 / `src-tauri/src/resources/commands.default.json:2`"
+        }
+      ]
+    }
+  ]
+}
