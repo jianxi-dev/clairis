@@ -65,7 +65,7 @@
   margin: 0;
 }
 .art-video-player.vp-compact .art-controls-right {
-  padding-right: 4px;
+  padding-right: var(--space-4);
 }
 .art-video-player.art-video-player.vp-compact
   .art-controls-right

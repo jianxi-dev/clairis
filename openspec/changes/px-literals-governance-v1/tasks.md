@@ -6,7 +6,7 @@
 
 ## 2. 高频值 token 化（4px / 8px）
 
-- [ ] 2.1 `tokens.css` 落 `--space-4/8` + `tokens.ts` 同步键集 + `spec.md` §1 supersede 与 §3 落地状态；样式层 spacing 类 4/8px 改引 `var(--space-4/8)`、radius 类改引 `var(--radius-4/8)`，共 ≥165 处值等价替换；计算样式探针证明替换前后同元素计算值相等。
+- [x] 2.1 `tokens.css` 落 `--space-4/8` + `tokens.ts` 同步键集 + `spec.md` §1 supersede 与 §3 落地状态；样式层 spacing 类 4/8px 改引 `var(--space-4/8)`、radius 类改引 `var(--radius-4/8)`，共 ≥165 处值等价替换；计算样式探针证明替换前后同元素计算值相等。
 
 ## 3. 基线锁死（栅栏 + 接线）
 
