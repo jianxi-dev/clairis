@@ -55,7 +55,7 @@
   - 守护：注入一段硬编码菜单数组 → 退 1；删除基线项 → 通过；新增未登记项 → 失败
   - **数据面**: 无
 
-- [ ] 3.2 导出菜单热更新与未知命令拒绝（复用 menus）
+- [x] 3.2 导出菜单热更新与未知命令拒绝（复用 menus）
   - 不新建面；确认 `TabBar.tsx` 的 `getMenuItems("export-submenu")` 随 `surfaces-changed("menus")` 重渲染
   - 补 e2e：改用户覆盖调整导出顺序/文案 → 菜单立即变化；写未知 action → 项被过滤并告警
   - 接线归属：导出子菜单消费端（`TabBar.tsx` + `runExportAction`）保持读面

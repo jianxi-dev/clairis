@@ -9,6 +9,20 @@ import { exportZipFromMarkdown, exportZipMessage } from "./export/zip";
 import { log } from "../utils/log";
 import type { ExportMenuAction } from "./paneHeaderMenu";
 
+const EXPORT_MENU_ACTIONS: ReadonlySet<string> = new Set([
+  "exportDocx",
+  "exportMdpkg",
+  "exportPng",
+  "exportPdf",
+  "exportHtml",
+  "exportZip",
+]);
+
+/** 数据面 action 是否为本仓已知的导出动作（防止坏面把未知 action 渲染成可点项）。 */
+export function isExportMenuAction(action: string): action is ExportMenuAction {
+  return EXPORT_MENU_ACTIONS.has(action);
+}
+
 /** 导出目标：当前活动页签或右键命中的页签。 */
 export interface ExportTarget {
   title: string;

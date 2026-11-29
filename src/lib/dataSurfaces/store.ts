@@ -17,6 +17,7 @@ import type {
   CareScaleSpec,
   PaneModeSpec,
 } from "./loader";
+import { useSyncExternalStore } from "react";
 import { log } from "../../utils/log";
 import {
   normalizeSurface,
@@ -25,7 +26,13 @@ import {
   toMenuItem,
 } from "./loader";
 
-export type { MenuItem, IconSpec, CapsuleItemSpec, CareScaleSpec, PaneModeSpec } from "./loader";
+export type {
+  MenuItem,
+  IconSpec,
+  CapsuleItemSpec,
+  CareScaleSpec,
+  PaneModeSpec,
+} from "./loader";
 
 /** 面 id → 最近一次归一化结果。 */
 const surfaces = new Map<string, NormalizedSurface>();
@@ -57,10 +64,7 @@ function recordSurface(surface: SurfacePayload): void {
   const normalized = normalizeSurface(surface, null);
   surfaces.set(surface.id, normalized);
   if (normalized.warnings.length > 0) {
-    log.warn(
-      "Surfaces",
-      `${surface.id}: ${normalized.warnings.join("; ")}`,
-    );
+    log.warn("Surfaces", `${surface.id}: ${normalized.warnings.join("; ")}`);
   }
   notifySurfaces();
 }
@@ -86,6 +90,16 @@ export function getSurfaceWarnings(id: string): string[] {
  * 取菜单面某消费端分组的有效项（按 group 过滤 + order 升序）。
  * 未加载过 / 分组无项返回空数组——消费端据此渲染，不留兜底常量。
  */
+/** 订阅面版本并取菜单项（热更新后重渲染）。 */
+export function useMenuItems(group: string): MenuItem[] {
+  useSyncExternalStore(
+    subscribeSurfaces,
+    getSurfacesVersion,
+    getSurfacesVersion,
+  );
+  return getMenuItems(group);
+}
+
 export function getMenuItems(group: string): MenuItem[] {
   const items = surfaces.get("menus")?.items ?? [];
   const out: MenuItem[] = [];
