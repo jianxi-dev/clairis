@@ -1,0 +1,96 @@
+{
+  "task": "1800-extensions",
+  "states": [
+    {
+      "state": "01-builtins",
+      "screenshot": ".artifacts/1800/01-builtins.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:31.805Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "02-imported",
+      "screenshot": ".artifacts/1800/02-imported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:31.850Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "03-toggled",
+      "screenshot": ".artifacts/1800/03-toggled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:31.902Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "04-exported",
+      "screenshot": ".artifacts/1800/04-exported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:31.936Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "05-preview",
+      "screenshot": ".artifacts/1800/05-preview.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:31.977Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "06-removed",
+      "screenshot": ".artifacts/1800/06-removed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:32.009Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "07-reimported",
+      "screenshot": ".artifacts/1800/07-reimported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:32.052Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "08-generating",
+      "screenshot": ".artifacts/1800/08-generating.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:32.985Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "09-ai-row",
+      "screenshot": ".artifacts/1800/09-ai-row.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:33.301Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "10-ai-preview",
+      "screenshot": ".artifacts/1800/10-ai-preview.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:33.347Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "11-cancelled",
+      "screenshot": ".artifacts/1800/11-cancelled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:33.403Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "12-v2-kind-permissions",
+      "screenshot": ".artifacts/1800/12-v2-kind-permissions.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:34.505Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "13-v2-reopened",
+      "screenshot": ".artifacts/1800/13-v2-reopened.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-29T08:12:34.562Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}

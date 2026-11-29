@@ -5,12 +5,17 @@ import path from "node:path";
 /**
  * 设置·扩展管理（layout-portal 14.1 / #184）真实浏览器用例。
  *
- * 走 e2e/mocks/tauri-mock.js 的内存扩展包列表；每个 state 截图落 `.artifacts/184/`，
- * 收尾写 state-coverage.json（≥4 states）。无固定 sleep：等待 locator 出现/消失。
+ * 走 e2e/mocks/tauri-mock.js 的内存扩展包列表；每个 state 截图落
+ * `.artifacts/<E2E_ARTIFACT_DIR 或 184>/`，收尾写 state-coverage.json（≥4 states）。
+ * 无固定 sleep：等待 locator 出现/消失。
  */
 
 const APP_URL = "http://localhost:1424";
-const ART = path.resolve(process.cwd(), ".artifacts/184");
+const ART = path.resolve(
+  process.cwd(),
+  ".artifacts",
+  process.env.E2E_ARTIFACT_DIR || "184",
+);
 
 mkdirSync(ART, { recursive: true });
 
@@ -44,7 +49,7 @@ test.afterAll(() => {
   const byState = new Map<string, StateRow>();
   for (const row of states) byState.set(row.state, row);
   const payload = {
-    task: "184-extensions",
+    task: `${process.env.E2E_ARTIFACT_DIR || "184"}-extensions`,
     states: [...byState.values()],
   };
   writeFileSync(
@@ -64,9 +69,11 @@ async function openSettings(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
 }
 
-async function openExtensions(page: Page): Promise<void> {
+async function openExtensions(page: Page, expected = 2): Promise<void> {
   await page.locator('[data-settings-nav="extensions"]').click();
-  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(2);
+  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(
+    expected,
+  );
 }
 
 interface MockExtensionPackage {
@@ -107,6 +114,14 @@ test("扩展管理：内置列表、导入、开关、卸载、导出、预览",
   for (const badge of await badges.all()) {
     await expect(badge).toContainText("内置");
   }
+  const kindBadges = page.locator('[data-testid="extension-kind"]');
+  await expect(kindBadges).toHaveCount(2);
+  for (const badge of await kindBadges.all()) {
+    await expect(badge).toHaveText("skill");
+  }
+  await expect(
+    page.locator('[data-testid="extension-permission"]'),
+  ).toHaveCount(0);
   await expect(
     page.locator('[data-testid="extension-toggle"]').first(),
   ).toBeDisabled();
@@ -124,6 +139,12 @@ test("扩展管理：内置列表、导入、开关、卸载、导出、预览",
   await expect(
     userRow.locator('[data-testid="extension-source"]'),
   ).toContainText("用户导入");
+  await expect(userRow.locator('[data-testid="extension-kind"]')).toHaveText(
+    "skill",
+  );
+  await expect(
+    userRow.locator('[data-testid="extension-permission"]'),
+  ).toHaveCount(0);
   await expect(
     userRow.locator('[data-testid="extension-toggle"]'),
   ).toBeChecked();
@@ -233,4 +254,58 @@ test("扩展 AI 生成：生成中→新卡默认启用；取消不产卡", asyn
     )
     .toBe(1);
   await record(page, "11-cancelled");
+});
+
+test("扩展 v2：列表显示 kind 与权限 scope，重开设置不残留", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await boot(page);
+  await openSettings(page);
+  await openExtensions(page);
+
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_next_extension_source__?: string;
+      __biaoyue_extension_manifests__?: Record<
+        string,
+        { kind: string; permissions: string[] }
+      >;
+    };
+    w.__biaoyue_next_extension_source__ = "/tmp/extensions-import/v2-registry";
+    w.__biaoyue_extension_manifests__ = {
+      "v2-registry": { kind: "registry", permissions: ["menus:add"] },
+    };
+  });
+
+  await page.locator('[data-testid="extensions-import-folder"]').click();
+  const row = page.locator(
+    '[data-testid="extension-row"][data-extension-id="v2-registry"]',
+  );
+  await expect(row).toBeVisible();
+  await expect(row.locator('[data-testid="extension-kind"]')).toHaveText(
+    "registry",
+  );
+  await expect(row.locator('[data-testid="extension-permission"]')).toHaveCount(
+    1,
+  );
+  await expect(row.locator('[data-testid="extension-permission"]')).toHaveText(
+    "menus:add",
+  );
+  await record(page, "12-v2-kind-permissions");
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+  await openSettings(page);
+  await openExtensions(page, 3);
+  await expect(row.locator('[data-testid="extension-kind"]')).toHaveText(
+    "registry",
+  );
+  await expect(row.locator('[data-testid="extension-permission"]')).toHaveCount(
+    1,
+  );
+  await expect(row.locator('[data-testid="extension-permission"]')).toHaveText(
+    "menus:add",
+  );
+  await record(page, "13-v2-reopened");
 });

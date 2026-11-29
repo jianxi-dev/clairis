@@ -54,6 +54,29 @@ pub struct ExtensionManifest {
     pub description: String,
     /// "builtin" | "ai" | "user"
     pub source: String,
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    /// "config" | "registry" | "skill"
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    #[serde(default = "default_contributes")]
+    pub contributes: serde_json::Value,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub min_app_version: String,
+}
+
+fn default_schema_version() -> u32 {
+    1
+}
+
+fn default_kind() -> String {
+    "skill".into()
+}
+
+fn default_contributes() -> serde_json::Value {
+    serde_json::json!({})
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -64,6 +87,9 @@ pub struct ExtensionPackage {
     pub version: String,
     pub description: String,
     pub source: String,
+    /// "config" | "registry" | "skill"
+    pub kind: String,
+    pub permissions: Vec<String>,
     pub enabled: bool,
     /// null for built-ins
     pub dir: Option<String>,
@@ -134,6 +160,21 @@ fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), AppError> {
             format!("source {:?} 不属于 builtin|ai|user", manifest.source),
         ));
     }
+    if !matches!(manifest.kind.as_str(), "config" | "registry" | "skill") {
+        return Err(validation(
+            "manifest.kind",
+            format!("kind {:?} 不属于 config|registry|skill", manifest.kind),
+        ));
+    }
+    if !matches!(manifest.schema_version, 1 | 2) {
+        return Err(validation(
+            "manifest.schemaVersion",
+            format!(
+                "schemaVersion {:?} 不受支持（只接受 1|2）",
+                manifest.schema_version
+            ),
+        ));
+    }
     Ok(())
 }
 
@@ -188,6 +229,8 @@ fn to_package(manifest: ExtensionManifest, dir: &Path, skill: String) -> Extensi
         version: manifest.version,
         description: manifest.description,
         source: manifest.source,
+        kind: manifest.kind,
+        permissions: manifest.permissions,
         enabled: package_enabled(dir),
         dir: Some(dir.to_string_lossy().into_owned()),
         skill,
@@ -204,6 +247,8 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             version: "0.1.0".into(),
             description: "标月内置的阅读辅助能力（进度、目录、排版）。".into(),
             source: "builtin".into(),
+            kind: "skill".into(),
+            permissions: Vec::new(),
             enabled: true,
             dir: None,
             skill: BUILTIN_READING_SKILL.into(),
@@ -214,6 +259,8 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             version: "0.1.0".into(),
             description: "标月内置的大纲辅助能力（标题解析、大纲生成）。".into(),
             source: "builtin".into(),
+            kind: "skill".into(),
+            permissions: Vec::new(),
             enabled: true,
             dir: None,
             skill: BUILTIN_OUTLINE_SKILL.into(),
@@ -416,6 +463,8 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         version: manifest.version,
         description: manifest.description,
         source: manifest.source,
+        kind: manifest.kind,
+        permissions: manifest.permissions,
         enabled: package_enabled(&target),
         dir: Some(target.to_string_lossy().into_owned()),
         skill,
@@ -697,6 +746,11 @@ pub fn generate_extension_package_at(
         version: "0.1.0".into(),
         description: prompt.clone(),
         source: "ai".into(),
+        schema_version: 2,
+        kind: "skill".into(),
+        contributes: default_contributes(),
+        permissions: Vec::new(),
+        min_app_version: String::new(),
     };
 
     let dir = extensions_dir_base(base).join(&id);
@@ -721,6 +775,8 @@ pub fn generate_extension_package_at(
         version: "0.1.0".into(),
         description: prompt,
         source: "ai".into(),
+        kind: "skill".into(),
+        permissions: Vec::new(),
         enabled: true,
         dir: Some(dir.to_string_lossy().into_owned()),
         skill,
@@ -1393,5 +1449,64 @@ mod tests {
         let base = dir.path().to_path_buf();
         assert!(set_extension_package_enabled_at(&base, "absent", true).is_err());
         assert!(!base.join("extensions/absent").exists());
+    }
+
+    fn v2_manifest(kind: &str, schema_version: u32) -> ExtensionManifest {
+        ExtensionManifest {
+            id: "v2-ext".into(),
+            name: "v2 扩展".into(),
+            version: "2.0.0".into(),
+            description: "d".into(),
+            source: "user".into(),
+            schema_version,
+            kind: kind.into(),
+            contributes: serde_json::json!({}),
+            permissions: vec![],
+            min_app_version: String::new(),
+        }
+    }
+
+    #[test]
+    fn legacy_five_field_manifest_defaults_to_v1_skill_and_empty_permissions() {
+        let manifest: ExtensionManifest = serde_json::from_str(
+            r#"{"id":"legacy-ext","name":"旧包","version":"1.0.0","description":"d","source":"user"}"#,
+        )
+        .expect("旧 5 字段 manifest 应可解析");
+
+        assert_eq!(manifest.schema_version, 1);
+        assert_eq!(manifest.kind, "skill");
+        assert_eq!(manifest.contributes, serde_json::json!({}));
+        assert!(manifest.permissions.is_empty(), "旧包权限应为空");
+        assert_eq!(manifest.min_app_version, "");
+        validate_manifest(&manifest).expect("旧包应通过校验");
+    }
+
+    #[test]
+    fn v2_manifest_parses_all_new_fields() {
+        let manifest: ExtensionManifest = serde_json::from_str(
+            r#"{"id":"v2-ext","name":"v2 扩展","version":"2.0.0","description":"d","source":"user","schemaVersion":2,"kind":"registry","contributes":{"menus":[{"action":"toggle-preview"}]},"permissions":["menus:add"],"minAppVersion":"0.4.0"}"#,
+        )
+        .expect("v2 manifest 应可解析");
+
+        assert_eq!(manifest.schema_version, 2);
+        assert_eq!(manifest.kind, "registry");
+        assert_eq!(manifest.permissions, vec!["menus:add".to_string()]);
+        assert_eq!(manifest.min_app_version, "0.4.0");
+        assert_eq!(manifest.contributes["menus"][0]["action"], "toggle-preview");
+        validate_manifest(&manifest).expect("v2 包应通过校验");
+    }
+
+    #[test]
+    fn validate_manifest_rejects_unknown_kind() {
+        let manifest = v2_manifest("plugin", 2);
+        let err = validate_manifest(&manifest).expect_err("未知 kind 应被拒绝");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn validate_manifest_rejects_unsupported_schema_version() {
+        let manifest = v2_manifest("skill", 3);
+        let err = validate_manifest(&manifest).expect_err("不支持的 schemaVersion 应被拒绝");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
     }
 }
