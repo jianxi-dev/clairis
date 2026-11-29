@@ -102,12 +102,14 @@ impl ReloadPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefaultSource {
     Embedded,
+    Dir,
 }
 
 impl DefaultSource {
     pub fn as_str(self) -> &'static str {
         match self {
             DefaultSource::Embedded => "embedded",
+            DefaultSource::Dir => "dir",
         }
     }
 }
@@ -2120,8 +2122,87 @@ fn merge_new_doc_surface(
     }
 }
 
-/// 加载单个面：物化默认 ← 用户覆盖。
+/// dir 形态加载：目录即默认集合，无单一默认文件（无物化、无用户覆盖）。
+///
+/// 决策（2.1）：按 `spec.id` 约定分派而非重写扫描器——`snippets` / `templates`
+/// 复用 `crate::extensions` 既有扫描器；其余 id 读 `<base>/<default_file 去 .json>/*.json`，
+/// 每文件一项，非法文件跳过并聚合为一条告警。
+fn load_dir_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
+    let mut warnings: Vec<String> = Vec::new();
+    let items: Vec<Value> = match spec.id {
+        "snippets" => crate::extensions::scan_snippets(base, &mut warnings)
+            .into_iter()
+            .filter_map(|snippet| serde_json::to_value(snippet).ok())
+            .collect(),
+        "templates" => crate::extensions::scan_templates(base, &mut warnings)
+            .into_iter()
+            .filter_map(|template| serde_json::to_value(template).ok())
+            .collect(),
+        _ => load_json_dir_items(spec, base, &mut warnings),
+    };
+    SurfaceLoad {
+        id: spec.id.to_string(),
+        items,
+        warnings,
+    }
+}
+
+/// 每 `*.json` 文件一项。目录缺失返回空且不告警；非法文件跳过并聚合一条告警。
+fn load_json_dir_items(spec: &SurfaceSpec, base: &Path, warnings: &mut Vec<String>) -> Vec<Value> {
+    let stem = spec
+        .default_file
+        .strip_suffix(".json")
+        .unwrap_or(spec.default_file);
+    let dir = base.join(stem);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            warnings.push(format!("dir 面 {}: 无法读取目录（{e}）", spec.id));
+            return Vec::new();
+        }
+    };
+
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter(|name| name.ends_with(".json"))
+        .collect();
+    names.sort();
+
+    let mut items = Vec::new();
+    let mut skipped = 0usize;
+    let mut first_bad: Option<String> = None;
+    for name in names {
+        let parsed = std::fs::read_to_string(dir.join(&name))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        match parsed {
+            Some(value) => items.push(value),
+            None => {
+                skipped += 1;
+                if first_bad.is_none() {
+                    first_bad = Some(name);
+                }
+            }
+        }
+    }
+    if skipped > 0 {
+        warnings.push(format!(
+            "dir 面 {}: 跳过 {skipped} 个非法文件（首个：{}）",
+            spec.id,
+            first_bad.unwrap_or_default()
+        ));
+    }
+    items
+}
+
+/// 加载单个面：物化默认 ← 用户覆盖。dir 面无单一默认文件，走独立适配分支。
 pub fn load_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
+    if spec.default_source == DefaultSource::Dir {
+        return load_dir_surface(spec, base);
+    }
     let defaults = materialize(spec, base);
     let over = user_override(spec, base);
     let mut loaded = match over {
@@ -4850,5 +4931,131 @@ mod tests {
         assert_eq!(bold, 1);
         assert_eq!(toolbar.warnings.len(), 1, "got {:?}", toolbar.warnings);
         assert!(toolbar.warnings[0].contains("format-bold"));
+    }
+
+    // ── dir 形态（复用 snippets/templates 扫描器；其余面每文件一项 JSON）────
+    //
+    // 决策（2.1）：dir 面的 id 约定决定解析方式——`snippets`/`templates` 复用
+    // `crate::extensions` 既有扫描器，其余 id 按「每 *.json 文件一项」加载。
+
+    fn dir_fixture_spec() -> SurfaceSpec {
+        SurfaceSpec {
+            id: "fixture-dir",
+            default_file: "fixture-dir.json",
+            shape: SurfaceShape::Capsule,
+            merge: MergeStrategy::ById,
+            unknown_policy: UnknownPolicy::Filter,
+            reload: ReloadPolicy::Watcher,
+            default_source: DefaultSource::Dir,
+            snapshot: SnapshotPolicy::Enabled,
+        }
+    }
+
+    fn write_named_file(base: &Path, rel_dir: &str, name: &str, body: &str) {
+        let path = base.join(rel_dir).join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, body).unwrap();
+    }
+
+    #[test]
+    fn dir面_三文件含一个非法_有效项2且聚合告警1() {
+        let dir = temp_base("dir_fixture_bad");
+        let base = dir.path();
+        let spec = dir_fixture_spec();
+        write_named_file(
+            base,
+            "fixture-dir",
+            "alpha.json",
+            r#"{"id":"alpha","label":"甲"}"#,
+        );
+        write_named_file(
+            base,
+            "fixture-dir",
+            "beta.json",
+            r#"{"id":"beta","label":"乙"}"#,
+        );
+        write_named_file(base, "fixture-dir", "broken.json", "{ 不是合法 JSON");
+
+        let load = load_surface(&spec, base);
+
+        assert_eq!(item_ids(&load.items), vec!["alpha", "beta"]);
+        assert_eq!(
+            load.warnings.len(),
+            1,
+            "告警必须按面聚合: {:?}",
+            load.warnings
+        );
+        assert!(load.warnings[0].contains("跳过 1 个非法文件"));
+        assert!(load.warnings[0].contains("broken.json"));
+    }
+
+    #[test]
+    fn dir面_三文件全合法_有效项3且无告警() {
+        let dir = temp_base("dir_fixture_ok");
+        let base = dir.path();
+        let spec = dir_fixture_spec();
+        write_named_file(base, "fixture-dir", "alpha.json", r#"{"id":"alpha"}"#);
+        write_named_file(base, "fixture-dir", "beta.json", r#"{"id":"beta"}"#);
+        write_named_file(base, "fixture-dir", "gamma.json", r#"{"id":"gamma"}"#);
+
+        let load = load_surface(&spec, base);
+
+        assert_eq!(item_ids(&load.items), vec!["alpha", "beta", "gamma"]);
+        assert!(load.warnings.is_empty(), "got {:?}", load.warnings);
+    }
+
+    #[test]
+    fn dir面_缺目录_空项且无告警() {
+        let dir = temp_base("dir_fixture_missing");
+        let base = dir.path();
+        let load = load_surface(&dir_fixture_spec(), base);
+        assert!(load.items.is_empty());
+        assert!(load.warnings.is_empty(), "got {:?}", load.warnings);
+    }
+
+    #[test]
+    fn dir面_snippets复用扫描器_缺id过滤并告警() {
+        let dir = temp_base("dir_snippets");
+        let base = dir.path();
+        let spec = SurfaceSpec {
+            id: "snippets",
+            default_file: "snippets.json",
+            shape: SurfaceShape::Capsule,
+            merge: MergeStrategy::ById,
+            unknown_policy: UnknownPolicy::Filter,
+            reload: ReloadPolicy::Watcher,
+            default_source: DefaultSource::Dir,
+            snapshot: SnapshotPolicy::Enabled,
+        };
+        write_named_file(
+            base,
+            "snippets",
+            "hello.md",
+            "---\nid: hello\nlabel: 问候\n---\n你好",
+        );
+        write_named_file(base, "snippets", "no-id.md", "---\nlabel: 无 id\n---\n正文");
+
+        let load = load_surface(&spec, base);
+
+        assert_eq!(
+            item_ids(&load.items),
+            vec!["hello"],
+            "复用扫描器后仅合法项保留"
+        );
+        assert_eq!(load.warnings.len(), 1, "got {:?}", load.warnings);
+        assert!(load.warnings[0].contains("缺少 id"));
+    }
+
+    #[test]
+    fn 注册表_现有九面均非dir默认源() {
+        assert_eq!(SURFACES.len(), 9);
+        for spec in SURFACES {
+            assert_ne!(
+                spec.default_source,
+                DefaultSource::Dir,
+                "面 {} 不得在生产登记表使用 dir 默认源（2.1 仅夹具证明）",
+                spec.id
+            );
+        }
     }
 }

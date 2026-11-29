@@ -234,7 +234,7 @@ fn parse_snippet(raw: &str, rel: &str, path: &Path, warnings: &mut Vec<String>) 
 }
 
 /// 扫描 `<dir>/snippets/*.md`。目录不存在返回空；读取失败记 warning。
-fn scan_snippets(dir: &Path, warnings: &mut Vec<String>) -> Vec<Snippet> {
+pub(crate) fn scan_snippets(dir: &Path, warnings: &mut Vec<String>) -> Vec<Snippet> {
     let dir = dir.join("snippets");
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -269,7 +269,7 @@ fn scan_snippets(dir: &Path, warnings: &mut Vec<String>) -> Vec<Snippet> {
 }
 
 /// 扫描 `<dir>/templates/*.md`。文件名（去扩展名）即模板名；重名后读覆盖先读。
-fn scan_templates(dir: &Path, warnings: &mut Vec<String>) -> Vec<Template> {
+pub(crate) fn scan_templates(dir: &Path, warnings: &mut Vec<String>) -> Vec<Template> {
     let dir = dir.join("templates");
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
