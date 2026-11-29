@@ -300,12 +300,108 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+function mockDeepMerge(base, patch) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch))
+    return cloneJson(patch);
+  var out =
+    base && typeof base === "object" && !Array.isArray(base) ? base : {};
+  Object.keys(patch).forEach(function (key) {
+    var value = patch[key];
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      out[key] = mockDeepMerge(out[key], value);
+    } else {
+      out[key] = cloneJson(value);
+    }
+  });
+  return out;
+}
+
 function findExtensionPackage(id) {
   for (var i = 0; i < extensionPackages.length; i++) {
     if (extensionPackages[i].id === id) return extensionPackages[i];
   }
   return null;
 }
+
+// ── 扩展启用态（settings.extensions.<id>.enabled）mock state ──
+// 启用态与导入包都落 localStorage：页面 reload 模拟真实「重启后仍在」。
+// Playwright 每个测试独立 context，localStorage 自动清空。
+var EXT_ENABLED_KEY = "__mock_extension_enabled__";
+var EXT_PACKAGES_KEY = "__mock_extension_packages__";
+var EXT_FILES_KEY = "__mock_extension_files__";
+
+function readMockJson(key, fallback) {
+  try {
+    var raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function writeMockJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    /* 忽略 */
+  }
+}
+
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+var extensionEnabledMap = readMockJson(EXT_ENABLED_KEY, {});
+window.__biaoyue_extension_enabled__ = extensionEnabledMap;
+window.__biaoyue_extension_files__ = readMockJson(EXT_FILES_KEY, {});
+
+function extensionEnabledFor(id) {
+  if (hasOwn(extensionEnabledMap, id)) return !!extensionEnabledMap[id];
+  var files = window.__biaoyue_extension_files__ || {};
+  if (files[id] && files[id].disabledMarker) return false;
+  return true;
+}
+
+function applyExtensionEnabled() {
+  for (var i = 0; i < extensionPackages.length; i++) {
+    var pkg = extensionPackages[i];
+    pkg.enabled =
+      pkg.source === "builtin" ? true : extensionEnabledFor(pkg.id);
+  }
+}
+
+function persistExtensionEnabled() {
+  writeMockJson(EXT_ENABLED_KEY, extensionEnabledMap);
+}
+
+function persistExtensionPackages() {
+  writeMockJson(
+    EXT_PACKAGES_KEY,
+    extensionPackages.filter(function (pkg) {
+      return pkg.source !== "builtin";
+    }),
+  );
+}
+
+function persistExtensionFiles() {
+  writeMockJson(EXT_FILES_KEY, window.__biaoyue_extension_files__ || {});
+}
+
+function setExtensionEnabled(id, enabled) {
+  extensionEnabledMap[id] = !!enabled;
+  persistExtensionEnabled();
+  applyExtensionEnabled();
+}
+
+var persistedPackages = readMockJson(EXT_PACKAGES_KEY, null);
+if (Array.isArray(persistedPackages)) {
+  persistedPackages.forEach(function (pkg) {
+    if (!pkg || pkg.source === "builtin") return;
+    if (!findExtensionPackage(pkg.id)) extensionPackages.push(pkg);
+  });
+}
+applyExtensionEnabled();
 
 var MOCK_EXTRA_COMMANDS = ["toggle-preview"];
 var MOCK_DECLARED_TOKENS = {
@@ -842,6 +938,22 @@ function mockInvoke(cmd, args) {
     aiState.config = JSON.parse(JSON.stringify(responses.load_config));
     aiSnapshot();
   }
+  if (cmd === "patch_config" && args && args.patch) {
+    aiSnapshot();
+    aiState.config = mockDeepMerge(aiState.config, args.patch);
+    writeMockJson("__mock_config", aiState.config);
+    var patchedExtensions = args.patch.extensions;
+    if (patchedExtensions && typeof patchedExtensions === "object") {
+      Object.keys(patchedExtensions).forEach(function (id) {
+        var state = patchedExtensions[id];
+        if (state && typeof state.enabled === "boolean") {
+          setExtensionEnabled(id, state.enabled);
+        }
+      });
+      persistExtensionPackages();
+    }
+    return cloneJson(aiState.config);
+  }
   if (cmd === "load_config") {
     window.__mock_load_config_calls__ = (window.__mock_load_config_calls__ || 0) + 1;
     var cfg = JSON.parse(JSON.stringify(aiState.config));
@@ -1054,7 +1166,10 @@ function mockInvoke(cmd, args) {
       sizes && typeof sizes[args.path] === "number" ? sizes[args.path] : 350;
     return { path: args.path, size: size, is_dir: false, modified: 1719000000 };
   }
-  if (cmd === "list_extension_packages") return cloneJson(extensionPackages);
+  if (cmd === "list_extension_packages") {
+    applyExtensionEnabled();
+    return cloneJson(extensionPackages);
+  }
   if (cmd === "import_extension_package" && args && args.path) {
     var base = String(args.path).split("/").pop() || "extension";
     var existing = findExtensionPackage(base);
@@ -1066,6 +1181,11 @@ function mockInvoke(cmd, args) {
     var warnings = Array.isArray(meta.warnings)
       ? meta.warnings.slice()
       : audit.warnings;
+    var markerFlags = window.__biaoyue_extension_disabled_markers__ || {};
+    window.__biaoyue_extension_files__ = window.__biaoyue_extension_files__ || {};
+    if (markerFlags[base]) {
+      window.__biaoyue_extension_files__[base] = { disabledMarker: true };
+    }
     var imported = {
       id: base,
       name: base,
@@ -1076,7 +1196,7 @@ function mockInvoke(cmd, args) {
       permissions: permissions,
       contributes: contributes,
       warnings: warnings,
-      enabled: true,
+      enabled: extensionEnabledFor(base),
       dir: args.path,
       skill: "# " + base + "\n\n用户导入的扩展。",
     };
@@ -1085,16 +1205,23 @@ function mockInvoke(cmd, args) {
     } else {
       extensionPackages.push(imported);
     }
+    persistExtensionPackages();
+    persistExtensionFiles();
     return cloneJson(imported);
   }
   if (cmd === "set_extension_package_enabled" && args) {
     var target = findExtensionPackage(args.id);
-    if (target) target.enabled = !!args.enabled;
+    if (target) setExtensionEnabled(args.id, args.enabled);
+    persistExtensionPackages();
     return null;
   }
   if (cmd === "remove_extension_package" && args) {
     var victim = findExtensionPackage(args.id);
     if (victim) extensionPackages.splice(extensionPackages.indexOf(victim), 1);
+    delete window.__biaoyue_extension_files__[args.id];
+    persistExtensionEnabled();
+    persistExtensionPackages();
+    persistExtensionFiles();
     return null;
   }
   if (cmd === "package_extension_package" && args) {
@@ -1130,6 +1257,7 @@ function mockInvoke(cmd, args) {
           skill: "# " + (prompt.slice(0, 20) || "AI 扩展") + "\n\n" + prompt,
         };
         extensionPackages.push(generated);
+        persistExtensionPackages();
         resolve(cloneJson(generated));
       }, 250);
     });

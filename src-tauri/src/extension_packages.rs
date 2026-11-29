@@ -12,14 +12,14 @@
 //! - `<config_base>/exports/<id>-<timestamp>.zip`（导出产物）
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
 use tracing::warn;
 
-use crate::config::config_base;
+use crate::config::{config_base, ExtensionState};
 use crate::errors::AppError;
 
 const MANIFEST_FILE: &str = "manifest.json";
@@ -511,8 +511,12 @@ fn read_package_dir(dir: &Path) -> Result<(ExtensionManifest, String), AppError>
     Ok((manifest, skill))
 }
 
-fn package_enabled(dir: &Path) -> bool {
-    !dir.join(DISABLED_MARKER).exists()
+fn package_enabled(dir: &Path, settings: &HashMap<String, ExtensionState>) -> bool {
+    let id = dir.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    match settings.get(id) {
+        Some(state) => state.enabled,
+        None => !dir.join(DISABLED_MARKER).exists(),
+    }
 }
 
 /// 优先取根目录；根目录不含包时，若恰好只有一个子目录含包则下钻一层。
@@ -535,7 +539,12 @@ fn locate_zip_root(dir: &Path) -> Option<PathBuf> {
     }
 }
 
-fn to_package(manifest: ExtensionManifest, dir: &Path, skill: String) -> ExtensionPackage {
+fn to_package(
+    manifest: ExtensionManifest,
+    dir: &Path,
+    skill: String,
+    settings: &HashMap<String, ExtensionState>,
+) -> ExtensionPackage {
     let (_, warnings) = accept_contributions(&manifest);
     let contributes = manifest.contributes.clone();
     ExtensionPackage {
@@ -548,7 +557,7 @@ fn to_package(manifest: ExtensionManifest, dir: &Path, skill: String) -> Extensi
         permissions: manifest.permissions,
         contributes,
         warnings,
-        enabled: package_enabled(dir),
+        enabled: package_enabled(dir, settings),
         dir: Some(dir.to_string_lossy().into_owned()),
         skill,
     }
@@ -598,6 +607,9 @@ fn builtin_by_id(id: &str) -> Option<ExtensionPackage> {
 /// 列出内置包 + 用户包（按 id 升序）。目录缺失只返回内置包；单个包非法只告警跳过。
 pub fn list_extension_packages_at(base: &Path) -> Result<Vec<ExtensionPackage>, AppError> {
     let mut packages = builtin_packages();
+    let settings = crate::config::load_config_at(base)
+        .map(|config| config.extensions)
+        .unwrap_or_default();
     let dir = extensions_dir_base(base);
 
     let entries = match std::fs::read_dir(&dir) {
@@ -631,7 +643,7 @@ pub fn list_extension_packages_at(base: &Path) -> Result<Vec<ExtensionPackage>, 
                     );
                     continue;
                 }
-                user_packages.push(to_package(manifest, &path, skill));
+                user_packages.push(to_package(manifest, &path, skill, &settings));
             }
             Err(e) => {
                 warn!(dir = %id, error = %e, "扩展包无法解析，已跳过");
@@ -780,6 +792,9 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
 
     let (_, warnings) = accept_contributions(&manifest);
     let contributes = manifest.contributes.clone();
+    let settings = crate::config::load_config_at(base)
+        .map(|config| config.extensions)
+        .unwrap_or_default();
     Ok(ExtensionPackage {
         id: manifest.id,
         name: manifest.name,
@@ -790,7 +805,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         permissions: manifest.permissions,
         contributes,
         warnings,
-        enabled: package_enabled(&target),
+        enabled: package_enabled(&target, &settings),
         dir: Some(target.to_string_lossy().into_owned()),
         skill,
     })
@@ -916,16 +931,11 @@ pub fn set_extension_package_enabled_at(
             "内置扩展始终启用，不可修改启用状态",
         ));
     }
-    let dir = package_dir_at(base, id)?;
-    let marker = dir.join(DISABLED_MARKER);
-    if enabled {
-        if marker.exists() {
-            std::fs::remove_file(&marker)
-                .map_err(|e| io(&format!("remove {}", marker.display()), e))?;
-        }
-    } else {
-        std::fs::write(&marker, b"").map_err(|e| io(&format!("write {}", marker.display()), e))?;
-    }
+    let _dir = package_dir_at(base, id)?;
+    crate::config::apply_patch_at(
+        base,
+        &serde_json::json!({ "extensions": { id: { "enabled": enabled } } }),
+    )?;
     Ok(())
 }
 
@@ -1501,16 +1511,36 @@ mod tests {
     }
 
     #[test]
-    fn toggle_writes_and_removes_disabled_marker() {
-        let dir = temp_base("toggle");
+    fn toggle_writes_settings_and_leaves_legacy_marker_untouched() {
+        let dir = temp_base("toggle-settings");
         let base = dir.path().to_path_buf();
-        write_package(&base, "toggle-me", "user", "开关扩展");
+        let pkg_dir = write_package(&base, "toggle-me", "user", "开关扩展");
+        // 旧标记存在时，settings 驱动的新开关不得删除它（只读兼容）。
+        std::fs::write(pkg_dir.join(DISABLED_MARKER), b"").unwrap();
+
+        set_extension_package_enabled_at(&base, "toggle-me", true).unwrap();
+        assert!(
+            pkg_dir.join(DISABLED_MARKER).exists(),
+            "旧 .disabled 标记应只读保留"
+        );
+        let settings = crate::config::load_config_at(&base).unwrap();
+        assert!(settings.extensions["toggle-me"].enabled);
+        let packages = list_extension_packages_at(&base).unwrap();
+        assert!(
+            packages
+                .iter()
+                .find(|p| p.id == "toggle-me")
+                .unwrap()
+                .enabled
+        );
 
         set_extension_package_enabled_at(&base, "toggle-me", false).unwrap();
-        assert!(base
-            .join("extensions/toggle-me")
-            .join(DISABLED_MARKER)
-            .exists());
+        assert!(
+            pkg_dir.join(DISABLED_MARKER).exists(),
+            "停用写 settings，不应创建或删除标记"
+        );
+        let settings = crate::config::load_config_at(&base).unwrap();
+        assert!(!settings.extensions["toggle-me"].enabled);
         let packages = list_extension_packages_at(&base).unwrap();
         assert!(
             !packages
@@ -1519,19 +1549,86 @@ mod tests {
                 .unwrap()
                 .enabled
         );
+    }
 
-        set_extension_package_enabled_at(&base, "toggle-me", true).unwrap();
-        assert!(!base
-            .join("extensions/toggle-me")
-            .join(DISABLED_MARKER)
-            .exists());
+    #[test]
+    fn settings_overrides_legacy_marker_in_both_directions() {
+        let dir = temp_base("priority");
+        let base = dir.path().to_path_buf();
+        let marker_off = write_package(&base, "marker-off", "user", "旧停用");
+        std::fs::write(marker_off.join(DISABLED_MARKER), b"").unwrap();
+        write_package(&base, "marker-on", "user", "旧启用");
+        crate::config::apply_patch_at(
+            &base,
+            &serde_json::json!({
+                "extensions": {
+                    "marker-off": {"enabled": true},
+                    "marker-on": {"enabled": false}
+                }
+            }),
+        )
+        .unwrap();
+
         let packages = list_extension_packages_at(&base).unwrap();
+        let off = packages.iter().find(|p| p.id == "marker-off").unwrap();
+        assert!(off.enabled, "settings 启用应压过 .disabled 标记");
+        assert!(
+            marker_off.join(DISABLED_MARKER).exists(),
+            "settings 驱动启用不得删除旧标记"
+        );
+        let on = packages.iter().find(|p| p.id == "marker-on").unwrap();
+        assert!(!on.enabled, "settings 停用应压过无标记的默认启用");
+    }
+
+    #[test]
+    fn missing_settings_falls_back_to_marker_then_default_enabled() {
+        let dir = temp_base("fallback");
+        let base = dir.path().to_path_buf();
+        let legacy_off = write_package(&base, "legacy-off", "user", "旧停用");
+        std::fs::write(legacy_off.join(DISABLED_MARKER), b"").unwrap();
+        write_package(&base, "fresh-on", "user", "默认启用");
+
+        let packages = list_extension_packages_at(&base).unwrap();
+        assert!(
+            !packages
+                .iter()
+                .find(|p| p.id == "legacy-off")
+                .unwrap()
+                .enabled,
+            "无 settings 时旧标记决定停用"
+        );
         assert!(
             packages
                 .iter()
-                .find(|p| p.id == "toggle-me")
+                .find(|p| p.id == "fresh-on")
                 .unwrap()
-                .enabled
+                .enabled,
+            "无 settings 无标记时默认启用"
+        );
+    }
+
+    #[test]
+    fn set_enabled_routes_through_patch_path_into_user_settings() {
+        let dir = temp_base("patch-path");
+        let base = dir.path().to_path_buf();
+        write_package(&base, "patch-me", "user", "补丁扩展");
+
+        set_extension_package_enabled_at(&base, "patch-me", false).unwrap();
+
+        let user: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(base.join("user/settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            user["extensions"]["patch-me"]["enabled"],
+            serde_json::json!(false)
+        );
+        assert!(
+            !base
+                .join("extensions/patch-me")
+                .join(DISABLED_MARKER)
+                .exists(),
+            "settings 驱动的开关不得创建旧标记文件"
         );
     }
 

@@ -512,3 +512,267 @@ test("扩展贡献：未知菜单 action 被拒并告警，不进入菜单", asy
   await expect(paneMenu).not.toContainText("坏命令");
   await record(page, "20-contribution-bad-action-absent");
 });
+
+async function invokeMock(
+  page: Page,
+  command: string,
+  args?: unknown,
+): Promise<unknown> {
+  return page.evaluate(
+    ([cmd, payload]) =>
+      (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (c: string, a?: unknown) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__.invoke(cmd as string, payload),
+    [command, args] as const,
+  );
+}
+
+async function extensionMarker(
+  page: Page,
+  id: string,
+): Promise<boolean | undefined> {
+  return page.evaluate((target) => {
+    const files = (
+      window as unknown as {
+        __biaoyue_extension_files__?: Record<
+          string,
+          { disabledMarker?: boolean }
+        >;
+      }
+    ).__biaoyue_extension_files__;
+    return files?.[target]?.disabledMarker;
+  }, id);
+}
+
+async function themeTokenText(page: Page): Promise<string> {
+  return page.evaluate(
+    () => document.querySelector("style#user-theme-tokens")?.textContent ?? "",
+  );
+}
+
+async function importContributionPackage(
+  page: Page,
+  id: string,
+  manifest: Record<string, unknown>,
+): Promise<void> {
+  await page.evaluate(
+    ([target, meta]) => {
+      const w = window as unknown as {
+        __biaoyue_next_extension_source__?: string;
+        __biaoyue_extension_manifests__?: Record<string, unknown>;
+      };
+      w.__biaoyue_next_extension_source__ = `/tmp/extensions-import/${target}`;
+      w.__biaoyue_extension_manifests__ = { [target as string]: meta };
+    },
+    [id, manifest] as const,
+  );
+  await page.locator('[data-testid="extensions-import-folder"]').click();
+  await expect(
+    page.locator(`[data-testid="extension-row"][data-extension-id="${id}"]`),
+  ).toBeVisible();
+}
+
+test("扩展启用态：停用后菜单/主题/片段同时消失，再启用恢复", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await boot(page);
+  await openSettings(page);
+  await openExtensions(page);
+
+  await importContributionPackage(page, "toggle-contrib", {
+    kind: "config",
+    permissions: ["menus:add", "theme:write", "snippets:add"],
+    contributes: {
+      menus: [
+        {
+          id: "toggle-menu",
+          group: "pane-header",
+          label: "开关菜单",
+          icon: "sparkle",
+          action: "toggle-preview",
+        },
+      ],
+      theme: { accent: "#0f766e" },
+      snippets: [
+        {
+          id: "toggle-snippet",
+          label: "开关片段",
+          keywords: ["toggle"],
+          body: "# toggle",
+        },
+      ],
+    },
+  });
+  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(3);
+
+  await expect
+    .poll(() => themeTokenText(page), { timeout: 5000 })
+    .toMatch(/--app-accent:\s*#0f766e/);
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+  await openMarkdownForEditing(page, "/Users/test/toggle-enabled.md");
+  await page.locator('[data-testid="pane-header"]').first().hover();
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  let paneMenu = page.locator('[data-testid="pane-menu"]');
+  await expect(paneMenu).toContainText("开关菜单");
+  await page.keyboard.press("Escape");
+  await expect(paneMenu).toHaveCount(0);
+
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("/toggle-snippet");
+  let slashItems = page.locator(".mdb-slash-grid-menu .mdb-slash-item");
+  await expect(slashItems.filter({ hasText: "开关片段" })).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await record(page, "21-enabled-contributions");
+
+  await page.keyboard.press("Meta+,");
+  await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
+  await openExtensions(page, 3);
+  const row = page.locator(
+    '[data-testid="extension-row"][data-extension-id="toggle-contrib"]',
+  );
+  await row.locator('[data-testid="extension-toggle"]').click();
+  await expect.poll(() => mockEnabled(page, "toggle-contrib")).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+
+  await expect
+    .poll(() => themeTokenText(page), { timeout: 5000 })
+    .not.toMatch(/--app-accent:\s*#0f766e/);
+  await page.locator('[data-testid="pane-header"]').first().hover();
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  paneMenu = page.locator('[data-testid="pane-menu"]');
+  await expect(paneMenu).toBeVisible();
+  await expect(paneMenu).not.toContainText("开关菜单");
+  await page.keyboard.press("Escape");
+  await expect(paneMenu).toHaveCount(0);
+
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("/toggle-snippet");
+  slashItems = page.locator(".mdb-slash-grid-menu .mdb-slash-item");
+  await expect(slashItems.filter({ hasText: "开关片段" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await record(page, "22-disabled-contributions-gone");
+
+  await page.keyboard.press("Meta+,");
+  await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
+  await openExtensions(page, 3);
+  await row.locator('[data-testid="extension-toggle"]').click();
+  await expect.poll(() => mockEnabled(page, "toggle-contrib")).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+
+  await expect
+    .poll(() => themeTokenText(page), { timeout: 5000 })
+    .toMatch(/--app-accent:\s*#0f766e/);
+  await page.locator('[data-testid="pane-header"]').first().hover();
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  paneMenu = page.locator('[data-testid="pane-menu"]');
+  await expect(paneMenu).toContainText("开关菜单");
+  await page.keyboard.press("Escape");
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("/toggle-snippet");
+  slashItems = page.locator(".mdb-slash-grid-menu .mdb-slash-item");
+  await expect(slashItems.filter({ hasText: "开关片段" })).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await record(page, "23-reenabled-contributions");
+});
+
+test("扩展启用态：重启保持；旧 .disabled 标记 settings 优先且只读", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await boot(page);
+  await openSettings(page);
+  await openExtensions(page);
+
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_extension_disabled_markers__?: Record<string, boolean>;
+      }
+    ).__biaoyue_extension_disabled_markers__ = { "legacy-marker": true };
+  });
+  await importContributionPackage(page, "legacy-marker", {
+    kind: "skill",
+    permissions: [],
+    contributes: {},
+  });
+
+  const row = page.locator(
+    '[data-testid="extension-row"][data-extension-id="legacy-marker"]',
+  );
+  await expect(
+    row.locator('[data-testid="extension-toggle"]'),
+  ).not.toBeChecked();
+  await expect.poll(() => extensionMarker(page, "legacy-marker")).toBe(true);
+  await record(page, "24-legacy-marker-disabled");
+
+  await invokeMock(page, "patch_config", {
+    patch: { extensions: { "legacy-marker": { enabled: true } } },
+  });
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+  await openSettings(page);
+  await openExtensions(page, 3);
+  await expect(row.locator('[data-testid="extension-toggle"]')).toBeChecked();
+  await expect.poll(() => extensionMarker(page, "legacy-marker")).toBe(true);
+  await record(page, "25-settings-beats-legacy-marker");
+
+  await row.locator('[data-testid="extension-toggle"]').click();
+  await expect.poll(() => mockEnabled(page, "legacy-marker")).toBe(false);
+  await expect.poll(() => extensionMarker(page, "legacy-marker")).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSettings(page);
+  await openExtensions(page, 3);
+  await expect(
+    row.locator('[data-testid="extension-toggle"]'),
+  ).not.toBeChecked();
+  await expect.poll(() => extensionMarker(page, "legacy-marker")).toBe(true);
+  await record(page, "26-enabled-state-survives-reload");
+});
+
+test("patch_config 写 extensions.<id>.enabled 关闭开关且无未知键报错", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await boot(page);
+  await openSettings(page);
+  await openExtensions(page);
+
+  await importContributionPackage(page, "patch-target", {
+    kind: "skill",
+    permissions: [],
+    contributes: {},
+  });
+  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(3);
+
+  await invokeMock(page, "patch_config", {
+    patch: { extensions: { "patch-target": { enabled: false } } },
+  });
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+  await openSettings(page);
+  await openExtensions(page, 3);
+
+  const row = page.locator(
+    '[data-testid="extension-row"][data-extension-id="patch-target"]',
+  );
+  await expect(
+    row.locator('[data-testid="extension-toggle"]'),
+  ).not.toBeChecked();
+  await expect(
+    page.locator('[data-testid="settings-scene"]'),
+  ).not.toContainText("未知配置键");
+  await record(page, "27-patch-config-extension-enabled");
+});

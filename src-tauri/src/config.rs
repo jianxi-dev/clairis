@@ -41,6 +41,11 @@ pub struct AppConfig {
     pub embed_scroll_positions: Option<HashMap<String, ScrollPosition>>,
     /// 核心能力开关：只记录被关闭的能力，缺省即全开（spec X-3）。
     pub capabilities: Option<HashMap<String, bool>>,
+    /// 扩展包启用态（extension-package-v2 D5）：键 = 包 id。
+    /// 具名 HashMap + `#[serde(default)]`，默认序列化可见——补丁白名单
+    /// 从 `AppConfig::default()` 派生，键藏起来会让 `patch_config` 误报未知键。
+    #[serde(default)]
+    pub extensions: HashMap<String, ExtensionState>,
     /// 图标标签级别（Layout Portal §10）：auto / text / icon。
     pub icon_label: Option<String>,
     /// 工作区 pane 递归树（layout-portal 3.1）：序列化后的 JSON 字符串。
@@ -117,6 +122,17 @@ pub struct AppConfig {
     /// Default 给 Some（理由同 pane_mode）；反序列化缺键仍回落 medium。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane_scale: Option<String>,
+}
+
+/// 扩展包启用态（extension-package-v2 D5）：settings 优先于旧 `.disabled` 标记。
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct ExtensionState {
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 /// 文档属性面板配置（doc-property-panel P-2）。
@@ -294,6 +310,7 @@ impl Default for AppConfig {
             scroll_positions: Some(HashMap::new()),
             embed_scroll_positions: Some(HashMap::new()),
             capabilities: Some(HashMap::new()),
+            extensions: HashMap::new(),
         }
     }
 }
@@ -1041,6 +1058,8 @@ fn nested_defaults() -> Value {
         "propTemplates": [],
         "propAliasMap": {},
         "capabilities": {},
+        // 扩展启用态：自由键容器，键名不校验，值类型由反序列化把关。
+        "extensions": {},
         // 以下 skip_serializing_if = "Option::is_none" 的顶层字段不会出现在
         // AppConfig::default() 的序列化结果里，需在此显式登记形状（design §D1）。
         // 新增此类字段时必须同步登记，否则补丁边界会把合法键误判为未知键。
@@ -2706,6 +2725,49 @@ mod tests {
             patched.recent_files.unwrap()[0].path,
             loaded.recent_files.unwrap()[0].path,
             "返回值应含 state 层读取结果"
+        );
+    }
+
+    #[test]
+    fn patch_writes_extension_enabled_state_without_unknown_key() {
+        let dir = temp_base("patch_extensions");
+        let base = dir.path();
+        write_user(
+            base,
+            r#"{"theme":"light","extensions":{"other":{"enabled":true}}}"#,
+        );
+
+        let patched = apply_patch_at(
+            base,
+            &serde_json::json!({ "extensions": { "demo": { "enabled": false } } }),
+        )
+        .expect("extensions.<id>.enabled 应被补丁边界接受，不得报未知配置键");
+
+        assert!(!patched.extensions["demo"].enabled);
+        assert!(
+            patched.extensions["other"].enabled,
+            "补一个包的启用态不得冲掉其他包"
+        );
+        let loaded = load_config_at(base).unwrap();
+        assert!(!loaded.extensions["demo"].enabled);
+        assert!(loaded.extensions["other"].enabled);
+        let user: Value = serde_json::from_str(&read_user(base)).unwrap();
+        assert_eq!(
+            user["extensions"]["demo"]["enabled"],
+            serde_json::json!(false)
+        );
+        assert_eq!(
+            user["extensions"]["other"]["enabled"],
+            serde_json::json!(true)
+        );
+    }
+
+    #[test]
+    fn default_config_serializes_extensions_as_visible_object() {
+        let value = serde_json::to_value(AppConfig::default()).unwrap();
+        assert!(
+            value.get("extensions").and_then(Value::as_object).is_some(),
+            "extensions 必须在默认序列化中可见，否则补丁白名单会漏掉它"
         );
     }
 
