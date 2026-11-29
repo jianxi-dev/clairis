@@ -10,7 +10,7 @@
 
 ## 3. 基线锁死（栅栏 + 接线）
 
-- [ ] 3.1 `check-px.mjs` 转强制（总量/分类/新文件三判据 + `--update-baseline` 只许下降）；接 `verify.sh` 3g、CI `verify` job、pre-commit 快速档；基线锁定到替换后总量；注入 `padding: 4px` 必退 1。
+- [x] 3.1 `check-px.mjs` 转强制（总量/分类/新文件三判据 + `--update-baseline` 只许下降）；接 `verify.sh` 3g、CI `verify` job、pre-commit 快速档；基线锁定到替换后总量；注入 `padding: 4px` 必退 1。
 
 ## 4. 两页复盘与状态收口
 

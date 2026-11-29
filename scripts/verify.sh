@@ -109,6 +109,16 @@ else
   FAIL=1
 fi
 
+# 3g. Px Gate
+echo ""
+echo "── 3g. Px Gate ──"
+if node scripts/check-px.mjs; then
+  echo "  ✅ Px gate"
+else
+  echo "  ❌ Px gate failures"
+  FAIL=1
+fi
+
 # 4. Rust
 echo ""
 echo "── 4. Rust ──"
