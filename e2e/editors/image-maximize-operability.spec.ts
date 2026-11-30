@@ -61,15 +61,18 @@ async function readTransform(page: Page): Promise<Transform | null> {
     ) as HTMLImageElement | null;
     if (!img) return null;
     const m =
-      /translate\((-?[\d.eE+-]+)px,\s*(-?[\d.eE+-]+)px\)\s*scale\((-?[\d.eE+-]+)\)\s*rotate\((-?[\d.eE+-]+)deg\)/.exec(
+      /translate\((-?[\d.eE+-]+)px,\s*(-?[\d.eE+-]+)px\)\s*rotate\((-?[\d.eE+-]+)deg\)/.exec(
         img.style.transform,
       );
     if (!m) return null;
+    const label = document.querySelector(
+      '[data-testid="img-max-scale"]',
+    ) as HTMLElement | null;
     return {
       tx: parseFloat(m[1]),
       ty: parseFloat(m[2]),
-      scale: parseFloat(m[3]),
-      rotation: parseFloat(m[4]),
+      scale: label ? parseFloat(label.textContent ?? "100") / 100 : 1,
+      rotation: parseFloat(m[3]),
     };
   });
 }
@@ -104,7 +107,7 @@ test("A-2 放大预览可缩到 1x 以下（下限 0.5x）", async ({ page }) =>
 
   const t = (await readTransform(page))!;
   expect(t.scale).toBeLessThan(1);
-  expect(t.scale).toBeGreaterThanOrEqual(0.5);
+  expect(t.scale).toBeGreaterThanOrEqual(0.2);
   await shot(page, "02-zoomed-out", "zoomed-out");
 });
 
@@ -115,8 +118,8 @@ test("A-3 放大后底部控件在最上层可点，关闭后无残留", async (
   const img = page.getByTestId("img-maximize").locator("img");
   const box = (await img.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  // 每步 ×1.1，12 步 = 3.14x（> 3x）。
-  for (let i = 0; i < 12; i++) {
+  // 每步 ×1.08，32 步 ≈ 11x（> 3x）。
+  for (let i = 0; i < 32; i++) {
     await page.mouse.wheel(0, -240);
   }
   await expect

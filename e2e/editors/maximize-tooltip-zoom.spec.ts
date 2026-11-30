@@ -24,8 +24,10 @@ async function readScale(page: Page): Promise<number> {
       '[data-testid="img-maximize"] img',
     ) as HTMLImageElement | null;
     if (!img) return 0;
-    const m = /scale\((-?[\d.eE+-]+)\)/.exec(img.style.transform);
-    return m ? parseFloat(m[1]) : 0;
+    const label = document.querySelector(
+      '[data-testid="img-max-scale"]',
+    ) as HTMLElement | null;
+    return label ? parseFloat(label.textContent ?? "100") / 100 : 0;
   });
 }
 
@@ -70,40 +72,36 @@ test("点「放大」两次：scale 与百分比同步变化", async ({ page }) 
   await expect(label).toHaveText("100%");
 
   await page.getByTestId("img-max-zoom-in").click();
-  await expect
-    .poll(async () => readScale(page))
-    .toBeGreaterThan(1.09);
+  await expect.poll(async () => readScale(page)).toBeGreaterThan(1.07);
   await expect(label).not.toHaveText("100%");
 
   const first = await readScale(page);
   await page.getByTestId("img-max-zoom-in").click();
-  await expect
-    .poll(async () => readScale(page))
-    .toBeGreaterThan(first);
+  await expect.poll(async () => readScale(page)).toBeGreaterThan(first);
 });
 
 test("连点到上限：「放大」disabled", async ({ page }) => {
   const zoomIn = page.getByTestId("img-max-zoom-in");
   await expect(zoomIn).toBeEnabled();
 
-  // 1.1^n ≥ 8 → n ≥ 21；多点几次确保触顶。
-  for (let i = 0; i < 30; i++) {
+  // 1.08^n ≥ 20 → n ≥ 40；多点几次确保触顶。
+  for (let i = 0; i < 60; i++) {
     if (await zoomIn.isDisabled()) break;
     await zoomIn.click();
   }
   await expect(zoomIn).toBeDisabled();
-  await expect(page.getByTestId("img-max-scale")).toHaveText("800%");
+  await expect(page.getByTestId("img-max-scale")).toHaveText("2000%");
 });
 
 test("点「缩小」到下限：「缩小」disabled", async ({ page }) => {
   const zoomOut = page.getByTestId("img-max-zoom-out");
   await expect(zoomOut).toBeEnabled();
 
-  // 1.1^-n ≤ 0.5 → n ≥ 8；多点几次确保触底。
-  for (let i = 0; i < 20; i++) {
+  // 1.08^-n ≤ 0.2 → n ≥ 21；多点几次确保触底。
+  for (let i = 0; i < 40; i++) {
     if (await zoomOut.isDisabled()) break;
     await zoomOut.click();
   }
   await expect(zoomOut).toBeDisabled();
-  await expect(page.getByTestId("img-max-scale")).toHaveText("50%");
+  await expect(page.getByTestId("img-max-scale")).toHaveText("20%");
 });

@@ -229,9 +229,9 @@ let viewportObserver: IntersectionObserver | null = null;
 /** 停滚防抖窗口：滚动事件间隔实测 8-19ms，80ms 有余量且不拖慢停滚复位。 */
 const SCROLL_DEBOUNCE_MS = 80;
 
-const MAXIMIZE_MIN_SCALE = 0.5;
-const MAXIMIZE_MAX_SCALE = 8;
-const MAXIMIZE_WHEEL_STEP = 1.1;
+const MAXIMIZE_MIN_SCALE = 0.2;
+const MAXIMIZE_MAX_SCALE = 20;
+const MAXIMIZE_WHEEL_STEP = 1.08;
 
 interface MaximizeTransform {
   scale: number;
@@ -241,6 +241,9 @@ interface MaximizeTransform {
 }
 
 let maximizeImg: HTMLImageElement | null = null;
+/** 基准尺寸（未缩放）：缩放写进布局尺寸，stage 因此可横向滚动。 */
+let maximizeBaseWidth = 0;
+let maximizeBaseHeight = 0;
 let maximizeTransform: MaximizeTransform = {
   scale: 1,
   tx: 0,
@@ -1083,7 +1086,12 @@ function maximizeApplyTransform(): void {
       new Error().stack?.split("\n").slice(2, 6).join(" <- "),
     );
   }
-  maximizeImg.style.transform = `translate(${tx}px, ${ty}px) scale(${scale}) rotate(${rotation}deg)`;
+  // 缩放写进布局尺寸：图片宽度可超容器宽，stage 因此可横向滚动（A1）。
+  if (maximizeBaseWidth > 0 && maximizeBaseHeight > 0) {
+    maximizeImg.style.width = `${Math.round(maximizeBaseWidth * scale)}px`;
+    maximizeImg.style.height = `${Math.round(maximizeBaseHeight * scale)}px`;
+  }
+  maximizeImg.style.transform = `translate(${tx}px, ${ty}px) rotate(${rotation}deg)`;
   maximizeRefreshUi?.();
 }
 
@@ -1094,9 +1102,8 @@ function maximizeApplyTransform(): void {
 function maximizeClampTranslation(): void {
   const img = maximizeImg;
   if (!img) return;
-  const rect = img.getBoundingClientRect();
-  const baseW = img.clientWidth || rect.width / maximizeTransform.scale;
-  const baseH = img.clientHeight || rect.height / maximizeTransform.scale;
+  const baseW = maximizeBaseWidth || img.clientWidth;
+  const baseH = maximizeBaseHeight || img.clientHeight;
   const s = maximizeTransform.scale;
   const rad = (maximizeTransform.rotation * Math.PI) / 180;
   const c = Math.abs(Math.cos(rad));
@@ -1329,6 +1336,11 @@ export interface OpenImageMaximizeOptions {
   readonly images?: readonly MaximizeImageItem[];
   /** `images` 中的初始索引；缺省 0。 */
   readonly index?: number;
+  /**
+   * 右键回调（独立图片页签消费）：把放大层上的 contextmenu 交回 React，
+   * 由页签渲染自己的 preview-context 菜单（浮层盖住内嵌 img，事件落点在浮层）。
+   */
+  readonly onContextMenu?: (x: number, y: number) => void;
 }
 
 export function openImageMaximize(
@@ -1358,7 +1370,7 @@ export function openImageMaximize(
   const stage = document.createElement("div");
   stage.className = "img-max-stage";
   stage.style.cssText =
-    "display:flex;align-items:center;justify-content:center;max-width:90vw;max-height:90vh;";
+    "display:flex;align-items:center;justify-content:center;width:90vw;height:90vh;overflow:auto;";
   overlay.appendChild(stage);
 
   const multi = items.length > 1;
@@ -1456,6 +1468,8 @@ export function openImageMaximize(
       img.draggable = false;
       // 放大层图片可拖动平移：常态 grab，按住时 grabbing（见 pointerdown）。
       img.style.cursor = "grab";
+      // flex 容器默认收缩 item：放大后布局宽度须撑开 stage 才能横向滚动。
+      img.style.flex = "none";
       if (current.crop) {
         // 兜底渲染（加载期间）：object-fit:none 平移到 (l,t)，1:1 不缩放——
         // 区域与编辑态不一致，只作过渡。
@@ -1515,6 +1529,21 @@ export function openImageMaximize(
         };
         source.src = current.src;
       }
+      img.onload = () => {
+        if (maximizeImg !== img) return;
+        void img.decode().catch(() => undefined);
+        // 基准 = 未缩放时的显示尺寸（受 stage 约束）。decode 后布局才稳定，
+        // 此时读 clientWidth 作基准，复位后才不会残留放大宽度。
+        requestAnimationFrame(() => {
+          if (maximizeImg !== img) return;
+          maximizeBaseWidth = img.clientWidth || img.naturalWidth;
+          maximizeBaseHeight = img.clientHeight || img.naturalHeight;
+          // 基准值在 90vw/90vh 约束下测得（1× 适配视口）；随后放开上限，
+          // scale>1 时按 base*scale 写布局宽高即可超宽并横向滚动。
+          img.style.maxWidth = "none";
+          maximizeApplyTransform();
+        });
+      };
       stage.appendChild(img);
       nextImg = img;
     } else {
@@ -1638,6 +1667,17 @@ export function openImageMaximize(
   maximizeRefreshUi = refreshZoomUi;
   renderCurrent();
 
+  // 双击背景是复位而非关闭：click 延迟到 dblclick 窗口之后再关，dblclick 复位时取消。
+  let backgroundCloseTimer: number | null = null;
+  const scheduleBackgroundClose = (): void => {
+    if (backgroundCloseTimer !== null)
+      window.clearTimeout(backgroundCloseTimer);
+    backgroundCloseTimer = window.setTimeout(() => {
+      backgroundCloseTimer = null;
+      closeImageMaximize();
+    }, 250);
+  };
+
   overlay.addEventListener("click", (event) => {
     const down = maximizeDownPos;
     maximizeDownPos = null;
@@ -1649,7 +1689,9 @@ export function openImageMaximize(
     ) {
       return;
     }
-    closeImageMaximize();
+    // 双击背景是「复位」而非「关闭」：延迟关闭，dblclick 复位时取消，
+    // 否则第一次 click 就把浮层关掉，dblclick 无处触发。
+    scheduleBackgroundClose();
   });
   // 双击恢复原始尺寸（design D16），不当关闭用。排除按钮条/导航上的双击：
   // 连击 ± 的 dblclick 冒泡到这里会把刚放大的缩放打回 100%（#1603 真机
@@ -1664,6 +1706,10 @@ export function openImageMaximize(
     ) {
       return;
     }
+    if (backgroundCloseTimer !== null) {
+      window.clearTimeout(backgroundCloseTimer);
+      backgroundCloseTimer = null;
+    }
     maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
     maximizeResetIntent = true;
     maximizeApplyTransform();
@@ -1675,9 +1721,17 @@ export function openImageMaximize(
   document.addEventListener("pointermove", maximizeOnPointerMove);
   document.addEventListener("pointerup", maximizeOnPointerEnd);
   document.addEventListener("pointercancel", maximizeOnPointerEnd);
+  const onContextMenu = (event: MouseEvent) => {
+    if (!options?.onContextMenu) return;
+    event.preventDefault();
+    event.stopPropagation();
+    options.onContextMenu(event.clientX, event.clientY);
+  };
+  overlay.addEventListener("contextmenu", onContextMenu);
   maximizeCleanup = () => {
     overlay.removeEventListener("wheel", maximizeOnWheel);
     overlay.removeEventListener("pointerdown", maximizeOnPointerDown);
+    overlay.removeEventListener("contextmenu", onContextMenu);
     document.removeEventListener("pointermove", maximizeOnPointerMove);
     document.removeEventListener("pointerup", maximizeOnPointerEnd);
     document.removeEventListener("pointercancel", maximizeOnPointerEnd);
@@ -1704,6 +1758,30 @@ export function openImageMaximize(
   document.addEventListener("keydown", maximizeKeyHandler, true);
   document.body.appendChild(overlay);
   maximizeEl = overlay;
+}
+
+/**
+ * 放大层缩放命令（供独立图片页签的 Cmd/Ctrl+±/0 复用，与 ± 按钮同一实现）。
+ * delta > 0 放大，< 0 缩小，0 复位。
+ */
+export function maximizeScaleBy(delta: number): void {
+  if (!maximizeEl) return;
+  const cx = window.innerWidth / 2;
+  const cy = window.innerHeight / 2;
+  if (delta === 0) {
+    maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
+    maximizeResetIntent = true;
+    maximizeApplyTransform();
+    maximizeResetIntent = false;
+    maximizeRefreshUi?.();
+    return;
+  }
+  maximizeZoom(
+    maximizeTransform.scale *
+      (delta > 0 ? MAXIMIZE_WHEEL_STEP : 1 / MAXIMIZE_WHEEL_STEP),
+    cx,
+    cy,
+  );
 }
 
 export function closeImageMaximize(): void {

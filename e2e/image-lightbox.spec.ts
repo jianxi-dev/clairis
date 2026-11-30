@@ -73,15 +73,18 @@ async function readTransform(page: Page): Promise<Transform | null> {
     ) as HTMLImageElement | null;
     if (!img) return null;
     const m =
-      /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\((-?[\d.]+)\)\s*rotate\((-?[\d.]+)deg\)/.exec(
+      /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*rotate\((-?[\d.]+)deg\)/.exec(
         img.style.transform,
       );
     if (!m) return null;
+    const label = document.querySelector(
+      '[data-testid="img-max-scale"]',
+    ) as HTMLElement | null;
     return {
       tx: parseFloat(m[1]),
       ty: parseFloat(m[2]),
-      scale: parseFloat(m[3]),
-      rotation: parseFloat(m[4]),
+      scale: label ? parseFloat(label.textContent ?? "100") / 100 : 1,
+      rotation: parseFloat(m[3]),
     };
   });
 }
@@ -123,7 +126,9 @@ test("双击打开浮层：滚轮放大后 scale > 1", async ({ page }) => {
   await page.screenshot({ path: path.join(ART, "02-zoomed.png") });
 });
 
-test("双击预览应用裁剪：画布快照只含裁剪区域（与编辑态同区域）", async ({ page }) => {
+test("双击预览应用裁剪：画布快照只含裁剪区域（与编辑态同区域）", async ({
+  page,
+}) => {
   await openEditor(
     page,
     `![示例](${PNG_DATA_URL}){crop=3,3,26,26}\n`,

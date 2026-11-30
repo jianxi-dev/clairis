@@ -33,8 +33,10 @@ async function readScale(page: Page): Promise<number> {
       '[data-testid="img-maximize"] img',
     ) as HTMLImageElement | null;
     if (!img) return 0;
-    const m = /scale\((-?[\d.eE+-]+)\)/.exec(img.style.transform);
-    return m ? parseFloat(m[1]) : 0;
+    const label = document.querySelector(
+      '[data-testid="img-max-scale"]',
+    ) as HTMLElement | null;
+    return label ? parseFloat(label.textContent ?? "100") / 100 : 0;
   });
 }
 
@@ -49,8 +51,10 @@ async function sampleScale(page: Page, ms: number): Promise<ScaleSample[]> {
     const start = performance.now();
     await new Promise<void>((resolve) => {
       const step = (): void => {
-        const m = /scale\((-?[\d.eE+-]+)\)/.exec(img.style.transform);
-        const scale = m ? parseFloat(m[1]) : 0;
+        const label = document.querySelector(
+          '[data-testid="img-max-scale"]',
+        ) as HTMLElement | null;
+        const scale = label ? parseFloat(label.textContent ?? "100") / 100 : 0;
         const last = out[out.length - 1];
         if (!last || Math.abs(last.scale - scale) > 1e-6) {
           out.push({ t: Math.round(performance.now() - start), scale });
@@ -148,9 +152,13 @@ test("拖拽平移后：scale 不自动回落到 1", async ({ page }) => {
   }
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 30, {
-    steps: 4,
-  });
+  await page.mouse.move(
+    box.x + box.width / 2 + 40,
+    box.y + box.height / 2 + 30,
+    {
+      steps: 4,
+    },
+  );
   await page.mouse.up();
 
   const samples = await sampleScale(page, 2000);

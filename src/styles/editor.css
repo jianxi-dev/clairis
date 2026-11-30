@@ -1094,6 +1094,7 @@ body {
 }
 
 .cm-image-maximize img {
+  /* 1× 先适配视口（90vw/90vh）；测量后由脚本放开 max-width，>1× 才超宽滚动。 */
   max-width: 90vw;
   max-height: 90vh;
   object-fit: contain;
@@ -4406,7 +4407,8 @@ html[data-tab-drag="true"] body * {
 
 .context-menu {
   position: fixed;
-  z-index: 90;
+  /* 须在放大层（9999）之上：独立图片页签的右键菜单渲染在放大层浮层上方。 */
+  z-index: 10001;
   padding: 6px 0;
   border: 1px solid var(--app-border);
   border-radius: var(--menu-radius);

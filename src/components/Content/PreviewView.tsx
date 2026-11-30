@@ -27,7 +27,11 @@ import { renderPreviewLineNumbers } from "../../lib/previewLineNumbers";
 import { isTauriEnv } from "../../utils/tauri";
 import { revealInFinder } from "../../lib/finder";
 import { log } from "../../utils/log";
-import { openImageMaximize } from "../../editors/decorations/imageToolbar";
+import {
+  closeImageMaximize,
+  maximizeScaleBy,
+  openImageMaximize,
+} from "../../editors/decorations/imageToolbar";
 import ContextMenu, { type ContextMenuItem } from "../ContextMenu";
 import { getMenuItems, type MenuItem } from "../../lib/dataSurfaces/store";
 import type { FileKind } from "../../types";
@@ -606,37 +610,40 @@ function ZoomablePreview({
   );
 
   // ⌘/Ctrl + 悬停本地文档链接 → 文件卡片式悬浮窗（复用 FloatingPreview）。
-  const onMouseMove = useCallback((e: React.MouseEvent) => {
-    if (!(e.metaKey || e.ctrlKey)) return;
-    const el = (e.target as HTMLElement).closest?.(
-      "[data-local-doc]",
-    ) as HTMLElement | null;
-    if (!el) return;
-    const st = useStore.getState();
-    if (!st.previewSettings.enabled) return;
-    const href = el.dataset.localDoc ?? "";
-    const abs = resolveRelativeToDoc(href, filePath ?? "");
-    if (!abs) return;
-    const rect = el.getBoundingClientRect();
-    const size = clampPreviewSize({ w: 420, h: 320 });
-    const anchor = anchorFromGrid({
-      cardRightX: rect.right,
-      cardTopY: rect.top,
-      size,
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-    });
-    st.openPreview({
-      path: abs,
-      title: el.textContent || href,
-      x: anchor.x,
-      y: anchor.y,
-      w: size.w,
-      h: size.h,
-      flippedX: anchor.flipped.x,
-      flippedY: anchor.flipped.y,
-      source: "tab",
-    });
-  }, [filePath]);
+  const onMouseMove = useCallback(
+    (e: React.MouseEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const el = (e.target as HTMLElement).closest?.(
+        "[data-local-doc]",
+      ) as HTMLElement | null;
+      if (!el) return;
+      const st = useStore.getState();
+      if (!st.previewSettings.enabled) return;
+      const href = el.dataset.localDoc ?? "";
+      const abs = resolveRelativeToDoc(href, filePath ?? "");
+      if (!abs) return;
+      const rect = el.getBoundingClientRect();
+      const size = clampPreviewSize({ w: 420, h: 320 });
+      const anchor = anchorFromGrid({
+        cardRightX: rect.right,
+        cardTopY: rect.top,
+        size,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      });
+      st.openPreview({
+        path: abs,
+        title: el.textContent || href,
+        x: anchor.x,
+        y: anchor.y,
+        w: size.w,
+        h: size.h,
+        flippedX: anchor.flipped.x,
+        flippedY: anchor.flipped.y,
+        source: "tab",
+      });
+    },
+    [filePath],
+  );
 
   // 代码块复制按钮：事件委托，避免给每个代码块单独挂监听
   const onClick = useCallback((e: React.MouseEvent) => {
@@ -701,56 +708,41 @@ function mediaUrlForPath(path: string): string {
   return "media://localhost" + withSlash;
 }
 
-const IMAGE_BASE_WIDTH = 1180;
-const IMAGE_MIN_ZOOM = 0.2;
-// 20 是防布局爆掉的兜底上限，不是用户可见的缩放边界。
-const IMAGE_MAX_ZOOM = 20;
-
-function clampZoom(z: number): number {
-  return Math.min(IMAGE_MAX_ZOOM, Math.max(IMAGE_MIN_ZOOM, z));
-}
-
 function ImagePreview({ filePath }: { filePath: string }) {
-  const [zoom, setZoom] = useState(1);
-  const [naturalWidth, setNaturalWidth] = useState<number | null>(null);
+  const [viewerOpen, setViewerOpen] = useState(true);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const zoomRef = useRef(1);
-  const startZoomRef = useRef(1);
 
   const closeCtxMenu = useCallback(() => setCtxMenu(null), []);
 
-  const runPreviewAction = useCallback(
-    (action: string, path: string) => {
-      const name = path.split("/").pop() || "image.png";
-      switch (action) {
-        case "openFolder":
-          revealInFinder(path);
-          return true;
-        case "saveAs":
-          void (async () => {
-            try {
-              const base64 = await invoke<string>("read_file_base64", { path });
-              await invoke("save_binary_as_file", { base64, defaultName: name });
-            } catch (err) {
-              log.warn("ImagePreview", "另存为失败", err);
-            }
-          })();
-          return true;
-        case "copyPath":
-          void navigator.clipboard?.writeText(path).catch(() => {});
-          return true;
-        case "closePreview": {
-          const st = useStore.getState();
-          if (st.activeTabId) st.closeTab(st.activeTabId);
-          return true;
-        }
-        default:
-          return false;
+  const runPreviewAction = useCallback((action: string, path: string) => {
+    const name = path.split("/").pop() || "image.png";
+    switch (action) {
+      case "openFolder":
+        revealInFinder(path);
+        return true;
+      case "saveAs":
+        void (async () => {
+          try {
+            const base64 = await invoke<string>("read_file_base64", { path });
+            await invoke("save_binary_as_file", { base64, defaultName: name });
+          } catch (err) {
+            log.warn("ImagePreview", "另存为失败", err);
+          }
+        })();
+        return true;
+      case "copyPath":
+        void navigator.clipboard?.writeText(path).catch(() => {});
+        return true;
+      case "closePreview": {
+        const st = useStore.getState();
+        if (st.activeTabId) st.closeTab(st.activeTabId);
+        return true;
       }
-    },
-    [],
-  );
+      default:
+        return false;
+    }
+  }, []);
 
   const contextItems = useMemo<ContextMenuItem[]>(() => {
     const actions = getMenuItems("preview-context");
@@ -763,41 +755,41 @@ function ImagePreview({ filePath }: { filePath: string }) {
     }));
   }, [filePath, runPreviewAction]);
 
-  zoomRef.current = zoom;
-
-  const baseWidth = naturalWidth
-    ? Math.min(naturalWidth, IMAGE_BASE_WIDTH)
-    : IMAGE_BASE_WIDTH;
-
-  const zoomIn = useCallback(
-    () => setZoom(clampZoom(zoomRef.current * 1.1)),
-    [],
-  );
-  const zoomOut = useCallback(
-    () => setZoom(clampZoom(zoomRef.current / 1.1)),
-    [],
-  );
-  const resetZoom = useCallback(() => setZoom(1), []);
-  usePreviewScaleEvent(zoomIn, zoomOut, resetZoom);
-
-  // 触摸板双指捏合（WebKit gesture 事件）
+  // 独立图片页签打开即进入图片查看态：复用 Markdown 内嵌图片双击的共享放大层
+  // （openImageMaximize，缩放/平移/旋转/下载/多图切换）。关闭（Esc / 关闭按钮）后
+  // 回到内嵌预览态（本组件），避免关成空白面板。
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const onStart = () => {
-      startZoomRef.current = zoomRef.current;
+    if (!isTauriEnv()) return;
+    const name = filePath.split("/").pop() || "image";
+    openImageMaximize(convertFileSrc(filePath), name, null, undefined, {
+      // 浮层盖住内嵌图，右键事件落在浮层：交回 React 渲染 preview-context 菜单。
+      onContextMenu: (x, y) => setCtxMenu({ x, y }),
+    });
+    return () => closeImageMaximize();
+  }, [filePath]);
+
+  // 放大层关闭（Esc / 关闭按钮）→ 回到内嵌预览态。轮询节点存在性：放大层由
+  // 命令式实现挂 body，React 侧无回调可用，且关闭路径不止一条（Esc/按钮/点遮罩）。
+  useEffect(() => {
+    if (!viewerOpen) return;
+    const timer = window.setInterval(() => {
+      if (!document.querySelector('[data-testid="img-maximize"]')) {
+        window.clearInterval(timer);
+        setViewerOpen(false);
+      }
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [viewerOpen]);
+
+  // Cmd/Ctrl+±/0 → 放大层缩放/复位（与 ± 按钮同一实现）。
+  useEffect(() => {
+    if (!viewerOpen) return;
+    const onScale = (e: Event) => {
+      maximizeScaleBy((e as CustomEvent<number>).detail);
     };
-    const onChange = (e: Event) => {
-      const scale = (e as unknown as { scale?: number }).scale;
-      if (scale) setZoom(clampZoom(startZoomRef.current * scale));
-    };
-    el.addEventListener("gesturestart", onStart);
-    el.addEventListener("gesturechange", onChange);
-    return () => {
-      el.removeEventListener("gesturestart", onStart);
-      el.removeEventListener("gesturechange", onChange);
-    };
-  }, []);
+    window.addEventListener("preview-scale", onScale);
+    return () => window.removeEventListener("preview-scale", onScale);
+  }, [viewerOpen]);
 
   if (!isTauriEnv()) {
     return (
@@ -823,43 +815,18 @@ function ImagePreview({ filePath }: { filePath: string }) {
         if (el && document.activeElement !== el) el.focus();
         e.stopPropagation();
       }}
-      onWheel={(e) => {
-        // Ctrl/⌘+滚轮缩放（触摸板捏合之外的手势）
-        if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
-          setZoom(clampZoom(zoomRef.current * (e.deltaY < 0 ? 1.1 : 0.9)));
-        }
-      }}
-      onDoubleClick={() => setZoom(1)}
     >
       <img
         data-testid="image-preview-img"
         src={convertFileSrc(filePath)}
         alt=""
         style={{
-          width: Math.round(baseWidth * zoom),
+          width: "100%",
           height: "auto",
           objectFit: "contain",
-          cursor: "zoom-in",
           display: "block",
-          margin: "0 auto",
-        }}
-        onLoad={(e) => {
-          const img = e.currentTarget;
-          if (img.naturalWidth > 0) setNaturalWidth(img.naturalWidth);
         }}
       />
-      <div
-        style={{
-          textAlign: "center",
-          color: "#999",
-          fontSize: 12,
-          marginTop: 8,
-          userSelect: "none",
-        }}
-      >
-        滚轮/双指捏合缩放 · 双击复位
-      </div>
       {ctxMenu && (
         <ContextMenu
           x={ctxMenu.x}
