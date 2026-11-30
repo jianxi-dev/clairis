@@ -76,7 +76,7 @@ test("亮度可调到 150%", async ({ page }) => {
   await openPlayer(page);
   await openVisual(page);
   await page.getByTestId("visual-brightness").fill("150");
-  expect((await videoStyle(page)).filter).toBe("brightness(1.5)");
+  expect((await videoStyle(page)).filter).toBe("brightness(1.5) contrast(1)");
 });
 
 test("切换文件后画面状态复位", async ({ page }) => {
@@ -99,7 +99,7 @@ test("切换文件后画面状态复位", async ({ page }) => {
   const s = await videoStyle(page);
   expect(s.transform).toContain("rotate(0deg)");
   expect(s.transform).toContain("scale(1)");
-  expect(s.filter).toBe("brightness(1)");
+  expect(s.filter).toBe("brightness(1) contrast(1)");
 });
 
 test("音频文件不显示画中画面板入口", async ({ page }) => {

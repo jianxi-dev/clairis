@@ -271,6 +271,7 @@ export default function VideoPlayer({
     rotation: 0,
     zoom: 1,
     brightness: 1,
+    contrast: 1,
     panX: 0,
     panY: 0,
   });
@@ -1811,14 +1812,21 @@ export default function VideoPlayer({
 
   const resetFrame = useCallback(() => {
     gestureBrightnessRef.current = false;
-    setFrame({ rotation: 0, zoom: 1, brightness: 1, panX: 0, panY: 0 });
+    setFrame({
+      rotation: 0,
+      zoom: 1,
+      brightness: 1,
+      contrast: 1,
+      panX: 0,
+      panY: 0,
+    });
   }, []);
 
   useEffect(() => {
     const video = artRef.current?.video;
     if (!video) return;
     video.style.transform = `translate(${frame.panX}px, ${frame.panY}px) rotate(${frame.rotation}deg) scale(${frame.zoom})`;
-    video.style.filter = `brightness(${frame.brightness})`;
+    video.style.filter = `brightness(${frame.brightness}) contrast(${frame.contrast})`;
   }, [frame]);
 
   useEffect(() => {
@@ -2086,6 +2094,21 @@ export default function VideoPlayer({
               value={Math.round(frame.brightness * 100)}
               onChange={(e) =>
                 applyFrame({ brightness: Number(e.target.value) / 100 })
+              }
+              style={{ width: "100%" }}
+            />
+          </label>
+          <label style={{ display: "block", marginBottom: 6 }}>
+            对比度
+            <input
+              data-testid="visual-contrast"
+              type="range"
+              min={60}
+              max={160}
+              step={5}
+              value={Math.round(frame.contrast * 100)}
+              onChange={(e) =>
+                applyFrame({ contrast: Number(e.target.value) / 100 })
               }
               style={{ width: "100%" }}
             />
