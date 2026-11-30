@@ -1,0 +1,33 @@
+{
+  "task": "1850-search-float-dock",
+  "states": [
+    {
+      "state": "01-docked-right-rail",
+      "screenshot": ".artifacts/1850/01-docked-right-rail.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T08:18:31Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "02-undocked-floating",
+      "screenshot": ".artifacts/1850/02-undocked-floating.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T08:18:31Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "03-docked-resize-works",
+      "screenshot": ".artifacts/1850/03-docked-resize-works.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T08:18:31Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "04-reopened-floating",
+      "screenshot": ".artifacts/1850/04-reopened-floating.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T08:18:31Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
