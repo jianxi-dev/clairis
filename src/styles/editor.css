@@ -2093,6 +2093,7 @@ html[data-pane-scale-active="true"]
   font-size: 14px;
   font-weight: 500;
   color: var(--app-text-strong);
+  text-align: left;
 }
 
 .tab-info__path {
@@ -2102,6 +2103,7 @@ html[data-pane-scale-active="true"]
   gap: 2px;
   min-width: 0;
   color: var(--app-accent);
+  text-align: left;
 }
 
 .tab-info__copy {
@@ -2119,7 +2121,7 @@ html[data-pane-scale-active="true"]
   width: 20px;
   height: 20px;
   border-radius: var(--radius-4);
-  color: var(--app-text-3);
+  color: var(--app-text-4);
 }
 
 .tab-info__copy button:hover {

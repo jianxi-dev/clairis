@@ -19,6 +19,7 @@ export const TOKEN_NAMES = [
   "app-text",
   "app-text-2",
   "app-text-3",
+  "app-text-4",
   "app-text-strong",
   "dpb-bool-height",
   "dpb-cal-cell",
