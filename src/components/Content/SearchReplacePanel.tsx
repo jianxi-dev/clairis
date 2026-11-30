@@ -231,6 +231,8 @@ export default function SearchReplacePanel({
   const [selected, setSelected] = useState(0);
   const [prevQuery, setPrevQuery] = useState(query);
   const [placement, setPlacement] = useState<Placement | null>(null);
+  // 右栏停靠态：会话内 UI 态，不入 config；关闭重开即清。
+  const [docked, setDocked] = useState(false);
   // 拖拽高度只在本次打开周期内覆盖默认高度；重开即回自适应。
   const [sessionHeight, setSessionHeight] = useState<number | null>(null);
   const [replacement, setReplacement] = useState("");
@@ -310,6 +312,7 @@ export default function SearchReplacePanel({
       setHoverPos(null);
       setSelected(0);
       setSessionHeight(null);
+      setDocked(false);
     } else {
       setStatus("");
     }
@@ -691,6 +694,16 @@ export default function SearchReplacePanel({
     if (!host) return;
     const hostRect = host.getBoundingClientRect();
     if (drag.mode === "move") {
+      // 停靠态下起拖即脱离右栏：先把起手几何写回浮窗 placement，
+      // 否则右缘锚定的 origX/origY 与浮窗坐标系不一致会跳变。
+      if (docked) {
+        setDocked(false);
+        setPlacement({
+          x: clamp(drag.origX, 0, hostRect.width - drag.width),
+          y: clamp(drag.origY, 0, hostRect.height - drag.height),
+          width: drag.width,
+        });
+      }
       setPlacement({
         x: clamp(drag.origX + dx, 0, hostRect.width - drag.width),
         y: clamp(drag.origY + dy, 0, hostRect.height - drag.height),
@@ -708,6 +721,16 @@ export default function SearchReplacePanel({
     // 南/东向：北/西边锚死（x/y 不动），尺寸上限 = host 剩余空间（不低于最小尺寸）。
     // 北/西向：南/东边锚死——先钳位置再收回尺寸，保证对边精确不动。
     let { x, y, w, h } = rect;
+    if (docked) {
+      // 右栏停靠态右缘锚死：宽度变化只左移左缘，x 由宽度反推。
+      y = clamp(y, 0, Math.max(0, hostRect.height - SEARCH_FLOAT_MIN.h));
+      h = Math.min(h, hostRect.height - y);
+      w = clamp(w, SEARCH_FLOAT_MIN.w, hostRect.width);
+      x = hostRect.width - w;
+      setPlacement({ x, y, width: w });
+      setSessionHeight(h);
+      return;
+    }
     if (drag.edge.includes("s")) {
       h = Math.min(h, Math.max(SEARCH_FLOAT_MIN.h, hostRect.height - y));
     }
@@ -732,12 +755,30 @@ export default function SearchReplacePanel({
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
+    if (drag.mode !== "move" || !drag.active) return;
+    const host = rootRef.current?.offsetParent as HTMLElement | null;
+    if (!host) return;
+    const hostRect = host.getBoundingClientRect();
+    const rootRect = rootRef.current?.getBoundingClientRect();
+    if (!rootRect) return;
+    // 右缘 24px 阈值内吸附为右栏停靠面板；否则保持浮窗态。
+    const rightGap = hostRect.right - rootRect.right;
+    const shouldDock = rightGap <= EDGE_MARGIN;
+    setDocked(shouldDock);
+    if (shouldDock) {
+      // 停靠态宽度取释放时的实际宽度，供右栏态继续缩放。
+      setPlacement((prev) => ({
+        x: prev?.x ?? 0,
+        y: prev?.y ?? 0,
+        width: rootRect.width,
+      }));
+    }
   };
 
   // 窗口 / 窗格变窄不会重挂组件：已拖出的位置与宽度必须夹回宿主，
   // 否则关闭重开时仍按旧坐标打开、左边或右边落在窗外（#1750）。
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || docked) return;
     const host = rootRef.current?.offsetParent as HTMLElement | null;
     if (!host) return;
     const clampToHost = () => {
@@ -758,36 +799,50 @@ export default function SearchReplacePanel({
     const observer = new ResizeObserver(clampToHost);
     observer.observe(host);
     return () => observer.disconnect();
-  }, [open]);
+  }, [open, docked]);
 
   const style: CSSProperties = {
     position: "absolute",
     display: open ? "flex" : "none",
-    ...(sessionHeight !== null
-      ? { height: sessionHeight }
-      : hits.length > SEARCH_FLOAT_MAX_ROWS
-        ? { height: "auto" }
-        : {}),
-    ...(placement
+    ...(docked
       ? {
-          left: placement.x,
-          top: placement.y,
-          width: placement.width,
+          // 右栏停靠态：右缘锚死（right: 0），宽度由 placement 承载并可缩放。
+          // 保持 absolute——static 会让 8 向手柄的 absolute 定位父漂到外层，
+          // 且 overflow:hidden / 圆角外壳失效。
+          right: 0,
+          top: 0,
+          width: placement?.width ?? "100%",
+          height: "100%",
           transform: "none",
+          zIndex: 41,
         }
-      : defaultPos === "center"
-        ? { left: "50%", top: "50%", transform: "translate(-50%, -50%)" }
-        : defaultPos === "left"
-          ? {
-              left: EDGE_MARGIN,
-              top: "50%",
-              transform: "translateY(-50%)",
-            }
-          : {
-              right: EDGE_MARGIN,
-              top: "50%",
-              transform: "translateY(-50%)",
-            }),
+      : sessionHeight !== null
+        ? { height: sessionHeight }
+        : hits.length > SEARCH_FLOAT_MAX_ROWS
+          ? { height: "auto" }
+          : {}),
+    ...(docked
+      ? null
+      : placement
+        ? {
+            left: placement.x,
+            top: placement.y,
+            width: placement.width,
+            transform: "none",
+          }
+        : defaultPos === "center"
+          ? { left: "50%", top: "50%", transform: "translate(-50%, -50%)" }
+          : defaultPos === "left"
+            ? {
+                left: EDGE_MARGIN,
+                top: "50%",
+                transform: "translateY(-50%)",
+              }
+            : {
+                right: EDGE_MARGIN,
+                top: "50%",
+                transform: "translateY(-50%)",
+              }),
   };
 
   return (
@@ -795,6 +850,7 @@ export default function SearchReplacePanel({
       ref={rootRef}
       className="search-float"
       data-testid="search-float"
+      data-search-float-form={docked ? "right-dock" : "floating"}
       role="dialog"
       aria-label="搜索当前文档"
       style={style}

@@ -1,0 +1,25 @@
+
+    Error Context: test-results/search-float--1850-停靠态下八向缩放与位置三档语义不变；关闭重开不残留停靠态-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "right-dock"
+    Received: null
+
+      3374 |   const right = await hostRight(page);
+      3375 |   await dragHandleTo(page, right - 40, 200);
+    > 3376 |   expect((await dockProbe(page)).form).toBe("right-dock");
+           |                                        ^
+      3377 |
+      3378 |   // 停靠态下八向缩放仍可用：东边右拖变宽，高度不变。
+      3379 |   const before = await float.boundingBox();
+        at /Users/mason/ToHighs/clairis/e2e/search-float.spec.ts:3376:40
+
+    Error Context: test-results/search-float--1850-停靠态下八向缩放与位置三档语义不变；关闭重开不残留停靠态-retry2/error-context.md
+
+
+  2 failed
+    e2e/search-float.spec.ts:3339:1 › #1850 拖到窗格右缘 24px 内吸附为右栏面板，拖离恢复浮窗 ────────────────────────────
+    e2e/search-float.spec.ts:3367:1 › #1850 停靠态下八向缩放与位置三档语义不变；关闭重开不残留停靠态 ───────────────────────────
