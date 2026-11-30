@@ -274,7 +274,9 @@ const RUNTIME_INJECTED = [
  */
 const OPTIONAL_OVERRIDES = [
   "app-text-secondary",
+  "art-border-radius",
   "art-theme",
+  "art-tip-background",
   "callout-bg",
   "callout-border",
   "callout-text",

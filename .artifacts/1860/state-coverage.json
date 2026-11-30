@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "01-hud-visible",
+      "screenshot": ".artifacts/1860/01-hud-visible.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:39:42Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-hud-still-visible-1s",
+      "screenshot": ".artifacts/1860/02-hud-faded.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:39:42Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-volume-no-hud",
+      "screenshot": ".artifacts/1860/03-volume-no-hud.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:39:42Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-touch-hud",
+      "screenshot": ".artifacts/1860/04-touch-hud.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:39:42Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "05-hud-removed",
+      "screenshot": ".artifacts/1860/05-hud-removed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:39:42Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

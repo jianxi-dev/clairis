@@ -299,6 +299,52 @@ export default function VideoPlayer({
   } | null>(null);
   const hoverCloseTimer = useRef<number | null>(null);
 
+  // 亮度手势浮层（#1860）：仅手势改亮度时出现，版式沿用 ArtPlayer notice。
+  const [brightnessHud, setBrightnessHud] = useState<{
+    value: number;
+    visible: boolean;
+  } | null>(null);
+  // HUD 挂进 $player（与 ArtPlayer notice 同容器）：全屏层叠与定位天然一致。
+  const [brightnessHudHost, setBrightnessHudHost] =
+    useState<HTMLElement | null>(null);
+  const brightnessHideTimer = useRef<number | null>(null);
+  const brightnessRemoveTimer = useRef<number | null>(null);
+  // 手势改亮度的标记：wheel / touch 左半置位，由 frame 副作用统一弹浮层
+  const gestureBrightnessRef = useRef(false);
+
+  const clearBrightnessTimers = useCallback(() => {
+    if (brightnessHideTimer.current) {
+      window.clearTimeout(brightnessHideTimer.current);
+      brightnessHideTimer.current = null;
+    }
+    if (brightnessRemoveTimer.current) {
+      window.clearTimeout(brightnessRemoveTimer.current);
+      brightnessRemoveTimer.current = null;
+    }
+  }, []);
+
+  const showBrightnessHud = useCallback(
+    (value: number) => {
+      clearBrightnessTimers();
+      setBrightnessHud({ value, visible: true });
+      // 1.6s 后开始淡出（CSS 过渡 200ms），1.9s 后卸载节点
+      brightnessHideTimer.current = window.setTimeout(() => {
+        setBrightnessHud((prev) => (prev ? { ...prev, visible: false } : prev));
+      }, 1600);
+      brightnessRemoveTimer.current = window.setTimeout(() => {
+        setBrightnessHud(null);
+      }, 1900);
+    },
+    [clearBrightnessTimers],
+  );
+
+  // 手势标记 → 弹浮层：只在手势路径置位，visual 面板滑条不会触发
+  useEffect(() => {
+    if (!gestureBrightnessRef.current) return;
+    gestureBrightnessRef.current = false;
+    showBrightnessHud(frame.brightness);
+  }, [frame.brightness, showBrightnessHud]);
+
   const [showNote, setShowNote] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [noteTime, setNoteTime] = useState(0);
@@ -1190,6 +1236,7 @@ export default function VideoPlayer({
       ],
     });
     artRef.current = art;
+    setBrightnessHudHost(art.template.$player);
     art.muted = isMediaMuted(filePath);
     if (pendingIndexRef.current >= 0) {
       const pending = pendingIndexRef.current;
@@ -1498,6 +1545,9 @@ export default function VideoPlayer({
       const delta = (gestureStartY - y) / 200;
       if (gestureSide === "left") {
         const next = Math.max(0.3, Math.min(2, gestureStartValue + delta));
+        if (next !== frameRef.current.brightness) {
+          gestureBrightnessRef.current = true;
+        }
         applyFrameRef.current({ brightness: next });
       } else {
         art.volume = Math.max(0, Math.min(1, gestureStartValue + delta));
@@ -1760,6 +1810,7 @@ export default function VideoPlayer({
   applyFrameRef.current = applyFrame;
 
   const resetFrame = useCallback(() => {
+    gestureBrightnessRef.current = false;
     setFrame({ rotation: 0, zoom: 1, brightness: 1, panX: 0, panY: 0 });
   }, []);
 
@@ -1774,8 +1825,10 @@ export default function VideoPlayer({
     resetFrame();
   }, [url, resetFrame]);
 
+  useEffect(() => clearBrightnessTimers, [clearBrightnessTimers]);
+
   useEffect(() => {
-    const el = containerRef.current;
+    const el = artRef.current?.template.$player;
     if (!el) return;
     let startZoom = 1;
     const onStart = () => {
@@ -1801,10 +1854,12 @@ export default function VideoPlayer({
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       if (wheelGestureSide(rect, e.clientX) === "left") {
-        setFrame((prev) => ({
-          ...prev,
-          brightness: clampBrightness(prev.brightness + step),
-        }));
+        setFrame((prev) => {
+          const next = clampBrightness(prev.brightness + step);
+          // 到达边界不再残留标记，避免之后拖面板亮度滑条误弹 HUD。
+          if (next !== prev.brightness) gestureBrightnessRef.current = true;
+          return { ...prev, brightness: next };
+        });
       } else {
         const art = artRef.current;
         if (!art) return;
@@ -2298,6 +2353,22 @@ export default function VideoPlayer({
           }}
         />
       )}
+      {brightnessHud &&
+        brightnessHudHost &&
+        createPortal(
+          <div
+            data-testid="brightness-indicator"
+            className="vp-brightness-hud"
+            style={{ opacity: brightnessHud.visible ? 1 : 0 }}
+          >
+            <span data-testid="brightness-indicator-icon">
+              <Icon name="sunBright" size={14} />
+            </span>
+            <span>亮度 {Math.round(brightnessHud.value * 100)}%</span>
+          </div>,
+          brightnessHudHost,
+        )}
+
       {thumb && (
         <div
           data-testid="video-thumb"
