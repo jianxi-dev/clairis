@@ -249,7 +249,12 @@ export default function HeadingFontField({
                       : "text-[var(--app-text)]"
                   }`}
                 >
-                  <span className="truncate">{font.localized}</span>
+                  <span
+                    className="truncate"
+                    style={{ fontFamily: font.family }}
+                  >
+                    {font.localized}
+                  </span>
                 </button>
               </li>
             ))}
