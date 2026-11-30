@@ -80,6 +80,9 @@
   --menu-inset: 5px;
   --menu-shadow: var(--shadow-menu);
   --menu-hover: rgba(0, 0, 0, 0.045);
+  /* 正文字体（#1848）缺省 = 正文栈；显式配置时由 ContentArea/PreviewView 内联覆盖。
+     必须在 :root：放 .cm-editor 等注入容器内侧会遮蔽继承的内联值。 */
+  --type-font-body: var(--type-font-sans);
 }
 
 * {
