@@ -42,6 +42,13 @@
       "assertion": "passed",
       "recorded_at": "2026-11-30T09:33:39.481Z",
       "runner": "unknown@unknown"
+    },
+    {
+      "state": "external-input-focus",
+      "screenshot": ".artifacts/1851/06-outside-input-not-switch.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T09:40:30Z",
+      "runner": "mason@MMBP"
     }
   ]
 }

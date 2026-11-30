@@ -20,14 +20,6 @@ const DOC = [
   "属性面板可以配置。",
 ].join("\n");
 
-const PROP_DOC = `---
-title: 属性面板
-note: 一段普通备注
----
-
-# 属性面板
-`;
-
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto("/", { waitUntil: "networkidle" });
