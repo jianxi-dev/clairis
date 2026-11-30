@@ -1,0 +1,214 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 4 tests using 1 worker
+
+[1/4] e2e/tab-info-popover.spec.ts:527:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 默认色 = 新增弱化档 --app-text-4，且严格比 --app-text-3 更淡
+[2/4] (retries) e2e/tab-info-popover.spec.ts:527:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 默认色 = 新增弱化档 --app-text-4，且严格比 --app-text-3 更淡 (retry #1)
+[3/4] (retries) e2e/tab-info-popover.spec.ts:527:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 默认色 = 新增弱化档 --app-text-4，且严格比 --app-text-3 更淡 (retry #2)
+  1) e2e/tab-info-popover.spec.ts:527:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 默认色 = 新增弱化档 --app-text-4，且严格比 --app-text-3 更淡 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 2
+    + Received  + 2
+
+      Array [
+    -   "rgb(0, 0, 0)",
+    -   "rgb(0, 0, 0)",
+    +   "rgb(139, 143, 150)",
+    +   "rgb(139, 143, 150)",
+      ]
+
+      543 |       els.map((el) => getComputedStyle(el).color),
+      544 |     );
+    > 545 |     expect(colors).toEqual([faint, faint]);
+          |                    ^
+      546 |     expect(colors[0]).not.toBe(text3);
+      547 |
+      548 |     const lighter = await page.evaluate(
+        at /Users/mason/ToHighs/clairis/e2e/tab-info-popover.spec.ts:545:20
+
+    Error Context: test-results/tab-info-popover-信息窗复制图标弱化-d6fd7-text-4，且严格比---app-text-3-更淡/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 2
+    + Received  + 2
+
+      Array [
+    -   "rgb(0, 0, 0)",
+    -   "rgb(0, 0, 0)",
+    +   "rgb(139, 143, 150)",
+    +   "rgb(139, 143, 150)",
+      ]
+
+      543 |       els.map((el) => getComputedStyle(el).color),
+      544 |     );
+    > 545 |     expect(colors).toEqual([faint, faint]);
+          |                    ^
+      546 |     expect(colors[0]).not.toBe(text3);
+      547 |
+      548 |     const lighter = await page.evaluate(
+        at /Users/mason/ToHighs/clairis/e2e/tab-info-popover.spec.ts:545:20
+
+    Error Context: test-results/tab-info-popover-信息窗复制图标弱化-d6fd7-text-4，且严格比---app-text-3-更淡-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 2
+    + Received  + 2
+
+      Array [
+    -   "rgb(0, 0, 0)",
+    -   "rgb(0, 0, 0)",
+    +   "rgb(139, 143, 150)",
+    +   "rgb(139, 143, 150)",
+      ]
+
+      543 |       els.map((el) => getComputedStyle(el).color),
+      544 |     );
+    > 545 |     expect(colors).toEqual([faint, faint]);
+          |                    ^
+      546 |     expect(colors[0]).not.toBe(text3);
+      547 |
+      548 |     const lighter = await page.evaluate(
+        at /Users/mason/ToHighs/clairis/e2e/tab-info-popover.spec.ts:545:20
+
+    Error Context: test-results/tab-info-popover-信息窗复制图标弱化-d6fd7-text-4，且严格比---app-text-3-更淡-retry2/error-context.md
+
+
+[4/4] e2e/tab-info-popover.spec.ts:570:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 真实 hover 复制图标：计算色变亮到 --app-text
+[5/4] (retries) e2e/tab-info-popover.spec.ts:570:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 真实 hover 复制图标：计算色变亮到 --app-text (retry #1)
+[6/4] (retries) e2e/tab-info-popover.spec.ts:570:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 真实 hover 复制图标：计算色变亮到 --app-text (retry #2)
+  2) e2e/tab-info-popover.spec.ts:570:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 真实 hover 复制图标：计算色变亮到 --app-text 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "rgb(0, 0, 0)"
+    Received: "rgb(139, 143, 150)"
+
+      581 |     const text = await resolvedColor(page, "--app-text");
+      582 |
+    > 583 |     expect(await copyPathBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+          |                                                                            ^
+      584 |       faint,
+      585 |     );
+      586 |     expect(await copyFileBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+        at /Users/mason/ToHighs/clairis/e2e/tab-info-popover.spec.ts:583:76
+
+    Error Context: test-results/tab-info-popover-信息窗复制图标弱化-060fc-over-复制图标：计算色变亮到---app-text/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "rgb(0, 0, 0)"
+    Received: "rgb(139, 143, 150)"
+
+      581 |     const text = await resolvedColor(page, "--app-text");
+      582 |
+    > 583 |     expect(await copyPathBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+          |                                                                            ^
+      584 |       faint,
+      585 |     );
+      586 |     expect(await copyFileBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+        at /Users/mason/ToHighs/clairis/e2e/tab-info-popover.spec.ts:583:76
+
+    Error Context: test-results/tab-info-popover-信息窗复制图标弱化-060fc-over-复制图标：计算色变亮到---app-text-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "rgb(0, 0, 0)"
+    Received: "rgb(139, 143, 150)"
+
+      581 |     const text = await resolvedColor(page, "--app-text");
+      582 |
+    > 583 |     expect(await copyPathBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+          |                                                                            ^
+      584 |       faint,
+      585 |     );
+      586 |     expect(await copyFileBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+        at /Users/mason/ToHighs/clairis/e2e/tab-info-popover.spec.ts:583:76
+
+    Error Context: test-results/tab-info-popover-信息窗复制图标弱化-060fc-over-复制图标：计算色变亮到---app-text-retry2/error-context.md
+
+
+[7/4] e2e/tab-info-popover.spec.ts:611:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 复制图形为 copyPath / copyFile，与两套图标源逐字一致
+[8/4] e2e/tab-info-popover.spec.ts:664:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 标题与路径保持左对齐（text-align: left）
+[9/4] (retries) e2e/tab-info-popover.spec.ts:664:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 标题与路径保持左对齐（text-align: left） (retry #1)
+[10/4] (retries) e2e/tab-info-popover.spec.ts:664:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 标题与路径保持左对齐（text-align: left） (retry #2)
+  3) e2e/tab-info-popover.spec.ts:664:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 标题与路径保持左对齐（text-align: left） 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "left"
+    Received: "start"
+
+      676 |       };
+      677 |     });
+    > 678 |     expect(aligns.name).toBe("left");
+          |                         ^
+      679 |     expect(aligns.path).toBe("left");
+      680 |     await shot1856(page, "05-left-aligned");
+      681 |   });
+        at /Users/mason/ToHighs/clairis/e2e/tab-info-popover.spec.ts:678:25
+
+    Error Context: test-results/tab-info-popover-信息窗复制图标弱化-48aa2-标题与路径保持左对齐（text-align-left）/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "left"
+    Received: "start"
+
+      676 |       };
+      677 |     });
+    > 678 |     expect(aligns.name).toBe("left");
+          |                         ^
+      679 |     expect(aligns.path).toBe("left");
+      680 |     await shot1856(page, "05-left-aligned");
+      681 |   });
+        at /Users/mason/ToHighs/clairis/e2e/tab-info-popover.spec.ts:678:25
+
+    Error Context: test-results/tab-info-popover-信息窗复制图标弱化-48aa2-标题与路径保持左对齐（text-align-left）-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "left"
+    Received: "start"
+
+      676 |       };
+      677 |     });
+    > 678 |     expect(aligns.name).toBe("left");
+          |                         ^
+      679 |     expect(aligns.path).toBe("left");
+      680 |     await shot1856(page, "05-left-aligned");
+      681 |   });
+        at /Users/mason/ToHighs/clairis/e2e/tab-info-popover.spec.ts:678:25
+
+    Error Context: test-results/tab-info-popover-信息窗复制图标弱化-48aa2-标题与路径保持左对齐（text-align-left）-retry2/error-context.md
+
+
+  3 failed
+    e2e/tab-info-popover.spec.ts:527:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 默认色 = 新增弱化档 --app-text-4，且严格比 --app-text-3 更淡 
+    e2e/tab-info-popover.spec.ts:570:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 真实 hover 复制图标：计算色变亮到 --app-text 
+    e2e/tab-info-popover.spec.ts:664:3 › 信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3） › 标题与路径保持左对齐（text-align: left） 
+  1 passed (21.2s)
+
+── 口径说明（2026-11-30）──
+本文件是「改动前」红测快照：实现（tokens.css / tokens.ts / editor.css / spec.md）
+已 stash、仅保留新 e2e 时跑 #1856 四例，得 3 failed / 1 passed。
+- 红：默认色断言（旧代码 color = --app-text-3，期望 --app-text-4）
+- 红：hover 断言（同上）
+- 红：标题与路径 text-align（旧代码计算值 "start"，期望 "left"）
+- 绿：复制图形断言（copyPath/copyFile 由 #1181 起已实现，本票不改变图形）
+改动后同四例全绿，见 state-coverage.json（5 态）。

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect, type Locator, type Page } from "@playwright/test";
@@ -436,10 +437,11 @@ test("信息窗宽度取 token 256px，复制图标在时间行右侧且两图�
   );
   expect(pathShapes[0]).not.toBe(pathShapes[1]);
 
-  // A-2.8：两个复制图标计算颜色严格等于弱化 token --app-text-3
+  // A-2.8：两个复制图标默认计算颜色严格等于新增弱化档 --app-text-4
+  //（spec §6：比 --app-text-3 更淡；#1856 起取代 --app-text-3）
   const expectedColor = await page.evaluate(() => {
     const probe = document.createElement("div");
-    probe.style.color = "var(--app-text-3)";
+    probe.style.color = "var(--app-text-4)";
     document.body.appendChild(probe);
     const color = getComputedStyle(probe).color;
     probe.remove();
@@ -502,4 +504,204 @@ test("复制成功 toast：出现、锚定按钮、约 2000ms 自动消失、不
   await page.clock.runFor(600);
   await expect(toast).toHaveCount(0);
   await shot1181(page, "toast-dismissed");
+});
+
+test.describe("信息窗复制图标弱化色 + hover + 图形（#1856 / batch24 4.3）", () => {
+  const ART_1856 = ".artifacts/1856";
+
+  async function shot1856(page: Page, name: string) {
+    mkdirSync(ART_1856, { recursive: true });
+    const file = path.join(ART_1856, `${name}.png`);
+    await page.screenshot({ path: file });
+    execFileSync(
+      "bash",
+      [
+        "scripts/cw-evidence.sh",
+        "record-state",
+        path.resolve(process.cwd(), ART_1856),
+        "--state",
+        name,
+        "--screenshot",
+        file,
+        "--assertion",
+        "passed",
+      ],
+      { stdio: "ignore" },
+    );
+  }
+
+  async function resolvedColor(page: Page, variable: string) {
+    return page.evaluate((name) => {
+      const probe = document.createElement("div");
+      probe.style.color = `var(${name})`;
+      document.body.appendChild(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    }, variable);
+  }
+
+  test("默认色 = 新增弱化档 --app-text-4，且严格比 --app-text-3 更淡", async ({
+    page,
+  }) => {
+    await boot(page, FILE_A);
+    await (await activeTab(page)).hover();
+    const info = page.locator(INFO);
+    await expect(info).toBeVisible({ timeout: 3000 });
+
+    const copyBtns = info
+      .getByTestId("tab-info-time")
+      .locator(".tab-info__copy button");
+    await expect(copyBtns).toHaveCount(2);
+
+    const faint = await resolvedColor(page, "--app-text-4");
+    const text3 = await resolvedColor(page, "--app-text-3");
+    const colors = await copyBtns.evaluateAll((els) =>
+      els.map((el) => getComputedStyle(el).color),
+    );
+    expect(colors).toEqual([faint, faint]);
+    expect(colors[0]).not.toBe(text3);
+
+    const lighter = await page.evaluate(
+      ([a, b]) => {
+        const toLuminance = (value: string) => {
+          const [r, g, blue] = value
+            .match(/\d+(\.\d+)?/g)!
+            .slice(0, 3)
+            .map(Number);
+          const f = (c: number) => {
+            const s = c / 255;
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(blue);
+        };
+        return toLuminance(a) > toLuminance(b);
+      },
+      [faint, text3],
+    );
+    expect(lighter).toBe(true);
+
+    await info.getByTestId("tab-info-name").hover();
+    await shot1856(page, "01-default-faint");
+  });
+
+  test("真实 hover 复制图标：计算色变亮到 --app-text", async ({ page }) => {
+    await boot(page, FILE_A);
+    await (await activeTab(page)).hover();
+    const info = page.locator(INFO);
+    await expect(info).toBeVisible({ timeout: 3000 });
+
+    const timeRow = info.getByTestId("tab-info-time");
+    const copyPathBtn = timeRow.getByTestId("tab-copy-path");
+    const copyFileBtn = timeRow.getByTestId("tab-copy-file");
+
+    const faint = await resolvedColor(page, "--app-text-4");
+    const text = await resolvedColor(page, "--app-text");
+
+    expect(await copyPathBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+      faint,
+    );
+    expect(await copyFileBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+      faint,
+    );
+
+    await copyPathBtn.hover();
+    await expect
+      .poll(() => copyPathBtn.evaluate((el) => getComputedStyle(el).color))
+      .toBe(text);
+    expect(await copyFileBtn.evaluate((el) => getComputedStyle(el).color)).toBe(
+      faint,
+    );
+    await shot1856(page, "02-hover-copy-path");
+
+    await copyFileBtn.hover();
+    await expect
+      .poll(() => copyFileBtn.evaluate((el) => getComputedStyle(el).color))
+      .toBe(text);
+    await shot1856(page, "03-hover-copy-file");
+
+    await page.mouse.move(900, 620);
+    await expect(info).toHaveCount(0, { timeout: 3000 });
+    await (await activeTab(page)).hover();
+    await expect(info).toBeVisible({ timeout: 3000 });
+    await expect
+      .poll(() => copyFileBtn.evaluate((el) => getComputedStyle(el).color))
+      .toBe(faint);
+  });
+
+  test("复制图形为 copyPath / copyFile，与两套图标源逐字一致", async ({
+    page,
+  }) => {
+    await boot(page, FILE_A);
+    await (await activeTab(page)).hover();
+    const info = page.locator(INFO);
+    await expect(info).toBeVisible({ timeout: 3000 });
+
+    const copyBtns = info
+      .getByTestId("tab-info-time")
+      .locator(".tab-info__copy button");
+    const names = await copyBtns.evaluateAll((els) =>
+      els.map((el) => el.querySelector("svg")?.getAttribute("data-icon")),
+    );
+    expect(names).toEqual(["copyPath", "copyFile"]);
+
+    const source = JSON.parse(
+      readFileSync("src-tauri/src/resources/icons.default.json", "utf8"),
+    ) as {
+      items: Array<{
+        key: string;
+        parts?: Array<{ s?: string; d?: string }>;
+        s?: string;
+        d?: string;
+      }>;
+    };
+    const sourceShapes = (key: string) => {
+      const item = source.items.find((entry) => entry.key === key);
+      if (!item) return "";
+      if (item.parts) {
+        return item.parts.map((part) => part.s ?? part.d ?? "").join("|");
+      }
+      return item.s ?? item.d ?? "";
+    };
+    const expectedPath = sourceShapes("copyPath");
+    const expectedFile = sourceShapes("copyFile");
+    expect(expectedPath.length).toBeGreaterThan(0);
+    expect(expectedFile.length).toBeGreaterThan(0);
+
+    const shapes = await copyBtns.evaluateAll((els) =>
+      els.map((el) =>
+        Array.from(el.querySelectorAll("path"))
+          .map((p) => p.getAttribute("d"))
+          .join("|"),
+      ),
+    );
+    expect(shapes).toHaveLength(2);
+    expect(shapes[0]).toBe(expectedPath);
+    expect(shapes[1]).toBe(expectedFile);
+    expect(shapes[0]).not.toBe(shapes[1]);
+
+    await info.locator('[data-path-layer="/Users/mason"]').hover();
+    await shot1856(page, "04-copy-shapes");
+  });
+
+  test("标题与路径保持左对齐（text-align: left）", async ({ page }) => {
+    await boot(page, FILE_A);
+    await (await activeTab(page)).hover();
+    const info = page.locator(INFO);
+    await expect(info).toBeVisible({ timeout: 3000 });
+
+    const aligns = await info.evaluate((el) => {
+      const name = el.querySelector<HTMLElement>(".tab-info__name");
+      const path = el.querySelector<HTMLElement>(".tab-info__path");
+      return {
+        name: name ? getComputedStyle(name).textAlign : null,
+        path: path ? getComputedStyle(path).textAlign : null,
+      };
+    });
+    expect(aligns.name).toBe("left");
+    expect(aligns.path).toBe("left");
+
+    await info.locator('[data-path-layer="/Users/mason/Documents"]').hover();
+    await shot1856(page, "05-left-aligned");
+  });
 });

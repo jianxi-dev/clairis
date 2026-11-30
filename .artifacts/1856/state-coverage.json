@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "01-default-faint",
+      "screenshot": ".artifacts/1856/01-default-faint.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T14:26:21Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-hover-copy-path",
+      "screenshot": ".artifacts/1856/02-hover-copy-path.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T14:26:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-hover-copy-file",
+      "screenshot": ".artifacts/1856/03-hover-copy-file.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T14:26:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-copy-shapes",
+      "screenshot": ".artifacts/1856/04-copy-shapes.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T14:26:29Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "05-left-aligned",
+      "screenshot": ".artifacts/1856/05-left-aligned.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T14:26:31Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
