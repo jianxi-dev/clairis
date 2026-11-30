@@ -97,6 +97,8 @@ const SANITIZE_CONFIG = {
     "data-embed-name",
     "data-embed-src",
     "data-embed-title",
+    // MD 内嵌视频占位：媒体 URL 供 PreviewView 注册到常驻 VideoPlayer（#1863）
+    "data-media-src",
     "data-icon",
   ],
   ALLOW_DATA_ATTR: false,
@@ -183,9 +185,12 @@ marked.use({
       const kind = mediaKindOf(href);
       if (kind === "video" || kind === "audio") {
         // `![](clip.mp4)` 在预览里是播放器，不是一张裂图。
-        const tag = kind === "video" ? "video" : "audio";
-        const preload = kind === "video" ? "auto" : "metadata";
-        return `<figure class="wide"><${tag} controls preload="${preload}" src="${src}"></${tag}>${caption}</figure>`;
+        // 视频走占位容器，由 PreviewView 注册到常驻 VideoPlayer（embedded=true，#1863）；
+        // 音频无独立引擎，保持原生 <audio>。
+        if (kind === "video") {
+          return `<figure class="wide"><div class="preview-media-slot" data-media-kind="video" data-media-src="${src}"></div>${caption}</figure>`;
+        }
+        return `<figure class="wide"><audio controls preload="metadata" src="${src}"></audio>${caption}</figure>`;
       }
       // 非图片引用不再退化成裂图：md / pdf / html / 网页 / 附件卡各有形态。
       const embed = classifyFileEmbed(href);
@@ -894,7 +899,7 @@ function splitAdjacentCalloutQuotes(content: string): string {
     const trimmed = line.trimStart();
     if (/^(```|~~~)/.test(trimmed)) {
       const marker = trimmed.slice(0, 3);
-      fence = fence === marker ? null : fence ?? marker;
+      fence = fence === marker ? null : (fence ?? marker);
     }
     const isHead = fence === null && /^\s{0,3}>\s*\[!/.test(line);
     if (isHead) {
@@ -914,7 +919,9 @@ function convertCallouts(doc: Document): void {
   doc.querySelectorAll("blockquote").forEach((bq) => {
     const children = Array.from(bq.childNodes);
     // 首子元素在 childNodes 里的下标不一定是 0（前后可能有空白文本节点）。
-    const firstIdx = children.findIndex((n) => n.nodeType === Node.ELEMENT_NODE);
+    const firstIdx = children.findIndex(
+      (n) => n.nodeType === Node.ELEMENT_NODE,
+    );
     if (firstIdx < 0) return;
     const first = children[firstIdx] as Element;
     // 非法类型（[!FOO]）：既不渲染成卡片、也不占序号，原 blockquote 保持不动

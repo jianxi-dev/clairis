@@ -63,16 +63,22 @@ async function openDoc(page: Page, mode: "edit" | "preview") {
   await page.evaluate(
     ({ mode }) => {
       const w = window as unknown as BW;
-      w.__biaoyue_openFile__("/tmp/vf/vf.md", "![视频](assets/tiny.mp4)\n", "vf.md");
+      w.__biaoyue_openFile__(
+        "/tmp/vf/vf.md",
+        "![视频](assets/tiny.mp4)\n",
+        "vf.md",
+      );
       w.__biaoyue_store__.getState().setEditorMode(mode);
     },
     { mode },
   );
-  const sel = mode === "preview" ? ".preview-content video" : ".cm-media-widget video";
+  const sel =
+    mode === "preview"
+      ? "[data-media-pane] .art-video-player video"
+      : ".cm-media-widget video";
   await page.locator(sel).first().waitFor({ timeout: 10000 });
   if (mode === "preview") {
-    // 预览态 src 是 HTML 解析直接落的内容属性，两个 setter 拦截都拦不到——
-    // 这里把 media:// 直改成可播放 data URL（mock 环境无 media 处理器）。
+    // #1863：预览态内嵌视频走常驻 VideoPlayer，video.src 由 mock 的 src 重写落 data URL
     await page.evaluate((b64) => {
       const DATA = `data:video/mp4;base64,${b64}`;
       document.querySelectorAll("video").forEach((v) => {
@@ -88,8 +94,7 @@ test("编辑态视频块未播放显示首帧（不黑屏）", async ({ page }) 
   const video = page.locator(".cm-media-widget video").first();
   await expect
     .poll(
-      async () =>
-        video.evaluate((el) => (el as HTMLVideoElement).readyState),
+      async () => video.evaluate((el) => (el as HTMLVideoElement).readyState),
       { timeout: 8000 },
     )
     .toBeGreaterThanOrEqual(2);
@@ -108,11 +113,13 @@ test("编辑态视频块未播放显示首帧（不黑屏）", async ({ page }) 
 
 test("预览态视频块未播放显示首帧（不黑屏）", async ({ page }) => {
   await openDoc(page, "preview");
-  const video = page.locator(".preview-content video").first();
+  // #1863：预览态内嵌视频统一挂 VideoPlayer，首帧由播放器呈现
+  const video = page
+    .locator("[data-media-pane] .art-video-player video")
+    .first();
   await expect
     .poll(
-      async () =>
-        video.evaluate((el) => (el as HTMLVideoElement).readyState),
+      async () => video.evaluate((el) => (el as HTMLVideoElement).readyState),
       { timeout: 8000 },
     )
     .toBeGreaterThanOrEqual(2);

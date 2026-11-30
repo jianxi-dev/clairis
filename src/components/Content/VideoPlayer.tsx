@@ -60,6 +60,10 @@ interface VideoPlayerProps {
   fileKind?: "video" | "audio";
   /** MD 内嵌视频上下文：仅此上下文提供「满页面宽度」档（#1859；全屏全上下文可用） */
   embedded?: boolean;
+  /** 初始播放位置（秒）：悬浮小窗在当前位置续播（#1837） */
+  initialTime?: number;
+  /** 播放位置回报（秒）：宿主据此记录当前源位置供悬浮窗续播（#1837） */
+  onTimeUpdate?: (time: number) => void;
 }
 
 type LoopMode = "none" | "single" | "playlist";
@@ -217,6 +221,8 @@ export default function VideoPlayer({
   url,
   fileKind = "video",
   embedded = false,
+  initialTime = 0,
+  onTimeUpdate,
 }: VideoPlayerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -238,6 +244,14 @@ export default function VideoPlayer({
   useEffect(() => {
     embeddedRef.current = embedded;
   }, [embedded]);
+  const initialTimeRef = useRef(initialTime);
+  useEffect(() => {
+    initialTimeRef.current = initialTime;
+  }, [initialTime]);
+  const onTimeUpdateRef = useRef(onTimeUpdate);
+  useEffect(() => {
+    onTimeUpdateRef.current = onTimeUpdate;
+  }, [onTimeUpdate]);
 
   const [playlist, setPlaylist] = useState<MediaEntry[]>([]);
   const [currentIndex, setCurrentIndex] = useState(-1);
@@ -1291,7 +1305,11 @@ export default function VideoPlayer({
           localStorage.getItem("artplayer_settings") ?? "{}",
         ) as { times?: Record<string, number> };
         const saved = settings.times?.[initialUrl] ?? 0;
-        if (saved >= RESUME_MIN_SECONDS) {
+        const resume = initialTimeRef.current;
+        if (resume > 0) {
+          // 悬浮小窗续播（#1837）：优先于记忆位置，仅 seek 不播放（C-6）。
+          art.currentTime = resume;
+        } else if (saved >= RESUME_MIN_SECONDS) {
           // 记忆位置：仅 seek，不播放（C-6）。
           art.currentTime = saved;
         } else if (fileKind !== "audio") {
@@ -1325,6 +1343,16 @@ export default function VideoPlayer({
 
     art.on("video:error", () => {
       setError("视频加载失败（可能编码不受支持或文件不可访问）");
+    });
+
+    // 播放位置回报（#1837）：宿主记录当前源位置，供悬浮小窗在当前位置续播。
+    art.on("video:timeupdate", () => {
+      const fn = onTimeUpdateRef.current;
+      if (fn) fn(art.currentTime || 0);
+    });
+    art.on("video:seeked", () => {
+      const fn = onTimeUpdateRef.current;
+      if (fn) fn(art.currentTime || 0);
     });
 
     // 双指上下滑动：左半调亮度、右半调音量（移动端/触控板手势）。
@@ -1483,6 +1511,15 @@ export default function VideoPlayer({
     }
     void switchTo(url).catch(() => {});
   }, [url, applyRate, switchTo]);
+
+  // 续播位置更新（#1837）：悬浮小窗订阅到当前位置后 seek（仅 seek，不播放）。
+  useEffect(() => {
+    const art = artRef.current;
+    if (!art) return;
+    if (initialTime <= 0) return;
+    if (Math.abs((art.currentTime || 0) - initialTime) < 0.05) return;
+    art.currentTime = initialTime;
+  }, [initialTime]);
 
   // 媒体类型切换（video ↔ audio）：更新 poster，并收起只对画面有意义的控件
   useEffect(() => {

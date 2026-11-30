@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   renderMarkdown,
@@ -10,7 +11,11 @@ import {
   highlightCodeBlock,
   MAX_PREVIEW_HIGHLIGHT_CHARS,
 } from "../../renderers/highlight";
-import { resolveDocMediaHref, resolveRelativeToDoc } from "../../lib/mediaUrl";
+import {
+  mediaUrlToPath,
+  resolveDocMediaHref,
+  resolveRelativeToDoc,
+} from "../../lib/mediaUrl";
 import { anchorFromGrid, clampPreviewSize } from "../../lib/previewAnchor";
 import {
   isCapabilityEnabled,
@@ -110,9 +115,12 @@ function usePreviewZoom() {
 function MediaPreviewRegistrar({
   filePath,
   fileKind,
+  embedded = false,
 }: {
   filePath: string;
   fileKind: "video" | "audio";
+  /** MD 内嵌视频 → embedded=true（#1863）；独立媒体页签 → false（#1859） */
+  embedded?: boolean;
 }) {
   const placeholderRef = useRef<HTMLDivElement | null>(null);
   // 占位节点重新挂载（页签被移到别的格）时自增，触发下面的 effect 重跑。
@@ -134,17 +142,46 @@ function MediaPreviewRegistrar({
       url: mediaUrlForPath(filePath),
       fileKind,
       paneId,
+      embedded,
     });
     return () => mediaPlayer.minimize(paneId);
-  }, [filePath, fileKind, mountEpoch]);
+  }, [filePath, fileKind, mountEpoch, embedded]);
 
   return (
     <div
       ref={refCallback}
       data-media-preview
-      style={{ width: "100%", height: "100%", minHeight: 200 }}
+      data-media-embedded={embedded ? "true" : "false"}
+      style={{
+        width: "100%",
+        height: "100%",
+        minHeight: 200,
+      }}
     />
   );
+}
+
+/**
+ * MD 内嵌视频占位：把渲染器出的 `.preview-media-slot` 换成常驻 VideoPlayer 的
+ * 注册容器（embedded=true，#1863）。占位自身留在 DOM 里供 MediaPlayerHost
+ * 内嵌分支定位（`data-media-slot` = 所属格 id）。
+ */
+function hydratePreviewMediaSlots(root: HTMLElement): void {
+  root
+    .querySelectorAll<HTMLElement>(".preview-media-slot[data-media-src]")
+    .forEach((slot) => {
+      const src = slot.dataset.mediaSrc ?? "";
+      const filePath = mediaUrlToPath(src);
+      if (!filePath) return;
+      const paneId =
+        slot.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? "";
+      if (!paneId) return;
+      slot.dataset.mediaSlot = paneId;
+      const reactRoot = createRoot(slot);
+      reactRoot.render(
+        <MediaPreviewRegistrar filePath={filePath} fileKind="video" embedded />,
+      );
+    });
 }
 
 export default function PreviewView({
@@ -587,6 +624,7 @@ function ZoomablePreview({
     decoratePreviewHeadings(el);
     wireVideoFirstFrames(el);
     void hydratePreviewEmbeds(el, filePath ?? null);
+    hydratePreviewMediaSlots(el);
   }, [html, filePath]);
 
   // 本地文档链接：点击在本产品打开（open_file_direct → openFile）。

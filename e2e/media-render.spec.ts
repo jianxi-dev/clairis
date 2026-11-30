@@ -90,9 +90,10 @@ test("相对图片解析成 asset:// 再进 img.src", async ({ page }) => {
 
 test("相对视频渲染成播放器，src 走 media://", async ({ page }) => {
   await openPreview(page, "![clip](assets/clip.mp4)\n", "mvid");
-  const video = page.locator(".preview-content video").first();
-  await expect(video).toHaveCount(1);
-  const src = await video.getAttribute("src");
+  // #1863：预览态内嵌视频统一挂 VideoPlayer（ArtPlayer），占位保留原始 media:// src
+  const slot = page.locator(".preview-content [data-media-src]").first();
+  await expect(slot).toHaveCount(1);
+  const src = await slot.getAttribute("data-media-src");
   expect(src?.startsWith("media://")).toBe(true);
   // 不是裂图：markdown 的 ![] 对视频要出播放器，不能落在 img 里
   await expect(page.locator(".preview-content img")).toHaveCount(0);
@@ -179,8 +180,12 @@ test("编辑态：属性块不露成文本，图片正常显示", async ({ page 
 test("文件名带空格：视频仍渲染成播放器，不退化成正文", async ({ page }) => {
   const name = "克里斯 - 每天悬挂100秒丨小改变 大收获 - 001.mp4";
   await openPreview(page, `![${name}](<assets/${name}>)\n`, "mspace");
-  await expect(page.locator(".preview-content video")).toHaveCount(1);
-  const src = await page.locator(".preview-content video").getAttribute("src");
+  await expect(page.locator(".preview-content [data-media-src]")).toHaveCount(
+    1,
+  );
+  const src = await page
+    .locator(".preview-content [data-media-src]")
+    .getAttribute("data-media-src");
   expect(src?.startsWith("media://")).toBe(true);
   expect(src).toContain("%20");
   // 退化的典型症状：整段 markdown 源码变成正文
@@ -188,7 +193,7 @@ test("文件名带空格：视频仍渲染成播放器，不退化成正文", as
   expect(text).not.toContain("![");
 });
 
-test("MD 嵌入视频渲染成带 controls 的 video 并可播放", async ({ page }) => {
+test("MD 嵌入视频渲染成 VideoPlayer 并可播放", async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await installRealVideo(page);
   await page.goto("/", { waitUntil: "networkidle" });
@@ -202,10 +207,17 @@ test("MD 嵌入视频渲染成带 controls 的 video 并可播放", async ({ pag
     );
     win.__biaoyue_store__.getState().setEditorMode("preview");
   });
-  const video = page.locator(".preview-content video");
+  // #1863：内嵌视频统一挂 VideoPlayer（embedded=true）
+  const player = page.locator("[data-media-pane] .art-video-player").first();
+  await expect(player).toBeVisible({ timeout: 10000 });
+  await expect(
+    page.locator("[data-media-pane] .art-control[data-name='width']"),
+  ).toHaveCount(1);
+  // 占位保留原始 media:// src（#1863 注册源）
+  const slot = page.locator(".preview-content [data-media-src]").first();
+  await expect(slot).toHaveAttribute("data-media-src", /media:\/\//);
+  const video = player.locator("video");
   await expect(video).toHaveCount(1);
-  await expect(video).toHaveJSProperty("controls", true);
-  await expect(video).toHaveAttribute("src", /media:\/\//);
 
   await video.evaluate((el: HTMLVideoElement, url: string) => {
     el.src = url;
@@ -424,18 +436,18 @@ test("编辑态视频块：2/3 宽居中、可播放、拖把手调宽、块手�
 
 /**
  * #907 B9：嵌入视频默认宽度 SHALL 为内容区宽的 2/3（容差 ±5%），
- * 编辑态与预览态同档。修复前预览态 `.preview-content video` 是 100%，
- * 断言失败；编辑态早已是 66.67%，作为回归基线一起断言。
+ * 编辑态与预览态同档。#1863 起预览态占位（`.preview-media-slot`）承载 2/3 宽，
+ * 播放器由 MediaPlayerHost 内嵌分支定位到该占位。
  */
 test("MD 嵌入视频默认 2/3 内容区宽（预览态与编辑态）", async ({ page }) => {
   await openPreview(page, "![clip](assets/clip.mp4)\n", "mvidwidth");
 
   const previewRatio = await page.evaluate(() => {
     const fig = document.querySelector(".preview-content figure");
-    const video = document.querySelector(".preview-content video");
-    if (!fig || !video) return 0;
+    const slot = document.querySelector(".preview-content .preview-media-slot");
+    if (!fig || !slot) return 0;
     return (
-      video.getBoundingClientRect().width / fig.getBoundingClientRect().width
+      slot.getBoundingClientRect().width / fig.getBoundingClientRect().width
     );
   });
   expect(Math.abs(previewRatio - 0.667)).toBeLessThanOrEqual(0.05);
@@ -472,12 +484,20 @@ test("图片圆角与视频块一致：预览 border-radius 与编辑 clip-path 
     "![pic](assets/pic.png)\n\n![clip](assets/clip.mp4)\n",
     "mradiuseq",
   );
+  await expect(page.locator(".preview-content img").first()).toBeVisible({
+    timeout: 5000,
+  });
+  await expect(
+    page.locator(".preview-content .preview-media-slot"),
+  ).toHaveCount(1);
 
-  // 预览态：图片四角相同，且等于视频块。
+  // 预览态：图片四角相同，且等于视频块（#1863 起视频块 = 内嵌占位）。
   const preview = await page.evaluate(() => {
     const img = document.querySelector<HTMLElement>(".preview-content img");
-    const video = document.querySelector<HTMLElement>(".preview-content video");
-    if (!img || !video) return null;
+    const slot = document.querySelector<HTMLElement>(
+      ".preview-content .preview-media-slot",
+    );
+    if (!img || !slot) return null;
     const imgStyle = getComputedStyle(img);
     return {
       img: imgStyle.borderRadius,
@@ -487,7 +507,7 @@ test("图片圆角与视频块一致：预览 border-radius 与编辑 clip-path 
         imgStyle.borderBottomLeftRadius,
         imgStyle.borderBottomRightRadius,
       ],
-      video: getComputedStyle(video).borderRadius,
+      video: getComputedStyle(slot).borderRadius,
     };
   });
   expect(preview).not.toBeNull();

@@ -21,8 +21,14 @@ import {
 import { fileTypeOf, type FileTypeKind } from "../../lib/fileType";
 import { parentFolderNameOf, parentPathOf } from "../../lib/railCards";
 import { revealInFinder } from "../../lib/finder";
-import { buildAssetUrl, renderMarkdown, renderTextPreview } from "../../renderers";
+import {
+  buildAssetUrl,
+  renderMarkdown,
+  renderTextPreview,
+} from "../../renderers";
 import { mediaUrlForPath, resolveDocMediaHref } from "../../lib/mediaUrl";
+import VideoPlayer from "../Content/VideoPlayer";
+import { mediaPlayer } from "../Content/mediaPlayerState";
 import { isTauriEnv } from "../../utils/tauri";
 import { pdfThumbOf } from "../../lib/pdfThumb";
 import { log } from "../../utils/log";
@@ -150,6 +156,9 @@ function MediaBody({ path, kind }: { path: string; kind: FileTypeKind }) {
 
 function PreviewVideo({ url, path }: { url: string; path: string }) {
   const [ready, setReady] = useState(false);
+  const [follow, setFollow] = useState<{ url: string; time: number } | null>(
+    null,
+  );
   useEffect(() => {
     let cancelled = false;
     setReady(false);
@@ -163,28 +172,46 @@ function PreviewVideo({ url, path }: { url: string; path: string }) {
     };
   }, [path]);
 
+  // 跟随当前源与播放位置（#1837）：订阅 mediaPlayerState，当前源即本悬浮窗文件时
+  // 取其 url 与 currentTime；源切走或位置未更新时回落到捕获 url 的首帧。
+  useEffect(() => {
+    const sync = () => {
+      const state = mediaPlayer.getState();
+      const current = state.source;
+      if (!current || current.filePath !== path) {
+        setFollow(null);
+        return;
+      }
+      setFollow({ url: current.url, time: state.currentTime });
+    };
+    sync();
+    return mediaPlayer.subscribe(sync);
+  }, [path]);
+
+  if (!ready) {
+    return (
+      <div
+        data-testid="preview-media"
+        data-media-kind="video"
+        className="flex h-full items-center justify-center bg-black"
+      />
+    );
+  }
+
+  const src = follow?.url ?? url;
   return (
     <div
       data-testid="preview-media"
       data-media-kind="video"
       className="flex h-full items-center justify-center bg-black"
     >
-      {ready && (
-        <video
-          src={url}
-          controls
-          preload="auto"
-          onLoadedMetadata={(e) => {
-            const video = e.currentTarget;
-            try {
-              video.currentTime = Math.min(0.1, video.duration || 0.1);
-            } catch {
-              /* 元数据未就绪时忽略（与阅读空间卡片取帧一致） */
-            }
-          }}
-          className="max-h-full max-w-full"
-        />
-      )}
+      <VideoPlayer
+        filePath={path}
+        url={src}
+        fileKind="video"
+        embedded
+        initialTime={follow?.time ?? 0}
+      />
     </div>
   );
 }

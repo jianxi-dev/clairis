@@ -993,6 +993,15 @@
   background: #000;
 }
 
+/* #1863：MD 内嵌视频占位（VideoPlayer 由 MediaPlayerHost 内嵌分支定位到此）。 */
+.preview-content .preview-media-slot {
+  width: 66.67%;
+  max-width: 100%;
+  margin-inline: auto;
+  border-radius: var(--media-radius);
+  background: #000;
+}
+
 .preview-content audio {
   display: block;
   width: 100%;

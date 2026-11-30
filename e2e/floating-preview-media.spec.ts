@@ -252,14 +252,22 @@ test("[#909] 悬浮窗高度收紧、底部动作行图标上下留白 ≤ 刻�
   expect(m.iconBottom).toBeLessThanOrEqual(6);
 });
 
-test("[#899] 视频浮层预览以取帧模式加载", async ({ page }) => {
+test("[#899][#1863] 视频浮层预览挂 VideoPlayer（embedded）", async ({
+  page,
+}) => {
   await boot(page);
   await openPreview(page, "/tmp/fp/movie.mp4");
 
-  const media = page.locator('[data-media-kind="video"]');
+  // #1863：悬浮窗视频统一挂 VideoPlayer（ArtPlayer）embedded 分支
+  const media = page.locator(
+    '[data-testid="preview-media"][data-media-kind="video"]',
+  );
   await expect(media).toBeVisible();
-  const video = media.locator("video");
+  const player = media.locator(".art-video-player");
+  await expect(player).toHaveCount(1);
+  await expect(media.locator(".art-control[data-name='width']")).toHaveCount(1);
+  // 播放器内真实 <video> 已挂（mock 下 src 重写为可播放 data URL）
+  const video = player.locator("video");
   await expect(video).toHaveCount(1);
-  await expect(video).toHaveAttribute("preload", "auto");
-  await expect(video).toHaveJSProperty("controls", true);
+  await expect(video).toHaveJSProperty("controls", false);
 });

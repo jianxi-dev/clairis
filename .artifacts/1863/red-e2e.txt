@@ -1,0 +1,8 @@
+    Error Context: test-results/video-embedded-unify--1837-关闭悬浮窗重开仍等于当前源与当前位置（无旧捕获-url-残留）-retry2/error-context.md
+
+
+  4 failed
+    e2e/video-embedded-unify.spec.ts:127:1 › [#1863] MD 内嵌视频挂 VideoPlayer 且 embedded=true ──────────
+    e2e/video-embedded-unify.spec.ts:150:1 › [#1837] 悬浮窗挂 VideoPlayer embedded=true 且显示当前源 ─────────
+    e2e/video-embedded-unify.spec.ts:173:1 › [#1837] 悬浮窗跟随当前源与播放位置（currentTime > 0.1） ──────────────
+    e2e/video-embedded-unify.spec.ts:238:1 › [#1837] 关闭悬浮窗重开仍等于当前源与当前位置（无旧捕获 url 残留） ───────────────

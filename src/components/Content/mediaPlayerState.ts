@@ -16,6 +16,11 @@ export interface MediaSource {
   fileKind: "video" | "audio";
   /** 媒体所属格的 leaf id。缺省时按文件路径隔离。 */
   paneId?: string;
+  /**
+   * 内嵌上下文（MD 内嵌视频 / 悬浮小窗）→ VideoPlayer embedded=true。
+   * 独立媒体页签为 false（#1859：宽度档仍 embedded-only，全屏全上下文可用）。
+   */
+  embedded?: boolean;
 }
 
 export interface MediaPlayerState {
@@ -27,6 +32,11 @@ export interface MediaPlayerState {
   source: MediaSource | null;
   /** 最近一次 show 的源是否可见（兼容旧调用方/测试） */
   visible: boolean;
+  /**
+   * 最近一次 show 的源的播放位置（秒）。
+   * 悬浮小窗据此在当前位置续播（#1837：不再只取首帧）。
+   */
+  currentTime: number;
 }
 
 export function mediaKey(source: MediaSource): string {
@@ -36,6 +46,7 @@ export function mediaKey(source: MediaSource): string {
 let sources: MediaSource[] = [];
 let visible: Record<string, boolean> = {};
 let lastKey: string | null = null;
+let currentTime = 0;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -74,6 +85,7 @@ export const mediaPlayer = {
       sources = [];
       visible = {};
       lastKey = null;
+      currentTime = 0;
       emit();
       return;
     }
@@ -87,7 +99,16 @@ export const mediaPlayer = {
     visible = nextVisible;
     if (lastKey && !sources.some((s) => mediaKey(s) === lastKey)) {
       lastKey = sources.length ? mediaKey(sources[sources.length - 1]) : null;
+      currentTime = 0;
     }
+    emit();
+  },
+  /** 记录某源播放位置（秒）：供悬浮小窗在当前位置续播（#1837） */
+  setCurrentTime(key: string, time: number) {
+    if (!Number.isFinite(time) || time < 0) return;
+    if (lastKey !== key) return;
+    if (Math.abs(currentTime - time) < 0.05) return;
+    currentTime = time;
     emit();
   },
   getState(): MediaPlayerState {
@@ -99,6 +120,7 @@ export const mediaPlayer = {
       visibility: visible,
       source,
       visible: lastKey ? visible[lastKey] === true : false,
+      currentTime,
     };
   },
   subscribe(fn: () => void): () => void {
