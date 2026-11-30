@@ -146,6 +146,8 @@ export interface AppConfig {
   paneLayout?: string | null;
   /** 左边栏固定隐藏（C3 / D14）：隐藏后箭头热区收起、滑入不唤出；缺省 false */
   railPinHidden?: boolean | null;
+  /** 搜索浮窗悬停预览（D7 / #1852）：默认关；开启后仅结果行左半唤出全文预览卡 */
+  searchHoverPreview?: boolean | null;
   /** AI 视图改写规格（layout-portal 9.1）：持久化到 Rust `aiViewSpec` */
   aiViewSpec?: ViewSpec | null;
   /** 文档属性面板（doc-property-panel P-2） */

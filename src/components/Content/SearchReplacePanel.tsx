@@ -39,6 +39,7 @@ import {
 import { renderInlineWithHit } from "../../renderers/inline";
 import Icon from "../Icon";
 import { useSearchFloatStore } from "../../stores/searchFloat";
+import { useEditorStore } from "../../stores/editorStore";
 import { getEditorView } from "../../editors/editorRef";
 import type { EditorMode, SearchPanelDefaultPos } from "../../types";
 
@@ -445,6 +446,8 @@ export default function SearchReplacePanel({
   );
 
   const canReplace = mode !== "preview";
+  const hoverPreviewEnabled =
+    useEditorStore((s) => s.config.searchHoverPreview) ?? false;
 
   const toggleReplace = () => {
     if (!canReplace) return;
@@ -497,9 +500,35 @@ export default function SearchReplacePanel({
   ) => {
     setSelected(index);
     if (!canReplace || !container) return;
+    if (!hoverPreviewEnabled) {
+      setHover(null);
+      return;
+    }
     const b = container.getBoundingClientRect();
     const r = event.currentTarget.getBoundingClientRect();
     setHoverPos(null);
+    setHover({
+      index,
+      x: r.right + 8,
+      y: r.top,
+      altX: r.left,
+      bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+    });
+  };
+
+  const onHitMouseMove = (
+    event: ReactMouseEvent<HTMLElement>,
+    index: number,
+  ) => {
+    if (!hoverPreviewEnabled) return;
+    const r = event.currentTarget.getBoundingClientRect();
+    // 左半触发：指针 x 小于行宽 50% 才唤出预览卡，右半不唤出。
+    if (event.clientX >= r.left + r.width / 2) {
+      setHover(null);
+      return;
+    }
+    if (hover || !container) return;
+    const b = container.getBoundingClientRect();
     setHover({
       index,
       x: r.right + 8,
@@ -1118,6 +1147,7 @@ export default function SearchReplacePanel({
             }}
             onMouseDown={(event) => event.preventDefault()}
             onMouseEnter={(event) => onHitMouseEnter(event, index)}
+            onMouseMove={(event) => onHitMouseMove(event, index)}
             onMouseLeave={() => setHover(null)}
             onClick={() => {
               setSelected(index);

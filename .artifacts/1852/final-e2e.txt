@@ -1,0 +1,137 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 73 tests using 2 workers
+
+[1/73] e2e/search-hover-preview.spec.ts:148:1 › 默认关：指针在结果行左半与右半都不弹预览卡
+[2/73] e2e/search-float.spec.ts:192:1 › ⌘F 打开浮窗：300×460，Esc 关闭无残留、再按重开，内置搜索面板不出现
+[3/73] e2e/search-float.spec.ts:213:1 › 浮窗壳计算样式与悬浮预览窗一致：surface 底、1px 描边、8px 圆角、投影
+[4/73] e2e/search-hover-preview.spec.ts:165:1 › 设置开启后：指针在左半弹预览卡，右半不弹
+[5/73] e2e/search-float.spec.ts:237:1 › 输入中文关键词即时显示命中计数与结果行
+[6/73] e2e/search-hover-preview.spec.ts:185:1 › 开启后右半不弹、移回左半重新弹（同一行内左右切换）
+[7/73] e2e/search-float.spec.ts:252:1 › 预览态：⌘F 搜索可用，且本票无替换行
+[8/73] e2e/search-hover-preview.spec.ts:205:1 › 关闭开关后：左半不再弹、无残留预览卡
+[9/73] e2e/search-float.spec.ts:265:1 › 设置默认位置为右侧后 ⌘F 停靠窗格右侧
+[10/73] e2e/search-float.spec.ts:281:1 › 拖拽手柄移动后，关闭再开保持在拖后位置
+[11/73] e2e/search-float.spec.ts:304:1 › 8 向缩放：四边与四角拖拽改变尺寸并钳到最小 280×240，会话内记忆
+[12/73] e2e/search-float.spec.ts:372:1 › 南边拖出窗格底部不跳变：北边锚死、南边贴底、不瞬移到顶部
+[13/73] e2e/search-float.spec.ts:403:1 › 双行结果：定位行 + 序位 1/N + 两行上下文高亮
+[14/73] e2e/search-float.spec.ts:422:1 › 命中分布条：点击第 3 刻度跳转第 3 处
+[15/73] e2e/search-float.spec.ts:436:1 › ↓↓ 换选：第 3 行 回车，第 1/2 行 ⌘1/⌘2
+[16/73] e2e/search-float.spec.ts:449:1 › Enter 定位选中行：编辑器出现选区
+[17/73] e2e/search-float.spec.ts:459:1 › ⌘2 直达第 2 项，不触发全局卡片直开
+[18/73] e2e/search-float.spec.ts:471:1 › 关闭浮窗后 ⌘2 归还全局：无局部响应且工作区不变
+[19/73] e2e/search-float.spec.ts:583:1 › #1117 ⌘1~9 滚动重绑可视前 9 行：重绑、第 10 行无键位、按键落点、键位列常驻
+[20/73] e2e/search-float.spec.ts:673:1 › ⇄ 展开替换行（替换输入框 + 逐个/全部替换），再点收起
+[21/73] e2e/search-float.spec.ts:700:1 › 替换模式结果行无内联 diff（无 del/ins），替换仍生效；普通搜索同样无 diff
+[22/73] e2e/search-float.spec.ts:733:1 › 结果行交替背景色：相邻行不同、当前命中覆盖交替底色
+[23/73] e2e/search-float.spec.ts:759:1 › 逐个替换当前命中后自动前进到下一处，文档文本变化
+[24/73] e2e/search-float.spec.ts:785:1 › 全部替换一次事务完成并计数，Ctrl+Z 一次全部还原
+[25/73] e2e/search-float.spec.ts:917:1 › 普通搜索态与替换模式悬停均弹全文预览卡，预览态不弹
+[26/73] e2e/search-float.spec.ts:963:1 › 预览态 ⌘F：替换切换按钮可见但禁用、无替换行
+[27/73] e2e/search-float.spec.ts:995:1 › 分栏：B 格浮窗点击行定位到 B 格、A 格不动；⌘N 直达后 回车 跟随并定位
+[28/73] e2e/search-float.spec.ts:1084:1 › 状态栏：打开即显示快捷键说明，离开失焦约 2 秒隐藏，悬停恢复
+[29/73] e2e/search-float.spec.ts:1113:1 › 结果行预览态渲染：加粗/行内代码语义标签，源码符号不出现，命中 mark 包裹
+[30/73] e2e/search-float.spec.ts:1136:1 › 结果行命中在行内代码内部时 mark 包裹命中子串
+[31/73] e2e/search-float.spec.ts:1202:1 › #1056 结果行与悬浮预览预览态渲染：零源码标记、保留 mark、行内语义（A-18.1/2）
+[32/73] e2e/search-float.spec.ts:1283:1 › #1056 链接与图片：结果行与悬浮预览均无源码括号，语义标签 + 命中保留
+[33/73] e2e/search-float.spec.ts:1319:1 › #1056 删除线与任务列表：结果行与悬浮预览均无 ~~ 与 [ ] 源码符号
+[34/73] e2e/search-float.spec.ts:1356:1 › #1056/#1115 表格：结果行摘要文本化（无竖线/对齐行），悬浮预览仍为表格
+[35/73] e2e/search-float.spec.ts:1477:1 › 外框/顶栏/状态栏与阅读空间文件卡片悬浮窗同构：边框 1px、圆角 8px、分隔条 1px
+[36/73] (retries) e2e/search-float.spec.ts:1477:1 › 外框/顶栏/状态栏与阅读空间文件卡片悬浮窗同构：边框 1px、圆角 8px、分隔条 1px (retry #1)
+[37/73] (retries) e2e/search-float.spec.ts:1477:1 › 外框/顶栏/状态栏与阅读空间文件卡片悬浮窗同构：边框 1px、圆角 8px、分隔条 1px (retry #2)
+  1) e2e/search-float.spec.ts:1477:1 › 外框/顶栏/状态栏与阅读空间文件卡片悬浮窗同构：边框 1px、圆角 8px、分隔条 1px ───────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "12px"
+    Received: "8px"
+
+      1500 |   expect(f.borderWidth).toBe(p.borderWidth);
+      1501 |   expect(f.borderColor).toBe(p.borderColor);
+    > 1502 |   expect(f.radius).toBe(p.radius);
+           |                    ^
+      1503 |   expect(f.background).toBe(p.background);
+      1504 |
+      1505 |   const handle = float.locator('[data-testid="search-float-handle"]');
+        at /Users/mason/ToHighs/clairis/e2e/search-float.spec.ts:1502:20
+
+    Error Context: test-results/search-float-外框-顶栏-状态栏与阅读空间文件卡片悬浮窗同构：边框-1px、圆角-8px、分隔条-1px/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "12px"
+    Received: "8px"
+
+      1500 |   expect(f.borderWidth).toBe(p.borderWidth);
+      1501 |   expect(f.borderColor).toBe(p.borderColor);
+    > 1502 |   expect(f.radius).toBe(p.radius);
+           |                    ^
+      1503 |   expect(f.background).toBe(p.background);
+      1504 |
+      1505 |   const handle = float.locator('[data-testid="search-float-handle"]');
+        at /Users/mason/ToHighs/clairis/e2e/search-float.spec.ts:1502:20
+
+    Error Context: test-results/search-float-外框-顶栏-状态栏与阅读空间文件卡片悬浮窗同构：边框-1px、圆角-8px、分隔条-1px-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "12px"
+    Received: "8px"
+
+      1500 |   expect(f.borderWidth).toBe(p.borderWidth);
+      1501 |   expect(f.borderColor).toBe(p.borderColor);
+    > 1502 |   expect(f.radius).toBe(p.radius);
+           |                    ^
+      1503 |   expect(f.background).toBe(p.background);
+      1504 |
+      1505 |   const handle = float.locator('[data-testid="search-float-handle"]');
+        at /Users/mason/ToHighs/clairis/e2e/search-float.spec.ts:1502:20
+
+    Error Context: test-results/search-float-外框-顶栏-状态栏与阅读空间文件卡片悬浮窗同构：边框-1px、圆角-8px、分隔条-1px-retry2/error-context.md
+
+
+[38/73] e2e/search-float.spec.ts:1530:1 › 状态栏隐藏后残留占位高度为 0，悬停恢复且仍贴底
+[39/73] e2e/search-float.spec.ts:1574:1 › 缩放后状态栏贴底：默认 300 与缩小一档间距 0
+[40/73] e2e/search-float.spec.ts:1609:1 › 窗口缩放后状态栏仍贴底（间距 0）
+[41/73] e2e/search-float.spec.ts:1723:1 › #1055 上下键换选：高亮行移动、徽标为键帽回车图标、回车定位（A-17.1/2/3）
+[42/73] e2e/search-float.spec.ts:1775:1 › #1055 无命中与换词不留残留高亮
+[43/73] e2e/search-float.spec.ts:1805:1 › #1055 悬停结果行等价 ↑↓：高亮与徽标跟随，且不触发定位（A-2.4）
+[44/73] e2e/search-float.spec.ts:1827:1 › #1055 Enter 定位后焦点留在浮窗，↑↓ 继续换选（A-2.5）
+[45/73] e2e/search-float.spec.ts:1856:1 › #1055 Enter 把当前命中滚动到编辑器可视区（A-2.6）
+[46/73] e2e/search-float.spec.ts:1959:1 › #1057 结果容器 9 行上限 + 滚动时快捷键列常驻 + 清空复位（A-19.1/2/3）
+[47/73] e2e/search-float.spec.ts:2044:1 › #1057 长 token 与超宽行内容都不撑出横向滚动，键列恒在视口内
+[48/73] e2e/search-float.spec.ts:2158:1 › #1058 默认宽度 300（A-20.1）
+[49/73] e2e/search-float.spec.ts:2171:1 › #1058 窄视口 360：宽度受控、无横向溢出、控件不被裁剪（A-20.2）
+[50/73] e2e/search-float.spec.ts:2187:1 › #1058 窄视口 320 + 替换行：控件在浮窗内且关闭可点（A-20.2）
+[51/73] e2e/search-float.spec.ts:2215:1 › #1054 A-1.1/A-1.2 顶栏含「搜索和替换」文本节点，关闭钮是顶栏最后一个子节点
+[52/73] e2e/search-float.spec.ts:2254:1 › #1054 A-1.3/A-1.4 状态栏文案精确等于目标串且不含「（局部 · 浮窗内）」
+[53/73] e2e/search-float.spec.ts:2265:1 › #1054 A-1.5 关键词非空出现一键清空钮，点击后清空且浮窗保持打开
+[54/73] e2e/search-float.spec.ts:2293:1 › #1054 A-1.6/A-1.7/A-1.8 结果定位行 / 上下文片段 / 快捷键徽标字号各上调一档（11/12/11px）
+[55/73] e2e/search-float.spec.ts:2325:1 › #1058 默认 300 宽度下状态栏贴底（A-16.1 交叉复核）
+[56/73] e2e/search-float.spec.ts:2365:1 › #1115 表格块摘要文本化：无竖线、单元格顺序可读、mark 落在命中上（A-1.1/A-1.3）
+[57/73] e2e/search-float.spec.ts:2386:1 › #1115 普通段落摘要与高亮不受清洗影响（A-1.3）
+[58/73] e2e/search-float.spec.ts:2404:1 › #1115 选中行行尾为 ↵ 且键位列无底色（A-1.2/A-1.4）
+[59/73] e2e/search-float.spec.ts:2473:1 › #1116 替换框清除按钮：非空出现，点击清空且焦点留在替换框、浮窗不关（A-2.2/D3）
+[60/73] e2e/search-float.spec.ts:2527:1 › #1116 两行输入框与替换按钮等高且等于 --sf-ctrl-height（A-2.1/D4）
+[61/73] e2e/search-float.spec.ts:2562:1 › #1116 浮窗顶栏高度与文件卡片悬浮窗顶栏一致，关闭图标同一套（A-2.1/D4）
+[62/73] e2e/search-float.spec.ts:2659:1 › #1118 关开浮窗后首次悬停即出全文预览卡（A-4.1）
+[63/73] e2e/search-float.spec.ts:2683:1 › #1118 结果窗高度随命中内容自适应：3 处 3 行、12 处 9 行上限（A-4.2/A-4.4）
+[64/73] e2e/search-float.spec.ts:2710:1 › #1118 拖拽高度仅会话内记忆：同周期保持、重开回自适应（A-4.3）
+[65/73] e2e/search-float.spec.ts:2783:1 › #1119 ⌘N 一步直达：选中可见第 3 行并滚动定位高亮（A-5.1/A-5.2/A-5.3）
+[66/73] e2e/search-float.spec.ts:2854:1 › #1119 分栏 ⌘N 一步定位落在浮窗所属窗格，另一格不动
+[67/73] e2e/search-float.spec.ts:2921:1 › #1119 预览态 ⌘N 定位：滚动预览内容到命中
+[68/73] e2e/search-float.spec.ts:2954:1 › #1119 源码态 ⌘N 定位：编辑器滚动并高亮
+[69/73] e2e/search-float.spec.ts:3096:1 › #1146 预览态第一处命中在视口内：⌘5 落点为第 5 处命中
+[70/73] e2e/search-float.spec.ts:3130:1 › #1146 带前导填充：⌘5 后再 ⌘9，落点跟随第 9 处
+[71/73] e2e/search-float.spec.ts:3158:1 › #1146 Enter 与点击同走序数：落点随选中 / 点击变化
+[72/73] e2e/search-float.spec.ts:3190:1 › 标题栏左端拖动是移动不是缩放；边框与角仍可缩放（#1745）
+[73/73] e2e/search-float.spec.ts:3240:1 › 窗口收窄后浮窗夹回窗格，重开不越界（#1750）
+[74/73] e2e/search-float.spec.ts:3364:1 › #1850 拖到窗格右缘 24px 内吸附为右栏面板，拖离恢复浮窗
+[75/73] e2e/search-float.spec.ts:3392:1 › #1850 停靠态下八向缩放与位置三档语义不变；关闭重开不残留停靠态
+  1 failed
+    e2e/search-float.spec.ts:1477:1 › 外框/顶栏/状态栏与阅读空间文件卡片悬浮窗同构：边框 1px、圆角 8px、分隔条 1px ────────────────
+  72 passed (1.8m)

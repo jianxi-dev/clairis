@@ -776,6 +776,8 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const searchPanel = useEditorStore((s) => s.config.searchPanel);
   const searchPanelPos: SearchPanelDefaultPos =
     searchPanel?.defaultPos ?? "center";
+  const searchHoverPreview =
+    useEditorStore((s) => s.config.searchHoverPreview) ?? false;
   const rouletteSectors = useEditorStore(
     (s) => s.config.rouletteSectors ?? null,
   );
@@ -2458,6 +2460,27 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                     );
                   })}
                 </div>
+                <label className="mt-4 flex cursor-pointer items-start gap-2">
+                  <input
+                    type="checkbox"
+                    data-testid="search-hover-preview"
+                    checked={searchHoverPreview}
+                    onChange={(e) => {
+                      setConfig({ searchHoverPreview: e.target.checked });
+                      void saveAppConfig();
+                    }}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block text-sm text-[var(--app-text)]">
+                      悬停预览
+                    </span>
+                    <span className="block text-xs text-[var(--app-text-3)]">
+                      开启后，指针放在结果行左半（行宽 50%
+                      以左）唤出全文预览卡；右半不唤出。默认关闭
+                    </span>
+                  </span>
+                </label>
               </section>
             </div>
           )}

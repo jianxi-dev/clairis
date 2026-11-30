@@ -99,6 +99,10 @@ pub struct AppConfig {
     /// `default` + `skip_serializing_if` 让老配置仍能读、新配置不多出空字段。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rail_pin_hidden: Option<bool>,
+    /// 搜索浮窗悬停预览（D7 / #1852）：默认关；开启后仅结果行左半唤出全文预览卡。
+    /// `default` + `skip_serializing_if` 让老配置仍能读、新配置不多出空字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_hover_preview: Option<bool>,
     /// 文档属性面板（doc-property-panel P-2）：显示样式 / 预览编辑默认档 / 新建默认显隐。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub property_bar: Option<PropertyBar>,
@@ -296,6 +300,7 @@ impl Default for AppConfig {
             heading_fonts: None,
             body_font: None,
             rail_pin_hidden: None,
+            search_hover_preview: None,
             property_bar: None,
             search_panel: None,
             prop_templates: None,
@@ -1078,6 +1083,7 @@ fn nested_defaults() -> Value {
         "rouletteForm": null,
         "noticeDuration": null,
         "railPinHidden": null,
+        "searchHoverPreview": null,
         "iconLabel": null,
         "paneLayout": null,
         "bodyFont": null
@@ -1957,6 +1963,35 @@ mod tests {
     }
 
     #[test]
+    fn search_hover_preview_round_trips_and_defaults_for_old_configs() {
+        let dir = temp_base("search_hover_preview");
+        let base = dir.path();
+
+        write_user(base, r#"{"theme":"dark"}"#);
+        assert_eq!(load_config_at(base).unwrap().search_hover_preview, None);
+
+        let mut config = AppConfig::default();
+        config.search_hover_preview = Some(true);
+        save_config_at(base, &config).unwrap();
+        let user = read_user(base);
+        assert!(
+            user.contains("searchHoverPreview"),
+            "user 层应含 searchHoverPreview: {user}"
+        );
+        assert_eq!(
+            load_config_at(base).unwrap().search_hover_preview,
+            Some(true)
+        );
+
+        config.search_hover_preview = Some(false);
+        save_config_at(base, &config).unwrap();
+        assert_eq!(
+            load_config_at(base).unwrap().search_hover_preview,
+            Some(false)
+        );
+    }
+
+    #[test]
     fn preview_settings_round_trips_and_defaults_for_old_configs() {
         let dir = temp_base("preview");
         let base = dir.path();
@@ -2816,13 +2851,14 @@ mod tests {
     fn patch_accepts_skip_serializing_option_keys() {
         // bug #1472：skip_serializing_if 字段不进 default 序列化，曾缺失于补丁边界。
         // 值均取自 validate_config 的合法取值。
-        let cases: [(&str, Value); 8] = [
+        let cases: [(&str, Value); 9] = [
             ("rouletteSectors", serde_json::json!(["format"])),
             ("defaultSavePath", serde_json::json!("/tmp/docs")),
             ("rouletteHotkey", serde_json::json!("Mod+Shift+Space")),
             ("rouletteForm", serde_json::json!("hub")),
             ("noticeDuration", serde_json::json!(3.0)),
             ("railPinHidden", serde_json::json!(true)),
+            ("searchHoverPreview", serde_json::json!(true)),
             ("iconLabel", serde_json::json!("auto")),
             ("paneLayout", serde_json::json!("{\"left\":true}")),
         ];
