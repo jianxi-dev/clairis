@@ -82,6 +82,7 @@ export const APP_FALLBACK_COMMANDS: Record<string, string> = {
   "local-doc-menu-pick": "doc-menu-pick",
   "local-tag-menu-pick": "tag-menu-pick",
   "local-search-row-pick": "search-row-pick",
+  "local-search-arrow": "search-arrow",
 };
 
 /** 由 `FALLBACK_SHORTCUTS` + 静态命令映射构造键位项（纯浏览器回落用）。 */

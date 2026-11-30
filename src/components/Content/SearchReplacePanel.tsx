@@ -54,6 +54,8 @@ const BLOCK_TYPE_LABELS: Record<string, string> = {
 
 /** 与 shortcuts.ts 的 local-search-row-pick 条目一致。 */
 const LOCAL_CONTEXT = "搜索浮窗打开且焦点在浮窗内";
+/** 与 shortcuts.ts 的 local-search-arrow 条目一致。 */
+const FRONT_CONTEXT = "搜索浮窗打开且前台可见";
 
 const EDGE_MARGIN = 24;
 const DRAG_THRESHOLD_PX = 3;
@@ -595,6 +597,41 @@ export default function SearchReplacePanel({
       document.removeEventListener("focusin", onFocusIn);
     };
   }, [open]);
+
+  // 浮窗在前台（打开且所属窗格可见）时注册 ↑↓ 换选上下文：焦点在编辑器 /
+  // 预览面也能换选；焦点回到浮窗输入框即归还（光标 / 输入历史归输入框）。
+  useEffect(() => {
+    if (!open) return;
+    const off = activateLocalContext(FRONT_CONTEXT);
+    return off;
+  }, [open]);
+
+  // 浮窗前台时，焦点在编辑器 / 预览面的 ↑↓ 也换选（#1851）。
+  // 仅拦截「浮窗打开 + 所属窗格可见 + 焦点不在浮窗内」的 ↑↓；输入框内放行
+  // （光标移动 / 输入历史归输入框），浮窗关闭即随 effect 解绑，零残留。
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      const root = rootRef.current;
+      if (!root) return;
+      // 焦点在浮窗内（含输入框）：根节点 capture 已处理，此处不重复拦截。
+      if (root.contains(document.activeElement)) return;
+      const pane = root.closest("[data-pane-id]") as HTMLElement | null;
+      // 所属窗格不可见（全屏让位 / 沉浸隐藏）时浮窗不在前台，不拦截。
+      if (!pane || pane.offsetParent === null) return;
+      if (hits.length === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSelected((s) =>
+        event.key === "ArrowDown"
+          ? Math.min(hits.length - 1, s + 1)
+          : Math.max(0, s - 1),
+      );
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open, hits.length]);
 
   // 浮窗根节点 capture 拦截：⌘1~9 直达、↑↓ 换选、Enter 定位、Esc 关闭，
   // stopPropagation 使全局「卡片直开 ⌘1–9」等 window 冒泡监听收不到。

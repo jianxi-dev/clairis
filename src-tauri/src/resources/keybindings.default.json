@@ -814,6 +814,20 @@
       "implemented": true,
       "remappable": true,
       "context": "搜索浮窗打开且焦点在浮窗内"
+    },
+    {
+      "id": "local-search-arrow",
+      "keys": {
+        "local": "↑/↓"
+      },
+      "command": "search-arrow",
+      "kind": "chord",
+      "family": "local",
+      "label": "搜索结果换选",
+      "core": false,
+      "implemented": true,
+      "remappable": true,
+      "context": "搜索浮窗打开且前台可见"
     }
   ]
 }

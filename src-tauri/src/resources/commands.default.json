@@ -552,6 +552,12 @@
       "label": "搜索结果直选",
       "icon": "enterKey",
       "scope": "pane"
+    },
+    {
+      "id": "search-arrow",
+      "label": "搜索结果换选",
+      "icon": "enterKey",
+      "scope": "pane"
     }
   ]
 }
