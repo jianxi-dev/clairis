@@ -39,6 +39,10 @@ pub struct AppConfig {
     /// 内嵌文件滚动定格（D10 / B5b）：文档级 view-state，键 = `文档路径\u0000内嵌路径`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embed_scroll_positions: Option<HashMap<String, ScrollPosition>>,
+    /// 视频播放列表（#1858）：键 = 媒体所在目录，值 = 用户增删后的有序条目。
+    /// 派生状态（state 层），不是用户可配置项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_playlists: Option<HashMap<String, Vec<MediaPlaylistEntry>>>,
     /// 核心能力开关：只记录被关闭的能力，缺省即全开（spec X-3）。
     pub capabilities: Option<HashMap<String, bool>>,
     /// 扩展包启用态（extension-package-v2 D5）：键 = 包 id。
@@ -268,6 +272,18 @@ pub struct ScrollPosition {
     pub content_height: f64,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaPlaylistEntry {
+    pub path: String,
+    pub name: String,
+    /// video / audio / subtitle（与 `list_media_in_dir` 返回的 kind 一致）。
+    pub kind: String,
+    /// 字幕目标stem；非字幕条目为空。
+    #[serde(default)]
+    pub target: String,
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -319,6 +335,7 @@ impl Default for AppConfig {
             recent_files: Some(Vec::new()),
             scroll_positions: Some(HashMap::new()),
             embed_scroll_positions: Some(HashMap::new()),
+            media_playlists: Some(HashMap::new()),
             capabilities: Some(HashMap::new()),
             extensions: HashMap::new(),
         }
@@ -485,6 +502,7 @@ fn settings_value(config: &AppConfig) -> Result<Value, AppError> {
         map.remove("recentFiles");
         map.remove("scrollPositions");
         map.remove("embedScrollPositions");
+        map.remove("mediaPlaylists");
     }
     Ok(value)
 }
@@ -498,10 +516,13 @@ fn state_value(config: &AppConfig) -> Result<Value, AppError> {
     let embed_scroll_positions =
         serde_json::to_value(config.embed_scroll_positions.clone().unwrap_or_default())
             .map_err(|e| json_err("embedScrollPositions", e))?;
+    let media_playlists = serde_json::to_value(config.media_playlists.clone().unwrap_or_default())
+        .map_err(|e| json_err("mediaPlaylists", e))?;
     Ok(serde_json::json!({
         "recentFiles": recent_files,
         "scrollPositions": scroll_positions,
         "embedScrollPositions": embed_scroll_positions,
+        "mediaPlaylists": media_playlists,
     }))
 }
 
@@ -512,7 +533,12 @@ fn effective_config(
 ) -> Result<AppConfig, AppError> {
     let mut merged = merge_json(&defaults, user.as_ref().unwrap_or(&Value::Null));
     if let (Value::Object(map), Some(Value::Object(state))) = (&mut merged, state) {
-        for key in ["recentFiles", "scrollPositions", "embedScrollPositions"] {
+        for key in [
+            "recentFiles",
+            "scrollPositions",
+            "embedScrollPositions",
+            "mediaPlaylists",
+        ] {
             if let Some(value) = state.get(key) {
                 map.insert(key.to_string(), value.clone());
             }
@@ -1119,7 +1145,12 @@ fn known_config_keys() -> &'static serde_json::Map<String, Value> {
 }
 
 /// 派生状态键：由应用维护，补丁边界一律拒绝（design §D1）。
-const STATE_ONLY_KEYS: &[&str] = &["recentFiles", "scrollPositions", "embedScrollPositions"];
+const STATE_ONLY_KEYS: &[&str] = &[
+    "recentFiles",
+    "scrollPositions",
+    "embedScrollPositions",
+    "mediaPlaylists",
+];
 
 /// 补丁写边界校验（design §D1）：补丁键必须落在已知键集的对应层级内，
 /// 未知键返回列出完整键路径的结构化错误；state 专属键单独拒绝。
@@ -1237,7 +1268,7 @@ pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 | --- | --- | --- |
 | defaults | `defaults/settings.json` | 代码默认值，首次运行生成 |
 | user | `user/settings.json` | 用户设置，`patch_config` 写这里 |
-| state | `state/state.json` | 派生状态（recentFiles / scrollPositions / embedScrollPositions），不归 patch 管 |
+| state | `state/state.json` | 派生状态（recentFiles / scrollPositions / embedScrollPositions / mediaPlaylists），不归 patch 管 |
 | snapshots | `snapshots/settings-*.json` | 每次写入前的 user 层副本，保留最新 10 份 |
 
 ## 可用工具
@@ -1557,9 +1588,56 @@ mod tests {
             !user.contains("scrollPositions"),
             "user 层不应含 scrollPositions: {user}"
         );
+        assert!(
+            !user.contains("mediaPlaylists"),
+            "user 层不应含 mediaPlaylists: {user}"
+        );
         let state = std::fs::read_to_string(state_path(base)).unwrap();
         assert!(state.contains("recentFiles"));
         assert_eq!(load_config_at(base).unwrap().recent_files.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn media_playlists_round_trip_through_state_only() {
+        let dir = temp_base("media_playlist");
+        let base = dir.path();
+        let mut config = AppConfig::default();
+        config.media_playlists = Some(HashMap::from([(
+            "/tmp/movies".to_string(),
+            vec![MediaPlaylistEntry {
+                path: "/tmp/movies/ep2.mp4".into(),
+                name: "ep2.mp4".into(),
+                kind: "video".into(),
+                target: String::new(),
+            }],
+        )]));
+
+        save_config_at(base, &config).unwrap();
+
+        let user = read_user(base);
+        assert!(
+            !user.contains("mediaPlaylists"),
+            "mediaPlaylists 是派生状态，不得进 user 层: {user}"
+        );
+        let state = std::fs::read_to_string(state_path(base)).unwrap();
+        assert!(state.contains("mediaPlaylists"));
+        let loaded = load_config_at(base).unwrap();
+        let list = loaded
+            .media_playlists
+            .expect("state 层应带回 mediaPlaylists");
+        assert_eq!(list.get("/tmp/movies").map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn media_playlists_patch_is_rejected_as_state_only() {
+        let dir = temp_base("media_playlist_patch");
+        let base = dir.path();
+        let err = apply_patch_at(
+            base,
+            &serde_json::json!({"mediaPlaylists": {"/tmp/movies": []}}),
+        )
+        .unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
     }
 
     #[test]

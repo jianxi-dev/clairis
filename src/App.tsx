@@ -108,7 +108,7 @@ function App() {
   const settingsReturnRef = useRef<Scene>("workspace");
 
   // Init config loading + theme on mount
-  const { setTheme, scheduleSave } = useConfig();
+  const { setTheme, scheduleSave, scheduleSaveDerived } = useConfig();
   useEffect(() => {
     installWidthProbe();
   }, []);
@@ -1150,9 +1150,21 @@ function App() {
   // Persist scroll positions after each update (A-9; switch/close flushes via saveAppConfig)
   const scrollPositions = useStore((s) => s.scrollPositions);
   const embedScrollPositions = useStore((s) => s.embedScrollPositions);
+  const mediaPlaylists = useStore((s) => s.mediaPlaylists);
+  const derivedFirstRunRef = useRef(true);
   useEffect(() => {
-    scheduleSave();
-  }, [scrollPositions, embedScrollPositions, scheduleSave]);
+    // 挂载首跑只记录、不落盘：此刻派生状态还是初始值，写盘只会多一份快照。
+    if (derivedFirstRunRef.current) {
+      derivedFirstRunRef.current = false;
+      return;
+    }
+    scheduleSaveDerived();
+  }, [
+    scrollPositions,
+    embedScrollPositions,
+    mediaPlaylists,
+    scheduleSaveDerived,
+  ]);
 
   // ── Window close: capture scroll positions and flush config before close (A-9) ──
 

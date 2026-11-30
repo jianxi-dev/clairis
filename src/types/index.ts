@@ -219,6 +219,14 @@ export interface ScrollPosition {
   contentHeight: number;
 }
 
+/** 视频播放列表条目（#1858）：与 Rust `MediaPlaylistEntry` 逐字段对应。 */
+export interface MediaPlaylistEntry {
+  path: string;
+  name: string;
+  kind: string;
+  target: string;
+}
+
 export interface Tab {
   id: string;
   title: string;

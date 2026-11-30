@@ -1,0 +1,363 @@
+import { test, expect, type Page } from "@playwright/test";
+
+const APP_URL = "http://localhost:1424";
+const DIR = "/tmp/movies";
+const EPS = ["ep1.mp4", "ep2.mp4", "ep3.mp4"];
+
+const EVIDENCE_DIR = process.env.EVIDENCE_DIR;
+async function shot(page: Page, name: string): Promise<void> {
+  if (!EVIDENCE_DIR) return;
+  await page.screenshot({ path: `${EVIDENCE_DIR}/${name}.png` });
+}
+
+async function boot(page: Page): Promise<void> {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+}
+
+/** 与 video-core 同建模：mock 的 media:// 无法解码，把 play/pause 建成浏览器契约。 */
+async function installMediaStub(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    HTMLMediaElement.prototype.play = function play() {
+      (this as unknown as Record<string, unknown>).__playing = true;
+      this.dispatchEvent(new Event("play"));
+      return Promise.resolve();
+    };
+    HTMLMediaElement.prototype.pause = function pause() {
+      (this as unknown as Record<string, unknown>).__playing = false;
+      this.dispatchEvent(new Event("pause"));
+    };
+    // ArtPlayer 的 url setter 直接写 video.src（不经 load()），浏览器仍会按
+    // media:// 去解码并派发 error，switchUrl 随之 reject、playIndex 落入
+    // 「跳下一项」兜底 —— 随机选中的项永远留不住。这里把 src 赋值建成契约：
+    // 派发 canplay 让 switchUrl 完成，且不触发原生 error。
+    const srcDesc = Object.getOwnPropertyDescriptor(
+      HTMLMediaElement.prototype,
+      "src",
+    );
+    Object.defineProperty(HTMLMediaElement.prototype, "src", {
+      configurable: true,
+      set(this: HTMLMediaElement, value: string) {
+        srcDesc?.set?.call(this, value);
+        // 异步派发：ArtPlayer 在 art.url= 返回后才注册 canplay/error 监听，
+        // 同步派发会被错过，浏览器的原生 error 仍会到达并 reject switchUrl。
+        window.setTimeout(() => {
+          this.dispatchEvent(new Event("loadedmetadata"));
+          this.dispatchEvent(new Event("canplay"));
+        }, 0);
+      },
+      get(this: HTMLMediaElement) {
+        return srcDesc?.get?.call(this) ?? "";
+      },
+    });
+    HTMLMediaElement.prototype.load = function load() {
+      window.setTimeout(() => {
+        this.dispatchEvent(new Event("loadedmetadata"));
+        this.dispatchEvent(new Event("canplay"));
+      }, 0);
+    };
+    Object.defineProperty(HTMLMediaElement.prototype, "paused", {
+      configurable: true,
+      get(this: HTMLMediaElement) {
+        return !(this as unknown as Record<string, unknown>).__playing;
+      },
+    });
+    w.__playCalls = 0;
+  });
+}
+
+async function setMedia(page: Page): Promise<void> {
+  await page.evaluate(
+    (args) => {
+      (window as unknown as Record<string, unknown>).__biaoyue_media__ =
+        args.names.map((name: string) => ({
+          path: `${args.dir}/${name}`,
+          name,
+          kind: "video",
+          target: "",
+        }));
+    },
+    { dir: DIR, names: EPS },
+  );
+}
+
+async function openFirst(page: Page): Promise<void> {
+  await page.evaluate(
+    (args) => {
+      (window as unknown as Record<string, unknown>).__biaoyue_openFile__(
+        `${args.dir}/${args.first}`,
+        "",
+        args.first,
+      );
+    },
+    { dir: DIR, first: EPS[0] },
+  );
+  await page.locator(".art-video-player video").first().waitFor({
+    state: "attached",
+    timeout: 10000,
+  });
+}
+
+async function openPlaylist(page: Page): Promise<void> {
+  await page
+    .locator(".art-control[data-name='playlist']")
+    .dispatchEvent("click");
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(3, {
+    timeout: 10000,
+  });
+}
+
+function persistedPlaylist(page: Page, dir: string): Promise<unknown[]> {
+  return page.evaluate((d) => {
+    const raw = localStorage.getItem("__mock_config");
+    if (!raw) return [];
+    const cfg = JSON.parse(raw) as {
+      mediaPlaylists?: Record<string, unknown[]>;
+    };
+    return cfg.mediaPlaylists?.[d] ?? [];
+  }, dir);
+}
+
+function savedMediaPath(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem("biaoyue.media.lastIndex");
+    if (!raw) return "";
+    try {
+      return (JSON.parse(raw) as { path?: string }).path ?? "";
+    } catch {
+      return "";
+    }
+  });
+}
+
+async function fireEnded(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    document.querySelector("video")?.dispatchEvent(new Event("ended"));
+  });
+}
+
+async function loopMode(page: Page): Promise<string> {
+  return (
+    page
+      .locator(".art-control[data-name='loop']")
+      .getAttribute("data-loop-mode") ?? ""
+  );
+}
+
+test("+/− 增删、派生 state 持久化、随机一轮不重复、回顺序无残留", async ({
+  page,
+}) => {
+  await installMediaStub(page);
+  await boot(page);
+  await setMedia(page);
+  await openFirst(page);
+  await openPlaylist(page);
+
+  // 头部两个真实按钮存在
+  const add = page.getByTestId("playlist-add");
+  const remove = page.getByTestId("playlist-remove");
+  await expect(add).toBeVisible();
+  await expect(remove).toBeVisible();
+  await expect(add).toHaveText("+");
+  await expect(remove).toHaveText("−");
+  await shot(page, "01-playlist-buttons");
+
+  // − 移除当前选中项（列表首项即当前播放项）
+  await remove.click();
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(2);
+  await expect
+    .poll(() => persistedPlaylist(page, DIR), { timeout: 10000 })
+    .toHaveLength(2);
+  await shot(page, "02-playlist-removed");
+
+  // + 把当前播放项加回末尾（重新打开浮层：hover 离开后浮层自动关闭）
+  await page
+    .locator(".art-control[data-name='playlist']")
+    .dispatchEvent("click");
+  await page.getByTestId("playlist-add").click();
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(3);
+  await expect
+    .poll(() => persistedPlaylist(page, DIR), { timeout: 10000 })
+    .toHaveLength(3);
+  await shot(page, "03-playlist-added");
+
+  // 循环连点 3 次到随机态（none → single → playlist → shuffle）
+  // 先收起播放列表浮层，避免它盖住控制条。
+  await page.keyboard.press("Escape");
+  await page.mouse.move(600, 200);
+  await page.waitForTimeout(400);
+  const loopBtn = page.locator(".art-control[data-name='loop']");
+  await expect(loopBtn).toHaveAttribute("data-loop-mode", "none");
+  await loopBtn.click();
+  await expect(loopBtn).toHaveAttribute("data-loop-mode", "single");
+  await loopBtn.click();
+  await expect(loopBtn).toHaveAttribute("data-loop-mode", "playlist");
+  await loopBtn.click();
+  await expect(loopBtn).toHaveAttribute("data-loop-mode", "shuffle");
+  await shot(page, "04-shuffle-on");
+
+  // 随机一轮不重复：起始当前项 C 已计入本轮；一轮内只有 len-1 次不重复转移，
+  // 第 3 次 ended 必然开启新一轮（允许重复）。切集是异步 switchUrl，等「当前项
+  // 指示点」移动后再读，避免读到上一首。
+  // 当前项 = 正在播放的媒体。随机态下「−」可能已把当前项移出列表（#1858 的
+  // currentIndex=-1），此时列表内无「●」行；video.src 在 switchUrl 过程中会多次
+  // 改写、读数有竞态，故以 biaoyue.media.lastIndex 为准（playIndex 每次切集只写一次）。
+  const currentName = () =>
+    page.evaluate(() => {
+      const raw = localStorage.getItem("biaoyue.media.lastIndex");
+      if (!raw) return "";
+      try {
+        return (
+          (JSON.parse(raw) as { path?: string }).path?.split("/").pop() ?? ""
+        );
+      } catch {
+        return "";
+      }
+    });
+  await page
+    .locator(".art-control[data-name='playlist']")
+    .dispatchEvent("click");
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(3);
+  await page.waitForTimeout(300);
+  const round = async (): Promise<string> => {
+    const before = await currentName();
+    await fireEnded(page);
+    // 切集是异步 switchUrl：等 lastIndex 与 video.src 都稳定，且 lastIndex 已落盘。
+    // 只比「与 before 不同」不够——首轮 before 为空串，playIndex 尚未落盘就会误过。
+    await expect
+      .poll(
+        async () => {
+          const a = await currentName();
+          await page.waitForTimeout(150);
+          const b = await currentName();
+          return a !== b || !a ? "" : a;
+        },
+        { timeout: 10000 },
+      )
+      .not.toBe("");
+    const out = await currentName();
+    return out;
+  };
+  // 一轮：C 已播，两次 ended 得到 r1、r2，三者互不重复且都在列表内。
+  // 起始项 C：切集尚未发生，video.src 稳定，直接读它。
+  const start = await page.evaluate(
+    () =>
+      document.querySelector("video")?.getAttribute("src")?.split("/").pop() ??
+      "",
+  );
+  const r1 = await round();
+  const r2 = await round();
+  const firstRound = [`${DIR}/${start}`, `${DIR}/${r1}`, `${DIR}/${r2}`];
+  expect(new Set(firstRound).size).toBe(3);
+  expect(firstRound.every((p) => EPS.some((n) => p === `${DIR}/${n}`))).toBe(
+    true,
+  );
+  // 新一轮：结果仍在列表内，且实现排除当前项，故不等于 r2（不要求异于 r1/C）。
+  const r3 = await round();
+  expect(EPS.some((n) => `${DIR}/${n}` === `${DIR}/${r3}`)).toBe(true);
+  expect(r3).not.toBe(r2);
+
+  // 再点 1 次循环回到 none：顺序播放恢复，随机态无残留。
+  // 先点回列表首项，让「下一项」确定落在列表内（none 档在列表尾会停下，
+  // 若当前项恰好是尾项则不会推进，断言就失去意义）。
+  if ((await page.getByTestId("playlist-item-name").count()) === 0) {
+    await page
+      .locator(".art-control[data-name='playlist']")
+      .dispatchEvent("click");
+  }
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(3);
+  await page.locator('[data-testid="playlist-item-name"]').first().click();
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(600, 200);
+  await page.waitForTimeout(400);
+  await loopBtn.click();
+  await expect(loopBtn).toHaveAttribute("data-loop-mode", "none");
+  // 顺序恢复的下一项取自实际列表 DOM 顺序（remove+re-add 后为 ep2, ep3, ep1），
+  // 不是 EPS 的原始顺序。读 DOM 需浮层展开。
+  await page
+    .locator(".art-control[data-name='playlist']")
+    .dispatchEvent("click");
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(3);
+  const domNames = await page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid="playlist-item-name"]',
+      ),
+    ).map((el) => el.textContent ?? ""),
+  );
+  const before = await savedMediaPath(page);
+  const idx = domNames.findIndex((n) => `${DIR}/${n}` === before);
+  await fireEnded(page);
+  const expected = domNames[(idx + 1) % domNames.length];
+  await expect
+    .poll(() => savedMediaPath(page), { timeout: 10000 })
+    .toBe(`${DIR}/${expected}`);
+  await shot(page, "05-sequential-restored");
+  expect(await loopMode(page)).not.toBe("shuffle");
+});
+
+test("重启后：当前视频不在持久化列表时，+ 能把它加回", async ({ page }) => {
+  await installMediaStub(page);
+  await boot(page);
+  await setMedia(page);
+  await openFirst(page);
+  await page
+    .locator(".art-control[data-name='playlist']")
+    .dispatchEvent("click");
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(3, {
+    timeout: 10000,
+  });
+
+  // 移除当前播放项 ep1，等派生 state 真正落盘（mock save_config → localStorage）
+  await page.getByTestId("playlist-remove").click();
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(2);
+  await expect
+    .poll(() => persistedPlaylist(page, DIR), { timeout: 10000 })
+    .toHaveLength(2);
+
+  // 真重启：mock 的 __mock_config 经 initScript 回灌 load_config。
+  // __biaoyue_media__ 也必须走 initScript：VideoPlayer 在启动恢复页签时即挂载，
+  // 早于 reload 后的 setMedia；若届时扫描结果为空，hasOwnProperty 分支会用
+  // 空扫描过滤持久化列表，把列表清成 0（mock 时序假象，非产品缺陷）。
+  await page.addInitScript(
+    (args) => {
+      (window as unknown as Record<string, unknown>).__biaoyue_media__ =
+        args.names.map((name: string) => ({
+          path: `${args.dir}/${name}`,
+          name,
+          kind: "video",
+          target: "",
+        }));
+    },
+    { dir: DIR, names: EPS },
+  );
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await setMedia(page);
+  await openFirst(page);
+  await page
+    .locator(".art-control[data-name='playlist']")
+    .dispatchEvent("click");
+  // 恢复的是移除后的 2 项：当前 ep1 不在列表
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(2, {
+    timeout: 10000,
+  });
+
+  // + 必须把「正在播放的 ep1」加回，而不是误把列表首项当当前项（旧缺陷：no-op）
+  await page.getByTestId("playlist-add").click();
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(3);
+  const names = await page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid="playlist-item-name"]',
+      ),
+    ).map((el) => el.textContent ?? ""),
+  );
+  expect(names).toContain("ep1.mp4");
+  await expect
+    .poll(() => persistedPlaylist(page, DIR), { timeout: 10000 })
+    .toHaveLength(3);
+});
