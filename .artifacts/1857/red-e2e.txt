@@ -1,0 +1,289 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 4 tests using 1 worker
+
+[1/4] e2e/video-visual-icon.spec.ts:48:1 › [#1857] 画面按钮是 visual 图标（显示器 + 播放三角），非旧 image 图标
+[2/4] (retries) e2e/video-visual-icon.spec.ts:48:1 › [#1857] 画面按钮是 visual 图标（显示器 + 播放三角），非旧 image 图标 (retry #1)
+[3/4] (retries) e2e/video-visual-icon.spec.ts:48:1 › [#1857] 画面按钮是 visual 图标（显示器 + 播放三角），非旧 image 图标 (retry #2)
+  1) e2e/video-visual-icon.spec.ts:48:1 › [#1857] 画面按钮是 visual 图标（显示器 + 播放三角），非旧 image 图标 ──────────
+
+    Error: expect(locator).toHaveAttribute(expected) failed
+
+    Locator:  locator('.art-control[data-name=\'visual\'] svg')
+    Expected: "visual"
+    Received: "image"
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveAttribute" with timeout 5000ms
+      - waiting for locator('.art-control[data-name=\'visual\'] svg')
+        14 × locator resolved to <svg width="22" height="22" data-icon="image" viewBox="0 0 24 24" fill="currentColor">…</svg>
+           - unexpected value "image"
+
+
+      54 |   const icon = visualIcon(page);
+      55 |   await expect(icon).toHaveCount(1);
+    > 56 |   await expect(icon).toHaveAttribute("data-icon", "visual");
+         |                      ^
+      57 |
+      58 |   const d = await visualD(page);
+      59 |   expect(d.length, "画面图标缺形状").toBeGreaterThan(0);
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:56:22
+
+    Error Context: test-results/video-visual-icon--1857-画面-aa5b4-al-图标（显示器-播放三角），非旧-image-图标/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(locator).toHaveAttribute(expected) failed
+
+    Locator:  locator('.art-control[data-name=\'visual\'] svg')
+    Expected: "visual"
+    Received: "image"
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveAttribute" with timeout 5000ms
+      - waiting for locator('.art-control[data-name=\'visual\'] svg')
+        14 × locator resolved to <svg width="22" height="22" data-icon="image" viewBox="0 0 24 24" fill="currentColor">…</svg>
+           - unexpected value "image"
+
+
+      54 |   const icon = visualIcon(page);
+      55 |   await expect(icon).toHaveCount(1);
+    > 56 |   await expect(icon).toHaveAttribute("data-icon", "visual");
+         |                      ^
+      57 |
+      58 |   const d = await visualD(page);
+      59 |   expect(d.length, "画面图标缺形状").toBeGreaterThan(0);
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:56:22
+
+    Error Context: test-results/video-visual-icon--1857-画面-aa5b4-al-图标（显示器-播放三角），非旧-image-图标-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(locator).toHaveAttribute(expected) failed
+
+    Locator:  locator('.art-control[data-name=\'visual\'] svg')
+    Expected: "visual"
+    Received: "image"
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveAttribute" with timeout 5000ms
+      - waiting for locator('.art-control[data-name=\'visual\'] svg')
+        14 × locator resolved to <svg width="22" height="22" data-icon="image" viewBox="0 0 24 24" fill="currentColor">…</svg>
+           - unexpected value "image"
+
+
+      54 |   const icon = visualIcon(page);
+      55 |   await expect(icon).toHaveCount(1);
+    > 56 |   await expect(icon).toHaveAttribute("data-icon", "visual");
+         |                      ^
+      57 |
+      58 |   const d = await visualD(page);
+      59 |   expect(d.length, "画面图标缺形状").toBeGreaterThan(0);
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:56:22
+
+    Error Context: test-results/video-visual-icon--1857-画面-aa5b4-al-图标（显示器-播放三角），非旧-image-图标-retry2/error-context.md
+
+
+[4/4] e2e/video-visual-icon.spec.ts:69:1 › [#1857] visual 图标与两套源逐字一致
+[5/4] (retries) e2e/video-visual-icon.spec.ts:69:1 › [#1857] visual 图标与两套源逐字一致 (retry #1)
+[6/4] (retries) e2e/video-visual-icon.spec.ts:69:1 › [#1857] visual 图标与两套源逐字一致 (retry #2)
+  2) e2e/video-visual-icon.spec.ts:69:1 › [#1857] visual 图标与两套源逐字一致 ────────────────────────────────
+
+    Error: icons.default.json 缺 visual 项
+
+    expect(received).toBeTruthy()
+
+    Received: undefined
+
+      78 |   ) as { items: Array<{ key: string; s?: string; d?: string }> };
+      79 |   const jsonVisual = json.items.find((i) => i.key === "visual");
+    > 80 |   expect(jsonVisual, "icons.default.json 缺 visual 项").toBeTruthy();
+         |                                                       ^
+      81 |   expect(jsonVisual!.s, "两套源 visual.s 不一致").toBe(VISUAL_S);
+      82 |
+      83 |   // 控制条实际渲染的 d 与 icons.ts 的 visual.s 逐字一致。
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:80:55
+
+    Error Context: test-results/video-visual-icon--1857-visual-图标与两套源逐字一致/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: icons.default.json 缺 visual 项
+
+    expect(received).toBeTruthy()
+
+    Received: undefined
+
+      78 |   ) as { items: Array<{ key: string; s?: string; d?: string }> };
+      79 |   const jsonVisual = json.items.find((i) => i.key === "visual");
+    > 80 |   expect(jsonVisual, "icons.default.json 缺 visual 项").toBeTruthy();
+         |                                                       ^
+      81 |   expect(jsonVisual!.s, "两套源 visual.s 不一致").toBe(VISUAL_S);
+      82 |
+      83 |   // 控制条实际渲染的 d 与 icons.ts 的 visual.s 逐字一致。
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:80:55
+
+    Error Context: test-results/video-visual-icon--1857-visual-图标与两套源逐字一致-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: icons.default.json 缺 visual 项
+
+    expect(received).toBeTruthy()
+
+    Received: undefined
+
+      78 |   ) as { items: Array<{ key: string; s?: string; d?: string }> };
+      79 |   const jsonVisual = json.items.find((i) => i.key === "visual");
+    > 80 |   expect(jsonVisual, "icons.default.json 缺 visual 项").toBeTruthy();
+         |                                                       ^
+      81 |   expect(jsonVisual!.s, "两套源 visual.s 不一致").toBe(VISUAL_S);
+      82 |
+      83 |   // 控制条实际渲染的 d 与 icons.ts 的 visual.s 逐字一致。
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:80:55
+
+    Error Context: test-results/video-visual-icon--1857-visual-图标与两套源逐字一致-retry2/error-context.md
+
+
+[7/4] e2e/video-visual-icon.spec.ts:88:1 › [#1857] visual 与 video 文件类型图标 path 不同（不同概念不复用）
+[8/4] (retries) e2e/video-visual-icon.spec.ts:88:1 › [#1857] visual 与 video 文件类型图标 path 不同（不同概念不复用） (retry #1)
+[9/4] (retries) e2e/video-visual-icon.spec.ts:88:1 › [#1857] visual 与 video 文件类型图标 path 不同（不同概念不复用） (retry #2)
+  3) e2e/video-visual-icon.spec.ts:88:1 › [#1857] visual 与 video 文件类型图标 path 不同（不同概念不复用） ───────────
+
+    Error: icons.ts 缺 visual 概念
+
+    expect(received).toBeTruthy()
+
+    Received: undefined
+
+      91 |   await openMedia(page, "/Users/test/clip.mp4");
+      92 |
+    > 93 |   expect(VISUAL_S, "icons.ts 缺 visual 概念").toBeTruthy();
+         |                                            ^
+      94 |   const rendered = await visualD(page);
+      95 |   expect(rendered, "visual 复用了 video 文件型 path").not.toBe(ICONS.video.s);
+      96 |   // 两源也分别与 video 不同。
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:93:44
+
+    Error Context: test-results/video-visual-icon--1857-vi-8beea-deo-文件类型图标-path-不同（不同概念不复用）/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: icons.ts 缺 visual 概念
+
+    expect(received).toBeTruthy()
+
+    Received: undefined
+
+      91 |   await openMedia(page, "/Users/test/clip.mp4");
+      92 |
+    > 93 |   expect(VISUAL_S, "icons.ts 缺 visual 概念").toBeTruthy();
+         |                                            ^
+      94 |   const rendered = await visualD(page);
+      95 |   expect(rendered, "visual 复用了 video 文件型 path").not.toBe(ICONS.video.s);
+      96 |   // 两源也分别与 video 不同。
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:93:44
+
+    Error Context: test-results/video-visual-icon--1857-vi-8beea-deo-文件类型图标-path-不同（不同概念不复用）-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: icons.ts 缺 visual 概念
+
+    expect(received).toBeTruthy()
+
+    Received: undefined
+
+      91 |   await openMedia(page, "/Users/test/clip.mp4");
+      92 |
+    > 93 |   expect(VISUAL_S, "icons.ts 缺 visual 概念").toBeTruthy();
+         |                                            ^
+      94 |   const rendered = await visualD(page);
+      95 |   expect(rendered, "visual 复用了 video 文件型 path").not.toBe(ICONS.video.s);
+      96 |   // 两源也分别与 video 不同。
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:93:44
+
+    Error Context: test-results/video-visual-icon--1857-vi-8beea-deo-文件类型图标-path-不同（不同概念不复用）-retry2/error-context.md
+
+
+[10/4] e2e/video-visual-icon.spec.ts:108:1 › [#1857] 关闭重开控制条后仍为新图标（无旧图标残留）
+[11/4] (retries) e2e/video-visual-icon.spec.ts:108:1 › [#1857] 关闭重开控制条后仍为新图标（无旧图标残留） (retry #1)
+[12/4] (retries) e2e/video-visual-icon.spec.ts:108:1 › [#1857] 关闭重开控制条后仍为新图标（无旧图标残留） (retry #2)
+  4) e2e/video-visual-icon.spec.ts:108:1 › [#1857] 关闭重开控制条后仍为新图标（无旧图标残留） ───────────────────────────
+
+    Error: 重开前画面图标应为 visual
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: undefined
+    Received: "M3.5 5h17v14h-17z M8 10.2a1.4 1.4 0 110-2.8 1.4 1.4 0 010 2.8z M5 17.5l4.5-5 3 3.2 2-2.2 4.5 4"
+
+      111 |
+      112 |   const before = await visualD(page);
+    > 113 |   expect(before, "重开前画面图标应为 visual").toBe(VISUAL_S);
+          |                                      ^
+      114 |
+      115 |   // 关闭画面浮层（若开）→ 切走再切回页签，强制控制条重建。
+      116 |   await page.locator(".art-control[data-name='visual']").click();
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:113:38
+
+    Error Context: test-results/video-visual-icon--1857-关闭重开控制条后仍为新图标（无旧图标残留）/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: 重开前画面图标应为 visual
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: undefined
+    Received: "M3.5 5h17v14h-17z M8 10.2a1.4 1.4 0 110-2.8 1.4 1.4 0 010 2.8z M5 17.5l4.5-5 3 3.2 2-2.2 4.5 4"
+
+      111 |
+      112 |   const before = await visualD(page);
+    > 113 |   expect(before, "重开前画面图标应为 visual").toBe(VISUAL_S);
+          |                                      ^
+      114 |
+      115 |   // 关闭画面浮层（若开）→ 切走再切回页签，强制控制条重建。
+      116 |   await page.locator(".art-control[data-name='visual']").click();
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:113:38
+
+    Error Context: test-results/video-visual-icon--1857-关闭重开控制条后仍为新图标（无旧图标残留）-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: 重开前画面图标应为 visual
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: undefined
+    Received: "M3.5 5h17v14h-17z M8 10.2a1.4 1.4 0 110-2.8 1.4 1.4 0 010 2.8z M5 17.5l4.5-5 3 3.2 2-2.2 4.5 4"
+
+      111 |
+      112 |   const before = await visualD(page);
+    > 113 |   expect(before, "重开前画面图标应为 visual").toBe(VISUAL_S);
+          |                                      ^
+      114 |
+      115 |   // 关闭画面浮层（若开）→ 切走再切回页签，强制控制条重建。
+      116 |   await page.locator(".art-control[data-name='visual']").click();
+        at /Users/mason/ToHighs/clairis/e2e/video-visual-icon.spec.ts:113:38
+
+    Error Context: test-results/video-visual-icon--1857-关闭重开控制条后仍为新图标（无旧图标残留）-retry2/error-context.md
+
+
+  4 failed
+    e2e/video-visual-icon.spec.ts:48:1 › [#1857] 画面按钮是 visual 图标（显示器 + 播放三角），非旧 image 图标 ───────────
+    e2e/video-visual-icon.spec.ts:69:1 › [#1857] visual 图标与两套源逐字一致 ─────────────────────────────────
+    e2e/video-visual-icon.spec.ts:88:1 › [#1857] visual 与 video 文件类型图标 path 不同（不同概念不复用） ────────────
+    e2e/video-visual-icon.spec.ts:108:1 › [#1857] 关闭重开控制条后仍为新图标（无旧图标残留） ────────────────────────────
+
+── 口径说明 ──
+本文件是「改动前」快照：把实现（icons.ts / icons.default.json / VideoPlayer.tsx /
+tauri-mock.js）stash 掉、只保留新 e2e 跑一次的结果。4 例全红：
+  1. 画面按钮渲染 data-icon="image"（旧图标），期望 "visual"。
+  2. icons.default.json 缺 visual 项。
+  3. icons.ts 缺 visual 概念。
+  4. 重开前画面图标为旧 image path，期望 visual.s（undefined）。
+改动后重跑为绿（见 state-coverage.json）。
