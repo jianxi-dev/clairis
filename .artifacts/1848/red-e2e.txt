@@ -1,0 +1,28 @@
+# DQ-3 先红证据：新 e2e 断言在旧代码（无 body_font 实现）上失败
+
+命令：npx playwright test e2e/body-font.spec.ts --reporter=line
+分支：feat/1848-body-font（实现已 stash，工作区 = origin/main + 未跟踪 e2e/body-font.spec.ts）
+时间：2026-11-30T05:27:30Z
+
+## 失败断言（3 处，均因旧代码无 body_font 字段/变量/设置入口）
+
+        at /Users/mason/ToHighs/clairis/e2e/body-font.spec.ts:224:14
+        at /Users/mason/ToHighs/clairis/e2e/body-font.spec.ts:258:66
+  1) e2e/body-font.spec.ts:215:1 › 设置写入正文字体后重启，正文计算字体等于该原始族名 ───────────────────────────────────────
+  2) e2e/body-font.spec.ts:249:1 › 正文字体不改标题：正文 B、标题 A 时标题计算字体仍为 A ──────────────────────────────────
+[1/5] e2e/body-font.spec.ts:194:1 › 未配置正文字体时正文计算字体等于 --type-font-sans
+[10/5] (retries) e2e/body-font.spec.ts:277:1 › 非法正文字体被拒绝并回落默认，设置页显示回落值 (retry #2)
+[2/5] e2e/body-font.spec.ts:215:1 › 设置写入正文字体后重启，正文计算字体等于该原始族名
+[3/5] (retries) e2e/body-font.spec.ts:215:1 › 设置写入正文字体后重启，正文计算字体等于该原始族名 (retry #1)
+[4/5] (retries) e2e/body-font.spec.ts:215:1 › 设置写入正文字体后重启，正文计算字体等于该原始族名 (retry #2)
+[5/5] e2e/body-font.spec.ts:249:1 › 正文字体不改标题：正文 B、标题 A 时标题计算字体仍为 A
+[6/5] (retries) e2e/body-font.spec.ts:249:1 › 正文字体不改标题：正文 B、标题 A 时标题计算字体仍为 A (retry #1)
+[7/5] (retries) e2e/body-font.spec.ts:249:1 › 正文字体不改标题：正文 B、标题 A 时标题计算字体仍为 A (retry #2)
+[8/5] e2e/body-font.spec.ts:277:1 › 非法正文字体被拒绝并回落默认，设置页显示回落值
+[9/5] (retries) e2e/body-font.spec.ts:277:1 › 非法正文字体被拒绝并回落默认，设置页显示回落值 (retry #1)
+
+## 关键 diff 片段
+```
+    Expected: "songti sc"
+    Received: "-apple-system,system-ui,sf pro text,segoe ui,pingfang sc,hiragino sans gb,source han sans sc,noto sans cjk sc,microsoft yahei,sans-serif"
+```

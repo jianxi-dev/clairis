@@ -121,6 +121,20 @@ export function headingFontInputValue(value: string | undefined): string {
   return value;
 }
 
+/**
+ * 正文字体（C1 / #1848）：结构合法即保留，缺失 / 非法 / 等于默认栈一律回落 null。
+ * 系统可用性由设置面板输入时校验，加载路径只做结构性判定。
+ */
+export function normalizeBodyFont(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  if (!isFontFamilyStructurallyValid(raw)) {
+    log.warn("Config", "正文字体非法值已回落默认");
+    return null;
+  }
+  if (raw === HEADING_FONT_STACK) return null;
+  return raw;
+}
+
 export type HeadingFontParse =
   { kind: "default" } | { kind: "valid"; value: string } | { kind: "invalid" };
 

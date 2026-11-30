@@ -60,7 +60,7 @@
   background: var(--reader-paper);
   box-shadow: var(--reader-shadow);
   color: var(--reader-ink);
-  font-family: var(--type-font-sans);
+  font-family: var(--body-font, var(--type-font-sans));
   font-size: var(--type-font-size);
   line-height: var(--type-line);
 

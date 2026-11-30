@@ -47,7 +47,7 @@ import {
   normalizeViewSpec,
   type ViewSpec,
 } from "../lib/aiViewSpec";
-import { normalizeHeadingFonts } from "../lib/headingFonts";
+import { normalizeHeadingFonts, normalizeBodyFont } from "../lib/headingFonts";
 import {
   getCareScaleItems,
   getPaneModeItems,
@@ -60,6 +60,7 @@ interface RustAppConfig {
   fontSize: number | null;
   headingColors: Record<string, string> | null;
   headingFonts?: Partial<HeadingFonts> | null;
+  bodyFont?: string | null;
   readerFontSize: number | null;
   readerWidth: number | null;
   readerSkin: string | null;
@@ -395,6 +396,7 @@ export async function saveAppConfig(): Promise<void> {
       ? ({ ...es.headingColors } as unknown as Record<string, string>)
       : null,
     headingFonts: es.config.headingFonts ?? null,
+    bodyFont: es.config.bodyFont ?? null,
     readerFontSize: es.config.readerFontSize ?? null,
     readerWidth: es.config.readerWidth ?? null,
     readerSkin: es.config.readerSkin ?? null,
@@ -450,7 +452,9 @@ export async function saveAppConfig(): Promise<void> {
   try {
     await invoke("save_config", { config });
     // 写成功后刷新「已知磁盘值」，后续 echo 重载才不会被误判为「有未保存改动」。
-    lastAppliedFingerprint = configFingerprint(useEditorStore.getState().config);
+    lastAppliedFingerprint = configFingerprint(
+      useEditorStore.getState().config,
+    );
     // 保存纪元 +1：期间仍在飞的读盘结果一律作废（#1748）。
     saveEpoch += 1;
   } catch (e) {
@@ -655,6 +659,7 @@ export function applyRustConfig(raw: RustAppConfig): void {
       ? (raw.headingColors as unknown as AppConfig["headingColors"])
       : undefined,
     headingFonts: normalizeHeadingFonts(raw.headingFonts),
+    bodyFont: normalizeBodyFont(raw.bodyFont),
     readerFontSize: raw.readerFontSize ?? 17,
     readerWidth: raw.readerWidth ?? 1080,
     readerSkin: raw.readerSkin ?? "paper",
@@ -858,6 +863,7 @@ export function useConfig() {
         fontSize: 17,
         headingColors: undefined,
         headingFonts: {},
+        bodyFont: null,
         readerFontSize: 17,
         readerWidth: 1080,
         readerSkin: "paper",
@@ -949,7 +955,10 @@ export function useConfig() {
         lastAppliedFingerprint !== null &&
         configFingerprint(useEditorStore.getState().config) ===
           lastAppliedFingerprint;
-      widthProbe("SCHED", { w: useEditorStore.getState().config.readerWidth, mode: unchanged ? "echo-skip" : "save" });
+      widthProbe("SCHED", {
+        w: useEditorStore.getState().config.readerWidth,
+        mode: unchanged ? "echo-skip" : "save",
+      });
       if (unchanged) return;
     }
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);

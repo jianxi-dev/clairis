@@ -93,6 +93,8 @@ export interface AppConfig {
   headingColors: HeadingColors;
   /** 标题逐级字体（H1–H6）显式配置的部分映射；缺键 = 未配置，回落 `--type-font-sans`。 */
   headingFonts?: Partial<HeadingFonts>;
+  /** 正文字体（C1 / #1848）：原始字体族名；null/缺省 = 未配置，回落 `--type-font-sans`。 */
+  bodyFont?: string | null;
   /** 阅读区字号，与编辑器字号解耦 */
   readerFontSize: number;
   /** 阅读区正文行宽（px） */

@@ -153,10 +153,7 @@ body {
      WKWebView 会自动调整 scrollTop 把「锚点元素」拉回原位，表现为视口跳动；
      CM6 自己管理滚动与测量，原生锚定在这里只会打架。 */
   overflow-anchor: none;
-  font-family:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Source Han Sans SC", "Noto Sans CJK SC",
-    "Microsoft YaHei", sans-serif;
+  font-family: var(--body-font, var(--type-font-sans));
   line-height: var(--type-line, 1.78);
   overflow-x: hidden;
 }
