@@ -127,4 +127,34 @@ test.describe("「移动到…」纯右折箭头（A-11.1 / #1855）", () => {
 
     await shot(page, "03-reopen-same-arrow");
   });
+
+  test("悬停「移动到…」项时图标仍为纯右折箭头（高亮态）", async ({ page }) => {
+    await boot(page);
+    await openTabMenu(page);
+
+    const item = page.locator('[data-menu-item="moveTo"]');
+    const icon = item.locator("svg");
+    await expect(icon).toHaveAttribute("data-icon", "moveTo");
+
+    // 悬停到菜单项上：触发 hover:bg-[var(--app-sunken)] 高亮态。
+    await item.hover();
+    await expect(item).toBeVisible();
+
+    // 高亮态下计算样式确实切换（证明悬停态真实生效，而非仅鼠标坐标）。
+    const bg = await item.evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+    expect(bg, "悬停态背景应已切换").not.toBe("rgba(0, 0, 0, 0)");
+
+    // 高亮态下渲染 path 仍为新的纯右折箭头，且与源同值。
+    const rendered = await iconPaths(page, "moveTo");
+    expect(rendered).toHaveLength(1);
+    const { ts } = sourcePaths();
+    expect(rendered[0], "悬停态 d 与源同值").toBe(ts[0]);
+    expect(rendered[0]).toContain("a5 5 0 0 1 5 5");
+    expect(rendered[0]).not.toContain("h5l1.8");
+    expect(rendered[0]).not.toContain("l2.6 2.6");
+
+    await shot(page, "04-move-icon-hover");
+  });
 });
