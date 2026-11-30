@@ -1,8 +1,12 @@
-    Error Context: test-results/video-embedded-unify--1837-关闭悬浮窗重开仍等于当前源与当前位置（无旧捕获-url-残留）-retry2/error-context.md
-
+DQ-3 先红证据（实现前，旧代码上跑 e2e/video-embedded-unify.spec.ts）：
+4 条全部失败，失败点均为「等待 .art-video-player 出现超时」——旧代码悬浮窗/MD 内嵌
+均为裸 <video>，无 VideoPlayer 挂载，符合 #1863 前的预期行为。
 
   4 failed
     e2e/video-embedded-unify.spec.ts:127:1 › [#1863] MD 内嵌视频挂 VideoPlayer 且 embedded=true ──────────
     e2e/video-embedded-unify.spec.ts:150:1 › [#1837] 悬浮窗挂 VideoPlayer embedded=true 且显示当前源 ─────────
     e2e/video-embedded-unify.spec.ts:173:1 › [#1837] 悬浮窗跟随当前源与播放位置（currentTime > 0.1） ──────────────
     e2e/video-embedded-unify.spec.ts:238:1 › [#1837] 关闭悬浮窗重开仍等于当前源与当前位置（无旧捕获 url 残留） ───────────────
+
+实现后：同 4 条全绿（见 state-coverage.json 四态 passed）。
+

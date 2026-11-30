@@ -12,6 +12,7 @@ import {
   MAX_PREVIEW_HIGHLIGHT_CHARS,
 } from "../../renderers/highlight";
 import {
+  mediaUrlForPath,
   mediaUrlToPath,
   resolveDocMediaHref,
   resolveRelativeToDoc,
@@ -151,7 +152,6 @@ function MediaPreviewRegistrar({
     <div
       ref={refCallback}
       data-media-preview
-      data-media-embedded={embedded ? "true" : "false"}
       style={{
         width: "100%",
         height: "100%",
@@ -170,6 +170,10 @@ function hydratePreviewMediaSlots(root: HTMLElement): void {
   root
     .querySelectorAll<HTMLElement>(".preview-media-slot[data-media-src]")
     .forEach((slot) => {
+      // 同一占位只挂一次：StrictMode 下 effect 会重入，重复 createRoot 会撞
+      // 「React is already rendering」把占位清空。占位随 dangerouslySetInnerHTML
+      // 一起被替换，旧 root 无需显式卸载。
+      if (slot.dataset.mediaSlotMounted === "true") return;
       const src = slot.dataset.mediaSrc ?? "";
       const filePath = mediaUrlToPath(src);
       if (!filePath) return;
@@ -177,8 +181,8 @@ function hydratePreviewMediaSlots(root: HTMLElement): void {
         slot.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? "";
       if (!paneId) return;
       slot.dataset.mediaSlot = paneId;
-      const reactRoot = createRoot(slot);
-      reactRoot.render(
+      slot.dataset.mediaSlotMounted = "true";
+      createRoot(slot).render(
         <MediaPreviewRegistrar filePath={filePath} fileKind="video" embedded />,
       );
     });
@@ -733,17 +737,6 @@ function ZoomablePreview({
       </div>
     </div>
   );
-}
-
-/** 本地文件 → media:// URL（自定义协议，支持 Range 流式播放） */
-function mediaUrlForPath(path: string): string {
-  // 只编码路径中除 / 以外的字符：Rust decode_uri_path 期望斜杠未编码，
-  // 否则 encodeURIComponent 的 %2F 会被解码成双斜杠 //，WKWebView 对
-  // 含全角字符的长路径解析出错（视频轨加载失败、仅音频正常）。
-  // host 后不追加斜杠（path 以 / 开头），避免 media://localhost// 双斜杠
-  const encoded = encodeURIComponent(path).replace(/%2F/g, "/");
-  const withSlash = encoded.startsWith("/") ? encoded : "/" + encoded;
-  return "media://localhost" + withSlash;
 }
 
 function ImagePreview({ filePath }: { filePath: string }) {

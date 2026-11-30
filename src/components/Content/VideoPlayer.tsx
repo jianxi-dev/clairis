@@ -16,6 +16,7 @@ import {
   wheelGestureStep,
 } from "./videoGesture";
 import { mediaDirOf, readSavedMediaIndex, saveMediaIndex } from "./mediaIndex";
+import { mediaUrlForPath } from "../../lib/mediaUrl";
 import { reconcileFullscreen } from "../../lib/fullscreenReconcile";
 import { isTauriEnv } from "../../utils/tauri";
 import { mediaHotkeyBindings } from "../../lib/keybindings/mediaHotkeys";
@@ -102,13 +103,6 @@ function controlSvg(name: IconName): string {
 function loopControlSvg(mode: LoopMode): string {
   const svg = controlSvg(LOOP_ICON_NAME[mode]);
   return mode === "none" ? svg.replace("<i ", '<i style="opacity:0.45" ') : svg;
-}
-
-/** 媒体文件 → media:// URL（斜杠保留、host 后不追加斜杠，与 Rust decode 约定一致） */
-function mediaUrlForPath(path: string): string {
-  const encoded = encodeURIComponent(path).replace(/%2F/g, "/");
-  const withSlash = encoded.startsWith("/") ? encoded : "/" + encoded;
-  return "media://localhost" + withSlash;
 }
 
 /** 秒 → mm:ss */
@@ -1513,11 +1507,14 @@ export default function VideoPlayer({
   }, [url, applyRate, switchTo]);
 
   // 续播位置更新（#1837）：悬浮小窗订阅到当前位置后 seek（仅 seek，不播放）。
+  // 跳过与当前值相同的 seek，避免 onTimeUpdate 持续回写把用户拖动拉回。
+  const lastAppliedResumeRef = useRef(0);
   useEffect(() => {
     const art = artRef.current;
     if (!art) return;
     if (initialTime <= 0) return;
-    if (Math.abs((art.currentTime || 0) - initialTime) < 0.05) return;
+    if (Math.abs(lastAppliedResumeRef.current - initialTime) < 0.05) return;
+    lastAppliedResumeRef.current = initialTime;
     art.currentTime = initialTime;
   }, [initialTime]);
 
