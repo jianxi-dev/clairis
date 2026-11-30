@@ -494,26 +494,34 @@ export default function SearchReplacePanel({
     setStatus(`已替换 ${changes.length} 处`);
   };
 
+  const buildHover = useCallback(
+    (index: number, rowEl: HTMLElement): HoverAnchor | null => {
+      if (!container) return null;
+      const b = container.getBoundingClientRect();
+      const r = rowEl.getBoundingClientRect();
+      return {
+        index,
+        x: r.right + 8,
+        y: r.top,
+        altX: r.left,
+        bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+      };
+    },
+    [container],
+  );
+
   const onHitMouseEnter = (
     event: ReactMouseEvent<HTMLElement>,
     index: number,
   ) => {
     setSelected(index);
-    if (!canReplace || !container) return;
+    if (!canReplace) return;
     if (!hoverPreviewEnabled) {
       setHover(null);
       return;
     }
-    const b = container.getBoundingClientRect();
-    const r = event.currentTarget.getBoundingClientRect();
     setHoverPos(null);
-    setHover({
-      index,
-      x: r.right + 8,
-      y: r.top,
-      altX: r.left,
-      bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
-    });
+    setHover(buildHover(index, event.currentTarget));
   };
 
   const onHitMouseMove = (
@@ -527,15 +535,8 @@ export default function SearchReplacePanel({
       setHover(null);
       return;
     }
-    if (hover || !container) return;
-    const b = container.getBoundingClientRect();
-    setHover({
-      index,
-      x: r.right + 8,
-      y: r.top,
-      altX: r.left,
-      bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
-    });
+    if (hover) return;
+    setHover(buildHover(index, event.currentTarget));
   };
 
   useEffect(() => {
@@ -1196,6 +1197,7 @@ export default function SearchReplacePanel({
       )}
 
       {open &&
+        hoverPreviewEnabled &&
         hover &&
         hoverHit &&
         createPortal(

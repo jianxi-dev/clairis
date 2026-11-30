@@ -207,6 +207,31 @@ test("开启后右半不弹、移回左半重新弹（同一行内左右切换�
   await shot(page, "03-left-right-left", "left-right-left");
 });
 
+test("开启后：左半到右半连续移动跨过 50% 瞬间关卡（真机残留守卫）", async ({
+  page,
+}) => {
+  await openSettings(page);
+  await setHoverPreview(page, true);
+  await closeSettings(page);
+
+  await openFloat(page);
+  const card = page.locator('[data-testid="search-float-hover-card"]');
+  const row = page.locator('[data-testid="search-float-hit"]').first();
+  const box = await row.boundingBox();
+  if (!box) throw new Error("结果行未布局");
+  const y = box.y + box.height / 2;
+  const mid = box.x + box.width / 2;
+
+  await page.mouse.move(box.x + box.width * 0.25, y);
+  await expect(card).toBeVisible();
+  // 连续两步跨过 50%：第一步仍在左半，第二步到右半。
+  await page.mouse.move(mid - 2, y);
+  await expect(card).toBeVisible();
+  await page.mouse.move(mid + 2, y);
+  await expect(card).toHaveCount(0);
+  await shot(page, "05-cross-mid-closes", "cross-mid-closes");
+});
+
 test("关闭开关后：左半不再弹、无残留预览卡", async ({ page }) => {
   await openSettings(page);
   await setHoverPreview(page, true);

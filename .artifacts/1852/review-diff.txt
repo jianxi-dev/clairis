@@ -1,0 +1,409 @@
+diff --git a/e2e/search-float.spec.ts b/e2e/search-float.spec.ts
+index 8568c86c..38fdcd97 100644
+--- a/e2e/search-float.spec.ts
++++ b/e2e/search-float.spec.ts
+@@ -135,6 +135,21 @@ async function closeSettings(page: Page): Promise<void> {
+   await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+ }
+ 
++/** #1852：在设置里开启「悬停预览」（默认关，既有 hover 断言需先开启）。 */
++async function enableHoverPreview(page: Page): Promise<void> {
++  await openSettings(page);
++  await page.locator('[data-settings-nav="editor"]').click();
++  await page.locator('[data-testid="search-hover-preview"]').check();
++  await closeSettings(page);
++}
++
++/** #1852：把指针移到结果行左半（x < 行宽 50%）——开启后唯一触发预览卡的位置。 */
++async function hoverRowLeftHalf(page: Page, row: Locator): Promise<void> {
++  const box = await row.boundingBox();
++  if (!box) throw new Error("结果行未布局");
++  await page.mouse.move(box.x + box.width * 0.25, box.y + box.height / 2);
++}
++
+ async function contentBox(page: Page) {
+   const box = await page.locator(".content-scroll").first().boundingBox();
+   if (!box) throw new Error("content-scroll 未布局");
+@@ -900,13 +915,14 @@ async function recordState1176(page: Page, state: string): Promise<void> {
+ }
+ 
+ test("普通搜索态与替换模式悬停均弹全文预览卡，预览态不弹", async ({ page }) => {
++  await enableHoverPreview(page);
+   await page.keyboard.press("Meta+f");
+   await page.locator('[data-testid="search-float-input"]').fill("属性");
+ 
+   const row = page.locator('[data-testid="search-float-hit"]').first();
+   const card = page.locator('[data-testid="search-float-hover-card"]');
+ 
+-  await row.hover();
++  await hoverRowLeftHalf(page, row);
+   await expect(card).toBeVisible();
+   await expect(card).toContainText("L1 · 标题");
+   await expect(card).toContainText("属性面板");
+@@ -927,7 +943,7 @@ test("普通搜索态与替换模式悬停均弹全文预览卡，预览态不
+ 
+   await page.locator('[data-testid="search-float-replace-toggle"]').click();
+   await page.locator('[data-testid="search-float-replace-input"]').fill("特性");
+-  await row.hover();
++  await hoverRowLeftHalf(page, row);
+   await expect(card).toBeVisible();
+   await recordState1173(page, "replace-mode-hover-card");
+ 
+@@ -1186,6 +1202,7 @@ function countMarkers(text: string): MarkerCounts {
+ test("#1056 结果行与悬浮预览预览态渲染：零源码标记、保留 mark、行内语义（A-18.1/2）", async ({
+   page,
+ }) => {
++  await enableHoverPreview(page);
+   await openDoc(page, PREVIEW_DOC, "/Users/test/preview.md");
+   await setMode(page, "edit");
+   await page.keyboard.press("Meta+f");
+@@ -1209,7 +1226,7 @@ test("#1056 结果行与悬浮预览预览态渲染：零源码标记、保留 m
+ 
+   // 02 悬浮预览体：与结果行共用同一渲染契约
+   const row = rows.first();
+-  await row.hover();
++  await hoverRowLeftHalf(page, row);
+   const card = page.locator('[data-testid="search-float-hover-card"]');
+   await expect(card).toBeVisible();
+   const body = card.locator(".search-float-hover-body");
+@@ -1240,9 +1257,9 @@ test("#1056 结果行与悬浮预览预览态渲染：零源码标记、保留 m
+   expect(codeStyle.fontFamily).toContain("mono");
+ 
+   // 悬浮命中落在加粗 / 行内代码内时，mark 包裹命中子串
+-  await rows.nth(2).hover();
++  await hoverRowLeftHalf(page, rows.nth(2));
+   await expect(body.locator("b mark")).toHaveText("命中");
+-  await rows.nth(3).hover();
++  await hoverRowLeftHalf(page, rows.nth(3));
+   await expect(body.locator("code mark")).toHaveText("命中");
+   await recordState1056(page, "03-no-source-markers");
+ 
+@@ -1266,6 +1283,7 @@ test("#1056 结果行与悬浮预览预览态渲染：零源码标记、保留 m
+ test("#1056 链接与图片：结果行与悬浮预览均无源码括号，语义标签 + 命中保留", async ({
+   page,
+ }) => {
++  await enableHoverPreview(page);
+   await openDoc(
+     page,
+     "前缀 [命中的链接](https://example.com) 与 ![命中的图片](a.png) 后缀",
+@@ -1289,7 +1307,10 @@ test("#1056 链接与图片：结果行与悬浮预览均无源码括号，语
+   expect(rowText).not.toContain("!");
+ 
+   await page.locator('[data-testid="search-float-replace-toggle"]').click();
+-  await float.locator('[data-testid="search-float-hit"]').first().hover();
++  await hoverRowLeftHalf(
++    page,
++    float.locator('[data-testid="search-float-hit"]').first(),
++  );
+   const body = page.locator(".search-float-hover-body");
+   await expect(body.locator(".sf-link")).toHaveText("命中的链接");
+   await expect(body.locator(".sf-media")).toHaveText("命中的图片");
+@@ -1301,6 +1322,7 @@ test("#1056 链接与图片：结果行与悬浮预览均无源码括号，语
+ test("#1056 删除线与任务列表：结果行与悬浮预览均无 ~~ 与 [ ] 源码符号", async ({
+   page,
+ }) => {
++  await enableHoverPreview(page);
+   await openDoc(
+     page,
+     "前缀 ~~命中的删除~~ 后缀\n\n- [ ] 命中的任务",
+@@ -1324,12 +1346,12 @@ test("#1056 删除线与任务列表：结果行与悬浮预览均无 ~~ 与 [ ]
+   expect((await taskCtx.textContent()) ?? "").not.toContain("]");
+ 
+   await page.locator('[data-testid="search-float-replace-toggle"]').click();
+-  await rows.nth(0).hover();
++  await hoverRowLeftHalf(page, rows.nth(0));
+   const body = page.locator(".search-float-hover-body");
+   await expect(body.locator("del")).toHaveText("命中的删除");
+   expect((await body.textContent()) ?? "").not.toContain("~~");
+ 
+-  await rows.nth(1).hover();
++  await hoverRowLeftHalf(page, rows.nth(1));
+   await expect(body.locator(".sf-check")).toHaveCount(1);
+   expect((await body.textContent()) ?? "").not.toContain("[ ]");
+ });
+@@ -1337,6 +1359,7 @@ test("#1056 删除线与任务列表：结果行与悬浮预览均无 ~~ 与 [ ]
+ test("#1056/#1115 表格：结果行摘要文本化（无竖线/对齐行），悬浮预览仍为表格", async ({
+   page,
+ }) => {
++  await enableHoverPreview(page);
+   await openDoc(
+     page,
+     ["| 列A | 列B |", "| --- | --- |", "| 命中的单元格 | 值 |"].join("\n"),
+@@ -1361,7 +1384,10 @@ test("#1056/#1115 表格：结果行摘要文本化（无竖线/对齐行），
+   expect(rowText.indexOf("命中的单元格")).toBeLessThan(rowText.indexOf("值"));
+ 
+   await page.locator('[data-testid="search-float-replace-toggle"]').click();
+-  await float.locator('[data-testid="search-float-hit"]').first().hover();
++  await hoverRowLeftHalf(
++    page,
++    float.locator('[data-testid="search-float-hit"]').first(),
++  );
+   const body = page.locator(".search-float-hover-body");
+   await expect(body.locator("table")).toHaveCount(1);
+   await expect(body.locator("th")).toHaveCount(2);
+@@ -2637,6 +2663,7 @@ async function resultsGeom(page: Page): Promise<ResultsGeom> {
+ }
+ 
+ test("#1118 关开浮窗后首次悬停即出全文预览卡（A-4.1）", async ({ page }) => {
++  await enableHoverPreview(page);
+   await page.keyboard.press("Meta+f");
+   const float = page.locator('[data-testid="search-float"]');
+   await expect(float).toBeVisible();
+@@ -2644,7 +2671,10 @@ test("#1118 关开浮窗后首次悬停即出全文预览卡（A-4.1）", async
+   const toggle = page.locator('[data-testid="search-float-replace-toggle"]');
+   await toggle.click();
+   const card = page.locator('[data-testid="search-float-hover-card"]');
+-  await page.locator('[data-testid="search-float-hit"]').first().hover();
++  await hoverRowLeftHalf(
++    page,
++    page.locator('[data-testid="search-float-hit"]').first(),
++  );
+   await expect(card).toBeVisible();
+ 
+   await page.keyboard.press("Escape");
+@@ -2653,7 +2683,10 @@ test("#1118 关开浮窗后首次悬停即出全文预览卡（A-4.1）", async
+   await expect(float).toBeVisible();
+ 
+   await expect(toggle).toHaveAttribute("aria-pressed", "true");
+-  await page.locator('[data-testid="search-float-hit"]').first().hover();
++  await hoverRowLeftHalf(
++    page,
++    page.locator('[data-testid="search-float-hit"]').first(),
++  );
+   await expect(card).toBeVisible();
+   await expect(card).toContainText("L1 · 标题");
+   await recordState1118(page, "01-reopen-hover-preview");
+diff --git a/src-tauri/src/config.rs b/src-tauri/src/config.rs
+index 92df58d4..812fc13e 100644
+--- a/src-tauri/src/config.rs
++++ b/src-tauri/src/config.rs
+@@ -99,6 +99,10 @@ pub struct AppConfig {
+     /// `default` + `skip_serializing_if` 让老配置仍能读、新配置不多出空字段。
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub rail_pin_hidden: Option<bool>,
++    /// 搜索浮窗悬停预览（D7 / #1852）：默认关；开启后仅结果行左半唤出全文预览卡。
++    /// `default` + `skip_serializing_if` 让老配置仍能读、新配置不多出空字段。
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub search_hover_preview: Option<bool>,
+     /// 文档属性面板（doc-property-panel P-2）：显示样式 / 预览编辑默认档 / 新建默认显隐。
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub property_bar: Option<PropertyBar>,
+@@ -296,6 +300,7 @@ impl Default for AppConfig {
+             heading_fonts: None,
+             body_font: None,
+             rail_pin_hidden: None,
++            search_hover_preview: None,
+             property_bar: None,
+             search_panel: None,
+             prop_templates: None,
+@@ -1078,6 +1083,7 @@ fn nested_defaults() -> Value {
+         "rouletteForm": null,
+         "noticeDuration": null,
+         "railPinHidden": null,
++        "searchHoverPreview": null,
+         "iconLabel": null,
+         "paneLayout": null,
+         "bodyFont": null
+@@ -1956,6 +1962,35 @@ mod tests {
+         assert_eq!(load_config_at(base).unwrap().rail_pin_hidden, Some(false));
+     }
+ 
++    #[test]
++    fn search_hover_preview_round_trips_and_defaults_for_old_configs() {
++        let dir = temp_base("search_hover_preview");
++        let base = dir.path();
++
++        write_user(base, r#"{"theme":"dark"}"#);
++        assert_eq!(load_config_at(base).unwrap().search_hover_preview, None);
++
++        let mut config = AppConfig::default();
++        config.search_hover_preview = Some(true);
++        save_config_at(base, &config).unwrap();
++        let user = read_user(base);
++        assert!(
++            user.contains("searchHoverPreview"),
++            "user 层应含 searchHoverPreview: {user}"
++        );
++        assert_eq!(
++            load_config_at(base).unwrap().search_hover_preview,
++            Some(true)
++        );
++
++        config.search_hover_preview = Some(false);
++        save_config_at(base, &config).unwrap();
++        assert_eq!(
++            load_config_at(base).unwrap().search_hover_preview,
++            Some(false)
++        );
++    }
++
+     #[test]
+     fn preview_settings_round_trips_and_defaults_for_old_configs() {
+         let dir = temp_base("preview");
+@@ -2816,13 +2851,14 @@ mod tests {
+     fn patch_accepts_skip_serializing_option_keys() {
+         // bug #1472：skip_serializing_if 字段不进 default 序列化，曾缺失于补丁边界。
+         // 值均取自 validate_config 的合法取值。
+-        let cases: [(&str, Value); 8] = [
++        let cases: [(&str, Value); 9] = [
+             ("rouletteSectors", serde_json::json!(["format"])),
+             ("defaultSavePath", serde_json::json!("/tmp/docs")),
+             ("rouletteHotkey", serde_json::json!("Mod+Shift+Space")),
+             ("rouletteForm", serde_json::json!("hub")),
+             ("noticeDuration", serde_json::json!(3.0)),
+             ("railPinHidden", serde_json::json!(true)),
++            ("searchHoverPreview", serde_json::json!(true)),
+             ("iconLabel", serde_json::json!("auto")),
+             ("paneLayout", serde_json::json!("{\"left\":true}")),
+         ];
+diff --git a/src/components/Content/SearchReplacePanel.tsx b/src/components/Content/SearchReplacePanel.tsx
+index 025667cf..74d82c95 100644
+--- a/src/components/Content/SearchReplacePanel.tsx
++++ b/src/components/Content/SearchReplacePanel.tsx
+@@ -39,6 +39,7 @@ import {
+ import { renderInlineWithHit } from "../../renderers/inline";
+ import Icon from "../Icon";
+ import { useSearchFloatStore } from "../../stores/searchFloat";
++import { useEditorStore } from "../../stores/editorStore";
+ import { getEditorView } from "../../editors/editorRef";
+ import type { EditorMode, SearchPanelDefaultPos } from "../../types";
+ 
+@@ -445,6 +446,8 @@ export default function SearchReplacePanel({
+   );
+ 
+   const canReplace = mode !== "preview";
++  const hoverPreviewEnabled =
++    useEditorStore((s) => s.config.searchHoverPreview) ?? false;
+ 
+   const toggleReplace = () => {
+     if (!canReplace) return;
+@@ -497,6 +500,10 @@ export default function SearchReplacePanel({
+   ) => {
+     setSelected(index);
+     if (!canReplace || !container) return;
++    if (!hoverPreviewEnabled) {
++      setHover(null);
++      return;
++    }
+     const b = container.getBoundingClientRect();
+     const r = event.currentTarget.getBoundingClientRect();
+     setHoverPos(null);
+@@ -509,6 +516,28 @@ export default function SearchReplacePanel({
+     });
+   };
+ 
++  const onHitMouseMove = (
++    event: ReactMouseEvent<HTMLElement>,
++    index: number,
++  ) => {
++    if (!hoverPreviewEnabled) return;
++    const r = event.currentTarget.getBoundingClientRect();
++    // 左半触发：指针 x 小于行宽 50% 才唤出预览卡，右半不唤出。
++    if (event.clientX >= r.left + r.width / 2) {
++      setHover(null);
++      return;
++    }
++    if (hover || !container) return;
++    const b = container.getBoundingClientRect();
++    setHover({
++      index,
++      x: r.right + 8,
++      y: r.top,
++      altX: r.left,
++      bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
++    });
++  };
++
+   useEffect(() => {
+     if (!status) return;
+     const timer = setTimeout(() => setStatus(""), 2000);
+@@ -1118,6 +1147,7 @@ export default function SearchReplacePanel({
+             }}
+             onMouseDown={(event) => event.preventDefault()}
+             onMouseEnter={(event) => onHitMouseEnter(event, index)}
++            onMouseMove={(event) => onHitMouseMove(event, index)}
+             onMouseLeave={() => setHover(null)}
+             onClick={() => {
+               setSelected(index);
+diff --git a/src/components/SettingsView.tsx b/src/components/SettingsView.tsx
+index c03e7380..e326644d 100644
+--- a/src/components/SettingsView.tsx
++++ b/src/components/SettingsView.tsx
+@@ -776,6 +776,8 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
+   const searchPanel = useEditorStore((s) => s.config.searchPanel);
+   const searchPanelPos: SearchPanelDefaultPos =
+     searchPanel?.defaultPos ?? "center";
++  const searchHoverPreview =
++    useEditorStore((s) => s.config.searchHoverPreview) ?? false;
+   const rouletteSectors = useEditorStore(
+     (s) => s.config.rouletteSectors ?? null,
+   );
+@@ -2458,6 +2460,27 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
+                     );
+                   })}
+                 </div>
++                <label className="mt-4 flex cursor-pointer items-start gap-2">
++                  <input
++                    type="checkbox"
++                    data-testid="search-hover-preview"
++                    checked={searchHoverPreview}
++                    onChange={(e) => {
++                      setConfig({ searchHoverPreview: e.target.checked });
++                      void saveAppConfig();
++                    }}
++                    className="mt-0.5"
++                  />
++                  <span>
++                    <span className="block text-sm text-[var(--app-text)]">
++                      悬停预览
++                    </span>
++                    <span className="block text-xs text-[var(--app-text-3)]">
++                      开启后，指针放在结果行左半（行宽 50%
++                      以左）唤出全文预览卡；右半不唤出。默认关闭
++                    </span>
++                  </span>
++                </label>
+               </section>
+             </div>
+           )}
+diff --git a/src/hooks/useConfig.ts b/src/hooks/useConfig.ts
+index 6dfe1417..e4312081 100644
+--- a/src/hooks/useConfig.ts
++++ b/src/hooks/useConfig.ts
+@@ -99,6 +99,7 @@ interface RustAppConfig {
+   htmlToolbarItems?: string[] | null;
+   paneLayout?: string | null;
+   railPinHidden?: boolean | null;
++  searchHoverPreview?: boolean | null;
+   docPropertyVariant?: string | null;
+   propertyBar?: {
+     displayStyle?: string | null;
+@@ -433,6 +434,7 @@ export async function saveAppConfig(): Promise<void> {
+     // 读实时值：本次会话分裂/调整的比例要能持久化
+     paneLayout: useStore.getState().paneLayoutJson(),
+     railPinHidden: es.config.railPinHidden ?? null,
++    searchHoverPreview: es.config.searchHoverPreview ?? null,
+     docPropertyVariant: useDocPropertyPanelStore.getState().preference ?? null,
+     propertyBar: es.config.propertyBar ?? null,
+     searchPanel: es.config.searchPanel ?? null,
+@@ -713,6 +715,7 @@ export function applyRustConfig(raw: RustAppConfig): void {
+     noticeDuration: normalizeNoticeDuration(raw.noticeDuration),
+     htmlToolbarItems: normalizeHtmlToolbarItems(raw.htmlToolbarItems),
+     railPinHidden: raw.railPinHidden ?? false,
++    searchHoverPreview: raw.searchHoverPreview ?? false,
+     propertyBar: propertyBarConfig,
+     searchPanel: searchPanelConfig,
+     propTemplates,
+diff --git a/src/types/index.ts b/src/types/index.ts
+index be714403..a3fac620 100644
+--- a/src/types/index.ts
++++ b/src/types/index.ts
+@@ -146,6 +146,8 @@ export interface AppConfig {
+   paneLayout?: string | null;
+   /** 左边栏固定隐藏（C3 / D14）：隐藏后箭头热区收起、滑入不唤出；缺省 false */
+   railPinHidden?: boolean | null;
++  /** 搜索浮窗悬停预览（D7 / #1852）：默认关；开启后仅结果行左半唤出全文预览卡 */
++  searchHoverPreview?: boolean | null;
+   /** AI 视图改写规格（layout-portal 9.1）：持久化到 Rust `aiViewSpec` */
+   aiViewSpec?: ViewSpec | null;
+   /** 文档属性面板（doc-property-panel P-2） */
