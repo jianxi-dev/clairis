@@ -57,6 +57,8 @@ const LOCAL_CONTEXT = "搜索浮窗打开且焦点在浮窗内";
 
 const EDGE_MARGIN = 24;
 const DRAG_THRESHOLD_PX = 3;
+/** 停靠态 z-index：高于 .status-hotzone（40），否则底缘手柄被全局热区遮挡。 */
+const DOCKED_Z_INDEX = 41;
 
 /**
  * 8 向手柄的命中区与光标（呈现层，与 FloatingPreview 同构；
@@ -312,6 +314,9 @@ export default function SearchReplacePanel({
       setHoverPos(null);
       setSelected(0);
       setSessionHeight(null);
+      // 停靠态的 placement 是右栏坐标（右缘锚定），重开必须回默认位置，
+      // 否则浮窗落在右缘却无停靠态样式，既非停靠也非正常浮窗。
+      if (docked) setPlacement(null);
       setDocked(false);
     } else {
       setStatus("");
@@ -814,7 +819,7 @@ export default function SearchReplacePanel({
           width: placement?.width ?? "100%",
           height: "100%",
           transform: "none",
-          zIndex: 41,
+          zIndex: DOCKED_Z_INDEX,
         }
       : sessionHeight !== null
         ? { height: sessionHeight }

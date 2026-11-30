@@ -3315,6 +3315,7 @@ async function dockProbe(page: Page) {
     return {
       form: el.getAttribute("data-search-float-form"),
       position: cs.position,
+      left: r.left,
       rightGap: hostRect ? hostRect.right - r.right : null,
       width: r.width,
       height: r.height,
@@ -3419,8 +3420,7 @@ test("#1850 停靠态下八向缩放与位置三档语义不变；关闭重开�
   const leftDocked = await dockProbe(page);
   expect(leftDocked.form).toBe("floating");
   const content = await contentBox(page);
-  expect(
-    near(leftDocked.rightGap as number, content.x + content.width - 24, 2),
-  ).toBe(false);
+  // 左档：浮窗左缘贴宿主左缘 + 24px 边距（位置三档语义不变）。
+  expect(near(leftDocked.left - content.x, 24, 2)).toBe(true);
   await recordState1850(page, "04-reopened-floating");
 });
