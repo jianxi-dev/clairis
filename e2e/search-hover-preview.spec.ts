@@ -232,6 +232,33 @@ test("开启后：左半到右半连续移动跨过 50% 瞬间关卡（真机残
   await shot(page, "05-cross-mid-closes", "cross-mid-closes");
 });
 
+test("开启后：指针从行外直接进入右半不挂卡，再入左半正常弹卡", async ({
+  page,
+}) => {
+  await openSettings(page);
+  await setHoverPreview(page, true);
+  await closeSettings(page);
+
+  await openFloat(page);
+  const card = page.locator('[data-testid="search-float-hover-card"]');
+  const row = page.locator('[data-testid="search-float-hit"]').first();
+  const box = await row.boundingBox();
+  if (!box) throw new Error("结果行未布局");
+  const y = box.y + box.height / 2;
+
+  // 先移到行外（指针不在任何结果行上），再一步跨进右半——mouseenter 落在右半。
+  await page.mouse.move(box.x - 200, y);
+  await expect(card).toHaveCount(0);
+  await page.mouse.move(box.x + box.width * 0.75, y);
+  await expect(card).toHaveCount(0);
+  await shot(page, "06-enter-right-no-card", "enter-right-no-card");
+
+  // 同一行内移到左半：enter/move 判定正确，卡照常唤出。
+  await page.mouse.move(box.x + box.width * 0.25, y);
+  await expect(card).toBeVisible();
+  await shot(page, "06-enter-left-card", "enter-left-card");
+});
+
 test("关闭开关后：左半不再弹、无残留预览卡", async ({ page }) => {
   await openSettings(page);
   await setHoverPreview(page, true);

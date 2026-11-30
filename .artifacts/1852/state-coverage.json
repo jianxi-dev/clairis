@@ -4,50 +4,71 @@
       "state": "default-off-left",
       "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/01-default-off-left.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T10:36:01Z",
-      "runner": "mason@MMBP"
+      "recorded_at": "2026-11-30T11:43:14Z",
+      "runner": "unknown@MMBP"
     },
     {
       "state": "default-off-right",
       "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/01-default-off-right.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T10:36:01Z",
-      "runner": "mason@MMBP"
+      "recorded_at": "2026-11-30T11:43:14Z",
+      "runner": "unknown@MMBP"
     },
     {
       "state": "on-left-card",
       "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/02-on-left-card.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T10:36:02Z",
-      "runner": "mason@MMBP"
+      "recorded_at": "2026-11-30T11:43:15Z",
+      "runner": "unknown@MMBP"
     },
     {
       "state": "on-right-no-card",
       "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/02-on-right-no-card.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T10:36:02Z",
-      "runner": "mason@MMBP"
+      "recorded_at": "2026-11-30T11:43:15Z",
+      "runner": "unknown@MMBP"
     },
     {
       "state": "left-right-left",
       "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/03-left-right-left.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T10:36:04Z",
-      "runner": "mason@MMBP"
+      "recorded_at": "2026-11-30T11:43:16Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "cross-mid-closes",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/05-cross-mid-closes.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T11:43:17Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "enter-right-no-card",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/06-enter-right-no-card.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T11:43:18Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "enter-left-card",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/06-enter-left-card.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T11:43:18Z",
+      "runner": "unknown@MMBP"
     },
     {
       "state": "off-no-residual",
       "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/04-off-no-residual.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T10:36:06Z",
-      "runner": "mason@MMBP"
+      "recorded_at": "2026-11-30T11:43:20Z",
+      "runner": "unknown@MMBP"
     },
     {
       "state": "off-left-no-card",
       "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1852/04-off-left-no-card.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T10:36:06Z",
-      "runner": "mason@MMBP"
+      "recorded_at": "2026-11-30T11:43:20Z",
+      "runner": "unknown@MMBP"
     }
   ]
 }
