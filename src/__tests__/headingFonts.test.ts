@@ -6,6 +6,7 @@ import {
   headingFontInputValue,
   isFontFamilyAllowed,
   isFontFamilyStructurallyValid,
+  normalizeBodyFont,
   normalizeHeadingFonts,
   parseHeadingFontInput,
 } from "../lib/headingFonts";
@@ -106,6 +107,30 @@ describe("归一化", () => {
       HEADING_LEVELS.map((level) => [level, HEADING_FONT_STACK]),
     );
     expect(normalizeHeadingFonts(legacy)).toEqual({});
+  });
+});
+
+describe("正文字体归一化", () => {
+  it("合法族名原样保留", () => {
+    expect(normalizeBodyFont("Songti SC")).toBe("Songti SC");
+  });
+
+  it("缺失 / 非字符串回落 null", () => {
+    expect(normalizeBodyFont(undefined)).toBeNull();
+    expect(normalizeBodyFont(null)).toBeNull();
+    expect(normalizeBodyFont(17)).toBeNull();
+  });
+
+  it("空值 / 控制字符 / CSS 结构字符 / 超长回落 null", () => {
+    expect(normalizeBodyFont("")).toBeNull();
+    expect(normalizeBodyFont("   ")).toBeNull();
+    expect(normalizeBodyFont("A\nB")).toBeNull();
+    expect(normalizeBodyFont("Bad{Font}")).toBeNull();
+    expect(normalizeBodyFont("x".repeat(301))).toBeNull();
+  });
+
+  it("等于默认栈回落 null（与标题口径一致）", () => {
+    expect(normalizeBodyFont(HEADING_FONT_STACK)).toBeNull();
   });
 });
 
