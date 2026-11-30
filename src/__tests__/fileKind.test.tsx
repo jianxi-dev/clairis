@@ -273,34 +273,32 @@ describe("PreviewView 阅读体验", () => {
   });
 });
 
-describe("ImagePreview 宽度与缩放", () => {
-  it("图片默认宽度 1180px（适配阅读宽度）", () => {
-    const { container } = render(
-      <PreviewView content="" fileKind="image" filePath="/tmp/a.png" />,
-    );
-    const img = container.querySelector("img");
-    expect(img).not.toBeNull();
-    const width = (img as HTMLElement).style.width;
-    expect(width).toContain("1180");
+describe("ImagePreview 复用共享放大层", () => {
+  it("独立图片页签打开即挂载放大层（data-testid=img-maximize）", async () => {
+    render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-testid="img-maximize"]'),
+      ).not.toBeNull();
+    });
+    // 放大层呈现该图（src 为 asset URL）。
+    const shown = document.querySelector(
+      '[data-testid="img-maximize"] img',
+    ) as HTMLImageElement | null;
+    expect(shown).not.toBeNull();
+    expect(shown?.getAttribute("src")).toContain("%2Ftmp%2Fa.png");
   });
 
-  it("Ctrl+滚轮放大图片宽度", async () => {
-    const { container } = render(
-      <PreviewView content="" fileKind="image" filePath="/tmp/a.png" />,
-    );
-    const img = container.querySelector("img") as HTMLElement;
-    const before = parseFloat(img.style.width);
-    const wheel = new WheelEvent("wheel", {
-      ctrlKey: true,
-      deltaY: -100,
-      bubbles: true,
-      cancelable: true,
-    });
-    img.dispatchEvent(wheel);
+  it("图下提示文案节点不存在", async () => {
+    render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
     await waitFor(() => {
-      const after = parseFloat(img.style.width);
-      expect(after).toBeGreaterThan(before);
+      expect(
+        document.querySelector('[data-testid="img-maximize"]'),
+      ).not.toBeNull();
     });
+    expect(
+      document.body.textContent?.includes("滚轮/双指捏合缩放 · 双击复位"),
+    ).toBe(false);
   });
 });
 
@@ -419,16 +417,21 @@ describe("HTML/PDF 视口缩放（Cmd+=/-/0）", () => {
 });
 
 describe("图片键盘缩放（Cmd+=）", () => {
-  it("Cmd+= 放大图片", async () => {
-    const { container } = render(
-      <PreviewView content="" fileKind="image" filePath="/tmp/a.png" />,
-    );
-    const img = container.querySelector("img") as HTMLElement;
-    const before = parseFloat(img.style.width);
+  it("Cmd+= 放大独立图片（放大层 scale 变化）", async () => {
+    render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
+    const label = await waitFor(() => {
+      const el = document.querySelector(
+        '[data-testid="img-max-scale"]',
+      ) as HTMLElement | null;
+      expect(el).not.toBeNull();
+      return el;
+    });
+    const before = parseFloat(label!.textContent ?? "100");
 
     window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
     await waitFor(() => {
-      expect(parseFloat(img.style.width)).toBeGreaterThan(before);
+      const after = parseFloat(label!.textContent ?? "100");
+      expect(after).toBeGreaterThan(before);
     });
   });
 });

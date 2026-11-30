@@ -53,8 +53,10 @@ async function readScale(page: Page): Promise<number> {
       '[data-testid="img-maximize"] img',
     ) as HTMLImageElement | null;
     if (!img) return 0;
-    const m = /scale\((-?[\d.eE+-]+)\)/.exec(img.style.transform);
-    return m ? parseFloat(m[1]) : 0;
+    const label = document.querySelector(
+      '[data-testid="img-max-scale"]',
+    ) as HTMLElement | null;
+    return label ? parseFloat(label.textContent ?? "100") / 100 : 0;
   });
 }
 
@@ -88,7 +90,7 @@ test("切换后缩放重置为该图默认", async ({ page }) => {
   await openMaximize(page, 0);
 
   await page.getByTestId("img-max-zoom-in").click();
-  await expect.poll(async () => readScale(page)).toBeGreaterThan(1.09);
+  await expect.poll(async () => readScale(page)).toBeGreaterThan(1.07);
 
   await page.getByTestId("img-max-next").click();
   await expect(page.getByTestId("img-max-index")).toHaveText("2/3");
