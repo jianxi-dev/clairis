@@ -2040,10 +2040,11 @@ test("#1057 结果容器 9 行上限 + 滚动时快捷键列常驻 + 清空复�
   await recordState1057(page, "03-key-column-visible");
 
   await page.locator('[data-testid="search-float-input"]').fill("");
-  await expect(float.locator(".search-float-empty")).toBeVisible();
+  // #1853：空查询不渲染结果区（节点不存在），无结果行。
+  await expect(
+    float.locator('[data-testid="search-float-results"]'),
+  ).toHaveCount(0);
   await expect(rows).toHaveCount(0);
-  const scrollTop = await results.evaluate((el) => el.scrollTop);
-  expect(scrollTop).toBe(0);
   await recordState1057(page, "04-cleared-reset");
 });
 

@@ -1,0 +1,46 @@
+{
+  "states": [
+    {
+      "state": "empty-query-no-results",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/01-empty-query-no-results.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T12:36:46Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "no-match-keeps-empty-state",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/02-no-match-keeps-empty-state.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T12:36:46Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "collapsed-input-dist",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/03-collapsed-input-dist.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T12:36:48Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "tick-expands",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/04-tick-expands.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T12:36:49Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "refill-expands",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/05-refill-expands.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T12:36:50Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "drag-not-collapse",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/06-drag-not-collapse.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T12:36:51Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
