@@ -53,6 +53,12 @@ jobs:
       - name: Anchor consistency check
         run: bash scripts/anchor-consistency-check.sh --strict
 
+      # 对账表解析回归（C11 七列按表头名定位 / C12 豁免有合并票即失效 / 表内禁空行）：
+      # 2026-11-30 事故——七列下按固定第 5 列取处置会假红假绿；G0 写的交付对账豁免
+      # 在票合并后仍放行。离线假 gh，不联网。
+      - name: Ticket reconciliation checks
+        run: bash scripts/cw-tickets-check.test.sh
+
   rust-tests:
     # #1441：135 个 #[test] 此前不在任何交付链路执行（ci.yml 与 verify.sh 都只
     # cargo check）。独立 job，不与 web 检查抢墙钟。tauri v2 在 linux 编译需要

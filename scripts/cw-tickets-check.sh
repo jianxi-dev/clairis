@@ -31,10 +31,13 @@
 #      C7 规模钩子  ← QG-6 集成 checkpoint: 票数 ≥6 必须有集成 checkpoint 声明
 #      C8 粒度重叠  ← QG-7 纵向切片: 粒度角色声明 + 票间 What 不得重复切同一片
 #      C11 输入对账 ← feedback-alignment 规范: spec issue 须有 `## 输入对账` 表
-#                    （或显式豁免），且处置列无「待确认」——防「拆票对象是误读的规格」
+#                    （或显式豁免）；表头按名称定位（七列新表 / 五列旧表兼容），
+#                    处置列无「待确认」，功能模块与冲突·疑点列非空——防「拆票对象
+#                    是误读的规格」
 #      C12 交付对账 ← feedback-alignment 规范 §九: spec issue 的 `## 交付对账` 段
-#                    表头精确四列 / 状态只认三值 / 功能点列不写引用——防「阶段进度汇报
-#                    冒充交付对账」与「拿 PR 号当验收语言」（G4 出口跑, `--live`）
+#                    表头精确四列 / 状态只认三值 / 功能点列不写引用 / 表内不得夹
+#                    空行——防「阶段进度汇报冒充交付对账」与「拿 PR 号当验收语言」
+#                    （G4 出口跑, `--live`）
 #
 #   3. 为什么重叠阈值是 80（OVERLAP_THRESHOLD_PCT=80）:
 #      字符二元组 Jaccard ≥80% 意味着两张票的「What to build」几乎逐字相同。
@@ -70,16 +73,24 @@
 #
 #   7. 为什么 C11 判结构不判语义、且有生效日期门:
 #      对账表治的是「用户原话被静默误读」，语义覆盖只能人读判——机器判语义会
-#      制造假红/假绿。故 C11 只保证三件事: 段存在、表是五列、处置列非空且没有
-#      遗留「待确认」（外加「确认：」行或显式豁免）。另设 createdAt >=
+#      制造假红/假绿。故 C11 只保证结构: 段存在、表头可按名称定位、处置列非空且
+#      没有遗留「待确认/需你裁决」、暂缓带理由、功能模块与冲突·疑点列非空、
+#      同模块行相邻（外加「确认：」行或显式豁免）。另设 createdAt >=
 #      INPUT_ALIGNMENT_SINCE 生效日期门: 本检查落地前的 change 没有这张表是历史
 #      事实，追溯判红只会让门禁被绕过，故只对新 change 生效。
+#      2026-11-30 修正: 七列成为新规范后，代码仍按固定下标取第 5 列（实为
+#      「歧义点/候选」）——候选留空就误报「处置列为空」（假红），处置写「待确认」
+#      反而放行（假绿）。故改按表头名定位，五列旧表回落到末列。
 #
 #   8. 为什么 C12 取「最后一个 `## 交付对账` 段」而非全扫:
 #      该段按 G3 逐票追加、G4 定稿，同一条评论会被多次编辑；取最后一节即终版。
 #      全扫早期快照会让已修好的草稿永远判红。段内只判结构与形态，不判语义覆盖
 #      （同头注 7）；「功能点列不得含引用」是黑名单而非语法，宁可误伤也不放过
 #      「PR #1567 合并」这类没法实测的行。
+#      2026-11-30 补充: 豁免只在「尚无合并票」时成立——#1835 在 G0 写的豁免在
+#      #1846/#1854/#1859 合并后仍被判 OK_EXEMPT，交付对账表长期不被校验；已有表
+#      时不看豁免，避免 G0 残留行盖掉 G3 已回填的表。表内行间空行会让 Markdown
+#      断成多张表，一并判红（#1835 的实际形态）。
 # =============================================================================
 set -euo pipefail
 
@@ -437,27 +448,36 @@ PY
     [[ -n "$n" ]] && live_nums+=("$n")
   done < <(printf '%s' "$gh_out" | python3 "$py_file" "$CHANGE")
   rm -f "$py_file"
-  for n in "${TASKS_NUMS[@]}"; do
-    if ! in_set "$n" "${live_nums[@]}"; then
-      add_violation "- [C1] 缺失: tasks.md 有 ${n} 但 live 票列表无对应 issue"
-      viol=$((viol + 1))
-    fi
-  done
-  for n in "${live_nums[@]}"; do
-    if ! in_set "$n" "${TASKS_NUMS[@]}"; then
-      add_violation "- [C1] 多余: live issue ${n} 不在 tasks.md（幽灵票）"
-      viol=$((viol + 1))
-    fi
-  done
-  # 重复: 同一编号出现在多个 issue
-  for i in "${!live_nums[@]}"; do
-    for j in "${!live_nums[@]}"; do
-      if [[ $i -lt $j && "${live_nums[$i]}" == "${live_nums[$j]}" ]]; then
-        add_violation "- [C1] 重复: live 列表里 ${live_nums[$i]} 出现多次"
+  # bash 3.2 + set -u：空数组展开 "${arr[@]}" 会报 unbound variable。票数为 0 时
+  # （新建 change 尚未建票、或 gh 列表没覆盖到）必须照常走完 C11/C12，不能在这里
+  # 崩掉——否则用户看到的就是“对账表有时候出不来”。故所有空数组都先判长度。
+  if [[ ${#TASKS_NUMS[@]} -gt 0 ]]; then
+    for n in "${TASKS_NUMS[@]}"; do
+      if [[ ${#live_nums[@]} -eq 0 ]] || ! in_set "$n" "${live_nums[@]}"; then
+        add_violation "- [C1] 缺失: tasks.md 有 ${n} 但 live 票列表无对应 issue"
         viol=$((viol + 1))
       fi
     done
-  done
+  fi
+  if [[ ${#live_nums[@]} -gt 0 ]]; then
+    for n in "${live_nums[@]}"; do
+      if [[ ${#TASKS_NUMS[@]} -eq 0 ]] || ! in_set "$n" "${TASKS_NUMS[@]}"; then
+        add_violation "- [C1] 多余: live issue ${n} 不在 tasks.md（幽灵票）"
+        viol=$((viol + 1))
+      fi
+    done
+  fi
+  # 重复: 同一编号出现在多个 issue
+  if [[ ${#live_nums[@]} -gt 1 ]]; then
+    for i in "${!live_nums[@]}"; do
+      for j in "${!live_nums[@]}"; do
+        if [[ $i -lt $j && "${live_nums[$i]}" == "${live_nums[$j]}" ]]; then
+          add_violation "- [C1] 重复: live 列表里 ${live_nums[$i]} 出现多次"
+          viol=$((viol + 1))
+        fi
+      done
+    done
+  fi
   if [[ $viol -eq 0 ]]; then
     echo "  ✅ live 票与 tasks.md 一一对应（${#live_nums[@]} 张）"
   else
@@ -1000,7 +1020,9 @@ if re.search(r"(?m)^\s*输入对账豁免\s*[:：]\s*\S+", text):
 if re.search(r"(?m)^\s*输入对账豁免\s*[:：]\s*$", text):
     print("BAD_EXEMPT"); sys.exit(0)
 
-m = re.search(r"(?m)^\s*##\s*输入对账\s*$", text)
+# 标题允许一个行内括注：实践里常写 `## 输入对账（34 条）`；只认行内括注，
+# 防止把后面的普通段落误当表格区。
+m = re.search(r"(?m)^\s*##\s*输入对账\s*(?:[（(][^）)\n]*[）)])?\s*$", text)
 if not m:
     print("MISSING"); sys.exit(0)
 
@@ -1018,21 +1040,54 @@ if len(data) < 2:
 def cells(line):
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
-if len(cells(data[0])) < 5:
+def name(cell):
+    # 表头名去掉强调符号与括注：`agent 理解（行为化复述）` → `agent 理解`
+    s = cell.strip().strip("*_` ")
+    return re.split(r"[（(]", s, 1)[0].strip()
+
+h = cells(data[0])
+if len(h) < 5:
     print("BAD_TABLE:表头不足五列"); sys.exit(0)
+idx = {}
+for i, cell in enumerate(h):
+    n = name(cell)
+    if n not in idx:
+        idx[n] = i
+
+# 处置列按表头名定位；五列旧表没有这个名字时回落到末列（2026-11-22 前的历史表）。
+if "处置" in idx:
+    i_disp = idx["处置"]
+elif len(h) == 5:
+    i_disp = 4
+else:
+    print("BAD_TABLE:表头缺「处置」列"); sys.exit(0)
+i_mod = idx.get("功能模块")
+i_conf = idx.get("冲突/疑点")
 
 unconfirmed = []
+seen_mod = set()
+prev_mod = None
 for line in data[1:]:
     c = cells(line)
-    if len(c) < 5:
-        print("BAD_TABLE:数据行列数不足"); sys.exit(0)
-    disp = c[4].strip("*_` ")
+    if len(c) != len(h):
+        print("BAD_TABLE:数据行列数不足（%s）" % (c[0] if c else "?")); sys.exit(0)
+    disp = c[i_disp].strip("*_` ")
     if not disp:
-        print("BAD_TABLE:处置列为空"); sys.exit(0)
-    if disp.startswith("待确认"):
+        print("BAD_TABLE:处置列为空（%s）" % c[0]); sys.exit(0)
+    if re.match(r"^(待确认|需你裁决)", disp):
         unconfirmed.append(c[0])
     if disp.startswith("暂缓") and len(disp) < 6:
         print("BAD_TABLE:暂缓缺理由（%s）" % c[0]); sys.exit(0)
+    if i_mod is not None:
+        mod = c[i_mod].strip("*_` ")
+        if not mod:
+            print("BAD_TABLE:功能模块列为空（%s）" % c[0]); sys.exit(0)
+        if mod in seen_mod and prev_mod != mod:
+            print("BAD_TABLE:同模块行不相邻（%s %s）" % (c[0], mod)); sys.exit(0)
+        seen_mod.add(mod)
+        prev_mod = mod
+    if i_conf is not None and not c[i_conf].strip("*_` "):
+        print("BAD_TABLE:冲突/疑点列为空（%s，无则填 —）" % c[0]); sys.exit(0)
 
 if unconfirmed or not re.search(r"(?m)^\s*确认\s*[:：]\s*\S+", "\n".join(sec)):
     print("UNCONFIRMED"); sys.exit(0)
@@ -1088,6 +1143,22 @@ print((json.load(sys.stdin).get("createdAt") or "")[:10])
     echo "  ⏭ #${spec} 创建于 ${created}（< ${DELIVERY_ALIGNMENT_SINCE}），历史 change 不追溯"
     return
   fi
+  # 豁免只在「本 change 尚无合并票」时成立：任一子票已关闭（已交付/已处置）就必须
+  # 出交付对账表。2026-11-30 事故：#1835 在 G0 写的「尚无代码合并」豁免在
+  # #1846/#1854/#1859 合并后仍判 OK_EXEMPT，交付对账表长期不被校验。
+  local has_closed="0" closed_out="" closed_rc=0
+  closed_out="$(gh issue list --state closed --limit 300 --json number,title 2>/dev/null)" || closed_rc=$?
+  if [[ $closed_rc -eq 0 ]]; then
+    has_closed="$(printf '%s' "$closed_out" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    print("0"); sys.exit(0)
+prefix = "[change=%s/" % sys.argv[1]
+print("1" if any((it.get("title") or "").startswith(prefix) for it in data) else "0")
+' "$CHANGE" 2>/dev/null || printf '0')"
+  fi
   local py_file=""
   py_file="$(mktemp)"
   cat > "$py_file" <<'PY'
@@ -1097,13 +1168,17 @@ d = json.load(sys.stdin)
 text = (d.get("body") or "") + "\n" + "\n".join(
     (c.get("body") or "") for c in (d.get("comments") or []))
 
-if re.search(r"(?m)^\s*交付对账豁免\s*[:：]\s*\S+", text):
-    print("OK_EXEMPT"); sys.exit(0)
-if re.search(r"(?m)^\s*交付对账豁免\s*[:：]\s*$", text):
-    print("BAD_EXEMPT"); sys.exit(0)
+has_closed = len(sys.argv) > 1 and sys.argv[1] == "1"
 
-heads = list(re.finditer(r"(?m)^\s*##\s*交付对账\s*$", text))
+heads = list(re.finditer(r"(?m)^\s*##\s*交付对账\s*(?:[（(][^）)\n]*[）)])?\s*$", text))
 if not heads:
+    # 没有表时才看豁免；豁免只在尚无合并票时成立（G0 写的豁免会残留到 G3）。
+    if re.search(r"(?m)^\s*交付对账豁免\s*[:：]\s*\S+", text):
+        if has_closed:
+            print("BAD_EXEMPT_MERGED"); sys.exit(0)
+        print("OK_EXEMPT"); sys.exit(0)
+    if re.search(r"(?m)^\s*交付对账豁免\s*[:：]\s*$", text):
+        print("BAD_EXEMPT"); sys.exit(0)
     print("MISSING"); sys.exit(0)
 
 # 最后一节 = 终版（G3 逐票追加、G4 定稿，同一条评论会被多次编辑）
@@ -1117,6 +1192,18 @@ rows = [l.strip() for l in sec if l.strip().startswith("|")]
 data = [l for l in rows if not re.match(r"^\|[\s:\-|]+\|$", l)]
 if len(data) < 2:
     print("BAD_TABLE:缺表头或数据行（无功能点不得出这张表）"); sys.exit(0)
+
+# 表格行之间夹任何非表格行（空行或普通段落）都会让 Markdown 断成多张表
+# （#1835 实际形态），用户看到的就是“格式不对”。故要求整表连续。
+last_row = None
+gap = False
+for i, line in enumerate(sec):
+    if line.strip().startswith("|"):
+        if last_row is not None and i - last_row > 1:
+            gap = True
+        last_row = i
+if gap:
+    print("BAD_TABLE:表格行之间夹了空行/非表格行（渲染会断成多张表）"); sys.exit(0)
 
 def cells(line):
     return [c.strip() for c in line.strip().strip("|").split("|")]
@@ -1149,13 +1236,14 @@ for line in data[1:]:
         print("BAD_CONTENT:%s 功能点含 %s（引用/文件名不是验收语言）" % (c[0], m.group(0))); sys.exit(0)
 print("OK_TABLE")
 PY
-  verdict="$(printf '%s' "$json" | python3 "$py_file" 2>/dev/null)" || verdict="BAD_PARSE"
+  verdict="$(printf '%s' "$json" | python3 "$py_file" "$has_closed" 2>/dev/null)" || verdict="BAD_PARSE"
   rm -f "$py_file"
   case "$verdict" in
     OK_TABLE)     echo "  ✅ #${spec} 交付对账表结构合规" ;;
     OK_EXEMPT)    echo "  ✅ #${spec} 已显式豁免交付对账" ;;
     MISSING)      add_violation "- [C12] #${spec} 缺 \`## 交付对账\` 段，也无 \`交付对账豁免: <理由>\`"; viol=1 ;;
     BAD_EXEMPT)   add_violation "- [C12] #${spec} 的 \`交付对账豁免\` 缺理由"; viol=1 ;;
+    BAD_EXEMPT_MERGED) add_violation "- [C12] #${spec} 已有合并票，\`交付对账豁免\` 失效：必须出 \`## 交付对账\` 表"; viol=1 ;;
     BAD_HEADER:*) add_violation "- [C12] #${spec} 表头不合格（${verdict#BAD_HEADER:}）"; viol=1 ;;
     BAD_ROW:*)    add_violation "- [C12] #${spec} 表格行不合格（${verdict#BAD_ROW:}）"; viol=1 ;;
     BAD_STATUS:*) add_violation "- [C12] #${spec} 状态列不合格（${verdict#BAD_STATUS:}）"; viol=1 ;;
