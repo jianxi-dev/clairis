@@ -710,7 +710,7 @@ export default function ContentArea({
     // 大纲在 .cm-editor / .preview-content 之外，取不到那里定义的 --type-font-sans；
     // 补一份同源栈，大纲项的级别字体才有正确回落（#1847 / E-10）。
     vars["--type-font-sans"] = HEADING_FONT_STACK;
-    if (bodyFont) vars["--body-font"] = bodyFont;
+    if (bodyFont) vars["--type-font-body"] = bodyFont;
     if (readerFontSize) vars["--type-font-size"] = `${readerFontSize}px`;
     if (readerWidth) {
       vars["--type-measure"] = `${readerWidth}px`;

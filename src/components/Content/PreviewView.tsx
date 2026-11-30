@@ -234,7 +234,7 @@ export default function PreviewView({
         if (font) vars[`--heading-${level}-font`] = font;
       }
     }
-    if (bodyFont) vars["--body-font"] = bodyFont;
+    if (bodyFont) vars["--type-font-body"] = bodyFont;
     return vars as React.CSSProperties;
   }, [headingColors, headingFonts, bodyFont]);
 
