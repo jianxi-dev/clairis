@@ -11,8 +11,8 @@ import { execFileSync } from "node:child_process";
  * （body-font-*，#1848 引入）共用同一渲染。
  *
  * 走 e2e/mocks/tauri-mock.js：list_system_fonts 返回固定已安装列表。
- * 断言一律读真实计算样式（getComputedStyle），字体原始族名从 mock 提供的
- * 枚举列表读取（不硬编码）。
+ * 字体原始族名直接 invoke mock 的 list_system_fonts 取（独立数据源，不硬编码）；
+ * 断言一律读真实计算样式（getComputedStyle）。
  */
 
 const ART = path.resolve(process.cwd(), ".artifacts/1849");
@@ -39,8 +39,41 @@ function shot(page: Page, name: string, state: string): Promise<string> {
   });
 }
 
+function norm(value: string): string {
+  return value
+    .split(",")
+    .map((part) => part.trim().replace(/^["']+|["']+$/g, ""))
+    .filter((part) => part.length > 0)
+    .join(",");
+}
+
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript(() => {
+    const w = window as unknown as {
+      __TAURI_INTERNALS__?: {
+        invoke?: (cmd: string, args?: unknown) => unknown;
+      };
+    };
+    const internals = w.__TAURI_INTERNALS__;
+    if (!internals || typeof internals.invoke !== "function") return;
+    const orig = internals.invoke;
+    internals.invoke = async (cmd: string, args?: unknown) => {
+      if (cmd === "save_config") {
+        const config = (
+          args as { config?: Record<string, unknown> } | undefined
+        )?.config;
+        if (config) {
+          try {
+            localStorage.setItem("__config__", JSON.stringify(config));
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      return orig(cmd, args);
+    };
+  });
   await page.goto("http://localhost:1424", { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
 }
@@ -57,59 +90,25 @@ async function openAppearance(page: Page): Promise<void> {
   ).toHaveCount(6);
 }
 
-/** mock 枚举的字体列表（family/localized 顺序与 tauri-mock.js 一致）。 */
+/** 直接 invoke mock 的 list_system_fonts 取真实枚举（独立数据源）。 */
 async function systemFonts(
   page: Page,
 ): Promise<{ family: string; localized: string }[]> {
-  return page.evaluate(() => {
-    const fonts = (
+  return page.evaluate(async () => {
+    const internals = (
       window as unknown as {
-        __biaoyue_system_fonts__?: { family: string; localized: string }[];
+        __TAURI_INTERNALS__?: {
+          invoke?: (cmd: string) => Promise<unknown>;
+        };
       }
-    ).__biaoyue_system_fonts__;
-    if (Array.isArray(fonts)) return fonts;
-    // mock 未暴露时回退到与 DEFAULT_SYSTEM_FONTS 同序的常量。
-    return [
-      { family: "PingFang SC", localized: "苹方-简" },
-      { family: "Hiragino Sans GB", localized: "冬青黑体-简" },
-      { family: "Songti SC", localized: "宋体-简" },
-      { family: "Heiti SC", localized: "黑体-简" },
-      { family: "STHeiti", localized: "华文黑体" },
-      { family: "Kaiti SC", localized: "楷体-简" },
-      { family: "Arial", localized: "Arial" },
-      { family: "Helvetica", localized: "Helvetica" },
-      { family: "Times New Roman", localized: "Times New Roman" },
-      { family: "Georgia", localized: "Georgia" },
-      { family: "Menlo", localized: "Menlo" },
-      { family: "SF Mono", localized: "SF Mono" },
-      { family: "Noto Sans CJK SC", localized: "思源黑体 SC" },
-      { family: "Source Han Sans SC", localized: "思源黑体 SC" },
-      { family: "Noto Sans", localized: "Noto Sans" },
-      { family: "Noto Serif CJK SC", localized: "思源宋体 SC" },
-      { family: "Source Han Serif SC", localized: "思源宋体 SC" },
-      { family: "Inter", localized: "Inter" },
-      { family: "JetBrains Mono", localized: "JetBrains Mono" },
-      { family: "Fira Code", localized: "Fira Code" },
-      { family: "IBM Plex Sans", localized: "IBM Plex Sans" },
-      { family: "Microsoft YaHei", localized: "微软雅黑" },
-      { family: "SimSun", localized: "宋体" },
-      { family: "SimHei", localized: "黑体" },
-    ];
+    ).__TAURI_INTERNALS__;
+    if (!internals || typeof internals.invoke !== "function") return [];
+    const fonts = (await internals.invoke("list_system_fonts")) as {
+      family: string;
+      localized: string;
+    }[];
+    return fonts;
   });
-}
-
-/** 打开某选择器面板，返回候选 span（每项的显示名节点）。 */
-async function openOptions(
-  page: Page,
-  prefix: string,
-): Promise<ReturnType<Page["locator"]>> {
-  const input = page.locator(`[data-testid="${prefix}-h1"]`);
-  await input.focus();
-  const options = page.locator(
-    `[data-testid="${prefix}-options"] [role="option"] span`,
-  );
-  await expect(options.first()).toBeVisible();
-  return options;
 }
 
 /** 读取每个候选 span 的 computed font-family 与文本。 */
@@ -128,6 +127,26 @@ async function candidateStyles(
   );
 }
 
+/** 每个候选 span 的归一化 font-family 等于该字体原始族名。 */
+function expectGlyphMatchesFamily(
+  styles: { family: string; text: string }[],
+  fonts: { family: string; localized: string }[],
+): void {
+  expect(styles).toHaveLength(fonts.length);
+  for (let i = 0; i < fonts.length; i++) {
+    expect(norm(styles[i].family)).toBe(norm(fonts[i].family));
+    expect(norm(styles[i].family).toLowerCase()).not.toBe("inherit");
+    expect(norm(styles[i].family).toLowerCase()).not.toBe("");
+  }
+}
+
+function storedConfig(page: Page): Promise<Record<string, unknown> | null> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem("__config__");
+    return raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+  });
+}
+
 test.beforeEach(async () => {
   mkdirSync(ART, { recursive: true });
 });
@@ -140,26 +159,12 @@ test("标题候选每项计算 font-family 严格等于该字体原始族名（�
   await openAppearance(page);
 
   const fonts = await systemFonts(page);
-  await openOptions(page, "heading-font");
-  const styles = await candidateStyles(page, "heading-font");
+  await page.locator('[data-testid="heading-font-h1"]').focus();
+  await expect(
+    page.locator('[data-testid="heading-font-options"] [role="option"]'),
+  ).toHaveCount(fonts.length);
 
-  expect(styles).toHaveLength(fonts.length);
-  for (let i = 0; i < fonts.length; i++) {
-    const expected = fonts[i].family;
-    // 计算值可能带引号（如 "Times New Roman"），比较时归一化引号与空白。
-    const actual = styles[i].family
-      .split(",")
-      .map((part) => part.trim().replace(/^["']|["']$/g, ""))
-      .join(",");
-    expect(actual).toBe(
-      expected
-        .split(",")
-        .map((part) => part.trim().replace(/^["']|["']$/g, ""))
-        .join(","),
-    );
-    expect(actual.toLowerCase()).not.toBe("inherit");
-    expect(actual.toLowerCase()).not.toBe("");
-  }
+  expectGlyphMatchesFamily(await candidateStyles(page, "heading-font"), fonts);
 
   await shot(page, "heading-candidate-glyph", "heading-candidate-glyph");
 });
@@ -170,14 +175,21 @@ test("候选显示名仍为本地化名，与原始族名分离", async ({ page 
   await openAppearance(page);
 
   const fonts = await systemFonts(page);
-  await openOptions(page, "heading-font");
-  const styles = await candidateStyles(page, "heading-font");
+  await page.locator('[data-testid="heading-font-h1"]').focus();
+  await expect(
+    page.locator('[data-testid="heading-font-options"] [role="option"]'),
+  ).toHaveCount(fonts.length);
 
+  const styles = await candidateStyles(page, "heading-font");
   expect(styles.map((s) => s.text)).toEqual(fonts.map((f) => f.localized));
-  // 显示名不等于原始族名（本地化名与族名不同者）。
   const localizedOnly = fonts.filter((f) => f.localized !== f.family);
   expect(localizedOnly.length).toBeGreaterThan(0);
 
+  // hover 第二项以高亮态截图，与无高亮的面板态区分。
+  await page
+    .locator('[data-testid="heading-font-options"] [role="option"]')
+    .nth(1)
+    .hover();
   await shot(
     page,
     "heading-candidate-localized",
@@ -191,87 +203,67 @@ test("正文字体候选同样以自身字形渲染", async ({ page }) => {
   await openAppearance(page);
 
   const fonts = await systemFonts(page);
-  await openOptions(page, "body-font");
-  const styles = await candidateStyles(page, "body-font");
+  await page.locator('[data-testid="body-font-h1"]').focus();
+  await expect(
+    page.locator('[data-testid="body-font-options"] [role="option"]'),
+  ).toHaveCount(fonts.length);
 
-  expect(styles).toHaveLength(fonts.length);
-  for (let i = 0; i < fonts.length; i++) {
-    const expected = fonts[i].family
-      .split(",")
-      .map((part) => part.trim().replace(/^["']|["']$/g, ""))
-      .join(",");
-    const actual = styles[i].family
-      .split(",")
-      .map((part) => part.trim().replace(/^["']|["']$/g, ""))
-      .join(",");
-    expect(actual).toBe(expected);
-    expect(actual.toLowerCase()).not.toBe("inherit");
-  }
+  const styles = await candidateStyles(page, "body-font");
+  expectGlyphMatchesFamily(styles, fonts);
   expect(styles.map((s) => s.text)).toEqual(fonts.map((f) => f.localized));
 
   await shot(page, "body-candidate-glyph", "body-candidate-glyph");
 });
 
-test("取消选择后候选列表不残留上一次选中字体的 font-family", async ({
-  page,
-}) => {
+test("选中候选写盘为原始族名，取消后候选列表无残留", async ({ page }) => {
   await boot(page);
   await openSettings(page);
   await openAppearance(page);
 
   const fonts = await systemFonts(page);
   const input = page.locator('[data-testid="heading-font-h1"]');
+  const target = fonts[0];
 
-  // 选中一个字体（模拟点击候选项）。
   await input.focus();
-  const firstOption = page
+  await page
     .locator('[data-testid="heading-font-options"] [role="option"]')
-    .first();
-  await firstOption.click();
-  await expect(input).toHaveValue(fonts[0].localized);
+    .first()
+    .click();
+  await expect(input).toHaveValue(target.localized);
+  await expect
+    .poll(
+      async () =>
+        (await storedConfig(page))?.headingFonts as Record<string, string>,
+    )
+    .toEqual({ h1: target.family });
 
-  // 重新打开面板：候选 span 的 font-family 仍各自等于自身族名，
-  // 不残留上一次选中字体的族名。
+  // 选中后重新打开面板：候选 span 仍各自等于自身族名，不残留上一次选中字体。
   // 选中后 input 仍聚焦、面板已关；先点别的字段失焦，再点回才会重新触发 onFocus。
   await page.locator('[data-testid="heading-font-h2"]').click();
   await input.click();
   await expect(
     page.locator('[data-testid="heading-font-options"] [role="option"]'),
   ).toHaveCount(fonts.length);
-  const styles = await candidateStyles(page, "heading-font");
-  for (let i = 0; i < fonts.length; i++) {
-    const expected = fonts[i].family
-      .split(",")
-      .map((part) => part.trim().replace(/^["']|["']$/g, ""))
-      .join(",");
-    const actual = styles[i].family
-      .split(",")
-      .map((part) => part.trim().replace(/^["']|["']$/g, ""))
-      .join(",");
-    expect(actual).toBe(expected);
-  }
+  expectGlyphMatchesFamily(await candidateStyles(page, "heading-font"), fonts);
 
-  // 取消选择（清空）后再开面板，同样无残留。
+  // 清空提交：写盘移除该级，重新打开面板同样无残留。
   await input.fill("");
   await input.press("Enter");
   await expect(input).toHaveValue("");
+  const cleared = await storedConfig(page);
+  expect((cleared?.headingFonts as Record<string, string>) ?? {}).toEqual({});
+
   await page.locator('[data-testid="heading-font-h2"]').click();
   await input.click();
   await expect(
     page.locator('[data-testid="heading-font-options"] [role="option"]'),
   ).toHaveCount(fonts.length);
-  const afterClear = await candidateStyles(page, "heading-font");
-  for (let i = 0; i < fonts.length; i++) {
-    const expected = fonts[i].family
-      .split(",")
-      .map((part) => part.trim().replace(/^["']|["']$/g, ""))
-      .join(",");
-    const actual = afterClear[i].family
-      .split(",")
-      .map((part) => part.trim().replace(/^["']|["']$/g, ""))
-      .join(",");
-    expect(actual).toBe(expected);
-  }
+  expectGlyphMatchesFamily(await candidateStyles(page, "heading-font"), fonts);
 
+  // hover 末项以高亮态截图，与第 1 例的无高亮面板态区分。
+  await page
+    .locator('[data-testid="heading-font-options"] [role="option"]')
+    .last()
+    .hover();
   await shot(page, "no-residual-after-clear", "no-residual-after-clear");
 });
