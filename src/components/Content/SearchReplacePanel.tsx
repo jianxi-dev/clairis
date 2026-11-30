@@ -100,6 +100,24 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
+/**
+ * 焦点是否在浮窗之外的普通可编辑元素内（属性 / 设置面板输入框等）。
+ * 此时 ↑↓ 归该输入框（光标移动 / 输入历史），搜索换选不劫持。
+ * CM6 正文本身也是 contenteditable，但它是 #1851 主场景（编辑器焦点），
+ * 故 `.cm-editor` 内的焦点不算普通输入框，继续拦截。
+ */
+function isPlainEditableFocus(): boolean {
+  const active = document.activeElement as HTMLElement | null;
+  if (active === null || active === document.body) return false;
+  if (active.closest(".cm-editor") !== null) return false;
+  return (
+    active.tagName === "INPUT" ||
+    active.tagName === "TEXTAREA" ||
+    active.tagName === "SELECT" ||
+    active.isContentEditable
+  );
+}
+
 /** 结果行上下文片段半径，与 searchHitSnippet 的默认一致。 */
 const SNIPPET_RADIUS = 44;
 
@@ -614,8 +632,9 @@ export default function SearchReplacePanel({
   }, [open]);
 
   // 浮窗前台时，焦点在编辑器 / 预览面的 ↑↓ 也换选（#1851）。
-  // 仅拦截「浮窗打开 + 所属窗格可见 + 焦点不在浮窗内」的 ↑↓；输入框内放行
-  // （光标移动 / 输入历史归输入框），浮窗关闭即随 effect 解绑，零残留。
+  // 仅拦截「浮窗打开 + 所属窗格可见 + 焦点不在浮窗内 + 焦点不在浮窗外的
+  // 普通可编辑元素内」的 ↑↓；输入框内放行（光标移动 / 输入历史归输入框），
+  // 浮窗关闭即随 effect 解绑，零残留。
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -624,6 +643,9 @@ export default function SearchReplacePanel({
       if (!root) return;
       // 焦点在浮窗内（含输入框）：根节点 capture 已处理，此处不重复拦截。
       if (root.contains(document.activeElement)) return;
+      // 焦点在浮窗外的普通可编辑元素（属性面板 / 设置面板输入框等）：
+      // ↑↓ 归该输入框（光标 / 历史），不劫持。
+      if (isPlainEditableFocus()) return;
       const pane = root.closest("[data-pane-id]") as HTMLElement | null;
       // 所属窗格不可见（全屏让位 / 沉浸隐藏）时浮窗不在前台，不拦截。
       if (!pane || pane.offsetParent === null) return;

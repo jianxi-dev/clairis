@@ -20,6 +20,14 @@ const DOC = [
   "属性面板可以配置。",
 ].join("\n");
 
+const PROP_DOC = `---
+title: 属性面板
+note: 一段普通备注
+---
+
+# 属性面板
+`;
+
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto("/", { waitUntil: "networkidle" });
@@ -218,4 +226,29 @@ test("#1851 预览态：浮窗前台 + 预览面聚焦，↑↓ 换选", async (
     float.locator('[data-testid="search-float-hit"]').nth(1),
   ).toHaveClass(/search-float-hit-cur/);
   await recordState(page, "05-preview-arrow-down");
+});
+
+test("#1851 焦点在浮窗外的普通输入框：↑↓ 归该输入框，不切 activeIndex", async ({
+  page,
+}) => {
+  const float = await openFloat(page);
+  await fillQuery(float, "属性");
+  expect(await highlightedRowIndex(float)).toBe(0);
+
+  // 打开设置面板（fixed z-50 覆盖浮窗，但浮窗所属窗格仍可见 = 前台），
+  // 聚焦 AI 服务面板的真实 input。
+  await page.keyboard.press("Meta+,");
+  await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
+  await page.locator('[data-settings-nav="ai"]').click();
+  const input = page.locator('[data-testid="ai-endpoint-input"]');
+  await input.click();
+  await expect(input).toBeFocused();
+
+  // 浮窗仍在前台（所属窗格可见），但焦点在浮窗外的普通 input：
+  // ↑↓ 不得被劫持去切搜索结果。只按一次 ArrowDown，避免 ↑↓ 净变化为 0
+  // 让断言在「被劫持」时也侥幸通过。
+  await page.keyboard.press("ArrowDown");
+  expect(await highlightedRowIndex(float)).toBe(0);
+  await expect(input).toBeFocused();
+  await recordState(page, "06-outside-input-not-switch");
 });
