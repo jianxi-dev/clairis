@@ -47,6 +47,36 @@ function positionOfLine(view: EditorView, line: number): number {
   return doc.line(Math.min(line + 1, doc.lines)).from;
 }
 
+/**
+ * 订阅滚动元素的 scrollTop（#1840 / E-10）：编辑/源码传 CM6 视图（读 scrollDOM），
+ * 预览传共享容器。rAF 合帧，卸载时退订并撤销挂起的帧。
+ */
+function useScrollTop(
+  previewContainer: HTMLElement | null,
+  view: EditorView | null,
+): number {
+  const [scrollTop, setScrollTop] = useState(0);
+  useEffect(() => {
+    const el = previewContainer ?? view?.scrollDOM ?? null;
+    if (!el) return;
+    let frame = -1;
+    const read = () => {
+      frame = -1;
+      setScrollTop(el.scrollTop);
+    };
+    const onScroll = () => {
+      if (frame < 0) frame = requestAnimationFrame(read);
+    };
+    read();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      if (frame >= 0) cancelAnimationFrame(frame);
+    };
+  }, [previewContainer, view]);
+  return scrollTop;
+}
+
 function scrollInEditor(view: EditorView, line: number): void {
   const pos = positionOfLine(view, line);
   view.dispatch({
@@ -182,24 +212,36 @@ export default function OutlineMenu({
   );
   const shownHeadings = dragOrder ?? orderedHeadings;
 
+  /**
+   * 滚动位置（#1840 / E-10 滚动高亮）：编辑/源码取 CM6 scrollDOM 的 scrollTop，
+   * 预览取共享容器 `.content-scroll` 的 scrollTop。滚动不冒泡，直接订阅元素；
+   * rAF 合帧避免每像素一次重算。
+   */
+  const scrollTop = useScrollTop(
+    mode === "preview" ? container : null,
+    mode === "preview" ? null : view,
+  );
+
   const currentIndex = useMemo(() => {
     if (shownHeadings.length === 0) return -1;
     if (mode === "preview") {
+      const top = container?.getBoundingClientRect().top ?? 0;
       return shownHeadings.findIndex((heading) => {
         if (!heading.element) return false;
-        const rect = heading.element.getBoundingClientRect();
-        return rect.top >= 0;
+        return heading.element.getBoundingClientRect().top >= top;
       });
     }
     if (!view) return 0;
-    const viewportFrom = view.viewport.from;
+    // 视口顶部所在的文档位置：由 scrollTop 反查，不依赖 CM6 viewport 的
+    // 1000px 边距（viewport.from 可能尚未推进到实际滚动位置）。
+    const docPos = view.lineBlockAtHeight(scrollTop).from;
     for (let i = shownHeadings.length - 1; i >= 0; i -= 1) {
-      if (positionOfLine(view, shownHeadings[i].line) <= viewportFrom + 1) {
+      if (positionOfLine(view, shownHeadings[i].line) <= docPos + 1) {
         return i;
       }
     }
     return 0;
-  }, [shownHeadings, mode, view]);
+  }, [shownHeadings, mode, view, container, scrollTop]);
 
   const jump = useCallback(
     (heading: OutlineHeading, index: number) => {
@@ -306,7 +348,9 @@ export default function OutlineMenu({
 
       const fromDoc = headings.indexOf(drag.moved);
       const runLen =
-        fromDoc >= 0 ? outlineSectionRunEnd(headings, fromDoc) - fromDoc + 1 : 0;
+        fromDoc >= 0
+          ? outlineSectionRunEnd(headings, fromDoc) - fromDoc + 1
+          : 0;
       const toDoc =
         fromDoc >= 0
           ? Math.min(
@@ -546,9 +590,7 @@ export default function OutlineMenu({
             transform: `translate(${ghost.x}px, ${ghost.y}px)`,
           }}
         >
-          <span className="biaoyue-outline-level">
-            {`H${ghost.level}`}
-          </span>
+          <span className="biaoyue-outline-level">{`H${ghost.level}`}</span>
           <span className="biaoyue-outline-text">{ghost.text}</span>
         </div>
       )}

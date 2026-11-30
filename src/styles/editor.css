@@ -4126,10 +4126,29 @@ html[data-tab-drag="true"] body * {
   z-index: 1;
 }
 
+/* 级别字体（#1847 / E-10）：每项计算 font-family 等于该级 --heading-h{n}-font，
+ * 未配置回落 --type-font-sans；SHALL NOT 为 inherit。条目上的 font:inherit 只
+ * 继承字号/行高，字形由本规则按 data-level 决定。 */
 .biaoyue-outline-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--heading-h1-font, var(--type-font-sans));
+}
+.biaoyue-outline-item[data-level="2"] .biaoyue-outline-text {
+  font-family: var(--heading-h2-font, var(--type-font-sans));
+}
+.biaoyue-outline-item[data-level="3"] .biaoyue-outline-text {
+  font-family: var(--heading-h3-font, var(--type-font-sans));
+}
+.biaoyue-outline-item[data-level="4"] .biaoyue-outline-text {
+  font-family: var(--heading-h4-font, var(--type-font-sans));
+}
+.biaoyue-outline-item[data-level="5"] .biaoyue-outline-text {
+  font-family: var(--heading-h5-font, var(--type-font-sans));
+}
+.biaoyue-outline-item[data-level="6"] .biaoyue-outline-text {
+  font-family: var(--heading-h6-font, var(--type-font-sans));
 }
 
 /* 拖动轨迹（#1050）：ghost 跟随指针，源条目淡化以示「已被拿起」。 */

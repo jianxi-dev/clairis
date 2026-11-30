@@ -103,3 +103,17 @@ export function setActiveEditorView(view: EditorView | null) {
     editorViews.delete("main");
   }
 }
+
+// E2E 桥：滚动断言需要 CM6 视图，视图本身不在 DOM 上。与 stores/index.ts 的
+// __biaoyue_store__ 同构，仅测试用。
+declare global {
+  interface Window {
+    __biaoyue_editor_ref__?: {
+      getActiveEditorView: typeof getActiveEditorView;
+    };
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.__biaoyue_editor_ref__ = { getActiveEditorView };
+}

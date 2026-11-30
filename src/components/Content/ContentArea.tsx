@@ -97,7 +97,7 @@ import {
 import { resolveScrollTarget } from "../../utils/scrollPosition";
 import { pickMediaForDocument } from "../../lib/mediaPicker";
 import { resolveDocMediaHref, resolveRelativeToDoc } from "../../lib/mediaUrl";
-import { HEADING_LEVELS } from "../../lib/headingFonts";
+import { HEADING_FONT_STACK, HEADING_LEVELS } from "../../lib/headingFonts";
 import { buildAssetUrl } from "../../renderers";
 import { renderAllStatic } from "../../renderers/diagram/engine";
 import { createPortal } from "react-dom";
@@ -706,6 +706,9 @@ export default function ContentArea({
         if (font) vars[`--heading-${level}-font`] = font;
       }
     }
+    // 大纲在 .cm-editor / .preview-content 之外，取不到那里定义的 --type-font-sans；
+    // 补一份同源栈，大纲项的级别字体才有正确回落（#1847 / E-10）。
+    vars["--type-font-sans"] = HEADING_FONT_STACK;
     if (readerFontSize) vars["--type-font-size"] = `${readerFontSize}px`;
     if (readerWidth) {
       vars["--type-measure"] = `${readerWidth}px`;
