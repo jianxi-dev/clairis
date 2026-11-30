@@ -60,6 +60,12 @@ const FRONT_CONTEXT = "搜索浮窗打开且前台可见";
 
 const EDGE_MARGIN = 24;
 const DRAG_THRESHOLD_PX = 3;
+/**
+ * 双击标题栏 vs 拖动标题栏移动的意图区分阈值（#1853 / D8）。
+ * 与既有 DRAG_THRESHOLD_PX=3 共存：拖拽仍用 3px 起拖（移动/缩放），
+ * 双击判定用 4px——两次点击间指针位移 ≤4px 视为双击收起，>4px 视为拖动。
+ */
+const DOUBLE_CLICK_THRESHOLD_PX = 4;
 /** 停靠态 z-index：高于 .status-hotzone（40），否则底缘手柄被全局热区遮挡。 */
 const DOCKED_Z_INDEX = 41;
 
@@ -253,6 +259,7 @@ export default function SearchReplacePanel({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const [prevQuery, setPrevQuery] = useState(query);
+  const [collapsed, setCollapsed] = useState(false);
   const [placement, setPlacement] = useState<Placement | null>(null);
   // 右栏停靠态：会话内 UI 态，不入 config；关闭重开即清。
   const [docked, setDocked] = useState(false);
@@ -271,6 +278,8 @@ export default function SearchReplacePanel({
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  // 最近一次「未起拖」点击的指针位移，供标题栏 dblclick 判定 4px 阈值（#1853）。
+  const lastTapMoveRef = useRef(0);
   const prevOpenRef = useRef(false);
   const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -333,6 +342,8 @@ export default function SearchReplacePanel({
   if (prevQuery !== query) {
     setPrevQuery(query);
     setSelected(0);
+    // 重新输入关键词 → 从收起态展开（#1853）。
+    setCollapsed(false);
   }
 
   if (wasOpen !== open) {
@@ -342,6 +353,7 @@ export default function SearchReplacePanel({
       setHoverPos(null);
       setSelected(0);
       setSessionHeight(null);
+      setCollapsed(false);
       // 停靠态的 placement 是右栏坐标（右缘锚定），重开必须回默认位置，
       // 否则浮窗落在右缘却无停靠态样式，既非停靠也非正常浮窗。
       if (docked) setPlacement(null);
@@ -864,7 +876,14 @@ export default function SearchReplacePanel({
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
-    if (drag.mode !== "move" || !drag.active) return;
+    if (drag.mode !== "move") return;
+    // 未起拖：记录本次点击的位移，供原生 dblclick 判定是否收起（#1853）。
+    if (!drag.active) {
+      lastTapMoveRef.current =
+        Math.abs(event.clientX - drag.startX) +
+        Math.abs(event.clientY - drag.startY);
+      return;
+    }
     const host = rootRef.current?.offsetParent as HTMLElement | null;
     if (!host) return;
     const hostRect = host.getBoundingClientRect();
@@ -971,6 +990,12 @@ export default function SearchReplacePanel({
         className="search-float-handle"
         data-testid="search-float-handle"
         onPointerDown={onHandlePointerDown}
+        onDoubleClick={() => {
+          // 双击标题栏收起 / 展开；位移 >4px 的拖动不触发（#1853）。
+          if (lastTapMoveRef.current <= DOUBLE_CLICK_THRESHOLD_PX) {
+            setCollapsed((c) => !c);
+          }
+        }}
       >
         <svg
           viewBox="0 0 24 24"
@@ -1124,6 +1149,7 @@ export default function SearchReplacePanel({
               aria-label={`第 ${index + 1} 处 · L${hit.line}`}
               onClick={() => {
                 setSelected(index);
+                setCollapsed(false);
                 locate(hit, index);
               }}
             />
@@ -1131,70 +1157,69 @@ export default function SearchReplacePanel({
         </div>
       )}
 
-      <div
-        ref={resultsRef}
-        className="search-float-results"
-        data-testid="search-float-results"
-        style={
-          resultsMaxHeight > 0
-            ? { maxHeight: `${resultsMaxHeight}px` }
-            : undefined
-        }
-      >
-        {query && hits.length === 0 && (
-          <p className="search-float-empty">无命中</p>
-        )}
-        {!query && <p className="search-float-empty">输入关键词开始搜索</p>}
-        {hits.map((hit, index) => (
-          <button
-            key={`${hit.from}-${index}`}
-            type="button"
-            className={`search-float-hit${
-              index === safeSelected ? " search-float-hit-cur" : ""
-            }`}
-            data-testid="search-float-hit"
-            data-index={index}
-            ref={(el) => {
-              if (el) rowRefs.current.set(index, el);
-              else rowRefs.current.delete(index);
-            }}
-            onMouseDown={(event) => event.preventDefault()}
-            onMouseEnter={(event) => onHitMouseEnter(event, index)}
-            onMouseMove={(event) => onHitMouseMove(event, index)}
-            onMouseLeave={() => setHover(null)}
-            onClick={() => {
-              setSelected(index);
-              locate(hit, index);
-            }}
-          >
-            <span className="search-float-main">
-              <span className="search-float-top">
-                <span className="search-float-loc">
-                  L{hit.line} · {BLOCK_TYPE_LABELS[hit.blockType] ?? "段落"}
+      {query.trim() !== "" && !collapsed && (
+        <div
+          ref={resultsRef}
+          className="search-float-results"
+          data-testid="search-float-results"
+          style={
+            resultsMaxHeight > 0
+              ? { maxHeight: `${resultsMaxHeight}px` }
+              : undefined
+          }
+        >
+          {hits.length === 0 && <p className="search-float-empty">无命中</p>}
+          {hits.map((hit, index) => (
+            <button
+              key={`${hit.from}-${index}`}
+              type="button"
+              className={`search-float-hit${
+                index === safeSelected ? " search-float-hit-cur" : ""
+              }`}
+              data-testid="search-float-hit"
+              data-index={index}
+              ref={(el) => {
+                if (el) rowRefs.current.set(index, el);
+                else rowRefs.current.delete(index);
+              }}
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseEnter={(event) => onHitMouseEnter(event, index)}
+              onMouseMove={(event) => onHitMouseMove(event, index)}
+              onMouseLeave={() => setHover(null)}
+              onClick={() => {
+                setSelected(index);
+                locate(hit, index);
+              }}
+            >
+              <span className="search-float-main">
+                <span className="search-float-top">
+                  <span className="search-float-loc">
+                    L{hit.line} · {BLOCK_TYPE_LABELS[hit.blockType] ?? "段落"}
+                  </span>
+                  <span className="search-float-idx">
+                    {index + 1}/{hits.length}
+                  </span>
                 </span>
-                <span className="search-float-idx">
-                  {index + 1}/{hits.length}
-                </span>
+                <span
+                  className="search-float-context"
+                  dangerouslySetInnerHTML={{
+                    __html: renderInlineWithHit(
+                      displaySnippets[index]?.snippet ?? hit.context,
+                      displaySnippets[index]?.hit,
+                    ),
+                  }}
+                />
               </span>
               <span
-                className="search-float-context"
-                dangerouslySetInnerHTML={{
-                  __html: renderInlineWithHit(
-                    displaySnippets[index]?.snippet ?? hit.context,
-                    displaySnippets[index]?.hit,
-                  ),
-                }}
-              />
-            </span>
-            <span
-              className="search-float-key"
-              aria-label={index === safeSelected ? "回车" : undefined}
-            >
-              {keyTextFor(index)}
-            </span>
-          </button>
-        ))}
-      </div>
+                className="search-float-key"
+                aria-label={index === safeSelected ? "回车" : undefined}
+              >
+                {keyTextFor(index)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {open && <SearchFloatStatusBar rootRef={rootRef} />}
 

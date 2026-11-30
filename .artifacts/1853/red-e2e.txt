@@ -1,0 +1,270 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 5 tests using 1 worker
+
+[1/5] e2e/search-float-collapse.spec.ts:115:1 › 空查询：结果区节点数严格为 0（不渲染空态）
+[2/5] (retries) e2e/search-float-collapse.spec.ts:115:1 › 空查询：结果区节点数严格为 0（不渲染空态） (retry #1)
+[3/5] (retries) e2e/search-float-collapse.spec.ts:115:1 › 空查询：结果区节点数严格为 0（不渲染空态） (retry #2)
+  1) e2e/search-float-collapse.spec.ts:115:1 › 空查询：结果区节点数严格为 0（不渲染空态） ──────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+      118 |
+      119 |   // 空查询：结果区节点不存在。
+    > 120 |   expect(await resultCount(page)).toBe(0);
+          |                                   ^
+      121 |   await shot(page, "01-empty-query-no-results", "empty-query-no-results");
+      122 |
+      123 |   // 无匹配（查询非空但无命中）：现有空态文案保留，结果区仍在。
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:120:35
+
+    Error Context: test-results/search-float-collapse-空查询：结果区节点数严格为-0（不渲染空态）/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+      118 |
+      119 |   // 空查询：结果区节点不存在。
+    > 120 |   expect(await resultCount(page)).toBe(0);
+          |                                   ^
+      121 |   await shot(page, "01-empty-query-no-results", "empty-query-no-results");
+      122 |
+      123 |   // 无匹配（查询非空但无命中）：现有空态文案保留，结果区仍在。
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:120:35
+
+    Error Context: test-results/search-float-collapse-空查询：结果区节点数严格为-0（不渲染空态）-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+      118 |
+      119 |   // 空查询：结果区节点不存在。
+    > 120 |   expect(await resultCount(page)).toBe(0);
+          |                                   ^
+      121 |   await shot(page, "01-empty-query-no-results", "empty-query-no-results");
+      122 |
+      123 |   // 无匹配（查询非空但无命中）：现有空态文案保留，结果区仍在。
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:120:35
+
+    Error Context: test-results/search-float-collapse-空查询：结果区节点数严格为-0（不渲染空态）-retry2/error-context.md
+
+
+[4/5] e2e/search-float-collapse.spec.ts:132:1 › 有查询双击标题栏收起为「输入 + 分布条」，结果区节点数 0
+[5/5] (retries) e2e/search-float-collapse.spec.ts:132:1 › 有查询双击标题栏收起为「输入 + 分布条」，结果区节点数 0 (retry #1)
+[6/5] (retries) e2e/search-float-collapse.spec.ts:132:1 › 有查询双击标题栏收起为「输入 + 分布条」，结果区节点数 0 (retry #2)
+  2) e2e/search-float-collapse.spec.ts:132:1 › 有查询双击标题栏收起为「输入 + 分布条」，结果区节点数 0 ──────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+    Call Log:
+    - Timeout 5000ms exceeded while waiting on the predicate
+
+      146 |   await expect
+      147 |     .poll(async () => resultCount(page))
+    > 148 |     .toBe(0);
+          |      ^
+      149 |   await expect(page.locator('[data-testid="search-float-input"]')).toBeVisible();
+      150 |   await expect(page.locator('[data-testid="search-float-dist"]')).toBeVisible();
+      151 |   await shot(page, "03-collapsed-input-dist", "collapsed-input-dist");
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:148:6
+
+    Error Context: test-results/search-float-collapse-有查询双击标题栏收起为「输入-分布条」，结果区节点数-0/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+    Call Log:
+    - Timeout 5000ms exceeded while waiting on the predicate
+
+      146 |   await expect
+      147 |     .poll(async () => resultCount(page))
+    > 148 |     .toBe(0);
+          |      ^
+      149 |   await expect(page.locator('[data-testid="search-float-input"]')).toBeVisible();
+      150 |   await expect(page.locator('[data-testid="search-float-dist"]')).toBeVisible();
+      151 |   await shot(page, "03-collapsed-input-dist", "collapsed-input-dist");
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:148:6
+
+    Error Context: test-results/search-float-collapse-有查询双击标题栏收起为「输入-分布条」，结果区节点数-0-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+    Call Log:
+    - Timeout 5000ms exceeded while waiting on the predicate
+
+      146 |   await expect
+      147 |     .poll(async () => resultCount(page))
+    > 148 |     .toBe(0);
+          |      ^
+      149 |   await expect(page.locator('[data-testid="search-float-input"]')).toBeVisible();
+      150 |   await expect(page.locator('[data-testid="search-float-dist"]')).toBeVisible();
+      151 |   await shot(page, "03-collapsed-input-dist", "collapsed-input-dist");
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:148:6
+
+    Error Context: test-results/search-float-collapse-有查询双击标题栏收起为「输入-分布条」，结果区节点数-0-retry2/error-context.md
+
+
+[7/5] e2e/search-float-collapse.spec.ts:154:1 › 收起态点分布条刻度恢复结果区（≥1）
+[8/5] (retries) e2e/search-float-collapse.spec.ts:154:1 › 收起态点分布条刻度恢复结果区（≥1） (retry #1)
+[9/5] (retries) e2e/search-float-collapse.spec.ts:154:1 › 收起态点分布条刻度恢复结果区（≥1） (retry #2)
+  3) e2e/search-float-collapse.spec.ts:154:1 › 收起态点分布条刻度恢复结果区（≥1） ──────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+    Call Log:
+    - Timeout 5000ms exceeded while waiting on the predicate
+
+      159 |   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      160 |   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    > 161 |   await expect.poll(async () => resultCount(page)).toBe(0);
+          |                                                    ^
+      162 |
+      163 |   // 点分布条刻度 → 展开。
+      164 |   const tick = page.locator('[data-testid="search-float-dist-tick"]').first();
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:161:52
+
+    Error Context: test-results/search-float-collapse-收起态点分布条刻度恢复结果区（≥1）/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+    Call Log:
+    - Timeout 5000ms exceeded while waiting on the predicate
+
+      159 |   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      160 |   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    > 161 |   await expect.poll(async () => resultCount(page)).toBe(0);
+          |                                                    ^
+      162 |
+      163 |   // 点分布条刻度 → 展开。
+      164 |   const tick = page.locator('[data-testid="search-float-dist-tick"]').first();
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:161:52
+
+    Error Context: test-results/search-float-collapse-收起态点分布条刻度恢复结果区（≥1）-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+    Call Log:
+    - Timeout 5000ms exceeded while waiting on the predicate
+
+      159 |   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      160 |   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    > 161 |   await expect.poll(async () => resultCount(page)).toBe(0);
+          |                                                    ^
+      162 |
+      163 |   // 点分布条刻度 → 展开。
+      164 |   const tick = page.locator('[data-testid="search-float-dist-tick"]').first();
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:161:52
+
+    Error Context: test-results/search-float-collapse-收起态点分布条刻度恢复结果区（≥1）-retry2/error-context.md
+
+
+[10/5] e2e/search-float-collapse.spec.ts:172:1 › 收起态重新输入恢复结果区（≥1）
+[11/5] (retries) e2e/search-float-collapse.spec.ts:172:1 › 收起态重新输入恢复结果区（≥1） (retry #1)
+[12/5] (retries) e2e/search-float-collapse.spec.ts:172:1 › 收起态重新输入恢复结果区（≥1） (retry #2)
+  4) e2e/search-float-collapse.spec.ts:172:1 › 收起态重新输入恢复结果区（≥1） ────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+    Call Log:
+    - Timeout 5000ms exceeded while waiting on the predicate
+
+      176 |   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      177 |   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    > 178 |   await expect.poll(async () => resultCount(page)).toBe(0);
+          |                                                    ^
+      179 |
+      180 |   // 重新输入（query 变化）→ 展开。
+      181 |   await page.locator('[data-testid="search-float-input"]').fill("面板");
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:178:52
+
+    Error Context: test-results/search-float-collapse-收起态重新输入恢复结果区（≥1）/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+    Call Log:
+    - Timeout 5000ms exceeded while waiting on the predicate
+
+      176 |   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      177 |   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    > 178 |   await expect.poll(async () => resultCount(page)).toBe(0);
+          |                                                    ^
+      179 |
+      180 |   // 重新输入（query 变化）→ 展开。
+      181 |   await page.locator('[data-testid="search-float-input"]').fill("面板");
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:178:52
+
+    Error Context: test-results/search-float-collapse-收起态重新输入恢复结果区（≥1）-retry1/error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 1
+
+    Call Log:
+    - Timeout 5000ms exceeded while waiting on the predicate
+
+      176 |   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      177 |   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    > 178 |   await expect.poll(async () => resultCount(page)).toBe(0);
+          |                                                    ^
+      179 |
+      180 |   // 重新输入（query 变化）→ 展开。
+      181 |   await page.locator('[data-testid="search-float-input"]').fill("面板");
+        at /Users/mason/ToHighs/clairis/e2e/search-float-collapse.spec.ts:178:52
+
+    Error Context: test-results/search-float-collapse-收起态重新输入恢复结果区（≥1）-retry2/error-context.md
+
+
+[13/5] e2e/search-float-collapse.spec.ts:188:1 › 拖动标题栏 >4px 不收起，且浮窗确实移动
+  4 failed
+    e2e/search-float-collapse.spec.ts:115:1 › 空查询：结果区节点数严格为 0（不渲染空态） ───────────────────────────────
+    e2e/search-float-collapse.spec.ts:132:1 › 有查询双击标题栏收起为「输入 + 分布条」，结果区节点数 0 ───────────────────────
+    e2e/search-float-collapse.spec.ts:154:1 › 收起态点分布条刻度恢复结果区（≥1） ───────────────────────────────────
+    e2e/search-float-collapse.spec.ts:172:1 › 收起态重新输入恢复结果区（≥1） ─────────────────────────────────────
+  1 passed (1.0m)
