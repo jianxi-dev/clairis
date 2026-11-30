@@ -135,6 +135,21 @@ async function closeSettings(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
 }
 
+/** #1852：在设置里开启「悬停预览」（默认关，既有 hover 断言需先开启）。 */
+async function enableHoverPreview(page: Page): Promise<void> {
+  await openSettings(page);
+  await page.locator('[data-settings-nav="editor"]').click();
+  await page.locator('[data-testid="search-hover-preview"]').check();
+  await closeSettings(page);
+}
+
+/** #1852：把指针移到结果行左半（x < 行宽 50%）——开启后唯一触发预览卡的位置。 */
+async function hoverRowLeftHalf(page: Page, row: Locator): Promise<void> {
+  const box = await row.boundingBox();
+  if (!box) throw new Error("结果行未布局");
+  await page.mouse.move(box.x + box.width * 0.25, box.y + box.height / 2);
+}
+
 async function contentBox(page: Page) {
   const box = await page.locator(".content-scroll").first().boundingBox();
   if (!box) throw new Error("content-scroll 未布局");
@@ -900,13 +915,14 @@ async function recordState1176(page: Page, state: string): Promise<void> {
 }
 
 test("普通搜索态与替换模式悬停均弹全文预览卡，预览态不弹", async ({ page }) => {
+  await enableHoverPreview(page);
   await page.keyboard.press("Meta+f");
   await page.locator('[data-testid="search-float-input"]').fill("属性");
 
   const row = page.locator('[data-testid="search-float-hit"]').first();
   const card = page.locator('[data-testid="search-float-hover-card"]');
 
-  await row.hover();
+  await hoverRowLeftHalf(page, row);
   await expect(card).toBeVisible();
   await expect(card).toContainText("L1 · 标题");
   await expect(card).toContainText("属性面板");
@@ -927,7 +943,7 @@ test("普通搜索态与替换模式悬停均弹全文预览卡，预览态不�
 
   await page.locator('[data-testid="search-float-replace-toggle"]').click();
   await page.locator('[data-testid="search-float-replace-input"]').fill("特性");
-  await row.hover();
+  await hoverRowLeftHalf(page, row);
   await expect(card).toBeVisible();
   await recordState1173(page, "replace-mode-hover-card");
 
@@ -1186,6 +1202,7 @@ function countMarkers(text: string): MarkerCounts {
 test("#1056 结果行与悬浮预览预览态渲染：零源码标记、保留 mark、行内语义（A-18.1/2）", async ({
   page,
 }) => {
+  await enableHoverPreview(page);
   await openDoc(page, PREVIEW_DOC, "/Users/test/preview.md");
   await setMode(page, "edit");
   await page.keyboard.press("Meta+f");
@@ -1209,7 +1226,7 @@ test("#1056 结果行与悬浮预览预览态渲染：零源码标记、保留 m
 
   // 02 悬浮预览体：与结果行共用同一渲染契约
   const row = rows.first();
-  await row.hover();
+  await hoverRowLeftHalf(page, row);
   const card = page.locator('[data-testid="search-float-hover-card"]');
   await expect(card).toBeVisible();
   const body = card.locator(".search-float-hover-body");
@@ -1240,9 +1257,9 @@ test("#1056 结果行与悬浮预览预览态渲染：零源码标记、保留 m
   expect(codeStyle.fontFamily).toContain("mono");
 
   // 悬浮命中落在加粗 / 行内代码内时，mark 包裹命中子串
-  await rows.nth(2).hover();
+  await hoverRowLeftHalf(page, rows.nth(2));
   await expect(body.locator("b mark")).toHaveText("命中");
-  await rows.nth(3).hover();
+  await hoverRowLeftHalf(page, rows.nth(3));
   await expect(body.locator("code mark")).toHaveText("命中");
   await recordState1056(page, "03-no-source-markers");
 
@@ -1266,6 +1283,7 @@ test("#1056 结果行与悬浮预览预览态渲染：零源码标记、保留 m
 test("#1056 链接与图片：结果行与悬浮预览均无源码括号，语义标签 + 命中保留", async ({
   page,
 }) => {
+  await enableHoverPreview(page);
   await openDoc(
     page,
     "前缀 [命中的链接](https://example.com) 与 ![命中的图片](a.png) 后缀",
@@ -1289,7 +1307,10 @@ test("#1056 链接与图片：结果行与悬浮预览均无源码括号，语�
   expect(rowText).not.toContain("!");
 
   await page.locator('[data-testid="search-float-replace-toggle"]').click();
-  await float.locator('[data-testid="search-float-hit"]').first().hover();
+  await hoverRowLeftHalf(
+    page,
+    float.locator('[data-testid="search-float-hit"]').first(),
+  );
   const body = page.locator(".search-float-hover-body");
   await expect(body.locator(".sf-link")).toHaveText("命中的链接");
   await expect(body.locator(".sf-media")).toHaveText("命中的图片");
@@ -1301,6 +1322,7 @@ test("#1056 链接与图片：结果行与悬浮预览均无源码括号，语�
 test("#1056 删除线与任务列表：结果行与悬浮预览均无 ~~ 与 [ ] 源码符号", async ({
   page,
 }) => {
+  await enableHoverPreview(page);
   await openDoc(
     page,
     "前缀 ~~命中的删除~~ 后缀\n\n- [ ] 命中的任务",
@@ -1324,12 +1346,12 @@ test("#1056 删除线与任务列表：结果行与悬浮预览均无 ~~ 与 [ ]
   expect((await taskCtx.textContent()) ?? "").not.toContain("]");
 
   await page.locator('[data-testid="search-float-replace-toggle"]').click();
-  await rows.nth(0).hover();
+  await hoverRowLeftHalf(page, rows.nth(0));
   const body = page.locator(".search-float-hover-body");
   await expect(body.locator("del")).toHaveText("命中的删除");
   expect((await body.textContent()) ?? "").not.toContain("~~");
 
-  await rows.nth(1).hover();
+  await hoverRowLeftHalf(page, rows.nth(1));
   await expect(body.locator(".sf-check")).toHaveCount(1);
   expect((await body.textContent()) ?? "").not.toContain("[ ]");
 });
@@ -1337,6 +1359,7 @@ test("#1056 删除线与任务列表：结果行与悬浮预览均无 ~~ 与 [ ]
 test("#1056/#1115 表格：结果行摘要文本化（无竖线/对齐行），悬浮预览仍为表格", async ({
   page,
 }) => {
+  await enableHoverPreview(page);
   await openDoc(
     page,
     ["| 列A | 列B |", "| --- | --- |", "| 命中的单元格 | 值 |"].join("\n"),
@@ -1361,7 +1384,10 @@ test("#1056/#1115 表格：结果行摘要文本化（无竖线/对齐行），�
   expect(rowText.indexOf("命中的单元格")).toBeLessThan(rowText.indexOf("值"));
 
   await page.locator('[data-testid="search-float-replace-toggle"]').click();
-  await float.locator('[data-testid="search-float-hit"]').first().hover();
+  await hoverRowLeftHalf(
+    page,
+    float.locator('[data-testid="search-float-hit"]').first(),
+  );
   const body = page.locator(".search-float-hover-body");
   await expect(body.locator("table")).toHaveCount(1);
   await expect(body.locator("th")).toHaveCount(2);
@@ -2637,6 +2663,7 @@ async function resultsGeom(page: Page): Promise<ResultsGeom> {
 }
 
 test("#1118 关开浮窗后首次悬停即出全文预览卡（A-4.1）", async ({ page }) => {
+  await enableHoverPreview(page);
   await page.keyboard.press("Meta+f");
   const float = page.locator('[data-testid="search-float"]');
   await expect(float).toBeVisible();
@@ -2644,7 +2671,10 @@ test("#1118 关开浮窗后首次悬停即出全文预览卡（A-4.1）", async 
   const toggle = page.locator('[data-testid="search-float-replace-toggle"]');
   await toggle.click();
   const card = page.locator('[data-testid="search-float-hover-card"]');
-  await page.locator('[data-testid="search-float-hit"]').first().hover();
+  await hoverRowLeftHalf(
+    page,
+    page.locator('[data-testid="search-float-hit"]').first(),
+  );
   await expect(card).toBeVisible();
 
   await page.keyboard.press("Escape");
@@ -2653,7 +2683,10 @@ test("#1118 关开浮窗后首次悬停即出全文预览卡（A-4.1）", async 
   await expect(float).toBeVisible();
 
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  await page.locator('[data-testid="search-float-hit"]').first().hover();
+  await hoverRowLeftHalf(
+    page,
+    page.locator('[data-testid="search-float-hit"]').first(),
+  );
   await expect(card).toBeVisible();
   await expect(card).toContainText("L1 · 标题");
   await recordState1118(page, "01-reopen-hover-preview");

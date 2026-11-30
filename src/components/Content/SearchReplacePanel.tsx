@@ -39,6 +39,7 @@ import {
 import { renderInlineWithHit } from "../../renderers/inline";
 import Icon from "../Icon";
 import { useSearchFloatStore } from "../../stores/searchFloat";
+import { useEditorStore } from "../../stores/editorStore";
 import { getEditorView } from "../../editors/editorRef";
 import type { EditorMode, SearchPanelDefaultPos } from "../../types";
 
@@ -445,6 +446,8 @@ export default function SearchReplacePanel({
   );
 
   const canReplace = mode !== "preview";
+  const hoverPreviewEnabled =
+    useEditorStore((s) => s.config.searchHoverPreview) ?? false;
 
   const toggleReplace = () => {
     if (!canReplace) return;
@@ -491,22 +494,61 @@ export default function SearchReplacePanel({
     setStatus(`已替换 ${changes.length} 处`);
   };
 
+  const buildHover = useCallback(
+    (index: number, rowEl: HTMLElement): HoverAnchor | null => {
+      if (!container) return null;
+      const b = container.getBoundingClientRect();
+      const r = rowEl.getBoundingClientRect();
+      return {
+        index,
+        x: r.right + 8,
+        y: r.top,
+        altX: r.left,
+        bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+      };
+    },
+    [container],
+  );
+
+  /** 左半判定：指针 x 小于行宽 50% 才唤出预览卡，右半不唤出（enter / move 共用）。 */
+  const isLeftHalf = (
+    event: ReactMouseEvent<HTMLElement>,
+    rowEl: HTMLElement,
+  ) => {
+    const r = rowEl.getBoundingClientRect();
+    return event.clientX < r.left + r.width / 2;
+  };
+
   const onHitMouseEnter = (
     event: ReactMouseEvent<HTMLElement>,
     index: number,
   ) => {
     setSelected(index);
-    if (!canReplace || !container) return;
-    const b = container.getBoundingClientRect();
-    const r = event.currentTarget.getBoundingClientRect();
+    if (!canReplace) return;
+    if (!hoverPreviewEnabled) {
+      setHover(null);
+      return;
+    }
+    // 进入即判左右半：右半直接进入不挂卡，不依赖随后的 mousemove 纠正。
+    if (!isLeftHalf(event, event.currentTarget)) {
+      setHover(null);
+      return;
+    }
     setHoverPos(null);
-    setHover({
-      index,
-      x: r.right + 8,
-      y: r.top,
-      altX: r.left,
-      bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
-    });
+    setHover(buildHover(index, event.currentTarget));
+  };
+
+  const onHitMouseMove = (
+    event: ReactMouseEvent<HTMLElement>,
+    index: number,
+  ) => {
+    if (!hoverPreviewEnabled) return;
+    if (!isLeftHalf(event, event.currentTarget)) {
+      setHover(null);
+      return;
+    }
+    if (hover) return;
+    setHover(buildHover(index, event.currentTarget));
   };
 
   useEffect(() => {
@@ -1118,6 +1160,7 @@ export default function SearchReplacePanel({
             }}
             onMouseDown={(event) => event.preventDefault()}
             onMouseEnter={(event) => onHitMouseEnter(event, index)}
+            onMouseMove={(event) => onHitMouseMove(event, index)}
             onMouseLeave={() => setHover(null)}
             onClick={() => {
               setSelected(index);
@@ -1166,6 +1209,7 @@ export default function SearchReplacePanel({
       )}
 
       {open &&
+        hoverPreviewEnabled &&
         hover &&
         hoverHit &&
         createPortal(

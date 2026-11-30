@@ -1,0 +1,9 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 4 tests using 1 worker
+
+[1/4] e2e/search-hover-preview.spec.ts:148:1 › 默认关：指针在结果行左半与右半都不弹预览卡
+[2/4] e2e/search-hover-preview.spec.ts:165:1 › 设置开启后：指针在左半弹预览卡，右半不弹
+[3/4] e2e/search-hover-preview.spec.ts:185:1 › 开启后右半不弹、移回左半重新弹（同一行内左右切换）
+[4/4] e2e/search-hover-preview.spec.ts:205:1 › 关闭开关后：左半不再弹、无残留预览卡
+  4 passed (6.5s)

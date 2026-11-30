@@ -125,8 +125,9 @@
 | 规格 | design-system:§2 | — | 图标尺寸/笔画/成对规则引用 §2.1–§2.4；`moveTo`/画面/复制图标两套源同步 |
 | 存储 | src-tauri/src/config.rs | `body_font`, `search_hover_preview` | 原始族名/布尔；未配置回落 `--type-font-sans` / `false` |
 | 校验 | src-tauri/src/config.rs | `validate_config` | 复用 `check_font_family`；非法字符/空值拒绝并回落 |
-| 桥接 | src/hooks/useConfig.ts | `applyRustConfig` | 未知键忽略并聚合告警；正文字体映射到 CSS 变量 |
+| 桥接 | src/hooks/useConfig.ts | `applyRustConfig` | 未知键忽略并聚合告警；正文字体映射到 CSS 变量；`search_hover_preview` 归一化默认 `false` |
 | 消费 | src/components/SettingsView.tsx | `HeadingFontField` | 设置写入 `body_font` 后正文计算 `font-family` 等于该族名；候选名以自身字形渲染 |
+| 消费 | src/components/Content/SearchReplacePanel.tsx | `hoverPreviewEnabled` / `onHitMouseMove` | 开启后仅结果行左半（x < 行宽 50%）唤出全文预览卡；右半与默认关均不唤出 |
 | 回滚 | snapshots/ | `restore_config_snapshot` | 写前快照 10 份，一步恢复 |
 
 补充落点（菜单/图标面，同一张表不复制）：

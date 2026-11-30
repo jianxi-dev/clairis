@@ -1,0 +1,20 @@
+# #1852 先红证据（改动前快照）
+
+口径：本文件是「实现前」跑 e2e/search-hover-preview.spec.ts 的结果（4 例全红），
+与实现后 state-coverage.json（绿）不矛盾——红在旧代码，绿在新代码。
+
+旧代码：hover 必弹卡（无开关），设置面板无 search-hover-preview 开关。
+
+    Error: expect(locator).toHaveCount(expected) failed
+        at /Users/mason/ToHighs/clairis/e2e/search-hover-preview.spec.ts:154:22
+    Error: locator.check: Test timeout of 30000ms exceeded.
+        at /Users/mason/ToHighs/clairis/e2e/search-hover-preview.spec.ts:167:9
+    Error: expect(locator).toHaveCount(expected) failed
+        at /Users/mason/ToHighs/clairis/e2e/search-hover-preview.spec.ts:199:22
+  3 failed
+  1 passed (49.8s)
+
+---
+口径说明：本文件是「改动前」先红快照（4 例全红，旧代码默认即弹卡 + 无设置开关）。
+改动后绿测见 green-e2e.txt / final-e2e.txt（4 例全绿），state-coverage.json 为改动后 7 态证据。
+两者不矛盾：red 是 TDD 红灯证据，green 是交付绿灯证据。

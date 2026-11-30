@@ -99,6 +99,7 @@ interface RustAppConfig {
   htmlToolbarItems?: string[] | null;
   paneLayout?: string | null;
   railPinHidden?: boolean | null;
+  searchHoverPreview?: boolean | null;
   docPropertyVariant?: string | null;
   propertyBar?: {
     displayStyle?: string | null;
@@ -433,6 +434,7 @@ export async function saveAppConfig(): Promise<void> {
     // 读实时值：本次会话分裂/调整的比例要能持久化
     paneLayout: useStore.getState().paneLayoutJson(),
     railPinHidden: es.config.railPinHidden ?? null,
+    searchHoverPreview: es.config.searchHoverPreview ?? null,
     docPropertyVariant: useDocPropertyPanelStore.getState().preference ?? null,
     propertyBar: es.config.propertyBar ?? null,
     searchPanel: es.config.searchPanel ?? null,
@@ -713,6 +715,7 @@ export function applyRustConfig(raw: RustAppConfig): void {
     noticeDuration: normalizeNoticeDuration(raw.noticeDuration),
     htmlToolbarItems: normalizeHtmlToolbarItems(raw.htmlToolbarItems),
     railPinHidden: raw.railPinHidden ?? false,
+    searchHoverPreview: raw.searchHoverPreview ?? false,
     propertyBar: propertyBarConfig,
     searchPanel: searchPanelConfig,
     propTemplates,
