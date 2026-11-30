@@ -556,7 +556,7 @@
     {
       "id": "search-arrow",
       "label": "搜索结果换选",
-      "icon": "enterKey",
+      "icon": "arrowUp",
       "scope": "pane"
     }
   ]

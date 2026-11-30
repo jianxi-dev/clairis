@@ -304,6 +304,13 @@ export default function SearchReplacePanel({
   const safeSelected =
     hits.length === 0 ? -1 : Math.min(selected, hits.length - 1);
 
+  /** ↑↓ 换选：根节点 capture 与浮窗前台（焦点在编辑器）两条路径共用。 */
+  const stepSelected = useCallback(
+    (delta: number) =>
+      setSelected((s) => Math.min(hits.length - 1, Math.max(0, s + delta))),
+    [hits.length],
+  );
+
   if (prevQuery !== query) {
     setPrevQuery(query);
     setSelected(0);
@@ -623,15 +630,11 @@ export default function SearchReplacePanel({
       if (hits.length === 0) return;
       event.preventDefault();
       event.stopPropagation();
-      setSelected((s) =>
-        event.key === "ArrowDown"
-          ? Math.min(hits.length - 1, s + 1)
-          : Math.max(0, s - 1),
-      );
+      stepSelected(event.key === "ArrowDown" ? 1 : -1);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [open, hits.length]);
+  }, [open, hits.length, stepSelected]);
 
   // 浮窗根节点 capture 拦截：⌘1~9 直达、↑↓ 换选、Enter 定位、Esc 关闭，
   // stopPropagation 使全局「卡片直开 ⌘1–9」等 window 冒泡监听收不到。
@@ -643,10 +646,10 @@ export default function SearchReplacePanel({
       let handled = true;
       if (event.key === "ArrowDown") {
         if (hits.length === 0) handled = false;
-        else setSelected((s) => Math.min(hits.length - 1, s + 1));
+        else stepSelected(1);
       } else if (event.key === "ArrowUp") {
         if (hits.length === 0) handled = false;
-        else setSelected((s) => Math.max(0, s - 1));
+        else stepSelected(-1);
       } else if (event.key === "Enter") {
         const hit = hits[safeSelected];
         if (hit) locate(hit, safeSelected);
@@ -674,7 +677,7 @@ export default function SearchReplacePanel({
     };
     root.addEventListener("keydown", onKey, true);
     return () => root.removeEventListener("keydown", onKey, true);
-  }, [open, hits, safeSelected, close, locate]);
+  }, [open, hits, safeSelected, close, locate, stepSelected]);
 
   const onHandlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
