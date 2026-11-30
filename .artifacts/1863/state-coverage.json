@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "MD内嵌挂VideoPlayer-embedded",
+      "screenshot": ".artifacts/1863/01-md-embedded.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T04:10:56Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "悬浮窗跟随当前源与位置",
+      "screenshot": ".artifacts/1863/02-floating-following.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T04:10:56Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "悬浮窗关闭",
+      "screenshot": ".artifacts/1863/03-floating-closed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T04:10:56Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "悬浮窗重开续播",
+      "screenshot": ".artifacts/1863/04-floating-reopened.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T04:10:56Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

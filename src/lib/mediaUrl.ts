@@ -83,6 +83,19 @@ export function mediaUrlForPath(path: string): string {
   return `media://localhost${withSlash}`;
 }
 
+/** media:// URL → 本地绝对路径（`mediaUrlForPath` 的逆运算）。 */
+export function mediaUrlToPath(url: string): string | null {
+  const prefix = "media://localhost";
+  if (!url.startsWith(prefix)) return null;
+  const raw = url.slice(prefix.length);
+  if (!raw.startsWith("/")) return null;
+  try {
+    return decodeURI(raw);
+  } catch {
+    return null;
+  }
+}
+
 /** 把文档内相对引用拼成绝对路径；`..` 与 `./` 就地规整。 */
 export function resolveRelativeToDoc(
   href: string,

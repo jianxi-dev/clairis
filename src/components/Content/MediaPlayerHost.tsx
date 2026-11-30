@@ -33,6 +33,25 @@ function readPaneRect(host: HTMLElement, paneId: string): Rect | null {
   };
 }
 
+/** 内嵌源：定位到占位元素（MD 内嵌视频在正文流中的位置）。 */
+function readSlotRect(host: HTMLElement, slotKey: string): Rect | null {
+  const slot = document.querySelector(
+    `[data-media-slot="${CSS.escape(slotKey)}"]`,
+  );
+  if (!slot) return null;
+  const parent = host.parentElement;
+  if (!parent) return null;
+  const pr = parent.getBoundingClientRect();
+  const r = slot.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return null;
+  return {
+    left: r.left - pr.left,
+    top: r.top - pr.top,
+    width: r.width,
+    height: r.height,
+  };
+}
+
 /**
  * 媒体播放器宿主（挂在 PaneTreeView/ContentSplitView 层，不随 tab 卸载）
  *
@@ -75,6 +94,7 @@ function PaneMediaPlayer({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const paneId = source.paneId ?? null;
+  const embedded = source.embedded === true;
   const [paneRect, setPaneRect] = useState<{
     paneId: string;
     rect: Rect | null;
@@ -90,22 +110,31 @@ function PaneMediaPlayer({
     const host = hostRef.current;
     if (!host) return;
     const update = () =>
-      setPaneRect({ paneId, rect: readPaneRect(host, paneId) });
+      setPaneRect({
+        paneId,
+        rect: embedded
+          ? readSlotRect(host, paneId)
+          : readPaneRect(host, paneId),
+      });
     update();
     const pane = document.querySelector(`[data-pane-id="${paneId}"]`);
     const content =
       pane && pane.children.length > 1
         ? (pane.children[1] as HTMLElement)
         : pane;
-    if (typeof ResizeObserver === "undefined" || !content) return;
+    const slot = embedded
+      ? document.querySelector(`[data-media-slot="${CSS.escape(paneId)}"]`)
+      : null;
+    const target = slot ?? content;
+    if (typeof ResizeObserver === "undefined" || !target) return;
     const ro = new ResizeObserver(update);
-    ro.observe(content);
+    ro.observe(target);
     window.addEventListener("resize", update);
     return () => {
       ro.disconnect();
       window.removeEventListener("resize", update);
     };
-  }, [paneId]);
+  }, [paneId, embedded]);
 
   const offscreen = !visible || (paneId !== null && (!probed || rect === null));
 
@@ -122,12 +151,14 @@ function PaneMediaPlayer({
 
   return (
     <div ref={hostRef} style={style} data-media-pane={paneId ?? undefined}>
-      {/* 独立媒体页签 = standalone 上下文注入点：embedded=false；未来 MD 内嵌挂载传 true */}
       <VideoPlayer
         filePath={source.filePath}
         url={source.url}
         fileKind={source.fileKind}
-        embedded={false}
+        embedded={source.embedded === true}
+        onTimeUpdate={(time) =>
+          mediaPlayer.setCurrentTime(mediaKey(source), time)
+        }
       />
     </div>
   );

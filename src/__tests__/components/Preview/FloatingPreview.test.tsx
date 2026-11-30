@@ -128,14 +128,19 @@ describe("FloatingPreview 媒体真实渲染", () => {
     ).toBeNull();
   });
 
-  it("视频渲染 video，src 走 media:// 且带控件", async () => {
+  it("视频渲染 VideoPlayer（embedded，#1863）", async () => {
     openPreview("/tmp/clip.mp4");
     render(<FloatingPreview onOpenPath={async () => {}} />);
     await act(async () => {});
-    const video = document.querySelector('[data-testid="preview-media"] video');
+    // #1863：悬浮窗视频统一挂 VideoPlayer（ArtPlayer）embedded 分支
+    const media = document.querySelector('[data-testid="preview-media"]');
+    expect(media).not.toBeNull();
+    expect(
+      media!.querySelector(".art-control[data-name='width']"),
+    ).not.toBeNull();
+    const video = media!.querySelector("video");
     expect(video).not.toBeNull();
     expect(video!.getAttribute("src")).toContain("media://");
-    expect(video!.hasAttribute("controls")).toBe(true);
   });
 
   it("音频渲染 audio，src 走 media:// 且带控件", () => {
