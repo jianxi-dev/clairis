@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "01-playlist-buttons",
+      "screenshot": ".artifacts/1858/01-playlist-buttons.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:14:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-playlist-removed",
+      "screenshot": ".artifacts/1858/02-playlist-removed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:14:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-playlist-added",
+      "screenshot": ".artifacts/1858/03-playlist-added.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:14:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-shuffle-on",
+      "screenshot": ".artifacts/1858/04-shuffle-on.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:14:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "05-sequential-restored",
+      "screenshot": ".artifacts/1858/05-sequential-restored.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T22:14:22Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

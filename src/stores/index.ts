@@ -6,6 +6,7 @@ import type {
   RecentFile,
   Scene,
   ScrollPosition,
+  MediaPlaylistEntry,
 } from "../types";
 import type { FileTypeKind } from "../lib/fileType";
 import { useEditorStore } from "./editorStore";
@@ -102,6 +103,28 @@ function sameScrollPositions(
       a[k].scrollPos === b[k].scrollPos &&
       a[k].contentHeight === b[k].contentHeight,
   );
+}
+
+/** 播放列表逐条目比较（#1858）：键集合与每个条目的四个字段都相等才算相同。 */
+function sameMediaPlaylists(
+  a: Record<string, MediaPlaylistEntry[]>,
+  b: Record<string, MediaPlaylistEntry[]>,
+): boolean {
+  const ak = Object.keys(a);
+  const bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  return ak.every((k) => {
+    const av = a[k];
+    const bv = b[k];
+    if (!Array.isArray(bv) || av.length !== bv.length) return false;
+    return av.every(
+      (entry, i) =>
+        entry.path === bv[i].path &&
+        entry.name === bv[i].name &&
+        entry.kind === bv[i].kind &&
+        entry.target === bv[i].target,
+    );
+  });
 }
 
 /** 选择能承载文件页签的普通栏：聚焦普通栏 → 最近普通栏 → 首个普通栏。 */
@@ -275,6 +298,8 @@ interface AppStore {
   scrollPositions: Record<string, ScrollPosition>;
   /** 内嵌文件滚动定格（D10 / B5b）：键 = `文档路径\u0000内嵌路径`。 */
   embedScrollPositions: Record<string, ScrollPosition>;
+  /** 视频播放列表（#1858）：键 = 媒体所在目录；派生状态，持久化在 state 层。 */
+  mediaPlaylists: Record<string, MediaPlaylistEntry[]>;
   recentFiles: RecentFile[];
   /** 当前场景：门户 / 工作区 / 网格 / 设置（Layout Portal §1） */
   scene: Scene;
@@ -384,6 +409,8 @@ interface AppStore {
     contentHeight: number,
   ) => void;
   setEmbedScrollPositions: (positions: Record<string, ScrollPosition>) => void;
+  setMediaPlaylists: (playlists: Record<string, MediaPlaylistEntry[]>) => void;
+  setMediaPlaylist: (dir: string, entries: MediaPlaylistEntry[]) => void;
   markClean: () => void;
   toggleLeftSidebar: () => void;
   toggleRightSidebar: () => void;
@@ -508,6 +535,7 @@ const initialState = {
   tabDragActive: false,
   scrollPositions: {} as Record<string, ScrollPosition>,
   embedScrollPositions: {} as Record<string, ScrollPosition>,
+  mediaPlaylists: {} as Record<string, MediaPlaylistEntry[]>,
   recentFiles: [] as RecentFile[],
   scene: "portal" as Scene,
   gridTypeFilter: null as FileTypeKind | null,
@@ -896,6 +924,19 @@ export const useStore = create<AppStore>((set, get) => ({
     // 同 setScrollPositions：内容相等时保持既有引用（bug #1494）。
     if (sameScrollPositions(get().embedScrollPositions, positions)) return;
     set({ embedScrollPositions: positions });
+  },
+
+  setMediaPlaylists: (playlists: Record<string, MediaPlaylistEntry[]>) => {
+    // 同 setScrollPositions：内容相等时保持既有引用（bug #1494）。
+    if (sameMediaPlaylists(get().mediaPlaylists, playlists)) return;
+    set({ mediaPlaylists: playlists });
+  },
+
+  setMediaPlaylist: (dir: string, entries: MediaPlaylistEntry[]) => {
+    if (!dir) return;
+    set((s) => ({
+      mediaPlaylists: { ...s.mediaPlaylists, [dir]: entries },
+    }));
   },
 
   markClean: () => {

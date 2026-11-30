@@ -16,6 +16,7 @@ import type {
   HeadingFonts,
   PropertyBarConfig,
   ScrollPosition,
+  MediaPlaylistEntry,
   Theme,
 } from "../types";
 import { normalizePropertyBar } from "../lib/propertyBarConfig";
@@ -90,6 +91,7 @@ interface RustAppConfig {
   }> | null;
   scrollPositions: Record<string, ScrollPosition> | null;
   embedScrollPositions: Record<string, ScrollPosition> | null;
+  mediaPlaylists?: Record<string, MediaPlaylistEntry[]> | null;
   capabilities?: Record<string, boolean> | null;
   rouletteSectors?: string[] | null;
   rouletteHotkey?: string | null;
@@ -424,6 +426,7 @@ export async function saveAppConfig(): Promise<void> {
     recentFiles: useStore.getState().recentFiles,
     scrollPositions: useStore.getState().scrollPositions ?? null,
     embedScrollPositions: useStore.getState().embedScrollPositions ?? null,
+    mediaPlaylists: useStore.getState().mediaPlaylists ?? null,
     capabilities: serializeCapabilities(),
     rouletteSectors: es.config.rouletteSectors ?? null,
     rouletteHotkey: es.config.rouletteHotkey ?? null,
@@ -744,6 +747,8 @@ export function applyRustConfig(raw: RustAppConfig): void {
   useStore.getState().setScrollPositions(raw.scrollPositions ?? {});
   // Restore embedded scroll freezes (D10 / B5b)
   useStore.getState().setEmbedScrollPositions(raw.embedScrollPositions ?? {});
+  // Restore media playlists (#1858)
+  useStore.getState().setMediaPlaylists(raw.mediaPlaylists ?? {});
 
   // Restore sidebar state
   if (config.sidebarLeftVisible !== undefined) {
@@ -970,6 +975,20 @@ export function useConfig() {
     }, DEBOUNCE_MS);
   }, [saveConfig]);
 
+  /**
+   * 派生状态（滚动位置 / 播放列表等）专用：绕开 `scheduleSave` 的 echo 短路。
+   *
+   * 指纹只覆盖 `editorStore.config`，派生状态变化时指纹不变，会落进
+   * 「指纹未变即 echo 跳过」分支被误吞（打开媒体本身先触发一次保存，把守卫
+   * 窗口顶到当前，于是视频页签里改播放列表偶发不落盘）。
+   */
+  const scheduleSaveDerived = useCallback(() => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      void saveAppConfig();
+    }, DEBOUNCE_MS);
+  }, []);
+
   // AB 形态切换写全局偏好：偏好变化即落盘（首次加载的回填不算）。
   const docPreference = useDocPropertyPanelStore((s) => s.preference);
   const prefLoadedRef = useRef(false);
@@ -1019,6 +1038,7 @@ export function useConfig() {
     loadConfig: () => {}, // No-op: config loads on mount
     saveConfig,
     scheduleSave,
+    scheduleSaveDerived,
     setFontSize,
     setHeadingColors: (colors: AppConfig["headingColors"]) => {
       useEditorStore.getState().setHeadingColors(colors);

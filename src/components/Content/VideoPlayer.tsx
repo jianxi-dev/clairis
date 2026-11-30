@@ -67,20 +67,25 @@ interface VideoPlayerProps {
   onTimeUpdate?: (time: number) => void;
 }
 
-type LoopMode = "none" | "single" | "playlist";
+type LoopMode = "none" | "single" | "playlist" | "shuffle";
 
-const LOOP_ORDER: LoopMode[] = ["none", "single", "playlist"];
+const LOOP_ORDER: LoopMode[] = ["none", "single", "playlist", "shuffle"];
 const LOOP_LABEL: Record<LoopMode, string> = {
   none: "不循环",
   single: "单集循环",
   playlist: "列表循环",
+  shuffle: "随机播放",
 };
 
-const LOOP_ICON_NAME: Record<LoopMode, IconName> = {
+const LOOP_ICON_NAME: Record<Exclude<LoopMode, "shuffle">, IconName> = {
   none: "loopNone",
   single: "loopSingle",
   playlist: "loopPlaylist",
 };
+
+// 随机态不注册进图标表（本票数据面 = 无）：形状由 loopControlSvg 内联生成。
+const SHUFFLE_ICON_PATH =
+  "M4 7h3.2l3 10h3.6 M13.8 7H17l-2.2 3.4 M17 7l-2.2 3.4 M6.2 17H10l2.2-3.4 M10 17l2.2-3.4 M15 13.5h4 M19 13.5l-2-2 M19 13.5l-2 2";
 
 // .art-icon 外壳复用 ArtPlayer 原生控件的 36px 尺寸/缩放；内层 svg 保持 22px 与原生一致。
 const PLAYER_ICON_SIZE = 22;
@@ -101,6 +106,9 @@ function controlSvg(name: IconName): string {
 }
 
 function loopControlSvg(mode: LoopMode): string {
+  if (mode === "shuffle") {
+    return `<i class="art-icon"><svg width="${PLAYER_ICON_SIZE}" height="${PLAYER_ICON_SIZE}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${SHUFFLE_ICON_PATH}"/></svg></i>`;
+  }
   const svg = controlSvg(LOOP_ICON_NAME[mode]);
   return mode === "none" ? svg.replace("<i ", '<i style="opacity:0.45" ') : svg;
 }
@@ -298,11 +306,14 @@ export default function VideoPlayer({
   const [noteRect, setNoteRect] = useState({ x: 0, y: 0, w: 360, h: 220 });
 
   const loopRef = useRef<LoopMode>("none");
+  // 随机态本轮已播索引（#1858）：切到 shuffle 时重置为当前项，切离即清空。
+  const shufflePlayedRef = useRef<Set<number>>(new Set());
   const rateRef = useRef(1);
   const frameRef = useRef(frame);
   frameRef.current = frame;
   const applyFrameRef = useRef<(next: Partial<typeof frame>) => void>(() => {});
   const currentIndexRef = useRef(-1);
+  const currentEntryRef = useRef<MediaEntry | null>(null);
   const pendingIndexRef = useRef(-1);
   const clearSubtitleTrack = useCallback(() => {
     const tpl = artRef.current?.template as unknown as
@@ -467,10 +478,21 @@ export default function VideoPlayer({
         const subs = items.filter((i) => i.kind === "subtitle").sort(byName);
         const stem = baseName(filePath).replace(/\.[^.]+$/, "");
         const sameName = subs.filter((s) => s.target === stem);
-        playlistRef.current = media;
+        const dir = mediaDirOf(filePath);
+        // 持久化列表优先：用扫描结果按 path 过滤存活项并保留持久化顺序；
+        // 该目录从未持久化过才回落全量扫描。hasOwnProperty 区分
+        // 「未持久化」与「持久化为空数组」——后者列表就应为空。
+        const saved = useStore.getState().mediaPlaylists;
+        const scanned = new Map(media.map((i) => [i.path, i]));
+        const persisted = Object.prototype.hasOwnProperty.call(saved, dir)
+          ? (saved[dir] ?? [])
+              .filter((entry) => scanned.has(entry.path))
+              .map((entry) => ({ ...entry, ...scanned.get(entry.path)! }))
+          : media;
+        playlistRef.current = persisted;
         allSubsRef.current = subs;
         subtitleRef.current = sameName;
-        setPlaylist(media);
+        setPlaylist(persisted);
         setSubtitleList(sameName);
         const firstSub = sameName[0];
         if (firstSub && artRef.current) {
@@ -479,16 +501,29 @@ export default function VideoPlayer({
             .then(() => setActiveSubtitle(firstSub.name))
             .catch(() => {});
         }
-        const idx = media.findIndex((i) => i.path === filePath);
-        currentIndexRef.current = idx >= 0 ? idx : 0;
+        const idx = persisted.findIndex((i) => i.path === filePath);
+        // 当前文件可能已被「−」移出持久化列表：索引置 -1，当前条目按文件本身构造，
+        // 否则「+ 添加当前视频」会把列表首项误当当前项（重启后加不回来）。
+        currentIndexRef.current = idx >= 0 ? idx : -1;
         setCurrentIndex(currentIndexRef.current);
-        const saved = readSavedMediaIndex();
+        currentEntryRef.current =
+          idx >= 0
+            ? (persisted[idx] ?? null)
+            : {
+                path: filePath,
+                name: baseName(filePath),
+                kind: fileKindRef.current,
+                target: "",
+              };
+        const savedIndex = readSavedMediaIndex();
         if (
-          saved &&
-          saved.dir === mediaDirOf(filePath) &&
-          saved.path !== filePath
+          savedIndex &&
+          savedIndex.dir === dir &&
+          savedIndex.path !== filePath
         ) {
-          const savedIdx = media.findIndex((i) => i.path === saved.path);
+          const savedIdx = persisted.findIndex(
+            (i) => i.path === savedIndex.path,
+          );
           if (savedIdx >= 0) {
             pendingIndexRef.current = savedIdx;
             // 播放列表是异步加载的：art 创建 effect 早已跑过，不会再消费 pending。
@@ -530,6 +565,7 @@ export default function VideoPlayer({
       const idx = ((i % list.length) + list.length) % list.length;
       currentIndexRef.current = idx;
       setCurrentIndex(idx);
+      currentEntryRef.current = list[idx] ?? null;
       saveMediaIndex(list[idx].path);
       applyRate(1);
       try {
@@ -641,6 +677,16 @@ export default function VideoPlayer({
     }
   }, [showShotNotice]);
 
+  /** 把循环态写到按钮 dataset：e2e 与无障碍语义共用同一来源。 */
+  const applyLoopControl = useCallback((mode: LoopMode) => {
+    const btn = artRef.current?.query<HTMLElement>(
+      ".art-control[data-name='loop']",
+    );
+    if (!btn) return;
+    btn.innerHTML = loopControlSvg(mode);
+    btn.dataset.loopMode = mode;
+  }, []);
+
   const cycleLoop = useCallback(() => {
     const next =
       LOOP_ORDER[(LOOP_ORDER.indexOf(loopRef.current) + 1) % LOOP_ORDER.length];
@@ -649,11 +695,73 @@ export default function VideoPlayer({
     const art = artRef.current;
     if (!art) return;
     art.option.loop = next === "single";
-    // 同步循环按钮图标
-    const btn = art.query<HTMLElement>(".art-control[data-name='loop']");
-    if (btn) btn.innerHTML = loopControlSvg(next);
+    applyLoopControl(next);
+    if (next === "shuffle") {
+      // 种子 = 正在播放的项：优先列表内索引；当前项已被「−」移除（索引 -1）时
+      // 用 currentEntryRef 反查，否则起始项不计入本轮、一轮内会重复它。
+      const list = playlistRef.current;
+      let cur = currentIndexRef.current;
+      if (cur < 0 || cur >= list.length) {
+        const entry = currentEntryRef.current;
+        cur = entry ? list.findIndex((i) => i.path === entry.path) : -1;
+      }
+      shufflePlayedRef.current = new Set(cur >= 0 ? [cur] : []);
+    } else {
+      shufflePlayedRef.current = new Set();
+    }
     art.notice.show = `循环: ${LOOP_LABEL[next]}`;
+  }, [applyLoopControl]);
+
+  /** 列表变更统一入口：更新本地列表 + 写回派生 state（由 App effect 落盘）。 */
+  const commitPlaylist = useCallback((next: MediaEntry[]) => {
+    const dir = mediaDirOf(filePathRef.current);
+    if (loopRef.current === "shuffle") {
+      // 增删会让索引移位：按 path 重基本轮已播集合，避免随机轮次计数错乱。
+      const playedPaths = new Set(
+        [...shufflePlayedRef.current]
+          .map((i) => playlistRef.current[i]?.path)
+          .filter((p): p is string => !!p),
+      );
+      const playingPath = currentEntryRef.current?.path;
+      if (playingPath) playedPaths.add(playingPath);
+      shufflePlayedRef.current = new Set(
+        next
+          .map((entry, i) => (playedPaths.has(entry.path) ? i : -1))
+          .filter((i) => i >= 0),
+      );
+    }
+    playlistRef.current = next;
+    setPlaylist(next);
+    useStore.getState().setMediaPlaylist(dir, next);
   }, []);
+
+  /** 「+ 添加当前视频」：已在列表则把它设为当前项，否则追加到末尾。 */
+  const addCurrentToPlaylist = useCallback(() => {
+    const entry = currentEntryRef.current;
+    if (!entry) return;
+    const list = playlistRef.current;
+    const existing = list.findIndex((item) => item.path === entry.path);
+    if (existing >= 0) {
+      currentIndexRef.current = existing;
+      setCurrentIndex(existing);
+      return;
+    }
+    commitPlaylist([...list, entry]);
+    currentIndexRef.current = list.length;
+    setCurrentIndex(currentIndexRef.current);
+  }, [commitPlaylist]);
+
+  /** 「− 移除选中项」：以 currentIndex 为选中项；移除后当前播放项仍继续。 */
+  const removeSelectedFromPlaylist = useCallback(() => {
+    const list = playlistRef.current;
+    const idx = currentIndexRef.current;
+    if (idx < 0 || idx >= list.length) return;
+    commitPlaylist(list.filter((_, i) => i !== idx));
+    // 移除的必然是以 currentIndex 选中的当前项：索引归 -1，避免 UI 误把下一行
+    // 高亮成「当前」；currentEntryRef 仍指向被移除项，「+」可重新加回。
+    currentIndexRef.current = -1;
+    setCurrentIndex(-1);
+  }, [commitPlaylist]);
 
   const toggleSubtitlePos = useCallback(() => {
     const next = subtitlePosRef.current === "bottom" ? "top" : "bottom";
@@ -983,6 +1091,7 @@ export default function VideoPlayer({
           tooltip: "循环模式",
           mounted: function ($control) {
             $control.dataset.name = "loop";
+            $control.dataset.loopMode = "none";
             this.proxy($control, "click", () => cycleLoop());
           },
         },
@@ -1279,12 +1388,32 @@ export default function VideoPlayer({
         art.pause();
         return;
       }
+      if (loopRef.current === "shuffle") {
+        if (list.length <= 1) return;
+        const played = shufflePlayedRef.current;
+        let pool = list.map((_, i) => i).filter((i) => !played.has(i));
+        if (pool.length === 0) {
+          // 一轮播完：排除当前项重开一轮，避免连续两次同一首。
+          played.clear();
+          pool = list
+            .map((_, i) => i)
+            .filter((i) => i !== currentIndexRef.current);
+        }
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        played.add(pick);
+        void playIndex(pick);
+        return;
+      }
       if (loopRef.current === "playlist") {
         void playIndex(currentIndexRef.current + 1);
         return;
       }
       const nextIdx = currentIndexRef.current + 1;
-      if (nextIdx >= list.length || list[nextIdx].kind === "audio") {
+      if (
+        currentIndexRef.current < 0 ||
+        nextIdx >= list.length ||
+        list[nextIdx].kind === "audio"
+      ) {
         art.pause();
         return;
       }
@@ -1730,6 +1859,21 @@ export default function VideoPlayer({
 
   const mediaItems = playlist;
 
+  // 播放器浮层位于 ArtPlayer 深色壳内，用继承色而非新增色值（token 门禁 A 项）。
+  const playlistHeaderBtnStyle: React.CSSProperties = {
+    width: 20,
+    height: 20,
+    lineHeight: "18px",
+    padding: 0,
+    border: "1px solid currentColor",
+    borderRadius: 4,
+    background: "transparent",
+    color: "inherit",
+    fontSize: 14,
+    cursor: "pointer",
+    opacity: 0.85,
+  };
+
   const popoverStyle: React.CSSProperties = {
     position: popoverFixed ? "fixed" : "absolute",
     left: popoverAnchor.left,
@@ -1919,6 +2063,34 @@ export default function VideoPlayer({
                 __html: `播放列表（${mediaItems.length}）`,
               }}
             />
+            <span style={{ display: "flex", gap: 4 }}>
+              <button
+                type="button"
+                data-testid="playlist-add"
+                title="添加当前视频"
+                aria-label="添加当前视频"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  addCurrentToPlaylist();
+                }}
+                style={playlistHeaderBtnStyle}
+              >
+                +
+              </button>
+              <button
+                type="button"
+                data-testid="playlist-remove"
+                title="移除选中项"
+                aria-label="移除选中项"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  removeSelectedFromPlaylist();
+                }}
+                style={playlistHeaderBtnStyle}
+              >
+                −
+              </button>
+            </span>
           </div>
           {mediaItems.length === 0 && (
             <div style={{ padding: 12, color: "rgba(255,255,255,0.5)" }}>
