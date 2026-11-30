@@ -919,7 +919,7 @@ export default function VideoPlayer({
           name: "visual",
           position: "right",
           index: 44,
-          html: controlSvg("image"),
+          html: controlSvg("visual"),
           mounted: function ($control) {
             visualBtnRef.current = $control;
             $control.dataset.name = "visual";

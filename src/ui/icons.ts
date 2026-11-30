@@ -143,7 +143,8 @@ export type IconName =
   | "columns4"
   | "columns5"
   | "divider"
-  | "foldTriangle";
+  | "foldTriangle"
+  | "visual";
 
 export interface IconPart {
   d?: string;
@@ -752,6 +753,11 @@ export const ICONS: Record<IconName, IconDef> = {
   foldTriangle: {
     label: "折叠三角",
     d: "M8 5 L17 12 L8 19 Z",
+  },
+  /** 「画面」按钮（#1857）：显示器 + 播放三角，单 s path（§2.1）；与 video 文件型不同构图，不复用 path。 */
+  visual: {
+    label: "视频画面",
+    s: "M3.5 5h17v11h-17z M9 18.5h6 M10 8.5l4.5 2.25-4.5 2.25z",
   },
 };
 
