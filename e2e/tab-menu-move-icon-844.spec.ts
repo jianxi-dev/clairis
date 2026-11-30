@@ -63,7 +63,7 @@ test.describe("移动到图标与打开文件位置去重（A-13.1）", () => {
     await shot(page, "move-icon-distinct");
   });
 
-  test("「移动到」是带右箭头的独立图形，不复用 folder/locate（#911）", async ({
+  test("「移动到」是纯右折箭头单段，不复用 folder/locate（#911 / #1855）", async ({
     page,
   }) => {
     await boot(page);
@@ -72,7 +72,7 @@ test.describe("移动到图标与打开文件位置去重（A-13.1）", () => {
     const icon = page.locator('[data-menu-item="moveTo"] svg');
     await expect(icon).toHaveAttribute("data-icon", "moveTo");
     const move = await iconPaths(page, "moveTo");
-    expect(move.length, "移动到图标缺箭头分段").toBeGreaterThanOrEqual(2);
+    expect(move, "移动到图标应为单段纯右折箭头").toHaveLength(1);
 
     const folder = ICONS.folder.parts ?? [
       { d: ICONS.folder.d, s: ICONS.folder.s },

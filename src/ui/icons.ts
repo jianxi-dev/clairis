@@ -207,13 +207,10 @@ export const ICONS: Record<IconName, IconDef> = {
     label: "文件夹",
     s: "M3.5 7h6l2 2h9v10h-17z",
   },
-  /** 「移动到」：文件夹 + 向右箭头。不同概念不复用图标——不得复用 folder/locate 的 path。 */
+  /** 「移动到」：纯右折箭头（单一 path，2..22 安全区，§2.1）。不同概念不复用图标——不得复用 folder/locate 的 path。 */
   moveTo: {
     label: "移动到",
-    parts: [
-      { s: "M3.5 7h5l1.8 1.8h4.2v9.2h-11z" },
-      { s: "M16.5 12h4 M18.6 9.4l2.6 2.6-2.6 2.6" },
-    ],
+    s: "M8 5h5a5 5 0 0 1 5 5v1 M18 7.5L21.5 11 18 14.5 M8 19h13",
   },
   clock: {
     label: "时钟",

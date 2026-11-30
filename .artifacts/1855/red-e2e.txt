@@ -1,0 +1,25 @@
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toHaveLength(expected)
+
+    Expected length: 1
+    Received length: 2
+    Received array:  ["M3.5 7h5l1.8 1.8h4.2v9.2h-11z", "M16.5 12h4 M18.6 9.4l2.6 2.6-2.6 2.6"]
+
+      119 |
+      120 |     expect(second).toEqual(first);
+    > 121 |     expect(second).toHaveLength(1);
+          |                    ^
+      122 |     expect(second[0]).toContain("a5 5 0 0 1 5 5");
+      123 |     expect(second[0]).not.toContain("h5l1.8");
+      124 |     expect(second[0]).not.toContain("l2.6 2.6");
+        at /Users/mason/ToHighs/clairis/e2e/tab-move-icon-arrow.spec.ts:121:20
+
+    Error Context: test-results/tab-move-icon-arrow-「移动到…」-36078-55）-关闭菜单重开后仍为新-path（无旧两段残留）-retry2/error-context.md
+
+
+  2 failed
+    e2e/tab-move-icon-arrow.spec.ts:70:3 › 「移动到…」纯右折箭头（A-11.1 / #1855） › 菜单项图标 d 为纯右折箭头，与两套源同值 ─────
+    e2e/tab-move-icon-arrow.spec.ts:111:3 › 「移动到…」纯右折箭头（A-11.1 / #1855） › 关闭菜单重开后仍为新 path（无旧两段残留） ──
+  1 passed (8.9s)

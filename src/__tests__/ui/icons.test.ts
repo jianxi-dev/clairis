@@ -93,10 +93,10 @@ describe("播放角标与截图/视频文件型不复用图形", () => {
 });
 
 describe("不同概念不复用图标 path（#911）", () => {
-  it("「移动到」含向右箭头，且与 folder/locate 的 path 两两不同", () => {
+  it("「移动到」为纯右折箭头单段，且与 folder/locate 的 path 两两不同", () => {
     const move = pathsOf(ICONS.moveTo);
-    expect(move.length).toBeGreaterThanOrEqual(2);
-    expect(move.join(" ")).toContain("l2.6 2.6");
+    expect(move).toHaveLength(1);
+    expect(move[0]).toContain("a5 5 0 0 1 5 5");
     for (const other of ["folder", "locate"] as const) {
       for (const d of pathsOf(ICONS[other])) {
         expect(move, `移动到复用了 ${other} 的 path`).not.toContain(d);
