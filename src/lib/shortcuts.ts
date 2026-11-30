@@ -550,6 +550,17 @@ export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
     context: "搜索浮窗打开且焦点在浮窗内",
     implemented: true,
   },
+  {
+    // 浮窗在前台（打开且非停靠隐藏）时，焦点在编辑器也能 ↑↓ 换选；
+    // 焦点在浮窗输入框内不生效（光标 / 输入历史归输入框）。
+    id: "local-search-arrow",
+    keys: "↑/↓",
+    label: "搜索结果换选",
+    family: "local",
+    scope: "local",
+    context: "搜索浮窗打开且前台可见",
+    implemented: true,
+  },
 ];
 
 /** 面未加载时的回落别名；既有导入方与 e2e 断言继续可用。 */

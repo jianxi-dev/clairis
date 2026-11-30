@@ -54,6 +54,8 @@ const BLOCK_TYPE_LABELS: Record<string, string> = {
 
 /** 与 shortcuts.ts 的 local-search-row-pick 条目一致。 */
 const LOCAL_CONTEXT = "搜索浮窗打开且焦点在浮窗内";
+/** 与 shortcuts.ts 的 local-search-arrow 条目一致。 */
+const FRONT_CONTEXT = "搜索浮窗打开且前台可见";
 
 const EDGE_MARGIN = 24;
 const DRAG_THRESHOLD_PX = 3;
@@ -96,6 +98,24 @@ const RESIZE_HANDLE_STYLE: Record<ResizeEdge, CSSProperties> = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+/**
+ * 焦点是否在浮窗之外的普通可编辑元素内（属性 / 设置面板输入框等）。
+ * 此时 ↑↓ 归该输入框（光标移动 / 输入历史），搜索换选不劫持。
+ * CM6 正文本身也是 contenteditable，但它是 #1851 主场景（编辑器焦点），
+ * 故 `.cm-editor` 内的焦点不算普通输入框，继续拦截。
+ */
+function isPlainEditableFocus(): boolean {
+  const active = document.activeElement as HTMLElement | null;
+  if (active === null || active === document.body) return false;
+  if (active.closest(".cm-editor") !== null) return false;
+  return (
+    active.tagName === "INPUT" ||
+    active.tagName === "TEXTAREA" ||
+    active.tagName === "SELECT" ||
+    active.isContentEditable
+  );
 }
 
 /** 结果行上下文片段半径，与 searchHitSnippet 的默认一致。 */
@@ -301,6 +321,13 @@ export default function SearchReplacePanel({
   );
   const safeSelected =
     hits.length === 0 ? -1 : Math.min(selected, hits.length - 1);
+
+  /** ↑↓ 换选：根节点 capture 与浮窗前台（焦点在编辑器）两条路径共用。 */
+  const stepSelected = useCallback(
+    (delta: number) =>
+      setSelected((s) => Math.min(hits.length - 1, Math.max(0, s + delta))),
+    [hits.length],
+  );
 
   if (prevQuery !== query) {
     setPrevQuery(query);
@@ -596,6 +623,41 @@ export default function SearchReplacePanel({
     };
   }, [open]);
 
+  // 浮窗在前台（打开且所属窗格可见）时注册 ↑↓ 换选上下文：焦点在编辑器 /
+  // 预览面也能换选；焦点回到浮窗输入框即归还（光标 / 输入历史归输入框）。
+  useEffect(() => {
+    if (!open) return;
+    const off = activateLocalContext(FRONT_CONTEXT);
+    return off;
+  }, [open]);
+
+  // 浮窗前台时，焦点在编辑器 / 预览面的 ↑↓ 也换选（#1851）。
+  // 仅拦截「浮窗打开 + 所属窗格可见 + 焦点不在浮窗内 + 焦点不在浮窗外的
+  // 普通可编辑元素内」的 ↑↓；输入框内放行（光标移动 / 输入历史归输入框），
+  // 浮窗关闭即随 effect 解绑，零残留。
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      const root = rootRef.current;
+      if (!root) return;
+      // 焦点在浮窗内（含输入框）：根节点 capture 已处理，此处不重复拦截。
+      if (root.contains(document.activeElement)) return;
+      // 焦点在浮窗外的普通可编辑元素（属性面板 / 设置面板输入框等）：
+      // ↑↓ 归该输入框（光标 / 历史），不劫持。
+      if (isPlainEditableFocus()) return;
+      const pane = root.closest("[data-pane-id]") as HTMLElement | null;
+      // 所属窗格不可见（全屏让位 / 沉浸隐藏）时浮窗不在前台，不拦截。
+      if (!pane || pane.offsetParent === null) return;
+      if (hits.length === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      stepSelected(event.key === "ArrowDown" ? 1 : -1);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open, hits.length, stepSelected]);
+
   // 浮窗根节点 capture 拦截：⌘1~9 直达、↑↓ 换选、Enter 定位、Esc 关闭，
   // stopPropagation 使全局「卡片直开 ⌘1–9」等 window 冒泡监听收不到。
   useEffect(() => {
@@ -606,10 +668,10 @@ export default function SearchReplacePanel({
       let handled = true;
       if (event.key === "ArrowDown") {
         if (hits.length === 0) handled = false;
-        else setSelected((s) => Math.min(hits.length - 1, s + 1));
+        else stepSelected(1);
       } else if (event.key === "ArrowUp") {
         if (hits.length === 0) handled = false;
-        else setSelected((s) => Math.max(0, s - 1));
+        else stepSelected(-1);
       } else if (event.key === "Enter") {
         const hit = hits[safeSelected];
         if (hit) locate(hit, safeSelected);
@@ -637,7 +699,7 @@ export default function SearchReplacePanel({
     };
     root.addEventListener("keydown", onKey, true);
     return () => root.removeEventListener("keydown", onKey, true);
-  }, [open, hits, safeSelected, close, locate]);
+  }, [open, hits, safeSelected, close, locate, stepSelected]);
 
   const onHandlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;

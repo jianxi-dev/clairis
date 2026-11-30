@@ -1,0 +1,54 @@
+{
+  "task": "1851-search-arrow-switch",
+  "states": [
+    {
+      "state": "01-editor-arrow-down",
+      "screenshot": ".artifacts/1851/01-editor-arrow-down.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T09:33:32.058Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "02-editor-arrow-up-back",
+      "screenshot": ".artifacts/1851/02-editor-arrow-up-back.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T09:33:32.103Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "03-input-arrow-not-switch",
+      "screenshot": ".artifacts/1851/03-input-arrow-not-switch.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T09:33:33.455Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "04-closed-no-residue",
+      "screenshot": ".artifacts/1851/04-closed-no-residue.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T09:33:35.648Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "05-preview-arrow-down",
+      "screenshot": ".artifacts/1851/05-preview-arrow-down.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T09:33:38.187Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "06-outside-input-not-switch",
+      "screenshot": ".artifacts/1851/06-outside-input-not-switch.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T09:33:39.481Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "external-input-focus",
+      "screenshot": ".artifacts/1851/06-outside-input-not-switch.png",
+      "assertion": "passed",
+      "recorded_at": "2026-11-30T09:40:30Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
