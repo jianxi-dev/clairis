@@ -196,6 +196,7 @@ export default function PreviewView({
 }: PreviewViewProps) {
   const headingColors = useEditorStore((s) => s.headingColors);
   const headingFonts = useEditorStore((s) => s.config.headingFonts);
+  const bodyFont = useEditorStore((s) => s.config.bodyFont);
   const readerFontSize = useEditorStore((s) => s.config.readerFontSize);
   const readerWidth = useEditorStore((s) => s.config.readerWidth);
   const readerSkin = useEditorStore((s) => s.config.readerSkin);
@@ -233,8 +234,9 @@ export default function PreviewView({
         if (font) vars[`--heading-${level}-font`] = font;
       }
     }
+    if (bodyFont) vars["--type-font-body"] = bodyFont;
     return vars as React.CSSProperties;
-  }, [headingColors, headingFonts]);
+  }, [headingColors, headingFonts, bodyFont]);
 
   const typeVars = useMemo(() => {
     const vars: Record<string, string> = {};

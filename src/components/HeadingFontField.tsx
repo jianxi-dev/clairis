@@ -19,6 +19,10 @@ interface HeadingFontFieldProps {
   onInvalid?: () => void;
   /** 文本变化通知（父级可用于清除提示）。 */
   onTextChange?: (text: string) => void;
+  /** 覆盖输入框 testid 前缀（默认 `heading-font`；正文字体行用 `body-font`）。 */
+  testIdPrefix?: string;
+  /** 覆盖左上角标签（默认 `H{number}`；正文字体行用「正文」）。 */
+  label?: string;
 }
 
 const LEVEL_NUMBER: Record<HeadingLevel, number> = {
@@ -72,8 +76,11 @@ export default function HeadingFontField({
   onCommit,
   onInvalid,
   onTextChange,
+  testIdPrefix = "heading-font",
+  label,
 }: HeadingFontFieldProps) {
   const number = LEVEL_NUMBER[level];
+  const fieldLabel = label ?? `H${number}`;
   const display = useMemo(() => displayFor(value, options), [value, options]);
   const [text, setText] = useState(display);
   const [query, setQuery] = useState<string | null>(null);
@@ -161,17 +168,17 @@ export default function HeadingFontField({
   return (
     <div ref={wrapRef} className="relative block">
       <span className="mb-1 block text-xs text-[var(--app-text-3)]">
-        H{number}
+        {fieldLabel}
       </span>
       <div className="relative">
         <input
           type="text"
-          data-testid={`heading-font-${level}`}
+          data-testid={`${testIdPrefix}-${level}`}
           value={text}
           placeholder={placeholder}
           disabled={disabled}
           autoComplete="off"
-          aria-label={`H${number} 字体`}
+          aria-label={`${fieldLabel} 字体`}
           aria-expanded={open}
           onChange={(event) => {
             setText(event.target.value);
@@ -218,9 +225,9 @@ export default function HeadingFontField({
 
       {showPanel && (
         <div
-          data-testid="heading-font-options"
+          data-testid={`${testIdPrefix}-options`}
           role="listbox"
-          aria-label={`H${number} 字体候选`}
+          aria-label={`${fieldLabel} 字体候选`}
           className="absolute left-0 right-0 top-full z-20 mt-1 max-h-56 overflow-auto rounded border border-[var(--app-border)] bg-[var(--app-surface)] py-1 shadow-lg"
         >
           <ul ref={listRef}>

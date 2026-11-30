@@ -91,6 +91,10 @@ pub struct AppConfig {
     /// 缺省 = None，消费端回落到 `--type-font-sans`（#854 应用）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading_fonts: Option<HeadingFonts>,
+    /// 正文字体（C1 / #1848）：原始字体族名，未配置回落 `--type-font-sans`。
+    /// 与标题字体互不覆盖；非法值由 `validate_config` 复用 `check_font_family` 拦下。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_font: Option<String>,
     /// 左边栏固定隐藏（C3 / D14）：隐藏后箭头热区一并收起，滑入不唤出。
     /// `default` + `skip_serializing_if` 让老配置仍能读、新配置不多出空字段。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -290,6 +294,7 @@ impl Default for AppConfig {
             roulette_position: None,
             notice_duration: None,
             heading_fonts: None,
+            body_font: None,
             rail_pin_hidden: None,
             property_bar: None,
             search_panel: None,
@@ -789,6 +794,9 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
     }
     check_notice_duration(config.notice_duration)?;
     check_heading_fonts(&config.heading_fonts)?;
+    if let Some(body) = &config.body_font {
+        check_font_family("bodyFont", body)?;
+    }
     if let Some(pos) = &config.roulette_position {
         check_range("roulettePosition.x", Some(pos.x), -20000.0, 20000.0)?;
         check_range("roulettePosition.y", Some(pos.y), -20000.0, 20000.0)?;
@@ -1071,7 +1079,8 @@ fn nested_defaults() -> Value {
         "noticeDuration": null,
         "railPinHidden": null,
         "iconLabel": null,
-        "paneLayout": null
+        "paneLayout": null,
+        "bodyFont": null
     })
 }
 
@@ -2236,6 +2245,38 @@ mod tests {
             ..loaded
         });
         assert!(validate_config(&config).is_err());
+    }
+
+    #[test]
+    fn body_font_round_trips_and_rejects_bad_input() {
+        let dir = temp_base("body_font");
+        let base = dir.path();
+
+        write_user(base, r#"{"theme":"dark"}"#);
+        assert_eq!(load_config_at(base).unwrap().body_font, None);
+
+        let mut config = AppConfig::default();
+        config.body_font = Some("Songti SC".into());
+        assert!(validate_config(&config).is_ok());
+        save_config_at(base, &config).unwrap();
+        let user = read_user(base);
+        assert!(user.contains("bodyFont"), "user 层应含 bodyFont: {user}");
+        assert_eq!(
+            load_config_at(base).unwrap().body_font.as_deref(),
+            Some("Songti SC")
+        );
+
+        for bad in ["   ", "Bad{Font}", "A\nB", &"x".repeat(301)] {
+            let before = read_user(base);
+            config.body_font = Some(bad.into());
+            assert!(validate_config(&config).is_err(), "{bad:?} 应被拒绝");
+            assert!(save_config_at(base, &config).is_err());
+            assert_eq!(read_user(base), before, "拒绝后 user 层必须零写盘");
+        }
+
+        config.body_font = None;
+        save_config_at(base, &config).unwrap();
+        assert_eq!(load_config_at(base).unwrap().body_font, None);
     }
 
     #[test]

@@ -60,6 +60,7 @@ import {
 import {
   HEADING_FONT_STACK,
   HEADING_LEVELS,
+  headingFontInputValue,
   type HeadingLevel,
 } from "../lib/headingFonts";
 import HeadingFontField from "./HeadingFontField";
@@ -803,11 +804,13 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const setFontSize = useEditorStore((s) => s.setFontSize);
   const headingFonts = useEditorStore((s) => s.config.headingFonts);
   const headingFontMap = useMemo(() => headingFonts ?? {}, [headingFonts]);
+  const bodyFont = useEditorStore((s) => s.config.bodyFont ?? null);
   const [headingFontOptions, setHeadingFontOptions] = useState<
     SystemFont[] | null
   >(null);
   const [headingFontsEnumerated, setHeadingFontsEnumerated] = useState(true);
   const [headingFontHint, setHeadingFontHint] = useState("");
+  const [bodyFontHint, setBodyFontHint] = useState("");
 
   const previewSettings = useStore((s) => s.previewSettings);
   const railPinHidden = useEditorStore((s) => s.config.railPinHidden) ?? false;
@@ -992,6 +995,17 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
 
   const rejectHeadingFont = () => {
     setHeadingFontHint("该字体不在本机已安装列表中，已回落默认。");
+  };
+
+  // 正文字体（C1 / #1848）：与标题字体同一交互与校验；清空 = 取消显式配置。
+  const commitBodyFont = (family: string | undefined) => {
+    setConfig({ bodyFont: family ?? null });
+    setBodyFontHint("");
+    void saveAppConfig();
+  };
+
+  const rejectBodyFont = () => {
+    setBodyFontHint("该字体不在本机已安装列表中，已回落默认。");
   };
 
   const toggleCapability = (id: CapabilityId, enabled: boolean) => {
@@ -1628,6 +1642,36 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                     className="mt-2 text-xs text-[var(--app-accent)]"
                   >
                     {headingFontHint}
+                  </p>
+                )}
+              </section>
+
+              <section data-testid="settings-body-font">
+                <h2 className="mb-1 text-sm font-medium text-[var(--app-text-strong)]">
+                  正文字体
+                </h2>
+                <p className="mb-2 text-xs text-[var(--app-text-3)]">
+                  设置编辑态与预览态正文的字体；未配置时显示「默认」占位，清空＝回落系统正文栈。
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <HeadingFontField
+                    level="h1"
+                    value={headingFontInputValue(bodyFont ?? undefined)}
+                    options={headingFontOptions}
+                    enumerated={headingFontsEnumerated}
+                    placeholder="默认"
+                    onCommit={commitBodyFont}
+                    onInvalid={rejectBodyFont}
+                    testIdPrefix="body-font"
+                    label="正文"
+                  />
+                </div>
+                {bodyFontHint && (
+                  <p
+                    data-testid="body-font-hint"
+                    className="mt-2 text-xs text-[var(--app-accent)]"
+                  >
+                    {bodyFontHint}
                   </p>
                 )}
               </section>

@@ -688,6 +688,7 @@ export default function ContentArea({
   // 与 PreviewView 的 `.preview-content` 注入同一组变量，两个模式才会同貌。
   const headingColors = useEditorStore((s) => s.headingColors);
   const headingFonts = useEditorStore((s) => s.config.headingFonts);
+  const bodyFont = useEditorStore((s) => s.config.bodyFont);
   const readerFontSize = useEditorStore((s) => s.config.readerFontSize);
   const readerWidth = useEditorStore((s) => s.config.readerWidth);
 
@@ -709,13 +710,14 @@ export default function ContentArea({
     // 大纲在 .cm-editor / .preview-content 之外，取不到那里定义的 --type-font-sans；
     // 补一份同源栈，大纲项的级别字体才有正确回落（#1847 / E-10）。
     vars["--type-font-sans"] = HEADING_FONT_STACK;
+    if (bodyFont) vars["--type-font-body"] = bodyFont;
     if (readerFontSize) vars["--type-font-size"] = `${readerFontSize}px`;
     if (readerWidth) {
       vars["--type-measure"] = `${readerWidth}px`;
       vars["--type-measure-wide"] = `${Math.min(readerWidth + 120, 1400)}px`;
     }
     return vars as React.CSSProperties;
-  }, [headingColors, headingFonts, readerFontSize, readerWidth]);
+  }, [headingColors, headingFonts, bodyFont, readerFontSize, readerWidth]);
 
   // Register preview scroll container for scroll position capture
   useEffect(() => {
