@@ -116,7 +116,35 @@ test("独立图片页签打开即出现放大层，且无缩放提示文案", as
   const hint = page.locator("text=滚轮/双指捏合缩放 · 双击复位");
   expect(await hint.count()).toBe(0);
 
+  // 1× 适配：图片不超 90vw/90vh（横图按高约束适配，未溢出）。
+  const vp = page.viewportSize() ?? { width: 1200, height: 800 };
+  const fit = await page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="img-maximize"] img',
+    ) as HTMLImageElement | null;
+    const r = img?.getBoundingClientRect();
+    return { w: Math.round(r?.width ?? 0), h: Math.round(r?.height ?? 0) };
+  });
+  expect(fit.w).toBeLessThanOrEqual(Math.round(vp.width * 0.9) + 1);
+  expect(fit.h).toBeLessThanOrEqual(Math.round(vp.height * 0.9) + 1);
+
   await page.screenshot({ path: path.join(ART, "01-opened-viewer.png") });
+});
+
+test("右键浮层图片唤出 preview-context 菜单（可开一项）", async ({ page }) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("img-maximize").locator("img");
+  await expect(img).toHaveCount(1, { timeout: 5000 });
+
+  const box = (await img.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, {
+    button: "right",
+  });
+
+  const menu = page.getByTestId("image-context-menu");
+  await expect(menu).toBeVisible({ timeout: 2000 });
+  await expect(menu.locator(".context-menu-item").first()).toBeVisible();
+  await page.screenshot({ path: path.join(ART, "06-context-menu.png") });
 });
 
 test("滚轮连续无级缩放：步进 <10%，区间 0.2–20×", async ({ page }) => {
