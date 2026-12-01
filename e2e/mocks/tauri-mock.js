@@ -1186,6 +1186,18 @@ function mockInvoke(cmd, args) {
     window.__dragCalls__ = (window.__dragCalls__ || 0) + 1;
     return Promise.resolve(null);
   }
+  if (cmd === "plugin:dialog|open" && args && args.options) {
+    // plugin-dialog open 桩（#1909）：真实原生对话框 Playwright 无法驱动，
+    // 测试用 window.__tauri_dialog_stub__ 注入期望返回（string[] 或 null），
+    // 未设置时默认 null = 用户取消。调用参数记进 __biaoyue_dialog_calls__ 供
+    // e2e 断言 multiple / filters。
+    window.__biaoyue_dialog_calls__ = window.__biaoyue_dialog_calls__ || [];
+    window.__biaoyue_dialog_calls__.push(args.options);
+    var dialogResult = window.__tauri_dialog_stub__;
+    return Promise.resolve(
+      typeof dialogResult === "undefined" ? null : dialogResult,
+    );
+  }
   if (cmd === "copy_file_to_clipboard" && args) {
     const w = typeof window !== "undefined" ? window : globalThis;
     w.__copy_file_calls__ = w.__copy_file_calls__ || [];
@@ -1319,7 +1331,12 @@ function mockInvoke(cmd, args) {
   if (cmd === "list_media_in_dir") {
     return window.__biaoyue_media__ || [];
   }
-  if (cmd === "register_media_path") return null;
+  if (cmd === "register_media_path" && args && args.path) {
+    // 记录登记路径供 e2e 断言「新选文件已注册 media 协议白名单」（#1909）。
+    window.__biaoyue_registered_media__ = window.__biaoyue_registered_media__ || [];
+    window.__biaoyue_registered_media__.push(args.path);
+    return null;
+  }
   if (cmd === "import_media_bytes" && args) {
     // 与 Rust 侧同策略：同大小复用，否则退位 -1/-2；只记 ledger，不写真盘。
     var suggested = args.suggestedName || "pasted-image.png";

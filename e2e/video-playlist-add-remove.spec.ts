@@ -301,7 +301,7 @@ test("[#1908] 头部 +/− 裸符号：无边框、无背景填充，保留热�
     expect(cs.h).toBeGreaterThan(0);
   }
   // 无障碍标签保留。
-  await expect(add).toHaveAttribute("aria-label", "添加当前视频");
+  await expect(add).toHaveAttribute("aria-label", "添加文件");
   await expect(remove).toHaveAttribute("aria-label", "移除选中项");
   await shot(page, "04-bare-buttons");
 });
@@ -332,10 +332,13 @@ test("+/− 增删、派生 state 持久化、随机一轮不重复、回顺序�
     .toHaveLength(2);
   await shot(page, "02-playlist-removed");
 
-  // + 把当前播放项加回末尾（重新打开浮层：hover 离开后浮层自动关闭）
+  // + 弹窗选文件加回末尾（重新打开浮层：hover 离开后浮层自动关闭）
   await page
     .locator(".art-control[data-name='playlist']")
     .dispatchEvent("click");
+  await page.evaluate((p) => {
+    (window as unknown as Record<string, unknown>).__tauri_dialog_stub__ = [p];
+  }, `${DIR}/${EPS[0]}`);
   await page.getByTestId("playlist-add").click();
   await expect(page.getByTestId("playlist-item-name")).toHaveCount(3);
   await expect
@@ -436,7 +439,7 @@ test("+/− 增删、派生 state 持久化、随机一轮不重复、回顺序�
   await page.waitForTimeout(400);
   await loopBtn.click();
   await expect(loopBtn).toHaveAttribute("data-loop-mode", "none");
-  // 顺序恢复的下一项取自实际列表 DOM 顺序（remove+re-add 后为 ep2, ep3, ep1），
+  // 顺序恢复的下一项取自实际列表 DOM 顺序（remove + 弹窗加回后为 ep2, ep3, ep1），
   // 不是 EPS 的原始顺序。读 DOM 需浮层展开。
   await page
     .locator(".art-control[data-name='playlist']")
@@ -507,7 +510,10 @@ test("重启后：当前视频不在持久化列表时，+ 能把它加回", asy
     timeout: 10000,
   });
 
-  // + 必须把「正在播放的 ep1」加回，而不是误把列表首项当当前项（旧缺陷：no-op）
+  // + 弹窗选「正在播放的 ep1」加回（旧「添加当前视频」语义已由弹窗选文件覆盖）
+  await page.evaluate((p) => {
+    (window as unknown as Record<string, unknown>).__tauri_dialog_stub__ = [p];
+  }, `${DIR}/${EPS[0]}`);
   await page.getByTestId("playlist-add").click();
   await expect(page.getByTestId("playlist-item-name")).toHaveCount(3);
   const names = await page.evaluate(() =>
@@ -521,4 +527,104 @@ test("重启后：当前视频不在持久化列表时，+ 能把它加回", asy
   await expect
     .poll(() => persistedPlaylist(page, DIR), { timeout: 10000 })
     .toHaveLength(3);
+});
+
+test("[#1909] + 弹文件选择框：multiple + 媒体过滤，选中追加去重（A-4.1/A-4.2）", async ({
+  page,
+}) => {
+  await installMediaStub(page);
+  await boot(page);
+  await setMedia(page);
+  await openFirst(page);
+  await openPlaylist(page);
+
+  // A-4.1：点击 + 触发 dialog.open，参数 multiple=true 且带视频/音频过滤。
+  await page.getByTestId("playlist-add").click();
+  const dialogCalls = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_dialog_calls__?: unknown[] })
+        .__biaoyue_dialog_calls__ ?? [],
+  );
+  expect(dialogCalls).toHaveLength(1);
+  const opts = dialogCalls[0] as {
+    multiple?: boolean;
+    directory?: boolean;
+    filters?: Array<{ extensions?: string[] }>;
+  };
+  expect(opts.multiple).toBe(true);
+  expect(opts.directory).toBe(false);
+  const exts = (opts.filters ?? []).flatMap((f) => f.extensions ?? []);
+  expect(exts).toContain("mp4");
+  expect(exts).toContain("mp3");
+  await shot(page, "01-dialog-invoke");
+
+  // A-4.2：选中 2 个新文件 → 追加到列表并持久化含新路径。
+  await page.evaluate(
+    (args) => {
+      (window as unknown as Record<string, unknown>).__tauri_dialog_stub__ =
+        args.paths;
+    },
+    { paths: [`${DIR}/extra1.mp4`, `${DIR}/extra2.mp3`] },
+  );
+  await page.getByTestId("playlist-add").click();
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(5);
+  await expect
+    .poll(() => persistedPlaylist(page, DIR), { timeout: 10000 })
+    .toHaveLength(5);
+  const persisted = await persistedPlaylist(page, DIR);
+  const persistedPaths = persisted.map((e) => (e as { path: string }).path);
+  expect(persistedPaths).toContain(`${DIR}/extra1.mp4`);
+  expect(persistedPaths).toContain(`${DIR}/extra2.mp3`);
+  // 新路径必须登记 media 协议白名单，否则 media:// 404 播不动。
+  const registered = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_registered_media__?: string[] })
+        .__biaoyue_registered_media__ ?? [],
+  );
+  expect(registered).toContain(`${DIR}/extra1.mp4`);
+  expect(registered).toContain(`${DIR}/extra2.mp3`);
+  await shot(page, "02-added-to-list");
+
+  // 重复路径跳过：再选 extra1 + 一个已在列表的 ep2，extra1 出现次数严格等于 1。
+  await page.evaluate(
+    (args) => {
+      (window as unknown as Record<string, unknown>).__tauri_dialog_stub__ =
+        args.paths;
+    },
+    { paths: [`${DIR}/extra1.mp4`, `${DIR}/${EPS[1]}`] },
+  );
+  await page.getByTestId("playlist-add").click();
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(5);
+  const names = await page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid="playlist-item-name"]',
+      ),
+    ).map((el) => el.textContent ?? ""),
+  );
+  expect(names.filter((n) => n === "extra1.mp4")).toHaveLength(1);
+  expect(names.filter((n) => n === "ep2.mp4")).toHaveLength(1);
+  await shot(page, "03-duplicate-skip");
+
+  // 取消（null）→ 列表零变化；dialog 仍被调用（证明走的是弹窗路径而非 no-op）。
+  const callsBeforeCancel = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_dialog_calls__?: unknown[] })
+        .__biaoyue_dialog_calls__?.length ?? 0,
+  );
+  await page.evaluate(() => {
+    (window as unknown as Record<string, unknown>).__tauri_dialog_stub__ = null;
+  });
+  await page.getByTestId("playlist-add").click();
+  const callsAfterCancel = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_dialog_calls__?: unknown[] })
+        .__biaoyue_dialog_calls__?.length ?? 0,
+  );
+  expect(callsAfterCancel).toBe(callsBeforeCancel + 1);
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(5);
+  await expect
+    .poll(() => persistedPlaylist(page, DIR), { timeout: 10000 })
+    .toHaveLength(5);
+  await shot(page, "04-cancel-nochange");
 });
