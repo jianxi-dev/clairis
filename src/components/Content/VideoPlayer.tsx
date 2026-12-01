@@ -1777,7 +1777,11 @@ export default function VideoPlayer({
       if (!art) return;
       const target = e.target as HTMLElement | null;
       if (!target || !art.template.$player.contains(target)) return;
-      if (inChrome(target)) return;
+      if (inChrome(target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       const v = art.video;
