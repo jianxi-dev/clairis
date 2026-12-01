@@ -1589,6 +1589,15 @@ export default function VideoPlayer({
 
     // 起播态：视频与音频统一按 C-6 暂停态打开（重启/重载不自动发声，#1928）。
     Artplayer.AUTO_PLAYBACK_TIMEOUT = 8000;
+    const seekFirstFrame = () => {
+      const v = art.video;
+      if (v.paused && v.currentTime <= 0) {
+        // WKWebView 下 canplay 时的单次 0.01 seek 可能不触发解码（#1934）：
+        // 元数据就绪后先回 0 再 seek 0.01，强制首帧绘制且保持暂停。
+        v.currentTime = 0;
+        v.currentTime = 0.01;
+      }
+    };
     art.on("ready", () => {
       try {
         const settings = JSON.parse(
@@ -1604,10 +1613,14 @@ export default function VideoPlayer({
           art.currentTime = saved;
         } else if (fileKind !== "audio") {
           // 首帧呈现（C-6）：seek 到极小正值强制首帧解码绘制，保持暂停态。
-          art.currentTime = 0.01;
+          seekFirstFrame();
         }
       } catch {
         // 忽略
+      }
+      if (fileKind !== "audio") {
+        art.video.addEventListener("loadeddata", seekFirstFrame);
+        art.video.addEventListener("loadedmetadata", seekFirstFrame);
       }
       const firstSub = subtitleRef.current[0];
       if (firstSub && !activeSubtitleRef.current) {
