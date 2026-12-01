@@ -764,7 +764,8 @@ export default function VideoPlayer({
   const nextIndexByMode = useCallback((delta: 1 | -1): number => {
     const list = playlistRef.current;
     if (list.length === 0) return -1;
-    if (loopRef.current === "shuffle") {
+    const mode = loopRef.current;
+    if (mode === "shuffle") {
       return decideNextIndex({
         listLength: list.length,
         currentIndex: currentIndexRef.current,
