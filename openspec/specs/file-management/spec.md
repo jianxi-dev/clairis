@@ -160,8 +160,6 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 **embedded 统一**：MD 内嵌视频与悬浮小窗 SHALL 统一挂 `VideoPlayer`（ArtPlayer）的 embedded 分支（`embedded=true`），共享菜单 / 全屏 / 播放列表 / 字幕 / 续播；生产 SHALL NOT 存在无 `embedded=true` 的 MD 内嵌挂载。悬浮小窗 SHALL 显示当前播放源并在当前播放位置续播，SHALL NOT 使用捕获 url 只取首帧。
 
-**自绘置顶迷你窗**：画中画 SHALL 为自绘置顶迷你窗，窗内进度条可拖动并 seek、可播放/暂停；浏览器原生 PiP 调用 SHALL NOT 触发。若平台原生 PiP 不支持窗内拖动进度，应用 SHALL 以自绘迷你窗承载该能力。
-
 二级菜单 SHALL 在 hover 时显示、移出 180ms 后隐藏，网页全屏态可用。截图 SHALL 写入剪贴板并在按钮上方提示。快捷键 SHALL 覆盖截图、画中画、画面、播放列表、循环、倍速、旋转、字幕、时间戳笔记、快捷键说明，并出现在总览「媒体」家族。
 
 #### Scenario: 第二栏打开视频不影响第一栏
@@ -298,6 +296,50 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 - **WHEN** 用户进入画中画
 - **THEN** 画中画 SHALL 为自绘置顶迷你窗，窗内进度条可拖动并 seek；浏览器原生 PiP 调用 SHALL NOT 触发
+
+#### Scenario: 点击画中画打开置顶迷你窗
+
+- **WHEN** 用户点击播放器画中画控件
+- **THEN** 应用 SHALL 创建/复用置顶迷你窗并在窗内播放当前视频，主窗口画面 SHALL 隐藏且无声双播
+
+#### Scenario: 迷你窗内拖动进度生效
+
+- **WHEN** 用户在迷你窗内拖动进度条
+- **THEN** 播放位置 SHALL 立即跳转（`currentTime` 变化）且主窗口记录的进度 SHALL 同步更新
+
+#### Scenario: 迷你窗内播放暂停同步
+
+- **WHEN** 用户在迷你窗内点击播放/暂停
+- **THEN** 迷你窗与主窗口的播放状态 SHALL 一致
+
+#### Scenario: 关闭迷你窗恢复主窗口
+
+- **WHEN** 用户关闭迷你窗
+- **THEN** 主窗口画面 SHALL 恢复显示，播放进度 SHALL 等于迷你窗关闭时刻的进度
+
+#### Scenario: 原生画中画调用归零
+
+- **WHEN** 用户以任意路径触发画中画
+- **THEN** `requestPictureInPicture`/`togglePictureInPicture` 的调用数 SHALL 严格等于 0
+
+#### Scenario: 单例替换
+
+- **WHEN** 迷你窗播放视频 A 期间，用户对视频 B 发起画中画
+- **THEN** SHALL 只存在一个迷你窗且其内容 SHALL 替换为视频 B
+
+**音频模式**：音频文件播放 SHALL NOT 显示画面（海报/首帧图像层）与全屏按钮；音频 SHALL 仅呈现控制条与频谱。
+
+**控制区右键**：播放控制条与按钮区域（`.art-bottom` 等 chrome 区）右键 SHALL NOT 弹出系统右键菜单，且 SHALL NOT 切换播放/暂停；画面区域右键行为不变（切换播放/暂停）。
+
+#### Scenario: 音频模式不显示画面与全屏
+
+- **WHEN** 用户打开一个音频文件并进入播放器
+- **THEN** 画面图像层与全屏按钮 SHALL 均不出现（节点数 0 或不可见），控制条与频谱 SHALL 可见
+
+#### Scenario: 控制条右键不弹菜单
+
+- **WHEN** 用户在播放控制条或按钮上右键
+- **THEN** SHALL NOT 出现系统右键菜单，且播放/暂停状态 SHALL 保持不变
 
 ### Requirement: 视频控件修正（第十一批）
 

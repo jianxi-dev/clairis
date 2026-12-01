@@ -28,7 +28,7 @@
 - **WHEN** 用户打开一个独立图片页签
 - **THEN** 内嵌图片可见，放大查看层容器节点数 SHALL 为 0（不得默认进入查看态）；双击内嵌图片后放大层 SHALL 出现，关闭后 SHALL 回到内嵌预览
 
-#### Scenario: 独立图片双击进入放大层
+#### Scenario: 独立图片进入放大层
 
 - **WHEN** 用户双击一个独立图片页签中的内嵌图片
 - **THEN** 放大查看层容器 SHALL 出现（`data-testid="image-maximize"` 或等价），图下提示文案节点数 SHALL 为 0
