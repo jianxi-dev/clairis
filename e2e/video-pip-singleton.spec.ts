@@ -49,11 +49,6 @@ async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto("http://localhost:1424", { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
-  await page.evaluate(() => {
-    (
-      window as unknown as Record<string, () => void>
-    ).__biaoyue_mount_pip_mini__?.();
-  });
 }
 
 async function openFirstVideo(page: Page): Promise<void> {
@@ -76,6 +71,33 @@ async function openSecondVideoInSplit(page: Page): Promise<void> {
   await expect(page.locator(".art-video-player")).toHaveCount(2);
 }
 
+async function stubPip(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const win = window as unknown as Record<string, any>;
+    win.__pip = { element: null, exits: 0, requests: [] as HTMLVideoElement[] };
+    Object.defineProperty(document, "pictureInPictureElement", {
+      configurable: true,
+      get: () => win.__pip.element,
+    });
+    Object.defineProperty(document, "exitPictureInPicture", {
+      configurable: true,
+      value: async () => {
+        win.__pip.exits += 1;
+        const previous = win.__pip.element;
+        win.__pip.element = null;
+        return previous;
+      },
+    });
+    HTMLVideoElement.prototype.requestPictureInPicture = async function (
+      this: HTMLVideoElement,
+    ) {
+      win.__pip.requests.push(this);
+      win.__pip.element = this;
+      return {} as PictureInPictureWindow;
+    };
+  });
+}
+
 async function clickPip(page: Page, index: number): Promise<void> {
   const player = page.locator(".art-video-player").nth(index);
   await player.hover();
@@ -84,15 +106,7 @@ async function clickPip(page: Page, index: number): Promise<void> {
   await button.click();
 }
 
-async function windowCount(page: Page): Promise<number> {
-  return page.evaluate(
-    () =>
-      (window as unknown as { __pip_mini_windows__: unknown[] })
-        .__pip_mini_windows__.length,
-  );
-}
-
-test("同一时刻仅一个迷你窗：对第二个视频发起画中画替换窗内源", async ({
+test("同一时刻仅一个画中画：对第二个视频发起 PiP 会替换当前窗口", async ({
   page,
 }) => {
   mkdirSync(ART, { recursive: true });
@@ -100,24 +114,41 @@ test("同一时刻仅一个迷你窗：对第二个视频发起画中画替换�
   await boot(page);
   await openFirstVideo(page);
   await openSecondVideoInSplit(page);
+  await stubPip(page);
 
   await clickPip(page, 0);
-  await expect.poll(() => windowCount(page)).toBe(1);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__pip.requests.length))
+    .toBe(1);
+  expect(
+    await page.evaluate(() => (window as any).__pip.element !== null),
+  ).toBe(true);
   await record(page, "01-pip-a-entered");
 
   await clickPip(page, 1);
-  await page.waitForTimeout(300);
-  expect(await windowCount(page)).toBe(1);
-  const windows = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          __pip_mini_windows__: Array<Record<string, unknown>>;
-        }
-      ).__pip_mini_windows__,
-  );
-  expect(windows[0].url).toContain("pip-b.mp4");
-  await record(page, "02-pip-b-replaced-source");
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__pip.requests.length))
+    .toBe(2);
+  await record(page, "02-pip-b-requested");
+
+  const result = await page.evaluate(() => {
+    const win = window as any;
+    const videos = Array.from(
+      document.querySelectorAll<HTMLVideoElement>(".art-video-player video"),
+    );
+    return {
+      exits: win.__pip.exits,
+      currentIndex: videos.indexOf(win.__pip.element as HTMLVideoElement),
+      elements: videos.length,
+    };
+  });
+
+  expect(result.elements).toBe(2);
+  expect(result.currentIndex).toBe(1);
+  await record(page, "03-only-one-pip-element");
+
+  expect(result.exits).toBeGreaterThanOrEqual(1);
+  await record(page, "04-exit-called-before-replace");
 
   writeFileSync(
     path.join(ART, "state-coverage.json"),
