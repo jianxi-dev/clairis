@@ -1,0 +1,40 @@
+{
+  "task": "1914-pip-mini-controls",
+  "states": [
+    {
+      "state": "01-pip-progress-drag",
+      "screenshot": ".artifacts/1914/01-pip-progress-drag.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T08:25:14.636Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "03-main-progress-sync",
+      "screenshot": ".artifacts/1914/03-main-progress-sync.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T08:25:14.652Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "02-pip-play-toggle",
+      "screenshot": ".artifacts/1914/02-pip-play-toggle.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T08:25:15.679Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "05-owner-id-routed",
+      "screenshot": ".artifacts/1914/05-owner-id-routed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T08:25:16.789Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "04-listener-cleanup",
+      "screenshot": ".artifacts/1914/04-listener-cleanup.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T08:25:17.816Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}

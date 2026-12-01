@@ -22,13 +22,12 @@ pub fn open_pip_mini(
     app: AppHandle,
     url: String,
     time: Option<f64>,
+    owner_id: Option<String>,
 ) -> tauri::Result<PipMiniWindowInfo> {
     let start = time.unwrap_or(0.0);
+    let source = serde_json::json!({ "url": url, "time": start, "ownerId": owner_id });
     if let Some(win) = app.get_webview_window(PIP_MINI_LABEL) {
-        let _ = win.emit(
-            "pip-mini-source",
-            serde_json::json!({ "url": url, "time": start }),
-        );
+        let _ = win.emit("pip-mini-source", source);
         return Ok(PipMiniWindowInfo {
             reused: true,
             count: app.webview_windows().len(),
@@ -54,11 +53,15 @@ pub fn open_pip_mini(
 }
 
 #[tauri::command]
-pub fn close_pip_mini(app: AppHandle, time: Option<f64>) -> tauri::Result<PipMiniWindowInfo> {
+pub fn close_pip_mini(
+    app: AppHandle,
+    time: Option<f64>,
+    owner_id: Option<String>,
+) -> tauri::Result<PipMiniWindowInfo> {
     if let Some(win) = app.get_webview_window(PIP_MINI_LABEL) {
         let _ = win.emit(
             "pip-mini-close",
-            serde_json::json!({ "time": time.unwrap_or(0.0) }),
+            serde_json::json!({ "time": time.unwrap_or(0.0), "ownerId": owner_id }),
         );
         let _ = win.close();
     }

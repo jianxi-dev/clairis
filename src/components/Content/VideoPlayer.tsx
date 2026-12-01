@@ -322,6 +322,8 @@ export default function VideoPlayer({
     pipMiniOpenRef.current = pipMiniOpen;
   }, [pipMiniOpen]);
   const pipMiniTimeRef = useRef(0);
+  // 播放器实例唯一 id（#1914）：迷你窗事件按 ownerId 定向，多格互不串扰。
+  const pipOwnerIdRef = useRef(`vp-${filePathRef.current}-${Date.now()}`);
 
   const [thumb, setThumb] = useState<{
     left: number;
@@ -1086,6 +1088,7 @@ export default function VideoPlayer({
     void invoke("open_pip_mini", {
       url: urlRef.current,
       time: pipMiniTimeRef.current,
+      ownerId: pipOwnerIdRef.current,
     }).catch(() => {});
   }, []);
 
@@ -1096,7 +1099,10 @@ export default function VideoPlayer({
     if (art) {
       art.currentTime = time;
     }
-    void invoke("close_pip_mini", { time }).catch(() => {});
+    void invoke("close_pip_mini", {
+      time,
+      ownerId: pipOwnerIdRef.current,
+    }).catch(() => {});
   }, []);
 
   const togglePipMini = useCallback(() => {
@@ -1116,27 +1122,61 @@ export default function VideoPlayer({
     root.style.display = pipMiniOpen ? "none" : "flex";
   }, [pipMiniOpen]);
 
-  // 迷你窗关闭事件（#1913）：恢复主窗画面与进度。
+  // 迷你窗事件桥（#1913 关闭恢复；#1914 ownerId 定向 + 进度/状态同步）：
+  // 只有发起画中画的属主实例响应，多格播放器互不串扰。
   useEffect(() => {
     if (!isTauriEnv()) return;
-    let unlisten: (() => void) | null = null;
+    const ownerId = pipOwnerIdRef.current;
+    let cancelled = false;
+    const unlisteners: Array<() => void> = [];
+    const dispose = () => {
+      cancelled = true;
+      while (unlisteners.length) unlisteners.pop()?.();
+    };
     void import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen<{ time?: number }>("pip-mini-close", (e) => {
-          const time = e.payload?.time ?? pipMiniTimeRef.current;
-          pipMiniTimeRef.current = time;
-          setPipMiniOpen(false);
+      .then(async ({ listen }) => {
+        const matches = (payloadOwner?: string) => payloadOwner === ownerId;
+        const unClose = await listen<{ time?: number; ownerId?: string }>(
+          "pip-mini-close",
+          (e) => {
+            if (!matches(e.payload?.ownerId)) return;
+            const time = e.payload?.time ?? pipMiniTimeRef.current;
+            pipMiniTimeRef.current = time;
+            setPipMiniOpen(false);
+            const art = artRef.current;
+            if (art) art.currentTime = time;
+          },
+        );
+        if (cancelled) unClose();
+        else unlisteners.push(unClose);
+        const unProgress = await listen<{ time: number; ownerId?: string }>(
+          "pip-mini-progress",
+          (e) => {
+            if (!matches(e.payload?.ownerId)) return;
+            pipMiniTimeRef.current = e.payload.time;
+            const art = artRef.current;
+            if (art && Math.abs(art.currentTime - e.payload.time) > 0.3) {
+              art.currentTime = e.payload.time;
+            }
+          },
+        );
+        if (cancelled) unProgress();
+        else unlisteners.push(unProgress);
+        const unPlayState = await listen<{
+          playing: boolean;
+          ownerId?: string;
+        }>("pip-mini-play-state", (e) => {
+          if (!matches(e.payload?.ownerId)) return;
           const art = artRef.current;
-          if (art) art.currentTime = time;
-        }),
-      )
-      .then((fn) => {
-        unlisten = fn;
+          if (!art) return;
+          if (e.payload.playing) void art.play()?.catch?.(() => {});
+          else art.pause();
+        });
+        if (cancelled) unPlayState();
+        else unlisteners.push(unPlayState);
       })
       .catch(() => {});
-    return () => {
-      unlisten?.();
-    };
+    return dispose;
   }, []);
 
   // 宽度档：满页面宽度只铺满 webview；全屏再叠加 OS 窗口全屏。
