@@ -62,6 +62,17 @@ describe("IconDef 双字段契约", () => {
   it("字幕与快捷键说明的 path 字符串不同", () => {
     expect(ICONS.subtitle.s).not.toBe(ICONS.keyboardHints.s);
   });
+
+  it("随机播放为经典 shuffle 形：交叉曲线 + 两个实心三角箭头", () => {
+    const parts = ICONS.loopShuffle.parts ?? [];
+    const stroke = parts.find((p) => p.s)?.s ?? "";
+    const fill = parts.find((p) => p.d)?.d ?? "";
+    expect(stroke, "shuffle 缺描边曲线").toContain("M3.5 6.5h2.7l8.6 11h2.7");
+    expect(stroke).toContain("M3.5 17.5h2.7l8.6-11h2.7");
+    expect(fill.match(/z/g) ?? [], "shuffle 缺实心三角箭头").toHaveLength(2);
+    expect(fill).toContain("M18.6 4.2l3.4 3.3-3.4 3.3z");
+    expect(fill).toContain("M18.6 16.5l3.4 3.3-3.4 3.3z");
+  });
 });
 
 // IconDef 可能把子路径放在 parts 而非 d/s，去重要覆盖两种存法。
