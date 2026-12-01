@@ -140,3 +140,38 @@
   width: 14px !important;
   height: 14px !important;
 }
+
+/* 置顶迷你窗（#1913）：画面 + 关闭。 values 沿用既有取值（rem / rgba）。 */
+.pip-mini-view {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2147483647;
+  pointer-events: none;
+}
+
+.pip-mini-video {
+  max-width: 100%;
+  max-height: 100%;
+  pointer-events: none;
+}
+
+.pip-mini-close {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  width: 2rem;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 0.375rem;
+  background: rgba(0, 0, 0, 0.88);
+  color: #fff;
+  cursor: pointer;
+  pointer-events: auto;
+}
