@@ -24,7 +24,10 @@ async function bootImage(page: Page): Promise<void> {
     w.__biaoyue_openFile__("/Users/test/photo.png", "", "photo.png");
     w.__biaoyue_store__?.getState().setScene("workspace");
   });
-  // 独立图片页签打开即进入放大层（#1846 A2）：右键落点在浮层图片上。
+  // #1924：默认内嵌，双击进入放大层；右键落点在浮层图片上。
+  const img = page.getByTestId("image-preview-img");
+  await img.waitFor({ timeout: 10000, state: "visible" });
+  await img.dblclick();
   await page
     .locator('[data-testid="img-maximize"] img')
     .first()
