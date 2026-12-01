@@ -73,15 +73,13 @@ describe("VideoPlayer 控件显隐：全屏全上下文可用，宽度档仅 emb
     ]);
   });
 
-  it("embedded=true 右键画面菜单含「全屏」项", async () => {
+  it("embedded=true 右键画面不弹菜单（#1862）", async () => {
     const { container } = await renderPlayer(true);
     const player = container.querySelector(".art-video-player")!;
     fireEvent.contextMenu(player);
-    const menu = await waitFor(() => {
-      const el = document.querySelector(".art-contextmenus");
-      expect(el).not.toBeNull();
-      return el;
-    });
-    expect(menu?.textContent).toContain("全屏");
+    const menu = document.querySelector(".art-contextmenus") as HTMLElement;
+    expect(menu?.textContent ?? "").not.toContain("全屏");
+    // 自定义「全屏」项已移除；ArtPlayer 内置项（Video Info/Close）默认不显示。
+    expect(menu ? getComputedStyle(menu).display : "none").toBe("none");
   });
 });

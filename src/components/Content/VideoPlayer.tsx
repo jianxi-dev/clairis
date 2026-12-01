@@ -299,6 +299,9 @@ export default function VideoPlayer({
     bottom: number;
   } | null>(null);
   const hoverCloseTimer = useRef<number | null>(null);
+  // 单击画面切换控制条显隐的延时定时器（#1862）：与双击全屏区分，
+  // 双击时清掉单击定时器，避免「双击进全屏」被误判成两次单击切控制条。
+  const clickTimer = useRef<number | null>(null);
 
   // 亮度手势浮层（#1860）：仅手势改亮度时出现，版式沿用 ArtPlayer notice。
   const [brightnessHud, setBrightnessHud] = useState<{
@@ -1003,20 +1006,8 @@ export default function VideoPlayer({
       theme: "#6366f1",
       ...(initialKind === "audio" ? { poster: AUDIO_POSTER } : {}),
       moreVideoAttr: { playsInline: true },
-      // 右键画面菜单：全屏脱离文档页面，以整个计算机屏幕显示（B9）。仅内嵌上下文提供。
-      contextmenu: embeddedRef.current
-        ? [
-            {
-              name: "fullscreen",
-              index: 5,
-              html: "全屏",
-              click: (contextmenu: { show: boolean }) => {
-                contextmenu.show = false;
-                applyWidthMode("fullscreen");
-              },
-            },
-          ]
-        : [],
+      // 右键画面不再弹菜单（#1862）：统一为空，右键改为切换播放/暂停。
+      contextmenu: [],
       controls: [
         {
           name: "prev",
@@ -1296,11 +1287,11 @@ export default function VideoPlayer({
     progressEl?.addEventListener("mouseleave", onProgressLeave);
     thumbVideo.addEventListener("seeked", onSeeked);
 
-    // 双击 → 网页全屏 + 同步窗口全屏
+    // 双击 → 网页全屏：由上方 document 捕获阶段监听统一处理（#1862），
+    // 不再绑定 art.on("dblclick")，避免与捕获拦截双触发。
     const toggleFullscreenWeb = () => {
       art.fullscreenWeb = !art.fullscreenWeb;
     };
-    art.on("dblclick", toggleFullscreenWeb);
 
     art.on("fullscreenWeb", (state: boolean) => {
       setPopover(null);
@@ -1602,6 +1593,78 @@ export default function VideoPlayer({
     };
   }, []);
   /* eslint-enable react-hooks/exhaustive-deps */
+
+  // 点击模型（#1862）：单击画面切控制条显隐、右键切播放/暂停、双击进网页全屏，
+  // 均不弹右键菜单。ArtPlayer 内置 click 会 toggle 播放，故在 document 捕获阶段
+  // 先于其 target 监听拦截；网页全屏会把 $player 移入 body，捕获监听仍按
+  // $player.contains(target) 过滤，独立与内嵌同一模型。
+  useEffect(() => {
+    const CHROME_SELECTOR =
+      ".art-bottom, .art-settings, .art-contextmenus, .art-layers, .art-info, .art-notice, .art-loading";
+    const inChrome = (target: HTMLElement | null): boolean =>
+      !!target?.closest(CHROME_SELECTOR);
+    const onCaptureClick = (e: MouseEvent) => {
+      const art = artRef.current;
+      if (!art) return;
+      const target = e.target as HTMLElement | null;
+      if (!target || !art.template.$player.contains(target)) return;
+      if (inChrome(target)) return;
+      e.stopPropagation();
+      // stopPropagation 会阻断 ArtPlayer 在 document 冒泡阶段的 isFocus 置位，
+      // 手动补置，保持「点击画面后媒体热键可用」的既有能力（#1862）。
+      if (!art.isInput) {
+        (art as unknown as { isFocus: boolean }).isFocus = true;
+      }
+      if (clickTimer.current) {
+        window.clearTimeout(clickTimer.current);
+        clickTimer.current = null;
+        return;
+      }
+      clickTimer.current = window.setTimeout(() => {
+        clickTimer.current = null;
+        const a = artRef.current;
+        if (a) a.controls.show = !a.controls.show;
+      }, 250);
+    };
+    const onCaptureDblClick = (e: MouseEvent) => {
+      const art = artRef.current;
+      if (!art) return;
+      const target = e.target as HTMLElement | null;
+      if (!target || !art.template.$player.contains(target)) return;
+      if (inChrome(target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (clickTimer.current) {
+        window.clearTimeout(clickTimer.current);
+        clickTimer.current = null;
+      }
+      art.fullscreenWeb = !art.fullscreenWeb;
+    };
+    const onCaptureContextMenu = (e: MouseEvent) => {
+      const art = artRef.current;
+      if (!art) return;
+      const target = e.target as HTMLElement | null;
+      if (!target || !art.template.$player.contains(target)) return;
+      if (inChrome(target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const v = art.video;
+      if (v.paused) void art.play()?.catch?.(() => {});
+      else art.pause();
+    };
+    document.addEventListener("click", onCaptureClick, true);
+    document.addEventListener("dblclick", onCaptureDblClick, true);
+    document.addEventListener("contextmenu", onCaptureContextMenu, true);
+    return () => {
+      document.removeEventListener("click", onCaptureClick, true);
+      document.removeEventListener("dblclick", onCaptureDblClick, true);
+      document.removeEventListener("contextmenu", onCaptureContextMenu, true);
+      if (clickTimer.current) {
+        window.clearTimeout(clickTimer.current);
+        clickTimer.current = null;
+      }
+    };
+  }, []);
 
   // 反向对账（#944 / #1148）：系统级退出原生全屏（Esc / 三指手势 / Cmd+Ctrl+F）不触发
   // fullscreenWeb 事件，网页状态残留、setDecorations(false) 遗留。订阅窗口 resize，

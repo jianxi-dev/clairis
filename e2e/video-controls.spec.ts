@@ -406,9 +406,10 @@ test("全屏下指针滑入底部显示按钮栏与浮层，画面无 letterbox"
   await expect(player).toHaveClass(/art-control-show/);
   await shot("01-non-fullscreen-bar.png");
 
-  // 点击置 isFocus 会顺带暂停播放；空格恢复播放，控制条才会按 3s 自动隐藏
+  // #1862：单击画面只切控制条显隐，不再 toggle 播放；视频保持播放中，
+  // 控制条才会按 3s 自动隐藏。
   await player.click();
-  await page.keyboard.press(" ");
+  await page.waitForTimeout(350);
   await expect
     .poll(() =>
       page.evaluate(() => {
