@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "01-controls-visible",
+      "screenshot": ".artifacts/1862/01-controls-visible.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T00:30:33Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-controls-hidden",
+      "screenshot": ".artifacts/1862/02-controls-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T00:30:33Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-rightclick-playing",
+      "screenshot": ".artifacts/1862/03-rightclick-playing.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T00:30:33Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-dblclick-fullscreen",
+      "screenshot": ".artifacts/1862/04-dblclick-fullscreen.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T00:30:33Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "05-embedded-rightclick",
+      "screenshot": ".artifacts/1862/05-embedded-rightclick.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T00:30:33Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

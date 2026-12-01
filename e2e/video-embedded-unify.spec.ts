@@ -185,8 +185,11 @@ test("[#1837] 悬浮窗跟随当前源与播放位置（currentTime > 0.1）", a
   const inline = page.locator("[data-media-pane] .art-video-player").first();
   await inline.waitFor();
 
-  // 推进内嵌播放器到 > 0.1s：真实点击画面播放，让位置自然前进
-  await inline.click();
+  // 推进内嵌播放器到 > 0.1s：#1862 单击画面不再播放，改用右键切播放。
+  const ib = (await inline.boundingBox())!;
+  await page.mouse.click(ib.x + ib.width / 2, ib.y + ib.height / 2, {
+    button: "right",
+  });
   await expect
     .poll(
       async () =>
@@ -236,8 +239,12 @@ test("[#1837] 关闭悬浮窗重开仍等于当前源与当前位置（无旧捕
   await page.locator(".preview-content").waitFor({ timeout: 10000 });
   await page.locator("[data-media-pane] .art-video-player").first().waitFor();
 
-  // 推进内嵌播放器位置：真实点击画面播放
-  await page.locator("[data-media-pane] .art-video-player").first().click();
+  // 推进内嵌播放器位置：#1862 单击画面不再播放，改用右键切播放。
+  const inline2 = page.locator("[data-media-pane] .art-video-player").first();
+  const ib2 = (await inline2.boundingBox())!;
+  await page.mouse.click(ib2.x + ib2.width / 2, ib2.y + ib2.height / 2, {
+    button: "right",
+  });
   await expect
     .poll(
       async () =>
