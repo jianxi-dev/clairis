@@ -68,6 +68,7 @@ export type IconName =
   | "loopNone"
   | "loopSingle"
   | "loopPlaylist"
+  | "loopShuffle"
   | "subtitle"
   | "timestampNote"
   | "fullscreen"
@@ -425,6 +426,11 @@ export const ICONS: Record<IconName, IconDef> = {
   loopPlaylist: {
     label: "列表循环",
     s: "M5.5 10.5a5.5 5.5 0 0111-2.9 M18.5 13.5a5.5 5.5 0 01-11 2.9 M14 7.6h2.5V5.1 M10 16.4H7.5v2.5 M10.5 10v4.5 M10.5 10l3.2 4.5 M13.7 10v4.5",
+  },
+  /** 随机播放（#1907）：交叉箭头 shuffle 形，与其他循环态同线宽同盒（§2.1）。 */
+  loopShuffle: {
+    label: "随机播放",
+    s: "M4 7h3.2l3 10h3.6 M13.8 7H17l-2.2 3.4 M17 7l-2.2 3.4 M6.2 17H10l2.2-3.4 M10 17l2.2-3.4 M15 13.5h4 M19 13.5l-2-2 M19 13.5l-2 2",
   },
   subtitle: {
     label: "字幕",
