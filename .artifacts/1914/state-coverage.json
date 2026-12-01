@@ -2,38 +2,52 @@
   "task": "1914-pip-mini-controls",
   "states": [
     {
+      "state": "06-open-while-playing",
+      "screenshot": ".artifacts/1914/06-open-while-playing.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T08:52:51.595Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "07-open-while-paused",
+      "screenshot": ".artifacts/1914/07-open-while-paused.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T08:52:52.690Z",
+      "runner": "unknown@unknown"
+    },
+    {
       "state": "01-pip-progress-drag",
       "screenshot": ".artifacts/1914/01-pip-progress-drag.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-01T08:25:14.636Z",
+      "recorded_at": "2026-12-01T08:52:53.754Z",
       "runner": "unknown@unknown"
     },
     {
       "state": "03-main-progress-sync",
       "screenshot": ".artifacts/1914/03-main-progress-sync.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-01T08:25:14.652Z",
+      "recorded_at": "2026-12-01T08:52:53.770Z",
       "runner": "unknown@unknown"
     },
     {
       "state": "02-pip-play-toggle",
       "screenshot": ".artifacts/1914/02-pip-play-toggle.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-01T08:25:15.679Z",
+      "recorded_at": "2026-12-01T08:52:54.754Z",
       "runner": "unknown@unknown"
     },
     {
       "state": "05-owner-id-routed",
       "screenshot": ".artifacts/1914/05-owner-id-routed.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-01T08:25:16.789Z",
+      "recorded_at": "2026-12-01T08:52:55.882Z",
       "runner": "unknown@unknown"
     },
     {
       "state": "04-listener-cleanup",
       "screenshot": ".artifacts/1914/04-listener-cleanup.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-01T08:25:17.816Z",
+      "recorded_at": "2026-12-01T08:52:56.909Z",
       "runner": "unknown@unknown"
     }
   ]

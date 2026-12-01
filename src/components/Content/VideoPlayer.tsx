@@ -322,6 +322,8 @@ export default function VideoPlayer({
     pipMiniOpenRef.current = pipMiniOpen;
   }, [pipMiniOpen]);
   const pipMiniTimeRef = useRef(0);
+  // 迷你窗关闭瞬间的播放态：主窗据此恢复（#1914 播放态交接）。
+  const pipMiniPlayingRef = useRef(false);
   // 播放器实例唯一 id（#1914）：迷你窗事件按 ownerId 定向，多格互不串扰。
   const pipOwnerIdRef = useRef(`vp-${filePathRef.current}-${Date.now()}`);
 
@@ -1079,29 +1081,36 @@ export default function VideoPlayer({
   }, []);
 
   // 置顶迷你窗（#1913）：打开 → 隐藏主窗画面 + 暂停主实例；关闭 → 恢复并 seek 回进度。
+  // #1914：打开时把主实例播放态交接给迷你窗（正在播放则迷你窗继续播），关闭时按迷你窗关闭态恢复。
   const openPipMini = useCallback(() => {
     const art = artRef.current;
     if (!art) return;
     pipMiniTimeRef.current = art.currentTime || 0;
+    const wasPlaying = art.playing;
     setPipMiniOpen(true);
     art.pause();
+    pipMiniPlayingRef.current = wasPlaying;
     void invoke("open_pip_mini", {
       url: urlRef.current,
       time: pipMiniTimeRef.current,
       ownerId: pipOwnerIdRef.current,
+      playing: pipMiniPlayingRef.current,
     }).catch(() => {});
   }, []);
 
   const closePipMini = useCallback(() => {
     const art = artRef.current;
     const time = pipMiniTimeRef.current;
+    const playing = pipMiniPlayingRef.current;
     setPipMiniOpen(false);
     if (art) {
       art.currentTime = time;
+      if (playing) void art.play()?.catch?.(() => {});
     }
     void invoke("close_pip_mini", {
       time,
       ownerId: pipOwnerIdRef.current,
+      playing,
     }).catch(() => {});
   }, []);
 
@@ -1136,17 +1145,22 @@ export default function VideoPlayer({
     void import("@tauri-apps/api/event")
       .then(async ({ listen }) => {
         const matches = (payloadOwner?: string) => payloadOwner === ownerId;
-        const unClose = await listen<{ time?: number; ownerId?: string }>(
-          "pip-mini-close",
-          (e) => {
-            if (!matches(e.payload?.ownerId)) return;
-            const time = e.payload?.time ?? pipMiniTimeRef.current;
-            pipMiniTimeRef.current = time;
-            setPipMiniOpen(false);
-            const art = artRef.current;
-            if (art) art.currentTime = time;
-          },
-        );
+        const unClose = await listen<{
+          time?: number;
+          ownerId?: string;
+          playing?: boolean;
+        }>("pip-mini-close", (e) => {
+          if (!matches(e.payload?.ownerId)) return;
+          const time = e.payload?.time ?? pipMiniTimeRef.current;
+          pipMiniTimeRef.current = time;
+          pipMiniPlayingRef.current = e.payload?.playing ?? false;
+          setPipMiniOpen(false);
+          const art = artRef.current;
+          if (art) {
+            art.currentTime = time;
+            if (pipMiniPlayingRef.current) void art.play()?.catch?.(() => {});
+          }
+        });
         if (cancelled) unClose();
         else unlisteners.push(unClose);
         const unProgress = await listen<{ time: number; ownerId?: string }>(
@@ -1162,15 +1176,14 @@ export default function VideoPlayer({
         );
         if (cancelled) unProgress();
         else unlisteners.push(unProgress);
+        // 迷你窗播放态：只记录，不驱动主实例（迷你窗打开期间主实例保持暂停，
+        // #1914 播放态交接在关闭时统一恢复）。
         const unPlayState = await listen<{
           playing: boolean;
           ownerId?: string;
         }>("pip-mini-play-state", (e) => {
           if (!matches(e.payload?.ownerId)) return;
-          const art = artRef.current;
-          if (!art) return;
-          if (e.payload.playing) void art.play()?.catch?.(() => {});
-          else art.pause();
+          pipMiniPlayingRef.current = e.payload.playing;
         });
         if (cancelled) unPlayState();
         else unlisteners.push(unPlayState);

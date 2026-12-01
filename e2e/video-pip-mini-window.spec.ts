@@ -224,21 +224,38 @@ test("A-1.1/A-1.2/A-1.3 点击画中画开置顶迷你窗：invoke 触发、原�
     };
   });
   expect(hidden.rootDisplay).toBe("none");
-  expect(hidden.paused).toBe(true);
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (
+            document.querySelector(
+              ".art-video-player video",
+            ) as HTMLVideoElement
+          ).paused,
+      ),
+    )
+    .toBe(true);
   // 迷你窗视图经 test-only 钩子挂载
   expect(hidden.pipViewMounted).toBe(true);
   await record(page, "02-main-hidden");
 
-  // 迷你窗内播放态语义：主窗口暂停态打开 → 迷你窗也暂停态
-  const miniPaused = await page.evaluate(() => {
-    const v = document.querySelector(
-      "[data-testid='pip-mini-view'] video",
-    ) as HTMLVideoElement | null;
-    return v ? v.paused : null;
-  });
-  expect(miniPaused).toBe(true);
+  // 播放态交接（#1914）：主窗口播放中打开 → 迷你窗继续播放
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const v = document.querySelector(
+            "[data-testid='pip-mini-view'] video",
+          ) as HTMLVideoElement | null;
+          return v ? v.paused : null;
+        }),
+      { timeout: 10000 },
+    )
+    .toBe(false);
+  await record(page, "06-open-while-playing", ART_1914);
 
-  // 迷你窗内推进进度后关闭 → 主窗恢复且进度等于关闭时刻
+  // 迷你窗内推进进度后关闭 → 主窗恢复且进度等于关闭时刻、恢复播放态
   const miniTime = await page.evaluate(() => {
     const v = document.querySelector(
       "[data-testid='pip-mini-view'] video",
@@ -270,14 +287,19 @@ test("A-1.1/A-1.2/A-1.3 点击画中画开置顶迷你窗：invoke 触发、原�
       ),
     )
     .toBeCloseTo(miniTime, 0);
-  // 关闭后主实例保持暂停态（C-6 语义）
-  expect(
-    await page.evaluate(
-      () =>
-        (document.querySelector(".art-video-player video") as HTMLVideoElement)
-          .paused,
-    ),
-  ).toBe(true);
+  // 关闭后主实例恢复播放态（以迷你窗关闭态为准）
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (
+            document.querySelector(
+              ".art-video-player video",
+            ) as HTMLVideoElement
+          ).paused,
+      ),
+    )
+    .toBe(false);
   // 迷你窗视图卸载
   await expect(page.locator("[data-testid='pip-mini-view']")).toHaveCount(0);
   await record(page, "04-restore-progress");
@@ -289,6 +311,63 @@ test("A-1.1/A-1.2/A-1.3 点击画中画开置顶迷你窗：invoke 触发、原�
     path.join(ART, "state-coverage.json"),
     `${JSON.stringify({ task: "1913-pip-mini-window", states: STATES }, null, 2)}\n`,
   );
+});
+
+test("A-1.3b 暂停态打开画中画：迷你窗保持暂停，关闭后主窗仍暂停", async ({
+  page,
+}) => {
+  mkdirSync(ART_1914, { recursive: true });
+  await installRealVideo(page);
+  await boot(page);
+  await openVideo(page, "/tmp/movies/pip-a.mp4");
+
+  // 主窗暂停态（C-6 打开即暂停）
+  await page
+    .locator(".art-video-player video")
+    .first()
+    .evaluate((el) => {
+      el.currentTime = 3;
+    });
+  await clickPip(page, 0);
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __pip_mini_windows__: unknown[] })
+            .__pip_mini_windows__.length,
+      ),
+    )
+    .toBe(1);
+
+  // 迷你窗保持暂停（打开前主实例暂停）
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const v = document.querySelector(
+            "[data-testid='pip-mini-view'] video",
+          ) as HTMLVideoElement | null;
+          return v ? v.paused : null;
+        }),
+      { timeout: 10000 },
+    )
+    .toBe(true);
+
+  // 关闭 → 主窗恢复且保持暂停
+  await page.locator("[data-testid='pip-mini-close']").click();
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (
+            document.querySelector(
+              ".art-video-player video",
+            ) as HTMLVideoElement
+          ).paused,
+      ),
+    )
+    .toBe(true);
+  await record(page, "07-open-while-paused", ART_1914);
 });
 
 test("A-2.1 迷你窗内拖动进度条：currentTime 立即变化且主窗口进度同步", async ({
@@ -402,12 +481,12 @@ test("A-2.2 迷你窗内播放/暂停：状态切换且关闭后主窗口与迷�
   await boot(page);
   await openVideo(page, "/tmp/movies/pip-a.mp4");
 
+  // 主窗暂停态打开（C-6：打开视频不自动播放）
   await page
     .locator(".art-video-player video")
     .first()
     .evaluate((el) => {
       el.currentTime = 3;
-      return el.play();
     });
   await clickPip(page, 0);
   await expect

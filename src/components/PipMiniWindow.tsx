@@ -7,6 +7,7 @@ interface PipMiniSource {
   url: string;
   time: number;
   ownerId?: string;
+  playing?: boolean;
 }
 
 /**
@@ -26,15 +27,23 @@ export default function PipMiniWindow() {
     const params = new URLSearchParams(window.location.search);
     return !!params.get("url");
   });
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("playing") === "1";
+  });
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const lastProgressRef = useRef(0);
   const progressTimerRef = useRef<number | null>(null);
   const ownerIdRef = useRef<string | undefined>(undefined);
+  const playingRef = useRef(false);
+  const seekTimeRef = useRef(0);
 
   const applySource = useCallback((src: PipMiniSource) => {
     ownerIdRef.current = src.ownerId;
+    playingRef.current = src.playing ?? false;
+    seekTimeRef.current = src.time;
+    setPlaying(playingRef.current);
     setUrl(src.url);
     setVisible(true);
   }, []);
@@ -46,21 +55,27 @@ export default function PipMiniWindow() {
     video.src = url;
   }, [url]);
 
+  // 首装/换源：元数据就绪后 seek 到起始进度，并按交接的播放态决定 play/pause。
+  // 首装值取自 URL 参数，换源值取自 pip-mini-source payload（applySource 已写入 ref）。
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !url) return;
-    const t = Number(
-      new URLSearchParams(window.location.search).get("time") ?? "0",
-    );
-    if (!Number.isFinite(t) || t <= 0) return;
-    const seek = () => {
-      video.currentTime = t;
+    const params = new URLSearchParams(window.location.search);
+    const urlTime = Number(params.get("time") ?? "0");
+    const urlPlaying = params.get("playing") === "1";
+    const t =
+      Number.isFinite(urlTime) && urlTime > 0 ? urlTime : seekTimeRef.current;
+    const wantPlay = params.has("playing") ? urlPlaying : playingRef.current;
+    const start = () => {
+      if (Number.isFinite(t) && t > 0) video.currentTime = t;
+      if (wantPlay) void video.play().catch(() => {});
+      else video.pause();
     };
-    if (video.readyState >= 1) seek();
-    else video.addEventListener("loadedmetadata", seek, { once: true });
-    return () => video.removeEventListener("loadedmetadata", seek);
+    if (video.readyState >= 1) start();
+    else video.addEventListener("loadedmetadata", start, { once: true });
+    return () => video.removeEventListener("loadedmetadata", start);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [url]);
 
   useEffect(() => {
     let cancelled = false;
@@ -157,10 +172,14 @@ export default function PipMiniWindow() {
   }, []);
 
   const close = useCallback(() => {
-    const time = videoRef.current?.currentTime ?? lastProgressRef.current;
+    const video = videoRef.current;
+    const time = video?.currentTime ?? lastProgressRef.current;
+    const isPlaying = video ? !video.paused : playingRef.current;
+    playingRef.current = isPlaying;
     void invoke("close_pip_mini", {
       time,
       ownerId: ownerIdRef.current,
+      playing: isPlaying,
     }).catch(() => {});
   }, []);
 

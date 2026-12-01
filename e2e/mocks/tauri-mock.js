@@ -1380,11 +1380,13 @@ function mockInvoke(cmd, args) {
       existing.url = args.url;
       existing.time = args.time;
       existing.ownerId = args.ownerId;
+      existing.playing = args.playing;
       existing.replaced = (existing.replaced || 0) + 1;
       window.__mock_emit__("pip-mini-source", {
         url: args.url,
         time: args.time,
         ownerId: args.ownerId,
+        playing: args.playing,
       });
       return { reused: true, count: window.__pip_mini_windows__.length };
     }
@@ -1395,6 +1397,7 @@ function mockInvoke(cmd, args) {
       url: args.url,
       time: args.time,
       ownerId: args.ownerId,
+      playing: args.playing,
       replaced: 0,
     };
     window.__pip_mini_windows__.push(win);
@@ -1402,11 +1405,13 @@ function mockInvoke(cmd, args) {
       url: args.url,
       time: args.time,
       ownerId: args.ownerId,
+      playing: args.playing,
     });
     window.__mock_emit__("pip-mini-source", {
       url: args.url,
       time: args.time,
       ownerId: args.ownerId,
+      playing: args.playing,
     });
     return { reused: false, count: window.__pip_mini_windows__.length };
   }
@@ -1421,6 +1426,7 @@ function mockInvoke(cmd, args) {
     window.__mock_emit__("pip-mini-close", {
       time: args && args.time !== undefined ? args.time : null,
       ownerId: args && args.ownerId,
+      playing: args && args.playing,
     });
     return { closed: !!closed, count: window.__pip_mini_windows__.length };
   }
