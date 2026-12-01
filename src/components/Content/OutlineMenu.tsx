@@ -301,35 +301,31 @@ export default function OutlineMenu({
       const next = rest.slice();
       next.splice(to, 0, ...drag.run);
 
-      // 指示条锚在落点边界：`to` 是移除被拖区段后剩余列表里的插入下标，
-      // 对应新顺序中第 to 项的上缘（0=列表顶，rest.length=列表底）。
+      // 落点指示条随指针连续移动（E-10「随指针位置实时移动」）：以指针在列表
+      // 内容盒内的相对 Y 定位并夹进内容高度，而非吸附离散行边界——后者会与
+      // 连续跟随指针的 ghost 相位错开，造成方向性间距漂移（#1839）。
       const listEl = listRef.current;
       if (listEl) {
-        const rows = Array.from(
-          listEl.querySelectorAll<HTMLElement>(".biaoyue-outline-item"),
-        );
         const ulRect = listEl.getBoundingClientRect();
-        let boundary = ulRect.top;
-        if (rows.length > 0) {
-          if (to <= 0) boundary = rows[0].getBoundingClientRect().top;
-          else if (to >= rows.length) {
-            boundary = rows[rows.length - 1].getBoundingClientRect().bottom;
-          } else {
-            boundary = rows[to].getBoundingClientRect().top;
-          }
-        }
-        setIndicatorTop(boundary - ulRect.top);
+        const listHeight = listEl.scrollHeight || ulRect.height;
+        const pointerTop = Math.max(
+          0,
+          Math.min(event.clientY - ulRect.top, listHeight),
+        );
+        setIndicatorTop(pointerTop);
       }
 
-      if (next.every((heading, i) => heading === drag.order[i])) return;
-      drag.order = next;
-      setDragOrder(next);
+      // ghost 与指示条同源跟随指针，保持恒定间距（不再只在落点变化时更新）。
       setGhost({
         text: drag.moved.text,
         level: drag.moved.level,
         x: event.clientX + 12,
         y: event.clientY + 14,
       });
+
+      if (next.every((heading, i) => heading === drag.order[i])) return;
+      drag.order = next;
+      setDragOrder(next);
     },
     [],
   );

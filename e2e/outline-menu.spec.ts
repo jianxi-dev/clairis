@@ -362,6 +362,42 @@ test("#1050 拖动出现轨迹，松手后正文与新大纲一致", async ({ pa
   await expect.poll(() => readContent(page)).toBe(REORDER_DOC);
 });
 
+test("#1839 指示条随指针连续移动，不吸附离散行边界（E-10）", async ({
+  page,
+}) => {
+  await openReplayDoc(page);
+  const items = page.locator('[data-testid^="outline-item-"]');
+  const box0 = await items.nth(0).boundingBox();
+  if (!box0) throw new Error("大纲条目无边界");
+  const h = box0.height;
+  const x = box0.x + box0.width / 2;
+  const grabY = box0.y + box0.height / 2;
+
+  await page.mouse.move(x, grabY);
+  await page.mouse.down();
+  await page.mouse.move(x, grabY + h * 1.2, { steps: 6 });
+  const indicator = page.locator('[data-testid="outline-drop-indicator"]');
+  await expect(indicator).toBeVisible();
+  const yA = await indicator.evaluate((el) => el.getBoundingClientRect().top);
+
+  await page.mouse.move(x, grabY + h * 1.4, { steps: 3 });
+  const yB = await indicator.evaluate((el) => el.getBoundingClientRect().top);
+  expect(Math.abs(yB - yA)).toBeGreaterThan(0.5);
+
+  const gap = async () => {
+    const g = await page.locator('[data-testid="outline-ghost"]').boundingBox();
+    const i = await indicator.boundingBox();
+    if (!g || !i) throw new Error("ghost/指示条无边界");
+    return g.y - i.y;
+  };
+  const gapA = await gap();
+  await page.mouse.move(x, grabY + h * 1.6, { steps: 3 });
+  const gapB = await gap();
+  expect(Math.abs(gapB - gapA)).toBeLessThan(1);
+
+  await page.mouse.up();
+});
+
 test("#1050 拖动取消（Esc）后正文与大纲回到原状", async ({ page }) => {
   await openReplayDoc(page);
   const items = page.locator('[data-testid^="outline-item-"]');
