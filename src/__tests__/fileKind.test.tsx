@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { render, waitFor, fireEvent } from "@testing-library/react";
 import { useStore, isMediaKind } from "../stores/index";
 import PreviewView from "../components/Content/PreviewView";
 import { mediaPlayer } from "../components/Content/mediaPlayerState";
@@ -273,9 +273,23 @@ describe("PreviewView 阅读体验", () => {
   });
 });
 
-describe("ImagePreview 复用共享放大层", () => {
-  it("独立图片页签打开即挂载放大层（data-testid=img-maximize）", async () => {
+describe("ImagePreview 默认内嵌、双击进入查看层", () => {
+  it("独立图片页签默认内嵌，不自动挂载放大层", async () => {
     render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement | null;
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute("src")).toContain("%2Ftmp%2Fa.png");
+    expect(document.querySelector('[data-testid="img-maximize"]')).toBeNull();
+  });
+
+  it("双击内嵌图进入放大层并呈现该图", async () => {
+    render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement;
+    fireEvent.doubleClick(img);
     await waitFor(() => {
       expect(
         document.querySelector('[data-testid="img-maximize"]'),
@@ -291,6 +305,10 @@ describe("ImagePreview 复用共享放大层", () => {
 
   it("图下提示文案节点不存在", async () => {
     render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement;
+    fireEvent.doubleClick(img);
     await waitFor(() => {
       expect(
         document.querySelector('[data-testid="img-maximize"]'),
@@ -419,6 +437,10 @@ describe("HTML/PDF 视口缩放（Cmd+=/-/0）", () => {
 describe("图片键盘缩放（Cmd+=）", () => {
   it("Cmd+= 放大独立图片（放大层 scale 变化）", async () => {
     render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement;
+    fireEvent.doubleClick(img);
     const label = await waitFor(() => {
       const el = document.querySelector(
         '[data-testid="img-max-scale"]',

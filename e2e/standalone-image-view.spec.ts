@@ -4,12 +4,13 @@ import path from "node:path";
 import { makePngDataUrl } from "./helpers/png";
 
 /**
- * #1846（change=editor-surface-batch24/1.1）独立图片查看态。
+ * #1846（change=editor-surface-batch24/1.1）独立图片查看态；#1924 起默认内嵌。
  *
  * A1：独立图片页签连续无级缩放（步进 <10%，区间 0.2–20×），图片宽度可超容器宽，
  *     容器横向滚动（overflow-x: auto），双击复位。
- * A2：独立图片页签打开即进入与 md 双击相同的放大层（data-testid="img-maximize"），
- *     图下「滚轮/双指捏合缩放 · 双击复位」提示文案节点不存在。
+ * A2：独立图片页签默认内嵌（#1924），双击内嵌图进入与 md 相同的放大层
+ *     （data-testid="img-maximize"）；图下「滚轮/双指捏合缩放 · 双击复位」
+ *     提示文案节点不存在。
  *
  * 断言走真实 wheel / dblclick 事件与放大层公共 DOM，不断言内部函数。
  */
@@ -48,6 +49,16 @@ async function openStandaloneImage(page: Page): Promise<void> {
     const win = window as unknown as BridgeWindow;
     win.__biaoyue_openFile__("/Users/test/photo.png", "", "photo.png");
     win.__biaoyue_store__.getState().setEditorMode("preview");
+  });
+}
+
+/** 双击内嵌图进入放大层（#1924：默认内嵌，查看层由双击触发）。 */
+async function openViewer(page: Page): Promise<void> {
+  const img = page.getByTestId("image-preview-img");
+  await expect(img).toHaveCount(1, { timeout: 5000 });
+  await img.dblclick();
+  await expect(page.getByTestId("img-maximize")).toHaveCount(1, {
+    timeout: 5000,
   });
 }
 
@@ -101,13 +112,18 @@ async function readStageScroll(
   });
 }
 
-test("独立图片页签打开即出现放大层，且无缩放提示文案", async ({ page }) => {
+test("独立图片页签默认内嵌，双击进入放大层且无缩放提示文案", async ({
+  page,
+}) => {
   await openStandaloneImage(page);
 
-  // A2：打开即进入放大层（无需双击）。
-  await expect(page.getByTestId("img-maximize")).toHaveCount(1, {
+  // A2：默认内嵌，不自动进查看层。
+  await expect(page.getByTestId("image-preview-img")).toHaveCount(1, {
     timeout: 5000,
   });
+  await expect(page.getByTestId("img-maximize")).toHaveCount(0);
+
+  await openViewer(page);
   const shown = page.getByTestId("img-maximize").locator("img");
   await expect(shown).toHaveCount(1);
   await expect(shown).toHaveAttribute("alt", "photo.png");
@@ -133,6 +149,7 @@ test("独立图片页签打开即出现放大层，且无缩放提示文案", as
 
 test("右键浮层图片唤出 preview-context 菜单（可开一项）", async ({ page }) => {
   await openStandaloneImage(page);
+  await openViewer(page);
   const img = page.getByTestId("img-maximize").locator("img");
   await expect(img).toHaveCount(1, { timeout: 5000 });
 
@@ -149,7 +166,7 @@ test("右键浮层图片唤出 preview-context 菜单（可开一项）", async 
 
 test("滚轮连续无级缩放：步进 <10%，区间 0.2–20×", async ({ page }) => {
   await openStandaloneImage(page);
-  await expect(page.getByTestId("img-maximize")).toHaveCount(1);
+  await openViewer(page);
 
   const img = page.getByTestId("img-maximize").locator("img");
   const box = (await img.boundingBox())!;
@@ -189,7 +206,7 @@ test("放大后图片宽度超容器宽，容器 overflow-x 为 auto 且可横�
   page,
 }) => {
   await openStandaloneImage(page);
-  await expect(page.getByTestId("img-maximize")).toHaveCount(1);
+  await openViewer(page);
 
   const img = page.getByTestId("img-maximize").locator("img");
   const box = (await img.boundingBox())!;
@@ -221,7 +238,7 @@ test("放大后图片宽度超容器宽，容器 overflow-x 为 auto 且可横�
 
 test("双击复位：缩放倍率回到 1，图片宽度不残留放大态", async ({ page }) => {
   await openStandaloneImage(page);
-  await expect(page.getByTestId("img-maximize")).toHaveCount(1);
+  await openViewer(page);
 
   const img = page.getByTestId("img-maximize").locator("img");
   const box = (await img.boundingBox())!;
@@ -243,7 +260,7 @@ test("双击复位：缩放倍率回到 1，图片宽度不残留放大态", asy
 
 test("Esc 关闭放大层后回到图片预览态（不留空白面板）", async ({ page }) => {
   await openStandaloneImage(page);
-  await expect(page.getByTestId("img-maximize")).toHaveCount(1);
+  await openViewer(page);
 
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("img-maximize")).toHaveCount(0);

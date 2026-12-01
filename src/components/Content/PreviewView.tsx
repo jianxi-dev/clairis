@@ -742,7 +742,8 @@ function ZoomablePreview({
 }
 
 function ImagePreview({ filePath }: { filePath: string }) {
-  const [viewerOpen, setViewerOpen] = useState(true);
+  // 默认内嵌预览（#1924）：不再打开即进查看层，由 img 双击进入。
+  const [viewerOpen, setViewerOpen] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -788,18 +789,8 @@ function ImagePreview({ filePath }: { filePath: string }) {
     }));
   }, [filePath, runPreviewAction]);
 
-  // 独立图片页签打开即进入图片查看态：复用 Markdown 内嵌图片双击的共享放大层
-  // （openImageMaximize，缩放/平移/旋转/下载/多图切换）。关闭（Esc / 关闭按钮）后
-  // 回到内嵌预览态（本组件），避免关成空白面板。
-  useEffect(() => {
-    if (!isTauriEnv()) return;
-    const name = filePath.split("/").pop() || "image";
-    openImageMaximize(convertFileSrc(filePath), name, null, undefined, {
-      // 浮层盖住内嵌图，右键事件落在浮层：交回 React 渲染 preview-context 菜单。
-      onContextMenu: (x, y) => setCtxMenu({ x, y }),
-    });
-    return () => closeImageMaximize();
-  }, [filePath]);
+  // 页签卸载（关闭页签）时关掉命令式放大层：它挂 body，不随 React 卸载自动消失。
+  useEffect(() => () => closeImageMaximize(), []);
 
   // 放大层关闭（Esc / 关闭按钮）→ 回到内嵌预览态。轮询节点存在性：放大层由
   // 命令式实现挂 body，React 侧无回调可用，且关闭路径不止一条（Esc/按钮/点遮罩）。
@@ -853,6 +844,14 @@ function ImagePreview({ filePath }: { filePath: string }) {
         data-testid="image-preview-img"
         src={convertFileSrc(filePath)}
         alt=""
+        onDoubleClick={() => {
+          const name = filePath.split("/").pop() || "image";
+          openImageMaximize(convertFileSrc(filePath), name, null, undefined, {
+            // 浮层盖住内嵌图，右键事件落在浮层：交回 React 渲染 preview-context 菜单。
+            onContextMenu: (x, y) => setCtxMenu({ x, y }),
+          });
+          setViewerOpen(true);
+        }}
         style={{
           width: "100%",
           height: "auto",
