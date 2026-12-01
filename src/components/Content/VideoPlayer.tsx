@@ -167,16 +167,6 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-/** 音频无解码器时的音符 poster（data URI SVG） */
-const AUDIO_POSTER =
-  "data:image/svg+xml;utf8," +
-  encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">
-      <rect width="100%" height="100%" fill="#18181f"/>
-      <text x="50%" y="50%" font-size="96" text-anchor="middle" dominant-baseline="central"></text>
-    </svg>`,
-  );
-
 const SHORTCUT_ROWS: Array<[string, string]> = [
   ["空格", "播放 / 暂停"],
   ["←/→", "快退 / 快进 5s"],
@@ -1136,7 +1126,6 @@ export default function VideoPlayer({
     Artplayer.DBCLICK_FULLSCREEN = false;
 
     const initialUrl = urlRef.current;
-    const initialKind = fileKindRef.current;
 
     const art = new Artplayer({
       container,
@@ -1155,7 +1144,6 @@ export default function VideoPlayer({
       hotkey: false,
       lang: "zh-cn",
       theme: "#6366f1",
-      ...(initialKind === "audio" ? { poster: AUDIO_POSTER } : {}),
       moreVideoAttr: { playsInline: true },
       // 右键画面不再弹菜单（#1862）：统一为空，右键改为切换播放/暂停。
       contextmenu: [],
@@ -1907,16 +1895,19 @@ export default function VideoPlayer({
     art.currentTime = initialTime;
   }, [initialTime]);
 
-  // 媒体类型切换（video ↔ audio）：更新 poster，并收起只对画面有意义的控件
+  // 媒体类型切换（video ↔ audio）：清空海报，并收起只对画面有意义的控件
   useEffect(() => {
     const art = artRef.current;
     if (!art) return;
-    if (fileKind === "audio") {
-      art.poster = AUDIO_POSTER;
-    } else {
-      art.poster = "";
-    }
-    const visual = ["screenshot", "pip", "visual", "width"];
+    art.poster = "";
+    const visual = [
+      "screenshot",
+      "pip",
+      "visual",
+      "width",
+      "fullscreen",
+      "rotate",
+    ];
     for (const name of visual) {
       const node = containerRef.current?.querySelector<HTMLElement>(
         `.art-control[data-name="${name}"]`,
