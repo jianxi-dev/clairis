@@ -412,23 +412,46 @@ export default function VideoPlayer({
     if (tpl?.$subtitle) tpl.$subtitle.innerHTML = "";
   }, []);
 
+  // 进入静音前保存的音量，取消静音时恢复（#1928）。
+  const savedVolumeRef = useRef<number | null>(null);
+  /**
+   * 应用静音态：静音=先 volume=0 再 muted=true（不 pause，A-5.1）；
+   * 取消静音=恢复进入静音前的音量。m 省略时读唯一真源 isMediaMuted。
+   */
+  const applyMuteState = useCallback(
+    (art: Artplayer, m = isMediaMuted(filePath)) => {
+      const video = art.video;
+      if (m) {
+        if (savedVolumeRef.current === null && video.volume > 0) {
+          savedVolumeRef.current = video.volume;
+        }
+        video.volume = 0;
+        art.muted = true;
+      } else {
+        if (savedVolumeRef.current !== null) {
+          video.volume = savedVolumeRef.current;
+          savedVolumeRef.current = null;
+        }
+        art.muted = false;
+      }
+    },
+    [filePath],
+  );
+
   useEffect(() => {
     // 静音按文件路径隔离：只应用本实例文件的状态，避免串音（#669）。
-    // 音频静音必须在同一次事件内「暂停 + 静音」（D9 / editing 规格 A-7.1）：
-    // 只写 muted 时元素仍处播放态、音频管线继续渲染（真实环境表现为静音后
-    // 仍响约 1 秒），故先 pause() 再置 muted。视频保持既有行为：只静音不暂停。
+    // 静音即时且不暂停（D4 / A-5.1）：先把 volume 归零再置 muted，浏览器在
+    // 同一帧内即无声；取消静音恢复进入静音前的音量。旧实现「先 pause 再 muted」
+    // 会让播放键静音后停住，与「点击暂停才停」的直觉冲突。
     const apply = (key: string, m: boolean) => {
       if (key !== filePath) return;
       const art = artRef.current;
       if (!art) return;
-      const entry = playlistRef.current[currentIndexRef.current];
-      const kind = entry?.kind ?? fileKindRef.current;
-      if (m && kind === "audio") art.pause();
-      art.muted = m;
+      applyMuteState(art, m);
     };
     apply(filePath, isMediaMuted(filePath));
     return subscribeMediaMute(apply);
-  }, [filePath]);
+  }, [filePath, applyMuteState]);
   const subtitlePosRef = useRef<"bottom" | "top">("bottom");
   const playlistRef = useRef<MediaEntry[]>([]);
   // 列表选中态（#1908）：单击置选中、双击播放；「−」以选中行为目标。
@@ -687,6 +710,8 @@ export default function VideoPlayer({
           thumbVideo.load();
         }
         await switchTo(nextUrl);
+        // 换源后浏览器可能复位 muted/volume：按唯一真源重新应用静音（#1928）。
+        applyMuteState(art);
         if (opts?.autoplay !== false) void art.play()?.catch?.(() => {});
         // 页签路径保持不变（仍归属原文件），仅显示名跟随当前媒体
         const store = useStore.getState();
@@ -716,7 +741,7 @@ export default function VideoPlayer({
         if (list.length > 1) playIndexRef.current(idx + 1);
       }
     },
-    [applyRate, selectRow, switchTo],
+    [applyMuteState, applyRate, selectRow, switchTo],
   );
   useEffect(() => {
     playIndexRef.current = playIndex;
@@ -1574,7 +1599,7 @@ export default function VideoPlayer({
       void playIndex(nextIdx);
     });
 
-    // 起播态：视频按 C-6 暂停态打开（重启不自动发声）；音频保持打开即播。
+    // 起播态：视频与音频统一按 C-6 暂停态打开（重启/重载不自动发声，#1928）。
     Artplayer.AUTO_PLAYBACK_TIMEOUT = 8000;
     art.on("ready", () => {
       try {
@@ -1603,20 +1628,18 @@ export default function VideoPlayer({
         });
         setActiveSubtitle(firstSub.name);
       }
-      if (fileKind === "audio") {
-        void art.play()?.catch?.(() => {});
-      } else if (art.playing) {
+      // 换源/重载后静音可能丢失：按唯一真源 isMediaMuted(filePath) 重新应用（#1928）。
+      applyMuteState(art);
+      if (art.playing) {
         // 打开路径不触发播放：确保暂停（C-6），且避免无谓的 pause 提示。
         art.pause();
       }
     });
 
-    // 音频：元数据未就绪时补发一次播放请求；视频按 C-6 暂停态开，不补发。
-    if (fileKind === "audio") {
-      window.setTimeout(() => {
-        void art.play()?.catch?.(() => {});
-      }, 0);
-    }
+    // 播放起始瞬间浏览器可能复位 muted（尤其换源后）：按唯一真源补一次（#1928）。
+    art.on("video:play", () => {
+      if (isMediaMuted(filePath) && !art.muted) applyMuteState(art);
+    });
 
     art.on("video:error", () => {
       setError("视频加载失败（可能编码不受支持或文件不可访问）");
@@ -1704,6 +1727,11 @@ export default function VideoPlayer({
       if (thumbVideoRef.current === thumbVideo) thumbVideoRef.current = null;
       setThumb(null);
       if (rowClickTimer.current) window.clearTimeout(rowClickTimer.current);
+      // 卸载即断流（A-5.6 单路声音）：destroy 只移除 DOM，不停止媒体播放；
+      // 先 pause + 清 src，避免旧 <video> 继续出声。
+      art.pause();
+      art.video.removeAttribute("src");
+      art.video.load();
       art.destroy(false);
       artRef.current = null;
     };
@@ -1862,8 +1890,10 @@ export default function VideoPlayer({
       thumbVideo.src = url;
       thumbVideo.load();
     }
-    void switchTo(url).catch(() => {});
-  }, [url, applyRate, switchTo]);
+    void switchTo(url)
+      .then(() => applyMuteState(art))
+      .catch(() => {});
+  }, [url, applyMuteState, applyRate, switchTo]);
 
   // 续播位置更新（#1837）：悬浮小窗订阅到当前位置后 seek（仅 seek，不播放）。
   // 跳过与当前值相同的 seek，避免 onTimeUpdate 持续回写把用户拖动拉回。
@@ -1956,13 +1986,21 @@ export default function VideoPlayer({
 
     const onPlay = () => {
       setupAudio();
+      // 暂停时 suspend 了 AudioContext（A-5.4 暂停立即无声），播放时恢复。
+      if (audioCtx?.state === "suspended") void audioCtx.resume();
       if (!rafId) draw();
     };
+    const onPause = () => {
+      // Web Audio 管线独立于 video.pause()：不断流会残留约 1 秒声音（真机反馈）。
+      if (audioCtx?.state === "running") void audioCtx.suspend();
+    };
     art.on("video:play", onPlay);
+    art.on("video:pause", onPause);
 
     return () => {
       cancelAnimationFrame(rafId);
       art.off("video:play", onPlay);
+      art.off("video:pause", onPause);
       try {
         source?.disconnect();
         analyser?.disconnect();

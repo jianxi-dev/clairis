@@ -116,12 +116,22 @@ test("证据：音频四态截图", async ({ page }) => {
   await page.screenshot({ path: `${dir}/mp3-closed.png` });
 });
 
-test("静音后 100ms 内音频停播且静音（A-7.1）", async ({ page }) => {
+test("播放中静音：100ms 内静音且保持播放（A-5.1 / #1928）", async ({
+  page,
+}) => {
   await bootWithStub(page);
   await openMp3(page);
   const video = page.locator(".art-video-player video").first();
   await video.waitFor({ state: "attached", timeout: 10000 });
-  // 起播后应处于播放态（桩建模），否则本用例证明不了「静音即停播」
+  // 打开不自动播放（A-5.3）；先经播放键进入播放态，才能验证「静音不暂停」
+  await expect
+    .poll(() => mediaState(page))
+    .toEqual({
+      paused: true,
+      muted: false,
+    });
+  await page.locator(".art-video-player").first().click();
+  await page.keyboard.press(" ");
   await expect
     .poll(() => mediaState(page))
     .toEqual({ paused: false, muted: false });
@@ -130,14 +140,14 @@ test("静音后 100ms 内音频停播且静音（A-7.1）", async ({ page }) => 
   const mute = page.locator(`[data-testid="tab-mute-${tabId}"]`);
   await expect(mute).toHaveAttribute("aria-pressed", "false");
   await mute.click();
-  // 规格 A-7.1：100ms 时已不处于播放态、无声音残留
+  // A-5.1：100ms 内已静音，且不暂停（旧契约是「静音即停播」，已废弃）
   await page.waitForTimeout(100);
-  expect(await mediaState(page)).toEqual({ paused: true, muted: true });
+  expect(await mediaState(page)).toEqual({ paused: false, muted: true });
 
-  // 取消静音：恢复出声但不自动续播（保持既有语义，避免惊吓）
+  // 取消静音：恢复出声，播放不中断
   await mute.click();
   await expect(mute).toHaveAttribute("aria-pressed", "false");
-  expect(await mediaState(page)).toEqual({ paused: true, muted: false });
+  expect(await mediaState(page)).toEqual({ paused: false, muted: false });
 });
 
 test("同目录 3 个音频自动入播放列表且自然序稳定（A-7.2）", async ({ page }) => {
