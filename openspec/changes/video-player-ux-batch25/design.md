@@ -9,6 +9,12 @@
 - **D5 控制区右键**：点击模型捕获监听中，命中 chrome 区（`.art-bottom` 等）时 `preventDefault + stopPropagation` 后直接返回（不切播放）；画面区保持「右键切播放/暂停」。
 - **D6 随机图标**：仅替换图标形（`src/ui/icons.ts` 概念键 + `src-tauri/src/resources/icons.default.json` 配置默认形），按钮取用点不变；具体图形待用户截图（T4 blocked）。
 
+- **D7 音频播放生命周期（2026-12-01 夜间反馈）**：
+  - 移除 `ready` 与挂载 `setTimeout` 对音频的强制 `play()`——音频打开/重载 SHALL NOT 自动播放（与视频一致保持暂停）。
+  - 静音状态在 `ready`/`video:play`/换源后按 `isMediaMuted(filePath)` 重新应用；静音=先 `video.volume=0` 再 `muted=true`，取消静音恢复保存音量。
+  - 暂停 SHALL 立即无声：`pause()` 后校验 `video.paused`，并在换源/卸载时停止旧元素、关闭 AudioContext（防旧元素继续经 Web Audio 出声造成双声道）。
+  - 单实例约束：同一播放器同一时刻只允许一路 `<video>` 出声；换源/重开不得叠加旧实例。
+
 ## 数据面
 
 > 本批命中信号：图标（T4 随机播放图标更换）。无新增配置字段；静音/音频显示为行为修正，不落配置。按 `docs/agents/data-surface.md` 六栏表登记。
