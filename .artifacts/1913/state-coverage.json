@@ -1,0 +1,40 @@
+{
+  "task": "1913-pip-mini-window",
+  "states": [
+    {
+      "state": "01-pip-invoke",
+      "screenshot": ".artifacts/1913/01-pip-invoke.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T07:42:04.759Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "03-native-pip-zero",
+      "screenshot": ".artifacts/1913/03-native-pip-zero.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T07:42:04.787Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "02-main-hidden",
+      "screenshot": ".artifacts/1913/02-main-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T07:42:04.814Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "04-restore-progress",
+      "screenshot": ".artifacts/1913/04-restore-progress.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T07:42:04.919Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "05-single-window-replace-source",
+      "screenshot": ".artifacts/1913/05-single-window-replace-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T07:42:06.670Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}
