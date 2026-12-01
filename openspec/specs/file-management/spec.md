@@ -136,7 +136,7 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 **同一格内打开不同的视频 SHALL 更新为该视频**：当前格显示的视频 URL 与标题 SHALL 等于最近一次打开的那个视频，SHALL NOT 停留在先前视频（修复「打开不同视频总是同一个」的串台缺陷）。切换视频后控制条时间戳、字幕与记忆位置 SHALL 按新视频重置。
 
-应用 SHALL 以暂停态打开视频文件：`autoplay` SHALL 关闭、`autoPlayback` SHALL 关闭；程序重启恢复工作区后 SHALL NOT 自动播放。已有观看进度 MAY 被恢复为起始位置，但 SHALL NOT 因此开始播放。任一打开/恢复路径 SHALL NOT 触发播放，点击播放后 SHALL 仅存在一路声音（SHALL NOT 出现双音轨）。**打开完成后 SHALL 显示视频首帧画面，SHALL NOT 显示加载页或加载指示（loading spinner）**：元数据就绪后 SHALL 定位到首帧并暂停呈现（SHALL NOT 调用播放）；重启恢复路径同样 SHALL NOT 自动播放（与 batch20 task 2.4 约束共存）。**画中画 SHALL 为单文档单例**：同一文档同一时刻 SHALL 只存在一个画中画窗口；对另一个视频发起画中画 SHALL 替换当前窗口（先退出旧元素再进入新元素）；SHALL NOT 声称支持多画中画并存。
+应用 SHALL 以暂停态打开视频文件：`autoplay` SHALL 关闭、`autoPlayback` SHALL 关闭；程序重启恢复工作区后 SHALL NOT 自动播放。已有观看进度 MAY 被恢复为起始位置，但 SHALL NOT 因此开始播放。任一打开/恢复路径 SHALL NOT 触发播放，点击播放后 SHALL 仅存在一路声音（SHALL NOT 出现双音轨）。**打开完成后 SHALL 显示视频首帧画面，SHALL NOT 显示加载页或加载指示（loading spinner）**：元数据就绪后 SHALL 定位到首帧并暂停呈现（SHALL NOT 调用播放）；重启恢复路径同样 SHALL NOT 自动播放（与 batch20 task 2.4 约束共存）。**画中画 SHALL 以自绘置顶迷你窗提供**：点击画中画控件 SHALL 打开一个 Tauri 置顶 WebviewWindow（`always_on_top`，主窗口失焦时 SHALL 保持最前），窗内 SHALL 渲染视频精简视图（画面 + 可拖进度条 + 播放/暂停 + 关闭）。迷你窗打开期间，主窗口对应画面 SHALL 隐藏且主播放实例 SHALL 暂停（SHALL NOT 出现双音轨）；打开时 SHALL 承接主窗口打开前的播放态（正在播放则迷你窗继续播放，暂停态打开则保持暂停）；迷你窗内的播放/暂停与进度拖动 SHALL 与主窗口状态双向同步；关闭迷你窗 SHALL 把画面恢复到主窗口原位并恢复迷你窗关闭时刻的播放态与进度。SHALL NOT 调用浏览器原生画中画（`togglePictureInPicture`/`requestPictureInPicture` 调用数 SHALL 严格等于 0）。单文档单例语义保持：同一时刻 SHALL 只存在一个迷你窗；对另一个视频发起画中画 SHALL 替换当前迷你窗内容（先关闭旧源再加载新源）；SHALL NOT 声称支持多画中画并存。
 
 多个栏目同时显示视频时，每格 SHALL 持有独立的播放器与播放状态，播放/暂停/静音 SHALL 互不影响；多个视频 SHALL 可同时输出声音（SHALL NOT 只允许一路出声，SHALL NOT 自动静音非焦点格）。
 
@@ -298,6 +298,36 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 - **WHEN** 用户进入画中画
 - **THEN** 画中画 SHALL 为自绘置顶迷你窗，窗内进度条可拖动并 seek；浏览器原生 PiP 调用 SHALL NOT 触发
+
+#### Scenario: 点击画中画打开置顶迷你窗
+
+- **WHEN** 用户点击播放器画中画控件
+- **THEN** 应用 SHALL 创建/复用置顶迷你窗并在窗内播放当前视频，主窗口画面 SHALL 隐藏且无声双播
+
+#### Scenario: 迷你窗内拖动进度生效
+
+- **WHEN** 用户在迷你窗内拖动进度条
+- **THEN** 播放位置 SHALL 立即跳转（`currentTime` 变化）且主窗口记录的进度 SHALL 同步更新
+
+#### Scenario: 迷你窗内播放暂停同步
+
+- **WHEN** 用户在迷你窗内点击播放/暂停
+- **THEN** 迷你窗与主窗口的播放状态 SHALL 一致
+
+#### Scenario: 关闭迷你窗恢复主窗口
+
+- **WHEN** 用户关闭迷你窗
+- **THEN** 主窗口画面 SHALL 恢复显示，播放进度 SHALL 等于迷你窗关闭时刻的进度
+
+#### Scenario: 原生画中画调用归零
+
+- **WHEN** 用户以任意路径触发画中画
+- **THEN** `requestPictureInPicture`/`togglePictureInPicture` 的调用数 SHALL 严格等于 0
+
+#### Scenario: 单例替换
+
+- **WHEN** 迷你窗播放视频 A 期间，用户对视频 B 发起画中画
+- **THEN** SHALL 只存在一个迷你窗且其内容 SHALL 替换为视频 B
 
 ### Requirement: 视频控件修正（第十一批）
 
