@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "01-dialog-invoke",
+      "screenshot": ".artifacts/1909/01-dialog-invoke.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T05:41:36Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "02-added-to-list",
+      "screenshot": ".artifacts/1909/02-added-to-list.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T05:41:36Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "03-duplicate-skip",
+      "screenshot": ".artifacts/1909/03-duplicate-skip.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T05:41:36Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "04-cancel-nochange",
+      "screenshot": ".artifacts/1909/04-cancel-nochange.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T05:41:36Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
