@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "01-brightness-no-icon",
+      "screenshot": ".artifacts/1910/01-brightness-no-icon.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T06:21:25Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "02-text-percent-only",
+      "screenshot": ".artifacts/1910/02-text-percent-only.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T06:21:26Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "03-volume-parity",
+      "screenshot": ".artifacts/1910/03-volume-parity.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T06:21:26Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "04-fade-out",
+      "screenshot": ".artifacts/1910/04-fade-out.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T06:21:26Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

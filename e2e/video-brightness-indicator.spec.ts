@@ -2,6 +2,18 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+/**
+ * #1910 亮度提示去图标并与音量提示同构。
+ *
+ * 锚点（openspec/changes/video-playlist-feedback/anchors.md）：
+ * - A-5.1 亮度 HUD 内图标元素数量严格等于 0
+ * - A-5.2 HUD 字体与内边距计算样式与音量提示（ArtPlayer notice）一致
+ *
+ * 「音量提示」= ArtPlayer 原生 notice（`art.notice.show` 走 `.art-notice-inner`），
+ * 无图标纯文本；亮度 HUD 现与之同构。断言走计算样式 + 真实滚轮/双指触发路径，
+ * 不断言「元素存在」。
+ */
+
 const TINY_MP4 = readFileSync(
   path.resolve(process.cwd(), "e2e/fixtures/tiny.mp4"),
 ).toString("base64");
@@ -52,7 +64,42 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: `${evidenceDir}/${name}.png` });
 }
 
-test("左半 wheel 调亮度出现亮度浮层，淡出后卸载；右半不出现", async ({
+/** 触发音量提示（ArtPlayer notice）：切换循环模式即写 art.notice.show。 */
+async function showVolumeNotice(page: Page): Promise<void> {
+  await page.locator(".art-control[data-name='loop']").click();
+  await expect(page.locator(".art-notice")).toContainText("循环");
+}
+
+/** 读亮度 HUD 与音量提示（notice 内层）的计算样式，供同构断言。 */
+function readStyles(page: Page) {
+  return page.evaluate(() => {
+    const hudEl = document.querySelector(
+      '[data-testid="brightness-indicator"]',
+    ) as HTMLElement | null;
+    const noticeEl = document.querySelector(
+      ".art-notice .art-notice-inner",
+    ) as HTMLElement | null;
+    const pick = (el: HTMLElement | null) => {
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      return {
+        fontSize: cs.fontSize,
+        paddingTop: cs.paddingTop,
+        paddingRight: cs.paddingRight,
+        paddingBottom: cs.paddingBottom,
+        paddingLeft: cs.paddingLeft,
+        lineHeight: cs.lineHeight,
+        borderRadius: cs.borderRadius,
+        background: cs.backgroundColor,
+        iconCount: el.querySelectorAll("svg, .art-icon, [data-icon]").length,
+        text: el.textContent ?? "",
+      };
+    };
+    return { hud: pick(hudEl), notice: pick(noticeEl) };
+  });
+}
+
+test("左半 wheel 调亮度出现亮度浮层（纯文本无图标、与音量提示同构），淡出后卸载；右半不出现", async ({
   page,
 }) => {
   await openPlayer(page);
@@ -100,24 +147,38 @@ test("左半 wheel 调亮度出现亮度浮层，淡出后卸载；右半不出�
   expect(placed.dx).toBeLessThanOrEqual(40);
   expect(placed.dy).toBeLessThanOrEqual(40);
   expect(placed.inside).toBe(true);
-  await shot(page, "01-hud-visible");
+  await shot(page, "01-brightness-no-icon");
 
-  // 亮度图标与音量控件图标不同
-  const iconD = await page
-    .locator('[data-testid="brightness-indicator-icon"] svg path')
-    .first()
-    .getAttribute("d");
-  const volumeD = await page
-    .locator(".art-control-volume .art-icon svg path")
-    .first()
-    .getAttribute("d");
-  expect(iconD).toBeTruthy();
-  expect(iconD).not.toBe(volumeD);
+  // A-5.1：HUD 内图标元素严格为 0；百分比文本非空
+  const hudOnly = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="brightness-indicator"]',
+    ) as HTMLElement;
+    return {
+      iconCount: el.querySelectorAll("svg, .art-icon, [data-icon]").length,
+      text: (el.textContent ?? "").trim(),
+    };
+  });
+  expect(hudOnly.iconCount).toBe(0);
+  expect(hudOnly.text).toMatch(/亮度\s*\d+%/);
+  await shot(page, "02-text-percent-only");
+
+  // A-5.2：字体/内边距与音量提示（ArtPlayer notice 内层）同构
+  await showVolumeNotice(page);
+  const styles = await readStyles(page);
+  expect(styles.hud).not.toBeNull();
+  expect(styles.notice).not.toBeNull();
+  expect(styles.hud!.fontSize).toBe(styles.notice!.fontSize);
+  expect(styles.hud!.paddingTop).toBe(styles.notice!.paddingTop);
+  expect(styles.hud!.paddingRight).toBe(styles.notice!.paddingRight);
+  expect(styles.hud!.paddingBottom).toBe(styles.notice!.paddingBottom);
+  expect(styles.hud!.paddingLeft).toBe(styles.notice!.paddingLeft);
+  await shot(page, "03-volume-parity");
 
   // 1000ms 仍可见（不是瞬时闪现），随后淡出并卸载
   await page.waitForTimeout(1000);
   expect(await hud(page).count()).toBe(1);
-  await shot(page, "02-hud-faded");
+  await shot(page, "04-fade-out");
   await expect(hud(page)).toHaveCount(0, { timeout: 4000 });
 
   // 右半：只调音量，不出现亮度浮层
@@ -125,10 +186,9 @@ test("左半 wheel 调亮度出现亮度浮层，淡出后卸载；右半不出�
   await page.mouse.wheel(0, -240);
   await page.waitForTimeout(300);
   expect(await hud(page).count()).toBe(0);
-  await shot(page, "03-volume-no-hud");
 });
 
-test("touch 双指左半滑动出现亮度浮层", async ({ page }) => {
+test("touch 双指左半滑动出现亮度浮层（无图标）", async ({ page }) => {
   await openPlayer(page);
   await page.evaluate(() => {
     const player = document.querySelector(".art-video-player") as HTMLElement;
@@ -152,10 +212,18 @@ test("touch 双指左半滑动出现亮度浮层", async ({ page }) => {
     dispatch("touchend", y - 120);
   });
   await expect(hud(page)).toHaveCount(1);
-  await shot(page, "04-touch-hud");
+  const iconCount = await page.evaluate(
+    () =>
+      (
+        document.querySelector(
+          '[data-testid="brightness-indicator"]',
+        ) as HTMLElement
+      ).querySelectorAll("svg, .art-icon, [data-icon]").length,
+  );
+  expect(iconCount).toBe(0);
 });
 
-test("网页全屏下左半调亮度仍出现亮度浮层", async ({ page }) => {
+test("网页全屏下左半调亮度仍出现亮度浮层（无图标）", async ({ page }) => {
   await openPlayer(page);
   const base = await playerRect(page);
   await page.mouse.move(base.left + base.width / 2, base.top + base.height / 2);
@@ -176,4 +244,13 @@ test("网页全屏下左半调亮度仍出现亮度浮层", async ({ page }) => 
     return player.contains(hudEl);
   });
   expect(inside).toBe(true);
+  const iconCount = await page.evaluate(
+    () =>
+      (
+        document.querySelector(
+          '[data-testid="brightness-indicator"]',
+        ) as HTMLElement
+      ).querySelectorAll("svg, .art-icon, [data-icon]").length,
+  );
+  expect(iconCount).toBe(0);
 });
