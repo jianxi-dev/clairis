@@ -16,7 +16,8 @@ import {
   wheelGestureStep,
 } from "./videoGesture";
 import { mediaDirOf, readSavedMediaIndex, saveMediaIndex } from "./mediaIndex";
-import { mediaUrlForPath } from "../../lib/mediaUrl";
+import { mediaKindOf, mediaUrlForPath } from "../../lib/mediaUrl";
+import { pickMediaPaths } from "../../lib/playlistMediaPicker";
 import { reconcileFullscreen } from "../../lib/fullscreenReconcile";
 import { isTauriEnv } from "../../utils/tauri";
 import { mediaHotkeyBindings } from "../../lib/keybindings/mediaHotkeys";
@@ -607,8 +608,7 @@ export default function VideoPlayer({
             .catch(() => {});
         }
         const idx = persisted.findIndex((i) => i.path === filePath);
-        // 当前文件可能已被「−」移出持久化列表：索引置 -1，当前条目按文件本身构造，
-        // 否则「+ 添加当前视频」会把列表首项误当当前项（重启后加不回来）。
+        // 当前文件可能已被「−」移出持久化列表：索引置 -1，当前条目按文件本身构造。
         currentIndexRef.current = idx >= 0 ? idx : -1;
         setCurrentIndex(currentIndexRef.current);
         currentEntryRef.current =
@@ -898,20 +898,28 @@ export default function VideoPlayer({
     [selectRow],
   );
 
-  /** 「+ 添加当前视频」：已在列表则把它设为当前项，否则追加到末尾。 */
-  const addCurrentToPlaylist = useCallback(() => {
-    const entry = currentEntryRef.current;
-    if (!entry) return;
+  /** 「+ 添加文件」：弹系统对话框，选中路径追加到当前列表（已在列表的跳过）。 */
+  const addPickedMediaToPlaylist = useCallback(async () => {
+    const paths = await pickMediaPaths();
+    if (!paths || paths.length === 0) return;
     const list = playlistRef.current;
-    const existing = list.findIndex((item) => item.path === entry.path);
-    if (existing >= 0) {
-      currentIndexRef.current = existing;
-      setCurrentIndex(existing);
-      return;
-    }
-    commitPlaylist([...list, entry]);
-    currentIndexRef.current = list.length;
-    setCurrentIndex(currentIndexRef.current);
+    const existing = new Set(list.map((item) => item.path));
+    const additions = paths
+      .filter((path) => !existing.has(path))
+      .map((path) => ({
+        path,
+        name: baseName(path),
+        kind: mediaKindOf(path) === "audio" ? "audio" : "video",
+        target: "",
+      }));
+    if (additions.length === 0) return;
+    // media:// 只服务登记过的路径，未登记即 404（播不动）。追加前逐个注册。
+    await Promise.all(
+      additions.map((entry) =>
+        invoke("register_media_path", { path: entry.path }).catch(() => {}),
+      ),
+    );
+    commitPlaylist([...list, ...additions]);
   }, [commitPlaylist]);
 
   /** 「− 移除选中项」：优先选中行；无选中时回退当前播放项（保留旧能力）。 */
@@ -922,7 +930,7 @@ export default function VideoPlayer({
     if (idx < 0 || idx >= list.length) return;
     commitPlaylist(list.filter((_, i) => i !== idx));
     // 移除的若是以 currentIndex 选中的当前项：索引归 -1，避免 UI 误把下一行
-    // 高亮成「当前」；currentEntryRef 仍指向被移除项，「+」可重新加回。
+    // 高亮成「当前」；currentEntryRef 仍指向被移除项，「+ 添加文件」可重新加回。
     // 移除非当前项时 currentIndex 不变，播放不中断。
     if (idx === currentIndexRef.current) {
       currentIndexRef.current = -1;
@@ -2316,11 +2324,11 @@ export default function VideoPlayer({
               <button
                 type="button"
                 data-testid="playlist-add"
-                title="添加当前视频"
-                aria-label="添加当前视频"
+                title="添加文件"
+                aria-label="添加文件"
                 onClick={(e) => {
                   e.stopPropagation();
-                  addCurrentToPlaylist();
+                  void addPickedMediaToPlaylist();
                 }}
                 style={playlistHeaderBtnStyle}
               >
