@@ -2582,9 +2582,6 @@ export default function VideoPlayer({
             className="vp-brightness-hud"
             style={{ opacity: brightnessHud.visible ? 1 : 0 }}
           >
-            <span data-testid="brightness-indicator-icon">
-              <Icon name="sunBright" size={14} />
-            </span>
             <span>亮度 {Math.round(brightnessHud.value * 100)}%</span>
           </div>,
           brightnessHudHost,
