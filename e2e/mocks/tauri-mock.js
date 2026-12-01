@@ -850,7 +850,15 @@ function mockInvoke(cmd, args) {
     } else {
       window.__mock_event_handlers__[args.event] = args.handler;
     }
+    // 监听计数桩（#1914）：注册/注销严格配对，e2e 断言迷你窗关闭后无残留。
+    window.__mock_listen_count__ = window.__mock_listen_count__ || { registered: 0, unregistered: 0 };
+    window.__mock_listen_count__.registered += 1;
     return args.handler;
+  }
+  if (cmd === "plugin:event|emit" && args) {
+    // 前端 emit 广播给所有监听器（与真实 Tauri 一致）。
+    window.__mock_emit__(args.event, args.payload);
+    return null;
   }
   if (cmd === "plugin:event|unlisten" && args) {
     // 只注销与 eventId 匹配的登记：StrictMode 下 mount→unmount→mount 的
@@ -865,6 +873,8 @@ function mockInvoke(cmd, args) {
     } else if (cur === args.eventId) {
       delete reg[args.event];
     }
+    window.__mock_listen_count__ = window.__mock_listen_count__ || { registered: 0, unregistered: 0 };
+    window.__mock_listen_count__.unregistered += 1;
     return null;
   }
   var responses = {
@@ -1369,10 +1379,14 @@ function mockInvoke(cmd, args) {
       // 单例：复用既有窗口换源（不新建）
       existing.url = args.url;
       existing.time = args.time;
+      existing.ownerId = args.ownerId;
+      existing.playing = args.playing;
       existing.replaced = (existing.replaced || 0) + 1;
       window.__mock_emit__("pip-mini-source", {
         url: args.url,
         time: args.time,
+        ownerId: args.ownerId,
+        playing: args.playing,
       });
       return { reused: true, count: window.__pip_mini_windows__.length };
     }
@@ -1382,13 +1396,22 @@ function mockInvoke(cmd, args) {
       decorations: false,
       url: args.url,
       time: args.time,
+      ownerId: args.ownerId,
+      playing: args.playing,
       replaced: 0,
     };
     window.__pip_mini_windows__.push(win);
-    window.__mock_emit__("pip-mini-open", { url: args.url, time: args.time });
+    window.__mock_emit__("pip-mini-open", {
+      url: args.url,
+      time: args.time,
+      ownerId: args.ownerId,
+      playing: args.playing,
+    });
     window.__mock_emit__("pip-mini-source", {
       url: args.url,
       time: args.time,
+      ownerId: args.ownerId,
+      playing: args.playing,
     });
     return { reused: false, count: window.__pip_mini_windows__.length };
   }
@@ -1402,6 +1425,8 @@ function mockInvoke(cmd, args) {
     if (idx >= 0) closed = window.__pip_mini_windows__.splice(idx, 1)[0];
     window.__mock_emit__("pip-mini-close", {
       time: args && args.time !== undefined ? args.time : null,
+      ownerId: args && args.ownerId,
+      playing: args && args.playing,
     });
     return { closed: !!closed, count: window.__pip_mini_windows__.length };
   }

@@ -22,7 +22,7 @@
 
 1. **窗口壳**：新建 label `pip-mini` 的 `WebviewWindowBuilder`，`always_on_top(true)` + `decorations(false)`，初始尺寸约 480×270，关闭走既有浮层生命周期模式；`capabilities/default.json` 的 `windows` 数组追加 `pip-mini`。
 2. **远程视图而非第二实例**：迷你窗渲染精简视图（`<video>` 由主窗口媒体流桥接呈现不可行——跨窗口 `<video>` 元素不可共享；改为迷你窗内独立 `<video>` 元素挂同一 `media://` URL，主窗口播放器在迷你窗打开期间隐藏画面并 **暂停自身渲染输出**：主实例 `pause()`，迷你窗实例接管播放；关闭时主实例恢复并 seek 到迷你窗进度）。理由：跨窗共享 media 元素无标准方案；双实例 + 主侧隐藏是 WKWebView 下最稳路径，进度经状态桥对齐，用户感知为同一会话。
-3. **状态桥**：主→迷你窗传（源 URL、起始进度、播放态）；迷你窗→主窗口回传（currentTime 节流同步、暂停/播放、关闭事件）。用 Tauri `emit`/`listen` 定向事件（`target: { kind: 'WebviewWindow', label }`），避免全局广播串扰多格播放器。
+3. **状态桥**：主→迷你窗传（源 URL、起始进度、**播放态**——打开时保持主窗口打开前的播放态语义）；迷你窗→主窗口回传（currentTime 300ms 节流、播放/暂停、关闭事件）。事件桥以 **ownerId 过滤**实现定向：`open_pip_mini`/`close_pip_mini` 携带发起播放器实例的 ownerId，桥接事件（`pip-mini-source`/`pip-mini-progress`/`pip-mini-play-state`/`pip-mini-close`）均带 ownerId，主窗口各播放器实例只响应与自身 ownerId 匹配的事件（多格互不串扰；迷你窗全局单例，同一时刻只有一个 owner）。关闭回主窗 SHALL 恢复迷你窗关闭时刻的播放态与进度（双向同步条款的直接推论；与 C-6「打开文件不自动播放」不冲突——PiP 是已播放会话的交接而非新打开）。
 4. **单例**：打开前先关闭既有 `pip-mini`（或复用同一窗口换源）；对另一视频发起画中画 = 窗内换源 + 进度重置（沿用主 spec 单例条款语义）。
 5. **原生 PiP 移除**：删除 `togglePictureInPicture`/`pictureInPictureElement` 相关代码路径；pip 按钮点击 → 打开/关闭迷你窗；快捷键覆盖同步更新。
 6. **进度拖动**：迷你窗内自绘进度条（input range 或现有进度组件精简版），拖动 → seek 迷你窗实例 + 节流回传主窗口。

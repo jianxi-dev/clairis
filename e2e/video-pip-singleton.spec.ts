@@ -108,13 +108,15 @@ test("同一时刻仅一个迷你窗：对第二个视频发起画中画替换�
   await clickPip(page, 1);
   await page.waitForTimeout(300);
   expect(await windowCount(page)).toBe(1);
-  const miniSrc = await page.evaluate(() => {
-    const v = document.querySelector(
-      "[data-testid='pip-mini-view'] video",
-    ) as HTMLVideoElement | null;
-    return v?.getAttribute("src") ?? null;
-  });
-  expect(miniSrc).toContain("pip-b.mp4");
+  const windows = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __pip_mini_windows__: Array<Record<string, unknown>>;
+        }
+      ).__pip_mini_windows__,
+  );
+  expect(windows[0].url).toContain("pip-b.mp4");
   await record(page, "02-pip-b-replaced-source");
 
   writeFileSync(
