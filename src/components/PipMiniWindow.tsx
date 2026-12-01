@@ -27,7 +27,6 @@ export default function PipMiniWindow() {
   });
   const lastProgressRef = useRef(0);
   const progressTimerRef = useRef<number | null>(null);
-  const initialTimeRef = useRef(-1);
 
   const applySource = useCallback((src: PipMiniSource) => {
     setUrl(src.url);
@@ -38,15 +37,24 @@ export default function PipMiniWindow() {
     }
   }, []);
 
+  // 首次装载：按 URL 的 time 恢复起始进度（等元数据就绪再 seek，避免被浏览器丢弃）。
   useEffect(() => {
-    if (initialTimeRef.current < 0) {
-      const params = new URLSearchParams(window.location.search);
-      initialTimeRef.current = Number(params.get("time") ?? "0");
-      if (url) {
-        const video = videoRef.current;
-        if (video) video.currentTime = initialTimeRef.current;
-      }
-    }
+    const video = videoRef.current;
+    if (!video || !url) return;
+    const t = Number(
+      new URLSearchParams(window.location.search).get("time") ?? "0",
+    );
+    if (!Number.isFinite(t) || t <= 0) return;
+    const seek = () => {
+      video.currentTime = t;
+    };
+    if (video.readyState >= 1) seek();
+    else video.addEventListener("loadedmetadata", seek, { once: true });
+    return () => video.removeEventListener("loadedmetadata", seek);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     let unlistenSource: (() => void) | null = null;
     let unlistenClose: (() => void) | null = null;
     void listen<PipMiniSource>("pip-mini-source", (e) => {

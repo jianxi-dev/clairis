@@ -11,6 +11,12 @@ pub struct PipMiniWindowInfo {
     pub count: usize,
 }
 
+/// 迷你窗装载 URL（纯函数，可单测）：视频源百分号编码 + 起始进度。
+pub fn pip_mini_url(url: &str, time: f64) -> String {
+    let encoded = utf8_percent_encode(url, NON_ALPHANUMERIC).to_string();
+    format!("index.html?window=pip-mini&url={encoded}&time={time}")
+}
+
 #[tauri::command]
 pub fn open_pip_mini(
     app: AppHandle,
@@ -28,11 +34,10 @@ pub fn open_pip_mini(
             count: app.webview_windows().len(),
         });
     }
-    let encoded = utf8_percent_encode(&url, NON_ALPHANUMERIC).to_string();
     WebviewWindowBuilder::new(
         &app,
         PIP_MINI_LABEL,
-        WebviewUrl::App(format!("index.html?window=pip-mini&url={encoded}").into()),
+        WebviewUrl::App(pip_mini_url(&url, start).into()),
     )
     .title("")
     .decorations(false)
@@ -61,4 +66,19 @@ pub fn close_pip_mini(app: AppHandle, time: Option<f64>) -> tauri::Result<PipMin
         reused: false,
         count: app.webview_windows().len(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pip_mini_url;
+
+    #[test]
+    fn pip_mini_url_encodes_source_and_time() {
+        let url = pip_mini_url("media:///Users/test/a b.mp4", 12.5);
+        assert!(url.starts_with("index.html?window=pip-mini&url="));
+        assert!(url.contains("&time=12.5"));
+        // 源 URL 被完整编码（空格/斜杠/冒号不裸奔）
+        assert!(!url.contains("media://"));
+        assert!(!url.contains(' '));
+    }
 }
