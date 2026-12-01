@@ -6,6 +6,76 @@
   --art-padding: 12px;
 }
 
+/* 主题色映射（#1946）：Artplayer chrome 默认黑底白字（--art-background-color:#000 /
+   --art-font-color:#fff / --art-widget-background 等），不随应用明/暗主题。
+   在双类选择器上把 Artplayer 内部变量接到 --app-* 语义 token，深浅随 .dark 自动切换。
+   只消费既有 token，不新增像素值。 */
+.art-video-player.art-video-player {
+  /* 播放器底色（视频 letterbox / 音频频谱底） */
+  --art-background-color: var(--app-bg);
+  /* 控制条文字与图标 */
+  --art-font-color: var(--app-text);
+  /* 进度条 / 频谱 / 指示器强调色（Artplayer 用 --art-theme 上色）。
+     Artplayer 初始化时把 option.theme 以内联 style 写到 .art-video-player 上，
+     内联优先级高于样式表，须 !important 反压，否则暗色下停留浅色 accent。 */
+  --art-theme: var(--app-accent) !important;
+  /* 菜单 / 浮层 / 缩略图面板底色 */
+  --art-widget-background: var(--app-surface);
+  /* 进度 tip / notice 内层底色 */
+  --art-tip-background: var(--app-surface);
+  /* 进度条各层：轨道 / 已缓冲 / 高亮；控件悬停态（原为半透明白，浅底上不可见） */
+  --art-progress-color: var(--app-border);
+  --art-loaded-color: var(--app-border-strong);
+  --art-hover-color: var(--app-accent-soft);
+  --art-highlight-color: var(--app-accent-soft);
+  /* 滚动条（原半透明白） */
+  --art-scrollbar-background: var(--app-border);
+  --art-scrollbar-background-hover: var(--app-border-strong);
+}
+
+/* 底部渐变：Artplayer 硬编码 linear-gradient(to top, #000, rgba(0,0,0,0.4), transparent)，
+   浅底上是一条黑带。改为从 --app-bg 起的同形渐变，保持压暗画面底部的可读性。 */
+.art-video-player.art-video-player .art-bottom {
+  background-image: linear-gradient(
+    to top,
+    var(--app-bg),
+    color-mix(in srgb, var(--app-bg) 40%, transparent),
+    transparent
+  );
+}
+
+/* 控制条文字/图标继承语义色（Artplayer 部分节点直接写 color:#fff）。 */
+.art-video-player.art-video-player .art-controls,
+.art-video-player.art-video-player .art-control,
+.art-video-player.art-video-player .art-icon,
+.art-video-player.art-video-player .art-progress,
+.art-video-player.art-video-player .art-notice {
+  color: var(--app-text);
+}
+
+/* 菜单 / 浮层 / 提示：底色走 surface，文字走 --app-text，边框走 --app-border。
+   art-backdrop 态 Artplayer 用 rgba(0,0,0,0.75)!important 硬压，须同特异性 + !important 反压。 */
+.art-video-player.art-video-player .art-contextmenus,
+.art-video-player.art-video-player .art-settings,
+.art-video-player.art-video-player .art-volume-inner,
+.art-video-player.art-video-player .art-control-thumbnails,
+.art-video-player.art-video-player .art-progress-tip,
+.art-video-player.art-video-player.art-backdrop .art-contextmenus,
+.art-video-player.art-video-player.art-backdrop .art-settings,
+.art-video-player.art-video-player.art-backdrop .art-volume-inner {
+  background-color: var(--app-surface) !important;
+  color: var(--app-text);
+  border: 0.0625rem solid var(--app-border);
+}
+
+/* 菜单项悬停：用 accent-soft 而非半透明白。 */
+.art-video-player.art-video-player .art-contextmenu:hover,
+.art-video-player.art-video-player .art-setting-item:hover,
+.art-video-player.art-video-player .art-selector-item:hover {
+  background-color: var(--app-accent-soft);
+  color: var(--app-text);
+}
+
 .art-video-player.art-video-player .art-controls-right {
   align-items: center;
 }
