@@ -142,6 +142,23 @@ export function decideNextIndex(input: NextIndexInput): number {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+/**
+ * 轮次重置探测：一轮播完 = 列表除去当前项后全部已播（即 decideNextIndex 会走重开池）。
+ * 此时须清零已播集合，否则 played 恒为全集、之后每次都走重开分支，一轮内不重复失效。
+ * 单项 / 空列表无可选池，不重置（由 decideNextIndex 兜底返回当前项）。
+ */
+export function shuffleRoundNeedsReset(
+  listLength: number,
+  currentIndex: number,
+  played: ReadonlySet<number>,
+): boolean {
+  if (listLength <= 1) return false;
+  for (let i = 0; i < listLength; i++) {
+    if (i !== currentIndex && !played.has(i)) return false;
+  }
+  return true;
+}
+
 /** 秒 → mm:ss */
 function formatTime(t: number): string {
   const s = Math.max(0, Math.floor(t));
@@ -760,18 +777,39 @@ export default function VideoPlayer({
     }
   }, [showShotNotice]);
 
+  /**
+   * 随机态「取下一项」唯一入口：先探测未播池（排除当前项）是否为空，
+   * 为空则清零本轮已播集合（重开 = 新一轮从空集重跟踪），再取下一项并落回已播。
+   * 上/下一集按钮、N/P 热键、video:ended 三处必须经此，不得各自实现轮次重置。
+   */
+  const pickShuffleNext = useCallback((): number => {
+    const list = playlistRef.current;
+    const played = shufflePlayedRef.current;
+    if (shuffleRoundNeedsReset(list.length, currentIndexRef.current, played)) {
+      shufflePlayedRef.current = new Set();
+    }
+    const base = shufflePlayedRef.current;
+    const next = decideNextIndex({
+      listLength: list.length,
+      currentIndex: currentIndexRef.current,
+      mode: "shuffle",
+      played: base,
+    });
+    shufflePlayedRef.current = new Set(base).add(next);
+    return next;
+  }, []);
+  const pickShuffleNextRef = useRef(pickShuffleNext);
+  useEffect(() => {
+    pickShuffleNextRef.current = pickShuffleNext;
+  }, [pickShuffleNext]);
+
   /** 「取下一项」：三处调用点（上/下一集按钮、N/P 热键、播完连播）共用同一决策。 */
   const nextIndexByMode = useCallback((delta: 1 | -1): number => {
     const list = playlistRef.current;
     if (list.length === 0) return -1;
     const mode = loopRef.current;
     if (mode === "shuffle") {
-      return decideNextIndex({
-        listLength: list.length,
-        currentIndex: currentIndexRef.current,
-        mode: "shuffle",
-        played: shufflePlayedRef.current,
-      });
+      return pickShuffleNext();
     }
     const cur = currentIndexRef.current;
     const base = cur < 0 ? (delta === 1 ? 0 : list.length - 1) : cur + delta;
@@ -1484,14 +1522,7 @@ export default function VideoPlayer({
       }
       if (loopRef.current === "shuffle") {
         if (list.length <= 1) return;
-        const pick = decideNextIndex({
-          listLength: list.length,
-          currentIndex: currentIndexRef.current,
-          mode: "shuffle",
-          played: shufflePlayedRef.current,
-        });
-        shufflePlayedRef.current = new Set(shufflePlayedRef.current).add(pick);
-        void playIndex(pick);
+        void playIndex(pickShuffleNextRef.current());
         return;
       }
       if (loopRef.current === "playlist") {
