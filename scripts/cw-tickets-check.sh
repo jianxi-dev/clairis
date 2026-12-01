@@ -974,10 +974,45 @@ print(" ".join(sorted(found)))
   printf '%s' "$n"
 }
 
+# ---- fast-track 通道（C11 免 spec issue）--------------------------------------
+# 小改动不留 spec issue，C11 改由票面两行自证:
+#   **通道**: fast-track + 「判定证据」行（diff --stat 与数据面 SKIP 原始输出）+ 「**输入对账豁免**: <理由>」行。
+# 为什么要求判定证据: 否则作者只要写一行「通道: fast-track」就能绕开输入对账
+# （1.16.0 的洞 —— 通道声明当时无产物可验，等于自证清白）。
+# 返回 0 = 本条违规已处理并计数（调用方直接 return）；非 fast-track 返回 1 走原逻辑。
+check_c11_fast_track() {
+  local i body viol=0 has_ft=0
+  for i in "${!DRAFT_FILES[@]}"; do
+    body="${D_BODY[$i]}"
+    [[ "$body" == *"**通道**: fast-track"* ]] || continue
+    has_ft=1
+    # 判定证据: 同一票内出现非空的「判定证据: ...」行
+    if ! printf '%s' "$body" | grep -qE '^[[:space:]]*判定证据[[:space:]]*[:：][[:space:]]*[^[:space:]]'; then
+      add_violation "- [C11] ${D_NUM[$i]} 声明 fast-track 但缺判定证据（需贴 git diff --stat 与数据面 SKIP 原始输出）"
+      viol=$((viol + 1))
+    fi
+    if ! printf '%s' "$body" | grep -qE '^[[:space:]]*\*\*输入对账豁免\*\*[[:space:]]*[:：][[:space:]]*[^[:space:]]'; then
+      add_violation "- [C11] ${D_NUM[$i]} 为 fast-track 但缺 \`输入对账豁免: <理由>\`"
+      viol=$((viol + 1))
+    fi
+  done
+  [[ $has_ft -eq 1 ]] || return 1
+  if [[ $viol -eq 0 ]]; then
+    echo "  ✅ fast-track 票免 spec issue（判定证据与豁免均已声明）"
+  else
+    echo "  ❌ ${viol} 项违规" >&2
+  fi
+  return 0
+}
+
 check_c11() {
   echo "==> C11 输入对账（spec issue）"
   if [[ -z "$INPUT_ALIGNMENT_SINCE" ]]; then
     echo "  ⏭ 未配置 INPUT_ALIGNMENT_SINCE，跳过"
+    return
+  fi
+  # fast-track 票自带豁免与判定证据，不需要 spec issue（先于 resolve 判定）
+  if check_c11_fast_track; then
     return
   fi
   local spec_list spec json created verdict viol=0

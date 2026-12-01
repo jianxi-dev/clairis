@@ -25,8 +25,18 @@
 
 to-tickets 流程在本仓库一律发布为 GitHub issue（不使用本地 `.scratch/`），因为 tracker 配置就是 GitHub。
 
+fast-track 票（见 `SKILL.md`「小改动通道」）不建 spec issue / 不进 openspec，**Parent 行写 `无（fast-track）`**，并额外写两行（C11 机检硬要求）：
+
+```markdown
+**通道**: fast-track
+  判定证据: git diff --stat = 1 file changed, 4 insertions, 2 deletions；cw-data-surface.sh pr <基线> 输出 SKIP（diff 路径与数据面零交集）
+**输入对账豁免**: 输入已可直接行为化（改具体数值），不含判断词、无形态未定
+```
+
+判定证据行缺内容、或豁免行缺理由，`cw-tickets-check.sh` 的 C11 都判违规——fast-track 不是自证清白，通道声明必须附原始输出才成立。其余字段不变；`**数据面**:` 写 `无` 并附路径扫描 SKIP 输出作免填证明。
+
 每个 ticket 必须包含：
-- **Parent**：源 spec issue（to-spec 创建的规格票）引用
+- **Parent**：源 spec issue（to-spec 创建的规格票）引用；fast-track 票写 `无（fast-track）`
 - **What to build**：从用户视角描述端到端行为
 - **Acceptance criteria**：具体可验证的 AC 清单（**须满足 QG-1**，见下）
 - **验收锚点**：每条 AC 绑定的机读锚点 id（`conformance.json` 的 `A-<n>.<m>`；含具体期望值 + 来源 + 断言类型）；无锚点或不可断言 → 拒票（见 `quality-gates.md`「规格双形态与验收锚点」）
