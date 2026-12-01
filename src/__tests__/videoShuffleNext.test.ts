@@ -8,7 +8,6 @@ const shuffle = (listLength: number, currentIndex: number, played: number[]) =>
   decideNextIndex({
     listLength,
     currentIndex,
-    mode: "shuffle",
     played: new Set(played),
   });
 
@@ -93,7 +92,6 @@ describe("随机轮次语义（重开 = 新一轮从空集重跟踪）", () => {
     const next = decideNextIndex({
       listLength,
       currentIndex,
-      mode: "shuffle",
       played: base,
     });
     return { next, played: new Set(base).add(next) };
@@ -152,43 +150,12 @@ describe("随机轮次语义（重开 = 新一轮从空集重跟踪）", () => {
   });
 });
 
-describe("decideNextIndex 顺序档", () => {
-  it("列表循环：环绕到下一项", () => {
-    expect(
-      decideNextIndex({
-        listLength: 3,
-        currentIndex: 2,
-        mode: "playlist",
-        played: new Set(),
-      }),
-    ).toBe(0);
-    expect(
-      decideNextIndex({
-        listLength: 3,
-        currentIndex: 0,
-        mode: "playlist",
-        played: new Set(),
-      }),
-    ).toBe(1);
-  });
-
-  it("默认档：同样环绕（既有顺序语义不变）", () => {
-    expect(
-      decideNextIndex({
-        listLength: 3,
-        currentIndex: 1,
-        mode: "none",
-        played: new Set(),
-      }),
-    ).toBe(2);
-  });
-
+describe("decideNextIndex 边界", () => {
   it("空列表返回 -1", () => {
     expect(
       decideNextIndex({
         listLength: 0,
         currentIndex: -1,
-        mode: "shuffle",
         played: new Set(),
       }),
     ).toBe(-1);

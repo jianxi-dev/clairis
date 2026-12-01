@@ -27,7 +27,7 @@
 
 ## Decisions
 
-1. **「取下一项」收敛为单一决策函数**：输入 (当前索引, 列表, 循环模式, 本轮已播集合)，输出下一索引；随机模式从本轮未播池取（排除当前项，一轮播完重开并排除当前）；列表循环环绕；默认模式保持现有「顺序 + 仅视频连播」规则。N/P 热键、上/下一集按钮、`video:ended` 三处共用。随机模式的「上一首」同样从池取（历史无意义，随机即随机）。
+1. **「取下一项」收敛**：**随机池语义**收敛为纯函数 `decideNextIndex`（未播池取、排除当前项、一轮播完重开并排除当前）+ 重置探测 `shuffleRoundNeedsReset`（列表除去当前项后全部已播 = 轮次重开），组件内单一入口 `pickShuffleNext()`（探测→清零→决策→落账）；上/下一集按钮、N/P 热键（经 `nextIndexByMode`）、`video:ended` 三处共用该入口，随机档的「上一首」同样从池取（历史无意义，随机即随机）。**顺序档不进决策函数**：列表循环环绕由 `nextIndexByMode` 既有取模承担、默认模式「顺序 + 仅视频连播」由 `video:ended` 既有规则承担（行为不变，避免无接线的重复抽象）。手动双击列表项经 `playIndex` 落已播集合，保持手动直达语义。
 2. **shuffle 图标进图标表**：替换内联 SVG 为通用交叉箭头 shuffle 形（与其他循环态图标同线宽同盒），注册 `LOOP_ICON_NAME`；随机态不再走 `loopControlSvg` 特判。数据面见下。
 3. **「+」= 弹窗添加文件**：新增 `src/lib/playlistMediaPicker.ts`——`pickMediaPaths(): Promise<string[] | null>`，plugin-dialog `open({ multiple: true, filters: [视频/音频扩展名] })`，返回绝对路径（不 import、不落 assets）。选中路径追加到当前播放列表并随目录键控持久化；重复路径（已在列表）跳过并计入反馈。按钮 title/aria 改「添加文件」。原 `addCurrentToPlaylist` 语义废弃删除（重启后当前视频不在列表的场景由弹窗选文件覆盖）。
 4. **列表项交互状态化**：新增选中索引态（默认无选中）；单击只置选中（高亮行）；双击 `playIndex`。`−` 继续以选中项为目标（现有 `removeSelectedFromPlaylist` 语义微调：优先选中项，无选中时回退当前项——保持「移除当前视频」旧能力不回退）。单击与双击用 250ms 定时器区分（与画面点击模型同款）。

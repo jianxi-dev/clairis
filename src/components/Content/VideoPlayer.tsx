@@ -111,23 +111,16 @@ function loopControlSvg(mode: LoopMode): string {
 export interface NextIndexInput {
   listLength: number;
   currentIndex: number;
-  mode: LoopMode;
   played: ReadonlySet<number>;
 }
 
 /**
- * 统一「取下一项」决策（design D1）：上/下一集按钮、N/P 热键、播完自动连播共用。
- * - 随机：从本轮未播池取，排除当前项；一轮播完重开且排除当前项（不连续同一项）。
- * - 列表循环 / 默认：环绕到下一项（保持既有顺序语义）。
- * - 单集：由 ArtPlayer 内部 loop 处理，不进此函数。
+ * 随机模式「取下一项」决策：从本轮未播池取，排除当前项；一轮播完重开且排除当前项
+ * （不连续同一项）。顺序档由 nextIndexByMode 的环绕与 video:ended 既有规则承担，不在本函数内。
  */
 export function decideNextIndex(input: NextIndexInput): number {
-  const { listLength, currentIndex, mode, played } = input;
+  const { listLength, currentIndex, played } = input;
   if (listLength <= 0) return -1;
-  if (mode !== "shuffle") {
-    if (listLength === 1) return currentIndex < 0 ? 0 : currentIndex;
-    return (currentIndex + 1 + listLength) % listLength;
-  }
   if (listLength === 1) return 0;
   let pool = Array.from({ length: listLength }, (_, i) => i).filter(
     (i) => i !== currentIndex && !played.has(i),
@@ -792,7 +785,6 @@ export default function VideoPlayer({
     const next = decideNextIndex({
       listLength: list.length,
       currentIndex: currentIndexRef.current,
-      mode: "shuffle",
       played: base,
     });
     shufflePlayedRef.current = new Set(base).add(next);
