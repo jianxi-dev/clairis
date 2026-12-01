@@ -327,21 +327,28 @@
     {
       "file": "src/components/Content/VideoPlayer.tsx",
       "value": "rgba(",
-      "context": "i === currentIndex ? \"rgba(99,102,241,0.35)\" : \"transparent\",",
-      "count": 1,
-      "reason": "存量（Q0 冻结）；迁移随 Q2 基件与后续专项"
-    },
-    {
-      "file": "src/components/Content/VideoPlayer.tsx",
-      "value": "#fff",
-      "context": "color: i === currentIndex ? \"#fff\" : \"rgba(255,255,255,0.8)\",",
+      "context": "? \"rgba(99,102,241,0.35)\"",
       "count": 1,
       "reason": "存量（Q0 冻结）；迁移随 Q2 基件与后续专项"
     },
     {
       "file": "src/components/Content/VideoPlayer.tsx",
       "value": "rgba(",
-      "context": "color: i === currentIndex ? \"#fff\" : \"rgba(255,255,255,0.8)\",",
+      "context": "? \"rgba(255,255,255,0.12)\"",
+      "count": 1,
+      "reason": "存量（Q0 冻结）；迁移随 Q2 基件与后续专项"
+    },
+    {
+      "file": "src/components/Content/VideoPlayer.tsx",
+      "value": "#fff",
+      "context": "? \"#fff\"",
+      "count": 2,
+      "reason": "存量（Q0 冻结）；迁移随 Q2 基件与后续专项"
+    },
+    {
+      "file": "src/components/Content/VideoPlayer.tsx",
+      "value": "rgba(",
+      "context": ": \"rgba(255,255,255,0.8)\",",
       "count": 1,
       "reason": "存量（Q0 冻结）；迁移随 Q2 基件与后续专项"
     },
@@ -363,13 +370,6 @@
       "file": "src/components/Content/VideoPlayer.tsx",
       "value": "rgba(",
       "context": "color: !activeSubtitle ? \"#fff\" : \"rgba(255,255,255,0.7)\",",
-      "count": 1,
-      "reason": "存量（Q0 冻结）；迁移随 Q2 基件与后续专项"
-    },
-    {
-      "file": "src/components/Content/VideoPlayer.tsx",
-      "value": "#fff",
-      "context": "? \"#fff\"",
       "count": 1,
       "reason": "存量（Q0 冻结）；迁移随 Q2 基件与后续专项"
     },

@@ -430,6 +430,22 @@ export default function VideoPlayer({
   }, [filePath]);
   const subtitlePosRef = useRef<"bottom" | "top">("bottom");
   const playlistRef = useRef<MediaEntry[]>([]);
+  // 列表选中态（#1908）：单击置选中、双击播放；「−」以选中行为目标。
+  // 默认 -1 = 无选中；与 currentIndex 解耦（当前播放项 ≠ 选中行）。
+  const [selectedIndex, setSelectedIndex] = useState(-1);
+  const selectedIndexRef = useRef(-1);
+  // 单击/双击区分定时器（与画面点击模型同款 250ms）：双击时清掉单击定时器。
+  const rowClickTimer = useRef<number | null>(null);
+  const selectRow = useCallback((i: number) => {
+    selectedIndexRef.current = i;
+    setSelectedIndex(i);
+  }, []);
+  const cancelRowClick = useCallback(() => {
+    if (rowClickTimer.current) {
+      window.clearTimeout(rowClickTimer.current);
+      rowClickTimer.current = null;
+    }
+  }, []);
   const subtitleRef = useRef<MediaEntry[]>([]);
   const allSubsRef = useRef<MediaEntry[]>([]);
   const activeSubtitleRef = useRef("");
@@ -658,6 +674,8 @@ export default function VideoPlayer({
       }
       currentIndexRef.current = idx;
       setCurrentIndex(idx);
+      // 切集即选中：手动双击/N/P/连播后选中行跟随当前项，避免选中态残留旧行。
+      selectRow(idx);
       currentEntryRef.current = list[idx] ?? null;
       saveMediaIndex(list[idx].path);
       applyRate(1);
@@ -698,7 +716,7 @@ export default function VideoPlayer({
         if (list.length > 1) playIndexRef.current(idx + 1);
       }
     },
-    [applyRate, switchTo],
+    [applyRate, selectRow, switchTo],
   );
   useEffect(() => {
     playIndexRef.current = playIndex;
@@ -848,27 +866,37 @@ export default function VideoPlayer({
   }, [applyLoopControl]);
 
   /** 列表变更统一入口：更新本地列表 + 写回派生 state（由 App effect 落盘）。 */
-  const commitPlaylist = useCallback((next: MediaEntry[]) => {
-    const dir = mediaDirOf(filePathRef.current);
-    if (loopRef.current === "shuffle") {
-      // 增删会让索引移位：按 path 重基本轮已播集合，避免随机轮次计数错乱。
-      const playedPaths = new Set(
-        [...shufflePlayedRef.current]
-          .map((i) => playlistRef.current[i]?.path)
-          .filter((p): p is string => !!p),
-      );
-      const playingPath = currentEntryRef.current?.path;
-      if (playingPath) playedPaths.add(playingPath);
-      shufflePlayedRef.current = new Set(
-        next
-          .map((entry, i) => (playedPaths.has(entry.path) ? i : -1))
-          .filter((i) => i >= 0),
-      );
-    }
-    playlistRef.current = next;
-    setPlaylist(next);
-    useStore.getState().setMediaPlaylist(dir, next);
-  }, []);
+  const commitPlaylist = useCallback(
+    (next: MediaEntry[]) => {
+      const dir = mediaDirOf(filePathRef.current);
+      // 选中态随列表增删收敛：按 path 重映射，被移除行的选中态清除。
+      const selPath =
+        selectedIndexRef.current >= 0
+          ? playlistRef.current[selectedIndexRef.current]?.path
+          : undefined;
+      const nextSel = selPath ? next.findIndex((e) => e.path === selPath) : -1;
+      selectRow(nextSel);
+      if (loopRef.current === "shuffle") {
+        // 增删会让索引移位：按 path 重基本轮已播集合，避免随机轮次计数错乱。
+        const playedPaths = new Set(
+          [...shufflePlayedRef.current]
+            .map((i) => playlistRef.current[i]?.path)
+            .filter((p): p is string => !!p),
+        );
+        const playingPath = currentEntryRef.current?.path;
+        if (playingPath) playedPaths.add(playingPath);
+        shufflePlayedRef.current = new Set(
+          next
+            .map((entry, i) => (playedPaths.has(entry.path) ? i : -1))
+            .filter((i) => i >= 0),
+        );
+      }
+      playlistRef.current = next;
+      setPlaylist(next);
+      useStore.getState().setMediaPlaylist(dir, next);
+    },
+    [selectRow],
+  );
 
   /** 「+ 添加当前视频」：已在列表则把它设为当前项，否则追加到末尾。 */
   const addCurrentToPlaylist = useCallback(() => {
@@ -886,17 +914,22 @@ export default function VideoPlayer({
     setCurrentIndex(currentIndexRef.current);
   }, [commitPlaylist]);
 
-  /** 「− 移除选中项」：以 currentIndex 为选中项；移除后当前播放项仍继续。 */
+  /** 「− 移除选中项」：优先选中行；无选中时回退当前播放项（保留旧能力）。 */
   const removeSelectedFromPlaylist = useCallback(() => {
     const list = playlistRef.current;
-    const idx = currentIndexRef.current;
+    let idx = selectedIndexRef.current;
+    if (idx < 0 || idx >= list.length) idx = currentIndexRef.current;
     if (idx < 0 || idx >= list.length) return;
     commitPlaylist(list.filter((_, i) => i !== idx));
-    // 移除的必然是以 currentIndex 选中的当前项：索引归 -1，避免 UI 误把下一行
+    // 移除的若是以 currentIndex 选中的当前项：索引归 -1，避免 UI 误把下一行
     // 高亮成「当前」；currentEntryRef 仍指向被移除项，「+」可重新加回。
-    currentIndexRef.current = -1;
-    setCurrentIndex(-1);
-  }, [commitPlaylist]);
+    // 移除非当前项时 currentIndex 不变，播放不中断。
+    if (idx === currentIndexRef.current) {
+      currentIndexRef.current = -1;
+      setCurrentIndex(-1);
+    }
+    selectRow(-1);
+  }, [commitPlaylist, selectRow]);
 
   const toggleSubtitlePos = useCallback(() => {
     const next = subtitlePosRef.current === "bottom" ? "top" : "bottom";
@@ -1662,6 +1695,7 @@ export default function VideoPlayer({
       thumbVideo.remove();
       if (thumbVideoRef.current === thumbVideo) thumbVideoRef.current = null;
       setThumb(null);
+      if (rowClickTimer.current) window.clearTimeout(rowClickTimer.current);
       art.destroy(false);
       artRef.current = null;
     };
@@ -2065,7 +2099,7 @@ export default function VideoPlayer({
     height: 20,
     lineHeight: "18px",
     padding: 0,
-    border: "1px solid currentColor",
+    border: "none",
     borderRadius: 4,
     background: "transparent",
     color: "inherit",
@@ -2315,7 +2349,19 @@ export default function VideoPlayer({
           {mediaItems.map((item, i) => (
             <div
               key={item.path}
+              data-testid="playlist-item-row"
+              data-selected={i === selectedIndex ? "true" : "false"}
               onClick={() => {
+                // 单击仅置选中（250ms 内无第二次点击才生效）；双击立即播放。
+                cancelRowClick();
+                rowClickTimer.current = window.setTimeout(() => {
+                  rowClickTimer.current = null;
+                  selectRow(i);
+                }, 250);
+              }}
+              onDoubleClick={() => {
+                cancelRowClick();
+                selectRow(i);
                 void playIndex(i);
                 setPopover(null);
               }}
@@ -2326,8 +2372,15 @@ export default function VideoPlayer({
                 padding: "7px 10px",
                 cursor: "pointer",
                 background:
-                  i === currentIndex ? "rgba(99,102,241,0.35)" : "transparent",
-                color: i === currentIndex ? "#fff" : "rgba(255,255,255,0.8)",
+                  i === currentIndex
+                    ? "rgba(99,102,241,0.35)"
+                    : i === selectedIndex
+                      ? "rgba(255,255,255,0.12)"
+                      : "transparent",
+                color:
+                  i === currentIndex || i === selectedIndex
+                    ? "#fff"
+                    : "rgba(255,255,255,0.8)",
               }}
             >
               <span>

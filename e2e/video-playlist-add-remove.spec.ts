@@ -146,6 +146,166 @@ async function loopMode(page: Page): Promise<string> {
   );
 }
 
+/** 列表项行（含名称与图标的整行容器）。 */
+function row(page: Page, i: number) {
+  return page.locator('[data-testid="playlist-item-row"]').nth(i);
+}
+
+test("[#1908] 单击仅选中高亮、双击立即播放（A-2.1/A-2.2）", async ({
+  page,
+}) => {
+  await installMediaStub(page);
+  await boot(page);
+  await setMedia(page);
+  await openFirst(page);
+  await openPlaylist(page);
+
+  // 初始：无选中行；当前项 ep1 有「●」指示。
+  await expect(
+    page.locator('[data-testid="playlist-item-row"][data-selected="true"]'),
+  ).toHaveCount(0);
+
+  // 单击第 2 行（ep2，非当前项）：仅置选中高亮，不触发播放。
+  const before = await savedMediaPath(page);
+  await row(page, 1).click();
+  await expect(row(page, 1)).toHaveAttribute("data-selected", "true");
+  await expect(row(page, 0)).toHaveAttribute("data-selected", "false");
+  // 计算样式：选中行背景非透明，未选中且非当前项的行透明。
+  const selBg = await row(page, 1).evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  const unselBg = await row(page, 2).evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  expect(selBg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(unselBg).toBe("rgba(0, 0, 0, 0)");
+  // paused 不变：单击不切集、不播放。
+  await page.waitForTimeout(350);
+  expect(await savedMediaPath(page)).toBe(before);
+  const pausedAfterClick = await page.evaluate(
+    () => document.querySelector("video")?.paused,
+  );
+  expect(pausedAfterClick).toBe(true);
+  await shot(page, "01-single-click-select");
+
+  // 双击第 3 行（ep3）：立即播放并成为当前项。
+  await row(page, 2).dblclick();
+  await expect
+    .poll(() => savedMediaPath(page), { timeout: 10000 })
+    .toBe(`${DIR}/${EPS[2]}`);
+  // 双击后浮层关闭；重开断言选中态跟随当前项。
+  await page
+    .locator(".art-control[data-name='playlist']")
+    .dispatchEvent("click");
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(3);
+  await expect(row(page, 2)).toHaveAttribute("data-selected", "true");
+  await shot(page, "02-dblclick-play");
+});
+
+test("[#1908] − 移除选中项；无选中回退当前项；非当前项移除不中断（A-2.3）", async ({
+  page,
+}) => {
+  await installMediaStub(page);
+  await boot(page);
+  await setMedia(page);
+  await openFirst(page);
+  await openPlaylist(page);
+
+  // 单击选中第 2 行（非当前项 ep1）。
+  await row(page, 1).click();
+  await expect(row(page, 1)).toHaveAttribute("data-selected", "true");
+
+  // − 移除选中项：ep2 出列，当前播放 ep1 不中断。
+  const playing = await savedMediaPath(page);
+  await page.getByTestId("playlist-remove").click();
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(2);
+  await expect
+    .poll(() => persistedPlaylist(page, DIR), { timeout: 10000 })
+    .toHaveLength(2);
+  const names = await page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid="playlist-item-name"]',
+      ),
+    ).map((el) => el.textContent ?? ""),
+  );
+  expect(names).not.toContain("ep2.mp4");
+  // 当前播放不中断：lastIndex 仍是 ep1。
+  expect(await savedMediaPath(page)).toBe(playing);
+  // 选中态随移除清除：无残留高亮。
+  await expect(
+    page.locator('[data-testid="playlist-item-row"][data-selected="true"]'),
+  ).toHaveCount(0);
+  await shot(page, "03-remove-selected");
+
+  // 无选中时 − 回退移除当前项（ep1）。浮层在点击行后可能因 hover 离开关闭，重开。
+  await page
+    .locator(".art-control[data-name='playlist']")
+    .dispatchEvent("click");
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(2);
+  await page.getByTestId("playlist-remove").click();
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(1);
+  await expect
+    .poll(() => persistedPlaylist(page, DIR), { timeout: 10000 })
+    .toHaveLength(1);
+  const rest = await page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid="playlist-item-name"]',
+      ),
+    ).map((el) => el.textContent ?? ""),
+  );
+  expect(rest).not.toContain("ep1.mp4");
+  // 连续移除到空列表：单击选中最后一项再 −，展示空态文案。
+  await page
+    .locator(".art-control[data-name='playlist']")
+    .dispatchEvent("click");
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(1);
+  await row(page, 0).click();
+  await expect(row(page, 0)).toHaveAttribute("data-selected", "true");
+  await page.getByTestId("playlist-remove").click();
+  await expect(page.getByTestId("playlist-item-name")).toHaveCount(0);
+  await expect(page.getByText("无同目录媒体文件")).toBeVisible();
+});
+
+test("[#1908] 头部 +/− 裸符号：无边框、无背景填充，保留热区与 aria-label（A-3.1/A-3.2）", async ({
+  page,
+}) => {
+  await installMediaStub(page);
+  await boot(page);
+  await setMedia(page);
+  await openFirst(page);
+  await openPlaylist(page);
+
+  const add = page.getByTestId("playlist-add");
+  const remove = page.getByTestId("playlist-remove");
+  await expect(add).toBeVisible();
+  await expect(remove).toBeVisible();
+  await expect(add).toHaveText("+");
+  await expect(remove).toHaveText("−");
+  // 裸符号：border-width 严格 0，background 透明。
+  for (const btn of [add, remove]) {
+    const cs = await btn.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return {
+        borderWidth: s.borderTopWidth,
+        bg: s.backgroundColor,
+        w: el.clientWidth,
+        h: el.clientHeight,
+      };
+    });
+    expect(cs.borderWidth).toBe("0px");
+    expect(cs.bg).toBe("rgba(0, 0, 0, 0)");
+    // 点击热区保留：非零尺寸。
+    expect(cs.w).toBeGreaterThan(0);
+    expect(cs.h).toBeGreaterThan(0);
+  }
+  // 无障碍标签保留。
+  await expect(add).toHaveAttribute("aria-label", "添加当前视频");
+  await expect(remove).toHaveAttribute("aria-label", "移除选中项");
+  await shot(page, "04-bare-buttons");
+});
+
 test("+/− 增删、派生 state 持久化、随机一轮不重复、回顺序无残留", async ({
   page,
 }) => {
@@ -164,7 +324,7 @@ test("+/− 增删、派生 state 持久化、随机一轮不重复、回顺序�
   await expect(remove).toHaveText("−");
   await shot(page, "01-playlist-buttons");
 
-  // − 移除当前选中项（列表首项即当前播放项）
+  // − 移除当前选中项（列表首项即当前播放项；无选中时回退当前项）
   await remove.click();
   await expect(page.getByTestId("playlist-item-name")).toHaveCount(2);
   await expect
@@ -268,7 +428,8 @@ test("+/− 增删、派生 state 持久化、随机一轮不重复、回顺序�
       .dispatchEvent("click");
   }
   await expect(page.getByTestId("playlist-item-name")).toHaveCount(3);
-  await page.locator('[data-testid="playlist-item-name"]').first().click();
+  // 新契约下双击才切集：双击首项让 currentIndex 确定落在列表内。
+  await page.locator('[data-testid="playlist-item-name"]').first().dblclick();
   await page.waitForTimeout(400);
   await page.keyboard.press("Escape");
   await page.mouse.move(600, 200);
