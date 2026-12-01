@@ -18,6 +18,7 @@ if (!rootEl) {
 // Detect which window we're in via URL param
 const urlParams = new URLSearchParams(window.location.search);
 const isOverlay = urlParams.get("window") === "overlay";
+const isPipMini = urlParams.get("window") === "pip-mini";
 // 对照场只在 dev 出现；生产构建不含本分支与 Showcase（2.4 扩为四基件 × 6 态 × 明暗）
 const isShowcase = import.meta.env.DEV && urlParams.has("showcase");
 
@@ -44,6 +45,17 @@ if (isShowcase) {
       </React.StrictMode>,
     );
   });
+} else if (isPipMini) {
+  // PiP mini window: render only the mini video view
+  console.info("[Biaoyue] PiP mini window detected, mounting mini view...");
+  import("./components/PipMiniWindow").then((mod) => {
+    const PipMiniWindow = mod.default;
+    ReactDOM.createRoot(rootEl as HTMLElement).render(
+      <React.StrictMode>
+        <PipMiniWindow />
+      </React.StrictMode>,
+    );
+  });
 } else {
   // Main window: render the full app
   console.info("[Biaoyue] main.tsx loaded, mounting React...");
@@ -58,6 +70,19 @@ if (isShowcase) {
   import("./stores/index").then((mod) => {
     (window as any).__BIAOYUE_MAIN_STORE__ = mod.useStore;
   });
+
+  // Test-only: 把迷你窗视图挂到当前页（生产 no-op），供 e2e 断言窗内 <video>/关闭按钮。
+  (window as any).__biaoyue_mount_pip_mini__ = () => {
+    if (!import.meta.env.DEV) return;
+    if ((window as any).__pip_mini_test_mounted__) return;
+    (window as any).__pip_mini_test_mounted__ = true;
+    const host = document.createElement("div");
+    host.id = "pip-mini-test-host";
+    document.body.appendChild(host);
+    Promise.all([import("./components/PipMiniWindow")]).then(([mod]) => {
+      ReactDOM.createRoot(host).render(React.createElement(mod.default));
+    });
+  };
 
   // Listen for events from the overlay window
   // Wrapped in .then() + .catch() so browser-only tests don't throw

@@ -33,12 +33,13 @@
 
 | 落点 | 位置 | 载体 / 符号 | 判据 |
 |---|---|---|---|
-| 规格 | design-system:§2 | — | pip 图标沿用既有自绘形（尺寸/线宽不变）；迷你窗控制条控件同 §2.1–§2.4 规则 |
-| 存储 | src-tauri/capabilities/default.json | `pip-mini` | `windows` 数组含 `pip-mini`；无新增配置文件与字段 |
-| 校验 | src-tauri/src/lib.rs | 窗口创建守卫 | `pip-mini` 已存在时先关闭再建（单例）；capabilities 加载失败拒绝创建并告警 |
-| 桥接 | src/…（迷你窗桥接层，1.1 建立） | Tauri 定向事件 `pip-mini:*` | 主↔迷你窗事件按 label 定向；多格播放器互不串扰 |
-| 消费 | src/components/Content/VideoPlayer.tsx | pip 控制按钮 | 点击开/关迷你窗；迷你窗打开期间主窗口画面隐藏；`togglePictureInPicture` 调用数严格等于 0 |
-| 回滚 | snapshots/ | `restore_config_snapshot` | 无配置写入；revert PR 一步回滚，回滚前经确认卡确认（窗口为会话态、无持久化，快照机制沿用缺省回落） |
+| 规格 | design-system:§2 | — | pip 图标沿用既有自绘形（尺寸/线宽不变）；迷你窗关闭按钮同 §2.1–§2.4 规则 |
+| 存储 | src-tauri/capabilities/default.json | pip-mini | `windows` 数组含 `pip-mini`；无新增配置文件与字段 |
+| 存储 | src-tauri/src/commands/pip_mini.rs | PIP_MINI_LABEL | 窗口 label 常量（单例键）；创建参数 always_on_top/无装饰 |
+| 校验 | src-tauri/src/commands/pip_mini.rs | get_webview_window | 单例守卫：已存在则复用换源（reused=true）不新建；URL 构造纯函数 `pip_mini_url` 带单测 |
+| 桥接 | src/components/PipMiniWindow.tsx | pip-mini-source | 主→迷你源注入事件（URL + 起始进度）；关闭回传 time |
+| 消费 | src/components/Content/VideoPlayer.tsx | open_pip_mini | pip 按钮/热键 → open/close 命令；主窗画面隐藏/恢复；原生 PiP 调用数严格 0 |
+| 回滚 | snapshots/ | restore_config_snapshot | 无配置写入；revert PR 一步回滚，回滚前经确认卡确认（窗口为会话态、无持久化，快照机制沿用缺省回落） |
 
 ## Risks / Trade-offs
 

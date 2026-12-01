@@ -19,9 +19,9 @@ use commands::directory::{flatten_files, get_file_info, list_media_in_dir, read_
 use commands::file::{
     copy_file_to_clipboard, import_media_bytes, import_media_file, move_file, open_file,
     open_file_direct, open_file_external, pick_folder, read_file_base64, reveal_in_finder,
-    save_as_file,
-    save_binary_as_file, save_file,
+    save_as_file, save_binary_as_file, save_file,
 };
+use commands::pip_mini::{close_pip_mini, open_pip_mini};
 use commands::recent::list_recent_documents;
 use commands::search::search_documents;
 use commands::translate::{stop_translation, translate_text};
@@ -259,6 +259,8 @@ pub fn run() {
             commands::capture::set_overlay_pinned,
             commands::capture::show_overlay_window,
             commands::capture::hide_overlay_window,
+            open_pip_mini,
+            close_pip_mini,
             run_agent_turn,
         ])
         .run(tauri::generate_context!())

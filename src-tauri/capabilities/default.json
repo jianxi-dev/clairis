@@ -1,7 +1,7 @@
 {
   "identifier": "default",
   "description": "Capability for all windows",
-  "windows": ["main", "overlay"],
+  "windows": ["main", "overlay", "pip-mini"],
   "permissions": [
     "core:default",
     "dialog:default",
