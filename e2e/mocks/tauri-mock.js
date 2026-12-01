@@ -24,18 +24,10 @@ window.__TAURI_INTERNALS__ = {
 
 // 事件插件内部登记表（#1474 第 7 项）：@tauri-apps/api/event 的 unlisten 路径
 // 会调用 __TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener，缺了会抛 TypeError。
-// handlers[event] 为 id 数组（真实 Tauri 广播给全部监听器；单值时自动兼容）。
 window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
   unregisterListener: function (event, eventId) {
     var handlers = window.__mock_event_handlers__ || {};
-    var list = handlers[event];
-    if (Array.isArray(list)) {
-      var i = list.indexOf(eventId);
-      if (i >= 0) list.splice(i, 1);
-      if (list.length === 0) delete handlers[event];
-    } else if (list === eventId) {
-      delete handlers[event];
-    }
+    if (handlers[event] === eventId) delete handlers[event];
     delete window["_" + eventId];
   },
 };
@@ -48,17 +40,13 @@ window.__biaoyue_saved_binaries__ = [];
 window.__dragCalls__ = 0;
 window.__mock_emit__ = function (event, payload) {
   var handlers = window.__mock_event_handlers__ || {};
-  var list = handlers[event];
-  var ids = Array.isArray(list) ? list : list != null ? [list] : [];
-  var delivered = false;
-  for (var i = 0; i < ids.length; i++) {
-    var fn = window["_" + ids[i]];
-    if (typeof fn === "function") {
-      fn({ event: event, id: ids[i], payload: payload });
-      delivered = true;
-    }
+  var id = handlers[event];
+  var fn = id ? window["_" + id] : null;
+  if (typeof fn === "function") {
+    fn({ event: event, id: id, payload: payload });
+    return true;
   }
-  return delivered;
+  return false;
 };
 window.__biaoyue_openFile__ = function (path, content, title) {
   if (!window.__biaoyue_store__) return false;
@@ -842,39 +830,14 @@ var DEFAULT_SYSTEM_FONTS = [
 function mockInvoke(cmd, args) {
   if (cmd === "plugin:event|listen" && args) {
     window.__mock_event_handlers__ = window.__mock_event_handlers__ || {};
-    var list = window.__mock_event_handlers__[args.event];
-    if (Array.isArray(list)) {
-      if (list.indexOf(args.handler) < 0) list.push(args.handler);
-    } else if (list != null) {
-      window.__mock_event_handlers__[args.event] = [list, args.handler];
-    } else {
-      window.__mock_event_handlers__[args.event] = args.handler;
-    }
-    // 监听计数桩（#1914）：注册/注销严格配对，e2e 断言迷你窗关闭后无残留。
-    window.__mock_listen_count__ = window.__mock_listen_count__ || { registered: 0, unregistered: 0 };
-    window.__mock_listen_count__.registered += 1;
+    window.__mock_event_handlers__[args.event] = args.handler;
     return args.handler;
-  }
-  if (cmd === "plugin:event|emit" && args) {
-    // 前端 emit 广播给所有监听器（与真实 Tauri 一致）。
-    window.__mock_emit__(args.event, args.payload);
-    return null;
   }
   if (cmd === "plugin:event|unlisten" && args) {
     // 只注销与 eventId 匹配的登记：StrictMode 下 mount→unmount→mount 的
     // 异步 cleanup 不得删掉后注册的新 handler。
     var reg = window.__mock_event_handlers__ || {};
-    var cur = reg[args.event];
-    if (Array.isArray(cur)) {
-      var at = cur.indexOf(args.eventId);
-      if (at >= 0) cur.splice(at, 1);
-      if (cur.length === 0) delete reg[args.event];
-      else if (cur.length === 1) reg[args.event] = cur[0];
-    } else if (cur === args.eventId) {
-      delete reg[args.event];
-    }
-    window.__mock_listen_count__ = window.__mock_listen_count__ || { registered: 0, unregistered: 0 };
-    window.__mock_listen_count__.unregistered += 1;
+    if (reg[args.event] === args.eventId) delete reg[args.event];
     return null;
   }
   var responses = {
@@ -1364,71 +1327,6 @@ function mockInvoke(cmd, args) {
         resolve(cloneJson(generated));
       }, 250);
     });
-  }
-  if (cmd === "open_pip_mini" && args) {
-    // #1913 置顶迷你窗桩：记录窗口创建（label/alwaysOnTop/源 URL/起始进度），
-    // 并维护单例窗口表。真实 OS 窗口在浏览器层不可见，e2e 经此表断言创建/复用。
-    window.__pip_mini_windows__ = window.__pip_mini_windows__ || [];
-    var existing = null;
-    for (var i = 0; i < window.__pip_mini_windows__.length; i++) {
-      if (window.__pip_mini_windows__[i].label === "pip-mini") {
-        existing = window.__pip_mini_windows__[i];
-      }
-    }
-    if (existing) {
-      // 单例：复用既有窗口换源（不新建）
-      existing.url = args.url;
-      existing.time = args.time;
-      existing.ownerId = args.ownerId;
-      existing.playing = args.playing;
-      existing.replaced = (existing.replaced || 0) + 1;
-      window.__mock_emit__("pip-mini-source", {
-        url: args.url,
-        time: args.time,
-        ownerId: args.ownerId,
-        playing: args.playing,
-      });
-      return { reused: true, count: window.__pip_mini_windows__.length };
-    }
-    var win = {
-      label: "pip-mini",
-      alwaysOnTop: true,
-      decorations: false,
-      url: args.url,
-      time: args.time,
-      ownerId: args.ownerId,
-      playing: args.playing,
-      replaced: 0,
-    };
-    window.__pip_mini_windows__.push(win);
-    window.__mock_emit__("pip-mini-open", {
-      url: args.url,
-      time: args.time,
-      ownerId: args.ownerId,
-      playing: args.playing,
-    });
-    window.__mock_emit__("pip-mini-source", {
-      url: args.url,
-      time: args.time,
-      ownerId: args.ownerId,
-      playing: args.playing,
-    });
-    return { reused: false, count: window.__pip_mini_windows__.length };
-  }
-  if (cmd === "close_pip_mini") {
-    window.__pip_mini_windows__ = window.__pip_mini_windows__ || [];
-    var idx = -1;
-    for (var j = 0; j < window.__pip_mini_windows__.length; j++) {
-      if (window.__pip_mini_windows__[j].label === "pip-mini") idx = j;
-    }
-    var closed = null;
-    if (idx >= 0) closed = window.__pip_mini_windows__.splice(idx, 1)[0];
-    window.__mock_emit__("pip-mini-close", {
-      time: args && args.time !== undefined ? args.time : null,
-      ownerId: args && args.ownerId,
-      playing: args && args.playing,
-    });
-    return { closed: !!closed, count: window.__pip_mini_windows__.length };
   }
   if (cmd === "list_media_in_dir") {
     return window.__biaoyue_media__ || [];

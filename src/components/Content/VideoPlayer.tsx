@@ -88,6 +88,17 @@ const LOOP_ICON_NAME: Record<LoopMode, IconName> = {
 // .art-icon 外壳复用 ArtPlayer 原生控件的 36px 尺寸/缩放；内层 svg 保持 22px 与原生一致。
 const PLAYER_ICON_SIZE = 22;
 
+function togglePictureInPicture(video: HTMLVideoElement): void {
+  if (document.pictureInPictureElement === video) {
+    void document.exitPictureInPicture();
+    return;
+  }
+  const pending = document.pictureInPictureElement
+    ? document.exitPictureInPicture()
+    : Promise.resolve();
+  void pending.then(() => video.requestPictureInPicture?.()).catch(() => {});
+}
+
 function controlSvg(name: IconName): string {
   return `<i class="art-icon">${iconSvg(name, PLAYER_ICON_SIZE)}</i>`;
 }
@@ -314,18 +325,6 @@ export default function VideoPlayer({
     left: 0,
     bottom: 0,
   });
-
-  // 置顶迷你窗（#1913）：打开期间主窗画面隐藏、主实例暂停；关闭后恢复并续播到关闭时刻。
-  const [pipMiniOpen, setPipMiniOpen] = useState(false);
-  const pipMiniOpenRef = useRef(false);
-  useEffect(() => {
-    pipMiniOpenRef.current = pipMiniOpen;
-  }, [pipMiniOpen]);
-  const pipMiniTimeRef = useRef(0);
-  // 迷你窗关闭瞬间的播放态：主窗据此恢复（#1914 播放态交接）。
-  const pipMiniPlayingRef = useRef(false);
-  // 播放器实例唯一 id（#1914）：迷你窗事件按 ownerId 定向，多格互不串扰。
-  const pipOwnerIdRef = useRef(`vp-${filePathRef.current}-${Date.now()}`);
 
   const [thumb, setThumb] = useState<{
     left: number;
@@ -1080,118 +1079,6 @@ export default function VideoPlayer({
     });
   }, []);
 
-  // 置顶迷你窗（#1913）：打开 → 隐藏主窗画面 + 暂停主实例；关闭 → 恢复并 seek 回进度。
-  // #1914：打开时把主实例播放态交接给迷你窗（正在播放则迷你窗继续播），关闭时按迷你窗关闭态恢复。
-  const openPipMini = useCallback(() => {
-    const art = artRef.current;
-    if (!art) return;
-    pipMiniTimeRef.current = art.currentTime || 0;
-    const wasPlaying = art.playing;
-    setPipMiniOpen(true);
-    art.pause();
-    pipMiniPlayingRef.current = wasPlaying;
-    void invoke("open_pip_mini", {
-      url: urlRef.current,
-      time: pipMiniTimeRef.current,
-      ownerId: pipOwnerIdRef.current,
-      playing: pipMiniPlayingRef.current,
-    }).catch(() => {});
-  }, []);
-
-  const closePipMini = useCallback(() => {
-    const art = artRef.current;
-    const time = pipMiniTimeRef.current;
-    const playing = pipMiniPlayingRef.current;
-    setPipMiniOpen(false);
-    if (art) {
-      art.currentTime = time;
-      if (playing) void art.play()?.catch?.(() => {});
-    }
-    void invoke("close_pip_mini", {
-      time,
-      ownerId: pipOwnerIdRef.current,
-      playing,
-    }).catch(() => {});
-  }, []);
-
-  const togglePipMini = useCallback(() => {
-    if (pipMiniOpenRef.current) closePipMini();
-    else openPipMini();
-  }, [closePipMini, openPipMini]);
-  const togglePipMiniRef = useRef(togglePipMini);
-  useEffect(() => {
-    togglePipMiniRef.current = togglePipMini;
-  }, [togglePipMini]);
-
-  // 迷你窗打开期间主窗画面隐藏（#1913）：切换播放器根节点 display，
-  // 保留 ArtPlayer 实例与状态（不重建），关闭时恢复。
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    root.style.display = pipMiniOpen ? "none" : "flex";
-  }, [pipMiniOpen]);
-
-  // 迷你窗事件桥（#1913 关闭恢复；#1914 ownerId 定向 + 进度/状态同步）：
-  // 只有发起画中画的属主实例响应，多格播放器互不串扰。
-  useEffect(() => {
-    if (!isTauriEnv()) return;
-    const ownerId = pipOwnerIdRef.current;
-    let cancelled = false;
-    const unlisteners: Array<() => void> = [];
-    const dispose = () => {
-      cancelled = true;
-      while (unlisteners.length) unlisteners.pop()?.();
-    };
-    void import("@tauri-apps/api/event")
-      .then(async ({ listen }) => {
-        const matches = (payloadOwner?: string) => payloadOwner === ownerId;
-        const unClose = await listen<{
-          time?: number;
-          ownerId?: string;
-          playing?: boolean;
-        }>("pip-mini-close", (e) => {
-          if (!matches(e.payload?.ownerId)) return;
-          const time = e.payload?.time ?? pipMiniTimeRef.current;
-          pipMiniTimeRef.current = time;
-          pipMiniPlayingRef.current = e.payload?.playing ?? false;
-          setPipMiniOpen(false);
-          const art = artRef.current;
-          if (art) {
-            art.currentTime = time;
-            if (pipMiniPlayingRef.current) void art.play()?.catch?.(() => {});
-          }
-        });
-        if (cancelled) unClose();
-        else unlisteners.push(unClose);
-        const unProgress = await listen<{ time: number; ownerId?: string }>(
-          "pip-mini-progress",
-          (e) => {
-            if (!matches(e.payload?.ownerId)) return;
-            pipMiniTimeRef.current = e.payload.time;
-            const art = artRef.current;
-            if (art && Math.abs(art.currentTime - e.payload.time) > 0.3) {
-              art.currentTime = e.payload.time;
-            }
-          },
-        );
-        if (cancelled) unProgress();
-        else unlisteners.push(unProgress);
-        // 迷你窗播放态：只记录，不驱动主实例（迷你窗打开期间主实例保持暂停，
-        // #1914 播放态交接在关闭时统一恢复）。
-        const unPlayState = await listen<{
-          playing: boolean;
-          ownerId?: string;
-        }>("pip-mini-play-state", (e) => {
-          if (!matches(e.payload?.ownerId)) return;
-          pipMiniPlayingRef.current = e.payload.playing;
-        });
-        if (cancelled) unPlayState();
-        else unlisteners.push(unPlayState);
-      })
-      .catch(() => {});
-    return dispose;
-  }, []);
-
   // 宽度档：满页面宽度只铺满 webview；全屏再叠加 OS 窗口全屏。
   const applyWidthMode = useCallback(
     (mode: WidthMode) => {
@@ -1296,7 +1183,7 @@ export default function VideoPlayer({
           mounted: function ($control) {
             $control.dataset.name = "pip";
             this.proxy($control, "click", () => {
-              togglePipMiniRef.current();
+              togglePictureInPicture(art.video);
             });
           },
         },
@@ -1634,7 +1521,7 @@ export default function VideoPlayer({
     // 面外增强键（截图/画中画/画面/播放列表/旋转/倍速）保持硬编码。
     art.hotkey.add("KeyS", () => void captureFrame());
     art.hotkey.add("KeyI", () => {
-      togglePipMiniRef.current();
+      togglePictureInPicture(art.video);
     });
     art.hotkey.add("KeyV", () => {
       const btn = visualBtnRef.current;
@@ -2650,7 +2537,6 @@ export default function VideoPlayer({
   return (
     <div
       ref={rootRef}
-      data-testid="video-player-root"
       style={{
         position: "relative",
         display: "flex",
