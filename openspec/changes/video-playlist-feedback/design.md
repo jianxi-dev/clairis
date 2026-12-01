@@ -36,16 +36,19 @@
 
 ## 数据面
 
-> 本批命中信号：图标（shuffle 图标替换、亮度 HUD 图标移除）。+/− 去外框为纯样式、「+」弹窗与单击/双击为交互行为，均无新增配置字段与持久化变更。按 `docs/agents/data-surface.md` 六栏表登记。
+> 本批命中信号：图标（shuffle 图标注册、随机态消费点变更）。+/− 去外框为纯样式、「+」弹窗与单击/双击为交互行为、亮度提示去图标为视图渲染变更（`sunBright` 图标定义保留不动），均无新增配置字段与持久化变更。按 `docs/agents/data-surface.md` 六栏表登记（每行单一符号）。
 
 | 落点 | 位置 | 载体 / 符号 | 判据 |
 |---|---|---|---|
-| 规格 | design-system:§2 | — | 图标尺寸/笔画/成对规则引用 §2.1–§2.4；shuffle 交叉箭头与其他循环态同线宽同盒；亮度提示纯文本无图标 |
-| 存储 | src/components/Content/VideoPlayer.tsx | `LOOP_ICON_NAME.shuffle` / 亮度 HUD 容器 | shuffle 注册进图标表（随机态不再走 `loopControlSvg` 内联分支）；HUD 只含百分比文本节点 |
-| 校验 | e2e/video-feedback.spec.ts（1.1/2.1 建立） | 锚点 A-1.3 / A-5.1 | 随机态图标取自图标表断言；亮度 HUD 图标元素数为 0 |
-| 桥接 | src/components/Content/VideoPlayer.tsx | `loopControlSvg` / HUD 渲染分支 | 随机态消费图标表；HUD 容器样式复用音量提示同构值 |
-| 消费 | src/components/Content/VideoPlayer.tsx | 循环模式按钮 / 亮度提示浮层 | 用户可见：随机图标为通用 shuffle 形；亮度提示与音量提示同构（无图标纯百分比） |
-| 回滚 | snapshots/ | `restore_config_snapshot` | 无配置写入（图标表内变更）；revert PR 一步回滚，快照机制沿用无新增 |
+| 规格 | design-system:§2 | — | 图标尺寸/笔画/成对规则引用 §2.1–§2.4；shuffle 交叉箭头与其他循环态同线宽同盒（22px 盒） |
+| 存储 | src/ui/icons.ts | loopShuffle | 组件图标表登记（通用交叉箭头 shuffle 形，path 逐字锁定） |
+| 存储 | src-tauri/src/resources/icons.default.json | loopShuffle | 数据面默认集合登记（与组件表一致） |
+| 存储 | e2e/mocks/tauri-mock.js | loopShuffle | e2e mock 默认集合与 default.json 同步 |
+| 校验 | src-tauri/src/ai_agent.rs | icons | 面项计数断言随登记更新（136→137，防漏登记） |
+| 校验 | e2e/video-feedback.spec.ts | loopShuffle | e2e 断言随机态渲染注册图标（`data-icon` + path 与 `ICONS.loopShuffle.s` 逐字一致，非内联分支） |
+| 桥接 | src/components/Content/VideoPlayer.tsx | controlSvg | `loopControlSvg` 经 `controlSvg(LOOP_ICON_NAME[mode])` 消费注册图标 |
+| 消费 | src/components/Content/VideoPlayer.tsx | loopShuffle | 随机态取注册图标（内联临时 SVG 分支已删） |
+| 回滚 | snapshots/ | restore_config_snapshot | 无配置写入；revert PR 一步回滚，回滚前经确认卡确认（快照机制沿用缺省回落） |
 
 ## Risks / Trade-offs
 

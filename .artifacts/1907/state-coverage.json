@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "01-shuffle-icon",
+      "screenshot": ".artifacts/1907/01-shuffle-icon.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T04:17:33Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "02-random-next",
+      "screenshot": ".artifacts/1907/02-random-next.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T04:17:33Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "03-random-prev",
+      "screenshot": ".artifacts/1907/03-random-prev.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T04:17:33Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "04-dblclick-direct",
+      "screenshot": ".artifacts/1907/04-dblclick-direct.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T04:17:33Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "05-reshuffle-reset",
+      "screenshot": ".artifacts/1907/05-reshuffle-reset.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T04:17:33Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
