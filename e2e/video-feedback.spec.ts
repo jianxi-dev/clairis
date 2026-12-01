@@ -166,9 +166,14 @@ test("[#1907] 随机态图标注册于图标表（A-1.3）", async ({ page }) =>
   await expect(loopBtn).toHaveAttribute("data-loop-mode", "shuffle");
   const shuffleIcon = page.locator(".art-control[data-name='loop'] svg");
   await expect(shuffleIcon).toHaveAttribute("data-icon", "loopShuffle");
-  // 图标取自图标表：渲染出的 path 与 ICONS.loopShuffle.s 逐字一致（非内联临时形状）。
-  const rendered = await shuffleIcon.locator("path").first().getAttribute("d");
-  expect(rendered).toBe(ICONS.loopShuffle?.s);
+  // 图标取自图标表：渲染出的子路径与 ICONS.loopShuffle 的 parts 逐字一致（非内联临时形状）。
+  const rendered = await shuffleIcon
+    .locator("path")
+    .evaluateAll((els) => els.map((p) => p.getAttribute("d") ?? ""));
+  const expected = (
+    ICONS.loopShuffle?.parts ?? [{ s: ICONS.loopShuffle?.s }]
+  ).flatMap((part) => [part.s, part.d].filter((v): v is string => !!v));
+  expect(rendered).toEqual(expected);
   // 与其他循环态同盒：svg 尺寸 22px。
   const box = await shuffleIcon.boundingBox();
   expect(box).not.toBeNull();
