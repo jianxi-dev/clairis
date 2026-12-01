@@ -70,6 +70,11 @@ describe("shuffleRoundNeedsReset 轮次重置探测", () => {
     expect(shuffleRoundNeedsReset(1, 0, new Set([0]))).toBe(false);
     expect(shuffleRoundNeedsReset(0, -1, new Set())).toBe(false);
   });
+
+  it("当前项已移出列表（-1）：全部项已播才重置", () => {
+    expect(shuffleRoundNeedsReset(3, -1, new Set([0, 1, 2]))).toBe(true);
+    expect(shuffleRoundNeedsReset(3, -1, new Set([0, 1]))).toBe(false);
+  });
 });
 
 describe("随机轮次语义（重开 = 新一轮从空集重跟踪）", () => {
