@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "01-single-click-select",
+      "screenshot": ".artifacts/1908/01-single-click-select.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T05:11:58Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "02-dblclick-play",
+      "screenshot": ".artifacts/1908/02-dblclick-play.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T05:11:58Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "03-remove-selected",
+      "screenshot": ".artifacts/1908/03-remove-selected.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T05:11:58Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "04-bare-buttons",
+      "screenshot": ".artifacts/1908/04-bare-buttons.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-01T05:11:58Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

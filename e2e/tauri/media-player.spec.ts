@@ -178,7 +178,8 @@ test("播放列表切集 → 页签标题同步为新文件名", async ({ page }
   await page.locator(".art-video-player").hover();
   await page.locator(".art-control-playlist").click();
   await page.getByText("clip2.mp4", { exact: true }).waitFor();
-  await page.getByText("clip2.mp4", { exact: true }).click();
+  // 新契约：单击仅置选中，双击才切集（#1908）
+  await page.getByText("clip2.mp4", { exact: true }).dblclick();
 
   await expect(tabTitle).toHaveText("clip2.mp4");
 });
