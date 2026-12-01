@@ -27,7 +27,7 @@
 
 ## Decisions
 
-1. **「取下一项」收敛为单一决策函数**：输入 (当前索引, 列表, 循环模式, 本轮已播集合)，输出下一索引；随机模式从本轮未播池取（排除当前项，一轮播完重开并排除当前）；列表循环环绕；默认模式保持现有「顺序 + 仅视频连播」规则。N/P 热键、上/下一集按钮、`video:ended` 三处共用。随机模式的「上一首」同样从池取（历史无意义，随机即随机）。
+1. **「取下一项」收敛**：**随机池语义**收敛为纯函数 `decideNextIndex`（未播池取、排除当前项、一轮播完重开并排除当前）+ 重置探测 `shuffleRoundNeedsReset`（列表除去当前项后全部已播 = 轮次重开），组件内单一入口 `pickShuffleNext()`（探测→清零→决策→落账）；上/下一集按钮、N/P 热键（经 `nextIndexByMode`）、`video:ended` 三处共用该入口，随机档的「上一首」同样从池取（历史无意义，随机即随机）。**顺序档不进决策函数**：列表循环环绕由 `nextIndexByMode` 既有取模承担、默认模式「顺序 + 仅视频连播」由 `video:ended` 既有规则承担（行为不变，避免无接线的重复抽象）。手动双击列表项经 `playIndex` 落已播集合，保持手动直达语义。
 2. **shuffle 图标进图标表**：替换内联 SVG 为通用交叉箭头 shuffle 形（与其他循环态图标同线宽同盒），注册 `LOOP_ICON_NAME`；随机态不再走 `loopControlSvg` 特判。数据面见下。
 3. **「+」= 弹窗添加文件**：新增 `src/lib/playlistMediaPicker.ts`——`pickMediaPaths(): Promise<string[] | null>`，plugin-dialog `open({ multiple: true, filters: [视频/音频扩展名] })`，返回绝对路径（不 import、不落 assets）。选中路径追加到当前播放列表并随目录键控持久化；重复路径（已在列表）跳过并计入反馈。按钮 title/aria 改「添加文件」。原 `addCurrentToPlaylist` 语义废弃删除（重启后当前视频不在列表的场景由弹窗选文件覆盖）。
 4. **列表项交互状态化**：新增选中索引态（默认无选中）；单击只置选中（高亮行）；双击 `playIndex`。`−` 继续以选中项为目标（现有 `removeSelectedFromPlaylist` 语义微调：优先选中项，无选中时回退当前项——保持「移除当前视频」旧能力不回退）。单击与双击用 250ms 定时器区分（与画面点击模型同款）。
@@ -36,16 +36,19 @@
 
 ## 数据面
 
-> 本批命中信号：图标（shuffle 图标替换、亮度 HUD 图标移除）。+/− 去外框为纯样式、「+」弹窗与单击/双击为交互行为，均无新增配置字段与持久化变更。按 `docs/agents/data-surface.md` 六栏表登记。
+> 本批命中信号：图标（shuffle 图标注册、随机态消费点变更）。+/− 去外框为纯样式、「+」弹窗与单击/双击为交互行为、亮度提示去图标为视图渲染变更（`sunBright` 图标定义保留不动），均无新增配置字段与持久化变更。按 `docs/agents/data-surface.md` 六栏表登记（每行单一符号）。
 
 | 落点 | 位置 | 载体 / 符号 | 判据 |
 |---|---|---|---|
-| 规格 | design-system:§2 | — | 图标尺寸/笔画/成对规则引用 §2.1–§2.4；shuffle 交叉箭头与其他循环态同线宽同盒；亮度提示纯文本无图标 |
-| 存储 | src/components/Content/VideoPlayer.tsx | `LOOP_ICON_NAME.shuffle` / 亮度 HUD 容器 | shuffle 注册进图标表（随机态不再走 `loopControlSvg` 内联分支）；HUD 只含百分比文本节点 |
-| 校验 | e2e/video-feedback.spec.ts（1.1/2.1 建立） | 锚点 A-1.3 / A-5.1 | 随机态图标取自图标表断言；亮度 HUD 图标元素数为 0 |
-| 桥接 | src/components/Content/VideoPlayer.tsx | `loopControlSvg` / HUD 渲染分支 | 随机态消费图标表；HUD 容器样式复用音量提示同构值 |
-| 消费 | src/components/Content/VideoPlayer.tsx | 循环模式按钮 / 亮度提示浮层 | 用户可见：随机图标为通用 shuffle 形；亮度提示与音量提示同构（无图标纯百分比） |
-| 回滚 | snapshots/ | `restore_config_snapshot` | 无配置写入（图标表内变更）；revert PR 一步回滚，快照机制沿用无新增 |
+| 规格 | design-system:§2 | — | 图标尺寸/笔画/成对规则引用 §2.1–§2.4；shuffle 交叉箭头与其他循环态同线宽同盒（22px 盒） |
+| 存储 | src/ui/icons.ts | loopShuffle | 组件图标表登记（通用交叉箭头 shuffle 形，path 逐字锁定） |
+| 存储 | src-tauri/src/resources/icons.default.json | loopShuffle | 数据面默认集合登记（与组件表一致） |
+| 存储 | e2e/mocks/tauri-mock.js | loopShuffle | e2e mock 默认集合与 default.json 同步 |
+| 校验 | src-tauri/src/ai_agent.rs | icons | 面项计数断言随登记更新（136→137，防漏登记） |
+| 校验 | e2e/video-feedback.spec.ts | loopShuffle | e2e 断言随机态渲染注册图标（`data-icon` + path 与 `ICONS.loopShuffle.s` 逐字一致，非内联分支） |
+| 桥接 | src/components/Content/VideoPlayer.tsx | controlSvg | `loopControlSvg` 经 `controlSvg(LOOP_ICON_NAME[mode])` 消费注册图标 |
+| 消费 | src/components/Content/VideoPlayer.tsx | loopShuffle | 随机态取注册图标（内联临时 SVG 分支已删） |
+| 回滚 | snapshots/ | restore_config_snapshot | 无配置写入；revert PR 一步回滚，回滚前经确认卡确认（快照机制沿用缺省回落） |
 
 ## Risks / Trade-offs
 

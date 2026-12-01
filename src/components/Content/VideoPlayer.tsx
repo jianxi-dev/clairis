@@ -77,15 +77,12 @@ const LOOP_LABEL: Record<LoopMode, string> = {
   shuffle: "随机播放",
 };
 
-const LOOP_ICON_NAME: Record<Exclude<LoopMode, "shuffle">, IconName> = {
+const LOOP_ICON_NAME: Record<LoopMode, IconName> = {
   none: "loopNone",
   single: "loopSingle",
   playlist: "loopPlaylist",
+  shuffle: "loopShuffle",
 };
-
-// 随机态不注册进图标表（本票数据面 = 无）：形状由 loopControlSvg 内联生成。
-const SHUFFLE_ICON_PATH =
-  "M4 7h3.2l3 10h3.6 M13.8 7H17l-2.2 3.4 M17 7l-2.2 3.4 M6.2 17H10l2.2-3.4 M10 17l2.2-3.4 M15 13.5h4 M19 13.5l-2-2 M19 13.5l-2 2";
 
 // .art-icon 外壳复用 ArtPlayer 原生控件的 36px 尺寸/缩放；内层 svg 保持 22px 与原生一致。
 const PLAYER_ICON_SIZE = 22;
@@ -106,11 +103,53 @@ function controlSvg(name: IconName): string {
 }
 
 function loopControlSvg(mode: LoopMode): string {
-  if (mode === "shuffle") {
-    return `<i class="art-icon"><svg width="${PLAYER_ICON_SIZE}" height="${PLAYER_ICON_SIZE}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${SHUFFLE_ICON_PATH}"/></svg></i>`;
-  }
   const svg = controlSvg(LOOP_ICON_NAME[mode]);
   return mode === "none" ? svg.replace("<i ", '<i style="opacity:0.45" ') : svg;
+}
+
+/** 「取下一项」决策的输入：随机池语义只依赖长度与已播集合，故收敛为纯数据。 */
+export interface NextIndexInput {
+  listLength: number;
+  currentIndex: number;
+  played: ReadonlySet<number>;
+}
+
+/**
+ * 随机模式「取下一项」决策：从本轮未播池取，排除当前项；一轮播完重开且排除当前项
+ * （不连续同一项）。顺序档由 nextIndexByMode 的环绕与 video:ended 既有规则承担，不在本函数内。
+ */
+export function decideNextIndex(input: NextIndexInput): number {
+  const { listLength, currentIndex, played } = input;
+  if (listLength <= 0) return -1;
+  if (listLength === 1) return 0;
+  let pool = Array.from({ length: listLength }, (_, i) => i).filter(
+    (i) => i !== currentIndex && !played.has(i),
+  );
+  if (pool.length === 0) {
+    // 一轮播完：排除当前项重开一轮，避免连续两次同一首。
+    pool = Array.from({ length: listLength }, (_, i) => i).filter(
+      (i) => i !== currentIndex,
+    );
+  }
+  if (pool.length === 0) return currentIndex;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+/**
+ * 轮次重置探测：一轮播完 = 列表除去当前项后全部已播（即 decideNextIndex 会走重开池）。
+ * 此时须清零已播集合，否则 played 恒为全集、之后每次都走重开分支，一轮内不重复失效。
+ * 单项 / 空列表无可选池，不重置（由 decideNextIndex 兜底返回当前项）。
+ */
+export function shuffleRoundNeedsReset(
+  listLength: number,
+  currentIndex: number,
+  played: ReadonlySet<number>,
+): boolean {
+  if (listLength <= 1) return false;
+  for (let i = 0; i < listLength; i++) {
+    if (i !== currentIndex && !played.has(i)) return false;
+  }
+  return true;
 }
 
 /** 秒 → mm:ss */
@@ -613,6 +652,10 @@ export default function VideoPlayer({
       const list = playlistRef.current;
       if (!art || list.length === 0) return;
       const idx = ((i % list.length) + list.length) % list.length;
+      // 随机模式：切集即落本轮已播（手动双击列表项同样计入，否则会被再选到）。
+      if (loopRef.current === "shuffle") {
+        shufflePlayedRef.current = new Set(shufflePlayedRef.current).add(idx);
+      }
       currentIndexRef.current = idx;
       setCurrentIndex(idx);
       currentEntryRef.current = list[idx] ?? null;
@@ -726,6 +769,48 @@ export default function VideoPlayer({
       showShotNotice("剪贴板不可用，已下载截图");
     }
   }, [showShotNotice]);
+
+  /**
+   * 随机态「取下一项」唯一入口：先探测未播池（排除当前项）是否为空，
+   * 为空则清零本轮已播集合（重开 = 新一轮从空集重跟踪），再取下一项并落回已播。
+   * 上/下一集按钮、N/P 热键、video:ended 三处必须经此，不得各自实现轮次重置。
+   */
+  const pickShuffleNext = useCallback((): number => {
+    const list = playlistRef.current;
+    const played = shufflePlayedRef.current;
+    if (shuffleRoundNeedsReset(list.length, currentIndexRef.current, played)) {
+      shufflePlayedRef.current = new Set();
+    }
+    const base = shufflePlayedRef.current;
+    const next = decideNextIndex({
+      listLength: list.length,
+      currentIndex: currentIndexRef.current,
+      played: base,
+    });
+    shufflePlayedRef.current = new Set(base).add(next);
+    return next;
+  }, []);
+  const pickShuffleNextRef = useRef(pickShuffleNext);
+  useEffect(() => {
+    pickShuffleNextRef.current = pickShuffleNext;
+  }, [pickShuffleNext]);
+
+  /** 「取下一项」：三处调用点（上/下一集按钮、N/P 热键、播完连播）共用同一决策。 */
+  const nextIndexByMode = useCallback((delta: 1 | -1): number => {
+    const list = playlistRef.current;
+    if (list.length === 0) return -1;
+    const mode = loopRef.current;
+    if (mode === "shuffle") {
+      return pickShuffleNext();
+    }
+    const cur = currentIndexRef.current;
+    const base = cur < 0 ? (delta === 1 ? 0 : list.length - 1) : cur + delta;
+    return ((base % list.length) + list.length) % list.length;
+  }, []);
+  const nextIndexByModeRef = useRef(nextIndexByMode);
+  useEffect(() => {
+    nextIndexByModeRef.current = nextIndexByMode;
+  }, [nextIndexByMode]);
 
   /** 把循环态写到按钮 dataset：e2e 与无障碍语义共用同一来源。 */
   const applyLoopControl = useCallback((mode: LoopMode) => {
@@ -1018,7 +1103,7 @@ export default function VideoPlayer({
           mounted: function ($control) {
             $control.dataset.name = "prev";
             this.proxy($control, "click", () => {
-              void playIndex(currentIndexRef.current - 1);
+              void playIndex(nextIndexByModeRef.current(-1));
             });
           },
         },
@@ -1031,7 +1116,7 @@ export default function VideoPlayer({
           mounted: function ($control) {
             $control.dataset.name = "next";
             this.proxy($control, "click", () => {
-              void playIndex(currentIndexRef.current + 1);
+              void playIndex(nextIndexByModeRef.current(1));
             });
           },
         },
@@ -1377,12 +1462,12 @@ export default function VideoPlayer({
       const [nextCode, prevCode] = binding.codes;
       if (nextCode !== undefined) {
         art.hotkey.add(nextCode, () => {
-          void playIndex(currentIndexRef.current + 1);
+          void playIndex(nextIndexByModeRef.current(1));
         });
       }
       if (prevCode !== undefined) {
         art.hotkey.add(prevCode, () => {
-          void playIndex(currentIndexRef.current - 1);
+          void playIndex(nextIndexByModeRef.current(-1));
         });
       }
     }
@@ -1429,18 +1514,7 @@ export default function VideoPlayer({
       }
       if (loopRef.current === "shuffle") {
         if (list.length <= 1) return;
-        const played = shufflePlayedRef.current;
-        let pool = list.map((_, i) => i).filter((i) => !played.has(i));
-        if (pool.length === 0) {
-          // 一轮播完：排除当前项重开一轮，避免连续两次同一首。
-          played.clear();
-          pool = list
-            .map((_, i) => i)
-            .filter((i) => i !== currentIndexRef.current);
-        }
-        const pick = pool[Math.floor(Math.random() * pool.length)];
-        played.add(pick);
-        void playIndex(pick);
+        void playIndex(pickShuffleNextRef.current());
         return;
       }
       if (loopRef.current === "playlist") {
