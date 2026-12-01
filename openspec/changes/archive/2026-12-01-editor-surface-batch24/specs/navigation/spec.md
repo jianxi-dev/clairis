@@ -72,3 +72,88 @@
 
 - **WHEN** 用户查看页签名信息窗
 - **THEN** 文件名与完整路径的计算 `text-align` SHALL 为 `left`
+
+#### Scenario: 右键菜单添加字段
+
+- **WHEN** 用户右键某页签并点击「添加字段」
+- **THEN** 该页签文档的字段调色板 SHALL 打开、菜单 SHALL 关闭；无 frontmatter 的文档同样可用
+
+#### Scenario: 页签生命周期
+
+- **WHEN** 用户在一格内按 ⌘T 两次再按 ⌘W 至最后一签关闭
+- **THEN** 该格经历 1→2→3→2→1→0 个页签，最后一签关闭时格被删除且兄弟扩展
+
+#### Scenario: ⋯ 菜单项
+
+- **WHEN** 用户点开格头 ⋯ 菜单
+- **THEN** 菜单 SHALL 渲染恰好 7 项且每项带图标，不出现全屏项
+
+#### Scenario: 双击改名
+
+- **WHEN** 用户双击某页签的标题文字并输入新名称后回车
+- **THEN** 该页签标题 SHALL 更新为新名称，文件路径 SHALL 不变
+
+#### Scenario: Esc 取消改名
+
+- **WHEN** 用户双击进入改名后按 Esc
+- **THEN** 页签标题 SHALL 保持原值
+
+#### Scenario: 选中页签无描边
+
+- **WHEN** 某页签处于选中态
+- **THEN** 该页签的计算 `outline-width` SHALL 为 0px，且 SHALL NOT 绘制下划线或外框线；其文字颜色 SHALL 与未选中页签不同（未选中为次级色）
+
+#### Scenario: 页签区无重复底边
+
+- **WHEN** 审查页签容器与所在栏目的底边
+- **THEN** 页签容器的 `border-bottom-width` SHALL 为 0px，底边 SHALL 只由栏目容器绘制一次
+
+#### Scenario: 右键菜单每项带图标
+
+- **WHEN** 用户在页签上唤出右键菜单
+- **THEN** 菜单中每个可点击项 SHALL 各含一个图标节点
+
+#### Scenario: 页签名信息窗
+
+- **WHEN** 用户把指针悬停在页签名上
+- **THEN** SHALL 出现含文件名、完整路径与最近保存时间的下拉信息窗；点击路径某层 SHALL 在文件管理器中定位该层
+
+#### Scenario: 信息窗为 8px 圆角矩形且文件名换行
+
+- **WHEN** 页签名信息窗展开
+- **THEN** 其计算 `border-radius` SHALL 为 8px（容差 ±1px）；文件名行的 `white-space` SHALL NOT 为 `nowrap`，超长文件名 SHALL 换行显示且 SHALL NOT 溢出信息窗
+
+#### Scenario: 页签空白处拖动窗口
+
+- **WHEN** 用户在页签条空白处按下并移动超过阈值
+- **THEN** 窗口位置 SHALL 变化；在页签或按钮区域按下 SHALL NOT 触发窗口拖动
+
+#### Scenario: 信息窗宽度取 token
+
+- **WHEN** 页签名信息窗展开
+- **THEN** 其计算宽度 SHALL 等于 `--tab-info-width` 的当前值，SHALL NOT 使用硬编码像素值
+
+#### Scenario: 窗格变窄时页签等比收缩
+
+- **WHEN** 用户在多页签栏目内收窄窗格（或窗口）使页签条可用宽度变小
+- **THEN** 各页签宽度 SHALL 按可用宽度同比缩小（收缩比例一致），相邻页签间距 SHALL 保持 32px，页签之间 SHALL NOT 互相覆盖，页签条 SHALL NOT 溢出容器；标题在收缩后的宽度内以省略号收尾
+
+#### Scenario: 复制成功悬浮提示
+
+- **WHEN** 用户点击「复制路径」或「复制文件」成功
+- **THEN** SHALL 出现锚定该按钮的悬浮 toast，其为圆角胶囊、约 2000ms 后自动消失、SHALL NOT 阻挡指针交互；信息窗内 SHALL NOT 出现行内成功文本
+
+#### Scenario: 短页签按实际宽度显示
+
+- **WHEN** 页签标题内容宽小于收缩保底（如两字符文件名）
+- **THEN** 页签 SHALL 按内容实际宽度显示，SHALL NOT 被撑到 96px 保底宽
+
+#### Scenario: 单页签不顶满页签条
+
+- **WHEN** 页签条内只有一个页签
+- **THEN** 页签 SHALL 以其内容宽度（不超过 `--tab-max-width`）显示，页签条剩余空间 SHALL 保持为空白拖窗区，SHALL NOT 被页签铺满
+
+#### Scenario: 扩展名不可编辑
+
+- **WHEN** 用户双击页签标题进入就地重命名输入态
+- **THEN** 输入框 SHALL 只承载文件主名，扩展名 SHALL 以只读后缀呈现且 SHALL NOT 可编辑；提交后页签标题 SHALL 仍以原扩展名（`.md` / `.markdown` / `.txt`）结尾，文件路径 SHALL 不变

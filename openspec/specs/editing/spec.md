@@ -301,6 +301,10 @@ editing 域定义标月桌面端的基础编辑能力：阅读/源码模式切�
 
 **层级标识**：每个大纲项 SHALL 持有层级标识节点（`H{n}` 徽标）；标识默认隐藏，仅鼠标悬入的那一项 SHALL 显示其标识，其余项标识 SHALL 保持隐藏。标识颜色 SHALL 取比次级文字色更浅一档的语义色（`docs/design/system/spec.md` §6），SHALL NOT 与标题文字抢眼。**拖动大纲条目时 SHALL 渲染插入位置指示条**（落点指示条，随指针位置实时移动，松手后消失），SHALL NOT 只渲染 ghost / 占位轨迹；松手后正文顺序 SHALL 按新大纲顺序同步（编辑/预览均生效），SHALL NOT 只改显示顺序而正文不动。点击大纲项 SHALL 把内容区滚动到对应标题：编辑/源码模式按文档行号定位并置于视口顶部，预览模式按标题元素滚到容器顶部。切换页签或编辑模式后，浮层 SHALL 只反映当前页签的标题。
 
+**滚动高亮**：正文滚动时，大纲 SHALL 自动高亮当前视口顶部的标题（编辑/源码订阅 CM6 viewport，预览订阅滚动容器），当前项 `data-current` SHALL 为 `true`；该高亮 SHALL 与点击跳转的高亮同一状态。
+
+**级别字体**：每个大纲项的计算 `font-family` SHALL 等于该级别对应的标题字体变量值（`--heading-h{n}-font`，未配置回落 `--type-font-sans`）；SHALL NOT 使用 `inherit`。
+
 #### Scenario: 大纲按钮与栏目操作区右缘对齐
 
 - **WHEN** 测量大纲入口按钮右缘与栏目头「更多操作」按钮右缘
@@ -365,6 +369,16 @@ editing 域定义标月桌面端的基础编辑能力：阅读/源码模式切�
 
 - **WHEN** 用户拖动一个大纲条目到新的层级位置
 - **THEN** 拖动期间 SHALL 出现插入位置指示条并随指针移动；松手后指示条消失，正文顺序 SHALL 与新大纲顺序一致（状态往返可验证）
+
+#### Scenario: 滚动高亮当前标题
+
+- **WHEN** 用户滚动正文使视口顶部进入第二个标题
+- **THEN** 大纲中第二个标题项的 `data-current` SHALL 为 `true`，其余项 SHALL 为 `false`
+
+#### Scenario: 大纲项按级别用标题字体
+
+- **WHEN** 用户为 H2 配置标题字体 B 并打开大纲
+- **THEN** 二级标题项的计算 `font-family` SHALL 等于 `--heading-h2-font` 的值（即字体 B），SHALL NOT 为 `inherit`
 
 ### Requirement: E-14 浮层定位：最短路径为默认，最优与统一优先
 

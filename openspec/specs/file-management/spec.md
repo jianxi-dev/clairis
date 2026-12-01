@@ -146,6 +146,22 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 控制条 SHALL 采用控制高度 38px、图标盒 24px、自绘图标 22px；右侧按钮 SHALL 统一 38×38 命中盒。倍速主控件与二级每档 SHALL 使用同一表盘几何，仅指针角度不同。全屏按钮 SHALL 使用与画中画相同线宽、相同尺寸的自绘图标。时间戳笔记图标 SHALL 与截图图标等高；播放列表图标底部 SHALL 与画面图标底部对齐。
 
+**画面按钮图标**：「画面」按钮 SHALL 使用「显示器 + 播放三角」图形（`design-system:§2`），SHALL NOT 使用旧图形；`ui/icons.ts` 与 `icons.default.json` 两套源 SHALL 同步。
+
+**亮度指示**：左半调亮度时 SHALL 在画面左上角显示与音量指示同构的亮度指示浮层（图标与音量不同），约 1.5–2s 后淡出。
+
+**对比度**：画面调整面板亮度下滑块下 SHALL 提供对比度滑块（60%–160%，默认 100%），作用 `filter: contrast(...)`，与亮度滤镜组合。
+
+**点击模型**：单击画面 SHALL 切换控制条显隐（SHALL NOT 切换播放/暂停）；右键画面 SHALL 切换播放/暂停；双击画面 SHALL 进入全屏且 SHALL NOT 触发暂停；右键菜单 SHALL NOT 出现。独立视频页签与 MD 内嵌视频 SHALL 共用同一点击模型。
+
+**播放列表增删与随机**：播放列表头部右侧 SHALL 提供「+ 添加当前视频」与「− 移除选中项」；列表可增删并持久化到派生 state（SHALL NOT 写进 config）。循环控件 SHALL 提供随机态：开启后下一首 SHALL 为随机选择，一轮内不重复。
+
+**独立页签全屏**：独立视频页签的控制条 SHALL 提供全屏按钮，点击后 SHALL 进入全屏态。**宽度档（满页面宽度）SHALL 仅 MD 内嵌视频上下文提供**；本条款取代 batch20 C-6 delta 的「独立视频页签 SHALL NOT 显示『全屏』与『满页面宽度』图标；这两项能力 SHALL 仅在 MD 内嵌视频上下文提供」（该行自本 change 起 superseded）。
+
+**embedded 统一**：MD 内嵌视频与悬浮小窗 SHALL 统一挂 `VideoPlayer`（ArtPlayer）的 embedded 分支（`embedded=true`），共享菜单 / 全屏 / 播放列表 / 字幕 / 续播；生产 SHALL NOT 存在无 `embedded=true` 的 MD 内嵌挂载。悬浮小窗 SHALL 显示当前播放源并在当前播放位置续播，SHALL NOT 使用捕获 url 只取首帧。
+
+**自绘置顶迷你窗**：画中画 SHALL 为自绘置顶迷你窗，窗内进度条可拖动并 seek、可播放/暂停；浏览器原生 PiP 调用 SHALL NOT 触发。若平台原生 PiP 不支持窗内拖动进度，应用 SHALL 以自绘迷你窗承载该能力。
+
 二级菜单 SHALL 在 hover 时显示、移出 180ms 后隐藏，网页全屏态可用。截图 SHALL 写入剪贴板并在按钮上方提示。快捷键 SHALL 覆盖截图、画中画、画面、播放列表、循环、倍速、旋转、字幕、时间戳笔记、快捷键说明，并出现在总览「媒体」家族。
 
 #### Scenario: 第二栏打开视频不影响第一栏
@@ -228,6 +244,61 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 - **WHEN** 用户在分栏中把比例拖到 90%
 - **THEN** 播放器渲染尺寸 SHALL 随之适配格内容区并保持宽高比
 
+#### Scenario: 独立页签恢复全屏
+
+- **WHEN** 用户在独立视频页签点击控制条的全屏按钮
+- **THEN** 播放器 SHALL 进入全屏态；`embedded` gate SHALL NOT 拦截独立页签的全屏控制
+
+#### Scenario: 宽度档仍内嵌专属
+
+- **WHEN** 用户在独立视频页签查看控制条
+- **THEN** SHALL NOT 出现「满页面宽度」档；该档 SHALL 仅在 MD 内嵌视频上下文提供
+
+#### Scenario: 播放列表增删
+
+- **WHEN** 用户点击播放列表头部「+」
+- **THEN** 当前视频 SHALL 入列；点击「−」SHALL 移除选中项；列表状态 SHALL 持久化到派生 state
+
+#### Scenario: 随机播放
+
+- **WHEN** 用户开启随机态并播放到列表末尾前
+- **THEN** 下一首 SHALL 为随机选择，且一轮内不重复
+
+#### Scenario: 单击显隐控制条
+
+- **WHEN** 用户单击视频画面
+- **THEN** 控制条显隐 SHALL 切换，SHALL NOT 切换播放/暂停
+
+#### Scenario: 右键播放暂停、双击全屏
+
+- **WHEN** 用户右键视频画面
+- **THEN** 播放/暂停 SHALL 切换；双击画面 SHALL 进入全屏且 SHALL NOT 触发暂停；右键菜单节点数 SHALL 为 0
+
+#### Scenario: 亮度指示
+
+- **WHEN** 用户在画面左半用触控板双指上下滑动调亮度
+- **THEN** 左上角 SHALL 出现亮度指示浮层，约 1.5–2s 后淡出
+
+#### Scenario: 对比度滑条
+
+- **WHEN** 用户打开画面调整面板
+- **THEN** 亮度下滑块下 SHALL 存在对比度滑块（60%–160%，默认 100%），拖动后画面 `filter` SHALL 含 `contrast(...)`
+
+#### Scenario: 画面按钮图标
+
+- **WHEN** 用户查看控制条「画面」按钮
+- **THEN** 其图标 SHALL 为「显示器 + 播放三角」图形
+
+#### Scenario: 悬浮窗与 MD 内嵌统一 embedded
+
+- **WHEN** 用户打开悬浮小窗或 MD 内嵌视频
+- **THEN** 两处 SHALL 挂 `VideoPlayer` 且 `embedded=true`，具备菜单 / 全屏 / 播放列表 / 字幕 / 续播
+
+#### Scenario: 自绘置顶迷你窗可拖进度
+
+- **WHEN** 用户进入画中画
+- **THEN** 画中画 SHALL 为自绘置顶迷你窗，窗内进度条可拖动并 seek；浏览器原生 PiP 调用 SHALL NOT 触发
+
 ### Requirement: 视频控件修正（第十一批）
 
 视频快捷键、播放列表与字幕面板 SHALL NOT 显示右上角关闭按钮。倍速菜单宽度 SHALL 为原宽度的三分之二；倍速档位图标在悬停时 SHALL 保持与刻度弧相同颜色。旋转按钮每次点击 SHALL 让画面逆时针旋转 90°。
@@ -249,7 +320,7 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 ### Requirement: C-16 页签右键菜单与文件移动
 
-页签右键菜单 SHALL 在既有分隔线下方提供「复制路径」与「移动到…」两项；栏目「更多」菜单 SHALL NOT 再包含「复制路径」。「复制路径」SHALL 把当前文件的绝对路径写入剪贴板；未落盘页签 SHALL 提示无路径可复制。「移动到…」SHALL 打开目录选择，把当前文件移动到所选目录，成功后 SHALL 更新页签的文件路径与资源注册，失败 SHALL 保持原路径并提示错误。目标目录已存在同名文件时 SHALL 追加序号避免覆盖。
+页签右键菜单 SHALL 在既有分隔线下方提供「复制路径」「复制文件」与「移动到…」三项；栏目「更多」菜单 SHALL NOT 再包含「复制路径」。「复制路径」SHALL 把当前文件的绝对路径写入剪贴板；未落盘页签 SHALL 提示无路径可复制。「复制文件」SHALL 把当前文件本身写入系统剪贴板（复用既有 `copy_file_to_clipboard` 能力），仅 macOS 渲染；SHALL NOT 落盘新文件、SHALL NOT 新增 Rust 命令；未落盘页签 SHALL 提示无文件可复制。「移动到…」SHALL 打开目录选择，把当前文件移动到所选目录，成功后 SHALL 更新页签的文件路径与资源注册，失败 SHALL 保持原路径并提示错误。目标目录已存在同名文件时 SHALL 追加序号避免覆盖。
 
 #### Scenario: 栏目菜单移除复制路径
 
@@ -259,12 +330,22 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 #### Scenario: 页签右键菜单分隔线下方含两项
 
 - **WHEN** 用户右键点击一个已保存文件的页签
-- **THEN** 菜单 SHALL 在分隔线下方依次包含「复制路径」与「移动到…」
+- **THEN** 菜单 SHALL 在分隔线下方依次包含「复制路径」「复制文件」与「移动到…」（原两项基础新增「复制文件」）
 
 #### Scenario: 复制路径写入剪贴板
 
 - **WHEN** 用户对 `/Users/test/a.md` 的页签点击「复制路径」
 - **THEN** 剪贴板内容 SHALL 严格等于 `/Users/test/a.md`
+
+#### Scenario: 复制文件到剪贴板
+
+- **WHEN** 用户对一个已保存文件的页签点击「复制文件」（macOS）
+- **THEN** 系统剪贴板 SHALL 含该文件的文件引用（可在访达粘贴出该文件），磁盘 SHALL NOT 新增文件
+
+#### Scenario: 未落盘页签复制文件
+
+- **WHEN** 用户对尚未保存的页签点击「复制文件」
+- **THEN** 应用 SHALL 提示无文件可复制，SHALL NOT 写入空引用
 
 #### Scenario: 移动到其他文件夹
 
