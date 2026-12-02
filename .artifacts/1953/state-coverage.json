@@ -27,6 +27,20 @@
       "assertion": "passed",
       "recorded_at": "2026-12-02T07:46:46Z",
       "runner": "mason@MMBP"
+    },
+    {
+      "state": "05-thumb-tip-hidden",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1953/05-thumb-tip-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T08:34:11Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "06-dark-thumb-tip-hidden",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1953/06-dark-thumb-tip-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T08:34:12Z",
+      "runner": "mason@MMBP"
     }
   ]
 }
