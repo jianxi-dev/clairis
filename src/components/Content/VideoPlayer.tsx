@@ -1724,10 +1724,11 @@ export default function VideoPlayer({
 
     // ArtPlayer 的 autoSize 只跟随 window resize；分栏拖拽与格全屏改的是容器尺寸，
     // 不触发 window resize，画面会停在旧比例。容器自身的尺寸变化必须回到同一条重排入口。
-    // 取 rect.width 而非 clientWidth：后者取整且含滚动条，窄档阈值（720/560）附近会差一档。
+    // 判档取 $player（按钮所在）而非 container：上下分栏只压高度、内容区宽度不变，
+    // autoSize 把 $player 按视频比例压窄（#1942），量 container 会漏掉这一态。
     const applyCompact = (): void => {
-      const w = container.getBoundingClientRect().width;
       const player = art.template.$player;
+      const w = player.getBoundingClientRect().width;
       player.classList.toggle("vp-compact", w < 720);
       player.classList.toggle("vp-ultra", w < 560);
     };

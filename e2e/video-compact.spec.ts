@@ -186,6 +186,65 @@ test("分栏收窄视频格时控件盒同步降级（#1942）", async ({ page }
   expect(compact?.playerWidth).toBeLessThan(base?.playerWidth ?? 0);
 });
 
+test("上下分栏收窄视频格时控件盒同步降级（#1942 col）", async ({ page }) => {
+  await openMedia(page, "/tmp/movies/ep1.mp4");
+  await withRealVideo(page);
+
+  const measure = () =>
+    page.evaluate(() => {
+      const players = Array.from(
+        document.querySelectorAll(".art-video-player"),
+      ) as HTMLElement[];
+      const player = players.find((el) => el.getBoundingClientRect().width > 0);
+      if (!player) return null;
+      const pr = player.getBoundingClientRect();
+      const controls = Array.from(
+        player.querySelectorAll(".art-control"),
+      ) as HTMLElement[];
+      const clipped = controls.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left < pr.left - 1 || r.right > pr.right + 1;
+      }).length;
+      const firstControl = player.querySelector(
+        ".art-controls-right .art-control",
+      ) as HTMLElement | null;
+      return {
+        className: player.className,
+        clipped,
+        controlBox: firstControl
+          ? Math.round(firstControl.getBoundingClientRect().width)
+          : -1,
+        playerWidth: Math.round(pr.width),
+      };
+    });
+
+  const base = await measure();
+  expect(base?.className).not.toContain("vp-compact");
+
+  await page.evaluate(() => {
+    const st = window as unknown as Record<string, any>;
+    st.__biaoyue_store__.getState().splitPane("col");
+    const root = st.__biaoyue_store__.getState().paneRoot;
+    st.__biaoyue_store__.getState().setPaneRatio(root.id, 0.4);
+  });
+  await page.waitForFunction(
+    () => {
+      const players = Array.from(
+        document.querySelectorAll(".art-video-player"),
+      ) as HTMLElement[];
+      const player = players.find((el) => el.getBoundingClientRect().width > 0);
+      return !!player && player.className.includes("vp-ultra");
+    },
+    undefined,
+    { timeout: 5000 },
+  );
+  const ultra = await measure();
+  expect(ultra?.className).toContain("vp-ultra");
+  expect(ultra?.controlBox).toBeLessThanOrEqual(20);
+  expect(ultra?.playerWidth).toBeLessThan(560);
+  expect(ultra?.controlBox).toBeLessThan(base?.controlBox ?? 0);
+});
+
 test("双指左半调亮度、右半调音量", async ({ page }) => {
   await openMedia(page, "/tmp/movies/ep1.mp4");
   await withRealVideo(page);
