@@ -731,6 +731,50 @@ export default function SearchReplacePanel({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [open, hits.length, stepSelected]);
 
+  // 浮窗前台时，焦点在编辑器 / 预览面的 ⌘1~9 直达与 Enter 定位（#1987）。
+  // 与上方 ↑↓ 同构：仅拦截「浮窗打开 + 所属窗格可见 + 焦点不在浮窗内 +
+  // 焦点不在浮窗外的普通可编辑元素内」的键；stopPropagation 阻止全局
+  // 「卡片直开 ⌘1–9」抢占。焦点在浮窗内时根节点 capture 已处理，不重复。
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      const isEnter = event.key === "Enter";
+      const digit = isEnter
+        ? null
+        : localPickDigit("local-search-row-pick", event);
+      if (!isEnter && digit === null) return;
+      const root = rootRef.current;
+      if (!root) return;
+      // 焦点在浮窗内（含输入框）：根节点 capture 已处理，此处不重复拦截。
+      if (root.contains(document.activeElement)) return;
+      // 焦点在浮窗外的普通可编辑元素（属性 / 设置面板输入框等）：
+      // ⌘N / Enter 归该输入框，不劫持。
+      if (isPlainEditableFocus()) return;
+      const pane = root.closest("[data-pane-id]") as HTMLElement | null;
+      // 所属窗格不可见（全屏让位 / 沉浸隐藏）时浮窗不在前台，不拦截。
+      if (!pane || pane.offsetParent === null) return;
+      if (hits.length === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (isEnter) {
+        const hit = hits[safeSelected];
+        if (hit) locate(hit, safeSelected);
+        return;
+      }
+      if (digit !== null && digit >= 1 && digit <= hits.length) {
+        const target = Math.min(
+          firstVisibleIndexRef.current + digit - 1,
+          hits.length - 1,
+        );
+        setSelected(target);
+        // 直达复用鼠标点击行的 locate，一步滚动 + 高亮，避免第二套定位逻辑。
+        locate(hits[target], target);
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open, hits, safeSelected, locate]);
+
   // 浮窗根节点 capture 拦截：⌘1~9 直达、↑↓ 换选、Enter 定位、Esc 关闭，
   // stopPropagation 使全局「卡片直开 ⌘1–9」等 window 冒泡监听收不到。
   useEffect(() => {
