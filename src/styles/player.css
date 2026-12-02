@@ -54,14 +54,20 @@
 }
 
 /* 菜单 / 浮层 / 提示：底色走 surface，文字走 --app-text，边框走 --app-border。
-   art-backdrop 态 Artplayer 用 rgba(0,0,0,0.75)!important 硬压，须同特异性 + !important 反压。 */
+   art-backdrop 态 Artplayer 用 rgba(0,0,0,0.75)!important 硬压，须同特异性 + !important 反压。
+   #1946 续修：补 .art-info（信息面板）与 .art-selector-list（选择器浮层），
+   二者同样吃 --art-widget-background，上轮遗漏。 */
 .art-video-player.art-video-player .art-contextmenus,
 .art-video-player.art-video-player .art-settings,
+.art-video-player.art-video-player .art-info,
+.art-video-player.art-video-player .art-selector-list,
 .art-video-player.art-video-player .art-volume-inner,
 .art-video-player.art-video-player .art-control-thumbnails,
 .art-video-player.art-video-player .art-progress-tip,
 .art-video-player.art-video-player.art-backdrop .art-contextmenus,
 .art-video-player.art-video-player.art-backdrop .art-settings,
+.art-video-player.art-video-player.art-backdrop .art-info,
+.art-video-player.art-video-player.art-backdrop .art-selector-list,
 .art-video-player.art-video-player.art-backdrop .art-volume-inner {
   background-color: var(--app-surface) !important;
   color: var(--app-text);
@@ -74,6 +80,18 @@
 .art-video-player.art-video-player .art-selector-item:hover {
   background-color: var(--app-accent-soft);
   color: var(--app-text);
+}
+
+/* 浮层内分隔线 / 次要文字 / 滑条：原为半透明白或 #ffffff80，浅底上不可读。 */
+.art-video-player.art-video-player .art-contextmenu,
+.art-video-player.art-video-player .art-setting-item-back {
+  border-bottom: 0.0625rem solid var(--app-border);
+}
+.art-video-player.art-video-player .art-setting-item-right-tooltip {
+  color: var(--app-text-2);
+}
+.art-video-player.art-video-player .art-setting-range {
+  background-color: var(--app-border-strong);
 }
 
 .art-video-player.art-video-player .art-controls-right {

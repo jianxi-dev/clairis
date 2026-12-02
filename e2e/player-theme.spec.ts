@@ -22,11 +22,28 @@ const TINY_MP4 = readFileSync(
 
 async function openPlayer(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__biaoyue_media__ = [
+      {
+        path: "/tmp/movies/ep1.mp4",
+        name: "ep1.mp4",
+        kind: "video",
+        target: "ep1",
+      },
+      {
+        path: "/tmp/movies/ep2.mp4",
+        name: "ep2.mp4",
+        kind: "video",
+        target: "ep2",
+      },
+    ];
+  });
   await page.goto("/", { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
   await page.evaluate(() => {
     const win = window as unknown as Record<string, any>;
-    win.__biaoyue_openFile__("/Users/test/clip.mp4", "", "clip.mp4");
+    win.__biaoyue_openFile__("/tmp/movies/ep1.mp4", "", "ep1.mp4");
   });
   await page.locator(".art-video-player").first().waitFor({ timeout: 10000 });
   await page.evaluate(async (b64) => {
@@ -93,7 +110,10 @@ function readChrome(page: Page): Promise<Chrome> {
   });
 }
 
-const isBlack = (rgb: string | null) => rgb === "rgb(0, 0, 0)";
+const isBlack = (rgb: string | null) => {
+  const c = toRgb(rgb);
+  return !!c && c[0] === 0 && c[1] === 0 && c[2] === 0;
+};
 
 /** hex (#rrggbb) 与 computed rgb()/rgba() 归一化为 [r,g,b]，容差 2。 */
 function toRgb(value: string | null): [number, number, number] | null {
@@ -167,5 +187,249 @@ test("暗色主题：切换 .dark 后底色变暗且随暗色 token", async ({ p
   // 暗色底明显暗于浅色底
   expect(luminance(dark.playerBg!)).toBeLessThan(
     luminance(light.playerBg!) - 40,
+  );
+});
+
+/** 浮层（自研 popover + Artplayer 原生浮层）计算色。 */
+interface PopoverChrome {
+  tokens: {
+    surface: string;
+    text: string;
+    text2: string;
+    accentSoft: string;
+    sunken: string;
+    bg: string;
+  };
+  rateMenuBg: string | null;
+  rateMenuColor: string | null;
+  rateActiveBg: string | null;
+  playlistBg: string | null;
+  playlistColor: string | null;
+  playlistSelectedBg: string | null;
+  playlistCurrentBg: string | null;
+  hintsBg: string | null;
+  hintsColor: string | null;
+  visualBg: string | null;
+  subtitleBg: string | null;
+  subtitleColor: string | null;
+  artInfoBg: string | null;
+  artInfoColor: string | null;
+  artSelectorBg: string | null;
+  artContextmenuBg: string | null;
+  artContextmenuColor: string | null;
+  artSettingsBg: string | null;
+  artSettingsColor: string | null;
+  artProgressTipBg: string | null;
+  artThumbnailsBg: string | null;
+  artVolumeInnerBg: string | null;
+  artNoticeInnerBg: string | null;
+}
+
+function readPopovers(page: Page): Promise<PopoverChrome> {
+  return page.evaluate(() => {
+    const rootStyle = getComputedStyle(document.documentElement);
+    const token = (name: string) => rootStyle.getPropertyValue(name).trim();
+    const player = document.querySelector(".art-video-player");
+    const bgOf = (el: Element | null) =>
+      el ? getComputedStyle(el).backgroundColor : null;
+    const colorOf = (el: Element | null) =>
+      el ? getComputedStyle(el).color : null;
+    const inPlayer = (sel: string) =>
+      player?.querySelector<HTMLElement>(sel) ?? null;
+    return {
+      tokens: {
+        surface: token("--app-surface"),
+        text: token("--app-text"),
+        text2: token("--app-text-2"),
+        accentSoft: token("--app-accent-soft"),
+        sunken: token("--app-sunken"),
+        bg: token("--app-bg"),
+      },
+      rateMenuBg: bgOf(document.querySelector(".rate-menu")),
+      rateMenuColor: colorOf(document.querySelector(".rate-menu")),
+      rateActiveBg: bgOf(
+        document.querySelector(".rate-menu-item[aria-checked='true']"),
+      ),
+      playlistBg: bgOf(
+        document.querySelector("[data-testid='playlist-panel']"),
+      ),
+      playlistColor: colorOf(
+        document.querySelector("[data-testid='playlist-item-name']"),
+      ),
+      playlistSelectedBg: bgOf(
+        document.querySelector(
+          "[data-testid='playlist-item-row'][data-selected='true']",
+        ),
+      ),
+      playlistCurrentBg: bgOf(
+        document.querySelector("[data-testid='playlist-item-row']"),
+      ),
+      hintsBg: bgOf(document.querySelector("[data-testid='hints-panel']")),
+      hintsColor: colorOf(
+        document.querySelector("[data-testid='hints-panel']"),
+      ),
+      visualBg: bgOf(document.querySelector("[data-testid='visual-panel']")),
+      subtitleBg: bgOf(
+        document.querySelector("[data-testid='subtitle-panel']"),
+      ),
+      subtitleColor: colorOf(
+        document.querySelector("[data-testid='subtitle-panel']"),
+      ),
+      artInfoBg: bgOf(inPlayer(".art-info")),
+      artInfoColor: colorOf(inPlayer(".art-info")),
+      artSelectorBg: bgOf(inPlayer(".art-selector-list")),
+      artContextmenuBg: bgOf(inPlayer(".art-contextmenus")),
+      artContextmenuColor: colorOf(inPlayer(".art-contextmenu")),
+      artSettingsBg: bgOf(inPlayer(".art-settings")),
+      artSettingsColor: colorOf(inPlayer(".art-settings")),
+      artProgressTipBg: bgOf(inPlayer(".art-progress-tip")),
+      artThumbnailsBg: bgOf(inPlayer(".art-control-thumbnails")),
+      artVolumeInnerBg: bgOf(inPlayer(".art-volume-inner")),
+      artNoticeInnerBg: bgOf(inPlayer(".art-notice-inner")),
+    };
+  });
+}
+
+test("浅色主题：自研浮层与 Artplayer 浮层底色随 app-surface，文字随 app-text", async ({
+  page,
+}) => {
+  await openPlayer(page);
+
+  // 倍速菜单（单独打开读取，避免浮层互相关闭）
+  await page.locator(".art-control[data-name='rate']").click();
+  await expect(page.locator(".rate-menu")).toBeVisible();
+  const rate = await readPopovers(page);
+  console.log("[player-theme popovers rate]", JSON.stringify(rate));
+  expect(isBlack(rate.rateMenuBg)).toBe(false);
+  expect(sameColor(rate.rateMenuBg, rate.tokens.surface)).toBe(true);
+  expect(sameColor(rate.rateMenuColor, rate.tokens.text)).toBe(true);
+  expect(sameColor(rate.rateActiveBg, rate.tokens.accentSoft)).toBe(true);
+
+  // 播放列表
+  await page.locator(".art-control[data-name='playlist']").click();
+  await expect(page.getByTestId("playlist-item-name").first()).toBeVisible();
+  const playlist = await readPopovers(page);
+  console.log("[player-theme popovers playlist]", JSON.stringify(playlist));
+  expect(isBlack(playlist.playlistBg)).toBe(false);
+  expect(sameColor(playlist.playlistBg, playlist.tokens.surface)).toBe(true);
+  expect(sameColor(playlist.playlistColor, playlist.tokens.text)).toBe(true);
+  // 选中行（当前播放项）= --app-accent-soft
+  expect(
+    sameColor(playlist.playlistCurrentBg, playlist.tokens.accentSoft),
+  ).toBe(true);
+
+  // 快捷键 hints
+  await page.locator(".art-control[data-name='hints']").click();
+  await expect(page.getByTestId("hints-panel")).toBeVisible();
+  const hints = await readPopovers(page);
+  console.log("[player-theme popovers hints]", JSON.stringify(hints));
+  expect(isBlack(hints.hintsBg)).toBe(false);
+  expect(sameColor(hints.hintsBg, hints.tokens.surface)).toBe(true);
+  expect(sameColor(hints.hintsColor, hints.tokens.text)).toBe(true);
+
+  // 视觉面板
+  await page.locator(".art-control[data-name='visual']").click();
+  await expect(page.getByTestId("visual-panel")).toBeVisible();
+  const visual = await readPopovers(page);
+  console.log("[player-theme popovers visual]", JSON.stringify(visual));
+  expect(isBlack(visual.visualBg)).toBe(false);
+  expect(sameColor(visual.visualBg, visual.tokens.surface)).toBe(true);
+
+  await page.locator(".art-control[data-name='subtitle']").click();
+  await expect(page.getByTestId("subtitle-panel")).toBeVisible();
+  const subtitle = await readPopovers(page);
+  console.log("[player-theme popovers subtitle]", JSON.stringify(subtitle));
+  expect(isBlack(subtitle.subtitleBg)).toBe(false);
+  expect(sameColor(subtitle.subtitleBg, subtitle.tokens.surface)).toBe(true);
+  expect(sameColor(subtitle.subtitleColor, subtitle.tokens.text)).toBe(true);
+
+  await page.locator(".art-control[data-name='playlist']").click();
+  await expect(page.getByTestId("playlist-panel")).toBeVisible();
+  await page.locator("[data-testid='playlist-item-row']").nth(1).click();
+  await page.waitForTimeout(400);
+  const selected = await readPopovers(page);
+  console.log("[player-theme popovers selected]", JSON.stringify(selected));
+  expect(sameColor(selected.playlistSelectedBg, selected.tokens.sunken)).toBe(
+    true,
+  );
+
+  // 右键被 #1862 的播放/暂停模型接管，不弹菜单，只能读常驻节点底色。
+  const art = selected;
+  const overlays = [
+    ["art-info", art.artInfoBg],
+    ["art-selector-list", art.artSelectorBg],
+    ["art-contextmenus", art.artContextmenuBg],
+    ["art-settings", art.artSettingsBg],
+    ["art-progress-tip", art.artProgressTipBg],
+    ["art-control-thumbnails", art.artThumbnailsBg],
+    ["art-volume-inner", art.artVolumeInnerBg],
+    ["art-notice-inner", art.artNoticeInnerBg],
+  ] as const;
+  let checked = 0;
+  for (const [name, bg] of overlays) {
+    if (bg === null) continue;
+    checked += 1;
+    expect(isBlack(bg), `${name} 底色不应为纯黑`).toBe(false);
+    expect(
+      sameColor(bg, art.tokens.surface),
+      `${name} 底色应 = --app-surface`,
+    ).toBe(true);
+  }
+  expect(checked).toBeGreaterThanOrEqual(5);
+  expect(sameColor(art.artContextmenuColor, art.tokens.text)).toBe(true);
+  expect(sameColor(art.artSettingsColor, art.tokens.text)).toBe(true);
+  expect(sameColor(art.artInfoColor, art.tokens.text)).toBe(true);
+});
+
+test("暗色主题：浮层随 .dark 变深且文字随暗色 token", async ({ page }) => {
+  await openPlayer(page);
+  await page.locator(".art-control[data-name='rate']").click();
+  await expect(page.locator(".rate-menu")).toBeVisible();
+  const light = await readPopovers(page);
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await page.waitForTimeout(200);
+  const darkRate = await readPopovers(page);
+  console.log("[player-theme popovers dark rate]", JSON.stringify(darkRate));
+
+  expect(isBlack(darkRate.rateMenuBg)).toBe(false);
+  expect(sameColor(darkRate.rateMenuBg, darkRate.tokens.surface)).toBe(true);
+  expect(sameColor(darkRate.rateMenuColor, darkRate.tokens.text)).toBe(true);
+  expect(sameColor(darkRate.rateActiveBg, darkRate.tokens.accentSoft)).toBe(
+    true,
+  );
+  // 暗色浮层底明显暗于浅色
+  expect(luminance(darkRate.rateMenuBg!)).toBeLessThan(
+    luminance(light.rateMenuBg!) - 40,
+  );
+
+  await page.locator(".art-control[data-name='playlist']").click();
+  await expect(page.getByTestId("playlist-panel")).toBeVisible();
+  const darkPlaylist = await readPopovers(page);
+  console.log(
+    "[player-theme popovers dark playlist]",
+    JSON.stringify(darkPlaylist),
+  );
+  expect(sameColor(darkPlaylist.playlistBg, darkPlaylist.tokens.surface)).toBe(
+    true,
+  );
+  expect(sameColor(darkPlaylist.playlistColor, darkPlaylist.tokens.text)).toBe(
+    true,
+  );
+  expect(
+    sameColor(darkPlaylist.playlistCurrentBg, darkPlaylist.tokens.accentSoft),
+  ).toBe(true);
+
+  await page.locator(".art-control[data-name='hints']").click();
+  await expect(page.getByTestId("hints-panel")).toBeVisible();
+  const darkHints = await readPopovers(page);
+  expect(sameColor(darkHints.hintsBg, darkHints.tokens.surface)).toBe(true);
+  expect(sameColor(darkHints.hintsColor, darkHints.tokens.text)).toBe(true);
+
+  expect(sameColor(darkHints.artInfoBg, darkHints.tokens.surface)).toBe(true);
+  expect(sameColor(darkHints.artSettingsBg, darkHints.tokens.surface)).toBe(
+    true,
+  );
+  expect(sameColor(darkHints.artContextmenuBg, darkHints.tokens.surface)).toBe(
+    true,
   );
 });
