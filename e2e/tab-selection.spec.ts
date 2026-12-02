@@ -1,8 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { mkdirSync } from "fs";
+import { mkdirSync, writeFileSync } from "fs";
 
 const APP_URL = process.env.BIAOYUE_E2E_URL ?? "http://localhost:1424";
-const ARTIFACT_DIR = ".artifacts/1231";
+const ARTIFACT_DIR = ".artifacts/1843";
 
 /**
  * 等长标题页签的宽度容差。激活页签走 `font-medium`（字重更宽），
@@ -122,9 +122,29 @@ function spread(widths: number[]): number {
   return Math.max(...widths) - Math.min(...widths);
 }
 
+type CoverageState = {
+  state: string;
+  screenshot: string;
+  assertion: "passed";
+  detail: string;
+};
+
 test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs-surface 1.1 / #1231）", () => {
+  const coverage: CoverageState[] = [];
+
   test.beforeAll(() => {
     mkdirSync(ARTIFACT_DIR, { recursive: true });
+  });
+
+  test.afterAll(() => {
+    writeFileSync(
+      `${ARTIFACT_DIR}/state-coverage.json`,
+      JSON.stringify(
+        { task: "1843-proportional-shrink", states: coverage },
+        null,
+        2,
+      ),
+    );
   });
 
   test("相邻页签间距保持 32px，标题与关闭图标之间压缩（#1138）", async ({
@@ -215,9 +235,15 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     expect(m.widths[0]).toBeLessThan(m.tabMaxWidth);
 
     await page.screenshot({ path: `${ARTIFACT_DIR}/01-title-ellipsis.png` });
+    coverage.push({
+      state: "01-long-cap-ellipsis",
+      screenshot: "01-title-ellipsis.png",
+      assertion: "passed",
+      detail: `长名省略号+上限钳制：长页签 ${m.widths[1].toFixed(1)}px ≈ tabMaxWidth ${m.tabMaxWidth}px，短页签 ${m.widths[0].toFixed(1)}px`,
+    });
   });
 
-  test("保底被击穿后页签条才横向滚动（A-1.5）", async ({ page }) => {
+  test("窗格变窄时全部页签同比例收缩（#1843）", async ({ page }) => {
     await boot(page);
     const long = "very-long-tab-title-abcdefghijklmnopqrstuvwxyz-";
     for (let i = 0; i < 8; i += 1) {
@@ -225,14 +251,6 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     }
 
     const strip = page.locator(".tab-strip").first();
-    const minWidth = await page.evaluate(() =>
-      parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue(
-          "--tab-min-width",
-        ),
-      ),
-    );
-    expect(minWidth).toBeGreaterThan(0);
 
     await page.setViewportSize({ width: 1600, height: 800 });
     await expect
@@ -244,21 +262,28 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     for (const w of wide.widths) {
       // 长标题页签先被 --tab-max-width 钳住，再随可用宽度收缩；始终不超上限
       expect(w).toBeLessThanOrEqual(wide.tabMaxWidth + 1);
-      expect(w).toBeGreaterThan(minWidth + 8);
     }
 
     await page.setViewportSize({ width: 700, height: 800 });
+    // 收缩到适应：无溢出、无横向滚动
     await expect
-      .poll(async () => strip.evaluate((el) => el.scrollWidth > el.clientWidth))
+      .poll(async () =>
+        strip.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      )
       .toBe(true);
-    const narrowWidths = await page.evaluate(() =>
-      Array.from(
-        document.querySelectorAll<HTMLElement>(".tab-strip [data-tab-id]"),
-      ).map((el) => el.getBoundingClientRect().width),
-    );
-    // 长标题的 max-content > 96px，保底仍为 96px
-    for (const w of narrowWidths) {
-      expect(Math.abs(w - minWidth)).toBeLessThanOrEqual(1);
+    const narrow = await readStrip(page);
+    // 每个页签都变窄（同比例收缩，不是只有长名缩、短名不缩）
+    for (let i = 0; i < narrow.widths.length; i += 1) {
+      expect(narrow.widths[i]).toBeLessThan(wide.widths[i]);
+    }
+    // 等长标题页签收缩后仍近似等宽（激活页签 font-medium 有几像素差）
+    expect(spread(narrow.widths)).toBeLessThanOrEqual(EQUAL_WIDTH_TOLERANCE);
+    // 相邻页签不互相覆盖，间距保持 32px
+    expect(narrow.gap).toBe("32px");
+    for (let i = 1; i < narrow.lefts.length; i += 1) {
+      expect(narrow.lefts[i]).toBeGreaterThanOrEqual(
+        narrow.rights[i - 1] - 0.5,
+      );
     }
 
     const boxed = await page
@@ -280,7 +305,13 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     expect(boxed.iconBottom).toBeLessThanOrEqual(boxed.stripHeight);
 
     await page.screenshot({
-      path: `${ARTIFACT_DIR}/03-strip-min-width-scroll.png`,
+      path: `${ARTIFACT_DIR}/03-narrow-proportional-shrink.png`,
+    });
+    coverage.push({
+      state: "04-narrow-proportional-shrink",
+      screenshot: "03-narrow-proportional-shrink.png",
+      assertion: "passed",
+      detail: `窄视口同比例收缩：宽 [${wide.widths.map((w) => w.toFixed(0)).join(",")}] → 窄 [${narrow.widths.map((w) => w.toFixed(0)).join(",")}]，scrollWidth ${narrow.scrollWidth} ≤ clientWidth ${narrow.clientWidth}`,
     });
   });
 
@@ -334,6 +365,12 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     expect(m.widths[0]).toBeLessThan(m.tabMinWidth);
 
     await page.screenshot({ path: `${ARTIFACT_DIR}/06-single-short-tab.png` });
+    coverage.push({
+      state: "02-short-actual",
+      screenshot: "06-single-short-tab.png",
+      assertion: "passed",
+      detail: `短名按实际宽度：页签 ${m.widths[0].toFixed(1)}px < tabMinWidth ${m.tabMinWidth}px（未被撑到保底）`,
+    });
   });
 
   test("短名按实际宽度显示：短名页签窄于长名页签（#1231）", async ({
@@ -356,6 +393,12 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     expect(Math.abs(m.widths[1] - m.tabMaxWidth)).toBeLessThanOrEqual(1);
 
     await page.screenshot({ path: `${ARTIFACT_DIR}/07-short-vs-long.png` });
+    coverage.push({
+      state: "03-not-fill",
+      screenshot: "07-short-vs-long.png",
+      assertion: "passed",
+      detail: `不铺满/不伸展：短 ${m.widths[0].toFixed(1)}px < 长 ${m.widths[1].toFixed(1)}px ≈ 上限 ${m.tabMaxWidth}px`,
+    });
   });
 
   test("两个等长页签在窄视口等比收缩到等宽（#1231）", async ({ page }) => {

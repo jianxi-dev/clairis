@@ -700,11 +700,9 @@ export default function TabBar({
                 aria-selected={isActive}
                 data-tab-color={typeColor}
                 style={{
-                  // 不伸展（flex: 0 1 auto）：宽度按内容自适应，上限 --tab-max-width。
-                  // 保底 = min(96px, 内容宽)：短名按实际宽度，不被撑到 96px（G-6 / #1231）。
-                  // min() 不接受 max-content 关键字（各引擎均丢弃），用 calc-size() 表达同一语义。
-                  minWidth:
-                    "calc-size(max-content, min(var(--tab-min-width), size))",
+                  // 不伸展（flex: 0 1 auto）：宽度按内容自适应，上限 --tab-max-width；
+                  // min-width: 0 由 className 的 min-w-0 提供，配合 flex-shrink:1 让全部页签
+                  // 在窗格变窄时按同一比例连续收缩（跨引擎一致，不依赖 calc-size）。
                   maxWidth: "var(--tab-max-width)",
                   ...(isDragged
                     ? {
