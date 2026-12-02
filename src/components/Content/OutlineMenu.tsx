@@ -415,6 +415,8 @@ export default function OutlineMenu({
   useEffect(() => {
     if (!visible) return;
     const onDown = (event: PointerEvent) => {
+      // 钉住后点击外部不收起：仅再次点击图钉或 Esc 关闭（#1984）。
+      if (pinned) return;
       const target = event.target as Node;
       if (menuRef.current?.contains(target)) return;
       if (btnRef.current?.contains(target)) return;
@@ -423,7 +425,7 @@ export default function OutlineMenu({
     };
     document.addEventListener("pointerdown", onDown, true);
     return () => document.removeEventListener("pointerdown", onDown, true);
-  }, [visible]);
+  }, [visible, pinned]);
 
   // 面板底/标题行 pointer-events:none 后，指针在其上不触发 mouseenter；
   // 改用几何判定：指针在按钮或面板盒内即保留，出盒才延迟收起。
