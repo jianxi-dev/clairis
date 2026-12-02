@@ -1712,15 +1712,16 @@ export default function VideoPlayer({
 
     // ArtPlayer 的 autoSize 只跟随 window resize；分栏拖拽与格全屏改的是容器尺寸，
     // 不触发 window resize，画面会停在旧比例。容器自身的尺寸变化必须回到同一条重排入口。
+    // 取 rect.width 而非 clientWidth：后者取整且含滚动条，窄档阈值（720/560）附近会差一档。
     const applyCompact = (): void => {
-      const w = container.clientWidth;
+      const w = container.getBoundingClientRect().width;
       const player = art.template.$player;
       player.classList.toggle("vp-compact", w < 720);
       player.classList.toggle("vp-ultra", w < 560);
     };
     applyCompact();
     let fitRaf = 0;
-    const fitObserver = new ResizeObserver(() => {
+    const scheduleFit = (): void => {
       if (fitRaf) return;
       fitRaf = window.requestAnimationFrame(() => {
         fitRaf = 0;
@@ -1728,11 +1729,18 @@ export default function VideoPlayer({
         if (!art.fullscreenWeb) art.autoSize();
         applyCompact();
       });
-    });
+    };
+    const fitObserver = new ResizeObserver(scheduleFit);
     fitObserver.observe(container);
+    // 真机 WKWebView 下分栏拖拽可能不触发容器 ResizeObserver（#1942）：
+    // window resize 与 Artplayer 自身 resize 事件各兜一次，同一 rAF 去重。
+    window.addEventListener("resize", scheduleFit);
+    art.on("resize", scheduleFit);
 
     return () => {
       fitObserver.disconnect();
+      window.removeEventListener("resize", scheduleFit);
+      art.off("resize", scheduleFit);
       container.removeEventListener("touchstart", onTouchStart);
       container.removeEventListener("touchmove", onTouchMove);
       container.removeEventListener("touchend", onTouchEnd);
