@@ -1,0 +1,113 @@
+{
+  "change": "media-player-theme-switch",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "默认媒体表面固定暗色",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "浅色应用主题、媒体主题缺省时，播放器容器的媒体主题作用域属性",
+          "kind": "exact",
+          "assert": "\"dark\"",
+          "source": "#1973 用户原话 / design D2"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "固暗档下播放器计算背景色等于暗色 --app-bg",
+          "kind": "exact",
+          "assert": "#131316",
+          "source": "#1973 / design D2"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "固暗档下控制条文字计算色等于暗色 --app-text",
+          "kind": "exact",
+          "assert": "#d8dade",
+          "source": "#1973 / design D2"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "跟随应用主题档",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "关闭开关后媒体主题作用域由 dark 迁移到 follow（属性移除）",
+          "kind": "state-machine",
+          "assert": "\"dark → follow\"",
+          "source": "#1973 / design D4"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "跟随档浅色应用主题下播放器计算背景色等于浅色 --app-bg",
+          "kind": "exact",
+          "assert": "#f7f7f6",
+          "source": "#1973 / design D2"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "深色应用主题下固定暗色与跟随两档播放器背景色差值",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "配置项与校验",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "配置缺省或未知值归一化后的 mediaTheme",
+          "kind": "exact",
+          "assert": "\"dark\"",
+          "source": "design D1"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "非法值 \"light\" 写入被拒绝后用户配置中含该写入的次数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D1 / configuration CF-4"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "写入 \"follow\" 后重新读取的有效值",
+          "kind": "exact",
+          "assert": "\"follow\"",
+          "source": "design D1"
+        },
+        {
+          "id": "A-3.4",
+          "claim": "写前快照恢复后 mediaTheme 回到旧值",
+          "kind": "state-machine",
+          "assert": "\"follow → dark\"",
+          "source": "design D1"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "body 浮层同源取色",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "固暗档下倍速菜单计算背景色等于暗色 --app-surface",
+          "kind": "exact",
+          "assert": "#1a1b1e",
+          "source": "#1973 / design D3"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "固暗档下倍速菜单计算文字色等于暗色 --app-text",
+          "kind": "exact",
+          "assert": "#d8dade",
+          "source": "#1973 / design D3"
+        }
+      ]
+    }
+  ]
+}
