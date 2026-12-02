@@ -1,0 +1,146 @@
+{
+  "change": "editor-surface-batch26",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "大纲面板可拖拽宽高 / 随窗格自适应 / 内容完整滚动（#3）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "拖拽大纲面板右缘/下缘/右下角把手，面板宽高随之实时变化",
+          "kind": "state-machine",
+          "assert": "宽高变化量 > 0",
+          "source": "issue#1981"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "窗格变矮后面板高度收缩到窗格可用高度，内容区可完整滚动",
+          "kind": "state-machine",
+          "assert": "'scrollHeight > clientHeight'",
+          "source": "issue#1981"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "面板重开回默认尺寸（宽 240px、上限 min(50vh,420px)）",
+          "kind": "exact",
+          "assert": "'width=240px'",
+          "source": "spec:capture:D-1"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "大纲列表跟随当前标题（#5）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "正文滚动使当前标题从第 1 项变第 5 项后，大纲列表自动滚动使第 5 项进入可视区",
+          "kind": "state-machine",
+          "assert": "'data-current=true 且项矩形在列表容器内'",
+          "source": "spec:capture:D-1"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "高亮项计算 `data-current` 为 `true`，其余项为 `false`",
+          "kind": "exact",
+          "assert": "'data-current=true'",
+          "source": "spec:editing:E-10"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "悬停预览触发区改右 1/3（#6）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "`search_hover_preview` 默认值为 `false`",
+          "kind": "exact",
+          "assert": "'false'",
+          "source": "spec:search-replace-float:S-4"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "开启后指针在结果行右 1/3（x ≥ 行宽 2/3）唤出预览卡",
+          "kind": "state-machine",
+          "assert": "预览卡节点数=1",
+          "source": "issue#1981"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "开启后指针在结果行左 2/3（x < 行宽 2/3）不唤出预览卡",
+          "kind": "state-machine",
+          "assert": "预览卡节点数=0",
+          "source": "spec:search-replace-float:S-4"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "内容区高度随行数收缩 / 空态收缩 / 9 行封顶（#9）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "空查询/无关键字时结果区节点不存在且面板高度小于有结果时",
+          "kind": "exact",
+          "assert": "结果区节点数=0",
+          "source": "spec:search-replace-float:S-3"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "命中从 1 行增至 5 行时面板计算高度随之增大",
+          "kind": "state-machine",
+          "assert": "'height 递增'",
+          "source": "issue#1981"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "命中超过 9 行时结果区高度 ≈ 9 × 行高（±2px），面板不撑高",
+          "kind": "state-machine",
+          "assert": "'9 × 行高 ±2px'",
+          "source": "spec:search-replace-float:S-3"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "重开浮窗清空关键词（#10）",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "搜索后关闭再按 ⌘F 打开，搜索输入框关键词为空",
+          "kind": "state-machine",
+          "assert": "'query=\"\"'",
+          "source": "issue#1981"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "重开时悬停与选中残留同时被重置",
+          "kind": "exact",
+          "assert": "'hover=null 且 selected=0'",
+          "source": "spec:search-replace-float:S-4"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "移除右栏停靠/拖离（#11）",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "浮窗拖到窗格右缘 24px 阈值内仍保持浮窗态",
+          "kind": "state-machine",
+          "assert": "'position=floating'",
+          "source": "spec:search-replace-float:S-1"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "全文不存在右栏停靠态标记 `data-search-float-form=\"right-dock\"`",
+          "kind": "exact",
+          "assert": "0",
+          "source": "issue#1981"
+        }
+      ]
+    }
+  ]
+}
