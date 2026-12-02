@@ -451,6 +451,7 @@ test("浅色主题：按钮悬停提示（hint 伪元素）非黑，随 app-surf
     );
     if (!ctrl) return { found: false as const };
     const after = getComputedStyle(ctrl, "::after");
+    const before = getComputedStyle(ctrl, "::before");
     return {
       found: true as const,
       cls: String(ctrl.className).slice(0, 60),
@@ -458,6 +459,8 @@ test("浅色主题：按钮悬停提示（hint 伪元素）非黑，随 app-surf
       color: after.color,
       surface: token("--app-surface"),
       text: token("--app-text"),
+      arrowTop: before.borderTopColor,
+      arrowLeft: before.borderLeftColor,
     };
   });
   console.log("[hint-tooltip light]", JSON.stringify(r));
@@ -466,4 +469,9 @@ test("浅色主题：按钮悬停提示（hint 伪元素）非黑，随 app-surf
   expect(isBlack(r.bg)).toBe(false);
   expect(sameColor(r.bg, r.surface)).toBe(true);
   expect(sameColor(r.color, r.text)).toBe(true);
+  // 箭头只染朝向侧（top），侧边保持透明——四边同色会退化成实心矩形条（#1957 复测）。
+  expect(sameColor(r.arrowTop, r.surface)).toBe(true);
+  expect(
+    r.arrowLeft === "rgba(0, 0, 0, 0)" || r.arrowLeft === "transparent",
+  ).toBe(true);
 });

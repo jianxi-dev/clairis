@@ -238,9 +238,21 @@
   text-shadow: none !important;
   box-shadow: var(--app-shadow) !important;
 }
-.art-video-player.art-video-player [class*="hint--"]:before {
+/* 箭头按方向只染朝向那一侧（hint.css 的三角形靠其余三边透明构成；
+   四边同色会退化为实心方块，即真机所见「胶囊下的矩形条」）。 */
+.art-video-player.art-video-player .hint--top:before,
+.art-video-player.art-video-player .hint--top-left:before,
+.art-video-player.art-video-player .hint--top-right:before {
   border-top-color: var(--app-surface) !important;
+}
+.art-video-player.art-video-player .hint--bottom:before,
+.art-video-player.art-video-player .hint--bottom-left:before,
+.art-video-player.art-video-player .hint--bottom-right:before {
   border-bottom-color: var(--app-surface) !important;
+}
+.art-video-player.art-video-player .hint--left:before {
   border-left-color: var(--app-surface) !important;
+}
+.art-video-player.art-video-player .hint--right:before {
   border-right-color: var(--app-surface) !important;
 }
