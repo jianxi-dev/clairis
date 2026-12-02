@@ -271,8 +271,15 @@ test("进度条悬停显示当前位置缩略图，移开消失", async ({ page 
   const thumb = page.locator('[data-testid="video-thumb"]');
   await expect(thumb).toHaveCount(1);
   const tb = (await thumb.boundingBox())!;
-  // 缩略图底边紧贴进度条上侧（锚定进度条实际 Y，非写死偏移）
-  const gap = box.y - (tb.y + tb.height);
+  // 缩略图底边紧贴可见进度轨道上侧（锚定轨道实际 Y，非写死偏移）。
+  // #1953：基准从 .art-progress 外壳改为 .art-control-progress-inner——外壳顶
+  // 比轨道顶高 ~11.5px，按外壳量会把悬空误判为贴合。
+  const trackBox = await page
+    .locator(".art-control-progress-inner")
+    .first()
+    .boundingBox();
+  if (!trackBox) throw new Error("可见进度轨道不可测量");
+  const gap = trackBox.y - (tb.y + tb.height);
   expect(gap).toBeGreaterThanOrEqual(0);
   expect(gap).toBeLessThanOrEqual(12);
   // 缩略图显示时，Artplayer 自带的时间气泡隐藏——同屏只留一个时间来源（#1953）
@@ -285,6 +292,29 @@ test("进度条悬停显示当前位置缩略图，移开消失", async ({ page 
   expect(tipDisplay).toBe("none");
   await page.mouse.move(box.x + box.width / 2, box.y - 80);
   await expect(page.locator('[data-testid="video-thumb"]')).toHaveCount(0);
+});
+
+test("缩略图底边贴近可见进度轨道（#1953 复测）", async ({ page }) => {
+  await openMedia(page, "/Users/test/clip.mp4");
+  await withRealVideo(page);
+  const progress = page.locator(".art-progress").first();
+  const box = await progress.boundingBox();
+  if (!box) throw new Error("进度条不可测量");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const thumb = page.locator('[data-testid="video-thumb"]');
+  await expect(thumb).toHaveCount(1);
+  const tb = (await thumb.boundingBox())!;
+  // 量可见轨道 .art-control-progress-inner（3px 高），而非 .art-progress 外壳
+  // （外壳含 10px 上内边距 + 6px 控件行 + 5px 下内边距，轨道居中其中）。
+  // 旧实现按外壳顶定位 → 缩略图底边悬在可见线上方 ~19.5px，必失败。
+  const trackBox = await page
+    .locator(".art-control-progress-inner")
+    .first()
+    .boundingBox();
+  if (!trackBox) throw new Error("可见进度轨道不可测量");
+  const gap = trackBox.y - (tb.y + tb.height);
+  expect(gap).toBeGreaterThan(0);
+  expect(gap).toBeLessThanOrEqual(12);
 });
 
 test("全屏态仍有二级菜单", async ({ page }) => {
