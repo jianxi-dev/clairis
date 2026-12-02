@@ -1882,6 +1882,15 @@ export default function VideoPlayer({
   }, []);
   /* eslint-enable react-hooks/exhaustive-deps */
 
+  // 网页全屏会把 $player 移到 body（ArtPlayer FULLSCREEN_WEB_IN_BODY=true），
+  // 媒体主题作用域必须跟着元素走，否则全屏底回落到 body 的应用主题 token（#1979）。
+  useEffect(() => {
+    const player = artRef.current?.template?.$player;
+    if (!player) return;
+    if (mediaDark) player.dataset.mediaTheme = "dark";
+    else delete player.dataset.mediaTheme;
+  }, [mediaDark]);
+
   // 点击模型（#1862）：单击画面切控制条显隐、右键切播放/暂停、双击进网页全屏，
   // 均不弹右键菜单。ArtPlayer 内置 click 会 toggle 播放，故在 document 捕获阶段
   // 先于其 target 监听拦截；网页全屏会把 $player 移入 body，捕获监听仍按
