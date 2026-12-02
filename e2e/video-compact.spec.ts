@@ -72,12 +72,19 @@ test("窄宽时先降级控件盒与图标，按钮不溢出", async ({ page }) 
       const icon = player.querySelector(
         ".art-controls-right .art-control .art-icon svg",
       ) as SVGElement | null;
+      const firstControl = player.querySelector(
+        ".art-controls-right .art-control",
+      ) as HTMLElement | null;
       return {
         className: player.className,
         clipped,
         icon: icon ? Math.round(icon.getBoundingClientRect().width) : -1,
+        controlBox: firstControl
+          ? Math.round(firstControl.getBoundingClientRect().width)
+          : -1,
       };
     });
+  const base = await visible();
 
   await page.setViewportSize({ width: 640, height: 720 });
   await page.waitForFunction(
@@ -95,6 +102,7 @@ test("窄宽时先降级控件盒与图标，按钮不溢出", async ({ page }) 
   expect(compact?.className).toContain("vp-compact");
   expect(compact?.clipped).toBe(0);
   expect(compact?.icon).toBeLessThanOrEqual(21);
+  expect(compact?.controlBox).toBeLessThan(base?.controlBox ?? 0);
   if (evidenceDir) {
     await page.screenshot({ path: `${evidenceDir}/controls-compact.png` });
   }
@@ -115,9 +123,67 @@ test("窄宽时先降级控件盒与图标，按钮不溢出", async ({ page }) 
   expect(ultra?.className).toContain("vp-ultra");
   expect(ultra?.clipped).toBe(0);
   expect(ultra?.icon).toBeLessThanOrEqual(17);
+  expect(ultra?.controlBox).toBeLessThan(compact?.controlBox ?? 0);
   if (evidenceDir) {
     await page.screenshot({ path: `${evidenceDir}/controls-ultra.png` });
   }
+});
+
+test("分栏收窄视频格时控件盒同步降级（#1942）", async ({ page }) => {
+  await openMedia(page, "/tmp/movies/ep1.mp4");
+  await withRealVideo(page);
+
+  const measure = () =>
+    page.evaluate(() => {
+      const players = Array.from(
+        document.querySelectorAll(".art-video-player"),
+      ) as HTMLElement[];
+      const player = players.find((el) => el.getBoundingClientRect().width > 0);
+      if (!player) return null;
+      const pr = player.getBoundingClientRect();
+      const controls = Array.from(
+        player.querySelectorAll(".art-control"),
+      ) as HTMLElement[];
+      const clipped = controls.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left < pr.left - 1 || r.right > pr.right + 1;
+      }).length;
+      const firstControl = player.querySelector(
+        ".art-controls-right .art-control",
+      ) as HTMLElement | null;
+      return {
+        className: player.className,
+        clipped,
+        controlBox: firstControl
+          ? Math.round(firstControl.getBoundingClientRect().width)
+          : -1,
+        playerWidth: Math.round(pr.width),
+      };
+    });
+
+  const base = await measure();
+  expect(base?.className).not.toContain("vp-compact");
+
+  // 单次分栏 → 视频格收窄到 0.5（<720 触发 vp-compact）
+  await page.evaluate(() => {
+    const st = window as unknown as Record<string, any>;
+    st.__biaoyue_store__.getState().splitPane("row");
+  });
+  await page.waitForFunction(
+    () => {
+      const players = Array.from(
+        document.querySelectorAll(".art-video-player"),
+      ) as HTMLElement[];
+      const player = players.find((el) => el.getBoundingClientRect().width > 0);
+      return !!player && player.className.includes("vp-compact");
+    },
+    undefined,
+    { timeout: 5000 },
+  );
+  const compact = await measure();
+  expect(compact?.clipped).toBe(0);
+  expect(compact?.controlBox).toBeLessThan(base?.controlBox ?? 0);
+  expect(compact?.playerWidth).toBeLessThan(base?.playerWidth ?? 0);
 });
 
 test("双指左半调亮度、右半调音量", async ({ page }) => {
