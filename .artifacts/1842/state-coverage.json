@@ -1,0 +1,33 @@
+{
+  "task": "1842-search-badge-surface-fallback",
+  "states": [
+    {
+      "state": "01-stale-surface-badges",
+      "screenshot": ".artifacts/1842/01-stale-surface-badges.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T11:04:10.441Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "02-selection-moved",
+      "screenshot": ".artifacts/1842/02-selection-moved.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T11:04:10.474Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "04-empty-query-no-results",
+      "screenshot": ".artifacts/1842/04-empty-query-no-results.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T11:04:10.501Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "03-remapped-alt-badges",
+      "screenshot": ".artifacts/1842/03-remapped-alt-badges.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T11:04:11.551Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}
