@@ -100,6 +100,13 @@ test("A-8.1 打开视频首帧可见且保持暂停、无 loading", async ({ pag
   expect(st.paused).toBe(true);
   expect(st.currentTime).toBeGreaterThan(0);
   expect(st.loading).toBe(false);
+  // #1518/#1550 配方：preload=auto 先缓冲，暂停态 seek 0.1 才可绘帧。
+  expect(
+    await page
+      .locator(".art-video-player video")
+      .first()
+      .getAttribute("preload"),
+  ).toBe("auto");
 });
 
 test("A-8.1 等待 500ms 后首帧仍在（未被复位/黑屏）", async ({ page }) => {
