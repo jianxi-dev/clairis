@@ -2719,16 +2719,6 @@ export default function VideoPlayer({
           }}
         >
           <canvas ref={thumbCanvasRef} width={160} height={90} />
-          <div
-            style={{
-              padding: "2px 6px",
-              color: "var(--app-text)",
-              fontSize: 11,
-              textAlign: "center",
-            }}
-          >
-            {formatTime(thumb.t)}
-          </div>
         </div>
       )}
 
