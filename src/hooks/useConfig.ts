@@ -75,6 +75,7 @@ interface RustAppConfig {
   sourceLang: string | null;
   targetLang: string | null;
   theme: string | null;
+  mediaTheme?: string | null;
   aiConfirmDensity: string | null;
   iconLabel: string | null;
   sidebarLeftVisible: boolean | null;
@@ -413,6 +414,7 @@ export async function saveAppConfig(): Promise<void> {
     sourceLang: es.config.langPair?.source ?? null,
     targetLang: es.config.langPair?.target ?? null,
     theme: es.config.theme ?? null,
+    mediaTheme: es.config.mediaTheme ?? null,
     aiConfirmDensity: es.config.aiConfirmDensity ?? null,
     iconLabel: es.config.iconLabel ?? null,
     sidebarLeftVisible: es.config.sidebarLeftVisible ?? null,
@@ -607,6 +609,16 @@ export function normalizeHtmlToolbarItems(
 }
 
 /**
+ * 媒体表面主题档位归一化（media-player-theme-switch / #1973）：
+ * 只有精确 "follow" 保留，其余（含缺失 / null / 未知值）一律回落 "dark"。
+ */
+export function normalizeMediaTheme(
+  raw: string | null | undefined,
+): "dark" | "follow" {
+  return raw === "follow" ? "follow" : "dark";
+}
+
+/**
  * 提示时长（ui-polish-batch15 4.1）：有限数、0.1–10、1 位小数才有效，
  * 其余（含缺失）一律回落 null，消费端按默认 3 秒处理。
  */
@@ -691,6 +703,7 @@ export function applyRustConfig(raw: RustAppConfig): void {
       target: raw.targetLang ?? "zh-CN",
     },
     theme: (raw.theme as Theme) ?? "system",
+    mediaTheme: normalizeMediaTheme(raw.mediaTheme),
     aiConfirmDensity:
       (raw.aiConfirmDensity as AppConfig["aiConfirmDensity"]) ??
       "session-silent",
@@ -883,6 +896,7 @@ export function useConfig() {
         translationProvider: "ollama",
         langPair: { source: "en", target: "zh-CN" },
         theme: "system",
+        mediaTheme: "dark",
         aiConfirmDensity: "session-silent",
         sidebarLeftVisible: true,
         sidebarRightVisible: false,

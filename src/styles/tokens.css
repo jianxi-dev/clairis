@@ -112,7 +112,8 @@
   --shadow-button: 0 1px 1.5px rgba(0, 0, 0, 0.05);
 }
 
-.dark {
+.dark,
+[data-media-theme="dark"] {
   --app-accent: #818cf8;
   --app-accent-soft: rgba(129, 140, 248, 0.14);
   --app-accent-fill: #818cf8;

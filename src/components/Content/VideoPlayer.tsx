@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getActiveEditorView } from "../../editors/editorRef";
 import { useStore } from "../../stores";
+import { useEditorStore } from "../../stores/editorStore";
 import Icon from "../Icon";
 import { iconSvg, type IconName } from "../../ui/icons";
 import { isMediaMuted, setMediaMuted, subscribeMediaMute } from "./mediaMute";
@@ -263,6 +264,9 @@ export default function VideoPlayer({
   onTimeUpdate,
 }: VideoPlayerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const mediaDark = useEditorStore(
+    (s) => (s.config.mediaTheme ?? "dark") !== "follow",
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const artRef = useRef<Artplayer | null>(null);
@@ -2755,6 +2759,7 @@ export default function VideoPlayer({
   return (
     <div
       ref={rootRef}
+      data-media-theme={mediaDark ? "dark" : undefined}
       style={{
         position: "relative",
         display: "flex",
@@ -2864,7 +2869,12 @@ export default function VideoPlayer({
 
       {popover &&
         (popoverFixed
-          ? createPortal(popoverPanel, document.body)
+          ? createPortal(
+              <div data-media-theme={mediaDark ? "dark" : undefined}>
+                {popoverPanel}
+              </div>,
+              document.body,
+            )
           : popoverPanel)}
 
       {/* 时间戳笔记窗口：可拖动 + 可调整大小 */}

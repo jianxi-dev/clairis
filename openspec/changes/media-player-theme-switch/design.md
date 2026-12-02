@@ -38,7 +38,7 @@
 
 | 落点 | 位置 | 载体/符号 | 判据 |
 |---|---|---|---|
-| 规格 | docs/design/system/spec.md | — | 只消费既有 `--app-*` 语义色，不新增色值；暗色词表复用同一份定义 |
+| 规格 | design-system:§6 | — | 只消费既有 `--app-*` 语义色，不新增色值；暗色词表复用同一份定义 |
 | 存储 | src-tauri/src/config.rs | media_theme | `Option<String>`，camelCase 序列化为 `mediaTheme`，缺省 None 语义为 dark |
 | 校验 | src-tauri/src/config.rs | validate_config | `check_enum` 仅接受 `dark|follow`，非法值拒绝且不落盘 |
 | 桥接 | src/hooks/useConfig.ts | saveAppConfig | 读 store 的 `mediaTheme` 写盘；加载时未知值回落 `dark` |

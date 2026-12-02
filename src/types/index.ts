@@ -111,6 +111,8 @@ export interface AppConfig {
   translationProvider: TranslationProvider;
   langPair: LangPair;
   theme: Theme;
+  /** 媒体表面主题（media-player-theme-switch / #1973）：dark 固定暗色（缺省）/ follow 跟随应用主题 */
+  mediaTheme?: "dark" | "follow" | null;
   /** AI 改动前的确认密度：always 每次确认 / session-silent 本会话静默 / never 只靠撤销 */
   aiConfirmDensity?: "always" | "session-silent" | "never";
   sidebarLeftVisible: boolean;

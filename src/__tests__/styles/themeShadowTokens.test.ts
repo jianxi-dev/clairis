@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const tokensCss = readFileSync(
   fileURLToPath(new URL("../../styles/tokens.css", import.meta.url)),
   "utf8",
-);
+).replace(/\/\*[\s\S]*?\*\//g, "");
 
 const SHADOW_KEYS = [
   "--shadow-menu",
@@ -17,12 +17,16 @@ const SHADOW_KEYS = [
 ] as const;
 
 function block(selector: string): string {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = tokensCss.match(
-    new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([\\s\\S]*?)\\}`),
-  );
-  if (!match) throw new Error(`未找到 ${selector} 块`);
-  return match[1];
+  for (const m of tokensCss.matchAll(
+    /(?:^|\n)\s*([^{}]+?)\s*\{([\s\S]*?)\}/g,
+  )) {
+    const selectors = m[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (selectors.includes(selector)) return m[2];
+  }
+  throw new Error(`未找到 ${selector} 块`);
 }
 
 function shadowTokens(selector: string): Map<string, string> {

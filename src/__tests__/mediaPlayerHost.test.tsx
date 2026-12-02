@@ -2,9 +2,11 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, act } from "@testing-library/react";
 import MediaPlayerHost from "../components/Content/MediaPlayerHost";
 import { mediaPlayer } from "../components/Content/mediaPlayerState";
+import { useEditorStore } from "../stores/editorStore";
 
 afterEach(() => {
   mediaPlayer.stop();
+  useEditorStore.getState().reset();
 });
 
 describe("MediaPlayerHost 媒体播放器宿主（无迷你条）", () => {
@@ -112,5 +114,32 @@ describe("MediaPlayerHost 媒体播放器宿主（无迷你条）", () => {
       fileKind: "video",
     });
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it("默认（缺省）媒体主题 = dark：宿主挂 data-media-theme=dark", () => {
+    act(() => {
+      mediaPlayer.show({
+        filePath: "/tmp/clip.mp4",
+        url: "media://localhost/tmp/clip.mp4",
+        fileKind: "video",
+      });
+    });
+    const { container } = render(<MediaPlayerHost />);
+    const host = container.firstElementChild as HTMLElement;
+    expect(host.getAttribute("data-media-theme")).toBe("dark");
+  });
+
+  it("mediaTheme=follow：宿主不挂 data-media-theme", () => {
+    act(() => {
+      useEditorStore.getState().setConfig({ mediaTheme: "follow" });
+      mediaPlayer.show({
+        filePath: "/tmp/clip.mp4",
+        url: "media://localhost/tmp/clip.mp4",
+        fileKind: "video",
+      });
+    });
+    const { container } = render(<MediaPlayerHost />);
+    const host = container.firstElementChild as HTMLElement;
+    expect(host.getAttribute("data-media-theme")).toBeNull();
   });
 });
