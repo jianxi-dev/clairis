@@ -1162,7 +1162,9 @@ export default function VideoPlayer({
       hotkey: false,
       lang: "zh-cn",
       theme: "#6366f1",
-      moreVideoAttr: { playsInline: true },
+      // 首帧：#1518/#1550 在 MD 视频块上真机验证可行的做法——preload=auto 先
+      // 缓冲数据，配合暂停态 seek 0.1 即可绘制首帧（playsInline 已在同袋）。
+      moreVideoAttr: { playsInline: true, preload: "auto" },
       // 右键画面不再弹菜单（#1862）：统一为空，右键改为切换播放/暂停。
       contextmenu: [],
       controls: [
@@ -1610,10 +1612,14 @@ export default function VideoPlayer({
     const seekFirstFrame = () => {
       const v = art.video;
       if (v.paused && v.currentTime <= 0) {
-        // WKWebView 下 canplay 时的单次 0.01 seek 可能不触发解码（#1934）：
-        // 元数据就绪后先回 0 再 seek 0.01，强制首帧绘制且保持暂停。
-        v.currentTime = 0;
-        v.currentTime = 0.01;
+        // 暂停态 seek 到极小正值强制绘制首帧且保持暂停。取 0.1 而非 0.01：
+        // 0.01 过于贴近首关键帧，WKWebView 可能不产出可绘制帧；0.1 与 MD 视频块
+        // 取帧（#1518/#1550，真机验证可行）一致。
+        try {
+          v.currentTime = Math.min(0.1, v.duration || 0.1);
+        } catch {
+          /* 元数据未就绪：loadedmetadata 会再次触发 */
+        }
       }
     };
     art.on("ready", () => {

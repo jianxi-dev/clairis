@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "01-open-paused-firstframe",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1944/01-open-paused-firstframe.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T07:12:24Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-dark-firstframe",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1944/02-dark-firstframe.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T07:12:24Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-playing",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1944/03-playing.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T07:12:25Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-paused-after",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1944/04-paused-after.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T07:12:25Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
