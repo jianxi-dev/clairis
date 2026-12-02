@@ -1430,7 +1430,15 @@ export default function VideoPlayer({
     };
     const onProgressMove = (e: MouseEvent) => {
       if (!progressEl) return;
-      const rect = progressEl.getBoundingClientRect();
+      // #1953：量可见轨道而非 .art-progress 外壳。外壳含 10px 上内边距 + 6px 控件行 +
+      // 5px 下内边距，3px 轨道居中其中——外壳顶比轨道顶高约 11.5px，旧实现按外壳顶
+      // 定位使缩略图底边悬在可见线上方 ~19.5px（#1962 删时间行前被时间行占位遮掩）。
+      // 水平方向外壳无内边距，left/width 与轨道一致，故 ratio 与 left 沿用同一 rect。
+      // +9 = 6.5px 清指示圆点（16px 圆点上探轨道顶 6.5px）+ 2.5px 余量。
+      const trackEl =
+        progressEl.querySelector<HTMLElement>(".art-control-progress-inner") ??
+        progressEl;
+      const rect = trackEl.getBoundingClientRect();
       const cr = (rootRef.current ?? container).getBoundingClientRect();
       const ratio = Math.min(
         1,
@@ -1439,7 +1447,7 @@ export default function VideoPlayer({
       const t = ratio * (art.duration || 0);
       setThumb({
         left: rect.left - cr.left + ratio * rect.width,
-        bottom: cr.bottom - rect.top + 8,
+        bottom: cr.bottom - rect.top + 9,
         t,
       });
       if (Date.now() - lastThumbAt < 120) return;
