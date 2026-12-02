@@ -1120,7 +1120,14 @@ function maximizeClampTranslation(): void {
   );
 }
 
-/** 以指针处为锚点缩放：保持指针下的图像点不动。 */
+/**
+ * 居中锚定缩放（#1982）：只改 scale，不动 tx/ty。
+ *
+ * 旧实现按指针相对图片中心的偏移累加平移，角落指针会把图片推出视口。用户
+ * 2026-12-03 明确：缩放始终以图片中心为锚点，不产生位置偏移。缩放写进布局
+ * 宽高（maximizeApplyTransform），图片中心天然保持不动；平移只由拖动改。
+ * cx/cy 仅为兼容既有调用签名保留，不再参与位移计算。
+ */
 function maximizeZoom(nextScale: number, cx: number, cy: number): void {
   const img = maximizeImg;
   if (!img) return;
@@ -1130,11 +1137,6 @@ function maximizeZoom(nextScale: number, cx: number, cy: number): void {
     Math.max(MAXIMIZE_MIN_SCALE, nextScale),
   );
   if (next === prev) return;
-  const rect = img.getBoundingClientRect();
-  const vx = cx - (rect.left + rect.width / 2);
-  const vy = cy - (rect.top + rect.height / 2);
-  maximizeTransform.tx += vx * (1 - next / prev);
-  maximizeTransform.ty += vy * (1 - next / prev);
   maximizeTransform.scale = next;
   if (next === MAXIMIZE_MIN_SCALE) {
     maximizeTransform.tx = 0;
