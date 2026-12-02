@@ -1,30 +1,14 @@
 import { test, expect, type Page } from "@playwright/test";
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync } from "fs";
 
 const APP_URL = process.env.BIAOYUE_E2E_URL ?? "http://localhost:1424";
-const ARTIFACT_DIR = ".artifacts/1843";
+const ARTIFACT_DIR = ".artifacts/1231";
 
 /**
  * 等长标题页签的宽度容差。激活页签走 `font-medium`（字重更宽），
- * 同字符数的标题文本会宽出几像素；等比分配的断言按此容差判定「等宽」。
+ * 同字符数的标题文本会宽出几像素；等比收缩的断言按此容差判定「等宽」。
  */
 const EQUAL_WIDTH_TOLERANCE = 8;
-
-type CoverageState = {
-  state: string;
-  screenshot: string;
-  assertion: "passed";
-  widths: number[];
-  clientWidth: number;
-  scrollWidth: number;
-  gap: string;
-};
-
-const coverageStates: CoverageState[] = [];
-
-function recordState(s: CoverageState): void {
-  coverageStates.push(s);
-}
 
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -71,7 +55,7 @@ async function readTitleStyles(page: Page): Promise<TitleStyle[]> {
   );
 }
 
-/** 页签条整体度量：页签宽/左右缘、容器宽、滚动宽、尾部空白宽、间距、保底 token。 */
+/** 页签条整体度量：页签宽/左右缘、容器宽、滚动宽、尾部空白宽、上下限 token。 */
 type StripMetrics = {
   clientWidth: number;
   scrollWidth: number;
@@ -81,6 +65,7 @@ type StripMetrics = {
   gap: string;
   tailWidth: number;
   tabMinWidth: number;
+  tabMaxWidth: number;
 };
 
 async function readStrip(page: Page): Promise<StripMetrics> {
@@ -93,6 +78,12 @@ async function readStrip(page: Page): Promise<StripMetrics> {
     const tail = document.querySelector<HTMLElement>(
       '[data-testid="tab-strip-tail"]',
     );
+    // --tab-max-width 引用 --tab-info-width；直接读解析后的计算值，
+    // 老浏览器若回退成 var() 文本则回退到 --tab-info-width。
+    const rawMax = cs.getPropertyValue("--tab-max-width").trim();
+    const tabMaxWidth = rawMax.endsWith("px")
+      ? parseFloat(rawMax)
+      : parseFloat(cs.getPropertyValue("--tab-info-width"));
     return {
       clientWidth: strip.clientWidth,
       scrollWidth: strip.scrollWidth,
@@ -102,8 +93,28 @@ async function readStrip(page: Page): Promise<StripMetrics> {
       gap: getComputedStyle(strip).columnGap,
       tailWidth: tail ? tail.getBoundingClientRect().width : 0,
       tabMinWidth: parseFloat(cs.getPropertyValue("--tab-min-width")),
+      tabMaxWidth,
     };
   });
+}
+
+/** 页签宽度 vs 标题文本实际宽度（用于证明「不伸展」）。 */
+async function readTabVsText(
+  page: Page,
+  index: number,
+): Promise<{ tabWidth: number; textWidth: number }> {
+  return page
+    .locator(".tab-strip [data-tab-id]")
+    .nth(index)
+    .evaluate((el) => {
+      const title = el.querySelector<HTMLElement>('[data-testid="tab-title"]')!;
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      return {
+        tabWidth: el.getBoundingClientRect().width,
+        textWidth: range.getBoundingClientRect().width,
+      };
+    });
 }
 
 /** 宽度极差（最大值 - 最小值），用于「等宽」判定。 */
@@ -111,20 +122,9 @@ function spread(widths: number[]): number {
   return Math.max(...widths) - Math.min(...widths);
 }
 
-test.describe("页签等比伸缩与间距（#1180 / #1843）", () => {
+test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs-surface 1.1 / #1231）", () => {
   test.beforeAll(() => {
     mkdirSync(ARTIFACT_DIR, { recursive: true });
-  });
-
-  test.afterAll(() => {
-    writeFileSync(
-      `${ARTIFACT_DIR}/state-coverage.json`,
-      JSON.stringify(
-        { task: "1843-tab-proportional-restore", states: coverageStates },
-        null,
-        2,
-      ),
-    );
   });
 
   test("相邻页签间距保持 32px，标题与关闭图标之间压缩（#1138）", async ({
@@ -166,8 +166,10 @@ test.describe("页签等比伸缩与间距（#1180 / #1843）", () => {
     await page.screenshot({ path: `${ARTIFACT_DIR}/02-tab-inner-gap.png` });
   });
 
-  test("长标题省略号收尾、单行不换行（A-1.1/A-1.2）", async ({ page }) => {
-    // 收窄视口，让长标题确实超过分配宽度（等比分配下没有固定上限可依赖）
+  test("长标题省略号收尾、短标题按实际宽度显示（A-1.1/A-1.2/A-1.3 / #1231）", async ({
+    page,
+  }) => {
+    // 收窄视口，让长标题确实超过分配宽度（弹性布局下没有固定上限可依赖）
     await page.setViewportSize({ width: 900, height: 800 });
     await boot(page);
     await openFile(page, "/tmp/1231/short.md");
@@ -201,9 +203,16 @@ test.describe("页签等比伸缩与间距（#1180 / #1843）", () => {
     expect(long.lines).toBe(1);
     expect(long.clipped).toBe(true);
 
-    // 等比分配：两页签等宽（容差内），长标题被分配宽度裁切而非按内容宽显示
+    // A-1.3（#1231 反转 #1180 的「短标题随伸缩拉伸」）：短标题页签不伸展，
+    // 宽度贴合内容（图标 + 文本 + 关闭钮 + 内距），并明显窄于顶到上限的长页签。
+    const short = await readTabVsText(page, 0);
+    expect(short.tabWidth).toBeLessThanOrEqual(short.textWidth + 80);
+
     const m = await readStrip(page);
-    expect(spread(m.widths)).toBeLessThanOrEqual(EQUAL_WIDTH_TOLERANCE);
+    expect(m.widths[0]).toBeLessThan(m.widths[1]);
+    // 长页签被 --tab-max-width 上限钳住（内容远超 256px）
+    expect(Math.abs(m.widths[1] - m.tabMaxWidth)).toBeLessThanOrEqual(1);
+    expect(m.widths[0]).toBeLessThan(m.tabMaxWidth);
 
     await page.screenshot({ path: `${ARTIFACT_DIR}/01-title-ellipsis.png` });
   });
@@ -232,9 +241,9 @@ test.describe("页签等比伸缩与间距（#1180 / #1843）", () => {
       )
       .toBe(true);
     const wide = await readStrip(page);
-    // 宽视口：等比分配，8 个长标题页签等宽且明显宽于保底
-    expect(spread(wide.widths)).toBeLessThanOrEqual(EQUAL_WIDTH_TOLERANCE);
     for (const w of wide.widths) {
+      // 长标题页签先被 --tab-max-width 钳住，再随可用宽度收缩；始终不超上限
+      expect(w).toBeLessThanOrEqual(wide.tabMaxWidth + 1);
       expect(w).toBeGreaterThan(minWidth + 8);
     }
 
@@ -242,12 +251,15 @@ test.describe("页签等比伸缩与间距（#1180 / #1843）", () => {
     await expect
       .poll(async () => strip.evaluate((el) => el.scrollWidth > el.clientWidth))
       .toBe(true);
-    const narrow = await readStrip(page);
-    // 保底被击穿：全部页签 ≈ 96px，横向滚动接管
-    for (const w of narrow.widths) {
+    const narrowWidths = await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(".tab-strip [data-tab-id]"),
+      ).map((el) => el.getBoundingClientRect().width),
+    );
+    // 长标题的 max-content > 96px，保底仍为 96px
+    for (const w of narrowWidths) {
       expect(Math.abs(w - minWidth)).toBeLessThanOrEqual(1);
     }
-    expect(narrow.scrollWidth).toBeGreaterThan(narrow.clientWidth);
 
     const boxed = await page
       .locator(".tab-strip [data-tab-id]")
@@ -272,7 +284,7 @@ test.describe("页签等比伸缩与间距（#1180 / #1843）", () => {
     });
   });
 
-  test("宽视口等比分配：等长标题页签等宽（#1180 / #1843）", async ({
+  test("页签不伸展：宽视口受上限约束、窄视口等比收缩（shell-tabs-surface 1.1 / #1231）", async ({
     page,
   }) => {
     await boot(page);
@@ -282,43 +294,20 @@ test.describe("页签等比伸缩与间距（#1180 / #1843）", () => {
 
     await page.setViewportSize({ width: 1400, height: 800 });
     const wide = await readStrip(page);
-    // 等比分配：4 个等长标题页签等宽（激活页签 font-medium 有几像素差）
-    expect(spread(wide.widths)).toBeLessThanOrEqual(EQUAL_WIDTH_TOLERANCE);
+    // 宽视口：页签不伸展，宽度 ≤ --tab-max-width 上限
+    for (const w of wide.widths) {
+      expect(w).toBeLessThanOrEqual(wide.tabMaxWidth + 1);
+    }
     // 总宽不溢出，且尾部空白区仍在（不随页签伸缩被吃掉）
     expect(wide.scrollWidth).toBeLessThanOrEqual(wide.clientWidth + 1);
     expect(wide.tailWidth).toBeGreaterThan(0);
-    expect(wide.gap).toBe("32px");
-    await page.screenshot({ path: `${ARTIFACT_DIR}/04-wide-equal.png` });
-    recordState({
-      state: "01-wide-equal",
-      screenshot: "04-wide-equal.png",
-      assertion: "passed",
-      widths: wide.widths,
-      clientWidth: wide.clientWidth,
-      scrollWidth: wide.scrollWidth,
-      gap: wide.gap,
-    });
-  });
-
-  test("窄视口等比收缩：整体变窄且仍等宽（#1180 / #1843）", async ({
-    page,
-  }) => {
-    await boot(page);
-    for (let i = 0; i < 4; i += 1) {
-      await openFile(page, `/tmp/1231/tab-0${i}-abcdefghijklmn.md`);
-    }
-
-    await page.setViewportSize({ width: 1400, height: 800 });
-    const wide = await readStrip(page);
+    await page.screenshot({ path: `${ARTIFACT_DIR}/04-wide-no-stretch.png` });
 
     await page.setViewportSize({ width: 900, height: 800 });
     const narrow = await readStrip(page);
     // 等比收缩：等长标题页签收缩到近似等宽（激活页签 font-medium 有几像素差）
     expect(spread(narrow.widths)).toBeLessThanOrEqual(EQUAL_WIDTH_TOLERANCE);
-    // 整体变窄：每个页签都窄于宽视口下的宽度
-    for (let i = 0; i < narrow.widths.length; i += 1) {
-      expect(narrow.widths[i]).toBeLessThan(wide.widths[i]);
-    }
+    expect(narrow.widths[0]).toBeLessThan(wide.widths[0]);
     expect(narrow.gap).toBe("32px");
     for (let i = 1; i < narrow.lefts.length; i += 1) {
       expect(narrow.lefts[i]).toBeGreaterThanOrEqual(
@@ -329,76 +318,47 @@ test.describe("页签等比伸缩与间距（#1180 / #1843）", () => {
     await page.screenshot({
       path: `${ARTIFACT_DIR}/05-narrow-equal-shrink.png`,
     });
-    recordState({
-      state: "02-narrow-shrink",
-      screenshot: "05-narrow-equal-shrink.png",
-      assertion: "passed",
-      widths: narrow.widths,
-      clientWidth: narrow.clientWidth,
-      scrollWidth: narrow.scrollWidth,
-      gap: narrow.gap,
-    });
   });
 
-  test("低于保底后全部页签≈96 且横向滚动（#1180 / #1843）", async ({
-    page,
-  }) => {
-    await boot(page);
-    for (let i = 0; i < 6; i += 1) {
-      await openFile(page, `/tmp/1231/floor-tab-0${i}-abcdefghijklmn.md`);
-    }
-
-    await page.setViewportSize({ width: 700, height: 800 });
-    const strip = page.locator(".tab-strip").first();
-    await expect
-      .poll(async () => strip.evaluate((el) => el.scrollWidth > el.clientWidth))
-      .toBe(true);
-    const m = await readStrip(page);
-    // 保底被击穿：全部页签 ≈ 96px，仍等宽
-    expect(spread(m.widths)).toBeLessThanOrEqual(EQUAL_WIDTH_TOLERANCE);
-    for (const w of m.widths) {
-      expect(Math.abs(w - m.tabMinWidth)).toBeLessThanOrEqual(1);
-    }
-    expect(m.scrollWidth).toBeGreaterThan(m.clientWidth);
-    await page.screenshot({ path: `${ARTIFACT_DIR}/06-floor-scroll.png` });
-    recordState({
-      state: "03-floor-scroll",
-      screenshot: "06-floor-scroll.png",
-      assertion: "passed",
-      widths: m.widths,
-      clientWidth: m.clientWidth,
-      scrollWidth: m.scrollWidth,
-      gap: m.gap,
-    });
-  });
-
-  test("单个页签等比分配填满内容区（#1180 / #1843）", async ({ page }) => {
+  test("单个短名页签不铺满页签条（#1231）", async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 800 });
     await boot(page);
     await openFile(page, "/tmp/1231/a");
 
     const m = await readStrip(page);
-    // 等比分配：单页签填满页签条内容区（尾部空白区 + 其与页签之间的 32px gap 除外）
-    const reserved = m.tailWidth + 32;
-    expect(m.widths[0]).toBeGreaterThanOrEqual(
-      m.clientWidth - reserved - EQUAL_WIDTH_TOLERANCE,
-    );
-    expect(m.widths[0]).toBeLessThanOrEqual(m.clientWidth - reserved + 1);
-    await page.screenshot({ path: `${ARTIFACT_DIR}/07-single-tab.png` });
-    recordState({
-      state: "04-single-tab",
-      screenshot: "07-single-tab.png",
-      assertion: "passed",
-      widths: m.widths,
-      clientWidth: m.clientWidth,
-      scrollWidth: m.scrollWidth,
-      gap: m.gap,
-    });
+    const short = await readTabVsText(page, 0);
+    // 不铺满：页签右缘之后仍有尾部空白区
+    expect(m.widths[0]).toBeLessThan(m.clientWidth - m.tailWidth);
+    // 不伸展：页签宽度贴合内容，明显小于 96px 保底（短名按实际宽度）
+    expect(short.tabWidth).toBeLessThanOrEqual(short.textWidth + 80);
+    expect(m.widths[0]).toBeLessThan(m.tabMinWidth);
+
+    await page.screenshot({ path: `${ARTIFACT_DIR}/06-single-short-tab.png` });
   });
 
-  test("两个等长页签在窄视口等比收缩到等宽（#1180 / #1843）", async ({
+  test("短名按实际宽度显示：短名页签窄于长名页签（#1231）", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await boot(page);
+    await openFile(page, "/tmp/1231/a");
+    await openFile(
+      page,
+      "/tmp/1231/abcdefghijklmnopqrstuvwxyz-0123456789-abcd.md",
+    );
+
+    const m = await readStrip(page);
+    expect(m.widths.length).toBe(2);
+    expect(m.widths[0]).toBeLessThan(m.widths[1]);
+    // 短名页签低于 96px 保底（未被撑到保底）
+    expect(m.widths[0]).toBeLessThan(m.tabMinWidth);
+    // 长名页签顶到 --tab-max-width 上限
+    expect(Math.abs(m.widths[1] - m.tabMaxWidth)).toBeLessThanOrEqual(1);
+
+    await page.screenshot({ path: `${ARTIFACT_DIR}/07-short-vs-long.png` });
+  });
+
+  test("两个等长页签在窄视口等比收缩到等宽（#1231）", async ({ page }) => {
     await boot(page);
     await openFile(page, "/tmp/1231/same-length-name-aaaa.md");
     await openFile(page, "/tmp/1231/same-length-name-bbbb.md");
@@ -410,7 +370,7 @@ test.describe("页签等比伸缩与间距（#1180 / #1843）", () => {
 
     await page.setViewportSize({ width: 560, height: 800 });
     const narrow = await readStrip(page);
-    // 等比收缩：两页签仍近似等宽，且窄于宽视口下的宽度
+    // 等比收缩：两页签仍近似等宽，且窄于宽视口下的内容宽
     expect(spread(narrow.widths)).toBeLessThanOrEqual(EQUAL_WIDTH_TOLERANCE);
     expect(narrow.widths[0]).toBeLessThan(wide.widths[0]);
     expect(narrow.widths[0]).toBeGreaterThanOrEqual(narrow.tabMinWidth - 1);
