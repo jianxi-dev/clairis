@@ -2,7 +2,7 @@
 title: 需求实现状态总览
 type: delivery
 status: accepted
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 source_of_truth: supporting
 ---
 
@@ -113,6 +113,8 @@ openspec status --change <name>   # 单个变更工件完成度
 - 文档治理域（`design-system-governance`）：+4 requirement（DG-2…DG-5），纯文档与流程改动，无运行时变更，已归档 `openspec/changes/archive/2026-11-08-design-system-governance`（PR #442）
   - 视觉数值唯一来源 `docs/design/system/spec.md`、append-only 决案台账 `decisions.md`、GOVERNANCE 台账例外与矩阵解释条款、ui-surface 票面视觉锚点、非功能视觉缺陷通道与四要素反馈模板；C9 机检 / tokens 扩容 / e2e 锚定留后续 change
 
+- 配置/文件域（`media-player-theme-switch`，#1973）：2/2 票合并（PR #1977 配置与默认暗色 / #1978 设置开关），+2 requirement（configuration 媒体主题配置 `mediaTheme`；file-management C-7 播放器表面主题），以真实计算样式与 4 态截图验收；已归档 `openspec/changes/archive/2026-12-02-media-player-theme-switch`
+
 ## 逐域状态
 
 ### reading（15）
@@ -195,7 +197,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | N-7 | 视频默认档连播下一个视频 + 竖拍适配 | ✅ | change `ui-polish-batch15`（归档 2026-11-12，PR #683） |
 | N-8 | PDF 按钮栏固定显示 / 隐藏与快捷键（视图级） | ✅ | change `ui-polish-batch15`（归档 2026-11-12，PR #691） |
 
-### configuration（3）
+### configuration（4）
 
 | 编号 | 需求 | 状态 | 证据 |
 |---|---|---|---|
@@ -203,6 +205,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | CF-6 | 阅读设置归属与设置窗自适应 | ✅ | change `reading-surface-refine`（归档 2026-11-06） |
 | CF-7 | 提示信息显示时长可配置（0.1–10 秒 / 1 位小数 / 校验回落 / 快照回滚） | ✅ | change `ui-polish-batch15`（归档 2026-11-12，PR #687） |
 | CF-8 | 轮盘开关快捷键与默认形态配置 | ✅ | change `ui-polish-batch15`（归档 2026-11-12，PR #684） |
+| mediaTheme | 媒体主题配置：固定暗色（缺省）/ 跟随应用主题，枚举校验与补丁边界 | ✅ | change `media-player-theme-switch`（归档 2026-12-02） |
 
 ### layout（12）
 
@@ -223,7 +226,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | L-11 | 哲学 12 红线全过 | ✅ | [layout-portal-acceptance.md](./layout-portal-acceptance.md) §二 |
 | L-12 | 生成物离线单文件（contentweave 部分） | ⬜ Out of Scope | 批准设计 §14 第 12 条 + §15；contentweave 单文件生成不属于本 change，显式记录不阻塞 |
 
-### file-management（6）
+### file-management（7）
 
 | 编号 | 需求 | 状态 | 证据 |
 |---|---|---|---|
@@ -233,6 +236,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | C-4 | 新建文档 | ✅ | change `shell-editor-batch5`（归档 2026-11-08） |
 | C-5 | 全部文件视图 | ⬜ | 依赖 B-3 |
 | C-6 | 视频预览播放器（六档倍速 / 上下集 / 截图 / 旋转缩放亮度 / 容器自适应） | ✅ | `video-preview-player`；`ui-polish-batch6`；`shell-media-batch7`（归档 2026-11-08） |
+| C-7 | 媒体播放器表面主题：默认固定暗色；可跟随应用主题；body 浮层同源取色 | ✅ | change `media-player-theme-switch`（归档 2026-12-02） |
 
 ### editing（12）
 
