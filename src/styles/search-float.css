@@ -1,5 +1,11 @@
 /* 搜索浮窗（#981 / S-1）：系统浮层范式，绝对定位在当前窗格内。 */
 
+/* 正文搜索命中持久高亮（#1841 / D6）：CM6 装饰类，编辑态与源码态都生效。 */
+.cm-search-hit {
+  background: var(--app-accent-soft);
+  border-radius: var(--radius-4);
+}
+
 .search-float {
   z-index: 40;
   width: min(300px, calc(100% - 48px));

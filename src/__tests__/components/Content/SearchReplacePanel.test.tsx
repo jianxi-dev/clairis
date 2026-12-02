@@ -194,12 +194,16 @@ describe("SearchReplacePanel 点击定位到浮窗所属窗格", () => {
     });
     fireEvent.click(getAllByTestId("search-float-hit")[1]);
 
-    expect(own.dispatch).toHaveBeenCalledTimes(1);
     expect(own.focus).toHaveBeenCalledTimes(1);
     expect(active.dispatch).not.toHaveBeenCalled();
     expect(active.focus).not.toHaveBeenCalled();
 
-    const arg = (own.dispatch as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
+    // #1841 的正文高亮 effect 也走 dispatch，但定位选区事务必须恰好一次。
+    const selectionCalls = (
+      own.dispatch as ReturnType<typeof vi.fn>
+    ).mock.calls.filter((c) => c[0]?.selection !== undefined);
+    expect(selectionCalls).toHaveLength(1);
+    const arg = selectionCalls[0][0] as {
       selection: { anchor: number; head: number };
     };
     expect(arg.selection.head).toBeGreaterThan(arg.selection.anchor);
@@ -212,6 +216,7 @@ describe("SearchReplacePanel 点击定位到浮窗所属窗格", () => {
     const { getByTestId } = renderPanel("panel-b");
     keyDown(getByTestId("search-float-input"), { key: "Enter" });
 
+    // 初始 appliedKey 为 "null"，空查询不派发高亮，故无任何 dispatch。
     expect(own.dispatch).not.toHaveBeenCalled();
   });
 
@@ -226,7 +231,10 @@ describe("SearchReplacePanel 点击定位到浮窗所属窗格", () => {
     keyDown(input, { key: "ArrowDown" });
     keyDown(input, { key: "Enter" });
 
-    expect(own.dispatch).toHaveBeenCalledTimes(1);
+    const selectionCalls = (
+      own.dispatch as ReturnType<typeof vi.fn>
+    ).mock.calls.filter((c) => c[0]?.selection !== undefined);
+    expect(selectionCalls).toHaveLength(1);
     expect(own.focus).toHaveBeenCalledTimes(1);
   });
 
@@ -240,7 +248,10 @@ describe("SearchReplacePanel 点击定位到浮窗所属窗格", () => {
     keyDown(input, { key: "ArrowDown" });
     keyDown(input, { key: "Enter" });
 
-    expect(own.dispatch).toHaveBeenCalledTimes(1);
+    const selectionCalls = (
+      own.dispatch as ReturnType<typeof vi.fn>
+    ).mock.calls.filter((c) => c[0]?.selection !== undefined);
+    expect(selectionCalls).toHaveLength(1);
     expect(document.activeElement).toBe(input);
 
     keyDown(input, { key: "ArrowUp" });
@@ -319,14 +330,15 @@ describe("SearchReplacePanel 替换与关闭还焦落到所属窗格", () => {
     });
     fireEvent.click(getByTestId("search-float-replace-one"));
 
-    expect(own.dispatch).toHaveBeenCalledTimes(1);
     expect(active.dispatch).not.toHaveBeenCalled();
     expect(active.focus).not.toHaveBeenCalled();
 
-    const arg = (own.dispatch as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
-      changes: unknown[];
-    };
-    expect(arg.changes).toHaveLength(1);
+    // #1841 的高亮 effect 也走 dispatch，但替换事务必须恰好一次。
+    const changeCalls = (
+      own.dispatch as ReturnType<typeof vi.fn>
+    ).mock.calls.filter((c) => c[0]?.changes !== undefined);
+    expect(changeCalls).toHaveLength(1);
+    expect(changeCalls[0][0].changes).toHaveLength(1);
   });
 
   it("点击「全部替换」只对 panelId 视图 dispatch，不碰全局最近聚焦视图", () => {
@@ -345,14 +357,15 @@ describe("SearchReplacePanel 替换与关闭还焦落到所属窗格", () => {
     });
     fireEvent.click(getByTestId("search-float-replace-all"));
 
-    expect(own.dispatch).toHaveBeenCalledTimes(1);
     expect(active.dispatch).not.toHaveBeenCalled();
     expect(active.focus).not.toHaveBeenCalled();
 
-    const arg = (own.dispatch as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
-      changes: unknown[];
-    };
-    expect(arg.changes).toHaveLength(3);
+    // #1841 的高亮 effect 也走 dispatch，但替换事务必须恰好一次。
+    const changeCalls = (
+      own.dispatch as ReturnType<typeof vi.fn>
+    ).mock.calls.filter((c) => c[0]?.changes !== undefined);
+    expect(changeCalls).toHaveLength(1);
+    expect(changeCalls[0][0].changes).toHaveLength(3);
   });
 
   it("Esc 关闭后还焦到所属窗格视图，不还焦全局最近聚焦视图", () => {

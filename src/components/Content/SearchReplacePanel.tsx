@@ -41,6 +41,7 @@ import Icon from "../Icon";
 import { useSearchFloatStore } from "../../stores/searchFloat";
 import { useEditorStore } from "../../stores/editorStore";
 import { getEditorView } from "../../editors/editorRef";
+import { setSearchHighlight } from "../../editors/searchHighlight";
 import type { EditorMode, SearchPanelDefaultPos } from "../../types";
 
 const BLOCK_TYPE_LABELS: Record<string, string> = {
@@ -292,6 +293,24 @@ export default function SearchReplacePanel({
   }, [panelId]);
 
   const hits = useMemo(() => searchScan(content, query), [content, query]);
+
+  // 正文搜索命中持久高亮（#1841）：把命中区间派发给 CM6 正文装饰字段。
+  // 预览态 / 空查询 / 浮窗关闭时清除，避免编辑态残留。既有 locate / 替换逻辑不变。
+  const appliedKeyRef = useRef("null");
+  useEffect(() => {
+    const view = getEditorView(panelId);
+    if (!view) return;
+    const active = open && mode !== "preview" && query.trim() !== "";
+    const ranges = active
+      ? hits.map((hit) => ({ from: hit.from, to: hit.to }))
+      : null;
+    const key = ranges
+      ? ranges.map((range) => `${range.from}:${range.to}`).join(",")
+      : "null";
+    if (key === appliedKeyRef.current) return;
+    appliedKeyRef.current = key;
+    view.dispatch({ effects: setSearchHighlight.of(ranges) });
+  }, [hits, open, mode, panelId, query]);
   const blocks = useMemo(() => splitSearchBlocks(content), [content]);
   const snippetHits = useMemo(
     () =>

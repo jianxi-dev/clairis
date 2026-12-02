@@ -24,6 +24,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import type { FileKind } from "../types";
 import { editorDecorations } from "./decorations";
 import type { EditorDecorationsOptions } from "./decorations";
+import { searchHighlightExtension } from "./searchHighlight";
 import { smartInput } from "./smart-input";
 import { slashKeymap } from "./slash";
 import { floatingToolbar } from "./orchestration/floating-toolbar";
@@ -78,6 +79,9 @@ export function baseEditorExtensions(): Extension[] {
     EditorView.lineWrapping,
     drawSelection(),
     EditorState.allowMultipleSelections.of(true),
+    // 正文搜索命中持久高亮（#1841）：编辑态与源码态都生效，故不进
+    // decorCompartment（那会随模式切换被摘掉）。浮窗派发命中区间。
+    searchHighlightExtension(),
     // 撤销历史不在这里：它由 `historyCompartment` 提供，ContentArea 才能在
     // 切页签时清空（#321）。`createExtensions` 与 ContentArea 都要显式装回。
     indentOnInput(),
