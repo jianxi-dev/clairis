@@ -102,7 +102,7 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 ### Requirement: 页签条与格头
 
-每格 SHALL 支持多页签：⌘T 新页签（当前格）、⌘W 关页签（最后一签关格）、拖拽排序；页签 SHALL 为类型色图标 + 标题 + ×。**页签 SHALL 弹性布局**：页签 SHALL NOT 主动伸展填满页签条（SHALL NOT 使用 `flex-grow: 1` 铺满整条）——单页签与短标题页签 SHALL 按内容实际宽度显示；页签宽度 SHALL 以**最大宽度**为上限（取 `--tab-max-width`，与页签信息窗 `--tab-info-width` 同宽）；多页签超出页签条可用宽度时 SHALL 按可用宽度等比收缩（flex 分配），收缩下限为 `min(96px, 页签内容宽)`（**最小宽度保底**仅约束收缩，SHALL NOT 把短标题页签撑到保底宽）；标题在伸缩后的可用宽度内仍 SHALL 以 `text-overflow: ellipsis` 收尾、单行 `white-space: nowrap`，SHALL NOT 换行；仅当页签条可用宽度不足以容纳全部页签的最小宽度保底时，页签条 SHALL 横向滚动，SHALL NOT 压缩到不可读或溢出容器。完整文件名由页签名信息窗承载（权威表述见 application-shell 域「G-6 顶栏职责与页签身份」，两处 SHALL 一致）。相邻页签之间的间距 SHALL 为 **32px**（容差 ±2px）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。双击页签标题 SHALL 进入就地重命名（回车提交、Esc 取消、失焦提交），输入框只承载文件主名，扩展名 SHALL 以只读后缀呈现且 SHALL NOT 可编辑，提交时 SHALL 把原扩展名接回；仅改变显示标题与 frontmatter 标题，SHALL NOT 改变文件路径。格头 SHALL 为页签条，右侧 SHALL 为模式图标（点击=预览↔编辑）、全屏图标、⋯ 菜单；⋯ 菜单 SHALL 恰含 6 项（新建文件/分享/右分/下分/源码模式/定位，均带图标，不含全屏）；导出、刷新、打开文件位置 SHALL NOT 出现在格头 ⋯ 菜单。
+每格 SHALL 支持多页签：⌘T 新页签（当前格）、⌘W 关页签（最后一签关格）、拖拽排序；页签 SHALL 为类型色图标 + 标题 + ×。**页签 SHALL 弹性布局**：页签 SHALL NOT 伸展（`flex: 0 1 auto`），最大宽度取 `--tab-max-width`（与页签信息窗 `--tab-info-width` 同宽）；短名按实际内容宽度、长名在最大宽度内以省略号收尾；**窗格变窄时全部页签 SHALL 按可用宽度同比例收缩（`flex-shrink`），不设内容保底、不先截断到保底再滚动**（`min-width: 0`，跨引擎一致）；标题在收缩后的可用宽度内仍 SHALL 以 `text-overflow: ellipsis` 收尾、单行 `white-space: nowrap`，SHALL NOT 换行；页签条 `overflow-x: auto` 仅作极端兜底，本模型下 SHALL NOT 因保底被击穿而先行横向滚动，SHALL NOT 压缩到不可读或溢出容器。完整文件名由页签名信息窗承载（权威表述见 application-shell 域「G-6 顶栏职责与页签身份」，两处 SHALL 一致）。相邻页签之间的间距 SHALL 为 **32px**（容差 ±2px）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。双击页签标题 SHALL 进入就地重命名（回车提交、Esc 取消、失焦提交），输入框只承载文件主名，扩展名 SHALL 以只读后缀呈现且 SHALL NOT 可编辑，提交时 SHALL 把原扩展名接回；仅改变显示标题与 frontmatter 标题，SHALL NOT 改变文件路径。格头 SHALL 为页签条，右侧 SHALL 为模式图标（点击=预览↔编辑）、全屏图标、⋯ 菜单；⋯ 菜单 SHALL 恰含 6 项（新建文件/分享/右分/下分/源码模式/定位，均带图标，不含全屏）；导出、刷新、打开文件位置 SHALL NOT 出现在格头 ⋯ 菜单。
 
 拖拽页签期间 SHALL NOT 选中经过的正文文字：拖拽一旦超过阈值，应用 SHALL 进入全局禁选会话，拖拽结束或取消后恢复；拖拽前的既有选区 SHALL NOT 被清空，但拖拽期间 `window.getSelection().toString()` SHALL 保持为空。
 
@@ -126,10 +126,10 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 #### Scenario: 长页签可滚动
 
-> 场景标题沿用旧名；自本 change 起仅当可用宽度不足以容纳全部页签的最小宽度保底时才横向滚动。
+> 场景标题沿用旧名；自本 change 起页签不设内容保底，变窄时同比例收缩，横向滚动仅作极端兜底。
 
-- **WHEN** 页签条可用宽度不足以容纳全部页签的最小宽度保底
-- **THEN** 页签条 SHALL 可横向滚动，页签宽度 SHALL 保持其最小宽度保底，SHALL NOT 压缩到不可读或溢出容器
+- **WHEN** 页签条可用宽度不足以容纳全部页签（极端窄窗）
+- **THEN** 页签条 SHALL 可横向滚动，SHALL NOT 压缩到不可读或溢出容器
 
 #### Scenario: 拖拽页签不选中正文
 
@@ -236,7 +236,7 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 #### Scenario: 窗格变窄时页签等比收缩
 
 - **WHEN** 用户在多页签栏目内收窄窗格（或窗口）使页签条可用宽度变小
-- **THEN** 各页签宽度 SHALL 按可用宽度同比缩小（收缩比例一致），相邻页签间距 SHALL 保持 32px，页签之间 SHALL NOT 互相覆盖，页签条 SHALL NOT 溢出容器；标题在收缩后的宽度内以省略号收尾
+- **THEN** 全部页签宽度 SHALL 按可用宽度同比例缩小（每个页签都变窄、收缩比例一致），相邻页签间距 SHALL 保持 32px，页签之间 SHALL NOT 互相覆盖，页签条 SHALL NOT 溢出容器或先行横向滚动；标题在收缩后的宽度内以省略号收尾
 
 #### Scenario: 复制成功悬浮提示
 
@@ -245,8 +245,8 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 #### Scenario: 短页签按实际宽度显示
 
-- **WHEN** 页签标题内容宽小于收缩保底（如两字符文件名）
-- **THEN** 页签 SHALL 按内容实际宽度显示，SHALL NOT 被撑到 96px 保底宽
+- **WHEN** 页签标题内容宽小于最大宽度（如两字符文件名）
+- **THEN** 页签 SHALL 按内容实际宽度显示，SHALL NOT 被撑到保底宽或伸展
 
 #### Scenario: 单页签不顶满页签条
 

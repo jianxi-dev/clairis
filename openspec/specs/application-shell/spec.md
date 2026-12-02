@@ -94,7 +94,7 @@ application-shell 域定义标月桌面端的整体界面布局决策与空状�
 
 页签标题 SHALL 在双击后进入行内改名；输入框宽度 SHALL 为原宽度的 1.5 倍（`24ch`），回车提交、Esc 取消，路径 SHALL 不变。
 
-**页签标题显示与间距**：页签 SHALL 弹性布局——页签 SHALL NOT 主动伸展填满页签条，单页签与短标题页签按内容实际宽度显示，页签宽度上限取 `--tab-max-width`（与页签信息窗 `--tab-info-width` 同宽）；多页签超出页签条可用宽度时按可用宽度等比伸缩（flex 分配），最小宽度保底仅约束收缩（下限 `min(96px, 页签内容宽)`）；标题在伸缩后的可用宽度内 SHALL 以 `text-overflow: ellipsis` 收尾、单行 `white-space: nowrap`，SHALL NOT 换行，SHALL NOT 使用 `-webkit-line-clamp`。完整文件名 SHALL 在页签名信息窗内换行可读（见 navigation 域「页签条与格头」）。仅当页签条可用宽度不足以容纳全部页签的最小宽度保底时，页签条 SHALL 横向滚动，SHALL NOT 压缩页签到不可读或溢出容器。相邻页签之间的间距 SHALL 为 **32px**（容差 ±2px）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。
+**页签标题显示与间距**：页签 SHALL 弹性布局——页签 SHALL NOT 伸展（`flex: 0 1 auto`），最大宽度取 `--tab-max-width`（与页签信息窗 `--tab-info-width` 同宽）；短名按实际内容宽度、长名在最大宽度内以省略号收尾；**窗格变窄时全部页签 SHALL 按可用宽度同比例收缩（`flex-shrink`），不设内容保底、不先截断到保底再滚动**（`min-width: 0`，跨引擎一致）。标题在收缩后的可用宽度内 SHALL 以 `text-overflow: ellipsis` 收尾、单行 `white-space: nowrap`，SHALL NOT 换行，SHALL NOT 使用 `-webkit-line-clamp`。完整文件名 SHALL 在页签名信息窗内换行可读（见 navigation 域「页签条与格头」）。页签条 `overflow-x: auto` 仅作极端兜底，本模型下 SHALL NOT 因保底被击穿而先行横向滚动，SHALL NOT 压缩页签到不可读或溢出容器。相邻页签之间的间距 SHALL 为 **32px**（容差 ±2px）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。
 
 #### Scenario: 改名输入框加长
 
@@ -110,17 +110,17 @@ application-shell 域定义标月桌面端的整体界面布局决策与空状�
 
 #### Scenario: 短标题按实际长度显示
 
-> 场景标题沿用旧名以保持条款可追溯；自本 change 起页签弹性伸缩，短标题所在页签按分配宽度显示（可长于文本实际宽度），不再固定按文本实际长度。
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起页签不伸展，短标题所在页签按内容实际宽度显示，不被撑到分配宽度或保底。
 
-- **WHEN** 页签标题的自然宽度小于其分配到的页签宽度
-- **THEN** 该页签的渲染宽度 SHALL 等于其分配宽度（可大于文本实际宽度），标题在分配宽度内以省略号收尾，SHALL NOT 被固定上限截断
+- **WHEN** 页签标题的自然宽度小于最大宽度
+- **THEN** 该页签的渲染宽度 SHALL 等于其内容实际宽度（不被伸展），标题在最大宽度内以省略号收尾，SHALL NOT 被固定上限截断
 
 #### Scenario: 页签条横向滚动
 
-> 场景标题沿用旧名；自本 change 起仅当可用宽度不足以容纳全部页签的最小宽度保底时才横向滚动。
+> 场景标题沿用旧名；自本 change 起页签不设内容保底，变窄时同比例收缩，横向滚动仅作极端兜底。
 
-- **WHEN** 页签条可用宽度不足以容纳全部页签的最小宽度保底
-- **THEN** 页签条 SHALL 可横向滚动，页签宽度 SHALL 保持其最小宽度保底，SHALL NOT 压缩到不可读或溢出容器
+- **WHEN** 页签条可用宽度不足以容纳全部页签（极端窄窗）
+- **THEN** 页签条 SHALL 可横向滚动，SHALL NOT 压缩到不可读或溢出容器
 
 #### Scenario: 页签间距 32px
 
@@ -132,12 +132,12 @@ application-shell 域定义标月桌面端的整体界面布局决策与空状�
 #### Scenario: 窗格变窄时页签等比收缩
 
 - **WHEN** 用户在多页签栏目内收窄窗格（或窗口）使页签条可用宽度变小
-- **THEN** 各页签宽度 SHALL 按可用宽度同比缩小（收缩比例一致），相邻页签间距 SHALL 保持 32px，页签之间 SHALL NOT 互相覆盖，页签条 SHALL NOT 溢出容器
+- **THEN** 全部页签宽度 SHALL 按可用宽度同比例缩小（每个页签都变窄、收缩比例一致），相邻页签间距 SHALL 保持 32px，页签之间 SHALL NOT 互相覆盖，页签条 SHALL NOT 溢出容器或先行横向滚动
 
 #### Scenario: 短页签按实际宽度显示
 
-- **WHEN** 页签标题内容宽小于收缩保底
-- **THEN** 页签 SHALL 按内容实际宽度显示，SHALL NOT 被撑到保底宽
+- **WHEN** 页签标题内容宽小于最大宽度
+- **THEN** 页签 SHALL 按内容实际宽度显示，SHALL NOT 被撑到保底宽或伸展
 
 #### Scenario: 单页签不顶满页签条
 

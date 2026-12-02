@@ -1,44 +1,29 @@
 {
-  "task": "1843-tab-fixed-width-ellipsis",
+  "task": "1843-proportional-shrink",
   "states": [
     {
-      "state": "01-long-ellipsis",
-      "screenshot": ".artifacts/1843/01-long-ellipsis.png",
+      "state": "01-long-cap-ellipsis",
+      "screenshot": "01-title-ellipsis.png",
       "assertion": "passed",
-      "width": 256,
-      "tabMax": 256,
-      "ellipsis": true
+      "detail": "长名省略号+上限钳制：长页签 256.0px ≈ tabMaxWidth 256px，短页签 118.4px"
+    },
+    {
+      "state": "04-narrow-proportional-shrink",
+      "screenshot": "03-narrow-proportional-shrink.png",
+      "assertion": "passed",
+      "detail": "窄视口同比例收缩：宽 [144,143,144,144,144,143,144,146] → 窄 [31,31,31,31,31,31,31,31]，scrollWidth 538 ≤ clientWidth 538"
     },
     {
       "state": "02-short-actual",
-      "screenshot": ".artifacts/1843/02-short-actual.png",
+      "screenshot": "06-single-short-tab.png",
       "assertion": "passed",
-      "shortWidths": [
-        130,
-        133
-      ]
+      "detail": "短名按实际宽度：页签 74.5px < tabMinWidth 96px（未被撑到保底）"
     },
     {
-      "state": "03-not-fill-tail",
-      "screenshot": ".artifacts/1843/03-not-fill-tail.png",
+      "state": "03-not-fill",
+      "screenshot": "07-short-vs-long.png",
       "assertion": "passed",
-      "clientWidth": 1238,
-      "usedWidth": 519
-    },
-    {
-      "state": "04-narrow-shrink",
-      "screenshot": ".artifacts/1843/04-narrow-shrink.png",
-      "assertion": "passed",
-      "wide": [
-        256,
-        130,
-        133
-      ],
-      "narrow": [
-        256,
-        106,
-        108
-      ]
+      "detail": "不铺满/不伸展：短 74.2px < 长 256.0px ≈ 上限 256px"
     }
   ]
 }
