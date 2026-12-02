@@ -60,6 +60,23 @@ async function withRealVideo(page: Page): Promise<void> {
   await page.waitForTimeout(200);
 }
 
+// 缩略图源（thumbVideo）独立于主视频：withRealVideo 只注主视频源，e2e 下
+// 缩略图源仍是 mock 路径 → 永无真帧 → 就绪门控（#1953 复测③）永不打开。
+async function withRealThumbVideo(page: Page): Promise<void> {
+  await page.evaluate(async (b64) => {
+    const thumb = document.querySelector(
+      '[data-testid="video-thumb-source"]',
+    ) as HTMLVideoElement | null;
+    if (!thumb) return;
+    thumb.src = `data:video/mp4;base64,${b64}`;
+    await new Promise<void>((resolve) => {
+      if (thumb.readyState >= 1) return resolve();
+      thumb.addEventListener("loadedmetadata", () => resolve(), { once: true });
+    });
+  }, TINY_MP4);
+  await page.waitForTimeout(100);
+}
+
 test("控制条顺序：上下集夹住播放键，截图→画中画", async ({ page }) => {
   await openMedia(page, "/Users/test/clip.mp4");
 
@@ -264,6 +281,7 @@ test("控制条 38px、右侧按钮与图标统一尺寸", async ({ page }) => {
 test("进度条悬停显示当前位置缩略图，移开消失", async ({ page }) => {
   await openMedia(page, "/Users/test/clip.mp4");
   await withRealVideo(page);
+  await withRealThumbVideo(page);
   const progress = page.locator(".art-progress").first();
   const box = await progress.boundingBox();
   if (!box) throw new Error("进度条不可测量");
@@ -282,14 +300,18 @@ test("进度条悬停显示当前位置缩略图，移开消失", async ({ page 
   const gap = trackBox.y - (tb.y + tb.height);
   expect(gap).toBeGreaterThanOrEqual(0);
   expect(gap).toBeLessThanOrEqual(12);
-  // 缩略图显示时，Artplayer 自带的时间气泡隐藏——同屏只留一个时间来源（#1953）
-  const tipDisplay = await page.evaluate(() => {
-    const tip = document.querySelector(
-      ".art-video-player .art-progress-tip",
-    ) as HTMLElement | null;
-    return tip ? getComputedStyle(tip).display : "absent";
-  });
-  expect(tipDisplay).toBe("none");
+  // 缩略图显示时，Artplayer 自带的时间气泡隐藏——同屏只留一个时间来源（#1953）。
+  // 就绪门控下气泡在真帧绘入后才隐藏（等待期作即时反馈），故轮询到就绪。
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const tip = document.querySelector(
+          ".art-video-player .art-progress-tip",
+        ) as HTMLElement | null;
+        return tip ? getComputedStyle(tip).display : "absent";
+      }),
+    )
+    .toBe("none");
   await page.mouse.move(box.x + box.width / 2, box.y - 80);
   await expect(page.locator('[data-testid="video-thumb"]')).toHaveCount(0);
 });
@@ -315,6 +337,73 @@ test("缩略图底边贴近可见进度轨道（#1953 复测）", async ({ page 
   const gap = trackBox.y - (tb.y + tb.height);
   expect(gap).toBeGreaterThan(0);
   expect(gap).toBeLessThanOrEqual(12);
+});
+
+test("缩略图等真帧就绪才亮出，无空白闪切（#1953 复测③）", async ({ page }) => {
+  await openMedia(page, "/Users/test/clip.mp4");
+  await withRealVideo(page);
+  await withRealThumbVideo(page);
+  const progress = page.locator(".art-progress").first();
+  const box = await progress.boundingBox();
+  if (!box) throw new Error("进度条不可测量");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const thumb = page.locator('[data-testid="video-thumb"]');
+  await expect(thumb).toHaveCount(1);
+  // 弹层出现即应有真帧：空白画布全像素 alpha=0，绘帧后存在不透明像素。
+  // 像素级判定（而非 dataURL 长度）——纯色测试片绘帧后 PNG 同样极小压缩。
+  // 证明「亮出即有真帧」，而非先空白盒再被真帧替换（#1953 复测③）。
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const canvas = document.querySelector(
+          '[data-testid="video-thumb"] canvas',
+        ) as HTMLCanvasElement | null;
+        const ctx = canvas?.getContext("2d");
+        if (!canvas || !ctx) return false;
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] > 0) return true;
+        }
+        return false;
+      }),
+    )
+    .toBe(true);
+  await expect(thumb).toHaveCSS("opacity", "1");
+  const tb = (await thumb.boundingBox())!;
+  const trackBox = await page
+    .locator(".art-control-progress-inner")
+    .first()
+    .boundingBox();
+  if (!trackBox) throw new Error("可见进度轨道不可测量");
+  const gap = trackBox.y - (tb.y + tb.height);
+  expect(gap).toBeGreaterThan(0);
+  expect(gap).toBeLessThanOrEqual(12);
+
+  // 反向钉死门控语义：真帧不可得（源被卸载）时弹层必须不亮——
+  // 旧实现此时会亮空白盒（本用例失败），新实现保留时间气泡作反馈。
+  await page.mouse.move(box.x + box.width / 2, box.y - 80);
+  await expect(page.locator('[data-testid="video-thumb"]')).toHaveCount(0);
+  await page.evaluate(() => {
+    const thumbSource = document.querySelector(
+      '[data-testid="video-thumb-source"]',
+    ) as HTMLVideoElement | null;
+    thumbSource?.removeAttribute("src");
+    thumbSource?.load();
+  });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('[data-testid="video-thumb"]')).toHaveCount(1);
+  await page.waitForTimeout(400);
+  await expect(page.locator('[data-testid="video-thumb"]')).toHaveCSS(
+    "opacity",
+    "0",
+  );
+  const tipDisplay = await page.evaluate(() => {
+    const tip = document.querySelector(
+      ".art-video-player .art-progress-tip",
+    ) as HTMLElement | null;
+    return tip ? getComputedStyle(tip).display : "absent";
+  });
+  expect(tipDisplay).not.toBe("none");
 });
 
 test("全屏态仍有二级菜单", async ({ page }) => {
