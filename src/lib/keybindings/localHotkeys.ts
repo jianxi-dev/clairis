@@ -35,7 +35,12 @@ function fallbackSpecs(): KeybindingSpec[] {
   }));
 }
 
-/** 按 local id 取键位项；面非空时从面取（缺 id 返回 null），否则回落代码默认集。 */
+/**
+ * 按 local id 取键位项。
+ *
+ * 面非空但缺该 id（旧磁盘快照缺新条目）时按 id 回落代码默认——面是整体加载的，
+ * 缺条目不代表用户重映射过该 id，只是快照陈旧；此时返回 null 会让徽标空白。
+ */
 export function getLocalSpec(
   id: string,
   items?: readonly KeybindingSpec[],
@@ -44,8 +49,9 @@ export function getLocalSpec(
     return resolveShortcut(id, items);
   }
   const surface = getSurfaceItems<KeybindingSpec>("keybindings");
-  const source = surface.length > 0 ? surface : fallbackSpecs();
-  return resolveShortcut(id, source);
+  const fromSurface = resolveShortcut(id, surface);
+  if (fromSurface !== null) return fromSurface;
+  return resolveShortcut(id, fallbackSpecs());
 }
 
 /**
