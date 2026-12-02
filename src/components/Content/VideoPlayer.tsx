@@ -1788,6 +1788,12 @@ export default function VideoPlayer({
         video.style.top = "";
         if (!art.fullscreenWeb) art.autoSize();
       }
+      // 旋转过渡改变了 $player 实宽（旋转态收窄成纵向框 / 转回 autoSize 恢复宽框），
+      // 但容器尺寸不变 → ResizeObserver 不触发，autoSize 只 emit "autoSize" 不 emit
+      // "resize" → applyCompact 不会被任何路径重跑，档位跨旋转滞留（#1844 复测：
+      // 旋转态窗口 resize 置位缩小档后转回横向，按钮不恢复全尺寸）。样式写入为同步，
+      // 此处量到的已是过渡后的布局。
+      applyCompact();
     };
     refitForRotationRef.current = refitForRotation;
     applyCompact();

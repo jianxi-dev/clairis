@@ -178,3 +178,40 @@ test("旋转 90° 后画面按新方向铺满播放器（#1844）", async ({ pag
     )
     .toBe("fitted");
 });
+
+test("旋转 ⇄ 转回横向时按钮降档随实宽重估（#1844 复测）", async ({ page }) => {
+  await openPlayer(page);
+
+  const classes = () =>
+    page.evaluate(() => {
+      const player = document.querySelector(".art-video-player")!;
+      return {
+        compact: player.classList.contains("vp-compact"),
+        ultra: player.classList.contains("vp-ultra"),
+        width: Math.round(player.getBoundingClientRect().width),
+      };
+    });
+
+  // 宽容器（e2e 视口）下两档均不应置位
+  const base = await classes();
+  expect(base.compact).toBe(false);
+  expect(base.ultra).toBe(false);
+
+  // 旋转 90°：$player 收窄成纵向框（<560 → vp-ultra）
+  await rotateFrame(page);
+  await expect
+    .poll(async () => (await classes()).ultra, { timeout: 3000 })
+    .toBe(true);
+
+  // 转回横向：实宽恢复，两档必须随之清除——滞留即 #1844 复发的 bug
+  await rotateFrame(page);
+  await expect
+    .poll(
+      async () => {
+        const c = await classes();
+        return !c.compact && !c.ultra ? "restored" : "stale";
+      },
+      { timeout: 3000 },
+    )
+    .toBe("restored");
+});
