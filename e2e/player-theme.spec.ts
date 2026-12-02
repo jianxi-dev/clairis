@@ -433,3 +433,37 @@ test("暗色主题：浮层随 .dark 变深且文字随暗色 token", async ({ p
     true,
   );
 });
+
+test("浅色主题：按钮悬停提示（hint 伪元素）非黑，随 app-surface/app-text（#1957）", async ({
+  page,
+}) => {
+  await openPlayer(page);
+  const r = await page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement);
+    const token = (k: string) => root.getPropertyValue(k).trim();
+    const p = document.querySelector(".art-video-player") as HTMLElement | null;
+    if (!p) return { found: false as const };
+    const all = Array.from(p.querySelectorAll<HTMLElement>("*"));
+    const ctrl = all.find(
+      (el) =>
+        /hint--/.test(String(el.className)) &&
+        (el.getAttribute("aria-label") || el.getAttribute("data-hint")),
+    );
+    if (!ctrl) return { found: false as const };
+    const after = getComputedStyle(ctrl, "::after");
+    return {
+      found: true as const,
+      cls: String(ctrl.className).slice(0, 60),
+      bg: after.backgroundColor,
+      color: after.color,
+      surface: token("--app-surface"),
+      text: token("--app-text"),
+    };
+  });
+  console.log("[hint-tooltip light]", JSON.stringify(r));
+  expect(r.found).toBe(true);
+  if (!r.found) return;
+  expect(isBlack(r.bg)).toBe(false);
+  expect(sameColor(r.bg, r.surface)).toBe(true);
+  expect(sameColor(r.color, r.text)).toBe(true);
+});

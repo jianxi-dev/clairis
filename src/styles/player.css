@@ -228,3 +228,19 @@
   width: 14px !important;
   height: 14px !important;
 }
+
+/* 控制按钮悬停提示（Artplayer 内置 hint.css 伪元素：:after 气泡默认 #000 + #fff 文字）。
+   浅色主题下是突兀黑框；提示是伪元素（非独立 DOM），--art-tip-background 覆盖不到，
+   故直接改 :after 气泡与 :before 箭头到 --app-* 语义 token（#1957）。 */
+.art-video-player.art-video-player [class*="hint--"]:after {
+  background: var(--app-surface) !important;
+  color: var(--app-text) !important;
+  text-shadow: none !important;
+  box-shadow: var(--app-shadow) !important;
+}
+.art-video-player.art-video-player [class*="hint--"]:before {
+  border-top-color: var(--app-surface) !important;
+  border-bottom-color: var(--app-surface) !important;
+  border-left-color: var(--app-surface) !important;
+  border-right-color: var(--app-surface) !important;
+}
