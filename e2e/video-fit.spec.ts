@@ -99,3 +99,82 @@ test("返回单栏后视频仍保持原始宽高比", async ({ page }) => {
     )
     .toBe("fitted");
 });
+
+async function rotateFrame(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const btn = document.querySelector(
+      '.art-video-player .art-control[data-name="rotate"]',
+    );
+    if (!btn) throw new Error("rotate control not found");
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+}
+
+async function videoVisible(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const player = document.querySelector(".art-video-player")!;
+    const video = player.querySelector("video") as HTMLVideoElement;
+    if (!video.videoWidth || !video.videoHeight) return false;
+    const rect = video.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) return false;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const hit = document.elementFromPoint(cx, cy);
+    return !!hit && (hit === video || player.contains(hit));
+  });
+}
+
+test("旋转 90° 后画面按新方向铺满播放器（#1844）", async ({ page }) => {
+  await openPlayer(page);
+
+  const base = await measure(page);
+  expect(Math.abs(base.boxRatio - base.naturalRatio)).toBeLessThan(0.06);
+
+  await rotateFrame(page);
+
+  await expect
+    .poll(
+      async () => {
+        const m = await measure(page);
+        return Math.abs(m.boxRatio - 1 / m.naturalRatio) < 0.06
+          ? "fitted"
+          : "stale";
+      },
+      { timeout: 3000 },
+    )
+    .toBe("fitted");
+
+  // 填充断言：旋转后视频渲染框 ≈ 播放器框（旧半修复在此只填 75%，bbox 超框）。
+  const fill = await page.evaluate(() => {
+    const player = document.querySelector(".art-video-player") as HTMLElement;
+    const video = player.querySelector("video") as HTMLVideoElement;
+    const pr = player.getBoundingClientRect();
+    const vr = video.getBoundingClientRect();
+    return {
+      pw: Math.round(pr.width),
+      ph: Math.round(pr.height),
+      vw: Math.round(vr.width),
+      vh: Math.round(vr.height),
+    };
+  });
+  console.log("[rotate-fill]", JSON.stringify(fill));
+  expect(Math.abs(fill.vw - fill.pw)).toBeLessThanOrEqual(3);
+  expect(Math.abs(fill.vh - fill.ph)).toBeLessThanOrEqual(3);
+  expect(await videoVisible(page)).toBe(true);
+
+  await rotateFrame(page);
+  await rotateFrame(page);
+  await rotateFrame(page);
+
+  await expect
+    .poll(
+      async () => {
+        const m = await measure(page);
+        return Math.abs(m.boxRatio - m.naturalRatio) < 0.06
+          ? "fitted"
+          : "stale";
+      },
+      { timeout: 3000 },
+    )
+    .toBe("fitted");
+});
