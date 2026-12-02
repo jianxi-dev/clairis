@@ -5,6 +5,7 @@ import {
   type MediaPlayerState,
   type MediaSource,
 } from "./mediaPlayerState";
+import { useEditorStore } from "../../stores/editorStore";
 import VideoPlayer from "./VideoPlayer";
 
 interface Rect {
@@ -93,6 +94,9 @@ function PaneMediaPlayer({
   visible: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const mediaDark = useEditorStore(
+    (s) => (s.config.mediaTheme ?? "dark") !== "follow",
+  );
   const paneId = source.paneId ?? null;
   const embedded = source.embedded === true;
   const [paneRect, setPaneRect] = useState<{
@@ -150,7 +154,12 @@ function PaneMediaPlayer({
   };
 
   return (
-    <div ref={hostRef} style={style} data-media-pane={paneId ?? undefined}>
+    <div
+      ref={hostRef}
+      style={style}
+      data-media-pane={paneId ?? undefined}
+      data-media-theme={mediaDark ? "dark" : undefined}
+    >
       <VideoPlayer
         filePath={source.filePath}
         url={source.url}

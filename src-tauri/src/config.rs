@@ -134,6 +134,12 @@ pub struct AppConfig {
     /// Default 给 Some（理由同 pane_mode）；反序列化缺键仍回落 medium。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane_scale: Option<String>,
+    /// 媒体表面主题（media-player-theme-switch / #1973）：dark（固定暗色，缺省）/
+    /// follow（跟随应用主题）。缺省 None 的语义 = dark（前端归一化）。
+    /// `default` + `skip_serializing_if` 让老配置仍能读、新配置不多出空字段；
+    /// 补丁白名单由 `nested_defaults()` 显式登记（与 bodyFont 同一处理）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_theme: Option<String>,
 }
 
 /// 扩展包启用态（extension-package-v2 D5）：settings 优先于旧 `.disabled` 标记。
@@ -326,6 +332,7 @@ impl Default for AppConfig {
             // skip_serializing_if 跳出白名单，故预设键的 default 给 Some。
             pane_mode: Some("standard".into()),
             pane_scale: Some("medium".into()),
+            media_theme: None,
             sidebar_left_visible: Some(true),
             sidebar_right_visible: Some(false),
             sidebar_left_width: Some(220.0),
@@ -724,6 +731,11 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
         config.pane_scale.as_deref(),
         &["small", "medium", "large"],
     )?;
+    check_enum(
+        "mediaTheme",
+        config.media_theme.as_deref(),
+        &["dark", "follow"],
+    )?;
     if let Some(spec) = &config.rail_view_spec {
         check_enum(
             "railViewSpec.layout",
@@ -1112,7 +1124,8 @@ fn nested_defaults() -> Value {
         "searchHoverPreview": null,
         "iconLabel": null,
         "paneLayout": null,
-        "bodyFont": null
+        "bodyFont": null,
+        "mediaTheme": null
     })
 }
 
@@ -1296,6 +1309,7 @@ pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 | `readerSkin` | `paper` / `indigo` / `moss` / `clay`（兼容 `plain`） |
 | `paneMode` | `simple` / `standard` / `hardcore` |
 | `paneScale` | `small` / `medium` / `large` |
+| `mediaTheme` | `dark` / `follow` |
 | `propertyBar.displayStyle` | `list` / `dual` |
 | `propertyBar.displayDefault.preview` / `.edit` | `show` / `collapse` / `hide` |
 | `propertyBar.newDocVisible` | `true` / `false` |
@@ -2951,6 +2965,35 @@ mod tests {
             let user: Value = serde_json::from_str(&read_user(base)).unwrap();
             assert_eq!(user[key], value, "{key} 应写入 user 层");
         }
+    }
+
+    #[test]
+    fn media_theme_patch_accepts_follow_and_rejects_light() {
+        let dir = temp_base("media_theme");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        // 缺省 = None（语义 dark），补丁边界必须接受合法键。
+        assert_eq!(load_config_at(base).unwrap().media_theme, None);
+        let patched = apply_patch_at(base, &serde_json::json!({"mediaTheme": "follow"}))
+            .expect("follow 应被接受");
+        assert_eq!(patched.media_theme.as_deref(), Some("follow"));
+        assert_eq!(
+            load_config_at(base).unwrap().media_theme.as_deref(),
+            Some("follow")
+        );
+
+        // 非法值：校验拒绝且不落盘（user 层字节不变）。
+        let after_follow = read_user(base);
+        let err = apply_patch_at(base, &serde_json::json!({"mediaTheme": "light"})).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert_eq!(read_user(base), after_follow);
+        assert_eq!(
+            load_config_at(base).unwrap().media_theme.as_deref(),
+            Some("follow")
+        );
+        let user: Value = serde_json::from_str(&read_user(base)).unwrap();
+        assert_eq!(user["mediaTheme"], serde_json::json!("follow"));
     }
 
     #[test]

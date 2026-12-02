@@ -123,6 +123,7 @@ ledger: append-only
 | 信息窗复制图标弱化档 | 新增 `--app-text-4`（spec §6 文本弱化档）：信息窗复制路径 / 复制文件两图标默认色由 `--app-text-3` 降为该档，hover 提亮到 `--app-text`；该档仅用于低干扰辅助图标静息态，不用于任何文本；标题与路径保持左对齐 | editor-surface-batch24 / #1856 | 2026-11-30 |
 | 画面按钮图标定案 | 取代台账「画面图标（#486）：图片框构图（山与太阳）」行：控制条「画面」按钮改用「显示器 + 播放三角」（外框 + 底座 + 三角，单 `s` path，§2.1 安全区 / ≤6 笔画）；新增 `visual` 概念键，与 `video` 文件类型图标（外框 + 三角）不同构图、不复用 path；两套图标源 + e2e mock 三处同步 | editor-surface-batch24 / #1857 | 2026-11-30 |
 | 页签同比例收缩 | #1843 在固定上限模型上补「变窄时同比例收缩」：页签 `flex: 0 1 auto` + `min-width: 0` + `flex-shrink: 1`，移除 `calc-size(max-content, min(...))` 保底（WebKit 不支持），`--tab-min-width` 不再作收缩下限；短名按内容实际宽度、长名以 `--tab-max-width` 为上限并省略号收尾，全部页签在窗格变窄时按同一比例连续收缩 | #1843 | 2026-12-02 |
+| 媒体表面默认固定暗色 | 音视频播放器的媒体表面（画面底色、底栏、控制条、菜单与 body 浮层）默认放入暗色 token 作用域（`data-media-theme="dark"`，复用 `.dark` 同一份暗色词表，不新增色值），另给「跟随应用主题」档恢复原行为；`tokens.css` 暗色块选择器由 `.dark` 扩为 `.dark, [data-media-theme="dark"]` | media-player-theme-switch / #1973 | 2026-12-02 |
 
 **图标纪检 18px 高频裁决明细（11 行，spec §2.1 / §2.2 / §2.4）**
 

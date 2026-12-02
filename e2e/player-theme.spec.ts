@@ -20,8 +20,38 @@ const TINY_MP4 = readFileSync(
   path.resolve(process.cwd(), "e2e/fixtures/tiny.mp4"),
 ).toString("base64");
 
-async function openPlayer(page: Page): Promise<void> {
+const EVIDENCE_DIR = process.env.EVIDENCE_DIR;
+async function shot(page: Page, name: string): Promise<void> {
+  if (EVIDENCE_DIR) {
+    await page.screenshot({ path: path.join(EVIDENCE_DIR, `${name}.png`) });
+  }
+}
+
+async function openPlayer(
+  page: Page,
+  opts: { mediaTheme?: "follow" } = {},
+): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  if (opts.mediaTheme) {
+    // 真实配置加载路径：load_config 返回 follow，应用按配置归一化后进媒体表面。
+    await page.addInitScript((theme) => {
+      const w = window as unknown as {
+        __TAURI_INTERNALS__?: {
+          invoke?: (cmd: string, args?: unknown) => Promise<unknown>;
+        };
+      };
+      const internals = w.__TAURI_INTERNALS__;
+      if (!internals || typeof internals.invoke !== "function") return;
+      const orig = internals.invoke;
+      internals.invoke = async (cmd, args) => {
+        const res = await orig(cmd, args);
+        if (cmd === "load_config" && res && typeof res === "object") {
+          return { ...(res as Record<string, unknown>), mediaTheme: theme };
+        }
+        return res;
+      };
+    }, opts.mediaTheme);
+  }
   await page.addInitScript(() => {
     const w = window as unknown as Record<string, unknown>;
     w.__biaoyue_media__ = [
@@ -145,10 +175,33 @@ const luminance = (rgb: string): number => {
   return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
 };
 
+test("浅色主题 + 默认配置：播放器固定暗色（#1973）", async ({ page }) => {
+  await openPlayer(page, {});
+  const c = await readChrome(page);
+  console.log("[player-theme dark-default]", JSON.stringify(c));
+
+  // 播放器底色 = 暗色 --app-bg（#131316），不是浅色底
+  expect(sameColor(c.playerBg, "#131316")).toBe(true);
+  // 控制条文字 = 暗色 --app-text（#d8dade）
+  expect(sameColor(c.controlColor, "#d8dade")).toBe(true);
+  await shot(page, "default-dark");
+
+  // body 浮层同源：倍速菜单底色 = 暗色 --app-surface（#1a1b1e）
+  await page.locator(".art-control[data-name='rate']").click();
+  await expect(page.locator(".rate-menu")).toBeVisible();
+  const rateMenuBg = await page.evaluate(
+    () =>
+      getComputedStyle(document.querySelector(".rate-menu")!).backgroundColor,
+  );
+  console.log("[player-theme dark-default rate]", rateMenuBg);
+  expect(sameColor(rateMenuBg, "#1a1b1e")).toBe(true);
+  await shot(page, "default-dark-menu");
+});
+
 test("浅色主题：播放器底/控制条非黑，文字随 app-text，强调色随 app-accent", async ({
   page,
 }) => {
-  await openPlayer(page);
+  await openPlayer(page, { mediaTheme: "follow" });
   const c = await readChrome(page);
   console.log("[player-theme light]", JSON.stringify(c));
 
@@ -171,11 +224,13 @@ test("浅色主题：播放器底/控制条非黑，文字随 app-text，强调�
 });
 
 test("暗色主题：切换 .dark 后底色变暗且随暗色 token", async ({ page }) => {
-  await openPlayer(page);
+  await openPlayer(page, { mediaTheme: "follow" });
   const light = await readChrome(page);
+  await shot(page, "follow-light");
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await page.waitForTimeout(200);
   const dark = await readChrome(page);
+  await shot(page, "follow-dark-app");
   console.log("[player-theme dark]", JSON.stringify(dark));
 
   expect(isBlack(dark.playerBg)).toBe(false);
@@ -293,7 +348,7 @@ function readPopovers(page: Page): Promise<PopoverChrome> {
 test("浅色主题：自研浮层与 Artplayer 浮层底色随 app-surface，文字随 app-text", async ({
   page,
 }) => {
-  await openPlayer(page);
+  await openPlayer(page, { mediaTheme: "follow" });
 
   // 倍速菜单（单独打开读取，避免浮层互相关闭）
   await page.locator(".art-control[data-name='rate']").click();
@@ -382,7 +437,7 @@ test("浅色主题：自研浮层与 Artplayer 浮层底色随 app-surface，文
 });
 
 test("暗色主题：浮层随 .dark 变深且文字随暗色 token", async ({ page }) => {
-  await openPlayer(page);
+  await openPlayer(page, { mediaTheme: "follow" });
   await page.locator(".art-control[data-name='rate']").click();
   await expect(page.locator(".rate-menu")).toBeVisible();
   const light = await readPopovers(page);
@@ -437,7 +492,7 @@ test("暗色主题：浮层随 .dark 变深且文字随暗色 token", async ({ p
 test("浅色主题：按钮悬停提示（hint 伪元素）非黑，随 app-surface/app-text（#1957）", async ({
   page,
 }) => {
-  await openPlayer(page);
+  await openPlayer(page, { mediaTheme: "follow" });
   const r = await page.evaluate(() => {
     const root = getComputedStyle(document.documentElement);
     const token = (k: string) => root.getPropertyValue(k).trim();
