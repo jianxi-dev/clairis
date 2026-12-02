@@ -530,3 +530,47 @@ test("浅色主题：按钮悬停提示（hint 伪元素）非黑，随 app-surf
     r.arrowLeft === "rgba(0, 0, 0, 0)" || r.arrowLeft === "transparent",
   ).toBe(true);
 });
+
+test("全屏：播放器元素移到 body 后仍保持媒体暗色作用域（#1973 回归）", async ({
+  page,
+}) => {
+  await openPlayer(page, {});
+  await shot(page, "windowed-default-dark");
+  await page.locator(".art-control[data-name='fullscreen']").click();
+  await expect(
+    page.locator(".art-video-player.art-fullscreen-web"),
+  ).toHaveCount(1);
+  const r = await page.evaluate(() => {
+    const p = document.querySelector(".art-video-player.art-fullscreen-web");
+    return {
+      bg: p ? getComputedStyle(p).backgroundColor : null,
+      parent: p?.parentElement?.tagName ?? null,
+      attr: p?.getAttribute("data-media-theme") ?? null,
+    };
+  });
+  console.log("[fullscreen media theme]", JSON.stringify(r));
+  expect(r.parent).toBe("BODY");
+  expect(r.bg).toBe("rgb(19, 19, 22)");
+  await shot(page, "fullscreen-default-dark");
+});
+
+test("全屏：跟随档下背景随应用主题（浅色），且不设媒体作用域", async ({
+  page,
+}) => {
+  await openPlayer(page, { mediaTheme: "follow" });
+  await shot(page, "windowed-follow-light");
+  await page.locator(".art-control[data-name='fullscreen']").click();
+  await expect(
+    page.locator(".art-video-player.art-fullscreen-web"),
+  ).toHaveCount(1);
+  const r = await page.evaluate(() => {
+    const p = document.querySelector(".art-video-player.art-fullscreen-web");
+    return {
+      bg: p ? getComputedStyle(p).backgroundColor : null,
+      attr: p?.getAttribute("data-media-theme") ?? null,
+    };
+  });
+  expect(r.attr).toBeNull();
+  expect(r.bg).toBe("rgb(247, 247, 246)");
+  await shot(page, "fullscreen-follow-light");
+});
