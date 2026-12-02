@@ -404,9 +404,24 @@ export default function VideoPlayer({
 
   // 进入静音前保存的音量，取消静音时恢复（#1928）。
   const savedVolumeRef = useRef<number | null>(null);
+  // 音频频谱的 Web Audio 输出闸门（#1945）：元素接入 Web Audio 图后输出只走该图，
+  // video.volume/muted 不作用于图输出，故用 GainNode 作总闸。
+  const audioGateRef = useRef<{
+    gain: GainNode;
+    ctx: AudioContext;
+    setMuted: (m: boolean) => void;
+  } | null>(null);
+  /** 把「Web Audio 输出是否静音」反映到容器 dataset，供 e2e 断言闸门状态。 */
+  const markAudioGate = useCallback((muted: boolean) => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (muted) el.dataset.audioMuted = "1";
+    else el.removeAttribute("data-audio-muted");
+  }, []);
   /**
    * 应用静音态：静音=先 volume=0 再 muted=true（不 pause，A-5.1）；
    * 取消静音=恢复进入静音前的音量。m 省略时读唯一真源 isMediaMuted。
+   * 音频频谱通路另经 GainNode 闸门（#1945），否则 Web Audio 输出不受 volume/muted 控制。
    */
   const applyMuteState = useCallback(
     (art: Artplayer, m = isMediaMuted(filePath)) => {
@@ -424,8 +439,11 @@ export default function VideoPlayer({
         }
         art.muted = false;
       }
+      const gate = audioGateRef.current;
+      if (gate) gate.setMuted(m);
+      else markAudioGate(m);
     },
-    [filePath],
+    [filePath, markAudioGate],
   );
 
   useEffect(() => {
@@ -1948,6 +1966,7 @@ export default function VideoPlayer({
     let audioCtx: AudioContext | null = null;
     let analyser: AnalyserNode | null = null;
     let source: MediaElementAudioSourceNode | null = null;
+    let gain: GainNode | null = null;
     let rafId = 0;
     const ctx2d = canvas.getContext("2d");
 
@@ -1962,9 +1981,18 @@ export default function VideoPlayer({
         audioCtx = new AC();
         analyser = audioCtx.createAnalyser();
         analyser.fftSize = 128;
+        gain = audioCtx.createGain();
         source = audioCtx.createMediaElementSource(art.video);
         source.connect(analyser);
-        analyser.connect(audioCtx.destination);
+        analyser.connect(gain);
+        gain.connect(audioCtx.destination);
+        const setMuted = (m: boolean) => {
+          if (!gain) return;
+          gain.gain.value = m ? 0 : 1;
+          markAudioGate(m);
+        };
+        audioGateRef.current = { gain, ctx: audioCtx, setMuted };
+        setMuted(isMediaMuted(filePath));
         void audioCtx.resume();
       } catch {
         // Web Audio 不可用（如 CORS 限制）：保留 poster
@@ -1996,6 +2024,8 @@ export default function VideoPlayer({
       setupAudio();
       // 暂停时 suspend 了 AudioContext（A-5.4 暂停立即无声），播放时恢复。
       if (audioCtx?.state === "suspended") void audioCtx.resume();
+      // 起播瞬间浏览器可能复位 muted/volume：按唯一真源补一次闸门，消除漏音窗口（#1945）。
+      audioGateRef.current?.setMuted(isMediaMuted(filePath));
       if (!rafId) draw();
     };
     const onPause = () => {
@@ -2009,15 +2039,17 @@ export default function VideoPlayer({
       cancelAnimationFrame(rafId);
       art.off("video:play", onPlay);
       art.off("video:pause", onPause);
+      audioGateRef.current = null;
       try {
         source?.disconnect();
         analyser?.disconnect();
+        gain?.disconnect();
         void audioCtx?.close();
       } catch {
         // 忽略
       }
     };
-  }, [fileKind]);
+  }, [fileKind, filePath, markAudioGate]);
 
   const applyFrame = useCallback((next: Partial<typeof frame>) => {
     setFrame((prev) => {
