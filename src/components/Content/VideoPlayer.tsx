@@ -1660,6 +1660,18 @@ export default function VideoPlayer({
       if (isMediaMuted(filePath) && !art.muted) applyMuteState(art);
     });
 
+    // 控制区喇叭（Artplayer 内置音量控件）点击只改 art.muted/video.muted，
+    // 不回写真源 → 页签喇叭不同步、闸门不触发（#1952）。回写有效静音态：
+    // art.muted（图标点击）或 volume 归零（滑块拖到底）。环路安全：回写 →
+    // 订阅 → applyMuteState → 再触发事件 → setMediaMuted 同值早退（mediaMute.ts）。
+    const syncMuted = (m: boolean) => setMediaMuted(filePath, m);
+    const syncMuteFromVolume = () => {
+      const video = art.video;
+      if (!art.muted && video.volume === 0) setMediaMuted(filePath, true);
+    };
+    art.on("muted", syncMuted);
+    art.on("video:volumechange", syncMuteFromVolume);
+
     art.on("video:error", () => {
       setError("视频加载失败（可能编码不受支持或文件不可访问）");
     });
@@ -1741,6 +1753,8 @@ export default function VideoPlayer({
       fitObserver.disconnect();
       window.removeEventListener("resize", scheduleFit);
       art.off("resize", scheduleFit);
+      art.off("video:volumechange", syncMuteFromVolume);
+      art.off("muted", syncMuted);
       container.removeEventListener("touchstart", onTouchStart);
       container.removeEventListener("touchmove", onTouchMove);
       container.removeEventListener("touchend", onTouchEnd);

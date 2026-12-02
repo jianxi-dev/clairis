@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "01-both-unmuted",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1952/01-both-unmuted.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T03:34:01Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-control-muted-tab-synced",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1952/02-control-muted-tab-synced.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T03:34:01Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-tab-unmuted-synced",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1952/03-tab-unmuted-synced.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T03:34:02Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-control-unmute-restores",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1952/04-control-unmute-restores.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T03:34:03Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
