@@ -1,60 +1,44 @@
 {
-  "task": "1843-tab-proportional-restore",
+  "task": "1843-tab-fixed-width-ellipsis",
   "states": [
     {
-      "state": "01-wide-equal",
-      "screenshot": "04-wide-equal.png",
+      "state": "01-long-ellipsis",
+      "screenshot": ".artifacts/1843/01-long-ellipsis.png",
       "assertion": "passed",
-      "widths": [
-        269.5,
-        269.5,
-        269.5,
-        269.5
-      ],
+      "width": 256,
+      "tabMax": 256,
+      "ellipsis": true
+    },
+    {
+      "state": "02-short-actual",
+      "screenshot": ".artifacts/1843/02-short-actual.png",
+      "assertion": "passed",
+      "shortWidths": [
+        130,
+        133
+      ]
+    },
+    {
+      "state": "03-not-fill-tail",
+      "screenshot": ".artifacts/1843/03-not-fill-tail.png",
+      "assertion": "passed",
       "clientWidth": 1238,
-      "scrollWidth": 1238,
-      "gap": "32px"
+      "usedWidth": 519
     },
     {
-      "state": "02-narrow-shrink",
-      "screenshot": "05-narrow-equal-shrink.png",
+      "state": "04-narrow-shrink",
+      "screenshot": ".artifacts/1843/04-narrow-shrink.png",
       "assertion": "passed",
-      "widths": [
-        144.5,
-        144.5,
-        144.5,
-        144.5
+      "wide": [
+        256,
+        130,
+        133
       ],
-      "clientWidth": 738,
-      "scrollWidth": 738,
-      "gap": "32px"
-    },
-    {
-      "state": "03-floor-scroll",
-      "screenshot": "06-floor-scroll.png",
-      "assertion": "passed",
-      "widths": [
-        96,
-        96,
-        96,
-        96,
-        96,
-        96
-      ],
-      "clientWidth": 538,
-      "scrollWidth": 800,
-      "gap": "32px"
-    },
-    {
-      "state": "04-single-tab",
-      "screenshot": "07-single-tab.png",
-      "assertion": "passed",
-      "widths": [
-        974
-      ],
-      "clientWidth": 1038,
-      "scrollWidth": 1038,
-      "gap": "32px"
+      "narrow": [
+        256,
+        106,
+        108
+      ]
     }
   ]
 }
