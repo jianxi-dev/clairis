@@ -749,6 +749,9 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const shortcuts = useShortcuts();
 
   const theme = useEditorStore((s) => s.config.theme ?? "system");
+  const mediaThemeDark = useEditorStore(
+    (s) => (s.config.mediaTheme ?? "dark") !== "follow",
+  );
   const readerFontSize = useEditorStore((s) => s.config.readerFontSize ?? 17);
   const readerWidth = useEditorStore((s) => s.config.readerWidth ?? 1080);
   const selectionToolbar = useEditorStore(
@@ -964,6 +967,11 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     } else {
       chooseTheme(lastExplicitRef.current);
     }
+  };
+
+  const toggleMediaTheme = (next: boolean) => {
+    setConfig({ mediaTheme: next ? "dark" : "follow" });
+    void saveAppConfig();
   };
 
   const chooseFontSize = (size: number) => {
@@ -1584,6 +1592,23 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                     </span>
                     <span className="block text-xs text-[var(--app-text-3)]">
                       默认开启：系统亮/暗对应浅色/深色
+                    </span>
+                  </span>
+                </label>
+                <label className="mt-2 flex cursor-pointer items-start gap-2">
+                  <input
+                    type="checkbox"
+                    data-testid="media-theme-dark"
+                    checked={mediaThemeDark}
+                    onChange={(e) => toggleMediaTheme(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block text-sm text-[var(--app-text)]">
+                      音视频固定暗色背景
+                    </span>
+                    <span className="block text-xs text-[var(--app-text-3)]">
+                      默认开启：播放器始终使用暗色表面；关闭后跟随应用主题
                     </span>
                   </span>
                 </label>
