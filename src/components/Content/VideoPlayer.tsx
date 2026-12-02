@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import Artplayer from "artplayer";
 import { invoke } from "@tauri-apps/api/core";
@@ -321,15 +327,27 @@ export default function VideoPlayer({
     bottom: number;
     t: number;
   } | null>(null);
+  // #1953 复测③：弹层亮出 ≠ 真帧就绪。thumb 只携带定位，canvas 内容要等
+  // 异步 seek 的 onSeeked 绘入；此前弹层先以空白盒出现 ~50-300ms 再被真帧替换 = 闪切。
+  // thumbReady 由 onSeeked 绘帧成功后置真，弹层 opacity 与 Artplayer 时间气泡
+  // 隐藏都门控在它之上——等待期保留气泡作即时反馈，真帧就绪与气泡隐藏同帧原子切换。
+  const [thumbReady, setThumbReady] = useState(false);
+  const thumbActive = thumb !== null;
   const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const thumbVideoRef = useRef<HTMLVideoElement | null>(null);
+  // 会话起始复位：canvas 随弹层卸载重建，旧会话 ready 残留会亮空画布；
+  // layout effect + setState 保证 paint 前完成复位，绝不亮空白帧。
+  useLayoutEffect(() => {
+    if (thumbActive) setThumbReady(false);
+  }, [thumbActive]);
   // 缩略图显隐同步到 $player 类：隐藏 Artplayer 自带的时间气泡，
   // 避免与缩略图同屏两处时间（#1953 复测；音频无缩略图，气泡保留）。
-  useEffect(() => {
+  // 门控 thumbReady：真帧就绪才隐藏气泡，等待期保留气泡作即时反馈。
+  useLayoutEffect(() => {
     const player = artRef.current?.template?.$player;
     if (!player) return;
-    player.classList.toggle("vp-thumb-show", thumb !== null);
-  }, [thumb]);
+    player.classList.toggle("vp-thumb-show", thumbActive && thumbReady);
+  }, [thumbActive, thumbReady]);
   const [shotNotice, setShotNotice] = useState<{
     text: string;
     left: number;
@@ -1427,6 +1445,8 @@ export default function VideoPlayer({
       const ctx2d = canvas.getContext("2d");
       if (!ctx2d) return;
       ctx2d.drawImage(thumbVideo, 0, 0, canvas.width, canvas.height);
+      // 先绘后置真：就绪翻转与画布内容同帧，构造上不存在「可见且空白」窗口（#1953 复测③）。
+      setThumbReady(true);
     };
     const onProgressMove = (e: MouseEvent) => {
       if (!progressEl) return;
@@ -1458,7 +1478,10 @@ export default function VideoPlayer({
         // 元数据未就绪：只显示时间
       }
     };
-    const onProgressLeave = () => setThumb(null);
+    const onProgressLeave = () => {
+      setThumb(null);
+      setThumbReady(false);
+    };
     progressEl?.addEventListener("mousemove", onProgressMove);
     progressEl?.addEventListener("mouseleave", onProgressLeave);
     thumbVideo.addEventListener("seeked", onSeeked);
@@ -2795,6 +2818,8 @@ export default function VideoPlayer({
             overflow: "hidden",
             background: "var(--app-surface)",
             boxShadow: "0 4px 16px rgba(0,0,0,0.4)",
+            // 就绪才亮：帧已在画布上，硬出现无闪感（不加 transition，#1953 复测③）。
+            opacity: thumbReady ? 1 : 0,
             pointerEvents: "none",
           }}
         >
