@@ -94,7 +94,7 @@ application-shell 域定义标月桌面端的整体界面布局决策与空状�
 
 页签标题 SHALL 在双击后进入行内改名；输入框宽度 SHALL 为原宽度的 1.5 倍（`24ch`），回车提交、Esc 取消，路径 SHALL 不变。
 
-**页签标题显示与间距**：页签 SHALL 弹性布局——页签 SHALL NOT 主动伸展填满页签条，单页签与短标题页签按内容实际宽度显示，页签宽度上限取 `--tab-max-width`（与页签信息窗 `--tab-info-width` 同宽）；多页签超出页签条可用宽度时按可用宽度等比伸缩（flex 分配），最小宽度保底仅约束收缩（下限 `min(96px, 页签内容宽)`）；标题在伸缩后的可用宽度内 SHALL 以 `text-overflow: ellipsis` 收尾、单行 `white-space: nowrap`，SHALL NOT 换行，SHALL NOT 使用 `-webkit-line-clamp`。完整文件名 SHALL 在页签名信息窗内换行可读（见 navigation 域「页签条与格头」）。仅当页签条可用宽度不足以容纳全部页签的最小宽度保底时，页签条 SHALL 横向滚动，SHALL NOT 压缩页签到不可读或溢出容器。相邻页签之间的间距 SHALL 为 **32px**（容差 ±2px）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。
+**页签标题显示与间距**：页签 SHALL 弹性等比布局——多页签按可用宽度等比分配（`flex: 1 1 0`），随页签条变窄/变宽整体同比例伸缩、页签之间等宽（激活页签字重导致的数像素差允许）；收缩下限为 `--tab-min-width`（96px）；标题在伸缩后的可用宽度内 SHALL 以 `text-overflow: ellipsis` 收尾、单行 `white-space: nowrap`，SHALL NOT 换行，SHALL NOT 使用 `-webkit-line-clamp`。完整文件名 SHALL 在页签名信息窗内换行可读（见 navigation 域「页签条与格头」）。可用宽度不足以容纳全部页签保底之和 + 间距时，页签 SHALL NOT 继续压缩，页签条 SHALL 横向滚动，SHALL NOT 压缩页签到不可读或溢出容器。相邻页签之间的间距 SHALL 为 **32px**（容差 ±2px）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。
 
 #### Scenario: 改名输入框加长
 
@@ -136,13 +136,15 @@ application-shell 域定义标月桌面端的整体界面布局决策与空状�
 
 #### Scenario: 短页签按实际宽度显示
 
-- **WHEN** 页签标题内容宽小于收缩保底
-- **THEN** 页签 SHALL 按内容实际宽度显示，SHALL NOT 被撑到保底宽
+> 场景标题沿用旧名；自 #1843 起页签改为弹性等比伸缩，短名页签随可用宽度等比分配，不再按内容宽单独显示。
 
-#### Scenario: 单页签不顶满页签条
+- **WHEN** 页签标题内容宽小于收缩保底
+- **THEN** 页签 SHALL 按可用宽度等比分配（`flex: 1 1 0`），SHALL NOT 单独收缩到内容宽
+
+#### Scenario: 单页签按可用宽度等比分配
 
 - **WHEN** 页签条内只有一个页签
-- **THEN** 页签以内容宽度（不超过 `--tab-max-width`）显示，剩余空间保持为空白拖窗区
+- **THEN** 页签 SHALL 按可用宽度等比分配（`flex: 1 1 0`），占满页签条可用宽度（尾部 `--tab-strip-tail` 空白区除外）
 
 ### Requirement: G-7 图标语义与全屏可用性
 

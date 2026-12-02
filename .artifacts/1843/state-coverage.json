@@ -1,0 +1,60 @@
+{
+  "task": "1843-tab-proportional-restore",
+  "states": [
+    {
+      "state": "01-wide-equal",
+      "screenshot": "04-wide-equal.png",
+      "assertion": "passed",
+      "widths": [
+        269.5,
+        269.5,
+        269.5,
+        269.5
+      ],
+      "clientWidth": 1238,
+      "scrollWidth": 1238,
+      "gap": "32px"
+    },
+    {
+      "state": "02-narrow-shrink",
+      "screenshot": "05-narrow-equal-shrink.png",
+      "assertion": "passed",
+      "widths": [
+        144.5,
+        144.5,
+        144.5,
+        144.5
+      ],
+      "clientWidth": 738,
+      "scrollWidth": 738,
+      "gap": "32px"
+    },
+    {
+      "state": "03-floor-scroll",
+      "screenshot": "06-floor-scroll.png",
+      "assertion": "passed",
+      "widths": [
+        96,
+        96,
+        96,
+        96,
+        96,
+        96
+      ],
+      "clientWidth": 538,
+      "scrollWidth": 800,
+      "gap": "32px"
+    },
+    {
+      "state": "04-single-tab",
+      "screenshot": "07-single-tab.png",
+      "assertion": "passed",
+      "widths": [
+        974
+      ],
+      "clientWidth": 1038,
+      "scrollWidth": 1038,
+      "gap": "32px"
+    }
+  ]
+}
