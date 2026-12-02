@@ -275,6 +275,14 @@ test("进度条悬停显示当前位置缩略图，移开消失", async ({ page 
   const gap = box.y - (tb.y + tb.height);
   expect(gap).toBeGreaterThanOrEqual(0);
   expect(gap).toBeLessThanOrEqual(12);
+  // 缩略图显示时，Artplayer 自带的时间气泡隐藏——同屏只留一个时间来源（#1953）
+  const tipDisplay = await page.evaluate(() => {
+    const tip = document.querySelector(
+      ".art-video-player .art-progress-tip",
+    ) as HTMLElement | null;
+    return tip ? getComputedStyle(tip).display : "absent";
+  });
+  expect(tipDisplay).toBe("none");
   await page.mouse.move(box.x + box.width / 2, box.y - 80);
   await expect(page.locator('[data-testid="video-thumb"]')).toHaveCount(0);
 });

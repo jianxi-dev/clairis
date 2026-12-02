@@ -323,6 +323,13 @@ export default function VideoPlayer({
   } | null>(null);
   const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const thumbVideoRef = useRef<HTMLVideoElement | null>(null);
+  // 缩略图显隐同步到 $player 类：隐藏 Artplayer 自带的时间气泡，
+  // 避免与缩略图同屏两处时间（#1953 复测；音频无缩略图，气泡保留）。
+  useEffect(() => {
+    const player = artRef.current?.template?.$player;
+    if (!player) return;
+    player.classList.toggle("vp-thumb-show", thumb !== null);
+  }, [thumb]);
   const [shotNotice, setShotNotice] = useState<{
     text: string;
     left: number;

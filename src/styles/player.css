@@ -256,3 +256,9 @@
 .art-video-player.art-video-player .hint--right:before {
   border-right-color: var(--app-surface) !important;
 }
+
+/* 缩略图显示时隐藏 Artplayer 自带的时间气泡（.art-progress-tip）：
+   与缩略图同屏两处时间重复；音频无缩略图不触此类，气泡保留（#1953 复测）。 */
+.art-video-player.art-video-player.vp-thumb-show .art-progress-tip {
+  display: none;
+}
