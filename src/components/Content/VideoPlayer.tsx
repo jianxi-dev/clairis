@@ -2202,15 +2202,17 @@ export default function VideoPlayer({
     opacity: 0.85,
   };
 
+  // 浮层底色/文字走 --app-* token（#1946）：内联样式优先级高于样式表，
+  // 只改 CSS 够不到，必须在组件内联里换成语义 token（浅色浅底深字 / 暗色深底浅字）。
   const popoverStyle: React.CSSProperties = {
     position: popoverFixed ? "fixed" : "absolute",
     left: popoverAnchor.left,
     bottom: popoverFixed ? popoverAnchor.bottom : popoverAnchor.bottom + 8,
     zIndex: popoverFixed ? 100000 : 100,
     borderRadius: 8,
-    background: "rgba(0,0,0,0.88)",
+    background: "var(--app-surface)",
     backdropFilter: "blur(8px)",
-    color: "#fff",
+    color: "var(--app-text)",
     fontSize: 12,
     boxShadow: "0 4px 16px rgba(0,0,0,0.4)",
     maxHeight: "70%",
@@ -2247,8 +2249,10 @@ export default function VideoPlayer({
                 width: "100%",
                 padding: "7px 12px",
                 border: "none",
-                background: rate === r.value ? "rgba(99,102,241,0.35)" : "none",
-                color: rate === r.value ? "#fff" : "rgba(255,255,255,0.78)",
+                background:
+                  rate === r.value ? "var(--app-accent-soft)" : "none",
+                color:
+                  rate === r.value ? "var(--app-text)" : "var(--app-text-2)",
                 fontSize: 12,
                 textAlign: "left",
                 cursor: "pointer",
@@ -2301,9 +2305,11 @@ export default function VideoPlayer({
                 padding: "7px 12px",
                 border: "none",
                 background:
-                  widthMode === item.mode ? "rgba(99,102,241,0.35)" : "none",
+                  widthMode === item.mode ? "var(--app-accent-soft)" : "none",
                 color:
-                  widthMode === item.mode ? "#fff" : "rgba(255,255,255,0.78)",
+                  widthMode === item.mode
+                    ? "var(--app-text)"
+                    : "var(--app-text-2)",
                 fontSize: 12,
                 textAlign: "left",
                 cursor: "pointer",
@@ -2386,6 +2392,7 @@ export default function VideoPlayer({
 
       {popover === "playlist" && (
         <div
+          data-testid="playlist-panel"
           style={{ ...popoverStyle, width: 260 }}
           onMouseEnter={cancelPopoverClose}
           onPointerDown={cancelPopoverClose}
@@ -2398,7 +2405,7 @@ export default function VideoPlayer({
               justifyContent: "space-between",
               alignItems: "center",
               padding: "8px 10px",
-              borderBottom: "1px solid rgba(255,255,255,0.12)",
+              borderBottom: "1px solid var(--app-border)",
             }}
           >
             <span
@@ -2436,7 +2443,7 @@ export default function VideoPlayer({
             </span>
           </div>
           {mediaItems.length === 0 && (
-            <div style={{ padding: 12, color: "rgba(255,255,255,0.5)" }}>
+            <div style={{ padding: 12, color: "var(--app-text-3)" }}>
               无同目录媒体文件
             </div>
           )}
@@ -2467,14 +2474,14 @@ export default function VideoPlayer({
                 cursor: "pointer",
                 background:
                   i === currentIndex
-                    ? "rgba(99,102,241,0.35)"
+                    ? "var(--app-accent-soft)"
                     : i === selectedIndex
-                      ? "rgba(255,255,255,0.12)"
+                      ? "var(--app-sunken)"
                       : "transparent",
                 color:
                   i === currentIndex || i === selectedIndex
-                    ? "#fff"
-                    : "rgba(255,255,255,0.8)",
+                    ? "var(--app-text)"
+                    : "var(--app-text-2)",
               }}
             >
               <span>
@@ -2503,6 +2510,7 @@ export default function VideoPlayer({
       {/* 字幕选择浮层（从按钮处弹出） */}
       {popover === "subtitle" && (
         <div
+          data-testid="subtitle-panel"
           style={{ ...popoverStyle, width: 230 }}
           onMouseEnter={cancelPopoverClose}
           onPointerDown={cancelPopoverClose}
@@ -2515,13 +2523,13 @@ export default function VideoPlayer({
               justifyContent: "space-between",
               alignItems: "center",
               padding: "8px 10px",
-              borderBottom: "1px solid rgba(255,255,255,0.12)",
+              borderBottom: "1px solid var(--app-border)",
             }}
           >
             <span>字幕</span>
           </div>
           {subtitleList.length === 0 && (
-            <div style={{ padding: 10, color: "rgba(255,255,255,0.5)" }}>
+            <div style={{ padding: 10, color: "var(--app-text-3)" }}>
               无同目录字幕文件（.srt/.ass/.vtt）
             </div>
           )}
@@ -2530,7 +2538,7 @@ export default function VideoPlayer({
             style={{
               padding: "7px 10px",
               cursor: "pointer",
-              color: !activeSubtitle ? "#fff" : "rgba(255,255,255,0.7)",
+              color: !activeSubtitle ? "var(--app-text)" : "var(--app-text-2)",
             }}
           >
             {activeSubtitle ? "○" : "●"} 关闭字幕
@@ -2544,8 +2552,8 @@ export default function VideoPlayer({
                 cursor: "pointer",
                 color:
                   activeSubtitle === sub.name
-                    ? "#fff"
-                    : "rgba(255,255,255,0.7)",
+                    ? "var(--app-text)"
+                    : "var(--app-text-2)",
               }}
             >
               {activeSubtitle === sub.name ? "●" : "○"} {sub.name}
@@ -2557,7 +2565,7 @@ export default function VideoPlayer({
               alignItems: "center",
               gap: 8,
               padding: "8px 10px",
-              borderTop: "1px solid rgba(255,255,255,0.12)",
+              borderTop: "1px solid var(--app-border)",
             }}
           >
             <span>位置:</span>
@@ -2565,9 +2573,9 @@ export default function VideoPlayer({
               onClick={() => toggleSubtitlePos()}
               style={{
                 background: "none",
-                border: "1px solid rgba(255,255,255,0.3)",
+                border: "1px solid var(--app-border-strong)",
                 borderRadius: 4,
-                color: "#fff",
+                color: "var(--app-text)",
                 padding: "2px 8px",
                 cursor: "pointer",
                 fontSize: 12,
@@ -2595,7 +2603,7 @@ export default function VideoPlayer({
               justifyContent: "space-between",
               alignItems: "center",
               padding: "8px 10px",
-              borderBottom: "1px solid rgba(255,255,255,0.12)",
+              borderBottom: "1px solid var(--app-border)",
             }}
           >
             <span>快捷键</span>
@@ -2610,7 +2618,7 @@ export default function VideoPlayer({
           >
             {SHORTCUT_ROWS.map(([k, d]) => (
               <div key={k} style={{ display: "contents" }}>
-                <span style={{ color: "rgba(255,255,255,0.6)" }}>{k}</span>
+                <span style={{ color: "var(--app-text-3)" }}>{k}</span>
                 <span>{d}</span>
               </div>
             ))}
@@ -2684,7 +2692,7 @@ export default function VideoPlayer({
             width: 160,
             borderRadius: 6,
             overflow: "hidden",
-            background: "rgba(0,0,0,0.82)",
+            background: "var(--app-surface)",
             boxShadow: "0 4px 16px rgba(0,0,0,0.4)",
             pointerEvents: "none",
           }}
@@ -2693,7 +2701,7 @@ export default function VideoPlayer({
           <div
             style={{
               padding: "2px 6px",
-              color: "#fff",
+              color: "var(--app-text)",
               fontSize: 11,
               textAlign: "center",
             }}
@@ -2714,8 +2722,8 @@ export default function VideoPlayer({
             zIndex: 120,
             padding: "4px 10px",
             borderRadius: 999,
-            background: "rgba(0,0,0,0.82)",
-            color: "#fff",
+            background: "var(--app-surface)",
+            color: "var(--app-text)",
             fontSize: 11,
             whiteSpace: "nowrap",
             pointerEvents: "none",
@@ -2730,8 +2738,8 @@ export default function VideoPlayer({
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "#666",
-            background: "rgba(255,255,255,0.9)",
+            color: "var(--app-text)",
+            background: "var(--app-surface)",
           }}
         >
           {error}
@@ -2755,9 +2763,9 @@ export default function VideoPlayer({
             height: noteRect.h,
             zIndex: webFullscreen ? 2147483000 : 110,
             borderRadius: 8,
-            background: "rgba(20,20,28,0.95)",
+            background: "var(--app-surface)",
             backdropFilter: "blur(8px)",
-            color: "#fff",
+            color: "var(--app-text)",
             fontSize: 12,
             display: "flex",
             flexDirection: "column",
@@ -2781,7 +2789,7 @@ export default function VideoPlayer({
               alignItems: "center",
               padding: "4px 10px",
               cursor: "move",
-              borderBottom: "1px solid rgba(255,255,255,0.12)",
+              borderBottom: "1px solid var(--app-border)",
               flexShrink: 0,
               userSelect: "none",
             }}
@@ -2798,7 +2806,7 @@ export default function VideoPlayer({
               style={{
                 background: "none",
                 border: "none",
-                color: "#fff",
+                color: "var(--app-text)",
                 cursor: "pointer",
                 fontSize: 11,
               }}
@@ -2826,11 +2834,11 @@ export default function VideoPlayer({
               flex: 1,
               width: "100%",
               boxSizing: "border-box",
-              background: "rgba(255,255,255,0.08)",
+              background: "var(--app-sunken)",
               border: "none",
-              borderBottom: "1px solid rgba(255,255,255,0.12)",
+              borderBottom: "1px solid var(--app-border)",
               borderRadius: 0,
-              color: "#fff",
+              color: "var(--app-text)",
               fontSize: 13,
               padding: 6,
               resize: "none",
@@ -2848,7 +2856,7 @@ export default function VideoPlayer({
               flexShrink: 0,
             }}
           >
-            <span style={{ color: "rgba(255,255,255,0.45)", fontSize: 10 }}>
+            <span style={{ color: "var(--app-text-3)", fontSize: 10 }}>
               写入 inbox
             </span>
             <div style={{ display: "flex", gap: 6 }}>
@@ -2859,9 +2867,9 @@ export default function VideoPlayer({
                 }}
                 style={{
                   background: "none",
-                  border: "1px solid rgba(255,255,255,0.3)",
+                  border: "1px solid var(--app-border-strong)",
                   borderRadius: 4,
-                  color: "#fff",
+                  color: "var(--app-text)",
                   padding: "2px 10px",
                   cursor: "pointer",
                   fontSize: 11,
@@ -2872,10 +2880,10 @@ export default function VideoPlayer({
               <button
                 onClick={() => void saveNote()}
                 style={{
-                  background: "#6366f1",
+                  background: "var(--app-accent-fill)",
                   border: "none",
                   borderRadius: 4,
-                  color: "#fff",
+                  color: "var(--app-on-accent)",
                   padding: "2px 10px",
                   cursor: "pointer",
                   fontSize: 11,

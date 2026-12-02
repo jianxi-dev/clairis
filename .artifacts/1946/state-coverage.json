@@ -27,6 +27,34 @@
       "assertion": "passed",
       "recorded_at": "2026-12-01T23:32:09Z",
       "runner": "mason@MMBP"
+    },
+    {
+      "state": "01-light-playlist",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1946/01-light-playlist.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T02:59:20Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-light-rate",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1946/02-light-rate.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T02:59:20Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-dark-playlist",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1946/03-dark-playlist.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T02:59:21Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-dark-playlist-open",
+      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1946/04-dark-playlist-open.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-02T02:59:21Z",
+      "runner": "mason@MMBP"
     }
   ]
 }
