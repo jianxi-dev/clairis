@@ -149,6 +149,11 @@ pub struct AppConfig {
     /// 缺省 None 的语义 = 420（design-system:§3 的既有 420 档）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline_max_h: Option<f64>,
+    /// 搜索浮窗宽度（editor-surface-batch28 / C.1）：placement 为 null（默认态）
+    /// 时的宽度初值，范围 280–900，仍受 min(本值, 可用宽) 钳制。
+    /// 缺省 None 的语义 = 300（现状 CSS `min(300px, …)` 的 300）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_float_w: Option<f64>,
 }
 
 /// 扩展包启用态（extension-package-v2 D5）：settings 优先于旧 `.disabled` 标记。
@@ -344,6 +349,7 @@ impl Default for AppConfig {
             media_theme: None,
             outline_w: None,
             outline_max_h: None,
+            search_float_w: None,
             sidebar_left_visible: Some(true),
             sidebar_right_visible: Some(false),
             sidebar_left_width: Some(220.0),
@@ -749,6 +755,7 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
     )?;
     check_range("outlineW", config.outline_w, 160.0, 600.0)?;
     check_range("outlineMaxH", config.outline_max_h, 120.0, 1200.0)?;
+    check_range("searchFloatW", config.search_float_w, 280.0, 900.0)?;
     if let Some(spec) = &config.rail_view_spec {
         check_enum(
             "railViewSpec.layout",
@@ -1140,7 +1147,8 @@ fn nested_defaults() -> Value {
         "bodyFont": null,
         "mediaTheme": null,
         "outlineW": null,
-        "outlineMaxH": null
+        "outlineMaxH": null,
+        "searchFloatW": null
     })
 }
 
@@ -1327,6 +1335,7 @@ pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 | `mediaTheme` | `dark` / `follow` |
 | `outlineW` | 160–600 |
 | `outlineMaxH` | 120–1200 |
+| `searchFloatW` | 280–900 |
 | `propertyBar.displayStyle` | `list` / `dual` |
 | `propertyBar.displayDefault.preview` / `.edit` | `show` / `collapse` / `hide` |
 | `propertyBar.newDocVisible` | `true` / `false` |
@@ -3097,6 +3106,66 @@ mod tests {
 
         let after = read_user(base);
         let err = apply_patch_at(base, &serde_json::json!({"outlineW": 80})).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert_eq!(read_user(base), after);
+    }
+
+    #[test]
+    fn search_float_width_accepts_good_and_rejects_bad() {
+        let mut config = AppConfig::default();
+        assert_eq!(config.search_float_w, None);
+        assert!(validate_config(&config).is_ok());
+
+        for good in [280.0, 300.0, 420.0, 900.0] {
+            config.search_float_w = Some(good);
+            assert!(validate_config(&config).is_ok(), "{good} 应被接受");
+        }
+        for bad in [279.0, 901.0, f64::NAN, f64::INFINITY] {
+            config.search_float_w = Some(bad);
+            assert!(validate_config(&config).is_err(), "{bad} 应被拒绝");
+        }
+    }
+
+    #[test]
+    fn search_float_width_round_trips_and_rejects_bad_without_write() {
+        let dir = temp_base("search_float_width");
+        let base = dir.path();
+
+        write_user(base, r#"{"theme":"dark"}"#);
+        assert_eq!(load_config_at(base).unwrap().search_float_w, None);
+
+        let mut config = AppConfig::default();
+        config.search_float_w = Some(420.0);
+        assert!(validate_config(&config).is_ok());
+        save_config_at(base, &config).unwrap();
+        let user = read_user(base);
+        assert!(
+            user.contains("\"searchFloatW\": 420"),
+            "user 层应含 searchFloatW: {user}"
+        );
+        assert_eq!(load_config_at(base).unwrap().search_float_w, Some(420.0));
+
+        let before = read_user(base);
+        config.search_float_w = Some(200.0);
+        assert!(validate_config(&config).is_err());
+        assert!(save_config_at(base, &config).is_err());
+        assert_eq!(read_user(base), before);
+    }
+
+    #[test]
+    fn search_float_width_patch_accepts_and_rejects() {
+        let dir = temp_base("search_float_width_patch");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        let patched = apply_patch_at(base, &serde_json::json!({"searchFloatW": 420}))
+            .expect("合法键应被补丁边界接受");
+        assert_eq!(patched.search_float_w, Some(420.0));
+        let user: Value = serde_json::from_str(&read_user(base)).unwrap();
+        assert_eq!(user["searchFloatW"], serde_json::json!(420));
+
+        let after = read_user(base);
+        let err = apply_patch_at(base, &serde_json::json!({"searchFloatW": 200})).unwrap_err();
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert_eq!(read_user(base), after);
     }

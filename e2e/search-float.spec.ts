@@ -2349,6 +2349,87 @@ test("#1058 默认 300 宽度下状态栏贴底（A-16.1 交叉复核）", async
 });
 
 /* ------------------------------------------------------------------ *
+ * batch28 / C.1 搜索浮窗宽度落配置持久化
+ * ------------------------------------------------------------------ */
+
+test.describe("搜索浮窗宽度落配置持久化（batch28 / C.1）", () => {
+  /** 读持久化配置里的 searchFloatW（mock 落 localStorage）。 */
+  function storedSearchFloatW(page: Page) {
+    return page.evaluate(() => {
+      const raw = localStorage.getItem("__mock_config");
+      if (!raw) return undefined;
+      const cfg = JSON.parse(raw) as Record<string, unknown>;
+      return typeof cfg.searchFloatW === "number" ? cfg.searchFloatW : undefined;
+    });
+  }
+
+  test("拖宽到 420 落盘，重载后沿用保存值（非默认 300）", async ({ page }) => {
+    await page.keyboard.press("Meta+f");
+    const float = page.locator('[data-testid="search-float"]');
+    await expect(float).toBeVisible();
+    await page.locator('[data-testid="search-float-input"]').fill("属性");
+
+    const before = await float.boundingBox();
+    if (!before) throw new Error("浮窗未布局");
+    expect(Math.abs(before.width - 300)).toBeLessThanOrEqual(2);
+
+    // 拖右缘 +120 → 约 420。
+    await dragBy(page, "search-float-resize-e", 120, 0);
+    await expect
+      .poll(async () => (await float.boundingBox())?.width ?? 0, { timeout: 3000 })
+      .toBeGreaterThan(400);
+
+    // 拖拽落定 → scheduleSave 防抖 500ms 后落盘。
+    await expect
+      .poll(async () => await storedSearchFloatW(page), { timeout: 4000 })
+      .toBeGreaterThan(400);
+    const stored = (await storedSearchFloatW(page)) as number;
+
+    // 重载后 mock 的 load_config 从 localStorage 回读保存档，宽度沿用。
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+    await openDoc(page);
+    await setMode(page, "edit");
+    await page.keyboard.press("Meta+f");
+    await expect(float).toBeVisible();
+    await page.locator('[data-testid="search-float-input"]').fill("属性");
+
+    const fresh = await float.boundingBox();
+    if (!fresh) throw new Error("浮窗未布局");
+    expect(Math.abs(fresh.width - stored)).toBeLessThanOrEqual(1);
+    expect(fresh.width).not.toBe(300);
+  });
+
+  test("窄视口打开不横向溢出（保存宽受可用宽钳制）", async ({ page }) => {
+    // 先拖宽落盘，再重载到窄视口：保存的宽 > 可用宽时应被钳住。
+    await page.keyboard.press("Meta+f");
+    const float = page.locator('[data-testid="search-float"]');
+    await expect(float).toBeVisible();
+    await page.locator('[data-testid="search-float-input"]').fill("属性");
+    await dragBy(page, "search-float-resize-e", 300, 0);
+    await expect
+      .poll(async () => await storedSearchFloatW(page), { timeout: 4000 })
+      .toBeGreaterThan(500);
+
+    await page.setViewportSize({ width: 400, height: 700 });
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+    await openDoc(page);
+    await setMode(page, "edit");
+    await page.keyboard.press("Meta+f");
+    await expect(float).toBeVisible();
+    await page.locator('[data-testid="search-float-input"]').fill("属性");
+
+    const box = await float.boundingBox();
+    if (!box) throw new Error("浮窗未布局");
+    expect(box.width).toBeLessThanOrEqual(400 - 32 + 1);
+    const probe = await narrowLayoutProbe(page);
+    expect(probe.scrollWidth).toBeLessThanOrEqual(probe.innerWidth + 1);
+    expect(probe.outside).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * #1115 摘要文本化 + 选中行 ↵（A-1.1 / A-1.2 / A-1.3 / A-1.4）
  * ------------------------------------------------------------------ */
 

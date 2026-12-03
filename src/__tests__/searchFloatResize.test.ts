@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { RESIZE_EDGES, type Rect, type ResizeEdge } from "../lib/previewAnchor";
 import {
   SEARCH_FLOAT_MIN,
+  SEARCH_FLOAT_DEFAULT_W,
   clampSearchFloatSize,
+  resolveSearchFloatW,
   resizeSearchFloat,
 } from "../lib/searchFloatResize";
 
@@ -108,5 +110,24 @@ describe("searchFloatResize 包装（D1：固定最小 280×240）", () => {
     expect(r.y).toBe(START.y + START.h - SEARCH_FLOAT_MIN.h);
     expect(r.x + r.w).toBe(START.x + START.w);
     expect(r.y + r.h).toBe(START.y + START.h);
+  });
+});
+
+describe("searchFloatResize 配置归一（batch28 / C.1）", () => {
+  it("默认宽度常量 = 300（现状 CSS min(300px, …)）", () => {
+    expect(SEARCH_FLOAT_DEFAULT_W).toBe(300);
+  });
+
+  it("resolveSearchFloatW：缺省 / 非法回落 300，区间内原样", () => {
+    expect(resolveSearchFloatW(null)).toBe(300);
+    expect(resolveSearchFloatW(undefined)).toBe(300);
+    expect(resolveSearchFloatW(Number.NaN)).toBe(300);
+    expect(resolveSearchFloatW(Number.POSITIVE_INFINITY)).toBe(300);
+    expect(resolveSearchFloatW(279)).toBe(300);
+    expect(resolveSearchFloatW(901)).toBe(300);
+    expect(resolveSearchFloatW(280)).toBe(280);
+    expect(resolveSearchFloatW(300)).toBe(300);
+    expect(resolveSearchFloatW(420)).toBe(420);
+    expect(resolveSearchFloatW(900)).toBe(900);
   });
 });

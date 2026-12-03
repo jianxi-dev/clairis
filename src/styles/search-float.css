@@ -20,7 +20,7 @@
 
 .search-float {
   z-index: 40;
-  width: min(300px, calc(100% - 48px));
+  width: min(var(--search-float-w, 300px), calc(100% - 48px));
   height: auto;
   flex-direction: column;
   box-sizing: border-box;

@@ -168,6 +168,8 @@ export interface AppConfig {
   outlineW?: number | null;
   /** 大纲面板高度上限（editor-surface-batch28 / B.1，px，120–1200）；缺省回落 420 */
   outlineMaxH?: number | null;
+  /** 搜索浮窗宽度（editor-surface-batch28 / C.1，px，280–900）；缺省回落 300 */
+  searchFloatW?: number | null;
 }
 
 export type Theme = "system" | "light" | "dark" | "warm";

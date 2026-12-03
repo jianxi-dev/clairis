@@ -18,6 +18,16 @@ import {
 /** 搜索浮窗最小尺寸（宽 280、高 240）——显式注入 previewAnchor。 */
 export const SEARCH_FLOAT_MIN: Size = { w: 280, h: 240 };
 
+/** 搜索浮窗默认宽度（未配置时的回落值；现状 CSS `min(300px, …)` 的 300）。 */
+export const SEARCH_FLOAT_DEFAULT_W = 300;
+
+/** 配置值归一：非有限数或越界一律回落默认（与 Rust `validate_config` 同界）。 */
+export function resolveSearchFloatW(raw: number | null | undefined): number {
+  return raw != null && Number.isFinite(raw) && raw >= 280 && raw <= 900
+    ? raw
+    : SEARCH_FLOAT_DEFAULT_W;
+}
+
 /** 尺寸钳制：固定注入搜索浮窗最小尺寸（非有限值回最小、小数取整）。 */
 export function clampSearchFloatSize(size: Size): Size {
   return clampPreviewSize(size, SEARCH_FLOAT_MIN.w, SEARCH_FLOAT_MIN.h);
