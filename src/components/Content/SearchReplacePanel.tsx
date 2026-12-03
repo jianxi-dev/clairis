@@ -59,6 +59,7 @@ const LOCAL_CONTEXT = "搜索浮窗打开且焦点在浮窗内";
 /** 与 shortcuts.ts 的 local-search-arrow 条目一致。 */
 const FRONT_CONTEXT = "搜索浮窗打开且前台可见";
 
+/** 默认位置三档（左 / 右）距宿主边缘的边距。 */
 const EDGE_MARGIN = 24;
 const DRAG_THRESHOLD_PX = 3;
 /**
@@ -67,8 +68,6 @@ const DRAG_THRESHOLD_PX = 3;
  * 双击判定用 4px——两次点击间指针位移 ≤4px 视为双击收起，>4px 视为拖动。
  */
 const DOUBLE_CLICK_THRESHOLD_PX = 4;
-/** 停靠态 z-index：高于 .status-hotzone（40），否则底缘手柄被全局热区遮挡。 */
-const DOCKED_Z_INDEX = 41;
 
 /**
  * 8 向手柄的命中区与光标（呈现层，与 FloatingPreview 同构；
@@ -262,8 +261,6 @@ export default function SearchReplacePanel({
   const [prevQuery, setPrevQuery] = useState(query);
   const [collapsed, setCollapsed] = useState(false);
   const [placement, setPlacement] = useState<Placement | null>(null);
-  // 右栏停靠态：会话内 UI 态，不入 config；关闭重开即清。
-  const [docked, setDocked] = useState(false);
   // 拖拽高度只在本次打开周期内覆盖默认高度；重开即回自适应。
   const [sessionHeight, setSessionHeight] = useState<number | null>(null);
   const [replacement, setReplacement] = useState("");
@@ -373,10 +370,6 @@ export default function SearchReplacePanel({
       setSelected(0);
       setSessionHeight(null);
       setCollapsed(false);
-      // 停靠态的 placement 是右栏坐标（右缘锚定），重开必须回默认位置，
-      // 否则浮窗落在右缘却无停靠态样式，既非停靠也非正常浮窗。
-      if (docked) setPlacement(null);
-      setDocked(false);
     } else {
       setStatus("");
     }
@@ -878,16 +871,6 @@ export default function SearchReplacePanel({
     if (!host) return;
     const hostRect = host.getBoundingClientRect();
     if (drag.mode === "move") {
-      // 停靠态下起拖即脱离右栏：先把起手几何写回浮窗 placement，
-      // 否则右缘锚定的 origX/origY 与浮窗坐标系不一致会跳变。
-      if (docked) {
-        setDocked(false);
-        setPlacement({
-          x: clamp(drag.origX, 0, hostRect.width - drag.width),
-          y: clamp(drag.origY, 0, hostRect.height - drag.height),
-          width: drag.width,
-        });
-      }
       setPlacement({
         x: clamp(drag.origX + dx, 0, hostRect.width - drag.width),
         y: clamp(drag.origY + dy, 0, hostRect.height - drag.height),
@@ -905,16 +888,6 @@ export default function SearchReplacePanel({
     // 南/东向：北/西边锚死（x/y 不动），尺寸上限 = host 剩余空间（不低于最小尺寸）。
     // 北/西向：南/东边锚死——先钳位置再收回尺寸，保证对边精确不动。
     let { x, y, w, h } = rect;
-    if (docked) {
-      // 右栏停靠态右缘锚死：宽度变化只左移左缘，x 由宽度反推。
-      y = clamp(y, 0, Math.max(0, hostRect.height - SEARCH_FLOAT_MIN.h));
-      h = Math.min(h, hostRect.height - y);
-      w = clamp(w, SEARCH_FLOAT_MIN.w, hostRect.width);
-      x = hostRect.width - w;
-      setPlacement({ x, y, width: w });
-      setSessionHeight(h);
-      return;
-    }
     if (drag.edge.includes("s")) {
       h = Math.min(h, Math.max(SEARCH_FLOAT_MIN.h, hostRect.height - y));
     }
@@ -947,29 +920,12 @@ export default function SearchReplacePanel({
         Math.abs(event.clientY - drag.startY);
       return;
     }
-    const host = rootRef.current?.offsetParent as HTMLElement | null;
-    if (!host) return;
-    const hostRect = host.getBoundingClientRect();
-    const rootRect = rootRef.current?.getBoundingClientRect();
-    if (!rootRect) return;
-    // 右缘 24px 阈值内吸附为右栏停靠面板；否则保持浮窗态。
-    const rightGap = hostRect.right - rootRect.right;
-    const shouldDock = rightGap <= EDGE_MARGIN;
-    setDocked(shouldDock);
-    if (shouldDock) {
-      // 停靠态宽度取释放时的实际宽度，供右栏态继续缩放。
-      setPlacement((prev) => ({
-        x: prev?.x ?? 0,
-        y: prev?.y ?? 0,
-        width: rootRect.width,
-      }));
-    }
   };
 
   // 窗口 / 窗格变窄不会重挂组件：已拖出的位置与宽度必须夹回宿主，
   // 否则关闭重开时仍按旧坐标打开、左边或右边落在窗外（#1750）。
   useLayoutEffect(() => {
-    if (!open || docked) return;
+    if (!open) return;
     const host = rootRef.current?.offsetParent as HTMLElement | null;
     if (!host) return;
     const clampToHost = () => {
@@ -990,50 +946,36 @@ export default function SearchReplacePanel({
     const observer = new ResizeObserver(clampToHost);
     observer.observe(host);
     return () => observer.disconnect();
-  }, [open, docked]);
+  }, [open]);
 
   const style: CSSProperties = {
     position: "absolute",
     display: open ? "flex" : "none",
-    ...(docked
+    ...(sessionHeight !== null
+      ? { height: sessionHeight }
+      : hits.length > SEARCH_FLOAT_MAX_ROWS
+        ? { height: "auto" }
+        : {}),
+    ...(placement
       ? {
-          // 右栏停靠态：右缘锚死（right: 0），宽度由 placement 承载并可缩放。
-          // 保持 absolute——static 会让 8 向手柄的 absolute 定位父漂到外层，
-          // 且 overflow:hidden / 圆角外壳失效。
-          right: 0,
-          top: 0,
-          width: placement?.width ?? "100%",
-          height: "100%",
+          left: placement.x,
+          top: placement.y,
+          width: placement.width,
           transform: "none",
-          zIndex: DOCKED_Z_INDEX,
         }
-      : sessionHeight !== null
-        ? { height: sessionHeight }
-        : hits.length > SEARCH_FLOAT_MAX_ROWS
-          ? { height: "auto" }
-          : {}),
-    ...(docked
-      ? null
-      : placement
-        ? {
-            left: placement.x,
-            top: placement.y,
-            width: placement.width,
-            transform: "none",
-          }
-        : defaultPos === "center"
-          ? { left: "50%", top: "50%", transform: "translate(-50%, -50%)" }
-          : defaultPos === "left"
-            ? {
-                left: EDGE_MARGIN,
-                top: "50%",
-                transform: "translateY(-50%)",
-              }
-            : {
-                right: EDGE_MARGIN,
-                top: "50%",
-                transform: "translateY(-50%)",
-              }),
+      : defaultPos === "center"
+        ? { left: "50%", top: "50%", transform: "translate(-50%, -50%)" }
+        : defaultPos === "left"
+          ? {
+              left: EDGE_MARGIN,
+              top: "50%",
+              transform: "translateY(-50%)",
+            }
+          : {
+              right: EDGE_MARGIN,
+              top: "50%",
+              transform: "translateY(-50%)",
+            }),
   };
 
   return (
@@ -1041,7 +983,7 @@ export default function SearchReplacePanel({
       ref={rootRef}
       className="search-float"
       data-testid="search-float"
-      data-search-float-form={docked ? "right-dock" : "floating"}
+      data-search-float-form="floating"
       role="dialog"
       aria-label="搜索当前文档"
       style={style}

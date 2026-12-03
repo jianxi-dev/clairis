@@ -3300,161 +3300,58 @@ test("窗口收窄后浮窗夹回窗格，重开不越界（#1750）", async ({ 
 });
 
 /* ------------------------------------------------------------------ *
- * #1850 右栏停靠 / 拖离（D1 / S-1）
+ * #1991 撤销 #1850：右缘 24px 内不再吸附为右栏面板
  * ------------------------------------------------------------------ */
 
-const ART_1850 = path.resolve(process.cwd(), ".artifacts/1850");
+test("#1991 拖到窗格右缘 24px 内不吸附：保持浮窗坐标与形态", async ({
+  page,
+}) => {
+  await page.keyboard.press("Meta+f");
+  const float = page.locator('[data-testid="search-float"]');
+  await expect(float).toBeVisible();
 
-async function recordState1850(page: Page, state: string): Promise<void> {
-  mkdirSync(ART_1850, { recursive: true });
-  const file = path.join(ART_1850, `${state}.png`);
-  await page.screenshot({ path: file });
-  const manifest = path.join(ART_1850, "state-coverage.json");
-  let states: Array<Record<string, string>> = [];
-  try {
-    states = JSON.parse(readFileSync(manifest, "utf8")).states ?? [];
-  } catch {
-    states = [];
-  }
-  states = states.filter((s) => s.state !== state);
-  states.push({
-    state,
-    screenshot: path.relative(process.cwd(), file),
-    assertion: "passed",
-    recorded_at: new Date().toISOString(),
-    runner: `${process.env.USER ?? "unknown"}@${process.env.HOSTNAME ?? "unknown"}`,
-  });
-  writeFileSync(
-    manifest,
-    `${JSON.stringify({ task: "1850-search-float-dock", states }, null, 2)}\n`,
-  );
-}
+  const probe = () =>
+    float.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const host = (el.offsetParent as HTMLElement).getBoundingClientRect();
+      return {
+        form: el.getAttribute("data-search-float-form"),
+        position: getComputedStyle(el).position,
+        x: r.x,
+        rightGap: host.right - r.right,
+        width: r.width,
+        height: r.height,
+      };
+    });
 
-/** 浮窗宿主（定位父）右缘的视口 x 坐标。 */
-async function hostRight(page: Page): Promise<number> {
-  return page.locator('[data-testid="search-float"]').evaluate((el) => {
+  // 默认形态：浮窗态。
+  expect((await probe()).form).toBe("floating");
+
+  // 拖到右缘 24px 阈值内（右缘距宿主 12px）。
+  const hostRight = await float.evaluate((el) => {
     const host = el.offsetParent as HTMLElement | null;
     if (!host) throw new Error("浮窗无定位父");
     return host.getBoundingClientRect().right;
   });
-}
-
-/** 浮窗形态（floating / right-dock）、计算 position 与右缘到宿主的距离。 */
-async function dockProbe(page: Page) {
-  return page.locator('[data-testid="search-float"]').evaluate((el) => {
-    const cs = getComputedStyle(el);
-    const r = el.getBoundingClientRect();
-    const host = el.offsetParent as HTMLElement | null;
-    const hostRect = host?.getBoundingClientRect();
-    return {
-      form: el.getAttribute("data-search-float-form"),
-      position: cs.position,
-      left: r.left,
-      rightGap: hostRect ? hostRect.right - r.right : null,
-      width: r.width,
-      height: r.height,
-    };
-  });
-}
-
-/** 从标题栏把浮窗拖到指定视口点后释放。 */
-async function dragHandleTo(
-  page: Page,
-  targetX: number,
-  targetY: number,
-): Promise<void> {
   const handle = page.locator('[data-testid="search-float-handle"]');
   const box = await handle.boundingBox();
   if (!box) throw new Error("search-float-handle 未布局");
-  const startX = box.x + box.width / 2;
-  const startY = box.y + box.height / 2;
-  await page.mouse.move(startX, startY);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.mouse.move(targetX, targetY, { steps: 8 });
+  await page.mouse.move(hostRight - 40, 200, { steps: 8 });
   await page.mouse.up();
-}
 
-test("#1850 拖到窗格右缘 24px 内吸附为右栏面板，拖离恢复浮窗", async ({
-  page,
-}) => {
-  await page.keyboard.press("Meta+f");
-  const float = page.locator('[data-testid="search-float"]');
-  await expect(float).toBeVisible();
-
-  // 默认形态：浮窗态。
-  const initial = await dockProbe(page);
-  expect(initial.form).toBe("floating");
-
-  // 拖到右缘 24px 阈值内（右缘距宿主 12px）。
-  const right = await hostRight(page);
-  await dragHandleTo(page, right - 40, 200);
-  const docked = await dockProbe(page);
-  expect(docked.form).toBe("right-dock");
-  expect(docked.rightGap).not.toBeNull();
-  expect(docked.rightGap as number).toBeLessThanOrEqual(24);
-  await recordState1850(page, "01-docked-right-rail");
-
-  // 拖离右缘（右缘距宿主 > 24px）→ 恢复浮窗态。
-  await dragHandleTo(page, right - 220, 200);
-  const undocked = await dockProbe(page);
-  expect(undocked.form).toBe("floating");
-  expect(undocked.rightGap as number).toBeGreaterThan(24);
-  await recordState1850(page, "02-undocked-floating");
-});
-
-test("#1850 停靠态下八向缩放与位置三档语义不变；关闭重开不残留停靠态", async ({
-  page,
-}) => {
-  await page.keyboard.press("Meta+f");
-  const float = page.locator('[data-testid="search-float"]');
-  await expect(float).toBeVisible();
-
-  const right = await hostRight(page);
-  await dragHandleTo(page, right - 40, 200);
-  expect((await dockProbe(page)).form).toBe("right-dock");
-
-  // 停靠态下八向缩放仍可用：东边右拖变宽，高度不变。
-  const before = await float.boundingBox();
-  if (!before) throw new Error("浮窗未布局");
-  await dragBy(page, "search-float-resize-e", 60, 0);
-  const after = await float.boundingBox();
-  if (!after) throw new Error("浮窗未布局");
-  expect(after.width).toBeGreaterThan(before.width);
-  expect(near(after.height, before.height, 2)).toBe(true);
-  // 停靠态保持：缩放不改变形态语义，右缘仍贴宿主右缘。
-  const dockedAfterResize = await dockProbe(page);
-  expect(dockedAfterResize.form).toBe("right-dock");
-  expect(dockedAfterResize.rightGap as number).toBeLessThanOrEqual(24);
-  await recordState1850(page, "03-docked-resize-works");
-
-  // 角缩放：东南角向右拖 → 更宽；停靠态高度占满宿主，南向无可增空间，
-  // 高度受宿主约束不越界（右缘仍锚死）。
-  await dragBy(page, "search-float-resize-se", 40, 30);
-  const afterCorner = await float.boundingBox();
-  if (!afterCorner) throw new Error("浮窗未布局");
-  expect(afterCorner.width).toBeGreaterThan(after.width);
+  const after = await probe();
+  // 不吸附：形态仍是浮窗，position 仍是 absolute，右缘贴宿主（浮窗坐标）。
+  expect(after.form).toBe("floating");
+  expect(after.position).toBe("absolute");
+  expect(after.rightGap).not.toBeNull();
+  expect(after.rightGap as number).toBeLessThanOrEqual(24);
+  // 未进入右栏态：宽度未被拉满宿主、高度未被拉满宿主。
   const hostBox = await float.evaluate((el) => {
-    const hr = (el.offsetParent as HTMLElement).getBoundingClientRect();
-    return { bottom: hr.bottom, height: hr.height };
+    const host = (el.offsetParent as HTMLElement).getBoundingClientRect();
+    return { width: host.width, height: host.height };
   });
-  expect(afterCorner.height).toBeLessThanOrEqual(hostBox.height + 1);
-  const cornerProbe = await dockProbe(page);
-  expect(cornerProbe.form).toBe("right-dock");
-  expect(cornerProbe.rightGap as number).toBeLessThanOrEqual(24);
-
-  // 位置三档语义不变：设置默认位置为左侧后重开，浮窗贴左缘（非右栏）。
-  await page.keyboard.press("Escape");
-  await expect(float).toBeHidden();
-  await openSettings(page);
-  await page.locator('[data-settings-nav="editor"]').click();
-  await page.locator('[data-testid="search-panel-pos-left"]').click();
-  await closeSettings(page);
-  await page.keyboard.press("Meta+f");
-  await expect(float).toBeVisible();
-  const leftDocked = await dockProbe(page);
-  expect(leftDocked.form).toBe("floating");
-  const content = await contentBox(page);
-  // 左档：浮窗左缘贴宿主左缘 + 24px 边距（位置三档语义不变）。
-  expect(near(leftDocked.left - content.x, 24, 2)).toBe(true);
-  await recordState1850(page, "04-reopened-floating");
+  expect(after.width).toBeLessThan(hostBox.width - 1);
+  expect(after.height).toBeLessThan(hostBox.height - 1);
 });
