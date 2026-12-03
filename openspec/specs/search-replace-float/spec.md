@@ -7,9 +7,9 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 `Cmd/Ctrl+F` SHALL 在当前编辑器窗格内弹出自研搜索/替换浮窗（替换 CM6 内置搜索面板），SHALL NOT 新开窗口。浮窗壳 SHALL 复用文件卡片悬浮窗（悬浮预览窗 `FloatingPreview`）的样式能力与操作语言——surface 底、border 描边、圆角、系统投影，与悬浮预览窗视觉范式一致；其**边框 / 顶栏 / 状态栏 SHALL 与阅读空间文件卡片悬浮窗（`ReadingRail` 悬浮卡）同构**，SHALL NOT 另写一套外壳或状态栏机制。缩放 SHALL 为四边 + 四角 8 向缩放，SHALL 复用 `src/lib/previewAnchor.ts` 的 `RESIZE_EDGES`/`resizePreview`/`clampPreviewSize` 能力（SHALL NOT 另写一套缩放实现），标题栏拖动移动保持。
 
-浮窗 SHALL 支持两种形态：**默认浮窗态**与**右栏停靠态**。浮窗态为默认；浮窗拖到窗格右缘阈值内（24px）SHALL 吸附为右栏停靠面板，拖离右缘阈值外 SHALL 恢复浮窗态。右栏停靠态 SHALL 复用既有右栏面板外壳（surface / border / 圆角 / 投影），SHALL NOT 新写一套外壳；停靠态下状态栏贴底语义不变。
+浮窗 SHALL 只有**浮窗形态**一种：撤销原「右栏停靠态 / 拖到右缘吸附 / 拖离恢复」条款，浮窗拖到窗格右缘阈值内 SHALL NOT 吸附为右栏面板，SHALL NOT 出现右栏停靠态样式或 `data-search-float-form="right-dock"` 标记。
 
-默认宽度 SHALL 为现状的一半：由 `min(600px, calc(100% - 48px))` 改为约 `min(300px, calc(100% - 48px))`；窄窗继续按比例收缩，SHALL NOT 横向溢出。默认高度 460px；默认位置居中，SHALL 可在设置中配置为左 / 中 / 右三档；拖拽后的位置与尺寸会话内优先（改设置即回默认），位置三档与尺寸/位置会话内优先语义保持不变。预览态为只读，替换能力 SHALL 仅在编辑/源码态可用。
+默认宽度 SHALL 为现状的一半：由 `min(600px, calc(100% - 48px))` 改为约 `min(300px, calc(100% - 48px))`；窄窗继续按比例收缩，SHALL NOT 横向溢出。默认高度 SHALL 由内容驱动（见 S-3），空查询/无关键字时收缩为「输入行 + 分布条 + 状态栏」高度；默认位置居中，SHALL 可在设置中配置为左 / 中 / 右三档；拖拽后的位置与尺寸会话内优先（改设置即回默认），位置三档与尺寸/位置会话内优先语义保持不变。预览态为只读，替换能力 SHALL 仅在编辑/源码态可用。
 
 **顶栏与输入区**：浮窗顶栏 SHALL 显示标题「搜索和替换」；关闭按钮 SHALL 位于顶栏最右侧，SHALL NOT 位于视图切换（替换 ⇄）图标之后。搜索输入框 SHALL 提供一键清空按钮，输入非空时可用，点击后 SHALL 清空关键词（不关闭浮窗）。
 
@@ -53,15 +53,10 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 - **WHEN** 搜索输入非空时用户点击输入框内的一键清空按钮
 - **THEN** 关键词被清空，浮窗保持打开
 
-#### Scenario: 拖到右缘停靠右栏
+#### Scenario: 拖到右缘不吸附右栏
 
 - **WHEN** 用户把浮窗拖到窗格右缘 24px 阈值内
-- **THEN** 浮窗 SHALL 吸附为右栏停靠面板（计算 `position` 为右栏面板态）
-
-#### Scenario: 拖离右栏恢复浮窗
-
-- **WHEN** 浮窗处于右栏停靠态，用户把它拖离右缘阈值外
-- **THEN** 浮窗 SHALL 恢复浮窗态
+- **THEN** 浮窗 SHALL 保持浮窗态（计算 `position` 为浮窗态），SHALL NOT 出现右栏停靠态
 
 ### Requirement: S-2 扫描规则
 
@@ -76,9 +71,9 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 结果列表 SHALL 为双行行：第一行定位（`L行号 · 块标题` + 序位 `1/7`，不使用「第/处」字样），第二行为约两行上下文片段（命中词高亮，超两行截断、随面板宽度换行）；**上下文片段与悬浮全文预览 SHALL 以预览态样式渲染（Markdown 渲染 / 高亮）**，加粗/斜体/行内代码按语义呈现，SHALL NOT 显示 `**`、`#`、`---`、围栏 ``` 等源码符号，标题语法 SHALL NOT 渲染为块级元素；命中高亮保留。列表顶部 SHALL 显示命中分布条（点刻度跳转对应命中）。
 
-**空查询与收起态**：查询为空时 SHALL NOT 渲染结果区（结果区节点不存在）；查询非空时结果区 SHALL 显示。查询非空时用户双击标题栏 SHALL 把浮窗收起为「输入 + 命中分布条」态（结果区隐藏）；点击分布条刻度或重新输入关键词 SHALL 展开结果区。双击标题栏与拖动标题栏移动 SHALL 以 4px 阈值区分意图。
+**空查询与收起态**：查询为空 / 无关键字时 SHALL NOT 渲染结果区（结果区节点不存在），浮窗面板高度 SHALL 收缩为「输入行 + 分布条 + 状态栏」高度，SHALL NOT 保留固定高度空壳；查询非空时结果区 SHALL 显示。查询非空时用户双击标题栏 SHALL 把浮窗收起为「输入 + 命中分布条」态（结果区隐藏）；点击分布条刻度或重新输入关键词 SHALL 展开结果区。双击标题栏与拖动标题栏移动 SHALL 以 4px 阈值区分意图。
 
-**结果容器高度上限 = 9 行**（按行高计算）：可见结果超过 9 条时，容器高度 SHALL 为 9 行（±2px），超出部分在容器内滚动查看，SHALL NOT 撑高浮窗。**行尾固定快捷键**：**可视区前 9 行 SHALL 显示 `⌘1~⌘9`，键位 SHALL 随结果区滚动重绑到当前可视区前 9 行**（滚动后按键直达的即为当时可见的行）；**被选中（当前命中）的行改显示 `↵` 字符**（与状态栏「↵ 定位选中」提示同字符），与相邻 `⌘1~⌘9` 同字符体系，SHALL NOT 渲染带底色键帽图标，SHALL NOT 渲染裸文本「回车」；快捷键列 SHALL 等宽数字右对齐，并 SHALL 以 sticky/fixed 固定在结果区右侧，容器滚动时 SHALL 始终可见、不随横向滚动移动。
+**结果容器高度 = 内容驱动，封顶 9 行**（按行高计算）：结果区高度 SHALL 等于 `min(结果行数, 9) × 行高 + 内边距`，面板总高随结果行数收缩；可见结果超过 9 条时，容器高度 SHALL 为 9 行（±2px），超出部分在容器内滚动查看，SHALL NOT 撑高浮窗。用户手动缩放（会话内尺寸）SHALL 优先于内容驱动高度。**行尾固定快捷键**：**可视区前 9 行 SHALL 显示 `⌘1~⌘9`，键位 SHALL 随结果区滚动重绑到当前可视区前 9 行**（滚动后按键直达的即为当时可见的行）；**被选中（当前命中）的行改显示 `↵` 字符**（与状态栏「↵ 定位选中」提示同字符），与相邻 `⌘1~⌘9` 同字符体系，SHALL NOT 渲染带底色键帽图标，SHALL NOT 渲染裸文本「回车」；快捷键列 SHALL 等宽数字右对齐，并 SHALL 以 sticky/fixed 固定在结果区右侧，容器滚动时 SHALL 始终可见、不随横向滚动移动。
 
 **键盘与指针导航**：↑↓ SHALL 移动高亮项 `activeIndex`；高亮行行尾徽标 SHALL 立即显示 `↵` 字符（无需点击该行）；**指针悬停结果行 SHALL 把 `activeIndex` 更新到该行**（与 ↑↓ 同一选择态），徽标在该行显示；Enter SHALL 打开当前高亮结果；无高亮时保持现有默认行为。`⌘/Ctrl+N` 直达第 N 行并定位（选中 + 滚动到可视区），一步完成，SHALL NOT 只改选中行而留下二次点击；点击定位 SHALL 在浮窗所属窗格内执行（编辑态定位到浮窗所属 panelId 的编辑器视图，预览态在所属窗格的预览容器内滚动定位），SHALL NOT 定位到全局最近聚焦的编辑器窗格。
 
@@ -105,6 +100,16 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 - **WHEN** 命中超过 9 条
 - **THEN** 结果容器高度 ≈ 9 × 行高（±2px），且 `scrollHeight > clientHeight`
+
+#### Scenario: 面板高度随行数收缩
+
+- **WHEN** 命中从 1 行增加到 5 行
+- **THEN** 面板计算高度 SHALL 随之增大（等于结果区高度 + 输入行/分布条/状态栏高度），SHALL NOT 保持固定高度
+
+#### Scenario: 空查询收缩不显示
+
+- **WHEN** 用户打开浮窗但查询为空或无关键字
+- **THEN** 结果区节点数 SHALL 为 0，面板计算高度 SHALL 小于有结果时的高度
 
 #### Scenario: 换选即显示回车图标
 
@@ -168,9 +173,9 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 ### Requirement: S-4 替换与 diff 预览
 
-替换模式 SHALL 由输入行 ⇄ 按钮切换，提供替换输入框与「全部替换 / 逐个替换」。**替换输入框 SHALL 提供一键清空按钮，输入非空时可用，点击后 SHALL 清空替换词（不关闭浮窗）并保持替换输入框焦点**，行为与搜索输入框的一键清空一致。预览态下输入行 ⇄ 按钮 SHALL 可见但呈灰置禁用态，`title` SHALL 说明「预览态不可替换」，点击 SHALL NOT 进入替换模式、SHALL NOT 出现替换输入框。替换 SHALL 以 CM6 单事务执行（可撤销）；**逐个替换后 SHALL 自动跳到下一处命中**；全部替换 SHALL 一次事务完成并提示替换计数。**每次打开浮窗 SHALL 重置悬停与选中残留**。
+替换模式 SHALL 由输入行 ⇄ 按钮切换，提供替换输入框与「全部替换 / 逐个替换」。**替换输入框 SHALL 提供一键清空按钮，输入非空时可用，点击后 SHALL 清空替换词（不关闭浮窗）并保持替换输入框焦点**，行为与搜索输入框的一键清空一致。预览态下输入行 ⇄ 按钮 SHALL 可见但呈灰置禁用态，`title` SHALL 说明「预览态不可替换」，点击 SHALL NOT 进入替换模式、SHALL NOT 出现替换输入框。替换 SHALL 以 CM6 单事务执行（可撤销）；**逐个替换后 SHALL 自动跳到下一处命中**；全部替换 SHALL 一次事务完成并提示替换计数。**每次打开浮窗 SHALL 重置悬停与选中残留，并清空搜索关键词**（`query` 与内部前次查询状态一并归零，SHALL NOT 保留上次会话的关键词）。
 
-**悬停全文预览**：悬停预览 SHALL 默认关闭（配置 `search_hover_preview` 默认 `false`）；设置开启后，仅当指针位于结果行左半（x < 行宽 50%）时 SHALL 唤出全文预览卡，右半 SHALL NOT 唤出。普通搜索态与替换模式均生效。
+**悬停全文预览**：悬停预览 SHALL 默认关闭（配置 `search_hover_preview` 默认 `false`）；设置开启后，仅当指针位于结果行**右 1/3**（`x ≥ 行宽 2/3`）时 SHALL 唤出全文预览卡，左 2/3 SHALL NOT 唤出。普通搜索态与替换模式均生效。
 
 > 本 change 移除原「替换模式下每条结果 SHALL 内联显示『原词 → 新词』diff 预览（删除线 → 强调色）」条款：结果行不再渲染 inline diff。
 
@@ -184,20 +189,25 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 - **WHEN** 用户未开启「悬停预览」设置，把指针悬停到结果行
 - **THEN** 全文预览卡节点数 SHALL 为 0
 
-#### Scenario: 开启后左半触发
+#### Scenario: 开启后右 1/3 触发
 
-- **WHEN** 用户开启「悬停预览」设置，把指针移到结果行左半（x < 行宽 50%）
-- **THEN** 全文预览卡 SHALL 出现；把指针移到右半 SHALL NOT 出现
+- **WHEN** 用户开启「悬停预览」设置，把指针移到结果行右 1/3（`x ≥ 行宽 2/3`）
+- **THEN** 全文预览卡 SHALL 出现；把指针移到左 2/3 SHALL NOT 出现
 
 #### Scenario: 替换框一键清空
 
 - **WHEN** 替换输入非空时用户点击替换输入框内的一键清空按钮
 - **THEN** 替换词被清空，浮窗保持打开，焦点仍在替换输入框
 
+#### Scenario: 重开浮窗清空关键词
+
+- **WHEN** 用户搜索后关闭浮窗，再按 ⌘F 打开
+- **THEN** 搜索输入框关键词 SHALL 为空，悬停与选中残留 SHALL 被重置
+
 #### Scenario: 重开浮窗悬停预览可见
 
 - **WHEN** 用户在替换模式关闭浮窗后再按 ⌘F 打开
-- **THEN** 悬停与选中残留 SHALL 被重置，首次悬停结果行即正常唤出全文预览卡，无需先切换替换态
+- **THEN** 悬停与选中残留 SHALL 被重置，首次悬停结果行（右 1/3）即正常唤出全文预览卡，无需先切换替换态
 
 #### Scenario: 预览态替换按钮灰置禁用
 
