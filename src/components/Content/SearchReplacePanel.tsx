@@ -50,6 +50,7 @@ import { useSearchFloatStore } from "../../stores/searchFloat";
 import { useEditorStore } from "../../stores/editorStore";
 import { getEditorView } from "../../editors/editorRef";
 import { setSearchHighlight } from "../../editors/searchHighlight";
+import { markSearchProbe } from "../../utils/searchHighlightProbe";
 import type { EditorMode, SearchPanelDefaultPos } from "../../types";
 
 const BLOCK_TYPE_LABELS: Record<string, string> = {
@@ -311,6 +312,16 @@ export default function SearchReplacePanel({
   // （#2031）。预览态 / 关闭的 null 派发保持幂等（键同为 "off"）。
   const appliedKeyRef = useRef("null");
   useEffect(() => {
+    // 真机 DEV 探针（#2031）：必须在任何 early return 之前记录，view 为 null 的早退也留痕。
+    markSearchProbe("PANEL_EFFECT", {
+      mode,
+      open,
+      query,
+      active: open && mode !== "preview" && query.trim() !== "",
+      key: appliedKeyRef.current,
+      viewFound: getEditorView(panelId) !== null,
+      rangesCount: hits.length,
+    });
     const view = getEditorView(panelId);
     if (!view) return;
     const active = open && mode !== "preview" && query.trim() !== "";
@@ -326,6 +337,7 @@ export default function SearchReplacePanel({
     if (key === appliedKeyRef.current) return;
     appliedKeyRef.current = key;
     view.dispatch({ effects: setSearchHighlight.of(ranges) });
+    markSearchProbe("DISPATCHED", { rangesCount: ranges?.length ?? 0 });
   }, [hits, open, mode, panelId, query]);
 
   // 预览态正文命中持久高亮（editor-surface-batch27 C.1 / design D5）：预览是
