@@ -19,6 +19,7 @@ import { isSlashMenuOpen, openSlashMenuAtSlash } from "./slash";
 import { structureTransaction } from "./structure-history";
 import { emptyItemEnterAction } from "./list-indent";
 import {
+  LIST_DEPTH_CAP,
   classifyListLine,
   listLineDepths,
   orderedNumberSync,
@@ -751,9 +752,6 @@ const smartBackspaceKeymap = keymap.of([
     run: (view) => smartBackspace(view),
   },
 ]);
-
-/** 列表深度上限（与 `LIST_DEPTH_CLASSES` 的 1-6 档一致）。 */
-const LIST_DEPTH_CAP = 6;
 
 /**
  * 当前行的树深度（有则返回，非列表行返回 null）。

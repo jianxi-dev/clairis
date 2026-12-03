@@ -147,7 +147,10 @@ function collectListDepths(
     if (block.kind === "list" || block.kind === "task") {
       for (const item of block.items ?? []) {
         // item.from 指向 marker（嵌套项在父项内容里），行首才是装饰的键。
-        out.set(state.doc.lineAt(item.from).from, Math.min(LIST_DEPTH_CAP, item.depth));
+        out.set(
+          state.doc.lineAt(item.from).from,
+          Math.min(LIST_DEPTH_CAP, item.depth),
+        );
         collectListDepths(item.children, state, out);
       }
     } else if (block.children) {

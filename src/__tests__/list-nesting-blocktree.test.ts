@@ -41,7 +41,9 @@ function depthSequence(depths: Map<number, number>, doc: string): number[] {
 describe("listLineDepths", () => {
   it("深度来自树嵌套，不是 indentLen/2", () => {
     const doc = ["- 甲", "  - 乙", "    - 丙", "      - 丁", ""].join("\n");
-    expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([0, 1, 2, 3]);
+    expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([
+      0, 1, 2, 3,
+    ]);
   });
 
   it("4 空格缩进同样按树深度 1 层（不再按 2 层）", () => {
@@ -52,7 +54,9 @@ describe("listLineDepths", () => {
 
   it("有序 / 任务 / 混合标记都按树深度", () => {
     const doc = ["1. 甲", "   1. 子甲", "   2. 子乙", "2. 乙", ""].join("\n");
-    expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([0, 1, 1, 0]);
+    expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([
+      0, 1, 1, 0,
+    ]);
   });
 
   it("深度上限 6：第 7 层仍记为 6", () => {
@@ -66,7 +70,9 @@ describe("listLineDepths", () => {
       "            - 7",
       "",
     ].join("\n");
-    expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([
+      0, 1, 2, 3, 4, 5, 6,
+    ]);
   });
 
   it("引用里的列表同样产出深度", () => {

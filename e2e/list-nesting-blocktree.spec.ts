@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -11,7 +11,8 @@ test.beforeEach(async ({ page }) => {
 async function openDoc(page: Page, path: string, body: string): Promise<void> {
   await page.evaluate(
     ({ p, b }) => {
-      const store = (window as unknown as Record<string, any>).__biaoyue_store__;
+      const store = (window as unknown as Record<string, any>)
+        .__biaoyue_store__;
       (window as unknown as Record<string, any>).__biaoyue_openFile__(
         p,
         b,
@@ -51,25 +52,25 @@ async function clickLineEnd(page: Page, index: number): Promise<void> {
 async function editListDepths(
   page: Page,
 ): Promise<Array<{ depthClass: string; padding: number }>> {
-  return page
-    .locator(".cm-content .cm-line.cm-list")
-    .evaluateAll((els) =>
-      els.map((el) => {
-        const cls = Array.from(el.classList)
-          .find((c) => c.startsWith("cm-list-depth-"))
-          ?.replace("cm-list-depth-", "");
-        return {
-          depthClass: cls ?? "0",
-          padding: parseFloat(getComputedStyle(el).paddingInlineStart),
-        };
-      }),
-    );
+  return page.locator(".cm-content .cm-line.cm-list").evaluateAll((els) =>
+    els.map((el) => {
+      const cls = Array.from(el.classList)
+        .find((c) => c.startsWith("cm-list-depth-"))
+        ?.replace("cm-list-depth-", "");
+      return {
+        depthClass: cls ?? "0",
+        padding: parseFloat(getComputedStyle(el).paddingInlineStart),
+      };
+    }),
+  );
 }
 
 /** 预览态嵌套列表的层数（.preview-content li > ul/ol 的嵌套深度）。 */
 async function previewNestedListCount(page: Page): Promise<number> {
   await page.locator(".preview-content").waitFor({ timeout: 10000 });
-  return page.locator(".preview-content li > ul, .preview-content li > ol").count();
+  return page
+    .locator(".preview-content li > ul, .preview-content li > ol")
+    .count();
 }
 
 test("深层嵌套：编辑态深度类随深度递增，且与预览嵌套层数一致", async ({
@@ -107,9 +108,7 @@ test("深层嵌套：编辑态深度类随深度递增，且与预览嵌套层�
   expect(await previewNestedListCount(page)).toBe(5);
 });
 
-test("有序编号：中间插入新项后显示 1/2/3，源码字面量一致", async ({
-  page,
-}) => {
+test("有序编号：中间插入新项后显示 1/2/3，源码字面量一致", async ({ page }) => {
   await openDoc(page, "/tmp/list-nesting-ordered.md", "1. 甲\n2. 乙\n");
 
   // 光标移到第一行末尾，回车插入新项。
