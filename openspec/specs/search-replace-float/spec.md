@@ -69,7 +69,7 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 ### Requirement: S-3 结果列表与行尾快捷键
 
-结果列表 SHALL 为双行行：第一行定位（`L行号 · 块标题` + 序位 `1/7`，不使用「第/处」字样），第二行为约两行上下文片段（命中词高亮，超两行截断、随面板宽度换行）；**上下文片段与悬浮全文预览 SHALL 以预览态样式渲染（Markdown 渲染 / 高亮）**，加粗/斜体/行内代码按语义呈现，SHALL NOT 显示 `**`、`#`、`---`、围栏 ``` 等源码符号，标题语法 SHALL NOT 渲染为块级元素；命中高亮保留。列表顶部 SHALL 显示命中分布条（点刻度跳转对应命中）。
+结果列表 SHALL 为双行行：第一行定位（`L行号 · 块标题` + 序位 `1/7`，不使用「第/处」字样），第二行为约两行上下文片段（命中词高亮，超两行截断、随面板宽度换行）；**上下文片段与悬浮全文预览 SHALL 以预览态样式渲染（Markdown 渲染 / 高亮）**，加粗/斜体/行内代码按语义呈现，SHALL NOT 显示 `**`、`#`、`---`、围栏 ``` 等源码符号，标题语法 SHALL NOT 渲染为块级元素；命中高亮保留，其视觉语义 SHALL 取 `docs/design/system/spec.md` §6「搜索命中高亮」条款（实底高对比），SHALL NOT 使用半透明浅底。列表顶部 SHALL 显示命中分布条（点刻度跳转对应命中）。
 
 **空查询与收起态**：查询为空 / 无关键字时 SHALL NOT 渲染结果区（结果区节点不存在），浮窗面板高度 SHALL 收缩为「输入行 + 分布条 + 状态栏」高度，SHALL NOT 保留固定高度空壳；查询非空时结果区 SHALL 显示。查询非空时用户双击标题栏 SHALL 把浮窗收起为「输入 + 命中分布条」态（结果区隐藏）；点击分布条刻度或重新输入关键词 SHALL 展开结果区。双击标题栏与拖动标题栏移动 SHALL 以 4px 阈值区分意图。
 
@@ -272,4 +272,42 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 - **WHEN** 命中位于普通段落块
 - **THEN** 摘要按既有预览态渲染，清洗 SHALL NOT 改变非表格块的呈现与命中高亮
+
+### Requirement: S-7 正文命中持久高亮
+
+搜索浮窗打开且查询非空时，编辑器正文 SHALL 持久高亮全部命中词（非仅结果行 `<mark>` 或定位选区）。命中标记 SHALL 为实底高对比：底 / 字取 `docs/design/system/spec.md` §6「搜索命中高亮」条款的 `--app-accent-fill` + `--app-on-accent` 这一对，SHALL NOT 使用 `--app-accent-soft` 半透明底；亮暗双主题下命中词 SHALL 一眼可辨，SHALL NOT 在代码块 / 引用标注 / 高亮块等自带底色的块内失效。命中标记圆角 SHALL 复用既有 `--radius-4`。
+
+**表格内命中**：编辑态表格单元格内的命中词 SHALL 同样渲染命中标记，视觉语义与正文同一 token 对，SHALL NOT 因表格为替换装饰（`Decoration.replace` + `TableWidget`）而吞掉底层命中。命中区间唯一来源 SHALL 为 `setSearchHighlight` effect（文档偏移），表格 widget 消费同一份区间，SHALL NOT 另立命中状态源。
+
+**清理时机**：出现以下任一情形时正文命中标记 SHALL 被移除——查询变化为空、一键清空关键词、重开浮窗清词、关闭浮窗、切换模式（preview ↔ edit / source）；SHALL NOT 在正文残留已失效的命中标记。
+
+#### Scenario: 正文命中持久高亮
+
+- **WHEN** 用户在编辑态打开搜索浮窗并输入一个多次出现的词
+- **THEN** 编辑器正文全部命中词 SHALL 渲染命中标记（实底高对比），节点数与命中数一致
+
+#### Scenario: 深底色块内命中可辨
+
+- **WHEN** 命中词位于代码块 / 引用标注 / 高亮块等自带底色的块内
+- **THEN** 命中标记 SHALL 以实底高对比渲染，命中词 SHALL 一眼可辨，SHALL NOT 与块底色混为一体
+
+#### Scenario: 表格内命中高亮
+
+- **WHEN** 命中词位于编辑态表格单元格内
+- **THEN** 该单元格内命中词 SHALL 渲染命中标记，视觉语义与正文一致
+
+#### Scenario: 清空查询移除高亮
+
+- **WHEN** 用户一键清空关键词或查询变为空
+- **THEN** 正文命中标记节点数 SHALL 为 0
+
+#### Scenario: 关闭浮窗移除高亮
+
+- **WHEN** 用户关闭搜索浮窗
+- **THEN** 正文命中标记节点数 SHALL 为 0
+
+#### Scenario: 切换模式不残留
+
+- **WHEN** 用户在预览态与编辑态之间切换
+- **THEN** 切换后正文命中标记 SHALL 与目标模式的搜索状态一致，SHALL NOT 残留已失效标记
 
