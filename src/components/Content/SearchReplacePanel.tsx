@@ -541,13 +541,13 @@ export default function SearchReplacePanel({
     [container],
   );
 
-  /** 左半判定：指针 x 小于行宽 50% 才唤出预览卡，右半不唤出（enter / move 共用）。 */
-  const isLeftHalf = (
+  /** 右 1/3 判定：指针 x ≥ 行宽 2/3 才唤出预览卡，左 2/3 不唤出（enter / move 共用）。 */
+  const isRightThird = (
     event: ReactMouseEvent<HTMLElement>,
     rowEl: HTMLElement,
   ) => {
     const r = rowEl.getBoundingClientRect();
-    return event.clientX < r.left + r.width / 2;
+    return event.clientX >= r.left + r.width * (2 / 3);
   };
 
   const onHitMouseEnter = (
@@ -560,8 +560,8 @@ export default function SearchReplacePanel({
       setHover(null);
       return;
     }
-    // 进入即判左右半：右半直接进入不挂卡，不依赖随后的 mousemove 纠正。
-    if (!isLeftHalf(event, event.currentTarget)) {
+    // 进入即判区间：左 2/3 直接进入不挂卡，不依赖随后的 mousemove 纠正。
+    if (!isRightThird(event, event.currentTarget)) {
       setHover(null);
       return;
     }
@@ -574,7 +574,7 @@ export default function SearchReplacePanel({
     index: number,
   ) => {
     if (!hoverPreviewEnabled) return;
-    if (!isLeftHalf(event, event.currentTarget)) {
+    if (!isRightThird(event, event.currentTarget)) {
       setHover(null);
       return;
     }
