@@ -25,7 +25,7 @@ import {
 import {
   OUTLINE_DEFAULT_W,
   OUTLINE_RESIZE_EDGES,
-  resizeOutline,
+  resizeOutlineRect,
 } from "../../lib/outlineResize";
 import type { ResizeEdge } from "../../lib/previewAnchor";
 import { getPanelEditorView } from "../../editors/editorRef";
@@ -36,7 +36,10 @@ type OutlineMode = "edit" | "source" | "preview";
 /** 拖动与点击的分界：位移不足 4px 仍按点击导航（AGENTS.md 硬约定）。 */
 const DRAG_THRESHOLD_PX = 4;
 
-/** 面板最大显示高度上限（引用 design-system:§3 尺寸 token 的既有 420px 档）。 */
+/**
+ * 面板默认态最大显示高度上限（引用 design-system:§3 尺寸 token 的既有 420px 档）。
+ * 仅约束未拖拽过的默认态；拖拽态上限改为窗格可用高（见组件内 maxHeight 计算）。
+ */
 const OUTLINE_MAX_H = 420;
 /** 面板与窗格边缘的最小间距（窗格可用高 = 窗格高 - 本边距）。 */
 const OUTLINE_PANE_MARGIN = 8;
@@ -50,12 +53,16 @@ const RESIZE_HANDLE_STYLE: Record<OutlineHandleEdge, CSSProperties> = {
   e: { right: 0, top: HANDLE_CORNER, bottom: HANDLE_CORNER, width: HANDLE_EDGE },
   s: { bottom: 0, left: HANDLE_CORNER, right: HANDLE_CORNER, height: HANDLE_EDGE },
   se: { bottom: 0, right: 0, width: HANDLE_CORNER, height: HANDLE_CORNER },
+  w: { left: 0, top: HANDLE_CORNER, bottom: HANDLE_CORNER, width: HANDLE_EDGE },
+  sw: { bottom: 0, left: 0, width: HANDLE_CORNER, height: HANDLE_CORNER },
 };
 
 const RESIZE_HANDLE_CURSOR: Record<OutlineHandleEdge, string> = {
   e: "ew-resize",
   s: "ns-resize",
   se: "nwse-resize",
+  w: "ew-resize",
+  sw: "nesw-resize",
 };
 
 interface OutlineMenuProps {
@@ -184,8 +191,16 @@ export default function OutlineMenu({
     w: null,
     h: null,
   });
-  /** 面板所在窗格（.biaoyue-outline 的父级）的可用高度，由 ResizeObserver 维护。 */
-  const [paneH, setPaneH] = useState(0);
+  /** 面板左缘相对窗格左缘的 x 偏移（西缘拖拽改写；0 = 默认锚在右侧）。 */
+  const [xOffset, setXOffset] = useState(0);
+  /**
+   * 面板所在窗格（.biaoyue-outline 的父级）的矩形，由 ResizeObserver 维护。
+   * left 供西缘拖拽钳制不越窗格左界；height 供 max-height 取窗格可用高。
+   */
+  const [paneRect, setPaneRect] = useState<{ left: number; height: number }>({
+    left: 0,
+    height: 0,
+  });
   /** 缩放手柄拖拽中：面板禁文本选择（#2016），松手/取消恢复。 */
   const [resizing, setResizing] = useState(false);
   const resizeDragRef = useRef<{
@@ -201,17 +216,23 @@ export default function OutlineMenu({
   // 重开回默认尺寸：面板关闭即丢会话内尺寸（与搜索浮窗 sessionHeight 同语义）。
   useEffect(() => {
     if (!visible) return;
-    return () => setSize({ w: null, h: null });
+    return () => {
+      setSize({ w: null, h: null });
+      setXOffset(0);
+    };
   }, [visible]);
 
-  // 窗格高度：面板的 offsetParent 是触发钮包装 .biaoyue-outline（28×28），
+  // 窗格矩形：面板的 offsetParent 是触发钮包装 .biaoyue-outline（28×28），
   // 不是窗格；真正的窗格是 .biaoyue-outline 的父级（ContentArea 根，height:100%）。
-  // 窗格变矮时同步更新，供 max-height 取「配置上限」与「窗格可用高」的较小者。
+  // 窗格变矮 / 变宽时同步更新，供 max-height 取窗格可用高、西缘拖拽钳制左界。
   useEffect(() => {
     if (!visible) return;
     const pane = wrapRef.current?.parentElement ?? null;
     if (!pane) return;
-    const measure = () => setPaneH(pane.getBoundingClientRect().height);
+    const measure = () => {
+      const rect = pane.getBoundingClientRect();
+      setPaneRect({ left: rect.left, height: rect.height });
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(pane);
@@ -355,10 +376,16 @@ export default function OutlineMenu({
       if (!drag || drag.pointerId !== event.pointerId) return;
       const dx = event.clientX - drag.startX;
       const dy = event.clientY - drag.startY;
-      const next = resizeOutline(drag.edge, drag.rect, dx, dy);
+      const next = resizeOutlineRect(drag.edge, drag.rect, dx, dy, {
+        left: paneRect.left,
+        height: paneRect.height,
+      });
       setSize({ w: next.w, h: next.h });
+      // 右缘锚死由 CSS right:0 天然成立（width 增大只左移）；x 偏移仅用于
+      // 西缘拖过窗格左界时右移补偿，钳回窗格内（design.md D2）。
+      setXOffset(Math.max(0, paneRect.left - next.x));
     },
-    [],
+    [paneRect.left, paneRect.height],
   );
 
   const endResizeDrag = useCallback(() => {
@@ -646,14 +673,24 @@ export default function OutlineMenu({
           aria-label="文档大纲"
           style={{
             width: `${size.w ?? OUTLINE_DEFAULT_W}px`,
+            // 高度上限分态（design-system:§3）：默认态（未拖拽过，size.h === null）
+            // 仍受 420 档约束；拖拽态放宽到窗格可用高，可拉高至接近窗格底。
+            // 两态都再与窗格可用高取较小者，避免拖高后溢出窗格。
             maxHeight: `${
-              paneH > 0
+              paneRect.height > 0
                 ? Math.min(
-                    OUTLINE_MAX_H,
-                    Math.max(OUTLINE_PANE_MARGIN, paneH - OUTLINE_PANE_MARGIN),
+                    size.h !== null
+                      ? paneRect.height
+                      : OUTLINE_MAX_H,
+                    Math.max(
+                      OUTLINE_PANE_MARGIN,
+                      paneRect.height - OUTLINE_PANE_MARGIN,
+                    ),
                   )
                 : OUTLINE_MAX_H
             }px`,
+            // 西缘拖拽的 x 偏移：面板右缘锚死（CSS right:0），左缘随拖拽左移。
+            ...(xOffset !== 0 ? { transform: `translateX(${xOffset}px)` } : null),
             ...(size.h !== null ? { height: `${size.h}px` } : null),
             ...(resizing ? { userSelect: "none" as const } : null),
           }}
@@ -727,6 +764,7 @@ export default function OutlineMenu({
             <div
               key={edge}
               className="biaoyue-outline-resize-handle"
+              data-edge={edge}
               data-testid={`outline-resize-${edge}`}
               aria-hidden="true"
               onPointerDown={(event) => onResizePointerDown(edge, event)}
@@ -735,7 +773,9 @@ export default function OutlineMenu({
               onPointerCancel={onResizePointerUp}
               style={{
                 cursor: RESIZE_HANDLE_CURSOR[edge],
-                ...RESIZE_HANDLE_STYLE[edge],
+                ...(edge === "w" || edge === "sw"
+                  ? null
+                  : RESIZE_HANDLE_STYLE[edge]),
               }}
             />
           ))}

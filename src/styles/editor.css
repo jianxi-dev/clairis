@@ -4128,13 +4128,28 @@ html[data-tab-drag="true"] body * {
   padding: 0;
 }
 
-/* 缩放手柄（#1989）：右缘 / 下缘 / 右下角；命中区贴边 4px、角 10px。 */
+/* 缩放手柄（#1989）：右缘 / 下缘 / 右下角；命中区贴边 4px、角 10px。
+ * batch27 / A.1 补左缘 / 左下角（w / sw）定位；e / s / se 定位仍走组件内联。 */
 .biaoyue-outline-resize-handle {
   position: absolute;
   z-index: 20;
   touch-action: none;
   user-select: none;
   pointer-events: auto;
+}
+
+.biaoyue-outline-resize-handle[data-edge="w"] {
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 4px;
+}
+
+.biaoyue-outline-resize-handle[data-edge="sw"] {
+  bottom: 0;
+  left: 0;
+  width: 10px;
+  height: 10px;
 }
 
 .biaoyue-outline-indicator {
