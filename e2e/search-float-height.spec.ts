@@ -240,3 +240,56 @@ test("#1992 手动拖拽高度优先，重开回内容驱动（#1118 语义保�
   // 宽度是会话内优先（placement.width），重开保持。
   expect(Math.abs(reopened.width - dragged.width)).toBeLessThanOrEqual(1);
 });
+
+test("#2017 拖大后双击标题栏能收起：高度回内容驱动，再双击恢复拖后尺寸", async ({
+  page,
+}) => {
+  await page.keyboard.press("Meta+f");
+  const float = page.locator('[data-testid="search-float"]');
+  await expect(float).toBeVisible();
+  const input = page.locator('[data-testid="search-float-input"]');
+  const handle = page.locator('[data-testid="search-float-handle"]');
+
+  await input.fill("属性");
+  await expect(page.locator('[data-testid="search-float-hit"]')).toHaveCount(5);
+
+  // 拖大浮窗：写入 sessionHeight（px）。
+  const before = await floatBox(page);
+  await dragBy(page, "search-float-resize-s", 0, 80);
+  await dragBy(page, "search-float-resize-s", 0, 80);
+  const dragged = await floatBox(page);
+  expect(dragged.height).toBeGreaterThan(before.height + 40);
+
+  // 双击标题栏收起：结果区 unmount，浮窗高度必须收缩到「标题栏 + 输入行」
+  // 的内容驱动高度，而不是停在拖大后的 px（#2017 回归点）。
+  const box = await handle.boundingBox();
+  if (!box) throw new Error("标题栏未布局");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(async () => resultCount(page)).toBe(0);
+
+  const collapsed = await floatBox(page);
+  expect(collapsed.height).toBeLessThan(dragged.height - 40);
+  // 宽度保持用户拖的值（收起只收高度，宽度语义不变）。
+  expect(Math.abs(collapsed.width - dragged.width)).toBeLessThanOrEqual(1);
+  await shot(page, "06-resize-collapse", "resize-collapse");
+
+  // 再双击展开：恢复拖后尺寸（sessionHeight 保留）。
+  const collapsedHandle = await handle.boundingBox();
+  if (!collapsedHandle) throw new Error("标题栏未布局");
+  await page.mouse.move(
+    collapsedHandle.x + collapsedHandle.width / 2,
+    collapsedHandle.y + collapsedHandle.height / 2,
+  );
+  await page.mouse.dblclick(
+    collapsedHandle.x + collapsedHandle.width / 2,
+    collapsedHandle.y + collapsedHandle.height / 2,
+  );
+  await expect
+    .poll(async () => page.locator('[data-testid="search-float-hit"]').count())
+    .toBe(5);
+
+  const expanded = await floatBox(page);
+  expect(Math.abs(expanded.height - dragged.height)).toBeLessThanOrEqual(2);
+  await shot(page, "07-resize-expand-restore", "resize-expand-restore");
+});
