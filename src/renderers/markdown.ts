@@ -34,6 +34,7 @@ import {
 import { classifyFileEmbed } from "../editors/decorations/fileEmbed";
 import { fileTypeOf, iconOfType, colorOfType } from "../lib/fileType";
 import { isTauriEnv } from "../utils/tauri";
+import { parseColumns, splitTopLevelBlocks } from "../editors/block-tree/index";
 
 // ── 块级 HTML 深度闭合（对齐 Obsidian 的 HTML 块行为）────────
 // marked 的 html 正则把块级标签一律吞到下一个空行，用户写
@@ -371,20 +372,72 @@ function preprocessColumnDivs(src: string): string {
     }
 
     const inner = lines.slice(i + 1, end).join("\n");
-    const innerHtml = marked.parse(preprocessColumnDivs(inner), {
-      async: false,
-    }) as string;
     columnPlaceholderSeq += 1;
     const placeholder = `<!--biaoyue-col-${columnPlaceholderSeq}-->`;
     columnDivPlaceholders.set(
       placeholder,
-      `<div class="layout-col-${cols}">${innerHtml}</div>`,
+      `<div class="layout-col-${cols}">${renderColumnInner(
+        src,
+        i,
+        end,
+        cols,
+        inner,
+      )}</div>`,
     );
     result.push(placeholder);
     i = end + 1;
   }
 
   return result.join("\n");
+}
+
+/**
+ * 围栏内层的预览 HTML：按块树 `parseColumns` 把顶层块分栏（块 i → 栏 i，
+ * 溢出并入末栏，缺块补空），每栏独立交给 marked 渲染。
+ *
+ * 为什么不用整段 `marked.parse(inner)` + CSS grid auto-flow：那样代码块内部的
+ * 空行 / 多块结构会被 grid 按子元素数量自动排布，栏序与编辑态不一致（#2059）。
+ * 这里与编辑态 `columns.ts` 共用同一个 `parseColumns`，保证第 k 个顶层块在
+ * 编辑态与预览态落到同一栏。
+ */
+function renderColumnInner(
+  src: string,
+  openIdx: number,
+  closeIdx: number,
+  cols: number,
+  inner: string,
+): string {
+  const openFrom = lineOffset(src, openIdx);
+  const grid = parseColumns(src).find(
+    (g) => g.count === cols && g.openFrom === openFrom,
+  );
+  const columnBlocks = grid
+    ? grid.columns
+    : [{ blocks: splitTopLevelBlocks(inner, 0) }].concat(
+        Array.from({ length: cols - 1 }, () => ({ blocks: [] })),
+      );
+  const rendered = columnBlocks.map((column) => {
+    const text = column.blocks.map((block) => block.text).join("\n\n");
+    const html = marked.parse(preprocessColumnDivs(text), {
+      async: false,
+    }) as string;
+    return `<div class="layout-col-item">${html}</div>`;
+  });
+  while (rendered.length < cols) {
+    rendered.push('<div class="layout-col-item"></div>');
+  }
+  return rendered.join("");
+}
+
+/** 文档第 `lineIdx` 行的起始偏移（0 起）。 */
+function lineOffset(src: string, lineIdx: number): number {
+  let offset = 0;
+  for (let i = 0; i < lineIdx; i += 1) {
+    const next = src.indexOf("\n", offset);
+    if (next < 0) return offset;
+    offset = next + 1;
+  }
+  return offset;
 }
 
 // 结构标签行清理（#255）：

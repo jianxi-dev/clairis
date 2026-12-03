@@ -160,6 +160,12 @@
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 
+/* 每栏一个 grid item：块树 parseColumns 把第 k 个顶层块放进第 k 栏，
+ * 栏内代码块 / 表格不再被 grid auto-flow 重排。 */
+.preview-content .layout-col-item {
+  min-width: 0;
+}
+
 @media (max-width: 720px) {
   .preview-content .layout-col-2,
   .preview-content .layout-col-3,
