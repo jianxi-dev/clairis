@@ -26,10 +26,10 @@ import {
 } from "../slash";
 import { renderIcon } from "../icons";
 import { renderBlockDom } from "./block-dom";
+import { parseColumns as parseBlockTreeColumns } from "../block-tree/index";
 
 const OPEN_RE = /^ {0,3}:::\s*\{([^}]*)\}\s*$/;
 const CLOSE_RE = /^ {0,3}:::\s*$/;
-const COL_RE = /\.col-([1-5])/;
 const COLS_ATTR_RE = /(?:^|\s)cols:([0-9]+(?:,[0-9]+)*)(?=[\s}]|$)/;
 
 const MIN_COLUMN_PERCENT = 10;
@@ -397,75 +397,42 @@ function resolveWidths(block: ColumnBlock): number[] {
   return equalWidths(block.count);
 }
 
-/** 把内部内容按顶层块（空行分隔）切分。 */
-function splitCells(
-  text: string,
-  contentFrom: number,
-): { from: number; to: number; text: string }[] {
-  const cells: { from: number; to: number; text: string }[] = [];
-  const re = /\S[^\n]*(?:\n(?!\s*\n)[^\n]*)*/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    cells.push({
-      from: contentFrom + m.index,
-      to: contentFrom + m.index + m[0].length,
-      text: m[0],
-    });
-  }
-  return cells;
-}
-
+/**
+ * 解析文档里的分栏围栏（`::: {.col-N}`）→ 编辑态 `ColumnBlock`。
+ *
+ * 单元格派生走块树 `parseColumns`（`../block-tree/index`）：围栏内层按顶层块
+ * 切分，代码块 / 表格内部的空行不再把一个块切成两个单元格（旧 `splitCells`
+ * 空行正则会跨栏串位）。块 i → 栏 i，溢出并入末栏；缺块补空栏。
+ */
 function parseColumns(docText: string): ColumnBlock[] {
-  const lines = docText.split("\n");
-  const offsets: number[] = [];
-  let acc = 0;
-  for (const line of lines) {
-    offsets.push(acc);
-    acc += line.length + 1;
-  }
-
-  const blocks: ColumnBlock[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const open = OPEN_RE.exec(lines[i]);
-    const colMatch = open ? COL_RE.exec(open[1]) : null;
-    if (!open || !colMatch) {
-      i += 1;
-      continue;
-    }
-    let j = i + 1;
-    let depth = 1;
-    while (j < lines.length) {
-      if (OPEN_RE.test(lines[j])) depth += 1;
-      else if (CLOSE_RE.test(lines[j])) {
-        depth -= 1;
-        if (depth === 0) break;
-      }
-      j += 1;
-    }
-    if (j >= lines.length) {
-      i += 1;
-      continue;
-    }
-
-    const contentFrom = offsets[i] + lines[i].length + 1;
-    const inner = lines.slice(i + 1, j).join("\n");
-    const colsMatch = COLS_ATTR_RE.exec(open[1]);
-    const widths = colsMatch ? colsMatch[1].split(",").map(Number) : null;
-
-    blocks.push({
-      from: offsets[i],
-      to: offsets[j] + lines[j].length,
-      openFrom: offsets[i],
-      openTo: offsets[i] + lines[i].length,
-      openText: lines[i],
-      count: Number(colMatch[1]),
-      widths,
-      cells: splitCells(inner, contentFrom),
+  return parseBlockTreeColumns(docText).map((grid) => {
+    // 块树 ratios 是归一分数（0-1）；ColumnBlock.widths 沿用旧的百分比语义
+    // （40/60），乘 100 还原，保持 widget 与写回路径不变。
+    const widths = grid.ratios
+      ? grid.ratios.map((r) => Math.round(r * 100))
+      : null;
+    const cells = grid.columns.map((column) => {
+      // 一栏可能含多个溢出块：按源码顺序拼回一段，保持既有 widget/写回模型。
+      const text = column.blocks.map((block) => block.text).join("\n\n");
+      const first = column.blocks[0];
+      const last = column.blocks[column.blocks.length - 1];
+      return {
+        from: first ? first.from : grid.openTo,
+        to: last ? last.to : grid.openTo,
+        text,
+      };
     });
-    i = j + 1;
-  }
-  return blocks;
+    return {
+      from: grid.from,
+      to: grid.to,
+      openFrom: grid.openFrom,
+      openTo: grid.openTo,
+      openText: grid.openText,
+      count: grid.count,
+      widths,
+      cells,
+    };
+  });
 }
 
 /**
