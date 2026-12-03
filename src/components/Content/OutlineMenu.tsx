@@ -570,6 +570,19 @@ export default function OutlineMenu({
 
   const highlighted = activeIndex >= 0 ? activeIndex : currentIndex;
 
+  // 列表跟随当前标题（#1990）：高亮项越界时滚进可视区；nearest 保证已可见不动。
+  // 拖拽重排 / 面板缩放手柄进行中跳过，避免跟随与用户操作抢滚动。
+  useEffect(() => {
+    if (!visible || highlighted < 0) return;
+    if (dragRef.current || resizeDragRef.current) return;
+    const list = listRef.current;
+    if (!list) return;
+    const item = list.querySelector<HTMLElement>(
+      `[data-testid="outline-item-${highlighted}"]`,
+    );
+    item?.scrollIntoView({ block: "nearest" });
+  }, [visible, highlighted]);
+
   // 没有大纲就没有入口：一个点开是「无标题」的按钮只是噪声。
   if (headings.length === 0) return null;
 
