@@ -44,8 +44,6 @@ import { getPaneModeItems } from "./lib/dataSurfaces/store";
 import { flushAllContent, flushTabContent } from "./editors/contentSync";
 import { RAIL_KIND_ORDER } from "./lib/railView";
 import type { RailState } from "./lib/railView";
-import { installCropJumpProbe } from "./utils/cropJumpProbe";
-import { installSearchHighlightProbe } from "./utils/searchHighlightProbe";
 import { log } from "./utils/log";
 import { popOverlay, pushOverlay } from "./lib/overlayGate";
 import { loadExtensionBundle } from "./lib/extensions/bundle";
@@ -96,8 +94,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
 const STATUS_HOTZONE_HEIGHT = 16;
 
 function App() {
-  installCropJumpProbe();
-  installSearchHighlightProbe();
   const activeTabId = useStore((s) => s.activeTabId);
   const tabs = useStore((s) => s.tabs);
   const activeTab = activeTabId ? tabs[activeTabId] : null;

@@ -17,10 +17,6 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
-import {
-  markSearchProbe,
-  markSearchProbeDom,
-} from "../utils/searchHighlightProbe";
 
 /** 命中区间（文档偏移）；`null` 表示清除全部正文高亮。 */
 export const setSearchHighlight = StateEffect.define<
@@ -45,11 +41,6 @@ export const searchHighlightField = StateField.define<DecorationSet>({
     let next = deco.map(tr.changes);
     for (const effect of tr.effects) {
       if (!effect.is(setSearchHighlight)) continue;
-      // 真机 DEV 探针（#2031）：field 是否收到 effect、收到多少区间。
-      markSearchProbe("FIELD_EFFECT", {
-        rangesCount: effect.value?.length ?? 0,
-        null: effect.value === null,
-      });
       if (effect.value === null) {
         next = Decoration.none;
         continue;
@@ -68,8 +59,6 @@ export const searchHighlightField = StateField.define<DecorationSet>({
         );
       next = Decoration.set(ranges, true);
     }
-    // 真机 DEV 探针（#2031）：每次相关事务后记录 DOM 渲染结果。
-    markSearchProbeDom(next.size);
     return next;
   },
   provide: (field) => EditorView.decorations.from(field),
@@ -87,7 +76,9 @@ export function searchHighlightExtension(): Extension {
  * 正文标记是同一份区间，不另立状态源。字段不存在（源码态没装该扩展）时
  * 返回空数组。
  */
-export function searchHitRanges(state: EditorState): { from: number; to: number }[] {
+export function searchHitRanges(
+  state: EditorState,
+): { from: number; to: number }[] {
   const deco = state.field(searchHighlightField, false);
   if (!deco) return [];
   const ranges: { from: number; to: number }[] = [];

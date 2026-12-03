@@ -18,7 +18,6 @@
  * 确认（双击裁剪框 / 工具条「裁剪」按钮 / 点框外）才写回并退出，Esc /
  * pointercancel 取消。未拖动就确认视同取消，不写出默认裁剪。
  */
-import { markCropProbe, traceScrollTop } from "../../utils/cropJumpProbe";
 import { MIN_CROP_SIZE, cropDisplayCache, cropDisplayKey } from "./image";
 import { EditorView } from "@codemirror/view";
 import { getSelectedImageFrom, notifyImageCropState } from "./imageToolbar";
@@ -670,7 +669,6 @@ function mount(
     }
     window.removeEventListener("pointerdown", suppressCaret, true);
     window.removeEventListener("mousedown", suppressCaret, true);
-    untraceScroll();
     // WKWebView 合成层残影（残留边柄短横线）：DOM 已移除、样式已还原仍然可见，
     // 必须让滚动层整层重合成才冲得掉。旧手段是 1px 滚动回弹——它改的是滚动位置，
     // 确认瞬间视口会真的动一下（#1560 实测：scrollTop 321→322→321）。改用与
@@ -710,11 +708,6 @@ function mount(
     const end = imageRectFromDisplay(rect, scale);
     drag = null;
     const scrollBefore = scroller ? scroller.scrollTop : null;
-    markCropProbe("crop-confirm", {
-      changed,
-      rect: { ...rect },
-      scrollBefore,
-    });
     cleanup();
     pinScroll(scroller, scrollBefore);
     if (!changed) return;
@@ -853,11 +846,6 @@ function mount(
   document.addEventListener("keydown", onKey, true);
   document.addEventListener("click", onOutsideClick, true);
 
-  markCropProbe("crop-enter", {
-    from: options.from ?? null,
-    crop: options.crop,
-  });
-
   // 进入裁剪时 widget 高度会变（真机日志：docH 9040 → 8748，-292px），
   // 下方正文随之上/下移动——首张最明显（后面几张已有显示尺寸缓存）。
   // **事前锁死高度**（不是事后补偿 scrollTop，那样仍能看到抖一下）：
@@ -887,32 +875,10 @@ function mount(
         if (Math.abs(delta) >= 2) {
           scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
         }
-        markCropProbe("crop-height-compensated", {
-          beforeH: Math.round(beforeH),
-          afterH: Math.round(afterH),
-          delta: Math.round(delta),
-        });
       };
       requestAnimationFrame(compensate);
       // 图片解码/布局可能更晚：再补一次
       window.setTimeout(compensate, 80);
-      // 高度构成探针（DEV）：真机首裁 docH 会少 ~292px，headless 不复现。
-      // 记录各部件高度，供下次真机日志直接指出是谁变矮了。
-      const dumpHeights = (label: string): void => {
-        markCropProbe(`crop-heights-${label}`, {
-          scrollerSH: scroller.scrollHeight,
-          widgetH: Math.round(widget.getBoundingClientRect().height),
-          imgH: Math.round(img.getBoundingClientRect().height),
-          winH: win ? Math.round(win.getBoundingClientRect().height) : null,
-          captionH: (() => {
-            const c = widget.querySelector<HTMLElement>(".cm-image-caption");
-            return c ? Math.round(c.getBoundingClientRect().height) : null;
-          })(),
-          frameH: Math.round(frame.getBoundingClientRect().height),
-        });
-      };
-      dumpHeights("enter");
-      window.setTimeout(() => dumpHeights("settled"), 120);
     }
   }
   // 会话级滚动夹取护栏：第一次裁剪时 widget 结构由普通 img 换成裁剪窗口，
@@ -1043,7 +1009,6 @@ function mount(
     guardRaf = requestAnimationFrame(guard);
   }
 
-  const untraceScroll = scroller ? traceScrollTop(scroller) : () => {};
   // 手势时间戳：裁剪框 / widget 上的按下、点击、双击之后 700ms 内发生的滚动
   // 位移视为手势副作用（真机日志：确认前 12ms 出现 -518），一律补回。
   let lastGestureAt = 0;

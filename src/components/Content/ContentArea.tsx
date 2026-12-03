@@ -48,7 +48,6 @@ import {
   writeImageAttributes,
   writeImageTitle,
 } from "../../editors/decorations/image";
-import { markCropProbe } from "../../utils/cropJumpProbe";
 import {
   closeImageCrop,
   confirmImageCrop,
@@ -265,11 +264,6 @@ const editorDecorationOptions: EditorDecorationsOptions = {
     const text = view.state.doc.toString();
     const ref = scanImageReference(text, from);
     if (!ref) {
-      markCropProbe("crop-scan-miss", {
-        from,
-        docLen: text.length,
-        head: text.slice(Math.max(0, from - 8), from + 24),
-      });
       return;
     }
     void navigator.clipboard?.writeText(
@@ -345,11 +339,6 @@ const editorDecorationOptions: EditorDecorationsOptions = {
     const text = view.state.doc.toString();
     const ref = scanImageReference(text, from);
     if (!ref) {
-      markCropProbe("crop-scan-miss", {
-        from,
-        docLen: text.length,
-        head: text.slice(Math.max(0, from - 8), from + 24),
-      });
       return;
     }
     const attrs =
@@ -358,7 +347,6 @@ const editorDecorationOptions: EditorDecorationsOptions = {
         : { ...EMPTY_IMAGE_ATTRIBUTES };
     const src = resolveDocMediaHref(ref.path, activeDocPath);
     if (!src) {
-      markCropProbe("crop-src-miss", { from, path: ref.path });
       showNoticeSink?.("图片地址无法解析，暂不能裁剪");
       return;
     }
@@ -397,9 +385,7 @@ const editorDecorationOptions: EditorDecorationsOptions = {
           next.width = Math.max(1, Math.round(display.fullWidth));
           next.height = Math.max(1, Math.round(display.fullHeight));
         }
-        markCropProbe("crop-write", { from, rect, display });
         writeImageAttributes(current, from, next);
-        markCropProbe("crop-written", { from });
         // 裁剪是一次完成型操作：收工即退出选中态，收掉缩放把手/角点/描述行，
         // 避免被误认为「遗留的裁剪标识」。
         deselectImage();
@@ -415,39 +401,6 @@ const editorDecorationOptions: EditorDecorationsOptions = {
             if (fresh.isConnected) fresh.style.filter = "";
           });
         }
-        // 残留排查：确认后把 widget 的 DOM 结构与关键样式记进探针日志。
-        const host = document.querySelector<HTMLElement>(
-          `.cm-image-widget[data-image-from="${from}"]`,
-        );
-        const cs = host ? getComputedStyle(host) : null;
-        markCropProbe("crop-post", {
-          from,
-          html: host ? host.outerHTML.slice(0, 600) : null,
-          counts: {
-            frames: document.querySelectorAll(".cm-image-crop-frame").length,
-            handles: document.querySelectorAll(
-              ".cm-image-widget .cm-image-handle",
-            ).length,
-            corners: document.querySelectorAll(
-              ".cm-image-widget .cm-image-corner",
-            ).length,
-            marks: document.querySelectorAll(
-              ".cm-image-widget .image-crop-mark",
-            ).length,
-            captions: document.querySelectorAll(
-              ".cm-image-widget .cm-image-caption",
-            ).length,
-          },
-          styles: cs
-            ? {
-                outline: cs.outline,
-                border: cs.border,
-                clipPath: cs.clipPath,
-                boxShadow: cs.boxShadow,
-                backgroundColor: cs.backgroundColor,
-              }
-            : null,
-        });
       },
     });
   },
@@ -833,26 +786,8 @@ export default function ContentArea({
     const textAnchor = modeScrollTextAnchorRef.current;
     if ((ratio == null || ratio <= 0) && !textAnchor) return;
     modeRestoringRef.current = true;
-    // DEV 诊断：把模式切换的目标位置与实际落位写入 crop-debug.log，
-    // 真机复测时可直接看到「跳了多少 / 落在哪」。
-    markCropProbe("mode-switch", {
-      from: prev,
-      to: editorMode,
-      savedTop: modeEditScrollTopRef.current,
-      ratio,
-    });
     window.setTimeout(() => {
       modeRestoringRef.current = false;
-      const sc =
-        editorMode === "preview"
-          ? scrollContainerRef.current
-          : (viewRef.current?.scrollDOM ?? null);
-      markCropProbe("mode-settled", {
-        mode: editorMode,
-        top: sc ? Math.round(sc.scrollTop) : null,
-        scrollHeight: sc ? sc.scrollHeight : null,
-        clientHeight: sc ? sc.clientHeight : null,
-      });
     }, 400);
 
     let raf1 = 0;

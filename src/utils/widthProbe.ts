@@ -55,7 +55,7 @@ async function flush(): Promise<void> {
   lines.length = 0;
   sessionText += payload;
   try {
-    // 与 cropJumpProbe 同语义：探针自持全文，save_file 整文件覆写。
+    // 探针自持全文，save_file 整文件覆写。
     await invoke("save_file", { path, content: sessionText });
   } catch {
     /* 落盘失败静默：探针绝不影响主流程 */
@@ -63,7 +63,10 @@ async function flush(): Promise<void> {
 }
 
 /** 记一条宽度事件。事件名大写，data 里带 t（ms 相对时间）。 */
-export function widthProbe(event: string, data: Record<string, unknown> = {}): void {
+export function widthProbe(
+  event: string,
+  data: Record<string, unknown> = {},
+): void {
   if (!probeEnabled()) return;
   lines.push(
     `${event} ${JSON.stringify({ t: Math.round(performance.now()), ...data })}`,
