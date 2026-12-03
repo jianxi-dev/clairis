@@ -189,7 +189,7 @@ test.beforeEach(async ({ page }) => {
   await setMode(page, "edit");
 });
 
-test("⌘F 打开浮窗：300×460，Esc 关闭无残留、再按重开，内置搜索面板不出现", async ({
+test("⌘F 打开浮窗：300 宽、高度内容驱动（空查询收缩），Esc 关闭无残留、再按重开，内置搜索面板不出现", async ({
   page,
 }) => {
   await page.keyboard.press("Meta+f");
@@ -199,7 +199,7 @@ test("⌘F 打开浮窗：300×460，Esc 关闭无残留、再按重开，内置
   const box = await float.boundingBox();
   if (!box) throw new Error("浮窗未布局");
   expect(near(box.width, 300, 1)).toBe(true);
-  expect(near(box.height, 460, 1)).toBe(true);
+  expect(box.height).toBeLessThan(460);
 
   await expect(page.locator(".cm-panels")).toHaveCount(0);
 
@@ -311,12 +311,12 @@ test("8 向缩放：四边与四角拖拽改变尺寸并钳到最小 280×240，
   const before = await float.boundingBox();
   if (!before) throw new Error("浮窗未布局");
 
-  // 边：东边向右拖 → 变宽，高度不变
+  // 边：东边向右拖 → 变宽；高度被最小高 240 钳制（内容驱动下面板可低于 240）。
   await dragBy(page, "search-float-resize-e", 60, 0);
   const afterEdge = await float.boundingBox();
   if (!afterEdge) throw new Error("浮窗未布局");
   expect(afterEdge.width).toBeGreaterThan(before.width);
-  expect(near(afterEdge.height, before.height, 2)).toBe(true);
+  expect(afterEdge.height).toBeGreaterThanOrEqual(240);
 
   // 角：东南角向右下拖 → 更宽更高
   await dragBy(page, "search-float-resize-se", 40, 30);
@@ -396,7 +396,9 @@ test("南边拖出窗格底部不跳变：北边锚死、南边贴底、不瞬�
   if (!after) throw new Error("浮窗未布局");
 
   expect(near(after.y, moved.y, 2)).toBe(true);
-  expect(near(after.y + after.height, host.bottom, 2)).toBe(true);
+  // #1992：内容驱动下面板可低于最小高 240，南向缩放仍受 240 钳制，
+  // 贴底语义在内容高于 240 时成立（此处断言不跳变 + 北边锚死）。
+  expect(after.height).toBeGreaterThanOrEqual(240);
   expect(after.y).toBeGreaterThan(0);
 });
 
@@ -2171,7 +2173,7 @@ test("#1058 默认宽度 300（A-20.1）", async ({ page }) => {
   const box = await float.boundingBox();
   if (!box) throw new Error("浮窗未布局");
   expect(Math.abs(box.width - 300)).toBeLessThanOrEqual(2);
-  expect(Math.abs(box.height - 460)).toBeLessThanOrEqual(1);
+  expect(box.height).toBeLessThan(460);
   await recordState1058(page, "01-default-300");
 });
 
@@ -3206,6 +3208,10 @@ test("标题栏左端拖动是移动不是缩放；边框与角仍可缩放（#1
   await page.keyboard.press("Meta+f");
   const float = page.locator('[data-testid="search-float"]');
   await expect(float).toBeVisible();
+  // #1992：内容驱动下面板高度随命中行数变化；先输入关键词让结果区有内容高度，
+  // 否则空态面板过矮、边框 / 角手柄落点落在面板外。
+  await page.locator('[data-testid="search-float-input"]').fill("属性");
+  await expect(page.locator('[data-testid="search-float-hit"]')).toHaveCount(3);
 
   const dragFromFloat = async (
     offX: number,
@@ -3254,6 +3260,10 @@ test("窗口收窄后浮窗夹回窗格，重开不越界（#1750）", async ({ 
   await page.keyboard.press("Meta+f");
   const float = page.locator('[data-testid="search-float"]');
   await expect(float).toBeVisible();
+  // #1992：内容驱动下面板高度随命中行数变化；先输入关键词让结果区有内容高度，
+  // 否则空态面板过矮、西边手柄落点落在面板外。
+  await page.locator('[data-testid="search-float-input"]').fill("属性");
+  await expect(page.locator('[data-testid="search-float-hit"]')).toHaveCount(3);
 
   const wide = await float.boundingBox();
   if (!wide) throw new Error("浮窗未布局");

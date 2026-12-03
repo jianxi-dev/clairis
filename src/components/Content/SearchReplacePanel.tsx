@@ -951,11 +951,7 @@ export default function SearchReplacePanel({
   const style: CSSProperties = {
     position: "absolute",
     display: open ? "flex" : "none",
-    ...(sessionHeight !== null
-      ? { height: sessionHeight }
-      : hits.length > SEARCH_FLOAT_MAX_ROWS
-        ? { height: "auto" }
-        : {}),
+    ...(sessionHeight !== null ? { height: sessionHeight } : { height: "auto" }),
     ...(placement
       ? {
           left: placement.x,

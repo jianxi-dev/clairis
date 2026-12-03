@@ -1,0 +1,46 @@
+{
+  "states": [
+    {
+      "state": "empty-collapsed",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/01-empty-collapsed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:58:42Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "one-row",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/02-one-row.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:58:45Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "five-rows",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/02-five-rows.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:58:45Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "twelve-rows",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/03-twelve-rows.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:58:45Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "many-cap",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/04-many-cap.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:58:47Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "session-height",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/05-session-height.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:58:48Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
