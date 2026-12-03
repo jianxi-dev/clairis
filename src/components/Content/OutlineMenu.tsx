@@ -15,8 +15,11 @@ import {
   clearOutlineOrder,
   extractHeadings,
   headingsFromDom,
+  outlineChildrenEnd,
   outlineHeadingId,
+  outlineHiddenByCollapse,
   outlineSectionRunEnd,
+  outlineVisibleIndex,
   readOutlineOrder,
   reorderSections,
   writeOutlineOrder,
@@ -228,11 +231,13 @@ export default function OutlineMenu({
   const paneLocalHeight = visualToLocal(paneRect.height, panelZoom);
 
   // 重开回默认尺寸：面板关闭即丢会话内尺寸（与搜索浮窗 sessionHeight 同语义）。
+  // 折叠态同为会话内（design.md D1：不持久、重开全展开），一并清空。
   useEffect(() => {
     if (!visible) return;
     return () => {
       setSize({ w: null, h: null });
       setXOffset(0);
+      setCollapsed(new Set());
     };
   }, [visible]);
 
@@ -320,6 +325,51 @@ export default function OutlineMenu({
   const shownHeadings = dragOrder ?? orderedHeadings;
 
   /**
+   * 折叠态（editor-surface-batch28 / A.1）：组件内 `Set`，会话内有效，重开全展开。
+   * 存的是 `shownHeadings` 里的下标（拖拽顺序 / 保存顺序变化时随之重算），仅用于
+   * 过滤 `shownHeadings`，不改文档、不改 `headings` 数据、不持久。
+   */
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [hoveredIndex, setHoveredIndex] = useState(-1);
+  /** 有子级才显示折叠箭头：子级区间末尾 > 自身即存在更深层后代。 */
+  const hasChildren = useCallback(
+    (index: number) =>
+      index >= 0 &&
+      index < shownHeadings.length &&
+      outlineChildrenEnd(shownHeadings, index) > index,
+    [shownHeadings],
+  );
+  /** 折叠过滤后的可见项；折叠隐藏的子级不参与渲染与 currentIndex 跟随。 */
+  const visibleHeadings = useMemo(() => {
+    if (collapsed.size === 0) return shownHeadings;
+    const hidden = outlineHiddenByCollapse(shownHeadings, collapsed);
+    return shownHeadings.filter((_, index) => !hidden.has(index));
+  }, [shownHeadings, collapsed]);
+  /** 可见项在 `shownHeadings` 中的下标（折叠态与 data-* 属性按它判定，避免过滤后错位）。 */
+  const visibleSourceIndexes = useMemo(() => {
+    if (collapsed.size === 0) return shownHeadings.map((_, index) => index);
+    const hidden = outlineHiddenByCollapse(shownHeadings, collapsed);
+    const indexes: number[] = [];
+    shownHeadings.forEach((_, index) => {
+      if (!hidden.has(index)) indexes.push(index);
+    });
+    return indexes;
+  }, [shownHeadings, collapsed]);
+  /** 切换某项折叠态；无子级不响应。 */
+  const toggleCollapse = useCallback(
+    (index: number) => {
+      if (!hasChildren(index)) return;
+      setCollapsed((prev) => {
+        const next = new Set(prev);
+        if (next.has(index)) next.delete(index);
+        else next.add(index);
+        return next;
+      });
+    },
+    [hasChildren],
+  );
+
+  /**
    * 滚动位置（#1840 / E-10 滚动高亮）：编辑/源码取 CM6 scrollDOM 的 scrollTop，
    * 预览取共享容器 `.content-scroll` 的 scrollTop。滚动不冒泡，直接订阅元素；
    * rAF 合帧避免每像素一次重算。
@@ -330,10 +380,10 @@ export default function OutlineMenu({
   );
 
   const currentIndex = useMemo(() => {
-    if (shownHeadings.length === 0) return -1;
+    if (visibleHeadings.length === 0) return -1;
     if (mode === "preview") {
       const top = container?.getBoundingClientRect().top ?? 0;
-      return shownHeadings.findIndex((heading) => {
+      return visibleHeadings.findIndex((heading) => {
         if (!heading.element) return false;
         return heading.element.getBoundingClientRect().top >= top;
       });
@@ -344,11 +394,11 @@ export default function OutlineMenu({
     const docPos = view.lineBlockAtHeight(scrollTop).from;
     for (let i = shownHeadings.length - 1; i >= 0; i -= 1) {
       if (positionOfLine(view, shownHeadings[i].line) <= docPos + 1) {
-        return i;
+        return outlineVisibleIndex(shownHeadings, collapsed, i);
       }
     }
     return 0;
-  }, [shownHeadings, mode, view, container, scrollTop]);
+  }, [shownHeadings, visibleHeadings, collapsed, mode, view, container, scrollTop]);
 
   const jump = useCallback(
     (heading: OutlineHeading, index: number) => {
@@ -770,7 +820,7 @@ export default function OutlineMenu({
                   style={{ top: `${indicatorTop}px` }}
                 />
               )}
-              {shownHeadings.map((heading, index) => (
+              {visibleHeadings.map((heading, index) => (
                 <li
                   key={
                     heading.line >= 0
@@ -788,6 +838,11 @@ export default function OutlineMenu({
                     data-dragging={
                       draggingHeading === heading ? "true" : "false"
                     }
+                    data-collapsed={
+                      collapsed.has(visibleSourceIndexes[index])
+                        ? "true"
+                        : "false"
+                    }
                     style={{
                       paddingInlineStart: `${(heading.level - 1) * 12 + 10}px`,
                     }}
@@ -795,10 +850,35 @@ export default function OutlineMenu({
                     onPointerMove={onItemPointerMove}
                     onPointerUp={onItemPointerUp}
                     onPointerCancel={cancelDrag}
-                    onClick={() => {
+                    onMouseEnter={() => setHoveredIndex(index)}
+                    onMouseLeave={() =>
+                      setHoveredIndex((prev) => (prev === index ? -1 : prev))
+                    }
+                    onClick={(event) => {
                       if (suppressClickRef.current) {
                         suppressClickRef.current = false;
                         return;
+                      }
+                      // 折叠触发挂在条目层：按钮的 pointer capture 会把 span 的
+                      // pointerup/click 重定向回按钮，span 自身收不到点击。按落点
+                      // 是否在层级徽标内判定（design.md D1：点击徽标折叠）。
+                      const sourceIndex = visibleSourceIndexes[index];
+                      if (hasChildren(sourceIndex)) {
+                        const badge = event.currentTarget.querySelector(
+                          ".biaoyue-outline-level",
+                        );
+                        const rect = badge?.getBoundingClientRect();
+                        if (
+                          rect &&
+                          event.clientX >= rect.left &&
+                          event.clientX <= rect.right &&
+                          event.clientY >= rect.top &&
+                          event.clientY <= rect.bottom
+                        ) {
+                          event.stopPropagation();
+                          toggleCollapse(sourceIndex);
+                          return;
+                        }
                       }
                       jump(heading, index);
                     }}
@@ -806,8 +886,41 @@ export default function OutlineMenu({
                     <span
                       className="biaoyue-outline-level"
                       data-outline-level={`H${heading.level}`}
+                      data-collapsible={
+                        hasChildren(visibleSourceIndexes[index])
+                          ? "true"
+                          : "false"
+                      }
+                      data-expanded={
+                        collapsed.has(visibleSourceIndexes[index])
+                          ? "false"
+                          : "true"
+                      }
                     >
-                      {`H${heading.level}`}
+                      {hasChildren(visibleSourceIndexes[index]) &&
+                      hoveredIndex === index ? (
+                        <svg
+                          className="biaoyue-outline-chevron"
+                          viewBox="0 0 24 24"
+                          width="12"
+                          height="12"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                          data-expanded={
+                            collapsed.has(visibleSourceIndexes[index])
+                              ? "false"
+                              : "true"
+                          }
+                        >
+                          <path d="M6 9l6 6 6-6" />
+                        </svg>
+                      ) : (
+                        `H${heading.level}`
+                      )}
                     </span>
                     <span className="biaoyue-outline-text">{heading.text}</span>
                   </button>

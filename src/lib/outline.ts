@@ -146,6 +146,62 @@ export function outlineSectionRunEnd(
 }
 
 /**
+ * 子级区间的末尾下标（含）：向后吃到连续更深层级为止，遇同级或更浅层级即停。
+ * 无子级时返回 fromIndex（与 `outlineSectionRunEnd` 同语义，供折叠判定复用）。
+ */
+export function outlineChildrenEnd(
+  headings: OutlineHeading[],
+  fromIndex: number,
+): number {
+  return outlineSectionRunEnd(headings, fromIndex);
+}
+
+/**
+ * 把文档顺序下标映射到「折叠过滤后」的可见下标：被隐藏时收敛到最近的可见祖先
+ * （向外找第一个未被隐藏的下标），可见时即其位在可见序列中的次序。
+ */
+export function outlineVisibleIndex(
+  headings: OutlineHeading[],
+  collapsed: ReadonlySet<number>,
+  docIndex: number,
+): number {
+  const hidden = outlineHiddenByCollapse(headings, collapsed);
+  // 被折叠隐藏时，从 docIndex 向上找最近可见祖先（隐藏集只含子级，不含被折叠的祖先本身）。
+  const target = hidden.has(docIndex)
+    ? (() => {
+        for (let i = docIndex - 1; i >= 0; i -= 1) {
+          if (!hidden.has(i)) return i;
+        }
+        return -1;
+      })()
+    : docIndex;
+  let rank = 0;
+  for (let i = 0; i < headings.length; i += 1) {
+    if (hidden.has(i)) continue;
+    if (i === target) return rank;
+    rank += 1;
+  }
+  return rank > 0 ? rank - 1 : 0;
+}
+
+/**
+ * 折叠某标题后被隐藏的下标集合：其子级区间内、除自身外的所有下标。
+ * 无子级返回空集（无可折叠内容）。
+ */
+export function outlineHiddenByCollapse(
+  headings: OutlineHeading[],
+  collapsed: ReadonlySet<number>,
+): Set<number> {
+  const hidden = new Set<number>();
+  for (const index of collapsed) {
+    if (index < 0 || index >= headings.length) continue;
+    const end = outlineChildrenEnd(headings, index);
+    for (let i = index + 1; i <= end; i += 1) hidden.add(i);
+  }
+  return hidden;
+}
+
+/**
  * 按大纲落点重排正文（#1050）。
  *
  * `fromIndex` / `toIndex` 是文档顺序标题序列的下标；`toIndex` 指「移除被拖
