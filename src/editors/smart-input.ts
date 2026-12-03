@@ -18,7 +18,11 @@ import { syntaxTree } from "@codemirror/language";
 import { isSlashMenuOpen, openSlashMenuAtSlash } from "./slash";
 import { structureTransaction } from "./structure-history";
 import { emptyItemEnterAction } from "./list-indent";
-import { orderedNumberSync } from "./list-number";
+import {
+  classifyListLine,
+  listLineDepths,
+  orderedNumberSync,
+} from "./list-number";
 
 // --- IME 组合守卫 ------------------------------------------------------------
 
@@ -254,7 +258,9 @@ function handleEmptyListItem(
     followingLines(view.state, line.number),
   );
   if (action === "outdent") {
-    const remove = Math.min(2, indentLen);
+    // 退一层宽度 = 当前 marker 宽度（与 Shift-Tab 一致，不超过已有缩进）。
+    const info = classifyListLine(line.text);
+    const remove = Math.min(indentLen, info.markerLen || 2);
     view.dispatch(
       structureTransaction({
         changes: { from: line.from, to: line.from + remove, insert: "" },
@@ -746,22 +752,34 @@ const smartBackspaceKeymap = keymap.of([
   },
 ]);
 
+/** 列表深度上限（与 `LIST_DEPTH_CLASSES` 的 1-6 档一致）。 */
+const LIST_DEPTH_CAP = 6;
+
 /**
- * Tab：列表项缩进一级（2 空格）。匹配 bullet（-, *, +）、有序（1.）与任务列表。
- * 深度上限 6（12 空格）后不再增加；非列表行返回 false。
+ * 当前行的树深度（有则返回，非列表行返回 null）。
+ * 深度由块树推导；解析未命中时回落行启发，保证 Tab 行为不因树滞后而失效。
+ */
+function listDepthOfLine(view: EditorView, lineStart: number): number | null {
+  const treeDepth = listLineDepths(view.state).get(lineStart);
+  if (treeDepth !== undefined) return treeDepth;
+  const info = classifyListLine(view.state.doc.lineAt(lineStart).text);
+  return info.kind === "plain" ? null : info.depth;
+}
+
+/**
+ * Tab：列表项缩进一级，宽度 = 当前 marker 宽度（`- ` / `1. ` / `- [ ] `）。
+ * 深度上限 6 后消费掉按键（不再下探默认 indentWithTab）；非列表行返回 false。
  */
 function indentList(view: EditorView): boolean {
   const line = view.state.doc.lineAt(view.state.selection.main.head);
-  const lineText = line.text;
+  const info = classifyListLine(line.text);
+  if (info.kind === "plain" || info.markerLen === 0) return false;
 
-  const listMatch = lineText.match(/^(\s*)([-*+]|\d+\.)\s/);
-  if (!listMatch) return false;
+  const depth = listDepthOfLine(view, line.from);
+  if (depth !== null && depth >= LIST_DEPTH_CAP) return true;
 
-  const [, leadingWhitespace] = listMatch;
-  // 已到上限：消费掉 Tab，避免默认 indentWithTab 再插一层。
-  if (leadingWhitespace.length >= 12) return true;
-  const from = line.from + leadingWhitespace.length;
-  const indent = "  "; // 缩进单位 = 两个空格
+  const from = line.from + info.prefixLen + info.indentLen;
+  const indent = " ".repeat(info.markerLen);
 
   view.dispatch(
     structureTransaction({
@@ -774,26 +792,21 @@ function indentList(view: EditorView): boolean {
 }
 
 /**
- * Shift+Tab：缩进列表项减少一级。匹配 1-2 个空格或一个 tab 后跟列表标记。
- * 顶层列表项消费掉按键（不再下探默认 indentLess）；非列表行返回 false。
+ * Shift+Tab：列表项减少一层，移除宽度 = 当前 marker 宽度（不超过已有缩进）。
+ * 顶层列表项消费掉按键（不再下探默认 indentLess，避免误伤）；非列表行返回 false。
  */
 function outdentList(view: EditorView): boolean {
   const line = view.state.doc.lineAt(view.state.selection.main.head);
-  const lineText = line.text;
+  const info = classifyListLine(line.text);
+  if (info.kind === "plain" || info.markerLen === 0) return false;
 
-  const outdentMatch = lineText.match(/^(\t| {1,2})(?=\s*([-*+]|\d+\.)\s)/);
-  if (!outdentMatch) {
-    // 首层列表项：消费 Shift-Tab，避免默认 indentLess 误伤。
-    return /^(\s*)([-*+]|\d+\.)\s/.test(lineText);
-  }
-
-  const indentToRemove = outdentMatch[1];
   const from = line.from;
-  const to = line.from + indentToRemove.length;
+  const remove = Math.min(info.indentLen, info.markerLen);
+  if (remove === 0) return true;
 
   view.dispatch(
     structureTransaction({
-      changes: { from, to, insert: "" },
+      changes: { from, to: from + remove, insert: "" },
       selection: { anchor: from },
       scrollIntoView: true,
     }),

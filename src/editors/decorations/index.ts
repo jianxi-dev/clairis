@@ -81,6 +81,7 @@ import {
 import { editorDecorationsThemeExt } from "./theme";
 import { getBlocks, getBlockAt } from "../block-model";
 import { searchHitRanges, setSearchHighlight } from "../searchHighlight";
+import { listLineDepths } from "../list-number";
 
 export type { FrontmatterHideOptions } from "./frontmatterHide";
 
@@ -252,7 +253,12 @@ function buildDecorationSet(
   const all: Range<Decoration>[] = [
     ...createHeadingDecorations(docText, activeFrom, activeTo),
     ...createBoldItalicDecorations(docText, activeFrom, activeTo),
-    ...createListDecorations(docText, activeFrom, activeTo),
+    ...createListDecorations(
+      docText,
+      activeFrom,
+      activeTo,
+      listLineDepths(state),
+    ),
     ...createQuoteDecorations(docText, activeFrom, activeTo),
     ...createCodeDecorations(docText, activeFrom, activeTo),
     ...createHrDecorations(docText, activeFrom, activeTo),
