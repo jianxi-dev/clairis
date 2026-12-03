@@ -2,7 +2,7 @@
 title: 需求实现状态总览
 type: delivery
 status: accepted
-last_updated: 2026-12-02
+last_updated: 2026-12-03
 source_of_truth: supporting
 ---
 
@@ -114,6 +114,7 @@ openspec status --change <name>   # 单个变更工件完成度
   - 视觉数值唯一来源 `docs/design/system/spec.md`、append-only 决案台账 `decisions.md`、GOVERNANCE 台账例外与矩阵解释条款、ui-surface 票面视觉锚点、非功能视觉缺陷通道与四要素反馈模板；C9 机检 / tokens 扩容 / e2e 锚定留后续 change
 
 - 配置/文件域（`media-player-theme-switch`，#1973）：2/2 票合并（PR #1977 配置与默认暗色 / #1978 设置开关），+2 requirement（configuration 媒体主题配置 `mediaTheme`；file-management C-7 播放器表面主题），以真实计算样式与 4 态截图验收；已归档 `openspec/changes/archive/2026-12-02-media-player-theme-switch`
+- 编辑表面域（`editor-surface-batch26`，#1981）：6/6 change 子票合并（PR #2000/#2003/#2006/#2007/#2008）+ 同批缺陷线 7 张（#1982–#1987、#1841、#1998）；主 spec +4（search-replace-float S-1 撤销右栏停靠/S-3 高度内容驱动+空态收缩/S-4 悬停右 1/3+重开清空；capture D-1 可拖拽宽高+随窗格自适应+列表跟随），先红后绿 e2e + state-coverage 验收；已归档 `openspec/changes/archive/2026-12-03-editor-surface-batch26`
 
 ## 逐域状态
 
@@ -250,7 +251,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | E-7 | 编排层交互契约（块手柄 / 菜单栈 / 浮层裁剪 / 共享色板） | ✅ | change `md-orchestration`（归档 2026-11-03） |
 | E-8 | 编辑态与预览态同貌（同一张纸 / 同一套排版 / 块级组合规则） | ✅ | change `editor-preview-parity`（归档 2026-11-02） |
 | E-9 | 单元格工具条（已整体移除：无合并 / 无背景色） | ✅（移除） | change `editor-block-parity`（归档 2026-11-06；#140 实施移除） |
-| E-10 | 编辑器大纲浮层（右上角入口 / 跳转 / 跳过代码块；层级标识仅悬停显示且更浅；拖动插入位置指示条 + 正文顺序同步） | ✅ | change `editor-outline`（归档 2026-11-03）；`shell-editor-batch5`（2026-11-08）；`editor-surface-batch23`（归档 2026-11-18，PR #1097） |
+| E-10 | 编辑器大纲浮层（右上角入口 / 跳转 / 跳过代码块；层级标识仅悬停显示且更浅；拖动插入位置指示条 + 正文顺序同步） | ✅ | change `editor-outline`（归档 2026-11-03）；`shell-editor-batch5`（2026-11-08）；`editor-surface-batch23`（归档 2026-11-18，PR #1097）；`editor-surface-batch26`（归档 2026-12-03） |
 | E-7 修订 | 块菜单贴手柄居中、二级面板、hover 稳定性 | ✅ | change `editor-interaction-fixes`（归档 2026-11-03） |
 | E-11 | 块菜单结构与图标体系 | ✅ | change `editor-block-parity`（归档 2026-11-06）；`shell-editor-batch5`（2026-11-08） |
 | E-12 | 单元格富文本编辑 | ✅ | change `editor-block-parity`（归档 2026-11-06） |
@@ -289,7 +290,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | 编号 | 需求 | 状态 | 证据 |
 |---|---|---|---|
 | S-1…S-5 | 字面搜索/替换浮窗（⌘F 浮窗与默认位置 / 不分大小写子串扫描 / 双行结果与行尾快捷键 / 单事务替换与 diff 预览 / 局部快捷键 scope） | ✅ | change `doc-property-and-search-panel`（12/12 票合并，归档 2026-11-17，主规格已同步） |
-| S-1/S-3 修订 | 浮窗壳复用悬浮预览窗视觉范式与 8 向缩放；选中行即显键帽式回车图标（↑↓ 换选/直达，悬停更新 `activeIndex`）；点击定位归属所属窗格；顶栏标题 / 关闭钮位次 / 输入框一键清空；结果区与快捷键字号 +1 档 | ✅ | change `search-float-refine`（PR #1010/#1011 合并，归档 2026-11-17，主规格已同步）；`editor-surface-batch22`（归档 2026-11-18，PR #1087）；`editor-surface-batch23`（归档 2026-11-18，PR #1096） |
+| S-1/S-3 修订 | 浮窗壳复用悬浮预览窗视觉范式与 8 向缩放；选中行即显键帽式回车图标（↑↓ 换选/直达，悬停更新 `activeIndex`）；点击定位归属所属窗格；顶栏标题 / 关闭钮位次 / 输入框一键清空；结果区与快捷键字号 +1 档 | ✅ | change `search-float-refine`（PR #1010/#1011 合并，归档 2026-11-17，主规格已同步）；`editor-surface-batch22`（归档 2026-11-18，PR #1087）；`editor-surface-batch23`（归档 2026-11-18，PR #1096）；`editor-surface-batch26`（归档 2026-12-03） |
 | S-6 | 浮窗状态栏快捷键说明与自动显隐；结果行上下文片段预览态行内渲染（命中高亮保留）；状态栏文案去「（局部 · 浮窗内）」 | ✅ | change `search-float-refine`（PR #1013 合并，归档 2026-11-17，主规格已同步）；`editor-surface-batch23`（归档 2026-11-18，PR #1096） |
 
 ### docs-governance（7）
