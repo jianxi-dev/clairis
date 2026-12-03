@@ -181,13 +181,24 @@ test("放大后拖动：平移变化且不越界", async ({ page }) => {
   const after = (await readTransform(page))!;
   expect(Number.isNaN(after.tx)).toBe(false);
   expect(Number.isNaN(after.ty)).toBe(false);
-  expect(after.tx).not.toBe(before.tx);
-  expect(after.ty).not.toBe(before.ty);
 
-  const boundX = (layout.cw * after.scale) / 2;
-  const boundY = (layout.ch * after.scale) / 2;
+  // #2045：平移钳制改为 (图片布局尺寸 - stage 可视尺寸)/2——图片大于 stage
+  // 时钳到该值（边缘贴 stage），小于 stage 时恒 0（无空白可拖）。本用例图
+  // 为 26×26 小图，放大一次后仍小于 stage，故平移必须恒 0。
+  const stage = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="img-maximize"] .img-max-stage',
+    ) as HTMLElement | null;
+    return el
+      ? { w: el.clientWidth, h: el.clientHeight }
+      : { w: 0, h: 0 };
+  });
+  const boundX = Math.max(0, (layout.cw * after.scale - stage.w) / 2);
+  const boundY = Math.max(0, (layout.ch * after.scale - stage.h) / 2);
   expect(Math.abs(after.tx)).toBeLessThanOrEqual(boundX + 0.5);
   expect(Math.abs(after.ty)).toBeLessThanOrEqual(boundY + 0.5);
+  if (boundX === 0) expect(after.tx).toBe(0);
+  if (boundY === 0) expect(after.ty).toBe(0);
   await page.screenshot({ path: path.join(ART, "03-panned.png") });
 });
 

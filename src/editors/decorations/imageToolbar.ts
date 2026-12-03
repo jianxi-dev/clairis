@@ -242,6 +242,8 @@ interface MaximizeTransform {
 }
 
 let maximizeImg: HTMLImageElement | null = null;
+/** 滚动容器（#2045）：居中边距与平移钳制都按它的 client 尺寸算。 */
+let maximizeStageEl: HTMLElement | null = null;
 /** 基准尺寸（未缩放）：缩放写进布局尺寸，stage 因此可横向滚动。 */
 let maximizeBaseWidth = 0;
 let maximizeBaseHeight = 0;
@@ -1103,8 +1105,33 @@ function maximizeApplyTransform(): void {
     maximizeImg.style.width = `${Math.round(baseW * scale)}px`;
     maximizeImg.style.height = `${Math.round(baseH * scale)}px`;
   }
+  // 居中改由 JS 边距承担（#2045）：stage 弃用 flex 居中 + overflow——居中
+  // 溢出时上/左是负溢出，scrollTop 不能为负，图片上/左边界永远够不到，
+  // scrollHeight 也不含负溢出（滚动条比例失真）。边距写 (stageClient-图片)/2
+  // （可负）：图片中心恒钉在 stage 中心（#1982），四向溢出都进 scrollHeight。
+  maximizeApplyStageMargin();
   maximizeImg.style.transform = `translate(${tx}px, ${ty}px) rotate(${rotation}deg)`;
   maximizeRefreshUi?.();
+}
+
+/**
+ * 按当前布局尺寸把图片中心钉在 stage 中心（#2045 + #1982）。
+ *
+ * 边距写 (stageClient - 图片布局尺寸)/2，允许为负：图片小于 stage 时是正
+ * 边距（居中），大于 stage 时是负边距（图片中心仍居中，四向溢出都计入
+ * scrollHeight，滚动条比例正确、上/左边界可达）。用布局尺寸
+ * （offsetWidth/Height）而非 getBoundingClientRect——后者含 transform 平移，
+ * 会把「已拖走」误算成尺寸。
+ */
+function maximizeApplyStageMargin(): void {
+  const img = maximizeImg;
+  const stage = maximizeStageEl;
+  if (!img || !stage) return;
+  const imgW = img.offsetWidth;
+  const imgH = img.offsetHeight;
+  if (imgW <= 0 || imgH <= 0) return;
+  img.style.marginLeft = `${(stage.clientWidth - imgW) / 2}px`;
+  img.style.marginTop = `${(stage.clientHeight - imgH) / 2}px`;
 }
 
 /**
@@ -1142,27 +1169,29 @@ function maximizeMeasureFit(img: HTMLImageElement): void {
 }
 
 /**
- * 平移钳制：旋转后的包围盒半宽/半高就是中心可移动的上限，图像始终盖住浮层
- * 中心，不会被拖出视野。
+ * 平移钳制（#2045）：图片布局尺寸大于 stage 时，tx/ty 钳到 ±(差/2)——
+ * 图片边缘恰好贴住 stage 边缘，超出的部分交给滚动；图片小于 stage 时
+ * tx/ty 恒 0（居中态没有可拖的余量，拖了只会露空白）。
+ *
+ * 旧实现按旋转后包围盒半宽钳制，图片小于 stage 时半宽仍为正，于是能拖出
+ * 空白区域（用户截图的暗色分层）。
  */
 function maximizeClampTranslation(): void {
   const img = maximizeImg;
-  if (!img) return;
-  const baseW = maximizeBaseWidth || img.clientWidth;
-  const baseH = maximizeBaseHeight || img.clientHeight;
-  const s = maximizeTransform.scale;
-  const rad = (maximizeTransform.rotation * Math.PI) / 180;
-  const c = Math.abs(Math.cos(rad));
-  const sn = Math.abs(Math.sin(rad));
-  const halfW = (baseW * s * c + baseH * s * sn) / 2;
-  const halfH = (baseW * s * sn + baseH * s * c) / 2;
+  const stage = maximizeStageEl;
+  if (!img || !stage) return;
+  const imgW = img.offsetWidth;
+  const imgH = img.offsetHeight;
+  if (imgW <= 0 || imgH <= 0) return;
+  const maxTx = Math.max(0, (imgW - stage.clientWidth) / 2);
+  const maxTy = Math.max(0, (imgH - stage.clientHeight) / 2);
   maximizeTransform.tx = Math.min(
-    halfW,
-    Math.max(-halfW, maximizeTransform.tx),
+    maxTx,
+    Math.max(-maxTx, maximizeTransform.tx),
   );
   maximizeTransform.ty = Math.min(
-    halfH,
-    Math.max(-halfH, maximizeTransform.ty),
+    maxTy,
+    Math.max(-maxTy, maximizeTransform.ty),
   );
 }
 
@@ -1436,9 +1465,11 @@ export function openImageMaximize(
 
   const stage = document.createElement("div");
   stage.className = "img-max-stage";
-  stage.style.cssText =
-    "display:flex;align-items:center;justify-content:center;width:90vw;height:90vh;overflow:auto;";
+  // 居中交给 JS 边距（#2045）：flex 居中 + overflow 在溢出时上/左是负溢出，
+  // scrollTop 不能为负 → 上/左边界不可达、滚动条比例失真。
+  stage.style.cssText = "width:90vw;height:90vh;overflow:auto;";
   overlay.appendChild(stage);
+  maximizeStageEl = stage;
 
   const multi = items.length > 1;
   const zoomOutBtn = maximizeControlButton(
@@ -1750,6 +1781,9 @@ export function openImageMaximize(
     const down = maximizeDownPos;
     maximizeDownPos = null;
     if (event.target !== overlay) return;
+    // 关闭手势抑制后续原生选词（#2045）：单击背景关闭后，紧随的第二次 click
+    // 会落到浮层已移除处的底层正文，与第一次构成原生双击选词 → 残留蒙层。
+    event.preventDefault();
     // 拖动结束后 pointerup 落在浮层背景上会补一次 click；位移超过阈值不算点击。
     if (
       down &&
@@ -1774,6 +1808,10 @@ export function openImageMaximize(
     ) {
       return;
     }
+    // 复位手势同样抑制原生选词（#2045）：双击背景复位后，底层正文若已因
+    // 第一次 click 关层而被选词，这里清掉，避免残留蒙层。
+    event.preventDefault();
+    window.getSelection()?.removeAllRanges();
     if (maximizeBackgroundCloseTimer !== null) {
       window.clearTimeout(maximizeBackgroundCloseTimer);
       maximizeBackgroundCloseTimer = null;
@@ -1862,6 +1900,9 @@ export function maximizeScaleBy(delta: number): void {
 export function closeImageMaximize(): void {
   maximizeEl?.remove();
   maximizeEl = null;
+  // 关闭瞬间清掉可能已落到底层正文的选区（#2045）：单击背景关闭路径的
+  // 第二次 click 会落到浮层原位置，原生双击选词会残留蒙层。
+  window.getSelection()?.removeAllRanges();
   // 挂起的背景关闭计时器随浮层一起作废（#1983）：否则 250ms 内重开时旧计时器
   // 会把新浮层关掉。
   if (maximizeBackgroundCloseTimer !== null) {
@@ -1877,6 +1918,7 @@ export function closeImageMaximize(): void {
     maximizeCleanup = null;
   }
   maximizeImg = null;
+  maximizeStageEl = null;
   maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
   maximizePointers.clear();
   maximizePanStart = null;

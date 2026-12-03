@@ -31,6 +31,12 @@ interface Geometry {
   /** 图片是否仍有可见部分落在视口内。 */
   visible: boolean;
   scale: number;
+  /** 图片布局尺寸（offset，不含 transform）。 */
+  imgW: number;
+  imgH: number;
+  /** stage 可视尺寸。 */
+  stageW: number;
+  stageH: number;
 }
 
 async function readGeometry(page: Page): Promise<Geometry> {
@@ -38,7 +44,21 @@ async function readGeometry(page: Page): Promise<Geometry> {
     const img = document.querySelector(
       '[data-testid="img-maximize"] img',
     ) as HTMLImageElement | null;
-    if (!img) return { dx: 0, dy: 0, visible: false, scale: 0 };
+    const stage = document.querySelector(
+      '[data-testid="img-maximize"] .img-max-stage',
+    ) as HTMLElement | null;
+    if (!img || !stage) {
+      return {
+        dx: 0,
+        dy: 0,
+        visible: false,
+        scale: 0,
+        imgW: 0,
+        imgH: 0,
+        stageW: 0,
+        stageH: 0,
+      };
+    }
     const r = img.getBoundingClientRect();
     const label = document.querySelector(
       '[data-testid="img-max-scale"]',
@@ -53,6 +73,10 @@ async function readGeometry(page: Page): Promise<Geometry> {
       dy: cy - vh / 2,
       visible: r.right > 0 && r.left < vw && r.bottom > 0 && r.top < vh,
       scale,
+      imgW: img.offsetWidth,
+      imgH: img.offsetHeight,
+      stageW: stage.clientWidth,
+      stageH: stage.clientHeight,
     };
   });
 }
@@ -103,17 +127,24 @@ test.beforeEach(async ({ page }) => {
   await openMaximize(page);
 });
 
-test("四角滚轮放大：图片中心不偏移且不出视口", async ({ page }) => {
+/**
+ * #2045 起放大态不再「视觉居中」：图片大于 stage 时边距归 0、图片边缘贴
+ * stage 边缘，溢出交给滚动（否则上/左负溢出不可达）。#1982 的「缩放不产生
+ * 平移偏移」本意保留——放大前后图片中心不变（缩放写布局尺寸、中心天然不动）。
+ */
+test("四角滚轮放大：缩放不产生平移偏移且不出视口", async ({ page }) => {
   const corners = ["tl", "tr", "bl", "br"] as const;
   for (const corner of corners) {
+    const before = await readGeometry(page);
     await wheelZoomAtCorner(page, corner, 8);
     const g = await readGeometry(page);
     expect(g.scale, `${corner} 已放大`).toBeGreaterThan(1);
     expect(g.visible, `${corner} 图片仍在视口内`).toBe(true);
-    expect(Math.abs(g.dx), `${corner} 中心 x 偏移`).toBeLessThanOrEqual(
+    // 缩放锚定：放大前后图片中心不变（#1982 本意）。
+    expect(Math.abs(g.dx - before.dx), `${corner} 中心 x 偏移`).toBeLessThanOrEqual(
       CENTER_TOLERANCE,
     );
-    expect(Math.abs(g.dy), `${corner} 中心 y 偏移`).toBeLessThanOrEqual(
+    expect(Math.abs(g.dy - before.dy), `${corner} 中心 y 偏移`).toBeLessThanOrEqual(
       CENTER_TOLERANCE,
     );
     await page.screenshot({ path: path.join(ART, `corner-${corner}.png`) });
@@ -123,13 +154,14 @@ test("四角滚轮放大：图片中心不偏移且不出视口", async ({ page 
   }
 });
 
-test("中心滚轮放大：同样居中锚定（回归保护）", async ({ page }) => {
+test("中心滚轮放大：同样不产生平移偏移（回归保护）", async ({ page }) => {
+  const before = await readGeometry(page);
   await wheelZoomAtCorner(page, "center", 8);
   const g = await readGeometry(page);
   expect(g.scale).toBeGreaterThan(1);
   expect(g.visible).toBe(true);
-  expect(Math.abs(g.dx)).toBeLessThanOrEqual(CENTER_TOLERANCE);
-  expect(Math.abs(g.dy)).toBeLessThanOrEqual(CENTER_TOLERANCE);
+  expect(Math.abs(g.dx - before.dx)).toBeLessThanOrEqual(CENTER_TOLERANCE);
+  expect(Math.abs(g.dy - before.dy)).toBeLessThanOrEqual(CENTER_TOLERANCE);
   await page.screenshot({ path: path.join(ART, "center.png") });
 });
 
@@ -154,7 +186,8 @@ test("角落放大后拖动平移仍生效（缩放与平移解耦）", async ({
   await page.screenshot({ path: path.join(ART, "pan-after-zoom.png") });
 });
 
-test("± 按钮缩放：同样居中锚定", async ({ page }) => {
+test("± 按钮缩放：同样不产生平移偏移", async ({ page }) => {
+  const before = await readGeometry(page);
   for (let i = 0; i < 8; i++) {
     await page.getByTestId("img-max-zoom-in").click();
   }
@@ -163,7 +196,7 @@ test("± 按钮缩放：同样居中锚定", async ({ page }) => {
     .toBeGreaterThan(1);
   const g = await readGeometry(page);
   expect(g.visible).toBe(true);
-  expect(Math.abs(g.dx)).toBeLessThanOrEqual(CENTER_TOLERANCE);
-  expect(Math.abs(g.dy)).toBeLessThanOrEqual(CENTER_TOLERANCE);
+  expect(Math.abs(g.dx - before.dx)).toBeLessThanOrEqual(CENTER_TOLERANCE);
+  expect(Math.abs(g.dy - before.dy)).toBeLessThanOrEqual(CENTER_TOLERANCE);
   await page.screenshot({ path: path.join(ART, "button-zoom.png") });
 });
