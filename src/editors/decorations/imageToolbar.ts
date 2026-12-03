@@ -7,6 +7,7 @@
  */
 import type { EditorView } from "@codemirror/view";
 import { renderIcon } from "../icons";
+import { closeImageCrop } from "./imageCrop";
 
 export type ImageAlignChoice = "left" | "center" | "right";
 
@@ -251,6 +252,11 @@ let maximizeTransform: MaximizeTransform = {
   rotation: 0,
 };
 let maximizeCleanup: (() => void) | null = null;
+/**
+ * 点背景关闭的延迟计时器（#1983）：提升为模块级，让 closeImageMaximize 能
+ * 清掉它——否则「点背景 → 250ms 内重开」时旧计时器仍会关掉新浮层。
+ */
+let maximizeBackgroundCloseTimer: number | null = null;
 const maximizePointers = new Map<number, { x: number; y: number }>();
 let maximizePanStart: {
   px: number;
@@ -1353,6 +1359,11 @@ export function openImageMaximize(
   options?: OpenImageMaximizeOptions,
 ): void {
   closeImageMaximize();
+  // 进入放大层前先收掉裁剪会话（#1983）：裁剪框 / 四块压暗蒙层挂在图片
+  // widget 上，放大层关闭后它们仍在原图继续压暗；会话的 window capture
+  // suppressCaret 也仍在拦截点击。放大层是查看态，裁剪是编辑态，两者不该
+  // 共存——单一入口关掉会话，editor / preview / standalone 三条进入路径全覆盖。
+  closeImageCrop();
   const items = options?.images?.length
     ? options.images
     : [{ src, alt, crop, from }];
@@ -1670,12 +1681,11 @@ export function openImageMaximize(
   renderCurrent();
 
   // 双击背景是复位而非关闭：click 延迟到 dblclick 窗口之后再关，dblclick 复位时取消。
-  let backgroundCloseTimer: number | null = null;
   const scheduleBackgroundClose = (): void => {
-    if (backgroundCloseTimer !== null)
-      window.clearTimeout(backgroundCloseTimer);
-    backgroundCloseTimer = window.setTimeout(() => {
-      backgroundCloseTimer = null;
+    if (maximizeBackgroundCloseTimer !== null)
+      window.clearTimeout(maximizeBackgroundCloseTimer);
+    maximizeBackgroundCloseTimer = window.setTimeout(() => {
+      maximizeBackgroundCloseTimer = null;
       closeImageMaximize();
     }, 250);
   };
@@ -1708,9 +1718,9 @@ export function openImageMaximize(
     ) {
       return;
     }
-    if (backgroundCloseTimer !== null) {
-      window.clearTimeout(backgroundCloseTimer);
-      backgroundCloseTimer = null;
+    if (maximizeBackgroundCloseTimer !== null) {
+      window.clearTimeout(maximizeBackgroundCloseTimer);
+      maximizeBackgroundCloseTimer = null;
     }
     maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
     maximizeResetIntent = true;
@@ -1789,6 +1799,12 @@ export function maximizeScaleBy(delta: number): void {
 export function closeImageMaximize(): void {
   maximizeEl?.remove();
   maximizeEl = null;
+  // 挂起的背景关闭计时器随浮层一起作废（#1983）：否则 250ms 内重开时旧计时器
+  // 会把新浮层关掉。
+  if (maximizeBackgroundCloseTimer !== null) {
+    window.clearTimeout(maximizeBackgroundCloseTimer);
+    maximizeBackgroundCloseTimer = null;
+  }
   if (maximizeKeyHandler) {
     document.removeEventListener("keydown", maximizeKeyHandler, true);
     maximizeKeyHandler = null;
