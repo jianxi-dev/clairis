@@ -207,6 +207,8 @@ UI 缩放档只约束**界面 chrome 容器**，不约束正文。默认三档�
 
 **已知缺口**：错误色已由 `--app-danger` / `--app-on-danger` 承载（本 change 2.1 补齐）；`--app-accent-soft` 各主题 alpha 不同（亮 .10 / 暗 .14 / 暖 .08），留待后续 token 扩容处理。
 
+**搜索命中高亮（正文持久高亮，editor-surface-batch27）**：正文搜索命中标记 SHALL 为**实底高对比**，SHALL NOT 使用 `--app-accent-soft` 半透明底（叠在代码块 / 引用标注 / 高亮块等自带底色上近乎不可见）。命中标记的底 / 字 SHALL 取 `--app-accent-fill` 实底 + `--app-on-accent` 反色文字这一对（与 §7.8「accent 实底文字」同一对，三主题均已定义），命中词文字 SHALL 为 `--app-on-accent`；该对在三主题下对比度均 ≥ §7.8 的 4.5 下限，SHALL NOT 新增色 token。圆角复用既有 `--radius-4`。表格单元格内命中标记与正文同一视觉语义（同一对 token），SHALL NOT 另立一套。
+
 ## 7. 控件密度与审美判据
 
 ### 7.1 控件密度（`--sf-ctrl-height`）
