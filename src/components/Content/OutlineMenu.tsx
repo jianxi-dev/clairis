@@ -27,6 +27,7 @@ import {
   OUTLINE_RESIZE_EDGES,
   resizeOutlineRect,
 } from "../../lib/outlineResize";
+import { effectiveZoom, visualToLocal } from "../../lib/paneZoom";
 import type { ResizeEdge } from "../../lib/previewAnchor";
 import { getPanelEditorView } from "../../editors/editorRef";
 import { useStore } from "../../stores/index";
@@ -213,6 +214,11 @@ export default function OutlineMenu({
 
   const visible = pinned || hovering;
 
+  // 关爱缩放（#2043）：paneRect 由 getBoundingClientRect 取得（视觉像素），
+  // 而内联 maxHeight / size 是本地像素；测量时一并读有效缩放供渲染期换算。
+  const [panelZoom, setPanelZoom] = useState(1);
+  const paneLocalHeight = visualToLocal(paneRect.height, panelZoom);
+
   // 重开回默认尺寸：面板关闭即丢会话内尺寸（与搜索浮窗 sessionHeight 同语义）。
   useEffect(() => {
     if (!visible) return;
@@ -232,6 +238,9 @@ export default function OutlineMenu({
     const measure = () => {
       const rect = pane.getBoundingClientRect();
       setPaneRect({ left: rect.left, height: rect.height });
+      if (menuRef.current) {
+        setPanelZoom(effectiveZoom(menuRef.current));
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -357,11 +366,18 @@ export default function OutlineMenu({
       // preventDefault 兜底原生拖选；user-select 覆盖拖拽路径扫过的列表文字。
       event.preventDefault();
       const rect = panel.getBoundingClientRect();
+      // 关爱缩放（#2043）：rect 是视觉像素，内联 size 是本地像素，捕获时 ÷scale。
+      const zoom = effectiveZoom(panel);
       resizeDragRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
-        rect: { x: rect.left, y: rect.top, w: rect.width, h: rect.height },
+        rect: {
+          x: visualToLocal(rect.left, zoom),
+          y: visualToLocal(rect.top, zoom),
+          w: visualToLocal(rect.width, zoom),
+          h: visualToLocal(rect.height, zoom),
+        },
         edge,
       };
       setResizing(true);
@@ -374,16 +390,23 @@ export default function OutlineMenu({
     (event: React.PointerEvent<HTMLElement>) => {
       const drag = resizeDragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
-      const dx = event.clientX - drag.startX;
-      const dy = event.clientY - drag.startY;
+      const panel = menuRef.current;
+      if (!panel) return;
+      const zoom = effectiveZoom(panel);
+      const dx = visualToLocal(event.clientX - drag.startX, zoom);
+      const dy = visualToLocal(event.clientY - drag.startY, zoom);
+      const paneZoom = {
+        left: visualToLocal(paneRect.left, zoom),
+        height: visualToLocal(paneRect.height, zoom),
+      };
       const next = resizeOutlineRect(drag.edge, drag.rect, dx, dy, {
-        left: paneRect.left,
-        height: paneRect.height,
+        left: paneZoom.left,
+        height: paneZoom.height,
       });
       setSize({ w: next.w, h: next.h });
       // 右缘锚死由 CSS right:0 天然成立（width 增大只左移）；x 偏移仅用于
       // 西缘拖过窗格左界时右移补偿，钳回窗格内（design.md D2）。
-      setXOffset(Math.max(0, paneRect.left - next.x));
+      setXOffset(Math.max(0, paneZoom.left - next.x));
     },
     [paneRect.left, paneRect.height],
   );
@@ -677,20 +700,27 @@ export default function OutlineMenu({
             // 仍受 420 档约束；拖拽态放宽到窗格可用高，可拉高至接近窗格底。
             // 两态都再与窗格可用高取较小者，避免拖高后溢出窗格。
             maxHeight: `${
-              paneRect.height > 0
+              paneLocalHeight > 0
                 ? Math.min(
-                    size.h !== null
-                      ? paneRect.height
-                      : OUTLINE_MAX_H,
+                    size.h !== null ? paneLocalHeight : OUTLINE_MAX_H,
                     Math.max(
                       OUTLINE_PANE_MARGIN,
-                      paneRect.height - OUTLINE_PANE_MARGIN,
+                      paneLocalHeight - OUTLINE_PANE_MARGIN,
                     ),
                   )
                 : OUTLINE_MAX_H
             }px`,
             // 西缘拖拽的 x 偏移：面板右缘锚死（CSS right:0），左缘随拖拽左移。
-            ...(xOffset !== 0 ? { transform: `translateX(${xOffset}px)` } : null),
+            // 关爱缩放（#2043）：xOffset 是本地像素，但面板在 scale 容器内，
+            // translateX 会被容器再放大；÷scale 后位移才等于指针视觉位移。
+            ...(xOffset !== 0
+              ? {
+                  transform: `translateX(${visualToLocal(
+                    xOffset,
+                    panelZoom,
+                  )}px)`,
+                }
+              : null),
             ...(size.h !== null ? { height: `${size.h}px` } : null),
             ...(resizing ? { userSelect: "none" as const } : null),
           }}
