@@ -1093,12 +1093,52 @@ function maximizeApplyTransform(): void {
     );
   }
   // 缩放写进布局尺寸：图片宽度可超容器宽，stage 因此可横向滚动（A1）。
-  if (maximizeBaseWidth > 0 && maximizeBaseHeight > 0) {
-    maximizeImg.style.width = `${Math.round(maximizeBaseWidth * scale)}px`;
-    maximizeImg.style.height = `${Math.round(maximizeBaseHeight * scale)}px`;
+  // 基准未测出时（异步链失手）用当前布局尺寸兜底，保证布局宽高始终被写，
+  // scale 状态与渲染尺寸不再脱节（#1998）。
+  const baseW =
+    maximizeBaseWidth || maximizeImg.clientWidth || maximizeImg.naturalWidth;
+  const baseH =
+    maximizeBaseHeight || maximizeImg.clientHeight || maximizeImg.naturalHeight;
+  if (baseW > 0 && baseH > 0) {
+    maximizeImg.style.width = `${Math.round(baseW * scale)}px`;
+    maximizeImg.style.height = `${Math.round(baseH * scale)}px`;
   }
   maximizeImg.style.transform = `translate(${tx}px, ${ty}px) rotate(${rotation}deg)`;
   maximizeRefreshUi?.();
+}
+
+/**
+ * 1× 适配尺寸（#1998）：按 naturalWidth/Height 与 stage 可视区等比缩放，
+ * 取「不超 90vw/90vh」的最大尺寸。CSS 钳制已移除，适配改由本函数在 JS 里
+ * 算出并写成显式布局宽高 —— 不再依赖异步测量链，也不再受 max-height 钳制
+ * 造成 letterbox（渲染尺寸永远等于 base × scale）。
+ */
+function maximizeFitBase(
+  naturalWidth: number,
+  naturalHeight: number,
+): { width: number; height: number } {
+  const maxW = Math.round(window.innerWidth * 0.9);
+  const maxH = Math.round(window.innerHeight * 0.9);
+  if (naturalWidth <= 0 || naturalHeight <= 0) {
+    return { width: maxW, height: maxH };
+  }
+  const k = Math.min(1, maxW / naturalWidth, maxH / naturalHeight);
+  return {
+    width: Math.max(1, Math.round(naturalWidth * k)),
+    height: Math.max(1, Math.round(naturalHeight * k)),
+  };
+}
+
+/**
+ * 测 1× 适配基准并写布局（#1998）。natural 尺寸未就绪时（异步链失手）
+ * 保留旧基准，等 onload/resize 再测。
+ */
+function maximizeMeasureFit(img: HTMLImageElement): void {
+  if (img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
+  const fit = maximizeFitBase(img.naturalWidth, img.naturalHeight);
+  maximizeBaseWidth = fit.width;
+  maximizeBaseHeight = fit.height;
+  maximizeApplyTransform();
 }
 
 /**
@@ -1483,6 +1523,10 @@ export function openImageMaximize(
       img.style.cursor = "grab";
       // flex 容器默认收缩 item：放大后布局宽度须撑开 stage 才能横向滚动。
       img.style.flex = "none";
+      // 钳制在创建时同步放开（#1998）：不再等 onload→decode→rAF 异步链，
+      // 1× 适配由 maximizeFitBase 算出后显式写布局宽高承担。
+      img.style.maxWidth = "none";
+      img.style.maxHeight = "none";
       if (current.crop) {
         // 兜底渲染（加载期间）：object-fit:none 平移到 (l,t)，1:1 不缩放——
         // 区域与编辑态不一致，只作过渡。
@@ -1543,20 +1587,14 @@ export function openImageMaximize(
         source.src = current.src;
       }
       img.onload = () => {
-        if (maximizeImg !== img) return;
         void img.decode().catch(() => undefined);
-        // 基准 = 未缩放时的显示尺寸（受 stage 约束）。decode 后布局才稳定，
-        // 此时读 clientWidth 作基准，复位后才不会残留放大宽度。
-        requestAnimationFrame(() => {
-          if (maximizeImg !== img) return;
-          maximizeBaseWidth = img.clientWidth || img.naturalWidth;
-          maximizeBaseHeight = img.clientHeight || img.naturalHeight;
-          // 基准值在 90vw/90vh 约束下测得（1× 适配视口）；随后放开上限，
-          // scale>1 时按 base*scale 写布局宽高即可超宽并横向滚动。
-          img.style.maxWidth = "none";
-          maximizeApplyTransform();
-        });
+        maximizeMeasureFit(img);
       };
+      // data URL / 缓存命中时 onload 可能已在赋值前派发，那时 natural 已为 0
+      // 的兜底测量会漏掉；这里无条件再测一次，natural 未就绪则等 onload。
+      if (img.complete && img.naturalWidth > 0) {
+        maximizeMeasureFit(img);
+      }
       stage.appendChild(img);
       nextImg = img;
     } else {
@@ -1570,6 +1608,10 @@ export function openImageMaximize(
     maximizeResetIntent = true;
     maximizeApplyTransform();
     maximizeResetIntent = false;
+    // 基准测量放在 maximizeImg 已设之后（#1998）：data URL 可能同步触发
+    // img.onload，那时 maximizeImg 还是旧值，onload 里的守卫会直接 return，
+    // 基准永远测不到。这里无条件测一次，保证 1× 适配一定落地。
+    if (nextImg) maximizeMeasureFit(nextImg);
     refreshZoomUi();
     refreshNavUi();
   };
@@ -1733,6 +1775,12 @@ export function openImageMaximize(
   document.addEventListener("pointermove", maximizeOnPointerMove);
   document.addEventListener("pointerup", maximizeOnPointerEnd);
   document.addEventListener("pointercancel", maximizeOnPointerEnd);
+  // 窗口尺寸变化时重算 1× 适配基准（#1998）：钳制已移除，适配由 JS 承担，
+  // 窗口变了基准就得跟着变，否则 1× 不再贴合视口。
+  const onWindowResize = (): void => {
+    if (maximizeImg) maximizeMeasureFit(maximizeImg);
+  };
+  window.addEventListener("resize", onWindowResize);
   const onContextMenu = (event: MouseEvent) => {
     if (!options?.onContextMenu) return;
     event.preventDefault();
@@ -1741,6 +1789,7 @@ export function openImageMaximize(
   };
   overlay.addEventListener("contextmenu", onContextMenu);
   maximizeCleanup = () => {
+    window.removeEventListener("resize", onWindowResize);
     overlay.removeEventListener("wheel", maximizeOnWheel);
     overlay.removeEventListener("pointerdown", maximizeOnPointerDown);
     overlay.removeEventListener("contextmenu", onContextMenu);

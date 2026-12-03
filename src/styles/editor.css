@@ -1094,9 +1094,9 @@ body {
 }
 
 .cm-image-maximize img {
-  /* 1× 先适配视口（90vw/90vh）；测量后由脚本放开 max-width，>1× 才超宽滚动。 */
-  max-width: 90vw;
-  max-height: 90vh;
+  /* 1× 适配与 >1× 超宽全由脚本按 natural 尺寸算布局宽高（#1998）：不再用
+     max-width/max-height 钳制，避免链失手时封顶窗口、以及 max-height 造成
+     的 letterbox（渲染尺寸 ≠ 布局尺寸）。 */
   object-fit: contain;
   border-radius: var(--app-radius);
 }
