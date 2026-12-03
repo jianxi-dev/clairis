@@ -965,7 +965,11 @@ export default function SearchReplacePanel({
   const style: CSSProperties = {
     position: "absolute",
     display: open ? "flex" : "none",
-    ...(sessionHeight !== null ? { height: sessionHeight } : { height: "auto" }),
+    // 收起态（#2017）：高度回内容驱动，sessionHeight 保留、展开时恢复。
+    // 否则 resize 写入的 px 会压过收起态自适应，留下空白窗口。
+    ...(!collapsed && sessionHeight !== null
+      ? { height: sessionHeight }
+      : { height: "auto" }),
     ...(placement
       ? {
           left: placement.x,
