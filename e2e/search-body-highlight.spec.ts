@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { revealStatusBar } from "./helpers/ui-probe";
 
 /**
  * 正文搜索命中持久高亮（#1841 / D6）真实浏览器用例。
@@ -90,6 +91,69 @@ async function hitBackground(page: Page): Promise<string | null> {
   });
 }
 
+/** 正文 `.cm-search-hit` 的计算底色与文字色（无节点时为 null）。 */
+async function hitColors(
+  page: Page,
+): Promise<{ background: string; color: string } | null> {
+  return page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".cm-search-hit");
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    return { background: cs.backgroundColor, color: cs.color };
+  });
+}
+
+/** 解析 rgb/rgba 字符串为 [r, g, b]；无法解析返回 null。 */
+function parseRgb(v: string): [number, number, number] | null {
+  const m = v.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+/** WCAG 对比度（与 doc-property-panel.spec.ts 同口径）。 */
+function contrastRgb(a: string, b: string): number {
+  const ca = parseRgb(a);
+  const cb = parseRgb(b);
+  if (!ca || !cb) throw new Error(`无法解析颜色 ${a} / ${b}`);
+  const lum = (c: [number, number, number]) => {
+    const ch = (x: number) => {
+      const s = x / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]);
+  };
+  const l1 = lum(ca);
+  const l2 = lum(cb);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+/** 经状态栏主题菜单切主题（与 doc-property-panel / app.spec 同一路径）。 */
+async function switchTheme(page: Page, target: "light" | "dark"): Promise<void> {
+  await revealStatusBar(page);
+  await page.getByTestId("theme-entry").hover();
+  await page.getByTestId(`theme-option-${target}`).click();
+  await expect(page.locator("html")).toHaveClass(target === "dark" ? /dark/ : /^(?!.*dark).*$/);
+}
+
+/**
+ * 含自带底色块内命中的文档（editor-surface-batch27 B.1）：围栏代码块（--app-sunken）、
+ * 引用块（--reader-accent-soft）、行内代码（--reader-sunken）各一处命中。
+ * 注：`> [!highlight]` 是 callout widget（Decoration.replace），widget 内文本不在
+ * CM6 doc 区间、无法承载 Decoration.mark，故不用它覆盖「高亮块」；callout 内命中
+ * 属 B.2/C.1 的区间契约范畴。
+ */
+const RICH_HIT_DOC = [
+  "# 标题",
+  "",
+  "```ts",
+  "const 命中 = 1;",
+  "```",
+  "",
+  "> 引用命中正文",
+  "",
+  "行内 `命中` 代码",
+].join("\n");
+
 test.beforeEach(async ({ page }) => {
   await boot(page);
   await openDoc(page, DOC);
@@ -136,4 +200,44 @@ test("#1841 源码态：同一浮窗在源码态也高亮正文全部命中", as
   await expect.poll(async () => hitCount(page)).toBe(3);
   expect(await hitBackground(page)).not.toBe("rgba(0, 0, 0, 0)");
   await recordState1841(page, "02-source-all-hits");
+});
+
+test("#2023 B.1：自带底色块内命中为实底高对比（代码块 / 引用 / 行内代码）", async ({
+  page,
+}) => {
+  await openDoc(page, RICH_HIT_DOC);
+  await page.keyboard.press("Meta+f");
+  await page.locator('[data-testid="search-float-input"]').fill("命中");
+  await expect(page.locator('[data-testid="search-float-count"]')).toHaveText(
+    "3 处",
+  );
+  await expect.poll(async () => hitCount(page)).toBe(3);
+
+  const colors = await hitColors(page);
+  if (!colors) throw new Error("无命中节点");
+  // 实底：背景 alpha 为 1（非 rgba 透明 / 非半透明浅底）。
+  expect(colors.background).not.toBe("rgba(0, 0, 0, 0)");
+  expect(colors.background).toMatch(/^rgb\(/);
+  // 文字与底色对比度 ≥ 4.5（design-system:§7.8）。
+  const ratio = contrastRgb(colors.color, colors.background);
+  expect(ratio).toBeGreaterThanOrEqual(4.5);
+  await recordState1841(page, "05-b1-solid-hits");
+});
+
+test("#2023 B.1：亮 / 暗主题下块内命中实底且对比可辨", async ({ page }) => {
+  await openDoc(page, RICH_HIT_DOC);
+  await page.keyboard.press("Meta+f");
+  await page.locator('[data-testid="search-float-input"]').fill("命中");
+  await expect.poll(async () => hitCount(page)).toBe(3);
+
+  for (const theme of ["light", "dark"] as const) {
+    await switchTheme(page, theme);
+    await expect(page.locator('[data-testid="search-float-input"]')).toBeVisible();
+
+    const colors = await hitColors(page);
+    if (!colors) throw new Error(`${theme} 无命中节点`);
+    expect(colors.background).toMatch(/^rgb\(/);
+    const ratio = contrastRgb(colors.color, colors.background);
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  }
 });
