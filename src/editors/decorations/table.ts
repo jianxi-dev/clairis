@@ -39,7 +39,7 @@ import {
 
 import { renderIcon, ADD_ICON_NAME } from "../icons";
 import { parseCellBackground, sanitizeCellText } from "./cell-text";
-import { renderBlockDom } from "./block-dom";
+import { renderBlockDomWithHits } from "./block-dom";
 import {
   clearCellSelection,
   getCellSelection,
@@ -80,6 +80,8 @@ interface TableBlock {
   header: string[];
   rows: string[][];
   cells: CellSpan[];
+  /** 落在该表格内的命中区间（文档偏移，与 `searchHighlight` 字段同源）。 */
+  hits: { from: number; to: number }[];
 }
 
 // --- 纯解析助手 --------------------------------------------------------------
@@ -156,6 +158,7 @@ function isActive(activity: CellActivity, from: number, to: number): boolean {
 function findTables(
   text: string,
   activity: CellActivity = { from: -1, to: -1, active: false },
+  hits: { from: number; to: number }[] = [],
 ): TableBlock[] {
   const lines = text.split("\n");
   const offsets: number[] = [];
@@ -193,17 +196,55 @@ function findTables(
       cells.push(...cellSpans(lines[r], offsets[r], r - i - 2, activity));
     }
 
+    const from = offsets[i];
+    const to = offsets[endLine] + lines[endLine].length;
     tables.push({
       index: tables.length,
-      from: offsets[i],
-      to: offsets[endLine] + lines[endLine].length,
+      from,
+      to,
       header: splitCells(lines[i]),
       rows,
       cells,
+      hits: hits.filter((h) => h.from < to && h.to > from),
     });
     i = endLine + 1;
   }
   return tables;
+}
+
+/**
+ * 把文档偏移的命中区间换算成某单元格**显示文本**内的局部区间。
+ *
+ * 单元格文本 `text` 由 `splitCells`（trim）得到，`cell.from/to` 是它在文档里
+ * 的范围；背景 span（`<span class="mdb-bg-*">…</span>`）包裹时显示文本是
+ * `inner`，起点随包裹长度后移。命中区间与单元格求交后按此偏移换算，越界 /
+ * 零宽 / 被背景包裹吃掉的区间丢弃。
+ *
+ * 纯函数——不碰 DOM——供 `TableWidget.buildCell` 与单测共用。
+ */
+export function cellHitRanges(
+  text: string,
+  cellFrom: number,
+  cellTo: number,
+  hits: { from: number; to: number }[],
+): { from: number; to: number }[] {
+  const background = parseCellBackground(text);
+  const display = background ? background.inner : text;
+  const displayStart = background ? text.indexOf(background.inner) : 0;
+
+  const ranges: { from: number; to: number }[] = [];
+  for (const hit of hits) {
+    const from = Math.max(hit.from, cellFrom);
+    const to = Math.min(hit.to, cellTo);
+    if (from >= to) continue;
+    const localFrom = from - cellFrom - displayStart;
+    const localTo = to - cellFrom - displayStart;
+    if (localFrom < 0 || localTo > display.length || localFrom >= localTo) {
+      continue;
+    }
+    ranges.push({ from: localFrom, to: localTo });
+  }
+  return ranges.sort((a, b) => a.from - b.from);
 }
 
 /**
@@ -680,9 +721,18 @@ function syncCellDom(
   const raw = view.state.doc.sliceString(range.from, range.to);
   const background = parseCellBackground(raw);
   const displayText = background ? background.inner : raw;
-  if ((body.dataset.rawText ?? "") === displayText) return;
+  const hits = liveTableWidgets.get(view)?.hits ?? [];
+  const cellHits = cellHitRanges(raw, range.from, range.to, hits);
+  const hitsKey = JSON.stringify(cellHits);
+  if (
+    (body.dataset.rawText ?? "") === displayText &&
+    body.dataset.hits === hitsKey
+  ) {
+    return;
+  }
   body.dataset.rawText = displayText;
-  body.replaceChildren(renderBlockDom(displayText));
+  body.dataset.hits = hitsKey;
+  body.replaceChildren(renderBlockDomWithHits(displayText, cellHits));
 }
 
 /**
@@ -777,6 +827,7 @@ class TableWidget extends WidgetType {
   header: string[];
   rows: string[][];
   cells: CellSpan[];
+  hits: { from: number; to: number }[];
   from: number;
   to: number;
   readonly tableIndex: number;
@@ -787,6 +838,7 @@ class TableWidget extends WidgetType {
     this.header = block.header;
     this.rows = block.rows;
     this.cells = block.cells;
+    this.hits = block.hits;
     this.from = block.from;
     this.to = block.to;
     this.tableIndex = block.index;
@@ -1039,7 +1091,12 @@ class TableWidget extends WidgetType {
     body.dataset.col = String(col);
     const displayText = background ? background.inner : text;
     body.dataset.rawText = displayText;
-    body.replaceChildren(renderBlockDom(displayText));
+    const cellSpan = this.cells.find((c) => c.row === row && c.col === col);
+    const cellHits = cellSpan
+      ? cellHitRanges(text, cellSpan.from, cellSpan.to, this.hits)
+      : [];
+    body.dataset.hits = JSON.stringify(cellHits);
+    body.replaceChildren(renderBlockDomWithHits(displayText, cellHits));
     el.appendChild(body);
 
     const selection = view ? getCellSelection(view) : null;
@@ -1614,9 +1671,13 @@ class TableWidget extends WidgetType {
     if (JSON.stringify(this.header) !== JSON.stringify(other.header))
       return false;
     if (JSON.stringify(this.rows) !== JSON.stringify(other.rows)) return false;
+    // 命中区间变化必须让 eq 返回 false：CM6 只在 eq 为假时才调 updateDOM
+    // （eq 为真会整块复用 DOM、跳过刷新），而 updateDOM 才会按命中重画单元格。
+    if (JSON.stringify(this.hits) !== JSON.stringify(other.hits)) return false;
     this.header = other.header;
     this.rows = other.rows;
     this.cells = other.cells;
+    this.hits = other.hits;
     this.from = other.from;
     this.to = other.to;
     return true;
@@ -1650,9 +1711,14 @@ class TableWidget extends WidgetType {
         const background = parseCellBackground(raw);
         const displayText = background ? background.inner : raw;
         const previousRaw = body.dataset.rawText ?? "";
-        if (previousRaw !== displayText) {
+        const cellHits = cellHitRanges(raw, cell.from, cell.to, this.hits);
+        const hitsKey = JSON.stringify(cellHits);
+        // 文本或命中区间任一变化都要重画：命中变化时文本不变，单看 previousRaw
+        // 会跳过刷新，标记就永不更新。
+        if (previousRaw !== displayText || body.dataset.hits !== hitsKey) {
           body.dataset.rawText = displayText;
-          body.replaceChildren(renderBlockDom(displayText));
+          body.dataset.hits = hitsKey;
+          body.replaceChildren(renderBlockDomWithHits(displayText, cellHits));
         }
         // 手柄图标跟着内容走：空 <-> 有内容 两态都要立刻切（#108）。
         const cellHandle = cellEl?.querySelector<HTMLElement>(
@@ -1722,6 +1788,7 @@ export function createTableDecorations(
   docText: string,
   activeFrom: number = -1,
   activeTo: number = -1,
+  hits: { from: number; to: number }[] = [],
 ): Range<Decoration>[] {
   const decorations: Range<Decoration>[] = [];
   const activity: CellActivity = {
@@ -1730,7 +1797,7 @@ export function createTableDecorations(
     active: activeFrom >= 0,
   };
 
-  for (const table of findTables(docText, activity)) {
+  for (const table of findTables(docText, activity, hits)) {
     decorations.push(
       Decoration.replace({ widget: new TableWidget(table) }).range(
         table.from,

@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  cellHitRanges,
   evenColumnWidths,
   renderCellText,
   sanitizeCellText,
@@ -280,5 +281,108 @@ describe("renderCellText", () => {
     expect(renderCellText(withBg)).toBe("hello");
     const withBgAndMarkdown = '<span class="mdb-bg-blue">**bold**</span>';
     expect(renderCellText(withBgAndMarkdown)).toBe("<strong>bold</strong>");
+  });
+});
+
+describe("cellHitRanges", () => {
+  const DOC = ["| A | B |", "| --- | --- |", "| foo | bar |"].join("\n");
+
+  it("maps a document-offset hit into the cell's local text", () => {
+    const cell = tableCellRange(DOC, 0, 0, 0);
+    expect(cell).not.toBeNull();
+    const text = DOC.slice(cell!.from, cell!.to);
+    expect(text).toBe("foo");
+    const hits = cellHitRanges(text, cell!.from, cell!.to, [
+      { from: cell!.from + 1, to: cell!.from + 3 },
+    ]);
+    expect(hits).toEqual([{ from: 1, to: 3 }]);
+  });
+
+  it("clips a hit that spans past the cell boundary", () => {
+    const cell = tableCellRange(DOC, 0, 0, 0);
+    const text = DOC.slice(cell!.from, cell!.to);
+    const hits = cellHitRanges(text, cell!.from, cell!.to, [
+      { from: cell!.from, to: cell!.from + 99 },
+    ]);
+    expect(hits).toEqual([{ from: 0, to: text.length }]);
+  });
+
+  it("drops hits that do not intersect the cell", () => {
+    const cell = tableCellRange(DOC, 0, 0, 0);
+    const text = DOC.slice(cell!.from, cell!.to);
+    expect(
+      cellHitRanges(text, cell!.from, cell!.to, [{ from: 0, to: 1 }]),
+    ).toEqual([]);
+  });
+
+  it("drops zero-width hits", () => {
+    const cell = tableCellRange(DOC, 0, 0, 0);
+    const text = DOC.slice(cell!.from, cell!.to);
+    expect(
+      cellHitRanges(text, cell!.from, cell!.to, [
+        { from: cell!.from + 1, to: cell!.from + 1 },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("shifts the offset for a background-span wrapped cell", () => {
+    const wrapped = '<span class="mdb-bg-blue">hello</span>';
+    const cellFrom = 10;
+    const hits = cellHitRanges(wrapped, cellFrom, cellFrom + wrapped.length, [
+      { from: cellFrom + wrapped.indexOf("hello") + 1, to: cellFrom + wrapped.indexOf("hello") + 4 },
+    ]);
+    expect(hits).toEqual([{ from: 1, to: 4 }]);
+  });
+
+  it("returns an empty array when there are no hits", () => {
+    expect(cellHitRanges("foo", 0, 3, [])).toEqual([]);
+  });
+});
+
+describe("renderCellText with hits", () => {
+  it("wraps the hit substring in a cm-search-hit mark", () => {
+    expect(renderCellText("foo bar", [{ from: 4, to: 7 }])).toBe(
+      'foo <mark class="cm-search-hit">bar</mark>',
+    );
+  });
+
+  it("keeps markdown rendering intact around the mark", () => {
+    expect(renderCellText("**foo** bar", [{ from: 2, to: 5 }])).toBe(
+      '<strong><mark class="cm-search-hit">foo</mark></strong> bar',
+    );
+  });
+
+  it("escapes HTML inside the hit", () => {
+    expect(renderCellText("<b>x</b>", [{ from: 0, to: 8 }])).toBe(
+      '<mark class="cm-search-hit">&lt;b&gt;x&lt;/b&gt;</mark>',
+    );
+  });
+
+  it("handles multiple hits", () => {
+    expect(
+      renderCellText("foo bar foo", [
+        { from: 0, to: 3 },
+        { from: 8, to: 11 },
+      ]),
+    ).toBe(
+      '<mark class="cm-search-hit">foo</mark> bar <mark class="cm-search-hit">foo</mark>',
+    );
+  });
+
+  it("drops overlapping and out-of-range hits", () => {
+    expect(
+      renderCellText("abcdef", [
+        { from: 0, to: 3 },
+        { from: 2, to: 5 },
+        { from: 4, to: 6 },
+      ]),
+    ).toBe(
+      '<mark class="cm-search-hit">abc</mark>d<mark class="cm-search-hit">ef</mark>',
+    );
+  });
+
+  it("renders unchanged when no hits are given", () => {
+    expect(renderCellText("foo bar")).toBe("foo bar");
+    expect(renderCellText("foo bar", [])).toBe("foo bar");
   });
 });

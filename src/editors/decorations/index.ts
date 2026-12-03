@@ -80,6 +80,7 @@ import {
 } from "./frontmatterHide";
 import { editorDecorationsThemeExt } from "./theme";
 import { getBlocks, getBlockAt } from "../block-model";
+import { searchHitRanges, setSearchHighlight } from "../searchHighlight";
 
 export type { FrontmatterHideOptions } from "./frontmatterHide";
 
@@ -281,7 +282,12 @@ function buildDecorationSet(
     ),
     ...createMathDecorations(docText, selFrom, selTo),
     ...createCalloutDecorations(docText, activeFrom, activeTo),
-    ...createTableDecorations(docText, activeFrom, activeTo),
+    ...createTableDecorations(
+      docText,
+      activeFrom,
+      activeTo,
+      searchHitRanges(state),
+    ),
     ...(columnsRanges ?? createColumnsDecorations(docText)),
     ...createStructuralTagDecorations(docText),
     ...createAlignFenceDecorations(docText),
@@ -349,7 +355,8 @@ function createDecorationField(options?: EditorDecorationsOptions) {
         foldChanged ||
         tr.effects.some((e) => e.is(rebuildAfterComposition)) ||
         tr.effects.some((e) => e.is(unfreezeRebuild)) ||
-        tr.effects.some((e) => e.is(columnsRefresh))
+        tr.effects.some((e) => e.is(columnsRefresh)) ||
+        tr.effects.some((e) => e.is(setSearchHighlight))
       ) {
         // 文档改动后选中的图片可能已消失（删除/剪切）：下一帧检查并收掉工具条。
         // 但纯文本输入每键都重定位会让工具条与图片抖动（#1320）——先按变更把
