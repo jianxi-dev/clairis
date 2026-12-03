@@ -22,8 +22,25 @@ import {
 /** 大纲面板最小尺寸（宽 160、高 120）——显式注入 previewAnchor。 */
 export const OUTLINE_MIN: Size = { w: 160, h: 120 };
 
-/** 大纲面板默认宽度（会话内；高度由内容决定，仅受 max-height 约束）。 */
+/** 大纲面板默认宽度（未配置时的回落值；高度由内容决定，仅受 max-height 约束）。 */
 export const OUTLINE_DEFAULT_W = 240;
+
+/** 大纲面板默认高度上限（未配置时的回落值，design-system:§3 的既有 420 档）。 */
+export const OUTLINE_DEFAULT_MAX_H = 420;
+
+/** 配置值归一：非有限数或越界一律回落默认（与 Rust `validate_config` 同界）。 */
+export function resolveOutlineW(raw: number | null | undefined): number {
+  return raw != null && Number.isFinite(raw) && raw >= 160 && raw <= 600
+    ? raw
+    : OUTLINE_DEFAULT_W;
+}
+
+/** 配置值归一：非有限数或越界一律回落默认（与 Rust `validate_config` 同界）。 */
+export function resolveOutlineMaxH(raw: number | null | undefined): number {
+  return raw != null && Number.isFinite(raw) && raw >= 120 && raw <= 1200
+    ? raw
+    : OUTLINE_DEFAULT_MAX_H;
+}
 
 /** 大纲面板暴露的缩放把手：右缘 / 下缘 / 右下角 / 左缘 / 左下角。 */
 export const OUTLINE_RESIZE_EDGES = ["e", "s", "se", "w", "sw"] as const;

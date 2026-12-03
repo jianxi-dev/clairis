@@ -3,11 +3,14 @@ import type { Rect, ResizeEdge } from "../lib/previewAnchor";
 import {
   OUTLINE_MIN,
   OUTLINE_DEFAULT_W,
+  OUTLINE_DEFAULT_MAX_H,
   OUTLINE_RESIZE_EDGES,
   clampOutlineRect,
   clampOutlineSize,
   resizeOutline,
   resizeOutlineRect,
+  resolveOutlineW,
+  resolveOutlineMaxH,
 } from "../lib/outlineResize";
 
 const START: Rect = { x: 0, y: 0, w: 240, h: 300 };
@@ -130,5 +133,34 @@ describe("outlineResize 西缘 / 左下角（batch27 / A.1）", () => {
     expect(resizeOutlineRect("w", WEST_START, 60, 0)).toEqual(
       resizeOutline("w", WEST_START, 60, 0),
     );
+  });
+});
+
+describe("outlineResize 配置归一（batch28 / B.1）", () => {
+  it("默认高度上限常量 = 420（design-system:§3 既有档）", () => {
+    expect(OUTLINE_DEFAULT_MAX_H).toBe(420);
+  });
+
+  it("resolveOutlineW：缺省 / 非法回落 240，区间内原样", () => {
+    expect(resolveOutlineW(null)).toBe(240);
+    expect(resolveOutlineW(undefined)).toBe(240);
+    expect(resolveOutlineW(Number.NaN)).toBe(240);
+    expect(resolveOutlineW(Number.POSITIVE_INFINITY)).toBe(240);
+    expect(resolveOutlineW(159)).toBe(240);
+    expect(resolveOutlineW(601)).toBe(240);
+    expect(resolveOutlineW(160)).toBe(160);
+    expect(resolveOutlineW(240)).toBe(240);
+    expect(resolveOutlineW(600)).toBe(600);
+  });
+
+  it("resolveOutlineMaxH：缺省 / 非法回落 420，区间内原样", () => {
+    expect(resolveOutlineMaxH(null)).toBe(420);
+    expect(resolveOutlineMaxH(undefined)).toBe(420);
+    expect(resolveOutlineMaxH(Number.NaN)).toBe(420);
+    expect(resolveOutlineMaxH(119)).toBe(420);
+    expect(resolveOutlineMaxH(1201)).toBe(420);
+    expect(resolveOutlineMaxH(120)).toBe(120);
+    expect(resolveOutlineMaxH(420)).toBe(420);
+    expect(resolveOutlineMaxH(1200)).toBe(1200);
   });
 });

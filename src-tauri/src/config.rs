@@ -140,6 +140,15 @@ pub struct AppConfig {
     /// 补丁白名单由 `nested_defaults()` 显式登记（与 bodyFont 同一处理）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_theme: Option<String>,
+    /// 大纲面板宽度（editor-surface-batch28 / B.1）：未拖拽态初值，范围 160–600。
+    /// 缺省 None 的语义 = 240（`OUTLINE_DEFAULT_W`），老配置行为不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_w: Option<f64>,
+    /// 大纲面板高度上限（editor-surface-batch28 / B.1）：面板高度 =
+    /// min(内容高, 本上限, 窗格可用高)，范围 120–1200。
+    /// 缺省 None 的语义 = 420（design-system:§3 的既有 420 档）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_max_h: Option<f64>,
 }
 
 /// 扩展包启用态（extension-package-v2 D5）：settings 优先于旧 `.disabled` 标记。
@@ -333,6 +342,8 @@ impl Default for AppConfig {
             pane_mode: Some("standard".into()),
             pane_scale: Some("medium".into()),
             media_theme: None,
+            outline_w: None,
+            outline_max_h: None,
             sidebar_left_visible: Some(true),
             sidebar_right_visible: Some(false),
             sidebar_left_width: Some(220.0),
@@ -736,6 +747,8 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
         config.media_theme.as_deref(),
         &["dark", "follow"],
     )?;
+    check_range("outlineW", config.outline_w, 160.0, 600.0)?;
+    check_range("outlineMaxH", config.outline_max_h, 120.0, 1200.0)?;
     if let Some(spec) = &config.rail_view_spec {
         check_enum(
             "railViewSpec.layout",
@@ -1125,7 +1138,9 @@ fn nested_defaults() -> Value {
         "iconLabel": null,
         "paneLayout": null,
         "bodyFont": null,
-        "mediaTheme": null
+        "mediaTheme": null,
+        "outlineW": null,
+        "outlineMaxH": null
     })
 }
 
@@ -1310,6 +1325,8 @@ pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 | `paneMode` | `simple` / `standard` / `hardcore` |
 | `paneScale` | `small` / `medium` / `large` |
 | `mediaTheme` | `dark` / `follow` |
+| `outlineW` | 160–600 |
+| `outlineMaxH` | 120–1200 |
 | `propertyBar.displayStyle` | `list` / `dual` |
 | `propertyBar.displayDefault.preview` / `.edit` | `show` / `collapse` / `hide` |
 | `propertyBar.newDocVisible` | `true` / `false` |
@@ -2994,6 +3011,94 @@ mod tests {
         );
         let user: Value = serde_json::from_str(&read_user(base)).unwrap();
         assert_eq!(user["mediaTheme"], serde_json::json!("follow"));
+    }
+
+    #[test]
+    fn outline_size_accepts_good_and_rejects_bad() {
+        let mut config = AppConfig::default();
+        assert_eq!(config.outline_w, None);
+        assert_eq!(config.outline_max_h, None);
+        assert!(validate_config(&config).is_ok());
+
+        for good in [160.0, 240.0, 600.0] {
+            config.outline_w = Some(good);
+            assert!(validate_config(&config).is_ok(), "{good} 应被接受");
+        }
+        for bad in [159.0, 601.0, f64::NAN, f64::INFINITY] {
+            config.outline_w = Some(bad);
+            assert!(validate_config(&config).is_err(), "{bad} 应被拒绝");
+        }
+
+        for good in [120.0, 420.0, 1200.0] {
+            config.outline_w = None;
+            config.outline_max_h = Some(good);
+            assert!(validate_config(&config).is_ok(), "{good} 应被接受");
+        }
+        for bad in [119.0, 1201.0, f64::NAN, f64::NEG_INFINITY] {
+            config.outline_max_h = Some(bad);
+            assert!(validate_config(&config).is_err(), "{bad} 应被拒绝");
+        }
+    }
+
+    #[test]
+    fn outline_size_round_trips_and_rejects_bad_without_write() {
+        let dir = temp_base("outline_size");
+        let base = dir.path();
+
+        write_user(base, r#"{"theme":"dark"}"#);
+        assert_eq!(load_config_at(base).unwrap().outline_w, None);
+        assert_eq!(load_config_at(base).unwrap().outline_max_h, None);
+
+        let mut config = AppConfig::default();
+        config.outline_w = Some(320.0);
+        config.outline_max_h = Some(600.0);
+        assert!(validate_config(&config).is_ok());
+        save_config_at(base, &config).unwrap();
+        let user = read_user(base);
+        assert!(user.contains("\"outlineW\": 320"), "user 层应含 outlineW: {user}");
+        assert!(
+            user.contains("\"outlineMaxH\": 600"),
+            "user 层应含 outlineMaxH: {user}"
+        );
+        let loaded = load_config_at(base).unwrap();
+        assert_eq!(loaded.outline_w, Some(320.0));
+        assert_eq!(loaded.outline_max_h, Some(600.0));
+
+        // 越界：校验拦下，user 文件字节不变。
+        let before = read_user(base);
+        config.outline_w = Some(100.0);
+        assert!(validate_config(&config).is_err());
+        assert!(save_config_at(base, &config).is_err());
+        assert_eq!(read_user(base), before);
+        config.outline_w = Some(320.0);
+        config.outline_max_h = Some(5000.0);
+        assert!(validate_config(&config).is_err());
+        assert!(save_config_at(base, &config).is_err());
+        assert_eq!(read_user(base), before);
+    }
+
+    #[test]
+    fn outline_size_patch_accepts_and_rejects() {
+        let dir = temp_base("outline_size_patch");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        // skip_serializing_if 字段须由 nested_defaults 登记，补丁边界才认。
+        let patched = apply_patch_at(
+            base,
+            &serde_json::json!({"outlineW": 300, "outlineMaxH": 540}),
+        )
+        .expect("合法键应被补丁边界接受");
+        assert_eq!(patched.outline_w, Some(300.0));
+        assert_eq!(patched.outline_max_h, Some(540.0));
+        let user: Value = serde_json::from_str(&read_user(base)).unwrap();
+        assert_eq!(user["outlineW"], serde_json::json!(300));
+        assert_eq!(user["outlineMaxH"], serde_json::json!(540));
+
+        let after = read_user(base);
+        let err = apply_patch_at(base, &serde_json::json!({"outlineW": 80})).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert_eq!(read_user(base), after);
     }
 
     #[test]

@@ -23,25 +23,25 @@ import {
   type OutlineHeading,
 } from "../../lib/outline";
 import {
+  OUTLINE_DEFAULT_MAX_H,
   OUTLINE_DEFAULT_W,
   OUTLINE_RESIZE_EDGES,
   resizeOutlineRect,
+  resolveOutlineMaxH,
+  resolveOutlineW,
 } from "../../lib/outlineResize";
 import { effectiveZoom, visualToLocal } from "../../lib/paneZoom";
 import type { ResizeEdge } from "../../lib/previewAnchor";
 import { getPanelEditorView } from "../../editors/editorRef";
 import { useStore } from "../../stores/index";
+import { useEditorStore } from "../../stores/editorStore";
+import { useConfig } from "../../hooks/useConfig";
 
 type OutlineMode = "edit" | "source" | "preview";
 
 /** 拖动与点击的分界：位移不足 4px 仍按点击导航（AGENTS.md 硬约定）。 */
 const DRAG_THRESHOLD_PX = 4;
 
-/**
- * 面板默认态最大显示高度上限（引用 design-system:§3 尺寸 token 的既有 420px 档）。
- * 仅约束未拖拽过的默认态；拖拽态上限改为窗格可用高（见组件内 maxHeight 计算）。
- */
-const OUTLINE_MAX_H = 420;
 /** 面板与窗格边缘的最小间距（窗格可用高 = 窗格高 - 本边距）。 */
 const OUTLINE_PANE_MARGIN = 8;
 /** 把手命中区厚度（与 search-float 同档：边 4px、角 10px）。 */
@@ -186,7 +186,7 @@ export default function OutlineMenu({
 
   /**
    * 面板尺寸（会话内，重开回默认）。w/h 为 null 时表示未拖拽过：
-   * 宽度回落 OUTLINE_DEFAULT_W，高度由内容决定（仅受 max-height 约束）。
+   * 宽度回落配置 `outlineW`，高度由内容决定（仅受 max-height 约束）。
    */
   const [size, setSize] = useState<{ w: number | null; h: number | null }>({
     w: null,
@@ -210,9 +210,17 @@ export default function OutlineMenu({
     startY: number;
     rect: { x: number; y: number; w: number; h: number };
     edge: ResizeEdge;
+    /** 拖拽期实时尺寸（落定写配置取此值，不取拖拽起点）。 */
+    current: { w: number; h: number };
   } | null>(null);
 
   const visible = pinned || hovering;
+
+  // 尺寸配置（editor-surface-batch28 / B.1）：宽度初值与高度上限均落配置，
+  // 缺省（老用户）回落既有常量，行为与现状一致。
+  const outlineW = useEditorStore((s) => s.config.outlineW);
+  const outlineMaxH = useEditorStore((s) => s.config.outlineMaxH);
+  const { scheduleSave } = useConfig();
 
   // 关爱缩放（#2043）：paneRect 由 getBoundingClientRect 取得（视觉像素），
   // 而内联 maxHeight / size 是本地像素；测量时一并读有效缩放供渲染期换算。
@@ -379,6 +387,10 @@ export default function OutlineMenu({
           h: visualToLocal(rect.height, zoom),
         },
         edge,
+        current: {
+          w: visualToLocal(rect.width, zoom),
+          h: visualToLocal(rect.height, zoom),
+        },
       };
       setResizing(true);
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -403,6 +415,7 @@ export default function OutlineMenu({
         left: paneZoom.left,
         height: paneZoom.height,
       });
+      drag.current = { w: next.w, h: next.h };
       setSize({ w: next.w, h: next.h });
       // 右缘锚死由 CSS right:0 天然成立（width 增大只左移）；x 偏移仅用于
       // 西缘拖过窗格左界时右移补偿，钳回窗格内（design.md D2）。
@@ -412,9 +425,19 @@ export default function OutlineMenu({
   );
 
   const endResizeDrag = useCallback(() => {
+    const drag = resizeDragRef.current;
     resizeDragRef.current = null;
     setResizing(false);
-  }, []);
+    if (!drag) return;
+    // 关爱缩放（#2043）：拖拽态高度上限按窗格可用高，可能超过配置上限；
+    // 落定写配置时须先钳回 [120,1200]，否则越界值会被 Rust 校验拒绝。
+    const w = resolveOutlineW(Math.round(drag.current.w));
+    const h = resolveOutlineMaxH(Math.round(drag.current.h));
+    const config = useEditorStore.getState().config;
+    if (config.outlineW === w && config.outlineMaxH === h) return;
+    useEditorStore.getState().setConfig({ outlineW: w, outlineMaxH: h });
+    scheduleSave();
+  }, [scheduleSave]);
 
   const onResizePointerUp = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
@@ -695,20 +718,22 @@ export default function OutlineMenu({
           role="menu"
           aria-label="文档大纲"
           style={{
-            width: `${size.w ?? OUTLINE_DEFAULT_W}px`,
+            width: `${size.w ?? resolveOutlineW(outlineW)}px`,
             // 高度上限分态（design-system:§3）：默认态（未拖拽过，size.h === null）
-            // 仍受 420 档约束；拖拽态放宽到窗格可用高，可拉高至接近窗格底。
+            // 受配置上限约束（缺省 420 档）；拖拽态放宽到窗格可用高，可拉高至接近窗格底。
             // 两态都再与窗格可用高取较小者，避免拖高后溢出窗格。
             maxHeight: `${
               paneLocalHeight > 0
                 ? Math.min(
-                    size.h !== null ? paneLocalHeight : OUTLINE_MAX_H,
+                    size.h !== null
+                      ? paneLocalHeight
+                      : resolveOutlineMaxH(outlineMaxH),
                     Math.max(
                       OUTLINE_PANE_MARGIN,
                       paneLocalHeight - OUTLINE_PANE_MARGIN,
                     ),
                   )
-                : OUTLINE_MAX_H
+                : resolveOutlineMaxH(outlineMaxH)
             }px`,
             // 西缘拖拽的 x 偏移：面板右缘锚死（CSS right:0），左缘随拖拽左移。
             // 关爱缩放（#2043）：xOffset 是本地像素，但面板在 scale 容器内，
