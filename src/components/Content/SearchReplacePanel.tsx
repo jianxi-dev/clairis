@@ -463,7 +463,7 @@ export default function SearchReplacePanel({
       observer.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [syncFirstVisible, open, query, content, mode, replaceMode]);
+  }, [syncFirstVisible, open, collapsed, query, content, mode, replaceMode]);
 
   const keyTextFor = useCallback(
     (index: number): string => {
