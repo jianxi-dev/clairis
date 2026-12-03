@@ -6,7 +6,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
-const APP_URL = process.env.PANE_SCALE_APP_URL ?? "http://localhost:1420";
+const APP_URL =
+  process.env.PANE_SCALE_APP_URL ??
+  `http://localhost:${process.env.PW_DEV_PORT ?? "1420"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/1585");
 const ART_1606 = path.resolve(process.cwd(), ".artifacts/1606");
 const EVIDENCE = path.resolve(process.cwd(), "scripts/cw-evidence.sh");
@@ -1000,4 +1002,247 @@ test("#1756 大档：导出二级菜单只随父菜单缩放一次（自身 scal
   expect(m.subScale === "none" || m.subScale === "1").toBe(true);
   expect(m.rowH).toBeGreaterThan(30);
   expect(Math.abs(m.subRowH - m.rowH)).toBeLessThanOrEqual(1);
+});
+
+// ── #2043：关爱缩放（CSS scale）下拖拽/缩放坐标归一 ─────────────────────
+// 根因：.search-float / .biaoyue-outline 施加容器级 `scale`（editor.css:1964，
+// transform-origin: top left）。scale 不改布局尺寸，但 getBoundingClientRect()
+// 返回视觉包围盒 = 本地布局 × scale；指针 clientX/Y 也是视觉像素。旧拖拽链把
+// 视觉 rect 直接写回本地 width/height/left/top，且 dx/dy 未 ÷scale → 小档
+// （scale<1）每次操作缩 1/scale 倍，大档放大；中档 scale=1 正常。
+// 验收：小/大档「点按零变化、拖多少变多少、不累积」，中档既有行为逐字节不变。
+
+const DOC_2043 = [
+  "# 第一章",
+  "",
+  "开场。",
+  "",
+  "## 第一节",
+  "",
+  ...Array.from({ length: 20 }, (_, i) => `段落 ${i + 1}。`).flatMap((line) => [
+    line,
+    "",
+  ]),
+  "### 小节 A",
+  "",
+  "结尾。",
+  "",
+].join("\n");
+
+async function boot2043(page: Page, paneScale: string): Promise<void> {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_pane_scale__ = ${JSON.stringify(paneScale)};`,
+  });
+  await page.addInitScript({ content: `window.__doc__ = ${JSON.stringify(DOC_2043)};` });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', {
+    state: "attached",
+    timeout: 15000,
+  });
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () => document.documentElement.dataset.paneScale ?? null,
+        ),
+      { timeout: 15000 },
+    )
+    .toBe(paneScale);
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_openFile__("/tmp/pane-scale/doc.md", w.__doc__, "doc.md");
+    w.__biaoyue_store__?.getState?.().setScene("workspace");
+  });
+  await expect
+    .poll(() => page.locator('[role="tab"]').count(), { timeout: 10000 })
+    .toBeGreaterThan(0);
+}
+
+/** 元素视觉包围盒（getBoundingClientRect = 本地 × scale）。 */
+function visualBox(locator: ReturnType<Page["locator"]>) {
+  return locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+}
+
+/** 指针拖拽：从元素中心按下，移动 (dx, dy) 视觉像素后松开。 */
+async function dragBy(
+  page: Page,
+  testId: string,
+  dx: number,
+  dy: number,
+): Promise<void> {
+  const handle = page.locator(`[data-testid="${testId}"]`);
+  const box = await handle.boundingBox();
+  if (!box) throw new Error(`${testId} 未布局`);
+  const sx = box.x + box.width / 2;
+  const sy = box.y + box.height / 2;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx + dx, sy + dy, { steps: 6 });
+  await page.mouse.up();
+}
+
+test.describe("#2043 关爱缩放下的拖拽坐标归一", () => {
+  test("小档：搜索浮窗点按右下角把手零位移 → 宽高零变化", async ({
+    page,
+  }) => {
+    await boot2043(page, "small");
+    await page.keyboard.press("Meta+f");
+    const float = page.locator('[data-testid="search-float"]');
+    await expect(float).toBeVisible({ timeout: 5000 });
+
+    const before = await visualBox(float);
+    await dragBy(page, "search-float-resize-se", 0, 0);
+    const after = await visualBox(float);
+    expect(Math.abs(after.w - before.w)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.h - before.h)).toBeLessThanOrEqual(1);
+  });
+
+  test("大档：搜索浮窗点按右下角把手零位移 → 宽高零变化", async ({
+    page,
+  }) => {
+    await boot2043(page, "large");
+    await page.keyboard.press("Meta+f");
+    const float = page.locator('[data-testid="search-float"]');
+    await expect(float).toBeVisible({ timeout: 5000 });
+
+    const before = await visualBox(float);
+    await dragBy(page, "search-float-resize-se", 0, 0);
+    const after = await visualBox(float);
+    expect(Math.abs(after.w - before.w)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.h - before.h)).toBeLessThanOrEqual(1);
+  });
+
+  test("小档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积", async ({
+    page,
+  }) => {
+    await boot2043(page, "small");
+    await page.keyboard.press("Meta+f");
+    const float = page.locator('[data-testid="search-float"]');
+    await expect(float).toBeVisible({ timeout: 5000 });
+
+    // 先拖到超过最小高（240 本地），避免「内容驱动高度 < 最小」时高度被钳制，
+    // 使高度变化不等于拖拽量。宽度起始 300 > 最小 280，不受影响。
+    await dragBy(page, "search-float-resize-se", 0, 200);
+    const before = await visualBox(float);
+    await dragBy(page, "search-float-resize-se", 120, 120);
+    const after = await visualBox(float);
+    expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+
+    // 连续两次拖拽结果一致（不累积）：再拖 -60，应回退 60。
+    await dragBy(page, "search-float-resize-se", -60, -60);
+    const third = await visualBox(float);
+    expect(Math.abs(third.w - after.w + 60)).toBeLessThanOrEqual(6);
+    expect(Math.abs(third.h - after.h + 60)).toBeLessThanOrEqual(6);
+  });
+
+  test("大档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积", async ({
+    page,
+  }) => {
+    await boot2043(page, "large");
+    await page.keyboard.press("Meta+f");
+    const float = page.locator('[data-testid="search-float"]');
+    await expect(float).toBeVisible({ timeout: 5000 });
+
+    await dragBy(page, "search-float-resize-se", 0, 200);
+    const before = await visualBox(float);
+    await dragBy(page, "search-float-resize-se", 120, 120);
+    const after = await visualBox(float);
+    expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+  });
+
+  test("小档：搜索浮窗标题栏 move 拖 +80px → 宽度不变、位置移动 ≈80", async ({
+    page,
+  }) => {
+    await boot2043(page, "small");
+    await page.keyboard.press("Meta+f");
+    const float = page.locator('[data-testid="search-float"]');
+    await expect(float).toBeVisible({ timeout: 5000 });
+
+    const before = await visualBox(float);
+    await dragBy(page, "search-float-handle", 80, 0);
+    const after = await visualBox(float);
+    expect(Math.abs(after.w - before.w)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.x - before.x - 80)).toBeLessThanOrEqual(6);
+  });
+
+  test("小档：大纲点按下缘把手零位移 → 宽高零变化", async ({ page }) => {
+    await boot2043(page, "small");
+    await page.evaluate(() => {
+      (window as unknown as Record<string, any>).__biaoyue_store__
+        .getState()
+        .setEditorMode("preview");
+    });
+    await page.getByTestId("outline-btn").click();
+    const menu = page.getByTestId("outline-menu");
+    await expect(menu).toBeVisible({ timeout: 5000 });
+
+    const before = await visualBox(menu);
+    await dragBy(page, "outline-resize-s", 0, 0);
+    const after = await visualBox(menu);
+    expect(Math.abs(after.w - before.w)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.h - before.h)).toBeLessThanOrEqual(1);
+  });
+
+  test("大档：大纲点按下缘把手零位移 → 宽高零变化", async ({ page }) => {
+    await boot2043(page, "large");
+    await page.evaluate(() => {
+      (window as unknown as Record<string, any>).__biaoyue_store__
+        .getState()
+        .setEditorMode("preview");
+    });
+    await page.getByTestId("outline-btn").click();
+    const menu = page.getByTestId("outline-menu");
+    await expect(menu).toBeVisible({ timeout: 5000 });
+
+    const before = await visualBox(menu);
+    await dragBy(page, "outline-resize-s", 0, 0);
+    const after = await visualBox(menu);
+    expect(Math.abs(after.w - before.w)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.h - before.h)).toBeLessThanOrEqual(1);
+  });
+
+  test("小档：大纲下缘拖 +100px → 视觉高度 +100，不累积", async ({
+    page,
+  }) => {
+    await boot2043(page, "small");
+    await page.evaluate(() => {
+      (window as unknown as Record<string, any>).__biaoyue_store__
+        .getState()
+        .setEditorMode("preview");
+    });
+    await page.getByTestId("outline-btn").click();
+    const menu = page.getByTestId("outline-menu");
+    await expect(menu).toBeVisible({ timeout: 5000 });
+
+    const before = await visualBox(menu);
+    await dragBy(page, "outline-resize-s", 0, 100);
+    const after = await visualBox(menu);
+    expect(Math.abs(after.h - before.h - 100)).toBeLessThanOrEqual(6);
+  });
+
+  test("小档：大纲左缘拖 −100px → 视觉宽度 +100 且左缘移动", async ({
+    page,
+  }) => {
+    await boot2043(page, "small");
+    await page.evaluate(() => {
+      (window as unknown as Record<string, any>).__biaoyue_store__
+        .getState()
+        .setEditorMode("preview");
+    });
+    await page.getByTestId("outline-btn").click();
+    const menu = page.getByTestId("outline-menu");
+    await expect(menu).toBeVisible({ timeout: 5000 });
+
+    const before = await visualBox(menu);
+    await dragBy(page, "outline-resize-w", -100, 0);
+    const after = await visualBox(menu);
+    expect(Math.abs(after.w - before.w - 100)).toBeLessThanOrEqual(6);
+    expect(Math.abs(after.x - before.x + 100)).toBeLessThanOrEqual(6);
+  });
 });

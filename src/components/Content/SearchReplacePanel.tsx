@@ -35,6 +35,7 @@ import {
   SEARCH_FLOAT_MIN,
   resizeSearchFloat,
 } from "../../lib/searchFloatResize";
+import { effectiveZoom, visualToLocal } from "../../lib/paneZoom";
 import {
   DOUBLE_CLICK_THRESHOLD_PX,
   shouldToggleTitleCollapse,
@@ -666,10 +667,13 @@ export default function SearchReplacePanel({
       }
       const cs = getComputedStyle(results);
       const padding = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+      // 行高 rect 是视觉像素；内联 maxHeight 是本地像素，需 ÷scale（#2043）。
+      const rowH = visualToLocal(
+        first.getBoundingClientRect().height,
+        effectiveZoom(results),
+      );
       const next =
-        Math.min(hits.length, SEARCH_FLOAT_MAX_ROWS) *
-          first.getBoundingClientRect().height +
-        padding;
+        Math.min(hits.length, SEARCH_FLOAT_MAX_ROWS) * rowH + padding;
       setResultsMaxHeight((prev) =>
         Math.abs(prev - next) > 0.5 ? next : prev,
       );
@@ -875,6 +879,9 @@ export default function SearchReplacePanel({
     if (!root || !host) return;
     const hostRect = host.getBoundingClientRect();
     const rootRect = root.getBoundingClientRect();
+    // 关爱缩放（#2043）：.search-float 的 scale 以 top left 为原点，左/上缘位置
+    // 不随 scale 缩放，只有宽高缩放。故位置直接取 rect（本地），尺寸 ÷scale。
+    const zoom = effectiveZoom(root);
     event.preventDefault();
     beginSelectSuppress();
     dragRef.current = {
@@ -883,8 +890,8 @@ export default function SearchReplacePanel({
       startY: event.clientY,
       origX: rootRect.left - hostRect.left,
       origY: rootRect.top - hostRect.top,
-      width: rootRect.width,
-      height: rootRect.height,
+      width: visualToLocal(rootRect.width, zoom),
+      height: visualToLocal(rootRect.height, zoom),
       mode: "move",
       edge: null,
       active: false,
@@ -902,6 +909,7 @@ export default function SearchReplacePanel({
     if (!root || !host) return;
     const hostRect = host.getBoundingClientRect();
     const rootRect = root.getBoundingClientRect();
+    const zoom = effectiveZoom(root);
     event.preventDefault();
     beginSelectSuppress();
     dragRef.current = {
@@ -910,8 +918,8 @@ export default function SearchReplacePanel({
       startY: event.clientY,
       origX: rootRect.left - hostRect.left,
       origY: rootRect.top - hostRect.top,
-      width: rootRect.width,
-      height: rootRect.height,
+      width: visualToLocal(rootRect.width, zoom),
+      height: visualToLocal(rootRect.height, zoom),
       mode: "resize",
       edge,
       active: false,
@@ -922,6 +930,10 @@ export default function SearchReplacePanel({
   const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    const root = rootRef.current;
+    if (!root) return;
+    const zoom = effectiveZoom(root);
+    // 位置不随 scale 缩放（origin top left），只有尺寸缩放。
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
     if (!drag.active) {
@@ -930,13 +942,15 @@ export default function SearchReplacePanel({
       if (Math.abs(dx) + Math.abs(dy) <= threshold) return;
       drag.active = true;
     }
-    const host = rootRef.current?.offsetParent as HTMLElement | null;
+    const host = root.offsetParent as HTMLElement | null;
     if (!host) return;
     const hostRect = host.getBoundingClientRect();
+    const hostW = visualToLocal(hostRect.width, zoom);
+    const hostH = visualToLocal(hostRect.height, zoom);
     if (drag.mode === "move") {
       setPlacement({
-        x: clamp(drag.origX + dx, 0, hostRect.width - drag.width),
-        y: clamp(drag.origY + dy, 0, hostRect.height - drag.height),
+        x: clamp(drag.origX + dx, 0, hostW - drag.width),
+        y: clamp(drag.origY + dy, 0, hostH - drag.height),
         width: drag.width,
       });
       return;
@@ -944,18 +958,18 @@ export default function SearchReplacePanel({
     const rect = resizeSearchFloat(
       drag.edge,
       { x: drag.origX, y: drag.origY, w: drag.width, h: drag.height },
-      dx,
-      dy,
+      visualToLocal(dx, zoom),
+      visualToLocal(dy, zoom),
     );
     // host 边界钳制：先钳尺寸保持锚定边，再钳位置保持对边锚死。
     // 南/东向：北/西边锚死（x/y 不动），尺寸上限 = host 剩余空间（不低于最小尺寸）。
     // 北/西向：南/东边锚死——先钳位置再收回尺寸，保证对边精确不动。
     let { x, y, w, h } = rect;
     if (drag.edge.includes("s")) {
-      h = Math.min(h, Math.max(SEARCH_FLOAT_MIN.h, hostRect.height - y));
+      h = Math.min(h, Math.max(SEARCH_FLOAT_MIN.h, hostH - y));
     }
     if (drag.edge.includes("e")) {
-      w = Math.min(w, Math.max(SEARCH_FLOAT_MIN.w, hostRect.width - x));
+      w = Math.min(w, Math.max(SEARCH_FLOAT_MIN.w, hostW - x));
     }
     if (drag.edge.includes("n")) {
       const south = y + h;
@@ -1006,12 +1020,16 @@ export default function SearchReplacePanel({
       const hostRect = host.getBoundingClientRect();
       const rootRect = rootRef.current?.getBoundingClientRect();
       if (!rootRect || hostRect.width <= 0 || hostRect.height <= 0) return;
+      const zoom = effectiveZoom(rootRef.current!);
+      const hostW = visualToLocal(hostRect.width, zoom);
+      const hostH = visualToLocal(hostRect.height, zoom);
+      const rootH = visualToLocal(rootRect.height, zoom);
       setPlacement((prev) => {
         if (!prev) return prev;
-        const width = Math.min(prev.width, hostRect.width);
-        const x = clamp(prev.x, 0, hostRect.width - width);
-        const height = Math.min(rootRect.height, hostRect.height);
-        const y = clamp(prev.y, 0, hostRect.height - height);
+        const width = Math.min(prev.width, hostW);
+        const x = clamp(prev.x, 0, hostW - width);
+        const height = Math.min(rootH, hostH);
+        const y = clamp(prev.y, 0, hostH - height);
         if (x === prev.x && y === prev.y && width === prev.width) return prev;
         return { x, y, width };
       });
