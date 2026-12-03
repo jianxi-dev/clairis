@@ -1203,6 +1203,13 @@ function maximizeOnWheel(event: WheelEvent): void {
 function maximizeOnPointerDown(event: PointerEvent): void {
   maximizeDownPos = { x: event.clientX, y: event.clientY };
   if (!maximizeImg || event.target !== maximizeImg) return;
+  // 拖拽期间抑制文本选择（#2032）：与 #2016 大纲拖拽同款生命周期。
+  // preventDefault 兜底原生拖选；overlay userSelect:none 覆盖拖拽路径扫过的
+  // 区域。pointermove/up 挂在 document 上，指针拖出浮层后事件落点离开
+  // overlay，原生拖选会在底层文档上继续进行——必须整条链抑制。
+  event.preventDefault();
+  maximizeEl?.setPointerCapture(event.pointerId);
+  if (maximizeEl) maximizeEl.style.userSelect = "none";
   // 按住图片即进入拖动：指针变 grabbing（用户十轮：按住时要有拖动指示）。
   maximizeImg.style.cursor = "grabbing";
   maximizePointers.set(event.pointerId, {
@@ -1257,6 +1264,13 @@ function maximizeOnPointerMove(event: PointerEvent): void {
 function maximizeOnPointerEnd(event: PointerEvent): void {
   if (!maximizePointers.has(event.pointerId)) return;
   maximizePointers.delete(event.pointerId);
+  // 拖拽结束恢复文本选择（#2032）：与 pointerdown 的抑制严格配对。
+  if (maximizeEl) {
+    maximizeEl.style.userSelect = "";
+    if (maximizeEl.hasPointerCapture(event.pointerId)) {
+      maximizeEl.releasePointerCapture(event.pointerId);
+    }
+  }
   // 松开恢复可抓取指针；最后一个指针抬起才复位，捏合中不闪回。
   if (maximizeImg && maximizePointers.size === 0) {
     maximizeImg.style.cursor = "grab";
