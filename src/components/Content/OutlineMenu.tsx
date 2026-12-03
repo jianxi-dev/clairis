@@ -773,9 +773,7 @@ export default function OutlineMenu({
               onPointerCancel={onResizePointerUp}
               style={{
                 cursor: RESIZE_HANDLE_CURSOR[edge],
-                ...(edge === "w" || edge === "sw"
-                  ? null
-                  : RESIZE_HANDLE_STYLE[edge]),
+                ...RESIZE_HANDLE_STYLE[edge],
               }}
             />
           ))}
