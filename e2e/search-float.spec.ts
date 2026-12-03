@@ -210,7 +210,7 @@ test("⌘F 打开浮窗：300 宽、高度内容驱动（空查询收缩），Es
   await expect(float).toBeVisible();
 });
 
-test("浮窗壳计算样式与悬浮预览窗一致：surface 底、1px 描边、8px 圆角、投影", async ({
+test("浮窗壳计算样式与悬浮预览窗一致：surface 底、1px 描边、12px 圆角、投影", async ({
   page,
 }) => {
   await page.keyboard.press("Meta+f");
@@ -229,7 +229,7 @@ test("浮窗壳计算样式与悬浮预览窗一致：surface 底、1px 描边�
   });
   expect(shell.borderWidth).toBe("1px");
   expect(shell.borderColor).not.toBe("rgba(0, 0, 0, 0)");
-  expect(shell.radius).toBe("8px");
+  expect(shell.radius).toBe("12px");
   expect(shell.shadow).not.toBe("none");
   expect(shell.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
 });
@@ -1482,7 +1482,7 @@ async function statusbarGap(
   });
 }
 
-test("外框/顶栏/状态栏与阅读空间文件卡片悬浮窗同构：边框 1px、圆角 8px、分隔条 1px", async ({
+test("外框/顶栏/状态栏与阅读空间文件卡片悬浮窗同构：边框 1px、圆角 12px、分隔条 1px", async ({
   page,
 }) => {
   await page.keyboard.press("Meta+f");
