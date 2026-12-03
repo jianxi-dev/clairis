@@ -135,11 +135,14 @@ class OrderedMarkerWidget extends WidgetType {
  * @param text 全文。
  * @param activeFrom 活跃块起点（无活跃块时为 -1）。
  * @param activeTo 活跃块终点（无活跃块时为 -1）。
+ * @param depths 行首偏移 → 树深度（`listLineDepths`）；传入时深度类按树深度，
+ *   缺省时回落 `classifyListLine` 的行启发（既有调用方不变）。
  */
 export function createListDecorations(
   text: string,
   activeFrom: number = -1,
   activeTo: number = -1,
+  depths?: ReadonlyMap<number, number>,
 ): Range<Decoration>[] {
   const decorations: Range<Decoration>[] = [];
   const fences = fencedCodeRanges(text);
@@ -167,7 +170,8 @@ export function createListDecorations(
       continue;
     }
     const markerFrom = pos + info.prefixLen + info.indentLen;
-    const depthClass = listDepthClass(info.depth);
+    const depth = depths?.get(lineStart) ?? info.depth;
+    const depthClass = listDepthClass(depth);
 
     if (info.kind === "task" && info.markerLen > 0) {
       const bracketFrom =

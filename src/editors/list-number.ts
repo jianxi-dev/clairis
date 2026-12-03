@@ -14,6 +14,10 @@ import {
 } from "@codemirror/state";
 import { fencedCodeRanges } from "./decorations/code";
 import { STRUCTURE_USER_EVENT } from "./structure-history";
+import { buildBlockTree, type BlockNode } from "./block-tree";
+
+/** 装饰深度上限（与 `LIST_DEPTH_CLASSES` 的 1-6 档一致）。 */
+export const LIST_DEPTH_CAP = 6;
 
 const blockquotePrefixRegex = /^(?:>[ \t]?)+/;
 export const unorderedListRegex = /^[-*+]\s/;
@@ -131,6 +135,40 @@ export function computeOrderedNumbers(
     }
   }
   return entries;
+}
+
+/** 递归收集列表项行首偏移 → 树深度（含引用/高亮块内层）。 */
+function collectListDepths(
+  blocks: readonly BlockNode[],
+  state: EditorState,
+  out: Map<number, number>,
+): void {
+  for (const block of blocks) {
+    if (block.kind === "list" || block.kind === "task") {
+      for (const item of block.items ?? []) {
+        // item.from 指向 marker（嵌套项在父项内容里），行首才是装饰的键。
+        out.set(
+          state.doc.lineAt(item.from).from,
+          Math.min(LIST_DEPTH_CAP, item.depth),
+        );
+        collectListDepths(item.children, state, out);
+      }
+    } else if (block.children) {
+      collectListDepths(block.children, state, out);
+    }
+  }
+}
+
+/**
+ * 每个列表项行首偏移 → 树深度（顶层 0，封顶 `LIST_DEPTH_CAP`）。
+ *
+ * 深度由 `buildBlockTree` 的嵌套关系推导，替代 `floor(indentLen/2)` 行启发；
+ * 引用里的列表同样产出（行首为绝对偏移）。
+ */
+export function listLineDepths(state: EditorState): Map<number, number> {
+  const out = new Map<number, number>();
+  collectListDepths(buildBlockTree(state), state, out);
+  return out;
 }
 
 /** 需要改写的有序编号字面量。 */
