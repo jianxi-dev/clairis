@@ -78,6 +78,7 @@ interface RustAppConfig {
   mediaTheme?: string | null;
   outlineW?: number | null;
   outlineMaxH?: number | null;
+  searchFloatW?: number | null;
   aiConfirmDensity: string | null;
   iconLabel: string | null;
   sidebarLeftVisible: boolean | null;
@@ -419,6 +420,7 @@ export async function saveAppConfig(): Promise<void> {
     mediaTheme: es.config.mediaTheme ?? null,
     outlineW: es.config.outlineW ?? null,
     outlineMaxH: es.config.outlineMaxH ?? null,
+    searchFloatW: es.config.searchFloatW ?? null,
     aiConfirmDensity: es.config.aiConfirmDensity ?? null,
     iconLabel: es.config.iconLabel ?? null,
     sidebarLeftVisible: es.config.sidebarLeftVisible ?? null,
@@ -638,6 +640,15 @@ export function normalizeOutlineMaxH(
   return raw;
 }
 
+/** 搜索浮窗宽度（editor-surface-batch28 / C.1）：有限数且落在 [280,900] 才有效，否则回落 null。 */
+export function normalizeSearchFloatW(
+  raw: number | null | undefined,
+): number | null {
+  if (raw == null || !Number.isFinite(raw)) return null;
+  if (raw < 280 || raw > 900) return null;
+  return raw;
+}
+
 /**
  * 提示时长（ui-polish-batch15 4.1）：有限数、0.1–10、1 位小数才有效，
  * 其余（含缺失）一律回落 null，消费端按默认 3 秒处理。
@@ -726,6 +737,7 @@ export function applyRustConfig(raw: RustAppConfig): void {
     mediaTheme: normalizeMediaTheme(raw.mediaTheme),
     outlineW: normalizeOutlineW(raw.outlineW),
     outlineMaxH: normalizeOutlineMaxH(raw.outlineMaxH),
+    searchFloatW: normalizeSearchFloatW(raw.searchFloatW),
     aiConfirmDensity:
       (raw.aiConfirmDensity as AppConfig["aiConfirmDensity"]) ??
       "session-silent",
@@ -921,6 +933,7 @@ export function useConfig() {
         mediaTheme: "dark",
         outlineW: null,
         outlineMaxH: null,
+        searchFloatW: null,
         aiConfirmDensity: "session-silent",
         sidebarLeftVisible: true,
         sidebarRightVisible: false,

@@ -30,6 +30,7 @@ import { findPreviewMatchNode } from "../../lib/previewLocate";
 import { applyPreviewHits, clearPreviewHits } from "../../lib/previewLocate";
 import {
   SEARCH_FLOAT_MIN,
+  resolveSearchFloatW,
   resizeSearchFloat,
 } from "../../lib/searchFloatResize";
 import { effectiveZoom, visualToLocal } from "../../lib/paneZoom";
@@ -46,6 +47,7 @@ import { renderInlineWithHit } from "../../renderers/inline";
 import Icon from "../Icon";
 import { useSearchFloatStore } from "../../stores/searchFloat";
 import { useEditorStore } from "../../stores/editorStore";
+import { useConfig } from "../../hooks/useConfig";
 import { getEditorView } from "../../editors/editorRef";
 import { setSearchHighlight } from "../../editors/searchHighlight";
 import type { EditorMode, SearchPanelDefaultPos } from "../../types";
@@ -513,6 +515,10 @@ export default function SearchReplacePanel({
   const canReplace = mode !== "preview";
   const hoverPreviewEnabled =
     useEditorStore((s) => s.config.searchHoverPreview) ?? false;
+  // 宽度配置（editor-surface-batch28 / C.1）：placement 为 null（默认态）时取
+  // searchFloatW；缺省（老用户）回落既有 300，行为与现状一致。
+  const searchFloatW = useEditorStore((s) => s.config.searchFloatW);
+  const { scheduleSave } = useConfig();
 
   const toggleReplace = () => {
     if (!canReplace) return;
@@ -984,7 +990,24 @@ export default function SearchReplacePanel({
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     endSelectSuppress();
-    if (drag.mode !== "move") return;
+    if (drag.mode === "resize") {
+      // 拖拽落定才写配置（design D3）：仅当宽度相对拖拽起点变化才落盘，
+      // 避免纯点击把手也触发一次无意义保存。
+      const root = rootRef.current;
+      const host = root?.offsetParent as HTMLElement | null;
+      if (root && host) {
+        const zoom = effectiveZoom(root);
+        const w = visualToLocal(root.getBoundingClientRect().width, zoom);
+        const hostW = visualToLocal(host.getBoundingClientRect().width, zoom);
+        const next = Math.round(Math.min(w, Math.max(SEARCH_FLOAT_MIN.w, hostW)));
+        const config = useEditorStore.getState().config;
+        if (config.searchFloatW !== next) {
+          useEditorStore.getState().setConfig({ searchFloatW: next });
+          scheduleSave();
+        }
+      }
+      return;
+    }
     const move =
       Math.abs(event.clientX - drag.startX) +
       Math.abs(event.clientY - drag.startY);
@@ -1038,11 +1061,16 @@ export default function SearchReplacePanel({
           width: placement.width,
           transform: "none",
         }
-      : defaultPos === "center"
-        ? { left: "50%", top: EDGE_MARGIN, transform: "translateX(-50%)" }
-        : defaultPos === "left"
-          ? { left: EDGE_MARGIN, top: EDGE_MARGIN }
-          : { right: EDGE_MARGIN, top: EDGE_MARGIN }),
+      : {
+          // 默认态（未拖拽过）：宽度由 CSS 变量 --search-float-w 承载配置值
+          // （缺省 300，与现状 min(300px, 100%-48px) 同形）；仍受可用宽钳制。
+          ["--search-float-w" as string]: `${resolveSearchFloatW(searchFloatW)}px`,
+          ...(defaultPos === "center"
+            ? { left: "50%", top: EDGE_MARGIN, transform: "translateX(-50%)" }
+            : defaultPos === "left"
+              ? { left: EDGE_MARGIN, top: EDGE_MARGIN }
+              : { right: EDGE_MARGIN, top: EDGE_MARGIN }),
+        }),
   };
 
   return (

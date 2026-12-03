@@ -41,6 +41,7 @@ export const TOKEN_NAMES = [
   "radius-6",
   "radius-8",
   "radius-full",
+  "search-float-w",
   "sf-ctrl-height",
   "shadow-button",
   "shadow-card",
