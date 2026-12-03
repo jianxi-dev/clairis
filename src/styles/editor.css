@@ -4121,6 +4121,24 @@ html[data-tab-drag="true"] body * {
   visibility: visible;
 }
 
+/* 折叠箭头（editor-surface-batch28 / A.1）：hover 有子级的徽标切换为 chevron，
+ * 点击折叠/展开其子级。复用 .biaoyue-outline-level 的占位与可见性，不新增图标键。 */
+.biaoyue-outline-level[data-collapsible="true"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.biaoyue-outline-chevron {
+  display: block;
+  transition: transform 150ms ease;
+}
+
+.biaoyue-outline-chevron[data-expanded="false"] {
+  transform: rotate(-90deg);
+}
+
 /* 插入位置指示条（#1050）：绝对定位在列表内容盒内，随落点移动，松手即移除。 */
 .biaoyue-outline-panel ul {
   position: relative;
