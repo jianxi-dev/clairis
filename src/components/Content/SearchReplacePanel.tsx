@@ -31,6 +31,10 @@ import {
   SEARCH_FLOAT_MIN,
   resizeSearchFloat,
 } from "../../lib/searchFloatResize";
+import {
+  DOUBLE_CLICK_THRESHOLD_PX,
+  shouldToggleTitleCollapse,
+} from "../../lib/searchTitleCollapse";
 import { activateLocalContext } from "../../lib/shortcuts";
 import {
   localDigitLabel,
@@ -63,11 +67,12 @@ const FRONT_CONTEXT = "搜索浮窗打开且前台可见";
 const EDGE_MARGIN = 24;
 const DRAG_THRESHOLD_PX = 3;
 /**
- * 双击标题栏 vs 拖动标题栏移动的意图区分阈值（#1853 / D8）。
- * 与既有 DRAG_THRESHOLD_PX=3 共存：拖拽仍用 3px 起拖（移动/缩放），
- * 双击判定用 4px——两次点击间指针位移 ≤4px 视为双击收起，>4px 视为拖动。
+ * 双击标题栏 vs 拖动标题栏移动的意图区分阈值（#1853 / D8 / #1985）。
+ * 阈值常量与判定函数已抽到 `lib/searchTitleCollapse.ts`（纯函数 + 单测）；
+ * 此处保留常量仅为缩放把手的 3px 起拖（与移动标题栏的起拖阈值解耦）。
+ * 移动标题栏的起拖条件改为 `> DOUBLE_CLICK_THRESHOLD_PX`：位移 ≤4px 不拖、
+ * 仍算双击意图，避免 (3,4] 区间「既起拖又算点击」的抖动（#1985）。
  */
-const DOUBLE_CLICK_THRESHOLD_PX = 4;
 
 /**
  * 8 向手柄的命中区与光标（呈现层，与 FloatingPreview 同构；
@@ -276,8 +281,10 @@ export default function SearchReplacePanel({
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
-  // 最近一次「未起拖」点击的指针位移，供标题栏 dblclick 判定 4px 阈值（#1853）。
+  // 最近一次 tap 的指针位移与是否起拖，供标题栏 dblclick 判定（#1853 / #1985）。
   const lastTapMoveRef = useRef(0);
+  const prevTapDraggedRef = useRef(false);
+  const lastTapDraggedRef = useRef(false);
   const prevOpenRef = useRef(false);
   const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -870,7 +877,9 @@ export default function SearchReplacePanel({
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
     if (!drag.active) {
-      if (Math.abs(dx) + Math.abs(dy) < DRAG_THRESHOLD_PX) return;
+      const threshold =
+        drag.mode === "move" ? DOUBLE_CLICK_THRESHOLD_PX : DRAG_THRESHOLD_PX;
+      if (Math.abs(dx) + Math.abs(dy) <= threshold) return;
       drag.active = true;
     }
     const host = rootRef.current?.offsetParent as HTMLElement | null;
@@ -919,13 +928,12 @@ export default function SearchReplacePanel({
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     if (drag.mode !== "move") return;
-    // 未起拖：记录本次点击的位移，供原生 dblclick 判定是否收起（#1853）。
-    if (!drag.active) {
-      lastTapMoveRef.current =
-        Math.abs(event.clientX - drag.startX) +
-        Math.abs(event.clientY - drag.startY);
-      return;
-    }
+    const move =
+      Math.abs(event.clientX - drag.startX) +
+      Math.abs(event.clientY - drag.startY);
+    prevTapDraggedRef.current = lastTapDraggedRef.current;
+    lastTapDraggedRef.current = drag.active;
+    lastTapMoveRef.current = move;
   };
 
   // 窗口 / 窗格变窄不会重挂组件：已拖出的位置与宽度必须夹回宿主，
@@ -966,18 +974,10 @@ export default function SearchReplacePanel({
           transform: "none",
         }
       : defaultPos === "center"
-        ? { left: "50%", top: "50%", transform: "translate(-50%, -50%)" }
+        ? { left: "50%", top: EDGE_MARGIN, transform: "translateX(-50%)" }
         : defaultPos === "left"
-          ? {
-              left: EDGE_MARGIN,
-              top: "50%",
-              transform: "translateY(-50%)",
-            }
-          : {
-              right: EDGE_MARGIN,
-              top: "50%",
-              transform: "translateY(-50%)",
-            }),
+          ? { left: EDGE_MARGIN, top: EDGE_MARGIN }
+          : { right: EDGE_MARGIN, top: EDGE_MARGIN }),
   };
 
   return (
@@ -998,8 +998,13 @@ export default function SearchReplacePanel({
         data-testid="search-float-handle"
         onPointerDown={onHandlePointerDown}
         onDoubleClick={() => {
-          // 双击标题栏收起 / 展开；位移 >4px 的拖动不触发（#1853）。
-          if (lastTapMoveRef.current <= DOUBLE_CLICK_THRESHOLD_PX) {
+          if (
+            shouldToggleTitleCollapse({
+              tapMove: lastTapMoveRef.current,
+              prevTapDragged: prevTapDraggedRef.current,
+              lastTapDragged: lastTapDraggedRef.current,
+            })
+          ) {
             setCollapsed((c) => !c);
           }
         }}

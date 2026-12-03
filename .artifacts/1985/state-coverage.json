@@ -1,0 +1,46 @@
+{
+  "states": [
+    {
+      "state": "jitter-drag-not-collapse",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1985-title/.artifacts/1985/01-jitter-drag-not-collapse.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T04:19:02Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "single-tap-and-drag",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1985-title/.artifacts/1985/03-single-tap-and-drag.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T04:19:18Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "clean-dblclick-collapse-no-move",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1985-title/.artifacts/1985/01-clean-dblclick-collapse-no-move.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T04:35:40Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "drag-not-collapse",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1985-title/.artifacts/1985/02-drag-not-collapse.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T04:35:41Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "drag-then-clean-dblclick-collapse",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1985-title/.artifacts/1985/03-drag-then-clean-dblclick-collapse.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T04:35:42Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "collapsed-expand-no-move",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1985-title/.artifacts/1985/04-collapsed-expand-no-move.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T04:35:43Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
