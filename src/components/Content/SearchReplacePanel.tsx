@@ -1274,9 +1274,6 @@ export default function SearchReplacePanel({
                   <span className="search-float-loc">
                     L{hit.line} · {BLOCK_TYPE_LABELS[hit.blockType] ?? "段落"}
                   </span>
-                  <span className="search-float-idx">
-                    {index + 1}/{hits.length}
-                  </span>
                 </span>
                 <span
                   className="search-float-context"

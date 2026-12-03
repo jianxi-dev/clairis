@@ -13,6 +13,7 @@ spec issue #2046 的三条已确认需求（2026-12-03 用户确认：折叠态�
 - **MD 大纲（#1）**：层级折叠——hover 层级徽标变 ▼、点击折叠子级、不持久、仅列表层；与拖拽重排 / 跟随当前标题兼容（折叠隐藏的子级不参与跟随高亮时的滚动定位，取舍见 design.md）。
 - **MD 大纲（#2）**：`outlineW`（默认 240）/ `outlineMaxH`（默认 420）落配置；重开 / 重启沿用；高度按「内容驱动、上限 = 保存值」；窗格变矮仍取较小者（不溢出）。
 - **搜索浮窗（#3）**：`searchFloatW`（默认 300）落配置；每次打开用保存宽度；高度语义不变（#1992）；浮窗重开清关键词（#1994）语义不动。
+- **搜索浮窗（#2044）**：结果行移除「序位 `1/7`」徽标（`L行号 · 块标题` 后不再渲染序位），行尾 `⌘N`/`↵` 键位徽标与其余结果行语义不变。
 
 ## Capabilities
 
@@ -23,13 +24,13 @@ spec issue #2046 的三条已确认需求（2026-12-03 用户确认：折叠态�
 ### Modified Capabilities
 
 - `capture`：D-1 大纲侧栏（尺寸语义从「会话内保持、重开回默认」改为「持久化保存（宽 + 高度上限）」；新增层级折叠条款）。
-- `search-replace-float`：S-1 浮窗形态与默认位置（默认宽度改为持久化 `searchFloatW`；高度语义不变）。
+- `search-replace-float`：S-1 浮窗形态与默认位置（默认宽度改为持久化 `searchFloatW`；高度语义不变）；S-3 结果列表与行尾快捷键（移除序位 `1/7` 徽标，其余逐字保留）。
 
 ## Impact
 
 - 前端：`src/components/Content/OutlineMenu.tsx`（折叠态、尺寸读配置）、`src/lib/outlineResize.ts`（默认宽度来源）、`src/components/Content/SearchReplacePanel.tsx`（宽度读配置）、`src/hooks/useConfig.ts`（新字段桥接）、`src/lib/searchPanelConfig.ts` 或新增 normalize（新字段归一化）、`src/types/index.ts`（`AppConfig` 新字段）、`src/stores/editorStore.ts`（config 合并）。
 - 配置 / 后端：`src-tauri/src/config.rs`（`AppConfig` 新增 `outlineW` / `outlineMaxH` / `searchFloatW`，`validate_config` 范围校验，`nested_defaults` 登记，配置地图文档同步）；写入走既有 `save_config` / `patch_config` 通路（user 层 + 快照）。
-- 测试：e2e `e2e/outline-menu.spec.ts` / `e2e/outline-border.spec.ts`（折叠、尺寸持久化断言）、`e2e/search-float.spec.ts`（宽度持久化断言）；Rust 单测（新字段 round-trip 与越界拒绝）。
+- 测试：e2e `e2e/outline-menu.spec.ts` / `e2e/outline-border.spec.ts`（折叠、尺寸持久化断言）、`e2e/search-float.spec.ts`（宽度持久化断言、序位徽标移除断言）；Rust 单测（新字段 round-trip 与越界拒绝）。
 - 数据面：命中「可配置 / 配置项」信号（新增三个配置字段）→ design.md「## 数据面」六栏表登记落点。
 - 无新增外部依赖；无数据库迁移。
 

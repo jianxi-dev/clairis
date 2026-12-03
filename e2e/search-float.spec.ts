@@ -402,7 +402,7 @@ test("南边拖出窗格底部不跳变：北边锚死、南边贴底、不瞬�
   expect(after.y).toBeGreaterThan(0);
 });
 
-test("双行结果：定位行 + 序位 1/N + 两行上下文高亮", async ({ page }) => {
+test("双行结果：定位行 + 两行上下文高亮（无序位徽标）", async ({ page }) => {
   await page.keyboard.press("Meta+f");
   await page.locator('[data-testid="search-float-input"]').fill("属性");
 
@@ -410,7 +410,8 @@ test("双行结果：定位行 + 序位 1/N + 两行上下文高亮", async ({ p
   await expect(rows).toHaveCount(3);
   const first = rows.nth(0);
   await expect(first.locator(".search-float-loc")).toHaveText("L1 · 标题");
-  await expect(first.locator(".search-float-idx")).toHaveText("1/3");
+  // #2044：结果行不再渲染序位 1/N 徽标
+  await expect(first.locator(".search-float-idx")).toHaveCount(0);
   await expect(first.locator(".search-float-context")).toContainText("属性");
   await expect(first.locator(".search-float-context mark").first()).toHaveText(
     "属性",
@@ -418,6 +419,7 @@ test("双行结果：定位行 + 序位 1/N + 两行上下文高亮", async ({ p
   expect(
     await first.locator(".search-float-context").textContent(),
   ).not.toContain("#");
+  // 行尾键位徽标保留
   await expectEnterBadge(first.locator(".search-float-key"));
 });
 

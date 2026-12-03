@@ -32,3 +32,12 @@
   - e2e：拖宽到 420 后关闭重开，浮窗宽度 = 420（受可用宽钳制，非默认 300）；窄窗打开不横向溢出；高度仍内容驱动（#1992 断言不变）；重开清关键词不变
   - **视觉锚点**: `design-system:§3`
   - **数据面**: 规格,存储,校验,桥接,消费
+
+## D. 结果行移除序位徽标（#2044）
+
+- [ ] D.1 [change=editor-surface-batch28/D.1] 搜索结果行移除序位徽标
+  - `SearchReplacePanel.tsx` 结果行删除 `.search-float-idx` 渲染（`L行号 · 块标题` 后不再有序位 `1/7`）；`search-float.css` 同步清理 `.search-float-idx` 规则（若仅此处使用）；行尾 `⌘N`/`↵` 键位徽标保留不动
+  - 涉及文件：`src/components/Content/SearchReplacePanel.tsx`、`src/styles/search-float.css`
+  - e2e：结果行内不再出现序位文本（`.search-float-idx` 节点数 = 0）；行尾键位徽标仍在（首行 `⌘1`、选中行 `↵`）；既有「双行结果」用例标题与断言同步更新
+  - **视觉锚点**: `design-system:§3`
+  - **数据面**: 无
