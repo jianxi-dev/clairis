@@ -4,7 +4,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 
 /**
- * 悬停预览开关默认关 + 左半触发（#1852 / D7 / S-4）。
+ * 悬停预览开关默认关 + 右 1/3 触发（#1852 / D7 / S-4；触发区改右 1/3 #1993）。
  *
  * 走 e2e/mocks/tauri-mock.js：save_config 把整份配置写进 localStorage.__mock_config，
  * load_config 原样返回，因此「设置开启 → 重启 → 仍生效」可真实往返。
@@ -12,8 +12,8 @@ import { execFileSync } from "node:child_process";
  *
  * 验收（票面）：
  * - 默认（未开启）时，指针在结果行任意位置都不弹预览卡。
- * - 开启后，指针在结果行左半（x < 行宽 50%）弹预览卡；右半不弹。
- * - 关闭开关后，左半也不再弹卡（取消后无残留预览卡）。
+ * - 开启后，指针在结果行右 1/3（x ≥ 行宽 2/3）弹预览卡；左 2/3 不弹。
+ * - 关闭开关后，右 1/3 也不再弹卡（取消后无残留预览卡）。
  */
 
 const ART = path.resolve(process.cwd(), ".artifacts/1852");
@@ -48,9 +48,11 @@ function shot(page: Page, name: string, state: string): Promise<string> {
   });
 }
 
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
-  await page.goto("http://localhost:1424", { waitUntil: "networkidle" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
 }
 
@@ -117,7 +119,7 @@ async function setHoverPreview(page: Page, on: boolean): Promise<void> {
   }
 }
 
-/** 结果行几何：返回行 box 与左半/右半代表点（真实指针移动用）。 */
+/** 结果行几何：返回行 box 与左 2/3 / 右 1/3 代表点（真实指针移动用）。 */
 async function rowPoints(page: Page): Promise<{
   left: { x: number; y: number };
   right: { x: number; y: number };
@@ -132,6 +134,11 @@ async function rowPoints(page: Page): Promise<{
     right: { x: box.x + box.width * 0.75, y: box.y + box.height / 2 },
     mid,
   };
+}
+
+/** 右 1/3 触发阈值：x ≥ 行宽 2/3。 */
+function rightThirdX(box: { x: number; width: number }): number {
+  return box.x + box.width * (2 / 3);
 }
 
 async function storedHoverPreview(
@@ -169,7 +176,7 @@ test("默认关：指针在结果行左半与右半都不弹预览卡", async ({
   expect(await storedHoverPreview(page)).toBeFalsy();
 });
 
-test("设置开启后：指针在左半弹预览卡，右半不弹", async ({ page }) => {
+test("设置开启后：指针在右 1/3 弹预览卡，左 2/3 不弹", async ({ page }) => {
   await openSettings(page);
   await setHoverPreview(page, true);
   await expect.poll(() => storedHoverPreview(page)).toBe(true);
@@ -179,17 +186,19 @@ test("设置开启后：指针在左半弹预览卡，右半不弹", async ({ pa
   const card = page.locator('[data-testid="search-float-hover-card"]');
   const pts = await rowPoints(page);
 
-  await page.mouse.move(pts.left.x, pts.left.y);
+  await page.mouse.move(pts.right.x, pts.right.y);
   await expect(card).toBeVisible();
   await expect(card).toContainText("L1 · 标题");
-  await shot(page, "02-on-left-card", "on-left-card");
+  await shot(page, "02-on-right-card", "on-right-card");
 
-  await page.mouse.move(pts.right.x, pts.right.y);
+  await page.mouse.move(pts.left.x, pts.left.y);
   await expect(card).toHaveCount(0);
-  await shot(page, "02-on-right-no-card", "on-right-no-card");
+  await shot(page, "02-on-left-no-card", "on-left-no-card");
 });
 
-test("开启后右半不弹、移回左半重新弹（同一行内左右切换）", async ({ page }) => {
+test("开启后左 2/3 不弹、移回右 1/3 重新弹（同一行内左右切换）", async ({
+  page,
+}) => {
   await openSettings(page);
   await setHoverPreview(page, true);
   await closeSettings(page);
@@ -198,16 +207,16 @@ test("开启后右半不弹、移回左半重新弹（同一行内左右切换�
   const card = page.locator('[data-testid="search-float-hover-card"]');
   const pts = await rowPoints(page);
 
-  await page.mouse.move(pts.left.x, pts.left.y);
-  await expect(card).toBeVisible();
   await page.mouse.move(pts.right.x, pts.right.y);
-  await expect(card).toHaveCount(0);
-  await page.mouse.move(pts.left.x, pts.left.y);
   await expect(card).toBeVisible();
-  await shot(page, "03-left-right-left", "left-right-left");
+  await page.mouse.move(pts.left.x, pts.left.y);
+  await expect(card).toHaveCount(0);
+  await page.mouse.move(pts.right.x, pts.right.y);
+  await expect(card).toBeVisible();
+  await shot(page, "03-right-left-right", "right-left-right");
 });
 
-test("开启后：左半到右半连续移动跨过 50% 瞬间关卡（真机残留守卫）", async ({
+test("开启后：左 2/3 到右 1/3 连续移动跨过 2/3 瞬间开卡（真机残留守卫）", async ({
   page,
 }) => {
   await openSettings(page);
@@ -220,19 +229,19 @@ test("开启后：左半到右半连续移动跨过 50% 瞬间关卡（真机残
   const box = await row.boundingBox();
   if (!box) throw new Error("结果行未布局");
   const y = box.y + box.height / 2;
-  const mid = box.x + box.width / 2;
+  const threshold = rightThirdX(box);
 
   await page.mouse.move(box.x + box.width * 0.25, y);
-  await expect(card).toBeVisible();
-  // 连续两步跨过 50%：第一步仍在左半，第二步到右半。
-  await page.mouse.move(mid - 2, y);
-  await expect(card).toBeVisible();
-  await page.mouse.move(mid + 2, y);
   await expect(card).toHaveCount(0);
-  await shot(page, "05-cross-mid-closes", "cross-mid-closes");
+  // 连续两步跨过 2/3：第一步仍在左 2/3，第二步进右 1/3。
+  await page.mouse.move(threshold - 2, y);
+  await expect(card).toHaveCount(0);
+  await page.mouse.move(threshold + 2, y);
+  await expect(card).toBeVisible();
+  await shot(page, "05-cross-threshold-opens", "cross-threshold-opens");
 });
 
-test("开启后：指针从行外直接进入右半不挂卡，再入左半正常弹卡", async ({
+test("开启后：指针从行外直接进入左 2/3 不挂卡，再入右 1/3 正常弹卡", async ({
   page,
 }) => {
   await openSettings(page);
@@ -246,20 +255,20 @@ test("开启后：指针从行外直接进入右半不挂卡，再入左半正�
   if (!box) throw new Error("结果行未布局");
   const y = box.y + box.height / 2;
 
-  // 先移到行外（指针不在任何结果行上），再一步跨进右半——mouseenter 落在右半。
+  // 先移到行外（指针不在任何结果行上），再一步跨进左 2/3——mouseenter 落在左 2/3。
   await page.mouse.move(box.x - 200, y);
   await expect(card).toHaveCount(0);
-  await page.mouse.move(box.x + box.width * 0.75, y);
-  await expect(card).toHaveCount(0);
-  await shot(page, "06-enter-right-no-card", "enter-right-no-card");
-
-  // 同一行内移到左半：enter/move 判定正确，卡照常唤出。
   await page.mouse.move(box.x + box.width * 0.25, y);
+  await expect(card).toHaveCount(0);
+  await shot(page, "06-enter-left-no-card", "enter-left-no-card");
+
+  // 同一行内移到右 1/3：enter/move 判定正确，卡照常唤出。
+  await page.mouse.move(box.x + box.width * 0.75, y);
   await expect(card).toBeVisible();
-  await shot(page, "06-enter-left-card", "enter-left-card");
+  await shot(page, "06-enter-right-card", "enter-right-card");
 });
 
-test("关闭开关后：左半不再弹、无残留预览卡", async ({ page }) => {
+test("关闭开关后：右 1/3 不再弹、无残留预览卡", async ({ page }) => {
   await openSettings(page);
   await setHoverPreview(page, true);
   await closeSettings(page);
@@ -268,7 +277,7 @@ test("关闭开关后：左半不再弹、无残留预览卡", async ({ page }) 
   const card = page.locator('[data-testid="search-float-hover-card"]');
   const pts = await rowPoints(page);
 
-  await page.mouse.move(pts.left.x, pts.left.y);
+  await page.mouse.move(pts.right.x, pts.right.y);
   await expect(card).toBeVisible();
 
   // 关开关（浮窗仍在后台打开）
@@ -281,9 +290,9 @@ test("关闭开关后：左半不再弹、无残留预览卡", async ({ page }) 
   await expect(card).toHaveCount(0);
   await shot(page, "04-off-no-residual", "off-no-residual");
 
-  // 左半重新悬停也不弹
-  await page.mouse.move(pts.right.x, pts.right.y);
+  // 右 1/3 重新悬停也不弹
   await page.mouse.move(pts.left.x, pts.left.y);
+  await page.mouse.move(pts.right.x, pts.right.y);
   await expect(card).toHaveCount(0);
-  await shot(page, "04-off-left-no-card", "off-left-no-card");
+  await shot(page, "04-off-right-no-card", "off-right-no-card");
 });
