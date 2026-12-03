@@ -1903,7 +1903,7 @@ store 内容快照 SHALL 采用 300ms 防抖 + 2000ms 截止；`dirty` SHALL 在
 
 ### Requirement: E-45 列表层级缩进与编号一致性
 
-列表 Tab/Shift-Tab SHALL 按当前 marker 宽度递进/回退，非列表行 SHALL 保持默认行为。深度上限 SHALL 为 6。空项回车 SHALL 三态判定：空项且有子项 → 退一层；空项且无子项 → 退出列表；非空项 → 同级新项。有序列表编号 SHALL 在编辑态按同级序号计算显示，并在列表结构变化（回车、缩进、删除、转换）时同步重写源码字面量，使编辑态与预览一致。
+列表 Tab/Shift-Tab SHALL 按当前 marker 宽度递进/回退，非列表行 SHALL 保持默认行为。深度上限 SHALL 为 6。空项回车 SHALL 三态判定：空项且有子项 → 退一层；空项且无子项 → 退出列表；非空项 → 同级新项。有序列表编号 SHALL 在编辑态按**块树兄弟序列**计算显示（run 起点 + 显式 seq），并在列表结构变化（回车、缩进、删除、转换）时同步重写源码字面量，使编辑态与预览一致。嵌套深度 SHALL 从块树的父子关系推导，行首缩进量仅作为建树输入之一。
 
 #### Scenario: 缩进到第六层
 
@@ -1922,7 +1922,7 @@ store 内容快照 SHALL 采用 300ms 防抖 + 2000ms 截止；`dirty` SHALL 在
 
 ### Requirement: E-46 分栏编辑防双活与 stale 提交
 
-分栏单元格的编辑窗口与宿主 SHALL NOT 同时接收输入：存在 `.cm-column-editor` 时 SHALL 冻结该分栏 widget 的销毁/重建，关闭后 SHALL 强制刷新一次。`commit` SHALL 用围栏首行内容或 `cols:` 属性串匹配目标栏，SHALL NOT 只依赖打开时的 `from` 偏移；匹配失败 SHALL 把 textarea 文本回填宿主并 toast 提示，SHALL NOT 静默丢弃。
+分栏单元格的编辑窗口与宿主 SHALL NOT 同时接收输入：存在 `.cm-column-editor` 时 SHALL 冻结该分栏 widget 的销毁/重建，关闭后 SHALL 强制刷新一次。`commit` SHALL 用围栏首行内容 + 列数 + 各栏块内容指纹（由块树导出）匹配目标栏，SHALL NOT 只依赖打开时的 `from` 偏移；匹配失败 SHALL 把 textarea 文本回填宿主并 toast 提示，SHALL NOT 静默丢弃。分栏每栏内容 SHALL 由块树块级切分确定；栏内块渲染 SHALL 复用正文/预览同一渲染语言；编辑态与预览态的列归属 SHALL 一致。嵌套 `:::` 围栏 SHALL 被显式处理，SHALL NOT 静默失效。
 
 #### Scenario: 编辑期间位移不丢字
 
@@ -2521,4 +2521,28 @@ emoji 取色器 SHALL 使用仓库内置全量 emoji 库（1578 条、7 分类�
 
 - **WHEN** 带 `emoji=` 的块执行随机改色
 - **THEN** 首行 SHALL 保留原 `emoji` 值
+
+### Requirement: E-51 分栏与嵌套的块树单一真相源
+
+分栏与列表嵌套 SHALL 由同一份派生块树（文本 → 树 → 渲染/结构编辑 → 序列化回文本）驱动，SHALL NOT 维护两套独立的解析/渲染真相源。块树核心 SHALL 为纯函数、无 DOM 依赖，可被单元测试与随机文本 property/fuzz 测试覆盖。
+
+- 列表嵌套深度、有序编号、项目符号样式 SHALL 从块树的兄弟/父子关系推导，SHALL NOT 仅由行首缩进量 `indentLen / 2` 推导。
+- 分栏的每栏内容 SHALL 由围栏内顶层块切分确定（块级切分），SHALL NOT 以空行正则把代码块/表格/多行结构从内部切断。
+- 容器内块（分栏/表格单元格/高亮块）与正文、预览 SHALL 使用同一块渲染语言渲染，SHALL NOT 退化为仅识别标题/列表/行内的逐行孪生。
+- 结构操作（列表缩进/反缩进/分裂/合并、加栏/删栏/比例归一）SHALL 收敛到块树核心，SHALL NOT 在每个装饰/输入调用点各自打补丁。
+
+#### Scenario: 列表深度来自树而非缩进量
+
+- **WHEN** 文档中一个列表项通过合法缩进成为另一列表项的子项（即使缩进宽度不是 2 的整数倍语义层）
+- **THEN** 编辑态该子项 SHALL 显示为更深一层（项目符号与左缩进随深度变化），编辑态与预览态的嵌套层数 SHALL 一致
+
+#### Scenario: 分栏单元按块切分
+
+- **WHEN** 一个分栏围栏内含一个跨多行（含内部空行）的围栏代码块或表格
+- **THEN** 该代码块/表格 SHALL 被识别为**一个**单元，SHALL NOT 因内部空行被切成多个单元、串到相邻栏
+
+#### Scenario: 容器内多格式一致
+
+- **WHEN** 用户在分栏或表格单元格内输入标题、列表、代码块、表格等块级内容
+- **THEN** 编辑态与预览态 SHALL 以一致的块样式渲染，SHALL NOT 出现源码格式残留或格式错乱
 

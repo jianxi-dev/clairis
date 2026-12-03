@@ -117,6 +117,7 @@ openspec status --change <name>   # 单个变更工件完成度
 - 编辑表面域（`editor-surface-batch26`，#1981）：6/6 change 子票合并（PR #2000/#2003/#2006/#2007/#2008）+ 同批缺陷线 7 张（#1982–#1987、#1841、#1998）；主 spec +4（search-replace-float S-1 撤销右栏停靠/S-3 高度内容驱动+空态收缩/S-4 悬停右 1/3+重开清空；capture D-1 可拖拽宽高+随窗格自适应+列表跟随），先红后绿 e2e + state-coverage 验收；已归档 `openspec/changes/archive/2026-12-03-editor-surface-batch26`
 - 编辑表面域（`editor-surface-batch27`，#2015）：3/3 change 子票合并（PR #2026 大纲拖拽高度+w/sw 把手 / #2028 命中高亮实底 / #2027 表格内高亮 / #2029 预览态高亮）+ 同批缺陷线 2 张（#2021 拖动禁选 / #2020 双击收起回归）；主 spec +3（capture D-1 拖拽态高度上限+左缘把手+拖高不越界；search-replace-float S-7 正文命中持久高亮新增 + S-3 命中高亮实底/表格内命中修订；reading 预览态正文命中高亮新增），四件套 + 26 条 e2e 全绿；已归档 `openspec/changes/archive/2026-12-03-editor-surface-batch27`
 - 编辑表面域（`editor-surface-batch28`，#2046）：4/4 change 子票合并（PR #2064 大纲层级折叠 / #2056 大纲宽高上限持久化 / #2062 搜索浮窗宽度持久化 / #2053 结果行去序位）；主 spec +2（capture D-1 尺寸持久化+层级折叠；search-replace-float S-1 宽度持久化 + S-3 去序位），四件套 + e2e 全绿；已归档 `openspec/changes/archive/2026-12-03-editor-surface-batch28`
+- 编辑域（`editor-block-tree`，#2055）：4/4 票合并（PR #2063 纯函数块树核心 / #2066 列表嵌套走块树 / #2067 分栏走块树 + 单一渲染源 / #2060 集成验证）；主 spec +1（editing E-51 块树单一真相源）~2（E-45 树推导深度与编号、E-46 块级单元+单一渲染）；块树核心无 DOM、200 篇随机文本 property/fuzz；tsc/eslint/单测 2647 / e2e（列表 3 + 分栏 2）全绿，CI（verify/e2e-smoke/rust-tests）全绿；已归档 `openspec/changes/archive/2026-12-03-editor-block-tree`
 
 ## 逐域状态
 
@@ -279,6 +280,10 @@ openspec status --change <name>   # 单个变更工件完成度
 | E-28 | 轮盘历史剪切与颜色二级透明项可辨识 | ✅ | change `ui-polish-batch15`（归档 2026-11-12，PR #686） |
 | 缺陷修复 | 大纲缩放拖拽期间禁用文本选择（pointerup 恢复），不再误选中文档文字（#2016） | ✅ | change `editor-surface-batch27` 缺陷线（PR #2021） |
 | 缺陷修复 | 搜索浮窗 resize 后双击标题栏仍能收起内容区（收起态高度回自适应，展开恢复拖拽尺寸，#2017） | ✅ | change `editor-surface-batch27` 缺陷线（PR #2020） |
+
+| E-45 修订（块树） | 列表层级缩进与编号一致性：Tab/Shift-Tab 按 marker 宽度递进/回退，深度由块树推导（封顶 6），三态空项回车，编号随结构重算 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2066） |
+| E-46 修订（块树） | 分栏编辑防双活与 stale：单元格块级切分、栏内多格式复用预览渲染、编辑/预览列归属一致 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2067） |
+| E-51 块树单一真相源 | 分栏与列表嵌套由同一派生块树驱动（无 DOM、可单测+fuzz），替代两套渲染真相源 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2063） |
 
 ### doc-property-panel（12）
 
