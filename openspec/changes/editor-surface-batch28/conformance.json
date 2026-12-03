@@ -1,0 +1,156 @@
+{
+  "change": "editor-surface-batch28",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "大纲层级折叠（#1）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "hover 有子级的标题层级徽标（如 H2）时徽标切换为折叠箭头 ▼",
+          "kind": "state-machine",
+          "assert": "'徽标文本/图标变为 ▼（或 data-collapsed 标记）'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "无子级的标题不显示折叠箭头",
+          "kind": "exact",
+          "assert": "'无子级项无箭头节点'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "点击折叠箭头后该标题的子级被隐藏",
+          "kind": "state-machine",
+          "assert": "'子级节点数 = 0'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "再次点击展开恢复",
+          "kind": "state-machine",
+          "assert": "'子级节点数恢复为原值'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-1.5",
+          "claim": "折叠态不持久：重开面板恢复全展开",
+          "kind": "state-machine",
+          "assert": "'重开后全部子级节点可见'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-1.6",
+          "claim": "折叠仅作用于列表层，文档正文未被修改",
+          "kind": "exact",
+          "assert": "'文档正文文本严格相等'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-1.7",
+          "claim": "当前标题落在隐藏子级时列表跟随定位到最近可见祖先",
+          "kind": "state-machine",
+          "assert": "'跟随高亮项为可见祖先且在列表可视区内'",
+          "source": "spec:capture:D-1"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "大纲尺寸持久化（#2）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "拖宽 / 拖高后关闭重开，面板宽度沿用保存值（非默认 240）",
+          "kind": "state-machine",
+          "assert": "'宽度 = 保存值（±2px）'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "重开后高度上限沿用保存值（非默认 420）",
+          "kind": "state-machine",
+          "assert": "'max-height = 保存上限'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "内容不足保存上限时面板高度自动收缩",
+          "kind": "state-machine",
+          "assert": "'面板高度 = 内容高（< 上限）'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "窗格变矮时面板高度收缩到窗格可用高，不溢出",
+          "kind": "state-machine",
+          "assert": "'面板底缘 ≤ 窗格底缘'",
+          "source": "spec:capture:D-1"
+        },
+        {
+          "id": "A-2.5",
+          "claim": "缺省配置（老用户无此键）回落默认 240 / 420，行为与现状一致",
+          "kind": "exact",
+          "assert": "'宽度 = 240 且上限 = 420'",
+          "source": "spec:capture:D-1"
+        },
+        {
+          "id": "A-2.6",
+          "claim": "越界配置值被拒绝且零写盘",
+          "kind": "exact",
+          "assert": "'validate_config 拒绝；user 层字节不变'",
+          "source": "spec:capture:D-1"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "搜索浮窗宽度持久化（#3）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "拖宽到 420 后关闭重开，浮窗宽度 = 420（非默认 300）",
+          "kind": "state-machine",
+          "assert": "'宽度 = 420（±2px，受可用宽钳制）'",
+          "source": "issue#2046"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "窄窗打开浮窗宽度受可用宽钳制，不横向溢出",
+          "kind": "state-machine",
+          "assert": "'浮窗宽度 ≤ 可用宽 - 边距；页面横向溢出 = 0'",
+          "source": "spec:search-replace-float:S-1"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "高度仍内容驱动（#1992 语义不变）",
+          "kind": "exact",
+          "assert": "'空查询面板高度 < 有结果时高度'",
+          "source": "spec:search-replace-float:S-3"
+        },
+        {
+          "id": "A-3.4",
+          "claim": "重开浮窗仍清关键词（#1994 语义不变）",
+          "kind": "exact",
+          "assert": "'重开后输入框为空、结果区 0 节点'",
+          "source": "spec:search-replace-float:S-4"
+        },
+        {
+          "id": "A-3.5",
+          "claim": "缺省配置回落默认 300，行为与现状一致",
+          "kind": "exact",
+          "assert": "'宽度 = min(300, 可用宽 - 48)'",
+          "source": "spec:search-replace-float:S-1"
+        },
+        {
+          "id": "A-3.6",
+          "claim": "越界配置值被拒绝且零写盘",
+          "kind": "exact",
+          "assert": "'validate_config 拒绝；user 层字节不变'",
+          "source": "spec:search-replace-float:S-1"
+        }
+      ]
+    }
+  ]
+}
