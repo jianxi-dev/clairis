@@ -365,6 +365,12 @@ export default function SearchReplacePanel({
   if (wasOpen !== open) {
     setWasOpen(open);
     if (open) {
+      // 重开即清关键词（#1994）：输入框为空、结果区 0 节点、正文高亮随 query
+      // 清空由 #1841 的 effect 自动清除。prevQuery 同步清空，避免下一渲染
+      // 被 `prevQuery !== query` 分支用旧值回写。位置（placement）与尺寸
+      // （sessionHeight 除外——既有「重开回自适应」语义）不动。
+      setQuery("");
+      setPrevQuery("");
       setHover(null);
       setHoverPos(null);
       setSelected(0);
