@@ -164,6 +164,10 @@ export interface AppConfig {
   paneMode?: "simple" | "standard" | "hardcore";
   /** 窗格预设·关爱界面（pane-presets-v1 / CF-8）；缺省回落 medium */
   paneScale?: "small" | "medium" | "large";
+  /** 大纲面板宽度（editor-surface-batch28 / B.1，px，160–600）；缺省回落 240 */
+  outlineW?: number | null;
+  /** 大纲面板高度上限（editor-surface-batch28 / B.1，px，120–1200）；缺省回落 420 */
+  outlineMaxH?: number | null;
 }
 
 export type Theme = "system" | "light" | "dark" | "warm";

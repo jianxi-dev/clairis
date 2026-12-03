@@ -76,6 +76,8 @@ interface RustAppConfig {
   targetLang: string | null;
   theme: string | null;
   mediaTheme?: string | null;
+  outlineW?: number | null;
+  outlineMaxH?: number | null;
   aiConfirmDensity: string | null;
   iconLabel: string | null;
   sidebarLeftVisible: boolean | null;
@@ -415,6 +417,8 @@ export async function saveAppConfig(): Promise<void> {
     targetLang: es.config.langPair?.target ?? null,
     theme: es.config.theme ?? null,
     mediaTheme: es.config.mediaTheme ?? null,
+    outlineW: es.config.outlineW ?? null,
+    outlineMaxH: es.config.outlineMaxH ?? null,
     aiConfirmDensity: es.config.aiConfirmDensity ?? null,
     iconLabel: es.config.iconLabel ?? null,
     sidebarLeftVisible: es.config.sidebarLeftVisible ?? null,
@@ -618,6 +622,22 @@ export function normalizeMediaTheme(
   return raw === "follow" ? "follow" : "dark";
 }
 
+/** 大纲宽度（editor-surface-batch28 / B.1）：有限数且落在 [160,600] 才有效，否则回落 null。 */
+export function normalizeOutlineW(raw: number | null | undefined): number | null {
+  if (raw == null || !Number.isFinite(raw)) return null;
+  if (raw < 160 || raw > 600) return null;
+  return raw;
+}
+
+/** 大纲高度上限（editor-surface-batch28 / B.1）：有限数且落在 [120,1200] 才有效，否则回落 null。 */
+export function normalizeOutlineMaxH(
+  raw: number | null | undefined,
+): number | null {
+  if (raw == null || !Number.isFinite(raw)) return null;
+  if (raw < 120 || raw > 1200) return null;
+  return raw;
+}
+
 /**
  * 提示时长（ui-polish-batch15 4.1）：有限数、0.1–10、1 位小数才有效，
  * 其余（含缺失）一律回落 null，消费端按默认 3 秒处理。
@@ -704,6 +724,8 @@ export function applyRustConfig(raw: RustAppConfig): void {
     },
     theme: (raw.theme as Theme) ?? "system",
     mediaTheme: normalizeMediaTheme(raw.mediaTheme),
+    outlineW: normalizeOutlineW(raw.outlineW),
+    outlineMaxH: normalizeOutlineMaxH(raw.outlineMaxH),
     aiConfirmDensity:
       (raw.aiConfirmDensity as AppConfig["aiConfirmDensity"]) ??
       "session-silent",
@@ -897,6 +919,8 @@ export function useConfig() {
         langPair: { source: "en", target: "zh-CN" },
         theme: "system",
         mediaTheme: "dark",
+        outlineW: null,
+        outlineMaxH: null,
         aiConfirmDensity: "session-silent",
         sidebarLeftVisible: true,
         sidebarRightVisible: false,

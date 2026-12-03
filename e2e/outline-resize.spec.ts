@@ -297,12 +297,13 @@ test.describe("大纲面板拖拽缩放（#1989）", () => {
       .poll(async () => (await panelSize(menu)).w, { timeout: 3000 })
       .toBeGreaterThan(initial.w + 30);
 
-    // 关闭（Esc）后重开：回到默认宽度。
+    // 关闭（Esc）后重开：宽度沿用拖拽后的值（batch28 / B.1 起持久化）。
+    const resized = (await panelSize(menu)).w;
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     const reopened = await openPanel(page);
     const fresh = await panelSize(reopened);
-    expect(Math.abs(fresh.w - initial.w)).toBeLessThanOrEqual(1);
+    expect(Math.abs(fresh.w - resized)).toBeLessThanOrEqual(1);
   });
 });
 
@@ -401,7 +402,7 @@ test.describe("大纲拖拽高度生效 + w/sw 把手（#2022 / batch27 A.1）",
     await boot(page, SMALL_DOC);
     const menu = await openPanel(page);
     const initial = await panelSize(menu);
-    const initialLeft = await panelLeft(menu);
+    const initialRight = (await panelLeft(menu)) + initial.w;
 
     // 拖左缘放大。
     const wHandle = page.locator('[data-testid="outline-resize-w"]');
@@ -417,13 +418,224 @@ test.describe("大纲拖拽高度生效 + w/sw 把手（#2022 / batch27 A.1）",
       .poll(async () => (await panelSize(menu)).w, { timeout: 3000 })
       .toBeGreaterThan(initial.w + 25);
 
-    // 关闭（Esc）后重开：宽度与左缘位置都回默认。
+    // 关闭（Esc）后重开：宽度沿用拖拽后的值；右缘锚死（x 偏移不持久，回到贴右缘）。
+    const resized = (await panelSize(menu)).w;
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     const reopened = await openPanel(page);
     const fresh = await panelSize(reopened);
-    const freshLeft = await panelLeft(reopened);
-    expect(Math.abs(fresh.w - initial.w)).toBeLessThanOrEqual(1);
-    expect(Math.abs(freshLeft - initialLeft)).toBeLessThanOrEqual(1);
+    const freshRight = (await panelLeft(reopened)) + fresh.w;
+    expect(Math.abs(fresh.w - resized)).toBeLessThanOrEqual(1);
+    expect(Math.abs(freshRight - initialRight)).toBeLessThanOrEqual(1);
+  });
+});
+
+test.describe("大纲尺寸落配置持久化（batch28 / B.1）", () => {
+  /** 读持久化配置里的 outlineW / outlineMaxH（mock 落 localStorage）。 */
+  function storedOutline(page: Page) {
+    return page.evaluate(() => {
+      const raw = localStorage.getItem("__mock_config");
+      if (!raw) return { outlineW: undefined, outlineMaxH: undefined };
+      const cfg = JSON.parse(raw) as Record<string, unknown>;
+      return {
+        outlineW: typeof cfg.outlineW === "number" ? cfg.outlineW : undefined,
+        outlineMaxH:
+          typeof cfg.outlineMaxH === "number" ? cfg.outlineMaxH : undefined,
+      };
+    });
+  }
+
+  /** 拖右缘改宽（落定即写配置）。 */
+  async function dragWidth(page: Page, delta: number) {
+    const handle = page.locator('[data-testid="outline-resize-e"]');
+    const hb = await handle.boundingBox();
+    if (!hb) throw new Error("右缘把手无边界");
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + hb.width / 2 + delta, hb.y + hb.height / 2, {
+      steps: 5,
+    });
+    await page.mouse.up();
+  }
+
+  /** 拖下缘改高（落定即写配置）。 */
+  async function dragHeight(page: Page, delta: number) {
+    const handle = page.locator('[data-testid="outline-resize-s"]');
+    const hb = await handle.boundingBox();
+    if (!hb) throw new Error("下缘把手无边界");
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 + delta, {
+      steps: 5,
+    });
+    await page.mouse.up();
+  }
+
+  test("拖宽 / 拖高落盘，重载后沿用保存值", async ({ page }) => {
+    await boot(page, SMALL_DOC);
+    const menu = await openPanel(page);
+    const before = await panelSize(menu);
+
+    await dragWidth(page, 80);
+    await expect
+      .poll(async () => (await panelSize(menu)).w, { timeout: 3000 })
+      .toBeGreaterThan(before.w + 40);
+    await dragHeight(page, 120);
+    await expect
+      .poll(async () => (await panelSize(menu)).h, { timeout: 3000 })
+      .toBeGreaterThan(before.h + 60);
+
+    // 拖拽落定 → scheduleSave 防抖 500ms 后落盘。
+    await expect
+      .poll(async () => (await storedOutline(page)).outlineW, { timeout: 4000 })
+      .toBeGreaterThan(before.w + 40);
+    const stored = await storedOutline(page);
+    expect(stored.outlineMaxH).toBeGreaterThan(before.h + 60);
+
+    // 重载后 mock 的 load_config 从 localStorage 回读保存档，宽度沿用。
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+    await page.evaluate((body) => {
+      (window as unknown as Record<string, any>).__biaoyue_openFile__(
+        "/tmp/outline-resize.md",
+        body,
+        "outline-resize.md",
+      );
+      (window as unknown as Record<string, any>).__biaoyue_store__
+        .getState()
+        .setEditorMode("edit");
+    }, SMALL_DOC);
+    await page.locator(".cm-content").waitFor({ timeout: 10000 });
+    await page.waitForTimeout(400);
+    const reopened = await openPanel(page);
+    const fresh = await panelSize(reopened);
+    expect(Math.abs(fresh.w - (stored.outlineW as number))).toBeLessThanOrEqual(1);
+    expect(fresh.w).not.toBe(240);
+  });
+
+  test("拖高落盘后重载：高度上限沿用（内容多于上限时贴上限）", async ({
+    page,
+  }) => {
+    await boot(page);
+    const menu = await openPanel(page);
+    const before = await panelSize(menu);
+
+    // 用内容较多的 DOC：拖高到超过默认 420 后落盘。
+    await dragHeight(page, 160);
+    await expect
+      .poll(async () => (await panelSize(menu)).h, { timeout: 3000 })
+      .toBeGreaterThan(420);
+    await expect
+      .poll(async () => (await storedOutline(page)).outlineMaxH, { timeout: 4000 })
+      .toBeGreaterThan(420);
+    const stored = await storedOutline(page);
+
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+    await page.evaluate((body) => {
+      (window as unknown as Record<string, any>).__biaoyue_openFile__(
+        "/tmp/outline-resize.md",
+        body,
+        "outline-resize.md",
+      );
+      (window as unknown as Record<string, any>).__biaoyue_store__
+        .getState()
+        .setEditorMode("edit");
+    }, DOC);
+    await page.locator(".cm-content").waitFor({ timeout: 10000 });
+    await page.waitForTimeout(400);
+    const reopened = await openPanel(page);
+    const maxH = await reopened.evaluate(
+      (el) => parseFloat(getComputedStyle(el).maxHeight),
+    );
+    expect(Math.abs(maxH - (stored.outlineMaxH as number))).toBeLessThanOrEqual(1);
+    expect(maxH).toBeGreaterThan(420);
+  });
+
+  test("内容不足时按保存上限收缩（无空壳）", async ({ page }) => {
+    await boot(page, SMALL_DOC);
+    const menu = await openPanel(page);
+    const before = await panelSize(menu);
+
+    // 拖高到 300 后落盘，再换一份内容更少的文档：高度应收缩到内容高（< 300）。
+    await dragHeight(page, 120);
+    await expect
+      .poll(async () => (await panelSize(menu)).h, { timeout: 3000 })
+      .toBeGreaterThan(before.h + 60);
+    await expect
+      .poll(async () => (await storedOutline(page)).outlineMaxH, { timeout: 4000 })
+      .toBeGreaterThan(before.h + 60);
+
+    const tiny = ["# 唯一标题", "", "正文。", ""].join("\n");
+    await page.evaluate((body) => {
+      const win = window as unknown as Record<string, any>;
+      win.__biaoyue_openFile__("/tmp/outline-tiny.md", body, "outline-tiny.md");
+      win.__biaoyue_store__.getState().setEditorMode("edit");
+    }, tiny);
+    await page.locator(".cm-content").waitFor({ timeout: 10000 });
+    await page.waitForTimeout(300);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    const reopened = await openPanel(page);
+    const h = (await panelSize(reopened)).h;
+    const stored = await storedOutline(page);
+    expect(h).toBeLessThan((stored.outlineMaxH as number) - 20);
+    expect(h).toBeGreaterThan(0);
+  });
+
+  test("窄窗：保存的宽度不横向溢出窗格", async ({ page }) => {
+    await boot(page, SMALL_DOC);
+    const menu = await openPanel(page);
+    await dragWidth(page, 120);
+    await expect
+      .poll(async () => (await panelSize(menu)).w, { timeout: 3000 })
+      .toBeGreaterThan(300);
+    await expect
+      .poll(async () => (await storedOutline(page)).outlineW, { timeout: 4000 })
+      .toBeGreaterThan(300);
+
+    // 视口收窄后重载：面板右缘不得越过窗格右缘。
+    await page.setViewportSize({ width: 520, height: 700 });
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+    await page.evaluate((body) => {
+      const win = window as unknown as Record<string, any>;
+      win.__biaoyue_openFile__(
+        "/tmp/outline-resize.md",
+        body,
+        "outline-resize.md",
+      );
+      win.__biaoyue_store__.getState().setEditorMode("edit");
+    }, SMALL_DOC);
+    await page.locator(".cm-content").waitFor({ timeout: 10000 });
+    await page.waitForTimeout(400);
+    const reopened = await openPanel(page);
+    const geo = await reopened.evaluate((el) => {
+      const root = el.closest(".biaoyue-outline") as HTMLElement | null;
+      const pane = root?.parentElement as HTMLElement | null;
+      const r = el.getBoundingClientRect();
+      const p = pane?.getBoundingClientRect();
+      return { right: r.right, paneRight: p?.right ?? null, w: r.width };
+    });
+    expect(geo.paneRight).not.toBeNull();
+    expect(geo.right).toBeLessThanOrEqual((geo.paneRight as number) + 1);
+  });
+
+  test("缺省配置（老用户）：宽度 240、高度上限 420，行为与现状一致", async ({
+    page,
+  }) => {
+    await boot(page, SMALL_DOC);
+    const menu = await openPanel(page);
+    const size = await panelSize(menu);
+    expect(Math.abs(size.w - 240)).toBeLessThanOrEqual(1);
+    const maxH = await menu.evaluate(
+      (el) => parseFloat(getComputedStyle(el).maxHeight),
+    );
+    expect(maxH).toBeLessThanOrEqual(420);
+    expect(maxH).toBeGreaterThan(0);
+    // 未拖拽不落盘新字段。
+    const stored = await storedOutline(page);
+    expect(stored.outlineW ?? null).toBeNull();
+    expect(stored.outlineMaxH ?? null).toBeNull();
   });
 });
