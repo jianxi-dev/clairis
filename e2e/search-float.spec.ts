@@ -2685,6 +2685,10 @@ test("#1118 关开浮窗后首次悬停即出全文预览卡（A-4.1）", async 
   await page.keyboard.press("Meta+f");
   await expect(float).toBeVisible();
 
+  // #1994：重开即清关键词，结果行为空；重新输入后才有行可悬停。
+  await page.locator('[data-testid="search-float-input"]').fill("属性");
+  await expect(page.locator('[data-testid="search-float-hit"]')).toHaveCount(3);
+
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await hoverRowRightThird(
     page,

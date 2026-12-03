@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "with-query",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1994-reopen/.artifacts/1994/01-with-query.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:55:03Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "closed",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1994-reopen/.artifacts/1994/02-closed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:55:03Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "reopened-cleared",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1994-reopen/.artifacts/1994/03-reopened-cleared.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:55:03Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "refilled",
+      "screenshot": "/Users/mason/ToHighs/clairis-wt-1994-reopen/.artifacts/1994/04-refilled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-03T03:55:03Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
