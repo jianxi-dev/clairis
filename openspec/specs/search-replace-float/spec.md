@@ -9,7 +9,7 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 浮窗 SHALL 只有**浮窗形态**一种：撤销原「右栏停靠态 / 拖到右缘吸附 / 拖离恢复」条款，浮窗拖到窗格右缘阈值内 SHALL NOT 吸附为右栏面板，SHALL NOT 出现右栏停靠态样式或 `data-search-float-form="right-dock"` 标记。
 
-默认宽度 SHALL 为现状的一半：由 `min(600px, calc(100% - 48px))` 改为约 `min(300px, calc(100% - 48px))`；窄窗继续按比例收缩，SHALL NOT 横向溢出。默认高度 SHALL 由内容驱动（见 S-3），空查询/无关键字时收缩为「输入行 + 分布条 + 状态栏」高度；默认位置居中，SHALL 可在设置中配置为左 / 中 / 右三档；拖拽后的位置与尺寸会话内优先（改设置即回默认），位置三档与尺寸/位置会话内优先语义保持不变。预览态为只读，替换能力 SHALL 仅在编辑/源码态可用。
+默认宽度 SHALL 为现状的一半：由 `min(600px, calc(100% - 48px))` 改为约 `min(300px, calc(100% - 48px))`；**宽度 SHALL 持久化保存（`searchFloatW`，默认 300），每次打开用保存宽度**，窄窗继续按比例收缩，SHALL NOT 横向溢出。默认高度 SHALL 由内容驱动（见 S-3），空查询/无关键字时收缩为「输入行 + 分布条 + 状态栏」高度；默认位置居中，SHALL 可在设置中配置为左 / 中 / 右三档；拖拽后的位置会话内优先（改设置即回默认），位置三档语义保持不变。预览态为只读，替换能力 SHALL 仅在编辑/源码态可用。
 
 **顶栏与输入区**：浮窗顶栏 SHALL 显示标题「搜索和替换」；关闭按钮 SHALL 位于顶栏最右侧，SHALL NOT 位于视图切换（替换 ⇄）图标之后。搜索输入框 SHALL 提供一键清空按钮，输入非空时可用，点击后 SHALL 清空关键词（不关闭浮窗）。
 
@@ -32,6 +32,11 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 - **WHEN** 用户在常规宽度窗口按 ⌘F
 - **THEN** 浮窗默认宽度 SHALL ≈ `min(300px, 可用宽 - 48px)`（即现状基准的一半，容差 ±2px）
+
+#### Scenario: 宽度持久化
+
+- **WHEN** 用户拖宽浮窗到 420 后关闭，再次按 ⌘F 打开
+- **THEN** 浮窗宽度 SHALL 为保存的 420（受可用宽钳制），SHALL NOT 回默认 300
 
 #### Scenario: 窄窗不溢出
 
@@ -69,7 +74,7 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 ### Requirement: S-3 结果列表与行尾快捷键
 
-结果列表 SHALL 为双行行：第一行定位（`L行号 · 块标题` + 序位 `1/7`，不使用「第/处」字样），第二行为约两行上下文片段（命中词高亮，超两行截断、随面板宽度换行）；**上下文片段与悬浮全文预览 SHALL 以预览态样式渲染（Markdown 渲染 / 高亮）**，加粗/斜体/行内代码按语义呈现，SHALL NOT 显示 `**`、`#`、`---`、围栏 ``` 等源码符号，标题语法 SHALL NOT 渲染为块级元素；命中高亮保留，其视觉语义 SHALL 取 `docs/design/system/spec.md` §6「搜索命中高亮」条款（实底高对比），SHALL NOT 使用半透明浅底。列表顶部 SHALL 显示命中分布条（点刻度跳转对应命中）。
+结果列表 SHALL 为双行行：第一行定位（`L行号 · 块标题`，不使用「第/处」字样），第二行为约两行上下文片段（命中词高亮，超两行截断、随面板宽度换行）；**上下文片段与悬浮全文预览 SHALL 以预览态样式渲染（Markdown 渲染 / 高亮）**，加粗/斜体/行内代码按语义呈现，SHALL NOT 显示 `**`、`#`、`---`、围栏 ``` 等源码符号，标题语法 SHALL NOT 渲染为块级元素；命中高亮保留，其视觉语义 SHALL 取 `docs/design/system/spec.md` §6「搜索命中高亮」条款（实底高对比），SHALL NOT 使用半透明浅底。列表顶部 SHALL 显示命中分布条（点刻度跳转对应命中）。
 
 **空查询与收起态**：查询为空 / 无关键字时 SHALL NOT 渲染结果区（结果区节点不存在），浮窗面板高度 SHALL 收缩为「输入行 + 分布条 + 状态栏」高度，SHALL NOT 保留固定高度空壳；查询非空时结果区 SHALL 显示。查询非空时用户双击标题栏 SHALL 把浮窗收起为「输入 + 命中分布条」态（结果区隐藏）；点击分布条刻度或重新输入关键词 SHALL 展开结果区。双击标题栏与拖动标题栏移动 SHALL 以 4px 阈值区分意图。
 

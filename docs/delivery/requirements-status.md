@@ -116,6 +116,7 @@ openspec status --change <name>   # 单个变更工件完成度
 - 配置/文件域（`media-player-theme-switch`，#1973）：2/2 票合并（PR #1977 配置与默认暗色 / #1978 设置开关），+2 requirement（configuration 媒体主题配置 `mediaTheme`；file-management C-7 播放器表面主题），以真实计算样式与 4 态截图验收；已归档 `openspec/changes/archive/2026-12-02-media-player-theme-switch`
 - 编辑表面域（`editor-surface-batch26`，#1981）：6/6 change 子票合并（PR #2000/#2003/#2006/#2007/#2008）+ 同批缺陷线 7 张（#1982–#1987、#1841、#1998）；主 spec +4（search-replace-float S-1 撤销右栏停靠/S-3 高度内容驱动+空态收缩/S-4 悬停右 1/3+重开清空；capture D-1 可拖拽宽高+随窗格自适应+列表跟随），先红后绿 e2e + state-coverage 验收；已归档 `openspec/changes/archive/2026-12-03-editor-surface-batch26`
 - 编辑表面域（`editor-surface-batch27`，#2015）：3/3 change 子票合并（PR #2026 大纲拖拽高度+w/sw 把手 / #2028 命中高亮实底 / #2027 表格内高亮 / #2029 预览态高亮）+ 同批缺陷线 2 张（#2021 拖动禁选 / #2020 双击收起回归）；主 spec +3（capture D-1 拖拽态高度上限+左缘把手+拖高不越界；search-replace-float S-7 正文命中持久高亮新增 + S-3 命中高亮实底/表格内命中修订；reading 预览态正文命中高亮新增），四件套 + 26 条 e2e 全绿；已归档 `openspec/changes/archive/2026-12-03-editor-surface-batch27`
+- 编辑表面域（`editor-surface-batch28`，#2046）：4/4 change 子票合并（PR #2064 大纲层级折叠 / #2056 大纲宽高上限持久化 / #2062 搜索浮窗宽度持久化 / #2053 结果行去序位）；主 spec +2（capture D-1 尺寸持久化+层级折叠；search-replace-float S-1 宽度持久化 + S-3 去序位），四件套 + e2e 全绿；已归档 `openspec/changes/archive/2026-12-03-editor-surface-batch28`
 
 ## 逐域状态
 
@@ -145,7 +146,7 @@ openspec status --change <name>   # 单个变更工件完成度
 
 | 编号 | 需求 | 状态 | 证据 |
 |---|---|---|---|
-| D-1 | 大纲侧栏 | ✅ | change `editor-outline`（归档 2026-11-03）；`editor-surface-batch23`（归档 2026-11-18）；`editor-surface-batch26`（归档 2026-12-03）；`editor-surface-batch27`（归档 2026-12-03，PR #2026：拖拽态高度上限改窗格可用高、把手扩 w/sw、拖高不越窗格左界） |
+| D-1 | 大纲侧栏 | ✅ | change `editor-outline`（归档 2026-11-03）；`editor-surface-batch23`（归档 2026-11-18）；`editor-surface-batch26`（归档 2026-12-03）；`editor-surface-batch27`（归档 2026-12-03，PR #2026：拖拽态高度上限改窗格可用高、把手扩 w/sw、拖高不越窗格左界）；`editor-surface-batch28`（归档 2026-12-03，PR #2064 层级折叠 + PR #2056 宽/高度上限持久化） |
 | D-2 | Headings Palette | ⬜ | 设计已批同上 |
 | D-3 | Quick Capture 全局浮窗 | 🟡 | 已实现（`src/components/CaptureOverlay.tsx`） |
 | D-4 | prefix 粘滞输入 | 🟡 | 已实现 |
@@ -160,6 +161,8 @@ openspec status --change <name>   # 单个变更工件完成度
 | D-13 | Escape 关闭语义 | 🟡 | v5.4 已实现 |
 | D-14 | Capsule tooltip 移除 | 🟡 | v5.4 已实现 |
 | D-15 | 一次批量混合 prefix 录入 | ✅ | change `capture-mixed-prefix-input` |
+| D-1 修订（层级折叠） | hover 标题层级徽标变 ▼、点击折叠 / 展开子级；仅列表层、不改文档、不持久（重开全展开）；折叠隐藏子级不参与跟随定位（定位到最近可见祖先） | ✅ | change `editor-surface-batch28`（归档 2026-12-03，PR #2064） |
+| D-1 修订（尺寸持久化） | 大纲宽 `outlineW`（默认 240，[160,600]）/ 高度上限 `outlineMaxH`（默认 420，[120,1200]）落配置并持久化；高度取「内容高 / 保存上限 / 窗格可用高」三者较小者，内容不足自动收缩 | ✅ | change `editor-surface-batch28`（归档 2026-12-03，PR #2056） |
 
 ### application-shell（13）
 
@@ -298,6 +301,8 @@ openspec status --change <name>   # 单个变更工件完成度
 | S-6 | 浮窗状态栏快捷键说明与自动显隐；结果行上下文片段预览态行内渲染（命中高亮保留）；状态栏文案去「（局部 · 浮窗内）」 | ✅ | change `search-float-refine`（PR #1013 合并，归档 2026-11-17，主规格已同步）；`editor-surface-batch23`（归档 2026-11-18，PR #1096） |
 | S-3 修订（命中高亮实底） | 结果行上下文片段与悬浮全文预览的命中高亮改实底高对比（`--app-accent-fill` + `--app-on-accent`，`design-system:§6`），亮暗双主题可辨，深底色块内不失效 | ✅ | change `editor-surface-batch27`（归档 2026-12-03，PR #2028） |
 | S-7 正文命中持久高亮 | 编辑态正文持久高亮全部命中词（实底高对比，非仅结果行 `<mark>`）；表格单元格内命中同样渲染（复用 `setSearchHighlight` 同一份区间，不另立状态源）；查询变化 / 清空 / 关闭 / 切换模式时清除 | ✅ | change `editor-surface-batch27`（归档 2026-12-03，PR #2028 实底 + PR #2027 表格内） |
+| S-1 修订（宽度持久化） | 浮窗宽度 `searchFloatW`（默认 300，[280,900]）落配置并持久化，每次打开用保存宽度；高度仍内容驱动（#1992 语义不变）；重开清关键词（#1994）不动 | ✅ | change `editor-surface-batch28`（归档 2026-12-03，PR #2062） |
+| S-3 修订（去序位） | 结果行移除「序位 `1/7`」徽标（`L行号 · 块标题` 后不再渲染序位）；行尾 `⌘N`/`↵` 键位徽标与其余结果行语义不变 | ✅ | change `editor-surface-batch28`（归档 2026-12-03，PR #2053） |
 
 ### docs-governance（7）
 
