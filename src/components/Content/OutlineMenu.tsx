@@ -186,6 +186,8 @@ export default function OutlineMenu({
   });
   /** 面板所在窗格（.biaoyue-outline 的父级）的可用高度，由 ResizeObserver 维护。 */
   const [paneH, setPaneH] = useState(0);
+  /** 缩放手柄拖拽中：面板禁文本选择（#2016），松手/取消恢复。 */
+  const [resizing, setResizing] = useState(false);
   const resizeDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -330,6 +332,9 @@ export default function OutlineMenu({
       if (event.button !== 0) return;
       const panel = menuRef.current;
       if (!panel) return;
+      // 拖拽期间面板禁文本选择（#2016）：把手 pointerdown 起即抑制，松手/取消恢复。
+      // preventDefault 兜底原生拖选；user-select 覆盖拖拽路径扫过的列表文字。
+      event.preventDefault();
       const rect = panel.getBoundingClientRect();
       resizeDragRef.current = {
         pointerId: event.pointerId,
@@ -338,6 +343,7 @@ export default function OutlineMenu({
         rect: { x: rect.left, y: rect.top, w: rect.width, h: rect.height },
         edge,
       };
+      setResizing(true);
       event.currentTarget.setPointerCapture(event.pointerId);
     },
     [],
@@ -355,13 +361,18 @@ export default function OutlineMenu({
     [],
   );
 
+  const endResizeDrag = useCallback(() => {
+    resizeDragRef.current = null;
+    setResizing(false);
+  }, []);
+
   const onResizePointerUp = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
       const drag = resizeDragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
-      resizeDragRef.current = null;
+      endResizeDrag();
     },
-    [],
+    [endResizeDrag],
   );
 
   const onItemPointerDown = useCallback(
@@ -644,6 +655,7 @@ export default function OutlineMenu({
                 : OUTLINE_MAX_H
             }px`,
             ...(size.h !== null ? { height: `${size.h}px` } : null),
+            ...(resizing ? { userSelect: "none" as const } : null),
           }}
         >
           <div className="biaoyue-outline-head">

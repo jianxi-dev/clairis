@@ -195,6 +195,75 @@ test.describe("大纲面板拖拽缩放（#1989）", () => {
     expect(scrolled).toBeGreaterThan(0);
   });
 
+  /** 面板内是否出现选区（#2016）：选区锚点落在面板内且非折叠即视为误选。 */
+  function panelSelection(menu: ReturnType<Page["locator"]>) {
+    return menu.evaluate((el) => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) return { collapsed: true, inside: false };
+      const anchor = sel.anchorNode;
+      return {
+        collapsed: false,
+        inside: Boolean(anchor && el.contains(anchor)),
+      };
+    });
+  }
+
+  /**
+   * 在元素内制造确定性选区（#2016）：取第一个足够长的文本节点按字符偏移选中。
+   * 用于区分「user-select 被抑制」与「指针拖选根本没生效」。
+   */
+  function selectInside(menu: ReturnType<Page["locator"]>) {
+    return menu.evaluate((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode() as Text | null;
+      while (node && (node.textContent?.length ?? 0) < 4) {
+        node = walker.nextNode() as Text | null;
+      }
+      if (!node) throw new Error("面板内没有足够长的文本节点");
+      const range = document.createRange();
+      range.setStart(node, 0);
+      range.setEnd(node, Math.min(4, node.textContent?.length ?? 0));
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      return { collapsed: sel?.isCollapsed ?? true };
+    });
+  }
+
+  test("拖拽缩放手柄期间面板内无选区，松手恢复可选（#2016）", async ({
+    page,
+  }) => {
+    await boot(page);
+    const menu = await openPanel(page);
+
+    // 前置对照：面板文字默认可选（否则后面的「无选区」证明不了抑制生效）。
+    expect(await selectInside(menu)).toEqual({ collapsed: false });
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+
+    const handle = page.locator('[data-testid="outline-resize-se"]');
+    await expect(handle).toBeVisible();
+    const hb = await handle.boundingBox();
+    if (!hb) throw new Error("右下角把手无边界");
+
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await page.mouse.down();
+    // 拖拽路径扫过列表文字：分多步移动，模拟真实拖选轨迹。
+    await page.mouse.move(
+      hb.x + hb.width / 2 + 40,
+      hb.y + hb.height / 2 + 40,
+      { steps: 6 },
+    );
+    expect(await panelSelection(menu)).toEqual({
+      collapsed: true,
+      inside: false,
+    });
+
+    await page.mouse.up();
+    // 松手后 user-select 恢复：同一文本节点可再被选中。
+    expect(await selectInside(menu)).toEqual({ collapsed: false });
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  });
+
   test("重开回默认尺寸（会话内无残留）", async ({ page }) => {
     await boot(page);
     const menu = await openPanel(page);
