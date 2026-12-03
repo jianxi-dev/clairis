@@ -95,19 +95,69 @@ function isSafeHref(url: string): boolean {
 const URL_SLOT = "\uE000";
 
 /**
+ * 命中占位符用另一个私用区码点，避免与 URL 槽位（`URL_SLOT`）冲突：命中子串
+ * 可能正好落在链接标签文字里，两种占位符同码点会让第 4 步的正则误吞。
+ */
+const HIT_SLOT = "\uE001";
+
+/**
+ * 把命中子串换成 `HIT_SLOT<index>HIT_SLOT` 占位符，原文存进 `slots`。
+ *
+ * 区间按 `from` 升序处理，重叠 / 越界 / 零宽区间直接丢弃（与正文
+ * `searchHighlight` 字段的过滤同语义）。命中区间是 `text` 的局部坐标。
+ */
+function injectHitSlots(
+  text: string,
+  hits: CellHitRange[],
+  slots: string[],
+): string {
+  if (hits.length === 0) return text;
+  const sorted = [...hits]
+    .filter((h) => h.from < h.to && h.from >= 0 && h.to <= text.length)
+    .sort((a, b) => a.from - b.from);
+
+  let out = "";
+  let cursor = 0;
+  for (const hit of sorted) {
+    if (hit.from < cursor) continue;
+    out += text.slice(cursor, hit.from);
+    slots.push(text.slice(hit.from, hit.to));
+    out += `${HIT_SLOT}${slots.length - 1}${HIT_SLOT}`;
+    cursor = hit.to;
+  }
+  out += text.slice(cursor);
+  return out;
+}
+
+/** 命中区间（`text` 内的局部字符坐标，`from < to`）。 */
+export interface CellHitRange {
+  from: number;
+  to: number;
+}
+
+/**
  * 把单元格文本里的行内 markdown 渲染成 HTML。
  *
  * 表格 widget 用它显示格式化文本，同时保持原始 markdown 为真相源。处理
  * **bold**、*italic*、`code`、~~strike~~、[link](url)。源文本里的 HTML 先被
  * 转义，所以输出里只有本函数生成的标签。
+ *
+ * `hits` 给定时，落在文本内的命中子串包裹为 `<mark class="cm-search-hit">`
+ * （与正文同一 token 对，见 `searchHighlight.ts`）。命中区间是 `text` 的局部
+ * 坐标——调用方负责把文档偏移换算进来（背景 span 包裹会改变起点）。
  */
-export function renderCellText(text: string): string {
+export function renderCellText(text: string, hits?: CellHitRange[]): string {
   const background = parseCellBackground(text);
   const inner = background ? background.inner : text;
 
-  // 第 1 步：先转义 HTML 实体——这是安全边界。
-  // 只有下面显式生成的标签才会是输出里真实的 HTML。
-  const escaped = inner
+  // 命中子串先换成私用区占位符（在转义前，偏移与 `text` 对齐），让第 3 步的
+  // markdown 正则与第 4 步的 URL 槽位都不会把 `<mark>` 当普通文本改写；最后
+  // 一步统一换回标记，标记内的原文在那一刻才转义。
+  const hitSlots: string[] = [];
+  const marked = injectHitSlots(inner, hits ?? [], hitSlots);
+
+  // 第 1 步：转义 HTML 实体——安全边界。占位符是私用区码点，不受影响。
+  const escaped = marked
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -137,12 +187,26 @@ export function renderCellText(text: string): string {
   // 第 4 步：重新输出锚点，每个目标都过一遍 scheme 白名单。不安全的 scheme
   // （javascript:、vbscript:、data:、file: …）永远到不了 `href`：锚点被丢弃，
   // 标签文字保留。
-  return rendered.replace(
+  const anchored = rendered.replace(
     new RegExp(`\\[([^\\]]+)\\]\\(${URL_SLOT}(\\d+)${URL_SLOT}\\)`, "g"),
     (_match, label: string, index: string) => {
       const url = targets[Number(index)] ?? "";
       if (!isSafeHref(url)) return label;
       return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    },
+  );
+
+  // 第 5 步：占位符换回命中标记（与正文 `cm-search-hit` 同一类、同一 token 对）。
+  return anchored.replace(
+    new RegExp(`${HIT_SLOT}(\\d+)${HIT_SLOT}`, "g"),
+    (_match, index: string) => {
+      const raw = hitSlots[Number(index)] ?? "";
+      const escaped = raw
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+      return `<mark class="cm-search-hit">${escaped}</mark>`;
     },
   );
 }
