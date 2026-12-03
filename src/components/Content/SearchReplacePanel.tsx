@@ -28,6 +28,10 @@ import {
 import { RESIZE_EDGES, type ResizeEdge } from "../../lib/previewAnchor";
 import { findPreviewMatchNode } from "../../lib/previewLocate";
 import {
+  applyPreviewHits,
+  clearPreviewHits,
+} from "../../lib/previewLocate";
+import {
   SEARCH_FLOAT_MIN,
   resizeSearchFloat,
 } from "../../lib/searchFloatResize";
@@ -315,6 +319,26 @@ export default function SearchReplacePanel({
     appliedKeyRef.current = key;
     view.dispatch({ effects: setSearchHighlight.of(ranges) });
   }, [hits, open, mode, panelId, query]);
+
+  // 预览态正文命中持久高亮（editor-surface-batch27 C.1 / design D5）：预览是
+  // 渲染 HTML，无 CM 装饰层，改在 `.preview-content` 内注入 `<mark>`。查询变化 /
+  // 一键清空 / 重开清词 / 关闭浮窗 / 切换模式都经此 effect 清理，不残留、不泄漏
+  // 到编辑态。去抖键与编辑态同源（query + content + mode + open），避免 React
+  // 重渲染重复包裹。
+  const previewAppliedKeyRef = useRef("null");
+  useEffect(() => {
+    const root = container?.querySelector<HTMLElement>(".preview-content");
+    if (!root) return;
+    const active = open && mode === "preview" && query.trim() !== "";
+    const key = active ? `${query.trim()}|${content}` : "null";
+    if (key === previewAppliedKeyRef.current) return;
+    previewAppliedKeyRef.current = key;
+    if (!active) {
+      clearPreviewHits(root);
+      return;
+    }
+    applyPreviewHits(root, query.trim());
+  }, [container, open, mode, query, content]);
   const blocks = useMemo(() => splitSearchBlocks(content), [content]);
   const snippetHits = useMemo(
     () =>

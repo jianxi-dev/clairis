@@ -9,6 +9,15 @@
   border-radius: var(--radius-4);
 }
 
+/* 预览态命中标记（editor-surface-batch27 C.1 / design-system:§6）：DOM 注入的
+ * <mark> 复用同一类名与 token 对；显式压掉浏览器默认 mark 黄底黑字。 */
+.preview-content mark.cm-search-hit {
+  background: var(--app-accent-fill);
+  color: var(--app-on-accent);
+  border-radius: var(--radius-4);
+  padding: 0;
+}
+
 .search-float {
   z-index: 40;
   width: min(300px, calc(100% - 48px));
