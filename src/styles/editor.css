@@ -4034,8 +4034,11 @@ html[data-tab-drag="true"] body * {
   top: calc(100% + var(--space-4));
   right: 0;
   width: 240px;
+  display: flex;
+  flex-direction: column;
+  /* max-height 由组件内联（取配置上限与窗格可用高的较小者）；此处只兜底。 */
   max-height: min(50vh, 420px);
-  overflow-y: auto;
+  overflow: hidden;
   padding: var(--space-4) 0 6px;
   border: 0;
   border-radius: var(--radius-8);
@@ -4049,9 +4052,17 @@ html[data-tab-drag="true"] body * {
 
 .biaoyue-outline-head {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   padding: 6px 12px 2px;
+}
+
+/* 列表区独占剩余高度并滚动；标题行固定（#1989）。 */
+.biaoyue-outline-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .biaoyue-outline-title {
@@ -4115,6 +4126,15 @@ html[data-tab-drag="true"] body * {
   position: relative;
   margin: 0;
   padding: 0;
+}
+
+/* 缩放手柄（#1989）：右缘 / 下缘 / 右下角；命中区贴边 4px、角 10px。 */
+.biaoyue-outline-resize-handle {
+  position: absolute;
+  z-index: 20;
+  touch-action: none;
+  user-select: none;
+  pointer-events: auto;
 }
 
 .biaoyue-outline-indicator {

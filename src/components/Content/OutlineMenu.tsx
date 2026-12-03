@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import { Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
@@ -21,6 +22,12 @@ import {
   writeOutlineOrder,
   type OutlineHeading,
 } from "../../lib/outline";
+import {
+  OUTLINE_DEFAULT_W,
+  OUTLINE_RESIZE_EDGES,
+  resizeOutline,
+} from "../../lib/outlineResize";
+import type { ResizeEdge } from "../../lib/previewAnchor";
 import { getPanelEditorView } from "../../editors/editorRef";
 import { useStore } from "../../stores/index";
 
@@ -28,6 +35,28 @@ type OutlineMode = "edit" | "source" | "preview";
 
 /** 拖动与点击的分界：位移不足 4px 仍按点击导航（AGENTS.md 硬约定）。 */
 const DRAG_THRESHOLD_PX = 4;
+
+/** 面板最大显示高度上限（引用 design-system:§3 尺寸 token 的既有 420px 档）。 */
+const OUTLINE_MAX_H = 420;
+/** 面板与窗格边缘的最小间距（窗格可用高 = 窗格高 - 本边距）。 */
+const OUTLINE_PANE_MARGIN = 8;
+/** 把手命中区厚度（与 search-float 同档：边 4px、角 10px）。 */
+const HANDLE_EDGE = 4;
+const HANDLE_CORNER = 10;
+
+type OutlineHandleEdge = (typeof OUTLINE_RESIZE_EDGES)[number];
+
+const RESIZE_HANDLE_STYLE: Record<OutlineHandleEdge, CSSProperties> = {
+  e: { right: 0, top: HANDLE_CORNER, bottom: HANDLE_CORNER, width: HANDLE_EDGE },
+  s: { bottom: 0, left: HANDLE_CORNER, right: HANDLE_CORNER, height: HANDLE_EDGE },
+  se: { bottom: 0, right: 0, width: HANDLE_CORNER, height: HANDLE_CORNER },
+};
+
+const RESIZE_HANDLE_CURSOR: Record<OutlineHandleEdge, string> = {
+  e: "ew-resize",
+  s: "ns-resize",
+  se: "nwse-resize",
+};
 
 interface OutlineMenuProps {
   mode: OutlineMode;
@@ -147,7 +176,45 @@ export default function OutlineMenu({
   } | null>(null);
   const suppressClickRef = useRef(false);
 
+  /**
+   * 面板尺寸（会话内，重开回默认）。w/h 为 null 时表示未拖拽过：
+   * 宽度回落 OUTLINE_DEFAULT_W，高度由内容决定（仅受 max-height 约束）。
+   */
+  const [size, setSize] = useState<{ w: number | null; h: number | null }>({
+    w: null,
+    h: null,
+  });
+  /** 面板所在窗格（.biaoyue-outline 的父级）的可用高度，由 ResizeObserver 维护。 */
+  const [paneH, setPaneH] = useState(0);
+  const resizeDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    rect: { x: number; y: number; w: number; h: number };
+    edge: ResizeEdge;
+  } | null>(null);
+
   const visible = pinned || hovering;
+
+  // 重开回默认尺寸：面板关闭即丢会话内尺寸（与搜索浮窗 sessionHeight 同语义）。
+  useEffect(() => {
+    if (!visible) return;
+    return () => setSize({ w: null, h: null });
+  }, [visible]);
+
+  // 窗格高度：面板的 offsetParent 是触发钮包装 .biaoyue-outline（28×28），
+  // 不是窗格；真正的窗格是 .biaoyue-outline 的父级（ContentArea 根，height:100%）。
+  // 窗格变矮时同步更新，供 max-height 取「配置上限」与「窗格可用高」的较小者。
+  useEffect(() => {
+    if (!visible) return;
+    const pane = wrapRef.current?.parentElement ?? null;
+    if (!pane) return;
+    const measure = () => setPaneH(pane.getBoundingClientRect().height);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [visible]);
 
   useEffect(() => {
     setSavedOrder(docPath ? readOutlineOrder(docPath) : null);
@@ -256,6 +323,45 @@ export default function OutlineMenu({
       if (view) scrollInEditor(view, heading.line);
     },
     [mode, view],
+  );
+
+  const onResizePointerDown = useCallback(
+    (edge: ResizeEdge, event: React.PointerEvent<HTMLElement>) => {
+      if (event.button !== 0) return;
+      const panel = menuRef.current;
+      if (!panel) return;
+      const rect = panel.getBoundingClientRect();
+      resizeDragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        rect: { x: rect.left, y: rect.top, w: rect.width, h: rect.height },
+        edge,
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    [],
+  );
+
+  const onResizePointerMove = useCallback(
+    (event: React.PointerEvent<HTMLElement>) => {
+      const drag = resizeDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      const next = resizeOutline(drag.edge, drag.rect, dx, dy);
+      setSize({ w: next.w, h: next.h });
+    },
+    [],
+  );
+
+  const onResizePointerUp = useCallback(
+    (event: React.PointerEvent<HTMLElement>) => {
+      const drag = resizeDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      resizeDragRef.current = null;
+    },
+    [],
   );
 
   const onItemPointerDown = useCallback(
@@ -514,6 +620,18 @@ export default function OutlineMenu({
           data-testid="outline-menu"
           role="menu"
           aria-label="文档大纲"
+          style={{
+            width: `${size.w ?? OUTLINE_DEFAULT_W}px`,
+            maxHeight: `${
+              paneH > 0
+                ? Math.min(
+                    OUTLINE_MAX_H,
+                    Math.max(OUTLINE_PANE_MARGIN, paneH - OUTLINE_PANE_MARGIN),
+                  )
+                : OUTLINE_MAX_H
+            }px`,
+            ...(size.h !== null ? { height: `${size.h}px` } : null),
+          }}
         >
           <div className="biaoyue-outline-head">
             <span className="biaoyue-outline-title">文档大纲</span>
@@ -522,7 +640,11 @@ export default function OutlineMenu({
           {headings.length === 0 ? (
             <p className="biaoyue-outline-empty">无标题</p>
           ) : (
-            <ul role="list" ref={listRef}>
+            <ul
+              role="list"
+              ref={listRef}
+              className="biaoyue-outline-list"
+            >
               {indicatorTop !== null && (
                 <div
                   className="biaoyue-outline-indicator"
@@ -576,6 +698,22 @@ export default function OutlineMenu({
               ))}
             </ul>
           )}
+          {OUTLINE_RESIZE_EDGES.map((edge) => (
+            <div
+              key={edge}
+              className="biaoyue-outline-resize-handle"
+              data-testid={`outline-resize-${edge}`}
+              aria-hidden="true"
+              onPointerDown={(event) => onResizePointerDown(edge, event)}
+              onPointerMove={onResizePointerMove}
+              onPointerUp={onResizePointerUp}
+              onPointerCancel={onResizePointerUp}
+              style={{
+                cursor: RESIZE_HANDLE_CURSOR[edge],
+                ...RESIZE_HANDLE_STYLE[edge],
+              }}
+            />
+          ))}
         </div>
       )}
 
