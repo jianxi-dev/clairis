@@ -216,8 +216,12 @@ describe("SearchReplacePanel 点击定位到浮窗所属窗格", () => {
     const { getByTestId } = renderPanel("panel-b");
     keyDown(getByTestId("search-float-input"), { key: "Enter" });
 
-    // 初始 appliedKey 为 "null"，空查询不派发高亮，故无任何 dispatch。
-    expect(own.dispatch).not.toHaveBeenCalled();
+    // 空查询仍会派发一次高亮清除（#2031 后去重键初始为 "off"），
+    // 但不得触发任何选区事务（定位）。
+    const selectionCalls = (
+      own.dispatch as ReturnType<typeof vi.fn>
+    ).mock.calls.filter((c) => c[0]?.selection !== undefined);
+    expect(selectionCalls).toHaveLength(0);
   });
 
   it("Enter 定位选中行同样落到所属窗格", () => {

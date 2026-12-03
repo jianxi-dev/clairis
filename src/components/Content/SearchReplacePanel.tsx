@@ -304,6 +304,9 @@ export default function SearchReplacePanel({
 
   // 正文搜索命中持久高亮（#1841）：把命中区间派发给 CM6 正文装饰字段。
   // 预览态 / 空查询 / 浮窗关闭时清除，避免编辑态残留。既有 locate / 替换逻辑不变。
+  // 去重键必须纳入派发的全部依赖（mode / open）：编辑↔预览回环后 ranges 不变，
+  // 若键只由 ranges 组成会命中旧键早退、不重派，编辑器字段仍是 null → 无高亮
+  // （#2031）。预览态 / 关闭的 null 派发保持幂等（键同为 "off"）。
   const appliedKeyRef = useRef("null");
   useEffect(() => {
     const view = getEditorView(panelId);
@@ -312,9 +315,12 @@ export default function SearchReplacePanel({
     const ranges = active
       ? hits.map((hit) => ({ from: hit.from, to: hit.to }))
       : null;
-    const key = ranges
-      ? ranges.map((range) => `${range.from}:${range.to}`).join(",")
-      : "null";
+    const key =
+      ranges !== null
+        ? `on|${ranges
+            .map((range) => `${range.from}:${range.to}`)
+            .join(",")}`
+        : "off";
     if (key === appliedKeyRef.current) return;
     appliedKeyRef.current = key;
     view.dispatch({ effects: setSearchHighlight.of(ranges) });

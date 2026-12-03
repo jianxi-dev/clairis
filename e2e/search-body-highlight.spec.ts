@@ -241,3 +241,40 @@ test("#2023 B.1：亮 / 暗主题下块内命中实底且对比可辨", async ({
     expect(ratio).toBeGreaterThanOrEqual(4.5);
   }
 });
+
+test("#2031：编辑↔预览回环后编辑态命中标记恢复（去重键含 mode/open）", async ({
+  page,
+}) => {
+  await page.keyboard.press("Meta+f");
+  const input = page.locator('[data-testid="search-float-input"]');
+  await input.fill("命中");
+  await expect(page.locator('[data-testid="search-float-count"]')).toHaveText(
+    "3 处",
+  );
+  await expect.poll(async () => hitCount(page)).toBe(3);
+
+  // 切预览：编辑器装饰清除（防泄漏语义），预览态走 DOM 注入。
+  // 注：预览 `<mark>` 复用 `cm-search-hit` 类，故编辑器节点须按 `.cm-editor` 作用域计数。
+  await setMode(page, "preview");
+  await expect(page.locator(".cm-editor .cm-search-hit")).toHaveCount(0);
+  await expect(page.locator(".preview-content mark.cm-search-hit")).toHaveCount(3);
+
+  // 切回编辑：标记必须恢复（#2031 回归点——旧去重键不含 mode，回环后不重派）。
+  await setMode(page, "edit");
+  await expect(page.locator(".cm-editor-container")).toBeVisible();
+  await expect.poll(async () => hitCount(page)).toBe(3);
+  const colors = await hitColors(page);
+  if (!colors) throw new Error("回环后无命中节点");
+  expect(colors.background).toMatch(/^rgb\(/);
+
+  // 关浮窗 → 重开同查询：标记恢复。
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="search-float"]')).toBeHidden();
+  await expect.poll(async () => hitCount(page)).toBe(0);
+
+  await page.keyboard.press("Meta+f");
+  await expect(input).toHaveValue("");
+  await input.fill("命中");
+  await expect.poll(async () => hitCount(page)).toBe(3);
+  expect(await hitBackground(page)).not.toBe("rgba(0, 0, 0, 0)");
+});
