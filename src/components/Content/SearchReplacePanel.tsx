@@ -285,6 +285,8 @@ export default function SearchReplacePanel({
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  // 缩放 / 移动拖拽中：文档级禁文本选择（#2034），松手 / 取消 / 丢捕获统一恢复。
+  const draggingRef = useRef(false);
   // 最近一次 tap 的指针位移与是否起拖，供标题栏 dblclick 判定（#1853 / #1985）。
   const lastTapMoveRef = useRef(0);
   const prevTapDraggedRef = useRef(false);
@@ -861,6 +863,8 @@ export default function SearchReplacePanel({
     if (!root || !host) return;
     const hostRect = host.getBoundingClientRect();
     const rootRect = root.getBoundingClientRect();
+    event.preventDefault();
+    beginSelectSuppress();
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -886,6 +890,8 @@ export default function SearchReplacePanel({
     if (!root || !host) return;
     const hostRect = host.getBoundingClientRect();
     const rootRect = root.getBoundingClientRect();
+    event.preventDefault();
+    beginSelectSuppress();
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -953,10 +959,22 @@ export default function SearchReplacePanel({
     setSessionHeight(h);
   };
 
+  const beginSelectSuppress = useCallback(() => {
+    draggingRef.current = true;
+    document.body.style.userSelect = "none";
+  }, []);
+
+  const endSelectSuppress = useCallback(() => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    document.body.style.userSelect = "";
+  }, []);
+
   const onPointerUp = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
+    endSelectSuppress();
     if (drag.mode !== "move") return;
     const move =
       Math.abs(event.clientX - drag.startX) +
@@ -1026,6 +1044,7 @@ export default function SearchReplacePanel({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onLostPointerCapture={endSelectSuppress}
     >
       <div
         className="search-float-handle"
