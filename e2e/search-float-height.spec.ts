@@ -35,7 +35,7 @@ const DOC = [
 
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
-  await page.goto("http://localhost:1425", { waitUntil: "networkidle" });
+  await page.goto("/", { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
 }
 
@@ -212,6 +212,12 @@ test("#1992 手动拖拽高度优先，重开回内容驱动（#1118 语义保�
   await page.keyboard.press("Meta+f");
   await expect(page.locator('[data-testid="search-float"]')).toBeVisible();
   const input = page.locator('[data-testid="search-float-input"]');
+
+  // 空态高度：⌘F 刚打开、关键词为空时的高度，作为「内容驱动」的基准。
+  // （#1994 重开即清空关键词，故重开后必然回到此空态高度。）
+  const empty = await floatBox(page);
+  expect(await resultCount(page)).toBe(0);
+
   await input.fill("属性");
   await expect(page.locator('[data-testid="search-float-hit"]')).toHaveCount(5);
 
@@ -222,11 +228,15 @@ test("#1992 手动拖拽高度优先，重开回内容驱动（#1118 语义保�
   expect(dragged.height).toBeGreaterThan(before.height + 40);
   await shot(page, "05-session-height", "session-height");
 
-  // 重开：sessionHeight 重置，回内容驱动高度。
+  // 重开：sessionHeight 重置 + 关键词清空（#1994）→ 回空态内容驱动高度。
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="search-float"]')).toBeHidden();
   await page.keyboard.press("Meta+f");
   await expect(page.locator('[data-testid="search-float"]')).toBeVisible();
   const reopened = await floatBox(page);
-  expect(Math.abs(reopened.height - before.height)).toBeLessThanOrEqual(2);
+  await expect(input).toHaveValue("");
+  expect(await resultCount(page)).toBe(0);
+  expect(Math.abs(reopened.height - empty.height)).toBeLessThanOrEqual(2);
+  // 宽度是会话内优先（placement.width），重开保持。
+  expect(Math.abs(reopened.width - dragged.width)).toBeLessThanOrEqual(1);
 });

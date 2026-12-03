@@ -2733,6 +2733,13 @@ test("#1118 拖拽高度仅会话内记忆：同周期保持、重开回自适�
   const float = page.locator('[data-testid="search-float"]');
   await expect(float).toBeVisible();
   const input = page.locator('[data-testid="search-float-input"]');
+
+  // 空态高度：⌘F 刚打开、关键词为空时的高度，作为「内容驱动」的基准。
+  // （#1994 重开即清空关键词，故重开后必然回到此空态高度。）
+  const empty = await float.boundingBox();
+  if (!empty) throw new Error("浮窗未布局");
+  expect(await float.locator('[data-testid="search-float-results"]').count()).toBe(0);
+
   await input.fill("属性");
 
   const before = await float.boundingBox();
@@ -2755,7 +2762,13 @@ test("#1118 拖拽高度仅会话内记忆：同周期保持、重开回自适�
 
   const reopened = await float.boundingBox();
   if (!reopened) throw new Error("浮窗未布局");
-  expect(near(reopened.height, before.height, 1)).toBe(true);
+  // 重开：sessionHeight 重置 + 关键词清空（#1994）→ 回空态内容驱动高度。
+  await expect(input).toHaveValue("");
+  expect(
+    await float.locator('[data-testid="search-float-results"]').count(),
+  ).toBe(0);
+  expect(near(reopened.height, empty.height, 2)).toBe(true);
+  // 宽度是会话内优先（placement.width），重开保持。
   expect(near(reopened.width, dragged.width, 1)).toBe(true);
   await recordState1118(page, "04-reopen-resets-height");
 });
