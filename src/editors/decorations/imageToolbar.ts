@@ -276,6 +276,12 @@ let maximizeLastApplied: MaximizeTransform = {
 };
 /** 在途的 rAF 帧（#2094）：无则调度，有则只更新状态，帧内应用最新目标。 */
 let maximizeApplyFrame: number | null = null;
+/**
+ * 是否有在途帧（#2094）：**不依赖 rAF 返回值判定**——e2e 的同步桩会在回调
+ * 执行完之后才返回 id，用返回值判在途会把回调里清掉的 null 覆盖成 0，
+ * 后续所有调度被当成「已有在途帧」吞掉（测试里只有第一次真正写布局）。
+ */
+let maximizeApplyScheduled = false;
 let maximizeCleanup: (() => void) | null = null;
 /**
  * 点背景关闭的延迟计时器（#1983）：提升为模块级，让 closeImageMaximize 能
@@ -1096,6 +1102,13 @@ let maximizeResetIntent = false;
  */
 let maximizePendingResetIntent = false;
 /**
+ * 已调度但尚未执行的用户缩放意图（#2094）：缩放走 rAF 后，同步代码会把
+ * maximizeUserZoomIntent 清回 false，帧回调里守卫就看不到它、把「缩小正好
+ * 跨到 100%」的那一帧当成延迟复位覆盖跳过 —— 死步复发。这里把意图保持到
+ * 帧内 apply 消费，与 maximizePendingResetIntent 同一范式。
+ */
+let maximizePendingUserZoomIntent = false;
+/**
  * 显式用户缩放意图（#2085）：滚轮 / 捏合 / ± 按钮写帧时置真，让 #1603 守卫
  * 放行。没有它，用户把 scale 从 1.0x 缩回 1.0x（100% 附近的缩小第一步、
  * 双击还原后的第一次放大）会被守卫当成「延迟回 1 覆盖」跳过 —— 真机表现为
@@ -1119,17 +1132,13 @@ let maximizeGestureActiveUntil = 0;
  * 图片越大越慢，两轮后累积成可感卡顿。这里只更新状态 + 保证有一帧在途。
  */
 function scheduleMaximizeApply(): void {
-  if (maximizeApplyFrame !== null) return;
-  // rAF 被桩替换（e2e dropRaf）或不可用时退回同步：否则帧永不执行，
-  // 布局写入整条链断掉（#2094）。
-  if (
-    typeof requestAnimationFrame !== "function" ||
-    !requestAnimationFrame.toString().includes("[native code]")
-  ) {
-    maximizeApplyTransform();
-    return;
-  }
+  if (maximizeApplyScheduled) return;
+  maximizeApplyScheduled = true;
+  // 一律走 rAF（#2094）：帧内应用最新目标状态，合并同帧多事件。e2e 需要
+  // 同步语义时由测试注入同步回调的桩（见 image-zoom-cap.spec.ts 的 dropRaf），
+  // 不再靠 `toString().includes("[native code]")` 字符串嗅探猜测环境。
   maximizeApplyFrame = requestAnimationFrame(() => {
+    maximizeApplyScheduled = false;
     maximizeApplyFrame = null;
     maximizeApplyTransform();
   });
@@ -1170,11 +1179,15 @@ function maximizeApplyTransform(): void {
   // 帧内消费的复位意图（#2094）：调度时记下，帧回调里据此放行守卫。
   const resetIntent = maximizeResetIntent || maximizePendingResetIntent;
   maximizePendingResetIntent = false;
+  // 帧内消费的用户缩放意图（#2094）：同步布尔在帧回调前已被清回 false，
+  // 跨 100% 的那一帧会漏判成延迟复位覆盖 —— 死步复发。
+  const userZoomIntent = maximizeUserZoomIntent || maximizePendingUserZoomIntent;
+  maximizePendingUserZoomIntent = false;
   // 守卫：用户刚调整过（3 秒内）且本次写入是把 scale 拉回 1（±0.001 容差，
   // 兜住浮点累乘），而调用方并非显式复位 —— 判定为延迟/误判覆盖，跳过。
   if (
     !resetIntent &&
-    !maximizeUserZoomIntent &&
+    !userZoomIntent &&
     Math.abs(scale - 1) < 1e-3 &&
     Math.abs(tx) < 1e-3 &&
     Math.abs(ty) < 1e-3 &&
@@ -1382,6 +1395,7 @@ function maximizeZoom(nextScale: number, cx: number, cy: number): void {
   maximizeClampTranslation();
   lastUserZoomAt = performance.now();
   maximizeUserZoomIntent = true;
+  maximizePendingUserZoomIntent = true;
   scheduleMaximizeApply();
   maximizeUserZoomIntent = false;
   // 百分比与按钮态同步刷新（#2094）：布局写入走 rAF 合并，但 scale 文本是
@@ -2223,10 +2237,13 @@ export function closeImageMaximize(): void {
   maximizeStageEl = null;
   maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
   maximizeLastApplied = { scale: 1, tx: 0, ty: 0, rotation: 0 };
+  maximizePendingUserZoomIntent = false;
   if (maximizeApplyFrame !== null) {
     cancelAnimationFrame(maximizeApplyFrame);
     maximizeApplyFrame = null;
   }
+  // 取消后必须清在途标记：否则重开浮层时 schedule 被当成「已有在途帧」永久吞掉。
+  maximizeApplyScheduled = false;
   maximizePointers.clear();
   maximizePanStart = null;
   maximizePinchStart = null;

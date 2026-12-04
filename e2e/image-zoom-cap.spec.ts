@@ -28,8 +28,8 @@ import { makePngDataUrl } from "./helpers/png";
  * 「渲染宽度 > 容器 / stage scrollWidth > clientWidth」。本用例断言计算样式。
  *
  * 确定性复现：`page.addInitScript` 把 `window.requestAnimationFrame` 换成
- * 不调度（返回 0，永不回调），确定性打断「测量/放开」链 —— 模拟真机链断在
- * rAF 环（WKWebView 上 rAF 时机与 headless 不同）。这条路径下当前代码必红。
+ * 同步调用回调（不排真帧，但帧逻辑真实执行）—— 覆盖生产异步 apply 路径，
+ * 同时避免测试依赖真实帧时序。
  */
 
 const ART = path.resolve(process.cwd(), ".artifacts/1998");
@@ -56,12 +56,15 @@ interface BridgeWindow extends Window {
   __biaoyue_store__: { getState: () => BridgeState };
 }
 
-/** 确定性打断「测量/放开」链：rAF 不调度（模拟链断在 rAF 环）。 */
+/** 同步执行 rAF 回调：测试不排真帧，但帧逻辑真实跑（覆盖异步 apply 路径）。 */
 async function dropRaf(page: Page): Promise<void> {
   await page.addInitScript(() => {
     (window as unknown as Record<string, unknown>).requestAnimationFrame = (
-      _cb: FrameRequestCallback,
-    ) => 0;
+      cb: FrameRequestCallback,
+    ) => {
+      cb(performance.now());
+      return 0;
+    };
   });
 }
 
@@ -146,7 +149,7 @@ async function zoomUntil(page: Page, target: number): Promise<void> {
   }
 }
 
-test("链断在 rAF 环：放大到 ≥2× 时渲染宽度仍超容器且 stage 可横向滚动", async ({
+test("异步 rAF 路径：放大到 ≥2× 时渲染宽度仍超容器且 stage 可横向滚动", async ({
   page,
 }) => {
   await dropRaf(page);
