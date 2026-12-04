@@ -1303,7 +1303,9 @@ function maximizeOnPointerDown(event: PointerEvent): void {
   // 区域。pointermove/up 挂在 document 上，指针拖出浮层后事件落点离开
   // overlay，原生拖选会在底层文档上继续进行——必须整条链抑制。
   event.preventDefault();
-  maximizeEl?.setPointerCapture(event.pointerId);
+  // 捕获到**图片**而非 overlay（#2073）：捕获到 overlay 会让 pointerup/click
+  // 的 target 变成 overlay，被「单击背景关闭」判定为背景点击——点图片即关层。
+  maximizeImg.setPointerCapture(event.pointerId);
   if (maximizeEl) maximizeEl.style.userSelect = "none";
   // 按住图片即进入拖动：指针变 grabbing（用户十轮：按住时要有拖动指示）。
   maximizeImg.style.cursor = "grabbing";
@@ -1360,11 +1362,10 @@ function maximizeOnPointerEnd(event: PointerEvent): void {
   if (!maximizePointers.has(event.pointerId)) return;
   maximizePointers.delete(event.pointerId);
   // 拖拽结束恢复文本选择（#2032）：与 pointerdown 的抑制严格配对。
-  if (maximizeEl) {
-    maximizeEl.style.userSelect = "";
-    if (maximizeEl.hasPointerCapture(event.pointerId)) {
-      maximizeEl.releasePointerCapture(event.pointerId);
-    }
+  if (maximizeEl) maximizeEl.style.userSelect = "";
+  // 与 pointerdown 的捕获目标一致（#2073）：捕获在图片上，释放也必须在图片上。
+  if (maximizeImg && maximizeImg.hasPointerCapture(event.pointerId)) {
+    maximizeImg.releasePointerCapture(event.pointerId);
   }
   // 松开恢复可抓取指针；最后一个指针抬起才复位，捏合中不闪回。
   if (maximizeImg && maximizePointers.size === 0) {
@@ -1846,6 +1847,14 @@ export function openImageMaximize(
   overlay.addEventListener("click", (event) => {
     const down = maximizeDownPos;
     maximizeDownPos = null;
+    // stage 是内容区（#2073）：拖拽结束补发的 click 会落在 stage 空白处，
+    // target 不是 overlay 而是 stage —— 必须先排除，否则与背景点击混淆。
+    if (
+      event.target instanceof Element &&
+      event.target.closest(".img-max-stage")
+    ) {
+      return;
+    }
     if (event.target !== overlay) return;
     // 关闭手势抑制后续原生选词（#2045）：单击背景关闭后，紧随的第二次 click
     // 会落到浮层已移除处的底层正文，与第一次构成原生双击选词 → 残留蒙层。
@@ -1983,6 +1992,15 @@ export function openImageMaximize(
   document.addEventListener("keydown", maximizeKeyHandler, true);
   document.body.appendChild(overlay);
   maximizeEl = overlay;
+  // 挂载后强制重算 1× 适配（#2073）：renderCurrent 在 appendChild 之前执行，
+  // 缓存图（img.complete）会同步走到 maximizeMeasureFit，此时 stage 尚未入树、
+  // clientWidth 为 0，边距被写成 (0-imgW)/2 把图片钉左。入树后 stage 有了
+  // 真实尺寸，重测一次即可让居中边距落地。
+  if (maximizeImg) {
+    maximizeResetIntent = true;
+    maximizeMeasureFit(maximizeImg);
+    maximizeResetIntent = false;
+  }
 }
 
 /**
