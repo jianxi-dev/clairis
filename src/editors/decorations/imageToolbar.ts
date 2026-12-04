@@ -10,6 +10,8 @@ import { renderIcon } from "../icons";
 import { closeImageCrop } from "./imageCrop";
 import {
   MAXIMIZE_KEY_PAN_STEP,
+  MAXIMIZE_MIN_SCALE,
+  effectiveMaxScale,
   panByKeyboard,
   restoreViewportCenter,
   viewportCenterRatio,
@@ -236,8 +238,6 @@ let viewportObserver: IntersectionObserver | null = null;
 /** 停滚防抖窗口：滚动事件间隔实测 8-19ms，80ms 有余量且不拖慢停滚复位。 */
 const SCROLL_DEBOUNCE_MS = 80;
 
-const MAXIMIZE_MIN_SCALE = 0.2;
-const MAXIMIZE_MAX_SCALE = 20;
 const MAXIMIZE_WHEEL_STEP = 1.08;
 
 interface MaximizeTransform {
@@ -1146,9 +1146,10 @@ function maximizeApplyTransform(): void {
     // maximizeFitBase 对 natural 各自 Math.round 后的整数，20:1 这类比例下
     // 两次取整已带 0.5% 级误差，再乘 20× 放大成数十像素的纵向拉伸（真机
     // 「拉高」）。natural 为 0（异步链失手）时退回 base 比例。
-    const natural = maximizeImg.naturalWidth > 0 && maximizeImg.naturalHeight > 0
-      ? maximizeImg.naturalWidth / maximizeImg.naturalHeight
-      : baseW / baseH;
+    const natural =
+      maximizeImg.naturalWidth > 0 && maximizeImg.naturalHeight > 0
+        ? maximizeImg.naturalWidth / maximizeImg.naturalHeight
+        : baseW / baseH;
     const w = Math.round(baseW * scale);
     maximizeImg.style.width = `${w}px`;
     maximizeImg.style.height = `${Math.round(w / natural)}px`;
@@ -1287,10 +1288,17 @@ function maximizeZoom(nextScale: number, cx: number, cy: number): void {
   const img = maximizeImg;
   if (!img) return;
   const prev = maximizeTransform.scale;
-  const next = Math.min(
-    MAXIMIZE_MAX_SCALE,
-    Math.max(MAXIMIZE_MIN_SCALE, nextScale),
+  // 上限按当前图基准尺寸动态封顶（#2091）：大图压到安全布局倍率，小图仍 20×。
+  // 基准口径与 maximizeApplyTransform 一致（base → client → natural）。
+  const baseW = maximizeBaseWidth || img.clientWidth || img.naturalWidth;
+  const baseH = maximizeBaseHeight || img.clientHeight || img.naturalHeight;
+  const maxScale = effectiveMaxScale(
+    baseW,
+    baseH,
+    img.naturalWidth,
+    img.naturalHeight,
   );
+  const next = Math.min(maxScale, Math.max(MAXIMIZE_MIN_SCALE, nextScale));
   if (next === prev) return;
   maximizeTransform.scale = next;
   if (next === MAXIMIZE_MIN_SCALE) {
@@ -1308,10 +1316,7 @@ function maximizeOnWheel(event: WheelEvent): void {
   event.preventDefault();
   // 手势去重（#2085）：WebKit 捏合同时派发 gesture* 与 ctrlKey wheel，
   // 窗口内只吞掉 wheel，避免双倍步进。
-  if (
-    event.ctrlKey &&
-    performance.now() < maximizeGestureActiveUntil
-  ) {
+  if (event.ctrlKey && performance.now() < maximizeGestureActiveUntil) {
     return;
   }
   const factor =
@@ -1598,7 +1603,19 @@ export function openImageMaximize(
   function refreshZoomUi(): void {
     scaleLabel.textContent = `${Math.round(maximizeTransform.scale * 100)}%`;
     zoomOutBtn.disabled = maximizeTransform.scale <= MAXIMIZE_MIN_SCALE;
-    zoomInBtn.disabled = maximizeTransform.scale >= MAXIMIZE_MAX_SCALE;
+    // 上限按当前图基准尺寸动态封顶（#2091）：与 maximizeZoom 同一口径。
+    const img = maximizeImg;
+    const baseW =
+      maximizeBaseWidth || img?.clientWidth || img?.naturalWidth || 0;
+    const baseH =
+      maximizeBaseHeight || img?.clientHeight || img?.naturalHeight || 0;
+    const maxScale = effectiveMaxScale(
+      baseW,
+      baseH,
+      img?.naturalWidth ?? 0,
+      img?.naturalHeight ?? 0,
+    );
+    zoomInBtn.disabled = maximizeTransform.scale >= maxScale;
   }
   const prevBtn = maximizeControlButton(
     "img-max-prev",

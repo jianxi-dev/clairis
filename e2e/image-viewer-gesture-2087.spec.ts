@@ -60,6 +60,21 @@ async function openMaximize(page: Page): Promise<void> {
   await expect(page.getByTestId("img-maximize")).toHaveCount(1);
 }
 
+/** 滚轮连续放大到上限（百分比读数稳定即视为到顶，#2091）。 */
+async function zoomToCap(page: Page): Promise<Transform> {
+  const img = page.getByTestId("img-maximize").locator("img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  let prev = -1;
+  for (let i = 0; i < 80; i++) {
+    const t = (await page.evaluate(readTransform))!;
+    if (t.scale === prev) return t;
+    prev = t.scale;
+    await page.mouse.wheel(0, -240);
+  }
+  return (await page.evaluate(readTransform))!;
+}
+
 /** 在浮层内派发一个可取消的 gesture 事件，返回是否被 preventDefault。 */
 async function dispatchGesture(
   page: Page,
@@ -107,53 +122,40 @@ test("① documentElement 上派发的手势也被拦截（不依赖 target 在�
 }) => {
   // WKWebView 有的路径 gesture 事件 target 是 document/documentElement。
   // 浮层打开期间必须无条件 preventDefault，否则原生页面缩放泄漏。
-  expect(await dispatchGesture(page, "gesturestart", undefined, "document")).toBe(
+  expect(
+    await dispatchGesture(page, "gesturestart", undefined, "document"),
+  ).toBe(true);
+  expect(await dispatchGesture(page, "gesturechange", 1.2, "document")).toBe(
     true,
   );
-  expect(
-    await dispatchGesture(page, "gesturechange", 1.2, "document"),
-  ).toBe(true);
   expect(await dispatchGesture(page, "gestureend", undefined, "document")).toBe(
     true,
   );
   await page.screenshot({ path: path.join(ART, "01-document-gesture.png") });
 });
 
-test("② 20× 最大倍率下宽高比与 natural 一致（±0.5%）", async ({ page }) => {
+test("② 上限倍率下宽高比与 natural 一致（±0.5%）", async ({ page }) => {
   const img = page.getByTestId("img-maximize").locator("img");
   const box = (await img.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
 
-  // 连续放大到 20×（MAXIMIZE_MAX_SCALE）。
-  for (let i = 0; i < 40; i++) {
-    await page.mouse.wheel(0, -240);
-  }
-  await expect
-    .poll(async () => (await page.evaluate(readTransform))?.scale)
-    .toBeGreaterThan(19.5);
-
-  const z = (await page.evaluate(readTransform))!;
-  // natural 2000×1000 = 2:1。旧实现用 baseW/baseH 反推，20× 下偏差可达
+  // 连续放大到顶（#2091：上限按图片尺寸动态封顶，2000×1000 适配后约 11×）。
+  const z = await zoomToCap(page);
+  // natural 2000×1000 = 2:1。旧实现用 baseW/baseH 反推，高倍率下偏差可达
   // 0.5% 以上（真机「拉高」）；修复后高度由 natural 比例反推，偏差应 ≤0.5%。
   const ratio = z.imgW / z.imgH;
   expect(Math.abs(ratio - 2) / 2).toBeLessThan(0.005);
   await page.screenshot({ path: path.join(ART, "02-max-aspect.png") });
 });
 
-test("③ 20× 后继续捏合：比例不变且 scale 不降（无原生拉伸）", async ({
+test("③ 到上限后继续捏合：比例不变且 scale 不降（无原生拉伸）", async ({
   page,
 }) => {
   const img = page.getByTestId("img-maximize").locator("img");
   const box = (await img.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  for (let i = 0; i < 40; i++) {
-    await page.mouse.wheel(0, -240);
-  }
-  await expect
-    .poll(async () => (await page.evaluate(readTransform))?.scale)
-    .toBeGreaterThan(19.5);
+  const before = await zoomToCap(page);
 
-  const before = (await page.evaluate(readTransform))!;
   // 在 documentElement 上捏合（target 不在浮层内的路径）。
   await dispatchGesture(page, "gesturestart", undefined, "document");
   await dispatchGesture(page, "gesturechange", 1.5, "document");
