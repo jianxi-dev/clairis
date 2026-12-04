@@ -181,6 +181,47 @@ test("③ ctrl+wheel 连续缩放跨过 100% 每步都生效（无死步）", as
   await page.screenshot({ path: path.join(ART, "03-cross-100.png") });
 });
 
+test("⑤ 同一帧派发多个 wheel：缩放合并累加、不丢更新（异步 rAF 路径）", async ({
+  page,
+}) => {
+  const img = page.getByTestId("img-maximize").locator("img");
+  const box = (await img.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx, cy);
+
+  const before = (await page.evaluate(readTransform))!.scale;
+  // 同一帧内连续派发 5 次放大 wheel：rAF 去重后只 apply 一次，但 scale 必须
+  // 是 5 步累加的目标值（旧同步实现每事件一次，帧合并后若丢更新会偏小）。
+  await page.evaluate(
+    ({ cx, cy }) => {
+      const overlay = document.querySelector(
+        '[data-testid="img-maximize"]',
+      ) as HTMLElement;
+      for (let i = 0; i < 5; i++) {
+        overlay.dispatchEvent(
+          new WheelEvent("wheel", {
+            cancelable: true,
+            bubbles: true,
+            clientX: cx,
+            clientY: cy,
+            deltaY: -240,
+            ctrlKey: true,
+          }),
+        );
+      }
+    },
+    { cx, cy },
+  );
+  await expect
+    .poll(async () => (await page.evaluate(readTransform))?.scale)
+    .toBeGreaterThan(before * 1.2);
+  const after = (await page.evaluate(readTransform))!.scale;
+  // 5 × 1.08 = 1.4693…；读数取整到百分比，容差 1 个百分点。
+  expect(Math.abs(after - before * Math.pow(1.08, 5))).toBeLessThan(0.011);
+  await page.screenshot({ path: path.join(ART, "05-coalesce.png") });
+});
+
 test("④ 双击还原后再捏合放大：起始阶段即生效", async ({ page }) => {
   const img = page.getByTestId("img-maximize").locator("img");
   const box = (await img.boundingBox())!;

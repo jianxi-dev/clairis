@@ -6,9 +6,13 @@ import {
   MAXIMIZE_SAFE_LAYOUT_PX,
   clampPan,
   effectiveMaxScale,
+  isUsableLayoutPlan,
+  layoutSizeFromScale,
   panByKeyboard,
   restoreViewportCenter,
+  stageMarginFromPlan,
   viewportCenterRatio,
+  type MaximizeLayoutPlan,
 } from "../../lib/imageMaximize";
 
 /**
@@ -257,5 +261,102 @@ describe("effectiveMaxScale（按图片尺寸动态封顶，#2091）", () => {
         );
       }
     }
+  });
+});
+
+describe("layoutSizeFromScale（#2094 布局写入计划）", () => {
+  const plan: MaximizeLayoutPlan = {
+    baseW: 972,
+    baseH: 648,
+    ratio: 1.5,
+    imgW: 972,
+    imgH: 648,
+    stageW: 1080,
+    stageH: 720,
+  };
+
+  it("1× 写基准尺寸", () => {
+    expect(layoutSizeFromScale(plan, 1)).toEqual({ width: 972, height: 648 });
+  });
+
+  it("放大按基准乘算，高度由宽度反推（#2085 宽高比恒定）", () => {
+    const { width, height } = layoutSizeFromScale(plan, 1.85);
+    expect(width).toBe(Math.round(972 * 1.85));
+    expect(height).toBe(Math.round(width / 1.5));
+  });
+
+  it("natural 比例优先：ratio 非 base 比例时按 ratio 反推", () => {
+    const extreme: MaximizeLayoutPlan = { ...plan, ratio: 20 };
+    const { width, height } = layoutSizeFromScale(extreme, 2);
+    expect(height).toBe(Math.round(width / 20));
+  });
+});
+
+describe("stageMarginFromPlan（#2045 居中边距）", () => {
+  const plan: MaximizeLayoutPlan = {
+    baseW: 972,
+    baseH: 648,
+    ratio: 1.5,
+    imgW: 972,
+    imgH: 648,
+    stageW: 1080,
+    stageH: 720,
+  };
+
+  it("图片小于 stage：正边距居中", () => {
+    expect(stageMarginFromPlan(plan, 972, 648)).toEqual({
+      marginLeft: (1080 - 972) / 2,
+      marginTop: (720 - 648) / 2,
+    });
+  });
+
+  it("图片大于 stage：负边距（四向溢出进 scrollHeight）", () => {
+    const margin = stageMarginFromPlan(plan, 1999, 1333);
+    expect(margin.marginLeft).toBeLessThan(0);
+    expect(margin.marginTop).toBeLessThan(0);
+  });
+});
+
+describe("isUsableLayoutPlan（#2094 计划可用性）", () => {
+  it("基准与 stage 均为正：可用", () => {
+    expect(
+      isUsableLayoutPlan({
+        baseW: 972,
+        baseH: 648,
+        ratio: 1.5,
+        imgW: 972,
+        imgH: 648,
+        stageW: 1080,
+        stageH: 720,
+      }),
+    ).toBe(true);
+  });
+
+  it("stage 未入树（client=0）：不可用，不写布局", () => {
+    expect(
+      isUsableLayoutPlan({
+        baseW: 972,
+        baseH: 648,
+        ratio: 1.5,
+        imgW: 0,
+        imgH: 0,
+        stageW: 0,
+        stageH: 0,
+      }),
+    ).toBe(false);
+  });
+
+  it("基准为 0：不可用", () => {
+    expect(
+      isUsableLayoutPlan({
+        baseW: 0,
+        baseH: 0,
+        ratio: 1.5,
+        imgW: 100,
+        imgH: 100,
+        stageW: 1080,
+        stageH: 720,
+      }),
+    ).toBe(false);
   });
 });

@@ -50,6 +50,72 @@ export function effectiveMaxScale(
   return Math.min(MAXIMIZE_MAX_SCALE, Math.max(MAXIMIZE_MIN_SCALE, cap));
 }
 
+/**
+ * 布局写入计划（#2094）：把「读布局」与「写布局」彻底分开。
+ *
+ * 旧实现每个 wheel / gesture / 键盘事件都同步走一遍
+ * 读 client → 写宽高 → 读 offset/client → 写边距 → 强制 layout → 读 scroll，
+ * 图片越大强制重排越贵，触控板每帧多个事件叠加成可感卡顿。计划对象让调用方
+ * **一次读入**所有几何（stage client + 图片布局尺寸），写阶段只写不读。
+ */
+export interface MaximizeLayoutPlan {
+  /** 1× 适配基准宽（未缩放）。 */
+  readonly baseW: number;
+  /** 1× 适配基准高（未缩放）。 */
+  readonly baseH: number;
+  /** natural 宽高比（natural 为 0 时退回 baseW/baseH）。 */
+  readonly ratio: number;
+  /** 图片布局尺寸（offsetWidth/Height，不含 transform）。 */
+  readonly imgW: number;
+  readonly imgH: number;
+  /** stage 可视尺寸（clientWidth/clientHeight）。 */
+  readonly stageW: number;
+  readonly stageH: number;
+}
+
+/** 计划是否足以写布局（基准与 stage 都必须为正，否则写了也是错尺寸）。 */
+export function isUsableLayoutPlan(plan: MaximizeLayoutPlan): boolean {
+  return (
+    plan.baseW > 0 &&
+    plan.baseH > 0 &&
+    plan.stageW > 0 &&
+    plan.stageH > 0 &&
+    Number.isFinite(plan.ratio) &&
+    plan.ratio > 0
+  );
+}
+
+/**
+ * 按 scale 把基准尺寸写成布局宽高（#2094）。
+ *
+ * 宽高比恒定（#2085）：先算宽度，高度由宽度反推，避免两次独立取整在极端
+ * 比例下累积出 1px 级不均匀拉伸；反推用 **natural** 宽高比（#2087）。
+ */
+export function layoutSizeFromScale(
+  plan: MaximizeLayoutPlan,
+  scale: number,
+): { readonly width: number; readonly height: number } {
+  const width = Math.round(plan.baseW * scale);
+  return { width, height: Math.round(width / plan.ratio) };
+}
+
+/**
+ * 居中边距（#2045 + #1982）：图片中心恒钉 stage 中心。
+ *
+ * 边距 = (stageClient - 图片布局尺寸)/2，允许为负：图片小于 stage 时是正
+ * 边距（居中），大于时是负边距（四向溢出都进 scrollHeight，滚动可达）。
+ */
+export function stageMarginFromPlan(
+  plan: MaximizeLayoutPlan,
+  imgW: number,
+  imgH: number,
+): { readonly marginLeft: number; readonly marginTop: number } {
+  return {
+    marginLeft: (plan.stageW - imgW) / 2,
+    marginTop: (plan.stageH - imgH) / 2,
+  };
+}
+
 export interface ViewportScrollState {
   /** 写入前的滚动偏移。 */
   readonly scrollLeft: number;
