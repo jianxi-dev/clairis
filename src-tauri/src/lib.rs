@@ -65,9 +65,11 @@ fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<()
             .ok_or_else(|| "main window not found".to_string())?;
         main.set_background_color(Some(window_color))
             .map_err(|e| e.to_string())?;
-        // WKWebView under-page：resize/overscroll 暴露区的颜色。经 with_webview
-        // 直接拿 WKWebView 指针——视图遍历（contentView 直接子视图）不可靠，
-        // 层级里可能隔着中间容器。
+        // 层背景清底（#2079 轮 6）：macOS 26 的窗口在 NSWindow 与 WKWebView
+        // 之间还有系统注入的视图/材质层，深色系统下是黑——under-page 只管
+        // webview 内部，覆盖不到它。主窗口复刻 overlay 的同款 layer 处理
+        // （setWantsLayer + setBackgroundColor，那条路径已被悬浮窗透明证实
+        // 有效），只是把 clear 换成主题底色。
         use cocoa::appkit::NSColor;
         use cocoa::base::id;
         use objc::sel;
@@ -89,7 +91,23 @@ fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<()
                     1.0,
                 );
                 let _: () = objc::msg_send![wk, setUnderPageBackgroundColor: paper];
-                eprintln!("[2079] under-page 底色已同步: #{r:02x}{g:02x}{b:02x}");
+                // WKWebView 宿主容器链（父视图向上到 contentView）：把沿途
+                // 视图的 layer 底色都铺上主题色——resize 暴露区显示的是
+                // 「webview 还没画到的位置」，那正是这些中间层。
+                let mut cursor: id = wk;
+                loop {
+                    let sup: id = objc::msg_send![cursor, superview];
+                    if sup.is_null() {
+                        break;
+                    }
+                    let _: () = objc::msg_send![sup, setWantsLayer: true];
+                    let layer: id = objc::msg_send![sup, layer];
+                    if !layer.is_null() {
+                        let _: () = objc::msg_send![layer, setBackgroundColor: paper];
+                    }
+                    cursor = sup;
+                }
+                eprintln!("[2079] under-page + 容器层底色已同步: #{r:02x}{g:02x}{b:02x}");
             }
         })
         .map_err(|e| e.to_string())?;
