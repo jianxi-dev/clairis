@@ -91,9 +91,23 @@ fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<()
                     1.0,
                 );
                 let _: () = objc::msg_send![wk, setUnderPageBackgroundColor: paper];
+                // WKWebView 自身 layer 的底色：不透明 CALayer 的未绘制区显示
+                // 它自己的层背景（默认 nil = 黑）。resize 暴露区正是「合成器
+                // 还没提交新瓦片」的那块——容器层铺色盖不住 webview 自己。
+                let _: () = objc::msg_send![wk, setWantsLayer: true];
+                let wk_layer: id = objc::msg_send![wk, layer];
+                if !wk_layer.is_null() {
+                    let _: () = objc::msg_send![wk_layer, setBackgroundColor: paper];
+                }
+                // 私有 KVC（wry transparent feature 同款语义，post-creation
+                // 是否生效因 WebKit 版本而异，失败静默）：让 WebKit 不自绘
+                // 默认底，under-page 与 layer 底色已双保险。
+                let no: id = objc::msg_send![objc::class!(NSNumber), numberWithBool: false];
+                let key: id = objc::msg_send![objc::class!(NSString), stringWithUTF8String: b"drawsBackground\0".as_ptr() as *const std::os::raw::c_char];
+                let _: () = objc::msg_send![wk, setValue: no forKey: key];
                 // WKWebView 宿主容器链（父视图向上到 contentView）：把沿途
-                // 视图的 layer 底色都铺上主题色——resize 暴露区显示的是
-                // 「webview 还没画到的位置」，那正是这些中间层。
+                // 视图的 layer 底色都铺上主题色——兜住 webview 之外的任何
+                // 暴露缝隙。
                 let mut cursor: id = wk;
                 loop {
                     let sup: id = objc::msg_send![cursor, superview];
@@ -107,7 +121,7 @@ fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<()
                     }
                     cursor = sup;
                 }
-                eprintln!("[2079] under-page + 容器层底色已同步: #{r:02x}{g:02x}{b:02x}");
+                eprintln!("[2079] under-page + webview layer + 容器层底色已同步: #{r:02x}{g:02x}{b:02x}");
             }
         })
         .map_err(|e| e.to_string())?;
