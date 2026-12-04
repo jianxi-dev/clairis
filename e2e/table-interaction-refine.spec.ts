@@ -246,3 +246,55 @@ test("R-5 整列删除走列条 + 删除入口，唯一一列无入口", async (
   await page.locator('.cm-table-col-bar[data-col="0"]').click();
   await expect(page.locator(".cm-table-selection-delete")).toHaveCount(0);
 });
+
+test("R-6 默认宽度按内容、外框圆角与左右居中", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-refine-geometry.md",
+    [
+      "| 关注点 | Quiet.md | Clairis 现状 | 可抄 |",
+      "| --- | --- | --- | --- |",
+      "| 块真相 | 块树（单一真相） | Lezer 树视图（Markdown 明文为真相） | 交互参数/边界行为；模型级重构不建议 |",
+      "| 手柄 | 块行内同帧布局；20 型图标；空段→\"+\"；尾空段常驻 | ViewPlugin 全量重建 DOM；图标缺级 | 同帧行盒定位、hit 区域、图标表 |",
+    ].join("\n"),
+  );
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+
+  const info = await page.evaluate(() => {
+    const wrap = document.querySelector(".cm-table-wrap") as HTMLElement;
+    const table = document.querySelector("table.cm-table") as HTMLTableElement;
+    const wr = wrap.getBoundingClientRect();
+    const tr = table.getBoundingClientRect();
+    const cs = getComputedStyle(table);
+    const ths = table.querySelectorAll("th");
+    const first = getComputedStyle(ths[0]);
+    const last = getComputedStyle(ths[ths.length - 1]);
+    const lastTd = table.querySelector(
+      "tbody tr:last-child td",
+    ) as HTMLElement;
+    return {
+      cols: Array.from(table.querySelectorAll("colgroup col")).map((c) =>
+        parseFloat((c as HTMLTableColElement).style.width),
+      ),
+      border: cs.borderTopWidth,
+      radius: cs.borderTopLeftRadius,
+      firstThRadius: first.borderTopLeftRadius,
+      lastThRadius: last.borderTopRightRadius,
+      lastTdBorderBottom: getComputedStyle(lastTd).borderBottomWidth,
+      leftGap: Math.round(tr.left - wr.left),
+      rightGap: Math.round(wr.right - tr.right),
+    };
+  });
+
+  expect(info.cols.reduce((a, b) => a + b, 0)).toBe(100);
+  expect(new Set(info.cols).size).toBeGreaterThan(1);
+  expect(info.border).toBe("1px");
+  expect(info.radius).toBe("6px");
+  expect(info.firstThRadius).toBe("6px");
+  expect(info.lastThRadius).toBe("6px");
+  expect(info.lastTdBorderBottom).toBe("0px");
+  expect(Math.abs(info.leftGap - info.rightGap)).toBeLessThanOrEqual(1);
+});
