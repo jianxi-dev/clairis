@@ -56,17 +56,17 @@
 - **WHEN** 类型二级面板与父菜单同时可见时用户按 `Esc`
 - **THEN** 二级面板与父菜单 SHALL 同时消失，且源码不变
 
-#### Scenario: 行列插入 pin 形态
+#### Scenario: 行列插入圆点形态
 
 - **WHEN** 用户把指针滑入表格
 - **THEN** 上边框外每个列边界 SHALL 出现插入手柄、左边框外每个行边界 SHALL 出现插入手柄，手柄矩形 SHALL 与表格边框外缘相邻且在表格矩形之外
 
-#### Scenario: pin 悬停放大并点亮边界
+#### Scenario: 圆点悬停变加号
 
 - **WHEN** 用户悬停任一插入 pin
 - **THEN** 该 pin SHALL 放大（列 15×16 → 22×24、行 19×15 → 24×22）并点亮该边界的 2px 主色插入线；指针离开表格后全部 pin SHALL 隐藏
 
-#### Scenario: pin 点击直插
+#### Scenario: 圆点点击插入
 
 - **WHEN** 用户点击某列边界 pin
 - **THEN** 该边界 SHALL 直接新增一列，表格其余内容逐字节不变；行边界 pin 同规则作用于行
@@ -80,7 +80,6 @@
 
 - **WHEN** 用户在分栏内容区或高亮块内容区打开插入菜单
 - **THEN** 菜单 SHALL 包含行内命令与表格等容器内合法的块命令，且每个菜单项 SHALL 完整可见
-
 ## ADDED Requirements
 
 ### Requirement: 表格列宽与零滚动条

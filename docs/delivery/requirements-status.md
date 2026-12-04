@@ -118,6 +118,7 @@ openspec status --change <name>   # 单个变更工件完成度
 - 编辑表面域（`editor-surface-batch27`，#2015）：3/3 change 子票合并（PR #2026 大纲拖拽高度+w/sw 把手 / #2028 命中高亮实底 / #2027 表格内高亮 / #2029 预览态高亮）+ 同批缺陷线 2 张（#2021 拖动禁选 / #2020 双击收起回归）；主 spec +3（capture D-1 拖拽态高度上限+左缘把手+拖高不越界；search-replace-float S-7 正文命中持久高亮新增 + S-3 命中高亮实底/表格内命中修订；reading 预览态正文命中高亮新增），四件套 + 26 条 e2e 全绿；已归档 `openspec/changes/archive/2026-12-03-editor-surface-batch27`
 - 编辑表面域（`editor-surface-batch28`，#2046）：4/4 change 子票合并（PR #2064 大纲层级折叠 / #2056 大纲宽高上限持久化 / #2062 搜索浮窗宽度持久化 / #2053 结果行去序位）；主 spec +2（capture D-1 尺寸持久化+层级折叠；search-replace-float S-1 宽度持久化 + S-3 去序位），四件套 + e2e 全绿；已归档 `openspec/changes/archive/2026-12-03-editor-surface-batch28`
 - 编辑域（`editor-block-tree`，#2055）：4/4 票合并（PR #2063 纯函数块树核心 / #2066 列表嵌套走块树 / #2067 分栏走块树 + 单一渲染源 / #2060 集成验证）；主 spec +1（editing E-51 块树单一真相源）~2（E-45 树推导深度与编号、E-46 块级单元+单一渲染）；块树核心无 DOM、200 篇随机文本 property/fuzz；tsc/eslint/单测 2647 / e2e（列表 3 + 分栏 2）全绿，CI（verify/e2e-smoke/rust-tests）全绿；已归档 `openspec/changes/archive/2026-12-03-editor-block-tree`
+- 编辑域（`table-interaction-refine`）：6/6 子票合并（PR #2113），+1 requirement（editing 表格列宽与零滚动条）/ 1 条修订（E-7 表格行列插入改边界 pin 直插、删除走整列/整行选区；E-8 零滚动条）；四件套 + 40 条表格 e2e 全绿（CI verify/e2e-smoke/rust-tests 全绿）；已归档 `openspec/changes/archive/2026-12-04-table-interaction-refine`
 
 ## 逐域状态
 
@@ -259,6 +260,8 @@ openspec status --change <name>   # 单个变更工件完成度
 | E-9 | 单元格工具条（已整体移除：无合并 / 无背景色） | ✅（移除） | change `editor-block-parity`（归档 2026-11-06；#140 实施移除） |
 | E-10 | 编辑器大纲浮层（右上角入口 / 跳转 / 跳过代码块；层级标识仅悬停显示且更浅；拖动插入位置指示条 + 正文顺序同步） | ✅ | change `editor-outline`（归档 2026-11-03）；`shell-editor-batch5`（2026-11-08）；`editor-surface-batch23`（归档 2026-11-18，PR #1097）；`editor-surface-batch26`（归档 2026-12-03） |
 | E-7 修订 | 块菜单贴手柄居中、二级面板、hover 稳定性 | ✅ | change `editor-interaction-fixes`（归档 2026-11-03） |
+| E-7 修订 | 表格行列插入改边界 pin 直插；删除走整列/整行选区 | ✅ | change `table-interaction-refine`（归档 2026-12-04，PR #2113） |
+| 表格列宽与零滚动条 | 相邻两列此消彼长、最小 50px、注释行持久化、零滚动条 | ✅ | change `table-interaction-refine`（归档 2026-12-04，PR #2113） |
 | E-11 | 块菜单结构与图标体系 | ✅ | change `editor-block-parity`（归档 2026-11-06）；`shell-editor-batch5`（2026-11-08） |
 | E-12 | 单元格富文本编辑 | ✅ | change `editor-block-parity`（归档 2026-11-06） |
 | E-13 | 全角标点修正 | ✅ | `transactionFilter`（PR #121）；`shell-editor-batch5`（2026-11-08） |
