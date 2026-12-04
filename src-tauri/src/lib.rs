@@ -58,49 +58,41 @@ fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<()
 
     #[cfg(target_os = "macos")]
     {
-        use raw_window_handle::HasWindowHandle;
         use tauri::Manager;
         let window_color = tauri::window::Color(r, g, b, 255);
-        if let Some(main) = app.get_webview_window("main") {
-            main.set_background_color(Some(window_color))
-                .map_err(|e| e.to_string())?;
-            // WKWebView under-page：resize/overscroll 暴露区的颜色。
-            use cocoa::appkit::NSColor;
-            use cocoa::base::id;
-            use objc::sel;
-            use objc::sel_impl;
-            use std::ptr::null_mut;
-            if let Ok(handle) = main.window_handle() {
-                if let raw_window_handle::RawWindowHandle::AppKit(h) = handle.as_raw() {
-                    let ns_view: id = h.ns_view.as_ptr() as id;
-                    let ns_window: id = unsafe { objc::msg_send![ns_view, window] };
-                    if !ns_window.is_null() {
-                        unsafe {
-                            // 类方法：cocoa trait 的首个参数是接收者，类级构造传 null。
-                            let paper = NSColor::colorWithRed_green_blue_alpha_(
-                                null_mut(),
-                                r as f64 / 255.0,
-                                g as f64 / 255.0,
-                                b as f64 / 255.0,
-                                1.0,
-                            );
-                            let content_view: id = objc::msg_send![ns_window, contentView];
-                            let subviews: id = objc::msg_send![content_view, subviews];
-                            let count: usize = objc::msg_send![subviews, count];
-                            let wk_class = objc::class!(WKWebView);
-                            for i in 0..count {
-                                let sub: id = objc::msg_send![subviews, objectAtIndex: i];
-                                let is_wk: bool = objc::msg_send![sub, isKindOfClass: wk_class];
-                                if is_wk {
-                                    let _: () =
-                                        objc::msg_send![sub, setUnderPageBackgroundColor: paper];
-                                }
-                            }
-                        }
-                    }
+        let main = app
+            .get_webview_window("main")
+            .ok_or_else(|| "main window not found".to_string())?;
+        main.set_background_color(Some(window_color))
+            .map_err(|e| e.to_string())?;
+        // WKWebView under-page：resize/overscroll 暴露区的颜色。经 with_webview
+        // 直接拿 WKWebView 指针——视图遍历（contentView 直接子视图）不可靠，
+        // 层级里可能隔着中间容器。
+        use cocoa::appkit::NSColor;
+        use cocoa::base::id;
+        use objc::sel;
+        use objc::sel_impl;
+        use std::ptr::null_mut;
+        main.with_webview(move |platform| {
+            unsafe {
+                let wk: id = platform.inner() as id;
+                if wk.is_null() {
+                    eprintln!("[2079] under-page: WKWebView handle 为空");
+                    return;
                 }
+                // 类方法：cocoa trait 的首个参数是接收者，类级构造传 null。
+                let paper = NSColor::colorWithRed_green_blue_alpha_(
+                    null_mut(),
+                    r as f64 / 255.0,
+                    g as f64 / 255.0,
+                    b as f64 / 255.0,
+                    1.0,
+                );
+                let _: () = objc::msg_send![wk, setUnderPageBackgroundColor: paper];
+                eprintln!("[2079] under-page 底色已同步: #{r:02x}{g:02x}{b:02x}");
             }
-        }
+        })
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
     #[cfg(not(target_os = "macos"))]
