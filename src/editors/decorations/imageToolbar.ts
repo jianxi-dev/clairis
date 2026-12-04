@@ -1141,9 +1141,17 @@ function maximizeApplyTransform(): void {
   if (baseW > 0 && baseH > 0) {
     // 宽高比恒定（#2085）：先算宽度，高度由宽度反推，避免两次独立取整在
     // 极端比例（如 20:1）下累积出 1px 级不均匀拉伸。
+    //
+    // #2087：反推必须用 **natural** 宽高比，不能用 baseW/baseH——后者是
+    // maximizeFitBase 对 natural 各自 Math.round 后的整数，20:1 这类比例下
+    // 两次取整已带 0.5% 级误差，再乘 20× 放大成数十像素的纵向拉伸（真机
+    // 「拉高」）。natural 为 0（异步链失手）时退回 base 比例。
+    const natural = maximizeImg.naturalWidth > 0 && maximizeImg.naturalHeight > 0
+      ? maximizeImg.naturalWidth / maximizeImg.naturalHeight
+      : baseW / baseH;
     const w = Math.round(baseW * scale);
     maximizeImg.style.width = `${w}px`;
-    maximizeImg.style.height = `${Math.round(w / (baseW / baseH))}px`;
+    maximizeImg.style.height = `${Math.round(w / natural)}px`;
   }
   // 居中改由 JS 边距承担（#2045）：stage 弃用 flex 居中 + overflow——居中
   // 溢出时上/左是负溢出，scrollTop 不能为负，图片上/左边界永远够不到，
@@ -1924,15 +1932,20 @@ export function openImageMaximize(
     const node = target instanceof Element ? target : null;
     return !!node && overlay.contains(node);
   };
+  // #2087：浮层是模态，打开期间 document 捕获到的 gesture* 一律
+  // preventDefault。WKWebView 有的路径 target 是 document/documentElement
+  // （不在 overlay 内），旧实现此时不拦截 → 原生页面缩放泄漏，与浮层 scale
+  // 叠加成非均匀拉伸。拦截与「是否应用缩放」解耦：拦截无条件，应用缩放仍
+  // 按容器过滤（target 不在浮层内不改 scale），去重窗口也照常刷新。
   const onGestureStart = (event: Event): void => {
-    if (!isInsideOverlay(event.target)) return;
     event.preventDefault();
+    if (!isInsideOverlay(event.target)) return;
     gestureStartScale = maximizeTransform.scale;
     maximizeGestureActiveUntil = performance.now() + GESTURE_DEDUP_MS;
   };
   const onGestureChange = (event: Event): void => {
-    if (!isInsideOverlay(event.target)) return;
     event.preventDefault();
+    if (!isInsideOverlay(event.target)) return;
     const scale = (event as unknown as { scale?: number }).scale;
     if (!scale) return;
     maximizeGestureActiveUntil = performance.now() + GESTURE_DEDUP_MS;
@@ -1943,8 +1956,8 @@ export function openImageMaximize(
     );
   };
   const onGestureEnd = (event: Event): void => {
-    if (!isInsideOverlay(event.target)) return;
     event.preventDefault();
+    if (!isInsideOverlay(event.target)) return;
     maximizeGestureActiveUntil = performance.now() + GESTURE_DEDUP_MS;
   };
   document.addEventListener("gesturestart", onGestureStart, true);
