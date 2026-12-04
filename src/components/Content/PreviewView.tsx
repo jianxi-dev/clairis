@@ -744,6 +744,11 @@ function ImagePreview({ filePath }: { filePath: string }) {
   const scaleRef = useRef(1);
   const rotationRef = useRef(0);
   const gestureStartScaleRef = useRef(1);
+  // 捏合预览态：手势期间只写合成层 transform（#2116），不 setState / 不改宽高。
+  // rafRef 合并同帧多次 gesturechange，pendingScaleRef 保存最新 k。
+  const gestureRafRef = useRef<number | null>(null);
+  const gesturePendingScaleRef = useRef(1);
+  const gestureActiveRef = useRef(false);
   scaleRef.current = scale;
   rotationRef.current = rotation;
 
@@ -849,6 +854,21 @@ function ImagePreview({ filePath }: { filePath: string }) {
     return () => window.removeEventListener("preview-scale", onScale);
   }, [zoomIn, zoomOut, reset]);
 
+  // 提交捏合结果：setState 落最终宽高，清除临时 transform，按视口中心比例补偿滚动。
+  const commitGesture = useCallback((): void => {
+    if (!gestureActiveRef.current) return;
+    gestureActiveRef.current = false;
+    if (gestureRafRef.current !== null) {
+      cancelAnimationFrame(gestureRafRef.current);
+      gestureRafRef.current = null;
+    }
+    const nextScale = clampViewerScale(gesturePendingScaleRef.current);
+    gesturePendingScaleRef.current = 1;
+    const img = imgRef.current;
+    if (img) img.style.transform = "";
+    applyScale(nextScale);
+  }, [applyScale]);
+
   // Ctrl/⌘+滚轮缩放；普通滚轮不拦截（滚动）。手势只作用于本页签容器。
   useEffect(() => {
     const el = containerRef.current;
@@ -868,17 +888,28 @@ function ImagePreview({ filePath }: { filePath: string }) {
       if (!isInside(event.target)) return;
       event.preventDefault();
       gestureStartScaleRef.current = scaleRef.current;
+      gestureActiveRef.current = true;
+      gesturePendingScaleRef.current = scaleRef.current;
     };
     const onGestureChange = (event: Event): void => {
       if (!isInside(event.target)) return;
       event.preventDefault();
       const s = (event as unknown as { scale?: number }).scale;
       if (!s) return;
-      applyScale(gestureStartScaleRef.current * s);
+      const next = clampViewerScale(gestureStartScaleRef.current * s);
+      gesturePendingScaleRef.current = next;
+      if (gestureRafRef.current !== null) return;
+      gestureRafRef.current = requestAnimationFrame(() => {
+        gestureRafRef.current = null;
+        const img = imgRef.current;
+        if (!img) return;
+        img.style.transform = `rotate(${rotationRef.current}deg) scale(${gesturePendingScaleRef.current})`;
+      });
     };
     const onGestureEnd = (event: Event): void => {
       if (!isInside(event.target)) return;
       event.preventDefault();
+      commitGesture();
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     document.addEventListener("gesturestart", onGestureStart, true);
@@ -889,8 +920,12 @@ function ImagePreview({ filePath }: { filePath: string }) {
       document.removeEventListener("gesturestart", onGestureStart, true);
       document.removeEventListener("gesturechange", onGestureChange, true);
       document.removeEventListener("gestureend", onGestureEnd, true);
+      if (gestureRafRef.current !== null) {
+        cancelAnimationFrame(gestureRafRef.current);
+        gestureRafRef.current = null;
+      }
     };
-  }, [applyScale]);
+  }, [applyScale, commitGesture]);
 
   const rotateBy = useCallback((delta: number) => {
     setRotation((prev) => (((prev + delta) % 360) + 360) % 360);
@@ -1015,6 +1050,8 @@ function ImagePreview({ filePath }: { filePath: string }) {
               display: "block",
               objectFit: "contain",
               transform: `rotate(${rotation}deg)`,
+              transformOrigin: "center",
+              willChange: "transform",
               userSelect: "none",
               WebkitUserSelect: "none",
             }}

@@ -87,6 +87,29 @@ async function readScale(page: Page): Promise<number> {
   return parseFloat((await label.textContent()) ?? "100") / 100;
 }
 
+async function dispatchGesture(
+  page: Page,
+  type: "gesturestart" | "gesturechange" | "gestureend",
+  scale?: number,
+): Promise<void> {
+  await page.evaluate(
+    ([t, s]) => {
+      const img = document.querySelector(
+        '[data-testid="image-preview-img"]',
+      ) as HTMLImageElement;
+      const e = new Event(t, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "scale", { value: s });
+      img.dispatchEvent(e);
+    },
+    [type, scale] as const,
+  );
+  if (type === "gesturechange") {
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null))),
+    );
+  }
+}
+
 test("默认宽 960（容差 ±1）且纵横比保持", async ({ page }) => {
   await openStandaloneImage(page);
   const box = await readImgBox(page);
@@ -222,6 +245,76 @@ test("旋转 90° 后布局盒交换宽高且四边可达", async ({ page }) => 
   expect(scroll.scrollWidth).toBeGreaterThan(scroll.clientWidth);
   expect(scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight);
   await page.screenshot({ path: path.join(ART, "06-rotated.png") });
+});
+
+test("捏合：gesturechange 期间布局宽高不变、仅 transform 变化", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  const base = await readImgBox(page);
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  await page.waitForTimeout(50);
+  const during = await readImgBox(page);
+  expect(during.width).toBe(base.width);
+  expect(during.height).toBe(base.height);
+  expect(during.transform).toContain("scale(1.5)");
+  await page.screenshot({ path: path.join(ART, "08-pinch-during.png") });
+});
+
+test("捏合：gestureend 提交最终宽高并清除临时 transform", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  const base = await readImgBox(page);
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  await dispatchGesture(page, "gestureend", 1.5);
+  await expect.poll(() => readScale(page)).toBeCloseTo(1.5, 2);
+  const after = await readImgBox(page);
+  expect(Math.abs(after.width - base.width * 1.5)).toBeLessThanOrEqual(1);
+  expect(after.transform).not.toContain("scale");
+  await page.screenshot({ path: path.join(ART, "09-pinch-end.png") });
+});
+
+test("捏合：预览与提交一致夹取到 400% / 25%", async ({ page }) => {
+  await openStandaloneImage(page);
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 9);
+  await page.waitForTimeout(50);
+  const preview = await readImgBox(page);
+  expect(preview.transform).toContain("scale(4)");
+  await dispatchGesture(page, "gestureend", 9);
+  await expect.poll(() => readScale(page)).toBe(4);
+  const max = await readImgBox(page);
+  expect(max.transform).not.toContain("scale");
+
+  // gesturestart.scale 恒为 1（真机语义），绝对倍率 = 手势开始时倍率 × change.scale。
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 0.0625);
+  await page.waitForTimeout(50);
+  const low = await readImgBox(page);
+  expect(low.transform).toContain("scale(0.25)");
+  await dispatchGesture(page, "gestureend", 0.0625);
+  await expect.poll(() => readScale(page)).toBe(0.25);
+  const min = await readImgBox(page);
+  expect(min.transform).not.toContain("scale");
+});
+
+test("捏合：旋转状态下提交用 rotatedSize 交换宽高", async ({ page }) => {
+  await openStandaloneImage(page);
+  const before = await readImgBox(page);
+  await page.getByTestId("image-view-rotate-right").click();
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("rotate(90deg)");
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 2);
+  await dispatchGesture(page, "gestureend", 2);
+  await expect.poll(() => readScale(page)).toBe(2);
+  const after = await readImgBox(page);
+  expect(Math.abs(after.width - before.height * 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(after.height - before.width * 2)).toBeLessThanOrEqual(1);
 });
 
 test("无 data-testid=image-maximize；预览与编辑态双击无浮层", async ({
