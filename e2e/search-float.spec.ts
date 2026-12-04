@@ -308,8 +308,13 @@ test("8 向缩放：四边与四角拖拽改变尺寸并钳到最小 280×240，
   const float = page.locator('[data-testid="search-float"]');
   await expect(float).toBeVisible();
 
+  // 空态基准（#1118：重开回此高度）。
   const before = await float.boundingBox();
   if (!before) throw new Error("浮窗未布局");
+
+  // #2074：空查询拖尺寸不得展开空结果区，故钳制验收放在有结果态。
+  await page.locator('[data-testid="search-float-input"]').fill("属性");
+  await expect(page.locator('[data-testid="search-float-hit"]').first()).toBeVisible();
 
   // 边：东边向右拖 → 变宽；高度被最小高 240 钳制（内容驱动下面板可低于 240）。
   await dragBy(page, "search-float-resize-e", 60, 0);
@@ -375,6 +380,10 @@ test("南边拖出窗格底部不跳变：北边锚死、南边贴底、不瞬�
   await page.keyboard.press("Meta+f");
   const float = page.locator('[data-testid="search-float"]');
   await expect(float).toBeVisible();
+
+  // #2074：空查询拖尺寸不得展开空结果区，贴底钳制验收放在有结果态。
+  await page.locator('[data-testid="search-float-input"]').fill("属性");
+  await expect(page.locator('[data-testid="search-float-hit"]').first()).toBeVisible();
 
   const host = await float.evaluate((el) => {
     const r = (el.offsetParent as HTMLElement).getBoundingClientRect();
