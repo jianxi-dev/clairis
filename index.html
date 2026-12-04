@@ -5,8 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>标月 Biaoyue</title>
   <style>
-    html, body { background: transparent !important; margin: 0; padding: 0; }
+    /* 透明规则仅服务 overlay 悬浮窗（lib.rs 对 overlay 做 NSWindow clear 背景，
+       页面层必须跟着透明；见 #2079）。主窗口 html 背景走 var(--app-bg)：
+       WebView 未挂载/窗口扩大的暴露区露出的是主题底色而非原生底（系统深色
+       外观下是黑）。overlay-win class 由下方内联脚本按查询参数添加。 */
+    html.overlay-win, html.overlay-win body {
+      background: transparent !important;
+      margin: 0;
+      padding: 0;
+    }
+    html:not(.overlay-win), html:not(.overlay-win) body {
+      background: var(--app-bg, #f7f7f6);
+      margin: 0;
+      padding: 0;
+    }
   </style>
+  <script>
+    // overlay 悬浮窗走 index.html?window=overlay；主窗口不加 class，保留主题底色。
+    if (location.search.indexOf("window=overlay") !== -1) {
+      document.documentElement.classList.add("overlay-win");
+    }
+  </script>
 </head>
 <body>
   <div id="root"></div>
