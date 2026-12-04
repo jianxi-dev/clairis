@@ -16,6 +16,13 @@
 import type { EditorMode } from "../types";
 
 export const MIN_PANE_PX = 0;
+/**
+ * 窄格降级阈值（#2069 真机反馈）：格宽低于它时预览正文常驻降级排版
+ * （PaneTreeView 的 ResizeObserver 据此置 data-narrow）。拖没（MIN_PANE_PX=0
+ * 的 #464 特性）后松手不再有一次性全量重排的卡顿；拖宽过阈值即恢复。
+ * 取值只要明显低于可读宽度即可——降级对可见区无视觉差异，只是跳过视口外块。
+ */
+export const NARROW_PANE_PX = 200;
 /** 解析持久化布局时的最大嵌套深度。超过即视为损坏，返回 null。 */
 export const MAX_PANE_DEPTH = 32;
 
