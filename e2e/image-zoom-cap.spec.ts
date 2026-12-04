@@ -158,6 +158,10 @@ test("异步 rAF 路径：放大到 ≥2× 时渲染宽度仍超容器且 stage 
 
   await zoomUntil(page, 200);
 
+  // 布局写入走 rAF：百分比读数同步刷新，但渲染宽度要等帧回调落地。
+  await expect
+    .poll(async () => (await readGeometry(page)).imgW, { timeout: 3000 })
+    .toBeGreaterThan((await readGeometry(page)).clientW);
   const g = await readGeometry(page);
   // 状态确实涨到 ≥2×。
   expect(g.scalePct).toBeGreaterThanOrEqual(200);
