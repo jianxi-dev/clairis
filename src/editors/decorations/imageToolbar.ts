@@ -11,10 +11,15 @@ import { closeImageCrop } from "./imageCrop";
 import {
   MAXIMIZE_KEY_PAN_STEP,
   MAXIMIZE_MIN_SCALE,
+  clampPan,
   effectiveMaxScale,
+  isUsableLayoutPlan,
+  layoutSizeFromScale,
   panByKeyboard,
   restoreViewportCenter,
+  stageMarginFromPlan,
   viewportCenterRatio,
+  type MaximizeLayoutPlan,
 } from "../../lib/imageMaximize";
 
 export type ImageAlignChoice = "left" | "center" | "right";
@@ -259,6 +264,18 @@ let maximizeTransform: MaximizeTransform = {
   ty: 0,
   rotation: 0,
 };
+/**
+ * 上一次真正写进 DOM 的 transform（#2094）：无变化写入短路用。
+ * 与 maximizeTransform 相同且无待补偿滚动时直接 return，不写 style。
+ */
+let maximizeLastApplied: MaximizeTransform = {
+  scale: 1,
+  tx: 0,
+  ty: 0,
+  rotation: 0,
+};
+/** 在途的 rAF 帧（#2094）：无则调度，有则只更新状态，帧内应用最新目标。 */
+let maximizeApplyFrame: number | null = null;
 let maximizeCleanup: (() => void) | null = null;
 /**
  * 点背景关闭的延迟计时器（#1983）：提升为模块级，让 closeImageMaximize 能
@@ -1073,6 +1090,12 @@ let lastUserZoomAt = 0;
 /** 显式复位意图：reset 按钮 / 双击背景——它们必须立刻生效，不受守卫拦截。 */
 let maximizeResetIntent = false;
 /**
+ * 已调度但尚未执行的复位意图（#2094）：复位走 rAF 后，同步代码会把
+ * maximizeResetIntent 清回 false，帧回调里守卫就看不到它、把复位当成
+ * 「延迟回 1 覆盖」拦掉。这里把意图保持到帧内 apply 消费。
+ */
+let maximizePendingResetIntent = false;
+/**
  * 显式用户缩放意图（#2085）：滚轮 / 捏合 / ± 按钮写帧时置真，让 #1603 守卫
  * 放行。没有它，用户把 scale 从 1.0x 缩回 1.0x（100% 附近的缩小第一步、
  * 双击还原后的第一次放大）会被守卫当成「延迟回 1 覆盖」跳过 —— 真机表现为
@@ -1088,21 +1111,95 @@ const USER_ZOOM_GUARD_MS = 3000;
 const GESTURE_DEDUP_MS = 200;
 let maximizeGestureActiveUntil = 0;
 
+/**
+ * 调度一次 apply（#2094）：rAF 去重，帧内应用**最新**目标状态。
+ *
+ * 触控板 pinch / wheel 每帧可派发多个事件，旧实现每个事件同步走一遍
+ * 读 client → 写宽高 → 读 offset/client → 写边距 → 强制 layout → 读 scroll，
+ * 图片越大越慢，两轮后累积成可感卡顿。这里只更新状态 + 保证有一帧在途。
+ */
+function scheduleMaximizeApply(): void {
+  if (maximizeApplyFrame !== null) return;
+  // rAF 被桩替换（e2e dropRaf）或不可用时退回同步：否则帧永不执行，
+  // 布局写入整条链断掉（#2094）。
+  if (
+    typeof requestAnimationFrame !== "function" ||
+    !requestAnimationFrame.toString().includes("[native code]")
+  ) {
+    maximizeApplyTransform();
+    return;
+  }
+  maximizeApplyFrame = requestAnimationFrame(() => {
+    maximizeApplyFrame = null;
+    maximizeApplyTransform();
+  });
+}
+
+/** 标记一次显式复位：意图保持到帧内 apply 消费（见 maximizePendingResetIntent）。 */
+function maximizeMarkResetIntent(): void {
+  maximizeResetIntent = true;
+  maximizePendingResetIntent = true;
+}
+
+/** 读入一次布局几何（#2094）：整个 apply 只在此处读 DOM，写阶段只写不读。 */
+function maximizeReadLayoutPlan(): MaximizeLayoutPlan | null {
+  const img = maximizeImg;
+  const stage = maximizeStageEl;
+  if (!img || !stage) return null;
+  const baseW = maximizeBaseWidth || img.clientWidth || img.naturalWidth;
+  const baseH = maximizeBaseHeight || img.clientHeight || img.naturalHeight;
+  if (!(baseW > 0) || !(baseH > 0)) return null;
+  const ratio =
+    img.naturalWidth > 0 && img.naturalHeight > 0
+      ? img.naturalWidth / img.naturalHeight
+      : baseW / baseH;
+  return {
+    baseW,
+    baseH,
+    ratio,
+    imgW: img.offsetWidth,
+    imgH: img.offsetHeight,
+    stageW: stage.clientWidth,
+    stageH: stage.clientHeight,
+  };
+}
+
 function maximizeApplyTransform(): void {
   if (!maximizeImg) return;
   const { scale, tx, ty, rotation } = maximizeTransform;
+  // 帧内消费的复位意图（#2094）：调度时记下，帧回调里据此放行守卫。
+  const resetIntent = maximizeResetIntent || maximizePendingResetIntent;
+  maximizePendingResetIntent = false;
   // 守卫：用户刚调整过（3 秒内）且本次写入是把 scale 拉回 1（±0.001 容差，
   // 兜住浮点累乘），而调用方并非显式复位 —— 判定为延迟/误判覆盖，跳过。
   if (
-    !maximizeResetIntent &&
+    !resetIntent &&
     !maximizeUserZoomIntent &&
     Math.abs(scale - 1) < 1e-3 &&
-    Math.abs(maximizeTransform.tx) < 1e-3 &&
-    Math.abs(maximizeTransform.ty) < 1e-3 &&
+    Math.abs(tx) < 1e-3 &&
+    Math.abs(ty) < 1e-3 &&
     performance.now() - lastUserZoomAt < USER_ZOOM_GUARD_MS
   ) {
     return;
   }
+  const stage = maximizeStageEl;
+  const preserve = stage !== null && maximizeShouldPreserveViewport();
+  // 无变化写入短路（#2094）：transform 与上次写入相同且无待补偿滚动时，
+  // 不碰 style。连续重复事件（如已到上限的缩放）因此零成本。
+  //
+  // 短路只跳过**写入**；stage client 由 resize / open 维护，不在热路径重读
+  // （#2094 headless 实测：每事件重读 client 时 overlay 滚动条出现会让边距
+  // 钉在过期尺寸上，中心偏移 60px）。
+  if (
+    !preserve &&
+    Math.abs(scale - maximizeLastApplied.scale) < 1e-9 &&
+    Math.abs(tx - maximizeLastApplied.tx) < 1e-9 &&
+    Math.abs(ty - maximizeLastApplied.ty) < 1e-9 &&
+    Math.abs(rotation - maximizeLastApplied.rotation) < 1e-9
+  ) {
+    return;
+  }
+  const plan = maximizeReadLayoutPlan();
   // 捏合跳变补偿（#2070）：写入布局尺寸/边距会改变 scrollWidth/Height，
   // WKWebView 随之重置或钳制 scrollLeft/scrollTop（scroll anchoring 不保证），
   // 旧偏移在新尺寸下不再对应视口中心 → 图片突然居左/居上。
@@ -1110,8 +1207,6 @@ function maximizeApplyTransform(): void {
   // 必须在写 width/margin **之前**记录旧 scrollWidth/Height：style 写入后
   // 浏览器会立即更新 scrollWidth，若读到新值再算比例，margin 写入后
   // scrollWidth 二次变化会让补偿基准漂移（实测比例每步衰减）。
-  const stage = maximizeStageEl;
-  const preserve = stage !== null && maximizeShouldPreserveViewport();
   const prevScroll = preserve
     ? {
         left: stage!.scrollLeft,
@@ -1134,31 +1229,18 @@ function maximizeApplyTransform(): void {
   // 缩放写进布局尺寸：图片宽度可超容器宽，stage 因此可横向滚动（A1）。
   // 基准未测出时（异步链失手）用当前布局尺寸兜底，保证布局宽高始终被写，
   // scale 状态与渲染尺寸不再脱节（#1998）。
-  const baseW =
-    maximizeBaseWidth || maximizeImg.clientWidth || maximizeImg.naturalWidth;
-  const baseH =
-    maximizeBaseHeight || maximizeImg.clientHeight || maximizeImg.naturalHeight;
-  if (baseW > 0 && baseH > 0) {
-    // 宽高比恒定（#2085）：先算宽度，高度由宽度反推，避免两次独立取整在
-    // 极端比例（如 20:1）下累积出 1px 级不均匀拉伸。
-    //
-    // #2087：反推必须用 **natural** 宽高比，不能用 baseW/baseH——后者是
-    // maximizeFitBase 对 natural 各自 Math.round 后的整数，20:1 这类比例下
-    // 两次取整已带 0.5% 级误差，再乘 20× 放大成数十像素的纵向拉伸（真机
-    // 「拉高」）。natural 为 0（异步链失手）时退回 base 比例。
-    const natural =
-      maximizeImg.naturalWidth > 0 && maximizeImg.naturalHeight > 0
-        ? maximizeImg.naturalWidth / maximizeImg.naturalHeight
-        : baseW / baseH;
-    const w = Math.round(baseW * scale);
-    maximizeImg.style.width = `${w}px`;
-    maximizeImg.style.height = `${Math.round(w / natural)}px`;
+  if (plan && isUsableLayoutPlan(plan)) {
+    const { width, height } = layoutSizeFromScale(plan, scale);
+    maximizeImg.style.width = `${width}px`;
+    maximizeImg.style.height = `${height}px`;
+    // 居中改由 JS 边距承担（#2045）：stage 弃用 flex 居中 + overflow——居中
+    // 溢出时上/左是负溢出，scrollTop 不能为负，图片上/左边界永远够不到，
+    // scrollHeight 也不含负溢出（滚动条比例失真）。边距写 (stageClient-图片)/2
+    // （可负）：图片中心恒钉 stage 中心（#1982），四向溢出都进 scrollHeight。
+    const margin = stageMarginFromPlan(plan, width, height);
+    maximizeImg.style.marginLeft = `${margin.marginLeft}px`;
+    maximizeImg.style.marginTop = `${margin.marginTop}px`;
   }
-  // 居中改由 JS 边距承担（#2045）：stage 弃用 flex 居中 + overflow——居中
-  // 溢出时上/左是负溢出，scrollTop 不能为负，图片上/左边界永远够不到，
-  // scrollHeight 也不含负溢出（滚动条比例失真）。边距写 (stageClient-图片)/2
-  // （可负）：图片中心恒钉 stage 中心（#1982），四向溢出都进 scrollHeight。
-  maximizeApplyStageMargin();
   maximizeImg.style.transform = `translate(${tx}px, ${ty}px) rotate(${rotation}deg)`;
   if (stage && ratio) {
     // 强制布局：边距/宽高已写，scrollWidth/Height 必须读到新值再还原。
@@ -1172,6 +1254,7 @@ function maximizeApplyTransform(): void {
     stage.scrollLeft = restored.scrollLeft;
     stage.scrollTop = restored.scrollTop;
   }
+  maximizeLastApplied = { scale, tx, ty, rotation };
   maximizeRefreshUi?.();
 }
 
@@ -1185,7 +1268,7 @@ function maximizeApplyTransform(): void {
 function maximizeShouldPreserveViewport(): boolean {
   const stage = maximizeStageEl;
   if (!stage) return false;
-  if (maximizeResetIntent) return false;
+  if (maximizeResetIntent || maximizePendingResetIntent) return false;
   // 居中态（未滚动）不补偿：#1982 要求缩放以图片中心为锚，负边距已把图片
   // 中心钉在 stage 中心，此时 scrollLeft/Top 必须保持 0；补偿反而把它拖偏。
   if (stage.scrollLeft <= 0 && stage.scrollTop <= 0) return false;
@@ -1204,17 +1287,6 @@ function maximizeShouldPreserveViewport(): boolean {
  * （offsetWidth/Height）而非 getBoundingClientRect——后者含 transform 平移，
  * 会把「已拖走」误算成尺寸。
  */
-function maximizeApplyStageMargin(): void {
-  const img = maximizeImg;
-  const stage = maximizeStageEl;
-  if (!img || !stage) return;
-  const imgW = img.offsetWidth;
-  const imgH = img.offsetHeight;
-  if (imgW <= 0 || imgH <= 0) return;
-  img.style.marginLeft = `${(stage.clientWidth - imgW) / 2}px`;
-  img.style.marginTop = `${(stage.clientHeight - imgH) / 2}px`;
-}
-
 /**
  * 1× 适配尺寸（#1998）：按 naturalWidth/Height 与 stage 可视区等比缩放，
  * 取「不超 90vw/90vh」的最大尺寸。CSS 钳制已移除，适配改由本函数在 JS 里
@@ -1246,7 +1318,9 @@ function maximizeMeasureFit(img: HTMLImageElement): void {
   const fit = maximizeFitBase(img.naturalWidth, img.naturalHeight);
   maximizeBaseWidth = fit.width;
   maximizeBaseHeight = fit.height;
-  maximizeApplyTransform();
+  // 基准变了，1× 态必须重写布局（#1998）：schedule 让同帧多次测量合并。
+  maximizeLastApplied.scale = Number.NaN;
+  scheduleMaximizeApply();
 }
 
 /**
@@ -1264,16 +1338,16 @@ function maximizeClampTranslation(): void {
   const imgW = img.offsetWidth;
   const imgH = img.offsetHeight;
   if (imgW <= 0 || imgH <= 0) return;
-  const maxTx = Math.max(0, (imgW - stage.clientWidth) / 2);
-  const maxTy = Math.max(0, (imgH - stage.clientHeight) / 2);
-  maximizeTransform.tx = Math.min(
-    maxTx,
-    Math.max(-maxTx, maximizeTransform.tx),
+  const clamped = clampPan(
+    maximizeTransform.tx,
+    maximizeTransform.ty,
+    imgW,
+    imgH,
+    stage.clientWidth,
+    stage.clientHeight,
   );
-  maximizeTransform.ty = Math.min(
-    maxTy,
-    Math.max(-maxTy, maximizeTransform.ty),
-  );
+  maximizeTransform.tx = clamped.tx;
+  maximizeTransform.ty = clamped.ty;
 }
 
 /**
@@ -1308,8 +1382,12 @@ function maximizeZoom(nextScale: number, cx: number, cy: number): void {
   maximizeClampTranslation();
   lastUserZoomAt = performance.now();
   maximizeUserZoomIntent = true;
-  maximizeApplyTransform();
+  scheduleMaximizeApply();
   maximizeUserZoomIntent = false;
+  // 百分比与按钮态同步刷新（#2094）：布局写入走 rAF 合并，但 scale 文本是
+  // 纯 UI、零布局成本，必须立刻反映目标值——否则连续缩放的下一步读到旧
+  // label，且用户看到的百分比滞后一帧。
+  maximizeRefreshUi?.();
 }
 
 function maximizeOnWheel(event: WheelEvent): void {
@@ -1373,7 +1451,7 @@ function maximizeOnPointerMove(event: PointerEvent): void {
     maximizeTransform.ty =
       maximizePanStart.ty + (event.clientY - maximizePanStart.py);
     maximizeClampTranslation();
-    maximizeApplyTransform();
+    scheduleMaximizeApply();
   } else if (maximizePointers.size === 2 && maximizePinchStart) {
     const [a, b] = [...maximizePointers.values()];
     const dist = Math.hypot(a.x - b.x, a.y - b.y);
@@ -1757,6 +1835,8 @@ export function openImageMaximize(
     }
     maximizeImg = nextImg;
     maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
+    // 换图后基准未测出：强制下一次 apply 写布局（短路会因 NaN 失效）。
+    maximizeLastApplied = { scale: Number.NaN, tx: 0, ty: 0, rotation: 0 };
     // 多图切换是显式意图：不受用户缩放守卫拦截。
     maximizeResetIntent = true;
     maximizeApplyTransform();
@@ -1796,9 +1876,10 @@ export function openImageMaximize(
       "RestoreOutlined",
       () => {
         maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
-        maximizeResetIntent = true;
+        maximizeMarkResetIntent();
         maximizeApplyTransform();
         maximizeResetIntent = false;
+        maximizePendingResetIntent = false;
         refreshZoomUi();
       },
       tooltip,
@@ -1829,7 +1910,7 @@ export function openImageMaximize(
       () => {
         maximizeTransform.rotation = (maximizeTransform.rotation + 90) % 360;
         maximizeClampTranslation();
-        maximizeApplyTransform();
+        scheduleMaximizeApply();
       },
       tooltip,
     ),
@@ -1933,9 +2014,10 @@ export function openImageMaximize(
       maximizeBackgroundCloseTimer = null;
     }
     maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
-    maximizeResetIntent = true;
+    maximizeMarkResetIntent();
     maximizeApplyTransform();
     maximizeResetIntent = false;
+    maximizePendingResetIntent = false;
     refreshZoomUi();
   });
   overlay.addEventListener("wheel", maximizeOnWheel, { passive: false });
@@ -2043,6 +2125,7 @@ export function openImageMaximize(
       if (panned.changed) {
         maximizeTransform.tx = panned.tx;
         maximizeTransform.ty = panned.ty;
+        // 键盘平移是离散动作（#2070）：同步落，避免 rAF 窗口内读到旧 transform。
         maximizeApplyTransform();
       }
       return true;
@@ -2083,6 +2166,10 @@ export function openImageMaximize(
   if (maximizeImg) {
     maximizeResetIntent = true;
     maximizeMeasureFit(maximizeImg);
+    // 初始化路径同步落一次（#2073）：appendChild 后 stage 才有真实 client
+    // 尺寸，而 rAF 回调在同一帧渲染前执行、读到的仍是 0（会漏写 1× 布局）。
+    // 这不是热路径，同步一次换取确定的初始态。
+    maximizeApplyTransform();
     maximizeResetIntent = false;
   }
 }
@@ -2097,9 +2184,10 @@ export function maximizeScaleBy(delta: number): void {
   const cy = window.innerHeight / 2;
   if (delta === 0) {
     maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
-    maximizeResetIntent = true;
+    maximizeMarkResetIntent();
     maximizeApplyTransform();
     maximizeResetIntent = false;
+    maximizePendingResetIntent = false;
     maximizeRefreshUi?.();
     return;
   }
@@ -2134,6 +2222,11 @@ export function closeImageMaximize(): void {
   maximizeImg = null;
   maximizeStageEl = null;
   maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
+  maximizeLastApplied = { scale: 1, tx: 0, ty: 0, rotation: 0 };
+  if (maximizeApplyFrame !== null) {
+    cancelAnimationFrame(maximizeApplyFrame);
+    maximizeApplyFrame = null;
+  }
   maximizePointers.clear();
   maximizePanStart = null;
   maximizePinchStart = null;
