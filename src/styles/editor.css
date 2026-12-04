@@ -2542,19 +2542,26 @@ html[data-tab-drag="true"] body * {
 /* ── 表格块装饰（cm-table-*，移植自 md-bundle） ──────────────
  * 表格整块被 widget 替换，源码不可见；单元格文本由 renderCellText 渲染成
  * HTML。几何（left/top/width/height）由 table.ts 在运行时写入，这里只管外观。
- * 颜色全部走 tokens.css 的语义变量，不写死 hex。 */
+ * 颜色全部走 tokens.css 的语义变量，不写死 hex。
+ * 交互（table-interaction-refine）：零滚动条 + 固定布局、列宽拖拽、Quiet 式
+ * 边界 pin、整行/整列选区删除。 */
 .cm-table-wrap {
   position: relative;
   max-width: var(--type-measure, 1080px);
-  overflow-x: auto;
+  /* 零滚动条：表格不再是滚动容器（用户反馈⑥）。列宽拖拽只重分配相邻两列，
+     长内容在单元格内换行，任何方向都不出滚动条。 */
+  overflow: visible;
   margin: 0.35em 0;
-  padding-top: 10px;
+  /* 内边距给插入 pin 与选区条：pin 落在表格外缘之外但不越出 wrap。 */
+  padding: 28px 16px 12px 28px;
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius);
 }
 
 .cm-table {
+  /* 固定布局：列宽只由 <colgroup> 的百分比决定，长内容不撑破列宽。 */
   width: 100%;
+  table-layout: fixed;
   margin: 0;
   font-size: 0.95em;
   border-collapse: separate;
@@ -2570,6 +2577,9 @@ html[data-tab-drag="true"] body * {
   cursor: text;
   border-bottom: 1px solid var(--app-border);
   border-right: 1px solid color-mix(in srgb, var(--app-border) 45%, transparent);
+  /* 长单词 / 长 URL 在列宽内换行，不撑破列宽、不触发横向滚动。 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .cm-table th:last-child,
@@ -2707,152 +2717,125 @@ html[data-tab-drag="true"] body * {
   pointer-events: none;
 }
 
-.cm-table-boundary {
-  background: transparent;
-  pointer-events: none;
-}
-
-.cm-table-boundary-line {
+/* 插入 pin（Quiet 式边界手柄）：列 pin 在上边框之上、行 pin 在左边框之左，
+   落在真实列/行边界（非中点）。默认小尺寸，悬停放大并点亮该边界的 2px 主色线。 */
+.cm-table-pin {
   position: absolute;
-  background: transparent;
-  border-radius: 1px;
-  transition: background-color 120ms ease-out;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    width 0.2s ease,
+    height 0.2s ease,
+    opacity 120ms ease-out;
 }
 
-.cm-table-boundary-col .cm-table-boundary-line {
-  top: 0;
-  bottom: 0;
+.cm-table-wrap[data-pe-on="1"] .cm-table-pin {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 列 pin 15×16 → hover 22×24；行 pin 19×15 → hover 24×22。 */
+.cm-table-pin-col {
+  width: 15px;
+  height: 16px;
+  transform: translate(-50%, -100%);
+}
+
+.cm-table-pin-row {
+  width: 19px;
+  height: 15px;
+  transform: translate(-100%, -50%);
+}
+
+.cm-table-pin-col:hover {
+  width: 22px;
+  height: 24px;
+}
+
+.cm-table-pin-row:hover {
+  width: 24px;
+  height: 22px;
+}
+
+/* pin 的 2px 主色插入线：列 pin 画竖线、行 pin 画横线，悬停点亮。 */
+.cm-table-pin::after {
+  content: "";
+  position: absolute;
+  background: var(--app-accent);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.cm-table-pin-col::after {
+  top: 100%;
   left: 50%;
   width: 2px;
+  height: 8px;
   transform: translateX(-50%);
 }
 
-.cm-table-boundary-row .cm-table-boundary-line {
+.cm-table-pin-row::after {
   top: 50%;
-  right: 0;
-  left: 0;
+  left: 100%;
+  width: 8px;
   height: 2px;
   transform: translateY(-50%);
 }
 
-/* 离指针最近的那条边界点亮；激活（悬停）时也点亮。 */
-.cm-table-boundary-revealed .cm-table-boundary-line,
-.cm-table-boundary-active .cm-table-boundary-line {
-  background: var(--app-accent);
+.cm-table-pin:hover::after {
+  opacity: 1;
 }
 
-.cm-table-hotspot {
+/* 整列 / 整行选择条：列条在表格上方、行条在左侧，点击选中整列 / 整行。 */
+.cm-table-col-bar,
+.cm-table-row-bar {
+  position: absolute;
+  z-index: 5;
+  cursor: pointer;
+  background: transparent;
+  border-radius: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+.cm-table-wrap[data-pe-on="1"] .cm-table-col-bar,
+.cm-table-wrap[data-pe-on="1"] .cm-table-row-bar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cm-table-col-bar:hover,
+.cm-table-row-bar:hover {
+  background: var(--app-accent-soft);
+}
+
+/* 列宽拖拽热区：内部列边界两侧共 10px，与插入手柄空间分离。 */
+.cm-table-resize {
   position: absolute;
   z-index: 6;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  /* 隐藏态不接收指针：行热点中心在 wrap 左缘外 6px，会吞掉表格左侧正文空白的
-     点击（#1320 症状 B）。只在圆点显现（指针已在 wrap 内）时才恢复命中。 */
-  pointer-events: none;
-}
-
-/* 指针在 wrap 内即显示全部圆点（#740）。 */
-.cm-table-hotspot.cm-table-hotspot-revealed {
-  display: flex;
+  cursor: col-resize;
   pointer-events: auto;
 }
 
-/* 列点挂上边框外、行点挂左边框外：热点中心比表格边缘外移 6px，默认 8px 圆点
-   底边 / 右边距表格边框 1px（#740 几何）。 */
-.cm-table-hotspot-col {
-  top: -6px;
-  left: 50%;
-  transform: translate(-50%, -50%);
-}
-
-.cm-table-hotspot-row {
-  left: -6px;
-  top: 50%;
-  transform: translate(-50%, -50%);
-}
-
-/* 默认小圆点（边框色、无字形）；悬停 / 激活才是现行「+」形态（#740）。 */
-.cm-table-hotspot-dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 8px;
-  height: 8px;
-  font-size: 0;
-  line-height: 1;
-  color: var(--app-text-2);
-  background: var(--app-sunken);
-  border: 1px solid var(--app-border);
-  border-radius: 50%;
-  pointer-events: auto;
-}
-
-.cm-table-hotspot-active .cm-table-hotspot-dot {
-  width: 16px;
-  height: 16px;
-  font-size: 12px;
-  color: #ffffff;
-  background: var(--app-accent);
-  border-color: var(--app-accent);
-}
-
-.cm-table-hotspot-bubble {
-  position: absolute;
-  z-index: 7;
-  display: none;
-  gap: 2px;
-  align-items: center;
+/* 整列 / 整行选区存在时的删除入口。 */
+.cm-table-selection-delete {
   padding: 2px var(--space-4);
+  font: inherit;
   font-size: 12px;
-  line-height: 1.4;
-  color: var(--app-text);
-  white-space: nowrap;
+  color: var(--app-accent);
   background: var(--app-sunken);
   border: 1px solid var(--app-border);
   border-radius: var(--tip-shell-radius);
-  pointer-events: auto;
-}
-
-.cm-table-hotspot-active .cm-table-hotspot-bubble {
-  display: inline-flex;
-}
-
-.cm-table-boundary-insert {
-  padding: 1px var(--space-4);
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: none;
-  border-radius: 3px;
   cursor: pointer;
   pointer-events: auto;
 }
 
-.cm-table-boundary-delete {
-  padding: 1px var(--space-4);
-  font: inherit;
-  color: var(--app-accent);
-  background: transparent;
-  border: none;
-  border-radius: 3px;
-  cursor: pointer;
-  pointer-events: auto;
-}
-
-.cm-table-hotspot-col .cm-table-hotspot-bubble {
-  top: 20px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.cm-table-hotspot-row .cm-table-hotspot-bubble {
-  top: 50%;
-  left: 22px;
-  transform: translateY(-50%);
-}
 
 /* 表格 widget 所在行可能带块级 padding/border，重置让 widget 占满内容宽度。 */
 .cm-line:has(.cm-table-wrap) {

@@ -14,10 +14,10 @@ async function shot(page: Page, name: string) {
  *       A-2.2 矩形外壳提示节点数 = 0。
  *
  * 覆盖的自绘提示类型：按钮提示、轮盘根扇区 / 二级单元 / 色条提示、
- * 页签名提示、表格行列热点气泡。所有提示的计算圆角必须相等（同一外壳常量）。
+ * 页签名提示、表格边界 pin 悬停插入线。所有提示的计算圆角必须相等（同一外壳常量）。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const WHEEL = '[data-testid="selection-roulette"]';
 const DOC = ["# 标题", "", "第一段正文", "", "第二段正文", ""].join("\n");
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
@@ -161,32 +161,40 @@ test("自绘悬停提示共用同一胶囊外壳（按钮 / 轮盘扇区），�
   expect(rectangular).toBe(0);
 });
 
-test("表格行列热点气泡为胶囊，矩形外壳提示节点数为 0", async ({ page }) => {
+test("表格边界 pin 悬停点亮 2px 主色插入线，矩形外壳提示节点数为 0", async ({
+  page,
+}) => {
   const source = ["| A | B |", "| --- | --- |", "| 1 | 2 |", "| 3 | 4 |"].join(
     "\n",
   );
-  await boot(page, "/tmp/capsule-hotspot.md", source);
+  await boot(page, "/tmp/capsule-pin.md", source);
 
   await page.locator(".cm-table-wrap").first().hover();
-  const colDots = page.locator(".cm-table-hotspot-col");
-  await expect(colDots).toHaveCount(3);
-  await colDots.nth(1).hover();
+  const colPins = page.locator(".cm-table-pin-col");
+  await expect(colPins).toHaveCount(3);
+  await colPins.nth(1).hover();
 
-  const bubble = page.locator(
-    ".cm-table-hotspot-active .cm-table-hotspot-bubble",
-  );
-  await expect(bubble).toBeVisible();
-  await shot(page, "hotspot-bubble");
+  // 旧的热点气泡已随 table-interaction-refine 移除，改为 pin 自身的 2px 主色线。
+  await expect
+    .poll(async () =>
+      colPins.nth(1).evaluate((el) => getComputedStyle(el, "::after").opacity),
+    )
+    .toBe("1");
+  const indicator = await colPins.nth(1).evaluate((el) => {
+    const cs = getComputedStyle(el, "::after");
+    return {
+      opacity: cs.opacity,
+      width: cs.width,
+      background: cs.backgroundColor,
+    };
+  });
+  expect(indicator.opacity).toBe("1");
+  expect(indicator.width).toBe("2px");
+  expect(indicator.background).not.toBe("rgba(0, 0, 0, 0)");
+  await shot(page, "pin-indicator");
 
-  const shell = await shellOf(bubble);
-  expect(shell.radius).toBeGreaterThanOrEqual(shell.height / 2);
-
-  // 汇总：当前 DOM 内全部自绘提示节点，矩形数严格为 0
   const rectangular = await page.evaluate(() => {
-    // .tab-info 是 E-22 的矩形豁免（8px 圆角），不计入「矩形外壳」违规
-    const nodes = document.querySelectorAll(
-      ".app-tip, .cm-table-hotspot-bubble",
-    );
+    const nodes = document.querySelectorAll(".app-tip");
     let bad = 0;
     for (const el of Array.from(nodes)) {
       const rect = el.getBoundingClientRect();

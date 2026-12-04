@@ -15,7 +15,7 @@ import { EDITOR_ANCHORS } from "./fixtures/editor-anchors";
  * A-9.4 上缘 / 左缘行列插入热点完整（非孤立灰点）
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/847");
 const EVIDENCE = path.resolve(process.cwd(), "scripts/cw-evidence.sh");
 
@@ -203,7 +203,7 @@ test("A-9.3 单元格菜单项集与全局菜单项集严格相等", async ({ pa
   await closeByEscape(page);
 });
 
-test("A-9.4 上缘 / 左缘行列插入热点完整（非孤立灰点）", async ({ page }) => {
+test("A-9.4 上缘 / 左缘行列插入 pin 完整（非孤立灰点）", async ({ page }) => {
   await openDoc(page);
   const table = page.locator("table.cm-table").first();
   const columns = await table.locator("thead th").count();
@@ -220,31 +220,27 @@ test("A-9.4 上缘 / 左缘行列插入热点完整（非孤立灰点）", async
     ],
     { steps: 6 },
   );
-  const colSpots = page.locator(".cm-table-hotspot-col");
-  const rowSpots = page.locator(".cm-table-hotspot-row");
-  await expect(colSpots).toHaveCount(columns + 1);
-  await expect(rowSpots).toHaveCount(bodyRows + 1);
+  const colPins = page.locator(".cm-table-pin-col");
+  const rowPins = page.locator(".cm-table-pin-row");
+  await expect(colPins).toHaveCount(columns + 1);
+  await expect(rowPins).toHaveCount(bodyRows + 1);
 
-  // 全部热点显现，且都带可点击的插入按钮（不是孤立灰点）。
-  await expect(page.locator(".cm-table-hotspot-revealed")).toHaveCount(
-    columns + 1 + (bodyRows + 1),
-  );
-  for (const spot of await colSpots.all()) {
-    await expect(spot.locator(".cm-table-boundary-insert")).toHaveCount(1);
+  // 全部 pin 显现且可接收指针（不是孤立灰点）。
+  for (const pin of await colPins.all()) {
+    await expect
+      .poll(() => pin.evaluate((el) => getComputedStyle(el).pointerEvents))
+      .toBe("auto");
   }
-  for (const spot of await rowSpots.all()) {
-    await expect(spot.locator(".cm-table-boundary-insert")).toHaveCount(1);
+  for (const pin of await rowPins.all()) {
+    await expect
+      .poll(() => pin.evaluate((el) => getComputedStyle(el).pointerEvents))
+      .toBe("auto");
   }
 
-  // 点击列热点真的插入了列（可点行为齐备）。
+  // 点击列 pin 真的插入了列（可点行为齐备）。
   const before = await table.locator("thead th").count();
-  await colSpots.nth(1).click();
-  const insertBtn = page.locator(
-    ".cm-table-hotspot-active [data-testid='cm-table-boundary-insert']",
-  );
-  await expect(insertBtn).toBeVisible();
-  await insertBtn.click();
+  await colPins.nth(1).click();
   await expect(table.locator("thead th")).toHaveCount(before + 1);
 
-  await shot(page, "hotspots-complete");
+  await shot(page, "pins-complete");
 });
