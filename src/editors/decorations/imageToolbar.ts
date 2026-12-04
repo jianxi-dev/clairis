@@ -6,6 +6,7 @@
  * 的 toDOM 会按偏移重新套用选中态，工具条再按新 DOM 重新定位。
  */
 import type { EditorView } from "@codemirror/view";
+import { invoke } from "@tauri-apps/api/core";
 import { renderIcon } from "../icons";
 import { closeImageCrop } from "./imageCrop";
 import {
@@ -21,6 +22,8 @@ import {
   viewportCenterRatio,
   type MaximizeLayoutPlan,
 } from "../../lib/imageMaximize";
+import { useStore } from "../../stores/index";
+import { isTauriEnv } from "../../utils/tauri";
 
 export type ImageAlignChoice = "left" | "center" | "right";
 
@@ -1082,6 +1085,108 @@ function bindViewportObserver(): void {
   viewportObserver.observe(el);
 }
 
+/**
+ * 缩放诊断探针（#2096，仅 DEV 构建 + 显式开关）。
+ *
+ * 真机现象：同会话前两轮缩放顺滑、之后变慢；关闭重开后首次放大跳动、紧接着
+ * 缩小很慢。headless 不复现，需真机取证区分 JS 侧（apply 耗时）与渲染侧
+ * （帧间隔）。每次 apply 记一行 JSON 到 `<docPath>.zoom-debug.log`。
+ *
+ * 开启：dev 控制台 `localStorage.setItem("biaoyue:zoom-probe", "1")` 后重启。
+ * 默认关闭；浏览器 / mock 环境只入 ring buffer 不写文件；纯观察者不改行为。
+ */
+const ZOOM_PROBE_KEY = "biaoyue:zoom-probe";
+
+function zoomProbeEnabled(): boolean {
+  if (!import.meta.env.DEV || typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(ZOOM_PROBE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+interface ZoomProbeRecord {
+  ts: number;
+  source: string;
+  scale: number;
+  imgW: number;
+  imgH: number;
+  stageClientW: number;
+  stageClientH: number;
+  scrollLeft: number;
+  scrollTop: number;
+  preserve: boolean;
+  applyMs: number;
+  frameGapMs: number;
+}
+
+const zoomProbeLines: string[] = [];
+let zoomProbeFlushTimer: number | null = null;
+let zoomProbeSessionText = "";
+let zoomProbeLastFrameAt = 0;
+let zoomProbeSource = "open";
+
+function zoomProbeLogPath(): string | null {
+  const state = useStore.getState();
+  const tabId = state.activeTabId;
+  const path = tabId ? state.tabs[tabId]?.path : null;
+  return path ? `${path}.zoom-debug.log` : null;
+}
+
+function zoomProbeScheduleFlush(): void {
+  if (zoomProbeFlushTimer !== null) return;
+  zoomProbeFlushTimer = window.setTimeout(() => {
+    zoomProbeFlushTimer = null;
+    void zoomProbeFlush();
+  }, 400);
+}
+
+async function zoomProbeFlush(): Promise<void> {
+  if (!isTauriEnv() || zoomProbeLines.length === 0) return;
+  const path = zoomProbeLogPath();
+  if (!path) return;
+  const payload = `${zoomProbeLines.join("\n")}\n`;
+  zoomProbeLines.length = 0;
+  zoomProbeSessionText += payload;
+  try {
+    await invoke("save_file", { path, content: zoomProbeSessionText });
+  } catch {
+    /* 落盘失败静默：探针绝不影响主流程 */
+  }
+}
+
+/**
+ * 记一次 apply。`source` 由调用点透传（wheel/gesture/pointer/key/button/reset/
+ * open/resize）；未透传时沿用上一次标记（模块级，跨 apply 存活）。
+ */
+function zoomProbeRecord(source: string, applyMs: number): void {
+  if (!zoomProbeEnabled()) return;
+  zoomProbeSource = source;
+  const now = performance.now();
+  const frameGapMs =
+    zoomProbeLastFrameAt > 0 ? now - zoomProbeLastFrameAt : 0;
+  zoomProbeLastFrameAt = now;
+  const img = maximizeImg;
+  const stage = maximizeStageEl;
+  const record: ZoomProbeRecord = {
+    ts: Math.round(now),
+    source,
+    scale: maximizeTransform.scale,
+    imgW: img?.offsetWidth ?? 0,
+    imgH: img?.offsetHeight ?? 0,
+    stageClientW: stage?.clientWidth ?? 0,
+    stageClientH: stage?.clientHeight ?? 0,
+    scrollLeft: Math.round(stage?.scrollLeft ?? 0),
+    scrollTop: Math.round(stage?.scrollTop ?? 0),
+    preserve: stage !== null && maximizeShouldPreserveViewport(),
+    applyMs: Math.round(applyMs * 100) / 100,
+    frameGapMs: Math.round(frameGapMs * 100) / 100,
+  };
+  zoomProbeLines.push(`APPLY ${JSON.stringify(record)}`);
+  zoomProbeScheduleFlush();
+}
+
 /** 缩放 UI 同步钩子：由 openImageMaximize 注入，滚轮/捏合/按钮/复位共用。 */
 let maximizeRefreshUi: (() => void) | null = null;
 /**
@@ -1175,6 +1280,7 @@ function maximizeReadLayoutPlan(): MaximizeLayoutPlan | null {
 
 function maximizeApplyTransform(): void {
   if (!maximizeImg) return;
+  const zoomProbeStart = performance.now();
   const { scale, tx, ty, rotation } = maximizeTransform;
   // 帧内消费的复位意图（#2094）：调度时记下，帧回调里据此放行守卫。
   const resetIntent = maximizeResetIntent || maximizePendingResetIntent;
@@ -1269,6 +1375,7 @@ function maximizeApplyTransform(): void {
   }
   maximizeLastApplied = { scale, tx, ty, rotation };
   maximizeRefreshUi?.();
+  zoomProbeRecord(zoomProbeSource, performance.now() - zoomProbeStart);
 }
 
 /**
@@ -1371,9 +1478,15 @@ function maximizeClampTranslation(): void {
  * 宽高（maximizeApplyTransform），图片中心天然保持不动；平移只由拖动改。
  * cx/cy 仅为兼容既有调用签名保留，不再参与位移计算。
  */
-function maximizeZoom(nextScale: number, cx: number, cy: number): void {
+function maximizeZoom(
+  nextScale: number,
+  cx: number,
+  cy: number,
+  source = "zoom",
+): void {
   const img = maximizeImg;
   if (!img) return;
+  zoomProbeSource = source;
   const prev = maximizeTransform.scale;
   // 上限按当前图基准尺寸动态封顶（#2091）：大图压到安全布局倍率，小图仍 20×。
   // 基准口径与 maximizeApplyTransform 一致（base → client → natural）。
@@ -1413,7 +1526,12 @@ function maximizeOnWheel(event: WheelEvent): void {
   }
   const factor =
     event.deltaY < 0 ? MAXIMIZE_WHEEL_STEP : 1 / MAXIMIZE_WHEEL_STEP;
-  maximizeZoom(maximizeTransform.scale * factor, event.clientX, event.clientY);
+  maximizeZoom(
+    maximizeTransform.scale * factor,
+    event.clientX,
+    event.clientY,
+    "wheel",
+  );
 }
 
 function maximizeOnPointerDown(event: PointerEvent): void {
@@ -1474,6 +1592,7 @@ function maximizeOnPointerMove(event: PointerEvent): void {
         maximizePinchStart.scale * (dist / maximizePinchStart.dist),
         (a.x + b.x) / 2,
         (a.y + b.y) / 2,
+        "pointer",
       );
     }
   }
@@ -1630,6 +1749,10 @@ export function openImageMaximize(
   options?: OpenImageMaximizeOptions,
 ): void {
   closeImageMaximize();
+  // 兜底清零（#2096）：closeImageMaximize 已清，这里再清一次覆盖「未经 close
+  // 直接 open」的调用路径（模块级 base 不得跨浮层复用）。
+  maximizeBaseWidth = 0;
+  maximizeBaseHeight = 0;
   // 进入放大层前先收掉裁剪会话（#1983）：裁剪框 / 四块压暗蒙层挂在图片
   // widget 上，放大层关闭后它们仍在原图继续压暗；会话的 window capture
   // suppressCaret 也仍在拦截点击。放大层是查看态，裁剪是编辑态，两者不该
@@ -1669,6 +1792,7 @@ export function openImageMaximize(
         maximizeTransform.scale / MAXIMIZE_WHEEL_STEP,
         window.innerWidth / 2,
         window.innerHeight / 2,
+        "button",
       );
     },
     tooltip,
@@ -1682,6 +1806,7 @@ export function openImageMaximize(
         maximizeTransform.scale * MAXIMIZE_WHEEL_STEP,
         window.innerWidth / 2,
         window.innerHeight / 2,
+        "button",
       );
     },
     tooltip,
@@ -1853,6 +1978,7 @@ export function openImageMaximize(
     maximizeLastApplied = { scale: Number.NaN, tx: 0, ty: 0, rotation: 0 };
     // 多图切换是显式意图：不受用户缩放守卫拦截。
     maximizeResetIntent = true;
+    zoomProbeSource = "open";
     maximizeApplyTransform();
     maximizeResetIntent = false;
     // 基准测量放在 maximizeImg 已设之后（#1998）：data URL 可能同步触发
@@ -1891,6 +2017,7 @@ export function openImageMaximize(
       () => {
         maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
         maximizeMarkResetIntent();
+        zoomProbeSource = "reset";
         maximizeApplyTransform();
         maximizeResetIntent = false;
         maximizePendingResetIntent = false;
@@ -2029,6 +2156,7 @@ export function openImageMaximize(
     }
     maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
     maximizeMarkResetIntent();
+    zoomProbeSource = "reset";
     maximizeApplyTransform();
     maximizeResetIntent = false;
     maximizePendingResetIntent = false;
@@ -2066,6 +2194,7 @@ export function openImageMaximize(
       gestureStartScale * scale,
       window.innerWidth / 2,
       window.innerHeight / 2,
+      "gesture",
     );
   };
   const onGestureEnd = (event: Event): void => {
@@ -2082,7 +2211,10 @@ export function openImageMaximize(
   // 窗口尺寸变化时重算 1× 适配基准（#1998）：钳制已移除，适配由 JS 承担，
   // 窗口变了基准就得跟着变，否则 1× 不再贴合视口。
   const onWindowResize = (): void => {
-    if (maximizeImg) maximizeMeasureFit(maximizeImg);
+    if (maximizeImg) {
+      zoomProbeSource = "resize";
+      maximizeMeasureFit(maximizeImg);
+    }
   };
   window.addEventListener("resize", onWindowResize);
   const onContextMenu = (event: MouseEvent) => {
@@ -2179,6 +2311,7 @@ export function openImageMaximize(
   // 真实尺寸，重测一次即可让居中边距落地。
   if (maximizeImg) {
     maximizeResetIntent = true;
+    zoomProbeSource = "open";
     maximizeMeasureFit(maximizeImg);
     // 初始化路径同步落一次（#2073）：appendChild 后 stage 才有真实 client
     // 尺寸，而 rAF 回调在同一帧渲染前执行、读到的仍是 0（会漏写 1× 布局）。
@@ -2210,6 +2343,7 @@ export function maximizeScaleBy(delta: number): void {
       (delta > 0 ? MAXIMIZE_WHEEL_STEP : 1 / MAXIMIZE_WHEEL_STEP),
     cx,
     cy,
+    "key",
   );
 }
 
@@ -2235,9 +2369,18 @@ export function closeImageMaximize(): void {
   }
   maximizeImg = null;
   maximizeStageEl = null;
+  // 基准尺寸必须随浮层一起清零（#2096）：base 是模块级、跨开合存活，
+  // 而 maximizeZoom / refreshZoomUi 都优先读它（base → client → natural）。
+  // 旧浮层的 base 残留时，重开后首次测量落地前（缓存图同步路径 / onload
+  // 异步路径之间的窗口）所有缩放都拿旧图的基准算上限与布局——真机表现为
+  // 「关闭再打开首次放大跳动、紧接着缩小很慢」。close 清零 + open 入口兜底
+  // 清零（见 openImageMaximize）双保险。
+  maximizeBaseWidth = 0;
+  maximizeBaseHeight = 0;
   maximizeTransform = { scale: 1, tx: 0, ty: 0, rotation: 0 };
   maximizeLastApplied = { scale: 1, tx: 0, ty: 0, rotation: 0 };
   maximizePendingUserZoomIntent = false;
+  maximizePendingResetIntent = false;
   if (maximizeApplyFrame !== null) {
     cancelAnimationFrame(maximizeApplyFrame);
     maximizeApplyFrame = null;
