@@ -1072,7 +1072,21 @@ let maximizeRefreshUi: (() => void) | null = null;
 let lastUserZoomAt = 0;
 /** 显式复位意图：reset 按钮 / 双击背景——它们必须立刻生效，不受守卫拦截。 */
 let maximizeResetIntent = false;
+/**
+ * 显式用户缩放意图（#2085）：滚轮 / 捏合 / ± 按钮写帧时置真，让 #1603 守卫
+ * 放行。没有它，用户把 scale 从 1.0x 缩回 1.0x（100% 附近的缩小第一步、
+ * 双击还原后的第一次放大）会被守卫当成「延迟回 1 覆盖」跳过 —— 真机表现为
+ * 100% 处死步、还原后起始捏合不灵敏。
+ */
+let maximizeUserZoomIntent = false;
 const USER_ZOOM_GUARD_MS = 3000;
+/**
+ * 手势活跃窗口（#2085）：WebKit 捏合会同时派发 gesture* 与 ctrlKey wheel，
+ * 两者都缩放会叠加成双倍步进。gesturestart 到 gestureend 后 200ms 内，
+ * ctrlKey wheel 只 preventDefault 不重复缩放；普通滚轮不受影响。
+ */
+const GESTURE_DEDUP_MS = 200;
+let maximizeGestureActiveUntil = 0;
 
 function maximizeApplyTransform(): void {
   if (!maximizeImg) return;
@@ -1081,24 +1095,13 @@ function maximizeApplyTransform(): void {
   // 兜住浮点累乘），而调用方并非显式复位 —— 判定为延迟/误判覆盖，跳过。
   if (
     !maximizeResetIntent &&
+    !maximizeUserZoomIntent &&
     Math.abs(scale - 1) < 1e-3 &&
     Math.abs(maximizeTransform.tx) < 1e-3 &&
     Math.abs(maximizeTransform.ty) < 1e-3 &&
     performance.now() - lastUserZoomAt < USER_ZOOM_GUARD_MS
   ) {
     return;
-  }
-  // DEV 探针（#1603）：真机「调整大小后自动回 100%」的写入者 headless 不可
-  // 复现，静态分析只剩 reset 按钮 / renderCurrent / 背景点击三条路径。此处
-  // 记录每次 scale 回 1 的调用栈，真机 dev 版复现一次即可定位写入者。
-  if (import.meta.env.DEV && Math.abs(scale - 1) < 1e-3) {
-    console.log(
-      "[maximize-probe] scale->1 resetIntent=",
-      maximizeResetIntent,
-      "sinceUserZoom=",
-      Math.round(performance.now() - lastUserZoomAt),
-      new Error().stack?.split("\n").slice(2, 6).join(" <- "),
-    );
   }
   // 捏合跳变补偿（#2070）：写入布局尺寸/边距会改变 scrollWidth/Height，
   // WKWebView 随之重置或钳制 scrollLeft/scrollTop（scroll anchoring 不保证），
@@ -1136,8 +1139,11 @@ function maximizeApplyTransform(): void {
   const baseH =
     maximizeBaseHeight || maximizeImg.clientHeight || maximizeImg.naturalHeight;
   if (baseW > 0 && baseH > 0) {
-    maximizeImg.style.width = `${Math.round(baseW * scale)}px`;
-    maximizeImg.style.height = `${Math.round(baseH * scale)}px`;
+    // 宽高比恒定（#2085）：先算宽度，高度由宽度反推，避免两次独立取整在
+    // 极端比例（如 20:1）下累积出 1px 级不均匀拉伸。
+    const w = Math.round(baseW * scale);
+    maximizeImg.style.width = `${w}px`;
+    maximizeImg.style.height = `${Math.round(w / (baseW / baseH))}px`;
   }
   // 居中改由 JS 边距承担（#2045）：stage 弃用 flex 居中 + overflow——居中
   // 溢出时上/左是负溢出，scrollTop 不能为负，图片上/左边界永远够不到，
@@ -1285,11 +1291,21 @@ function maximizeZoom(nextScale: number, cx: number, cy: number): void {
   }
   maximizeClampTranslation();
   lastUserZoomAt = performance.now();
+  maximizeUserZoomIntent = true;
   maximizeApplyTransform();
+  maximizeUserZoomIntent = false;
 }
 
 function maximizeOnWheel(event: WheelEvent): void {
   event.preventDefault();
+  // 手势去重（#2085）：WebKit 捏合同时派发 gesture* 与 ctrlKey wheel，
+  // 窗口内只吞掉 wheel，避免双倍步进。
+  if (
+    event.ctrlKey &&
+    performance.now() < maximizeGestureActiveUntil
+  ) {
+    return;
+  }
   const factor =
     event.deltaY < 0 ? MAXIMIZE_WHEEL_STEP : 1 / MAXIMIZE_WHEEL_STEP;
   maximizeZoom(maximizeTransform.scale * factor, event.clientX, event.clientY);
@@ -1899,6 +1915,41 @@ export function openImageMaximize(
   });
   overlay.addEventListener("wheel", maximizeOnWheel, { passive: false });
   overlay.addEventListener("pointerdown", maximizeOnPointerDown);
+  // WebKit 捏合手势（#2085）：WKWebView 上双指捏合派发 gesturestart/
+  // gesturechange/gestureend，不拦就交给原生页面缩放，与浮层 scale 叠加成
+  // 非均匀拉伸。监听挂 document 捕获阶段（shadow DOM 内的手势也能被捕获），
+  // 用容器包含判断过滤多实例。绝对倍率 = 手势开始时 scale × gesture.scale。
+  let gestureStartScale = 1;
+  const isInsideOverlay = (target: EventTarget | null): boolean => {
+    const node = target instanceof Element ? target : null;
+    return !!node && overlay.contains(node);
+  };
+  const onGestureStart = (event: Event): void => {
+    if (!isInsideOverlay(event.target)) return;
+    event.preventDefault();
+    gestureStartScale = maximizeTransform.scale;
+    maximizeGestureActiveUntil = performance.now() + GESTURE_DEDUP_MS;
+  };
+  const onGestureChange = (event: Event): void => {
+    if (!isInsideOverlay(event.target)) return;
+    event.preventDefault();
+    const scale = (event as unknown as { scale?: number }).scale;
+    if (!scale) return;
+    maximizeGestureActiveUntil = performance.now() + GESTURE_DEDUP_MS;
+    maximizeZoom(
+      gestureStartScale * scale,
+      window.innerWidth / 2,
+      window.innerHeight / 2,
+    );
+  };
+  const onGestureEnd = (event: Event): void => {
+    if (!isInsideOverlay(event.target)) return;
+    event.preventDefault();
+    maximizeGestureActiveUntil = performance.now() + GESTURE_DEDUP_MS;
+  };
+  document.addEventListener("gesturestart", onGestureStart, true);
+  document.addEventListener("gesturechange", onGestureChange, true);
+  document.addEventListener("gestureend", onGestureEnd, true);
   document.addEventListener("pointermove", maximizeOnPointerMove);
   document.addEventListener("pointerup", maximizeOnPointerEnd);
   document.addEventListener("pointercancel", maximizeOnPointerEnd);
@@ -1923,6 +1974,9 @@ export function openImageMaximize(
     document.removeEventListener("pointermove", maximizeOnPointerMove);
     document.removeEventListener("pointerup", maximizeOnPointerEnd);
     document.removeEventListener("pointercancel", maximizeOnPointerEnd);
+    document.removeEventListener("gesturestart", onGestureStart, true);
+    document.removeEventListener("gesturechange", onGestureChange, true);
+    document.removeEventListener("gestureend", onGestureEnd, true);
     tooltip.destroy();
   };
 
