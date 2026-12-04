@@ -828,7 +828,14 @@ function ImagePreview({ filePath }: { filePath: string }) {
       ref={containerRef}
       data-testid="image-preview"
       tabIndex={-1}
-      style={{ height: "100%", overflow: "auto", padding: 16 }}
+      style={{
+        height: "100%",
+        overflow: "auto",
+        padding: 16,
+        // #2088：从容器 padding 起手拖拽不再原生选中整图（user-select 抑制拖选）。
+        userSelect: "none",
+        WebkitUserSelect: "none",
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -844,6 +851,8 @@ function ImagePreview({ filePath }: { filePath: string }) {
         data-testid="image-preview-img"
         src={convertFileSrc(filePath)}
         alt=""
+        draggable={false}
+        onDragStart={(e) => e.preventDefault()}
         onDoubleClick={() => {
           const name = filePath.split("/").pop() || "image";
           openImageMaximize(convertFileSrc(filePath), name, null, undefined, {
@@ -857,6 +866,8 @@ function ImagePreview({ filePath }: { filePath: string }) {
           height: "auto",
           objectFit: "contain",
           display: "block",
+          userSelect: "none",
+          WebkitUserSelect: "none",
         }}
       />
       {ctxMenu && (
