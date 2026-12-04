@@ -342,6 +342,13 @@ export function contentColumnWidths(
     for (const row of rows) widest = Math.max(widest, measure(row[col] ?? ""));
     return Math.min(48, Math.max(6, widest));
   });
+  return distributeColumnWidths(weights);
+}
+
+/** 把各列权重分配到 100%，带最小占比并保证整数和为 100。 */
+export function distributeColumnWidths(weights: number[]): number[] {
+  const count = weights.length;
+  if (count <= 0) return [];
   const total = weights.reduce((a, b) => a + b, 0) || count;
   const minPct = Math.min(12, Math.floor(100 / count));
   const pct = weights.map((w) => Math.max(minPct, Math.round((w / total) * 100)));
@@ -850,8 +857,10 @@ if (typeof document !== "undefined") {
 // --- Widget ------------------------------------------------------------------
 
 /**
- * 一次捕获阶段的 `mousedown` 处理编辑器根上的每个表格指针入口：单元格把手、
- * 边界气泡的插入/删除按钮。
+ * 编辑器根上的委托 `mousedown` 只处理单元格把手 / 新增「+」的菜单锚点。
+ * 边界 pin、选择条、列宽热区、删除入口改为控件自身 `pointerdown` 直连（见
+ * `renderBoundaries`），避免 WKWebView 下委托 mousedown 与 CM6 重建的时序差异
+ * 导致点击无响应。
  *
  * `composedPath()` 是事件派发时取的快照，所以即使 CM6 在同一次按压中重建
  * （并分离）了 widget，target 仍然可读（#492）。
@@ -874,58 +883,10 @@ function installTablePointer(view: EditorView): void {
 
       const cellHandle = pick(".cm-table-cell-handle");
       const cellAdd = pick(".cm-table-cell-add");
-      const pin = pick(".cm-table-pin");
-      const colBar = pick(".cm-table-col-bar");
-      const rowBar = pick(".cm-table-row-bar");
-      const deleteBtn = pick(".cm-table-selection-delete");
-      const resize = pick(".cm-table-resize");
-      if (
-        !cellHandle &&
-        !cellAdd &&
-        !pin &&
-        !colBar &&
-        !rowBar &&
-        !deleteBtn &&
-        !resize
-      )
-        return;
+      if (!cellHandle && !cellAdd) return;
 
       event.preventDefault();
       event.stopPropagation();
-
-      if (resize) {
-        const index = Number(resize.dataset.index ?? "-1");
-        if (Number.isFinite(index) && index >= 0) {
-          widget.startColumnResize(view, index, event.clientX);
-        }
-        return;
-      }
-
-      if (pin) {
-        const kind = pin.dataset.type === "col" ? "col" : "row";
-        const index = Number(
-          (kind === "col" ? pin.dataset.col : pin.dataset.row) ?? "-1",
-        );
-        if (!Number.isFinite(index) || index < 0) return;
-        if (kind === "col") widget.addColumnFor(view, index);
-        else widget.addRowFor(view, index);
-        return;
-      }
-
-      if (colBar) {
-        const col = Number(colBar.dataset.col ?? "-1");
-        if (col >= 0) widget.selectColumnFor(view, col);
-        return;
-      }
-      if (rowBar) {
-        const row = Number(rowBar.dataset.row ?? "-1");
-        if (row >= 0) widget.selectRowFor(view, row);
-        return;
-      }
-      if (deleteBtn) {
-        widget.deleteSelectionFor(view);
-        return;
-      }
 
       const cell = pick("td[data-row], th[data-row]");
       const row = Number(cell?.dataset.row ?? "-1");
@@ -1691,6 +1652,18 @@ class TableWidget extends WidgetType {
       ? tableRect.height
       : FALLBACK_ROW_HEIGHT * (this.rows.length + 1);
 
+    const owner = this.view;
+    const onPress = (
+      el: HTMLElement,
+      handler: (event: PointerEvent) => void,
+    ): void => {
+      el.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        handler(event);
+      });
+    };
+
     const addPin = (
       kind: "col" | "row",
       index: number,
@@ -1711,6 +1684,12 @@ class TableWidget extends WidgetType {
       pin.title = kind === "col" ? "插入列" : "插入行";
       pin.style.zIndex = "5";
       container.appendChild(pin);
+      if (owner) {
+        onPress(pin, () => {
+          if (kind === "col") this.addColumnFor(owner, index);
+          else this.addRowFor(owner, index);
+        });
+      }
     };
 
     // 列边界 x：首列前 0、每两列之间（测量值，缺省用百分比）、尾列后 totalWidth。
@@ -1752,6 +1731,11 @@ class TableWidget extends WidgetType {
         zone.style.zIndex = "6";
         zone.style.cursor = "col-resize";
         container.appendChild(zone);
+        if (owner) {
+          onPress(zone, (event) =>
+            this.startColumnResize(owner, col - 1, event.clientX),
+          );
+        }
       }
     }
 
@@ -1790,6 +1774,7 @@ class TableWidget extends WidgetType {
       bar.style.height = "6px";
       bar.style.zIndex = "5";
       container.appendChild(bar);
+      if (owner) onPress(bar, () => this.selectColumnFor(owner, col));
     }
     for (let r = 0; r < this.rows.length; r += 1) {
       const top = rowY[r] ?? ((r + 1) / (this.rows.length + 1)) * totalHeight;
@@ -1810,6 +1795,7 @@ class TableWidget extends WidgetType {
       bar.style.height = `${height}px`;
       bar.style.zIndex = "5";
       container.appendChild(bar);
+      if (owner) onPress(bar, () => this.selectRowFor(owner, r));
     }
 
     // 整列 / 整行选区存在时给出删除入口（浮动在选区角上）。
@@ -1849,6 +1835,7 @@ class TableWidget extends WidgetType {
         del.style.top = `${top}px`;
         del.style.zIndex = "8";
         container.appendChild(del);
+        if (owner) onPress(del, () => this.deleteSelectionFor(owner));
       }
     }
 
