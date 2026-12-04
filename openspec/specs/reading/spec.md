@@ -764,68 +764,6 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 - **WHEN** 用户不按修饰键直接把指针悬停在一个本地文档链接上
 - **THEN** 悬浮窗 SHALL NOT 出现
 
-### Requirement: 预览态图片双击查看
-
-预览模式下的图片 SHALL 支持双击进入最大化查看层（与编辑态同一放大层实现：缩放、平移、旋转、下载、多图切换）；Esc、再次双击或点击遮罩 SHALL 退出且不改动文档。预览态图片双击 SHALL NOT 触发预览容器既有的缩放复位行为。
-
-**独立图片页签**：独立图片页签 SHALL 默认以内嵌预览呈现（SHALL NOT 打开即自动进入图片查看态）；用户双击内嵌图片 SHALL 进入放大层（复用 `openImageMaximize`），SHALL NOT 另写一套改 `width` 的缩放；放大层关闭（Esc / 关闭按钮）后 SHALL 回到内嵌预览态；图下「滚轮/双指捏合缩放 · 双击复位」提示文案 SHALL NOT 渲染。
-
-**无级缩放与横向滚动**：独立图片查看态 SHALL 支持连续无级放大（步进 <10%，区间 0.2–20×），滚轮/捏合缩放；图片宽度可超出容器宽，容器 SHALL 横向滚动（`overflow-x: auto`）；双击复位保留。
-
-最大倍率 SHALL 按图片 1× 适配基准尺寸动态封顶：`min(20, 12000 / max(baseW, baseH))`，且不低于 0.2×——布局最长边不超过 12000px（规避 WebKit 单图层上限约 16384px 触发的分块重栅格化伪影）；小图仍 SHALL 可达 20×。
-
-上限计算 SHALL 使用纯函数 `effectiveMaxScale(baseW, baseH, naturalWidth?, naturalHeight?)`：基准取 1× 适配基准（`maximizeFitBase` 对 natural 取整后的尺寸），基准 ≤0 时退回 `naturalWidth/Height`，两者都不可用时 SHALL 返回 20×（不因缺基准而锁死小倍率）。缩放上限与 zoomIn 禁用态、百分比读数 SHALL 同源。
-
-#### Scenario: 预览态双击进入放大层
-
-- **WHEN** 用户在预览模式双击文档中的图片
-- **THEN** 放大查看层 SHALL 打开并显示该图（含裁剪呈现），SHALL NOT 改动文档内容
-
-#### Scenario: 预览态双击退出
-
-- **WHEN** 用户在预览态放大层内再次双击或按 Esc
-- **THEN** 放大层 SHALL 关闭，预览页面 SHALL 无残留遮罩
-
-#### Scenario: 预览双击不触发容器复位
-
-- **WHEN** 用户在预览模式缩放视图后双击图片再退出放大层
-- **THEN** 预览容器自身缩放 SHALL 保持不变，SHALL NOT 被双击复位
-
-#### Scenario: 独立图片页签默认内嵌
-
-- **WHEN** 用户打开一个独立图片页签
-- **THEN** 内嵌图片可见，放大查看层容器节点数 SHALL 为 0（不得默认进入查看态）；双击内嵌图片后放大层 SHALL 出现，关闭后 SHALL 回到内嵌预览
-
-#### Scenario: 独立图片进入放大层
-
-- **WHEN** 用户双击一个独立图片页签中的内嵌图片
-- **THEN** 放大查看层容器 SHALL 出现（`data-testid="image-maximize"` 或等价），图下提示文案节点数 SHALL 为 0
-
-#### Scenario: 独立图片无级放大并横向滚动
-
-- **WHEN** 用户在独立图片查看态用滚轮/捏合放大
-- **THEN** 缩放倍率 SHALL 连续变化（步进 <10%）；图片宽度可超出容器宽，容器 `overflow-x` SHALL 为 `auto`
-
-#### Scenario: 独立图片双击复位
-
-- **WHEN** 用户在独立图片查看态双击画面
-- **THEN** 缩放倍率 SHALL 回到 1
-
-#### Scenario: 大图最大倍率动态封顶
-
-- **WHEN** 用户在独立图片查看态把一张大图（1× 适配基准最长边使 20× 布局超过 12000px）放大到顶
-- **THEN** 布局最长边 SHALL 不超过 12000px（容差内）；继续捏合时缩放读数与图片布局尺寸 SHALL 不再变化；zoomIn 按钮 SHALL 处于禁用态；百分比读数 SHALL 等于按 1× 适配基准独立重算的实际上限
-
-#### Scenario: 小图仍可达 20×
-
-- **WHEN** 用户在独立图片查看态把一张小图（1× 适配基准最长边使 20× 布局不超过 12000px）放大到顶
-- **THEN** 缩放倍率 SHALL 可达 20×（2000%）
-
-#### Scenario: 上限与布局同源
-
-- **WHEN** 窗口尺寸变化导致 1× 适配基准重算
-- **THEN** 上限倍率 SHALL 按新基准重算，缩放读数、zoomIn 禁用态与实际上限 SHALL 一致
-
 ### Requirement: 预览态正文命中高亮
 
 预览态（阅读模式）下搜索浮窗打开且查询非空时，预览正文 SHALL 持久高亮全部命中词，与编辑态正文命中高亮同一视觉语义（同一 token 对，见 `docs/design/system/spec.md` §6「搜索命中高亮」）。命中标记 SHALL 注入在预览内容子树内，随命中序数定位（与点击 / ⌘N 定位同一套序数语义）。
@@ -856,4 +794,62 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 
 - **WHEN** 用户从预览态切换到编辑态
 - **THEN** 预览态命中标记 SHALL 被移除，编辑态按自身搜索状态渲染命中高亮
+
+### Requirement: 独立图片页签窗格内查看
+
+独立图片页签 SHALL 在窗格内直接查看与操作，SHALL NOT 存在双击全屏查看层。
+
+**默认尺寸**：图片初始渲染宽 SHALL 为 `min(960px, 窗格内容宽)`（容差 ±1px），高度 SHALL 按原始纵横比；窗格宽度变化时 SHALL 按新内容宽重算。
+
+**缩放**：SHALL 支持 25%–400% 缩放（步进 <10%）；`Ctrl/⌘+滚轮` 与双指捏合 SHALL 缩放，普通滚轮 SHALL 滚动；缩放以图片中心为锚点。
+
+**旋转**：控制条 SHALL 提供左旋/右旋 90°，连续点击 SHALL 累加。
+
+**复位**：双击画面、点击百分比读数、`⌘/Ctrl+0` 均 SHALL 复位为缩放 100% + 旋转 0°；`⌘/Ctrl+±` SHALL 缩放。
+
+**滚动**：内容尺寸超出窗格时容器 SHALL 双向滚动（`overflow: auto`），SHALL NOT 裁切不可达区域。
+
+**控制条**：窗格顶部居中 SHALL 常驻**浮层**控制条（overlay，水平对齐图片中心）：SHALL NOT 占据布局高度或挤压图片，SHALL 浮在图片之上，滚动/缩放时 SHALL 保持可见；含 6 个控件（− / 百分比 / + / 左旋 / 右旋 / 复位）。**显隐**：默认 SHALL 淡出（`opacity: 0`）；指针进入顶部居中热区或控制条时 SHALL 显示（显示态 `opacity: 0.9`，条上 hover `1.0`），移出后 SHALL 淡出；过渡 SHALL 为 200ms；淡出态 SHALL NOT 关闭 `pointer-events`（仍可点）；`focus-within` 时 SHALL 保持显示。
+
+**右键菜单**：SHALL 保留另存为、打开所在文件夹、复制路径、关闭预览。
+
+#### Scenario: 默认宽度 960px
+
+- **WHEN** 用户打开一个独立图片页签，窗格内容宽 ≥960px
+- **THEN** 图片渲染宽 SHALL 为 960px（容差 ±1px），纵横比 SHALL 与原始一致
+
+#### Scenario: 窄窗格按内容宽封顶
+
+- **WHEN** 窗格内容宽小于 960px
+- **THEN** 图片渲染宽 SHALL 等于窗格内容宽（容差 ±1px），SHALL NOT 出现横向溢出
+
+#### Scenario: 缩放与百分比读数
+
+- **WHEN** 用户按住 `Ctrl/⌘` 滚动滚轮或用双指捏合
+- **THEN** 缩放倍率 SHALL 连续变化且步进 <10%，百分比读数 SHALL 同步，范围 SHALL 限制在 25%–400%
+
+#### Scenario: 缩放后滚动可达
+
+- **WHEN** 缩放使图片尺寸超出窗格
+- **THEN** 容器 SHALL 可滚动到图片四边，SHALL NOT 出现不可达区域
+
+#### Scenario: 双击复位
+
+- **WHEN** 用户在任何缩放/旋转状态双击画面
+- **THEN** 缩放 SHALL 回到 100%、旋转 SHALL 回到 0°，渲染宽 SHALL 回到基准宽
+
+#### Scenario: 旋转 90°
+
+- **WHEN** 用户点击左旋或右旋
+- **THEN** 图片 SHALL 旋转 90°，连续点击 SHALL 累加；旋转后图片 SHALL 仍可滚动可达
+
+#### Scenario: 无全屏查看层
+
+- **WHEN** 用户打开独立图片页签并双击图片
+- **THEN** SHALL NOT 出现 `data-testid="image-maximize"` 或等价浮层，页面仅保留窗格内查看器
+
+#### Scenario: 控制条常驻且可操作
+
+- **WHEN** 用户打开独立图片页签
+- **THEN** 顶部居中 SHALL 存在 6 控件控制条（水平对齐图片中心）；默认 `opacity` SHALL 为 0，指针进入热区后 SHALL 变为 0.9（条上 hover 1.0），移出后 SHALL 回到 0；点击 `−`/`+`/百分比/左旋/右旋/复位 SHALL 产生对应行为
 

@@ -1,20 +1,10 @@
-## MODIFIED Requirements
+## REMOVED Requirements
 
 ### Requirement: 预览态图片双击查看
 
-> 条款名保留以维持追溯；自本 change 起语义改为「双击不再进入查看层」。
+**Reason**: 用户 2026-12-04 裁定双击全屏查看模式多余，查看能力迁入独立图片页签的窗格内（change `image-pane-viewer`）。原「双击进入放大层 / Esc 退出 / 独立页签双击进查看态 / 0.2–20× 无级缩放与动态封顶」整套语义由「独立图片页签窗格内查看」取代；预览态与编辑态双击改为无动作，不再有查看层。
 
-预览模式与编辑态的图片双击 SHALL NOT 打开任何全屏或浮层查看态；双击 SHALL NOT 改动文档内容，SHALL NOT 触发预览容器既有的缩放复位行为。
-
-#### Scenario: 预览态双击图片无动作
-
-- **WHEN** 用户在预览模式双击文档中的图片
-- **THEN** 页面 SHALL NOT 出现 `data-testid="image-maximize"` 或等价查看层节点，文档内容与预览缩放 SHALL 保持不变
-
-#### Scenario: 编辑态双击图片无动作
-
-- **WHEN** 用户在编辑模式双击图片
-- **THEN** SHALL NOT 出现查看层；图片选中态与内联工具条行为沿用既有语义
+**Migration**: 无需迁移动作。文档内容与 Markdown 不变；预览/编辑态双击图片不再有动作；独立图片页签打开即为窗格内查看器（默认 960px 宽、重置为 100%）。原 `.cm-image-maximize` 浮层节点与样式已删除。
 
 ## ADDED Requirements
 
