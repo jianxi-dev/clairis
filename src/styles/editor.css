@@ -2692,7 +2692,7 @@ html[data-tab-drag="true"] body * {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  opacity: 0;
+  opacity: 0.55;
   pointer-events: auto;
   transition:
     width 0.2s ease,
@@ -2765,7 +2765,7 @@ html[data-tab-drag="true"] body * {
   cursor: pointer;
   background: transparent;
   border-radius: 2px;
-  opacity: 0;
+  opacity: 0.35;
   pointer-events: auto;
   transition: opacity 120ms ease-out;
 }

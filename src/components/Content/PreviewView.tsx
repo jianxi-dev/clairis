@@ -34,6 +34,7 @@ import { isTauriEnv } from "../../utils/tauri";
 import { revealInFinder } from "../../lib/finder";
 import { log } from "../../utils/log";
 import { renderIcon } from "../../editors/icons";
+import { distributeColumnWidths } from "../../editors/decorations/table";
 import ContextMenu, { type ContextMenuItem } from "../ContextMenu";
 import { getMenuItems, type MenuItem } from "../../lib/dataSurfaces/store";
 import type { FileKind } from "../../types";
@@ -589,6 +590,43 @@ function ZoomablePreview({
     void hydratePreviewEmbeds(el, filePath ?? null);
     hydratePreviewMediaSlots(el);
   }, [html, filePath]);
+
+  // 预览表格复用编辑态的内容列宽策略：按单元格文本估算并落 colgroup，
+  // 与编辑态默认宽度一致，避免短列竖排、长列挤压。
+  useEffect(() => {
+    const host = containerRef.current?.querySelector(".preview-prose");
+    if (!host) return;
+    host.querySelectorAll<HTMLTableElement>("table").forEach((table) => {
+      if (table.dataset.widthsApplied === "1") return;
+      const header = Array.from(table.querySelectorAll("thead th")).map(
+        (th) => th.textContent ?? "",
+      );
+      if (header.length === 0) return;
+      const body = Array.from(table.querySelectorAll("tbody tr")).map((tr) =>
+        Array.from(tr.querySelectorAll("td")).map((td) => td.textContent ?? ""),
+      );
+      const weights = header.map((head, col) => {
+        let widest = 0;
+        for (const text of [head, ...body.map((row) => row[col] ?? "")]) {
+          let width = 0;
+          for (const char of text) {
+            width += /[\u2e80-\u9fff\uf900-\ufaff]/.test(char) ? 2 : 1;
+          }
+          widest = Math.max(widest, width);
+        }
+        return Math.min(48, Math.max(6, widest));
+      });
+      const colgroup = document.createElement("colgroup");
+      distributeColumnWidths(weights).forEach((width) => {
+        const col = document.createElement("col");
+        col.style.width = `${width}%`;
+        colgroup.appendChild(col);
+      });
+      table.insertBefore(colgroup, table.firstChild);
+      table.style.tableLayout = "fixed";
+      table.dataset.widthsApplied = "1";
+    });
+  }, [html]);
 
   // 本地文档链接：点击在本产品打开（open_file_direct → openFile）。
   const openLocalDoc = useCallback(
