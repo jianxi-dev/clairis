@@ -339,6 +339,15 @@ export function applyTheme(theme: string): void {
 
   root.classList.toggle("dark", isDark);
   root.classList.toggle("warm", !isDark && theme === "warm");
+  // #2079：窗口 grow/全屏的新暴露区显示 WKWebView under-page 底色（默认跟随
+  // 系统深色外观 = 黑，CSS 设不到它）。主题 class 切换后把解析出的 --app-bg
+  // 同步给原生层，原生窗口底色与 under-page 都随主题实时跟随。
+  const bg = getComputedStyle(root).getPropertyValue("--app-bg").trim();
+  if (bg && isTauriEnv()) {
+    void invoke("set_window_underpage_color", { color: bg }).catch((e) =>
+      log.warn("Config", "under-page 背景色同步失败", e),
+    );
+  }
 }
 
 /** Apply theme to <html> element. */
@@ -625,7 +634,9 @@ export function normalizeMediaTheme(
 }
 
 /** 大纲宽度（editor-surface-batch28 / B.1）：有限数且落在 [160,600] 才有效，否则回落 null。 */
-export function normalizeOutlineW(raw: number | null | undefined): number | null {
+export function normalizeOutlineW(
+  raw: number | null | undefined,
+): number | null {
   if (raw == null || !Number.isFinite(raw)) return null;
   if (raw < 160 || raw > 600) return null;
   return raw;

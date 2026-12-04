@@ -41,6 +41,75 @@ fn load_surfaces(app: tauri::AppHandle) -> Vec<surfaces::SurfaceLoad> {
     surfaces::load_all(&config::config_base(&app))
 }
 
+/// #2079: 把应用主题底色同步到原生层。窗口 grow/全屏时新暴露区域显示
+/// WKWebView 的 under-page 底色，它默认跟随系统深色外观（=黑），且 WebKit
+/// 不从页面 CSS 推导——必须原生显式设置。前端在 applyTheme 时传入当前主题
+/// 解析出的 --app-bg（"#rrggbb"），窗口底色与 under-page 双写，随主题实时
+/// 跟随。macOS 12+ 公开 API；非 macOS 无此概念，no-op。
+#[tauri::command]
+fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<(), String> {
+    let hex = color.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return Err(format!("invalid color: {color}"));
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).map_err(|e| e.to_string())?;
+    let g = u8::from_str_radix(&hex[2..4], 16).map_err(|e| e.to_string())?;
+    let b = u8::from_str_radix(&hex[4..6], 16).map_err(|e| e.to_string())?;
+
+    #[cfg(target_os = "macos")]
+    {
+        use raw_window_handle::HasWindowHandle;
+        use tauri::Manager;
+        let window_color = tauri::window::Color(r, g, b, 255);
+        if let Some(main) = app.get_webview_window("main") {
+            main.set_background_color(Some(window_color))
+                .map_err(|e| e.to_string())?;
+            // WKWebView under-page：resize/overscroll 暴露区的颜色。
+            use cocoa::appkit::NSColor;
+            use cocoa::base::id;
+            use objc::sel;
+            use objc::sel_impl;
+            use std::ptr::null_mut;
+            if let Ok(handle) = main.window_handle() {
+                if let raw_window_handle::RawWindowHandle::AppKit(h) = handle.as_raw() {
+                    let ns_view: id = h.ns_view.as_ptr() as id;
+                    let ns_window: id = unsafe { objc::msg_send![ns_view, window] };
+                    if !ns_window.is_null() {
+                        unsafe {
+                            // 类方法：cocoa trait 的首个参数是接收者，类级构造传 null。
+                            let paper = NSColor::colorWithRed_green_blue_alpha_(
+                                null_mut(),
+                                r as f64 / 255.0,
+                                g as f64 / 255.0,
+                                b as f64 / 255.0,
+                                1.0,
+                            );
+                            let content_view: id = objc::msg_send![ns_window, contentView];
+                            let subviews: id = objc::msg_send![content_view, subviews];
+                            let count: usize = objc::msg_send![subviews, count];
+                            let wk_class = objc::class!(WKWebView);
+                            for i in 0..count {
+                                let sub: id = objc::msg_send![subviews, objectAtIndex: i];
+                                let is_wk: bool = objc::msg_send![sub, isKindOfClass: wk_class];
+                                if is_wk {
+                                    let _: () =
+                                        objc::msg_send![sub, setUnderPageBackgroundColor: paper];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, r, g, b);
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -212,6 +281,7 @@ pub fn run() {
             read_file_base64,
             register_media_path,
             load_surfaces,
+            set_window_underpage_color,
             save_file,
             save_as_file,
             save_binary_as_file,
