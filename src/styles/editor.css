@@ -5039,3 +5039,26 @@ html[data-tab-drag="true"] body * {
   transform: rotate(45deg);
 }
 
+/* 窗格图片控制条显隐（#2112，参考 #1603 终版）：默认淡出，热区/条 hover 或
+   focus-within 时显示。只做视觉淡出，**不**关 pointer-events——淡出态仍可点
+   （#1603：pointer-events:none 曾让点击穿透，八轮真机「点按钮没反应」）。
+   opacity 由类决定，inline 不写，避免压过 :hover。 */
+.image-viewer-bar {
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.image-viewer-hotzone:hover .image-viewer-bar,
+.image-viewer-bar.is-hover,
+.image-viewer-bar:focus-within {
+  opacity: 0.9;
+}
+
+/* 条自身 hover 优先级须高于热区后代选择器（后者多一类，specificity 更高），
+   否则永远停在 0.9。 */
+.image-viewer-hotzone:hover .image-viewer-bar:hover,
+.image-viewer-bar:hover,
+.image-viewer-bar:focus-within {
+  opacity: 1;
+}
+

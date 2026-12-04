@@ -251,7 +251,7 @@ test("无 data-testid=image-maximize；预览与编辑态双击无浮层", async
   await expect(page.locator(".cm-image-maximize")).toHaveCount(0);
 });
 
-test("控制条 6 控件、静止 opacity 0.9、水平对齐图片中心", async ({
+test("控制条 6 控件、默认淡出、热区/条显隐、水平对齐图片中心", async ({
   page,
 }) => {
   await openStandaloneImage(page);
@@ -259,17 +259,80 @@ test("控制条 6 控件、静止 opacity 0.9、水平对齐图片中心", async
   const buttons = controls.locator("button[data-testid^='image-view-']");
   await expect(buttons).toHaveCount(6);
 
-  const bar = controls.locator("div").first();
+  const bar = page.locator(".image-viewer-bar");
   await expect(bar).toBeVisible();
-  const opacity = await bar.evaluate((el) => getComputedStyle(el).opacity);
-  expect(parseFloat(opacity)).toBeCloseTo(0.9, 2);
 
+  // 默认淡出：opacity 0，但 wrapper 高度 0（不挤压图片）。
+  await expect(bar).toHaveCSS("opacity", "0");
+  expect(await controls.evaluate((el) => el.offsetHeight)).toBe(0);
+
+  // 顶部居中：条中心对齐图片中心。
   const barBox = (await bar.boundingBox())!;
   const imgBox = (await page.getByTestId("image-preview-img").boundingBox())!;
   const barCenter = barBox.x + barBox.width / 2;
   const imgCenter = imgBox.x + imgBox.width / 2;
   expect(Math.abs(barCenter - imgCenter)).toBeLessThanOrEqual(2);
+
+  // 指针进入热区边缘（非条区域）→ 0.9。
+  const hotzone = page.getByTestId("image-viewer-hotzone");
+  const hzBox = (await hotzone.boundingBox())!;
+  await page.mouse.move(hzBox.x + hzBox.width / 2, hzBox.y + 2);
+  await expect(bar).toHaveCSS("opacity", "0.9");
+
+  // 指针移到条上 → 1.0。
+  await page.mouse.move(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2);
+  await expect(bar).toHaveCSS("opacity", "1");
+
+  // 移出 → 0。
+  await page.mouse.move(5, 5);
+  await expect(bar).toHaveCSS("opacity", "0");
   await page.screenshot({ path: path.join(ART, "07-controls.png") });
+});
+
+test("控制条淡出态仍可点（不关 pointer-events）", async ({ page }) => {
+  await openStandaloneImage(page);
+  const bar = page.locator(".image-viewer-bar");
+  await expect(bar).toHaveCSS("opacity", "0");
+  // 淡出态直接点「放大」应生效（#1603：pointer-events:none 会让点击穿透）。
+  const before = await readScale(page);
+  await page.getByTestId("image-view-zoom-in").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(before);
+});
+
+test("控制条 focus-within 保持显示（⌘±/0 可见百分比）", async ({ page }) => {
+  await openStandaloneImage(page);
+  const bar = page.locator(".image-viewer-bar");
+  await expect(bar).toHaveCSS("opacity", "0");
+  await page.getByTestId("image-view-zoom-in").focus();
+  await expect(bar).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Control+0");
+  await expect.poll(() => readScale(page)).toBe(1);
+});
+
+test("滚动后控制条仍在视口顶部可见", async ({ page }) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up("Control");
+  }
+  await expect.poll(() => readScale(page)).toBeGreaterThan(2);
+  await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    el.scrollTop = el.scrollHeight;
+  });
+  const bar = page.locator(".image-viewer-bar");
+  const barBox = (await bar.boundingBox())!;
+  expect(barBox.y).toBeGreaterThanOrEqual(0);
+  expect(barBox.y).toBeLessThan(80);
+  // 滚到底后条仍显示（热区在顶部）。
+  await page.mouse.move(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2);
+  await expect(bar).toHaveCSS("opacity", "1");
 });
 
 test("⌘0 复位、⌘± 缩放", async ({ page }) => {

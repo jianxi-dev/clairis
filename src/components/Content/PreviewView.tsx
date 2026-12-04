@@ -736,6 +736,11 @@ function ImagePreview({ filePath }: { filePath: string }) {
   const [contentWidth, setContentWidth] = useState(0);
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
+  // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
+  // 只做视觉淡出，不关 pointer-events——淡出态仍可点（#1603 的 pointer-events
+  // 教训）。inline 只写 hover 标记，opacity 由 CSS 类决定，避免 inline 压过
+  // :hover。
+  const [controlsHover, setControlsHover] = useState(false);
   const scaleRef = useRef(1);
   const rotationRef = useRef(0);
   const gestureStartScaleRef = useRef(1);
@@ -1032,20 +1037,38 @@ function ImagePreview({ filePath }: { filePath: string }) {
         }}
       >
         <div
+          data-testid="image-viewer-hotzone"
+          className="image-viewer-hotzone"
+          onPointerEnter={() => setControlsHover(true)}
+          onPointerLeave={() => setControlsHover(false)}
           style={{
+            // 透明热区：比条上下各宽 8px，让「进入热区」与「移到条上」是两个可
+            // 区分的态（0.9 / 1.0）。外层 wrapper 高 0，热区溢出但不挤压图片。
             pointerEvents: "auto",
+            position: "relative",
             display: "flex",
             alignItems: "center",
-            gap: 4,
-            padding: 4,
-            border: "1px solid var(--app-border)",
-            borderRadius: "var(--radius-12)",
-            background: "var(--app-surface)",
-            boxShadow: "var(--shadow-panel)",
-            height: "var(--sf-ctrl-height)",
-            opacity: 0.9,
+            alignSelf: "flex-start",
+            padding: "8px 0",
           }}
         >
+          <div
+            className={`image-viewer-bar${controlsHover ? " is-hover" : ""}`}
+            style={{
+              pointerEvents: "auto",
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
+              padding: 4,
+              border: "1px solid var(--app-border)",
+              borderRadius: "var(--radius-12)",
+              background: "var(--app-surface)",
+              boxShadow: "var(--shadow-panel)",
+              height: "var(--sf-ctrl-height)",
+            }}
+            onPointerEnter={() => setControlsHover(true)}
+            onPointerLeave={() => setControlsHover(false)}
+          >
           <ViewerButton
             testid="image-view-zoom-out"
             label="缩小"
@@ -1098,6 +1121,7 @@ function ImagePreview({ filePath }: { filePath: string }) {
             icon="RestoreOutlined"
             onClick={reset}
           />
+          </div>
         </div>
       </div>
       {ctxMenu && (
