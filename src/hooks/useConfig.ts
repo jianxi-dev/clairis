@@ -30,6 +30,7 @@ import {
   serializeCapabilities,
 } from "../lib/capabilities";
 import {
+  listLeaves,
   parseSerializedLayout,
   restoreLayout,
   type SerializedNode,
@@ -217,6 +218,11 @@ function configFingerprint(config: unknown): string {
 export function __resetRemoteApplyGuard(): void {
   lastRemoteApplyAt = 0;
   lastAppliedFingerprint = null;
+}
+
+/** 测试隔离用：允许布局恢复再次执行（守卫与生产语义不变）。 */
+export function __resetPaneRestoreGuard(): void {
+  paneRestoreStarted = false;
 }
 
 /** 重载序号：并发重载时只让最新一次生效。 */
@@ -492,10 +498,11 @@ export function applyPropertyBarConfig(config: PropertyBarConfig): void {
 }
 
 /**
- * 启动时恢复工作区布局树（layout-portal 3.1）。
+ * 启动时恢复工作区布局树（layout-portal 3.1；渐进恢复 #2078）。
  *
- * 持久化的是每格页签的文件路径；这里按路径走 open_file_direct 把页签重建
- * 出来，再按原结构还原。解析失败 / 文件已不在都退化处理，绝不抛错。
+ * 骨架先上屏、内容异步逐格回填：先把分栏树与页签标题画出来，再把 N 次读盘
+ * 与全量预览渲染从「启动窗口内 N 连发」摊成「逐格分帧」，消除白屏。
+ * 读盘失败的骨架页签随即移除（文件已不在，沿用旧 catch 语义不抛错）。
  * 只在首次配置加载时跑一次（reloadAppConfig 重入由 guard 拦掉）。
  */
 let paneRestoreStarted = false;
@@ -526,6 +533,14 @@ async function restorePaneLayout(
   collect(parsed.root);
   if (paths.size === 0) return;
 
+  const store = useStore.getState();
+  const skeletonPaths: string[] = [];
+  for (const path of paths) {
+    if (Object.values(store.tabs).some((t) => t.path === path)) continue;
+    store.openFileSkeleton(path);
+    skeletonPaths.push(path);
+  }
+
   const idOfPath = (path: string): string | null => {
     const tab = Object.values(useStore.getState().tabs).find(
       (t) => t.path === path,
@@ -533,22 +548,41 @@ async function restorePaneLayout(
     return tab ? tab.id : null;
   };
 
-  for (const path of paths) {
-    if (idOfPath(path)) continue;
+  const { root, focusedId } = restoreLayout(parsed, idOfPath);
+  useStore.getState().restorePaneLayout(root, focusedId);
+
+  const leaves = listLeaves(root);
+  const order = [...leaves].sort((a, b) => {
+    const af = a.id === focusedId ? 0 : 1;
+    const bf = b.id === focusedId ? 0 : 1;
+    if (af !== bf) return af - bf;
+    return leaves.indexOf(a) - leaves.indexOf(b);
+  });
+  const fillOrder: string[] = [];
+  for (const leaf of order) {
+    const ids = leaf.activeTabId ? [leaf.activeTabId, ...leaf.tabs] : leaf.tabs;
+    for (const id of ids) {
+      if (!id || fillOrder.includes(id)) continue;
+      fillOrder.push(id);
+    }
+  }
+
+  for (const tabId of fillOrder) {
+    const tab = useStore.getState().tabs[tabId];
+    const path = tab?.path;
+    if (!tab || !path || !skeletonPaths.includes(path)) continue;
     try {
       const result = await invoke<{
         content: string;
         path: string;
         file_size: number;
       }>("open_file_direct", { path });
-      useStore.getState().openFile(result.path, result.content);
+      useStore.getState().updateTabContent(tabId, result.content, "external");
     } catch (e) {
-      log.warn("Config", `布局恢复：文件打不开，跳过 ${path}`, e);
+      log.warn("Config", `布局恢复：文件打不开，移除骨架页签 ${path}`, e);
+      useStore.getState().closeTab(tabId);
     }
   }
-
-  const { root, focusedId } = restoreLayout(parsed, idOfPath);
-  useStore.getState().restorePaneLayout(root, focusedId);
 }
 
 /**

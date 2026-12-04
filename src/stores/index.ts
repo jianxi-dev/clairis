@@ -364,6 +364,11 @@ interface AppStore {
 
   reset: () => void;
   openFile: (path: string, content: string) => void;
+  /**
+   * 只建页签骨架（#2078）：不读盘、content 留空，按 openFile 的落格规则挂进树；
+   * 内容由调用方随后用 updateTabContent 异步回填。同 path 已存在则返回其 id。
+   */
+  openFileSkeleton: (path: string) => string;
   newTab: () => void;
   newTabWith: (title: string, content: string) => void;
   switchTab: (id: string) => void;
@@ -674,6 +679,55 @@ export const useStore = create<AppStore>((set, get) => ({
         ...state.recentFiles.filter((f) => f.path !== path),
       ].slice(0, 10),
     });
+  },
+
+  openFileSkeleton: (path: string) => {
+    const state = get();
+    const existing = Object.values(state.tabs).find((t) => t.path === path);
+    if (existing) return existing.id;
+
+    const fileKind = detectFileKind(path);
+    const ext = path.includes(".") ? path.split(".").pop()!.toLowerCase() : "";
+    const id = generateId();
+    const tab: Tab = {
+      id,
+      title: extractFileName(path),
+      path,
+      fileKind,
+      content: "",
+      dirty: false,
+      editorMode:
+        CODE_KINDS.includes(fileKind) || SCRIPT_EXTENSIONS.has(ext)
+          ? "edit"
+          : "preview",
+      scrollPos: 0,
+      contentHeight: 0,
+      contentRevision: 0,
+      lastWriter: "external",
+    };
+
+    // 落格规则与 openFile 同源：新页签只落普通栏（AI 停靠栏不接收文件页签）
+    const hostLeaf = tabsHostLeaf(
+      state.paneRoot,
+      state.focusedPaneId,
+      state.lastTabsPaneId,
+    );
+    let paneRoot = state.paneRoot;
+    if (hostLeaf) {
+      paneRoot = updateLeaf(state.paneRoot, hostLeaf.id, {
+        editorMode: tab.editorMode,
+      });
+      paneRoot = addTab(paneRoot, hostLeaf.id, id);
+    }
+
+    set({
+      tabs: { ...state.tabs, [id]: tab },
+      activeTabId: id,
+      focusedPaneId: hostLeaf?.id ?? state.focusedPaneId,
+      paneRoot,
+      scene: "workspace",
+    });
+    return id;
   },
 
   switchTab: (id: string) => {
