@@ -270,3 +270,50 @@ test("Esc 关闭放大层后回到图片预览态（不留空白面板）", asyn
   await expect(page.getByTestId("image-preview-img")).toHaveCount(1);
   await page.screenshot({ path: path.join(ART, "05-closed-fallback.png") });
 });
+
+test("从容器 padding 起手拖拽不产生原生选区（#2088）", async ({ page }) => {
+  await openStandaloneImage(page);
+
+  const container = page.getByTestId("image-preview");
+  await expect(container).toHaveCount(1, { timeout: 5000 });
+  const box = (await container.boundingBox())!;
+
+  // 容器 computed user-select 为 none（图片与容器都抑制拖选）。
+  const userSelect = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview"]',
+    ) as HTMLElement | null;
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLElement | null;
+    return {
+      container: el ? getComputedStyle(el).userSelect : "",
+      img: img ? getComputedStyle(img).userSelect : "",
+    };
+  });
+  expect(userSelect.container).toBe("none");
+  expect(userSelect.img).toBe("none");
+
+  // 从容器顶部 padding（box.y + 8）起手，向下拖 60px 越过图片上沿。
+  const startX = box.x + box.width / 2;
+  const startY = box.y + 8;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX, startY + 60, { steps: 8 });
+  await page.mouse.up();
+
+  // 原生选区必须为空（修复前会选中整图，出现蓝色蒙层）。
+  const selection = await page.evaluate(
+    () => window.getSelection()?.toString() ?? "",
+  );
+  expect(selection).toBe("");
+
+  // 图片不可被原生拖拽。
+  const draggable = await page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement | null;
+    return img?.draggable ?? null;
+  });
+  expect(draggable).toBe(false);
+});
