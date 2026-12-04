@@ -1138,12 +1138,18 @@ function App() {
     scheduleSave();
   }, [horizontalSplitRatio, verticalSplitRatio, scheduleSave]);
 
-  // Persist pane layout whenever the tree or focus changes (debounced)
-  const paneRoot = useStore((s) => s.paneRoot);
-  const focusedPaneId = useStore((s) => s.focusedPaneId);
+  // Persist pane layout whenever the tree or focus changes (debounced).
+  // paneRoot/focusedPaneId 不进 JSX：改 imperative 订阅，避免拖动/聚焦时重渲染整棵 App（#2069）。
   useEffect(() => {
-    scheduleSave();
-  }, [paneRoot, focusedPaneId, scheduleSave]);
+    return useStore.subscribe((state, prev) => {
+      if (
+        state.paneRoot !== prev.paneRoot ||
+        state.focusedPaneId !== prev.focusedPaneId
+      ) {
+        scheduleSave();
+      }
+    });
+  }, [scheduleSave]);
 
   // Persist scroll positions after each update (A-9; switch/close flushes via saveAppConfig)
   const scrollPositions = useStore((s) => s.scrollPositions);

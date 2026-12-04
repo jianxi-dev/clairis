@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -580,7 +581,7 @@ interface ContentAreaProps {
   modeOverride?: EditorMode;
 }
 
-export default function ContentArea({
+function ContentArea({
   panelId = "main",
   tabOverride,
   modeOverride,
@@ -1396,3 +1397,6 @@ export default function ContentArea({
     </div>
   );
 }
+
+// #2069：拖动期三个 props 引用稳定，memo 切断「拖一格 → 全部窗格内容重渲染」。
+export default memo(ContentArea);

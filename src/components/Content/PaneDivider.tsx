@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { useDragResize } from "../../hooks/useDragResize";
 import { clampRatio, type PaneBranch } from "../../lib/paneTree";
 import { useStore } from "../../stores";
@@ -8,13 +8,30 @@ interface PaneDividerProps {
   containerRef: RefObject<HTMLDivElement | null>;
 }
 
-/** 两格之间的可拖拽分隔条（双向拖拽，比例经 240px 钳制，双击复位 0.5）。 */
+/**
+ * 拖动期降级开关（#2069）：把「正在拖分隔线」写到根元素 dataset（不走 React
+ * 状态，避免又触发重渲染）。reader.css 据此让预览正文在拖动期跳过视口外块
+ * 布局并退到普通换行——窄格 × 长文档在 WKWebView 下每帧全量重排会卡住。
+ * 仅拖动期间生效，松手即恢复完整排版。
+ */
+const resizingOn = (): void => {
+  document.documentElement.dataset.paneResizing = "true";
+};
+const resizingOff = (): void => {
+  delete document.documentElement.dataset.paneResizing;
+};
+
+/** 两格之间的可拖拽分隔条（双向拖拽，比例经钳制，双击复位 0.5）。 */
 export default function PaneDivider({
   branch,
   containerRef,
 }: PaneDividerProps) {
   const [dragging, setDragging] = useState(false);
   const isRow = branch.dir === "row";
+
+  // 卸载兜底：拖拽中途格被删（如拖动时另一侧关格）时标记不能残留，
+  // 否则预览会一直停在降级排版（跳过视口外内容）。
+  useEffect(() => () => resizingOff(), []);
 
   const sizeOf = (): number => {
     const container = containerRef.current;
@@ -38,7 +55,10 @@ export default function PaneDivider({
           clampRatio(raw, isRow ? rect.width : rect.height),
         );
     },
-    onEnd: () => setDragging(false),
+    onEnd: () => {
+      setDragging(false);
+      resizingOff();
+    },
   });
 
   const adjust = (delta: number) => {
@@ -59,14 +79,21 @@ export default function PaneDivider({
         if (e.button !== 0) return;
         e.preventDefault();
         setDragging(true);
+        resizingOn();
         drag.startDrag(
           isRow ? "col-resize" : "row-resize",
           e.currentTarget,
           e.pointerId,
         );
       }}
-      onLostPointerCapture={() => setDragging(false)}
-      onPointerCancel={() => setDragging(false)}
+      onLostPointerCapture={() => {
+        setDragging(false);
+        resizingOff();
+      }}
+      onPointerCancel={() => {
+        setDragging(false);
+        resizingOff();
+      }}
       onDoubleClick={() => useStore.getState().setPaneRatio(branch.id, 0.5)}
       onKeyDown={(e) => {
         if (isRow && e.key === "ArrowLeft") {
