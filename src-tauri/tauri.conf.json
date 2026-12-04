@@ -22,7 +22,8 @@
         "dragDropEnabled": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "backgroundColor": "#f7f7f6"
+        "backgroundColor": "#f7f7f6",
+        "visible": false
       }
     ],
     "security": {

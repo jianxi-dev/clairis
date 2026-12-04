@@ -41,11 +41,85 @@ fn load_surfaces(app: tauri::AppHandle) -> Vec<surfaces::SurfaceLoad> {
     surfaces::load_all(&config::config_base(&app))
 }
 
-/// #2079: 把应用主题底色同步到原生层。窗口 grow/全屏时新暴露区域显示
-/// WKWebView 的 under-page 底色，它默认跟随系统深色外观（=黑），且 WebKit
-/// 不从页面 CSS 推导——必须原生显式设置。前端在 applyTheme 时传入当前主题
-/// 解析出的 --app-bg（"#rrggbb"），窗口底色与 under-page 双写，随主题实时
-/// 跟随。macOS 12+ 公开 API；非 macOS 无此概念，no-op。
+/// #2079: 主窗口原生层栈铺底色（NSWindow + WKWebView under-page + webview
+/// 自身 layer + 容器链）。窗口 grow/全屏时新暴露区域显示 under-page 色，它
+/// 默认跟随系统深色外观（=黑），且 WebKit 不从页面 CSS 推导——必须原生
+/// 显式设置。setup 阶段先铺默认纸色（页面首次绘制前的间隙不再露黑），主题
+/// 切换时由 set_window_underpage_color command 以当前 --app-bg 重铺。
+/// macOS 12+ 公开 API + wry transparent 同款私有 KVC；非 macOS no-op。
+#[cfg(target_os = "macos")]
+fn paint_main_window_layers(app: &tauri::AppHandle, r: u8, g: u8, b: u8) -> Result<(), String> {
+    use tauri::Manager;
+    let window_color = tauri::window::Color(r, g, b, 255);
+    let main = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
+    main.set_background_color(Some(window_color))
+        .map_err(|e| e.to_string())?;
+    use cocoa::appkit::NSColor;
+    use cocoa::base::id;
+    use objc::sel;
+    use objc::sel_impl;
+    use std::ptr::null_mut;
+    main.with_webview(move |platform| {
+        unsafe {
+            let wk: id = platform.inner() as id;
+            if wk.is_null() {
+                eprintln!("[2079] under-page: WKWebView handle 为空");
+                return;
+            }
+            // 类方法：cocoa trait 的首个参数是接收者，类级构造传 null。
+            let paper = NSColor::colorWithRed_green_blue_alpha_(
+                null_mut(),
+                r as f64 / 255.0,
+                g as f64 / 255.0,
+                b as f64 / 255.0,
+                1.0,
+            );
+            let _: () = objc::msg_send![wk, setUnderPageBackgroundColor: paper];
+            // WKWebView 自身 layer 的底色：不透明 CALayer 的未绘制区显示
+            // 它自己的层背景（默认 nil = 黑）。resize 暴露区正是「合成器
+            // 还没提交新瓦片」的那块——容器层铺色盖不住 webview 自己。
+            let _: () = objc::msg_send![wk, setWantsLayer: true];
+            let wk_layer: id = objc::msg_send![wk, layer];
+            if !wk_layer.is_null() {
+                let _: () = objc::msg_send![wk_layer, setBackgroundColor: paper];
+            }
+            // 私有 KVC（wry transparent feature 同款语义，post-creation
+            // 是否生效因 WebKit 版本而异，失败静默）：让 WebKit 不自绘
+            // 默认底，under-page 与 layer 底色已双保险。
+            let no: id = objc::msg_send![objc::class!(NSNumber), numberWithBool: false];
+            let key: id = objc::msg_send![objc::class!(NSString), stringWithUTF8String: b"drawsBackground\0".as_ptr() as *const std::os::raw::c_char];
+            let _: () = objc::msg_send![wk, setValue: no forKey: key];
+            // 宿主容器链（父视图向上到 contentView）：兜住 webview 之外的
+            // 暴露缝隙。
+            let mut cursor: id = wk;
+            loop {
+                let sup: id = objc::msg_send![cursor, superview];
+                if sup.is_null() {
+                    break;
+                }
+                let _: () = objc::msg_send![sup, setWantsLayer: true];
+                let layer: id = objc::msg_send![sup, layer];
+                if !layer.is_null() {
+                    let _: () = objc::msg_send![layer, setBackgroundColor: paper];
+                }
+                cursor = sup;
+            }
+            eprintln!("[2079] 层栈底色已铺: #{r:02x}{g:02x}{b:02x}");
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn paint_main_window_layers(_app: &tauri::AppHandle, _r: u8, _g: u8, _b: u8) -> Result<(), String> {
+    Ok(())
+}
+
+/// #2079: 前端 applyTheme 时传入当前主题解析出的 --app-bg（"#rrggbb"），
+/// 原生层栈随主题实时重铺。
 #[tauri::command]
 fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<(), String> {
     let hex = color.trim().trim_start_matches('#');
@@ -55,83 +129,7 @@ fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<()
     let r = u8::from_str_radix(&hex[0..2], 16).map_err(|e| e.to_string())?;
     let g = u8::from_str_radix(&hex[2..4], 16).map_err(|e| e.to_string())?;
     let b = u8::from_str_radix(&hex[4..6], 16).map_err(|e| e.to_string())?;
-
-    #[cfg(target_os = "macos")]
-    {
-        use tauri::Manager;
-        let window_color = tauri::window::Color(r, g, b, 255);
-        let main = app
-            .get_webview_window("main")
-            .ok_or_else(|| "main window not found".to_string())?;
-        main.set_background_color(Some(window_color))
-            .map_err(|e| e.to_string())?;
-        // 层背景清底（#2079 轮 6）：macOS 26 的窗口在 NSWindow 与 WKWebView
-        // 之间还有系统注入的视图/材质层，深色系统下是黑——under-page 只管
-        // webview 内部，覆盖不到它。主窗口复刻 overlay 的同款 layer 处理
-        // （setWantsLayer + setBackgroundColor，那条路径已被悬浮窗透明证实
-        // 有效），只是把 clear 换成主题底色。
-        use cocoa::appkit::NSColor;
-        use cocoa::base::id;
-        use objc::sel;
-        use objc::sel_impl;
-        use std::ptr::null_mut;
-        main.with_webview(move |platform| {
-            unsafe {
-                let wk: id = platform.inner() as id;
-                if wk.is_null() {
-                    eprintln!("[2079] under-page: WKWebView handle 为空");
-                    return;
-                }
-                // 类方法：cocoa trait 的首个参数是接收者，类级构造传 null。
-                let paper = NSColor::colorWithRed_green_blue_alpha_(
-                    null_mut(),
-                    r as f64 / 255.0,
-                    g as f64 / 255.0,
-                    b as f64 / 255.0,
-                    1.0,
-                );
-                let _: () = objc::msg_send![wk, setUnderPageBackgroundColor: paper];
-                // WKWebView 自身 layer 的底色：不透明 CALayer 的未绘制区显示
-                // 它自己的层背景（默认 nil = 黑）。resize 暴露区正是「合成器
-                // 还没提交新瓦片」的那块——容器层铺色盖不住 webview 自己。
-                let _: () = objc::msg_send![wk, setWantsLayer: true];
-                let wk_layer: id = objc::msg_send![wk, layer];
-                if !wk_layer.is_null() {
-                    let _: () = objc::msg_send![wk_layer, setBackgroundColor: paper];
-                }
-                // 私有 KVC（wry transparent feature 同款语义，post-creation
-                // 是否生效因 WebKit 版本而异，失败静默）：让 WebKit 不自绘
-                // 默认底，under-page 与 layer 底色已双保险。
-                let no: id = objc::msg_send![objc::class!(NSNumber), numberWithBool: false];
-                let key: id = objc::msg_send![objc::class!(NSString), stringWithUTF8String: b"drawsBackground\0".as_ptr() as *const std::os::raw::c_char];
-                let _: () = objc::msg_send![wk, setValue: no forKey: key];
-                // WKWebView 宿主容器链（父视图向上到 contentView）：把沿途
-                // 视图的 layer 底色都铺上主题色——兜住 webview 之外的任何
-                // 暴露缝隙。
-                let mut cursor: id = wk;
-                loop {
-                    let sup: id = objc::msg_send![cursor, superview];
-                    if sup.is_null() {
-                        break;
-                    }
-                    let _: () = objc::msg_send![sup, setWantsLayer: true];
-                    let layer: id = objc::msg_send![sup, layer];
-                    if !layer.is_null() {
-                        let _: () = objc::msg_send![layer, setBackgroundColor: paper];
-                    }
-                    cursor = sup;
-                }
-                eprintln!("[2079] under-page + webview layer + 容器层底色已同步: #{r:02x}{g:02x}{b:02x}");
-            }
-        })
-        .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, r, g, b);
-        Ok(())
-    }
+    paint_main_window_layers(&app, r, g, b)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -289,6 +287,28 @@ pub fn run() {
                             emit_scale(app, delta);
                         }
                     })?;
+            }
+
+            // #2079 轮 10：窗口创建即铺层栈底色（默认纸色）——页面首次绘制
+            // 前的间隙不再露出系统黑底；主题色由前端 applyTheme 经 command
+            // 重铺（暖/暗色加载后覆盖此默认）。
+            #[cfg(target_os = "macos")]
+            {
+                let _ = paint_main_window_layers(app.handle(), 0xf7, 0xf7, 0xf6);
+            }
+
+            // #2078 兜底：窗口隐藏创建（conf visible:false），若前端异常导致
+            // show() 永不触发，5 秒后强制显示，避免「永远无窗口」。
+            #[cfg(target_os = "macos")]
+            {
+                let fallback_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    use tauri::Manager;
+                    if let Some(w) = fallback_handle.get_webview_window("main") {
+                        let _ = w.show();
+                    }
+                });
             }
 
             config::spawn_config_watcher(app.handle().clone());

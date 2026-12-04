@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { isTauriEnv } from "./utils/tauri";
 import "./styles/editor.css";
 import "katex/dist/katex.min.css";
 import "./styles/doc-property.css";
@@ -118,6 +119,25 @@ if (isShowcase) {
         </React.Suspense>
       </React.StrictMode>,
     );
+    // #2078 轮 10：窗口隐藏创建（conf visible:false），首帧提交后显式显示——
+    // 黑屏/白屏阶段发生在「窗口已显示、内容未就绪」的间隙，推迟显示即消除。
+    // 双 rAF 确保首帧已提交；浏览器/mock 环境无真实窗口，静默跳过。
+    if (isTauriEnv()) {
+      import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              try {
+                void getCurrentWindow().show();
+              } catch {
+                // mock 环境（__TAURI_INTERNALS__.metadata 为空）下
+                // getCurrentWindow 抛错，静默即可。
+              }
+            });
+          });
+        })
+        .catch(() => {});
+    }
   });
 }
 
