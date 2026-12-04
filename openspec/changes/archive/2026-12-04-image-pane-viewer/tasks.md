@@ -9,10 +9,10 @@
 ## 2. 窗格内查看器
 
 - [x] 2.1 `ImagePreview` 实现基准宽、缩放、旋转、复位、双向滚动与 ⌘±0
-- [x] 2.2 顶部居中悬浮控制条（6 控件、透明度 0.9、hover 态、设计系统锚点）
+- [x] 2.2 顶部居中浮层控制条（6 控件、默认淡出/hover 0.9/条上 1.0、设计系统锚点）
 - [x] 2.3 e2e：默认 960/窄窗格、缩放、双击复位、旋转、无弹层、内联双击无动作、右键菜单
-- [ ] 2.4 真机确认（WKWebView 捏合/滚动/旋转）
+- [ ] 2.4 真机确认（WKWebView 捏合/滚动/旋转/显隐）——待维护者复核
 
 ## 3. 收尾
 
-- [ ] 3.1 归档 change、更新 `docs/delivery/requirements-status.md`、关闭 #2096、`decisions.md` 追加控制条裁决
+- [x] 3.1 归档 change、更新 `docs/delivery/requirements-status.md`、关闭 #2096、`decisions.md` 追加控制条裁决
