@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "threepanes-full",
+      "screenshot": ".artifacts/2069/state1-threepanes-full.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-04T04:09:27Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "drag-degraded",
+      "screenshot": ".artifacts/2069/state2-drag-degraded.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-04T04:09:27Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "narrow-drag-smooth",
+      "screenshot": ".artifacts/2069/state3-narrow-drag.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-04T04:09:27Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "released-restored",
+      "screenshot": ".artifacts/2069/state4-released.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-04T04:09:27Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
