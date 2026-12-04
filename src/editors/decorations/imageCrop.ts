@@ -731,7 +731,6 @@ function mount(
     if (!target) return;
     if (target.closest(".cm-image-widget")) return;
     if (target.closest('[data-testid="img-toolbar"]')) return;
-    if (target.closest('[data-testid="img-maximize"]')) return;
     confirm();
   };
 

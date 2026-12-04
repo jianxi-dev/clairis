@@ -33,11 +33,7 @@ import { renderPreviewLineNumbers } from "../../lib/previewLineNumbers";
 import { isTauriEnv } from "../../utils/tauri";
 import { revealInFinder } from "../../lib/finder";
 import { log } from "../../utils/log";
-import {
-  closeImageMaximize,
-  maximizeScaleBy,
-  openImageMaximize,
-} from "../../editors/decorations/imageToolbar";
+import { renderIcon } from "../../editors/icons";
 import ContextMenu, { type ContextMenuItem } from "../ContextMenu";
 import { getMenuItems, type MenuItem } from "../../lib/dataSurfaces/store";
 import type { FileKind } from "../../types";
@@ -583,45 +579,6 @@ function ZoomablePreview({
 
   useEffect(() => bindGesture(containerRef.current), [bindGesture]);
 
-  // 预览态图片双击 → 复用编辑态放大层（#1565）。预览 DOM 由 dangerouslySetInnerHTML
-  // 注入，无法用 React 逐个绑定，故挂载后事件委托：命中 `figure img` 时按文档顺序
-  // 收集全部图片（含裁剪属性）传入放大层。不传 `from`——预览为只读渲染，放大层
-  // 的「重置图片」按钮因此不出现（无文档写回通道）。
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const onDblClick = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      const img = target?.closest("figure img") as HTMLImageElement | null;
-      if (!img) return;
-      const imgs = Array.from(
-        el.querySelectorAll<HTMLImageElement>("figure img"),
-      );
-      const index = imgs.indexOf(img);
-      if (index < 0) return;
-      const images = imgs.map((node) => {
-        const cropRaw = node.closest("figure")?.getAttribute("data-img-crop");
-        const crop = cropRaw
-          ? (cropRaw.split(",").map(Number) as [number, number, number, number])
-          : null;
-        return {
-          src: node.getAttribute("src"),
-          alt: node.getAttribute("alt") ?? "",
-          crop,
-        };
-      });
-      openImageMaximize(
-        img.getAttribute("src"),
-        img.getAttribute("alt") ?? "",
-        null,
-        undefined,
-        { images, index },
-      );
-    };
-    el.addEventListener("dblclick", onDblClick);
-    return () => el.removeEventListener("dblclick", onDblClick);
-  }, [html]);
-
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -741,13 +698,213 @@ function ZoomablePreview({
   );
 }
 
+/** 窗格查看器基准宽上限（design D2）：min(960, 容器 contentWidth)。 */
+const IMAGE_VIEW_BASE_MAX = 960;
+/** 缩放区间（design D3）：25%–400%。 */
+const IMAGE_VIEW_MIN_SCALE = 0.25;
+const IMAGE_VIEW_MAX_SCALE = 4;
+/** 步进（design D3）：<10%。 */
+const IMAGE_VIEW_WHEEL_STEP = 1.08;
+
+function clampViewerScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1;
+  return Math.min(
+    IMAGE_VIEW_MAX_SCALE,
+    Math.max(IMAGE_VIEW_MIN_SCALE, scale),
+  );
+}
+
+/** 旋转 90°/270° 时布局包围盒交换宽高（design D2）。 */
+function rotatedSize(
+  width: number,
+  height: number,
+  rotation: number,
+): { width: number; height: number } {
+  return rotation % 180 === 0
+    ? { width, height }
+    : { width: height, height: width };
+}
+
 function ImagePreview({ filePath }: { filePath: string }) {
-  // 默认内嵌预览（#1924）：不再打开即进查看层，由 img 双击进入。
-  const [viewerOpen, setViewerOpen] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [naturalSize, setNaturalSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const [contentWidth, setContentWidth] = useState(0);
+  const [scale, setScale] = useState(1);
+  const [rotation, setRotation] = useState(0);
+  // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
+  // 只做视觉淡出，不关 pointer-events——淡出态仍可点（#1603 的 pointer-events
+  // 教训）。inline 只写 hover 标记，opacity 由 CSS 类决定，避免 inline 压过
+  // :hover。
+  const [controlsHover, setControlsHover] = useState(false);
+  const scaleRef = useRef(1);
+  const rotationRef = useRef(0);
+  const gestureStartScaleRef = useRef(1);
+  scaleRef.current = scale;
+  rotationRef.current = rotation;
 
   const closeCtxMenu = useCallback(() => setCtxMenu(null), []);
+
+  // 基准宽只由容器内容宽与 960 决定（design D2）：缩放不改基准。
+  const baseWidth = Math.min(IMAGE_VIEW_BASE_MAX, contentWidth);
+  const baseHeight =
+    naturalSize && baseWidth > 0
+      ? Math.round((baseWidth * naturalSize.height) / naturalSize.width)
+      : 0;
+  const rendered = rotatedSize(
+    Math.round(baseWidth * scale),
+    Math.round(baseHeight * scale),
+    rotation,
+  );
+
+  // 容器内容宽：padding 16 两侧，按 clientWidth - 32 计。
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = (): void => {
+      const next = el.clientWidth - 32;
+      setContentWidth((prev) => (Math.abs(prev - next) > 0.5 ? next : prev));
+    };
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // 以图片中心为锚点的缩放：写入新布局尺寸前后按内容点比例保持视口中心。
+  const applyScale = useCallback((nextScale: number): void => {
+    const clamped = clampViewerScale(nextScale);
+    const stage = containerRef.current;
+    const img = imgRef.current;
+    if (!stage || !img) {
+      setScale(clamped);
+      return;
+    }
+    const prev = {
+      left: stage.scrollLeft,
+      top: stage.scrollTop,
+      width: stage.scrollWidth,
+      height: stage.scrollHeight,
+      clientWidth: stage.clientWidth,
+      clientHeight: stage.clientHeight,
+    };
+    const ratioX =
+      prev.width > prev.clientWidth
+        ? (prev.left + prev.clientWidth / 2) / prev.width
+        : 0.5;
+    const ratioY =
+      prev.height > prev.clientHeight
+        ? (prev.top + prev.clientHeight / 2) / prev.height
+        : 0.5;
+    setScale(clamped);
+    requestAnimationFrame(() => {
+      const s = containerRef.current;
+      if (!s) return;
+      const maxLeft = Math.max(0, s.scrollWidth - s.clientWidth);
+      const maxTop = Math.max(0, s.scrollHeight - s.clientHeight);
+      s.scrollLeft = Math.min(
+        maxLeft,
+        Math.max(0, ratioX * s.scrollWidth - s.clientWidth / 2),
+      );
+      s.scrollTop = Math.min(
+        maxTop,
+        Math.max(0, ratioY * s.scrollHeight - s.clientHeight / 2),
+      );
+    });
+  }, []);
+
+  const reset = useCallback(() => {
+    setScale(1);
+    setRotation(0);
+    const stage = containerRef.current;
+    if (stage) {
+      stage.scrollLeft = 0;
+      stage.scrollTop = 0;
+    }
+  }, []);
+
+  const zoomIn = useCallback(
+    () => applyScale(scaleRef.current * IMAGE_VIEW_WHEEL_STEP),
+    [applyScale],
+  );
+  const zoomOut = useCallback(
+    () => applyScale(scaleRef.current / IMAGE_VIEW_WHEEL_STEP),
+    [applyScale],
+  );
+
+  // ⌘/Ctrl+±/0（App 层 preview-scale 事件通道，design D3）。
+  useEffect(() => {
+    const onScale = (e: Event) => {
+      const delta = (e as CustomEvent<number>).detail;
+      if (delta === 0) reset();
+      else if (delta > 0) zoomIn();
+      else zoomOut();
+    };
+    window.addEventListener("preview-scale", onScale);
+    return () => window.removeEventListener("preview-scale", onScale);
+  }, [zoomIn, zoomOut, reset]);
+
+  // Ctrl/⌘+滚轮缩放；普通滚轮不拦截（滚动）。手势只作用于本页签容器。
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const isInside = (target: EventTarget | null): boolean => {
+      const node = target instanceof Element ? target : null;
+      return !!node && el.contains(node);
+    };
+    const onWheel = (event: WheelEvent): void => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      applyScale(
+        scaleRef.current * (event.deltaY < 0 ? IMAGE_VIEW_WHEEL_STEP : 1 / IMAGE_VIEW_WHEEL_STEP),
+      );
+    };
+    const onGestureStart = (event: Event): void => {
+      if (!isInside(event.target)) return;
+      event.preventDefault();
+      gestureStartScaleRef.current = scaleRef.current;
+    };
+    const onGestureChange = (event: Event): void => {
+      if (!isInside(event.target)) return;
+      event.preventDefault();
+      const s = (event as unknown as { scale?: number }).scale;
+      if (!s) return;
+      applyScale(gestureStartScaleRef.current * s);
+    };
+    const onGestureEnd = (event: Event): void => {
+      if (!isInside(event.target)) return;
+      event.preventDefault();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    document.addEventListener("gesturestart", onGestureStart, true);
+    document.addEventListener("gesturechange", onGestureChange, true);
+    document.addEventListener("gestureend", onGestureEnd, true);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      document.removeEventListener("gesturestart", onGestureStart, true);
+      document.removeEventListener("gesturechange", onGestureChange, true);
+      document.removeEventListener("gestureend", onGestureEnd, true);
+    };
+  }, [applyScale]);
+
+  const rotateBy = useCallback((delta: number) => {
+    setRotation((prev) => (((prev + delta) % 360) + 360) % 360);
+  }, []);
+
+  const onImgLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setNaturalSize({
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+      });
+    }
+  }, []);
 
   const runPreviewAction = useCallback((action: string, path: string) => {
     const name = path.split("/").pop() || "image.png";
@@ -789,32 +946,6 @@ function ImagePreview({ filePath }: { filePath: string }) {
     }));
   }, [filePath, runPreviewAction]);
 
-  // 页签卸载（关闭页签）时关掉命令式放大层：它挂 body，不随 React 卸载自动消失。
-  useEffect(() => () => closeImageMaximize(), []);
-
-  // 放大层关闭（Esc / 关闭按钮）→ 回到内嵌预览态。轮询节点存在性：放大层由
-  // 命令式实现挂 body，React 侧无回调可用，且关闭路径不止一条（Esc/按钮/点遮罩）。
-  useEffect(() => {
-    if (!viewerOpen) return;
-    const timer = window.setInterval(() => {
-      if (!document.querySelector('[data-testid="img-maximize"]')) {
-        window.clearInterval(timer);
-        setViewerOpen(false);
-      }
-    }, 150);
-    return () => window.clearInterval(timer);
-  }, [viewerOpen]);
-
-  // Cmd/Ctrl+±/0 → 放大层缩放/复位（与 ± 按钮同一实现）。
-  useEffect(() => {
-    if (!viewerOpen) return;
-    const onScale = (e: Event) => {
-      maximizeScaleBy((e as CustomEvent<number>).detail);
-    };
-    window.addEventListener("preview-scale", onScale);
-    return () => window.removeEventListener("preview-scale", onScale);
-  }, [viewerOpen]);
-
   if (!isTauriEnv()) {
     return (
       <div style={{ padding: 24, textAlign: "center", color: "#666" }}>
@@ -823,53 +954,176 @@ function ImagePreview({ filePath }: { filePath: string }) {
     );
   }
 
+  const scaleLabel = `${Math.round(scale * 100)}%`;
+  const atMin = scale <= IMAGE_VIEW_MIN_SCALE + 1e-6;
+  const atMax = scale >= IMAGE_VIEW_MAX_SCALE - 1e-6;
+
   return (
     <div
-      ref={containerRef}
       data-testid="image-preview"
-      tabIndex={-1}
-      style={{
-        height: "100%",
-        overflow: "auto",
-        padding: 16,
-        // #2088：从容器 padding 起手拖拽不再原生选中整图（user-select 抑制拖选）。
-        userSelect: "none",
-        WebkitUserSelect: "none",
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setCtxMenu({ x: e.clientX, y: e.clientY });
-      }}
-      onClick={(e) => {
-        const el = containerRef.current;
-        if (el && document.activeElement !== el) el.focus();
-        e.stopPropagation();
-      }}
+      style={{ height: "100%", position: "relative", outline: "none" }}
     >
-      <img
-        data-testid="image-preview-img"
-        src={convertFileSrc(filePath)}
-        alt=""
-        draggable={false}
-        onDragStart={(e) => e.preventDefault()}
-        onDoubleClick={() => {
-          const name = filePath.split("/").pop() || "image";
-          openImageMaximize(convertFileSrc(filePath), name, null, undefined, {
-            // 浮层盖住内嵌图，右键事件落在浮层：交回 React 渲染 preview-context 菜单。
-            onContextMenu: (x, y) => setCtxMenu({ x, y }),
-          });
-          setViewerOpen(true);
-        }}
+      <div
+        ref={containerRef}
+        data-testid="image-preview-scroll"
+        tabIndex={-1}
         style={{
-          width: "100%",
-          height: "auto",
-          objectFit: "contain",
-          display: "block",
+          height: "100%",
+          overflow: "auto",
+          padding: 16,
+          // #2088：从容器 padding 起手拖拽不再原生选中整图（user-select 抑制拖选）。
           userSelect: "none",
           WebkitUserSelect: "none",
         }}
-      />
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: e.clientX, y: e.clientY });
+        }}
+        onClick={(e) => {
+          const el = containerRef.current;
+          if (el && document.activeElement !== el) el.focus();
+          e.stopPropagation();
+        }}
+      >
+        <div
+          style={{
+            minWidth: "100%",
+            minHeight: "100%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            // 内容小于容器时仍居中；大于时 flex 居中会让上/左负溢出不可滚，
+            // 故用 margin auto 的等价：width max-content 让内容盒撑开滚动区。
+            width: "max-content",
+            margin: "0 auto",
+          }}
+        >
+          <img
+            ref={imgRef}
+            data-testid="image-preview-img"
+            src={convertFileSrc(filePath)}
+            alt=""
+            draggable={false}
+            onLoad={onImgLoad}
+            onDragStart={(e) => e.preventDefault()}
+            onDoubleClick={reset}
+            style={{
+              width: rendered.width > 0 ? rendered.width : baseWidth,
+              height: rendered.height > 0 ? rendered.height : "auto",
+              flex: "none",
+              display: "block",
+              objectFit: "contain",
+              transform: `rotate(${rotation}deg)`,
+              userSelect: "none",
+              WebkitUserSelect: "none",
+            }}
+          />
+        </div>
+      </div>
+      <div
+        data-testid="image-viewer-controls"
+        className="image-viewer-controls"
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 0,
+          display: "flex",
+          justifyContent: "center",
+          pointerEvents: "none",
+          zIndex: 5,
+        }}
+      >
+        <div
+          data-testid="image-viewer-hotzone"
+          className="image-viewer-hotzone"
+          onPointerEnter={() => setControlsHover(true)}
+          onPointerLeave={() => setControlsHover(false)}
+          style={{
+            // 透明热区：比条上下各宽 8px，让「进入热区」与「移到条上」是两个可
+            // 区分的态（0.9 / 1.0）。外层 wrapper 高 0，热区溢出但不挤压图片。
+            pointerEvents: "auto",
+            position: "relative",
+            display: "flex",
+            alignItems: "center",
+            alignSelf: "flex-start",
+            padding: "8px 0",
+          }}
+        >
+          <div
+            className={`image-viewer-bar${controlsHover ? " is-hover" : ""}`}
+            style={{
+              pointerEvents: "auto",
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
+              padding: 4,
+              border: "1px solid var(--app-border)",
+              borderRadius: "var(--radius-12)",
+              background: "var(--app-surface)",
+              boxShadow: "var(--shadow-panel)",
+              height: "var(--sf-ctrl-height)",
+            }}
+            onPointerEnter={() => setControlsHover(true)}
+            onPointerLeave={() => setControlsHover(false)}
+          >
+          <ViewerButton
+            testid="image-view-zoom-out"
+            label="缩小"
+            icon="ZoomOutOutlined"
+            disabled={atMin}
+            onClick={zoomOut}
+          />
+          <button
+            type="button"
+            data-testid="image-view-scale"
+            title="复位"
+            aria-label="复位"
+            onClick={reset}
+            style={{
+              minWidth: 52,
+              height: "100%",
+              border: "none",
+              background: "transparent",
+              color: "var(--app-text-2)",
+              fontSize: 12,
+              fontVariantNumeric: "tabular-nums",
+              cursor: "pointer",
+              padding: "0 6px",
+            }}
+          >
+            {scaleLabel}
+          </button>
+          <ViewerButton
+            testid="image-view-zoom-in"
+            label="放大"
+            icon="ZoomInOutlined"
+            disabled={atMax}
+            onClick={zoomIn}
+          />
+          <ViewerButton
+            testid="image-view-rotate-left"
+            label="左旋"
+            icon="RotateLeftOutlined"
+            onClick={() => rotateBy(-90)}
+          />
+          <ViewerButton
+            testid="image-view-rotate-right"
+            label="右旋"
+            icon="RotateOutlined"
+            onClick={() => rotateBy(90)}
+          />
+          <ViewerButton
+            testid="image-view-reset"
+            label="复位"
+            icon="RestoreOutlined"
+            onClick={reset}
+          />
+          </div>
+        </div>
+      </div>
       {ctxMenu && (
         <ContextMenu
           x={ctxMenu.x}
@@ -880,6 +1134,67 @@ function ImagePreview({ filePath }: { filePath: string }) {
         />
       )}
     </div>
+  );
+}
+
+function ViewerButton({
+  testid,
+  label,
+  icon,
+  onClick,
+  disabled,
+}: {
+  testid: string;
+  label: string;
+  icon: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testid}
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      style={{
+        width: 28,
+        height: "100%",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        border: "none",
+        borderRadius: "var(--radius-4)",
+        background: "transparent",
+        color: "inherit",
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.4 : 1,
+        padding: 0,
+      }}
+    >
+      <ViewerIcon name={icon} />
+    </button>
+  );
+}
+
+function ViewerIcon({ name }: { name: string }) {
+  const ref = useRef<SVGSVGElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.replaceChildren(renderIcon(name));
+  }, [name]);
+  return (
+    <svg
+      ref={ref}
+      viewBox="0 0 24 24"
+      width="14"
+      height="14"
+      fill="currentColor"
+      aria-hidden="true"
+      style={{ display: "block", flexShrink: 0 }}
+    />
   );
 }
 
