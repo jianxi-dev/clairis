@@ -8,6 +8,48 @@
 /** 键盘平移步长（px）：与滚轮步长同量级，一次按键可感知但不跳屏。 */
 export const MAXIMIZE_KEY_PAN_STEP = 48;
 
+/** 缩放下限（#1998 无级缩放区间下端）。 */
+export const MAXIMIZE_MIN_SCALE = 0.2;
+/** 缩放上限（#1998 无级缩放区间上端；大图按尺寸动态封顶，见 effectiveMaxScale）。 */
+export const MAXIMIZE_MAX_SCALE = 20;
+/**
+ * 布局安全上限（px）：单图布局最长边不超过此值（#2091）。
+ *
+ * 20× 时典型竖图布局可达 2.7 万 × 4 万 px，远超 WebKit 单图层/纹理上限
+ * （约 16384px）→ 浏览器分块重栅格化，继续捏合时块拼接顺序变化，视觉
+ * 「先变宽再变高」（代码层 scale 已封顶，属渲染器大图层伪影）。留 16384
+ * 余量取 12000：大图最大倍率因此降到约 800–900%，小图仍可达 20×。
+ */
+export const MAXIMIZE_SAFE_LAYOUT_PX = 12000;
+
+/**
+ * 按图片基准尺寸计算实际上限倍率（#2091）。
+ *
+ * `baseW/baseH` 为 1× 适配基准（`maximizeFitBase` 对 natural 取整后的尺寸）。
+ * 基准 ≤0（异步链失手、natural 未就绪）时退回 `naturalWidth/Height`；两者都
+ * 不可用时返回 `MAXIMIZE_MAX_SCALE`（不因缺基准而锁死小倍率）。
+ *
+ * 返回 `min(MAXIMIZE_MAX_SCALE, max(MAXIMIZE_MIN_SCALE, SAFE / maxDim))`：
+ * - 大图（maxDim 大）被压到安全布局对应倍率；
+ * - 小图（maxDim 小）仍可达 20×；
+ * - 极小图（SAFE/maxDim > 20）取 20×；
+ * - 极大图（SAFE/maxDim < 0.2）触底 0.2×（不低于既有下限）。
+ */
+export function effectiveMaxScale(
+  baseW: number,
+  baseH: number,
+  naturalWidth = 0,
+  naturalHeight = 0,
+): number {
+  let maxDim = Math.max(baseW, baseH);
+  if (!(maxDim > 0)) {
+    maxDim = Math.max(naturalWidth, naturalHeight);
+  }
+  if (!(maxDim > 0)) return MAXIMIZE_MAX_SCALE;
+  const cap = MAXIMIZE_SAFE_LAYOUT_PX / maxDim;
+  return Math.min(MAXIMIZE_MAX_SCALE, Math.max(MAXIMIZE_MIN_SCALE, cap));
+}
+
 export interface ViewportScrollState {
   /** 写入前的滚动偏移。 */
   readonly scrollLeft: number;

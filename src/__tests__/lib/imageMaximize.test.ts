@@ -1,7 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
   MAXIMIZE_KEY_PAN_STEP,
+  MAXIMIZE_MAX_SCALE,
+  MAXIMIZE_MIN_SCALE,
+  MAXIMIZE_SAFE_LAYOUT_PX,
   clampPan,
+  effectiveMaxScale,
   panByKeyboard,
   restoreViewportCenter,
   viewportCenterRatio,
@@ -198,5 +202,60 @@ describe("panByKeyboard（键盘平移）", () => {
   it("从中间右移不越界", () => {
     const r = panByKeyboard("ArrowRight", 280, 0, 800, 600, 200, 100);
     expect(r.tx).toBe(300);
+  });
+});
+
+describe("effectiveMaxScale（按图片尺寸动态封顶，#2091）", () => {
+  it("小图：安全布局对应倍率 > 20× 时取 20×", () => {
+    // 200×150：12000/200 = 60 > 20 → 上限 20×。
+    expect(effectiveMaxScale(200, 150)).toBe(MAXIMIZE_MAX_SCALE);
+  });
+
+  it("大图：压到安全布局对应倍率", () => {
+    // 2400×1600：12000/2400 = 5×。
+    expect(effectiveMaxScale(2400, 1600)).toBe(5);
+  });
+
+  it("竖图大图：按最长边（高）封顶", () => {
+    // 2700×4000：12000/4000 = 3×。
+    expect(effectiveMaxScale(2700, 4000)).toBe(3);
+  });
+
+  it("基准为 0：退回 natural 尺寸", () => {
+    expect(effectiveMaxScale(0, 0, 2400, 1600)).toBe(5);
+    expect(effectiveMaxScale(0, 0, 200, 150)).toBe(MAXIMIZE_MAX_SCALE);
+  });
+
+  it("基准与 natural 均不可用：退回 MAXIMIZE_MAX_SCALE", () => {
+    expect(effectiveMaxScale(0, 0)).toBe(MAXIMIZE_MAX_SCALE);
+    expect(effectiveMaxScale(0, 0, 0, 0)).toBe(MAXIMIZE_MAX_SCALE);
+  });
+
+  it("极大图：触底 MAXIMIZE_MIN_SCALE（不低于既有下限）", () => {
+    // 12000/80000 = 0.15 < 0.2 → 触底 0.2×。
+    expect(effectiveMaxScale(80000, 60000)).toBe(MAXIMIZE_MIN_SCALE);
+  });
+
+  it("边界：安全布局恰好等于 20× 时取 20×", () => {
+    // 12000/600 = 20 → 恰好 20×。
+    expect(effectiveMaxScale(600, 400)).toBe(MAXIMIZE_MAX_SCALE);
+  });
+
+  it("未触底时布局最长边不超安全上限", () => {
+    // 安全布局对应倍率 ≥ MIN 时（未触底），maxDim × scale ≤ SAFE。
+    for (const [w, h] of [
+      [2400, 1600],
+      [2700, 4000],
+      [200, 150],
+      [600, 400],
+    ]) {
+      const maxDim = Math.max(w, h);
+      const cap = MAXIMIZE_SAFE_LAYOUT_PX / maxDim;
+      if (cap >= MAXIMIZE_MIN_SCALE) {
+        expect(maxDim * effectiveMaxScale(w, h)).toBeLessThanOrEqual(
+          MAXIMIZE_SAFE_LAYOUT_PX + 1e-6,
+        );
+      }
+    }
   });
 });

@@ -37,6 +37,10 @@ mkdirSync(ART, { recursive: true });
 
 // 2400×1600：1× 适配视口（90vw/90vh），放大后宽度可超容器宽。
 const IMG = makePngDataUrl(2400, 1600, [90, 140, 200]);
+// 200×150：小图，安全布局对应倍率 12000/200 = 60 > 20 → 上限仍 20×。
+const SMALL_IMG = makePngDataUrl(200, 150, [200, 90, 90]);
+/** #2091 布局安全上限（与 src/lib/imageMaximize.ts 的 MAXIMIZE_SAFE_LAYOUT_PX 一致）。 */
+const SAFE_LAYOUT_PX = 12000;
 
 interface BridgeState {
   setEditorMode: (mode: string) => void;
@@ -61,14 +65,14 @@ async function dropRaf(page: Page): Promise<void> {
   });
 }
 
-async function openStandaloneImage(page: Page): Promise<void> {
+async function openStandaloneImage(page: Page, src = IMG): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   // asset:// 在 mock 浏览器无处理器：把 convertFileSrc 重写成真实 data URL，
   // 图片才加载得出 intrinsic 尺寸（放大层要呈现该图）。
-  await page.addInitScript((src: string) => {
+  await page.addInitScript((url: string) => {
     const win = window as unknown as Record<string, any>;
-    win.__TAURI_INTERNALS__.convertFileSrc = () => src;
-  }, IMG);
+    win.__TAURI_INTERNALS__.convertFileSrc = () => url;
+  }, src);
   await page.goto("/", { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
   await page.evaluate(() => {
@@ -195,7 +199,9 @@ test("1× 初始态：图片适配视口（不超 90vw/90vh），无横向滚动
   // 置位，固定 sleep 会偶发读到未适配的 natural 尺寸）。
   await expect
     .poll(async () => (await readGeometry(page)).imgW, { timeout: 3000 })
-    .toBeLessThanOrEqual(Math.round((page.viewportSize()?.width ?? 1200) * 0.9) + 1);
+    .toBeLessThanOrEqual(
+      Math.round((page.viewportSize()?.width ?? 1200) * 0.9) + 1,
+    );
 
   const vp = page.viewportSize() ?? { width: 1200, height: 800 };
   const g = await readGeometry(page);
@@ -203,4 +209,82 @@ test("1× 初始态：图片适配视口（不超 90vw/90vh），无横向滚动
   expect(g.imgH).toBeLessThanOrEqual(Math.round(vp.height * 0.9) + 1);
   expect(g.scrollW).toBeLessThanOrEqual(g.clientW + 1);
   await page.screenshot({ path: path.join(ART, "03-fit.png") });
+});
+
+/**
+ * #2091 按图片尺寸动态封顶最大倍率。
+ *
+ * 20× 时典型竖图布局达数万 px，超 WebKit 单图层上限（~16384）→ 分块重栅格化
+ * 伪影（继续捏合「先变宽再变高」）。上限改为 min(20, 12000/max(baseW,baseH))：
+ * 大图压到安全布局倍率，小图仍 20×。
+ */
+/** 滚轮连续放大直到百分比读数稳定（到顶）。返回稳定时的几何。 */
+async function zoomToCap(page: Page): Promise<Geometry> {
+  const img = page.getByTestId("img-maximize").locator("img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  let prev = -1;
+  for (let i = 0; i < 80; i++) {
+    const g = await readGeometry(page);
+    if (g.scalePct === prev) return g;
+    prev = g.scalePct;
+    await page.mouse.wheel(0, -240);
+  }
+  return readGeometry(page);
+}
+
+test("#2091 大图放大到顶：布局最长边 ≤ 安全上限、纵横比守住、到顶继续滚轮不变", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  await openViewer(page);
+  await page.waitForFunction(() => {
+    const img = document.querySelector(
+      '[data-testid="img-maximize"] img',
+    ) as HTMLImageElement | null;
+    return !!img && img.complete && img.naturalWidth > 0;
+  });
+
+  const g = await zoomToCap(page);
+  // 布局最长边不超安全上限（+2 容差：Math.round 取整）。
+  expect(Math.max(g.imgW, g.imgH)).toBeLessThanOrEqual(SAFE_LAYOUT_PX + 2);
+  // 纵横比与 natural（2400:1600 = 1.5）偏差 ≤0.5%。
+  expect(Math.abs(g.imgW / g.imgH - 1.5) / 1.5).toBeLessThan(0.005);
+  // 百分比显示实际上限：按 1× 适配基准算 min(20, SAFE/max(baseW,baseH))。
+  const vp = page.viewportSize() ?? { width: 1200, height: 800 };
+  const k = Math.min(1, (vp.width * 0.9) / 2400, (vp.height * 0.9) / 1600);
+  const baseMax = Math.max(Math.round(2400 * k), Math.round(1600 * k));
+  const expectedPct = Math.round(
+    Math.min(20, Math.max(0.2, SAFE_LAYOUT_PX / baseMax)) * 100,
+  );
+  expect(g.scalePct).toBe(expectedPct);
+  // 已到顶：百分比不再变化（继续滚轮尺寸/读数都不动，防伪影回归）。
+  const before = g;
+  for (let i = 0; i < 5; i++) {
+    await page.mouse.wheel(0, -240);
+  }
+  const after = await readGeometry(page);
+  expect(after.scalePct).toBe(before.scalePct);
+  expect(after.imgW).toBe(before.imgW);
+  expect(after.imgH).toBe(before.imgH);
+  await page.screenshot({ path: path.join(ART, "04-large-capped.png") });
+});
+
+test("#2091 小图仍可达 2000%（上限不因尺寸而锁死小图）", async ({ page }) => {
+  await openStandaloneImage(page, SMALL_IMG);
+  await openViewer(page);
+  await page.waitForFunction(() => {
+    const img = document.querySelector(
+      '[data-testid="img-maximize"] img',
+    ) as HTMLImageElement | null;
+    return !!img && img.complete && img.naturalWidth > 0;
+  });
+
+  // 200×150 → 上限 20×（2000%）。
+  await zoomUntil(page, 2000);
+  const g = await readGeometry(page);
+  expect(g.scalePct).toBe(2000);
+  // 纵横比 200:150 = 4:3。
+  expect(Math.abs(g.imgW / g.imgH - 4 / 3) / (4 / 3)).toBeLessThan(0.005);
+  await page.screenshot({ path: path.join(ART, "05-small-max.png") });
 });
