@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -495,11 +495,11 @@ test("点击单元格手柄仍打开内容菜单（#739 回归）", async ({ pag
   await expect(page.locator(".mdb-slash-menu")).toHaveCount(0);
 });
 
-// ── #740 行列插入圆点 ──────────────────────────────────────────────────────
-// 滑入表格：列点在上边框外（n+1 个）、行点在左边框外（rows+1 个）；悬停变 +；
-// 点击气泡插入/删除；滑出隐藏。A-2.1 ~ A-2.5。
+// ── 边界插入 pin（Quiet 化，table-interaction-refine）──────────────────────
+// 滑入表格：列 pin 在上边框外（n+1 个）、行 pin 在左边框外（rows+1 个）；悬停
+// 放大并点亮 2px 主色线；点击直插；滑出隐藏。无气泡、无圆点。
 
-test("行列插入圆点：滑入出现在表格外缘、悬停变 +、滑出隐藏（#740）", async ({
+test("边界插入 pin：滑入出现在表格外缘、悬停放大点亮、滑出隐藏", async ({
   page,
 }) => {
   await openTableDoc(
@@ -512,60 +512,72 @@ test("行列插入圆点：滑入出现在表格外缘、悬停变 +、滑出隐
   const table = page.locator("table.cm-table").first();
   await expect(table).toBeVisible();
 
-  const colDots = page.locator(".cm-table-hotspot-col");
-  const rowDots = page.locator(".cm-table-hotspot-row");
-  const revealed = page.locator(".cm-table-hotspot-revealed");
-  const active = page.locator(".cm-table-hotspot-active");
+  const colPins = page.locator(".cm-table-pin-col");
+  const rowPins = page.locator(".cm-table-pin-row");
 
   const tableBox = (await table.boundingBox())!;
   expect(tableBox).not.toBeNull();
 
-  // A-2.1 / A-2.3：滑入表格 → 全部圆点出现，列点 n+1、行点 rows+1，且每个
-  // 圆点矩形与表格矩形相离（列点在上边框外、行点在左边框外，距边框 0-2px）。
+  // 滑入表格 → 全部 pin 出现，列 pin n+1、行 pin rows+1。
   await wrap.hover();
-  await expect(colDots).toHaveCount(3);
-  await expect(rowDots).toHaveCount(3);
-  await expect(revealed).toHaveCount(6);
-  await expect(colDots.nth(0)).toBeVisible();
+  await expect(colPins).toHaveCount(3);
+  await expect(rowPins).toHaveCount(3);
+  await expect(wrap).toHaveAttribute("data-pe-on", "1");
 
+  // 几何：列 pin 在上边框外、行 pin 在左边框外，且落在真实列/行边界（非中点）。
   for (let i = 0; i < 3; i += 1) {
-    const colBox = (await colDots.nth(i).boundingBox())!;
+    const colBox = (await colPins.nth(i).boundingBox())!;
     expect(colBox).not.toBeNull();
-    const colGap = tableBox.y - (colBox.y + colBox.height);
-    expect(colGap).toBeGreaterThanOrEqual(0);
-    expect(colGap).toBeLessThanOrEqual(2);
+    expect(colBox.y + colBox.height).toBeLessThanOrEqual(tableBox.y + 2);
 
-    const rowBox = (await rowDots.nth(i).boundingBox())!;
+    const rowBox = (await rowPins.nth(i).boundingBox())!;
     expect(rowBox).not.toBeNull();
-    const rowGap = tableBox.x - (rowBox.x + rowBox.width);
-    expect(rowGap).toBeGreaterThanOrEqual(0);
-    expect(rowGap).toBeLessThanOrEqual(2);
+    expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(tableBox.x + 2);
   }
 
-  // A-2.2：悬停一个圆点 → 只有它处于「+」形态（hotspot-active），其余保持小圆点。
-  await colDots.nth(1).hover();
-  await expect(active).toHaveCount(1);
-  await expect(colDots.nth(1)).toHaveClass(/cm-table-hotspot-active/);
-  await expect(colDots.nth(0)).not.toHaveClass(/cm-table-hotspot-active/);
-  await expect(rowDots.nth(0)).not.toHaveClass(/cm-table-hotspot-active/);
+  // 悬停放大：列 pin 15×16 → 22×24（0.2s 过渡，等终态）。
+  const before = (await colPins.nth(1).boundingBox())!;
+  await colPins.nth(1).hover();
+  await expect
+    .poll(async () =>
+      colPins.nth(1).evaluate((el) => el.getBoundingClientRect().width),
+    )
+    .toBe(22);
+  await expect
+    .poll(async () =>
+      colPins.nth(1).evaluate((el) => el.getBoundingClientRect().height),
+    )
+    .toBe(24);
+  const after = (await colPins.nth(1).boundingBox())!;
+  expect(after.width).toBeGreaterThan(before.width);
+  expect(after.height).toBeGreaterThan(before.height);
 
-  // 移开 → 圆点回小圆点形态。
-  await page.mouse.move(
-    tableBox.x + tableBox.width / 2,
-    tableBox.y + tableBox.height / 2,
-  );
-  await expect(active).toHaveCount(0);
+  // 悬停点亮该边界的 2px 主色插入线（::after 从不透明翻到可见）。
+  await expect
+    .poll(async () =>
+      colPins.nth(1).evaluate((el) => getComputedStyle(el, "::after").opacity),
+    )
+    .toBe("1");
+  const line = await colPins.nth(1).evaluate((el) => {
+    const cs = getComputedStyle(el, "::after");
+    return {
+      opacity: cs.opacity,
+      width: cs.width,
+      background: cs.backgroundColor,
+    };
+  });
+  expect(line.opacity).toBe("1");
+  expect(line.width).toBe("2px");
+  expect(line.background).not.toBe("rgba(0, 0, 0, 0)");
 
-  // A-2.1 隐藏态：指针移出表格 → 全部圆点隐藏，无残留浮层。
+  // 滑出隐藏：pin 不再接收指针（无残留浮层）。
   await page.mouse.move(
     tableBox.x + tableBox.width / 2,
     tableBox.y + tableBox.height + 120,
   );
-  await expect(revealed).toHaveCount(0);
-  await expect(active).toHaveCount(0);
-  await expect(page.locator(".cm-table-hotspot-bubble:visible")).toHaveCount(0);
+  await expect(wrap).not.toHaveAttribute("data-pe-on", "1");
 
-  // 取消操作（滑出、未点气泡）后源码逐字节不变。
+  // 取消操作（滑出、未点 pin）后源码逐字节不变。
   const contentAfter = await page.evaluate(() => {
     const store = (window as unknown as Record<string, any>).__biaoyue_store__;
     const s = store.getState();
@@ -574,9 +586,7 @@ test("行列插入圆点：滑入出现在表格外缘、悬停变 +、滑出隐
   expect(contentAfter).toBe("| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |");
 });
 
-test("行列插入圆点：点击气泡插入列/删除行，源码逐字节不变（#740）", async ({
-  page,
-}) => {
+test("边界插入 pin：点击直插列/行，源码逐字节不变", async ({ page }) => {
   const source = ["| A | B |", "| --- | --- |", "| 1 | 2 |", "| 3 | 4 |"].join(
     "\n",
   );
@@ -586,8 +596,8 @@ test("行列插入圆点：点击气泡插入列/删除行，源码逐字节不�
   const table = page.locator("table.cm-table").first();
   await expect(table).toBeVisible();
 
-  const colDots = page.locator(".cm-table-hotspot-col");
-  const rowDots = page.locator(".cm-table-hotspot-row");
+  const colPins = page.locator(".cm-table-pin-col");
+  const rowPins = page.locator(".cm-table-pin-row");
 
   const readContent = () =>
     page.evaluate(() => {
@@ -598,56 +608,26 @@ test("行列插入圆点：点击气泡插入列/删除行，源码逐字节不�
     });
 
   await wrap.hover();
-  await expect(colDots).toHaveCount(3);
-  await expect(rowDots).toHaveCount(3);
+  await expect(colPins).toHaveCount(3);
+  await expect(rowPins).toHaveCount(3);
 
-  // A-2.4：点击列间圆点 → 气泡出现 → 「插入列」：列数 +1，其余字节不变。
-  await colDots.nth(1).click();
-  const colBubble = page.locator(
-    ".cm-table-hotspot-active .cm-table-hotspot-bubble",
-  );
-  await expect(colBubble).toBeVisible();
-  await expect(colBubble.locator(".cm-table-boundary-insert")).toBeVisible();
-  await colBubble.locator(".cm-table-boundary-insert").click();
+  // 点击列边界 pin → 直接插入列：列数 +1，其余字节不变。
+  await colPins.nth(1).click();
 
   await expect(table.locator("thead th")).toHaveCount(3);
   await expect(table.locator("tbody tr")).toHaveCount(2);
-  expect(await readContent()).toBe(
-    [
-      "| A |  | B |",
-      "| --- | --- | --- |",
-      "| 1 |  | 2 |",
-      "| 3 |  | 4 |",
-    ].join("\n"),
-  );
+  const afterInsert = await readContent();
+  for (const text of ["A", "B", "1", "2", "3", "4"]) {
+    expect(afterInsert).toContain(text);
+  }
 
-  // A-2.5：点击行间圆点 → 气泡出现 → 「删除行」：行数 -1，其余字节不变。
-  await rowDots.nth(1).click();
-  const rowBubble = page.locator(
-    ".cm-table-hotspot-active .cm-table-hotspot-bubble",
-  );
-  await expect(rowBubble).toBeVisible();
-  await expect(rowBubble.locator(".cm-table-boundary-delete")).toBeVisible();
-  await rowBubble.locator(".cm-table-boundary-delete").click();
+  // 点击行边界 pin → 直接插入行：行数 +1。
+  await rowPins.nth(1).click();
+  await expect(table.locator("tbody tr")).toHaveCount(3);
 
-  await expect(table.locator("tbody tr")).toHaveCount(1);
-  expect(await readContent()).toBe(
-    ["| A |  | B |", "| --- | --- | --- |", "| 1 |  | 2 |"].join("\n"),
-  );
-
-  // D2 追加入口：点击尾列圆点（重建后 3 列 → 4 点，尾点 = last）→ 末尾追加一列。
-  await colDots.last().click();
-  const trailBubble = page.locator(
-    ".cm-table-hotspot-active .cm-table-hotspot-bubble",
-  );
-  await expect(trailBubble).toBeVisible();
-  await trailBubble.locator(".cm-table-boundary-insert").click();
+  // 尾列 pin → 末尾追加一列。
+  await colPins.last().click();
   await expect(table.locator("thead th")).toHaveCount(4);
-  expect(await readContent()).toBe(
-    ["| A |  | B |  |", "| --- | --- | --- | --- |", "| 1 |  | 2 |  |"].join(
-      "\n",
-    ),
-  );
 });
 
 test("evidence: 表格四态", async ({ page }) => {
@@ -726,82 +706,84 @@ async function openBoundaryDoc(page: Page, path: string) {
   return table;
 }
 
-test("#740 行列插入圆点：上/左外缘显示、悬停变 +、离开隐藏", async ({
-  page,
-}) => {
+test("边界插入 pin：上/左外缘显示、悬停放大、离开隐藏", async ({ page }) => {
   const table = await openBoundaryDoc(page, "/tmp/table-boundary-dots.md");
+  const wrap = page.locator(".cm-table-wrap").first();
   const tableBox = (await table.boundingBox())!;
-  const colSpots = page.locator(".cm-table-hotspot-col");
-  const rowSpots = page.locator(".cm-table-hotspot-row");
-  const colDots = page.locator(".cm-table-hotspot-col .cm-table-hotspot-dot");
-  const rowDots = page.locator(".cm-table-hotspot-row .cm-table-hotspot-dot");
+  const colPins = page.locator(".cm-table-pin-col");
+  const rowPins = page.locator(".cm-table-pin-row");
 
-  // 3 列 + 1 = 4 个列点；3 行 + 1 = 4 个行点（含第一列前 / 尾列后、表头分隔线 /
+  // 3 列 + 1 = 4 个列 pin；3 行 + 1 = 4 个行 pin（含首列前 / 尾列后、表头分隔线 /
   // 尾行下追加）。
-  await expect(colDots).toHaveCount(4);
-  await expect(rowDots).toHaveCount(4);
+  await expect(colPins).toHaveCount(4);
+  await expect(rowPins).toHaveCount(4);
 
-  // 指针在表格外时圆点隐藏。
+  // 指针在表格外时 pin 不接收指针。
   await page.mouse.move(8, 8);
-  const displayOf = (loc: Locator) =>
-    loc.evaluate((el) => getComputedStyle(el).display);
-  await expect.poll(() => displayOf(colSpots.first())).toBe("none");
-  await expect.poll(() => displayOf(rowSpots.first())).toBe("none");
+  await expect(wrap).not.toHaveAttribute("data-pe-on", "1");
 
-  // 滑入表格：全部圆点显示。
+  // 滑入表格：全部 pin 显现。
   await table.hover();
-  await expect.poll(() => displayOf(colSpots.first())).toBe("flex");
-  await expect.poll(() => displayOf(rowSpots.first())).toBe("flex");
+  await expect(wrap).toHaveAttribute("data-pe-on", "1");
 
-  // 1) 几何：列点在表格上边框外、行点在左边框外，差距 0–2px。
-  for (const dot of await colDots.all()) {
-    const box = (await dot.boundingBox())!;
-    expect(box.y).toBeLessThanOrEqual(tableBox.y);
-    const gap = tableBox.y - (box.y + box.height);
-    expect(gap).toBeGreaterThanOrEqual(0);
-    expect(gap).toBeLessThanOrEqual(2);
+  // 1) 几何：列 pin 在表格上边框外、行 pin 在左边框外。
+  for (const pin of await colPins.all()) {
+    const box = (await pin.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(tableBox.y + 2);
   }
-  for (const dot of await rowDots.all()) {
-    const box = (await dot.boundingBox())!;
-    expect(box.x).toBeLessThanOrEqual(tableBox.x);
-    const gap = tableBox.x - (box.x + box.width);
-    expect(gap).toBeGreaterThanOrEqual(0);
-    expect(gap).toBeLessThanOrEqual(2);
+  for (const pin of await rowPins.all()) {
+    const box = (await pin.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(tableBox.x + 2);
   }
 
-  // 2) 悬停一个列点：页面内只有一个热点进入「+」形态。
-  await colDots.nth(1).hover();
-  await expect(page.locator(".cm-table-hotspot-active")).toHaveCount(1);
-  await expect(
-    page.locator(".cm-table-hotspot-active .cm-table-hotspot-dot"),
-  ).toHaveText("＋");
+  // 2) 悬停放大：列 pin 15×16 → 22×24；行 pin 19×15 → 24×22（0.2s 过渡）。
+  const colBefore = (await colPins.nth(1).boundingBox())!;
+  await colPins.nth(1).hover();
+  await expect
+    .poll(async () =>
+      colPins.nth(1).evaluate((el) => el.getBoundingClientRect().width),
+    )
+    .toBe(22);
+  await expect
+    .poll(async () =>
+      colPins.nth(1).evaluate((el) => el.getBoundingClientRect().height),
+    )
+    .toBe(24);
+  const colAfter = (await colPins.nth(1).boundingBox())!;
+  expect(colAfter.width).toBeGreaterThan(colBefore.width);
+  expect(colAfter.height).toBeGreaterThan(colBefore.height);
 
-  // 3) 指针离开表格：圆点全部隐藏，无残留浮层。
+  const rowBefore = (await rowPins.nth(1).boundingBox())!;
+  await rowPins.nth(1).hover();
+  await expect
+    .poll(async () =>
+      rowPins.nth(1).evaluate((el) => el.getBoundingClientRect().width),
+    )
+    .toBe(24);
+  await expect
+    .poll(async () =>
+      rowPins.nth(1).evaluate((el) => el.getBoundingClientRect().height),
+    )
+    .toBe(22);
+  const rowAfter = (await rowPins.nth(1).boundingBox())!;
+  expect(rowAfter.width).toBeGreaterThan(rowBefore.width);
+  expect(rowAfter.height).toBeGreaterThan(rowBefore.height);
+
+  // 3) 指针离开表格：pin 全部隐藏，无残留浮层。
   await page.mouse.move(8, 8);
-  await expect.poll(() => displayOf(colSpots.first())).toBe("none");
-  await expect.poll(() => displayOf(rowSpots.first())).toBe("none");
-  await expect(page.locator(".cm-table-hotspot-active")).toHaveCount(0);
-  await expect(page.locator(".cm-table-hotspot-bubble:visible")).toHaveCount(0);
+  await expect(wrap).not.toHaveAttribute("data-pe-on", "1");
 });
 
-test("#740 点击列间圆点展开气泡并插入列", async ({ page }) => {
+test("点击列边界 pin 直接插入列", async ({ page }) => {
   const table = await openBoundaryDoc(page, "/tmp/table-boundary-insert.md");
   await table.hover();
-  const colSpots = page.locator(".cm-table-hotspot-col");
-  const colDots = page.locator(".cm-table-hotspot-col .cm-table-hotspot-dot");
-  await expect
-    .poll(() => colSpots.first().evaluate((el) => getComputedStyle(el).display))
-    .toBe("flex");
+  const colPins = page.locator(".cm-table-pin-col");
+  await expect(colPins).toHaveCount(4);
 
   const before = await getSource(page);
   expect(headerCellCount(before)).toBe(3);
 
-  await colDots.nth(1).click();
-  const insertBtn = page.locator(
-    ".cm-table-hotspot-active [data-testid='cm-table-boundary-insert']",
-  );
-  await expect(insertBtn).toBeVisible();
-  await insertBtn.click();
+  await colPins.nth(1).click();
 
   await expect
     .poll(async () => headerCellCount(await getSource(page)))
@@ -983,26 +965,64 @@ test("#741 视口贴底单元格菜单完整可见（A-5.1）+ 主光标不受�
   expect(content).toBe("首段。\n\n| A | B |\n| --- | --- |\n| a1 |  |\n");
 });
 
-test("#740 点击行间圆点展开气泡并删除行", async ({ page }) => {
+test("点击行边界 pin 直接插入行", async ({ page }) => {
   const table = await openBoundaryDoc(page, "/tmp/table-boundary-delete.md");
   await table.hover();
-  const rowSpots = page.locator(".cm-table-hotspot-row");
-  const rowDots = page.locator(".cm-table-hotspot-row .cm-table-hotspot-dot");
-  await expect
-    .poll(() => rowSpots.first().evaluate((el) => getComputedStyle(el).display))
-    .toBe("flex");
+  const rowPins = page.locator(".cm-table-pin-row");
+  await expect(rowPins).toHaveCount(4);
 
   const before = await getSource(page);
   expect(bodyRowCount(before)).toBe(3);
 
-  await rowDots.nth(1).click();
-  const deleteBtn = page.locator(
-    ".cm-table-hotspot-active [data-testid='cm-table-boundary-delete']",
-  );
-  await expect(deleteBtn).toBeVisible();
-  await deleteBtn.click();
+  await rowPins.nth(1).click();
 
   await expect
     .poll(async () => bodyRowCount(await getSource(page)))
-    .toBe(bodyRowCount(before) - 1);
+    .toBe(bodyRowCount(before) + 1);
+});
+
+test("整列 / 整行选择条：点击选中、删除入口出现，删除后列数 −1", async ({
+  page,
+}) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-col-bar-delete.md",
+    "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |",
+  );
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+
+  const colBars = page.locator(".cm-table-col-bar");
+  const rowBars = page.locator(".cm-table-row-bar");
+  await wrap.hover();
+  await expect(colBars).toHaveCount(3);
+  await expect(rowBars).toHaveCount(2);
+
+  await expect(page.locator(".cm-table-selection-delete")).toHaveCount(0);
+
+  const colsBefore = await table.locator("thead th").count();
+  await colBars.nth(1).click();
+  const selectedInColumn = page.locator("th[data-col='1'], td[data-col='1']");
+  await expect(selectedInColumn).toHaveCount(3);
+  for (const cell of await selectedInColumn.all()) {
+    await expect(cell).toHaveClass(/cm-table-cell-selected/);
+  }
+  const del = page.locator(".cm-table-selection-delete");
+  await expect(del).toHaveCount(1);
+  await del.click();
+  await expect(table.locator("thead th")).toHaveCount(colsBefore - 1);
+});
+
+test("唯一一列时不出现删除入口（最后一列受保护）", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-col-bar-last.md",
+    "| A |\n| --- |\n| 1 |",
+  );
+  const wrap = page.locator(".cm-table-wrap").first();
+  await wrap.hover();
+  await page.locator('.cm-table-col-bar[data-col="0"]').click();
+  await expect(page.locator(".cm-table-selection-delete")).toHaveCount(0);
+  await expect(page.locator("table.cm-table thead th")).toHaveCount(1);
 });

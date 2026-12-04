@@ -1,0 +1,248 @@
+import { test, expect, type Locator, type Page } from "@playwright/test";
+
+/**
+ * table-interaction-refine 交互契约 e2e。
+ *
+ * R-1 零滚动条：表格容器与文档都不出滚动条，长内容在单元格内换行。
+ * R-2 列宽拖拽：只重分配相邻两列、总宽不变、松手一个事务可撤销。
+ * R-3 列宽持久化：写回 `<!-- table-widths: ... -->`，重开文档保持。
+ * R-4 边界 pin：悬停放大到 22×24，点击在边界直插。
+ * R-5 整列删除：列条选中 → 删除入口 → 列数 −1；唯一一列无删除入口。
+ */
+
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+});
+
+async function openTableDoc(page: Page, path: string, content: string) {
+  await page.evaluate(
+    ({ p, c }) => {
+      (window as unknown as Record<string, any>).__biaoyue_openFile__(
+        p,
+        c,
+        p.split("/").pop(),
+      );
+    },
+    { p: path, c: content },
+  );
+  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
+  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
+    await modeBtn.click();
+  const editor = page.locator(".cm-content");
+  await editor.waitFor({ state: "visible", timeout: 10000 });
+  return editor;
+}
+
+async function readSource(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const store = (window as unknown as Record<string, any>).__biaoyue_store__;
+    const s = store.getState();
+    return s.tabs[s.activeTabId]?.content as string;
+  });
+}
+
+function colWidths(page: Page): Promise<number[]> {
+  return page.evaluate(() => {
+    const table = document.querySelector("table.cm-table") as HTMLTableElement;
+    return Array.from(table.querySelectorAll("colgroup col")).map((col) =>
+      parseFloat((col as HTMLTableColElement).style.width),
+    );
+  });
+}
+
+test("R-1 表格与文档都不出滚动条，长 URL 在单元格内换行", async ({ page }) => {
+  const longUrl =
+    "https://example.com/" + "very-long-path-segment-".repeat(12) + "end";
+  await openTableDoc(
+    page,
+    "/tmp/table-refine-scroll.md",
+    [
+      "| 列一 | 列二 | 列三 |",
+      "| --- | --- | --- |",
+      `| ${longUrl} | 普通文本 | 第三列 |`,
+      "| 短 | 内容 | 行 |",
+    ].join("\n"),
+  );
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  await expect(wrap).toBeVisible();
+  const wrapOverflow = await wrap.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+  }));
+  expect(wrapOverflow.scrollWidth).toBe(wrapOverflow.clientWidth);
+  expect(wrapOverflow.scrollHeight).toBe(wrapOverflow.clientHeight);
+
+  const docOverflow = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(docOverflow.scrollWidth).toBeLessThanOrEqual(docOverflow.clientWidth);
+
+  const cell = page.locator("tbody tr").first().locator("td").first();
+  const cellOverflow = await cell.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(cellOverflow.scrollWidth).toBeLessThanOrEqual(
+    cellOverflow.clientWidth,
+  );
+});
+
+test("R-2 列宽拖拽此消彼长、总宽不变，松手一次撤销还原", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-refine-resize.md",
+    [
+      "| A | B | C |",
+      "| --- | --- | --- |",
+      "| 1 | 2 | 3 |",
+      "| 4 | 5 | 6 |",
+    ].join("\n"),
+  );
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const resize = page.locator('.cm-table-resize[data-index="0"]');
+  await expect(resize).toHaveCount(1);
+  const hotZone = await resize.evaluate(
+    (el) => el.getBoundingClientRect().width,
+  );
+  expect(hotZone).toBe(10);
+
+  const before = await colWidths(page);
+  expect(before).toHaveLength(3);
+  const totalBefore = before.reduce((a, b) => a + b, 0);
+
+  const handle = (await resize.boundingBox())!;
+  await page.mouse.move(
+    handle.x + handle.width / 2,
+    handle.y + handle.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 40, handle.y + handle.height / 2, {
+    steps: 5,
+  });
+  const during = await colWidths(page);
+  expect(during[0]).toBeGreaterThan(before[0]);
+  expect(during[1]).toBeLessThan(before[1]);
+  expect(during[2]).toBe(before[2]);
+  await page.mouse.up();
+
+  await expect
+    .poll(async () => colWidths(page))
+    .not.toEqual([before[0], before[1], before[2]]);
+  const after = await colWidths(page);
+  expect(after[2]).toBe(before[2]);
+  expect(after.reduce((a, b) => a + b, 0)).toBe(totalBefore);
+
+  await page.keyboard.press("Control+Z");
+  await expect.poll(async () => colWidths(page)).toEqual(before);
+});
+
+test("R-3 列宽写回 table-widths 注释，重开文档保持", async ({ page }) => {
+  const path = "/tmp/table-refine-widths.md";
+  await openTableDoc(
+    page,
+    path,
+    [
+      "| A | B | C |",
+      "| --- | --- | --- |",
+      "| 1 | 2 | 3 |",
+      "| 4 | 5 | 6 |",
+    ].join("\n"),
+  );
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  await wrap.hover();
+  const resize = page.locator('.cm-table-resize[data-index="0"]');
+  const handle = (await resize.boundingBox())!;
+  await page.mouse.move(
+    handle.x + handle.width / 2,
+    handle.y + handle.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 40, handle.y + handle.height / 2, {
+    steps: 5,
+  });
+  await page.mouse.up();
+
+  await expect.poll(async () => readSource(page)).toContain("table-widths:");
+  const widthsBefore = await colWidths(page);
+  const savedSource = await readSource(page);
+
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openTableDoc(page, path, savedSource);
+  await expect(page.locator("table.cm-table")).toBeVisible();
+  expect(await colWidths(page)).toEqual(widthsBefore);
+});
+
+test("R-4 悬停列 pin 放大到 22px，点击边界 1 直插列", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-refine-pin.md",
+    ["| A | B |", "| --- | --- |", "| 1 | 2 |", "| 3 | 4 |"].join("\n"),
+  );
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const pin = page.locator('.cm-table-pin[data-type="col"][data-col="1"]');
+  await expect(pin).toHaveCount(1);
+  await pin.hover();
+  await expect
+    .poll(async () => pin.evaluate((el) => el.getBoundingClientRect().width))
+    .toBe(22);
+
+  const colsBefore = await table.locator("thead th").count();
+  await pin.click();
+  await expect(table.locator("thead th")).toHaveCount(colsBefore + 1);
+
+  const headerTexts = await table.locator("thead th").allTextContents();
+  expect(headerTexts[0]).toBe("A");
+  expect(headerTexts[1]).toBe("");
+  expect(headerTexts[2]).toBe("B");
+});
+
+test("R-5 整列删除走列条 + 删除入口，唯一一列无入口", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-refine-delete.md",
+    ["| A | B | C |", "| --- | --- | --- |", "| 1 | 2 | 3 |"].join("\n"),
+  );
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  await expect(page.locator(".cm-table-selection-delete")).toHaveCount(0);
+  const colsBefore = await table.locator("thead th").count();
+
+  await page.locator('.cm-table-col-bar[data-col="1"]').click();
+  const del = page.locator(".cm-table-selection-delete");
+  await expect(del).toHaveCount(1);
+  await del.click();
+  await expect(table.locator("thead th")).toHaveCount(colsBefore - 1);
+
+  await openTableDoc(
+    page,
+    "/tmp/table-refine-last-col.md",
+    "| A |\n| --- |\n| 1 |",
+  );
+  await wrap.hover();
+  await page.locator('.cm-table-col-bar[data-col="0"]').click();
+  await expect(page.locator(".cm-table-selection-delete")).toHaveCount(0);
+});

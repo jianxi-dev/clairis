@@ -41,6 +41,7 @@ import { renderIcon, ADD_ICON_NAME } from "../icons";
 import { parseCellBackground, sanitizeCellText } from "./cell-text";
 import { renderBlockDomWithHits } from "./block-dom";
 import {
+  cellRect,
   clearCellSelection,
   getCellSelection,
   isCellInSelection,
@@ -51,17 +52,19 @@ import {
 
 const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
 const TABLE_SEP_RE = /^\s*\|(\s*:?-+:?\s*\|)+\s*$/;
+/** 列宽注释行：`<!-- table-widths: 40,35,25 -->`（百分比整数，和 = 100）。 */
+const TABLE_WIDTHS_RE = /^<!--\s*table-widths:\s*([0-9,\s]+?)\s*-->$/;
 
 /** 布局可测量前（隐藏行 / jsdom）使用的回退几何。 */
 const FALLBACK_TABLE_WIDTH = 600;
 const FALLBACK_ROW_HEIGHT = 32;
-const BOUNDARY_THICKNESS = 6;
 
-/**
- * 指针离行/列边界线多近（px）才点亮那条 2px 边界线。#740 起圆点常显，这个
- * 距离只用于插入位置反馈，不再控制圆点显隐。
- */
-const BOUNDARY_REVEAL_DISTANCE = 8;
+/** 列宽拖拽热区：内部列边界线两侧共 10px（左缘 = 边界 −7px）。 */
+const RESIZE_HOT_ZONE = 10;
+/** 列宽下限（px）。 */
+const MIN_COLUMN_WIDTH = 50;
+/** 拖拽 vs 点击阈值（px）：小于它视为点击，不进入调宽。 */
+const DRAG_THRESHOLD = 2;
 
 interface CellSpan {
   /** `-1` 表示表头行。 */
@@ -82,6 +85,8 @@ interface TableBlock {
   cells: CellSpan[];
   /** 落在该表格内的命中区间（文档偏移，与 `searchHighlight` 字段同源）。 */
   hits: { from: number; to: number }[];
+  /** 列宽百分比（和 = 100）；注释缺失 / 非法时由 `evenColumnWidths` 均分。 */
+  widths: number[];
 }
 
 // --- 纯解析助手 --------------------------------------------------------------
@@ -155,6 +160,33 @@ function isActive(activity: CellActivity, from: number, to: number): boolean {
   return activity.from >= from && activity.from <= to && activity.to >= from;
 }
 
+/**
+ * 解析列宽注释行的百分比。合法 = 整数、列数与 `columns` 一致、和为 100；
+ * 否则返回 null（调用方回退均分）。纯函数，供单测与 `findTables` 共用。
+ */
+export function parseTableWidths(
+  line: string,
+  columns: number,
+): number[] | null {
+  if (columns <= 0) return null;
+  const match = TABLE_WIDTHS_RE.exec(line.trim());
+  if (!match) return null;
+  const parts = match[1].split(",").map((p) => p.trim());
+  if (parts.length !== columns) return null;
+  const widths: number[] = [];
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return null;
+    widths.push(Number(part));
+  }
+  if (widths.reduce((a, b) => a + b, 0) !== 100) return null;
+  return widths;
+}
+
+/** 把百分比整数数组序列化成注释行内容（不含首尾换行）。 */
+function formatTableWidths(widths: number[]): string {
+  return `<!-- table-widths: ${widths.join(",")} -->`;
+}
+
 function findTables(
   text: string,
   activity: CellActivity = { from: -1, to: -1, active: false },
@@ -188,6 +220,7 @@ function findTables(
       endLine += 1;
     }
 
+    const header = splitCells(lines[i]);
     const rows: string[][] = [];
     for (let r = i + 2; r <= endLine; r += 1) rows.push(splitCells(lines[r]));
 
@@ -196,16 +229,23 @@ function findTables(
       cells.push(...cellSpans(lines[r], offsets[r], r - i - 2, activity));
     }
 
-    const from = offsets[i];
+    // 列宽注释行紧邻表头行上方：并入被替换区间（`from` 上移），这样
+    // buildTableMarkdown 重写整块时注释行一起更新，单元格偏移不受影响。
+    let from = offsets[i];
+    const widthsComment =
+      i > 0 ? parseTableWidths(lines[i - 1], header.length) : null;
+    if (widthsComment) from = offsets[i - 1];
+
     const to = offsets[endLine] + lines[endLine].length;
     tables.push({
       index: tables.length,
       from,
       to,
-      header: splitCells(lines[i]),
+      header,
       rows,
       cells,
       hits: hits.filter((h) => h.from < to && h.to > from),
+      widths: widthsComment ?? evenColumnWidths(header.length, 100),
     });
     i = endLine + 1;
   }
@@ -279,11 +319,20 @@ export function evenColumnWidths(count: number, total: number): number[] {
   );
 }
 
-function buildTableMarkdown(header: string[], rows: string[][]): string {
+function buildTableMarkdown(
+  header: string[],
+  rows: string[][],
+  widths?: number[],
+): string {
   const headerLine = `| ${header.join(" | ")} |`;
   const sepLine = `| ${header.map(() => "---").join(" | ")} |`;
   const bodyLines = rows.map((row) => `| ${row.join(" | ")} |`);
-  return [headerLine, sepLine, ...bodyLines].join("\n");
+  const columnWidths =
+    widths && widths.length === header.length
+      ? widths
+      : evenColumnWidths(header.length, 100);
+  return [formatTableWidths(columnWidths), headerLine, sepLine, ...bodyLines]
+    .join("\n");
 }
 
 export { renderCellText, sanitizeCellText } from "./cell-text";
@@ -784,32 +833,56 @@ function installTablePointer(view: EditorView): void {
 
       const cellHandle = pick(".cm-table-cell-handle");
       const cellAdd = pick(".cm-table-cell-add");
-      const boundaryButton = pick(
-        ".cm-table-boundary-delete, .cm-table-boundary-insert",
-      );
-      if (!cellHandle && !cellAdd && !boundaryButton) return;
+      const pin = pick(".cm-table-pin");
+      const colBar = pick(".cm-table-col-bar");
+      const rowBar = pick(".cm-table-row-bar");
+      const deleteBtn = pick(".cm-table-selection-delete");
+      const resize = pick(".cm-table-resize");
+      if (
+        !cellHandle &&
+        !cellAdd &&
+        !pin &&
+        !colBar &&
+        !rowBar &&
+        !deleteBtn &&
+        !resize
+      )
+        return;
 
       event.preventDefault();
       event.stopPropagation();
 
-      if (boundaryButton) {
-        const boundary = pick(".cm-table-boundary");
-        const kind = boundary?.dataset.type === "col" ? "col" : "row";
+      if (resize) {
+        const index = Number(resize.dataset.index ?? "-1");
+        if (Number.isFinite(index) && index >= 0) {
+          widget.startColumnResize(view, index, event.clientX);
+        }
+        return;
+      }
+
+      if (pin) {
+        const kind = pin.dataset.type === "col" ? "col" : "row";
         const index = Number(
-          (kind === "col" ? boundary?.dataset.col : boundary?.dataset.row) ??
-            "-1",
+          (kind === "col" ? pin.dataset.col : pin.dataset.row) ?? "-1",
         );
         if (!Number.isFinite(index) || index < 0) return;
-        const isDelete = boundaryButton.classList.contains(
-          "cm-table-boundary-delete",
-        );
-        if (kind === "col") {
-          if (isDelete) widget.deleteColumnFor(view, index);
-          else widget.addColumnFor(view, index);
-        } else {
-          if (isDelete) widget.deleteRowFor(view, index);
-          else widget.addRowFor(view, index);
-        }
+        if (kind === "col") widget.addColumnFor(view, index);
+        else widget.addRowFor(view, index);
+        return;
+      }
+
+      if (colBar) {
+        const col = Number(colBar.dataset.col ?? "-1");
+        if (col >= 0) widget.selectColumnFor(view, col);
+        return;
+      }
+      if (rowBar) {
+        const row = Number(rowBar.dataset.row ?? "-1");
+        if (row >= 0) widget.selectRowFor(view, row);
+        return;
+      }
+      if (deleteBtn) {
+        widget.deleteSelectionFor(view);
         return;
       }
 
@@ -831,6 +904,8 @@ class TableWidget extends WidgetType {
   from: number;
   to: number;
   readonly tableIndex: number;
+  /** 列宽百分比（和 = 100）；拖拽时按索引重分配。 */
+  widths: number[];
   private view: EditorView | null = null;
 
   constructor(block: TableBlock) {
@@ -842,6 +917,7 @@ class TableWidget extends WidgetType {
     this.from = block.from;
     this.to = block.to;
     this.tableIndex = block.index;
+    this.widths = block.widths;
   }
 
   /** 从**当前**文档重读表格——flush 后偏移会移动。 */
@@ -859,14 +935,40 @@ class TableWidget extends WidgetType {
     block: TableBlock,
     header: string[],
     rows: string[][],
+    widths?: number[],
   ): void {
     view.dispatch({
       changes: {
         from: block.from,
         to: block.to,
-        insert: buildTableMarkdown(header, rows),
+        insert: buildTableMarkdown(header, rows, widths),
       },
     });
+  }
+
+  /**
+   * 插入列后重排列宽：新列从相邻列「借」一份宽度，保持和 = 100。
+   * 借自左侧（尾部追加借自右侧），不足 1% 时从最宽的列补足。
+   */
+  private widthsAfterInsert(
+    widths: number[],
+    at: number,
+  ): number[] {
+    const next = [...widths];
+    const donor = at > 0 ? at - 1 : at + 1;
+    const take = Math.min(next[donor] - 1, Math.max(1, Math.round(next[donor] / 2)));
+    next[donor] -= take;
+    next.splice(at, 0, take);
+    return next;
+  }
+
+  /** 删除列后重排列宽：被删列的宽度并给右邻（尾部删除并给左邻）。 */
+  private widthsAfterDelete(widths: number[], at: number): number[] {
+    const next = [...widths];
+    const removed = next.splice(at, 1)[0] ?? 0;
+    const target = at < next.length ? at : next.length - 1;
+    if (target >= 0) next[target] = (next[target] ?? 0) + removed;
+    return next;
   }
 
   private addColumn(view: EditorView, at: number): void {
@@ -880,7 +982,13 @@ class TableWidget extends WidgetType {
       next.splice(at, 0, "");
       return next;
     });
-    this.rewrite(view, block, header, rows);
+    this.rewrite(
+      view,
+      block,
+      header,
+      rows,
+      this.widthsAfterInsert(block.widths, at),
+    );
     view.focus();
   }
 
@@ -890,7 +998,7 @@ class TableWidget extends WidgetType {
     if (!block) return;
     const rows = block.rows.map((row) => [...row]);
     rows.splice(at, 0, new Array(block.header.length).fill(""));
-    this.rewrite(view, block, [...block.header], rows);
+    this.rewrite(view, block, [...block.header], rows, block.widths);
     view.focus();
   }
 
@@ -906,7 +1014,7 @@ class TableWidget extends WidgetType {
     if (at < 0 || at >= rows.length) return;
     rows.splice(at, 1);
     if (rows.length === 0) rows.push(new Array(block.header.length).fill(""));
-    this.rewrite(view, block, [...block.header], rows);
+    this.rewrite(view, block, [...block.header], rows, block.widths);
     view.focus();
   }
 
@@ -926,7 +1034,13 @@ class TableWidget extends WidgetType {
       next.splice(at, 1);
       return next;
     });
-    this.rewrite(view, block, header, rows);
+    this.rewrite(
+      view,
+      block,
+      header,
+      rows,
+      this.widthsAfterDelete(block.widths, at),
+    );
     view.focus();
   }
 
@@ -965,6 +1079,152 @@ class TableWidget extends WidgetType {
 
   addColumnFor(view: EditorView, index: number): void {
     this.addColumn(view, index);
+  }
+
+  /** 整列选区：anchor = 表头行（-1），head = 末行，同列。 */
+  selectColumnFor(view: EditorView, col: number): void {
+    flushDirtyTables(view);
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const lastRow = block.rows.length - 1;
+    setCellSelection(view, {
+      tableIndex: this.tableIndex,
+      anchorRow: -1,
+      anchorCol: col,
+      headRow: lastRow,
+      headCol: col,
+      explicit: true,
+    });
+    this.refreshOverlay(view);
+    view.focus();
+  }
+
+  /** 整行选区：anchor = 首列，head = 末列，同行。 */
+  selectRowFor(view: EditorView, row: number): void {
+    flushDirtyTables(view);
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const lastCol = block.header.length - 1;
+    setCellSelection(view, {
+      tableIndex: this.tableIndex,
+      anchorRow: row,
+      anchorCol: 0,
+      headRow: row,
+      headCol: lastCol,
+      explicit: true,
+    });
+    this.refreshOverlay(view);
+    view.focus();
+  }
+
+  /** 删除当前整列 / 整行选区；最后一列受保护。 */
+  deleteSelectionFor(view: EditorView): void {
+    const selection = getCellSelection(view);
+    if (!selection || selection.tableIndex !== this.tableIndex) return;
+    const rect = cellRect(selection);
+    const block = this.currentBlock(view);
+    if (!block) return;
+    if (rect.minRow === -1 && rect.maxRow === block.rows.length - 1) {
+      if (block.header.length <= 1) return;
+      this.deleteColumn(view, rect.minCol);
+      return;
+    }
+    if (rect.minCol === 0 && rect.maxCol === block.header.length - 1) {
+      const rows = new Set<number>();
+      for (let r = rect.minRow; r <= rect.maxRow; r += 1) rows.add(r);
+      if (rows.size === 0) return;
+      for (const r of [...rows].sort((a, b) => b - a)) this.deleteRow(view, r);
+      return;
+    }
+  }
+
+  /** 选区变化后重建边界层，让删除入口立即出现 / 消失。 */
+  refreshOverlay(view: EditorView): void {
+    const wrap = view.dom.querySelectorAll<HTMLElement>(".cm-table-wrap")[
+      this.tableIndex
+    ];
+    const table = wrap?.querySelector<HTMLTableElement>("table.cm-table");
+    const boundaries = wrap?.querySelector<HTMLElement>(".cm-table-boundaries");
+    if (wrap && table && boundaries)
+      this.renderBoundaries(boundaries, wrap, table);
+  }
+
+  /**
+   * 列宽拖拽：在内部列边界 `index`（index 与 index+1 之间）上按下。
+   * 拖动中只改 widget 内联样式（`<col>` 宽度），松手提交一个事务。
+   */
+  startColumnResize(view: EditorView, index: number, startX: number): void {
+    flushDirtyTables(view);
+    const block = this.currentBlock(view);
+    if (!block || index < 0 || index + 1 >= block.header.length) return;
+    const table = view.dom.querySelectorAll<HTMLTableElement>(
+      "table.cm-table",
+    )[this.tableIndex];
+    const colgroup = table?.querySelector("colgroup");
+    if (!table || !colgroup) return;
+    const cols = Array.from(colgroup.children) as HTMLTableColElement[];
+    if (cols.length !== block.header.length) return;
+
+    const widths = [...this.widths];
+    const pairTotal = widths[index] + widths[index + 1];
+
+    const apply = (next: number[]): void => {
+      next.forEach((w, i) => {
+        cols[i].style.width = `${w}%`;
+      });
+    };
+
+    let moved = false;
+    const onMove = (event: PointerEvent): void => {
+      const tableWidth = table.getBoundingClientRect().width || 1;
+      const dx = event.clientX - startX;
+      if (!moved && Math.abs(dx) < DRAG_THRESHOLD) return;
+      moved = true;
+      const ratio = (dx / tableWidth) * 100;
+      const minRatio = (MIN_COLUMN_WIDTH / tableWidth) * 100;
+      let left = widths[index] + ratio;
+      let right = widths[index + 1] - ratio;
+      if (left < minRatio) {
+        right += left - minRatio;
+        left = minRatio;
+      } else if (right < minRatio) {
+        left += right - minRatio;
+        right = minRatio;
+      }
+      const next = [...widths];
+      next[index] = left;
+      next[index + 1] = right;
+      apply(next);
+    };
+
+    const finish = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      if (!moved) return;
+      const leftPct = parseFloat(
+        cols[index].style.width || String(widths[index]),
+      );
+      const next = [...widths];
+      next[index] = Math.round(leftPct);
+      next[index + 1] = pairTotal - next[index];
+      const sum = next.reduce((a, b) => a + b, 0);
+      next[index + 1] += 100 - sum;
+      this.commitWidths(view, next);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  }
+
+  /** 一个事务写回列宽（重写注释行 + 表格）。 */
+  private commitWidths(view: EditorView, widths: number[]): void {
+    flushDirtyTables(view);
+    const block = this.currentBlock(view);
+    if (!block) return;
+    this.rewrite(view, block, [...block.header], block.rows, widths);
+    view.focus();
   }
 
   private openCellMenu(
@@ -1013,6 +1273,7 @@ class TableWidget extends WidgetType {
     const table = document.createElement("table");
     table.className = "cm-table";
     table.setAttribute("data-testid", "cm-table");
+    table.appendChild(this.buildColGroup());
 
     // ── 表头行 ────────────────────────────────────────────────────────────
     const thead = document.createElement("thead");
@@ -1139,6 +1400,41 @@ class TableWidget extends WidgetType {
     return el;
   }
 
+  /** `<colgroup>` 把列宽百分比落到 `<col>`，固定布局据此分配宽度。 */
+  private buildColGroup(): HTMLTableColElement {
+    const colgroup = document.createElement("colgroup");
+    const widths =
+      this.widths.length === this.header.length
+        ? this.widths
+        : evenColumnWidths(this.header.length, 100);
+    for (const width of widths) {
+      const col = document.createElement("col");
+      col.style.width = `${width}%`;
+      colgroup.appendChild(col);
+    }
+    return colgroup;
+  }
+
+  /** 就地刷新 `<colgroup>`（列数或百分比变化时）。 */
+  private syncColGroup(table: HTMLTableElement): void {
+    const colgroup = table.querySelector("colgroup");
+    if (!colgroup) return;
+    const widths =
+      this.widths.length === this.header.length
+        ? this.widths
+        : evenColumnWidths(this.header.length, 100);
+    while (colgroup.children.length > widths.length)
+      colgroup.removeChild(colgroup.lastElementChild as Node);
+    for (let i = 0; i < widths.length; i += 1) {
+      let col = colgroup.children[i] as HTMLTableColElement | undefined;
+      if (!col) {
+        col = document.createElement("col");
+        colgroup.appendChild(col);
+      }
+      col.style.width = `${widths[i]}%`;
+    }
+  }
+
   /**
    * 让活动的 `<table>` 形状匹配当前 header/rows，而不重建已存在的单元格
    * （#385c）。插入路径过去在维度变化时返回假 `eq`，于是 CM6 把整个 widget
@@ -1175,6 +1471,7 @@ class TableWidget extends WidgetType {
         }
       }
     }
+    this.syncColGroup(table);
   }
 
   /**
@@ -1275,11 +1572,15 @@ class TableWidget extends WidgetType {
     view.dom.addEventListener(
       "mousedown",
       (event) => {
-        const target = event.target as HTMLElement | null;
-        if (target?.closest?.(".cm-table-wrap")) return;
-        if (target?.closest?.(".mdb-slash-menu")) return;
-        // 单元格工具条在 wrap 外；在它上面的按压必须保住单元格选区，供它即将
-        // 执行的动作使用。
+        if (event.defaultPrevented) return;
+        const path = event.composedPath();
+        const inside = path.some(
+          (node) =>
+            node instanceof HTMLElement &&
+            (node.matches?.(".cm-table-wrap") ||
+              node.matches?.(".mdb-slash-menu")),
+        );
+        if (inside) return;
         flushDirtyTables(view);
         clearCellSelection(view);
       },
@@ -1288,164 +1589,28 @@ class TableWidget extends WidgetType {
   }
 
   /**
-   * 指针在 wrap 内即显示全部插入圆点；离指针最近的那条 2px 边界线同时点亮，
-   * 作为插入位置反馈。圆点显隐与线显隐解耦（#740）：
+   * wrap 指针进入即点亮全部插入 pin（Quiet 式边界手柄）；离开隐藏。
    *
-   * - `.cm-table-hotspot-revealed` 由 wrap 的 mouseenter / mousemove 加到**所有**
-   *   热点上、mouseleave 移除，控制圆点的 display。
-   * - `.cm-table-boundary-revealed` 挂在单条边界上，只点亮那条边界的线。
-   *
-   * 列边界的 x 与行边界的 y 已经作为内联偏移在元素上，所以 mousemove 只需一次
-   * 容器 rect 读取，而不是每个边界一次布局读取。工作合并进一帧。
+   * pin 落在真实列/行**边界**（不是中点）：列 pin 在表格上边框之上、行 pin 在
+   * 左边框之左；悬停放大并点亮该边界的 2px 主色插入线，点击在该边界直插。
+   * 单元格手柄 / 「+」的可交互态跟随同一 `data-pe-on`（#1320 症状 B）。
    */
-  private wireBoundaryReveal(wrap: HTMLElement, boundaries: HTMLElement): void {
-    let frame = 0;
-    let pointerX = 0;
-    let pointerY = 0;
-
-    // 单元格手柄 / 「+」的可交互态跟随 wrap 悬停（#1320 症状 B）：手柄带在
-    // 单元格左边框外 19px，`td:hover` 在指针移出 td 到手柄上时就失效，纯 CSS
-    // 无法让显现后的手柄保持命中。这里与热点同一机制：wrap 指针进入即置
-    // `data-pe-on`，CSS 据此恢复手柄命中；离开即移除。
-    const setPeOn = (): void => {
-      wrap.dataset.peOn = "1";
-    };
-    const clearPeOn = (): void => {
-      delete wrap.dataset.peOn;
-    };
-
-    const clear = (): void => {
-      clearPeOn();
-      for (const hotspot of boundaries.querySelectorAll<HTMLElement>(
-        ".cm-table-hotspot",
-      )) {
-        hotspot.classList.remove("cm-table-hotspot-revealed");
-      }
-      for (const boundary of boundaries.querySelectorAll(
-        ".cm-table-boundary-revealed, .cm-table-boundary-active",
-      )) {
-        boundary.classList.remove(
-          "cm-table-boundary-revealed",
-          "cm-table-boundary-active",
-        );
-      }
-      for (const hotspot of boundaries.querySelectorAll(
-        ".cm-table-hotspot-active",
-      )) {
-        hotspot.classList.remove("cm-table-hotspot-active");
-      }
-    };
-
-    const update = (): void => {
-      frame = 0;
-      const rect = boundaries.getBoundingClientRect();
-      const x = pointerX - rect.left;
-      const y = pointerY - rect.top;
-      const half = BOUNDARY_THICKNESS / 2;
-      let nearCol: HTMLElement | null = null;
-      let nearRow: HTMLElement | null = null;
-      let colDist = BOUNDARY_REVEAL_DISTANCE;
-      let rowDist = BOUNDARY_REVEAL_DISTANCE;
-
-      for (const boundary of boundaries.querySelectorAll<HTMLElement>(
-        ".cm-table-boundary",
-      )) {
-        if (boundary.dataset.type === "col") {
-          const dist = Math.abs(x - (parseFloat(boundary.style.left) + half));
-          if (dist <= colDist) {
-            colDist = dist;
-            nearCol = boundary;
-          }
-        } else {
-          const dist = Math.abs(y - (parseFloat(boundary.style.top) + half));
-          if (dist <= rowDist) {
-            rowDist = dist;
-            nearRow = boundary;
-          }
-        }
-      }
-
-      for (const boundary of boundaries.querySelectorAll<HTMLElement>(
-        ".cm-table-boundary",
-      )) {
-        boundary.classList.toggle(
-          "cm-table-boundary-revealed",
-          boundary === nearCol || boundary === nearRow,
-        );
-      }
-
-      // 一个已显示的热点拥有一个**坐在边界线之外**的气泡；当指针在该气泡上时
-      // 热点必须保持显示，否则气泡会在它能被点击前消失（#483）。一旦指针离开
-      // 气泡（例如移到另一条边界），就释放它，让「只点亮最近边界」的契约仍然
-      // 成立。
-      const activeHotspot = boundaries.querySelector<HTMLElement>(
-        ".cm-table-hotspot-active",
-      );
-      if (activeHotspot) {
-        const bubble = activeHotspot.querySelector<HTMLElement>(
-          ".cm-table-hotspot-bubble",
-        );
-        const br = bubble?.getBoundingClientRect();
-        const activeKeepsReveal =
-          !!br &&
-          pointerX >= br.left &&
-          pointerX <= br.right &&
-          pointerY >= br.top &&
-          pointerY <= br.bottom;
-        const nearHotspots = new Set<HTMLElement>();
-        for (const boundary of [nearCol, nearRow]) {
-          const hotspot =
-            boundary?.querySelector<HTMLElement>(".cm-table-hotspot");
-          if (hotspot) nearHotspots.add(hotspot);
-        }
-        if (!activeKeepsReveal && !nearHotspots.has(activeHotspot)) {
-          activeHotspot.classList.remove("cm-table-hotspot-active");
-        }
-      }
-    };
-
-    const show = (): void => {
-      for (const hotspot of boundaries.querySelectorAll<HTMLElement>(
-        ".cm-table-hotspot",
-      )) {
-        hotspot.classList.add("cm-table-hotspot-revealed");
-      }
-    };
-
+  private wireBoundaryReveal(wrap: HTMLElement, _boundaries: HTMLElement): void {
     wrap.addEventListener("mouseenter", () => {
-      setPeOn();
-      show();
-    });
-    wrap.addEventListener("mousemove", (event) => {
-      setPeOn();
-      show();
-      pointerX = event.clientX;
-      pointerY = event.clientY;
-      if (frame) return;
-      if (typeof requestAnimationFrame === "function")
-        frame = requestAnimationFrame(update);
-      else update();
+      wrap.dataset.peOn = "1";
     });
     wrap.addEventListener("mouseleave", () => {
-      if (frame && typeof cancelAnimationFrame === "function")
-        cancelAnimationFrame(frame);
-      frame = 0;
-      clear();
+      delete wrap.dataset.peOn;
     });
   }
 
   /**
-   * 在测量后的表格上构建插入边界层。
+   * 在测量后的表格上构建插入 pin 层。
    *
-   * 一个 `.cm-table-boundary` 条带精确坐在每条边界上：第一列前、每两列之间、
-   * 尾列后各一条竖条；表头分隔线、每个正文行顶边、尾行下追加各一条横条
-   * （#740）。条带本身 `pointer-events: none`，所以 6px 层永远不会吞掉一次
-   * 指向单元格内部的点击；只有里面的小热点圆点接收指针，指针在 wrap 内即
-   * 全部显示（#740）。每个热点在自己的序号前插入：`data-col` →
-   * addColumn(index)，`data-row` → addRow(index)。
-   *
-   * 表格还没布局时回退到 `evenColumnWidths`，这样 jsdom 里这层仍带正确的序号
-   * 几何。
+   * 列 pin 位于上边框之上、与列边界对齐（含首列前 / 尾列后追加点）；行 pin 位于
+   * 左边框之左、与行边界对齐（含表头前 / 尾行后追加点）。pin 接收指针（点击直
+   * 插，由 `installTablePointer` 委托）；列宽拖拽热区在表格**内部**边界线上，
+   * 与 pin 空间分离。
    */
   private renderBoundaries(
     container: HTMLElement,
@@ -1465,127 +1630,30 @@ class TableWidget extends WidgetType {
       ? tableRect.height
       : FALLBACK_ROW_HEIGHT * (this.rows.length + 1);
 
-    const addBoundary = (
+    const addPin = (
       kind: "col" | "row",
       index: number,
       left: number,
       top: number,
-      width: number,
-      height: number,
     ): void => {
-      const boundary = document.createElement("div");
-      boundary.className = `cm-table-boundary cm-table-boundary-${kind}`;
-      boundary.setAttribute("data-testid", "cm-table-boundary");
-      boundary.dataset.type = kind;
-      if (kind === "col") boundary.dataset.col = String(index);
-      else boundary.dataset.row = String(index);
-      boundary.style.position = "absolute";
-      boundary.style.left = `${left}px`;
-      boundary.style.top = `${top}px`;
-      boundary.style.width = `${width}px`;
-      boundary.style.height = `${height}px`;
-      boundary.style.pointerEvents = "none";
-      boundary.style.zIndex = "5";
-
-      // 沿边界的一条 2px 线，悬停时显示（这是「边界高亮线」——绝不是整行/列的
-      // 背景填充）。
-      const line = document.createElement("div");
-      line.className = "cm-table-boundary-line";
-      boundary.appendChild(line);
-
-      const hotspot = document.createElement("div");
-      hotspot.className = `cm-table-hotspot cm-table-hotspot-${kind}`;
-      hotspot.setAttribute("data-testid", "cm-table-hotspot");
-      hotspot.dataset.type = kind;
-      if (kind === "col") hotspot.dataset.col = String(index);
-      else hotspot.dataset.row = String(index);
-      hotspot.title = kind === "col" ? "插入列" : "插入行";
-
-      const dot = document.createElement("span");
-      dot.className = "cm-table-hotspot-dot";
-      dot.textContent = "＋";
-      hotspot.appendChild(dot);
-
-      const bubble = document.createElement("span");
-      bubble.className = "cm-table-hotspot-bubble";
-
-      const insertBtn = document.createElement("button");
-      insertBtn.type = "button";
-      insertBtn.className = "cm-table-boundary-insert";
-      insertBtn.setAttribute("data-testid", "cm-table-boundary-insert");
-      insertBtn.textContent = kind === "col" ? "＋ 插入列" : "＋ 插入行";
-      // 按压是委托的（installTablePointer）；按钮只为处理器从事件路径读取语义。
-      bubble.appendChild(insertBtn);
-
-      // #469：删除在同一气泡里。表格至少要有一列，所以单列情形不提供列变体。
-      if (kind === "row" || this.header.length > 1) {
-        const deleteBtn = document.createElement("button");
-        deleteBtn.type = "button";
-        deleteBtn.className = "cm-table-boundary-delete";
-        deleteBtn.setAttribute("data-testid", "cm-table-boundary-delete");
-        deleteBtn.textContent = kind === "col" ? "－ 删除列" : "－ 删除行";
-
-        bubble.appendChild(deleteBtn);
-      }
-      bubble.addEventListener("mouseenter", () => {
-        insideBubble = true;
-        activate();
-      });
-      bubble.addEventListener("mouseleave", () => {
-        insideBubble = false;
-        scheduleDeactivate();
-      });
-      hotspot.appendChild(bubble);
-
-      // 气泡坐在热点盒之外，所以指针从圆点移到「＋/－」会离开热点，过去会在
-      // 它能被点击前就收起气泡。两个区域现在共享一个 hover 引用计数，外加
-      // 一段短暂的跨越宽限期（#482 后续）。
-      let insideHotspot = false;
-      let insideBubble = false;
-      let hideTimer: number | null = null;
-      const activate = (): void => {
-        if (hideTimer !== null) {
-          window.clearTimeout(hideTimer);
-          hideTimer = null;
-        }
-        boundary.classList.add("cm-table-boundary-active");
-        hotspot.classList.add("cm-table-hotspot-active");
-        boundary.style.pointerEvents = "auto";
-      };
-      const scheduleDeactivate = (): void => {
-        if (hideTimer !== null) window.clearTimeout(hideTimer);
-        hideTimer = window.setTimeout(() => {
-          hideTimer = null;
-          if (insideHotspot || insideBubble) return;
-          boundary.classList.remove("cm-table-boundary-active");
-          hotspot.classList.remove("cm-table-hotspot-active");
-          boundary.style.pointerEvents = "none";
-        }, 140);
-      };
-      hotspot.addEventListener("mouseenter", () => {
-        insideHotspot = true;
-        activate();
-      });
-      hotspot.addEventListener("mouseleave", () => {
-        insideHotspot = false;
-        scheduleDeactivate();
-      });
-      // 按压不直接插入：气泡里的插入/删除键才是入口（#740）。这里只把按压隔离在
-      // widget 内，避免 CM6 把这次点按压当成文档选择。
-      hotspot.addEventListener("mousedown", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      });
-      boundary.appendChild(hotspot);
-      container.appendChild(boundary);
+      const pin = document.createElement("div");
+      pin.className = `cm-table-pin cm-table-pin-${kind}`;
+      pin.setAttribute("data-testid", "cm-table-pin");
+      pin.dataset.type = kind;
+      if (kind === "col") pin.dataset.col = String(index);
+      else pin.dataset.row = String(index);
+      pin.style.position = "absolute";
+      pin.style.left = `${left}px`;
+      pin.style.top = `${top}px`;
+      // 尺寸与放大由 CSS（.cm-table-pin-col / -row）决定；写内联 0px 会以更高
+      // 优先级覆盖 CSS，令 pin 变成 0×0、不可见也不可点。
+      pin.title = kind === "col" ? "插入列" : "插入行";
+      pin.style.zIndex = "5";
+      container.appendChild(pin);
     };
 
-    const half = BOUNDARY_THICKNESS / 2;
-    const fallbackWidths = evenColumnWidths(this.header.length, totalWidth);
+    // 列边界 x：首列前 0、每两列之间（测量值，缺省用百分比）、尾列后 totalWidth。
     const head = table.rows[0];
-
-    // 在创建任何节点前批量读完所有布局：交错两者会每个边界强制一次重排，
-    // 让插入卡顿（#385c）。
     const colX: (number | null)[] = [];
     if (measured && head) {
       for (let col = 1; col < this.header.length; col += 1) {
@@ -1595,6 +1663,38 @@ class TableWidget extends WidgetType {
         );
       }
     }
+    const pctLeft = (col: number): number =>
+      this.widths
+        .slice(0, col)
+        .reduce((a, b) => a + b, 0) * (totalWidth / 100);
+
+    for (let col = 0; col <= this.header.length; col += 1) {
+      const x =
+        col === 0
+          ? 0
+          : col === this.header.length
+            ? totalWidth
+            : (colX[col - 1] ?? pctLeft(col));
+      addPin("col", col, originX + x, originY - 6);
+      // 列宽拖拽热区：内部列边界两侧共 10px（左缘 = 边界 −7px），与 pin 空间分离。
+      if (col > 0 && col < this.header.length) {
+        const zone = document.createElement("div");
+        zone.className = "cm-table-resize";
+        zone.setAttribute("data-testid", "cm-table-resize");
+        zone.dataset.index = String(col - 1);
+        zone.title = "拖动调整列宽";
+        zone.style.position = "absolute";
+        zone.style.left = `${originX + x - 7}px`;
+        zone.style.top = `${originY}px`;
+        zone.style.width = `${RESIZE_HOT_ZONE}px`;
+        zone.style.height = `${totalHeight}px`;
+        zone.style.zIndex = "6";
+        zone.style.cursor = "col-resize";
+        container.appendChild(zone);
+      }
+    }
+
+    // 行边界 y：表头分隔线、每个正文行顶边、尾行下追加。
     const rowY: (number | null)[] = [];
     if (measured) {
       for (let r = 0; r < this.rows.length; r += 1) {
@@ -1602,57 +1702,96 @@ class TableWidget extends WidgetType {
         rowY.push(tr ? tr.getBoundingClientRect().top - tableRect.top : null);
       }
     }
-
-    // ── 列边界：第一列前、每两列之间、尾列后（n+1 条，#740）─────────────────
-    // 圆点挂在表格上边框外，x 与列边界对齐；两个端点给出「最前 / 最后追加」入口。
-    for (let col = 0; col <= this.header.length; col += 1) {
-      let x: number;
-      if (col === 0) x = 0;
-      else if (col === this.header.length) x = totalWidth;
-      else {
-        const fallbackLeft = fallbackWidths
-          .slice(0, col)
-          .reduce((a, b) => a + b, 0);
-        // 合并或未渲染的单元格没有 rect；把边界留在均分位置，而不是塌到前沿。
-        x = colX[col - 1] ?? fallbackLeft;
-      }
-      addBoundary(
-        "col",
-        col,
-        originX + x - half,
-        originY,
-        BOUNDARY_THICKNESS,
-        totalHeight,
-      );
-    }
-
-    // ── 行边界：表头分隔线、每个正文行顶边、尾行下追加（rows+1 条，#740）────
     for (let r = 0; r <= this.rows.length; r += 1) {
       const y =
         r === this.rows.length
           ? totalHeight
           : (rowY[r] ?? ((r + 1) / (this.rows.length + 1)) * totalHeight);
-      addBoundary(
-        "row",
-        r,
-        originX,
-        originY + y - half,
-        totalWidth,
-        BOUNDARY_THICKNESS,
-      );
+      addPin("row", r, originX - 6, originY + y);
     }
 
-    // 重写（插入/删除列行）会重建边界层：此时指针若仍在 wrap 内，不会有新的
-    // mouseenter/mousemove 来点亮圆点，必须按 CSS hover 状态直接恢复（#740）。
-    // 同一状态下也要恢复手柄命中（#1320-B），否则重建后手柄带会短暂吞点击。
-    if (wrap.matches(":hover")) {
-      wrap.dataset.peOn = "1";
-      for (const hotspot of container.querySelectorAll<HTMLElement>(
-        ".cm-table-hotspot",
-      )) {
-        hotspot.classList.add("cm-table-hotspot-revealed");
+    // 列条（顶部）/ 行条（左侧）：点击选中整列 / 整行，供删除入口使用。
+    for (let col = 0; col < this.header.length; col += 1) {
+      const left = col === 0 ? 0 : (colX[col - 1] ?? pctLeft(col));
+      const width =
+        col === this.header.length - 1
+          ? totalWidth - left
+          : (colX[col] ?? pctLeft(col + 1)) - left;
+      const bar = document.createElement("div");
+      bar.className = "cm-table-col-bar";
+      bar.setAttribute("data-testid", "cm-table-col-bar");
+      bar.dataset.col = String(col);
+      bar.title = "选中整列";
+      bar.style.position = "absolute";
+      bar.style.left = `${originX + left}px`;
+      bar.style.top = `${originY - 6}px`;
+      bar.style.width = `${width}px`;
+      bar.style.height = "6px";
+      bar.style.zIndex = "5";
+      container.appendChild(bar);
+    }
+    for (let r = 0; r < this.rows.length; r += 1) {
+      const top = rowY[r] ?? ((r + 1) / (this.rows.length + 1)) * totalHeight;
+      const height =
+        r === this.rows.length - 1
+          ? totalHeight - top
+          : (rowY[r + 1] ?? ((r + 2) / (this.rows.length + 1)) * totalHeight) -
+            top;
+      const bar = document.createElement("div");
+      bar.className = "cm-table-row-bar";
+      bar.setAttribute("data-testid", "cm-table-row-bar");
+      bar.dataset.row = String(r);
+      bar.title = "选中整行";
+      bar.style.position = "absolute";
+      bar.style.left = `${originX - 6}px`;
+      bar.style.top = `${originY + top}px`;
+      bar.style.width = "6px";
+      bar.style.height = `${height}px`;
+      bar.style.zIndex = "5";
+      container.appendChild(bar);
+    }
+
+    // 整列 / 整行选区存在时给出删除入口（浮动在选区角上）。
+    const selection = this.view ? getCellSelection(this.view) : null;
+    if (selection && selection.tableIndex === this.tableIndex) {
+      const rect = cellRect(selection);
+      const isColumn =
+        selection.explicit === true &&
+        rect.minRow === -1 &&
+        rect.maxRow === this.rows.length - 1 &&
+        rect.minCol === rect.maxCol;
+      const isRow =
+        selection.explicit === true &&
+        rect.minRow === rect.maxRow &&
+        rect.minCol === 0 &&
+        rect.maxCol === this.header.length - 1;
+      if (
+        (isColumn || isRow) &&
+        !(isColumn && isRow) &&
+        !(isColumn && this.header.length <= 1)
+      ) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "cm-table-selection-delete";
+        del.setAttribute("data-testid", "cm-table-selection-delete");
+        del.title = "删除所选行/列";
+        del.setAttribute("aria-label", "删除所选行/列");
+        del.textContent = "删除";
+        const left = isColumn
+          ? originX + (colX[rect.minCol - 1] ?? pctLeft(rect.minCol))
+          : originX + Math.max(0, totalWidth - 56);
+        const top = isColumn
+          ? originY - 26
+          : originY + (rowY[rect.minRow] ?? 0) + 2;
+        del.style.position = "absolute";
+        del.style.left = `${left}px`;
+        del.style.top = `${top}px`;
+        del.style.zIndex = "8";
+        container.appendChild(del);
       }
     }
+
+    if (wrap.matches(":hover")) wrap.dataset.peOn = "1";
   }
 
   /**
@@ -1674,10 +1813,13 @@ class TableWidget extends WidgetType {
     // 命中区间变化必须让 eq 返回 false：CM6 只在 eq 为假时才调 updateDOM
     // （eq 为真会整块复用 DOM、跳过刷新），而 updateDOM 才会按命中重画单元格。
     if (JSON.stringify(this.hits) !== JSON.stringify(other.hits)) return false;
+    // 列宽变化（拖拽提交）同理：eq 为真会跳过 colgroup 刷新。
+    if (JSON.stringify(this.widths) !== JSON.stringify(other.widths)) return false;
     this.header = other.header;
     this.rows = other.rows;
     this.cells = other.cells;
     this.hits = other.hits;
+    this.widths = other.widths;
     this.from = other.from;
     this.to = other.to;
     return true;
