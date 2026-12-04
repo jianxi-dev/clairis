@@ -245,7 +245,7 @@ function findTables(
       rows,
       cells,
       hits: hits.filter((h) => h.from < to && h.to > from),
-      widths: widthsComment ?? evenColumnWidths(header.length, 100),
+      widths: widthsComment ?? contentColumnWidths(header, rows),
     });
     i = endLine + 1;
   }
@@ -317,6 +317,47 @@ export function evenColumnWidths(count: number, total: number): number[] {
     { length: count },
     (_, i) => base + (i < remainder ? 1 : 0),
   );
+}
+
+/**
+ * 无列宽注释时按内容估算列宽：CJK 计 2、ASCII 计 1，取每列最宽单元格，
+ * 再按比例分 100%，并带最小占比（避免短列被压成一字符宽导致竖排换行）。
+ */
+export function contentColumnWidths(
+  header: string[],
+  rows: string[][],
+): number[] {
+  const count = header.length;
+  if (count <= 0) return [];
+  const measure = (text: string): number => {
+    const inner = parseCellBackground(text)?.inner ?? text;
+    let width = 0;
+    for (const char of inner) {
+      width += /[\u2e80-\u9fff\uf900-\ufaff]/.test(char) ? 2 : 1;
+    }
+    return width;
+  };
+  const weights = header.map((head, col) => {
+    let widest = measure(head);
+    for (const row of rows) widest = Math.max(widest, measure(row[col] ?? ""));
+    return Math.min(48, Math.max(6, widest));
+  });
+  const total = weights.reduce((a, b) => a + b, 0) || count;
+  const minPct = Math.min(12, Math.floor(100 / count));
+  const pct = weights.map((w) => Math.max(minPct, Math.round((w / total) * 100)));
+  let sum = pct.reduce((a, b) => a + b, 0);
+  let guard = 0;
+  while (sum !== 100 && guard < 1000) {
+    const growing = sum < 100;
+    let target = 0;
+    for (let i = 1; i < pct.length; i += 1) {
+      if (growing ? pct[i] < pct[target] : pct[i] > pct[target]) target = i;
+    }
+    pct[target] += growing ? 1 : -1;
+    sum += growing ? 1 : -1;
+    guard += 1;
+  }
+  return pct;
 }
 
 function buildTableMarkdown(
@@ -907,6 +948,7 @@ class TableWidget extends WidgetType {
   /** 列宽百分比（和 = 100）；拖拽时按索引重分配。 */
   widths: number[];
   private view: EditorView | null = null;
+  private resizeObserver: ResizeObserver | null = null;
 
   constructor(block: TableBlock) {
     super();
@@ -955,8 +997,15 @@ class TableWidget extends WidgetType {
     at: number,
   ): number[] {
     const next = [...widths];
-    const donor = at > 0 ? at - 1 : at + 1;
-    const take = Math.min(next[donor] - 1, Math.max(1, Math.round(next[donor] / 2)));
+    const minPct = Math.min(12, Math.floor(100 / (widths.length + 1)));
+    const widest = widths.reduce(
+      (best, w, i) => (w > widths[best] ? i : best),
+      0,
+    );
+    const adjacent = at > 0 && widths[at - 1] > minPct ? at - 1 : -1;
+    const donor = adjacent >= 0 ? adjacent : widest;
+    const room = next[donor] - minPct;
+    const take = Math.max(1, Math.min(room, Math.round(next[donor] / 2)));
     next[donor] -= take;
     next.splice(at, 0, take);
     return next;
@@ -1165,7 +1214,7 @@ class TableWidget extends WidgetType {
     const cols = Array.from(colgroup.children) as HTMLTableColElement[];
     if (cols.length !== block.header.length) return;
 
-    const widths = [...this.widths];
+    const widths = [...block.widths];
     const pairTotal = widths[index] + widths[index + 1];
 
     const apply = (next: number[]): void => {
@@ -1308,6 +1357,15 @@ class TableWidget extends WidgetType {
       // 圆点显隐与线显隐解耦（#740）：圆点在 wrap 内全显，最近的 2px 线作插入
       // 位置反馈，离开 widget 清空。
       this.wireBoundaryReveal(wrap, boundaries);
+      // 真机布局（字体/纸面）完成晚于 toDOM；尺寸变化时重算边界层，避免 pin /
+      // 拖拽热区停留在旧几何上导致点击无响应。
+      if (typeof ResizeObserver === "function") {
+        this.resizeObserver?.disconnect();
+        this.resizeObserver = new ResizeObserver(() => {
+          if (wrap.isConnected) this.refreshOverlay(view);
+        });
+        this.resizeObserver.observe(table);
+      }
       // 布局在 toDOM 里同步不可用，所以下一帧测量。node 环境单测可能没有 rAF。
       if (typeof requestAnimationFrame === "function") {
         requestAnimationFrame(() =>
@@ -1597,6 +1655,9 @@ class TableWidget extends WidgetType {
    */
   private wireBoundaryReveal(wrap: HTMLElement, _boundaries: HTMLElement): void {
     wrap.addEventListener("mouseenter", () => {
+      wrap.dataset.peOn = "1";
+    });
+    wrap.addEventListener("mousemove", () => {
       wrap.dataset.peOn = "1";
     });
     wrap.addEventListener("mouseleave", () => {
@@ -1903,6 +1964,8 @@ class TableWidget extends WidgetType {
    * 菜单，而不是让孤儿面板浮在另一个视图上。
    */
   destroy(): void {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     if (!this.view) return;
     // widget 正在消失（表格被删，或视图拆除）。flush 任何暂存单元格，让编辑
     // 永不因重建而丢失（#433）。

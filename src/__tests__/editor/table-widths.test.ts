@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  contentColumnWidths,
   createTableDecorations,
   parseTableWidths,
   tableCellRange,
@@ -62,5 +63,29 @@ describe("createTableDecorations with a widths comment", () => {
   it("does not treat the comment as a table without a following table", () => {
     const decos = createTableDecorations(`${COMMENT}\n正文`);
     expect(decos).toHaveLength(0);
+  });
+});
+
+describe("contentColumnWidths", () => {
+  it("sums to 100 and gives wider content more width", () => {
+    const widths = contentColumnWidths(
+      ["A", "B"],
+      [["short", "a very very long piece of content here"]],
+    );
+    expect(widths.reduce((a, b) => a + b, 0)).toBe(100);
+    expect(widths[1]).toBeGreaterThan(widths[0]);
+  });
+
+  it("floors short columns so they do not collapse to one character", () => {
+    const widths = contentColumnWidths(
+      ["A", "B", "C", "D"],
+      [["x", "y", "z", "a very very long piece of content here"]],
+    );
+    expect(widths.reduce((a, b) => a + b, 0)).toBe(100);
+    expect(Math.min(...widths)).toBeGreaterThanOrEqual(12);
+  });
+
+  it("keeps equal content equal", () => {
+    expect(contentColumnWidths(["A", "B"], [["x", "y"]])).toEqual([50, 50]);
   });
 });

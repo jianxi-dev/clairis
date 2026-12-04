@@ -2502,11 +2502,9 @@ html[data-tab-drag="true"] body * {
   /* 零滚动条：表格不再是滚动容器（用户反馈⑥）。列宽拖拽只重分配相邻两列，
      长内容在单元格内换行，任何方向都不出滚动条。 */
   overflow: visible;
-  margin: 0.35em 0;
-  /* 内边距给插入 pin 与选区条：pin 落在表格外缘之外但不越出 wrap。 */
-  padding: 28px 16px 12px 28px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
+  margin: 0.35em auto;
+  /* 对称内边距给插入 pin 与选区条；外框/圆角移到表格自身，避免外框与内线脱离。 */
+  padding: 28px 28px 12px;
 }
 
 .cm-table {
@@ -2517,6 +2515,9 @@ html[data-tab-drag="true"] body * {
   font-size: 0.95em;
   border-collapse: separate;
   border-spacing: 0;
+  /* 外框与圆角放在表格自身，使内线与外框连接。 */
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
 }
 
 .cm-table th,
@@ -2543,6 +2544,20 @@ html[data-tab-drag="true"] body * {
   color: var(--app-text-2);
   background: var(--app-sunken);
   border-top: 0;
+}
+
+/* 表头背景上两角与表格外框圆角吻合。 */
+.cm-table th:first-child {
+  border-top-left-radius: var(--app-radius);
+}
+
+.cm-table th:last-child {
+  border-top-right-radius: var(--app-radius);
+}
+
+/* 下边框与最后一行的下边线合一，避免双线。 */
+.cm-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 /* 单元格正文是块级容器：内部标题 / 列表渲染成块元素（A-5）。 */
@@ -2678,7 +2693,7 @@ html[data-tab-drag="true"] body * {
   justify-content: center;
   cursor: pointer;
   opacity: 0;
-  pointer-events: none;
+  pointer-events: auto;
   transition:
     width 0.2s ease,
     height 0.2s ease,
@@ -2751,7 +2766,7 @@ html[data-tab-drag="true"] body * {
   background: transparent;
   border-radius: 2px;
   opacity: 0;
-  pointer-events: none;
+  pointer-events: auto;
   transition: opacity 120ms ease-out;
 }
 
