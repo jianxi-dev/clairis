@@ -6,8 +6,6 @@ import { makePngDataUrl } from "../helpers/png";
  *
  * 三态：未裁剪图选中 → 工具条无「重置图片」（计算样式 display:none）；
  * 裁剪确认后选中该图 → 按钮出现；拖回整图重置后再次选中 → 按钮消失。
- * 放大层（查看）**永不含**「重置图片」（#1603 九轮用户裁定：多图切换时
- * 它会顶掉切换按钮位置造成左右跑位；重置能力只在编辑态工具条提供）。
  */
 
 interface BridgeState {
@@ -130,33 +128,4 @@ test("裁剪确认后选中该图：按钮出现；拖回整图重置后再次�
 
   await selectWidget(page, 0);
   expect(await resetDisplay(page)).toBe("none");
-});
-
-test("放大层永无「重置图片」（裁剪图也一样，避免切换按钮跑位）", async ({
-  page,
-}) => {
-  await openThreeImages(page);
-
-  await page.locator(".cm-image-widget").nth(0).dblclick();
-  await expect(page.locator('[data-testid="img-maximize"]')).toBeVisible();
-  await expect(page.getByTestId("img-max-clear-crop")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(page.locator('[data-testid="img-maximize"]')).toBeHidden();
-
-  await cropOnce(page, 1);
-  await expect.poll(() => content(page)).toContain("crop=");
-
-  await page.locator(".cm-image-widget").nth(1).dblclick();
-  await expect(page.locator('[data-testid="img-maximize"]')).toBeVisible();
-  // 裁剪过的图也不出现重置图片：切换 1↔2 时按钮组宽度恒定
-  await expect(page.getByTestId("img-max-clear-crop")).toHaveCount(0);
-  const w1 = await page
-    .locator('[data-testid="img-max-controls"]')
-    .boundingBox();
-  await page.getByTestId("img-max-prev").click();
-  await page.waitForTimeout(120);
-  const w2 = await page
-    .locator('[data-testid="img-max-controls"]')
-    .boundingBox();
-  expect(Math.round(w1!.width)).toBe(Math.round(w2!.width));
 });

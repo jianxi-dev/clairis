@@ -26,14 +26,9 @@ async function boot(page: Page): Promise<void> {
     w.__biaoyue_openFile__("/Users/test/photo.png", "", "photo.png");
     w.__biaoyue_store__?.getState().setScene("workspace");
   });
-  // #1924：默认内嵌，双击进入放大层；右键落点在浮层图片上。
+  // #2112：查看能力在窗格内，图片页签直接呈现内嵌图；右键落点在图片上。
   const img = page.getByTestId("image-preview-img");
   await img.waitFor({ timeout: 10000, state: "visible" });
-  await img.dblclick();
-  await page
-    .locator('[data-testid="img-maximize"] img')
-    .first()
-    .waitFor({ timeout: 10000, state: "visible" });
 }
 
 async function setTheme(page: Page, theme: Theme): Promise<void> {
@@ -45,10 +40,7 @@ async function setTheme(page: Page, theme: Theme): Promise<void> {
 }
 
 async function openContextMenu(page: Page): Promise<void> {
-  await page
-    .locator('[data-testid="img-maximize"] img')
-    .first()
-    .click({ button: "right" });
+  await page.getByTestId("image-preview-img").click({ button: "right" });
   await expect(page.getByTestId("image-context-menu")).toBeVisible({
     timeout: 1000,
   });

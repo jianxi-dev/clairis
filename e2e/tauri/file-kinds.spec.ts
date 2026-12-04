@@ -438,26 +438,28 @@ test("视频文件预览：media:// 协议直连（ArtPlayer 常驻播放器）"
   await expect(video).not.toHaveAttribute("autoplay", "");
 });
 
-test("图片预览默认宽度 1180 且支持滚轮缩放", async ({ page }) => {
+test("图片预览默认宽度 960 且支持 Ctrl+滚轮缩放", async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
 
   await openFile(page, "/Users/test/pic.png", "");
-  const img = page.locator(
-    "img[src*='asset://localhost/%2FUsers%2Ftest%2Fpic.png']",
-  );
+  const img = page.getByTestId("image-preview-img");
   await expect(img).toHaveCount(1);
 
-  // 默认宽度 1180
+  // 默认宽度 min(960, 容器内容宽)
   const w1 = await img.evaluate((el) => (el as HTMLElement).style.width);
-  expect(parseFloat(w1)).toBe(1180);
+  expect(parseFloat(w1)).toBeLessThanOrEqual(960 + 1);
 
   // Ctrl+滚轮放大
   await img.dispatchEvent("wheel", { ctrlKey: true, deltaY: -100 });
-  await page.waitForTimeout(200);
-  const w2 = await img.evaluate((el) => (el as HTMLElement).style.width);
-  expect(parseFloat(w2)).toBeGreaterThan(1180);
+  await expect
+    .poll(async () =>
+      parseFloat(
+        (await img.evaluate((el) => (el as HTMLElement).style.width)) || "0",
+      ),
+    )
+    .toBeGreaterThan(parseFloat(w1));
 
   await page.screenshot({ path: path.join(ART, "image-zoom.png") });
 });

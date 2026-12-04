@@ -1,0 +1,303 @@
+import { test, expect, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { makePngDataUrl } from "./helpers/png";
+import { openMarkdownInEdit } from "./helpers/ui-probe";
+
+/**
+ * #2112 独立图片页签窗格内查看器。
+ *
+ * 双击全屏查看层已删除：查看能力落到窗格内（默认 960 宽、缩放、旋转、复位、
+ * 双向滚动），控制条顶部居中 6 控件。预览态与编辑态图片双击不再弹层。
+ */
+
+const ART = path.resolve(process.cwd(), ".artifacts/2112");
+mkdirSync(ART, { recursive: true });
+
+const IMG = makePngDataUrl(2400, 1600, [90, 140, 200]);
+
+interface BridgeWindow extends Window {
+  __biaoyue_openFile__: (p: string, c: string, t: string) => boolean;
+  __biaoyue_store__: {
+    getState: () => { setScene: (s: string) => void; setEditorMode: (m: string) => void };
+  };
+}
+
+async function openStandaloneImage(page: Page): Promise<void> {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript((src: string) => {
+    const win = window as unknown as Record<string, any>;
+    win.__TAURI_INTERNALS__.convertFileSrc = () => src;
+  }, IMG);
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(() => {
+    const win = window as unknown as BridgeWindow;
+    win.__biaoyue_openFile__("/Users/test/photo.png", "", "photo.png");
+    win.__biaoyue_store__.getState().setScene("workspace");
+  });
+  await page.getByTestId("image-preview-img").waitFor({
+    timeout: 10000,
+    state: "visible",
+  });
+}
+
+async function readImgBox(page: Page): Promise<{
+  width: number;
+  height: number;
+  transform: string;
+}> {
+  return page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement;
+    return {
+      width: img.offsetWidth,
+      height: img.offsetHeight,
+      transform: img.style.transform,
+    };
+  });
+}
+
+async function readScroll(page: Page): Promise<{
+  clientWidth: number;
+  clientHeight: number;
+  scrollWidth: number;
+  scrollHeight: number;
+  scrollLeft: number;
+  scrollTop: number;
+}> {
+  return page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    return {
+      clientWidth: el.clientWidth,
+      clientHeight: el.clientHeight,
+      scrollWidth: el.scrollWidth,
+      scrollHeight: el.scrollHeight,
+      scrollLeft: el.scrollLeft,
+      scrollTop: el.scrollTop,
+    };
+  });
+}
+
+async function readScale(page: Page): Promise<number> {
+  const label = page.getByTestId("image-view-scale");
+  return parseFloat((await label.textContent()) ?? "100") / 100;
+}
+
+test("默认宽 960（容差 ±1）且纵横比保持", async ({ page }) => {
+  await openStandaloneImage(page);
+  const box = await readImgBox(page);
+  expect(box.width).toBeGreaterThan(960 - 1);
+  expect(box.width).toBeLessThanOrEqual(960 + 1);
+  expect(box.height).toBe(Math.round((960 * 1600) / 2400));
+  await page.screenshot({ path: path.join(ART, "01-default.png") });
+});
+
+test("窄窗格按内容宽封顶且无横向溢出", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 800 });
+  await openStandaloneImage(page);
+  const box = await readImgBox(page);
+  const scroll = await readScroll(page);
+  // 容器内容宽 = clientWidth - 32 padding
+  expect(box.width).toBeLessThanOrEqual(scroll.clientWidth - 32 + 1);
+  expect(box.width).toBeGreaterThan(scroll.clientWidth - 32 - 60);
+  await page.screenshot({ path: path.join(ART, "02-narrow.png") });
+});
+
+test("缩放与百分比读数：Ctrl+滚轮步进 <10%，范围 25%–400%", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  const before = await readScale(page);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await expect.poll(() => readScale(page)).toBeGreaterThan(before);
+  const after = await readScale(page);
+  expect(after / before).toBeLessThan(1.1);
+
+  for (let i = 0; i < 20; i++) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up("Control");
+  }
+  const max = await readScale(page);
+  expect(max).toBeLessThanOrEqual(4 + 1e-6);
+
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, 240);
+    await page.keyboard.up("Control");
+  }
+  await expect.poll(() => readScale(page)).toBeLessThanOrEqual(0.25 + 1e-6);
+  const min = await readScale(page);
+  expect(min).toBeGreaterThanOrEqual(0.25 - 1e-6);
+  await page.screenshot({ path: path.join(ART, "03-zoom-range.png") });
+});
+
+test("缩放后四边滚动可达", async ({ page }) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up("Control");
+  }
+  await expect.poll(() => readScale(page)).toBeGreaterThan(2);
+
+  const scroll = await readScroll(page);
+  expect(scroll.scrollWidth).toBeGreaterThan(scroll.clientWidth);
+  expect(scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight);
+
+  const reached = await page.evaluate(async () => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    el.scrollLeft = el.scrollWidth;
+    el.scrollTop = el.scrollHeight;
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    const br = { left: el.scrollLeft, top: el.scrollTop };
+    el.scrollLeft = 0;
+    el.scrollTop = 0;
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    return { br, home: { left: el.scrollLeft, top: el.scrollTop } };
+  });
+  expect(reached.br.left).toBeGreaterThan(0);
+  expect(reached.br.top).toBeGreaterThan(0);
+  expect(reached.home.left).toBe(0);
+  expect(reached.home.top).toBe(0);
+  await page.screenshot({ path: path.join(ART, "04-scroll.png") });
+});
+
+test("双击复位：100% + 0°", async ({ page }) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up("Control");
+  }
+  await page.getByTestId("image-view-rotate-right").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(1);
+
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => readScale(page)).toBe(1);
+  const after = await readImgBox(page);
+  expect(after.transform).toBe("rotate(0deg)");
+  await page.screenshot({ path: path.join(ART, "05-reset.png") });
+});
+
+test("旋转 90° 后布局盒交换宽高且四边可达", async ({ page }) => {
+  await openStandaloneImage(page);
+  const before = await readImgBox(page);
+  await page.getByTestId("image-view-rotate-right").click();
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("rotate(90deg)");
+  const rotated = await readImgBox(page);
+  expect(rotated.width).toBe(before.height);
+  expect(rotated.height).toBe(before.width);
+
+  // 旋转后放大，四边仍可达
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up("Control");
+  }
+  const scroll = await readScroll(page);
+  expect(scroll.scrollWidth).toBeGreaterThan(scroll.clientWidth);
+  expect(scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight);
+  await page.screenshot({ path: path.join(ART, "06-rotated.png") });
+});
+
+test("无 data-testid=image-maximize；预览与编辑态双击无浮层", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  await img.dblclick();
+  await expect(page.getByTestId("img-maximize")).toHaveCount(0);
+  await expect(page.locator(".cm-image-maximize")).toHaveCount(0);
+
+  const doc = `![甲](assets/a.png)\n\n段落\n`;
+  await openMarkdownInEdit(page, doc, "pane-viewer-inline");
+  await page.locator(".cm-image-widget img").first().dblclick();
+  await expect(page.getByTestId("img-maximize")).toHaveCount(0);
+  await expect(page.locator(".cm-image-maximize")).toHaveCount(0);
+  await page.evaluate(() => {
+    const win = window as unknown as BridgeWindow;
+    win.__biaoyue_store__.getState().setEditorMode("preview");
+  });
+  await page.locator(".preview-content figure img").first().waitFor({
+    timeout: 5000,
+    state: "visible",
+  });
+  await page.locator(".preview-content figure img").first().dblclick();
+  await expect(page.getByTestId("img-maximize")).toHaveCount(0);
+  await expect(page.locator(".cm-image-maximize")).toHaveCount(0);
+});
+
+test("控制条 6 控件、静止 opacity 0.9、水平对齐图片中心", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  const controls = page.getByTestId("image-viewer-controls");
+  const buttons = controls.locator("button[data-testid^='image-view-']");
+  await expect(buttons).toHaveCount(6);
+
+  const bar = controls.locator("div").first();
+  await expect(bar).toBeVisible();
+  const opacity = await bar.evaluate((el) => getComputedStyle(el).opacity);
+  expect(parseFloat(opacity)).toBeCloseTo(0.9, 2);
+
+  const barBox = (await bar.boundingBox())!;
+  const imgBox = (await page.getByTestId("image-preview-img").boundingBox())!;
+  const barCenter = barBox.x + barBox.width / 2;
+  const imgCenter = imgBox.x + imgBox.width / 2;
+  expect(Math.abs(barCenter - imgCenter)).toBeLessThanOrEqual(2);
+  await page.screenshot({ path: path.join(ART, "07-controls.png") });
+});
+
+test("⌘0 复位、⌘± 缩放", async ({ page }) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up("Control");
+  }
+  await expect.poll(() => readScale(page)).toBeGreaterThan(1);
+  await page.keyboard.press("Control+0");
+  await expect.poll(() => readScale(page)).toBe(1);
+});
+
+test("右键菜单保留四项", async ({ page }) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, {
+    button: "right",
+  });
+  const menu = page.getByTestId("image-context-menu");
+  await expect(menu).toBeVisible({ timeout: 2000 });
+  await expect(menu).toContainText("打开所在文件夹");
+  await expect(menu).toContainText("另存为…");
+  await expect(menu).toContainText("复制文件路径");
+  await expect(menu).toContainText("关闭预览");
+});

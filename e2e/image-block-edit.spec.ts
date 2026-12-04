@@ -303,16 +303,14 @@ test("图片圆角 6px", async ({ page }) => {
   expect(clip).toContain("6px");
 });
 
-test("双击放大：浮层出现，Esc 关闭，文档不变", async ({ page }) => {
+test("双击图片无浮层：编辑态双击不打开查看层，文档不变", async ({
+  page,
+}) => {
   const doc = "![pic](assets/pic.png)\n";
   await openEditor(page, doc, "imgmax", PNG_DATA_URL);
   const img = page.locator(".cm-image-widget img");
   await img.dblclick();
 
-  await expect(page.getByTestId("img-maximize")).toHaveCount(1);
-  expect(await content(page)).toBe(doc);
-
-  await page.keyboard.press("Escape");
   await expect(page.getByTestId("img-maximize")).toHaveCount(0);
   expect(await content(page)).toBe(doc);
 });

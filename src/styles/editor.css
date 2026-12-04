@@ -1081,55 +1081,6 @@ body {
   height: 18px;
 }
 
-/* 双击放大浮层 */
-.cm-image-maximize {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.85);
-  color: var(--app-text);
-}
-
-.cm-image-maximize img {
-  /* 1× 适配与 >1× 超宽全由脚本按 natural 尺寸算布局宽高（#1998）：不再用
-     max-width/max-height 钳制，避免链失手时封顶窗口、以及 max-height 造成
-     的 letterbox（渲染尺寸 ≠ 布局尺寸）。 */
-  object-fit: contain;
-  border-radius: var(--app-radius);
-}
-
-/* 放大层自制气泡提示（#1563）：挂 body、fixed 不被浮层裁剪；
-   深灰底 + 下三角，替代 WKWebView 不渲染的原生 title。 */
-.cm-image-max-tooltip {
-  position: fixed;
-  z-index: 10000;
-  transform: translate(-50%, -100%);
-  padding: var(--space-4) 10px;
-  border-radius: var(--radius-4);
-  background: var(--app-sunken);
-  color: var(--app-text);
-  box-shadow: var(--shadow-menu);
-  font-size: 12px;
-  line-height: 18px;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.cm-image-max-tooltip::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: -4px;
-  width: 8px;
-  height: 8px;
-  margin-left: -4px;
-  background: var(--app-sunken);
-  transform: rotate(45deg);
-}
-
 /* 选中态描述行（#657）：占位与已提交的图注共用一行 */
 .cm-image-caption {
   display: block;
@@ -5088,17 +5039,3 @@ html[data-tab-drag="true"] body * {
   transform: rotate(45deg);
 }
 
-/* 放大层按钮条显隐（#1603 用户方案终版）：常驻透明热区贴在按钮条位置，
-   JS pointerenter/leave 驱动显隐（纯 CSS hover 域两轮皆不合语义：全屏
-   浮层恒真、图片舞台够不到按钮条）。按钮条自身 :hover 保持显示。 */
-/* 只做视觉淡出，**不**关 pointer-events：八轮真机「点所有按钮没反应」
-   的最后一环是 pointer-events:none 让点击穿透到 dock。按钮在淡出态仍可点
-   （dock 只在悬停/需要时出现，误触面积极小）。 */
-.cm-image-maximize .img-max-controls {
-  opacity: 0;
-  transition: opacity 200ms ease;
-}
-
-.cm-image-maximize .img-max-controls:hover {
-  opacity: 1;
-}

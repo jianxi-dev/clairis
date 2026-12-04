@@ -34,10 +34,7 @@ import {
   migrateLegacyEmbedState,
 } from "../../editors/decorations/fileEmbed";
 import { createMermaidDecorations } from "../../editors/decorations/mermaid";
-import {
-  closeImageMaximize,
-  deselectImage,
-} from "../../editors/decorations/imageToolbar";
+import { deselectImage } from "../../editors/decorations/imageToolbar";
 
 function installPolyfills(): void {
   if (typeof globalThis.requestAnimationFrame !== "function") {
@@ -87,7 +84,6 @@ describe("block decorations", () => {
     view?.destroy();
     parent?.remove();
     deselectImage();
-    closeImageMaximize();
     resetDecorationGuards();
   });
 

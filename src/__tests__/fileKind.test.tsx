@@ -273,8 +273,8 @@ describe("PreviewView 阅读体验", () => {
   });
 });
 
-describe("ImagePreview 默认内嵌、双击进入查看层", () => {
-  it("独立图片页签默认内嵌，不自动挂载放大层", async () => {
+describe("ImagePreview 窗格内查看器", () => {
+  it("独立图片页签呈现内嵌图与 6 控件控制条", async () => {
     render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
     const img = document.querySelector(
       '[data-testid="image-preview-img"]',
@@ -282,38 +282,41 @@ describe("ImagePreview 默认内嵌、双击进入查看层", () => {
     expect(img).not.toBeNull();
     expect(img?.getAttribute("src")).toContain("%2Ftmp%2Fa.png");
     expect(document.querySelector('[data-testid="img-maximize"]')).toBeNull();
+    const controls = document.querySelector(
+      '[data-testid="image-viewer-controls"]',
+    );
+    expect(controls).not.toBeNull();
+    expect(
+      controls!.querySelectorAll("button[data-testid^='image-view-']"),
+    ).toHaveLength(6);
   });
 
-  it("双击内嵌图进入放大层并呈现该图", async () => {
+  it("双击画面复位：缩放回 100%、旋转回 0", async () => {
     render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
     const img = document.querySelector(
       '[data-testid="image-preview-img"]',
     ) as HTMLImageElement;
+    const zoomIn = document.querySelector(
+      '[data-testid="image-view-zoom-in"]',
+    ) as HTMLButtonElement;
+    zoomIn.click();
+    await waitFor(() => {
+      const label = document.querySelector(
+        '[data-testid="image-view-scale"]',
+      ) as HTMLElement;
+      expect(label.textContent).not.toBe("100%");
+    });
     fireEvent.doubleClick(img);
     await waitFor(() => {
-      expect(
-        document.querySelector('[data-testid="img-maximize"]'),
-      ).not.toBeNull();
+      const label = document.querySelector(
+        '[data-testid="image-view-scale"]',
+      ) as HTMLElement;
+      expect(label.textContent).toBe("100%");
     });
-    // 放大层呈现该图（src 为 asset URL）。
-    const shown = document.querySelector(
-      '[data-testid="img-maximize"] img',
-    ) as HTMLImageElement | null;
-    expect(shown).not.toBeNull();
-    expect(shown?.getAttribute("src")).toContain("%2Ftmp%2Fa.png");
   });
 
   it("图下提示文案节点不存在", async () => {
     render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
-    const img = document.querySelector(
-      '[data-testid="image-preview-img"]',
-    ) as HTMLImageElement;
-    fireEvent.doubleClick(img);
-    await waitFor(() => {
-      expect(
-        document.querySelector('[data-testid="img-maximize"]'),
-      ).not.toBeNull();
-    });
     expect(
       document.body.textContent?.includes("滚轮/双指捏合缩放 · 双击复位"),
     ).toBe(false);
@@ -435,19 +438,12 @@ describe("HTML/PDF 视口缩放（Cmd+=/-/0）", () => {
 });
 
 describe("图片键盘缩放（Cmd+=）", () => {
-  it("Cmd+= 放大独立图片（放大层 scale 变化）", async () => {
+  it("Cmd+= 放大独立图片（窗格查看器百分比变化）", async () => {
     render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
-    const img = document.querySelector(
-      '[data-testid="image-preview-img"]',
-    ) as HTMLImageElement;
-    fireEvent.doubleClick(img);
-    const label = await waitFor(() => {
-      const el = document.querySelector(
-        '[data-testid="img-max-scale"]',
-      ) as HTMLElement | null;
-      expect(el).not.toBeNull();
-      return el;
-    });
+    const label = document.querySelector(
+      '[data-testid="image-view-scale"]',
+    ) as HTMLElement | null;
+    expect(label).not.toBeNull();
     const before = parseFloat(label!.textContent ?? "100");
 
     window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
