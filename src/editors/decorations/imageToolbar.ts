@@ -8,6 +8,12 @@
 import type { EditorView } from "@codemirror/view";
 import { renderIcon } from "../icons";
 import { closeImageCrop } from "./imageCrop";
+import {
+  MAXIMIZE_KEY_PAN_STEP,
+  panByKeyboard,
+  restoreViewportCenter,
+  viewportCenterRatio,
+} from "../../lib/imageMaximize";
 
 export type ImageAlignChoice = "left" | "center" | "right";
 
@@ -1094,6 +1100,34 @@ function maximizeApplyTransform(): void {
       new Error().stack?.split("\n").slice(2, 6).join(" <- "),
     );
   }
+  // 捏合跳变补偿（#2070）：写入布局尺寸/边距会改变 scrollWidth/Height，
+  // WKWebView 随之重置或钳制 scrollLeft/scrollTop（scroll anchoring 不保证），
+  // 旧偏移在新尺寸下不再对应视口中心 → 图片突然居左/居上。
+  //
+  // 必须在写 width/margin **之前**记录旧 scrollWidth/Height：style 写入后
+  // 浏览器会立即更新 scrollWidth，若读到新值再算比例，margin 写入后
+  // scrollWidth 二次变化会让补偿基准漂移（实测比例每步衰减）。
+  const stage = maximizeStageEl;
+  const preserve = stage !== null && maximizeShouldPreserveViewport();
+  const prevScroll = preserve
+    ? {
+        left: stage!.scrollLeft,
+        top: stage!.scrollTop,
+        width: stage!.scrollWidth,
+        height: stage!.scrollHeight,
+      }
+    : null;
+  const ratio =
+    preserve && prevScroll !== null
+      ? viewportCenterRatio({
+          scrollLeft: prevScroll.left,
+          scrollTop: prevScroll.top,
+          clientWidth: stage!.clientWidth,
+          clientHeight: stage!.clientHeight,
+          scrollWidth: prevScroll.width,
+          scrollHeight: prevScroll.height,
+        })
+      : null;
   // 缩放写进布局尺寸：图片宽度可超容器宽，stage 因此可横向滚动（A1）。
   // 基准未测出时（异步链失手）用当前布局尺寸兜底，保证布局宽高始终被写，
   // scale 状态与渲染尺寸不再脱节（#1998）。
@@ -1108,10 +1142,42 @@ function maximizeApplyTransform(): void {
   // 居中改由 JS 边距承担（#2045）：stage 弃用 flex 居中 + overflow——居中
   // 溢出时上/左是负溢出，scrollTop 不能为负，图片上/左边界永远够不到，
   // scrollHeight 也不含负溢出（滚动条比例失真）。边距写 (stageClient-图片)/2
-  // （可负）：图片中心恒钉在 stage 中心（#1982），四向溢出都进 scrollHeight。
+  // （可负）：图片中心恒钉 stage 中心（#1982），四向溢出都进 scrollHeight。
   maximizeApplyStageMargin();
   maximizeImg.style.transform = `translate(${tx}px, ${ty}px) rotate(${rotation}deg)`;
+  if (stage && ratio) {
+    // 强制布局：边距/宽高已写，scrollWidth/Height 必须读到新值再还原。
+    void stage.offsetHeight;
+    const restored = restoreViewportCenter(ratio, {
+      clientWidth: stage.clientWidth,
+      clientHeight: stage.clientHeight,
+      scrollWidth: stage.scrollWidth,
+      scrollHeight: stage.scrollHeight,
+    });
+    stage.scrollLeft = restored.scrollLeft;
+    stage.scrollTop = restored.scrollTop;
+  }
   maximizeRefreshUi?.();
+}
+
+/**
+ * 是否需要在写入布局时保留视口中心（#2070）。
+ *
+ * 仅「内容真的超出可视区」时需要补偿：内容小于 stage 时无滚动余量，偏移恒 0，
+ * 补偿无意义；1× 适配（renderCurrent / measureFit）会重置 scale，此时若沿用
+ * 旧比例反而会把刚复位的居中态拖偏——故显式复位意图与 1× 适配路径不补偿。
+ */
+function maximizeShouldPreserveViewport(): boolean {
+  const stage = maximizeStageEl;
+  if (!stage) return false;
+  if (maximizeResetIntent) return false;
+  // 居中态（未滚动）不补偿：#1982 要求缩放以图片中心为锚，负边距已把图片
+  // 中心钉在 stage 中心，此时 scrollLeft/Top 必须保持 0；补偿反而把它拖偏。
+  if (stage.scrollLeft <= 0 && stage.scrollTop <= 0) return false;
+  return (
+    stage.scrollWidth > stage.clientWidth ||
+    stage.scrollHeight > stage.clientHeight
+  );
 }
 
 /**
@@ -1851,21 +1917,67 @@ export function openImageMaximize(
     tooltip.destroy();
   };
 
+  /**
+   * 方向键语义（#2070）：
+   * - 放大态（scale > 1）：四方向键平移图片（Left/Right 平移优先于多图切换）；
+   * - 100% 态：Up/Down 吞掉无效果；Left/Right 保留 #1564 多图切换。
+   *
+   * 返回是否已消费（调用方据此 stopPropagation + preventDefault）。
+   */
+  const maximizeHandleArrowKey = (event: KeyboardEvent): boolean => {
+    const key = event.key;
+    if (
+      key !== "ArrowLeft" &&
+      key !== "ArrowRight" &&
+      key !== "ArrowUp" &&
+      key !== "ArrowDown"
+    ) {
+      return false;
+    }
+    const img = maximizeImg;
+    const stage = maximizeStageEl;
+    if (img && stage && maximizeTransform.scale > 1) {
+      const panned = panByKeyboard(
+        key,
+        maximizeTransform.tx,
+        maximizeTransform.ty,
+        img.offsetWidth,
+        img.offsetHeight,
+        stage.clientWidth,
+        stage.clientHeight,
+        MAXIMIZE_KEY_PAN_STEP,
+      );
+      if (panned.changed) {
+        maximizeTransform.tx = panned.tx;
+        maximizeTransform.ty = panned.ty;
+        maximizeApplyTransform();
+      }
+      return true;
+    }
+    if (key === "ArrowUp" || key === "ArrowDown") return true;
+    if (!multi) return true;
+    if (key === "ArrowLeft" && currentIndex > 0) {
+      currentIndex -= 1;
+      renderCurrent();
+    } else if (key === "ArrowRight" && currentIndex < items.length - 1) {
+      currentIndex += 1;
+      renderCurrent();
+    }
+    return true;
+  };
+
   maximizeKeyHandler = (event) => {
     if (event.key === "Escape") {
       event.stopPropagation();
       closeImageMaximize();
       return;
     }
-    if (!multi) return;
-    if (event.key === "ArrowLeft" && currentIndex > 0) {
+    // 方向键一律先吞掉（#2070）：查看态不得让键事件穿透到底层 CM6 编辑器
+    // （原实现只拦 Left/Right 且仅多图态，Up/Down 与单图态左右键全部穿透）。
+    const handled = maximizeHandleArrowKey(event);
+    if (handled) {
       event.stopPropagation();
-      currentIndex -= 1;
-      renderCurrent();
-    } else if (event.key === "ArrowRight" && currentIndex < items.length - 1) {
-      event.stopPropagation();
-      currentIndex += 1;
-      renderCurrent();
+      event.preventDefault();
     }
   };
   document.addEventListener("keydown", maximizeKeyHandler, true);
