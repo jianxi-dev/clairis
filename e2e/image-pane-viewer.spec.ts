@@ -262,6 +262,39 @@ test("捏合：gesturechange 期间布局宽高不变、仅 transform 变化", a
   await page.screenshot({ path: path.join(ART, "08-pinch-during.png") });
 });
 
+test("捏合：起始倍率 ≠ 1 时预览写相对因子、不二次放大", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  const base = await readImgBox(page);
+  // 按钮路径先放大到 >1（1.1² ≈ 1.21），布局已按该倍率撑开。
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(1);
+  const startScale = await readScale(page);
+  const startBox = await readImgBox(page);
+
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  await page.waitForTimeout(50);
+  const during = await readImgBox(page);
+  // 布局宽高不变，transform 是相对当前布局的因子（≈1.5），不是绝对倍率。
+  expect(during.width).toBe(startBox.width);
+  expect(during.height).toBe(startBox.height);
+  const factor = Number(/scale\(([^)]+)\)/.exec(during.transform)?.[1] ?? "0");
+  expect(Math.abs(factor - 1.5)).toBeLessThanOrEqual(0.01);
+
+  await dispatchGesture(page, "gestureend", 1.5);
+  const finalScale = await readScale(page);
+  expect(Math.abs(finalScale - startScale * 1.5) / (startScale * 1.5)).toBeLessThan(0.01);
+  // 布局宽 = baseW × 最终倍率（offsetWidth 不含 transform）。
+  const after = await readImgBox(page);
+  expect(Math.abs(after.width - base.width * finalScale)).toBeLessThanOrEqual(
+    base.width * 0.01,
+  );
+  expect(after.transform).not.toContain("scale");
+});
+
 test("捏合：gestureend 提交最终宽高并清除临时 transform", async ({
   page,
 }) => {
@@ -283,18 +316,20 @@ test("捏合：预览与提交一致夹取到 400% / 25%", async ({ page }) => {
   await dispatchGesture(page, "gesturechange", 9);
   await page.waitForTimeout(50);
   const preview = await readImgBox(page);
+  // transform 是相对当前布局的因子：绝对倍率 4 夹取后除以起始倍率 1。
   expect(preview.transform).toContain("scale(4)");
   await dispatchGesture(page, "gestureend", 9);
   await expect.poll(() => readScale(page)).toBe(4);
   const max = await readImgBox(page);
   expect(max.transform).not.toContain("scale");
 
-  // gesturestart.scale 恒为 1（真机语义），绝对倍率 = 手势开始时倍率 × change.scale。
+  // gesturestart.scale 恒为 1（真机语义），绝对倍率 = 手势开始时倍率 × change.scale；
+  // 起始倍率 4，绝对倍率夹到 0.25 → 相对因子 0.25 / 4。
   await dispatchGesture(page, "gesturestart", 1);
   await dispatchGesture(page, "gesturechange", 0.0625);
   await page.waitForTimeout(50);
   const low = await readImgBox(page);
-  expect(low.transform).toContain("scale(0.25)");
+  expect(low.transform).toContain("scale(0.0625)");
   await dispatchGesture(page, "gestureend", 0.0625);
   await expect.poll(() => readScale(page)).toBe(0.25);
   const min = await readImgBox(page);

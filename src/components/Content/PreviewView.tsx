@@ -903,7 +903,12 @@ function ImagePreview({ filePath }: { filePath: string }) {
         gestureRafRef.current = null;
         const img = imgRef.current;
         if (!img) return;
-        img.style.transform = `rotate(${rotationRef.current}deg) scale(${gesturePendingScaleRef.current})`;
+        // 布局本身已是 baseW × 当前倍率，transform 只能写相对当前布局的因子，
+        // 否则手势开始时倍率 ≠ 1 会二次放大（见 #2116）。分母为 0 时退化为 1。
+        const startScale = gestureStartScaleRef.current || 1;
+        img.style.transform = `rotate(${rotationRef.current}deg) scale(${
+          gesturePendingScaleRef.current / startScale
+        })`;
       });
     };
     const onGestureEnd = (event: Event): void => {
