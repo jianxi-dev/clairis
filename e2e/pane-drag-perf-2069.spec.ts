@@ -175,10 +175,16 @@ test("拖动分隔条：三格内容不重建、不丢末节、无长任务（#2
         : "none",
       // p 在基础样式里有 text-wrap: pretty 直接声明，逐元素降级必须真的压过它。
       paraTextWrap: para ? getComputedStyle(para).textWrap : "none",
+      // WKWebView 旧版只认 -webkit-user-select；拖动期两写法都必须为 none，
+      // 否则拖动分隔线时正文被 drag-select 选中（真机反馈轮 1）。
+      bodyUserSelect: getComputedStyle(document.body).userSelect,
+      bodyWebkitUserSelect: getComputedStyle(document.body).webkitUserSelect,
     };
   });
   expect(duringDrag.contentVisibility).toBe("auto");
   expect(duringDrag.paraTextWrap).toBe("wrap");
+  expect(duringDrag.bodyUserSelect).toBe("none");
+  expect(duringDrag.bodyWebkitUserSelect).toBe("none");
 
   for (let i = 1; i <= 12; i += 1) {
     await page.mouse.move(cx + 24 + i * 8, cy);
@@ -217,6 +223,69 @@ test("拖动分隔条：三格内容不重建、不丢末节、无长任务（#2
   });
   expect(sameNodes).toBe(true);
 
+  // 窄格常驻降级（真机反馈轮 1「拖没后卡住一会」）：把右列拖到阈值以下
+  // 并松手——html 标记已清，但窄格叶格保留 data-narrow，降级持续生效
+  // （松手瞬间没有一次性全量重排）；拖宽过阈值后恢复完整排版。
+  const narrowDivider = page.locator('[data-testid="pane-divider"]').first();
+  const narrowBox = await narrowDivider.boundingBox();
+  if (!narrowBox) throw new Error("分隔条不可测量（窄格段）");
+  const nx = narrowBox.x + narrowBox.width / 2;
+  const ny = narrowBox.y + narrowBox.height / 2;
+  await page.mouse.move(nx, ny);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i += 1) {
+    await page.mouse.move(nx + i * 36, ny);
+  }
+  await page.mouse.up();
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.dataset.paneResizing ?? ""),
+    )
+    .toBe("");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.querySelectorAll(".pane-leaf[data-narrow]").length,
+      ),
+    )
+    .toBeGreaterThan(0);
+  const narrowState = await page.evaluate(() => {
+    const leaf = document.querySelector<HTMLElement>(".pane-leaf[data-narrow]");
+    const block = leaf?.querySelector<HTMLElement>(".preview-prose > *");
+    return {
+      leafWidth: leaf ? Math.round(leaf.getBoundingClientRect().width) : -1,
+      contentVisibility: block
+        ? getComputedStyle(block).contentVisibility
+        : "none",
+    };
+  });
+  expect(narrowState.leafWidth).toBeLessThan(200);
+  expect(narrowState.contentVisibility).toBe("auto");
+
+  // 拖宽过阈值：data-narrow 清除，正文恢复完整排版。
+  const wideBox = await narrowDivider.boundingBox();
+  if (!wideBox) throw new Error("分隔条不可测量（恢复段）");
+  const wx = wideBox.x + wideBox.width / 2;
+  const wy = wideBox.y + wideBox.height / 2;
+  await page.mouse.move(wx, wy);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i += 1) {
+    await page.mouse.move(wx - i * 60, wy);
+  }
+  await page.mouse.up();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.querySelectorAll(".pane-leaf[data-narrow]").length,
+      ),
+    )
+    .toBe(0);
+  const restoredState = await page.evaluate(() => {
+    const block = document.querySelector<HTMLElement>(".preview-prose > *");
+    return block ? getComputedStyle(block).contentVisibility : "none";
+  });
+  expect(restoredState).toBe("visible");
+
   // 仅统计拖动窗口内的长任务（页面加载期长任务与本修复无关）。
   const longTasks = await page.evaluate(
     () =>
@@ -227,7 +296,11 @@ test("拖动分隔条：三格内容不重建、不丢末节、无长任务（#2
     `[#2069] drag-window longTasks n=${longTasks.length} max=${Math.max(...longTasks, 0).toFixed(1)}`,
   );
   const max = longTasks.reduce((m, d) => Math.max(m, d), 0);
-  expect(max).toBeLessThan(100);
+  // 阈值 300ms 的口径：守卫抓的是降级失效导致的「病态停顿」（原缺陷在
+  // WKWebView 是秒级卡死），不是任何布局超过 100ms——守卫窗口含三段拖动
+  // 与段间松手的正常宽度全量重排（三篇 25-30K 字文档），负载下单次布局
+  // 100-200ms 属正常成本（曾实测 175ms 造成 flaky），300ms 以下判健康。
+  expect(max).toBeLessThan(300);
 
   expect(pageErrors).toEqual([]);
 });

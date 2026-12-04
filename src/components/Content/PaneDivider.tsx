@@ -1,25 +1,16 @@
 import { useEffect, useState, type RefObject } from "react";
 import { useDragResize } from "../../hooks/useDragResize";
 import { clampRatio, type PaneBranch } from "../../lib/paneTree";
+import {
+  paneDegradationOff,
+  paneDegradationOn,
+} from "../../lib/paneResizeDegradation";
 import { useStore } from "../../stores";
 
 interface PaneDividerProps {
   branch: PaneBranch;
   containerRef: RefObject<HTMLDivElement | null>;
 }
-
-/**
- * 拖动期降级开关（#2069）：把「正在拖分隔线」写到根元素 dataset（不走 React
- * 状态，避免又触发重渲染）。reader.css 据此让预览正文在拖动期跳过视口外块
- * 布局并退到普通换行——窄格 × 长文档在 WKWebView 下每帧全量重排会卡住。
- * 仅拖动期间生效，松手即恢复完整排版。
- */
-const resizingOn = (): void => {
-  document.documentElement.dataset.paneResizing = "true";
-};
-const resizingOff = (): void => {
-  delete document.documentElement.dataset.paneResizing;
-};
 
 /** 两格之间的可拖拽分隔条（双向拖拽，比例经钳制，双击复位 0.5）。 */
 export default function PaneDivider({
@@ -31,7 +22,7 @@ export default function PaneDivider({
 
   // 卸载兜底：拖拽中途格被删（如拖动时另一侧关格）时标记不能残留，
   // 否则预览会一直停在降级排版（跳过视口外内容）。
-  useEffect(() => () => resizingOff(), []);
+  useEffect(() => () => paneDegradationOff(), []);
 
   const sizeOf = (): number => {
     const container = containerRef.current;
@@ -57,7 +48,7 @@ export default function PaneDivider({
     },
     onEnd: () => {
       setDragging(false);
-      resizingOff();
+      paneDegradationOff();
     },
   });
 
@@ -79,7 +70,7 @@ export default function PaneDivider({
         if (e.button !== 0) return;
         e.preventDefault();
         setDragging(true);
-        resizingOn();
+        paneDegradationOn();
         drag.startDrag(
           isRow ? "col-resize" : "row-resize",
           e.currentTarget,
@@ -88,11 +79,11 @@ export default function PaneDivider({
       }}
       onLostPointerCapture={() => {
         setDragging(false);
-        resizingOff();
+        paneDegradationOff();
       }}
       onPointerCancel={() => {
         setDragging(false);
-        resizingOff();
+        paneDegradationOff();
       }}
       onDoubleClick={() => useStore.getState().setPaneRatio(branch.id, 0.5)}
       onKeyDown={(e) => {

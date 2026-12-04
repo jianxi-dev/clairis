@@ -41,6 +41,9 @@ export function useDragResize({
     }
     document.body.style.cursor = "";
     document.body.style.userSelect = "";
+    // WKWebView 旧版只认 -webkit-user-select，未前缀的 userSelect 不生效，
+    // 拖动分隔线时正文会被 drag-select 选中（#2069 真机反馈）。两个一起清。
+    document.body.style.removeProperty("-webkit-user-select");
     onEndRef.current?.();
   }, []);
 
@@ -104,6 +107,7 @@ export function useDragResize({
       }
       document.body.style.cursor = cursor;
       document.body.style.userSelect = "none";
+      document.body.style.setProperty("-webkit-user-select", "none");
     },
     [],
   );

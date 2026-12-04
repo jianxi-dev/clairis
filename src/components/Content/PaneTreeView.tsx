@@ -22,8 +22,13 @@ import {
   containsLeaf,
   isLeaf,
   MIN_PANE_PX,
+  NARROW_PANE_PX,
   type PaneLayout,
 } from "../../lib/paneTree";
+import {
+  paneDegradationOff,
+  paneDegradationOn,
+} from "../../lib/paneResizeDegradation";
 import { nextPaneMode, type PaneMenuAction } from "../../lib/paneHeaderMenu";
 import { getMenuItems, type MenuItem } from "../../lib/dataSurfaces/store";
 import { log } from "../../utils/log";
@@ -147,6 +152,22 @@ function PaneNode({
   const containerRef = useRef<HTMLDivElement>(null);
   const readingMode = useStore((s) => s.readingMode);
   const peekPaneId = useStore((s) => s.immersivePeekPaneId);
+
+  // 窄格常驻降级（#2069 真机反馈）：格宽低于阈值时给叶格置 data-narrow，
+  // reader.css 据此让该格预览正文常驻走降级排版——拖没（拖到 0 宽）后松手
+  // 不再有一次性全量重排的卡顿；拖宽过阈值即恢复。分支容器也观测但 CSS
+  // 选择器只匹配 .pane-leaf[data-narrow]，分支上的属性无效果、无副作用。
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      if (width < NARROW_PANE_PX) el.dataset.narrow = "true";
+      else delete el.dataset.narrow;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   if (isLeaf(node)) {
     const hidden = fullscreenId !== null && fullscreenId !== node.id;
@@ -807,6 +828,24 @@ export default function PaneTreeView() {
   const rootIsLeaf = paneRoot.type === "leaf";
   const { startPaneDrag, overlay } = usePaneDragController();
   const topLeftId = fullscreenPaneId ?? topLeftLeafId(paneRoot);
+
+  // 窗口 resize / 进出全屏（#2069 真机反馈）：整棵分栏树随窗口变宽高，
+  // 每格预览同样面临逐帧全量重排。复用拖动期同一降级标记，resize 停止
+  // 200ms 后恢复完整排版；卸载兜底清除，避免标记残留让预览停在降级态。
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onResize = (): void => {
+      paneDegradationOn();
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(paneDegradationOff, 200);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      if (timer) clearTimeout(timer);
+      paneDegradationOff();
+    };
+  }, []);
 
   return (
     <PaneDragContext.Provider value={startPaneDrag}>

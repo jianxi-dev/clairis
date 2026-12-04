@@ -80,25 +80,33 @@
   --reader-accent-soft: rgba(138, 180, 232, 0.14);
 }
 
-/* #2069 拖动分隔线期间的降级排版：PaneDivider 在拖动期把
-   html[data-pane-resizing] 置位，此时预览正文只排视口内块
-   （content-visibility）并退到普通换行——窄格 × 长文档在 WKWebView 下
-   逐帧全量重排（text-wrap: pretty 逐段重算 + 逐字换行的行盒爆炸）会
-   卡住主线程。松手即恢复完整排版，正常阅读/Ctrl+F/导出不受影响。 */
-html[data-pane-resizing] .preview-prose > * {
+/* #2069 预览降级排版，两个触发源：
+   ① 拖动分隔线 / 窗口 resize：PaneDivider 与 PaneTreeView 把
+      html[data-pane-resizing] 置位，松手/停止 200ms 后恢复；
+   ② 窄格常驻：PaneTreeView 的 ResizeObserver 在格宽 < NARROW_PANE_PX
+      时给叶格置 data-narrow——拖没（#464 特性，可拖到 0 宽）后松手
+      不再有一次性全量重排的卡顿，拖宽过阈值自动恢复。
+   降级内容：预览正文只排视口内块（content-visibility）并退到普通换行
+   ——窄格 × 长文档在 WKWebView 下逐帧全量重排（text-wrap: pretty 逐段
+   重算 + 逐字换行的行盒爆炸）会卡住主线程。正常阅读/Ctrl+F/导出不在
+   触发态，不受影响。 */
+html[data-pane-resizing] .preview-prose > *,
+.pane-leaf[data-narrow] .preview-prose > * {
   content-visibility: auto;
   contain-intrinsic-size: auto 10em;
 }
 
-html[data-pane-resizing] .preview-content {
+html[data-pane-resizing] .preview-content,
+.pane-leaf[data-narrow] .preview-content {
   text-wrap: wrap;
   hanging-punctuation: none;
   text-spacing-trim: normal;
 }
 
 /* p/h3-h6 在基础样式里有 text-wrap 直接声明（继承压不过直接声明），
-   拖动期需逐元素覆盖，否则可见段落仍在跑 pretty 逐段重算。 */
-html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6) {
+   降级期需逐元素覆盖，否则可见段落仍在跑 pretty 逐段重算。 */
+html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
+.pane-leaf[data-narrow] .preview-content :is(p, h1, h2, h3, h4, h5, h6) {
   text-wrap: wrap;
 }
 

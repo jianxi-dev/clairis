@@ -27,6 +27,20 @@
       "assertion": "passed",
       "recorded_at": "2026-12-04T04:09:27Z",
       "runner": "mason@MMBP"
+    },
+    {
+      "state": "collapsed-degraded",
+      "screenshot": ".artifacts/2069/state5-collapsed-degraded.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-04T05:47:36Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "widened-restored",
+      "screenshot": ".artifacts/2069/state6-widened-restored.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-04T05:47:36Z",
+      "runner": "mason@MMBP"
     }
   ]
 }
