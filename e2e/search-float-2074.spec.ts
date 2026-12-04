@@ -49,12 +49,12 @@ async function boot(page: Page, paneScale?: string): Promise<void> {
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
 }
 
-/** 设置默认位置为右侧（走设置界面，与真机同链路）。 */
-async function setDefaultPosRight(page: Page): Promise<void> {
+/** 设置默认位置（走设置界面，与真机同链路）。 */
+async function setDefaultPos(page: Page, pos: "left" | "center" | "right"): Promise<void> {
   await page.keyboard.press("Meta+,");
   await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
   await page.locator('[data-settings-nav="editor"]').click();
-  await page.locator('[data-testid="search-panel-pos-right"]').click();
+  await page.locator(`[data-testid="search-panel-pos-${pos}"]`).click();
   await page.locator('[aria-label="关闭设置"]').click();
   await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
 }
@@ -107,7 +107,7 @@ async function dragBy(
 
 test.beforeEach(async ({ page }) => {
   await boot(page);
-  await setDefaultPosRight(page);
+  await setDefaultPos(page, "right");
 });
 
 test("#2074-1 默认右侧弹出：右缘不越宿主（zoom=1 与关爱档 large）", async ({
@@ -180,7 +180,7 @@ test("#2074-3 空关键字首次拖尺寸不展开空结果区；收缩后再拖
 test.describe("关爱档 large(1.2)", () => {
   test.beforeEach(async ({ page }) => {
     await boot(page, "large");
-    await setDefaultPosRight(page);
+    await setDefaultPos(page, "right");
   });
 
   test("#2074-1L 默认右侧弹出：右缘不越宿主", async ({ page }) => {
@@ -220,5 +220,48 @@ test.describe("关爱档 large(1.2)", () => {
     ).toHaveCount(0);
     const afterGrow = await floatBox(page);
     expect(afterGrow.height).toBeLessThanOrEqual(empty.height + 1);
+  });
+
+  test("#2074-4L 拖 e 边：边框视觉位移 ≈ 指针位移（不超调）", async ({
+    page,
+  }) => {
+    await page.keyboard.press("Meta+f");
+    await expect(page.locator('[data-testid="search-float"]')).toBeVisible();
+    // 先拖到左侧，避免默认右角拖 e 边撞右缘被钳制。
+    await dragBy(page, "search-float-handle", -2000, 0);
+    const before = await hostGeom(page);
+    const handle = page.locator('[data-testid="search-float-resize-e"]');
+    const hb = await handle.boundingBox();
+    if (!hb) throw new Error("e 把手未布局");
+    const startX = hb.x + hb.width / 2;
+    const startY = hb.y + hb.height / 2;
+    const dragPx = 60;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + dragPx, startY, { steps: 8 });
+    await page.mouse.up();
+    const after = await hostGeom(page);
+    const borderShift = after.floatRight - before.floatRight;
+    // relativeScale=1.2 时若尺寸增量误用宿主 zoom，边框位移会是 72px（超调）。
+    expect(Math.abs(borderShift - dragPx)).toBeLessThanOrEqual(2);
+    expect(after.floatWidth).toBeGreaterThan(before.floatWidth);
+  });
+
+  test("#2074-5L 默认居中：浮窗中心 ≈ 宿主中心", async ({ page }) => {
+    await setDefaultPos(page, "center");
+    await page.keyboard.press("Meta+f");
+    await expect(page.locator('[data-testid="search-float"]')).toBeVisible();
+    const geom = await hostGeom(page);
+    const floatCenter = geom.floatLeft + geom.floatWidth / 2;
+    const hostCenter = geom.hostLeft + geom.hostWidth / 2;
+    expect(Math.abs(floatCenter - hostCenter)).toBeLessThanOrEqual(1);
+  });
+
+  test("#2074-6L 默认靠左：浮窗左缘 ≈ 宿主左缘 + 24", async ({ page }) => {
+    await setDefaultPos(page, "left");
+    await page.keyboard.press("Meta+f");
+    await expect(page.locator('[data-testid="search-float"]')).toBeVisible();
+    const geom = await hostGeom(page);
+    expect(Math.abs(geom.floatLeft - (geom.hostLeft + 24))).toBeLessThanOrEqual(1);
   });
 });
