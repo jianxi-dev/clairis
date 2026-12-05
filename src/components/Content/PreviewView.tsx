@@ -782,6 +782,8 @@ function ImagePreview({ filePath }: { filePath: string }) {
     height: number;
   } | null>(null);
   const [contentWidth, setContentWidth] = useState(0);
+  // 容器内容盒（clientWidth - 32 padding）：canPan 判据，随窗口尺寸更新。
+  const [containerBox, setContainerBox] = useState({ width: 0, height: 0 });
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
@@ -823,14 +825,23 @@ function ImagePreview({ filePath }: { filePath: string }) {
     Math.round(baseHeight * scale),
     rotation,
   );
+  // design D2：仅内容溢出容器时可拖；未溢出不给抓手指针。
+  const canPan =
+    rendered.width > containerBox.width || rendered.height > containerBox.height;
 
-  // 容器内容宽：padding 16 两侧，按 clientWidth - 32 计。
+  // 容器内容盒：padding 16 两侧，按 clientWidth - 32 计。宽供基准宽，高供 canPan。
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const measure = (): void => {
-      const next = el.clientWidth - 32;
-      setContentWidth((prev) => (Math.abs(prev - next) > 0.5 ? next : prev));
+      const nextW = el.clientWidth - 32;
+      const nextH = el.clientHeight - 32;
+      setContentWidth((prev) => (Math.abs(prev - nextW) > 0.5 ? nextW : prev));
+      setContainerBox((prev) =>
+        Math.abs(prev.width - nextW) > 0.5 || Math.abs(prev.height - nextH) > 0.5
+          ? { width: nextW, height: nextH }
+          : prev,
+      );
     };
     measure();
     if (typeof ResizeObserver !== "function") return;
@@ -1145,7 +1156,7 @@ function ImagePreview({ filePath }: { filePath: string }) {
           WebkitUserSelect: "none",
           // design D3：抑制滚轮/触控板在边界的弹性越界回弹。
           overscrollBehavior: "contain",
-          cursor: dragging ? "grabbing" : "grab",
+          cursor: dragging ? "grabbing" : canPan ? "grab" : "default",
         }}
         onKeyDown={onKeyDown}
         onPointerDown={onPointerDown}

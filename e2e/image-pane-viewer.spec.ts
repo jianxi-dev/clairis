@@ -690,6 +690,39 @@ test("未溢出时左键拖动不产生平移", async ({ page }) => {
   await page.screenshot({ path: path.join(ART, "24-no-overflow.png") });
 });
 
+test("未溢出时滚动容器 cursor 为 default（非 grab）", async ({ page }) => {
+  await openStandaloneImage(page);
+  const scroll = await readScroll(page);
+  expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth);
+  expect(scroll.scrollHeight).toBeLessThanOrEqual(scroll.clientHeight);
+  const cursor = await page.evaluate(
+    () =>
+      getComputedStyle(
+        document.querySelector(
+          '[data-testid="image-preview-scroll"]',
+        ) as HTMLElement,
+      ).cursor,
+  );
+  expect(cursor).not.toBe("grab");
+  expect(cursor).toBe("default");
+});
+
+test("放大到溢出后滚动容器 cursor 为 grab", async ({ page }) => {
+  await openStandaloneImage(page);
+  await zoomToOverflow(page);
+  const scroll = await readScroll(page);
+  expect(scroll.scrollWidth).toBeGreaterThan(scroll.clientWidth);
+  const cursor = await page.evaluate(
+    () =>
+      getComputedStyle(
+        document.querySelector(
+          '[data-testid="image-preview-scroll"]',
+        ) as HTMLElement,
+      ).cursor,
+  );
+  expect(cursor).toBe("grab");
+});
+
 test("旋转 90° 后拖动仍按滚动位移映射", async ({ page }) => {
   await openStandaloneImage(page);
   await page.getByTestId("image-view-rotate-right").click();
