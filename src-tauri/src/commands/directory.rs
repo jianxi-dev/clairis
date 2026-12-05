@@ -300,6 +300,9 @@ pub struct MediaEntry {
 const VIDEO_EXTS: &[&str] = &["mp4", "mov", "webm", "m4v", "mkv", "avi"];
 const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "wav", "flac", "ogg"];
 const SUBTITLE_EXTS: &[&str] = &["srt", "ass", "vtt"];
+const IMAGE_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "tif", "tiff", "ico",
+];
 
 fn kind_for_name(name: &str) -> Option<&'static str> {
     let ext = Path::new(name)
@@ -311,6 +314,8 @@ fn kind_for_name(name: &str) -> Option<&'static str> {
         Some("video")
     } else if AUDIO_EXTS.contains(&ext.as_str()) {
         Some("audio")
+    } else if IMAGE_EXTS.contains(&ext.as_str()) {
+        Some("image")
     } else {
         None
     }
@@ -547,6 +552,41 @@ mod tests {
         assert_eq!(kind_for_name("a.MP4"), Some("video"));
         assert_eq!(kind_for_name("a.mkv"), Some("video"));
         assert_eq!(kind_for_name("a.flac"), Some("audio"));
+        assert_eq!(kind_for_name("a.png"), Some("image"));
+        assert_eq!(kind_for_name("a.JPG"), Some("image"));
+        assert_eq!(kind_for_name("a.avif"), Some("image"));
         assert_eq!(kind_for_name("a.txt"), None);
+    }
+
+    /// #2153：图片扩展名必须被识别为 image，否则同目录列表为空、切换/缩略图隐藏。
+    #[test]
+    fn test_collect_media_entries_includes_images() {
+        let dir =
+            std::env::temp_dir().join(format!("biaoyue_test_media_images_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.png"), "i").unwrap();
+        fs::write(dir.join("b.JPG"), "i").unwrap();
+        fs::write(dir.join("c.mp4"), "v").unwrap();
+        fs::write(dir.join("d.mp4"), "v").unwrap();
+        fs::write(dir.join("d.srt"), "s").unwrap();
+
+        let entries = collect_media_entries(&dir);
+        let images = entries
+            .iter()
+            .filter(|e| e.kind == "image")
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(images.len(), 2, "应识别出 2 张图片: {:?}", images);
+        assert!(images.contains(&"a.png"));
+        assert!(images.contains(&"b.JPG"));
+        assert!(entries
+            .iter()
+            .any(|e| e.name == "c.mp4" && e.kind == "video"));
+        assert!(entries
+            .iter()
+            .any(|e| e.name == "d.srt" && e.kind == "subtitle"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
