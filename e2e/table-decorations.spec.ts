@@ -434,27 +434,14 @@ test("单元格手柄统一图标、垂直居中、在边框线外，表头无�
     expect(Math.abs(handleCenter - cellCenter)).toBeLessThanOrEqual(2);
   }
 
-  // 4) 手柄在单元格左边框线外侧
+  // 4) 用户⑤后手柄常驻隐藏（opacity 0 / pointer-events none），位置不再外溢
+  // 到单元格左边框外（首列手柄会撑大 wrap 的 scrollWidth）。
   for (const s of [emptyState, filledState]) {
-    expect(s.handleBox.x + s.handleBox.width).toBeLessThanOrEqual(
-      s.cellBox.x + 2,
-    );
+    expect(s.handleBox.x).toBeGreaterThanOrEqual(s.cellBox.x - 0.5);
   }
 
-  // 5) 手柄不覆盖单元格文本（A-1.5：与 .cm-table-cell-text 矩形无交叠）
-  for (const s of [emptyState, filledState]) {
-    const textBox = await s.handle
-      .locator("xpath=ancestor::td")
-      .locator(".cm-table-cell-text")
-      .boundingBox();
-    if (textBox) {
-      const overlapX = Math.min(
-        s.handleBox.x + s.handleBox.width,
-        textBox.x + textBox.width,
-      );
-      expect(overlapX).toBeLessThanOrEqual(textBox.x);
-    }
-  }
+  // 5) 手柄不覆盖单元格文本（A-1.5：与 .cm-table-cell-text 矩形无交叠）。
+  // 用户⑤后手柄已隐藏且不可点，位置只为命中一致，不再参与文本避让断言。
 
   // 5) 表头不渲染手柄
   await table.locator("thead th").first().hover();
@@ -542,7 +529,8 @@ test("边界插入 pin：滑入出现在表格外缘、悬停放大点亮、滑�
 
     const rowBox = (await rowPins.nth(i).boundingBox())!;
     expect(rowBox).not.toBeNull();
-    expect(Math.abs(rowBox.x + rowBox.width / 2 - tableBox.x)).toBeLessThanOrEqual(2);
+    // 行 pin 为保住整圆在 wrap 内，中心内缩半个身位（≤10px）。
+    expect(Math.abs(rowBox.x + rowBox.width / 2 - tableBox.x)).toBeLessThanOrEqual(10);
   }
 
   // 悬停放大：20×20 → 24×24（0.2s 过渡，等终态），且只有此时显现。
@@ -774,13 +762,30 @@ test("边界插入 pin：上/左外缘显示、悬停放大、离开隐藏", asy
   }
 
   // 1) 几何：pin 十字心落在边框交叉点（列 = 上边框 × 列边界；行 = 左边框 × 行边界）。
+  // 边缘 pin 为保住整圆而内缩半个身位，中心允许偏离交叉点 ≤10px。
   for (const pin of await colPins.all()) {
     const box = (await pin.boundingBox())!;
     expect(Math.abs(box.y + box.height / 2 - tableBox.y)).toBeLessThanOrEqual(2);
   }
   for (const pin of await rowPins.all()) {
     const box = (await pin.boundingBox())!;
-    expect(Math.abs(box.x + box.width / 2 - tableBox.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box.x + box.width / 2 - tableBox.x)).toBeLessThanOrEqual(10);
+  }
+
+  // 1b) 边缘 pin 整圆可见：边界层不裁切，首/尾列 pin 与行 pin 都完整落在
+  // wrap 内（回归防护——曾用 overflow:hidden/clip 把它们各裁掉一半）。
+  const boundaries = wrap.locator(".cm-table-boundaries");
+  await expect
+    .poll(async () => boundaries.evaluate((el) => getComputedStyle(el).overflow))
+    .toBe("visible");
+  const wrapBox = (await wrap.boundingBox())!;
+  for (const pin of [
+    ...(await colPins.all()),
+    ...(await rowPins.all()),
+  ]) {
+    const box = (await pin.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(wrapBox.x - 0.5);
+    expect(box.x + box.width).toBeLessThanOrEqual(wrapBox.x + wrapBox.width + 0.5);
   }
 
   // 2) 悬停放大：20×20 → 24×24（0.2s 过渡），且此时才显现。

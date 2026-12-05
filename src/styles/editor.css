@@ -2644,9 +2644,10 @@ html[data-tab-drag="true"] body * {
   pointer-events: none;
 }
 
-/* -19px = 16px 手柄宽 + 2px 边框 + 1px 间隙：手柄整体在单元格左边框线外。 */
+/* 手柄贴在单元格内左边框内侧：首列单元格在表格左缘，再外移 19px 会撑大
+   wrap 的 scrollWidth（零滚动条不变式）。它已常驻隐藏，位置只为命中一致。 */
 .cm-table-cell-handle {
-  left: -19px;
+  left: 0;
   transform: translateY(-50%);
 }
 
@@ -2666,9 +2667,9 @@ html[data-tab-drag="true"] body * {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  /* 裁掉骑在表格左右外缘的 pin / 行条：十字心仍落在边框交叉点（视觉不变），
-     但不撑大 wrap 的 scrollWidth（零滚动条不变式）。 */
-  overflow: hidden;
+  /* 不裁切：裁切（hidden/clip）会把首/尾列 pin 与左侧行 pin 的左/右半圆裁掉，
+     而 overflow:clip 在本 Chromium 下仍计入 wrap.scrollWidth（破零滚动条）。
+     边缘 pin 由 table.ts 内缩半个身位，整圆落在 wrap 内，既不裁也不溢出。 */
 }
 
 /* 插入 pin（Quiet 式边界手柄）：「+」十字心落在真实列/行边界的交叉点
@@ -2742,7 +2743,7 @@ html[data-tab-drag="true"] body * {
   height: 24px;
 }
 
-/* 内部列 pin 的 2px 竖线从交叉点向下贯穿表格全高。 */
+/* 内部列 pin 的 2px 竖线从上边框（交叉点）向下贯穿表格全高。 */
 .cm-table-pin-col::after {
   top: 50%;
   left: 50%;
@@ -2751,13 +2752,14 @@ html[data-tab-drag="true"] body * {
   transform: translate(-50%, 0);
 }
 
-/* 行 pin 的 2px 横线从交叉点向右贯穿表格全宽。 */
+/* 行 pin 的 2px 横线从表格左缘（交叉点）向右贯穿表格全宽；起点必须在
+   表格左缘，否则线会多画半个 pin 宽、撑大边界层的 scrollWidth。 */
 .cm-table-pin-row::after {
   top: 50%;
   left: 50%;
   width: var(--line-length, 0);
   height: 2px;
-  transform: translate(0, -50%);
+  transform: translate(-100%, -50%);
 }
 
 /* 首/尾列 pin 不画插入线：高亮的是表格自己的外框（见 .cm-table-edge-insert-*）。 */
@@ -2797,7 +2799,6 @@ html[data-tab-drag="true"] body * {
    scrollWidth（零滚动条不变式）。 */
 .cm-table-row-bar {
   width: 6px;
-  translate: -0.5em 0;
 }
 
 /* 让出交叉点：pin 十字心落在上边框 / 左边框上，条带向上 / 向左让开。 */

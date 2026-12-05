@@ -69,6 +69,8 @@ const FALLBACK_ROW_HEIGHT = 32;
 const RESIZE_HOT_ZONE = 10;
 /** 热区上缘下移量：给落在上边框交叉点的插入 pin 留出空间。 */
 const RESIZE_ZONE_TOP = 12;
+/** 插入 pin 半径（20×20 圆的一半）：边缘 pin 内缩量，保证整圆落在 wrap 内。 */
+const PIN_RADIUS = 10;
 /** 列宽下限（px）。 */
 const MIN_COLUMN_WIDTH = 50;
 /** 拖拽 vs 点击阈值（px）：小于它视为点击，不进入调宽。 */
@@ -2105,8 +2107,15 @@ class TableWidget extends WidgetType {
       pin.style.position = "absolute";
       // 「+」十字心落在边框交叉点：列 pin 中心 =（列边界 x, 表格上边 y），
       // 行 pin 中心 =（表格左边 x, 行边界 y）。CSS 用 translate(-50%,-50%)
-      // 把 left/top 当中心点，所以这里直接给交叉点坐标。
-      pin.style.left = `${left}px`;
+      // 把 left/top 当中心点。首/尾交叉点在表格外缘，内缩半个身位让整圆落在
+      // wrap 内——边界层不裁切（裁切会切掉半圆，overflow:clip 又会计入
+      // scrollWidth 破坏零滚动条）。
+      // 只在左右方向内缩：上/下边缘的列 pin 十字心仍须落在表格上/下边框上。
+      const inset = PIN_RADIUS;
+      pin.style.left = `${Math.min(
+        Math.max(left, originX + inset),
+        originX + totalWidth - inset,
+      )}px`;
       pin.style.top = `${top}px`;
       // 贯穿插入线长度：列 pin 画竖线（= 表格高）、行 pin 画横线（= 表格宽）。
       // 由 CSS 的 ::after 用 var(--line-length) 消费。
