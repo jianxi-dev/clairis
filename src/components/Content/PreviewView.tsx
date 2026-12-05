@@ -1052,6 +1052,8 @@ function ImageViewer({
   const [thumbsOpen, setThumbsOpen] = useState(false);
   const [thumbSize, setThumbSize] = useState<number>(readThumbSize);
   const thumbItemsRef = useRef<Array<HTMLButtonElement | null>>([]);
+  const thumbGridRef = useRef<HTMLDivElement | null>(null);
+  const [thumbCols, setThumbCols] = useState(1);
   const beginZoomProbe = useZoomProbe(containerRef, imgRef);
   scaleRef.current = scale;
   rotationRef.current = rotation;
@@ -1239,6 +1241,25 @@ function ImageViewer({
     if (el) el.scrollIntoView({ block: "nearest" });
   }, [thumbsOpen, dirIndex]);
 
+  // 网格列数（design D5）：按实测宽度实时计算，尺寸/窗口变化不陈旧。
+  useEffect(() => {
+    if (!thumbsOpen) return;
+    const grid = thumbGridRef.current;
+    if (!grid) return;
+    const measure = (): void => {
+      const cols = Math.max(
+        1,
+        Math.floor((grid.clientWidth + 8) / (thumbSize + 8)),
+      );
+      setThumbCols((prev) => (prev === cols ? prev : cols));
+    };
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [thumbsOpen, thumbSize]);
+
   // 抽屉外点关闭（design D2）：捕获阶段判断目标是否在抽屉内或「缩略图」开关上；
   // 关闭后焦点回查看器，键盘立即可用。全屏内同一逻辑（背景即抽屉外）。
   useEffect(() => {
@@ -1302,15 +1323,15 @@ function ImageViewer({
   const goPrev = useCallback(() => {
     if (!hasDir) return;
     const i = folderImages.indexOf(path);
-    if (i <= 0) return;
-    switchTo(folderImages[i - 1]);
+    if (i < 0) return;
+    switchTo(folderImages[(i - 1 + folderImages.length) % folderImages.length]);
   }, [hasDir, folderImages, path, switchTo]);
 
   const goNext = useCallback(() => {
     if (!hasDir) return;
     const i = folderImages.indexOf(path);
-    if (i < 0 || i >= folderImages.length - 1) return;
-    switchTo(folderImages[i + 1]);
+    if (i < 0) return;
+    switchTo(folderImages[(i + 1) % folderImages.length]);
   }, [hasDir, folderImages, path, switchTo]);
 
   const zoomIn = useCallback(
@@ -1522,17 +1543,38 @@ function ImageViewer({
         goNext();
         return true;
       }
-      if (e.key === "ArrowUp") {
-        panBy(e.shiftKey ? -IMAGE_VIEW_PAN_STEP * 3 : -IMAGE_VIEW_PAN_STEP);
-        return true;
-      }
-      if (e.key === "ArrowDown") {
-        panBy(e.shiftKey ? IMAGE_VIEW_PAN_STEP * 3 : IMAGE_VIEW_PAN_STEP);
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        if (thumbsOpen) {
+          if (!hasDir) return false;
+          const i = folderImages.indexOf(path);
+          if (i < 0) return false;
+          const delta = e.key === "ArrowDown" ? thumbCols : -thumbCols;
+          const next = Math.min(
+            folderImages.length - 1,
+            Math.max(0, i + delta),
+          );
+          switchTo(folderImages[next]);
+          return true;
+        }
+        const step = e.shiftKey ? IMAGE_VIEW_PAN_STEP * 3 : IMAGE_VIEW_PAN_STEP;
+        panBy(e.key === "ArrowDown" ? step : -step);
         return true;
       }
       return false;
     },
-    [thumbsOpen, fullscreen, hasDir, goPrev, goNext, panBy, onExit],
+    [
+      thumbsOpen,
+      fullscreen,
+      hasDir,
+      goPrev,
+      goNext,
+      panBy,
+      onExit,
+      thumbCols,
+      folderImages,
+      path,
+      switchTo,
+    ],
   );
 
   // 窗口级捕获：仅活动图片页签（或全屏）时拦截；输入态 / 修饰键 / 对话框内放行。
@@ -1836,14 +1878,12 @@ function ImageViewer({
                   testid="image-view-prev"
                   label="上一张"
                   icon="PrevOutlined"
-                  disabled={dirIndex <= 0}
                   onClick={goPrev}
                 />
                 <ViewerButton
                   testid="image-view-next"
                   label="下一张"
                   icon="NextOutlined"
-                  disabled={dirIndex >= folderImages.length - 1}
                   onClick={goNext}
                 />
               </>
@@ -1931,37 +1971,13 @@ function ImageViewer({
             zIndex: 6,
           }}
         >
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              fontSize: 12,
-              color: "var(--app-text-2)",
-              flex: "none",
-            }}
-          >
-            <span>尺寸</span>
-            <input
-              type="range"
-              data-testid="image-thumb-size"
-              min={IMAGE_VIEW_THUMB_MIN}
-              max={IMAGE_VIEW_THUMB_MAX}
-              step={4}
-              value={thumbSize}
-              onChange={(e) => changeThumbSize(Number(e.target.value))}
-              style={{ flex: 1, accentColor: "var(--app-accent)" }}
-            />
-            <span style={{ fontVariantNumeric: "tabular-nums" }}>
-              {thumbSize}
-            </span>
-          </label>
           <div
+            ref={thumbGridRef}
+            className="image-thumb-grid"
             style={{
               flex: 1,
               minHeight: 0,
               overflowY: "auto",
-              marginTop: 8,
             }}
           >
             <div
@@ -2008,6 +2024,7 @@ function ImageViewer({
                         width: "100%",
                         height: thumbSize,
                         objectFit: "cover",
+                        objectPosition: "top",
                         borderRadius: "var(--radius-4)",
                         display: "block",
                         background: "var(--app-sunken)",
@@ -2031,6 +2048,35 @@ function ImageViewer({
               })}
             </div>
           </div>
+          <label
+            className="image-thumb-size-bar"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              fontSize: 12,
+              color: "var(--app-text-2)",
+              flex: "none",
+              height: 28,
+              marginTop: 8,
+            }}
+          >
+            <span>尺寸</span>
+            <input
+              type="range"
+              className="image-thumb-size"
+              data-testid="image-thumb-size"
+              min={IMAGE_VIEW_THUMB_MIN}
+              max={IMAGE_VIEW_THUMB_MAX}
+              step={4}
+              value={thumbSize}
+              onChange={(e) => changeThumbSize(Number(e.target.value))}
+              style={{ flex: 1 }}
+            />
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              {thumbSize}
+            </span>
+          </label>
         </div>
       )}
       {ctxMenu && (
