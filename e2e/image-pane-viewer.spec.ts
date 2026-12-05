@@ -8,7 +8,7 @@ import { openMarkdownInEdit } from "./helpers/ui-probe";
  * #2112 独立图片页签窗格内查看器。
  *
  * 双击全屏查看层已删除：查看能力落到窗格内（默认 960 宽、缩放、旋转、复位、
- * 双向滚动），控制条顶部居中 7 控件（含全屏/退出）。预览态与编辑态图片双击不再弹层。
+ * 双向滚动），控制条顶部居中 6 控件（含全屏/退出，无独立复位）。预览态与编辑态图片双击不再弹层。
  */
 
 const ART = path.resolve(process.cwd(), ".artifacts/2112");
@@ -19,7 +19,10 @@ const IMG = makePngDataUrl(2400, 1600, [90, 140, 200]);
 interface BridgeWindow extends Window {
   __biaoyue_openFile__: (p: string, c: string, t: string) => boolean;
   __biaoyue_store__: {
-    getState: () => { setScene: (s: string) => void; setEditorMode: (m: string) => void };
+    getState: () => {
+      setScene: (s: string) => void;
+      setEditorMode: (m: string) => void;
+    };
   };
 }
 
@@ -322,9 +325,7 @@ test("捏合：gesturechange 期间布局宽高不变、仅 transform 变化", a
   await page.screenshot({ path: path.join(ART, "08-pinch-during.png") });
 });
 
-test("捏合：起始倍率 ≠ 1 时预览写相对因子、不二次放大", async ({
-  page,
-}) => {
+test("捏合：起始倍率 ≠ 1 时预览写相对因子、不二次放大", async ({ page }) => {
   await openStandaloneImage(page);
   const base = await readImgBox(page);
   // 按钮路径先放大到 >1（1.1² ≈ 1.21），布局已按该倍率撑开。
@@ -346,7 +347,9 @@ test("捏合：起始倍率 ≠ 1 时预览写相对因子、不二次放大", a
 
   await dispatchGesture(page, "gestureend", 1.5);
   const finalScale = await readScale(page);
-  expect(Math.abs(finalScale - startScale * 1.5) / (startScale * 1.5)).toBeLessThan(0.01);
+  expect(
+    Math.abs(finalScale - startScale * 1.5) / (startScale * 1.5),
+  ).toBeLessThan(0.01);
   // 布局宽 = baseW × 最终倍率（offsetWidth 不含 transform）。
   const after = await readImgBox(page);
   expect(Math.abs(after.width - base.width * finalScale)).toBeLessThanOrEqual(
@@ -355,9 +358,7 @@ test("捏合：起始倍率 ≠ 1 时预览写相对因子、不二次放大", a
   expect(after.transform).not.toContain("scale");
 });
 
-test("捏合：gestureend 提交最终宽高并清除临时 transform", async ({
-  page,
-}) => {
+test("捏合：gestureend 提交最终宽高并清除临时 transform", async ({ page }) => {
   await openStandaloneImage(page);
   const base = await readImgBox(page);
   await dispatchGesture(page, "gesturestart", 1);
@@ -439,13 +440,15 @@ test("无 data-testid=image-maximize；预览与编辑态双击无浮层", async
   await expect(page.locator(".cm-image-maximize")).toHaveCount(0);
 });
 
-test("控制条 7 控件、默认淡出、热区/条显隐、水平对齐图片中心", async ({
+test("控制条 6 控件（无独立复位）、默认淡出、热区/条显隐、水平对齐图片中心", async ({
   page,
 }) => {
   await openStandaloneImage(page);
   const controls = page.getByTestId("image-viewer-controls");
   const buttons = controls.locator("button[data-testid^='image-view-']");
-  await expect(buttons).toHaveCount(7);
+  await expect(buttons).toHaveCount(6);
+  // #2163：移除独立「复位」按钮，点击百分比读数即复位。
+  await expect(page.getByTestId("image-view-reset")).toHaveCount(0);
 
   const bar = page.locator(".image-viewer-bar");
   await expect(bar).toBeVisible();
@@ -468,7 +471,10 @@ test("控制条 7 控件、默认淡出、热区/条显隐、水平对齐图片�
   await expect(bar).toHaveCSS("opacity", "0.9");
 
   // 指针移到条上 → 1.0。
-  await page.mouse.move(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2);
+  await page.mouse.move(
+    barBox.x + barBox.width / 2,
+    barBox.y + barBox.height / 2,
+  );
   await expect(bar).toHaveCSS("opacity", "1");
 
   // 移出 → 0。
@@ -519,7 +525,10 @@ test("滚动后控制条仍在视口顶部可见", async ({ page }) => {
   expect(barBox.y).toBeGreaterThanOrEqual(0);
   expect(barBox.y).toBeLessThan(80);
   // 滚到底后条仍显示（热区在顶部）。
-  await page.mouse.move(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2);
+  await page.mouse.move(
+    barBox.x + barBox.width / 2,
+    barBox.y + barBox.height / 2,
+  );
   await expect(bar).toHaveCSS("opacity", "1");
 });
 
@@ -536,6 +545,24 @@ test("⌘0 复位、⌘± 缩放", async ({ page }) => {
   await expect.poll(() => readScale(page)).toBeGreaterThan(1);
   await page.keyboard.press("Control+0");
   await expect.poll(() => readScale(page)).toBe(1);
+});
+
+test("#2163 点击百分比读数即复位：100% + 0°", async ({ page }) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-rotate-right").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(1);
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("rotate(90deg)");
+
+  await page.getByTestId("image-view-scale").click();
+  await expect.poll(() => readScale(page)).toBe(1);
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("rotate(0deg)");
 });
 
 test("右键菜单保留四项", async ({ page }) => {
@@ -802,7 +829,9 @@ test("旋转 90° 后拖动仍按滚动位移映射", async ({ page }) => {
  * 每步缩放后视口中心相对图片中心的偏移不得超过 1px。
  */
 
-async function readCenterOffset(page: Page): Promise<{ dx: number; dy: number }> {
+async function readCenterOffset(
+  page: Page,
+): Promise<{ dx: number; dy: number }> {
   return page.evaluate(() => {
     const img = document.querySelector(
       '[data-testid="image-preview-img"]',
@@ -935,9 +964,11 @@ test("#2129 捏合期间才开 will-change，结束后移除", async ({ page }) 
   const pinchingClassOf = (): Promise<string> =>
     page.evaluate(
       () =>
-        (document.querySelector(
-          '[data-testid="image-preview-img"]',
-        ) as HTMLImageElement).className,
+        (
+          document.querySelector(
+            '[data-testid="image-preview-img"]',
+          ) as HTMLImageElement
+        ).className,
     );
   expect(await pinchingClassOf()).toBe("");
 
@@ -984,7 +1015,9 @@ test("#2129 滚轮三连发同一帧合并：倍率 1.1³ 且滚动不二次抖�
   await page.keyboard.up("Control");
   const frames = await framesPromise;
 
-  await expect.poll(() => readScale(page)).toBeCloseTo(startScale * 1.08 ** 3, 2);
+  await expect
+    .poll(() => readScale(page))
+    .toBeCloseTo(startScale * 1.08 ** 3, 2);
   // 合并后只有一次布局更新：滚动位置序列极差 ≤2px（无逐事件重排抖动）。
   expect(frameSpread(frames.map((f) => f.left))).toBeLessThanOrEqual(2);
   expect(frameSpread(frames.map((f) => f.top))).toBeLessThanOrEqual(2);
@@ -1165,10 +1198,30 @@ const DIR_IMAGES: Array<[string, string]> = [
   ["pic-10.png", "data:image/png;base64,CCCC"],
 ];
 
+const MANY_DIR_IMAGES: Array<[string, string]> = Array.from(
+  { length: 14 },
+  (_, i) => [
+    `m-${String(i + 1).padStart(2, "0")}.png`,
+    "data:image/png;base64,AA==",
+  ],
+);
+
 async function openImageInDir(
   page: Page,
   fileName: string,
   src: string,
+): Promise<void>;
+async function openImageInDir(
+  page: Page,
+  fileName: string,
+  src: string,
+  media: Array<[string, string]>,
+): Promise<void>;
+async function openImageInDir(
+  page: Page,
+  fileName: string,
+  src: string,
+  media?: Array<[string, string]>,
 ): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.addInitScript(
@@ -1177,10 +1230,25 @@ async function openImageInDir(
       const path = "/Users/test/" + name;
       win.__biaoyue_image_src__ = { [path]: dataUrl };
       win.__TAURI_INTERNALS__.convertFileSrc = (p: string) =>
-        win.__biaoyue_image_src__[p] ?? "asset://localhost/" + encodeURIComponent(p);
+        win.__biaoyue_image_src__[p] ??
+        "asset://localhost/" + encodeURIComponent(p);
     },
     [fileName, src] as const,
   );
+  if (media) {
+    await page.addInitScript(
+      (items) => {
+        const win = window as unknown as Record<string, any>;
+        win.__biaoyue_media__ = items.map(([name]) => ({
+          path: "/Users/test/" + name,
+          name,
+          kind: "image",
+          target: "",
+        }));
+      },
+      media as unknown as string,
+    );
+  }
   await page.goto("/", { waitUntil: "networkidle" });
   await page.evaluate(() => window.localStorage.clear());
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
@@ -1228,29 +1296,27 @@ test("按钮切图：路径/标题更新、缩放/旋转复位", async ({ page }
     .toBe("rotate(90deg)");
 
   await page.getByTestId("image-view-next").click();
-  await expect.poll(async () => (await readTabState(page)).path).toBe(
-    "/Users/test/pic-2.png",
-  );
-  await expect.poll(async () => (await readTabState(page)).title).toBe(
-    "pic-2.png",
-  );
-  await expect.poll(() => readScale(page)).toBe(1);
   await expect
-    .poll(async () => (await readImgBox(page)).transform)
-    .toBe("");
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
+  await expect
+    .poll(async () => (await readTabState(page)).title)
+    .toBe("pic-2.png");
+  await expect.poll(() => readScale(page)).toBe(1);
+  await expect.poll(async () => (await readImgBox(page)).transform).toBe("");
 });
 
 test("→ 切下一张、← 上一张；↑/↓ 仍平移", async ({ page }) => {
   await openImageInDir(page, "pic-1.png", IMG);
   await focusScrollContainer(page);
   await page.keyboard.press("ArrowRight");
-  await expect.poll(async () => (await readTabState(page)).path).toBe(
-    "/Users/test/pic-2.png",
-  );
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
   await page.keyboard.press("ArrowLeft");
-  await expect.poll(async () => (await readTabState(page)).path).toBe(
-    "/Users/test/pic-1.png",
-  );
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-1.png");
 
   // ↑/↓ 仍平移：先放大到溢出。
   await zoomToOverflow(page);
@@ -1261,21 +1327,55 @@ test("→ 切下一张、← 上一张；↑/↓ 仍平移", async ({ page }) =>
   expect(after.scrollTop).toBeCloseTo(before.scrollTop + 48, 0);
 });
 
-test("第一张 prev 禁用、最后一张 next 禁用", async ({ page }) => {
+test("上一张/下一张循环：首尾可用，最后一张 → 第一张、第一张 ← 最后一张", async ({
+  page,
+}) => {
   await openImageInDir(page, "pic-1.png", IMG);
-  await expect(page.getByTestId("image-view-prev")).toBeDisabled();
+  // 首尾按钮均可用（不再禁用）。
+  await expect(page.getByTestId("image-view-prev")).toBeEnabled();
   await expect(page.getByTestId("image-view-next")).toBeEnabled();
 
+  // 最后一张按 → 循环回第一张。
   await page.getByTestId("image-view-next").click();
-  await expect.poll(async () => (await readTabState(page)).path).toBe(
-    "/Users/test/pic-2.png",
-  );
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
   await page.getByTestId("image-view-next").click();
-  await expect.poll(async () => (await readTabState(page)).path).toBe(
-    "/Users/test/pic-10.png",
-  );
-  await expect(page.getByTestId("image-view-next")).toBeDisabled();
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-10.png");
+  await page.getByTestId("image-view-next").click();
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-1.png");
+
+  // 第一张按 ← 循环到最后一张。
+  await page.getByTestId("image-view-prev").click();
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-10.png");
   await expect(page.getByTestId("image-view-prev")).toBeEnabled();
+  await expect(page.getByTestId("image-view-next")).toBeEnabled();
+});
+
+test("键盘 ←/→ 循环：第一张 ← 到最后一张，最后一张 → 到第一张", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await focusScrollContainer(page);
+  await page.keyboard.press("ArrowLeft");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-10.png");
+  // pic-10 → pic-1 → pic-2（循环）。
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-1.png");
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
 });
 
 test("单图目录隐藏切换控件", async ({ page }) => {
@@ -1283,7 +1383,12 @@ test("单图目录隐藏切换控件", async ({ page }) => {
   await page.addInitScript(() => {
     const win = window as unknown as Record<string, any>;
     win.__biaoyue_media__ = [
-      { path: "/Users/test/only.png", name: "only.png", kind: "image", target: "" },
+      {
+        path: "/Users/test/only.png",
+        name: "only.png",
+        kind: "image",
+        target: "",
+      },
     ];
   });
   await page.addInitScript((src: string) => {
@@ -1320,13 +1425,11 @@ test("切图后（已放大/旋转/滚动）全部归零", async ({ page }) => {
   expect(before.scrollTop).toBeGreaterThan(0);
 
   await page.getByTestId("image-view-next").click();
-  await expect.poll(async () => (await readTabState(page)).path).toBe(
-    "/Users/test/pic-2.png",
-  );
-  await expect.poll(() => readScale(page)).toBe(1);
   await expect
-    .poll(async () => (await readImgBox(page)).transform)
-    .toBe("");
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
+  await expect.poll(() => readScale(page)).toBe(1);
+  await expect.poll(async () => (await readImgBox(page)).transform).toBe("");
   const after = await readScroll(page);
   expect(after.scrollLeft).toBe(0);
   expect(after.scrollTop).toBe(0);
@@ -1347,9 +1450,7 @@ async function readThumbState(page: Page): Promise<{
     const drawer = document.querySelector(
       '[data-testid="image-thumb-drawer"]',
     ) as HTMLElement | null;
-    const items = document.querySelectorAll(
-      '[data-testid="image-thumb-item"]',
-    );
+    const items = document.querySelectorAll('[data-testid="image-thumb-item"]');
     const slider = document.querySelector(
       '[data-testid="image-thumb-size"]',
     ) as HTMLInputElement | null;
@@ -1384,9 +1485,10 @@ test("缩略图抽屉：3 项、文件名可见、当前项高亮", async ({ pag
     .poll(async () =>
       page
         .getByTestId("image-thumb-item")
-        .evaluateAll((els) =>
-          els.filter((el) => el.getAttribute("data-active") === "true")
-            .length,
+        .evaluateAll(
+          (els) =>
+            els.filter((el) => el.getAttribute("data-active") === "true")
+              .length,
         ),
     )
     .toBe(1);
@@ -1421,7 +1523,9 @@ test("缩略图尺寸滑块：实时改单元格、关闭重开保持、越界�
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await expect.poll(async () => (await readThumbState(page)).sizeValue).toBe(96);
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(96);
   const minWidth = (await readThumbState(page)).cellWidth;
   expect(minWidth).toBeLessThan(before);
 
@@ -1435,7 +1539,9 @@ test("缩略图尺寸滑块：实时改单元格、关闭重开保持、越界�
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await expect.poll(async () => (await readThumbState(page)).sizeValue).toBe(240);
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(240);
   const maxWidth = (await readThumbState(page)).cellWidth;
   expect(maxWidth).toBeGreaterThan(minWidth);
 
@@ -1479,12 +1585,12 @@ test("双击缩略图切图：路径/标题更新、缩放复位、抽屉保持�
   await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
 
   await page.getByTestId("image-thumb-item").nth(1).dblclick();
-  await expect.poll(async () => (await readTabState(page)).path).toBe(
-    "/Users/test/pic-2.png",
-  );
-  await expect.poll(async () => (await readTabState(page)).title).toBe(
-    "pic-2.png",
-  );
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
+  await expect
+    .poll(async () => (await readTabState(page)).title)
+    .toBe("pic-2.png");
   await expect.poll(() => readScale(page)).toBe(1);
   await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
   const activeTitle = await page
@@ -1531,7 +1637,12 @@ test("单图目录隐藏缩略图按钮", async ({ page }) => {
   await page.addInitScript(() => {
     const win = window as unknown as Record<string, any>;
     win.__biaoyue_media__ = [
-      { path: "/Users/test/only.png", name: "only.png", kind: "image", target: "" },
+      {
+        path: "/Users/test/only.png",
+        name: "only.png",
+        kind: "image",
+        target: "",
+      },
     ];
   });
   await page.addInitScript((src: string) => {
@@ -1551,4 +1662,602 @@ test("单图目录隐藏缩略图按钮", async ({ page }) => {
   });
   await expect(page.getByTestId("image-view-thumbs")).toHaveCount(0);
   await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+});
+
+/**
+ * #2153 真机：全屏内基准宽按全屏容器重测、± 与读数同步、复位回基准、
+ * Esc 退出后尺寸不回弹放大。
+ *
+ * 修复前：pane↔fullscreen 经 createPortal 切换时子树重挂，ResizeObserver 的
+ * effect 依赖为空数组仍绑在旧节点，contentWidth 停留在窗格宽度 → 全屏基准宽
+ * 错误（读数与布局不同步），退出后按窗格基准重算又放大。
+ */
+
+async function readFullscreenImgWidth(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement;
+    return img.offsetWidth;
+  });
+}
+
+async function readFullscreenContainerWidth(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    return el.clientWidth - 32;
+  });
+}
+
+test("#2153 全屏 100%：基准宽 = min(960, 全屏容器内容宽) ±1", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+  await expect.poll(() => readScale(page)).toBe(1);
+
+  const box = await readFullscreenImgWidth(page);
+  const contentW = await readFullscreenContainerWidth(page);
+  expect(Math.abs(box - Math.min(960, contentW))).toBeLessThanOrEqual(1);
+});
+
+test("#2153 全屏内 ±：图片宽度与百分比读数同步变化", async ({ page }) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  const baseW = await readFullscreenImgWidth(page);
+  const baseScale = await readScale(page);
+
+  await page.getByTestId("image-view-zoom-in").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(baseScale);
+  const inScale = await readScale(page);
+  const inW = await readFullscreenImgWidth(page);
+  expect(Math.abs(inW - baseW * inScale)).toBeLessThanOrEqual(1);
+
+  await page.getByTestId("image-view-zoom-out").click();
+  await expect.poll(() => readScale(page)).toBeLessThan(inScale);
+  const outScale = await readScale(page);
+  const outW = await readFullscreenImgWidth(page);
+  expect(Math.abs(outW - baseW * outScale)).toBeLessThanOrEqual(1);
+});
+
+test("#2153 全屏内复位：100% 且宽度回基准", async ({ page }) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  const baseW = await readFullscreenImgWidth(page);
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(1);
+
+  // #2163：独立复位按钮已移除，点击百分比读数复位。
+  await page.getByTestId("image-view-scale").click();
+  await expect.poll(() => readScale(page)).toBe(1);
+  const after = await readFullscreenImgWidth(page);
+  expect(Math.abs(after - baseW)).toBeLessThanOrEqual(1);
+});
+
+test("#2153 缩放后 Esc 退出：宽度与全屏最后一帧一致（不放大）", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  // 先在窗格内缩放到 58%（真机复现路径）。
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  await page.getByTestId("image-view-zoom-out").click();
+  const paneScale = await readScale(page);
+
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  // 全屏内放大两档，记录最后一帧尺寸与读数。
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(paneScale);
+  const lastScale = await readScale(page);
+  const lastW = await readFullscreenImgWidth(page);
+
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(false);
+
+  // 退出后：读数保持，宽度与全屏最后一帧一致（不得放大）。
+  expect(await readScale(page)).toBe(lastScale);
+  const afterW = await readFullscreenImgWidth(page);
+  expect(Math.abs(afterW - lastW)).toBeLessThanOrEqual(1);
+});
+
+/**
+ * #2155 免聚焦键盘 / 缩略图单击 / 外点关闭 / 抽屉高度与滑块。
+ */
+
+async function readDrawerGeometry(page: Page): Promise<{
+  drawerHeight: number;
+  sliderRect: { x: number; y: number; w: number; h: number };
+  gridScroll: { scrollHeight: number; clientHeight: number };
+  viewportH: number;
+}> {
+  return page.evaluate(() => {
+    const drawer = document.querySelector(
+      '[data-testid="image-thumb-drawer"]',
+    ) as HTMLElement;
+    const slider = document.querySelector(
+      '[data-testid="image-thumb-size"]',
+    ) as HTMLElement;
+    const grid = drawer?.querySelector(".image-thumb-grid") as
+      HTMLElement | undefined;
+    const sr = slider?.getBoundingClientRect();
+    return {
+      drawerHeight: drawer ? drawer.getBoundingClientRect().height : 0,
+      sliderRect: sr
+        ? { x: sr.x, y: sr.y, w: sr.width, h: sr.height }
+        : { x: 0, y: 0, w: 0, h: 0 },
+      gridScroll: grid
+        ? { scrollHeight: grid.scrollHeight, clientHeight: grid.clientHeight }
+        : { scrollHeight: 0, clientHeight: 0 },
+      viewportH: window.innerHeight,
+    };
+  });
+}
+
+test("#2155 只激活图片页签、不点图片：→ 切图、标题变化；↑/↓ 平移", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  // 不点击图片本体，直接按 →（旧版焦点在编辑器，此键被吞）。
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
+  await expect
+    .poll(async () => (await readTabState(page)).title)
+    .toBe("pic-2.png");
+
+  // ↑/↓ 平移：放大到溢出（滚轮在页面背景派发，不依赖指针位置）。
+  for (let i = 0; i < 12; i += 1) {
+    await page.getByTestId("image-view-zoom-in").click();
+  }
+  await expect
+    .poll(async () => {
+      const s = await readScroll(page);
+      return s.scrollWidth - s.clientWidth;
+    })
+    .toBeGreaterThan(0);
+  const before = await readScroll(page);
+  const maxLeft = before.scrollWidth - before.clientWidth;
+  expect(maxLeft).toBeGreaterThan(0);
+  await page.keyboard.press("ArrowDown");
+  const after = await readScroll(page);
+  expect(after.scrollTop).toBeCloseTo(
+    Math.min(48, after.scrollHeight - after.clientHeight),
+    0,
+  );
+});
+
+test("#2155 搜索框聚焦时按 → 不切图（输入态保护）", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.evaluate(() => {
+    const win = window as unknown as BridgeWindow;
+    win.__biaoyue_store__.getState().setScene("grid");
+  });
+  const search = page.getByTestId("grid-search");
+  await search.waitFor({ timeout: 5000, state: "visible" });
+  await search.focus();
+  await page.keyboard.press("ArrowRight");
+  expect((await readTabState(page)).path).toBe("/Users/test/pic-1.png");
+  await page.keyboard.press("ArrowLeft");
+  expect((await readTabState(page)).path).toBe("/Users/test/pic-1.png");
+});
+
+test("#2155 缩略图单击切图；点图片区域关抽屉且不切图；关闭后 → 立即可用", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  // 单击（非双击）切图。
+  await page.getByTestId("image-thumb-item").nth(1).click();
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  // 点图片区域（抽屉外）关抽屉，且不切图。
+  const imgBox = (await page.getByTestId("image-preview-img").boundingBox())!;
+  await page.mouse.click(imgBox.x + 8, imgBox.y + 8);
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+  expect((await readTabState(page)).path).toBe("/Users/test/pic-2.png");
+
+  // 关闭后无需再点图片，→ 直接切图。
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-10.png");
+});
+
+test("#2155 全屏内：单击缩略图切图且保持全屏；点背景关抽屉不退全屏", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  await page.getByTestId("image-thumb-item").nth(1).click();
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
+  expect((await readFullscreenState(page)).active).toBe(true);
+
+  // 点背景（抽屉外）关抽屉，不退出全屏。
+  await page.mouse.click(2, 2);
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+  expect((await readFullscreenState(page)).active).toBe(true);
+});
+
+test("#2155 尺寸 240：抽屉高 > 40vh、滑块在视口内、网格可滚", async ({
+  page,
+}) => {
+  await openImageInDir(page, "m-01.png", IMG, MANY_DIR_IMAGES);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const slider = page.getByTestId("image-thumb-size");
+  await slider.evaluate((el) => {
+    const input = el as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(input, "240");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(240);
+
+  const geo = await readDrawerGeometry(page);
+  expect(geo.drawerHeight).toBeGreaterThan(geo.viewportH * 0.4);
+  expect(geo.sliderRect.y).toBeGreaterThanOrEqual(0);
+  expect(geo.sliderRect.y + geo.sliderRect.h).toBeLessThanOrEqual(
+    geo.viewportH + 1,
+  );
+  expect(geo.gridScroll.scrollHeight).toBeGreaterThan(
+    geo.gridScroll.clientHeight,
+  );
+});
+
+/**
+ * #2158 缩略图抽屉打磨：尺寸条固定底部、置灰/hover 高亮、顶部裁切、
+ * 循环切换、抽屉内 ↑/↓ 按行。
+ */
+
+async function readSliderBox(page: Page): Promise<{
+  top: number;
+  height: number;
+  accent: string;
+}> {
+  return page.evaluate(() => {
+    const slider = document.querySelector(
+      '[data-testid="image-thumb-size"]',
+    ) as HTMLElement;
+    const r = slider.getBoundingClientRect();
+    return {
+      top: r.top,
+      height: r.height,
+      accent: getComputedStyle(slider).accentColor,
+    };
+  });
+}
+
+async function setThumbSize(page: Page, value: string): Promise<void> {
+  await page.getByTestId("image-thumb-size").evaluate((el, v) => {
+    const input = el as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(input, v);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+}
+
+test("#2158 尺寸 96→240：尺寸条 top 不变（±1）、高度 28（±1）", async ({
+  page,
+}) => {
+  await openImageInDir(page, "m-01.png", IMG, MANY_DIR_IMAGES);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  await setThumbSize(page, "96");
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(96);
+  const at96 = await readSliderBox(page);
+
+  await setThumbSize(page, "240");
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(240);
+  const at240 = await readSliderBox(page);
+
+  expect(Math.abs(at240.top - at96.top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(at240.height - 28)).toBeLessThanOrEqual(1);
+  expect(Math.abs(at96.height - 28)).toBeLessThanOrEqual(1);
+});
+
+test("#2158 尺寸条默认置灰、hover 高亮（computed accent-color）", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const slider = page.getByTestId("image-thumb-size");
+  const before = await readSliderBox(page);
+  const box = (await slider.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect
+    .poll(async () => (await readSliderBox(page)).accent)
+    .not.toBe(before.accent);
+
+  const hovered = await readSliderBox(page);
+  expect(hovered.accent).not.toBe(before.accent);
+});
+
+test("#2158 缩略图 object-position 为 top", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  const pos = await page
+    .getByTestId("image-thumb-item")
+    .first()
+    .locator("img")
+    .evaluate((el) => getComputedStyle(el).objectPosition);
+  // computed 形如 "50% 0%"：垂直分量 0% 即顶部对齐。
+  expect(pos.endsWith("0%")).toBe(true);
+});
+
+test("#2158 抽屉内 ↑/↓ 按行切换：2 列时 ±2，边界不越界", async ({ page }) => {
+  await openImageInDir(page, "m-01.png", IMG, MANY_DIR_IMAGES);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  // 缩到最小，让网格在视口内呈 2 列。
+  await setThumbSize(page, "96");
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(96);
+
+  const readActive = (): Promise<string> =>
+    page
+      .getByTestId("image-thumb-item")
+      .evaluateAll(
+        (els) =>
+          els
+            .find((el) => el.getAttribute("data-active") === "true")
+            ?.getAttribute("title") ?? "",
+      );
+
+  // 实测网格列数（与实现同一公式：floor((clientWidth + gap) / (thumbSize + gap))）。
+  const cols = await page.evaluate(() => {
+    const grid = document.querySelector(
+      '[data-testid="image-thumb-drawer"] > div',
+    ) as HTMLElement;
+    return Math.max(1, Math.floor((grid.clientWidth + 8) / (96 + 8)));
+  });
+  expect(cols).toBeGreaterThanOrEqual(2);
+  const nameAt = (i: number): string =>
+    `m-${String(i + 1).padStart(2, "0")}.png`;
+
+  // 初始 m-01（索引 0）。↓ 应到同列下一行（索引 +列数）。
+  await page.keyboard.press("ArrowDown");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe(`/Users/test/${nameAt(cols)}`);
+
+  await page.keyboard.press("ArrowUp");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/m-01.png");
+
+  // 首行 ↑ 不越界（仍 m-01）。
+  await page.keyboard.press("ArrowUp");
+  expect((await readTabState(page)).path).toBe("/Users/test/m-01.png");
+
+  // 走到末行后 ↓ 不越界。
+  for (let i = 0; i < 20; i += 1) {
+    await page.keyboard.press("ArrowDown");
+  }
+  expect((await readTabState(page)).path).toBe("/Users/test/m-14.png");
+  expect(await readActive()).toBe("m-14.png");
+});
+
+test("#2158 抽屉关闭时 ↑/↓ 仍平移", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+
+  await zoomToOverflow(page);
+  await focusScrollContainer(page);
+  const before = await readScroll(page);
+  await page.keyboard.press("ArrowDown");
+  const after = await readScroll(page);
+  expect(after.scrollTop).toBeCloseTo(before.scrollTop + 48, 0);
+});
+
+/**
+ * #2162 全屏内缩放监听绑旧容器：pane↔fullscreen 经 createPortal 重挂子树后，
+ * wheel/gesture 的 effect 未依赖 fullscreen，监听仍绑旧节点 → 全屏内
+ * Ctrl+滚轮与捏合全部失灵（工具条 ± 正常）。修复：依赖加 fullscreen。
+ */
+
+test("#2162 全屏内 Ctrl+滚轮：倍率变化", async ({ page }) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  const before = await readScale(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await expect.poll(() => readScale(page)).toBeGreaterThan(before);
+  await page.screenshot({ path: path.join(ART, "50-fs-wheel.png") });
+});
+
+test("#2162 全屏内捏合：gesturechange 期间 transform 变化、end 提交倍率", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  await page.waitForTimeout(50);
+  const during = await readImgBox(page);
+  expect(during.transform).toContain("scale(1.5)");
+  await dispatchGesture(page, "gestureend", 1.5);
+  await expect.poll(() => readScale(page)).toBeCloseTo(1.5, 2);
+  await page.screenshot({ path: path.join(ART, "51-fs-pinch.png") });
+});
+
+test("#2162 退出全屏回 pane：Ctrl+滚轮与捏合仍有效", async ({ page }) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(false);
+
+  const before = await readScale(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await expect.poll(() => readScale(page)).toBeGreaterThan(before);
+  const afterWheel = await readScale(page);
+
+  // 捏合绝对倍率 = 手势开始时倍率 × change.scale（真机语义）。
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  await dispatchGesture(page, "gestureend", 1.5);
+  await expect.poll(() => readScale(page)).toBeCloseTo(afterWheel * 1.5, 2);
+});
+
+test("#2162/#2167 尺寸条默认 opacity ≈0.2，hover ≈1", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const bar = page.locator(".image-thumb-size-bar");
+  await expect(bar).toBeVisible();
+  const slider = page.getByTestId("image-thumb-size");
+  const readOpacity = (): Promise<number> =>
+    slider.evaluate((el) => Number(getComputedStyle(el).opacity));
+
+  // 指针移到别处，确保非 hover。
+  await page.mouse.move(2, 2);
+  await expect
+    .poll(async () => Math.abs((await readOpacity()) - 0.2))
+    .toBeLessThanOrEqual(0.05);
+
+  const box = (await bar.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(readOpacity).toBeCloseTo(1, 2);
+  await page.screenshot({ path: path.join(ART, "52-thumb-size-opacity.png") });
+});
+
+test("#2167 尺寸条：无「尺寸」文字、存在 svg 图标", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const bar = page.locator(".image-thumb-size-bar");
+  await expect(bar).toBeVisible();
+  await expect(bar).not.toContainText("尺寸");
+  await expect(bar.locator("svg[data-icon='SearchOutlined']")).toHaveCount(1);
+  await expect(page.getByTestId("image-thumb-size")).toBeVisible();
+});
+
+test("#2169 尺寸条：放大镜图标 + 滑块 100px + 内容居中", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const bar = page.locator(".image-thumb-size-bar");
+  await expect(bar).toBeVisible();
+  await expect(bar.locator("svg[data-icon='SearchOutlined']")).toHaveCount(1);
+  expect(await bar.locator("svg").count()).toBeGreaterThanOrEqual(1);
+
+  const slider = page.getByTestId("image-thumb-size");
+  const w = await slider.evaluate((el) => el.getBoundingClientRect().width);
+  expect(Math.abs(w - 100)).toBeLessThanOrEqual(1);
+
+  // 尺寸条内容（图标 + 滑块 + 数值）整体相对抽屉水平居中。
+  const geo = await page.evaluate(() => {
+    const drawer = document.querySelector(
+      '[data-testid="image-thumb-drawer"]',
+    ) as HTMLElement;
+    const barEl = document.querySelector(".image-thumb-size-bar") as HTMLElement;
+    const kids = Array.from(barEl.children) as HTMLElement[];
+    const dr = drawer.getBoundingClientRect();
+    const first = kids[0].getBoundingClientRect();
+    const last = kids[kids.length - 1].getBoundingClientRect();
+    return {
+      contentCenter: (first.left + last.right) / 2,
+      drawerCenter: dr.left + dr.width / 2,
+    };
+  });
+  expect(Math.abs(geo.contentCenter - geo.drawerCenter)).toBeLessThanOrEqual(2);
 });
