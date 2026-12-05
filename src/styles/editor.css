@@ -2701,6 +2701,8 @@ html[data-tab-drag="true"] body * {
   background: var(--app-accent);
   border-radius: 50%;
   box-shadow: 0 1px 4px color-mix(in srgb, var(--app-accent) 45%, transparent);
+  /* 插入线长度由 table.ts 按表格高/宽内联覆盖；此处给 token 门禁 B 一个定义。 */
+  --line-length: 0px;
   opacity: 0.55;
   pointer-events: auto;
   transition:
