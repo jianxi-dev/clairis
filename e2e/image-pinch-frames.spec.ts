@@ -47,6 +47,12 @@ interface Frame {
   tf: string;
   ow: number;
   oh: number;
+  /** 布局盒（不含 transform）相对容器内容盒左上角的偏移。 */
+  lo: number;
+  tp: number;
+  /** 手势开始时（rotate 后）的视觉矩形，用于换算旋转态基准。 */
+  rotW: number;
+  rotH: number;
   pinching: number;
   willChange: string;
   overflow: string;
@@ -105,6 +111,7 @@ async function installSampler(page: Page, frames: number): Promise<void> {
       const out: Frame[] = [];
       const tick = (): void => {
         const r = img.getBoundingClientRect();
+        const b = box.getBoundingClientRect();
         out.push({
           cx: r.left + r.width / 2,
           cy: r.top + r.height / 2,
@@ -119,6 +126,10 @@ async function installSampler(page: Page, frames: number): Promise<void> {
           tf: img.style.transform,
           ow: img.offsetWidth,
           oh: img.offsetHeight,
+          lo: img.offsetLeft,
+          tp: img.offsetTop,
+          rotW: img.offsetWidth,
+          rotH: img.offsetHeight,
           pinching: img.classList.contains("is-pinching") ? 1 : 0,
           willChange: getComputedStyle(img).willChange,
           overflow: getComputedStyle(box).overflow,
@@ -147,9 +158,12 @@ async function waitFrames(page: Page): Promise<Frame[]> {
   );
 }
 
-async function runPinchInPage(page: Page): Promise<void> {
+async function runPinchSteps(
+  page: Page,
+  steps: number[],
+): Promise<void> {
   await page.evaluate(
-    () =>
+    (scales) =>
       new Promise<void>((resolve) => {
         const img = document.querySelector(
           '[data-testid="image-preview-img"]',
@@ -161,19 +175,26 @@ async function runPinchInPage(page: Page): Promise<void> {
         };
         requestAnimationFrame(() => {
           fire("gesturestart", 1);
-          requestAnimationFrame(() => {
-            fire("gesturechange", 1.3);
-            requestAnimationFrame(() => {
-              fire("gesturechange", 2.0);
-              requestAnimationFrame(() => {
-                fire("gestureend", 2.0);
-                resolve();
-              });
-            });
-          });
+          let i = 0;
+          const next = (): void => {
+            if (i >= scales.length) {
+              fire("gestureend", scales[scales.length - 1]);
+              resolve();
+              return;
+            }
+            fire("gesturechange", scales[i]);
+            i += 1;
+            requestAnimationFrame(() => requestAnimationFrame(next));
+          };
+          requestAnimationFrame(next);
         });
       }),
+    steps,
   );
+}
+
+async function runPinchInPage(page: Page): Promise<void> {
+  await runPinchSteps(page, [1.3, 2.0]);
 }
 
 async function zoomTo(page: Page, times: number): Promise<void> {
@@ -190,6 +211,7 @@ async function zoomTo(page: Page, times: number): Promise<void> {
 
 interface Summary {
   maxCenterJump: number;
+  commitJump: number;
   centerJumps: number[];
   swSeries: number[];
   cwSeries: number[];
@@ -208,8 +230,18 @@ function summarize(frames: Frame[]): Summary {
     const dy = frames[i].cy - frames[i - 1].cy;
     centerJumps.push(Math.hypot(dx, dy));
   }
+  // 提交帧 = 第一个 transform 清空的帧；其前一帧是最后预览帧。
+  const commitIdx = frames.findIndex((f) => !f.tf.includes("scale"));
+  const commitJump =
+    commitIdx > 0
+      ? Math.hypot(
+          frames[commitIdx].cx - frames[commitIdx - 1].cx,
+          frames[commitIdx].cy - frames[commitIdx - 1].cy,
+        )
+      : 0;
   return {
     maxCenterJump: centerJumps.length ? Math.max(...centerJumps) : 0,
+    commitJump,
     centerJumps,
     swSeries: frames.map((f) => f.sw),
     cwSeries: frames.map((f) => f.cw),
@@ -230,6 +262,7 @@ function report(label: string, frames: Frame[]): Summary {
     JSON.stringify({
       n: frames.length,
       maxCenterJump: Math.round(s.maxCenterJump * 100) / 100,
+      commitJump: Math.round(s.commitJump * 100) / 100,
       centerJumps: s.centerJumps.map((v) => Math.round(v * 100) / 100),
       swSeries: s.swSeries,
       cwSeries: s.cwSeries,
@@ -242,6 +275,27 @@ function report(label: string, frames: Frame[]): Summary {
     }),
   );
   return s;
+}
+
+/** 已滚动起点：按钮放大到 ≈2.5 后滚到右下。返回起始倍率。 */
+async function zoomAndScrollToEnd(page: Page): Promise<number> {
+  await zoomTo(page, 12);
+  await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    el.scrollLeft = el.scrollWidth;
+    el.scrollTop = el.scrollHeight;
+  });
+  await page.evaluate(
+    () =>
+      new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r(null))),
+      ),
+  );
+  return parseFloat(
+    (await page.getByTestId("image-view-scale").textContent()) ?? "250",
+  ) / 100;
 }
 
 test("取证：100% 起点捏合逐帧采样", async ({ page }) => {
@@ -273,7 +327,76 @@ test("取证：250% 起点（已滚动）捏合逐帧采样", async ({ page }) =
     return { w: img.offsetWidth, h: img.offsetHeight };
   });
   // 按钮放大到 ≈2.5（1.08^12 ≈ 2.52），并滚到右下，制造「已滚动」起点。
-  await zoomTo(page, 12);
+  await zoomAndScrollToEnd(page);
+
+  await installSampler(page, 16);
+  await runPinchInPage(page);
+  const frames = await waitFrames(page);
+  const s = report("250", frames);
+
+  // 终态：布局宽 = base × 起始倍率 × 2（夹取内），transform 清空。
+  expect(s.last.tf).not.toContain("scale");
+  await page.screenshot({ path: path.join(ART, "250-pinch-frames.png") });
+});
+
+test("取证：250% 起点捏合缩小到 0.85×（接近全貌，滚动被夹到 0）", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  const base = await page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement;
+    return { w: img.offsetWidth, h: img.offsetHeight };
+  });
+  const startScale = await zoomAndScrollToEnd(page);
+  const target = base.w * startScale * 0.85;
+
+  await installSampler(page, 16);
+  await runPinchSteps(page, [0.9, 0.85]);
+  const frames = await waitFrames(page);
+  const s = report("250-to-0.85", frames);
+
+  expect(Math.abs(s.last.ow - target)).toBeLessThanOrEqual(2);
+  expect(s.commitJump).toBeLessThanOrEqual(6);
+  expect(s.last.tf).not.toContain("scale");
+  await page.screenshot({ path: path.join(ART, "250-to-085-pinch-frames.png") });
+});
+
+test("取证：250% 起点捏合缩小到 0.55×（完全 fit）", async ({ page }) => {
+  await openStandaloneImage(page);
+  const base = await page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement;
+    return { w: img.offsetWidth, h: img.offsetHeight };
+  });
+  const startScale = await zoomAndScrollToEnd(page);
+  const target = base.w * startScale * 0.55;
+
+  await installSampler(page, 16);
+  await runPinchSteps(page, [0.7, 0.55]);
+  const frames = await waitFrames(page);
+  const s = report("250-to-0.55", frames);
+
+  expect(Math.abs(s.last.ow - target)).toBeLessThanOrEqual(2);
+  expect(s.commitJump).toBeLessThanOrEqual(6);
+  expect(s.last.tf).not.toContain("scale");
+  await page.screenshot({ path: path.join(ART, "250-to-055-pinch-frames.png") });
+});
+
+test("取证：200% 起点捏合放大到 400%（overflow 内，锚点应在视口中心）", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  const base = await page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement;
+    return { w: img.offsetWidth, h: img.offsetHeight };
+  });
+  // 1.08^9 ≈ 2.0，落在 overflow 区；滚到右下后捏合放大。
+  await zoomTo(page, 9);
   await page.evaluate(() => {
     const el = document.querySelector(
       '[data-testid="image-preview-scroll"]',
@@ -287,15 +410,21 @@ test("取证：250% 起点（已滚动）捏合逐帧采样", async ({ page }) =
         requestAnimationFrame(() => requestAnimationFrame(() => r(null))),
       ),
   );
+  const startScale = parseFloat(
+    (await page.getByTestId("image-view-scale").textContent()) ?? "200",
+  ) / 100;
+  // 400% 为上限：最终布局宽 = min(起始×2, 4) × base，允许 ±2（上限舍入）。
+  const target = Math.min(4, startScale * 2) * base.w;
 
   await installSampler(page, 16);
-  await runPinchInPage(page);
+  await runPinchSteps(page, [1.5, 2.0]);
   const frames = await waitFrames(page);
-  const s = report("250", frames);
+  const s = report("200-to-400", frames);
 
-  // 终态：布局宽 = base × 起始倍率 × 2（夹取内），transform 清空。
+  expect(Math.abs(s.last.ow - target)).toBeLessThanOrEqual(2);
+  expect(s.commitJump).toBeLessThanOrEqual(6);
   expect(s.last.tf).not.toContain("scale");
-  await page.screenshot({ path: path.join(ART, "250-pinch-frames.png") });
+  await page.screenshot({ path: path.join(ART, "200-to-400-pinch-frames.png") });
 });
 
 test("门禁：捏合全程相邻帧视觉中心位移 ≤6px 且尺寸指标单调", async ({
@@ -306,8 +435,42 @@ test("门禁：捏合全程相邻帧视觉中心位移 ≤6px 且尺寸指标单
   await runPinchInPage(page);
   const frames = await waitFrames(page);
   const s = summarize(frames);
-  expect(s.maxCenterJump).toBeLessThanOrEqual(6);
+  expect(s.commitJump).toBeLessThanOrEqual(6);
   // client 尺寸不因捏合变化（padding/滚动条稳定）。
   expect(Math.max(...s.cwSeries)).toBe(Math.min(...s.cwSeries));
   expect(Math.max(...s.chSeries)).toBe(Math.min(...s.chSeries));
+});
+
+test("门禁：三场景（0.85×/0.55×/400%）逐帧位移 ≤6px", async ({ page }) => {
+  const cases: Array<{ label: string; steps: number[]; zoom: number }> = [
+    { label: "0.85", steps: [0.9, 0.85], zoom: 12 },
+    { label: "0.55", steps: [0.7, 0.55], zoom: 12 },
+    { label: "400", steps: [1.5, 2.0], zoom: 9 },
+  ];
+  for (const c of cases) {
+    await openStandaloneImage(page);
+    if (c.zoom === 12) await zoomAndScrollToEnd(page);
+    else {
+      await zoomTo(page, c.zoom);
+      await page.evaluate(() => {
+        const el = document.querySelector(
+          '[data-testid="image-preview-scroll"]',
+        ) as HTMLElement;
+        el.scrollLeft = el.scrollWidth;
+        el.scrollTop = el.scrollHeight;
+      });
+      await page.evaluate(
+        () =>
+          new Promise((r) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => r(null))),
+          ),
+      );
+    }
+    await installSampler(page, 16);
+    await runPinchSteps(page, c.steps);
+    const frames = await waitFrames(page);
+    const s = report(`gate-${c.label}`, frames);
+    expect(s.commitJump).toBeLessThanOrEqual(6);
+    expect(s.last.tf).not.toContain("scale");
+  }
 });

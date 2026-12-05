@@ -793,6 +793,79 @@ function rotatedSize(
     : { width: height, height: width };
 }
 
+interface PinchTarget {
+  newW: number;
+  newH: number;
+  left: number;
+  top: number;
+  scrollLeft: number;
+  scrollTop: number;
+  r: number;
+  tx: number;
+  ty: number;
+}
+
+/**
+ * 捏合单一数据源：由「手势开始时的布局几何 + 目标倍率」算出提交后的布局几何
+ * 与预览 transform。预览（gesturechange）与提交（gestureend）共用本函数，
+ * 保证预览视觉几何与提交后布局几何逐帧一致（含夹取与 fit/overflow 切换）。
+ *
+ * 坐标约定：left/top 为内容坐标（容器内容盒左上角为 0，padding=16）；
+ * layoutLeft/layoutTop 为手势开始时图片布局盒的内容坐标（随滚动不变）；
+ * fx/fy 为视口中心落在图片布局盒上的比例（手势开始时记录）。
+ */
+function computePinchTarget(
+  nextScale: number,
+  baseW: number,
+  baseH: number,
+  rotation: number,
+  contentW: number,
+  contentH: number,
+  clientW: number,
+  clientH: number,
+  layoutLeft: number,
+  layoutTop: number,
+  scrollLeftAtStart: number,
+  scrollTopAtStart: number,
+  fx: number,
+  fy: number,
+  imgW: number,
+): PinchTarget {
+  const sized = rotatedSize(
+    Math.round(baseW * nextScale),
+    Math.round(baseH * nextScale),
+    rotation,
+  );
+  const newW = sized.width;
+  const newH = sized.height;
+  const left = newW <= contentW ? 16 + (contentW - newW) / 2 : 16;
+  const top = newH <= contentH ? 16 + (contentH - newH) / 2 : 16;
+  const maxLeft = Math.max(0, newW + 32 - clientW);
+  const maxTop = Math.max(0, newH + 32 - clientH);
+  const scrollLeft =
+    newW <= contentW
+      ? 0
+      : clampScroll(left + fx * newW - clientW / 2, maxLeft);
+  const scrollTop =
+    newH <= contentH
+      ? 0
+      : clampScroll(top + fy * newH - clientH / 2, maxTop);
+  const r = imgW > 0 ? newW / imgW : 1;
+  const tx = left - scrollLeft - layoutLeft + scrollLeftAtStart;
+  const ty = top - scrollTop - layoutTop + scrollTopAtStart;
+  return {
+    newW,
+    newH,
+    left,
+    top,
+    scrollLeft,
+    scrollTop,
+    r,
+    tx,
+    ty,
+  };
+}
+
 function zoomProbeEnabled(): boolean {
   if (!import.meta.env.DEV) return false;
   try {
@@ -901,6 +974,25 @@ function ImagePreview({ filePath }: { filePath: string }) {
   const gesturePendingScaleRef = useRef(1);
   const gestureActiveRef = useRef(false);
   const gestureCleanupRef = useRef(false);
+  // 手势开始时的布局几何（内容坐标）与视口中心锚点；预览与提交共用。
+  const gestureGeoRef = useRef<{
+    baseW: number;
+    baseH: number;
+    rotation: number;
+    contentW: number;
+    contentH: number;
+    clientW: number;
+    clientH: number;
+    layoutLeft: number;
+    layoutTop: number;
+    scrollLeftAtStart: number;
+    scrollTopAtStart: number;
+    fx: number;
+    fy: number;
+    imgW: number;
+  } | null>(null);
+  const gestureTargetRef = useRef<PinchTarget | null>(null);
+  const gestureCommitTargetRef = useRef<PinchTarget | null>(null);
   // #2129：滚轮逐事件重排 → 同帧只提交一次（pending 倍率 + rAF 合并）。
   const wheelRafRef = useRef<number | null>(null);
   const wheelPendingFactorRef = useRef(1);
@@ -973,7 +1065,7 @@ function ImagePreview({ filePath }: { filePath: string }) {
   } | null>(null);
 
   const applyScale = useCallback(
-    (nextScale: number, previewRect?: DOMRect): void => {
+    (nextScale: number): void => {
       const clamped = clampViewerScale(nextScale);
       const stage = containerRef.current;
       const img = imgRef.current;
@@ -985,28 +1077,12 @@ function ImagePreview({ filePath }: { filePath: string }) {
       const imgW = img.offsetWidth;
       const imgH = img.offsetHeight;
       if (imgW > 0 && imgH > 0) {
-        // #2137：捏合提交时预览态用 transform 撑大，布局盒仍是旧尺寸。此时若按
-        // 旧 offsetLeft/offsetWidth 反推锚点，useLayoutEffect 里新布局的
-        // offsetLeft/offsetWidth 已变，补偿会把图片中心推离预览位置（已滚动
-        // 起点跳 ~448px）。改用预览视觉矩形相对容器视口算比例，与最终布局
-        // 的几何关系一致。
-        if (previewRect) {
-          const stageRect = stage.getBoundingClientRect();
-          const fx =
-            (stageRect.left + stage.clientWidth / 2 - previewRect.left) /
-            previewRect.width;
-          const fy =
-            (stageRect.top + stage.clientHeight / 2 - previewRect.top) /
-            previewRect.height;
-          zoomAnchorRef.current = { fx, fy, imgW, imgH };
-        } else {
-          zoomAnchorRef.current = {
-            fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
-            fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / imgH,
-            imgW,
-            imgH,
-          };
-        }
+        zoomAnchorRef.current = {
+          fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
+          fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / imgH,
+          imgW,
+          imgH,
+        };
       } else {
         zoomAnchorRef.current = null;
       }
@@ -1026,8 +1102,15 @@ function ImagePreview({ filePath }: { filePath: string }) {
     if (gestureCleanupRef.current) {
       gestureCleanupRef.current = false;
       img.style.transform = "";
+      img.style.transformOrigin = "";
       img.classList.remove(IMAGE_VIEW_PINCHING_CLASS);
       setPinching(false);
+    }
+    const commitTarget = gestureCommitTargetRef.current;
+    gestureCommitTargetRef.current = null;
+    if (commitTarget) {
+      stage.scrollLeft = commitTarget.scrollLeft;
+      stage.scrollTop = commitTarget.scrollTop;
     }
     const anchor = zoomAnchorRef.current;
     zoomAnchorRef.current = null;
@@ -1091,12 +1174,14 @@ function ImagePreview({ filePath }: { filePath: string }) {
       cancelAnimationFrame(gestureRafRef.current);
       gestureRafRef.current = null;
     }
-    const img = imgRef.current;
-    const previewRect = img ? img.getBoundingClientRect() : undefined;
+    const target = gestureTargetRef.current;
     const nextScale = clampViewerScale(gesturePendingScaleRef.current);
     gesturePendingScaleRef.current = 1;
-    applyScale(nextScale, previewRect);
-  }, [applyScale]);
+    gestureCommitTargetRef.current = target;
+    gestureGeoRef.current = null;
+    setScale(nextScale);
+    beginZoomProbe(nextScale);
+  }, [beginZoomProbe]);
 
   // Ctrl/⌘+滚轮缩放；普通滚轮不拦截（滚动）。手势只作用于本页签容器。
   useEffect(() => {
@@ -1122,11 +1207,37 @@ function ImagePreview({ filePath }: { filePath: string }) {
     const onGestureStart = (event: Event): void => {
       if (!isInside(event.target)) return;
       event.preventDefault();
+      const stage = containerRef.current;
+      const img = imgRef.current;
       gestureStartScaleRef.current = scaleRef.current;
       gestureActiveRef.current = true;
       gesturePendingScaleRef.current = scaleRef.current;
-      const img = imgRef.current;
-      if (img) img.classList.add(IMAGE_VIEW_PINCHING_CLASS);
+      if (stage && img && img.offsetWidth > 0 && img.offsetHeight > 0) {
+        const contentW = stage.clientWidth - 32;
+        const contentH = stage.clientHeight - 32;
+        gestureGeoRef.current = {
+          baseW: baseWidth,
+          baseH: baseHeight,
+          rotation: rotationRef.current,
+          contentW,
+          contentH,
+          clientW: stage.clientWidth,
+          clientH: stage.clientHeight,
+          layoutLeft: img.offsetLeft,
+          layoutTop: img.offsetTop,
+          scrollLeftAtStart: stage.scrollLeft,
+          scrollTopAtStart: stage.scrollTop,
+          fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / img.offsetWidth,
+          fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / img.offsetHeight,
+          imgW: img.offsetWidth,
+        };
+      } else {
+        gestureGeoRef.current = null;
+      }
+      if (img) {
+        img.classList.add(IMAGE_VIEW_PINCHING_CLASS);
+        img.style.transformOrigin = "0 0";
+      }
       setPinching(true);
     };
     const onGestureChange = (event: Event): void => {
@@ -1140,13 +1251,27 @@ function ImagePreview({ filePath }: { filePath: string }) {
       gestureRafRef.current = requestAnimationFrame(() => {
         gestureRafRef.current = null;
         const img = imgRef.current;
-        if (!img) return;
-        // 布局本身已是 baseW × 当前倍率，transform 只能写相对当前布局的因子，
-        // 否则手势开始时倍率 ≠ 1 会二次放大（见 #2116）。分母为 0 时退化为 1。
-        const startScale = gestureStartScaleRef.current || 1;
-        img.style.transform = `rotate(${rotationRef.current}deg) scale(${
-          gesturePendingScaleRef.current / startScale
-        })`;
+        const geo = gestureGeoRef.current;
+        if (!img || !geo) return;
+        const target = computePinchTarget(
+          gesturePendingScaleRef.current,
+          geo.baseW,
+          geo.baseH,
+          geo.rotation,
+          geo.contentW,
+          geo.contentH,
+          geo.clientW,
+          geo.clientH,
+          geo.layoutLeft,
+          geo.layoutTop,
+          geo.scrollLeftAtStart,
+          geo.scrollTopAtStart,
+          geo.fx,
+          geo.fy,
+          geo.imgW,
+        );
+        gestureTargetRef.current = target;
+        img.style.transform = `translate(${target.tx}px, ${target.ty}px) scale(${target.r}) rotate(${geo.rotation}deg)`;
       });
     };
     const onGestureEnd = (event: Event): void => {
@@ -1172,7 +1297,7 @@ function ImagePreview({ filePath }: { filePath: string }) {
         wheelRafRef.current = null;
       }
     };
-  }, [applyScale, commitGesture]);
+  }, [applyScale, commitGesture, baseWidth, baseHeight]);
 
   const rotateBy = useCallback((delta: number) => {
     setRotation((prev) => (((prev + delta) % 360) + 360) % 360);
