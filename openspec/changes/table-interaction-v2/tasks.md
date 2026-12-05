@@ -6,21 +6,21 @@
 
 ## 1. 视觉与几何
 
-- [ ] 1.1 `[change=table-interaction-v2/1.1]` 行纵向居中 + 整表宽度对齐正文
+- [x] 1.1 `[change=table-interaction-v2/1.1]` 行纵向居中 + 整表宽度对齐正文
   - 用户可见：所有行内容上下居中；编辑态与预览态表格左右缘与正文文本列对齐
   - `.cm-table th/td { vertical-align: middle }`；`.cm-table-wrap` 水平内缩去掉（保留顶部 28/底部 12）；表格 `width:100%`；pin/条溢出可见、不出滚动条
   - e2e：`vertical-align` = middle；编辑/预览表格左右缘与 `.cm-line`/正文列左右缘差 ≤1px；零滚动条
   - **数据面**: 无
   - **视觉锚点**: `design-system:§5;ledger:表格边界 pin 与列宽`
 
-- [ ] 1.2 `[change=table-interaction-v2/1.2]` 插入 pin 改 Quiet 蓝色圆形 +
+- [x] 1.2 `[change=table-interaction-v2/1.2]` 插入 pin 改 Quiet 蓝色圆形 +
   - 用户可见：悬停表格边缘出现 20px 主色圆形「+」；悬停时 2px 主色线贯穿该边界（列竖线/行横线）
   - pin 圆形 + `::before` 白色 +；`--line-length` 内联为 totalHeight/totalWidth；hover 24×24；线 2px 主色
   - e2e：pin 为圆形、含 `+`、hover 放大；列线高 ≈ 表格高、行线宽 ≈ 表格宽；离开隐藏
   - **数据面**: 无
   - **视觉锚点**: `design-system:§6;ledger:表格边界 pin 与列宽`
 
-- [ ] 1.3 `[change=table-interaction-v2/1.3]` 列宽悬停高亮边框
+- [x] 1.3 `[change=table-interaction-v2/1.3]` 列宽悬停高亮边框
   - 用户可见：指针移到列边界，出现 2px 主色高亮线
   - `.cm-table-resize::after` 2px accent、height 100%、居中、opacity 0→hover 1
   - e2e：hover 热区后计算 `opacity`/背景为 accent；离开消失
