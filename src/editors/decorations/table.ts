@@ -375,30 +375,179 @@ export function evenColumnWidths(count: number, total: number): number[] {
   );
 }
 
+/** CJK 全角字符（含扩展 A / 兼容区）计 2 个显示单元，其余计 1。 */
+const CJK_CHAR_RE = /[\u2e80-\u9fff\uf900-\ufaff]/;
+
 /**
- * 无列宽注释时按内容估算列宽：CJK 计 2、ASCII 计 1，取每列最宽单元格，
- * 再按比例分 100%，并带最小占比（避免短列被压成一字符宽导致竖排换行）。
+ * 单元格**可见文本**：剥掉外层 `mdb-bg-*` 背景 span，再去掉行内 markdown / HTML
+ * 标记（粗斜体删除线、行内代码、下划线、文字色 span、链接、行内公式），只留
+ * 真正占宽度的字符。`$…$` 的 tex 与 `[t](url)` 的 url 都不计入——它们渲染后
+ * 分别是公式与链接文字。
+ */
+export function cellDisplayText(text: string): string {
+  let inner = parseCellBackground(text)?.inner ?? text;
+  // 放行标签（`<u>` / `mdb-color-*` span）整段剥壳，递归到内部文本。
+  inner = inner.replace(
+    /<(u|span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)")>([\s\S]*?)<\/(?:u|span)>/g,
+    (_m, _tag, body: string) => body,
+  );
+  // 链接 `[label](url)` → label；行内公式 `$tex$` → tex。
+  inner = inner.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  inner = inner.replace(/\$([^$\n]*?)\$/g, "$1");
+  // 强调 / 删除线 / 行内代码标记。
+  inner = inner
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/_([^_]+)_/g, "$1");
+  return inner;
+}
+
+/** 单元格显示宽度（单元数）：CJK 2、ASCII 1，按可见文本计。 */
+export function measureCellWidth(text: string): number {
+  const display = cellDisplayText(text);
+  let width = 0;
+  for (const char of display) width += CJK_CHAR_RE.test(char) ? 2 : 1;
+  return width;
+}
+
+/**
+ * 无列宽注释时的默认列宽：**以最少行数为目标**分配 100%。
+ *
+ * 旧策略取每列最宽单元格再按比例分，长列被 48 单元上限压平、且完全忽略换行
+ * 行数——一张「长文本列 + 短文本列」的表会被压成高个子；某些本可压缩的短列还被
+ * 无谓撑宽。这里在每列至少 `minPct`% 的约束下，用**连续**高度模型（不取 ceil）
+ * 逐 1% 贪心加宽：某单元格在占比 `pct` 下的连续行数 = `units / max(1, pct *
+ * totalUnits / 100)`，整表高度 = 各行（表头 + 各数据行）各列连续行数最大者之和。
+ * 连续模型下长列边际恒为正、从不担当行最大的短列边际恰为 0，故预算只流向撑高
+ * 表格的长列，短列被压到 `minPct`。
+ *
+ * 某行各列并列最大（无严格最大列）时单列加宽不降该行高度，此时只在「关键列」
+ * （在某行取得行最大的列）间均衡发放剩余预算，绝不把预算匀给可压缩的短列；整表
+ * 无内容时才退化为全列均分。最终返回整数百分比，和 = 100，每列 ≥ `minPct`。
+ *
+ * `totalUnits` 近似正文内容宽的单元数（默认 130 ≈ 1080px 内容宽）。纯函数——
+ * 不碰 DOM——供 `contentColumnWidths`、`widthsAfterColumnDelete` 与单测共用。
+ */
+export function minRowsColumnWidths(
+  header: string[],
+  rows: string[][],
+  totalUnits = 130,
+): number[] {
+  const count = header.length;
+  if (count <= 0) return [];
+  if (count === 1) return [100];
+
+  const minPct = Math.min(12, Math.floor(100 / count));
+  const units = (text: string): number => measureCellWidth(text);
+
+  // 每列各单元格的显示宽度（含表头行，表头与正文同权）。
+  const columnUnits: number[][] = [];
+  for (let col = 0; col < count; col += 1) {
+    const list = [units(header[col] ?? "")];
+    for (const row of rows) list.push(units(row[col] ?? ""));
+    columnUnits.push(list);
+  }
+
+  // 连续行数（不取 ceil）：贪心按它的边际选列。长列边际恒正；从不成为某行
+  // 最大的短列边际恰为 0，预算不会流向本可压缩的短列。
+  const continuousLines = (cellUnits: number, pct: number): number =>
+    cellUnits / Math.max(1, (pct * totalUnits) / 100);
+
+  const rowMaxes = (pcts: number[]): number[] => {
+    const maxes: number[] = [];
+    let headerMax = 0;
+    for (let col = 0; col < count; col += 1) {
+      headerMax = Math.max(
+        headerMax,
+        continuousLines(columnUnits[col]![0]!, pcts[col]!),
+      );
+    }
+    maxes.push(headerMax);
+    for (let r = 0; r < rows.length; r += 1) {
+      let rowMax = 0;
+      for (let col = 0; col < count; col += 1) {
+        rowMax = Math.max(
+          rowMax,
+          continuousLines(columnUnits[col]![r + 1]!, pcts[col]!),
+        );
+      }
+      maxes.push(rowMax);
+    }
+    return maxes;
+  };
+
+  const totalHeight = (pcts: number[]): number =>
+    rowMaxes(pcts).reduce((sum, value) => sum + value, 0);
+
+  const isCriticalColumn = (
+    col: number,
+    pcts: number[],
+    maxes: number[],
+  ): boolean => {
+    for (let r = 0; r <= rows.length; r += 1) {
+      if (
+        continuousLines(columnUnits[col]![r]!, pcts[col]!) >=
+        maxes[r]! - 1e-9
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const pcts = new Array<number>(count).fill(minPct);
+  let budget = 100 - minPct * count;
+  const EPS = 1e-12;
+  while (budget > 0) {
+    const base = totalHeight(pcts);
+    let best = 0;
+    let bestGain = -Infinity;
+    for (let col = 0; col < count; col += 1) {
+      pcts[col]! += 1;
+      const gain = base - totalHeight(pcts);
+      pcts[col]! -= 1;
+      if (gain > bestGain) {
+        bestGain = gain;
+        best = col;
+      }
+    }
+    if (bestGain > EPS) {
+      pcts[best]! += 1;
+      budget -= 1;
+      continue;
+    }
+    // 无严格最大列（某行各列并列最大，或整表无内容）：只在关键列间均衡发放，
+    // 绝不把预算匀给从不担当行最大的短列；整表无内容时才退化为全列均分。
+    const maxes = rowMaxes(pcts);
+    const pool: number[] = [];
+    for (let col = 0; col < count; col += 1) {
+      if (isCriticalColumn(col, pcts, maxes)) pool.push(col);
+    }
+    if (pool.length === 0) {
+      for (let col = 0; col < count; col += 1) pool.push(col);
+    }
+    let target = pool[0]!;
+    for (const col of pool) {
+      if (pcts[col]! < pcts[target]!) target = col;
+    }
+    pcts[target]! += 1;
+    budget -= 1;
+  }
+  return pcts;
+}
+
+/**
+ * 无列宽注释时按内容估算列宽：以最少行数为目标（见 `minRowsColumnWidths`）。
+ * `totalUnits` 可选，近似正文内容宽的单元数（默认 130 ≈ 1080px）。
  */
 export function contentColumnWidths(
   header: string[],
   rows: string[][],
+  totalUnits = 130,
 ): number[] {
-  const count = header.length;
-  if (count <= 0) return [];
-  const measure = (text: string): number => {
-    const inner = parseCellBackground(text)?.inner ?? text;
-    let width = 0;
-    for (const char of inner) {
-      width += /[\u2e80-\u9fff\uf900-\ufaff]/.test(char) ? 2 : 1;
-    }
-    return width;
-  };
-  const weights = header.map((head, col) => {
-    let widest = measure(head);
-    for (const row of rows) widest = Math.max(widest, measure(row[col] ?? ""));
-    return Math.min(48, Math.max(6, widest));
-  });
-  return distributeColumnWidths(weights);
+  return minRowsColumnWidths(header, rows, totalUnits);
 }
 
 /**

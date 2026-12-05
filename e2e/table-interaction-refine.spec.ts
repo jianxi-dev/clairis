@@ -265,7 +265,7 @@ test("R-6 默认宽度按内容、外框圆角与左右居中", async ({ page })
       "| 关注点 | Quiet.md | Clairis 现状 | 可抄 |",
       "| --- | --- | --- | --- |",
       "| 块真相 | 块树（单一真相） | Lezer 树视图（Markdown 明文为真相） | 交互参数/边界行为；模型级重构不建议 |",
-      "| 手柄 | 块行内同帧布局；20 型图标；空段→\"+\"；尾空段常驻 | ViewPlugin 全量重建 DOM；图标缺级 | 同帧行盒定位、hit 区域、图标表 |",
+      '| 手柄 | 块行内同帧布局；20 型图标；空段→"+"；尾空段常驻 | ViewPlugin 全量重建 DOM；图标缺级 | 同帧行盒定位、hit 区域、图标表 |',
     ].join("\n"),
   );
 
@@ -282,9 +282,7 @@ test("R-6 默认宽度按内容、外框圆角与左右居中", async ({ page })
     const ths = table.querySelectorAll("th");
     const first = getComputedStyle(ths[0]);
     const last = getComputedStyle(ths[ths.length - 1]);
-    const lastTd = table.querySelector(
-      "tbody tr:last-child td",
-    ) as HTMLElement;
+    const lastTd = table.querySelector("tbody tr:last-child td") as HTMLElement;
     return {
       cols: Array.from(table.querySelectorAll("colgroup col")).map((c) =>
         parseFloat((c as HTMLTableColElement).style.width),
@@ -307,4 +305,93 @@ test("R-6 默认宽度按内容、外框圆角与左右居中", async ({ page })
   expect(info.lastThRadius).toBe("6px");
   expect(info.lastTdBorderBottom).toBe("0px");
   expect(Math.abs(info.leftGap - info.rightGap)).toBeLessThanOrEqual(1);
+});
+
+test("R-7 默认列宽按最少行数优化：长列更宽、总高下降、零滚动条（#2176）", async ({
+  page,
+}) => {
+  const long =
+    "很长的病因文本很长的病因文本很长的病因文本很长的病因文本很长的病因文本";
+  await openTableDoc(
+    page,
+    "/tmp/table-min-rows-widths.md",
+    [
+      "| # | 病因 | Quiet 的对应做法 |",
+      "| --- | --- | --- |",
+      `| 1 | ${long} | 短 |`,
+      "| 2 | 另一个很长的病因描述另一个很长的病因描述 | 做法 |",
+    ].join("\n"),
+  );
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+
+  const read = () =>
+    page.evaluate(() => {
+      const t = document.querySelector("table.cm-table") as HTMLTableElement;
+      const cols = Array.from(t.querySelectorAll("colgroup col")).map((c) =>
+        parseFloat((c as HTMLTableColElement).style.width),
+      );
+      const wrapEl = document.querySelector(".cm-table-wrap") as HTMLElement;
+      const ths = Array.from(t.querySelectorAll("thead th"));
+      const rows = Array.from(t.querySelectorAll("tbody tr"));
+      const cellLines = (cell: Element) =>
+        Math.round(cell.getBoundingClientRect().height);
+      const bodyHeights = rows.map((tr) =>
+        Math.max(
+          ...Array.from(tr.querySelectorAll("td")).map((td) => cellLines(td)),
+        ),
+      );
+      return {
+        cols,
+        tableHeight: t.getBoundingClientRect().height,
+        bodyHeights,
+        colWidthPx: ths.map((th) => th.getBoundingClientRect().width),
+        wrapScrollWidth: wrapEl.scrollWidth,
+        wrapClientWidth: wrapEl.clientWidth,
+        docScrollWidth: document.documentElement.scrollWidth,
+        docClientWidth: document.documentElement.clientWidth,
+      };
+    });
+
+  const got = await read();
+  expect(got.cols.reduce((a, b) => a + b, 0)).toBe(100);
+  // 序号短列（第 1 列）从不撑高任何行 → 压到接近最小占比（竟被撑宽即回归）。
+  expect(got.cols[0]).toBeLessThanOrEqual(15);
+  // 长文本列（第 2 列）明显宽于其余列。
+  expect(got.cols[1]).toBeGreaterThan(got.cols[0]);
+  expect(got.cols[1]).toBeGreaterThan(got.cols[2]);
+  expect(got.colWidthPx[1]).toBeGreaterThan(got.colWidthPx[2]);
+
+  // 同一张表改用均分列宽（34/33/33）时总高更大：默认策略确实为「最少行数」服务。
+  await page.evaluate(() => {
+    const t = document.querySelector("table.cm-table") as HTMLTableElement;
+    const colgroup = t.querySelector("colgroup") as HTMLTableColElement;
+    const even = [34, 33, 33];
+    Array.from(colgroup.children).forEach((col, i) => {
+      (col as HTMLTableColElement).style.width = `${even[i]}%`;
+    });
+  });
+  const even = await read();
+  expect(even.tableHeight).toBeGreaterThan(got.tableHeight);
+
+  // 恢复默认列宽后仍无横向滚动条（零滚动条不变式）。
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openTableDoc(
+    page,
+    "/tmp/table-min-rows-widths.md",
+    [
+      "| # | 病因 | Quiet 的对应做法 |",
+      "| --- | --- | --- |",
+      `| 1 | ${long} | 短 |`,
+      "| 2 | 另一个很长的病因描述另一个很长的病因描述 | 做法 |",
+    ].join("\n"),
+  );
+  const restored = await read();
+  expect(restored.wrapScrollWidth).toBeLessThanOrEqual(
+    restored.wrapClientWidth,
+  );
+  expect(restored.docScrollWidth).toBeLessThanOrEqual(restored.docClientWidth);
 });

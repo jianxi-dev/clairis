@@ -39,6 +39,15 @@
 
 - 列条/行条 pointerdown 记录起点；移动 >3–5px 才进入拖拽（否则仍是点击选中）；拖动中显示目标边界插入线/幽灵；松手按目标索引重排行列：列 = 每个 row 按索引重排 + widths/aligns 同步；行 = rows 重排。一步 undo（单事务）。
 
+## D9 默认列宽按最少行数（#2176）
+
+- 无注释时不再取「每列最宽单元格 → 48 上限 → 按比例分」，改为以最少行数为目标：`minRowsColumnWidths(header, rows, totalUnits=130)`。
+- 计量按**可见文本**（`cellDisplayText` 剥 `mdb-bg-*` 与 markdown/HTML 标记；`$…$`→tex、`[t](url)`→label），CJK 2 / ASCII 1。
+- 约束：每列 ≥ `minPct = min(12, floor(100/count))`，整数，和 = 100。
+- 贪心（**连续**边际）：从 minPct 起，预算 `100 - minPct*count` 逐 1% 给「连续行数边际下降最多」的列。连续行数 `lines(units,pct) = units / max(1, pct*totalUnits/100)`（不取 ceil），总高 = 各行各列 max 连续行数之和。无 ceil 时，长列边际恒正、从不担当行最大的短列边际恰为 0，故短列被压到 minPct、预算只流向撑高的长列。
+- 并列最大兜底：某行各列并列最大时单列加宽不降该行高度（边际 0），此时只在「关键列」（某行取得行最大的列）间均衡发放余量，绝不匀给可压缩的短列；整表无内容时才退化为全列均分。
+- 用户已写的 `<!-- table-widths -->` 路径不变（注释优先）。
+
 ## D8 合并单元格（待决）
 
 - GFM 管道表无 colspan/rowspan。选项 A（HTML 表格块）/ B（扩展语法）。需要产品决策；本 change 不实现，后续单独 change。
