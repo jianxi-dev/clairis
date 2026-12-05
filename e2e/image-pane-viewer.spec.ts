@@ -590,7 +590,7 @@ async function focusScrollContainer(page: Page): Promise<void> {
   expect(focused).toBe(true);
 }
 
-test("方向键平移：每次移动夹取，到边即停且继续按不位移", async ({
+test("方向键平移：↑/↓ 每次移动夹取，到边即停且继续按不位移", async ({
   page,
 }) => {
   await openStandaloneImage(page);
@@ -598,42 +598,29 @@ test("方向键平移：每次移动夹取，到边即停且继续按不位移",
   await focusScrollContainer(page);
 
   const before = await readScroll(page);
-  const maxLeft = before.scrollWidth - before.clientWidth;
   const maxTop = before.scrollHeight - before.clientHeight;
-  expect(maxLeft).toBeGreaterThan(0);
   expect(maxTop).toBeGreaterThan(0);
-
-  await page.keyboard.press("ArrowRight");
-  const afterRight = await readScroll(page);
-  expect(afterRight.scrollLeft).toBeCloseTo(before.scrollLeft + 48, 0);
-  expect(afterRight.scrollTop).toBe(before.scrollTop);
 
   await page.keyboard.press("ArrowDown");
   const afterDown = await readScroll(page);
-  expect(afterDown.scrollLeft).toBeCloseTo(before.scrollLeft + 48, 0);
   expect(afterDown.scrollTop).toBeCloseTo(before.scrollTop + 48, 0);
 
   // 连续按到边界：夹取在 max，不越界。
   for (let i = 0; i < 60; i++) {
-    await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowDown");
   }
   const atEdge = await readScroll(page);
-  expect(atEdge.scrollLeft).toBe(maxLeft);
   expect(atEdge.scrollTop).toBe(maxTop);
 
   // 到边后继续按：不产生额外位移（无越界、无回弹）。
-  await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowDown");
   const still = await readScroll(page);
-  expect(still.scrollLeft).toBe(maxLeft);
   expect(still.scrollTop).toBe(maxTop);
 
   // 反向往回可走。
-  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowUp");
   const back = await readScroll(page);
-  expect(back.scrollLeft).toBeCloseTo(maxLeft - 48, 0);
-  expect(back.scrollTop).toBe(maxTop);
+  expect(back.scrollTop).toBeCloseTo(maxTop - 48, 0);
   await page.screenshot({ path: path.join(ART, "21-arrow-pan.png") });
 });
 
@@ -644,8 +631,6 @@ test("方向键不拦截 Ctrl/⌘ 组合（缩放通道不受影响）", async (
   await page.keyboard.down("Control");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.up("Control");
-  const after = await readScroll(page);
-  expect(after.scrollLeft).toBe(0);
   expect(await readScale(page)).toBe(before);
 });
 
@@ -1145,4 +1130,202 @@ test("全屏内「退出全屏」按钮退出", async ({ page }) => {
   await expect
     .poll(async () => (await readFullscreenState(page)).active)
     .toBe(false);
+});
+
+test("全屏层 portal 到 body：祖先 transform 不改变全屏矩形", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  // 给窗格祖先加 transform：fixed 若就地渲染会被祖先包含块缩放/偏移。
+  await page.evaluate(() => {
+    const leaf = document.querySelector(".pane-leaf") as HTMLElement | null;
+    if (leaf) leaf.style.transform = "scale(1.15)";
+  });
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  const state = await readFullscreenState(page);
+  expect(state.inBody).toBe(true);
+  expect(Math.abs(state.rect.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(state.rect.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(state.rect.w - 1200)).toBeLessThanOrEqual(1);
+  expect(Math.abs(state.rect.h - 800)).toBeLessThanOrEqual(1);
+});
+
+/**
+ * 同目录切换（image-viewer-browse 第二阶段）：上一张/下一张按钮 + ←/→ 切图，
+ * ↑/↓ 仍平移；切图重置缩放/旋转/滚动；单图目录隐藏切换控件。
+ */
+
+const DIR_IMAGES: Array<[string, string]> = [
+  ["pic-1.png", "data:image/png;base64,AAAA"],
+  ["pic-2.png", "data:image/png;base64,BBBB"],
+  ["pic-10.png", "data:image/png;base64,CCCC"],
+];
+
+async function openImageInDir(
+  page: Page,
+  fileName: string,
+  src: string,
+): Promise<void> {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript(
+    ([name, dataUrl]) => {
+      const win = window as unknown as Record<string, any>;
+      const path = "/Users/test/" + name;
+      win.__biaoyue_image_src__ = { [path]: dataUrl };
+      win.__TAURI_INTERNALS__.convertFileSrc = (p: string) =>
+        win.__biaoyue_image_src__[p] ?? "asset://localhost/" + encodeURIComponent(p);
+    },
+    [fileName, src] as const,
+  );
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(
+    ([name]) => {
+      const win = window as unknown as BridgeWindow;
+      win.__biaoyue_openFile__("/Users/test/" + name, "", name);
+      win.__biaoyue_store__.getState().setScene("workspace");
+    },
+    [fileName] as const,
+  );
+  await page.getByTestId("image-preview-img").waitFor({
+    timeout: 10000,
+    state: "visible",
+  });
+}
+
+async function readTabState(page: Page): Promise<{
+  path: string;
+  title: string;
+}> {
+  return page.evaluate(() => {
+    const st = (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => {
+            tabs: Record<string, { path: string; title: string }>;
+            activeTabId: string | null;
+          };
+        };
+      }
+    ).__biaoyue_store__.getState();
+    const tab = st.activeTabId ? st.tabs[st.activeTabId] : null;
+    return { path: tab?.path ?? "", title: tab?.title ?? "" };
+  });
+}
+
+test("按钮切图：路径/标题更新、缩放/旋转复位", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-rotate-right").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(1);
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("rotate(90deg)");
+
+  await page.getByTestId("image-view-next").click();
+  await expect.poll(async () => (await readTabState(page)).path).toBe(
+    "/Users/test/pic-2.png",
+  );
+  await expect.poll(async () => (await readTabState(page)).title).toBe(
+    "pic-2.png",
+  );
+  await expect.poll(() => readScale(page)).toBe(1);
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("");
+});
+
+test("→ 切下一张、← 上一张；↑/↓ 仍平移", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await focusScrollContainer(page);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await readTabState(page)).path).toBe(
+    "/Users/test/pic-2.png",
+  );
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(async () => (await readTabState(page)).path).toBe(
+    "/Users/test/pic-1.png",
+  );
+
+  // ↑/↓ 仍平移：先放大到溢出。
+  await zoomToOverflow(page);
+  const before = await readScroll(page);
+  await focusScrollContainer(page);
+  await page.keyboard.press("ArrowDown");
+  const after = await readScroll(page);
+  expect(after.scrollTop).toBeCloseTo(before.scrollTop + 48, 0);
+});
+
+test("第一张 prev 禁用、最后一张 next 禁用", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await expect(page.getByTestId("image-view-prev")).toBeDisabled();
+  await expect(page.getByTestId("image-view-next")).toBeEnabled();
+
+  await page.getByTestId("image-view-next").click();
+  await expect.poll(async () => (await readTabState(page)).path).toBe(
+    "/Users/test/pic-2.png",
+  );
+  await page.getByTestId("image-view-next").click();
+  await expect.poll(async () => (await readTabState(page)).path).toBe(
+    "/Users/test/pic-10.png",
+  );
+  await expect(page.getByTestId("image-view-next")).toBeDisabled();
+  await expect(page.getByTestId("image-view-prev")).toBeEnabled();
+});
+
+test("单图目录隐藏切换控件", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript(() => {
+    const win = window as unknown as Record<string, any>;
+    win.__biaoyue_media__ = [
+      { path: "/Users/test/only.png", name: "only.png", kind: "image", target: "" },
+    ];
+  });
+  await page.addInitScript((src: string) => {
+    const win = window as unknown as Record<string, any>;
+    win.__TAURI_INTERNALS__.convertFileSrc = () => src;
+  }, IMG);
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(() => {
+    const win = window as unknown as BridgeWindow;
+    win.__biaoyue_openFile__("/Users/test/only.png", "", "only.png");
+    win.__biaoyue_store__.getState().setScene("workspace");
+  });
+  await page.getByTestId("image-preview-img").waitFor({
+    timeout: 10000,
+    state: "visible",
+  });
+  await expect(page.getByTestId("image-view-prev")).toHaveCount(0);
+  await expect(page.getByTestId("image-view-next")).toHaveCount(0);
+});
+
+test("切图后（已放大/旋转/滚动）全部归零", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await zoomToOverflow(page);
+  await page.getByTestId("image-view-rotate-right").click();
+  await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    el.scrollTop = 200;
+  });
+  const before = await readScroll(page);
+  expect(before.scrollTop).toBeGreaterThan(0);
+
+  await page.getByTestId("image-view-next").click();
+  await expect.poll(async () => (await readTabState(page)).path).toBe(
+    "/Users/test/pic-2.png",
+  );
+  await expect.poll(() => readScale(page)).toBe(1);
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("");
+  const after = await readScroll(page);
+  expect(after.scrollLeft).toBe(0);
+  expect(after.scrollTop).toBe(0);
 });
