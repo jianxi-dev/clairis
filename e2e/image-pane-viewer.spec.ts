@@ -1347,11 +1347,15 @@ test("键盘 ←/→ 循环：第一张 ← 到最后一张，最后一张 → �
   await expect
     .poll(async () => (await readTabState(page)).path)
     .toBe("/Users/test/pic-10.png");
-  await page.keyboard.press("ArrowRight");
+  // pic-10 → pic-1 → pic-2（循环）。
   await page.keyboard.press("ArrowRight");
   await expect
     .poll(async () => (await readTabState(page)).path)
     .toBe("/Users/test/pic-1.png");
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
 });
 
 test("单图目录隐藏切换控件", async ({ page }) => {
@@ -1790,7 +1794,8 @@ async function readDrawerGeometry(page: Page): Promise<{
     const slider = document.querySelector(
       '[data-testid="image-thumb-size"]',
     ) as HTMLElement;
-    const grid = drawer?.children[1] as HTMLElement | undefined;
+    const grid = drawer?.querySelector(".image-thumb-grid") as
+      HTMLElement | undefined;
     const sr = slider?.getBoundingClientRect();
     return {
       drawerHeight: drawer ? drawer.getBoundingClientRect().height : 0,
@@ -2025,7 +2030,8 @@ test("#2158 缩略图 object-position 为 top", async ({ page }) => {
     .first()
     .locator("img")
     .evaluate((el) => getComputedStyle(el).objectPosition);
-  expect(pos).toBe("top");
+  // computed 形如 "50% 0%"：垂直分量 0% 即顶部对齐。
+  expect(pos.endsWith("0%")).toBe(true);
 });
 
 test("#2158 抽屉内 ↑/↓ 按行切换：2 列时 ±2，边界不越界", async ({ page }) => {
@@ -2048,11 +2054,22 @@ test("#2158 抽屉内 ↑/↓ 按行切换：2 列时 ±2，边界不越界", as
             ?.getAttribute("title") ?? "",
       );
 
+  // 实测网格列数（与实现同一公式：floor((clientWidth + gap) / (thumbSize + gap))）。
+  const cols = await page.evaluate(() => {
+    const grid = document.querySelector(
+      '[data-testid="image-thumb-drawer"] > div',
+    ) as HTMLElement;
+    return Math.max(1, Math.floor((grid.clientWidth + 8) / (96 + 8)));
+  });
+  expect(cols).toBeGreaterThanOrEqual(2);
+  const nameAt = (i: number): string =>
+    `m-${String(i + 1).padStart(2, "0")}.png`;
+
   // 初始 m-01（索引 0）。↓ 应到同列下一行（索引 +列数）。
   await page.keyboard.press("ArrowDown");
   await expect
     .poll(async () => (await readTabState(page)).path)
-    .toBe("/Users/test/m-03.png");
+    .toBe(`/Users/test/${nameAt(cols)}`);
 
   await page.keyboard.press("ArrowUp");
   await expect

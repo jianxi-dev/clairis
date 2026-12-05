@@ -5247,3 +5247,17 @@ html[data-tab-drag="true"] body * {
 .image-preview-img.is-pinching {
   will-change: transform;
 }
+
+/* #2158：缩略图尺寸条默认置灰，悬停高亮（语义 token，不写裸色值）。 */
+.image-thumb-size-bar {
+  height: 28px;
+}
+
+.image-thumb-size {
+  height: 28px;
+  accent-color: var(--app-text-3);
+}
+
+.image-thumb-size:hover {
+  accent-color: var(--app-accent);
+}
