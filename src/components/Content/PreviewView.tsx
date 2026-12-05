@@ -786,7 +786,9 @@ function clampViewerScale(scale: number): number {
 
 /** 缩略图尺寸读取（design D5）：非有限数 / 越界一律回落缺省 132。 */
 function readThumbSize(): number {
-  const raw = Number(window.localStorage.getItem(IMAGE_VIEW_THUMB_KEY));
+  const stored = window.localStorage.getItem(IMAGE_VIEW_THUMB_KEY);
+  if (stored === null) return IMAGE_VIEW_THUMB_DEFAULT;
+  const raw = Number(stored);
   if (!Number.isFinite(raw)) return IMAGE_VIEW_THUMB_DEFAULT;
   return Math.min(
     IMAGE_VIEW_THUMB_MAX,
@@ -1874,7 +1876,7 @@ function ImageViewer({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: `repeat(auto-fill, minmax(${thumbSize}px, 1fr))`,
+              gridTemplateColumns: `repeat(auto-fill, ${thumbSize}px)`,
               gap: 8,
             }}
           >

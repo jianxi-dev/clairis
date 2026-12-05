@@ -1182,6 +1182,7 @@ async function openImageInDir(
     [fileName, src] as const,
   );
   await page.goto("/", { waitUntil: "networkidle" });
+  await page.evaluate(() => window.localStorage.clear());
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
   await page.evaluate(
     ([name]) => {
@@ -1290,6 +1291,7 @@ test("单图目录隐藏切换控件", async ({ page }) => {
     win.__TAURI_INTERNALS__.convertFileSrc = () => src;
   }, IMG);
   await page.goto("/", { waitUntil: "networkidle" });
+  await page.evaluate(() => window.localStorage.clear());
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
   await page.evaluate(() => {
     const win = window as unknown as BridgeWindow;
@@ -1452,6 +1454,12 @@ test("缩略图尺寸滑块：实时改单元格、关闭重开保持、越界�
     window.localStorage.setItem("biaoyue:image-thumb-size", "9999"),
   );
   await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(() => {
+    const win = window as unknown as BridgeWindow;
+    win.__biaoyue_openFile__("/Users/test/pic-1.png", "", "pic-1.png");
+    win.__biaoyue_store__.getState().setScene("workspace");
+  });
   await page.getByTestId("image-preview-img").waitFor({
     timeout: 10000,
     state: "visible",
