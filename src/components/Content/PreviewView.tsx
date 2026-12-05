@@ -778,10 +778,7 @@ const IMAGE_VIEW_PINCHING_CLASS = "is-pinching";
 
 function clampViewerScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
-  return Math.min(
-    IMAGE_VIEW_MAX_SCALE,
-    Math.max(IMAGE_VIEW_MIN_SCALE, scale),
-  );
+  return Math.min(IMAGE_VIEW_MAX_SCALE, Math.max(IMAGE_VIEW_MIN_SCALE, scale));
 }
 
 /** 缩略图尺寸读取（design D5）：非有限数 / 越界一律回落缺省 132。 */
@@ -790,10 +787,7 @@ function readThumbSize(): number {
   if (stored === null) return IMAGE_VIEW_THUMB_DEFAULT;
   const raw = Number(stored);
   if (!Number.isFinite(raw)) return IMAGE_VIEW_THUMB_DEFAULT;
-  return Math.min(
-    IMAGE_VIEW_THUMB_MAX,
-    Math.max(IMAGE_VIEW_THUMB_MIN, raw),
-  );
+  return Math.min(IMAGE_VIEW_THUMB_MAX, Math.max(IMAGE_VIEW_THUMB_MIN, raw));
 }
 
 /** 滚动位移夹取到 `[0, max]`（design D1/D2）：按键与拖动共用，逐次夹取。 */
@@ -863,13 +857,9 @@ function computePinchTarget(
   const maxLeft = Math.max(0, newW + 32 - clientW);
   const maxTop = Math.max(0, newH + 32 - clientH);
   const scrollLeft =
-    newW <= contentW
-      ? 0
-      : clampScroll(left + fx * newW - clientW / 2, maxLeft);
+    newW <= contentW ? 0 : clampScroll(left + fx * newW - clientW / 2, maxLeft);
   const scrollTop =
-    newH <= contentH
-      ? 0
-      : clampScroll(top + fy * newH - clientH / 2, maxTop);
+    newH <= contentH ? 0 : clampScroll(top + fy * newH - clientH / 2, maxTop);
   const r = imgW > 0 ? newW / imgW : 1;
   const tx = left - scrollLeft - layoutLeft + scrollLeftAtStart;
   const ty = top - scrollTop - layoutTop + scrollTopAtStart;
@@ -1080,9 +1070,13 @@ function ImageViewer({
   );
   // design D2：仅内容溢出容器时可拖；未溢出不给抓手指针。
   const canPan =
-    rendered.width > containerBox.width || rendered.height > containerBox.height;
+    rendered.width > containerBox.width ||
+    rendered.height > containerBox.height;
 
   // 容器内容盒：padding 16 两侧，按 clientWidth - 32 计。宽供基准宽，高供 canPan。
+  // fullscreen 切换经 createPortal 重挂子树（pane↔body），必须把 mode 放进依赖：
+  // 否则观察器仍绑在已卸载的旧节点，contentWidth 停留在窗格宽度 → 全屏基准宽
+  // 错误、退出后按窗格基准重算放大（#2153）。
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -1096,7 +1090,8 @@ function ImageViewer({
       containerBoxRef.current = { width: nextW, height: nextH };
       setContentWidth((prev) => (Math.abs(prev - nextW) > 0.5 ? nextW : prev));
       setContainerBox((prev) =>
-        Math.abs(prev.width - nextW) > 0.5 || Math.abs(prev.height - nextH) > 0.5
+        Math.abs(prev.width - nextW) > 0.5 ||
+        Math.abs(prev.height - nextH) > 0.5
           ? { width: nextW, height: nextH }
           : prev,
       );
@@ -1107,7 +1102,7 @@ function ImageViewer({
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [fullscreen]);
 
   // 缩放锚点（#2124）：以「视口中心落在图片上的比例」为基准，而非 scrollWidth 比值。
   // 后者把容器 padding 计入坐标，居中/溢出切换时基准漂移。
@@ -1132,7 +1127,8 @@ function ImageViewer({
       const imgH = img.offsetHeight;
       if (imgW > 0 && imgH > 0) {
         zoomAnchorRef.current = {
-          fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
+          fx:
+            (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
           fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / imgH,
           imgW,
           imgH,
@@ -1384,8 +1380,12 @@ function ImageViewer({
           layoutTop: img.offsetTop,
           scrollLeftAtStart: stage.scrollLeft,
           scrollTopAtStart: stage.scrollTop,
-          fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / img.offsetWidth,
-          fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / img.offsetHeight,
+          fx:
+            (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) /
+            img.offsetWidth,
+          fy:
+            (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) /
+            img.offsetHeight,
           imgW: img.offsetWidth,
         };
       } else {
@@ -1767,90 +1767,92 @@ function ImageViewer({
             onPointerEnter={() => setControlsHover(true)}
             onPointerLeave={() => setControlsHover(false)}
           >
-          <ViewerButton
-            testid="image-view-fullscreen"
-            label={fullscreen ? "退出全屏" : "全屏"}
-            icon={fullscreen ? "ExitFullscreenOutlined" : "FullscreenOutlined"}
-            onClick={toggleFullscreen}
-          />
-          {hasDir && (
-            <>
-              <ViewerButton
-                testid="image-view-prev"
-                label="上一张"
-                icon="PrevOutlined"
-                disabled={dirIndex <= 0}
-                onClick={goPrev}
-              />
-              <ViewerButton
-                testid="image-view-next"
-                label="下一张"
-                icon="NextOutlined"
-                disabled={dirIndex >= folderImages.length - 1}
-                onClick={goNext}
-              />
-            </>
-          )}
-          <ViewerButton
-            testid="image-view-zoom-out"
-            label="缩小"
-            icon="ZoomOutOutlined"
-            disabled={atMin}
-            onClick={zoomOut}
-          />
-          <button
-            type="button"
-            data-testid="image-view-scale"
-            title="复位"
-            aria-label="复位"
-            onClick={reset}
-            style={{
-              minWidth: 52,
-              height: "100%",
-              border: "none",
-              background: "transparent",
-              color: "var(--app-text-2)",
-              fontSize: 12,
-              fontVariantNumeric: "tabular-nums",
-              cursor: "pointer",
-              padding: "0 6px",
-            }}
-          >
-            {scaleLabel}
-          </button>
-          <ViewerButton
-            testid="image-view-zoom-in"
-            label="放大"
-            icon="ZoomInOutlined"
-            disabled={atMax}
-            onClick={zoomIn}
-          />
-          <ViewerButton
-            testid="image-view-rotate-left"
-            label="左旋"
-            icon="RotateLeftOutlined"
-            onClick={() => rotateBy(-90)}
-          />
-          <ViewerButton
-            testid="image-view-rotate-right"
-            label="右旋"
-            icon="RotateOutlined"
-            onClick={() => rotateBy(90)}
-          />
-          <ViewerButton
-            testid="image-view-reset"
-            label="复位"
-            icon="RestoreOutlined"
-            onClick={reset}
-          />
-          {hasDir && (
             <ViewerButton
-              testid="image-view-thumbs"
-              label={thumbsOpen ? "关闭缩略图" : "缩略图"}
-              icon="ThumbnailsOutlined"
-              onClick={() => setThumbsOpen((v) => !v)}
+              testid="image-view-fullscreen"
+              label={fullscreen ? "退出全屏" : "全屏"}
+              icon={
+                fullscreen ? "ExitFullscreenOutlined" : "FullscreenOutlined"
+              }
+              onClick={toggleFullscreen}
             />
-          )}
+            {hasDir && (
+              <>
+                <ViewerButton
+                  testid="image-view-prev"
+                  label="上一张"
+                  icon="PrevOutlined"
+                  disabled={dirIndex <= 0}
+                  onClick={goPrev}
+                />
+                <ViewerButton
+                  testid="image-view-next"
+                  label="下一张"
+                  icon="NextOutlined"
+                  disabled={dirIndex >= folderImages.length - 1}
+                  onClick={goNext}
+                />
+              </>
+            )}
+            <ViewerButton
+              testid="image-view-zoom-out"
+              label="缩小"
+              icon="ZoomOutOutlined"
+              disabled={atMin}
+              onClick={zoomOut}
+            />
+            <button
+              type="button"
+              data-testid="image-view-scale"
+              title="复位"
+              aria-label="复位"
+              onClick={reset}
+              style={{
+                minWidth: 52,
+                height: "100%",
+                border: "none",
+                background: "transparent",
+                color: "var(--app-text-2)",
+                fontSize: 12,
+                fontVariantNumeric: "tabular-nums",
+                cursor: "pointer",
+                padding: "0 6px",
+              }}
+            >
+              {scaleLabel}
+            </button>
+            <ViewerButton
+              testid="image-view-zoom-in"
+              label="放大"
+              icon="ZoomInOutlined"
+              disabled={atMax}
+              onClick={zoomIn}
+            />
+            <ViewerButton
+              testid="image-view-rotate-left"
+              label="左旋"
+              icon="RotateLeftOutlined"
+              onClick={() => rotateBy(-90)}
+            />
+            <ViewerButton
+              testid="image-view-rotate-right"
+              label="右旋"
+              icon="RotateOutlined"
+              onClick={() => rotateBy(90)}
+            />
+            <ViewerButton
+              testid="image-view-reset"
+              label="复位"
+              icon="RestoreOutlined"
+              onClick={reset}
+            />
+            {hasDir && (
+              <ViewerButton
+                testid="image-view-thumbs"
+                label={thumbsOpen ? "关闭缩略图" : "缩略图"}
+                icon="ThumbnailsOutlined"
+                onClick={() => setThumbsOpen((v) => !v)}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -1904,7 +1906,7 @@ function ImageViewer({
                     background: active
                       ? "var(--app-accent-soft)"
                       : "transparent",
-                      borderColor: active ? "var(--app-accent)" : undefined,
+                    borderColor: active ? "var(--app-accent)" : undefined,
                     cursor: "pointer",
                   }}
                 >
