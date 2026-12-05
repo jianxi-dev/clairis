@@ -2754,12 +2754,15 @@ html[data-tab-drag="true"] body * {
 
 /* 行 pin 的 2px 横线从表格左缘（交叉点）向右贯穿表格全宽；起点必须在
    表格左缘，否则线会多画半个 pin 宽、撑大边界层的 scrollWidth。 */
+/* 行 pin 的 2px 横线从表格左缘向右贯穿表格全宽。pin 盒左缘 = 表格左缘
+   （边缘 pin 内缩半个身位后仍在框上），故 left:0 即表格左缘；右端正好落在
+   表格右缘。用 50% 起点会右移半个 pin 宽、撑大 scrollWidth。 */
 .cm-table-pin-row::after {
   top: 50%;
-  left: 50%;
+  left: 0;
   width: var(--line-length, 0);
   height: 2px;
-  transform: translate(-100%, -50%);
+  transform: translate(0, -50%);
 }
 
 /* 首/尾列 pin 不画插入线：高亮的是表格自己的外框（见 .cm-table-edge-insert-*）。 */

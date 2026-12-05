@@ -833,14 +833,26 @@ test("边界插入 pin：上/左外缘显示、悬停放大、离开隐藏", asy
   expect(rowAfter.width).toBeGreaterThan(rowBefore.width);
   expect(rowAfter.height).toBeGreaterThan(rowBefore.height);
 
-  // 行插入线贯穿表格全宽（≈ 表格宽）。
+  // 行插入线从表格左缘向右贯穿全宽：起点 = 表格左缘（≥ tableLeft − 1），
+  // 宽度 = 表格宽，左缘外不画（回归防护——曾画到表格左侧外面）。
   const rowLine = await rowPins.nth(1).evaluate((el) => {
     const cs = getComputedStyle(el, "::after");
-    return { opacity: cs.opacity, width: cs.width, height: cs.height };
+    const pin = el.getBoundingClientRect();
+    const left = parseFloat(cs.left);
+    const m = new DOMMatrixReadOnly(cs.transform);
+    return {
+      opacity: cs.opacity,
+      width: parseFloat(cs.width),
+      height: cs.height,
+      lineLeft: pin.left + left + m.m41,
+    };
   });
   expect(rowLine.opacity).toBe("1");
   expect(rowLine.height).toBe("2px");
-  expect(parseFloat(rowLine.width)).toBeGreaterThan(tableBox.width * 0.9);
+  expect(rowLine.lineLeft).toBeGreaterThanOrEqual(tableBox.x - 4);
+  expect(rowLine.lineLeft).toBeLessThanOrEqual(tableBox.x + 12);
+  expect(rowLine.width).toBeGreaterThan(tableBox.width * 0.9);
+  expect(rowLine.width).toBeLessThanOrEqual(tableBox.width + 1);
 
   // 3) 用户⑥：内部列 pin 画 2px 线；首/尾列 pin 不画线，改为点亮表格外框。
   await colPins.nth(1).hover();
