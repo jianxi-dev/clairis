@@ -528,7 +528,8 @@ function clearDirty(
 export function paintCellSelection(view: EditorView): void {
   const selection = getCellSelection(view);
   const tables = view.dom.querySelectorAll<HTMLTableElement>("table.cm-table");
-  tables.forEach((table, tableIndex) => {
+  tables.forEach((table) => {
+    const tableIndex = Number(table.dataset.tableIndex ?? "-1");
     const cells = table.querySelectorAll<HTMLElement>(
       "th[data-row], td[data-row]",
     );
@@ -563,7 +564,7 @@ export function paintCellSelection(view: EditorView): void {
         ?.querySelectorAll(".cm-table-selection-delete")
         .forEach((node) => node.remove());
     }
-    if (!selection || !selection.explicit) {
+    if (!selection) {
       table
         .closest(".cm-table-wrap")
         ?.querySelectorAll(".cm-table-toolbar, .cm-table-selection-delete")
@@ -597,7 +598,9 @@ export function tableCellSelectionPainter(): Extension {
 
 /** 该表格的列数（用于 Tab 右移时判断是否换行）。 */
 function widgetColumns(view: EditorView, tableIndex: number): number {
-  const table = view.dom.querySelectorAll(".cm-table")[tableIndex];
+  const table = view.dom.querySelector(
+    `.cm-table[data-table-index="${tableIndex}"]`,
+  );
   const firstRow = table?.querySelector("tr");
   return firstRow ? firstRow.querySelectorAll("th, td").length : 0;
 }
@@ -620,7 +623,9 @@ function openCellEditor(
   col: number,
 ): void {
   flushDirtyTables(view);
-  const table = view.dom.querySelectorAll(".cm-table")[tableIndex];
+  const table = view.dom.querySelector(
+    `.cm-table[data-table-index="${tableIndex}"]`,
+  );
   const host = table?.querySelector(`[data-row="${row}"][data-col="${col}"]`);
   if (!(host instanceof HTMLElement)) return;
   const existing = host.querySelector(
@@ -837,7 +842,9 @@ function syncCellDom(
   row: number,
   col: number,
 ): void {
-  const table = view.dom.querySelectorAll(".cm-table")[tableIndex];
+  const table = view.dom.querySelector(
+    `.cm-table[data-table-index="${tableIndex}"]`,
+  );
   const host = table?.querySelector(`[data-row="${row}"][data-col="${col}"]`);
   const body = host?.querySelector<HTMLElement>(".cm-table-cell-text");
   if (!(body instanceof HTMLElement)) return;
@@ -939,6 +946,9 @@ class TableWidget extends WidgetType {
   private view: EditorView | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private resizing = false;
+  private wrapEl: HTMLElement | null = null;
+  private tableEl: HTMLTableElement | null = null;
+  private boundariesEl: HTMLElement | null = null;
 
   constructor(block: TableBlock) {
     super();
@@ -1211,9 +1221,11 @@ class TableWidget extends WidgetType {
 
   /** 选区变化后重建边界层，让删除入口立即出现 / 消失。 */
   refreshOverlay(view: EditorView): void {
-    const wrap = view.dom.querySelectorAll<HTMLElement>(".cm-table-wrap")[
-      this.tableIndex
-    ];
+    const wrap = this.wrapEl?.isConnected
+      ? this.wrapEl
+      : view.dom.querySelector<HTMLElement>(
+          `.cm-table-wrap[data-table-index="${this.tableIndex}"]`,
+        );
     const table = wrap?.querySelector<HTMLTableElement>("table.cm-table");
     const boundaries = wrap?.querySelector<HTMLElement>(".cm-table-boundaries");
     if (wrap && table && boundaries)
@@ -1228,9 +1240,11 @@ class TableWidget extends WidgetType {
     flushDirtyTables(view);
     const block = this.currentBlock(view);
     if (!block || index < 0 || index + 1 >= block.header.length) return;
-    const table = view.dom.querySelectorAll<HTMLTableElement>(
-      "table.cm-table",
-    )[this.tableIndex];
+    const table = this.tableEl?.isConnected
+      ? this.tableEl
+      : view.dom.querySelector<HTMLTableElement>(
+          `table.cm-table[data-table-index="${this.tableIndex}"]`,
+        );
     const colgroup = table?.querySelector("colgroup");
     if (!table || !colgroup) return;
     const cols = Array.from(colgroup.children) as HTMLTableColElement[];
@@ -1360,6 +1374,8 @@ class TableWidget extends WidgetType {
     this.view = view ?? null;
     const wrap = document.createElement("div");
     wrap.className = "cm-table-wrap";
+    wrap.dataset.tableIndex = String(this.tableIndex);
+    this.wrapEl = wrap;
     // 把表格拿出 CM6 的可编辑区：没有这个，浏览器会在点击单元格间隙时把原生
     // 光标放进外层 contenteditable，按键会落进 CM6 丢弃的 DOM。
     wrap.setAttribute("contenteditable", "false");
@@ -1367,6 +1383,8 @@ class TableWidget extends WidgetType {
     const table = document.createElement("table");
     table.className = "cm-table";
     table.setAttribute("data-testid", "cm-table");
+    table.dataset.tableIndex = String(this.tableIndex);
+    this.tableEl = table;
     table.appendChild(this.buildColGroup());
 
     // ── 表头行 ────────────────────────────────────────────────────────────
@@ -1394,6 +1412,7 @@ class TableWidget extends WidgetType {
     const boundaries = document.createElement("div");
     boundaries.className = "cm-table-boundaries";
     wrap.appendChild(boundaries);
+    this.boundariesEl = boundaries;
 
     if (view) {
       liveTableWidgets.set(view, this);
@@ -1615,6 +1634,7 @@ class TableWidget extends WidgetType {
           headCol: col,
           explicit: true,
         });
+        this.refreshOverlay(view);
         return;
       }
 
@@ -1634,6 +1654,7 @@ class TableWidget extends WidgetType {
         headCol: col,
       };
       setCellSelection(view, selection);
+      this.refreshOverlay(view);
     });
 
     cellEl.addEventListener("mouseenter", () => {
@@ -1649,6 +1670,7 @@ class TableWidget extends WidgetType {
         headCol: col,
         explicit: true,
       });
+      this.refreshOverlay(view);
     });
 
     // 把手：按压打开，悬停只标记入口。仅进入就打开会在指针只是擦过把手时触发
@@ -1887,7 +1909,6 @@ class TableWidget extends WidgetType {
     if (
       selection &&
       selection.tableIndex === this.tableIndex &&
-      selection.explicit &&
       owner
     ) {
       const rect = cellRect(selection);
@@ -1938,7 +1959,7 @@ class TableWidget extends WidgetType {
       );
       toolbar.style.position = "absolute";
       toolbar.style.left = `${left}px`;
-      toolbar.style.top = `${originY - 40}px`;
+      toolbar.style.top = `${originY + (rowY[rect.minRow] ?? 0) - 40}px`;
       toolbar.style.zIndex = "9";
       container.appendChild(toolbar);
     }
@@ -1986,6 +2007,11 @@ class TableWidget extends WidgetType {
     const table = wrap.querySelector<HTMLTableElement>("table.cm-table");
     const boundaries = wrap.querySelector<HTMLElement>(".cm-table-boundaries");
     if (!table || !boundaries) return false;
+    wrap.dataset.tableIndex = String(this.tableIndex);
+    table.dataset.tableIndex = String(this.tableIndex);
+    this.wrapEl = wrap;
+    this.tableEl = table;
+    this.boundariesEl = boundaries;
 
     // 在刷新文本前先把 DOM 增/缩到新维度：单元格按 data-row/data-col 寻址，
     // 所以复用的单元格不需要重建。
