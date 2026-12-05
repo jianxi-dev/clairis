@@ -943,6 +943,15 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   border-top: 0;
 }
 
+/* 表头背景上两角与表格容器圆角吻合（wrap 已带 --reader-radius-lg）。 */
+.preview-content thead th:first-child {
+  border-top-left-radius: var(--reader-radius-lg);
+}
+
+.preview-content thead th:last-child {
+  border-top-right-radius: var(--reader-radius-lg);
+}
+
 .preview-content th:last-child,
 .preview-content td:last-child {
   border-right: 0;

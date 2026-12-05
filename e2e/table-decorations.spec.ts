@@ -525,12 +525,16 @@ test("边界插入 pin：滑入出现在表格外缘、悬停放大点亮、滑�
   for (let i = 0; i < 3; i += 1) {
     const colBox = (await colPins.nth(i).boundingBox())!;
     expect(colBox).not.toBeNull();
-    expect(Math.abs(colBox.y + colBox.height / 2 - tableBox.y)).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(colBox.y + colBox.height / 2 - tableBox.y),
+    ).toBeLessThanOrEqual(2);
 
     const rowBox = (await rowPins.nth(i).boundingBox())!;
     expect(rowBox).not.toBeNull();
     // 行 pin 为保住整圆在 wrap 内，中心内缩半个身位（≤10px）。
-    expect(Math.abs(rowBox.x + rowBox.width / 2 - tableBox.x)).toBeLessThanOrEqual(10);
+    expect(
+      Math.abs(rowBox.x + rowBox.width / 2 - tableBox.x),
+    ).toBeLessThanOrEqual(10);
   }
 
   // 悬停放大：20×20 → 24×24（0.2s 过渡，等终态），且只有此时显现。
@@ -765,27 +769,32 @@ test("边界插入 pin：上/左外缘显示、悬停放大、离开隐藏", asy
   // 边缘 pin 为保住整圆而内缩半个身位，中心允许偏离交叉点 ≤10px。
   for (const pin of await colPins.all()) {
     const box = (await pin.boundingBox())!;
-    expect(Math.abs(box.y + box.height / 2 - tableBox.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box.y + box.height / 2 - tableBox.y)).toBeLessThanOrEqual(
+      2,
+    );
   }
   for (const pin of await rowPins.all()) {
     const box = (await pin.boundingBox())!;
-    expect(Math.abs(box.x + box.width / 2 - tableBox.x)).toBeLessThanOrEqual(10);
+    expect(Math.abs(box.x + box.width / 2 - tableBox.x)).toBeLessThanOrEqual(
+      10,
+    );
   }
 
   // 1b) 边缘 pin 整圆可见：边界层不裁切，首/尾列 pin 与行 pin 都完整落在
   // wrap 内（回归防护——曾用 overflow:hidden/clip 把它们各裁掉一半）。
   const boundaries = wrap.locator(".cm-table-boundaries");
   await expect
-    .poll(async () => boundaries.evaluate((el) => getComputedStyle(el).overflow))
+    .poll(async () =>
+      boundaries.evaluate((el) => getComputedStyle(el).overflow),
+    )
     .toBe("visible");
   const wrapBox = (await wrap.boundingBox())!;
-  for (const pin of [
-    ...(await colPins.all()),
-    ...(await rowPins.all()),
-  ]) {
+  for (const pin of [...(await colPins.all()), ...(await rowPins.all())]) {
     const box = (await pin.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(wrapBox.x - 0.5);
-    expect(box.x + box.width).toBeLessThanOrEqual(wrapBox.x + wrapBox.width + 0.5);
+    expect(box.x + box.width).toBeLessThanOrEqual(
+      wrapBox.x + wrapBox.width + 0.5,
+    );
   }
 
   // 2) 悬停放大：20×20 → 24×24（0.2s 过渡），且此时才显现。
@@ -881,29 +890,20 @@ test("边界插入 pin：上/左外缘显示、悬停放大、离开隐藏", asy
     await edgePin.hover();
     await expect
       .poll(async () =>
-        table.evaluate(
-          (el, name) => el.classList.contains(name),
-          cls,
-        ),
+        table.evaluate((el, name) => el.classList.contains(name), cls),
       )
       .toBe(true);
-    const border = await table.evaluate(
-      (el, name) => {
-        const cs = getComputedStyle(el);
-        return name === "cm-table-edge-insert-left"
-          ? cs.borderLeftColor
-          : cs.borderRightColor;
-      },
-      cls,
-    );
+    const border = await table.evaluate((el, name) => {
+      const cs = getComputedStyle(el);
+      return name === "cm-table-edge-insert-left"
+        ? cs.borderLeftColor
+        : cs.borderRightColor;
+    }, cls);
     expect(border).not.toBe("rgb(0, 0, 0)");
     await page.mouse.move(8, 8);
     await expect
       .poll(async () =>
-        table.evaluate(
-          (el, name) => el.classList.contains(name),
-          cls,
-        ),
+        table.evaluate((el, name) => el.classList.contains(name), cls),
       )
       .toBe(false);
   }
@@ -1362,4 +1362,127 @@ test("列宽热区悬停高亮 2px 主色线，离开熄灭", async ({ page }) =
       resize.evaluate((el) => getComputedStyle(el, "::after").opacity),
     )
     .toBe("0");
+});
+
+// ── #2174 显示回归：resize 顶线 / 十字完整 / 选列条贴顶 / 预览表头圆角 ──────
+
+test("#2174 resize 高亮线一路画到表格上边框", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-resize-top.md",
+    "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |",
+  );
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const resize = page.locator('.cm-table-resize[data-index="0"]');
+  await resize.hover();
+  await expect
+    .poll(async () =>
+      resize.evaluate((el) => getComputedStyle(el, "::after").opacity),
+    )
+    .toBe("1");
+
+  // 线的上缘必须 ≥ 表格上边框（即补足热区让出的 12px 缺口）。
+  const geom = await page.evaluate(() => {
+    const zone = document.querySelector(
+      '.cm-table-resize[data-index="0"]',
+    ) as HTMLElement;
+    const table = document.querySelector("table.cm-table") as HTMLElement;
+    const cs = getComputedStyle(zone, "::after");
+    const zr = zone.getBoundingClientRect();
+    const tr = table.getBoundingClientRect();
+    const top = parseFloat(cs.top);
+    const h = parseFloat(cs.height);
+    const m = new DOMMatrixReadOnly(cs.transform);
+    return {
+      lineTop: zr.top + top + m.m42,
+      lineBottom: zr.top + top + m.m42 + h,
+      tableTop: tr.top,
+      tableBottom: tr.bottom,
+    };
+  });
+  expect(geom.lineTop).toBeGreaterThanOrEqual(geom.tableTop - 1);
+  expect(geom.lineBottom).toBeLessThanOrEqual(geom.tableBottom + 1);
+});
+
+test("#2174 pin 白色十字完整（::before 在插入线之上）", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-pin-cross.md",
+    "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |",
+  );
+  const wrap = page.locator(".cm-table-wrap").first();
+  await wrap.hover();
+  const pin = page.locator('.cm-table-pin[data-type="col"][data-col="1"]');
+  await expect(pin).toHaveCount(1);
+  await pin.hover();
+  await expect
+    .poll(async () => pin.evaluate((el) => getComputedStyle(el).opacity))
+    .toBe("1");
+
+  // 十字（::before）必须画在插入线（::after）之上，否则线盖住下/右笔。
+  const z = await pin.evaluate((el) => ({
+    before: getComputedStyle(el, "::before").zIndex,
+    after: getComputedStyle(el, "::after").zIndex,
+  }));
+  expect(parseInt(z.before, 10)).toBeGreaterThan(parseInt(z.after, 10));
+});
+
+test("#2174 选列条贴齐表格上边框（不再下移 0.75em）", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-colbar-top.md",
+    "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |",
+  );
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const bar = page.locator('.cm-table-col-bar[data-col="0"]');
+  await expect(bar).toHaveCount(1);
+  const geom = await page.evaluate(() => {
+    const bar = document.querySelector(
+      '.cm-table-col-bar[data-col="0"]',
+    ) as HTMLElement;
+    const table = document.querySelector("table.cm-table") as HTMLElement;
+    const br = bar.getBoundingClientRect();
+    const tr = table.getBoundingClientRect();
+    return { barTop: br.top, tableTop: tr.top };
+  });
+  expect(Math.abs(geom.barTop - geom.tableTop)).toBeLessThanOrEqual(1);
+});
+
+test("#2174 预览表头首尾列上圆角 = --reader-radius-lg", async ({ page }) => {
+  await page.evaluate(() => {
+    const win = window as unknown as Record<string, any>;
+    win.__biaoyue_openFile__(
+      "/tmp/table-preview-radius.md",
+      "| A | B |\n| --- | --- |\n| 1 | 2 |",
+      "table-preview-radius.md",
+    );
+    win.__biaoyue_store__.getState().setEditorMode("preview");
+  });
+  const table = page.locator(".preview-content table");
+  await expect(table).toBeVisible();
+
+  const radius = await page.evaluate(() => {
+    const wrap = document.querySelector(
+      ".preview-content .table-wrap",
+    ) as HTMLElement;
+    const ths = document.querySelectorAll(".preview-content thead th");
+    const first = getComputedStyle(ths[0]);
+    const last = getComputedStyle(ths[ths.length - 1]);
+    return {
+      wrap: getComputedStyle(wrap).borderTopLeftRadius,
+      firstLeft: first.borderTopLeftRadius,
+      lastRight: last.borderTopRightRadius,
+    };
+  });
+  expect(radius.firstLeft).toBe(radius.wrap);
+  expect(radius.lastRight).toBe(radius.wrap);
+  expect(radius.firstLeft).not.toBe("0px");
 });
