@@ -192,7 +192,8 @@ pub fn checkpoint(&mut self, kind: EditKind) {
 
 `overlays.rs:62-93 kind_icon()`：
 
-<!-- table-widths: 24,76 -->
+<!-- table-widths: 5000,-4900 -->
+<!-- table-widths: 43,57 -->
 | BlockKind | 图标 |
 | --- | --- |
 | Text | `type` |
