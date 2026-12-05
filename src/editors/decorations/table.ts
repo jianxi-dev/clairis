@@ -563,8 +563,13 @@ export function paintCellSelection(view: EditorView): void {
         ?.querySelectorAll(".cm-table-selection-delete")
         .forEach((node) => node.remove());
     }
+    if (!selection || !selection.explicit) {
+      table
+        .closest(".cm-table-wrap")
+        ?.querySelectorAll(".cm-table-toolbar, .cm-table-selection-delete")
+        .forEach((node) => node.remove());
+    }
   });
-  liveTableWidgets.get(view)?.refreshOverlay(view);
 }
 
 /**
@@ -1667,7 +1672,7 @@ class TableWidget extends WidgetType {
   private wireExternalFlush(view: EditorView): void {
     if (externalFlushWired.has(view)) return;
     externalFlushWired.add(view);
-    document.addEventListener(
+    view.dom.addEventListener(
       "mousedown",
       (event) => {
         if (event.defaultPrevented) return;
