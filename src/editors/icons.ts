@@ -705,6 +705,17 @@ const ICON_REGISTRY: Record<string, IconDef> = {
       "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
     ],
   },
+  // 缩略图尺寸条（#2167）：14px 密集档，与 ThumbnailsOutlined（2×2 网格）区分——
+  // 方形框 + 对角双箭头，语义「尺寸/缩放」。
+  ThumbSizeOutlined: {
+    kind: "paths",
+    paths: [
+      "M4.5 4.5h15v15h-15z",
+      "M8.5 15.5 15.5 8.5",
+      "M7 11.5 8.5 15.5 12.5 14",
+      "M13 9.5l1.5-4 4 1.5",
+    ],
+  },
   LockOutlined: {
     kind: "paths",
     stroke: true,
