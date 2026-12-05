@@ -5246,23 +5246,24 @@ html[data-tab-drag="true"] body * {
   will-change: transform;
 }
 
-/* #2158/#2162/#2167：缩略图尺寸条默认半透明（0.2），hover 尺寸条提亮到 1；
-   透明度挂在滑块上（不写裸色值），悬停高亮用语义 token。 */
+/* #2158/#2162/#2167/#2171：缩略图尺寸条（图标 + 滑块 + 数值）整体默认半透明
+   （0.2），hover 尺寸条提亮到 1。透明度挂在条上，三者一致；不写裸色值，
+   悬停高亮用语义 token。 */
 .image-thumb-size-bar {
   height: 28px;
+  opacity: 0.2;
+  transition: opacity 150ms ease;
+}
+
+.image-thumb-size-bar:hover {
+  opacity: 1;
 }
 
 .image-thumb-size {
   height: 28px;
   accent-color: var(--app-text-3);
-  opacity: 0.2;
-  transition: opacity 150ms ease;
 }
 
 .image-thumb-size:hover {
   accent-color: var(--app-accent);
-}
-
-.image-thumb-size-bar:hover .image-thumb-size {
-  opacity: 1;
 }

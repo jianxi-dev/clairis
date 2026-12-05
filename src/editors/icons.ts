@@ -705,11 +705,13 @@ const ICON_REGISTRY: Record<string, IconDef> = {
       "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
     ],
   },
-  // 缩略图尺寸条（#2167 建、#2169 修订）：14px 密集档，与 ThumbnailsOutlined
-  // （2×2 网格）区分——面形放大镜（圆环 + 向右下手柄），语义「尺寸/缩放」。
-  // 与 ZoomInOutlined（描边放大镜 ±）区分：此处是填充面形、无 ± 号。
+  // 缩略图尺寸条（#2167 建、#2169 修订、#2171 补描边）：14px 密集档，与
+  // ThumbnailsOutlined（2×2 网格）区分——放大镜（圆环 + 向右下手柄），
+  // 语义「尺寸/缩放」。#2171：缺 stroke:true 时圆环被 fill 成实心圆点，
+  // 故按线稿渲染（与 LockOutlined 同一条 path 契约）。
   SearchOutlined: {
     kind: "paths",
+    stroke: true,
     paths: ["M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z", "M15.5 15.5 21 21"],
   },
   LockOutlined: {

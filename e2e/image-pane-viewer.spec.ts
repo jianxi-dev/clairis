@@ -2195,7 +2195,7 @@ test("#2162 退出全屏回 pane：Ctrl+滚轮与捏合仍有效", async ({ page
   await expect.poll(() => readScale(page)).toBeCloseTo(afterWheel * 1.5, 2);
 });
 
-test("#2162/#2167 尺寸条默认 opacity ≈0.2，hover ≈1", async ({ page }) => {
+test("#2162/#2167/#2171 尺寸条图标/数字/滑块默认 opacity ≈0.2，hover ≈1", async ({ page }) => {
   await openImageInDir(page, "pic-1.png", IMG);
   await page.getByTestId("image-view-thumbs").click();
   await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
@@ -2203,19 +2203,47 @@ test("#2162/#2167 尺寸条默认 opacity ≈0.2，hover ≈1", async ({ page })
   const bar = page.locator(".image-thumb-size-bar");
   await expect(bar).toBeVisible();
   const slider = page.getByTestId("image-thumb-size");
-  const readOpacity = (): Promise<number> =>
-    slider.evaluate((el) => Number(getComputedStyle(el).opacity));
+  const icon = bar.locator("svg[data-icon='SearchOutlined']");
+  const value = bar.locator("span").last();
+
+  const readOpacity = (el: typeof bar): Promise<number> =>
+    el.evaluate((node) => Number(getComputedStyle(node).opacity));
 
   // 指针移到别处，确保非 hover。
   await page.mouse.move(2, 2);
+  // 透明度统一挂在条上（#2171）：条 0.2，三子元素自身 opacity 均为 1
+  // （无各自覆盖），故渲染出的有效透明度一致为 0.2。
   await expect
-    .poll(async () => Math.abs((await readOpacity()) - 0.2))
+    .poll(async () => Math.abs((await readOpacity(bar)) - 0.2))
     .toBeLessThanOrEqual(0.05);
+  for (const el of [slider, icon, value]) {
+    await expect.poll(() => readOpacity(el)).toBeCloseTo(1, 2);
+  }
 
   const box = (await bar.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await expect.poll(readOpacity).toBeCloseTo(1, 2);
+  await expect.poll(() => readOpacity(bar)).toBeCloseTo(1, 2);
   await page.screenshot({ path: path.join(ART, "52-thumb-size-opacity.png") });
+});
+
+test("#2171 尺寸条放大镜图标按描边渲染（非实心圆点）", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const bar = page.locator(".image-thumb-size-bar");
+  await expect(bar).toBeVisible();
+  const paths = bar.locator("svg[data-icon='SearchOutlined'] path");
+  const count = await paths.count();
+  expect(count).toBeGreaterThanOrEqual(1);
+  // 至少一条 path 带 stroke 且 fill=none（线稿渲染，圆环不被填充）。
+  const stroked = await paths.evaluateAll((nodes) =>
+    nodes.filter((n) => {
+      const p = n as SVGPathElement;
+      return p.getAttribute("stroke") === "currentColor" && p.getAttribute("fill") === "none";
+    }).length,
+  );
+  expect(stroked).toBeGreaterThanOrEqual(1);
 });
 
 test("#2167 尺寸条：无「尺寸」文字、存在 svg 图标", async ({ page }) => {
