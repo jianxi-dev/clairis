@@ -312,7 +312,7 @@ export default function PreviewView({
       );
     }
     if (fileKind === "image") {
-      return <ImagePreview filePath={filePath} />;
+      return <ImagePreview path={filePath} />;
     }
     // 视频/音频：由常驻播放器（MediaPlayerHost）覆盖本格内容区
     return (
@@ -945,7 +945,21 @@ function useZoomProbe(
   return begin;
 }
 
-function ImagePreview({ filePath }: { filePath: string }) {
+function ImagePreview({ path }: { path: string }) {
+  return <ImageViewer path={path} mode="pane" />;
+}
+
+function ImageViewer({
+  path,
+  mode: _mode,
+  onExit: _onExit,
+  onFullscreenChange: _onFullscreenChange,
+}: {
+  path: string;
+  mode: "pane" | "fullscreen";
+  onExit?: () => void;
+  onFullscreenChange?: (fullscreen: boolean) => void;
+}) {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -1419,10 +1433,10 @@ function ImagePreview({ filePath }: { filePath: string }) {
       label: item.label,
       icon: item.icon,
       onSelect: () => {
-        runPreviewAction(item.action, filePath);
+        runPreviewAction(item.action, path);
       },
     }));
-  }, [filePath, runPreviewAction]);
+  }, [path, runPreviewAction]);
 
   if (!isTauriEnv()) {
     return (
@@ -1488,7 +1502,7 @@ function ImagePreview({ filePath }: { filePath: string }) {
           <img
             ref={imgRef}
             data-testid="image-preview-img"
-            src={convertFileSrc(filePath)}
+            src={convertFileSrc(path)}
             alt=""
             draggable={false}
             onLoad={onImgLoad}
