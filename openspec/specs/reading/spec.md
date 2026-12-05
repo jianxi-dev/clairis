@@ -813,7 +813,7 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 
 **拖动平移**：内容超出窗格时，鼠标左键拖动 SHALL 平移内容，位移 SHALL 夹取在边界内；位移超过 4px SHALL 视为拖动，未超过 SHALL NOT 拦截点击/双击；内容未超出窗格时 SHALL NOT 启动拖动。
 
-**控制条**：窗格顶部居中 SHALL 常驻**浮层**控制条（overlay，水平对齐图片中心）：SHALL NOT 占据布局高度或挤压图片，SHALL 浮在图片之上，滚动/缩放时 SHALL 保持可见；控件 SHALL 包含：全屏/退出全屏、上一张、下一张、−、百分比、+、左旋、右旋、复位、缩略图。**显隐**：默认 SHALL 淡出（`opacity: 0`）；指针进入顶部居中热区或控制条时 SHALL 显示（显示态 `opacity: 0.9`，条上 hover `1.0`），移出后 SHALL 淡出；过渡 SHALL 为 200ms；淡出态 SHALL NOT 关闭 `pointer-events`（仍可点）；`focus-within` 时 SHALL 保持显示。
+**控制条**：窗格顶部居中 SHALL 常驻**浮层**控制条（overlay，水平对齐图片中心）：SHALL NOT 占据布局高度或挤压图片，SHALL 浮在图片之上，滚动/缩放时 SHALL 保持可见；控件 SHALL 包含：全屏/退出全屏、上一张、下一张、−、百分比、+、左旋、右旋、缩略图；SHALL NOT 提供独立「复位」按钮（点击百分比读数即复位）。**显隐**：默认 SHALL 淡出（`opacity: 0`）；指针进入顶部居中热区或控制条时 SHALL 显示（显示态 `opacity: 0.9`，条上 hover `1.0`），移出后 SHALL 淡出；过渡 SHALL 为 200ms；淡出态 SHALL NOT 关闭 `pointer-events`（仍可点）；`focus-within` 时 SHALL 保持显示。
 
 **全屏呈现**：控制条「全屏」按钮 SHALL 进入全屏呈现；全屏 SHALL 复用同一查看器与控制条（同一缩放/平移/切换逻辑），SHALL NOT 另建第二套实现；全屏层 SHALL 覆盖整个应用窗口，工具条位置与窗格一致（顶部居中浮层）；`Esc` SHALL 退出；点击背景 SHALL NOT 退出；退出后 SHALL 继续显示当前这张图片，SHALL NOT 回到进入前的图片。
 
@@ -885,7 +885,7 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 #### Scenario: 控制条常驻且可操作
 
 - **WHEN** 用户打开独立图片页签
-- **THEN** 顶部居中 SHALL 存在浮层控制条；默认 `opacity` SHALL 为 0，指针进入热区后 SHALL 变为 0.9（条上 hover 1.0），移出后 SHALL 回到 0；点击各控件 SHALL 产生对应行为
+- **THEN** 顶部居中 SHALL 存在浮层控制条；默认 `opacity` SHALL 为 0，指针进入热区后 SHALL 变为 0.9（条上 hover 1.0），移出后 SHALL 回到 0；点击各控件 SHALL 产生对应行为；控件中 SHALL NOT 含独立复位按钮
 
 #### Scenario: 工具条进入与退出全屏
 
@@ -973,4 +973,9 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 
 - **WHEN** 缩略图抽屉打开时按 `↑`/`↓`
 - **THEN** SHALL 切换到网格中上一行/下一行对应缩略图（同列），到第一行/最后一行 SHALL NOT 越界
+
+#### Scenario: 无独立复位按钮
+
+- **WHEN** 查看器控制条显示
+- **THEN** SHALL NOT 存在「复位」按钮；点击百分比读数 SHALL 复位到 100% + 0°，双击与 `⌘/Ctrl+0` 复位 SHALL 保留
 
