@@ -187,7 +187,7 @@ test("R-3 列宽写回 table-widths 注释，重开文档保持", async ({ page 
   expect(await colWidths(page)).toEqual(widthsBefore);
 });
 
-test("R-4 悬停列 pin 放大到 22px，点击边界 1 直插列", async ({ page }) => {
+test("R-4 悬停列 pin 放大到 24px，点击边界 1 直插列", async ({ page }) => {
   await openTableDoc(
     page,
     "/tmp/table-refine-pin.md",
@@ -201,10 +201,13 @@ test("R-4 悬停列 pin 放大到 22px，点击边界 1 直插列", async ({ pag
 
   const pin = page.locator('.cm-table-pin[data-type="col"][data-col="1"]');
   await expect(pin).toHaveCount(1);
+  const rest = (await pin.boundingBox())!;
+  expect(rest.width).toBe(20);
+  expect(rest.height).toBe(20);
   await pin.hover();
   await expect
     .poll(async () => pin.evaluate((el) => el.getBoundingClientRect().width))
-    .toBe(22);
+    .toBe(24);
 
   const colsBefore = await table.locator("thead th").count();
   await pin.click();

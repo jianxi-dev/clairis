@@ -126,6 +126,7 @@ ledger: append-only
 | 媒体表面默认固定暗色 | 音视频播放器的媒体表面（画面底色、底栏、控制条、菜单与 body 浮层）默认放入暗色 token 作用域（`data-media-theme="dark"`，复用 `.dark` 同一份暗色词表，不新增色值），另给「跟随应用主题」档恢复原行为；`tokens.css` 暗色块选择器由 `.dark` 扩为 `.dark, [data-media-theme="dark"]` | media-player-theme-switch / #1973 | 2026-12-02 |
 | 表格边界 pin 与列宽 | 边界插入改 Quiet 式 pin（列 15×16→22×24、行 19×15→24×22，悬停 2px 主色插入线，点击在边界直插，不再弹气泡）；列宽拖拽只在相邻两列间此消彼长、总宽固定、最小 50px、隐藏注释行 `<!-- table-widths: … -->` 持久化；删除走整列/整行选区 + 删除入口 | table-interaction-refine / #2099 | 2026-12-04 |
 | 表格单元格工具条 | 选中单元格/整行/整列后浮动工具条：B/I/S/U/`</>`/ƒx/T/≡ + 删除；B/I/S/U 写 markdown 行内标记、ƒx 写 `$…$`、T 写 `mdb-color-*` span、≡ 写分隔行对齐；删除仅整行/整列 | table-toolbar-complete / #2099 后续 | 2026-12-05 |
+| 表格边界 pin 与列宽 v2 | pin 改 20×20 主色圆形 +（hover 24×24），2px 主色插入线贯穿边界；resize 热区 hover 2px 主色高亮；行纵向居中；整表宽度对齐正文列 | table-interaction-v2 / #2151 | 2026-12-05 |
 
 **图标纪检 18px 高频裁决明细（11 行，spec §2.1 / §2.2 / §2.4）**
 

@@ -45,7 +45,8 @@ test("表格不超正文纸宽；有序与无序 marker 左缘一致", async ({ 
 
   const geom = await page.evaluate(() => {
     const line = document.querySelector(".cm-line:not(.cm-list)") as HTMLElement;
-    const table = document.querySelector(".cm-table-wrap") as HTMLElement;
+    const wrap = document.querySelector(".cm-table-wrap") as HTMLElement;
+    const table = wrap.querySelector("table.cm-table") as HTMLElement;
     const unordered = document.querySelector(".cm-line.cm-list") as HTMLElement;
     const markers = Array.from(
       document.querySelectorAll(".cm-list-marker"),
@@ -56,7 +57,9 @@ test("表格不超正文纸宽；有序与无序 marker 左缘一致", async ({ 
     const orderedMarker = markers[markers.length - 1] ?? null;
     return {
       lineW: line?.getBoundingClientRect().width ?? 0,
+      // 表格本体（wrap 含 28px pin 溢出空间，比正文列宽 56px；对齐看表格本体）。
       tableW: table?.getBoundingClientRect().width ?? 0,
+      wrapW: wrap?.getBoundingClientRect().width ?? 0,
       unorderedLeft: unorderedMarker?.getBoundingClientRect().left ?? 0,
       orderedLeft: orderedMarker?.getBoundingClientRect().left ?? 0,
       unorderedLineLeft: unordered?.getBoundingClientRect().left ?? 0,

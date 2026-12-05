@@ -2498,13 +2498,15 @@ html[data-tab-drag="true"] body * {
  * 边界 pin、整行/整列选区删除。 */
 .cm-table-wrap {
   position: relative;
+  /* 与正文列同宽（--type-measure）：表格 100% 即正文列宽，左右缘与 .cm-line
+     对齐（含窄窗，列宽不足 1080 时同步收缩）。 */
   max-width: var(--type-measure, 1080px);
   /* 零滚动条：表格不再是滚动容器（用户反馈⑥）。列宽拖拽只重分配相邻两列，
      长内容在单元格内换行，任何方向都不出滚动条。 */
   overflow: visible;
   margin: 0.35em auto;
-  /* 对称内边距给插入 pin 与选区条；外框/圆角移到表格自身，避免外框与内线脱离。 */
-  padding: 28px 28px 12px;
+  /* 水平不留内缩，只留上/下给插入 pin 与选区条；pin/条越界由外层吸收。 */
+  padding: 28px 0 12px;
 }
 
 .cm-table {
@@ -2525,7 +2527,7 @@ html[data-tab-drag="true"] body * {
   position: relative;
   padding: 0.55em 0.8em;
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
   cursor: text;
   border-bottom: 1px solid var(--app-border);
   border-right: 1px solid color-mix(in srgb, var(--app-border) 45%, transparent);
@@ -2687,7 +2689,8 @@ html[data-tab-drag="true"] body * {
 }
 
 /* 插入 pin（Quiet 式边界手柄）：列 pin 在上边框之上、行 pin 在左边框之左，
-   落在真实列/行边界（非中点）。默认小尺寸，悬停放大并点亮该边界的 2px 主色线。 */
+   落在真实列/行边界（非中点）。20×20 主色圆形「+」，悬停放大到 24×24 并点亮
+   贯穿该边界整段表格的 2px 主色插入线（列竖线 / 行横线）。 */
 .cm-table-pin {
   position: absolute;
   z-index: 6;
@@ -2695,6 +2698,10 @@ html[data-tab-drag="true"] body * {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  background: var(--app-accent);
+  border-radius: 50%;
+  box-shadow: var(--shadow-menu);
+  --line-length: 0;
   opacity: 0.55;
   pointer-events: auto;
   transition:
@@ -2703,55 +2710,86 @@ html[data-tab-drag="true"] body * {
     opacity 120ms ease-out;
 }
 
-.cm-table-wrap[data-pe-on="1"] .cm-table-pin {
-  opacity: 1;
-  pointer-events: auto;
+/* 白色「+」：::after 已用于插入线，故用两条 2px 渐变叠出横竖两笔（10×10）。 */
+.cm-table-pin::before {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background:
+    linear-gradient(var(--app-on-accent, #fff), var(--app-on-accent, #fff))
+      center / 10px 2px no-repeat,
+    linear-gradient(var(--app-on-accent, #fff), var(--app-on-accent, #fff))
+      center / 2px 10px no-repeat;
 }
 
-/* 列 pin 15×16 → hover 22×24；行 pin 19×15 → hover 24×22。 */
-.cm-table-pin-col {
-  width: 15px;
-  height: 16px;
-  transform: translate(-50%, -100%);
-}
-
-.cm-table-pin-row {
-  width: 19px;
-  height: 15px;
-  transform: translate(-100%, -50%);
-}
-
-.cm-table-pin-col:hover {
-  width: 22px;
-  height: 24px;
-}
-
-.cm-table-pin-row:hover {
-  width: 24px;
-  height: 22px;
-}
-
-/* pin 的 2px 主色插入线：列 pin 画竖线、行 pin 画横线，悬停点亮。 */
 .cm-table-pin::after {
   content: "";
   position: absolute;
   background: var(--app-accent);
   opacity: 0;
+  /* 插入线横穿整个表格，必须不接收指针，否则吞掉表格内部的点击/悬停。 */
+  pointer-events: none;
   transition: opacity 120ms ease-out;
+}
+
+.cm-table-wrap[data-pe-on="1"] .cm-table-pin {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 列 pin 20×20 → hover 24×24。 */
+.cm-table-pin-col {
+  width: 20px;
+  height: 20px;
+  transform: translate(-50%, -100%);
+}
+
+/* 行 pin 20×20 → hover 24×24。 */
+.cm-table-pin-row {
+  width: 20px;
+  height: 20px;
+  transform: translate(-100%, -50%);
+}
+
+.cm-table-pin-col:hover,
+.cm-table-pin-row:hover {
+  width: 24px;
+  height: 24px;
+}
+
+/* 首/尾列 pin 贴内缘（不向右溢出）；插入线仍固定在表格真实左右边界。 */
+.cm-table-pin-col-edge-start {
+  transform: translate(0, -100%);
+}
+
+.cm-table-pin-col-edge-end {
+  transform: translate(-100%, -100%);
+}
+
+.cm-table-pin-col-edge-start::after {
+  left: 0;
+  transform: none;
+}
+
+.cm-table-pin-col-edge-end::after {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 
 .cm-table-pin-col::after {
   top: 100%;
   left: 50%;
   width: 2px;
-  height: 8px;
+  height: var(--line-length, 0);
   transform: translateX(-50%);
 }
 
 .cm-table-pin-row::after {
   top: 50%;
   left: 100%;
-  width: 8px;
+  width: var(--line-length, 0);
   height: 2px;
   transform: translateY(-50%);
 }
@@ -2790,6 +2828,25 @@ html[data-tab-drag="true"] body * {
   z-index: 6;
   cursor: col-resize;
   pointer-events: auto;
+}
+
+/* 悬停高亮该列边界：2px 主色线贯穿热区全高，居中（用户⑥ / 截图）。 */
+.cm-table-resize::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 2px;
+  height: 100%;
+  background: var(--app-accent);
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+.cm-table-resize:hover::after {
+  opacity: 1;
 }
 
 /* 整列 / 整行选区存在时的删除入口。 */
