@@ -2593,7 +2593,10 @@ html[data-tab-drag="true"] body * {
 
 .cm-table-cell-selected {
   background: var(--app-accent-soft);
-  box-shadow: inset 0 0 0 2px var(--app-accent);
+}
+
+.cm-table th.cm-table-cell-selected {
+  box-shadow: inset 0 2px 0 var(--app-accent);
 }
 
 .cm-table-cell-bg-red {
@@ -2790,16 +2793,36 @@ html[data-tab-drag="true"] body * {
 }
 
 /* 整列 / 整行选区存在时的删除入口。 */
-.cm-table-selection-delete {
-  padding: 2px var(--space-4);
-  font: inherit;
-  font-size: 12px;
-  color: var(--app-accent);
+.cm-table-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
   background: var(--app-sunken);
   border: 1px solid var(--app-border);
   border-radius: var(--tip-shell-radius);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--app-text) 12%, transparent);
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+.cm-table-toolbar-btn {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--app-text);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-4);
   cursor: pointer;
   pointer-events: auto;
+}
+
+.cm-table-toolbar-btn:hover {
+  background: var(--app-accent-soft);
 }
 
 

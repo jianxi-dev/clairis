@@ -541,7 +541,30 @@ export function paintCellSelection(view: EditorView): void {
         isCellInSelection(selection, row, col);
       cell.classList.toggle("cm-table-cell-selected", selected);
     });
+    const rowCount = table.tBodies[0]?.rows.length ?? 0;
+    const colCount = table.tHead?.rows[0]?.cells.length ?? 0;
+    let showDelete = false;
+    if (selection && selection.tableIndex === tableIndex && selection.explicit) {
+      const rect = cellRect(selection);
+      const fullColumn =
+        rect.minRow === -1 &&
+        rect.maxRow === rowCount - 1 &&
+        rect.minCol === rect.maxCol;
+      const fullRow =
+        rect.minCol === 0 &&
+        rect.maxCol === colCount - 1 &&
+        rect.minRow === rect.maxRow;
+      showDelete =
+        (fullColumn || fullRow) && !(fullColumn && colCount <= 1);
+    }
+    if (!showDelete) {
+      table
+        .closest(".cm-table-wrap")
+        ?.querySelectorAll(".cm-table-selection-delete")
+        .forEach((node) => node.remove());
+    }
   });
+  liveTableWidgets.get(view)?.refreshOverlay(view);
 }
 
 /**
@@ -910,6 +933,7 @@ class TableWidget extends WidgetType {
   widths: number[];
   private view: EditorView | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private resizing = false;
 
   constructor(block: TableBlock) {
     super();
@@ -1148,6 +1172,38 @@ class TableWidget extends WidgetType {
     }
   }
 
+  /** 对选区单元格整体切换一种行内 mark（粗体 / 斜体 / 删除线 / 行内代码）。 */
+  private applyInlineMark(view: EditorView, mark: string): void {
+    const selection = getCellSelection(view);
+    if (!selection) return;
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const rect = cellRect(selection);
+    const toggle = (text: string): string => {
+      const background = parseCellBackground(text);
+      const inner = background ? background.inner : text;
+      const next =
+        inner.length > mark.length * 2 &&
+        inner.startsWith(mark) &&
+        inner.endsWith(mark)
+          ? inner.slice(mark.length, -mark.length)
+          : `${mark}${inner}${mark}`;
+      return background
+        ? `<span class="${background.colorClass}">${next}</span>`
+        : next;
+    };
+    const header = [...block.header];
+    const rows = block.rows.map((row) => [...row]);
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        if (r === -1) header[c] = toggle(header[c] ?? "");
+        else if (rows[r]) rows[r][c] = toggle(rows[r][c] ?? "");
+      }
+    }
+    this.rewrite(view, block, header, rows, block.widths);
+    view.focus();
+  }
+
   /** 选区变化后重建边界层，让删除入口立即出现 / 消失。 */
   refreshOverlay(view: EditorView): void {
     const wrap = view.dom.querySelectorAll<HTMLElement>(".cm-table-wrap")[
@@ -1177,50 +1233,73 @@ class TableWidget extends WidgetType {
 
     const widths = [...block.widths];
     const pairTotal = widths[index] + widths[index + 1];
+    const tableWidth = table.getBoundingClientRect().width || 1;
+    const minPct = Math.max(
+      4,
+      Math.min(45, Math.ceil((MIN_COLUMN_WIDTH / tableWidth) * 100)),
+    );
+    const upper = 100 - minPct;
+    this.resizing = true;
+
+    let lastLeft = widths[index];
+    let moved = false;
+    let raf = 0;
+    let pending: number[] | null = null;
 
     const apply = (next: number[]): void => {
       next.forEach((w, i) => {
         cols[i].style.width = `${w}%`;
       });
     };
+    const schedule = (next: number[]): void => {
+      pending = next;
+      if (raf) return;
+      if (typeof requestAnimationFrame !== "function") {
+        apply(next);
+        return;
+      }
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (pending) apply(pending);
+      });
+    };
 
-    let moved = false;
     const onMove = (event: PointerEvent): void => {
-      const tableWidth = table.getBoundingClientRect().width || 1;
+      const width = table.getBoundingClientRect().width || 1;
       const dx = event.clientX - startX;
       if (!moved && Math.abs(dx) < DRAG_THRESHOLD) return;
       moved = true;
-      const ratio = (dx / tableWidth) * 100;
-      const minRatio = (MIN_COLUMN_WIDTH / tableWidth) * 100;
-      let left = widths[index] + ratio;
-      let right = widths[index + 1] - ratio;
-      if (left < minRatio) {
-        right += left - minRatio;
-        left = minRatio;
-      } else if (right < minRatio) {
-        left += right - minRatio;
-        right = minRatio;
-      }
+      const ratio = (dx / width) * 100;
+      let left = Math.min(
+        upper,
+        Math.max(minPct, widths[index] + ratio),
+      );
+      if (pairTotal - left < minPct) left = pairTotal - minPct;
+      if (left < minPct) left = minPct;
+      lastLeft = left;
       const next = [...widths];
       next[index] = left;
-      next[index + 1] = right;
-      apply(next);
+      next[index + 1] = pairTotal - left;
+      schedule(next);
     };
 
     const finish = (): void => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
+      if (raf && typeof cancelAnimationFrame === "function")
+        cancelAnimationFrame(raf);
+      raf = 0;
+      this.resizing = false;
       if (!moved) return;
-      const leftPct = parseFloat(
-        cols[index].style.width || String(widths[index]),
-      );
-      const next = [...widths];
-      next[index] = Math.round(leftPct);
-      next[index + 1] = pairTotal - next[index];
+      const left = Math.min(upper, Math.max(minPct, Math.round(lastLeft)));
+      const next = [...block.widths];
+      next[index] = left;
+      next[index + 1] = pairTotal - left;
       const sum = next.reduce((a, b) => a + b, 0);
       next[index + 1] += 100 - sum;
       this.commitWidths(view, next);
+      this.refreshOverlay(view);
     };
 
     window.addEventListener("pointermove", onMove);
@@ -1323,7 +1402,7 @@ class TableWidget extends WidgetType {
       if (typeof ResizeObserver === "function") {
         this.resizeObserver?.disconnect();
         this.resizeObserver = new ResizeObserver(() => {
-          if (wrap.isConnected) this.refreshOverlay(view);
+          if (!this.resizing && wrap.isConnected) this.refreshOverlay(view);
         });
         this.resizeObserver.observe(table);
       }
@@ -1588,7 +1667,7 @@ class TableWidget extends WidgetType {
   private wireExternalFlush(view: EditorView): void {
     if (externalFlushWired.has(view)) return;
     externalFlushWired.add(view);
-    view.dom.addEventListener(
+    document.addEventListener(
       "mousedown",
       (event) => {
         if (event.defaultPrevented) return;
@@ -1798,45 +1877,65 @@ class TableWidget extends WidgetType {
       if (owner) onPress(bar, () => this.selectRowFor(owner, r));
     }
 
-    // 整列 / 整行选区存在时给出删除入口（浮动在选区角上）。
+    // 选区存在时浮出表格工具条（Quiet 式）：行内 mark 切换 + 整行/整列删除。
     const selection = this.view ? getCellSelection(this.view) : null;
-    if (selection && selection.tableIndex === this.tableIndex) {
+    if (
+      selection &&
+      selection.tableIndex === this.tableIndex &&
+      selection.explicit &&
+      owner
+    ) {
       const rect = cellRect(selection);
       const isColumn =
-        selection.explicit === true &&
         rect.minRow === -1 &&
         rect.maxRow === this.rows.length - 1 &&
         rect.minCol === rect.maxCol;
       const isRow =
-        selection.explicit === true &&
-        rect.minRow === rect.maxRow &&
         rect.minCol === 0 &&
-        rect.maxCol === this.header.length - 1;
-      if (
-        (isColumn || isRow) &&
-        !(isColumn && isRow) &&
-        !(isColumn && this.header.length <= 1)
-      ) {
-        const del = document.createElement("button");
-        del.type = "button";
-        del.className = "cm-table-selection-delete";
-        del.setAttribute("data-testid", "cm-table-selection-delete");
-        del.title = "删除所选行/列";
-        del.setAttribute("aria-label", "删除所选行/列");
-        del.textContent = "删除";
-        const left = isColumn
-          ? originX + (colX[rect.minCol - 1] ?? pctLeft(rect.minCol))
-          : originX + Math.max(0, totalWidth - 56);
-        const top = isColumn
-          ? originY - 26
-          : originY + (rowY[rect.minRow] ?? 0) + 2;
-        del.style.position = "absolute";
-        del.style.left = `${left}px`;
-        del.style.top = `${top}px`;
-        del.style.zIndex = "8";
-        container.appendChild(del);
-        if (owner) onPress(del, () => this.deleteSelectionFor(owner));
+        rect.maxCol === this.header.length - 1 &&
+        rect.minRow === rect.maxRow;
+      const toolbar = document.createElement("div");
+      toolbar.className = "cm-table-toolbar";
+      toolbar.setAttribute("data-testid", "cm-table-toolbar");
+      const addBtn = (
+        label: string,
+        title: string,
+        handler: () => void,
+        extra = "",
+      ): void => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `cm-table-toolbar-btn ${extra}`.trim();
+        btn.textContent = label;
+        btn.title = title;
+        btn.setAttribute("aria-label", title);
+        onPress(btn, handler);
+        toolbar.appendChild(btn);
+      };
+      addBtn("B", "加粗", () => this.applyInlineMark(owner, "**"));
+      addBtn("I", "斜体", () => this.applyInlineMark(owner, "*"));
+      addBtn("S", "删除线", () => this.applyInlineMark(owner, "~~"));
+      addBtn("</>", "行内代码", () => this.applyInlineMark(owner, "`"));
+      if ((isColumn && this.header.length > 1) || isRow) {
+        addBtn(
+          "删除",
+          "删除所选行/列",
+          () => this.deleteSelectionFor(owner),
+          "cm-table-toolbar-delete",
+        );
       }
+      const left = Math.max(
+        0,
+        Math.min(
+          originX + (colX[rect.minCol - 1] ?? pctLeft(rect.minCol)),
+          wrapRect.width - 240,
+        ),
+      );
+      toolbar.style.position = "absolute";
+      toolbar.style.left = `${left}px`;
+      toolbar.style.top = `${originY - 40}px`;
+      toolbar.style.zIndex = "9";
+      container.appendChild(toolbar);
     }
 
     if (wrap.matches(":hover")) wrap.dataset.peOn = "1";
@@ -1953,6 +2052,7 @@ class TableWidget extends WidgetType {
   destroy(): void {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.resizing = false;
     if (!this.view) return;
     // widget 正在消失（表格被删，或视图拆除）。flush 任何暂存单元格，让编辑
     // 永不因重建而丢失（#433）。
@@ -1999,4 +2099,9 @@ export function createTableDecorations(
   }
 
   return decorations;
+}
+
+/** 供预览态复用：按文档顺序返回每张表的列宽（注释优先，缺失回退内容估算）。 */
+export function tableWidthsFromMarkdown(text: string): number[][] {
+  return findTables(text).map((table) => table.widths);
 }

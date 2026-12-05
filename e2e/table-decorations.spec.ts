@@ -999,7 +999,7 @@ test("整列 / 整行选择条：点击选中、删除入口出现，删除后�
   await expect(colBars).toHaveCount(3);
   await expect(rowBars).toHaveCount(2);
 
-  await expect(page.locator(".cm-table-selection-delete")).toHaveCount(0);
+  await expect(page.locator(".cm-table-toolbar-delete")).toHaveCount(0);
 
   const colsBefore = await table.locator("thead th").count();
   await colBars.nth(1).click();
@@ -1008,7 +1008,7 @@ test("整列 / 整行选择条：点击选中、删除入口出现，删除后�
   for (const cell of await selectedInColumn.all()) {
     await expect(cell).toHaveClass(/cm-table-cell-selected/);
   }
-  const del = page.locator(".cm-table-selection-delete");
+  const del = page.locator(".cm-table-toolbar-delete");
   await expect(del).toHaveCount(1);
   await del.click();
   await expect(table.locator("thead th")).toHaveCount(colsBefore - 1);
@@ -1023,6 +1023,6 @@ test("唯一一列时不出现删除入口（最后一列受保护）", async ({
   const wrap = page.locator(".cm-table-wrap").first();
   await wrap.hover();
   await page.locator('.cm-table-col-bar[data-col="0"]').click();
-  await expect(page.locator(".cm-table-selection-delete")).toHaveCount(0);
+  await expect(page.locator(".cm-table-toolbar-delete")).toHaveCount(0);
   await expect(page.locator("table.cm-table thead th")).toHaveCount(1);
 });

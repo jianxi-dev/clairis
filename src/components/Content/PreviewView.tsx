@@ -34,7 +34,10 @@ import { isTauriEnv } from "../../utils/tauri";
 import { revealInFinder } from "../../lib/finder";
 import { log } from "../../utils/log";
 import { renderIcon } from "../../editors/icons";
-import { distributeColumnWidths } from "../../editors/decorations/table";
+import {
+  distributeColumnWidths,
+  tableWidthsFromMarkdown,
+} from "../../editors/decorations/table";
 import ContextMenu, { type ContextMenuItem } from "../ContextMenu";
 import { getMenuItems, type MenuItem } from "../../lib/dataSurfaces/store";
 import type { FileKind } from "../../types";
@@ -317,6 +320,7 @@ export default function PreviewView({
   return (
     <ZoomablePreview
       html={html}
+      content={content}
       headingVars={headingVars}
       typeVars={typeVars}
       leading={leading}
@@ -555,12 +559,14 @@ async function hydratePreviewEmbeds(
 
 function ZoomablePreview({
   html,
+  content = "",
   headingVars,
   typeVars,
   leading,
   filePath,
 }: {
   html: string | null;
+  content?: string;
   headingVars: React.CSSProperties | undefined;
   typeVars: React.CSSProperties;
   leading?: React.ReactNode;
@@ -596,7 +602,8 @@ function ZoomablePreview({
   useEffect(() => {
     const host = containerRef.current?.querySelector(".preview-prose");
     if (!host) return;
-    host.querySelectorAll<HTMLTableElement>("table").forEach((table) => {
+    const sourceWidths = tableWidthsFromMarkdown(content);
+    host.querySelectorAll<HTMLTableElement>("table").forEach((table, index) => {
       if (table.dataset.widthsApplied === "1") return;
       const header = Array.from(table.querySelectorAll("thead th")).map(
         (th) => th.textContent ?? "",
@@ -617,16 +624,18 @@ function ZoomablePreview({
         return Math.min(48, Math.max(6, widest));
       });
       const colgroup = document.createElement("colgroup");
-      distributeColumnWidths(weights).forEach((width) => {
-        const col = document.createElement("col");
-        col.style.width = `${width}%`;
-        colgroup.appendChild(col);
-      });
+      (sourceWidths[index] ?? distributeColumnWidths(weights)).forEach(
+        (width) => {
+          const col = document.createElement("col");
+          col.style.width = `${width}%`;
+          colgroup.appendChild(col);
+        },
+      );
       table.insertBefore(colgroup, table.firstChild);
       table.style.tableLayout = "fixed";
       table.dataset.widthsApplied = "1";
     });
-  }, [html]);
+  }, [html, content]);
 
   // 本地文档链接：点击在本产品打开（open_file_direct → openFile）。
   const openLocalDoc = useCallback(

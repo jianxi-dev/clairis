@@ -228,11 +228,11 @@ test("R-5 整列删除走列条 + 删除入口，唯一一列无入口", async (
   await expect(table).toBeVisible();
   await wrap.hover();
 
-  await expect(page.locator(".cm-table-selection-delete")).toHaveCount(0);
+  await expect(page.locator(".cm-table-toolbar-delete")).toHaveCount(0);
   const colsBefore = await table.locator("thead th").count();
 
   await page.locator('.cm-table-col-bar[data-col="1"]').click();
-  const del = page.locator(".cm-table-selection-delete");
+  const del = page.locator(".cm-table-toolbar-delete");
   await expect(del).toHaveCount(1);
   await del.click();
   await expect(table.locator("thead th")).toHaveCount(colsBefore - 1);
@@ -244,7 +244,7 @@ test("R-5 整列删除走列条 + 删除入口，唯一一列无入口", async (
   );
   await wrap.hover();
   await page.locator('.cm-table-col-bar[data-col="0"]').click();
-  await expect(page.locator(".cm-table-selection-delete")).toHaveCount(0);
+  await expect(page.locator(".cm-table-toolbar-delete")).toHaveCount(0);
 });
 
 test("R-6 默认宽度按内容、外框圆角与左右居中", async ({ page }) => {
