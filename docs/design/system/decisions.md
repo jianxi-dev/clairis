@@ -148,3 +148,4 @@ ledger: append-only
 | 窗格图片控制条显隐（#2112 修订） | — | 新增部件 | 顶部居中浮层默认 `opacity:0`（淡出）；指针进入热区/条为 0.9、条上 hover 为 1.0、移出回 0；过渡 200ms；淡出态不关 `pointer-events`（#1603 教训）；`focus-within` 保持显示。细化同日「窗格图片控制条」行的透明度语义 |
 | 缩略图抽屉（image-viewer-browse D5） | — | 新增部件 | 底部浮层 `position:absolute; left/right/bottom:0`（不占布局高度），`max-height:40vh` 内部滚动；网格 `repeat(auto-fill, <尺寸>px)`，单元格 = 滑块值 96–240（缺省 132，`localStorage["biaoyue:image-thumb-size"]` 持久化，读取夹取）；文件名下方单行省略；当前项 `--app-accent-soft` 底 + `--app-accent` 边；`loading="lazy"` + `scrollIntoView({block:"nearest"})`；阴影 `--shadow-panel`（§5）、圆角 `--radius-12`（§5）；`T` 开关、双击切图、`Esc` 先关抽屉再退全屏 |
 | 缩略图尺寸条（#2167 修订） | — | 修订部件 | 「尺寸」文字换 14px 图标 `ThumbSizeOutlined`（方框 + 对角双箭头）；滑块默认 `opacity:0.2`、hover 尺寸条为 1（透明度挂滑块，过渡 150ms）；现行抽屉形态：`max-height:100%`、尺寸条固定底部 28px |
+| 缩略图尺寸条图标与宽度（#2169 修订） | — | 修订部件 | 图标由 `ThumbSizeOutlined`（方框 + 对角双箭头）改为 14px 面形放大镜 `SearchOutlined`（圆环 + 向右下手柄，与 `ui/icons` 的 search 同源）；滑块固定宽 100px（不再 `flex:1` 撑满），整条内容水平居中 |

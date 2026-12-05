@@ -2226,6 +2226,38 @@ test("#2167 尺寸条：无「尺寸」文字、存在 svg 图标", async ({ pag
   const bar = page.locator(".image-thumb-size-bar");
   await expect(bar).toBeVisible();
   await expect(bar).not.toContainText("尺寸");
-  await expect(bar.locator("svg[data-icon='ThumbSizeOutlined']")).toHaveCount(1);
+  await expect(bar.locator("svg[data-icon='SearchOutlined']")).toHaveCount(1);
   await expect(page.getByTestId("image-thumb-size")).toBeVisible();
+});
+
+test("#2169 尺寸条：放大镜图标 + 滑块 100px + 内容居中", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const bar = page.locator(".image-thumb-size-bar");
+  await expect(bar).toBeVisible();
+  await expect(bar.locator("svg[data-icon='SearchOutlined']")).toHaveCount(1);
+  expect(await bar.locator("svg").count()).toBeGreaterThanOrEqual(1);
+
+  const slider = page.getByTestId("image-thumb-size");
+  const w = await slider.evaluate((el) => el.getBoundingClientRect().width);
+  expect(Math.abs(w - 100)).toBeLessThanOrEqual(1);
+
+  // 尺寸条内容（图标 + 滑块 + 数值）整体相对抽屉水平居中。
+  const geo = await page.evaluate(() => {
+    const drawer = document.querySelector(
+      '[data-testid="image-thumb-drawer"]',
+    ) as HTMLElement;
+    const barEl = document.querySelector(".image-thumb-size-bar") as HTMLElement;
+    const kids = Array.from(barEl.children) as HTMLElement[];
+    const dr = drawer.getBoundingClientRect();
+    const first = kids[0].getBoundingClientRect();
+    const last = kids[kids.length - 1].getBoundingClientRect();
+    return {
+      contentCenter: (first.left + last.right) / 2,
+      drawerCenter: dr.left + dr.width / 2,
+    };
+  });
+  expect(Math.abs(geo.contentCenter - geo.drawerCenter)).toBeLessThanOrEqual(2);
 });

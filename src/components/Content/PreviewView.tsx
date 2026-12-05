@@ -2050,6 +2050,7 @@ function ImageViewer({
             style={{
               display: "flex",
               alignItems: "center",
+              justifyContent: "center",
               gap: 8,
               fontSize: 12,
               color: "var(--app-text-2)",
@@ -2058,7 +2059,7 @@ function ImageViewer({
               marginTop: 8,
             }}
           >
-            <ViewerIcon name="ThumbSizeOutlined" />
+            <ViewerIcon name="SearchOutlined" />
             <input
               type="range"
               className="image-thumb-size"
@@ -2068,7 +2069,7 @@ function ImageViewer({
               step={4}
               value={thumbSize}
               onChange={(e) => changeThumbSize(Number(e.target.value))}
-              style={{ flex: 1 }}
+              style={{ width: 100, flex: "none" }}
             />
             <span style={{ fontVariantNumeric: "tabular-nums" }}>
               {thumbSize}
