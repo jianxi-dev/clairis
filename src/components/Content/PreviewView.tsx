@@ -743,6 +743,10 @@ const IMAGE_VIEW_MIN_SCALE = 0.25;
 const IMAGE_VIEW_MAX_SCALE = 4;
 /** 步进（design D3）：<10%。 */
 const IMAGE_VIEW_WHEEL_STEP = 1.08;
+/** 键盘平移步长（design D1）：水平/垂直各 48px。 */
+const IMAGE_VIEW_PAN_STEP = 48;
+/** 拖动阈值（design D2）：位移 ≤4px 视为点击，不启动拖动（保住双击复位）。 */
+const IMAGE_VIEW_DRAG_THRESHOLD = 4;
 
 function clampViewerScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
@@ -750,6 +754,12 @@ function clampViewerScale(scale: number): number {
     IMAGE_VIEW_MAX_SCALE,
     Math.max(IMAGE_VIEW_MIN_SCALE, scale),
   );
+}
+
+/** 滚动位移夹取到 `[0, max]`（design D1/D2）：按键与拖动共用，逐次夹取。 */
+function clampScroll(value: number, max: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(Math.max(0, max), Math.max(0, value));
 }
 
 /** 旋转 90°/270° 时布局包围盒交换宽高（design D2）。 */
@@ -772,6 +782,8 @@ function ImagePreview({ filePath }: { filePath: string }) {
     height: number;
   } | null>(null);
   const [contentWidth, setContentWidth] = useState(0);
+  // 容器内容盒（clientWidth - 32 padding）：canPan 判据，随窗口尺寸更新。
+  const [containerBox, setContainerBox] = useState({ width: 0, height: 0 });
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
@@ -787,6 +799,16 @@ function ImagePreview({ filePath }: { filePath: string }) {
   const gestureRafRef = useRef<number | null>(null);
   const gesturePendingScaleRef = useRef(1);
   const gestureActiveRef = useRef(false);
+  // 拖动平移候选态（design D2）：仅溢出时进入，位移 > 阈值才转真拖动。
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startLeft: number;
+    startTop: number;
+    active: boolean;
+  } | null>(null);
+  const [dragging, setDragging] = useState(false);
   scaleRef.current = scale;
   rotationRef.current = rotation;
 
@@ -803,14 +825,23 @@ function ImagePreview({ filePath }: { filePath: string }) {
     Math.round(baseHeight * scale),
     rotation,
   );
+  // design D2：仅内容溢出容器时可拖；未溢出不给抓手指针。
+  const canPan =
+    rendered.width > containerBox.width || rendered.height > containerBox.height;
 
-  // 容器内容宽：padding 16 两侧，按 clientWidth - 32 计。
+  // 容器内容盒：padding 16 两侧，按 clientWidth - 32 计。宽供基准宽，高供 canPan。
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const measure = (): void => {
-      const next = el.clientWidth - 32;
-      setContentWidth((prev) => (Math.abs(prev - next) > 0.5 ? next : prev));
+      const nextW = el.clientWidth - 32;
+      const nextH = el.clientHeight - 32;
+      setContentWidth((prev) => (Math.abs(prev - nextW) > 0.5 ? nextW : prev));
+      setContainerBox((prev) =>
+        Math.abs(prev.width - nextW) > 0.5 || Math.abs(prev.height - nextH) > 0.5
+          ? { width: nextW, height: nextH }
+          : prev,
+      );
     };
     measure();
     if (typeof ResizeObserver !== "function") return;
@@ -974,6 +1005,77 @@ function ImagePreview({ filePath }: { filePath: string }) {
     setRotation((prev) => (((prev + delta) % 360) + 360) % 360);
   }, []);
 
+  // 键盘平移（design D1）：接管方向键、逐次夹取、preventDefault 抑制原生回弹。
+  const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    const step = e.shiftKey ? IMAGE_VIEW_PAN_STEP * 3 : IMAGE_VIEW_PAN_STEP;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === "ArrowLeft") dx = -step;
+    else if (e.key === "ArrowRight") dx = step;
+    else if (e.key === "ArrowUp") dy = -step;
+    else if (e.key === "ArrowDown") dy = step;
+    else return;
+    e.preventDefault();
+    el.scrollLeft = clampScroll(el.scrollLeft + dx, maxLeft);
+    el.scrollTop = clampScroll(el.scrollTop + dy, maxTop);
+  }, []);
+
+  const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const overflowX = el.scrollWidth > el.clientWidth;
+    const overflowY = el.scrollHeight > el.clientHeight;
+    if (!overflowX && !overflowY) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startLeft: el.scrollLeft,
+      startTop: el.scrollTop,
+      active: false,
+    };
+  }, []);
+
+  const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    const el = containerRef.current;
+    if (!drag || !el || e.pointerId !== drag.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.active) {
+      if (
+        Math.abs(dx) < IMAGE_VIEW_DRAG_THRESHOLD &&
+        Math.abs(dy) < IMAGE_VIEW_DRAG_THRESHOLD
+      ) {
+        return;
+      }
+      drag.active = true;
+      el.setPointerCapture(e.pointerId);
+      setDragging(true);
+    }
+    const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollLeft = clampScroll(drag.startLeft - dx, maxLeft);
+    el.scrollTop = clampScroll(drag.startTop - dy, maxTop);
+  }, []);
+
+  const endDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    dragRef.current = null;
+    const el = containerRef.current;
+    if (el && drag.active && el.hasPointerCapture(e.pointerId)) {
+      el.releasePointerCapture(e.pointerId);
+    }
+    if (drag.active) setDragging(false);
+  }, []);
+
   const onImgLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -1052,7 +1154,15 @@ function ImagePreview({ filePath }: { filePath: string }) {
           // #2088：从容器 padding 起手拖拽不再原生选中整图（user-select 抑制拖选）。
           userSelect: "none",
           WebkitUserSelect: "none",
+          // design D3：抑制滚轮/触控板在边界的弹性越界回弹。
+          overscrollBehavior: "contain",
+          cursor: dragging ? "grabbing" : canPan ? "grab" : "default",
         }}
+        onKeyDown={onKeyDown}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
