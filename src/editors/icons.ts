@@ -671,12 +671,6 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     stroke: true,
     paths: ["M4.5 9.5h9a4.5 4.5 0 0 1 0 9H9", "M8 5.5 4.5 9.5 8 13.5"],
   },
-  RestoreOutlined: {
-    kind: "paths",
-    paths: [
-      "M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z",
-    ],
-  },
   CloseOutlined: {
     kind: "paths",
     paths: [

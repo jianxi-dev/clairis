@@ -1937,12 +1937,6 @@ function ImageViewer({
               icon="RotateOutlined"
               onClick={() => rotateBy(90)}
             />
-            <ViewerButton
-              testid="image-view-reset"
-              label="复位"
-              icon="RestoreOutlined"
-              onClick={reset}
-            />
             {hasDir && (
               <ViewerButton
                 testid="image-view-thumbs"
