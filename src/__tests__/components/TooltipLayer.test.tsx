@@ -136,6 +136,29 @@ describe("TooltipLayer 悬停提示规则", () => {
     expect(frame.getAttribute("title")).toBe("HTML 可视化编辑");
   });
 
+  it("动态出现的元素：pointermove 兜底接管 title（不闪原生旧样式）", () => {
+    render(<TooltipLayer />);
+    // 元素在指针已停留后才挂到指针下——不触发 pointerover，只触发 pointermove。
+    const btn = makeButton({ title: "动态提示" });
+    fireEvent.pointerMove(btn, { clientX: 120, clientY: 140, bubbles: true });
+
+    expect(btn.getAttribute("title")).toBeNull();
+    expect(btn.getAttribute("data-tip")).toBe("动态提示");
+
+    act(() => {
+      vi.advanceTimersByTime(DELAY_MS);
+    });
+    expect(tipText()).toBe("动态提示");
+  });
+
+  it("指针move 节流：80ms 内的重复移动不重复接管", () => {
+    render(<TooltipLayer />);
+    const btn = makeButton({ title: "动态提示" });
+    fireEvent.pointerMove(btn, { clientX: 120, clientY: 140, bubbles: true });
+    fireEvent.pointerMove(btn, { clientX: 121, clientY: 141, bubbles: true });
+    expect(btn.getAttribute("title")).toBeNull();
+  });
+
   it("指针离开会在延迟到达前取消提示", () => {
     render(<TooltipLayer />);
     const btn = makeButton({ title: "普通提示" });

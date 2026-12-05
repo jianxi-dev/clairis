@@ -4,6 +4,7 @@ import {
   createTableDecorations,
   parseTableWidths,
   tableCellRange,
+  widthsAfterColumnDelete,
 } from "../../editors/decorations/table";
 
 const COMMENT = "<!-- table-widths: 40,35,25 -->";
@@ -87,5 +88,42 @@ describe("contentColumnWidths", () => {
 
   it("keeps equal content equal", () => {
     expect(contentColumnWidths(["A", "B"], [["x", "y"]])).toEqual([50, 50]);
+  });
+});
+
+describe("widthsAfterColumnDelete（用户④：删列后按剩余内容重算）", () => {
+  it("删列后列数 −1、和 = 100，且比例跟随剩余内容", () => {
+    const header = ["短", "中", "很长很长很长很长很长很长很长很长的列"];
+    const rows = [["x", "y", "z"]];
+    const before = contentColumnWidths(header, rows);
+    const after = widthsAfterColumnDelete(before, 2, header.slice(0, 2), [
+      ["x", "y"],
+    ]);
+    expect(after).toHaveLength(2);
+    expect(after.reduce((a, b) => a + b, 0)).toBe(100);
+    expect(after).toEqual(contentColumnWidths(header.slice(0, 2), [["x", "y"]]));
+  });
+
+  it("删掉的宽度不再并给邻列（旧实现会留下已删列的比例）", () => {
+    const header = ["A", "B", "C"];
+    const rows = [["1", "2", "3"]];
+    const after = widthsAfterColumnDelete([80, 10, 10], 0, ["B", "C"], [
+      ["2", "3"],
+    ]);
+    expect(after).toEqual([50, 50]);
+  });
+
+  it("尾部删除同样按剩余内容重算", () => {
+    const header = ["A", "B", "C"];
+    const rows = [["1", "2", "3"]];
+    const after = widthsAfterColumnDelete([10, 10, 80], 2, ["A", "B"], [
+      ["1", "2"],
+    ]);
+    expect(after).toEqual([50, 50]);
+  });
+
+  it("只剩一列时归一到 100", () => {
+    const after = widthsAfterColumnDelete([30, 70], 0, ["B"], [["2"]]);
+    expect(after).toEqual([100]);
   });
 });

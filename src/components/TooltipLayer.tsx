@@ -100,11 +100,10 @@ export default function TooltipLayer() {
       currentRef.current = null;
     };
 
-    const onOver = (e: PointerEvent) => {
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      const el = target.closest("[title]");
-      if (!el || el === currentRef.current) return;
+    /** 接管一个带 title 的元素：摘原生 title、排胶囊。pointerover 与
+     *  pointermove 兜底共用（后者覆盖动态元素出现在指针下、不触发 over 的情况）。 */
+    const takeOver = (el: Element): void => {
+      if (el === currentRef.current) return;
       if (el.matches(KEEP_TITLE_SELECTOR)) return;
       restore();
       const text = el.getAttribute("title") ?? "";
@@ -133,6 +132,14 @@ export default function TooltipLayer() {
       }, noticeDurationMs(useEditorStore.getState().config.noticeDuration));
     };
 
+    const onOver = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const el = target.closest("[title]");
+      if (!el) return;
+      takeOver(el);
+    };
+
     const onOut = (e: PointerEvent) => {
       const target = e.target;
       if (!(target instanceof Element)) return;
@@ -147,6 +154,20 @@ export default function TooltipLayer() {
       // currentRef 可能已被 onDownRestore 清空（title 已还原）；此时仍要清掉
       // 已排队的提示定时器，否则离开后提示会突然补弹并滞留（#819）。
       clear();
+    };
+
+    // 动态元素（表格 pin 等晚挂载控件）出现在指针下时不触发 pointerover，
+    // 原生 title 会闪旧样式。pointermove 节流兜底重跑同一接管。
+    let lastMove = 0;
+    const onMove = (e: PointerEvent) => {
+      const now = Date.now();
+      if (now - lastMove < 80) return;
+      lastMove = now;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const el = target.closest("[title]");
+      if (!el) return;
+      takeOver(el);
     };
 
     const onDownRestore = () => {
@@ -168,6 +189,7 @@ export default function TooltipLayer() {
     };
 
     document.addEventListener("pointerover", onOver, true);
+    document.addEventListener("pointermove", onMove, true);
     document.addEventListener("pointerout", onOut, true);
     document.addEventListener("pointerdown", onDownRestore, true);
     document.addEventListener("keydown", onKeyDown, true);
@@ -175,6 +197,7 @@ export default function TooltipLayer() {
     window.addEventListener("blur", clear);
     return () => {
       document.removeEventListener("pointerover", onOver, true);
+      document.removeEventListener("pointermove", onMove, true);
       document.removeEventListener("pointerout", onOut, true);
       document.removeEventListener("pointerdown", onDownRestore, true);
       document.removeEventListener("keydown", onKeyDown, true);

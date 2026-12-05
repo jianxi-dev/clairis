@@ -209,6 +209,39 @@ test("表格边界 pin 悬停点亮 2px 主色插入线，矩形外壳提示节�
   expect(rectangular).toBe(0);
 });
 
+test("动态出现的带 title 元素：pointermove 兜底接管，不闪原生旧样式", async ({
+  page,
+}) => {
+  await boot(page, "/tmp/capsule-dynamic.md", "普通段落");
+
+  // 元素在指针已停留后才挂到指针下——不触发 pointerover，只触发 pointermove。
+  await page.evaluate(() => {
+    const btn = document.createElement("button");
+    btn.id = "tip-dynamic";
+    btn.type = "button";
+    btn.title = "动态出现的提示";
+    btn.textContent = "x";
+    btn.style.cssText =
+      "position:fixed;left:200px;top:200px;width:24px;height:24px;z-index:5000";
+    document.body.append(btn);
+  });
+  const probe = page.locator("#tip-dynamic");
+  const box = (await probe.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  // 原生 title 被摘除（无旧样式可闪），自绘胶囊接管。
+  await expect
+    .poll(async () => probe.getAttribute("title"))
+    .toBeNull();
+  await expect
+    .poll(async () => probe.getAttribute("data-tip"))
+    .toBe("动态出现的提示");
+  const tip = page.locator(".app-tip");
+  await expect(tip).toBeVisible({ timeout: 3000 });
+  expect(await tip.textContent()).toBe("动态出现的提示");
+  await shot(page, "dynamic-tip");
+});
+
 test("[#948] 600×400 视口下贴边宽提示不被视口裁切", async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 400 });
   await boot(page, "/tmp/capsule-narrow.md", "普通段落");

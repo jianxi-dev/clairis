@@ -2505,7 +2505,8 @@ html[data-tab-drag="true"] body * {
      长内容在单元格内换行，任何方向都不出滚动条。 */
   overflow: visible;
   margin: 0.35em auto;
-  /* 水平不留内缩，只留上/下给插入 pin 与选区条；pin/条越界由外层吸收。 */
+  /* 水平不留内缩，只留上/下给插入 pin 与选区条；左右越界的 pin 由边界层裁掉，
+     不撑大 scrollWidth（零滚动条不变式）。 */
   padding: 28px 0 12px;
 }
 
@@ -2621,76 +2622,60 @@ html[data-tab-drag="true"] body * {
   background: rgba(163, 113, 247, 0.25);
 }
 
-.cm-table-cell-handle {
-  position: absolute;
-  top: 50%;
-  /* -19px = 16px 手柄宽 + 2px 边框 + 1px 间隙：手柄整体在单元格左边框线外。 */
-  left: -19px;
-  transform: translateY(-50%);
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  background: var(--app-sunken);
-  border: 1px solid var(--app-border);
-  border-radius: 3px;
-  opacity: 0;
-  cursor: pointer;
-  /* 隐藏态不接收指针：手柄带（单元格左边框外 19px）会吞掉表格左侧正文空白的
-     点击（#1320 症状 B）。只有单元格悬停 / 手柄自身悬停 / 激活时才恢复命中。 */
-  pointer-events: none;
-}
-
-/* 单元格新增「+」（A-9.2）：贴在单元格内左边线内侧，与左边线外的转换手柄
-    隔着边框成对；单元格正文左侧多让 6px，避免被它压住。 */
+/* 用户⑤：表格内悬停图标（转换手柄 / 新增「+」）一律不可见、不可点。
+   节点保留在 DOM：`.cm-table-cell-handle` 仍是 slash 外部点击守卫的触发 chrome
+   （slash.ts 的 inTriggerChrome），删节点会破坏单元格 `/` 菜单的外部点击语义。 */
+.cm-table-cell-handle,
 .cm-table-cell-add {
   position: absolute;
   top: 50%;
-  left: 0;
-  transform: translateY(-50%);
   z-index: 6;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 16px;
   height: 16px;
-  color: var(--app-text-2);
   background: var(--app-sunken);
   border: 1px solid var(--app-border);
   border-radius: 3px;
   opacity: 0;
-  cursor: pointer;
-  /* 同上：隐藏态不接收指针（#1320 症状 B）。 */
+  /* visibility 让 Playwright 的 toBeHidden / 辅助技术都认它不可见。 */
+  visibility: hidden;
   pointer-events: none;
+}
+
+/* 手柄贴在单元格内左边框内侧：首列单元格在表格左缘，再外移 19px 会撑大
+   wrap 的 scrollWidth（零滚动条不变式）。它已常驻隐藏，位置只为命中一致。 */
+.cm-table-cell-handle {
+  left: 0;
+  transform: translateY(-50%);
+}
+
+/* 单元格新增「+」（A-9.2）：贴在单元格内左边线内侧，与左边线外的转换手柄
+   隔着边框成对；单元格正文左侧多让 6px，避免被它压住。 */
+.cm-table-cell-add {
+  left: 0;
+  transform: translateY(-50%);
+  color: var(--app-text-2);
 }
 
 .cm-table td .cm-table-cell-text {
   padding-left: 6px;
 }
 
-/* 悬停态恢复命中：wrap 指针进入（`data-pe-on`，由 table.ts 的 wrap mouseenter
-   置位，等价于整表可见悬停态）/ 手柄自身悬停 / 激活（菜单锚定）。手柄带在单元格
-   左边框外 19px，`td:hover` 不足以覆盖移向手柄的指针，故走 wrap 级状态。 */
-.cm-table-wrap[data-pe-on="1"] .cm-table-cell-handle,
-.cm-table-wrap[data-pe-on="1"] .cm-table-cell-add,
-.cm-table-cell-handle-active,
-.cm-table-cell-handle:hover,
-.cm-table-cell-add:hover {
-  opacity: 1;
-  pointer-events: auto;
-}
-
 .cm-table-boundaries {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  /* 不裁切：裁切（hidden/clip）会把首/尾列 pin 与左侧行 pin 的左/右半圆裁掉，
+     而 overflow:clip 在本 Chromium 下仍计入 wrap.scrollWidth（破零滚动条）。
+     边缘 pin 由 table.ts 内缩半个身位，整圆落在 wrap 内，既不裁也不溢出。 */
 }
 
-/* 插入 pin（Quiet 式边界手柄）：列 pin 在上边框之上、行 pin 在左边框之左，
-   落在真实列/行边界（非中点）。20×20 主色圆形「+」，悬停放大到 24×24 并点亮
-   贯穿该边界整段表格的 2px 主色插入线（列竖线 / 行横线）。 */
+/* 插入 pin（Quiet 式边界手柄）：「+」十字心落在真实列/行边界的交叉点
+   （列 pin = 上边框 × 列边界；行 pin = 左边框 × 行边界）。默认隐藏，只有
+   指针滑到该交叉点（pin 自身 :hover）才显现，避免整表悬停时一排 pin 抢眼
+   （用户①）。20×20 主色圆形「+」，悬停放大到 24×24。 */
 .cm-table-pin {
   position: absolute;
   z-index: 6;
@@ -2702,12 +2687,17 @@ html[data-tab-drag="true"] body * {
   border-radius: 50%;
   box-shadow: var(--shadow-menu);
   --line-length: 0;
-  opacity: 0.55;
+  opacity: 0;
   pointer-events: auto;
   transition:
     width 0.2s ease,
     height 0.2s ease,
     opacity 120ms ease-out;
+}
+
+/* 交叉点悬停才显现；不可见态仍接收指针（20px 圆是热区）。 */
+.cm-table-pin:hover {
+  opacity: 1;
 }
 
 /* 白色「+」：::after 已用于插入线，故用两条 2px 渐变叠出横竖两笔（10×10）。 */
@@ -2733,23 +2723,18 @@ html[data-tab-drag="true"] body * {
   transition: opacity 120ms ease-out;
 }
 
-.cm-table-wrap[data-pe-on="1"] .cm-table-pin {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* 列 pin 20×20 → hover 24×24。 */
+/* 列 pin 20×20 → hover 24×24；十字心在交叉点（left/top 即中心）。 */
 .cm-table-pin-col {
   width: 20px;
   height: 20px;
-  transform: translate(-50%, -100%);
+  transform: translate(-50%, -50%);
 }
 
-/* 行 pin 20×20 → hover 24×24。 */
+/* 行 pin 20×20 → hover 24×24；十字心在交叉点。 */
 .cm-table-pin-row {
   width: 20px;
   height: 20px;
-  transform: translate(-100%, -50%);
+  transform: translate(-50%, -50%);
 }
 
 .cm-table-pin-col:hover,
@@ -2758,47 +2743,49 @@ html[data-tab-drag="true"] body * {
   height: 24px;
 }
 
-/* 首/尾列 pin 贴内缘（不向右溢出）；插入线仍固定在表格真实左右边界。 */
-.cm-table-pin-col-edge-start {
-  transform: translate(0, -100%);
-}
-
-.cm-table-pin-col-edge-end {
-  transform: translate(-100%, -100%);
-}
-
-.cm-table-pin-col-edge-start::after {
-  left: 0;
-  transform: none;
-}
-
-.cm-table-pin-col-edge-end::after {
-  left: auto;
-  right: 0;
-  transform: none;
-}
-
+/* 内部列 pin 的 2px 竖线从上边框（交叉点）向下贯穿表格全高。 */
 .cm-table-pin-col::after {
-  top: 100%;
+  top: 50%;
   left: 50%;
   width: 2px;
   height: var(--line-length, 0);
-  transform: translateX(-50%);
+  transform: translate(-50%, 0);
 }
 
+/* 行 pin 的 2px 横线从表格左缘（交叉点）向右贯穿表格全宽；起点必须在
+   表格左缘，否则线会多画半个 pin 宽、撑大边界层的 scrollWidth。 */
+/* 行 pin 的 2px 横线从表格左缘向右贯穿表格全宽。pin 盒左缘 = 表格左缘
+   （边缘 pin 内缩半个身位后仍在框上），故 left:0 即表格左缘；右端正好落在
+   表格右缘。用 50% 起点会右移半个 pin 宽、撑大 scrollWidth。 */
 .cm-table-pin-row::after {
   top: 50%;
-  left: 100%;
+  left: 0;
   width: var(--line-length, 0);
   height: 2px;
-  transform: translateY(-50%);
+  transform: translate(0, -50%);
+}
+
+/* 首/尾列 pin 不画插入线：高亮的是表格自己的外框（见 .cm-table-edge-insert-*）。 */
+.cm-table-pin-col-edge-start::after,
+.cm-table-pin-col-edge-end::after {
+  display: none;
 }
 
 .cm-table-pin:hover::after {
   opacity: 1;
 }
 
-/* 整列 / 整行选择条：列条在表格上方、行条在左侧，点击选中整列 / 整行。 */
+/* 用户⑥：最左 / 最右插入列的高亮就是表格外框本身，不是新增一条线。 */
+.cm-table.cm-table-edge-insert-left {
+  border-left-color: var(--app-accent);
+}
+
+.cm-table.cm-table-edge-insert-right {
+  border-right-color: var(--app-accent);
+}
+
+/* 整列 / 整行选择条：列条在表格上方、行条在左侧，点击选中整列 / 整行。
+   命中面是细条（宽 6px），并向内缩进让出 pin 的交叉点热区。 */
 .cm-table-col-bar,
 .cm-table-row-bar {
   position: absolute;
@@ -2809,6 +2796,17 @@ html[data-tab-drag="true"] body * {
   opacity: 0.35;
   pointer-events: auto;
   transition: opacity 120ms ease-out;
+}
+
+/* 行条进左边框内（用户③）：条带完全落在表格左缘之内，不撑大 wrap 的
+   scrollWidth（零滚动条不变式）。 */
+.cm-table-row-bar {
+  width: 6px;
+}
+
+/* 让出交叉点：pin 十字心落在上边框 / 左边框上，条带向上 / 向左让开。 */
+.cm-table-col-bar {
+  translate: 0 0.75em;
 }
 
 .cm-table-wrap[data-pe-on="1"] .cm-table-col-bar,

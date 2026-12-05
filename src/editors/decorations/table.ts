@@ -67,6 +67,10 @@ const FALLBACK_ROW_HEIGHT = 32;
 
 /** 列宽拖拽热区：内部列边界线两侧共 10px（左缘 = 边界 −7px）。 */
 const RESIZE_HOT_ZONE = 10;
+/** 热区上缘下移量：给落在上边框交叉点的插入 pin 留出空间。 */
+const RESIZE_ZONE_TOP = 12;
+/** 插入 pin 半径（20×20 圆的一半）：边缘 pin 内缩量，保证整圆落在 wrap 内。 */
+const PIN_RADIUS = 10;
 /** 列宽下限（px）。 */
 const MIN_COLUMN_WIDTH = 50;
 /** 拖拽 vs 点击阈值（px）：小于它视为点击，不进入调宽。 */
@@ -152,7 +156,8 @@ export function cycleAlign(align: Align | null): Align | null {
 function applyCellHandleState(handle: HTMLElement, text: string): void {
   const empty = text.trim() === "";
   handle.dataset.cellEmpty = String(empty);
-  handle.title = "打开内容菜单";
+  // 用户⑤：表格内悬停图标不可见，故不再给 title（原生提示也不出现）。
+  handle.setAttribute("data-no-tip", "");
   // 与 block-handle.ts `BLOCK_ICON_NAME.table` 同词汇（#739 统一后）。
   const iconName = "TableGridOutlined";
   if (handle.dataset.icon === iconName) return;
@@ -394,6 +399,22 @@ export function contentColumnWidths(
     return Math.min(48, Math.max(6, widest));
   });
   return distributeColumnWidths(weights);
+}
+
+/**
+ * 删除列后的列宽：并掉被删列的宽度，再按剩余列内容重算并归一到 100（用户④）。
+ * 纯函数，供 `TableWidget.widthsAfterDelete` 与单测共用。
+ */
+export function widthsAfterColumnDelete(
+  widths: number[],
+  at: number,
+  header: string[],
+  rows: string[][],
+): number[] {
+  const next = [...widths];
+  next.splice(at, 1);
+  const recomputed = contentColumnWidths(header, rows);
+  return recomputed.length === next.length ? recomputed : next;
 }
 
 /** 把各列权重分配到 100%，带最小占比并保证整数和为 100。 */
@@ -1104,13 +1125,13 @@ class TableWidget extends WidgetType {
     return next;
   }
 
-  /** 删除列后重排列宽：被删列的宽度并给右邻（尾部删除并给左邻）。 */
-  private widthsAfterDelete(widths: number[], at: number): number[] {
-    const next = [...widths];
-    const removed = next.splice(at, 1)[0] ?? 0;
-    const target = at < next.length ? at : next.length - 1;
-    if (target >= 0) next[target] = (next[target] ?? 0) + removed;
-    return next;
+  private widthsAfterDelete(
+    widths: number[],
+    at: number,
+    header: string[],
+    rows: string[][],
+  ): number[] {
+    return widthsAfterColumnDelete(widths, at, header, rows);
   }
 
   /** 插入列后重排对齐：新列继承相邻列（尾部继承右邻不存在则左邻）。 */
@@ -1217,7 +1238,7 @@ class TableWidget extends WidgetType {
       block,
       header,
       rows,
-      this.widthsAfterDelete(block.widths, at),
+      this.widthsAfterDelete(block.widths, at, header, rows),
       this.alignsAfterDelete(block.aligns, at),
     );
     view.focus();
@@ -1793,14 +1814,16 @@ class TableWidget extends WidgetType {
       el.appendChild(handle);
 
       // 单元格新增「+」（A-9.2）：与转换手柄并列，位于单元格内左边线内侧，
-      // 菜单项集与转换手柄、全局新增手柄三者相同（A-9.3）。
+      // 菜单项集与转换手柄、全局新增手柄三者相同（A-9.3）。用户⑤：表格内
+      // 悬停图标一律不可见，故 CSS 让 .cm-table-cell-add 常驻 opacity:0 +
+      // pointer-events:none；节点保留给 slash 外部点击守卫（slash.ts）。
       const add = document.createElement("div");
       add.className = "cm-table-cell-add";
       add.setAttribute("data-testid", "cm-table-cell-add");
       add.dataset.row = String(row);
       add.dataset.col = String(col);
-      add.title = "插入内容";
       add.setAttribute("aria-label", "插入内容");
+      add.setAttribute("data-no-tip", "");
       add.replaceChildren(renderIcon(ADD_ICON_NAME));
       el.appendChild(add);
     }
@@ -2068,9 +2091,8 @@ class TableWidget extends WidgetType {
     ): void => {
       const pin = document.createElement("div");
       pin.className = `cm-table-pin cm-table-pin-${kind}`;
-      // 首/尾列 pin 向内贴边（不再骑在边界上各溢出一半）：右端溢出会撑大
-      // wrap.scrollWidth 触发横向滚动，故边缘 pin 居中在表格内侧，插入线仍
-      // 由 CSS 的 edge 规则钉在真实边界上。
+      // 首/尾列 pin 的插入高亮是表格自己的外框（用户⑥），不另画一条线：
+      // 悬停时给表格加 edge-insert 类点亮外框，pin 自身不画 ::after 线。
       if (kind === "col" && (index === 0 || index === this.header.length)) {
         pin.classList.add(
           index === 0
@@ -2083,7 +2105,17 @@ class TableWidget extends WidgetType {
       if (kind === "col") pin.dataset.col = String(index);
       else pin.dataset.row = String(index);
       pin.style.position = "absolute";
-      pin.style.left = `${left}px`;
+      // 「+」十字心落在边框交叉点：列 pin 中心 =（列边界 x, 表格上边 y），
+      // 行 pin 中心 =（表格左边 x, 行边界 y）。CSS 用 translate(-50%,-50%)
+      // 把 left/top 当中心点。首/尾交叉点在表格外缘，内缩半个身位让整圆落在
+      // wrap 内——边界层不裁切（裁切会切掉半圆，overflow:clip 又会计入
+      // scrollWidth 破坏零滚动条）。
+      // 只在左右方向内缩：上/下边缘的列 pin 十字心仍须落在表格上/下边框上。
+      const inset = PIN_RADIUS;
+      pin.style.left = `${Math.min(
+        Math.max(left, originX + inset),
+        originX + totalWidth - inset,
+      )}px`;
       pin.style.top = `${top}px`;
       // 贯穿插入线长度：列 pin 画竖线（= 表格高）、行 pin 画横线（= 表格宽）。
       // 由 CSS 的 ::after 用 var(--line-length) 消费。
@@ -2091,8 +2123,19 @@ class TableWidget extends WidgetType {
         "--line-length",
         `${kind === "col" ? totalHeight : totalWidth}px`,
       );
-      pin.title = kind === "col" ? "插入列" : "插入行";
       pin.style.zIndex = "5";
+      pin.addEventListener("mouseenter", () => {
+        if (kind === "col" && index === 0)
+          table.classList.add("cm-table-edge-insert-left");
+        if (kind === "col" && index === this.header.length)
+          table.classList.add("cm-table-edge-insert-right");
+      });
+      pin.addEventListener("mouseleave", () => {
+        table.classList.remove(
+          "cm-table-edge-insert-left",
+          "cm-table-edge-insert-right",
+        );
+      });
       container.appendChild(pin);
       if (owner) {
         onPress(pin, () => {
@@ -2123,19 +2166,19 @@ class TableWidget extends WidgetType {
           : col === this.header.length
             ? totalWidth
             : (colX[col - 1] ?? pctLeft(col));
-      addPin("col", col, originX + x, originY - 6);
-      // 列宽拖拽热区：内部列边界两侧共 10px（左缘 = 边界 −7px），与 pin 空间分离。
+      addPin("col", col, originX + x, originY);
+      // 列宽拖拽热区：内部列边界两侧共 10px（左缘 = 边界 −7px）。pin 的十字心
+      // 现在落在上边框交叉点，故热区从上边框下方开始，给 pin 留出交叉点。
       if (col > 0 && col < this.header.length) {
         const zone = document.createElement("div");
         zone.className = "cm-table-resize";
         zone.setAttribute("data-testid", "cm-table-resize");
         zone.dataset.index = String(col - 1);
-        zone.title = "拖动调整列宽";
         zone.style.position = "absolute";
         zone.style.left = `${originX + x - 7}px`;
-        zone.style.top = `${originY}px`;
+        zone.style.top = `${originY + RESIZE_ZONE_TOP}px`;
         zone.style.width = `${RESIZE_HOT_ZONE}px`;
-        zone.style.height = `${totalHeight}px`;
+        zone.style.height = `${totalHeight - RESIZE_ZONE_TOP}px`;
         zone.style.zIndex = "6";
         zone.style.cursor = "col-resize";
         container.appendChild(zone);
@@ -2160,7 +2203,7 @@ class TableWidget extends WidgetType {
         r === this.rows.length
           ? totalHeight
           : (rowY[r] ?? ((r + 1) / (this.rows.length + 1)) * totalHeight);
-      addPin("row", r, originX - 6, originY + y);
+      addPin("row", r, originX, originY + y);
     }
 
     // 列条（顶部）/ 行条（左侧）：点击选中整列 / 整行，供删除入口使用。
@@ -2174,7 +2217,6 @@ class TableWidget extends WidgetType {
       bar.className = "cm-table-col-bar";
       bar.setAttribute("data-testid", "cm-table-col-bar");
       bar.dataset.col = String(col);
-      bar.title = "选中整列";
       bar.style.position = "absolute";
       bar.style.left = `${originX + left}px`;
       bar.style.top = `${originY}px`;
@@ -2195,11 +2237,10 @@ class TableWidget extends WidgetType {
       bar.className = "cm-table-row-bar";
       bar.setAttribute("data-testid", "cm-table-row-bar");
       bar.dataset.row = String(r);
-      bar.title = "选中整行";
       bar.style.position = "absolute";
-      bar.style.left = `${originX - 6}px`;
+      // 行条进左边框内（与列条进上边框内对称）：条带完全落在表格左缘之内。
+      bar.style.left = `${originX}px`;
       bar.style.top = `${originY + top}px`;
-      bar.style.width = "6px";
       bar.style.height = `${height}px`;
       bar.style.zIndex = "5";
       container.appendChild(bar);

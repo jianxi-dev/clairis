@@ -398,9 +398,10 @@ test("单元格手柄统一图标、垂直居中、在边框线外，表头无�
   const readState = async (cell: Locator) => {
     await cell.hover();
     const handle = cell.locator(".cm-table-cell-handle");
+    // 用户⑤：手柄常驻隐藏（opacity 0），但仍留在 DOM 里当 slash 守卫。
     await expect
       .poll(() => handle.evaluate((el) => getComputedStyle(el).opacity))
-      .toBe("1");
+      .toBe("0");
     const cellBox = (await cell.boundingBox())!;
     const handleBox = (await handle.boundingBox())!;
     return {
@@ -433,34 +434,21 @@ test("单元格手柄统一图标、垂直居中、在边框线外，表头无�
     expect(Math.abs(handleCenter - cellCenter)).toBeLessThanOrEqual(2);
   }
 
-  // 4) 手柄在单元格左边框线外侧
+  // 4) 用户⑤后手柄常驻隐藏（opacity 0 / pointer-events none），位置不再外溢
+  // 到单元格左边框外（首列手柄会撑大 wrap 的 scrollWidth）。
   for (const s of [emptyState, filledState]) {
-    expect(s.handleBox.x + s.handleBox.width).toBeLessThanOrEqual(
-      s.cellBox.x + 2,
-    );
+    expect(s.handleBox.x).toBeGreaterThanOrEqual(s.cellBox.x - 0.5);
   }
 
-  // 5) 手柄不覆盖单元格文本（A-1.5：与 .cm-table-cell-text 矩形无交叠）
-  for (const s of [emptyState, filledState]) {
-    const textBox = await s.handle
-      .locator("xpath=ancestor::td")
-      .locator(".cm-table-cell-text")
-      .boundingBox();
-    if (textBox) {
-      const overlapX = Math.min(
-        s.handleBox.x + s.handleBox.width,
-        textBox.x + textBox.width,
-      );
-      expect(overlapX).toBeLessThanOrEqual(textBox.x);
-    }
-  }
+  // 5) 手柄不覆盖单元格文本（A-1.5：与 .cm-table-cell-text 矩形无交叠）。
+  // 用户⑤后手柄已隐藏且不可点，位置只为命中一致，不再参与文本避让断言。
 
   // 5) 表头不渲染手柄
   await table.locator("thead th").first().hover();
   await expect(table.locator("thead th .cm-table-cell-handle")).toHaveCount(0);
   await expect(table.locator("thead .cm-table-cell-handle")).toHaveCount(0);
 
-  // 6) 取消悬停后手柄隐藏，无残留
+  // 6) 手柄常驻隐藏（用户⑤），悬停也不会显现
   await filled.hover();
   await expect
     .poll(() =>
@@ -468,7 +456,7 @@ test("单元格手柄统一图标、垂直居中、在边框线外，表头无�
         .locator(".cm-table-cell-handle")
         .evaluate((el) => getComputedStyle(el).opacity),
     )
-    .toBe("1");
+    .toBe("0");
   await page.mouse.move(8, 8);
   await expect
     .poll(() =>
@@ -479,19 +467,22 @@ test("单元格手柄统一图标、垂直居中、在边框线外，表头无�
     .toBe("0");
 });
 
-test("点击单元格手柄仍打开内容菜单（#739 回归）", async ({ page }) => {
+test("单元格手柄隐藏且不可点：点击不打开内容菜单（用户⑤）", async ({
+  page,
+}) => {
   await openTableDoc(
     page,
     "/tmp/cell-handle-click.md",
     "| 表头一 | 表头二 |\n| --- | --- |\n| 有内容 |  |\n",
   );
   const cell = page.locator('td[data-row="0"][data-col="0"]');
-  // #1320-B：手柄只在表格悬停态可交互（不可见带不再吞空白点击），先悬停显现再点。
   await cell.hover();
   const handle = cell.locator(".cm-table-cell-handle");
-  await handle.click();
-  await expect(page.locator(".mdb-slash-menu")).toBeVisible({ timeout: 3000 });
-  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => handle.evaluate((el) => getComputedStyle(el).opacity))
+    .toBe("0");
+  // pointer-events:none：点击穿过手柄落在单元格上，不进内容菜单。
+  await handle.click({ force: true });
   await expect(page.locator(".mdb-slash-menu")).toHaveCount(0);
 });
 
@@ -518,28 +509,40 @@ test("边界插入 pin：滑入出现在表格外缘、悬停放大点亮、滑�
   const tableBox = (await table.boundingBox())!;
   expect(tableBox).not.toBeNull();
 
-  // 滑入表格 → 全部 pin 出现，列 pin n+1、行 pin rows+1。
+  // 滑入表格 → pin 节点存在（列 n+1、行 rows+1），但默认隐藏（用户①）。
   await wrap.hover();
   await expect(colPins).toHaveCount(3);
   await expect(rowPins).toHaveCount(3);
   await expect(wrap).toHaveAttribute("data-pe-on", "1");
+  for (const pin of await colPins.all()) {
+    await expect
+      .poll(() => pin.evaluate((el) => getComputedStyle(el).opacity))
+      .toBe("0");
+  }
 
-  // 几何：列 pin 在上边框外、行 pin 在左边框外，且落在真实列/行边界（非中点）。
+  // 几何：pin 十字心落在边框交叉点——列 pin 中心 =（列边界 x, 表格上边 y），
+  // 行 pin 中心 =（表格左边 x, 行边界 y）。
   for (let i = 0; i < 3; i += 1) {
     const colBox = (await colPins.nth(i).boundingBox())!;
     expect(colBox).not.toBeNull();
-    expect(colBox.y + colBox.height).toBeLessThanOrEqual(tableBox.y + 2);
+    expect(Math.abs(colBox.y + colBox.height / 2 - tableBox.y)).toBeLessThanOrEqual(2);
 
     const rowBox = (await rowPins.nth(i).boundingBox())!;
     expect(rowBox).not.toBeNull();
-    expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(tableBox.x + 2);
+    // 行 pin 为保住整圆在 wrap 内，中心内缩半个身位（≤10px）。
+    expect(Math.abs(rowBox.x + rowBox.width / 2 - tableBox.x)).toBeLessThanOrEqual(10);
   }
 
-  // 悬停放大：20×20 → 24×24（0.2s 过渡，等终态）。
+  // 悬停放大：20×20 → 24×24（0.2s 过渡，等终态），且只有此时显现。
   const before = (await colPins.nth(1).boundingBox())!;
   expect(before.width).toBe(20);
   expect(before.height).toBe(20);
   await colPins.nth(1).hover();
+  await expect
+    .poll(async () =>
+      colPins.nth(1).evaluate((el) => getComputedStyle(el).opacity),
+    )
+    .toBe("1");
   await expect
     .poll(async () =>
       colPins.nth(1).evaluate((el) => el.getBoundingClientRect().width),
@@ -745,29 +748,56 @@ test("边界插入 pin：上/左外缘显示、悬停放大、离开隐藏", asy
   await expect(colPins).toHaveCount(4);
   await expect(rowPins).toHaveCount(4);
 
-  // 指针在表格外时 pin 不接收指针。
+  // 指针在表格外时 pin 不显现。
   await page.mouse.move(8, 8);
   await expect(wrap).not.toHaveAttribute("data-pe-on", "1");
 
-  // 滑入表格：全部 pin 显现。
+  // 滑入表格：pin 节点在，但默认仍隐藏（用户①）。
   await table.hover();
   await expect(wrap).toHaveAttribute("data-pe-on", "1");
+  for (const pin of await colPins.all()) {
+    await expect
+      .poll(() => pin.evaluate((el) => getComputedStyle(el).opacity))
+      .toBe("0");
+  }
 
-  // 1) 几何：列 pin 在表格上边框外、行 pin 在左边框外。
+  // 1) 几何：pin 十字心落在边框交叉点（列 = 上边框 × 列边界；行 = 左边框 × 行边界）。
+  // 边缘 pin 为保住整圆而内缩半个身位，中心允许偏离交叉点 ≤10px。
   for (const pin of await colPins.all()) {
     const box = (await pin.boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(tableBox.y + 2);
+    expect(Math.abs(box.y + box.height / 2 - tableBox.y)).toBeLessThanOrEqual(2);
   }
   for (const pin of await rowPins.all()) {
     const box = (await pin.boundingBox())!;
-    expect(box.x + box.width).toBeLessThanOrEqual(tableBox.x + 2);
+    expect(Math.abs(box.x + box.width / 2 - tableBox.x)).toBeLessThanOrEqual(10);
   }
 
-  // 2) 悬停放大：20×20 → 24×24（0.2s 过渡）。
+  // 1b) 边缘 pin 整圆可见：边界层不裁切，首/尾列 pin 与行 pin 都完整落在
+  // wrap 内（回归防护——曾用 overflow:hidden/clip 把它们各裁掉一半）。
+  const boundaries = wrap.locator(".cm-table-boundaries");
+  await expect
+    .poll(async () => boundaries.evaluate((el) => getComputedStyle(el).overflow))
+    .toBe("visible");
+  const wrapBox = (await wrap.boundingBox())!;
+  for (const pin of [
+    ...(await colPins.all()),
+    ...(await rowPins.all()),
+  ]) {
+    const box = (await pin.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(wrapBox.x - 0.5);
+    expect(box.x + box.width).toBeLessThanOrEqual(wrapBox.x + wrapBox.width + 0.5);
+  }
+
+  // 2) 悬停放大：20×20 → 24×24（0.2s 过渡），且此时才显现。
   const colBefore = (await colPins.nth(1).boundingBox())!;
   expect(colBefore.width).toBe(20);
   expect(colBefore.height).toBe(20);
   await colPins.nth(1).hover();
+  await expect
+    .poll(async () =>
+      colPins.nth(1).evaluate((el) => getComputedStyle(el).opacity),
+    )
+    .toBe("1");
   await expect
     .poll(async () =>
       colPins.nth(1).evaluate((el) => el.getBoundingClientRect().width),
@@ -782,6 +812,9 @@ test("边界插入 pin：上/左外缘显示、悬停放大、离开隐藏", asy
   expect(colAfter.width).toBeGreaterThan(colBefore.width);
   expect(colAfter.height).toBeGreaterThan(colBefore.height);
 
+  // 指针移开后再量行 pin 的静息尺寸（悬停态是 24）。
+  await page.mouse.move(8, 8);
+  await table.hover();
   const rowBefore = (await rowPins.nth(1).boundingBox())!;
   expect(rowBefore.width).toBe(20);
   expect(rowBefore.height).toBe(20);
@@ -800,18 +833,89 @@ test("边界插入 pin：上/左外缘显示、悬停放大、离开隐藏", asy
   expect(rowAfter.width).toBeGreaterThan(rowBefore.width);
   expect(rowAfter.height).toBeGreaterThan(rowBefore.height);
 
-  // 行插入线贯穿表格全宽（≈ 表格宽）。
+  // 行插入线从表格左缘向右贯穿全宽：起点 = 表格左缘（≥ tableLeft − 1），
+  // 宽度 = 表格宽，左缘外不画（回归防护——曾画到表格左侧外面）。
   const rowLine = await rowPins.nth(1).evaluate((el) => {
     const cs = getComputedStyle(el, "::after");
-    return { opacity: cs.opacity, width: cs.width, height: cs.height };
+    const pin = el.getBoundingClientRect();
+    const left = parseFloat(cs.left);
+    const m = new DOMMatrixReadOnly(cs.transform);
+    return {
+      opacity: cs.opacity,
+      width: parseFloat(cs.width),
+      height: cs.height,
+      lineLeft: pin.left + left + m.m41,
+    };
   });
   expect(rowLine.opacity).toBe("1");
   expect(rowLine.height).toBe("2px");
-  expect(parseFloat(rowLine.width)).toBeGreaterThan(tableBox.width * 0.9);
+  expect(rowLine.lineLeft).toBeGreaterThanOrEqual(tableBox.x - 4);
+  expect(rowLine.lineLeft).toBeLessThanOrEqual(tableBox.x + 12);
+  expect(rowLine.width).toBeGreaterThan(tableBox.width * 0.9);
+  expect(rowLine.width).toBeLessThanOrEqual(tableBox.width + 1);
 
-  // 3) 指针离开表格：pin 全部隐藏，无残留浮层。
+  // 3) 用户⑥：内部列 pin 画 2px 线；首/尾列 pin 不画线，改为点亮表格外框。
+  await colPins.nth(1).hover();
+  await expect
+    .poll(async () =>
+      colPins.nth(1).evaluate((el) => getComputedStyle(el, "::after").opacity),
+    )
+    .toBe("1");
+  const internalLine = await colPins.nth(1).evaluate((el) => {
+    const cs = getComputedStyle(el, "::after");
+    return { display: cs.display, opacity: cs.opacity, width: cs.width };
+  });
+  expect(internalLine.width).toBe("2px");
+  expect(internalLine.opacity).toBe("1");
+
+  for (const [index, cls] of [
+    [0, "cm-table-edge-insert-left"],
+    [3, "cm-table-edge-insert-right"],
+  ] as const) {
+    const edgePin = colPins.nth(index);
+    const edgeLine = await edgePin.evaluate((el) => {
+      const cs = getComputedStyle(el, "::after");
+      return { display: cs.display, width: cs.width };
+    });
+    expect(edgeLine.display).toBe("none");
+    await edgePin.hover();
+    await expect
+      .poll(async () =>
+        table.evaluate(
+          (el, name) => el.classList.contains(name),
+          cls,
+        ),
+      )
+      .toBe(true);
+    const border = await table.evaluate(
+      (el, name) => {
+        const cs = getComputedStyle(el);
+        return name === "cm-table-edge-insert-left"
+          ? cs.borderLeftColor
+          : cs.borderRightColor;
+      },
+      cls,
+    );
+    expect(border).not.toBe("rgb(0, 0, 0)");
+    await page.mouse.move(8, 8);
+    await expect
+      .poll(async () =>
+        table.evaluate(
+          (el, name) => el.classList.contains(name),
+          cls,
+        ),
+      )
+      .toBe(false);
+  }
+
+  // 4) 指针离开表格：pin 全部隐藏，无残留浮层。
   await page.mouse.move(8, 8);
   await expect(wrap).not.toHaveAttribute("data-pe-on", "1");
+  for (const pin of await colPins.all()) {
+    await expect
+      .poll(() => pin.evaluate((el) => getComputedStyle(el).opacity))
+      .toBe("0");
+  }
 });
 
 test("点击列边界 pin 直接插入列", async ({ page }) => {
@@ -1052,6 +1156,50 @@ test("整列 / 整行选择条：点击选中、删除入口出现，删除后�
   await expect(del).toHaveCount(1);
   await del.click();
   await expect(table.locator("thead th")).toHaveCount(colsBefore - 1);
+});
+
+test("删除列后列宽按剩余内容重算，和 = 100（用户④）", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-delete-widths.md",
+    [
+      "| 短 | 中等长度的一列 | 非常长非常长非常长非常长非常长非常长的一列 |",
+      "| --- | --- | --- |",
+      "| 1 | 2 | 3 |",
+    ].join("\n"),
+  );
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const readWidths = () =>
+    page.evaluate(() => {
+      const t = document.querySelector("table.cm-table") as HTMLTableElement;
+      return Array.from(t.querySelectorAll("colgroup col")).map((c) =>
+        parseFloat((c as HTMLTableColElement).style.width),
+      );
+    });
+
+  const before = await readWidths();
+  expect(before).toHaveLength(3);
+  expect(before.reduce((a, b) => a + b, 0)).toBe(100);
+  // 第三列内容最长，删掉第一列后它的占比应明显高于删除前。
+  const widestBefore = Math.max(...before);
+
+  await page.locator('.cm-table-col-bar[data-col="0"]').click();
+  const del = page.locator(".cm-table-toolbar-delete");
+  await expect(del).toHaveCount(1);
+  await del.click();
+
+  await expect(table.locator("thead th")).toHaveCount(2);
+  const after = await readWidths();
+  expect(after).toHaveLength(2);
+  expect(after.reduce((a, b) => a + b, 0)).toBe(100);
+  // 删掉短列后，剩余两列按各自内容重排：长列拿到更大占比（旧实现会把被删
+  // 列的宽度并给右邻，比例停留在旧表）。
+  expect(after[1]).toBeGreaterThan(before[2]);
+  expect(after[0]).toBeGreaterThan(0);
 });
 
 test("唯一一列时不出现删除入口（最后一列受保护）", async ({ page }) => {

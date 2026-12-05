@@ -22,24 +22,10 @@
       "runner": "mason@MMBP"
     },
     {
-      "state": "blank-left-cursor",
-      "screenshot": ".artifacts/1320/07-blank-left-cursor.png",
-      "assertion": "passed",
-      "recorded_at": "2026-11-24T06:30:45Z",
-      "runner": "mason@MMBP"
-    },
-    {
       "state": "after-typing",
       "screenshot": ".artifacts/1320/02-after-typing.png",
       "assertion": "passed",
       "recorded_at": "2026-11-24T06:30:45Z",
-      "runner": "mason@MMBP"
-    },
-    {
-      "state": "blank-above-cursor",
-      "screenshot": ".artifacts/1320/07b-blank-above-cursor.png",
-      "assertion": "passed",
-      "recorded_at": "2026-11-24T06:30:47Z",
       "runner": "mason@MMBP"
     },
     {
@@ -57,17 +43,31 @@
       "runner": "mason@MMBP"
     },
     {
+      "state": "blank-left-cursor",
+      "screenshot": ".artifacts/1320/07-blank-left-cursor.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-05T14:46:58Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "blank-above-cursor",
+      "screenshot": ".artifacts/1320/07b-blank-above-cursor.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-05T14:47:01Z",
+      "runner": "mason@MMBP"
+    },
+    {
       "state": "hover-handle-click",
       "screenshot": ".artifacts/1320/08-hover-handle-click.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-24T06:30:49Z",
+      "recorded_at": "2026-12-05T14:47:03Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "cell-click",
       "screenshot": ".artifacts/1320/09-cell-click.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-24T06:30:51Z",
+      "recorded_at": "2026-12-05T14:47:05Z",
       "runner": "mason@MMBP"
     }
   ]
