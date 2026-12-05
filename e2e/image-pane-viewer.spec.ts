@@ -492,3 +492,229 @@ test("右键菜单保留四项", async ({ page }) => {
   await expect(menu).toContainText("复制文件路径");
   await expect(menu).toContainText("关闭预览");
 });
+
+/**
+ * #2121 平移交互：方向键到边即停 + 溢出时左键拖动平移。
+ *
+ * 默认 960 宽在 1200 视口下不溢出，先放大到溢出再测平移。
+ */
+
+async function zoomToOverflow(page: Page, times = 10): Promise<void> {
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < times; i++) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up("Control");
+  }
+  await expect.poll(() => readScale(page)).toBeGreaterThan(2);
+}
+
+async function focusScrollContainer(page: Page): Promise<void> {
+  // 取容器中心（图片 boundingBox 在旋转/放大后可能超出视口，中心点会落到容器外）。
+  const c = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  await page.mouse.click(c.x, c.y);
+  const focused = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement | null;
+    return el === document.activeElement;
+  });
+  expect(focused).toBe(true);
+}
+
+test("方向键平移：每次移动夹取，到边即停且继续按不位移", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  await zoomToOverflow(page);
+  await focusScrollContainer(page);
+
+  const before = await readScroll(page);
+  const maxLeft = before.scrollWidth - before.clientWidth;
+  const maxTop = before.scrollHeight - before.clientHeight;
+  expect(maxLeft).toBeGreaterThan(0);
+  expect(maxTop).toBeGreaterThan(0);
+
+  await page.keyboard.press("ArrowRight");
+  const afterRight = await readScroll(page);
+  expect(afterRight.scrollLeft).toBeCloseTo(48, 0);
+  expect(afterRight.scrollTop).toBe(0);
+
+  await page.keyboard.press("ArrowDown");
+  const afterDown = await readScroll(page);
+  expect(afterDown.scrollLeft).toBeCloseTo(48, 0);
+  expect(afterDown.scrollTop).toBeCloseTo(48, 0);
+
+  // 连续按到边界：夹取在 max，不越界。
+  for (let i = 0; i < 60; i++) {
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
+  }
+  const atEdge = await readScroll(page);
+  expect(atEdge.scrollLeft).toBe(maxLeft);
+  expect(atEdge.scrollTop).toBe(maxTop);
+
+  // 到边后继续按：不产生额外位移（无越界、无回弹）。
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  const still = await readScroll(page);
+  expect(still.scrollLeft).toBe(maxLeft);
+  expect(still.scrollTop).toBe(maxTop);
+
+  // 反向往回可走。
+  await page.keyboard.press("ArrowLeft");
+  const back = await readScroll(page);
+  expect(back.scrollLeft).toBeCloseTo(maxLeft - 48, 0);
+  expect(back.scrollTop).toBe(maxTop);
+  await page.screenshot({ path: path.join(ART, "21-arrow-pan.png") });
+});
+
+test("方向键不拦截 Ctrl/⌘ 组合（缩放通道不受影响）", async ({ page }) => {
+  await openStandaloneImage(page);
+  const before = await readScale(page);
+  await focusScrollContainer(page);
+  await page.keyboard.down("Control");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.up("Control");
+  const after = await readScroll(page);
+  expect(after.scrollLeft).toBe(0);
+  expect(await readScale(page)).toBe(before);
+});
+
+test("拖动平移：跟手且到边夹取", async ({ page }) => {
+  await openStandaloneImage(page);
+  await zoomToOverflow(page);
+  await focusScrollContainer(page);
+
+  const start = await readScroll(page);
+  const maxLeft = start.scrollWidth - start.clientWidth;
+  const maxTop = start.scrollHeight - start.clientHeight;
+
+  // 用容器内一点起手：图片 boundingBox 可能超出视口，且滚动后图片位置已变。
+  const c = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x - 100, c.y - 60, { steps: 8 });
+  const during = await readScroll(page);
+  expect(during.scrollLeft).toBeCloseTo(100, 0);
+  expect(during.scrollTop).toBeCloseTo(60, 0);
+
+  // 拖过边界：夹取在 max（位移取视口内可达的最大值）。
+  await page.mouse.move(c.x - 2000, c.y - 2000, { steps: 8 });
+  const clamped = await readScroll(page);
+  expect(clamped.scrollLeft).toBe(maxLeft);
+  expect(clamped.scrollTop).toBe(maxTop);
+  await page.mouse.up();
+
+  // 拖回原点可回。
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x + maxLeft + 200, c.y + maxTop + 200, { steps: 8 });
+  const home = await readScroll(page);
+  expect(home.scrollLeft).toBe(0);
+  expect(home.scrollTop).toBe(0);
+  await page.mouse.up();
+  await page.screenshot({ path: path.join(ART, "22-drag-pan.png") });
+});
+
+test("≤4px 点击不视为拖动：双击复位仍触发", async ({ page }) => {
+  await openStandaloneImage(page);
+  await zoomToOverflow(page);
+  await focusScrollContainer(page);
+
+  const c = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x - 80, c.y - 40, { steps: 6 });
+  await page.mouse.up();
+  const moved = await readScroll(page);
+  expect(moved.scrollLeft).toBeGreaterThan(0);
+
+  // ≤4px 的按下/松开（不超阈值）不应改变滚动位置。
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x - 2, c.y - 2, { steps: 2 });
+  await page.mouse.up();
+  const afterClick = await readScroll(page);
+  expect(afterClick.scrollLeft).toBe(moved.scrollLeft);
+  expect(afterClick.scrollTop).toBe(moved.scrollTop);
+
+  // 双击复位：缩放回 100%（复位语义只针对缩放/旋转，不动滚动）。
+  await page.mouse.dblclick(c.x, c.y);
+  await expect.poll(() => readScale(page)).toBe(1);
+  await page.screenshot({ path: path.join(ART, "23-dblclick-reset.png") });
+});
+
+test("未溢出时左键拖动不产生平移", async ({ page }) => {
+  await openStandaloneImage(page);
+  const scroll = await readScroll(page);
+  expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth);
+  expect(scroll.scrollHeight).toBeLessThanOrEqual(scroll.clientHeight);
+
+  const c = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x - 200, c.y - 200, { steps: 8 });
+  const during = await readScroll(page);
+  expect(during.scrollLeft).toBe(0);
+  expect(during.scrollTop).toBe(0);
+  await page.mouse.up();
+  await page.screenshot({ path: path.join(ART, "24-no-overflow.png") });
+});
+
+test("旋转 90° 后拖动仍按滚动位移映射", async ({ page }) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-rotate-right").click();
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("rotate(90deg)");
+  await zoomToOverflow(page, 14);
+  await focusScrollContainer(page);
+
+  const start = await readScroll(page);
+  expect(start.scrollWidth).toBeGreaterThan(start.clientWidth);
+
+  const c = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x - 60, c.y - 30, { steps: 6 });
+  const during = await readScroll(page);
+  expect(during.scrollLeft).toBeCloseTo(60, 0);
+  expect(during.scrollTop).toBeCloseTo(30, 0);
+  await page.mouse.up();
+  await page.screenshot({ path: path.join(ART, "25-rotated-drag.png") });
+});
