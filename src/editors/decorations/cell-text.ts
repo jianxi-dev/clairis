@@ -5,6 +5,12 @@
  * 把单元格显示时用到的行内 markdown 子集渲染成 HTML，而原始 markdown
  * 始终是真相源。
  *
+ * 工具条补全（change table-toolbar-complete）后，单元格文本里还允许三种
+ * **精确形状**的原始 HTML / 语法：`<u>…</u>`、8 色 `mdb-color-*` span、
+ * `$…$` 行内公式。它们与既有 `mdb-bg-*` 外层 span 同族：背景 span 在外，
+ * 这三种在内。放行是整段白名单匹配（见 `ALLOWED_TAG_RE`），其余 HTML 一律
+ * 转义。
+ *
  * 为什么本文件自带 URL 策略而不调用 `renderMarkdown`
  * --------------------------------------------------------------------------
  * 单元格需要**仅行内**渲染：块级 `renderMarkdown` 会把输出包进 `<p>` /
@@ -15,6 +21,8 @@
  * 依赖叶子：表格 widget（staging/render）与锚定插入菜单（commands）复用它，
  * 互不 import。
  */
+import { isCapabilityEnabled } from "../../lib/capabilities";
+import { renderMathHtml } from "../../lib/math";
 
 /**
  * 压平文本，使其可安全放进 GFM 管道表格的单元格。
@@ -59,6 +67,126 @@ export function parseCellBackground(text: string): ParsedCellBackground | null {
 export function stripCellBackground(text: string): string {
   return parseCellBackground(text)?.inner ?? text;
 }
+
+// ── 文字色 span（mdb-color-*）──────────────────────────────────────────────
+// 与背景 span 同一族、同一精确形状：整段文本被**一个** `mdb-color-*` span
+// 包裹。8 色与 `FONT_COLORS` 一致（红/橙/黄/绿/青/蓝/紫/灰）。
+
+export const CELL_COLOR_CLASSES = [
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "cyan",
+  "blue",
+  "purple",
+  "gray",
+] as const;
+
+export type CellColor = (typeof CELL_COLOR_CLASSES)[number];
+
+const COLOR_SPAN_RE = new RegExp(
+  `^<span class="mdb-color-(${CELL_COLOR_CLASSES.join("|")})">([\\s\\S]*)</span>$`,
+);
+
+export interface ParsedCellColor {
+  /** 色名（不含 `mdb-color-` 前缀）。 */
+  color: CellColor;
+  /** 去掉 span 包裹后的可见文本。 */
+  inner: string;
+}
+
+/** 解析「整个文本就是一个文字色 span」的单元格；否则返回 null。 */
+export function parseCellColor(text: string): ParsedCellColor | null {
+  const match = COLOR_SPAN_RE.exec(text);
+  if (!match) return null;
+  return { color: match[1] as CellColor, inner: match[2] };
+}
+
+/** 剥掉文字色 span 包裹，返回裸单元格文本。 */
+export function stripCellColor(text: string): string {
+  return parseCellColor(text)?.inner ?? text;
+}
+
+/**
+ * 行内公式（与预览 `mathInlineExtension` 同一条正则）：`$…$`，两侧非空白、
+ * 不跨行、右侧不跟数字（规避 `$100` 货币写法）。不锚定首尾——与预览一样
+ * 从任意位置起匹配。
+ */
+export const CELL_MATH_RE = /\$(?!\s)([^$\n]*?)(?<!\s)\$(?!\d)/;
+
+/** 单元格文本是否整体是一个行内公式。 */
+export function parseCellMath(text: string): string | null {
+  const match = CELL_MATH_RE.exec(text);
+  return match ? match[1] : null;
+}
+
+/** 放行标签的开标签：`<u>` 或 8 色 `mdb-color-*` span。 */
+const ALLOWED_OPEN_RE =
+  /^<(u|span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)")>/;
+
+/** 与 `ALLOWED_OPEN_RE` 配对的闭标签。 */
+function allowedCloseFor(open: string): string {
+  return open === "u" ? "</u>" : "</span>";
+}
+
+/**
+ * 把文本里**已平衡**的放行标签对整段槽出来，返回槽位文本与原始片段。
+ *
+ * 只有开闭标签精确配对、且内部不再含未配对放行标签的片段被槽出；内部内容
+ * 递归处理（`<u>**b**</u>` 的 `**b**` 仍走强调）。任何不配对的放行标签留在
+ * 原文里，随后被转义——所以 `<u><u>x</u></u>` 只有最内层被放行，外层转义。
+ */
+function slotAllowedTags(text: string, slots: string[]): string {
+  let out = "";
+  let cursor = 0;
+  while (cursor < text.length) {
+    const rest = text.slice(cursor);
+    const open = ALLOWED_OPEN_RE.exec(rest);
+    if (!open) {
+      out += text[cursor];
+      cursor += 1;
+      continue;
+    }
+    const openTag = open[0];
+    const closeTag = allowedCloseFor(open[1]);
+    // 从开标签之后找**最近**的配对闭标签；中间若出现同族开标签则跳过
+    // （那是嵌套，交给递归在内部处理）。
+    let depth = 0;
+    let end = -1;
+    const scan =
+      /<u>|<span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)">|<\/u>|<\/span>/g;
+    scan.lastIndex = open.index + openTag.length;
+    let m: RegExpExecArray | null;
+    while ((m = scan.exec(rest)) !== null) {
+      const token = m[0];
+      if (token === "</u>" || token === "</span>") {
+        if (depth === 0) {
+          end = m.index;
+          break;
+        }
+        depth -= 1;
+      } else {
+        depth += 1;
+      }
+    }
+    if (end < 0) {
+      out += text[cursor];
+      cursor += 1;
+      continue;
+    }
+    const raw = rest.slice(open.index, end + closeTag.length);
+    slots.push(raw);
+    out += `${TAG_SLOT}${slots.length - 1}${TAG_SLOT}`;
+    cursor += end + closeTag.length;
+  }
+  return out;
+}
+
+/** 放行标签的私用区槽位码点（与 URL/HIT 槽互不冲突）。 */
+const TAG_SLOT = "\uE002";
+/** 行内公式的私用区槽位码点。 */
+const MATH_SLOT = "\uE003";
 
 // ── URL scheme 白名单（镜像渲染器 SSOT）────────────────────────────────────
 // 渲染器 `DANGEROUS_URL_RE` 会剥掉 `javascript:` / `vbscript:`；这里是编辑端
@@ -139,8 +267,13 @@ export interface CellHitRange {
  * 把单元格文本里的行内 markdown 渲染成 HTML。
  *
  * 表格 widget 用它显示格式化文本，同时保持原始 markdown 为真相源。处理
- * **bold**、*italic*、`code`、~~strike~~、[link](url)。源文本里的 HTML 先被
- * 转义，所以输出里只有本函数生成的标签。
+ * **bold**、*italic*、`code`、~~strike~~、[link](url)，以及工具条写的三种
+ * 精确形状：`<u>…</u>`、8 色 `mdb-color-*` span、`$…$` 行内公式。其余 HTML
+ * 一律转义。
+ *
+ * 顺序（D3）：先把放行标签与公式整段槽出 → 转义 → URL 槽 → 强调 → 锚点 →
+ * 命中 → **最后**把放行标签与公式换回。公式必须最后换回：tex 里的 `&`、`<`
+ * 已在转义步变成实体，且 KaTeX HTML 绝不能过强调正则。
  *
  * `hits` 给定时，落在文本内的命中子串包裹为 `<mark class="cm-search-hit">`
  * （与正文同一 token 对，见 `searchHighlight.ts`）。命中区间是 `text` 的局部
@@ -150,11 +283,23 @@ export function renderCellText(text: string, hits?: CellHitRange[]): string {
   const background = parseCellBackground(text);
   const inner = background ? background.inner : text;
 
+  // 第 0 步：放行的原始标签与行内公式整段槽出（在转义前）。槽位是私用区码点，
+  // 转义与强调都不碰；标签片段在换回时递归渲染其内部内容。
+  const tagSlots: string[] = [];
+  const mathSlots: string[] = [];
+  const reserved = slotAllowedTags(inner, tagSlots).replace(
+    new RegExp(CELL_MATH_RE.source, "g"),
+    (match, tex: string) => {
+      mathSlots.push(tex);
+      return `${MATH_SLOT}${mathSlots.length - 1}${MATH_SLOT}`;
+    },
+  );
+
   // 命中子串先换成私用区占位符（在转义前，偏移与 `text` 对齐），让第 3 步的
   // markdown 正则与第 4 步的 URL 槽位都不会把 `<mark>` 当普通文本改写；最后
   // 一步统一换回标记，标记内的原文在那一刻才转义。
   const hitSlots: string[] = [];
-  const marked = injectHitSlots(inner, hits ?? [], hitSlots);
+  const marked = injectHitSlots(reserved, hits ?? [], hitSlots);
 
   // 第 1 步：转义 HTML 实体——安全边界。占位符是私用区码点，不受影响。
   const escaped = marked
@@ -197,7 +342,7 @@ export function renderCellText(text: string, hits?: CellHitRange[]): string {
   );
 
   // 第 5 步：占位符换回命中标记（与正文 `cm-search-hit` 同一类、同一 token 对）。
-  return anchored.replace(
+  const withHits = anchored.replace(
     new RegExp(`${HIT_SLOT}(\\d+)${HIT_SLOT}`, "g"),
     (_match, index: string) => {
       const raw = hitSlots[Number(index)] ?? "";
@@ -207,6 +352,34 @@ export function renderCellText(text: string, hits?: CellHitRange[]): string {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
       return `<mark class="cm-search-hit">${escaped}</mark>`;
+    },
+  );
+
+  // 第 6 步：放行标签换回。内部内容递归走同一条渲染（`*…*` 等仍被强调），
+  // 标签本身原样进 DOM——`<u>` / `mdb-color-*` 的精确形状不重组。
+  const withTags = withHits.replace(
+    new RegExp(`${TAG_SLOT}(\\d+)${TAG_SLOT}`, "g"),
+    (_match, index: string) => {
+      const raw = tagSlots[Number(index)] ?? "";
+      const open = ALLOWED_OPEN_RE.exec(raw);
+      if (!open) return raw;
+      const close = allowedCloseFor(open[1]);
+      const bodyStart = open[0].length;
+      const bodyEnd = raw.length - close.length;
+      const body = raw.slice(bodyStart, bodyEnd);
+      return `${open[0]}${renderCellText(body)}${close}`;
+    },
+  );
+
+  // 第 7 步：行内公式换回。capability 关闭时输出原文 `$…$`（tex 已过转义，
+  // 但 `$` 不是 HTML 元字符，原样拼回即可）；开启时用 `renderMathHtml` 生成
+  // KaTeX HTML，绝不再过任何 markdown 正则。
+  return withTags.replace(
+    new RegExp(`${MATH_SLOT}(\\d+)${MATH_SLOT}`, "g"),
+    (_match, index: string) => {
+      const tex = mathSlots[Number(index)] ?? "";
+      if (!isCapabilityEnabled("math")) return `$${tex}$`;
+      return renderMathHtml(tex, false);
     },
   );
 }

@@ -942,6 +942,24 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   border-right: 0;
 }
 
+/* GFM 分隔行对齐：marked 输出 align 属性，但上面的 text-align:start 会覆盖它
+ * （表示属性优先级低于任何 CSS 规则）。按属性值再设一次，让 ≡ 写的分隔行在
+ * 预览里同编辑态一致。 */
+.preview-content th[align="left"],
+.preview-content td[align="left"] {
+  text-align: left;
+}
+
+.preview-content th[align="center"],
+.preview-content td[align="center"] {
+  text-align: center;
+}
+
+.preview-content th[align="right"],
+.preview-content td[align="right"] {
+  text-align: right;
+}
+
 .preview-content tbody tr:last-child td {
   border-bottom: 0;
 }
