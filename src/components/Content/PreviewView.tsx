@@ -1375,6 +1375,9 @@ function ImageViewer({
   }, [beginZoomProbe]);
 
   // Ctrl/⌘+滚轮缩放；普通滚轮不拦截（滚动）。手势只作用于本页签容器。
+  // 依赖含 fullscreen：pane↔fullscreen 经 createPortal 重挂子树后 effect 必须重跑，
+  // 否则 wheel 监听仍绑已卸载的旧容器、gesture 的 isInside 捕获旧 el（contains 为 false），
+  // 全屏内缩放全部失灵（#2162；与 #2153 的 ResizeObserver 同源）。
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -1492,7 +1495,7 @@ function ImageViewer({
         wheelRafRef.current = null;
       }
     };
-  }, [applyScale, commitGesture, baseWidth, baseHeight]);
+  }, [applyScale, commitGesture, baseWidth, baseHeight, fullscreen]);
 
   const rotateBy = useCallback((delta: number) => {
     setRotation((prev) => (((prev + delta) % 360) + 360) % 360);

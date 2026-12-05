@@ -2165,11 +2165,13 @@ test("#2162 退出全屏回 pane：Ctrl+滚轮与捏合仍有效", async ({ page
   await page.mouse.wheel(0, -240);
   await page.keyboard.up("Control");
   await expect.poll(() => readScale(page)).toBeGreaterThan(before);
+  const afterWheel = await readScale(page);
 
+  // 捏合绝对倍率 = 手势开始时倍率 × change.scale（真机语义）。
   await dispatchGesture(page, "gesturestart", 1);
   await dispatchGesture(page, "gesturechange", 1.5);
   await dispatchGesture(page, "gestureend", 1.5);
-  await expect.poll(() => readScale(page)).toBeCloseTo(before * 1.5, 2);
+  await expect.poll(() => readScale(page)).toBeCloseTo(afterWheel * 1.5, 2);
 });
 
 test("#2162 尺寸条默认 opacity ≈0.55，hover ≈1", async ({ page }) => {
