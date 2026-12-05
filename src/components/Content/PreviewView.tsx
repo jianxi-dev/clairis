@@ -973,7 +973,7 @@ function ImagePreview({ filePath }: { filePath: string }) {
   } | null>(null);
 
   const applyScale = useCallback(
-    (nextScale: number): void => {
+    (nextScale: number, previewRect?: DOMRect): void => {
       const clamped = clampViewerScale(nextScale);
       const stage = containerRef.current;
       const img = imgRef.current;
@@ -985,12 +985,28 @@ function ImagePreview({ filePath }: { filePath: string }) {
       const imgW = img.offsetWidth;
       const imgH = img.offsetHeight;
       if (imgW > 0 && imgH > 0) {
-        zoomAnchorRef.current = {
-          fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
-          fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / imgH,
-          imgW,
-          imgH,
-        };
+        // #2137：捏合提交时预览态用 transform 撑大，布局盒仍是旧尺寸。此时若按
+        // 旧 offsetLeft/offsetWidth 反推锚点，useLayoutEffect 里新布局的
+        // offsetLeft/offsetWidth 已变，补偿会把图片中心推离预览位置（已滚动
+        // 起点跳 ~448px）。改用预览视觉矩形相对容器视口算比例，与最终布局
+        // 的几何关系一致。
+        if (previewRect) {
+          const stageRect = stage.getBoundingClientRect();
+          const fx =
+            (stageRect.left + stage.clientWidth / 2 - previewRect.left) /
+            previewRect.width;
+          const fy =
+            (stageRect.top + stage.clientHeight / 2 - previewRect.top) /
+            previewRect.height;
+          zoomAnchorRef.current = { fx, fy, imgW, imgH };
+        } else {
+          zoomAnchorRef.current = {
+            fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
+            fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / imgH,
+            imgW,
+            imgH,
+          };
+        }
       } else {
         zoomAnchorRef.current = null;
       }
@@ -1075,9 +1091,11 @@ function ImagePreview({ filePath }: { filePath: string }) {
       cancelAnimationFrame(gestureRafRef.current);
       gestureRafRef.current = null;
     }
+    const img = imgRef.current;
+    const previewRect = img ? img.getBoundingClientRect() : undefined;
     const nextScale = clampViewerScale(gesturePendingScaleRef.current);
     gesturePendingScaleRef.current = 1;
-    applyScale(nextScale);
+    applyScale(nextScale, previewRect);
   }, [applyScale]);
 
   // Ctrl/⌘+滚轮缩放；普通滚轮不拦截（滚动）。手势只作用于本页签容器。
