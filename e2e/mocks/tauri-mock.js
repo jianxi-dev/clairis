@@ -5,6 +5,12 @@ window.__TAURI_INTERNALS__ = {
   // 与真实 Tauri convertFileSrc 一致：整个路径 encodeURIComponent
   // （buildAssetUrl 依赖前缀提取，不编码会取错 lastIndexOf("/") 导致路径重复）
   convertFileSrc: function (path) {
+    // 图片查看器切图用例按路径区分 data URL（__biaoyue_image_src__ 注入，
+    // 未注入回落统一图）；其余场景保持 asset:// 协议。
+    var override = window.__biaoyue_image_src__;
+    if (override && Object.prototype.hasOwnProperty.call(override, path)) {
+      return override[path];
+    }
     return "asset://localhost/" + encodeURIComponent(path);
   },
   // 事件桥（#1474 第 7 项）：listen 依赖 transformCallback 注册回调 id；
@@ -1329,7 +1335,16 @@ function mockInvoke(cmd, args) {
     });
   }
   if (cmd === "list_media_in_dir") {
-    return window.__biaoyue_media__ || [];
+    // 图片查看器同目录切换（image-viewer-browse）：默认 3 图 + 1 视频，
+    // 验证前端过滤 kind === "image" 与自然序。测试可用 __biaoyue_media__ 覆盖。
+    return (
+      window.__biaoyue_media__ || [
+        { path: "/Users/test/pic-1.png", name: "pic-1.png", kind: "image", target: "" },
+        { path: "/Users/test/pic-2.png", name: "pic-2.png", kind: "image", target: "" },
+        { path: "/Users/test/pic-10.png", name: "pic-10.png", kind: "image", target: "" },
+        { path: "/Users/test/clip.mp4", name: "clip.mp4", kind: "video", target: "" },
+      ]
+    );
   }
   if (cmd === "register_media_path" && args && args.path) {
     // 记录登记路径供 e2e 断言「新选文件已注册 media 协议白名单」（#1909）。

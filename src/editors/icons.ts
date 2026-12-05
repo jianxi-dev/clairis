@@ -693,6 +693,16 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     kind: "paths",
     paths: ["M9 4v5H4", "M15 4v5h5", "M20 15h-5v5", "M4 15h5v5"],
   },
+  // 图片查看器「上一张 / 下一张」（image-viewer-browse D6）：14px 密集档，
+  // 与全屏四角箭头区分——单折角 + 三角，成对可逆。
+  PrevOutlined: {
+    kind: "paths",
+    paths: ["M15 4v16L7 12z", "M5 4v16"],
+  },
+  NextOutlined: {
+    kind: "paths",
+    paths: ["M9 4v16l8-8z", "M19 4v16"],
+  },
   LockOutlined: {
     kind: "paths",
     stroke: true,

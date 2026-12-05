@@ -764,6 +764,8 @@ const IMAGE_VIEW_WHEEL_STEP = 1.08;
 const IMAGE_VIEW_PAN_STEP = 48;
 /** 拖动阈值（design D2）：位移 ≤4px 视为点击，不启动拖动（保住双击复位）。 */
 const IMAGE_VIEW_DRAG_THRESHOLD = 4;
+/** 同目录图片上限（design D2）：超出截断，避免大目录一次性解码。 */
+const IMAGE_VIEW_DIR_LIMIT = 500;
 // #2129：真机 WKWebView 缩放跳动探针，仅 DEV + localStorage 显式开启。
 const ZOOM_PROBE_KEY = "biaoyue:zoom-probe";
 const ZOOM_PROBE_WINDOW_MS = 500;
@@ -948,10 +950,12 @@ function useZoomProbe(
 
 function ImagePreview({ path }: { path: string }) {
   const [fullscreen, setFullscreen] = useState(false);
+  const activeTabId = useStore((s) => s.activeTabId);
   return (
     <ImageViewer
       path={path}
       mode={fullscreen ? "fullscreen" : "pane"}
+      tabId={activeTabId}
       onExit={() => setFullscreen(false)}
       onFullscreenChange={setFullscreen}
     />
@@ -961,11 +965,14 @@ function ImagePreview({ path }: { path: string }) {
 function ImageViewer({
   path,
   mode,
+  tabId,
   onExit,
   onFullscreenChange,
 }: {
   path: string;
   mode: "pane" | "fullscreen";
+  /** 独立图片页签 id：切图后同步页签 path/title（内联图片无此 id，不同步）。 */
+  tabId?: string | null;
   onExit?: () => void;
   onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -1031,6 +1038,8 @@ function ImageViewer({
   } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [pinching, setPinching] = useState(false);
+  // 同目录图片列表（design D2）：只扫一次，切图复用；读取失败/空则隐藏切换。
+  const [folderImages, setFolderImages] = useState<string[]>([]);
   const beginZoomProbe = useZoomProbe(containerRef, imgRef);
   scaleRef.current = scale;
   rotationRef.current = rotation;
@@ -1166,6 +1175,94 @@ function ImageViewer({
       stage.scrollTop = 0;
     }
   }, []);
+
+  // 同目录图片列表（design D2）：进入查看器时扫一次，切图复用同一份。
+  // 失败/空 → 空数组，切换控件隐藏。
+  useEffect(() => {
+    let cancelled = false;
+    void invoke<{ path: string; name: string; kind: string }[]>(
+      "list_media_in_dir",
+      { path },
+    )
+      .then((items) => {
+        if (cancelled) return;
+        const images = (items ?? [])
+          .filter((i) => i.kind === "image")
+          .sort((a, b) =>
+            a.name.localeCompare(b.name, undefined, { numeric: true }),
+          )
+          .slice(0, IMAGE_VIEW_DIR_LIMIT)
+          .map((i) => i.path);
+        setFolderImages(images);
+      })
+      .catch(() => {
+        if (!cancelled) setFolderImages([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path]);
+
+  const dirIndex = folderImages.indexOf(path);
+  const hasDir = folderImages.length > 1 && dirIndex >= 0;
+
+  // 切图（design D3）：重置缩放/旋转/滚动，取消在途手势与滚轮 rAF，
+  // 清预览 transform；新图 onLoad 后按 960 基准重测。独立页签同步 path/title。
+  const switchTo = useCallback(
+    (nextPath: string) => {
+      if (nextPath === path) return;
+      if (gestureRafRef.current !== null) {
+        cancelAnimationFrame(gestureRafRef.current);
+        gestureRafRef.current = null;
+      }
+      if (wheelRafRef.current !== null) {
+        cancelAnimationFrame(wheelRafRef.current);
+        wheelRafRef.current = null;
+      }
+      gestureActiveRef.current = false;
+      gesturePendingScaleRef.current = 1;
+      gestureTargetRef.current = null;
+      gestureCommitTargetRef.current = null;
+      gestureGeoRef.current = null;
+      gestureCleanupRef.current = true;
+      setPinching(false);
+      const img = imgRef.current;
+      if (img) {
+        img.style.transform = "";
+        img.style.transformOrigin = "";
+        img.classList.remove(IMAGE_VIEW_PINCHING_CLASS);
+      }
+      zoomAnchorRef.current = null;
+      setScale(1);
+      setRotation(0);
+      setNaturalSize(null);
+      const stage = containerRef.current;
+      if (stage) {
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
+      }
+      if (tabId) {
+        const st = useStore.getState();
+        st.setTabPath(tabId, nextPath);
+        st.setTabTitle(tabId, nextPath.split("/").pop() || nextPath);
+      }
+    },
+    [path, tabId],
+  );
+
+  const goPrev = useCallback(() => {
+    if (!hasDir) return;
+    const i = folderImages.indexOf(path);
+    if (i <= 0) return;
+    switchTo(folderImages[i - 1]);
+  }, [hasDir, folderImages, path, switchTo]);
+
+  const goNext = useCallback(() => {
+    if (!hasDir) return;
+    const i = folderImages.indexOf(path);
+    if (i < 0 || i >= folderImages.length - 1) return;
+    switchTo(folderImages[i + 1]);
+  }, [hasDir, folderImages, path, switchTo]);
 
   const zoomIn = useCallback(
     () => applyScale(scaleRef.current * IMAGE_VIEW_WHEEL_STEP),
@@ -1327,25 +1424,34 @@ function ImageViewer({
     setRotation((prev) => (((prev + delta) % 360) + 360) % 360);
   }, []);
 
-  // 键盘平移（design D1）：接管方向键、逐次夹取、preventDefault 抑制原生回弹。
-  const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const el = containerRef.current;
-    if (!el) return;
-    const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
-    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
-    const step = e.shiftKey ? IMAGE_VIEW_PAN_STEP * 3 : IMAGE_VIEW_PAN_STEP;
-    let dx = 0;
-    let dy = 0;
-    if (e.key === "ArrowLeft") dx = -step;
-    else if (e.key === "ArrowRight") dx = step;
-    else if (e.key === "ArrowUp") dy = -step;
-    else if (e.key === "ArrowDown") dy = step;
-    else return;
-    e.preventDefault();
-    el.scrollLeft = clampScroll(el.scrollLeft + dx, maxLeft);
-    el.scrollTop = clampScroll(el.scrollTop + dy, maxTop);
-  }, []);
+  // 键盘（design D4）：←/→ 切图（首尾不循环）；↑/↓ 平移，逐次夹取、
+  // preventDefault 抑制原生回弹。仅焦点在查看器容器时触发。
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goPrev();
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        goNext();
+        return;
+      }
+      const el = containerRef.current;
+      if (!el) return;
+      const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+      const step = e.shiftKey ? IMAGE_VIEW_PAN_STEP * 3 : IMAGE_VIEW_PAN_STEP;
+      let dy = 0;
+      if (e.key === "ArrowUp") dy = -step;
+      else if (e.key === "ArrowDown") dy = step;
+      else return;
+      e.preventDefault();
+      el.scrollTop = clampScroll(el.scrollTop + dy, maxTop);
+    },
+    [goPrev, goNext],
+  );
 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -1621,6 +1727,24 @@ function ImageViewer({
             icon={fullscreen ? "ExitFullscreenOutlined" : "FullscreenOutlined"}
             onClick={toggleFullscreen}
           />
+          {hasDir && (
+            <>
+              <ViewerButton
+                testid="image-view-prev"
+                label="上一张"
+                icon="PrevOutlined"
+                disabled={dirIndex <= 0}
+                onClick={goPrev}
+              />
+              <ViewerButton
+                testid="image-view-next"
+                label="下一张"
+                icon="NextOutlined"
+                disabled={dirIndex >= folderImages.length - 1}
+                onClick={goNext}
+              />
+            </>
+          )}
           <ViewerButton
             testid="image-view-zoom-out"
             label="缩小"
