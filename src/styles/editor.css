@@ -2700,10 +2700,12 @@ html[data-tab-drag="true"] body * {
   opacity: 1;
 }
 
-/* 白色「+」：::after 已用于插入线，故用两条 2px 渐变叠出横竖两笔（10×10）。 */
+/* 白色「+」：::after 已用于插入线，故用两条 2px 渐变叠出横竖两笔（10×10）。
+   z-index 高于 ::after，避免插入线盖住十字的下/右笔。 */
 .cm-table-pin::before {
   content: "";
   position: absolute;
+  z-index: 1;
   width: 10px;
   height: 10px;
   background:
@@ -2716,6 +2718,7 @@ html[data-tab-drag="true"] body * {
 .cm-table-pin::after {
   content: "";
   position: absolute;
+  z-index: 0;
   background: var(--app-accent);
   opacity: 0;
   /* 插入线横穿整个表格，必须不接收指针，否则吞掉表格内部的点击/悬停。 */
@@ -2785,7 +2788,7 @@ html[data-tab-drag="true"] body * {
 }
 
 /* 整列 / 整行选择条：列条在表格上方、行条在左侧，点击选中整列 / 整行。
-   命中面是细条（宽 6px），并向内缩进让出 pin 的交叉点热区。 */
+   命中面是细条（宽 6px）。 */
 .cm-table-col-bar,
 .cm-table-row-bar {
   position: absolute;
@@ -2804,11 +2807,12 @@ html[data-tab-drag="true"] body * {
   width: 6px;
 }
 
-/* 让出交叉点：pin 十字心落在上边框 / 左边框上，条带向上 / 向左让开。 */
+/* 列条贴齐表格上边框（不再下移 0.75em）：上缘即表格上边框内侧，
+   与行条贴齐左边框对称。z-index 必须低于 pin（内联 5），否则条带盖住
+   上边框交叉点的 pin 十字，pin 无法悬停——内联 z-index 需 !important 压过。 */
 .cm-table-col-bar {
-  translate: 0 0.75em;
+  z-index: 4 !important;
 }
-
 .cm-table-wrap[data-pe-on="1"] .cm-table-col-bar,
 .cm-table-wrap[data-pe-on="1"] .cm-table-row-bar {
   opacity: 1;
@@ -2828,14 +2832,16 @@ html[data-tab-drag="true"] body * {
   pointer-events: auto;
 }
 
-/* 悬停高亮该列边界：2px 主色线贯穿热区全高，居中（用户⑥ / 截图）。 */
+/* 悬停高亮该列边界：2px 主色线贯穿热区全高，居中（用户⑥ / 截图）。
+   热区上缘比表格上边框低 RESIZE_ZONE_TOP（12px，给 pin 交叉点让位），但高亮
+   线必须一路画到表格上边框，故上探 12px 补足缺口。 */
 .cm-table-resize::after {
   content: "";
   position: absolute;
-  top: 0;
+  top: -12px;
   left: 50%;
   width: 2px;
-  height: 100%;
+  height: calc(100% + 12px);
   background: var(--app-accent);
   transform: translateX(-50%);
   opacity: 0;
