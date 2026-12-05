@@ -110,7 +110,10 @@ function sampleImgFrames(
             resolve(out);
           }
         };
-        requestAnimationFrame(tick);
+        // 首帧与提交同帧（rAF），避免 setTimeout 在 gestureend 派发前到期
+        // 采到预览态布局（该竞态与实现无关，旧版同样 flaky）。
+        if (mode === "raf") requestAnimationFrame(tick);
+        else requestAnimationFrame(() => setTimeout(tick, ms));
       }),
     [frames, step, timeoutMs] as const,
   );
