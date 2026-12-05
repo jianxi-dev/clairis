@@ -35,6 +35,7 @@ import PdfViewer from "./PdfViewer";
 import { mediaPlayer } from "./mediaPlayerState";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores";
+import { leafOfTab } from "../../lib/paneTree";
 import { applyReaderSkin } from "../../hooks/useConfig";
 import { HEADING_LEVELS } from "../../lib/headingFonts";
 import { renderPreviewLineNumbers } from "../../lib/previewLineNumbers";
@@ -1238,6 +1239,22 @@ function ImageViewer({
     if (el) el.scrollIntoView({ block: "nearest" });
   }, [thumbsOpen, dirIndex]);
 
+  // 抽屉外点关闭（design D2）：捕获阶段判断目标是否在抽屉内或「缩略图」开关上；
+  // 关闭后焦点回查看器，键盘立即可用。全屏内同一逻辑（背景即抽屉外）。
+  useEffect(() => {
+    if (!thumbsOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (!target) return;
+      if (target.closest('[data-testid="image-thumb-drawer"]')) return;
+      if (target.closest('[data-testid="image-view-thumbs"]')) return;
+      setThumbsOpen(false);
+      containerRef.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, [thumbsOpen]);
+
   // 切图（design D3）：重置缩放/旋转/滚动，取消在途手势与滚轮 rAF，
   // 清预览 transform；新图 onLoad 后按 960 基准重测。独立页签同步 path/title。
   const switchTo = useCallback(
@@ -1460,39 +1477,96 @@ function ImageViewer({
     setRotation((prev) => (((prev + delta) % 360) + 360) % 360);
   }, []);
 
-  // 键盘（design D4）：←/→ 切图（首尾不循环）；↑/↓ 平移，逐次夹取、
-  // preventDefault 抑制原生回弹。仅焦点在查看器容器时触发。
-  const onKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // 键盘（design D4）：窗口级捕获（无需先点图片）+ 容器 onKeyDown 双通道。
+  // 仅「本格活动页签是本查看器」或全屏时响应；输入态 / 修饰键 / 对话框内不拦截。
+  const isActivePane = useCallback((): boolean => {
+    const st = useStore.getState();
+    if (fullscreen) return true;
+    if (!tabId) return false;
+    const leaf = leafOfTab(st.paneRoot, tabId);
+    return !!leaf && leaf.id === st.focusedPaneId && leaf.activeTabId === tabId;
+  }, [fullscreen, tabId]);
+
+  const panBy = useCallback((dy: number) => {
+    const el = containerRef.current;
+    if (!el) return;
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollTop = clampScroll(el.scrollTop + dy, maxTop);
+  }, []);
+
+  const handleViewerKey = useCallback(
+    (e: KeyboardEvent): boolean => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      if (e.key === "Escape") {
+        if (thumbsOpen) {
+          setThumbsOpen(false);
+          containerRef.current?.focus({ preventScroll: true });
+          return true;
+        }
+        if (fullscreen) {
+          onExit?.();
+          return true;
+        }
+        return false;
+      }
       if (e.key === "t" || e.key === "T") {
-        if (!hasDir) return;
-        e.preventDefault();
+        if (!hasDir) return false;
         setThumbsOpen((v) => !v);
-        return;
+        return true;
       }
       if (e.key === "ArrowLeft") {
-        e.preventDefault();
         goPrev();
-        return;
+        return true;
       }
       if (e.key === "ArrowRight") {
-        e.preventDefault();
         goNext();
+        return true;
+      }
+      if (e.key === "ArrowUp") {
+        panBy(e.shiftKey ? -IMAGE_VIEW_PAN_STEP * 3 : -IMAGE_VIEW_PAN_STEP);
+        return true;
+      }
+      if (e.key === "ArrowDown") {
+        panBy(e.shiftKey ? IMAGE_VIEW_PAN_STEP * 3 : IMAGE_VIEW_PAN_STEP);
+        return true;
+      }
+      return false;
+    },
+    [thumbsOpen, fullscreen, hasDir, goPrev, goNext, panBy, onExit],
+  );
+
+  // 窗口级捕获：仅活动图片页签（或全屏）时拦截；输入态 / 修饰键 / 对话框内放行。
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!isActivePane()) return;
+      const el = e.target instanceof HTMLElement ? e.target : null;
+      if (
+        el &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.isContentEditable ||
+          el.closest('[role="dialog"]'))
+      ) {
         return;
       }
-      const el = containerRef.current;
-      if (!el) return;
-      const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
-      const step = e.shiftKey ? IMAGE_VIEW_PAN_STEP * 3 : IMAGE_VIEW_PAN_STEP;
-      let dy = 0;
-      if (e.key === "ArrowUp") dy = -step;
-      else if (e.key === "ArrowDown") dy = step;
-      else return;
-      e.preventDefault();
-      el.scrollTop = clampScroll(el.scrollTop + dy, maxTop);
+      if (handleViewerKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [isActivePane, handleViewerKey]);
+
+  // 容器聚焦态的既有 onKeyDown（点击图片后焦点在容器内）：与窗口级同语义。
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (handleViewerKey(e.nativeEvent)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     },
-    [goPrev, goNext, hasDir],
+    [handleViewerKey],
   );
 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -1600,31 +1674,12 @@ function ImageViewer({
     onFullscreenChange?.(!fullscreen);
   }, [fullscreen, onFullscreenChange]);
 
-  // Esc 退全屏（design D1）：捕获阶段只处理一次，且焦点在输入框时不拦截。
+  // 激活即聚焦（design D1）：切 tab / 进全屏 / 关抽屉后把焦点交给查看器，
+  // 键盘立即可用；preventScroll 避免聚焦引发滚动跳动。
   useEffect(() => {
-    if (!fullscreen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const el = e.target instanceof HTMLElement ? e.target : null;
-      if (
-        el &&
-        (el.tagName === "INPUT" ||
-          el.tagName === "TEXTAREA" ||
-          el.isContentEditable)
-      ) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      if (thumbsOpen) {
-        setThumbsOpen(false);
-        return;
-      }
-      onExit?.();
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [fullscreen, onExit, thumbsOpen]);
+    if (!isActivePane()) return;
+    containerRef.current?.focus({ preventScroll: true });
+  }, [isActivePane, fullscreen, path]);
 
   if (!isTauriEnv()) {
     return (
@@ -1865,8 +1920,9 @@ function ImageViewer({
             left: 0,
             right: 0,
             bottom: 0,
-            maxHeight: "40vh",
-            overflowY: "auto",
+            maxHeight: "100%",
+            display: "flex",
+            flexDirection: "column",
             borderTop: "1px solid var(--app-border)",
             borderRadius: "var(--radius-12) var(--radius-12) 0 0",
             background: "var(--app-surface)",
@@ -1875,80 +1931,14 @@ function ImageViewer({
             zIndex: 6,
           }}
         >
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: `repeat(auto-fill, ${thumbSize}px)`,
-              gap: 8,
-            }}
-          >
-            {folderImages.map((p, i) => {
-              const name = p.split("/").pop() || p;
-              const active = i === dirIndex;
-              return (
-                <button
-                  key={p}
-                  type="button"
-                  data-testid="image-thumb-item"
-                  data-active={active ? "true" : "false"}
-                  title={name}
-                  onDoubleClick={() => switchTo(p)}
-                  ref={(el) => {
-                    thumbItemsRef.current[i] = el;
-                  }}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                    padding: 4,
-                    border: "1px solid var(--app-border)",
-                    borderRadius: "var(--radius-4)",
-                    background: active
-                      ? "var(--app-accent-soft)"
-                      : "transparent",
-                    borderColor: active ? "var(--app-accent)" : undefined,
-                    cursor: "pointer",
-                  }}
-                >
-                  <img
-                    src={convertFileSrc(p)}
-                    alt=""
-                    loading="lazy"
-                    draggable={false}
-                    style={{
-                      width: "100%",
-                      height: thumbSize,
-                      objectFit: "cover",
-                      borderRadius: "var(--radius-4)",
-                      display: "block",
-                      background: "var(--app-sunken)",
-                    }}
-                  />
-                  <span
-                    style={{
-                      fontSize: 11,
-                      color: "var(--app-text-2)",
-                      lineHeight: "16px",
-                      height: 16,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {name}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
           <label
             style={{
               display: "flex",
               alignItems: "center",
               gap: 8,
-              marginTop: 8,
               fontSize: 12,
               color: "var(--app-text-2)",
+              flex: "none",
             }}
           >
             <span>尺寸</span>
@@ -1966,6 +1956,81 @@ function ImageViewer({
               {thumbSize}
             </span>
           </label>
+          <div
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: "auto",
+              marginTop: 8,
+            }}
+          >
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: `repeat(auto-fill, ${thumbSize}px)`,
+                gap: 8,
+              }}
+            >
+              {folderImages.map((p, i) => {
+                const name = p.split("/").pop() || p;
+                const active = i === dirIndex;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    data-testid="image-thumb-item"
+                    data-active={active ? "true" : "false"}
+                    title={name}
+                    onClick={() => switchTo(p)}
+                    ref={(el) => {
+                      thumbItemsRef.current[i] = el;
+                    }}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                      padding: 4,
+                      border: "1px solid var(--app-border)",
+                      borderRadius: "var(--radius-4)",
+                      background: active
+                        ? "var(--app-accent-soft)"
+                        : "transparent",
+                      borderColor: active ? "var(--app-accent)" : undefined,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <img
+                      src={convertFileSrc(p)}
+                      alt=""
+                      loading="lazy"
+                      draggable={false}
+                      style={{
+                        width: "100%",
+                        height: thumbSize,
+                        objectFit: "cover",
+                        borderRadius: "var(--radius-4)",
+                        display: "block",
+                        background: "var(--app-sunken)",
+                      }}
+                    />
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: "var(--app-text-2)",
+                        lineHeight: "16px",
+                        height: 16,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
       {ctxMenu && (
