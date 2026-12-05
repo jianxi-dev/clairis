@@ -2058,7 +2058,7 @@ function ImageViewer({
               marginTop: 8,
             }}
           >
-            <span>尺寸</span>
+            <ViewerIcon name="ThumbSizeOutlined" />
             <input
               type="range"
               className="image-thumb-size"
