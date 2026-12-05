@@ -1329,3 +1329,218 @@ test("切图后（已放大/旋转/滚动）全部归零", async ({ page }) => {
   expect(after.scrollLeft).toBe(0);
   expect(after.scrollTop).toBe(0);
 });
+
+/**
+ * 缩略图抽屉（image-viewer-browse 第三阶段）：底部浮层网格 + 文件名 + 当前高亮 +
+ * 尺寸滑块持久化 + 双击切图 + `T` 开关 + `Esc` 先关抽屉再退全屏。
+ */
+
+async function readThumbState(page: Page): Promise<{
+  drawerCount: number;
+  itemCount: number;
+  sizeValue: number;
+  cellWidth: number;
+}> {
+  return page.evaluate(() => {
+    const drawer = document.querySelector(
+      '[data-testid="image-thumb-drawer"]',
+    ) as HTMLElement | null;
+    const items = document.querySelectorAll(
+      '[data-testid="image-thumb-item"]',
+    );
+    const slider = document.querySelector(
+      '[data-testid="image-thumb-size"]',
+    ) as HTMLInputElement | null;
+    const first = items[0] as HTMLElement | undefined;
+    return {
+      drawerCount: drawer ? 1 : 0,
+      itemCount: items.length,
+      sizeValue: slider ? Number(slider.value) : -1,
+      cellWidth: first ? first.getBoundingClientRect().width : 0,
+    };
+  });
+}
+
+test("缩略图抽屉：3 项、文件名可见、当前项高亮", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await expect(page.getByTestId("image-view-thumbs")).toHaveCount(1);
+  await page.getByTestId("image-view-thumbs").click();
+
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  const state = await readThumbState(page);
+  expect(state.itemCount).toBe(3);
+  expect(state.sizeValue).toBe(132);
+
+  const names = await page
+    .getByTestId("image-thumb-item")
+    .evaluateAll((els) =>
+      els.map((el) => (el as HTMLElement).getAttribute("title")),
+    );
+  expect(names).toEqual(["pic-1.png", "pic-2.png", "pic-10.png"]);
+
+  await expect
+    .poll(async () =>
+      page
+        .getByTestId("image-thumb-item")
+        .evaluateAll((els) =>
+          els.filter((el) => el.getAttribute("data-active") === "true")
+            .length,
+        ),
+    )
+    .toBe(1);
+  const activeTitle = await page
+    .getByTestId("image-thumb-item")
+    .evaluateAll((els) =>
+      els
+        .filter((el) => el.getAttribute("data-active") === "true")
+        .map((el) => (el as HTMLElement).getAttribute("title")),
+    );
+  expect(activeTitle).toEqual(["pic-1.png"]);
+  await page.screenshot({ path: path.join(ART, "40-thumbs.png") });
+});
+
+test("缩略图尺寸滑块：实时改单元格、关闭重开保持、越界读取被夹取", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const slider = page.getByTestId("image-thumb-size");
+  const before = (await readThumbState(page)).cellWidth;
+
+  await slider.evaluate((el) => {
+    const input = el as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(input, "96");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect.poll(async () => (await readThumbState(page)).sizeValue).toBe(96);
+  const minWidth = (await readThumbState(page)).cellWidth;
+  expect(minWidth).toBeLessThan(before);
+
+  await slider.evaluate((el) => {
+    const input = el as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(input, "240");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect.poll(async () => (await readThumbState(page)).sizeValue).toBe(240);
+  const maxWidth = (await readThumbState(page)).cellWidth;
+  expect(maxWidth).toBeGreaterThan(minWidth);
+
+  const stored = await page.evaluate(() =>
+    window.localStorage.getItem("biaoyue:image-thumb-size"),
+  );
+  expect(stored).toBe("240");
+
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  expect((await readThumbState(page)).sizeValue).toBe(240);
+
+  await page.evaluate(() =>
+    window.localStorage.setItem("biaoyue:image-thumb-size", "9999"),
+  );
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByTestId("image-preview-img").waitFor({
+    timeout: 10000,
+    state: "visible",
+  });
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  expect((await readThumbState(page)).sizeValue).toBe(240);
+});
+
+test("双击缩略图切图：路径/标题更新、缩放复位、抽屉保持打开", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-zoom-in").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(1);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  await page.getByTestId("image-thumb-item").nth(1).dblclick();
+  await expect.poll(async () => (await readTabState(page)).path).toBe(
+    "/Users/test/pic-2.png",
+  );
+  await expect.poll(async () => (await readTabState(page)).title).toBe(
+    "pic-2.png",
+  );
+  await expect.poll(() => readScale(page)).toBe(1);
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  const activeTitle = await page
+    .getByTestId("image-thumb-item")
+    .evaluateAll((els) =>
+      els
+        .filter((el) => el.getAttribute("data-active") === "true")
+        .map((el) => (el as HTMLElement).getAttribute("title")),
+    );
+  expect(activeTitle).toEqual(["pic-2.png"]);
+});
+
+test("T 开关缩略图抽屉", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await focusScrollContainer(page);
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+  await page.keyboard.press("t");
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  await page.keyboard.press("T");
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+});
+
+test("Esc 先关抽屉，再按才退全屏", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+  expect((await readFullscreenState(page)).active).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(false);
+});
+
+test("单图目录隐藏缩略图按钮", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript(() => {
+    const win = window as unknown as Record<string, any>;
+    win.__biaoyue_media__ = [
+      { path: "/Users/test/only.png", name: "only.png", kind: "image", target: "" },
+    ];
+  });
+  await page.addInitScript((src: string) => {
+    const win = window as unknown as Record<string, any>;
+    win.__TAURI_INTERNALS__.convertFileSrc = () => src;
+  }, IMG);
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(() => {
+    const win = window as unknown as BridgeWindow;
+    win.__biaoyue_openFile__("/Users/test/only.png", "", "only.png");
+    win.__biaoyue_store__.getState().setScene("workspace");
+  });
+  await page.getByTestId("image-preview-img").waitFor({
+    timeout: 10000,
+    state: "visible",
+  });
+  await expect(page.getByTestId("image-view-thumbs")).toHaveCount(0);
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+});

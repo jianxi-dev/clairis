@@ -703,6 +703,14 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     kind: "paths",
     paths: ["M9 4v16l8-8z", "M19 4v16"],
   },
+  // 图片查看器「缩略图抽屉」（image-viewer-browse D6）：14px 密集档，
+  // 与 ImageOutlined（单图山日）区分——2×2 网格语义「一组图」。
+  ThumbnailsOutlined: {
+    kind: "paths",
+    paths: [
+      "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    ],
+  },
   LockOutlined: {
     kind: "paths",
     stroke: true,

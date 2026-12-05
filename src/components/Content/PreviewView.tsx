@@ -766,6 +766,11 @@ const IMAGE_VIEW_PAN_STEP = 48;
 const IMAGE_VIEW_DRAG_THRESHOLD = 4;
 /** 同目录图片上限（design D2）：超出截断，避免大目录一次性解码。 */
 const IMAGE_VIEW_DIR_LIMIT = 500;
+/** 缩略图单元格尺寸（design D5）：96–240，缺省 132。 */
+const IMAGE_VIEW_THUMB_MIN = 96;
+const IMAGE_VIEW_THUMB_MAX = 240;
+const IMAGE_VIEW_THUMB_DEFAULT = 132;
+const IMAGE_VIEW_THUMB_KEY = "biaoyue:image-thumb-size";
 // #2129：真机 WKWebView 缩放跳动探针，仅 DEV + localStorage 显式开启。
 const ZOOM_PROBE_KEY = "biaoyue:zoom-probe";
 const ZOOM_PROBE_WINDOW_MS = 500;
@@ -776,6 +781,16 @@ function clampViewerScale(scale: number): number {
   return Math.min(
     IMAGE_VIEW_MAX_SCALE,
     Math.max(IMAGE_VIEW_MIN_SCALE, scale),
+  );
+}
+
+/** 缩略图尺寸读取（design D5）：非有限数 / 越界一律回落缺省 132。 */
+function readThumbSize(): number {
+  const raw = Number(window.localStorage.getItem(IMAGE_VIEW_THUMB_KEY));
+  if (!Number.isFinite(raw)) return IMAGE_VIEW_THUMB_DEFAULT;
+  return Math.min(
+    IMAGE_VIEW_THUMB_MAX,
+    Math.max(IMAGE_VIEW_THUMB_MIN, raw),
   );
 }
 
@@ -1040,6 +1055,10 @@ function ImageViewer({
   const [pinching, setPinching] = useState(false);
   // 同目录图片列表（design D2）：只扫一次，切图复用；读取失败/空则隐藏切换。
   const [folderImages, setFolderImages] = useState<string[]>([]);
+  // 缩略图抽屉（design D5）：开合与单元格尺寸；尺寸持久化到 localStorage。
+  const [thumbsOpen, setThumbsOpen] = useState(false);
+  const [thumbSize, setThumbSize] = useState<number>(readThumbSize);
+  const thumbItemsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const beginZoomProbe = useZoomProbe(containerRef, imgRef);
   scaleRef.current = scale;
   rotationRef.current = rotation;
@@ -1205,6 +1224,21 @@ function ImageViewer({
 
   const dirIndex = folderImages.indexOf(path);
   const hasDir = folderImages.length > 1 && dirIndex >= 0;
+
+  const changeThumbSize = useCallback((next: number) => {
+    const clamped = Math.min(
+      IMAGE_VIEW_THUMB_MAX,
+      Math.max(IMAGE_VIEW_THUMB_MIN, Math.round(next)),
+    );
+    setThumbSize(clamped);
+    window.localStorage.setItem(IMAGE_VIEW_THUMB_KEY, String(clamped));
+  }, []);
+
+  useEffect(() => {
+    if (!thumbsOpen) return;
+    const el = thumbItemsRef.current[dirIndex];
+    if (el) el.scrollIntoView({ block: "nearest" });
+  }, [thumbsOpen, dirIndex]);
 
   // 切图（design D3）：重置缩放/旋转/滚动，取消在途手势与滚轮 rAF，
   // 清预览 transform；新图 onLoad 后按 960 基准重测。独立页签同步 path/title。
@@ -1429,6 +1463,12 @@ function ImageViewer({
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "t" || e.key === "T") {
+        if (!hasDir) return;
+        e.preventDefault();
+        setThumbsOpen((v) => !v);
+        return;
+      }
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
@@ -1450,7 +1490,7 @@ function ImageViewer({
       e.preventDefault();
       el.scrollTop = clampScroll(el.scrollTop + dy, maxTop);
     },
-    [goPrev, goNext],
+    [goPrev, goNext, hasDir],
   );
 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -1574,11 +1614,15 @@ function ImageViewer({
       }
       e.preventDefault();
       e.stopPropagation();
+      if (thumbsOpen) {
+        setThumbsOpen(false);
+        return;
+      }
       onExit?.();
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [fullscreen, onExit]);
+  }, [fullscreen, onExit, thumbsOpen]);
 
   if (!isTauriEnv()) {
     return (
@@ -1797,9 +1841,129 @@ function ImageViewer({
             icon="RestoreOutlined"
             onClick={reset}
           />
+          {hasDir && (
+            <ViewerButton
+              testid="image-view-thumbs"
+              label={thumbsOpen ? "关闭缩略图" : "缩略图"}
+              icon="ThumbnailsOutlined"
+              onClick={() => setThumbsOpen((v) => !v)}
+            />
+          )}
           </div>
         </div>
       </div>
+      {thumbsOpen && hasDir && (
+        <div
+          data-testid="image-thumb-drawer"
+          className="image-thumb-drawer"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            maxHeight: "40vh",
+            overflowY: "auto",
+            borderTop: "1px solid var(--app-border)",
+            borderRadius: "var(--radius-12) var(--radius-12) 0 0",
+            background: "var(--app-surface)",
+            boxShadow: "var(--shadow-panel)",
+            padding: 8,
+            zIndex: 6,
+          }}
+        >
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: `repeat(auto-fill, minmax(${thumbSize}px, 1fr))`,
+              gap: 8,
+            }}
+          >
+            {folderImages.map((p, i) => {
+              const name = p.split("/").pop() || p;
+              const active = i === dirIndex;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  data-testid="image-thumb-item"
+                  data-active={active ? "true" : "false"}
+                  title={name}
+                  onDoubleClick={() => switchTo(p)}
+                  ref={(el) => {
+                    thumbItemsRef.current[i] = el;
+                  }}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                    padding: 4,
+                    border: "1px solid var(--app-border)",
+                    borderRadius: "var(--radius-4)",
+                    background: active
+                      ? "var(--app-accent-soft)"
+                      : "transparent",
+                      borderColor: active ? "var(--app-accent)" : undefined,
+                    cursor: "pointer",
+                  }}
+                >
+                  <img
+                    src={convertFileSrc(p)}
+                    alt=""
+                    loading="lazy"
+                    draggable={false}
+                    style={{
+                      width: "100%",
+                      height: thumbSize,
+                      objectFit: "cover",
+                      borderRadius: "var(--radius-4)",
+                      display: "block",
+                      background: "var(--app-sunken)",
+                    }}
+                  />
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: "var(--app-text-2)",
+                      lineHeight: "16px",
+                      height: 16,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              marginTop: 8,
+              fontSize: 12,
+              color: "var(--app-text-2)",
+            }}
+          >
+            <span>尺寸</span>
+            <input
+              type="range"
+              data-testid="image-thumb-size"
+              min={IMAGE_VIEW_THUMB_MIN}
+              max={IMAGE_VIEW_THUMB_MAX}
+              step={4}
+              value={thumbSize}
+              onChange={(e) => changeThumbSize(Number(e.target.value))}
+              style={{ flex: 1, accentColor: "var(--app-accent)" }}
+            />
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              {thumbSize}
+            </span>
+          </label>
+        </div>
+      )}
       {ctxMenu && (
         <ContextMenu
           x={ctxMenu.x}
