@@ -1307,11 +1307,15 @@ test("→ 切下一张、← 上一张；↑/↓ 仍平移", async ({ page }) =>
   expect(after.scrollTop).toBeCloseTo(before.scrollTop + 48, 0);
 });
 
-test("第一张 prev 禁用、最后一张 next 禁用", async ({ page }) => {
+test("上一张/下一张循环：首尾可用，最后一张 → 第一张、第一张 ← 最后一张", async ({
+  page,
+}) => {
   await openImageInDir(page, "pic-1.png", IMG);
-  await expect(page.getByTestId("image-view-prev")).toBeDisabled();
+  // 首尾按钮均可用（不再禁用）。
+  await expect(page.getByTestId("image-view-prev")).toBeEnabled();
   await expect(page.getByTestId("image-view-next")).toBeEnabled();
 
+  // 最后一张按 → 循环回第一张。
   await page.getByTestId("image-view-next").click();
   await expect
     .poll(async () => (await readTabState(page)).path)
@@ -1320,8 +1324,34 @@ test("第一张 prev 禁用、最后一张 next 禁用", async ({ page }) => {
   await expect
     .poll(async () => (await readTabState(page)).path)
     .toBe("/Users/test/pic-10.png");
-  await expect(page.getByTestId("image-view-next")).toBeDisabled();
+  await page.getByTestId("image-view-next").click();
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-1.png");
+
+  // 第一张按 ← 循环到最后一张。
+  await page.getByTestId("image-view-prev").click();
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-10.png");
   await expect(page.getByTestId("image-view-prev")).toBeEnabled();
+  await expect(page.getByTestId("image-view-next")).toBeEnabled();
+});
+
+test("键盘 ←/→ 循环：第一张 ← 到最后一张，最后一张 → 到第一张", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await focusScrollContainer(page);
+  await page.keyboard.press("ArrowLeft");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-10.png");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-1.png");
 });
 
 test("单图目录隐藏切换控件", async ({ page }) => {
@@ -1905,4 +1935,153 @@ test("#2155 尺寸 240：抽屉高 > 40vh、滑块在视口内、网格可滚", 
   expect(geo.gridScroll.scrollHeight).toBeGreaterThan(
     geo.gridScroll.clientHeight,
   );
+});
+
+/**
+ * #2158 缩略图抽屉打磨：尺寸条固定底部、置灰/hover 高亮、顶部裁切、
+ * 循环切换、抽屉内 ↑/↓ 按行。
+ */
+
+async function readSliderBox(page: Page): Promise<{
+  top: number;
+  height: number;
+  accent: string;
+}> {
+  return page.evaluate(() => {
+    const slider = document.querySelector(
+      '[data-testid="image-thumb-size"]',
+    ) as HTMLElement;
+    const r = slider.getBoundingClientRect();
+    return {
+      top: r.top,
+      height: r.height,
+      accent: getComputedStyle(slider).accentColor,
+    };
+  });
+}
+
+async function setThumbSize(page: Page, value: string): Promise<void> {
+  await page.getByTestId("image-thumb-size").evaluate((el, v) => {
+    const input = el as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(input, v);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+}
+
+test("#2158 尺寸 96→240：尺寸条 top 不变（±1）、高度 28（±1）", async ({
+  page,
+}) => {
+  await openImageInDir(page, "m-01.png", IMG, MANY_DIR_IMAGES);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  await setThumbSize(page, "96");
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(96);
+  const at96 = await readSliderBox(page);
+
+  await setThumbSize(page, "240");
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(240);
+  const at240 = await readSliderBox(page);
+
+  expect(Math.abs(at240.top - at96.top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(at240.height - 28)).toBeLessThanOrEqual(1);
+  expect(Math.abs(at96.height - 28)).toBeLessThanOrEqual(1);
+});
+
+test("#2158 尺寸条默认置灰、hover 高亮（computed accent-color）", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const slider = page.getByTestId("image-thumb-size");
+  const before = await readSliderBox(page);
+  const box = (await slider.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect
+    .poll(async () => (await readSliderBox(page)).accent)
+    .not.toBe(before.accent);
+
+  const hovered = await readSliderBox(page);
+  expect(hovered.accent).not.toBe(before.accent);
+});
+
+test("#2158 缩略图 object-position 为 top", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  const pos = await page
+    .getByTestId("image-thumb-item")
+    .first()
+    .locator("img")
+    .evaluate((el) => getComputedStyle(el).objectPosition);
+  expect(pos).toBe("top");
+});
+
+test("#2158 抽屉内 ↑/↓ 按行切换：2 列时 ±2，边界不越界", async ({ page }) => {
+  await openImageInDir(page, "m-01.png", IMG, MANY_DIR_IMAGES);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  // 缩到最小，让网格在视口内呈 2 列。
+  await setThumbSize(page, "96");
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(96);
+
+  const readActive = (): Promise<string> =>
+    page
+      .getByTestId("image-thumb-item")
+      .evaluateAll(
+        (els) =>
+          els
+            .find((el) => el.getAttribute("data-active") === "true")
+            ?.getAttribute("title") ?? "",
+      );
+
+  // 初始 m-01（索引 0）。↓ 应到同列下一行（索引 +列数）。
+  await page.keyboard.press("ArrowDown");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/m-03.png");
+
+  await page.keyboard.press("ArrowUp");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/m-01.png");
+
+  // 首行 ↑ 不越界（仍 m-01）。
+  await page.keyboard.press("ArrowUp");
+  expect((await readTabState(page)).path).toBe("/Users/test/m-01.png");
+
+  // 走到末行后 ↓ 不越界。
+  for (let i = 0; i < 20; i += 1) {
+    await page.keyboard.press("ArrowDown");
+  }
+  expect((await readTabState(page)).path).toBe("/Users/test/m-14.png");
+  expect(await readActive()).toBe("m-14.png");
+});
+
+test("#2158 抽屉关闭时 ↑/↓ 仍平移", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+
+  await zoomToOverflow(page);
+  await focusScrollContainer(page);
+  const before = await readScroll(page);
+  await page.keyboard.press("ArrowDown");
+  const after = await readScroll(page);
+  expect(after.scrollTop).toBeCloseTo(before.scrollTop + 48, 0);
 });
