@@ -192,8 +192,9 @@ pub fn checkpoint(&mut self, kind: EditKind) {
 
 `overlays.rs:62-93 kind_icon()`：
 
+<!-- table-widths: 24,76 -->
 | BlockKind | 图标 |
-|---|---|
+| --- | --- |
 | Text | `type` |
 | Heading{level} | `heading-1` … `heading-6`（6 级显式映射，_ → `heading`） |
 | Bullet / Ordered / Todo | `list` / `list-ordered` / `todo` |

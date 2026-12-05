@@ -807,7 +807,11 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 
 **复位**：双击画面、点击百分比读数、`⌘/Ctrl+0` 均 SHALL 复位为缩放 100% + 旋转 0°；`⌘/Ctrl+±` SHALL 缩放。
 
-**滚动**：内容尺寸超出窗格时容器 SHALL 双向滚动（`overflow: auto`），SHALL NOT 裁切不可达区域。
+**滚动**：内容尺寸超出窗格时容器 SHALL 双向滚动（`overflow: auto`），SHALL NOT 裁切不可达区域；容器 SHALL 抑制弹性回弹（`overscroll-behavior: contain`）。
+
+**键盘平移**：图片容器聚焦时，`ArrowUp/Down/Left/Right` SHALL 平移内容；每次按键 SHALL 立即夹取在边界内（到边即停），SHALL NOT 出现越界后再回弹。
+
+**拖动平移**：内容超出窗格时，鼠标左键拖动 SHALL 平移内容，位移 SHALL 夹取在边界内；位移超过 4px SHALL 视为拖动，未超过 SHALL NOT 拦截点击/双击；内容未超出窗格时 SHALL NOT 启动拖动。
 
 **控制条**：窗格顶部居中 SHALL 常驻**浮层**控制条（overlay，水平对齐图片中心）：SHALL NOT 占据布局高度或挤压图片，SHALL 浮在图片之上，滚动/缩放时 SHALL 保持可见；含 6 个控件（− / 百分比 / + / 左旋 / 右旋 / 复位）。**显隐**：默认 SHALL 淡出（`opacity: 0`）；指针进入顶部居中热区或控制条时 SHALL 显示（显示态 `opacity: 0.9`，条上 hover `1.0`），移出后 SHALL 淡出；过渡 SHALL 为 200ms；淡出态 SHALL NOT 关闭 `pointer-events`（仍可点）；`focus-within` 时 SHALL 保持显示。
 
@@ -832,6 +836,26 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 
 - **WHEN** 缩放使图片尺寸超出窗格
 - **THEN** 容器 SHALL 可滚动到图片四边，SHALL NOT 出现不可达区域
+
+#### Scenario: 方向键平移到边即停
+
+- **WHEN** 用户按住方向键把图片平移到边界并继续按住
+- **THEN** 容器滚动位置 SHALL 停在边界（不越过 `max`），SHALL NOT 在松开后回弹；连续按下 SHALL NOT 产生额外位移
+
+#### Scenario: 拖动平移并夹取
+
+- **WHEN** 图片超出窗格，用户按住左键拖动
+- **THEN** 内容 SHALL 随指针平移，滚动位置 SHALL 夹取在边界内；拖到边界后继续拖 SHALL NOT 越界
+
+#### Scenario: 拖动不吞双击
+
+- **WHEN** 用户在同一位置按下并松开（位移 ≤4px）
+- **THEN** SHALL NOT 视为拖动，双击复位 SHALL 正常触发
+
+#### Scenario: 未溢出不可拖
+
+- **WHEN** 图片尺寸小于窗格
+- **THEN** 左键拖动 SHALL NOT 产生平移（滚动位置保持不变）
 
 #### Scenario: 双击复位
 
