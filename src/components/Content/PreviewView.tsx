@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
@@ -946,20 +947,29 @@ function useZoomProbe(
 }
 
 function ImagePreview({ path }: { path: string }) {
-  return <ImageViewer path={path} mode="pane" />;
+  const [fullscreen, setFullscreen] = useState(false);
+  return (
+    <ImageViewer
+      path={path}
+      mode={fullscreen ? "fullscreen" : "pane"}
+      onExit={() => setFullscreen(false)}
+      onFullscreenChange={setFullscreen}
+    />
+  );
 }
 
 function ImageViewer({
   path,
-  mode: _mode,
-  onExit: _onExit,
-  onFullscreenChange: _onFullscreenChange,
+  mode,
+  onExit,
+  onFullscreenChange,
 }: {
   path: string;
   mode: "pane" | "fullscreen";
   onExit?: () => void;
   onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
+  const fullscreen = mode === "fullscreen";
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -1438,6 +1448,32 @@ function ImageViewer({
     }));
   }, [path, runPreviewAction]);
 
+  const toggleFullscreen = useCallback(() => {
+    onFullscreenChange?.(!fullscreen);
+  }, [fullscreen, onFullscreenChange]);
+
+  // Esc 退全屏（design D1）：捕获阶段只处理一次，且焦点在输入框时不拦截。
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const el = e.target instanceof HTMLElement ? e.target : null;
+      if (
+        el &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      onExit?.();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [fullscreen, onExit]);
+
   if (!isTauriEnv()) {
     return (
       <div style={{ padding: 24, textAlign: "center", color: "#666" }}>
@@ -1450,10 +1486,18 @@ function ImageViewer({
   const atMin = scale <= IMAGE_VIEW_MIN_SCALE + 1e-6;
   const atMax = scale >= IMAGE_VIEW_MAX_SCALE - 1e-6;
 
-  return (
+  const viewer = (
     <div
       data-testid="image-preview"
-      style={{ height: "100%", position: "relative", outline: "none" }}
+      className={fullscreen ? "image-viewer-fullscreen" : undefined}
+      style={{
+        height: "100%",
+        position: fullscreen ? "fixed" : "relative",
+        inset: fullscreen ? 0 : undefined,
+        zIndex: fullscreen ? 9999 : undefined,
+        background: fullscreen ? "var(--app-surface)" : undefined,
+        outline: "none",
+      }}
     >
       <div
         ref={containerRef}
@@ -1572,6 +1616,12 @@ function ImageViewer({
             onPointerLeave={() => setControlsHover(false)}
           >
           <ViewerButton
+            testid="image-view-fullscreen"
+            label={fullscreen ? "退出全屏" : "全屏"}
+            icon={fullscreen ? "ExitFullscreenOutlined" : "FullscreenOutlined"}
+            onClick={toggleFullscreen}
+          />
+          <ViewerButton
             testid="image-view-zoom-out"
             label="缩小"
             icon="ZoomOutOutlined"
@@ -1637,6 +1687,11 @@ function ImageViewer({
       )}
     </div>
   );
+
+  if (!fullscreen) return viewer;
+  // 全屏态挂到 body：逃出窗格层叠上下文（pane-leaf 有 transform/z-index），
+  // 不用浏览器 Fullscreen API（WKWebView 不可靠，design D1）。
+  return createPortal(viewer, document.body);
 }
 
 function ViewerButton({

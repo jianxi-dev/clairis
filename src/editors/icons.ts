@@ -683,6 +683,16 @@ const ICON_REGISTRY: Record<string, IconDef> = {
       "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
     ],
   },
+  // 图片查看器「全屏 / 退出全屏」（image-viewer-browse D6）：14px 密集档，
+  // 与 ExpandOutlined 区分——四角箭头朝外为进入、朝内为退出，成对可逆。
+  FullscreenOutlined: {
+    kind: "paths",
+    paths: ["M4 9V4h5", "M15 4h5v5", "M20 15v5h-5", "M9 20H4v-5"],
+  },
+  ExitFullscreenOutlined: {
+    kind: "paths",
+    paths: ["M9 4v5H4", "M15 4v5h5", "M20 15h-5v5", "M4 15h5v5"],
+  },
   LockOutlined: {
     kind: "paths",
     stroke: true,

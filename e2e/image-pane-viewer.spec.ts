@@ -8,7 +8,7 @@ import { openMarkdownInEdit } from "./helpers/ui-probe";
  * #2112 独立图片页签窗格内查看器。
  *
  * 双击全屏查看层已删除：查看能力落到窗格内（默认 960 宽、缩放、旋转、复位、
- * 双向滚动），控制条顶部居中 6 控件。预览态与编辑态图片双击不再弹层。
+ * 双向滚动），控制条顶部居中 7 控件（含全屏/退出）。预览态与编辑态图片双击不再弹层。
  */
 
 const ART = path.resolve(process.cwd(), ".artifacts/2112");
@@ -439,13 +439,13 @@ test("无 data-testid=image-maximize；预览与编辑态双击无浮层", async
   await expect(page.locator(".cm-image-maximize")).toHaveCount(0);
 });
 
-test("控制条 6 控件、默认淡出、热区/条显隐、水平对齐图片中心", async ({
+test("控制条 7 控件、默认淡出、热区/条显隐、水平对齐图片中心", async ({
   page,
 }) => {
   await openStandaloneImage(page);
   const controls = page.getByTestId("image-viewer-controls");
   const buttons = controls.locator("button[data-testid^='image-view-']");
-  await expect(buttons).toHaveCount(6);
+  await expect(buttons).toHaveCount(7);
 
   const bar = page.locator(".image-viewer-bar");
   await expect(bar).toBeVisible();
@@ -1030,4 +1030,119 @@ test("#2129 缩放范围与中心锚定不被合并改动（25%–400%）", asyn
   await expect.poll(() => readScale(page)).toBeGreaterThanOrEqual(3.9);
   const max = await readScale(page);
   expect(max).toBeLessThanOrEqual(4 + 1e-6);
+});
+
+/**
+ * image-viewer-browse 全屏呈现：工具条按钮进出、Esc 退出、背景点击不退出、
+ * 退出后仍是当前图，全屏内控制条仍在顶部居中。
+ */
+
+async function readFullscreenState(page: Page): Promise<{
+  active: boolean;
+  inBody: boolean;
+  rect: { x: number; y: number; w: number; h: number };
+}> {
+  return page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview"]',
+    ) as HTMLElement | null;
+    if (!el) {
+      return {
+        active: false,
+        inBody: false,
+        rect: { x: 0, y: 0, w: 0, h: 0 },
+      };
+    }
+    const r = el.getBoundingClientRect();
+    return {
+      active: el.classList.contains("image-viewer-fullscreen"),
+      inBody: el.parentElement === document.body,
+      rect: { x: r.x, y: r.y, w: r.width, h: r.height },
+    };
+  });
+}
+
+test("工具条「全屏」进入：fixed 铺满视口、控制条仍在顶部居中", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  const state = await readFullscreenState(page);
+  expect(state.inBody).toBe(true);
+  expect(Math.abs(state.rect.w - 1200)).toBeLessThanOrEqual(1);
+  expect(Math.abs(state.rect.h - 800)).toBeLessThanOrEqual(1);
+  expect(state.rect.x).toBe(0);
+  expect(state.rect.y).toBe(0);
+
+  // 全屏内控制条顶部居中：条中心对齐图片中心。
+  const bar = page.locator(".image-viewer-bar");
+  const barBox = (await bar.boundingBox())!;
+  const imgBox = (await page.getByTestId("image-preview-img").boundingBox())!;
+  expect(
+    Math.abs(barBox.x + barBox.width / 2 - (imgBox.x + imgBox.width / 2)),
+  ).toBeLessThanOrEqual(2);
+  expect(barBox.y).toBeLessThan(80);
+  await page.screenshot({ path: path.join(ART, "31-fullscreen.png") });
+});
+
+test("Esc 退出全屏，退出后仍显示当前图", async ({ page }) => {
+  await openStandaloneImage(page);
+  const src = await page.getByTestId("image-preview-img").getAttribute("src");
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(false);
+
+  // 退出后查看器回到窗格内，仍是当前这张：src 不变、缩放仍 100%。
+  const img = page.getByTestId("image-preview-img");
+  await expect(img).toBeVisible();
+  expect(await img.getAttribute("src")).toBe(src);
+  expect(await readScale(page)).toBe(1);
+});
+
+test("点击背景不退出全屏（只允许 Esc/按钮）", async ({ page }) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  // 点图片外的背景四角，不应退出。
+  for (const [x, y] of [
+    [2, 2],
+    [1197, 2],
+    [2, 797],
+    [1197, 797],
+  ]) {
+    await page.mouse.click(x, y);
+    expect((await readFullscreenState(page)).active).toBe(true);
+  }
+  // 点图片本身也不退出。
+  const imgBox = (await page.getByTestId("image-preview-img").boundingBox())!;
+  await page.mouse.click(imgBox.x + 4, imgBox.y + 4);
+  expect((await readFullscreenState(page)).active).toBe(true);
+});
+
+test("全屏内「退出全屏」按钮退出", async ({ page }) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  const exit = page.getByTestId("image-view-fullscreen");
+  await expect(exit).toHaveAttribute("aria-label", "退出全屏");
+  await exit.click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(false);
 });
