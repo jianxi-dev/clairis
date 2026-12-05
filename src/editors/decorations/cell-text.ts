@@ -393,6 +393,9 @@ export function renderCellText(
   // `renderMathHtml` 生成 KaTeX HTML，绝不再过任何 markdown 正则。公式是原子：
   // 若命中落在公式内，tex 里会残留 HIT_SLOT 占位符，先剥掉再渲染，避免污染
   // tex 或泄漏私用区码点。
+  //
+  // KaTeX 外包 `<span class="mdb-math" data-tex>`：编辑态把公式当原子，
+  // `data-tex` 是序列化回 `$…$` 的唯一真相源（见 `cellDomToMarkdown`）。
   const withMath = withTags.replace(
     new RegExp(`${MATH_SLOT}(\\d+)${MATH_SLOT}`, "g"),
     (_match, index: string) => {
@@ -401,7 +404,7 @@ export function renderCellText(
         "",
       );
       if (!isCapabilityEnabled("math")) return `$${escapeHtml(tex)}$`;
-      return renderMathHtml(tex, false);
+      return `<span class="mdb-math" data-tex="${escapeHtml(tex)}">${renderMathHtml(tex, false)}</span>`;
     },
   );
 
@@ -415,4 +418,82 @@ export function renderCellText(
       return `<mark class="cm-search-hit">${escapeHtml(raw)}</mark>`;
     },
   );
+}
+
+// ── contenteditable → markdown 序列化（WYSIWYG 单元格编辑）────────────────────
+
+/** 反解 HTML 实体（序列化时把渲染输出的实体还原成原文）。 */
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+/** 序列化时是否保留该属性（只放行受控子集，其余一律丢弃）。 */
+function isSafeAttr(value: string): string | null {
+  return isSafeHref(value) ? value : null;
+}
+
+/**
+ * 把 `renderCellText` 渲染出的单元格 DOM 序列化回受控 markdown 子集。
+ *
+ * 只产出白名单标记：`strong→**`、`em→*`、`del→~~`、`u→<u>`、`code→```、
+ * `a→[text](href)`（仅安全 scheme）、`mdb-color-*`/`mdb-bg-*`→原 span、
+ * `mdb-math`→`$data-tex$`（原子）。未知行内节点降级为纯文本；`<br>` 与块级
+ * 边界降级为空格（单元格 markdown 不能含真换行）。`<script>`/`<img>` 等
+ * 非白名单元素只取文本，标签永不存活。
+ */
+export function cellDomToMarkdown(root: HTMLElement): string {
+  const walk = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return decodeHtmlEntities(node.textContent ?? "");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return "";
+    const el = node as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    const inner = () =>
+      [...el.childNodes].map(walk).join("");
+
+    if (tag === "br") return " ";
+    if (tag === "strong" || tag === "b") return `**${inner()}**`;
+    if (tag === "em" || tag === "i") return `*${inner()}*`;
+    if (tag === "del" || tag === "s") return `~~${inner()}~~`;
+    if (tag === "u") return `<u>${inner()}</u>`;
+    if (tag === "code") {
+      const math = el.querySelector<HTMLElement>(".mdb-math");
+      if (math) {
+        const tex = math.getAttribute("data-tex") ?? "";
+        return `\`$${tex}$\``;
+      }
+      return `\`${el.textContent ?? ""}\``;
+    }
+    if (tag === "a") {
+      const href = el.getAttribute("href") ?? "";
+      const safe = isSafeAttr(href);
+      const text = inner();
+      return safe === null ? text : `[${text}](${safe})`;
+    }
+    if (tag === "span") {
+      const cls = el.getAttribute("class") ?? "";
+      if (cls.includes("mdb-math")) {
+        const tex = el.getAttribute("data-tex") ?? "";
+        return `$${tex}$`;
+      }
+      const color = CELL_COLOR_CLASSES.find((name) =>
+        cls.split(/\s+/).includes(`mdb-color-${name}`),
+      );
+      if (color) return `<span class="mdb-color-${color}">${inner()}</span>`;
+      const bg = cls.match(/\bmdb-bg-([a-z]+)\b/);
+      if (bg) return `<span class="mdb-bg-${bg[1]}">${inner()}</span>`;
+      return inner();
+    }
+    if (tag === "mark") return inner();
+    // 块级 / 未知元素：降级为文本，块边界用空格压平。
+    return ` ${inner()} `;
+  };
+
+  const raw = [...root.childNodes].map(walk).join("");
+  return sanitizeCellText(raw).replace(/ {2,}/g, " ").trim();
 }

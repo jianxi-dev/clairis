@@ -44,8 +44,10 @@ import {
   type ColorSwatch,
 } from "../orchestration/color-palette";
 import {
+  cellDomToMarkdown,
   parseCellBackground,
   parseCellColor,
+  renderCellText,
   sanitizeCellText,
   stripCellBackground,
   stripCellColor,
@@ -886,15 +888,17 @@ function widgetColumns(view: EditorView, tableIndex: number): number {
 }
 
 /**
- * 打开某单元格的行内 `<input>` 编辑器。
+ * 打开某单元格的 WYSIWYG `contenteditable` 编辑器。
  *
  * 模块作用域（不是 widget 闭包），因为点击是在**文档** mouseup 上解析的：
  * widget 可能在 mousedown 捕获期间已重建，所以活动单元格按行/列查找，而不是
  * 通过捕获的 DOM 节点。
  *
- * 编辑器是真正的 `<input>`，不是嵌套 `contenteditable`：表单控件永远不是 CM6
- * 可编辑区的一部分，不产生其观察者会响应的 DOM 变更，并且有原生焦点、光标、
- * IME 和撤销。
+ * 编辑器是一个 `contenteditable` 区域，`innerHTML = renderCellText(raw)`——
+ * 与显示态同一条渲染源，所以点击单元格不再塌成单行源码：粗/斜/下划线/代码/
+ * 链接/颜色/背景/公式按所见样式显示并编辑，长内容按列宽**视觉换行**。提交时
+ * `cellDomToMarkdown` 把 DOM 序列化回受控 markdown 子集，走既有 dirty/flush
+ * 路径；原文仍是真相源。IME / 撤销 / 选区走 contenteditable 原生能力。
  */
 function openCellEditor(
   view: EditorView,
@@ -908,41 +912,45 @@ function openCellEditor(
   );
   const host = table?.querySelector(`[data-row="${row}"][data-col="${col}"]`);
   if (!(host instanceof HTMLElement)) return;
-  const existing = host.querySelector(
-    ".cm-table-cell-input",
-  ) as HTMLInputElement | null;
+  const existing = host.querySelector<HTMLElement>(".cm-table-cell-input");
   if (existing) {
     existing.focus();
     return;
   }
-  // 编辑时保留单元格背景：input 显示内部文本，暂存文本用同一个 span 重新包裹，
-  // 颜色不会丢。
+  // 编辑时保留单元格背景：背景 span 由 host 的 `data-cell-bg` 承担，编辑层只
+  // 显示内部文本，颜色不会丢。
   const backgroundClass = host.dataset.cellBg ?? null;
   const span = host.querySelector<HTMLElement>(".cm-table-cell-text");
   const initial = span?.dataset.rawText ?? span?.textContent ?? "";
-  const input = document.createElement("input");
-  input.type = "text";
-  // 文本输入的固有宽度来自 `size`（默认 20ch）；在表格 auto 布局里这会变成
-  // 该列的 min-content，编辑器一打开列就变宽（#438）。一个字符让它失效——
-  // CSS width:100% 随后填满单元格。
-  input.size = 1;
-  input.className = "cm-table-cell-input";
-  input.setAttribute("data-testid", "cm-table-cell-input");
-  input.value = initial;
+  const editor = document.createElement("div");
+  editor.className = "cm-table-cell-input";
+  editor.setAttribute("data-testid", "cm-table-cell-input");
+  editor.contentEditable = "true";
+  editor.spellcheck = false;
+  editor.setAttribute("role", "textbox");
+  editor.setAttribute("aria-multiline", "false");
+  editor.setAttribute("aria-label", "单元格内容");
+  editor.innerHTML = renderCellText(initial);
+  // 公式在编辑中是原子：KaTeX 的渲染子树不可被逐字改动，序列化始终以
+  // `data-tex` 为真相源（D1「公式……原子，编辑中不可拆分」）。
+  editor
+    .querySelectorAll<HTMLElement>(".mdb-math")
+    .forEach((node) => (node.contentEditable = "false"));
   host.classList.add("cm-table-cell-editing");
-  host.insertBefore(input, host.querySelector(".cm-table-cell-handle"));
-  input.focus();
-  input.setSelectionRange(initial.length, initial.length);
+  host.insertBefore(editor, host.querySelector(".cm-table-cell-handle"));
+  editor.focus();
+  placeCaretAt(editor, initial.length);
 
   let composing = false;
+  let advancing = false;
   const stage = (): void => {
     const text = backgroundClass
-      ? `<span class="${backgroundClass}">${input.value}</span>`
-      : input.value;
+      ? `<span class="${backgroundClass}">${cellDomToMarkdown(editor)}</span>`
+      : cellDomToMarkdown(editor);
     markDirty(view, tableIndex, row, col, text);
   };
   const teardown = (): void => {
-    input.remove();
+    editor.remove();
     host.classList.remove("cm-table-cell-editing");
   };
   const commit = (): void => {
@@ -950,28 +958,40 @@ function openCellEditor(
     // （#741）。外点路径已由 outsideClickDismiss 先行回滚，这里是兜底。
     if (contextQueryStart >= 0 && isSlashMenuOpen(view)) slashMenuClose(view);
     cancelContext();
-    // CM6 在指针捕获期间重建 widget，所以 blur 落地时 input 可能已被分离。
-    // 暂存文本存在按 table/row/col 的脏 map 里，所以 flush 不能依赖 input
+    // CM6 在指针捕获期间重建 widget，所以 blur 落地时 editor 可能已被分离。
+    // 暂存文本存在按 table/row/col 的脏 map 里，所以 flush 不能依赖 editor
     // 仍在 DOM 中——在这里退出会让编辑一直保持未 flush，直到某个无关的 flush
     // 运行（#433）。
-    if (input.isConnected) teardown();
+    if (editor.isConnected) teardown();
     flushDirtyTables(view);
     clearDirty(view, tableIndex, row, col);
-    // 让我们失焦的那次按压在 pointerdown 时 flush，而 input 仍挂着——
+    // 让我们失焦的那次按压在 pointerdown 时 flush，而 editor 仍挂着——
     // updateDOM 故意跳过正在编辑的单元格，等 teardown 运行时已没有后续事务
     // 刷新它。在这里把可见单元格与文档同步，显示与源码永不可能不一致（#433）。
     syncCellDom(view, tableIndex, row, col);
   };
 
-  input.addEventListener("compositionstart", () => {
+  // ── 选区 / 光标工具（contenteditable 无 selectionStart，用 Range 换算）────
+  const caretOffset = (): number => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return editor.textContent?.length ?? 0;
+    const range = sel.getRangeAt(0);
+    const pre = range.cloneRange();
+    pre.selectNodeContents(editor);
+    pre.setEnd(range.startContainer, range.startOffset);
+    return pre.toString().length;
+  };
+  const textBeforeCaret = (): string => editor.textContent?.slice(0, caretOffset()) ?? "";
+
+  editor.addEventListener("compositionstart", () => {
     composing = true;
   });
-  input.addEventListener("compositionend", () => {
+  editor.addEventListener("compositionend", () => {
     composing = false;
     stage();
   });
-  // 内容输入上下文（#741）："/" 保留在输入框内作查询锚点；`contextQueryStart`
-  // 是 "/" 的下标，-1 表示菜单未开。取消回滚 = 从输入框里去掉 "/query"。
+  // 内容输入上下文（#741）："/" 保留在编辑层内作查询锚点；`contextQueryStart`
+  // 是 "/" 的文本下标，-1 表示菜单未开。取消回滚 = 从编辑层里去掉 "/query"。
   let contextQueryStart = -1;
   const closeContext = (): void => {
     contextQueryStart = -1;
@@ -979,36 +999,31 @@ function openCellEditor(
   };
   const cancelContext = (): void => {
     if (contextQueryStart < 0) return;
-    // 回滚 = 去掉 "/query"（触发符一并消失，E-6 取消无残留）。
-    input.value = input.value.slice(0, contextQueryStart - 1);
-    input.setSelectionRange(contextQueryStart - 1, contextQueryStart - 1);
+    // 回滚 = 只切除尾部 "/query" 的 DOM 文本区间（触发符一并消失，E-6 取消
+    // 无残留）。用 Range 精确删除而非重写 textContent，否则会把单元格里已有
+    // 的粗/斜/颜色/公式压平成裸文本（D1「编辑中保留…」）。
+    const from = contextQueryStart - 1;
+    replaceTextRange(editor, from, Math.max(caretOffset(), from), "");
     closeContext();
     stage();
   };
   const writeContext = (text: string): void => {
     if (contextQueryStart < 0) return;
     const sanitized = sanitizeCellText(text);
-    const end = Math.max(
-      contextQueryStart,
-      input.selectionStart ?? input.value.length,
-    );
-    input.value =
-      input.value.slice(0, contextQueryStart - 1) +
-      sanitized +
-      input.value.slice(end);
-    const caret = contextQueryStart - 1 + sanitized.length;
-    input.setSelectionRange(caret, caret);
+    const from = contextQueryStart - 1;
+    // 只替换 "/query" 那段文本，保留单元格其余行内标记（D1）。
+    replaceTextRange(editor, from, Math.max(caretOffset(), from), sanitized);
     closeContext();
     stage();
-    input.focus();
+    editor.focus();
   };
   const openContext = (): void => {
     const widget = liveTableWidgets.get(view);
     if (!widget) return;
-    contextQueryStart = input.selectionStart ?? input.value.length;
-    const rect = input.getBoundingClientRect();
+    contextQueryStart = caretOffset();
+    const rect = editor.getBoundingClientRect();
     // 与文档级一致：菜单全开期间不 flush 暂存文本——文档里不该出现 "/query"，
-    // 写回/回滚都只动输入框（#741）。
+    // 写回/回滚都只动编辑层（#741）。
     // 单元格语境与 anchor 菜单同款过滤：只列行内命令（GFM 单元格只有一行，
     // 块级模板进单元格会被压平）。#744 起单元格菜单 = 行内内置命令 + 单行用户
     // 片段：snippetToCommand 已按正文单行性标注 inline，这里用同一标记收敛。
@@ -1017,7 +1032,7 @@ function openCellEditor(
     );
     openContextMenu(view, inlineCommands, {
       anchorRect: () => {
-        const r = input.isConnected ? input.getBoundingClientRect() : rect;
+        const r = editor.isConnected ? editor.getBoundingClientRect() : rect;
         return {
           left: r.left,
           right: r.right,
@@ -1029,32 +1044,34 @@ function openCellEditor(
       cancel: cancelContext,
     });
   };
-  input.addEventListener("input", () => {
+  editor.addEventListener("input", () => {
     stage();
     if (composing) return;
     if (contextQueryStart >= 0) {
       // 菜单开着：触发符被删 = 查询锚点失效，直接关菜单（无残留可回滚）。
-      if (input.value[contextQueryStart - 1] !== "/") {
+      if (textBeforeCaret()[contextQueryStart - 1] !== "/") {
         closeContext();
         return;
       }
       // 光标退到触发符之前也算放弃查询。
-      const caret = input.selectionStart ?? input.value.length;
-      if (caret < contextQueryStart) {
+      if (caretOffset() < contextQueryStart) {
         closeContext();
         return;
       }
-      updateSlashMenuQuery(view, input.value.slice(contextQueryStart, caret));
+      updateSlashMenuQuery(
+        view,
+        (editor.textContent ?? "").slice(contextQueryStart, caretOffset()),
+      );
       return;
     }
     // 行内插入入口：在末尾打 `/` 就地打开插入菜单（沿用旧行为——任意末尾
     // `/` 都触发；文档级的词首判定不引入单元格，#741 评审裁决）。
-    if (!input.value.endsWith("/")) return;
+    if (!(editor.textContent ?? "").endsWith("/")) return;
     openContext();
   });
-  input.addEventListener("keydown", (event) => {
+  editor.addEventListener("keydown", (event) => {
     event.stopPropagation();
-    // 上下文菜单开着：键盘驱动菜单（焦点在 input，CM6 keymap 不可达，#741）。
+    // 上下文菜单开着：键盘驱动菜单（焦点在编辑层，CM6 keymap 不可达，#741）。
     if (contextQueryStart >= 0 && isSlashMenuOpen(view)) {
       if (event.key === "Enter") {
         event.preventDefault();
@@ -1077,6 +1094,14 @@ function openCellEditor(
         return;
       }
     }
+    // 边界处吞掉左右方向键：否则焦点交给 CM6 外层，blur 会意外提交。
+    if (
+      (event.key === "ArrowLeft" && caretOffset() === 0) ||
+      (event.key === "ArrowRight" && caretOffset() >= (editor.textContent?.length ?? 0))
+    ) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
       commit();
@@ -1084,7 +1109,6 @@ function openCellEditor(
     }
     if (event.key === "Tab") {
       event.preventDefault();
-      commit();
       // 右移一格：单元格是网格，Tab 的语义就是「下一个」。越过最后一列时
       // 落到下一行首列；没下一行就停在原地。
       const columns = widgetColumns(view, tableIndex);
@@ -1093,7 +1117,10 @@ function openCellEditor(
       const exists = view.dom.querySelector(
         `.cm-table td[data-row="${nextRow}"][data-col="${nextCol}"], .cm-table th[data-row="${nextRow}"][data-col="${nextCol}"]`,
       );
+      advancing = true;
+      commit();
       if (exists) openCellEditor(view, tableIndex, nextRow, nextCol);
+      advancing = false;
       return;
     }
     if (event.key === "Escape") {
@@ -1102,10 +1129,73 @@ function openCellEditor(
       teardown();
     }
   });
-  input.addEventListener("blur", () => {
-    if (!composing) commit();
+  editor.addEventListener("blur", () => {
+    if (composing) return;
+    if (advancing) return;
+    commit();
   });
-  input.addEventListener("mousedown", (event) => event.stopPropagation());
+  editor.addEventListener("mousedown", (event) => event.stopPropagation());
+}
+
+/** 把光标放到 contenteditable 元素文本的第 `offset` 个字符处。 */
+function placeCaretAt(el: HTMLElement, offset: number): void {
+  const range = document.createRange();
+  const sel = window.getSelection();
+  const target = textNodeAt(el, offset);
+  range.setStart(target.node, target.offset);
+  range.collapse(true);
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+}
+
+/** 找到第 `offset` 个字符所在的文本节点与其局部偏移。 */
+function textNodeAt(
+  el: HTMLElement,
+  offset: number,
+): { node: Node; offset: number } {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let remaining = offset;
+  let node = walker.nextNode();
+  while (node) {
+    const len = node.textContent?.length ?? 0;
+    if (remaining <= len) return { node, offset: remaining };
+    remaining -= len;
+    node = walker.nextNode();
+  }
+  return { node: el, offset: el.childNodes.length };
+}
+
+/**
+ * 用 Range 精确替换 contenteditable 文本的 [from,to) 区间，并把光标落到替换
+ * 文本之后。
+ *
+ * 与 `el.textContent = …` 不同，它只动区间内的文本节点，保留区间外的全部行内
+ * 标记（strong/em/颜色 span/公式）。#741 的 "/query" 回滚与写回都走这里，格式化
+ * 单元格不会被压平（D1「编辑中保留背景/文字色/公式」）。
+ */
+function replaceTextRange(
+  el: HTMLElement,
+  from: number,
+  to: number,
+  replacement: string,
+): void {
+  const start = textNodeAt(el, Math.min(from, to));
+  const end = textNodeAt(el, Math.max(from, to));
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  range.deleteContents();
+  if (replacement) {
+    const node = document.createTextNode(replacement);
+    range.insertNode(node);
+    range.setStartAfter(node);
+    range.collapse(true);
+  }
+  const sel = window.getSelection();
+  if (sel) {
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
 }
 
 /**
@@ -1777,7 +1867,7 @@ class TableWidget extends WidgetType {
    */
   startColumnResize(view: EditorView, index: number, startX: number): void {
     flushDirtyTables(view);
-    view.dom.querySelector<HTMLInputElement>(".cm-table-cell-input")?.blur();
+    view.dom.querySelector<HTMLElement>(".cm-table-cell-input")?.blur();
     const block = this.currentBlock(view);
     if (!block || index < 0 || index + 1 >= block.header.length) return;
     const table = this.tableEl?.isConnected
@@ -2180,7 +2270,7 @@ class TableWidget extends WidgetType {
       // 立刻提交任何仍开在另一个单元格上的编辑器。本次按压的编辑器在 mouseup
       // 打开（这样拖拽可以改为选择），在那之前旧 input 会保持焦点并吞掉第一个
       // 按键。
-      view.dom.querySelector<HTMLInputElement>(".cm-table-cell-input")?.blur();
+      view.dom.querySelector<HTMLElement>(".cm-table-cell-input")?.blur();
 
       const existing = getCellSelection(view);
       if (event.shiftKey && existing && existing.tableIndex === tableIndex) {

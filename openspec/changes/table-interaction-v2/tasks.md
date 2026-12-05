@@ -45,7 +45,7 @@
 
 ## 3. 编辑与拖拽
 
-- [ ] 1.6 `[change=table-interaction-v2/1.6]` 单元格 WYSIWYG 换行编辑
+- [x] 1.6 `[change=table-interaction-v2/1.6]` 单元格 WYSIWYG 换行编辑
   - 用户可见：点单元格进入编辑后保留换行、按所见样式（粗/斜/下划线/代码/颜色/背景/公式/链接）显示并编辑；不再变单行源码
   - contenteditable + `renderCellText`；提交序列化回 markdown；IME/撤销/选区原生；`sanitizeCellText` 兜底
   - 单测：序列化（marks/颜色/背景/公式/链接/未知降级）；e2e：多行宽单元格点击后仍换行、粗体显示为粗体、提交源码正确

@@ -264,7 +264,7 @@ test("T4 点击表格真实单元格：既有单元格选中行为不变", async
   await cell.click();
   const input = cell.locator(".cm-table-cell-input");
   await expect(input).toBeVisible({ timeout: 3000 });
-  await expect(input).toHaveValue("安全组织");
+  await expect(input).toHaveText("安全组织");
   // 单元格选中态仍在（既有行为）。
   await expect(cell).toHaveClass(/cm-table-cell-selected/);
 

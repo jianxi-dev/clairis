@@ -2576,6 +2576,7 @@ html[data-tab-drag="true"] body * {
   visibility: hidden;
 }
 
+/* WYSIWYG 单元格编辑层：与显示态同一条渲染源，按列宽视觉换行（A-6）。 */
 .cm-table-cell-input {
   position: absolute;
   inset: 0;
@@ -2588,6 +2589,10 @@ html[data-tab-drag="true"] body * {
   background: transparent;
   border: none;
   outline: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  cursor: text;
 }
 
 .cm-table-cell-active {
