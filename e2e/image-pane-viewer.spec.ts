@@ -1178,10 +1178,30 @@ const DIR_IMAGES: Array<[string, string]> = [
   ["pic-10.png", "data:image/png;base64,CCCC"],
 ];
 
+const MANY_DIR_IMAGES: Array<[string, string]> = Array.from(
+  { length: 14 },
+  (_, i) => [
+    `m-${String(i + 1).padStart(2, "0")}.png`,
+    "data:image/png;base64,AA==",
+  ],
+);
+
 async function openImageInDir(
   page: Page,
   fileName: string,
   src: string,
+): Promise<void>;
+async function openImageInDir(
+  page: Page,
+  fileName: string,
+  src: string,
+  media: Array<[string, string]>,
+): Promise<void>;
+async function openImageInDir(
+  page: Page,
+  fileName: string,
+  src: string,
+  media?: Array<[string, string]>,
 ): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.addInitScript(
@@ -1195,6 +1215,20 @@ async function openImageInDir(
     },
     [fileName, src] as const,
   );
+  if (media) {
+    await page.addInitScript(
+      (items) => {
+        const win = window as unknown as Record<string, any>;
+        win.__biaoyue_media__ = items.map(([name]) => ({
+          path: "/Users/test/" + name,
+          name,
+          kind: "image",
+          target: "",
+        }));
+      },
+      media as unknown as string,
+    );
+  }
   await page.goto("/", { waitUntil: "networkidle" });
   await page.evaluate(() => window.localStorage.clear());
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
@@ -1707,4 +1741,168 @@ test("#2153 缩放后 Esc 退出：宽度与全屏最后一帧一致（不放大
   expect(await readScale(page)).toBe(lastScale);
   const afterW = await readFullscreenImgWidth(page);
   expect(Math.abs(afterW - lastW)).toBeLessThanOrEqual(1);
+});
+
+/**
+ * #2155 免聚焦键盘 / 缩略图单击 / 外点关闭 / 抽屉高度与滑块。
+ */
+
+async function readDrawerGeometry(page: Page): Promise<{
+  drawerHeight: number;
+  sliderRect: { x: number; y: number; w: number; h: number };
+  gridScroll: { scrollHeight: number; clientHeight: number };
+  viewportH: number;
+}> {
+  return page.evaluate(() => {
+    const drawer = document.querySelector(
+      '[data-testid="image-thumb-drawer"]',
+    ) as HTMLElement;
+    const slider = document.querySelector(
+      '[data-testid="image-thumb-size"]',
+    ) as HTMLElement;
+    const grid = drawer?.children[1] as HTMLElement | undefined;
+    const sr = slider?.getBoundingClientRect();
+    return {
+      drawerHeight: drawer ? drawer.getBoundingClientRect().height : 0,
+      sliderRect: sr
+        ? { x: sr.x, y: sr.y, w: sr.width, h: sr.height }
+        : { x: 0, y: 0, w: 0, h: 0 },
+      gridScroll: grid
+        ? { scrollHeight: grid.scrollHeight, clientHeight: grid.clientHeight }
+        : { scrollHeight: 0, clientHeight: 0 },
+      viewportH: window.innerHeight,
+    };
+  });
+}
+
+test("#2155 只激活图片页签、不点图片：→ 切图、标题变化；↑/↓ 平移", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  // 不点击图片本体，直接按 →（旧版焦点在编辑器，此键被吞）。
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
+  await expect
+    .poll(async () => (await readTabState(page)).title)
+    .toBe("pic-2.png");
+
+  // ↑/↓ 平移：放大到溢出（滚轮在页面背景派发，不依赖指针位置）。
+  for (let i = 0; i < 12; i += 1) {
+    await page.getByTestId("image-view-zoom-in").click();
+  }
+  await expect
+    .poll(async () => {
+      const s = await readScroll(page);
+      return s.scrollWidth - s.clientWidth;
+    })
+    .toBeGreaterThan(0);
+  const before = await readScroll(page);
+  const maxLeft = before.scrollWidth - before.clientWidth;
+  expect(maxLeft).toBeGreaterThan(0);
+  await page.keyboard.press("ArrowDown");
+  const after = await readScroll(page);
+  expect(after.scrollTop).toBeCloseTo(
+    Math.min(48, after.scrollHeight - after.clientHeight),
+    0,
+  );
+});
+
+test("#2155 搜索框聚焦时按 → 不切图（输入态保护）", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.evaluate(() => {
+    const win = window as unknown as BridgeWindow;
+    win.__biaoyue_store__.getState().setScene("grid");
+  });
+  const search = page.getByTestId("grid-search");
+  await search.waitFor({ timeout: 5000, state: "visible" });
+  await search.focus();
+  await page.keyboard.press("ArrowRight");
+  expect((await readTabState(page)).path).toBe("/Users/test/pic-1.png");
+  await page.keyboard.press("ArrowLeft");
+  expect((await readTabState(page)).path).toBe("/Users/test/pic-1.png");
+});
+
+test("#2155 缩略图单击切图；点图片区域关抽屉且不切图；关闭后 → 立即可用", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  // 单击（非双击）切图。
+  await page.getByTestId("image-thumb-item").nth(1).click();
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  // 点图片区域（抽屉外）关抽屉，且不切图。
+  const imgBox = (await page.getByTestId("image-preview-img").boundingBox())!;
+  await page.mouse.click(imgBox.x + 8, imgBox.y + 8);
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+  expect((await readTabState(page)).path).toBe("/Users/test/pic-2.png");
+
+  // 关闭后无需再点图片，→ 直接切图。
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-10.png");
+});
+
+test("#2155 全屏内：单击缩略图切图且保持全屏；点背景关抽屉不退全屏", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  await page.getByTestId("image-thumb-item").nth(1).click();
+  await expect
+    .poll(async () => (await readTabState(page)).path)
+    .toBe("/Users/test/pic-2.png");
+  expect((await readFullscreenState(page)).active).toBe(true);
+
+  // 点背景（抽屉外）关抽屉，不退出全屏。
+  await page.mouse.click(2, 2);
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
+  expect((await readFullscreenState(page)).active).toBe(true);
+});
+
+test("#2155 尺寸 240：抽屉高 > 40vh、滑块在视口内、网格可滚", async ({
+  page,
+}) => {
+  await openImageInDir(page, "m-01.png", IMG, MANY_DIR_IMAGES);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const slider = page.getByTestId("image-thumb-size");
+  await slider.evaluate((el) => {
+    const input = el as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(input, "240");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect
+    .poll(async () => (await readThumbState(page)).sizeValue)
+    .toBe(240);
+
+  const geo = await readDrawerGeometry(page);
+  expect(geo.drawerHeight).toBeGreaterThan(geo.viewportH * 0.4);
+  expect(geo.sliderRect.y).toBeGreaterThanOrEqual(0);
+  expect(geo.sliderRect.y + geo.sliderRect.h).toBeLessThanOrEqual(
+    geo.viewportH + 1,
+  );
+  expect(geo.gridScroll.scrollHeight).toBeGreaterThan(
+    geo.gridScroll.clientHeight,
+  );
 });
