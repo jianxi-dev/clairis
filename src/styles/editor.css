@@ -2701,7 +2701,7 @@ html[data-tab-drag="true"] body * {
   background: var(--app-accent);
   border-radius: 50%;
   box-shadow: 0 1px 4px color-mix(in srgb, var(--app-accent) 45%, transparent);
-  --line-length: 0px;
+  --line-length: 0;
   opacity: 0.55;
   pointer-events: auto;
   transition:
