@@ -909,6 +909,12 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   border-radius: var(--reader-radius-lg);
 }
 
+/* 表格左右缘与正文文本列对齐（用户④）：表格虽带 .wide 类，但不走宽通道，
+   而是与 .preview-prose > * 同宽（--type-measure）。 */
+.preview-content .table-wrap.wide {
+  max-width: var(--type-measure);
+}
+
 .preview-content table {
   border-collapse: separate;
   border-spacing: 0;

@@ -2068,6 +2068,16 @@ class TableWidget extends WidgetType {
     ): void => {
       const pin = document.createElement("div");
       pin.className = `cm-table-pin cm-table-pin-${kind}`;
+      // 首/尾列 pin 向内贴边（不再骑在边界上各溢出一半）：右端溢出会撑大
+      // wrap.scrollWidth 触发横向滚动，故边缘 pin 居中在表格内侧，插入线仍
+      // 由 CSS 的 edge 规则钉在真实边界上。
+      if (kind === "col" && (index === 0 || index === this.header.length)) {
+        pin.classList.add(
+          index === 0
+            ? "cm-table-pin-col-edge-start"
+            : "cm-table-pin-col-edge-end",
+        );
+      }
       pin.setAttribute("data-testid", "cm-table-pin");
       pin.dataset.type = kind;
       if (kind === "col") pin.dataset.col = String(index);
@@ -2075,8 +2085,12 @@ class TableWidget extends WidgetType {
       pin.style.position = "absolute";
       pin.style.left = `${left}px`;
       pin.style.top = `${top}px`;
-      // 尺寸与放大由 CSS（.cm-table-pin-col / -row）决定；写内联 0px 会以更高
-      // 优先级覆盖 CSS，令 pin 变成 0×0、不可见也不可点。
+      // 贯穿插入线长度：列 pin 画竖线（= 表格高）、行 pin 画横线（= 表格宽）。
+      // 由 CSS 的 ::after 用 var(--line-length) 消费。
+      pin.style.setProperty(
+        "--line-length",
+        `${kind === "col" ? totalHeight : totalWidth}px`,
+      );
       pin.title = kind === "col" ? "插入列" : "插入行";
       pin.style.zIndex = "5";
       container.appendChild(pin);
