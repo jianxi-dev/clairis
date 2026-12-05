@@ -809,11 +809,17 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 
 **滚动**：内容尺寸超出窗格时容器 SHALL 双向滚动（`overflow: auto`），SHALL NOT 裁切不可达区域；容器 SHALL 抑制弹性回弹（`overscroll-behavior: contain`）。
 
-**键盘平移**：图片容器聚焦时，`ArrowUp/Down/Left/Right` SHALL 平移内容；每次按键 SHALL 立即夹取在边界内（到边即停），SHALL NOT 出现越界后再回弹。
+**键盘平移**：图片容器聚焦时，`ArrowUp/Down` SHALL 平移内容；每次按键 SHALL 立即夹取在边界内（到边即停），SHALL NOT 出现越界后再回弹。`ArrowLeft/Right` SHALL 用于切换同目录图片（见「同目录切换」），SHALL NOT 再用于水平平移。
 
 **拖动平移**：内容超出窗格时，鼠标左键拖动 SHALL 平移内容，位移 SHALL 夹取在边界内；位移超过 4px SHALL 视为拖动，未超过 SHALL NOT 拦截点击/双击；内容未超出窗格时 SHALL NOT 启动拖动。
 
-**控制条**：窗格顶部居中 SHALL 常驻**浮层**控制条（overlay，水平对齐图片中心）：SHALL NOT 占据布局高度或挤压图片，SHALL 浮在图片之上，滚动/缩放时 SHALL 保持可见；含 6 个控件（− / 百分比 / + / 左旋 / 右旋 / 复位）。**显隐**：默认 SHALL 淡出（`opacity: 0`）；指针进入顶部居中热区或控制条时 SHALL 显示（显示态 `opacity: 0.9`，条上 hover `1.0`），移出后 SHALL 淡出；过渡 SHALL 为 200ms；淡出态 SHALL NOT 关闭 `pointer-events`（仍可点）；`focus-within` 时 SHALL 保持显示。
+**控制条**：窗格顶部居中 SHALL 常驻**浮层**控制条（overlay，水平对齐图片中心）：SHALL NOT 占据布局高度或挤压图片，SHALL 浮在图片之上，滚动/缩放时 SHALL 保持可见；控件 SHALL 包含：全屏/退出全屏、上一张、下一张、−、百分比、+、左旋、右旋、复位、缩略图。**显隐**：默认 SHALL 淡出（`opacity: 0`）；指针进入顶部居中热区或控制条时 SHALL 显示（显示态 `opacity: 0.9`，条上 hover `1.0`），移出后 SHALL 淡出；过渡 SHALL 为 200ms；淡出态 SHALL NOT 关闭 `pointer-events`（仍可点）；`focus-within` 时 SHALL 保持显示。
+
+**全屏呈现**：控制条「全屏」按钮 SHALL 进入全屏呈现；全屏 SHALL 复用同一查看器与控制条（同一缩放/平移/切换逻辑），SHALL NOT 另建第二套实现；全屏层 SHALL 覆盖整个应用窗口，工具条位置与窗格一致（顶部居中浮层）；`Esc` SHALL 退出；点击背景 SHALL NOT 退出；退出后 SHALL 继续显示当前这张图片，SHALL NOT 回到进入前的图片。
+
+**同目录切换**：查看器 SHALL 列出当前图片所在文件夹中的图片（按文件名自然序，上限 500），并提供上一张/下一张按钮与 `←/→` 快捷键切换；切换后 SHALL 将缩放重置为 100%、旋转重置为 0°、滚动归零。只有一张图片时 SHALL 隐藏切换控件；首尾 SHALL 禁用对应按钮，不循环。独立图片页签切换时 SHALL 同步更新页签路径与标题。文档内联图片不提供全屏入口（沿用双击无动作）。
+
+**缩略图抽屉**：控制条「缩略图」按钮 SHALL 打开/关闭缩略图抽屉；抽屉 SHALL 以网格展示同目录图片，文件名显示在缩略图下方，当前图片 SHALL 高亮；抽屉 SHALL 提供滑块调整缩略图尺寸（96–240px，默认 132px），尺寸 SHALL 持久化到 `localStorage` 且读取时夹取；双击缩略图 SHALL 切换到该图片；`Esc` 在抽屉打开时 SHALL 先关闭抽屉；缩略图 SHALL 懒加载。
 
 **右键菜单**：SHALL 保留另存为、打开所在文件夹、复制路径、关闭预览。
 
@@ -839,8 +845,10 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 
 #### Scenario: 方向键平移到边即停
 
-- **WHEN** 用户按住方向键把图片平移到边界并继续按住
-- **THEN** 容器滚动位置 SHALL 停在边界（不越过 `max`），SHALL NOT 在松开后回弹；连续按下 SHALL NOT 产生额外位移
+> 场景名沿用旧名；自本 change 起方向键仅上下平移（左右改为切图）。
+
+- **WHEN** 用户按住 `↑` 或 `↓` 把图片平移到边界并继续按住
+- **THEN** 容器滚动位置 SHALL 停在边界，SHALL NOT 在松开后回弹
 
 #### Scenario: 拖动平移并夹取
 
@@ -869,11 +877,58 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 
 #### Scenario: 无全屏查看层
 
-- **WHEN** 用户打开独立图片页签并双击图片
-- **THEN** SHALL NOT 出现 `data-testid="image-maximize"` 或等价浮层，页面仅保留窗格内查看器
+> 场景名沿用旧名；全屏查看层仅在工具条按钮触发时出现，双击不再弹层。
+
+- **WHEN** 用户双击图片
+- **THEN** SHALL NOT 出现独立全屏浮层节点；全屏仅能通过工具条按钮进入
 
 #### Scenario: 控制条常驻且可操作
 
 - **WHEN** 用户打开独立图片页签
-- **THEN** 顶部居中 SHALL 存在 6 控件控制条（水平对齐图片中心）；默认 `opacity` SHALL 为 0，指针进入热区后 SHALL 变为 0.9（条上 hover 1.0），移出后 SHALL 回到 0；点击 `−`/`+`/百分比/左旋/右旋/复位 SHALL 产生对应行为
+- **THEN** 顶部居中 SHALL 存在浮层控制条；默认 `opacity` SHALL 为 0，指针进入热区后 SHALL 变为 0.9（条上 hover 1.0），移出后 SHALL 回到 0；点击各控件 SHALL 产生对应行为
+
+#### Scenario: 工具条进入与退出全屏
+
+- **WHEN** 用户点击控制条的「全屏」按钮
+- **THEN** SHALL 进入全屏呈现，控制条仍在顶部居中；按 `Esc` 或点击「退出全屏」SHALL 退出，并显示当前这张图片
+
+#### Scenario: 全屏点击背景不退出
+
+- **WHEN** 用户在全屏查看时点击图片以外的背景
+- **THEN** SHALL NOT 退出全屏
+
+#### Scenario: 同目录按钮切换并重置
+
+- **WHEN** 用户点击「上一张/下一张」或按 `←/→`
+- **THEN** SHALL 切换到同目录相邻图片，缩放 SHALL 重置为 100%、旋转 SHALL 重置为 0°，滚动 SHALL 归零
+
+#### Scenario: 首尾禁用且单图隐藏
+
+- **WHEN** 当前图片是文件夹中的第一张/最后一张，或目录中只有一张图片
+- **THEN** 对应的切换按钮 SHALL 禁用（单图时隐藏切换控件），SHALL NOT 循环切换
+
+#### Scenario: 独立页签切换同步标题
+
+- **WHEN** 用户在独立图片页签中切换到另一张图片
+- **THEN** 页签路径与标题 SHALL 更新为新图片；退出全屏后仍显示新图片
+
+#### Scenario: 缩略图抽屉与文件名
+
+- **WHEN** 用户点击「缩略图」按钮
+- **THEN** SHALL 打开缩略图抽屉，网格展示同目录图片，文件名显示在图下，当前图片高亮；再次点击或按 `T` SHALL 关闭
+
+#### Scenario: 缩略图尺寸滑块与持久化
+
+- **WHEN** 用户拖动缩略图尺寸滑块到 96–240px 之间
+- **THEN** 缩略图尺寸 SHALL 实时变化；重开查看器后 SHALL 保持该尺寸；越界的持久化值 SHALL 被夹取到范围内
+
+#### Scenario: 双击缩略图切换
+
+- **WHEN** 用户双击某个缩略图
+- **THEN** SHALL 切换到该图片并重置缩放/旋转
+
+#### Scenario: 缩略图抽屉优先关闭
+
+- **WHEN** 缩略图抽屉打开时用户按 `Esc`
+- **THEN** SHALL 先关闭抽屉；再按 `Esc` SHALL 退出全屏
 

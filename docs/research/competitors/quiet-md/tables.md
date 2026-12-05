@@ -16,8 +16,9 @@ last_updated: 2026-11-22
 
 ## 0. 总览：Quiet 有两套完全独立的表格
 
-| | 富文本表格（本文重点） | 数据表（DataTable） |
-|---|---|---|
+<!-- table-widths: 11,29,60 -->
+|  | 富文本表格（本文重点） | <span class="mdb-color-orange">数据表（DataTable）</span> |
+| --- | --- | --- |
 | 块类型 | `BlockKind::Table(Table)` — `crates/core/src/model.rs:752` | `BlockKind::DataTable(TableRef)` — `crates/core/src/model.rs:767`（"a view onto a `.sqlite` file"） |
 | 存储 | 文档树内嵌（DocxXML `<table>`） | 独立 `.sqlite` 文件，块内只存 `src`/`width`/`height`/视图状态 |
 | 编辑引擎 | `crates/core/src/editor/table_ops.rs`（527 行）+ `model.rs` 内 Table 方法 | `crates/core/src/table/`（model/ops/field/formula/query/calc/csv/sqlite，另 1600+ 行，含公式解析器） |
@@ -109,13 +110,14 @@ impl CellSel { pub fn raw(&self, t: &Table) -> CellRange } // clamp 到网格，
 
 统一骨架 `edit_table(id, f)`（:163-170）：`checkpoint(EditKind::Other)` → 闭包改 Table → `t.repair()`。**任何表格操作 = 恰好一个 undo 快照步**。
 
+<!-- table-widths: 14,30,56 -->
 | 操作 | 函数（table_ops.rs） | 行为要点 |
-|---|---|---|
+| --- | --- | --- |
 | 插入行/列 | `table_insert` :218 | `table_insert_at` 后 `cell_sel = None`，caret 落进新行首格/新列首格（:221-223） |
 | 删除行/列 | `table_delete_selected` :227 | 仅 Rows/Cols kind 生效；**选中全部行（或列）→ 删除整个表格**：caret 落到表格后继 unit（`units()` 记忆首格下标，:239-245），无后继落到末尾或标题 |
 | 合并 | `table_merge` :258 | 选区 <2 格拒绝；合并后选区收缩为左上格 |
 | 拆分 | `table_unmerge` :268 | 仅当选区是单个合并格；拆分后**原 span 范围保持选中**（:271-274） |
-| 单元格背景 | `table_set_bg` :282 | 批量写选区内每格 `bg` |
+| 单元格背景 | `table_set_bg` :282 | **批量写选区内每格 `bg`** |
 | 垂直对齐 | `table_set_valign` :287 | "middle"/"bottom"/None |
 | 列对齐 | `table_align_columns` :293 | Markdown 表对齐是列级的：给选中列**所有行**的每个文本块（含嵌套）设 `align`，跨列合并格按 `c <= right && c + colspan > left` 判重叠（:310-314）；无选区时回退到 caret 所在列 |
 | 清空选区 | `table_clear_cells` :319 | Backspace/⌘X 触发；每格重置为 `[Block::text("")]`，**选区保持** |
@@ -337,8 +339,9 @@ cell 是嵌套块容器，**没有独立的 cell 光标对象**——全局 `Pos
 
 ## 附：关键文件索引
 
+<!-- table-widths: 57,43 -->
 | 文件 | 内容 |
-|---|---|
+| --- | --- |
 | `crates/core/src/model.rs:399-441` | TableCell/Table 数据结构 |
 | `crates/core/src/model.rs:448-727` | Table 全部结构方法 + CellRange |
 | `crates/core/src/editor/table_ops.rs` | 选区 + 全部表格操作（527 行，含 9 个单测） |
