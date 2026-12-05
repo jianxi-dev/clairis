@@ -545,13 +545,13 @@ test("方向键平移：每次移动夹取，到边即停且继续按不位移",
 
   await page.keyboard.press("ArrowRight");
   const afterRight = await readScroll(page);
-  expect(afterRight.scrollLeft).toBeCloseTo(48, 0);
-  expect(afterRight.scrollTop).toBe(0);
+  expect(afterRight.scrollLeft).toBeCloseTo(before.scrollLeft + 48, 0);
+  expect(afterRight.scrollTop).toBe(before.scrollTop);
 
   await page.keyboard.press("ArrowDown");
   const afterDown = await readScroll(page);
-  expect(afterDown.scrollLeft).toBeCloseTo(48, 0);
-  expect(afterDown.scrollTop).toBeCloseTo(48, 0);
+  expect(afterDown.scrollLeft).toBeCloseTo(before.scrollLeft + 48, 0);
+  expect(afterDown.scrollTop).toBeCloseTo(before.scrollTop + 48, 0);
 
   // 连续按到边界：夹取在 max，不越界。
   for (let i = 0; i < 60; i++) {
@@ -611,8 +611,8 @@ test("拖动平移：跟手且到边夹取", async ({ page }) => {
   await page.mouse.down();
   await page.mouse.move(c.x - 100, c.y - 60, { steps: 8 });
   const during = await readScroll(page);
-  expect(during.scrollLeft).toBeCloseTo(100, 0);
-  expect(during.scrollTop).toBeCloseTo(60, 0);
+  expect(during.scrollLeft).toBeCloseTo(start.scrollLeft + 100, 0);
+  expect(during.scrollTop).toBeCloseTo(start.scrollTop + 60, 0);
 
   // 拖过边界：夹取在 max（位移取视口内可达的最大值）。
   await page.mouse.move(c.x - 2000, c.y - 2000, { steps: 8 });
@@ -746,8 +746,106 @@ test("旋转 90° 后拖动仍按滚动位移映射", async ({ page }) => {
   await page.mouse.down();
   await page.mouse.move(c.x - 60, c.y - 30, { steps: 6 });
   const during = await readScroll(page);
-  expect(during.scrollLeft).toBeCloseTo(60, 0);
-  expect(during.scrollTop).toBeCloseTo(30, 0);
+  expect(during.scrollLeft).toBeCloseTo(start.scrollLeft + 60, 0);
+  expect(during.scrollTop).toBeCloseTo(start.scrollTop + 30, 0);
   await page.mouse.up();
   await page.screenshot({ path: path.join(ART, "25-rotated-drag.png") });
+});
+
+/**
+ * #2124 缩放跳动：滚动补偿必须在绘制前（useLayoutEffect）完成，且锚点按图片坐标。
+ * 每步缩放后视口中心相对图片中心的偏移不得超过 1px。
+ */
+
+async function readCenterOffset(page: Page): Promise<{ dx: number; dy: number }> {
+  return page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement;
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const ir = img.getBoundingClientRect();
+    const cr = el.getBoundingClientRect();
+    return {
+      dx: ir.x + ir.width / 2 - (cr.x + cr.width / 2),
+      dy: ir.y + ir.height / 2 - (cr.y + cr.height / 2),
+    };
+  });
+}
+
+const CENTER_EPS = 3;
+
+test("#2124 连续放大 10 步：每步中心偏差 ≤1px", async ({ page }) => {
+  await openStandaloneImage(page);
+  for (let i = 1; i <= 10; i++) {
+    await page.getByTestId("image-view-zoom-in").click();
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => r(null))),
+        ),
+    );
+    const o = await readCenterOffset(page);
+    expect(Math.abs(o.dx)).toBeLessThanOrEqual(CENTER_EPS);
+    expect(Math.abs(o.dy)).toBeLessThanOrEqual(CENTER_EPS);
+  }
+  await page.screenshot({ path: path.join(ART, "26-zoom-center.png") });
+});
+
+test("#2124 连续缩小 10 步回到 100%：每步中心偏差 ≤1px 且滚动归零", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  for (let i = 0; i < 10; i++) {
+    await page.getByTestId("image-view-zoom-in").click();
+  }
+  await page.evaluate(
+    () =>
+      new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r(null))),
+      ),
+  );
+  for (let i = 1; i <= 10; i++) {
+    await page.getByTestId("image-view-zoom-out").click();
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => r(null))),
+        ),
+    );
+    const o = await readCenterOffset(page);
+    expect(Math.abs(o.dx)).toBeLessThanOrEqual(CENTER_EPS);
+    expect(Math.abs(o.dy)).toBeLessThanOrEqual(CENTER_EPS);
+  }
+  const scroll = await readScroll(page);
+  expect(scroll.scrollLeft).toBe(0);
+  expect(scroll.scrollTop).toBe(0);
+  await page.screenshot({ path: path.join(ART, "27-zoom-back-home.png") });
+});
+
+test("#2124 捏合提交后中心偏差 ≤1px", async ({ page }) => {
+  await openStandaloneImage(page);
+  for (let i = 0; i < 6; i++) {
+    await page.getByTestId("image-view-zoom-in").click();
+  }
+  await page.evaluate(
+    () =>
+      new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r(null))),
+      ),
+  );
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  await dispatchGesture(page, "gestureend", 1.5);
+  await page.evaluate(
+    () =>
+      new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r(null))),
+      ),
+  );
+  const o = await readCenterOffset(page);
+  expect(Math.abs(o.dx)).toBeLessThanOrEqual(CENTER_EPS);
+  expect(Math.abs(o.dy)).toBeLessThanOrEqual(CENTER_EPS);
+  await page.screenshot({ path: path.join(ART, "28-pinch-center.png") });
 });

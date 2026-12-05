@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
@@ -793,6 +800,8 @@ function ImagePreview({ filePath }: { filePath: string }) {
   const [contentWidth, setContentWidth] = useState(0);
   // 容器内容盒（clientWidth - 32 padding）：canPan 判据，随窗口尺寸更新。
   const [containerBox, setContainerBox] = useState({ width: 0, height: 0 });
+  const contentWidthRef = useRef(0);
+  const containerBoxRef = useRef({ width: 0, height: 0 });
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
@@ -845,12 +854,18 @@ function ImagePreview({ filePath }: { filePath: string }) {
     const measure = (): void => {
       const nextW = el.clientWidth - 32;
       const nextH = el.clientHeight - 32;
+      const changed =
+        Math.abs(contentWidthRef.current - nextW) > 0.5 ||
+        Math.abs(containerBoxRef.current.height - nextH) > 0.5;
+      contentWidthRef.current = nextW;
+      containerBoxRef.current = { width: nextW, height: nextH };
       setContentWidth((prev) => (Math.abs(prev - nextW) > 0.5 ? nextW : prev));
       setContainerBox((prev) =>
         Math.abs(prev.width - nextW) > 0.5 || Math.abs(prev.height - nextH) > 0.5
           ? { width: nextW, height: nextH }
           : prev,
       );
+      if (changed) zoomAnchorRef.current = null;
     };
     measure();
     if (typeof ResizeObserver !== "function") return;
@@ -859,7 +874,15 @@ function ImagePreview({ filePath }: { filePath: string }) {
     return () => observer.disconnect();
   }, []);
 
-  // 以图片中心为锚点的缩放：写入新布局尺寸前后按内容点比例保持视口中心。
+  // 缩放锚点（#2124）：以「视口中心落在图片上的比例」为基准，而非 scrollWidth 比值。
+  // 后者把容器 padding 计入坐标，居中/溢出切换时基准漂移。
+  const zoomAnchorRef = useRef<{
+    fx: number;
+    fy: number;
+    imgW: number;
+    imgH: number;
+  } | null>(null);
+
   const applyScale = useCallback((nextScale: number): void => {
     const clamped = clampViewerScale(nextScale);
     const stage = containerRef.current;
@@ -868,42 +891,50 @@ function ImagePreview({ filePath }: { filePath: string }) {
       setScale(clamped);
       return;
     }
-    const prev = {
-      left: stage.scrollLeft,
-      top: stage.scrollTop,
-      width: stage.scrollWidth,
-      height: stage.scrollHeight,
-      clientWidth: stage.clientWidth,
-      clientHeight: stage.clientHeight,
-    };
-    const ratioX =
-      prev.width > prev.clientWidth
-        ? (prev.left + prev.clientWidth / 2) / prev.width
-        : 0.5;
-    const ratioY =
-      prev.height > prev.clientHeight
-        ? (prev.top + prev.clientHeight / 2) / prev.height
-        : 0.5;
+    const imgW = img.offsetWidth;
+    const imgH = img.offsetHeight;
+    if (imgW > 0 && imgH > 0) {
+      zoomAnchorRef.current = {
+        fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
+        fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / imgH,
+        imgW,
+        imgH,
+      };
+    } else {
+      zoomAnchorRef.current = null;
+    }
     setScale(clamped);
-    requestAnimationFrame(() => {
-      const s = containerRef.current;
-      if (!s) return;
-      const maxLeft = Math.max(0, s.scrollWidth - s.clientWidth);
-      const maxTop = Math.max(0, s.scrollHeight - s.clientHeight);
-      s.scrollLeft = Math.min(
-        maxLeft,
-        Math.max(0, ratioX * s.scrollWidth - s.clientWidth / 2),
-      );
-      s.scrollTop = Math.min(
-        maxTop,
-        Math.max(0, ratioY * s.scrollHeight - s.clientHeight / 2),
-      );
-    });
   }, []);
+
+  // 绘制前补偿滚动（#2124）：rAF 补偿会先按旧位置绘一帧再跳回，正是跳动来源。
+  // 依赖 [scale, rotation]；锚点与旧几何由 applyScale 在提交前写入。
+  useLayoutEffect(() => {
+    const stage = containerRef.current;
+    const img = imgRef.current;
+    if (!stage || !img) return;
+    const anchor = zoomAnchorRef.current;
+    if (!anchor) return;
+    const imgW = img.offsetWidth;
+    const imgH = img.offsetHeight;
+    if (imgW <= 0 || imgH <= 0) return;
+    const maxLeft = Math.max(0, stage.scrollWidth - stage.clientWidth);
+    const maxTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+    const nextLeft = clampScroll(
+      img.offsetLeft + anchor.fx * imgW - stage.clientWidth / 2,
+      maxLeft,
+    );
+    const nextTop = clampScroll(
+      img.offsetTop + anchor.fy * imgH - stage.clientHeight / 2,
+      maxTop,
+    );
+    stage.scrollLeft = nextLeft;
+    stage.scrollTop = nextTop;
+  }, [scale, rotation]);
 
   const reset = useCallback(() => {
     setScale(1);
     setRotation(0);
+    zoomAnchorRef.current = null;
     const stage = containerRef.current;
     if (stage) {
       stage.scrollLeft = 0;
