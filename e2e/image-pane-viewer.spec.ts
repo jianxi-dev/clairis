@@ -87,6 +87,63 @@ async function readScale(page: Page): Promise<number> {
   return parseFloat((await label.textContent()) ?? "100") / 100;
 }
 
+/** 逐帧采样图片布局宽（offsetWidth 不含 transform）与行内 transform。 */
+function sampleImgFrames(
+  page: Page,
+  frames: number,
+  step: "raf" | "timeout" = "raf",
+  timeoutMs = 40,
+): Promise<Array<{ width: number; transform: string }>> {
+  return page.evaluate(
+    ([n, mode, ms]) =>
+      new Promise((resolve) => {
+        const img = document.querySelector(
+          '[data-testid="image-preview-img"]',
+        ) as HTMLImageElement;
+        const out: Array<{ width: number; transform: string }> = [];
+        const tick = (): void => {
+          out.push({ width: img.offsetWidth, transform: img.style.transform });
+          if (out.length < n) {
+            if (mode === "raf") requestAnimationFrame(tick);
+            else setTimeout(tick, ms);
+          } else {
+            resolve(out);
+          }
+        };
+        requestAnimationFrame(tick);
+      }),
+    [frames, step, timeoutMs] as const,
+  );
+}
+
+/** 逐帧采样滚动容器位置，用于判定缩放后是否仍有二次跳动。 */
+function sampleScrollFrames(
+  page: Page,
+  frames: number,
+  timeoutMs = 40,
+): Promise<Array<{ left: number; top: number }>> {
+  return page.evaluate(
+    ([n, ms]) =>
+      new Promise((resolve) => {
+        const el = document.querySelector(
+          '[data-testid="image-preview-scroll"]',
+        ) as HTMLElement;
+        const out: Array<{ left: number; top: number }> = [];
+        const tick = (): void => {
+          out.push({ left: el.scrollLeft, top: el.scrollTop });
+          if (out.length < n) setTimeout(tick, ms);
+          else resolve(out);
+        };
+        setTimeout(tick, ms);
+      }),
+    [frames, timeoutMs] as const,
+  );
+}
+
+function frameSpread(values: number[]): number {
+  return Math.max(...values) - Math.min(...values);
+}
+
 async function dispatchGesture(
   page: Page,
   type: "gesturestart" | "gesturechange" | "gestureend",
@@ -848,4 +905,126 @@ test("#2124 捏合提交后中心偏差 ≤1px", async ({ page }) => {
   expect(Math.abs(o.dx)).toBeLessThanOrEqual(CENTER_EPS);
   expect(Math.abs(o.dy)).toBeLessThanOrEqual(CENTER_EPS);
   await page.screenshot({ path: path.join(ART, "28-pinch-center.png") });
+});
+
+/**
+ * #2129 真机仍跳动：提交时序 / 滚轮合并 / will-change。
+ *
+ * 修复前 `gestureend` 先清 `img.style.transform` 再 `applyScale`（setState 异步），
+ * 两步之间会绘出「旧布局 + 已清 transform」的一帧 → 松手瞬间缩回旧尺寸再跳大。
+ * 修复后清 transform 移入 useLayoutEffect（绘制前），与新布局同帧落地。
+ */
+
+test("#2129 捏合提交：首帧即最终布局，无「先旧后新」中间帧", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  const base = await readImgBox(page);
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  // 手势期间：布局宽不变，视觉靠 transform 撑大。
+  const during = await readImgBox(page);
+  expect(during.width).toBe(base.width);
+  expect(during.transform).toContain("scale(1.5)");
+
+  // 在 gestureend 的同一帧内开始采样，抓「旧布局 + 已清 transform」的中间帧。
+  const framesPromise = sampleImgFrames(page, 6, "timeout", 16);
+  await dispatchGesture(page, "gestureend", 1.5);
+  const frames = await framesPromise;
+
+  const expected = base.width * 1.5;
+  for (const f of frames) {
+    expect(Math.abs(f.width - expected)).toBeLessThanOrEqual(1);
+    expect(f.transform).not.toContain("scale");
+  }
+  await expect.poll(() => readScale(page)).toBeCloseTo(1.5, 2);
+  await page.screenshot({ path: path.join(ART, "29-pinch-commit-frames.png") });
+});
+
+test("#2129 捏合期间才开 will-change，结束后移除", async ({ page }) => {
+  await openStandaloneImage(page);
+  // Chromium 会忽略 will-change 的计算值，故断言类名（CSS 规则的唯一来源）。
+  const pinchingClassOf = (): Promise<string> =>
+    page.evaluate(
+      () =>
+        (document.querySelector(
+          '[data-testid="image-preview-img"]',
+        ) as HTMLImageElement).className,
+    );
+  expect(await pinchingClassOf()).toBe("");
+
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  expect(await pinchingClassOf()).toBe("is-pinching");
+
+  await dispatchGesture(page, "gestureend", 1.5);
+  await expect.poll(() => readScale(page)).toBeCloseTo(1.5, 2);
+  await expect.poll(pinchingClassOf).toBe("");
+});
+
+test("#2129 滚轮三连发同一帧合并：倍率 1.1³ 且滚动不二次抖动", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  await zoomToOverflow(page, 10);
+  await page.evaluate(
+    () =>
+      new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r(null))),
+      ),
+  );
+  const startScale = await readScale(page);
+
+  // 同一帧内连发三个 wheel（步长 1.08，与 IMAGE_VIEW_WHEEL_STEP 一致）。
+  await page.keyboard.down("Control");
+  const framesPromise = sampleScrollFrames(page, 12, 40);
+  await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    for (let i = 0; i < 3; i += 1) {
+      el.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY: -240,
+        }),
+      );
+    }
+  });
+  await page.keyboard.up("Control");
+  const frames = await framesPromise;
+
+  await expect.poll(() => readScale(page)).toBeCloseTo(startScale * 1.08 ** 3, 2);
+  // 合并后只有一次布局更新：滚动位置序列极差 ≤2px（无逐事件重排抖动）。
+  expect(frameSpread(frames.map((f) => f.left))).toBeLessThanOrEqual(2);
+  expect(frameSpread(frames.map((f) => f.top))).toBeLessThanOrEqual(2);
+  await page.screenshot({ path: path.join(ART, "30-wheel-merge.png") });
+});
+
+test("#2129 缩放范围与中心锚定不被合并改动（25%–400%）", async ({ page }) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // 每步 1/1.08：log(0.25)/log(1/1.08) ≈ 16.6 步到下限，留足余量。
+  for (let i = 0; i < 24; i += 1) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, 240);
+    await page.keyboard.up("Control");
+  }
+  await expect.poll(() => readScale(page)).toBeLessThanOrEqual(0.25 + 1e-6);
+  const min = await readScale(page);
+  expect(min).toBeGreaterThanOrEqual(0.25 - 1e-6);
+
+  // 每步 1.08：从 0.25 到 4 需 log(16)/log(1.08) ≈ 36.5 步，留足余量。
+  for (let i = 0; i < 44; i += 1) {
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up("Control");
+  }
+  await expect.poll(() => readScale(page)).toBeGreaterThanOrEqual(3.9);
+  const max = await readScale(page);
+  expect(max).toBeLessThanOrEqual(4 + 1e-6);
 });

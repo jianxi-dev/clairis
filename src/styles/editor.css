@@ -5100,3 +5100,8 @@ html[data-tab-drag="true"] body * {
   opacity: 1;
 }
 
+
+/* #2129：合成层提示只在捏合期间开启（常驻 will-change 会在尺寸变化时留旧纹理帧）。 */
+.image-preview-img.is-pinching {
+  will-change: transform;
+}

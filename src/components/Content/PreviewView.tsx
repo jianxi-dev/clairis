@@ -763,6 +763,10 @@ const IMAGE_VIEW_WHEEL_STEP = 1.08;
 const IMAGE_VIEW_PAN_STEP = 48;
 /** 拖动阈值（design D2）：位移 ≤4px 视为点击，不启动拖动（保住双击复位）。 */
 const IMAGE_VIEW_DRAG_THRESHOLD = 4;
+// #2129：真机 WKWebView 缩放跳动探针，仅 DEV + localStorage 显式开启。
+const ZOOM_PROBE_KEY = "biaoyue:zoom-probe";
+const ZOOM_PROBE_WINDOW_MS = 500;
+const IMAGE_VIEW_PINCHING_CLASS = "is-pinching";
 
 function clampViewerScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
@@ -787,6 +791,85 @@ function rotatedSize(
   return rotation % 180 === 0
     ? { width, height }
     : { width: height, height: width };
+}
+
+function zoomProbeEnabled(): boolean {
+  if (!import.meta.env.DEV) return false;
+  try {
+    return localStorage.getItem(ZOOM_PROBE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+interface ZoomProbeFrame {
+  t: number;
+  scale: number;
+  imgW: number;
+  imgH: number;
+  scrollLeft: number;
+  scrollTop: number;
+  clientW: number;
+  clientH: number;
+}
+
+/**
+ * #2129 真机取证：每次缩放后 500ms 内逐帧采样布局与滚动，一次性打印。
+ * 纯观察者，默认关闭；不写文件、不改行为。
+ */
+function useZoomProbe(
+  stageRef: React.RefObject<HTMLDivElement | null>,
+  imgRef: React.RefObject<HTMLImageElement | null>,
+) {
+  const framesRef = useRef<ZoomProbeFrame[]>([]);
+  const startedAtRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+
+  const begin = useCallback(
+    (scale: number): void => {
+      if (!zoomProbeEnabled()) return;
+      const stage = stageRef.current;
+      const img = imgRef.current;
+      if (!stage || !img) return;
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      framesRef.current = [];
+      startedAtRef.current = performance.now();
+      const tick = (): void => {
+        const elapsed = performance.now() - startedAtRef.current;
+        if (elapsed > ZOOM_PROBE_WINDOW_MS) {
+          rafRef.current = null;
+          // eslint-disable-next-line no-console -- #2129 真机探针约定输出前缀，用户从 devtools 复制
+          console.log(
+            "[zoomprobe]",
+            JSON.stringify({ scale, frames: framesRef.current }),
+          );
+          return;
+        }
+        framesRef.current.push({
+          t: Math.round(elapsed),
+          scale,
+          imgW: img.offsetWidth,
+          imgH: img.offsetHeight,
+          scrollLeft: Math.round(stage.scrollLeft * 100) / 100,
+          scrollTop: Math.round(stage.scrollTop * 100) / 100,
+          clientW: stage.clientWidth,
+          clientH: stage.clientHeight,
+        });
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    },
+    [stageRef, imgRef],
+  );
+
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    },
+    [],
+  );
+
+  return begin;
 }
 
 function ImagePreview({ filePath }: { filePath: string }) {
@@ -817,6 +900,10 @@ function ImagePreview({ filePath }: { filePath: string }) {
   const gestureRafRef = useRef<number | null>(null);
   const gesturePendingScaleRef = useRef(1);
   const gestureActiveRef = useRef(false);
+  const gestureCleanupRef = useRef(false);
+  // #2129：滚轮逐事件重排 → 同帧只提交一次（pending 倍率 + rAF 合并）。
+  const wheelRafRef = useRef<number | null>(null);
+  const wheelPendingFactorRef = useRef(1);
   // 拖动平移候选态（design D2）：仅溢出时进入，位移 > 阈值才转真拖动。
   const dragRef = useRef<{
     pointerId: number;
@@ -827,6 +914,8 @@ function ImagePreview({ filePath }: { filePath: string }) {
     active: boolean;
   } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [pinching, setPinching] = useState(false);
+  const beginZoomProbe = useZoomProbe(containerRef, imgRef);
   scaleRef.current = scale;
   rotationRef.current = rotation;
 
@@ -883,36 +972,49 @@ function ImagePreview({ filePath }: { filePath: string }) {
     imgH: number;
   } | null>(null);
 
-  const applyScale = useCallback((nextScale: number): void => {
-    const clamped = clampViewerScale(nextScale);
-    const stage = containerRef.current;
-    const img = imgRef.current;
-    if (!stage || !img) {
+  const applyScale = useCallback(
+    (nextScale: number): void => {
+      const clamped = clampViewerScale(nextScale);
+      const stage = containerRef.current;
+      const img = imgRef.current;
+      if (!stage || !img) {
+        setScale(clamped);
+        beginZoomProbe(clamped);
+        return;
+      }
+      const imgW = img.offsetWidth;
+      const imgH = img.offsetHeight;
+      if (imgW > 0 && imgH > 0) {
+        zoomAnchorRef.current = {
+          fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
+          fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / imgH,
+          imgW,
+          imgH,
+        };
+      } else {
+        zoomAnchorRef.current = null;
+      }
       setScale(clamped);
-      return;
-    }
-    const imgW = img.offsetWidth;
-    const imgH = img.offsetHeight;
-    if (imgW > 0 && imgH > 0) {
-      zoomAnchorRef.current = {
-        fx: (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
-        fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / imgH,
-        imgW,
-        imgH,
-      };
-    } else {
-      zoomAnchorRef.current = null;
-    }
-    setScale(clamped);
-  }, []);
+      beginZoomProbe(clamped);
+    },
+    [beginZoomProbe],
+  );
 
-  // 绘制前补偿滚动（#2124）：rAF 补偿会先按旧位置绘一帧再跳回，正是跳动来源。
-  // 依赖 [scale, rotation]；锚点与旧几何由 applyScale 在提交前写入。
+  // 绘制前阶段（#2124 滚动补偿 + #2129 提交时序）：与新布局同帧落地，
+  // 不存在「旧布局 + 已清 transform」的中间帧。锚点消费后立即清空，
+  // 避免旋转等后续更新复用旧锚点。
   useLayoutEffect(() => {
     const stage = containerRef.current;
     const img = imgRef.current;
     if (!stage || !img) return;
+    if (gestureCleanupRef.current) {
+      gestureCleanupRef.current = false;
+      img.style.transform = "";
+      img.classList.remove(IMAGE_VIEW_PINCHING_CLASS);
+      setPinching(false);
+    }
     const anchor = zoomAnchorRef.current;
+    zoomAnchorRef.current = null;
     if (!anchor) return;
     const imgW = img.offsetWidth;
     const imgH = img.offsetHeight;
@@ -963,18 +1065,18 @@ function ImagePreview({ filePath }: { filePath: string }) {
     return () => window.removeEventListener("preview-scale", onScale);
   }, [zoomIn, zoomOut, reset]);
 
-  // 提交捏合结果：setState 落最终宽高，清除临时 transform，按视口中心比例补偿滚动。
+  // 提交捏合结果：只提交状态。清 transform 与滚动补偿都在 useLayoutEffect
+  // （绘制前）完成，避免「旧布局 + 已清 transform」的中间帧（#2129）。
   const commitGesture = useCallback((): void => {
     if (!gestureActiveRef.current) return;
     gestureActiveRef.current = false;
+    gestureCleanupRef.current = true;
     if (gestureRafRef.current !== null) {
       cancelAnimationFrame(gestureRafRef.current);
       gestureRafRef.current = null;
     }
     const nextScale = clampViewerScale(gesturePendingScaleRef.current);
     gesturePendingScaleRef.current = 1;
-    const img = imgRef.current;
-    if (img) img.style.transform = "";
     applyScale(nextScale);
   }, [applyScale]);
 
@@ -989,9 +1091,15 @@ function ImagePreview({ filePath }: { filePath: string }) {
     const onWheel = (event: WheelEvent): void => {
       if (!(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
-      applyScale(
-        scaleRef.current * (event.deltaY < 0 ? IMAGE_VIEW_WHEEL_STEP : 1 / IMAGE_VIEW_WHEEL_STEP),
-      );
+      wheelPendingFactorRef.current *=
+        event.deltaY < 0 ? IMAGE_VIEW_WHEEL_STEP : 1 / IMAGE_VIEW_WHEEL_STEP;
+      if (wheelRafRef.current !== null) return;
+      wheelRafRef.current = requestAnimationFrame(() => {
+        wheelRafRef.current = null;
+        const factor = wheelPendingFactorRef.current;
+        wheelPendingFactorRef.current = 1;
+        applyScale(scaleRef.current * factor);
+      });
     };
     const onGestureStart = (event: Event): void => {
       if (!isInside(event.target)) return;
@@ -999,6 +1107,9 @@ function ImagePreview({ filePath }: { filePath: string }) {
       gestureStartScaleRef.current = scaleRef.current;
       gestureActiveRef.current = true;
       gesturePendingScaleRef.current = scaleRef.current;
+      const img = imgRef.current;
+      if (img) img.classList.add(IMAGE_VIEW_PINCHING_CLASS);
+      setPinching(true);
     };
     const onGestureChange = (event: Event): void => {
       if (!isInside(event.target)) return;
@@ -1037,6 +1148,10 @@ function ImagePreview({ filePath }: { filePath: string }) {
       if (gestureRafRef.current !== null) {
         cancelAnimationFrame(gestureRafRef.current);
         gestureRafRef.current = null;
+      }
+      if (wheelRafRef.current !== null) {
+        cancelAnimationFrame(wheelRafRef.current);
+        wheelRafRef.current = null;
       }
     };
   }, [applyScale, commitGesture]);
@@ -1236,6 +1351,7 @@ function ImagePreview({ filePath }: { filePath: string }) {
             onLoad={onImgLoad}
             onDragStart={(e) => e.preventDefault()}
             onDoubleClick={reset}
+            className={pinching ? IMAGE_VIEW_PINCHING_CLASS : undefined}
             style={{
               width: rendered.width > 0 ? rendered.width : baseWidth,
               height: rendered.height > 0 ? rendered.height : "auto",
@@ -1244,7 +1360,6 @@ function ImagePreview({ filePath }: { filePath: string }) {
               objectFit: "contain",
               transform: `rotate(${rotation}deg)`,
               transformOrigin: "center",
-              willChange: "transform",
               userSelect: "none",
               WebkitUserSelect: "none",
             }}
