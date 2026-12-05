@@ -1238,6 +1238,7 @@ class TableWidget extends WidgetType {
    */
   startColumnResize(view: EditorView, index: number, startX: number): void {
     flushDirtyTables(view);
+    view.dom.querySelector<HTMLInputElement>(".cm-table-cell-input")?.blur();
     const block = this.currentBlock(view);
     if (!block || index < 0 || index + 1 >= block.header.length) return;
     const table = this.tableEl?.isConnected
@@ -1266,8 +1267,17 @@ class TableWidget extends WidgetType {
     let pending: number[] | null = null;
 
     const apply = (next: number[]): void => {
+      const liveTable = this.tableEl?.isConnected
+        ? this.tableEl
+        : view.dom.querySelector<HTMLTableElement>(
+            `table.cm-table[data-table-index="${this.tableIndex}"]`,
+          );
+      const liveCols = liveTable
+        ? Array.from(liveTable.querySelectorAll("colgroup col"))
+        : [];
+      if (liveCols.length !== next.length) return;
       next.forEach((w, i) => {
-        cols[i].style.width = `${w}%`;
+        (liveCols[i] as HTMLTableColElement).style.width = `${w}%`;
       });
     };
     const schedule = (next: number[]): void => {
@@ -1875,7 +1885,7 @@ class TableWidget extends WidgetType {
       bar.title = "选中整列";
       bar.style.position = "absolute";
       bar.style.left = `${originX + left}px`;
-      bar.style.top = `${originY - 6}px`;
+      bar.style.top = `${originY}px`;
       bar.style.width = `${width}px`;
       bar.style.height = "6px";
       bar.style.zIndex = "5";
