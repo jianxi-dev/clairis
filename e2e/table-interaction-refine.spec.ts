@@ -201,10 +201,17 @@ test("R-4 悬停列 pin 放大到 24px，点击边界 1 直插列", async ({ pag
 
   const pin = page.locator('.cm-table-pin[data-type="col"][data-col="1"]');
   await expect(pin).toHaveCount(1);
+  // 用户①：默认隐藏（opacity 0），但热区仍在（可悬停）。
+  await expect
+    .poll(async () => pin.evaluate((el) => getComputedStyle(el).opacity))
+    .toBe("0");
   const rest = (await pin.boundingBox())!;
   expect(rest.width).toBe(20);
   expect(rest.height).toBe(20);
   await pin.hover();
+  await expect
+    .poll(async () => pin.evaluate((el) => getComputedStyle(el).opacity))
+    .toBe("1");
   await expect
     .poll(async () => pin.evaluate((el) => el.getBoundingClientRect().width))
     .toBe(24);

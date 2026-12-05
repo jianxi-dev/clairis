@@ -64,8 +64,11 @@ test.describe("表格左上角（#109）", () => {
     await expect(page.locator('[data-testid="cm-table-anchor"]')).toHaveCount(
       0,
     );
-    // 逐单元格把手是另一件事（#108），必须还在。
-    await expect(page.locator(".cm-table-cell-handle").first()).toBeVisible();
+    // 逐单元格把手节点必须还在（用户⑤后常驻隐藏，但仍是 slash 守卫锚点）。
+    await expect(page.locator(".cm-table-cell-handle").first()).toBeAttached();
+    await expect(
+      page.locator(".cm-table-cell-handle").first(),
+    ).toBeHidden();
   });
 });
 

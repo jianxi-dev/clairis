@@ -143,31 +143,33 @@ test("T1 表格左缘内空白填充条点击：不打开单元格菜单、不�
 
   const wrap = page.locator(".cm-table-wrap").first();
   const wrapBox = (await wrap.boundingBox())!;
+  const table = page.locator("table.cm-table").first();
+  const tableBox = (await table.boundingBox())!;
   const cell = page.locator('td[data-row="0"][data-col="0"]');
   const cellBox = (await cell.boundingBox())!;
   const handle = cell.locator(".cm-table-cell-handle");
   const handleBox = (await handle.boundingBox())!;
 
-  // 新几何：手柄在 wrap 的 28px 左内边距内（wrap 左缘与单元格左缘之间）。
-  const x = Math.round(wrapBox.x + 8);
+  // 手柄带（单元格左边框外 19px）现在常驻隐藏且 pointer-events:none，不再吞
+  // 点击。空白条在表格左边框与单元格左缘之间（约 19px 宽），取贴表格左缘内侧。
+  // 用户⑤后手柄带常驻隐藏且 pointer-events:none：点击单元格左缘外的空白
+  // 不再命中手柄、不再打开内容菜单。取样点取单元格左缘外 2px（手柄带内）。
+  const x = cellBox.x - 2;
   const y = Math.round(handleBox.y + handleBox.height / 2);
-  expect(x).toBeGreaterThan(wrapBox.x);
   expect(x).toBeLessThan(cellBox.x);
 
   const before = await hitAt(page, x, y);
-  expect(before.inTable, "点击落点在表格 wrap 内").toBe(true);
   expect(
     before.hit ?? "",
-    "空白填充条不应命中手柄 SVG（应命中 wrap 容器）",
-  ).toContain("cm-table-wrap");
+    "不应命中手柄 SVG",
+  ).not.toContain("cm-table-cell-handle");
 
   await page.mouse.click(x, y);
   await page.waitForTimeout(250);
 
   const after = await hitAt(page, x, y);
-  expect(after.inTable, "点击后落点仍在表格 wrap 内").toBe(true);
-  expect(after.hit ?? "", "命中应是 wrap 容器而非手柄").toContain(
-    "cm-table-wrap",
+  expect(after.hit ?? "", "命中不应是手柄").not.toContain(
+    "cm-table-cell-handle",
   );
   // 手柄带不再吞点击：不打开单元格菜单（修复前会命中手柄 SVG 触发菜单）。
   await expect(page.locator(".mdb-slash-menu")).toHaveCount(0);
@@ -232,7 +234,7 @@ test("T3 悬停表格后点击行 pin / 单元格手柄：既有行为保持", a
   await rowPins.nth(1).click();
   await expect(table.locator("tbody tr")).toHaveCount(rowsBefore + 1);
 
-  // 单元格转换手柄：悬停单元格后点击 → 内容菜单打开。
+  // 单元格转换手柄：用户⑤后常驻隐藏不可点，点击不进内容菜单。
   const cell = page.locator('td[data-row="0"][data-col="0"]');
   const cellBox = (await cell.boundingBox())!;
   await moveThrough(
@@ -248,12 +250,8 @@ test("T3 悬停表格后点击行 pin / 单元格手柄：既有行为保持", a
   const handle = cell.locator(".cm-table-cell-handle");
   await expect
     .poll(async () => handle.evaluate((el) => getComputedStyle(el).opacity))
-    .toBe("1");
-  await handle.click();
-  await expect(page.locator(".mdb-slash-menu")).toBeVisible({
-    timeout: 3000,
-  });
-  await page.keyboard.press("Escape");
+    .toBe("0");
+  await handle.click({ force: true });
   await expect(page.locator(".mdb-slash-menu")).toHaveCount(0);
 
   await shot(page, "08-hover-handle-click", "hover-handle-click");
