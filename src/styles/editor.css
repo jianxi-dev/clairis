@@ -2700,7 +2700,7 @@ html[data-tab-drag="true"] body * {
   cursor: pointer;
   background: var(--app-accent);
   border-radius: 50%;
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--app-accent) 45%, transparent);
+  box-shadow: var(--shadow-menu);
   --line-length: 0;
   opacity: 0.55;
   pointer-events: auto;
@@ -2782,14 +2782,14 @@ html[data-tab-drag="true"] body * {
   top: 100%;
   left: 50%;
   width: 2px;
-  height: var(--line-length, 0px);
+  height: var(--line-length, 0);
   transform: translateX(-50%);
 }
 
 .cm-table-pin-row::after {
   top: 50%;
   left: 100%;
-  width: var(--line-length, 0px);
+  width: var(--line-length, 0);
   height: 2px;
   transform: translateY(-50%);
 }
