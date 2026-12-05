@@ -8,7 +8,7 @@ import { openMarkdownInEdit } from "./helpers/ui-probe";
  * #2112 独立图片页签窗格内查看器。
  *
  * 双击全屏查看层已删除：查看能力落到窗格内（默认 960 宽、缩放、旋转、复位、
- * 双向滚动），控制条顶部居中 7 控件（含全屏/退出）。预览态与编辑态图片双击不再弹层。
+ * 双向滚动），控制条顶部居中 6 控件（含全屏/退出，无独立复位）。预览态与编辑态图片双击不再弹层。
  */
 
 const ART = path.resolve(process.cwd(), ".artifacts/2112");
@@ -440,13 +440,15 @@ test("无 data-testid=image-maximize；预览与编辑态双击无浮层", async
   await expect(page.locator(".cm-image-maximize")).toHaveCount(0);
 });
 
-test("控制条 7 控件、默认淡出、热区/条显隐、水平对齐图片中心", async ({
+test("控制条 6 控件（无独立复位）、默认淡出、热区/条显隐、水平对齐图片中心", async ({
   page,
 }) => {
   await openStandaloneImage(page);
   const controls = page.getByTestId("image-viewer-controls");
   const buttons = controls.locator("button[data-testid^='image-view-']");
-  await expect(buttons).toHaveCount(7);
+  await expect(buttons).toHaveCount(6);
+  // #2163：移除独立「复位」按钮，点击百分比读数即复位。
+  await expect(page.getByTestId("image-view-reset")).toHaveCount(0);
 
   const bar = page.locator(".image-viewer-bar");
   await expect(bar).toBeVisible();
@@ -543,6 +545,24 @@ test("⌘0 复位、⌘± 缩放", async ({ page }) => {
   await expect.poll(() => readScale(page)).toBeGreaterThan(1);
   await page.keyboard.press("Control+0");
   await expect.poll(() => readScale(page)).toBe(1);
+});
+
+test("#2163 点击百分比读数即复位：100% + 0°", async ({ page }) => {
+  await openStandaloneImage(page);
+  const img = page.getByTestId("image-preview-img");
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-rotate-right").click();
+  await expect.poll(() => readScale(page)).toBeGreaterThan(1);
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("rotate(90deg)");
+
+  await page.getByTestId("image-view-scale").click();
+  await expect.poll(() => readScale(page)).toBe(1);
+  await expect
+    .poll(async () => (await readImgBox(page)).transform)
+    .toBe("rotate(0deg)");
 });
 
 test("右键菜单保留四项", async ({ page }) => {
@@ -1721,7 +1741,8 @@ test("#2153 全屏内复位：100% 且宽度回基准", async ({ page }) => {
   await page.getByTestId("image-view-zoom-in").click();
   await expect.poll(() => readScale(page)).toBeGreaterThan(1);
 
-  await page.getByTestId("image-view-reset").click();
+  // #2163：独立复位按钮已移除，点击百分比读数复位。
+  await page.getByTestId("image-view-scale").click();
   await expect.poll(() => readScale(page)).toBe(1);
   const after = await readFullscreenImgWidth(page);
   expect(Math.abs(after - baseW)).toBeLessThanOrEqual(1);

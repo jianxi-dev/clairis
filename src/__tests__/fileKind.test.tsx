@@ -274,7 +274,7 @@ describe("PreviewView 阅读体验", () => {
 });
 
 describe("ImagePreview 窗格内查看器", () => {
-  it("独立图片页签呈现内嵌图与 7 控件控制条", async () => {
+  it("独立图片页签呈现内嵌图与 6 控件控制条（无独立复位）", async () => {
     render(<PreviewView content="" fileKind="image" filePath="/tmp/a.png" />);
     const img = document.querySelector(
       '[data-testid="image-preview-img"]',
@@ -288,7 +288,10 @@ describe("ImagePreview 窗格内查看器", () => {
     expect(controls).not.toBeNull();
     expect(
       controls!.querySelectorAll("button[data-testid^='image-view-']"),
-    ).toHaveLength(7);
+    ).toHaveLength(6);
+    expect(
+      document.querySelector('[data-testid="image-view-reset"]'),
+    ).toBeNull();
   });
 
   it("双击画面复位：缩放回 100%、旋转回 0", async () => {
