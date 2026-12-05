@@ -5248,9 +5248,12 @@ html[data-tab-drag="true"] body * {
   will-change: transform;
 }
 
-/* #2158：缩略图尺寸条默认置灰，悬停高亮（语义 token，不写裸色值）。 */
+/* #2158/#2162：缩略图尺寸条默认置灰且半透明（默认 0.55，hover 提亮到 1），
+   悬停高亮（语义 token，不写裸色值）。 */
 .image-thumb-size-bar {
   height: 28px;
+  opacity: 0.55;
+  transition: opacity 150ms ease;
 }
 
 .image-thumb-size {
@@ -5260,4 +5263,8 @@ html[data-tab-drag="true"] body * {
 
 .image-thumb-size:hover {
   accent-color: var(--app-accent);
+}
+
+.image-thumb-size-bar:hover {
+  opacity: 1;
 }

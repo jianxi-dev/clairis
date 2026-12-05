@@ -2102,3 +2102,96 @@ test("#2158 抽屉关闭时 ↑/↓ 仍平移", async ({ page }) => {
   const after = await readScroll(page);
   expect(after.scrollTop).toBeCloseTo(before.scrollTop + 48, 0);
 });
+
+/**
+ * #2162 全屏内缩放监听绑旧容器：pane↔fullscreen 经 createPortal 重挂子树后，
+ * wheel/gesture 的 effect 未依赖 fullscreen，监听仍绑旧节点 → 全屏内
+ * Ctrl+滚轮与捏合全部失灵（工具条 ± 正常）。修复：依赖加 fullscreen。
+ */
+
+test("#2162 全屏内 Ctrl+滚轮：倍率变化", async ({ page }) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  const before = await readScale(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await expect.poll(() => readScale(page)).toBeGreaterThan(before);
+  await page.screenshot({ path: path.join(ART, "50-fs-wheel.png") });
+});
+
+test("#2162 全屏内捏合：gesturechange 期间 transform 变化、end 提交倍率", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  await page.waitForTimeout(50);
+  const during = await readImgBox(page);
+  expect(during.transform).toContain("scale(1.5)");
+  await dispatchGesture(page, "gestureend", 1.5);
+  await expect.poll(() => readScale(page)).toBeCloseTo(1.5, 2);
+  await page.screenshot({ path: path.join(ART, "51-fs-pinch.png") });
+});
+
+test("#2162 退出全屏回 pane：Ctrl+滚轮与捏合仍有效", async ({ page }) => {
+  await openStandaloneImage(page);
+  await page.getByTestId("image-view-fullscreen").click();
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () => (await readFullscreenState(page)).active)
+    .toBe(false);
+
+  const before = await readScale(page);
+  const img = page.getByTestId("image-preview-img");
+  const box = (await img.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await expect.poll(() => readScale(page)).toBeGreaterThan(before);
+  const afterWheel = await readScale(page);
+
+  // 捏合绝对倍率 = 手势开始时倍率 × change.scale（真机语义）。
+  await dispatchGesture(page, "gesturestart", 1);
+  await dispatchGesture(page, "gesturechange", 1.5);
+  await dispatchGesture(page, "gestureend", 1.5);
+  await expect.poll(() => readScale(page)).toBeCloseTo(afterWheel * 1.5, 2);
+});
+
+test("#2162 尺寸条默认 opacity ≈0.55，hover ≈1", async ({ page }) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  const bar = page.locator(".image-thumb-size-bar");
+  await expect(bar).toBeVisible();
+  const readOpacity = (): Promise<number> =>
+    bar.evaluate((el) => Number(getComputedStyle(el).opacity));
+
+  // 指针移到别处，确保非 hover。
+  await page.mouse.move(2, 2);
+  await expect
+    .poll(async () => Math.abs((await readOpacity()) - 0.55))
+    .toBeLessThanOrEqual(0.05);
+
+  const box = (await bar.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(readOpacity).toBeCloseTo(1, 2);
+  await page.screenshot({ path: path.join(ART, "52-thumb-size-opacity.png") });
+});
