@@ -2825,6 +2825,92 @@ html[data-tab-drag="true"] body * {
   background: var(--app-accent-soft);
 }
 
+/* T 文字色入口：与其余工具条按钮同形，仅多一个「有浮层」的语义。 */
+.cm-table-color-btn {
+  font-weight: 600;
+}
+
+/* 文字色板浮层：8 色 + 默认，挂在表格 wrap 内（绝对定位由 JS 写）。 */
+.cm-table-color-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  width: 8.25rem;
+  padding: var(--space-4);
+  background: var(--app-sunken);
+  border: thin solid var(--app-border);
+  border-radius: var(--tip-shell-radius);
+  box-shadow: var(--shadow-menu);
+  pointer-events: auto;
+}
+
+.cm-table-color-swatch {
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: thin solid var(--app-border);
+  border-radius: var(--radius-4);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.cm-table-color-swatch:hover {
+  border-color: var(--app-accent);
+}
+
+.cm-table-color-swatch-default {
+  background:
+    linear-gradient(
+      to top right,
+      transparent 48%,
+      var(--app-border-strong) 48%,
+      var(--app-border-strong) 52%,
+      transparent 52%
+    ),
+    var(--app-surface);
+}
+
+/* T 文字色：编辑态单元格内 `mdb-color-*` span 着色。色值与预览
+ * reader.css 同源，深色覆盖只列 reader 里真正改过的 5 色（黄/青/灰沿用亮色）。 */
+.cm-table-cell-text .mdb-color-red {
+  color: #cf222e;
+}
+.cm-table-cell-text .mdb-color-orange {
+  color: #9a6700;
+}
+.cm-table-cell-text .mdb-color-yellow {
+  color: #f0b622;
+}
+.cm-table-cell-text .mdb-color-green {
+  color: #1a7f37;
+}
+.cm-table-cell-text .mdb-color-cyan {
+  color: #20b2aa;
+}
+.cm-table-cell-text .mdb-color-blue {
+  color: #4f5ad1;
+}
+.cm-table-cell-text .mdb-color-purple {
+  color: #7a4f9d;
+}
+.cm-table-cell-text .mdb-color-gray {
+  color: #8b8f96;
+}
+.dark .cm-table-cell-text .mdb-color-red {
+  color: #f0616d;
+}
+.dark .cm-table-cell-text .mdb-color-orange {
+  color: #e3b341;
+}
+.dark .cm-table-cell-text .mdb-color-green {
+  color: #3fb950;
+}
+.dark .cm-table-cell-text .mdb-color-blue {
+  color: #7b86ea;
+}
+.dark .cm-table-cell-text .mdb-color-purple {
+  color: #a371f7;
+}
 
 /* 表格 widget 所在行可能带块级 padding/border，重置让 widget 占满内容宽度。 */
 .cm-line:has(.cm-table-wrap) {
@@ -5099,7 +5185,6 @@ html[data-tab-drag="true"] body * {
 .image-viewer-bar:focus-within {
   opacity: 1;
 }
-
 
 /* #2129：合成层提示只在捏合期间开启（常驻 will-change 会在尺寸变化时留旧纹理帧）。 */
 .image-preview-img.is-pinching {

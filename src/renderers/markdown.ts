@@ -83,6 +83,9 @@ const SANITIZE_CONFIG = {
     "id",
     "colspan",
     "rowspan",
+    // GFM 表格分隔行对齐：marked 输出 `align="left|center|right"` 到 th/td，
+    // 缺此属性预览表格对齐会被剥掉（编辑态 ≡ 写了分隔行，预览必须同貌）。
+    "align",
     "start",
     "value",
     "width",

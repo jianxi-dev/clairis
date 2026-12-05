@@ -8,12 +8,25 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  applyCellColor,
   cellHitRanges,
+  createTableDecorations,
+  cycleAlign,
   evenColumnWidths,
+  formatAlignCell,
+  parseAlignCell,
+  parseAlignRow,
   renderCellText,
   sanitizeCellText,
   tableCellRange,
+  toggleMark,
 } from "../../editors/decorations/table";
+import {
+  parseCellColor,
+  parseCellMath,
+  stripCellColor,
+} from "../../editors/decorations/cell-text";
+import { disableCapability, resetCapabilities } from "../../lib/capabilities";
 
 const DOC = ["| A | B |", "| --- | --- |", "| 1 | 2 |", "| 3 | 4 |"].join("\n");
 
@@ -284,6 +297,222 @@ describe("renderCellText", () => {
   });
 });
 
+describe("renderCellText 工具条补全 marks", () => {
+  it("renders <u>…</u> and keeps inner markdown", () => {
+    expect(renderCellText("<u>hi</u>")).toBe("<u>hi</u>");
+    expect(renderCellText("<u>**b**</u>")).toBe("<u><strong>b</strong></u>");
+    expect(renderCellText("<u>*i*</u>")).toBe("<u><em>i</em></u>");
+  });
+
+  it("renders 8 色 mdb-color-* span", () => {
+    for (const name of [
+      "red",
+      "orange",
+      "yellow",
+      "green",
+      "cyan",
+      "blue",
+      "purple",
+      "gray",
+    ]) {
+      expect(renderCellText(`<span class="mdb-color-${name}">hi</span>`)).toBe(
+        `<span class="mdb-color-${name}">hi</span>`,
+      );
+    }
+    expect(renderCellText('<span class="mdb-color-red">**b**</span>')).toBe(
+      '<span class="mdb-color-red"><strong>b</strong></span>',
+    );
+  });
+
+  it("背景 span 内嵌 <u> / mdb-color 仍各自渲染", () => {
+    expect(renderCellText('<span class="mdb-bg-blue"><u>hi</u></span>')).toBe(
+      "<u>hi</u>",
+    );
+    expect(
+      renderCellText(
+        '<span class="mdb-bg-blue"><span class="mdb-color-red">hi</span></span>',
+      ),
+    ).toBe('<span class="mdb-color-red">hi</span>');
+  });
+
+  it("行内公式 $…$ 渲染为 KaTeX", () => {
+    expect(renderCellText("$x^2$")).toContain("katex");
+    expect(renderCellText("$x^2$")).not.toContain("$x^2$");
+    expect(renderCellText("价格 $100 元")).toBe("价格 $100 元");
+    expect(renderCellText("$ x$")).toBe("$ x$");
+  });
+
+  it("math 能力关闭时输出原文 $…$", () => {
+    disableCapability("math");
+    try {
+      expect(renderCellText("$x^2$")).toBe("$x^2$");
+    } finally {
+      resetCapabilities();
+    }
+  });
+
+  it("公式在背景 span 内仍渲染", () => {
+    expect(renderCellText('<span class="mdb-bg-blue">$x$</span>')).toContain(
+      "katex",
+    );
+  });
+
+  it("未登记的 mdb-color 类名不被放行", () => {
+    const out = renderCellText('<span class="mdb-color-unknown">hi</span>');
+    expect(out).not.toContain("<span");
+    expect(out).toContain("&lt;span");
+  });
+
+  it("script / img 在放行标签内仍被转义", () => {
+    expect(
+      renderCellText('<span class="mdb-color-red"><script>x</script></span>'),
+    ).not.toContain("<script>");
+    expect(renderCellText("<u><script>x</script></u>")).not.toContain(
+      "<script>",
+    );
+    expect(
+      renderCellText(
+        '<span class="mdb-color-red"><img src=x onerror=alert(1)></span>',
+      ),
+    ).not.toContain("<img");
+  });
+
+  it("命中标记仍工作", () => {
+    expect(renderCellText("foo bar", [{ from: 4, to: 7 }])).toBe(
+      'foo <mark class="cm-search-hit">bar</mark>',
+    );
+  });
+});
+
+describe("单元格文字色纯函数", () => {
+  it("parseCellColor / stripCellColor 解析 8 色", () => {
+    for (const name of [
+      "red",
+      "orange",
+      "yellow",
+      "green",
+      "cyan",
+      "blue",
+      "purple",
+      "gray",
+    ]) {
+      const raw = `<span class="mdb-color-${name}">hi</span>`;
+      expect(parseCellColor(raw)).toEqual({ color: name, inner: "hi" });
+      expect(stripCellColor(raw)).toBe("hi");
+    }
+    expect(
+      parseCellColor('<span class="mdb-color-unknown">x</span>'),
+    ).toBeNull();
+    expect(parseCellColor("plain")).toBeNull();
+  });
+
+  it("applyCellColor 包裹 / 换色 / 清除", () => {
+    expect(applyCellColor("hi", "red")).toBe(
+      '<span class="mdb-color-red">hi</span>',
+    );
+    expect(
+      applyCellColor('<span class="mdb-color-red">hi</span>', "blue"),
+    ).toBe('<span class="mdb-color-blue">hi</span>');
+    expect(applyCellColor('<span class="mdb-color-red">hi</span>', "red")).toBe(
+      '<span class="mdb-color-red">hi</span>',
+    );
+    expect(applyCellColor('<span class="mdb-color-red">hi</span>', "")).toBe(
+      "hi",
+    );
+    expect(applyCellColor("hi", "")).toBe("hi");
+  });
+
+  it("parseCellMath 认行内公式（与预览 tokenizer 同形）", () => {
+    expect(parseCellMath("$x^2$")).toBe("x^2");
+    expect(parseCellMath("$ x$")).toBeNull();
+    expect(parseCellMath("价格 $100 元")).toBeNull();
+    expect(parseCellMath("前 $x$ 后")).toBe("x");
+  });
+});
+
+describe("toggleMark", () => {
+  it("同标记开闭：包裹 / 剥离", () => {
+    expect(toggleMark("hi", "**", "**")).toBe("**hi**");
+    expect(toggleMark("**hi**", "**", "**")).toBe("hi");
+    expect(toggleMark("hi", "<u>", "</u>")).toBe("<u>hi</u>");
+    expect(toggleMark("<u>hi</u>", "<u>", "</u>")).toBe("hi");
+    expect(toggleMark("hi", "$", "$")).toBe("$hi$");
+    expect(toggleMark("$hi$", "$", "$")).toBe("hi");
+  });
+
+  it("不重复包裹已包文本", () => {
+    expect(toggleMark("**hi**", "**", "**")).toBe("hi");
+    expect(toggleMark("hi", "`", "`")).toBe("`hi`");
+    expect(toggleMark("`hi`", "`", "`")).toBe("hi");
+  });
+});
+
+describe("列对齐解析 / 生成 / 循环", () => {
+  it("parseAlignCell 认四种形状", () => {
+    expect(parseAlignCell("---")).toBeNull();
+    expect(parseAlignCell(":---")).toBe("left");
+    expect(parseAlignCell(":---:")).toBe("center");
+    expect(parseAlignCell("---:")).toBe("right");
+    expect(parseAlignCell("  :--  ")).toBe("left");
+  });
+
+  it("parseAlignCell 拒绝非法形状", () => {
+    expect(parseAlignCell(":-:")).toBe("center");
+    expect(parseAlignCell("::")).toBeNull();
+    expect(parseAlignCell("abc")).toBeNull();
+    expect(parseAlignCell("")).toBeNull();
+  });
+
+  it("parseAlignRow 按列切分", () => {
+    expect(parseAlignRow("| --- | :--- | :---: | ---: |")).toEqual([
+      null,
+      "left",
+      "center",
+      "right",
+    ]);
+    expect(parseAlignRow("| --- | --- |")).toEqual([null, null]);
+  });
+
+  it("formatAlignCell 往返一致", () => {
+    expect(formatAlignCell(null)).toBe("---");
+    expect(formatAlignCell("left")).toBe(":---");
+    expect(formatAlignCell("center")).toBe(":---:");
+    expect(formatAlignCell("right")).toBe("---:");
+    for (const a of [null, "left", "center", "right"] as const) {
+      expect(parseAlignCell(formatAlignCell(a))).toBe(a);
+    }
+  });
+
+  it("cycleAlign 缺省→左→中→右→缺省", () => {
+    expect(cycleAlign(null)).toBe("left");
+    expect(cycleAlign("left")).toBe("center");
+    expect(cycleAlign("center")).toBe("right");
+    expect(cycleAlign("right")).toBeNull();
+  });
+});
+
+describe("createTableDecorations 对齐解析", () => {
+  it("从分隔行读出 aligns", () => {
+    const doc = ["| A | B | C |", "| :-- | :-: | --: |", "| 1 | 2 | 3 |"].join(
+      "\n",
+    );
+    const decos = createTableDecorations(doc);
+    expect(decos).toHaveLength(1);
+  });
+
+  it("纯 --- 表格仍解析（回归）", () => {
+    const doc = ["| A | B |", "| --- | --- |", "| 1 | 2 |"].join("\n");
+    expect(createTableDecorations(doc)).toHaveLength(1);
+    expect(tableCellRange(doc, 0, 0, 0)).toEqual({ from: 26, to: 27 });
+  });
+
+  it("带对齐的表格单元格偏移不变", () => {
+    const doc = ["| A | B |", "| :--- | ---: |", "| 1 | 2 |"].join("\n");
+    expect(tableCellRange(doc, 0, -1, 0)).toEqual({ from: 2, to: 3 });
+    expect(tableCellRange(doc, 0, 0, 1)).not.toBeNull();
+  });
+});
+
 describe("cellHitRanges", () => {
   const DOC = ["| A | B |", "| --- | --- |", "| foo | bar |"].join("\n");
 
@@ -329,7 +558,10 @@ describe("cellHitRanges", () => {
     const wrapped = '<span class="mdb-bg-blue">hello</span>';
     const cellFrom = 10;
     const hits = cellHitRanges(wrapped, cellFrom, cellFrom + wrapped.length, [
-      { from: cellFrom + wrapped.indexOf("hello") + 1, to: cellFrom + wrapped.indexOf("hello") + 4 },
+      {
+        from: cellFrom + wrapped.indexOf("hello") + 1,
+        to: cellFrom + wrapped.indexOf("hello") + 4,
+      },
     ]);
     expect(hits).toEqual([{ from: 1, to: 4 }]);
   });
@@ -384,5 +616,46 @@ describe("renderCellText with hits", () => {
   it("renders unchanged when no hits are given", () => {
     expect(renderCellText("foo bar")).toBe("foo bar");
     expect(renderCellText("foo bar", [])).toBe("foo bar");
+  });
+
+  it("命中落在放行标签内仍精确包裹（槽位偏移已修正）", () => {
+    expect(renderCellText("<u>foo</u>", [{ from: 3, to: 6 }])).toBe(
+      '<u><mark class="cm-search-hit">foo</mark></u>',
+    );
+    expect(renderCellText("x <u>foo</u> bar", [{ from: 5, to: 8 }])).toBe(
+      'x <u><mark class="cm-search-hit">foo</mark></u> bar',
+    );
+  });
+
+  it("命中落在公式内不泄漏私用区码点且公式仍渲染", () => {
+    const m = renderCellText("$x+1$ tail", [{ from: 0, to: 5 }]);
+    expect(m).toContain("katex");
+    expect(m).not.toMatch(/[\uE000-\uE003]/);
+  });
+
+  it("math 关闭时公式内的 script 被转义（XSS 回退分支）", () => {
+    disableCapability("math");
+    try {
+      const out = renderCellText("$<script>x</script>$");
+      expect(out).not.toContain("<script>");
+      expect(out).toContain("&lt;script&gt;");
+    } finally {
+      resetCapabilities();
+    }
+  });
+
+  it("标签 / 公式 / 命中的任意组合都不泄漏私用区槽位码点", () => {
+    const cases = [
+      "<u>foo</u>",
+      '<span class="mdb-color-red">bar</span>',
+      "$x+1$",
+      "x <u>$y$</u> z",
+      '<u>foo</u> $x$ <span class="mdb-color-blue">b</span>',
+    ];
+    for (const c of cases) {
+      expect(
+        renderCellText(c, [{ from: 0, to: Math.min(3, c.length) }]),
+      ).not.toMatch(/[\uE000-\uE003]/);
+    }
   });
 });

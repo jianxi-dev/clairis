@@ -38,7 +38,13 @@ import {
 } from "../slash";
 
 import { renderIcon, ADD_ICON_NAME } from "../icons";
-import { parseCellBackground, sanitizeCellText } from "./cell-text";
+import { FONT_COLORS } from "../orchestration/color-palette";
+import {
+  parseCellBackground,
+  parseCellColor,
+  sanitizeCellText,
+  stripCellColor,
+} from "./cell-text";
 import { renderBlockDomWithHits } from "./block-dom";
 import {
   cellRect,
@@ -76,6 +82,9 @@ interface CellSpan {
   active: boolean;
 }
 
+/** GFM 分隔行对齐：`:---` 左、`:---:` 中、`---:` 右、`---` 缺省。 */
+export type Align = "left" | "center" | "right";
+
 interface TableBlock {
   index: number;
   from: number;
@@ -87,6 +96,44 @@ interface TableBlock {
   hits: { from: number; to: number }[];
   /** 列宽百分比（和 = 100）；注释缺失 / 非法时由 `evenColumnWidths` 均分。 */
   widths: number[];
+  /** 每列对齐（来自分隔行）；缺省 null。 */
+  aligns: (Align | null)[];
+}
+
+/**
+ * 解析分隔行某单元格的对齐标记。纯函数，供 `findTables` 与单测共用。
+ * `---` / `:--` / `--:` 之外的形状（含 `:-:`）一律返回 null。
+ */
+export function parseAlignCell(cell: string): Align | null {
+  const m = /^\s*:?-{1,}:?\s*$/.exec(cell);
+  if (!m) return null;
+  const left = cell.trimStart().startsWith(":");
+  const right = cell.trimEnd().endsWith(":");
+  if (left && right) return "center";
+  if (left) return "left";
+  if (right) return "right";
+  return null;
+}
+
+/** 把整条分隔行按 `|` 切成各列对齐（与 `splitCells` 同形）。 */
+export function parseAlignRow(line: string): (Align | null)[] {
+  return splitCells(line).map(parseAlignCell);
+}
+
+/** 对齐 → 分隔行单元格文本。 */
+export function formatAlignCell(align: Align | null): string {
+  if (align === "left") return ":---";
+  if (align === "center") return ":---:";
+  if (align === "right") return "---:";
+  return "---";
+}
+
+/** 列对齐循环：缺省 → 左 → 中 → 右 → 缺省。 */
+export function cycleAlign(align: Align | null): Align | null {
+  if (align === null) return "left";
+  if (align === "left") return "center";
+  if (align === "center") return "right";
+  return null;
 }
 
 // --- 纯解析助手 --------------------------------------------------------------
@@ -246,6 +293,10 @@ function findTables(
       cells,
       hits: hits.filter((h) => h.from < to && h.to > from),
       widths: widthsComment ?? contentColumnWidths(header, rows),
+      aligns:
+        parseAlignRow(lines[i + 1]).length === header.length
+          ? parseAlignRow(lines[i + 1])
+          : header.map(() => null),
     });
     i = endLine + 1;
   }
@@ -351,7 +402,9 @@ export function distributeColumnWidths(weights: number[]): number[] {
   if (count <= 0) return [];
   const total = weights.reduce((a, b) => a + b, 0) || count;
   const minPct = Math.min(12, Math.floor(100 / count));
-  const pct = weights.map((w) => Math.max(minPct, Math.round((w / total) * 100)));
+  const pct = weights.map((w) =>
+    Math.max(minPct, Math.round((w / total) * 100)),
+  );
   let sum = pct.reduce((a, b) => a + b, 0);
   let guard = 0;
   while (sum !== 100 && guard < 1000) {
@@ -371,19 +424,55 @@ function buildTableMarkdown(
   header: string[],
   rows: string[][],
   widths?: number[],
+  aligns?: (Align | null)[],
 ): string {
   const headerLine = `| ${header.join(" | ")} |`;
-  const sepLine = `| ${header.map(() => "---").join(" | ")} |`;
+  const sepCells =
+    aligns && aligns.length === header.length
+      ? header.map((_h, i) => formatAlignCell(aligns[i] ?? null))
+      : header.map(() => "---");
+  const sepLine = `| ${sepCells.join(" | ")} |`;
   const bodyLines = rows.map((row) => `| ${row.join(" | ")} |`);
   const columnWidths =
     widths && widths.length === header.length
       ? widths
       : evenColumnWidths(header.length, 100);
-  return [formatTableWidths(columnWidths), headerLine, sepLine, ...bodyLines]
-    .join("\n");
+  return [
+    formatTableWidths(columnWidths),
+    headerLine,
+    sepLine,
+    ...bodyLines,
+  ].join("\n");
 }
 
 export { renderCellText, sanitizeCellText } from "./cell-text";
+
+/**
+ * 在单元格**内层文本**上加 / 去一层开闭标记。已包裹则剥掉，未包裹则包上。
+ * 纯函数，供 `applyInlineMark` 与单测共用。
+ */
+export function toggleMark(inner: string, open: string, close: string): string {
+  const wrapped =
+    inner.length > open.length + close.length &&
+    inner.startsWith(open) &&
+    inner.endsWith(close);
+  if (wrapped) return inner.slice(open.length, -close.length);
+  return `${open}${inner}${close}`;
+}
+
+/**
+ * 在单元格**内层文本**上加 / 去文字色 span。`color` 为空表示清除：剥掉最外层
+ * `mdb-color-*`（若有）。纯函数，供工具条 T 与单测共用。
+ */
+export function applyCellColor(inner: string, color: string): string {
+  if (color === "") return stripCellColor(inner);
+  const current = parseCellColor(inner);
+  if (current?.color === color) return inner;
+  if (current) {
+    return `<span class="mdb-color-${color}">${current.inner}</span>`;
+  }
+  return `<span class="mdb-color-${color}">${inner}</span>`;
+}
 
 /** 把 `mdb-bg-*` span 类映射到 `<td>` 背景类。 */
 function cellBackgroundClass(colorClass: string): string {
@@ -545,7 +634,11 @@ export function paintCellSelection(view: EditorView): void {
     const rowCount = table.tBodies[0]?.rows.length ?? 0;
     const colCount = table.tHead?.rows[0]?.cells.length ?? 0;
     let showDelete = false;
-    if (selection && selection.tableIndex === tableIndex && selection.explicit) {
+    if (
+      selection &&
+      selection.tableIndex === tableIndex &&
+      selection.explicit
+    ) {
       const rect = cellRect(selection);
       const fullColumn =
         rect.minRow === -1 &&
@@ -555,8 +648,7 @@ export function paintCellSelection(view: EditorView): void {
         rect.minCol === 0 &&
         rect.maxCol === colCount - 1 &&
         rect.minRow === rect.maxRow;
-      showDelete =
-        (fullColumn || fullRow) && !(fullColumn && colCount <= 1);
+      showDelete = (fullColumn || fullRow) && !(fullColumn && colCount <= 1);
     }
     if (!showDelete) {
       table
@@ -943,6 +1035,8 @@ class TableWidget extends WidgetType {
   readonly tableIndex: number;
   /** 列宽百分比（和 = 100）；拖拽时按索引重分配。 */
   widths: number[];
+  /** 每列对齐（来自分隔行）；缺省 null。 */
+  aligns: (Align | null)[];
   private view: EditorView | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private resizing = false;
@@ -960,6 +1054,7 @@ class TableWidget extends WidgetType {
     this.to = block.to;
     this.tableIndex = block.index;
     this.widths = block.widths;
+    this.aligns = block.aligns;
   }
 
   /** 从**当前**文档重读表格——flush 后偏移会移动。 */
@@ -978,12 +1073,13 @@ class TableWidget extends WidgetType {
     header: string[],
     rows: string[][],
     widths?: number[],
+    aligns?: (Align | null)[],
   ): void {
     view.dispatch({
       changes: {
         from: block.from,
         to: block.to,
-        insert: buildTableMarkdown(header, rows, widths),
+        insert: buildTableMarkdown(header, rows, widths, aligns),
       },
     });
   }
@@ -992,10 +1088,7 @@ class TableWidget extends WidgetType {
    * 插入列后重排列宽：新列从相邻列「借」一份宽度，保持和 = 100。
    * 借自左侧（尾部追加借自右侧），不足 1% 时从最宽的列补足。
    */
-  private widthsAfterInsert(
-    widths: number[],
-    at: number,
-  ): number[] {
+  private widthsAfterInsert(widths: number[], at: number): number[] {
     const next = [...widths];
     const minPct = Math.min(12, Math.floor(100 / (widths.length + 1)));
     const widest = widths.reduce(
@@ -1020,6 +1113,27 @@ class TableWidget extends WidgetType {
     return next;
   }
 
+  /** 插入列后重排对齐：新列继承相邻列（尾部继承右邻不存在则左邻）。 */
+  private alignsAfterInsert(
+    aligns: (Align | null)[],
+    at: number,
+  ): (Align | null)[] {
+    const next = [...aligns];
+    const inherited = next[at - 1] ?? next[at] ?? null;
+    next.splice(at, 0, inherited);
+    return next;
+  }
+
+  /** 删除列后重排对齐：直接 splice 掉该列。 */
+  private alignsAfterDelete(
+    aligns: (Align | null)[],
+    at: number,
+  ): (Align | null)[] {
+    const next = [...aligns];
+    next.splice(at, 1);
+    return next;
+  }
+
   private addColumn(view: EditorView, at: number): void {
     flushDirtyTables(view);
     const block = this.currentBlock(view);
@@ -1037,6 +1151,7 @@ class TableWidget extends WidgetType {
       header,
       rows,
       this.widthsAfterInsert(block.widths, at),
+      this.alignsAfterInsert(block.aligns, at),
     );
     view.focus();
   }
@@ -1047,7 +1162,14 @@ class TableWidget extends WidgetType {
     if (!block) return;
     const rows = block.rows.map((row) => [...row]);
     rows.splice(at, 0, new Array(block.header.length).fill(""));
-    this.rewrite(view, block, [...block.header], rows, block.widths);
+    this.rewrite(
+      view,
+      block,
+      [...block.header],
+      rows,
+      block.widths,
+      block.aligns,
+    );
     view.focus();
   }
 
@@ -1063,7 +1185,14 @@ class TableWidget extends WidgetType {
     if (at < 0 || at >= rows.length) return;
     rows.splice(at, 1);
     if (rows.length === 0) rows.push(new Array(block.header.length).fill(""));
-    this.rewrite(view, block, [...block.header], rows, block.widths);
+    this.rewrite(
+      view,
+      block,
+      [...block.header],
+      rows,
+      block.widths,
+      block.aligns,
+    );
     view.focus();
   }
 
@@ -1089,6 +1218,7 @@ class TableWidget extends WidgetType {
       header,
       rows,
       this.widthsAfterDelete(block.widths, at),
+      this.alignsAfterDelete(block.aligns, at),
     );
     view.focus();
   }
@@ -1187,8 +1317,11 @@ class TableWidget extends WidgetType {
     }
   }
 
-  /** 对选区单元格整体切换一种行内 mark（粗体 / 斜体 / 删除线 / 行内代码）。 */
-  private applyInlineMark(view: EditorView, mark: string): void {
+  /** 对选区单元格整体切换一种行内 mark（粗体 / 斜体 / 删除线 / 行内代码 / 下划线 / 公式 / 文字色）。 */
+  private applyInlineMark(
+    view: EditorView,
+    mark: { open: string; close: string },
+  ): void {
     const selection = getCellSelection(view);
     if (!selection) return;
     const block = this.currentBlock(view);
@@ -1197,12 +1330,7 @@ class TableWidget extends WidgetType {
     const toggle = (text: string): string => {
       const background = parseCellBackground(text);
       const inner = background ? background.inner : text;
-      const next =
-        inner.length > mark.length * 2 &&
-        inner.startsWith(mark) &&
-        inner.endsWith(mark)
-          ? inner.slice(mark.length, -mark.length)
-          : `${mark}${inner}${mark}`;
+      const next = toggleMark(inner, mark.open, mark.close);
       return background
         ? `<span class="${background.colorClass}">${next}</span>`
         : next;
@@ -1215,7 +1343,150 @@ class TableWidget extends WidgetType {
         else if (rows[r]) rows[r][c] = toggle(rows[r][c] ?? "");
       }
     }
-    this.rewrite(view, block, header, rows, block.widths);
+    this.rewrite(view, block, header, rows, block.widths, block.aligns);
+    view.focus();
+  }
+
+  /** 循环所选列的对齐（缺省 → 左 → 中 → 右 → 缺省）。 */
+  private cycleColumnAlign(view: EditorView): void {
+    const selection = getCellSelection(view);
+    if (!selection) return;
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const rect = cellRect(selection);
+    const aligns = [...block.aligns];
+    for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+      aligns[c] = cycleAlign(aligns[c] ?? null);
+    }
+    this.rewrite(
+      view,
+      block,
+      [...block.header],
+      block.rows,
+      block.widths,
+      aligns,
+    );
+    view.focus();
+  }
+
+  /**
+   * 工具条 T 按钮：打开 8 色 + 默认的色板浮层。选色 = 给选区单元格内层文本
+   * 包 / 换 / 剥 `mdb-color-*` span。浮层挂在 wrap 内（绝对定位），点外部或
+   * Esc 关闭；工具条重建（renderBoundaries 清空 container）时自然移除。
+   */
+  private addColorButton(toolbar: HTMLElement, view: EditorView): void {
+    const onPress = (el: HTMLElement, handler: () => void): void => {
+      el.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        handler();
+      });
+    };
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cm-table-toolbar-btn cm-table-color-btn";
+    btn.textContent = "T";
+    btn.title = "文字色";
+    btn.setAttribute("aria-label", "文字色");
+    toolbar.appendChild(btn);
+
+    const wrap = this.wrapEl?.isConnected
+      ? this.wrapEl
+      : view.dom.querySelector<HTMLElement>(
+          `.cm-table-wrap[data-table-index="${this.tableIndex}"]`,
+        );
+    if (!wrap) return;
+
+    let palette: HTMLElement | null = null;
+    const closePalette = (): void => {
+      palette?.remove();
+      palette = null;
+      view.dom.removeEventListener("mousedown", onOutside, true);
+      view.dom.removeEventListener("keydown", onEsc, true);
+    };
+    const onOutside = (event: Event): void => {
+      const path = event.composedPath();
+      if (path.some((n) => n instanceof HTMLElement && n === palette)) return;
+      closePalette();
+    };
+    const onEsc = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        closePalette();
+      }
+    };
+    const toggle = (): void => {
+      if (palette) {
+        closePalette();
+        return;
+      }
+      palette = document.createElement("div");
+      palette.className = "cm-table-color-palette";
+      palette.setAttribute("data-testid", "cm-table-color-palette");
+      const pick = (color: string): void => {
+        this.applyCellColorToSelection(view, color);
+        closePalette();
+      };
+      const swatch = (
+        label: string,
+        color: string,
+        swatchColor: string,
+        isDefault: boolean,
+      ): void => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = "cm-table-color-swatch";
+        el.title = label;
+        el.setAttribute("aria-label", label);
+        el.dataset.color = color;
+        if (isDefault) el.classList.add("cm-table-color-swatch-default");
+        else if (swatchColor) el.style.background = swatchColor;
+        onPress(el, () => pick(color));
+        palette!.appendChild(el);
+      };
+      for (const entry of FONT_COLORS) {
+        const color = entry.className
+          ? entry.className.replace("mdb-color-", "")
+          : "";
+        swatch(entry.label, color, entry.swatch, Boolean(entry.isDefault));
+      }
+      const btnRect = btn.getBoundingClientRect();
+      const wrapRect = wrap.getBoundingClientRect();
+      palette.style.position = "absolute";
+      palette.style.left = `${btnRect.left - wrapRect.left}px`;
+      palette.style.top = `${btnRect.bottom - wrapRect.top + 4}px`;
+      palette.style.zIndex = "10";
+      wrap.appendChild(palette);
+      view.dom.addEventListener("mousedown", onOutside, true);
+      view.dom.addEventListener("keydown", onEsc, true);
+    };
+    onPress(btn, toggle);
+  }
+
+  /** 给选区单元格的内层文本上 / 换 / 剥文字色 span。 */
+  private applyCellColorToSelection(view: EditorView, color: string): void {
+    const selection = getCellSelection(view);
+    if (!selection) return;
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const rect = cellRect(selection);
+    const apply = (text: string): string => {
+      const background = parseCellBackground(text);
+      const inner = background ? background.inner : text;
+      const next = applyCellColor(inner, color);
+      return background
+        ? `<span class="${background.colorClass}">${next}</span>`
+        : next;
+    };
+    const header = [...block.header];
+    const rows = block.rows.map((row) => [...row]);
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        if (r === -1) header[c] = apply(header[c] ?? "");
+        else if (rows[r]) rows[r][c] = apply(rows[r][c] ?? "");
+      }
+    }
+    this.rewrite(view, block, header, rows, block.widths, block.aligns);
     view.focus();
   }
 
@@ -1299,10 +1570,7 @@ class TableWidget extends WidgetType {
       if (!moved && Math.abs(dx) < DRAG_THRESHOLD) return;
       moved = true;
       const ratio = (dx / width) * 100;
-      let left = Math.min(
-        upper,
-        Math.max(minPct, widths[index] + ratio),
-      );
+      let left = Math.min(upper, Math.max(minPct, widths[index] + ratio));
       if (pairTotal - left < minPct) left = pairTotal - minPct;
       if (left < minPct) left = minPct;
       lastLeft = left;
@@ -1341,7 +1609,14 @@ class TableWidget extends WidgetType {
     flushDirtyTables(view);
     const block = this.currentBlock(view);
     if (!block) return;
-    this.rewrite(view, block, [...block.header], block.rows, widths);
+    this.rewrite(
+      view,
+      block,
+      [...block.header],
+      block.rows,
+      widths,
+      block.aligns,
+    );
     view.focus();
   }
 
@@ -1464,6 +1739,8 @@ class TableWidget extends WidgetType {
     const el = document.createElement(tag);
     el.dataset.row = String(row);
     el.dataset.col = String(col);
+    const align = this.aligns[col] ?? null;
+    if (align) el.style.textAlign = align;
     if (this.cells.some((c) => c.active && c.row === row && c.col === col)) {
       el.classList.add("cm-table-cell-active");
     }
@@ -1730,7 +2007,10 @@ class TableWidget extends WidgetType {
    * 左边框之左；悬停放大并点亮该边界的 2px 主色插入线，点击在该边界直插。
    * 单元格手柄 / 「+」的可交互态跟随同一 `data-pe-on`（#1320 症状 B）。
    */
-  private wireBoundaryReveal(wrap: HTMLElement, _boundaries: HTMLElement): void {
+  private wireBoundaryReveal(
+    wrap: HTMLElement,
+    _boundaries: HTMLElement,
+  ): void {
     wrap.addEventListener("mouseenter", () => {
       wrap.dataset.peOn = "1";
     });
@@ -1820,9 +2100,7 @@ class TableWidget extends WidgetType {
       }
     }
     const pctLeft = (col: number): number =>
-      this.widths
-        .slice(0, col)
-        .reduce((a, b) => a + b, 0) * (totalWidth / 100);
+      this.widths.slice(0, col).reduce((a, b) => a + b, 0) * (totalWidth / 100);
 
     for (let col = 0; col <= this.header.length; col += 1) {
       const x =
@@ -1916,11 +2194,7 @@ class TableWidget extends WidgetType {
 
     // 选区存在时浮出表格工具条（Quiet 式）：行内 mark 切换 + 整行/整列删除。
     const selection = this.view ? getCellSelection(this.view) : null;
-    if (
-      selection &&
-      selection.tableIndex === this.tableIndex &&
-      owner
-    ) {
+    if (selection && selection.tableIndex === this.tableIndex && owner) {
       const rect = cellRect(selection);
       const isColumn =
         rect.minRow === -1 &&
@@ -1948,10 +2222,26 @@ class TableWidget extends WidgetType {
         onPress(btn, handler);
         toolbar.appendChild(btn);
       };
-      addBtn("B", "加粗", () => this.applyInlineMark(owner, "**"));
-      addBtn("I", "斜体", () => this.applyInlineMark(owner, "*"));
-      addBtn("S", "删除线", () => this.applyInlineMark(owner, "~~"));
-      addBtn("</>", "行内代码", () => this.applyInlineMark(owner, "`"));
+      addBtn("B", "加粗", () =>
+        this.applyInlineMark(owner, { open: "**", close: "**" }),
+      );
+      addBtn("I", "斜体", () =>
+        this.applyInlineMark(owner, { open: "*", close: "*" }),
+      );
+      addBtn("S", "删除线", () =>
+        this.applyInlineMark(owner, { open: "~~", close: "~~" }),
+      );
+      addBtn("</>", "行内代码", () =>
+        this.applyInlineMark(owner, { open: "`", close: "`" }),
+      );
+      addBtn("U", "下划线", () =>
+        this.applyInlineMark(owner, { open: "<u>", close: "</u>" }),
+      );
+      addBtn("ƒx", "行内公式", () =>
+        this.applyInlineMark(owner, { open: "$", close: "$" }),
+      );
+      addBtn("≡", "列对齐", () => this.cycleColumnAlign(owner));
+      this.addColorButton(toolbar, owner);
       if ((isColumn && this.header.length > 1) || isRow) {
         addBtn(
           "删除",
@@ -1997,12 +2287,17 @@ class TableWidget extends WidgetType {
     // （eq 为真会整块复用 DOM、跳过刷新），而 updateDOM 才会按命中重画单元格。
     if (JSON.stringify(this.hits) !== JSON.stringify(other.hits)) return false;
     // 列宽变化（拖拽提交）同理：eq 为真会跳过 colgroup 刷新。
-    if (JSON.stringify(this.widths) !== JSON.stringify(other.widths)) return false;
+    if (JSON.stringify(this.widths) !== JSON.stringify(other.widths))
+      return false;
+    // 对齐变化（≡ 循环）同理：eq 为真会跳过单元格 text-align 刷新。
+    if (JSON.stringify(this.aligns) !== JSON.stringify(other.aligns))
+      return false;
     this.header = other.header;
     this.rows = other.rows;
     this.cells = other.cells;
     this.hits = other.hits;
     this.widths = other.widths;
+    this.aligns = other.aligns;
     this.from = other.from;
     this.to = other.to;
     return true;
@@ -2068,6 +2363,9 @@ class TableWidget extends WidgetType {
       }
       if (cellEl) {
         cellEl.classList.toggle("cm-table-cell-active", cell.active);
+        const align = this.aligns[cell.col] ?? null;
+        if (align) cellEl.style.textAlign = align;
+        else cellEl.style.removeProperty("text-align");
         const selected =
           selection !== null &&
           selection.tableIndex === this.tableIndex &&
