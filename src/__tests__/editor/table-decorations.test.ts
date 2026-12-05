@@ -617,4 +617,45 @@ describe("renderCellText with hits", () => {
     expect(renderCellText("foo bar")).toBe("foo bar");
     expect(renderCellText("foo bar", [])).toBe("foo bar");
   });
+
+  it("命中落在放行标签内仍精确包裹（槽位偏移已修正）", () => {
+    expect(renderCellText("<u>foo</u>", [{ from: 3, to: 6 }])).toBe(
+      '<u><mark class="cm-search-hit">foo</mark></u>',
+    );
+    expect(renderCellText("x <u>foo</u> bar", [{ from: 5, to: 8 }])).toBe(
+      'x <u><mark class="cm-search-hit">foo</mark></u> bar',
+    );
+  });
+
+  it("命中落在公式内不泄漏私用区码点且公式仍渲染", () => {
+    const m = renderCellText("$x+1$ tail", [{ from: 0, to: 5 }]);
+    expect(m).toContain("katex");
+    expect(m).not.toMatch(/[\uE000-\uE003]/);
+  });
+
+  it("math 关闭时公式内的 script 被转义（XSS 回退分支）", () => {
+    disableCapability("math");
+    try {
+      const out = renderCellText("$<script>x</script>$");
+      expect(out).not.toContain("<script>");
+      expect(out).toContain("&lt;script&gt;");
+    } finally {
+      resetCapabilities();
+    }
+  });
+
+  it("标签 / 公式 / 命中的任意组合都不泄漏私用区槽位码点", () => {
+    const cases = [
+      "<u>foo</u>",
+      '<span class="mdb-color-red">bar</span>',
+      "$x+1$",
+      "x <u>$y$</u> z",
+      '<u>foo</u> $x$ <span class="mdb-color-blue">b</span>',
+    ];
+    for (const c of cases) {
+      expect(
+        renderCellText(c, [{ from: 0, to: Math.min(3, c.length) }]),
+      ).not.toMatch(/[\uE000-\uE003]/);
+    }
+  });
 });

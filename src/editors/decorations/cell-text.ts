@@ -263,6 +263,15 @@ export interface CellHitRange {
   to: number;
 }
 
+/** HTML 实体转义：安全边界，用于所有进入 HTML 的原文（含公式关闭分支的 tex）。 */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 /**
  * 把单元格文本里的行内 markdown 渲染成 HTML。
  *
@@ -271,23 +280,53 @@ export interface CellHitRange {
  * 精确形状：`<u>…</u>`、8 色 `mdb-color-*` span、`$…$` 行内公式。其余 HTML
  * 一律转义。
  *
- * 顺序（D3）：先把放行标签与公式整段槽出 → 转义 → URL 槽 → 强调 → 锚点 →
- * 命中 → **最后**把放行标签与公式换回。公式必须最后换回：tex 里的 `&`、`<`
- * 已在转义步变成实体，且 KaTeX HTML 绝不能过强调正则。
+ * 顺序（D3）：命中先换成私用区占位符（偏移与 `inner` 对齐，必须在槽出前）→
+ * 放行标签与公式整段槽出 → 转义 → URL 槽 → 强调 → 锚点 → 放行标签换回 →
+ * 公式换回 → **最后**把命中占位符换回 `<mark>`。公式必须最后换回：tex 里的
+ * `&`、`<` 已在转义步变成实体，且 KaTeX HTML 绝不能过强调正则。
  *
  * `hits` 给定时，落在文本内的命中子串包裹为 `<mark class="cm-search-hit">`
  * （与正文同一 token 对，见 `searchHighlight.ts`）。命中区间是 `text` 的局部
  * 坐标——调用方负责把文档偏移换算进来（背景 span 包裹会改变起点）。
  */
-export function renderCellText(text: string, hits?: CellHitRange[]): string {
+export function renderCellText(
+  text: string,
+  hits?: CellHitRange[],
+  options?: { skipHitReemit?: boolean },
+): string {
+  const skipHitReemit = options?.skipHitReemit ?? false;
   const background = parseCellBackground(text);
   const inner = background ? background.inner : text;
+
+  // 行内公式是原子结构：先扫出 `inner` 上的公式区间，命中若与公式重叠就整段
+  // 丢弃（公式照常渲染，内部命中不高亮），避免命中抢占 `$…$` 让它漏渲染。
+  const mathRegions: { start: number; end: number }[] = [];
+  const mathScan = new RegExp(CELL_MATH_RE.source, "g");
+  let mathFound: RegExpExecArray | null;
+  while ((mathFound = mathScan.exec(inner)) !== null) {
+    mathRegions.push({
+      start: mathFound.index,
+      end: mathFound.index + mathFound[0].length,
+    });
+    if (mathFound.index === mathScan.lastIndex) mathScan.lastIndex += 1;
+  }
+  const effectiveHits = (hits ?? []).filter((hit) =>
+    mathRegions.every(
+      (region) => hit.to <= region.start || hit.from >= region.end,
+    ),
+  );
+
+  // 命中子串先换成私用区占位符（在转义前，偏移与 `inner` 对齐）。必须在槽出
+  // 标签/公式**之前**注入：`hits` 是 `inner` 的局部坐标，若先槽出，短私用区
+  // 槽位会让标签/公式之后的命中整体错位。
+  const hitSlots: string[] = [];
+  const marked = injectHitSlots(inner, effectiveHits, hitSlots);
 
   // 第 0 步：放行的原始标签与行内公式整段槽出（在转义前）。槽位是私用区码点，
   // 转义与强调都不碰；标签片段在换回时递归渲染其内部内容。
   const tagSlots: string[] = [];
   const mathSlots: string[] = [];
-  const reserved = slotAllowedTags(inner, tagSlots).replace(
+  const reserved = slotAllowedTags(marked, tagSlots).replace(
     new RegExp(CELL_MATH_RE.source, "g"),
     (match, tex: string) => {
       mathSlots.push(tex);
@@ -295,18 +334,8 @@ export function renderCellText(text: string, hits?: CellHitRange[]): string {
     },
   );
 
-  // 命中子串先换成私用区占位符（在转义前，偏移与 `text` 对齐），让第 3 步的
-  // markdown 正则与第 4 步的 URL 槽位都不会把 `<mark>` 当普通文本改写；最后
-  // 一步统一换回标记，标记内的原文在那一刻才转义。
-  const hitSlots: string[] = [];
-  const marked = injectHitSlots(reserved, hits ?? [], hitSlots);
-
   // 第 1 步：转义 HTML 实体——安全边界。占位符是私用区码点，不受影响。
-  const escaped = marked
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  const escaped = escapeHtml(reserved);
 
   // 第 2 步：在任何行内转换之前把链接目标槽出来。强调（`_…_`、`*…*`）不能
   // 改写 URL：`[x](https://a_b_c.com)` 保留字面下划线，路径里的 `*` 不会变成
@@ -341,23 +370,10 @@ export function renderCellText(text: string, hits?: CellHitRange[]): string {
     },
   );
 
-  // 第 5 步：占位符换回命中标记（与正文 `cm-search-hit` 同一类、同一 token 对）。
-  const withHits = anchored.replace(
-    new RegExp(`${HIT_SLOT}(\\d+)${HIT_SLOT}`, "g"),
-    (_match, index: string) => {
-      const raw = hitSlots[Number(index)] ?? "";
-      const escaped = raw
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-      return `<mark class="cm-search-hit">${escaped}</mark>`;
-    },
-  );
-
-  // 第 6 步：放行标签换回。内部内容递归走同一条渲染（`*…*` 等仍被强调），
-  // 标签本身原样进 DOM——`<u>` / `mdb-color-*` 的精确形状不重组。
-  const withTags = withHits.replace(
+  // 第 5 步：放行标签换回。内部内容递归走同一条渲染（`*…*` 等仍被强调），
+  // 标签本身原样进 DOM——`<u>` / `mdb-color-*` 的精确形状不重组。递归必须
+  // `skipHitReemit`：命中占位符属于外层坐标，不能在子串里被提前消费。
+  const withTags = anchored.replace(
     new RegExp(`${TAG_SLOT}(\\d+)${TAG_SLOT}`, "g"),
     (_match, index: string) => {
       const raw = tagSlots[Number(index)] ?? "";
@@ -367,19 +383,36 @@ export function renderCellText(text: string, hits?: CellHitRange[]): string {
       const bodyStart = open[0].length;
       const bodyEnd = raw.length - close.length;
       const body = raw.slice(bodyStart, bodyEnd);
-      return `${open[0]}${renderCellText(body)}${close}`;
+      return `${open[0]}${renderCellText(body, undefined, {
+        skipHitReemit: true,
+      })}${close}`;
     },
   );
 
-  // 第 7 步：行内公式换回。capability 关闭时输出原文 `$…$`（tex 已过转义，
-  // 但 `$` 不是 HTML 元字符，原样拼回即可）；开启时用 `renderMathHtml` 生成
-  // KaTeX HTML，绝不再过任何 markdown 正则。
-  return withTags.replace(
+  // 第 6 步：行内公式换回。capability 关闭时输出原文 `$…$`；开启时用
+  // `renderMathHtml` 生成 KaTeX HTML，绝不再过任何 markdown 正则。公式是原子：
+  // 若命中落在公式内，tex 里会残留 HIT_SLOT 占位符，先剥掉再渲染，避免污染
+  // tex 或泄漏私用区码点。
+  const withMath = withTags.replace(
     new RegExp(`${MATH_SLOT}(\\d+)${MATH_SLOT}`, "g"),
     (_match, index: string) => {
-      const tex = mathSlots[Number(index)] ?? "";
-      if (!isCapabilityEnabled("math")) return `$${tex}$`;
+      const tex = (mathSlots[Number(index)] ?? "").replace(
+        /\uE001\d+\uE001/g,
+        "",
+      );
+      if (!isCapabilityEnabled("math")) return `$${escapeHtml(tex)}$`;
       return renderMathHtml(tex, false);
+    },
+  );
+
+  // 第 7 步：命中占位符**最后**换回标记（与正文 `cm-search-hit` 同一类、同一
+  // token 对）。此时标签与公式都已就位，命中区间不会因槽位长短而错位。
+  if (skipHitReemit) return withMath;
+  return withMath.replace(
+    new RegExp(`${HIT_SLOT}(\\d+)${HIT_SLOT}`, "g"),
+    (_match, index: string) => {
+      const raw = hitSlots[Number(index)] ?? "";
+      return `<mark class="cm-search-hit">${escapeHtml(raw)}</mark>`;
     },
   );
 }
