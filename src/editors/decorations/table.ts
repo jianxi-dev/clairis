@@ -82,6 +82,8 @@ const PIN_RADIUS = 10;
 const MIN_COLUMN_WIDTH = 50;
 /** 拖拽 vs 点击阈值（px）：小于它视为点击，不进入调宽。 */
 const DRAG_THRESHOLD = 2;
+/** 行列条拖拽 vs 点击阈值（px）：小于它视为点击（选中），大于它才移动整列/行。 */
+const BAR_DRAG_THRESHOLD = 4;
 
 interface CellSpan {
   /** `-1` 表示表头行。 */
@@ -573,6 +575,57 @@ export function widthsAfterColumnDelete(
   return recomputed.length === next.length ? recomputed : next;
 }
 
+/**
+ * 把一列从 `from` 移到 `to`（插入语义：先摘出再插到 `to` 位置）。
+ * `to` 会 clamp 到 `[0, count-1]`；`from` 越界时原样返回副本。
+ * 纯函数，不改输入。
+ */
+export function moveArrayItem<T>(items: T[], from: number, to: number): T[] {
+  const count = items.length;
+  if (count === 0) return [...items];
+  if (from < 0 || from >= count) return [...items];
+  const target = Math.min(Math.max(to, 0), count - 1);
+  if (target === from) return [...items];
+  const next = [...items];
+  const [picked] = next.splice(from, 1);
+  next.splice(target, 0, picked!);
+  return next;
+}
+
+/**
+ * 列重排：表头 + 每行同索引单元格 + `widths` / `aligns` 一起移动。
+ * 返回新数组，输入不被改动。
+ */
+export function moveColumnData(
+  header: string[],
+  rows: string[][],
+  widths: number[],
+  aligns: (Align | null)[],
+  from: number,
+  to: number,
+): {
+  header: string[];
+  rows: string[][];
+  widths: number[];
+  aligns: (Align | null)[];
+} {
+  return {
+    header: moveArrayItem(header, from, to),
+    rows: rows.map((row) => moveArrayItem(row, from, to)),
+    widths: moveArrayItem(widths, from, to),
+    aligns: moveArrayItem(aligns, from, to),
+  };
+}
+
+/** 行重排：整行按 `from` → `to` 移动。纯函数，不改输入。 */
+export function moveRows(
+  rows: string[][],
+  from: number,
+  to: number,
+): string[][] {
+  return moveArrayItem(rows, from, to);
+}
+
 /** 把各列权重分配到 100%，带最小占比并保证整数和为 100。 */
 export function distributeColumnWidths(weights: number[]): number[] {
   const count = weights.length;
@@ -683,6 +736,54 @@ interface CellDragState {
 }
 
 const activeCellDrags = new Map<EditorView, CellDragState>();
+
+/**
+ * 行列条拖拽的进行中状态（列 / 行共用一个 map，同时只可能有一个拖拽）。
+ *
+ * 存模块级而不是 widget 里：widget 在 CM6 更新时会被重建，拖拽中重建会让
+ * 绑在旧 DOM 上的监听器失效（同 `activeCellDrags` 的理由）。
+ */
+interface BarDragState {
+  readonly view: EditorView;
+  readonly tableIndex: number;
+  readonly kind: "col" | "row";
+  readonly from: number;
+  readonly startX: number;
+  readonly startY: number;
+  active: boolean;
+  target: number;
+  line: HTMLElement | null;
+  readonly wrap: HTMLElement;
+}
+
+const activeBarDrags = new Map<EditorView, BarDragState>();
+
+/**
+ * 按指针位置求目标插入索引：取最近边界的安全侧。
+ * 列用 `clientX`、行用 `clientY`；`boundaries[i]` 是第 i 列前 / 第 i 行上的边界，
+ * 共 count+1 条。返回 clamp 到 `[0, count]` 的插入位置。
+ */
+function insertionIndexAt(
+  pointer: number,
+  boundaries: readonly number[],
+): number {
+  let best = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < boundaries.length; i += 1) {
+    const dist = Math.abs(pointer - boundaries[i]!);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/** 拖拽中给 wrap 打的标记，供 CSS 显示抓取态。 */
+const BAR_DRAG_CLASS = {
+  col: "cm-table-col-bar-dragging",
+  row: "cm-table-row-bar-dragging",
+} as const;
 
 /**
  * 暂存的单元格文本，按视图再按 `tableIndex:row:col` 存。
@@ -873,6 +974,12 @@ export function tableCellSelectionPainter(): Extension {
       destroy(): void {
         this.unsubscribe();
         activeCellDrags.delete(this.view);
+        const drag = activeBarDrags.get(this.view);
+        if (drag) {
+          drag.line?.remove();
+          drag.wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
+          activeBarDrags.delete(this.view);
+        }
       }
     },
   );
@@ -1962,6 +2069,226 @@ class TableWidget extends WidgetType {
     window.addEventListener("pointercancel", finish);
   }
 
+  /**
+   * 列条拖拽：pointerdown 记录起点，移动超过 `BAR_DRAG_THRESHOLD` 才进入拖拽
+   * （否则松手仍是选中）；拖动中显示竖直插入线，松手按目标索引重排。
+   */
+  startColumnDrag(view: EditorView, from: number, event: PointerEvent): void {
+    this.startBarDrag(view, "col", from, event);
+  }
+
+  /** 行条拖拽：同 `startColumnDrag`，指示线为水平线。 */
+  startRowDrag(view: EditorView, from: number, event: PointerEvent): void {
+    this.startBarDrag(view, "row", from, event);
+  }
+
+  private startBarDrag(
+    view: EditorView,
+    kind: "col" | "row",
+    from: number,
+    event: PointerEvent,
+  ): void {
+    if (activeBarDrags.has(view)) return;
+    flushDirtyTables(view);
+    view.dom.querySelector<HTMLElement>(".cm-table-cell-input")?.blur();
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const wrap =
+      this.wrapEl?.isConnected === true
+        ? this.wrapEl
+        : view.dom.querySelector<HTMLElement>(
+            `.cm-table-wrap[data-table-index="${this.tableIndex}"]`,
+          );
+    const table = wrap?.querySelector<HTMLTableElement>("table.cm-table");
+    if (!wrap || !table) return;
+
+    const count = kind === "col" ? block.header.length : block.rows.length;
+    if (from < 0 || from >= count) return;
+
+    const tableRect = table.getBoundingClientRect();
+    const boundaries: number[] = [];
+    if (kind === "col") {
+      const head = table.rows[0];
+      for (let col = 0; col <= count; col += 1) {
+        if (col === 0) boundaries.push(tableRect.left);
+        else if (col === count) boundaries.push(tableRect.right);
+        else {
+          const cell = head?.cells[col];
+          boundaries.push(
+            cell ? cell.getBoundingClientRect().left : tableRect.left,
+          );
+        }
+      }
+    } else {
+      for (let r = 0; r <= count; r += 1) {
+        if (r === count) boundaries.push(tableRect.bottom);
+        else {
+          const tr = table.rows[r + 1];
+          boundaries.push(
+            tr ? tr.getBoundingClientRect().top : tableRect.top,
+          );
+        }
+      }
+    }
+
+    const wrapRect = wrap.getBoundingClientRect();
+    const originX = tableRect.left - wrapRect.left;
+    const originY = tableRect.top - wrapRect.top;
+
+    const line = document.createElement("div");
+    line.className =
+      kind === "col"
+        ? "cm-table-drop-line cm-table-drop-line-col"
+        : "cm-table-drop-line cm-table-drop-line-row";
+    line.style.position = "absolute";
+    line.style.pointerEvents = "none";
+    line.style.zIndex = "8";
+    line.style.opacity = "0";
+
+    const state: BarDragState = {
+      view,
+      tableIndex: this.tableIndex,
+      kind,
+      from,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      target: from,
+      line: null,
+      wrap,
+    };
+
+    const placeLine = (target: number): void => {
+      if (!line.isConnected) return;
+      const clamped = Math.min(Math.max(target, 0), count);
+      if (kind === "col") {
+        const x =
+          clamped === 0
+            ? 0
+            : clamped === count
+              ? tableRect.width
+              : (boundaries[clamped]! - tableRect.left);
+        line.style.left = `${originX + x}px`;
+        line.style.top = `${originY}px`;
+        line.style.width = "2px";
+        line.style.height = `${tableRect.height}px`;
+      } else {
+        const y =
+          clamped === count
+            ? tableRect.height
+            : (boundaries[clamped]! - tableRect.top);
+        line.style.left = `${originX}px`;
+        line.style.top = `${originY + y}px`;
+        line.style.width = `${tableRect.width}px`;
+        line.style.height = "2px";
+      }
+    };
+
+    const clearLine = (): void => {
+      line.remove();
+      wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
+    };
+
+    const onMove = (moveEvent: PointerEvent): void => {
+      const dx = moveEvent.clientX - state.startX;
+      const dy = moveEvent.clientY - state.startY;
+      const travelled =
+        kind === "col" ? Math.abs(dx) : Math.abs(dy);
+      if (!state.active && travelled < BAR_DRAG_THRESHOLD) return;
+      if (!state.active) {
+        state.active = true;
+        state.line = line;
+        wrap.appendChild(line);
+        wrap.classList.add(BAR_DRAG_CLASS[kind]);
+        line.style.opacity = "1";
+      }
+      const pointer =
+        kind === "col" ? moveEvent.clientX : moveEvent.clientY;
+      state.target = insertionIndexAt(pointer, boundaries);
+      placeLine(state.target);
+    };
+
+    const finish = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+      view.dom.removeEventListener("keydown", onKey, true);
+      const wasActive = state.active;
+      const target = state.target;
+      activeBarDrags.delete(view);
+      clearLine();
+      if (!wasActive) {
+        if (kind === "col") this.selectColumnFor(view, from);
+        else this.selectRowFor(view, from);
+        return;
+      }
+      if (kind === "col") this.commitColumnMove(view, from, target);
+      else this.commitRowMove(view, from, target);
+    };
+
+    const cancel = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+      view.dom.removeEventListener("keydown", onKey, true);
+      activeBarDrags.delete(view);
+      clearLine();
+    };
+
+    const onKey = (keyEvent: KeyboardEvent): void => {
+      if (keyEvent.key !== "Escape") return;
+      keyEvent.preventDefault();
+      keyEvent.stopPropagation();
+      cancel();
+    };
+
+    activeBarDrags.set(view, state);
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+    view.dom.addEventListener("keydown", onKey, true);
+  }
+
+  private commitColumnMove(view: EditorView, from: number, to: number): void {
+    flushDirtyTables(view);
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const moved = moveColumnData(
+      block.header,
+      block.rows,
+      block.widths,
+      block.aligns,
+      from,
+      to,
+    );
+    this.rewrite(
+      view,
+      block,
+      moved.header,
+      moved.rows,
+      moved.widths,
+      moved.aligns,
+    );
+    view.focus();
+  }
+
+  private commitRowMove(view: EditorView, from: number, to: number): void {
+    flushDirtyTables(view);
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const rows = moveRows(block.rows, from, to);
+    this.rewrite(
+      view,
+      block,
+      [...block.header],
+      rows,
+      block.widths,
+      block.aligns,
+    );
+    view.focus();
+  }
+
   /** 一个事务写回列宽（重写注释行 + 表格）。 */
   private commitWidths(view: EditorView, widths: number[]): void {
     flushDirtyTables(view);
@@ -2561,7 +2888,8 @@ class TableWidget extends WidgetType {
       bar.style.height = "6px";
       bar.style.zIndex = "5";
       container.appendChild(bar);
-      if (owner) onPress(bar, () => this.selectColumnFor(owner, col));
+      if (owner)
+        onPress(bar, (event) => this.startColumnDrag(owner, col, event));
     }
     for (let r = 0; r < this.rows.length; r += 1) {
       const top = rowY[r] ?? ((r + 1) / (this.rows.length + 1)) * totalHeight;
@@ -2581,7 +2909,7 @@ class TableWidget extends WidgetType {
       bar.style.height = `${height}px`;
       bar.style.zIndex = "5";
       container.appendChild(bar);
-      if (owner) onPress(bar, () => this.selectRowFor(owner, r));
+      if (owner) onPress(bar, (event) => this.startRowDrag(owner, r, event));
     }
 
     // 选区存在时浮出表格工具条（Quiet 式）：行内 mark 切换 + 整行/整列删除。
@@ -2785,6 +3113,12 @@ class TableWidget extends WidgetType {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.resizing = false;
+    const drag = this.view ? activeBarDrags.get(this.view) : undefined;
+    if (drag && drag.tableIndex === this.tableIndex) {
+      drag.line?.remove();
+      drag.wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
+      activeBarDrags.delete(this.view!);
+    }
     if (!this.view) return;
     // widget 正在消失（表格被删，或视图拆除）。flush 任何暂存单元格，让编辑
     // 永不因重建而丢失（#433）。

@@ -2871,6 +2871,18 @@ html[data-tab-drag="true"] body * {
   background: var(--app-accent-soft);
 }
 
+/* 行列条拖拽的目标插入线：2px 主色，贯穿表格；拖动中由 table.ts 内联定位。 */
+.cm-table-drop-line {
+  background: var(--app-accent);
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+.cm-table-col-bar-dragging,
+.cm-table-row-bar-dragging {
+  cursor: grabbing;
+}
+
 /* 列宽拖拽热区：内部列边界两侧共 10px，与插入手柄空间分离。 */
 .cm-table-resize {
   position: absolute;

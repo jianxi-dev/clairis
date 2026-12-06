@@ -395,3 +395,156 @@ test("R-7 默认列宽按最少行数优化：长列更宽、总高下降、零�
   );
   expect(restored.docScrollWidth).toBeLessThanOrEqual(restored.docClientWidth);
 });
+
+test("R-8 拖列条移动整列：列序 / widths / 对齐同步，一步 undo（#2149）", async ({
+  page,
+}) => {
+  const path = "/tmp/table-refine-col-drag.md";
+  const doc = [
+    "| A | B | C |",
+    "| :--- | --- | ---: |",
+    "| 1 | 2 | 3 |",
+    "| 4 | 5 | 6 |",
+  ].join("\n");
+  await openTableDoc(page, path, doc);
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const before = await readSource(page);
+  const headerBefore = await table.locator("thead th").allTextContents();
+  expect(headerBefore).toEqual(["A", "B", "C"]);
+
+  // 拖列条 0 到「第 2 列之后」的边界（即整列 0 → 2）。
+  const bar = page.locator('.cm-table-col-bar[data-col="0"]');
+  const barBox = (await bar.boundingBox())!;
+  const target = await page.evaluate(
+    () =>
+      document.querySelector("table.cm-table thead tr")!.cells[2].getBoundingClientRect()
+        .right,
+  );
+  await page.mouse.move(
+    barBox.x + barBox.width / 2,
+    barBox.y + barBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(target, barBox.y + barBox.height / 2, { steps: 8 });
+  await expect(page.locator(".cm-table-drop-line-col")).toHaveCount(1);
+  await page.mouse.up();
+
+  await expect
+    .poll(async () => table.locator("thead th").allTextContents())
+    .toEqual(["B", "C", "A"]);
+  const bodyFirst = await table.locator("tbody tr").first().locator("td").allTextContents();
+  expect(bodyFirst).toEqual(["2", "3", "1"]);
+  const bodyLast = await table.locator("tbody tr").last().locator("td").allTextContents();
+  expect(bodyLast).toEqual(["5", "6", "4"]);
+
+  // widths 注释与对齐随列移动：A(40) → 末位、左对齐跟随 A。
+  const after = await readSource(page);
+  const lines = after.split("\n");
+  expect(lines[0]).toBe("<!-- table-widths: 33,33,34 -->");
+  expect(lines[1]).toBe("| B | C | A |");
+  expect(lines[2]).toBe("| --- | ---: | :--- |");
+  expect(lines[3]).toBe("| 2 | 3 | 1 |");
+  expect(lines[4]).toBe("| 5 | 6 | 4 |");
+
+  // 一步 undo 还原。
+  await page.keyboard.press("Control+Z");
+  await expect.poll(async () => readSource(page)).toBe(before);
+  await expect
+    .poll(async () => table.locator("thead th").allTextContents())
+    .toEqual(["A", "B", "C"]);
+});
+
+test("R-8 拖列条小于阈值仍是选中（不移动）", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-refine-col-click.md",
+    "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |",
+  );
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const before = await readSource(page);
+  const bar = page.locator('.cm-table-col-bar[data-col="0"]');
+  const barBox = (await bar.boundingBox())!;
+  await page.mouse.move(
+    barBox.x + barBox.width / 2,
+    barBox.y + barBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    barBox.x + barBox.width / 2 + 2,
+    barBox.y + barBox.height / 2,
+    { steps: 2 },
+  );
+  await page.mouse.up();
+
+  await expect(page.locator(".cm-table-drop-line-col")).toHaveCount(0);
+  await expect
+    .poll(async () => readSource(page))
+    .toBe(before);
+  await expect(page.locator("th[data-col='0'], td[data-col='0']")).toHaveCount(3);
+  for (const cell of await page.locator("th[data-col='0'], td[data-col='0']").all()) {
+    await expect(cell).toHaveClass(/cm-table-cell-selected/);
+  }
+});
+
+test("R-8 拖行条移动整行，一步 undo；零滚动条（#2149）", async ({ page }) => {
+  const path = "/tmp/table-refine-row-drag.md";
+  const doc = [
+    "| A | B | C |",
+    "| --- | --- | --- |",
+    "| 1 | 2 | 3 |",
+    "| 4 | 5 | 6 |",
+    "| 7 | 8 | 9 |",
+  ].join("\n");
+  await openTableDoc(page, path, doc);
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const before = await readSource(page);
+  const bar = page.locator('.cm-table-row-bar[data-row="0"]');
+  const barBox = (await bar.boundingBox())!;
+  const target = await page.evaluate(() => {
+    const rows = document.querySelectorAll("table.cm-table tbody tr");
+    return rows[2].getBoundingClientRect().bottom;
+  });
+  await page.mouse.move(
+    barBox.x + barBox.width / 2,
+    barBox.y + barBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(barBox.x + barBox.width / 2, target, { steps: 8 });
+  await expect(page.locator(".cm-table-drop-line-row")).toHaveCount(1);
+  await page.mouse.up();
+
+  await expect
+    .poll(async () => table.locator("tbody tr").first().locator("td").allTextContents())
+    .toEqual(["4", "5", "6"]);
+  const lastRow = await table.locator("tbody tr").last().locator("td").allTextContents();
+  expect(lastRow).toEqual(["1", "2", "3"]);
+  const after = await readSource(page);
+  expect(after).toContain("| 4 | 5 | 6 |");
+  expect(after).toContain("| 1 | 2 | 3 |");
+
+  await page.keyboard.press("Control+Z");
+  await expect.poll(async () => readSource(page)).toBe(before);
+
+  const overflow = await page.evaluate(() => ({
+    wrapScrollWidth: document.querySelector(".cm-table-wrap")!.scrollWidth,
+    wrapClientWidth: document.querySelector(".cm-table-wrap")!.clientWidth,
+    docScrollWidth: document.documentElement.scrollWidth,
+    docClientWidth: document.documentElement.clientWidth,
+  }));
+  expect(overflow.wrapScrollWidth).toBeLessThanOrEqual(overflow.wrapClientWidth);
+  expect(overflow.docScrollWidth).toBeLessThanOrEqual(overflow.docClientWidth);
+});
