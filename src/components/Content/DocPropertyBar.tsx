@@ -1695,7 +1695,7 @@ function TagsValue({
         const name = String(tag);
         return (
           <span
-            className={`dpb-tag${selected ? " dpb-node-selected" : ""}`}
+            className={`dpb-tag dpb-hash-color${selected ? " dpb-node-selected" : ""}`}
             key={`${name}-${i}`}
             data-color={tagColor(name)}
           >
@@ -2127,9 +2127,15 @@ function OptionMenu({
               className={`dpb-menu-row${i === activeSel ? " dpb-menu-row-cur" : ""}${on ? " dpb-option-on" : ""}`}
               data-testid={`${testId}-row`}
               data-value={opt}
+              data-color={tagColor(opt)}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onPickRow(opt)}
             >
+              <span
+                className="dpb-menu-swatch dpb-hash-color"
+                data-color={tagColor(opt)}
+                aria-hidden="true"
+              />
               <span className="dpb-menu-ico">
                 {on ? (multiple ? "✓" : "●") : ""}
               </span>
@@ -2239,8 +2245,9 @@ function MultiselectEditor({ field, onCommit }: EditorProps) {
   const renderChips = () =>
     items.map((item, i) => (
       <span
-        className="dpb-opt-chip"
+        className="dpb-opt-chip dpb-hash-color"
         key={`${item}-${i}`}
+        data-color={tagColor(item)}
         data-chip-index={i}
         onPointerDown={reorder(i)}
       >
@@ -2446,7 +2453,7 @@ function TagEditor({
         />
       ) : (
         <span
-          className={`dpb-tag${selected ? " dpb-node-selected" : ""}`}
+          className={`dpb-tag dpb-hash-color${selected ? " dpb-node-selected" : ""}`}
           key={`${tag}-${i}`}
           data-color={tagColor(tag)}
           data-chip-index={i}
@@ -2621,10 +2628,37 @@ function SelectEditor({
     });
   };
 
+  // 值胶囊按名哈希着色（P-3 / D5）：空值不渲染彩色胶囊，只留空白。
+  const selectValue = toListValue(field.value)[0] ?? "";
+
   return (
     <span className="dpb-select" ref={wrapRef}>
       <span className="dpb-value-slot" ref={slotRef}>
-        <ValueView field={field} editable={editable} onStartEdit={openMenu} />
+        {selectValue ? (
+          <span
+            className="dpb-select-value dpb-hash-color"
+            data-testid="dpb-value"
+            data-color={tagColor(selectValue)}
+            title={selectValue}
+            role={editable ? "button" : undefined}
+            tabIndex={editable ? 0 : undefined}
+            onClick={editable ? openMenu : undefined}
+            onKeyDown={
+              editable
+                ? (e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openMenu();
+                    }
+                  }
+                : undefined
+            }
+          >
+            {selectValue}
+          </span>
+        ) : (
+          <ValueView field={field} editable={editable} onStartEdit={openMenu} />
+        )}
       </span>
       <span className="dpb-select-caret" aria-hidden="true">
         ▾
