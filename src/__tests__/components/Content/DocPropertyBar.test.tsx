@@ -26,6 +26,7 @@ import { useDocPropertyPanelStore } from "../../../stores/docPropertyPanel";
 import { useEditorStore } from "../../../stores/editorStore";
 import { useStore } from "../../../stores/index";
 import { writeDocFieldTypes } from "../../../lib/docFieldTypes";
+import { tagColor } from "../../../lib/frontmatter";
 
 const DOC = `---
 title: 属性面板
@@ -1364,6 +1365,153 @@ describe("DocPropertyBar 链接与联系类型（#2185）", () => {
     fireEvent.click(link);
     expect(
       container.querySelector('[data-key="mail"] [data-testid="dpb-input"]'),
+    ).toBeNull();
+  });
+});
+
+const OPTION_SELECT_DOC = `---
+title: 单选配色
+category: 草稿
+---
+
+# 正文
+`;
+
+const OPTION_SELECT_OTHER_DOC = `---
+title: 单选配色（他页签）
+category: 已发布
+---
+
+# 正文
+`;
+
+const OPTION_MULTISELECT_DOC = `---
+title: 多选配色
+checks:
+  - 甲
+  - 丁
+  - 戊
+---
+
+# 正文
+`;
+
+describe("DocPropertyBar 选项值稳定哈希配色（#2186）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+    useEditorStore.getState().setConfig({ propAliasMap: undefined });
+  });
+
+  it("单选值胶囊带 data-color = tagColor(值)，空值不渲染彩色胶囊", () => {
+    const { container, rerender } = render(
+      <DocPropertyBar content={OPTION_SELECT_DOC} mode="edit" />,
+    );
+    const chip = container.querySelector(
+      '[data-key="category"] .dpb-select-value',
+    )!;
+    expect(chip).not.toBeNull();
+    expect(chip.getAttribute("data-color")).toBe(String(tagColor("草稿")));
+    expect(chip.getAttribute("data-testid")).toBe("dpb-value");
+    expect(chip.textContent).toBe("草稿");
+
+    rerender(
+      <DocPropertyBar
+        content={OPTION_SELECT_DOC.replace("category: 草稿", "category:")}
+        mode="edit"
+      />,
+    );
+    expect(
+      container.querySelector('[data-key="category"] .dpb-select-value'),
+    ).toBeNull();
+  });
+
+  it("选项菜单行与值胶囊同 data-color", () => {
+    const otherId = useStore.getState().openFileSkeleton(
+      "/Users/test/opt-other.md",
+    );
+    useStore.getState().updateTabContent(
+      otherId,
+      OPTION_SELECT_OTHER_DOC,
+    );
+    const { container } = render(
+      <DocPropertyBar content={OPTION_SELECT_DOC} mode="edit" />,
+    );
+    const row = container.querySelector('[data-key="category"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
+    const menuRows = document.querySelectorAll(
+      '[data-testid="dpb-select-menu-row"]',
+    );
+    expect(menuRows).toHaveLength(2);
+    const byValue = new Map<string, string>();
+    for (const el of Array.from(menuRows)) {
+      byValue.set(
+        el.getAttribute("data-value")!,
+        el.getAttribute("data-color")!,
+      );
+    }
+    expect(byValue.get("草稿")).toBe(String(tagColor("草稿")));
+    expect(byValue.get("已发布")).toBe(String(tagColor("已发布")));
+    expect(byValue.get("草稿")).toBe(
+      container
+        .querySelector('[data-key="category"] .dpb-select-value')!
+        .getAttribute("data-color"),
+    );
+  });
+
+  it("多选值胶囊带 data-color；删除中间项后其余胶囊颜色不变", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { checks: "multiselect" },
+    });
+    const dispatchRef = mountWithDispatch();
+    const { container, rerender } = render(
+      <DocPropertyBar content={OPTION_MULTISELECT_DOC} mode="edit" />,
+    );
+    const chipsOf = () =>
+      Array.from(
+        container.querySelectorAll('[data-key="checks"] .dpb-opt-chip'),
+      );
+    const before = chipsOf().map((el) => ({
+      text: el.textContent!.replace("×", ""),
+      color: el.getAttribute("data-color"),
+    }));
+    expect(before.map((c) => c.text)).toEqual(["甲", "丁", "戊"]);
+    for (const c of before) {
+      expect(c.color).toBe(String(tagColor(c.text)));
+    }
+
+    const middle = chipsOf()[1];
+    expect(middle.textContent).toContain("丁");
+    fireEvent.click(
+      middle.querySelector('[data-testid="dpb-opt-chip-x"]')!,
+    );
+    expect(dispatchRef.current).toHaveLength(1);
+    const nextDoc = OPTION_MULTISELECT_DOC.replace("  - 丁\n", "");
+    rerender(<DocPropertyBar content={nextDoc} mode="edit" />);
+    const after = chipsOf().map((el) => ({
+      text: el.textContent!.replace("×", ""),
+      color: el.getAttribute("data-color"),
+    }));
+    expect(after.map((c) => c.text)).toEqual(["甲", "戊"]);
+    expect(after.map((c) => c.color)).toEqual(
+      before.filter((c) => c.text !== "丁").map((c) => c.color),
+    );
+  });
+
+  it("无手工改色入口：值区与菜单均无颜色选择控件", () => {
+    const { container } = render(
+      <DocPropertyBar content={OPTION_SELECT_DOC} mode="edit" />,
+    );
+    fireEvent.click(
+      container.querySelector('[data-key="category"] [data-testid="dpb-value"]')!,
+    );
+    expect(
+      document.querySelector('input[type="color"]'),
+    ).toBeNull();
+    expect(
+      document.querySelector('[data-testid*="color"]'),
     ).toBeNull();
   });
 });

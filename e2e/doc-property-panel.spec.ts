@@ -6053,6 +6053,99 @@ test("#1316 下拉选项不新增持久化键与设置项", async ({ page }) => 
   await dpbRecord(page, "1316", "06-no-persist");
 });
 
+test("#2186 单选：值胶囊与选项菜单行同 data-color，且等于 tagColor(值)", async ({
+  page,
+}) => {
+  await openSelectPair(page);
+  await setMode(page, "edit");
+  const row = panel(page, "A").locator('[data-key="category"]');
+  const chip = row.locator(".dpb-select-value");
+  await expect(chip).toHaveCount(1);
+  expect(Number(await chip.getAttribute("data-color"))).toBe(tagColor("草稿"));
+  await dpbRecord(page, "2186", "01-select-chip-color");
+
+  await row.locator('[data-testid="dpb-value"]').click();
+  const menu = page.locator('[data-testid="dpb-select-menu"]');
+  await expect(menu).toBeVisible();
+  const rows = menu.locator('[data-testid="dpb-select-menu-row"]');
+  await expect(rows).toHaveCount(2);
+  for (const value of ["草稿", "已发布"]) {
+    const rowMenu = menu.locator(
+      `[data-testid="dpb-select-menu-row"][data-value="${value}"]`,
+    );
+    expect(Number(await rowMenu.getAttribute("data-color"))).toBe(
+      tagColor(value),
+    );
+  }
+  // 菜单行与值胶囊色索引差异严格为 0。
+  expect(await menu.locator('[data-value="草稿"]').getAttribute("data-color")).toBe(
+    await chip.getAttribute("data-color"),
+  );
+  await dpbRecord(page, "2186", "02-menu-row-same-color");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+});
+
+test("#2186 多选：删除中间项后其余胶囊 data-color 不变", async ({ page }) => {
+  const doc = `---\ntitle: 多选配色\nchecks:\n  - 甲\n  - 丁\n  - 戊\n---\n\n# 正文\n`;
+  await openDoc(page, doc, "/Users/test/opt-ms.md");
+  await setMode(page, "edit");
+  const row = panel(page, "A").locator('[data-key="checks"]');
+  await row.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="multiselect"]')
+    .click();
+
+  const chips = row.locator(".dpb-opt-chip");
+  await expect(chips).toHaveCount(3);
+  const readColors = async () => {
+    const out: Array<{ text: string; color: string }> = [];
+    const n = await chips.count();
+    for (let i = 0; i < n; i++) {
+      const el = chips.nth(i);
+      out.push({
+        text: (await el.locator(".dpb-opt-chip-text").textContent()) ?? "",
+        color: (await el.getAttribute("data-color")) ?? "",
+      });
+    }
+    return out;
+  };
+  const before = await readColors();
+  expect(before.map((c) => c.text)).toEqual(["甲", "丁", "戊"]);
+  for (const c of before) {
+    expect(Number(c.color)).toBe(tagColor(c.text));
+  }
+  await dpbRecord(page, "2186", "03-ms-chips-color");
+
+  await chips.nth(1).locator('[data-testid="dpb-opt-chip-x"]').click();
+  await expect(chips).toHaveCount(2);
+  const after = await readColors();
+  expect(after.map((c) => c.text)).toEqual(["甲", "戊"]);
+  // 颜色变化数严格为 0：剩余项与删除前同名同色。
+  const beforeByName = new Map(before.map((c) => [c.text, c.color]));
+  for (const c of after) {
+    expect(c.color).toBe(beforeByName.get(c.text));
+  }
+  await dpbRecord(page, "2186", "04-ms-delete-middle-stable");
+});
+
+test("#2186 无手工改色入口：单选 / 多选值区与菜单均无颜色控件", async ({
+  page,
+}) => {
+  await openDoc(page, SELECT_A_DOC, "/Users/test/select-a.md");
+  await setMode(page, "edit");
+  const row = panel(page, "A").locator('[data-key="category"]');
+  await row.locator('[data-testid="dpb-value"]').click();
+  await expect(
+    page.locator('[data-testid="dpb-select-menu"] input[type="color"]'),
+  ).toHaveCount(0);
+  await expect(
+    page.locator('[data-testid="dpb-select-menu"] [data-testid*="color"]'),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await dpbRecord(page, "2186", "05-no-manual-color");
+});
+
 /** 真实主题切换：悬停状态栏主题入口 → 选目标项（与 app.spec.ts 同路径）。 */
 async function switchTheme(page: Page, target: "light" | "dark" | "warm") {
   await revealStatusBar(page);
