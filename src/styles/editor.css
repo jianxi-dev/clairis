@@ -2883,6 +2883,13 @@ html[data-tab-drag="true"] body * {
   cursor: grabbing;
 }
 
+/* 拖拽中整表（含单元格）都是抓取手：单元格的 `cursor: text` 会盖掉条上的
+   grabbing，指针一移到单元格就变回文字光标。wrap 的 data 标记统一压住。 */
+.cm-table-wrap[data-bar-dragging] table.cm-table,
+.cm-table-wrap[data-bar-dragging] table.cm-table * {
+  cursor: grabbing !important;
+}
+
 /* 列宽拖拽热区：内部列边界两侧共 10px，与插入手柄空间分离。 */
 .cm-table-resize {
   position: absolute;
@@ -2995,45 +3002,60 @@ html[data-tab-drag="true"] body * {
     var(--app-surface);
 }
 
-/* T 文字色：编辑态单元格内 `mdb-color-*` span 着色。色值与预览
- * reader.css 同源，深色覆盖只列 reader 里真正改过的 5 色（黄/青/灰沿用亮色）。 */
-.cm-table-cell-text .mdb-color-red {
+/* T 文字色：单元格内 `mdb-color-*` span 着色。色值与预览 reader.css 同源，
+   深色覆盖只列 reader 里真正改过的 5 色（黄/青/灰沿用亮色）。
+   选择器同时覆盖显示态 `.cm-table-cell-text` 与编辑态 `.cm-table-cell-input`：
+   工具条选色时编辑层就地重绘，颜色必须立刻可见（#2181）。 */
+.cm-table-cell-text .mdb-color-red,
+.cm-table-cell-input .mdb-color-red {
   color: #cf222e;
 }
-.cm-table-cell-text .mdb-color-orange {
+.cm-table-cell-text .mdb-color-orange,
+.cm-table-cell-input .mdb-color-orange {
   color: #9a6700;
 }
-.cm-table-cell-text .mdb-color-yellow {
+.cm-table-cell-text .mdb-color-yellow,
+.cm-table-cell-input .mdb-color-yellow {
   color: #f0b622;
 }
-.cm-table-cell-text .mdb-color-green {
+.cm-table-cell-text .mdb-color-green,
+.cm-table-cell-input .mdb-color-green {
   color: #1a7f37;
 }
-.cm-table-cell-text .mdb-color-cyan {
+.cm-table-cell-text .mdb-color-cyan,
+.cm-table-cell-input .mdb-color-cyan {
   color: #20b2aa;
 }
-.cm-table-cell-text .mdb-color-blue {
+.cm-table-cell-text .mdb-color-blue,
+.cm-table-cell-input .mdb-color-blue {
   color: #4f5ad1;
 }
-.cm-table-cell-text .mdb-color-purple {
+.cm-table-cell-text .mdb-color-purple,
+.cm-table-cell-input .mdb-color-purple {
   color: #7a4f9d;
 }
-.cm-table-cell-text .mdb-color-gray {
+.cm-table-cell-text .mdb-color-gray,
+.cm-table-cell-input .mdb-color-gray {
   color: #8b8f96;
 }
-.dark .cm-table-cell-text .mdb-color-red {
+.dark .cm-table-cell-text .mdb-color-red,
+.dark .cm-table-cell-input .mdb-color-red {
   color: #f0616d;
 }
-.dark .cm-table-cell-text .mdb-color-orange {
+.dark .cm-table-cell-text .mdb-color-orange,
+.dark .cm-table-cell-input .mdb-color-orange {
   color: #e3b341;
 }
-.dark .cm-table-cell-text .mdb-color-green {
+.dark .cm-table-cell-text .mdb-color-green,
+.dark .cm-table-cell-input .mdb-color-green {
   color: #3fb950;
 }
-.dark .cm-table-cell-text .mdb-color-blue {
+.dark .cm-table-cell-text .mdb-color-blue,
+.dark .cm-table-cell-input .mdb-color-blue {
   color: #7b86ea;
 }
-.dark .cm-table-cell-text .mdb-color-purple {
+.dark .cm-table-cell-text .mdb-color-purple,
+.dark .cm-table-cell-input .mdb-color-purple {
   color: #a371f7;
 }
 
