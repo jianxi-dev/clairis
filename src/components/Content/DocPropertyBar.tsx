@@ -12,8 +12,16 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import { activateLocalContext } from "../../lib/shortcuts";
 import { joinStemExt, splitStemExt, stripDocExt } from "../../lib/pathName";
+import {
+  fileBaseName,
+  fileDirName,
+  resolveFilePath,
+  toRelativePath,
+} from "../../lib/fileFieldPaths";
 import type { EditorMode } from "../../types";
 import {
   isManagedDateKey,
@@ -2001,6 +2009,156 @@ function LinkListEditor({ field, onCommit }: EditorProps) {
   );
 }
 
+/** 文件 chip：图标 + 文件名（basename）；title 暴露完整存储值。 */
+function FileChip({
+  value,
+  editable,
+  onOpen,
+  onRemove,
+}: {
+  value: string;
+  editable: boolean;
+  onOpen: (value: string) => void;
+  onRemove?: (value: string) => void;
+}) {
+  return (
+    <span className="dpb-file-chip">
+      <button
+        type="button"
+        className="dpb-file-chip-main"
+        data-testid="dpb-file-chip"
+        title={value}
+        onClick={() => onOpen(value)}
+      >
+        <Icon name="file" size={14} />
+        <span className="dpb-file-chip-name">{fileBaseName(value)}</span>
+      </button>
+      {editable && onRemove && (
+        <button
+          type="button"
+          className="dpb-chip-x"
+          data-testid="dpb-file-chip-x"
+          aria-label={`移除 ${fileBaseName(value)}`}
+          onClick={() => onRemove(value)}
+        >
+          ×
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** 只读文件值（预览态）：chip 可点开，无移除、无添加。 */
+function FilesValue({
+  field,
+  onOpen,
+}: {
+  field: FrontmatterField;
+  onOpen: (value: string) => void;
+}) {
+  const items = toListValue(field.value);
+  if (items.length === 0) {
+    return <ValueView field={field} />;
+  }
+  return (
+    <span className="dpb-filelist">
+      {items.map((item, i) => (
+        <FileChip
+          key={`${item}-${i}`}
+          value={item}
+          editable={false}
+          onOpen={onOpen}
+        />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * 文件和媒体值编辑（file）：单击值区弹系统文件框，多选写入字符串数组。
+ *
+ * 存储口径：文档有绝对路径时存相对文档目录的 POSIX 路径，否则存原样返回值；
+ * 打开时再解析回绝对路径。不做附件复制 / 缩略图（D4）。
+ */
+function FileField({
+  field,
+  editable,
+  docPath,
+  onCommit,
+}: EditorProps & { editable: boolean; docPath: string }) {
+  const items = toListValue(field.value);
+
+  const openFile = async (value: string) => {
+    if (/^https?:\/\//i.test(value)) {
+      await navigator.clipboard?.writeText(value).catch(() => undefined);
+      return;
+    }
+    try {
+      const path = resolveFilePath(value, docPath);
+      const result = await invoke<{ content: string; path: string }>(
+        "open_file_direct",
+        { path },
+      );
+      useStore.getState().openFile(result.path, result.content);
+    } catch (e) {
+      log.warn("DocPropertyBar", "打开文件失败", e);
+    }
+  };
+
+  const pick = async () => {
+    let picked: string | string[] | null;
+    try {
+      picked = await open({
+        multiple: true,
+        directory: false,
+        title: "选择文件",
+      });
+    } catch (e) {
+      log.warn("DocPropertyBar", "打开文件选择框失败", e);
+      return;
+    }
+    if (picked === null) return;
+    const paths = (Array.isArray(picked) ? picked : [picked]).filter(
+      (p): p is string => typeof p === "string" && p !== "",
+    );
+    if (paths.length === 0) return;
+    const normalized = paths.map((p) =>
+      docPath ? toRelativePath(p, fileDirName(docPath)) : p,
+    );
+    const merged = dedupeValues([...items, ...normalized]);
+    if (merged.length === items.length) return;
+    onCommit(field.key, merged);
+  };
+
+  if (!editable) {
+    return <FilesValue field={field} onOpen={openFile} />;
+  }
+
+  return (
+    <span className="dpb-filelist" data-dpb-chips>
+      {items.map((item, i) => (
+        <FileChip
+          key={`${item}-${i}`}
+          value={item}
+          editable
+          onOpen={openFile}
+          onRemove={(v) => onCommit(field.key, items.filter((x) => x !== v))}
+        />
+      ))}
+      <button
+        type="button"
+        className="dpb-file-add"
+        data-testid="dpb-file-add"
+        title="选择文件"
+        onClick={pick}
+      >
+        <Icon name="plus" size={14} />
+        添加文件
+      </button>
+    </span>
+  );
+}
+
 interface OptionMenuProps {
   anchor: { x: number; y: number } | null;
   options: string[];
@@ -2685,8 +2843,9 @@ function SelectEditor({
 function FieldValue({
   field,
   editable,
+  docPath = "",
   onCommit,
-}: EditorProps & { editable: boolean }) {
+}: EditorProps & { editable: boolean; docPath?: string }) {
   // 托管日期键在组件内部强制只读：调用点漏传 editable 也不漂移（P-6）。
   const effectiveEditable = editable && !isManagedDateKey(field.key);
   if (
@@ -2695,6 +2854,16 @@ function FieldValue({
   ) {
     return (
       <DatetimeEditor field={field} editable={editable} onCommit={onCommit} />
+    );
+  }
+  if (field.type === "file") {
+    return (
+      <FileField
+        field={field}
+        editable={effectiveEditable}
+        docPath={docPath}
+        onCommit={onCommit}
+      />
     );
   }
   if (effectiveEditable && field.type === "array") {
@@ -4105,6 +4274,7 @@ export default function DocPropertyBar({
                           field === titleField && titleView ? titleView : field
                         }
                         editable={editable}
+                        docPath={docId}
                         onCommit={handleCommitField}
                       />
                     )}
@@ -4266,6 +4436,7 @@ export default function DocPropertyBar({
                   <FieldValue
                     field={field}
                     editable={editable && !isManagedDateKey(field.key)}
+                    docPath={docId}
                     onCommit={handleCommitField}
                   />
                   {typeErrors[field.key] && (

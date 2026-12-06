@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 const editorRefs = vi.hoisted(() => ({
   activeView: null as null | {
@@ -1513,5 +1513,241 @@ describe("DocPropertyBar 选项值稳定哈希配色（#2186）", () => {
     expect(
       document.querySelector('[data-testid*="color"]'),
     ).toBeNull();
+  });
+});
+
+const dialogOpen = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: dialogOpen,
+}));
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+}));
+
+const FILE_DOC = `---
+title: 文件属性
+attachments: []
+---
+
+# 正文
+`;
+
+function mountFile(doc = FILE_DOC, mode: "edit" | "preview" = "edit") {
+  const dispatchRef: {
+    current: Array<{ changes: { from: number; to: number; insert: string } }>;
+  } = { current: [] };
+  editorRefs.activeView = {
+    dispatch: (spec) => dispatchRef.current.push(spec),
+    focus: () => {},
+  };
+  const view = render(
+    <DocPropertyBar
+      content={doc}
+      mode={mode}
+      docKey="tab-file"
+      docId="/Users/test/文件属性.md"
+    />,
+  );
+  return { ...view, dispatchRef };
+}
+
+describe("DocPropertyBar 文件和媒体字段（#2187）", () => {
+  beforeEach(() => {
+    dialogOpen.mockReset();
+    invokeMock.mockReset();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+    useEditorStore.getState().setConfig({ propAliasMap: undefined });
+    vi.restoreAllMocks();
+  });
+
+  it("空态渲染可点击的添加区，不渲染空 chip", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    const { container } = mountFile();
+    const row = container.querySelector('[data-key="attachments"]')!;
+    expect(row.querySelector('[data-testid="dpb-file-add"]')).not.toBeNull();
+    expect(row.querySelector('[data-testid="dpb-file-chip"]')).toBeNull();
+  });
+
+  it("单击添加区弹系统文件框（多选），选中两个文件写回字符串数组", async () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    dialogOpen.mockResolvedValue(["/Users/test/a.pdf", "/Users/test/b.png"]);
+    const { container, dispatchRef } = mountFile();
+
+    fireEvent.click(container.querySelector('[data-testid="dpb-file-add"]')!);
+    expect(dialogOpen).toHaveBeenCalledTimes(1);
+    expect(dialogOpen.mock.calls[0][0]).toMatchObject({
+      multiple: true,
+      directory: false,
+    });
+
+    await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
+    const insert = dispatchRef.current[0].changes.insert;
+    expect(insert).toContain("- a.pdf");
+    expect(insert).toContain("- b.png");
+  });
+
+  it("相对文档目录存储：绝对路径被归一为相对路径", async () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    dialogOpen.mockResolvedValue(["/Users/test/sub/c.pdf"]);
+    const { dispatchRef } = mountFile();
+
+    fireEvent.click(document.querySelector('[data-testid="dpb-file-add"]')!);
+    await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
+    expect(dispatchRef.current[0].changes.insert).toContain("- sub/c.pdf");
+    expect(dispatchRef.current[0].changes.insert).not.toContain("/Users/test/sub");
+  });
+
+  it("路径去重：重复选同一文件不重复写回", async () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    dialogOpen.mockResolvedValue(["/Users/test/a.pdf", "/Users/test/a.pdf"]);
+    const { dispatchRef } = mountFile();
+
+    fireEvent.click(document.querySelector('[data-testid="dpb-file-add"]')!);
+    await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
+    const insert = dispatchRef.current[0].changes.insert;
+    expect(insert.match(/- a\.pdf/g)).toHaveLength(1);
+  });
+
+  it("取消选择（null）不写回，残留为 0", async () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    dialogOpen.mockResolvedValue(null);
+    const { dispatchRef } = mountFile();
+
+    fireEvent.click(document.querySelector('[data-testid="dpb-file-add"]')!);
+    await waitFor(() => expect(dialogOpen).toHaveBeenCalled());
+    expect(dispatchRef.current).toHaveLength(0);
+  });
+
+  it("已有值渲染 chip，× 移除写回剩余数组", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    const doc = `---
+title: 文件属性
+attachments:
+  - a.pdf
+  - b.png
+---
+
+# 正文
+`;
+    const { container, dispatchRef } = mountFile(doc);
+    const row = container.querySelector('[data-key="attachments"]')!;
+    expect(row.querySelectorAll('[data-testid="dpb-file-chip"]')).toHaveLength(2);
+    fireEvent.click(
+      row.querySelector('[data-testid="dpb-file-chip-x"]')!,
+    );
+    expect(dispatchRef.current).toHaveLength(1);
+    const insert = dispatchRef.current[0].changes.insert;
+    expect(insert).toContain("- b.png");
+    expect(insert).not.toContain("- a.pdf");
+  });
+
+  it("点击 chip 打开文件：invoke open_file_direct 后写回页签", async () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    const doc = `---
+title: 文件属性
+attachments:
+  - a.pdf
+---
+
+# 正文
+`;
+    invokeMock.mockResolvedValue({ content: "正文", path: "/Users/test/a.pdf" });
+    const { container } = mountFile(doc);
+    const openFile = vi.spyOn(useStore.getState(), "openFile");
+
+    fireEvent.click(container.querySelector('[data-testid="dpb-file-chip"]')!);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
+    expect(invokeMock.mock.calls[0][0]).toBe("open_file_direct");
+    expect(invokeMock.mock.calls[0][1]).toEqual({ path: "/Users/test/a.pdf" });
+    expect(openFile).toHaveBeenCalledWith("/Users/test/a.pdf", "正文");
+  });
+
+  it("http(s) 值点击 chip 复制到剪贴板，不 invoke", async () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    const doc = `---
+title: 文件属性
+attachments:
+  - https://example.com/a.pdf
+---
+
+# 正文
+`;
+    const { container } = mountFile(doc);
+    const writeText = vi.mocked(navigator.clipboard.writeText);
+
+    fireEvent.click(container.querySelector('[data-testid="dpb-file-chip"]')!);
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("https://example.com/a.pdf"),
+    );
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("预览态渲染只读 chip：无移除、无添加区", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    const doc = `---
+title: 文件属性
+attachments:
+  - a.pdf
+---
+
+# 正文
+`;
+    const { container } = mountFile(doc, "preview");
+    const row = container.querySelector('[data-key="attachments"]')!;
+    expect(row.querySelectorAll('[data-testid="dpb-file-chip"]')).toHaveLength(1);
+    expect(row.querySelector('[data-testid="dpb-file-chip-x"]')).toBeNull();
+    expect(row.querySelector('[data-testid="dpb-file-add"]')).toBeNull();
+  });
+
+  it("缺失文件：打开失败不写回页签", async () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { attachments: "file" },
+    });
+    const doc = `---
+title: 文件属性
+attachments:
+  - a.pdf
+---
+
+# 正文
+`;
+    invokeMock.mockRejectedValue(new Error("文件不存在"));
+    const { container } = mountFile(doc);
+    const openFile = vi.spyOn(useStore.getState(), "openFile");
+    openFile.mockClear();
+
+    fireEvent.click(container.querySelector('[data-testid="dpb-file-chip"]')!);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
+    expect(openFile).not.toHaveBeenCalled();
   });
 });
