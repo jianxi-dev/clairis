@@ -59,6 +59,7 @@ import {
   PROP_FIELD_TYPES,
   PROP_FIELD_TYPE_IDS,
   propFieldIcon,
+  propFieldTypesByGroup,
 } from "../../lib/propFieldTypes";
 import {
   decodeFieldSelection,
@@ -304,9 +305,7 @@ const TYPE_LABEL = {
 
 /** 字段类型图标：注册表驱动（24×24 描边 1.7，密集档 14px，design-system §2.3）。 */
 function TypeIcon({ type }: { type: FrontmatterType }) {
-  return (
-    <Icon name={propFieldIcon(type)} size={14} className="dpb-ico-svg" />
-  );
+  return <Icon name={propFieldIcon(type)} size={14} className="dpb-ico-svg" />;
 }
 
 interface TypeSelectorProps {
@@ -645,7 +644,9 @@ function ValueView({
           title={copyLabel}
           aria-label={copyLabel}
           onClick={() => {
-            void navigator.clipboard?.writeText(field.display).catch(() => undefined);
+            void navigator.clipboard
+              ?.writeText(field.display)
+              .catch(() => undefined);
           }}
         >
           <Icon name="copy" size={14} />
@@ -709,7 +710,9 @@ function splitDatetime(raw: string): { date: string; time: string } {
 const MULTILINE_THRESHOLD = 40;
 
 /** 软键盘档位：数字 / 网址 / 邮箱 / 电话各自唤起对应键盘，其余不设。 */
-function inputModeFor(type: FrontmatterType): "numeric" | "url" | "email" | "tel" | undefined {
+function inputModeFor(
+  type: FrontmatterType,
+): "numeric" | "url" | "email" | "tel" | undefined {
   switch (type) {
     case "number":
       return "numeric";
@@ -1031,7 +1034,7 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [editing]);
+  }, [editing, panelRef]);
 
   // 面板已 portal 到 body（#1652）：锚点取自 .dpb-panel 内（zoom 容器），
   // 倍率变化会让槽位移动而面板留在原地，故跟随 --pane-scale-factor 重测。
@@ -2142,7 +2145,12 @@ function FileField({
           value={item}
           editable
           onOpen={openFile}
-          onRemove={(v) => onCommit(field.key, items.filter((x) => x !== v))}
+          onRemove={(v) =>
+            onCommit(
+              field.key,
+              items.filter((x) => x !== v),
+            )
+          }
         />
       ))}
       <button
@@ -3154,22 +3162,16 @@ export default function DocPropertyBar({
     [docKey],
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteAnchor, setPaletteAnchor] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
   const [ghost, setGhost] = useState<{
     type: FrontmatterType;
     x: number;
     y: number;
   } | null>(null);
   const suppressItemClick = useRef(false);
-  const { pos: palettePos, ref: paletteRef } = useAnchoredPosition(
-    paletteOpen ? paletteAnchor : null,
-  );
   const panelRef = useRef<HTMLDivElement>(null);
   const bBodyRef = useRef<HTMLDivElement>(null);
   const addFieldRef = useRef<HTMLButtonElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
   const selected = useMemo(
     () => new Set(selMap[docKey] ?? []),
     [selMap, docKey],
@@ -3908,63 +3910,45 @@ export default function DocPropertyBar({
     return () => document.removeEventListener("click", onDocClick);
   }, [editable, selected.size, applySelection]);
 
-  const togglePalette = useCallback(
-    (e: React.MouseEvent<HTMLButtonElement>) => {
-      if (!paletteOpen) {
-        const r = e.currentTarget.getBoundingClientRect();
-        setPaletteAnchor({
-          x: Math.max(8, r.left),
-          y: Math.min(window.innerHeight - 240, r.bottom + 4),
-        });
-      }
-      setPaletteOpen((v) => !v);
-    },
-    [paletteOpen],
-  );
+  // 「添加字段」：内联选择区开关。展开时若处于折叠态先展开卡片（选择区在卡内）。
+  const togglePalette = useCallback(() => {
+    if (!paletteOpen) setCollapsed(false);
+    setPaletteOpen((v) => !v);
+  }, [paletteOpen, setCollapsed]);
 
   useEffect(() => {
     if (!paletteOpen) return;
-    const onDown = (e: MouseEvent) => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
       const t = e.target as Element | null;
-      if (!t || typeof t.closest !== "function") return;
-      if (paletteRef.current?.contains(t)) return;
-      if (t.closest('[data-testid="dpb-add-field"]')) return;
+      if (t && typeof t.closest === "function" && panelRef.current?.contains(t))
+        e.stopPropagation();
       setPaletteOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setPaletteOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [paletteOpen, paletteRef]);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [paletteOpen, panelRef]);
 
-  // 页签右键菜单「添加字段」：仅本面板文档匹配时开板，锚定本面板添加按钮。
+  // 页签右键菜单「添加字段」：仅本面板文档匹配时开板并滚入视野。
   // 预览态 / 隐藏态不响应也不消费，请求保留到条件满足（如切回编辑态）。
   useEffect(() => {
     if (!paletteRequest || paletteRequest.docKey !== docKey) return;
     if (!editable || hidden) return;
-    const btn =
-      addFieldRef.current ??
-      panelRef.current?.querySelector<HTMLElement>(
-        '[data-testid="dpb-add-field"]',
-      );
-    const r =
-      btn?.getBoundingClientRect() ?? panelRef.current?.getBoundingClientRect();
-    if (!r) return;
-    setPaletteAnchor({
-      x: Math.max(8, r.left),
-      y: Math.min(window.innerHeight - 240, r.bottom + 4),
-    });
+    setCollapsed(false);
     setPaletteOpen(true);
     consumePaletteRequest(paletteRequest.seq);
-  }, [paletteRequest, docKey, editable, hidden, consumePaletteRequest]);
+    window.requestAnimationFrame(() => {
+      pickerRef.current?.scrollIntoView({ block: "nearest" });
+    });
+  }, [
+    paletteRequest,
+    docKey,
+    editable,
+    hidden,
+    collapsed,
+    setCollapsed,
+    consumePaletteRequest,
+  ]);
 
   useEffect(() => {
     if (hidden) setPaletteOpen(false);
@@ -3981,6 +3965,7 @@ export default function DocPropertyBar({
     if (el.closest(".dpb-b-foot")) return false;
     if (el.closest(".dpb-ops")) return false;
     if (el.closest(".dpb-menu")) return false;
+    if (el.closest(".dpb-picker")) return false;
     if (el.closest('[data-testid="dpb-add-field"]')) return false;
     return true;
   };
@@ -4028,48 +4013,64 @@ export default function DocPropertyBar({
     window.addEventListener("pointerup", onUp);
   };
 
-  const paletteOverlay =
-    paletteOpen && paletteAnchor
-      ? createPortal(
-          <span
-            ref={paletteRef}
-            className="dpb-menu dpb-palette"
-            data-testid="dpb-field-palette"
-            role="menu"
-            aria-label="添加字段控件区"
-            style={{
-              left: (palettePos ?? paletteAnchor).x,
-              top: (palettePos ?? paletteAnchor).y,
-            }}
+  const pickerGroups = paletteOpen ? propFieldTypesByGroup() : [];
+
+  const paletteBlock =
+    paletteOpen && editable ? (
+      <div
+        ref={pickerRef}
+        className="dpb-picker"
+        data-testid="dpb-field-palette"
+        role="group"
+        aria-label="添加字段控件区"
+      >
+        <div className="dpb-picker-head">
+          <span className="dpb-picker-title">字段类型</span>
+          <button
+            type="button"
+            className="dpb-picker-close"
+            data-testid="dpb-palette-close"
+            title="关闭"
+            aria-label="关闭字段类型选择区"
+            onClick={() => setPaletteOpen(false)}
           >
-            {PICKABLE_TYPES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="menuitem"
-                className="dpb-menu-row"
-                data-testid="dpb-palette-item"
-                data-type={t}
-                onPointerDown={(e) => onPaletteItemPointerDown(e, t)}
-                onClick={() => {
-                  if (suppressItemClick.current) {
-                    suppressItemClick.current = false;
-                    return;
-                  }
-                  setPaletteOpen(false);
-                  insertField(t);
-                }}
-              >
-                <span className="dpb-menu-ico">
-                  <TypeIcon type={t} />
-                </span>
-                {TYPE_LABEL[t]}
-              </button>
-            ))}
-          </span>,
-          document.body,
-        )
-      : null;
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+        <div className="dpb-picker-body">
+          {pickerGroups.map((g) => (
+            <div className="dpb-picker-group" key={g.group}>
+              <span className="dpb-picker-group-name">{g.group}</span>
+              <div className="dpb-picker-items">
+                {g.types.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="dpb-picker-item"
+                    data-testid="dpb-palette-item"
+                    data-type={t.id}
+                    title={t.label}
+                    onPointerDown={(e) => onPaletteItemPointerDown(e, t.id)}
+                    onClick={() => {
+                      if (suppressItemClick.current) {
+                        suppressItemClick.current = false;
+                        return;
+                      }
+                      insertField(t.id);
+                    }}
+                  >
+                    <span className="dpb-picker-ico">
+                      <TypeIcon type={t.id} />
+                    </span>
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null;
 
   const dragGhost =
     ghost &&
@@ -4223,6 +4224,7 @@ export default function DocPropertyBar({
         </div>
         {!collapsed && (
           <div className="dpb-b-body" ref={bBodyRef}>
+            {paletteBlock}
             {dropLine}
             {fields.map((field, i) => {
               const rowId: FrontmatterRowId = field === tagsField ? "tags" : i;
@@ -4316,7 +4318,6 @@ export default function DocPropertyBar({
               </span>
               {managedDatesView}
             </div>
-            {paletteOverlay}
             {dragGhost}
           </div>
         )}
@@ -4393,6 +4394,7 @@ export default function DocPropertyBar({
       </div>
       {!collapsed && (
         <>
+          {paletteBlock}
           {dropLine}
           <div className="dpb-a-meta">
             {rest.map((field) => {
@@ -4512,7 +4514,6 @@ export default function DocPropertyBar({
           {managedDatesView}
         </div>
       )}
-      {paletteOverlay}
       {dragGhost}
     </div>
   );

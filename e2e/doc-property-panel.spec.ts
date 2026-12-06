@@ -803,6 +803,10 @@ test("O7 无 frontmatter：不渲染空态，页签右键「添加字段」打�
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
     14,
   );
+  const inCard = await palette.evaluate(
+    (el) => el.closest('[data-testid="dpb-a"], [data-testid="dpb-b"]') !== null,
+  );
+  expect(inCard).toBe(true);
 
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
@@ -1630,9 +1634,7 @@ test("日期字段：单击日格立即写回并关闭，仅一次；日期时�
     .locator('[data-testid="dpb-cal-day"][data-date="2026-11-18"]')
     .click();
   await expect(dtEditor).toHaveCount(1);
-  await expect(
-    dtPanel(page),
-  ).toBeVisible();
+  await expect(dtPanel(page)).toBeVisible();
   await expect(
     dtEditor.locator('[data-testid="dpb-datetime-input"]'),
   ).toHaveValue("2026-11-18T14:30");
@@ -1646,7 +1648,9 @@ test("双击日期时间值区：聚焦小时输入且不写回", async ({ page 
 
   const editor = row.locator('[data-testid="dpb-datetime-editor"]');
   await expect(editor).toHaveCount(1);
-  await expect(dtPanel(page).locator('[data-testid="dpb-time-hour"]')).toBeFocused();
+  await expect(
+    dtPanel(page).locator('[data-testid="dpb-time-hour"]'),
+  ).toBeFocused();
 
   await setMode(page, "source");
   await expect(page.locator(".cm-content").first()).toContainText(
@@ -1663,7 +1667,9 @@ test("双击日期值区：聚焦选中日格且不写回", async ({ page }) => 
   const editor = row.locator('[data-testid="dpb-datetime-editor"]');
   await expect(editor).toHaveCount(1);
   await expect(
-    dtPanel(page).locator('[data-testid="dpb-cal-day"][data-date="2026-11-14"]'),
+    dtPanel(page).locator(
+      '[data-testid="dpb-cal-day"][data-date="2026-11-14"]',
+    ),
   ).toBeFocused();
 
   await setMode(page, "source");
@@ -1749,11 +1755,15 @@ test("日期时间字段：单一面板（月历 + 时分滚轮），组合写�
     editor.locator('input[type="date"], input[type="time"]'),
   ).toHaveCount(0);
   // A-4.2：单一面板内含月历网格 + 时分滚轮列
-  await expect(dtPanel(page).locator('[data-testid="dpb-cal-day"]')).toHaveCount(30);
-  await expect(dtPanel(page).locator('[data-testid="dpb-time-hour"]')).toHaveCount(1);
-  await expect(dtPanel(page).locator('[data-testid="dpb-time-minute"]')).toHaveCount(
-    1,
-  );
+  await expect(
+    dtPanel(page).locator('[data-testid="dpb-cal-day"]'),
+  ).toHaveCount(30);
+  await expect(
+    dtPanel(page).locator('[data-testid="dpb-time-hour"]'),
+  ).toHaveCount(1);
+  await expect(
+    dtPanel(page).locator('[data-testid="dpb-time-minute"]'),
+  ).toHaveCount(1);
   await dpbRecord(page, "1044", "01-single-panel");
 
   // A-4.6：时分滚轮列紧邻日历右侧，且不超出面板
@@ -1812,9 +1822,13 @@ test("日期时间面板：Tab 在月历与时分间移动，Esc 取消回原值
     .locator('[data-testid="dpb-cal-day"][data-date="2026-11-18"]')
     .focus();
   await page.keyboard.press("Tab");
-  await expect(dtPanel(page).locator('[data-testid="dpb-time-hour"]')).toBeFocused();
+  await expect(
+    dtPanel(page).locator('[data-testid="dpb-time-hour"]'),
+  ).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(dtPanel(page).locator('[data-testid="dpb-time-minute"]')).toBeFocused();
+  await expect(
+    dtPanel(page).locator('[data-testid="dpb-time-minute"]'),
+  ).toBeFocused();
 
   await dtPanel(page)
     .locator('[data-testid="dpb-time-hour-item"][data-value="18"]')
@@ -1898,9 +1912,7 @@ test("日期时间面板：失焦（点击外部）才提交组合值", async ({
   await dtPanel(page)
     .locator('[data-testid="dpb-time-minute-item"][data-value="05"]')
     .click();
-  await expect(
-    dtPanel(page),
-  ).toBeVisible();
+  await expect(dtPanel(page)).toBeVisible();
   await page.locator(".cm-content").first().click();
   await expect(editor).toHaveCount(0);
   await expect(row.locator('[data-testid="dpb-value"]')).toHaveText(
@@ -1938,10 +1950,14 @@ test("#1318 日期时间：占位格式、空值预置当前、滚轮、清除�
     Math.abs(new Date(`${day}T${clock}:00`).getTime() - Date.now()),
   ).toBeLessThan(120000);
   await expect(
-    dtPanel(page).locator('[data-testid="dpb-time-hour-item"].dpb-dt-wheel-sel'),
+    dtPanel(page).locator(
+      '[data-testid="dpb-time-hour-item"].dpb-dt-wheel-sel',
+    ),
   ).toHaveText(pad(ph));
   await expect(
-    dtPanel(page).locator('[data-testid="dpb-time-minute-item"].dpb-dt-wheel-sel'),
+    dtPanel(page).locator(
+      '[data-testid="dpb-time-minute-item"].dpb-dt-wheel-sel',
+    ),
   ).toHaveText(pad(pm));
   await dpbRecord(page, "1318", "empty-open-default-now");
 
@@ -2025,8 +2041,12 @@ test("日期字段：自绘面板仅日期，无时分；月/年可切，展示�
   await expect(
     editor.locator('[data-testid="dpb-datetime-input"]'),
   ).toHaveAttribute("placeholder", "YYYY-MM-DD");
-  await expect(dtPanel(page).locator('[data-testid="dpb-time-hour"]')).toHaveCount(0);
-  await expect(dtPanel(page).locator('[data-testid="dpb-cal-today"]')).toHaveCount(1);
+  await expect(
+    dtPanel(page).locator('[data-testid="dpb-time-hour"]'),
+  ).toHaveCount(0);
+  await expect(
+    dtPanel(page).locator('[data-testid="dpb-cal-today"]'),
+  ).toHaveCount(1);
   await dpbRecord(page, "1259", "01-date-panel");
 
   await dtPanel(page).locator('[data-testid="dpb-cal-month"]').click();
@@ -2036,9 +2056,9 @@ test("日期字段：自绘面板仅日期，无时分；月/年可切，展示�
   await dpbRecord(page, "1259", "02-month-view");
 
   await dtPanel(page).locator('[data-testid="dpb-cal-year"]').click();
-  await expect(dtPanel(page).locator('[data-testid="dpb-cal-year-cell"]')).toHaveCount(
-    12,
-  );
+  await expect(
+    dtPanel(page).locator('[data-testid="dpb-cal-year-cell"]'),
+  ).toHaveCount(12);
   await dpbRecord(page, "1259", "03-year-view");
 
   await page.keyboard.press("Escape");
@@ -4205,18 +4225,16 @@ test("O7 分屏：右键页签「添加字段」只打开被右键页签文档�
 
   const palettes = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palettes).toHaveCount(1);
+  const inPane = await palettes.evaluate(
+    (el) => el.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? "",
+  );
+  expect(inPane).toBe(paneId);
   const paneAdd = page.locator(
     `[data-pane-id="${paneId}"] [data-testid="dpb-add-field"]`,
   );
   const addBox = (await paneAdd.boundingBox())!;
   const paletteBox = (await palettes.boundingBox())!;
-  // 锚定到本格「添加字段」：横向对齐即证明打开的是被右键页签所在面板。
-  expect(Math.abs(paletteBox.x - addBox.x)).toBeLessThanOrEqual(2);
-  // 十四项调色板较高，空间不足时向上夹取以保证完整可见（clamp 定位），
-  // 不再强制从按钮下方开始，只断言整体落在视口内。
-  const vp = page.viewportSize()!;
-  expect(paletteBox.y).toBeGreaterThanOrEqual(-0.5);
-  expect(paletteBox.y + paletteBox.height).toBeLessThanOrEqual(vp.height + 0.5);
+  expect(paletteBox.y).toBeGreaterThanOrEqual(addBox.y - 0.5);
 
   await page.keyboard.press("Escape");
   await expect(palettes).toHaveCount(0);
@@ -4751,7 +4769,9 @@ test("A 态添加字段：追加空文本行，就地改名并编辑值，一次
     a.locator('[data-key="author-x"] [data-testid="dpb-value"]'),
   ).toHaveText("李四");
 
-  await page.locator(".cm-content").first().click();
+  const cm = page.locator(".cm-content").first();
+  const cmb = (await cm.boundingBox())!;
+  await page.mouse.click(cmb.x + cmb.width / 2, cmb.y + cmb.height - 12);
   await page.keyboard.press("Meta+Z");
   await expect
     .poll(async () => (await rowKeys(page, "A")).join(","))
@@ -4793,14 +4813,12 @@ test("添加字段键名去重：连续添加得到 new-field 与 new-field-2", 
   const a = panel(page, "A");
 
   await a.locator('[data-testid="dpb-add-field"]').click();
-  await page
-    .locator('[data-testid="dpb-palette-item"][data-type="text"]')
-    .click();
+  const item = page.locator(
+    '[data-testid="dpb-palette-item"][data-type="text"]',
+  );
+  await item.click();
   await expect(a.locator('[data-key="new-field"]')).toHaveCount(1);
-  await a.locator('[data-testid="dpb-add-field"]').click();
-  await page
-    .locator('[data-testid="dpb-palette-item"][data-type="text"]')
-    .click();
+  await item.click();
   await expect(a.locator('[data-key="new-field"]')).toHaveCount(1);
   await expect(a.locator('[data-key="new-field-2"]')).toHaveCount(1);
   await dpbRecord(page, "1018", "04-key-dedupe");
@@ -4836,6 +4854,18 @@ test("#1041 控件区展开：点「添加字段」出现十四类类型控件",
   );
   await expect(palette.locator('[data-type="date"]')).toBeVisible();
   await expect(palette.locator('[data-type="text"]')).toBeVisible();
+  const inCard = await palette.evaluate(
+    (el) => el.closest('[data-testid="dpb-a"], [data-testid="dpb-b"]') !== null,
+  );
+  expect(inCard).toBe(true);
+  const groups = await palette
+    .locator(".dpb-picker-group-name")
+    .allTextContents();
+  expect(groups).toEqual(["基础", "选择", "链接与联系", "媒体", "兼容"]);
+  const firstRow = a.locator('[data-testid="dpb-row"]').first();
+  const paletteBox = (await palette.boundingBox())!;
+  const rowBox = (await firstRow.boundingBox())!;
+  expect(paletteBox.y + paletteBox.height).toBeLessThanOrEqual(rowBox.y + 0.5);
   expect(await rowKeys(page, "A")).toEqual([
     "category",
     "author",
@@ -4845,6 +4875,46 @@ test("#1041 控件区展开：点「添加字段」出现十四类类型控件",
   await dpbRecord(page, "1041", "palette-open");
 });
 
+test("#2188 单击添加保持展开，×/Esc 关闭且不改文档", async ({ page }) => {
+  await openDoc(page, ROW_DOC, "/Users/test/palette-inline-add.md");
+  await setMode(page, "edit");
+  const a = panel(page, "A");
+  const beforeText = await docText(page);
+
+  await a.locator('[data-testid="dpb-add-field"]').click();
+  const palette = page.locator('[data-testid="dpb-field-palette"]');
+  await expect(palette).toBeVisible();
+
+  await palette.locator('[data-type="date"]').click();
+  await expect(a.locator('[data-key="new-field"]')).toHaveCount(1);
+  await expect(palette).toBeVisible();
+
+  await palette.locator('[data-type="text"]').click();
+  await expect(a.locator('[data-key="new-field-2"]')).toHaveCount(1);
+  await expect(palette).toBeVisible();
+
+  await palette.locator('[data-testid="dpb-palette-close"]').click();
+  await expect(palette).toHaveCount(0);
+
+  await a.locator('[data-testid="dpb-add-field"]').click();
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+
+  await a.locator('[data-testid="dpb-add-field"]').click();
+  await expect(palette).toBeVisible();
+  await page.locator(".cm-content").first().click();
+  await expect(palette).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await page.locator(".cm-content").first().click();
+  await page.keyboard.press("Meta+Z");
+  await page.keyboard.press("Meta+Z");
+  await expect.poll(async () => await docText(page)).toBe(beforeText);
+  await dpbRecord(page, "1041", "inline-add-close");
+});
+
 test("#1041 拖入日期控件：落点插入日期类型空字段并进入改名态", async ({
   page,
 }) => {
@@ -4852,13 +4922,13 @@ test("#1041 拖入日期控件：落点插入日期类型空字段并进入改�
   await setVariant(page, "B");
   await setMode(page, "edit");
   const b = panel(page, "B");
+  const author = (await b.locator('[data-key="author"]').boundingBox())!;
 
   await b.locator('[data-testid="dpb-add-field"]').click();
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="date"]',
   );
   const ib = (await item.boundingBox())!;
-  const author = (await b.locator('[data-key="author"]').boundingBox())!;
 
   await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2);
   await page.mouse.down();
@@ -4933,13 +5003,13 @@ test("#1041 插入一次撤销：Ctrl+Z 回到插入前 frontmatter（状态往�
   const b = panel(page, "B");
   const beforeKeys = await rowKeys(page, "B");
   const beforeText = await docText(page);
+  const author = (await b.locator('[data-key="author"]').boundingBox())!;
 
   await b.locator('[data-testid="dpb-add-field"]').click();
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="date"]',
   );
   const ib = (await item.boundingBox())!;
-  const author = (await b.locator('[data-key="author"]').boundingBox())!;
   await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2);
   await page.mouse.down();
   await page.mouse.move(
@@ -4988,7 +5058,9 @@ test("#1041 键盘可达：聚焦控件 Enter 插入对应类型", async ({ page
   );
 });
 
-test("#1041 窄宽可视：400px 视口控件区完整落在视口内", async ({ page }) => {
+test("#1041 窄宽可视：400px 视口控件区不横向溢出且 14 项可达", async ({
+  page,
+}) => {
   await openDoc(page, ROW_DOC, "/Users/test/palette-narrow.md");
   await setMode(page, "edit");
   await page.setViewportSize({ width: 400, height: 800 });
@@ -4997,13 +5069,19 @@ test("#1041 窄宽可视：400px 视口控件区完整落在视口内", async ({
   const a = page.locator('[data-testid="dpb-a"], [data-testid="dpb-b"]');
 
   await a.locator('[data-testid="dpb-add-field"]').click();
-  const box = (await page
-    .locator('[data-testid="dpb-field-palette"]')
-    .boundingBox())!;
+  const palette = page.locator('[data-testid="dpb-field-palette"]');
+  const box = (await palette.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(400 + 0.5);
-  expect(box.y + box.height).toBeLessThanOrEqual(800 + 0.5);
-  await expect(page.locator('[data-testid="dpb-palette-item"]')).toHaveCount(14);
+  const items = palette.locator('[data-testid="dpb-palette-item"]');
+  await expect(items).toHaveCount(14);
+  // 高度受限时内部滚动，全部条目仍可达。
+  const body = palette.locator(".dpb-picker-body");
+  const scrollable = await body.evaluate(
+    (el) => el.scrollHeight > el.clientHeight,
+  );
+  expect(scrollable).toBe(true);
+  await expect(items.last()).toBeVisible();
 });
 
 test("#1019 编辑态面板展开隐藏 frontmatter 整块，折叠在正文流内呈现折叠条", async ({
@@ -5524,13 +5602,13 @@ test("#1245 托管日期文档调色板：拖到中间行插入而非追加到�
   await setVariant(page, "B");
   await setMode(page, "edit");
   const b = panel(page, "B");
+  const author = (await b.locator('[data-key="author"]').boundingBox())!;
 
   await b.locator('[data-testid="dpb-add-field"]').click();
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="date"]',
   );
   const ib = (await item.boundingBox())!;
-  const author = (await b.locator('[data-key="author"]').boundingBox())!;
   await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2);
   await page.mouse.down();
   await page.mouse.move(
@@ -6078,9 +6156,9 @@ test("#2186 单选：值胶囊与选项菜单行同 data-color，且等于 tagCo
     );
   }
   // 菜单行与值胶囊色索引差异严格为 0。
-  expect(await menu.locator('[data-value="草稿"]').getAttribute("data-color")).toBe(
-    await chip.getAttribute("data-color"),
-  );
+  expect(
+    await menu.locator('[data-value="草稿"]').getAttribute("data-color"),
+  ).toBe(await chip.getAttribute("data-color"));
   await dpbRecord(page, "2186", "02-menu-row-same-color");
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
@@ -6371,9 +6449,10 @@ test("#2184 标签类型：任意字段切为标签后可录入，写回数组�
   await setMode(page, "edit");
   const reopened = panel(page, "A").locator('[data-key="keywords"]');
   await expect(reopened.locator(".dpb-tag")).toHaveCount(2);
-  await expect(
-    reopened.locator('[data-testid="dpb-type"]'),
-  ).toHaveAttribute("title", /标签/);
+  await expect(reopened.locator('[data-testid="dpb-type"]')).toHaveAttribute(
+    "title",
+    /标签/,
+  );
   await dpbRecord(page, "2184", "03-tags-reopen");
 });
 
@@ -6438,9 +6517,7 @@ test("链接与联系类型：显示态提供复制按钮（#2185）", async ({ 
   await setMode(page, "edit");
   const row = panel(page, "A").locator('[data-key="site"]');
   await row.locator('[data-testid="dpb-type"]').click();
-  await page
-    .locator('[data-testid="dpb-type-menu"] [data-type="url"]')
-    .click();
+  await page.locator('[data-testid="dpb-type-menu"] [data-type="url"]').click();
   await expect(row.locator('[data-testid="dpb-copy"]')).toHaveCount(1);
   await expect(row.locator('[data-testid="dpb-copy"]')).toHaveAttribute(
     "aria-label",
@@ -6475,9 +6552,7 @@ test("链接与联系类型：非法输入不写回并提示（#2185）", async 
   await setMode(page, "edit");
   const row = panel(page, "A").locator('[data-key="site"]');
   await row.locator('[data-testid="dpb-type"]').click();
-  await page
-    .locator('[data-testid="dpb-type-menu"] [data-type="url"]')
-    .click();
+  await page.locator('[data-testid="dpb-type-menu"] [data-type="url"]').click();
 
   await row.locator('[data-testid="dpb-value"]').click();
   const input = row.locator('[data-testid="dpb-input"]');
@@ -6523,18 +6598,13 @@ test("链接与联系类型：合法输入写回 YAML（#2185）", async ({ page
   await dpbRecord(page, "2185", "04-valid-written");
 });
 
-test("链接与联系类型：点击复制写剪贴板（#2185）", async ({
-  page,
-  context,
-}) => {
+test("链接与联系类型：点击复制写剪贴板（#2185）", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openDoc(page, CONTACT_DOC);
   await setMode(page, "edit");
   const row = panel(page, "A").locator('[data-key="site"]');
   await row.locator('[data-testid="dpb-type"]').click();
-  await page
-    .locator('[data-testid="dpb-type-menu"] [data-type="url"]')
-    .click();
+  await page.locator('[data-testid="dpb-type-menu"] [data-type="url"]').click();
 
   await row.locator('[data-testid="dpb-copy"]').click();
   const clip = await page.evaluate(() => navigator.clipboard.readText());
@@ -6554,9 +6624,9 @@ test("链接与联系类型：邮箱 / 电话显示态各一个链接节点（#2
     .locator('[data-testid="dpb-type-menu"] [data-type="email"]')
     .click();
   await expect(mail.locator('a[href^="mailto:"]')).toHaveCount(1);
-  await expect(
-    mail.locator('a[href="mailto:user@example.com"]'),
-  ).toHaveCount(1);
+  await expect(mail.locator('a[href="mailto:user@example.com"]')).toHaveCount(
+    1,
+  );
 
   const tel = panel(page, "A").locator('[data-key="tel"]');
   await tel.locator('[data-testid="dpb-type"]').click();
@@ -6564,9 +6634,7 @@ test("链接与联系类型：邮箱 / 电话显示态各一个链接节点（#2
     .locator('[data-testid="dpb-type-menu"] [data-type="phone"]')
     .click();
   await expect(tel.locator('a[href^="tel:"]')).toHaveCount(1);
-  await expect(
-    tel.locator('a[href="tel:+8613800000000"]'),
-  ).toHaveCount(1);
+  await expect(tel.locator('a[href="tel:+8613800000000"]')).toHaveCount(1);
 
   await dpbRecord(page, "2185", "06-mailto-tel-links");
 });

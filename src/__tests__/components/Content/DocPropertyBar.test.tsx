@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 
 const editorRefs = vi.hoisted(() => ({
   activeView: null as null | {
@@ -44,7 +50,6 @@ function resetPanel(): void {
   s.setHidden(false);
   s.setCollapsed(false);
 }
-
 
 /** 日期时间面板已 portal 到 document.body（#1652），按 testid 全局定位。 */
 function dtPanel(): HTMLElement {
@@ -352,9 +357,7 @@ describe("DocPropertyBar 日期时间单面板（#1044）", () => {
 
     const editor = row.querySelector('[data-testid="dpb-datetime-editor"]')!;
     expect(editor).not.toBeNull();
-    expect(
-      dtPanel(),
-    ).not.toBeNull();
+    expect(dtPanel()).not.toBeNull();
     expect(
       editor.querySelectorAll('input[type="date"], input[type="time"]'),
     ).toHaveLength(0);
@@ -692,7 +695,9 @@ createdate: 2026-11-14
     fireEvent.click(
       dtPanel().querySelectorAll('[data-testid="dpb-cal-month-cell"]')[0]!,
     );
-    expect(dtPanel().querySelector('[data-testid="dpb-cal-grid"]')).not.toBeNull();
+    expect(
+      dtPanel().querySelector('[data-testid="dpb-cal-grid"]'),
+    ).not.toBeNull();
 
     fireEvent.click(dtPanel().querySelector('[data-testid="dpb-cal-year"]')!);
     expect(
@@ -984,11 +989,15 @@ describe("DocPropertyBar 标签类型字段（#2184）", () => {
       propAliasMap: { keywords: "tags" },
     });
     writeDocFieldTypes("/Users/test/other.md", { labels: "tags" });
-    const otherId = useStore.getState().openFileSkeleton("/Users/test/other.md");
-    useStore.getState().updateTabContent(
-      otherId,
-      "---\ntitle: 他页签\nlabels:\n  - 独有标签\n---\n",
-    );
+    const otherId = useStore
+      .getState()
+      .openFileSkeleton("/Users/test/other.md");
+    useStore
+      .getState()
+      .updateTabContent(
+        otherId,
+        "---\ntitle: 他页签\nlabels:\n  - 独有标签\n---\n",
+      );
     expect(otherId).toBeTruthy();
     const { container } = render(
       <DocPropertyBar content={TAGS_FIELD_DOC} mode="edit" />,
@@ -1194,7 +1203,9 @@ describe("DocPropertyBar 链接与联系类型（#2185）", () => {
     ];
     for (const [key, mode] of expected) {
       fireEvent.click(
-        container.querySelector(`[data-key="${key}"] [data-testid="dpb-value"]`)!,
+        container.querySelector(
+          `[data-key="${key}"] [data-testid="dpb-value"]`,
+        )!,
       );
       const input = container.querySelector(
         `[data-key="${key}"] [data-testid="dpb-input"]`,
@@ -1264,8 +1275,9 @@ describe("DocPropertyBar 链接与联系类型（#2185）", () => {
         container.querySelector(`[data-key="${key}"] [data-testid="dpb-copy"]`),
       ).toBeNull();
       expect(
-        container.querySelector(`[data-key="${key}"] [data-testid="dpb-value"]`)!
-          .textContent,
+        container.querySelector(
+          `[data-key="${key}"] [data-testid="dpb-value"]`,
+        )!.textContent,
       ).toBe("");
     }
   });
@@ -1310,9 +1322,7 @@ describe("DocPropertyBar 链接与联系类型（#2185）", () => {
 
     const tel = container.querySelector('[data-key="tel"]')!;
     expect(tel.querySelectorAll('a[href^="tel:"]')).toHaveLength(1);
-    expect(
-      tel.querySelector('a[href="tel:+8613800000000"]'),
-    ).not.toBeNull();
+    expect(tel.querySelector('a[href="tel:+8613800000000"]')).not.toBeNull();
   });
 
   it("编辑态点击邮箱链接进入输入，不触发链接默认行为", () => {
@@ -1354,7 +1364,11 @@ describe("DocPropertyBar 链接与联系类型（#2185）", () => {
       propAliasMap: { site: "url", mail: "email", tel: "phone" },
     });
     const { container } = render(
-      <DocPropertyBar content={CONTACT_DOC} mode="preview" docKey="tab-contact-preview" />,
+      <DocPropertyBar
+        content={CONTACT_DOC}
+        mode="preview"
+        docKey="tab-contact-preview"
+      />,
     );
 
     const link = container.querySelector(
@@ -1429,13 +1443,10 @@ describe("DocPropertyBar 选项值稳定哈希配色（#2186）", () => {
   });
 
   it("选项菜单行与值胶囊同 data-color", () => {
-    const otherId = useStore.getState().openFileSkeleton(
-      "/Users/test/opt-other.md",
-    );
-    useStore.getState().updateTabContent(
-      otherId,
-      OPTION_SELECT_OTHER_DOC,
-    );
+    const otherId = useStore
+      .getState()
+      .openFileSkeleton("/Users/test/opt-other.md");
+    useStore.getState().updateTabContent(otherId, OPTION_SELECT_OTHER_DOC);
     const { container } = render(
       <DocPropertyBar content={OPTION_SELECT_DOC} mode="edit" />,
     );
@@ -1484,9 +1495,7 @@ describe("DocPropertyBar 选项值稳定哈希配色（#2186）", () => {
 
     const middle = chipsOf()[1];
     expect(middle.textContent).toContain("丁");
-    fireEvent.click(
-      middle.querySelector('[data-testid="dpb-opt-chip-x"]')!,
-    );
+    fireEvent.click(middle.querySelector('[data-testid="dpb-opt-chip-x"]')!);
     expect(dispatchRef.current).toHaveLength(1);
     const nextDoc = OPTION_MULTISELECT_DOC.replace("  - 丁\n", "");
     rerender(<DocPropertyBar content={nextDoc} mode="edit" />);
@@ -1505,14 +1514,12 @@ describe("DocPropertyBar 选项值稳定哈希配色（#2186）", () => {
       <DocPropertyBar content={OPTION_SELECT_DOC} mode="edit" />,
     );
     fireEvent.click(
-      container.querySelector('[data-key="category"] [data-testid="dpb-value"]')!,
+      container.querySelector(
+        '[data-key="category"] [data-testid="dpb-value"]',
+      )!,
     );
-    expect(
-      document.querySelector('input[type="color"]'),
-    ).toBeNull();
-    expect(
-      document.querySelector('[data-testid*="color"]'),
-    ).toBeNull();
+    expect(document.querySelector('input[type="color"]')).toBeNull();
+    expect(document.querySelector('[data-testid*="color"]')).toBeNull();
   });
 });
 
@@ -1612,7 +1619,9 @@ describe("DocPropertyBar 文件和媒体字段（#2187）", () => {
     fireEvent.click(document.querySelector('[data-testid="dpb-file-add"]')!);
     await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
     expect(dispatchRef.current[0].changes.insert).toContain("- sub/c.pdf");
-    expect(dispatchRef.current[0].changes.insert).not.toContain("/Users/test/sub");
+    expect(dispatchRef.current[0].changes.insert).not.toContain(
+      "/Users/test/sub",
+    );
   });
 
   it("路径去重：重复选同一文件不重复写回", async () => {
@@ -1655,10 +1664,10 @@ attachments:
 `;
     const { container, dispatchRef } = mountFile(doc);
     const row = container.querySelector('[data-key="attachments"]')!;
-    expect(row.querySelectorAll('[data-testid="dpb-file-chip"]')).toHaveLength(2);
-    fireEvent.click(
-      row.querySelector('[data-testid="dpb-file-chip-x"]')!,
+    expect(row.querySelectorAll('[data-testid="dpb-file-chip"]')).toHaveLength(
+      2,
     );
+    fireEvent.click(row.querySelector('[data-testid="dpb-file-chip-x"]')!);
     expect(dispatchRef.current).toHaveLength(1);
     const insert = dispatchRef.current[0].changes.insert;
     expect(insert).toContain("- b.png");
@@ -1677,7 +1686,10 @@ attachments:
 
 # 正文
 `;
-    invokeMock.mockResolvedValue({ content: "正文", path: "/Users/test/a.pdf" });
+    invokeMock.mockResolvedValue({
+      content: "正文",
+      path: "/Users/test/a.pdf",
+    });
     const { container } = mountFile(doc);
     const openFile = vi.spyOn(useStore.getState(), "openFile");
 
@@ -1724,7 +1736,9 @@ attachments:
 `;
     const { container } = mountFile(doc, "preview");
     const row = container.querySelector('[data-key="attachments"]')!;
-    expect(row.querySelectorAll('[data-testid="dpb-file-chip"]')).toHaveLength(1);
+    expect(row.querySelectorAll('[data-testid="dpb-file-chip"]')).toHaveLength(
+      1,
+    );
     expect(row.querySelector('[data-testid="dpb-file-chip-x"]')).toBeNull();
     expect(row.querySelector('[data-testid="dpb-file-add"]')).toBeNull();
   });
@@ -1749,5 +1763,129 @@ attachments:
     fireEvent.click(container.querySelector('[data-testid="dpb-file-chip"]')!);
     await waitFor(() => expect(invokeMock).toHaveBeenCalled());
     expect(openFile).not.toHaveBeenCalled();
+  });
+});
+
+const PICKER_DOC = `---
+title: 选择区
+note: 备注
+---
+
+# 正文
+`;
+
+function mountPicker(doc = PICKER_DOC, mode: "edit" | "preview" = "edit") {
+  const dispatchRef: {
+    current: Array<{ changes: { from: number; to: number; insert: string } }>;
+  } = { current: [] };
+  editorRefs.activeView = {
+    dispatch: (spec) => dispatchRef.current.push(spec),
+    focus: () => {},
+  };
+  const view = render(
+    <DocPropertyBar content={doc} mode={mode} docKey="tab-picker" />,
+  );
+  return { ...view, dispatchRef };
+}
+
+function openPicker(container: HTMLElement): HTMLElement {
+  fireEvent.click(container.querySelector('[data-testid="dpb-add-field"]')!);
+  return container.querySelector('[data-testid="dpb-field-palette"]')!;
+}
+
+describe("DocPropertyBar 内联字段选择区（#2188）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+    useDocPropertyPanelStore
+      .getState()
+      .consumePaletteRequest(
+        useDocPropertyPanelStore.getState().paletteRequest?.seq ?? -1,
+      );
+  });
+
+  it("点「添加字段」在卡片内渲染 14 项分组选择区，无锚定浮层", () => {
+    const { container } = mountPicker();
+    const picker = openPicker(container);
+    expect(picker).not.toBeNull();
+    expect(picker.classList.contains("dpb-picker")).toBe(true);
+    expect(picker.closest(".dpb-menu")).toBeNull();
+    const items = picker.querySelectorAll('[data-testid="dpb-palette-item"]');
+    expect(items).toHaveLength(14);
+    const groups = Array.from(
+      picker.querySelectorAll(".dpb-picker-group-name"),
+    ).map((el) => el.textContent);
+    expect(groups).toEqual(["基础", "选择", "链接与联系", "媒体", "兼容"]);
+    expect(
+      picker.querySelector('[data-testid="dpb-palette-close"]'),
+    ).not.toBeNull();
+  });
+
+  it("单击条目追加空字段并保持选择区展开", () => {
+    const { container, dispatchRef } = mountPicker();
+    const picker = openPicker(container);
+
+    fireEvent.click(picker.querySelector('[data-type="date"]')!);
+    expect(dispatchRef.current).toHaveLength(1);
+    expect(dispatchRef.current[0].changes.insert).toContain("new-field:");
+    expect(
+      container.querySelector('[data-testid="dpb-field-palette"]'),
+    ).not.toBeNull();
+    expect(container.querySelector(".dpb-picker-item")).not.toBeNull();
+  });
+
+  it("× 与 Esc 关闭选择区，点击外部不关闭", () => {
+    const { container } = mountPicker();
+    const picker = openPicker(container);
+
+    fireEvent.mouseDown(document.body);
+    expect(
+      container.querySelector('[data-testid="dpb-field-palette"]'),
+    ).not.toBeNull();
+
+    fireEvent.click(picker.querySelector('[data-testid="dpb-palette-close"]')!);
+    expect(
+      container.querySelector('[data-testid="dpb-field-palette"]'),
+    ).toBeNull();
+  });
+
+  it("Esc 关闭选择区", () => {
+    const { container } = mountPicker();
+    openPicker(container);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(
+      container.querySelector('[data-testid="dpb-field-palette"]'),
+    ).toBeNull();
+  });
+
+  it("预览态不渲染选择区", () => {
+    const { container } = mountPicker(PICKER_DOC, "preview");
+    expect(container.querySelector('[data-testid="dpb-add-field"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="dpb-field-palette"]'),
+    ).toBeNull();
+  });
+
+  it("折叠态点「添加字段」先展开卡片再开选择区", () => {
+    useDocPropertyPanelStore.getState().setCollapsed(true);
+    const { container } = mountPicker();
+    openPicker(container);
+    expect(useDocPropertyPanelStore.getState().collapsed).toBe(false);
+    expect(
+      container.querySelector('[data-testid="dpb-field-palette"]'),
+    ).not.toBeNull();
+  });
+
+  it("页签右键请求打开选择区并消费请求", async () => {
+    const { container } = mountPicker();
+    await act(async () => {
+      useDocPropertyPanelStore.getState().requestPalette("tab-picker");
+    });
+    expect(
+      container.querySelector('[data-testid="dpb-field-palette"]'),
+    ).not.toBeNull();
+    expect(useDocPropertyPanelStore.getState().paletteRequest).toBeNull();
   });
 });
