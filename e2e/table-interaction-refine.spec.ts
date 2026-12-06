@@ -528,7 +528,7 @@ test("#2181 拖列条全程 grabbing：指针移到单元格上也不变文字�
     (el) => getComputedStyle(el).cursor,
   );
   expect(cursorOverCell).toBe("grabbing");
-  await expect(wrap).toHaveAttribute("data-bar-dragging", "1");
+  await expect(page.locator("body")).toHaveClass(/cm-table-bar-dragging/);
   await expect(page.locator(".cm-table-drop-line-col")).toHaveCount(1);
 
   await page.mouse.up();

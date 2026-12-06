@@ -2890,6 +2890,11 @@ html[data-tab-drag="true"] body * {
   cursor: grabbing !important;
 }
 
+body.cm-table-bar-dragging,
+body.cm-table-bar-dragging * {
+  cursor: grabbing !important;
+}
+
 /* 列宽拖拽热区：内部列边界两侧共 10px，与插入手柄空间分离。 */
 .cm-table-resize {
   position: absolute;
