@@ -365,6 +365,15 @@ function openCalloutEditor(
     calloutMenuOpeners.delete(card);
     host.remove();
     contentEl?.removeAttribute("hidden");
+    // WKWebView 在裁剪（filter 重栅格化）后可能把标注正文的旧文字色瓦片留在屏幕上，
+    // 直到下一次重绘才刷新（用户看到「颜色未及时恢复」）。移除 hidden 后对正文强制
+    // 重栅格化一次，冲掉陈旧色瓦片：本帧以 blur(0px) 栅格化，下一帧清回。
+    if (contentEl) {
+      contentEl.style.filter = "blur(0px)";
+      requestAnimationFrame(() => {
+        if (contentEl.isConnected) contentEl.style.filter = "";
+      });
+    }
   };
   const commit = (): void => {
     if (closed || !nested.dom.isConnected) return;

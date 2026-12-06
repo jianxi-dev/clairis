@@ -552,6 +552,12 @@ function pinViewScrollers(view: EditorView, action: () => void): void {
   }
   const tops = scrollers.map((s) => s.scrollTop);
   action();
+  // 派发会同步重建 widget DOM，可能同帧把滚动位置带偏；先同步拉回一次（同帧，用户
+  // 看不到「上跳一下再回位」的波浪），再交给 rAF 链覆盖后续布局补偿。
+  scrollers.forEach((s, i) => {
+    const want = tops[i]!;
+    if (Math.abs(s.scrollTop - want) >= 0.5) s.scrollTop = want;
+  });
   scrollers.forEach((s, i) => pinScrollDuringWrite(s, tops[i]!));
 }
 
