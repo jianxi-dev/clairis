@@ -14,6 +14,7 @@ test.beforeEach(async ({ page }) => {
     const win = window as unknown as Record<string, any>;
     win.__biaoyue_openFile__("/tmp/roulette.md", body, "roulette.md");
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   }, DOC);
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
 });
@@ -243,6 +244,7 @@ test("「高亮」直落纯高亮块，「标注」展开十三类语义 callout
       "roulette-mark-2.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
   await openMdWheel(page);
@@ -303,6 +305,7 @@ test("清除格式保留链接", async ({ page }) => {
       "roulette-clear.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor();
   await openMdWheel(page, 0);
@@ -322,6 +325,7 @@ test("格式刷：取一次格式后刷到另一段，计数为 2", async ({ pag
       "roulette-brush.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor();
 
@@ -379,6 +383,7 @@ test("字色与背景色可叠加，且清除格式对已设背景生效", async
       "roulette-stack.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor();
   await openMdWheel(page, 0);

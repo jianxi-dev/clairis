@@ -743,7 +743,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const readerFontSize = useEditorStore((s) => s.config.readerFontSize ?? 17);
   const readerWidth = useEditorStore((s) => s.config.readerWidth ?? 1080);
   const selectionToolbar = useEditorStore(
-    (s) => s.config.selectionToolbar ?? "roulette",
+    (s) => s.config.selectionToolbar ?? "capsule",
   );
   const propertyBar = useEditorStore((s) => s.config.propertyBar);
   const propertyBarStyle: PropertyBarDisplayStyle =

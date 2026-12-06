@@ -23,6 +23,13 @@ async function boot(page: Page, body: string, path = "/tmp/b14-block.md") {
       )
         .getState()
         .setEditorMode("edit");
+      (
+        w.__biaoyue_editor_store__ as {
+          getState: () => { setConfig: (c: Record<string, unknown>) => void };
+        }
+      )
+        .getState()
+        .setConfig({ selectionToolbar: "roulette" });
     },
     { p: path, b: body },
   );

@@ -30,31 +30,96 @@ async function openCapsule(page: Page) {
   return capsule;
 }
 
-test("胶囊为单行圆角矩形", async ({ page }) => {
+test("胶囊为上下两行圆角矩形", async ({ page }) => {
   await boot(page);
   const capsule = await openCapsule(page);
-  const row = capsule.locator(".capsule-row-single");
-  await expect(row).toHaveCount(1);
-  const radius = await row.evaluate((el) => {
+  await expect(capsule.locator(".capsule-row")).toHaveCount(2);
+  const radius = await capsule.locator(".capsule-rows").evaluate((el) => {
     const cs = getComputedStyle(el);
     return parseFloat(cs.borderRadius);
   });
-  expect(radius).toBeLessThanOrEqual(12);
+  expect(radius).toBeGreaterThan(12);
 });
 
-test("[#916] 胶囊回滚为 12 键高项，不再承载轮盘全量动作", async ({ page }) => {
-  // supersede #581 的「承载轮盘全量动作」：batch20 D4 明确回滚到少按钮版本。
+test("[selection-toolbar-v2] 胶囊两层项集：上层 8 项、下层 7 项", async ({
+  page,
+}) => {
   await boot(page);
   const capsule = await openCapsule(page);
   const actions = capsule.locator(".capsule-btn[data-action]");
-  await expect(actions).toHaveCount(12);
-  await expect(actions.first()).toHaveAttribute("data-action", "format-bold");
-  const ids = await actions.evaluateAll((els) =>
-    els.map((e) => e.getAttribute("data-action") ?? ""),
+  await expect(actions).toHaveCount(15);
+  const topIds = await capsule
+    .locator(
+      ".capsule-row:not(.capsule-row-secondary) .capsule-btn[data-action]",
+    )
+    .evaluateAll((els) => els.map((e) => e.getAttribute("data-action") ?? ""));
+  const bottomIds = await capsule
+    .locator(".capsule-row-secondary .capsule-btn[data-action]")
+    .evaluateAll((els) => els.map((e) => e.getAttribute("data-action") ?? ""));
+  expect(topIds).toEqual([
+    "history-copy",
+    "ai-rewrite",
+    "ai-translate",
+    "ai-polish",
+    "convert",
+    "format-code",
+    "format-link",
+    "align",
+  ]);
+  expect(bottomIds).toEqual([
+    "history-cut",
+    "painter",
+    "format-bold",
+    "format-italic",
+    "format-underline",
+    "format-strike",
+    "capsule-font",
+  ]);
+});
+
+test("[selection-toolbar-v2] 未配置时默认出胶囊而非轮盘", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await page.evaluate(() => {
+    window.__biaoyue_openFile__(
+      "/tmp/capsule-default.md",
+      "# 标题\n\n正文。",
+      "capsule-default.md",
+    );
+    window.__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  await page.waitForTimeout(300);
+  await page.locator(".cm-line").nth(1).click({ clickCount: 3 });
+  await expect(page.locator(CAPSULE)).toBeVisible({ timeout: 3000 });
+  await expect(page.locator('[data-testid="selection-roulette"]')).toHaveCount(
+    0,
   );
-  expect(ids.some((id) => /^(align|columns|history|convert)-/.test(id))).toBe(
-    false,
-  );
+});
+
+test("[selection-toolbar-v2] 选中粗体文本时加粗按钮呈激活态", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() => {
+    window.__biaoyue_openFile__(
+      "/tmp/capsule-bold.md",
+      "# 标题\n\n**加粗文字**。",
+      "capsule-bold.md",
+    );
+    window.__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  await page.waitForTimeout(400);
+  const lines = await page.locator(".cm-line").all();
+  await lines[2].click({ clickCount: 3 });
+  const capsule = page.locator(CAPSULE);
+  await expect(capsule).toBeVisible({ timeout: 3000 });
+  await expect(
+    capsule.locator('.capsule-btn[data-action="format-bold"]'),
+  ).toHaveClass(/is-active/);
+  await expect(
+    capsule.locator('.capsule-btn[data-action="format-italic"]'),
+  ).not.toHaveClass(/is-active/);
 });
 
 test("胶囊格式动作可执行", async ({ page }) => {

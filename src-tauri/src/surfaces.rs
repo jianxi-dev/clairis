@@ -340,6 +340,8 @@ pub struct CapsuleSpec {
     pub label: String,
     pub icon: String,
     pub order: u32,
+    /// 所在行：top 上层 / bottom 下层；缺省 / 未知值回落 top（向后兼容）。
+    pub row: String,
 }
 
 /// 阅读预设项（design D1）：三项阅读配置成组；`skin` 取四皮肤之一。
@@ -739,18 +741,21 @@ pub(crate) fn validate_menu_item(entry: &Value) -> Option<MenuItem> {
 /// 胶囊合法动作 id（与 `resources/capsules.default.json` 唯一默认源对账，
 /// 由本文件测试锁定两处一致）。
 const CAPSULE_ALLOWED_IDS: &[&str] = &[
+    "history-copy",
+    "ai-rewrite",
+    "ai-translate",
+    "ai-polish",
+    "convert",
+    "format-code",
+    "format-link",
+    "align",
+    "history-cut",
+    "painter",
     "format-bold",
     "format-italic",
     "format-underline",
     "format-strike",
-    "format-code",
-    "format-link",
-    "ai-rewrite",
-    "ai-translate",
-    "ai-polish",
     "capsule-font",
-    "capsule-bg",
-    "clear-format",
 ];
 
 /// 校验单个胶囊项：缺字段 / 类型错 / 未知 id → None。
@@ -767,11 +772,16 @@ pub fn validate_capsule_item(entry: &Value) -> Option<CapsuleSpec> {
         return None;
     }
     let order = obj.get("order")?.as_u64()? as u32;
+    let row = match obj.get("row").and_then(|v| v.as_str()) {
+        Some("bottom") => "bottom",
+        _ => "top",
+    };
     Some(CapsuleSpec {
         id: id.to_string(),
         label: label.to_string(),
         icon: icon.to_string(),
         order,
+        row: row.to_string(),
     })
 }
 
@@ -4292,80 +4302,41 @@ mod tests {
         std::fs::write(&path, json).unwrap();
     }
 
-    /// 从 `floating-toolbar.ts` 的 `actions` 解析胶囊 12 项 id/顺序（与默认
-    /// JSON 对账，防漂移）。胶囊面默认源即由这些动作声明派生。
+    /// 从 `floating-toolbar.ts` 的 `actions` 解析胶囊项 id/顺序（与默认 JSON
+    /// 对账，防漂移）。胶囊面默认源即由这些动作声明派生。
     fn ts_capsule_ids() -> Vec<String> {
         let source = include_str!("../../src/editors/orchestration/floating-toolbar.ts");
-        let actions_start = source
-            .find("const actions: RouletteActions = {")
-            .expect("actions 块");
-        let actions_end = source[actions_start..]
-            .find("color: (kind, className)")
-            .map(|i| actions_start + i)
-            .expect("actions 结尾");
-        let actions_block = &source[actions_start..actions_end];
-        let section = |name: &str| -> Vec<String> {
-            let start = actions_block
-                .find(&format!("{name}: ["))
-                .expect("{name} 块");
-            let end = actions_block[start..]
-                .find("\n      ],")
-                .map(|i| start + i)
-                .expect("{name} 结尾");
-            let mut ids = Vec::new();
-            for line in actions_block[start..end].lines() {
-                let Some(rest) = line.trim().strip_prefix("id: \"") else {
-                    continue;
-                };
-                if let Some(id) = rest.split('"').next() {
-                    ids.push(id.to_string());
-                }
-            }
-            ids
-        };
-        let format = section("format");
-        let smart = section("smart");
-        let clear = section("clear");
         let mut ids: Vec<String> = Vec::new();
-        ids.extend(
-            [
-                "format-bold",
-                "format-italic",
-                "format-underline",
-                "format-strike",
-                "format-code",
-                "format-link",
-            ]
-            .iter()
-            .map(|s| s.to_string()),
-        );
-        ids.extend(smart);
-        ids.push("capsule-font".into());
-        ids.push("capsule-bg".into());
-        ids.extend(clear);
-        debug_assert_eq!(
-            format
-                .iter()
-                .filter(|id| [
-                    "format-bold",
-                    "format-italic",
-                    "format-underline",
-                    "format-strike",
-                    "format-code",
-                    "format-link"
-                ]
-                .contains(&id.as_str()))
-                .count(),
-            6,
-            "format 扇区必须含胶囊用到的六个格式动作"
-        );
+        for (id, needle) in [
+            ("history-copy", "id: \"history-copy\""),
+            ("ai-rewrite", "id: \"ai-rewrite\""),
+            ("ai-translate", "id: \"ai-translate\""),
+            ("ai-polish", "id: \"ai-polish\""),
+            ("convert", "if (id === \"convert\")"),
+            ("format-code", "id: \"format-code\""),
+            ("format-link", "id: \"format-link\""),
+            ("align", "if (id === \"align\")"),
+            ("history-cut", "id: \"history-cut\""),
+            ("painter", "id === \"painter\""),
+            ("format-bold", "id: \"format-bold\""),
+            ("format-italic", "id: \"format-italic\""),
+            ("format-underline", "id: \"format-underline\""),
+            ("format-strike", "id: \"format-strike\""),
+            ("capsule-font", "id === \"capsule-font\""),
+        ] {
+            assert!(
+                source.contains(needle),
+                "floating-toolbar.ts 缺少胶囊动作 {id}"
+            );
+            ids.push(id.to_string());
+        }
         ids
     }
 
     #[test]
-    fn capsules_内嵌默认_12项且与TS_capsuleItems逐项一致() {
+    fn capsules_内嵌默认_15项且与TS_capsuleItems逐项一致() {
         let items = embedded_defaults_json(capsules_spec());
-        assert_eq!(items.len(), 12, "胶囊默认集合必须恰 12 项（回归红线）");
+        assert_eq!(items.len(), 15, "胶囊默认集合必须恰 15 项（回归红线）");
         let ids: Vec<&str> = items.iter().filter_map(|i| i.get("id")?.as_str()).collect();
         let ts_ids = ts_capsule_ids();
         assert_eq!(
@@ -4377,6 +4348,7 @@ mod tests {
             assert!(item.get("label").and_then(|v| v.as_str()).is_some());
             assert!(item.get("icon").and_then(|v| v.as_str()).is_some());
             assert!(item.get("order").is_some());
+            assert!(item.get("row").and_then(|v| v.as_str()).is_some());
         }
     }
 
@@ -4385,7 +4357,7 @@ mod tests {
         let dir = temp_base("capsules_materialize");
         let base = dir.path();
         let items = materialize(capsules_spec(), base);
-        assert_eq!(items.len(), 12);
+        assert_eq!(items.len(), 15);
         let path = surface_file_path(base, capsules_spec());
         assert!(path.exists());
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -4400,10 +4372,10 @@ mod tests {
         let base = dir.path();
         write_capsules_user(
             base,
-            r#"{"items":[{"id":"capsule-bg"},{"id":"format-bold"}]}"#,
+            r#"{"items":[{"id":"capsule-font"},{"id":"format-bold"}]}"#,
         );
         let loaded = load_surface(capsules_spec(), base);
-        assert_eq!(item_ids(&loaded.items), vec!["capsule-bg", "format-bold"]);
+        assert_eq!(item_ids(&loaded.items), vec!["capsule-font", "format-bold"]);
         assert_eq!(loaded.warnings, Vec::<String>::new());
     }
 
@@ -4416,7 +4388,7 @@ mod tests {
         write_capsules_user(
             base,
             r#"{"items":[
-                {"id":"capsule-bg","label":"底色"},
+                {"id":"capsule-font","label":"颜色"},
                 {"id":"format-bold"},
                 {"id":"ai-polish","label":"润色文字"}
             ]}"#,
@@ -4424,7 +4396,7 @@ mod tests {
         let loaded = load_surface(capsules_spec(), base);
         assert_eq!(
             item_ids(&loaded.items),
-            vec!["capsule-bg", "format-bold", "ai-polish"],
+            vec!["capsule-font", "format-bold", "ai-polish"],
             "覆盖数组定义集合与顺序"
         );
         let label = |id: &str| {
@@ -4435,7 +4407,7 @@ mod tests {
                 .and_then(|i| i.get("label"))
                 .and_then(|v| v.as_str())
         };
-        assert_eq!(label("capsule-bg"), Some("底色"));
+        assert_eq!(label("capsule-font"), Some("颜色"));
         assert_eq!(label("format-bold"), Some("加粗"), "未覆盖项保持默认 label");
         assert_eq!(label("ai-polish"), Some("润色文字"));
         assert_eq!(loaded.warnings, Vec::<String>::new());
@@ -4520,7 +4492,7 @@ mod tests {
         write_capsules_user(base, r#"{"items":[]}"#);
         let loaded = load_surface(capsules_spec(), base);
         assert_eq!(loaded.items, defaults);
-        assert_eq!(loaded.items.len(), 12);
+        assert_eq!(loaded.items.len(), 15);
     }
 
     #[test]
@@ -4535,10 +4507,10 @@ mod tests {
         value["items"][1].as_object_mut().unwrap().remove("icon");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
         let loaded = load_surface(capsules_spec(), base);
-        assert_eq!(loaded.items.len(), 10);
+        assert_eq!(loaded.items.len(), 13);
         assert_eq!(loaded.warnings.len(), 1);
-        assert!(loaded.warnings[0].contains("format-bold"));
-        assert!(loaded.warnings[0].contains("format-italic"));
+        assert!(loaded.warnings[0].contains("history-copy"));
+        assert!(loaded.warnings[0].contains("ai-rewrite"));
     }
 
     #[test]
@@ -4550,7 +4522,7 @@ mod tests {
         std::fs::write(&path, "not-json").unwrap();
         let items = materialize(capsules_spec(), base);
         assert_eq!(items, embedded_defaults_json(capsules_spec()));
-        assert_eq!(items.len(), 12);
+        assert_eq!(items.len(), 15);
     }
 
     #[test]

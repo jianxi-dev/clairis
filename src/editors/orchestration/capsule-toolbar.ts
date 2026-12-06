@@ -1,9 +1,8 @@
 /**
  * 胶囊选区工具条（#572）。
  *
- * 两行按钮：靠近指针的一行放高频动作，另一行放次级动作；颜色按钮在原位
- * 展开 12 色条，不另起浮层。按钮在 pointerdown 阻止默认行为，避免点击时
- * 丢失编辑器选区。
+ * 上下两行按钮：上层放高频动作，下层放次级动作；颜色按钮在原位展开 12 色条，
+ * 不另起浮层。按钮在 pointerdown 阻止默认行为，避免点击时丢失编辑器选区。
  */
 import { iconSvg, type IconName } from "../../ui/icons";
 import { menuShortcut } from "../../lib/menu-shortcuts";
@@ -13,6 +12,10 @@ export interface CapsuleItem {
   label: string;
   icon: IconName;
   run: () => void;
+  /** 所在行：top 上层（高频）/ bottom 下层（次级）；缺省 top（向后兼容）。 */
+  row?: "top" | "bottom";
+  /** 当前选区处于该动作的激活态时高亮（如选中文字已加粗 → 加粗按钮激活）。 */
+  active?: boolean;
 }
 
 export interface CapsulePalette {
@@ -53,15 +56,19 @@ export function createCapsuleToolbar(
   root.setAttribute("role", "toolbar");
   root.setAttribute("aria-label", "选区工具条");
 
-  const row = node("div", "capsule-row capsule-row-single");
-  root.appendChild(row);
+  const rows = node("div", "capsule-rows");
+  const topRow = node("div", "capsule-row");
+  const bottomRow = node("div", "capsule-row capsule-row-secondary");
+  rows.append(topRow, bottomRow);
+  root.appendChild(rows);
 
-  const makeButton = (item: CapsuleItem, row: HTMLElement) => {
+  const buttonOf = (item: CapsuleItem): HTMLButtonElement => {
     const btn = node("button", "capsule-btn");
     btn.type = "button";
     btn.dataset.action = item.id;
     btn.title = item.label;
     btn.setAttribute("aria-label", item.label);
+    if (item.active) btn.classList.add("is-active");
     btn.innerHTML = iconSvg(item.icon, 16);
     const kbd = node("span", "cm-menu-kbd");
     kbd.textContent = menuShortcut(item.id, item.label);
@@ -72,18 +79,26 @@ export function createCapsuleToolbar(
       e.stopPropagation();
       item.run();
     });
-    row.appendChild(btn);
+    return btn;
   };
 
   const paintRows = () => {
-    row.replaceChildren();
-    for (const item of secondary) makeButton(item, row);
-    for (const item of primary) makeButton(item, row);
+    topRow.replaceChildren();
+    bottomRow.replaceChildren();
+    for (const item of primary) {
+      if (item.row === "bottom") bottomRow.appendChild(buttonOf(item));
+      else topRow.appendChild(buttonOf(item));
+    }
+    for (const item of secondary) {
+      if (item.row === "bottom") bottomRow.appendChild(buttonOf(item));
+      else topRow.appendChild(buttonOf(item));
+    }
     root.classList.remove("is-palette");
   };
 
   const paintPalette = () => {
-    row.replaceChildren();
+    topRow.replaceChildren();
+    bottomRow.replaceChildren();
     const draw = (
       colors: CapsulePalette["font"],
       kind: "font" | "background",
@@ -106,12 +121,12 @@ export function createCapsuleToolbar(
         row.appendChild(btn);
       }
     };
-    draw(palette.font, "font", row);
-    draw(palette.background, "background", row);
+    draw(palette.font, "font", topRow);
+    draw(palette.background, "background", topRow);
     root.classList.add("is-palette");
   };
 
-  for (const item of primary) {
+  for (const item of [...primary, ...secondary]) {
     if (item.id === "capsule-font" || item.id === "capsule-bg") {
       item.run = paintPalette;
     }

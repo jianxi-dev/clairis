@@ -34,9 +34,11 @@ async function openDoc(
 
 async function setMode(page: Page, mode: "edit" | "preview"): Promise<void> {
   await page.evaluate((m) => {
-    (window as unknown as Record<string, any>).__biaoyue_store__
-      .getState()
-      .setEditorMode(m);
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_store__.getState().setEditorMode(m);
+    w.__biaoyue_editor_store__.getState().setConfig({
+      selectionToolbar: "roulette",
+    });
   }, mode);
 }
 

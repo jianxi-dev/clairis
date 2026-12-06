@@ -5160,17 +5160,6 @@ body.cm-table-bar-dragging * {
   gap: 2px;
 }
 
-.capsule-row-single {
-  justify-content: flex-start;
-  max-width: min(92vw, 760px);
-  overflow-x: auto;
-  padding: var(--space-4);
-  border: 1px solid var(--app-border);
-  border-radius: var(--radius-12);
-  background: var(--app-surface);
-  box-shadow: var(--shadow-panel);
-}
-
 .capsule-row-secondary {
   opacity: 0.88;
 }
@@ -5191,6 +5180,12 @@ body.cm-table-bar-dragging * {
 }
 
 .capsule-btn:hover {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+}
+
+/* 选区已处于该动作态时的按下高亮（D3）。 */
+.capsule-btn.is-active {
   background: var(--app-accent-soft);
   color: var(--app-accent);
 }
