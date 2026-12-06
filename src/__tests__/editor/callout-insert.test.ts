@@ -50,14 +50,18 @@ function installPolyfills(): void {
 const nextFrame = (): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, 30));
 
-/** 模拟真实失焦：把焦点移出容器（jsdom 里 dispatchEvent 不会自动移焦点）。 */
+/**
+ * 模拟真实失焦：把焦点移出容器（jsdom 里 dispatchEvent 不会自动移焦点）。
+ *
+ * outside 必须保持连接：失焦守卫延迟到下一帧判定，届时 activeElement 必须是
+ * 容器外的真实元素（body / null 会被当成重渲染瞬态而不提交）。afterEach 统一清理。
+ */
 function blurOutOf(nested: EditorView): void {
   nested.contentDOM.blur();
   const outside = document.createElement("input");
   document.body.appendChild(outside);
   outside.focus();
   nested.dom.dispatchEvent(new FocusEvent("blur", { bubbles: true, relatedTarget: outside }));
-  outside.remove();
 }
 
 describe("callout editor slash context (#743)", () => {

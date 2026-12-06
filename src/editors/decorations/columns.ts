@@ -285,10 +285,20 @@ function openColumnEditor(
       window.requestAnimationFrame(() => {
         if (blurSuppressed) return;
         if (!nested.dom.isConnected) return;
-        // 点表格单元格时焦点只是移到栏内的单元格输入层（`.cm-table-cell-input`），
-        // blur 落地瞬间 activeElement 仍是 body；rAF 时新焦点已就位，仍在栏内
-        // 就不提交——否则栏容器会把刚点开的输入层当成离开而拆掉编辑器。
-        if (related ? editorWrap.contains(related) : editorWrap.contains(document.activeElement)) return;
+        const ae = document.activeElement as Element | null;
+        // 1) 焦点仍在容器内（related 优先，其次 rAF 时的 activeElement）——点表格
+        //    单元格时焦点只是移到栏内的单元格输入层，容器会把刚点开的输入层当成
+        //    离开而拆掉编辑器。
+        if (related ? editorWrap.contains(related) : editorWrap.contains(ae)) return;
+        // 2) 焦点落在编辑器浮层里（图片工具条 / 裁剪 / 描述 / 斜杠菜单 / 表格单元格
+        //    输入层）——仍在同一次编辑会话内，提交会拆掉用户正操作的浮层。
+        if (ae instanceof Element && ae.closest(EDITOR_OVERLAY_SELECTOR)) return;
+        // 3) 焦点落到 body / null：重渲染瞬态失焦与「点到容器外的非可聚焦元素」
+        //    （标题栏、空白）在事件层面无法区分——两者 blur 的 relatedTarget 都是
+        //    null、rAF 时 activeElement 都是 body。用容器外的 pointerdown 区分：
+        //    有真实按下说明用户确实离开了，提交；否则是重建瞬态，不提交。
+        if ((ae === null || ae === document.body) && !pointerDownOutside(editorWrap))
+          return;
         commit();
       });
     },
@@ -449,6 +459,36 @@ export function columnsRebuildFrozen(): boolean {
  * 重挂后的嵌套视图。
  */
 let blurSuppressed = false;
+
+/**
+ * 嵌套编辑器浮层选择器：焦点落在这些元素里视为「仍在同一次编辑会话内」，
+ * 失焦守卫不提交（否则图片工具条 / 裁剪 / 描述 / 表格单元格输入层会被误判为离开）。
+ */
+const EDITOR_OVERLAY_SELECTOR =
+  ".cm-image-toolbar, .cm-image-caption-input, .cm-image-widget, .cm-image-crop-frame, .cm-image-crop-shade, .mdb-slash-menu, .cm-table-cell-input";
+
+/** 最近一次 pointerdown 的目标（捕获阶段记录，用于区分真实外点与重建瞬态）。 */
+let lastPointerDownTarget: EventTarget | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      lastPointerDownTarget = event.target;
+    },
+    true,
+  );
+}
+
+/**
+ * 最近一次 pointerdown 是否落在「容器 ∪ 编辑器浮层」之外——即用户真的点到了
+ * 编辑会话之外。落在浮层里（图片工具条 / 裁剪框 / 描述输入层等）不算离开。
+ */
+function pointerDownOutside(container: HTMLElement): boolean {
+  const target = lastPointerDownTarget;
+  if (!(target instanceof Element)) return false;
+  if (container.contains(target)) return false;
+  return target.closest(EDITOR_OVERLAY_SELECTOR) === null;
+}
 
 /**
  * 当前持有焦点的分栏嵌套视图。

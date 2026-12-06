@@ -72,6 +72,42 @@ const flushingViews = new WeakSet<EditorView>();
 const externalFlushWired = new WeakSet<EditorView>();
 
 /**
+ * 嵌套编辑器浮层选择器：焦点落在这些元素里视为「仍在同一次编辑会话内」，
+ * 失焦守卫不提交（否则图片工具条 / 裁剪 / 描述 / 表格单元格输入层会被误判为离开）。
+ */
+const EDITOR_OVERLAY_SELECTOR =
+  ".cm-image-toolbar, .cm-image-caption-input, .cm-image-widget, .cm-image-crop-frame, .cm-image-crop-shade, .mdb-slash-menu, .cm-table-cell-input";
+
+/** 最近一次 pointerdown 的目标（捕获阶段记录，用于区分真实外点与重建瞬态）。 */
+let lastPointerDownTarget: EventTarget | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      lastPointerDownTarget = event.target;
+    },
+    true,
+  );
+}
+
+/**
+ * 最近一次 pointerdown 是否落在「容器 ∪ 编辑器浮层」之外——即用户真的点到了
+ * 编辑会话之外。落在浮层里（图片工具条 / 裁剪框 / 描述输入层等）不算离开。
+ */
+function pointerDownOutside(container: HTMLElement): boolean {
+  const target = lastPointerDownTarget;
+  if (!(target instanceof Element)) return false;
+  if (container.contains(target)) return false;
+  return target.closest(EDITOR_OVERLAY_SELECTOR) === null;
+}
+
+/**
+ * 暂存写回派发会重建 widget DOM，持有焦点的嵌套视图被动态 blur。标记这次 blur
+ * 为「非用户离开」，下一帧复位——与分栏的 `blurSuppressed` 同构。
+ */
+let calloutBlurSuppressed = false;
+
+/**
  * 把 flush 排到下一个宏任务。
  *
  * CM6 正在 update 时派发是非法的——而 widget/plugin 的拆除钩子正好在那里运行，
@@ -144,6 +180,7 @@ export function flushCalloutEdits(view: EditorView): boolean {
 
   changes.sort((a, b) => a.from - b.from);
   flushingViews.add(view);
+  calloutBlurSuppressed = true;
   try {
     view.dispatch({ changes });
   } catch {
@@ -152,6 +189,9 @@ export function flushCalloutEdits(view: EditorView): boolean {
     return false;
   } finally {
     flushingViews.delete(view);
+    requestAnimationFrame(() => {
+      calloutBlurSuppressed = false;
+    });
   }
   pending.clear();
   return true;
@@ -366,8 +406,19 @@ function openCalloutEditor(
       // activeElement 更准（jsdom 里 CM6 会把 activeElement 抢回嵌套 contentDOM）。
       const related = (event as FocusEvent).relatedTarget as Node | null;
       window.requestAnimationFrame(() => {
+        if (calloutBlurSuppressed) return;
         if (!nested.dom.isConnected) return;
-        if (related ? card.contains(related) : card.contains(document.activeElement)) return;
+        const ae = document.activeElement as Element | null;
+        // 1) 焦点仍在卡片内（related 优先，其次 rAF 时的 activeElement）。
+        if (related ? card.contains(related) : card.contains(ae)) return;
+        // 2) 焦点落在编辑器浮层里（图片工具条 / 裁剪 / 描述 / 斜杠菜单 / 表格单元格
+        //    输入层）——仍在同一次编辑会话内，提交会拆掉用户正操作的浮层。
+        if (ae instanceof Element && ae.closest(EDITOR_OVERLAY_SELECTOR)) return;
+        // 3) 焦点落到 body / null：重建瞬态失焦与「点到容器外的非可聚焦元素」
+        //    （标题栏、空白）在事件层面无法区分。用卡片外的 pointerdown 区分：
+        //    有真实按下说明用户确实离开了，提交；否则是重建瞬态，不提交。
+        if ((ae === null || ae === document.body) && !pointerDownOutside(card))
+          return;
         commit();
       });
     },
