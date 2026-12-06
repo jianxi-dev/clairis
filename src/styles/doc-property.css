@@ -993,7 +993,8 @@
 .dpb-dt-wheel::after {
   content: "";
   display: block;
-  height: calc(var(--dpb-cal-cell, 32px) * 2);
+  /* 7 行视口需 3 行垫高，首/末项才能滚到正中；2 行会让 23/59 端点偏心一行。 */
+  height: calc(var(--dpb-cal-cell, 32px) * 3);
 }
 
 .dpb-dt-wheel:focus-visible {

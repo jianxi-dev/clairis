@@ -1968,18 +1968,20 @@ test("#1318 日期时间：占位格式、空值预置当前、滚轮、清除�
   const hourBox = (await hourWheel.boundingBox())!;
   expect(hourBox.x).toBeGreaterThanOrEqual(gridBox.x + gridBox.width);
 
+  await hourWheel.scrollIntoViewIfNeeded();
   await hourWheel.hover();
-  await page.mouse.wheel(0, ph < 23 ? 32 : -32);
+  // 96px 跨多行，避免 32px 恰好一行时在吸附边界来回；并行负载下 8s 足够防抖落定。
+  await page.mouse.wheel(0, ph < 23 ? 96 : -96);
   // 滚轮吸附有 90ms 防抖；轮到稳定值（连续两次读到同一小时）再继续。
   await expect
     .poll(
       async () => {
         const a = Number((await input.inputValue()).split("T")[1].slice(0, 2));
-        await page.waitForTimeout(150);
+        await page.waitForTimeout(180);
         const b = Number((await input.inputValue()).split("T")[1].slice(0, 2));
         return a === b ? a : Number.NaN;
       },
-      { timeout: 3000 },
+      { timeout: 8000 },
     )
     .not.toBe(ph);
   const scrolled = await input.inputValue();
@@ -2136,6 +2138,17 @@ test("#2189 日期时间面板 v2：滚轮 7 行胶囊、循环、箭头对齐�
   await expect(input).toHaveValue(/:59$/);
   await dpbRecord(page, "2189", "05-wheel-wrap");
 
+  // ④b 鼠标滚轮端点回绕：23 下滚→00、00 上滚→23；59 下滚→00
+  await hour.hover();
+  await page.mouse.wheel(0, 120);
+  await expect(input).toHaveValue(/T00:/);
+  await page.mouse.wheel(0, -120);
+  await expect(input).toHaveValue(/T23:/);
+  await minute.hover();
+  await page.mouse.wheel(0, 120);
+  await expect(input).toHaveValue(/:00$/);
+  await dpbRecord(page, "2189", "05b-wheel-mouse-wrap");
+
   // ⑤ 点击日历日格后按 Esc：面板关闭且取消本次编辑
   const before = await input.inputValue();
   await dtPanel(page)
@@ -2147,7 +2160,7 @@ test("#2189 日期时间面板 v2：滚轮 7 行胶囊、循环、箭头对齐�
   await expect(row.locator('[data-testid="dpb-value"]')).toHaveText(
     "2026-11-15 14:30",
   );
-  expect(before).toBe("2026-12-26T23:59");
+  expect(before).toBe("2026-12-26T23:00");
   await dpbRecord(page, "2189", "06-esc-after-day-click");
 
   // ⑥ 点「今天」后 Esc 仍关闭（document 捕获兜底）

@@ -839,6 +839,10 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
   );
 
   const alignTo = useCallback((next: number) => {
+    if (scrollTimer.current !== null) {
+      window.clearTimeout(scrollTimer.current);
+      scrollTimer.current = null;
+    }
     const el = scrollRef.current;
     if (!el || el.clientHeight === 0) return;
     const item = el.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]")[
@@ -862,9 +866,22 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
     valueRef.current = value;
     if (lastValueRef.current === value) return;
     lastValueRef.current = value;
-    if (suppressRef.current) return;
+    // 只拦 onScroll 的程序化滚动事件；新值本身必须对齐。
+    // 旧实现这里 return 会让 0→23 这类快速回绕停在旧滚动位置，随后
+    // 90ms 防抖用旧 scrollTop 把值改回 0（#2189）。
     alignTo(value);
   }, [value, alignTo]);
+
+  const emit = useCallback(
+    (next: number) => {
+      if (scrollTimer.current !== null) {
+        window.clearTimeout(scrollTimer.current);
+        scrollTimer.current = null;
+      }
+      onChange(next);
+    },
+    [onChange],
+  );
 
   const commitNearest = useCallback(() => {
     if (suppressRef.current) return;
@@ -888,20 +905,10 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
     if (best !== valueRef.current) {
       lastValueRef.current = best;
       onChange(best);
-      return;
     }
-    // 端点继续滚动时回绕：顶部再往上 → max，底部再往下 → 0（#2189）。
-    const maxScroll = el.scrollHeight - el.clientHeight;
-    const atTop = el.scrollTop <= 1;
-    const atBottom = el.scrollTop >= maxScroll - 1;
-    if (atTop && valueRef.current === 0) {
-      lastValueRef.current = max;
-      onChange(max);
-    } else if (atBottom && valueRef.current === max) {
-      lastValueRef.current = 0;
-      onChange(0);
-    }
-  }, [onChange, max]);
+    // 端点回绕只由 onWheel 处理：alignTo 到端点后也会触发 scroll，
+    // 若在 onScroll 里回绕，程序化对齐会把 23/59 立刻弹回 0。
+  }, [onChange]);
 
   return (
     <span
@@ -915,15 +922,32 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
         if (suppressRef.current) return;
         if (scrollTimer.current !== null)
           window.clearTimeout(scrollTimer.current);
-        scrollTimer.current = window.setTimeout(commitNearest, 90);
+        scrollTimer.current = window.setTimeout(() => {
+          scrollTimer.current = null;
+          commitNearest();
+        }, 90);
+      }}
+      onWheel={(e) => {
+        // 端点处 scrollTop 被浏览器钳制，onScroll 不再触发；用 wheel 事件兜底回绕。
+        if (e.deltaY === 0) return;
+        const el = scrollRef.current;
+        if (!el) return;
+        const maxScroll = el.scrollHeight - el.clientHeight;
+        const atTop = el.scrollTop <= 1;
+        const atBottom = el.scrollTop >= maxScroll - 1;
+        if (e.deltaY > 0 && atBottom && valueRef.current === max) {
+          emit(0);
+        } else if (e.deltaY < 0 && atTop && valueRef.current === 0) {
+          emit(max);
+        }
       }}
       onKeyDown={(e) => {
         if (e.key === "ArrowDown" || e.key === "ArrowRight") {
           e.preventDefault();
-          onChange(wrapStep(value + 1, max));
+          emit(wrapStep(value + 1, max));
         } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
           e.preventDefault();
-          onChange(wrapStep(value - 1, max));
+          emit(wrapStep(value - 1, max));
         }
       }}
     >
@@ -939,7 +963,7 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
             i === value ? " dpb-dt-wheel-sel" : ""
           }`}
           aria-selected={i === value}
-          onClick={() => onChange(i)}
+          onClick={() => emit(i)}
         >
           {pad2(i)}
         </button>
