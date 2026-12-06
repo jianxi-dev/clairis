@@ -1352,6 +1352,17 @@ function mockInvoke(cmd, args) {
     window.__biaoyue_registered_media__.push(args.path);
     return null;
   }
+  if (cmd === "import_media_file" && args) {
+    // 原生对话框选中路径后的导入桩：与 import_media_bytes 同策略（文档同级
+    // assets/，相对名进 markdown）。缺它时 pickMediaForDocument 拿到 null 会抛，
+    // 表现为「选了文件也不插入」。
+    var srcPath = args.srcPath || "picked.png";
+    var base = srcPath.split(/[\\/]/).pop();
+    return {
+      path: "/Users/test/assets/" + base,
+      name: "assets/" + base,
+    };
+  }
   if (cmd === "import_media_bytes" && args) {
     // 与 Rust 侧同策略：同大小复用，否则退位 -1/-2；只记 ledger，不写真盘。
     var suggested = args.suggestedName || "pasted-image.png";

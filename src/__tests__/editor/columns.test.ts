@@ -64,6 +64,17 @@ function widgetOf(deco: { value: Decoration }): WidgetLike {
 const nextFrame = (): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, 30));
 
+/**
+ * 模拟真实失焦：焦点移到容器外（jsdom 里 dispatchEvent 不会自动移焦点，且
+ * CM6 的 updateState 会把焦点抢回仍挂着的 contentDOM）。
+ */
+function blurOutOf(nested: EditorView): void {
+  const outside = document.createElement("input");
+  document.body.appendChild(outside);
+  outside.focus();
+  nested.dom.dispatchEvent(new FocusEvent("blur", { bubbles: true, relatedTarget: outside }));
+}
+
 describe("columns decoration", () => {
   let parent: HTMLElement;
   let view: EditorView;
@@ -181,7 +192,7 @@ describe("columns decoration", () => {
 
     nested?.dispatch({ changes: { from: 0, to: 1, insert: "新左" } });
     // 失焦提交：嵌套视图失去焦点即落定。
-    nested?.dom.dispatchEvent(new Event("blur", { bubbles: true }));
+    blurOutOf(nested!);
     await nextFrame();
 
     expect(view.state.doc.toString()).toContain("新左");
@@ -287,7 +298,7 @@ describe("columns editor slash context (#742)", () => {
     expect(slashMenuApply(nested)).toBe(true);
     expect(nested.state.doc.toString()).toBe("> 左");
 
-    nested.dom.dispatchEvent(new Event("blur", { bubbles: true }));
+    blurOutOf(nested);
     await nextFrame();
     expect(view.state.doc.toString()).toBe("::: {.col-2}\n\n> 左\n\n右\n\n:::");
   });
@@ -319,7 +330,7 @@ describe("columns editor slash context (#742)", () => {
     expect(slashMenuApply(view)).toBe(true);
     expect(nested.state.doc.toString()).toBe("左测试片段");
 
-    nested.dom.dispatchEvent(new Event("blur", { bubbles: true }));
+    blurOutOf(nested);
     await nextFrame();
     expect(view.state.doc.toString()).toBe(
       "::: {.col-2}\n\n左测试片段\n\n右\n\n:::",

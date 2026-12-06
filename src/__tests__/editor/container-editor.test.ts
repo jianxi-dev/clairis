@@ -25,7 +25,10 @@ import {
   resetDecorationGuards,
   type EditorDecorationsOptions,
 } from "../../editors/decorations";
-import { openContainerEditor } from "../../editors/container-editor";
+import {
+  buildContainerEditorExtensions,
+  openContainerEditor,
+} from "../../editors/container-editor";
 
 function installPolyfills(): void {
   if (typeof globalThis.requestAnimationFrame !== "function") {
@@ -233,5 +236,55 @@ describe("EditorDecorationsOptions.disable", () => {
     expect(view.dom.querySelector(".cm-columns")).toBeNull();
     expect(view.dom.textContent).toContain("title: 隐藏我");
     view.destroy();
+  });
+});
+
+/**
+ * 嵌套视图里的表格：单元格按压必须经 `view.dom` 委托收到（widget 在 mousedown
+ * 捕获期被 CM6 重建，逐节点监听器随旧节点分离）。这是 bug4 的回归契约。
+ */
+describe("嵌套视图里的表格单元格", () => {
+  let host: HTMLElement;
+
+  beforeEach(() => {
+    installPolyfills();
+    resetDecorationGuards();
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    host.remove();
+    resetDecorationGuards();
+  });
+
+  function nextFrame(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 40));
+  }
+
+  it("按压单元格后松手打开单元格输入层", async () => {
+    const handle = openContainerEditor({
+      host,
+      doc: "| A | B |\n| --- | --- |\n| 甲 | 乙 |",
+      extensions: buildContainerEditorExtensions(),
+    });
+    const view = handle.getView();
+    view.requestMeasure();
+
+    const cell = view.dom.querySelector<HTMLElement>(
+      'td[data-row="0"][data-col="0"]',
+    );
+    expect(cell).not.toBeNull();
+
+    cell!.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+    );
+    document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await nextFrame();
+
+    expect(
+      view.dom.querySelector(".cm-table-cell-input"),
+    ).not.toBeNull();
+    handle.destroy();
   });
 });

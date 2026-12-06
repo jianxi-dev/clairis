@@ -25,6 +25,7 @@ import { HEADING_CLASS, headingRegex } from "./heading";
 import { classifyListLine, createContentLineElement } from "./list";
 import { computeOrderedNumbers } from "../list-number";
 import { renderCellText, type CellHitRange } from "./cell-text";
+import { QUOTE_CLASS } from "./quote";
 import { renderMarkdown } from "../../renderers/markdown";
 
 const FENCE_OPEN_RE = /^ {0,3}(?:(`{3,})|(~{3,}))/;
@@ -188,6 +189,13 @@ function renderMarkdownElement(text: string): HTMLElement {
   return el instanceof HTMLElement ? el : host;
 }
 
+/**
+ * 引用行：`> ` 前缀剥掉，正文走行内渲染，外观复用正文引用的 `cm-quote` 词汇
+ * （左竖线 + 底色）。容器内容区是 widget DOM，CM6 的引用装饰到不了，所以这里
+ * 补上同一条渲染语言；否则 `> 引用` 在卡片/分栏里会露成源码 `&gt;`。
+ */
+const BLOCKQUOTE_RE = /^ {0,3}>\s?(.*)$/;
+
 /** 一行源码 → 一个块级元素；`hits` 给定时行内命中子串包裹标记。 */
 function renderBlockLine(
   line: string,
@@ -202,6 +210,14 @@ function renderBlockLine(
     const el = document.createElement("div");
     el.className = `${HEADING_CLASS} cm-h${level}`;
     el.innerHTML = renderCellText(heading[2], hits);
+    return el;
+  }
+
+  const quote = BLOCKQUOTE_RE.exec(line);
+  if (quote) {
+    const el = document.createElement("div");
+    el.className = `cm-line ${QUOTE_CLASS}`;
+    el.innerHTML = renderCellText(quote[1], hits);
     return el;
   }
 

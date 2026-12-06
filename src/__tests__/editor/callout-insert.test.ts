@@ -50,6 +50,16 @@ function installPolyfills(): void {
 const nextFrame = (): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, 30));
 
+/** 模拟真实失焦：把焦点移出容器（jsdom 里 dispatchEvent 不会自动移焦点）。 */
+function blurOutOf(nested: EditorView): void {
+  nested.contentDOM.blur();
+  const outside = document.createElement("input");
+  document.body.appendChild(outside);
+  outside.focus();
+  nested.dom.dispatchEvent(new FocusEvent("blur", { bubbles: true, relatedTarget: outside }));
+  outside.remove();
+}
+
 describe("callout editor slash context (#743)", () => {
   let parent: HTMLElement;
   let view: EditorView;
@@ -156,7 +166,7 @@ describe("callout editor slash context (#743)", () => {
       changes: { from: 0, to: 1, insert: "新" },
       selection: { anchor: 2 },
     });
-    nested.dom.dispatchEvent(new Event("blur", { bubbles: true }));
+    blurOutOf(nested);
     await nextFrame();
 
     expect(view.state.doc.toString()).toBe("> [!NOTE] 标题\n> 新文\n\n段落");
@@ -177,7 +187,7 @@ describe("callout editor slash context (#743)", () => {
     expect(slashMenuApply(view)).toBe(true);
     expect(nested.state.doc.toString()).toBe("正文测试片段内容");
 
-    nested.dom.dispatchEvent(new Event("blur", { bubbles: true }));
+    blurOutOf(nested);
     await nextFrame();
     expect(view.state.doc.toString()).toBe(
       "> [!NOTE] 标题\n> 正文测试片段内容\n\n段落",

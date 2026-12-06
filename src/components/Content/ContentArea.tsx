@@ -229,6 +229,9 @@ function handlePaste(
 
 const editorDecorationOptions: EditorDecorationsOptions = {
   hydrateMermaid,
+  // 媒体选择器按视图注册：嵌套在分栏 / 高亮块里的子编辑器是独立 EditorView，
+  // 容器打开它时用同一个回调注册（见 decorations/index.ts 的 pickMediaFile）。
+  pickMediaFile: () => pickMediaForDocument(activeDocPath),
   resolveImage: (path) => resolveDocMediaHref(path, activeDocPath),
   resolveEmbed: (path) => {
     const docPath = activeDocPath;

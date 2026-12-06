@@ -36,13 +36,13 @@ import {
   openCalloutEmojiPicker,
 } from "./callout-emoji";
 import { getCalloutSlashCommands } from "./callout-insert";
-import { createContentLineElement } from "./list";
-import { computeOrderedNumbers } from "../list-number";
+import { renderBlockDom } from "./block-dom";
 import { renderIcon } from "../icons";
 import {
   getSlashCommands,
   isSlashMenuOpen,
   openContextMenu,
+  registerPickMediaFile,
   releaseInsertMenu,
   slashMenuClose,
   type SlashCommand,
@@ -310,6 +310,7 @@ function openCalloutEditor(
     extensions: buildContainerEditorExtensions(options),
   });
   const nested = handle.getView();
+  if (options?.pickMediaFile) registerPickMediaFile(nested, options.pickMediaFile);
   nested.focus();
   const end = nested.state.doc.length;
   nested.dispatch({ selection: { anchor: end } });
@@ -351,7 +352,27 @@ function openCalloutEditor(
   });
   // 失焦提交：嵌套视图失去焦点即落定（与 textarea 版 blur 语义一致）。
   // blur 不冒泡，但会在 view.dom 上捕获到（contentDOM 是其后代）。
-  nested.dom.addEventListener("blur", () => commit(), true);
+  // 失焦提交：嵌套视图失去焦点即落定（与 textarea 版 blur 语义一致）。
+  // blur 不冒泡，但会在 view.dom 上捕获到（contentDOM 是其后代）。
+  //
+  // 延迟到下一帧再判定：点表格单元格时焦点只是移到容器内部的单元格输入层
+  // （`.cm-table-cell-input`），blur 落地瞬间 activeElement 仍是 body，事件本身
+  // 区分不出「离开容器」与「移到容器内控件」。rAF 时新焦点已就位，仍在卡片内
+  // 就不提交——否则容器会把刚点开的单元格输入层当成离开而拆掉编辑器。
+  nested.dom.addEventListener(
+    "blur",
+    (event) => {
+      // relatedTarget 是浏览器给出的「新焦点」：优先用它判定，比 rAF 时读
+      // activeElement 更准（jsdom 里 CM6 会把 activeElement 抢回嵌套 contentDOM）。
+      const related = (event as FocusEvent).relatedTarget as Node | null;
+      window.requestAnimationFrame(() => {
+        if (!nested.dom.isConnected) return;
+        if (related ? card.contains(related) : card.contains(document.activeElement)) return;
+        commit();
+      });
+    },
+    true,
+  );
   // 阻止嵌套视图的 mousedown 冒泡到主视图（否则主视图会把光标移进块首行）。
   nested.dom.addEventListener("mousedown", (event) => event.stopPropagation());
   // #468：空正文不能残留成一行游离的 `>`。离开卡片即落定，空提交会整段删掉正文
@@ -633,23 +654,10 @@ class CalloutWidget extends WidgetType {
     if (this.content) {
       const contentEl = document.createElement("div");
       contentEl.className = "cm-callout-content";
-      // 逐行渲染而不是一个文本节点：widget 不能带 CM6 装饰，所以列表行在这里
-      // 带上编辑器的列表类，保证卡片内 WYSIWYG（#382）。
-      const contentLines = this.content.split("\n");
-      const orderedNumbers = new Map(
-        computeOrderedNumbers(contentLines).map((entry) => [
-          entry.line,
-          entry.number,
-        ]),
-      );
-      for (let index = 0; index < contentLines.length; index += 1) {
-        contentEl.appendChild(
-          createContentLineElement(
-            contentLines[index],
-            orderedNumbers.get(index + 1),
-          ),
-        );
-      }
+      // widget 拿不到 CM6 装饰，所以正文走容器内容的 DOM 孪生渲染（标题 / 列表 /
+      // 引用 / 表格 / 行内同一套语言）；逐行贴源码会让 `>` 与 `| |` 在退出编辑后
+      // 露出来。
+      contentEl.replaceChildren(renderBlockDom(this.content));
       container.appendChild(contentEl);
     }
 

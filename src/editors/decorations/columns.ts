@@ -16,6 +16,7 @@ import {
   getSlashCommands,
   isSlashMenuOpen,
   openContextMenu,
+  registerPickMediaFile,
   releaseInsertMenu,
   slashMenuClose,
   type SlashCommand,
@@ -180,6 +181,7 @@ function openColumnEditor(
     extensions: buildContainerEditorExtensions(options),
   });
   const nested = handle.getView();
+  if (options?.pickMediaFile) registerPickMediaFile(nested, options.pickMediaFile);
   activeColumnView = nested;
   nested.focus();
   // 光标放到文末：点击栏正文的直觉是「接着写」。
@@ -276,10 +278,17 @@ function openColumnEditor(
   // 的 rAF 复位先跑，若视图已重新聚焦则放弃提交；真实失焦则视图仍失焦，提交。
   nested.dom.addEventListener(
     "blur",
-    () => {
+    (event) => {
+      // relatedTarget 是浏览器给出的「新焦点」：优先用它判定，比 rAF 时读
+      // activeElement 更准（jsdom 里 CM6 会把 activeElement 抢回嵌套 contentDOM）。
+      const related = (event as FocusEvent).relatedTarget as Node | null;
       window.requestAnimationFrame(() => {
         if (blurSuppressed) return;
         if (!nested.dom.isConnected) return;
+        // 点表格单元格时焦点只是移到栏内的单元格输入层（`.cm-table-cell-input`），
+        // blur 落地瞬间 activeElement 仍是 body；rAF 时新焦点已就位，仍在栏内
+        // 就不提交——否则栏容器会把刚点开的输入层当成离开而拆掉编辑器。
+        if (related ? editorWrap.contains(related) : editorWrap.contains(document.activeElement)) return;
         commit();
       });
     },

@@ -131,6 +131,14 @@ export interface EditorDecorationsOptions {
    * 装饰会递归渲染（分栏 widget 套分栏 widget），必须在装配时排除。
    */
   disable?: ReadonlySet<string>;
+  /**
+   * 宿主注入的媒体文件选择器（斜杠菜单「图片 / 视频 / 音频」）。
+   *
+   * 按视图注册：嵌套在分栏 / 高亮块里的子编辑器是独立 `EditorView`，主视图
+   * 注册的选择器到不了它，缺省时菜单里的媒体命令静默不插入。容器在打开嵌套
+   * 视图后用它注册。
+   */
+  pickMediaFile?: () => Promise<{ name: string; href: string } | null>;
 }
 
 // --- IME 组合守卫 -------------------------------------------------------------
