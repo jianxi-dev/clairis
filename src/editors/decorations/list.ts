@@ -233,8 +233,10 @@ export function createContentLineElement(
     return el;
   }
 
-  const body = line.slice(info.prefixLen);
+  const body = line.slice(info.prefixLen + info.indentLen);
   el.classList.add("cm-line", LIST_CLASS);
+  const depthClass = listDepthClass(info.depth);
+  if (depthClass !== "") el.classList.add(depthClass);
   if (info.kind === "ordered") el.classList.add(LIST_ORDERED_CLASS);
   if (info.kind === "task") {
     el.classList.add(info.checked ? TASK_DONE_CLASS : TASK_PENDING_CLASS);

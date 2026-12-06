@@ -40,6 +40,8 @@ const DELIM_ROW_RE = /^ {0,3}(?=[-\s|:]*\|)(?=[-\s|:]*-)[-\s|:]*$/;
 const HTML_COMMENT_LINE_RE = /^ {0,3}<!--[\s\S]*?-->[ \t]*$/;
 /** 水平分割线：`---` / `***` / `___`（同字符 ≥3，允许字符间空格）。 */
 const HR_LINE_RE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
+/** 表格列宽注释行：`<!-- table-widths: 40,35,25 -->`（百分比整数，和 = 100）。 */
+const TABLE_WIDTHS_LINE_RE = /^ {0,3}<!--\s*table-widths:\s*([0-9,\s]+?)\s*-->\s*$/;
 /** markdown 图片：`![alt](path)`，可选同行属性块 `{…}`。 */
 const MD_IMAGE_LINE_RE = /^ {0,3}!\[([^\]]*)\]\(([^)]+)\)\s*(?:\{([^}]*)\})?\s*$/;
 /** 本仓自定义媒体语法：`!路径.ext`（可带空格/中文），可选同行 `{…}`。 */
@@ -73,7 +75,9 @@ export function renderBlockDomWithHits(
   let lineStart = 0;
   for (const run of splitBlockRuns(text)) {
     if (run.kind === "block") {
-      container.appendChild(renderMarkdownElement(run.text));
+      const el = renderMarkdownElement(run.text);
+      if (run.widths) applyTableWidths(el, run.widths);
+      container.appendChild(el);
       lineStart = run.end;
       continue;
     }
@@ -119,7 +123,7 @@ export function renderBlockDomWithHits(
 }
 
 type BlockRun =
-  | { kind: "block"; text: string; end: number }
+  | { kind: "block"; text: string; end: number; widths?: number[] }
   | { kind: "media"; text: string; end: number }
   | { kind: "comment"; text: string; end: number }
   | { kind: "lines"; text: string; end: number };
@@ -159,7 +163,13 @@ function splitBlockRuns(text: string): BlockRun[] {
       pushLines(lineStart, i);
       const start = lineOffset(lines, i);
       const end = lineOffset(lines, table) + (lines[table]?.length ?? 0);
-      runs.push({ kind: "block", text: text.slice(start, end), end });
+      const widths = i > 0 ? parseTableWidthsLine(lines[i - 1]!) : null;
+      runs.push({
+        kind: "block",
+        text: text.slice(start, end),
+        end,
+        widths: widths ?? undefined,
+      });
       i = table + 1;
       lineStart = i;
       continue;
@@ -220,6 +230,33 @@ function tableRunEnd(lines: string[], start: number): number | null {
     end += 1;
   }
   return end;
+}
+
+/** 解析表头上一行的列宽注释；非注释或百分比和不为 100 返回 null。 */
+function parseTableWidthsLine(line: string): number[] | null {
+  const m = TABLE_WIDTHS_LINE_RE.exec(line);
+  if (!m) return null;
+  const widths = m[1]!
+    .split(",")
+    .map((part) => Number(part.trim()))
+    .filter((n) => Number.isFinite(n));
+  if (widths.length === 0) return null;
+  if (widths.reduce((a, b) => a + b, 0) !== 100) return null;
+  return widths;
+}
+
+/** 把列宽百分比落到渲染后表格的 `<colgroup>`，固定布局据此分配，与编辑态一致。 */
+function applyTableWidths(host: HTMLElement, widths: number[]): void {
+  const table = host.matches("table") ? host : host.querySelector("table");
+  if (!(table instanceof HTMLTableElement)) return;
+  const colgroup = document.createElement("colgroup");
+  for (const width of widths) {
+    const col = document.createElement("col");
+    col.style.width = `${width}%`;
+    colgroup.appendChild(col);
+  }
+  table.insertBefore(colgroup, table.firstChild);
+  table.style.tableLayout = "fixed";
 }
 
 /**
