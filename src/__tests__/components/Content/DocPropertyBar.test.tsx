@@ -24,6 +24,9 @@ import DocPropertyBar, {
 } from "../../../components/Content/DocPropertyBar";
 import { useDocPropertyPanelStore } from "../../../stores/docPropertyPanel";
 import { useEditorStore } from "../../../stores/editorStore";
+import { useStore } from "../../../stores/index";
+import { writeDocFieldTypes } from "../../../lib/docFieldTypes";
+import { tagColor } from "../../../lib/frontmatter";
 
 const DOC = `---
 title: 属性面板
@@ -905,5 +908,610 @@ describe("collectFieldOptions（#1316 同键选项聚合）", () => {
     expect(
       collectFieldOptions([{ content: "---\nx: 1\n---\n" }], "k", ["自身"]),
     ).toEqual(["自身"]);
+  });
+});
+
+const TAGS_FIELD_DOC = `---
+title: 标签字段
+keywords:
+  - 甲
+  - 乙
+---
+
+# 正文
+`;
+
+function mountWithDispatch() {
+  const dispatchRef: {
+    current: Array<{ changes: { from: number; to: number; insert: string } }>;
+  } = { current: [] };
+  editorRefs.activeView = {
+    dispatch: (spec) => dispatchRef.current.push(spec),
+    focus: () => {},
+  };
+  return dispatchRef;
+}
+
+describe("DocPropertyBar 标签类型字段（#2184）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  it("非 tags 键声明为标签类型：预览态渲染胶囊，编辑态渲染标签编辑器", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { keywords: "tags" },
+    });
+    const { container, rerender } = render(
+      <DocPropertyBar content={TAGS_FIELD_DOC} mode="preview" />,
+    );
+    const row = container.querySelector('[data-key="keywords"]')!;
+    expect(row.querySelectorAll(".dpb-tag")).toHaveLength(2);
+    expect(row.querySelector(".dpb-tag")!.textContent).toContain("甲");
+    expect(row.querySelector('[data-testid="dpb-tag-input"]')).toBeNull();
+
+    rerender(<DocPropertyBar content={TAGS_FIELD_DOC} mode="edit" />);
+    const editRow = container.querySelector('[data-key="keywords"]')!;
+    expect(editRow.querySelectorAll(".dpb-tag")).toHaveLength(2);
+    expect(
+      editRow.querySelector('[data-testid="dpb-chip-value"]'),
+    ).not.toBeNull();
+  });
+
+  it("编辑态输入新标签并 Enter：写回字符串数组", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { keywords: "tags" },
+    });
+    const dispatchRef = mountWithDispatch();
+    const { container } = render(
+      <DocPropertyBar content={TAGS_FIELD_DOC} mode="edit" />,
+    );
+    const row = container.querySelector('[data-key="keywords"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-chip-value"]')!);
+    const input = row.querySelector('[data-testid="dpb-tag-input"]')!;
+    fireEvent.change(input, { target: { value: "丙" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(dispatchRef.current).toHaveLength(1);
+    expect(dispatchRef.current[0].changes.insert).toContain("keywords:");
+    expect(dispatchRef.current[0].changes.insert).toContain("- 丙");
+  });
+
+  it("标签建议聚合其他标签类型字段的值（含路径级覆盖）", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { keywords: "tags" },
+    });
+    writeDocFieldTypes("/Users/test/other.md", { labels: "tags" });
+    const otherId = useStore.getState().openFileSkeleton("/Users/test/other.md");
+    useStore.getState().updateTabContent(
+      otherId,
+      "---\ntitle: 他页签\nlabels:\n  - 独有标签\n---\n",
+    );
+    expect(otherId).toBeTruthy();
+    const { container } = render(
+      <DocPropertyBar content={TAGS_FIELD_DOC} mode="edit" />,
+    );
+    const row = container.querySelector('[data-key="keywords"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-chip-value"]')!);
+    const menu = document.querySelector('[data-testid="dpb-tag-menu"]')!;
+    expect(menu.textContent).toContain("独有标签");
+  });
+
+  it("特殊 tags 键行仍为既有标签编辑器，行为不变", () => {
+    const doc = `---\ntitle: 特殊标签\ntags:\n  - 甲\n---\n\n# 正文\n`;
+    const { container } = render(<DocPropertyBar content={doc} mode="edit" />);
+    const row = container.querySelector('[data-key="tags"]')!;
+    expect(row.getAttribute("data-row-id")).toBe("tags");
+    expect(row.querySelectorAll(".dpb-tag")).toHaveLength(1);
+    fireEvent.click(row.querySelector('[data-testid="dpb-chip-value"]')!);
+    expect(row.querySelector('[data-testid="dpb-tag-input"]')).not.toBeNull();
+  });
+});
+
+const CHECKBOX_DOC = `---
+title: 复选框
+done: false
+---
+
+# 正文
+`;
+
+describe("DocPropertyBar 复选框与开关（#2184）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+    useEditorStore.getState().setConfig({ propAliasMap: undefined });
+  });
+
+  it("复选框：role=checkbox，点击写回 true 再写回 false", () => {
+    useEditorStore.getState().setConfig({ propAliasMap: { done: "checkbox" } });
+    const dispatchRef = mountWithDispatch();
+    const { container, rerender } = render(
+      <DocPropertyBar content={CHECKBOX_DOC} mode="edit" />,
+    );
+    const box = container.querySelector(
+      '[data-key="done"] [data-testid="dpb-value"]',
+    )!;
+    expect(box.getAttribute("role")).toBe("checkbox");
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(box.textContent).toBe("☐");
+    expect(box.getAttribute("title")).toBe("未勾选");
+
+    fireEvent.click(box);
+    expect(dispatchRef.current).toHaveLength(1);
+    expect(dispatchRef.current[0].changes.insert).toContain("done: true");
+
+    // 写回后重挂载（内容已变 true），再次点击写回 false
+    const nextDoc = CHECKBOX_DOC.replace("done: false", "done: true");
+    rerender(<DocPropertyBar content={nextDoc} mode="edit" />);
+    const boxOn = container.querySelector(
+      '[data-key="done"] [data-testid="dpb-value"]',
+    )!;
+    expect(boxOn.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(boxOn);
+    expect(dispatchRef.current).toHaveLength(2);
+    expect(dispatchRef.current[1].changes.insert).toContain("done: false");
+  });
+
+  it("复选框预览态渲染 ☑ / ☐，无点击行为", () => {
+    useEditorStore.getState().setConfig({ propAliasMap: { done: "checkbox" } });
+    const { container, rerender } = render(
+      <DocPropertyBar content={CHECKBOX_DOC} mode="preview" />,
+    );
+    let value = container.querySelector('[data-key="done"] .dpb-checkbox')!;
+    expect(value.textContent).toBe("☐");
+    expect(value.getAttribute("title")).toBe("未勾选");
+
+    rerender(
+      <DocPropertyBar
+        content={CHECKBOX_DOC.replace("done: false", "done: true")}
+        mode="preview"
+      />,
+    );
+    value = container.querySelector('[data-key="done"] .dpb-checkbox')!;
+    expect(value.textContent).toBe("☑");
+    expect(value.getAttribute("title")).toBe("已勾选");
+  });
+
+  it("开关仍为 role=switch 的 ◉/○，与复选框互不影响", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { flag: "boolean", done: "checkbox" },
+    });
+    const doc = `---\ntitle: 开关\nflag: true\ndone: false\n---\n\n# 正文\n`;
+    const { container } = render(<DocPropertyBar content={doc} mode="edit" />);
+    const switchBtn = container.querySelector(
+      '[data-key="flag"] [data-testid="dpb-value"]',
+    )!;
+    expect(switchBtn.getAttribute("role")).toBe("switch");
+    expect(switchBtn.getAttribute("aria-checked")).toBe("true");
+    expect(switchBtn.textContent).toBe("◉");
+
+    const box = container.querySelector(
+      '[data-key="done"] [data-testid="dpb-value"]',
+    )!;
+    expect(box.getAttribute("role")).toBe("checkbox");
+    expect(box.textContent).toBe("☐");
+  });
+});
+
+const CONTACT_DOC = `---
+title: 联系属性
+site: https://example.com
+mail: user@example.com
+tel: "+86 138-0000-0000"
+---
+
+# 正文
+`;
+
+function mountContact() {
+  const dispatchRef: {
+    current: Array<{ changes: { from: number; to: number; insert: string } }>;
+  } = { current: [] };
+  editorRefs.activeView = {
+    dispatch: (spec) => dispatchRef.current.push(spec),
+    focus: () => {},
+  };
+  const view = render(
+    <DocPropertyBar content={CONTACT_DOC} mode="edit" docKey="tab-contact" />,
+  );
+  return { ...view, dispatchRef };
+}
+
+describe("DocPropertyBar 链接与联系类型（#2185）", () => {
+  beforeEach(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+    useEditorStore.getState().setConfig({ propAliasMap: undefined });
+    vi.restoreAllMocks();
+  });
+
+  it("三类显示态均渲染复制按钮，文案随类型变化", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container } = mountContact();
+    const expected: Array<[string, string]> = [
+      ["site", "复制网址"],
+      ["mail", "复制邮箱"],
+      ["tel", "复制电话"],
+    ];
+    for (const [key, label] of expected) {
+      const btn = container.querySelector(
+        `[data-key="${key}"] [data-testid="dpb-copy"]`,
+      )!;
+      expect(btn).not.toBeNull();
+      expect(btn.getAttribute("aria-label")).toBe(label);
+      expect(btn.getAttribute("title")).toBe(label);
+    }
+  });
+
+  it("点击复制按钮把该字段值写进剪贴板", async () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container } = mountContact();
+    const writeText = vi.mocked(navigator.clipboard.writeText);
+
+    fireEvent.click(
+      container.querySelector('[data-key="site"] [data-testid="dpb-copy"]')!,
+    );
+    expect(writeText).toHaveBeenCalledWith("https://example.com");
+
+    fireEvent.click(
+      container.querySelector('[data-key="mail"] [data-testid="dpb-copy"]')!,
+    );
+    expect(writeText).toHaveBeenCalledWith("user@example.com");
+
+    fireEvent.click(
+      container.querySelector('[data-key="tel"] [data-testid="dpb-copy"]')!,
+    );
+    expect(writeText).toHaveBeenCalledWith("+86 138-0000-0000");
+  });
+
+  it("编辑态按类型设置 inputMode，且保持 type=text", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container } = mountContact();
+    const expected: Array<[string, string]> = [
+      ["site", "url"],
+      ["mail", "email"],
+      ["tel", "tel"],
+    ];
+    for (const [key, mode] of expected) {
+      fireEvent.click(
+        container.querySelector(`[data-key="${key}"] [data-testid="dpb-value"]`)!,
+      );
+      const input = container.querySelector(
+        `[data-key="${key}"] [data-testid="dpb-input"]`,
+      )!;
+      expect(input.getAttribute("inputmode")).toBe(mode);
+      expect(input.getAttribute("type")).toBe("text");
+    }
+  });
+
+  it("非法输入不写回、还原原值并提示", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container, dispatchRef } = mountContact();
+
+    fireEvent.click(
+      container.querySelector('[data-key="site"] [data-testid="dpb-value"]')!,
+    );
+    const input = container.querySelector(
+      '[data-key="site"] [data-testid="dpb-input"]',
+    )!;
+    fireEvent.change(input, { target: { value: "example.com" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(dispatchRef.current).toHaveLength(0);
+    expect(
+      container.querySelector('[data-key="site"] [data-testid="dpb-error"]')!
+        .textContent,
+    ).toBe("网址须以 http:// 或 https:// 开头");
+    expect(
+      container.querySelector('[data-key="site"] [data-testid="dpb-value"]')!
+        .textContent,
+    ).toBe("https://example.com");
+  });
+
+  it("合法输入按 trim 后的字符串写回 YAML", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container, dispatchRef } = mountContact();
+
+    fireEvent.click(
+      container.querySelector('[data-key="mail"] [data-testid="dpb-value"]')!,
+    );
+    const input = container.querySelector(
+      '[data-key="mail"] [data-testid="dpb-input"]',
+    )!;
+    fireEvent.change(input, { target: { value: "  new@example.com  " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(dispatchRef.current).toHaveLength(1);
+    expect(dispatchRef.current[0].changes.insert).toContain(
+      "mail: new@example.com",
+    );
+  });
+
+  it("空值字段不渲染复制按钮，也不渲染占位", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const doc = `---\ntitle: 空联系\nsite: ""\nmail: ""\ntel: ""\n---\n\n# 正文\n`;
+    const { container } = render(
+      <DocPropertyBar content={doc} mode="edit" docKey="tab-contact-empty" />,
+    );
+    for (const key of ["site", "mail", "tel"]) {
+      expect(
+        container.querySelector(`[data-key="${key}"] [data-testid="dpb-copy"]`),
+      ).toBeNull();
+      expect(
+        container.querySelector(`[data-key="${key}"] [data-testid="dpb-value"]`)!
+          .textContent,
+      ).toBe("");
+    }
+  });
+
+  it("Esc 取消恢复原值，不写回", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container, dispatchRef } = mountContact();
+
+    fireEvent.click(
+      container.querySelector('[data-key="tel"] [data-testid="dpb-value"]')!,
+    );
+    const input = container.querySelector(
+      '[data-key="tel"] [data-testid="dpb-input"]',
+    )!;
+    fireEvent.change(input, { target: { value: "13900000000" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(dispatchRef.current).toHaveLength(0);
+    expect(
+      container.querySelector('[data-key="tel"] [data-testid="dpb-input"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-key="tel"] [data-testid="dpb-value"]')!
+        .textContent,
+    ).toBe("+86 138-0000-0000");
+  });
+
+  it("邮箱渲染恰好一个 mailto: 链接，电话渲染恰好一个 tel: 链接（#2185 A-3.2/A-3.3）", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container } = mountContact();
+
+    const mail = container.querySelector('[data-key="mail"]')!;
+    expect(mail.querySelectorAll('a[href^="mailto:"]')).toHaveLength(1);
+    expect(
+      mail.querySelector('a[href="mailto:user@example.com"]'),
+    ).not.toBeNull();
+    expect(mail.querySelector('[data-testid="dpb-value"]')!.tagName).toBe("A");
+
+    const tel = container.querySelector('[data-key="tel"]')!;
+    expect(tel.querySelectorAll('a[href^="tel:"]')).toHaveLength(1);
+    expect(
+      tel.querySelector('a[href="tel:+8613800000000"]'),
+    ).not.toBeNull();
+  });
+
+  it("编辑态点击邮箱链接进入输入，不触发链接默认行为", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container } = mountContact();
+
+    const link = container.querySelector(
+      '[data-key="mail"] a[data-testid="dpb-value"]',
+    )!;
+    fireEvent.click(link);
+
+    expect(
+      container.querySelector('[data-key="mail"] [data-testid="dpb-input"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-key="mail"] a[data-testid="dpb-value"]'),
+    ).toBeNull();
+  });
+
+  it("编辑态邮箱链接 Enter / Space 进入输入", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container } = mountContact();
+
+    const link = container.querySelector(
+      '[data-key="mail"] a[data-testid="dpb-value"]',
+    )!;
+    fireEvent.keyDown(link, { key: "Enter" });
+    expect(
+      container.querySelector('[data-key="mail"] [data-testid="dpb-input"]'),
+    ).not.toBeNull();
+  });
+
+  it("预览态邮箱链接保留 href，点击不进入编辑", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url", mail: "email", tel: "phone" },
+    });
+    const { container } = render(
+      <DocPropertyBar content={CONTACT_DOC} mode="preview" docKey="tab-contact-preview" />,
+    );
+
+    const link = container.querySelector(
+      '[data-key="mail"] a[data-testid="dpb-value"]',
+    )!;
+    expect(link).not.toBeNull();
+    expect(link.getAttribute("href")).toBe("mailto:user@example.com");
+    fireEvent.click(link);
+    expect(
+      container.querySelector('[data-key="mail"] [data-testid="dpb-input"]'),
+    ).toBeNull();
+  });
+});
+
+const OPTION_SELECT_DOC = `---
+title: 单选配色
+category: 草稿
+---
+
+# 正文
+`;
+
+const OPTION_SELECT_OTHER_DOC = `---
+title: 单选配色（他页签）
+category: 已发布
+---
+
+# 正文
+`;
+
+const OPTION_MULTISELECT_DOC = `---
+title: 多选配色
+checks:
+  - 甲
+  - 丁
+  - 戊
+---
+
+# 正文
+`;
+
+describe("DocPropertyBar 选项值稳定哈希配色（#2186）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+    useEditorStore.getState().setConfig({ propAliasMap: undefined });
+  });
+
+  it("单选值胶囊带 data-color = tagColor(值)，空值不渲染彩色胶囊", () => {
+    const { container, rerender } = render(
+      <DocPropertyBar content={OPTION_SELECT_DOC} mode="edit" />,
+    );
+    const chip = container.querySelector(
+      '[data-key="category"] .dpb-select-value',
+    )!;
+    expect(chip).not.toBeNull();
+    expect(chip.getAttribute("data-color")).toBe(String(tagColor("草稿")));
+    expect(chip.getAttribute("data-testid")).toBe("dpb-value");
+    expect(chip.textContent).toBe("草稿");
+
+    rerender(
+      <DocPropertyBar
+        content={OPTION_SELECT_DOC.replace("category: 草稿", "category:")}
+        mode="edit"
+      />,
+    );
+    expect(
+      container.querySelector('[data-key="category"] .dpb-select-value'),
+    ).toBeNull();
+  });
+
+  it("选项菜单行与值胶囊同 data-color", () => {
+    const otherId = useStore.getState().openFileSkeleton(
+      "/Users/test/opt-other.md",
+    );
+    useStore.getState().updateTabContent(
+      otherId,
+      OPTION_SELECT_OTHER_DOC,
+    );
+    const { container } = render(
+      <DocPropertyBar content={OPTION_SELECT_DOC} mode="edit" />,
+    );
+    const row = container.querySelector('[data-key="category"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
+    const menuRows = document.querySelectorAll(
+      '[data-testid="dpb-select-menu-row"]',
+    );
+    expect(menuRows).toHaveLength(2);
+    const byValue = new Map<string, string>();
+    for (const el of Array.from(menuRows)) {
+      byValue.set(
+        el.getAttribute("data-value")!,
+        el.getAttribute("data-color")!,
+      );
+    }
+    expect(byValue.get("草稿")).toBe(String(tagColor("草稿")));
+    expect(byValue.get("已发布")).toBe(String(tagColor("已发布")));
+    expect(byValue.get("草稿")).toBe(
+      container
+        .querySelector('[data-key="category"] .dpb-select-value')!
+        .getAttribute("data-color"),
+    );
+  });
+
+  it("多选值胶囊带 data-color；删除中间项后其余胶囊颜色不变", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { checks: "multiselect" },
+    });
+    const dispatchRef = mountWithDispatch();
+    const { container, rerender } = render(
+      <DocPropertyBar content={OPTION_MULTISELECT_DOC} mode="edit" />,
+    );
+    const chipsOf = () =>
+      Array.from(
+        container.querySelectorAll('[data-key="checks"] .dpb-opt-chip'),
+      );
+    const before = chipsOf().map((el) => ({
+      text: el.textContent!.replace("×", ""),
+      color: el.getAttribute("data-color"),
+    }));
+    expect(before.map((c) => c.text)).toEqual(["甲", "丁", "戊"]);
+    for (const c of before) {
+      expect(c.color).toBe(String(tagColor(c.text)));
+    }
+
+    const middle = chipsOf()[1];
+    expect(middle.textContent).toContain("丁");
+    fireEvent.click(
+      middle.querySelector('[data-testid="dpb-opt-chip-x"]')!,
+    );
+    expect(dispatchRef.current).toHaveLength(1);
+    const nextDoc = OPTION_MULTISELECT_DOC.replace("  - 丁\n", "");
+    rerender(<DocPropertyBar content={nextDoc} mode="edit" />);
+    const after = chipsOf().map((el) => ({
+      text: el.textContent!.replace("×", ""),
+      color: el.getAttribute("data-color"),
+    }));
+    expect(after.map((c) => c.text)).toEqual(["甲", "戊"]);
+    expect(after.map((c) => c.color)).toEqual(
+      before.filter((c) => c.text !== "丁").map((c) => c.color),
+    );
+  });
+
+  it("无手工改色入口：值区与菜单均无颜色选择控件", () => {
+    const { container } = render(
+      <DocPropertyBar content={OPTION_SELECT_DOC} mode="edit" />,
+    );
+    fireEvent.click(
+      container.querySelector('[data-key="category"] [data-testid="dpb-value"]')!,
+    );
+    expect(
+      document.querySelector('input[type="color"]'),
+    ).toBeNull();
+    expect(
+      document.querySelector('[data-testid*="color"]'),
+    ).toBeNull();
   });
 });

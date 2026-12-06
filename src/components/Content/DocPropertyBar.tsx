@@ -551,6 +551,13 @@ function RenameLabel({
   );
 }
 
+/** 联系类值的复制文案：注册表文案派生，避免第二份类型字面量清单。 */
+const CONTACT_COPY_LABEL: Partial<Record<FrontmatterType, string>> = {
+  url: "复制网址",
+  email: "复制邮箱",
+  phone: "复制电话",
+};
+
 function ValueView({
   field,
   editable = false,
@@ -568,6 +575,73 @@ function ValueView({
         title={on ? "已开启" : "已关闭"}
       >
         {on ? "◉" : "○"}
+      </span>
+    );
+  }
+  // 复选框（checkbox）：方形勾选，与布尔开关（◉/○）区分；只读态同样渲染。
+  if (field.type === "checkbox") {
+    const on = Boolean(field.value);
+    return (
+      <span
+        className={`dpb-checkbox ${on ? "dpb-checkbox-on" : ""}`}
+        title={on ? "已勾选" : "未勾选"}
+      >
+        {on ? "☑" : "☐"}
+      </span>
+    );
+  }
+  const copyLabel = CONTACT_COPY_LABEL[field.type];
+  if (copyLabel && field.display !== "") {
+    // 链接目标：邮箱 mailto:、电话 tel:（剥离显示用的空格 / 连字符，仅留数字与 +）；
+    // 网址保持纯文本 + 复制（A-3.2/A-3.3 只要求邮箱与电话各一个链接节点）。
+    const href =
+      field.type === "email"
+        ? `mailto:${field.display}`
+        : field.type === "phone"
+          ? `tel:${field.display.replace(/[^\d+]/g, "")}`
+          : null;
+    const valueProps = {
+      className: `dpb-v dpb-clamp2${editable ? " dpb-v-clickable" : ""}`,
+      "data-testid": "dpb-value",
+      title: field.display,
+      role: editable ? ("button" as const) : undefined,
+      tabIndex: editable ? 0 : undefined,
+      onClick: editable
+        ? (e: React.MouseEvent) => {
+            e.preventDefault();
+            onStartEdit?.();
+          }
+        : undefined,
+      onKeyDown: editable
+        ? (e: React.KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onStartEdit?.();
+            }
+          }
+        : undefined,
+    };
+    return (
+      <span className="dpb-contact">
+        {href ? (
+          <a href={href} {...valueProps}>
+            {field.display}
+          </a>
+        ) : (
+          <span {...valueProps}>{field.display}</span>
+        )}
+        <button
+          type="button"
+          className="dpb-copy-btn"
+          data-testid="dpb-copy"
+          title={copyLabel}
+          aria-label={copyLabel}
+          onClick={() => {
+            void navigator.clipboard?.writeText(field.display).catch(() => undefined);
+          }}
+        >
+          <Icon name="copy" size={14} />
+        </button>
       </span>
     );
   }
@@ -625,6 +699,22 @@ function splitDatetime(raw: string): { date: string; time: string } {
 
 /** 单行文本超过此长度即进入多行文本域（P-3，阈值 40）。 */
 const MULTILINE_THRESHOLD = 40;
+
+/** 软键盘档位：数字 / 网址 / 邮箱 / 电话各自唤起对应键盘，其余不设。 */
+function inputModeFor(type: FrontmatterType): "numeric" | "url" | "email" | "tel" | undefined {
+  switch (type) {
+    case "number":
+      return "numeric";
+    case "url":
+      return "url";
+    case "email":
+      return "email";
+    case "phone":
+      return "tel";
+    default:
+      return undefined;
+  }
+}
 
 const CAL_WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 
@@ -1495,6 +1585,25 @@ function ValueEditor({ field, editable, onCommit }: ValueEditorProps) {
     );
   }
 
+  if (field.type === "checkbox") {
+    if (!editable) return <ValueView field={field} />;
+    const on = Boolean(field.value);
+    return (
+      <button
+        type="button"
+        className={`dpb-checkbox${on ? " dpb-checkbox-on" : ""}`}
+        data-testid="dpb-value"
+        role="checkbox"
+        aria-checked={on}
+        aria-label={on ? "复选框 已勾选" : "复选框 未勾选"}
+        title={on ? "已勾选" : "未勾选"}
+        onClick={() => onCommit(field.key, !on)}
+      >
+        {on ? "☑" : "☐"}
+      </button>
+    );
+  }
+
   if (editing) {
     const shared = {
       value: draft,
@@ -1524,7 +1633,7 @@ function ValueEditor({ field, editable, onCommit }: ValueEditorProps) {
         data-testid="dpb-input"
         data-field-type={field.type}
         type={inputType}
-        inputMode={field.type === "number" ? "numeric" : undefined}
+        inputMode={inputModeFor(field.type)}
         autoFocus
         {...shared}
         onKeyDown={(e) => {
@@ -1586,7 +1695,7 @@ function TagsValue({
         const name = String(tag);
         return (
           <span
-            className={`dpb-tag${selected ? " dpb-node-selected" : ""}`}
+            className={`dpb-tag dpb-hash-color${selected ? " dpb-node-selected" : ""}`}
             key={`${name}-${i}`}
             data-color={tagColor(name)}
           >
@@ -2018,9 +2127,15 @@ function OptionMenu({
               className={`dpb-menu-row${i === activeSel ? " dpb-menu-row-cur" : ""}${on ? " dpb-option-on" : ""}`}
               data-testid={`${testId}-row`}
               data-value={opt}
+              data-color={tagColor(opt)}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onPickRow(opt)}
             >
+              <span
+                className="dpb-menu-swatch dpb-hash-color"
+                data-color={tagColor(opt)}
+                aria-hidden="true"
+              />
               <span className="dpb-menu-ico">
                 {on ? (multiple ? "✓" : "●") : ""}
               </span>
@@ -2130,8 +2245,9 @@ function MultiselectEditor({ field, onCommit }: EditorProps) {
   const renderChips = () =>
     items.map((item, i) => (
       <span
-        className="dpb-opt-chip"
+        className="dpb-opt-chip dpb-hash-color"
         key={`${item}-${i}`}
+        data-color={tagColor(item)}
         data-chip-index={i}
         onPointerDown={reorder(i)}
       >
@@ -2224,6 +2340,7 @@ function TagEditor({
   selected = false,
 }: EditorProps & { selected?: boolean }) {
   const tabs = useStore((s) => s.tabs);
+  const propAliasMap = useEditorStore((s) => s.config.propAliasMap);
   const tags = toListValue(field.value);
   const [editing, setEditing] = useState(false);
   const [input, setInput] = useState("");
@@ -2239,19 +2356,23 @@ function TagEditor({
     const seen = new Set<string>();
     const out: string[] = [];
     for (const tab of Object.values(tabs)) {
-      const parsed = parseFrontmatter(tab.content);
-      const tagsField = parsed.fields.find((f) => f.key === "tags");
-      if (!tagsField) continue;
-      for (const value of toListValue(tagsField.value)) {
-        const name = String(value);
-        if (name && !seen.has(name)) {
-          seen.add(name);
-          out.push(name);
+      const overrides = readTabDocFieldTypes(tab);
+      const parsed = parseFrontmatter(tab.content, propAliasMap);
+      for (const f of parsed.fields) {
+        // 特殊 tags 键按既有 array 存储，其值同样是标签建议来源（P-5）。
+        const effective = overrides[f.key] ?? f.type;
+        if (effective !== "tags" && f.key !== "tags") continue;
+        for (const value of toListValue(f.value)) {
+          const name = String(value);
+          if (name && !seen.has(name)) {
+            seen.add(name);
+            out.push(name);
+          }
         }
       }
     }
     return out;
-  }, [tabs]);
+  }, [tabs, propAliasMap]);
 
   const filtered = useMemo(() => {
     const q = input.trim().toLowerCase();
@@ -2332,7 +2453,7 @@ function TagEditor({
         />
       ) : (
         <span
-          className={`dpb-tag${selected ? " dpb-node-selected" : ""}`}
+          className={`dpb-tag dpb-hash-color${selected ? " dpb-node-selected" : ""}`}
           key={`${tag}-${i}`}
           data-color={tagColor(tag)}
           data-chip-index={i}
@@ -2507,10 +2628,37 @@ function SelectEditor({
     });
   };
 
+  // 值胶囊按名哈希着色（P-3 / D5）：空值不渲染彩色胶囊，只留空白。
+  const selectValue = toListValue(field.value)[0] ?? "";
+
   return (
     <span className="dpb-select" ref={wrapRef}>
       <span className="dpb-value-slot" ref={slotRef}>
-        <ValueView field={field} editable={editable} onStartEdit={openMenu} />
+        {selectValue ? (
+          <span
+            className="dpb-select-value dpb-hash-color"
+            data-testid="dpb-value"
+            data-color={tagColor(selectValue)}
+            title={selectValue}
+            role={editable ? "button" : undefined}
+            tabIndex={editable ? 0 : undefined}
+            onClick={editable ? openMenu : undefined}
+            onKeyDown={
+              editable
+                ? (e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openMenu();
+                    }
+                  }
+                : undefined
+            }
+          >
+            {selectValue}
+          </span>
+        ) : (
+          <ValueView field={field} editable={editable} onStartEdit={openMenu} />
+        )}
       </span>
       <span className="dpb-select-caret" aria-hidden="true">
         ▾
@@ -2564,6 +2712,16 @@ function FieldValue({
   if (effectiveEditable && field.type === "multiselect") {
     return <MultiselectEditor field={field} onCommit={onCommit} />;
   }
+  // 任意键声明为标签类型（非仅特殊 tags 行）复用同一套胶囊 + 建议编辑器。
+  if (field.type === "tags") {
+    return (
+      <TagsCell
+        field={field}
+        editable={effectiveEditable}
+        onCommit={onCommit}
+      />
+    );
+  }
   return (
     <ValueEditor
       field={field}
@@ -2582,6 +2740,20 @@ function TagsCell({
 }: EditorProps & { editable: boolean; selected?: boolean }) {
   if (!editable) return <TagsValue field={field} selected={selected} />;
   return <TagEditor field={field} onCommit={onCommit} selected={selected} />;
+}
+
+/**
+ * 路径级类型覆盖读取器，供标签建议聚合声明为标签的字段。
+ *
+ * 覆盖键按 `docId || docKey` 落盘（见组件内 `typeKey`）；页签侧优先用
+ * `path`（稳定标识），缺失时回落 `id`，两者都无则无覆盖。
+ */
+function readTabDocFieldTypes(tab: {
+  id?: string;
+  path?: string | null;
+}): Record<string, FrontmatterType> {
+  const key = tab.path ?? tab.id ?? "";
+  return key ? readDocFieldTypes(key) : {};
 }
 
 interface TemplateMenuButtonProps {

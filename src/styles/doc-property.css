@@ -100,106 +100,131 @@
   white-space: nowrap;
 }
 
-.dpb-tag[data-color="0"] {
+.dpb-hash-color[data-color="0"] {
   --dpb-tag-bg: #eef0ff;
   --dpb-tag-fg: #4338ca;
   --dpb-tag-bd: #c7cbff;
 }
-.dpb-tag[data-color="1"] {
+.dpb-hash-color[data-color="1"] {
   --dpb-tag-bg: #e6f7f4;
   --dpb-tag-fg: #0f766e;
   --dpb-tag-bd: #b8e6de;
 }
-.dpb-tag[data-color="2"] {
+.dpb-hash-color[data-color="2"] {
   --dpb-tag-bg: #fdf2e2;
   --dpb-tag-fg: #b45309;
   --dpb-tag-bd: #f2d9a8;
 }
-.dpb-tag[data-color="3"] {
+.dpb-hash-color[data-color="3"] {
   --dpb-tag-bg: #fdeaf2;
   --dpb-tag-fg: #be185d;
   --dpb-tag-bd: #f5c6dc;
 }
-.dpb-tag[data-color="4"] {
+.dpb-hash-color[data-color="4"] {
   --dpb-tag-bg: #e9f7ed;
   --dpb-tag-fg: #15803d;
   --dpb-tag-bd: #bfe6c9;
 }
-.dpb-tag[data-color="5"] {
+.dpb-hash-color[data-color="5"] {
   --dpb-tag-bg: #e6f4fc;
   --dpb-tag-fg: #0369a1;
   --dpb-tag-bd: #b9dff2;
 }
-.dpb-tag[data-color="6"] {
+.dpb-hash-color[data-color="6"] {
   --dpb-tag-bg: #f2ecfd;
   --dpb-tag-fg: #6d28d9;
   --dpb-tag-bd: #dcccf7;
 }
-.dpb-tag[data-color="7"] {
+.dpb-hash-color[data-color="7"] {
   --dpb-tag-bg: #fceee6;
   --dpb-tag-fg: #9a3412;
   --dpb-tag-bd: #f3cdb6;
 }
-.dpb-tag[data-color="8"] {
+.dpb-hash-color[data-color="8"] {
   --dpb-tag-bg: #eef1f5;
   --dpb-tag-fg: #334155;
   --dpb-tag-bd: #ccd4de;
 }
-.dpb-tag[data-color="9"] {
+.dpb-hash-color[data-color="9"] {
   --dpb-tag-bg: #fbf5df;
   --dpb-tag-fg: #854d0e;
   --dpb-tag-bd: #ecdfa8;
 }
 
-.dark .dpb-tag[data-color="0"] {
+.dark .dpb-hash-color[data-color="0"] {
   --dpb-tag-bg: #262a52;
   --dpb-tag-fg: #aeb4ff;
   --dpb-tag-bd: #3c4278;
 }
-.dark .dpb-tag[data-color="1"] {
+.dark .dpb-hash-color[data-color="1"] {
   --dpb-tag-bg: #173b37;
   --dpb-tag-fg: #7ee0d0;
   --dpb-tag-bd: #256055;
 }
-.dark .dpb-tag[data-color="2"] {
+.dark .dpb-hash-color[data-color="2"] {
   --dpb-tag-bg: #3d2e18;
   --dpb-tag-fg: #f0c074;
   --dpb-tag-bd: #5c4526;
 }
-.dark .dpb-tag[data-color="3"] {
+.dark .dpb-hash-color[data-color="3"] {
   --dpb-tag-bg: #3d1d2c;
   --dpb-tag-fg: #f2a4c8;
   --dpb-tag-bd: #5c2c44;
 }
-.dark .dpb-tag[data-color="4"] {
+.dark .dpb-hash-color[data-color="4"] {
   --dpb-tag-bg: #183625;
   --dpb-tag-fg: #86d99c;
   --dpb-tag-bd: #26543a;
 }
-.dark .dpb-tag[data-color="5"] {
+.dark .dpb-hash-color[data-color="5"] {
   --dpb-tag-bg: #142f40;
   --dpb-tag-fg: #7fcbed;
   --dpb-tag-bd: #204c66;
 }
-.dark .dpb-tag[data-color="6"] {
+.dark .dpb-hash-color[data-color="6"] {
   --dpb-tag-bg: #2e2050;
   --dpb-tag-fg: #c3a6fa;
   --dpb-tag-bd: #463473;
 }
-.dark .dpb-tag[data-color="7"] {
+.dark .dpb-hash-color[data-color="7"] {
   --dpb-tag-bg: #3a2118;
   --dpb-tag-fg: #f0a884;
   --dpb-tag-bd: #5a3324;
 }
-.dark .dpb-tag[data-color="8"] {
+.dark .dpb-hash-color[data-color="8"] {
   --dpb-tag-bg: #232a35;
   --dpb-tag-fg: #b3bfcf;
   --dpb-tag-bd: #38434f;
 }
-.dark .dpb-tag[data-color="9"] {
+.dark .dpb-hash-color[data-color="9"] {
   --dpb-tag-bg: #383114;
   --dpb-tag-fg: #e0c96a;
   --dpb-tag-bd: #564b20;
+}
+
+/* 哈希色板共享变量（P-3 / D5）：标签 / 单选值 / 多选值 / 选项菜单行同源。 */
+.dpb-hash-color {
+  --dpb-hash-bg: var(--dpb-tag-bg, var(--app-sunken));
+  --dpb-hash-fg: var(--dpb-tag-fg, var(--app-text-2));
+  --dpb-hash-bd: var(--dpb-tag-bd, var(--app-border));
+}
+
+/* 单选值胶囊可点态（盒模型见 .dpb-opt-chip 同源规则）。 */
+.dpb-select-value[role="button"] {
+  cursor: pointer;
+}
+
+.dpb-select-value[role="button"]:hover {
+  filter: brightness(0.97);
+}
+
+/* 选项菜单行：色点取同名哈希色，与值胶囊同索引（P-3 / D5）。 */
+.dpb-menu-swatch {
+  flex: 0 0 auto;
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: var(--radius-full);
+  background: var(--dpb-hash-fg, var(--app-text-3));
 }
 
 .dpb-tag-ico {
@@ -662,6 +687,52 @@
   outline-offset: 1px;
 }
 
+/* 联系类值（网址 / 电话 / 电子邮件）：值 + 复制按钮同排，不撑破胶囊高度。 */
+.dpb-contact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.dpb-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5em;
+  height: 1.5em;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: var(--app-text-3);
+  font-size: 0.85em;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dpb-copy-btn:hover {
+  background: var(--app-surface);
+  color: var(--app-accent);
+}
+
+.dpb-copy-btn:focus-visible {
+  outline: 0.125em solid var(--app-accent);
+  outline-offset: 0.0625em;
+}
+
+/* 邮箱 / 电话链接：与纯文本值同貌（继承色、无下划线），悬停才提示可点。 */
+.dpb-contact a.dpb-v {
+  color: inherit;
+  text-decoration: none;
+}
+
+.dpb-contact a.dpb-v:hover {
+  color: var(--app-text-strong);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
 .dpb-input {
   font: inherit;
   font-size: 1em;
@@ -1006,6 +1077,29 @@
   color: var(--app-on-accent);
 }
 
+/* 复选框（checkbox）：方形勾选，与布尔开关（圆角胶囊 ◉/○）视觉区分（D1）。 */
+.dpb-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1em;
+  height: 1.1em;
+  padding: 0;
+  border: thin solid var(--app-border-strong);
+  border-radius: var(--radius-4);
+  background: var(--app-sunken);
+  color: var(--app-text-2);
+  font-size: 0.9em;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dpb-checkbox.dpb-checkbox-on {
+  background: var(--app-accent-fill);
+  border-color: var(--app-accent-fill);
+  color: var(--app-on-accent);
+}
+
 /* 错误色（design-system §6）：红只用于错误，两主题各一值。 */
 .dpb-error {
   flex: 1 1 100%;
@@ -1193,7 +1287,8 @@
 }
 
 .dpb-link-chip,
-.dpb-opt-chip {
+.dpb-opt-chip,
+.dpb-select-value {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -1204,6 +1299,20 @@
   font-size: 11px;
   padding: 2px var(--space-4) 2px 9px;
   white-space: nowrap;
+}
+
+/* 值胶囊（单选 / 多选）：盒模型与 .dpb-opt-chip 同源，仅注入色板。 */
+.dpb-select-value,
+.dpb-opt-chip.dpb-hash-color {
+  border-color: var(--dpb-hash-bd);
+  background: var(--dpb-hash-bg);
+  color: var(--dpb-hash-fg);
+}
+
+/* 行选中时值胶囊让位：高亮底透上来（与标签同口径，值仍可读）。 */
+.dpb-row-selected .dpb-select-value,
+.dpb-row-selected .dpb-opt-chip.dpb-hash-color {
+  background: transparent;
 }
 
 .dpb-chip-x,
