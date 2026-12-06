@@ -320,6 +320,92 @@ describe("validateFieldValue", () => {
       value: "anything 任意 ",
     });
   });
+
+  it("checkbox：与 boolean 同校验（true / false）", () => {
+    expect(validateFieldValue("checkbox", "true")).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(validateFieldValue("checkbox", "FALSE")).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(validateFieldValue("checkbox", "开")).toEqual({
+      ok: false,
+      reason: "布尔值只能是 true 或 false",
+    });
+  });
+
+  it("tags / file：按顿号 / 逗号 / 换行分割并去重", () => {
+    expect(validateFieldValue("tags", "甲、乙、甲")).toEqual({
+      ok: true,
+      value: ["甲", "乙"],
+    });
+    expect(validateFieldValue("tags", "甲\n乙")).toEqual({
+      ok: true,
+      value: ["甲", "乙"],
+    });
+    expect(validateFieldValue("file", "a.png、b.mp4")).toEqual({
+      ok: true,
+      value: ["a.png", "b.mp4"],
+    });
+  });
+
+  it("url：空串合法，否则须 http(s)://", () => {
+    expect(validateFieldValue("url", "")).toEqual({ ok: true, value: "" });
+    expect(validateFieldValue("url", "https://example.com")).toEqual({
+      ok: true,
+      value: "https://example.com",
+    });
+    expect(validateFieldValue("url", "example.com").ok).toBe(false);
+  });
+
+  it("email：空串合法，否则须匹配 email 正则", () => {
+    expect(validateFieldValue("email", "")).toEqual({ ok: true, value: "" });
+    expect(validateFieldValue("email", "a@b.co")).toEqual({
+      ok: true,
+      value: "a@b.co",
+    });
+    expect(validateFieldValue("email", "a@b").ok).toBe(false);
+  });
+
+  it("phone：空串合法，否则 3–32 位数字 / + - ( ) 空格", () => {
+    expect(validateFieldValue("phone", "")).toEqual({ ok: true, value: "" });
+    expect(validateFieldValue("phone", "+86 138-0000-0000")).toEqual({
+      ok: true,
+      value: "+86 138-0000-0000",
+    });
+    expect(validateFieldValue("phone", "12").ok).toBe(false);
+    expect(validateFieldValue("phone", "abc").ok).toBe(false);
+  });
+});
+
+describe("新类型格式化与转换", () => {
+  it("checkbox 显示 ☑ / ☐；tags / file 顿号连接", () => {
+    expect(formatFrontmatterValue(true, "checkbox")).toBe("☑");
+    expect(formatFrontmatterValue(false, "checkbox")).toBe("☐");
+    expect(formatFrontmatterValue(["甲", "乙"], "tags")).toBe("甲、乙");
+    expect(formatFrontmatterValue(["a.png", "b.mp4"], "file")).toBe(
+      "a.png、b.mp4",
+    );
+  });
+
+  it("tags / file 数组在 coerce 中保持数组", () => {
+    expect(coerceFrontmatterValue("tags", ["甲", "乙"])).toEqual({
+      ok: true,
+      value: ["甲", "乙"],
+    });
+    expect(coerceFrontmatterValue("file", ["a.png"])).toEqual({
+      ok: true,
+      value: ["a.png"],
+    });
+  });
+
+  it("inferFrontmatterType 不新增推断（url/email/phone 仍为 text）", () => {
+    expect(inferFrontmatterType("https://example.com")).toBe("text");
+    expect(inferFrontmatterType("a@b.co")).toBe("text");
+    expect(inferFrontmatterType("+86 138-0000-0000")).toBe("text");
+  });
 });
 
 describe("外部文档兜底解析（#1258）", () => {

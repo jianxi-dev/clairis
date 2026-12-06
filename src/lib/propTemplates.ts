@@ -3,6 +3,7 @@ import {
   type FrontmatterField,
   type FrontmatterType,
 } from "./frontmatter";
+import { PROP_FIELD_TYPES } from "./propFieldTypes";
 import type { PropTemplateConfig, PropTemplateFieldConfig } from "../types";
 
 export type { PropTemplateConfig, PropTemplateFieldConfig } from "../types";
@@ -37,15 +38,9 @@ export const BUILTIN_PROP_TEMPLATES: readonly PropTemplateConfig[] = [
 export const BUILTIN_TEMPLATE_NAMES: readonly string[] =
   BUILTIN_PROP_TEMPLATES.map((t) => t.name);
 
+/** 模板字段可选类型 = 注册表 14 项 + unknown 收编态（与面板一致）。 */
 export const PROP_TEMPLATE_FIELD_TYPES: readonly FrontmatterType[] = [
-  "text",
-  "number",
-  "date",
-  "datetime",
-  "boolean",
-  "array",
-  "select",
-  "multiselect",
+  ...PROP_FIELD_TYPES.map((t) => t.id),
   "unknown",
 ];
 
