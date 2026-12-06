@@ -944,14 +944,23 @@ function mount(
   // scrollTop 变化立即拉回；用户拖框 / 滚轮 / 触摸 / 按键则让位。
   let guardRaf = 0;
   let guardStop = false;
-  const guardTop = scroller ? scroller.scrollTop : 0;
+  // 锁定**所有**祖先 scroller：标注内编辑时图片在嵌套编辑器，用户滚的却是主文档
+  // scroller。此前只锁最近 scroller，却把它的 scrollTop 套到 document 级滚动上——
+  // 主 scroller 被强拉到嵌套的 0，真机表现为「裁剪一开就跳到顶部」。
+  const scrollerTops = new Map<HTMLElement, number>();
+  for (let node: Element | null = widget; node; node = node.parentElement) {
+    if (node.classList.contains("cm-scroller")) {
+      const el = node as HTMLElement;
+      scrollerTops.set(el, el.scrollTop);
+    }
+  }
   // 裁剪态锁定 CM6 光标（#1678 真机定论）：click 落到正文会让 CM6 落光标
   // （日志 sel 0→1340）并做 caret 揭示滚动；事件拦截在 window/document 都
   // 拦不住（CM6 注册更早）。改为把 selection 钉在进入时的位置——光标不动，
   // 就没有揭示滚动。
   const cropView = widget ? EditorView.findFromDOM(widget) : null;
   const pinnedSel = cropView ? cropView.state.selection.main : null;
-  if (scroller) {
+  if (scrollerTops.size > 0) {
     // **硬锁**：裁剪是模态交互，会话期间正文不该滚动。任何 scrollTop 变化
     // （CM6 光标揭示、内容重排、滚轮在裁剪框上冒泡……）都立即拉回。
     // 之前给 wheel/touch/keydown 做 rebase 让位，反而把「已被带偏的位置」
@@ -964,9 +973,10 @@ function mount(
       const t = event.target;
       if (!(t instanceof HTMLElement)) return;
       if (!t.classList.contains("cm-scroller")) return;
-      if (Math.abs(t.scrollTop - guardTop) >= 1) {
+      const want = scrollerTops.get(t);
+      if (want !== undefined && Math.abs(t.scrollTop - want) >= 1) {
         restoring = true;
-        t.scrollTop = guardTop;
+        t.scrollTop = want;
         restoring = false;
       }
     };
@@ -997,11 +1007,10 @@ function mount(
       // 重建会让 scroller 短暂 detached，旧实现 `return` 后守护永久停止，
       // 于是首裁那一下 -1110 无人拉回；第 2 张起才有回拉）。脱离期间继续
       // 轮询，回来后再拉回。
-      const sc = scroller.isConnected
-        ? scroller
-        : (widget.closest(".cm-scroller") as HTMLElement | null);
-      if (sc && Math.abs(sc.scrollTop - guardTop) >= 1) {
-        sc.scrollTop = guardTop;
+      for (const [el, want] of scrollerTops) {
+        if (el.isConnected && Math.abs(el.scrollTop - want) >= 1) {
+          el.scrollTop = want;
+        }
       }
       guardRaf = requestAnimationFrame(guard);
     };
