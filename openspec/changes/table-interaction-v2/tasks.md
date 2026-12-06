@@ -52,7 +52,7 @@
   - **数据面**: 无
   - **视觉锚点**: `design-system:§5;ledger:表格工具条`
 
-- [ ] 1.7 `[change=table-interaction-v2/1.7]` 行列条拖拽移动
+- [x] 1.7 `[change=table-interaction-v2/1.7]` 行列条拖拽移动
   - 用户可见：拖列条/行条超过阈值后移动整列/整行，带插入指示，松手一步 undo
   - 3–5px 阈值；列重排 + widths/aligns 同步；行重排；单事务
   - e2e：拖列 0→2 源码列序变化、其余字节不变、一步 undo；拖行同理；小于阈值仍是选中
