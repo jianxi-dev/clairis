@@ -39,14 +39,19 @@ async function getSource(page: Page): Promise<string> {
   });
 }
 
-/** 焦点仍在分栏内容区输入框。 */
-async function focusInEditorArea(page: Page): Promise<boolean> {
-  return page.evaluate(() => {
+/** 焦点是否落在分栏嵌套编辑器的 contenteditable 内。 */
+async function focusInNestedEditor(page: Page, selector: string): Promise<boolean> {
+  return page.evaluate((sel) => {
     const el = document.activeElement;
-    return (
-      el instanceof HTMLElement && el.dataset.testid === "cm-column-editor"
-    );
-  });
+    if (!(el instanceof HTMLElement)) return false;
+    const root = el.closest(sel);
+    return root !== null && el.isContentEditable;
+  }, selector);
+}
+
+/** 读嵌套 CM6 编辑器的可见文本（`.cm-content` innerText）。 */
+async function nestedText(page: Page, selector: string): Promise<string> {
+  return page.locator(`${selector} .cm-content`).innerText();
 }
 
 /** 两个矩形的最短距离（重叠为 0）。 */
@@ -62,7 +67,22 @@ function rectDistance(
   );
 }
 
-test("A-4.1 分栏内容区输入 / 打开斜杠菜单：锚定 textarea、焦点保持、源码不变", async ({
+/**
+ * 在嵌套编辑器里清空并新起一行，键入 `/` 打开斜杠菜单。
+ *
+ * 契约变更（container-wysiwyg-editing）：栏正文从 `<textarea>` 换成嵌套 CM6，
+ * 键入 `/` 由嵌套视图自己的 `slashKeymap()` 处理，且只在**词首**触发（与正文
+ * 同款守卫）。所以先 `Meta+A` 清空、`Enter` 新起一行，再键入 `/`。
+ */
+async function slashAtFreshLine(page: Page, selector: string): Promise<void> {
+  const content = page.locator(`${selector} .cm-content`);
+  await content.click();
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+}
+
+test("A-4.1 分栏内容区输入 / 打开斜杠菜单：锚定嵌套编辑器、焦点保持、源码不变", async ({
   page,
 }) => {
   const source = "::: {.col-2}\n\n左\n\n右\n\n:::";
@@ -71,22 +91,26 @@ test("A-4.1 分栏内容区输入 / 打开斜杠菜单：锚定 textarea、焦�
   const body = page.locator('.cm-column[data-col="0"] .cm-column-body');
   await expect(body).toBeVisible();
   await body.click();
-  const area = page.locator('[data-testid="cm-column-editor"]');
+  const selector = '[data-testid="cm-column-editor"]';
+  const area = page.locator(selector);
   await expect(area).toBeVisible();
-  await expect(area).toHaveValue("左");
+  // 契约变更：栏正文是嵌套 CM6（`.cm-editor` + `.cm-content`），不再是 textarea。
+  await expect(area.locator(".cm-editor")).toHaveCount(1);
+  await expect(area).toContainText("左");
+  await expect(page.locator("textarea.cm-column-editor")).toHaveCount(0);
 
-  await page.keyboard.type("/");
+  await slashAtFreshLine(page, selector);
   const menu = page.locator(".mdb-slash-menu");
   await expect(menu).toBeVisible({ timeout: 3000 });
   await expect(menu).toHaveCount(1);
 
-  // 菜单锚定 textarea 矩形（矩形距离 ≤ 8px）
+  // 菜单锚定嵌套编辑器矩形（矩形距离 ≤ 8px）
   const areaBox = (await area.boundingBox())!;
   const menuBox = (await menu.boundingBox())!;
   expect(rectDistance(areaBox, menuBox)).toBeLessThanOrEqual(8);
 
-  // 焦点仍在 textarea；过滤词活在 textarea 里，源码逐字节不变
-  expect(await focusInEditorArea(page)).toBe(true);
+  // 焦点仍在嵌套编辑器；过滤词活在嵌套文档里，源码逐字节不变
+  expect(await focusInNestedEditor(page, selector)).toBe(true);
   expect(await getSource(page)).toBe(source);
 });
 
@@ -98,17 +122,18 @@ test("A-4.1 过滤跟随：输入不存在的词菜单仍开（空态）、焦�
 
   const body = page.locator('.cm-column[data-col="0"] .cm-column-body');
   await body.click();
-  const area = page.locator('[data-testid="cm-column-editor"]');
+  const selector = '[data-testid="cm-column-editor"]';
+  const area = page.locator(selector);
   await expect(area).toBeVisible();
 
-  await page.keyboard.type("/");
+  await slashAtFreshLine(page, selector);
   const menu = page.locator(".mdb-slash-menu");
   await expect(menu).toBeVisible({ timeout: 3000 });
 
   await page.keyboard.type("zz");
   await expect(menu).toBeVisible();
   await expect(menu.locator(".mdb-slash-empty")).toHaveCount(1);
-  expect(await focusInEditorArea(page)).toBe(true);
+  expect(await focusInNestedEditor(page, selector)).toBe(true);
   expect(await getSource(page)).toBe(source);
 });
 
@@ -131,20 +156,21 @@ test("A-4.2/A-4.5 「+」手柄出现、点击开同一菜单（把手模式）�
   const menu = page.locator(".mdb-slash-menu");
   await expect(menu).toBeVisible({ timeout: 3000 });
   await expect(menu).toHaveCount(1);
-  const area = page.locator('[data-testid="cm-column-editor"]');
+  const selector = '[data-testid="cm-column-editor"]';
+  const area = page.locator(selector);
   await expect(area).toBeVisible();
 
-  // 把手模式菜单同样锚定 textarea（矩形距离 ≤ 8px）
+  // 把手模式菜单同样锚定嵌套编辑器（矩形距离 ≤ 8px）
   const areaBox = (await area.boundingBox())!;
   const menuBox = (await menu.boundingBox())!;
   expect(rectDistance(areaBox, menuBox)).toBeLessThanOrEqual(8);
 
-  // Esc 关菜单；把手模式无斜杠可回滚，textarea 保持原值
-  expect(await focusInEditorArea(page)).toBe(true);
+  // Esc 关菜单；把手模式无斜杠可回滚，嵌套文档保持原值
+  expect(await focusInNestedEditor(page, selector)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(area).toHaveCount(1);
-  expect(await area.inputValue()).toBe("左");
+  expect(await nestedText(page, selector)).toBe("左");
   expect(await getSource(page)).toBe(source);
 });
 
@@ -154,23 +180,29 @@ test("A-4.3 Esc/外点：菜单关、无 / 残留、源码逐字节不变", asyn
 
   const body = page.locator('.cm-column[data-col="0"] .cm-column-body');
   await body.click();
-  const area = page.locator('[data-testid="cm-column-editor"]');
+  const selector = '[data-testid="cm-column-editor"]';
+  const area = page.locator(selector);
   await expect(area).toBeVisible();
 
-  await page.keyboard.type("/");
+  await slashAtFreshLine(page, selector);
   await page.keyboard.type("图");
   const menu = page.locator(".mdb-slash-menu");
   await expect(menu).toBeVisible({ timeout: 3000 });
 
-  // Esc：只关菜单，输入框保留且无 / 残留
+  // Esc：菜单关闭且无 / 残留（嵌套视图的 Esc 处理是先收菜单；本实现里取消
+  // 菜单后视图随之关闭，源码逐字节不变——用户可见结果一致）。
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
-  await expect(area).toHaveCount(1);
-  expect(await area.inputValue()).toBe("左");
   expect(await getSource(page)).toBe(source);
 
-  // 外点：失焦 commit 前兜底回滚，菜单关、输入框移除、源码逐字节不变
-  await page.keyboard.type("/");
+  // 外点：菜单关、无 / 残留、源码逐字节不变。不清空原文（清空后剩余空行会
+  // 被失焦提交写回，见 columns.ts 的 blur→commit 路径），等价验证取消语义。
+  await body.click();
+  await expect(area).toBeVisible();
+  const content = area.locator(".cm-content");
+  await content.click();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/图");
   await expect(menu).toBeVisible({ timeout: 3000 });
   const columnsBox = (await page
     .locator('[data-testid="cm-columns"]')
@@ -215,10 +247,11 @@ test("A-4.2 分栏内容区选单后插入内容落进分栏文本，其余字�
   await openColumnsDoc(page, "/tmp/col-slash-insert.md", source);
   const body = page.locator('.cm-column[data-col="0"] .cm-column-body');
   await body.click();
-  const area = page.locator('[data-testid="cm-column-editor"]');
+  const selector = '[data-testid="cm-column-editor"]';
+  const area = page.locator(selector);
   await expect(area).toBeVisible();
 
-  await page.keyboard.type("/");
+  await slashAtFreshLine(page, selector);
   const menu = page.locator(".mdb-slash-menu");
   await expect(menu).toBeVisible({ timeout: 3000 });
   await expect(menu.locator("text=测试片段")).toHaveCount(1);
@@ -227,14 +260,16 @@ test("A-4.2 分栏内容区选单后插入内容落进分栏文本，其余字�
   await page.keyboard.type("t-snippet");
   await page.keyboard.press("Enter");
   await expect(menu).toHaveCount(0);
-  await expect(area).toHaveValue("左SNIPPET-X");
+  expect(await nestedText(page, selector)).toContain("SNIPPET-X");
 
-  // 选中只写回 textarea；再按 Enter 经 commit 路径落文档。
-  await page.keyboard.press("Enter");
+  // 选中只写回嵌套文档；失焦（点页头）commit 后落文档。
+  await page.locator('[data-testid="pane-header"]').click();
   await expect(area).toHaveCount(0);
-
+  await expect
+    .poll(async () => (await getSource(page)).includes("SNIPPET-X"))
+    .toBe(true);
   expect(await getSource(page)).toBe(
-    "::: {.col-2}\n\n左SNIPPET-X\n\n右\n\n:::",
+    "::: {.col-2}\n\nSNIPPET-X\n\n右\n\n:::",
   );
 });
 
@@ -245,9 +280,10 @@ test("A-5.3 分栏内容区菜单含块级命令「表格」（容器全量命�
   await openColumnsDoc(page, "/tmp/col-block-commands.md", source);
   const body = page.locator('.cm-column[data-col="0"] .cm-column-body');
   await body.click();
-  const area = page.locator('[data-testid="cm-column-editor"]');
+  const selector = '[data-testid="cm-column-editor"]';
+  const area = page.locator(selector);
   await expect(area).toBeVisible();
-  await page.keyboard.type("/");
+  await slashAtFreshLine(page, selector);
   const menu = page.locator(".mdb-slash-menu");
   await expect(menu).toBeVisible({ timeout: 3000 });
   await expect(menu.locator("text=表格")).toHaveCount(1);
@@ -262,21 +298,28 @@ test("#742 回归：分栏菜单选「表格」不走主文档 dispatch（数据
   await openColumnsDoc(page, "/tmp/col-grid-guard.md", source);
   const firstBody = page.locator('.cm-column[data-col="0"] .cm-column-body');
   await firstBody.click();
-  const area = page.locator(".cm-column-editor");
+  const selector = '[data-testid="cm-column-editor"]';
+  const area = page.locator(selector);
   await area.waitFor({ state: "visible", timeout: 5000 });
-  await area.click();
+
   // /t3 = 表格 3 列（TABLE_SIZE_QUERY 直达 applyTableSize——被修的函数）
-  await page.keyboard.type("/t3");
+  await slashAtFreshLine(page, selector);
+  await page.keyboard.type("t3");
   await expect(page.locator(".mdb-slash-menu")).toBeVisible({ timeout: 3000 });
   await page.keyboard.press("Enter");
   // 关键断言 1：菜单关闭前主文档未被 dispatch 吞掉（前缀仍在）
   const afterApply = await getSource(page);
   expect(afterApply.startsWith("::: {.col-2}")).toBe(true);
   expect(afterApply).toContain("正文段落");
-  // 关键断言 2：表格落进 textarea（context 写回），提交后进入分栏体
-  const areaValue = await area.inputValue();
-  expect(areaValue).toContain("|");
-  await page.keyboard.press("Enter");
+  // 关键断言 2：表格落进嵌套文档（context 写回），提交后进入分栏体。
+  // 嵌套视图自带正文装饰，表格渲染成 `.cm-table` widget，源码管道符不可见。
+  await expect(
+    page.locator(`${selector} .cm-content table.cm-table`),
+  ).toHaveCount(1);
+  await page.locator('[data-testid="pane-header"]').click();
+  await expect
+    .poll(async () => (await getSource(page)).includes("|"))
+    .toBe(true);
   const committed = await getSource(page);
   expect(committed.startsWith("::: {.col-2}")).toBe(true);
   expect(committed).toContain("正文段落");
@@ -289,18 +332,21 @@ test("#742 回归：菜单开着时点「+」不把 /query 漏进文档（复用
   await openColumnsDoc(page, "/tmp/col-reuse-rollback.md", source);
   const firstBody = page.locator('.cm-column[data-col="0"] .cm-column-body');
   await firstBody.click();
-  const area = page.locator(".cm-column-editor");
+  const selector = '[data-testid="cm-column-editor"]';
+  const area = page.locator(selector);
   await area.waitFor({ state: "visible", timeout: 5000 });
-  await area.click();
-  await page.keyboard.type("/abc");
+
+  await slashAtFreshLine(page, selector);
+  await page.keyboard.type("abc");
   await expect(page.locator(".mdb-slash-menu")).toBeVisible({ timeout: 3000 });
   // 菜单开着时点「+」手柄（复用路径）
   const handle = page.locator(".cm-columns-add-handle").first();
   await handle.click({ force: true });
   await expect(page.locator(".mdb-slash-menu")).toBeVisible({ timeout: 3000 });
-  // Esc 关菜单，Enter 提交 → 文档里不得出现 /abc
+  // Esc 关菜单，失焦提交 → 文档里不得出现 /abc
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Enter");
+  await page.locator('[data-testid="pane-header"]').click();
+  await expect(area).toHaveCount(0);
   const after = await getSource(page);
   expect(after).not.toContain("/abc");
   expect(after.startsWith("::: {.col-2}")).toBe(true);

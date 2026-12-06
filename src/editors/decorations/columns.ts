@@ -10,23 +10,25 @@
  * 相邻栏之间有一个可拖拽的 gutter：悬停显示 `col-resize` 光标并高亮该线；拖拽把
  * 宽度写回源码，作为首行围栏上的 `cols:` 百分比属性。
  */
-import { Decoration, WidgetType, type EditorView } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { StateEffect, type Range } from "@codemirror/state";
 import {
   getSlashCommands,
   isSlashMenuOpen,
   openContextMenu,
   releaseInsertMenu,
-  slashMenuApply,
   slashMenuClose,
-  slashMenuSelectNext,
-  slashMenuSelectPrev,
-  updateSlashMenuQuery,
   type SlashCommand,
 } from "../slash";
 import { renderIcon } from "../icons";
 import { renderBlockDom } from "./block-dom";
 import { parseColumns as parseBlockTreeColumns } from "../block-tree/index";
+import {
+  buildContainerEditorExtensions,
+  openContainerEditor,
+  type ContainerEditorHandle,
+} from "../container-editor";
+import type { EditorDecorationsOptions } from "./index";
 
 const OPEN_RE = /^ {0,3}:::\s*\{([^}]*)\}\s*$/;
 const CLOSE_RE = /^ {0,3}:::\s*$/;
@@ -96,55 +98,31 @@ function missingCell(block: ColumnBlock): {
   return { from: block.openTo, to: block.openTo, text: "" };
 }
 
-/** 一个就地编辑器的斜杠菜单状态与宿主回调（按 textarea 存放）。 */
-interface ColumnMenuEntry {
-  mode: "slash" | "handle" | null;
-  slashPos: number;
-  close: () => void;
-  cancel: () => void;
-  write: (text: string) => void;
-}
-
-const columnMenus = new WeakMap<HTMLTextAreaElement, ColumnMenuEntry>();
-
-/** 光标前最后一个 `/` 的下标 + 1（查询锚点）；没有 `/` 时退回光标位。 */
-function slashAnchor(area: HTMLTextAreaElement): number {
-  const caret = area.selectionStart ?? area.value.length;
-  const idx = area.value.lastIndexOf("/", caret);
-  return idx >= 0 ? idx + 1 : caret;
-}
-
 /**
- * 打开分栏就地编辑器的统一斜杠菜单（#742）。
+ * 打开分栏就地编辑器的「+」手柄菜单（非查询模式）。
  *
- * `slashMode` 为 true 时是查询模式：`/` 保留在 textarea 内作查询锚点，选中替换
- * `[slashPos - 1, caret]`，取消回滚 `/query`。为 false 时是「+」手柄的非查询
- * 模式：无 `/`，选中在光标处零宽插入，取消无副作用。两种模式都只写回 textarea，
- * 落文档仍由 Enter/blur 的 commit 路径完成（源码唯一真相源）。
+ * 嵌套视图自带 `slashKeymap()`，键入 `/` 由它自己处理；这里只服务手柄：在嵌套
+ * 视图光标处零宽插入，取消无副作用。
  */
 export function openColumnContextMenu(
   view: EditorView,
-  area: HTMLTextAreaElement,
+  nested: EditorView,
+  host: HTMLElement,
   commands: SlashCommand[],
-  slashMode: boolean,
 ): void {
-  const entry = columnMenus.get(area);
-  if (!entry) return;
-  entry.mode = slashMode ? "slash" : "handle";
-  entry.slashPos = slashMode ? slashAnchor(area) : -1;
-  const rect = area.getBoundingClientRect();
+  const rect = host.getBoundingClientRect();
   openContextMenu(view, commands, {
     anchorRect: () => {
-      const r = area.isConnected ? area.getBoundingClientRect() : rect;
-      return {
-        left: r.left,
-        right: r.right,
-        top: r.top,
-        bottom: r.bottom,
-      };
+      const r = host.isConnected ? host.getBoundingClientRect() : rect;
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
     },
-    applyText: entry.write,
-    cancel: entry.cancel,
+    applyText: (text: string): void => {
+      const head = nested.state.selection.main.head;
+      nested.dispatch({ changes: { from: head, to: head, insert: text } });
+    },
+    cancel: (): void => {
+      releaseInsertMenu(view, "context");
+    },
   });
 }
 
@@ -152,8 +130,11 @@ export function openColumnContextMenu(
  * 栏内就地编辑器（#450）。
  *
  * widget 替换了整个围栏 div，所以把 CM6 光标「放进某一栏」是不可能的：widget
- * 内的任何坐标都映射回块首行。栏正文里一个真实 `<textarea>` 是在用户点击处输入
- * 的唯一办法；落定时通过重建围栏 div 写回。
+ * 内的任何坐标都映射回块首行。栏正文里嵌一个真实的 CM6 `EditorView`（复用正文
+ * 同款扩展）是在用户点击处输入的唯一办法；落定时通过重建围栏 div 写回。
+ *
+ * 提交语义与 textarea 版一致：**只在关闭时**（blur / Esc 取消不入库）用内容指纹
+ * 定位并重建围栏，其余字节不变；打字期间不实时写回主文档（避免高频位移）。
  */
 function openColumnEditor(
   view: EditorView,
@@ -162,76 +143,94 @@ function openColumnEditor(
   host: HTMLElement,
   initial: string,
   key: ColumnContentKey,
+  options: EditorDecorationsOptions | undefined,
   openHandleMenu = false,
 ): void {
-  const existing = host.querySelector<HTMLTextAreaElement>(".cm-column-editor");
-  if (existing) {
-    activeColumnArea = existing;
-    existing.focus();
-    if (openHandleMenu) columnMenuOpeners.get(host)?.();
+  // 稳定外层包裹：CM6 在 focus / 主题更新时会重写 view.dom 的 className
+  // （`updateAttrs` 用 `setAttribute("class", "cm-editor cm-focused …")`），
+  // 直接往 view.dom 追加 `cm-column-editor` 会被冲掉，`.cm-column-editor`
+  // 选择器随之全失效。参照 callout.ts 的 wrapper 范式：包裹层带类名与
+  // data-testid，嵌套视图挂在包裹内，类名永不丢失。
+  const wrap = host.querySelector<HTMLElement>(".cm-column-editor");
+  if (wrap) {
+    const nested = EditorView.findFromDOM(
+      wrap.querySelector<HTMLElement>(".cm-editor") ?? wrap,
+    );
+    if (nested) {
+      activeColumnView = nested;
+      nested.focus();
+      if (openHandleMenu) columnMenuOpeners.get(host)?.();
+    }
     return;
   }
-  const area = document.createElement("textarea");
-  area.className = "cm-column-editor";
-  area.setAttribute("data-testid", "cm-column-editor");
-  area.value = initial;
-  area.rows = 1;
   // 就地编辑器与栏正文同占一格：不摘掉静态文本会重复显示同一段文字（A-4.1）。
   // 快照子节点而不是 textContent——栏正文现在是块级渲染结果，文本还原会让
   // Esc 取消后标题 / 列表退回源码格式。
   const restoreNodes = Array.from(host.childNodes);
   host.replaceChildren();
-  host.appendChild(area);
-  activeColumnArea = area;
-  area.focus();
-  area.setSelectionRange(area.value.length, area.value.length);
+
+  const editorWrap = document.createElement("div");
+  editorWrap.className = "cm-column-editor";
+  editorWrap.setAttribute("data-testid", "cm-column-editor");
+  host.appendChild(editorWrap);
+
+  const handle: ContainerEditorHandle = openContainerEditor({
+    host: editorWrap,
+    doc: initial,
+    extensions: buildContainerEditorExtensions(options),
+  });
+  const nested = handle.getView();
+  activeColumnView = nested;
+  nested.focus();
+  // 光标放到文末：点击栏正文的直觉是「接着写」。
+  const end = nested.state.doc.length;
+  nested.dispatch({ selection: { anchor: end } });
 
   const slotKey = slotKeyOf(key, index);
-  openColumnEditors.set(slotKey, { view, area, index });
-  const currentHost = (): HTMLElement => area.parentElement ?? host;
+  openColumnEditors.set(slotKey, { view, handle, index, wrap: editorWrap });
+  const currentHost = (): HTMLElement => nested.dom.parentElement ?? host;
 
-  let composing = false;
   let closed = false;
 
   const closeEditor = (refresh: boolean): void => {
     if (closed) return;
     closed = true;
     const live = currentHost();
-    area.remove();
+    handle.destroy();
+    editorWrap.remove();
     live.replaceChildren(...restoreNodes);
     live.removeAttribute("data-editing");
     columnMenuOpeners.delete(live);
     columnMenuOpeners.delete(host);
-    columnMenus.delete(area);
-    if (openColumnEditors.get(slotKey)?.area === area) {
+    if (openColumnEditors.get(slotKey)?.handle === handle) {
       openColumnEditors.delete(slotKey);
     }
-    if (activeColumnArea === area) activeColumnArea = null;
+    if (activeColumnView === nested) activeColumnView = null;
     if (refresh && !columnsRebuildFrozen()) refreshColumns(view);
   };
-  // 匹配失败兜底：把 textarea 文本按块级渲染回填宿主（不丢字、不退纯文本），
+  // 匹配失败兜底：把嵌套文档按块级渲染回填宿主（不丢字、不退纯文本），
   // 不强制刷新——刷新会用文档内容盖掉刚回填的文本。
   const restoreFallback = (): void => {
     if (closed) return;
     closed = true;
-    const text = area.value;
+    const text = handle.commit();
     const live = currentHost();
+    handle.destroy();
+    editorWrap.remove();
     live.replaceChildren(renderBlockDom(text));
-    area.remove();
     live.removeAttribute("data-editing");
     columnMenuOpeners.delete(live);
     columnMenuOpeners.delete(host);
-    columnMenus.delete(area);
-    if (openColumnEditors.get(slotKey)?.area === area) {
+    if (openColumnEditors.get(slotKey)?.handle === handle) {
       openColumnEditors.delete(slotKey);
     }
-    if (activeColumnArea === area) activeColumnArea = null;
+    if (activeColumnView === nested) activeColumnView = null;
     showColumnToast("未能定位分栏，已把文本保留在该栏");
     view.focus();
   };
   const commit = (): void => {
-    if (closed || !area.isConnected) return;
-    const value = area.value.trim();
+    if (closed || !nested.dom.isConnected) return;
+    const value = handle.commit().trim();
     const docText = view.state.doc.toString();
     const block = findColumnBlockByContent(docText, key, blockFrom);
     if (!block) {
@@ -253,131 +252,43 @@ function openColumnEditor(
     }
     view.focus();
   };
-  const entry: ColumnMenuEntry = {
-    mode: null,
-    slashPos: -1,
-    close: (): void => {
-      entry.mode = null;
-      entry.slashPos = -1;
-      releaseInsertMenu(view, "context");
-    },
-    cancel: (): void => {
-      if (entry.mode === "slash" && entry.slashPos >= 0 && area.isConnected) {
-        const end = Math.max(
-          entry.slashPos,
-          area.selectionStart ?? area.value.length,
-        );
-        area.value =
-          area.value.slice(0, entry.slashPos - 1) + area.value.slice(end);
-        area.setSelectionRange(entry.slashPos - 1, entry.slashPos - 1);
-      }
-      entry.close();
-    },
-    write: (text: string): void => {
-      if (!area.isConnected) {
-        entry.close();
-        return;
-      }
-      if (entry.mode === "slash" && entry.slashPos >= 0) {
-        const end = Math.max(
-          entry.slashPos,
-          area.selectionStart ?? area.value.length,
-        );
-        area.value =
-          area.value.slice(0, entry.slashPos - 1) +
-          text +
-          area.value.slice(end);
-        const caret = entry.slashPos - 1 + text.length;
-        area.setSelectionRange(caret, caret);
-      } else {
-        const caret = area.selectionStart ?? area.value.length;
-        area.value =
-          area.value.slice(0, caret) + text + area.value.slice(caret);
-        const next = caret + text.length;
-        area.setSelectionRange(next, next);
-      }
-      entry.close();
-    },
-  };
-  columnMenus.set(area, entry);
   columnMenuOpeners.set(host, () => {
-    openColumnContextMenu(view, area, getSlashCommands(), false);
+    openColumnContextMenu(view, nested, currentHost(), getSlashCommands());
   });
 
-  area.addEventListener("compositionstart", () => {
-    composing = true;
-  });
-  area.addEventListener("compositionend", () => {
-    composing = false;
-  });
-  area.addEventListener("keydown", (event) => {
+  // Esc 取消：嵌套视图的 keymap 不拦 Esc（菜单关闭由 slashKeymap 处理），
+  // 这里在视图层拦截，取消不入库。菜单开着时让 slashKeymap 先收菜单。
+  nested.contentDOM.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (isSlashMenuOpen(view)) {
+      slashMenuClose(view);
+      return;
+    }
     event.stopPropagation();
-    // 菜单开着：键盘驱动菜单（焦点在 textarea，CM6 keymap 不可达，#741）。
-    if (entry.mode !== null && isSlashMenuOpen(view)) {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        slashMenuApply(view);
-        return;
-      }
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        slashMenuSelectNext(view);
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        slashMenuSelectPrev(view);
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        slashMenuClose(view);
-        return;
-      }
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeEditor(true);
-      return;
-    }
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      commit();
-    }
+    event.preventDefault();
+    closeEditor(true);
   });
-  area.addEventListener("blur", () => {
-    if (composing || blurSuppressed) return;
-    // 菜单还开着就失焦（Alt-Tab 等）：先取消回滚，绝不让 `/query` 进文档。
-    if (entry.mode !== null && isSlashMenuOpen(view)) slashMenuClose(view);
-    commit();
-  });
-  area.addEventListener("input", () => {
-    area.style.height = "auto";
-    area.style.height = `${area.scrollHeight}px`;
-    if (composing) return;
-    if (entry.mode === "slash") {
-      // 触发符被删 = 查询锚点失效，直接关菜单（无残留可回滚）。
-      if (entry.slashPos < 0 || area.value[entry.slashPos - 1] !== "/") {
-        entry.close();
-        return;
-      }
-      // 光标退到触发符之前也算放弃查询。
-      const caret = area.selectionStart ?? area.value.length;
-      if (caret < entry.slashPos) {
-        entry.close();
-        return;
-      }
-      updateSlashMenuQuery(view, area.value.slice(entry.slashPos, caret));
-      return;
-    }
-    if (entry.mode === "handle") return;
-    // 与单元格同款：末尾 `/` 就地打开查询菜单。
-    if (!area.value.endsWith("/")) return;
-    openColumnContextMenu(view, area, getSlashCommands(), true);
-  });
-  area.addEventListener("mousedown", (event) => event.stopPropagation());
+  // 失焦提交：嵌套视图失去焦点即落定（与 textarea 版 blur 语义一致）。
+  // blur 不冒泡，但会在 view.dom 上捕获到（contentDOM 是其后代）。
+  //
+  // 位移重建（noteColumnDocChanged）会置 blurSuppressed 并安排 rAF 复位；真实
+  // 失焦与动态 blur 无法从事件本身区分，所以统一延迟到下一帧提交：动态 blur
+  // 的 rAF 复位先跑，若视图已重新聚焦则放弃提交；真实失焦则视图仍失焦，提交。
+  nested.dom.addEventListener(
+    "blur",
+    () => {
+      window.requestAnimationFrame(() => {
+        if (blurSuppressed) return;
+        if (!nested.dom.isConnected) return;
+        commit();
+      });
+    },
+    true,
+  );
+  // 阻止嵌套视图的 mousedown 冒泡到主视图（否则主视图会把光标移进块首行）。
+  nested.dom.addEventListener("mousedown", (event) => event.stopPropagation());
   if (openHandleMenu) {
-    openColumnContextMenu(view, area, getSlashCommands(), false);
+    openColumnContextMenu(view, nested, currentHost(), getSlashCommands());
   }
 }
 
@@ -494,15 +405,17 @@ export const columnsRefresh = StateEffect.define<void>();
 
 interface OpenColumnEditor {
   view: EditorView;
-  area: HTMLTextAreaElement;
+  handle: ContainerEditorHandle;
   index: number;
+  /** 稳定包裹层（含 view.dom）；位移重建时整体挪回新 host。 */
+  wrap: HTMLElement;
 }
 
 /**
  * 打开中的就地编辑器，按「首行围栏 + 列数 + 栏序号」登记。
  *
- * 位移引发的 widget 重建会造出新 host，按这个槽位键把原 textarea 挪回去，
- * 输入框因此不丢、窗口始终唯一。条目按视图归属，避免串扰其他编辑器实例。
+ * 位移引发的 widget 重建会造出新 host，按这个槽位键把原嵌套视图挪回去，
+ * 输入因此不丢、窗口始终唯一。条目按视图归属，避免串扰其他编辑器实例。
  */
 const openColumnEditors = new Map<string, OpenColumnEditor>();
 
@@ -512,7 +425,7 @@ function slotKeyOf(key: ColumnContentKey, index: number): string {
 
 function pruneOpenEditors(): void {
   for (const [slotKey, entry] of openColumnEditors) {
-    if (!entry.area.isConnected) openColumnEditors.delete(slotKey);
+    if (!entry.handle.isOpen()) openColumnEditors.delete(slotKey);
   }
 }
 
@@ -523,24 +436,24 @@ export function columnsRebuildFrozen(): boolean {
 
 /**
  * 文档在编辑器打开期间位移时，CM6 会重建 / 移动 widget DOM，持有焦点的
- * textarea 被动态 blur。标记这次 blur 为「非用户离开」，下一帧把焦点还回
- * 重挂后的输入框。
+ * 嵌套视图被动态 blur。标记这次 blur 为「非用户离开」，下一帧把焦点还回
+ * 重挂后的嵌套视图。
  */
 let blurSuppressed = false;
 
 /**
- * 当前持有焦点的分栏输入框。
+ * 当前持有焦点的分栏嵌套视图。
  *
- * 不用 `document.querySelector` 全局查找：多面板并存时会抢走别的视图的输入框。
+ * 不用 `document.querySelector` 全局查找：多面板并存时会抢走别的视图的输入。
  */
-let activeColumnArea: HTMLTextAreaElement | null = null;
+let activeColumnView: EditorView | null = null;
 
 export function noteColumnDocChanged(): void {
   if (!columnsRebuildFrozen()) return;
   blurSuppressed = true;
   requestAnimationFrame(() => {
     blurSuppressed = false;
-    if (activeColumnArea?.isConnected) activeColumnArea.focus();
+    if (activeColumnView?.dom.isConnected) activeColumnView.focus();
   });
 }
 
@@ -588,6 +501,8 @@ class ColumnsWidget extends WidgetType {
     /** 分栏块序号——文档位移时保持稳定的键。 */
     readonly index: number,
     readonly block: ColumnBlock,
+    /** 嵌套编辑器装配用的装饰选项（图片 / 内嵌 / mermaid 解析器）。 */
+    private readonly options?: EditorDecorationsOptions,
   ) {
     super();
   }
@@ -694,6 +609,7 @@ class ColumnsWidget extends WidgetType {
         body,
         cell.text,
         columnContentKey(this.block),
+        this.options,
         true,
       );
       // 菜单挂在 view.dom 上、不是 .cm-columns 的后代：指针移进去不能算离开手柄（A-4.3）。
@@ -781,16 +697,23 @@ class ColumnsWidget extends WidgetType {
     body.className = "cm-column-body";
     body.replaceChildren(renderBlockDom(cell.text));
     if (!cell.text) body.dataset.placeholder = "输入内容…";
-    // 位移重建出的新 host：把原输入框挪回来，保证窗口唯一且不丢输入。
+    // 位移重建出的新 host：把原嵌套视图挪回来，保证窗口唯一且不丢输入。
     const open =
       view &&
       openColumnEditors.get(slotKeyOf(columnContentKey(this.block), index));
     if (open && open.view === view) {
-      body.replaceChildren(open.area);
+      // 挪回整条包裹（含 view.dom），只挪裸 view.dom 会让 `.cm-column-editor`
+      // 类再次丢在旧 host 上。
+      body.replaceChildren(open.wrap);
       body.dataset.editing = "true";
       if (view) {
         columnMenuOpeners.set(body, () => {
-          openColumnContextMenu(view, open.area, getSlashCommands(), false);
+          openColumnContextMenu(
+            view,
+            open.handle.getView(),
+            body,
+            getSlashCommands(),
+          );
         });
       }
     }
@@ -809,6 +732,7 @@ class ColumnsWidget extends WidgetType {
           body,
           cell.text,
           columnContentKey(this.block),
+          this.options,
         );
       });
     }
@@ -902,10 +826,13 @@ class ColumnsWidget extends WidgetType {
 /**
  * 装饰工厂：把每个分栏围栏 div 替换成布局 widget。
  */
-export function createColumnsDecorations(docText: string): Range<Decoration>[] {
+export function createColumnsDecorations(
+  docText: string,
+  options?: EditorDecorationsOptions,
+): Range<Decoration>[] {
   return parseColumns(docText).map((block, index) =>
     Decoration.replace({
-      widget: new ColumnsWidget(index, block),
+      widget: new ColumnsWidget(index, block, options),
       block: true,
     }).range(block.from, block.to),
   );

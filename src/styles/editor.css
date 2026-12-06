@@ -3456,19 +3456,36 @@ body.cm-table-bar-dragging * {
   min-height: 1.7em;
 }
 
+/* 正文嵌套 CM6 视图（原 textarea 升级而来）：填满卡片内容区，去掉 CM6 自带的
+ * 内边距 / 边框 / 背景，与静态正文同占一格。 */
 .cm-content .cm-callout-editor {
   display: block;
   width: 100%;
+  min-width: 0;
   box-sizing: border-box;
   margin-top: 0.35em;
+  padding: 0;
   border: none;
   outline: none;
   background: transparent;
-  resize: none;
-  overflow: hidden;
+  color: var(--callout-text, var(--app-text-2));
   font: inherit;
   font-size: 0.92em;
-  color: var(--app-text-2);
+}
+
+.cm-content .cm-callout-editor .cm-scroller {
+  overflow: hidden;
+}
+
+.cm-content .cm-callout-editor .cm-content {
+  padding: 0;
+}
+
+/* 纯高亮是 emoji + 正文的两列网格：嵌套视图与静态正文同落第 2 列。 */
+.cm-content .cm-callout.cm-callout-mark .cm-callout-editor {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
 }
 
 /* 内容区「+」新增手柄（#743 / A-4.5）：贴内容区左缘外侧、纵向居中，与分栏手柄
@@ -3523,19 +3540,42 @@ body.cm-table-bar-dragging * {
   color: var(--app-text-3);
 }
 
+/* 就地编辑器的稳定包裹层（`.cm-column-body > .cm-column-editor > .cm-editor`）。
+ * 类名挂在包裹上而非 view.dom：CM6 的 updateAttrs 会重写 view.dom 的 className，
+ * 追加在它上面的类会被冲掉。包裹填满栏正文，内部 CM6 视图去掉自带高度 / 边框 /
+ * 背景 / 内边距，与栏正文同占一格。 */
 .cm-content .cm-column-editor {
+  display: block;
   width: 100%;
+  height: auto;
   min-height: 1.2em;
   margin: 0;
   padding: 0;
   border: none;
   outline: none;
-  resize: none;
   background: transparent;
   color: inherit;
   font: inherit;
   line-height: inherit;
-  white-space: pre-wrap;
+}
+
+.cm-content .cm-column-editor .cm-editor {
+  height: auto;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.cm-content .cm-column-editor .cm-scroller {
+  overflow: hidden;
+}
+
+.cm-content .cm-column-editor .cm-content {
+  min-height: 0;
+  margin-inline: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 /* 容器「+」新增手柄（#742 / D7）：贴悬停栏正文左缘外侧、纵向居中，与单元格

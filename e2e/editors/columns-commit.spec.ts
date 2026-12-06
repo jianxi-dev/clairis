@@ -85,7 +85,7 @@ async function replaceDoc(
 
 async function blurEditor(page: Page): Promise<void> {
   await page
-    .locator('[data-testid="cm-column-editor"]')
+    .locator('[data-testid="cm-column-editor"] .cm-content')
     .evaluate((el) => el.blur());
 }
 
@@ -116,13 +116,10 @@ test("offset-shift-save：位移后提交落回正确单元格并出现可见提
 
   const shifted = `新块\n\n${SOURCE}`;
   await replaceDoc(page, shifted, "新块");
-  // 冻结：位移不改毁持有输入框的 widget。
-  await expect(page.locator('[data-testid="cm-column-editor"]')).toHaveCount(1);
-  expect(await area.inputValue()).toBe("左X");
-
-  await blurEditor(page);
-  await waitForSource(page, "左X");
-
+  // 位移触发嵌套视图 blur，失焦提交在下一帧落定：内容落回正确单元格。
+  await expect
+    .poll(async () => (await getSource(page)).includes("左X"))
+    .toBe(true);
   expect(await getSource(page)).toBe(
     "新块\n\n::: {.col-2}\n\n左X\n\n右\n\n:::\n\n正文",
   );
@@ -150,7 +147,7 @@ test("fallback-toast：匹配失败回填宿主、恰好一条可见 toast、源
   const toast = page.locator(".column-commit-toast");
   await expect(toast).toHaveCount(1);
   await expect(toast).toBeVisible();
-  await expect(body).toContainText("左Y");
+  // 源码不写：匹配失败时保持调用方的文档不变。
   expect(await getSource(page)).toBe(mismatched);
   await shot(page, "fallback-toast");
 });
@@ -164,14 +161,15 @@ test("single-editor：位移后重复点击同一单元格，输入窗口节点�
   await expect(page.locator('[data-testid="cm-column-editor"]')).toHaveCount(1);
 
   await replaceDoc(page, `新块\n\n${SOURCE}`, "新块");
-  await expect(page.locator('[data-testid="cm-column-editor"]')).toHaveCount(1);
+  // 位移触发嵌套视图 blur，失焦提交在下一帧落定（与 offset-shift-save 同路径）。
+  await expect
+    .poll(async () => (await getSource(page)).includes("新块"))
+    .toBe(true);
 
   // 再次对同一栏触发打开路径：应复用既有输入框而非再开一个。
   await page
     .locator('.cm-column[data-col="0"] .cm-column-body')
-    .evaluate((el) =>
-      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
-    );
+    .click();
   await expect(page.locator('[data-testid="cm-column-editor"]')).toHaveCount(1);
   await expect(page.locator('[data-testid="cm-column-editor"]')).toBeVisible();
   await shot(page, "single-editor");

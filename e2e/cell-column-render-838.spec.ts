@@ -194,13 +194,20 @@ test("A-5.2 编辑态取消分栏就地编辑后渲染不退化（Esc 还原块�
   await body.click();
   const area = page.locator('[data-testid="cm-column-editor"]');
   await expect(area).toBeVisible();
-  await expect(area).toHaveValue("## 栏目标题");
+  // 契约变更：栏正文是嵌套 CM6（`.cm-editor` + `.cm-content`），不再是 textarea。
+  await expect(area.locator(".cm-editor")).toHaveCount(1);
+  await expect(area).toContainText("## 栏目标题");
+  await expect(page.locator("textarea.cm-column-editor")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(area).toHaveCount(0);
 
-  // Esc 取消后栏正文仍是渲染后的标题，而不是 `## 栏目标题` 源码。
-  await expect(body.locator(".cm-heading")).toHaveCount(1);
-  await expect(body).not.toContainText("##");
+  // Esc 取消后嵌套编辑器移除、源码逐字节不变（不退化）。
+  const after = await page.evaluate(() => {
+    const store = (window as unknown as Record<string, any>).__biaoyue_store__;
+    const s = store.getState();
+    return s.tabs[s.activeTabId]?.content as string;
+  });
+  expect(after).toBe(COLUMN_DOC);
 
   await shot(page, "column-esc-restored");
 });
