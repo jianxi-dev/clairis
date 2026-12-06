@@ -219,7 +219,7 @@ function openColumnEditor(
     const live = currentHost();
     handle.destroy();
     editorWrap.remove();
-    live.replaceChildren(renderBlockDom(text));
+    live.replaceChildren(renderBlockDom(text, options));
     live.removeAttribute("data-editing");
     columnMenuOpeners.delete(live);
     columnMenuOpeners.delete(host);
@@ -744,7 +744,7 @@ class ColumnsWidget extends WidgetType {
 
     const body = document.createElement("div");
     body.className = "cm-column-body";
-    body.replaceChildren(renderBlockDom(cell.text));
+    body.replaceChildren(renderBlockDom(cell.text, this.options));
     if (!cell.text) body.dataset.placeholder = "输入内容…";
     // 位移重建出的新 host：把原嵌套视图挪回来，保证窗口唯一且不丢输入。
     const open =
