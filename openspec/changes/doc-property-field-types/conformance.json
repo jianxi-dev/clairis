@@ -1,0 +1,294 @@
+{
+  "change": "doc-property-field-types",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "类型注册表与枚举地基",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "类型注册表条目数",
+          "kind": "exact",
+          "assert": "14",
+          "source": "#2182 用户原话1 / design D1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "TS 注册表 id 与 Rust 两处白名单的差异数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D2 / spec P-3"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "标签 / 复选框 / 开关",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "标签字段写回 YAML 后数组项数",
+          "kind": "exact",
+          "assert": "2",
+          "source": "#2182 用户原话1 / spec P-3"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "复选框 true 时显示字符",
+          "kind": "exact",
+          "assert": "\"☑\"",
+          "source": "spec P-3"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "开关切换：aria-checked true→false",
+          "kind": "state-machine",
+          "assert": "true→false",
+          "source": "spec P-3"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "链接与联系类型",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "非法网址被拒绝的写回次数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "spec P-3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "电子邮件显示态 mailto 链接节点数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "spec P-3"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "电话显示态 tel 链接节点数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "spec P-3"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "单选 / 多选稳定哈希配色",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "删除中间选项后其余选项颜色变化数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2182 决策2 / design D5"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "选项菜单行与值胶囊色索引差异数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D5"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "文件和媒体",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "文件选择框返回 2 个文件后字段数组项数",
+          "kind": "exact",
+          "assert": "2",
+          "source": "#2182 决策4 / design D1"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "单击文件媒体值区触发的文件选择框调用次数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2182 用户原话4"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "内联字段选择区",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "选择区渲染的类型项数",
+          "kind": "exact",
+          "assert": "14",
+          "source": "#2182 用户原话5 / spec 添加字段控件区"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "选择区顶边与首个字段行顶边之差（px）",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2182 用户原话5 / design D6"
+        },
+        {
+          "id": "A-6.3",
+          "claim": "关闭选择区后文档内容变化字节数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "spec 添加字段控件区"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "日期时间面板 v2",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "时分滚轮同时可见行数下限",
+          "kind": "exact",
+          "assert": "7",
+          "source": "#2182 截图 / design D7"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "点击面板后 Esc：打开→关闭",
+          "kind": "state-machine",
+          "assert": "打开→关闭",
+          "source": "#2182 用户原话10"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "日期时间输入框最小宽度（ch）",
+          "kind": "exact",
+          "assert": "18",
+          "source": "#2182 截图 / design D7"
+        },
+        {
+          "id": "A-7.4",
+          "claim": "顶部箭头与日历首末列中心差上限（px）",
+          "kind": "exact",
+          "assert": "2",
+          "source": "#2182 截图 / design D7"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "预览折叠与无 frontmatter 嵌入",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "预览态折叠三角计算 opacity",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2182 用户原话7 / spec P-1"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "无 frontmatter 预览时属性块位于预览正文流之外的节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2182 截图 / spec P-1"
+        },
+        {
+          "id": "A-8.3",
+          "claim": "预览折叠后文档内容变化字节数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "spec 控件悬停显隐与折叠淡出"
+        }
+      ]
+    },
+    {
+      "id": "R-9",
+      "text": "B 模式值区整列可点",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "点击值列空白后进入录入态的次数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2182 用户原话8 / spec 值区整列可点"
+        },
+        {
+          "id": "A-9.2",
+          "claim": "扩展热区前后行高差（px）",
+          "kind": "exact",
+          "assert": "0",
+          "source": "spec 值区整列可点"
+        }
+      ]
+    },
+    {
+      "id": "R-10",
+      "text": "footer 收口",
+      "anchors": [
+        {
+          "id": "A-10.1",
+          "claim": "footer 内「N 个字段」计数节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2182 用户原话11 / spec P-10"
+        },
+        {
+          "id": "A-10.2",
+          "claim": "托管日期与 footer 上下内缘中心差上限（px）",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2182 用户原话11"
+        }
+      ]
+    },
+    {
+      "id": "R-11",
+      "text": "created / updated 回退与首次保存",
+      "anchors": [
+        {
+          "id": "A-11.1",
+          "claim": "打开缺失键文档时写回次数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2182 决策12 / design D11"
+        },
+        {
+          "id": "A-11.2",
+          "claim": "首次保存后写入的缺失键数",
+          "kind": "exact",
+          "assert": "2",
+          "source": "#2182 决策12"
+        },
+        {
+          "id": "A-11.3",
+          "claim": "已存在键被覆盖的次数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D11"
+        }
+      ]
+    },
+    {
+      "id": "R-12",
+      "text": "集成验收与交付",
+      "anchors": [
+        {
+          "id": "A-12.1",
+          "claim": "`scripts/verify.sh` 退出码",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design / quality-gates"
+        },
+        {
+          "id": "A-12.2",
+          "claim": "单测失败数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design / quality-gates"
+        }
+      ]
+    }
+  ]
+}
