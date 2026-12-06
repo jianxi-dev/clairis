@@ -977,6 +977,7 @@ export function tableCellSelectionPainter(): Extension {
       destroy(): void {
         this.unsubscribe();
         activeCellDrags.delete(this.view);
+        document.body.classList.remove("cm-table-bar-dragging");
         const drag = activeBarDrags.get(this.view);
         if (drag) {
           drag.line?.remove();
@@ -2296,6 +2297,7 @@ class TableWidget extends WidgetType {
       line.remove();
       wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
       wrap.removeAttribute(BAR_DRAG_DATA);
+      document.body.classList.remove("cm-table-bar-dragging");
     };
 
     const onMove = (moveEvent: PointerEvent): void => {
@@ -2310,6 +2312,7 @@ class TableWidget extends WidgetType {
         wrap.appendChild(line);
         wrap.classList.add(BAR_DRAG_CLASS[kind]);
         wrap.dataset.barDragging = "1";
+        document.body.classList.add("cm-table-bar-dragging");
         line.style.opacity = "1";
       }
       const pointer =
