@@ -551,6 +551,13 @@ function RenameLabel({
   );
 }
 
+/** 联系类值的复制文案：注册表文案派生，避免第二份类型字面量清单。 */
+const CONTACT_COPY_LABEL: Partial<Record<FrontmatterType, string>> = {
+  url: "复制网址",
+  email: "复制邮箱",
+  phone: "复制电话",
+};
+
 function ValueView({
   field,
   editable = false,
@@ -580,6 +587,61 @@ function ValueView({
         title={on ? "已勾选" : "未勾选"}
       >
         {on ? "☑" : "☐"}
+      </span>
+    );
+  }
+  const copyLabel = CONTACT_COPY_LABEL[field.type];
+  if (copyLabel && field.display !== "") {
+    // 链接目标：邮箱 mailto:、电话 tel:（剥离显示用的空格 / 连字符，仅留数字与 +）；
+    // 网址保持纯文本 + 复制（A-3.2/A-3.3 只要求邮箱与电话各一个链接节点）。
+    const href =
+      field.type === "email"
+        ? `mailto:${field.display}`
+        : field.type === "phone"
+          ? `tel:${field.display.replace(/[^\d+]/g, "")}`
+          : null;
+    const valueProps = {
+      className: `dpb-v dpb-clamp2${editable ? " dpb-v-clickable" : ""}`,
+      "data-testid": "dpb-value",
+      title: field.display,
+      role: editable ? ("button" as const) : undefined,
+      tabIndex: editable ? 0 : undefined,
+      onClick: editable
+        ? (e: React.MouseEvent) => {
+            e.preventDefault();
+            onStartEdit?.();
+          }
+        : undefined,
+      onKeyDown: editable
+        ? (e: React.KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onStartEdit?.();
+            }
+          }
+        : undefined,
+    };
+    return (
+      <span className="dpb-contact">
+        {href ? (
+          <a href={href} {...valueProps}>
+            {field.display}
+          </a>
+        ) : (
+          <span {...valueProps}>{field.display}</span>
+        )}
+        <button
+          type="button"
+          className="dpb-copy-btn"
+          data-testid="dpb-copy"
+          title={copyLabel}
+          aria-label={copyLabel}
+          onClick={() => {
+            void navigator.clipboard?.writeText(field.display).catch(() => undefined);
+          }}
+        >
+          <Icon name="copy" size={14} />
+        </button>
       </span>
     );
   }
@@ -637,6 +699,22 @@ function splitDatetime(raw: string): { date: string; time: string } {
 
 /** 单行文本超过此长度即进入多行文本域（P-3，阈值 40）。 */
 const MULTILINE_THRESHOLD = 40;
+
+/** 软键盘档位：数字 / 网址 / 邮箱 / 电话各自唤起对应键盘，其余不设。 */
+function inputModeFor(type: FrontmatterType): "numeric" | "url" | "email" | "tel" | undefined {
+  switch (type) {
+    case "number":
+      return "numeric";
+    case "url":
+      return "url";
+    case "email":
+      return "email";
+    case "phone":
+      return "tel";
+    default:
+      return undefined;
+  }
+}
 
 const CAL_WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 
@@ -1555,7 +1633,7 @@ function ValueEditor({ field, editable, onCommit }: ValueEditorProps) {
         data-testid="dpb-input"
         data-field-type={field.type}
         type={inputType}
-        inputMode={field.type === "number" ? "numeric" : undefined}
+        inputMode={inputModeFor(field.type)}
         autoFocus
         {...shared}
         onKeyDown={(e) => {

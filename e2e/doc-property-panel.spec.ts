@@ -6329,3 +6329,151 @@ test("#2184 复选框与开关：点击写回布尔，aria-checked 严格 true/f
   );
   await dpbRecord(page, "2184", "06-bool-source");
 });
+
+const CONTACT_DOC = `---
+title: 联系属性
+site: https://example.com
+mail: user@example.com
+tel: "+86 138-0000-0000"
+---
+
+# 正文
+`;
+
+test("链接与联系类型：显示态提供复制按钮（#2185）", async ({ page }) => {
+  await openDoc(page, CONTACT_DOC);
+  await setMode(page, "edit");
+  const row = panel(page, "A").locator('[data-key="site"]');
+  await row.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="url"]')
+    .click();
+  await expect(row.locator('[data-testid="dpb-copy"]')).toHaveCount(1);
+  await expect(row.locator('[data-testid="dpb-copy"]')).toHaveAttribute(
+    "aria-label",
+    "复制网址",
+  );
+  await dpbRecord(page, "2185", "01-url-copy-btn");
+
+  const mail = panel(page, "A").locator('[data-key="mail"]');
+  await mail.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="email"]')
+    .click();
+  await expect(mail.locator('[data-testid="dpb-copy"]')).toHaveAttribute(
+    "aria-label",
+    "复制邮箱",
+  );
+
+  const tel = panel(page, "A").locator('[data-key="tel"]');
+  await tel.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="phone"]')
+    .click();
+  await expect(tel.locator('[data-testid="dpb-copy"]')).toHaveAttribute(
+    "aria-label",
+    "复制电话",
+  );
+  await dpbRecord(page, "2185", "02-three-copy-btns");
+});
+
+test("链接与联系类型：非法输入不写回并提示（#2185）", async ({ page }) => {
+  await openDoc(page, CONTACT_DOC);
+  await setMode(page, "edit");
+  const row = panel(page, "A").locator('[data-key="site"]');
+  await row.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="url"]')
+    .click();
+
+  await row.locator('[data-testid="dpb-value"]').click();
+  const input = row.locator('[data-testid="dpb-input"]');
+  await expect(input).toHaveAttribute("inputmode", "url");
+  await expect(input).toHaveAttribute("type", "text");
+  await input.fill("example.com");
+  await input.press("Enter");
+
+  await expect(row.locator('[data-testid="dpb-error"]')).toContainText(
+    "网址须以 http:// 或 https:// 开头",
+  );
+  await expect(row.locator('[data-testid="dpb-value"]')).toHaveText(
+    "https://example.com",
+  );
+  const content = await readActiveContent(page);
+  expect(content).toContain("site: https://example.com");
+  expect(content).not.toContain("example.com ");
+  await dpbRecord(page, "2185", "03-invalid-rejected");
+});
+
+test("链接与联系类型：合法输入写回 YAML（#2185）", async ({ page }) => {
+  await openDoc(page, CONTACT_DOC);
+  await setMode(page, "edit");
+  const row = panel(page, "A").locator('[data-key="mail"]');
+  await row.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="email"]')
+    .click();
+
+  await row.locator('[data-testid="dpb-value"]').click();
+  const input = row.locator('[data-testid="dpb-input"]');
+  await expect(input).toHaveAttribute("inputmode", "email");
+  await input.fill("new@example.com");
+  await input.press("Enter");
+
+  await expect(row.locator('[data-testid="dpb-value"]')).toHaveText(
+    "new@example.com",
+  );
+  await setMode(page, "source");
+  await expect(page.locator(".cm-content").first()).toContainText(
+    "mail: new@example.com",
+  );
+  await dpbRecord(page, "2185", "04-valid-written");
+});
+
+test("链接与联系类型：点击复制写剪贴板（#2185）", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openDoc(page, CONTACT_DOC);
+  await setMode(page, "edit");
+  const row = panel(page, "A").locator('[data-key="site"]');
+  await row.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="url"]')
+    .click();
+
+  await row.locator('[data-testid="dpb-copy"]').click();
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clip).toBe("https://example.com");
+  await dpbRecord(page, "2185", "05-copy-clipboard");
+});
+
+test("链接与联系类型：邮箱 / 电话显示态各一个链接节点（#2185）", async ({
+  page,
+}) => {
+  await openDoc(page, CONTACT_DOC);
+  await setMode(page, "edit");
+
+  const mail = panel(page, "A").locator('[data-key="mail"]');
+  await mail.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="email"]')
+    .click();
+  await expect(mail.locator('a[href^="mailto:"]')).toHaveCount(1);
+  await expect(
+    mail.locator('a[href="mailto:user@example.com"]'),
+  ).toHaveCount(1);
+
+  const tel = panel(page, "A").locator('[data-key="tel"]');
+  await tel.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="phone"]')
+    .click();
+  await expect(tel.locator('a[href^="tel:"]')).toHaveCount(1);
+  await expect(
+    tel.locator('a[href="tel:+8613800000000"]'),
+  ).toHaveCount(1);
+
+  await dpbRecord(page, "2185", "06-mailto-tel-links");
+});
