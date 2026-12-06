@@ -3012,55 +3012,68 @@ body.cm-table-bar-dragging * {
    选择器同时覆盖显示态 `.cm-table-cell-text` 与编辑态 `.cm-table-cell-input`：
    工具条选色时编辑层就地重绘，颜色必须立刻可见（#2181）。 */
 .cm-table-cell-text .mdb-color-red,
-.cm-table-cell-input .mdb-color-red {
+.cm-table-cell-input .mdb-color-red,
+.cm-callout-content .mdb-color-red {
   color: #cf222e;
 }
 .cm-table-cell-text .mdb-color-orange,
-.cm-table-cell-input .mdb-color-orange {
+.cm-table-cell-input .mdb-color-orange,
+.cm-callout-content .mdb-color-orange {
   color: #9a6700;
 }
 .cm-table-cell-text .mdb-color-yellow,
-.cm-table-cell-input .mdb-color-yellow {
+.cm-table-cell-input .mdb-color-yellow,
+.cm-callout-content .mdb-color-yellow {
   color: #f0b622;
 }
 .cm-table-cell-text .mdb-color-green,
-.cm-table-cell-input .mdb-color-green {
+.cm-table-cell-input .mdb-color-green,
+.cm-callout-content .mdb-color-green {
   color: #1a7f37;
 }
 .cm-table-cell-text .mdb-color-cyan,
-.cm-table-cell-input .mdb-color-cyan {
+.cm-table-cell-input .mdb-color-cyan,
+.cm-callout-content .mdb-color-cyan {
   color: #20b2aa;
 }
 .cm-table-cell-text .mdb-color-blue,
-.cm-table-cell-input .mdb-color-blue {
+.cm-table-cell-input .mdb-color-blue,
+.cm-callout-content .mdb-color-blue {
   color: #4f5ad1;
 }
 .cm-table-cell-text .mdb-color-purple,
-.cm-table-cell-input .mdb-color-purple {
+.cm-table-cell-input .mdb-color-purple,
+.cm-callout-content .mdb-color-purple {
   color: #7a4f9d;
 }
 .cm-table-cell-text .mdb-color-gray,
-.cm-table-cell-input .mdb-color-gray {
+.cm-table-cell-input .mdb-color-gray,
+.cm-callout-content .mdb-color-gray {
   color: #8b8f96;
 }
 .dark .cm-table-cell-text .mdb-color-red,
-.dark .cm-table-cell-input .mdb-color-red {
+.dark .cm-table-cell-input .mdb-color-red,
+.dark .cm-callout-content .mdb-color-red {
   color: #f0616d;
 }
 .dark .cm-table-cell-text .mdb-color-orange,
-.dark .cm-table-cell-input .mdb-color-orange {
+.dark .cm-table-cell-input .mdb-color-orange,
+.dark .cm-callout-content .mdb-color-orange {
   color: #e3b341;
 }
 .dark .cm-table-cell-text .mdb-color-green,
-.dark .cm-table-cell-input .mdb-color-green {
+.dark .cm-table-cell-input .mdb-color-green,
+.dark .cm-callout-content .mdb-color-green {
   color: #3fb950;
 }
 .dark .cm-table-cell-text .mdb-color-blue,
-.dark .cm-table-cell-input .mdb-color-blue {
+.dark .cm-table-cell-input .mdb-color-blue,
+.dark .cm-callout-content .mdb-color-blue {
   color: #7b86ea;
 }
 .dark .cm-table-cell-text .mdb-color-purple,
-.dark .cm-table-cell-input .mdb-color-purple {
+.dark .cm-table-cell-input .mdb-color-purple,
+.dark .cm-callout-content .mdb-color-purple {
   color: #a371f7;
 }
 
@@ -3464,6 +3477,14 @@ body.cm-table-bar-dragging * {
   margin: 0.5em 0;
 }
 
+/* 标注显示态内嵌媒体：预览圆角作用域在 .preview-content，到不了 widget DOM，
+ * 否则图片/视频四角是直角。尺寸（width/height/display/margin）由 renderMediaElement
+ * 内联设定，这里只补圆角。 */
+.cm-content .cm-callout-content img,
+.cm-content .cm-callout-content video {
+  border-radius: var(--media-radius);
+}
+
 .cm-content .cm-callout-content .table-wrap {
   margin: 0.4em 0;
   overflow-x: auto;
@@ -3519,6 +3540,9 @@ body.cm-table-bar-dragging * {
 .cm-content .cm-callout-content .code-block pre code {
   font-family: var(--type-font-mono, ui-monospace, SFMono-Regular, monospace);
   font-size: 0.9em;
+  /* 基础代码色取正文色（预览 `.preview-content pre` 同源 --reader-ink=--app-text），
+   * 否则继承 .cm-callout-content 的标注色，整块代码变标注色；tok-* 语法色全局生效照常着色。 */
+  color: var(--app-text);
 }
 
 /* 正文嵌套 CM6 视图（原 textarea 升级而来）：填满卡片内容区，去掉 CM6 自带的
