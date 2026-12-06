@@ -568,8 +568,22 @@ function pinScrollDuringWrite(scroller: HTMLElement, before: number): void {
   const stop = (): void => {
     stopped = true;
   };
+  // 同步 scroll 监听：写回后 CM6/焦点揭示会把 scrollTop 推到别处（真机日志：对齐后
+  // 997→3447→997）。在 scroll 事件里**同步**拉回（早于下一帧绘制），用户看不到那一帧
+  // 的闪跳；rAF 链只兜后续布局补偿。
+  const onScroll = (): void => {
+    if (stopped || !scroller.isConnected) return;
+    if (Math.abs(scroller.scrollTop - before) >= 0.5) scroller.scrollTop = before;
+  };
+  const detach = (): void => {
+    scroller.removeEventListener("wheel", stop);
+    scroller.removeEventListener("touchstart", stop);
+    scroller.removeEventListener("scroll", onScroll);
+    document.removeEventListener("pointerdown", stop, true);
+  };
   scroller.addEventListener("wheel", stop, { passive: true });
   scroller.addEventListener("touchstart", stop, { passive: true });
+  scroller.addEventListener("scroll", onScroll, { passive: true });
   // 指针按下即让位（#1678）：见 imageCrop.pinScroll 的同款说明。
   document.addEventListener("pointerdown", stop, {
     passive: true,
@@ -578,20 +592,14 @@ function pinScrollDuringWrite(scroller: HTMLElement, before: number): void {
   const startedAt = performance.now();
   const pin = (): void => {
     if (stopped || !scroller.isConnected) {
-      scroller.removeEventListener("wheel", stop);
-      scroller.removeEventListener("touchstart", stop);
-      document.removeEventListener("pointerdown", stop, true);
+      detach();
       return;
     }
     if (Math.abs(scroller.scrollTop - before) >= 0.5) {
       scroller.scrollTop = before;
     }
     if (performance.now() - startedAt < 1200) requestAnimationFrame(pin);
-    else {
-      scroller.removeEventListener("wheel", stop);
-      scroller.removeEventListener("touchstart", stop);
-      document.removeEventListener("pointerdown", stop, true);
-    }
+    else detach();
   };
   requestAnimationFrame(pin);
 }
