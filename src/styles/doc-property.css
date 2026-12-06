@@ -1338,6 +1338,80 @@
   background: var(--app-accent-soft);
 }
 
+/* ── 文件和媒体 chip（1.5 / D4）───────────────────────────── */
+.dpb-filelist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.dpb-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.27em;
+  min-width: 0;
+  border: thin solid var(--app-border);
+  background: var(--app-sunken);
+  color: var(--app-text-2);
+  border-radius: var(--radius-full);
+  padding: 0.18em var(--space-4) 0.18em 0.82em;
+}
+
+.dpb-file-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.27em;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.72em;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: var(--radius-full);
+}
+
+.dpb-file-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dpb-file-chip-main:focus-visible {
+  outline: 0.125em solid var(--app-accent);
+  outline-offset: 0.0625em;
+}
+
+.dpb-file-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.27em;
+  padding: 0.18em var(--space-4);
+  border: thin dashed var(--app-border);
+  background: transparent;
+  color: var(--app-text-3);
+  border-radius: var(--radius-full);
+  font: inherit;
+  font-size: 0.72em;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dpb-file-add:hover {
+  color: var(--app-accent);
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+
+.dpb-file-add:focus-visible {
+  outline: 0.125em solid var(--app-accent);
+  outline-offset: 0.0625em;
+}
+
 .dpb-link-input,
 .dpb-ms-input {
   flex: 0 1 130px;
