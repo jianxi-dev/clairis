@@ -484,7 +484,9 @@ export function writeImageAttributes(
     }
   }
   if (changes.length > 0) {
-    pinViewScrollers(view, () => view.dispatch({ changes }));
+    pinViewScrollers(view, () =>
+      view.dispatch({ changes, scrollIntoView: false }),
+    );
   }
   return true;
 }
@@ -633,7 +635,9 @@ export function writeImageTitle(
   if (changes.length > 0) {
     // 裁剪/尺寸写回同样触发 widget 重建与重排，WKWebView 下视口会被带偏
     // （#1678 首裁微跳、多图确认下跳）。与描述写回共用同一钉住策略。
-    pinViewScrollers(view, () => view.dispatch({ changes }));
+    pinViewScrollers(view, () =>
+      view.dispatch({ changes, scrollIntoView: false }),
+    );
   }
   return true;
 }
