@@ -3013,67 +3013,67 @@ body.cm-table-bar-dragging * {
    工具条选色时编辑层就地重绘，颜色必须立刻可见（#2181）。 */
 .cm-table-cell-text .mdb-color-red,
 .cm-table-cell-input .mdb-color-red,
-.cm-callout-content .mdb-color-red {
+.cm-rendered-md .mdb-color-red {
   color: #cf222e;
 }
 .cm-table-cell-text .mdb-color-orange,
 .cm-table-cell-input .mdb-color-orange,
-.cm-callout-content .mdb-color-orange {
+.cm-rendered-md .mdb-color-orange {
   color: #9a6700;
 }
 .cm-table-cell-text .mdb-color-yellow,
 .cm-table-cell-input .mdb-color-yellow,
-.cm-callout-content .mdb-color-yellow {
+.cm-rendered-md .mdb-color-yellow {
   color: #f0b622;
 }
 .cm-table-cell-text .mdb-color-green,
 .cm-table-cell-input .mdb-color-green,
-.cm-callout-content .mdb-color-green {
+.cm-rendered-md .mdb-color-green {
   color: #1a7f37;
 }
 .cm-table-cell-text .mdb-color-cyan,
 .cm-table-cell-input .mdb-color-cyan,
-.cm-callout-content .mdb-color-cyan {
+.cm-rendered-md .mdb-color-cyan {
   color: #20b2aa;
 }
 .cm-table-cell-text .mdb-color-blue,
 .cm-table-cell-input .mdb-color-blue,
-.cm-callout-content .mdb-color-blue {
+.cm-rendered-md .mdb-color-blue {
   color: #4f5ad1;
 }
 .cm-table-cell-text .mdb-color-purple,
 .cm-table-cell-input .mdb-color-purple,
-.cm-callout-content .mdb-color-purple {
+.cm-rendered-md .mdb-color-purple {
   color: #7a4f9d;
 }
 .cm-table-cell-text .mdb-color-gray,
 .cm-table-cell-input .mdb-color-gray,
-.cm-callout-content .mdb-color-gray {
+.cm-rendered-md .mdb-color-gray {
   color: #8b8f96;
 }
 .dark .cm-table-cell-text .mdb-color-red,
 .dark .cm-table-cell-input .mdb-color-red,
-.dark .cm-callout-content .mdb-color-red {
+.dark .cm-rendered-md .mdb-color-red {
   color: #f0616d;
 }
 .dark .cm-table-cell-text .mdb-color-orange,
 .dark .cm-table-cell-input .mdb-color-orange,
-.dark .cm-callout-content .mdb-color-orange {
+.dark .cm-rendered-md .mdb-color-orange {
   color: #e3b341;
 }
 .dark .cm-table-cell-text .mdb-color-green,
 .dark .cm-table-cell-input .mdb-color-green,
-.dark .cm-callout-content .mdb-color-green {
+.dark .cm-rendered-md .mdb-color-green {
   color: #3fb950;
 }
 .dark .cm-table-cell-text .mdb-color-blue,
 .dark .cm-table-cell-input .mdb-color-blue,
-.dark .cm-callout-content .mdb-color-blue {
+.dark .cm-rendered-md .mdb-color-blue {
   color: #7b86ea;
 }
 .dark .cm-table-cell-text .mdb-color-purple,
 .dark .cm-table-cell-input .mdb-color-purple,
-.dark .cm-callout-content .mdb-color-purple {
+.dark .cm-rendered-md .mdb-color-purple {
   color: #a371f7;
 }
 
@@ -3469,28 +3469,28 @@ body.cm-table-bar-dragging * {
   min-height: 1.7em;
 }
 
-/* 容器显示态的表格与分割线：正文预览的表格样式作用域在 .preview-content，
- * 到不了 widget DOM，这里补同款外观（否则表格退化为无边框文本、`---` 露源码）。 */
-.cm-content .cm-callout-content hr {
+/* 容器显示态正文（标注 / 分栏共用 `.cm-rendered-md`）：正文预览的表格 / 分割线 /
+ * 代码块 / 媒体样式作用域在 .preview-content，到不了 widget DOM，这里补同款外观
+ * （否则表格退化为无边框文本、`---` 露源码、代码块被列内行内 code 规则误伤）。 */
+.cm-content .cm-rendered-md hr {
   border: none;
   border-top: 1px solid var(--app-border);
   margin: 0.5em 0;
 }
 
-/* 标注显示态内嵌媒体：预览圆角作用域在 .preview-content，到不了 widget DOM，
- * 否则图片/视频四角是直角。尺寸（width/height/display/margin）由 renderMediaElement
- * 内联设定，这里只补圆角。 */
-.cm-content .cm-callout-content img,
-.cm-content .cm-callout-content video {
+/* 显示态内嵌媒体：预览圆角作用域在 .preview-content，到不了 widget DOM，否则图片 /
+ * 视频四角是直角。尺寸（width/height/display/margin）由 renderMediaElement 内联设定。 */
+.cm-content .cm-rendered-md img,
+.cm-content .cm-rendered-md video {
   border-radius: var(--media-radius);
 }
 
-.cm-content .cm-callout-content .table-wrap {
+.cm-content .cm-rendered-md .table-wrap {
   margin: 0.4em 0;
   overflow-x: auto;
 }
 
-.cm-content .cm-callout-content table {
+.cm-content .cm-rendered-md table {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
@@ -3499,8 +3499,8 @@ body.cm-table-bar-dragging * {
   font-size: 0.95em;
 }
 
-.cm-content .cm-callout-content th,
-.cm-content .cm-callout-content td {
+.cm-content .cm-rendered-md th,
+.cm-content .cm-rendered-md td {
   padding: 0.4em 0.7em;
   border-bottom: 1px solid var(--app-border);
   text-align: start;
@@ -3508,15 +3508,15 @@ body.cm-table-bar-dragging * {
   overflow-wrap: anywhere;
 }
 
-.cm-content .cm-callout-content thead th {
+.cm-content .cm-rendered-md thead th {
   background: var(--app-sunken);
   font-weight: 600;
 }
 
-/* 容器显示态代码块：预览的 .code-block 定位样式作用域在 .preview-content，到不了
+/* 显示态代码块：预览的 .code-block 定位样式作用域在 .preview-content，到不了
  * widget DOM，lang 标签与「复制」按钮会退化成普通文本撑乱布局。这里补块样式并
  * 隐藏只读态用不到的 lang 与复制按钮。 */
-.cm-content .cm-callout-content .code-block {
+.cm-content .cm-rendered-md .code-block {
   position: relative;
   margin: 0.4em 0;
   background: var(--app-sunken);
@@ -3526,22 +3526,25 @@ body.cm-table-bar-dragging * {
   padding-block: 0.6em;
 }
 
-.cm-content .cm-callout-content .code-lang,
-.cm-content .cm-callout-content .code-copy {
+.cm-content .cm-rendered-md .code-lang,
+.cm-content .cm-rendered-md .code-copy {
   display: none;
 }
 
-.cm-content .cm-callout-content .code-block pre {
+.cm-content .cm-rendered-md .code-block pre {
   margin: 0;
   padding: 0 0.8em;
   overflow-x: auto;
 }
 
-.cm-content .cm-callout-content .code-block pre code {
+/* 代码块内 code 要重置列内行内 code 规则（`.cm-columns code` 会误伤代码块里的
+ * `<code>`）；基础色取正文色（预览 --reader-ink 同源），tok-* 语法色全局生效照常着色。 */
+.cm-content .cm-rendered-md .code-block pre code {
   font-family: var(--type-font-mono, ui-monospace, SFMono-Regular, monospace);
   font-size: 0.9em;
-  /* 基础代码色取正文色（预览 `.preview-content pre` 同源 --reader-ink=--app-text），
-   * 否则继承 .cm-callout-content 的标注色，整块代码变标注色；tok-* 语法色全局生效照常着色。 */
+  background: none;
+  border: 0;
+  padding: 0;
   color: var(--app-text);
 }
 
