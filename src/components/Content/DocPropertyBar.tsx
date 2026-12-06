@@ -48,6 +48,11 @@ import {
 } from "../../lib/propTemplates";
 import { readDocFieldTypes, writeDocFieldTypes } from "../../lib/docFieldTypes";
 import {
+  PROP_FIELD_TYPES,
+  PROP_FIELD_TYPE_IDS,
+  propFieldIcon,
+} from "../../lib/propFieldTypes";
+import {
   decodeFieldSelection,
   encodeFieldSelection,
   getFieldSelection,
@@ -72,18 +77,6 @@ import { useAnchoredPosition } from "../../ui/primitives/useAnchoredPosition";
  * 控制显隐，本组件保持挂载，折叠等内部状态因此不因切模式丢失。
  * 本票只读：不渲染任何编辑入口（值编辑 / 改名 / 类型菜单 / 行操作 / 增删）。
  */
-
-const TYPE_LABEL: Record<FrontmatterType, string> = {
-  text: "文本",
-  number: "数字",
-  date: "日期",
-  datetime: "日期时间",
-  boolean: "布尔",
-  array: "列表",
-  select: "下拉",
-  multiselect: "复选",
-  unknown: "未识别",
-};
 
 const EMPTY_OVERRIDES: Record<string, FrontmatterType> = {};
 
@@ -292,78 +285,19 @@ function OpsBar({
   );
 }
 
-/** 类型菜单八类直选（unknown 是「?」收编态，不可选）。 */
-const PICKABLE_TYPES: readonly FrontmatterType[] = [
-  "text",
-  "number",
-  "date",
-  "datetime",
-  "select",
-  "multiselect",
-  "boolean",
-  "array",
-];
+/** 类型菜单直选：注册表 14 项（unknown 是收编态，不可选）。 */
+const PICKABLE_TYPES: readonly FrontmatterType[] = PROP_FIELD_TYPE_IDS;
 
-/** 字段类型图标：日期 = 日历、日期时间 = 时钟（描边 1.7，design-system §2），其余字符。 */
+/** 类型中文名：注册表派生 + unknown 收编态，不留第二份手写清单。 */
+const TYPE_LABEL = {
+  ...Object.fromEntries(PROP_FIELD_TYPES.map((t) => [t.id, t.label])),
+  unknown: "未识别",
+} as Record<FrontmatterType, string>;
+
+/** 字段类型图标：注册表驱动（24×24 描边 1.7，密集档 14px，design-system §2.3）。 */
 function TypeIcon({ type }: { type: FrontmatterType }) {
-  if (type === "date") {
-    return (
-      <svg
-        className="dpb-ico-svg"
-        width="12"
-        height="12"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <rect x="3" y="4" width="18" height="18" rx="2" />
-        <line x1="16" y1="2" x2="16" y2="6" />
-        <line x1="8" y1="2" x2="8" y2="6" />
-        <line x1="3" y1="10" x2="21" y2="10" />
-      </svg>
-    );
-  }
-  if (type === "datetime") {
-    return (
-      <svg
-        className="dpb-ico-svg"
-        width="12"
-        height="12"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <circle cx="12" cy="12" r="9" />
-        <polyline points="12 7 12 12 15.5 14" />
-      </svg>
-    );
-  }
-  const text =
-    type === "text"
-      ? "Aa"
-      : type === "number"
-        ? "123"
-        : type === "boolean"
-          ? "◉"
-          : type === "select"
-            ? "▾"
-            : type === "multiselect"
-              ? "☑"
-              : type === "unknown"
-                ? "?"
-                : "☰";
   return (
-    <span className="dpb-ico" aria-hidden="true">
-      {text}
-    </span>
+    <Icon name={propFieldIcon(type)} size={14} className="dpb-ico-svg" />
   );
 }
 

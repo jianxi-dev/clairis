@@ -1,14 +1,8 @@
 import type { FrontmatterType } from "./frontmatter";
+import { PROP_FIELD_TYPES } from "./propFieldTypes";
 
 const FIELD_TYPES: ReadonlySet<string> = new Set<FrontmatterType>([
-  "text",
-  "number",
-  "date",
-  "datetime",
-  "boolean",
-  "array",
-  "select",
-  "multiselect",
+  ...PROP_FIELD_TYPES.map((t) => t.id),
   "unknown",
 ]);
 

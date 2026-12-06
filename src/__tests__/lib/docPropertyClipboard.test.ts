@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   clearFieldSelection,
   decodeFieldSelection,
+  emptyValueForType,
   encodeFieldSelection,
   getFieldSelection,
   setFieldSelection,
@@ -125,6 +126,31 @@ describe("decodeFieldSelection（按类型重建空值）", () => {
         ],
       } as unknown as DocPropertyClipboardPayload),
     ).toEqual([{ key: "", type: "text", value: "", display: "" }]);
+  });
+});
+
+describe("新类型字段往返（注册表派生，不再丢字段）", () => {
+  it("tags / url / checkbox 编码后解码保留类型与键", () => {
+    const fields: FrontmatterField[] = [
+      { key: "标签", type: "tags", value: ["甲", "乙"], display: "甲、乙" },
+      { key: "主页", type: "url", value: "https://example.com", display: "https://example.com" },
+      { key: "已核", type: "checkbox", value: true, display: "☑" },
+    ];
+    const out = decodeFieldSelection(encodeFieldSelection(fields, [0, 1, 2]));
+    expect(out.map((f) => [f.key, f.type])).toEqual([
+      ["标签", "tags"],
+      ["主页", "url"],
+      ["已核", "checkbox"],
+    ]);
+  });
+
+  it("tags / file 空值为空列表，其余为空串", () => {
+    expect(emptyValueForType("tags")).toEqual([]);
+    expect(emptyValueForType("file")).toEqual([]);
+    expect(emptyValueForType("array")).toEqual([]);
+    expect(emptyValueForType("multiselect")).toEqual([]);
+    expect(emptyValueForType("url")).toBe("");
+    expect(emptyValueForType("checkbox")).toBe("");
   });
 });
 

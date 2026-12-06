@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import { todayStamp } from "./extensions/templates";
+import { PROP_FIELD_TYPE_IDS } from "./propFieldTypes";
 
 /**
  * 文档 frontmatter 解析 / 序列化（doc-property-panel 功能一）。
@@ -17,21 +18,31 @@ export const FRONTMATTER_RE =
   /^\uFEFF?[ \t]*---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
 
 /**
- * 字段类型（P-3 八类 + 未识别）。
+ * 字段类型（P-3 十三类 + 列表 + 未识别）。
  *
  * YAML 不存类型：`text/number/date/datetime/boolean/array` 由值推断，
- * `select/multiselect` 只能由用户判定（typeOverrides，会话态，不落盘），
+ * `select/multiselect/tags/checkbox/url/file/phone/email` 只能由用户判定
+ * （typeOverrides / 别称映射 / 模板 / 路径级覆盖，不落盘 YAML），
  * `unknown` = 未命中别称且值无法推断（P-8「?」）。
+ *
+ * 类型清单唯一来源是 `src/lib/propFieldTypes.ts` 的 `PROP_FIELD_TYPES`；
+ * 本类型联合与之同步（编译期由注册表消费方保证）。
  */
 export type FrontmatterType =
   | "text"
   | "number"
   | "date"
   | "datetime"
-  | "boolean"
-  | "array"
+  | "tags"
   | "select"
   | "multiselect"
+  | "checkbox"
+  | "boolean"
+  | "url"
+  | "file"
+  | "phone"
+  | "email"
+  | "array"
   | "unknown";
 
 export interface FrontmatterField {
@@ -261,17 +272,11 @@ export const CANON_TYPE: Readonly<Record<string, FrontmatterType>> = {
   booktitle: "text",
 };
 
-/** 别称映射可赋的八类类型（不含 unknown 收编态）。 */
-export const PROP_ALIAS_TYPES: readonly FrontmatterType[] = [
-  "text",
-  "number",
-  "date",
-  "datetime",
-  "boolean",
-  "array",
-  "select",
-  "multiselect",
-];
+/**
+ * 别称映射可赋的类型（注册表 14 项，不含 unknown 收编态）。
+ * 从 `PROP_FIELD_TYPES` 派生，不留第二份清单。
+ */
+export const PROP_ALIAS_TYPES: readonly FrontmatterType[] = PROP_FIELD_TYPE_IDS;
 
 /**
  * 内置别称映射（P-6，由 ALIAS/CANON_TYPE 派生）：规范键 + 各别称 → 类型。
@@ -393,7 +398,11 @@ export function formatFrontmatterValue(
     }
     case "boolean":
       return value ? "开" : "关";
+    case "checkbox":
+      return value ? "☑" : "☐";
     case "array":
+    case "tags":
+    case "file":
       return toListValue(value).join("、");
     case "datetime": {
       const raw = String(value).trim();
@@ -411,6 +420,10 @@ export function formatFrontmatterValue(
 
 const DATETIME_RE_INPUT =
   /^(\d{4})[-/](\d{2})[-/](\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
+
+const URL_RE = /^https?:\/\/\S+$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^[0-9+\-() ]{3,32}$/;
 
 /** 公历日期合法性（拒绝 2026-02-30 这类溢出）。 */
 function isValidDateParts(y: number, m: number, d: number): boolean {
@@ -430,9 +443,13 @@ export type FieldValidation =
  * 值编辑器的类型校验（P-3）。
  *
  * - number：数值字面量（有限数；空串 / `abc` / `Infinity` 拒绝）；
- * - boolean：仅 `true` / `false`（大小写不敏感）；
+ * - boolean / checkbox：仅 `true` / `false`（大小写不敏感）；
  * - date：`YYYY-MM-DD`（`YYYY/MM/DD` 容错归一化）且为真实公历日期；空串合法；
  * - datetime：`YYYY-MM-DDTHH:mm`（`/` 与空格、可选秒容错，归一化为 `T`）；空串合法；
+ * - tags / file：逗号 / 顿号 / 全角逗号 / 换行分割，去空去重，回写字符串数组；
+ * - url：空串合法，否则须为 `http(s)://` 开头的 URL；
+ * - email：空串合法，否则须匹配 email 正则；
+ * - phone：空串合法，否则仅数字 / 空格 / `+` `-` `(` `)` 且 3–32 字符；
  * - array：逗号 / 顿号 / 全角逗号分割，去空项，回写字符串数组；
  * - text：任意原文（下拉白名单在 1.5 有选项配置前按 text 处理）。
  *
@@ -450,7 +467,8 @@ export function validateFieldValue(
       if (!Number.isFinite(n)) return { ok: false, reason: "数字格式不正确" };
       return { ok: true, value: n };
     }
-    case "boolean": {
+    case "boolean":
+    case "checkbox": {
       const lower = text.toLowerCase();
       if (lower === "true") return { ok: true, value: true };
       if (lower === "false") return { ok: true, value: false };
@@ -492,6 +510,28 @@ export function validateFieldValue(
         .map((s) => s.trim())
         .filter((s) => s !== "");
       return { ok: true, value: items };
+    }
+    case "tags":
+    case "file": {
+      const items = dedupeValues(text.split(/[\n、,，]/));
+      return { ok: true, value: items };
+    }
+    case "url": {
+      if (text === "") return { ok: true, value: "" };
+      if (!URL_RE.test(text)) return { ok: false, reason: "网址须以 http:// 或 https:// 开头" };
+      return { ok: true, value: text };
+    }
+    case "email": {
+      if (text === "") return { ok: true, value: "" };
+      if (!EMAIL_RE.test(text)) return { ok: false, reason: "电子邮件格式不正确" };
+      return { ok: true, value: text };
+    }
+    case "phone": {
+      if (text === "") return { ok: true, value: "" };
+      if (!PHONE_RE.test(text)) {
+        return { ok: false, reason: "电话格式不正确（3–32 位数字或 + - ( ) 空格）" };
+      }
+      return { ok: true, value: text };
     }
     case "text":
     default:
@@ -556,8 +596,9 @@ export function coerceFrontmatterValue(
   else if (Array.isArray(value)) raw = value.map((v) => String(v)).join("、");
   else raw = String(value);
   if (type === "array" && Array.isArray(value)) return { ok: true, value };
-  if (type === "multiselect" && Array.isArray(value))
-    return { ok: true, value };
+  if (type === "multiselect" && Array.isArray(value)) return { ok: true, value };
+  if (type === "tags" && Array.isArray(value)) return { ok: true, value };
+  if (type === "file" && Array.isArray(value)) return { ok: true, value };
   return validateFieldValue(type, raw);
 }
 

@@ -40,6 +40,10 @@ import {
   normalizePropTemplates,
 } from "../lib/propTemplates";
 import { BUILTIN_ALIAS_MAP, type FrontmatterType } from "../lib/frontmatter";
+import {
+  PROP_FIELD_TYPES,
+  PROP_FIELD_TYPE_IDS,
+} from "../lib/propFieldTypes";
 import { useEditorStore } from "../stores/editorStore";
 import {
   getCareScaleItems,
@@ -239,30 +243,14 @@ const SEARCH_PANEL_POS_OPTIONS = [
   { value: "right", label: "右侧" },
 ] as const;
 
-/** 模板字段可选八类（与面板 PICKABLE_TYPES 一致，不含 unknown 收编态）。 */
-const PROP_TEMPLATE_PICKABLE_TYPES = [
-  "text",
-  "number",
-  "date",
-  "datetime",
-  "select",
-  "multiselect",
-  "boolean",
-  "array",
-] as const;
+/** 模板字段可选类型 = 注册表 14 项（与面板一致，不含 unknown 收编态）。 */
+const PROP_TEMPLATE_PICKABLE_TYPES = PROP_FIELD_TYPE_IDS;
 
 type PropTemplatePickableType = (typeof PROP_TEMPLATE_PICKABLE_TYPES)[number];
 
-const PROP_TEMPLATE_TYPE_LABELS: Record<PropTemplatePickableType, string> = {
-  text: "文本",
-  number: "数字",
-  date: "日期",
-  datetime: "日期时间",
-  select: "下拉",
-  multiselect: "复选",
-  boolean: "布尔",
-  array: "列表",
-};
+const PROP_TEMPLATE_TYPE_LABELS = Object.fromEntries(
+  PROP_FIELD_TYPES.map((t) => [t.id, t.label]),
+) as Record<PropTemplatePickableType, string>;
 
 function isPickablePropTemplateType(
   value: string,

@@ -1,4 +1,5 @@
 import type { FrontmatterField, FrontmatterType } from "./frontmatter";
+import { PROP_FIELD_TYPE_IDS } from "./propFieldTypes";
 
 /**
  * 文档属性选中集剪贴板（#1161 / P-4「选中集复制不含值」）。
@@ -13,15 +14,12 @@ import type { FrontmatterField, FrontmatterType } from "./frontmatter";
 /** 载荷版本；结构变更时递增，decode 拒绝不识别的版本。 */
 export const FIELD_SELECTION_VERSION = 1;
 
+/**
+ * 剪贴板接受的全部类型：注册表 14 项 + `unknown` 收编态。
+ * 从 `PROP_FIELD_TYPE_IDS` 派生，不留第二份清单（新增类型自动纳入）。
+ */
 const FRONTMATTER_TYPES: ReadonlySet<string> = new Set<FrontmatterType>([
-  "text",
-  "number",
-  "date",
-  "datetime",
-  "boolean",
-  "array",
-  "select",
-  "multiselect",
+  ...PROP_FIELD_TYPE_IDS,
   "unknown",
 ]);
 
@@ -73,9 +71,14 @@ export function encodeFieldSelection(
   };
 }
 
-/** 各类型的空值默认：数组 / 复选为空列表，其余为空串。 */
+/** 各类型的空值默认：string[] 存储（数组 / 复选 / 标签 / 文件）为空列表，其余为空串。 */
 export function emptyValueForType(type: FrontmatterType): unknown {
-  return type === "array" || type === "multiselect" ? [] : "";
+  return type === "array" ||
+    type === "multiselect" ||
+    type === "tags" ||
+    type === "file"
+    ? []
+    : "";
 }
 
 /**

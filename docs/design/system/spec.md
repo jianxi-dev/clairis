@@ -55,10 +55,13 @@ source_of_truth: canonical
 | 分屏（2） | splitRight / splitDown |
 | AI（1） | sparkle |
 | 文档属性（2） | docPropertyVariant（L 一行条 / T 精排双列形态切换） / selectAll（全选） |
+| 字段类型（11） | calendar / fieldNumber / fieldSelect / fieldMultiselect / fieldCheckbox / fieldSwitch / fieldTags / fieldUrl / fieldPhone / fieldEmail / fieldList |
 
 **docPropertyVariant 图形规范**：字形语义——L = 左侧竖笔 + 底横向右伸出的 L 形（List 一行条），T = 顶横左右伸出 + 居中竖笔的 T 形（Table 精排双列）；按当前形态只绘制对应单形态，由 `parts` 两段 + `part` 选择器取用。网格 / 笔画引用 §2.1，标题栏尺寸档引用 §7.2；具体几何见台账最新「文档属性 L/T 切换图标（L/T 字形）」行。
 
 **selectAll 图形规范**：方形复选框外框 + 勾（与纯勾 check 区分），24×24 viewBox、描边 1.7、密集档 14px；几何见台账「文档属性全选按钮」。
+
+**字段类型图形规范（doc-property-field-types）**：字段类型选择区 / 类型菜单使用 11 个类型图标 `calendar`（日期）/ `fieldNumber`（数字）/ `fieldSelect`（单选）/ `fieldMultiselect`（多选）/ `fieldCheckbox`（复选框）/ `fieldSwitch`（开关）/ `fieldTags`（标签）/ `fieldUrl`（网址）/ `fieldPhone`（电话）/ `fieldEmail`（电子邮件）/ `fieldList`（列表）；24×24 viewBox、描边 1.7、密集档 14px，全部经 `src/ui/icons.ts` 注册表渲染，SHALL NOT 组件内联一次性 SVG。文本 / 文件和媒体 / 日期时间三类 SHALL 复用既有 `text` / `file` / `clock` 概念，不新增同义图标。几何见台账「字段类型图标集」。
 
 **copyPath / copyFile 图形规范**：copyPath = 文件夹 + 斜杠（路径语义），copyFile = 文档 + 向右上箭头（文件语义）；两图形 SHALL 可区分、SHALL NOT 复用同一构图。网格 / 笔画引用 §2.1，密集工具条档 14px；具体几何见台账「信息窗复制图标」。
 
