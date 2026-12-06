@@ -692,6 +692,15 @@ function mount(
     }
     if (activeCleanup === cleanup) clearActive();
     notifyImageCropState(false);
+    // 裁剪由 body 上的工具条按钮触发，收尾后焦点落在按钮/body 上；把焦点还给图片
+    // 所在编辑器。否则点标注外只 blur 按钮、不 blur 嵌套视图 → 不触发 blur→commit
+    // → 标注卡在编辑态（表现为退出后文字色/样式不恢复，需再点一下标注才刷新）。
+    // 延后一个任务：双击确认/裁剪框移除会先把焦点改到 body，同 tick 回焦会被覆盖。
+    setTimeout(() => {
+      if (!widget.isConnected) return;
+      const v = EditorView.findFromDOM(widget);
+      v?.contentDOM.focus({ preventScroll: true });
+    }, 0);
   };
 
   const cancel = (): void => {
