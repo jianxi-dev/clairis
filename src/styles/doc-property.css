@@ -1011,14 +1011,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
-  height: 15px;
+  width: 1.1em;
+  height: 1.1em;
   padding: 0;
-  border: 1px solid var(--app-border-strong);
+  border: thin solid var(--app-border-strong);
   border-radius: var(--radius-4);
   background: var(--app-sunken);
   color: var(--app-text-2);
-  font-size: 11px;
+  font-size: 0.9em;
   line-height: 1;
   cursor: pointer;
 }
