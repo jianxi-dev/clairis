@@ -1710,5 +1710,66 @@ export function createImageDecorations(
     }
   }
 
+  // 裸媒体语法 `!path.ext`（本仓自定义）：此前装饰只认 `![alt](path)`，裸语法
+  // 在编辑态退化成源码（显示态 renderBlockDom 已认）。逐行补一遍，让裸视频/图片
+  // 在编辑态也渲染成 widget（居中、视频可播）。仅行首、跳过围栏、排除 `![`，
+  // 且只认已知媒体扩展名（避免误伤正文里的感叹号）。
+  let bareOffset = 0;
+  for (const line of docText.split("\n")) {
+    const lineStart = bareOffset;
+    bareOffset += line.length + 1;
+    const m = /^( {0,3})!(.+?)(?:\{([^}]*)\})?\s*$/.exec(line);
+    if (!m) continue;
+    const bangPos = lineStart + m[1].length;
+    if (isInsideRange(bangPos, fencedRanges)) continue;
+    const path = m[2].trim();
+    if (!path || path.startsWith("[")) continue;
+    const kind = classifyMedia(path);
+    if (kind === "file" && !/\.[A-Za-z0-9]+$/.test(path)) continue;
+    const attrs =
+      m[3] !== undefined
+        ? parseImageAttributes(m[3])
+        : { ...EMPTY_IMAGE_ATTRIBUTES };
+    const to = lineStart + line.length;
+    if (kind === "image") {
+      decorations.push(
+        Decoration.replace({
+          widget: new ImageWidget(
+            "",
+            path,
+            resolveFn(path),
+            callbacksFn,
+            attrs.width,
+            bangPos,
+            attrs.height,
+            null,
+            attrs.crop,
+            attrs.align,
+          ),
+          inclusive: false,
+        }).range(bangPos, to),
+      );
+    } else {
+      const src = kind === "video" || kind === "audio" ? resolveFn(path) : null;
+      const filePath =
+        kind === "file" ? (resolveEmbed?.(path)?.filePath ?? null) : null;
+      decorations.push(
+        Decoration.replace({
+          widget: new MediaWidget(
+            kind,
+            "",
+            path,
+            src,
+            bangPos,
+            attrs.align,
+            attrs.width,
+            filePath,
+          ),
+          inclusive: false,
+        }).range(bangPos, to),
+      );
+    }
+  }
+
   return decorations;
 }

@@ -863,7 +863,8 @@ function runAction(action: string): void {
     action === "delete" ||
     action === "reset"
   ) {
-    imageView?.focus();
+    // preventScroll：只把焦点还给视图，不把光标滚进视口——否则动作后整篇跳一下。
+    imageView?.contentDOM.focus({ preventScroll: true });
   }
 }
 

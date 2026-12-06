@@ -3492,6 +3492,35 @@ body.cm-table-bar-dragging * {
   font-weight: 600;
 }
 
+/* 容器显示态代码块：预览的 .code-block 定位样式作用域在 .preview-content，到不了
+ * widget DOM，lang 标签与「复制」按钮会退化成普通文本撑乱布局。这里补块样式并
+ * 隐藏只读态用不到的 lang 与复制按钮。 */
+.cm-content .cm-callout-content .code-block {
+  position: relative;
+  margin: 0.4em 0;
+  background: var(--app-sunken);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  overflow: hidden;
+  padding-block: 0.6em;
+}
+
+.cm-content .cm-callout-content .code-lang,
+.cm-content .cm-callout-content .code-copy {
+  display: none;
+}
+
+.cm-content .cm-callout-content .code-block pre {
+  margin: 0;
+  padding: 0 0.8em;
+  overflow-x: auto;
+}
+
+.cm-content .cm-callout-content .code-block pre code {
+  font-family: var(--type-font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.9em;
+}
+
 /* 正文嵌套 CM6 视图（原 textarea 升级而来）：填满卡片内容区，去掉 CM6 自带的
  * 内边距 / 边框 / 背景，与静态正文同占一格。 */
 .cm-content .cm-callout-editor {

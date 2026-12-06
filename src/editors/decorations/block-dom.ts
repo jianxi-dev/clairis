@@ -289,12 +289,14 @@ function renderMediaElement(
     img.src = src;
     img.alt = alt;
     img.style.maxWidth = "100%";
+    img.style.display = "block";
     const width = attrNumber(attrs, "width");
     const height = attrNumber(attrs, "height");
     if (width !== null) img.style.width = `${width}px`;
     if (height !== null) img.style.height = `${height}px`;
-    const align = attrAlign(attrs);
-    wrap.style.textAlign = align ?? "center";
+    const align = attrAlign(attrs) ?? "center";
+    img.style.marginLeft = align === "left" ? "0" : "auto";
+    img.style.marginRight = align === "right" ? "0" : "auto";
     wrap.appendChild(img);
     return wrap;
   }
@@ -307,7 +309,9 @@ function renderMediaElement(
     media.controls = true;
     media.src = src;
     media.style.maxWidth = "100%";
-    wrap.style.textAlign = "center";
+    media.style.display = "block";
+    media.style.marginLeft = "auto";
+    media.style.marginRight = "auto";
     if (kind === "video") {
       media.preload = "auto";
       media.setAttribute("playsinline", "");
