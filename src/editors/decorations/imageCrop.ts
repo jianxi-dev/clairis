@@ -944,16 +944,14 @@ function mount(
   // scrollTop 变化立即拉回；用户拖框 / 滚轮 / 触摸 / 按键则让位。
   let guardRaf = 0;
   let guardStop = false;
-  // 锁定**所有**祖先 scroller：标注内编辑时图片在嵌套编辑器，用户滚的却是主文档
-  // scroller。此前只锁最近 scroller，却把它的 scrollTop 套到 document 级滚动上——
-  // 主 scroller 被强拉到嵌套的 0，真机表现为「裁剪一开就跳到顶部」。
+  // 只锁图片所在的 scroller（标注内为嵌套 scroller，`widget.closest` 取最近的那个）。
+  // **主文档 scroller 不锁**：裁剪框是 `position:absolute` 挂在图片 widget 内，随图片
+  // 一起滚动、天然对齐，用户裁剪时仍可滚动整页（大图要滚到下半部分裁剪）。此前把
+  // 主 scroller 也锁住，导致「一开裁剪就滚不动」；而不锁主 scroller 时又被 document
+  // 级 onScroll 强拉回嵌套的 0（跳到顶部）——现在 onScroll 只处理本表里的 scroller，
+  // 主 scroller 既不被强拉、也能自由滚。
   const scrollerTops = new Map<HTMLElement, number>();
-  for (let node: Element | null = widget; node; node = node.parentElement) {
-    if (node.classList.contains("cm-scroller")) {
-      const el = node as HTMLElement;
-      scrollerTops.set(el, el.scrollTop);
-    }
-  }
+  if (scroller) scrollerTops.set(scroller, scroller.scrollTop);
   // 裁剪态锁定 CM6 光标（#1678 真机定论）：click 落到正文会让 CM6 落光标
   // （日志 sel 0→1340）并做 caret 揭示滚动；事件拦截在 window/document 都
   // 拦不住（CM6 注册更早）。改为把 selection 钉在进入时的位置——光标不动，
