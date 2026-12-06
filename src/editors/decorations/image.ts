@@ -484,12 +484,9 @@ export function writeImageAttributes(
     }
   }
   if (changes.length > 0) {
-    const scroller = view.scrollDOM;
-    const scrollBefore = scroller?.scrollTop ?? null;
-    view.dispatch({ changes });
-    if (scroller && scrollBefore !== null) {
-      pinScrollDuringWrite(scroller, scrollBefore);
-    }
+    pinViewScrollers(view, () =>
+      view.dispatch({ changes, scrollIntoView: false }),
+    );
   }
   return true;
 }
@@ -545,13 +542,48 @@ function escapeImageTitle(value: string): string {
  * 与 imageCrop 的 pinScroll 同一策略：短窗口内把 scrollTop 拉回原位，
  * 用户滚轮/触摸立即让位。
  */
+/** 在 action（派发写回）前后锁住视图及其**所有祖先** scroller。标注/分栏内编辑时
+ * `view.scrollDOM` 是嵌套 scroller，用户看到的却是主 scroller——只 pin 嵌套会让主
+ * 文档因 widget 重建高度变化而上下跳。逐个 pin 到各自写前位置。 */
+function pinViewScrollers(view: EditorView, action: () => void): void {
+  const scrollers: HTMLElement[] = [];
+  for (let node: Element | null = view.scrollDOM; node; node = node.parentElement) {
+    if (node.classList.contains("cm-scroller")) {
+      scrollers.push(node as HTMLElement);
+    }
+  }
+  const tops = scrollers.map((s) => s.scrollTop);
+  action();
+  // 派发会同步重建 widget DOM，可能同帧把滚动位置带偏；先同步拉回一次（同帧，用户
+  // 看不到「上跳一下再回位」的波浪），再交给 rAF 链覆盖后续布局补偿。
+  scrollers.forEach((s, i) => {
+    const want = tops[i]!;
+    if (Math.abs(s.scrollTop - want) >= 0.5) s.scrollTop = want;
+  });
+  scrollers.forEach((s, i) => pinScrollDuringWrite(s, tops[i]!));
+}
+
 function pinScrollDuringWrite(scroller: HTMLElement, before: number): void {
   let stopped = false;
   const stop = (): void => {
     stopped = true;
   };
+  // 同步 scroll 监听：写回后 CM6/焦点揭示会把 scrollTop 推到别处（真机日志：对齐后
+  // 997→3447→997）。在 scroll 事件里**同步**拉回（早于下一帧绘制），用户看不到那一帧
+  // 的闪跳；rAF 链只兜后续布局补偿。
+  const onScroll = (): void => {
+    if (stopped || !scroller.isConnected) return;
+    if (Math.abs(scroller.scrollTop - before) >= 0.5) scroller.scrollTop = before;
+  };
+  const detach = (): void => {
+    scroller.removeEventListener("wheel", stop);
+    scroller.removeEventListener("touchstart", stop);
+    scroller.removeEventListener("scroll", onScroll);
+    document.removeEventListener("pointerdown", stop, true);
+  };
   scroller.addEventListener("wheel", stop, { passive: true });
   scroller.addEventListener("touchstart", stop, { passive: true });
+  scroller.addEventListener("scroll", onScroll, { passive: true });
   // 指针按下即让位（#1678）：见 imageCrop.pinScroll 的同款说明。
   document.addEventListener("pointerdown", stop, {
     passive: true,
@@ -560,20 +592,14 @@ function pinScrollDuringWrite(scroller: HTMLElement, before: number): void {
   const startedAt = performance.now();
   const pin = (): void => {
     if (stopped || !scroller.isConnected) {
-      scroller.removeEventListener("wheel", stop);
-      scroller.removeEventListener("touchstart", stop);
-      document.removeEventListener("pointerdown", stop, true);
+      detach();
       return;
     }
     if (Math.abs(scroller.scrollTop - before) >= 0.5) {
       scroller.scrollTop = before;
     }
     if (performance.now() - startedAt < 1200) requestAnimationFrame(pin);
-    else {
-      scroller.removeEventListener("wheel", stop);
-      scroller.removeEventListener("touchstart", stop);
-      document.removeEventListener("pointerdown", stop, true);
-    }
+    else detach();
   };
   requestAnimationFrame(pin);
 }
@@ -617,12 +643,9 @@ export function writeImageTitle(
   if (changes.length > 0) {
     // 裁剪/尺寸写回同样触发 widget 重建与重排，WKWebView 下视口会被带偏
     // （#1678 首裁微跳、多图确认下跳）。与描述写回共用同一钉住策略。
-    const scroller = view.scrollDOM;
-    const scrollBefore = scroller?.scrollTop ?? null;
-    view.dispatch({ changes });
-    if (scroller && scrollBefore !== null) {
-      pinScrollDuringWrite(scroller, scrollBefore);
-    }
+    pinViewScrollers(view, () =>
+      view.dispatch({ changes, scrollIntoView: false }),
+    );
   }
   return true;
 }
@@ -1706,6 +1729,67 @@ export function createImageDecorations(
     if (commentEnd !== null) {
       decorations.push(
         Decoration.replace({ inclusive: false }).range(afterAttrs, commentEnd),
+      );
+    }
+  }
+
+  // 裸媒体语法 `!path.ext`（本仓自定义）：此前装饰只认 `![alt](path)`，裸语法
+  // 在编辑态退化成源码（显示态 renderBlockDom 已认）。逐行补一遍，让裸视频/图片
+  // 在编辑态也渲染成 widget（居中、视频可播）。仅行首、跳过围栏、排除 `![`，
+  // 且只认已知媒体扩展名（避免误伤正文里的感叹号）。
+  let bareOffset = 0;
+  for (const line of docText.split("\n")) {
+    const lineStart = bareOffset;
+    bareOffset += line.length + 1;
+    const m = /^( {0,3})!(.+?)(?:\{([^}]*)\})?\s*$/.exec(line);
+    if (!m) continue;
+    const bangPos = lineStart + m[1].length;
+    if (isInsideRange(bangPos, fencedRanges)) continue;
+    const path = m[2].trim();
+    if (!path || path.startsWith("[")) continue;
+    const kind = classifyMedia(path);
+    if (kind === "file" && !/\.[A-Za-z0-9]+$/.test(path)) continue;
+    const attrs =
+      m[3] !== undefined
+        ? parseImageAttributes(m[3])
+        : { ...EMPTY_IMAGE_ATTRIBUTES };
+    const to = lineStart + line.length;
+    if (kind === "image") {
+      decorations.push(
+        Decoration.replace({
+          widget: new ImageWidget(
+            "",
+            path,
+            resolveFn(path),
+            callbacksFn,
+            attrs.width,
+            bangPos,
+            attrs.height,
+            null,
+            attrs.crop,
+            attrs.align,
+          ),
+          inclusive: false,
+        }).range(bangPos, to),
+      );
+    } else {
+      const src = kind === "video" || kind === "audio" ? resolveFn(path) : null;
+      const filePath =
+        kind === "file" ? (resolveEmbed?.(path)?.filePath ?? null) : null;
+      decorations.push(
+        Decoration.replace({
+          widget: new MediaWidget(
+            kind,
+            "",
+            path,
+            src,
+            bangPos,
+            attrs.align,
+            attrs.width,
+            filePath,
+          ),
+          inclusive: false,
+        }).range(bangPos, to),
       );
     }
   }

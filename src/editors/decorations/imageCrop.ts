@@ -692,6 +692,15 @@ function mount(
     }
     if (activeCleanup === cleanup) clearActive();
     notifyImageCropState(false);
+    // 裁剪由 body 上的工具条按钮触发，收尾后焦点落在按钮/body 上；把焦点还给图片
+    // 所在编辑器。否则点标注外只 blur 按钮、不 blur 嵌套视图 → 不触发 blur→commit
+    // → 标注卡在编辑态（表现为退出后文字色/样式不恢复，需再点一下标注才刷新）。
+    // 延后一个任务：双击确认/裁剪框移除会先把焦点改到 body，同 tick 回焦会被覆盖。
+    setTimeout(() => {
+      if (!widget.isConnected) return;
+      const v = EditorView.findFromDOM(widget);
+      v?.contentDOM.focus({ preventScroll: true });
+    }, 0);
   };
 
   const cancel = (): void => {
@@ -944,14 +953,21 @@ function mount(
   // scrollTop 变化立即拉回；用户拖框 / 滚轮 / 触摸 / 按键则让位。
   let guardRaf = 0;
   let guardStop = false;
-  const guardTop = scroller ? scroller.scrollTop : 0;
+  // 只锁图片所在的 scroller（标注内为嵌套 scroller，`widget.closest` 取最近的那个）。
+  // **主文档 scroller 不锁**：裁剪框是 `position:absolute` 挂在图片 widget 内，随图片
+  // 一起滚动、天然对齐，用户裁剪时仍可滚动整页（大图要滚到下半部分裁剪）。此前把
+  // 主 scroller 也锁住，导致「一开裁剪就滚不动」；而不锁主 scroller 时又被 document
+  // 级 onScroll 强拉回嵌套的 0（跳到顶部）——现在 onScroll 只处理本表里的 scroller，
+  // 主 scroller 既不被强拉、也能自由滚。
+  const scrollerTops = new Map<HTMLElement, number>();
+  if (scroller) scrollerTops.set(scroller, scroller.scrollTop);
   // 裁剪态锁定 CM6 光标（#1678 真机定论）：click 落到正文会让 CM6 落光标
   // （日志 sel 0→1340）并做 caret 揭示滚动；事件拦截在 window/document 都
   // 拦不住（CM6 注册更早）。改为把 selection 钉在进入时的位置——光标不动，
   // 就没有揭示滚动。
   const cropView = widget ? EditorView.findFromDOM(widget) : null;
   const pinnedSel = cropView ? cropView.state.selection.main : null;
-  if (scroller) {
+  if (scrollerTops.size > 0) {
     // **硬锁**：裁剪是模态交互，会话期间正文不该滚动。任何 scrollTop 变化
     // （CM6 光标揭示、内容重排、滚轮在裁剪框上冒泡……）都立即拉回。
     // 之前给 wheel/touch/keydown 做 rebase 让位，反而把「已被带偏的位置」
@@ -964,9 +980,10 @@ function mount(
       const t = event.target;
       if (!(t instanceof HTMLElement)) return;
       if (!t.classList.contains("cm-scroller")) return;
-      if (Math.abs(t.scrollTop - guardTop) >= 1) {
+      const want = scrollerTops.get(t);
+      if (want !== undefined && Math.abs(t.scrollTop - want) >= 1) {
         restoring = true;
-        t.scrollTop = guardTop;
+        t.scrollTop = want;
         restoring = false;
       }
     };
@@ -997,11 +1014,10 @@ function mount(
       // 重建会让 scroller 短暂 detached，旧实现 `return` 后守护永久停止，
       // 于是首裁那一下 -1110 无人拉回；第 2 张起才有回拉）。脱离期间继续
       // 轮询，回来后再拉回。
-      const sc = scroller.isConnected
-        ? scroller
-        : (widget.closest(".cm-scroller") as HTMLElement | null);
-      if (sc && Math.abs(sc.scrollTop - guardTop) >= 1) {
-        sc.scrollTop = guardTop;
+      for (const [el, want] of scrollerTops) {
+        if (el.isConnected && Math.abs(el.scrollTop - want) >= 1) {
+          el.scrollTop = want;
+        }
       }
       guardRaf = requestAnimationFrame(guard);
     };

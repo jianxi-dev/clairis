@@ -70,4 +70,17 @@ describe("renderBlockDom", () => {
     expect(heading!.querySelector("strong")).not.toBeNull();
     expect(el.textContent).not.toContain("**");
   });
+
+  it("引用行渲染成引用块，`>` 前缀不进文本", () => {
+    const el = renderBlockDom("> 引用一行");
+    const quote = el.querySelector(".cm-quote");
+    expect(quote).not.toBeNull();
+    expect(quote!.textContent).toBe("引用一行");
+    expect(el.textContent).not.toContain(">");
+  });
+
+  it("连续引用行各占一个引用块元素", () => {
+    const el = renderBlockDom("> 甲\n> 乙");
+    expect(el.querySelectorAll(".cm-quote")).toHaveLength(2);
+  });
 });

@@ -21,7 +21,9 @@ import {
 import { renderIcon } from "../icons";
 import {
   attrNameFromClassName,
+  calloutCssVars,
   getCalloutAttrs,
+  highlightCssVars,
   setCalloutAttrs,
   type CalloutAttrs,
 } from "../callout-attrs";
@@ -86,6 +88,33 @@ function nameOf(key: CalloutColorKey, className: string): string {
  *
  * @returns 是否产生变化（无变化时不 dispatch，避免空撤销步）。
  */
+/** 颜色写回后，把新的颜色变量**就地**落到当前存活的 callout 卡片上。
+ *
+ * 编辑态下 callout widget 不会即时重建（保编辑会话），只派发文档变更时卡片仍是旧
+ * 颜色变量 → 用户看到「改色不实时生效、退出/重开才刷新」。这里按当前文档重读该块
+ * 属性，把 --callout-bg/border/text 直接 set 到存活卡片，编辑态也即时更新。
+ */
+function syncLiveCalloutVars(view: EditorView, blockFrom: number): void {
+  const card = view.dom.querySelector<HTMLElement>(
+    `.cm-callout[data-callout-from="${blockFrom}"]`,
+  );
+  if (!card) return;
+  const block = findCalloutBlocks(view.state.doc.toString()).find(
+    (b) => b.from === blockFrom,
+  );
+  if (!block) return;
+  const vars =
+    block.type === "highlight"
+      ? highlightCssVars(block.attrs)
+      : calloutCssVars(block.attrs);
+  if (vars.bg) card.style.setProperty("--callout-bg", vars.bg);
+  else card.style.removeProperty("--callout-bg");
+  if (vars.border) card.style.setProperty("--callout-border", vars.border);
+  else card.style.removeProperty("--callout-border");
+  if (vars.text) card.style.setProperty("--callout-text", vars.text);
+  else card.style.removeProperty("--callout-text");
+}
+
 export function applyCalloutColorToBlock(
   view: EditorView,
   from: number,
@@ -106,6 +135,7 @@ export function applyCalloutColorToBlock(
       changes: { from: range.from, to: range.to, insert: next },
     }),
   );
+  syncLiveCalloutVars(view, range.from);
   return true;
 }
 
@@ -162,6 +192,7 @@ function writeRandomTriple(
       changes: { from: range.from, to: range.to, insert: next },
     }),
   );
+  syncLiveCalloutVars(view, range.from);
   return true;
 }
 
@@ -211,6 +242,7 @@ export function resetCalloutColors(
       changes: { from: range.from, to: range.to, insert: next },
     }),
   );
+  syncLiveCalloutVars(view, range.from);
   return true;
 }
 
@@ -273,6 +305,7 @@ export function randomCalloutColors(
       changes: { from: range.from, to: range.to, insert: next },
     }),
   );
+  syncLiveCalloutVars(view, range.from);
   return nextAttrs;
 }
 

@@ -1428,6 +1428,10 @@ function dispatchKeepingScroll(
  *
  * 从未到达另一个单元格的拖拽是普通点击：编辑器在下一帧打开，等 widget 落定。
  * 确实移动过的拖拽保留选区，什么都不打开。
+ *
+ * 打开哪个视图由**按下时**的 `activeCellDrags` 键决定，而不是事件目标：嵌套在
+ * 分栏 / 高亮块里的表格是子 `EditorView`，它的单元格 DOM 挂在子视图上；用主
+ * 视图去 `openCellEditor` 会找不到那张表，点击最终把光标落进子文档的表格源码。
  */
 if (typeof document !== "undefined") {
   document.addEventListener("mouseup", () => {
@@ -1448,18 +1452,25 @@ if (typeof document !== "undefined") {
 // --- Widget ------------------------------------------------------------------
 
 /**
- * 编辑器根上的委托 `mousedown` 只处理单元格把手 / 新增「+」的菜单锚点。
+ * 编辑器根上的委托 `mousedown` 处理单元格把手 / 新增「+」的菜单锚点，以及
+ * 普通单元格点击（选区 anchor + 松手开编辑器）。
+ *
  * 边界 pin、选择条、列宽热区、删除入口改为控件自身 `pointerdown` 直连（见
  * `renderBoundaries`），避免 WKWebView 下委托 mousedown 与 CM6 重建的时序差异
  * 导致点击无响应。
  *
- * `composedPath()` 是事件派发时取的快照，所以即使 CM6 在同一次按压中重建
- * （并分离）了 widget，target 仍然可读（#492）。
+ * 单元格点击必须走**委托**：widget 在 mousedown 捕获期间被 CM6 重建，绑在
+ * 单元格元素上的逐节点监听器随旧节点一起被分离，永不触发——`activeCellDrags`
+ * 因此为空，松手时什么也不打开，点击穿透成「把光标放进文档」。嵌套在分栏 /
+ * 高亮块里的表格尤其明显（子视图的重建时序与主视图不同）。`composedPath()`
+ * 是事件派发时取的快照，所以即使节点被分离，target 仍然可读（#492）。
  */
 function installTablePointer(view: EditorView): void {
   if (tablePointerWired.has(view)) return;
   tablePointerWired.add(view);
 
+  // 把手 / 「+」：捕获阶段。它们是指针一按下就要响应的控件，且要抢在 CM6 的
+  // mousedown 之前（#492）。
   view.dom.addEventListener(
     "mousedown",
     (event) => {
@@ -1487,6 +1498,27 @@ function installTablePointer(view: EditorView): void {
     },
     true,
   );
+
+  // 普通单元格点击：冒泡阶段，与旧的逐节点监听同相位。提前到捕获阶段会拦住
+  // CM6 自己的 mousedown（它据此重建 widget），改变单元格 DOM 的重建时序，
+  // 让「下一帧开编辑器」落到旧节点上。
+  view.dom.addEventListener("mousedown", (event) => {
+    const widget = liveTableWidgets.get(view);
+    if (!widget) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".cm-table-cell-handle")) return;
+    const cell = target?.closest<HTMLElement>("td[data-row], th[data-row]");
+    if (!cell) return;
+
+    widget.beginCellDrag(
+      view,
+      cell,
+      widget.tableIndex,
+      Number(cell.dataset.row),
+      Number(cell.dataset.col),
+      event,
+    );
+  });
 }
 
 class TableWidget extends WidgetType {
@@ -2690,6 +2722,61 @@ class TableWidget extends WidgetType {
    * 因为拖拽不能打开编辑器。选区存在视图级状态（`cell-selection.ts`），所以
    * 它能跨 mousedown 捕获期间发生的 widget 重建存活。
    */
+  /**
+   * 单元格按压：记录选区 anchor 并把指针事件拦在 widget 内。
+   *
+   * 由 `installTablePointer` 的 `view.dom` 委托调用（`composedPath()` 读快照），
+   * 不绑在单元格元素上——widget 在 mousedown 捕获期间被 CM6 重建，逐节点监听器
+   * 随旧节点被分离，嵌套视图里因此完全收不到点击。
+   */
+  beginCellDrag(
+    view: EditorView,
+    cellEl: HTMLElement,
+    tableIndex: number,
+    row: number,
+    col: number,
+    event: MouseEvent,
+  ): void {
+    event.preventDefault();
+    event.stopPropagation();
+
+    // 立刻提交任何仍开在另一个单元格上的编辑器。本次按压的编辑器在 mouseup
+    // 打开（这样拖拽可以改为选择），在那之前旧 input 会保持焦点并吞掉第一个
+    // 按键。
+    view.dom.querySelector<HTMLElement>(".cm-table-cell-input")?.blur();
+
+    const existing = getCellSelection(view);
+    if (event.shiftKey && existing && existing.tableIndex === tableIndex) {
+      // Shift-click 把当前 anchor 延伸到这个单元格；不开编辑器。
+      setCellSelection(view, {
+        ...existing,
+        headRow: row,
+        headCol: col,
+        explicit: true,
+      });
+      this.refreshOverlay(view);
+      return;
+    }
+
+    // 记录 anchor。`moved` 在指针第一次移到另一个单元格时翻真，这正是松手时
+    // 区分拖拽（保留范围）与点击（打开编辑器）的依据。
+    activeCellDrags.set(view, {
+      tableIndex,
+      anchorRow: row,
+      anchorCol: col,
+      moved: false,
+    });
+    const selection: CellSelection = {
+      tableIndex,
+      anchorRow: row,
+      anchorCol: col,
+      headRow: row,
+      headCol: col,
+    };
+    setCellSelection(view, selection);
+    this.refreshOverlay(view);
+  }
+
   private wireCell(
     view: EditorView,
     cellEl: HTMLElement,
@@ -2698,51 +2785,6 @@ class TableWidget extends WidgetType {
     col: number,
   ): void {
     const tableIndex = this.tableIndex;
-
-    cellEl.addEventListener("mousedown", (event) => {
-      if (
-        (event.target as HTMLElement | null)?.closest(".cm-table-cell-handle")
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-
-      // 立刻提交任何仍开在另一个单元格上的编辑器。本次按压的编辑器在 mouseup
-      // 打开（这样拖拽可以改为选择），在那之前旧 input 会保持焦点并吞掉第一个
-      // 按键。
-      view.dom.querySelector<HTMLElement>(".cm-table-cell-input")?.blur();
-
-      const existing = getCellSelection(view);
-      if (event.shiftKey && existing && existing.tableIndex === tableIndex) {
-        // Shift-click 把当前 anchor 延伸到这个单元格；不开编辑器。
-        setCellSelection(view, {
-          ...existing,
-          headRow: row,
-          headCol: col,
-          explicit: true,
-        });
-        this.refreshOverlay(view);
-        return;
-      }
-
-      // 记录 anchor。`moved` 在指针第一次移到另一个单元格时翻真，这正是松手时
-      // 区分拖拽（保留范围）与点击（打开编辑器）的依据。
-      activeCellDrags.set(view, {
-        tableIndex,
-        anchorRow: row,
-        anchorCol: col,
-        moved: false,
-      });
-      const selection: CellSelection = {
-        tableIndex,
-        anchorRow: row,
-        anchorCol: col,
-        headRow: row,
-        headCol: col,
-      };
-      setCellSelection(view, selection);
-      this.refreshOverlay(view);
-    });
 
     cellEl.addEventListener("mouseenter", () => {
       const drag = activeCellDrags.get(view);
@@ -2770,8 +2812,6 @@ class TableWidget extends WidgetType {
         handle.classList.remove("cm-table-cell-handle-active");
       });
     }
-    // 按压本身由 `installTablePointer` 里的委托监听器处理（#492）——这里的逐节点
-    // 监听器在它可能触发时已经失效，因为 CM6 在 mousedown 期间重建了这个 widget。
   }
 
   /**

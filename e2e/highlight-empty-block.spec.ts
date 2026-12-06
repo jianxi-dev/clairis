@@ -43,7 +43,9 @@ test.describe("空高亮块可输入", () => {
     await block.click({ position: { x: 60, y: box.height / 2 } });
     const editor = page.locator(".cm-callout-editor").first();
     await expect(editor).toBeVisible({ timeout: 3000 });
-    await editor.fill("可输入");
+    // 契约变更：正文是嵌套 CM6，用键盘输入而非 fill。
+    await editor.locator(".cm-content").click();
+    await page.keyboard.type("可输入");
     await page.locator('[data-testid="pane-header"]').click();
     await expect
       .poll(() => storeContent(page), { timeout: 4000 })

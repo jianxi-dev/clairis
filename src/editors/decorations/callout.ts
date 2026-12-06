@@ -16,9 +16,15 @@
  * 写回。标题与正文编辑合并到同一张卡片的草稿，落定一个不会覆盖另一个。flush
  * 绝不在 CM6 update 内派发——会的话延到下一 tick。
  */
-import { Decoration, WidgetType, type EditorView } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import type { Range } from "@codemirror/state";
 import { resolveCalloutType } from "../callout-types";
+import {
+  buildContainerEditorExtensions,
+  openContainerEditor,
+  type ContainerEditorHandle,
+} from "../container-editor";
+import type { EditorDecorationsOptions } from "./index";
 import {
   calloutCssVars,
   highlightCssVars,
@@ -30,19 +36,15 @@ import {
   openCalloutEmojiPicker,
 } from "./callout-emoji";
 import { getCalloutSlashCommands } from "./callout-insert";
-import { createContentLineElement } from "./list";
-import { computeOrderedNumbers } from "../list-number";
+import { renderBlockDom } from "./block-dom";
 import { renderIcon } from "../icons";
 import {
   getSlashCommands,
   isSlashMenuOpen,
   openContextMenu,
+  registerPickMediaFile,
   releaseInsertMenu,
-  slashMenuApply,
   slashMenuClose,
-  slashMenuSelectNext,
-  slashMenuSelectPrev,
-  updateSlashMenuQuery,
   type SlashCommand,
 } from "../slash";
 
@@ -68,6 +70,42 @@ const dirtyCallouts = new WeakMap<EditorView, Map<number, CalloutDraft>>();
 const flushScheduled = new WeakSet<EditorView>();
 const flushingViews = new WeakSet<EditorView>();
 const externalFlushWired = new WeakSet<EditorView>();
+
+/**
+ * 嵌套编辑器浮层选择器：焦点落在这些元素里视为「仍在同一次编辑会话内」，
+ * 失焦守卫不提交（否则图片工具条 / 裁剪 / 描述 / 表格单元格输入层会被误判为离开）。
+ */
+const EDITOR_OVERLAY_SELECTOR =
+  ".cm-image-toolbar, .cm-image-caption-input, .cm-image-widget, .cm-image-crop-frame, .cm-image-crop-shade, .mdb-slash-menu, .cm-table-cell-input";
+
+/** 最近一次 pointerdown 的目标（捕获阶段记录，用于区分真实外点与重建瞬态）。 */
+let lastPointerDownTarget: EventTarget | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      lastPointerDownTarget = event.target;
+    },
+    true,
+  );
+}
+
+/**
+ * 最近一次 pointerdown 是否落在「容器 ∪ 编辑器浮层」之外——即用户真的点到了
+ * 编辑会话之外。落在浮层里（图片工具条 / 裁剪框 / 描述输入层等）不算离开。
+ */
+function pointerDownOutside(container: HTMLElement): boolean {
+  const target = lastPointerDownTarget;
+  if (!(target instanceof Element)) return false;
+  if (container.contains(target)) return false;
+  return target.closest(EDITOR_OVERLAY_SELECTOR) === null;
+}
+
+/**
+ * 暂存写回派发会重建 widget DOM，持有焦点的嵌套视图被动态 blur。标记这次 blur
+ * 为「非用户离开」，下一帧复位——与分栏的 `blurSuppressed` 同构。
+ */
+let calloutBlurSuppressed = false;
 
 /**
  * 把 flush 排到下一个宏任务。
@@ -142,6 +180,7 @@ export function flushCalloutEdits(view: EditorView): boolean {
 
   changes.sort((a, b) => a.from - b.from);
   flushingViews.add(view);
+  calloutBlurSuppressed = true;
   try {
     view.dispatch({ changes });
   } catch {
@@ -150,6 +189,9 @@ export function flushCalloutEdits(view: EditorView): boolean {
     return false;
   } finally {
     flushingViews.delete(view);
+    requestAnimationFrame(() => {
+      calloutBlurSuppressed = false;
+    });
   }
   pending.clear();
   return true;
@@ -173,51 +215,35 @@ function getCalloutCommands(): SlashCommand[] {
   return [...global, ...snippets];
 }
 
-/** 一个就地编辑器的斜杠菜单状态与宿主回调（按 textarea 存放）。 */
-interface CalloutMenuEntry {
-  mode: "slash" | "handle" | null;
-  slashPos: number;
-  close: () => void;
-  cancel: () => void;
-  write: (text: string) => void;
-}
-
-const calloutMenus = new WeakMap<HTMLTextAreaElement, CalloutMenuEntry>();
+/** 已打开的正文嵌套编辑器（卡片元素 → 菜单入口），供「+」手柄复用同一菜单。 */
 const calloutMenuOpeners = new WeakMap<HTMLElement, () => void>();
-
-/** 光标前最后一个 `/` 的下标 + 1（查询锚点）；没有 `/` 时退回光标位。 */
-function slashAnchor(area: HTMLTextAreaElement): number {
-  const caret = area.selectionStart ?? area.value.length;
-  const idx = area.value.lastIndexOf("/", caret);
-  return idx >= 0 ? idx + 1 : caret;
-}
 
 /**
  * 打开高亮块正文的统一斜杠菜单（#743）。
  *
- * 与分栏（#742）同构：`slashMode` 为 true 时是查询模式（`/` 保留在 textarea 内
- * 作查询锚点，选中替换 `[slashPos - 1, caret]`，取消回滚 `/query`）；为 false 时是
- * 「+」手柄的非查询模式（无 `/`，选中在光标处零宽插入，取消无副作用）。两种模式都
- * 只写回 textarea，落文档仍由 blur/离开卡片的 commit 路径完成。
+ * 与分栏（#742）同构：嵌套视图自带 `slashKeymap()`，键入 `/` 由它自己处理
+ * （查询模式，替换 `/query`）；本函数只服务「+」手柄的非查询模式——在嵌套视图
+ * 光标处零宽插入，取消无副作用（无 `/` 可回滚）。
  */
 export function openCalloutContextMenu(
   view: EditorView,
-  area: HTMLTextAreaElement,
+  nested: EditorView,
+  host: HTMLElement,
   commands: SlashCommand[],
-  slashMode: boolean,
 ): void {
-  const entry = calloutMenus.get(area);
-  if (!entry) return;
-  entry.mode = slashMode ? "slash" : "handle";
-  entry.slashPos = slashMode ? slashAnchor(area) : -1;
-  const rect = area.getBoundingClientRect();
+  const rect = host.getBoundingClientRect();
   openContextMenu(view, commands, {
     anchorRect: () => {
-      const r = area.isConnected ? area.getBoundingClientRect() : rect;
+      const r = host.isConnected ? host.getBoundingClientRect() : rect;
       return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
     },
-    applyText: entry.write,
-    cancel: entry.cancel,
+    applyText: (text: string): void => {
+      const head = nested.state.selection.main.head;
+      nested.dispatch({ changes: { from: head, to: head, insert: text } });
+    },
+    cancel: (): void => {
+      releaseInsertMenu(view, "context");
+    },
   });
 }
 
@@ -280,14 +306,17 @@ function liveCard(view: EditorView, index: number): HTMLElement | null {
 }
 
 /**
- * 打开高亮块卡片的正文行内编辑器。CM6 可能在上次点击后重建了 widget，所以按
- * 序号从实时 DOM 解析。
+ * 打开高亮块卡片的正文嵌套编辑器。
+ *
+ * 与分栏（#742）同构：卡片正文里嵌一个复用正文同款能力的 CM6 `EditorView`
+ * （任务续行 / 图片 / 块级格式 / 斜杠菜单 / 撤销），静态正文在编辑期隐藏，
+ * 提交（失焦 / 离开卡片 / 切走）才按 `> ` 前缀写回源码，Esc 取消不入库。
+ * CM6 可能在上次点击后重建了 widget，所以按序号从实时 DOM 解析。
  */
 function openCalloutEditor(
   view: EditorView,
   index: number,
-  press?: { x: number; y: number },
-  openHandleMenu = false,
+  options?: EditorDecorationsOptions,
 ): void {
   // 先落定任何打开的高亮块，且要在解析 DOM 之前：flush 派发可能重建本 widget，
   // 那样会摘掉更早解析出的卡片。
@@ -295,12 +324,13 @@ function openCalloutEditor(
 
   const card = liveCard(view, index);
   if (!card) return;
-  const existing = card.querySelector(
-    ".cm-callout-editor",
-  ) as HTMLTextAreaElement | null;
+  const existing = card.querySelector<HTMLElement>(".cm-callout-editor");
   if (existing) {
-    existing.focus();
-    if (openHandleMenu) calloutMenuOpeners.get(card)?.();
+    const nested = EditorView.findFromDOM(existing);
+    if (nested) {
+      nested.focus();
+      calloutMenuOpeners.get(card)?.();
+    }
     return;
   }
 
@@ -308,243 +338,110 @@ function openCalloutEditor(
   if (!block) return;
 
   const contentEl = card.querySelector<HTMLElement>(".cm-callout-content");
-  const editor = document.createElement("textarea");
-  editor.className = "cm-callout-editor";
-  editor.setAttribute("data-testid", "cm-callout-editor");
-  editor.rows = 1;
-  editor.value = block.content;
+  const host = document.createElement("div");
+  host.className = "cm-callout-editor";
+  host.setAttribute("data-testid", "cm-callout-editor");
   contentEl?.setAttribute("hidden", "");
-  card.appendChild(editor);
-  autoGrow(editor);
-  editor.focus();
-  // 把光标放到用户按下的位置（textarea 无法自己映射一个点，所以用镜像节点测量），
-  // 失败则落到末尾（#496）。
-  const offset = press ? caretOffsetAt(editor, press.x, press.y) : null;
-  const caret = offset ?? editor.value.length;
-  editor.setSelectionRange(caret, caret);
+  card.appendChild(host);
 
-  let composing = false;
-  // #743：正文 `/` 与「+」手柄都走统一斜杠菜单（独立片段菜单已退役）。
-  const entry: CalloutMenuEntry = {
-    mode: null,
-    slashPos: -1,
-    close: (): void => {
-      entry.mode = null;
-      entry.slashPos = -1;
-      releaseInsertMenu(view, "context");
-    },
-    cancel: (): void => {
-      if (entry.mode === "slash" && entry.slashPos >= 0 && editor.isConnected) {
-        const end = Math.max(
-          entry.slashPos,
-          editor.selectionStart ?? editor.value.length,
-        );
-        editor.value =
-          editor.value.slice(0, entry.slashPos - 1) + editor.value.slice(end);
-        editor.setSelectionRange(entry.slashPos - 1, entry.slashPos - 1);
-        // 程序化改值要同步暂存，否则外点 flush 会把回滚前的 `/query` 写进文档。
-        markCalloutDirty(view, index, { content: editor.value });
-      }
-      entry.close();
-    },
-    write: (text: string): void => {
-      if (!editor.isConnected) {
-        entry.close();
-        return;
-      }
-      if (entry.mode === "slash" && entry.slashPos >= 0) {
-        const end = Math.max(
-          entry.slashPos,
-          editor.selectionStart ?? editor.value.length,
-        );
-        editor.value =
-          editor.value.slice(0, entry.slashPos - 1) +
-          text +
-          editor.value.slice(end);
-        const next = entry.slashPos - 1 + text.length;
-        editor.setSelectionRange(next, next);
-      } else {
-        const at = editor.selectionStart ?? editor.value.length;
-        editor.value =
-          editor.value.slice(0, at) + text + editor.value.slice(at);
-        const next = at + text.length;
-        editor.setSelectionRange(next, next);
-      }
-      // 同 cancel：程序化写回要同步暂存，外点 flush 才不会写旧值。
-      markCalloutDirty(view, index, { content: editor.value });
-      entry.close();
-    },
-  };
-  calloutMenus.set(editor, entry);
-  calloutMenuOpeners.set(card, () => {
-    openCalloutContextMenu(view, editor, getCalloutCommands(), false);
+  const handle: ContainerEditorHandle = openContainerEditor({
+    host,
+    doc: block.content,
+    extensions: buildContainerEditorExtensions(options),
   });
+  const nested = handle.getView();
+  if (options?.pickMediaFile) registerPickMediaFile(nested, options.pickMediaFile);
+  nested.focus();
+  const end = nested.state.doc.length;
+  nested.dispatch({ selection: { anchor: end } });
 
-  const teardown = (): void => {
-    calloutMenus.delete(editor);
+  const currentHost = (): HTMLElement => nested.dom.parentElement ?? host;
+  let closed = false;
+
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    handle.destroy();
     calloutMenuOpeners.delete(card);
-    editor.remove();
+    host.remove();
     contentEl?.removeAttribute("hidden");
+    // WKWebView 在裁剪（filter 重栅格化）后可能把标注正文的旧文字色瓦片留在屏幕上，
+    // 直到下一次重绘才刷新（用户看到「颜色未及时恢复」）。移除 hidden 后对正文强制
+    // 重栅格化一次，冲掉陈旧色瓦片：本帧以 blur(0px) 栅格化，下一帧清回。
+    if (contentEl) {
+      contentEl.style.filter = "blur(0px)";
+      requestAnimationFrame(() => {
+        if (contentEl.isConnected) contentEl.style.filter = "";
+      });
+    }
   };
   const commit = (): void => {
-    if (!editor.isConnected) return;
-    markCalloutDirty(view, index, { content: editor.value });
+    if (closed || !nested.dom.isConnected) return;
+    markCalloutDirty(view, index, { content: handle.commit() });
     flushCalloutEdits(view);
-    teardown();
+    close();
   };
 
-  editor.addEventListener("input", () => {
-    autoGrow(editor);
-    if (composing) {
-      markCalloutDirty(view, index, { content: editor.value });
+  calloutMenuOpeners.set(card, () => {
+    openCalloutContextMenu(view, nested, currentHost(), getCalloutCommands());
+  });
+
+  // Esc 取消：嵌套视图的 keymap 不拦 Esc（菜单关闭由 slashKeymap 处理），
+  // 这里在视图层拦截，取消不入库。菜单开着时让 slashKeymap 先收菜单。
+  nested.contentDOM.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (isSlashMenuOpen(view)) {
+      slashMenuClose(view);
       return;
     }
-    if (entry.mode === "slash") {
-      // 查询模式（#743 评审）：不暂存 "/query"——否则菜单开着时外部 mousedown
-      // 的 flush 会把它写进文档（瞬态脏值）。回滚/写回时 cancel/write 会显式
-      // 暂存最终文本。
-      // 触发符被删 = 查询锚点失效，直接关菜单（无残留可回滚）。
-      if (entry.slashPos < 0 || editor.value[entry.slashPos - 1] !== "/") {
-        entry.close();
-        return;
-      }
-      // 光标退到触发符之前也算放弃查询。
-      const at = editor.selectionStart ?? editor.value.length;
-      if (at < entry.slashPos) {
-        entry.close();
-        return;
-      }
-      updateSlashMenuQuery(view, editor.value.slice(entry.slashPos, at));
-      return;
-    }
-    markCalloutDirty(view, index, { content: editor.value });
-    if (entry.mode === "handle") return;
-    // 末尾 `/` 就地打开查询菜单。
-    if (!editor.value.endsWith("/")) return;
-    openCalloutContextMenu(view, editor, getCalloutCommands(), true);
-  });
-  editor.addEventListener("compositionstart", () => {
-    composing = true;
-  });
-  editor.addEventListener("compositionend", () => {
-    composing = false;
-    markCalloutDirty(view, index, { content: editor.value });
-  });
-  editor.addEventListener("keydown", (event) => {
     event.stopPropagation();
-    // 菜单开着：键盘驱动菜单（焦点在 textarea，CM6 keymap 不可达，#741）。
-    if (entry.mode !== null && isSlashMenuOpen(view)) {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        slashMenuApply(view);
-        return;
-      }
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        slashMenuSelectNext(view);
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        slashMenuSelectPrev(view);
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        slashMenuClose(view);
-        return;
-      }
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      clearCalloutDirty(view, index);
-      teardown();
-    }
+    event.preventDefault();
+    clearCalloutDirty(view, index);
+    close();
   });
-  editor.addEventListener("blur", () => {
-    if (composing) return;
-    // 菜单还开着就失焦（Alt-Tab 等）：先取消回滚，绝不让 `/query` 进文档。
-    if (entry.mode !== null && isSlashMenuOpen(view)) slashMenuClose(view);
-    commit();
-  });
-  editor.addEventListener("mousedown", (event) => event.stopPropagation());
+  // 失焦提交：嵌套视图失去焦点即落定（与 textarea 版 blur 语义一致）。
+  // blur 不冒泡，但会在 view.dom 上捕获到（contentDOM 是其后代）。
+  // 失焦提交：嵌套视图失去焦点即落定（与 textarea 版 blur 语义一致）。
+  // blur 不冒泡，但会在 view.dom 上捕获到（contentDOM 是其后代）。
+  //
+  // 延迟到下一帧再判定：点表格单元格时焦点只是移到容器内部的单元格输入层
+  // （`.cm-table-cell-input`），blur 落地瞬间 activeElement 仍是 body，事件本身
+  // 区分不出「离开容器」与「移到容器内控件」。rAF 时新焦点已就位，仍在卡片内
+  // 就不提交——否则容器会把刚点开的单元格输入层当成离开而拆掉编辑器。
+  nested.dom.addEventListener(
+    "blur",
+    (event) => {
+      // relatedTarget 是浏览器给出的「新焦点」：优先用它判定，比 rAF 时读
+      // activeElement 更准（jsdom 里 CM6 会把 activeElement 抢回嵌套 contentDOM）。
+      const related = (event as FocusEvent).relatedTarget as Node | null;
+      window.requestAnimationFrame(() => {
+        if (calloutBlurSuppressed) return;
+        if (!nested.dom.isConnected) return;
+        const ae = document.activeElement as Element | null;
+        // 1) 焦点仍在卡片内（related 优先，其次 rAF 时的 activeElement）。
+        if (related ? card.contains(related) : card.contains(ae)) return;
+        // 2) 焦点落在编辑器浮层里（图片工具条 / 裁剪 / 描述 / 斜杠菜单 / 表格单元格
+        //    输入层）——仍在同一次编辑会话内，提交会拆掉用户正操作的浮层。
+        if (ae instanceof Element && ae.closest(EDITOR_OVERLAY_SELECTOR)) return;
+        // 3) 焦点落到 body / null：重建瞬态失焦与「点到容器外的非可聚焦元素」
+        //    （标题栏、空白）在事件层面无法区分。用卡片外的 pointerdown 区分：
+        //    有真实按下说明用户确实离开了，提交；否则是重建瞬态，不提交。
+        if ((ae === null || ae === document.body) && !pointerDownOutside(card))
+          return;
+        commit();
+      });
+    },
+    true,
+  );
+  // 阻止嵌套视图的 mousedown 冒泡到主视图（否则主视图会把光标移进块首行）。
+  nested.dom.addEventListener("mousedown", (event) => event.stopPropagation());
   // #468：空正文不能残留成一行游离的 `>`。离开卡片即落定，空提交会整段删掉正文
   // （buildCalloutMarkdown 对空内容不产出行）。
   card.addEventListener("mouseleave", () => {
-    if (composing || !editor.isConnected) return;
-    if (editor.value.trim() === "") commit();
+    if (closed || !nested.dom.isConnected) return;
+    if (nested.state.doc.toString().trim() === "") commit();
   });
-
-  if (openHandleMenu) {
-    openCalloutContextMenu(view, editor, getCalloutCommands(), false);
-  }
 }
-
-/**
- * 视图点在一个 textarea 下的字符偏移。textarea 没有命中测试 API，所以把值重新
- * 渲染进一个离屏镜像（复制计算后的文本样式、正好坐在 textarea 处），浏览器
- * 的 caret API 再报出该文本节点内的偏移（#496）。
- */
-function caretOffsetAt(
-  editor: HTMLTextAreaElement,
-  clientX: number,
-  clientY: number,
-): number | null {
-  const doc = editor.ownerDocument;
-  const caretFromPoint =
-    typeof doc.caretRangeFromPoint === "function"
-      ? (x: number, y: number): number | null => {
-          const range = doc.caretRangeFromPoint(x, y);
-          if (!range) return null;
-          if (!editor.contains(range.startContainer)) return range.startOffset;
-          return range.startOffset;
-        }
-      : null;
-  if (!caretFromPoint) return null;
-
-  const computed = doc.defaultView?.getComputedStyle(editor);
-  const rect = editor.getBoundingClientRect();
-  if (!computed || rect.width === 0) return null;
-
-  const mirror = doc.createElement("div");
-  mirror.textContent = editor.value;
-  mirror.setAttribute("aria-hidden", "true");
-  mirror.style.position = "fixed";
-  mirror.style.left = `${rect.left}px`;
-  mirror.style.top = `${rect.top}px`;
-  mirror.style.width = `${rect.width}px`;
-  mirror.style.height = "auto";
-  mirror.style.visibility = "hidden";
-  mirror.style.pointerEvents = "none";
-  mirror.style.whiteSpace = computed.whiteSpace;
-  mirror.style.wordBreak = computed.wordBreak;
-  mirror.style.overflowWrap = computed.overflowWrap;
-  mirror.style.font = computed.font;
-  mirror.style.fontFamily = computed.fontFamily;
-  mirror.style.fontSize = computed.fontSize;
-  mirror.style.lineHeight = computed.lineHeight;
-  mirror.style.letterSpacing = computed.letterSpacing;
-  mirror.style.padding = computed.padding;
-  mirror.style.border = computed.border;
-  mirror.style.boxSizing = computed.boxSizing;
-  mirror.style.textAlign = computed.textAlign;
-  doc.body.appendChild(mirror);
-
-  try {
-    const offset = caretFromPoint(clientX, clientY);
-    if (offset === null) return null;
-    return Math.max(0, Math.min(offset, editor.value.length));
-  } finally {
-    mirror.remove();
-  }
-}
-
-/** 让 textarea 高度贴合内容，卡片增长而不是滚动。 */
-function autoGrow(editor: HTMLTextAreaElement): void {
-  editor.style.height = "auto";
-  editor.style.height = `${editor.scrollHeight}px`;
-}
-
 /**
  * 打开高亮块卡片的标题行内编辑器。与正文编辑器同构：真实 `<input>` 替换标题
  * span，暂存走同一张 per-view 表，标题与正文在同一个事务里落定。CM6 可能在上次
@@ -657,6 +554,7 @@ class CalloutWidget extends WidgetType {
     readonly content: string,
     readonly fold: "+" | "-" | "",
     readonly attrs: CalloutAttrs = {},
+    private readonly options?: EditorDecorationsOptions,
   ) {
     super();
   }
@@ -686,7 +584,9 @@ class CalloutWidget extends WidgetType {
     // emoji 优先取首行属性（重启后仍在）；会话覆盖表只用于兼容旧路径。
     const emoji =
       this.attrs.emoji ??
-      (view ? getCalloutEmojiOverride(view, this.index, this.type) : undefined) ??
+      (view
+        ? getCalloutEmojiOverride(view, this.index, this.type)
+        : undefined) ??
       this.icon;
     container.setAttribute("data-callout-emoji", emoji);
     // #468：徽标已移除，卡片改为用 data 携带类型。
@@ -713,6 +613,13 @@ class CalloutWidget extends WidgetType {
         ) {
           return;
         }
+        // 显示态媒体：放行原生控件（播放/进度/音量），不被拦成「进编辑」。
+        if (
+          event.target instanceof Element &&
+          event.target.closest("video, audio") !== null
+        ) {
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         const onEmoji =
@@ -725,7 +632,6 @@ class CalloutWidget extends WidgetType {
           (event.target instanceof Element &&
             event.target.closest(".cm-callout-title") !== null) ||
           (onHeader && !this.title);
-        const press = { x: event.clientX, y: event.clientY };
         const open = (): void => {
           if (onEmoji) {
             flushCalloutEdits(view);
@@ -733,7 +639,7 @@ class CalloutWidget extends WidgetType {
           } else if (onTitle) {
             openCalloutTitleEditor(view, index);
           } else {
-            openCalloutEditor(view, index, press);
+            openCalloutEditor(view, index, this.options);
           }
         };
         if (typeof requestAnimationFrame === "function") {
@@ -814,24 +720,11 @@ class CalloutWidget extends WidgetType {
 
     if (this.content) {
       const contentEl = document.createElement("div");
-      contentEl.className = "cm-callout-content";
-      // 逐行渲染而不是一个文本节点：widget 不能带 CM6 装饰，所以列表行在这里
-      // 带上编辑器的列表类，保证卡片内 WYSIWYG（#382）。
-      const contentLines = this.content.split("\n");
-      const orderedNumbers = new Map(
-        computeOrderedNumbers(contentLines).map((entry) => [
-          entry.line,
-          entry.number,
-        ]),
-      );
-      for (let index = 0; index < contentLines.length; index += 1) {
-        contentEl.appendChild(
-          createContentLineElement(
-            contentLines[index],
-            orderedNumbers.get(index + 1),
-          ),
-        );
-      }
+      contentEl.className = "cm-callout-content cm-rendered-md";
+      // widget 拿不到 CM6 装饰，所以正文走容器内容的 DOM 孪生渲染（标题 / 列表 /
+      // 引用 / 表格 / 行内同一套语言）；逐行贴源码会让 `>` 与 `| |` 在退出编辑后
+      // 露出来。
+      contentEl.replaceChildren(renderBlockDom(this.content, this.options));
       container.appendChild(contentEl);
     }
 
@@ -899,7 +792,7 @@ class CalloutWidget extends WidgetType {
         opener();
         return;
       }
-      openCalloutEditor(view, this.index, undefined, true);
+      openCalloutEditor(view, this.index, this.options);
     });
     return handle;
   }
@@ -1022,6 +915,7 @@ export function createCalloutDecorations(
   docText: string,
   _activeFrom: number = -1,
   _activeTo: number = -1,
+  options?: EditorDecorationsOptions,
 ): Range<Decoration>[] {
   const decorations: Range<Decoration>[] = [];
 
@@ -1042,6 +936,7 @@ export function createCalloutDecorations(
           block.content,
           block.fold,
           block.attrs,
+          options,
         ),
         inclusive: true,
       }).range(block.from, block.to),

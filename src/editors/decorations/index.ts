@@ -124,6 +124,21 @@ export interface EditorDecorationsOptions {
    * 热重配（不重建 EditorView）。
    */
   frontmatterHide?: FrontmatterHideOptions | null;
+  /**
+   * 按模块名跳过指定装饰模块（如 `"columns"` / `"frontmatterHide"`）。
+   *
+   * 供嵌套在容器（分栏、高亮块）内的子编辑器使用：子文档里再跑一遍容器自身的
+   * 装饰会递归渲染（分栏 widget 套分栏 widget），必须在装配时排除。
+   */
+  disable?: ReadonlySet<string>;
+  /**
+   * 宿主注入的媒体文件选择器（斜杠菜单「图片 / 视频 / 音频」）。
+   *
+   * 按视图注册：嵌套在分栏 / 高亮块里的子编辑器是独立 `EditorView`，主视图
+   * 注册的选择器到不了它，缺省时菜单里的媒体命令静默不插入。容器在打开嵌套
+   * 视图后用它注册。
+   */
+  pickMediaFile?: () => Promise<{ name: string; href: string } | null>;
 }
 
 // --- IME 组合守卫 -------------------------------------------------------------
@@ -287,14 +302,16 @@ function buildDecorationSet(
       options?.mermaidTheme,
     ),
     ...createMathDecorations(docText, selFrom, selTo),
-    ...createCalloutDecorations(docText, activeFrom, activeTo),
+    ...createCalloutDecorations(docText, activeFrom, activeTo, options),
     ...createTableDecorations(
       docText,
       activeFrom,
       activeTo,
       searchHitRanges(state),
     ),
-    ...(columnsRanges ?? createColumnsDecorations(docText)),
+    ...(options?.disable?.has("columns")
+      ? []
+      : (columnsRanges ?? createColumnsDecorations(docText, options))),
     ...createStructuralTagDecorations(docText),
     ...createAlignFenceDecorations(docText),
     ...createFoldDecorations(state, state.field(foldState)),
@@ -302,7 +319,9 @@ function buildDecorationSet(
 
   // frontmatter 隐藏是替换装饰：区间内既有装饰（如 hr 把 `---` 当分割线）
   // 必须剔除，否则孤立的行样式会落到正文首行。
-  const fmh = createFrontmatterHideDecorations(state, options?.frontmatterHide);
+  const fmh = options?.disable?.has("frontmatterHide")
+    ? null
+    : createFrontmatterHideDecorations(state, options?.frontmatterHide);
   if (fmh) {
     const intersectsHidden = (d: Range<Decoration>): boolean =>
       d.from === d.to
@@ -331,7 +350,7 @@ function createDecorationField(options?: EditorDecorationsOptions) {
   let lastColumns: Range<Decoration>[] = [];
   return StateField.define<DecorationSet>({
     create(state) {
-      lastColumns = createColumnsDecorations(state.doc.toString());
+      lastColumns = createColumnsDecorations(state.doc.toString(), options);
       return buildDecorationSet(state, options, lastColumns);
     },
     update(decos, tr) {
@@ -393,7 +412,10 @@ function createDecorationField(options?: EditorDecorationsOptions) {
             .filter((range) => range.from < range.to);
           return buildDecorationSet(tr.state, options, lastColumns);
         }
-        lastColumns = createColumnsDecorations(tr.state.doc.toString());
+        lastColumns = createColumnsDecorations(
+          tr.state.doc.toString(),
+          options,
+        );
         return buildDecorationSet(tr.state, options, lastColumns);
       }
       return decos;

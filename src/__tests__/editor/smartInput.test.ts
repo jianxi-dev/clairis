@@ -542,6 +542,19 @@ describe("red line 5: rendered text equals source", () => {
     expect(visibleText(editor.view)).toBe("待办");
   });
 
+  // bug2 排查锁：英文与中文任务行回车都必须续行，不得清空当前行。
+  it("英文任务行回车续出同级任务项，不清空当前行", () => {
+    type("- [ ] abc");
+    smartEnter(editor.view);
+    expect(editor.view.state.doc.toString()).toBe("- [ ] abc\n- [ ] ");
+  });
+
+  it("中文任务行回车续出同级任务项", () => {
+    type("- [ ] 甲");
+    smartEnter(editor.view);
+    expect(editor.view.state.doc.toString()).toBe("- [ ] 甲\n- [ ] ");
+  });
+
   it("list continuation keeps rendered text equal to source", () => {
     type("- item");
     smartEnter(editor.view);

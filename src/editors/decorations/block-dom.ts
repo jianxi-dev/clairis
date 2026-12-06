@@ -1,4 +1,4 @@
-/* 容器内部块的 DOM 渲染（表格单元格 / 分栏内容区）。
+/* 容器内部块的 DOM 渲染（表格单元格 / 分栏 / 高亮块内容区）。
  *
  * 为什么存在
  * --------------------------------------------------------------------------
@@ -7,43 +7,57 @@
  * 是 widget 内的 DOM，CM6 装饰到不了——过去只能 `textContent` 贴源码，于是
  * `## 标题` / `- 列表` 这类块级语法在容器内退化成源码格式（A5）。
  *
- * 本模块是正文装饰的 **DOM 孪生**：标题 / 列表 / 行内复用同一批解析助手与
- * 类名词汇（`headingRegex` / `classifyListLine` / `createContentLineElement` /
- * `renderCellText`）；代码块 / 表格等块级结构交给预览渲染器
- * （`renderers/markdown.ts`）——编辑态与预览态因此走同一条渲染语言，容器内容
- * 不再各自漂移（E-8 / A-5.3 / #2059）。
+ * 本模块是正文装饰的 **DOM 孪生**：标题 / 列表 / 引用 / 行内复用同一批解析助手
+ * 与类名词汇（`headingRegex` / `classifyListLine` / `createContentLineElement` /
+ * `renderCellText`）；代码块 / 表格交给预览渲染器（`renderers/markdown.ts`）；
+ * 媒体（图片 / 视频 / 音频 / 文件）用 `mediaKindOf` + 调用方传入的
+ * `resolveImage` / `resolveEmbed` 造**真元素**——编辑态与预览态因此走同一条
+ * 渲染语言，容器内容不再各自漂移（E-8 / A-5.3 / #2059）。
  *
  * 复用点：
  * - 标题：`heading.ts` 的 `headingRegex` 与 `HEADING_CLASS` / `cm-hN`。
- * - 列表：`list.ts` 的 `classifyListLine` 与 `createContentLineElement`
- *   （高亮块正文早已用它，见 `callout.ts`）。
- * - 行内：`cell-text.ts` 的 `renderCellText`（与单元格显示态同一条路径，
- *   含 URL scheme 白名单与 HTML 转义）。
+ * - 列表：`list.ts` 的 `classifyListLine` 与 `createContentLineElement`。
+ * - 行内：`cell-text.ts` 的 `renderCellText`。
  * - 块级：`renderers/markdown.ts` 的 `renderMarkdown`（已 DOMPurify 净化）。
+ * - 媒体：`lib/mediaUrl.ts` 的 `mediaKindOf` + `EditorDecorationsOptions` 的
+ *   `resolveImage` / `resolveEmbed`。
  */
 import { HEADING_CLASS, headingRegex } from "./heading";
 import { classifyListLine, createContentLineElement } from "./list";
 import { computeOrderedNumbers } from "../list-number";
 import { renderCellText, type CellHitRange } from "./cell-text";
+import { QUOTE_CLASS } from "./quote";
 import { renderMarkdown } from "../../renderers/markdown";
+import { mediaKindOf } from "../../lib/mediaUrl";
+import type { EditorDecorationsOptions } from "./index";
 
 const FENCE_OPEN_RE = /^ {0,3}(?:(`{3,})|(~{3,}))/;
 const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})\s*$/;
 const TABLE_ROW_RE = /^ {0,3}\|/;
 const DELIM_ROW_RE = /^ {0,3}(?=[-\s|:]*\|)(?=[-\s|:]*-)[-\s|:]*$/;
 
+/** 独占一行的 HTML 注释（如 `<!-- table-widths: … -->`）：显示态隐藏。 */
+const HTML_COMMENT_LINE_RE = /^\s*<!--[\s\S]*?-->\s*$/;
+/** 水平分割线：`---` / `***` / `___`（同字符 ≥3，允许字符间空格）。 */
+const HR_LINE_RE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
+/** 表格列宽注释行：`<!-- table-widths: 40,35,25 -->`（百分比整数，和 = 100）。 */
+const TABLE_WIDTHS_LINE_RE = /^\s*<!--\s*table-widths:\s*([0-9,\s]+?)\s*-->\s*$/;
+/** markdown 图片：`![alt](path)`，可选同行属性块 `{…}`。 */
+const MD_IMAGE_LINE_RE = /^ {0,3}!\[([^\]]*)\]\(([^)]+)\)\s*(?:\{([^}]*)\})?\s*$/;
+/** 本仓自定义媒体语法：`!路径.ext`（可带空格/中文），可选同行 `{…}`。 */
+const BARE_MEDIA_LINE_RE = /^ {0,3}!([^\[][\s\S]*?)(?:\{([^}]*)\})?\s*$/;
+
 /**
  * 把容器内部的一段文本渲染成块级 DOM。
  *
- * 逐行判定：标题行 → 标题元素；列表行 → 列表元素（复用高亮块正文的孪生）；
- * 其余 → 普通行。每行的行内 markdown 都交给 `renderCellText`，与单元格显示态
- * 完全一致。空文本返回空容器（调用方据此保留 `:empty` 占位）。
- *
- * 若整段是一个围栏代码块或管道表格，改走预览渲染器，输出真正的块级元素
- * （`pre` / `table`），与预览态同源。
+ * `options` 提供 `resolveImage` / `resolveEmbed` 时，媒体行渲染成真
+ * `<img>` / `<video>` / `<audio>` / 附件卡；缺省时媒体行回退为普通文本（不回归）。
  */
-export function renderBlockDom(text: string): HTMLElement {
-  return renderBlockDomWithHits(text);
+export function renderBlockDom(
+  text: string,
+  options?: EditorDecorationsOptions,
+): HTMLElement {
+  return renderBlockDomWithHits(text, [], options);
 }
 
 /**
@@ -53,6 +67,7 @@ export function renderBlockDom(text: string): HTMLElement {
 export function renderBlockDomWithHits(
   text: string,
   hits: CellHitRange[] = [],
+  options?: EditorDecorationsOptions,
 ): HTMLElement {
   const container = document.createElement("div");
   if (text === "") return container;
@@ -60,7 +75,20 @@ export function renderBlockDomWithHits(
   let lineStart = 0;
   for (const run of splitBlockRuns(text)) {
     if (run.kind === "block") {
-      container.appendChild(renderMarkdownElement(run.text));
+      const el = renderMarkdownElement(run.text);
+      if (run.widths) applyTableWidths(el, run.widths);
+      container.appendChild(el);
+      lineStart = run.end;
+      continue;
+    }
+    if (run.kind === "media") {
+      const media = renderMediaElement(run.text, options);
+      container.appendChild(media ?? renderPlainLine(run.text.split("\n")[0]!));
+      lineStart = run.end;
+      continue;
+    }
+    if (run.kind === "comment") {
+      // 独占行 HTML 注释：显示态隐藏，不产出可见元素。
       lineStart = run.end;
       continue;
     }
@@ -71,7 +99,7 @@ export function renderBlockDomWithHits(
     );
     let offset = 0;
     for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index];
+      const line = lines[index]!;
       const absStart = lineStart + offset;
       const absEnd = absStart + line.length;
       const lineHits = hits
@@ -95,16 +123,16 @@ export function renderBlockDomWithHits(
 }
 
 type BlockRun =
-  | { kind: "block"; text: string; end: number }
+  | { kind: "block"; text: string; end: number; widths?: number[] }
+  | { kind: "media"; text: string; end: number }
+  | { kind: "comment"; text: string; end: number }
   | { kind: "lines"; text: string; end: number };
 
 /**
- * 把一段容器文本切成「块级结构」与「普通行」两类 run。
+ * 把一段容器文本切成「块级结构 / 媒体 / 注释 / 普通行」四类 run。
  *
- * 块级结构 = 围栏代码块 / 管道表格：交给预览渲染器产出真正的 `pre` / `table`。
- * 其余（标题 / 列表 / 行内）走既有的逐行 DOM 孪生，保留 `cm-*` 类名词汇。
- * 命中标记（`hits`）只落在普通行 run 上——块级内容不参与行内命中包裹，与
- * 既有单元格行为一致。
+ * 块级结构（围栏代码块 / 管道表格）交预览渲染器；媒体行交 `renderMediaElement`
+ * 造真元素；独占行注释隐藏；其余逐行走 DOM 孪生，保留 `cm-*` 类名词汇。
  */
 function splitBlockRuns(text: string): BlockRun[] {
   const lines = text.split("\n");
@@ -135,8 +163,32 @@ function splitBlockRuns(text: string): BlockRun[] {
       pushLines(lineStart, i);
       const start = lineOffset(lines, i);
       const end = lineOffset(lines, table) + (lines[table]?.length ?? 0);
-      runs.push({ kind: "block", text: text.slice(start, end), end });
+      const widths = tableWidthsBefore(lines, i);
+      runs.push({
+        kind: "block",
+        text: text.slice(start, end),
+        end,
+        widths: widths ?? undefined,
+      });
       i = table + 1;
+      lineStart = i;
+      continue;
+    }
+    const mediaEnd = mediaRunEnd(lines, i);
+    if (mediaEnd !== null) {
+      pushLines(lineStart, i);
+      const start = lineOffset(lines, i);
+      const end = lineOffset(lines, mediaEnd) + (lines[mediaEnd]?.length ?? 0);
+      runs.push({ kind: "media", text: text.slice(start, end), end });
+      i = mediaEnd + 1;
+      lineStart = i;
+      continue;
+    }
+    if (HTML_COMMENT_LINE_RE.test(lines[i]!)) {
+      pushLines(lineStart, i);
+      const end = lineOffset(lines, i) + lines[i]!.length;
+      runs.push({ kind: "comment", text: lines[i]!, end });
+      i += 1;
       lineStart = i;
       continue;
     }
@@ -180,6 +232,166 @@ function tableRunEnd(lines: string[], start: number): number | null {
   return end;
 }
 
+/** 向上跳过空行，取表格前最近的列宽注释（注释与表头之间可隔空行）。 */
+function tableWidthsBefore(lines: string[], tableStart: number): number[] | null {
+  for (let j = tableStart - 1; j >= 0; j -= 1) {
+    const line = lines[j]!;
+    if (line.trim() === "") continue;
+    return parseTableWidthsLine(line);
+  }
+  return null;
+}
+
+/** 解析表头上一行的列宽注释；非注释或百分比和不为 100 返回 null。 */
+function parseTableWidthsLine(line: string): number[] | null {
+  const m = TABLE_WIDTHS_LINE_RE.exec(line);
+  if (!m) return null;
+  const widths = m[1]!
+    .split(",")
+    .map((part) => Number(part.trim()))
+    .filter((n) => Number.isFinite(n));
+  if (widths.length === 0) return null;
+  if (widths.reduce((a, b) => a + b, 0) !== 100) return null;
+  return widths;
+}
+
+/** 把列宽百分比落到渲染后表格的 `<colgroup>`，固定布局据此分配，与编辑态一致。 */
+function applyTableWidths(host: HTMLElement, widths: number[]): void {
+  const table = host.matches("table") ? host : host.querySelector("table");
+  if (!(table instanceof HTMLTableElement)) return;
+  const colgroup = document.createElement("colgroup");
+  for (const width of widths) {
+    const col = document.createElement("col");
+    col.style.width = `${width}%`;
+    colgroup.appendChild(col);
+  }
+  table.insertBefore(colgroup, table.firstChild);
+  table.style.tableLayout = "fixed";
+}
+
+/**
+ * 从 `start` 起是媒体引用行则返回末行下标（含紧随的 `{…}` 属性行），否则 null。
+ *
+ * 媒体语法两种：markdown `![alt](path)` 与本仓自定义 `!path.ext`；属性块可同行
+ * `{…}`，也可紧随下一行 `{…}`——后者一并并入同一 run 交给 `renderMediaElement`。
+ */
+function mediaRunEnd(lines: string[], start: number): number | null {
+  const line = lines[start] ?? "";
+  const md = MD_IMAGE_LINE_RE.exec(line);
+  const bare = md ? null : BARE_MEDIA_LINE_RE.exec(line);
+  if (!md && !bare) return null;
+  const path = (md ? md[2] : bare![1])?.trim() ?? "";
+  if (!path) return null;
+  // 只有带已知媒体扩展名才当媒体（避免误伤 `!注意` 之类的普通感叹）。
+  const kind = mediaKindOf(path);
+  if (kind === "file" && !/\.[A-Za-z0-9]+$/.test(path)) return null;
+  // 同行已带属性块则不再吞下一行。
+  const hasInlineAttrs = Boolean(md ? md[3] : bare![2]);
+  if (hasInlineAttrs) return start;
+  const next = lines[start + 1];
+  if (next !== undefined && /^\s*\{[^}]*\}\s*$/.test(next)) return start + 1;
+  return start;
+}
+
+/** 解析属性串里的数值/枚举（`width=900 height=1989 align=left`）。 */
+function attrNumber(attrs: string, name: string): number | null {
+  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(\\d+)`).exec(attrs);
+  return m ? Number(m[1]) : null;
+}
+function attrAlign(attrs: string): "left" | "center" | "right" | null {
+  const m = /(?:^|\s)align\s*=\s*(left|center|right)/.exec(attrs);
+  return m ? (m[1] as "left" | "center" | "right") : null;
+}
+
+/**
+ * 把一个媒体 run（1–2 行）渲染成真元素；解析不到（无 options / 无 src）返回 null，
+ * 由调用方回退为普通文本（不回归）。
+ */
+function renderMediaElement(
+  runText: string,
+  options?: EditorDecorationsOptions,
+): HTMLElement | null {
+  if (!options) return null;
+  const [firstLine, secondLine] = runText.split("\n");
+  const line = firstLine ?? "";
+  const md = MD_IMAGE_LINE_RE.exec(line);
+  const bare = md ? null : BARE_MEDIA_LINE_RE.exec(line);
+  if (!md && !bare) return null;
+  const alt = md ? md[1] : "";
+  const path = (md ? md[2] : bare![1])?.trim() ?? "";
+  if (!path) return null;
+  const inlineAttrs = (md ? md[3] : bare![2]) ?? "";
+  const nextAttrsMatch =
+    secondLine !== undefined ? /^\s*\{([^}]*)\}\s*$/.exec(secondLine) : null;
+  const attrs = inlineAttrs || (nextAttrsMatch ? nextAttrsMatch[1] : "");
+  const kind = mediaKindOf(path);
+
+  const wrap = document.createElement("div");
+  wrap.className = "cm-line";
+
+  if (kind === "image") {
+    const src = options.resolveImage?.(path);
+    if (!src) return null;
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = alt;
+    img.style.maxWidth = "100%";
+    img.style.display = "block";
+    const width = attrNumber(attrs, "width");
+    const height = attrNumber(attrs, "height");
+    if (width !== null) img.style.width = `${width}px`;
+    if (height !== null) img.style.height = `${height}px`;
+    const align = attrAlign(attrs) ?? "center";
+    img.style.marginLeft = align === "left" ? "0" : "auto";
+    img.style.marginRight = align === "right" ? "0" : "auto";
+    wrap.appendChild(img);
+    return wrap;
+  }
+
+  if (kind === "video" || kind === "audio") {
+    const resolved = options.resolveEmbed?.(path);
+    const src = resolved?.url ?? null;
+    if (!src) return null;
+    const media = document.createElement(kind);
+    media.controls = true;
+    media.src = src;
+    media.style.maxWidth = "100%";
+    media.style.display = "block";
+    media.style.marginLeft = "auto";
+    media.style.marginRight = "auto";
+    if (kind === "video") {
+      media.preload = "auto";
+      media.setAttribute("playsinline", "");
+    } else {
+      media.preload = "metadata";
+    }
+    wrap.appendChild(media);
+    return wrap;
+  }
+
+  // file：附件卡（文件名 + 可点链接）
+  const resolved = options.resolveEmbed?.(path);
+  const name = path.split("/").pop() || path;
+  const a = document.createElement("a");
+  a.textContent = name;
+  a.style.cursor = "pointer";
+  if (resolved?.url) {
+    a.href = resolved.url;
+    a.target = "_blank";
+    a.rel = "noreferrer";
+  }
+  wrap.appendChild(a);
+  return wrap;
+}
+
+/** 媒体无法解析时的回退：按普通行渲染，避免整段丢失。 */
+function renderPlainLine(line: string): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "cm-line";
+  el.innerHTML = renderCellText(line);
+  return el;
+}
+
 /** 把块级结构文本经预览渲染器转成元素（已 DOMPurify 净化）。 */
 function renderMarkdownElement(text: string): HTMLElement {
   const host = document.createElement("div");
@@ -187,6 +399,13 @@ function renderMarkdownElement(text: string): HTMLElement {
   const el = host.firstElementChild;
   return el instanceof HTMLElement ? el : host;
 }
+
+/**
+ * 引用行：`> ` 前缀剥掉，正文走行内渲染，外观复用正文引用的 `cm-quote` 词汇
+ * （左竖线 + 底色）。容器内容区是 widget DOM，CM6 的引用装饰到不了，所以这里
+ * 补上同一条渲染语言；否则 `> 引用` 在卡片/分栏里会露成源码 `&gt;`。
+ */
+const BLOCKQUOTE_RE = /^ {0,3}>\s?(.*)$/;
 
 /** 一行源码 → 一个块级元素；`hits` 给定时行内命中子串包裹标记。 */
 function renderBlockLine(
@@ -202,6 +421,21 @@ function renderBlockLine(
     const el = document.createElement("div");
     el.className = `${HEADING_CLASS} cm-h${level}`;
     el.innerHTML = renderCellText(heading[2], hits);
+    return el;
+  }
+
+  const quote = BLOCKQUOTE_RE.exec(line);
+  if (quote) {
+    const el = document.createElement("div");
+    el.className = `cm-line ${QUOTE_CLASS}`;
+    el.innerHTML = renderCellText(quote[1], hits);
+    return el;
+  }
+
+  if (HR_LINE_RE.test(line)) {
+    const el = document.createElement("div");
+    el.className = "cm-line";
+    el.appendChild(document.createElement("hr"));
     return el;
   }
 

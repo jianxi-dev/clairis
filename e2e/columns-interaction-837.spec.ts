@@ -63,7 +63,13 @@ async function openColumnsDoc(page: Page): Promise<void> {
   await page.waitForTimeout(300);
 }
 
-/** 列内仍持有单元格原文的静态文本节点数（就地编辑器打开期间应为 0）。 */
+/**
+ * 列内仍持有单元格原文的静态文本节点数（就地编辑器打开期间应为 0）。
+ *
+ * 契约变更（container-wysiwyg-editing）：栏正文从 `<textarea>` 换成嵌套 CM6，
+ * 原文现在活在嵌套视图的 `.cm-line` 文本节点里——那是编辑器内容，不是重复。
+ * 所以只统计嵌套编辑器之外的静态文本节点。
+ */
 function staleTextNodeCount(
   page: Page,
   col: number,
@@ -82,7 +88,10 @@ function staleTextNodeCount(
           )
             count += 1;
         }
-        for (const child of Array.from(node.children)) visit(child);
+        for (const child of Array.from(node.children)) {
+          if (child.closest(".cm-column-editor") !== null) continue;
+          visit(child);
+        }
       };
       visit(el);
       return count;
@@ -102,9 +111,15 @@ test("A-4.1 点进已有内容的栏目：原文只出现一次（重复文本�
 
   const area = page.locator('[data-testid="cm-column-editor"]');
   await expect(area).toBeVisible();
-  // 原文进入输入框，焦点落在栏内
-  await expect(area).toHaveValue("左栏内容");
-  expect(await area.evaluate((el) => el === document.activeElement)).toBe(true);
+  // 契约变更：栏正文是嵌套 CM6（`.cm-editor` + `.cm-content`），不再是 textarea。
+  await expect(area.locator(".cm-editor")).toHaveCount(1);
+  await expect(area).toContainText("左栏内容");
+  await expect(page.locator("textarea.cm-column-editor")).toHaveCount(0);
+  expect(
+    await area.evaluate(
+      (el) => el.querySelector(".cm-content") === document.activeElement,
+    ),
+  ).toBe(true);
   // 静态文本节点不再同时持有同一段文字
   expect(await staleTextNodeCount(page, 0, "左栏内容")).toBe(0);
 
