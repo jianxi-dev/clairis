@@ -12,7 +12,10 @@ import { revealStatusBar } from "./helpers/ui-probe";
  * 不停留在「元素存在」。
  */
 
-const APP_URL = "http://localhost:1424";
+// 端口跟随 Playwright baseURL（PW_DEV_PORT 覆盖），避免并行 worktree 互踩。
+const APP_URL = process.env.PW_DEV_PORT
+  ? `http://localhost:${process.env.PW_DEV_PORT}`
+  : "http://localhost:1424";
 
 /** 单用例证据采集：截图落 .artifacts/<dir>/ 并合并 state-coverage.json（IC-2 ≥4 态）。 */
 async function dpbRecord(
@@ -196,6 +199,13 @@ async function doubleClickAt(page: Page, target: Locator): Promise<void> {
 /** 点击 chip 值区右侧留白进入编辑态（chip 本体可能被胶囊占满）。 */
 async function clickChipValue(page: Page, target: Locator): Promise<void> {
   const box = (await target.boundingBox())!;
+  // 空值胶囊在 A 态高度为 0（.dpb-chip .dpb-chip-edit { min-height:0 }），
+  // 坐标点击无落点；值区支持 Enter 进入编辑，用键盘路径兜底。
+  if (box.height < 1) {
+    await target.focus();
+    await page.keyboard.press("Enter");
+    return;
+  }
   await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2);
 }
 
@@ -638,7 +648,9 @@ test("#1313 B 标签列 8 字基准 + 整列对齐 + 长名全显；A 空值输�
   const a = panel(page, "A");
   const noteRow = a.locator('[data-key="note"]');
   await expect(noteRow).toHaveCount(1);
-  await noteRow.locator('[data-testid="dpb-value"]').click({ force: true });
+  // 空值文本在 A 态胶囊高度为 0，坐标点击无落点；值区支持 Enter 进入编辑。
+  await noteRow.locator('[data-testid="dpb-value"]').focus();
+  await page.keyboard.press("Enter");
   const input = noteRow.locator('[data-testid="dpb-input"]');
   await expect(input).toBeVisible();
   const inputWidth = await input.evaluate(
@@ -781,7 +793,7 @@ test("O7 无 frontmatter：不渲染空态，页签右键「添加字段」打�
 
   const menu = page.locator("[data-tab-menu]");
   await expect(menu).toHaveCount(1);
-  const item = menu.locator('[data-menu-item="add-field"]');
+  const item = menu.locator('[data-menu-item="addField"]');
   await expect(item).toHaveText(/添加字段/);
   await item.click();
   await expect(menu).toHaveCount(0);
@@ -789,7 +801,7 @@ test("O7 无 frontmatter：不渲染空态，页签右键「添加字段」打�
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
-    8,
+    14,
   );
 
   await page.keyboard.press("Escape");
@@ -1555,7 +1567,7 @@ other: 其他
 # 正文
 `;
 
-test("类型选择器：八类菜单直选，选「日期」后编辑器变日期并写回日期字面量", async ({
+test("类型选择器：十四类菜单直选，选「日期」后编辑器变日期并写回日期字面量", async ({
   page,
 }) => {
   await openDoc(page, TYPE_DOC);
@@ -1564,7 +1576,7 @@ test("类型选择器：八类菜单直选，选「日期」后编辑器变日�
   await row.locator('[data-testid="dpb-type"]').click();
   const menu = page.locator('[data-testid="dpb-type-menu"]');
   await expect(menu).toBeVisible();
-  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(8);
+  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(14);
   await menu.locator('[data-type="date"]').click();
   await expect(menu).toHaveCount(0);
 
@@ -2188,19 +2200,28 @@ test("外部文件：createdate 自动识别为日期（日历图标）且显示
   await expect(page.locator('[data-testid="dpb-type-menu"]')).toHaveCount(0);
 });
 
-test("纯字符串默认文本：改选「下拉」后原值保留", async ({ page }) => {
+test("纯字符串默认文本：改选「单选」后原值保留", async ({ page }) => {
   await openDoc(page, ADOPT_DOC);
   await setMode(page, "edit");
   const row = panel(page, "A").locator('[data-key="priority"]');
-  await expect(row.locator('[data-testid="dpb-type"] .dpb-ico')).toHaveText(
-    "Aa",
+  // 类型图标改为 SVG（#2183）：文本态是 text 图标，不再是字符「Aa」。
+  await expect(
+    row.locator('[data-testid="dpb-type"] .dpb-ico-svg'),
+  ).toHaveCount(1);
+  await expect(row.locator('[data-testid="dpb-type"]')).toHaveAttribute(
+    "title",
+    /文本/,
   );
   await row.locator('[data-testid="dpb-type"]').click();
   await page
     .locator('[data-testid="dpb-type-menu"] [data-type="select"]')
     .click();
-  await expect(row.locator('[data-testid="dpb-type"] .dpb-ico')).toHaveText(
-    "▾",
+  await expect(
+    row.locator('[data-testid="dpb-type"] .dpb-ico-svg'),
+  ).toHaveCount(1);
+  await expect(row.locator('[data-testid="dpb-type"]')).toHaveAttribute(
+    "title",
+    /单选/,
   );
   await expect(row.locator('[data-testid="dpb-value"]')).toHaveText("高");
 });
@@ -2380,7 +2401,7 @@ test("外部 frontmatter 兜底：模板占位可识别、常见键不再未识�
   await expect(b2.locator('[data-testid="dpb-row"]')).toHaveCount(7);
   await expect(
     b2.locator('[data-key="type"] [data-testid="dpb-type"]'),
-  ).toHaveAttribute("title", /下拉/);
+  ).toHaveAttribute("title", /单选/);
   await expect(
     b2.locator('[data-key="captured_at"] [data-testid="dpb-type"]'),
   ).toHaveAttribute("title", /日期时间/);
@@ -2553,7 +2574,7 @@ test("菜单关闭后 ⌘2 归还全局：无局部响应且工作区不变", as
   expect(await sceneOf(page)).toBe("workspace");
 });
 
-test("chip input：复选按需输入（非编辑态 0 → 点击 1，placeholder 无 [[）", async ({
+test("chip input：多选按需输入（非编辑态 0 → 点击 1，placeholder 无 [[）", async ({
   page,
 }) => {
   const doc = `---\ntitle: 复选输入\nchecks: []\n---\n\n# 正文\n`;
@@ -3431,10 +3452,10 @@ note: 已有备注
     "published",
   ]);
   const typeLabels: Array<[string, string]> = [
-    ["category", "下拉"],
+    ["category", "单选"],
     ["author", "文本"],
     ["count", "数字"],
-    ["published", "布尔"],
+    ["published", "开关"],
   ];
   for (const [key, label] of typeLabels) {
     // 行内类型文字已移除，改由图标 title 承载类型语义（#1261）
@@ -4178,7 +4199,8 @@ test("O7 分屏：右键页签「添加字段」只打开被右键页签文档�
   await tabEl.click({ button: "right" });
   const menu = page.locator("[data-tab-menu]");
   await expect(menu).toHaveCount(1);
-  await menu.locator('[data-menu-item="add-field"]').click();
+  // 菜单 action id 为 camelCase `addField`（menus.default.json），非 kebab。
+  await menu.locator('[data-menu-item="addField"]').click();
   await expect(menu).toHaveCount(0);
 
   const palettes = page.locator('[data-testid="dpb-field-palette"]');
@@ -4188,8 +4210,13 @@ test("O7 分屏：右键页签「添加字段」只打开被右键页签文档�
   );
   const addBox = (await paneAdd.boundingBox())!;
   const paletteBox = (await palettes.boundingBox())!;
+  // 锚定到本格「添加字段」：横向对齐即证明打开的是被右键页签所在面板。
   expect(Math.abs(paletteBox.x - addBox.x)).toBeLessThanOrEqual(2);
-  expect(paletteBox.y).toBeGreaterThanOrEqual(addBox.y);
+  // 十四项调色板较高，空间不足时向上夹取以保证完整可见（clamp 定位），
+  // 不再强制从按钮下方开始，只断言整体落在视口内。
+  const vp = page.viewportSize()!;
+  expect(paletteBox.y).toBeGreaterThanOrEqual(-0.5);
+  expect(paletteBox.y + paletteBox.height).toBeLessThanOrEqual(vp.height + 0.5);
 
   await page.keyboard.press("Escape");
   await expect(palettes).toHaveCount(0);
@@ -4714,7 +4741,9 @@ test("A 态添加字段：追加空文本行，就地改名并编辑值，一次
   await expect(a.locator('[data-key="author-x"]')).toHaveCount(1);
 
   const value = a.locator('[data-key="author-x"] [data-testid="dpb-value"]');
-  await value.click();
+  // 空值文本在 A 态胶囊高度为 0，坐标点击无落点；值区支持 Enter 进入编辑。
+  await value.focus();
+  await page.keyboard.press("Enter");
   const input = a.locator('[data-key="author-x"] [data-testid="dpb-input"]');
   await input.fill("李四");
   await input.press("Enter");
@@ -4794,7 +4823,7 @@ test("预览态只读：空态与有 frontmatter 都不出现添加入口", asyn
   await dpbRecord(page, "1018", "05-preview-no-entry");
 });
 
-test("#1041 控件区展开：点「添加字段」出现八类类型控件", async ({ page }) => {
+test("#1041 控件区展开：点「添加字段」出现十四类类型控件", async ({ page }) => {
   await openDoc(page, ROW_DOC, "/Users/test/palette-open.md");
   await setMode(page, "edit");
   const a = panel(page, "A");
@@ -4803,7 +4832,7 @@ test("#1041 控件区展开：点「添加字段」出现八类类型控件", as
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
-    8,
+    14,
   );
   await expect(palette.locator('[data-type="date"]')).toBeVisible();
   await expect(palette.locator('[data-type="text"]')).toBeVisible();
@@ -4955,7 +4984,7 @@ test("#1041 键盘可达：聚焦控件 Enter 插入对应类型", async ({ page
   await expect(row).toHaveCount(1);
   await expect(row.locator('[data-testid="dpb-type"]')).toHaveAttribute(
     "title",
-    "下拉（点击选择类型）",
+    "单选（点击选择类型）",
   );
 });
 
@@ -4974,7 +5003,7 @@ test("#1041 窄宽可视：400px 视口控件区完整落在视口内", async ({
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(400 + 0.5);
   expect(box.y + box.height).toBeLessThanOrEqual(800 + 0.5);
-  await expect(page.locator('[data-testid="dpb-palette-item"]')).toHaveCount(8);
+  await expect(page.locator('[data-testid="dpb-palette-item"]')).toHaveCount(14);
 });
 
 test("#1019 编辑态面板展开隐藏 frontmatter 整块，折叠在正文流内呈现折叠条", async ({
@@ -6177,4 +6206,126 @@ test("#1647 布尔开关关闭后实底与文字回到默认（无残留）", as
   });
   expect(off.background).not.toBe(off.fill);
   expect(off.color).not.toBe(off.onAccent);
+});
+
+const TYPE_FIELD_DOC = `---
+title: 类型端到端
+keywords:
+  - 甲
+---
+
+# 正文
+`;
+
+const CHECK_FIELD_DOC = `---
+title: 布尔端到端
+done: false
+flag: true
+---
+
+# 正文
+`;
+
+async function readActiveContent(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const st = (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => {
+            tabs: Record<string, { content: string }>;
+            activeTabId: string;
+          };
+        };
+      }
+    ).__biaoyue_store__.getState();
+    return st.tabs[st.activeTabId]?.content ?? "";
+  });
+}
+
+test("#2184 标签类型：任意字段切为标签后可录入，写回数组且重开类型保持", async ({
+  page,
+}) => {
+  await openDoc(page, TYPE_FIELD_DOC, "/Users/test/type-tags.md");
+  await setMode(page, "edit");
+  const row = panel(page, "A").locator('[data-key="keywords"]');
+  // 初始为列表类型：渲染链接 chip，不是标签胶囊
+  await expect(row.locator(".dpb-link-chip")).toHaveCount(1);
+  await expect(row.locator(".dpb-tag")).toHaveCount(0);
+
+  await row.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="tags"]')
+    .click();
+  await expect(row.locator(".dpb-tag")).toHaveCount(1);
+  await expect(row.locator(".dpb-link-chip")).toHaveCount(0);
+
+  await clickChipValue(page, row.locator('[data-testid="dpb-chip-value"]'));
+  const input = row.locator('[data-testid="dpb-tag-input"]');
+  await input.fill("乙");
+  await input.press("Enter");
+  await expect(row.locator(".dpb-tag")).toHaveCount(2);
+  await dpbRecord(page, "2184", "01-tags-edit");
+
+  const content = await readActiveContent(page);
+  expect(content).toContain("keywords:");
+  expect(content).toContain("- 甲");
+  expect(content).toContain("- 乙");
+
+  await setMode(page, "source");
+  await expect(page.locator(".cm-content").first()).toContainText("- 乙");
+  await dpbRecord(page, "2184", "02-tags-source");
+
+  await setMode(page, "edit");
+  const reopened = panel(page, "A").locator('[data-key="keywords"]');
+  await expect(reopened.locator(".dpb-tag")).toHaveCount(2);
+  await expect(
+    reopened.locator('[data-testid="dpb-type"]'),
+  ).toHaveAttribute("title", /标签/);
+  await dpbRecord(page, "2184", "03-tags-reopen");
+});
+
+test("#2184 复选框与开关：点击写回布尔，aria-checked 严格 true/false", async ({
+  page,
+}) => {
+  await openDoc(page, CHECK_FIELD_DOC, "/Users/test/type-check.md");
+  await setMode(page, "edit");
+  const a = panel(page, "A");
+
+  // done 初始推断为开关（boolean），先切为复选框类型
+  const doneRow = a.locator('[data-key="done"]');
+  await doneRow.locator('[data-testid="dpb-type"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="checkbox"]')
+    .click();
+
+  const box = a.locator('[data-key="done"] [data-testid="dpb-value"]');
+  await expect(box).toHaveAttribute("role", "checkbox");
+  await expect(box).toHaveAttribute("aria-checked", "false");
+  await expect(box).toHaveText("☐");
+  await box.click();
+  await expect(box).toHaveAttribute("aria-checked", "true");
+  await expect(box).toHaveText("☑");
+  await dpbRecord(page, "2184", "04-checkbox-on");
+
+  let content = await readActiveContent(page);
+  expect(content).toContain("done: true");
+
+  const switchBtn = a.locator('[data-key="flag"] [data-testid="dpb-value"]');
+  await expect(switchBtn).toHaveAttribute("role", "switch");
+  await expect(switchBtn).toHaveAttribute("aria-checked", "true");
+  await expect(switchBtn).toHaveText("◉");
+  await switchBtn.click();
+  await expect(switchBtn).toHaveAttribute("aria-checked", "false");
+  await expect(switchBtn).toHaveText("○");
+  await dpbRecord(page, "2184", "05-switch-off");
+
+  content = await readActiveContent(page);
+  expect(content).toContain("flag: false");
+
+  await setMode(page, "source");
+  await expect(page.locator(".cm-content").first()).toContainText("done: true");
+  await expect(page.locator(".cm-content").first()).toContainText(
+    "flag: false",
+  );
+  await dpbRecord(page, "2184", "06-bool-source");
 });

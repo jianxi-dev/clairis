@@ -24,6 +24,8 @@ import DocPropertyBar, {
 } from "../../../components/Content/DocPropertyBar";
 import { useDocPropertyPanelStore } from "../../../stores/docPropertyPanel";
 import { useEditorStore } from "../../../stores/editorStore";
+import { useStore } from "../../../stores/index";
+import { writeDocFieldTypes } from "../../../lib/docFieldTypes";
 
 const DOC = `---
 title: 属性面板
@@ -905,5 +907,192 @@ describe("collectFieldOptions（#1316 同键选项聚合）", () => {
     expect(
       collectFieldOptions([{ content: "---\nx: 1\n---\n" }], "k", ["自身"]),
     ).toEqual(["自身"]);
+  });
+});
+
+const TAGS_FIELD_DOC = `---
+title: 标签字段
+keywords:
+  - 甲
+  - 乙
+---
+
+# 正文
+`;
+
+function mountWithDispatch() {
+  const dispatchRef: {
+    current: Array<{ changes: { from: number; to: number; insert: string } }>;
+  } = { current: [] };
+  editorRefs.activeView = {
+    dispatch: (spec) => dispatchRef.current.push(spec),
+    focus: () => {},
+  };
+  return dispatchRef;
+}
+
+describe("DocPropertyBar 标签类型字段（#2184）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  it("非 tags 键声明为标签类型：预览态渲染胶囊，编辑态渲染标签编辑器", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { keywords: "tags" },
+    });
+    const { container, rerender } = render(
+      <DocPropertyBar content={TAGS_FIELD_DOC} mode="preview" />,
+    );
+    const row = container.querySelector('[data-key="keywords"]')!;
+    expect(row.querySelectorAll(".dpb-tag")).toHaveLength(2);
+    expect(row.querySelector(".dpb-tag")!.textContent).toContain("甲");
+    expect(row.querySelector('[data-testid="dpb-tag-input"]')).toBeNull();
+
+    rerender(<DocPropertyBar content={TAGS_FIELD_DOC} mode="edit" />);
+    const editRow = container.querySelector('[data-key="keywords"]')!;
+    expect(editRow.querySelectorAll(".dpb-tag")).toHaveLength(2);
+    expect(
+      editRow.querySelector('[data-testid="dpb-chip-value"]'),
+    ).not.toBeNull();
+  });
+
+  it("编辑态输入新标签并 Enter：写回字符串数组", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { keywords: "tags" },
+    });
+    const dispatchRef = mountWithDispatch();
+    const { container } = render(
+      <DocPropertyBar content={TAGS_FIELD_DOC} mode="edit" />,
+    );
+    const row = container.querySelector('[data-key="keywords"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-chip-value"]')!);
+    const input = row.querySelector('[data-testid="dpb-tag-input"]')!;
+    fireEvent.change(input, { target: { value: "丙" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(dispatchRef.current).toHaveLength(1);
+    expect(dispatchRef.current[0].changes.insert).toContain("keywords:");
+    expect(dispatchRef.current[0].changes.insert).toContain("- 丙");
+  });
+
+  it("标签建议聚合其他标签类型字段的值（含路径级覆盖）", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { keywords: "tags" },
+    });
+    writeDocFieldTypes("/Users/test/other.md", { labels: "tags" });
+    const otherId = useStore.getState().openFileSkeleton("/Users/test/other.md");
+    useStore.getState().updateTabContent(
+      otherId,
+      "---\ntitle: 他页签\nlabels:\n  - 独有标签\n---\n",
+    );
+    expect(otherId).toBeTruthy();
+    const { container } = render(
+      <DocPropertyBar content={TAGS_FIELD_DOC} mode="edit" />,
+    );
+    const row = container.querySelector('[data-key="keywords"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-chip-value"]')!);
+    const menu = document.querySelector('[data-testid="dpb-tag-menu"]')!;
+    expect(menu.textContent).toContain("独有标签");
+  });
+
+  it("特殊 tags 键行仍为既有标签编辑器，行为不变", () => {
+    const doc = `---\ntitle: 特殊标签\ntags:\n  - 甲\n---\n\n# 正文\n`;
+    const { container } = render(<DocPropertyBar content={doc} mode="edit" />);
+    const row = container.querySelector('[data-key="tags"]')!;
+    expect(row.getAttribute("data-row-id")).toBe("tags");
+    expect(row.querySelectorAll(".dpb-tag")).toHaveLength(1);
+    fireEvent.click(row.querySelector('[data-testid="dpb-chip-value"]')!);
+    expect(row.querySelector('[data-testid="dpb-tag-input"]')).not.toBeNull();
+  });
+});
+
+const CHECKBOX_DOC = `---
+title: 复选框
+done: false
+---
+
+# 正文
+`;
+
+describe("DocPropertyBar 复选框与开关（#2184）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+    useEditorStore.getState().setConfig({ propAliasMap: undefined });
+  });
+
+  it("复选框：role=checkbox，点击写回 true 再写回 false", () => {
+    useEditorStore.getState().setConfig({ propAliasMap: { done: "checkbox" } });
+    const dispatchRef = mountWithDispatch();
+    const { container, rerender } = render(
+      <DocPropertyBar content={CHECKBOX_DOC} mode="edit" />,
+    );
+    const box = container.querySelector(
+      '[data-key="done"] [data-testid="dpb-value"]',
+    )!;
+    expect(box.getAttribute("role")).toBe("checkbox");
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(box.textContent).toBe("☐");
+    expect(box.getAttribute("title")).toBe("未勾选");
+
+    fireEvent.click(box);
+    expect(dispatchRef.current).toHaveLength(1);
+    expect(dispatchRef.current[0].changes.insert).toContain("done: true");
+
+    // 写回后重挂载（内容已变 true），再次点击写回 false
+    const nextDoc = CHECKBOX_DOC.replace("done: false", "done: true");
+    rerender(<DocPropertyBar content={nextDoc} mode="edit" />);
+    const boxOn = container.querySelector(
+      '[data-key="done"] [data-testid="dpb-value"]',
+    )!;
+    expect(boxOn.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(boxOn);
+    expect(dispatchRef.current).toHaveLength(2);
+    expect(dispatchRef.current[1].changes.insert).toContain("done: false");
+  });
+
+  it("复选框预览态渲染 ☑ / ☐，无点击行为", () => {
+    useEditorStore.getState().setConfig({ propAliasMap: { done: "checkbox" } });
+    const { container, rerender } = render(
+      <DocPropertyBar content={CHECKBOX_DOC} mode="preview" />,
+    );
+    let value = container.querySelector('[data-key="done"] .dpb-checkbox')!;
+    expect(value.textContent).toBe("☐");
+    expect(value.getAttribute("title")).toBe("未勾选");
+
+    rerender(
+      <DocPropertyBar
+        content={CHECKBOX_DOC.replace("done: false", "done: true")}
+        mode="preview"
+      />,
+    );
+    value = container.querySelector('[data-key="done"] .dpb-checkbox')!;
+    expect(value.textContent).toBe("☑");
+    expect(value.getAttribute("title")).toBe("已勾选");
+  });
+
+  it("开关仍为 role=switch 的 ◉/○，与复选框互不影响", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { flag: "boolean", done: "checkbox" },
+    });
+    const doc = `---\ntitle: 开关\nflag: true\ndone: false\n---\n\n# 正文\n`;
+    const { container } = render(<DocPropertyBar content={doc} mode="edit" />);
+    const switchBtn = container.querySelector(
+      '[data-key="flag"] [data-testid="dpb-value"]',
+    )!;
+    expect(switchBtn.getAttribute("role")).toBe("switch");
+    expect(switchBtn.getAttribute("aria-checked")).toBe("true");
+    expect(switchBtn.textContent).toBe("◉");
+
+    const box = container.querySelector(
+      '[data-key="done"] [data-testid="dpb-value"]',
+    )!;
+    expect(box.getAttribute("role")).toBe("checkbox");
+    expect(box.textContent).toBe("☐");
   });
 });

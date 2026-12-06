@@ -1006,6 +1006,29 @@
   color: var(--app-on-accent);
 }
 
+/* 复选框（checkbox）：方形勾选，与布尔开关（圆角胶囊 ◉/○）视觉区分（D1）。 */
+.dpb-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid var(--app-border-strong);
+  border-radius: var(--radius-4);
+  background: var(--app-sunken);
+  color: var(--app-text-2);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dpb-checkbox.dpb-checkbox-on {
+  background: var(--app-accent-fill);
+  border-color: var(--app-accent-fill);
+  color: var(--app-on-accent);
+}
+
 /* 错误色（design-system §6）：红只用于错误，两主题各一值。 */
 .dpb-error {
   flex: 1 1 100%;

@@ -571,6 +571,18 @@ function ValueView({
       </span>
     );
   }
+  // 复选框（checkbox）：方形勾选，与布尔开关（◉/○）区分；只读态同样渲染。
+  if (field.type === "checkbox") {
+    const on = Boolean(field.value);
+    return (
+      <span
+        className={`dpb-checkbox ${on ? "dpb-checkbox-on" : ""}`}
+        title={on ? "已勾选" : "未勾选"}
+      >
+        {on ? "☑" : "☐"}
+      </span>
+    );
+  }
   return (
     <span
       className={`dpb-v dpb-clamp2${editable ? " dpb-v-clickable" : ""}`}
@@ -1495,6 +1507,25 @@ function ValueEditor({ field, editable, onCommit }: ValueEditorProps) {
     );
   }
 
+  if (field.type === "checkbox") {
+    if (!editable) return <ValueView field={field} />;
+    const on = Boolean(field.value);
+    return (
+      <button
+        type="button"
+        className={`dpb-checkbox${on ? " dpb-checkbox-on" : ""}`}
+        data-testid="dpb-value"
+        role="checkbox"
+        aria-checked={on}
+        aria-label={on ? "复选框 已勾选" : "复选框 未勾选"}
+        title={on ? "已勾选" : "未勾选"}
+        onClick={() => onCommit(field.key, !on)}
+      >
+        {on ? "☑" : "☐"}
+      </button>
+    );
+  }
+
   if (editing) {
     const shared = {
       value: draft,
@@ -2224,6 +2255,7 @@ function TagEditor({
   selected = false,
 }: EditorProps & { selected?: boolean }) {
   const tabs = useStore((s) => s.tabs);
+  const propAliasMap = useEditorStore((s) => s.config.propAliasMap);
   const tags = toListValue(field.value);
   const [editing, setEditing] = useState(false);
   const [input, setInput] = useState("");
@@ -2239,19 +2271,23 @@ function TagEditor({
     const seen = new Set<string>();
     const out: string[] = [];
     for (const tab of Object.values(tabs)) {
-      const parsed = parseFrontmatter(tab.content);
-      const tagsField = parsed.fields.find((f) => f.key === "tags");
-      if (!tagsField) continue;
-      for (const value of toListValue(tagsField.value)) {
-        const name = String(value);
-        if (name && !seen.has(name)) {
-          seen.add(name);
-          out.push(name);
+      const overrides = readTabDocFieldTypes(tab);
+      const parsed = parseFrontmatter(tab.content, propAliasMap);
+      for (const f of parsed.fields) {
+        // 特殊 tags 键按既有 array 存储，其值同样是标签建议来源（P-5）。
+        const effective = overrides[f.key] ?? f.type;
+        if (effective !== "tags" && f.key !== "tags") continue;
+        for (const value of toListValue(f.value)) {
+          const name = String(value);
+          if (name && !seen.has(name)) {
+            seen.add(name);
+            out.push(name);
+          }
         }
       }
     }
     return out;
-  }, [tabs]);
+  }, [tabs, propAliasMap]);
 
   const filtered = useMemo(() => {
     const q = input.trim().toLowerCase();
@@ -2564,6 +2600,16 @@ function FieldValue({
   if (effectiveEditable && field.type === "multiselect") {
     return <MultiselectEditor field={field} onCommit={onCommit} />;
   }
+  // 任意键声明为标签类型（非仅特殊 tags 行）复用同一套胶囊 + 建议编辑器。
+  if (field.type === "tags") {
+    return (
+      <TagsCell
+        field={field}
+        editable={effectiveEditable}
+        onCommit={onCommit}
+      />
+    );
+  }
   return (
     <ValueEditor
       field={field}
@@ -2582,6 +2628,20 @@ function TagsCell({
 }: EditorProps & { editable: boolean; selected?: boolean }) {
   if (!editable) return <TagsValue field={field} selected={selected} />;
   return <TagEditor field={field} onCommit={onCommit} selected={selected} />;
+}
+
+/**
+ * 路径级类型覆盖读取器，供标签建议聚合声明为标签的字段。
+ *
+ * 覆盖键按 `docId || docKey` 落盘（见组件内 `typeKey`）；页签侧优先用
+ * `path`（稳定标识），缺失时回落 `id`，两者都无则无覆盖。
+ */
+function readTabDocFieldTypes(tab: {
+  id?: string;
+  path?: string | null;
+}): Record<string, FrontmatterType> {
+  const key = tab.path ?? tab.id ?? "";
+  return key ? readDocFieldTypes(key) : {};
 }
 
 interface TemplateMenuButtonProps {
