@@ -83,12 +83,12 @@ test("点击单元格进入活跃态并显示源码", async ({ page }) => {
   // 非活跃：表格是 widget，源码不可见。
   await expect(page.locator("table.cm-table")).toBeVisible();
 
-  // 点击单元格进入编辑：出现行内 input，其值等于源码单元格文本。
+  // 点击单元格进入编辑：出现 WYSIWYG 编辑层，其文本等于源码单元格文本。
   const cell = page.locator('td[data-row="0"][data-col="0"]');
   await cell.click();
   const input = cell.locator(".cm-table-cell-input");
   await expect(input).toBeVisible();
-  await expect(input).toHaveValue("甲");
+  await expect(input).toHaveText("甲");
 });
 
 test("拖选多个单元格出现选区高亮", async ({ page }) => {
@@ -154,9 +154,9 @@ test("Tab 提交当前单元格", async ({ page }) => {
   await input.click();
   await page.keyboard.type("x");
   await page.keyboard.press("Tab");
-  await expect(page.locator('[data-testid="cm-table-cell-input"]')).toHaveCount(
-    0,
-  );
+  await expect(
+    page.locator('td[data-row="0"][data-col="1"] .cm-table-cell-input'),
+  ).toHaveCount(1);
   const content = await page.evaluate(() => {
     const store = (window as unknown as Record<string, any>).__biaoyue_store__;
     const s = store.getState();
@@ -304,7 +304,7 @@ test("A-3.5 非空单元格：片段追加在已有文本后，表格结构不�
   await cell.click();
   const input = page.locator('[data-testid="cm-table-cell-input"]');
   await input.click();
-  await expect(input).toHaveValue("a1");
+  await expect(input).toHaveText("a1");
   await page.keyboard.type("/t-snippet");
   const menu = page.locator(".mdb-slash-menu");
   await expect(menu).toBeVisible({ timeout: 3000 });
@@ -1052,9 +1052,9 @@ test("#741 单元格 Esc：菜单关、输入框无 / 残留、文档逐字节�
   await expect(menu).toBeVisible({ timeout: 3000 });
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
-  // 输入框仍存活（Esc 只关菜单不结束编辑）且无 "/" 残留
+  // 编辑层仍存活（Esc 只关菜单不结束编辑）且无 "/" 残留
   await expect(input).toHaveCount(1);
-  const inputValue = await input.inputValue();
+  const inputValue = await input.textContent();
   expect(inputValue).not.toContain("/");
   const content = await page.evaluate(() => {
     const store = (window as unknown as Record<string, any>).__biaoyue_store__;
@@ -1062,6 +1062,93 @@ test("#741 单元格 Esc：菜单关、输入框无 / 残留、文档逐字节�
     return s.tabs[s.activeTabId]?.content as string;
   });
   expect(content).toBe("| A | B |\n| --- | --- |\n| a1 |  |\n");
+});
+
+test("A-6 格式化单元格 / 菜单 Esc：回滚不丢行内格式", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/cell-wysiwyg-slash-esc.md",
+    "| A | B |\n| --- | --- |\n| **粗** |  |\n",
+  );
+  const cell = page.locator('td[data-row="0"][data-col="0"]');
+  await cell.click();
+  const editor = cell.locator(".cm-table-cell-input");
+  await expect(editor).toBeVisible();
+  await expect(editor.locator("strong")).toHaveCount(1);
+  await editor.click();
+  await page.keyboard.type("/");
+  await expect(page.locator(".mdb-slash-menu")).toBeVisible({ timeout: 3000 });
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".mdb-slash-menu")).toHaveCount(0);
+  // 粗体仍在（回滚只切除 "/"，不重写整段文本），"/" 已消失。
+  await expect(editor.locator("strong")).toHaveCount(1);
+  expect(await editor.textContent()).toBe("粗");
+  // 文档未落盘任何 "/"。
+  const content = await page.evaluate(() => {
+    const store = (window as unknown as Record<string, any>).__biaoyue_store__;
+    const s = store.getState();
+    return s.tabs[s.activeTabId]?.content as string;
+  });
+  expect(content).toBe("| A | B |\n| --- | --- |\n| **粗** |  |\n");
+});
+
+test("A-6 单元格 WYSIWYG：宽单元格换行、粗体按所见样式、提交回源码", async ({
+  page,
+}) => {
+  const long = "**粗体**" + "很长很长的单元格内容".repeat(6);
+  await openTableDoc(
+    page,
+    "/tmp/cell-wysiwyg.md",
+    `| A | B |\n| --- | --- |\n| ${long} |  |\n`,
+  );
+  const cell = page.locator('td[data-row="0"][data-col="0"]');
+  await cell.click();
+  const editor = cell.locator(".cm-table-cell-input");
+  await expect(editor).toBeVisible();
+
+  // A-6.1：编辑层按列宽视觉换行（高度 > 单行行高）。
+  const box = (await editor.boundingBox())!;
+  const lineHeight = await editor.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+  });
+  expect(box.height).toBeGreaterThan(lineHeight * 1.5);
+
+  // A-6.2：粗体在编辑态显示为 <strong>（不再塌成 ** 源码）。
+  await expect(editor.locator("strong")).toHaveCount(1);
+  await expect(editor).not.toContainText("**");
+
+  // A-6.3：提交后源码 = 原 markdown（除编辑内容）。
+  await page.keyboard.press("Enter");
+  await expect(editor).toHaveCount(0);
+  const source = await page.evaluate(() => {
+    const store = (window as unknown as Record<string, any>).__biaoyue_store__;
+    const s = store.getState();
+    return s.tabs[s.activeTabId]?.content as string;
+  });
+  expect(source).toContain(`| ${long} |  |`);
+});
+
+test("A-6 Esc 取消：恢复原始源码，不落盘", async ({ page }) => {
+  await openTableDoc(
+    page,
+    "/tmp/cell-wysiwyg-cancel.md",
+    "| A | B |\n| --- | --- |\n| **原** |  |\n",
+  );
+  const cell = page.locator('td[data-row="0"][data-col="0"]');
+  await cell.click();
+  const editor = cell.locator(".cm-table-cell-input");
+  await expect(editor).toBeVisible();
+  await expect(editor.locator("strong")).toHaveCount(1);
+  await page.keyboard.type("改");
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  const source = await page.evaluate(() => {
+    const store = (window as unknown as Record<string, any>).__biaoyue_store__;
+    const s = store.getState();
+    return s.tabs[s.activeTabId]?.content as string;
+  });
+  expect(source).toBe("| A | B |\n| --- | --- |\n| **原** |  |\n");
 });
 
 test("#741 视口贴底单元格菜单完整可见（A-5.1）+ 主光标不受扰（A-5.4）", async ({

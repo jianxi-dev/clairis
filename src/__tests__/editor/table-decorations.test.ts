@@ -23,6 +23,7 @@ import {
   toggleMark,
 } from "../../editors/decorations/table";
 import {
+  cellDomToMarkdown,
   parseCellBackground,
   parseCellColor,
   parseCellMath,
@@ -30,6 +31,12 @@ import {
   stripCellColor,
 } from "../../editors/decorations/cell-text";
 import { disableCapability, resetCapabilities } from "../../lib/capabilities";
+
+function roundTrip(markdown: string): string {
+  const host = document.createElement("div");
+  host.innerHTML = renderCellText(markdown);
+  return cellDomToMarkdown(host);
+}
 
 const DOC = ["| A | B |", "| --- | --- |", "| 1 | 2 |", "| 3 | 4 |"].join("\n");
 
@@ -729,5 +736,74 @@ describe("renderCellText with hits", () => {
         renderCellText(c, [{ from: 0, to: Math.min(3, c.length) }]),
       ).not.toMatch(/[\uE000-\uE003]/);
     }
+  });
+});
+
+describe("cellDomToMarkdown（WYSIWYG 单元格序列化）", () => {
+  it("往返受支持标记：**bold** / *italic* / ~~strike~~ / <u> / `code`", () => {
+    expect(roundTrip("**bold**")).toBe("**bold**");
+    expect(roundTrip("*italic*")).toBe("*italic*");
+    expect(roundTrip("~~strike~~")).toBe("~~strike~~");
+    expect(roundTrip("<u>u</u>")).toBe("<u>u</u>");
+    expect(roundTrip("`code`")).toBe("`code`");
+    expect(roundTrip("a **b** c *i* d")).toBe("a **b** c *i* d");
+  });
+
+  it("往返链接（安全 scheme）", () => {
+    expect(roundTrip("[text](https://ok.com)")).toBe("[text](https://ok.com)");
+    expect(roundTrip("[x](/rel)")).toBe("[x](/rel)");
+  });
+
+  it("丢弃可执行 scheme 的链接目标，只留文字", () => {
+    expect(roundTrip("[x](javascript:alert(1))")).toBe("x)");
+    expect(roundTrip("[x](data:text/html,x)")).toBe("x");
+  });
+
+  it("往返文字色 span；背景 span 由单元格外层保留（内层只回显文字）", () => {
+    expect(roundTrip('<span class="mdb-color-red">hi</span>')).toBe(
+      '<span class="mdb-color-red">hi</span>',
+    );
+    expect(roundTrip('<span class="mdb-bg-blue">hi</span>')).toBe("hi");
+  });
+
+  it("往返行内公式（data-tex 原子）", () => {
+    expect(roundTrip("$x^2$")).toBe("$x^2$");
+    expect(roundTrip("a $y$ b")).toBe("a $y$ b");
+  });
+
+  it("往返 code 包裹的公式（`$…$` 不丢）", () => {
+    expect(roundTrip("`$x$`")).toBe("`$x$`");
+    expect(roundTrip("`code`")).toBe("`code`");
+  });
+
+  it("未知行内节点降级为纯文本", () => {
+    const host = document.createElement("div");
+    host.innerHTML = '<span class="mdb-unknown">a<em>b</em>c</span>';
+    expect(cellDomToMarkdown(host)).toBe("a*b*c");
+  });
+
+  it("<br> / 块级边界降级为空格（单元格不含真换行）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = "a<br>b";
+    expect(cellDomToMarkdown(host)).toBe("a b");
+    const block = document.createElement("div");
+    block.innerHTML = "<div>a</div><div>b</div>";
+    expect(cellDomToMarkdown(block)).toBe("a b");
+  });
+
+  it("<script> / <img> 标签永不存活", () => {
+    const host = document.createElement("div");
+    host.innerHTML = "<script>alert(1)</script><img src=x onerror=alert(1)>y";
+    const out = cellDomToMarkdown(host);
+    expect(out).not.toContain("<script>");
+    expect(out).not.toContain("<img");
+    expect(out).toContain("alert(1)");
+    expect(out).toContain("y");
+  });
+
+  it("序列化结果过 sanitizeCellText（无换行 / 无裸竖线）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = "a<br>b|c";
+    expect(cellDomToMarkdown(host)).toBe("a b c");
   });
 });

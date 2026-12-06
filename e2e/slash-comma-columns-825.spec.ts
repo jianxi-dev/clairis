@@ -277,7 +277,7 @@ test("原生控件的外来组合不阻塞正文逗号归一（#915）", async (
   const content = page.locator(".cm-content");
   await content.waitFor({ state: "visible", timeout: 10000 });
 
-  // 单元格行内 input 起一次没有 compositionend 的组合（被放弃的 IME 组合）。
+  // 单元格 WYSIWYG 编辑层起一次没有 compositionend 的组合（被放弃的 IME 组合）。
   const cell = page.locator('td[data-row="0"][data-col="0"]');
   await cell.click();
   const input = cell.locator(".cm-table-cell-input");
