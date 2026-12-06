@@ -800,6 +800,119 @@ createdate: 2026-11-14
     expect(dispatchRef.current).toHaveLength(1);
     expect(dispatchRef.current[0].changes.insert).toContain('createdate: ""');
   });
+
+  it("#2189 点面板控件后按 Esc 仍取消关闭（document 捕获兜底）", () => {
+    const { container, dispatchRef } = mountDatetime();
+    const row = container.querySelector('[data-key="评审时间"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
+    const day = dtPanel().querySelector(
+      '[data-testid="dpb-cal-day"][data-date="2026-11-18"]',
+    )!;
+    fireEvent.click(day);
+    // 真实浏览器里 Esc 的 target 是面板控件；jsdom 合成事件 target 为 document，
+    // 故从控件派发冒泡事件，走 document 捕获分支。
+    fireEvent.keyDown(day, { key: "Escape", bubbles: true });
+
+    expect(dispatchRef.current).toHaveLength(0);
+    expect(row.querySelector('[data-testid="dpb-datetime-editor"]')).toBeNull();
+    expect(row.querySelector('[data-testid="dpb-value"]')?.textContent).toBe(
+      "2026-11-15 14:30",
+    );
+  });
+
+  it("#2189 点面板「今天」后按 Esc 仍取消关闭", () => {
+    const { container, dispatchRef } = mountDatetime();
+    const row = container.querySelector('[data-key="评审时间"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
+    const today = dtPanel().querySelector('[data-testid="dpb-cal-today"]')!;
+    fireEvent.click(today);
+    fireEvent.keyDown(today, { key: "Escape", bubbles: true });
+
+    expect(dispatchRef.current).toHaveLength(0);
+    expect(row.querySelector('[data-testid="dpb-datetime-editor"]')).toBeNull();
+  });
+
+  it("#2189 滚轮方向键循环：23→00、00→23；59→00、00→59", () => {
+    const { container, dispatchRef } = mountDatetime();
+    const row = container.querySelector('[data-key="评审时间"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
+    const hour = dtPanel().querySelector<HTMLElement>(
+      '[data-testid="dpb-time-hour"]',
+    )!;
+    const minute = dtPanel().querySelector<HTMLElement>(
+      '[data-testid="dpb-time-minute"]',
+    )!;
+    const read = () =>
+      (
+        row.querySelector<HTMLInputElement>(
+          '[data-testid="dpb-datetime-input"]',
+        )!.value as string
+      ).slice(11);
+
+    fireEvent.click(
+      dtPanel().querySelector(
+        '[data-testid="dpb-time-hour-item"][data-value="23"]',
+      )!,
+    );
+    expect(read()).toBe("23:30");
+    fireEvent.keyDown(hour, { key: "ArrowDown" });
+    expect(read()).toBe("00:30");
+    fireEvent.keyDown(hour, { key: "ArrowUp" });
+    expect(read()).toBe("23:30");
+
+    fireEvent.click(
+      dtPanel().querySelector(
+        '[data-testid="dpb-time-minute-item"][data-value="59"]',
+      )!,
+    );
+    expect(read()).toBe("23:59");
+    fireEvent.keyDown(minute, { key: "ArrowDown" });
+    expect(read()).toBe("23:00");
+    fireEvent.keyDown(minute, { key: "ArrowUp" });
+    expect(read()).toBe("23:59");
+    expect(dispatchRef.current).toHaveLength(0);
+  });
+
+  it("#2189 输入框宽度：日期 ≥12ch、日期时间 ≥18ch", () => {
+    const { container } = mountDatetime();
+    const row = container.querySelector('[data-key="评审时间"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
+    const dtInput = row.querySelector<HTMLElement>(
+      '[data-testid="dpb-datetime-input"]',
+    )!;
+    expect(dtInput.style.width).toBe("18ch");
+    cleanup();
+
+    const date = mountDateOnly();
+    const dateRow = date.container.querySelector('[data-key="createdate"]')!;
+    fireEvent.click(dateRow.querySelector('[data-testid="dpb-value"]')!);
+    const dateInput = dateRow.querySelector<HTMLElement>(
+      '[data-testid="dpb-datetime-input"]',
+    )!;
+    expect(dateInput.style.width).toBe("12ch");
+  });
+
+  it("#2189 提示仅在「点击外部保存」短语 hover / 获焦时显现", () => {
+    const { container } = mountDatetime();
+    const row = container.querySelector('[data-key="评审时间"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
+    const hint = dtPanel().querySelector<HTMLElement>(".dpb-dt-hint")!;
+    const trigger = hint.querySelector<HTMLElement>(
+      ".dpb-dt-hint-trigger",
+    )!;
+    expect(hint.getAttribute("data-active")).toBe("false");
+
+    fireEvent.mouseEnter(trigger);
+    expect(hint.getAttribute("data-active")).toBe("true");
+    fireEvent.mouseLeave(trigger);
+    expect(hint.getAttribute("data-active")).toBe("false");
+
+    fireEvent.focus(trigger);
+    expect(hint.getAttribute("data-active")).toBe("true");
+    fireEvent.mouseLeave(trigger);
+    expect(hint.getAttribute("data-active")).toBe("false");
+    expect(hint.textContent).toBe("Esc 取消 · Enter 保存 · 点击外部保存");
+  });
 });
 
 describe("aDropIndicator（A 态竖向落点条几何）", () => {

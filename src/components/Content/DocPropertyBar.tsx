@@ -763,6 +763,11 @@ function clampStep(value: number, max: number): number {
   return ((value % span) + span) % span;
 }
 
+/** 时分滚轮循环：23→00 / 00→23、59→00 / 00→59（#2189）。 */
+function wrapStep(value: number, max: number): number {
+  return clampStep(value, max);
+}
+
 // Tab 停靠点排除 `tabindex="-1"`：滚轮行与非当前日历格是 roving tabindex。
 // 滚轮列（role=listbox）与底部提示是 tabindex=0 的非 button/input 元素，单独纳入。
 const DPB_DT_FOCUSABLE =
@@ -883,8 +888,20 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
     if (best !== valueRef.current) {
       lastValueRef.current = best;
       onChange(best);
+      return;
     }
-  }, [onChange]);
+    // 端点继续滚动时回绕：顶部再往上 → max，底部再往下 → 0（#2189）。
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    const atTop = el.scrollTop <= 1;
+    const atBottom = el.scrollTop >= maxScroll - 1;
+    if (atTop && valueRef.current === 0) {
+      lastValueRef.current = max;
+      onChange(max);
+    } else if (atBottom && valueRef.current === max) {
+      lastValueRef.current = 0;
+      onChange(0);
+    }
+  }, [onChange, max]);
 
   return (
     <span
@@ -903,10 +920,10 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
       onKeyDown={(e) => {
         if (e.key === "ArrowDown" || e.key === "ArrowRight") {
           e.preventDefault();
-          onChange(clampStep(value + 1, max));
+          onChange(wrapStep(value + 1, max));
         } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
           e.preventDefault();
-          onChange(clampStep(value - 1, max));
+          onChange(wrapStep(value - 1, max));
         }
       }}
     >
@@ -951,6 +968,7 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hintActive, setHintActive] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const slotRef = useRef<HTMLSpanElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -967,6 +985,8 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
   const { pos, ref: panelRef } = useAnchoredPosition(
     editing && anchor ? anchor : null,
   );
+  const panelNodeRef = useRef<HTMLElement | null>(null);
+  panelNodeRef.current = panelRef.current;
 
   useEffect(
     () => () => {
@@ -1035,6 +1055,24 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [editing, panelRef]);
+
+  // 面板已 portal 到 body：点过日历 / 滚轮 / 今天 / 清除后焦点在面板控件上，
+  // Esc 不再冒泡到 .dpb-dt-editor 包装器，故在 document 捕获层兜底（#2189）。
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const t = e.target as Node | null;
+      if (t && wrapRef.current?.contains(t)) return;
+      if (t && panelNodeRef.current?.contains(t)) {
+        e.preventDefault();
+        e.stopPropagation();
+        finishRef.current("cancel");
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [editing]);
 
   // 面板已 portal 到 body（#1652）：锚点取自 .dpb-panel 内（zoom 容器），
   // 倍率变化会让槽位移动而面板留在原地，故跟随 --pane-scale-factor 重测。
@@ -1267,6 +1305,7 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
             finishRef.current(latest.current.touched ? "commit" : "cancel");
           } else if (e.key === "Escape") {
             e.preventDefault();
+            e.stopPropagation();
             finishRef.current("cancel");
           } else if (e.key === "Tab") {
             e.preventDefault();
@@ -1284,7 +1323,7 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
           placeholder={dateOnly ? "YYYY-MM-DD" : "YYYY-MM-DD HH:mm"}
           value={draft}
           style={{
-            width: `${Math.max(draft.length, dateOnly ? 10 : 16)}ch`,
+            width: `${Math.max(draft.length + 2, dateOnly ? 12 : 18)}ch`,
           }}
           onChange={(e) => {
             setDraft(e.target.value);
@@ -1300,6 +1339,12 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
             aria-label={dateOnly ? "日期选择" : "日期时间选择"}
             onPointerDown={() => {
               pointerInsideRef.current = true;
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              e.preventDefault();
+              e.stopPropagation();
+              finishRef.current("cancel");
             }}
             style={{
               left: (pos ?? anchor ?? { x: 0, y: 0 }).x,
@@ -1322,7 +1367,7 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
                     }
                     onClick={() => shiftPeriod(-1)}
                   >
-                    ‹
+                    <Icon name="chevronLeft" size={14} />
                   </button>
                   <span className="dpb-dt-head-mid">
                     <button
@@ -1363,7 +1408,7 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
                     }
                     onClick={() => shiftPeriod(1)}
                   >
-                    ›
+                    <Icon name="chevronRight" size={14} />
                   </button>
                 </span>
                 {view === "day" ? (
@@ -1500,8 +1545,21 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
                   清除
                 </button>
               </span>
-              <span className="dpb-dt-hint" tabIndex={0}>
-                Esc 取消 · Enter 保存 · 点击外部保存
+              <span
+                className="dpb-dt-hint"
+                data-active={hintActive ? "true" : "false"}
+              >
+                Esc 取消 · Enter 保存 ·{" "}
+                <span
+                  className="dpb-dt-hint-trigger"
+                  tabIndex={0}
+                  onMouseEnter={() => setHintActive(true)}
+                  onMouseLeave={() => setHintActive(false)}
+                  onFocus={() => setHintActive(true)}
+                  onBlur={() => setHintActive(false)}
+                >
+                  点击外部保存
+                </span>
               </span>
             </span>
           </span>,
