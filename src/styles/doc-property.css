@@ -662,6 +662,52 @@
   outline-offset: 1px;
 }
 
+/* 联系类值（网址 / 电话 / 电子邮件）：值 + 复制按钮同排，不撑破胶囊高度。 */
+.dpb-contact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.dpb-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5em;
+  height: 1.5em;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: var(--app-text-3);
+  font-size: 0.85em;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dpb-copy-btn:hover {
+  background: var(--app-surface);
+  color: var(--app-accent);
+}
+
+.dpb-copy-btn:focus-visible {
+  outline: 0.125em solid var(--app-accent);
+  outline-offset: 0.0625em;
+}
+
+/* 邮箱 / 电话链接：与纯文本值同貌（继承色、无下划线），悬停才提示可点。 */
+.dpb-contact a.dpb-v {
+  color: inherit;
+  text-decoration: none;
+}
+
+.dpb-contact a.dpb-v:hover {
+  color: var(--app-text-strong);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
 .dpb-input {
   font: inherit;
   font-size: 1em;
