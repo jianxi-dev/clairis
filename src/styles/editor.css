@@ -3474,7 +3474,7 @@ body.cm-table-bar-dragging * {
  * （否则表格退化为无边框文本、`---` 露源码、代码块被列内行内 code 规则误伤）。 */
 .cm-content .cm-rendered-md hr {
   border: none;
-  border-top: 1px solid var(--app-border);
+  border-top: thin solid var(--app-border);
   margin: 0.5em 0;
 }
 
@@ -3494,7 +3494,7 @@ body.cm-table-bar-dragging * {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  border: 1px solid var(--app-border);
+  border: thin solid var(--app-border);
   border-radius: var(--app-radius);
   font-size: 0.95em;
 }
@@ -3502,7 +3502,7 @@ body.cm-table-bar-dragging * {
 .cm-content .cm-rendered-md th,
 .cm-content .cm-rendered-md td {
   padding: 0.4em 0.7em;
-  border-bottom: 1px solid var(--app-border);
+  border-bottom: thin solid var(--app-border);
   text-align: start;
   vertical-align: top;
   overflow-wrap: anywhere;
@@ -3520,7 +3520,7 @@ body.cm-table-bar-dragging * {
   position: relative;
   margin: 0.4em 0;
   background: var(--app-sunken);
-  border: 1px solid var(--app-border);
+  border: thin solid var(--app-border);
   border-radius: var(--app-radius);
   overflow: hidden;
   padding-block: 0.6em;
