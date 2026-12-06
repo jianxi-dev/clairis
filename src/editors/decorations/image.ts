@@ -484,12 +484,7 @@ export function writeImageAttributes(
     }
   }
   if (changes.length > 0) {
-    const scroller = view.scrollDOM;
-    const scrollBefore = scroller?.scrollTop ?? null;
-    view.dispatch({ changes });
-    if (scroller && scrollBefore !== null) {
-      pinScrollDuringWrite(scroller, scrollBefore);
-    }
+    pinViewScrollers(view, () => view.dispatch({ changes }));
   }
   return true;
 }
@@ -545,6 +540,21 @@ function escapeImageTitle(value: string): string {
  * 与 imageCrop 的 pinScroll 同一策略：短窗口内把 scrollTop 拉回原位，
  * 用户滚轮/触摸立即让位。
  */
+/** 在 action（派发写回）前后锁住视图及其**所有祖先** scroller。标注/分栏内编辑时
+ * `view.scrollDOM` 是嵌套 scroller，用户看到的却是主 scroller——只 pin 嵌套会让主
+ * 文档因 widget 重建高度变化而上下跳。逐个 pin 到各自写前位置。 */
+function pinViewScrollers(view: EditorView, action: () => void): void {
+  const scrollers: HTMLElement[] = [];
+  for (let node: Element | null = view.scrollDOM; node; node = node.parentElement) {
+    if (node.classList.contains("cm-scroller")) {
+      scrollers.push(node as HTMLElement);
+    }
+  }
+  const tops = scrollers.map((s) => s.scrollTop);
+  action();
+  scrollers.forEach((s, i) => pinScrollDuringWrite(s, tops[i]!));
+}
+
 function pinScrollDuringWrite(scroller: HTMLElement, before: number): void {
   let stopped = false;
   const stop = (): void => {
@@ -617,12 +627,7 @@ export function writeImageTitle(
   if (changes.length > 0) {
     // 裁剪/尺寸写回同样触发 widget 重建与重排，WKWebView 下视口会被带偏
     // （#1678 首裁微跳、多图确认下跳）。与描述写回共用同一钉住策略。
-    const scroller = view.scrollDOM;
-    const scrollBefore = scroller?.scrollTop ?? null;
-    view.dispatch({ changes });
-    if (scroller && scrollBefore !== null) {
-      pinScrollDuringWrite(scroller, scrollBefore);
-    }
+    pinViewScrollers(view, () => view.dispatch({ changes }));
   }
   return true;
 }
