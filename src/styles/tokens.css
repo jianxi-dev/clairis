@@ -85,6 +85,7 @@
   --dpb-lock-size: 12px;
   /* 字段行字号随正文（1em 相对面板根字号），行高按 em 同比缩放（spec §7.2） */
   --dpb-field-font-size: 1em;
+  --dpb-meta-font-size: 0.86em;
   --dpb-row-min-height: 2em;
   /* A 胶囊字段名上限（spec §7.2）：A 一行条在 cap 内完整显示、超出才省略号 */
   --dpb-label-max-width: 16em;
