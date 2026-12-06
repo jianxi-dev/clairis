@@ -37,11 +37,11 @@ const TABLE_ROW_RE = /^ {0,3}\|/;
 const DELIM_ROW_RE = /^ {0,3}(?=[-\s|:]*\|)(?=[-\s|:]*-)[-\s|:]*$/;
 
 /** 独占一行的 HTML 注释（如 `<!-- table-widths: … -->`）：显示态隐藏。 */
-const HTML_COMMENT_LINE_RE = /^ {0,3}<!--[\s\S]*?-->[ \t]*$/;
+const HTML_COMMENT_LINE_RE = /^\s*<!--[\s\S]*?-->\s*$/;
 /** 水平分割线：`---` / `***` / `___`（同字符 ≥3，允许字符间空格）。 */
 const HR_LINE_RE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 /** 表格列宽注释行：`<!-- table-widths: 40,35,25 -->`（百分比整数，和 = 100）。 */
-const TABLE_WIDTHS_LINE_RE = /^ {0,3}<!--\s*table-widths:\s*([0-9,\s]+?)\s*-->\s*$/;
+const TABLE_WIDTHS_LINE_RE = /^\s*<!--\s*table-widths:\s*([0-9,\s]+?)\s*-->\s*$/;
 /** markdown 图片：`![alt](path)`，可选同行属性块 `{…}`。 */
 const MD_IMAGE_LINE_RE = /^ {0,3}!\[([^\]]*)\]\(([^)]+)\)\s*(?:\{([^}]*)\})?\s*$/;
 /** 本仓自定义媒体语法：`!路径.ext`（可带空格/中文），可选同行 `{…}`。 */
@@ -163,7 +163,7 @@ function splitBlockRuns(text: string): BlockRun[] {
       pushLines(lineStart, i);
       const start = lineOffset(lines, i);
       const end = lineOffset(lines, table) + (lines[table]?.length ?? 0);
-      const widths = i > 0 ? parseTableWidthsLine(lines[i - 1]!) : null;
+      const widths = tableWidthsBefore(lines, i);
       runs.push({
         kind: "block",
         text: text.slice(start, end),
@@ -230,6 +230,16 @@ function tableRunEnd(lines: string[], start: number): number | null {
     end += 1;
   }
   return end;
+}
+
+/** 向上跳过空行，取表格前最近的列宽注释（注释与表头之间可隔空行）。 */
+function tableWidthsBefore(lines: string[], tableStart: number): number[] | null {
+  for (let j = tableStart - 1; j >= 0; j -= 1) {
+    const line = lines[j]!;
+    if (line.trim() === "") continue;
+    return parseTableWidthsLine(line);
+  }
+  return null;
 }
 
 /** 解析表头上一行的列宽注释；非注释或百分比和不为 100 返回 null。 */
