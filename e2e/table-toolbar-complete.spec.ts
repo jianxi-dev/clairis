@@ -199,6 +199,59 @@ test("T 文字色：色板选色写回 span、编辑态渲染、默认清除、�
   await expect(page.locator(".cm-table-color-palette")).toHaveCount(0);
 });
 
+test("背景：色板选色写回 mdb-bg span、编辑态 td 背景、预览同貌、无清除、外部点击关闭", async ({
+  page,
+}) => {
+  await openTableDoc(page, "/tmp/tbc-bg.md", DOC);
+  const cell = page.locator('td[data-row="0"][data-col="0"]');
+  await cell.click();
+  await page.locator('.cm-table-toolbar-btn[aria-label="背景色"]').click();
+  const palette = page.locator(".cm-table-color-palette");
+  await expect(palette).toBeVisible();
+  await expect(palette.locator(".cm-table-color-swatch")).toHaveCount(16);
+
+  await palette.locator('.cm-table-color-swatch[data-color="blue"]').click();
+  await expect(palette).toHaveCount(0);
+  await expect
+    .poll(() => readSource(page))
+    .toContain('<span class="mdb-bg-blue">1</span>');
+  // 编辑态：单元格本身上色（span 标记不进 DOM）。
+  await expect(cell).toHaveClass(/cm-table-cell-bg-blue/);
+  await expect
+    .poll(async () => cell.evaluate((el) => getComputedStyle(el).backgroundColor))
+    .toBe("rgba(123, 134, 234, 0.25)");
+
+  // 预览同貌
+  await switchToPreview(page);
+  await expect(page.locator(".preview-content span.mdb-bg-blue")).toHaveCount(1);
+
+  // 无清除
+  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
+  await modeBtn.click();
+  await page.waitForTimeout(200);
+  await cell.click();
+  await page.locator('.cm-table-toolbar-btn[aria-label="背景色"]').click();
+  await page.locator('.cm-table-color-swatch[data-color=""]').click();
+  await expect.poll(() => readSource(page)).toContain("| 1 | 2 |");
+  await expect(cell).not.toHaveClass(/cm-table-cell-bg-/);
+
+  // 外部点击关闭色板
+  await cell.click();
+  await page.locator('.cm-table-toolbar-btn[aria-label="背景色"]').click();
+  await expect(page.locator(".cm-table-color-palette")).toBeVisible();
+  await page.locator(".cm-content").click({ position: { x: 400, y: 60 } });
+  await expect(page.locator(".cm-table-color-palette")).toHaveCount(0);
+
+  // 15 色同貌：曾缺编辑态样式的非蓝颜色（黄）也应给 <td> 上色。
+  await cell.click();
+  await page.locator('.cm-table-toolbar-btn[aria-label="背景色"]').click();
+  await palette.locator('.cm-table-color-swatch[data-color="yellow"]').click();
+  await expect(cell).toHaveClass(/cm-table-cell-bg-yellow/);
+  await expect
+    .poll(async () => cell.evaluate((el) => getComputedStyle(el).backgroundColor))
+    .not.toBe("rgba(0, 0, 0, 0)");
+});
+
 test("A-C.1 工具条操作后表格其余字节不变", async ({ page }) => {
   const source = "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |";
   await openTableDoc(page, "/tmp/tbc-bytes.md", source);

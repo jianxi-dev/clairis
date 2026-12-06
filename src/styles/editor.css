@@ -2622,6 +2622,48 @@ html[data-tab-drag="true"] body * {
   background: rgba(163, 113, 247, 0.25);
 }
 
+/* 其余 10 色：与 reader.css 预览同一族值（暗色半透明），保证选满 15 色时
+   编辑态 <td> 与预览「显示同一背景」。 */
+.cm-table-cell-bg-yellow {
+  background: rgba(240, 182, 34, 0.28);
+}
+
+.cm-table-cell-bg-cyan {
+  background: rgba(32, 178, 170, 0.25);
+}
+
+.cm-table-cell-bg-gray {
+  background: rgba(120, 120, 120, 0.18);
+}
+
+.cm-table-cell-bg-darkred {
+  background: rgba(179, 68, 68, 0.3);
+}
+
+.cm-table-cell-bg-brown {
+  background: rgba(132, 81, 23, 0.3);
+}
+
+.cm-table-cell-bg-olive {
+  background: rgba(135, 123, 16, 0.3);
+}
+
+.cm-table-cell-bg-darkgreen {
+  background: rgba(41, 107, 34, 0.3);
+}
+
+.cm-table-cell-bg-navy {
+  background: rgba(32, 62, 120, 0.3);
+}
+
+.cm-table-cell-bg-indigo {
+  background: rgba(77, 38, 145, 0.3);
+}
+
+.cm-table-cell-bg-slate {
+  background: rgba(95, 95, 95, 0.3);
+}
+
 /* 用户⑤：表格内悬停图标（转换手柄 / 新增「+」）一律不可见、不可点。
    节点保留在 DOM：`.cm-table-cell-handle` 仍是 slash 外部点击守卫的触发 chrome
    （slash.ts 的 inTriggerChrome），删节点会破坏单元格 `/` 菜单的外部点击语义。 */
@@ -2889,6 +2931,11 @@ html[data-tab-drag="true"] body * {
 /* T 文字色入口：与其余工具条按钮同形，仅多一个「有浮层」的语义。 */
 .cm-table-color-btn {
   font-weight: 600;
+}
+
+/* 「背景」入口：与 T 同形，文字按钮。 */
+.cm-table-background-btn {
+  font-weight: 400;
 }
 
 /* 文字色板浮层：8 色 + 默认，挂在表格 wrap 内（绝对定位由 JS 写）。 */

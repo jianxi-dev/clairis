@@ -38,11 +38,16 @@ import {
 } from "../slash";
 
 import { renderIcon, ADD_ICON_NAME } from "../icons";
-import { FONT_COLORS } from "../orchestration/color-palette";
+import {
+  BACKGROUND_COLORS,
+  FONT_COLORS,
+  type ColorSwatch,
+} from "../orchestration/color-palette";
 import {
   parseCellBackground,
   parseCellColor,
   sanitizeCellText,
+  stripCellBackground,
   stripCellColor,
 } from "./cell-text";
 import { renderBlockDomWithHits } from "./block-dom";
@@ -644,6 +649,19 @@ export function applyCellColor(inner: string, color: string): string {
   return `<span class="mdb-color-${color}">${inner}</span>`;
 }
 
+/**
+ * 在单元格文本**外层**加 / 换 / 剥背景 span。`color` 为空表示清除：剥掉最外层
+ * `mdb-bg-*`（若有）。背景 span 永远在最外，文字色 / 标记 / 公式 span 留在内层。
+ * 纯函数，供工具条「背景」与单测共用。
+ */
+export function applyCellBackground(text: string, color: string): string {
+  if (color === "") return stripCellBackground(text);
+  const current = parseCellBackground(text);
+  if (current?.colorClass === `mdb-bg-${color}`) return text;
+  const inner = current ? current.inner : text;
+  return `<span class="mdb-bg-${color}">${inner}</span>`;
+}
+
 /** 把 `mdb-bg-*` span 类映射到 `<td>` 背景类。 */
 function cellBackgroundClass(colorClass: string): string {
   return colorClass.replace("mdb-bg-", "cm-table-cell-bg-");
@@ -1109,7 +1127,7 @@ function syncCellDom(
   );
   const host = table?.querySelector(`[data-row="${row}"][data-col="${col}"]`);
   const body = host?.querySelector<HTMLElement>(".cm-table-cell-text");
-  if (!(body instanceof HTMLElement)) return;
+  if (!(body instanceof HTMLElement) || !(host instanceof HTMLElement)) return;
   const range = tableCellRange(view.state.doc.toString(), tableIndex, row, col);
   if (!range) return;
   const raw = view.state.doc.sliceString(range.from, range.to);
@@ -1118,6 +1136,24 @@ function syncCellDom(
   const hits = liveTableWidgets.get(view)?.hits ?? [];
   const cellHits = cellHitRanges(raw, range.from, range.to, hits);
   const hitsKey = JSON.stringify(cellHits);
+  // 背景 span 变化（工具条选色 / 清除）时同样要同步 `<td>` 本身：这个单元格
+  // 曾被 `<input>` 占据，updateDOM 跳过了它，所以这里的提交路径是它唯一的落点。
+  const bgClass = background ? cellBackgroundClass(background.colorClass) : "";
+  const prevBg = host.dataset.cellBg ?? "";
+  if (background && bgClass) {
+    host.dataset.cellBg = background.colorClass;
+    if (prevBg !== bgClass) {
+      for (const cls of [...host.classList]) {
+        if (cls.startsWith("cm-table-cell-bg-")) host.classList.remove(cls);
+      }
+    }
+    host.classList.add(bgClass);
+  } else {
+    delete host.dataset.cellBg;
+    for (const cls of [...host.classList]) {
+      if (cls.startsWith("cm-table-cell-bg-")) host.classList.remove(cls);
+    }
+  }
   if (
     (body.dataset.rawText ?? "") === displayText &&
     body.dataset.hits === hitsKey
@@ -1540,11 +1576,23 @@ class TableWidget extends WidgetType {
   }
 
   /**
-   * 工具条 T 按钮：打开 8 色 + 默认的色板浮层。选色 = 给选区单元格内层文本
-   * 包 / 换 / 剥 `mdb-color-*` span。浮层挂在 wrap 内（绝对定位），点外部或
-   * Esc 关闭；工具条重建（renderBoundaries 清空 container）时自然移除。
+   * 工具条色板入口（T 文字色 / 背景 共用）：打开一个挂在 wrap 内的浮层，
+   * 选色回调 `pick`。浮层绝对定位在 `btn` 下方；点外部或 Esc 关闭，工具条重建
+   * （renderBoundaries 清空 container）时自然移除。`kind` 决定色板类名与 data
+   * 属性，`colors` 提供色格。
    */
-  private addColorButton(toolbar: HTMLElement, view: EditorView): void {
+  private addPaletteButton(
+    toolbar: HTMLElement,
+    view: EditorView,
+    options: {
+      readonly label: string;
+      readonly title: string;
+      readonly kind: "font" | "background";
+      readonly colors: readonly ColorSwatch[];
+      readonly pick: (color: string) => void;
+    },
+  ): void {
+    const { label, title, kind, colors, pick } = options;
     const onPress = (el: HTMLElement, handler: () => void): void => {
       el.addEventListener("pointerdown", (event) => {
         event.preventDefault();
@@ -1554,10 +1602,10 @@ class TableWidget extends WidgetType {
     };
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "cm-table-toolbar-btn cm-table-color-btn";
-    btn.textContent = "T";
-    btn.title = "文字色";
-    btn.setAttribute("aria-label", "文字色");
+    btn.className = `cm-table-toolbar-btn cm-table-color-btn cm-table-${kind}-btn`;
+    btn.textContent = label;
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
     toolbar.appendChild(btn);
 
     const wrap = this.wrapEl?.isConnected
@@ -1593,12 +1641,13 @@ class TableWidget extends WidgetType {
       palette = document.createElement("div");
       palette.className = "cm-table-color-palette";
       palette.setAttribute("data-testid", "cm-table-color-palette");
-      const pick = (color: string): void => {
-        this.applyCellColorToSelection(view, color);
+      palette.dataset.kind = kind;
+      const choose = (color: string): void => {
+        pick(color);
         closePalette();
       };
       const swatch = (
-        label: string,
+        name: string,
         color: string,
         swatchColor: string,
         isDefault: boolean,
@@ -1606,17 +1655,17 @@ class TableWidget extends WidgetType {
         const el = document.createElement("button");
         el.type = "button";
         el.className = "cm-table-color-swatch";
-        el.title = label;
-        el.setAttribute("aria-label", label);
+        el.title = name;
+        el.setAttribute("aria-label", name);
         el.dataset.color = color;
         if (isDefault) el.classList.add("cm-table-color-swatch-default");
         else if (swatchColor) el.style.background = swatchColor;
-        onPress(el, () => pick(color));
+        onPress(el, () => choose(color));
         palette!.appendChild(el);
       };
-      for (const entry of FONT_COLORS) {
+      for (const entry of colors) {
         const color = entry.className
-          ? entry.className.replace("mdb-color-", "")
+          ? entry.className.replace(/^mdb-(color|bg)-/, "")
           : "";
         swatch(entry.label, color, entry.swatch, Boolean(entry.isDefault));
       }
@@ -1631,6 +1680,34 @@ class TableWidget extends WidgetType {
       view.dom.addEventListener("keydown", onEsc, true);
     };
     onPress(btn, toggle);
+  }
+
+  /**
+   * 工具条 T 按钮：打开 8 色 + 默认的文字色板浮层。选色 = 给选区单元格内层文本
+   * 包 / 换 / 剥 `mdb-color-*` span。
+   */
+  private addColorButton(toolbar: HTMLElement, view: EditorView): void {
+    this.addPaletteButton(toolbar, view, {
+      label: "T",
+      title: "文字色",
+      kind: "font",
+      colors: FONT_COLORS,
+      pick: (color) => this.applyCellColorToSelection(view, color),
+    });
+  }
+
+  /**
+   * 工具条「背景」按钮：打开 15 色 + 无的背景色板浮层。选色 = 给选区单元格
+   * 外层文本包 / 换 / 剥 `mdb-bg-*` span。
+   */
+  private addBackgroundButton(toolbar: HTMLElement, view: EditorView): void {
+    this.addPaletteButton(toolbar, view, {
+      label: "背景",
+      title: "背景色",
+      kind: "background",
+      colors: BACKGROUND_COLORS,
+      pick: (color) => this.applyCellBackgroundToSelection(view, color),
+    });
   }
 
   /** 给选区单元格的内层文本上 / 换 / 剥文字色 span。 */
@@ -1660,7 +1737,28 @@ class TableWidget extends WidgetType {
     view.focus();
   }
 
-  /** 选区变化后重建边界层，让删除入口立即出现 / 消失。 */
+  /** 给选区单元格的外层文本上 / 换 / 剥背景 span。 */
+  private applyCellBackgroundToSelection(
+    view: EditorView,
+    color: string,
+  ): void {
+    const selection = getCellSelection(view);
+    if (!selection) return;
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const rect = cellRect(selection);
+    const apply = (text: string): string => applyCellBackground(text, color);
+    const header = [...block.header];
+    const rows = block.rows.map((row) => [...row]);
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        if (r === -1) header[c] = apply(header[c] ?? "");
+        else if (rows[r]) rows[r][c] = apply(rows[r][c] ?? "");
+      }
+    }
+    this.rewrite(view, block, header, rows, block.widths, block.aligns);
+    view.focus();
+  }
   refreshOverlay(view: EditorView): void {
     const wrap = this.wrapEl?.isConnected
       ? this.wrapEl
@@ -2446,6 +2544,7 @@ class TableWidget extends WidgetType {
       );
       addBtn("≡", "列对齐", () => this.cycleColumnAlign(owner));
       this.addColorButton(toolbar, owner);
+      this.addBackgroundButton(toolbar, owner);
       if ((isColumn && this.header.length > 1) || isRow) {
         addBtn(
           "删除",
