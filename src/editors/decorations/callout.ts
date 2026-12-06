@@ -604,6 +604,13 @@ class CalloutWidget extends WidgetType {
         ) {
           return;
         }
+        // 显示态媒体：放行原生控件（播放/进度/音量），不被拦成「进编辑」。
+        if (
+          event.target instanceof Element &&
+          event.target.closest("video, audio") !== null
+        ) {
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         const onEmoji =

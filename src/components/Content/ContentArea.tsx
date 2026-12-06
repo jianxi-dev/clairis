@@ -59,6 +59,7 @@ import {
 import {
   deselectImage,
   editSelectedImageCaption,
+  getImageView,
 } from "../../editors/decorations/imageToolbar";
 import {
   blockAt,
@@ -251,7 +252,7 @@ const editorDecorationOptions: EditorDecorationsOptions = {
     ai.openOverlay();
   },
   onImageAlign: (from, align) => {
-    const view = getActiveEditorView();
+    const view = getImageView() ?? getActiveEditorView();
     if (!view) return;
     const ref = scanImageReference(view.state.doc.toString(), from);
     if (!ref) return;
@@ -263,7 +264,7 @@ const editorDecorationOptions: EditorDecorationsOptions = {
     writeImageAttributes(view, from, attrs);
   },
   onImageCopy: (from) => {
-    const view = getActiveEditorView();
+    const view = getImageView() ?? getActiveEditorView();
     if (!view) return;
     const text = view.state.doc.toString();
     const ref = scanImageReference(text, from);
@@ -275,7 +276,7 @@ const editorDecorationOptions: EditorDecorationsOptions = {
     );
   },
   onImageCut: (from) => {
-    const view = getActiveEditorView();
+    const view = getImageView() ?? getActiveEditorView();
     if (!view) return;
     const text = view.state.doc.toString();
     const ref = scanImageReference(text, from);
@@ -288,7 +289,7 @@ const editorDecorationOptions: EditorDecorationsOptions = {
     if (block) deleteBlock(view, block);
   },
   onImageDelete: (from) => {
-    const view = getActiveEditorView();
+    const view = getImageView() ?? getActiveEditorView();
     if (!view) return;
     const block = blockAt(view, from);
     if (block) deleteBlock(view, block);
@@ -297,12 +298,12 @@ const editorDecorationOptions: EditorDecorationsOptions = {
     editSelectedImageCaption();
   },
   onImageSetTitle: (from, title) => {
-    const view = getActiveEditorView();
+    const view = getImageView() ?? getActiveEditorView();
     if (!view) return;
     writeImageTitle(view, from, title);
   },
   onImageReset: (from) => {
-    const view = getActiveEditorView();
+    const view = getImageView() ?? getActiveEditorView();
     if (!view) return;
     const text = view.state.doc.toString();
     const ref = scanImageReference(text, from);
@@ -330,7 +331,7 @@ const editorDecorationOptions: EditorDecorationsOptions = {
     writeImageAttributes(view, from, next);
   },
   onImageCrop: (from) => {
-    const view = getActiveEditorView();
+    const view = getImageView() ?? getActiveEditorView();
     if (!view) return;
     // 同一张图再点裁剪 = 确认当前矩形并退出（未拖动视同取消）；
     // 别的图上还挂着裁剪框时先收掉（不写回），再给这张开——否则点击会落到
@@ -358,7 +359,7 @@ const editorDecorationOptions: EditorDecorationsOptions = {
       crop: attrs.crop,
       from,
       onConfirm: (rect, display) => {
-        const current = getActiveEditorView();
+        const current = getImageView() ?? getActiveEditorView();
         if (!current) return;
         const docText = current.state.doc.toString();
         const latest = scanImageReference(docText, from);

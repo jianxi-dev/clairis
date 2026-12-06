@@ -273,6 +273,11 @@ export function setImageView(view: EditorView | null): void {
   imageView = view;
 }
 
+/** 选中图片所属的编辑器视图（可能是标注/分栏内的嵌套视图）。 */
+export function getImageView(): EditorView | null {
+  return imageView;
+}
+
 export function setImageToolbarActions(next: ImageToolbarActions): void {
   actions = next;
   updateDisabledStates();
@@ -845,6 +850,20 @@ function runAction(action: string): void {
     case "delete":
       actions.onImageDelete?.(from);
       break;
+  }
+  // 对齐/剪切/复制/删除/重置不自己接管焦点：动作后把焦点还给所属视图，让用户点
+  // 外部时嵌套编辑器（标注/分栏）的 blur→commit 正常落定；裁剪/描述/AI 自行管理
+  // 输入框或浮层焦点，不在此列（抢焦点会打断它们）。
+  if (
+    action === "align-left" ||
+    action === "align-center" ||
+    action === "align-right" ||
+    action === "cut" ||
+    action === "copy" ||
+    action === "delete" ||
+    action === "reset"
+  ) {
+    imageView?.focus();
   }
 }
 

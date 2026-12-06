@@ -3456,6 +3456,42 @@ body.cm-table-bar-dragging * {
   min-height: 1.7em;
 }
 
+/* 容器显示态的表格与分割线：正文预览的表格样式作用域在 .preview-content，
+ * 到不了 widget DOM，这里补同款外观（否则表格退化为无边框文本、`---` 露源码）。 */
+.cm-content .cm-callout-content hr {
+  border: none;
+  border-top: 1px solid var(--app-border);
+  margin: 0.5em 0;
+}
+
+.cm-content .cm-callout-content .table-wrap {
+  margin: 0.4em 0;
+  overflow-x: auto;
+}
+
+.cm-content .cm-callout-content table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  font-size: 0.95em;
+}
+
+.cm-content .cm-callout-content th,
+.cm-content .cm-callout-content td {
+  padding: 0.4em 0.7em;
+  border-bottom: 1px solid var(--app-border);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.cm-content .cm-callout-content thead th {
+  background: var(--app-sunken);
+  font-weight: 600;
+}
+
 /* 正文嵌套 CM6 视图（原 textarea 升级而来）：填满卡片内容区，去掉 CM6 自带的
  * 内边距 / 边框 / 背景，与静态正文同占一格。 */
 .cm-content .cm-callout-editor {

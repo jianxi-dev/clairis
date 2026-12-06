@@ -38,6 +38,8 @@ const DELIM_ROW_RE = /^ {0,3}(?=[-\s|:]*\|)(?=[-\s|:]*-)[-\s|:]*$/;
 
 /** 独占一行的 HTML 注释（如 `<!-- table-widths: … -->`）：显示态隐藏。 */
 const HTML_COMMENT_LINE_RE = /^ {0,3}<!--[\s\S]*?-->[ \t]*$/;
+/** 水平分割线：`---` / `***` / `___`（同字符 ≥3，允许字符间空格）。 */
+const HR_LINE_RE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 /** markdown 图片：`![alt](path)`，可选同行属性块 `{…}`。 */
 const MD_IMAGE_LINE_RE = /^ {0,3}!\[([^\]]*)\]\(([^)]+)\)\s*(?:\{([^}]*)\})?\s*$/;
 /** 本仓自定义媒体语法：`!路径.ext`（可带空格/中文），可选同行 `{…}`。 */
@@ -292,7 +294,7 @@ function renderMediaElement(
     if (width !== null) img.style.width = `${width}px`;
     if (height !== null) img.style.height = `${height}px`;
     const align = attrAlign(attrs);
-    if (align) wrap.style.textAlign = align;
+    wrap.style.textAlign = align ?? "center";
     wrap.appendChild(img);
     return wrap;
   }
@@ -305,6 +307,7 @@ function renderMediaElement(
     media.controls = true;
     media.src = src;
     media.style.maxWidth = "100%";
+    wrap.style.textAlign = "center";
     if (kind === "video") {
       media.preload = "auto";
       media.setAttribute("playsinline", "");
@@ -375,6 +378,13 @@ function renderBlockLine(
     const el = document.createElement("div");
     el.className = `cm-line ${QUOTE_CLASS}`;
     el.innerHTML = renderCellText(quote[1], hits);
+    return el;
+  }
+
+  if (HR_LINE_RE.test(line)) {
+    const el = document.createElement("div");
+    el.className = "cm-line";
+    el.appendChild(document.createElement("hr"));
     return el;
   }
 
