@@ -36,7 +36,7 @@
   - **数据面**: 无
   - **视觉锚点**: `design-system:§5;ledger:表格工具条`
 
-- [ ] 1.5 `[change=table-interaction-v2/1.5]` 单元格背景色
+- [x] 1.5 `[change=table-interaction-v2/1.5]` 单元格背景色
   - 用户可见：工具条背景色板（15 色 + 无）；选色后单元格上色；预览同貌
   - 复用 `BACKGROUND_COLORS`；写 `mdb-bg-*`；`parseCellBackground`/`cellBackgroundClass` 消费
   - e2e：源码 span、编辑态 `<td>` 背景、预览背景、无=清除

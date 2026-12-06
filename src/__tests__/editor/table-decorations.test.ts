@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  applyCellBackground,
   applyCellColor,
   cellHitRanges,
   createTableDecorations,
@@ -22,8 +23,10 @@ import {
   toggleMark,
 } from "../../editors/decorations/table";
 import {
+  parseCellBackground,
   parseCellColor,
   parseCellMath,
+  stripCellBackground,
   stripCellColor,
 } from "../../editors/decorations/cell-text";
 import { disableCapability, resetCapabilities } from "../../lib/capabilities";
@@ -427,6 +430,75 @@ describe("单元格文字色纯函数", () => {
     expect(parseCellMath("$ x$")).toBeNull();
     expect(parseCellMath("价格 $100 元")).toBeNull();
     expect(parseCellMath("前 $x$ 后")).toBe("x");
+  });
+});
+
+describe("单元格背景色纯函数", () => {
+  it("parseCellBackground / stripCellBackground 解析 15 色", () => {
+    for (const name of [
+      "red",
+      "orange",
+      "yellow",
+      "green",
+      "cyan",
+      "blue",
+      "purple",
+      "gray",
+      "darkred",
+      "brown",
+      "olive",
+      "darkgreen",
+      "navy",
+      "indigo",
+      "slate",
+    ]) {
+      const raw = `<span class="mdb-bg-${name}">hi</span>`;
+      expect(parseCellBackground(raw)).toEqual({
+        colorClass: `mdb-bg-${name}`,
+        inner: "hi",
+      });
+      expect(stripCellBackground(raw)).toBe("hi");
+    }
+    expect(
+      parseCellBackground('<span class="mdb-bg-unknown">x</span>'),
+    ).toBeNull();
+    expect(parseCellBackground("plain")).toBeNull();
+  });
+
+  it("applyCellBackground 包裹 / 换色 / 清除 / 幂等", () => {
+    expect(applyCellBackground("hi", "blue")).toBe(
+      '<span class="mdb-bg-blue">hi</span>',
+    );
+    expect(
+      applyCellBackground('<span class="mdb-bg-red">hi</span>', "blue"),
+    ).toBe('<span class="mdb-bg-blue">hi</span>');
+    expect(
+      applyCellBackground('<span class="mdb-bg-blue">hi</span>', "blue"),
+    ).toBe('<span class="mdb-bg-blue">hi</span>');
+    expect(applyCellBackground('<span class="mdb-bg-red">hi</span>', "")).toBe(
+      "hi",
+    );
+    expect(applyCellBackground("hi", "")).toBe("hi");
+  });
+
+  it("applyCellBackground 保留内层文字色 span 与标记", () => {
+    const inner = '<span class="mdb-color-red">**hi**</span>';
+    expect(applyCellBackground(inner, "blue")).toBe(
+      `<span class="mdb-bg-blue">${inner}</span>`,
+    );
+    // 先文字色再背景：背景在最外、文字色在内。
+    expect(applyCellBackground(applyCellColor("x", "red"), "green")).toBe(
+      '<span class="mdb-bg-green"><span class="mdb-color-red">x</span></span>',
+    );
+    // 换背景不丢内层文字色。
+    expect(
+      applyCellBackground(
+        '<span class="mdb-bg-green"><span class="mdb-color-red">x</span></span>',
+        "blue",
+      ),
+    ).toBe(
+      '<span class="mdb-bg-blue"><span class="mdb-color-red">x</span></span>',
+    );
   });
 });
 
