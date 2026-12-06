@@ -785,6 +785,9 @@ const BAR_DRAG_CLASS = {
   row: "cm-table-row-bar-dragging",
 } as const;
 
+/** 拖拽中 wrap 上的 data 标记：CSS 用它把整表光标压成 grabbing（含单元格）。 */
+const BAR_DRAG_DATA = "barDragging";
+
 /**
  * 暂存的单元格文本，按视图再按 `tableIndex:row:col` 存。
  *
@@ -978,6 +981,7 @@ export function tableCellSelectionPainter(): Extension {
         if (drag) {
           drag.line?.remove();
           drag.wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
+          drag.wrap.removeAttribute(BAR_DRAG_DATA);
           activeBarDrags.delete(this.view);
         }
       }
@@ -1360,6 +1364,62 @@ function syncCellDom(
   body.dataset.rawText = displayText;
   body.dataset.hits = hitsKey;
   body.replaceChildren(renderBlockDomWithHits(displayText, cellHits));
+}
+
+/**
+ * 工具条改写落在**正在编辑**的单元格上时，同步更新编辑层与暂存文本。
+ *
+ * `updateDOM` 故意跳过挂着 `.cm-table-cell-input` 的单元格（文本活在编辑层里
+ * 直到落定），所以工具条的改写对那个单元格不可见——用户必须再点一次才看到，
+ * 且提交后会被旧文本覆盖（#2181）。这里把新 markdown 直接渲染进编辑层、把
+ * 同一文本写进 dirty map，让「块源码 = 编辑层」始终一致。
+ */
+function applyToOpenEditor(
+  view: EditorView,
+  tableIndex: number,
+  row: number,
+  col: number,
+  nextRaw: string,
+): boolean {
+  const table = view.dom.querySelector(
+    `.cm-table[data-table-index="${tableIndex}"]`,
+  );
+  const host = table?.querySelector<HTMLElement>(
+    `[data-row="${row}"][data-col="${col}"]`,
+  );
+  const editor = host?.querySelector<HTMLElement>(".cm-table-cell-input");
+  if (!host || !editor) return false;
+  const background = parseCellBackground(nextRaw);
+  editor.innerHTML = renderCellText(background ? background.inner : nextRaw);
+  editor
+    .querySelectorAll<HTMLElement>(".mdb-math")
+    .forEach((node) => (node.contentEditable = "false"));
+  if (background) {
+    host.dataset.cellBg = background.colorClass;
+    for (const cls of [...host.classList]) {
+      if (cls.startsWith("cm-table-cell-bg-")) host.classList.remove(cls);
+    }
+    host.classList.add(cellBackgroundClass(background.colorClass));
+  } else {
+    delete host.dataset.cellBg;
+    for (const cls of [...host.classList]) {
+      if (cls.startsWith("cm-table-cell-bg-")) host.classList.remove(cls);
+    }
+  }
+  markDirty(view, tableIndex, row, col, nextRaw);
+  placeCaretAt(editor, editor.textContent?.length ?? 0);
+  return true;
+}
+
+/** 派发前后夹住 `scrollDOM.scrollTop`，避免工具条改写让表格跳位。 */
+function dispatchKeepingScroll(
+  view: EditorView,
+  dispatch: () => void,
+): void {
+  const scroller = view.scrollDOM;
+  const top = scroller.scrollTop;
+  dispatch();
+  if (scroller.scrollTop !== top) scroller.scrollTop = top;
 }
 
 /**
@@ -1746,8 +1806,42 @@ class TableWidget extends WidgetType {
         else if (rows[r]) rows[r][c] = toggle(rows[r][c] ?? "");
       }
     }
-    this.rewrite(view, block, header, rows, block.widths, block.aligns);
-    view.focus();
+    this.applyTableRewrite(
+      view,
+      block,
+      header,
+      rows,
+      rect,
+      block.widths,
+      block.aligns,
+    );
+  }
+
+  /**
+   * 写回表格并让正在编辑的单元格即时可见。
+   *
+   * 先派发（块源码前进），再把新文本渲染进该单元格的编辑层——`updateDOM` 会
+   * 跳过它，所以这是编辑态唯一的落点。不 `view.focus()`：那会模糊编辑层，
+   * 用户得再点一次才看得到效果（#2181）。
+   */
+  private applyTableRewrite(
+    view: EditorView,
+    block: TableBlock,
+    header: string[],
+    rows: string[][],
+    rect: { minRow: number; maxRow: number; minCol: number; maxCol: number },
+    widths?: number[],
+    aligns?: (Align | null)[],
+  ): void {
+    dispatchKeepingScroll(view, () => {
+      this.rewrite(view, block, header, rows, widths, aligns);
+    });
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        const raw = r === -1 ? header[c] ?? "" : rows[r]?.[c] ?? "";
+        applyToOpenEditor(view, block.index, r, c, raw);
+      }
+    }
   }
 
   /** 循环所选列的对齐（缺省 → 左 → 中 → 右 → 缺省）。 */
@@ -1761,15 +1855,15 @@ class TableWidget extends WidgetType {
     for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
       aligns[c] = cycleAlign(aligns[c] ?? null);
     }
-    this.rewrite(
+    this.applyTableRewrite(
       view,
       block,
       [...block.header],
       block.rows,
+      rect,
       block.widths,
       aligns,
     );
-    view.focus();
   }
 
   /**
@@ -1930,8 +2024,15 @@ class TableWidget extends WidgetType {
         else if (rows[r]) rows[r][c] = apply(rows[r][c] ?? "");
       }
     }
-    this.rewrite(view, block, header, rows, block.widths, block.aligns);
-    view.focus();
+    this.applyTableRewrite(
+      view,
+      block,
+      header,
+      rows,
+      rect,
+      block.widths,
+      block.aligns,
+    );
   }
 
   /** 给选区单元格的外层文本上 / 换 / 剥背景 span。 */
@@ -1953,8 +2054,15 @@ class TableWidget extends WidgetType {
         else if (rows[r]) rows[r][c] = apply(rows[r][c] ?? "");
       }
     }
-    this.rewrite(view, block, header, rows, block.widths, block.aligns);
-    view.focus();
+    this.applyTableRewrite(
+      view,
+      block,
+      header,
+      rows,
+      rect,
+      block.widths,
+      block.aligns,
+    );
   }
   refreshOverlay(view: EditorView): void {
     const wrap = this.wrapEl?.isConnected
@@ -2047,7 +2155,7 @@ class TableWidget extends WidgetType {
 
     const finish = (): void => {
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", finish);
       if (raf && typeof cancelAnimationFrame === "function")
         cancelAnimationFrame(raf);
@@ -2065,7 +2173,7 @@ class TableWidget extends WidgetType {
     };
 
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", finish);
   }
 
@@ -2187,6 +2295,7 @@ class TableWidget extends WidgetType {
     const clearLine = (): void => {
       line.remove();
       wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
+      wrap.removeAttribute(BAR_DRAG_DATA);
     };
 
     const onMove = (moveEvent: PointerEvent): void => {
@@ -2200,6 +2309,7 @@ class TableWidget extends WidgetType {
         state.line = line;
         wrap.appendChild(line);
         wrap.classList.add(BAR_DRAG_CLASS[kind]);
+        wrap.dataset.barDragging = "1";
         line.style.opacity = "1";
       }
       const pointer =
@@ -2210,8 +2320,8 @@ class TableWidget extends WidgetType {
 
     const finish = (): void => {
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", cancel, true);
       view.dom.removeEventListener("keydown", onKey, true);
       const wasActive = state.active;
       const target = state.target;
@@ -2228,8 +2338,8 @@ class TableWidget extends WidgetType {
 
     const cancel = (): void => {
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", cancel, true);
       view.dom.removeEventListener("keydown", onKey, true);
       activeBarDrags.delete(view);
       clearLine();
@@ -2245,8 +2355,8 @@ class TableWidget extends WidgetType {
     activeBarDrags.set(view, state);
 
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("pointerup", finish, true);
+    window.addEventListener("pointercancel", cancel, true);
     view.dom.addEventListener("keydown", onKey, true);
   }
 
@@ -2724,6 +2834,10 @@ class TableWidget extends WidgetType {
   ): void {
     if (!container.isConnected && wrap.isConnected) return;
     container.textContent = "";
+    if (this.view && !activeBarDrags.has(this.view)) {
+      wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
+      wrap.removeAttribute(BAR_DRAG_DATA);
+    }
 
     const wrapRect = wrap.getBoundingClientRect();
     const tableRect = table.getBoundingClientRect();
@@ -2744,6 +2858,13 @@ class TableWidget extends WidgetType {
         event.preventDefault();
         event.stopPropagation();
         handler(event);
+      });
+      // CM6 自己的 mousedown 处理器仍会跑（工具条在 cm-content 内），它把焦点
+      // 抢回 cm-content，正在编辑的单元格因此失焦提交、编辑层被拆掉——用户得
+      // 再点一次才看得到工具条效果（#2181）。这里拦掉 mousedown 的默认行为。
+      el.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
       });
     };
 
@@ -3117,6 +3238,7 @@ class TableWidget extends WidgetType {
     if (drag && drag.tableIndex === this.tableIndex) {
       drag.line?.remove();
       drag.wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
+      drag.wrap.removeAttribute(BAR_DRAG_DATA);
       activeBarDrags.delete(this.view!);
     }
     if (!this.view) return;

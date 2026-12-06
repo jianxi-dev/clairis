@@ -266,6 +266,67 @@ test("A-C.1 工具条操作后表格其余字节不变", async ({ page }) => {
   expect(after).toContain("| <u>1</u> | 2 |");
 });
 
+test("#2181 编辑态点工具条即时生效：编辑层立刻变、表格不跳、提交后源码一致", async ({
+  page,
+}) => {
+  await openTableDoc(page, "/tmp/tbc-instant.md", DOC);
+  const cell = page.locator('td[data-row="0"][data-col="0"]');
+  await cell.click();
+  const editor = cell.locator(".cm-table-cell-input");
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await page.waitForTimeout(300);
+
+  const topBefore = await page
+    .locator("table.cm-table")
+    .evaluate((el) => el.getBoundingClientRect().top);
+
+  // 加粗：编辑层立刻出现 <strong>，不必再点一次；表格顶边不动。
+  await page.locator('.cm-table-toolbar-btn[aria-label="加粗"]').click();
+  await expect(cell.locator("strong")).toHaveCount(1);
+  const topAfterBold = await page
+    .locator("table.cm-table")
+    .evaluate((el) => el.getBoundingClientRect().top);
+  expect(Math.abs(topAfterBold - topBefore)).toBeLessThanOrEqual(1);
+
+  // 失焦提交后源码 = **1**（编辑层与块源码一致，未被旧文本覆盖）。
+  await page.locator(".cm-content").click({ position: { x: 400, y: 40 } });
+  await expect.poll(() => readSource(page)).toContain("| **1** | 2 |");
+
+  // 文字色：编辑层立刻出现着色 span，计算色生效。
+  await cell.click();
+  const editor2 = cell.locator(".cm-table-cell-input");
+  await expect(editor2).toBeVisible();
+  await editor2.click();
+  await page.locator('.cm-table-toolbar-btn[aria-label="文字色"]').click();
+  await page.locator('.cm-table-color-swatch[data-color="red"]').click();
+  const span = cell.locator("span.mdb-color-red");
+  await expect(span).toHaveCount(1);
+  await expect
+    .poll(async () => span.evaluate((el) => getComputedStyle(el).color))
+    .toBe("rgb(207, 34, 46)");
+  await page.locator(".cm-content").click({ position: { x: 400, y: 40 } });
+  await expect
+    .poll(() => readSource(page))
+    .toContain('<span class="mdb-color-red">**1**</span>');
+
+  // 背景：编辑中的 td 立刻上色（不必等提交）。
+  await cell.click();
+  const editor3 = cell.locator(".cm-table-cell-input");
+  await expect(editor3).toBeVisible();
+  await editor3.click();
+  await page.locator('.cm-table-toolbar-btn[aria-label="背景色"]').click();
+  await page.locator('.cm-table-color-swatch[data-color="blue"]').click();
+  await expect(cell).toHaveClass(/cm-table-cell-bg-blue/);
+  await expect
+    .poll(async () => cell.evaluate((el) => getComputedStyle(el).backgroundColor))
+    .toBe("rgba(123, 134, 234, 0.25)");
+  await page.locator(".cm-content").click({ position: { x: 400, y: 40 } });
+  await expect
+    .poll(() => readSource(page))
+    .toContain('<span class="mdb-bg-blue"><span class="mdb-color-red">**1**</span></span>');
+});
+
 test("A-C.2 最后一列删除入口仍受保护", async ({ page }) => {
   await openTableDoc(page, "/tmp/tbc-last.md", "| A |\n| --- |\n| 1 |");
   const wrap = page.locator(".cm-table-wrap").first();

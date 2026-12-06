@@ -495,6 +495,45 @@ test("R-8 拖列条小于阈值仍是选中（不移动）", async ({ page }) =>
   }
 });
 
+test("#2181 拖列条全程 grabbing：指针移到单元格上也不变文字光标，松手恢复", async ({
+  page,
+}) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-refine-drag-cursor.md",
+    "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |",
+  );
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const bar = page.locator('.cm-table-col-bar[data-col="0"]');
+  const barBox = (await bar.boundingBox())!;
+  const cell = page.locator('td[data-row="0"][data-col="1"]');
+  const cellBox = (await cell.boundingBox())!;
+
+  await page.mouse.move(
+    barBox.x + barBox.width / 2,
+    barBox.y + barBox.height / 2,
+  );
+  await page.mouse.down();
+  // 拖过阈值后把指针移到另一个单元格上：光标仍必须是 grabbing。
+  await page.mouse.move(
+    cellBox.x + cellBox.width / 2,
+    cellBox.y + cellBox.height / 2,
+    { steps: 8 },
+  );
+  const cursorOverCell = await cell.evaluate(
+    (el) => getComputedStyle(el).cursor,
+  );
+  expect(cursorOverCell).toBe("grabbing");
+  await expect(wrap).toHaveAttribute("data-bar-dragging", "1");
+  await expect(page.locator(".cm-table-drop-line-col")).toHaveCount(1);
+
+  await page.mouse.up();
+});
+
 test("R-8 拖行条移动整行，一步 undo；零滚动条（#2149）", async ({ page }) => {
   const path = "/tmp/table-refine-row-drag.md";
   const doc = [
