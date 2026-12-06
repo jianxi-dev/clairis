@@ -3545,15 +3545,21 @@ body.cm-table-bar-dragging * {
 
 .cm-content .cm-callout-editor .cm-content {
   padding: 0;
-  /* 嵌套编辑器正文默认走 `.cm-editor .cm-content` 的默认正文色/底色，不认标注的
+  /* 嵌套编辑器正文默认走 `.cm-editor .cm-content` 的默认正文色/底色/阴影，不认标注的
    * 文字色与底色——导致编辑态标题有改后色、正文却是默认灰 + 一块不透明黑底盖住
-   * 标注彩色底。这里显式继承标注色并透明底，与显示态 `.cm-callout-content` 一致。 */
+   * 标注彩色底 + 一圈阴影边。这里显式继承标注色、透明底、去阴影/焦点轮廓，与显示态一致。 */
   color: var(--callout-text, var(--app-text-2));
   background: transparent;
+  box-shadow: none;
+  outline: none !important;
 }
 
-.cm-content .cm-callout-editor .cm-editor {
+.cm-content .cm-callout-editor .cm-editor,
+.cm-content .cm-callout-editor .cm-editor.cm-focused {
   background: transparent;
+  box-shadow: none;
+  border: none;
+  outline: none !important;
 }
 
 /* 纯高亮是 emoji + 正文的两列网格：嵌套视图与静态正文同落第 2 列。 */
