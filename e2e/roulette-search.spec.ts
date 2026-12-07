@@ -19,6 +19,7 @@ test.beforeEach(async ({ page }) => {
     const win = window as unknown as Record<string, any>;
     win.__biaoyue_openFile__("/tmp/roulette-search.md", body, "search.md");
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   }, DOC);
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
 });

@@ -19,8 +19,9 @@ import type { Range } from "@codemirror/state";
 import { Decoration } from "@codemirror/view";
 import { findFencedRanges, isInsideRange } from "./image";
 
-/** 起始行：`::: {.align-left|center|right}`，允许前导空白与行尾空白。 */
-const ALIGN_OPEN_RE = /^ {0,3}::: {(\.align-(?:left|center|right))}\s*$/;
+/** 起始行：`::: {.align-left|center|right|justify|distribute}`，允许前导空白与行尾空白。 */
+const ALIGN_OPEN_RE =
+  /^ {0,3}::: {(\.align-(?:left|center|right|justify|distribute))}\s*$/;
 
 /** 结束行：单独一行的 `:::`。 */
 const ALIGN_CLOSE_RE = /^ {0,3}:::\s*$/;

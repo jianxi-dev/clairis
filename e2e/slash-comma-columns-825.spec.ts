@@ -188,9 +188,11 @@ test("轮盘分栏图标对照（#825）", async ({ page }) => {
   });
   await page.waitForTimeout(300);
   await page.evaluate(() => {
-    (window as unknown as Record<string, any>).__biaoyue_store__
-      .getState()
-      .setEditorMode("edit");
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_store__.getState().setEditorMode("edit");
+    w.__biaoyue_editor_store__.getState().setConfig({
+      selectionToolbar: "roulette",
+    });
   });
   const line = page.locator(".cm-line").nth(1);
   await line.click({ clickCount: 3 });

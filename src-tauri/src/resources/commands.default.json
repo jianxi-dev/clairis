@@ -44,14 +44,8 @@
       "scope": "editor"
     },
     {
-      "id": "capsule-bg",
-      "label": "背景色",
-      "icon": "droplet",
-      "scope": "editor"
-    },
-    {
       "id": "capsule-font",
-      "label": "字色",
+      "label": "颜色",
       "icon": "tune",
       "scope": "editor"
     },

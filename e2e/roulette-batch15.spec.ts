@@ -19,6 +19,7 @@ async function boot(page: Page): Promise<void> {
   await page.waitForTimeout(300);
   await page.evaluate(() => {
     window.__biaoyue_store__.getState().setEditorMode("edit");
+    window.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
 }
 
@@ -92,6 +93,7 @@ test("双击圆心切整盘，中键拖动位置写入配置并在重载后保�
   await page.waitForTimeout(300);
   await page.evaluate(() => {
     window.__biaoyue_store__.getState().setEditorMode("edit");
+    window.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-line").nth(1).click({ clickCount: 3 });
   await page.keyboard.press(HOTKEY);

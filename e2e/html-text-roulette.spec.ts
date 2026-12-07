@@ -20,6 +20,7 @@ async function openVisual(page: Page) {
     const win = window as unknown as Record<string, any>;
     win.__biaoyue_openFile__("/tmp/hr/doc.html", content, "doc.html");
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   }, DOC);
   const frame = page.frameLocator('[data-testid="html-visual-editor"]');
   await expect(frame.locator("p").first()).toBeVisible();

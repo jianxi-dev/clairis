@@ -51,12 +51,14 @@ export interface IconSpec {
   parts?: IconPart[];
 }
 
-/** 胶囊项（design D2）：`id` 对应代码侧动作，`label`/`icon`/`order` 由面数据提供。 */
+/** 胶囊项（design D2）：`id` 对应代码侧动作，`label`/`icon`/`order`/`row` 由面数据提供。 */
 export interface CapsuleItemSpec {
   id: string;
   label: string;
   icon: IconName;
   order: number;
+  /** 所在行：top 上层 / bottom 下层；缺省 / 未知值回落 top（向后兼容）。 */
+  row?: "top" | "bottom";
 }
 
 /** 键位作用域表：`global` / `local` 至少其一；局部键带 `context`。 */
@@ -339,18 +341,21 @@ export function toPaneModeItem(raw: unknown): PaneModeSpec | null {
 
 /** 胶囊合法动作 id（与 Rust `CAPSULE_ALLOWED_IDS` 对账）。 */
 const CAPSULE_ALLOWED_IDS = [
+  "history-copy",
+  "ai-rewrite",
+  "ai-translate",
+  "ai-polish",
+  "convert",
+  "format-code",
+  "format-link",
+  "align",
+  "history-cut",
+  "painter",
   "format-bold",
   "format-italic",
   "format-underline",
   "format-strike",
-  "format-code",
-  "format-link",
-  "ai-rewrite",
-  "ai-translate",
-  "ai-polish",
   "capsule-font",
-  "capsule-bg",
-  "clear-format",
 ] as const;
 
 /** 宽松解析单个胶囊项；缺字段、类型错、未知 id 返回 null（DS-4）。 */
@@ -363,7 +368,8 @@ export function toCapsuleItem(raw: unknown): CapsuleItemSpec | null {
   if (typeof label !== "string" || label === "") return null;
   if (typeof icon !== "string" || icon === "") return null;
   if (typeof order !== "number" || !Number.isFinite(order)) return null;
-  return { id, label, icon: icon as IconName, order };
+  const row = raw.row === "bottom" ? "bottom" : "top";
+  return { id, label, icon: icon as IconName, order, row };
 }
 
 /** 宽松解析单个键位项；缺字段、类型错、未知 kind 返回 null（DS-12）。 */

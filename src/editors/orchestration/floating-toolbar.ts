@@ -16,7 +16,12 @@ import {
   toggleWrap,
 } from "./toolbar-shared";
 import { findCalloutBlocks } from "../decorations/callout";
-import { dispatchLineConvert, type BlockConvertTarget } from "./block-convert";
+import {
+  currentConvertTarget,
+  dispatchLineConvert,
+  type BlockConvertTarget,
+} from "./block-convert";
+import { blockAlignmentOf } from "./block-alignment";
 import { calloutKeyOf } from "./block-actions";
 import { useAiEntryStore } from "../../hooks/useAiEntry";
 import { saveAppConfig } from "../../hooks/useConfig";
@@ -310,7 +315,8 @@ function createCalloutBar(
   const onPopupOutsideDown = (e: PointerEvent): void => {
     if (!popup) return;
     const t = e.target;
-    if (t instanceof Node && (popup.contains(t) || colorButton.contains(t))) return;
+    if (t instanceof Node && (popup.contains(t) || colorButton.contains(t)))
+      return;
     closePopup();
   };
   const onPopupKey = (e: KeyboardEvent): void => {
@@ -368,8 +374,7 @@ function createCalloutBar(
             active,
             onPick,
             onReset,
-            onRandom: () =>
-              randomCalloutColors(view, block.from, block.to),
+            onRandom: () => randomCalloutColors(view, block.from, block.to),
           }),
     );
     wrap.classList.add("cm-callout-color-pop-floating");
@@ -692,6 +697,24 @@ export function floatingToolbar(allowCapsule = false) {
           },
         },
         {
+          id: "align-justify",
+          label: "两端对齐",
+          icon: "alignLeft",
+          run: () => {
+            const block = blockAt(view, view.state.selection.main.from);
+            if (block) alignBlock(view, block, "justify");
+          },
+        },
+        {
+          id: "align-distribute",
+          label: "分散对齐",
+          icon: "alignRight",
+          run: () => {
+            const block = blockAt(view, view.state.selection.main.from);
+            if (block) alignBlock(view, block, "distribute");
+          },
+        },
+        {
           id: "indent-in",
           label: "增加缩进",
           icon: "indent",
@@ -837,18 +860,160 @@ export function floatingToolbar(allowCapsule = false) {
       return null;
     };
 
+    /**
+     * 下划线线型/线色补丁（3.1）：作用于包含选区的 `<u…>…</u>`。
+     * 命中已有下划线 → 改写开标签属性（merge / 空串移除 / restore 剥样式，
+     * 裸 `<u>` 再 restore = 解除下划线）；未命中且有样式 → 包裹选区。
+     * 与 boldItalic 的行内下划线同形状（非嵌套、内容不含 `<`）。
+     */
+    const underlinePatch = (
+      patch: { style?: string; color?: string } | "restore",
+    ): void => {
+      const sel = view.state.selection.main;
+      const text = view.state.doc.toString();
+      let openFrom = -1;
+      let openTo = -1;
+      let attrs = "";
+      let inner = "";
+      {
+        const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
+        let m: RegExpExecArray | null;
+        while ((m = scan.exec(text)) !== null) {
+          const from = m.index;
+          const to = from + m[0].length;
+          if (from <= sel.from && to >= sel.to) {
+            openFrom = from;
+            openTo = to;
+            attrs = m[1];
+            inner = m[2];
+            break;
+          }
+        }
+      }
+      if (openFrom < 0) {
+        if (patch === "restore" || sel.from === sel.to) return;
+        const styleParts: string[] = [];
+        if (patch.style) styleParts.push(`text-decoration-style:${patch.style}`);
+        if (patch.color) styleParts.push(`text-decoration-color:${patch.color}`);
+        const open =
+          styleParts.length > 0 ? `<u style="${styleParts.join(";")}">` : "<u>";
+        view.dispatch({
+          changes: [
+            { from: sel.from, insert: open },
+            { from: sel.to, insert: "</u>" },
+          ],
+        });
+        return;
+      }
+      const existingStyle = /text-decoration-style:\s*([\w-]+)/.exec(attrs)?.[1];
+      const existingColor =
+        /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(attrs)?.[1];
+      const buildOpen = (style: string | undefined, color: string | undefined) => {
+        const parts: string[] = [];
+        if (style) parts.push(`text-decoration-style:${style}`);
+        if (color) parts.push(`text-decoration-color:${color}`);
+        return parts.length > 0 ? `<u style="${parts.join(";")}">` : "<u>";
+      };
+      if (patch === "restore") {
+        if (existingStyle || existingColor) {
+          view.dispatch({
+            changes: [
+              { from: openFrom, to: openFrom + attrs.length + 3, insert: "<u>" },
+            ],
+          });
+        } else {
+          view.dispatch({
+            changes: [
+              {
+                from: openFrom,
+                to: openTo,
+                insert: text.slice(openFrom + attrs.length + 3, openTo - 4),
+              },
+            ],
+          });
+        }
+        return;
+      }
+      const nextStyle = patch.style !== undefined ? patch.style : existingStyle;
+      const nextColor = patch.color !== undefined ? patch.color || undefined : existingColor;
+      view.dispatch({
+        changes: [
+          {
+            from: openFrom,
+            to: openFrom + attrs.length + 3,
+            insert: buildOpen(nextStyle, nextColor),
+          },
+        ],
+      });
+    };
+
+    /** 选区 marks 与块级状态 → 胶囊按钮激活态（D3）。 */
+    const capsuleActive = (): Record<string, boolean> => {
+      const text = selectionText(view);
+      const m = marks ??
+        painterState.marks ?? {
+          bold: /\*\*/.test(text),
+          italic: /(^|[^*])\*(?!\*)/.test(text) || /^\*[^*]/.test(text),
+          underline: /<u>/.test(text),
+          strike: /~~/.test(text),
+          code: /`/.test(text),
+          color: /mdb-color-[\w-]+/.exec(text)?.[0] ?? "",
+          bg: /mdb-bg-[\w-]+/.exec(text)?.[0] ?? "",
+        };
+      const block = blockTextOf(view);
+      const align = block ? blockAlignmentOf(block.text) : null;
+      const convert = block
+        ? currentConvertTarget(
+            block.text,
+            blockAt(view, view.state.selection.main.from)?.type ?? "",
+          )
+        : null;
+      return {
+        "format-bold": m.bold,
+        "format-italic": m.italic,
+        "format-underline": m.underline,
+        "format-strike": m.strike,
+        "format-code": m.code,
+        "format-link": /\[[^\]]*\]\([^)]*\)/.test(text),
+        "capsule-font": m.color !== "",
+        align: align !== null,
+        // 普通段落不算「已转换」，避免转换按钮在正文上常年高亮。
+        convert: convert !== null && convert !== "paragraph",
+        painter: painterState.active,
+      };
+    };
+
     const capsuleItems = (): {
       primary: CapsuleItem[];
       secondary: CapsuleItem[];
     } => {
       // 按钮集与顺序来自胶囊面（DS-7）；`run` 由代码侧按 id 分派。
-      const byId = new Map<string, RouletteItem>([
-        ...actions.smart,
-        ...actions.clear,
-        ...actions.format,
-      ].map((item) => [item.id, item]));
+      const byId = new Map<string, RouletteItem>(
+        [
+          ...actions.smart,
+          ...actions.clear,
+          ...actions.format,
+          ...actions.align,
+          ...actions.history,
+        ].map((item) => [item.id, item]),
+      );
+      const active = capsuleActive();
       const runOf = (id: string): (() => void) => {
         if (id === "capsule-font" || id === "capsule-bg") return () => {};
+        if (id === "painter") return () => actions.painter.toggle();
+        if (id === "convert") {
+          return () => {
+            const items = actions.convert();
+            const first = items.find((entry) => entry.run);
+            if (first?.run) first.run();
+          };
+        }
+        if (id === "align") {
+          return () => {
+            const block = blockAt(view, view.state.selection.main.from);
+            if (block) alignBlock(view, block, "left");
+          };
+        }
         const item = byId.get(id);
         if (item?.run) return () => item.run!();
         return () => executeCommand(id, { view });
@@ -858,13 +1023,17 @@ export function floatingToolbar(allowCapsule = false) {
         label: item.label,
         icon: item.icon,
         run: runOf(item.id),
+        row: item.row,
+        active: active[item.id] === true,
       }));
       return { primary, secondary: [] };
     };
 
     const showCapsule = (point: { x: number; y: number }) => {
-      const mode = useEditorStore.getState().config.selectionToolbar;
+      const mode =
+        useEditorStore.getState().config.selectionToolbar ?? "capsule";
       if (!allowCapsule || mode !== "capsule") return false;
+      takeMarks();
       hide();
       const { primary, secondary } = capsuleItems();
       capsule = createCapsuleToolbar(
@@ -882,6 +1051,17 @@ export function floatingToolbar(allowCapsule = false) {
           },
         },
         point,
+        {
+          current: (() => {
+            const block = blockTextOf(view);
+            return block ? blockAlignmentOf(block.text) : null;
+          })(),
+          run: (value) => {
+            const block = blockAt(view, view.state.selection.main.from);
+            if (block) alignBlock(view, block, value);
+          },
+        },
+        { run: underlinePatch },
       );
       return true;
     };
@@ -948,7 +1128,10 @@ export function floatingToolbar(allowCapsule = false) {
       showTimer = window.setTimeout(() => {
         if (pointerDown) return;
         if (handle?.element.matches(":hover")) return;
-        if (useEditorStore.getState().config.selectionToolbar !== "capsule") {
+        if (
+          (useEditorStore.getState().config.selectionToolbar ?? "capsule") !==
+          "capsule"
+        ) {
           return;
         }
         const { from, to } = view.state.selection.main;

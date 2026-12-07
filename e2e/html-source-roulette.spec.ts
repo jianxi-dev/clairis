@@ -18,6 +18,7 @@ async function openSource(page: Page): Promise<void> {
     const win = window as unknown as Record<string, any>;
     win.__biaoyue_openFile__("/tmp/hr/doc.html", content, "doc.html");
     win.__biaoyue_store__.getState().setEditorMode("source");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   }, DOC);
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
 }

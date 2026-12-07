@@ -24,6 +24,7 @@ async function openVisual(page: Page) {
     const win = window as unknown as Record<string, any>;
     win.__biaoyue_openFile__("/tmp/tb/doc.html", content, "doc.html");
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   }, DOC);
   await expect(page.locator('[data-testid="html-visual-editor"]')).toHaveCount(
     1,
@@ -184,6 +185,7 @@ test.describe("HTML 工具条当前值与图标化（editor-surface-batch17 8.1�
       const win = window as unknown as Record<string, any>;
       win.__biaoyue_openFile__("/tmp/tb/rich.html", doc, "rich.html");
       win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
     }, RICH_DOC);
     await expect(
       page.locator('[data-testid="html-visual-editor"]'),
@@ -271,6 +273,7 @@ test("工具条归属：md 编辑态无 HTML 工具条，HTML 编辑态无 CM �
       "text.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+a");

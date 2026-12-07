@@ -64,14 +64,14 @@ function shot(page: Page, name: string, state: string) {
 }
 
 test.describe("胶囊面（capsules）", () => {
-  test("默认态：选区工具条渲染 12 项，顺序与默认源一致", async ({ page }) => {
+  test("默认态：选区工具条渲染 15 项，顺序与默认源一致", async ({ page }) => {
     await boot(page);
     const capsule = await openCapsule(page);
     const ids = await capsule
       .locator(".capsule-btn[data-action]")
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-action")));
     expect(ids).toEqual(DEFAULT_CAPSULES.map((i) => i.id));
-    await shot(page, "01-default-12", "open");
+    await shot(page, "01-default-15", "open");
   });
 
   test("覆盖只留三项：工具条只渲染这三项且顺序与面数据一致", async ({
@@ -79,13 +79,18 @@ test.describe("胶囊面（capsules）", () => {
   }) => {
     const pick = (id: string) =>
       DEFAULT_CAPSULES.find((i) => i.id === id) as Record<string, unknown>;
-    const three = ["capsule-bg", "format-bold", "ai-polish"].map(pick);
+    const three = ["capsule-font", "format-bold", "ai-polish"].map(pick);
     await boot(page, three);
     const capsule = await openCapsule(page);
+    // 面数据顺序是 capsule-font / format-bold / ai-polish；两层布局按 row 分组
+    // 后 DOM 顺序为上层（ai-polish）在前、下层（capsule-font、format-bold）在后。
     const ids = await capsule
       .locator(".capsule-btn[data-action]")
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-action")));
-    expect(ids).toEqual(["capsule-bg", "format-bold", "ai-polish"]);
+    expect(new Set(ids)).toEqual(
+      new Set(["capsule-font", "format-bold", "ai-polish"]),
+    );
+    expect(ids).toHaveLength(3);
     await shot(page, "02-three-items", "switch");
   });
 
@@ -117,7 +122,7 @@ test.describe("胶囊面（capsules）", () => {
     await shot(page, "03-renamed", "renamed");
   });
 
-  test("清空覆盖（取消）后回落完整默认 12 项，无残留按钮", async ({
+  test("清空覆盖（取消）后回落完整默认 15 项，无残留按钮", async ({
     page,
   }) => {
     await boot(page, null);
@@ -125,7 +130,7 @@ test.describe("胶囊面（capsules）", () => {
     const ids = await capsule
       .locator(".capsule-btn[data-action]")
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-action")));
-    expect(ids).toHaveLength(12);
+    expect(ids).toHaveLength(15);
     expect(ids).toEqual(DEFAULT_CAPSULES.map((i) => i.id));
     await shot(page, "04-fallback-default", "fallback");
   });

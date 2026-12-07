@@ -2351,7 +2351,7 @@ mod tests {
             ("html-toolbar", 12),
             ("menus", 36),
             ("icons", 148),
-            ("capsules", 12),
+            ("capsules", 15),
         ] {
             let dir = temp_base(&format!("read_all_{id}"));
             let base = dir.path();
@@ -2393,7 +2393,7 @@ mod tests {
         let raw = dispatch_tool(
             base,
             "patch_data_surface",
-            &json!({ "id": "capsules", "patch": { "items": [ {"id":"format-bold"}, {"id":"format-italic"}, {"id":"capsule-bg"} ] } }),
+            &json!({ "id": "capsules", "patch": { "items": [ {"id":"format-bold"}, {"id":"format-italic"}, {"id":"capsule-font"} ] } }),
         )
         .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
@@ -2404,7 +2404,7 @@ mod tests {
             .iter()
             .map(|v| v["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, vec!["format-bold", "format-italic", "capsule-bg"]);
+        assert_eq!(ids, vec!["format-bold", "format-italic", "capsule-font"]);
         // 整体替换：被移除的项不残留（无残留旧 label），顺序与补丁一致
         let labels: Vec<&str> = parsed["result"]["effective"]
             .as_array()
@@ -2412,7 +2412,7 @@ mod tests {
             .iter()
             .map(|v| v["label"].as_str().unwrap())
             .collect();
-        assert_eq!(labels, vec!["加粗", "斜体", "背景色"]);
+        assert_eq!(labels, vec!["加粗", "斜体", "颜色"]);
 
         let written: Value = serde_json::from_str(
             &std::fs::read_to_string(base.join("user").join("capsules.json")).unwrap(),
@@ -2424,7 +2424,7 @@ mod tests {
             .iter()
             .map(|v| v["id"].as_str().unwrap())
             .collect();
-        assert_eq!(items, vec!["format-bold", "format-italic", "capsule-bg"]);
+        assert_eq!(items, vec!["format-bold", "format-italic", "capsule-font"]);
 
         assert_eq!(
             surface_snapshot_count(base, "capsules"),
@@ -2439,7 +2439,7 @@ mod tests {
             .map(|e| e.path())
             .find(|p| {
                 std::fs::read_to_string(p)
-                    .map(|s| s.contains("format-bold") && !s.contains("capsule-bg"))
+                    .map(|s| s.contains("format-bold") && !s.contains("capsule-font"))
                     .unwrap_or(false)
             })
             .expect("应有保存旧值的快照");
@@ -2636,7 +2636,7 @@ mod tests {
 
     #[test]
     fn patch_data_surface_reset_icons_and_capsules_restore_defaults() {
-        for (id, default_len) in [("icons", 148usize), ("capsules", 12usize)] {
+        for (id, default_len) in [("icons", 148usize), ("capsules", 15usize)] {
             let dir = temp_base(&format!("reset_{id}"));
             let base = dir.path();
             let before = surface_snapshot_count(base, id);
@@ -2868,7 +2868,7 @@ mod tests {
         dispatch_tool(
             base,
             "patch_data_surface",
-            &json!({ "id": "capsules", "patch": { "items": [ {"id":"format-italic"},{"id":"capsule-bg"} ] } }),
+            &json!({ "id": "capsules", "patch": { "items": [ {"id":"format-italic"},{"id":"capsule-font"} ] } }),
         )
         .unwrap();
         // 第一次回滚 → format-bold
@@ -2888,7 +2888,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             effective_ids(base, "capsules"),
-            vec!["format-italic", "capsule-bg"],
+            vec!["format-italic", "capsule-font"],
             "恢复本身也应可再回滚"
         );
     }

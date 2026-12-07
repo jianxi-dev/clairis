@@ -6,10 +6,16 @@
  * 切换语义：同对齐再应用 → 拆掉包裹；异对齐 → 换类名；无包裹 → 新包一层。
  */
 
-export type BlockAlignment = "left" | "center" | "right";
+export type BlockAlignment =
+  | "left"
+  | "center"
+  | "right"
+  | "justify"
+  | "distribute";
 
 /** 块首行的对齐围栏标记；没有匹配返回 null。 */
-const ALIGN_OPEN_RE = /^:::\s*\{\.align-(left|center|right)\}\s*\n/;
+const ALIGN_OPEN_RE =
+  /^:::\s*\{\.align-(left|center|right|justify|distribute)\}\s*\n/;
 
 /** 闭合标记：块尾单独一行的 `:::`。 */
 const ALIGN_CLOSE_RE = /\n:::\s*$/;
