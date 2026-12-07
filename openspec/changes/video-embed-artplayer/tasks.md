@@ -7,7 +7,7 @@
 
 ## 1. 编辑态视频块
 
-- [ ] 1.1 A1 编辑态视频块挂 ArtPlayer（占位 + 覆盖层）
+- [x] 1.1 A1 编辑态视频块挂 ArtPlayer（占位 + 覆盖层）
   - 编辑模式的 `![alt](x.mp4)` 视频块 SHALL 显示 ArtPlayer 控制条（与预览态同一控件），SHALL NOT 出现原生 `<video>` 控件
   - `MediaWidget.toDOM`（`image.ts`）的 video 分支改为输出占位容器（`data-media-kind="video"` / `data-media-src` / `data-media-slot` / `data-media-from`），不再造 `<video>`；装饰装配处（`decorations/index.ts` 的 `createImageDecorations` 调用点或 `ContentArea` 装饰选项）对每个视频占位注册 `mediaPlayer.show({filePath, url, fileKind:"video", paneId, embedded:true})`，卸载 `minimize(paneId)`
   - 装饰等价判定 SHALL 把源码偏移（`_from`）纳入比较（CM6 两段式复用：`eq` 为真不调 `updateDOM`）；偏移漂移命中 `updateDOM` 刷 dataset，占位 DOM SHALL NOT 被销毁重建
@@ -28,7 +28,7 @@
 
 ## 2. 悬浮预览窗
 
-- [ ] 2.1 B1 悬浮预览窗内嵌 MD 视频 hydrate
+- [x] 2.1 B1 悬浮预览窗内嵌 MD 视频 hydrate
   - 悬浮预览窗打开含内嵌视频的 Markdown 文档时，渲染出的 `.preview-media-slot` SHALL 被 hydrate 为 ArtPlayer 播放器，SHALL NOT 停留在占位 div
   - `FloatingPreview.tsx` 的 markdown 分支补 hydrate（复用 `hydratePreviewMediaSlots` / `wireVideoFirstFrames`，抽到共享模块或导出）；paneId 缺省时按 `filePath` 隔离（`mediaKey` 缺省口径）
   - 播放行为与主预览区一致（控制条 / 点击模型 / 续播）
@@ -38,7 +38,7 @@
 
 ## 3. 规格与验证
 
-- [ ] 3.1 C1 规格收口与全量验证
+- [x] 3.1 C1 规格收口与全量验证
   - `openspec/changes/video-embed-artplayer/specs/` 的 delta（editing E-8 + 编辑态媒体播放、reading 嵌入视频显示与播放 + A-13、file-management C-6）SHALL 与实现口径一致；`openspec validate --strict --change video-embed-artplayer` 通过
   - `bash scripts/verify.sh` 全绿（tsc / eslint / vitest / CSS manifest / cargo check / 两套 Playwright）
   - 真机手点清单（`npm run tauri dev`）：编辑态视频块 / 容器内嵌 / 悬浮窗内嵌视频播放、键入不重启、模式切换不中断、首帧 poster、控制条命中
