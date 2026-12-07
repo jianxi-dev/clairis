@@ -619,11 +619,17 @@ body {
 }
 
 /* 列表 —— 无序列表项目符号由 ::before 画，原始 `- ` 两态都隐藏。
- * 缩进按树深度计算：首层 1.5em，每深一层 +1.5em，8 层起视觉饱和（层级本身不限制）。 */
+ * 缩进按树深度计算：首层 1.5em，每深一层 +1.5em，8 层起视觉饱和（层级本身不限制）。
+ * --list-depth 由行装饰内联写入（见 decorations/list.ts）。 */
+:root {
+  --list-indent-base: 1.5em;
+  --list-indent-step: 1.5em;
+  --list-depth: 0;
+}
+
 .cm-line.cm-list {
   padding-inline-start: calc(
-    var(--list-indent-base, 1.5em) +
-      var(--list-indent-step, 1.5em) * min(var(--list-depth, 0), 8)
+    var(--list-indent-base) + var(--list-indent-step) * min(var(--list-depth), 8)
   );
   line-height: 1.7em;
 }
