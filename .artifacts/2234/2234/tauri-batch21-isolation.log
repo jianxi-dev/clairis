@@ -1,0 +1,86 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WebServer] npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WebServer] npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WebServer] Browserslist: browsers data (caniuse-lite) is 6 months old. Please run:
+[WebServer]   npx update-browserslist-db@latest
+[WebServer]   Why you should do it regularly: https://github.com/browserslist/update-db#readme
+
+Running 30 tests using 1 worker
+·······················×F×F·····
+
+  1) [tauri-mocked] › e2e/tauri/pane-scale.spec.ts:1269:3 › #2043 关爱缩放下的拖拽坐标归一 › 小档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积 
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    120
+
+      1282 |     const after = await visualBox(float);
+      1283 |     expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    > 1284 |     expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+           |                                                ^
+      1285 |
+      1286 |     // 连续两次拖拽结果一致（不累积）：再拖 -60，应回退 60。
+      1287 |     await dragBy(page, "search-float-resize-se", -60, -60);
+        at /Users/mason/ToHighs/clairis-g1-2234/e2e/tauri/pane-scale.spec.ts:1284:48
+
+    Error Context: test-results/pane-scale--2043-关爱缩放下的拖拽坐标归一-小档：搜索浮窗拖-120px-→-视觉宽高各-120，不累积-tauri-mocked/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    120
+
+      1282 |     const after = await visualBox(float);
+      1283 |     expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    > 1284 |     expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+           |                                                ^
+      1285 |
+      1286 |     // 连续两次拖拽结果一致（不累积）：再拖 -60，应回退 60。
+      1287 |     await dragBy(page, "search-float-resize-se", -60, -60);
+        at /Users/mason/ToHighs/clairis-g1-2234/e2e/tauri/pane-scale.spec.ts:1284:48
+
+    Error Context: test-results/pane-scale--2043-关爱缩放下的拖拽坐标归一-小档：搜索浮窗拖-120px-→-视觉宽高各-120，不累积-tauri-mocked-retry1/error-context.md
+
+  2) [tauri-mocked] › e2e/tauri/pane-scale.spec.ts:1293:3 › #2043 关爱缩放下的拖拽坐标归一 › 大档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积 
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    120
+
+      1304 |     const after = await visualBox(float);
+      1305 |     expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    > 1306 |     expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+           |                                                ^
+      1307 |   });
+      1308 |
+      1309 |   test("小档：搜索浮窗标题栏 move 拖 +80px → 宽度不变、位置移动 ≈80", async ({
+        at /Users/mason/ToHighs/clairis-g1-2234/e2e/tauri/pane-scale.spec.ts:1306:48
+
+    Error Context: test-results/pane-scale--2043-关爱缩放下的拖拽坐标归一-大档：搜索浮窗拖-120px-→-视觉宽高各-120，不累积-tauri-mocked/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    120
+
+      1304 |     const after = await visualBox(float);
+      1305 |     expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    > 1306 |     expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+           |                                                ^
+      1307 |   });
+      1308 |
+      1309 |   test("小档：搜索浮窗标题栏 move 拖 +80px → 宽度不变、位置移动 ≈80", async ({
+        at /Users/mason/ToHighs/clairis-g1-2234/e2e/tauri/pane-scale.spec.ts:1306:48
+
+    Error Context: test-results/pane-scale--2043-关爱缩放下的拖拽坐标归一-大档：搜索浮窗拖-120px-→-视觉宽高各-120，不累积-tauri-mocked-retry1/error-context.md
+
+  2 failed
+    [tauri-mocked] › e2e/tauri/pane-scale.spec.ts:1269:3 › #2043 关爱缩放下的拖拽坐标归一 › 小档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积 
+    [tauri-mocked] › e2e/tauri/pane-scale.spec.ts:1293:3 › #2043 关爱缩放下的拖拽坐标归一 › 大档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积 
+  28 passed (46.1s)

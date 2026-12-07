@@ -1,0 +1,3 @@
+[drag-active] {"dropLine":{"connected":true,"opacity":"1","rect":{"x":60,"y":237.3,"w":2,"h":139.6}},"wrapCls":"cm-table-wrap cm-table-col-bar-dragging","wrapData":"1","bodyCls":"cm-table-bar-dragging"}
+[after-release-outside-window] {"dropLine":null,"wrapCls":"cm-table-wrap","wrapData":"1","bodyCls":""}
+[after-scroll] {"dropLine":null,"wrapCls":"cm-table-wrap","wrapData":"1","bodyCls":""}

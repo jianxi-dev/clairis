@@ -1,0 +1,46 @@
+{
+  "states": [
+    {
+      "state": "before-fix-dirty-dots",
+      "screenshot": ".artifacts/2226/00-before-fix-dirty-dots.png",
+      "assertion": "failed",
+      "recorded_at": "2026-12-07T06:21:54Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "after-fix-no-dots",
+      "screenshot": ".artifacts/2226/00-after-fix-no-dots.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:22:01Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "01-restored-no-dot",
+      "screenshot": "/Users/mason/ToHighs/clairis-g1-2226/.artifacts/2226/01-restored-no-dot.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:28:20Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-after-typing-dot",
+      "screenshot": "/Users/mason/ToHighs/clairis-g1-2226/.artifacts/2226/02-after-typing-dot.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:28:20Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-reopen-clean-again",
+      "screenshot": "/Users/mason/ToHighs/clairis-g1-2226/.artifacts/2226/04-reopen-clean-again.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:28:20Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-media-tabs-no-dot",
+      "screenshot": "/Users/mason/ToHighs/clairis-g1-2226/.artifacts/2226/03-media-tabs-no-dot.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:28:21Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

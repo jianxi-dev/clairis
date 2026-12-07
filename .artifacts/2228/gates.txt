@@ -1,0 +1,22 @@
+=== tsc ===
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+tsc_exit=0
+=== eslint ===
+
+✖ 65 problems (0 errors, 65 warnings)
+
+eslint_exit=0
+=== vitest ===
+
+ Test Files  221 passed (221)
+      Tests  2837 passed (2837)
+   Start at  14:16:04
+   Duration  32.67s (transform 13.79s, setup 16.04s, import 76.57s, tests 48.34s, environment 178.18s)
+
+=== playwright ===
+[1/5] e2e/list-depth3-enter-2228.spec.ts:66:1 › 第 3 层无序项行内回车：不劈行，新行标记在文字之前
+[2/5] e2e/list-depth3-enter-2228.spec.ts:94:1 › 第 3 层无序项行尾回车：续写同级新项（既有行为不变）
+[3/5] e2e/list-depth3-enter-2228.spec.ts:112:1 › 第 2 层无序项行内回车不劈行（防回归）
+[4/5] e2e/list-depth3-enter-2228.spec.ts:121:1 › 第 3 层有序项行内回车：编号递增且不劈行
+[5/5] e2e/list-depth3-enter-2228.spec.ts:132:1 › 第 3 层任务项行内回车：新项未勾选且不劈行
+  5 passed (6.3s)

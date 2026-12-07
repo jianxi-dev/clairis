@@ -1,0 +1,34 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+ RUN  v4.1.11 /Users/mason/ToHighs/clairis-g1-2226
+
+ ❯ src/__tests__/config/restoreCleanBackfill2226.test.ts (3 tests | 1 failed) 48ms
+     × 恢复回填后页签不带脏：markdown / video / pdf 三类都干净 44ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/__tests__/config/restoreCleanBackfill2226.test.ts > 恢复回填干净语义（#2226） > 恢复回填后页签不带脏：markdown / video / pdf 三类都干净
+AssertionError: expected true to be false // Object.is equality
+
+- Expected
++ Received
+
+- false
++ true
+
+ ❯ src/__tests__/config/restoreCleanBackfill2226.test.ts:116:38
+    114|       "/tmp/2226/report.pdf",
+    115|     ]) {
+    116|       expect(tabByPath(path)?.dirty).toBe(false);
+       |                                      ^
+    117|     }
+    118|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  13:54:01
+   Duration  1.29s (transform 476ms, setup 63ms, import 647ms, tests 48ms, environment 450ms)
+
