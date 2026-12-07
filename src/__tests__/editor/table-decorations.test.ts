@@ -314,6 +314,28 @@ describe("renderCellText 工具条补全 marks", () => {
     expect(renderCellText("<u>*i*</u>")).toBe("<u><em>i</em></u>");
   });
 
+  it("下划线样式面板的 <u style> 受控形状往返保留", () => {
+    expect(
+      roundTrip('<u style="text-decoration-style:dashed">hi</u>'),
+    ).toBe('<u style="text-decoration-style:dashed">hi</u>');
+    expect(
+      roundTrip(
+        '<u style="text-decoration-style:dashed;text-decoration-color:#ff0000">hi</u>',
+      ),
+    ).toBe(
+      '<u style="text-decoration-style:dashed;text-decoration-color:#ff0000">hi</u>',
+    );
+  });
+
+  it("非受控 style 的 <u> 不作为格式存活（字面转义往返）", () => {
+    expect(renderCellText('<u style="color:red">hi</u>')).not.toMatch(
+      /^<u /,
+    );
+    expect(roundTrip('<u style="color:red">hi</u>')).toBe(
+      '<u style="color:red">hi</u>',
+    );
+  });
+
   it("renders 8 色 mdb-color-* span", () => {
     for (const name of [
       "red",

@@ -52,6 +52,7 @@ import {
   sanitizeCellText,
   stripCellBackground,
   stripCellColor,
+  U_STYLE_PART_RE,
 } from "./cell-text";
 import { renderBlockDomWithHits } from "./block-dom";
 import {
@@ -1083,6 +1084,46 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     document.execCommand(cmd);
     onStage();
   };
+  // 下划线样式面板（正文 3.1 同款）：单元格是 contenteditable，patch 走 DOM
+  // 而不是 CM 事务——命中选区首层的 `<u>` 改写 style 属性，未命中则包裹选区。
+  const underlineRun = (
+    patch: { style?: string; color?: string } | "restore",
+  ): void => {
+    const current = window.getSelection();
+    if (!current || current.rangeCount === 0 || current.isCollapsed) return;
+    const range = current.getRangeAt(0);
+    const startEl =
+      range.startContainer instanceof HTMLElement
+        ? range.startContainer
+        : range.startContainer.parentElement;
+    const u = startEl?.closest("u");
+    if (u) {
+      if (patch === "restore") {
+        u.removeAttribute("style");
+      } else {
+        const parts = (u.getAttribute("style") ?? "")
+          .split(";")
+          .map((part) => part.trim())
+          .filter((part) => U_STYLE_PART_RE.test(part));
+        if (patch.style) parts.push(`text-decoration-style:${patch.style}`);
+        if (patch.color) parts.push(`text-decoration-color:${patch.color}`);
+        if (parts.length > 0) u.setAttribute("style", parts.join(";"));
+        else u.removeAttribute("style");
+      }
+    } else if (patch !== "restore") {
+      const wrapU = document.createElement("u");
+      const parts: string[] = [];
+      if (patch.style) parts.push(`text-decoration-style:${patch.style}`);
+      if (patch.color) parts.push(`text-decoration-color:${patch.color}`);
+      if (parts.length > 0) wrapU.setAttribute("style", parts.join(";"));
+      try {
+        range.surroundContents(wrapU);
+      } catch {
+        return;
+      }
+    }
+    onStage();
+  };
   const items = [
     { id: "format-bold", label: "加粗", icon: "bold" as const },
     { id: "format-italic", label: "斜体", icon: "italic" as const },
@@ -1129,6 +1170,8 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
       },
     },
     { x: rect.left + rect.width / 2, y: rect.top },
+    undefined,
+    { run: underlineRun },
   );
 }
 
@@ -3221,8 +3264,16 @@ class TableWidget extends WidgetType {
     }
 
     // 选区存在时浮出表格工具条（Quiet 式）：行内 mark 切换 + 整行/整列删除。
+    // 单元格文本编辑态不显示：编辑格的行内格式已由正文同款选区胶囊承担
+    // （selectionchange → openCellCapsule），两套工具条叠在同一格上会让旧条
+    // 盖住胶囊（2026-12-07 用户反馈①）。
     const selection = this.view ? getCellSelection(this.view) : null;
-    if (selection && selection.tableIndex === this.tableIndex && owner) {
+    if (
+      selection &&
+      selection.tableIndex === this.tableIndex &&
+      owner &&
+      !wrap.querySelector(".cm-table-cell-input")
+    ) {
       const rect = cellRect(selection);
       const isColumn =
         rect.minRow === -1 &&
