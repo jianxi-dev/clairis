@@ -183,7 +183,10 @@ pub static SURFACES: &[SurfaceSpec] = &[
         id: "capsules",
         default_file: "capsules.json",
         shape: SurfaceShape::Capsule,
-        merge: MergeStrategy::ById,
+        // DS-7：胶囊覆盖数组是全量清单（「只留三个按钮」），顺序即语义，
+        // 未列出的默认项不补回——与 reader-presets / care-scale / pane-modes
+        // 的「按 id 并入」不同，保持 ItemsReplace。
+        merge: MergeStrategy::ItemsReplace,
         unknown_policy: UnknownPolicy::Filter,
         reload: ReloadPolicy::Watcher,
         default_source: DefaultSource::Embedded,
@@ -1630,12 +1633,28 @@ fn merge_id_list_surface(
     }
 }
 
-/// 对象数组合并（capsules，#1551）：覆盖数组是**全量清单**——定义
-/// 有效集合与顺序（顺序即语义），未列出的默认项不补回（DS-1）。逐项按 `id`
-/// 与同 id 默认项深合并，`{id,label}` 这类部分项只改给出的字段；默认外的新项
-/// 须自带齐全字段并通过形状校验。未知 id 与非法项各聚合为一条告警；
+/// 对象数组合并：按 `spec.merge` 分两路。
+/// - `ById`（capsules 除外：reader-presets / care-scale / pane-modes）：覆盖按 id
+///   并入默认集合——未列出的默认 id 保留，覆盖项整体替换同 id 默认项（DS-9/10/11）。
+/// - `ItemsReplace`（capsules，#1551）：覆盖数组是**全量清单**——定义有效集合与
+///   顺序（顺序即语义），未列出的默认项不补回（DS-1）。
+/// 两路都逐项按 `id` 与同 id 默认项深合并，`{id,label}` 这类部分项只改给出的字段；
+/// 默认外的新项须自带齐全字段并通过形状校验。未知 id 与非法项各聚合为一条告警；
 /// 空 / 全非法回落完整默认。
 fn merge_object_list_surface(
+    spec: &SurfaceSpec,
+    defaults: &[Value],
+    over: Option<&[Value]>,
+) -> SurfaceLoad {
+    match spec.merge {
+        MergeStrategy::ById => merge_object_list_by_id(spec, defaults, over),
+        _ => merge_object_list_replace(spec, defaults, over),
+    }
+}
+
+/// `ItemsReplace` 语义（capsules）：覆盖数组定义有效集合与顺序，未列出的默认项
+/// 不补回（DS-1 / DS-7「只留三个按钮」）。
+fn merge_object_list_replace(
     spec: &SurfaceSpec,
     defaults: &[Value],
     over: Option<&[Value]>,
@@ -1677,6 +1696,10 @@ fn merge_object_list_surface(
         if !placed.insert(id.clone()) {
             continue;
         }
+        if spec.shape == SurfaceShape::PaneMode && pane_mode_partial_rejects(&partial) {
+            invalid.push(id);
+            continue;
+        }
         let is_known = known.contains(id.as_str());
         let base = if is_known {
             defaults
@@ -1689,71 +1712,7 @@ fn merge_object_list_surface(
             Some(default_item) => deep_merge(default_item, &partial),
             None => partial.clone(),
         };
-        // keybindings 的 `keys` 是作用域表：覆盖只写 `label` 时不得清空默认键位，
-        // 但只写 `keys.global` 时须整体替换该作用域表（不能与默认 local 键混用）。
-        if spec.shape == SurfaceShape::Keybinding {
-            let over_keys = partial.get("keys").and_then(|v| v.as_object());
-            if let Some(over_keys) = over_keys {
-                let default_keys = base
-                    .and_then(|item| item.get("keys"))
-                    .and_then(|v| v.as_object())
-                    .cloned()
-                    .unwrap_or_default();
-                let mut next_keys = default_keys.clone();
-                for (scope, value) in over_keys {
-                    match value {
-                        Value::Null => {
-                            next_keys.remove(scope);
-                        }
-                        Value::String(_) => {
-                            next_keys.insert(scope.clone(), value.clone());
-                        }
-                        _ => {}
-                    }
-                }
-                if !next_keys.is_empty() {
-                    merged["keys"] = Value::Object(next_keys);
-                }
-            }
-        }
-        // hardcore 的 revealMs=0 只可能来自覆盖显式写入（默认 3000 不会被深合并
-        // 成 0）；在深合并前对部分项判定，避免默认值掩盖越界写入。
-        if spec.shape == SurfaceShape::PaneMode
-            && partial.get("id").and_then(|v| v.as_str()) == Some(PANE_MODE_REVEAL_DISABLED_ID)
-            && partial.get("revealMs").and_then(|v| v.as_u64()) == Some(0)
-        {
-            invalid.push(
-                partial
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("(缺 id)")
-                    .to_string(),
-            );
-            continue;
-        }
-        let ok = match spec.shape {
-            SurfaceShape::Capsule => validate_capsule_item(&merged).is_some(),
-            SurfaceShape::ReaderPreset => match validate_reader_preset(&merged) {
-                // 宽度按步长归整后写回有效集合（1273 → 1280），展示与存储同源。
-                Some(preset) => {
-                    merged["width"] = serde_json::json!(preset.width);
-                    true
-                }
-                None => false,
-            },
-            SurfaceShape::CareScale => match validate_care_scale(&merged) {
-                // 倍率按步长归整后写回有效集合（1.32 → 1.30），展示与存储同源。
-                Some(item) => {
-                    merged["scale"] = serde_json::json!(item.scale);
-                    true
-                }
-                None => false,
-            },
-            SurfaceShape::PaneMode => validate_pane_mode(&merged).is_some(),
-            SurfaceShape::Keybinding => validate_keybinding_item(&merged).is_some(),
-            SurfaceShape::NewDoc => validate_new_doc(&merged).is_some(),
-            _ => false,
-        };
+        let ok = validate_object_list_item(spec, &mut merged);
         if !ok {
             if is_known {
                 invalid.push(id);
@@ -1787,6 +1746,125 @@ fn merge_object_list_surface(
         items: out,
         warnings,
     }
+}
+
+/// `ById` 语义（reader-presets / care-scale / pane-modes）：有效集合 = 默认全量
+/// ∪ 覆盖，覆盖项按 id 整体替换同 id 默认项；未列出的默认 id 保留（DS-9/10/11）。
+/// 顺序 = 默认顺序，新 id 追加在末尾。未知 id 与非法项各聚合为一条告警；
+/// 空 / 全非法回落完整默认。
+fn merge_object_list_by_id(
+    spec: &SurfaceSpec,
+    defaults: &[Value],
+    over: Option<&[Value]>,
+) -> SurfaceLoad {
+    let fallback = || SurfaceLoad {
+        id: spec.id.to_string(),
+        items: defaults.to_vec(),
+        warnings: Vec::new(),
+    };
+    let Some(list) = over else {
+        return fallback();
+    };
+    if list.is_empty() {
+        return fallback();
+    }
+    let mut out: Vec<Value> = defaults.to_vec();
+    let mut unknown: Vec<String> = Vec::new();
+    let mut invalid: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for entry in list {
+        let partial = match entry {
+            Value::Object(_) => entry.clone(),
+            _ => {
+                invalid.push("(非对象)".into());
+                continue;
+            }
+        };
+        let id = match partial.get("id").and_then(|v| v.as_str()) {
+            Some(id) => id.to_string(),
+            None => {
+                invalid.push("(缺 id)".into());
+                continue;
+            }
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if spec.shape == SurfaceShape::PaneMode && pane_mode_partial_rejects(&partial) {
+            invalid.push(id);
+            continue;
+        }
+        let base = defaults
+            .iter()
+            .find(|item| item.get("id").and_then(|v| v.as_str()) == Some(id.as_str()));
+        let mut merged = match base {
+            Some(default_item) => deep_merge(default_item, &partial),
+            None => partial.clone(),
+        };
+        if validate_object_list_item(spec, &mut merged) {
+            match out
+                .iter_mut()
+                .find(|item| item.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
+            {
+                Some(slot) => *slot = merged,
+                None => out.push(merged),
+            }
+        } else {
+            if base.is_some() {
+                invalid.push(id);
+            } else if !unknown.contains(&id) {
+                unknown.push(id);
+            }
+        }
+    }
+    let mut warnings = Vec::new();
+    if !unknown.is_empty() {
+        warnings.push(format!("未知动作 id: {}", unknown.join(", ")));
+    }
+    if !invalid.is_empty() {
+        warnings.push(format!(
+            "非法动作项已过滤（{}）: {}",
+            spec.id,
+            invalid.join(", ")
+        ));
+    }
+    SurfaceLoad {
+        id: spec.id.to_string(),
+        items: out,
+        warnings,
+    }
+}
+
+/// 形状校验 + 归整回写（宽度 / 倍率按步长归整后写回有效集合，展示与存储同源）。
+fn validate_object_list_item(spec: &SurfaceSpec, merged: &mut Value) -> bool {
+    match spec.shape {
+        SurfaceShape::Capsule => validate_capsule_item(merged).is_some(),
+        SurfaceShape::ReaderPreset => match validate_reader_preset(merged) {
+            Some(preset) => {
+                merged["width"] = serde_json::json!(preset.width);
+                true
+            }
+            None => false,
+        },
+        SurfaceShape::CareScale => match validate_care_scale(merged) {
+            Some(item) => {
+                merged["scale"] = serde_json::json!(item.scale);
+                true
+            }
+            None => false,
+        },
+        SurfaceShape::PaneMode => validate_pane_mode(merged).is_some(),
+        SurfaceShape::Keybinding => validate_keybinding_item(merged).is_some(),
+        SurfaceShape::NewDoc => validate_new_doc(merged).is_some(),
+        _ => false,
+    }
+}
+
+/// hardcore 的 `revealMs=0` 只可能来自覆盖显式写入（默认 3000 不会被深合并成 0）；
+/// 在深合并前对部分项判定，避免默认值掩盖越界写入（DS-11）。
+fn pane_mode_partial_rejects(partial: &Value) -> bool {
+    partial.get("id").and_then(|v| v.as_str()) == Some(PANE_MODE_REVEAL_DISABLED_ID)
+        && partial.get("revealMs").and_then(|v| v.as_u64()) == Some(0)
 }
 
 /// 键位面合并（DS-12）：**按 id 并入**——覆盖只改给出的项，未列出的默认项
@@ -3384,12 +3462,13 @@ mod tests {
             ]}"#,
         );
         let loaded = load_surface(rp_spec(), dir.path());
+        // DS-9：按 id 并入——越界 bad 被过滤，未列出的默认套保留。
         let labels: Vec<&str> = loaded
             .items
             .iter()
             .filter_map(|i| i["label"].as_str())
             .collect();
-        assert_eq!(labels, vec!["超宽"], "整体替换 + 越界项过滤");
+        assert_eq!(labels, vec!["紧凑", "标准", "超宽"], "越界项过滤，未列出默认套保留");
         assert_eq!(loaded.warnings.len(), 1, "聚合一条告警");
         assert!(
             loaded.warnings[0].contains("bad"),
@@ -3406,11 +3485,33 @@ mod tests {
             r#"{"items":[{"id":"compact","label":"紧凑","fontSize":15,"width":1273,"skin":"paper"}]}"#,
         );
         let loaded = load_surface(rp_spec(), dir.path());
-        assert_eq!(loaded.items.len(), 1);
+        assert_eq!(loaded.items.len(), 3, "按 id 并入，未列出的默认套保留");
         assert_eq!(
             loaded.items[0]["width"],
             json!(1280),
             "1273 → 最近步长 1280"
+        );
+    }
+
+    #[test]
+    fn reader_presets_旧两档覆盖不掩蔽第三套() {
+        // DS-9：按 id 并入——历史覆盖只列两套时，第三套默认不得消失。
+        let dir = temp_base("rp_union");
+        write_rp_user(
+            dir.path(),
+            r#"{"items":[
+                {"id":"compact","label":"紧凑","fontSize":15,"width":960,"skin":"paper"},
+                {"id":"standard","label":"标准","fontSize":17,"width":1080,"skin":"paper"}
+            ]}"#,
+        );
+        let loaded = load_surface(rp_spec(), dir.path());
+        assert_eq!(loaded.items.len(), 3, "旧两档覆盖不得掩蔽宽屏");
+        assert!(
+            loaded
+                .items
+                .iter()
+                .any(|i| i["id"] == json!("wide")),
+            "宽屏必须在有效集合"
         );
     }
 
@@ -3460,8 +3561,43 @@ mod tests {
             r#"{"items":[{"id":"large","label":"大","scale":1.32}]}"#,
         );
         let loaded = load_surface(cs_spec(), dir.path());
-        assert_eq!(loaded.items.len(), 1);
-        assert_eq!(loaded.items[0]["scale"], json!(1.3), "1.32 → 最近步长 1.30");
+        // DS-10：按 id 并入——只改 large 不清空其余三档。
+        assert_eq!(loaded.items.len(), 4, "按 id 并入，未列出的默认档保留");
+        let large = loaded
+            .items
+            .iter()
+            .find(|i| i["id"] == json!("large"))
+            .expect("large 必在有效集合");
+        assert_eq!(large["scale"], json!(1.3), "1.32 → 最近步长 1.30");
+    }
+
+    #[test]
+    fn care_scale_旧三档覆盖不掩蔽新档() {
+        // #2251 根因回归：迁移前用户覆盖只有三档（无 xlarge），旧实现把覆盖
+        // 当全量清单 → xlarge 永久消失。DS-10 要求按 id 并入：默认四档 ∪ 覆盖。
+        let dir = temp_base("cs_union");
+        write_cs_user(
+            dir.path(),
+            r#"{"items":[
+                {"id":"small","label":"小","scale":0.9},
+                {"id":"medium","label":"中","scale":1.0},
+                {"id":"large","label":"大","scale":1.2}
+            ]}"#,
+        );
+        let loaded = load_surface(cs_spec(), dir.path());
+        assert_eq!(loaded.items.len(), 4, "旧三档覆盖不得掩蔽新增 xlarge");
+        let pick = |id: &str| -> Value {
+            loaded
+                .items
+                .iter()
+                .find(|i| i["id"] == json!(id))
+                .map(|i| i["scale"].clone())
+                .unwrap_or_else(|| panic!("缺档 {id}"))
+        };
+        assert_eq!(pick("small"), json!(0.9));
+        assert_eq!(pick("medium"), json!(1.0));
+        assert_eq!(pick("large"), json!(1.2));
+        assert_eq!(pick("xlarge"), json!(1.4), "新增「超大」档必须可见");
     }
 
     #[test]
@@ -3475,12 +3611,19 @@ mod tests {
             ]}"#,
         );
         let loaded = load_surface(cs_spec(), dir.path());
+        // DS-10：按 id 并入——越界 large 被拒绝后保留默认 1.2，未列出的默认档保留。
         let ids: Vec<&str> = loaded
             .items
             .iter()
             .filter_map(|i| i["id"].as_str())
             .collect();
-        assert_eq!(ids, vec!["small"], "越界项过滤，合法项保留");
+        assert_eq!(ids, vec!["small", "medium", "large", "xlarge"]);
+        let large = loaded
+            .items
+            .iter()
+            .find(|i| i["id"] == json!("large"))
+            .unwrap();
+        assert_eq!(large["scale"], json!(1.2), "越界覆盖被拒，保留默认值");
         assert_eq!(loaded.warnings.len(), 1, "聚合一条告警");
         assert!(
             loaded.warnings[0].contains("large"),
@@ -3627,12 +3770,14 @@ mod tests {
             ]}"#,
         );
         let loaded = load_surface(pm_spec(), dir.path());
+        // DS-11：按 id 并入——三条越界覆盖项被过滤，未列出的默认档保留，
+        // 合法新档 large 并入。
         let ids: Vec<&str> = loaded
             .items
             .iter()
             .filter_map(|i| i["id"].as_str())
             .collect();
-        assert_eq!(ids, vec!["large"], "三条越界项过滤，合法新档保留");
+        assert_eq!(ids, vec!["simple", "standard", "hardcore", "large"]);
         assert_eq!(loaded.warnings.len(), 1, "聚合一条告警");
         for id in ["simple", "standard", "hardcore"] {
             assert!(
@@ -3641,6 +3786,28 @@ mod tests {
                 loaded.warnings
             );
         }
+    }
+
+    #[test]
+    fn pane_modes_旧两档覆盖不掩蔽第三档() {
+        // DS-11：按 id 并入——历史覆盖只列两套时，第三套默认不得消失。
+        let dir = temp_base("pm_union");
+        write_pm_user(
+            dir.path(),
+            r#"{"items":[
+                {"id":"simple","label":"简易","hotzonePx":16,"revealMs":0,"hintLinePx":0},
+                {"id":"standard","label":"常规","hotzonePx":16,"revealMs":0,"hintLinePx":0}
+            ]}"#,
+        );
+        let loaded = load_surface(pm_spec(), dir.path());
+        assert_eq!(loaded.items.len(), 3, "旧两档覆盖不得掩蔽 hardcore");
+        assert!(
+            loaded
+                .items
+                .iter()
+                .any(|i| i["id"] == json!("hardcore")),
+            "hardcore 必须在有效集合"
+        );
     }
 
     #[test]
@@ -3770,11 +3937,12 @@ mod tests {
     /// 手改表值不会带动它，漂移即红）。
     fn legacy_merge_for_shape(shape: SurfaceShape) -> &'static str {
         match shape {
-            SurfaceShape::Toolbar | SurfaceShape::NewDoc => "items-replace",
+            SurfaceShape::Toolbar | SurfaceShape::NewDoc | SurfaceShape::Capsule => {
+                "items-replace"
+            }
             SurfaceShape::Menu => "by-group",
             SurfaceShape::Icon => "object-merge",
-            SurfaceShape::Capsule
-            | SurfaceShape::ReaderPreset
+            SurfaceShape::ReaderPreset
             | SurfaceShape::CareScale
             | SurfaceShape::PaneMode
             | SurfaceShape::Keybinding => "by-id",
@@ -3920,7 +4088,7 @@ mod tests {
     }
 
     #[test]
-    fn 对账_by_id_胶囊覆盖按id深合并且清单即集合() {
+    fn 对账_胶囊覆盖按id深合并且清单即集合() {
         let dir = temp_base("merge_meta_capsule");
         let base = dir.path();
         let defaults = materialize(capsules_spec(), base);
@@ -3931,7 +4099,7 @@ mod tests {
             .clone();
         write_capsules_user(base, r#"{"items":[{"id":"format-bold","label":"粗体"}]}"#);
         let loaded = load_surface(capsules_spec(), base);
-        assert_eq!(capsules_spec().merge.as_str(), "by-id");
+        assert_eq!(capsules_spec().merge.as_str(), "items-replace");
         assert_eq!(loaded.items.len(), 1, "覆盖清单即有效集合，未列项不补回");
         let bold = &loaded.items[0];
         assert_eq!(bold.get("label").and_then(|v| v.as_str()), Some("粗体"));

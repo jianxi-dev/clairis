@@ -1396,3 +1396,42 @@ test.describe("#2043 关爱缩放下的拖拽坐标归一", () => {
     expect(Math.abs(after.x - before.x + 100)).toBeLessThanOrEqual(6);
   });
 });
+
+// ── #2251：旧三档用户覆盖不得掩蔽新增「超大」档 ─────────────────────
+// 真实后端按 id 并入（DS-10）：覆盖只列三档时，未列出的 xlarge 由默认补回。
+// mock 用 __biaoyue_care_scale_partial__ 模拟该并集，锁定设置页可见 4 档。
+test("#2251 旧三档覆盖下设置页仍显示四档（含超大）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_care_scale_partial__ = true;
+      window.__biaoyue_care_scale__ = [
+        { id: "small", label: "小", scale: 0.9 },
+        { id: "medium", label: "中", scale: 1.0 },
+        { id: "large", label: "大", scale: 1.2 }
+      ];`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', {
+    state: "attached",
+    timeout: 15000,
+  });
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_openFile__("/tmp/care-scale/doc.md", "# 标题\n\n正文。", "doc.md");
+    w.__biaoyue_store__?.getState?.().setScene("settings");
+  });
+  await page.locator('[data-settings-nav="reading"]').click();
+  await expect(page.locator('[data-testid="pane-scale-medium"]')).toBeVisible({
+    timeout: 5000,
+  });
+  const ids = await page
+    .locator('[data-testid^="pane-scale-"]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute("data-testid")));
+  expect(ids).toEqual([
+    "pane-scale-small",
+    "pane-scale-medium",
+    "pane-scale-large",
+    "pane-scale-xlarge",
+  ]);
+  await shot(page, "2251-four-scales");
+});

@@ -181,9 +181,21 @@ function careScaleItems() {
   // load_surfaces 返回默认四档，故此处返回默认（而非空）。
   if (window.__biaoyue_care_scale_items_null__) return cloneJson(DEFAULT_CARE_SCALE);
   var override = window.__biaoyue_care_scale__;
-  return Array.isArray(override)
-    ? cloneJson(override)
-    : cloneJson(DEFAULT_CARE_SCALE);
+  if (Array.isArray(override)) {
+    // __biaoyue_care_scale_partial__ = true 模拟真实后端的「按 id 并入」：
+    // 覆盖数组只列部分 id 时，未列出的默认档由后端补回（#2251）。
+    if (window.__biaoyue_care_scale_partial__) {
+      var merged = cloneJson(DEFAULT_CARE_SCALE);
+      override.forEach(function (item) {
+        var slot = merged.find(function (d) { return d.id === item.id; });
+        if (slot) Object.assign(slot, item);
+        else merged.push(item);
+      });
+      return merged;
+    }
+    return cloneJson(override);
+  }
+  return cloneJson(DEFAULT_CARE_SCALE);
 }
 
 var DEFAULT_PANE_MODES = [
