@@ -5,7 +5,6 @@
  * 不另起浮层。按钮在 pointerdown 阻止默认行为，避免点击时丢失编辑器选区。
  */
 import { iconSvg, type IconName } from "../../ui/icons";
-import { menuShortcut } from "../../lib/menu-shortcuts";
 import { createColorRow, type ColorSwatch } from "./color-palette";
 
 export interface CapsuleItem {
@@ -80,9 +79,6 @@ export function createCapsuleToolbar(
     btn.setAttribute("aria-label", item.label);
     if (item.active) btn.classList.add("is-active");
     btn.innerHTML = iconSvg(item.icon, 16);
-    const kbd = node("span", "cm-menu-kbd");
-    kbd.textContent = menuShortcut(item.id, item.label);
-    btn.appendChild(kbd);
     btn.addEventListener("pointerdown", (e) => e.preventDefault());
     btn.addEventListener("click", (e) => {
       e.preventDefault();

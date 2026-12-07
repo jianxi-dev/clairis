@@ -154,6 +154,11 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   text-align: right;
 }
 
+/* 预览侧下划线与文字留出空隙（与编辑端 .cm-underline 同一 offset）。 */
+.preview-content u {
+  text-underline-offset: 0.15em;
+}
+
 .preview-content .layout-align-justify {
   text-align: justify;
 }

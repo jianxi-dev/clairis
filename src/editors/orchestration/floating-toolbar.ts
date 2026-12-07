@@ -897,18 +897,19 @@ export function floatingToolbar(allowCapsule = false) {
       let openFrom = -1;
       let openTo = -1;
       let attrs = "";
-      let inner = "";
       {
         const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
         let m: RegExpExecArray | null;
         while ((m = scan.exec(text)) !== null) {
           const from = m.index;
           const to = from + m[0].length;
-          if (from <= sel.from && to >= sel.to) {
+          // 命中放宽为「选区起点在 u 区间内」：用户重选已有下划线文字时选区
+          // 常常越过开/闭标签边界，按包含判会静默 miss（线型/颜色/恢复默认
+          // 全部无响应，2026-12-07 反馈③）。
+          if (from <= sel.from && sel.from < to && sel.from < sel.to) {
             openFrom = from;
             openTo = to;
             attrs = m[1];
-            inner = m[2];
             break;
           }
         }
