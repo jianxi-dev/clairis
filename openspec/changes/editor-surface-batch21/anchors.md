@@ -1,6 +1,6 @@
 # 验收锚点 — editor-surface-batch21
 
-锚点来源：用户 2026-12-07 反馈（spec issue #2225）+ 一手证据 `.artifacts/feedback-2026-12-07/*.md`（8 张截图结构化描述）；design.md D1–D8 与「数据面」。R-1…R-9 对应 tasks.md 1.1–6.1。无原型 → 不生成 baseline/*.png，只生成 conformance.json + lock。
+锚点来源：用户 2026-12-07 反馈（spec issue #2225）+ 一手证据 `.artifacts/feedback-2026-12-07/*.md`（8 张截图结构化描述）；design.md D1–D9 与「数据面」。R-1…R-10 对应 tasks.md 1.1–6.1。无原型 → 不生成 baseline/*.png，只生成 conformance.json + lock。
 
 ## R-1 A1 恢复回填干净语义（重启蓝点修复）
 
@@ -58,8 +58,8 @@
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-8.1 | exact | care-scale 默认集合项数 | 4 | #2225 反馈10 / DS-10 |
-| A-8.2 | exact | 新档 xlarge 的 scale | 1.5 | #2225 反馈10 / design D8 |
-| A-8.3 | state-machine | 选中「超大」→ --pane-scale-factor = 1.5、白名单容器 zoom = 1.5 | 选中→1.5 | #2225 反馈10 / DS-10 |
+| A-8.2 | exact | 新档 xlarge 的 scale | 1.4 | #2225 反馈10 / design D8 |
+| A-8.3 | state-machine | 选中「超大」→ --pane-scale-factor = 1.4、白名单容器 zoom = 1.4 | 选中→1.4 | #2225 反馈10 / DS-10 |
 | A-8.4 | exact | patch_data_surface {"items":null} 后有效集合项数 | 4 | #2225 反馈10 / DS-10 |
 | A-8.5 | exact | config.rs paneScale 枚举含 xlarge | 1 | #2225 反馈10 / design 数据面 |
 
@@ -70,3 +70,10 @@
 | A-9.1 | exact | scripts/verify.sh 退出码 | 0 | design D8 / 仓库约束 |
 | A-9.2 | exact | 相关 e2e 通过数下限 | 1 | #2225 验证段 |
 | A-9.3 | exact | 真机走查清单覆盖条目数 | 6 | #2225 验证段 / design D2 |
+
+## R-10 G1 最大化按钮与首页签间拖动浮层抑制
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-10.1 | exact | 最大化按钮与第一个页签名称之间区域按住拖动后浮层节点数 | 0 | #2225 反馈9 / 一手证据 最大化按钮右侧按住拖动浮层.md |
+| A-10.2 | state-machine | 真机复现定位触发链（页签拖拽误判 / 窗格浮动入口），页签拖拽与窗口移动不受影响 | 复现→定位触发链 | #2225 反馈9 / design D9 |

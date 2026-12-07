@@ -21,6 +21,14 @@
   - **数据面**: 无
   - **视觉锚点**: 一手观察:截图#2（右缘细线）
 
+- [ ] 1.3 G1 最大化按钮与首页签间拖动浮层抑制
+  - 在最大化按钮与第一个页签名称之间的区域按住拖动时 SHALL NOT 出现任何浮层（用户原话：「按住最大化按钮和第一文件名称间位置拖动，出现浮层没有意义，是异常情况，不要出现浮层」）
+  - 页签本身的拖拽与窗口移动行为 SHALL 不受影响
+  - G1 先真机复现定位触发链（区分页签拖拽误判 / 窗格浮动入口）再修根因
+  - e2e：该区域拖动后浮层节点数 = 0
+  - **数据面**: 无
+  - **视觉锚点**: 一手观察:截图#9（最大化按钮右侧按住拖动浮层）
+
 ## 2. 列表编辑
 
 - [ ] 2.1 B1 第 3 层无序列表回车修复
@@ -65,16 +73,16 @@
 ## 5. 关爱模式
 
 - [ ] 5.1 E1 关爱模式新增「超大」档
-  - 关爱模式 SHALL 提供比「大」更大的一档「超大」（默认 scale 1.5）；选中后界面 chrome SHALL 放大到 1.5；档位值 SHALL 可在设置中改
-  - `care-scale.default.json` 新增 `{id:"xlarge",label:"超大",scale:1.5}`；`config.rs` `paneScale` 枚举加 `xlarge`；`useConfig.ts` 校验与 `types/index.ts` 联合同步；`SettingsView.tsx` 档位 id 与类型同步；`surfaces.rs` 默认档测试改四档
-  - e2e：设置列出 4 档；选中「超大」后 `--pane-scale-factor` = 1.5、白名单容器 `zoom` = 1.5；`patch_data_surface {"items":null}` 回落 4 档
+  - 关爱模式 SHALL 提供比「大」更大的一档「超大」（默认 scale 1.4）；选中后界面 chrome SHALL 放大到 1.4；档位值 SHALL 可在设置中改
+  - `care-scale.default.json` 新增 `{id:"xlarge",label:"超大",scale:1.4}`；`config.rs` `paneScale` 枚举加 `xlarge`；`useConfig.ts` 校验与 `types/index.ts` 联合同步；`SettingsView.tsx` 档位 id 与类型同步；`surfaces.rs` 默认档测试改四档
+  - e2e：设置列出 4 档；选中「超大」后 `--pane-scale-factor` = 1.4、白名单容器 `zoom` = 1.4；`patch_data_surface {"items":null}` 回落 4 档
   - **数据面**: 规格,存储,校验,桥接,消费,回滚
   - **视觉锚点**: design-system:§4.1
 
 ## 6. 验证
 
-- [ ] 6.1 F1 全量验证
-  - `bash scripts/verify.sh` SHALL 全绿；相关 e2e（细线 / 蓝点 / 三层列表 / 大纲三项 / 标注菜单 / 关爱档）SHALL 通过
-  - 真机（`npm run tauri dev`）走查清单：右缘细线、重启蓝点、三层续写、大纲高度 / 指示条 / 分层、标注标题点击、关爱「超大」档逐项手点
+- [ ] 6.1 F1 全量验证（Blocked by 1.1, 1.2, 1.3, 2.1, 3.1, 3.2, 3.3, 4.1, 5.1）
+  - `bash scripts/verify.sh` SHALL 全绿；相关 e2e（细线 / 蓝点 / 三层列表 / 大纲三项 / 标注菜单 / 关爱档 / 拖拽区浮层）SHALL 通过
+  - 真机（`npm run tauri dev`）走查清单：右缘细线、重启蓝点、三层续写、大纲高度 / 指示条 / 分层、标注标题点击、关爱「超大」档、最大化按钮与首页签间拖动无浮层，逐项手点
   - 平台差异项（WKWebView 特有行为）e2e 只作防退化守卫，交付说明写明「需真机确认」
   - **数据面**: 无

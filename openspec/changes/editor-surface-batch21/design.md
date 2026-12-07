@@ -61,9 +61,16 @@
 ### D8 关爱模式新增「超大」档（反馈 10，Q-3）
 
 - **现状**：`care-scale.default.json` 三档（small 0.9 / medium 1.0 / large 1.2）；边界 [0.8, 1.5] 步长 0.05（`surfaces.rs:376-379`、`loader` 归整）；档位 id 两处硬编码（`useConfig.ts:765-769`、`SettingsView.tsx:1366`，类型 `"small"|"medium"|"large"`）；`types/index.ts:166` `paneScale?` 同联合。
-- **修复方向**：默认集合新增 `{id:"xlarge", label:"超大", scale:1.5}`（Q-3 默认 1.5，用户可改）；同步 `care-scale.default.json`、`useConfig.ts` 校验、`SettingsView.tsx` 类型、`types/index.ts` 联合、`surfaces.rs` 默认档测试。数据面改动，走六栏表（见下）。
-- **验收**：关爱模式可选「超大」档；选中后界面 chrome 放大到 1.5；档位值可在设置中改。
+- **修复方向**：默认集合新增 `{id:"xlarge", label:"超大", scale:1.4}`（Q-3 用户确认为 1.4，可改；1.4 在 [0.8, 1.5] 内且为 0.05 步长整值，无边界变更）；同步 `care-scale.default.json`、`useConfig.ts` 校验、`SettingsView.tsx` 类型、`types/index.ts` 联合、`surfaces.rs` 默认档测试。数据面改动，走六栏表（见下）。
+- **验收**：关爱模式可选「超大」档；选中后界面 chrome 放大到 1.4；档位值可在设置中改。
 - **视觉锚点**：`design-system:§4.1`
+
+### D9 窗口拖拽区浮层抑制（反馈 9，Q-2 转立票）
+
+- **根因假设**：最大化按钮（原生红黄绿灯簇）与第一个页签名称之间的区域是格头留白，`PaneTreeView.tsx` 的 `onHeaderPointerDown`（`:350-361`）把「非 button / 非 `[data-tab-id]` / 非 input / select / a」的格头留白一律交给 `startPaneDrag`（`usePaneDragController.ts:138`）——该区域按下移动超过 4px 阈值即进入格拖拽态并渲染落区浮层（`PaneDropIndicators`，`:65-124`，`pane-drop-overlay` / `pane-root-drop`）。用户在该区域按住拖动看到浮层，属格拖拽误判：此处 SHALL NOT 产生任何浮层。需真机复现定位触发链（区分页签拖拽误判 / 窗格浮动入口）后修根因。
+- **修复方向**：最大化按钮与第一个页签之间的区域 SHALL NOT 产生任何浮层；页签本身的拖拽与窗口移动行为 SHALL 不受影响。候选：把该区域排除出格拖拽入口（同 `onHeaderPointerDown` 的 `closest` 豁免口径），或让 `window-controls-reserve` 保留区及其右侧到首个页签之间的留白不进入 `startPaneDrag`。
+- **验收**：该区域按住拖动后浮层节点数 = 0；页签拖拽换位与窗口移动仍可用。
+- **视觉锚点**：`一手观察:截图#9（最大化按钮右侧按住拖动浮层）`
 
 ## 数据面
 
@@ -71,8 +78,8 @@
 
 | 落点 | 位置 | 载体 / 符号 | 判据 |
 |---|---|---|---|
-| 规格 | design-system:§4.1 | DS-10 `care-scale` | 默认集合由三档扩为四档（新增 超大 1.5）；边界/步长不变 |
-| 存储 | `src-tauri/src/resources/care-scale.default.json` | `care-scale.default.json` | 默认集合含 4 项，新档 `{id:"xlarge",label:"超大",scale:1.5}` |
+| 规格 | design-system:§4.1 | DS-10 `care-scale` | 默认集合由三档扩为四档（新增 超大 1.4）；边界/步长不变 |
+| 存储 | `src-tauri/src/resources/care-scale.default.json` | `care-scale.default.json` | 默认集合含 4 项，新档 `{id:"xlarge",label:"超大",scale:1.4}` |
 | 校验 | `src-tauri/src/surfaces.rs` | `validate_care_scale` | 新档 id/scale 合法；越界仍过滤并告警；默认档测试同步 |
 | 桥接 | `src/hooks/useConfig.ts` | `paneScale` | 选中 id 联合含 `xlarge`；非法 id 回落 `medium` |
 | 消费 | `src/components/SettingsView.tsx` | `choosePaneScale` / `careScaleItems` | 设置列出 4 档；选中写 `paneScale` 并 `applyPaneScale` |
@@ -80,14 +87,15 @@
 
 ## Risks / Trade-offs
 
-- [右缘细线/三层列表/标注菜单需真机] → 三项先 `npm run tauri dev` 复现定位再修；e2e 只作防退化守卫，交付说明写明「需真机确认」。
+- [右缘细线/三层列表/标注菜单/拖拽区浮层需真机] → 四项先 `npm run tauri dev` 复现定位再修；e2e 只作防退化守卫，交付说明写明「需真机确认」。
 - [恢复蓝点与 #2078 协同] → 与 #2078 同链路不同根因，G0-POST 拆票时标注协同关系，避免各修一处。
-- [关爱加档 Q-3 未确认] → 按默认 1.5 落地；用户回复改动则走 delta 修订（不阻塞本 change 其余条目）。
+- [关爱加档 Q-3 已确认 1.4] → 按 1.4 落地；1.4 在 [0.8, 1.5] 内且为 0.05 步长整值，无边界变更。
 - [大纲三项同文件] → D4/D5/D6 同改 `OutlineMenu.tsx` + `editor.css`，G0-POST 拆票标注同文件冲突，串行（Blocked by 链）。
 - [指示条换算影响既有 e2e] → 同步修订既有大纲拖拽 e2e 的间距断言。
+- [拖拽区浮层与页签拖拽/窗口移动互斥] → D9 抑制该区域浮层时不得破坏页签拖拽换位与窗口移动；真机复现先区分页签拖拽误判 / 窗格浮动入口，再动豁免口径。
 
 ## Open Questions
 
-- Q-1 areplayer 指代（暂缓，见 proposal Out of Scope）。
-- Q-2 最大化浮层截图意图（暂缓）。
-- Q-3 关爱新档 scale 值（默认 1.5，用户可改）。
+- Q-1 areplayer 指代（已澄清为记错：现状即 ArtPlayer，无需改动，见 proposal Out of Scope）。
+- Q-2 最大化浮层截图意图（已澄清为真实缺陷，转任务 1.3 / D9）。
+- Q-3 关爱新档 scale 值（已确认 1.4，用户可改）。

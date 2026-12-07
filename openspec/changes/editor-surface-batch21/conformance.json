@@ -170,14 +170,14 @@
           "id": "A-8.2",
           "claim": "新档 xlarge 的 scale",
           "kind": "exact",
-          "assert": "1.5",
+          "assert": "1.4",
           "source": "#2225 反馈10 / design D8"
         },
         {
           "id": "A-8.3",
-          "claim": "选中「超大」→ --pane-scale-factor = 1.5、白名单容器 zoom = 1.5",
+          "claim": "选中「超大」→ --pane-scale-factor = 1.4、白名单容器 zoom = 1.4",
           "kind": "state-machine",
-          "assert": "选中→1.5",
+          "assert": "选中→1.4",
           "source": "#2225 反馈10 / DS-10"
         },
         {
@@ -220,6 +220,26 @@
           "kind": "exact",
           "assert": "6",
           "source": "#2225 验证段 / design D2"
+        }
+      ]
+    },
+    {
+      "id": "R-10",
+      "text": "G1 最大化按钮与首页签间拖动浮层抑制",
+      "anchors": [
+        {
+          "id": "A-10.1",
+          "claim": "最大化按钮与第一个页签名称之间区域按住拖动后浮层节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2225 反馈9 / 一手证据 最大化按钮右侧按住拖动浮层.md"
+        },
+        {
+          "id": "A-10.2",
+          "claim": "真机复现定位触发链（页签拖拽误判 / 窗格浮动入口），页签拖拽与窗口移动不受影响",
+          "kind": "state-machine",
+          "assert": "复现→定位触发链",
+          "source": "#2225 反馈9 / design D9"
         }
       ]
     }
