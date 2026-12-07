@@ -15,7 +15,7 @@ import { fencedCodeRanges } from "./code";
 export const boldRegex = /\*\*(.+?)\*\*/g;
 export const italicRegex = /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)|_(.+?)_/g;
 export const strikeRegex = /~~(.+?)~~/g;
-export const underlineRegex = /<u>([^<]+?)<\/u>/g;
+export const underlineRegex = /<u([^>]*)>([^<]+?)<\/u>/g;
 
 // span 内容里可能再嵌一层 `<u>…</u>`；旧的 `[^<]+?` 会直接拒绝，导致整段
 // span 匹配失败、标签原样漏出（#467）。
@@ -203,17 +203,28 @@ export function createBoldItalicDecorations(
     decorations.push(Decoration.replace({}).range(to - delimLen, to));
   }
 
-  // 下划线：<u>text</u> → 隐藏原始标签，正文加下划线（#260）
+  // 下划线：<u>text</u> / <u style="…">text</u> → 隐藏原始标签，正文加下划线（#260）。
+  // 开标签属性里的 text-decoration-style/color 透传为 mark 内联样式（3.1 线型/线色）。
   underlineRegex.lastIndex = 0;
   while ((match = underlineRegex.exec(text)) !== null) {
     if (inFence(match.index)) continue;
     const from = match.index;
     const to = from + match[0].length;
-    const openLen = "<u>".length;
+    const attrs = match[1] ?? "";
+    const openLen = attrs.length + 3;
     const closeLen = "</u>".length;
+    const attributes: Record<string, string> = {};
+    const styleParts: string[] = [];
+    const styleMatch = /text-decoration-style:\s*([\w-]+)/.exec(attrs);
+    const colorMatch = /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
+      attrs,
+    );
+    if (styleMatch) styleParts.push(`text-decoration-style: ${styleMatch[1]}`);
+    if (colorMatch) styleParts.push(`text-decoration-color: ${colorMatch[1]}`);
+    if (styleParts.length > 0) attributes.style = styleParts.join("; ");
     decorations.push(Decoration.replace({}).range(from, from + openLen));
     decorations.push(
-      Decoration.mark({ class: UNDERLINE_CLASS }).range(
+      Decoration.mark({ class: UNDERLINE_CLASS, attributes }).range(
         from + openLen,
         to - closeLen,
       ),

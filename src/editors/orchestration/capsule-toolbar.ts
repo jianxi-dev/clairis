@@ -47,6 +47,11 @@ export interface CapsuleAlign {
   run: (value: "left" | "center" | "right" | "justify" | "distribute") => void;
 }
 
+/** 下划线二级面板配置：patch 线型/线色（空串=移除该属性），"restore" 恢复默认。 */
+export interface CapsuleUnderline {
+  run: (patch: { style?: string; color?: string } | "restore") => void;
+}
+
 export function createCapsuleToolbar(
   primary: CapsuleItem[],
   secondary: CapsuleItem[],
@@ -54,6 +59,7 @@ export function createCapsuleToolbar(
   palette: CapsulePalette,
   anchor: { x: number; y: number },
   align?: CapsuleAlign,
+  underline?: CapsuleUnderline,
 ): CapsuleHandle {
   const root = node("div", "app-capsule-toolbar");
   root.dataset.testid = "selection-capsule";
@@ -180,12 +186,92 @@ export function createCapsuleToolbar(
     root.classList.add("is-palette");
   };
 
+  const UNDERLINE_STYLES: Array<{ value: string; label: string }> = [
+    { value: "solid", label: "实线" },
+    { value: "dashed", label: "虚线" },
+    { value: "dotted", label: "点线" },
+    { value: "wavy", label: "波浪" },
+  ];
+
+  const paintUnderlinePanel = () => {
+    if (!underline) return;
+    const opened = root.querySelector(".capsule-panel");
+    if (opened) {
+      opened.remove();
+      root.classList.remove("is-palette");
+      return;
+    }
+    const panel = node("div", "capsule-panel");
+    panel.dataset.testid = "capsule-underline-panel";
+
+    const colorHead = node("div", "capsule-panel-label");
+    colorHead.textContent = "颜色";
+    panel.appendChild(colorHead);
+    const colorRow = node("div", "capsule-panel-row");
+    for (const color of palette.font) {
+      const dot = node("button", "capsule-swatch");
+      dot.type = "button";
+      dot.title = color.label;
+      dot.setAttribute("aria-label", `下划线${color.label}`);
+      if (color.swatch) dot.style.background = color.swatch;
+      else dot.classList.add("is-default");
+      dot.addEventListener("pointerdown", (e) => e.preventDefault());
+      dot.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        underline.run({ color: color.swatch });
+      });
+      colorRow.appendChild(dot);
+    }
+    panel.appendChild(colorRow);
+
+    const styleHead = node("div", "capsule-panel-label");
+    styleHead.textContent = "线型";
+    panel.appendChild(styleHead);
+    const styleRow = node("div", "capsule-panel-row");
+    for (const style of UNDERLINE_STYLES) {
+      const sample = node("button", "capsule-panel-sample");
+      sample.type = "button";
+      sample.textContent = "文字";
+      sample.title = style.label;
+      sample.setAttribute("aria-label", `下划线${style.label}`);
+      sample.style.textDecorationLine = "underline";
+      sample.style.textDecorationStyle = style.value;
+      sample.addEventListener("pointerdown", (e) => e.preventDefault());
+      sample.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        underline.run({ style: style.value });
+      });
+      styleRow.appendChild(sample);
+    }
+    panel.appendChild(styleRow);
+
+    const restore = node("button", "capsule-panel-restore");
+    restore.type = "button";
+    restore.textContent = "恢复默认";
+    restore.dataset.testid = "capsule-underline-restore";
+    restore.addEventListener("pointerdown", (e) => e.preventDefault());
+    restore.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      underline.run("restore");
+    });
+    panel.appendChild(restore);
+
+    root.appendChild(panel);
+    root.classList.add("is-palette");
+  };
+
   for (const item of [...primary, ...secondary]) {
     if (item.id === "capsule-font" || item.id === "capsule-bg") {
       item.run = paintPalette;
     }
     if (item.id === "align" && align) {
       item.run = paintAlignPanel;
+    }
+    if (item.id === "format-underline" && underline) {
+      item.run = paintUnderlinePanel;
     }
   }
 

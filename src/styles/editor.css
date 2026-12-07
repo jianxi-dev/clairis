@@ -5254,6 +5254,28 @@ body.cm-table-bar-dragging * {
   color: var(--app-accent);
 }
 
+.capsule-panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 线型样例：以「文字」自绘对应下划线线型（实线/虚线/点线/波浪）。 */
+.capsule-panel-sample {
+  padding: 2px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--radius-6, 6px);
+  background: none;
+  color: var(--app-text);
+  cursor: pointer;
+  text-decoration-line: underline;
+}
+
+.capsule-panel-sample:hover {
+  background: var(--app-sunken);
+}
+
 .capsule-swatch.is-default {
   background:
     linear-gradient(
