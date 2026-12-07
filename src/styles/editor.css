@@ -1221,9 +1221,16 @@ body {
   vertical-align: middle;
 }
 
-/* 视频块默认 2/3 宽（D13）；显式 {width=…} 由 widget 内联覆盖。 */
+/* 视频块默认 2/3 宽（D13）；显式 {width=…} 由 widget 内联覆盖。
+ * video-embed-artplayer（#2254）：视频块改挂 ArtPlayer 覆盖层，占位自身留在
+ * DOM 供 MediaPlayerHost 定位，故给稳定 16:9 盒（与预览态 .preview-media-slot 同档），
+ * 未挂播放器时显示类型色底而非黑屏。 */
 .cm-media-widget[data-media-kind="video"] {
   width: 66.67%;
+  aspect-ratio: 16 / 9;
+  background: var(--app-sunken);
+  border-radius: var(--media-radius);
+  color-scheme: dark;
 }
 
 .cm-media-widget[data-selected="true"] {
@@ -1240,12 +1247,13 @@ body {
   text-align: right;
 }
 
-.cm-media-widget video {
+/* 音频仍走原生 <audio>（无 ArtPlayer 音频引擎需求）；视频已改挂覆盖层，
+ * 不再有 `.cm-media-widget video`。 */
+.cm-media-widget audio {
   display: block;
   width: 100%;
   max-width: 100%;
-  max-height: 70vh;
-  background: #000;
+  background: var(--app-surface);
   border-radius: var(--media-radius);
   color-scheme: dark;
 }

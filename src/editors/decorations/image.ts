@@ -21,6 +21,11 @@ import {
   stripAngleWrappers,
   VIDEO_EXT,
 } from "../../lib/mediaUrl";
+import {
+  MEDIA_FROM_ATTR,
+  MEDIA_SLOT_ATTR,
+  MEDIA_SRC_ATTR,
+} from "./mediaSlot";
 import { colorOfType, fileTypeOf, iconOfType } from "../../lib/fileType";
 import { formatFileSize } from "../../lib/fileSize";
 import { isTauriEnv } from "../../utils/tauri";
@@ -1265,9 +1270,10 @@ export function appendFileTypeIcon(host: HTMLElement, path: string): void {
 }
 
 /**
- * 非图片媒体的 widget：视频/音频引用渲染成 `<video>/<audio controls>`，
- * 其余渲染成附件卡。`kind` 参与 `eq()`，路径改动让引用在几种形态间切换时
- * CM6 会重建 widget。
+ * 非图片媒体的 widget：视频渲染成**占位容器**（`data-media-slot` / `data-media-src`），
+ * 由常驻播放器宿主 `MediaPlayerHost` 的 embedded 分支覆盖（video-embed-artplayer / #2254）；
+ * 音频仍渲染原生 `<audio controls>`（无 ArtPlayer 音频引擎需求）；其余渲染成附件卡。
+ * `kind` 参与 `eq()`，路径改动让引用在几种形态间切换时 CM6 会重建 widget。
  *
  * 视频容器读 `align` / `width`（与图片同一属性语法）：默认 2/3 宽、居中，
  * 选中后出 8 个把手，拖拽只改宽度（高度按视频比例）。
@@ -1282,16 +1288,24 @@ class MediaWidget extends WidgetType {
     private readonly _align: "left" | "center" | "right" | null = null,
     private readonly _width: number | null = null,
     private readonly _filePath: string | null = null,
+    private readonly _paneId: string = "",
   ) {
     super();
   }
 
   /**
-   * 只比较业务内容，不比较 `_from`：偏移漂移由 `updateDOM` 就地刷新锚点，
-   * 否则上方键入会让每个媒体 widget 重建（#1320）。
+   * 比较业务内容 + 文档偏移（与 ImageWidget 同口径，#1456）。
+   *
+   * CM6 的复用是两段式：`eq` 为真时整块复用、**不调 `updateDOM`**；只有 `eq`
+   * 为假才走 `updateDOM`。偏移若被排除在 `eq` 外，上方键入导致漂移后 DOM 被
+   * 直接复用、`data-media-from` 永远停在旧值（注册会指到别的块）。纳入 `_from`
+   * 后漂移命中 `updateDOM`：只刷新 dataset，DOM 不重建（#1320 的抖动由
+   * `updateDOM` 的实现保证，而非靠 `eq` 放过偏移）。`_paneId` 由宿主在装配时
+   * 固定（同一视图恒属一格），不参与等价判定。
    */
   eq(other: MediaWidget): boolean {
     return (
+      other._from === this._from &&
       other._kind === this._kind &&
       other._alt === this._alt &&
       other._path === this._path &&
@@ -1312,6 +1326,8 @@ class MediaWidget extends WidgetType {
     ) {
       return false;
     }
+    // 复用同一占位 DOM：只刷 dataset，不重建（#1320）。data-media-slot / src
+    // 在 toDOM 已写入且业务内容不变，无需重写。
     dom.dataset.mediaFrom = String(this._from);
     if (this._kind === "video") {
       dom.dataset.align = this._align ?? "center";
@@ -1354,38 +1370,33 @@ class MediaWidget extends WidgetType {
       }
     }
 
-    if (isVideo || isAudio) {
+    if (isVideo) {
+      // video-embed-artplayer（#2254）：编辑态视频块改挂 ArtPlayer（与预览态
+      // 内嵌同一引擎）。widget 只出占位容器，播放器由 MediaPlayerHost 的
+      // embedded 分支覆盖（readSlotRect 按 data-media-slot 定位）。注册由
+      // decorations/index.ts 的伴生 ViewPlugin 统一做（见 mediaSlot.ts）。
+      if (this._src !== null) {
+        container.setAttribute(MEDIA_SLOT_ATTR, this._paneId);
+        container.setAttribute(MEDIA_SRC_ATTR, this._src);
+        container.setAttribute(MEDIA_FROM_ATTR, String(this._from));
+      } else {
+        appendUnresolvedPlaceholder(container, this._kind, this._path);
+      }
+    } else if (isAudio) {
       if (this._src === null) {
         appendUnresolvedPlaceholder(container, this._kind, this._path);
         return container;
       }
-      const media =
-        this._kind === "video"
-          ? document.createElement("video")
-          : document.createElement("audio");
+      const media = document.createElement("audio");
       media.controls = true;
-      // 视频：preload=auto + seek 首帧（GridTile 同款）——未播放时显示第一帧
-      // 画面而不是黑屏；seek 不触发播放，不发声。
-      if (this._kind === "video") {
-        media.preload = "auto";
-        media.setAttribute("playsinline", "");
-        media.addEventListener("loadedmetadata", () => {
-          try {
-            media.currentTime = Math.min(0.1, media.duration || 0.1);
-          } catch {
-            /* 元数据未就绪时忽略 */
-          }
-        });
-      } else {
-        media.preload = "metadata";
-      }
+      media.preload = "metadata";
       // 用 setAttribute（不是 .src）：属性 getter 会按文档 base URL 解析，
       // 让渲染出的属性与源码路径不一致。
       media.setAttribute("src", this._src);
       media.style.width = "100%";
       media.style.display = "block";
       container.appendChild(media);
-      if (isAudio) container.style.width = "100%";
+      container.style.width = "100%";
     } else {
       this.renderAttachmentCard(container);
     }
@@ -1617,12 +1628,14 @@ export function isInsideRange(
  * @param docText 全文。
  * @param resolve 图片路径解析器（缺省恒返回 null → 文字回退）。
  * @param callbacks 悬停操作回调（可选）。
+ * @param paneId 视频占位注册到的格 id（video-embed-artplayer / #2254）。
  */
 export function createImageDecorations(
   docText: string,
   resolve?: ImageResolver,
   callbacks?: ImageCallbacks,
   resolveEmbed?: FileEmbedResolver,
+  paneId: string = "",
 ): Range<Decoration>[] {
   const decorations: Range<Decoration>[] = [];
   const resolveFn = resolve ?? (() => null);
@@ -1709,6 +1722,7 @@ export function createImageDecorations(
             attrs.align,
             attrs.width,
             filePath,
+            paneId,
           ),
           inclusive: false,
         }).range(from, to),
@@ -1787,6 +1801,7 @@ export function createImageDecorations(
             attrs.align,
             attrs.width,
             filePath,
+            paneId,
           ),
           inclusive: false,
         }).range(bangPos, to),

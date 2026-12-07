@@ -72,26 +72,27 @@ async function openDoc(page: Page, mode: "edit" | "preview") {
     },
     { mode },
   );
-  const sel =
-    mode === "preview"
-      ? "[data-media-pane] .art-video-player video"
-      : ".cm-media-widget video";
-  await page.locator(sel).first().waitFor({ timeout: 10000 });
-  if (mode === "preview") {
-    // #1863：预览态内嵌视频走常驻 VideoPlayer，video.src 由 mock 的 src 重写落 data URL
-    await page.evaluate((b64) => {
-      const DATA = `data:video/mp4;base64,${b64}`;
-      document.querySelectorAll("video").forEach((v) => {
-        if (v.src.startsWith("media://") || v.src.startsWith("asset:"))
-          v.src = DATA;
-      });
-    }, TINY_MP4);
-  }
+  // #1863 / #2254：内嵌视频（含编辑态）走常驻 VideoPlayer，video.src 由 mock 的
+  // src 重写落 data URL。
+  await page
+    .locator("[data-media-pane] .art-video-player video")
+    .first()
+    .waitFor({ timeout: 10000 });
+  await page.evaluate((b64) => {
+    const DATA = `data:video/mp4;base64,${b64}`;
+    document.querySelectorAll("video").forEach((v) => {
+      if (v.src.startsWith("media://") || v.src.startsWith("asset:"))
+        v.src = DATA;
+    });
+  }, TINY_MP4);
 }
 
 test("编辑态视频块未播放显示首帧（不黑屏）", async ({ page }) => {
   await openDoc(page, "edit");
-  const video = page.locator(".cm-media-widget video").first();
+  // #2254：编辑态视频块改挂 ArtPlayer 覆盖层，首帧由播放器呈现。
+  const video = page
+    .locator("[data-media-pane] .art-video-player video")
+    .first();
   await expect
     .poll(
       async () => video.evaluate((el) => (el as HTMLVideoElement).readyState),

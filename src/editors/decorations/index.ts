@@ -45,6 +45,7 @@ import { createCodeDecorations } from "./code";
 import { createHrDecorations } from "./hr";
 import { createLinkDecorations } from "./link";
 import { createImageDecorations, type ImageResolver } from "./image";
+import { syncEditMediaSlots } from "./mediaSlot";
 import type { FileEmbedResolver } from "./fileEmbed";
 import {
   getSelectedImageFrom,
@@ -139,6 +140,13 @@ export interface EditorDecorationsOptions {
    * 视图后用它注册。
    */
   pickMediaFile?: () => Promise<{ name: string; href: string } | null>;
+  /**
+   * 编辑态视频占位注册到的格 id（video-embed-artplayer / #2254）。
+   *
+   * 缺省（嵌套容器编辑器等无格上下文）时占位不带 `data-media-slot`，
+   * 伴生插件跳过注册，退化为类型色占位（不崩溃、不白屏）。
+   */
+  paneId?: string;
 }
 
 // --- IME 组合守卫 -------------------------------------------------------------
@@ -293,6 +301,7 @@ function buildDecorationSet(
         onImageDelete: options?.onImageDelete,
       },
       options?.resolveEmbed,
+      options?.paneId ?? "",
     ),
     ...createMermaidDecorations(
       docText,
@@ -496,6 +505,42 @@ class tableFlushGuard {
 const tableFlush = ViewPlugin.fromClass(tableFlushGuard);
 
 /**
+ * 编辑态视频占位注册（video-embed-artplayer / #2254）。
+ *
+ * widget 的 `toDOM` 不是 React 生命周期，注册需在占位 DOM 落地后由伴生插件
+ * 统一做；`updateDOM` 复用同一占位 DOM，故注册状态跨重建存活。插件销毁
+ * （模式切换 / 视图拆除）时卸载本视图的占位源，避免孤儿播放器。
+ */
+class editMediaSlotRegistrar {
+  private timer = 0;
+
+  constructor(private readonly view: EditorView) {
+    // 首帧：ViewPlugin.update 不在初始挂载时触发，装饰 DOM 落地后补一次扫描。
+    this.timer = window.setTimeout(() => {
+      this.timer = 0;
+      syncEditMediaSlots(this.view.dom);
+    }, 0);
+  }
+
+  update(u: ViewUpdate): void {
+    if (!u.docChanged && !u.viewportChanged) return;
+    window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
+      this.timer = 0;
+      syncEditMediaSlots(u.view.dom);
+    }, 0);
+  }
+
+  destroy(): void {
+    window.clearTimeout(this.timer);
+    this.timer = 0;
+    syncEditMediaSlots(this.view.dom);
+  }
+}
+
+const editMediaSlotPlugin = ViewPlugin.fromClass(editMediaSlotRegistrar);
+
+/**
  * 活源码装饰扩展。
  *
  * ```ts
@@ -522,6 +567,7 @@ export function editorDecorations(
     mathEditor(),
     compositionGuard.extension,
     tableFlush.extension,
+    editMediaSlotPlugin,
     tableCellSelectionPainter(),
     editorDecorationsThemeExt,
   ];
