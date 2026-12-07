@@ -109,7 +109,7 @@
     {
       "id": "capsule-font",
       "label": "颜色",
-      "icon": "tune",
+      "icon": "palette",
       "order": 16,
       "row": "bottom"
     }

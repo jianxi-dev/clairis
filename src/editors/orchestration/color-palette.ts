@@ -93,10 +93,19 @@ export function createColorRow(
   kind: ColorKind,
   colors: readonly ColorSwatch[],
   onPick: (kind: ColorKind, className: string) => void,
+  current?: () => string,
 ): HTMLElement {
   const row = document.createElement("div");
   row.className = COLOR_ROW_CLASS;
   row.dataset.kind = kind;
+
+  const markActive = (active: string): void => {
+    for (const el of row.querySelectorAll<HTMLElement>(
+      `.${COLOR_SWATCH_CLASS}`,
+    )) {
+      el.classList.toggle("is-active", (el.dataset.className ?? "") === active);
+    }
+  };
 
   for (const color of colors) {
     const swatch = document.createElement("button");
@@ -132,9 +141,11 @@ export function createColorRow(
       event.preventDefault();
       event.stopPropagation();
       onPick(kind, color.className);
+      markActive(color.className);
     });
     row.appendChild(swatch);
   }
+  if (current) markActive(current());
   return row;
 }
 

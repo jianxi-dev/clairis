@@ -22,6 +22,8 @@ export interface CapsulePalette {
   font: readonly ColorSwatch[];
   background: readonly ColorSwatch[];
   apply: (kind: "font" | "background", className: string) => void;
+  /** 当前选区已应用的色类（用于色板选中态）。 */
+  current?: () => { font?: string; background?: string };
 }
 
 export interface CapsuleHandle {
@@ -49,6 +51,8 @@ export interface CapsuleAlign {
 /** 下划线二级面板配置：patch 线型/线色（空串=移除该属性），"restore" 恢复默认。 */
 export interface CapsuleUnderline {
   run: (patch: { style?: string; color?: string } | "restore") => void;
+  /** 当前选区下划线的线型/线色（用于面板选中态与样例取色）。 */
+  current?: () => { style?: string; color?: string };
 }
 
 export function createCapsuleToolbar(
@@ -104,12 +108,14 @@ export function createCapsuleToolbar(
 
   const paintPalette = () => {
     // 颜色再点一次收起浮层；浮层挂在胶囊根下、绝对定位在胶囊下方。
-    const opened = root.querySelector(".capsule-panel");
-    if (opened) {
-      opened.remove();
+    const openedEl = root.querySelector<HTMLElement>(".capsule-panel");
+    if (openedEl?.dataset.testid === "capsule-color-panel") {
+      openedEl.remove();
       root.classList.remove("is-palette");
       return;
     }
+    openedEl?.remove();
+    root.classList.remove("is-palette");
     const panel = node("div", "capsule-panel");
     panel.dataset.testid = "capsule-color-panel";
     const section = (label: string, kind: "font" | "background") => {
@@ -122,6 +128,7 @@ export function createCapsuleToolbar(
           kind === "font" ? palette.font : palette.background,
           (k, className) =>
             palette.apply(k as "font" | "background", className),
+          () => palette.current?.()[kind] ?? "",
         ),
       );
     };
@@ -156,12 +163,14 @@ export function createCapsuleToolbar(
 
   const paintAlignPanel = () => {
     if (!align) return;
-    const opened = root.querySelector(".capsule-panel");
-    if (opened) {
-      opened.remove();
+    const openedEl = root.querySelector<HTMLElement>(".capsule-panel");
+    if (openedEl?.dataset.testid === "capsule-align-panel") {
+      openedEl.remove();
       root.classList.remove("is-palette");
       return;
     }
+    openedEl?.remove();
+    root.classList.remove("is-palette");
     const panel = node("div", "capsule-panel capsule-panel-align");
     panel.dataset.testid = "capsule-align-panel";
     for (const option of ALIGN_OPTIONS) {
@@ -191,14 +200,33 @@ export function createCapsuleToolbar(
 
   const paintUnderlinePanel = () => {
     if (!underline) return;
-    const opened = root.querySelector(".capsule-panel");
-    if (opened) {
-      opened.remove();
+    const openedEl = root.querySelector<HTMLElement>(".capsule-panel");
+    if (openedEl?.dataset.testid === "capsule-underline-panel") {
+      openedEl.remove();
       root.classList.remove("is-palette");
       return;
     }
+    openedEl?.remove();
+    root.classList.remove("is-palette");
     const panel = node("div", "capsule-panel");
     panel.dataset.testid = "capsule-underline-panel";
+
+    const readCurrent = () => underline.current?.() ?? {};
+    const swatches: HTMLButtonElement[] = [];
+    const samples: Array<{ el: HTMLButtonElement; value: string }> = [];
+    const repaint = () => {
+      const state = readCurrent();
+      for (const dot of swatches) {
+        dot.classList.toggle(
+          "is-active",
+          (dot.dataset.swatch ?? "") === (state.color ?? ""),
+        );
+      }
+      for (const sample of samples) {
+        sample.el.classList.toggle("is-active", sample.value === state.style);
+        sample.el.style.textDecorationColor = state.color ?? "currentColor";
+      }
+    };
 
     const colorHead = node("div", "capsule-panel-label");
     colorHead.textContent = "颜色";
@@ -208,6 +236,7 @@ export function createCapsuleToolbar(
       const dot = node("button", "capsule-swatch");
       dot.type = "button";
       dot.title = color.label;
+      dot.dataset.swatch = color.swatch;
       dot.setAttribute("aria-label", `下划线${color.label}`);
       if (color.swatch) dot.style.background = color.swatch;
       else dot.classList.add("is-default");
@@ -216,7 +245,9 @@ export function createCapsuleToolbar(
         e.preventDefault();
         e.stopPropagation();
         underline.run({ color: color.swatch });
+        repaint();
       });
+      swatches.push(dot);
       colorRow.appendChild(dot);
     }
     panel.appendChild(colorRow);
@@ -238,7 +269,9 @@ export function createCapsuleToolbar(
         e.preventDefault();
         e.stopPropagation();
         underline.run({ style: style.value });
+        repaint();
       });
+      samples.push({ el: sample, value: style.value });
       styleRow.appendChild(sample);
     }
     panel.appendChild(styleRow);
@@ -252,9 +285,11 @@ export function createCapsuleToolbar(
       e.preventDefault();
       e.stopPropagation();
       underline.run("restore");
+      repaint();
     });
     panel.appendChild(restore);
 
+    repaint();
     root.appendChild(panel);
     root.classList.add("is-palette");
   };

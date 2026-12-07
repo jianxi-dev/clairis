@@ -5291,6 +5291,19 @@ body.cm-table-bar-dragging * {
   background: var(--app-sunken);
 }
 
+/* 选中态：当前选区已应用的线型 / 线色，给点击即时反馈（2026-12-07 反馈③）。 */
+.capsule-panel-sample.is-active {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+}
+
+.capsule-swatch.is-active {
+  box-shadow:
+    0 0 0 2px var(--app-surface),
+    0 0 0 4px var(--app-accent);
+}
+
 .capsule-swatch.is-default {
   background:
     linear-gradient(
