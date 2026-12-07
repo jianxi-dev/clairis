@@ -1,0 +1,64 @@
+
+[before] {
+  "dropLine": null,
+  "wrapCls": "cm-table-wrap",
+  "wrapData": null,
+  "bodyCls": "",
+  "activeElement": "BUTTON",
+  "activeCls": "p-0.5 mx-1 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] shrink-0"
+}
+bar box { x: 60, y: 237.34375, width: 270.5, height: 6 }
+
+[drag-active] {
+  "dropLine": {
+    "cls": "cm-table-drop-line cm-table-drop-line-col",
+    "w": "2px",
+    "h": "185.812px",
+    "left": "0px",
+    "top": "28px",
+    "opacity": "1",
+    "connected": true,
+    "bg": "rgb(99, 102, 241)"
+  },
+  "wrapCls": "cm-table-wrap cm-table-col-bar-dragging",
+  "wrapData": "1",
+  "bodyCls": "cm-table-bar-dragging",
+  "activeElement": "BUTTON",
+  "activeCls": "p-0.5 mx-1 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] shrink-0"
+}
+
+[after-escape] {
+  "dropLine": {
+    "cls": "cm-table-drop-line cm-table-drop-line-col",
+    "w": "2px",
+    "h": "185.812px",
+    "left": "0px",
+    "top": "28px",
+    "opacity": "1",
+    "connected": true,
+    "bg": "rgb(99, 102, 241)"
+  },
+  "wrapCls": "cm-table-wrap cm-table-col-bar-dragging",
+  "wrapData": "1",
+  "bodyCls": "cm-table-bar-dragging",
+  "activeElement": "BUTTON",
+  "activeCls": "p-0.5 mx-1 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] shrink-0"
+}
+
+[after-escape-scrolled] {
+  "dropLine": {
+    "cls": "cm-table-drop-line cm-table-drop-line-col",
+    "w": "2px",
+    "h": "185.812px",
+    "left": "0px",
+    "top": "28px",
+    "opacity": "1",
+    "connected": true,
+    "bg": "rgb(99, 102, 241)"
+  },
+  "wrapCls": "cm-table-wrap cm-table-col-bar-dragging",
+  "wrapData": "1",
+  "bodyCls": "cm-table-bar-dragging",
+  "activeElement": "BUTTON",
+  "activeCls": "p-0.5 mx-1 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] shrink-0"
+}

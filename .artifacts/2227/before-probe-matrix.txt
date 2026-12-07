@@ -1,0 +1,21 @@
+
+[escape-unfocused] 节点: 1
+{"kind":"abs","tag":"DIV","cls":"cm-table-drop-line cm-table-drop-line-col","x":60,"y":237.3,"w":2,"h":139.6,"bg":"rgb(99, 102, 241)"}
+
+[pointerup-outside] 节点: 1
+{"kind":"abs","tag":"DIV","cls":"cm-cursor cm-cursor-primary","x":59.4,"y":209.3,"w":1,"h":179.6,"bg":"rgba(0, 0, 0, 0)"}
+
+[pointerup-editor] 节点: 1
+{"kind":"abs","tag":"DIV","cls":"cm-cursor cm-cursor-primary","x":59.4,"y":209.3,"w":1,"h":179.6,"bg":"rgba(0, 0, 0, 0)"}
+
+[pointercancel] 节点: 0
+
+[window-blur] 节点: 1
+{"kind":"abs","tag":"DIV","cls":"cm-table-drop-line cm-table-drop-line-col","x":60,"y":237.3,"w":2,"h":139.6,"bg":"rgb(99, 102, 241)"}
+
+[switch-preview] 节点: 2
+{"kind":"abs","tag":"DIV","cls":"reading-ink","x":1195,"y":28,"w":2,"h":772,"bg":"rgba(0, 0, 0, 0)"}
+{"kind":"abs","tag":"DIV","cls":"reading-ink-unread","x":1195,"y":28,"w":2,"h":772,"bg":"rgba(0, 0, 0, 0.04)"}
+
+[normal-pointerup] 节点: 1
+{"kind":"abs","tag":"DIV","cls":"cm-cursor cm-cursor-primary","x":59.4,"y":209.3,"w":1,"h":179.6,"bg":"rgba(0, 0, 0, 0)"}

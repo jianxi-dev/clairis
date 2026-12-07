@@ -1,0 +1,7 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 2 tests using 1 worker
+
+[1/2] e2e/restore-clean-backfill-2226.spec.ts:141:1 › 重启恢复：三类页签零蓝点，键入后蓝点出现
+[2/2] e2e/restore-clean-backfill-2226.spec.ts:205:1 › 重启恢复：视频 / PDF 页签蓝点为零（不依赖 markdown 内容）
+  2 passed (3.1s)

@@ -1,0 +1,46 @@
+{
+  "states": [
+    {
+      "state": "open",
+      "screenshot": ".artifacts/2228/after/01-open-depth3.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:15:16Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "cursor-mid",
+      "screenshot": ".artifacts/2228/after/02-cursor-mid.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:15:16Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "enter-depth3",
+      "screenshot": ".artifacts/2228/after/03-after-enter-depth3.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:15:16Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "depth2-regression",
+      "screenshot": ".artifacts/2228/after/04-after-depth2-regression.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:15:16Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "empty",
+      "screenshot": ".artifacts/2228/after/05-empty.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:15:16Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "preview",
+      "screenshot": ".artifacts/2228/after/06-preview.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:15:17Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

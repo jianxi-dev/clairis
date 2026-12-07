@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "drag-active-line-visible",
+      "screenshot": ".artifacts/2227/01-before-escape-residue.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T09:13:10Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "escape-cancel-cleared",
+      "screenshot": ".artifacts/2227/02-after-escape-cleared.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T09:13:19Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "window-blur-cancel-cleared",
+      "screenshot": ".artifacts/2227/02-after-escape-cleared.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T09:13:19Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "outside-pointerdown-cancel-cleared",
+      "screenshot": ".artifacts/2227/02-after-escape-cleared.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T09:13:19Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "normal-drag-still-commits",
+      "screenshot": ".artifacts/2227/01-before-escape-residue.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T09:13:19Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
