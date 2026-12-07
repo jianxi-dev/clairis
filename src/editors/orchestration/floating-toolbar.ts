@@ -903,10 +903,10 @@ export function floatingToolbar(allowCapsule = false) {
         while ((m = scan.exec(text)) !== null) {
           const from = m.index;
           const to = from + m[0].length;
-          // 命中放宽为「选区起点在 u 区间内」：用户重选已有下划线文字时选区
-          // 常常越过开/闭标签边界，按包含判会静默 miss（线型/颜色/恢复默认
-          // 全部无响应，2026-12-07 反馈③）。
-          if (from <= sel.from && sel.from < to && sel.from < sel.to) {
+          // 命中判定按「选区与 u 区间交叉」：用户重选已有下划线文字时选区常
+          // 从标签前/后越界，按包含判会静默 miss（线型/颜色/恢复默认全部无
+          // 响应，2026-12-07 反馈①）。
+          if (from < sel.to && to > sel.from && sel.from < sel.to) {
             openFrom = from;
             openTo = to;
             attrs = m[1];
@@ -978,7 +978,7 @@ export function floatingToolbar(allowCapsule = false) {
         painterState.marks ?? {
           bold: /\*\*/.test(text),
           italic: /(^|[^*])\*(?!\*)/.test(text) || /^\*[^*]/.test(text),
-          underline: /<u>/.test(text),
+          underline: /<u[\s>]/.test(text),
           strike: /~~/.test(text),
           code: /`/.test(text),
           color: /mdb-color-[\w-]+/.exec(text)?.[0] ?? "",
@@ -1073,6 +1073,13 @@ export function floatingToolbar(allowCapsule = false) {
             if (kind === "font") actions.color("font", className);
             else actions.color("background", className);
           },
+          current: () => {
+            const text = selectionText(view);
+            return {
+              font: /class="(mdb-color-[\w-]+)"/.exec(text)?.[1] ?? "",
+              background: /class="(mdb-bg-[\w-]+)"/.exec(text)?.[1] ?? "",
+            };
+          },
         },
         point,
         {
@@ -1085,7 +1092,29 @@ export function floatingToolbar(allowCapsule = false) {
             if (block) alignBlock(view, block, value);
           },
         },
-        { run: underlinePatch },
+        {
+          run: underlinePatch,
+          current: () => {
+            const text = view.state.doc.toString();
+            const sel = view.state.selection.main;
+            const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
+            let m: RegExpExecArray | null;
+            while ((m = scan.exec(text)) !== null) {
+              const from = m.index;
+              const to = from + m[0].length;
+              if (from < sel.to && to > sel.from) {
+                const attrs = m[1];
+                return {
+                  style: /text-decoration-style:\s*([\w-]+)/.exec(attrs)?.[1],
+                  color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
+                    attrs,
+                  )?.[1],
+                };
+              }
+            }
+            return {};
+          },
+        },
       );
       return true;
     };

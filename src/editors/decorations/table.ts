@@ -1100,6 +1100,22 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     document.execCommand(cmd);
     onStage();
   };
+  const readDomUnderline = (): { style?: string; color?: string } => {
+    const current = window.getSelection();
+    if (!current || current.rangeCount === 0) return {};
+    const startNode = current.getRangeAt(0).startContainer;
+    const startEl =
+      startNode instanceof HTMLElement ? startNode : startNode.parentElement;
+    const u = startEl?.closest("u");
+    if (!u) return {};
+    const styleAttr = u.getAttribute("style") ?? "";
+    return {
+      style: /text-decoration-style:\s*([\w-]+)/.exec(styleAttr)?.[1],
+      color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(styleAttr)?.[1],
+    };
+  };
+  let underlineState = readDomUnderline();
+
   // 下划线样式面板（正文 3.1 同款）：单元格是 contenteditable，patch 走 DOM
   // 而不是 CM 事务——命中选区首层的 `<u>` 改写 style 属性，未命中则包裹选区。
   const underlineRun = (
@@ -1138,6 +1154,16 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
         return;
       }
     }
+    underlineState =
+      patch === "restore"
+        ? {}
+        : {
+            style: patch.style ?? underlineState.style,
+            color:
+              patch.color !== undefined
+                ? patch.color || undefined
+                : underlineState.color,
+          };
     onStage();
   };
   const items = [
@@ -1145,7 +1171,7 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     { id: "format-italic", label: "斜体", icon: "italic" as const },
     { id: "format-underline", label: "下划线", icon: "underline" as const },
     { id: "format-strike", label: "删除线", icon: "strike" as const },
-    { id: "capsule-font", label: "颜色", icon: "tune" as const },
+    { id: "capsule-font", label: "颜色", icon: "palette" as const },
     { id: "history-copy", label: "复制", icon: "copy" as const },
   ].map((item) => ({
     id: item.id,
@@ -1184,10 +1210,33 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
       apply: (kind, className) => {
         wrapCellSelection(kind, className, onStage);
       },
+      current: () => {
+        const current = window.getSelection();
+        const startEl =
+          current && current.rangeCount > 0
+            ? current.getRangeAt(0).startContainer
+            : null;
+        const host =
+          startEl instanceof HTMLElement
+            ? startEl
+            : (startEl?.parentElement ?? null);
+        const span = host?.closest<HTMLElement>('span[class*="mdb-color-"]');
+        return {
+          font:
+            span?.className.match(/\bmdb-color-[\w-]+\b/)?.[0] ?? "",
+          background: cellCapsuleAnchor?.dataset.cellBg ?? "",
+        };
+      },
     },
     { x: rect.left + rect.width / 2, y: rect.top },
     undefined,
-    { run: underlineRun },
+    {
+      run: underlineRun,
+      current: () => {
+        const dom = readDomUnderline();
+        return Object.keys(dom).length > 0 ? dom : underlineState;
+      },
+    },
   );
 }
 
