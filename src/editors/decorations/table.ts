@@ -760,6 +760,29 @@ interface BarDragState {
 const activeBarDrags = new Map<EditorView, BarDragState>();
 
 /**
+ * 清掉一次行列条拖拽留下的全部表面痕迹：插入线、wrap 类、data 标记、body 类。
+ *
+ * 抽成单一函数，让所有取消路径（pointerup / pointercancel / Escape / 窗口失焦 /
+ * 指针落到表格外 / widget 重建）都走同一清理，避免某条路径漏清导致 2px 主色插入
+ * 线残留（#2227）。
+ */
+function clearBarDragArtifacts(drag: BarDragState): void {
+  drag.line?.remove();
+  drag.wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
+  drag.wrap.removeAttribute(BAR_DRAG_DATA);
+  document.body.classList.remove("cm-table-bar-dragging");
+}
+
+/** 清掉某视图的活动拖拽（若有）。返回是否真的清掉了。 */
+function abortBarDrag(view: EditorView): boolean {
+  const drag = activeBarDrags.get(view);
+  if (!drag) return false;
+  activeBarDrags.delete(view);
+  clearBarDragArtifacts(drag);
+  return true;
+}
+
+/**
  * 按指针位置求目标插入索引：取最近边界的安全侧。
  * 列用 `clientX`、行用 `clientY`；`boundaries[i]` 是第 i 列前 / 第 i 行上的边界，
  * 共 count+1 条。返回 clamp 到 `[0, count]` 的插入位置。
@@ -787,7 +810,7 @@ const BAR_DRAG_CLASS = {
 } as const;
 
 /** 拖拽中 wrap 上的 data 标记：CSS 用它把整表光标压成 grabbing（含单元格）。 */
-const BAR_DRAG_DATA = "barDragging";
+const BAR_DRAG_DATA = "data-bar-dragging";
 
 /**
  * 暂存的单元格文本，按视图再按 `tableIndex:row:col` 存。
@@ -978,14 +1001,7 @@ export function tableCellSelectionPainter(): Extension {
       destroy(): void {
         this.unsubscribe();
         activeCellDrags.delete(this.view);
-        document.body.classList.remove("cm-table-bar-dragging");
-        const drag = activeBarDrags.get(this.view);
-        if (drag) {
-          drag.line?.remove();
-          drag.wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
-          drag.wrap.removeAttribute(BAR_DRAG_DATA);
-          activeBarDrags.delete(this.view);
-        }
+        abortBarDrag(this.view);
       }
     },
   );
@@ -2470,10 +2486,7 @@ class TableWidget extends WidgetType {
     };
 
     const clearLine = (): void => {
-      line.remove();
-      wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
-      wrap.removeAttribute(BAR_DRAG_DATA);
-      document.body.classList.remove("cm-table-bar-dragging");
+      clearBarDragArtifacts(state);
     };
 
     const onMove = (moveEvent: PointerEvent): void => {
@@ -2497,11 +2510,18 @@ class TableWidget extends WidgetType {
       placeLine(state.target);
     };
 
-    const finish = (): void => {
+    const detach = (): void => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", cancel, true);
+      window.removeEventListener("keydown", onWindowKey, true);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("pointerdown", onOutsidePointerdown, true);
       view.dom.removeEventListener("keydown", onKey, true);
+    };
+
+    const finish = (): void => {
+      detach();
       const wasActive = state.active;
       const target = state.target;
       activeBarDrags.delete(view);
@@ -2516,10 +2536,7 @@ class TableWidget extends WidgetType {
     };
 
     const cancel = (): void => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", finish, true);
-      window.removeEventListener("pointercancel", cancel, true);
-      view.dom.removeEventListener("keydown", onKey, true);
+      detach();
       activeBarDrags.delete(view);
       clearLine();
     };
@@ -2531,11 +2548,40 @@ class TableWidget extends WidgetType {
       cancel();
     };
 
+    // Escape 绑在 window 捕获阶段：拖拽中焦点常在条 / 按钮上，view.dom 的
+    // keydown 收不到，残留（#2227）。capture 保证任何焦点下都取消。
+    const onWindowKey = (keyEvent: KeyboardEvent): void => {
+      if (keyEvent.key !== "Escape") return;
+      if (!activeBarDrags.has(view)) return;
+      keyEvent.preventDefault();
+      keyEvent.stopPropagation();
+      cancel();
+    };
+
+    // 窗口失焦（切应用 / Alt-Tab）与指针落到表格外，都是「拖拽被打断」——
+    // 不取消就留下 2px 主色插入线（#2227）。
+    const onWindowBlur = (): void => {
+      cancel();
+    };
+    const onOutsidePointerdown = (pointerEvent: PointerEvent): void => {
+      const path = pointerEvent.composedPath();
+      const inside = path.some(
+        (node) =>
+          node instanceof HTMLElement &&
+          node.matches?.(".cm-table-wrap") === true,
+      );
+      if (inside) return;
+      cancel();
+    };
+
     activeBarDrags.set(view, state);
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", cancel, true);
+    window.addEventListener("keydown", onWindowKey, true);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("pointerdown", onOutsidePointerdown, true);
     view.dom.addEventListener("keydown", onKey, true);
   }
 
@@ -3423,10 +3469,7 @@ class TableWidget extends WidgetType {
     this.resizing = false;
     const drag = this.view ? activeBarDrags.get(this.view) : undefined;
     if (drag && drag.tableIndex === this.tableIndex) {
-      drag.line?.remove();
-      drag.wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
-      drag.wrap.removeAttribute(BAR_DRAG_DATA);
-      activeBarDrags.delete(this.view!);
+      abortBarDrag(this.view!);
     }
     if (!this.view) return;
     // widget 正在消失（表格被删，或视图拆除）。flush 任何暂存单元格，让编辑

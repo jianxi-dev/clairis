@@ -534,6 +534,86 @@ test("#2181 拖列条全程 grabbing：指针移到单元格上也不变文字�
   await page.mouse.up();
 });
 
+test("#2227 拖列条各取消路径不残留插入线：Escape / 窗口失焦 / 指针落到表外", async ({
+  page,
+}) => {
+  await openTableDoc(
+    page,
+    "/tmp/table-refine-drag-cancel.md",
+    "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |",
+  );
+  const wrap = page.locator(".cm-table-wrap").first();
+  const table = page.locator("table.cm-table").first();
+  await expect(table).toBeVisible();
+  await wrap.hover();
+
+  const bar = page.locator('.cm-table-col-bar[data-col="0"]');
+  const barBox = (await bar.boundingBox())!;
+  const startDrag = async (): Promise<void> => {
+    await page.mouse.move(
+      barBox.x + barBox.width / 2,
+      barBox.y + barBox.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(barBox.x + 80, barBox.y + 120, { steps: 8 });
+    await expect(page.locator(".cm-table-drop-line-col")).toHaveCount(1);
+    await expect(page.locator("body")).toHaveClass(/cm-table-bar-dragging/);
+  };
+  const expectCleared = async (): Promise<void> => {
+    await expect
+      .poll(async () => page.locator(".cm-table-drop-line").count())
+      .toBe(0);
+    await expect(page.locator(".cm-table-wrap")).not.toHaveClass(
+      /cm-table-col-bar-dragging|cm-table-row-bar-dragging/,
+    );
+    await expect(page.locator(".cm-table-wrap")).not.toHaveAttribute(
+      "data-bar-dragging",
+    );
+    await expect(page.locator("body")).not.toHaveClass(
+      /cm-table-bar-dragging/,
+    );
+    await expect
+      .poll(async () => table.locator("thead th").allTextContents())
+      .toEqual(["A", "B", "C"]);
+  };
+
+  // A) Escape（焦点在列条上，view.dom 收不到，走 window 捕获）。
+  await startDrag();
+  await page.keyboard.press("Escape");
+  await expectCleared();
+
+  // B) 窗口失焦。
+  await startDrag();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expectCleared();
+
+  // C) 指针落到表格外（点击文档空白）。
+  await startDrag();
+  const outside = page.locator(".cm-content").first();
+  const outsideBox = (await outside.boundingBox())!;
+  await page.mouse.move(
+    outsideBox.x + outsideBox.width - 20,
+    outsideBox.y + outsideBox.height - 20,
+  );
+  await page.mouse.down();
+  await page.mouse.up();
+  await expectCleared();
+
+  // D) pointercancel。
+  await startDrag();
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new PointerEvent("pointercancel", {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        pointerType: "mouse",
+      }),
+    ),
+  );
+  await expectCleared();
+});
+
 test("R-8 拖行条移动整行，一步 undo；零滚动条（#2149）", async ({ page }) => {
   const path = "/tmp/table-refine-row-drag.md";
   const doc = [
