@@ -558,12 +558,16 @@ export default function OutlineMenu({
       // 内容盒内的相对 Y 定位并夹进内容高度，而非吸附离散行边界——后者会与
       // 连续跟随指针的 ghost 相位错开，造成方向性间距漂移（#1839）。
       const listEl = listRef.current;
+      // 关爱缩放（#2043 / E-10 指示条缩放）：指针偏移与 ghost 偏移都是视觉像素，
+      // 而指示条 top / ghost translate 是 scale 容器内的本地像素；不换算会随指针
+      // 线性漂移。panelZoom 由面板测量 effect 维护，与指针同帧。
       if (listEl) {
         const ulRect = listEl.getBoundingClientRect();
-        const listHeight = listEl.scrollHeight || ulRect.height;
+        // scrollHeight 本是本地像素，仅视觉兜底值（ulRect.height）需换算。
+        const listHeight = listEl.scrollHeight || visualToLocal(ulRect.height, panelZoom);
         const pointerTop = Math.max(
           0,
-          Math.min(event.clientY - ulRect.top, listHeight),
+          Math.min(visualToLocal(event.clientY - ulRect.top, panelZoom), listHeight),
         );
         setIndicatorTop(pointerTop);
       }
@@ -572,15 +576,15 @@ export default function OutlineMenu({
       setGhost({
         text: drag.moved.text,
         level: drag.moved.level,
-        x: event.clientX + 12,
-        y: event.clientY + 14,
+        x: visualToLocal(event.clientX + 12, panelZoom),
+        y: visualToLocal(event.clientY + 14, panelZoom),
       });
 
       if (next.every((heading, i) => heading === drag.order[i])) return;
       drag.order = next;
       setDragOrder(next);
     },
-    [],
+    [panelZoom],
   );
 
   const onItemPointerUp = useCallback(
