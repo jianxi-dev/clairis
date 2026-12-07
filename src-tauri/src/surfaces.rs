@@ -14,7 +14,10 @@
 //!
 //! 语义（DS-1 / DS-4）：
 //! - 物化：首次运行把内嵌默认写到 `defaults/surfaces/<id>.json`；
-//!   已存在不覆盖；解析失败视为缺失并重建。
+//!   同版本内已存在不覆盖；解析失败视为缺失并重建。
+//! - 升级迁移：内嵌默认随版本变更时 `refresh_stale_defaults` 在启动阶段按
+//!   内容比对重建过期物化文件（旧值先落面快照，可回滚），并以
+//!   `defaults/surfaces/.defaults-version` 标记把迁移限定为每版本一次。
 //! - 校验：每个面按自己的形状校验（缺字段 / 类型错 / 未知 action 过滤，
 //!   聚合为一条告警）；有效集合不因单个非法项整体失败。
 //! - 合并：有效集合 = 物化默认 ← 用户覆盖；未知 id 过滤并聚合为一条告警；
@@ -1348,6 +1351,87 @@ pub fn materialize(spec: &SurfaceSpec, base: &Path) -> Vec<Value> {
     embedded
 }
 
+/// 默认层版本：内嵌默认有实质变更时 +1；启动迁移据此把过期物化文件重建。
+const DEFAULTS_LAYER_VERSION: u32 = 2;
+const DEFAULTS_VERSION_MARKER: &str = ".defaults-version";
+
+fn defaults_layer_marker(base: &Path) -> PathBuf {
+    base.join("defaults")
+        .join("surfaces")
+        .join(DEFAULTS_VERSION_MARKER)
+}
+
+/// 升级迁移前把旧物化默认文件复制进面快照目录（与用户覆盖快照同目录、同上限），
+/// 保证被替换的旧默认可回溯。
+fn snapshot_default_file(base: &Path, spec: &SurfaceSpec) -> std::io::Result<()> {
+    let source = surface_file_path(base, spec);
+    if !source.exists() {
+        return Ok(());
+    }
+    let dir = surface_snapshots_dir(base, spec.id);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::copy(&source, dir.join(surface_snapshot_name()))?;
+    let mut names = list_surface_snapshots(base, spec.id)?;
+    for stale in names
+        .iter()
+        .take(names.len().saturating_sub(SURFACE_SNAPSHOT_LIMIT))
+    {
+        let _ = std::fs::remove_file(dir.join(stale));
+    }
+    Ok(())
+}
+
+/// 启动迁移：物化默认落后于内嵌默认时，先快照旧文件再重物化。
+///
+/// 只在默认层版本推进（或旧安装没有版本标记）时运行；同版本内已存在的文件
+/// 保持「尊重磁盘」语义（`materialize` 的既有契约不被改变）。按内容比对，
+/// 只刷新真正过期的面。返回刷新的面数。
+pub fn refresh_stale_defaults(base: &Path) -> usize {
+    let marker = defaults_layer_marker(base);
+    let stored = std::fs::read_to_string(&marker)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    if stored >= DEFAULTS_LAYER_VERSION {
+        return 0;
+    }
+    let mut refreshed = 0usize;
+    for spec in SURFACES {
+        let path = surface_file_path(base, spec);
+        if !path.exists() {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let (parsed, _) = parse_default_json(spec, &raw);
+        let embedded = embedded_defaults_json(spec);
+        if parsed == embedded {
+            continue;
+        }
+        if let Err(e) = snapshot_default_file(base, spec) {
+            warn!(id = %spec.id, error = %e, "默认层升级前快照失败，跳过该面");
+            continue;
+        }
+        let data = serde_json::to_vec_pretty(&serde_json::json!({
+            "id": spec.id,
+            "items": embedded,
+        }))
+        .unwrap_or_default();
+        if let Err(e) = atomic_write(&path, &data) {
+            warn!(id = %spec.id, error = %e, "默认层升级写回失败，跳过该面");
+            continue;
+        }
+        info!(id = %spec.id, "数据面默认层已随版本升级重建");
+        refreshed += 1;
+    }
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&marker, DEFAULTS_LAYER_VERSION.to_string());
+    refreshed
+}
+
 /// 同目录临时文件 → fsync → rename（与 config.rs 的 atomic_write 同语义）。
 fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let dir = path
@@ -2509,6 +2593,46 @@ mod tests {
         let (parsed, _) = parse_default_json(toolbar_spec(), &raw);
         assert_eq!(parsed, items);
         assert_eq!(items, embedded_defaults_json(toolbar_spec()));
+    }
+
+    #[test]
+    fn 默认层迁移_旧文件快照后重物化且幂等() {
+        let dir = temp_base("defaults_migrate");
+        let base = dir.path();
+        let path = surface_file_path(base, toolbar_spec());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"id":"html-toolbar","items":["format-bold"]}"#).unwrap();
+        let first = refresh_stale_defaults(base);
+        assert!(first >= 1, "过期默认应被刷新");
+        let (parsed, _) = parse_default_json(
+            toolbar_spec(),
+            &std::fs::read_to_string(&path).unwrap(),
+        );
+        assert_eq!(parsed, embedded_defaults_json(toolbar_spec()));
+        // 旧值进入面快照目录，可回溯
+        let snaps = list_surface_snapshots(base, toolbar_spec().id).unwrap();
+        assert_eq!(snaps.len(), 1);
+        // 幂等：同版本再次启动不再改动
+        let second = refresh_stale_defaults(base);
+        assert_eq!(second, 0);
+    }
+
+    #[test]
+    fn 默认层迁移_同版本内已存在文件保持磁盘内容() {
+        let dir = temp_base("defaults_keep");
+        let base = dir.path();
+        let items = materialize(toolbar_spec(), base);
+        let path = surface_file_path(base, toolbar_spec());
+        std::fs::write(&path, r#"{"id":"html-toolbar","items":[]}"#).unwrap();
+        // 版本标记置为当前 → 迁移不运行，尊重磁盘
+        std::fs::write(defaults_layer_marker(base), DEFAULTS_LAYER_VERSION.to_string())
+            .unwrap();
+        assert_eq!(refresh_stale_defaults(base), 0);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"id":"html-toolbar","items":[]}"#
+        );
+        assert_eq!(items.len(), embedded_defaults_json(toolbar_spec()).len());
     }
 
     #[test]

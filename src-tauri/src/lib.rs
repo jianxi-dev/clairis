@@ -311,6 +311,9 @@ pub fn run() {
                 });
             }
 
+            // 默认层版本迁移：内嵌默认升级后，过期的物化文件先快照再重建。
+            let base = config::config_base(app.handle());
+            surfaces::refresh_stale_defaults(&base);
             config::spawn_config_watcher(app.handle().clone());
             surfaces::spawn_surfaces_watcher(app.handle().clone());
             config::seed_skill_map(app.handle());
