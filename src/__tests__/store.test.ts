@@ -300,7 +300,7 @@ describe("新建默认与标题联动（P-7）", () => {
       "created",
       "updated",
     ]);
-    expect(parsed.fields[0].value).toBe("未命名");
+    expect(parsed.fields[0].value).toBe("");
     expect(tab.title).toBe("未命名");
   });
   it("新建时传入正文不覆盖", () => {

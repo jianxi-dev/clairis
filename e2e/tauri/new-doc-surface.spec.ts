@@ -66,7 +66,7 @@ test("默认：只写最小 frontmatter，不写正文", async ({ page }) => {
   const tab = await activeTab(page);
   expect(tab?.title).toBe("未命名");
   expect(tab?.content).toMatch(
-    /^---\ntitle: "未命名"\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n$/,
+    /^---\ntitle: ""\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n$/,
   );
   expect(tab?.content).not.toContain("#");
   await shot(page, "01-default-minimal");
