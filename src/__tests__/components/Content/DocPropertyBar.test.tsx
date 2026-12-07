@@ -1803,9 +1803,11 @@ attachments:
     const openFile = vi.spyOn(useStore.getState(), "openFile");
 
     fireEvent.click(container.querySelector('[data-testid="dpb-file-chip"]')!);
-    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
-    expect(invokeMock.mock.calls[0][0]).toBe("open_file_direct");
-    expect(invokeMock.mock.calls[0][1]).toEqual({ path: "/Users/test/a.pdf" });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("open_file_direct", {
+        path: "/Users/test/a.pdf",
+      }),
+    );
     expect(openFile).toHaveBeenCalledWith("/Users/test/a.pdf", "正文");
   });
 
@@ -1828,7 +1830,10 @@ attachments:
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("https://example.com/a.pdf"),
     );
-    expect(invokeMock).not.toHaveBeenCalled();
+    // D11 会在缺日期时读文件元信息；这里只断言没有打开文件。
+    expect(
+      invokeMock.mock.calls.some(([cmd]) => cmd === "open_file_direct"),
+    ).toBe(false);
   });
 
   it("预览态渲染只读 chip：无移除、无添加区", () => {

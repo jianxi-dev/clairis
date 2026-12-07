@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useStore } from "./stores/index";
 import { defaultSaveName } from "./lib/pathName";
+import { getFileInfo } from "./lib/fileInfo";
+import { withManagedDatesForSave } from "./lib/managedDatesOnSave";
 import { isMediaKind } from "./stores/index";
 import { useEditorStore } from "./stores/editorStore";
 import { useCaptureOverlayStore } from "./stores/captureOverlay";
@@ -310,6 +312,33 @@ function App() {
     [scheduleSave],
   );
 
+  const prepareManagedDatesForSave = useCallback(async (tabId: string) => {
+    const path = useStore.getState().tabs[tabId]?.path;
+    if (!path) return useStore.getState().tabs[tabId]?.content ?? "";
+    // 先等元信息，再 flush + 算变更区间：await 期间用户仍可能继续输入。
+    const info = await getFileInfo(path);
+    flushTabContent(tabId);
+    const tab = useStore.getState().tabs[tabId];
+    if (!tab) return "";
+    const now = Math.floor(Date.now() / 1000);
+    const result = withManagedDatesForSave(
+      tab.content,
+      info?.created ?? now,
+      now,
+    );
+    if (!result.changed) return tab.content;
+    const view = getActiveEditorView();
+    if (view) {
+      view.dispatch({
+        changes: { from: result.from, to: result.to, insert: result.block },
+      });
+      flushTabContent(tabId);
+    } else {
+      useStore.getState().updateTabContent(tabId, result.text, "external");
+    }
+    return useStore.getState().tabs[tabId]?.content ?? result.text;
+  }, []);
+
   const handleSaveFile = useCallback(async () => {
     if (!isTauri || !activeTab) return;
     if (isMediaKind(activeTab.fileKind)) return;
@@ -333,15 +362,16 @@ function App() {
         }
         return;
       }
+      const content = await prepareManagedDatesForSave(tabId);
       await invoke("save_file", {
         path: fresh.path,
-        content: fresh.content,
+        content,
       });
       useStore.getState().markClean();
     } catch (e) {
       log.error("App", "Failed to save file", e);
     }
-  }, [activeTab?.id, activeTab?.fileKind]);
+  }, [activeTab?.id, activeTab?.fileKind, prepareManagedDatesForSave]);
 
   const handleNewFile = useCallback(() => {
     const spec = getNewDocSpec();
@@ -498,13 +528,15 @@ function App() {
 
     autoSaveTimerRef.current = setTimeout(() => {
       if (!isTauri) return;
-      // 自动保存是最容易丢字的地方：定时器到点时快照可能还停在节流窗口里。
-      flushTabContent(tabId);
-      const fresh = useStore.getState().tabs[tabId];
-      if (!fresh?.path) return;
-      invoke("save_file", { path: fresh.path, content: fresh.content })
-        .then(() => useStore.getState().markClean())
-        .catch((e: unknown) => log.error("App", "Auto-save failed", e));
+      void (async () => {
+        // 自动保存是最容易丢字的地方：定时器到点时快照可能还停在节流窗口里。
+        flushTabContent(tabId);
+        const fresh = useStore.getState().tabs[tabId];
+        if (!fresh?.path) return;
+        const content = await prepareManagedDatesForSave(tabId);
+        await invoke("save_file", { path: fresh.path, content });
+        useStore.getState().markClean();
+      })().catch((e: unknown) => log.error("App", "Auto-save failed", e));
     }, 2000);
 
     return () => {
@@ -513,6 +545,7 @@ function App() {
   }, [
     activeTab?.dirty,
     activeTab?.content,
+    prepareManagedDatesForSave,
     activeTab?.path,
     activeTab?.fileKind,
     activeTab?.id,

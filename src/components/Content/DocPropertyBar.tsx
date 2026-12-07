@@ -68,6 +68,7 @@ import {
   setFieldSelection,
   type DocPropertyClipboardPayload,
 } from "../../lib/docPropertyClipboard";
+import { getFileInfo } from "../../lib/fileInfo";
 import { getPanelEditorView } from "../../editors/editorRef";
 import { flushTabContent } from "../../editors/contentSync";
 import { log } from "../../utils/log";
@@ -3230,6 +3231,12 @@ export default function DocPropertyBar({
   const editDefault = propertyBar?.displayDefault?.edit ?? "show";
 
   const [selMap, setSelMap] = useState<Record<string, FrontmatterRowId[]>>({});
+  // D11：frontmatter 缺失 created/updated 时，footer 以文件元信息回退展示
+  // （创建时间 / 修改时间，本地日期）；打开时只读，不写回文件。
+  const [fileTimes, setFileTimes] = useState<{
+    created: string | null;
+    updated: string | null;
+  }>({ created: null, updated: null });
   const [clipboard, setClipboard] =
     useState<DocPropertyClipboardPayload | null>(() => getFieldSelection());
   const [drop, setDrop] = useState<DropIndicator | null>(null);
@@ -3271,6 +3278,30 @@ export default function DocPropertyBar({
     },
     [docKey],
   );
+
+  useEffect(() => {
+    if (isNewDoc || !docId || !docId.includes("/")) {
+      setFileTimes({ created: null, updated: null });
+      return;
+    }
+    let alive = true;
+    getFileInfo(docId).then((info) => {
+      if (!alive || !info) return;
+      setFileTimes({
+        created:
+          info.created != null
+            ? localYmd(new Date(info.created * 1000))
+            : null,
+        updated:
+          info.modified != null
+            ? localYmd(new Date(info.modified * 1000))
+            : null,
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [docId, isNewDoc]);
 
   const lastDocKeyRef = useRef(docKey);
   useEffect(() => {
@@ -3522,21 +3553,25 @@ export default function DocPropertyBar({
     () => allFields.filter((f) => !isManagedDateKey(f.key)),
     [allFields],
   );
-  const managedDates = useMemo(
-    () =>
-      allFields
-        .filter((f) => isManagedDateKey(f.key))
-        .map((f) => ({
-          key: f.key,
-          label: f.key === "created" ? "创建" : "修改",
-          text: managedDateDisplay(f.value),
-        }))
-        .filter(
-          (d): d is { key: string; label: string; text: string } =>
-            d.text !== null,
-        ),
-    [allFields],
-  );
+  const managedDates = useMemo(() => {
+    const present = new Map(
+      allFields.filter((f) => isManagedDateKey(f.key)).map((f) => [f.key, f]),
+    );
+    const out: { key: string; label: string; text: string }[] = [];
+    for (const key of ["created", "updated"] as const) {
+      const field = present.get(key);
+      // 键存在但值非法时不回退（避免把文件时间冒充用户值）；键缺失才回退。
+      const text = field ? managedDateDisplay(field.value) : fileTimes[key];
+      if (text) {
+        out.push({
+          key,
+          label: key === "created" ? "创建" : "修改",
+          text,
+        });
+      }
+    }
+    return out;
+  }, [allFields, fileTimes]);
   const titleField = findTitleField(fields, propAliasMap) ?? null;
   const titleView = titleField
     ? {
