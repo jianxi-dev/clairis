@@ -22,9 +22,11 @@
  * - 媒体：`lib/mediaUrl.ts` 的 `mediaKindOf` + `EditorDecorationsOptions` 的
  *   `resolveImage` / `resolveEmbed`。
  */
+import { EditorState } from "@codemirror/state";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HEADING_CLASS, headingRegex } from "./heading";
 import { classifyListLine, createContentLineElement } from "./list";
-import { computeOrderedNumbers } from "../list-number";
+import { computeOrderedNumbers, listLineDepths } from "../list-number";
 import { renderCellText, type CellHitRange } from "./cell-text";
 import { QUOTE_CLASS } from "./quote";
 import { renderMarkdown } from "../../renderers/markdown";
@@ -97,6 +99,7 @@ export function renderBlockDomWithHits(
     const orderedNumbers = new Map(
       computeOrderedNumbers(lines).map((entry) => [entry.line, entry.number]),
     );
+    const depths = listDepthsOfLines(lines);
     let offset = 0;
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index]!;
@@ -113,6 +116,7 @@ export function renderBlockDomWithHits(
           line,
           orderedNumbers.get(index + 1),
           lineHits.length > 0 ? lineHits : undefined,
+          depths.get(index),
         ),
       );
       offset += line.length + 1;
@@ -407,11 +411,30 @@ function renderMarkdownElement(text: string): HTMLElement {
  */
 const BLOCKQUOTE_RE = /^ {0,3}>\s?(.*)$/;
 
+/** 容器内容行的树深度：与正文装饰同源（`listLineDepths`），按行下标取。 */
+function listDepthsOfLines(lines: readonly string[]): Map<number, number> {
+  const depths = listLineDepths(
+    EditorState.create({
+      doc: lines.join("\n"),
+      extensions: [markdown({ base: markdownLanguage })],
+    }),
+  );
+  const byLine = new Map<number, number>();
+  let pos = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const depth = depths.get(pos);
+    if (depth !== undefined) byLine.set(index, depth);
+    pos += (lines[index]?.length ?? 0) + 1;
+  }
+  return byLine;
+}
+
 /** 一行源码 → 一个块级元素；`hits` 给定时行内命中子串包裹标记。 */
 function renderBlockLine(
   line: string,
   orderedNumber?: number,
   hits?: CellHitRange[],
+  depth?: number,
 ): HTMLElement {
   // headingRegex 是 /gm 全局正则，复用前重置 lastIndex（与 heading.ts 同）。
   headingRegex.lastIndex = 0;
@@ -440,7 +463,7 @@ function renderBlockLine(
   }
 
   if (classifyListLine(line).kind !== "plain") {
-    return renderListLine(line, orderedNumber, hits);
+    return renderListLine(line, orderedNumber, hits, depth);
   }
 
   const el = document.createElement("div");
@@ -457,8 +480,9 @@ function renderListLine(
   line: string,
   orderedNumber?: number,
   hits?: CellHitRange[],
+  depth?: number,
 ): HTMLElement {
-  const el = createContentLineElement(line, orderedNumber);
+  const el = createContentLineElement(line, orderedNumber, depth);
   const last = el.lastChild;
   if (last && last.nodeType === Node.TEXT_NODE) {
     const raw = last.textContent ?? "";

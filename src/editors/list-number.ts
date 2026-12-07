@@ -16,9 +16,6 @@ import { fencedCodeRanges } from "./decorations/code";
 import { STRUCTURE_USER_EVENT } from "./structure-history";
 import { buildBlockTree, type BlockNode } from "./block-tree";
 
-/** 装饰深度上限（与 `LIST_DEPTH_CLASSES` 的 1-6 档一致）。 */
-export const LIST_DEPTH_CAP = 6;
-
 const blockquotePrefixRegex = /^(?:>[ \t]?)+/;
 export const unorderedListRegex = /^[-*+]\s/;
 export const orderedListRegex = /^\d+\.\s/;
@@ -31,7 +28,7 @@ export interface ListLineInfo {
   prefixLen: number;
   /** 前缀之后的行首缩进长度（嵌套层级用）。 */
   indentLen: number;
-  /** 嵌套深度 0–6（两空格一层）。 */
+  /** 嵌套深度（行启发 `floor(indentLen/2)`，仅作树深度缺位时的回落）。 */
   depth: number;
   /** 缩进之后的标记长度（`- `、`1. `、`- [x] `），普通行为 0。 */
   markerLen: number;
@@ -49,7 +46,7 @@ export function classifyListLine(line: string): ListLineInfo {
   const prefixLen = line.match(blockquotePrefixRegex)?.[0].length ?? 0;
   const afterPrefix = line.slice(prefixLen);
   const indentLen = afterPrefix.match(/^[ \t]*/)?.[0].length ?? 0;
-  const depth = Math.min(6, Math.floor(indentLen / 2));
+  const depth = Math.floor(indentLen / 2);
   const body = afterPrefix.slice(indentLen);
 
   const base = { prefixLen, indentLen, depth, checked: false };
@@ -90,8 +87,6 @@ export interface OrderedNumberEntry {
   depth: number;
 }
 
-const COUNTERS = 7;
-
 /**
  * 计算每行有序项的期望序号。
  *
@@ -103,7 +98,7 @@ export function computeOrderedNumbers(
   isSkipped?: (lineStart: number) => boolean,
 ): OrderedNumberEntry[] {
   const entries: OrderedNumberEntry[] = [];
-  const counters = new Array<number>(COUNTERS).fill(0);
+  const counters = new Map<number, number>();
   let pos = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
@@ -113,9 +108,10 @@ export function computeOrderedNumbers(
     if (line.trim() === "") continue;
     const info = classifyListLine(line);
     if (info.kind === "ordered" && info.markerLen > 0) {
-      counters[info.depth] += 1;
-      for (let depth = info.depth + 1; depth < COUNTERS; depth += 1) {
-        counters[depth] = 0;
+      const next = (counters.get(info.depth) ?? 0) + 1;
+      counters.set(info.depth, next);
+      for (const depth of [...counters.keys()]) {
+        if (depth > info.depth) counters.set(depth, 0);
       }
       const markerFrom = lineStart + info.prefixLen + info.indentLen;
       const digits =
@@ -123,14 +119,14 @@ export function computeOrderedNumbers(
       entries.push({
         line: index + 1,
         lineStart,
-        number: counters[info.depth],
+        number: next,
         literalFrom: markerFrom,
         literalTo: markerFrom + digits.length,
         depth: info.depth,
       });
     } else {
-      for (let depth = info.depth; depth < COUNTERS; depth += 1) {
-        counters[depth] = 0;
+      for (const depth of [...counters.keys()]) {
+        if (depth >= info.depth) counters.set(depth, 0);
       }
     }
   }
@@ -147,10 +143,7 @@ function collectListDepths(
     if (block.kind === "list" || block.kind === "task") {
       for (const item of block.items ?? []) {
         // item.from 指向 marker（嵌套项在父项内容里），行首才是装饰的键。
-        out.set(
-          state.doc.lineAt(item.from).from,
-          Math.min(LIST_DEPTH_CAP, item.depth),
-        );
+        out.set(state.doc.lineAt(item.from).from, item.depth);
         collectListDepths(item.children, state, out);
       }
     } else if (block.children) {
@@ -160,7 +153,7 @@ function collectListDepths(
 }
 
 /**
- * 每个列表项行首偏移 → 树深度（顶层 0，封顶 `LIST_DEPTH_CAP`）。
+ * 每个列表项行首偏移 → 树深度（顶层 0，层级不限制）。
  *
  * 深度由 `buildBlockTree` 的嵌套关系推导，替代 `floor(indentLen/2)` 行启发；
  * 引用里的列表同样产出（行首为绝对偏移）。

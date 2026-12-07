@@ -618,37 +618,20 @@ body {
   background: rgba(95, 95, 95, 0.3);
 }
 
-/* 列表 —— 无序列表项目符号由 ::before 画，原始 `- ` 两态都隐藏 */
+/* 列表 —— 无序列表项目符号由 ::before 画，原始 `- ` 两态都隐藏。
+ * 缩进按树深度计算：首层 1.5em，每深一层 +1.5em，8 层起视觉饱和（层级本身不限制）。
+ * --list-depth 由行装饰内联写入（见 decorations/list.ts）。 */
+:root {
+  --list-indent-base: 1.5em;
+  --list-indent-step: 1.5em;
+  --list-depth: 0;
+}
+
 .cm-line.cm-list {
-  padding-inline-start: 1.5em;
+  padding-inline-start: calc(
+    var(--list-indent-base) + var(--list-indent-step) * min(var(--list-depth), 8)
+  );
   line-height: 1.7em;
-}
-
-/* 项目符号挂在缩进里（宽 0 + 负边距），正文仍从 1.5em 起，与预览 `li::marker`
- * 的悬挂位置一致；否则每行正文会比预览右移约 1em。 */
-/* 嵌套层级：每层再缩进 1.5em（与预览 `ul ul` 的累计缩进一致） */
-.cm-line.cm-list-depth-1 {
-  padding-inline-start: 3em;
-}
-
-.cm-line.cm-list-depth-2 {
-  padding-inline-start: 4.5em;
-}
-
-.cm-line.cm-list-depth-3 {
-  padding-inline-start: 6em;
-}
-
-.cm-line.cm-list-depth-4 {
-  padding-inline-start: 7.5em;
-}
-
-.cm-line.cm-list-depth-5 {
-  padding-inline-start: 9em;
-}
-
-.cm-line.cm-list-depth-6 {
-  padding-inline-start: 10.5em;
 }
 
 .cm-line.cm-list:not(.cm-list-ordered):not(.cm-task-done):not(

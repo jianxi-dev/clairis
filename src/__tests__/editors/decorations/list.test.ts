@@ -10,11 +10,8 @@ import {
   TASK_CHECKBOX_CLASS,
   BLOCK_ACTIVE_CLASS,
   BLOCK_INACTIVE_CLASS,
-  LIST_DEPTH_5_CLASS,
-  LIST_DEPTH_6_CLASS,
   classifyListLine,
   createListDecorations,
-  listDepthClass,
 } from "../../../editors/decorations/list";
 
 describe("list decoration", () => {
@@ -144,25 +141,18 @@ describe("list decoration", () => {
       expect(classifyListLine("plain").kind).toBe("plain");
     });
 
-    it("深度支持到 6 层并封顶（两空格一层）", () => {
+    it("行启发深度按缩进量计算（不封顶）", () => {
       expect(classifyListLine("          - item").depth).toBe(5);
       expect(classifyListLine("            - item").depth).toBe(6);
-      expect(classifyListLine("              - item").depth).toBe(6);
-    });
-
-    it("listDepthClass 返回对应类，0 与越界为空串", () => {
-      expect(listDepthClass(0)).toBe("");
-      expect(listDepthClass(5)).toBe(LIST_DEPTH_5_CLASS);
-      expect(listDepthClass(6)).toBe(LIST_DEPTH_6_CLASS);
-      expect(listDepthClass(7)).toBe("");
+      expect(classifyListLine("              - item").depth).toBe(7);
     });
   });
 
-  describe("深度 4–6 装饰类", () => {
-    it("12 空格缩进的列表行带 cm-list-depth-6", () => {
+  describe("深度内联属性", () => {
+    it("12 空格缩进的列表行写 --list-depth: 6", () => {
       const result = createListDecorations("            - deep\n");
       const line = result.find((d) => d.value.spec.class?.includes(LIST_CLASS));
-      expect(line?.value.spec.class).toContain(LIST_DEPTH_6_CLASS);
+      expect(line?.value.spec.attributes?.style).toBe("--list-depth: 6;");
     });
   });
 

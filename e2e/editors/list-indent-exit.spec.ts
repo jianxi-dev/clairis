@@ -45,7 +45,7 @@ async function listCount(page: Page): Promise<number> {
   return page.locator(".cm-line.cm-list").count();
 }
 
-test("Tab 逐层缩进：5 次到第 5 层，第 6 次到第 6 层后封顶", async ({
+test("Tab 逐层缩进：5 次到第 5 层，继续 Tab 不封顶", async ({
   page,
 }) => {
   await openMarkdownInEdit(page, "- 项目", "list-tab-depth");
@@ -54,27 +54,35 @@ test("Tab 逐层缩进：5 次到第 5 层，第 6 次到第 6 层后封顶", as
 
   for (let i = 0; i < 5; i += 1) await page.keyboard.press("Tab");
   await expect.poll(() => content(page)).toBe("          - 项目");
-  await expect(page.locator(".cm-line.cm-list-depth-5")).toHaveCount(1);
+  await expect
+    .poll(() => page.locator(".cm-line.cm-list").first().evaluate((el) => el.style.getPropertyValue("--list-depth")))
+    .toBe("5");
   await shot(page, "01-tab-depth5", "tab-depth5");
 
   await page.keyboard.press("Tab");
   await expect.poll(() => content(page)).toBe("            - 项目");
-  await expect(page.locator(".cm-line.cm-list-depth-6")).toHaveCount(1);
+  await expect
+    .poll(() => page.locator(".cm-line.cm-list").first().evaluate((el) => el.style.getPropertyValue("--list-depth")))
+    .toBe("6");
 
   await page.keyboard.press("Tab");
-  await expect.poll(() => content(page)).toBe("            - 项目");
-  await expect(page.locator(".cm-line.cm-list-depth-6")).toHaveCount(1);
-  await shot(page, "02-depth6-cap", "depth6-cap");
+  await expect.poll(() => content(page)).toBe("              - 项目");
+  await expect
+    .poll(() => page.locator(".cm-line.cm-list").first().evaluate((el) => el.style.getPropertyValue("--list-depth")))
+    .toBe("7");
+  await shot(page, "02-depth7-nolimit", "depth7-nolimit");
 });
 
 test("Shift-Tab 列表项退一层", async ({ page }) => {
-  await openMarkdownInEdit(page, "    - 子项", "list-shift-tab");
+  await openMarkdownInEdit(page, "  - 子项", "list-shift-tab");
   await page.locator(".cm-line").first().click();
   await page.keyboard.press("End");
 
   await page.keyboard.press("Shift+Tab");
-  await expect.poll(() => content(page)).toBe("  - 子项");
-  await expect(page.locator(".cm-line.cm-list-depth-1")).toHaveCount(1);
+  await expect.poll(() => content(page)).toBe("- 子项");
+  await expect
+    .poll(() => page.locator(".cm-line.cm-list").first().evaluate((el) => el.style.getPropertyValue("--list-depth")))
+    .toBe("0");
   await shot(page, "03-shift-tab-outdent", "outdent");
 });
 

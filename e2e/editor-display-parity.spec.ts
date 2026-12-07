@@ -209,7 +209,7 @@ test("块级组合：引用单卡、高亮块不套引用、围栏不占空行�
       quotePads,
       fenceStartHeight: fenceStart?.getBoundingClientRect().height ?? null,
       fenceEndHeight: fenceEnd?.getBoundingClientRect().height ?? null,
-      nestedClass: nested?.className ?? "",
+      nestedDepth: nested?.style.getPropertyValue("--list-depth") ?? "",
       nestedText: (nested?.textContent ?? "").trim(),
       nestedPad: nested
         ? parseFloat(getComputedStyle(nested).paddingInlineStart)
@@ -231,7 +231,7 @@ test("块级组合：引用单卡、高亮块不套引用、围栏不占空行�
   expect(state.fenceStartHeight!).toBeLessThan(30);
   expect(state.fenceEndHeight!).toBeLessThan(20);
 
-  expect(state.nestedClass).toContain("cm-list-depth-1");
+  expect(state.nestedDepth).toBe("1");
   expect(state.nestedText).toBe("嵌套子项甲");
   expect(state.nestedPad!).toBeGreaterThan(state.topLevelPad!);
 });

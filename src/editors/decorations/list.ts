@@ -24,27 +24,13 @@ export type { ListLineInfo } from "../list-number";
 
 export const LIST_CLASS = "cm-list";
 export const LIST_ORDERED_CLASS = "cm-list-ordered";
-export const LIST_DEPTH_1_CLASS = "cm-list-depth-1";
-export const LIST_DEPTH_2_CLASS = "cm-list-depth-2";
-export const LIST_DEPTH_3_CLASS = "cm-list-depth-3";
-export const LIST_DEPTH_4_CLASS = "cm-list-depth-4";
-export const LIST_DEPTH_5_CLASS = "cm-list-depth-5";
-export const LIST_DEPTH_6_CLASS = "cm-list-depth-6";
 
-/** 深度 0–6 的装饰类表；下标即 depth，0 为空串。 */
-const LIST_DEPTH_CLASSES: readonly string[] = [
-  "",
-  LIST_DEPTH_1_CLASS,
-  LIST_DEPTH_2_CLASS,
-  LIST_DEPTH_3_CLASS,
-  LIST_DEPTH_4_CLASS,
-  LIST_DEPTH_5_CLASS,
-  LIST_DEPTH_6_CLASS,
-];
+/** 行内自定义属性：树深度，供 CSS 计算式缩进消费（层级不限制）。 */
+export const LIST_DEPTH_VAR = "--list-depth";
 
-/** 深度对应的装饰类（0 或越界返回空串）。 */
-export function listDepthClass(depth: number): string {
-  return LIST_DEPTH_CLASSES[depth] ?? "";
+/** 深度对应的行内样式声明（`--list-depth: N;`）。 */
+export function listDepthStyle(depth: number): string {
+  return `${LIST_DEPTH_VAR}: ${depth};`;
 }
 export const LIST_MARKER_CLASS = "cm-list-marker";
 export const LIST_MARKER_ACTIVE_CLASS = "cm-list-marker-active";
@@ -135,8 +121,8 @@ class OrderedMarkerWidget extends WidgetType {
  * @param text 全文。
  * @param activeFrom 活跃块起点（无活跃块时为 -1）。
  * @param activeTo 活跃块终点（无活跃块时为 -1）。
- * @param depths 行首偏移 → 树深度（`listLineDepths`）；传入时深度类按树深度，
- *   缺省时回落 `classifyListLine` 的行启发（既有调用方不变）。
+ * @param depths 行首偏移 → 树深度（`listLineDepths`）；传入时按树深度写
+ *   `--list-depth`，缺省时回落 `classifyListLine` 的行启发（既有调用方不变）。
  */
 export function createListDecorations(
   text: string,
@@ -171,25 +157,30 @@ export function createListDecorations(
     }
     const markerFrom = pos + info.prefixLen + info.indentLen;
     const depth = depths?.get(lineStart) ?? info.depth;
-    const depthClass = listDepthClass(depth);
+    const depthAttrs = { style: listDepthStyle(depth) };
 
     if (info.kind === "task" && info.markerLen > 0) {
       const bracketFrom =
         markerFrom + line.slice(info.prefixLen + info.indentLen).indexOf("[");
-      const lineClasses = `${LIST_CLASS} ${info.checked ? TASK_DONE_CLASS : TASK_PENDING_CLASS} ${depthClass} ${blockClass}`;
+      const lineClasses = `${LIST_CLASS} ${info.checked ? TASK_DONE_CLASS : TASK_PENDING_CLASS} ${blockClass}`;
       decorations.push(
         Decoration.replace({
           widget: new TaskCheckboxWidget(info.checked, bracketFrom),
         }).range(markerFrom, markerFrom + info.markerLen),
       );
-      decorations.push(Decoration.line({ class: lineClasses }).range(pos));
+      decorations.push(
+        Decoration.line({ class: lineClasses, attributes: depthAttrs }).range(
+          pos,
+        ),
+      );
     } else if (info.kind === "unordered" && info.markerLen > 0) {
       decorations.push(
         Decoration.replace({}).range(markerFrom, markerFrom + info.markerLen),
       );
       decorations.push(
         Decoration.line({
-          class: `${LIST_CLASS} ${depthClass} ${blockClass}`,
+          class: `${LIST_CLASS} ${blockClass}`,
+          attributes: depthAttrs,
         }).range(pos),
       );
     } else if (info.kind === "ordered" && info.markerLen > 0) {
@@ -201,7 +192,8 @@ export function createListDecorations(
       );
       decorations.push(
         Decoration.line({
-          class: `${LIST_CLASS} ${LIST_ORDERED_CLASS} ${depthClass} ${blockClass}`,
+          class: `${LIST_CLASS} ${LIST_ORDERED_CLASS} ${blockClass}`,
+          attributes: depthAttrs,
         }).range(pos),
       );
     }
@@ -223,6 +215,7 @@ export function createListDecorations(
 export function createContentLineElement(
   line: string,
   orderedNumber?: number,
+  depth?: number,
 ): HTMLElement {
   const el = document.createElement("div");
   el.className = "cm-callout-line";
@@ -235,8 +228,7 @@ export function createContentLineElement(
 
   const body = line.slice(info.prefixLen + info.indentLen);
   el.classList.add("cm-line", LIST_CLASS);
-  const depthClass = listDepthClass(info.depth);
-  if (depthClass !== "") el.classList.add(depthClass);
+  el.setAttribute("style", listDepthStyle(depth ?? info.depth));
   if (info.kind === "ordered") el.classList.add(LIST_ORDERED_CLASS);
   if (info.kind === "task") {
     el.classList.add(info.checked ? TASK_DONE_CLASS : TASK_PENDING_CLASS);
