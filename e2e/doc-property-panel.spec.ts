@@ -232,11 +232,94 @@ test("预览态：A 一行条只读渲染（千分位 / 开关态 / 标签胶囊
     "甲",
   );
 
-  // 预览态没有任何编辑入口（形态切换图标除外）
-  await expect(a.locator('[data-testid="dpb-fold-triangle"]')).toHaveCount(0);
+  // 预览态没有编辑入口；折叠三角为展示交互，常显可点（#2190）
+  const fold = a.locator('[data-testid="dpb-fold-triangle"]');
+  await expect(fold).toHaveCount(1);
+  await expect(fold).toHaveCSS("opacity", "1");
   await expect(a.locator(".dpb-row-handle")).toHaveCount(0);
-  await expect(a.locator("button")).toHaveCount(1);
+  await expect(a.locator("button")).toHaveCount(2);
   await expect(a.locator('[data-testid="dpb-variant-toggle"]')).toBeVisible();
+});
+
+test("#2190 预览折叠常显 + 无 frontmatter 预览首块 + 空态不渲染空壳", async ({
+  page,
+}) => {
+  const readActiveContent = () =>
+    page.evaluate(() => {
+      const store = (
+        window as unknown as {
+          __biaoyue_store__: {
+            getState: () => {
+              activeTabId: string | null;
+              tabs: Record<string, { content: string }>;
+            };
+          };
+        }
+      ).__biaoyue_store__.getState();
+      return store.activeTabId
+        ? (store.tabs[store.activeTabId]?.content ?? "")
+        : "";
+    });
+
+  await openDoc(page);
+  await setMode(page, "preview");
+  const a = panel(page, "A");
+  const aTri = a.locator('[data-testid="dpb-fold-triangle"]');
+  await expect(aTri).toHaveCSS("opacity", "1");
+  await expect(a.locator('[data-testid="dpb-row"]')).toHaveCount(3);
+  const before = await readActiveContent();
+
+  await aTri.click();
+  await expect(a.locator('[data-testid="dpb-row"]')).toHaveCount(0);
+  expect(await readActiveContent()).toBe(before);
+  await dpbRecord(page, "2190", "01-a-preview-collapsed");
+  await aTri.click();
+  await expect(a.locator('[data-testid="dpb-row"]')).toHaveCount(3);
+  expect(await readActiveContent()).toBe(before);
+
+  await setVariant(page, "B");
+  const b = panel(page, "B");
+  const bTri = b.locator('[data-testid="dpb-fold-triangle"]');
+  await expect(bTri).toHaveCSS("opacity", "1");
+  await expect(b.locator('[data-testid="dpb-row"]')).toHaveCount(4);
+  await bTri.click();
+  await expect(b.locator('[data-testid="dpb-row"]')).toHaveCount(0);
+  expect(await readActiveContent()).toBe(before);
+  await bTri.click();
+  await expect(b.locator('[data-testid="dpb-row"]')).toHaveCount(4);
+  await dpbRecord(page, "2190", "02-b-preview-unfolded");
+
+  // 无 frontmatter：属性块在预览流内，流外固定宿主节点数 0
+  await openDoc(
+    page,
+    "# 只有正文\n\n没有属性。\n",
+    "/Users/test/2190-no-frontmatter.md",
+  );
+  await setMode(page, "preview");
+  const placement = await page.evaluate(() => {
+    const hosts = Array.from(
+      document.querySelectorAll('[data-testid="doc-property-host"]'),
+    );
+    return {
+      total: hosts.length,
+      outside: hosts.filter((el) => !el.closest(".preview-content")).length,
+    };
+  });
+  expect(placement.total).toBe(1);
+  expect(placement.outside).toBe(0);
+  await expect(panel(page, "B")).toBeVisible();
+  await dpbRecord(page, "2190", "03-no-frontmatter-leading");
+
+  // 空文档：无 frontmatter 且正文为空，不渲染空壳
+  await openDoc(page, "", "/Users/test/2190-empty.md");
+  await setMode(page, "preview");
+  await expect(page.locator('[data-testid="doc-property-host"]')).toHaveCount(
+    0,
+  );
+  await expect(
+    page.locator('[data-testid="dpb-a"], [data-testid="dpb-b"]'),
+  ).toHaveCount(0);
+  await dpbRecord(page, "2190", "04-empty-no-shell");
 });
 
 test("布尔值：图形与提示分离，状态文案移至 title（#1021）", async ({

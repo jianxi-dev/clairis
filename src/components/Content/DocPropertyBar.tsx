@@ -4170,7 +4170,9 @@ export default function DocPropertyBar({
 
   if (hidden) return null;
 
-  const foldTriangle = editable ? (
+  // D8：预览态也渲染折叠控件（常显、可点击）；编辑态仍由 CSS 默认透明、
+  // 标题行 hover/focus 显现。折叠只改展示，不写回内容。
+  const foldTriangle = (
     <button
       type="button"
       className="dpb-fold-triangle"
@@ -4182,7 +4184,7 @@ export default function DocPropertyBar({
     >
       <Icon name="foldTriangle" size={14} className="dpb-fold-triangle-icon" />
     </button>
-  ) : null;
+  );
 
   const selectAllButton = editable ? (
     <button

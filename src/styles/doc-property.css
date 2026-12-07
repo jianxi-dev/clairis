@@ -496,6 +496,11 @@
   opacity: 1;
 }
 
+/* D8：预览态折叠三角常显，不依赖 hover / focus。 */
+.doc-property-embed-preview .dpb-fold-triangle {
+  opacity: 1;
+}
+
 .dpb-b-foot {
   height: var(--dpb-footer-height);
   font-size: var(--dpb-footer-font-size, 11px);

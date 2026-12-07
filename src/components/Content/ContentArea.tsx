@@ -1277,15 +1277,22 @@ function ContentArea({
       panelId={panelId}
     />
   );
+  const previewHasContent =
+    frontmatterPresent || (tab?.content ?? "").trim().length > 0;
+  // D8：预览态无论有无 frontmatter 都把属性块放进预览内容流首块；
+  // 空文档不渲染空壳（无 frontmatter 且正文为空）。
   const showPreviewPropertyBlock =
     markdownKind &&
     editorMode === "preview" &&
-    frontmatterPresent &&
+    previewHasContent &&
     !propPanelHidden;
   // 固定宿主：嵌入态与预览内容流块都不渲染它；源码态仍挂载（display:none），
   // 与既有「源码态面板 display:none」断言一致。隐藏态无任何宿主（D5）。
+  // 固定宿主只服务「编辑态 + 无 frontmatter」；源码态仍挂载但 display:none，
+  // 预览态一律走 PreviewView 的 leading（含空态判定后不渲染）。
   const showFixedPropertyHost =
     markdownKind &&
+    editorMode !== "preview" &&
     !embedActive &&
     !showPreviewPropertyBlock &&
     !propPanelHidden;
