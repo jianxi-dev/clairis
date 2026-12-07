@@ -48,20 +48,15 @@ async function clickLineEnd(page: Page, index: number): Promise<void> {
   await page.mouse.click(box.x + box.width - 2, box.y + box.height / 2);
 }
 
-/** 编辑态列表行的深度类（cm-list-depth-N）与左内边距。 */
+/** 编辑态列表行的树深度（内联 --list-depth）与左内边距。 */
 async function editListDepths(
   page: Page,
-): Promise<Array<{ depthClass: string; padding: number }>> {
+): Promise<Array<{ depth: number; padding: number }>> {
   return page.locator(".cm-content .cm-line.cm-list").evaluateAll((els) =>
-    els.map((el) => {
-      const cls = Array.from(el.classList)
-        .find((c) => c.startsWith("cm-list-depth-"))
-        ?.replace("cm-list-depth-", "");
-      return {
-        depthClass: cls ?? "0",
-        padding: parseFloat(getComputedStyle(el).paddingInlineStart),
-      };
-    }),
+    els.map((el) => ({
+      depth: Number(el.style.getPropertyValue("--list-depth") || "0"),
+      padding: parseFloat(getComputedStyle(el).paddingInlineStart),
+    })),
   );
 }
 
@@ -88,16 +83,9 @@ test("深层嵌套：编辑态深度类随深度递增，且与预览嵌套层�
   await openDoc(page, "/tmp/list-nesting-depth.md", doc);
 
   const depths = await editListDepths(page);
-  // 6 行列表，深度类 0..5（顶层无类）。
+  // 6 行列表，树深度 0..5。
   expect(depths).toHaveLength(6);
-  expect(depths.map((d) => d.depthClass)).toEqual([
-    "0",
-    "1",
-    "2",
-    "3",
-    "4",
-    "5",
-  ]);
+  expect(depths.map((d) => d.depth)).toEqual([0, 1, 2, 3, 4, 5]);
   // 每层严格递增（1.5em 起步，每层 +1.5em）。
   for (let i = 1; i < depths.length; i += 1) {
     expect(depths[i]!.padding).toBeGreaterThan(depths[i - 1]!.padding);

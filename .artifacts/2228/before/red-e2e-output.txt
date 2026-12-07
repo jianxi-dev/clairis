@@ -1,0 +1,35 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 1 test using 1 worker
+
+[1/1] e2e/probe-2228-red.spec.ts:26:1 › red: 第 3 层列表项文字中间回车劈行
+e2e/probe-2228-red.spec.ts:26:1 › red: 第 3 层列表项文字中间回车劈行
+RED-2228 {"doc":"- lskdf\n  - skd\n    - slk\n    - skldfjdjf"}
+
+  1) e2e/probe-2228-red.spec.ts:26:1 › red: 第 3 层列表项文字中间回车劈行 ───────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    - Expected  - 2
+    + Received  + 2
+
+      - lskdf
+        - skd
+    -     - slkdjf
+    +     - slk
+    -     - skldfj
+    +     - skldfjdjf
+
+      42 |   console.log("RED-2228", JSON.stringify({ doc: d }));
+      43 |   // 修复前：劈成两行；修复后：单行 + 新行
+    > 44 |   expect(d).toBe("- lskdf\n  - skd\n    - slkdjf\n    - skldfj");
+         |             ^
+      45 | });
+      46 |
+        at /Users/mason/ToHighs/clairis-g1-2228/e2e/probe-2228-red.spec.ts:44:13
+
+    Error Context: test-results/probe-2228-red-red-第-3-层列表项文字中间回车劈行/error-context.md
+
+
+  1 failed
+    e2e/probe-2228-red.spec.ts:26:1 › red: 第 3 层列表项文字中间回车劈行 ────────────────────────────────────────

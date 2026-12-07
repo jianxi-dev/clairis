@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "01-zoom14-posA",
+      "screenshot": "/Users/mason/ToHighs/clairis-g1-2232/.artifacts/2232/01-zoom14-posA.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T10:53:43Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "02-zoom14-posB",
+      "screenshot": "/Users/mason/ToHighs/clairis-g1-2232/.artifacts/2232/02-zoom14-posB.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T10:53:43Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "03-zoom14-drop",
+      "screenshot": "/Users/mason/ToHighs/clairis-g1-2232/.artifacts/2232/03-zoom14-drop.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T10:53:43Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "04-zoom14-cancel",
+      "screenshot": "/Users/mason/ToHighs/clairis-g1-2232/.artifacts/2232/04-zoom14-cancel.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T10:53:45Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "05-zoom1-drop",
+      "screenshot": "/Users/mason/ToHighs/clairis-g1-2232/.artifacts/2232/05-zoom1-drop.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T10:53:47Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

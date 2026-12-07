@@ -1,0 +1,56 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 2 tests using 1 worker
+
+[1/2] e2e/restore-clean-backfill-2226.spec.ts:137:1 › 重启恢复：三类页签零蓝点，键入后蓝点出现
+  1) e2e/restore-clean-backfill-2226.spec.ts:137:1 › 重启恢复：三类页签零蓝点，键入后蓝点出现 ──────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 3
+
+      149 |
+      150 |   // 关键断言：恢复出的页签（含视频 / PDF）不带蓝点。
+    > 151 |   expect(await dotCount(page)).toBe(0);
+          |                                ^
+      152 |   expect(await storeTab(page, PATH_MD)).toMatchObject({ dirty: false });
+      153 |   expect(await storeTab(page, PATH_VIDEO)).toMatchObject({ dirty: false });
+      154 |   expect(await storeTab(page, PATH_PDF)).toMatchObject({ dirty: false });
+        at /Users/mason/ToHighs/clairis-g1-2226/e2e/restore-clean-backfill-2226.spec.ts:151:32
+
+    Error Context: test-results/restore-clean-backfill-2226-重启恢复：三类页签零蓝点，键入后蓝点出现/error-context.md
+
+
+[2/2] e2e/restore-clean-backfill-2226.spec.ts:181:1 › 重启恢复：视频 / PDF 页签蓝点为零（不依赖 markdown 内容）
+  2) e2e/restore-clean-backfill-2226.spec.ts:181:1 › 重启恢复：视频 / PDF 页签蓝点为零（不依赖 markdown 内容） ─────────
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  locator('[data-tab-id] span.bg-blue-500')
+    Expected: 0
+    Received: 3
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveCount" with timeout 5000ms
+      - waiting for locator('[data-tab-id] span.bg-blue-500')
+        14 × locator resolved to 3 elements
+           - unexpected value "3"
+
+
+      190 |   for (const name of ["clip.mp4", "report.pdf"]) {
+      191 |     await page.locator(`[data-tab-id][aria-label="${name}"]`).click();
+    > 192 |     await expect(page.locator(DOT_SELECTOR)).toHaveCount(0, { timeout: 5000 });
+          |                                              ^
+      193 |   }
+      194 |   shot(page, "03-media-tabs-no-dot", "passed");
+      195 | });
+        at /Users/mason/ToHighs/clairis-g1-2226/e2e/restore-clean-backfill-2226.spec.ts:192:46
+
+    Error Context: test-results/restore-clean-backfill-222-e26c1-PDF-页签蓝点为零（不依赖-markdown-内容）/error-context.md
+
+
+  2 failed
+    e2e/restore-clean-backfill-2226.spec.ts:137:1 › 重启恢复：三类页签零蓝点，键入后蓝点出现 ───────────────────────────
+    e2e/restore-clean-backfill-2226.spec.ts:181:1 › 重启恢复：视频 / PDF 页签蓝点为零（不依赖 markdown 内容） ──────────

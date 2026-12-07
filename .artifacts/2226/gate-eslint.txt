@@ -1,0 +1,611 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+/Users/mason/ToHighs/clairis-g1-2226/src/App.tsx
+  179:23  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/App.tsx:179:23
+  177 |   // 退出沉浸时收回临时显现，回到隐藏前的可见性（派生，不写回用户偏好）
+  178 |   useEffect(() => {
+> 179 |     if (!readingMode) setStatusBarPeek(false);
+      |                       ^^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  180 |   }, [readingMode]);
+  181 |
+  182 |   // 档位/沉浸变化时清空临时显现（派生，不写回用户偏好）。                                     react-hooks/set-state-in-effect
+  186:7   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/App.tsx:186:7
+  184 |     if (paneMode !== "hardcore" || readingMode) {
+  185 |       hardcoreRevealedRef.current = false;
+> 186 |       setHardcoreRevealed(false);
+      |       ^^^^^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  187 |     }
+  188 |   }, [paneMode, readingMode]);
+  189 |                                               react-hooks/set-state-in-effect
+  200:7   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/App.tsx:200:7
+  198 |       // 切回 standard：恢复进入覆盖档前的状态。
+  199 |       useStore.getState().setRailState(railStateBeforeOverride.current);
+> 200 |       setRailOverride("standard");
+      |       ^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  201 |       return;
+  202 |     }
+  203 |     // 进入 simple / hardcore：仅在从 standard 切入时记住原状态。  react-hooks/set-state-in-effect
+  374:6   warning  React Hook useCallback has a missing dependency: 'activeTab'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/__tests__/ui/useAnchoredPosition.test.tsx
+  39:6  warning  Error: This value cannot be modified
+
+Modifying a value returned from a hook is not allowed. Consider moving the modification into the hook where the value is constructed.
+
+/Users/mason/ToHighs/clairis-g1-2226/src/__tests__/ui/useAnchoredPosition.test.tsx:39:6
+  37 |   const { pos, ref, side } = useAnchoredPosition<HTMLDivElement>(anchor, options);
+  38 |   const setRef: RefCallback<HTMLDivElement> = (el) => {
+> 39 |     (ref as { current: HTMLDivElement | null }).current = el;
+     |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ref` cannot be modified
+  40 |     if (el) {
+  41 |       el.getBoundingClientRect = () =>
+  42 |         rect({
+
+Hint: If this value is a Ref (value returned by `useRef()`), rename the variable to end in "Ref"  react-hooks/immutability
+
+/Users/mason/ToHighs/clairis-g1-2226/src/__tests__/ui/useLayerDismiss.test.tsx
+  27:5  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/__tests__/ui/useLayerDismiss.test.tsx:27:5
+  25 |   return createElement(
+  26 |     "div",
+> 27 |     { ref, "data-testid": `layer-${label}` } as Record<string, unknown>,
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Passing a ref to a function may read its value during render
+  28 |     scroller
+  29 |       ? createElement(
+  30 |           "div",  react-hooks/refs
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/CaptureOverlay.tsx
+   84:6  warning  React Hook useEffect has a missing dependency: 'store'. Either include it or remove the dependency array              react-hooks/exhaustive-deps
+  144:6  warning  React Hook useEffect has a missing dependency: 'hideOverlayWindow'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+  546:9  warning  'textareaH' is assigned a value but never used. Allowed unused vars must match /^_/u                                  @typescript-eslint/no-unused-vars
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/ContentArea.tsx
+  1039:6  warning  React Hook useEffect has missing dependencies: 'editorMode', 'showNotice', and 'tab?.fileKind'. Either include them or remove the dependency array  react-hooks/exhaustive-deps
+  1208:6  warning  React Hook useEffect has missing dependencies: 'panelId' and 'tab'. Either include them or remove the dependency array                              react-hooks/exhaustive-deps
+  1262:6  warning  React Hook useEffect has a missing dependency: 'tab'. Either include it or remove the dependency array                                              react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx
+   132:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                react-refresh/only-export-components
+   190:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                react-refresh/only-export-components
+   214:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                react-refresh/only-export-components
+   481:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx:481:5
+  479 |   useEffect(() => {
+  480 |     if (autoFocusKey !== field.key) return;
+> 481 |     start();
+      |     ^^^^^ Avoid calling setState() directly within an effect
+  482 |     onAutoFocusHandled?.(field.key);
+  483 |   }, [autoFocusKey, field.key, start, onAutoFocusHandled]);
+  484 |                                                                                    react-hooks/set-state-in-effect
+  1006:3   warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx:1006:3
+  1004 |   const errorTimer = useRef<number | null>(null);
+  1005 |   const latest = useRef({ draft: "", touched: false });
+> 1006 |   latest.current = { draft, touched };
+       |   ^^^^^^^^^^^^^^ Cannot update ref during render
+  1007 |   const parsedDraft = splitDatetime(draft);
+  1008 |   const datePart = parsedDraft.date;
+  1009 |   const timePart = parsedDraft.time ? parsedDraft.time.slice(0, 5) : "00:00";                                                                                                                                                                                                                                                                                                                    react-hooks/refs
+  1014:3   warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx:1014:3
+  1012 |   );
+  1013 |   const panelNodeRef = useRef<HTMLElement | null>(null);
+> 1014 |   panelNodeRef.current = panelRef.current;
+       |   ^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  1015 |
+  1016 |   useEffect(
+  1017 |     () => () => {                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      react-hooks/refs
+  1014:26  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx:1014:26
+  1012 |   );
+  1013 |   const panelNodeRef = useRef<HTMLElement | null>(null);
+> 1014 |   panelNodeRef.current = panelRef.current;
+       |                          ^^^^^^^^^^^^^^^^ Cannot access ref value during render
+  1015 |
+  1016 |   useEffect(
+  1017 |     () => () => {                                                                                                                                                                                                                                                                                                                                                                                                                                                            react-hooks/refs
+  1060:3   warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx:1060:3
+  1058 |
+  1059 |   const finishRef = useRef(finish);
+> 1060 |   finishRef.current = finish;
+       |   ^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  1061 |
+  1062 |   useEffect(() => {
+  1063 |     if (!editing) return;                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 react-hooks/refs
+  1613:10  warning  'touched' is assigned a value but never used. Allowed unused vars must match /^_/u                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            @typescript-eslint/no-unused-vars
+  3284:7   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx:3284:7
+  3282 |   useEffect(() => {
+  3283 |     if (isNewDoc || !docId || !docId.includes("/")) {
+> 3284 |       setFileTimes({ created: null, updated: null });
+       |       ^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  3285 |       return;
+  3286 |     }
+  3287 |     let alive = true;                                                                       react-hooks/set-state-in-effect
+  3530:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx:3530:5
+  3528 |   useEffect(() => {
+  3529 |     if (!typeKey) return;
+> 3530 |     setOverrideMap((prev) => {
+       |     ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  3531 |       const cur = prev[typeKey];
+  3532 |       if (!cur) return prev;
+  3533 |       const present = new Set(parsed.fields.map((f) => f.key));                                      react-hooks/set-state-in-effect
+  4055:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx:4055:5
+  4053 |     if (!editable || hidden) return;
+  4054 |     setCollapsed(false);
+> 4055 |     setPaletteOpen(true);
+       |     ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  4056 |     consumePaletteRequest(paletteRequest.seq);
+  4057 |     window.requestAnimationFrame(() => {
+  4058 |       pickerRef.current?.scrollIntoView({ block: "nearest" });  react-hooks/set-state-in-effect
+  4071:17  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/DocPropertyBar.tsx:4071:17
+  4069 |
+  4070 |   useEffect(() => {
+> 4071 |     if (hidden) setPaletteOpen(false);
+       |                 ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  4072 |   }, [hidden]);
+  4073 |
+  4074 |   const hitFieldArea = (clientX: number, clientY: number): boolean => {                                                                                 react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/HtmlPreview.tsx
+  48:5  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/HtmlPreview.tsx:48:5
+  46 |   // 切换文件或加载方式时重新进入骨架态；srcDoc 内容变化不重置，避免编辑时闪烁。
+  47 |   useEffect(() => {
+> 48 |     setLoading(true);
+     |     ^^^^^^^^^^ Avoid calling setState() directly within an effect
+  49 |   }, [filePath, live]);
+  50 |
+  51 |   const onFrameLoad = useCallback(() => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/HtmlVisualEditor.tsx
+  133:6  warning  React Hook useMemo has an unnecessary dependency: 'docTick'. Either exclude it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/MediaPlayerHost.tsx
+  111:7  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/MediaPlayerHost.tsx:111:7
+  109 |   useEffect(() => {
+  110 |     if (!paneId) {
+> 111 |       setPaneRect(null);
+      |       ^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  112 |       return;
+  113 |     }
+  114 |     const host = hostRef.current;  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/OutlineMenu.tsx
+   29:3   warning  'OUTLINE_DEFAULT_MAX_H' is defined but never used. Allowed unused vars must match /^_/u                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            @typescript-eslint/no-unused-vars
+   30:3   warning  'OUTLINE_DEFAULT_W' is defined but never used. Allowed unused vars must match /^_/u                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                @typescript-eslint/no-unused-vars
+  240:7   warning  Error: Cannot access variable before it is declared
+
+`setCollapsed` is accessed before it is declared, which prevents the earlier access from updating when this value changes over time.
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/OutlineMenu.tsx:240:7
+  238 |       setSize({ w: null, h: null });
+  239 |       setXOffset(0);
+> 240 |       setCollapsed(new Set());
+      |       ^^^^^^^^^^^^ `setCollapsed` accessed before it is declared
+  241 |     };
+  242 |   }, [visible]);
+  243 |
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/OutlineMenu.tsx:332:21
+  330 |    * 过滤 `shownHeadings`，不改文档、不改 `headings` 数据、不持久。
+  331 |    */
+> 332 |   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+      |                     ^^^^^^^^^^^^ `setCollapsed` is declared here
+  333 |   const [hoveredIndex, setHoveredIndex] = useState(-1);
+  334 |   /** 有子级才显示折叠箭头：子级区间末尾 > 自身即存在更深层后代。 */
+  335 |   const hasChildren = useCallback(                                                                                                                                                                                                                                                                                                                                                                                                                                                                             react-hooks/immutability
+  265:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/OutlineMenu.tsx:265:5
+  263 |
+  264 |   useEffect(() => {
+> 265 |     setSavedOrder(docPath ? readOutlineOrder(docPath) : null);
+      |     ^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  266 |   }, [docPath]);
+  267 |
+  268 |   const cancelClose = useCallback(() => {                                                                                                                                                                                                                                                                                                                                                                                                    react-hooks/set-state-in-effect
+  302:7   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/OutlineMenu.tsx:302:7
+  300 |   useLayoutEffect(() => {
+  301 |     if (mode !== "preview" || !container) {
+> 302 |       setDomHeadings([]);
+      |       ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  303 |       return;
+  304 |     }
+  305 |     const preview = container.querySelector<HTMLElement>(".preview-content");                                                                                                                                                                                                                                                                                                                                             react-hooks/set-state-in-effect
+  360:5   warning  Compilation Skipped: Existing memoization could not be preserved
+
+React Compiler has skipped optimizing this component because the existing manual memoization could not be preserved. The inferred dependencies did not match the manually specified dependencies, which could cause the value to change more or less frequently than expected. The inferred dependency was `setCollapsed`, but the source dependencies were [hasChildren]. Inferred different dependency than source.
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/OutlineMenu.tsx:360:5
+  358 |   /** 切换某项折叠态；无子级不响应。 */
+  359 |   const toggleCollapse = useCallback(
+> 360 |     (index: number) => {
+      |     ^^^^^^^^^^^^^^^^^^^^
+> 361 |       if (!hasChildren(index)) return;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 362 |       setCollapsed((prev) => {
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 363 |         const next = new Set(prev);
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 364 |         if (next.has(index)) next.delete(index);
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 365 |         else next.add(index);
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 366 |         return next;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 367 |       });
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 368 |     },
+      | ^^^^^^ Could not preserve existing manual memoization
+  369 |     [hasChildren],
+  370 |   );
+  371 |  react-hooks/preserve-manual-memoization
+  382:24  warning  Compilation Skipped: Existing memoization could not be preserved
+
+React Compiler has skipped optimizing this component because the existing manual memoization could not be preserved. This value was memoized in source but not in compilation output.
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/OutlineMenu.tsx:382:24
+  380 |   );
+  381 |
+> 382 |   const currentIndex = useMemo(() => {
+      |                        ^^^^^^^^^^^^^^^
+> 383 |     if (visibleHeadings.length === 0) return -1;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 384 |     if (mode === "preview") {
+      …
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 400 |     return 0;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 401 |   }, [shownHeadings, visibleHeadings, collapsed, mode, view, container, scrollTop]);
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Could not preserve existing memoization
+  402 |
+  403 |   const jump = useCallback(
+  404 |     (heading: OutlineHeading, index: number) => {                                                                                                                                                                                                                                                                                                                                                                     react-hooks/preserve-manual-memoization
+  634:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/OutlineMenu.tsx:634:5
+  632 |
+  633 |   useEffect(() => {
+> 634 |     setActiveIndex(-1);
+      |     ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  635 |   }, [documentText, mode]);
+  636 |
+  637 |   useEffect(() => {                                                                                                                                                                                                                                                                                                                                                                                                                                                     react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/PaneTreeView.tsx
+  519:5  warning  React Hook useCallback has an unnecessary dependency: 'leafId'. Either exclude it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/PreviewView.tsx
+  278:6  warning  React Hook useMemo has unnecessary dependencies: 'capabilityEpoch' and 'emojiEpoch'. Either exclude them or remove the dependency array  react-hooks/exhaustive-deps
+  594:6  warning  React Hook useMemo has an unnecessary dependency: 'html'. Either exclude it or remove the dependency array                               react-hooks/exhaustive-deps
+  724:6  warning  React Hook useCallback has a missing dependency: 'openLocalDoc'. Either include it or remove the dependency array                        react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Content/VideoPlayer.tsx
+   129:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+   151:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+   783:5   warning  React Hook useCallback has a missing dependency: 'clearSubtitleTrack'. Either include it or remove the dependency array         react-hooks/exhaustive-deps
+   891:6   warning  React Hook useCallback has a missing dependency: 'pickShuffleNext'. Either include it or remove the dependency array            react-hooks/exhaustive-deps
+  1033:6   warning  React Hook useCallback has a missing dependency: 'clearSubtitleTrack'. Either include it or remove the dependency array         react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Grid/GridTile.tsx
+  47:5  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Grid/GridTile.tsx:47:5
+  45 |     if (!isTauriEnv() || !src) return;
+  46 |     let cancelled = false;
+> 47 |     setReady(false);
+     |     ^^^^^^^^ Avoid calling setState() directly within an effect
+  48 |     void invoke("register_media_path", { path: src })
+  49 |       .catch(() => {})
+  50 |       .finally(() => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Preview/FloatingPreview.tsx
+  164:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Preview/FloatingPreview.tsx:164:5
+  162 |   useEffect(() => {
+  163 |     let cancelled = false;
+> 164 |     setReady(false);
+      |     ^^^^^^^^ Avoid calling setState() directly within an effect
+  165 |     void invoke("register_media_path", { path })
+  166 |       .catch(() => {})
+  167 |       .finally(() => {                                                                                     react-hooks/set-state-in-effect
+  318:6   warning  React Hook useEffect has a missing dependency: 'fileKind'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             react-hooks/exhaustive-deps
+  605:48  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Preview/FloatingPreview.tsx:605:48
+  603 |   useEffect(() => {
+  604 |     if (editing) return;
+> 605 |     if (loaded && loaded.path === previewPath) setDraft(loaded.content);
+      |                                                ^^^^^^^^ Avoid calling setState() directly within an effect
+  606 |   }, [loaded, previewPath, editing]);
+  607 |
+  608 |   const saveDraft = useCallback(async () => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Rail/ReadingRail.tsx
+  165:5  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/Rail/ReadingRail.tsx:165:5
+  163 |     if (kind !== "video-poster" || !isTauriEnv() || !src) return;
+  164 |     let cancelled = false;
+> 165 |     setMediaReady(false);
+      |     ^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  166 |     void invoke("register_media_path", { path: src })
+  167 |       .catch(() => {})
+  168 |       .finally(() => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/TabBar.tsx
+  570:5  warning  React Hook useCallback has a missing dependency: 'showNotice'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/components/TooltipLayer.tsx
+   11:8  warning  'TipSize' is defined but never used. Allowed unused vars must match /^_/u                                   @typescript-eslint/no-unused-vars
+  210:6  warning  React Hook useEffect has a missing dependency: 'measure'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/editors/orchestration/callout-color-panel.ts
+  232:3  warning  'to' is defined but never used. Allowed unused args must match /^_/u  @typescript-eslint/no-unused-vars
+
+/Users/mason/ToHighs/clairis-g1-2226/src/editors/orchestration/floating-toolbar.ts
+  911:13  warning  'inner' is assigned a value but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+
+/Users/mason/ToHighs/clairis-g1-2226/src/hooks/useFile.ts
+  57:6  warning  React Hook useCallback has a missing dependency: 'saveAsFile'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/hooks/useTranslation.ts
+  84:6  warning  React Hook useCallback has a missing dependency: 'activeTab'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/Menu.tsx
+  52:5  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/Menu.tsx:52:5
+  50 |
+  51 |   useEffect(() => {
+> 52 |     setReady(true);
+     |     ^^^^^^^^ Avoid calling setState() directly within an effect
+  53 |   }, []);
+  54 |
+  55 |   useEffect(() => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/PortalScope.tsx
+  51:36  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/PortalScope.tsx:51:36
+  49 |     if (!host || !host.isConnected) {
+  50 |       const fresh = ensureHost();
+> 51 |       if (fresh && fresh !== host) setHost(fresh);
+     |                                    ^^^^^^^ Avoid calling setState() directly within an effect
+  52 |     }
+  53 |     return () => {
+  54 |       refCount -= 1;  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/useAnchoredPosition.ts
+  214:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/useAnchoredPosition.ts:214:3
+  212 |   // options 的回调引用不稳定（调用点常内联箭头），用 ref 存最新值，避免 effect 无限循环。
+  213 |   const boundsRef = useRef(boundsOf);
+> 214 |   boundsRef.current = boundsOf;
+      |   ^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  215 |   const marginRef = useRef(margin);
+  216 |   marginRef.current = margin;
+  217 |   const placementRef = useRef(placement);                                                                                                                                                                                                                                              react-hooks/refs
+  216:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/useAnchoredPosition.ts:216:3
+  214 |   boundsRef.current = boundsOf;
+  215 |   const marginRef = useRef(margin);
+> 216 |   marginRef.current = margin;
+      |   ^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  217 |   const placementRef = useRef(placement);
+  218 |   placementRef.current = placement;
+  219 |                                                                                                                                                                                                                                                                                                           react-hooks/refs
+  218:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/useAnchoredPosition.ts:218:3
+  216 |   marginRef.current = margin;
+  217 |   const placementRef = useRef(placement);
+> 218 |   placementRef.current = placement;
+      |   ^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  219 |
+  220 |   useLayoutEffect(() => {
+  221 |     if (!anchor) {                                                                                                                                                                                                                                                                                                                               react-hooks/refs
+  222:7  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/useAnchoredPosition.ts:222:7
+  220 |   useLayoutEffect(() => {
+  221 |     if (!anchor) {
+> 222 |       setPos(null);
+      |       ^^^^^^ Avoid calling setState() directly within an effect
+  223 |       setSide(undefined);
+  224 |       return;
+  225 |     }  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/useLayerDismiss.ts
+  46:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/useLayerDismiss.ts:46:3
+  44 |   const { ref, enabled = true } = options;
+  45 |   const optsRef = useRef(options);
+> 46 |   optsRef.current = options;
+     |   ^^^^^^^^^^^^^^^ Cannot update ref during render
+  47 |   const onDismissRef = useRef(options.onDismiss);
+  48 |   onDismissRef.current = options.onDismiss;
+  49 |  react-hooks/refs
+  48:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-g1-2226/src/ui/primitives/useLayerDismiss.ts:48:3
+  46 |   optsRef.current = options;
+  47 |   const onDismissRef = useRef(options.onDismiss);
+> 48 |   onDismissRef.current = options.onDismiss;
+     |   ^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  49 |
+  50 |   useEffect(() => {
+  51 |     const entry: LayerEntry = {                       react-hooks/refs
+
+✖ 65 problems (0 errors, 65 warnings)
+

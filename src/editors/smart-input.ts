@@ -18,12 +18,7 @@ import { syntaxTree } from "@codemirror/language";
 import { isSlashMenuOpen, openSlashMenuAtSlash } from "./slash";
 import { structureTransaction } from "./structure-history";
 import { emptyItemEnterAction } from "./list-indent";
-import {
-  LIST_DEPTH_CAP,
-  classifyListLine,
-  listLineDepths,
-  orderedNumberSync,
-} from "./list-number";
+import { classifyListLine, orderedNumberSync } from "./list-number";
 
 // --- IME 组合守卫 ------------------------------------------------------------
 
@@ -760,27 +755,13 @@ const smartBackspaceKeymap = keymap.of([
 ]);
 
 /**
- * 当前行的树深度（有则返回，非列表行返回 null）。
- * 深度由块树推导；解析未命中时回落行启发，保证 Tab 行为不因树滞后而失效。
- */
-function listDepthOfLine(view: EditorView, lineStart: number): number | null {
-  const treeDepth = listLineDepths(view.state).get(lineStart);
-  if (treeDepth !== undefined) return treeDepth;
-  const info = classifyListLine(view.state.doc.lineAt(lineStart).text);
-  return info.kind === "plain" ? null : info.depth;
-}
-
-/**
  * Tab：列表项缩进一级，宽度 = 当前 marker 宽度（`- ` / `1. ` / `- [ ] `）。
- * 深度上限 6 后消费掉按键（不再下探默认 indentWithTab）；非列表行返回 false。
+ * 层级不限制；非列表行返回 false。
  */
 function indentList(view: EditorView): boolean {
   const line = view.state.doc.lineAt(view.state.selection.main.head);
   const info = classifyListLine(line.text);
   if (info.kind === "plain" || info.markerLen === 0) return false;
-
-  const depth = listDepthOfLine(view, line.from);
-  if (depth !== null && depth >= LIST_DEPTH_CAP) return true;
 
   const from = line.from + info.prefixLen + info.indentLen;
   const indent = " ".repeat(info.markerLen);

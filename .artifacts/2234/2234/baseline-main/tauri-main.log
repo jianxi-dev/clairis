@@ -1,0 +1,323 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 149 tests using 6 workers
+··✅ header visible after setup
+·····DEBUG body length: 14844
+DEBUG body head: 
+  <div id="root"><div class="h-screen w-screen flex flex-col bg-[var(--app-bg)] text-[var(--app-text)] app-root"><div class="relative flex-1 flex min-w-0 overflow-hidden app-shell"><div data-rail-state="collapsed" data-rail-overlay="true" data-rail-pinned-width="240" data-rail-scale="1" data-rail-b
+DEBUG pageErrors: []
+DEBUG consoleErrors: []
+·············✅ File open → tab + content
+··········×✅ Context menu → split
+·····✅ New tab visible
+··F····✅ Dark mode: bg=rgb(19, 19, 22)
+···×····✅ Split panels show different content
+····F·✅ No console errors
+···×··F·×··············
+····F·······················×······F·······························×F×F·····
+
+  1) [tauri-mocked] › e2e/tauri/html-toolbar-surface.spec.ts:80:1 › 覆盖为 null 渲染完整默认 12 项 ───────────
+
+    Error: expect(received).toHaveLength(expected)
+
+    Expected length: 12
+    Received length: 13
+    Received array:  ["ai-rewrite", "ai-translate", "ai-polish", "format-bold", "format-italic", "format-underline", "format-strike", "format-code", "format-link", "insert-snippet", …]
+
+      82 |   await setToolbarItems(page, null);
+      83 |   const bar = await openBar(page);
+    > 84 |   expect(await actionIds(page, bar)).toHaveLength(12);
+         |                                      ^
+      85 | });
+      86 |
+      87 | test("覆盖为空数组回落默认 12 项", async ({ page }) => {
+        at /private/tmp/clairis-verify-main/e2e/tauri/html-toolbar-surface.spec.ts:84:38
+
+    Error Context: test-results/html-toolbar-surface-覆盖为-null-渲染完整默认-12-项-tauri-mocked/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toHaveLength(expected)
+
+    Expected length: 12
+    Received length: 13
+    Received array:  ["ai-rewrite", "ai-translate", "ai-polish", "format-bold", "format-italic", "format-underline", "format-strike", "format-code", "format-link", "insert-snippet", …]
+
+      82 |   await setToolbarItems(page, null);
+      83 |   const bar = await openBar(page);
+    > 84 |   expect(await actionIds(page, bar)).toHaveLength(12);
+         |                                      ^
+      85 | });
+      86 |
+      87 | test("覆盖为空数组回落默认 12 项", async ({ page }) => {
+        at /private/tmp/clairis-verify-main/e2e/tauri/html-toolbar-surface.spec.ts:84:38
+
+    Error Context: test-results/html-toolbar-surface-覆盖为-null-渲染完整默认-12-项-tauri-mocked-retry1/error-context.md
+
+  2) [tauri-mocked] › e2e/tauri/html-toolbar-surface.spec.ts:87:1 › 覆盖为空数组回落默认 12 项 ────────────────
+
+    Error: expect(received).toHaveLength(expected)
+
+    Expected length: 12
+    Received length: 13
+    Received array:  ["ai-rewrite", "ai-translate", "ai-polish", "format-bold", "format-italic", "format-underline", "format-strike", "format-code", "format-link", "insert-snippet", …]
+
+      89 |   await setToolbarItems(page, []);
+      90 |   const bar = await openBar(page);
+    > 91 |   expect(await actionIds(page, bar)).toHaveLength(12);
+         |                                      ^
+      92 | });
+      93 |
+      94 | test("默认顺序与既有内置顺序一致（回归红线）", async ({ page }) => {
+        at /private/tmp/clairis-verify-main/e2e/tauri/html-toolbar-surface.spec.ts:91:38
+
+    Error Context: test-results/html-toolbar-surface-覆盖为空数组回落默认-12-项-tauri-mocked/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toHaveLength(expected)
+
+    Expected length: 12
+    Received length: 13
+    Received array:  ["ai-rewrite", "ai-translate", "ai-polish", "format-bold", "format-italic", "format-underline", "format-strike", "format-code", "format-link", "insert-snippet", …]
+
+      89 |   await setToolbarItems(page, []);
+      90 |   const bar = await openBar(page);
+    > 91 |   expect(await actionIds(page, bar)).toHaveLength(12);
+         |                                      ^
+      92 | });
+      93 |
+      94 | test("默认顺序与既有内置顺序一致（回归红线）", async ({ page }) => {
+        at /private/tmp/clairis-verify-main/e2e/tauri/html-toolbar-surface.spec.ts:91:38
+
+    Error Context: test-results/html-toolbar-surface-覆盖为空数组回落默认-12-项-tauri-mocked-retry1/error-context.md
+
+  3) [tauri-mocked] › e2e/tauri/html-toolbar-surface.spec.ts:94:1 › 默认顺序与既有内置顺序一致（回归红线） ────────────
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 0
+    + Received  + 1
+
+    @@ -6,9 +6,10 @@
+        "format-italic",
+        "format-underline",
+        "format-strike",
+        "format-code",
+        "format-link",
+    +   "insert-snippet",
+        "align-left",
+        "align-center",
+        "align-right",
+      ]
+
+       95 |   await boot(page);
+       96 |   const bar = await openBar(page);
+    >  97 |   expect(await actionIds(page, bar)).toEqual([
+          |                                      ^
+       98 |     "ai-rewrite",
+       99 |     "ai-translate",
+      100 |     "ai-polish",
+        at /private/tmp/clairis-verify-main/e2e/tauri/html-toolbar-surface.spec.ts:97:38
+
+    Error Context: test-results/html-toolbar-surface-默认顺序与既有内置顺序一致（回归红线）-tauri-mocked/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 0
+    + Received  + 1
+
+    @@ -6,9 +6,10 @@
+        "format-italic",
+        "format-underline",
+        "format-strike",
+        "format-code",
+        "format-link",
+    +   "insert-snippet",
+        "align-left",
+        "align-center",
+        "align-right",
+      ]
+
+       95 |   await boot(page);
+       96 |   const bar = await openBar(page);
+    >  97 |   expect(await actionIds(page, bar)).toEqual([
+          |                                      ^
+       98 |     "ai-rewrite",
+       99 |     "ai-translate",
+      100 |     "ai-polish",
+        at /private/tmp/clairis-verify-main/e2e/tauri/html-toolbar-surface.spec.ts:97:38
+
+    Error Context: test-results/html-toolbar-surface-默认顺序与既有内置顺序一致（回归红线）-tauri-mocked-retry1/error-context.md
+
+  4) [tauri-mocked] › e2e/tauri/keybindings-surface.spec.ts:109:1 › 证据采集：默认 / 覆盖 / 关闭 / 设置核心四态 ─────
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  locator('[data-testid="shortcut-row"]')
+    Expected: 62
+    Received: 63
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveCount" with timeout 5000ms
+      - waiting for locator('[data-testid="shortcut-row"]')
+        14 × locator resolved to 63 elements
+           - unexpected value "63"
+
+
+      110 |   await boot(page);
+      111 |   await openOverlay(page);
+    > 112 |   await expect(page.locator('[data-testid="shortcut-row"]')).toHaveCount(62);
+          |                                                              ^
+      113 |   await shot(page, "keybindings-default");
+      114 |
+      115 |   const override = [
+        at /private/tmp/clairis-verify-main/e2e/tauri/keybindings-surface.spec.ts:112:62
+
+    Error Context: test-results/keybindings-surface-证据采集：默认-覆盖-关闭-设置核心四态-tauri-mocked/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  locator('[data-testid="shortcut-row"]')
+    Expected: 62
+    Received: 63
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveCount" with timeout 5000ms
+      - waiting for locator('[data-testid="shortcut-row"]')
+        14 × locator resolved to 63 elements
+           - unexpected value "63"
+
+
+      110 |   await boot(page);
+      111 |   await openOverlay(page);
+    > 112 |   await expect(page.locator('[data-testid="shortcut-row"]')).toHaveCount(62);
+          |                                                              ^
+      113 |   await shot(page, "keybindings-default");
+      114 |
+      115 |   const override = [
+        at /private/tmp/clairis-verify-main/e2e/tauri/keybindings-surface.spec.ts:112:62
+
+    Error Context: test-results/keybindings-surface-证据采集：默认-覆盖-关闭-设置核心四态-tauri-mocked-retry1/error-context.md
+
+  5) [tauri-mocked] › e2e/tauri/pane-scale.spec.ts:1269:3 › #2043 关爱缩放下的拖拽坐标归一 › 小档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积 
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    120
+
+      1282 |     const after = await visualBox(float);
+      1283 |     expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    > 1284 |     expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+           |                                                ^
+      1285 |
+      1286 |     // 连续两次拖拽结果一致（不累积）：再拖 -60，应回退 60。
+      1287 |     await dragBy(page, "search-float-resize-se", -60, -60);
+        at /private/tmp/clairis-verify-main/e2e/tauri/pane-scale.spec.ts:1284:48
+
+    Error Context: test-results/pane-scale--2043-关爱缩放下的拖拽坐标归一-小档：搜索浮窗拖-120px-→-视觉宽高各-120，不累积-tauri-mocked/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    120
+
+      1282 |     const after = await visualBox(float);
+      1283 |     expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    > 1284 |     expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+           |                                                ^
+      1285 |
+      1286 |     // 连续两次拖拽结果一致（不累积）：再拖 -60，应回退 60。
+      1287 |     await dragBy(page, "search-float-resize-se", -60, -60);
+        at /private/tmp/clairis-verify-main/e2e/tauri/pane-scale.spec.ts:1284:48
+
+    Error Context: test-results/pane-scale--2043-关爱缩放下的拖拽坐标归一-小档：搜索浮窗拖-120px-→-视觉宽高各-120，不累积-tauri-mocked-retry1/error-context.md
+
+  6) [tauri-mocked] › e2e/tauri/pane-scale.spec.ts:1293:3 › #2043 关爱缩放下的拖拽坐标归一 › 大档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积 
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    120
+
+      1304 |     const after = await visualBox(float);
+      1305 |     expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    > 1306 |     expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+           |                                                ^
+      1307 |   });
+      1308 |
+      1309 |   test("小档：搜索浮窗标题栏 move 拖 +80px → 宽度不变、位置移动 ≈80", async ({
+        at /private/tmp/clairis-verify-main/e2e/tauri/pane-scale.spec.ts:1306:48
+
+    Error Context: test-results/pane-scale--2043-关爱缩放下的拖拽坐标归一-大档：搜索浮窗拖-120px-→-视觉宽高各-120，不累积-tauri-mocked/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    120
+
+      1304 |     const after = await visualBox(float);
+      1305 |     expect(Math.abs(after.w - before.w - 120)).toBeLessThanOrEqual(6);
+    > 1306 |     expect(Math.abs(after.h - before.h - 120)).toBeLessThanOrEqual(6);
+           |                                                ^
+      1307 |   });
+      1308 |
+      1309 |   test("小档：搜索浮窗标题栏 move 拖 +80px → 宽度不变、位置移动 ≈80", async ({
+        at /private/tmp/clairis-verify-main/e2e/tauri/pane-scale.spec.ts:1306:48
+
+    Error Context: test-results/pane-scale--2043-关爱缩放下的拖拽坐标归一-大档：搜索浮窗拖-120px-→-视觉宽高各-120，不累积-tauri-mocked-retry1/error-context.md
+
+  7) [tauri-mocked] › e2e/tauri/reading-view.spec.ts:113:1 › 阅读模式：滚动位置在关闭后重开时恢复 ────────────────────
+
+    Error: expect(received).toBeGreaterThan(expected)
+
+    Expected: > 300
+    Received:   0
+
+      158 |     return container ? container.scrollTop : -1;
+      159 |   });
+    > 160 |   expect(restored).toBeGreaterThan(300);
+          |                    ^
+      161 | });
+      162 |
+        at /private/tmp/clairis-verify-main/e2e/tauri/reading-view.spec.ts:160:20
+
+    Error Context: test-results/reading-view-阅读模式：滚动位置在关闭后重开时恢复-tauri-mocked/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBeGreaterThan(expected)
+
+    Expected: > 300
+    Received:   0
+
+      158 |     return container ? container.scrollTop : -1;
+      159 |   });
+    > 160 |   expect(restored).toBeGreaterThan(300);
+          |                    ^
+      161 | });
+      162 |
+        at /private/tmp/clairis-verify-main/e2e/tauri/reading-view.spec.ts:160:20
+
+    Error Context: test-results/reading-view-阅读模式：滚动位置在关闭后重开时恢复-tauri-mocked-retry1/error-context.md
+
+  7 failed
+    [tauri-mocked] › e2e/tauri/html-toolbar-surface.spec.ts:80:1 › 覆盖为 null 渲染完整默认 12 项 ────────────
+    [tauri-mocked] › e2e/tauri/html-toolbar-surface.spec.ts:87:1 › 覆盖为空数组回落默认 12 项 ─────────────────
+    [tauri-mocked] › e2e/tauri/html-toolbar-surface.spec.ts:94:1 › 默认顺序与既有内置顺序一致（回归红线） ─────────────
+    [tauri-mocked] › e2e/tauri/keybindings-surface.spec.ts:109:1 › 证据采集：默认 / 覆盖 / 关闭 / 设置核心四态 ──────
+    [tauri-mocked] › e2e/tauri/pane-scale.spec.ts:1269:3 › #2043 关爱缩放下的拖拽坐标归一 › 小档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积 
+    [tauri-mocked] › e2e/tauri/pane-scale.spec.ts:1293:3 › #2043 关爱缩放下的拖拽坐标归一 › 大档：搜索浮窗拖 +120px → 视觉宽高各 +120，不累积 
+    [tauri-mocked] › e2e/tauri/reading-view.spec.ts:113:1 › 阅读模式：滚动位置在关闭后重开时恢复 ─────────────────────
+  142 passed (1.3m)
