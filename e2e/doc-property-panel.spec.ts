@@ -598,7 +598,7 @@ test("⌘⇧Y 隐藏后不渲染源码与提示条，信息窗显隐行可恢复
   await expect(info).toBeVisible();
   await expect(toggle).toHaveText("隐藏字段");
   await expect(a).toBeVisible();
-  await expect(a.locator('[data-testid="dpb-count"]')).toHaveText("4 个字段");
+  await expect(a.locator('[data-testid="dpb-count"]')).toHaveCount(0);
   await expect(page.locator('[data-testid="dpb-hidden-note"]')).toHaveCount(0);
   await expect(content).not.toContainText("title: 属性面板测试");
   await dpbRecord(page, "1314", "restored-by-info-row");
@@ -632,7 +632,7 @@ test("B 精排双列：5 列网格 / 静态类型图标 / 底部统计全部字�
   const iconCount = await b.locator(".dpb-b-type > *").count();
   expect(iconCount).toBe(4);
 
-  await expect(b.locator('[data-testid="dpb-count"]')).toHaveText("4 个字段");
+  await expect(b.locator('[data-testid="dpb-count"]')).toHaveCount(0);
 
   await openDoc(page, LONG_NAME_DOC, "/Users/test/o1-label-track.md");
   await setVariant(page, "B");
@@ -1230,7 +1230,7 @@ test("编辑其他字段后自由键在源码中保持不变", async ({ page }) 
   await expect(src).toContainText("note: 改后备注");
 });
 
-test("#1129 托管日期只读展示：A/B footer 均为计数在左、日期在右，带锁无输入框", async ({
+test("#1129 托管日期只读展示：A/B footer 无计数、日期右对齐垂直居中，带锁无输入框", async ({
   page,
 }) => {
   await openDoc(page);
@@ -1240,7 +1240,7 @@ test("#1129 托管日期只读展示：A/B footer 均为计数在左、日期在
       a.locator(`[data-testid="dpb-row"][data-key="${key}"]`),
     ).toHaveCount(0);
   }
-  await expect(a.locator('[data-testid="dpb-count"]')).toHaveText("4 个字段");
+  await expect(a.locator('[data-testid="dpb-count"]')).toHaveCount(0);
 
   const aFoot = a.locator(".dpb-a-foot");
   const aDates = aFoot.locator('[data-testid="dpb-managed-dates"]');
@@ -1257,12 +1257,16 @@ test("#1129 托管日期只读展示：A/B footer 均为计数在左、日期在
   ).toHaveText("修改 2026-11-15");
   await expect(aFoot.locator("input, textarea, button")).toHaveCount(0);
 
+  const aFootBox = (await aFoot.boundingBox())!;
   const aDateBox = (await aDates.boundingBox())!;
-  const aCountBox = (await aFoot
-    .locator('[data-testid="dpb-count"]')
-    .boundingBox())!;
-  expect(aCountBox.x).toBeLessThan(aDateBox.x);
-  expect(Math.abs(aDateBox.y - aCountBox.y)).toBeLessThan(8);
+  expect(
+    Math.abs(
+      aDateBox.y + aDateBox.height / 2 - (aFootBox.y + aFootBox.height / 2),
+    ),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    aFootBox.x + aFootBox.width - (aDateBox.x + aDateBox.width),
+  ).toBeLessThanOrEqual(1);
   await dpbRecord(page, "1129", "01-a-footer-dates");
 
   await setVariant(page, "B");
@@ -1274,15 +1278,17 @@ test("#1129 托管日期只读展示：A/B footer 均为计数在左、日期在
   await expect(bDates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
     2,
   );
-  await expect(bFoot.locator('[data-testid="dpb-count"]')).toHaveText(
-    "4 个字段",
-  );
+  await expect(bFoot.locator('[data-testid="dpb-count"]')).toHaveCount(0);
+  const bFootBox = (await bFoot.boundingBox())!;
   const bDateBox = (await bDates.boundingBox())!;
-  const bCountBox = (await bFoot
-    .locator('[data-testid="dpb-count"]')
-    .boundingBox())!;
-  expect(bCountBox.x).toBeLessThan(bDateBox.x);
-  expect(Math.abs(bDateBox.y - bCountBox.y)).toBeLessThan(8);
+  expect(
+    Math.abs(
+      bDateBox.y + bDateBox.height / 2 - (bFootBox.y + bFootBox.height / 2),
+    ),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    bFootBox.x + bFootBox.width - (bDateBox.x + bDateBox.width),
+  ).toBeLessThanOrEqual(1);
   await dpbRecord(page, "1129", "02-b-foot-dates");
 
   await setMode(page, "edit");
@@ -1333,17 +1339,17 @@ test("#1129 缺失日期键不渲染空壳，部分缺失只渲染已有项", as
   await expect(
     panel(page, "A").locator('[data-testid="dpb-managed-dates"]'),
   ).toHaveCount(0);
-  await expect(panel(page, "A").locator(".dpb-a-foot")).toHaveCount(1);
+  await expect(panel(page, "A").locator(".dpb-a-foot")).toHaveCount(0);
   await expect(
     panel(page, "A").locator('[data-testid="dpb-count"]'),
-  ).toHaveText("2 个字段");
+  ).toHaveCount(0);
   await setVariant(page, "B");
   await expect(
     panel(page, "B").locator('[data-testid="dpb-managed-dates"]'),
   ).toHaveCount(0);
   await expect(
     panel(page, "B").locator('[data-testid="dpb-count"]'),
-  ).toHaveText("2 个字段");
+  ).toHaveCount(0);
 
   await openDoc(page, PARTIAL_DATE_DOC, "/Users/test/partial-date.md");
   await setVariant(page, "A");
@@ -4582,7 +4588,7 @@ test("新建文档：默认仅标题占位 + 创建/修改日期，页签名未�
   await expect(
     dates.locator('[data-testid="dpb-managed-date"][data-key="created"]'),
   ).toContainText("创建");
-  await expect(a.locator('[data-testid="dpb-count"]')).toHaveText("1 个字段");
+  await expect(a.locator('[data-testid="dpb-count"]')).toHaveCount(0);
   expect((await activeTab(page)).title).toBe("未命名");
 
   await setMode(page, "source");
@@ -5565,7 +5571,7 @@ test("#1039 托管日期只读：无字段行 / 无删除改名入口，footer �
   }
 });
 
-test("#1260 头部按钮居中、footer 顺序/对齐/弱化、L-T 图标、全选图标、折叠条淡出", async ({
+test("#1260 头部按钮居中、footer 日期右对齐/弱化、L-T 图标、全选图标、折叠条淡出", async ({
   page,
 }) => {
   const doc = `---\ntitle: 头部\nstatus: 阅读中\ncreated: 2026-11-14\nupdated: 2026-11-15\n---\n\n# 正文\n`;
@@ -5576,19 +5582,11 @@ test("#1260 头部按钮居中、footer 顺序/对齐/弱化、L-T 图标、全�
   const dateEl = b.locator('[data-testid="dpb-managed-dates"]');
   const countEl = b.locator('[data-testid="dpb-count"]');
   await expect(dateEl).toHaveCount(1);
-  await expect(countEl).toHaveText("2 个字段");
+  await expect(countEl).toHaveCount(0);
   const order = await b
     .locator(".dpb-b-foot > *")
     .evaluateAll((els) => els.map((e) => e.getAttribute("data-testid") ?? ""));
-  expect(order[0]).toBe("dpb-count");
-  const countLeft = await countEl.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return r.left + parseFloat(getComputedStyle(el).paddingLeft || "0");
-  });
-  const typeBox = (await b
-    .locator('[data-key="status"] [data-testid="dpb-type"]')
-    .boundingBox())!;
-  expect(Math.abs(countLeft - typeBox.x)).toBeLessThanOrEqual(2);
+  expect(order).toEqual(["dpb-managed-dates"]);
   const lock = b.locator(".dpb-lock").first();
   expect(await lock.getAttribute("width")).toBe("12");
 
@@ -5611,7 +5609,7 @@ test("#1260 头部按钮居中、footer 顺序/对齐/弱化、L-T 图标、全�
   const aOrder = await a
     .locator(".dpb-a-foot > *")
     .evaluateAll((els) => els.map((e) => e.getAttribute("data-testid") ?? ""));
-  expect(aOrder[0]).toBe("dpb-count");
+  expect(aOrder).toEqual(["dpb-managed-dates"]);
   const aTools = a.locator('[data-testid="dpb-tools"]');
   const aCenters = await aTools.locator("button").evaluateAll((els) =>
     els.map((e) => {
@@ -6006,84 +6004,59 @@ test("O4 折叠全透明：折叠态计算 opacity 0，悬停 / 聚焦恢复 1�
   await dpbRecord(page, "o4", "01-collapsed-transparent");
 });
 
-test("O5 footer 收敛：垂直内距收窄 + 两态计数纯文本无胶囊", async ({
+test("O5 / #2192 footer 收敛：无计数、日期右对齐垂直居中、两态一致", async ({
   page,
 }) => {
   const doc = `---\ntitle: footer 收敛\nstatus: 阅读中\ncreated: 2026-11-14\nupdated: 2026-11-15\n---\n\n# 正文\n`;
   await openDoc(page, doc, "/Users/test/o5-footer.md");
-
   await setMode(page, "edit");
-  await setVariant(page, "B");
-  const b = panel(page, "B");
-  const bFoot = b.locator(".dpb-b-foot");
-  const bCount = bFoot.locator('[data-testid="dpb-count"]');
-  expect(
-    await bFoot.evaluate((el) => parseFloat(getComputedStyle(el).paddingTop)),
-  ).toBeLessThanOrEqual(4);
-  expect(
-    await bCount.evaluate((el) => getComputedStyle(el).borderTopWidth),
-  ).toBe("0px");
-  const bCountBox = (await bCount.boundingBox())!;
-  const bDateBox = (await bFoot
-    .locator('[data-testid="dpb-managed-dates"]')
-    .boundingBox())!;
-  expect(bCountBox.x).toBeLessThan(bDateBox.x);
-  await dpbRecord(page, "o5", "01-b-edit-plain");
+  const footToken = await page.evaluate(() =>
+    parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue(
+        "--dpb-footer-height",
+      ),
+    ),
+  );
 
+  const assertFoot = async (variant: "A" | "B") => {
+    const pnl = panel(page, variant);
+    const foot = pnl.locator(
+      variant === "A" ? ".dpb-a-foot" : ".dpb-b-foot",
+    );
+    await expect(foot).toHaveCount(1);
+    await expect(pnl.locator('[data-testid="dpb-count"]')).toHaveCount(0);
+    const fb = (await foot.boundingBox())!;
+    const db = (await foot
+      .locator('[data-testid="dpb-managed-dates"]')
+      .boundingBox())!;
+    expect(fb.height).toBeCloseTo(footToken, 1);
+    expect(
+      Math.abs(db.y + db.height / 2 - (fb.y + fb.height / 2)),
+    ).toBeLessThanOrEqual(1);
+    expect(fb.x + fb.width - (db.x + db.width)).toBeLessThanOrEqual(1);
+    const spacing = await foot.evaluate((el, v) => {
+      const cs = getComputedStyle(el);
+      return v === "A"
+        ? parseFloat(cs.marginTop)
+        : parseFloat(cs.paddingTop);
+    }, variant);
+    expect(spacing).toBeLessThanOrEqual(4);
+  };
+
+  await setVariant(page, "B");
+  await assertFoot("B");
+  await dpbRecord(page, "2192", "01-b-edit");
   await setVariant(page, "A");
-  const a = panel(page, "A");
-  const aFoot = a.locator(".dpb-a-foot");
-  const aCount = aFoot.locator('[data-testid="dpb-count"]');
-  expect(
-    await aFoot.evaluate((el) => parseFloat(getComputedStyle(el).marginTop)),
-  ).toBeLessThanOrEqual(4);
-  expect(
-    await aCount.evaluate((el) => getComputedStyle(el).borderTopWidth),
-  ).toBe("0px");
-  await dpbRecord(page, "o5", "02-a-edit-plain");
+  await assertFoot("A");
+  await dpbRecord(page, "2192", "02-a-edit");
 
   await setMode(page, "preview");
   await setVariant(page, "B");
-  const pb = panel(page, "B");
-  const pbFoot = pb.locator(".dpb-b-foot");
-  const pbCount = pbFoot.locator('[data-testid="dpb-count"]');
-  expect(
-    await pbCount.evaluate((el) => getComputedStyle(el).borderTopWidth),
-  ).toBe("0px");
-  expect(
-    await pbCount.evaluate((el) => getComputedStyle(el).backgroundColor),
-  ).toBe("rgba(0, 0, 0, 0)");
-  expect(
-    await pbCount.evaluate((el) =>
-      parseFloat(getComputedStyle(el).borderTopLeftRadius),
-    ),
-  ).toBe(0);
-  await page.mouse.move(4, 4);
-  await expect
-    .poll(
-      () => pbCount.evaluate((el) => Number(getComputedStyle(el).opacity)),
-      { timeout: 2000 },
-    )
-    .toBe(0);
-  const pbCountBox = (await pbCount.boundingBox())!;
-  const pbFootBox = (await pbFoot.boundingBox())!;
-  expect(Math.abs(pbCountBox.x - pbFootBox.x)).toBeLessThanOrEqual(1);
-  await dpbRecord(page, "o5", "03-b-preview-plain");
-
+  await assertFoot("B");
+  await dpbRecord(page, "2192", "03-b-preview");
   await setVariant(page, "A");
-  const pa = panel(page, "A");
-  const paFoot = pa.locator(".dpb-a-foot");
-  const paCount = paFoot.locator('[data-testid="dpb-count"]');
-  expect(
-    await paCount.evaluate((el) => getComputedStyle(el).borderTopWidth),
-  ).toBe("0px");
-  expect(
-    await paCount.evaluate((el) => getComputedStyle(el).backgroundColor),
-  ).toBe("rgba(0, 0, 0, 0)");
-  const paCountBox = (await paCount.boundingBox())!;
-  const paFootBox = (await paFoot.boundingBox())!;
-  expect(Math.abs(paCountBox.x - paFootBox.x)).toBeLessThanOrEqual(1);
-  await dpbRecord(page, "o5", "04-a-preview-plain");
+  await assertFoot("A");
+  await dpbRecord(page, "2192", "04-a-preview");
 });
 
 test("O8 日期选择器底部提示：默认透明，仅提示文字自身 hover / 获焦显现，高度不变", async ({
@@ -6149,7 +6122,7 @@ test("O8 日期选择器底部提示：默认透明，仅提示文字自身 hove
   await page.keyboard.press("Escape");
 });
 
-test("#1312 密度：胶囊高度 / 计数默认隐藏 / 布尔开关高度", async ({ page }) => {
+test("#1312 密度：胶囊高度 / 无计数 / 布尔开关高度", async ({ page }) => {
   // 宽视口把面板左缘移出左侧悬浮 rail 覆盖区，避免 hover 被 rail 拦截。
   await page.setViewportSize({ width: 1920, height: 1080 });
   await openDoc(page);
@@ -6179,65 +6152,19 @@ test("#1312 密度：胶囊高度 / 计数默认隐藏 / 布尔开关高度", as
     await bool.evaluate((el) => el.getBoundingClientRect().height),
   ).toBeCloseTo(boolToken, 1);
 
-  // (b) 指针不在计数文字上 -> opacity 0
-  const count = a.locator('[data-testid="dpb-count"]');
-  const countOpacity = () =>
-    count.evaluate((el) => Number(getComputedStyle(el).opacity));
-  await page.mouse.move(4, 4);
-  await expect.poll(countOpacity, { timeout: 2000 }).toBe(0);
-  await dpbRecord(page, "1312", "01-count-hidden");
-
-  // (c) 悬停 footer 行（托管日期区，非计数文字）-> 仍 0
-  await a.locator('[data-testid="dpb-managed-dates"]').hover();
-  await expect.poll(countOpacity, { timeout: 2000 }).toBe(0);
-  await dpbRecord(page, "1312", "02-footer-hover-still-hidden");
-
-  // (d) 悬停计数文字自身 -> 1
-  await count.hover();
-  await expect.poll(countOpacity, { timeout: 2000 }).toBe(1);
-  await dpbRecord(page, "1312", "03-count-hover-visible");
-
-  // (f) footer 行高 == token，显隐前后不变
+  // (b) 计数已移除（#2192），footer 只留托管日期，行高仍为 token
+  await expect(a.locator('[data-testid="dpb-count"]')).toHaveCount(0);
   const footToken = await tokenPx("--dpb-footer-height");
-  const foot = a.locator(".dpb-a-foot");
-  const footHeight = async () => (await foot.boundingBox())!.height;
-  const stableHeight = await footHeight();
-  expect(stableHeight).toBeCloseTo(footToken, 1);
-  await page.mouse.move(4, 4);
-  await expect.poll(countOpacity, { timeout: 2000 }).toBe(0);
-  expect(await footHeight()).toBe(stableHeight);
-  await count.hover();
-  await expect.poll(countOpacity, { timeout: 2000 }).toBe(1);
-  expect(await footHeight()).toBe(stableHeight);
-  await dpbRecord(page, "1312", "04-footer-height-stable");
+  const aFoot = a.locator(".dpb-a-foot");
+  expect((await aFoot.boundingBox())!.height).toBeCloseTo(footToken, 1);
+  await dpbRecord(page, "1312", "02-footer-height-stable");
 
-  // (e) 预览态计数无胶囊外观：无描边、无底色、无内距
-  const pillMetrics = await count.evaluate((el) => {
-    const cs = getComputedStyle(el);
-    return {
-      border: cs.borderTopWidth,
-      bg: cs.backgroundColor,
-      pad: cs.paddingTop,
-    };
-  });
-  expect(pillMetrics.border).toBe("0px");
-  expect(pillMetrics.bg).toBe("rgba(0, 0, 0, 0)");
-  expect(pillMetrics.pad).toBe("0px");
-
-  // B 态 footer 行高同为 token；计数同样默认隐藏
   await setVariant(page, "B");
   const b = panel(page, "B");
   const bFoot = b.locator(".dpb-b-foot");
-  expect(
-    await bFoot.evaluate((el) => el.getBoundingClientRect().height),
-  ).toBeCloseTo(footToken, 1);
-  const bCount = b.locator('[data-testid="dpb-count"]');
-  await page.mouse.move(4, 4);
-  await expect
-    .poll(() => bCount.evaluate((el) => Number(getComputedStyle(el).opacity)), {
-      timeout: 2000,
-    })
-    .toBe(0);
+  expect((await bFoot.boundingBox())!.height).toBeCloseTo(footToken, 1);
+  await expect(b.locator('[data-testid="dpb-count"]')).toHaveCount(0);
+  await dpbRecord(page, "1312", "03-b-footer-height");
 
   // (g) 编辑态开关：高度 == token 且保留 switch 语义
   await setMode(page, "edit");

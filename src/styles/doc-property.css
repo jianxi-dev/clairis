@@ -536,12 +536,7 @@
   transition: opacity 0.15s;
 }
 
-/* 计数左缘对齐字段类型图标：B 行首有 16px 手柄列 + 6px 间距 */
-.dpb-b-foot [data-testid="dpb-count"] {
-  padding-left: 22px;
-}
-
-/* 底部 footer（design-system §7.2）：两态均为计数在左、托管日期在右 */
+/* 底部 footer（design-system §7.2）：计数已移除，托管日期右对齐、垂直居中 */
 .dpb-a-foot {
   display: flex;
   align-items: center;
@@ -560,21 +555,6 @@
 .dpb-a-foot:focus-within,
 .dpb-b-foot:hover,
 .dpb-b-foot:focus-within {
-  opacity: 1;
-}
-
-.dpb-a-foot [data-testid="dpb-count"] {
-  margin-left: 0;
-}
-
-/* 计数默认隐藏：仅指针进入文字自身或获焦时显现；两态一致、无胶囊外观。 */
-[data-testid="dpb-count"] {
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-
-[data-testid="dpb-count"]:hover,
-[data-testid="dpb-count"]:focus-visible {
   opacity: 1;
 }
 
