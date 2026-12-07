@@ -370,7 +370,7 @@ function renderMediaElement(
     const width = attrNumber(attrs, "width");
     if (!src) {
       const box = document.createElement("div");
-      box.className = "cm-media-widget cm-media-video";
+      box.className = "cm-media-widget";
       box.setAttribute(MEDIA_KIND_ATTR, "video");
       appendUnresolvedPlaceholder(box, "video", path);
       wrap.appendChild(box);

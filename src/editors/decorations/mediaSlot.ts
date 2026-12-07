@@ -51,7 +51,7 @@ export function renderContainerMediaSlot(init: {
   width?: number | null;
 }): HTMLElement {
   const box = document.createElement("div");
-  box.className = "cm-media-widget cm-media-video";
+  box.className = "cm-media-widget";
   box.setAttribute(MEDIA_KIND_ATTR, "video");
   box.setAttribute(MEDIA_SLOT_ATTR, init.paneId);
   box.setAttribute(MEDIA_SRC_ATTR, init.src);
