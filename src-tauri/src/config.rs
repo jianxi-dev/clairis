@@ -130,7 +130,7 @@ pub struct AppConfig {
     /// 反序列化仍走字段级 default（None）→ 老配置缺键不受影响。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane_mode: Option<String>,
-    /// 窗格预设·关爱界面（pane-presets-v1 / CF-8）：small / medium / large。
+    /// 窗格预设·关爱界面（pane-presets-v1 / CF-8）：small / medium / large / xlarge。
     /// Default 给 Some（理由同 pane_mode）；反序列化缺键仍回落 medium。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane_scale: Option<String>,
@@ -746,7 +746,7 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
     check_enum(
         "paneScale",
         config.pane_scale.as_deref(),
-        &["small", "medium", "large"],
+        &["small", "medium", "large", "xlarge"],
     )?;
     check_enum(
         "mediaTheme",
@@ -1343,7 +1343,7 @@ pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 | `aiConfirmDensity` | `always` / `session-silent` / `never` |
 | `readerSkin` | `paper` / `indigo` / `moss` / `clay`（兼容 `plain`） |
 | `paneMode` | `simple` / `standard` / `hardcore` |
-| `paneScale` | `small` / `medium` / `large` |
+| `paneScale` | `small` / `medium` / `large` / `xlarge` |
 | `mediaTheme` | `dark` / `follow` |
 | `outlineW` | 160–600 |
 | `outlineMaxH` | 120–1200 |
@@ -1831,7 +1831,7 @@ mod tests {
         config.pane_scale = None;
         assert!(validate_config(&config).is_ok());
 
-        for value in ["small", "medium", "large"] {
+        for value in ["small", "medium", "large", "xlarge"] {
             config.pane_scale = Some(value.into());
             assert!(validate_config(&config).is_ok(), "{value} 应被接受");
         }

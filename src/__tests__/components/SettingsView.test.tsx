@@ -13,6 +13,7 @@ const CARE_SCALE: SurfacePayload = {
     { id: "small", label: "小", scale: 0.9 },
     { id: "medium", label: "中", scale: 1.0 },
     { id: "large", label: "大", scale: 1.2 },
+    { id: "xlarge", label: "超大", scale: 1.4 },
   ],
   warnings: [],
 };
@@ -169,13 +170,13 @@ describe("SettingsView", () => {
     );
   });
 
-  it("阅读空间区：关爱界面三档就位，默认中，点击写入 paneScale 与根属性", () => {
+  it("阅读空间区：关爱界面四档就位，默认中，点击写入 paneScale 与根属性", () => {
     render(<SettingsView onClose={() => {}} />);
     fireEvent.click(screen.getAllByTestId("settings-nav-item")[3]);
 
     const scales = screen.getAllByTestId(/^pane-scale-/);
-    expect(scales).toHaveLength(3);
-    expect(scales.map((el) => el.textContent)).toEqual(["小", "中", "大"]);
+    expect(scales).toHaveLength(4);
+    expect(scales.map((el) => el.textContent)).toEqual(["小", "中", "大", "超大"]);
     expect(screen.getByTestId("pane-scale-medium")).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -185,6 +186,14 @@ describe("SettingsView", () => {
     expect(useEditorStore.getState().config.paneScale).toBe("large");
     expect(document.documentElement.dataset.paneScale).toBe("large");
     expect(screen.getByTestId("pane-scale-large")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(screen.getByTestId("pane-scale-xlarge"));
+    expect(useEditorStore.getState().config.paneScale).toBe("xlarge");
+    expect(document.documentElement.dataset.paneScale).toBe("xlarge");
+    expect(screen.getByTestId("pane-scale-xlarge")).toHaveAttribute(
       "aria-pressed",
       "true",
     );

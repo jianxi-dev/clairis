@@ -1363,7 +1363,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   );
 
   const choosePaneScale = (scale: string) => {
-    setConfig({ paneScale: scale as "small" | "medium" | "large" });
+    setConfig({ paneScale: scale as "small" | "medium" | "large" | "xlarge" });
     applyPaneScale(scale);
     void saveAppConfig();
   };
@@ -2644,6 +2644,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                       (paneScale !== "small" &&
                         paneScale !== "medium" &&
                         paneScale !== "large" &&
+                        paneScale !== "xlarge" &&
                         option.id === "medium");
                     return (
                       <button

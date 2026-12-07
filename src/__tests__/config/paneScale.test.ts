@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // pane-presets-v1 / CF-8：paneScale 从 Rust 配置桥接到 <html> 的 data-pane-scale。
-// 锁死三档映射、缺省回落 medium、非法值归一化、重载不留残值。
+// 锁死四档映射、缺省回落 medium、非法值归一化、重载不留残值。
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const invokeMock = vi.fn();
@@ -28,6 +28,7 @@ function careScalePayload(): SurfacePayload {
       { id: "small", label: "小", scale: 0.9 },
       { id: "medium", label: "中", scale: 1.0 },
       { id: "large", label: "大", scale: 1.2 },
+      { id: "xlarge", label: "超大", scale: 1.4 },
     ],
     warnings: [],
   };
@@ -71,8 +72,8 @@ describe("applyRustConfig — paneScale 桥接（CF-8）", () => {
     delete document.documentElement.dataset.paneScale;
   });
 
-  it("三档各自映射到 data-pane-scale 与 store", () => {
-    for (const scale of ["small", "medium", "large"] as const) {
+  it("四档各自映射到 data-pane-scale 与 store", () => {
+    for (const scale of ["small", "medium", "large", "xlarge"] as const) {
       applyRustConfig(rustConfig(scale) as never);
       expect(useEditorStore.getState().config.paneScale).toBe(scale);
       expect(document.documentElement.dataset.paneScale).toBe(scale);
@@ -138,5 +139,13 @@ describe("applyPaneScale — 单档应用（DS-10：倍率来自 care-scale 面�
     applyPaneScale("medium");
     expect(document.documentElement.style.getPropertyValue("--pane-scale-factor")).toBe("1");
     expect(document.documentElement.dataset.paneScaleActive).toBeUndefined();
+  });
+
+  it("超大档 xlarge 写因子 1.4 并设 active", () => {
+    setSurfaces([careScalePayload()]);
+    applyPaneScale("xlarge");
+    expect(document.documentElement.dataset.paneScale).toBe("xlarge");
+    expect(document.documentElement.style.getPropertyValue("--pane-scale-factor")).toBe("1.4");
+    expect(document.documentElement.dataset.paneScaleActive).toBe("true");
   });
 });
