@@ -1334,36 +1334,108 @@ note: 备注
 # 正文
 `;
 
-test("#1129 缺失日期键不渲染空壳，部分缺失只渲染已有项", async ({ page }) => {
+test("#1129 缺失日期键用文件元信息回退，部分缺失只补缺失项", async ({
+  page,
+}) => {
   await openDoc(page, NO_DATE_DOC, "/Users/test/no-date.md");
-  await expect(
-    panel(page, "A").locator('[data-testid="dpb-managed-dates"]'),
-  ).toHaveCount(0);
-  await expect(panel(page, "A").locator(".dpb-a-foot")).toHaveCount(0);
-  await expect(
-    panel(page, "A").locator('[data-testid="dpb-count"]'),
-  ).toHaveCount(0);
+  const aDates = panel(page, "A").locator('[data-testid="dpb-managed-dates"]');
+  await expect(aDates).toHaveCount(1);
+  await expect(aDates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
+    2,
+  );
+  await expect(panel(page, "A").locator('[data-testid="dpb-count"]')).toHaveCount(
+    0,
+  );
   await setVariant(page, "B");
-  await expect(
-    panel(page, "B").locator('[data-testid="dpb-managed-dates"]'),
-  ).toHaveCount(0);
-  await expect(
-    panel(page, "B").locator('[data-testid="dpb-count"]'),
-  ).toHaveCount(0);
+  const bDates = panel(page, "B").locator('[data-testid="dpb-managed-dates"]');
+  await expect(bDates).toHaveCount(1);
+  await expect(bDates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
+    2,
+  );
+  await expect(panel(page, "B").locator('[data-testid="dpb-count"]')).toHaveCount(
+    0,
+  );
 
   await openDoc(page, PARTIAL_DATE_DOC, "/Users/test/partial-date.md");
   await setVariant(page, "A");
-  const aDates = panel(page, "A").locator('[data-testid="dpb-managed-dates"]');
-  await expect(aDates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
-    1,
-  );
+  const pDates = panel(page, "A").locator('[data-testid="dpb-managed-dates"]');
   await expect(
-    aDates.locator('[data-testid="dpb-managed-date"][data-key="created"]'),
+    pDates.locator('[data-testid="dpb-managed-date"]'),
+  ).toHaveCount(2);
+  await expect(
+    pDates.locator('[data-testid="dpb-managed-date"][data-key="created"]'),
   ).toHaveText("创建 2026-11-14");
   await expect(
-    aDates.locator('[data-testid="dpb-managed-date"][data-key="updated"]'),
+    pDates.locator('[data-testid="dpb-managed-date"][data-key="updated"]'),
+  ).toContainText("修改");
+  await dpbRecord(page, "1129", "04-partial-fallback");
+});
+
+test("#2193 托管日期回退与首次保存写回", async ({ page }) => {
+  const saveCalls = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as { __save_calls__?: unknown[] }
+        ).__save_calls__?.length ?? 0,
+    );
+  const editNoteAndSave = async () => {
+    await setMode(page, "edit");
+    const row = panel(page, "A").locator('[data-key="note"]');
+    await row.locator('[data-testid="dpb-value"]').click();
+    const input = row.locator('[data-testid="dpb-input"]');
+    await input.fill("备注改");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(saveCalls, { timeout: 5000 }).toBeGreaterThan(0);
+  };
+
+  await openDoc(page, NO_DATE_DOC, "/Users/test/2193-no-dates.md");
+  const a = panel(page, "A");
+  const dates = a.locator('[data-testid="dpb-managed-dates"]');
+  await expect(dates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(2);
+  expect(await saveCalls()).toBe(0);
+  const createdText = (await dates
+    .locator('[data-testid="dpb-managed-date"][data-key="created"]')
+    .textContent())!;
+  const createdDate = createdText.replace(/^创建\s*/, "");
+  await dpbRecord(page, "2193", "01-fallback-readonly");
+
+  await editNoteAndSave();
+  await setMode(page, "source");
+  const src = page.locator(".cm-content").first();
+  await expect(src).toContainText(`created: ${createdDate}`);
+  await expect(src).toContainText("updated:");
+  await dpbRecord(page, "2193", "02-first-save-writes");
+
+  await src.click();
+  await page.keyboard.press("Meta+z");
+  await expect(src).not.toContainText("created:");
+  await expect(src).not.toContainText("updated:");
+  await dpbRecord(page, "2193", "03-undo-restores");
+
+  const existingDoc = `---\ntitle: 已存在创建\ncreated: 2020-01-01\nnote: 备注\n---\n\n# 正文\n`;
+  await openDoc(page, existingDoc, "/Users/test/2193-existing.md");
+  await editNoteAndSave();
+  await setMode(page, "source");
+  const src2 = page.locator(".cm-content").first();
+  await expect(src2).toContainText("created: 2020-01-01");
+  await expect(src2).toContainText("updated:");
+  await dpbRecord(page, "2193", "04-existing-kept");
+
+  const callsBeforeNoMeta = await saveCalls();
+  await page.evaluate(() => {
+    (
+      window as unknown as { __biaoyue_file_info_null__: string[] }
+    ).__biaoyue_file_info_null__ = ["/Users/test/2193-no-meta.md"];
+  });
+  await openDoc(page, NO_DATE_DOC, "/Users/test/2193-no-meta.md");
+  await expect(
+    page.locator('[data-testid="dpb-managed-dates"]'),
   ).toHaveCount(0);
-  await dpbRecord(page, "1129", "04-partial-missing");
+  await expect(page.locator(".dpb-a-foot, .dpb-b-foot")).toHaveCount(0);
+  expect(await saveCalls()).toBe(callsBeforeNoMeta);
+  await dpbRecord(page, "2193", "05-no-meta-no-shell");
 });
 
 test("#1129 AB 图标切换形态并持久化；窄窗自动胶囊不覆盖用户选择", async ({

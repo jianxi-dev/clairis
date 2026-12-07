@@ -97,6 +97,7 @@ const mockResponses: Record<string, unknown> = {
     size: 350,
     is_dir: false,
     modified: 1719000000,
+    created: 1718913600,
   },
   get_size_limits: [500000, 2000000],
   register_media_path: null,

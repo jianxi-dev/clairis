@@ -944,6 +944,7 @@ function mockInvoke(cmd, args) {
       size: 350,
       is_dir: false,
       modified: 1719000000,
+      created: 1718913600,
     },
   };
   if (cmd === "read_file_base64" && args && args.path) {
@@ -1223,11 +1224,22 @@ function mockInvoke(cmd, args) {
     return null;
   }
   if (cmd === "get_file_info" && args && args.path) {
+    // 无元信息路径（D11 空壳断言）：window.__biaoyue_file_info_null__。
+    const nullPaths = window.__biaoyue_file_info_null__;
+    if (Array.isArray(nullPaths) && nullPaths.indexOf(args.path) >= 0) {
+      return null;
+    }
     // 大小按路径注入（window.__biaoyue_file_sizes__），未注入时回落 350B。
     const sizes = window.__biaoyue_file_sizes__;
     const size =
       sizes && typeof sizes[args.path] === "number" ? sizes[args.path] : 350;
-    return { path: args.path, size: size, is_dir: false, modified: 1719000000 };
+    return {
+      path: args.path,
+      size: size,
+      is_dir: false,
+      modified: 1719000000,
+      created: 1718913600,
+    };
   }
   if (cmd === "list_extension_packages") {
     applyExtensionEnabled();
