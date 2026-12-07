@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "title-blank-click",
+      "screenshot": ".artifacts/2230/01-title-blank-no-menu.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:56:20Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "body-click",
+      "screenshot": ".artifacts/2230/02-body-click-color-bar.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:56:21Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "title-click",
+      "screenshot": ".artifacts/2230/03-title-click-editor.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:56:22Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "non-callout-click",
+      "screenshot": ".artifacts/2230/04-outside-click-no-bar.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T06:56:23Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
