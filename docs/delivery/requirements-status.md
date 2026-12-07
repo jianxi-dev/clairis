@@ -390,3 +390,4 @@ openspec status --change <name>   # 单个变更工件完成度
 
 > 历史：本表取代 `docs/MVP-需求跟踪表.md`（已 superseded，仅作历史对照）。
 - 键位面与反棘轮及新建默认域（`surface-migration-batch2-v1`）：8/8 票合并（PR #1790–#1797），DS-12..14 键位面/反棘轮 + C-4 新建默认 + navigation 快捷键家族；已归档 `openspec/changes/archive/2026-11-29-surface-migration-batch2-v1`
+- 编辑/数据面域（`selection-toolbar-v2`）：11/11 票（spec #2213 / 子票 #2202–#2212 + 追加 #2215 单元格换行 / #2236 既有失败跟踪），+1 requirement（editing 选区胶囊工具条 v2：默认胶囊、两层排布、图标状态化、下划线/颜色/对齐三二级面板），DS-7 胶囊面修订（默认集 15→16 两层、默认工具条改 capsule）；修 4 处（默认轮盘→胶囊、DS-7 项集、格式刷错接清格式、下划线样式化 `<u style>` 渲染）；`table-interaction-v2/1.9` 单元格 Shift+Enter 行内 `<br>` 换行；已归档 `openspec/changes/archive/2026-12-07-selection-toolbar-v2`

@@ -60,6 +60,6 @@
 
 ## 6. 收口
 
-- [ ] 6.1 `[change=selection-toolbar-v2/6.1]` 全量验证
+- [x] 6.1 `[change=selection-toolbar-v2/6.1]` 全量验证
   - `npx tsc --noEmit`、`bash scripts/css-manifest-check.sh`、`npx vitest run`、相关 e2e、`bash scripts/verify.sh`、真机手点
   - 视觉数值核对 `docs/design/system/spec.md`；单点裁决落 `docs/design/system/decisions.md`
