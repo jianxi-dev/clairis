@@ -1,0 +1,243 @@
+/**
+ * 编辑态视频占位注册（video-embed-artplayer / #2254）。
+ *
+ * 契约：widget 出占位（data-media-slot / data-media-src / data-media-from），
+ * 伴生插件扫 DOM 注册到 mediaPlayer（embedded=true）；占位移除时 minimize。
+ * 同格多块按 slotKey 区分，互不覆盖。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { markdown } from "@codemirror/lang-markdown";
+import {
+  editorDecorations,
+  resetDecorationGuards,
+} from "../../editors/decorations";
+import { mediaPlayer } from "../../components/Content/mediaPlayerState";
+import { resetEditMediaSlotsForTest } from "../../editors/decorations/mediaSlot";
+
+function installPolyfills(): void {
+  if (typeof globalThis.requestAnimationFrame !== "function") {
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+      setTimeout(() => cb(performance.now()), 16)) as unknown as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) =>
+      clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
+  }
+  if (typeof globalThis.ResizeObserver === "function") {
+    globalThis.ResizeObserver = class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    } as unknown as typeof ResizeObserver;
+  }
+}
+
+function makeSlot(
+  paneId: string,
+  from: string,
+  src: string,
+): HTMLElement {
+  const el = document.createElement("div");
+  el.setAttribute("data-media-slot", paneId);
+  el.setAttribute("data-media-src", src);
+  el.setAttribute("data-media-from", from);
+  return el;
+}
+
+describe("编辑态视频占位注册（#2254）", () => {
+  let parent: HTMLElement;
+  let view: EditorView | null = null;
+
+  beforeEach(() => {
+    installPolyfills();
+    resetDecorationGuards();
+    resetEditMediaSlotsForTest();
+    mediaPlayer.stop();
+    parent = document.createElement("div");
+    document.body.appendChild(parent);
+  });
+
+  afterEach(() => {
+    view?.destroy();
+    view = null;
+    parent.remove();
+    resetEditMediaSlotsForTest();
+    mediaPlayer.stop();
+  });
+
+  it("widget 占位带注册所需 data 属性", () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "![clip](clip.mp4)",
+        extensions: [
+          markdown(),
+          editorDecorations({
+            resolveImage: () => "media://localhost/tmp/clip.mp4",
+            paneId: "pane-1",
+          }),
+        ],
+      }),
+    });
+    const slot = view.dom.querySelector<HTMLElement>(".cm-media-widget");
+    expect(slot).not.toBeNull();
+    expect(slot!.getAttribute("data-media-slot")).toBe("pane-1");
+    expect(slot!.getAttribute("data-media-src")).toBe(
+      "media://localhost/tmp/clip.mp4",
+    );
+    expect(slot!.getAttribute("data-media-from")).toBe("0");
+  });
+
+  it("占位注册到 mediaPlayer（embedded + paneId + slotKey）", async () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "![clip](clip.mp4)",
+        extensions: [
+          markdown(),
+          editorDecorations({
+            resolveImage: () => "media://localhost/tmp/clip.mp4",
+            paneId: "pane-1",
+          }),
+        ],
+      }),
+    });
+    await vi.waitFor(() => {
+      const src = mediaPlayer
+        .getState()
+        .sources.find((s) => s.paneId === "pane-1");
+      expect(src).toBeTruthy();
+      expect(src!.embedded).toBe(true);
+      expect(src!.slotKey).toBe("0");
+      expect(src!.url).toBe("media://localhost/tmp/clip.mp4");
+    });
+  });
+
+  it("同格两个视频块各持一个源（slotKey 区分，互不覆盖）", async () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "![a](a.mp4)\n\n![b](b.mp4)",
+        extensions: [
+          markdown(),
+          editorDecorations({
+            resolveImage: (p) => `media://localhost/tmp/${p}`,
+            paneId: "pane-1",
+          }),
+        ],
+      }),
+    });
+    await vi.waitFor(() => {
+      const paneSources = mediaPlayer
+        .getState()
+        .sources.filter((s) => s.paneId === "pane-1");
+      expect(paneSources).toHaveLength(2);
+      expect(new Set(paneSources.map((s) => s.slotKey))).toEqual(
+        new Set(["0", "13"]),
+      );
+    });
+  });
+
+  it("eq 不含 _from：偏移漂移走 updateDOM，占位 DOM 不重建", () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "![clip](clip.mp4)",
+        extensions: [
+          markdown(),
+          editorDecorations({
+            resolveImage: () => "media://localhost/tmp/clip.mp4",
+            paneId: "pane-1",
+          }),
+        ],
+      }),
+    });
+    const slot = view.dom.querySelector<HTMLElement>(".cm-media-widget")!;
+    const before = slot;
+    // 在上方插入一行：媒体引用偏移漂移，但业务内容不变。
+    view.dispatch({ changes: { from: 0, insert: "新行\n" } });
+    view.requestMeasure();
+    const after = view.dom.querySelector<HTMLElement>(".cm-media-widget");
+    expect(after).toBe(before);
+    expect(after!.getAttribute("data-media-from")).toBe("3");
+  });
+
+  it("占位注册后源 URL 变化才更新（重复注册不重复 show）", async () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "![clip](clip.mp4)",
+        extensions: [
+          markdown(),
+          editorDecorations({
+            resolveImage: () => "media://localhost/tmp/clip.mp4",
+            paneId: "pane-1",
+          }),
+        ],
+      }),
+    });
+    await vi.waitFor(() => {
+      expect(
+        mediaPlayer.getState().sources.some((s) => s.paneId === "pane-1"),
+      ).toBe(true);
+    });
+    const first = mediaPlayer
+      .getState()
+      .sources.find((s) => s.paneId === "pane-1");
+    view.dispatch({ changes: { from: 0, insert: "" } });
+    await vi.waitFor(() => {
+      const second = mediaPlayer
+        .getState()
+        .sources.find((s) => s.paneId === "pane-1");
+      expect(second).toBe(first);
+    });
+  });
+
+  it("占位移除（块被删）→ minimize 该源（与预览态同口径：保持播放、移出视口）", async () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "![clip](clip.mp4)",
+        extensions: [
+          markdown(),
+          editorDecorations({
+            resolveImage: () => "media://localhost/tmp/clip.mp4",
+            paneId: "pane-1",
+          }),
+        ],
+      }),
+    });
+    await vi.waitFor(() => {
+      expect(
+        mediaPlayer.getState().sources.some((s) => s.paneId === "pane-1"),
+      ).toBe(true);
+    });
+    view.dispatch({ changes: { from: 0, to: 16 } });
+    await vi.waitFor(() => {
+      const src = mediaPlayer
+        .getState()
+        .sources.find((s) => s.paneId === "pane-1");
+      const key = src ? `pane-1@${src.slotKey}` : "pane-1@0";
+      expect(mediaPlayer.getState().visibility[key]).toBe(false);
+    });
+  });
+
+  it("无 paneId（嵌套容器编辑器）→ 不注册，占位仍渲染", () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "![clip](clip.mp4)",
+        extensions: [
+          markdown(),
+          editorDecorations({
+            resolveImage: () => "media://localhost/tmp/clip.mp4",
+          }),
+        ],
+      }),
+    });
+    const slot = view.dom.querySelector<HTMLElement>(".cm-media-widget");
+    expect(slot).not.toBeNull();
+    expect(slot!.getAttribute("data-media-slot")).toBe("");
+    expect(mediaPlayer.getState().sources).toHaveLength(0);
+  });
+});

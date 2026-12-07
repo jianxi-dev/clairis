@@ -394,19 +394,25 @@ describe("block decorations", () => {
       });
     });
 
-    it("renders a video player when the resolver returns a media URL", () => {
+    it("视频块输出占位容器（#2254：挂 ArtPlayer 覆盖层，不再造原生 video）", () => {
       const decos = createImageDecorations(
         "![clip](clip.mp4)",
         () => "media://localhost/tmp/clip.mp4",
+        undefined,
+        undefined,
+        "pane-1",
       );
       expect(decos).toHaveLength(1);
       const dom = widgetOf(decos[0]).toDOM();
       expect(dom.classList.contains("cm-media-widget")).toBe(true);
       expect(dom.classList.contains("cm-media-video")).toBe(true);
-      const video = dom.querySelector("video");
-      expect(video?.hasAttribute("controls")).toBe(true);
-      expect(video?.getAttribute("preload")).toBe("auto");
-      expect(video?.getAttribute("src")).toBe("media://localhost/tmp/clip.mp4");
+      // 占位带注册所需 data 属性；播放器由 MediaPlayerHost 覆盖，不在 widget 内。
+      expect(dom.getAttribute("data-media-slot")).toBe("pane-1");
+      expect(dom.getAttribute("data-media-src")).toBe(
+        "media://localhost/tmp/clip.mp4",
+      );
+      expect(dom.getAttribute("data-media-from")).toBe("0");
+      expect(dom.querySelector("video")).toBeNull();
       expect(dom.querySelector(".cm-media-placeholder")).toBeNull();
     });
 
@@ -429,7 +435,6 @@ describe("block decorations", () => {
       expect(plain.dataset.mediaKind).toBe("video");
       expect(plain.dataset.align).toBe("center");
       expect(plain.style.width).toBe("");
-      expect(plain.querySelector("video")?.style.width).toBe("100%");
 
       const sized = widgetOf(
         createImageDecorations(

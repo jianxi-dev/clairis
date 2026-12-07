@@ -358,14 +358,11 @@ test("编辑态视频块：2/3 宽居中、可播放、拖把手调宽、块手�
   });
   expect(Math.abs(ratio - 0.667)).toBeLessThanOrEqual(0.02);
 
-  const video = container.locator("video");
-  await expect(video).toHaveJSProperty("controls", true);
-  await expect(video).toHaveAttribute("preload", "metadata");
-  // widget 用 setAttribute 写 src，绕过了 mock 的 src setter 重写；这里显式换
-  // 成 dev server 的真实 mp4，让 metadata 到位、容器有高度可点。
-  await video.evaluate((el: HTMLVideoElement, url: string) => {
-    el.src = url;
-  }, TINY_MP4_URL);
+  // #2254：编辑态视频块改挂 ArtPlayer 覆盖层，正文流内无原生 video。
+  await expect(page.locator(".cm-content video")).toHaveCount(0);
+  const player = page.locator("[data-media-pane] .art-video-player").first();
+  await expect(player).toBeVisible({ timeout: 10000 });
+  const video = player.locator("video");
   await expect
     .poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState), {
       timeout: 10000,
@@ -522,7 +519,10 @@ test("图片圆角与视频块一致：预览 border-radius 与编辑 clip-path 
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
   const edit = await page.evaluate(() => {
     const img = document.querySelector<HTMLElement>(".cm-image-widget img");
-    const video = document.querySelector<HTMLElement>(".cm-media-widget video");
+    // #2254：视频块改占位容器（播放器覆盖其上），圆角落在占位上。
+    const video = document.querySelector<HTMLElement>(
+      '.cm-media-widget[data-media-kind="video"]',
+    );
     if (!img || !video) return null;
     const clip = getComputedStyle(img).clipPath;
     const matched = /round\s+([0-9.]+)px/.exec(clip);

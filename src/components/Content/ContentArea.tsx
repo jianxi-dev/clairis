@@ -422,12 +422,17 @@ function decorationsForMode(
   mode: EditorMode,
   kind: FileKind,
   frontmatterHide: FrontmatterHideOptions | null,
+  panelId?: string,
 ): Extension[] {
   if (kind !== "markdown") return [];
   if (mode === "source") return [floatingToolbar()];
   if (mode === "edit") {
     return [
-      editorDecorations({ ...editorDecorationOptions, frontmatterHide }),
+      editorDecorations({
+        ...editorDecorationOptions,
+        frontmatterHide,
+        paneId: panelId ?? "",
+      }),
       floatingToolbar(true),
     ];
   }
@@ -952,7 +957,12 @@ function ContentArea({
         langCompartment.of(createLanguageExtension(initialKind)),
         lineNumbersCompartment.of(lineNumbersForMode(editorMode, initialKind)),
         decorCompartment.of(
-          decorationsForMode(editorMode, initialKind, initialFrontmatterHide),
+          decorationsForMode(
+            editorMode,
+            initialKind,
+            initialFrontmatterHide,
+            panelId,
+          ),
         ),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
@@ -1250,7 +1260,12 @@ function ContentArea({
       ...(selection ? { selection } : {}),
       effects: [
         decorCompartment.reconfigure(
-          decorationsForMode(editorMode, tab.fileKind, frontmatterHide),
+          decorationsForMode(
+            editorMode,
+            tab.fileKind,
+            frontmatterHide,
+            panelId,
+          ),
         ),
         // 行号按文件类型 + 模式条件装回（#858）：切页签 / 切模式都走这里，
         // 不销毁重建 EditorView。

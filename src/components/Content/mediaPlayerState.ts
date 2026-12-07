@@ -21,6 +21,11 @@ export interface MediaSource {
    * 独立媒体页签为 false（#1859：宽度档仍 embedded-only，全屏全上下文可用）。
    */
   embedded?: boolean;
+  /**
+   * 内嵌块级 key（编辑态同格多个视频块按 `data-media-from` 区分，#2254）。
+   * 缺省（预览态单占位 / 独立页签）时按 paneId 去重，与既有口径一致。
+   */
+  slotKey?: string;
 }
 
 export interface MediaPlayerState {
@@ -40,7 +45,8 @@ export interface MediaPlayerState {
 }
 
 export function mediaKey(source: MediaSource): string {
-  return source.paneId ?? source.filePath;
+  const pane = source.paneId ?? source.filePath;
+  return source.slotKey ? `${pane}@${source.slotKey}` : pane;
 }
 
 let sources: MediaSource[] = [];

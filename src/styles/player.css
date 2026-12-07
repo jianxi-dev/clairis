@@ -158,6 +158,28 @@
   display: none !important;
 }
 
+/* #2254：编辑态覆盖层根 pointer-events:none，占位因此可被选中 / 缩放手柄；
+ * 播放交互由控制条（.art-controls 及其子级）承担——播放 / 暂停 / 进度 / 菜单
+ * 都在这条带上。画面区域交回占位，点击选中块（与图片同一选中模型）。
+ * 仅编辑态（宿主带 data-media-edit，源带块级 slotKey）生效；预览态覆盖层保持
+ * 全交互，点击模型与既有 #1862 一致。注意 .art-bottom 是 inset:0 的全幅层，
+ * 本身保持 none，只放行其控件子级。 */
+[data-media-edit="true"] .art-video-player .art-controls,
+[data-media-edit="true"] .art-video-player .art-control,
+[data-media-edit="true"] .art-video-player .art-progress,
+[data-media-edit="true"] .art-video-player .art-settings,
+[data-media-edit="true"] .art-video-player .art-contextmenus,
+[data-media-edit="true"] .art-video-player .art-info {
+  pointer-events: auto;
+}
+
+/* 画面中央的播放/错误大图标不参与命中：编辑态点击画面 = 选中块（与图片同一
+ * 模型），播放由控制条的播放按钮承担。双类提高特异性，压过 ArtPlayer 运行时
+ * 注入的 `.art-video-player.art-mask-show .art-state{pointer-events:auto}`。 */
+[data-media-edit="true"] .art-video-player.art-video-player .art-state {
+  pointer-events: none !important;
+}
+
 /* 窄宽两级降级：先压缩控件盒与间距，再缩小图标，保证全部按钮可见。 */
 .art-video-player.vp-compact .art-controls {
   column-gap: 0;

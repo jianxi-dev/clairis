@@ -1,0 +1,134 @@
+{
+  "change": "video-embed-artplayer",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "A1 编辑态视频块挂 ArtPlayer",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "编辑态视频块原生 `<video>` 控件节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "用户反馈 / design D1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "编辑态视频块 ArtPlayer 控制条节点数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "用户反馈 / design D1"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "键入前后播放位置严格等于（不重置、不暂停、不黑屏）",
+          "kind": "state-machine",
+          "assert": "键入→位置不变",
+          "source": "design D1 / editing 编辑态媒体播放"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "预览↔编辑↔源码模式切换后播放不中断、位置不变",
+          "kind": "state-machine",
+          "assert": "切换→位置不变",
+          "source": "design D1 / editing 编辑态媒体播放"
+        },
+        {
+          "id": "A-1.5",
+          "claim": "非 Tauri 环境下编辑态视频块占位 poster 节点数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "design D1 / editing 非 Tauri 回落"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "A2 容器内嵌视频同引擎",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "标注 / 表格单元格 / 分栏内视频原生 `<video>` 控件节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D2 / editing E-8"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "标注 / 表格单元格 / 分栏内视频 ArtPlayer 控制条节点数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "design D2 / editing E-8"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "容器内嵌视频重建后播放不重启",
+          "kind": "state-machine",
+          "assert": "重建→位置不变",
+          "source": "design D2 / editing 编辑态媒体播放"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "B1 悬浮预览窗内嵌 MD 视频 hydrate",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "悬浮窗内嵌 MD 视频占位 div 残留数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "FloatingPreview.tsx:662-675 / design D3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "悬浮窗内嵌 MD 视频 ArtPlayer 控制条节点数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "design D3 / reading A-13"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "悬浮窗内嵌视频可播放（播放后 currentTime 大于 0）",
+          "kind": "state-machine",
+          "assert": "播放→currentTime>0",
+          "source": "reading 嵌入视频显示与播放"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "C1 规格收口与全量验证",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "`openspec validate --strict --change video-embed-artplayer` 退出码",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D4 / 仓库约束"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "`scripts/verify.sh` 退出码",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D5 / 仓库约束"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "新增 e2e 用例通过数下限",
+          "kind": "exact",
+          "assert": "1",
+          "source": "design D5 / tasks 3.1"
+        },
+        {
+          "id": "A-4.4",
+          "claim": "真机手点清单覆盖条目数",
+          "kind": "exact",
+          "assert": "5",
+          "source": "design D5 / tasks 3.1"
+        }
+      ]
+    }
+  ]
+}

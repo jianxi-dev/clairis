@@ -46,16 +46,23 @@ async function boot(page: Page): Promise<void> {
         unknown
       >;
       const mediaSet = mediaProto.setAttribute;
+      const rewrite = (value: string): string =>
+        typeof value === "string" && value.startsWith("media://") ? mp4 : value;
       mediaProto.setAttribute = function (name: string, value: string) {
-        if (
-          name === "src" &&
-          typeof value === "string" &&
-          value.startsWith("media://")
-        ) {
-          value = mp4;
-        }
+        if (name === "src") value = rewrite(value);
         return mediaSet.call(this, name, value);
       };
+      // #2254：ArtPlayer 走 video.src 属性（不是 setAttribute），同样要重写。
+      const srcDesc = Object.getOwnPropertyDescriptor(mediaProto, "src");
+      if (srcDesc?.get && srcDesc?.set) {
+        Object.defineProperty(mediaProto, "src", {
+          configurable: true,
+          get: srcDesc.get,
+          set(this: HTMLMediaElement, value: string) {
+            srcDesc.set?.call(this, rewrite(value));
+          },
+        });
+      }
       // 资产 URL 来源：asset:// 在浏览器解不了，重写成真实 PNG。
       const imgProto = HTMLImageElement.prototype as unknown as Record<
         string,
@@ -189,16 +196,19 @@ test("mkv 视频渲染成播放器、点击可播放、手柄为视频图标（#
   await expect(container).toHaveCount(1);
   await expect(page.locator(".cm-media-file")).toHaveCount(0);
 
-  const video = container.locator("video");
-  await expect(video).toHaveJSProperty("controls", true);
+  // #2254：编辑态视频块改挂 ArtPlayer 覆盖层（正文流内无原生 video）。
+  await expect(page.locator(".cm-content video")).toHaveCount(0);
+  const player = page.locator("[data-media-pane] .art-video-player").first();
+  await expect(player).toBeVisible({ timeout: 10000 });
+  const video = player.locator("video");
   await expect
     .poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState), {
       timeout: 10000,
     })
     .toBeGreaterThanOrEqual(1);
 
-  const box = (await video.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // #2254：画面区域交回占位做选中，播放走控制条播放键。
+  await page.locator("[data-media-pane] .art-control-playAndPause").click();
   await expect
     .poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime), {
       timeout: 8000,
