@@ -260,7 +260,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | E-7 | 编排层交互契约（块手柄 / 菜单栈 / 浮层裁剪 / 共享色板） | ✅ | change `md-orchestration`（归档 2026-11-03） |
 | E-8 | 编辑态与预览态同貌（同一张纸 / 同一套排版 / 块级组合规则） | ✅ | change `editor-preview-parity`（归档 2026-11-02） |
 | E-9 | 单元格工具条（已整体移除：无合并 / 无背景色） | ✅（移除） | change `editor-block-parity`（归档 2026-11-06；#140 实施移除） |
-| E-10 | 编辑器大纲浮层（右上角入口 / 跳转 / 跳过代码块；层级标识仅悬停显示且更浅；拖动插入位置指示条 + 正文顺序同步） | ✅ | change `editor-outline`（归档 2026-11-03）；`shell-editor-batch5`（2026-11-08）；`editor-surface-batch23`（归档 2026-11-18，PR #1097）；`editor-surface-batch26`（归档 2026-12-03） |
+| E-10 | 编辑器大纲浮层（右上角入口 / 跳转 / 跳过代码块；层级标识仅悬停显示且更浅；拖动插入位置指示条 + 正文顺序同步；高度随窗格自适应；指示条按关爱缩放换算；浮层档阴影分层） | ✅ | change `editor-outline`（归档 2026-11-03）；`shell-editor-batch5`（2026-11-08）；`editor-surface-batch23`（归档 2026-11-18，PR #1097）；`editor-surface-batch26`（归档 2026-12-03）；`editor-surface-batch21`（归档 2026-12-07，PR #2229/#2232/#2233） |
 | E-7 修订 | 块菜单贴手柄居中、二级面板、hover 稳定性 | ✅ | change `editor-interaction-fixes`（归档 2026-11-03） |
 | E-7 修订 | 表格行列插入改边界 pin 直插；删除走整列/整行选区 | ✅ | change `table-interaction-refine`（归档 2026-12-04，PR #2113） |
 | 表格列宽与零滚动条 | 相邻两列此消彼长、最小 50px、注释行持久化、零滚动条 | ✅ | change `table-interaction-refine`（归档 2026-12-04，PR #2113） |
@@ -287,7 +287,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | 缺陷修复 | 大纲缩放拖拽期间禁用文本选择（pointerup 恢复），不再误选中文档文字（#2016） | ✅ | change `editor-surface-batch27` 缺陷线（PR #2021） |
 | 缺陷修复 | 搜索浮窗 resize 后双击标题栏仍能收起内容区（收起态高度回自适应，展开恢复拖拽尺寸，#2017） | ✅ | change `editor-surface-batch27` 缺陷线（PR #2020） |
 
-| E-45 修订（块树） | 列表层级缩进与编号一致性：Tab/Shift-Tab 按 marker 宽度递进/回退，深度由块树推导（封顶 6），三态空项回车，编号随结构重算 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2066） |
+| E-45 修订（块树） | 列表层级缩进与编号一致性：Tab/Shift-Tab 按 marker 宽度递进/回退，深度由块树推导（封顶 6），三态空项回车，编号随结构重算；第 3 层（含）以上无序列表续写文字跟在标记之后 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2066）；`editor-surface-batch21`（归档 2026-12-07，PR #2228） |
 | E-46 修订（块树） | 分栏编辑防双活与 stale：单元格块级切分、栏内多格式复用预览渲染、编辑/预览列归属一致 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2067） |
 | E-51 块树单一真相源 | 分栏与列表嵌套由同一派生块树驱动（无 DOM、可单测+fuzz），替代两套渲染真相源 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2063） |
 
@@ -391,3 +391,4 @@ openspec status --change <name>   # 单个变更工件完成度
 > 历史：本表取代 `docs/MVP-需求跟踪表.md`（已 superseded，仅作历史对照）。
 - 键位面与反棘轮及新建默认域（`surface-migration-batch2-v1`）：8/8 票合并（PR #1790–#1797），DS-12..14 键位面/反棘轮 + C-4 新建默认 + navigation 快捷键家族；已归档 `openspec/changes/archive/2026-11-29-surface-migration-batch2-v1`
 - 编辑/数据面域（`selection-toolbar-v2`）：11/11 票（spec #2213 / 子票 #2202–#2212 + 追加 #2215 单元格换行 / #2236 既有失败跟踪），+1 requirement（editing 选区胶囊工具条 v2：默认胶囊、两层排布、图标状态化、下划线/颜色/对齐三二级面板），DS-7 胶囊面修订（默认集 15→16 两层、默认工具条改 capsule）；修 4 处（默认轮盘→胶囊、DS-7 项集、格式刷错接清格式、下划线样式化 `<u style>` 渲染）；`table-interaction-v2/1.9` 单元格 Shift+Enter 行内 `<br>` 换行；已归档 `openspec/changes/archive/2026-12-07-selection-toolbar-v2`
+- 编辑表面第二十一批（`editor-surface-batch21`）：10/10 票合并（PR #2238–#2247，含制品 #2235），E-10 大纲高度自适应/指示条缩放/浮层分层 + E-45 第 3 层续写 + DS-10 关爱「超大」档 1.4 同步入主规格；已归档 `openspec/changes/archive/2026-12-07-editor-surface-batch21`
