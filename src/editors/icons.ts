@@ -467,17 +467,6 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     kind: "paths",
     paths: ["M12 20l7-7-1.4-1.4L13 15.2V4h2v11.2L6.4 11.6 5 13z"],
   },
-  // 左右翻页（放大层多图切换 #1564）：与 ui/icons 的 chevronLeft/Right 同源。
-  ChevronLeftOutlined: {
-    kind: "paths",
-    stroke: true,
-    paths: [UI_ICONS.chevronLeft.s ?? ""],
-  },
-  ChevronRightOutlined: {
-    kind: "paths",
-    stroke: true,
-    paths: [UI_ICONS.chevronRight.s ?? ""],
-  },
 
   // Copy.
   ContentCopyOutlined: {
@@ -636,10 +625,6 @@ const ICON_REGISTRY: Record<string, IconDef> = {
       "M8.45 5.55L13 1v3.07c3.94.49 7 3.85 7 7.93s-3.05 7.44-7 7.93v-2.02c2.84-.48 5-2.94 5-5.91s-2.16-5.43-5-5.91V10l-4.55-4.45zM4.07 11c.17-1.39.72-2.73 1.62-3.89l1.42 1.42c-.54.75-.88 1.6-1.02 2.47H4.07zM11 17.9v2.02c-1.39-.17-2.74-.71-3.9-1.61l1.44-1.44c.75.54 1.59.89 2.46 1.03zm-3.89-2.42l-1.42 1.41c-.9-1.16-1.45-2.5-1.62-3.89h2.02c.14.87.48 1.72 1.02 2.48z",
     ],
   },
-  DownloadOutlined: {
-    kind: "paths",
-    paths: ["M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"],
-  },
   ExpandOutlined: {
     kind: "paths",
     stroke: true,
@@ -670,12 +655,6 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     kind: "paths",
     stroke: true,
     paths: ["M4.5 9.5h9a4.5 4.5 0 0 1 0 9H9", "M8 5.5 4.5 9.5 8 13.5"],
-  },
-  CloseOutlined: {
-    kind: "paths",
-    paths: [
-      "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
-    ],
   },
   // 图片查看器「全屏 / 退出全屏」（image-viewer-browse D6）：14px 密集档，
   // 与 ExpandOutlined 区分——四角箭头朝外为进入、朝内为退出，成对可逆。

@@ -370,7 +370,7 @@ interface AppStore {
    */
   openFileSkeleton: (path: string) => string;
   newTab: () => void;
-  newTabWith: (title: string, content: string) => void;
+  newTabWith: (title: string, content: string, frontmatterTitle?: string) => void;
   switchTab: (id: string) => void;
   closeTab: (id: string) => void;
   /**
@@ -1013,14 +1013,24 @@ export const useStore = create<AppStore>((set, get) => ({
     const title = (spec.filenamePattern.trim() || "未命名")
       .replace(/\{\{date\}\}/g, date)
       .replace(/\{date\}/g, date);
-    get().newTabWith(title, spec.initialContent);
+    // 默认文件名（未命名）：页签名用文件名，frontmatter 标题保持空串占位；
+    // 显式文件名模式：标题与 frontmatter 同步（surface 契约）。
+    const pattern = spec.filenamePattern.trim();
+    const hasPattern = pattern !== "" && pattern !== "未命名";
+    get().newTabWith(title, spec.initialContent, hasPattern ? title : "");
   },
 
-  newTabWith: (title: string, content: string) => {
+  newTabWith: (
+    title: string,
+    content: string,
+    frontmatterTitle = title,
+  ) => {
     const state = get();
     const id = generateId();
     const body =
-      content.trim() === "" ? newDocFrontmatter(new Date(), title) : content;
+      content.trim() === ""
+        ? newDocFrontmatter(new Date(), frontmatterTitle)
+        : content;
     const tab: Tab = {
       id,
       title,

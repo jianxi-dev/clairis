@@ -6921,3 +6921,45 @@ test("链接与联系类型：邮箱 / 电话显示态各一个链接节点（#2
 
   await dpbRecord(page, "2185", "06-mailto-tel-links");
 });
+
+test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter 预览、14 类入口", async ({
+  page,
+}) => {
+  await openDoc(page);
+  await setMode(page, "preview");
+  await expect(panel(page, "A")).toBeVisible();
+  await dpbRecord(page, "2194", "01-preview-a");
+  await setMode(page, "edit");
+  await setVariant(page, "B");
+  await expect(panel(page, "B")).toBeVisible();
+  await dpbRecord(page, "2194", "02-edit-b");
+
+  await openDoc(page, DATETIME_DOC, "/Users/test/2194-dt.md");
+  await setMode(page, "edit");
+  await setVariant(page, "A");
+  const row = panel(page, "A").locator('[data-key="评审时间"]');
+  await row.locator('[data-testid="dpb-value"]').click();
+  await expect(
+    row.locator('[data-testid="dpb-datetime-editor"]'),
+  ).toHaveCount(1);
+  await dpbRecord(page, "2194", "03-datetime-panel");
+  await page.keyboard.press("Escape");
+
+  await openDoc(page, "# 只有正文\n", "/Users/test/2194-no-fm.md");
+  await setMode(page, "preview");
+  const placement = await page.evaluate(() => {
+    const host = document.querySelector('[data-testid="doc-property-host"]');
+    return !!host && !!host.closest(".preview-content");
+  });
+  expect(placement).toBe(true);
+  await dpbRecord(page, "2194", "04-no-frontmatter-preview");
+
+  await setMode(page, "edit");
+  await panel(page, "A")
+    .locator('[data-testid="dpb-add-field"]')
+    .click();
+  await expect(
+    page.locator('[data-testid="dpb-field-palette"] [data-testid="dpb-palette-item"]'),
+  ).toHaveCount(14);
+  await dpbRecord(page, "2194", "05-palette-14");
+});
