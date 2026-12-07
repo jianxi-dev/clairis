@@ -1351,6 +1351,14 @@ function openCellEditor(
     }
     if (event.key === "Enter") {
       event.preventDefault();
+      // Shift+Enter：单元格内手动换行（#2215）。GFM 单元格不能含真换行，
+      // 用行内 `<br>`（合法），序列化保留、显示/预览渲染为换行；Enter 仍提交。
+      if (event.shiftKey) {
+        editor.focus();
+        document.execCommand("insertHTML", false, "<br>\u200b");
+        stage();
+        return;
+      }
       commit();
       return;
     }

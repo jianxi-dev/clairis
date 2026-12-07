@@ -782,10 +782,10 @@ describe("cellDomToMarkdown（WYSIWYG 单元格序列化）", () => {
     expect(cellDomToMarkdown(host)).toBe("a*b*c");
   });
 
-  it("<br> / 块级边界降级为空格（单元格不含真换行）", () => {
+  it("<br> 保留为行内换行；块级边界降级为空格（单元格不含真换行）", () => {
     const host = document.createElement("div");
     host.innerHTML = "a<br>b";
-    expect(cellDomToMarkdown(host)).toBe("a b");
+    expect(cellDomToMarkdown(host)).toBe("a<br>b");
     const block = document.createElement("div");
     block.innerHTML = "<div>a</div><div>b</div>";
     expect(cellDomToMarkdown(block)).toBe("a b");
@@ -801,9 +801,9 @@ describe("cellDomToMarkdown（WYSIWYG 单元格序列化）", () => {
     expect(out).toContain("y");
   });
 
-  it("序列化结果过 sanitizeCellText（无换行 / 无裸竖线）", () => {
+  it("序列化结果过 sanitizeCellText（无真换行 / 无裸竖线）", () => {
     const host = document.createElement("div");
     host.innerHTML = "a<br>b|c";
-    expect(cellDomToMarkdown(host)).toBe("a b c");
+    expect(cellDomToMarkdown(host)).toBe("a<br>b c");
   });
 });
