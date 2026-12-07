@@ -26,3 +26,21 @@
 - **让用户给「三态截图」是最高效的诊断输入**：这次用户直接给「预览态 / 编辑态未进标注 / 编辑态进入标注」三张对比图，一眼锁定「显示态标注丢样式」，比来回问答快十倍。主动请用户按状态截图。
 - **并行 worktree 端口混淆是第一嫌疑**：「改了代码测试结果不变 / 日志没新探针」时先确认 dev server 属于当前 worktree（`lsof -p $(lsof -ti:PORT)`），别怀疑代码。auto-4(1424) 与 main(1420) 本会话踩过。
 - **最小 diff + 复用既有模式**：修 `mdb-color` 用 `:is()` 扩展现有选择器（复用同值、单处维护），不新抄一份 hex。
+
+## 2026-12-07 editor-surface-batch21 前四票（#2226 / #2228 / #2230 / #2231）
+
+### 根因层（最值钱）
+
+- **#2226（PR #2239）重启后恢复页签误标蓝点**：根因 = `restorePaneLayout` 回填走 `updateTabContent`，而 `withTabContent` 无条件置 `dirty:true`；修复 = 改走 `refreshTabContent` 干净语义。学习点：**「恢复/导入/回填」类写入必须与「用户编辑」写入区分脏语义——凡是从磁盘灌回内存的路径，先查它用的是哪个 writer，别让它触发 dirty**。视频/PDF 页签不跑编辑器，它们的脏只可能来自这类回填，是排查此类 bug 的强判据。
+- **#2228（PR #2238）第 3 层列表行内回车文字跑到 `-` 前**：票面假设（插入位置/缩进捕获错）错误；实测根因 = `smartEnter` 的行内守卫提前 `return false`，把 Enter 交回 CM6 markdown 的 `insertNewlineContinueMarkup`，在光标处劈行。修复 = 列表分支插入点归位 `line.to`；非列表行保持默认断行。学习点：**keymap 里「守卫 return false」等于把该键交给下一个 handler——改 Enter 行为先画清楚 handler 优先级链（`Prec.highest` vs markdown keymap），行内/行尾两种光标位置分别验证**。测试教训：用 `runScopeHandlers` 驱动真实 keymap，能直接暴露「谁接管了 Enter」。
+- **#2230（PR #2240）标注标题空白区点击弹菜单**：根因 = document capture 阶段 `pointerdown` 的白名单 `isCalloutControl` 漏了 `.cm-callout-header`（标题在 header 内），capture 挡不住 bubble 的 `stopPropagation`。修复 = 白名单补 header + DEV 门控探针。学习点：**capture 阶段拦截要按「结构祖先」圈白名单而不是只列叶子控件**；探针用 `import.meta.env.DEV` 门控，不污染生产。
+- **#2231（PR #2241）关爱模式新增「超大」档 1.4**：数据面改动的完整同步清单 = `care-scale.default.json` + `surfaces.rs` 默认/校验测试 + `config.rs` 白名单/`SKILL_MAP` + TS 类型两处硬编码（`useConfig` 校验 + `SettingsView` 档位 id）+ `ai_agent` reset 测试 + `SettingsView`/`paneScale` 测试。学习点：**加数据面档位 = 7 处同步，漏一处则新档选不中或校验失败；1.4 是 step 0.05 合法值（0.8+12×0.05），边界不变**。
+
+## 2026-12-07 editor-surface-batch21 二波四票（#2227 / #2237 / #2229 / #2232）
+
+### 根因层（最值钱）
+
+- **#2227（PR #2243）MD 右缘多余细线**：残留元素 = `.cm-table-drop-line.cm-table-drop-line-col`（2px 主色、整表高）。双根因：① `BAR_DRAG_DATA` 常量写成 `"barDragging"`（dataset key），而清理用 `removeAttribute` 需要属性名 `data-bar-dragging` —— 常量与用法语义错配导致标记删不掉；② 取消路径不全（Escape 只绑 view.dom，无 window blur、无表外 pointerdown）。修复 = 统一 `clearBarDragArtifacts`/`abortBarDrag`，Escape 改 window 捕获，补 blur 与表外 pointerdown。学习点：**`dataset.foo` 与 `removeAttribute("data-foo")` 是两套命名，常量命名必须以「用在哪个 API」为准；凡是「取消/清理」类逻辑，画一张全路径表（pointerup/pointercancel/Escape/blur/表外点击/widget 销毁）逐条勾，漏一条就残留**。
+- **#2237（PR #2242）最大化按钮与首页签间拖动冒出无意义浮层**：该区域属窗口控件避让带，却被当格拖拽入口。修复 = PaneHeader 拖拽起手处加 `closest('[data-testid="window-controls-reserve"]')` 守卫。学习点：**拖拽类交互的「起手区」要显式排除窗口控件避让带；守卫加在 drag-start 判定最外层，一处拦截优于在每个后续路径兜底**。
+- **#2229（PR #2244）大纲面板拖高后不再随窗格适配**：拖拽落定写死内联 `height`，其优先级高于 max-height，窗格变化只更新 maxHeight 被压制。修复 = 窗格本地高度变化的 effect 里清 `size.h`；用 `prevPaneLocalHeightRef` 区分「窗格真实变化」与「仅关爱缩放变化」。学习点：**内联 `height` 与 `max-height` 同时存在时前者赢；「用户拖拽持久化值」必须有一个失效条件（容器变化即清），否则任何自适应都被写死值打败；同一数值因两种来源（窗格/缩放）变化时，用 ref 记上一帧以区分来源**。
+- **#2232（PR #2245）关爱缩放≠1 时大纲指示条随指针漂移**：`clientY - ulRect.top`（视觉像素）被直接写入 scale 容器内的本地像素（indicator top / ghost translate），漂移 ≈ 视觉偏移×(scale−1)。修复 = 复用同文件既有 `visualToLocal(..., panelZoom)`，zoom=1 恒等。实测 11.31/31.31px → 0.00。学习点：**scale/zoom 容器内的一切坐标写入前先问「这是视觉像素还是本地像素」；同模块已有换算工具就用它，别手写除法**。CI 教训（Px gate）：修复顺带加的 2 处裸 28px 被 `scripts/check-px.mjs` 拦下 —— 视觉数值只走 token/既有变量，改 CSS 前本地先跑 check-px。
