@@ -435,6 +435,28 @@
   text-align: left;
 }
 
+/* #2191：B 值列 1fr 整列可点——标签 / 列表 / 多选的非编辑值区填满值列。 */
+.dpb-b-value > .dpb-tags-editor,
+.dpb-b-value > .dpb-optlist,
+.dpb-b-value > .dpb-linklist {
+  width: 100%;
+}
+
+.dpb-tags-editor > .dpb-chip-edit,
+.dpb-optlist > .dpb-chip-edit,
+.dpb-linklist > .dpb-chip-edit {
+  flex: 1 1 auto;
+}
+
+/* A chip 值区吃掉胶囊内剩余宽度；行高与列宽不变。 */
+.dpb-chip .dpb-value-slot {
+  flex: 1 1 auto;
+}
+
+.dpb-chip .dpb-chip-edit {
+  flex: 1 1 auto;
+}
+
 .dpb-b-x {
   width: 18px;
 }
