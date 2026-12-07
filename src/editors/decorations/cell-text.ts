@@ -335,7 +335,13 @@ export function renderCellText(
   );
 
   // 第 1 步：转义 HTML 实体——安全边界。占位符是私用区码点，不受影响。
-  const escaped = escapeHtml(reserved);
+  // 单元格手动换行（3.1/#2215）：源码里的 `<br>` 是 GFM 单元格合法的行内换行，
+  // 转义后再还原成真 `<br>`（否则显示成字面 `&lt;br&gt;`）。`<br>` 不可能出现在
+  // 已槽出的标签/公式片段里（那些走私用区槽位，不经此替换）。
+  const escaped = escapeHtml(reserved).replace(
+    /&lt;br\s*\/?&gt;/gi,
+    "<br>",
+  );
 
   // 第 2 步：在任何行内转换之前把链接目标槽出来。强调（`_…_`、`*…*`）不能
   // 改写 URL：`[x](https://a_b_c.com)` 保留字面下划线，路径里的 `*` 不会变成
@@ -448,7 +454,8 @@ function isSafeAttr(value: string): string | null {
 export function cellDomToMarkdown(root: HTMLElement): string {
   const walk = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) {
-      return decodeHtmlEntities(node.textContent ?? "");
+      // 剥掉换行占位用的零宽空格（`<br>\u200b`，仅为把光标放到 br 之后）。
+      return decodeHtmlEntities(node.textContent ?? "").replace(/\u200b/g, "");
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
     const el = node as HTMLElement;
@@ -456,7 +463,7 @@ export function cellDomToMarkdown(root: HTMLElement): string {
     const inner = () =>
       [...el.childNodes].map(walk).join("");
 
-    if (tag === "br") return " ";
+    if (tag === "br") return "<br>";
     if (tag === "strong" || tag === "b") return `**${inner()}**`;
     if (tag === "em" || tag === "i") return `*${inner()}*`;
     if (tag === "del" || tag === "s") return `~~${inner()}~~`;
