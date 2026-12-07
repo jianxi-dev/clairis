@@ -60,6 +60,8 @@
   /* 间距刻度首期两档（spec §3）；其余档按需落地。 */
   --space-4: 4px;
   --space-8: 8px;
+  /* 字号阶梯（design-system §4）：次级 UI 文本主力档。 */
+  --fs-12: 12px;
   /* 媒体块（图片 / 视频）圆角唯一来源：预览与编辑态共用，保证二者相等（#906 B8）。
      取值 6px 延续视频块既有圆角（预览 --reader-radius / 编辑 --app-radius 均为 6px）。 */
   --media-radius: 6px;
