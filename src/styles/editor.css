@@ -5237,7 +5237,7 @@ body.cm-table-bar-dragging * {
   border-radius: var(--radius-6, 6px);
   background: var(--app-surface);
   color: var(--app-text);
-  font-size: 12px;
+  font-size: var(--fs-12);
   cursor: pointer;
 }
 
@@ -5280,7 +5280,7 @@ body.cm-table-bar-dragging * {
   border-radius: var(--radius-6, 6px);
   background: none;
   color: var(--app-text);
-  font-size: 12px;
+  font-size: var(--fs-12);
   text-align: center;
   cursor: pointer;
   text-decoration-line: underline;
@@ -5583,7 +5583,7 @@ body.cm-table-bar-dragging * {
    （0.2），hover 尺寸条提亮到 1。透明度挂在条上，三者一致；不写裸色值，
    悬停高亮用语义 token。 */
 .image-thumb-size-bar {
-  height: 28px;
+  height: calc(var(--space-8) * 3.5);
   opacity: 0.2;
   transition: opacity 150ms ease;
 }
@@ -5593,7 +5593,7 @@ body.cm-table-bar-dragging * {
 }
 
 .image-thumb-size {
-  height: 28px;
+  height: calc(var(--space-8) * 3.5);
   accent-color: var(--app-text-3);
 }
 

@@ -36,6 +36,7 @@ export const TOKEN_NAMES = [
   "dpb-meta-font-size",
   "dpb-meta-opacity",
   "dpb-row-min-height",
+  "fs-12",
   "media-radius",
   "radius-12",
   "radius-4",
