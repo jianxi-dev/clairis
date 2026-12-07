@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EditorView } from "@codemirror/view";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { markdown } from "@codemirror/lang-markdown";
 import { history, undo } from "@codemirror/commands";
@@ -245,6 +245,92 @@ describe("空项回车三态", () => {
     type("- 甲");
     expect(smartEnter(editor.view)).toBe(true);
     expect(editor.view.state.doc.toString()).toBe("- 甲\n- ");
+  });
+});
+
+describe("列表行内回车（#2228）", () => {
+  // 真实 keymap 驱动：行内 Enter 必须由 smartEnter 接管，不能交回
+  // markdown 的 insertNewlineContinueMarkup（它会在光标处劈行）。
+  function pressEnter(view: EditorView): boolean {
+    return runScopeHandlers(
+      view,
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+      "editor",
+    );
+  }
+
+  function setCursor(view: EditorView, anchor: number): void {
+    view.dispatch({ selection: { anchor } });
+  }
+
+  it("第 3 层无序项文字中间回车：不劈行，新行标记在文字前", () => {
+    const doc = "- 甲\n  - 乙\n    - 丙";
+    editor.view.dispatch({ changes: { from: 0, insert: doc } });
+    const line = editor.view.state.doc.lineAt(17);
+    // 光标放在「丙」之前（行内，非行尾）。
+    setCursor(editor.view, line.from + 6);
+    expect(pressEnter(editor.view)).toBe(true);
+    expect(editor.view.state.doc.toString()).toBe("- 甲\n  - 乙\n    - 丙\n    - ");
+    // 光标落在新行标记之后。
+    expect(editor.view.state.selection.main.head).toBe(24);
+  });
+
+  it("第 3 层无序项文字中间回车后输入：文字跟在新标记后", () => {
+    const doc = "- lskdf\n  - skd\n    - slkdjf";
+    editor.view.dispatch({ changes: { from: 0, insert: doc } });
+    const line = editor.view.state.doc.lineAt(28);
+    setCursor(editor.view, line.from + 6);
+    pressEnter(editor.view);
+    editor.view.dispatch({ changes: { from: 35, insert: "skldfj" } });
+    expect(editor.view.state.doc.toString()).toBe(
+      "- lskdf\n  - skd\n    - slkdjf\n    - skldfj",
+    );
+  });
+
+  it("第 2 层无序项文字中间回车同样不劈行（防回归）", () => {
+    const doc = "- 甲\n  - 乙";
+    editor.view.dispatch({ changes: { from: 0, insert: doc } });
+    const line = editor.view.state.doc.lineAt(9);
+    setCursor(editor.view, line.from + 4);
+    expect(pressEnter(editor.view)).toBe(true);
+    expect(editor.view.state.doc.toString()).toBe("- 甲\n  - 乙\n  - ");
+  });
+
+  it("第 1 层无序项文字中间回车同样不劈行（防回归）", () => {
+    editor.view.dispatch({ changes: { from: 0, insert: "- 甲" } });
+    setCursor(editor.view, 2);
+    expect(pressEnter(editor.view)).toBe(true);
+    expect(editor.view.state.doc.toString()).toBe("- 甲\n- ");
+  });
+
+  it("第 3 层有序项文字中间回车：编号递增且不劈行", () => {
+    const doc = "1. 甲\n   1. 乙\n      1. 丙";
+    editor.view.dispatch({ changes: { from: 0, insert: doc } });
+    const line = editor.view.state.doc.lineAt(23);
+    setCursor(editor.view, line.from + 8);
+    expect(pressEnter(editor.view)).toBe(true);
+    expect(editor.view.state.doc.toString()).toBe("1. 甲\n   1. 乙\n      1. 丙\n      2. ");
+  });
+
+  it("第 3 层任务项文字中间回车：新项未勾选且不劈行", () => {
+    const doc = "- [ ] 甲\n  - [ ] 乙\n    - [ ] 丙";
+    editor.view.dispatch({ changes: { from: 0, insert: doc } });
+    const line = editor.view.state.doc.lineAt(29);
+    setCursor(editor.view, line.from + 10);
+    expect(pressEnter(editor.view)).toBe(true);
+    expect(editor.view.state.doc.toString()).toBe(
+      "- [ ] 甲\n  - [ ] 乙\n    - [ ] 丙\n    - [ ] ",
+    );
+  });
+
+  it("非列表行文字中间回车仍交回默认行为", () => {
+    editor.view.dispatch({ changes: { from: 0, insert: "Hello world" } });
+    setCursor(editor.view, 5);
+    expect(pressEnter(editor.view)).toBe(false);
   });
 });
 

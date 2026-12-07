@@ -294,11 +294,6 @@ export function smartEnter(view: EditorView): boolean {
   const { main } = selection;
   const line = view.state.doc.lineAt(main.head);
   const lineText = line.text;
-  const cursorInLine = main.head - line.from;
-
-  if (main.head !== line.to && cursorInLine < lineText.length) {
-    return false;
-  }
 
   // 任务项必须先于普通列表匹配：`- [ ] 甲` 的 marker 会被普通列表正则
   // 读成 `-`，续写就退化成无序列表（#106）。
@@ -312,10 +307,14 @@ export function smartEnter(view: EditorView): boolean {
 
     // 新项一律未勾选：勾选态属于「这一件事做完了」，不该被续写继承。
     const insert = `\n${indent}${marker} [ ] `;
+    // 行内回车（光标不在行尾）先把光标移到行尾再续写：否则交回默认行为时
+    // markdown 的 insertNewlineContinueMarkup 会在光标处劈行，新行文字落在
+    // 标记之后、原后半段之前，看起来就是「文字跑到 - 前面」（#2228）。
+    const anchor = line.to;
     view.dispatch(
       structureTransaction({
-        changes: { from: main.head, insert },
-        selection: { anchor: main.head + insert.length },
+        changes: { from: anchor, insert },
+        selection: { anchor: anchor + insert.length },
         scrollIntoView: true,
       }),
     );
@@ -334,14 +333,21 @@ export function smartEnter(view: EditorView): boolean {
       ? `${parseInt(marker) + 1}. `
       : `${marker} `;
     const insert = `\n${indent}${newMarker}`;
+    // 同任务项：行内回车先归位到行尾，避免默认续写劈行（#2228）。
+    const anchor = line.to;
     view.dispatch(
       structureTransaction({
-        changes: { from: main.head, insert },
-        selection: { anchor: main.head + insert.length },
+        changes: { from: anchor, insert },
+        selection: { anchor: anchor + insert.length },
         scrollIntoView: true,
       }),
     );
     return true;
+  }
+
+  // 非列表行保持原口径：行内回车交回默认行为（在光标处断行）。
+  if (main.head !== line.to && main.head - line.from < lineText.length) {
+    return false;
   }
 
   const quoteMatch = lineText.match(/^(\s*)(>+)\s?(.*)/);
