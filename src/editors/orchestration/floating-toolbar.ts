@@ -288,12 +288,12 @@ interface CalloutBarHandle {
   destroy: () => void;
 }
 
-/** 卡片内已自有行为的控件（emoji / 编辑区 / 添加手柄）不触发浮条。 */
+/** 卡片内已自有行为的控件（emoji / 标题栏 / 编辑区 / 添加手柄）不触发浮条。 */
 function isCalloutControl(target: HTMLElement | null): boolean {
   return (
     !!target &&
     !!target.closest(
-      ".cm-callout-icon, .cm-callout-editor, .cm-callout-add-handle, input, textarea",
+      ".cm-callout-icon, .cm-callout-header, .cm-callout-editor, .cm-callout-add-handle, input, textarea",
     )
   );
 }
@@ -1235,7 +1235,13 @@ export function floatingToolbar(allowCapsule = false) {
       const target = e.target;
       if (!(target instanceof HTMLElement)) return;
       const card = target.closest(".cm-callout");
-      if (card instanceof HTMLElement && !isCalloutControl(target)) {
+      const control = isCalloutControl(target);
+      if (import.meta.env.DEV) {
+        console.debug(
+          `[callout-bar] pointerdown target=${target.className || target.tagName} control=${control} card=${card instanceof HTMLElement}`,
+        );
+      }
+      if (card instanceof HTMLElement && !control) {
         showCalloutBar(card);
       }
     };
