@@ -697,6 +697,24 @@ export function floatingToolbar(allowCapsule = false) {
           },
         },
         {
+          id: "align-justify",
+          label: "两端对齐",
+          icon: "alignLeft",
+          run: () => {
+            const block = blockAt(view, view.state.selection.main.from);
+            if (block) alignBlock(view, block, "justify");
+          },
+        },
+        {
+          id: "align-distribute",
+          label: "分散对齐",
+          icon: "alignRight",
+          run: () => {
+            const block = blockAt(view, view.state.selection.main.from);
+            if (block) alignBlock(view, block, "distribute");
+          },
+        },
+        {
           id: "indent-in",
           label: "增加缩进",
           icon: "indent",
@@ -946,6 +964,16 @@ export function floatingToolbar(allowCapsule = false) {
           },
         },
         point,
+        {
+          current: (() => {
+            const block = blockTextOf(view);
+            return block ? blockAlignmentOf(block.text) : null;
+          })(),
+          run: (value) => {
+            const block = blockAt(view, view.state.selection.main.from);
+            if (block) alignBlock(view, block, value);
+          },
+        },
       );
       return true;
     };

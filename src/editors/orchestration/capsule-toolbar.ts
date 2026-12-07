@@ -41,12 +41,19 @@ function node<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
+/** 对齐二级面板配置：当前块对齐 + 应用回调。 */
+export interface CapsuleAlign {
+  current: string | null;
+  run: (value: "left" | "center" | "right" | "justify" | "distribute") => void;
+}
+
 export function createCapsuleToolbar(
   primary: CapsuleItem[],
   secondary: CapsuleItem[],
   onClose: () => void,
   palette: CapsulePalette,
   anchor: { x: number; y: number },
+  align?: CapsuleAlign,
 ): CapsuleHandle {
   const root = node("div", "app-capsule-toolbar");
   root.dataset.testid = "selection-capsule";
@@ -134,9 +141,51 @@ export function createCapsuleToolbar(
     root.classList.add("is-palette");
   };
 
+  const ALIGN_OPTIONS: Array<{
+    value: "left" | "center" | "right" | "justify" | "distribute";
+    label: string;
+  }> = [
+    { value: "left", label: "左对齐" },
+    { value: "center", label: "居中对齐" },
+    { value: "right", label: "右对齐" },
+    { value: "justify", label: "两端对齐" },
+    { value: "distribute", label: "分散对齐" },
+  ];
+
+  const paintAlignPanel = () => {
+    if (!align) return;
+    const opened = root.querySelector(".capsule-panel");
+    if (opened) {
+      opened.remove();
+      root.classList.remove("is-palette");
+      return;
+    }
+    const panel = node("div", "capsule-panel capsule-panel-align");
+    panel.dataset.testid = "capsule-align-panel";
+    for (const option of ALIGN_OPTIONS) {
+      const btn = node("button", "capsule-panel-option");
+      btn.type = "button";
+      btn.textContent = option.label;
+      btn.dataset.testid = `capsule-align-${option.value}`;
+      if (align.current === option.value) btn.classList.add("is-active");
+      btn.addEventListener("pointerdown", (e) => e.preventDefault());
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        align.run(option.value);
+      });
+      panel.appendChild(btn);
+    }
+    root.appendChild(panel);
+    root.classList.add("is-palette");
+  };
+
   for (const item of [...primary, ...secondary]) {
     if (item.id === "capsule-font" || item.id === "capsule-bg") {
       item.run = paintPalette;
+    }
+    if (item.id === "align" && align) {
+      item.run = paintAlignPanel;
     }
   }
 

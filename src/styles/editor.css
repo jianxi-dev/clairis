@@ -5234,6 +5234,26 @@ body.cm-table-bar-dragging * {
   background: var(--app-sunken);
 }
 
+.capsule-panel-option {
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-6, 6px);
+  background: none;
+  text-align: start;
+  color: var(--app-text);
+  cursor: pointer;
+}
+
+.capsule-panel-option:hover {
+  background: var(--app-sunken);
+}
+
+.capsule-panel-option.is-active {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+}
+
 .capsule-swatch.is-default {
   background:
     linear-gradient(
