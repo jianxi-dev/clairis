@@ -43,6 +43,7 @@ import {
   FONT_COLORS,
   type ColorSwatch,
 } from "../orchestration/color-palette";
+import { createCapsuleToolbar } from "../orchestration/capsule-toolbar";
 import {
   cellDomToMarkdown,
   parseCellBackground,
@@ -1012,6 +1013,125 @@ function widgetColumns(view: EditorView, tableIndex: number): number {
  * `cellDomToMarkdown` 把 DOM 序列化回受控 markdown 子集，走既有 dirty/flush
  * 路径；原文仍是真相源。IME / 撤销 / 选区走 contenteditable 原生能力。
  */
+/**
+ * 单元格胶囊（5.1）：单元格 `contenteditable` 内出现选区时的复用工具条。
+ * 只挂 contenteditable 安全的动作（行内格式 + 复制 + 颜色面板）；块级/文档级
+ * 动作（对齐/转换/AI）不进单元格（与 #744 菜单裁决一致）。
+ * 生命周期：选区塌陷或单元格提交/拆除时销毁；按钮 pointerdown 阻默认防丢选区。
+ */
+let cellCapsule: ReturnType<typeof createCapsuleToolbar> | null = null;
+let cellCapsuleAnchor: HTMLElement | null = null;
+
+function closeCellCapsule(): void {
+  cellCapsule?.destroy();
+  cellCapsule = null;
+  cellCapsuleAnchor = null;
+}
+
+function wrapCellSelection(
+  kind: "font" | "background",
+  className: string,
+  onStage: () => void,
+): void {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+  const range = sel.getRangeAt(0);
+  if (kind === "background" && cellCapsuleAnchor) {
+    cellCapsuleAnchor.dataset.cellBg =
+      className === "" ? undefined : (className ?? undefined);
+    onStage();
+    return;
+  }
+  if (className === "") {
+    // 恢复默认：脱掉选区首层的 mdb span。
+    const startEl =
+      range.startContainer instanceof HTMLElement
+        ? range.startContainer
+        : range.startContainer.parentElement;
+    const span = startEl?.closest('span[class^="mdb-color-"]');
+    if (span && span.textContent === range.toString()) {
+      const parent = span.parentNode;
+      if (parent) {
+        while (span.firstChild) parent.insertBefore(span.firstChild, span);
+        parent.removeChild(span);
+      }
+      onStage();
+      return;
+    }
+    return;
+  }
+  try {
+    const span = document.createElement("span");
+    span.className = className;
+    range.surroundContents(span);
+  } catch {
+    // 跨节点选区：保守放弃（不破坏单元格结构）。
+    return;
+  }
+  onStage();
+}
+
+function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
+  if (cellCapsuleAnchor === editor && cellCapsule) return;
+  closeCellCapsule();
+  cellCapsuleAnchor = editor;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+  const rect = sel.getRangeAt(0).getBoundingClientRect();
+  const runCmd = (cmd: string) => () => {
+    editor.focus();
+    document.execCommand(cmd);
+    onStage();
+  };
+  const items = [
+    { id: "format-bold", label: "加粗", icon: "bold" as const },
+    { id: "format-italic", label: "斜体", icon: "italic" as const },
+    { id: "format-underline", label: "下划线", icon: "underline" as const },
+    { id: "format-strike", label: "删除线", icon: "strike" as const },
+    { id: "capsule-font", label: "颜色", icon: "tune" as const },
+    { id: "history-copy", label: "复制", icon: "copy" as const },
+  ].map((item) => ({
+    id: item.id,
+    label: item.label,
+    icon: item.icon,
+    run:
+      item.id === "history-copy"
+        ? () => {
+            void navigator.clipboard
+              ?.writeText(window.getSelection()?.toString() ?? "")
+              .catch(() => {});
+          }
+        : item.id === "capsule-font"
+          ? () => {}
+          : runCmd(
+              item.id === "format-bold"
+                ? "bold"
+                : item.id === "format-italic"
+                  ? "italic"
+                  : item.id === "format-underline"
+                    ? "underline"
+                    : "strikeThrough",
+            ),
+    row: "bottom" as const,
+  }));
+  cellCapsule = createCapsuleToolbar(
+    [],
+    items,
+    () => {
+      cellCapsule = null;
+      cellCapsuleAnchor = null;
+    },
+    {
+      font: FONT_COLORS,
+      background: BACKGROUND_COLORS,
+      apply: (kind, className) => {
+        wrapCellSelection(kind, className, onStage);
+      },
+    },
+    { x: rect.left + rect.width / 2, y: rect.top },
+  );
+}
+
 function openCellEditor(
   view: EditorView,
   tableIndex: number,
@@ -1061,7 +1181,22 @@ function openCellEditor(
       : cellDomToMarkdown(editor);
     markDirty(view, tableIndex, row, col, text);
   };
+  const onCellSelectionChange = (): void => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      if (cellCapsuleAnchor === editor) closeCellCapsule();
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!editor.contains(range.commonAncestorContainer)) {
+      if (cellCapsuleAnchor === editor) closeCellCapsule();
+      return;
+    }
+    openCellCapsule(editor, stage);
+  };
   const teardown = (): void => {
+    document.removeEventListener("selectionchange", onCellSelectionChange);
+    if (cellCapsuleAnchor === editor) closeCellCapsule();
     editor.remove();
     host.classList.remove("cm-table-cell-editing");
   };
@@ -1247,6 +1382,7 @@ function openCellEditor(
     commit();
   });
   editor.addEventListener("mousedown", (event) => event.stopPropagation());
+  document.addEventListener("selectionchange", onCellSelectionChange);
 }
 
 /** 把光标放到 contenteditable 元素文本的第 `offset` 个字符处。 */
