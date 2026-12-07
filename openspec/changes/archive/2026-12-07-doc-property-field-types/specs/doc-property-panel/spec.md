@@ -266,7 +266,7 @@
 
 编辑态点「添加字段」SHALL 在属性卡片内、字段行之上展开**字段选择区**（与选中操作条同一横向带），SHALL NOT 使用锚定浮层菜单或面板左侧停靠。选择区 SHALL 为十三类 + 列表共 14 项，按「基础 / 选择 / 链接与联系 / 媒体」分组，每项复用类型注册表的图标与文案；窄窗 SHALL 换行排列，SHALL NOT 横向溢出。用户单击某项 SHALL 在字段末尾插入对应类型的空字段并进入字段名编辑态，选择区 SHALL 保持展开以支持连续添加；用户把某项拖入字段区的落点后，SHALL 在该位置插入对应类型的空字段并进入字段名编辑态，拖拽落点 SHALL 复用现有行排序的落点计算，拖拽开始 SHALL 收起选择区。插入 SHALL 是一次可撤销的单一事务写回。选择区 SHALL 通过自身关闭按钮、Esc、或再次点击「添加字段」关闭；点击选择区外部 SHALL NOT 关闭；关闭与展开 SHALL NOT 修改文档内容。选择区在预览态 SHALL NOT 渲染。**页签右键菜单 SHALL 提供「添加字段」命令**，点击后打开该页签文档的选择区并滚入视野、关闭菜单；分屏下 SHALL 只打开被右键页签对应文档的面板。
 
-#### Scenario: 选择区展开位置
+#### Scenario: 控件区展开
 
 - **WHEN** 用户点击「添加字段」
 - **THEN** 选择区 SHALL 出现在属性卡片内、字段行之上，含 14 项、分组排列、每项带类型图标与文案；SHALL NOT 出现锚定浮层
@@ -286,7 +286,7 @@
 - **WHEN** 用户添加一个新字段后按 Ctrl+Z
 - **THEN** 该字段 SHALL 消失，文档 frontmatter 恢复到插入前状态
 
-#### Scenario: 关闭选择区不改文档
+#### Scenario: 关闭控件区不改文档
 
 - **WHEN** 用户点击选择区关闭按钮、按 Esc、或再次点击「添加字段」
 - **THEN** 选择区 SHALL 收起，文档内容 SHALL 保持不变；点击选择区外部 SHALL NOT 收起
@@ -296,7 +296,7 @@
 - **WHEN** 用户在预览态查看文档
 - **THEN** 选择区 SHALL NOT 渲染
 
-#### Scenario: 页签右键打开选择区
+#### Scenario: 页签右键打开调色板
 
 - **WHEN** 用户右键某页签并点击「添加字段」
 - **THEN** 该页签文档的选择区 SHALL 打开并滚入视野、菜单 SHALL 关闭；Esc 或关闭按钮 SHALL 收起选择区
@@ -305,12 +305,12 @@
 
 托管日期（`created` / `updated`）SHALL 经 `isManagedDateKey` 从可编辑字段列表排除，SHALL NOT 作为字段行渲染。两日期 SHALL 以**只读形式**展示，带锁图标、SHALL NOT 出现输入框、SHALL NOT 可点击编辑。**新增值区输入能力 SHALL NOT 作用于托管日期**：`created` / `updated` SHALL NOT 渲染文本输入、SHALL NOT 接受键入或粘贴、双击 SHALL NOT 打开日期面板。**A 一行条模式与 B 精排双列模式的 footer SHALL 一致：SHALL NOT 渲染「N 个字段」计数，只显示右对齐、垂直居中的托管日期**（日期存在才追加）。**锁图标尺寸 SHALL 小于其他面板图标一档**。日期 SHALL 使用更浅一档颜色。日期值 SHALL 优先取自 frontmatter。**frontmatter 缺失对应键时，面板 SHALL 以文件元信息回退展示**：`created` 取文件创建时间（不可用回落修改时间），`updated` 取文件修改时间；回退值 SHALL 只读、带同一锁图标，SHALL NOT 在打开文档时写回文件。**用户首次保存该文档时，缺失的 `created` / `updated` SHALL 与正文写入同一可撤销事务**：`created` 取创建时间（回落修改时间），`updated` 取保存时刻；已存在的键 SHALL NOT 被覆盖。日期与计数 SHALL 使用更浅一档颜色；footer 悬停或聚焦时 SHALL 恢复可读对比。
 
-#### Scenario: A 模式 footer 只读日期
+#### Scenario: A 模式 footer 左侧只读日期
 
 - **WHEN** 用户在 A 一行条模式查看含 `created` / `updated` 的文档
 - **THEN** 底部 footer SHALL 只显示右对齐、垂直居中的创建/修改日期，带锁图标，无可编辑输入框，且 SHALL NOT 渲染「N 个字段」计数
 
-#### Scenario: B 模式 footer 只读日期
+#### Scenario: B 模式备注行右侧只读日期
 
 - **WHEN** 用户在 B 精排双列模式查看含 `created` / `updated` 的文档
 - **THEN** footer SHALL 显示右对齐、垂直居中的两日期，带锁图标，无可编辑输入框，且 SHALL NOT 渲染计数
@@ -320,7 +320,7 @@
 - **WHEN** 文档含 `created` / `updated`
 - **THEN** 两日期 SHALL NOT 作为字段行渲染
 
-#### Scenario: 缺失日期用文件元信息回退
+#### Scenario: 缺失日期不渲染空壳
 
 - **WHEN** 文档 frontmatter 缺失 `created` / `updated`，用户打开该文档
 - **THEN** footer SHALL 以文件创建时间（不可用回落修改时间）与修改时间只读展示两个日期，带锁图标；SHALL NOT 在打开时写回文件
@@ -330,10 +330,15 @@
 - **WHEN** 文档缺失 `created` / `updated`，用户修改正文并保存
 - **THEN** 两个键 SHALL 与正文在同一可撤销事务中写入：`created` 为创建时间（回落修改时间），`updated` 为保存时刻；已存在的键 SHALL NOT 被覆盖
 
-#### Scenario: 锁图标更小
+#### Scenario: 锁图标更小且计数弱化
 
 - **WHEN** 用户查看 footer 的锁图标
 - **THEN** 锁图标渲染尺寸 SHALL 小于其他面板图标一档
+
+#### Scenario: footer 两态一致且计数恒显示
+
+- **WHEN** 用户在 A 一行条模式或 B 精排双列模式查看含 `created` / `updated` 的文档
+- **THEN** 两态 footer SHALL 一致：SHALL NOT 渲染「N 个字段」计数，只显示右对齐、垂直居中的托管日期（本 change 起计数移除），带锁图标，无可编辑输入框
 
 #### Scenario: 托管日期无输入与双击入口
 

@@ -291,7 +291,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | E-46 修订（块树） | 分栏编辑防双活与 stale：单元格块级切分、栏内多格式复用预览渲染、编辑/预览列归属一致 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2067） |
 | E-51 块树单一真相源 | 分栏与列表嵌套由同一派生块树驱动（无 DOM、可单测+fuzz），替代两套渲染真相源 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2063） |
 
-### doc-property-panel（12）
+### doc-property-panel（15）
 
 | 编号 | 需求 | 状态 | 证据 |
 |---|---|---|---|
@@ -302,6 +302,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | P-D1…P-D5 | 属性面板同批缺陷修复（B 态托管日期只读 / 行尾删除按钮 / 溢出文档页边界 / 新增字段入口 / 拖拽光标） | ✅ | 缺陷批次 PR #1025/#1026/#1027/#1028/#1029（来源票 #1015/#1016/#1017/#1018/#1020） |
 | P-3 / 托管日期修订 | 日期与日期时间值区可编辑：直接键入/粘贴归一化（`/` 容错、可选秒）、空输入写回空值、非法回退提示、日期日格单击即提交并关闭、双击值区聚焦时分/日格、一次提交；托管日期仍无输入/粘贴/双击入口 | ✅ | change `doc-property-datetime-entry`（3/3 票，PR #1305/#1307/#1309，归档 `openspec/changes/archive/2026-11-21-doc-property-datetime-entry`） |
 | P-11 | 页签信息窗字段显隐入口（隐藏/显示字段 + N 个字段 + `⌘⇧Y`，`eye`/`eyeOff` 成对状态图标，仅活动页签渲染） | ✅ | change `doc-property-refine-1121b`（9/9 票，PR #1322–#1331，归档 `openspec/changes/archive/2026-11-21-doc-property-refine-1121b`） |
+| P-1/P-2/P-3/P-4/P-5/P-6/P-10 修订 + 3 新增 | 13 类字段与内联选择区；日期时间面板 v2（7 行胶囊滚轮、23/59 循环、头部对齐、Esc、提示短语、输入宽度）；预览折叠常显与无 frontmatter 嵌入；B 值区整列可点；footer 收口；created/updated 回退与首存写回 | ✅ | change `doc-property-field-types`（12/12 票，PR #2198–#2201/#2214/#2216–#2222，归档 `openspec/changes/archive/2026-12-07-doc-property-field-types`） |
 
 ### search-replace-float（6）
 
