@@ -36,17 +36,30 @@ test("胶囊模式选中文字出单行工具条，轮盘不出现", async ({ pa
   await expect(page.locator('[data-testid="selection-roulette"]')).toHaveCount(
     0,
   );
-  await expect(capsule.locator(".capsule-row")).toHaveCount(1);
+  await expect(capsule.locator(".capsule-row")).toHaveCount(2);
 
-  const primary = capsule.locator(".capsule-row-single");
+  const top = capsule.locator(".capsule-row:not(.capsule-row-secondary)");
   for (const action of [
+    "history-copy",
+    "ai-rewrite",
+    "convert",
+    "format-code",
+    "format-link",
+    "align",
+  ]) {
+    await expect(top.locator(`[data-action="${action}"]`)).toHaveCount(1);
+  }
+  const bottom = capsule.locator(".capsule-row-secondary");
+  for (const action of [
+    "history-cut",
+    "painter",
     "format-bold",
     "format-italic",
+    "format-underline",
+    "format-strike",
     "capsule-font",
-    "capsule-bg",
-    "clear-format",
   ]) {
-    await expect(primary.locator(`[data-action="${action}"]`)).toHaveCount(1);
+    await expect(bottom.locator(`[data-action="${action}"]`)).toHaveCount(1);
   }
 });
 

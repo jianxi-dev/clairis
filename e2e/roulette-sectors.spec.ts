@@ -18,6 +18,7 @@ async function boot(page: Page): Promise<void> {
   await page.waitForTimeout(300);
   await page.evaluate(() => {
     window.__biaoyue_store__.getState().setEditorMode("edit");
+    window.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
 }
 
@@ -131,6 +132,7 @@ test("取消勾选后重启仍保持", async ({ page }) => {
       "sectors2.md",
     );
     window.__biaoyue_store__.getState().setEditorMode("edit");
+    window.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.waitForTimeout(300);
   const wheel = await openWheel(page);

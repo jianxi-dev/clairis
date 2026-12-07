@@ -90,6 +90,17 @@ async function openCapsule(page: Page) {
 }
 
 async function openWheel(page: Page) {
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_editor_store__: {
+          getState: () => { setConfig: (c: Record<string, unknown>) => void };
+        };
+      }
+    ).__biaoyue_editor_store__
+      .getState()
+      .setConfig({ selectionToolbar: "roulette" });
+  });
   await page.locator(".cm-line").nth(2).click({ clickCount: 3 });
   await page.keyboard.press(HOTKEY);
   const wheel = page.locator('[data-testid="selection-roulette"]');

@@ -44,6 +44,13 @@ async function boot(page: Page, path: string, content: string): Promise<void> {
     )
       .getState()
       .setEditorMode("edit");
+    (
+      w.__biaoyue_editor_store__ as {
+        getState: () => { setConfig: (c: Record<string, unknown>) => void };
+      }
+    )
+      .getState()
+      .setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
 }

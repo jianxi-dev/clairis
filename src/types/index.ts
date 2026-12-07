@@ -101,7 +101,7 @@ export interface AppConfig {
   readerWidth: number;
   /** 新建文档首次保存的默认目录；空 = 沿用系统默认 */
   defaultSavePath?: string | null;
-  /** 选区工具条形态：轮盘（默认）/ 胶囊 */
+  /** 选区工具条形态：胶囊（默认）/ 轮盘 */
   selectionToolbar?: "roulette" | "capsule";
   /** 阅读皮肤：paper / modern … */
   readerSkin: string;

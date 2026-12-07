@@ -54,6 +54,7 @@ test("轮盘扇区悬停出现胶囊提示，圆心保留操作说明", async ({
   await boot(page);
   await page.evaluate(() => {
     window.__biaoyue_store__.getState().setEditorMode("edit");
+    window.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   const line = page.locator(".cm-line").nth(1);
   await line.click({ clickCount: 3 });

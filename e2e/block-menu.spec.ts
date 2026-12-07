@@ -19,6 +19,9 @@ test.beforeEach(async ({ page }) => {
       "block-menu.md",
     );
     store.getState().setEditorMode("edit");
+    (window as unknown as Record<string, any>).__biaoyue_editor_store__
+      .getState()
+      .setConfig({ selectionToolbar: "roulette" });
   }, DOC);
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
 });
@@ -319,6 +322,7 @@ test("高亮块菜单出现「类型」，切换后源码只改标记", async ({
       "block-callout.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
   await hoverHandle(page, 0);
@@ -348,6 +352,7 @@ test("纯高亮块没有「类型」入口（#1413 / D2）", async ({ page }) =>
       "block-highlight.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
   await hoverHandle(page, 0);
@@ -396,6 +401,7 @@ test("再点「默认」清除颜色包裹，源码回到原文", async ({ page 
       "block-menu-color.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   }, DOC);
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
   await hoverHandle(page, 2);
@@ -500,6 +506,7 @@ test("对齐入口：异对齐换类名", async ({ page }) => {
       "block-menu-align.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   }, "# 标题\n\n::: {.align-center}\n第一段正文\n:::\n\n第二段正文\n");
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
 
@@ -677,6 +684,7 @@ test("转换菜单与新增手柄菜单同宽（差 0px）", async ({ page }) =>
       "bm-width.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
   const add = page.locator(".cm-block-handle-add").first();
@@ -726,6 +734,7 @@ test("二级菜单选「减少缩进」回收两格缩进", async ({ page }) => 
       "block-menu-outdent.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
 
@@ -814,6 +823,7 @@ test("类型二级面板：行内→面板不漏关，指针移远即收（#649�
       "block-callout-keep.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
   await hoverHandle(page, 0);
@@ -853,6 +863,7 @@ test("改过的 emoji 不跟随错误类型：转 TIP 后回到 TIP 默认图标
       "block-callout-emoji.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
 
@@ -945,6 +956,7 @@ test("图片块菜单垂直中心贴手柄中心（≤2px，A-3.2）", async ({ 
       "block-menu-image.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
 
@@ -969,6 +981,7 @@ test("[#758] 斜杠菜单的「插入 CSS」行有可见 CssOutlined 图标", as
       "insert-css-icon.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   }, "# 标题\n\n\n第二段正文\n");
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
   await page.locator(".cm-content").click();
@@ -1016,6 +1029,7 @@ test("表格块菜单垂直中心贴手柄中心（≤2px，A-3.2）", async ({ 
       "block-menu-table.md",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.locator(".cm-content").waitFor({ timeout: 5000 });
 

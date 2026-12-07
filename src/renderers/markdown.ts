@@ -274,7 +274,8 @@ function registerCheckboxGuard(): void {
 // `::: {.align-left|center|right}` … `:::` → `<div class="layout-align-*">`，
 // 内部内容仍交给 marked 解析。没有闭合 `:::` 的半截包裹原样留下。
 
-const ALIGN_DIV_OPEN_RE = /^ {0,3}::: {(\.align-(?:left|center|right))}\s*$/;
+const ALIGN_DIV_OPEN_RE =
+  /^ {0,3}::: {(\.align-(?:left|center|right|justify|distribute))}\s*$/;
 const ALIGN_DIV_CLOSE_RE = /^ {0,3}:::\s*$/;
 
 function preprocessAlignmentDivs(src: string): string {

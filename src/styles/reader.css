@@ -154,6 +154,16 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   text-align: right;
 }
 
+.preview-content .layout-align-justify {
+  text-align: justify;
+}
+
+/* 分散对齐：两端对齐 + 末行也撑满（text-align-last）。 */
+.preview-content .layout-align-distribute {
+  text-align: justify;
+  text-align-last: justify;
+}
+
 /* 预览分栏围栏 div（`::: {.col-N}` → `.layout-col-N`） */
 .preview-content .layout-col-1,
 .preview-content .layout-col-2,

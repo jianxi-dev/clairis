@@ -54,6 +54,7 @@ async function openDoc(page: Page, body: string, name: string): Promise<void> {
       const win = window as unknown as Record<string, any>;
       win.__biaoyue_openFile__(`/tmp/${n}.md`, b, `${n}.md`);
       win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
     },
     { b: body, n: name },
   );

@@ -23,6 +23,7 @@ test.beforeEach(async ({ page }) => {
       "block-toolbar.md",
     );
     store.getState().setEditorMode("edit");
+    (window as unknown as Record<string, any>).__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   }, DOC);
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
 });
@@ -97,6 +98,7 @@ test("[#921] 文本文件工具条只保留复制，编辑态与预览态一致"
       "921.txt",
     );
     win.__biaoyue_store__.getState().setEditorMode("edit");
+    win.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
   });
   await page.waitForTimeout(400);
 

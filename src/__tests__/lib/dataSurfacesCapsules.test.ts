@@ -31,47 +31,52 @@ function capsulesPayload(
   };
 }
 
-/** 胶囊默认 12 项的顺序基准（#916 回滚目标，e2e 亦引用）。 */
+/** 胶囊默认 15 项的顺序基准（selection-toolbar-v2 两层项集，e2e 亦引用）。 */
 const CAPSULE_DEFAULT_IDS = [
+  "history-copy",
+  "ai-rewrite",
+  "ai-translate",
+  "ai-polish",
+  "convert",
+  "format-code",
+  "format-link",
+  "align",
+  "history-cut",
+  "painter",
   "format-bold",
   "format-italic",
   "format-underline",
   "format-strike",
-  "format-code",
-  "format-link",
-  "ai-rewrite",
-  "ai-translate",
-  "ai-polish",
   "capsule-font",
-  "capsule-bg",
-  "clear-format",
 ] as const;
 
 describe("胶囊面（capsules）", () => {
   beforeEach(() => resetSurfaces());
 
-  it("默认集合 12 项且顺序等于 #916 回滚基准", () => {
+  it("默认集合 15 项且顺序等于 v2 两层基准", () => {
     const ids = (defaultCapsules.items as { id: string }[]).map((i) => i.id);
-    expect(ids).toHaveLength(12);
+    expect(ids).toHaveLength(15);
     expect(ids).toEqual([...CAPSULE_DEFAULT_IDS]);
   });
 
-  it("默认态：12 项，顺序与默认源一致", () => {
+  it("默认态：15 项，顺序与默认源一致，且含两层 row", () => {
     setSurfaces([capsulesPayload()]);
     const items = getCapsuleItems();
-    expect(items).toHaveLength(12);
+    expect(items).toHaveLength(15);
     expect(items.map((i) => i.id)).toEqual([...CAPSULE_DEFAULT_IDS]);
+    expect(items.filter((i) => i.row === "top").length).toBe(8);
+    expect(items.filter((i) => i.row === "bottom").length).toBe(7);
   });
 
   it("覆盖只留三项：按钮集恰为这三项且顺序与面数据一致", () => {
     const overridden = normalizeSurface(capsulesPayload(), [
-      "capsule-bg",
+      "capsule-font",
       "format-bold",
       "ai-polish",
     ]);
     setSurfaces([overridden]);
     expect(getCapsuleItems().map((i) => i.id)).toEqual([
-      "capsule-bg",
+      "capsule-font",
       "format-bold",
       "ai-polish",
     ]);
@@ -91,10 +96,10 @@ describe("胶囊面（capsules）", () => {
     expect(getCapsuleItems().map((i) => i.label)).not.toContain("加粗");
   });
 
-  it("清空覆盖（取消）后回落完整默认 12 项", () => {
+  it("清空覆盖（取消）后回落完整默认 15 项", () => {
     const empty = normalizeSurface(capsulesPayload(), []);
     setSurfaces([empty]);
-    expect(getCapsuleItems()).toHaveLength(12);
+    expect(getCapsuleItems()).toHaveLength(15);
   });
 
   it("未知 id 覆盖被过滤并聚合一条告警，剩余项不受损", () => {
@@ -128,7 +133,7 @@ describe("胶囊面（capsules）", () => {
     expect(ids).not.toContain("x");
     expect(ids).not.toContain("y");
     expect(ids).not.toContain("z");
-    expect(ids).toHaveLength(12);
+    expect(ids).toHaveLength(15);
   });
 
   it("告警透传", () => {
@@ -152,6 +157,37 @@ describe("胶囊面（capsules）", () => {
     expect(
       toCapsuleItem({ id: "format-bold", label: "", icon: "bold", order: 1 }),
     ).toBeNull();
-    expect(toCapsuleItem({ id: "format-bold", label: "X", order: 1 })).toBeNull();
+    expect(
+      toCapsuleItem({ id: "format-bold", label: "X", order: 1 }),
+    ).toBeNull();
+  });
+
+  it("toCapsuleItem 缺省 row 回落 top，未知 row 回落 top", () => {
+    expect(
+      toCapsuleItem({
+        id: "format-bold",
+        label: "加粗",
+        icon: "bold",
+        order: 1,
+      }),
+    ).toMatchObject({ row: "top" });
+    expect(
+      toCapsuleItem({
+        id: "format-bold",
+        label: "加粗",
+        icon: "bold",
+        order: 1,
+        row: "bottom",
+      }),
+    ).toMatchObject({ row: "bottom" });
+    expect(
+      toCapsuleItem({
+        id: "format-bold",
+        label: "加粗",
+        icon: "bold",
+        order: 1,
+        row: "middle",
+      }),
+    ).toMatchObject({ row: "top" });
   });
 });
