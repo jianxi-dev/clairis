@@ -577,7 +577,9 @@ async function restorePaneLayout(
         path: string;
         file_size: number;
       }>("open_file_direct", { path });
-      useStore.getState().updateTabContent(tabId, result.content, "external");
+      // 恢复回填是磁盘内容灌回内存，不是用户输入：必须走干净语义（#2226）。
+      // 上面的 updateTabContent 无条件置脏，会让恢复出的页签全部带蓝点。
+      useStore.getState().refreshTabContent(tabId, result.content, "external");
     } catch (e) {
       log.warn("Config", `布局恢复：文件打不开，移除骨架页签 ${path}`, e);
       useStore.getState().closeTab(tabId);
