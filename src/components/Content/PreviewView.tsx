@@ -7,7 +7,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   renderMarkdown,
@@ -20,8 +19,6 @@ import {
   MAX_PREVIEW_HIGHLIGHT_CHARS,
 } from "../../renderers/highlight";
 import {
-  mediaUrlForPath,
-  mediaUrlToPath,
   resolveDocMediaHref,
   resolveRelativeToDoc,
 } from "../../lib/mediaUrl";
@@ -32,7 +29,10 @@ import {
 } from "../../lib/capabilities";
 import HtmlPreview from "./HtmlPreview";
 import PdfViewer from "./PdfViewer";
-import { mediaPlayer } from "./mediaPlayerState";
+import {
+  MediaPreviewRegistrar,
+  hydratePreviewMediaSlots,
+} from "./previewMedia";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores";
 import { leafOfTab } from "../../lib/paneTree";
@@ -119,82 +119,6 @@ function usePreviewZoom() {
   }, []);
 
   return { zoom, onWheel, resetZoom, bindGesture };
-}
-
-/** 视频/音频预览：注册到常驻播放器，由 MediaPlayerHost 限制在所属格内；卸载时保持播放移出视口（无迷你条） */
-function MediaPreviewRegistrar({
-  filePath,
-  fileKind,
-  embedded = false,
-}: {
-  filePath: string;
-  fileKind: "video" | "audio";
-  /** MD 内嵌视频 → embedded=true（#1863）；独立媒体页签 → false（#1859） */
-  embedded?: boolean;
-}) {
-  const placeholderRef = useRef<HTMLDivElement | null>(null);
-  // 占位节点重新挂载（页签被移到别的格）时自增，触发下面的 effect 重跑。
-  const [mountEpoch, setMountEpoch] = useState(0);
-  const refCallback = useCallback((el: HTMLDivElement | null) => {
-    placeholderRef.current = el;
-    setMountEpoch((n) => n + 1);
-  }, []);
-
-  useEffect(() => {
-    // effect 在 ref 挂载后运行，此刻读到正确的所属格；直接读 DOM 避免首帧
-    // 以「无格信息」注册、播放器先铺满整屏再收敛到格内。
-    const paneId =
-      placeholderRef.current
-        ?.closest("[data-pane-id]")
-        ?.getAttribute("data-pane-id") ?? undefined;
-    mediaPlayer.show({
-      filePath,
-      url: mediaUrlForPath(filePath),
-      fileKind,
-      paneId,
-      embedded,
-    });
-    return () => mediaPlayer.minimize(paneId);
-  }, [filePath, fileKind, mountEpoch, embedded]);
-
-  return (
-    <div
-      ref={refCallback}
-      data-media-preview
-      style={{
-        width: "100%",
-        height: "100%",
-        minHeight: 200,
-      }}
-    />
-  );
-}
-
-/**
- * MD 内嵌视频占位：把渲染器出的 `.preview-media-slot` 换成常驻 VideoPlayer 的
- * 注册容器（embedded=true，#1863）。占位自身留在 DOM 里供 MediaPlayerHost
- * 内嵌分支定位（`data-media-slot` = 所属格 id）。
- */
-function hydratePreviewMediaSlots(root: HTMLElement): void {
-  root
-    .querySelectorAll<HTMLElement>(".preview-media-slot[data-media-src]")
-    .forEach((slot) => {
-      // 同一占位只挂一次：StrictMode 下 effect 会重入，重复 createRoot 会撞
-      // 「React is already rendering」把占位清空。占位随 dangerouslySetInnerHTML
-      // 一起被替换，旧 root 无需显式卸载。
-      if (slot.dataset.mediaSlotMounted === "true") return;
-      const src = slot.dataset.mediaSrc ?? "";
-      const filePath = mediaUrlToPath(src);
-      if (!filePath) return;
-      const paneId =
-        slot.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? "";
-      if (!paneId) return;
-      slot.dataset.mediaSlot = paneId;
-      slot.dataset.mediaSlotMounted = "true";
-      createRoot(slot).render(
-        <MediaPreviewRegistrar filePath={filePath} fileKind="video" embedded />,
-      );
-    });
 }
 
 export default function PreviewView({
