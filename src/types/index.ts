@@ -163,7 +163,7 @@ export interface AppConfig {
   /** 窗格预设·熟练模式（pane-presets-v1 / G-9）；缺省回落 standard */
   paneMode?: "simple" | "standard" | "hardcore";
   /** 窗格预设·关爱界面（pane-presets-v1 / CF-8）；缺省回落 medium */
-  paneScale?: "small" | "medium" | "large";
+  paneScale?: "small" | "medium" | "large" | "xlarge";
   /** 大纲面板宽度（editor-surface-batch28 / B.1，px，160–600）；缺省回落 240 */
   outlineW?: number | null;
   /** 大纲面板高度上限（editor-surface-batch28 / B.1，px，120–1200）；缺省回落 420 */

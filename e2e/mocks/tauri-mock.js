@@ -173,11 +173,12 @@ var DEFAULT_CARE_SCALE = [
   { id: "small", label: "小", scale: 0.9 },
   { id: "medium", label: "中", scale: 1.0 },
   { id: "large", label: "大", scale: 1.2 },
+  { id: "xlarge", label: "超大", scale: 1.4 },
 ];
 
 function careScaleItems() {
   // __biaoyue_care_scale_items_null__ = true 模拟「重置」：真实后端删除覆盖后
-  // load_surfaces 返回默认三档，故此处返回默认（而非空）。
+  // load_surfaces 返回默认四档，故此处返回默认（而非空）。
   if (window.__biaoyue_care_scale_items_null__) return cloneJson(DEFAULT_CARE_SCALE);
   var override = window.__biaoyue_care_scale__;
   return Array.isArray(override)

@@ -3309,10 +3309,10 @@ mod tests {
     }
 
     #[test]
-    fn care_scale_默认三档逐值() {
+    fn care_scale_默认四档逐值() {
         let dir = temp_base("cs_default");
         let loaded = load_surface(cs_spec(), dir.path());
-        assert_eq!(loaded.items.len(), 3, "默认恰三档");
+        assert_eq!(loaded.items.len(), 4, "默认恰四档");
         let pick = |id: &str| -> Value {
             loaded
                 .items
@@ -3324,6 +3324,7 @@ mod tests {
         assert_eq!(pick("small"), json!(0.9));
         assert_eq!(pick("medium"), json!(1.0));
         assert_eq!(pick("large"), json!(1.2));
+        assert_eq!(pick("xlarge"), json!(1.4), "新增「超大」档 1.4");
         assert!(loaded.warnings.is_empty());
     }
 
@@ -3369,7 +3370,7 @@ mod tests {
         let dir = temp_base("cs_empty");
         write_cs_user(dir.path(), r#"{"items":[]}"#);
         let loaded = load_surface(cs_spec(), dir.path());
-        assert_eq!(loaded.items.len(), 3, "空覆盖回落三档默认");
+        assert_eq!(loaded.items.len(), 4, "空覆盖回落四档默认");
     }
 
     fn pm_spec() -> &'static SurfaceSpec {

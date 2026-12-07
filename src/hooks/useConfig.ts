@@ -767,7 +767,8 @@ export function applyRustConfig(raw: RustAppConfig): void {
     paneScale:
       raw.paneScale === "small" ||
       raw.paneScale === "medium" ||
-      raw.paneScale === "large"
+      raw.paneScale === "large" ||
+      raw.paneScale === "xlarge"
         ? raw.paneScale
         : "medium",
     defaultSavePath: raw.defaultSavePath ?? null,

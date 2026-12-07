@@ -1848,7 +1848,7 @@ mod tests {
             .expect("large 必在有效集合");
         assert_eq!(large["scale"], json!(1.35));
         assert_eq!(large["label"], json!("大"), "未写字段保留默认");
-        assert_eq!(effective.len(), 3, "只改一档不清空其余两档");
+        assert_eq!(effective.len(), 4, "只改一档不清空其余三档");
         let written: Value = serde_json::from_str(
             &std::fs::read_to_string(base.join("user").join("care-scale.json")).unwrap(),
         )
@@ -1860,7 +1860,7 @@ mod tests {
             .find(|i| i["id"] == json!("large"))
             .unwrap();
         assert_eq!(written_large["scale"], json!(1.35));
-        assert_eq!(written["items"].as_array().unwrap().len(), 3);
+        assert_eq!(written["items"].as_array().unwrap().len(), 4);
         let read_back: Value = serde_json::from_str(
             &dispatch_tool(base, "read_data_surface", &json!({ "id": "care-scale" })).unwrap(),
         )
@@ -1913,7 +1913,7 @@ mod tests {
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
         assert!(!override_path.exists(), "重置后覆盖文件应删除");
         let effective = parsed["result"]["effective"].as_array().unwrap();
-        assert_eq!(effective.len(), 3);
+        assert_eq!(effective.len(), 4, "重置回落四档默认");
         let large = effective
             .iter()
             .find(|i| i["id"] == json!("large"))

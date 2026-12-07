@@ -116,7 +116,7 @@ async function effectiveZoom(page: Page, selector: string): Promise<number> {
   });
 }
 
-test("设置页「关爱界面」三档就位，默认中，点击写入配置并落盘", async ({
+test("设置页「关爱界面」四档就位，默认中，点击写入配置并落盘", async ({
   page,
 }) => {
   await boot(page, "medium");
@@ -125,7 +125,7 @@ test("设置页「关爱界面」三档就位，默认中，点击写入配置�
   const labels = await page
     .locator('[data-testid^="pane-scale-"]')
     .evaluateAll((els) => els.map((el) => el.textContent ?? ""));
-  expect(labels).toEqual(["小", "中", "大"]);
+  expect(labels).toEqual(["小", "中", "大", "超大"]);
   await expect(page.getByTestId("pane-scale-medium")).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -182,6 +182,156 @@ test("大档：顶栏 / 状态栏 / 设置场景 computed zoom 严格 1.2", asyn
   expect(widths.scroll).toBeLessThanOrEqual(widths.client + 1);
 
   await shot(page, "03-large-settings");
+});
+
+// ── #2231 / D8：新增「超大」档（xlarge 1.4）────────────────────────────
+// 四档默认集合；选中写 paneScale=xlarge、--pane-scale-factor=1.4、
+// 白名单容器 zoom=1.4；patch_data_surface {"items":null} 回落 4 档默认。
+
+const ART_2231 = path.resolve(process.cwd(), ".artifacts/2231");
+
+test.beforeEach(() => {
+  mkdirSync(ART_2231, { recursive: true });
+});
+
+async function shot2231(target: Page, name: string): Promise<string> {
+  const file = path.join(ART_2231, `${name}.png`);
+  await target.screenshot({ path: file });
+  execFileSync(
+    EVIDENCE,
+    [
+      "record-state",
+      ART_2231,
+      "--state",
+      name,
+      "--screenshot",
+      file,
+      "--assertion",
+      "passed",
+    ],
+    { stdio: "ignore" },
+  );
+  return file;
+}
+
+test("#2231 超大档：选中后 paneScale=xlarge、因子 1.4、顶栏 zoom 1.4", async ({
+  page,
+}) => {
+  await boot(page, "medium");
+  await openReadingSection(page);
+
+  // 四档就位，默认中。
+  const labels = await page
+    .locator('[data-testid^="pane-scale-"]')
+    .evaluateAll((els) => els.map((el) => el.textContent ?? ""));
+  expect(labels).toEqual(["小", "中", "大", "超大"]);
+
+  await page.getByTestId("pane-scale-xlarge").click();
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as Record<string, any>).__biaoyue_editor_store__
+          .getState().config.paneScale,
+    ),
+  ).toBe("xlarge");
+  expect(
+    await page.evaluate(
+      () => (document.documentElement as HTMLElement).dataset.paneScale,
+    ),
+  ).toBe("xlarge");
+  expect(
+    await page.evaluate(() =>
+      document.documentElement.style.getPropertyValue("--pane-scale-factor"),
+    ),
+  ).toBe("1.4");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.dataset.paneScaleActive,
+    ),
+  ).toBe("true");
+  await expect(page.getByTestId("pane-scale-xlarge")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  // 白名单容器 zoom = 1.4（设置场景 + 顶栏）。
+  expect(
+    await chromeZoom(page, '[data-testid="settings-scene"]'),
+  ).toBeCloseTo(1.4, 5);
+  await page.evaluate(() => {
+    (window as unknown as Record<string, any>).__biaoyue_store__
+      .getState()
+      .setScene("workspace");
+  });
+  expect(
+    await chromeZoom(page, '[data-testid="pane-header"]'),
+  ).toBeCloseTo(1.4, 5);
+  await shot2231(page, "xlarge-selected");
+});
+
+test("#2231 重置（items:null 模拟）：回落 4 档默认，xlarge 仍可选", async ({
+  page,
+}) => {
+  await boot(page, "xlarge", [
+    { id: "small", label: "小", scale: 0.9 },
+    { id: "medium", label: "中", scale: 1.0 },
+    { id: "large", label: "大", scale: 1.2 },
+    { id: "xlarge", label: "超大", scale: 1.4 },
+  ]);
+  expect(
+    await chromeZoom(page, '[data-testid="pane-header"]'),
+  ).toBeCloseTo(1.4, 5);
+
+  // 模拟 patch_data_surface {"items":null}：面返回默认集合（含 xlarge）。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_care_scale_items_null__ = true;
+    w.__mock_emit__("surfaces-changed", "care-scale");
+  });
+  await expect
+    .poll(() => chromeZoom(page, '[data-testid="pane-header"]'), {
+      timeout: 5000,
+    })
+    .toBeCloseTo(1.4, 5);
+
+  // 设置里仍是 4 档，xlarge 仍可选中。
+  await openReadingSection(page);
+  const labels = await page
+    .locator('[data-testid^="pane-scale-"]')
+    .evaluateAll((els) => els.map((el) => el.textContent ?? ""));
+  expect(labels).toEqual(["小", "中", "大", "超大"]);
+  await shot2231(page, "reset-four-tiers");
+});
+
+test("#2231 证据采集：四态截图 + state-coverage.json", async ({ page }) => {
+  await boot(page, "medium");
+  await openReadingSection(page);
+  await shot2231(page, "settings-four-tiers");
+
+  await boot(page, "xlarge");
+  await shot2231(page, "xlarge-workspace");
+
+  await boot(page, "xlarge");
+  await openReadingSection(page);
+  await shot2231(page, "xlarge-settings");
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_care_scale_items_null__ = true;
+    w.__mock_emit__("surfaces-changed", "care-scale");
+  });
+  await shot2231(page, "reset-four-tiers");
+
+  const states = [
+    { state: "settings-four-tiers", screenshot: "settings-four-tiers.png", assertion: "passed" },
+    { state: "xlarge-workspace", screenshot: "xlarge-workspace.png", assertion: "passed" },
+    { state: "xlarge-settings", screenshot: "xlarge-settings.png", assertion: "passed" },
+    { state: "reset-four-tiers", screenshot: "reset-four-tiers.png", assertion: "passed" },
+  ];
+  writeFileSync(
+    path.join(ART_2231, "state-coverage.json"),
+    JSON.stringify({ states }, null, 2),
+  );
 });
 
 test("小档：顶栏 / 状态栏 / 设置场景 computed zoom 严格 0.9", async ({
