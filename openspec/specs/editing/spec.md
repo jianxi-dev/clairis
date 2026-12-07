@@ -305,6 +305,12 @@ editing 域定义标月桌面端的基础编辑能力：阅读/源码模式切�
 
 **级别字体**：每个大纲项的计算 `font-family` SHALL 等于该级别对应的标题字体变量值（`--heading-h{n}-font`，未配置回落 `--type-font-sans`）；SHALL NOT 使用 `inherit`。
 
+**高度自适应**：浮层高度 SHALL 随所在窗格高度自适应——窗格变高 / 变矮后，浮层可用高度 SHALL 跟随变化，SHALL NOT 因拖拽后的写死内联高度而停止适配；高度上限 SHALL 取配置上限与窗格可用高的较小者。
+
+**指示条缩放**：拖动条目时，插入位置指示条相对列表内容盒的偏移 SHALL 按关爱缩放（`panelZoom`）换算后再落地，使指示条 SHALL 贴住指针所指条目、与 ghost 保持恒定间距；SHALL NOT 因缩放 ≠ 1 而随指针漂移。
+
+**浮层分层**：浮层 SHALL 使用设计系统 §5 的浮层档阴影 `--shadow-panel`，与正文纸面形成清晰上下层；钉住态 SHALL 显示 1px `--app-border` 边界，未钉住态 SHALL NOT 绘制边框。
+
 #### Scenario: 大纲按钮与栏目操作区右缘对齐
 
 - **WHEN** 测量大纲入口按钮右缘与栏目头「更多操作」按钮右缘
@@ -379,6 +385,21 @@ editing 域定义标月桌面端的基础编辑能力：阅读/源码模式切�
 
 - **WHEN** 用户为 H2 配置标题字体 B 并打开大纲
 - **THEN** 二级标题项的计算 `font-family` SHALL 等于 `--heading-h2-font` 的值（即字体 B），SHALL NOT 为 `inherit`
+
+#### Scenario: 高度随窗格自适应
+
+- **WHEN** 用户拖动大纲面板下缘调高后，再调高 / 调矮所在窗格
+- **THEN** 浮层可用高度 SHALL 跟随窗格高度变化，SHALL NOT 保持拖拽后的写死高度而不适配
+
+#### Scenario: 指示条贴住指针所指条目
+
+- **WHEN** 用户在关爱缩放 ≠ 1 下拖动大纲条目
+- **THEN** 插入位置指示条相对列表内容盒的偏移 SHALL 按缩放换算，指示条与 ghost 的间距 SHALL 保持恒定，SHALL NOT 随指针漂移
+
+#### Scenario: 浮层与正文分层
+
+- **WHEN** 用户打开大纲浮层
+- **THEN** 浮层计算 `box-shadow` SHALL 为设计系统 §5 的 `--shadow-panel` 解析值，与正文纸面形成上下层；钉住态浮层 `border-width` SHALL 为 1px
 
 ### Requirement: E-14 浮层定位：最短路径为默认，最优与统一优先
 
@@ -1905,6 +1926,8 @@ store 内容快照 SHALL 采用 300ms 防抖 + 2000ms 截止；`dirty` SHALL 在
 
 列表 Tab/Shift-Tab SHALL 按当前 marker 宽度递进/回退，非列表行 SHALL 保持默认行为。深度上限 SHALL 为 6。空项回车 SHALL 三态判定：空项且有子项 → 退一层；空项且无子项 → 退出列表；非空项 → 同级新项。有序列表编号 SHALL 在编辑态按**块树兄弟序列**计算显示（run 起点 + 显式 seq），并在列表结构变化（回车、缩进、删除、转换）时同步重写源码字面量，使编辑态与预览一致。嵌套深度 SHALL 从块树的父子关系推导，行首缩进量仅作为建树输入之一。
 
+**第 3 层续写**：第 3 层（含）以上无序列表项在非空续写回车时，新行 SHALL 以正确的缩进与标记插入，文字 SHALL 跟在标记之后；SHALL NOT 出现文字跑到标记之前、缩进丢失或层级显示异常。
+
 #### Scenario: 缩进到第六层
 
 - **WHEN** 用户在同一列表项上连续按 5 次 Tab
@@ -1919,6 +1942,11 @@ store 内容快照 SHALL 采用 300ms 防抖 + 2000ms 截止；`dirty` SHALL 在
 
 - **WHEN** 用户在两个有序项之间插入一个新项并回车
 - **THEN** 编辑态显示编号 SHALL 依次为 1、2、3，源码中的有序编号字面量 SHALL 与显示一致
+
+#### Scenario: 第 3 层无序列表续写
+
+- **WHEN** 用户在第 3 层无序列表项输入文字后按回车
+- **THEN** 新行 SHALL 以第 3 层缩进与无序标记插入，文字 SHALL 跟在标记之后；SHALL NOT 出现文字位于标记之前或第 3 层层级显示异常
 
 ### Requirement: E-46 分栏编辑防双活与 stale 提交
 
