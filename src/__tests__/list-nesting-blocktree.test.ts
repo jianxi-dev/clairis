@@ -2,10 +2,10 @@
  *
  * 覆盖：
  * - `listLineDepths`：深度来自 `buildBlockTree` 的树嵌套（ListItemNode.depth），
- *   不是 `floor(indentLen/2)`；行首偏移 → 深度；深度上限 6。
- * - `createListDecorations` 的 `depths` 入参：传入时按树深度取类，缺省时回落
- *   行启发（既有调用方不变）。
- * - Tab/Shift-Tab 列表感知：按 marker 宽度递进/回退、深度上限 6、非列表行交回
+ *   不是 `floor(indentLen/2)`；行首偏移 → 深度；层级不限制。
+ * - `createListDecorations` 的 `depths` 入参：传入时按树深度写 `--list-depth`，
+ *   缺省时回落行启发（既有调用方不变）。
+ * - Tab/Shift-Tab 列表感知：按 marker 宽度递进/回退、层级不限制、非列表行交回
  *   默认行为；空项回车三态仍成立。
  */
 import { describe, expect, it } from "vitest";
@@ -59,7 +59,7 @@ describe("listLineDepths", () => {
     ]);
   });
 
-  it("深度上限 6：第 7 层仍记为 6", () => {
+  it("层级不限制：第 7 层记为 6，第 12 层记为 11", () => {
     const doc = [
       "- 1",
       "  - 2",
@@ -88,25 +88,25 @@ describe("listLineDepths", () => {
 });
 
 describe("createListDecorations depths 入参", () => {
-  it("传入 depths 时按树深度取类", () => {
+  it("传入 depths 时按树深度写 --list-depth", () => {
     const doc = ["- 甲", "    - 乙", ""].join("\n");
     const depths = listLineDepths(stateOf(doc));
     const decorations = createListDecorations(doc, -1, -1, depths);
-    const lineDecorations = decorations.filter((d) => d.value.spec?.class);
-    const classes = lineDecorations.map((d) => d.value.spec.class as string);
+    const styles = decorations
+      .filter((d) => d.value.spec?.attributes?.style)
+      .map((d) => d.value.spec.attributes.style as string);
     // 第二行是树深度 1（行启发会给 2）。
-    expect(classes.some((c) => c.includes("cm-list-depth-1"))).toBe(true);
-    expect(classes.some((c) => c.includes("cm-list-depth-2"))).toBe(false);
+    expect(styles).toEqual(["--list-depth: 0;", "--list-depth: 1;"]);
   });
 
   it("缺省 depths 时回落行启发（既有调用方不变）", () => {
     const doc = ["- 甲", "    - 乙", ""].join("\n");
     const decorations = createListDecorations(doc, -1, -1);
-    const classes = decorations
-      .filter((d) => d.value.spec?.class)
-      .map((d) => d.value.spec.class as string);
+    const styles = decorations
+      .filter((d) => d.value.spec?.attributes?.style)
+      .map((d) => d.value.spec.attributes.style as string);
     // 行启发：4 空格 → 深度 2。
-    expect(classes.some((c) => c.includes("cm-list-depth-2"))).toBe(true);
+    expect(styles).toEqual(["--list-depth: 0;", "--list-depth: 2;"]);
   });
 });
 
@@ -147,12 +147,12 @@ describe("Tab / Shift-Tab 列表感知", () => {
     view.destroy();
   });
 
-  it("Tab 深度上限 6：第 7 次不再增加", () => {
+  it("Tab 层级不限制：第 8 次仍继续缩进", () => {
     const view = createView("- 甲");
     view.dispatch({ selection: { anchor: 3 } });
     for (let i = 0; i < 8; i += 1) pressTab(view, false);
-    // 6 层 × 2 空格 = 12 空格。
-    expect(view.state.doc.toString()).toBe("            - 甲");
+    // 8 层 × 2 空格 = 16 空格。
+    expect(view.state.doc.toString()).toBe("                - 甲");
     view.destroy();
   });
 

@@ -79,13 +79,13 @@ test("第 3 层无序项行内回车：不劈行，新行标记在文字之前",
   const lines = await page.locator(".cm-content .cm-line").evaluateAll((els) =>
     els.map((el) => ({
       text: el.textContent,
-      cls: el.className,
+      depth: el.style.getPropertyValue("--list-depth"),
       before: getComputedStyle(el, "::before").content,
     })),
   );
   expect(lines).toHaveLength(4);
   expect(lines[3]!.text).toBe("    skldfj");
-  expect(lines[3]!.cls).toContain("cm-list-depth-2");
+  expect(lines[3]!.depth).toBe("2");
   expect(lines[3]!.before).toBe('"•"');
   // 原行文字完整保留，未被劈成两段。
   expect(lines[2]!.text).toBe("    slkdjf");
@@ -103,10 +103,13 @@ test("第 3 层无序项行尾回车：续写同级新项（既有行为不变�
     "- 甲\n  - 乙\n    - 丙\n    - 丁",
   );
   const lines = await page.locator(".cm-content .cm-line").evaluateAll((els) =>
-    els.map((el) => ({ text: el.textContent, cls: el.className })),
+    els.map((el) => ({
+      text: el.textContent,
+      depth: el.style.getPropertyValue("--list-depth"),
+    })),
   );
   expect(lines[3]!.text).toBe("    丁");
-  expect(lines[3]!.cls).toContain("cm-list-depth-2");
+  expect(lines[3]!.depth).toBe("2");
 });
 
 test("第 2 层无序项行内回车不劈行（防回归）", async ({ page }) => {
