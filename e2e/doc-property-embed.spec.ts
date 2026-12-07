@@ -362,9 +362,10 @@ test("预览态：属性块在正文标题之前且只读", async ({ page }) => 
 
   await block.locator('[data-key="count"] [data-testid="dpb-value"]').click();
   await expect(block.locator('[data-testid="dpb-input"]')).toHaveCount(0);
-  await expect(block.locator('[data-testid="dpb-fold-triangle"]')).toHaveCount(
-    0,
-  );
+  // #2190：预览态折叠三角常显，不再是 0。
+  const fold = block.locator('[data-testid="dpb-fold-triangle"]');
+  await expect(fold).toHaveCount(1);
+  await expect(fold).toHaveCSS("opacity", "1");
   await dpbRecord(page, "1215", "03-preview-top-readonly");
 });
 
