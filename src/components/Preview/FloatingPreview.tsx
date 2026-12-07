@@ -28,6 +28,7 @@ import {
 } from "../../renderers";
 import { mediaUrlForPath, resolveDocMediaHref } from "../../lib/mediaUrl";
 import VideoPlayer from "../Content/VideoPlayer";
+import { hydrateFloatingMediaSlot } from "../Content/previewMedia";
 import { mediaPlayer } from "../Content/mediaPlayerState";
 import { isTauriEnv } from "../../utils/tauri";
 import { pdfThumbOf } from "../../lib/pdfThumb";
@@ -360,6 +361,7 @@ export default function FloatingPreview({
     null,
   );
   const previewRef = useRef<HTMLDivElement>(null);
+  const docHostRef = useRef<HTMLDivElement>(null);
   const interactingRef = useRef(false);
   /** 拖拽/缩放期间被捕获指针的元素：跨 iframe 仍能收到 move/up。 */
   const captureRef = useRef<{ el: Element; pointerId: number } | null>(null);
@@ -625,6 +627,16 @@ export default function FloatingPreview({
     void invoke("register_media_path", { path: previewPath }).catch(() => {});
   }, [kind, previewPath]);
 
+  // MD 内嵌视频 hydrate（#2255）：浮层不在格内，占位取不到 [data-pane-id]，
+  // 走浮层专用的内联播放器（MediaPlayerHost 定位不到浮层）。
+  useEffect(() => {
+    const host = docHostRef.current;
+    if (!host || kind !== "markdown" || editing) return;
+    host
+      .querySelectorAll<HTMLElement>(".preview-media-slot[data-media-src]")
+      .forEach((slot) => hydrateFloatingMediaSlot(slot));
+  }, [content, kind, editing, previewPath]);
+
   const body = useMemo(() => {
     if (!previewPath) return null;
     if (editing && textEditable) {
@@ -667,6 +679,7 @@ export default function FloatingPreview({
         : renderTextPreview(content);
     return (
       <div
+        ref={docHostRef}
         data-testid="preview-doc"
         data-doc-kind={kind}
         className="preview-content px-3 py-2 text-sm"
