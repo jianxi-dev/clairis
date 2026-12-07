@@ -342,6 +342,7 @@ export function toPaneModeItem(raw: unknown): PaneModeSpec | null {
 /** 胶囊合法动作 id（与 Rust `CAPSULE_ALLOWED_IDS` 对账）。 */
 const CAPSULE_ALLOWED_IDS = [
   "history-copy",
+  "paste",
   "ai-rewrite",
   "ai-translate",
   "ai-polish",

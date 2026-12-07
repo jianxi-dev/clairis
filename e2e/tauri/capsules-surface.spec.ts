@@ -64,14 +64,14 @@ function shot(page: Page, name: string, state: string) {
 }
 
 test.describe("胶囊面（capsules）", () => {
-  test("默认态：选区工具条渲染 15 项，顺序与默认源一致", async ({ page }) => {
+  test("默认态：选区工具条渲染 16 项，顺序与默认源一致", async ({ page }) => {
     await boot(page);
     const capsule = await openCapsule(page);
     const ids = await capsule
       .locator(".capsule-btn[data-action]")
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-action")));
     expect(ids).toEqual(DEFAULT_CAPSULES.map((i) => i.id));
-    await shot(page, "01-default-15", "open");
+    await shot(page, "01-default-16", "open");
   });
 
   test("覆盖只留三项：工具条只渲染这三项且顺序与面数据一致", async ({
@@ -122,7 +122,7 @@ test.describe("胶囊面（capsules）", () => {
     await shot(page, "03-renamed", "renamed");
   });
 
-  test("清空覆盖（取消）后回落完整默认 15 项，无残留按钮", async ({
+  test("清空覆盖（取消）后回落完整默认 16 项，无残留按钮", async ({
     page,
   }) => {
     await boot(page, null);
@@ -130,7 +130,7 @@ test.describe("胶囊面（capsules）", () => {
     const ids = await capsule
       .locator(".capsule-btn[data-action]")
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-action")));
-    expect(ids).toHaveLength(15);
+    expect(ids).toHaveLength(16);
     expect(ids).toEqual(DEFAULT_CAPSULES.map((i) => i.id));
     await shot(page, "04-fallback-default", "fallback");
   });

@@ -41,13 +41,13 @@ test("胶囊为上下两行圆角矩形", async ({ page }) => {
   expect(radius).toBeGreaterThan(12);
 });
 
-test("[selection-toolbar-v2] 胶囊两层项集：上层 8 项、下层 7 项", async ({
+test("[selection-toolbar-v2] 胶囊两层项集：上层 9 项、下层 7 项", async ({
   page,
 }) => {
   await boot(page);
   const capsule = await openCapsule(page);
   const actions = capsule.locator(".capsule-btn[data-action]");
-  await expect(actions).toHaveCount(15);
+  await expect(actions).toHaveCount(16);
   const topIds = await capsule
     .locator(
       ".capsule-row:not(.capsule-row-secondary) .capsule-btn[data-action]",
@@ -58,6 +58,7 @@ test("[selection-toolbar-v2] 胶囊两层项集：上层 8 项、下层 7 项", 
     .evaluateAll((els) => els.map((e) => e.getAttribute("data-action") ?? ""));
   expect(topIds).toEqual([
     "history-copy",
+    "paste",
     "ai-rewrite",
     "ai-translate",
     "ai-polish",

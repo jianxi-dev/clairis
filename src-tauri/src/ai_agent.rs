@@ -2351,7 +2351,7 @@ mod tests {
             ("html-toolbar", 12),
             ("menus", 36),
             ("icons", 148),
-            ("capsules", 15),
+            ("capsules", 16),
         ] {
             let dir = temp_base(&format!("read_all_{id}"));
             let base = dir.path();
@@ -2636,7 +2636,7 @@ mod tests {
 
     #[test]
     fn patch_data_surface_reset_icons_and_capsules_restore_defaults() {
-        for (id, default_len) in [("icons", 148usize), ("capsules", 15usize)] {
+        for (id, default_len) in [("icons", 148usize), ("capsules", 16usize)] {
             let dir = temp_base(&format!("reset_{id}"));
             let base = dir.path();
             let before = surface_snapshot_count(base, id);
