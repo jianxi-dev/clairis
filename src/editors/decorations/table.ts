@@ -55,6 +55,7 @@ import {
   U_STYLE_PART_RE,
 } from "./cell-text";
 import { renderBlockDomWithHits } from "./block-dom";
+import type { EditorDecorationsOptions } from "./index";
 import {
   cellRect,
   clearCellSelection,
@@ -1619,7 +1620,13 @@ function syncCellDom(
   }
   body.dataset.rawText = displayText;
   body.dataset.hits = hitsKey;
-  body.replaceChildren(renderBlockDomWithHits(displayText, cellHits));
+  const widget = liveTableWidgets.get(view);
+  body.replaceChildren(
+    renderBlockDomWithHits(displayText, cellHits, {
+      ...widget?.options,
+      mediaFromBase: widget?.from ?? 0,
+    }),
+  );
 }
 
 /**
@@ -1800,7 +1807,10 @@ class TableWidget extends WidgetType {
   private tableEl: HTMLTableElement | null = null;
   private boundariesEl: HTMLElement | null = null;
 
-  constructor(block: TableBlock) {
+  constructor(
+    block: TableBlock,
+    readonly options?: EditorDecorationsOptions,
+  ) {
     super();
     this.header = block.header;
     this.rows = block.rows;
@@ -2886,7 +2896,12 @@ class TableWidget extends WidgetType {
       ? cellHitRanges(text, cellSpan.from, cellSpan.to, this.hits)
       : [];
     body.dataset.hits = JSON.stringify(cellHits);
-    body.replaceChildren(renderBlockDomWithHits(displayText, cellHits));
+    body.replaceChildren(
+      renderBlockDomWithHits(displayText, cellHits, {
+        ...this.options,
+        mediaFromBase: this.from,
+      }),
+    );
     el.appendChild(body);
 
     const selection = view ? getCellSelection(view) : null;
@@ -3529,7 +3544,12 @@ class TableWidget extends WidgetType {
         if (previousRaw !== displayText || body.dataset.hits !== hitsKey) {
           body.dataset.rawText = displayText;
           body.dataset.hits = hitsKey;
-          body.replaceChildren(renderBlockDomWithHits(displayText, cellHits));
+          body.replaceChildren(
+            renderBlockDomWithHits(displayText, cellHits, {
+              ...this.options,
+              mediaFromBase: this.from,
+            }),
+          );
         }
         // 手柄图标跟着内容走：空 <-> 有内容 两态都要立刻切（#108）。
         const cellHandle = cellEl?.querySelector<HTMLElement>(
@@ -3610,6 +3630,7 @@ export function createTableDecorations(
   activeFrom: number = -1,
   activeTo: number = -1,
   hits: { from: number; to: number }[] = [],
+  options?: EditorDecorationsOptions,
 ): Range<Decoration>[] {
   const decorations: Range<Decoration>[] = [];
   const activity: CellActivity = {
@@ -3620,7 +3641,7 @@ export function createTableDecorations(
 
   for (const table of findTables(docText, activity, hits)) {
     decorations.push(
-      Decoration.replace({ widget: new TableWidget(table) }).range(
+      Decoration.replace({ widget: new TableWidget(table, options) }).range(
         table.from,
         table.to,
       ),

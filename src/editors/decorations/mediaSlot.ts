@@ -25,6 +25,48 @@ export const MEDIA_SRC_ATTR = "data-media-src";
 /** 编辑态视频占位的块级 key：同格多个视频块按此区分（`data-media-from`）。 */
 export const MEDIA_FROM_ATTR = "data-media-from";
 
+/** 占位容器的类型标记（视频 / 音频），供 CSS 与测试定位。 */
+export const MEDIA_KIND_ATTR = "data-media-kind";
+
+/**
+ * 容器内嵌视频占位（video-embed-artplayer / #2256）。
+ *
+ * 与顶层 `MediaWidget` 的 video 分支同形：一个稳定盒（16:9 + 类型色底），
+ * 带 `data-media-slot`（所属格 paneId）/ `data-media-src`（`media://` URL）/
+ * `data-media-from`（块级 key）。播放器由 `MediaPlayerHost` 的 embedded 分支
+ * 覆盖，不在容器里直接挂 React 根。
+ *
+ * `from` 是媒体 run 在**容器文本**内的偏移；调用方（容器 widget）传入
+ * `mediaFromBase`（容器块在文档里的起点）时，key = base + from，保证同格
+ * 不同容器的视频块互不覆盖。
+ */
+export function renderContainerMediaSlot(init: {
+  paneId: string;
+  src: string;
+  /** 容器文本内的局部偏移。 */
+  from: number;
+  /** 容器块在文档里的起点偏移（缺省 0）。 */
+  baseFrom?: number;
+  align?: "left" | "center" | "right";
+  width?: number | null;
+}): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "cm-media-widget";
+  box.setAttribute(MEDIA_KIND_ATTR, "video");
+  box.setAttribute(MEDIA_SLOT_ATTR, init.paneId);
+  box.setAttribute(MEDIA_SRC_ATTR, init.src);
+  box.setAttribute(
+    MEDIA_FROM_ATTR,
+    String((init.baseFrom ?? 0) + init.from),
+  );
+  box.dataset.align = init.align ?? "center";
+  if (init.width !== null && init.width !== undefined) {
+    box.style.width = `${init.width}px`;
+    box.dataset.width = String(init.width);
+  }
+  return box;
+}
+
 /**
  * 占位注册记录（按格 + 块 key 去重）。
  *

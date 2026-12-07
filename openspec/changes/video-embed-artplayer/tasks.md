@@ -18,7 +18,7 @@
   - **数据面**: 规格,消费,回滚
   - **视觉锚点**: design-system:§2（画面按钮图标）；ledger:无
 
-- [ ] 1.2 A2 容器内嵌视频同引擎（Blocked by 1.1）
+- [x] 1.2 A2 容器内嵌视频同引擎（Blocked by 1.1）
   - 标注 / 表格单元格 / 分栏内的 MD 视频 SHALL 与顶层视频块共用同一播放器与控制条，SHALL NOT 退化为原生 `<video>`
   - `block-dom.ts` 的 `renderMediaElement` video 分支改为输出与 1.1 同形的占位（`data-media-kind="video"` / `data-media-src` / `data-media-slot`），由 1.1 的注册层统一扫描注册；paneId 从占位所在 `[data-pane-id]` 祖先取
   - 容器内嵌视频播放连续性同 1.1（重建不重启）

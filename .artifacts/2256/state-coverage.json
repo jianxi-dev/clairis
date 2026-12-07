@@ -1,0 +1,25 @@
+{
+  "task": "2256",
+  "states": [
+    {
+      "state": "callout-artplayer",
+      "screenshot": "01-callout-artplayer.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "table-artplayer",
+      "screenshot": "02-table-artplayer.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "columns-artplayer",
+      "screenshot": "03-columns-artplayer.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "rebuild-continuous",
+      "screenshot": "05-rebuild-after.png",
+      "assertion": "passed"
+    }
+  ]
+}

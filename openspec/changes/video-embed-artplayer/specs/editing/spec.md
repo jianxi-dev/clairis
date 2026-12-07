@@ -64,7 +64,7 @@
 #### Scenario: 容器内嵌视频同引擎
 
 - **WHEN** 视频引用出现在标注、表格单元格或分栏内
-- **THEN** 编辑态该视频 SHALL 与顶层视频块共用同一播放器与控制条，SHALL NOT 退化为原生 `<video>`
+- **THEN** 编辑态该视频 SHALL 与顶层视频块共用同一播放器与控制条，SHALL NOT 退化为原生 `<video>`；容器媒体节点的 `data-media-src` SHALL 为 `media://`（由 `resolveEmbed` 的本地绝对路径重建，支持 Range 流式），SHALL NOT 用 `asset://`（不支持 Range）
 
 ## NEW Requirements
 
@@ -72,7 +72,7 @@
 
 编辑模式的 MD 视频块与容器内嵌视频 SHALL 挂 `VideoPlayer`（ArtPlayer）的 `embedded` 分支，与预览态内嵌视频同一实例口径。
 
-**占位注册**：编辑态媒体 widget 与容器媒体节点 SHALL 输出带 `data-media-slot`（所属格 paneId）与 `data-media-src`（`media://` URL）的占位容器，由既有常驻播放器宿主（`MediaPlayerHost`）的 embedded 分支定位并覆盖；SHALL NOT 在 widget 内直接持有播放器实例。
+**占位注册**：编辑态媒体 widget 与容器媒体节点 SHALL 输出带 `data-media-slot`（所属格 paneId）与 `data-media-src`（`media://` URL）的占位容器，由既有常驻播放器宿主（`MediaPlayerHost`）的 embedded 分支定位并覆盖；SHALL NOT 在 widget 内直接持有播放器实例。容器内嵌视频的块级 key SHALL 为「容器块在文档里的起点 + 容器内局部偏移」，使同格不同容器（标注 / 表格单元格 / 分栏）的视频块各持一个源。
 
 **重建不重启**：装饰的等价判定 SHALL 把源码偏移（`_from`）纳入比较——CM6 的复用是两段式，`eq` 为真时整块复用且**不调** `updateDOM`，只有 `eq` 为假才走 `updateDOM`；偏移若被排除会让占位 DOM 被直接复用、`data-media-from` 停在旧值。偏移漂移 SHALL 命中 `updateDOM`，只刷 dataset（含 `data-media-from`），占位 DOM SHALL NOT 被销毁重建。键入、装饰重建、模式切换（preview/edit/source）与页签切换 SHALL NOT 重启或中断正在播放的视频。
 

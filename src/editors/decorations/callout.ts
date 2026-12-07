@@ -724,7 +724,12 @@ class CalloutWidget extends WidgetType {
       // widget 拿不到 CM6 装饰，所以正文走容器内容的 DOM 孪生渲染（标题 / 列表 /
       // 引用 / 表格 / 行内同一套语言）；逐行贴源码会让 `>` 与 `| |` 在退出编辑后
       // 露出来。
-      contentEl.replaceChildren(renderBlockDom(this.content, this.options));
+      contentEl.replaceChildren(
+        renderBlockDom(this.content, {
+          ...this.options,
+          mediaFromBase: this.sourceFrom,
+        }),
+      );
       container.appendChild(contentEl);
     }
 

@@ -105,7 +105,7 @@ const MEDIA_KIND_LABEL: Record<"image" | "video" | "audio", string> = {
   audio: "音频",
 };
 
-function appendUnresolvedPlaceholder(
+export function appendUnresolvedPlaceholder(
   container: HTMLElement,
   kind: "image" | "video" | "audio",
   path: string,
