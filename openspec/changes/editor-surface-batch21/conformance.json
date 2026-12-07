@@ -1,0 +1,227 @@
+{
+  "change": "editor-surface-batch21",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "A1 恢复回填干净语义（重启蓝点修复）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "重启恢复后含视频 / PDF 的页签蓝点节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2225 反馈3 / design D1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "恢复回填走干净语义（不置脏）→ 键入一次后蓝点出现",
+          "kind": "state-machine",
+          "assert": "恢复→干净；键入→脏",
+          "source": "#2225 反馈3 / design D1"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "A2 MD 右缘细线修复",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "首屏 MD 右缘除窗格边框外的多余竖线节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2225 反馈2 / 一手证据 窗格右侧边线左侧细线.md"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "真机按线颜色二分定位（主色=表格交互线 / 边框灰=分栏 gutter）",
+          "kind": "state-machine",
+          "assert": "复现→定位到具体元素",
+          "source": "#2225 反馈2 / design D2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "B1 第 3 层无序列表回车修复",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "第 3 层无序项回车后新行标记在文字之前的节点数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2225 反馈4 / 一手证据 3层无序列表第3层不能正常显示.md"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "第 3 层无序项回车后新行缩进等于第 3 层缩进（px 差）",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2225 反馈4 / editing E-45"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "depth=3 续写回归测试通过数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2225 反馈4 / design D3"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "C1 大纲高度自适应",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "拖高面板后调高 / 调矮窗格 → 面板可用高度跟随变化",
+          "kind": "state-machine",
+          "assert": "窗格变→高度跟随",
+          "source": "#2225 反馈5 / design D4"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "拖后写死内联 height 样式存在数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2225 反馈5 / OutlineMenu.tsx:799"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "C2 大纲指示条缩放换算",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "缩放 ≠1 下拖动时指示条与 ghost 间距偏差上限（px）",
+          "kind": "exact",
+          "assert": "2",
+          "source": "#2225 反馈6 / 一手证据 大纲标示线脱离1.md"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "指示条 top 按 panelZoom 换算的代码路径存在",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2225 反馈6 / design D5"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "C3 大纲浮层 elevation",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "浮层计算 box-shadow 等于 --shadow-panel 解析值",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2225 反馈7 / design-system §5"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "钉住态浮层 border-width（px）",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2225 反馈7 / editing E-10"
+        },
+        {
+          "id": "A-6.3",
+          "claim": "设计台账 decisions.md 新增行数",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2225 反馈7 / design D6"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "D1 标注标题空白区点击修复",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "点击标题空白区后新增菜单节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2225 反馈8 / 一手证据 点击标注标题空白区域弹新增功能菜单.md"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "真机复现定位触发链（白名单漏标题区 / 插入菜单另有触发链）",
+          "kind": "state-machine",
+          "assert": "复现→定位触发链",
+          "source": "#2225 反馈8 / design D7"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "E1 关爱模式新增「超大」档",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "care-scale 默认集合项数",
+          "kind": "exact",
+          "assert": "4",
+          "source": "#2225 反馈10 / DS-10"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "新档 xlarge 的 scale",
+          "kind": "exact",
+          "assert": "1.5",
+          "source": "#2225 反馈10 / design D8"
+        },
+        {
+          "id": "A-8.3",
+          "claim": "选中「超大」→ --pane-scale-factor = 1.5、白名单容器 zoom = 1.5",
+          "kind": "state-machine",
+          "assert": "选中→1.5",
+          "source": "#2225 反馈10 / DS-10"
+        },
+        {
+          "id": "A-8.4",
+          "claim": "patch_data_surface {\"items\":null} 后有效集合项数",
+          "kind": "exact",
+          "assert": "4",
+          "source": "#2225 反馈10 / DS-10"
+        },
+        {
+          "id": "A-8.5",
+          "claim": "config.rs paneScale 枚举含 xlarge",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2225 反馈10 / design 数据面"
+        }
+      ]
+    },
+    {
+      "id": "R-9",
+      "text": "F1 全量验证",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "scripts/verify.sh 退出码",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D8 / 仓库约束"
+        },
+        {
+          "id": "A-9.2",
+          "claim": "相关 e2e 通过数下限",
+          "kind": "exact",
+          "assert": "1",
+          "source": "#2225 验证段"
+        },
+        {
+          "id": "A-9.3",
+          "claim": "真机走查清单覆盖条目数",
+          "kind": "exact",
+          "assert": "6",
+          "source": "#2225 验证段 / design D2"
+        }
+      ]
+    }
+  ]
+}
