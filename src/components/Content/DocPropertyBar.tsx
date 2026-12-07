@@ -4396,12 +4396,11 @@ export default function DocPropertyBar({
                 </div>
               );
             })}
-            <div className="dpb-b-foot" data-testid="dpb-foot">
-              <span data-testid="dpb-count" tabIndex={0}>
-                {fields.length} 个字段
-              </span>
-              {managedDatesView}
-            </div>
+            {managedDatesView && (
+              <div className="dpb-b-foot" data-testid="dpb-foot">
+                {managedDatesView}
+              </div>
+            )}
             {dragGhost}
           </div>
         )}
@@ -4590,11 +4589,8 @@ export default function DocPropertyBar({
           </div>
         </>
       )}
-      {!collapsed && (
+      {!collapsed && managedDatesView && (
         <div className="dpb-a-foot" data-testid="dpb-foot">
-          <span data-testid="dpb-count" tabIndex={0}>
-            {fields.length} 个字段
-          </span>
           {managedDatesView}
         </div>
       )}
