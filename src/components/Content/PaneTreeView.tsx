@@ -357,6 +357,9 @@ function PaneHeader({
       // 页签本体有自己的拖拽语义；空白页签条与格头留白一样是格拖拽入口
       // （D15 只占双击：未过 4px 阈值的按下仍按点击处理）。
       if (target.closest("button, [data-tab-id], input, select, a")) return;
+      // 窗口控件避让区（macOS 红黄绿灯右侧留白）属于窗口拖拽带，不是格拖拽
+      // 入口：从那里起手会冒出无意义的落区浮层（#2237）。
+      if (target.closest('[data-testid="window-controls-reserve"]')) return;
       startPaneDrag(leafId, e);
     },
     [startPaneDrag, leafId],
