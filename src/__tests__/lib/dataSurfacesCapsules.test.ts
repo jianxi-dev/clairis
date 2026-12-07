@@ -31,9 +31,10 @@ function capsulesPayload(
   };
 }
 
-/** 胶囊默认 15 项的顺序基准（selection-toolbar-v2 两层项集，e2e 亦引用）。 */
+/** 胶囊默认 16 项的顺序基准（selection-toolbar-v2 两层项集，e2e 亦引用）。 */
 const CAPSULE_DEFAULT_IDS = [
   "history-copy",
+  "paste",
   "ai-rewrite",
   "ai-translate",
   "ai-polish",
@@ -53,18 +54,18 @@ const CAPSULE_DEFAULT_IDS = [
 describe("胶囊面（capsules）", () => {
   beforeEach(() => resetSurfaces());
 
-  it("默认集合 15 项且顺序等于 v2 两层基准", () => {
+  it("默认集合 16 项且顺序等于 v2 两层基准", () => {
     const ids = (defaultCapsules.items as { id: string }[]).map((i) => i.id);
-    expect(ids).toHaveLength(15);
+    expect(ids).toHaveLength(16);
     expect(ids).toEqual([...CAPSULE_DEFAULT_IDS]);
   });
 
-  it("默认态：15 项，顺序与默认源一致，且含两层 row", () => {
+  it("默认态：16 项，顺序与默认源一致，且含两层 row", () => {
     setSurfaces([capsulesPayload()]);
     const items = getCapsuleItems();
-    expect(items).toHaveLength(15);
+    expect(items).toHaveLength(16);
     expect(items.map((i) => i.id)).toEqual([...CAPSULE_DEFAULT_IDS]);
-    expect(items.filter((i) => i.row === "top").length).toBe(8);
+    expect(items.filter((i) => i.row === "top").length).toBe(9);
     expect(items.filter((i) => i.row === "bottom").length).toBe(7);
   });
 
@@ -96,10 +97,10 @@ describe("胶囊面（capsules）", () => {
     expect(getCapsuleItems().map((i) => i.label)).not.toContain("加粗");
   });
 
-  it("清空覆盖（取消）后回落完整默认 15 项", () => {
+  it("清空覆盖（取消）后回落完整默认 16 项", () => {
     const empty = normalizeSurface(capsulesPayload(), []);
     setSurfaces([empty]);
-    expect(getCapsuleItems()).toHaveLength(15);
+    expect(getCapsuleItems()).toHaveLength(16);
   });
 
   it("未知 id 覆盖被过滤并聚合一条告警，剩余项不受损", () => {
@@ -133,7 +134,7 @@ describe("胶囊面（capsules）", () => {
     expect(ids).not.toContain("x");
     expect(ids).not.toContain("y");
     expect(ids).not.toContain("z");
-    expect(ids).toHaveLength(15);
+    expect(ids).toHaveLength(16);
   });
 
   it("告警透传", () => {

@@ -9,101 +9,108 @@
       "row": "top"
     },
     {
+      "id": "paste",
+      "label": "粘贴",
+      "icon": "paste",
+      "order": 2,
+      "row": "top"
+    },
+    {
       "id": "ai-rewrite",
       "label": "改写",
       "icon": "edit",
-      "order": 2,
+      "order": 3,
       "row": "top"
     },
     {
       "id": "ai-translate",
       "label": "翻译",
       "icon": "globe",
-      "order": 3,
+      "order": 4,
       "row": "top"
     },
     {
       "id": "ai-polish",
       "label": "润色",
       "icon": "sparkle",
-      "order": 4,
+      "order": 5,
       "row": "top"
     },
     {
       "id": "convert",
       "label": "转换",
       "icon": "convert",
-      "order": 5,
+      "order": 6,
       "row": "top"
     },
     {
       "id": "format-code",
       "label": "行内代码",
       "icon": "code",
-      "order": 6,
+      "order": 7,
       "row": "top"
     },
     {
       "id": "format-link",
       "label": "链接",
       "icon": "link",
-      "order": 7,
+      "order": 8,
       "row": "top"
     },
     {
       "id": "align",
       "label": "对齐",
       "icon": "align",
-      "order": 8,
+      "order": 9,
       "row": "top"
     },
     {
       "id": "history-cut",
       "label": "剪切",
       "icon": "scissors",
-      "order": 9,
+      "order": 10,
       "row": "bottom"
     },
     {
       "id": "painter",
       "label": "格式刷",
       "icon": "brush",
-      "order": 10,
+      "order": 11,
       "row": "bottom"
     },
     {
       "id": "format-bold",
       "label": "加粗",
       "icon": "bold",
-      "order": 11,
+      "order": 12,
       "row": "bottom"
     },
     {
       "id": "format-italic",
       "label": "斜体",
       "icon": "italic",
-      "order": 12,
+      "order": 13,
       "row": "bottom"
     },
     {
       "id": "format-underline",
       "label": "下划线",
       "icon": "underline",
-      "order": 13,
+      "order": 14,
       "row": "bottom"
     },
     {
       "id": "format-strike",
       "label": "删除线",
       "icon": "strike",
-      "order": 14,
+      "order": 15,
       "row": "bottom"
     },
     {
       "id": "capsule-font",
       "label": "颜色",
       "icon": "tune",
-      "order": 15,
+      "order": 16,
       "row": "bottom"
     }
   ]

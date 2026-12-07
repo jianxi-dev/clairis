@@ -742,6 +742,7 @@ pub(crate) fn validate_menu_item(entry: &Value) -> Option<MenuItem> {
 /// 由本文件测试锁定两处一致）。
 const CAPSULE_ALLOWED_IDS: &[&str] = &[
     "history-copy",
+    "paste",
     "ai-rewrite",
     "ai-translate",
     "ai-polish",
@@ -4309,6 +4310,7 @@ mod tests {
         let mut ids: Vec<String> = Vec::new();
         for (id, needle) in [
             ("history-copy", "id: \"history-copy\""),
+            ("paste", "id: \"paste\""),
             ("ai-rewrite", "id: \"ai-rewrite\""),
             ("ai-translate", "id: \"ai-translate\""),
             ("ai-polish", "id: \"ai-polish\""),
@@ -4334,9 +4336,9 @@ mod tests {
     }
 
     #[test]
-    fn capsules_内嵌默认_15项且与TS_capsuleItems逐项一致() {
+    fn capsules_内嵌默认_16项且与TS_capsuleItems逐项一致() {
         let items = embedded_defaults_json(capsules_spec());
-        assert_eq!(items.len(), 15, "胶囊默认集合必须恰 15 项（回归红线）");
+        assert_eq!(items.len(), 16, "胶囊默认集合必须恰 16 项（回归红线）");
         let ids: Vec<&str> = items.iter().filter_map(|i| i.get("id")?.as_str()).collect();
         let ts_ids = ts_capsule_ids();
         assert_eq!(
@@ -4357,7 +4359,7 @@ mod tests {
         let dir = temp_base("capsules_materialize");
         let base = dir.path();
         let items = materialize(capsules_spec(), base);
-        assert_eq!(items.len(), 15);
+        assert_eq!(items.len(), 16);
         let path = surface_file_path(base, capsules_spec());
         assert!(path.exists());
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -4492,7 +4494,7 @@ mod tests {
         write_capsules_user(base, r#"{"items":[]}"#);
         let loaded = load_surface(capsules_spec(), base);
         assert_eq!(loaded.items, defaults);
-        assert_eq!(loaded.items.len(), 15);
+        assert_eq!(loaded.items.len(), 16);
     }
 
     #[test]
@@ -4507,10 +4509,10 @@ mod tests {
         value["items"][1].as_object_mut().unwrap().remove("icon");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
         let loaded = load_surface(capsules_spec(), base);
-        assert_eq!(loaded.items.len(), 13);
+        assert_eq!(loaded.items.len(), 14);
         assert_eq!(loaded.warnings.len(), 1);
         assert!(loaded.warnings[0].contains("history-copy"));
-        assert!(loaded.warnings[0].contains("ai-rewrite"));
+        assert!(loaded.warnings[0].contains("paste"));
     }
 
     #[test]
@@ -4522,7 +4524,7 @@ mod tests {
         std::fs::write(&path, "not-json").unwrap();
         let items = materialize(capsules_spec(), base);
         assert_eq!(items, embedded_defaults_json(capsules_spec()));
-        assert_eq!(items.len(), 15);
+        assert_eq!(items.len(), 16);
     }
 
     #[test]

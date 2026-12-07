@@ -751,6 +751,29 @@ export function floatingToolbar(allowCapsule = false) {
           },
         },
         {
+          id: "paste",
+          label: "粘贴",
+          icon: "paste",
+          run: () => {
+            // 纯文本粘贴进选区；换行压成空格（正文单行内联语义）。
+            void navigator.clipboard
+              ?.readText()
+              .then((text) => {
+                if (!text) return;
+                const sel = view.state.selection.main;
+                const insert = text.replace(/\r?\n/g, " ");
+                view.dispatch({
+                  changes: { from: sel.from, to: sel.to, insert },
+                  selection: {
+                    anchor: sel.from + insert.length,
+                    head: sel.from + insert.length,
+                  },
+                });
+              })
+              .catch(() => {});
+          },
+        },
+        {
           id: "history-cut",
           label: "剪切",
           icon: "scissors",
