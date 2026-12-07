@@ -229,6 +229,19 @@ export default function OutlineMenu({
   // 而内联 maxHeight / size 是本地像素；测量时一并读有效缩放供渲染期换算。
   const [panelZoom, setPanelZoom] = useState(1);
   const paneLocalHeight = visualToLocal(paneRect.height, panelZoom);
+  /** 窗格上一帧高度（本地像素）：用于识别窗格真实变化，避免仅缩放变化误清拖后高度。 */
+  const prevPaneLocalHeightRef = useRef(0);
+
+  // 窗格变化即清掉拖后写死高度（#2229）：拖拽落定写死 size.h 后，窗格变矮 / 变高
+  // 时面板高度须跟随窗格，不得停在拖后值。清空 size.h 后面板回到「内容高 + maxHeight
+  // 约束」，而 maxHeight 已随窗格可用高更新，故高度自然跟随窗格。
+  useEffect(() => {
+    if (!visible) return;
+    const prev = prevPaneLocalHeightRef.current;
+    prevPaneLocalHeightRef.current = paneLocalHeight;
+    if (prev === 0 || paneLocalHeight === prev) return;
+    setSize((s) => (s.h === null ? s : { ...s, h: null }));
+  }, [visible, paneLocalHeight]);
 
   // 重开回默认尺寸：面板关闭即丢会话内尺寸（与搜索浮窗 sessionHeight 同语义）。
   // 折叠态同为会话内（design.md D1：不持久、重开全展开），一并清空。
