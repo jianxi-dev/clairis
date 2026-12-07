@@ -44,3 +44,12 @@
 - **#2237（PR #2242）最大化按钮与首页签间拖动冒出无意义浮层**：该区域属窗口控件避让带，却被当格拖拽入口。修复 = PaneHeader 拖拽起手处加 `closest('[data-testid="window-controls-reserve"]')` 守卫。学习点：**拖拽类交互的「起手区」要显式排除窗口控件避让带；守卫加在 drag-start 判定最外层，一处拦截优于在每个后续路径兜底**。
 - **#2229（PR #2244）大纲面板拖高后不再随窗格适配**：拖拽落定写死内联 `height`，其优先级高于 max-height，窗格变化只更新 maxHeight 被压制。修复 = 窗格本地高度变化的 effect 里清 `size.h`；用 `prevPaneLocalHeightRef` 区分「窗格真实变化」与「仅关爱缩放变化」。学习点：**内联 `height` 与 `max-height` 同时存在时前者赢；「用户拖拽持久化值」必须有一个失效条件（容器变化即清），否则任何自适应都被写死值打败；同一数值因两种来源（窗格/缩放）变化时，用 ref 记上一帧以区分来源**。
 - **#2232（PR #2245）关爱缩放≠1 时大纲指示条随指针漂移**：`clientY - ulRect.top`（视觉像素）被直接写入 scale 容器内的本地像素（indicator top / ghost translate），漂移 ≈ 视觉偏移×(scale−1)。修复 = 复用同文件既有 `visualToLocal(..., panelZoom)`，zoom=1 恒等。实测 11.31/31.31px → 0.00。学习点：**scale/zoom 容器内的一切坐标写入前先问「这是视觉像素还是本地像素」；同模块已有换算工具就用它，别手写除法**。CI 教训（Px gate）：修复顺带加的 2 处裸 28px 被 `scripts/check-px.mjs` 拦下 —— 视觉数值只走 token/既有变量，改 CSS 前本地先跑 check-px。
+
+## 2026-12-07 第二波收尾（#2248 / #2251 / #2253）
+
+### 根因层（最值钱）
+
+- **#2248/#2249（PR #2261）列表深度两套口径**：主装饰按 `buildBlockTree` 树深，标注/容器显示态按行启发 `floor(indentLen/2)`，4 空格缩进一层时标注内第 3 层被读成第 5 层；`LIST_DEPTH_CAP=6` 又分散在 clamp、Tab 守卫、装饰定档类表三处。修复 = 树深单一来源 + 内联 `--list-depth` + CSS `calc` 缩进（8 层视觉饱和、逻辑不限）+ 退役定档类。学习点：**同一定义多处硬编码的 cap/常量，改动前先 grep 全部消费点；深度/层级语义必须单一口径，行启发只能作回落**。另：`check-tokens` 首次推送失败 —— 新 CSS 自定义属性必须先在 `:root` 显式定义，token gate 会拦未定义变量。
+- **#2251（PR #2260）数据面合并语义**：DS-10 规格写「按 id 并入」，实现却把覆盖当全量清单（默认未列出的 id 不补回）；surface 的 `merge: ById` 字段根本没有消费点读取。修复 = 接通 merge 字段，ById 面做真并集。学习点：**spec 措辞与实现冲突时，先找「声明的字段是否真的被消费」——字段存在≠生效；数据面新增默认项后，任何旧全量覆盖都会永久掩蔽它；AI 写边界会把有效集合固化成覆盖，放大这个问题**。
+- **#2253（video-embed-artplayer: #2254/#2255/#2256，PRs #2263/#2264/#2262/#2265）视频引擎统一**：主预览路径早已 ArtPlayer，缺口在四处旁路 —— 编辑态视频块（原生 `<video>`）、容器内嵌（block-dom `renderMediaElement`）、悬浮预览窗（完全绕过 hydrate）、在线 URL（iframe 第三方播放器，受防盗链约束不可换引擎，写规格约束即可）。修复模式 = 占位容器（`data-media-slot/src/from`）+ ViewPlugin 注册 + 既有 `MediaPlayerHost` embedded 覆盖层，eq 纳入 `_from`、updateDOM 只刷 dataset 保证播放连续；编辑态覆盖层 `pointer-events:none` 保占位可选中。坑：表格单元格此前没传 `resolveEmbed`（视频退化为链接文本）；callout/columns 就地编辑器需要 `mediaFromBase` 注入。学习点：**「统一某能力」先枚举全部渲染旁路（编辑态/容器/悬浮窗/在线源），再评估每条旁路的技术可行性 —— 在线源这类受外部约束的要在规格里写约束，不要假装能统一**。
+- **Px gate 纪律（batch21 教训，本轮复用）**：分支落后 main 时重新生成 px-baseline 会让本地绿而 CI 红；正确做法 = rebase 到最新 main + 从 main 还原基线文件，永不手改基线。
