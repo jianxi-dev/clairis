@@ -6,6 +6,7 @@
  */
 import { iconSvg, type IconName } from "../../ui/icons";
 import { menuShortcut } from "../../lib/menu-shortcuts";
+import { createColorRow, type ColorSwatch } from "./color-palette";
 
 export interface CapsuleItem {
   id: string;
@@ -19,12 +20,8 @@ export interface CapsuleItem {
 }
 
 export interface CapsulePalette {
-  font: readonly { label: string; className: string; swatch?: string }[];
-  background: readonly {
-    label: string;
-    className: string;
-    swatch?: string;
-  }[];
+  font: readonly ColorSwatch[];
+  background: readonly ColorSwatch[];
   apply: (kind: "font" | "background", className: string) => void;
 }
 
@@ -97,32 +94,43 @@ export function createCapsuleToolbar(
   };
 
   const paintPalette = () => {
-    topRow.replaceChildren();
-    bottomRow.replaceChildren();
-    const draw = (
-      colors: CapsulePalette["font"],
-      kind: "font" | "background",
-      row: HTMLElement,
-    ) => {
-      for (const color of colors) {
-        const btn = node("button", "capsule-swatch");
-        btn.type = "button";
-        btn.dataset.action = `${kind}-${color.className || "default"}`;
-        btn.title = color.label;
-        btn.setAttribute("aria-label", color.label);
-        if (color.swatch) btn.style.background = color.swatch;
-        else btn.classList.add("is-default");
-        btn.addEventListener("pointerdown", (e) => e.preventDefault());
-        btn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          palette.apply(kind, color.className);
-        });
-        row.appendChild(btn);
-      }
+    // 颜色再点一次收起浮层；浮层挂在胶囊根下、绝对定位在胶囊下方。
+    const opened = root.querySelector(".capsule-panel");
+    if (opened) {
+      opened.remove();
+      root.classList.remove("is-palette");
+      return;
+    }
+    const panel = node("div", "capsule-panel");
+    panel.dataset.testid = "capsule-color-panel";
+    const section = (label: string, kind: "font" | "background") => {
+      const head = node("div", "capsule-panel-label");
+      head.textContent = label;
+      panel.appendChild(head);
+      panel.appendChild(
+        createColorRow(
+          kind,
+          kind === "font" ? palette.font : palette.background,
+          (k, className) =>
+            palette.apply(k as "font" | "background", className),
+        ),
+      );
     };
-    draw(palette.font, "font", topRow);
-    draw(palette.background, "background", topRow);
+    section("字体颜色", "font");
+    section("背景颜色", "background");
+    const restore = node("button", "capsule-panel-restore");
+    restore.type = "button";
+    restore.textContent = "恢复默认";
+    restore.dataset.testid = "capsule-color-restore";
+    restore.addEventListener("pointerdown", (e) => e.preventDefault());
+    restore.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      palette.apply("font", "");
+      palette.apply("background", "");
+    });
+    panel.appendChild(restore);
+    root.appendChild(panel);
     root.classList.add("is-palette");
   };
 
