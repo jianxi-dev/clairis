@@ -322,6 +322,59 @@ test("#2190 预览折叠常显 + 无 frontmatter 预览首块 + 空态不渲染�
   await dpbRecord(page, "2190", "04-empty-no-shell");
 });
 
+test("#2191 B 值列整列可点 / A chip 值区吃满 / 预览不进入录入", async ({
+  page,
+}) => {
+  await openDoc(page);
+  await setMode(page, "edit");
+  await setVariant(page, "B");
+  const bRow = panel(page, "B").locator('[data-key="tags"]');
+  const bValue = bRow.locator(".dpb-b-value");
+  const before = (await bRow.boundingBox())!;
+  const beforeValue = (await bValue.boundingBox())!;
+  await dpbRecord(page, "2191", "01-b-before");
+
+  // 值列右侧空白（1fr 轨道内、胶囊之外）进入录入
+  await bValue.click({
+    position: { x: beforeValue.width - 3, y: beforeValue.height / 2 },
+  });
+  await expect(bRow.locator('[data-testid="dpb-tag-input"]')).toHaveCount(1);
+  await dpbRecord(page, "2191", "02-b-editing");
+  await page.keyboard.press("Escape");
+  await expect(bRow.locator('[data-testid="dpb-tag-input"]')).toHaveCount(0);
+
+  const after = (await bRow.boundingBox())!;
+  const afterValue = (await bValue.boundingBox())!;
+  expect(after.height).toBe(before.height);
+  expect(afterValue.width).toBe(beforeValue.width);
+
+  // 胶囊值区本体仍进入录入
+  const bEdit = bRow.locator('[data-testid="dpb-chip-value"]');
+  const editBox = (await bEdit.boundingBox())!;
+  await bEdit.click({ position: { x: editBox.width - 3, y: editBox.height / 2 } });
+  await expect(bRow.locator('[data-testid="dpb-tag-input"]')).toHaveCount(1);
+  await page.keyboard.press("Escape");
+
+  // A 胶囊值区吃满剩余宽度，点击同样进入录入
+  await setVariant(page, "A");
+  const aChip = panel(page, "A").locator('[data-key="tags"]');
+  const aEdit = aChip.locator('[data-testid="dpb-chip-value"]');
+  const aBox = (await aEdit.boundingBox())!;
+  await aEdit.click({ position: { x: aBox.width - 3, y: aBox.height / 2 } });
+  await expect(
+    panel(page, "A").locator('[data-testid="dpb-tag-input"]'),
+  ).toHaveCount(1);
+  await dpbRecord(page, "2191", "03-a-editing");
+  await page.keyboard.press("Escape");
+
+  // 预览态点击值区不含录入响应
+  await setMode(page, "preview");
+  const previewValue = panel(page, "A").locator('[data-key="tags"]');
+  await previewValue.click();
+  await expect(page.locator('[data-testid="dpb-tag-input"]')).toHaveCount(0);
+  await dpbRecord(page, "2191", "04-preview-readonly");
+});
+
 test("布尔值：图形与提示分离，状态文案移至 title（#1021）", async ({
   page,
 }) => {
