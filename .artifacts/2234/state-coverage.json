@@ -1,0 +1,47 @@
+{
+  "task": "editor-surface-batch21/6.1 全量验证",
+  "states": [
+    {
+      "state": "verify-full-run",
+      "screenshot": ".artifacts/2234/verify-final.log",
+      "assertion": "failed",
+      "recorded_at": "2026-12-07T15:57:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "main-baseline-browser",
+      "screenshot": ".artifacts/2234/baseline-main/browser-main.log",
+      "assertion": "failed",
+      "recorded_at": "2026-12-07T14:09:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "main-baseline-tauri",
+      "screenshot": ".artifacts/2234/baseline-main/tauri-main.log",
+      "assertion": "failed",
+      "recorded_at": "2026-12-07T14:09:30Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "batch21-isolation-browser",
+      "screenshot": ".artifacts/2234/batch21-isolation.log",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T15:05:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "batch21-isolation-tauri",
+      "screenshot": ".artifacts/2234/tauri-batch21-isolation.log",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T15:06:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "px-gate",
+      "screenshot": ".artifacts/2234/classification.md",
+      "assertion": "passed",
+      "recorded_at": "2026-12-07T15:00:00Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
