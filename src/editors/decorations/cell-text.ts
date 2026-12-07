@@ -121,13 +121,18 @@ export function parseCellMath(text: string): string | null {
   return match ? match[1] : null;
 }
 
-/** 放行标签的开标签：`<u>` 或 8 色 `mdb-color-*` span。 */
-const ALLOWED_OPEN_RE =
-  /^<(u|span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)")>/;
+/** 下划线样式属性（正文 3.1 面板同款受控值域）：线型白名单或 #hex 颜色。 */
+export const U_STYLE_PART_RE =
+  /^(?:text-decoration-style:(?:dashed|dotted|solid|double|wavy)|text-decoration-color:#[0-9a-fA-F]{3,8})$/;
+
+/** 放行标签的开标签：`<u>`、`<u style="text-decoration-*">`（下划线样式面板）、8 色 `mdb-color-*` span。 */
+const ALLOWED_OPEN_RE = new RegExp(
+  `^<(u(?:\\s+style="(?:${U_STYLE_PART_RE.source.slice(1, -1)})(?:;${U_STYLE_PART_RE.source.slice(1, -1)})*")?|span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)")>`,
+);
 
 /** 与 `ALLOWED_OPEN_RE` 配对的闭标签。 */
 function allowedCloseFor(open: string): string {
-  return open === "u" ? "</u>" : "</span>";
+  return open.startsWith("u") ? "</u>" : "</span>";
 }
 
 /**
@@ -154,8 +159,10 @@ function slotAllowedTags(text: string, slots: string[]): string {
     // （那是嵌套，交给递归在内部处理）。
     let depth = 0;
     let end = -1;
-    const scan =
-      /<u>|<span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)">|<\/u>|<\/span>/g;
+    const scan = new RegExp(
+      `<(?:u(?:\\s+style="[^"]*")?)|<span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)">|<\\/u>|<\\/span>`,
+      "g",
+    );
     scan.lastIndex = open.index + openTag.length;
     let m: RegExpExecArray | null;
     while ((m = scan.exec(rest)) !== null) {
@@ -467,7 +474,15 @@ export function cellDomToMarkdown(root: HTMLElement): string {
     if (tag === "strong" || tag === "b") return `**${inner()}**`;
     if (tag === "em" || tag === "i") return `*${inner()}*`;
     if (tag === "del" || tag === "s") return `~~${inner()}~~`;
-    if (tag === "u") return `<u>${inner()}</u>`;
+    if (tag === "u") {
+      // 下划线样式面板写出的 style 透传（值域与 U_STYLE_PART_RE 互锁，其余丢弃）。
+      const parts = (el.getAttribute("style") ?? "")
+        .split(";")
+        .map((part) => part.trim())
+        .filter((part) => U_STYLE_PART_RE.test(part));
+      const attrs = parts.length > 0 ? ` style="${parts.join(";")}"` : "";
+      return `<u${attrs}>${inner()}</u>`;
+    }
     if (tag === "code") {
       const math = el.querySelector<HTMLElement>(".mdb-math");
       if (math) {

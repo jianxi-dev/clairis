@@ -2572,18 +2572,20 @@ html[data-tab-drag="true"] body * {
   cursor: text;
 }
 
+/* 编辑态显示层退出布局：编辑层以 static 流式撑起 td，换行（<br> 或自动折行）
+   即时扩展行高（2026-12-07 用户反馈②③）。此前编辑层 absolute + height:100%
+   不参与布局，换行溢出 td——溢出区点击命中下一行 td，被解析成切格。 */
 .cm-table-cell-editing .cm-table-cell-text {
-  visibility: hidden;
+  display: none;
 }
 
-/* WYSIWYG 单元格编辑层：与显示态同一条渲染源，按列宽视觉换行（A-6）。 */
+/* WYSIWYG 单元格编辑层：与显示态同一条渲染源，按列宽视觉换行（A-6）。
+   static 流式 + 无自身 padding：文字起点 = td padding box，与显示态对齐。 */
 .cm-table-cell-input {
-  position: absolute;
-  inset: 0;
+  display: block;
+  min-width: 1em;
+  min-height: 1em;
   box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  padding: 0.55em 0.8em;
   font: inherit;
   color: inherit;
   background: transparent;
