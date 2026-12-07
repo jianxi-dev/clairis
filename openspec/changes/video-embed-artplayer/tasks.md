@@ -10,9 +10,10 @@
 - [ ] 1.1 A1 编辑态视频块挂 ArtPlayer（占位 + 覆盖层）
   - 编辑模式的 `![alt](x.mp4)` 视频块 SHALL 显示 ArtPlayer 控制条（与预览态同一控件），SHALL NOT 出现原生 `<video>` 控件
   - `MediaWidget.toDOM`（`image.ts`）的 video 分支改为输出占位容器（`data-media-kind="video"` / `data-media-src` / `data-media-slot` / `data-media-from`），不再造 `<video>`；装饰装配处（`decorations/index.ts` 的 `createImageDecorations` 调用点或 `ContentArea` 装饰选项）对每个视频占位注册 `mediaPlayer.show({filePath, url, fileKind:"video", paneId, embedded:true})`，卸载 `minimize(paneId)`
-  - 装饰等价判定 SHALL NOT 把源码偏移纳入比较；偏移漂移走 `updateDOM` 刷 dataset（沿用既有），占位 DOM SHALL NOT 被销毁重建
+  - 装饰等价判定 SHALL 把源码偏移（`_from`）纳入比较（CM6 两段式复用：`eq` 为真不调 `updateDOM`）；偏移漂移命中 `updateDOM` 刷 dataset，占位 DOM SHALL NOT 被销毁重建
   - 正在播放的视频在键入、装饰重建、模式切换后 SHALL NOT 重启或中断（位置不重置）
-  - 非 Tauri 环境 SHALL 显示占位 poster，SHALL NOT 崩溃或白屏
+  - 非 Tauri 环境 SHALL 显示占位 poster（`[data-media-poster]` 节点数 = 1），SHALL NOT 崩溃或白屏
+  - 同格多个视频块 SHALL 各持一个播放器（按 `paneId@from` 区分），互不覆盖
   - e2e：编辑态视频块出现 ArtPlayer 控制条节点；键入后播放位置严格等于键入前；切预览再切回后位置不变；原生 `<video>` 节点数 = 0
   - **数据面**: 规格,消费,回滚
   - **视觉锚点**: design-system:§2（画面按钮图标）；ledger:无

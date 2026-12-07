@@ -263,9 +263,9 @@ test("[#2254] 非 Tauri 环境出占位 poster，不崩溃、不白屏", async (
   });
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
 
-  // 占位仍在（类型色底，不黑屏）；无 ArtPlayer 覆盖层；无原生 video。
+  // 占位 poster 仍在（A-1.5：poster 节点数 = 1）；无 ArtPlayer 覆盖层；无原生 video。
   await expect(
-    page.locator('.cm-media-widget[data-media-kind="video"]'),
+    page.locator('.cm-media-widget[data-media-kind="video"] [data-media-poster="true"]'),
   ).toHaveCount(1);
   await expect(page.locator(".cm-content video")).toHaveCount(0);
   await expect(page.locator("[data-media-pane] .art-video-player")).toHaveCount(

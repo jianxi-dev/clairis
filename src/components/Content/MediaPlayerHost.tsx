@@ -35,22 +35,23 @@ function readPaneRect(host: HTMLElement, paneId: string): Rect | null {
 }
 
 /**
- * 内嵌源：定位到占位元素（MD 内嵌视频在正文流中的位置）。
- *
- * 预览态占位 `data-media-slot` = paneId（单占位）；编辑态同格多视频块按
- * `data-media-from` 区分（#2254），故先按 `paneId@from` 精确匹配，回落到
- * `paneId`（预览态与单块编辑态同形）。
+ * 内嵌占位选择器：预览态 `data-media-slot` = paneId（单占位）；编辑态同格多
+ * 视频块按 `data-media-from` 区分（#2254），故按 `paneId@from` 精确匹配。
+ * `slotKey` 缺省（预览态 / 独立页签）时退化为单占位选择器。
  */
+function slotSelector(paneId: string, slotKey?: string): string {
+  return slotKey && slotKey !== paneId
+    ? `[data-media-slot="${CSS.escape(paneId)}"][data-media-from="${CSS.escape(slotKey)}"]`
+    : `[data-media-slot="${CSS.escape(paneId)}"]`;
+}
+
+/** 内嵌源：定位到占位元素（MD 内嵌视频在正文流中的位置）。 */
 function readSlotRect(
   host: HTMLElement,
   paneId: string,
   slotKey?: string,
 ): Rect | null {
-  const selector =
-    slotKey && slotKey !== paneId
-      ? `[data-media-slot="${CSS.escape(paneId)}"][data-media-from="${CSS.escape(slotKey)}"]`
-      : `[data-media-slot="${CSS.escape(paneId)}"]`;
-  const slot = document.querySelector(selector);
+  const slot = document.querySelector(slotSelector(paneId, slotKey));
   if (!slot) return null;
   const parent = host.parentElement;
   if (!parent) return null;
@@ -139,11 +140,9 @@ function PaneMediaPlayer({
       pane && pane.children.length > 1
         ? (pane.children[1] as HTMLElement)
         : pane;
-    const slotSelector =
-      slotKey && slotKey !== paneId
-        ? `[data-media-slot="${CSS.escape(paneId)}"][data-media-from="${CSS.escape(slotKey)}"]`
-        : `[data-media-slot="${CSS.escape(paneId)}"]`;
-    const slot = embedded ? document.querySelector(slotSelector) : null;
+    const slot = embedded
+      ? document.querySelector(slotSelector(paneId, slotKey))
+      : null;
     const target = slot ?? content;
     if (typeof ResizeObserver === "undefined" || !target) return;
     const ro = new ResizeObserver(update);

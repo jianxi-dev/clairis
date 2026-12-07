@@ -138,7 +138,7 @@ describe("编辑态视频占位注册（#2254）", () => {
     });
   });
 
-  it("eq 不含 _from：偏移漂移走 updateDOM，占位 DOM 不重建", () => {
+  it("eq 纳入 _from（CM6 两段式）：偏移漂移命中 updateDOM，占位 DOM 不重建", () => {
     view = new EditorView({
       parent,
       state: EditorState.create({
