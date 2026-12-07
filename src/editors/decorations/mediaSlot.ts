@@ -91,7 +91,6 @@ export function syncEditMediaSlots(root: ParentNode): Set<string> {
   for (const key of Array.from(registered.keys())) {
     if (seen.has(key)) continue;
     registered.delete(key);
-    const paneId = key.split("@")[0]!;
     mediaPlayer.minimize(key);
   }
   return seen;

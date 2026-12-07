@@ -114,6 +114,9 @@ function appendUnresolvedPlaceholder(
   placeholder.className = "cm-media-placeholder";
   placeholder.dataset.testid = "media-unresolved";
   placeholder.dataset.mediaKind = kind;
+  // 视频块在非 Tauri / 解析失败下的「占位 poster」（#2254 A-1.5）：带标记，
+  // 供 e2e 断言「poster 节点数 = 1」，与「读不到」的显式占位同形。
+  if (kind === "video") placeholder.dataset.mediaPoster = "true";
   const label = document.createElement("span");
   label.textContent = `[${MEDIA_KIND_LABEL[kind]}: ${path}]`;
   placeholder.appendChild(label);
