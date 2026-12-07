@@ -1213,6 +1213,9 @@ function openCellEditor(
     .forEach((node) => (node.contentEditable = "false"));
   host.classList.add("cm-table-cell-editing");
   host.insertBefore(editor, host.querySelector(".cm-table-cell-handle"));
+  // 兜底：编辑器开起前 overlay 可能已渲染过表格工具条（历史选区刷新），编辑态
+  // 它必须消失——只挡住「刷新时渲染」不够，已渲染的 DOM 要摘掉。
+  host.closest(".cm-table-wrap")?.querySelector(".cm-table-toolbar")?.remove();
   editor.focus();
   placeCaretAt(editor, initial.length);
 
@@ -1624,7 +1627,12 @@ if (typeof document !== "undefined") {
   document.addEventListener("mouseup", () => {
     for (const [view, drag] of [...activeCellDrags]) {
       activeCellDrags.delete(view);
-      if (drag.moved) continue;
+      if (drag.moved) {
+        // 拖选落定后补刷 overlay：按压期间工具条被抑制不渲染（点击防闪现），
+        // 松手时选区已定且无进行中按压，此时才允许表格工具条出现。
+        liveTableWidgets.get(view)?.refreshOverlay(view);
+        continue;
+      }
       if (typeof requestAnimationFrame === "function") {
         requestAnimationFrame(() =>
           openCellEditor(view, drag.tableIndex, drag.anchorRow, drag.anchorCol),
@@ -3266,13 +3274,16 @@ class TableWidget extends WidgetType {
     // 选区存在时浮出表格工具条（Quiet 式）：行内 mark 切换 + 整行/整列删除。
     // 单元格文本编辑态不显示：编辑格的行内格式已由正文同款选区胶囊承担
     // （selectionchange → openCellCapsule），两套工具条叠在同一格上会让旧条
-    // 盖住胶囊（2026-12-07 用户反馈①）。
+    // 盖住胶囊（2026-12-07 用户反馈①）。按压进行中也不渲染：点击路径 mousedown
+    // 就设选区、mouseup 才开编辑器，中途渲染的工具条会闪现一帧再残留
+    // （反馈⑤）。
     const selection = this.view ? getCellSelection(this.view) : null;
     if (
       selection &&
       selection.tableIndex === this.tableIndex &&
       owner &&
-      !wrap.querySelector(".cm-table-cell-input")
+      !wrap.querySelector(".cm-table-cell-input") &&
+      !(this.view && activeCellDrags.has(this.view))
     ) {
       const rect = cellRect(selection);
       const isColumn =
