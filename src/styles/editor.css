@@ -4411,7 +4411,8 @@ body.cm-table-bar-dragging * {
   border: 0;
   border-radius: var(--radius-8);
   background: var(--app-surface);
-  box-shadow: var(--app-shadow);
+  /* 浮层档阴影（design-system §5）：与正文纸面 --app-shadow 分层（#2233 / D6）。 */
+  box-shadow: var(--shadow-panel);
   font-size: 12px;
   color: var(--app-text-2);
   /* 面板底/标题行不拦截点击，只有条目可点（标题行是纯文字标签） */
