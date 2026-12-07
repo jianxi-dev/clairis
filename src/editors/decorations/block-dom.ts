@@ -30,7 +30,12 @@ import { computeOrderedNumbers, listLineDepths } from "../list-number";
 import { renderCellText, type CellHitRange } from "./cell-text";
 import { QUOTE_CLASS } from "./quote";
 import { renderMarkdown } from "../../renderers/markdown";
-import { mediaKindOf } from "../../lib/mediaUrl";
+import { mediaKindOf, mediaUrlForPath } from "../../lib/mediaUrl";
+import {
+  renderContainerMediaSlot,
+  MEDIA_KIND_ATTR,
+} from "./mediaSlot";
+import { appendUnresolvedPlaceholder } from "./image";
 import type { EditorDecorationsOptions } from "./index";
 
 const FENCE_OPEN_RE = /^ {0,3}(?:(`{3,})|(~{3,}))/;
@@ -84,7 +89,7 @@ export function renderBlockDomWithHits(
       continue;
     }
     if (run.kind === "media") {
-      const media = renderMediaElement(run.text, options);
+      const media = renderMediaElement(run.text, run.from, options);
       container.appendChild(media ?? renderPlainLine(run.text.split("\n")[0]!));
       lineStart = run.end;
       continue;
@@ -128,7 +133,7 @@ export function renderBlockDomWithHits(
 
 type BlockRun =
   | { kind: "block"; text: string; end: number; widths?: number[] }
-  | { kind: "media"; text: string; end: number }
+  | { kind: "media"; text: string; from: number; end: number }
   | { kind: "comment"; text: string; end: number }
   | { kind: "lines"; text: string; end: number };
 
@@ -183,7 +188,7 @@ function splitBlockRuns(text: string): BlockRun[] {
       pushLines(lineStart, i);
       const start = lineOffset(lines, i);
       const end = lineOffset(lines, mediaEnd) + (lines[mediaEnd]?.length ?? 0);
-      runs.push({ kind: "media", text: text.slice(start, end), end });
+      runs.push({ kind: "media", text: text.slice(start, end), from: start, end });
       i = mediaEnd + 1;
       lineStart = i;
       continue;
@@ -313,6 +318,7 @@ function attrAlign(attrs: string): "left" | "center" | "right" | null {
  */
 function renderMediaElement(
   runText: string,
+  from: number,
   options?: EditorDecorationsOptions,
 ): HTMLElement | null {
   if (!options) return null;
@@ -352,23 +358,49 @@ function renderMediaElement(
     return wrap;
   }
 
-  if (kind === "video" || kind === "audio") {
+  if (kind === "video") {
+    const resolved = options.resolveEmbed?.(path);
+    // 视频走 media://（支持 Range 流式，与顶层视频块同口径）；resolveEmbed 给的
+    // 是 asset://，但带本地绝对路径 filePath，据此重建 media://。
+    const src =
+      (resolved?.filePath ? mediaUrlForPath(resolved.filePath) : null) ??
+      resolved?.url ??
+      null;
+    const align = attrAlign(attrs) ?? "center";
+    const width = attrNumber(attrs, "width");
+    if (!src) {
+      const box = document.createElement("div");
+      box.className = "cm-media-widget cm-media-video";
+      box.setAttribute(MEDIA_KIND_ATTR, "video");
+      appendUnresolvedPlaceholder(box, "video", path);
+      wrap.appendChild(box);
+      return wrap;
+    }
+    wrap.appendChild(
+      renderContainerMediaSlot({
+        paneId: options.paneId ?? "",
+        src,
+        from,
+        baseFrom: options.mediaFromBase,
+        align,
+        width,
+      }),
+    );
+    return wrap;
+  }
+
+  if (kind === "audio") {
     const resolved = options.resolveEmbed?.(path);
     const src = resolved?.url ?? null;
     if (!src) return null;
-    const media = document.createElement(kind);
+    const media = document.createElement("audio");
     media.controls = true;
-    media.src = src;
+    media.preload = "metadata";
+    media.setAttribute("src", src);
     media.style.maxWidth = "100%";
     media.style.display = "block";
     media.style.marginLeft = "auto";
     media.style.marginRight = "auto";
-    if (kind === "video") {
-      media.preload = "auto";
-      media.setAttribute("playsinline", "");
-    } else {
-      media.preload = "metadata";
-    }
     wrap.appendChild(media);
     return wrap;
   }

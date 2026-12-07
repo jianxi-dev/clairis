@@ -147,6 +147,13 @@ export interface EditorDecorationsOptions {
    * 伴生插件跳过注册，退化为类型色占位（不崩溃、不白屏）。
    */
   paneId?: string;
+  /**
+   * 容器块在文档里的起点偏移（video-embed-artplayer / #2256）。
+   *
+   * 容器内嵌视频的占位 `data-media-from` = 容器块起点 + 容器内局部偏移，
+   * 让同格不同容器（标注 / 表格单元格 / 分栏）的视频块各持一个播放器。
+   */
+  mediaFromBase?: number;
 }
 
 // --- IME 组合守卫 -------------------------------------------------------------
@@ -317,6 +324,7 @@ function buildDecorationSet(
       activeFrom,
       activeTo,
       searchHitRanges(state),
+      options,
     ),
     ...(options?.disable?.has("columns")
       ? []
