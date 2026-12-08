@@ -2016,29 +2016,8 @@ test("#1318 日期时间：占位格式、空值预置当前、滚轮、清除�
   await expect
     .poll(async () => (await input2.inputValue()).slice(11, 13))
     .not.toBe(hourBeforeArrow);
-  const foot = dtPanel(page).locator(".dpb-dt-foot");
-  const hint = foot.locator(".dpb-dt-hint");
-  const trigger = hint.locator(".dpb-dt-hint-trigger");
-  const opacity = () =>
-    hint.evaluate((el) => Number(getComputedStyle(el).opacity));
-  await page.mouse.move(4, 4);
-  await expect.poll(opacity, { timeout: 2000 }).toBe(0);
-  await dpbRecord(page, "1318", "hint-hidden-by-default");
-  const footHeight = (await foot.boundingBox())!.height;
-  const hintBox = (await hint.boundingBox())!;
-  await page.mouse.move(hintBox.x - 12, hintBox.y + hintBox.height / 2);
-  await expect.poll(opacity, { timeout: 2000 }).toBe(0);
-  await trigger.hover();
-  await expect.poll(opacity, { timeout: 2000 }).toBe(1);
-  expect((await foot.boundingBox())!.height).toBe(footHeight);
-  await dpbRecord(page, "1318", "hint-on-phrase-hover");
-
-  await page.mouse.move(4, 4);
-  await expect.poll(opacity, { timeout: 2000 }).toBe(0);
-  await trigger.focus();
-  await expect.poll(opacity, { timeout: 2000 }).toBe(1);
-  await page.keyboard.press("Tab");
-  await expect.poll(opacity, { timeout: 2000 }).toBe(0);
+  await expect(dtPanel(page).locator(".dpb-dt-hint")).toHaveCount(0);
+  await dpbRecord(page, "1318", "no-hint");
 
   await dtPanel(page).locator('[data-testid="dpb-dt-clear"]').click();
   await expect(editor2).toHaveCount(0);
@@ -2153,12 +2132,12 @@ test("#2189 日期时间面板 v2：滚轮 7 行胶囊、循环、箭头对齐�
 
   // ④b 鼠标滚轮端点回绕：23 下滚→00、00 上滚→23；59 下滚→00
   await hour.hover();
-  await page.mouse.wheel(0, 120);
+  await page.mouse.wheel(0, 32);
   await expect(input).toHaveValue(/T00:/);
-  await page.mouse.wheel(0, -120);
+  await page.mouse.wheel(0, -32);
   await expect(input).toHaveValue(/T23:/);
   await minute.hover();
-  await page.mouse.wheel(0, 120);
+  await page.mouse.wheel(0, 32);
   await expect(input).toHaveValue(/:00$/);
   await dpbRecord(page, "2189", "05b-wheel-mouse-wrap");
 
@@ -5876,68 +5855,70 @@ test("O5 / #2192 footer 收敛：无计数、日期右对齐垂直居中、两�
   await assertFoot("preview");
 });
 
-test("O8 日期选择器底部提示：默认透明，仅提示文字自身 hover / 获焦显现，高度不变", async ({
+test("#2293 日期面板 v3：内容宽 / footer 首末列 / 间距减半 / 滚轮底对齐 / 循环", async ({
   page,
 }) => {
-  const openPanel = async (doc: string, key: string, path: string) => {
+  await openDoc(page, DATETIME_DOC, "/Users/test/2293-dt.md");
+  await setMode(page, "edit");
+  const row = panel(page, "B").locator('[data-key="评审时间"]');
+  await row.locator('[data-testid="dpb-value"]').click();
+  const input = row.locator('[data-testid="dpb-datetime-input"]');
+  const panelEl = dtPanel(page);
+  await expect(panelEl).toBeVisible();
+
+  const cal = (await panelEl.locator('[data-testid="dpb-cal-grid"]').boundingBox())!;
+  const clear = (await panelEl.locator('[data-testid="dpb-dt-clear"]').boundingBox())!;
+  const today = (await panelEl.locator('[data-testid="dpb-cal-today"]').boundingBox())!;
+  const timeCol = (await panelEl.locator(".dpb-dt-time").boundingBox())!;
+  const hourBox = (await panelEl.locator('[data-testid="dpb-time-hour"]').boundingBox())!;
+  const panelBox = (await panelEl.boundingBox())!;
+
+  expect(Math.abs(clear.x - cal.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(today.x + today.width - (cal.x + cal.width))).toBeLessThanOrEqual(2);
+  await dpbRecord(page, "2293", "02-footer-first-last-column");
+
+  const gap = timeCol.x - (cal.x + cal.width);
+  expect(gap).toBeCloseTo(4, 0);
+  expect(Math.abs(hourBox.y + hourBox.height - (today.y + today.height))).toBeLessThanOrEqual(1);
+  await dpbRecord(page, "2293", "03-gap-and-wheel-bottom");
+
+  expect(panelBox.width).not.toBe(300);
+  expect(
+    Math.abs(panelBox.width - (cal.width + gap + timeCol.width + 20)),
+  ).toBeLessThanOrEqual(2);
+  await dpbRecord(page, "2293", "01-content-width");
+
+  await panelEl
+    .locator('[data-testid="dpb-time-hour-item"][data-value="23"]')
+    .click();
+  await expect(input).toHaveValue(/T23:/);
+  await dpbRecord(page, "2293", "04-hour-23");
+  await panelEl.locator('[data-testid="dpb-time-hour"]').hover();
+  await page.mouse.wheel(0, 32);
+  await expect(input).toHaveValue(/T00:/);
+  await dpbRecord(page, "2293", "05-hour-00-no-blank");
+  await expect(panelEl.locator('[data-testid="dpb-dt-hint"]')).toHaveCount(0);
+});
+
+test("O8 日期选择器无底部提示", async ({ page }) => {
+  for (const [doc, key, path] of [
+    [EXTERNAL_DOC, "createdate", "/Users/test/o8-date.md"],
+    [DATETIME_DOC, "评审时间", "/Users/test/o8-dt.md"],
+  ] as const) {
     await openDoc(page, doc, path);
     await setMode(page, "edit");
     const row = panel(page, "B").locator(`[data-key="${key}"]`);
     await row.locator('[data-testid="dpb-value"]').click();
-    const editor = row.locator('[data-testid="dpb-datetime-editor"]');
-    await expect(editor).toHaveCount(1);
-    return editor;
-  };
-
-  const assertHint = async (editor: Locator, dir: string) => {
-    const foot = dtPanel(page).locator(".dpb-dt-foot");
-    const hint = foot.locator(".dpb-dt-hint");
-    await expect(hint).toHaveCount(1);
-    await expect(hint).toContainText("Esc 取消 · Enter 保存 · 点击外部保存");
-    await page.mouse.move(4, 4);
-
-    const opacity = () =>
-      hint.evaluate((el) => Number(getComputedStyle(el).opacity));
-    const height = async () => (await foot.boundingBox())!.height;
-
-    await expect.poll(opacity, { timeout: 2000 }).toBe(0);
-    const h = await height();
-
-    const hintBox = (await hint.boundingBox())!;
-    await page.mouse.move(hintBox.x - 12, hintBox.y + hintBox.height / 2);
-    await expect.poll(opacity, { timeout: 2000 }).toBe(0);
-
-    const trigger = hint.locator(".dpb-dt-hint-trigger");
-    await trigger.hover();
-    await expect.poll(opacity, { timeout: 2000 }).toBe(1);
-    expect(await height()).toBe(h);
-
-    await page.mouse.move(4, 4);
-    await expect.poll(opacity, { timeout: 2000 }).toBe(0);
-
-    await trigger.focus();
-    await expect.poll(opacity, { timeout: 2000 }).toBe(1);
-    await page.keyboard.press("Tab");
-    await expect.poll(opacity, { timeout: 2000 }).toBe(0);
-    await dpbRecord(page, "o8", dir);
-  };
-
-  const dateEditor = await openPanel(
-    EXTERNAL_DOC,
-    "createdate",
-    "/Users/test/o8-date.md",
-  );
-  await assertHint(dateEditor, "01-date-hint");
-  await page.keyboard.press("Escape");
-
-  const dtEditor = await openPanel(
-    DATETIME_DOC,
-    "评审时间",
-    "/Users/test/o8-dt.md",
-  );
-  await assertHint(dtEditor, "02-datetime-hint");
-  await page.keyboard.press("Escape");
+    await expect(
+      row.locator('[data-testid="dpb-datetime-editor"]'),
+    ).toHaveCount(1);
+    await expect(dtPanel(page).locator(".dpb-dt-hint")).toHaveCount(0);
+    await expect(dtPanel(page)).not.toContainText("点击外部保存");
+    await page.keyboard.press("Escape");
+  }
+  await dpbRecord(page, "o8", "01-no-hint");
 });
+
 
 test("#1312 密度：胶囊高度 / 无计数 / 布尔开关高度", async ({ page }) => {
   // 宽视口把面板左缘移出左侧悬浮 rail 覆盖区，避免 hover 被 rail 拦截。

@@ -778,9 +778,11 @@ const DBLCLICK_PX = 6;
 
 // 面板内 Tab 到边界回绕，不逃逸到编辑器（#1257：Tab 被 CM6 当缩进写入正文）。
 function moveDtFocus(panel: HTMLElement, forward: boolean): void {
-  const stops = Array.from(
-    panel.querySelectorAll<HTMLElement>(DPB_DT_FOCUSABLE),
-  );
+  const all = Array.from(panel.querySelectorAll<HTMLElement>(DPB_DT_FOCUSABLE));
+  const foot = panel.querySelector(".dpb-dt-foot");
+  const stops = foot
+    ? [...all.filter((el) => !foot.contains(el)), ...all.filter((el) => foot.contains(el))]
+    : all;
   if (stops.length === 0) return;
   const active = document.activeElement as HTMLElement | null;
   const index = active ? stops.indexOf(active) : -1;
@@ -838,24 +840,30 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
     [],
   );
 
-  const alignTo = useCallback((next: number) => {
-    if (scrollTimer.current !== null) {
-      window.clearTimeout(scrollTimer.current);
-      scrollTimer.current = null;
-    }
-    const el = scrollRef.current;
-    if (!el || el.clientHeight === 0) return;
-    const item = el.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]")[
-      next
-    ];
-    if (!item) return;
-    const top = item.offsetTop - (el.clientHeight - item.offsetHeight) / 2;
-    suppressRef.current = true;
-    el.scrollTo({ top: Math.max(0, top), behavior: "auto" });
-    window.setTimeout(() => {
-      suppressRef.current = false;
-    }, 80);
-  }, []);
+  const span = max + 1;
+  // 首/末各垫 6 项真实值，端点回绕时上下仍是连续数字，滚动过程无空白带。
+  const pad = Math.min(6, span);
+  const alignTo = useCallback(
+    (next: number) => {
+      if (scrollTimer.current !== null) {
+        window.clearTimeout(scrollTimer.current);
+        scrollTimer.current = null;
+      }
+      const el = scrollRef.current;
+      if (!el || el.clientHeight === 0) return;
+      const item = el.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]")[
+        pad + next
+      ];
+      if (!item) return;
+      const top = item.offsetTop - (el.clientHeight - item.offsetHeight) / 2;
+      suppressRef.current = true;
+      el.scrollTo({ top: Math.max(0, top), behavior: "auto" });
+      window.setTimeout(() => {
+        suppressRef.current = false;
+      }, 80);
+    },
+    [pad],
+  );
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => alignTo(valueRef.current));
@@ -902,13 +910,15 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
         best = index;
       }
     });
-    if (best !== valueRef.current) {
-      lastValueRef.current = best;
-      onChange(best);
+    let next: number;
+    if (best < pad) next = span - pad + best;
+    else if (best < pad + span) next = best - pad;
+    else next = best - (pad + span);
+    if (next !== valueRef.current) {
+      lastValueRef.current = next;
+      onChange(next);
     }
-    // 端点回绕只由 onWheel 处理：alignTo 到端点后也会触发 scroll，
-    // 若在 onScroll 里回绕，程序化对齐会把 23/59 立刻弹回 0。
-  }, [onChange]);
+  }, [onChange, pad, span]);
 
   return (
     <span
@@ -927,20 +937,6 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
           commitNearest();
         }, 90);
       }}
-      onWheel={(e) => {
-        // 端点处 scrollTop 被浏览器钳制，onScroll 不再触发；用 wheel 事件兜底回绕。
-        if (e.deltaY === 0) return;
-        const el = scrollRef.current;
-        if (!el) return;
-        const maxScroll = el.scrollHeight - el.clientHeight;
-        const atTop = el.scrollTop <= 1;
-        const atBottom = el.scrollTop >= maxScroll - 1;
-        if (e.deltaY > 0 && atBottom && valueRef.current === max) {
-          emit(0);
-        } else if (e.deltaY < 0 && atTop && valueRef.current === 0) {
-          emit(max);
-        }
-      }}
       onKeyDown={(e) => {
         if (e.key === "ArrowDown" || e.key === "ArrowRight") {
           e.preventDefault();
@@ -951,23 +947,31 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
         }
       }}
     >
-      {Array.from({ length: max + 1 }, (_, i) => (
-        <button
-          key={i}
-          type="button"
-          tabIndex={-1}
-          data-dpb-wheel-item=""
-          data-testid={`${testId}-item`}
-          data-value={pad2(i)}
-          className={`dpb-dt-wheel-item${
-            i === value ? " dpb-dt-wheel-sel" : ""
-          }`}
-          aria-selected={i === value}
-          onClick={() => emit(i)}
-        >
-          {pad2(i)}
-        </button>
-      ))}
+      {Array.from({ length: pad + span + pad }, (_, index) => {
+        const primary = index >= pad && index < pad + span;
+        const i = primary
+          ? index - pad
+          : index < pad
+            ? span - pad + index
+            : index - (pad + span);
+        return (
+          <button
+            key={index}
+            type="button"
+            tabIndex={-1}
+            data-dpb-wheel-item=""
+            data-testid={primary ? `${testId}-item` : undefined}
+            data-value={pad2(i)}
+            className={`dpb-dt-wheel-item${
+              primary && i === value ? " dpb-dt-wheel-sel" : ""
+            }`}
+            aria-selected={primary && i === value}
+            onClick={() => emit(i)}
+          >
+            {pad2(i)}
+          </button>
+        );
+      })}
     </span>
   );
 }
@@ -992,7 +996,6 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [hintActive, setHintActive] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const slotRef = useRef<HTMLSpanElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1365,6 +1368,12 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
               pointerInsideRef.current = true;
             }}
             onKeyDown={(e) => {
+              if (e.key === "Tab") {
+                e.preventDefault();
+                e.stopPropagation();
+                moveDtFocus(e.currentTarget as HTMLElement, !e.shiftKey);
+                return;
+              }
               if (e.key !== "Escape") return;
               e.preventDefault();
               e.stopPropagation();
@@ -1530,6 +1539,26 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
                     })}
                   </span>
                 )}
+                <span className="dpb-dt-foot">
+                  <span className="dpb-dt-foot-btns">
+                    <button
+                      type="button"
+                      className="dpb-dt-today dpb-dt-clear"
+                      data-testid="dpb-dt-clear"
+                      onClick={clearNow}
+                    >
+                      清除
+                    </button>
+                    <button
+                      type="button"
+                      className="dpb-dt-today"
+                      data-testid="dpb-cal-today"
+                      onClick={pickToday}
+                    >
+                      今天
+                    </button>
+                  </span>
+                </span>
               </span>
               {!dateOnly && (
                 <span className="dpb-dt-time">
@@ -1549,42 +1578,6 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
                   />
                 </span>
               )}
-            </span>
-            <span className="dpb-dt-foot">
-              <span className="dpb-dt-foot-btns">
-                <button
-                  type="button"
-                  className="dpb-dt-today"
-                  data-testid="dpb-cal-today"
-                  onClick={pickToday}
-                >
-                  今天
-                </button>
-                <button
-                  type="button"
-                  className="dpb-dt-today dpb-dt-clear"
-                  data-testid="dpb-dt-clear"
-                  onClick={clearNow}
-                >
-                  清除
-                </button>
-              </span>
-              <span
-                className="dpb-dt-hint"
-                data-active={hintActive ? "true" : "false"}
-              >
-                Esc 取消 · Enter 保存 ·{" "}
-                <span
-                  className="dpb-dt-hint-trigger"
-                  tabIndex={0}
-                  onMouseEnter={() => setHintActive(true)}
-                  onMouseLeave={() => setHintActive(false)}
-                  onFocus={() => setHintActive(true)}
-                  onBlur={() => setHintActive(false)}
-                >
-                  点击外部保存
-                </span>
-              </span>
             </span>
           </span>,
           document.body,

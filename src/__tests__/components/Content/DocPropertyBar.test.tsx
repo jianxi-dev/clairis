@@ -907,26 +907,12 @@ createdate: 2026-11-14
     expect(dateInput.style.width).toBe("12ch");
   });
 
-  it("#2189 提示仅在「点击外部保存」短语 hover / 获焦时显现", () => {
+  it("#2293 日期面板不渲染底部提示", () => {
     const { container } = mountDatetime();
     const row = container.querySelector('[data-key="评审时间"]')!;
     fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
-    const hint = dtPanel().querySelector<HTMLElement>(".dpb-dt-hint")!;
-    const trigger = hint.querySelector<HTMLElement>(
-      ".dpb-dt-hint-trigger",
-    )!;
-    expect(hint.getAttribute("data-active")).toBe("false");
-
-    fireEvent.mouseEnter(trigger);
-    expect(hint.getAttribute("data-active")).toBe("true");
-    fireEvent.mouseLeave(trigger);
-    expect(hint.getAttribute("data-active")).toBe("false");
-
-    fireEvent.focus(trigger);
-    expect(hint.getAttribute("data-active")).toBe("true");
-    fireEvent.mouseLeave(trigger);
-    expect(hint.getAttribute("data-active")).toBe("false");
-    expect(hint.textContent).toBe("Esc 取消 · Enter 保存 · 点击外部保存");
+    expect(dtPanel().querySelector(".dpb-dt-hint")).toBeNull();
+    expect(dtPanel().textContent).not.toContain("点击外部保存");
   });
 });
 
