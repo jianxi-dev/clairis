@@ -45,10 +45,11 @@ note: 备注
 `;
 
 function resetPanel(): void {
-  const s = useDocPropertyPanelStore.getState();
-  s.setVariant("A");
-  s.setHidden(false);
-  s.setCollapsed(false);
+  useDocPropertyPanelStore.setState({
+    variant: "B",
+    hidden: false,
+    collapsed: false,
+  });
 }
 
 /** 日期时间面板已 portal 到 document.body（#1652），按 testid 全局定位。 */
@@ -82,18 +83,22 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     expect(foot.querySelector('[data-testid="dpb-input"]')).toBeNull();
   });
 
-  it("A 态：footer 无计数、两日期在右，无输入框", () => {
-    useDocPropertyPanelStore.getState().setVariant("A");
+  it("#2291：挂载即收敛 B（A 分支不可达），托管日期仍在 footer 只读展示", () => {
+    useDocPropertyPanelStore.setState({ variant: "A", narrow: false });
     const { container } = render(
       <DocPropertyBar content={DOC} mode="preview" />,
     );
+    // 挂载效应 setNarrow 把生效形态收敛到 B，A 渲染分支在 UI 上不可达。
+    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
+    expect(container.querySelector('[data-testid="dpb-a"]')).toBeNull();
+    expect(container.querySelector('[data-testid="dpb-b"]')).not.toBeNull();
 
     for (const key of ["created", "updated"]) {
       expect(
         container.querySelector(`[data-testid="dpb-row"][data-key="${key}"]`),
       ).toBeNull();
     }
-    const foot = container.querySelector(".dpb-a-foot")!;
+    const foot = container.querySelector(".dpb-b-foot")!;
     const dates = foot.querySelector('[data-testid="dpb-managed-dates"]')!;
     expect(dates.textContent).toContain("创建 2026-11-14");
     expect(foot.querySelector('[data-testid="dpb-count"]')).toBeNull();
@@ -101,8 +106,18 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     expect(foot.querySelector(".dpb-lock")!.getAttribute("width")).toBe("12");
   });
 
+  it("#2291：标题栏无 L/T 形态切换按钮，右侧顺序为 添加字段 → 模板 → 全选", () => {
+    const { container } = render(<DocPropertyBar content={DOC} mode="edit" />);
+    expect(
+      container.querySelector('[data-testid="dpb-variant-toggle"]'),
+    ).toBeNull();
+    const order = Array.from(
+      container.querySelectorAll('[data-testid="dpb-tools"] button'),
+    ).map((el) => el.getAttribute("data-testid"));
+    expect(order).toEqual(["dpb-add-field", "dpb-template", "dpb-select-all"]);
+  });
+
   it("托管日期：编辑态无文本输入，双击不出现日期面板", () => {
-    useDocPropertyPanelStore.getState().setVariant("A");
     const { container } = render(<DocPropertyBar content={DOC} mode="edit" />);
     const dates = container.querySelector('[data-testid="dpb-managed-dates"]')!;
     expect(dates.querySelectorAll("input")).toHaveLength(0);
@@ -317,7 +332,11 @@ describe("DocPropertyBar 标题扩展名（#1263）", () => {
   it("标题字段显示不含文档扩展名", () => {
     const doc = `---\ntitle: 笔记.md\n---\n\n正文\n`;
     const { container } = render(<DocPropertyBar content={doc} mode="edit" />);
-    expect(container.querySelector(".dpb-a-title")!.textContent).toBe("笔记");
+    expect(container.querySelector(".dpb-b-title")!.textContent).toBe("文档属性");
+    expect(
+      container.querySelector('[data-key="title"] [data-testid="dpb-value"]')!
+        .textContent,
+    ).toBe("笔记");
   });
 });
 

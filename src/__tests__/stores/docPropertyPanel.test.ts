@@ -10,9 +10,9 @@ describe("docPropertyVariant 全局偏好状态机", () => {
     window.localStorage.removeItem("biaoyue.docPropertyVariant.explicit");
     useDocPropertyPanelStore.setState({
       preference: null,
-      fallback: "A",
+      fallback: "B",
       narrow: false,
-      variant: "A",
+      variant: "B",
       paletteRequest: null,
     });
   });
@@ -25,26 +25,28 @@ describe("docPropertyVariant 全局偏好状态机", () => {
     expect(normalizeDocPropertyVariant(undefined)).toBeNull();
   });
 
-  it("窄窗未手动选择时自动胶囊，宽窗回到配置默认", () => {
-    useDocPropertyPanelStore.getState().applyLoadedPreference(null, "A");
+  it("#2291：窄窗 / 宽窗生效形态恒为 B", () => {
+    useDocPropertyPanelStore.getState().applyLoadedPreference(null, "B");
     useDocPropertyPanelStore.getState().setNarrow(true);
     expect(useDocPropertyPanelStore.getState().variant).toBe("B");
     useDocPropertyPanelStore.getState().setNarrow(false);
-    expect(useDocPropertyPanelStore.getState().variant).toBe("A");
+    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
     expect(useDocPropertyPanelStore.getState().preference).toBeNull();
   });
 
-  it("手动切换后窄窗覆盖失效，且不因窗口变化回跳", () => {
+  it("#2291：手动切换后窄窗不再覆盖（形态恒 B）", () => {
     useDocPropertyPanelStore.getState().setVariant("A");
     useDocPropertyPanelStore.getState().setNarrow(true);
-    expect(useDocPropertyPanelStore.getState().variant).toBe("A");
+    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
     useDocPropertyPanelStore.getState().setNarrow(false);
-    expect(useDocPropertyPanelStore.getState().variant).toBe("A");
+    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
   });
 
-  it("配置加载：有偏好用偏好，无偏好回落 displayStyle 映射", () => {
+  it("#2291：配置加载保留偏好与默认字段，生效形态恒 B", () => {
     useDocPropertyPanelStore.getState().setVariant("A");
     useDocPropertyPanelStore.getState().applyLoadedPreference("B", "A");
+    expect(useDocPropertyPanelStore.getState().preference).toBe("B");
+    expect(useDocPropertyPanelStore.getState().fallback).toBe("A");
     expect(useDocPropertyPanelStore.getState().variant).toBe("B");
     useDocPropertyPanelStore.getState().applyLoadedPreference(null, "B");
     expect(useDocPropertyPanelStore.getState().variant).toBe("B");
@@ -54,7 +56,7 @@ describe("docPropertyVariant 全局偏好状态机", () => {
   it("#1147：无显式选择标记时，存储偏好不生效", () => {
     useDocPropertyPanelStore.getState().applyLoadedPreference("B", "A");
     expect(useDocPropertyPanelStore.getState().preference).toBeNull();
-    expect(useDocPropertyPanelStore.getState().variant).toBe("A");
+    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
     useDocPropertyPanelStore.getState().setNarrow(true);
     expect(useDocPropertyPanelStore.getState().variant).toBe("B");
     expect(useDocPropertyPanelStore.getState().preference).toBeNull();
@@ -64,17 +66,18 @@ describe("docPropertyVariant 全局偏好状态机", () => {
     useDocPropertyPanelStore.getState().toggleVariant();
     expect(hasExplicitDocPropertyChoice()).toBe(true);
     useDocPropertyPanelStore.getState().applyLoadedPreference("B", "A");
+    expect(useDocPropertyPanelStore.getState().preference).toBe("B");
     expect(useDocPropertyPanelStore.getState().variant).toBe("B");
   });
 
-  it("窄窗启动：配置回填不把胶囊形态拉回默认", () => {
+  it("#2291：窄窗启动配置回填后形态仍 B", () => {
     useDocPropertyPanelStore.getState().setNarrow(true);
     useDocPropertyPanelStore.getState().applyLoadedPreference(null, "A");
     expect(useDocPropertyPanelStore.getState().variant).toBe("B");
     expect(useDocPropertyPanelStore.getState().preference).toBeNull();
   });
 
-  it("非法形态值被拒绝且保持原状态", () => {
+  it("#2291：非法形态值被拒绝且保持原状态", () => {
     useDocPropertyPanelStore.getState().setVariant("B");
     useDocPropertyPanelStore.getState().setVariant("stacked" as unknown as "A");
     expect(useDocPropertyPanelStore.getState().variant).toBe("B");
@@ -105,12 +108,13 @@ describe("docPropertyVariant 全局偏好状态机", () => {
     expect(useDocPropertyPanelStore.getState().paletteRequest).toBeNull();
   });
 
-  it("toggle 在 A / B 间切换并写偏好", () => {
+  it("#2291：toggle 写偏好但生效形态恒 B", () => {
     const store = useDocPropertyPanelStore.getState();
     store.toggleVariant();
+    expect(useDocPropertyPanelStore.getState().preference).toBe("A");
     expect(useDocPropertyPanelStore.getState().variant).toBe("B");
-    expect(useDocPropertyPanelStore.getState().preference).toBe("B");
     useDocPropertyPanelStore.getState().toggleVariant();
-    expect(useDocPropertyPanelStore.getState().variant).toBe("A");
+    expect(useDocPropertyPanelStore.getState().preference).toBe("A");
+    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
   });
 });

@@ -18,7 +18,6 @@ import type { PreviewSettings } from "../lib/previewAnchor";
 import {
   applyPaneMode,
   applyPaneScale,
-  applyPropertyBarConfig,
   applyReaderSkin,
   applyTheme,
   reloadAppConfig,
@@ -29,7 +28,6 @@ import type {
   PropTemplateFieldConfig,
   PropertyBarConfig,
   PropertyBarDefaultMode,
-  PropertyBarDisplayStyle,
   SearchPanelConfig,
   SearchPanelDefaultPos,
   SystemFont,
@@ -219,11 +217,6 @@ const GRID_MODES = [
   { value: "hover", label: "悬停" },
   { value: "click", label: "点击" },
   { value: "off", label: "关闭" },
-] as const;
-
-const PROPERTY_BAR_STYLE_OPTIONS = [
-  { value: "list", label: "L 一行条" },
-  { value: "dual", label: "T 精排双列" },
 ] as const;
 
 const PROPERTY_BAR_DEFAULT_OPTIONS = [
@@ -746,8 +739,6 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     (s) => s.config.selectionToolbar ?? "capsule",
   );
   const propertyBar = useEditorStore((s) => s.config.propertyBar);
-  const propertyBarStyle: PropertyBarDisplayStyle =
-    propertyBar?.displayStyle ?? "list";
   const propertyBarPreview: PropertyBarDefaultMode =
     propertyBar?.displayDefault?.preview ?? "show";
   const propertyBarEdit: PropertyBarDefaultMode =
@@ -1065,7 +1056,8 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
 
   const updatePropertyBar = (patch: Partial<PropertyBarConfig>) => {
     const next: PropertyBarConfig = {
-      displayStyle: propertyBarStyle,
+      // displayStyle 为 legacy 字段：#2291 起不再驱动形态，仅原样持久化。
+      displayStyle: propertyBar?.displayStyle ?? "list",
       displayDefault: {
         preview: propertyBarPreview,
         edit: propertyBarEdit,
@@ -1074,11 +1066,6 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       ...patch,
     };
     setConfig({ propertyBar: next });
-    // 仅「显示样式」变更才切换形态（写显式偏好）；默认档/显隐变更不动形态，
-    // 否则改一个无关属性面板设置也会把显示样式落进全局偏好（#1147）。
-    if (patch.displayStyle !== undefined) {
-      applyPropertyBarConfig(next);
-    }
     void saveAppConfig();
   };
 
@@ -2043,37 +2030,9 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                   文档属性
                 </h2>
                 <p className="mb-3 text-xs text-[var(--app-text-3)]">
-                  属性面板的显示样式与默认显隐；新建文档默认为全局设置。
+                  属性面板的默认显隐；新建文档默认为全局设置。
                 </p>
                 <div className="space-y-3">
-                  <div>
-                    <p className="mb-1 text-xs text-[var(--app-text-3)]">
-                      显示样式
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {PROPERTY_BAR_STYLE_OPTIONS.map((option) => {
-                        const selected = propertyBarStyle === option.value;
-                        return (
-                          <button
-                            key={option.value}
-                            type="button"
-                            data-testid={`property-bar-style-${option.value}`}
-                            aria-pressed={selected}
-                            onClick={() =>
-                              updatePropertyBar({ displayStyle: option.value })
-                            }
-                            className={`rounded border px-3 py-1.5 text-sm ${
-                              selected
-                                ? "border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]"
-                                : "border-[var(--app-border)] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
-                            }`}
-                          >
-                            {option.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
                   <div>
                     <p className="mb-1 text-xs text-[var(--app-text-3)]">
                       预览态默认
