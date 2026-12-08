@@ -581,7 +581,10 @@
 .dpb-dates {
   display: inline-flex;
   align-items: center;
+  align-self: center;
   gap: var(--dpb-date-gap, 6px);
+  height: var(--dpb-footer-height);
+  line-height: 1;
   margin-left: auto;
   min-width: 0;
 }
@@ -602,7 +605,16 @@
 }
 
 .dpb-date {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  line-height: 1;
   white-space: nowrap;
+}
+
+.dpb-dates .dpb-lock {
+  align-self: center;
+  flex: 0 0 auto;
 }
 
 .dpb-variant-toggle {
