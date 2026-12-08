@@ -4379,13 +4379,15 @@ body.cm-table-bar-dragging * {
 .biaoyue-outline-button[data-pinned="true"],
 .biaoyue-outline-button[data-pinned="true"]:hover {
   background: var(--app-accent-soft);
-  border: 1px solid var(--app-border);
+  border: 1px solid var(--app-border-strong);
   color: var(--app-accent);
   opacity: 1;
 }
 
+/* 边框加深一档（outline-separation / 用户反馈）：未钉住与钉住态都收边，
+ * 与正文纸面（同为 --app-surface 底）拉开层次。钉住态只换色值，不再覆写宽度。 */
 .biaoyue-outline-panel[data-pinned="true"] {
-  border: 1px solid var(--app-border);
+  border-color: var(--app-border-strong);
 }
 
 .biaoyue-outline-panel {
@@ -4399,7 +4401,7 @@ body.cm-table-bar-dragging * {
   max-height: min(50vh, 420px);
   overflow: hidden;
   padding: var(--space-4) 0 6px;
-  border: 0;
+  border: 1px solid var(--app-border-strong);
   border-radius: var(--radius-8);
   background: var(--app-surface);
   /* 浮层档阴影（design-system §5）：与正文纸面 --app-shadow 分层（#2233 / D6）。 */
@@ -4452,7 +4454,8 @@ body.cm-table-bar-dragging * {
   padding-inline-end: 12px;
   border: 0;
   background: transparent;
-  color: inherit;
+  /* 内容色阶降一档（outline-separation）：条目退到正文之后，悬停/当前项再提亮 */
+  color: var(--app-text-3);
   font: inherit;
   text-align: left;
   cursor: pointer;

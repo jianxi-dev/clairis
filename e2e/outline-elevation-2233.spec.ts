@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
  *
  * 验收（票面 AC + E-10 浮层分层 scenario）：
  * - 浮层计算 `box-shadow` 严格等于 `--shadow-panel` 解析值，且不等于正文纸面阴影；
- * - 钉住态浮层 `border-width` = 1px，未钉住态 = 0px。
+ * - 钉住态与未钉住态浮层 `border-width` 均为 1px（outline-separation 起未钉住也收边）。
  *
  * 断言走真实 DOM 计算样式（QG-4 断言强度阶梯第 2 级「可见」+ 探针等值）。
  */
@@ -126,8 +126,8 @@ test.describe("大纲浮层 elevation（#2233 / E-10 浮层分层）", () => {
     // 分层：浮层阴影严格等于 §5 浮层档解析值，且不等于正文纸面阴影。
     expect(s.panelShadow).toBe(s.panelToken);
     expect(s.panelShadow).not.toBe(s.paperShadow);
-    // 未钉住态无边框。
-    expect(s.panelBorderWidth).toBe("0px");
+    // 未钉住态也有 1px 边框（outline-separation）。
+    expect(s.panelBorderWidth).toBe("1px");
 
     await shot(page, "01-unpinned");
   });
