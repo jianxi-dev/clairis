@@ -158,7 +158,9 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 **独立页签全屏**：独立视频页签的控制条 SHALL 提供全屏按钮，点击后 SHALL 进入全屏态。**宽度档（满页面宽度）SHALL 仅 MD 内嵌视频上下文提供**；本条款取代 batch20 C-6 delta 的「独立视频页签 SHALL NOT 显示『全屏』与『满页面宽度』图标；这两项能力 SHALL 仅在 MD 内嵌视频上下文提供」（该行自本 change 起 superseded）。
 
-**embedded 统一**：MD 内嵌视频与悬浮小窗 SHALL 统一挂 `VideoPlayer`（ArtPlayer）的 embedded 分支（`embedded=true`），共享菜单 / 全屏 / 播放列表 / 字幕 / 续播；生产 SHALL NOT 存在无 `embedded=true` 的 MD 内嵌挂载。悬浮小窗 SHALL 显示当前播放源并在当前播放位置续播，SHALL NOT 使用捕获 url 只取首帧。
+**embedded 统一**：MD 内嵌视频与悬浮小窗 SHALL 统一挂 `VideoPlayer`（ArtPlayer）的 embedded 分支（`embedded=true`），共享菜单 / 全屏 / 播放列表 / 字幕 / 续播；生产 SHALL NOT 存在无 `embedded=true` 的 MD 内嵌挂载。悬浮小窗 SHALL 显示当前播放源并在当前播放位置续播，SHALL NOT 使用捕获 url 只取首帧。**编辑态 MD 内嵌视频（含标注 / 表格单元格 / 分栏内的内嵌视频）SHALL 同样挂 embedded 分支**，与预览态共用同一控制条 / 快捷键 / 点击模型 / 续播；编辑态播放行为见 editing 域「编辑态媒体播放」条款。
+
+**在线 URL 约束**：http(s) 视频链接 SHALL 保持既有远程媒体 / iframe 链路（`classifyFileEmbed` 对远程视频扩展名返回 null，交既有远程渲染；非媒体扩展名走 iframe），SHALL NOT 改走 `media://` 或 ArtPlayer——远程源受防盗链与 referer 约束，无法走 Range 流式。本约束自本 change 起生效，作为「embedded 统一」的显式例外。
 
 二级菜单 SHALL 在 hover 时显示、移出 180ms 后隐藏，网页全屏态可用。截图 SHALL 写入剪贴板并在按钮上方提示。快捷键 SHALL 覆盖截图、画中画、画面、播放列表、循环、倍速、旋转、字幕、时间戳笔记、快捷键说明，并出现在总览「媒体」家族。
 

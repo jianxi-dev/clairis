@@ -28,8 +28,6 @@ Markdown 预览/编辑态与 HTML 预览中嵌入的视频 SHALL 正常显示并
 - **WHEN** 用户在编辑模式查看顶层视频块、标注 / 表格 / 分栏内的视频
 - **THEN** 这些视频 SHALL 显示与预览态同一 ArtPlayer 控制条，SHALL NOT 出现原生 `<video>` 控件
 
-## MODIFIED Requirements
-
 ### Requirement: A-13 悬浮预览的离开关闭与媒体渲染
 
 悬浮预览窗 SHALL 在指针离开窗口且未钉住、未拖动、未缩放时自动关闭；SHALL 在指针仍位于阅读空间触发条目上时保持打开。
