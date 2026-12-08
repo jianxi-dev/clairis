@@ -313,6 +313,8 @@ reading 域定义标月桌面端的核心阅读体验：文件打开后的可读
 
 HTML SHALL 以本地资源地址直接载入沙箱 iframe，并 SHALL 允许脚本执行与同源访问；SHALL NOT 使用内联文档字符串（`srcDoc`）承载整份文件，SHALL NOT 禁用脚本。HTML 中引用的外链样式与脚本 SHALL 按浏览器默认策略执行；SHALL NOT 显示源码文本。对于已保存的 HTML、图片、视频、音频、PDF 文件，预览 SHALL NOT 先经 IPC 读取完整内容再渲染；仅 Markdown、纯文本与代码类 SHALL 读取文本内容。
 
+**内嵌 MD 视频**：悬浮预览窗打开含内嵌视频的 Markdown 文档时，渲染出的媒体占位 SHALL 被 hydrate 为播放器（ArtPlayer），SHALL NOT 停留在占位 div；播放行为 SHALL 与主预览区一致。
+
 #### Scenario: 离开关闭
 
 - **WHEN** 悬浮预览未钉住，指针移出预览窗且不在触发条目上
@@ -342,6 +344,11 @@ HTML SHALL 以本地资源地址直接载入沙箱 iframe，并 SHALL 允许脚�
 
 - **WHEN** 用户预览一张图片或一个 HTML 文件
 - **THEN** 预览 SHALL NOT 先通过 IPC 读取完整文件内容；图片与 HTML SHALL 由渲染器直接加载
+
+#### Scenario: 内嵌 MD 视频可播放
+
+- **WHEN** 用户在悬浮预览窗打开含 `![alt](clip.mp4)` 的 Markdown 文档
+- **THEN** 视频占位 SHALL 被 hydrate 为 ArtPlayer 播放器，控制条可见且可播放，SHALL NOT 停留在占位 div
 
 ### Requirement: A-14 HTML 摘要文本化
 
@@ -592,6 +599,8 @@ Markdown 预览/编辑态与 HTML 预览中嵌入的视频 SHALL 正常显示并
 
 **首帧 poster**：未播放的视频块 SHALL 显示首帧 poster（取帧），SHALL NOT 呈现黑屏。取帧 SHALL 复用阅读空间卡片的做法（注册 `media://` → `preload` → `onLoadedMetadata` seek 取帧）；取帧失败 SHALL 回落到类型色占位而非黑屏。
 
+**编辑态与容器上下文**：编辑模式的 MD 视频块，以及标注 / 表格单元格 / 分栏内的内嵌视频，SHALL 与预览态内嵌视频共用同一播放器（ArtPlayer 的 `embedded` 分支），SHALL NOT 退化为原生 `<video>` 控件；控制条 / 快捷键 / 点击模型 SHALL 一致。编辑态与容器上下文的播放行为见 editing 域「编辑态媒体播放」条款。
+
 #### Scenario: 两处视频可播放
 
 - **WHEN** 用户打开含视频链接的 Markdown 与 HTML 文档
@@ -606,6 +615,11 @@ Markdown 预览/编辑态与 HTML 预览中嵌入的视频 SHALL 正常显示并
 
 - **WHEN** 用户打开含视频链接的文档且视频尚未播放
 - **THEN** 视频块 SHALL 显示首帧画面（poster 或取帧），SHALL NOT 为黑屏
+
+#### Scenario: 编辑态与容器同引擎
+
+- **WHEN** 用户在编辑模式查看顶层视频块、标注 / 表格 / 分栏内的视频
+- **THEN** 这些视频 SHALL 显示与预览态同一 ArtPlayer 控制条，SHALL NOT 出现原生 `<video>` 控件
 
 ### Requirement: 含图片文档可滚动回顶部
 

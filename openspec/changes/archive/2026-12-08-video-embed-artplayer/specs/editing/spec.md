@@ -56,6 +56,36 @@
 - **WHEN** 文档中有缩进嵌套列表
 - **THEN** 编辑态 SHALL 保持嵌套缩进与项目符号，不得把 `- ` 原样显示
 
+#### Scenario: 没有编辑器专属外壳
+
+- **WHEN** 用户进入编辑模式
+- **THEN** 编辑区不出现行号槽、折叠箭头与整行活动行高亮
+
+#### Scenario: 三类块边框与正文对齐
+
+- **WHEN** 文档同时含围栏代码块、引用块与 mermaid 块，用户进入编辑模式
+- **THEN** 三类块的左边界 x 与正文文本块左边界 x 差 SHALL 为 0，三者彼此左边界 x 差 SHALL 为 0
+
+#### Scenario: 表格不超正文纸宽
+
+- **WHEN** 文档含一个宽表格，用户进入编辑模式
+- **THEN** 表格渲染宽度 SHALL ≤ 正文纸宽（`.cm-table-wrap` 计算 `max-width` 生效），SHALL NOT 超出正文右缘
+
+#### Scenario: 有序列表与无序缩进一致
+
+- **WHEN** 文档含同级有序列表与无序列表，用户进入编辑模式
+- **THEN** 有序 marker 与无序 marker 的左缘 x 差 SHALL ≤ 2px，且与预览态左缘差 SHALL ≤ 2px
+
+#### Scenario: 引用块编辑态与预览态同缘
+
+- **WHEN** 文档含引用块，用户分别在编辑态与预览态测量其左右缘
+- **THEN** 编辑态引用块左缘 x 与预览态差 SHALL ≤ 2px，右缘 x 差 SHALL ≤ 2px
+
+#### Scenario: 代码块纵向内边距与预览统一
+
+- **WHEN** 文档含围栏代码块，用户分别在编辑态与预览态测量代码块上下内边距
+- **THEN** 两者差 SHALL ≤ 2px
+
 #### Scenario: 编辑态视频块与预览态同引擎
 
 - **WHEN** 用户打开含 `![alt](clip.mp4)` 的 Markdown 并进入编辑模式
@@ -66,7 +96,6 @@
 - **WHEN** 视频引用出现在标注、表格单元格或分栏内
 - **THEN** 编辑态该视频 SHALL 与顶层视频块共用同一播放器与控制条，SHALL NOT 退化为原生 `<video>`；容器媒体节点的 `data-media-src` SHALL 为 `media://`（由 `resolveEmbed` 的本地绝对路径重建，支持 Range 流式），SHALL NOT 用 `asset://`（不支持 Range）
 
-## NEW Requirements
 
 ### Requirement: 编辑态媒体播放
 
