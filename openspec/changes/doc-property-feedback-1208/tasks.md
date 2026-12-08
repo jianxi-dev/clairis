@@ -29,7 +29,7 @@
 
 ## 3. 日期/日期时间面板 v3
 
-- [ ] 3.1 日期面板删提示、内容宽、footer 按钮对齐首末列、间距减半、滚轮底与 footer 底齐、0↔max 连续循环无空白；用户可见结果：面板更窄更整体，滚轮端点不再出现空白停留。
+- [x] 3.1 日期面板删提示、内容宽、footer 按钮对齐首末列、间距减半、滚轮底与 footer 底齐、0↔max 连续循环无空白；用户可见结果：面板更窄更整体，滚轮端点不再出现空白停留。
   - `DocPropertyBar.tsx`：删除 `.dpb-dt-hint` 元素与 `hintActive`；footer 按钮顺序改「清除 | 今天」。
   - `doc-property.css`：`.dpb-dt-cal-col` 改内容宽；`.dpb-dt-main` gap 减半；滚轮高与 footer 底齐；footer 两列对齐首/末列。
   - `DocPropertyBar.tsx` 的 `TimeWheel`：端点克隆项回绕，`commitNearest` 映射真实值。

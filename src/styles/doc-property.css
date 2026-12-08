@@ -847,8 +847,8 @@
 
 .dpb-dt-main {
   display: flex;
-  align-items: flex-start;
-  gap: var(--dpb-cal-gap);
+  align-items: stretch;
+  gap: calc(var(--dpb-cal-gap) / 2);
 }
 
 .dpb-dt-cal-col {
@@ -856,7 +856,7 @@
   flex-direction: column;
   align-items: center;
   gap: var(--dpb-cal-gap);
-  width: var(--dpb-cal-width, 300px);
+  width: max-content;
 }
 
 /* 头部与月历网格同宽（7×cell + 6×2px 间隙），使 ‹ › 与首/末日期列对齐。 */
@@ -979,11 +979,12 @@
   gap: var(--space-4);
   width: var(--dpb-cal-wheels, 76px);
   flex: 0 0 auto;
+  align-items: stretch;
 }
 
 .dpb-dt-wheel {
   display: block;
-  height: calc(var(--dpb-cal-cell, 32px) * 7);
+  height: var(--dpb-cal-wheel-h);
   overflow-y: auto;
   scroll-snap-type: y mandatory;
   scrollbar-width: none;
@@ -1040,14 +1041,15 @@
 .dpb-dt-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--dpb-cal-gap);
+  width: calc(var(--dpb-cal-cell, 32px) * 7 + var(--dpb-cal-gap) * 1.5);
 }
 
 .dpb-dt-foot-btns {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--dpb-cal-gap);
+  width: 100%;
 }
 
 .dpb-dt-today {
@@ -1064,25 +1066,6 @@
 .dpb-dt-today:hover {
   color: var(--app-accent);
   border-color: var(--app-accent);
-}
-
-.dpb-dt-hint {
-  font-size: 11px;
-  color: var(--app-text-3);
-  text-align: right;
-  white-space: nowrap;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-
-/* 底部提示只在「点击外部保存」短语自身 hover / 获焦时显现；footer 其他区域不触发。 */
-.dpb-dt-hint-trigger {
-  border-radius: var(--radius-4);
-  cursor: default;
-}
-
-.dpb-dt-hint[data-active="true"] {
-  opacity: 1;
 }
 
 .dpb-switch {

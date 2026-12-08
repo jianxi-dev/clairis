@@ -83,6 +83,7 @@
   --dpb-cal-cell: 32px;
   --dpb-cal-nav: 28px;
   --dpb-cal-gap: 8px;
+  --dpb-cal-wheel-h: calc(var(--dpb-cal-cell, 32px) * 7 + 66px);
   /* 文档属性 footer 弱化与折叠条淡出（spec §7.2 / §7.6） */
   --dpb-meta-opacity: 0.72;
   --dpb-collapsed-opacity: 0;
