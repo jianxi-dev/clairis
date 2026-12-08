@@ -534,27 +534,47 @@ const tableFlush = ViewPlugin.fromClass(tableFlushGuard);
  */
 class editMediaSlotRegistrar {
   private timer = 0;
+  private observer: MutationObserver | null = null;
+  private destroyed = false;
 
   constructor(private readonly view: EditorView) {
     // 首帧：ViewPlugin.update 不在初始挂载时触发，装饰 DOM 落地后补一次扫描。
-    this.timer = window.setTimeout(() => {
+    // rAF 双帧等布局/装饰测量落定；单帧时 widget DOM 可能还没建好。
+    this.timer = requestAnimationFrame(() => {
       this.timer = 0;
-      syncEditMediaSlots(this.view.dom);
-    }, 0);
+      this.scan();
+    });
+    // 占位 DOM 可能晚于首帧宏任务落地（首帧后异步插入的 widget），且此后无
+    // docChanged / viewportChanged 事务——旧实现只扫一次即漏注册（#2322）。
+    // 观察 view.dom 子树新增的编辑态占位，出现即补注册。
+    if (typeof MutationObserver !== "undefined") {
+      this.observer = new MutationObserver(() => this.scan());
+      this.observer.observe(this.view.dom, { childList: true, subtree: true });
+    }
+  }
+
+  private scan(): void {
+    if (this.destroyed) return;
+    syncEditMediaSlots(this.view.dom);
   }
 
   update(u: ViewUpdate): void {
     if (!u.docChanged && !u.viewportChanged) return;
-    window.clearTimeout(this.timer);
+    cancelAnimationFrame(this.timer);
+    this.timer = 0;
     this.timer = window.setTimeout(() => {
       this.timer = 0;
-      syncEditMediaSlots(u.view.dom);
+      this.scan();
     }, 0);
   }
 
   destroy(): void {
+    this.destroyed = true;
+    cancelAnimationFrame(this.timer);
     window.clearTimeout(this.timer);
     this.timer = 0;
+    this.observer?.disconnect();
+    this.observer = null;
     syncEditMediaSlots(this.view.dom);
   }
 }

@@ -252,4 +252,32 @@ describe("容器 widget 内嵌视频接线（#2256）", () => {
       expect(seen.has(`pane-1@${src.slotKey}`)).toBe(true);
     }
   });
+
+  /**
+   * #2322 根因 2：占位 DOM 晚于首帧宏任务落地（首帧后异步插入的 widget），
+   * 且此后无 docChanged / viewportChanged 事务。旧实现只在 setTimeout(0) 扫
+   * 一次 → 该占位永不注册（编辑态选中框内空白）。注册层须由 MutationObserver
+   * 捕获新增占位并补注册。
+   */
+  it("首帧后异步插入的占位也会被注册（MutationObserver 兜底，#2322）", async () => {
+    view = makeView("第一行正文\n");
+    // 等首帧扫描（setTimeout(0) + rAF 双帧）跑完，此时文档无媒体占位。
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(
+      mediaPlayer.getState().sources.filter((s) => s.paneId === "pane-1"),
+    ).toHaveLength(0);
+
+    // 首帧之后异步插入一个媒体占位 widget（不派发任何 CM 事务）。
+    const late = renderBlockDom("![late](assets/late.mp4)", WIDGET_OPTIONS);
+    view.dom.appendChild(late);
+
+    // MutationObserver 回调是微任务：等它落地。
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const sources = mediaPlayer
+      .getState()
+      .sources.filter((s) => s.paneId === "pane-1");
+    expect(sources).toHaveLength(1);
+    expect(sources[0].slotKey).toBe("0");
+    expect(sources[0].url).toBe("media://localhost/tmp/assets/late.mp4");
+  });
 });
