@@ -56,9 +56,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("属性面板：编辑态渲染字段行，⌘⇧Y 隐藏并恢复", async ({ page }) => {
-  const a = page.locator('[data-testid="dpb-a"]');
+  const a = page.locator('[data-testid="dpb-b"]');
   await expect(a).toBeVisible();
-  await expect(a.locator('[data-testid="dpb-row"]')).toHaveCount(2);
+  await expect(a.locator('[data-testid="dpb-row"]')).toHaveCount(3);
 
   await page.keyboard.press("Meta+Shift+Y");
   await expect(a).toHaveCount(0);

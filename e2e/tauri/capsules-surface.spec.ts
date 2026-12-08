@@ -130,7 +130,7 @@ test.describe("胶囊面（capsules）", () => {
     const ids = await capsule
       .locator(".capsule-btn[data-action]")
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-action")));
-    expect(ids).toHaveLength(16);
+    expect(ids).toHaveLength(DEFAULT_CAPSULES.length);
     expect(ids).toEqual(DEFAULT_CAPSULES.map((i) => i.id));
     await shot(page, "04-fallback-default", "fallback");
   });

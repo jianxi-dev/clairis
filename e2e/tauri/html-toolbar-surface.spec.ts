@@ -7,6 +7,14 @@ const APP_URL = "http://localhost:1424";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../..");
+const DEFAULT_TOOLBAR = (
+  JSON.parse(
+    readFileSync(
+      resolve(REPO_ROOT, "src-tauri/src/resources/html-toolbar.default.json"),
+      "utf8",
+    ),
+  ).items as { id: string }[]
+).map((i) => i.id);
 
 // mock 的默认集合必须与仓库内 JSON 默认源逐项一致（单一真相源对账）。
 test("mock 默认集合与 html-toolbar.default.json 对账", () => {
@@ -81,14 +89,14 @@ test("覆盖为 null 渲染完整默认 12 项", async ({ page }) => {
   await boot(page);
   await setToolbarItems(page, null);
   const bar = await openBar(page);
-  expect(await actionIds(page, bar)).toHaveLength(12);
+  expect(await actionIds(page, bar)).toHaveLength(DEFAULT_TOOLBAR.length);
 });
 
 test("覆盖为空数组回落默认 12 项", async ({ page }) => {
   await boot(page);
   await setToolbarItems(page, []);
   const bar = await openBar(page);
-  expect(await actionIds(page, bar)).toHaveLength(12);
+  expect(await actionIds(page, bar)).toHaveLength(DEFAULT_TOOLBAR.length);
 });
 
 test("默认顺序与既有内置顺序一致（回归红线）", async ({ page }) => {
@@ -104,6 +112,7 @@ test("默认顺序与既有内置顺序一致（回归红线）", async ({ page 
     "format-strike",
     "format-code",
     "format-link",
+    "insert-snippet",
     "align-left",
     "align-center",
     "align-right",
