@@ -1920,7 +1920,7 @@ describe("DocPropertyBar 内联字段选择区（#2188）", () => {
       );
   });
 
-  it("点「添加字段」在卡片内渲染 14 项分组选择区，无锚定浮层", () => {
+  it("点「添加字段」在卡片内渲染 14 项平铺选择区，无锚定浮层", () => {
     const { container } = mountPicker();
     const picker = openPicker(container);
     expect(picker).not.toBeNull();
@@ -1931,7 +1931,7 @@ describe("DocPropertyBar 内联字段选择区（#2188）", () => {
     const groups = Array.from(
       picker.querySelectorAll(".dpb-picker-group-name"),
     ).map((el) => el.textContent);
-    expect(groups).toEqual(["基础", "选择", "链接与联系", "媒体", "兼容"]);
+    expect(groups).toEqual([]);
     expect(
       picker.querySelector('[data-testid="dpb-palette-close"]'),
     ).not.toBeNull();

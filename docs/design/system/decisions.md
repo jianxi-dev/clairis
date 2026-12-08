@@ -152,3 +152,4 @@ ledger: append-only
 | 缩略图尺寸条（#2167 修订） | — | 修订部件 | 「尺寸」文字换 14px 图标 `ThumbSizeOutlined`（方框 + 对角双箭头）；滑块默认 `opacity:0.2`、hover 尺寸条为 1（透明度挂滑块，过渡 150ms）；现行抽屉形态：`max-height:100%`、尺寸条固定底部 28px |
 | 缩略图尺寸条图标与宽度（#2169 修订） | — | 修订部件 | 图标由 `ThumbSizeOutlined`（方框 + 对角双箭头）改为 14px 面形放大镜 `SearchOutlined`（圆环 + 向右下手柄，与 `ui/icons` 的 search 同源）；滑块固定宽 100px（不再 `flex:1` 撑满），整条内容水平居中 |
 | 字段类型图标集（doc-property-field-types） | — | 新增部件 | 字段类型选择区 / 类型菜单 11 个图标 `calendar` / `fieldNumber` / `fieldSelect` / `fieldMultiselect` / `fieldCheckbox` / `fieldSwitch` / `fieldTags` / `fieldUrl` / `fieldPhone` / `fieldEmail` / `fieldList`；24×24 viewBox、描边 1.7、密集档 14px，经 `src/ui/icons.ts` 注册表渲染；文本 / 文件和媒体 / 日期时间复用既有 `text` / `file` / `clock`，不新增同义图标 |
+| 字段行密度（#2280） | 类型图标 18px、字段名/值 0.92em；A/B 一致，行高/列宽不回流 | 修订部件 | 2026-12-07 |

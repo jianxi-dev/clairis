@@ -59,7 +59,6 @@ import {
   PROP_FIELD_TYPES,
   PROP_FIELD_TYPE_IDS,
   propFieldIcon,
-  propFieldTypesByGroup,
 } from "../../lib/propFieldTypes";
 import {
   decodeFieldSelection,
@@ -306,7 +305,7 @@ const TYPE_LABEL = {
 
 /** 字段类型图标：注册表驱动（24×24 描边 1.7，密集档 14px，design-system §2.3）。 */
 function TypeIcon({ type }: { type: FrontmatterType }) {
-  return <Icon name={propFieldIcon(type)} size={14} className="dpb-ico-svg" />;
+  return <Icon name={propFieldIcon(type)} size={18} className="dpb-ico-svg" />;
 }
 
 interface TypeSelectorProps {
@@ -3240,6 +3239,7 @@ export default function DocPropertyBar({
   const [clipboard, setClipboard] =
     useState<DocPropertyClipboardPayload | null>(() => getFieldSelection());
   const [drop, setDrop] = useState<DropIndicator | null>(null);
+  const [dropSlotHot, setDropSlotHot] = useState(false);
   const [pendingRenameKey, setPendingRenameKeyState] = useState<string | null>(
     () => pendingRenameByDoc.get(docKey) ?? null,
   );
@@ -4108,18 +4108,31 @@ export default function DocPropertyBar({
         }
         started = true;
         suppressItemClick.current = true;
-        setPaletteOpen(false);
       }
-      inside = hitFieldArea(ev.clientX, ev.clientY);
-      over = inside ? computeDropIndex(ev.clientX, ev.clientY) : null;
+      const under = document.elementFromPoint(ev.clientX, ev.clientY);
+      const slot =
+        under && typeof under.closest === "function"
+          ? under.closest('[data-testid="dpb-drop-slot"]')
+          : null;
+      if (slot) {
+        inside = true;
+        over = fields.length;
+        setDropSlotHot(true);
+        setDrop(dropIndicatorFor(fields.length));
+      } else {
+        setDropSlotHot(false);
+        inside = hitFieldArea(ev.clientX, ev.clientY);
+        over = inside ? computeDropIndex(ev.clientX, ev.clientY) : null;
+        setDrop(over != null ? dropIndicatorFor(over) : null);
+      }
       setGhost({ type, x: ev.clientX, y: ev.clientY });
-      setDrop(over != null ? dropIndicatorFor(over) : null);
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       setGhost(null);
       setDrop(null);
+      setDropSlotHot(false);
       if (!started) return;
       if (inside && over != null) insertField(type, over);
       window.setTimeout(() => {
@@ -4130,7 +4143,7 @@ export default function DocPropertyBar({
     window.addEventListener("pointerup", onUp);
   };
 
-  const pickerGroups = paletteOpen ? propFieldTypesByGroup() : [];
+  const pickerTypes = paletteOpen ? PROP_FIELD_TYPES : [];
 
   const paletteBlock =
     paletteOpen && editable ? (
@@ -4155,37 +4168,43 @@ export default function DocPropertyBar({
           </button>
         </div>
         <div className="dpb-picker-body">
-          {pickerGroups.map((g) => (
-            <div className="dpb-picker-group" key={g.group}>
-              <span className="dpb-picker-group-name">{g.group}</span>
-              <div className="dpb-picker-items">
-                {g.types.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className="dpb-picker-item"
-                    data-testid="dpb-palette-item"
-                    data-type={t.id}
-                    title={t.label}
-                    onPointerDown={(e) => onPaletteItemPointerDown(e, t.id)}
-                    onClick={() => {
-                      if (suppressItemClick.current) {
-                        suppressItemClick.current = false;
-                        return;
-                      }
-                      insertField(t.id);
-                    }}
-                  >
-                    <span className="dpb-picker-ico">
-                      <TypeIcon type={t.id} />
-                    </span>
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
+          <div className="dpb-picker-items">
+            {pickerTypes.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className="dpb-picker-item"
+                data-testid="dpb-palette-item"
+                data-type={t.id}
+                title={t.label}
+                onPointerDown={(e) => onPaletteItemPointerDown(e, t.id)}
+                onClick={() => {
+                  if (suppressItemClick.current) {
+                    suppressItemClick.current = false;
+                    return;
+                  }
+                  insertField(t.id);
+                }}
+              >
+                <span className="dpb-picker-ico">
+                  <TypeIcon type={t.id} />
+                </span>
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
+      </div>
+    ) : null;
+
+  const dropSlot =
+    paletteOpen && editable ? (
+      <div
+        className={`dpb-drop-slot${dropSlotHot ? " dpb-drop-slot-hot" : ""}`}
+        data-testid="dpb-drop-slot"
+      >
+        <Icon name="plus" size={14} />
+        拖入此处添加字段
       </div>
     ) : null;
 
@@ -4431,6 +4450,7 @@ export default function DocPropertyBar({
                 </div>
               );
             })}
+            {dropSlot}
             {managedDatesView && (
               <div className="dpb-b-foot" data-testid="dpb-foot">
                 {managedDatesView}
@@ -4622,6 +4642,7 @@ export default function DocPropertyBar({
               </span>
             )}
           </div>
+          {dropSlot}
         </>
       )}
       {!collapsed && managedDatesView && (
