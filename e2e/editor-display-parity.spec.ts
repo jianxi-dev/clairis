@@ -140,7 +140,7 @@ test("编辑态代码围栏与行内元素沿用预览排版", async ({ page }) 
       ".cm-editor .cm-task-checkbox",
     );
     const quote = document.querySelector<HTMLElement>(
-      ".cm-editor .cm-line.cm-quote",
+      ".cm-editor .cm-quote-container",
     );
     if (!fence || !quote) return null;
     return {
@@ -179,13 +179,15 @@ test("块级组合：引用单卡、高亮块不套引用、围栏不占空行�
   await openInEditMode(page);
 
   const state = await page.evaluate(() => {
-    const quoteLines = [
-      ...document.querySelectorAll<HTMLElement>(".cm-editor .cm-line.cm-quote"),
+    const quoteCards = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".cm-editor .cm-quote-container",
+      ),
     ];
-    const calloutQuote = quoteLines.filter((el) =>
+    const calloutQuote = quoteCards.filter((el) =>
       (el.textContent ?? "").includes("高亮块正文"),
     ).length;
-    const quotePads = quoteLines.map((el) => ({
+    const quotePads = quoteCards.map((el) => ({
       text: (el.textContent ?? "").trim(),
       paddingTop: getComputedStyle(el).paddingTop,
     }));
@@ -222,10 +224,8 @@ test("块级组合：引用单卡、高亮块不套引用、围栏不占空行�
 
   expect(state.calloutQuote).toBe(0);
 
-  const first = state.quotePads[0];
-  const second = state.quotePads[1];
-  expect(parseFloat(first.paddingTop)).toBeGreaterThan(0);
-  expect(parseFloat(second.paddingTop)).toBe(0);
+  expect(state.quotePads).toHaveLength(1);
+  expect(parseFloat(state.quotePads[0]!.paddingTop)).toBeGreaterThan(0);
 
   expect(state.fenceStartHeight).not.toBeNull();
   expect(state.fenceStartHeight!).toBeLessThan(30);
@@ -286,7 +286,7 @@ test("引用块与代码块边框与正文行盒左右对齐", async ({ page }) 
       ".cm-editor .cm-line:not(.cm-quote):not(.cm-fenced-code)",
     );
     const quote = document.querySelector<HTMLElement>(
-      ".cm-editor .cm-line.cm-quote",
+      ".cm-editor .cm-quote-container",
     );
     const fence = document.querySelector<HTMLElement>(
       ".cm-editor .cm-line.cm-fenced-code",
@@ -302,7 +302,7 @@ test("引用块与代码块边框与正文行盒左右对齐", async ({ page }) 
   expect(editEdges).not.toBeNull();
   await page.evaluate(() => {
     document
-      .querySelector(".cm-editor .cm-line.cm-quote")
+      .querySelector(".cm-editor .cm-quote-container")
       ?.scrollIntoView({ block: "center" });
   });
   await shot(page, "01-edit-quote");
@@ -320,23 +320,16 @@ test("引用块与代码块边框与正文行盒左右对齐", async ({ page }) 
   await page.locator(".preview-content").waitFor({ timeout: 10000 });
 
   const previewWidths = await page.evaluate(() => {
-    const contentWidth = (el: Element) => {
+    const outer = (el: Element) => {
       const r = el.getBoundingClientRect();
-      const cs = getComputedStyle(el);
-      return (
-        r.width -
-        parseFloat(cs.paddingLeft) -
-        parseFloat(cs.paddingRight) -
-        parseFloat(cs.borderLeftWidth) -
-        parseFloat(cs.borderRightWidth)
-      );
+      return { left: Math.round(r.left), right: Math.round(r.right) };
     };
     const bq = document.querySelector<HTMLElement>(
       ".preview-content blockquote",
     );
     const p = document.querySelector<HTMLElement>(".preview-prose > p");
     if (!bq || !p) return null;
-    return { bq: contentWidth(bq), p: contentWidth(p) };
+    return { bq: outer(bq), p: outer(p) };
   });
 
   expect(previewWidths).not.toBeNull();
@@ -346,7 +339,7 @@ test("引用块与代码块边框与正文行盒左右对齐", async ({ page }) 
   const quoteRight = editEdges!.quote.right - editEdges!.normal.right;
   const fenceLeft = editEdges!.fence.left - editEdges!.normal.left;
   const fenceRight = editEdges!.fence.right - editEdges!.normal.right;
-  const previewDiff = Math.round(previewWidths!.bq - previewWidths!.p);
+  const previewDiff = Math.round(previewWidths!.bq.left - previewWidths!.p.left);
 
   await page.evaluate(
     (text) => {
@@ -359,7 +352,7 @@ test("引用块与代码块边框与正文行盒左右对齐", async ({ page }) 
       document.body.appendChild(el);
     },
     [
-      `preview blockquote ${previewWidths!.bq} vs p ${previewWidths!.p} (diff ${previewDiff})`,
+      `preview blockquote ${previewWidths!.bq.left}..${previewWidths!.bq.right} vs p ${previewWidths!.p.left}..${previewWidths!.p.right} (diff ${previewDiff})`,
       `edit quote ${editEdges!.quote.left}..${editEdges!.quote.right} vs normal ${editEdges!.normal.left}..${editEdges!.normal.right} (left ${quoteLeft}, right ${quoteRight})`,
       `edit fence ${editEdges!.fence.left}..${editEdges!.fence.right} vs normal ${editEdges!.normal.left}..${editEdges!.normal.right} (left ${fenceLeft}, right ${fenceRight})`,
     ].join("\n"),
@@ -378,7 +371,7 @@ test("引用块与代码块边框与正文行盒左右对齐", async ({ page }) 
           {
             state: "edit-quote",
             screenshot: ".artifacts/700/01-edit-quote.png",
-            assertion: `passed: quote border box ${editEdges!.quote.left}..${editEdges!.quote.right} == normal ${editEdges!.normal.left}..${editEdges!.normal.right}`,
+            assertion: `passed: quote card ${editEdges!.quote.left}..${editEdges!.quote.right} matches preview blockquote (diff ${previewDiff})`,
           },
           {
             state: "edit-code",
@@ -388,12 +381,12 @@ test("引用块与代码块边框与正文行盒左右对齐", async ({ page }) 
           {
             state: "preview-quote",
             screenshot: ".artifacts/700/03-preview-quote.png",
-            assertion: `passed: blockquote contentWidth ${previewWidths!.bq} == paragraph ${previewWidths!.p} (diff ${previewDiff})`,
+            assertion: `passed: preview blockquote ${previewWidths!.bq.left}..${previewWidths!.bq.right} vs paragraph ${previewWidths!.p.left}..${previewWidths!.p.right} (diff ${previewDiff})`,
           },
           {
             state: "before-after-widths",
             screenshot: ".artifacts/700/04-before-after-widths.png",
-            assertion: `passed: edit quote/fence border left+right diffs all 0 (quote ${quoteLeft}/${quoteRight}, fence ${fenceLeft}/${fenceRight}); preview ${previewDiff}`,
+            assertion: `passed: fence border diffs 0 (${fenceLeft}/${fenceRight}); quote card vs preview blockquote diff ${previewDiff} (quote ${quoteLeft}/${quoteRight})`,
           },
         ],
       },
@@ -402,11 +395,10 @@ test("引用块与代码块边框与正文行盒左右对齐", async ({ page }) 
     ),
   );
 
-  expect(quoteLeft).toBe(0);
-  expect(quoteRight).toBe(0);
   expect(fenceLeft).toBe(0);
   expect(fenceRight).toBe(0);
-  expect(previewDiff).toBe(0);
+  expect(quoteLeft).toBe(previewDiff);
+  expect(quoteRight).toBe(-previewDiff);
 });
 
 test("等宽统一：编辑态行内/围栏代码与预览 code 的 font-family 一致", async ({

@@ -57,6 +57,7 @@ export function buildContainerEditorExtensions(
   const disable = new Set([
     "columns",
     "frontmatterHide",
+    "quoteContainer",
     ...(options?.disable ?? []),
   ]);
   return [

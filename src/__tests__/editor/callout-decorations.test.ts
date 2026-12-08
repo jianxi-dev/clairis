@@ -119,8 +119,8 @@ describe("editorDecorations 高亮块支持", () => {
       placeCursor(view.state.doc.length);
 
       expect(view.dom.querySelector(".cm-callout")).toBeNull();
-      // 回落到普通引用块。
-      expect(view.dom.querySelector(".cm-quote")).not.toBeNull();
+      // 回落到普通引用卡片。
+      expect(view.dom.querySelector(".cm-quote-container")).not.toBeNull();
     });
   });
 

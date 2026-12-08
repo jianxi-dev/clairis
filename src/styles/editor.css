@@ -696,57 +696,115 @@ body {
   color: var(--app-text-3);
 }
 
-/* 引用 —— 与 reader.css 的 blockquote 同一配方：左竖线 + 底色 + 右侧圆角。
- * 连续 `>` 行是一张卡片：纵向内边距只给首/末行，中间行只留左右内边距。 */
-.cm-line.cm-quote {
-  /* 卡片外沿与正文行盒同宽（E-8 / A6），三者边框彼此一致。 */
-  max-width: calc(var(--type-measure, 1080px) + 2em + 2px);
-  border-inline-start: 2px solid var(--reader-accent);
-  padding-inline: 1em;
-  padding-block: 0;
-  margin-block: 0;
-  line-height: 1.7em;
+/* 引用卡片（#2275）：整块 `>` 行被替换成一张容器卡片，外观与 reader.css 的
+ * blockquote 同一配方（左竖线 + 底色 + 右侧圆角）。卡片外沿与正文行盒同宽，
+ * 左右缘与预览态对齐（E-8）。 */
+.cm-content .cm-quote-container {
+  --quote-border-w: 2px;
+  max-width: calc(var(--type-measure, 1080px) + 2em + var(--quote-border-w));
+  margin-inline: auto;
+  margin-block: 0.4em 0;
+  border-inline-start: var(--quote-border-w) solid var(--reader-accent);
+  border-start-end-radius: var(--app-radius);
+  border-end-end-radius: var(--app-radius);
+  padding: 0.7em 1em;
   color: var(--app-text-2);
   background: var(--reader-accent-soft);
 }
 
-.cm-line:not(.cm-quote) + .cm-line.cm-quote,
-.cm-content > .cm-line.cm-quote:first-child {
-  padding-block-start: 0.7em;
-  border-start-end-radius: var(--app-radius);
-}
-
-.cm-line.cm-quote:not(:has(+ .cm-line.cm-quote)) {
-  padding-block-end: 0.7em;
-  border-end-end-radius: var(--app-radius);
-}
-
-/* Tab 缩进（#918）：行装饰带 data-quote-indent="0..3"（前导空格数）。
- * 左侧竖线随层级右移，右侧与正文严格对齐——用 margin+max-width 同步收放，
- * 不能只加 padding（padding 只在边框内侧，推不动竖线，也会让右缘溢出）。
- * 0 档走基础规则（居中 1080），此处只定义 1-3 档；每档 0.25em ≈ 一个空格宽。 */
-.cm-line.cm-quote[data-quote-indent="1"] {
+/* Tab 缩进（#918）：卡片带 data-quote-indent="0..3"（前导空格数）。
+ * 缩进档左缘右移 n 个空格宽（0.25em ≈ 一个空格），右缘保持与正文行盒右缘
+ * 对齐——左右 margin 同步收放，max-width 取卡片完整外沿宽（含内边距）。
+ * 左侧竖线随层级右移，右侧与正文严格对齐——用 margin+max-width 同步收放。 */
+/* 缩进档：左缘右移 n 个空格宽（0.25em ≈ 一个空格），右缘保持与正文行盒右缘
+ * 对齐——左右 margin 同步收放，max-width 取卡片完整外沿宽（含内边距）。 */
+/* 缩进档：左缘右移 n 个空格宽（0.25em ≈ 一个空格），右缘保持与正文行盒右缘
+ * 对齐——左右 margin 同步收放，max-width 取卡片完整外沿宽（含内边距）。 */
+/* 缩进档：左缘右移 n 个空格宽（0.25em ≈ 一个空格），右缘保持与正文行盒右缘
+ * 对齐——左右 margin 同步收放，max-width 取卡片完整外沿宽（含内边距）。 */
+/* 缩进档：左缘右移 n 个空格宽（0.25em ≈ 一个空格），右缘保持与正文行盒右缘
+ * 对齐——左右 margin 同步收放，max-width 取卡片完整外沿宽（含内边距）。 */
+/* Tab 缩进（#918）：卡片带 data-quote-indent="0..3"（前导空格数）。
+ * 左侧竖线随层级右移，右侧保持卡片 0 档右缘——margin-inline-start 右移、
+ * max-width 减同量（卡片宽度收窄，右缘不动）。与行装饰版同构。 */
+.cm-content .cm-quote-container[data-quote-indent="1"] {
   margin-inline-start: calc(
     (100% - min(100%, var(--type-measure, 1080px))) / 2 + 0.25em
   );
-  max-width: calc(min(100%, var(--type-measure, 1080px)) - 0.25em);
+  max-width: calc(var(--type-measure, 1080px) + 2em + var(--quote-border-w) - 0.5em);
 }
 
-.cm-line.cm-quote[data-quote-indent="2"] {
+.cm-content .cm-quote-container[data-quote-indent="2"] {
   margin-inline-start: calc(
     (100% - min(100%, var(--type-measure, 1080px))) / 2 + 0.5em
   );
-  max-width: calc(min(100%, var(--type-measure, 1080px)) - 0.5em);
+  max-width: calc(var(--type-measure, 1080px) + 2em + var(--quote-border-w) - 1.5em);
 }
 
-.cm-line.cm-quote[data-quote-indent="3"] {
+.cm-content .cm-quote-container[data-quote-indent="3"] {
   margin-inline-start: calc(
     (100% - min(100%, var(--type-measure, 1080px))) / 2 + 0.75em
   );
-  max-width: calc(min(100%, var(--type-measure, 1080px)) - 0.75em);
+  max-width: calc(var(--type-measure, 1080px) + 2em + var(--quote-border-w) - 1.5em);
 }
 
-/* 活跃引用块：低透明度显示 `> ` 前缀 */
+/* 卡片内容区：块级渲染结果（代码卡片 / 表格 / 列表 / 媒体）在此排版。 */
+.cm-content .cm-quote-body {
+  font-size: 0.92em;
+  line-height: 1.7em;
+}
+
+/* 引用内的宽内容（表格 / 代码卡片）走满卡片内宽，不再受正文行盒约束。 */
+.cm-content .cm-quote-body .cm-table-wrap {
+  max-width: 100%;
+  margin-inline: 0;
+}
+
+/* 引用内代码卡片的语言标签：与顶层围栏代码块同一样式（`.cm-rendered-md .code-lang`
+ * 的 display:none 作用域不含 `cm-fenced-code-language`）。 */
+.cm-content .cm-quote-body .cm-fenced-code-language {
+  display: inline-block;
+  float: right;
+}
+
+/* 就地编辑器的稳定包裹层（`.cm-quote-container > .cm-quote-editor > .cm-editor`）。 */
+.cm-content .cm-quote-editor {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin-top: 0.35em;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.92em;
+}
+
+.cm-content .cm-quote-editor .cm-editor,
+.cm-content .cm-quote-editor .cm-editor.cm-focused {
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  outline: none !important;
+}
+
+.cm-content .cm-quote-editor .cm-scroller {
+  overflow: hidden;
+  background: transparent;
+}
+
+.cm-content .cm-quote-editor .cm-content {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  box-shadow: none;
+  outline: none !important;
+}
+
+/* 活跃引用块：低透明度显示 `> ` 前缀（行装饰路径保留，供 block-dom 内容区复用） */
 .cm-quote-marker-active {
   color: var(--app-text-3);
   opacity: 0.4;

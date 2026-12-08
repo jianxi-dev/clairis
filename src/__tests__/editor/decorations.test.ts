@@ -255,31 +255,17 @@ describe("editorDecorations", () => {
   // --- 引用 ---
 
   describe("quote decoration", () => {
-    it("hides `> ` and applies the quote class", () => {
-      // 光标放在引用块外的段落上：光标停在块首时 CM6 会保留一个 widget buffer
-      // 承载光标，替换装饰因此让位。
+    it("renders a quote container card without the `> ` marker", () => {
       view = createEditor("> quoted text\n\nParagraph");
       placeCursor(17);
 
-      expect(view.dom.querySelector(".cm-quote")).not.toBeNull();
-      expect(view.dom.querySelector(".cm-quote-marker-active")).toBeNull();
+      expect(view.dom.querySelector(".cm-quote-container")).not.toBeNull();
       expect(view.dom.querySelector(".cm-content")?.textContent).not.toContain(
         "> ",
       );
     });
 
-    it("shows the raw `> ` when the cursor enters the quote line", () => {
-      view = createEditor("> quoted text");
-      placeCursor(1);
-
-      expect(view.dom.querySelector(".cm-quote")).not.toBeNull();
-      expect(view.dom.querySelector(".cm-quote-marker-active")).not.toBeNull();
-      expect(view.dom.querySelector(".cm-content")?.textContent).toContain(
-        "> ",
-      );
-    });
-
-    it("preserves the document value", () => {
+    it("keeps the document value unchanged", () => {
       view = createEditor("> quoted text");
       expect(view.state.doc.toString()).toBe("> quoted text");
     });
@@ -333,13 +319,13 @@ describe("editorDecorations", () => {
       expect(view.dom.querySelector(".cm-heading-marker")).not.toBeNull();
     });
 
-    it("restores the hidden `> ` after the cursor leaves the quote", () => {
+    it("keeps the quote card rendered after the cursor leaves the quote", () => {
       view = createEditor("> quoted text\n\nParagraph");
       placeCursor(1);
-      expect(view.dom.querySelector(".cm-quote-marker-active")).not.toBeNull();
+      expect(view.dom.querySelector(".cm-quote-container")).not.toBeNull();
 
       placeCursor(17);
-      expect(view.dom.querySelector(".cm-quote-marker-active")).toBeNull();
+      expect(view.dom.querySelector(".cm-quote-container")).not.toBeNull();
       expect(view.dom.querySelector(".cm-content")?.textContent).not.toContain(
         "> ",
       );

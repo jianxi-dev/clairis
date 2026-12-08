@@ -101,7 +101,7 @@ interface CellSpan {
 /** GFM 分隔行对齐：`:---` 左、`:---:` 中、`---:` 右、`---` 缺省。 */
 export type Align = "left" | "center" | "right";
 
-interface TableBlock {
+export interface TableBlock {
   index: number;
   from: number;
   to: number;
@@ -251,7 +251,7 @@ function formatTableWidths(widths: number[]): string {
   return `<!-- table-widths: ${widths.join(",")} -->`;
 }
 
-function findTables(
+export function findTables(
   text: string,
   activity: CellActivity = { from: -1, to: -1, active: false },
   hits: { from: number; to: number }[] = [],
@@ -653,7 +653,7 @@ export function distributeColumnWidths(weights: number[]): number[] {
   return pct;
 }
 
-function buildTableMarkdown(
+export function buildTableMarkdown(
   header: string[],
   rows: string[][],
   widths?: number[],
@@ -1788,7 +1788,7 @@ function installTablePointer(view: EditorView): void {
   });
 }
 
-class TableWidget extends WidgetType {
+export class TableWidget extends WidgetType {
   header: string[];
   rows: string[][];
   cells: CellSpan[];
@@ -1833,7 +1833,7 @@ class TableWidget extends WidgetType {
     return this.rows[row]?.[col] ?? "";
   }
 
-  private rewrite(
+  protected rewrite(
     view: EditorView,
     block: TableBlock,
     header: string[],
@@ -3654,4 +3654,34 @@ export function createTableDecorations(
 /** 供预览态复用：按文档顺序返回每张表的列宽（注释优先，缺失回退内容估算）。 */
 export function tableWidthsFromMarkdown(text: string): number[][] {
   return findTables(text).map((table) => table.widths);
+}
+
+/**
+ * 引用容器内的表格 widget：复用 `TableWidget` 的单元格编辑 / 工具条 / 列宽拖拽，
+ * 只把「写回文档」换成回调（引用内容里的表格写回整块引用源码）。
+ */
+export class QuoteTableWidget extends TableWidget {
+  constructor(
+    block: TableBlock,
+    options: EditorDecorationsOptions | undefined,
+    private readonly onRewrite: (
+      header: string[],
+      rows: string[][],
+      widths?: number[],
+      aligns?: (Align | null)[],
+    ) => void,
+  ) {
+    super(block, options);
+  }
+
+  override rewrite(
+    _view: EditorView,
+    _block: TableBlock,
+    header: string[],
+    rows: string[][],
+    widths?: number[],
+    aligns?: (Align | null)[],
+  ): void {
+    this.onRewrite(header, rows, widths, aligns);
+  }
 }
