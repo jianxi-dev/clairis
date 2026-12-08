@@ -6038,6 +6038,38 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
   await dpbRecord(page, "2297", "03-picker-radius-height");
 });
 
+test("#2300 footer 托管日期垂直居中且保持右对齐", async ({ page }) => {
+  const doc = `---\ntitle: 页脚\ncreated: 2026-11-14\nupdated: 2026-11-15\n---\n\n# 正文\n`;
+  await openDoc(page, doc, "/Users/test/2300-footer.md");
+  await setMode(page, "edit");
+  const foot = panel(page, "B").locator('[data-testid="dpb-foot"]');
+  const dates = foot.locator('[data-testid="dpb-managed-dates"]');
+  const fb = (await foot.boundingBox())!;
+  const db = (await dates.boundingBox())!;
+  expect(Math.abs(fb.y + fb.height / 2 - (db.y + db.height / 2))).toBeLessThanOrEqual(1);
+  expect(Math.abs(db.x + db.width - (fb.x + fb.width))).toBeLessThanOrEqual(1);
+  await expect(foot.locator('[data-testid="dpb-count"]')).toHaveCount(0);
+  await expect(foot.locator("input")).toHaveCount(0);
+  await expect(foot.locator(".dpb-lock")).toHaveCount(1);
+  await dpbRecord(page, "2300", "01-edit-centered-right");
+
+  await foot.hover();
+  await expect.poll(async () => Number(await foot.evaluate((el) => getComputedStyle(el).opacity))).toBe(1);
+  await dpbRecord(page, "2300", "02-hover-opacity");
+
+  await setMode(page, "preview");
+  const pfoot = panel(page, "B").locator('[data-testid="dpb-foot"]');
+  const pdates = pfoot.locator('[data-testid="dpb-managed-dates"]');
+  const pfb = (await pfoot.boundingBox())!;
+  const pdb = (await pdates.boundingBox())!;
+  expect(Math.abs(pfb.y + pfb.height / 2 - (pdb.y + pdb.height / 2))).toBeLessThanOrEqual(1);
+  expect(Math.abs(pdb.x + pdb.width - (pfb.x + pfb.width))).toBeLessThanOrEqual(1);
+  await dpbRecord(page, "2300", "03-preview-centered-right");
+  await expect(pfoot.locator('[data-testid="dpb-count"]')).toHaveCount(0);
+  await expect(pfoot.locator(".dpb-lock")).toHaveCount(1);
+  await dpbRecord(page, "2300", "04-preview-no-count-lock");
+});
+
 test("#2298 预览态多选为只读彩色胶囊，无 ×/拖动，空值空白", async ({
   page,
 }) => {

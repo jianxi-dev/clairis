@@ -97,7 +97,7 @@
 
 ## 10. footer 垂直居中
 
-- [ ] 10.1 footer 创建/修改日期保持右对齐且垂直居中；用户可见结果：日期不再贴上缘或下缘。
+- [x] 10.1 footer 创建/修改日期保持右对齐且垂直居中；用户可见结果：日期不再贴上缘或下缘。
   - `doc-property.css`：`.dpb-dates` / `.dpb-date` / `.dpb-lock` 垂直居中修正（`align-self: center` + `line-height` 对齐 footer 行高）。
   - 验收：e2e 锁「footer 内容盒中心与日期盒中心差 ≤1px」。
   - **接线归属**: 本票自身即接线（样式）。
