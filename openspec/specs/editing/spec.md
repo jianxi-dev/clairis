@@ -357,7 +357,7 @@ editing 域定义标月桌面端的基础编辑能力：阅读/源码模式切�
 
 ### Requirement: E-10 编辑器大纲浮层
 
-编辑模式与预览模式 SHALL 在内容区右上角提供大纲入口；入口按钮的右缘 SHALL 与栏目头右侧操作区的右缘对齐（误差 ≤1px）。大纲入口按钮 SHALL 为 28×28 的方形圆角图形：未钉住态 SHALL NOT 绘制边框（计算 `border-width` 为 0），背景透明；钉住态 SHALL 显示 1px 细边框与强调色系背景。悬停 SHALL 展开浮层，点击按钮 SHALL 钉住，Esc 与点击浮层外部 SHALL 收起。浮层未钉住时 SHALL NOT 绘制边框；钉住态 SHALL 绘制 1px 细边框。浮层 SHALL 列出当前页签文档的全部 ATX 标题（`#`–`######`），SHALL 跳过围栏代码块（``` 与 ~~~，含未闭合围栏）内的行，并按层级缩进显示。文档不含任何 ATX 标题时 SHALL NOT 渲染大纲入口。
+编辑模式与预览模式 SHALL 在内容区右上角提供大纲入口；入口按钮的右缘 SHALL 与栏目头右侧操作区的右缘对齐（误差 ≤1px）。大纲入口按钮 SHALL 为 28×28 的方形圆角图形：未钉住态 SHALL NOT 绘制边框（计算 `border-width` 为 0），背景透明；钉住态 SHALL 显示 1px 细边框与强调色系背景。悬停 SHALL 展开浮层，点击按钮 SHALL 钉住，Esc 与点击浮层外部 SHALL 收起。浮层未钉住与钉住态 SHALL 均绘制 1px `--app-border-strong` 边框，使浮层在视觉上与正文纸面区分。浮层 SHALL 列出当前页签文档的全部 ATX 标题（`#`–`######`），SHALL 跳过围栏代码块（``` 与 ~~~，含未闭合围栏）内的行，并按层级缩进显示。文档不含任何 ATX 标题时 SHALL NOT 渲染大纲入口。
 
 **层级标识**：每个大纲项 SHALL 持有层级标识节点（`H{n}` 徽标）；标识默认隐藏，仅鼠标悬入的那一项 SHALL 显示其标识，其余项标识 SHALL 保持隐藏。标识颜色 SHALL 取比次级文字色更浅一档的语义色（`docs/design/system/spec.md` §6），SHALL NOT 与标题文字抢眼。**拖动大纲条目时 SHALL 渲染插入位置指示条**（落点指示条，随指针位置实时移动，松手后消失），SHALL NOT 只渲染 ghost / 占位轨迹；松手后正文顺序 SHALL 按新大纲顺序同步（编辑/预览均生效），SHALL NOT 只改显示顺序而正文不动。点击大纲项 SHALL 把内容区滚动到对应标题：编辑/源码模式按文档行号定位并置于视口顶部，预览模式按标题元素滚到容器顶部。切换页签或编辑模式后，浮层 SHALL 只反映当前页签的标题。
 
@@ -369,22 +369,34 @@ editing 域定义标月桌面端的基础编辑能力：阅读/源码模式切�
 
 **指示条缩放**：拖动条目时，插入位置指示条相对列表内容盒的偏移 SHALL 按关爱缩放（`panelZoom`）换算后再落地，使指示条 SHALL 贴住指针所指条目、与 ghost 保持恒定间距；SHALL NOT 因缩放 ≠ 1 而随指针漂移。
 
-**浮层分层**：浮层 SHALL 使用设计系统 §5 的浮层档阴影 `--shadow-panel`，与正文纸面形成清晰上下层；钉住态 SHALL 显示 1px `--app-border` 边界，未钉住态 SHALL NOT 绘制边框。
+**浮层分层**：浮层 SHALL 使用设计系统 §5 的浮层档阴影 `--shadow-panel`，与正文纸面形成清晰上下层；未钉住与钉住态 SHALL 均显示 1px `--app-border-strong` 边界。
+
+**浮层内容色阶**：条目默认文字色 SHALL 不高于次级文字档（`--app-text-3`），SHALL NOT 取正文色 `--app-text` 或更深的文字档；悬停项与当前项（`data-current="true"`）SHALL 提亮到正文色 `--app-text`，保持选中高亮可辨识。面板其余部分（标题 / 提示 / 空态 / 层级标识）SHALL 保持既有更浅档，SHALL NOT 与条目文字抢眼。
 
 #### Scenario: 大纲按钮与栏目操作区右缘对齐
 
 - **WHEN** 测量大纲入口按钮右缘与栏目头「更多操作」按钮右缘
 - **THEN** 两者差值 SHALL ≤1px
 
-#### Scenario: 未钉住无边框
+#### Scenario: 浮层以边框与正文区分
 
-- **WHEN** 大纲未钉住
-- **THEN** 按钮计算 `border-width` SHALL 为 0px，浮层计算 `border-width` SHALL 为 0px
+- **WHEN** 用户打开大纲浮层（未钉住或钉住）
+- **THEN** 浮层计算 `border-width` SHALL 为 1px，`border-color` SHALL 等于 `--app-border-strong` 解析值，且 SHALL NOT 等于浮层自身 `background-color`
 
 #### Scenario: 钉住细边框
 
 - **WHEN** 用户点击大纲按钮钉住
-- **THEN** 按钮与浮层的计算 `border-width` SHALL 均为 1px
+- **THEN** 按钮与浮层的计算 `border-width` SHALL 均为 1px，且 `border-color` SHALL 等于 `--app-border-strong` 解析值
+
+#### Scenario: 内容色阶不高于次级文字
+
+- **WHEN** 用户查看大纲条目的默认文字
+- **THEN** 条目计算 `color` SHALL 等于 `--app-text-3` 解析值，SHALL NOT 等于正文色 `--app-text` 解析值
+
+#### Scenario: 悬停与当前项保持高亮
+
+- **WHEN** 用户悬停某大纲项，或该项为当前视口顶部标题（`data-current="true"`）
+- **THEN** 该项计算 `color` SHALL 等于 `--app-text` 解析值，与默认条目文字色不同
 
 #### Scenario: 列出标题并跳过代码块
 
@@ -459,7 +471,7 @@ editing 域定义标月桌面端的基础编辑能力：阅读/源码模式切�
 #### Scenario: 浮层与正文分层
 
 - **WHEN** 用户打开大纲浮层
-- **THEN** 浮层计算 `box-shadow` SHALL 为设计系统 §5 的 `--shadow-panel` 解析值，与正文纸面形成上下层；钉住态浮层 `border-width` SHALL 为 1px
+- **THEN** 浮层计算 `box-shadow` SHALL 为设计系统 §5 的 `--shadow-panel` 解析值，与正文纸面形成上下层；未钉住与钉住态浮层 `border-width` SHALL 均为 1px
 
 ### Requirement: E-14 浮层定位：最短路径为默认，最优与统一优先
 
