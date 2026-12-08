@@ -219,45 +219,48 @@ mod tests {
     /// macOS 文件系统以 NFD 存储文件名，而 JS/URL 常给 NFC 形式。白名单用
     /// `PathBuf` 精确相等比较，两种归一形不相等 → 已注册路径被 404 拒绝
     /// （#2287：真机视频黑框）。注册侧与请求侧都要归一化到同一形。
+    ///
+    /// 只断言白名单比对（`is_allowed`），不落盘：Linux 文件系统不做 NFD
+    /// 归一，写出的 NFD 文件名含真结合符，按 NFC 打开会 ENOENT，与本用例
+    /// 要验证的归一化比对无关。
     #[test]
-    fn handler_serves_nfd_query_for_nfc_registered_path() {
+    fn is_allowed_matches_nfd_query_for_nfc_registered_path() {
         let _guard = lock_media_tests();
         reset_allowlist();
         // 注册 NFC 形（JS `encodeURIComponent` 产出），请求 NFD 形（macOS 文件名）。
         let nfc = "\u{304C}"; // が
         let nfd = "\u{304B}\u{3099}"; // か + 结合浊点
         let registered = std::env::temp_dir().join(format!("biaoyue_norm_{nfc}.mp4"));
-        std::fs::write(&registered, b"norm-data").unwrap();
         register_media_path(registered.to_string_lossy().into_owned());
 
         let requested = std::env::temp_dir().join(format!("biaoyue_norm_{nfd}.mp4"));
-        let uri = format!("/{}", requested.to_string_lossy().trim_start_matches('/'));
-        let resp = handler_request(&uri, None);
-        assert_eq!(
-            resp.status(),
-            StatusCode::OK,
+        assert!(
+            is_allowed(&requested),
             "NFD 请求应命中 NFC 注册路径（归一化后比对）"
         );
-        assert_eq!(resp.body(), b"norm-data");
-        let _ = std::fs::remove_file(&registered);
     }
 
     #[test]
-    fn handler_serves_nfc_query_for_nfd_registered_path() {
+    fn is_allowed_matches_nfc_query_for_nfd_registered_path() {
         let _guard = lock_media_tests();
         reset_allowlist();
         let nfc = "\u{304C}";
         let nfd = "\u{304B}\u{3099}";
         let registered = std::env::temp_dir().join(format!("biaoyue_norm_{nfd}.mp4"));
-        std::fs::write(&registered, b"norm-data").unwrap();
         register_media_path(registered.to_string_lossy().into_owned());
 
         let requested = std::env::temp_dir().join(format!("biaoyue_norm_{nfc}.mp4"));
-        let uri = format!("/{}", requested.to_string_lossy().trim_start_matches('/'));
-        let resp = handler_request(&uri, None);
-        assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(resp.body(), b"norm-data");
-        let _ = std::fs::remove_file(&registered);
+        assert!(is_allowed(&requested));
+    }
+
+    /// 归一形落盘：NFC 请求按 NFC 打开（macOS 上文件系统是 NFD，由系统归一；
+    /// 这里只验证 `normalize_path` 对 NFC 路径幂等，不误伤 ASCII 路径）。
+    #[test]
+    fn normalize_path_is_idempotent_for_ascii_and_nfc() {
+        let ascii = Path::new("/Users/test/clip.mp4");
+        assert_eq!(normalize_path(ascii), ascii.to_path_buf());
+        let nfc = Path::new("/Users/test/\u{304C}.mp4");
+        assert_eq!(normalize_path(nfc), nfc.to_path_buf());
     }
 
     /// Reset the allowlist so tests are hermetic (parallel tests must not
