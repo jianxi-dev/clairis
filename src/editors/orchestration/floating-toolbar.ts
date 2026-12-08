@@ -16,6 +16,7 @@ import {
   stripInlineMarks,
   toggleRangeSpan,
   toggleWrap,
+  wrappedMarkRange,
 } from "./toolbar-shared";
 import { findCalloutBlocks } from "../decorations/callout";
 import {
@@ -645,16 +646,20 @@ export function floatingToolbar(allowCapsule = false) {
         ) {
           end -= 1;
         }
-        const text = view.state.doc.sliceString(sel.from, end);
-        if (text.startsWith(open) && text.endsWith(close)) return false;
+        const docText = view.state.doc.toString();
+        const range = wrappedMarkRange(docText, sel.from, end, open, close);
+        const text = docText.slice(range.from, range.to);
+        if (text.startsWith(range.open) && text.endsWith(range.close)) {
+          return false;
+        }
         view.dispatch({
           changes: [
-            { from: sel.from, insert: open },
-            { from: end, insert: close },
+            { from: range.from, insert: range.open },
+            { from: range.to, insert: range.close },
           ],
           selection: {
-            anchor: sel.from + open.length,
-            head: end + open.length,
+            anchor: range.from + range.open.length,
+            head: range.to + range.open.length,
           },
         });
         return true;

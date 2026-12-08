@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   expandRangeToSpans,
+  spanColorClass,
   spanPairs,
 } from "../../editors/orchestration/toolbar-shared";
 
@@ -38,5 +39,27 @@ describe("expandRangeToSpans", () => {
     const doc = `before ${NESTED} after`;
     const range = expandRangeToSpans(doc, 0, 6);
     expect(range).toEqual({ from: 0, to: 6 });
+  });
+});
+
+describe("spanColorClass", () => {
+  it("reports the mdb-color class of the span containing the selection", () => {
+    const doc = '<span class="mdb-color-red">x</span>';
+    expect(spanColorClass(doc, 30, 31, "mdb-color")).toBe("mdb-color-red");
+  });
+
+  it("prefers the innermost span when nested", () => {
+    const inner = NESTED.indexOf("发现遗漏");
+    expect(spanColorClass(NESTED, inner, inner + 1, "mdb-bg")).toBe(
+      "mdb-bg-purple",
+    );
+    expect(spanColorClass(NESTED, inner, inner + 1, "mdb-color")).toBe(
+      "mdb-color-green",
+    );
+  });
+
+  it("returns empty when the selection is outside the family", () => {
+    const doc = '<span class="mdb-color-red">x</span>';
+    expect(spanColorClass(doc, 30, 31, "mdb-bg")).toBe("");
   });
 });
