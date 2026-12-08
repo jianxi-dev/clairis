@@ -28,6 +28,7 @@ export const TOKEN_NAMES = [
   "dpb-cal-nav",
   "dpb-cal-width",
   "dpb-cal-wheel-h",
+  "dpb-dt-wheel-h",
   "dpb-chip-height",
   "dpb-collapsed-opacity",
   "dpb-field-font-size",
