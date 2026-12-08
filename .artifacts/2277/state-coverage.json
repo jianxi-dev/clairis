@@ -1,0 +1,32 @@
+{
+  "task": "2277",
+  "change": "quote-nested-blocks",
+  "issue": 2277,
+  "states": [
+    {
+      "state": "edit-quote-columns-before",
+      "screenshot": ".artifacts/2277/before/01-edit-quote-columns.png",
+      "assertion": "failed(红): 引用卡片存在，但 ::: {.col-2} 以源码文本显示，分栏容器 0 个"
+    },
+    {
+      "state": "edit-quote-columns-after",
+      "screenshot": ".artifacts/2277/after/01-edit-quote-columns.png",
+      "assertion": "passed: 引用卡片内部分栏容器 1 个、栏 2 个，::: 与 {.col-2} 不进文本"
+    },
+    {
+      "state": "nested-editor",
+      "screenshot": ".artifacts/2275/after/06-quote-columns-nested.png",
+      "assertion": "passed: 点引用正文进嵌套 CM6，分栏由 createColumnsDecorations 接管，仍是两栏布局"
+    },
+    {
+      "state": "unclosed-fence-fallback",
+      "screenshot": ".artifacts/2275/after/05-quote-columns.png",
+      "assertion": "passed: 未闭合分栏围栏回落普通行，不出半渲染容器（.vitest + e2e 双证）"
+    },
+    {
+      "state": "regression-1.1-1.2",
+      "screenshot": ".artifacts/2276/after/02-nested-editor.png",
+      "assertion": "passed: 引用内代码块/表格/嵌套标注能力不回归（quote-nested-blocks + quote-nested-callout 全绿）"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "task": "2278",
+  "change": "quote-nested-blocks",
+  "issue": 2278,
+  "states": [
+    {
+      "state": "quote-code-table",
+      "screenshot": ".artifacts/2275/after/01-edit-card.png",
+      "assertion": "passed: 引用卡片内含 .cm-fenced-code 与 table，无 ``` / | | 源码（e2e quote-nested-blocks 16/16 绿）"
+    },
+    {
+      "state": "quote-nested-callout",
+      "screenshot": ".artifacts/2276/after/01-edit-callout-card.png",
+      "assertion": "passed: 引用卡片内 .cm-callout 卡片，内层 > 与 [!TIP] 不进文本（e2e quote-nested-callout 全绿）"
+    },
+    {
+      "state": "quote-columns",
+      "screenshot": ".artifacts/2277/after/01-edit-quote-columns.png",
+      "assertion": "passed: 引用卡片内 .cm-columns 两栏，::: 与 {.col-2} 不进文本（e2e 分栏 4 态绿）"
+    },
+    {
+      "state": "nested-editor-writeback",
+      "screenshot": ".artifacts/2275/after/02-nested-editor.png",
+      "assertion": "passed: 点引用正文进嵌套 CM6，源码可见可编辑，提交写回主文档其余字节不变"
+    },
+    {
+      "state": "preview-parity",
+      "screenshot": ".artifacts/2275/after/04-preview.png",
+      "assertion": "passed: 预览态 blockquote 原生递归渲染不回归；编辑态与预览态左右缘差 ≤2px"
+    }
+  ]
+}
