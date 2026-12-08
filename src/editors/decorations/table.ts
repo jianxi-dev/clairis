@@ -629,6 +629,28 @@ export function moveRows(
   return moveArrayItem(rows, from, to);
 }
 
+/**
+ * 拖拽缩略图的文本内容（#2289）。列：表头 + 每行同列单元格，换行连接；
+ * 行：该行各单元格，用 ` · ` 连接。越界 / 空值一律回退成空串——缩略图只是
+ * 拖拽中的视觉提示，不值得为它抛错。纯函数，供 `startBarDrag` 与单测共用。
+ */
+export function buildBarDragThumbText(
+  kind: "col" | "row",
+  from: number,
+  header: string[],
+  rows: string[][],
+): string {
+  if (kind === "col") {
+    if (from < 0 || from >= header.length) return "";
+    const lines = [header[from] ?? ""];
+    for (const row of rows) lines.push(row[from] ?? "");
+    return lines.join("\n");
+  }
+  const row = rows[from];
+  if (!row) return "";
+  return row.join(" · ");
+}
+
 /** 把各列权重分配到 100%，带最小占比并保证整数和为 100。 */
 export function distributeColumnWidths(weights: number[]): number[] {
   const count = weights.length;
@@ -763,6 +785,7 @@ interface BarDragState {
   active: boolean;
   target: number;
   line: HTMLElement | null;
+  thumb: HTMLElement | null;
   readonly wrap: HTMLElement;
 }
 
@@ -777,6 +800,7 @@ const activeBarDrags = new Map<EditorView, BarDragState>();
  */
 function clearBarDragArtifacts(drag: BarDragState): void {
   drag.line?.remove();
+  drag.thumb?.remove();
   drag.wrap.classList.remove(BAR_DRAG_CLASS.col, BAR_DRAG_CLASS.row);
   drag.wrap.removeAttribute(BAR_DRAG_DATA);
   document.body.classList.remove("cm-table-bar-dragging");
@@ -2677,6 +2701,7 @@ export class TableWidget extends WidgetType {
       active: false,
       target: from,
       line: null,
+      thumb: null,
       wrap,
     };
 
@@ -2710,6 +2735,41 @@ export class TableWidget extends WidgetType {
       clearBarDragArtifacts(state);
     };
 
+    // 缩略图（#2289）：拖拽激活时创建，跟随指针，松手 / 取消时随
+    // `clearBarDragArtifacts` 一起移除。内容取表格文本的紧凑表示。
+    const makeThumb = (): HTMLElement => {
+      const thumb = document.createElement("div");
+      thumb.className = "cm-table-drag-thumb";
+      thumb.style.position = "fixed";
+      thumb.style.pointerEvents = "none";
+      thumb.style.zIndex = "20";
+      thumb.style.opacity = "0";
+      thumb.textContent = buildBarDragThumbText(
+        kind,
+        from,
+        block.header,
+        block.rows,
+      );
+      document.body.appendChild(thumb);
+      return thumb;
+    };
+
+    const placeThumb = (moveEvent: PointerEvent): void => {
+      const thumb = state.thumb;
+      if (!thumb) return;
+      const margin = 12;
+      const maxLeft = window.innerWidth - thumb.offsetWidth - margin;
+      const maxTop = window.innerHeight - thumb.offsetHeight - margin;
+      thumb.style.left = `${Math.min(
+        Math.max(moveEvent.clientX + margin, margin),
+        Math.max(margin, maxLeft),
+      )}px`;
+      thumb.style.top = `${Math.min(
+        Math.max(moveEvent.clientY + margin, margin),
+        Math.max(margin, maxTop),
+      )}px`;
+    };
+
     const onMove = (moveEvent: PointerEvent): void => {
       const dx = moveEvent.clientX - state.startX;
       const dy = moveEvent.clientY - state.startY;
@@ -2718,6 +2778,7 @@ export class TableWidget extends WidgetType {
       if (!state.active) {
         state.active = true;
         state.line = line;
+        state.thumb = makeThumb();
         wrap.appendChild(line);
         wrap.classList.add(BAR_DRAG_CLASS[kind]);
         wrap.dataset.barDragging = "1";
@@ -2727,6 +2788,8 @@ export class TableWidget extends WidgetType {
       const pointer = kind === "col" ? moveEvent.clientX : moveEvent.clientY;
       state.target = insertionIndexAt(pointer, boundaries);
       placeLine(state.target);
+      placeThumb(moveEvent);
+      if (state.thumb) state.thumb.style.opacity = "1";
     };
 
     const detach = (): void => {
