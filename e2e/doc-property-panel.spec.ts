@@ -5311,6 +5311,10 @@ test("#2280 类型平铺 / 字段图标字号 / 拖入末尾", async ({ page }) 
   await expect(palette).toBeVisible();
   expect((await rowKeys(page, "A")).length).toBe(before.length + 1);
   await dpbRecord(page, "2280", "03-drop-slot");
+  await expect(
+    a.locator('[data-key="new-field"] [data-testid="dpb-rename-input"]'),
+  ).toBeVisible();
+  await dpbRecord(page, "2280", "04-drop-result");
 });
 
 test("#2188 单击添加保持展开，×/Esc 关闭且不改文档", async ({ page }) => {
