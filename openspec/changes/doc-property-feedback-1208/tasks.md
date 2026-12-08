@@ -87,7 +87,7 @@
 
 ## 9. dropSlot 移除 + 末尾落点
 
-- [ ] 9.1 「拖入此处添加字段」行消失、末尾拖入仍新增字段；用户可见结果：界面少一行噪音但不丢能力。
+- [x] 9.1 「拖入此处添加字段」行消失、末尾拖入仍新增字段；用户可见结果：界面少一行噪音但不丢能力。
   - `DocPropertyBar.tsx`：删除 `dropSlot` JSX 与 `dropSlotHot` 状态；保留行间与末尾落点（`over === fields.length` 分支）。
   - `doc-property.css`：删除 `.dpb-drop-slot*`。
   - 验收：e2e 锁「无 `.dpb-drop-slot`」「拖到末尾仍新增字段并进入改名」。

@@ -3334,7 +3334,6 @@ export default function DocPropertyBar({
   const [clipboard, setClipboard] =
     useState<DocPropertyClipboardPayload | null>(() => getFieldSelection());
   const [drop, setDrop] = useState<DropIndicator | null>(null);
-  const [dropSlotHot, setDropSlotHot] = useState(false);
   const [pendingRenameKey, setPendingRenameKeyState] = useState<string | null>(
     () => pendingRenameByDoc.get(docKey) ?? null,
   );
@@ -4212,22 +4211,9 @@ export default function DocPropertyBar({
         started = true;
         suppressItemClick.current = true;
       }
-      const under = document.elementFromPoint(ev.clientX, ev.clientY);
-      const slot =
-        under && typeof under.closest === "function"
-          ? under.closest('[data-testid="dpb-drop-slot"]')
-          : null;
-      if (slot) {
-        inside = true;
-        over = fields.length;
-        setDropSlotHot(true);
-        setDrop(dropIndicatorFor(fields.length));
-      } else {
-        setDropSlotHot(false);
-        inside = hitFieldArea(ev.clientX, ev.clientY);
-        over = inside ? computeDropIndex(ev.clientX, ev.clientY) : null;
-        setDrop(over != null ? dropIndicatorFor(over) : null);
-      }
+      inside = hitFieldArea(ev.clientX, ev.clientY);
+      over = inside ? computeDropIndex(ev.clientX, ev.clientY) : null;
+      setDrop(over != null ? dropIndicatorFor(over) : null);
       setGhost({ type, x: ev.clientX, y: ev.clientY });
     };
     const onUp = () => {
@@ -4235,7 +4221,6 @@ export default function DocPropertyBar({
       window.removeEventListener("pointerup", onUp);
       setGhost(null);
       setDrop(null);
-      setDropSlotHot(false);
       if (!started) return;
       if (inside && over != null) insertField(type, over);
       window.setTimeout(() => {
@@ -4297,17 +4282,6 @@ export default function DocPropertyBar({
             ))}
           </div>
         </div>
-      </div>
-    ) : null;
-
-  const dropSlot =
-    paletteOpen && editable ? (
-      <div
-        className={`dpb-drop-slot${dropSlotHot ? " dpb-drop-slot-hot" : ""}`}
-        data-testid="dpb-drop-slot"
-      >
-        <Icon name="plus" size={14} />
-        拖入此处添加字段
       </div>
     ) : null;
 
@@ -4535,7 +4509,6 @@ export default function DocPropertyBar({
                 </div>
               );
             })}
-            {dropSlot}
             {managedDatesView && (
               <div className="dpb-b-foot" data-testid="dpb-foot">
                 {managedDatesView}
@@ -4727,7 +4700,6 @@ export default function DocPropertyBar({
               </span>
             )}
           </div>
-          {dropSlot}
         </>
       )}
       {!collapsed && managedDatesView && (

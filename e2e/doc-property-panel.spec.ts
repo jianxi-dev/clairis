@@ -5015,13 +5015,15 @@ test("#2280 类型平铺 / 字段图标字号 / 拖入末尾", async ({ page }) 
   await dpbRecord(page, "2280", "02-icon-font");
 
   await a.locator('[data-testid="dpb-add-field"]').click();
-  const slot = page.locator('[data-testid="dpb-drop-slot"]');
-  await expect(slot).toBeVisible();
+  await expect(page.locator('[data-testid="dpb-drop-slot"]')).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("拖入此处添加字段");
+  await dpbRecord(page, "2299", "01-palette-no-slot");
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="date"]',
   );
   const itemBox = (await item.boundingBox())!;
-  const slotBox = (await slot.boundingBox())!;
+  const lastRow = a.locator('[data-testid="dpb-row"]').last();
+  const lastBox = (await lastRow.boundingBox())!;
   const before = await rowKeys(page, "B");
   await page.mouse.move(
     itemBox.x + itemBox.width / 2,
@@ -5035,19 +5037,21 @@ test("#2280 类型平铺 / 字段图标字号 / 拖入末尾", async ({ page }) 
   );
   await expect(palette).toBeVisible();
   await page.mouse.move(
-    slotBox.x + slotBox.width / 2,
-    slotBox.y + slotBox.height / 2,
+    lastBox.x + lastBox.width / 2,
+    lastBox.y + lastBox.height - 2,
     { steps: 5 },
   );
-  await expect(slot).toHaveClass(/dpb-drop-slot-hot/);
+  await dpbRecord(page, "2299", "02-end-drop-hover");
   await page.mouse.up();
   await expect(a.locator('[data-key="new-field"]')).toHaveCount(1);
   await expect(palette).toBeVisible();
   expect((await rowKeys(page, "B")).length).toBe(before.length + 1);
-  await dpbRecord(page, "2280", "03-drop-slot");
+  await dpbRecord(page, "2299", "03-end-drop-result");
+  await dpbRecord(page, "2280", "03-drop-end");
   await expect(
     a.locator('[data-key="new-field"] [data-testid="dpb-rename-input"]'),
   ).toBeVisible();
+  await dpbRecord(page, "2299", "04-rename-state");
   await dpbRecord(page, "2280", "04-drop-result");
 });
 
