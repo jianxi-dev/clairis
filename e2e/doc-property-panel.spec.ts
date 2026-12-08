@@ -6034,6 +6034,41 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
   await dpbRecord(page, "2297", "03-picker-radius-height");
 });
 
+test("#2298 预览态多选为只读彩色胶囊，无 ×/拖动，空值空白", async ({
+  page,
+}) => {
+  const doc = `---\ntitle: 预览多选\nchoice:\n  - 甲\n  - 乙\nempty: []\n---\n\n# 正文\n`;
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "doc-field-types:/Users/test/2298-preview-ms.md",
+      JSON.stringify({ choice: "multiselect", empty: "multiselect" }),
+    );
+  });
+  await openDoc(page, doc, "/Users/test/2298-preview-ms.md");
+  await setMode(page, "preview");
+  await dpbRecord(page, "2298", "00-preview-open");
+  const row = panel(page, "B").locator('[data-key="choice"]');
+  const chips = row.locator(".dpb-opt-chip.dpb-hash-color");
+  await expect(chips).toHaveCount(2);
+  await expect(chips.nth(0)).toHaveText("甲");
+  await expect(chips.nth(1)).toHaveText("乙");
+  expect(Number(await chips.nth(0).getAttribute("data-color"))).toBe(
+    tagColor("甲"),
+  );
+  expect(Number(await chips.nth(1).getAttribute("data-color"))).toBe(
+    tagColor("乙"),
+  );
+  await expect(row.locator(".dpb-chip-x")).toHaveCount(0);
+  await expect(row.locator("[data-dpb-chips]")).toHaveCount(0);
+  await dpbRecord(page, "2298", "01-preview-multiselect");
+  await dpbRecord(page, "2298", "02-readonly-no-close-no-drag");
+
+  const emptyRow = panel(page, "B").locator('[data-key="empty"]');
+  await expect(emptyRow.locator(".dpb-opt-chip")).toHaveCount(0);
+  await expect(emptyRow.locator('[data-testid="dpb-value"]')).toHaveText("");
+  await dpbRecord(page, "2298", "02-empty-blank");
+});
+
 test("O8 日期选择器无底部提示", async ({ page }) => {
   for (const [doc, key, path] of [
     [EXTERNAL_DOC, "createdate", "/Users/test/o8-date.md"],
