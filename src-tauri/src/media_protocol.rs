@@ -29,9 +29,25 @@ fn normalize_path(path: &Path) -> PathBuf {
 pub fn register_media_path(path: String) {
     let normalized = normalize_path(&PathBuf::from(path));
     let mut guard = ALLOWED_MEDIA.lock().unwrap();
-    guard
-        .get_or_insert_with(HashSet::new)
-        .insert(normalized);
+    let set = guard.get_or_insert_with(HashSet::new);
+    let inserted = set.insert(normalized.clone());
+    if cfg!(debug_assertions) {
+        eprintln!(
+            "[media] register path={} inserted={} allowlist_len={}",
+            normalized.display(),
+            inserted,
+            set.len()
+        );
+    }
+}
+
+fn allowlist_len() -> usize {
+    ALLOWED_MEDIA
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|set| set.len())
+        .unwrap_or(0)
 }
 
 fn is_allowed(path: &Path) -> bool {
@@ -119,8 +135,24 @@ fn response_from_bytes(bytes: Vec<u8>, status: StatusCode) -> Response<Vec<u8>> 
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
+/// 404/403 的可诊断日志：真机上「黑框」往往只是协议侧拒绝，前端拿不到原因
+/// （#2322）。仅 debug 构建输出，release 不产生噪声。
+fn debug_log_404(reason: &str, path: &Path, uri_path: &str) {
+    if cfg!(debug_assertions) {
+        eprintln!(
+            "[media] 404 reason={} allowlist_len={} path={} uri={}",
+            reason,
+            allowlist_len(),
+            path.display(),
+            uri_path
+        );
+    }
+}
+
 /// Handle a `media://localhost/<urlencoded-path>` request with range support.
 pub fn media_protocol_handler(request: http::Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let is_head = request.method() == http::Method::HEAD;
+
     // Origin guard: allow only main-window origins (media element requests
     // typically carry no Origin; injected cross-origin fetch would be blocked).
     if let Some(origin) = request
@@ -129,6 +161,7 @@ pub fn media_protocol_handler(request: http::Request<Vec<u8>>) -> Response<Vec<u
         .and_then(|v| v.to_str().ok())
     {
         if !MEDIA_SCHEME_ORIGINS.contains(&origin) {
+            debug_log_404("origin_denied", Path::new(""), request.uri().path());
             return response_from_bytes(Vec::new(), StatusCode::FORBIDDEN);
         }
     }
@@ -136,6 +169,7 @@ pub fn media_protocol_handler(request: http::Request<Vec<u8>>) -> Response<Vec<u
     let uri_path = request.uri().path();
     let path = decode_uri_path(uri_path);
     if !is_allowed(&path) {
+        debug_log_404("not_allowed", &path, uri_path);
         return response_from_bytes(Vec::new(), StatusCode::NOT_FOUND);
     }
     // 与白名单同一归一形落盘：macOS 文件系统是 NFD，按 NFC 打开可能 ENOENT。
@@ -143,11 +177,17 @@ pub fn media_protocol_handler(request: http::Request<Vec<u8>>) -> Response<Vec<u
 
     let file = match File::open(&path) {
         Ok(f) => f,
-        Err(_) => return response_from_bytes(Vec::new(), StatusCode::NOT_FOUND),
+        Err(_) => {
+            debug_log_404("enoent", &path, uri_path);
+            return response_from_bytes(Vec::new(), StatusCode::NOT_FOUND);
+        }
     };
     let file_len = match file.metadata() {
         Ok(m) => m.len(),
-        Err(_) => return response_from_bytes(Vec::new(), StatusCode::NOT_FOUND),
+        Err(_) => {
+            debug_log_404("metadata", &path, uri_path);
+            return response_from_bytes(Vec::new(), StatusCode::NOT_FOUND);
+        }
     };
     if file_len == 0 {
         return response_from_bytes(Vec::new(), StatusCode::OK);
@@ -160,6 +200,17 @@ pub fn media_protocol_handler(request: http::Request<Vec<u8>>) -> Response<Vec<u
         request.headers().get("range").and_then(|v| v.to_str().ok()),
         file_len,
     );
+
+    if is_head {
+        // HEAD：只回响应头，不带 body（WebView 探测可用性/长度时用）。
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", mime)
+            .header("Content-Length", file_len.to_string())
+            .header("Accept-Ranges", "bytes")
+            .body(Vec::new())
+            .unwrap_or_else(|_| Response::new(Vec::new()));
+    }
 
     match range {
         Some((start, end)) => {
@@ -190,6 +241,7 @@ pub fn media_protocol_handler(request: http::Request<Vec<u8>>) -> Response<Vec<u
                 .status(StatusCode::OK)
                 .header("Content-Type", mime)
                 .header("Content-Length", bytes.len().to_string())
+                .header("Accept-Ranges", "bytes")
                 .body(bytes)
                 .unwrap_or_else(|_| Response::new(Vec::new()))
         }
@@ -387,5 +439,56 @@ mod tests {
         let uri = format!("/{}", missing.to_string_lossy().trim_start_matches('/'));
         let resp = handler_request(&uri, None);
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn handler_full_content_advertises_accept_ranges() {
+        let _guard = lock_media_tests();
+        reset_allowlist();
+        let p = temp_file(b"0123456789");
+        register_media_path(p.to_string_lossy().into_owned());
+        let uri = format!("/{}", p.to_string_lossy().trim_start_matches('/'));
+        let resp = handler_request(&uri, None);
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get("accept-ranges").unwrap(), "bytes");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn handler_head_returns_headers_without_body() {
+        let _guard = lock_media_tests();
+        reset_allowlist();
+        let p = temp_file(b"0123456789");
+        register_media_path(p.to_string_lossy().into_owned());
+        let uri = format!("/{}", p.to_string_lossy().trim_start_matches('/'));
+        let resp = media_protocol_handler(
+            http::Request::builder()
+                .method(http::Method::HEAD)
+                .uri(&uri)
+                .body(vec![])
+                .unwrap(),
+        );
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.body(), b"");
+        assert_eq!(resp.headers().get("content-length").unwrap(), "10");
+        assert_eq!(resp.headers().get("accept-ranges").unwrap(), "bytes");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn handler_head_still_enforces_allowlist() {
+        let _guard = lock_media_tests();
+        reset_allowlist();
+        let p = temp_file(b"0123456789");
+        let uri = format!("/{}", p.to_string_lossy().trim_start_matches('/'));
+        let resp = media_protocol_handler(
+            http::Request::builder()
+                .method(http::Method::HEAD)
+                .uri(&uri)
+                .body(vec![])
+                .unwrap(),
+        );
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_file(&p);
     }
 }

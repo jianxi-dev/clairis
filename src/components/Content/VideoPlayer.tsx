@@ -1166,7 +1166,7 @@ export default function VideoPlayer({
     [syncWindowFullscreen],
   );
 
-  // 创建播放器（常驻：只创建一次，url/fileKind 变化由下方独立 effect 处理）
+  // 创建播放器（常驻：只创建一次，url/fileKind 变化由下方独立 effect 处理）。
   /* eslint-disable react-hooks/exhaustive-deps -- 回调均 useCallback([]) 稳定、闭包只读 refs，加依赖会导致 tab 切换重建实例 */
   useEffect(() => {
     const container = containerRef.current;
@@ -1175,10 +1175,10 @@ export default function VideoPlayer({
     Artplayer.DBCLICK_FULLSCREEN = false;
 
     const initialUrl = urlRef.current;
-
+    // media:// 未登记即 404：先构造不带 url 的实例，登记完成后再写 src（#2322）。
     const art = new Artplayer({
       container,
-      url: initialUrl,
+      url: "",
       // 规格 openspec/specs/file-management/spec.md:112：打开视频必须暂停态，不得自动播放。
       autoplay: false,
       autoSize: true,
@@ -1435,13 +1435,21 @@ export default function VideoPlayer({
 
     const progressEl = container.querySelector<HTMLElement>(".art-progress");
     const thumbVideo = document.createElement("video");
-    thumbVideo.src = initialUrl;
     thumbVideo.muted = true;
     thumbVideo.preload = "auto";
     thumbVideo.dataset.testid = "video-thumb-source";
     thumbVideo.style.display = "none";
     document.body.appendChild(thumbVideo);
     thumbVideoRef.current = thumbVideo;
+    // 登记完成后再把 media:// 交给 <video>.src（含进度条缩略图），
+    // 避免 WKWebView 抢跑在登记之前 → 404 黑框（#2322）。
+    void invoke("register_media_path", { path: filePath })
+      .catch(() => {})
+      .finally(() => {
+        if (artRef.current !== art) return;
+        art.url = initialUrl;
+        thumbVideo.src = initialUrl;
+      });
     let lastThumbAt = 0;
     const onSeeked = () => {
       const canvas = thumbCanvasRef.current;
@@ -1722,7 +1730,20 @@ export default function VideoPlayer({
     art.on("muted", syncMuted);
     art.on("video:volumechange", syncMuteFromVolume);
 
+    // media:// 首请求可能仍抢跑在登记之前（协议侧 404）；此时重登记一次并
+    // 重载，单次兜底。非 media://（远程/本地 http）不重试，避免掩盖真错误。
+    let mediaRetried = false;
     art.on("video:error", () => {
+      const current = art.video?.currentSrc || art.url || "";
+      if (!mediaRetried && current.startsWith("media://")) {
+        mediaRetried = true;
+        void invoke("register_media_path", { path: filePath })
+          .catch(() => {})
+          .finally(() => {
+            void art.switchUrl(art.url).catch(() => {});
+          });
+        return;
+      }
       setError("视频加载失败（可能编码不受支持或文件不可访问）");
     });
 
