@@ -59,7 +59,7 @@
   --radius-8: 8px;
   --radius-12: 12px;
   --radius-full: 999px;
-  /* 间距刻度首期两档（spec §3）；其余档按需落地。 */
+  --space-2: 2px;
   --space-4: 4px;
   --space-8: 8px;
   /* 字号阶梯（design-system §4）：次级 UI 文本主力档。 */
