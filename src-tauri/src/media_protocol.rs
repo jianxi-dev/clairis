@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use http::{Response, StatusCode};
+use unicode_normalization::UnicodeNormalization;
 
 /// Paths the media protocol is allowed to serve (registered by the frontend
 /// when a media file is opened for preview). Prevents arbitrary local file
@@ -17,19 +18,28 @@ const MEDIA_SCHEME_ORIGINS: &[&str] = &[
     "http://127.0.0.1:1420",
 ];
 
+/// macOS 文件名是 NFD，JS/URL 常给 NFC；`PathBuf` 精确相等比较会因归一形
+/// 不同而漏判。白名单按 NFC 归一化后存储与比对（#2287）。
+fn normalize_path(path: &Path) -> PathBuf {
+    let nfc = path.to_string_lossy().nfc().collect::<String>();
+    PathBuf::from(nfc)
+}
+
 /// Register a path for media protocol serving.
 pub fn register_media_path(path: String) {
+    let normalized = normalize_path(&PathBuf::from(path));
     let mut guard = ALLOWED_MEDIA.lock().unwrap();
     guard
         .get_or_insert_with(HashSet::new)
-        .insert(PathBuf::from(path));
+        .insert(normalized);
 }
 
 fn is_allowed(path: &Path) -> bool {
+    let normalized = normalize_path(path);
     let guard = ALLOWED_MEDIA.lock().unwrap();
     guard
         .as_ref()
-        .map(|set| set.contains(path))
+        .map(|set| set.contains(&normalized))
         .unwrap_or(false)
 }
 
@@ -128,6 +138,8 @@ pub fn media_protocol_handler(request: http::Request<Vec<u8>>) -> Response<Vec<u
     if !is_allowed(&path) {
         return response_from_bytes(Vec::new(), StatusCode::NOT_FOUND);
     }
+    // 与白名单同一归一形落盘：macOS 文件系统是 NFD，按 NFC 打开可能 ENOENT。
+    let path = normalize_path(&path);
 
     let file = match File::open(&path) {
         Ok(f) => f,
@@ -202,6 +214,53 @@ mod tests {
     fn decode_uri_path_handles_encoding() {
         let p = decode_uri_path("/Users/test/%E6%B5%8B%E8%AF%95%20clip.mp4");
         assert_eq!(p, PathBuf::from("/Users/test/测试 clip.mp4"));
+    }
+
+    /// macOS 文件系统以 NFD 存储文件名，而 JS/URL 常给 NFC 形式。白名单用
+    /// `PathBuf` 精确相等比较，两种归一形不相等 → 已注册路径被 404 拒绝
+    /// （#2287：真机视频黑框）。注册侧与请求侧都要归一化到同一形。
+    ///
+    /// 只断言白名单比对（`is_allowed`），不落盘：Linux 文件系统不做 NFD
+    /// 归一，写出的 NFD 文件名含真结合符，按 NFC 打开会 ENOENT，与本用例
+    /// 要验证的归一化比对无关。
+    #[test]
+    fn is_allowed_matches_nfd_query_for_nfc_registered_path() {
+        let _guard = lock_media_tests();
+        reset_allowlist();
+        // 注册 NFC 形（JS `encodeURIComponent` 产出），请求 NFD 形（macOS 文件名）。
+        let nfc = "\u{304C}"; // が
+        let nfd = "\u{304B}\u{3099}"; // か + 结合浊点
+        let registered = std::env::temp_dir().join(format!("biaoyue_norm_{nfc}.mp4"));
+        register_media_path(registered.to_string_lossy().into_owned());
+
+        let requested = std::env::temp_dir().join(format!("biaoyue_norm_{nfd}.mp4"));
+        assert!(
+            is_allowed(&requested),
+            "NFD 请求应命中 NFC 注册路径（归一化后比对）"
+        );
+    }
+
+    #[test]
+    fn is_allowed_matches_nfc_query_for_nfd_registered_path() {
+        let _guard = lock_media_tests();
+        reset_allowlist();
+        let nfc = "\u{304C}";
+        let nfd = "\u{304B}\u{3099}";
+        let registered = std::env::temp_dir().join(format!("biaoyue_norm_{nfd}.mp4"));
+        register_media_path(registered.to_string_lossy().into_owned());
+
+        let requested = std::env::temp_dir().join(format!("biaoyue_norm_{nfc}.mp4"));
+        assert!(is_allowed(&requested));
+    }
+
+    /// 归一形落盘：NFC 请求按 NFC 打开（macOS 上文件系统是 NFD，由系统归一；
+    /// 这里只验证 `normalize_path` 对 NFC 路径幂等，不误伤 ASCII 路径）。
+    #[test]
+    fn normalize_path_is_idempotent_for_ascii_and_nfc() {
+        let ascii = Path::new("/Users/test/clip.mp4");
+        assert_eq!(normalize_path(ascii), ascii.to_path_buf());
+        let nfc = Path::new("/Users/test/\u{304C}.mp4");
+        assert_eq!(normalize_path(nfc), nfc.to_path_buf());
     }
 
     /// Reset the allowlist so tests are hermetic (parallel tests must not
