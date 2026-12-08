@@ -29,6 +29,9 @@ import { classifyListLine, createContentLineElement } from "./list";
 import { computeOrderedNumbers, listLineDepths } from "../list-number";
 import { renderCellText, type CellHitRange } from "./cell-text";
 import { QUOTE_CLASS } from "./quote";
+import { findCalloutBlocks } from "./callout";
+import { resolveCalloutType } from "../callout-types";
+import { calloutCssVars, highlightCssVars } from "../callout-attrs";
 import { renderMarkdown } from "../../renderers/markdown";
 import { mediaKindOf, mediaUrlForPath } from "../../lib/mediaUrl";
 import {
@@ -88,6 +91,11 @@ export function renderBlockDomWithHits(
       lineStart = run.end;
       continue;
     }
+    if (run.kind === "callout") {
+      container.appendChild(renderCalloutElement(run.block, options));
+      lineStart = run.end;
+      continue;
+    }
     if (run.kind === "media") {
       const media = renderMediaElement(run.text, run.from, options);
       container.appendChild(media ?? renderPlainLine(run.text.split("\n")[0]!));
@@ -133,15 +141,19 @@ export function renderBlockDomWithHits(
 
 type BlockRun =
   | { kind: "block"; text: string; end: number; widths?: number[] }
+  | { kind: "callout"; block: CalloutBlock; end: number }
   | { kind: "media"; text: string; from: number; end: number }
   | { kind: "comment"; text: string; end: number }
   | { kind: "lines"; text: string; end: number };
 
+type CalloutBlock = ReturnType<typeof findCalloutBlocks>[number];
+
 /**
- * 把一段容器文本切成「块级结构 / 媒体 / 注释 / 普通行」四类 run。
+ * 把一段容器文本切成「块级结构 / 标注 / 媒体 / 注释 / 普通行」五类 run。
  *
- * 块级结构（围栏代码块 / 管道表格）交预览渲染器；媒体行交 `renderMediaElement`
- * 造真元素；独占行注释隐藏；其余逐行走 DOM 孪生，保留 `cm-*` 类名词汇。
+ * 块级结构（围栏代码块 / 管道表格）交预览渲染器；标注（`> [!TYPE]`）交
+ * `renderCalloutElement` 建卡片；媒体行交 `renderMediaElement` 造真元素；
+ * 独占行注释隐藏；其余逐行走 DOM 孪生，保留 `cm-*` 类名词汇。
  */
 function splitBlockRuns(text: string): BlockRun[] {
   const lines = text.split("\n");
@@ -156,7 +168,39 @@ function splitBlockRuns(text: string): BlockRun[] {
     runs.push({ kind: "lines", text: text.slice(start, end), end });
   };
 
+  // 标注块按行下标建索引：一行是否某标注块的首行 / 是否落在某标注块内。
+  // `findCalloutBlocks` 的 from/to 是相对本段文本的偏移，与行下标同源。
+  const calloutStartByIndex = new Map<number, CalloutBlock>();
+  const calloutEndByIndex = new Map<number, number>();
+  {
+    let offset = 0;
+    const starts: number[] = [];
+    for (const line of lines) {
+      starts.push(offset);
+      offset += line.length + 1;
+    }
+    for (const block of findCalloutBlocks(text)) {
+      const startIdx = starts.findIndex((s) => s === block.from);
+      if (startIdx < 0) continue;
+      calloutStartByIndex.set(startIdx, block);
+      let endIdx = startIdx;
+      while (endIdx + 1 < lines.length && starts[endIdx + 1]! < block.to) {
+        endIdx += 1;
+      }
+      calloutEndByIndex.set(startIdx, endIdx);
+    }
+  }
+
   while (i < lines.length) {
+    const callout = calloutStartByIndex.get(i);
+    if (callout) {
+      pushLines(lineStart, i);
+      const endIdx = calloutEndByIndex.get(i)!;
+      runs.push({ kind: "callout", block: callout, end: callout.to });
+      i = endIdx + 1;
+      lineStart = i;
+      continue;
+    }
     const fence = fenceRunEnd(lines, i);
     if (fence !== null) {
       pushLines(lineStart, i);
@@ -434,6 +478,68 @@ function renderMarkdownElement(text: string): HTMLElement {
   host.innerHTML = renderMarkdown(text);
   const el = host.firstElementChild;
   return el instanceof HTMLElement ? el : host;
+}
+
+/**
+ * 标注块（`> [!TYPE]`）→ 编辑态卡片。结构 / 类名词汇与 `callout.ts` 的
+ * `CalloutWidget.toDOM` 对齐（头部 emoji + 标题 + `.cm-callout-content` 正文），
+ * 但不挂交互（取色器 / 就地编辑）——容器显示态是只读渲染，点击整个引用卡片
+ * 进嵌套 CM6 后由嵌套视图的 `createCalloutDecorations` 接管编辑。
+ * 正文走 `renderBlockDom`，与标注内嵌套标注同级（递归一层由嵌套视图负责）。
+ */
+function renderCalloutElement(
+  block: CalloutBlock,
+  options?: EditorDecorationsOptions,
+): HTMLElement {
+  const typeInfo = resolveCalloutType(block.type);
+  const container = document.createElement("div");
+  container.className = "cm-callout";
+  if (typeInfo) container.classList.add(`cm-callout-tone-${typeInfo.tone}`);
+  if (block.type === "highlight") container.classList.add("cm-callout-mark");
+  if (block.fold) container.setAttribute("data-fold", block.fold);
+  const vars =
+    block.type === "highlight"
+      ? highlightCssVars(block.attrs)
+      : calloutCssVars(block.attrs);
+  if (vars.bg) container.style.setProperty("--callout-bg", vars.bg);
+  if (vars.border) container.style.setProperty("--callout-border", vars.border);
+  if (vars.text) container.style.setProperty("--callout-text", vars.text);
+  const emoji = block.attrs.emoji ?? typeInfo?.icon ?? "";
+  container.setAttribute("data-callout-emoji", emoji);
+  container.setAttribute("data-callout-type", block.type);
+
+  if (block.type === "highlight") {
+    const markHeader = document.createElement("div");
+    markHeader.className = "cm-callout-header cm-callout-header-mark";
+    const markIcon = document.createElement("span");
+    markIcon.className = "cm-callout-icon";
+    markIcon.setAttribute("data-callout-emoji", emoji);
+    markIcon.textContent = emoji;
+    markHeader.appendChild(markIcon);
+    container.appendChild(markHeader);
+  } else {
+    const header = document.createElement("div");
+    header.className = "cm-callout-header";
+    const iconEl = document.createElement("span");
+    iconEl.className = "cm-callout-icon";
+    iconEl.setAttribute("data-callout-emoji", emoji);
+    iconEl.textContent = emoji;
+    header.appendChild(iconEl);
+    const titleEl = document.createElement("span");
+    titleEl.className = "cm-callout-title";
+    if (block.title) titleEl.textContent = block.title;
+    if (!block.title) titleEl.setAttribute("data-callout-empty-title", "true");
+    header.appendChild(titleEl);
+    container.appendChild(header);
+  }
+
+  if (block.content) {
+    const contentEl = document.createElement("div");
+    contentEl.className = "cm-callout-content cm-rendered-md";
+    contentEl.replaceChildren(renderBlockDom(block.content, options));
+    container.appendChild(contentEl);
+  }
+  return container;
 }
 
 /**

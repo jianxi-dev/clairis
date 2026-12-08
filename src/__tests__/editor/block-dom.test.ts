@@ -83,4 +83,54 @@ describe("renderBlockDom", () => {
     const el = renderBlockDom("> 甲\n> 乙");
     expect(el.querySelectorAll(".cm-quote")).toHaveLength(2);
   });
+
+  // --- 嵌套标注（#2276 / change quote-nested-blocks 1.2）---------------------
+  // 引用容器剥掉外层 `> ` 后，内容里的 `> [!TIP]` 应渲染成标注卡片，内层 `> `
+  // 前缀不残留为文本；非法类型回落成普通引用行（不产生半渲染残留）。
+
+  it("引用内的 `> [!TIP]` 渲染成标注卡片，内层 `> ` 不进文本", () => {
+    const el = renderBlockDom("> [!TIP] 内层标注\n> 内层内容");
+    const card = el.querySelector(".cm-callout");
+    expect(card).not.toBeNull();
+    expect(card!.getAttribute("data-callout-type")).toBe("tip");
+    expect(card!.querySelector(".cm-callout-title")?.textContent).toBe(
+      "内层标注",
+    );
+    expect(card!.querySelector(".cm-callout-content")?.textContent).toContain(
+      "内层内容",
+    );
+    expect(el.textContent).not.toContain("[!TIP]");
+    expect(el.textContent).not.toContain("> ");
+  });
+
+  it("相邻嵌套标注各成一张卡片（不合并）", () => {
+    const el = renderBlockDom(
+      "> [!TIP] 甲\n> 甲内容\n> [!WARNING] 乙\n> 乙内容",
+    );
+    const cards = el.querySelectorAll(".cm-callout");
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.getAttribute("data-callout-type")).toBe("tip");
+    expect(cards[1]!.getAttribute("data-callout-type")).toBe("warning");
+    expect(cards[0]!.textContent).toContain("甲内容");
+    expect(cards[0]!.textContent).not.toContain("[!WARNING]");
+  });
+
+  it("非法类型 `[!FOO]` 回落成普通引用行，不出半渲染卡片", () => {
+    const el = renderBlockDom("> [!FOO] 非法\n> 内容");
+    expect(el.querySelector(".cm-callout")).toBeNull();
+    const quote = el.querySelector(".cm-quote");
+    expect(quote).not.toBeNull();
+    expect(quote!.textContent).toContain("[!FOO]");
+  });
+
+  it("标注前后的普通行仍是普通行，不被标注吞并", () => {
+    // `> 前言\n> > [!TIP] 内层\n> > 内层内容\n> 结尾` 剥掉外层 `> ` 后即此串。
+    const el = renderBlockDom("前言\n> [!TIP] 内层\n> 内层内容\n结尾");
+    expect(el.querySelectorAll(".cm-callout")).toHaveLength(1);
+    const topLines = Array.from(el.children).filter(
+      (child) => child.classList.contains("cm-line"),
+    );
+    expect(topLines.map((el) => el.textContent)).toEqual(["前言", "结尾"]);
+    expect(el.textContent).not.toContain("[!TIP]");
+  });
 });
