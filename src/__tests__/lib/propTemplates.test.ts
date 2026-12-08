@@ -153,19 +153,14 @@ describe("normalizePropTemplates", () => {
 });
 
 describe("newDocFrontmatter", () => {
-  it("生成标题占位空串 + 创建 / 修改日期，可被解析回读", () => {
+  it("生成创建 / 修改日期，不自动写 title，可被解析回读", () => {
     const now = new Date(2026, 10, 16);
     const doc = newDocFrontmatter(now);
     const parsed = parseFrontmatter(doc);
     expect(parsed.present).toBe(true);
-    expect(parsed.fields.map((f) => f.key)).toEqual([
-      "title",
-      "created",
-      "updated",
-    ]);
-    expect(parsed.fields[0].value).toBe("");
+    expect(parsed.fields.map((f) => f.key)).toEqual(["created", "updated"]);
+    expect(parsed.fields[0].value).toBe("2026-11-16");
     expect(parsed.fields[1].value).toBe("2026-11-16");
-    expect(parsed.fields[2].value).toBe("2026-11-16");
   });
 });
 

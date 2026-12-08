@@ -839,11 +839,17 @@ export const useStore = create<AppStore>((set, get) => ({
   },
 
   renameTab: (tabId: string, title: string) => {
+    const next = title.trim();
+    if (!next) return;
+    get().setTabTitle(tabId, next);
+  },
+
+  setTabTitle: (tabId: string, title: string) => {
     const { tabs } = get();
     const tab = tabs[tabId];
     if (!tab) return;
-    const next = title.trim();
-    if (!next) return;
+    const next = title.trim() || tab.title;
+    const stem = splitStemExt(next).stem;
     const parsed = parseFrontmatter(tab.content);
     const titleField = parsed.present
       ? findTitleField(
@@ -851,7 +857,6 @@ export const useStore = create<AppStore>((set, get) => ({
           useEditorStore.getState().config.propAliasMap,
         )
       : undefined;
-    const stem = splitStemExt(next).stem;
     const needDoc = !!titleField && titleField.value !== stem;
     if (next === tab.title && !needDoc) return;
     const content = needDoc
@@ -861,7 +866,6 @@ export const useStore = create<AppStore>((set, get) => ({
       tabs: {
         ...tabs,
         [tabId]: {
-          // 别称键标题改写走同一协议：内容变了要推修订号，写入者是「外部」
           ...withTabContent(
             tab,
             content,
@@ -872,15 +876,6 @@ export const useStore = create<AppStore>((set, get) => ({
         },
       },
     });
-  },
-
-  setTabTitle: (tabId: string, title: string) => {
-    const { tabs } = get();
-    const tab = tabs[tabId];
-    if (!tab) return;
-    const next = title.trim() || "未命名";
-    if (next === tab.title) return;
-    set({ tabs: { ...tabs, [tabId]: { ...tab, title: next } } });
   },
 
   setTabPath: (tabId, path) => {
@@ -1013,24 +1008,14 @@ export const useStore = create<AppStore>((set, get) => ({
     const title = (spec.filenamePattern.trim() || "未命名")
       .replace(/\{\{date\}\}/g, date)
       .replace(/\{date\}/g, date);
-    // 默认文件名（未命名）：页签名用文件名，frontmatter 标题保持空串占位；
-    // 显式文件名模式：标题与 frontmatter 同步（surface 契约）。
-    const pattern = spec.filenamePattern.trim();
-    const hasPattern = pattern !== "" && pattern !== "未命名";
-    get().newTabWith(title, spec.initialContent, hasPattern ? title : "");
+    get().newTabWith(title, spec.initialContent);
   },
 
-  newTabWith: (
-    title: string,
-    content: string,
-    frontmatterTitle = title,
-  ) => {
+  newTabWith: (title: string, content: string) => {
     const state = get();
     const id = generateId();
     const body =
-      content.trim() === ""
-        ? newDocFrontmatter(new Date(), frontmatterTitle)
-        : content;
+      content.trim() === "" ? newDocFrontmatter(new Date()) : content;
     const tab: Tab = {
       id,
       title,

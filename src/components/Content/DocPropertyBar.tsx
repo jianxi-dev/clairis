@@ -3309,6 +3309,7 @@ export default function DocPropertyBar({
 }: DocPropertyBarProps) {
   const hidden = useDocPropertyPanelStore((s) => s.hidden);
   const variant = useDocPropertyPanelStore((s) => s.variant);
+  const tabTitle = useStore((s) => (docKey ? s.tabs[docKey]?.title : undefined));
   const collapsed = useDocPropertyPanelStore((s) => s.collapsed);
   const setCollapsed = useDocPropertyPanelStore((s) => s.setCollapsed);
   const setHidden = useDocPropertyPanelStore((s) => s.setHidden);
@@ -3467,11 +3468,12 @@ export default function DocPropertyBar({
         // 页签标题保留原扩展名（面板只显示/编辑主名，#1263）。
         const tab = useStore.getState().tabs[docKey];
         const ext = tab ? splitStemExt(tab.title).ext : "";
+        const stem = String(value ?? "").trim();
         useStore
           .getState()
           .setTabTitle(
             docKey,
-            joinStemExt(String(value ?? "") || "未命名", ext),
+            stem ? joinStemExt(stem, ext) : (tab?.title ?? ""),
           );
       }
     },
@@ -3618,6 +3620,20 @@ export default function DocPropertyBar({
     () => parseFrontmatter(content, propAliasMap),
     [content, propAliasMap],
   );
+
+  useEffect(() => {
+    if (!docKey) return;
+    const tf = findTitleField(parsed.fields, propAliasMap);
+    if (!tf) return;
+    const stem = stripDocExt(String(tf.value ?? "").trim());
+    if (!stem) return;
+    const tab = useStore.getState().tabs[docKey];
+    if (!tab) return;
+    const expected = joinStemExt(stem, splitStemExt(tab.title).ext);
+    if (tab.title !== expected) {
+      useStore.getState().setTabTitle(docKey, expected);
+    }
+  }, [content, docKey, propAliasMap, parsed.fields]);
   // 撤销 / 删字段后键已不存在：剪掉失效类型覆盖，避免同键重建时被旧类型劫持（#1045）。
   useEffect(() => {
     if (!typeKey) return;
@@ -3672,7 +3688,7 @@ export default function DocPropertyBar({
         ...titleField,
         display: titleField.display
           ? stripDocExt(titleField.display)
-          : "未命名",
+          : stripDocExt(tabTitle ?? "") || "未命名",
       }
     : null;
   const tagsField = fields.find((f) => f.key === "tags") ?? null;

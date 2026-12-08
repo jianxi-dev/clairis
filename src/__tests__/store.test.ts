@@ -295,12 +295,7 @@ describe("新建默认与标题联动（P-7）", () => {
     expect(tab.path).toBeNull();
     const parsed = parseFrontmatter(tab.content);
     expect(parsed.present).toBe(true);
-    expect(parsed.fields.map((f) => f.key)).toEqual([
-      "title",
-      "created",
-      "updated",
-    ]);
-    expect(parsed.fields[0].value).toBe("");
+    expect(parsed.fields.map((f) => f.key)).toEqual(["created", "updated"]);
     expect(tab.title).toBe("未命名");
   });
   it("新建时传入正文不覆盖", () => {
@@ -316,7 +311,9 @@ describe("新建默认与标题联动（P-7）", () => {
   });
 
   it("页签重命名回写 frontmatter 标题；无 frontmatter 不写", () => {
-    useStore.getState().newTab();
+    useStore
+      .getState()
+      .newTabWith("笔记", "---\ntitle: 旧标题\n---\n\n正文\n");
     const id = Object.keys(useStore.getState().tabs)[0];
     useStore.getState().renameTab(id, "会议纪要");
     const tab = useStore.getState().tabs[id];
@@ -351,6 +348,13 @@ describe("新建默认与标题联动（P-7）", () => {
     const tab = useStore.getState().tabs[id];
     expect(tab.title).toBe("新名");
     expect(tab.content).toContain("新名");
+  });
+
+  it("setTabTitle 空值保留当前文件名", () => {
+    useStore.getState().newTabWith("笔记.md", "---\ncreated: 2026-01-01\n---\n");
+    const id = Object.keys(useStore.getState().tabs)[0];
+    useStore.getState().setTabTitle(id, "  ");
+    expect(useStore.getState().tabs[id].title).toBe("笔记.md");
   });
 
   it("setTabTitle 只改页签，不动内容", () => {
