@@ -7,6 +7,7 @@ import {
   blockMenuItems,
   convertLine,
   convertLineWithChildren,
+  currentConvertTarget,
   dispatchLineConvert,
   lineSubtreeRange,
   stripBlockMarker,
@@ -290,5 +291,34 @@ describe("dispatchLineConvert 撤销一步", () => {
       view.destroy();
       parent.remove();
     }
+  });
+});
+
+describe("currentConvertTarget（动态转换图标映射）", () => {
+  it("普通段落 → paragraph（对应 text 图标）", () => {
+    expect(currentConvertTarget("普通段落", "paragraph")).toBe("paragraph");
+  });
+
+  it("一级标题 → h1", () => {
+    expect(currentConvertTarget("# 标题", "heading")).toBe("h1");
+  });
+
+  it("二/三级标题 → h2/h3，四级及以上无对应单元", () => {
+    expect(currentConvertTarget("## 标题", "heading")).toBe("h2");
+    expect(currentConvertTarget("### 标题", "heading")).toBe("h3");
+    expect(currentConvertTarget("#### 标题", "heading")).toBeNull();
+  });
+
+  it("引用 / 待办 / 有序 / 无序 / 代码块各自映射", () => {
+    expect(currentConvertTarget("> 引用", "blockquote")).toBe("quote");
+    expect(currentConvertTarget("- [ ] 待办", "task")).toBe("todo");
+    expect(currentConvertTarget("1. 有序", "list")).toBe("ordered");
+    expect(currentConvertTarget("- 无序", "list")).toBe("bullet");
+    expect(currentConvertTarget("```\n代码\n```", "fencedCode")).toBe("code");
+  });
+
+  it("type 为空串时按文本前缀兜底（不返回 null）", () => {
+    expect(currentConvertTarget("# 标题", "")).toBe("h1");
+    expect(currentConvertTarget("普通段落", "")).toBe("paragraph");
   });
 });

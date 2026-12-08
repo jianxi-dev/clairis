@@ -6,7 +6,14 @@
  *
  * 移植自 md-bundle `test/decorations-table.test.ts`。
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { markdown } from "@codemirror/lang-markdown";
+import {
+  editorDecorations,
+  resetDecorationGuards,
+} from "../../editors/decorations";
 import {
   applyCellBackground,
   applyCellColor,
@@ -315,9 +322,9 @@ describe("renderCellText 工具条补全 marks", () => {
   });
 
   it("下划线样式面板的 <u style> 受控形状往返保留", () => {
-    expect(
-      roundTrip('<u style="text-decoration-style:dashed">hi</u>'),
-    ).toBe('<u style="text-decoration-style:dashed">hi</u>');
+    expect(roundTrip('<u style="text-decoration-style:dashed">hi</u>')).toBe(
+      '<u style="text-decoration-style:dashed">hi</u>',
+    );
     expect(
       roundTrip(
         '<u style="text-decoration-style:dashed;text-decoration-color:#ff0000">hi</u>',
@@ -328,9 +335,7 @@ describe("renderCellText 工具条补全 marks", () => {
   });
 
   it("非受控 style 的 <u> 不作为格式存活（字面转义往返）", () => {
-    expect(renderCellText('<u style="color:red">hi</u>')).not.toMatch(
-      /^<u /,
-    );
+    expect(renderCellText('<u style="color:red">hi</u>')).not.toMatch(/^<u /);
     expect(roundTrip('<u style="color:red">hi</u>')).toBe(
       '<u style="color:red">hi</u>',
     );
@@ -804,6 +809,29 @@ describe("cellDomToMarkdown（WYSIWYG 单元格序列化）", () => {
     expect(cellDomToMarkdown(host)).toBe("a*b*c");
   });
 
+  it("execCommand 产出的 style span 映射回 markdown 标记（#21）", () => {
+    const bold = document.createElement("div");
+    bold.innerHTML = '<span style="font-weight:bold">hi</span>';
+    expect(cellDomToMarkdown(bold)).toBe("**hi**");
+
+    const bold700 = document.createElement("div");
+    bold700.innerHTML = '<span style="font-weight:700">hi</span>';
+    expect(cellDomToMarkdown(bold700)).toBe("**hi**");
+
+    const italic = document.createElement("div");
+    italic.innerHTML = '<span style="font-style:italic">hi</span>';
+    expect(cellDomToMarkdown(italic)).toBe("*hi*");
+
+    const strike = document.createElement("div");
+    strike.innerHTML = '<span style="text-decoration:line-through">hi</span>';
+    expect(cellDomToMarkdown(strike)).toBe("~~hi~~");
+
+    const mixed = document.createElement("div");
+    mixed.innerHTML =
+      'a <span style="font-weight:bold">b</span> <span style="font-style:italic">c</span>';
+    expect(cellDomToMarkdown(mixed)).toBe("a **b** *c*");
+  });
+
   it("<br> 保留为行内换行；块级边界降级为空格（单元格不含真换行）", () => {
     const host = document.createElement("div");
     host.innerHTML = "a<br>b";
@@ -827,5 +855,198 @@ describe("cellDomToMarkdown（WYSIWYG 单元格序列化）", () => {
     const host = document.createElement("div");
     host.innerHTML = "a<br>b|c";
     expect(cellDomToMarkdown(host)).toBe("a<br>b c");
+  });
+});
+
+/**
+ * 单元格 contenteditable 里的下划线归一（#20 / normalizeUnderline）。
+ *
+ * 走真实路径：打开表头单元格编辑层 → 在编辑层内建选区 → selectionchange →
+ * 胶囊下划线面板点「虚线」。jsdom 无布局 / getBoundingClientRect，补 polyfill。
+ */
+describe("单元格下划线归一（normalizeUnderline 选区作用域）", () => {
+  let parent: HTMLElement;
+  let view: EditorView;
+
+  function installPolyfills(): void {
+    if (typeof globalThis.requestAnimationFrame !== "function") {
+      globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+        setTimeout(
+          () => cb(performance.now()),
+          16,
+        )) as unknown as typeof requestAnimationFrame;
+      globalThis.cancelAnimationFrame = ((id: number) =>
+        clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
+    }
+    if (typeof globalThis.ResizeObserver !== "function") {
+      globalThis.ResizeObserver = class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      } as unknown as typeof ResizeObserver;
+    }
+    if (typeof Range !== "undefined") {
+      const proto = Range.prototype as unknown as Record<string, unknown>;
+      if (!("getClientRects" in proto)) {
+        proto.getClientRects = () => [] as unknown as DOMRectList;
+      }
+      if (!("getBoundingClientRect" in proto)) {
+        proto.getBoundingClientRect = () =>
+          ({
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: 0,
+            height: 0,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          }) as DOMRect;
+      }
+    }
+  }
+
+  beforeEach(() => {
+    installPolyfills();
+    resetDecorationGuards();
+    parent = document.createElement("div");
+    document.body.appendChild(parent);
+  });
+
+  afterEach(() => {
+    view.destroy();
+    parent.remove();
+    resetDecorationGuards();
+  });
+
+  function nextFrame(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 40));
+  }
+
+  function makeView(header: string): EditorView {
+    const doc = [`| ${header} | B |`, "| --- | --- |", "| 甲 | 乙 |"].join(
+      "\n",
+    );
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc,
+        extensions: [markdown(), editorDecorations()],
+      }),
+    });
+    view.requestMeasure();
+    return view;
+  }
+
+  async function openHeaderEditor(): Promise<HTMLElement> {
+    const cell = view.dom.querySelector<HTMLElement>(
+      'th[data-row="-1"][data-col="0"]',
+    );
+    if (!cell) throw new Error("header cell not found");
+    cell.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+    );
+    document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await nextFrame();
+    const editor = view.dom.querySelector<HTMLElement>(".cm-table-cell-input");
+    if (!editor) throw new Error("cell editor not opened");
+    return editor;
+  }
+
+  function selectRange(
+    start: Node,
+    startOffset: number,
+    end: Node,
+    endOffset: number,
+  ): void {
+    const sel = window.getSelection();
+    if (!sel) throw new Error("no window selection");
+    const range = document.createRange();
+    range.setStart(start, startOffset);
+    range.setEnd(end, endOffset);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.dispatchEvent(new Event("selectionchange", { bubbles: true }));
+  }
+
+  async function applyUnderlineStyle(label: string): Promise<void> {
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    if (!capsule) throw new Error("capsule not open");
+    capsule
+      .querySelector<HTMLButtonElement>(
+        '.capsule-btn[data-action="format-underline"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+    const panel = capsule.querySelector(
+      '[data-testid="capsule-underline-panel"]',
+    );
+    if (!panel) throw new Error("underline panel not open");
+    panel
+      .querySelector<HTMLButtonElement>(
+        `.capsule-panel-sample[aria-label="${label}"]`,
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+  }
+
+  it("给两个 <u> 之间的纯文本加下划线，两个 <u> 都保留", async () => {
+    makeView("<u>A</u> and <u>B</u>");
+    const editor = await openHeaderEditor();
+    const between = editor.childNodes[1]!;
+    selectRange(between, 0, between, between.textContent!.length);
+
+    await applyUnderlineStyle("下划线虚线");
+
+    expect(editor.querySelectorAll("u")).toHaveLength(3);
+    const markdown = cellDomToMarkdown(editor);
+    expect(markdown).toContain("<u>A</u>");
+    expect(markdown).toContain("<u>B</u>");
+    expect(markdown).toContain('<u style="text-decoration-style:dashed">');
+  });
+
+  it("嵌套 <u><u>x</u></u> 覆盖选区归一成单条 <u>", async () => {
+    makeView("<u><u>x</u></u>");
+    const editor = await openHeaderEditor();
+    const outer = editor.querySelector("u")!;
+    const innerText = outer.querySelector("u")!.firstChild!;
+    selectRange(innerText, 0, innerText, innerText.textContent!.length);
+
+    await applyUnderlineStyle("下划线虚线");
+
+    expect(editor.querySelectorAll("u")).toHaveLength(1);
+    expect(cellDomToMarkdown(editor)).toBe(
+      '<u style="text-decoration-style:dashed">x</u>',
+    );
+  });
+
+  it("恢复默认只脱掉选区命中的 <u>，无关 <u> 不动", async () => {
+    makeView("<u>A</u> and <u>B</u>");
+    const editor = await openHeaderEditor();
+    const firstU = editor.querySelector("u")!;
+    selectRange(firstU.firstChild!, 0, firstU.firstChild!, 1);
+
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    if (!capsule) throw new Error("capsule not open");
+    capsule
+      .querySelector<HTMLButtonElement>(
+        '.capsule-btn[data-action="format-underline"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+    capsule
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="capsule-underline-restore"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+
+    expect(editor.querySelectorAll("u")).toHaveLength(1);
+    expect(cellDomToMarkdown(editor)).toBe("A and <u>B</u>");
   });
 });

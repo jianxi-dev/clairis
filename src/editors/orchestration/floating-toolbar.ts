@@ -11,7 +11,9 @@ import {
   alignBlock,
   blockAt,
   expandRangeToSpans,
+  spanColorClass,
   spanPairs,
+  stripInlineMarks,
   toggleRangeSpan,
   toggleWrap,
 } from "./toolbar-shared";
@@ -28,6 +30,7 @@ import { saveAppConfig } from "../../hooks/useConfig";
 import { isMacPlatform } from "../key-chord";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores/index";
+import type { EditorMode, FileKind } from "../../types";
 import { CALLOUT_ANNOTATION_TYPES } from "../callout-types";
 import { getCalloutAttrs } from "../callout-attrs";
 import {
@@ -48,7 +51,12 @@ import {
   type RouletteHandle,
   type RouletteItem,
 } from "./roulette-view";
-import { createCapsuleToolbar, type CapsuleItem } from "./capsule-toolbar";
+import {
+  createCapsuleToolbar,
+  type CapsuleItem,
+  type CapsuleConvert,
+} from "./capsule-toolbar";
+import type { IconName } from "../../ui/icons";
 import { getCapsuleItems } from "../../lib/dataSurfaces/store";
 import { BACKGROUND_COLORS, FONT_COLORS, mapHueToType } from "./color-palette";
 import {
@@ -60,6 +68,25 @@ import {
 import { executeCommand, registerCommand } from "./commands";
 
 const SHOW_DELAY_MS = 90;
+
+/** 转换按钮动态图标（#3）：当前块型 → 图标名，与块手柄「转为」同源。 */
+const CONVERT_ICON_BY_TARGET: Record<BlockConvertTarget, IconName> = {
+  paragraph: "text",
+  h1: "h1",
+  h2: "h2",
+  h3: "h3",
+  h4: "h4",
+  h5: "h5",
+  h6: "h6",
+  ordered: "ordered",
+  bullet: "bullet",
+  todo: "todo",
+  code: "blockcode",
+  quote: "quote",
+  callout: "callout",
+  table: "table",
+  divider: "divider",
+};
 
 interface ParsedHotkey {
   mod: boolean;
@@ -199,6 +226,31 @@ function convertItem(
   };
 }
 
+/** 把转换轮盘子树摊平成胶囊二级菜单项：叶子（带 run）全收，分组只取其 children，按 id 去重。 */
+function flattenConvertItems(items: RouletteItem[]): CapsuleConvert["items"] {
+  const out: CapsuleConvert["items"] = [];
+  const seen = new Set<string>();
+  const walk = (list: RouletteItem[]) => {
+    for (const entry of list) {
+      if (entry.children && entry.children.length > 0) {
+        walk(entry.children);
+        continue;
+      }
+      if (!entry.run) continue;
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      out.push({
+        id: entry.id,
+        label: entry.label,
+        icon: entry.icon,
+        run: () => entry.run!(),
+      });
+    }
+  };
+  walk(items);
+  return out;
+}
+
 function setColumns(view: EditorView, n: number): void {
   const block = blockTextOf(view);
   if (!block) return;
@@ -228,13 +280,7 @@ function clearFormatting(view: EditorView): void {
     sel.to,
   );
   const text = view.state.sliceDoc(from, to);
-  const stripped = text
-    .replace(/<span class="mdb-(?:color|bg)-[\w-]+">/g, "")
-    .replace(/<span[^>]*>/g, "")
-    .replace(/<\/span>/g, "")
-    .replace(/<\/?u>/g, "")
-    .replace(/\*\*|~~|`/g, "")
-    .replace(/(^|[^*])\*(?!\*)/g, "$1");
+  const stripped = stripInlineMarks(text);
   if (stripped === text) return;
   view.dispatch({ changes: { from, to, insert: stripped } });
 }
@@ -431,6 +477,104 @@ function createCalloutBar(
   return { element, anchor, destroy };
 }
 
+/**
+ * 下划线线型/线色补丁（3.1 / #17 / #18）。
+ *
+ * - restore：一次按下即移除选区覆盖到的每个 `<u>`（整对删除），不再先回落黑线。
+ * - style/color：对选区覆盖到的每个 `<u>` 改写开标签属性；未被 `<u>` 覆盖的
+ *   选区段包上新的 `<u style=…>`，使整段选区都带上新下划线。
+ * - 未命中任何 `<u>` 且有样式 → 整段选区包一层。
+ * 纯函数，返回新文档文本；无变化时原样返回。
+ */
+export function underlinePatchText(
+  text: string,
+  selFrom: number,
+  selTo: number,
+  patch: { style?: string; color?: string } | "restore",
+): string {
+  if (selFrom >= selTo) return text;
+  const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
+  const hits: Array<{ from: number; to: number; attrs: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = scan.exec(text)) !== null) {
+    const from = m.index;
+    const to = from + m[0].length;
+    if (from < selTo && to > selFrom) hits.push({ from, to, attrs: m[1] });
+  }
+
+  if (patch === "restore") {
+    if (hits.length === 0) return text;
+    let out = "";
+    let cursor = 0;
+    for (const hit of hits) {
+      out += text.slice(cursor, hit.from);
+      out += text.slice(hit.from + hit.attrs.length + 3, hit.to - 4);
+      cursor = hit.to;
+    }
+    return out + text.slice(cursor);
+  }
+
+  const styleParts: string[] = [];
+  if (patch.style) styleParts.push(`text-decoration-style:${patch.style}`);
+  if (patch.color) styleParts.push(`text-decoration-color:${patch.color}`);
+  const open =
+    styleParts.length > 0 ? `<u style="${styleParts.join(";")}">` : "<u>";
+
+  if (hits.length === 0) {
+    return (
+      text.slice(0, selFrom) +
+      open +
+      text.slice(selFrom, selTo) +
+      "</u>" +
+      text.slice(selTo)
+    );
+  }
+
+  const buildOpen = (
+    base: string,
+    style: string | undefined,
+    color: string | undefined,
+  ) => {
+    const existingStyle = /text-decoration-style:\s*([\w-]+)/.exec(base)?.[1];
+    const existingColor = /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
+      base,
+    )?.[1];
+    const nextStyle = style !== undefined ? style : existingStyle;
+    const nextColor = color !== undefined ? color || undefined : existingColor;
+    const parts: string[] = [];
+    if (nextStyle) parts.push(`text-decoration-style:${nextStyle}`);
+    if (nextColor) parts.push(`text-decoration-color:${nextColor}`);
+    return parts.length > 0 ? `<u style="${parts.join(";")}">` : "<u>";
+  };
+
+  // 未覆盖空隙统一补 open+gap+</u>，命中段改写属性，避免孤立 </u>。
+  let out = "";
+  let cursor = 0;
+  for (const hit of hits) {
+    if (hit.from > cursor) {
+      out += open + text.slice(cursor, hit.from) + "</u>";
+    }
+    out += buildOpen(hit.attrs, patch.style, patch.color);
+    out += text.slice(hit.from + hit.attrs.length + 3, hit.to - 4);
+    out += "</u>";
+    cursor = hit.to;
+  }
+  if (selTo > cursor) {
+    out += open + text.slice(cursor, selTo) + "</u>";
+    cursor = selTo;
+  }
+  return out + text.slice(cursor);
+}
+
+export function isLiveTextSurface(
+  kind: FileKind | undefined | null,
+  editorMode: EditorMode | undefined,
+): boolean {
+  if (!kind) return false;
+  if (kind !== "markdown" && kind !== "html" && kind !== "text") return false;
+  return editorMode === "edit" || editorMode === "source";
+}
+
 export function floatingToolbar(allowCapsule = false) {
   return ViewPlugin.define((view) => {
     let handle: RouletteHandle | null = null;
@@ -441,6 +585,20 @@ export function floatingToolbar(allowCapsule = false) {
     let pointer: { x: number; y: number } | null = null;
     let pointerDown = false;
     let marks: Marks | null = null;
+
+    const activeTab = () => {
+      const state = useStore.getState();
+      const id = state.activeTabId;
+      return id ? state.tabs[id] : null;
+    };
+
+    const viewIsFocused = (): boolean =>
+      view.hasFocus || view.dom.contains(document.activeElement);
+
+    const canShowCapsule = (): boolean => {
+      const tab = activeTab();
+      return isLiveTextSurface(tab?.fileKind, tab?.editorMode);
+    };
 
     const ensureFor = (v: EditorView, open: string, close: string) => {
       const text = selectionText(v);
@@ -699,7 +857,7 @@ export function floatingToolbar(allowCapsule = false) {
         {
           id: "align-justify",
           label: "两端对齐",
-          icon: "alignLeft",
+          icon: "alignJustify",
           run: () => {
             const block = blockAt(view, view.state.selection.main.from);
             if (block) alignBlock(view, block, "justify");
@@ -708,7 +866,7 @@ export function floatingToolbar(allowCapsule = false) {
         {
           id: "align-distribute",
           label: "分散对齐",
-          icon: "alignRight",
+          icon: "alignDistribute",
           run: () => {
             const block = blockAt(view, view.state.selection.main.from);
             if (block) alignBlock(view, block, "distribute");
@@ -883,97 +1041,40 @@ export function floatingToolbar(allowCapsule = false) {
       return null;
     };
 
-    /**
-     * 下划线线型/线色补丁（3.1）：作用于包含选区的 `<u…>…</u>`。
-     * 命中已有下划线 → 改写开标签属性（merge / 空串移除 / restore 剥样式，
-     * 裸 `<u>` 再 restore = 解除下划线）；未命中且有样式 → 包裹选区。
-     * 与 boldItalic 的行内下划线同形状（非嵌套、内容不含 `<`）。
-     */
     const underlinePatch = (
       patch: { style?: string; color?: string } | "restore",
     ): void => {
       const sel = view.state.selection.main;
       const text = view.state.doc.toString();
-      let openFrom = -1;
-      let openTo = -1;
-      let attrs = "";
-      {
-        const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
-        let m: RegExpExecArray | null;
-        while ((m = scan.exec(text)) !== null) {
-          const from = m.index;
-          const to = from + m[0].length;
-          // 命中判定按「选区与 u 区间交叉」：用户重选已有下划线文字时选区常
-          // 从标签前/后越界，按包含判会静默 miss（线型/颜色/恢复默认全部无
-          // 响应，2026-12-07 反馈①）。
-          if (from < sel.to && to > sel.from && sel.from < sel.to) {
-            openFrom = from;
-            openTo = to;
-            attrs = m[1];
-            break;
-          }
-        }
+      const next = underlinePatchText(text, sel.from, sel.to, patch);
+      if (next === text) return;
+      // 只改差异中段：最长公共前缀 + 最长公共后缀，CM6 据此映射选区。
+      let prefix = 0;
+      const maxPrefix = Math.min(text.length, next.length);
+      while (prefix < maxPrefix && text[prefix] === next[prefix]) prefix += 1;
+      let suffix = 0;
+      while (
+        suffix < maxPrefix - prefix &&
+        text[text.length - 1 - suffix] === next[next.length - 1 - suffix]
+      ) {
+        suffix += 1;
       }
-      if (openFrom < 0) {
-        if (patch === "restore" || sel.from === sel.to) return;
-        const styleParts: string[] = [];
-        if (patch.style) styleParts.push(`text-decoration-style:${patch.style}`);
-        if (patch.color) styleParts.push(`text-decoration-color:${patch.color}`);
-        const open =
-          styleParts.length > 0 ? `<u style="${styleParts.join(";")}">` : "<u>";
-        view.dispatch({
-          changes: [
-            { from: sel.from, insert: open },
-            { from: sel.to, insert: "</u>" },
-          ],
-        });
-        return;
-      }
-      const existingStyle = /text-decoration-style:\s*([\w-]+)/.exec(attrs)?.[1];
-      const existingColor =
-        /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(attrs)?.[1];
-      const buildOpen = (style: string | undefined, color: string | undefined) => {
-        const parts: string[] = [];
-        if (style) parts.push(`text-decoration-style:${style}`);
-        if (color) parts.push(`text-decoration-color:${color}`);
-        return parts.length > 0 ? `<u style="${parts.join(";")}">` : "<u>";
-      };
-      if (patch === "restore") {
-        if (existingStyle || existingColor) {
-          view.dispatch({
-            changes: [
-              { from: openFrom, to: openFrom + attrs.length + 3, insert: "<u>" },
-            ],
-          });
-        } else {
-          view.dispatch({
-            changes: [
-              {
-                from: openFrom,
-                to: openTo,
-                insert: text.slice(openFrom + attrs.length + 3, openTo - 4),
-              },
-            ],
-          });
-        }
-        return;
-      }
-      const nextStyle = patch.style !== undefined ? patch.style : existingStyle;
-      const nextColor = patch.color !== undefined ? patch.color || undefined : existingColor;
       view.dispatch({
-        changes: [
-          {
-            from: openFrom,
-            to: openFrom + attrs.length + 3,
-            insert: buildOpen(nextStyle, nextColor),
-          },
-        ],
+        changes: {
+          from: prefix,
+          to: text.length - suffix,
+          insert: next.slice(prefix, next.length - suffix),
+        },
       });
     };
 
     /** 选区 marks 与块级状态 → 胶囊按钮激活态（D3）。 */
     const capsuleActive = (): Record<string, boolean> => {
       const text = selectionText(view);
+      const doc = view.state.doc.toString();
+      const { from, to } = view.state.selection.main;
+      const color = spanColorClass(doc, from, to, "mdb-color");
+      const bg = spanColorClass(doc, from, to, "mdb-bg");
       const m = marks ??
         painterState.marks ?? {
           bold: /\*\*/.test(text),
@@ -981,8 +1082,8 @@ export function floatingToolbar(allowCapsule = false) {
           underline: /<u[\s>]/.test(text),
           strike: /~~/.test(text),
           code: /`/.test(text),
-          color: /mdb-color-[\w-]+/.exec(text)?.[0] ?? "",
-          bg: /mdb-bg-[\w-]+/.exec(text)?.[0] ?? "",
+          color,
+          bg,
         };
       const block = blockTextOf(view);
       const align = block ? blockAlignmentOf(block.text) : null;
@@ -1038,9 +1139,22 @@ export function floatingToolbar(allowCapsule = false) {
             if (block) alignBlock(view, block, "left");
           };
         }
+        if (id === "clear-format") return () => clearFormatting(view);
         const item = byId.get(id);
         if (item?.run) return () => item.run!();
         return () => executeCommand(id, { view });
+      };
+      const convertIcon = (): IconName => {
+        const block = blockTextOf(view);
+        const target = block
+          ? currentConvertTarget(
+              block.text,
+              blockAt(view, view.state.selection.main.from)?.type ?? "",
+            )
+          : null;
+        return target
+          ? (CONVERT_ICON_BY_TARGET[target] ?? "convert")
+          : "convert";
       };
       const primary: CapsuleItem[] = getCapsuleItems().map((item) => ({
         id: item.id,
@@ -1049,6 +1163,7 @@ export function floatingToolbar(allowCapsule = false) {
         run: runOf(item.id),
         row: item.row,
         active: active[item.id] === true,
+        dynamicIcon: item.id === "convert" ? convertIcon : undefined,
       }));
       return { primary, secondary: [] };
     };
@@ -1074,10 +1189,11 @@ export function floatingToolbar(allowCapsule = false) {
             else actions.color("background", className);
           },
           current: () => {
-            const text = selectionText(view);
+            const { from, to } = view.state.selection.main;
+            const doc = view.state.doc.toString();
             return {
-              font: /class="(mdb-color-[\w-]+)"/.exec(text)?.[1] ?? "",
-              background: /class="(mdb-bg-[\w-]+)"/.exec(text)?.[1] ?? "",
+              font: spanColorClass(doc, from, to, "mdb-color"),
+              background: spanColorClass(doc, from, to, "mdb-bg"),
             };
           },
         },
@@ -1088,6 +1204,14 @@ export function floatingToolbar(allowCapsule = false) {
             return block ? blockAlignmentOf(block.text) : null;
           })(),
           run: (value) => {
+            if (value === "indent") {
+              adjustIndent(view, 1);
+              return;
+            }
+            if (value === "outdent") {
+              adjustIndent(view, -1);
+              return;
+            }
             const block = blockAt(view, view.state.selection.main.from);
             if (block) alignBlock(view, block, value);
           },
@@ -1114,6 +1238,22 @@ export function floatingToolbar(allowCapsule = false) {
             }
             return {};
           },
+        },
+        {
+          run: (id) => {
+            const ai = useAiEntryStore.getState();
+            const prompt =
+              id === "ai-rewrite"
+                ? `请改写以下内容：\n\n${selectionText(view)}`
+                : id === "ai-translate"
+                  ? `请翻译以下内容：\n\n${selectionText(view)}`
+                  : `请润色以下内容：\n\n${selectionText(view)}`;
+            ai.setInput(prompt);
+            ai.openOverlay();
+          },
+        },
+        {
+          items: flattenConvertItems(actions.convert()),
         },
       );
       return true;
@@ -1187,6 +1327,7 @@ export function floatingToolbar(allowCapsule = false) {
         ) {
           return;
         }
+        if (!canShowCapsule() || !viewIsFocused()) return;
         const { from, to } = view.state.selection.main;
         if (from === to) return;
         show();
@@ -1287,6 +1428,12 @@ export function floatingToolbar(allowCapsule = false) {
       if (!pointerDown) return;
       pointerDown = false;
       pointer = { x: e.clientX, y: e.clientY };
+      if (
+        !(e.target instanceof Node && view.dom.contains(e.target)) &&
+        !viewIsFocused()
+      ) {
+        return;
+      }
       const { from, to } = view.state.selection.main;
       if (to > from) scheduleShow();
     };
@@ -1335,6 +1482,16 @@ export function floatingToolbar(allowCapsule = false) {
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("keydown", onHotkeyDown, true);
 
+    const onBlur = () => hide();
+    let lastTabId = activeTab()?.id ?? null;
+    const unsubscribeTab = useStore.subscribe((state) => {
+      const id = state.activeTabId;
+      if (id === lastTabId) return;
+      lastTabId = id;
+      hide();
+    });
+    view.dom.addEventListener("blur", onBlur, true);
+
     return {
       update(u: ViewUpdate): void {
         if (calloutBar && (!calloutBar.anchor.isConnected || u.docChanged)) {
@@ -1357,7 +1514,9 @@ export function floatingToolbar(allowCapsule = false) {
               }
             }, 120);
           }
-          if (!pointerDown) scheduleShow();
+          if (!pointerDown && canShowCapsule() && viewIsFocused()) {
+            scheduleShow();
+          }
         } else if (handle || capsule) {
           if (
             !painterState.active &&
@@ -1374,6 +1533,8 @@ export function floatingToolbar(allowCapsule = false) {
         document.removeEventListener("pointerup", onPointerUp, true);
         document.removeEventListener("keydown", onKeyDown, true);
         document.removeEventListener("keydown", onHotkeyDown, true);
+        view.dom.removeEventListener("blur", onBlur, true);
+        unsubscribeTab();
         window.clearTimeout(paintTimer);
         window.clearTimeout(showTimer);
         hideCalloutBar();

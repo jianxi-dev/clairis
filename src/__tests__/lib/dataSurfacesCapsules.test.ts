@@ -31,41 +31,39 @@ function capsulesPayload(
   };
 }
 
-/** 胶囊默认 16 项的顺序基准（selection-toolbar-v2 两层项集，e2e 亦引用）。 */
+/** 胶囊默认 14 项的顺序基准（2026-12-08 第五轮：清除格式居首行首、颜色居次行第三）。 */
 const CAPSULE_DEFAULT_IDS = [
-  "history-copy",
-  "paste",
-  "ai-rewrite",
-  "ai-translate",
+  "clear-format",
+  "painter",
   "ai-polish",
   "convert",
   "format-code",
   "format-link",
   "align",
   "history-cut",
-  "painter",
+  "history-copy",
+  "capsule-font",
   "format-bold",
   "format-italic",
   "format-underline",
   "format-strike",
-  "capsule-font",
 ] as const;
 
 describe("胶囊面（capsules）", () => {
   beforeEach(() => resetSurfaces());
 
-  it("默认集合 16 项且顺序等于 v2 两层基准", () => {
+  it("默认集合 14 项且顺序等于第四轮两层基准", () => {
     const ids = (defaultCapsules.items as { id: string }[]).map((i) => i.id);
-    expect(ids).toHaveLength(16);
+    expect(ids).toHaveLength(14);
     expect(ids).toEqual([...CAPSULE_DEFAULT_IDS]);
   });
 
-  it("默认态：16 项，顺序与默认源一致，且含两层 row", () => {
+  it("默认态：14 项，顺序与默认源一致，且含两层 row", () => {
     setSurfaces([capsulesPayload()]);
     const items = getCapsuleItems();
-    expect(items).toHaveLength(16);
+    expect(items).toHaveLength(14);
     expect(items.map((i) => i.id)).toEqual([...CAPSULE_DEFAULT_IDS]);
-    expect(items.filter((i) => i.row === "top").length).toBe(9);
+    expect(items.filter((i) => i.row === "top").length).toBe(7);
     expect(items.filter((i) => i.row === "bottom").length).toBe(7);
   });
 
@@ -97,10 +95,10 @@ describe("胶囊面（capsules）", () => {
     expect(getCapsuleItems().map((i) => i.label)).not.toContain("加粗");
   });
 
-  it("清空覆盖（取消）后回落完整默认 16 项", () => {
+  it("清空覆盖（取消）后回落完整默认 14 项", () => {
     const empty = normalizeSurface(capsulesPayload(), []);
     setSurfaces([empty]);
-    expect(getCapsuleItems()).toHaveLength(16);
+    expect(getCapsuleItems()).toHaveLength(14);
   });
 
   it("未知 id 覆盖被过滤并聚合一条告警，剩余项不受损", () => {
@@ -134,7 +132,7 @@ describe("胶囊面（capsules）", () => {
     expect(ids).not.toContain("x");
     expect(ids).not.toContain("y");
     expect(ids).not.toContain("z");
-    expect(ids).toHaveLength(16);
+    expect(ids).toHaveLength(14);
   });
 
   it("告警透传", () => {

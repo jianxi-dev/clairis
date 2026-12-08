@@ -747,17 +747,15 @@ pub(crate) fn validate_menu_item(entry: &Value) -> Option<MenuItem> {
 /// 胶囊合法动作 id（与 `resources/capsules.default.json` 唯一默认源对账，
 /// 由本文件测试锁定两处一致）。
 const CAPSULE_ALLOWED_IDS: &[&str] = &[
+    "painter",
     "history-copy",
-    "paste",
-    "ai-rewrite",
-    "ai-translate",
     "ai-polish",
     "convert",
     "format-code",
     "format-link",
     "align",
+    "clear-format",
     "history-cut",
-    "painter",
     "format-bold",
     "format-italic",
     "format-underline",
@@ -1355,7 +1353,7 @@ pub fn materialize(spec: &SurfaceSpec, base: &Path) -> Vec<Value> {
 }
 
 /// 默认层版本：内嵌默认有实质变更时 +1；启动迁移据此把过期物化文件重建。
-const DEFAULTS_LAYER_VERSION: u32 = 2;
+const DEFAULTS_LAYER_VERSION: u32 = 4;
 const DEFAULTS_VERSION_MARKER: &str = ".defaults-version";
 
 fn defaults_layer_marker(base: &Path) -> PathBuf {
@@ -2682,10 +2680,8 @@ mod tests {
         std::fs::write(&path, r#"{"id":"html-toolbar","items":["format-bold"]}"#).unwrap();
         let first = refresh_stale_defaults(base);
         assert!(first >= 1, "过期默认应被刷新");
-        let (parsed, _) = parse_default_json(
-            toolbar_spec(),
-            &std::fs::read_to_string(&path).unwrap(),
-        );
+        let (parsed, _) =
+            parse_default_json(toolbar_spec(), &std::fs::read_to_string(&path).unwrap());
         assert_eq!(parsed, embedded_defaults_json(toolbar_spec()));
         // 旧值进入面快照目录，可回溯
         let snaps = list_surface_snapshots(base, toolbar_spec().id).unwrap();
@@ -2696,6 +2692,102 @@ mod tests {
     }
 
     #[test]
+    fn 默认层迁移_capsules16项旧文件重建为14项且旧值进快照() {
+        let dir = temp_base("defaults_migrate_capsules");
+        let base = dir.path();
+        let path = surface_file_path(base, capsules_spec());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // 旧 16 项集合：含已移除的 copy / paste / ai-rewrite / ai-translate /
+        // code / link / cut，以及现存的 painter / format-bold。
+        let stale_ids = [
+            "copy",
+            "paste",
+            "ai-rewrite",
+            "ai-translate",
+            "ai-polish",
+            "convert",
+            "code",
+            "link",
+            "align",
+            "cut",
+            "painter",
+            "format-bold",
+            "format-italic",
+            "format-underline",
+            "format-strike",
+            "capsule-font",
+        ];
+        let items: Vec<Value> = stale_ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                serde_json::json!({
+                    "id": id,
+                    "label": id,
+                    "icon": "brush",
+                    "order": i + 1,
+                    "row": "top",
+                })
+            })
+            .collect();
+        std::fs::write(
+            &path,
+            serde_json::to_string(&serde_json::json!({
+                "id": "capsules",
+                "items": items,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let refreshed = refresh_stale_defaults(base);
+        assert!(refreshed >= 1, "capsules 过期默认应被刷新");
+
+        let (parsed, _) =
+            parse_default_json(capsules_spec(), &std::fs::read_to_string(&path).unwrap());
+        assert_eq!(
+            parsed,
+            embedded_defaults_json(capsules_spec()),
+            "迁移后必须与内嵌 14 项逐值一致"
+        );
+        assert_eq!(parsed.len(), 14, "旧 16 项必须重建为 14 项");
+
+        // 旧值先落面快照，可回溯（不是直接丢弃）。
+        let snaps = list_surface_snapshots(base, capsules_spec().id).unwrap();
+        assert_eq!(snaps.len(), 1, "迁移前旧文件必须进快照目录");
+        let snap_raw =
+            std::fs::read_to_string(surface_snapshot_path(base, capsules_spec().id, &snaps[0]))
+                .unwrap();
+        let snap_value: Value = serde_json::from_str(&snap_raw).unwrap();
+        let snap_items = snap_value
+            .get("items")
+            .and_then(|v| v.as_array())
+            .expect("快照保留原始文件内容");
+        assert_eq!(snap_items.len(), 16, "快照保留迁移前的 16 项旧值");
+        let snap_ids: Vec<&str> = snap_items
+            .iter()
+            .filter_map(|i| i.get("id")?.as_str())
+            .collect();
+        for removed in [
+            "copy",
+            "paste",
+            "ai-rewrite",
+            "ai-translate",
+            "code",
+            "link",
+            "cut",
+        ] {
+            assert!(
+                snap_ids.contains(&removed),
+                "快照必须保留被移除的旧 id {removed}"
+            );
+        }
+
+        // 幂等：同版本再次启动不再改动。
+        assert_eq!(refresh_stale_defaults(base), 0);
+    }
+
+    #[test]
     fn 默认层迁移_同版本内已存在文件保持磁盘内容() {
         let dir = temp_base("defaults_keep");
         let base = dir.path();
@@ -2703,8 +2795,11 @@ mod tests {
         let path = surface_file_path(base, toolbar_spec());
         std::fs::write(&path, r#"{"id":"html-toolbar","items":[]}"#).unwrap();
         // 版本标记置为当前 → 迁移不运行，尊重磁盘
-        std::fs::write(defaults_layer_marker(base), DEFAULTS_LAYER_VERSION.to_string())
-            .unwrap();
+        std::fs::write(
+            defaults_layer_marker(base),
+            DEFAULTS_LAYER_VERSION.to_string(),
+        )
+        .unwrap();
         assert_eq!(refresh_stale_defaults(base), 0);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
@@ -3468,7 +3563,11 @@ mod tests {
             .iter()
             .filter_map(|i| i["label"].as_str())
             .collect();
-        assert_eq!(labels, vec!["紧凑", "标准", "超宽"], "越界项过滤，未列出默认套保留");
+        assert_eq!(
+            labels,
+            vec!["紧凑", "标准", "超宽"],
+            "越界项过滤，未列出默认套保留"
+        );
         assert_eq!(loaded.warnings.len(), 1, "聚合一条告警");
         assert!(
             loaded.warnings[0].contains("bad"),
@@ -3507,10 +3606,7 @@ mod tests {
         let loaded = load_surface(rp_spec(), dir.path());
         assert_eq!(loaded.items.len(), 3, "旧两档覆盖不得掩蔽宽屏");
         assert!(
-            loaded
-                .items
-                .iter()
-                .any(|i| i["id"] == json!("wide")),
+            loaded.items.iter().any(|i| i["id"] == json!("wide")),
             "宽屏必须在有效集合"
         );
     }
@@ -3802,10 +3898,7 @@ mod tests {
         let loaded = load_surface(pm_spec(), dir.path());
         assert_eq!(loaded.items.len(), 3, "旧两档覆盖不得掩蔽 hardcore");
         assert!(
-            loaded
-                .items
-                .iter()
-                .any(|i| i["id"] == json!("hardcore")),
+            loaded.items.iter().any(|i| i["id"] == json!("hardcore")),
             "hardcore 必须在有效集合"
         );
     }
@@ -3937,9 +4030,7 @@ mod tests {
     /// 手改表值不会带动它，漂移即红）。
     fn legacy_merge_for_shape(shape: SurfaceShape) -> &'static str {
         match shape {
-            SurfaceShape::Toolbar | SurfaceShape::NewDoc | SurfaceShape::Capsule => {
-                "items-replace"
-            }
+            SurfaceShape::Toolbar | SurfaceShape::NewDoc | SurfaceShape::Capsule => "items-replace",
             SurfaceShape::Menu => "by-group",
             SurfaceShape::Icon => "object-merge",
             SurfaceShape::ReaderPreset
@@ -4602,22 +4693,20 @@ mod tests {
         let source = include_str!("../../src/editors/orchestration/floating-toolbar.ts");
         let mut ids: Vec<String> = Vec::new();
         for (id, needle) in [
-            ("history-copy", "id: \"history-copy\""),
-            ("paste", "id: \"paste\""),
-            ("ai-rewrite", "id: \"ai-rewrite\""),
-            ("ai-translate", "id: \"ai-translate\""),
+            ("clear-format", "id: \"clear-format\""),
+            ("painter", "id === \"painter\""),
             ("ai-polish", "id: \"ai-polish\""),
             ("convert", "if (id === \"convert\")"),
             ("format-code", "id: \"format-code\""),
             ("format-link", "id: \"format-link\""),
             ("align", "if (id === \"align\")"),
             ("history-cut", "id: \"history-cut\""),
-            ("painter", "id === \"painter\""),
+            ("history-copy", "id: \"history-copy\""),
+            ("capsule-font", "id === \"capsule-font\""),
             ("format-bold", "id: \"format-bold\""),
             ("format-italic", "id: \"format-italic\""),
             ("format-underline", "id: \"format-underline\""),
             ("format-strike", "id: \"format-strike\""),
-            ("capsule-font", "id === \"capsule-font\""),
         ] {
             assert!(
                 source.contains(needle),
@@ -4629,9 +4718,9 @@ mod tests {
     }
 
     #[test]
-    fn capsules_内嵌默认_16项且与TS_capsuleItems逐项一致() {
+    fn capsules_内嵌默认_14项且与TS_capsuleItems逐项一致() {
         let items = embedded_defaults_json(capsules_spec());
-        assert_eq!(items.len(), 16, "胶囊默认集合必须恰 16 项（回归红线）");
+        assert_eq!(items.len(), 14, "胶囊默认集合必须恰 14 项（回归红线）");
         let ids: Vec<&str> = items.iter().filter_map(|i| i.get("id")?.as_str()).collect();
         let ts_ids = ts_capsule_ids();
         assert_eq!(
@@ -4652,7 +4741,7 @@ mod tests {
         let dir = temp_base("capsules_materialize");
         let base = dir.path();
         let items = materialize(capsules_spec(), base);
-        assert_eq!(items.len(), 16);
+        assert_eq!(items.len(), 14);
         let path = surface_file_path(base, capsules_spec());
         assert!(path.exists());
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -4787,7 +4876,7 @@ mod tests {
         write_capsules_user(base, r#"{"items":[]}"#);
         let loaded = load_surface(capsules_spec(), base);
         assert_eq!(loaded.items, defaults);
-        assert_eq!(loaded.items.len(), 16);
+        assert_eq!(loaded.items.len(), 14);
     }
 
     #[test]
@@ -4802,10 +4891,10 @@ mod tests {
         value["items"][1].as_object_mut().unwrap().remove("icon");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
         let loaded = load_surface(capsules_spec(), base);
-        assert_eq!(loaded.items.len(), 14);
+        assert_eq!(loaded.items.len(), 12);
         assert_eq!(loaded.warnings.len(), 1);
-        assert!(loaded.warnings[0].contains("history-copy"));
-        assert!(loaded.warnings[0].contains("paste"));
+        assert!(loaded.warnings[0].contains("clear-format"));
+        assert!(loaded.warnings[0].contains("painter"));
     }
 
     #[test]
@@ -4817,7 +4906,7 @@ mod tests {
         std::fs::write(&path, "not-json").unwrap();
         let items = materialize(capsules_spec(), base);
         assert_eq!(items, embedded_defaults_json(capsules_spec()));
-        assert_eq!(items.len(), 16);
+        assert_eq!(items.len(), 14);
     }
 
     #[test]

@@ -741,6 +741,13 @@ interface CellDragState {
 const activeCellDrags = new Map<EditorView, CellDragState>();
 
 /**
+ * 进行中的列宽拖拽（#11）。与 `activeCellDrags` 同构：widget 在 CM6 更新时
+ * 重建，热区监听器绑在旧 DOM 上会失效，所以状态存模块级。工具条渲染据此
+ * 抑制，松手时清掉可能残留的单元格选区。
+ */
+const activeColumnResizes = new WeakSet<EditorView>();
+
+/**
  * 行列条拖拽的进行中状态（列 / 行共用一个 map，同时只可能有一个拖拽）。
  *
  * 存模块级而不是 widget 里：widget 在 CM6 更新时会被重建，拖拽中重建会让
@@ -1003,6 +1010,7 @@ export function tableCellSelectionPainter(): Extension {
       destroy(): void {
         this.unsubscribe();
         activeCellDrags.delete(this.view);
+        activeColumnResizes.delete(this.view);
         abortBarDrag(this.view);
       }
     },
@@ -1089,15 +1097,88 @@ function wrapCellSelection(
   onStage();
 }
 
+/**
+ * 把**选区相交**的嵌套 `<u>` 归一成单条：嵌套 / 重复的 `<u>` 会产生两条下划线
+ * （一条来自元素本身、一条来自嵌套），序列化再渲染就成了「一横一波」（#20）。
+ *
+ * 作用域严格限定在 `range`：只合并与选区相交的 `<u>` 对，选区外的 `<u>` 一律
+ * 不碰——否则给纯文本选区加下划线会顺手剥掉单元格里所有无关的 `<u>`。
+ *
+ * 做法：从 `startContainer` / `endContainer` 向上走到公共祖先，收集这条链上每个
+ * 被 `range.intersectsNode` 命中的 `<u>`（含两端容器本身若是 `<u>`）；只在这些
+ * `<u>` 之间按「祖先—后代」合并，把内层 style 并入外层后剥掉内层壳。
+ */
+function normalizeUnderline(range: globalThis.Range): void {
+  const boundary = (node: Node): HTMLElement | null =>
+    node instanceof HTMLElement ? node : (node.parentElement ?? null);
+
+  const startEl = boundary(range.startContainer);
+  const endEl = boundary(range.endContainer);
+  if (!startEl || !endEl) return;
+
+  const chain = (el: HTMLElement): HTMLElement[] => {
+    const out: HTMLElement[] = [];
+    for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+      if (node.tagName.toLowerCase() !== "u") continue;
+      if (range.intersectsNode(node)) out.push(node);
+    }
+    return out;
+  };
+  const fromStart = chain(startEl);
+  const fromEnd = chain(endEl);
+
+  const candidates = new Set<HTMLElement>([...fromStart, ...fromEnd]);
+
+  const ordered = [...candidates].sort((a, b) => {
+    const rel = a.compareDocumentPosition(b);
+    return rel & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  });
+
+  for (const inner of ordered) {
+    let outer: HTMLElement | null = inner.parentElement;
+    while (
+      outer &&
+      outer.tagName.toLowerCase() === "u" &&
+      !candidates.has(outer)
+    ) {
+      outer = outer.parentElement;
+    }
+    if (!outer || outer === inner) continue;
+    if (outer.tagName.toLowerCase() !== "u") continue;
+
+    const outerStyle = outer.getAttribute("style") ?? "";
+    const innerStyle = inner.getAttribute("style") ?? "";
+    if (innerStyle && !outerStyle) outer.setAttribute("style", innerStyle);
+    const parent = inner.parentNode;
+    if (!parent) continue;
+    while (inner.firstChild) parent.insertBefore(inner.firstChild, inner);
+    parent.removeChild(inner);
+    candidates.delete(inner);
+  }
+}
+
 function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
   if (cellCapsuleAnchor === editor && cellCapsule) return;
   closeCellCapsule();
   cellCapsuleAnchor = editor;
+  // 同一格上只允许一个工具条：胶囊打开时无条件摘掉旧表格工具条（#12）。
+  editor
+    .closest(".cm-table-wrap")
+    ?.querySelector(".cm-table-toolbar")
+    ?.remove();
   const sel = window.getSelection();
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   const runCmd = (cmd: string) => () => {
     editor.focus();
+    // styleWithCSS=false：让 bold/italic/strikeThrough 产出语义标签（<b>/<i>/
+    // <s>），序列化才能稳定映射回 markdown；默认 true 会产出
+    // `<span style="font-weight:bold">`，旧序列化会把它丢掉（#21）。
+    try {
+      document.execCommand("styleWithCSS", false, "false");
+    } catch {
+      // 老浏览器不支持时忽略；序列化仍会兜底识别 style span。
+    }
     document.execCommand(cmd);
     onStage();
   };
@@ -1112,7 +1193,9 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     const styleAttr = u.getAttribute("style") ?? "";
     return {
       style: /text-decoration-style:\s*([\w-]+)/.exec(styleAttr)?.[1],
-      color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(styleAttr)?.[1],
+      color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
+        styleAttr,
+      )?.[1],
     };
   };
   let underlineState = readDomUnderline();
@@ -1132,7 +1215,12 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     const u = startEl?.closest("u");
     if (u) {
       if (patch === "restore") {
-        u.removeAttribute("style");
+        // 恢复默认 = 去掉下划线：把 <u> 的子节点移到原位再删壳（#19）。
+        const parent = u.parentNode;
+        if (parent) {
+          while (u.firstChild) parent.insertBefore(u.firstChild, u);
+          parent.removeChild(u);
+        }
       } else {
         const parts = (u.getAttribute("style") ?? "")
           .split(";")
@@ -1155,6 +1243,7 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
         return;
       }
     }
+    normalizeUnderline(range);
     underlineState =
       patch === "restore"
         ? {}
@@ -1223,8 +1312,7 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
             : (startEl?.parentElement ?? null);
         const span = host?.closest<HTMLElement>('span[class*="mdb-color-"]');
         return {
-          font:
-            span?.className.match(/\bmdb-color-[\w-]+\b/)?.[0] ?? "",
+          font: span?.className.match(/\bmdb-color-[\w-]+\b/)?.[0] ?? "",
           background: cellCapsuleAnchor?.dataset.cellBg ?? "",
         };
       },
@@ -1340,7 +1428,8 @@ function openCellEditor(
     pre.setEnd(range.startContainer, range.startOffset);
     return pre.toString().length;
   };
-  const textBeforeCaret = (): string => editor.textContent?.slice(0, caretOffset()) ?? "";
+  const textBeforeCaret = (): string =>
+    editor.textContent?.slice(0, caretOffset()) ?? "";
 
   editor.addEventListener("compositionstart", () => {
     composing = true;
@@ -1456,7 +1545,8 @@ function openCellEditor(
     // 边界处吞掉左右方向键：否则焦点交给 CM6 外层，blur 会意外提交。
     if (
       (event.key === "ArrowLeft" && caretOffset() === 0) ||
-      (event.key === "ArrowRight" && caretOffset() >= (editor.textContent?.length ?? 0))
+      (event.key === "ArrowRight" &&
+        caretOffset() >= (editor.textContent?.length ?? 0))
     ) {
       event.preventDefault();
       return;
@@ -1675,10 +1765,7 @@ function applyToOpenEditor(
 }
 
 /** 派发前后夹住 `scrollDOM.scrollTop`，避免工具条改写让表格跳位。 */
-function dispatchKeepingScroll(
-  view: EditorView,
-  dispatch: () => void,
-): void {
+function dispatchKeepingScroll(view: EditorView, dispatch: () => void): void {
   const scroller = view.scrollDOM;
   const top = scroller.scrollTop;
   dispatch();
@@ -1786,6 +1873,22 @@ function installTablePointer(view: EditorView): void {
       event,
     );
   });
+
+  // Escape 清掉单元格选区与残留旧工具条（#13）。捕获阶段绑定，焦点在单元格
+  // contenteditable 外（body / 工具条按钮）时也生效。不 stopPropagation：拖拽
+  // 取消（startBarDrag 的 window Escape）与胶囊关闭各自独立，不互相吞掉。
+  view.dom.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape") return;
+      if (!getCellSelection(view)) return;
+      clearCellSelection(view);
+      view.dom
+        .querySelectorAll(".cm-table-toolbar")
+        .forEach((node) => node.remove());
+    },
+    true,
+  );
 }
 
 export class TableWidget extends WidgetType {
@@ -2141,7 +2244,7 @@ export class TableWidget extends WidgetType {
     });
     for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
       for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
-        const raw = r === -1 ? header[c] ?? "" : rows[r]?.[c] ?? "";
+        const raw = r === -1 ? (header[c] ?? "") : (rows[r]?.[c] ?? "");
         applyToOpenEditor(view, block.index, r, c, raw);
       }
     }
@@ -2407,6 +2510,10 @@ export class TableWidget extends WidgetType {
     );
     const upper = 100 - minPct;
     this.resizing = true;
+    // 列宽拖拽期间抑制单元格选区工具条，并清掉按压前可能存在的选区（#11）：
+    // 热区按压不该留下选区，否则松手会浮出旧工具条。
+    activeColumnResizes.add(view);
+    clearCellSelection(view);
 
     let lastLeft = widths[index];
     let moved = false;
@@ -2464,6 +2571,12 @@ export class TableWidget extends WidgetType {
         cancelAnimationFrame(raf);
       raf = 0;
       this.resizing = false;
+      activeColumnResizes.delete(view);
+      // 松手时清掉拖拽期间可能残留的选区与旧工具条（#11）。
+      clearCellSelection(view);
+      view.dom
+        .querySelectorAll(".cm-table-toolbar")
+        .forEach((node) => node.remove());
       if (!moved) return;
       const left = Math.min(upper, Math.max(minPct, Math.round(lastLeft)));
       const next = [...block.widths];
@@ -2535,9 +2648,7 @@ export class TableWidget extends WidgetType {
         if (r === count) boundaries.push(tableRect.bottom);
         else {
           const tr = table.rows[r + 1];
-          boundaries.push(
-            tr ? tr.getBoundingClientRect().top : tableRect.top,
-          );
+          boundaries.push(tr ? tr.getBoundingClientRect().top : tableRect.top);
         }
       }
     }
@@ -2578,7 +2689,7 @@ export class TableWidget extends WidgetType {
             ? 0
             : clamped === count
               ? tableRect.width
-              : (boundaries[clamped]! - tableRect.left);
+              : boundaries[clamped]! - tableRect.left;
         line.style.left = `${originX + x}px`;
         line.style.top = `${originY}px`;
         line.style.width = "2px";
@@ -2587,7 +2698,7 @@ export class TableWidget extends WidgetType {
         const y =
           clamped === count
             ? tableRect.height
-            : (boundaries[clamped]! - tableRect.top);
+            : boundaries[clamped]! - tableRect.top;
         line.style.left = `${originX}px`;
         line.style.top = `${originY + y}px`;
         line.style.width = `${tableRect.width}px`;
@@ -2602,8 +2713,7 @@ export class TableWidget extends WidgetType {
     const onMove = (moveEvent: PointerEvent): void => {
       const dx = moveEvent.clientX - state.startX;
       const dy = moveEvent.clientY - state.startY;
-      const travelled =
-        kind === "col" ? Math.abs(dx) : Math.abs(dy);
+      const travelled = kind === "col" ? Math.abs(dx) : Math.abs(dy);
       if (!state.active && travelled < BAR_DRAG_THRESHOLD) return;
       if (!state.active) {
         state.active = true;
@@ -2614,8 +2724,7 @@ export class TableWidget extends WidgetType {
         document.body.classList.add("cm-table-bar-dragging");
         line.style.opacity = "1";
       }
-      const pointer =
-        kind === "col" ? moveEvent.clientX : moveEvent.clientY;
+      const pointer = kind === "col" ? moveEvent.clientX : moveEvent.clientY;
       state.target = insertionIndexAt(pointer, boundaries);
       placeLine(state.target);
     };
@@ -3131,6 +3240,33 @@ export class TableWidget extends WidgetType {
       (event) => {
         if (event.defaultPrevented) return;
         const path = event.composedPath();
+        const wrapNode = path.find(
+          (node): node is HTMLElement =>
+            node instanceof HTMLElement &&
+            node.matches?.(".cm-table-wrap") === true,
+        );
+        if (wrapNode) {
+          // 按压落在 wrap 内但不是单元格 / 工具条 / 编辑层 / 把手：视为「点空白
+          // 取消选区」（#13）。点单元格由 beginCellDrag 自己设选区。
+          const onInteractive = path.some(
+            (node) =>
+              node instanceof HTMLElement &&
+              (node.matches?.("td[data-row], th[data-row]") ||
+                node.matches?.(".cm-table-cell-input") ||
+                node.matches?.(".cm-table-toolbar") ||
+                node.matches?.(".cm-table-cell-handle") ||
+                node.matches?.(".cm-table-cell-add") ||
+                node.matches?.(".cm-table-pin") ||
+                node.matches?.(".cm-table-col-bar") ||
+                node.matches?.(".cm-table-row-bar") ||
+                node.matches?.(".cm-table-resize") ||
+                node.matches?.(".mdb-slash-menu")),
+          );
+          if (onInteractive) return;
+          flushDirtyTables(view);
+          clearCellSelection(view);
+          return;
+        }
         const inside = path.some(
           (node) =>
             node instanceof HTMLElement &&
@@ -3393,7 +3529,8 @@ export class TableWidget extends WidgetType {
       selection.tableIndex === this.tableIndex &&
       owner &&
       !wrap.querySelector(".cm-table-cell-input") &&
-      !(this.view && activeCellDrags.has(this.view))
+      !(this.view && activeCellDrags.has(this.view)) &&
+      !(this.view && activeColumnResizes.has(this.view))
     ) {
       const rect = cellRect(selection);
       const isColumn =

@@ -1,0 +1,85 @@
+/**
+ * 下划线补丁回归（2026-12-07 反馈 #17 / #18）。
+ *
+ * #17：恢复默认一次按下即移除整个 `<u>`，不再先回落黑线。
+ * #18：选区横跨已有 `<u>` 与新文字时，新设置应用到每个相交 `<u>` 并包裹未覆盖段。
+ */
+import { describe, expect, it } from "vitest";
+import { underlinePatchText } from "../../editors/orchestration/floating-toolbar";
+
+describe("下划线补丁（#17 / #18）", () => {
+  it("恢复默认一次按下即移除整个 <u>", () => {
+    const doc = '<u style="text-decoration-color:#f0000e">正文</u>';
+    expect(underlinePatchText(doc, 0, doc.length, "restore")).toBe("正文");
+  });
+
+  it("恢复默认移除多个相交 <u>", () => {
+    const doc = "<u>甲</u>乙<u>丙</u>";
+    expect(underlinePatchText(doc, 0, doc.length, "restore")).toBe("甲乙丙");
+  });
+
+  it("混合选区：已有 <u> 改色 + 未覆盖段包裹", () => {
+    const doc = "<u>旧</u>新";
+    const next = underlinePatchText(doc, 0, doc.length, {
+      color: "#f0000e",
+    });
+    expect(next).toContain('<u style="text-decoration-color:#f0000e">旧</u>');
+    expect(next).toContain('<u style="text-decoration-color:#f0000e">新</u>');
+  });
+
+  it("未命中 <u> 时整段包裹", () => {
+    const doc = "正文";
+    expect(underlinePatchText(doc, 0, 2, { style: "wavy" })).toBe(
+      '<u style="text-decoration-style:wavy">正文</u>',
+    );
+  });
+
+  it("选区只覆盖部分 <u> 时仍改写该 <u>", () => {
+    const doc = '<u style="text-decoration-color:#f0000e">正文</u>';
+    const next = underlinePatchText(doc, 3, 5, { color: "#419e34" });
+    expect(next).toBe('<u style="text-decoration-color:#419e34">正文</u>');
+  });
+
+  it("前导未覆盖段不再产生孤立 </u>", () => {
+    const doc = "新<u>旧</u>";
+    const next = underlinePatchText(doc, 0, doc.length, {
+      color: "#f0000e",
+    });
+    expect(next).toBe(
+      '<u style="text-decoration-color:#f0000e">新</u><u style="text-decoration-color:#f0000e">旧</u>',
+    );
+  });
+
+  it("前导/中段/尾随空隙都各自成对包裹，标签平衡", () => {
+    const doc = "甲<u>乙</u>丙<u>丁</u>戊";
+    const next = underlinePatchText(doc, 0, doc.length, {
+      color: "#f0000e",
+    });
+    const open = '<u style="text-decoration-color:#f0000e">';
+    expect(next).toBe(
+      `${open}甲</u>${open}乙</u>${open}丙</u>${open}丁</u>${open}戊</u>`,
+    );
+    expect(balanceOf(next)).toBe(true);
+  });
+
+  it("每个 </u> 都有匹配的 <u>（无孤立闭合）", () => {
+    const samples = [
+      "新<u>旧</u>",
+      "甲<u>乙</u>丙<u>丁</u>戊",
+      "<u>甲</u>乙<u>丙</u>",
+      "甲<u>乙</u>丙",
+    ];
+    for (const doc of samples) {
+      const next = underlinePatchText(doc, 0, doc.length, {
+        color: "#f0000e",
+      });
+      expect(balanceOf(next)).toBe(true);
+    }
+  });
+});
+
+function balanceOf(text: string): boolean {
+  const opens = (text.match(/<u(?:\s[^>]*)?>/g) ?? []).length;
+  const closes = (text.match(/<\/u>/g) ?? []).length;
+  return opens === closes;
+}

@@ -399,6 +399,68 @@ body {
   text-underline-offset: 0.15em;
 }
 
+/* 编辑态块对齐（#6）：围栏隐藏后按对齐值渲染正文行。
+   mark 是 inline span，text-align 对 span 本身无效，故用 display:block 让它
+   占据整行，行级 text-align 才能作用于其中的文字。
+   width:100% 不可省：display:block 的宽度默认按内容收缩，两端/分散对齐没有
+   可分配的余量，text-align 等于没生效。 */
+.cm-align-left,
+.cm-align-center,
+.cm-align-right,
+.cm-align-justify,
+.cm-align-distribute {
+  display: block;
+  width: 100%;
+}
+
+.cm-align-left {
+  text-align: left;
+}
+
+.cm-align-center {
+  text-align: center;
+}
+
+.cm-align-right {
+  text-align: right;
+}
+
+/* 两端对齐：除末行外每行撑满（text-align-last 默认 left/auto，末行自然）。 */
+.cm-align-justify {
+  text-align: justify;
+}
+
+/* 分散对齐：含末行在内每行都撑满（CJK 字距被拉开）。 */
+.cm-align-distribute {
+  text-align: justify;
+  text-align-last: justify;
+}
+
+/* 编辑态块缩进（#5）：围栏隐藏后按缩进档位渲染正文行。与 .cm-align-* 同理用
+   display:block 占据整行，padding-left 才能作用于块内文字。 */
+.cm-indent-1,
+.cm-indent-2,
+.cm-indent-3,
+.cm-indent-4 {
+  display: block;
+}
+
+.cm-indent-1 {
+  padding-left: 2em;
+}
+
+.cm-indent-2 {
+  padding-left: 4em;
+}
+
+.cm-indent-3 {
+  padding-left: 6em;
+}
+
+.cm-indent-4 {
+  padding-left: 8em;
+}
+
 /* 原始 HTML 透传 span：字体 / 文字色 / 背景色 */
 .cm-font-serif {
   font-family: Georgia, "Songti SC", serif;
@@ -629,7 +691,8 @@ body {
 
 .cm-line.cm-list {
   padding-inline-start: calc(
-    var(--list-indent-base) + var(--list-indent-step) * min(var(--list-depth), 8)
+    var(--list-indent-base) + var(--list-indent-step) *
+      min(var(--list-depth), 8)
   );
   line-height: 1.7em;
 }
@@ -5218,7 +5281,7 @@ body.cm-table-bar-dragging * {
   gap: 2px;
   padding: var(--space-4);
   border: 1px solid var(--app-border);
-  border-radius: var(--radius-full, 999px);
+  border-radius: var(--radius-12);
   background: var(--app-surface);
   box-shadow: var(--shadow-panel);
 }
@@ -5243,7 +5306,7 @@ body.cm-table-bar-dragging * {
   height: 26px;
   padding: 0 var(--space-4);
   border: 0;
-  border-radius: var(--radius-full, 999px);
+  border-radius: var(--radius-6);
   background: transparent;
   color: var(--app-text-2);
   cursor: pointer;
@@ -5268,20 +5331,24 @@ body.cm-table-bar-dragging * {
   cursor: pointer;
 }
 
-/* 胶囊二级浮层（颜色 / 下划线 / 对齐面板）：绝对定位在胶囊下方。 */
+/* 胶囊二级浮层（颜色 / 下划线 / 对齐面板）：绝对定位在胶囊根内，由 JS 按按钮矩形锚定。 */
 .capsule-panel {
   position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-width: 244px;
+  width: max-content;
+  min-width: 0;
+  max-width: min(20rem, 92vw);
   padding: 10px;
   border: 1px solid var(--app-border);
-  border-radius: var(--radius-8, 8px);
+  border-radius: var(--radius-8);
   background: var(--app-surface);
   box-shadow: var(--shadow-panel);
+}
+
+.capsule-panel[data-testid="capsule-color-panel"] {
+  min-width: 13.75rem;
 }
 
 .capsule-panel-label {
@@ -5292,9 +5359,9 @@ body.cm-table-bar-dragging * {
 
 .capsule-panel-restore {
   width: 100%;
-  padding: 4px 0;
+  padding: var(--space-2) 0;
   border: 1px solid var(--app-border);
-  border-radius: var(--radius-6, 6px);
+  border-radius: var(--radius-6);
   background: var(--app-surface);
   color: var(--app-text);
   font-size: var(--fs-12);
@@ -5306,10 +5373,13 @@ body.cm-table-bar-dragging * {
 }
 
 .capsule-panel-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
   width: 100%;
   padding: 6px 10px;
   border: 0;
-  border-radius: var(--radius-6, 6px);
+  border-radius: var(--radius-6);
   background: none;
   text-align: start;
   color: var(--app-text);
@@ -5325,6 +5395,64 @@ body.cm-table-bar-dragging * {
   color: var(--app-accent);
 }
 
+.capsule-panel-option svg {
+  flex-shrink: 0;
+  color: var(--app-text-2);
+}
+
+.capsule-panel-option.is-active svg {
+  color: var(--app-accent);
+}
+
+.capsule-panel-convert {
+  max-height: 17.5rem;
+  overflow-y: auto;
+}
+
+/* 颜色入口（#10）：标准 A 图标 + 下方背景色块（绝对定位，不挤动居中）。 */
+.capsule-color-glyph {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+}
+
+.capsule-color-glyph > svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.capsule-color-swatch {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 0.5rem;
+  height: 0.125rem;
+  border-radius: 0.0625rem;
+  background: transparent;
+}
+
+/* 带二级面板的按钮：右下角小三角。 */
+.capsule-btn.has-panel::after {
+  content: "";
+  position: absolute;
+  right: var(--space-2);
+  bottom: 0.0625rem;
+  width: 0;
+  height: 0;
+  border-left: 0.1875rem solid transparent;
+  border-right: 0.1875rem solid transparent;
+  border-top: 0.1875rem solid currentColor;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.capsule-btn {
+  position: relative;
+}
+
 .capsule-panel-row {
   display: flex;
   flex-wrap: wrap;
@@ -5337,7 +5465,7 @@ body.cm-table-bar-dragging * {
   flex: 1 0 auto;
   padding: 2px 8px;
   border: 1px solid var(--app-border);
-  border-radius: var(--radius-6, 6px);
+  border-radius: var(--radius-6);
   background: none;
   color: var(--app-text);
   font-size: var(--fs-12);

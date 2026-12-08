@@ -226,6 +226,20 @@ export function wirePopup(
   return { closeMenu };
 }
 
+/**
+ * 剥掉选区内的行内格式标记，保留纯文本。
+ *
+ * 只处理行内层：带属性的 `<u style=...>` / `<span class=...>` 开标签、
+ * 对应闭标签、`**` / `~~` / 反引号与单星号强调。链接 `[x](url)` 不动，
+ * Pandoc 块围栏 `::: {.align-*}` 等 `:::` 行也不动（块结构归块工具条）。
+ */
+export function stripInlineMarks(text: string): string {
+  return text
+    .replace(/<\/?(?:span|u|b|strong|em|i|del|s|code|mark)\b[^>]*>/gi, "")
+    .replace(/\*\*|~~|`/g, "")
+    .replace(/(^|[^*])\*(?!\*)/g, "$1");
+}
+
 /** 文档中一对 `mdb-*` span 的位置（单遍括号配对，支持嵌套）。 */
 export interface SpanPair {
   family: string;
@@ -296,4 +310,28 @@ export function expandRangeToSpans(
     }
   }
   return { from: lo, to: hi };
+}
+
+/**
+ * 选区覆盖到的 `mdb-{family}-*` 色类（`mdb-color-red` / `mdb-bg-blue` …）。
+ *
+ * `selectionText` 只取标签之间的纯文本，不含包裹的 `<span class="mdb-color-*">`，
+ * 因此按钮激活态与色板选中态必须回到整篇扫描：取与选区相交的**最内层** span
+ * （嵌套时内层优先，字色通常套在背景色里）。无命中返回空串。
+ */
+export function spanColorClass(
+  doc: string,
+  from: number,
+  to: number,
+  family: "mdb-color" | "mdb-bg",
+): string {
+  let best: { span: SpanPair; size: number } | null = null;
+  for (const span of spanPairs(doc)) {
+    if (span.family !== family) continue;
+    const overlaps = span.openFrom < to && span.closeTo > from;
+    if (!overlaps) continue;
+    const size = span.closeTo - span.openFrom;
+    if (!best || size < best.size) best = { span, size };
+  }
+  return best ? `${best.span.family}-${best.span.variant}` : "";
 }

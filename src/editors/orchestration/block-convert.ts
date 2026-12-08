@@ -432,6 +432,18 @@ export function currentConvertTarget(
   type: BlockType | "",
 ): BlockConvertTarget | null {
   const firstLine = blockText.split("\n")[0] ?? "";
+  // 空行退化手柄的 type 为空串：按文本前缀兜底，避免转换图标回落成通用「转换」。
+  if (type === "") {
+    if (/^(#{1,3})\s/.test(firstLine)) {
+      return `h${firstLine.match(/^(#{1,3})\s/)![1].length}` as BlockConvertTarget;
+    }
+    if (/^>\s?/.test(firstLine)) return "quote";
+    if (/^\s*[-*+]\s+\[[ xX]\]\s+/.test(firstLine)) return "todo";
+    if (/^\s*\d+\./.test(firstLine)) return "ordered";
+    if (/^\s*[-*+]\s+/.test(firstLine)) return "bullet";
+    if (/^```/.test(firstLine)) return "code";
+    return "paragraph";
+  }
   switch (type) {
     case "heading": {
       const match = /^(#{1,6})\s/.exec(firstLine);

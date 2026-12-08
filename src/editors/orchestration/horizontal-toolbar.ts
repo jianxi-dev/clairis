@@ -14,6 +14,7 @@ import {
   blockAt,
   expandRangeToSpans,
   spanPairs,
+  stripInlineMarks,
   toggleRangeSpan,
 } from "./toolbar-shared";
 import { useAiEntryStore } from "../../hooks/useAiEntry";
@@ -44,13 +45,7 @@ function clearFormatting(view: EditorView): void {
     sel.to,
   );
   const text = view.state.sliceDoc(from, to);
-  const stripped = text
-    .replace(/<span class="mdb-(?:color|bg)-[\w-]+">/g, "")
-    .replace(/<span[^>]*>/g, "")
-    .replace(/<\/span>/g, "")
-    .replace(/<\/?u>/g, "")
-    .replace(/\*\*|~~|`/g, "")
-    .replace(/(^|[^*])\*(?!\*)/g, "$1");
+  const stripped = stripInlineMarks(text);
   if (stripped === text) return;
   view.dispatch({ changes: { from, to, insert: stripped } });
 }
@@ -203,7 +198,10 @@ function activeLanguage(): string | undefined {
   return ext ? EXTENSION_LANGUAGE[ext] : undefined;
 }
 
-export function horizontalToolbar(options?: { copyOnly?: boolean; language?: string }) {
+export function horizontalToolbar(options?: {
+  copyOnly?: boolean;
+  language?: string;
+}) {
   return ViewPlugin.define((view) => {
     const commands = toolbarCommands(view);
     const commandContext = () => ({
@@ -249,7 +247,10 @@ export function horizontalToolbar(options?: { copyOnly?: boolean; language?: str
       for (const id of order) {
         const item = items.find((entry) => entry.id === id);
         if (!item) continue;
-        if (hasCommand(item.id) && !isCommandEnabled(item.id, commandContext())) {
+        if (
+          hasCommand(item.id) &&
+          !isCommandEnabled(item.id, commandContext())
+        ) {
           continue;
         }
         if (lastGroup !== null && item.group !== lastGroup) {

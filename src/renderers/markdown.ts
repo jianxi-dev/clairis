@@ -280,6 +280,55 @@ const ALIGN_DIV_OPEN_RE =
   /^ {0,3}::: {(\.align-(?:left|center|right|justify|distribute))}\s*$/;
 const ALIGN_DIV_CLOSE_RE = /^ {0,3}:::\s*$/;
 
+// ── 块缩进围栏 div（#5）────────────────
+// `::: {.indent-1..4}` … `:::` → `<div class="layout-indent-N">`，内部内容仍交给
+// marked 解析。没有闭合 `:::` 的半截包裹原样留下。
+
+const INDENT_DIV_OPEN_RE = /^ {0,3}::: {(\.indent-[1-4])}\s*$/;
+
+function preprocessIndentDivs(src: string): string {
+  const lines = src.split("\n");
+  const result: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const open = INDENT_DIV_OPEN_RE.exec(lines[i]);
+    if (!open) {
+      result.push(lines[i]);
+      i += 1;
+      continue;
+    }
+
+    let depth = 1;
+    let end = -1;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (INDENT_DIV_OPEN_RE.test(lines[j])) depth += 1;
+      else if (ALIGN_DIV_CLOSE_RE.test(lines[j])) {
+        depth -= 1;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+
+    if (end === -1) {
+      result.push(lines[i]);
+      i += 1;
+      continue;
+    }
+
+    result.push(`<div class="layout-${open[1].slice(1)}">`);
+    result.push("");
+    for (let k = i + 1; k < end; k += 1) result.push(lines[k]);
+    result.push("");
+    result.push("</div>");
+    i = end + 1;
+  }
+
+  return result.join("\n");
+}
+
 function preprocessAlignmentDivs(src: string): string {
   const lines = src.split("\n");
   const result: string[] = [];
@@ -610,7 +659,9 @@ export function renderMarkdown(
     columnDivPlaceholders.clear();
     columnPlaceholderSeq = 0;
     const body = preprocessColumnDivs(
-      preprocessAlignmentDivs(stripStructuralTagLines(withWidths)),
+      preprocessIndentDivs(
+        preprocessAlignmentDivs(stripStructuralTagLines(withWidths)),
+      ),
     );
     let raw = marked.parse(body, { async: false }) as string;
     // 从最外层占位符开始替换：外层 HTML 里嵌着内层占位符，顺序不能颠倒。

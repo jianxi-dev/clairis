@@ -408,6 +408,15 @@ describe("renderMarkdown 块对齐围栏 div", () => {
     );
   });
 
+  it("两端 / 分散对齐分别渲染成对应类名", () => {
+    expect(renderMarkdown("::: {.align-justify}\n正文\n:::")).toContain(
+      "layout-align-justify",
+    );
+    expect(renderMarkdown("::: {.align-distribute}\n正文\n:::")).toContain(
+      "layout-align-distribute",
+    );
+  });
+
   it("围栏内是 markdown，仍被解析", () => {
     const html = renderMarkdown("::: {.align-center}\n## 标题\n:::");
     expect(html).toContain("layout-align-center");
@@ -418,6 +427,44 @@ describe("renderMarkdown 块对齐围栏 div", () => {
     const html = renderMarkdown("::: {.align-center}\n正文");
     expect(html).toContain(":::");
     expect(html).not.toContain("layout-align-center");
+  });
+});
+
+describe("renderMarkdown 块缩进围栏 div", () => {
+  it("::: {.indent-1} 渲染成带 layout-indent-1 的 div，无字面 :::", () => {
+    const html = renderMarkdown("::: {.indent-1}\n正文\n:::");
+    expect(html).toContain('class="layout-indent-1"');
+    expect(html).toContain("正文");
+    expect(html).not.toContain(":::");
+  });
+
+  it("缩进档位 1..4 分别渲染成对应类名", () => {
+    for (const n of [1, 2, 3, 4]) {
+      expect(renderMarkdown(`::: {.indent-${n}}\n正文\n:::`)).toContain(
+        `layout-indent-${n}`,
+      );
+    }
+  });
+
+  it("围栏内是 markdown，仍被解析", () => {
+    const html = renderMarkdown("::: {.indent-2}\n## 标题\n:::");
+    expect(html).toContain("layout-indent-2");
+    expect(html).toContain("<h2>");
+  });
+
+  it("没有闭合 ::: 的半截缩进包裹原样留下", () => {
+    const html = renderMarkdown("::: {.indent-1}\n正文");
+    expect(html).toContain(":::");
+    expect(html).not.toContain("layout-indent-1");
+  });
+
+  it("缩进与对齐围栏混排各自渲染", () => {
+    const html = renderMarkdown(
+      "::: {.indent-1}\n甲\n:::\n\n::: {.align-center}\n乙\n:::",
+    );
+    expect(html).toContain("layout-indent-1");
+    expect(html).toContain("layout-align-center");
+    expect(html).not.toContain(":::");
   });
 });
 

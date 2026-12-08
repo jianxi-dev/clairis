@@ -1,12 +1,13 @@
-/* 块对齐围栏装饰（ui-polish-batch15 / issue #668）。
+/* 块对齐 / 块缩进围栏装饰（ui-polish-batch15 / issue #668；缩进见 #5）。
  *
- * 块对齐把 `::: {.align-left|center|right}` … `:::` 写进源码，预览按围栏渲染。
- * 编辑态用 `Decoration.replace` 把围栏两行整行隐藏（含换行），源码态不装配本装饰，
+ * 块对齐把 `::: {.align-left|center|right}` … `:::` 写进源码，块缩进把
+ * `::: {.indent-1..4}` … `:::` 写进源码，预览按围栏渲染。编辑态用
+ * `Decoration.replace` 把围栏两行整行隐藏（含换行），源码态不装配本装饰，
  * 预览不受影响。
  *
  * 配对策略（逐行扫描状态机）：
- * - 起始行 / 结束行分别用与预览渲染器（`markdown.ts` 的 ALIGN_DIV_*_RE）一致的
- *   形状识别，避免「编辑态藏了、预览没渲染」的错配。
+ * - 起始行 / 结束行分别用与预览渲染器（`markdown.ts` 的 ALIGN_DIV_*_RE /
+ *   INDENT_DIV_*_RE）一致的形状识别，避免「编辑态藏了、预览没渲染」的错配。
  * - 用栈配对：遇到起始行压栈，遇到结束行弹栈成对；嵌套按内层先成对处理。
  * - 配对失败（缺结束行 / 多余的结束行）不隐藏，避免吞掉正常内容。
  * - 围栏代码块与缩进代码块内的 `:::` 是代码内容，跳过（复用 findFencedRanges）。
@@ -23,8 +24,11 @@ import { findFencedRanges, isInsideRange } from "./image";
 const ALIGN_OPEN_RE =
   /^ {0,3}::: {(\.align-(?:left|center|right|justify|distribute))}\s*$/;
 
+/** 起始行：`::: {.indent-1..4}`，允许前导空白与行尾空白。 */
+const INDENT_OPEN_RE = /^ {0,3}::: {(\.indent-[1-4])}\s*$/;
+
 /** 结束行：单独一行的 `:::`。 */
-const ALIGN_CLOSE_RE = /^ {0,3}:::\s*$/;
+const FENCE_CLOSE_RE = /^ {0,3}:::\s*$/;
 
 /** 一个已配对的围栏（行内容范围，不含换行）。 */
 interface AlignFence {
@@ -32,6 +36,8 @@ interface AlignFence {
   openEnd: number;
   closeStart: number;
   closeEnd: number;
+  cls: string;
+  kind: "align" | "indent";
 }
 
 /**
@@ -42,7 +48,12 @@ interface AlignFence {
  */
 function findAlignFences(docText: string): AlignFence[] {
   const fences: AlignFence[] = [];
-  const stack: Array<{ start: number; end: number }> = [];
+  const stack: Array<{
+    start: number;
+    end: number;
+    cls: string;
+    kind: "align" | "indent";
+  }> = [];
   const fencedRanges = findFencedRanges(docText);
 
   let offset = 0;
@@ -54,11 +65,27 @@ function findAlignFences(docText: string): AlignFence[] {
     // 代码块内的 `:::` 是代码内容，不是围栏标记。
     if (isInsideRange(lineStart, fencedRanges)) continue;
 
-    if (ALIGN_OPEN_RE.test(line)) {
-      stack.push({ start: lineStart, end: lineEnd });
+    const alignMatch = ALIGN_OPEN_RE.exec(line);
+    if (alignMatch) {
+      stack.push({
+        start: lineStart,
+        end: lineEnd,
+        cls: alignMatch[1].replace(/^\.align-/, ""),
+        kind: "align",
+      });
       continue;
     }
-    if (ALIGN_CLOSE_RE.test(line)) {
+    const indentMatch = INDENT_OPEN_RE.exec(line);
+    if (indentMatch) {
+      stack.push({
+        start: lineStart,
+        end: lineEnd,
+        cls: indentMatch[1].replace(/^\.indent-/, ""),
+        kind: "indent",
+      });
+      continue;
+    }
+    if (FENCE_CLOSE_RE.test(line)) {
       const open = stack.pop();
       if (!open) continue; // 多余的结束行：保守不隐藏
       fences.push({
@@ -66,6 +93,8 @@ function findAlignFences(docText: string): AlignFence[] {
         openEnd: open.end,
         closeStart: lineStart,
         closeEnd: lineEnd,
+        cls: open.cls,
+        kind: open.kind,
       });
     }
   }
@@ -74,7 +103,7 @@ function findAlignFences(docText: string): AlignFence[] {
 }
 
 /**
- * 为全文所有已配对的块对齐围栏生成隐藏装饰。
+ * 为全文所有已配对的块对齐 / 块缩进围栏生成隐藏装饰。
  *
  * @param docText 全文。
  */
@@ -98,6 +127,26 @@ export function createAlignFenceDecorations(
     }
     decorations.push(Decoration.replace({}).range(openFrom, openTo));
     decorations.push(Decoration.replace({}).range(closeFrom, closeTo));
+
+    // 围栏内正文行打上对齐 / 缩进类，编辑态按值渲染（#6 / #5）。
+    // 用 mark 而非 line：围栏起始行的 replace 装饰恰好在正文行首结束，
+    // line 装饰的属性会被 CM6 当作「已被覆盖」丢弃（blockPosCovered）。
+    let inner = fence.openEnd + 1;
+    const innerEnd = fence.closeStart - 1;
+    while (inner < innerEnd) {
+      const nl = docText.indexOf("\n", inner);
+      const lineEnd = nl === -1 || nl > innerEnd ? innerEnd : nl;
+      if (lineEnd > inner) {
+        decorations.push(
+          Decoration.mark({ class: `cm-${fence.kind}-${fence.cls}` }).range(
+            inner,
+            lineEnd,
+          ),
+        );
+      }
+      if (nl === -1 || nl > innerEnd) break;
+      inner = nl + 1;
+    }
   }
 
   return decorations;

@@ -345,10 +345,7 @@ export function renderCellText(
   // 单元格手动换行（3.1/#2215）：源码里的 `<br>` 是 GFM 单元格合法的行内换行，
   // 转义后再还原成真 `<br>`（否则显示成字面 `&lt;br&gt;`）。`<br>` 不可能出现在
   // 已槽出的标签/公式片段里（那些走私用区槽位，不经此替换）。
-  const escaped = escapeHtml(reserved).replace(
-    /&lt;br\s*\/?&gt;/gi,
-    "<br>",
-  );
+  const escaped = escapeHtml(reserved).replace(/&lt;br\s*\/?&gt;/gi, "<br>");
 
   // 第 2 步：在任何行内转换之前把链接目标槽出来。强调（`_…_`、`*…*`）不能
   // 改写 URL：`[x](https://a_b_c.com)` 保留字面下划线，路径里的 `*` 不会变成
@@ -450,6 +447,21 @@ function isSafeAttr(value: string): string | null {
 }
 
 /**
+ * `execCommand` 在 `styleWithCSS` 开启时给加粗 / 斜体 / 删除线产出
+ * `<span style="font-weight:bold|700">` / `font-style:italic` /
+ * `text-decoration:line-through`。返回对应 markdown 标记（`%` 是内容占位），
+ * 无匹配返回 null。
+ */
+function styledSpanMark(el: HTMLElement): string | null {
+  const style = el.getAttribute("style") ?? "";
+  if (/font-weight:\s*(bold|700|600|800|900)\b/i.test(style)) return "**%**";
+  if (/font-style:\s*italic\b/i.test(style)) return "*%*";
+  if (/text-decoration(?:-line)?:\s*line-through\b/i.test(style))
+    return "~~%~~";
+  return null;
+}
+
+/**
  * 把 `renderCellText` 渲染出的单元格 DOM 序列化回受控 markdown 子集。
  *
  * 只产出白名单标记：`strong→**`、`em→*`、`del→~~`、`u→<u>`、`code→```、
@@ -467,8 +479,7 @@ export function cellDomToMarkdown(root: HTMLElement): string {
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
     const el = node as HTMLElement;
     const tag = el.tagName.toLowerCase();
-    const inner = () =>
-      [...el.childNodes].map(walk).join("");
+    const inner = () => [...el.childNodes].map(walk).join("");
 
     if (tag === "br") return "<br>";
     if (tag === "strong" || tag === "b") return `**${inner()}**`;
@@ -509,6 +520,11 @@ export function cellDomToMarkdown(root: HTMLElement): string {
       if (color) return `<span class="mdb-color-${color}">${inner()}</span>`;
       const bg = cls.match(/\bmdb-bg-([a-z]+)\b/);
       if (bg) return `<span class="mdb-bg-${bg[1]}">${inner()}</span>`;
+      // execCommand("bold"/"italic"/"strikeThrough") 在 styleWithCSS 开启时
+      // 产出 `<span style="font-weight:bold|700">` 等（#21）。把它们映射回
+      // markdown 标记，否则 WYSIWYG 单元格里的加粗会在序列化时丢失。
+      const styled = styledSpanMark(el);
+      if (styled) return styled.replace("%", inner());
       return inner();
     }
     if (tag === "mark") return inner();

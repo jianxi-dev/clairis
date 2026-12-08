@@ -159,14 +159,36 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   text-underline-offset: 0.15em;
 }
 
+/* 两端对齐：除末行外每行撑满；width:100% 让 div 占满窄通道，
+   否则块级 div 的 text-align 无余量可分配。 */
 .preview-content .layout-align-justify {
   text-align: justify;
+  width: 100%;
 }
 
 /* 分散对齐：两端对齐 + 末行也撑满（text-align-last）。 */
 .preview-content .layout-align-distribute {
   text-align: justify;
   text-align-last: justify;
+  width: 100%;
+}
+
+/* 块缩进围栏 div（`::: {.indent-N}` → `.layout-indent-N`），与编辑态
+   .cm-indent-N 同一档位（2em 递进）。 */
+.preview-content .layout-indent-1 {
+  padding-left: 2em;
+}
+
+.preview-content .layout-indent-2 {
+  padding-left: 4em;
+}
+
+.preview-content .layout-indent-3 {
+  padding-left: 6em;
+}
+
+.preview-content .layout-indent-4 {
+  padding-left: 8em;
 }
 
 /* 预览分栏围栏 div（`::: {.col-N}` → `.layout-col-N`） */
@@ -946,7 +968,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   border-right: 1px solid
     color-mix(in srgb, var(--reader-line) 45%, transparent);
   text-align: start;
-  vertical-align: top;
+  vertical-align: middle;
   /* anywhere 参与 min-content 计算：长 URL / 长英文单词可断行，不撑宽表格 */
   overflow-wrap: anywhere;
 }

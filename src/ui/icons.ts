@@ -128,10 +128,13 @@ export type IconName =
   | "arrowDown"
   | "scissors"
   | "brush"
+  | "eraser"
   | "highlighter"
   | "alignLeft"
   | "alignCenter"
   | "alignRight"
+  | "alignJustify"
+  | "alignDistribute"
   | "edit"
   | "globe"
   | "bulb"
@@ -672,6 +675,11 @@ export const ICONS: Record<IconName, IconDef> = {
     label: "格式刷",
     s: "M15.5 4.5 10 10l4 4 5.5-5.5a2.8 2.8 0 0 0-4-4z M10 10c-2 0-3.4 1.4-3.4 3.4 0 1.6-1 2.4-2.6 3 2.6 1.6 6.6 1.4 8-1.4",
   },
+  /** 「清除格式」：圆角平行四边形擦身 + 一条扫过的线（与 brush 构图不同，不复用 path）。 */
+  eraser: {
+    label: "清除格式",
+    s: "M5.2 15.5 13.7 7a1.8 1.8 0 0 1 2.5 0l2.8 2.8a1.8 1.8 0 0 1 0 2.5l-6.8 6.8H8.4z M5.2 15.5l3.2 3.2h6.8 M15.2 9.5l3.2 3.2 M4 20.5h16",
+  },
   highlighter: {
     label: "荧光笔",
     s: "M9.5 4.5h5v3h-5z M10.5 7.5 5 18l1.6 1.5L14 12.5 M13.5 7.5 19 18l-1.6 1.5L10 12.5",
@@ -687,6 +695,16 @@ export const ICONS: Record<IconName, IconDef> = {
   alignRight: {
     label: "右对齐",
     s: "M4 6h16 M10 12h10 M7 18h13",
+  },
+  /** 两端对齐：三条等宽满行（与左/居中/右的参差行长不同）。 */
+  alignJustify: {
+    label: "两端对齐",
+    s: "M4 6h16 M4 12h16 M4 18h16",
+  },
+  /** 分散对齐：两条竖端条 + 中间水平双向箭头（与对齐线族不同构图）。 */
+  alignDistribute: {
+    label: "分散对齐",
+    s: "M3 5v14 M21 5v14 M8 12h8 M8 12l2-2 M8 12l2 2 M16 12l-2-2 M16 12l-2 2",
   },
   edit: {
     label: "改写",
