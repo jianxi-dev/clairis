@@ -331,10 +331,12 @@ export function resolveAlias(
   const k = key.trim().toLowerCase();
   if (aliasMap) {
     for (const [name, type] of Object.entries(aliasMap)) {
-      if (name.trim().toLowerCase() === k) return type;
+      if (name.trim().toLowerCase() !== k) continue;
+      return type === "checkbox" ? "boolean" : type;
     }
   }
-  return BUILTIN_ALIAS_MAP[k] ?? null;
+  const builtin = BUILTIN_ALIAS_MAP[k] ?? null;
+  return builtin === "checkbox" ? "boolean" : builtin;
 }
 
 /**

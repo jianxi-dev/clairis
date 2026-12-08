@@ -21,6 +21,7 @@ export type IconName =
   | "moveTo"
   | "clock"
   | "file"
+  | "attachment"
   | "close"
   | "closeOthers"
   | "search"
@@ -236,6 +237,10 @@ export const ICONS: Record<IconName, IconDef> = {
   file: {
     label: "文件",
     s: "M6 3h8l4 4v14H6z M14 3v4h4",
+  },
+  attachment: {
+    label: "附件",
+    s: "M9 13l6.5-6.5a3 3 0 014.2 4.2l-7.5 7.5a5 5 0 01-7.1-7.1l7.5-7.5",
   },
   close: {
     label: "关闭",
@@ -814,7 +819,7 @@ export const ICONS: Record<IconName, IconDef> = {
   },
   fieldNumber: {
     label: "数字",
-    s: "M9 4h6 M10 20h4 M15 4l-6 16 M18 4L12 20",
+    s: "M4 8l2-1v9 M4 16h4 M10 8h4v3l-4 4h4 M17 8h4v3h-3v2h3",
   },
   fieldSelect: {
     label: "单选",

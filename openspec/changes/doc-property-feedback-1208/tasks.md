@@ -17,7 +17,7 @@
 
 ## 2. 类型注册表清理 + 图标
 
-- [ ] 2.1 UI 注册表 13 项无复选框、旧 `checkbox` 归一为开关、数字/附件图标可辨；用户可见结果：类型选择区与类型菜单不再出现「复选框」，旧文档的布尔值按开关展示，数字图标一眼可辨、文件字段显示回形针。
+- [x] 2.1 UI 注册表 13 项无复选框、旧 `checkbox` 归一为开关、数字/附件图标可辨；用户可见结果：类型选择区与类型菜单不再出现「复选框」，旧文档的布尔值按开关展示，数字图标一眼可辨、文件字段显示回形针。
   - `propFieldTypes.ts`：删除 `checkbox` 行（13 项）；新增 `normalizePropFieldType()` 把 `checkbox` 归一 `boolean`。
   - `docFieldTypes.ts`：`readDocFieldTypes` 改用归一函数；`propTemplates.ts` 的 `normalizeField` 把 raw type `"checkbox"` → `"boolean"`；`frontmatter.ts` 的 `formatFrontmatterValue` / `validateFieldValue` 保留 `checkbox` 分支（旧值兼容）。
   - `src-tauri/src/config.rs`：两处 `check_enum` 白名单**保留** `"checkbox"`（legacy-only，旧配置可加载）；`src/__tests__/lib/propFieldTypes.test.ts` 对账断言改为精确集合：模板白名单 == 注册表 + `unknown` + legacy `checkbox`；别名白名单 == 注册表 + legacy `checkbox`。

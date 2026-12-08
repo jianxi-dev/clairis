@@ -1155,7 +1155,7 @@ done: false
 # 正文
 `;
 
-describe("DocPropertyBar 复选框与开关（#2184）", () => {
+describe("DocPropertyBar 旧 checkbox 归一与开关（#2292）", () => {
   afterEach(() => {
     cleanup();
     resetPanel();
@@ -1164,7 +1164,7 @@ describe("DocPropertyBar 复选框与开关（#2184）", () => {
     useEditorStore.getState().setConfig({ propAliasMap: undefined });
   });
 
-  it("复选框：role=checkbox，点击写回 true 再写回 false", () => {
+  it("旧 checkbox 别称按开关渲染，点击写回 true / false", () => {
     useEditorStore.getState().setConfig({ propAliasMap: { done: "checkbox" } });
     const dispatchRef = mountWithDispatch();
     const { container, rerender } = render(
@@ -1173,16 +1173,14 @@ describe("DocPropertyBar 复选框与开关（#2184）", () => {
     const box = container.querySelector(
       '[data-key="done"] [data-testid="dpb-value"]',
     )!;
-    expect(box.getAttribute("role")).toBe("checkbox");
+    expect(box.getAttribute("role")).toBe("switch");
     expect(box.getAttribute("aria-checked")).toBe("false");
-    expect(box.textContent).toBe("☐");
-    expect(box.getAttribute("title")).toBe("未勾选");
+    expect(box.textContent).toBe("○");
 
     fireEvent.click(box);
     expect(dispatchRef.current).toHaveLength(1);
     expect(dispatchRef.current[0].changes.insert).toContain("done: true");
 
-    // 写回后重挂载（内容已变 true），再次点击写回 false
     const nextDoc = CHECKBOX_DOC.replace("done: false", "done: true");
     rerender(<DocPropertyBar content={nextDoc} mode="edit" />);
     const boxOn = container.querySelector(
@@ -1194,14 +1192,14 @@ describe("DocPropertyBar 复选框与开关（#2184）", () => {
     expect(dispatchRef.current[1].changes.insert).toContain("done: false");
   });
 
-  it("复选框预览态渲染 ☑ / ☐，无点击行为", () => {
+  it("旧 checkbox 预览态渲染开关 ◉ / ○，无方形复选框", () => {
     useEditorStore.getState().setConfig({ propAliasMap: { done: "checkbox" } });
     const { container, rerender } = render(
       <DocPropertyBar content={CHECKBOX_DOC} mode="preview" />,
     );
-    let value = container.querySelector('[data-key="done"] .dpb-checkbox')!;
-    expect(value.textContent).toBe("☐");
-    expect(value.getAttribute("title")).toBe("未勾选");
+    let value = container.querySelector('[data-key="done"] .dpb-bool')!;
+    expect(value.textContent).toBe("○");
+    expect(container.querySelector('[data-key="done"] .dpb-checkbox')).toBeNull();
 
     rerender(
       <DocPropertyBar
@@ -1209,12 +1207,11 @@ describe("DocPropertyBar 复选框与开关（#2184）", () => {
         mode="preview"
       />,
     );
-    value = container.querySelector('[data-key="done"] .dpb-checkbox')!;
-    expect(value.textContent).toBe("☑");
-    expect(value.getAttribute("title")).toBe("已勾选");
+    value = container.querySelector('[data-key="done"] .dpb-bool')!;
+    expect(value.textContent).toBe("◉");
   });
 
-  it("开关仍为 role=switch 的 ◉/○，与复选框互不影响", () => {
+  it("开关与旧 checkbox 均为 role=switch，互不影响", () => {
     useEditorStore.getState().setConfig({
       propAliasMap: { flag: "boolean", done: "checkbox" },
     });
@@ -1230,8 +1227,8 @@ describe("DocPropertyBar 复选框与开关（#2184）", () => {
     const box = container.querySelector(
       '[data-key="done"] [data-testid="dpb-value"]',
     )!;
-    expect(box.getAttribute("role")).toBe("checkbox");
-    expect(box.textContent).toBe("☐");
+    expect(box.getAttribute("role")).toBe("switch");
+    expect(box.textContent).toBe("○");
   });
 });
 
@@ -1939,14 +1936,14 @@ describe("DocPropertyBar 内联字段选择区（#2188）", () => {
       );
   });
 
-  it("点「添加字段」在卡片内渲染 14 项平铺选择区，无锚定浮层", () => {
+  it("点「添加字段」在卡片内渲染 13 项平铺选择区，无锚定浮层", () => {
     const { container } = mountPicker();
     const picker = openPicker(container);
     expect(picker).not.toBeNull();
     expect(picker.classList.contains("dpb-picker")).toBe(true);
     expect(picker.closest(".dpb-menu")).toBeNull();
     const items = picker.querySelectorAll('[data-testid="dpb-palette-item"]');
-    expect(items).toHaveLength(14);
+    expect(items).toHaveLength(13);
     const groups = Array.from(
       picker.querySelectorAll(".dpb-picker-group-name"),
     ).map((el) => el.textContent);

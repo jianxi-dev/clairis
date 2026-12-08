@@ -21,6 +21,7 @@ export const FIELD_SELECTION_VERSION = 1;
 const FRONTMATTER_TYPES: ReadonlySet<string> = new Set<FrontmatterType>([
   ...PROP_FIELD_TYPE_IDS,
   "unknown",
+  "checkbox",
 ]);
 
 export interface FieldSelectionEntry {
@@ -99,11 +100,12 @@ export function decodeFieldSelection(
     ) {
       continue;
     }
+    const type = entry.type === "checkbox" ? "boolean" : entry.type;
     out.push({
       ...(entry.attrs ?? {}),
       key: entry.key,
-      type: entry.type,
-      value: emptyValueForType(entry.type),
+      type,
+      value: emptyValueForType(type),
       display: "",
     });
   }
