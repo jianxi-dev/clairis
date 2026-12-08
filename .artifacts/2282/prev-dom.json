@@ -1,0 +1,43 @@
+{
+  "slot": {
+    "x": 221.3,
+    "y": 1219.2,
+    "w": 757.4,
+    "h": 200
+  },
+  "fig": {
+    "x": 32,
+    "y": 1219.2,
+    "w": 1136,
+    "h": 200
+  },
+  "prose": {
+    "x": 32,
+    "y": 209.5,
+    "w": 1136,
+    "h": 7798
+  },
+  "pane": {
+    "x": 221.3,
+    "y": 1219.2,
+    "w": 757.4,
+    "h": 200
+  },
+  "art": {
+    "x": 466.7,
+    "y": 1219.2,
+    "w": 266.7,
+    "h": 200
+  },
+  "slotOuter": "<div class=\"preview-media-slot\" data-media-src=\"media://localhost/tmp/2282/assets/%E3%80%90%E9%99%84%E4%B8%AD%E8%8B%B1%E6%96%87%E7%A8%BF%E3%80%91%E5%A6%82%E6%9E%9C%E5%8F%AA%E8%83%BD%E8%AF%BB%E4%B8%80%",
+  "figStyle": {
+    "maxW": "1200px",
+    "align": "center",
+    "display": "block"
+  },
+  "proseMaxW": "none",
+  "artStyle": {
+    "w": "35.2101%",
+    "h": "100%"
+  }
+}

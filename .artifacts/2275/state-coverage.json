@@ -1,0 +1,12 @@
+{
+  "task": "2275",
+  "change": "quote-nested-blocks",
+  "issue": 2275,
+  "states": [
+    { "state": "edit-card", "screenshot": ".artifacts/2275/after/01-edit-card.png", "assertion": "passed: 引用卡片内含 .cm-fenced-code 与 table，无 ``` / | | 源码" },
+    { "state": "nested-editor", "screenshot": ".artifacts/2275/after/02-nested-editor.png", "assertion": "passed: 点卡片进嵌套 CM6，源码可见" },
+    { "state": "code-active", "screenshot": ".artifacts/2275/after/03-code-active.png", "assertion": "passed: 光标进代码块，语言标签 js 可见" },
+    { "state": "table-cell-edit", "screenshot": ".artifacts/2275/after/04-table-cell-edit.png", "assertion": "passed: 表格单元格输入层出现，改后写回源码" },
+    { "state": "preview", "screenshot": ".artifacts/2275/after/05-preview.png", "assertion": "passed: 预览态 blockquote 原生递归渲染（不回归）" }
+  ]
+}

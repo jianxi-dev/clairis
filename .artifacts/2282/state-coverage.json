@@ -1,0 +1,46 @@
+{
+  "ticket": 2282,
+  "title": "MD 嵌入视频：预览态不能播放且仍显示旧版播放器（视频统一后回归）",
+  "reproDoc": "/Users/mason/Desktop/中汽系统搭建情况对称1110.md:55",
+  "reproSyntax": "![…mp4](<assets/…mp4>){width=863}",
+  "rootCause": {
+    "file": "src/renderers/markdown.ts",
+    "imageRenderer": "image() 的 video 分支（约 :190-197）输出 .preview-media-slot 时完全丢弃 {width/height/align} 属性块",
+    "applyAttributes": "applyImageAttributes 非 img 分支（约 :735-751）只认 .preview-embed-md/iframe/attachment，不认 .preview-media-slot",
+    "css": "src/styles/reader.css .preview-media-slot 无 aspect-ratio，高度由 MediaPreviewRegistrar 内联 minHeight:200 撑出",
+    "editModeContrast": "编辑态 image.ts MediaWidget.toDOM 收 attrs.width 并写 container.style.width，{width=863} 生效（863×485.4）——两模式不一致"
+  },
+  "evidence": {
+    "red": ".artifacts/2282/red-image-syntax-width.png（槽宽 757.4px = 2/3 × 1136，无 width 属性）",
+    "greenPreview": ".artifacts/2282/green-preview-image-syntax.png（槽宽 863px，ArtPlayer 挂载，可播）",
+    "greenEdit": ".artifacts/2282/green-edit-image-syntax.png（编辑态 863px + ArtPlayer）",
+    "greenPlayUserdoc": ".artifacts/2282/green-play-userdoc.png（真实用户文档预览播放中，currentTime>0）",
+    "greenNoAttr": ".artifacts/2282/green-prev-noattr.png（无属性块保持 2/3 宽，不回归）",
+    "greenW300": ".artifacts/2282/green-prev-w300.png",
+    "greenW1200": ".artifacts/2282/green-prev-w1200.png（受 max-width:100% 夹到 1136）",
+    "greenAlignLeft": ".artifacts/2282/green-prev-w863-align-left.png"
+  },
+  "stateCoverage": [
+    { "state": "preview-red", "captured": true, "note": "修复前：{width} 被忽略，槽恒 2/3 宽" },
+    { "state": "preview-green", "captured": true, "note": "修复后：{width=863} 生效，ArtPlayer 可播" },
+    { "state": "edit-mode", "captured": true, "note": "编辑态 ArtPlayer + 宽度（修复前后一致，作对照）" },
+    { "state": "plain-image-regression", "captured": true, "note": "普通图片语法 jpg {width} 不受影响" },
+    { "state": "link-video-regression", "captured": true, "note": "链接式视频（无属性块）保持 2/3 宽" },
+    { "state": "userdoc-real", "captured": true, "note": "真实用户文档预览播放" }
+  ],
+  "gates": {
+    "tsc": "pass（0 error）",
+    "eslint": "本改动文件 0 warning；全仓 66 warnings 为 main 既有（max 50 门禁因此红，与本改动无关）",
+    "vitest": "2873 passed（含新增 2 例）",
+    "css-manifest": "pass",
+    "px-gate": "pass（1030 处，基线 1032）",
+    "e2e-image-syntax-video-2282": "5 passed（PW_DEV_PORT=1443，本 worktree 服务器）",
+    "preExistingFailures": [
+      "e2e/media-render HTML iframe 视频：测试硬编码 localhost:1424，非本 worktree 端口",
+      "e2e/media-block-823 描述折叠：stash 掉本改动后同样失败",
+      "e2e/floating-preview 媒体真实渲染：stash 掉本改动后同样失败",
+      "verify.sh 全量 E2E：1424 端口属于 clairis-quote-1.1 worktree，非本 worktree，结果不可用"
+    ]
+  },
+  "notes": "media:// 在 mock 浏览器无处理器；e2e 用 CDP Fetch 拦截把 media:// 兑现成 tiny.mp4 字节，才能真播放并断言 currentTime。"
+}

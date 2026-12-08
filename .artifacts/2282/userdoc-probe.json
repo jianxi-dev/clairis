@@ -1,0 +1,38 @@
+{
+  "slotCount": 1,
+  "slots": [
+    {
+      "w": 757.4,
+      "h": 200,
+      "src": "media://localhost/tmp/2282/assets/%E3%80%90%E9%99%84%E4%B8%A",
+      "mounted": "true"
+    }
+  ],
+  "artCount": 1,
+  "arts": [
+    {
+      "w": 266.7,
+      "h": 200
+    }
+  ],
+  "imgCount": 3,
+  "imgs": [
+    {
+      "src": "asset://localhost/%2Ftmp%2F2282%2Fassets%2F%E6%A6%",
+      "w": null,
+      "cw": 28.7
+    },
+    {
+      "src": "asset://localhost/%2Ftmp%2F2282%2Fassets%2F%E6%A6%",
+      "w": null,
+      "cw": 26.5
+    },
+    {
+      "src": "asset://localhost/%2Ftmp%2F2282%2Fassets%2Fimage.p",
+      "w": null,
+      "cw": 1136
+    }
+  ],
+  "proseText": "中汽系统搭建情况对称1110\nnew-field\n2026-11-21\n标签\n上课了\nnew-field-2\n2026-12-26 04:59\ntags\n学习\n创建 2026-11-21\n修改 2026-11-21\n\n先把这份稿子拆成一张分",
+  "hasMarkdownLeak": true
+}

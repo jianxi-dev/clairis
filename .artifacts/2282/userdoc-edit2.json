@@ -1,0 +1,21 @@
+{
+  "slotCount": 1,
+  "slots": [
+    {
+      "w": 863,
+      "h": 485.4,
+      "sw": "863px",
+      "dw": "863",
+      "src": "media://localhost/tmp/2282/assets/%E3%80"
+    }
+  ],
+  "artCount": 1,
+  "arts": [
+    {
+      "w": 647.3,
+      "h": 485.4
+    }
+  ],
+  "imgCount": 31,
+  "nativeVideo": 0
+}

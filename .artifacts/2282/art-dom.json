@@ -1,0 +1,32 @@
+{
+  "pane": {
+    "x": 221.3,
+    "y": 185.5,
+    "w": 757.4,
+    "h": 200
+  },
+  "art": {
+    "x": 466.7,
+    "y": 185.5,
+    "w": 266.7,
+    "h": 200
+  },
+  "player": null,
+  "video": {
+    "x": 466.7,
+    "y": 185.5,
+    "w": 266.7,
+    "h": 200
+  },
+  "artStyle": {
+    "w": "35.2101%",
+    "h": "100%"
+  },
+  "playerStyle": null,
+  "videoStyle": {
+    "w": "",
+    "h": ""
+  },
+  "artClass": "art-video-player art-subtitle-show art-layer-show art-control-show art-backdrop art-hover art-mask-show vp-compact vp-ultra",
+  "paneHTML": "<div data-media-theme=\"dark\" style=\"position: relative; display: flex; flex-direction: column; width: 100%; height: 100%;\"><div data-art-id=\"2\" style=\"width: 100%; flex: 1 1 0%; min-height: 0px; display: flex; align-items: center; justify-content: center;\">\n          <div class=\"art-video-player art-subtitle-show art-layer-show art-control-show art-backdrop art-hover art-mask-show vp-compact vp-ul"
+}
