@@ -1,0 +1,1192 @@
+═══════════════════════════════════════
+  Biaoyue Verification Suite
+═══════════════════════════════════════
+
+── 1. TypeScript ──
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+  ✅ TypeScript
+
+── 1b. ESLint ──
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+/Users/mason/ToHighs/clairis-video-verify/src/App.tsx
+  179:23  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/App.tsx:179:23
+  177 |   // 退出沉浸时收回临时显现，回到隐藏前的可见性（派生，不写回用户偏好）
+  178 |   useEffect(() => {
+> 179 |     if (!readingMode) setStatusBarPeek(false);
+      |                       ^^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  180 |   }, [readingMode]);
+  181 |
+  182 |   // 档位/沉浸变化时清空临时显现（派生，不写回用户偏好）。                                     react-hooks/set-state-in-effect
+  186:7   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/App.tsx:186:7
+  184 |     if (paneMode !== "hardcore" || readingMode) {
+  185 |       hardcoreRevealedRef.current = false;
+> 186 |       setHardcoreRevealed(false);
+      |       ^^^^^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  187 |     }
+  188 |   }, [paneMode, readingMode]);
+  189 |                                               react-hooks/set-state-in-effect
+  200:7   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/App.tsx:200:7
+  198 |       // 切回 standard：恢复进入覆盖档前的状态。
+  199 |       useStore.getState().setRailState(railStateBeforeOverride.current);
+> 200 |       setRailOverride("standard");
+      |       ^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  201 |       return;
+  202 |     }
+  203 |     // 进入 simple / hardcore：仅在从 standard 切入时记住原状态。  react-hooks/set-state-in-effect
+  374:6   warning  React Hook useCallback has a missing dependency: 'activeTab'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/__tests__/ui/useAnchoredPosition.test.tsx
+  39:6  warning  Error: This value cannot be modified
+
+Modifying a value returned from a hook is not allowed. Consider moving the modification into the hook where the value is constructed.
+
+/Users/mason/ToHighs/clairis-video-verify/src/__tests__/ui/useAnchoredPosition.test.tsx:39:6
+  37 |   const { pos, ref, side } = useAnchoredPosition<HTMLDivElement>(anchor, options);
+  38 |   const setRef: RefCallback<HTMLDivElement> = (el) => {
+> 39 |     (ref as { current: HTMLDivElement | null }).current = el;
+     |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ref` cannot be modified
+  40 |     if (el) {
+  41 |       el.getBoundingClientRect = () =>
+  42 |         rect({
+
+Hint: If this value is a Ref (value returned by `useRef()`), rename the variable to end in "Ref"  react-hooks/immutability
+
+/Users/mason/ToHighs/clairis-video-verify/src/__tests__/ui/useLayerDismiss.test.tsx
+  27:5  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/__tests__/ui/useLayerDismiss.test.tsx:27:5
+  25 |   return createElement(
+  26 |     "div",
+> 27 |     { ref, "data-testid": `layer-${label}` } as Record<string, unknown>,
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Passing a ref to a function may read its value during render
+  28 |     scroller
+  29 |       ? createElement(
+  30 |           "div",  react-hooks/refs
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/CaptureOverlay.tsx
+   84:6  warning  React Hook useEffect has a missing dependency: 'store'. Either include it or remove the dependency array              react-hooks/exhaustive-deps
+  144:6  warning  React Hook useEffect has a missing dependency: 'hideOverlayWindow'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+  546:9  warning  'textareaH' is assigned a value but never used. Allowed unused vars must match /^_/u                                  @typescript-eslint/no-unused-vars
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/ContentArea.tsx
+  1049:6  warning  React Hook useEffect has missing dependencies: 'editorMode', 'showNotice', and 'tab?.fileKind'. Either include them or remove the dependency array  react-hooks/exhaustive-deps
+  1218:6  warning  React Hook useEffect has missing dependencies: 'panelId' and 'tab'. Either include them or remove the dependency array                              react-hooks/exhaustive-deps
+  1277:6  warning  React Hook useEffect has missing dependencies: 'panelId' and 'tab'. Either include them or remove the dependency array                              react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx
+   132:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     react-refresh/only-export-components
+   190:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     react-refresh/only-export-components
+   214:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     react-refresh/only-export-components
+   481:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx:481:5
+  479 |   useEffect(() => {
+  480 |     if (autoFocusKey !== field.key) return;
+> 481 |     start();
+      |     ^^^^^ Avoid calling setState() directly within an effect
+  482 |     onAutoFocusHandled?.(field.key);
+  483 |   }, [autoFocusKey, field.key, start, onAutoFocusHandled]);
+  484 |                                                                                    react-hooks/set-state-in-effect
+  1006:3   warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx:1006:3
+  1004 |   const errorTimer = useRef<number | null>(null);
+  1005 |   const latest = useRef({ draft: "", touched: false });
+> 1006 |   latest.current = { draft, touched };
+       |   ^^^^^^^^^^^^^^ Cannot update ref during render
+  1007 |   const parsedDraft = splitDatetime(draft);
+  1008 |   const datePart = parsedDraft.date;
+  1009 |   const timePart = parsedDraft.time ? parsedDraft.time.slice(0, 5) : "00:00";                                                                                                                                                                                                                                                                                                                    react-hooks/refs
+  1014:3   warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx:1014:3
+  1012 |   );
+  1013 |   const panelNodeRef = useRef<HTMLElement | null>(null);
+> 1014 |   panelNodeRef.current = panelRef.current;
+       |   ^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  1015 |
+  1016 |   useEffect(
+  1017 |     () => () => {                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      react-hooks/refs
+  1014:26  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx:1014:26
+  1012 |   );
+  1013 |   const panelNodeRef = useRef<HTMLElement | null>(null);
+> 1014 |   panelNodeRef.current = panelRef.current;
+       |                          ^^^^^^^^^^^^^^^^ Cannot access ref value during render
+  1015 |
+  1016 |   useEffect(
+  1017 |     () => () => {                                                                                                                                                                                                                                                                                                                                                                                                                                                            react-hooks/refs
+  1060:3   warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx:1060:3
+  1058 |
+  1059 |   const finishRef = useRef(finish);
+> 1060 |   finishRef.current = finish;
+       |   ^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  1061 |
+  1062 |   useEffect(() => {
+  1063 |     if (!editing) return;                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 react-hooks/refs
+  1613:10  warning  'touched' is assigned a value but never used. Allowed unused vars must match /^_/u                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 @typescript-eslint/no-unused-vars
+  3284:7   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx:3284:7
+  3282 |   useEffect(() => {
+  3283 |     if (isNewDoc || !docId || !docId.includes("/")) {
+> 3284 |       setFileTimes({ created: null, updated: null });
+       |       ^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  3285 |       return;
+  3286 |     }
+  3287 |     let alive = true;                                                                       react-hooks/set-state-in-effect
+  3530:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx:3530:5
+  3528 |   useEffect(() => {
+  3529 |     if (!typeKey) return;
+> 3530 |     setOverrideMap((prev) => {
+       |     ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  3531 |       const cur = prev[typeKey];
+  3532 |       if (!cur) return prev;
+  3533 |       const present = new Set(parsed.fields.map((f) => f.key));                                      react-hooks/set-state-in-effect
+  4055:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx:4055:5
+  4053 |     if (!editable || hidden) return;
+  4054 |     setCollapsed(false);
+> 4055 |     setPaletteOpen(true);
+       |     ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  4056 |     consumePaletteRequest(paletteRequest.seq);
+  4057 |     window.requestAnimationFrame(() => {
+  4058 |       pickerRef.current?.scrollIntoView({ block: "nearest" });  react-hooks/set-state-in-effect
+  4071:17  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/DocPropertyBar.tsx:4071:17
+  4069 |
+  4070 |   useEffect(() => {
+> 4071 |     if (hidden) setPaletteOpen(false);
+       |                 ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  4072 |   }, [hidden]);
+  4073 |
+  4074 |   const hitFieldArea = (clientX: number, clientY: number): boolean => {                                                                                 react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/HtmlPreview.tsx
+  48:5  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/HtmlPreview.tsx:48:5
+  46 |   // 切换文件或加载方式时重新进入骨架态；srcDoc 内容变化不重置，避免编辑时闪烁。
+  47 |   useEffect(() => {
+> 48 |     setLoading(true);
+     |     ^^^^^^^^^^ Avoid calling setState() directly within an effect
+  49 |   }, [filePath, live]);
+  50 |
+  51 |   const onFrameLoad = useCallback(() => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/HtmlVisualEditor.tsx
+  133:6  warning  React Hook useMemo has an unnecessary dependency: 'docTick'. Either exclude it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/MediaPlayerHost.tsx
+  125:7  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/MediaPlayerHost.tsx:125:7
+  123 |   useEffect(() => {
+  124 |     if (!paneId) {
+> 125 |       setPaneRect(null);
+      |       ^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  126 |       return;
+  127 |     }
+  128 |     const host = hostRef.current;  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/OutlineMenu.tsx
+   29:3   warning  'OUTLINE_DEFAULT_MAX_H' is defined but never used. Allowed unused vars must match /^_/u                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 @typescript-eslint/no-unused-vars
+   30:3   warning  'OUTLINE_DEFAULT_W' is defined but never used. Allowed unused vars must match /^_/u                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     @typescript-eslint/no-unused-vars
+  253:7   warning  Error: Cannot access variable before it is declared
+
+`setCollapsed` is accessed before it is declared, which prevents the earlier access from updating when this value changes over time.
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/OutlineMenu.tsx:253:7
+  251 |       setSize({ w: null, h: null });
+  252 |       setXOffset(0);
+> 253 |       setCollapsed(new Set());
+      |       ^^^^^^^^^^^^ `setCollapsed` accessed before it is declared
+  254 |     };
+  255 |   }, [visible]);
+  256 |
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/OutlineMenu.tsx:345:21
+  343 |    * 过滤 `shownHeadings`，不改文档、不改 `headings` 数据、不持久。
+  344 |    */
+> 345 |   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+      |                     ^^^^^^^^^^^^ `setCollapsed` is declared here
+  346 |   const [hoveredIndex, setHoveredIndex] = useState(-1);
+  347 |   /** 有子级才显示折叠箭头：子级区间末尾 > 自身即存在更深层后代。 */
+  348 |   const hasChildren = useCallback(                                                                                                                                                                                                                                                                                                                                                                                                                                                                        react-hooks/immutability
+  278:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/OutlineMenu.tsx:278:5
+  276 |
+  277 |   useEffect(() => {
+> 278 |     setSavedOrder(docPath ? readOutlineOrder(docPath) : null);
+      |     ^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  279 |   }, [docPath]);
+  280 |
+  281 |   const cancelClose = useCallback(() => {                                                                                                                                                                                                                                                                                                                                                                                                    react-hooks/set-state-in-effect
+  315:7   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/OutlineMenu.tsx:315:7
+  313 |   useLayoutEffect(() => {
+  314 |     if (mode !== "preview" || !container) {
+> 315 |       setDomHeadings([]);
+      |       ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  316 |       return;
+  317 |     }
+  318 |     const preview = container.querySelector<HTMLElement>(".preview-content");                                                                                                                                                                                                                                                                                                                                             react-hooks/set-state-in-effect
+  373:5   warning  Compilation Skipped: Existing memoization could not be preserved
+
+React Compiler has skipped optimizing this component because the existing manual memoization could not be preserved. The inferred dependencies did not match the manually specified dependencies, which could cause the value to change more or less frequently than expected. The inferred dependency was `setCollapsed`, but the source dependencies were [hasChildren]. Inferred different dependency than source.
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/OutlineMenu.tsx:373:5
+  371 |   /** 切换某项折叠态；无子级不响应。 */
+  372 |   const toggleCollapse = useCallback(
+> 373 |     (index: number) => {
+      |     ^^^^^^^^^^^^^^^^^^^^
+> 374 |       if (!hasChildren(index)) return;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 375 |       setCollapsed((prev) => {
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 376 |         const next = new Set(prev);
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 377 |         if (next.has(index)) next.delete(index);
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 378 |         else next.add(index);
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 379 |         return next;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 380 |       });
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 381 |     },
+      | ^^^^^^ Could not preserve existing manual memoization
+  382 |     [hasChildren],
+  383 |   );
+  384 |  react-hooks/preserve-manual-memoization
+  395:24  warning  Compilation Skipped: Existing memoization could not be preserved
+
+React Compiler has skipped optimizing this component because the existing manual memoization could not be preserved. This value was memoized in source but not in compilation output.
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/OutlineMenu.tsx:395:24
+  393 |   );
+  394 |
+> 395 |   const currentIndex = useMemo(() => {
+      |                        ^^^^^^^^^^^^^^^
+> 396 |     if (visibleHeadings.length === 0) return -1;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 397 |     if (mode === "preview") {
+      …
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 413 |     return 0;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 414 |   }, [shownHeadings, visibleHeadings, collapsed, mode, view, container, scrollTop]);
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Could not preserve existing memoization
+  415 |
+  416 |   const jump = useCallback(
+  417 |     (heading: OutlineHeading, index: number) => {                                                                                                                                                                                                                                                                                                                                                                     react-hooks/preserve-manual-memoization
+  651:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/OutlineMenu.tsx:651:5
+  649 |
+  650 |   useEffect(() => {
+> 651 |     setActiveIndex(-1);
+      |     ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  652 |   }, [documentText, mode]);
+  653 |
+  654 |   useEffect(() => {                                                                                                                                                                                                                                                                                                                                                                                                                                                     react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/PaneTreeView.tsx
+  522:5  warning  React Hook useCallback has an unnecessary dependency: 'leafId'. Either exclude it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/PreviewView.tsx
+  202:6  warning  React Hook useMemo has unnecessary dependencies: 'capabilityEpoch' and 'emojiEpoch'. Either exclude them or remove the dependency array  react-hooks/exhaustive-deps
+  518:6  warning  React Hook useMemo has an unnecessary dependency: 'html'. Either exclude it or remove the dependency array                               react-hooks/exhaustive-deps
+  648:6  warning  React Hook useCallback has a missing dependency: 'openLocalDoc'. Either include it or remove the dependency array                        react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/VideoPlayer.tsx
+   129:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+   151:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+   783:5   warning  React Hook useCallback has a missing dependency: 'clearSubtitleTrack'. Either include it or remove the dependency array         react-hooks/exhaustive-deps
+   891:6   warning  React Hook useCallback has a missing dependency: 'pickShuffleNext'. Either include it or remove the dependency array            react-hooks/exhaustive-deps
+  1033:6   warning  React Hook useCallback has a missing dependency: 'clearSubtitleTrack'. Either include it or remove the dependency array         react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Content/previewMedia.tsx
+   97:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  154:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Grid/GridTile.tsx
+  47:5  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Grid/GridTile.tsx:47:5
+  45 |     if (!isTauriEnv() || !src) return;
+  46 |     let cancelled = false;
+> 47 |     setReady(false);
+     |     ^^^^^^^^ Avoid calling setState() directly within an effect
+  48 |     void invoke("register_media_path", { path: src })
+  49 |       .catch(() => {})
+  50 |       .finally(() => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Preview/FloatingPreview.tsx
+  165:5   warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Preview/FloatingPreview.tsx:165:5
+  163 |   useEffect(() => {
+  164 |     let cancelled = false;
+> 165 |     setReady(false);
+      |     ^^^^^^^^ Avoid calling setState() directly within an effect
+  166 |     void invoke("register_media_path", { path })
+  167 |       .catch(() => {})
+  168 |       .finally(() => {                                                                                     react-hooks/set-state-in-effect
+  319:6   warning  React Hook useEffect has a missing dependency: 'fileKind'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  react-hooks/exhaustive-deps
+  607:48  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Preview/FloatingPreview.tsx:607:48
+  605 |   useEffect(() => {
+  606 |     if (editing) return;
+> 607 |     if (loaded && loaded.path === previewPath) setDraft(loaded.content);
+      |                                                ^^^^^^^^ Avoid calling setState() directly within an effect
+  608 |   }, [loaded, previewPath, editing]);
+  609 |
+  610 |   const saveDraft = useCallback(async () => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Rail/ReadingRail.tsx
+  165:5  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/Rail/ReadingRail.tsx:165:5
+  163 |     if (kind !== "video-poster" || !isTauriEnv() || !src) return;
+  164 |     let cancelled = false;
+> 165 |     setMediaReady(false);
+      |     ^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  166 |     void invoke("register_media_path", { path: src })
+  167 |       .catch(() => {})
+  168 |       .finally(() => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/TabBar.tsx
+  570:5  warning  React Hook useCallback has a missing dependency: 'showNotice'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/components/TooltipLayer.tsx
+   11:8  warning  'TipSize' is defined but never used. Allowed unused vars must match /^_/u                                   @typescript-eslint/no-unused-vars
+  210:6  warning  React Hook useEffect has a missing dependency: 'measure'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/editors/orchestration/callout-color-panel.ts
+  232:3  warning  'to' is defined but never used. Allowed unused args must match /^_/u  @typescript-eslint/no-unused-vars
+
+/Users/mason/ToHighs/clairis-video-verify/src/hooks/useFile.ts
+  57:6  warning  React Hook useCallback has a missing dependency: 'saveAsFile'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/hooks/useTranslation.ts
+  84:6  warning  React Hook useCallback has a missing dependency: 'activeTab'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/Menu.tsx
+  52:5  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/Menu.tsx:52:5
+  50 |
+  51 |   useEffect(() => {
+> 52 |     setReady(true);
+     |     ^^^^^^^^ Avoid calling setState() directly within an effect
+  53 |   }, []);
+  54 |
+  55 |   useEffect(() => {  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/PortalScope.tsx
+  51:36  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/PortalScope.tsx:51:36
+  49 |     if (!host || !host.isConnected) {
+  50 |       const fresh = ensureHost();
+> 51 |       if (fresh && fresh !== host) setHost(fresh);
+     |                                    ^^^^^^^ Avoid calling setState() directly within an effect
+  52 |     }
+  53 |     return () => {
+  54 |       refCount -= 1;  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/useAnchoredPosition.ts
+  214:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/useAnchoredPosition.ts:214:3
+  212 |   // options 的回调引用不稳定（调用点常内联箭头），用 ref 存最新值，避免 effect 无限循环。
+  213 |   const boundsRef = useRef(boundsOf);
+> 214 |   boundsRef.current = boundsOf;
+      |   ^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  215 |   const marginRef = useRef(margin);
+  216 |   marginRef.current = margin;
+  217 |   const placementRef = useRef(placement);                                                                                                                                                                                                                                              react-hooks/refs
+  216:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/useAnchoredPosition.ts:216:3
+  214 |   boundsRef.current = boundsOf;
+  215 |   const marginRef = useRef(margin);
+> 216 |   marginRef.current = margin;
+      |   ^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  217 |   const placementRef = useRef(placement);
+  218 |   placementRef.current = placement;
+  219 |                                                                                                                                                                                                                                                                                                           react-hooks/refs
+  218:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/useAnchoredPosition.ts:218:3
+  216 |   marginRef.current = margin;
+  217 |   const placementRef = useRef(placement);
+> 218 |   placementRef.current = placement;
+      |   ^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  219 |
+  220 |   useLayoutEffect(() => {
+  221 |     if (!anchor) {                                                                                                                                                                                                                                                                                                                               react-hooks/refs
+  222:7  warning  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/useAnchoredPosition.ts:222:7
+  220 |   useLayoutEffect(() => {
+  221 |     if (!anchor) {
+> 222 |       setPos(null);
+      |       ^^^^^^ Avoid calling setState() directly within an effect
+  223 |       setSide(undefined);
+  224 |       return;
+  225 |     }  react-hooks/set-state-in-effect
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/useLayerDismiss.ts
+  46:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/useLayerDismiss.ts:46:3
+  44 |   const { ref, enabled = true } = options;
+  45 |   const optsRef = useRef(options);
+> 46 |   optsRef.current = options;
+     |   ^^^^^^^^^^^^^^^ Cannot update ref during render
+  47 |   const onDismissRef = useRef(options.onDismiss);
+  48 |   onDismissRef.current = options.onDismiss;
+  49 |  react-hooks/refs
+  48:3  warning  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/Users/mason/ToHighs/clairis-video-verify/src/ui/primitives/useLayerDismiss.ts:48:3
+  46 |   optsRef.current = options;
+  47 |   const onDismissRef = useRef(options.onDismiss);
+> 48 |   onDismissRef.current = options.onDismiss;
+     |   ^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  49 |
+  50 |   useEffect(() => {
+  51 |     const entry: LayerEntry = {                       react-hooks/refs
+
+✖ 66 problems (0 errors, 66 warnings)
+
+ESLint found too many warnings (maximum: 50).
+  ❌ ESLint errors
+
+── 2. Unit Tests ──
+   Start at  06:33:46
+   Duration  18.53s (transform 9.48s, setup 9.13s, import 49.42s, tests 25.50s, environment 92.32s)
+
+  ✅ Unit tests
+
+── 3. CSS Manifest ──
+=== CSS Manifest Check ===
+  ✅ All decoration CSS classes have definitions
+
+⚠️  ORPHANED CSS RULES (defined, no module uses):
+  .cm-add-grid
+  .cm-add-list
+  .cm-bg-blue
+  .cm-bg-brown
+  .cm-bg-cyan
+  .cm-bg-darkgreen
+  .cm-bg-darkred
+  .cm-bg-gray
+  .cm-bg-green
+  .cm-bg-indigo
+  .cm-bg-navy
+  .cm-bg-olive
+  .cm-bg-orange
+  .cm-bg-purple
+  .cm-bg-red
+  .cm-bg-slate
+  .cm-bg-yellow
+  .cm-block-handle-dragging
+  .cm-block-handle-visible
+  .cm-border-blue
+  .cm-border-brown
+  .cm-border-cyan
+  .cm-border-darkgreen
+  .cm-border-darkred
+  .cm-border-gray
+  .cm-border-green
+  .cm-border-indigo
+  .cm-border-navy
+  .cm-border-olive
+  .cm-border-orange
+  .cm-border-purple
+  .cm-border-red
+  .cm-border-slate
+  .cm-border-yellow
+  .cm-callout-color-pop
+  .cm-callout-color-pop-floating
+  .cm-callout-color-pop-mark
+  .cm-callout-emoji-tab-active
+  .cm-callout-mark
+  .cm-callout-tone-blue
+  .cm-callout-tone-gray
+  .cm-callout-tone-green
+  .cm-callout-tone-muted
+  .cm-callout-tone-orange
+  .cm-callout-tone-purple
+  .cm-callout-tone-red
+  .cm-callout-tone-teal
+  .cm-callout-tone-yellow
+  .cm-callout-type-option
+  .cm-callout-type-pop
+  .cm-color-blue
+  .cm-color-cyan
+  .cm-color-gray
+  .cm-color-green
+  .cm-color-orange
+  .cm-color-purple
+  .cm-color-red
+  .cm-color-yellow
+  .cm-editor-container
+  .cm-embed-
+  .cm-fenced-code-language-active
+  .cm-focused
+  .cm-font-mono
+  .cm-font-sans
+  .cm-font-serif
+  .cm-gutters
+  .cm-h1
+  .cm-h2
+  .cm-h3
+  .cm-h4
+  .cm-h5
+  .cm-h6
+  .cm-highlight-color-panel
+  .cm-image-caption-placeholder
+  .cm-image-caption-text
+  .cm-image-crop-active
+  .cm-media-file
+  .cm-search-hit
+  .cm-summon-zone
+  .cm-table-background-btn
+  .cm-table-bar-dragging
+  .cm-table-cell-active
+  .cm-table-cell-bg-blue
+  .cm-table-cell-bg-brown
+  .cm-table-cell-bg-cyan
+  .cm-table-cell-bg-darkgreen
+  .cm-table-cell-bg-darkred
+  .cm-table-cell-bg-gray
+  .cm-table-cell-bg-green
+  .cm-table-cell-bg-indigo
+  .cm-table-cell-bg-navy
+  .cm-table-cell-bg-olive
+  .cm-table-cell-bg-orange
+  .cm-table-cell-bg-purple
+  .cm-table-cell-bg-red
+  .cm-table-cell-bg-slate
+  .cm-table-cell-bg-yellow
+  .cm-table-cell-editing
+  .cm-table-cell-selected
+  .cm-table-col-bar-dragging
+  .cm-table-color-btn
+  .cm-table-color-swatch-default
+  .cm-table-drop-line
+  .cm-table-edge-insert-
+  .cm-table-edge-insert-left
+  .cm-table-edge-insert-right
+  .cm-table-pin
+  .cm-table-pin-col
+  .cm-table-pin-col-edge-end
+  .cm-table-pin-col-edge-start
+  .cm-table-pin-row
+  .cm-table-row-bar-dragging
+  .cm-table-toolbar-btn
+  .cm-toolbar-color-menu
+  .cm-toolbar-dropdown
+  .cm-toolbar-font-size-value
+  .cm-toolbar-menu
+  .cm-toolbar-menu-item
+
+Summary: 135 declared in TS, 259 defined in CSS
+  ✅ CSS manifest
+
+── 3b. Docs Governance Gate ──
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> biaoyue@0.4.0 docs:check
+> node scripts/docs-governance-check.mjs --gate
+
+{
+  "tool": "docs-governance-check",
+  "mode": "gate",
+  "repoRoot": "/Users/mason/ToHighs/clairis-video-verify",
+  "generatedAt": "2026-12-07T22:34:07.320Z",
+  "ok": true,
+  "exitCode": 0,
+  "strong": {
+    "allowlist": {
+      "ok": true,
+      "path": "/Users/mason/ToHighs/clairis-video-verify/.omo/evidence/ulw/clairis-doc-governance/task-12/intentional-history-allowlist.json",
+      "entries": 13,
+      "error": null
+    },
+    "fixtures": {
+      "ok": true,
+      "total": 14,
+      "failed": 0,
+      "results": [
+        {
+          "fixture": "valid/inventory",
+          "expect": "exit0",
+          "exit": 0,
+          "pass": true,
+          "byRule": {}
+        },
+        {
+          "fixture": "valid/frontmatter",
+          "expect": "exit0",
+          "exit": 0,
+          "pass": true,
+          "byRule": {}
+        },
+        {
+          "fixture": "valid/relative-links",
+          "expect": "exit0",
+          "exit": 0,
+          "pass": true,
+          "byRule": {}
+        },
+        {
+          "fixture": "valid/canonical-uniqueness",
+          "expect": "exit0",
+          "exit": 0,
+          "pass": true,
+          "byRule": {}
+        },
+        {
+          "fixture": "valid/archive-placement",
+          "expect": "exit0",
+          "exit": 0,
+          "pass": true,
+          "byRule": {}
+        },
+        {
+          "fixture": "valid/legacy-paths",
+          "expect": "exit0",
+          "exit": 0,
+          "pass": true,
+          "byRule": {}
+        },
+        {
+          "fixture": "invalid/inventory",
+          "expect": "exit1+inventory",
+          "exit": 1,
+          "pass": true,
+          "byRule": {
+            "inventory": 1
+          }
+        },
+        {
+          "fixture": "invalid/frontmatter",
+          "expect": "exit1+frontmatter",
+          "exit": 1,
+          "pass": true,
+          "byRule": {
+            "frontmatter": 2
+          }
+        },
+        {
+          "fixture": "invalid/relative-links",
+          "expect": "exit1+relative-links",
+          "exit": 1,
+          "pass": true,
+          "byRule": {
+            "relative-links": 1
+          }
+        },
+        {
+          "fixture": "invalid/canonical-uniqueness",
+          "expect": "exit1+canonical-uniqueness",
+          "exit": 1,
+          "pass": true,
+          "byRule": {
+            "canonical-uniqueness": 1
+          }
+        },
+        {
+          "fixture": "invalid/archive-placement",
+          "expect": "exit1+archive-placement",
+          "exit": 1,
+          "pass": true,
+          "byRule": {
+            "archive-placement": 1
+          }
+        },
+        {
+          "fixture": "invalid/legacy-paths",
+          "expect": "exit1+legacy-paths",
+          "exit": 1,
+          "pass": true,
+          "byRule": {
+            "legacy-paths": 1
+          }
+        },
+        {
+          "fixture": "qa/malformed-frontmatter",
+          "expect": "no-crash(exit0|1)",
+          "exit": 1,
+          "pass": true,
+          "byRule": {
+            "frontmatter": 1
+          }
+        },
+        {
+          "fixture": "qa/misleading-broken-link",
+          "expect": "exit1+relative-links",
+          "exit": 1,
+          "pass": true,
+          "byRule": {
+            "relative-links": 1
+          }
+        }
+      ]
+    },
+    "governed": {
+      "ok": true,
+      "repoRoot": "/Users/mason/ToHighs/clairis-video-verify",
+      "filesScanned": 177,
+      "contentFiles": 111,
+      "exemptFiles": 66,
+      "governedDirs": [
+        "docs/product",
+        "docs/delivery",
+        "docs/architecture",
+        "docs/research",
+        "docs/design/approved",
+        "docs/design/explorations",
+        "docs/design/system",
+        "openspec/specs"
+      ],
+      "violations": [],
+      "legacyDowngraded": [],
+      "byRule": {}
+    },
+    "openspec": {
+      "ok": true,
+      "command": "openspec validate --all",
+      "exitCode": 0,
+      "stdout": "✓ spec/ai-agent\n✓ spec/ai-entry\n✓ spec/app-identity\n✓ spec/application-shell\n✓ spec/brand-narrative\n✓ spec/capture\n✓ spec/commands\n✓ spec/configuration\n✓ change/container-wysiwyg-editing\n✓ spec/data-surfaces\n✓ spec/diagram-rendering\n✓ spec/doc-property-panel\n✓ spec/docs-governance\n✓ spec/editing\n✓ change/editor-surface-batch20\n✓ spec/export\n✓ spec/extensions\n✓ spec/file-management\n✓ change/list-depth-nolimit\n✓ spec/mdpkg\n✓ spec/navigation\n✓ spec/pr-automation\n✓ spec/reading\n✓ change/rename-jiuzhong-brand\n✓ spec/search-replace-float\n✓ change/table-interaction-v2\n✓ spec/ui-primitives\n✓ spec/ui-quality\n✓ change/video-embed-artplayer\nTotals: 29 passed, 0 failed (29 items)\n",
+      "stderr": "- Validating...\n",
+      "error": null
+    }
+  },
+  "needsReview": {
+    "info": true,
+    "affectsExitCode": false,
+    "migrationMap": {
+      "ok": true,
+      "error": null,
+      "entries": 17,
+      "crossCheck": 17,
+      "consistent": true,
+      "currentPaths": [
+        "`openspec/config.yaml`",
+        "`.opencode/.gitignore`",
+        "`.opencode/commands/opsx-apply.md`",
+        "`.opencode/commands/opsx-archive.md`",
+        "`.opencode/commands/opsx-explore.md`",
+        "`.opencode/commands/opsx-propose.md`",
+        "`.opencode/commands/opsx-sync.md`",
+        "`.opencode/commands/opsx-update.md`",
+        "`.opencode/package-lock.json`",
+        "`.opencode/package.json`",
+        "`.opencode/project-tree.md`",
+        "`.opencode/skills/openspec-apply-change/SKILL.md`",
+        "`.opencode/skills/openspec-archive-change/SKILL.md`",
+        "`.opencode/skills/openspec-explore/SKILL.md`",
+        "`.opencode/skills/openspec-propose/SKILL.md`",
+        "`.opencode/skills/openspec-sync-specs/SKILL.md`",
+        "`.opencode/skills/openspec-update-change/SKILL.md`"
+      ]
+    },
+    "liveDocs": {
+      "total": 269,
+      "withoutFrontmatter": 101,
+      "files": [
+        "docs/0-welcome.md",
+        "docs/DESIGN-PHILOSOPHY.md",
+        "docs/METHODOLOGY.md",
+        "docs/MIGRATION-MAP.md",
+        "docs/README.md",
+        "docs/agents/code-structure.md",
+        "docs/agents/data-surface.md",
+        "docs/agents/defect-workflow.md",
+        "docs/agents/domain.md",
+        "docs/agents/evidence-capture.md",
+        "docs/agents/incident-change-close-gates.md",
+        "docs/agents/incident-crop-jump-1678.md",
+        "docs/agents/incident-merge-local-workspace.md",
+        "docs/agents/incident-uncommitted-work-loss.md",
+        "docs/agents/issue-tracker.md",
+        "docs/agents/pr-writing.md",
+        "docs/agents/project-board.md",
+        "docs/agents/quality-gates.md",
+        "docs/agents/task-tracking.md",
+        "docs/agents/triage-labels.md",
+        "docs/agents/ui-feedback.md",
+        "docs/agents/ui-test-matrix.md",
+        "docs/architecture-store-slices.md",
+        "docs/architecture/decisions/README.md",
+        "docs/archive/2026/README.md",
+        "docs/archive/2026/legacy-requirements/CORE-REQUIREMENTS-V4-2-archived.md",
+        "docs/archive/2026/legacy-requirements/CORE-REQUIREMENTS-v3-archived.md",
+        "docs/archive/2026/legacy-requirements/CORE-REQUIREMENTS-v4-archived.md",
+        "docs/archive/2026/legacy-requirements/CORE-REQUIREMENTS-渐明-archived.md",
+        "docs/archive/2026/legacy-requirements/HTML-SUPPORT-DESIGN.md",
+        "docs/archive/2026/legacy-requirements/QUALITY-IMPROVEMENT.md",
+        "docs/archive/2026/legacy-requirements/no-sidebar-desk-file-list-proposal.md",
+        "docs/archive/2026/legacy-requirements/渐晰Markdown 阅读编辑器 会话移交文档.md",
+        "docs/brand/sangengyu-dengpan.md",
+        "docs/changes/video-player-ux-batch25/requirements.md",
+        "docs/design/approved/README.md",
+        "docs/design/explorations/README.md",
+        "docs/design/explorations/reader-typography/README.md",
+        "docs/design/explorations/selection-roulette/README.md",
+        "docs/design/pluginization-datafile-settings-rail/01-plugin-capability-extraction.md",
+        "docs/design/pluginization-datafile-settings-rail/02-data-file-extraction.md",
+        "docs/design/pluginization-datafile-settings-rail/03-settings-page-optimization.md",
+        "docs/design/pluginization-datafile-settings-rail/04-document-discovery-and-plugin-display.md",
+        "docs/design/pluginization-datafile-settings-rail/DELIVERY.md",
+        "docs/design/pluginization-datafile-settings-rail/codex-reviews/01-plugin.md",
+        "docs/design/pluginization-datafile-settings-rail/codex-reviews/02-datafile.md",
+        "docs/design/pluginization-datafile-settings-rail/codex-reviews/03-settings.md",
+        "docs/design/pluginization-datafile-settings-rail/codex-reviews/04-discovery.md",
+        "docs/design/pluginization-datafile-settings-rail/prototypes/MANIFEST.md",
+        "docs/product/README.md",
+        "docs/requirements/doc-property-and-search-panel/requirements.md",
+        "docs/requirements/doc-property-field-types/requirements.md",
+        "docs/requirements/editor-batch3-lowcost/input-alignment.md",
+        "docs/requirements/editor-batch3-lowcost/requirements.md",
+        "docs/requirements/editor-batch3-lowcost/spec-issue.md",
+        "docs/requirements/editor-foundation-batch1/input-alignment.md",
+        "docs/requirements/editor-foundation-batch1/requirements.md",
+        "docs/requirements/editor-foundation-batch1/spec-issue.md",
+        "docs/requirements/editor-refine-batch1/input-alignment.md",
+        "docs/requirements/editor-refine-batch1/requirements.md",
+        "docs/requirements/editor-refine-batch1/spec-issue.md",
+        "docs/requirements/editor-surface-batch16/requirements.md",
+        "docs/requirements/editor-surface-batch18/requirements.md",
+        "docs/requirements/editor-surface-batch19/requirements.md",
+        "docs/requirements/editor-surface-batch20/requirements.md",
+        "docs/requirements/editor-surface-batch21/requirements.md",
+        "docs/requirements/editor-surface-batch23/requirements.md",
+        "docs/requirements/editor-surface-batch24/requirements.md",
+        "docs/requirements/extension-package-v2/input-package.md",
+        "docs/requirements/icon-system-v3-redraw/requirements.md",
+        "docs/requirements/image-block-editing/requirements.md",
+        "docs/requirements/layout-portal/requirements.md",
+        "docs/requirements/media-player-theme-switch/requirements.md",
+        "docs/requirements/reader-presets-v1/input-package.md",
+        "docs/requirements/reader-presets-v1/requirements.md",
+        "docs/requirements/search-float-refine/requirements.md",
+        "docs/requirements/shell-editor-batch5/requirements.md",
+        "docs/requirements/shell-media-batch7/requirements.md",
+        "docs/requirements/surface-loader-complete-v1/input-package.md",
+        "docs/requirements/surface-migration-batch2-v1/input-package.md",
+        "docs/requirements/surface-migration-batch2-v1/requirements.md",
+        "docs/requirements/table-editing-polish/requirements.md",
+        "docs/requirements/table-interaction-refine/requirements.md",
+        "docs/requirements/ui-polish-batch12/input-package.md",
+        "docs/requirements/ui-polish-batch12/requirements.md",
+        "docs/requirements/ui-polish-batch12/spec-issue-body.md",
+        "docs/requirements/ui-polish-batch13/input-package.md",
+        "docs/requirements/ui-polish-batch15/requirements.md",
+        "docs/requirements/ui-quality-gate-v1/requirements.md",
+        "docs/requirements/video-embed-artplayer/requirements.md",
+        "docs/requirements/video-pip-mini-window/requirements.md",
+        "docs/requirements/video-playlist-feedback/requirements.md",
+        "docs/requirements/workspace-ux-batch4/requirements.md",
+        "docs/research/README.md",
+        "docs/research/competitors/README.md",
+        "docs/research/interaction/README.md",
+        "docs/research/technical/README.md",
+        "docs/标月 Biaoyue｜App Store Connect新建App完整填写清单.md",
+        "docs/渐晰 Clairis｜App Store Connect新建App完整填写清单.md",
+        "docs/渐晰-重新定义.md",
+        "docs/阅读写作软件「展卷仪式」功能需求清单.md"
+      ]
+    },
+    "tracked": true,
+    "note": "MIGRATION-MAP needs-review 条目为人工裁定 backlog，不影响门禁退出码。migrationMap.entries 与 crossCheck 核对一致即证明 needs-review 全被跟踪；liveDocs 为工作区现存 .md 无有效 frontmatter 的子集（账本条目另含非 .md/根目录/doc HEAD 行，两者含义不同）。"
+  },
+  "failures": []
+}
+文档治理门禁 [gate] 根: /Users/mason/ToHighs/clairis-video-verify
+结果: 通过 ✓（退出码 0）
+  (c) allowlist 完整性: OK（13 条）
+  (a) 夹具套件: OK（14/14 通过）
+  (b) 已治理域: OK（扫描 177，内容文档 111，豁免 66，违例 0，登记表降级 legacy 0）
+  (d) openspec validate --all: OK（退出 0）
+── needs-review 报告段（INFO，不影响退出码）──
+  MIGRATION-MAP needs-review 条目: 17（交叉核对 17，一致: true）
+  needs-review 全被跟踪: true
+  docs/ 工作区 .md 无有效 frontmatter: 101/269
+  ✅ Docs governance gate
+
+── 3c. Token Gate ──
+A 裸色值：通过（无新增，基线只减不增）
+B 双向对账：通过（键集相等 / 主题块键存在 / var() 有定义）
+C 对比度 :root  ink-1（--app-text-strong）           16.58 ≥ 7 PASS
+C 对比度 :root  正文（--app-text-2）                   6.57 ≥ 4.5 PASS
+C 对比度 :root  次要/大字（--app-text-3）                3.03 ≥ 3 PASS
+C 对比度 :root  accent 实底文字（--app-on-accent）       4.85 ≥ 4.5 PASS
+C 对比度 :root  危险色（danger）                        5.70 ≥ 4.5 PASS
+C 对比度 .dark  ink-1（--app-text-strong）           16.58 ≥ 7 PASS
+C 对比度 .dark  正文（--app-text-2）                   6.57 ≥ 4.5 PASS
+C 对比度 .dark  次要/大字（--app-text-3）                3.03 ≥ 3 PASS
+C 对比度 .dark  accent 实底文字（--app-on-accent）       4.85 ≥ 4.5 PASS
+C 对比度 .dark  危险色（danger）                        5.70 ≥ 4.5 PASS
+C 对比度 .warm  ink-1（--app-text-strong）           13.96 ≥ 7 PASS
+C 对比度 .warm  正文（--app-text-2）                   5.50 ≥ 4.5 PASS
+C 对比度 .warm  次要/大字（--app-text-3）                3.06 ≥ 3 PASS
+C 对比度 .warm  accent 实底文字（--app-on-accent）       4.70 ≥ 4.5 PASS
+C 对比度 .warm  危险色（danger）                        5.07 ≥ 4.5 PASS
+C 对比度：通过
+  ✅ Token gate
+
+── 3d. Interaction Gate ──
+hairlines 零横线：通过（无新增，基线只减不增）
+dialogs 反馈三档：通过（无新增 window.alert/confirm/prompt）
+  ✅ Interaction gate
+
+── 3e. Icon Gate ──
+==> 图标纪检: src/ui/icons.ts / src/editors/icons.ts
+    概念键 149 / 注册表键 108
+==> A 两表对账（UI_ICONS 引用完整性）
+    概念键 149 个 / 编辑器侧引用 9 个 / 悬空 0 个
+==> B 尺寸白名单（14 / 18 / 24，12 仅角标豁免）
+    12px 生产处数 3（豁免 1 组）
+==> C 动作 → 图标映射（取值存在 + 唯一）
+    COMMAND_ICON_NAME: 83 项
+    CONVERT_ICON_NAME: 13 项
+    ACTION_ICON_NAME: 4 项
+==> D 孤儿键（声明但全仓零引用）
+    孤儿 21 个（白名单 21 个，新增 0，过期 0）
+
+✅ 图标纪检通过（A 两表 / B 尺寸 / C 映射 / D 孤儿）
+  ✅ Icon gate
+
+── 3f. Surface Constants Gate ──
+❌ src/lib/shortcuts.ts:79 FALLBACK_SHORTCUTS 硬编码 63 项，基线 62 项（禁止新增表面常量）
+修复：把文案/图标迁入数据面，或经评审后更新基线（只减不增）。
+  ❌ Surface constants gate failures
+
+── 3f. Surface Constants Gate ──
+❌ src/lib/shortcuts.ts:79 FALLBACK_SHORTCUTS 硬编码 63 项，基线 62 项（禁止新增表面常量）
+修复：把文案/图标迁入数据面，或经评审后更新基线（只减不增）。
+  ❌ Surface constants gate failures
+
+── 3g. Px Gate ──
+✅ px 栅栏通过：1032 处（基线 1032）
+  ✅ Px gate
+
+── 4. Rust ──
+  ✅ Rust compilation
+
+── 5. E2E Browser (14 UI tests) ──
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WebServer] npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WebServer] npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 2123 tests using 6 workers
+···············°····°·····························°····×······×····F············
+····································°·×··············×··×·×·×··F·±··F×·····×····
+°····F························································×····×··×······F··
+········×····×·×·····F··············×··········×·×·×·F···F×·×·××··F··×·····×····
+°········F·····F·································×····×··×F······T·········×····
+···×······F··×·×········×··F···········F···········×··············[browser] %c ArtPlayer %c 5.4.0 %c https://artplayer.org color: #fff; background: #5f5f5f color: #fff; background: #4bc729 
+··CROP-JUMP before [{"t":994,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1004,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1010,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1019,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1027,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1035,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1044,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1052,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1061,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1069,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1077,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1086,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1094,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1102,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1110,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1119,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1127,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1135,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1144,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1152,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1161,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1169,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1177,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259},{"t":1185,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259}]
+CROP-JUMP after [{"t":1195,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1203,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1209,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1219,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1228,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1235,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1244,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1252,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1260,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1269,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1277,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1286,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1295,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1302,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1312,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1318,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1327,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1337,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1344,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1353,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1360,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1369,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1378,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239},{"t":1386,"scrollTop":501,"widgetTop":0,"freshTop":367.25,"widgetConnected":false,"scrollHeight":1239}]
+CROP-JUMP max|Δ| scrollTop before=0 after=0 widgetTop before=0 after=0 freshTop after=0 scrollHeight before=0 after=0 widgetRebuilt=true
+CROP-JUMP scrollTop[0]=501 widgetTop[0]=367.25 freshTop[0]=367.25
+··[browser] %c ArtPlayer %c 5.4.0 %c https://artplayer.org color: #fff; background: #5f5f5f color: #fff; background: #4bc729 
+×·CROP-JUMP-BOTTOM before [{"t":1035,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1045,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1051,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1061,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1068,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1075,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1085,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1095,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1100,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1110,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1120,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1127,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1135,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1143,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1151,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1160,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1169,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1177,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1186,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1193,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1203,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1210,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1219,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059},{"t":1226,"scrollTop":393,"widgetTop":475.25,"freshTop":475.25,"widgetConnected":true,"scrollHeight":1059}]
+CROP-JUMP-BOTTOM after [{"t":1237,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1243,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1251,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1260,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1268,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1276,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1285,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1293,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1302,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1311,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1318,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1327,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1336,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1343,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1353,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1360,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1368,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1376,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1385,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1394,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1401,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1410,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1419,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039},{"t":1426,"scrollTop":373,"widgetTop":0,"freshTop":495.25,"widgetConnected":false,"scrollHeight":1039}]
+CROP-JUMP-BOTTOM after-internal max|Δ| freshTop=0 scrollTop=0; scrollTop 393->373; scrollHeight 1059->1039
+··[browser] %c ArtPlayer %c 5.4.0 %c https://artplayer.org color: #fff; background: #5f5f5f color: #fff; background: #4bc729 
+·CROP-ENTER before [{"t":910,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":910,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":912,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":920,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":928,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":936,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":945,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":953,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":961,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":970,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":978,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":986,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":995,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1002,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1012,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1020,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1027,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1036,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1043,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1053,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1061,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1070,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1077,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200},{"t":1087,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":0,"imgH":200}]
+CROP-ENTER after [{"t":1095,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1103,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1112,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1120,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1128,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1136,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1144,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1153,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1161,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1170,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1178,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1186,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1195,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1203,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1211,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1220,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1228,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1236,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1245,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1253,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1261,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1270,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1278,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200},{"t":1285,"scrollTop":501,"widgetTop":367.25,"freshTop":367.25,"widgetConnected":true,"scrollHeight":1259,"winH":200,"imgH":200}]
+CROP-ENTER max|Δ| scrollTop before=0 after=0 widgetTop before=0 after=0 freshTop after=0 scrollHeight before=0 after=0
+CROP-ENTER scrollTop[0]=501 widgetTop[0]=367.25 freshTop[0]=367.25 winH[0]=200 imgH[0]=200
+···CROP-ENTER-NOCACHE window heights per frame: [400,400,400,400,400,400,400,400,400,400,400,400]
+··
+······························×··················××···×··F··×·×··×···×···×···F··
+·×F···×···×··T·×····×·F·T······F·······················T····················×··×
+·×····#1647 暗色开关文字 rgb(22, 24, 28) on accent-fill rgb(129, 140, 248) 对比度 5.96（阈值 4.5）
+#1647 暖色开关文字 rgb(255, 255, 255) on accent-fill rgb(0, 113, 227) 对比度 4.70（阈值 4.5）
+·····×···×·········F···F·······×········×·······F·············×·········°·
+·×·······×··×···°×·····F······F·················································
+··················×··T···×·············×·······×···········[#276] first-iframe 19ms
+·F······F············
+····················°··················×··×······×·········××·×··F·×··×F·××·××·±
+F×··F·····F·················×[2137:100] {"n":16,"maxCenterJump":0,"commitJump":0,"centerJumps":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"swSeries":[1200,1200,1200,1224,1224,1560,1952,1952,1952,1952,1952,1952,1952,1952,1952,1952],"cwSeries":[1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200],"shSeries":[772,772,772,802,802,1026,1312,1312,1312,1312,1312,1312,1312,1312,1312,1312],"chSeries":[772,772,772,772,772,772,772,772,772,772,772,772,772,772,772,772],"owSeries":[960,960,960,960,960,960,1920,1920,1920,1920,1920,1920,1920,1920,1920,1920],"tfSeries":["rotate(0deg)","rotate(0deg)","rotate(0deg)","translate(-144px, -96px) scale(1.3) rotate(0deg)","translate(-144px, -96px) scale(1.3) rotate(0deg)","translate(-480px, -320px) scale(2) rotate(0deg)","","","","","","","","","",""],"first":{"cx":600,"cy":414,"w":960,"h":640,"sw":1200,"cw":1200,"sh":772,"ch":772,"sl":0,"st":0,"tf":"rotate(0deg)","ow":960,"oh":640,"lo":120,"tp":66,"rotW":960,"rotH":640,"pinching":0,"willChange":"auto","overflow":"auto"},"last":{"cx":600,"cy":414,"w":1920,"h":1280,"sw":1952,"cw":1200,"sh":1312,"ch":772,"sl":376,"st":270,"tf":"","ow":1920,"oh":1280,"lo":16,"tp":16,"rotW":1920,"rotH":1280,"pinching":0,"willChange":"auto","overflow":"auto"}}
+····[2137:250] {"n":16,"maxCenterJump":228.25,"commitJump":0,"centerJumps":[0,0,228.25,0,219.7,0.21,0,0,0,0,0,0,0,0,0],"swSeries":[2449,2449,2449,2608,2608,2777,3872,3872,3872,3872,3872,3872,3872,3872,3872,3872],"cwSeries":[1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200],"shSeries":[1644,1644,1644,1740,1740,1847,2592,2592,2592,2592,2592,2592,2592,2592,2592,2592],"chSeries":[772,772,772,772,772,772,772,772,772,772,772,772,772,772,772,772],"owSeries":[2417,2417,2417,2417,2417,2417,3840,3840,3840,3840,3840,3840,3840,3840,3840,3840],"tfSeries":["rotate(0deg)","rotate(0deg)","rotate(0deg)","translate(-550.583px, -372.138px) scale(1.30037) rotate(0deg)","translate(-550.583px, -372.138px) scale(1.30037) rotate(0deg)","translate(-1079.17px, -730.407px) scale(1.58875) rotate(0deg)","","","","","","","","","",""],"first":{"cx":-24.5,"cy":-22,"w":2417,"h":1612,"sw":2449,"cw":1200,"sh":1644,"ch":772,"sl":1249,"st":872,"tf":"rotate(0deg)","ow":2417,"oh":1612,"lo":16,"tp":16,"rotW":2417,"rotH":1612,"pinching":0,"willChange":"auto","overflow":"auto"},"last":{"cx":-392,"cy":-278,"w":3840,"h":2560,"sw":3872,"cw":1200,"sh":2592,"ch":772,"sl":2328,"st":1602,"tf":"","ow":3840,"oh":2560,"lo":16,"tp":16,"rotW":3840,"rotH":2560,"pinching":0,"willChange":"auto","overflow":"auto"}}
+···[2137:250-to-0.85] {"n":16,"maxCenterJump":145.55,"commitJump":0,"centerJumps":[0,0,145.55,0,72.34,0.28,0,0,0,0,0,0,0,0,0],"swSeries":[2449,2449,2449,2449,2449,2449,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087],"cwSeries":[1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200],"shSeries":[1644,1644,1644,1644,1644,1644,1402,1402,1402,1402,1402,1402,1402,1402,1402,1402],"chSeries":[772,772,772,772,772,772,772,772,772,772,772,772,772,772,772,772],"owSeries":[2417,2417,2417,2417,2417,2417,2055,2055,2055,2055,2055,2055,2055,2055,2055,2055],"tfSeries":["rotate(0deg)","rotate(0deg)","rotate(0deg)","translate(241px, 162px) scale(0.90029) rotate(0deg)","translate(241px, 162px) scale(0.90029) rotate(0deg)","translate(362px, 242px) scale(0.850228) rotate(0deg)","","","","","","","","","",""],"first":{"cx":-24.5,"cy":-22,"w":2417,"h":1612,"sw":2449,"cw":1200,"sh":1644,"ch":772,"sl":1249,"st":872,"tf":"rotate(0deg)","ow":2417,"oh":1612,"lo":16,"tp":16,"rotW":2417,"rotH":1612,"pinching":0,"willChange":"auto","overflow":"auto"},"last":{"cx":156.5,"cy":99,"w":2055,"h":1370,"sw":2087,"cw":1200,"sh":1402,"ch":772,"sl":887,"st":630,"tf":"","ow":2055,"oh":1370,"lo":16,"tp":16,"rotW":2055,"rotH":1370,"pinching":0,"willChange":"auto","overflow":"auto"}}
+····[2137:250-to-0.55] {"n":16,"maxCenterJump":435.99,"commitJump":0,"centerJumps":[0,0,435.99,0,217.88,0.52,0,0,0,0,0,0,0,0,0],"swSeries":[2449,2449,2449,2449,2449,2449,1362,1362,1362,1362,1362,1362,1362,1362,1362,1362],"cwSeries":[1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200],"shSeries":[1644,1644,1644,1644,1644,1644,918,918,918,918,918,918,918,918,918,918],"chSeries":[772,772,772,772,772,772,772,772,772,772,772,772,772,772,772,772],"owSeries":[2417,2417,2417,2417,2417,2417,1330,1330,1330,1330,1330,1330,1330,1330,1330,1330],"tfSeries":["rotate(0deg)","rotate(0deg)","rotate(0deg)","translate(725px, 484px) scale(0.700041) rotate(0deg)","translate(725px, 484px) scale(0.700041) rotate(0deg)","translate(1087px, 726px) scale(0.550269) rotate(0deg)","","","","","","","","","",""],"first":{"cx":-24.5,"cy":-22,"w":2417,"h":1612,"sw":2449,"cw":1200,"sh":1644,"ch":772,"sl":1249,"st":872,"tf":"rotate(0deg)","ow":2417,"oh":1612,"lo":16,"tp":16,"rotW":2417,"rotH":1612,"pinching":0,"willChange":"auto","overflow":"auto"},"last":{"cx":519,"cy":341,"w":1330,"h":886,"sw":1362,"cw":1200,"sh":918,"ch":772,"sl":162,"st":146,"tf":"","ow":1330,"oh":886,"lo":16,"tp":16,"rotW":1330,"rotH":886,"pinching":0,"willChange":"auto","overflow":"auto"}}
+··[2137:200-to-400] {"n":16,"maxCenterJump":231.33,"commitJump":0,"centerJumps":[0,0,231.29,0,231.33,0.21,0,0,0,0,0,0,0,0,0],"swSeries":[1951,1951,1951,2227,2227,2519,3870,3870,3870,3870,3870,3870,3870,3870,3870,3870],"cwSeries":[1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200],"shSeries":[1311,1311,1311,1480,1480,1664,2591,2591,2591,2591,2591,2591,2591,2591,2591,2591],"chSeries":[772,772,772,772,772,772,772,772,772,772,772,772,772,772,772,772],"owSeries":[1919,1919,1919,1919,1919,1919,3838,3838,3838,3838,3838,3838,3838,3838,3838,3838],"tfSeries":["rotate(0deg)","rotate(0deg)","rotate(0deg)","translate(-667.848px, -454.855px) scale(1.50026) rotate(0deg)","translate(-667.848px, -454.855px) scale(1.50026) rotate(0deg)","translate(-1335px, -909.711px) scale(2) rotate(0deg)","","","","","","","","","",""],"first":{"cx":224.5,"cy":144.5,"w":1919,"h":1279,"sw":1951,"cw":1200,"sh":1311,"ch":772,"sl":751,"st":539,"tf":"rotate(0deg)","ow":1919,"oh":1279,"lo":16,"tp":16,"rotW":1919,"rotH":1279,"pinching":0,"willChange":"auto","overflow":"auto"},"last":{"cx":-151,"cy":-125.5,"w":3838,"h":2559,"sw":3870,"cw":1200,"sh":2591,"ch":772,"sl":2086,"st":1449,"tf":"","ow":3838,"oh":2559,"lo":16,"tp":16,"rotW":3838,"rotH":2559,"pinching":0,"willChange":"auto","overflow":"auto"}}
+······[2137:gate-0.85] {"n":16,"maxCenterJump":145.55,"commitJump":0,"centerJumps":[0,0,145.55,0,72.34,0.28,0,0,0,0,0,0,0,0,0],"swSeries":[2449,2449,2449,2449,2449,2449,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087],"cwSeries":[1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200],"shSeries":[1644,1644,1644,1644,1644,1644,1402,1402,1402,1402,1402,1402,1402,1402,1402,1402],"chSeries":[772,772,772,772,772,772,772,772,772,772,772,772,772,772,772,772],"owSeries":[2417,2417,2417,2417,2417,2417,2055,2055,2055,2055,2055,2055,2055,2055,2055,2055],"tfSeries":["rotate(0deg)","rotate(0deg)","rotate(0deg)","translate(241px, 162px) scale(0.90029) rotate(0deg)","translate(241px, 162px) scale(0.90029) rotate(0deg)","translate(362px, 242px) scale(0.850228) rotate(0deg)","","","","","","","","","",""],"first":{"cx":-24.5,"cy":-22,"w":2417,"h":1612,"sw":2449,"cw":1200,"sh":1644,"ch":772,"sl":1249,"st":872,"tf":"rotate(0deg)","ow":2417,"oh":1612,"lo":16,"tp":16,"rotW":2417,"rotH":1612,"pinching":0,"willChange":"auto","overflow":"auto"},"last":{"cx":156.5,"cy":99,"w":2055,"h":1370,"sw":2087,"cw":1200,"sh":1402,"ch":772,"sl":887,"st":630,"tf":"","ow":2055,"oh":1370,"lo":16,"tp":16,"rotW":2055,"rotH":1370,"pinching":0,"willChange":"auto","overflow":"auto"}}
+·[2137:gate-0.55] {"n":16,"maxCenterJump":435.99,"commitJump":0,"centerJumps":[0,0,435.99,0,217.88,0.52,0,0,0,0,0,0,0,0,0],"swSeries":[2449,2449,2449,2449,2449,2449,1362,1362,1362,1362,1362,1362,1362,1362,1362,1362],"cwSeries":[1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200],"shSeries":[1644,1644,1644,1644,1644,1644,918,918,918,918,918,918,918,918,918,918],"chSeries":[772,772,772,772,772,772,772,772,772,772,772,772,772,772,772,772],"owSeries":[2417,2417,2417,2417,2417,2417,1330,1330,1330,1330,1330,1330,1330,1330,1330,1330],"tfSeries":["rotate(0deg)","rotate(0deg)","rotate(0deg)","translate(725px, 484px) scale(0.700041) rotate(0deg)","translate(725px, 484px) scale(0.700041) rotate(0deg)","translate(1087px, 726px) scale(0.550269) rotate(0deg)","","","","","","","","","",""],"first":{"cx":-24.5,"cy":-22,"w":2417,"h":1612,"sw":2449,"cw":1200,"sh":1644,"ch":772,"sl":1249,"st":872,"tf":"rotate(0deg)","ow":2417,"oh":1612,"lo":16,"tp":16,"rotW":2417,"rotH":1612,"pinching":0,"willChange":"auto","overflow":"auto"},"last":{"cx":519,"cy":341,"w":1330,"h":886,"sw":1362,"cw":1200,"sh":918,"ch":772,"sl":162,"st":146,"tf":"","ow":1330,"oh":886,"lo":16,"tp":16,"rotW":1330,"rotH":886,"pinching":0,"willChange":"auto","overflow":"auto"}}
+·[2137:gate-400] {"n":16,"maxCenterJump":231.33,"commitJump":0,"centerJumps":[0,0,231.29,0,231.33,0.21,0,0,0,0,0,0,0,0,0],"swSeries":[1951,1951,1951,2227,2227,2519,3870,3870,3870,3870,3870,3870,3870,3870,3870,3870],"cwSeries":[1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200,1200],"shSeries":[1311,1311,1311,1480,1480,1664,2591,2591,2591,2591,2591,2591,2591,2591,2591,2591],"chSeries":[772,772,772,772,772,772,772,772,772,772,772,772,772,772,772,772],"owSeries":[1919,1919,1919,1919,1919,1919,3838,3838,3838,3838,3838,3838,3838,3838,3838,3838],"tfSeries":["rotate(0deg)","rotate(0deg)","rotate(0deg)","translate(-667.848px, -454.855px) scale(1.50026) rotate(0deg)","translate(-667.848px, -454.855px) scale(1.50026) rotate(0deg)","translate(-1335px, -909.711px) scale(2) rotate(0deg)","","","","","","","","","",""],"first":{"cx":224.5,"cy":144.5,"w":1919,"h":1279,"sw":1951,"cw":1200,"sh":1311,"ch":772,"sl":751,"st":539,"tf":"rotate(0deg)","ow":1919,"oh":1279,"lo":16,"tp":16,"rotW":1919,"rotH":1279,"pinching":0,"willChange":"auto","overflow":"auto"},"last":{"cx":-151,"cy":-125.5,"w":3838,"h":2559,"sw":3870,"cw":1200,"sh":2591,"ch":772,"sl":2086,"st":1449,"tf":"","ow":3838,"oh":2559,"lo":16,"tp":16,"rotW":3838,"rotH":2559,"pinching":0,"willChange":"auto","overflow":"auto"}}
+·······×·····××····×··········
+·F········T··························[#1556] 14KB 文档字符数=15760 60KB 文档字符数=51200
+··°×·[#1556] 14KB 文档字符数=15760 60KB 文档字符数=51200
+··×[#1556] 14KB 文档字符数=15760 60KB 文档字符数=51200
+··F······×·×·······················
+···················×·······················×TT···········××·×·F·×·×·×F···F······
+·×··°×··×··F··········×················T······××··±····×··×···×·[925] item borderLeftWidth=0px ::before content=none
+······
