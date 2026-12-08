@@ -284,6 +284,33 @@ describe("block decorations", () => {
       expect(view.dom.querySelector(".cm-image-widget")).toBeNull();
     });
 
+    it("上方插入文字后图片 img 与 src 仍在（widget 复用不丢媒体节点）", () => {
+      view = createEditor("![alt text](photo.png)", {
+        resolveImage: stubResolver,
+      });
+      placeCursor(view.state.doc.length);
+
+      const before = view.dom.querySelector(
+        ".cm-image-widget img",
+      ) as HTMLImageElement | null;
+      expect(before?.getAttribute("src")).toBe("data:image/png;base64,abc123");
+
+      // 在图片上方插入一行：图片 run 的 from 漂移，命中 updateDOM 复用分支。
+      view.dispatch({ changes: { from: 0, insert: "标题\n\n" } });
+      view.requestMeasure();
+
+      const after = view.dom.querySelector(
+        ".cm-image-widget img",
+      ) as HTMLImageElement | null;
+      expect(after).not.toBeNull();
+      expect(after?.getAttribute("src")).toBe("data:image/png;base64,abc123");
+      expect(after?.getAttribute("alt")).toBe("alt text");
+      const widget = view.dom.querySelector(
+        ".cm-image-widget",
+      ) as HTMLElement | null;
+      expect(widget?.dataset.imageFrom).toBe(String("标题\n\n".length));
+    });
+
     it("点击选中图片：data-selected + 4 个角点，工具条 10 按钮", () => {
       view = createEditor("![alt text](photo.png)", {
         resolveImage: stubResolver,

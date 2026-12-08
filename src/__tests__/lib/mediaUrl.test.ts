@@ -3,6 +3,7 @@ import {
   isExternalHref,
   mediaKindOf,
   mediaUrlForPath,
+  mediaUrlToPath,
   resolveDocMediaHref,
   resolveRelativeToDoc,
 } from "../../lib/mediaUrl";
@@ -69,6 +70,18 @@ describe("媒体引用解析", () => {
   it("media:// 保留斜杠（不做 %2F 编码）", () => {
     expect(mediaUrlForPath("/Users/张三/a.mp4")).toContain(
       "/Users/%E5%BC%A0%E4%B8%89/a.mp4",
+    );
+  });
+
+  it("mediaUrlToPath 与 mediaUrlForPath 互逆（含 % 与 + 的字面路径）", () => {
+    // `decodeURI` 不解保留字符（%2B → +），含字面 `+` 的路径会解错（#2287）。
+    const p = "/tmp/a%b+c/d e.mp4";
+    expect(mediaUrlToPath(mediaUrlForPath(p))).toBe(p);
+  });
+
+  it("resolveRelativeToDoc 解出字面 % 与 + 的引用", () => {
+    expect(resolveRelativeToDoc("assets/a%b+c.png", "/vault/note.md")).toBe(
+      "/vault/assets/a%b+c.png",
     );
   });
 });

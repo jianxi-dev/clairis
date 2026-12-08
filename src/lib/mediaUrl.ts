@@ -89,10 +89,19 @@ export function mediaUrlToPath(url: string): string | null {
   if (!url.startsWith(prefix)) return null;
   const raw = url.slice(prefix.length);
   if (!raw.startsWith("/")) return null;
+  return decodePath(raw);
+}
+
+/**
+ * 解码 URL 路径段。`decodeURI` 不解保留字符（`%2B` → `+`、`%25` → `%`），
+ * 含字面 `+`/`%` 的路径会解错；`mediaUrlForPath` 用的是 `encodeURIComponent`，
+ * 逆运算必须逐段全解。畸形转义（孤立 `%`）退回原串，不抛。
+ */
+function decodePath(raw: string): string {
   try {
-    return decodeURI(raw);
+    return decodeURIComponent(raw);
   } catch {
-    return null;
+    return raw;
   }
 }
 
@@ -101,7 +110,7 @@ export function resolveRelativeToDoc(
   href: string,
   docPath: string,
 ): string | null {
-  const clean = decodeURI(stripAngleWrappers(href));
+  const clean = decodePath(stripAngleWrappers(href));
   if (clean === "") return null;
   if (clean.startsWith("/")) return clean;
 
