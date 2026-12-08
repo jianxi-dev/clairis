@@ -133,4 +133,79 @@ describe("renderBlockDom", () => {
     expect(topLines.map((el) => el.textContent)).toEqual(["前言", "结尾"]);
     expect(el.textContent).not.toContain("[!TIP]");
   });
+
+  // --- 分栏（#2277 / change quote-nested-blocks 1.3）-----------------------
+  // 引用容器剥掉外层 `> ` 后，内容里的 `::: {.col-N}` 围栏应渲染成分栏容器
+  // （与顶层 / 标注内容区同一条 `cm-columns` 词汇），`:::` 标记不残留为文本；
+  // 未闭合围栏回落成普通行（不把半截围栏当分栏）。
+
+  it("`::: {.col-2}` 渲染成分栏容器，`:::` 标记不进文本", () => {
+    const el = renderBlockDom("::: {.col-2}\n左栏\n\n右栏\n:::");
+    const columns = el.querySelector(".cm-columns");
+    expect(columns).not.toBeNull();
+    expect(columns!.classList.contains("cm-columns-2")).toBe(true);
+    expect(columns!.querySelectorAll(".cm-column")).toHaveLength(2);
+    expect(columns!.querySelector('.cm-column[data-col="0"]')?.textContent).toContain(
+      "左栏",
+    );
+    expect(columns!.querySelector('.cm-column[data-col="1"]')?.textContent).toContain(
+      "右栏",
+    );
+    expect(el.textContent).not.toContain(":::");
+    expect(el.textContent).not.toContain("{.col-2}");
+  });
+
+  it("嵌套分栏只渲染一层（显示态不递归开 widget）", () => {
+    // 栏内再写一个分栏围栏：显示态 renderBlockDom 只建一层容器，内层围栏按普通
+    // 行渲染——否则 widget 套 widget 会无限递归（#2277 嵌套编辑器启用 columns 的
+    // 前提）。
+    const el = renderBlockDom("::: {.col-2}\n::: {.col-2}\n内左\n\n内右\n:::\n\n右栏\n:::");
+    expect(el.querySelectorAll(".cm-columns")).toHaveLength(1);
+    expect(el.textContent).toContain("内左");
+  });
+
+  it("分栏前后的普通行仍是普通行，不被分栏吞并", () => {
+    const el = renderBlockDom("前言\n::: {.col-2}\n左\n\n右\n:::\n结尾");
+    expect(el.querySelectorAll(".cm-columns")).toHaveLength(1);
+    const topLines = Array.from(el.children).filter(
+      (child) => child.classList.contains("cm-line"),
+    );
+    expect(topLines.map((el) => el.textContent)).toEqual(["前言", "结尾"]);
+  });
+
+  it("分栏块紧邻多行普通行不吞行", () => {
+    const el = renderBlockDom(
+      "前言\n::: {.col-2}\n左\n\n右\n:::\n结尾一\n结尾二",
+    );
+    const topLines = Array.from(el.children).filter((child) =>
+      child.classList.contains("cm-line"),
+    );
+    expect(topLines.map((el) => el.textContent)).toEqual([
+      "前言",
+      "结尾一",
+      "结尾二",
+    ]);
+  });
+
+  it("未闭合的分栏围栏回落成普通行，不出半渲染容器", () => {
+    const el = renderBlockDom("::: {.col-2}\n左栏");
+    expect(el.querySelector(".cm-columns")).toBeNull();
+    expect(el.textContent).toContain("::: {.col-2}");
+  });
+
+  it("声明 cols: 时按百分比分配栏宽", () => {
+    const el = renderBlockDom("::: {.col-2 cols:40,60}\n左\n\n右\n:::");
+    const cols = el.querySelectorAll<HTMLElement>(".cm-column");
+    expect(cols[0]?.style.flex).toBe("0 0 calc(40% - 8px)");
+    expect(cols[1]?.style.flex).toBe("0 0 calc(60% - 8px)");
+  });
+
+  it("标注内容里的分栏围栏同样渲染（标注侧同受益）", () => {
+    // `> [!NOTE]` 的 content 剥掉 `> ` 后即此串（与 e2e 探针同形）。
+    const el = renderBlockDom("标题\n::: {.col-2}\n左栏\n\n右栏\n:::");
+    const columns = el.querySelector(".cm-columns");
+    expect(columns).not.toBeNull();
+    expect(columns!.querySelectorAll(".cm-column")).toHaveLength(2);
+    expect(el.textContent).not.toContain(":::");
+  });
 });

@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
  * 本文件只断言用户可见/可测的结果：DOM 结构、计算样式、源码文本往返。
  */
 
-const APP_URL = process.env.APP_URL ?? "http://localhost:1442";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/2276");
 
 mkdirSync(path.join(ART, "before"), { recursive: true });
@@ -153,9 +153,12 @@ test("嵌套编辑失焦提交：源码含 `> [!TIP]`，其余字节不变", asy
   await expect(nested).toHaveCount(0);
 
   const after = await getSource(page);
-  expect(after).toContain("> [!TIP]");
+  // 加固（#2276 review A-2.3）：不做整串相等，改为「标注恰好一处 + 锚点文本存在」，
+  // 再单独断言唯一改动是引用结尾行尾多一个空格。
+  expect(after.match(/\[!TIP\]/g) ?? []).toHaveLength(1);
   expect(after).toContain("> > [!TIP] 内层标注");
-  expect(after).toBe(before.replace("> 引用结尾\n", "> 引用结尾 \n"));
+  expect(after).toContain("> 引用结尾 ");
+  expect(after.replace("> 引用结尾 \n", "> 引用结尾\n")).toBe(before);
 });
 
 test("非法类型 `[!FOO]` 回落普通引用行，不出半渲染卡片", async ({ page }) => {
@@ -173,6 +176,38 @@ test("非法类型 `[!FOO]` 回落普通引用行，不出半渲染卡片", asyn
   });
   expect(state.cardCount).toBe(0);
   expect(state.quoteText).toContain("[!FOO]");
+});
+
+test("标注内容里的分栏围栏渲染成分栏容器（#2277 标注侧同受益）", async ({
+  page,
+}) => {
+  await openDoc(
+    page,
+    [
+      "> [!NOTE] 标题",
+      "> ::: {.col-2}",
+      "> 左栏",
+      ">",
+      "> 右栏",
+      "> :::",
+      "",
+    ].join("\n"),
+  );
+
+  const state = await page.evaluate(() => {
+    const callout = document.querySelector<HTMLElement>(".cm-callout");
+    const columns = callout?.querySelector<HTMLElement>(".cm-columns");
+    return {
+      calloutFound: !!callout,
+      columnsFound: !!columns,
+      columnCount: columns?.querySelectorAll(".cm-column").length ?? 0,
+      text: callout?.textContent ?? "",
+    };
+  });
+  expect(state.calloutFound).toBe(true);
+  expect(state.columnsFound).toBe(true);
+  expect(state.columnCount).toBe(2);
+  expect(state.text).not.toContain(":::");
 });
 
 test("预览态引用内嵌套标注保持现状（marked 原生渲染）", async ({ page }) => {

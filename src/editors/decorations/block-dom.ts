@@ -32,6 +32,12 @@ import { QUOTE_CLASS } from "./quote";
 import { findCalloutBlocks } from "./callout";
 import { resolveCalloutType } from "../callout-types";
 import { calloutCssVars, highlightCssVars } from "../callout-attrs";
+import {
+  buildColumnShell,
+  columnShellFromGrid,
+  type ColumnShellBlock,
+} from "./columns";
+import { parseColumns } from "../block-tree/index";
 import { renderMarkdown } from "../../renderers/markdown";
 import { mediaKindOf, mediaUrlForPath } from "../../lib/mediaUrl";
 import {
@@ -96,6 +102,11 @@ export function renderBlockDomWithHits(
       lineStart = run.end;
       continue;
     }
+    if (run.kind === "columns") {
+      container.appendChild(buildColumnShell(run.block, options));
+      lineStart = run.end;
+      continue;
+    }
     if (run.kind === "media") {
       const media = renderMediaElement(run.text, run.from, options);
       container.appendChild(media ?? renderPlainLine(run.text.split("\n")[0]!));
@@ -142,18 +153,59 @@ export function renderBlockDomWithHits(
 type BlockRun =
   | { kind: "block"; text: string; end: number; widths?: number[] }
   | { kind: "callout"; block: CalloutBlock; end: number }
+  | { kind: "columns"; block: ColumnShellBlock; end: number }
   | { kind: "media"; text: string; from: number; end: number }
   | { kind: "comment"; text: string; end: number }
   | { kind: "lines"; text: string; end: number };
 
 type CalloutBlock = ReturnType<typeof findCalloutBlocks>[number];
 
+/** 一段容器文本里的一个分栏块：行下标区间 + 只读骨架。 */
+interface ColumnRun {
+  startIdx: number;
+  endIdx: number;
+  end: number;
+  shell: ColumnShellBlock;
+}
+
 /**
- * 把一段容器文本切成「块级结构 / 标注 / 媒体 / 注释 / 普通行」五类 run。
+ * 把文本里的分栏围栏解析成 run 列表。
+ *
+ * 栏切分与宽度取自块树 `parseColumns`（与顶层分栏同源，第 k 个顶层块落第 k 栏）；
+ * 非 col 围栏与未闭合围栏不产出，回落成普通行。
+ */
+function columnRunsOf(text: string, lines: string[]): ColumnRun[] {
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += line.length + 1;
+  }
+  const runs: ColumnRun[] = [];
+  for (const grid of parseColumns(text)) {
+    const startIdx = starts.findIndex((s) => s === grid.from);
+    if (startIdx < 0) continue;
+    let endIdx = startIdx;
+    while (endIdx + 1 < lines.length && starts[endIdx + 1]! < grid.to) {
+      endIdx += 1;
+    }
+    runs.push({
+      startIdx,
+      endIdx,
+      end: grid.to,
+      shell: columnShellFromGrid(grid),
+    });
+  }
+  return runs;
+}
+
+/**
+ * 把一段容器文本切成「块级结构 / 标注 / 分栏 / 媒体 / 注释 / 普通行」六类 run。
  *
  * 块级结构（围栏代码块 / 管道表格）交预览渲染器；标注（`> [!TYPE]`）交
- * `renderCalloutElement` 建卡片；媒体行交 `renderMediaElement` 造真元素；
- * 独占行注释隐藏；其余逐行走 DOM 孪生，保留 `cm-*` 类名词汇。
+ * `renderCalloutElement` 建卡片；分栏（`::: {.col-N}`）交 `buildColumnShell`
+ * 建布局容器；媒体行交 `renderMediaElement` 造真元素；独占行注释隐藏；其余逐行
+ * 走 DOM 孪生，保留 `cm-*` 类名词汇。
  */
 function splitBlockRuns(text: string): BlockRun[] {
   const lines = text.split("\n");
@@ -191,6 +243,12 @@ function splitBlockRuns(text: string): BlockRun[] {
     }
   }
 
+  // 分栏块按行下标建索引，与标注同构。
+  const columnStartByIndex = new Map<number, ColumnRun>();
+  for (const run of columnRunsOf(text, lines)) {
+    columnStartByIndex.set(run.startIdx, run);
+  }
+
   while (i < lines.length) {
     const callout = calloutStartByIndex.get(i);
     if (callout) {
@@ -198,6 +256,18 @@ function splitBlockRuns(text: string): BlockRun[] {
       const endIdx = calloutEndByIndex.get(i)!;
       runs.push({ kind: "callout", block: callout, end: callout.to });
       i = endIdx + 1;
+      lineStart = i;
+      continue;
+    }
+    const columns = columnStartByIndex.get(i);
+    if (columns) {
+      pushLines(lineStart, i);
+      runs.push({
+        kind: "columns",
+        block: columns.shell,
+        end: columns.end,
+      });
+      i = columns.endIdx + 1;
       lineStart = i;
       continue;
     }
@@ -257,7 +327,8 @@ function lineOffset(lines: string[], index: number): number {
   return offset;
 }
 
-/** 从 `start` 起是围栏代码块则返回闭合行下标，否则 null。 */
+/**
+ * 从 `start` 起是围栏代码块则返回闭合行下标，否则 null。 */
 function fenceRunEnd(lines: string[], start: number): number | null {
   const open = FENCE_OPEN_RE.exec(lines[start] ?? "");
   if (open === null) return null;

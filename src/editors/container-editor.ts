@@ -43,19 +43,22 @@ export interface OpenContainerEditorOptions {
 
 /**
  * 嵌套编辑器扩展集：正文同款能力（markdown / 智能输入 / 斜杠菜单 / 撤销历史 /
- * 活源码装饰），但**排除**容器自身的装饰（`columns` / `frontmatterHide`）——
- * 子文档里再跑一遍分栏 widget 会递归渲染，frontmatter 隐藏对容器内容无意义。
+ * 活源码装饰），但**排除** `frontmatterHide` / `quoteContainer`——前者对容器内容
+ * 无意义，后者会让容器内容里的 `> ` 行再套一层引用卡片。
+ *
+ * `columns` 不排：嵌套文档是「正文源码」，分栏要像标注那样在嵌套视图里渲染成
+ * 布局（`#2277`）；栏内再嵌分栏由显示态 `renderBlockDom` 兜住，不会 widget 套
+ * widget 无限递归。
  *
  * 不装 `floatingToolbar()` / `blockHandle()`：那是正文编辑态专属界面，嵌套在
  * 容器里的就地编辑不需要。
  *
- * `options.disable` 会与 `columns` / `frontmatterHide` 合并（后两者恒含）。
+ * `options.disable` 会与 `frontmatterHide` / `quoteContainer` 合并（后两者恒含）。
  */
 export function buildContainerEditorExtensions(
   options?: EditorDecorationsOptions,
 ): Extension[] {
   const disable = new Set([
-    "columns",
     "frontmatterHide",
     "quoteContainer",
     ...(options?.disable ?? []),

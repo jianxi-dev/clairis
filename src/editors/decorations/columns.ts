@@ -24,6 +24,7 @@ import {
 import { renderIcon } from "../icons";
 import { renderBlockDom } from "./block-dom";
 import { parseColumns as parseBlockTreeColumns } from "../block-tree/index";
+import type { GridNode } from "../block-tree/index";
 import {
   buildContainerEditorExtensions,
   openContainerEditor,
@@ -313,6 +314,92 @@ function openColumnEditor(
   }
 }
 
+/** 分栏容器的只读视图：`ColumnsWidget` 与容器内容区（`renderBlockDom`）共用。 */
+export interface ColumnShellBlock {
+  count: number;
+  widths: number[] | null;
+  cells: { text: string }[];
+}
+
+/** 块树网格 → 只读骨架：栏切分 / 宽度 / 栏正文的唯一映射（顶层与容器内容区共用）。 */
+export function columnShellFromGrid(grid: GridNode): ColumnShellBlock {
+  const widths = grid.ratios
+    ? grid.ratios.map((r) => Math.round(r * 100))
+    : null;
+  return {
+    count: grid.count,
+    widths,
+    cells: grid.columns.map((column) => ({
+      text: column.blocks.map((block) => block.text).join("\n\n"),
+    })),
+  };
+}
+
+/**
+ * 建分栏容器的静态骨架（栏 + gutter），不含「+」手柄与就地编辑。
+ *
+ * `ColumnsWidget.toDOM` 在此之上补交互；容器显示态（引用 / 标注内容区）只要
+ * 骨架——点击整个容器进嵌套 CM6，编辑由嵌套视图的 `createColumnsDecorations`
+ * 接管。栏正文统一走 `renderBlockDom`，与顶层分栏同一条渲染语言。
+ */
+export function buildColumnShell(
+  block: ColumnShellBlock,
+  options?: EditorDecorationsOptions,
+): HTMLElement {
+  const widths = resolveWidths(block);
+  const container = document.createElement("div");
+  container.className = "cm-columns";
+  container.classList.add(`cm-columns-${block.count}`);
+  container.setAttribute("data-testid", "cm-columns");
+  container.style.display = "flex";
+  container.style.alignItems = "stretch";
+
+  // 即使块为空也渲染 `count` 栏：刚插入的 `::: {.col-N}` 还没有单元格，
+  // 零子元素容器不可见。缺失的单元格变成空占位。
+  for (let index = 0; index < block.count; index++) {
+    if (index > 0) container.appendChild(buildColumnGutter(index));
+    const cell = block.cells[index] ?? { text: "" };
+    container.appendChild(
+      buildShellColumn(cell, index, widths[index] ?? 100 / block.count, options),
+    );
+  }
+  return container;
+}
+
+function buildShellColumn(
+  cell: { text: string },
+  index: number,
+  percent: number,
+  options?: EditorDecorationsOptions,
+): HTMLElement {
+  const col = document.createElement("div");
+  col.className = "cm-column";
+  col.dataset.col = String(index);
+  col.style.flex = `0 0 calc(${percent}% - 8px)`;
+  col.style.minWidth = "0";
+
+  const body = document.createElement("div");
+  body.className = "cm-column-body cm-rendered-md";
+  body.replaceChildren(renderBlockDom(cell.text, options));
+  if (!cell.text) body.dataset.placeholder = "输入内容…";
+  col.appendChild(body);
+  return col;
+}
+
+/**
+ * 只读骨架的栏间分隔（无拖拽）：不带 `col-resize` 光标，避免「看着能拖其实不能」
+ * 的交互误导。顶层分栏的拖拽 gutter 是 `ColumnsWidget.buildGutter`，两者不同。
+ */
+function buildColumnGutter(index: number): HTMLElement {
+  const gutter = document.createElement("div");
+  gutter.className = "cm-column-gutter cm-column-gutter-static";
+  gutter.dataset.index = String(index);
+  const line = document.createElement("div");
+  line.className = "cm-column-gutter-line";
+  gutter.appendChild(line);
+  return gutter;
+}
+
 /** `count` 栏的等分百分比（余数均匀摊）。 */
 function equalWidths(count: number): number[] {
   const base = Math.floor(100 / count);
@@ -324,7 +411,7 @@ function equalWidths(count: number): number[] {
 }
 
 /** 要渲染的宽度：声明了合法 `cols:` 就用它，否则等分。 */
-function resolveWidths(block: ColumnBlock): number[] {
+function resolveWidths(block: ColumnShellBlock): number[] {
   if (block.widths && block.widths.length === block.count) return block.widths;
   return equalWidths(block.count);
 }
