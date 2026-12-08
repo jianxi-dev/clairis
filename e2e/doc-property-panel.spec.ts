@@ -6058,13 +6058,50 @@ async function openSelectPair(page: Page): Promise<void> {
   await openDoc(page, SELECT_A_DOC, "/Users/test/select-a.md");
 }
 
+test("#2295 单选可键入新值 / 菜单可打开 / 失焦提交一次", async ({ page }) => {
+  await openSelectPair(page);
+  await setMode(page, "edit");
+  const row = panel(page, "B").locator('[data-key="category"]');
+
+  await row.locator('[data-testid="dpb-value"]').click();
+  const input = row.locator('[data-testid="dpb-select-input"]');
+  await expect(input).toBeFocused();
+  await input.fill("新选项");
+  await dpbRecord(page, "2295", "01-typing-new-value");
+  await input.press("Enter");
+  await expect(row.locator('[data-testid="dpb-value"]')).toHaveText("新选项");
+  await dpbRecord(page, "2295", "02-typed-new-value");
+  expect(await readActiveContent(page)).toContain("category: 新选项");
+
+  await row.locator('[data-testid="dpb-select-open"]').click();
+  const menu = page.locator('[data-testid="dpb-select-menu"]');
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('[data-testid="dpb-select-menu-row"]')).toHaveCount(
+    2,
+  );
+  await dpbRecord(page, "2295", "03-menu-from-caret");
+  await menu
+    .locator('[data-testid="dpb-select-menu-row"][data-value="已发布"]')
+    .click();
+  await expect(row.locator('[data-testid="dpb-value"]')).toHaveText("已发布");
+
+  await row.locator('[data-testid="dpb-value"]').click();
+  const input2 = row.locator('[data-testid="dpb-select-input"]');
+  await input2.fill("草稿");
+  await page.locator(".cm-line").last().click({ position: { x: 4, y: 4 } });
+  await expect(row.locator('[data-testid="dpb-value"]')).toHaveText("草稿");
+  await dpbRecord(page, "2295", "04-blur-commit-once");
+  const content = await readActiveContent(page);
+  expect(content).toContain("category: 草稿");
+});
+
 test("#1316 下拉：值区打开选项菜单，含他页签同键值且当前值 aria-checked", async ({
   page,
 }) => {
   await openSelectPair(page);
   await setMode(page, "edit");
   const row = panel(page, "B").locator('[data-key="category"]');
-  await row.locator('[data-testid="dpb-value"]').click();
+  await row.locator('[data-testid="dpb-select-open"]').click();
   const menu = page.locator('[data-testid="dpb-select-menu"]');
   await expect(menu).toBeVisible();
   await expect(menu.locator('[data-testid="dpb-select-menu-row"]')).toHaveCount(
@@ -6085,7 +6122,7 @@ test("#1316 下拉：选已有值写回 YAML 精确值并关闭菜单", async ({
   await openSelectPair(page);
   await setMode(page, "edit");
   const row = panel(page, "B").locator('[data-key="category"]');
-  await row.locator('[data-testid="dpb-value"]').click();
+  await row.locator('[data-testid="dpb-select-open"]').click();
   const menu = page.locator('[data-testid="dpb-select-menu"]');
   await menu
     .locator('[data-testid="dpb-select-menu-row"][data-value="已发布"]')
@@ -6103,7 +6140,7 @@ test("#1316 下拉：底部输入行新增值写回并重开成为行", async ({
   await openDoc(page, SELECT_A_DOC, "/Users/test/select-a.md");
   await setMode(page, "edit");
   const row = panel(page, "B").locator('[data-key="category"]');
-  await row.locator('[data-testid="dpb-value"]').click();
+  await row.locator('[data-testid="dpb-select-open"]').click();
   const add = page.locator('[data-testid="dpb-select-menu-add"]');
   await add.fill("归档");
   await add.press("Enter");
@@ -6113,7 +6150,7 @@ test("#1316 下拉：底部输入行新增值写回并重开成为行", async ({
     "category: 归档",
   );
   await setMode(page, "edit");
-  await row.locator('[data-testid="dpb-value"]').click();
+  await row.locator('[data-testid="dpb-select-open"]').click();
   const menu = page.locator('[data-testid="dpb-select-menu"]');
   await expect(
     menu.locator('[data-testid="dpb-select-menu-row"][data-value="归档"]'),
@@ -6189,7 +6226,7 @@ test("#1316 下拉选项不新增持久化键与设置项", async ({ page }) => 
   const settingsBefore = await settingsText();
 
   const row = panel(page, "B").locator('[data-key="category"]');
-  await row.locator('[data-testid="dpb-value"]').click();
+  await row.locator('[data-testid="dpb-select-open"]').click();
   await page.locator('[data-testid="dpb-select-menu-add"]').fill("归档");
   await page.locator('[data-testid="dpb-select-menu-add"]').press("Enter");
   await expect(row.locator('[data-testid="dpb-value"]')).toHaveText("归档");
@@ -6212,7 +6249,7 @@ test("#2186 单选：值胶囊与选项菜单行同 data-color，且等于 tagCo
   expect(Number(await chip.getAttribute("data-color"))).toBe(tagColor("草稿"));
   await dpbRecord(page, "2186", "01-select-chip-color");
 
-  await row.locator('[data-testid="dpb-value"]').click();
+  await row.locator('[data-testid="dpb-select-open"]').click();
   const menu = page.locator('[data-testid="dpb-select-menu"]');
   await expect(menu).toBeVisible();
   const rows = menu.locator('[data-testid="dpb-select-menu-row"]');
