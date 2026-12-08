@@ -13,6 +13,7 @@ export const TOKEN_NAMES = [
   "app-on-accent",
   "app-on-danger",
   "app-radius",
+  "quote-border-w",
   "app-shadow",
   "app-sunken",
   "app-surface",
