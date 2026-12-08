@@ -5182,6 +5182,75 @@ test("#2188 单击添加保持展开，×/Esc 关闭且不改文档", async ({ p
   await dpbRecord(page, "1041", "inline-add-close");
 });
 
+test("#2303 添加标签自动 tags，不进入 new-field 改名态", async ({ page }) => {
+  await openDoc(
+    page,
+    `---
+title: 标签
+---
+
+# 正文
+`,
+    "/Users/test/tags-auto.md",
+  );
+  await setMode(page, "edit");
+  const a = panel(page, "B");
+  await a.locator('[data-testid="dpb-add-field"]').click();
+  await page
+    .locator('[data-testid="dpb-palette-item"][data-type="tags"]')
+    .click();
+  await expect(a.locator('[data-key="tags"]')).toHaveCount(1);
+  await expect(
+    a.locator('[data-key="tags"] [data-testid="dpb-rename-input"]'),
+  ).toHaveCount(0);
+  await expect(a.locator('[data-key="new-field"]')).toHaveCount(0);
+  await dpbRecord(page, "2303", "01-auto-tags");
+  await setMode(page, "source");
+  const src = page.locator(".cm-content").first();
+  await expect(src).toContainText("tags:");
+  await expect(src).not.toContainText("new-field:");
+  await dpbRecord(page, "2303", "02-source-tags");
+});
+
+test("#2303 tags 占用时顺延 tags-2，拖入同理 tags-3", async ({ page }) => {
+  await openDoc(
+    page,
+    `---
+title: 标签
+tags:
+  - 甲
+---
+
+# 正文
+`,
+    "/Users/test/tags-occupied.md",
+  );
+  await setMode(page, "edit");
+  const a = panel(page, "B");
+  await a.locator('[data-testid="dpb-add-field"]').click();
+  await page
+    .locator('[data-testid="dpb-palette-item"][data-type="tags"]')
+    .click();
+  await expect(a.locator('[data-key="tags-2"]')).toHaveCount(1);
+  await dpbRecord(page, "2303", "03-tags-2");
+
+  const title = (await a.locator('[data-key="title"]').boundingBox())!;
+  const item = page.locator(
+    '[data-testid="dpb-palette-item"][data-type="tags"]',
+  );
+  const ib = (await item.boundingBox())!;
+  await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    title.x + title.width / 2,
+    title.y + title.height * 0.25,
+    { steps: 8 },
+  );
+  await page.mouse.up();
+  await expect(a.locator('[data-key="tags-3"]')).toHaveCount(1);
+  await dpbRecord(page, "2303", "04-tags-3-drag");
+});
+
 test("#1041 拖入日期控件：落点插入日期类型空字段并进入改名态", async ({
   page,
 }) => {

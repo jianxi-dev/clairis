@@ -3791,13 +3791,17 @@ export default function DocPropertyBar({
 
   /** 控件区插入：空态先建 frontmatter 块；指定类型空字段单事务写回，一次可撤销。 */
   const insertField = useCallback(
-    (type: FrontmatterType, index?: number) => {
+    (
+      type: FrontmatterType,
+      index?: number,
+      preferredKey?: string,
+    ) => {
       const base = parsed.present
         ? fields
         : parseFrontmatter(newDocFrontmatter(), propAliasMap).fields;
       const at = Math.max(0, Math.min(base.length, index ?? base.length));
       const key = uniqueKey(
-        NEW_FIELD_KEY,
+        preferredKey ?? NEW_FIELD_KEY,
         base.map((f) => f.key),
       );
       commitFields(
@@ -3812,7 +3816,7 @@ export default function DocPropertyBar({
         const cur = prev[typeKey] ?? {};
         return { ...prev, [typeKey]: { ...cur, [key]: type } };
       });
-      setPendingRenameKey(key);
+      setPendingRenameKey(preferredKey ? null : key);
     },
     [
       parsed.present,
@@ -4238,7 +4242,9 @@ export default function DocPropertyBar({
       setGhost(null);
       setDrop(null);
       if (!started) return;
-      if (inside && over != null) insertField(type, over);
+      if (inside && over != null) {
+        insertField(type, over, type === "tags" ? "tags" : undefined);
+      }
       window.setTimeout(() => {
         suppressItemClick.current = false;
       }, 0);
@@ -4287,7 +4293,11 @@ export default function DocPropertyBar({
                     suppressItemClick.current = false;
                     return;
                   }
-                  insertField(t.id);
+                  insertField(
+                    t.id,
+                    undefined,
+                    t.id === "tags" ? "tags" : undefined,
+                  );
                 }}
               >
                 <span className="dpb-picker-ico">
