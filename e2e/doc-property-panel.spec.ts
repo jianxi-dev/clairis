@@ -5762,7 +5762,7 @@ test("O3 控件悬停显隐：标签叉号 / 折叠三角默认透明，悬停�
 
   await tag.hover();
   await expect.poll(() => opacityOf(tagX), { timeout: 2000 }).toBe(1);
-  expect(await widthOf(tagX)).toBe(tagXWidth);
+  expect(await widthOf(tagX)).toBeGreaterThan(tagXWidth);
   await page.mouse.move(4, 4);
   await expect.poll(() => opacityOf(tagX), { timeout: 2000 }).toBe(0);
 
@@ -5956,6 +5956,81 @@ test("#2294 字段类型提示只保留一层", async ({ page }) => {
     "文本",
   );
   await dpbRecord(page, "2294", "04-tip-preview");
+});
+
+test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", async ({ page }) => {
+  await openDoc(page, COLOR_DOC, "/Users/test/2297-tags.md");
+  await setMode(page, "edit");
+  const tag = panel(page, "B").locator('[data-key="tags"] .dpb-tag').first();
+  const tagX = tag.locator(".dpb-tag-x");
+  const tagWidth = async () => (await tag.boundingBox())!.width;
+  const xWidth = async () =>
+    (await tagX.evaluate((el) => getComputedStyle(el).width)).replace("px", "");
+
+  expect(Number(await xWidth())).toBe(0);
+  const before = await tagWidth();
+  await expect(tag.locator(".dpb-tag-ico")).toHaveCount(1);
+  expect(
+    await tag.evaluate((el) => getComputedStyle(el).borderRadius),
+  ).toBe("8px");
+  await tag.hover();
+  await expect.poll(async () => Number(await xWidth()), { timeout: 2000 }).toBe(
+    14,
+  );
+  expect(await tagWidth()).toBeGreaterThan(before);
+  await dpbRecord(page, "2297", "01-tag-hover-expand");
+
+  const multiDoc = `---\ntitle: 多选滑出\nchoice:\n  - 乙\n  - 丙\n---\n\n# 正文\n`;
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "doc-field-types:/Users/test/2297-multi.md",
+      JSON.stringify({ choice: "multiselect" }),
+    );
+  });
+  await openDoc(page, multiDoc, "/Users/test/2297-multi.md");
+  await setMode(page, "edit");
+  const chip = panel(page, "B")
+    .locator('[data-key="choice"] .dpb-opt-chip')
+    .first();
+  const chipX = chip.locator(".dpb-chip-x");
+  expect(
+    Number(
+      (await chipX.evaluate((el) => getComputedStyle(el).width)).replace(
+        "px",
+        "",
+      ),
+    ),
+  ).toBe(0);
+  const chipBefore = (await chip.boundingBox())!.width;
+  await chip.hover();
+  await expect
+    .poll(
+      async () =>
+        Number(
+          (await chipX.evaluate((el) => getComputedStyle(el).width)).replace(
+            "px",
+            "",
+          ),
+        ),
+      { timeout: 2000 },
+    )
+    .toBe(14);
+  expect((await chip.boundingBox())!.width).toBeGreaterThan(chipBefore);
+  expect(
+    await chip.evaluate((el) => getComputedStyle(el).borderRadius),
+  ).toBe("8px");
+  await dpbRecord(page, "2297", "02-multi-hover-expand");
+
+  await panel(page, "B").locator('[data-testid="dpb-add-field"]').click();
+  const pickerItem = page
+    .locator('[data-testid="dpb-palette-item"]')
+    .first();
+  expect(
+    await pickerItem.evaluate((el) => getComputedStyle(el).borderRadius),
+  ).toBe("8px");
+  const pickerH = (await pickerItem.boundingBox())!.height;
+  expect(pickerH).toBeLessThanOrEqual(28);
+  await dpbRecord(page, "2297", "03-picker-radius-height");
 });
 
 test("O8 日期选择器无底部提示", async ({ page }) => {
@@ -6353,6 +6428,7 @@ test("#2186 多选：删除中间项后其余胶囊 data-color 不变", async ({
   }
   await dpbRecord(page, "2186", "03-ms-chips-color");
 
+  await chips.nth(1).hover();
   await chips.nth(1).locator('[data-testid="dpb-opt-chip-x"]').click();
   await expect(chips).toHaveCount(2);
   const after = await readColors();
