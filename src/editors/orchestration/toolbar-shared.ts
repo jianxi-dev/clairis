@@ -14,6 +14,56 @@ import {
 import { applyBlockColor, type ColorFamily } from "./block-color";
 import { computeBlockDelete } from "./block-actions";
 
+/** 受 `<u>` 整元素包裹保护的标记对（#2288）。 */
+const WRAPPED_MARK_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["**", "**"],
+  ["*", "*"],
+  ["~~", "~~"],
+];
+
+/**
+ * 把选区扩到包住它的整个 `<u>…</u>` 元素（#2288）。
+ *
+ * 对 `**`/`*`/`~~` 标记对：选区与任一 `<u>` 相交或落在其内时，范围扩到
+ * `<u>` 开标签之前、`</u>` 之后，让新分隔符插在元素外（`**&lt;u&gt;x&lt;/u&gt;**`），
+ * 避免在 `<u>` 内部塞 `*` 产生 `***` 畸形 run。多个相交 `<u>` 合并成一个范围。
+ * 无相交 `<u>` 时原样返回。
+ */
+export function wrappedMarkRange(
+  doc: string,
+  from: number,
+  to: number,
+  open: string,
+  close: string,
+): { from: number; to: number; open: string; close: string } {
+  const pair = WRAPPED_MARK_PAIRS.some(([b, a]) => b === open && a === close);
+  if (!pair) return { from, to, open, close };
+
+  const scan = /<u([^>]*)>([^<]+?)<\/u>/g;
+  let lo = from;
+  let hi = to;
+  let m: RegExpExecArray | null;
+  while ((m = scan.exec(doc)) !== null) {
+    const uFrom = m.index;
+    const uTo = uFrom + m[0].length;
+    if (uFrom < hi && uTo > lo) {
+      lo = Math.min(lo, uFrom);
+      hi = Math.max(hi, uTo);
+    }
+  }
+
+  // 无 `<u>` 命中时：斜体在 `**…**` 内改用 `_…_`，否则渲染成 `***`（#2288）。
+  if (lo === from && hi === to && open === "*" && close === "*") {
+    const prefix = doc.slice(0, from);
+    const suffix = doc.slice(to);
+    const before = /\*\*$/.test(prefix);
+    const after = /^\*\*/.test(suffix);
+    if (before && after) return { from, to, open: "_", close: "_" };
+  }
+
+  return { from: lo, to: hi, open, close };
+}
+
 /**
  * 切换包裹：选区已带同对标记 → 拆；标记贴在选区外 → 拆；否则包上。
  * 空选区插入标记对并把光标放进中间。
@@ -34,43 +84,54 @@ export function toggleWrap(
     return;
   }
 
-  const selected = doc.sliceString(from, to);
+  const docText = doc.toString();
+  const range = wrappedMarkRange(docText, from, to, before, after);
+  const wrapFrom = range.from;
+  const wrapTo = range.to;
+  const open = range.open;
+  const close = range.close;
+  const selected = docText.slice(wrapFrom, wrapTo);
 
   if (
-    selected.length >= before.length + after.length &&
-    selected.startsWith(before) &&
-    selected.endsWith(after)
+    selected.length >= open.length + close.length &&
+    selected.startsWith(open) &&
+    selected.endsWith(close)
   ) {
-    const inner = selected.slice(before.length, -after.length);
+    const inner = selected.slice(open.length, -close.length);
     view.dispatch({
-      changes: { from, to, insert: inner },
-      selection: { anchor: from, head: from + inner.length },
+      changes: { from: wrapFrom, to: wrapTo, insert: inner },
+      selection: { anchor: wrapFrom, head: wrapFrom + inner.length },
     });
     return;
   }
 
   const prefix =
-    from >= before.length ? doc.sliceString(from - before.length, from) : "";
-  const suffix = doc.sliceString(to, to + after.length);
-  if (prefix === before && suffix === after) {
+    wrapFrom >= open.length
+      ? docText.slice(wrapFrom - open.length, wrapFrom)
+      : "";
+  const suffix = docText.slice(wrapTo, wrapTo + close.length);
+  if (prefix === open && suffix === close) {
     view.dispatch({
       changes: [
-        { from: from - before.length, to: from, insert: "" },
-        { from: to, to: to + after.length, insert: "" },
+        { from: wrapFrom - open.length, to: wrapFrom, insert: "" },
+        { from: wrapTo, to: wrapTo + close.length, insert: "" },
       ],
-      selection: { anchor: from - before.length, head: to - before.length },
+      selection: {
+        anchor: wrapFrom - open.length,
+        head: wrapTo - open.length,
+      },
     });
     return;
   }
 
   view.dispatch({
     changes: [
-      { from, insert: before },
-      { from: to, insert: after },
+      { from: wrapFrom, insert: open },
+      { from: wrapTo, insert: close },
     ],
     selection: {
-      anchor: from + before.length,
-      head: from + before.length + selected.length,
+      anchor: wrapFrom + open.length,
+      head: wrapFrom + open.length + selected.length,
     },
   });
 }
