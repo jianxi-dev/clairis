@@ -192,7 +192,9 @@ marked.use({
         // 视频走占位容器，由 PreviewView 注册到常驻 VideoPlayer（embedded=true，#1863）；
         // 音频无独立引擎，保持原生 <audio>。
         if (kind === "video") {
-          return `<figure class="wide"><div class="preview-media-slot" data-media-kind="video" data-media-src="${src}"></div>${caption}</figure>`;
+          const attrs = activeVideoAttrs.get(href) ?? null;
+          const carrier = attrs ? imageAttributesCarrier(attrs) : "";
+          return `<figure class="wide"><div class="preview-media-slot" data-media-kind="video" data-media-src="${src}"></div>${carrier}${caption}</figure>`;
         }
         return `<figure class="wide"><audio controls preload="metadata" src="${src}"></audio>${caption}</figure>`;
       }
@@ -498,6 +500,9 @@ function stripStructuralTagLines(content: string): string {
  */
 let activeResolveMedia: ((href: string) => string | null) | null = null;
 
+// marked 的 image renderer 签名固定，拿不到属性块；按 href 记录供占位取出（#2282）。
+const activeVideoAttrs = new Map<string, ImageAttributes>();
+
 /**
  * 当前这次渲染使用的 callout emoji 覆盖快照（会话内，来自编辑态发布）。
  *
@@ -564,6 +569,9 @@ function preprocessImageAttributes(content: string): string {
       ref.attrText !== null
         ? parseImageAttributes(ref.attrText)
         : { width: null, height: null, align: null, crop: null };
+    if (mediaKindOf(ref.path) === "video") {
+      activeVideoAttrs.set(ref.path, attrs);
+    }
     let cursor = ref.end;
     if (ref.attrStart !== null && ref.attrEnd !== null) {
       result += imageAttributesCarrier(attrs);
@@ -587,6 +595,7 @@ export function renderMarkdown(
 
   activeResolveMedia = options.resolveMedia ?? null;
   activeCalloutEmoji = getCalloutEmojiSnapshot(content);
+  activeVideoAttrs.clear();
 
   try {
     registerCheckboxGuard();
@@ -614,6 +623,7 @@ export function renderMarkdown(
     // 抛错也要收口模块状态，否则下一次渲染会读到上一次的媒体解析器/emoji 快照。
     activeResolveMedia = null;
     activeCalloutEmoji = [];
+    activeVideoAttrs.clear();
   }
 }
 
@@ -723,6 +733,27 @@ function applyImageAttributes(doc: Document): void {
         }
         if (style.length > 0) img.setAttribute("style", style.join(";"));
       } else {
+        // 图片语法引用的视频（#2282）：宽度内联、对齐落 figure，与编辑态 MediaWidget 同档。
+        const slot =
+          node?.querySelector?.<HTMLElement>(".preview-media-slot") ??
+          (node?.matches?.(".preview-media-slot")
+            ? (node as HTMLElement)
+            : null) ??
+          (marker.parentElement?.matches?.(".preview-media-slot")
+            ? (marker.parentElement as HTMLElement)
+            : null);
+        if (slot) {
+          if (hasWidth) {
+            slot.setAttribute("width", String(width));
+            slot.style.width = `${width}px`;
+          }
+          if (align === "left" || align === "center" || align === "right") {
+            const host = slot.closest("figure") ?? slot.parentElement;
+            host?.setAttribute("style", `text-align:${align}`);
+          }
+          marker.remove();
+          return;
+        }
         // 非图片引用（#1415 起的 md / iframe / 附件卡）：没有 img，对齐落在
         // 容器的父级 text-align 上（附件卡是 inline-flex）。md/iframe 是整宽
         // 块，text-align 无副作用。
