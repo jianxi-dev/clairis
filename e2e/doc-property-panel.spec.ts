@@ -5973,6 +5973,7 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
   expect(
     await tag.evaluate((el) => getComputedStyle(el).borderRadius),
   ).toBe("8px");
+  await dpbRecord(page, "2297", "00-tag-default");
   await tag.hover();
   await expect.poll(async () => Number(await xWidth()), { timeout: 2000 }).toBe(
     14,
