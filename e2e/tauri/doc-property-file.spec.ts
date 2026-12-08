@@ -80,9 +80,9 @@ test("文件和媒体：单击值区弹框，选中两个文件写回字符串�
   page,
 }) => {
   const row = page.locator('[data-key="attachments"]');
-  await expect(row.locator('[data-testid="dpb-file-add"]')).toBeVisible();
+  await expect(row.locator('[data-testid="dpb-file-empty"]')).toBeVisible();
 
-  await row.locator('[data-testid="dpb-file-add"]').click();
+  await row.locator('[data-testid="dpb-file-empty"]').click();
   const calls = await page.evaluate(
     () =>
       (window as unknown as { __biaoyue_dialog_calls__?: unknown[] })
@@ -98,7 +98,7 @@ test("文件和媒体：单击值区弹框，选中两个文件写回字符串�
     },
     ["/Users/test/a.pdf", "/Users/test/b.png"],
   );
-  await row.locator('[data-testid="dpb-file-add"]').click();
+  await row.locator('[data-testid="dpb-file-empty"]').click();
 
   await expect(row.locator('[data-testid="dpb-file-chip"]')).toHaveCount(2);
   const content = await docContent(page);
@@ -111,7 +111,7 @@ test("取消选择：字段值不变，残留为 0", async ({ page }) => {
   await page.evaluate(() => {
     (window as unknown as Record<string, unknown>).__tauri_dialog_stub__ = null;
   });
-  await row.locator('[data-testid="dpb-file-add"]').click();
+  await row.locator('[data-testid="dpb-file-empty"]').click();
 
   const calls = await page.evaluate(
     () =>
@@ -132,7 +132,7 @@ test("移除一个文件后写回剩余数组", async ({ page }) => {
     },
     ["/Users/test/a.pdf", "/Users/test/b.png"],
   );
-  await row.locator('[data-testid="dpb-file-add"]').click();
+  await row.locator('[data-testid="dpb-file-empty"]').click();
   await expect(row.locator('[data-testid="dpb-file-chip"]')).toHaveCount(2);
 
   await row.locator('[data-testid="dpb-file-chip-x"]').first().click();
@@ -151,7 +151,7 @@ test("点击 chip 打开文件（invoke open_file_direct）", async ({ page }) =
     },
     ["/Users/test/a.pdf"],
   );
-  await row.locator('[data-testid="dpb-file-add"]').click();
+  await row.locator('[data-testid="dpb-file-empty"]').click();
   await expect(row.locator('[data-testid="dpb-file-chip"]')).toHaveCount(1);
 
   const tabCount = () =>
@@ -179,7 +179,7 @@ test("预览态渲染只读 chip：无移除、无添加区", async ({ page }) =
     },
     ["/Users/test/a.pdf"],
   );
-  await row.locator('[data-testid="dpb-file-add"]').click();
+  await row.locator('[data-testid="dpb-file-empty"]').click();
   await expect(row.locator('[data-testid="dpb-file-chip"]')).toHaveCount(1);
 
   await setMode(page, "preview");
@@ -191,6 +191,6 @@ test("预览态渲染只读 chip：无移除、无添加区", async ({ page }) =
     previewRow.locator('[data-testid="dpb-file-chip-x"]'),
   ).toHaveCount(0);
   await expect(
-    previewRow.locator('[data-testid="dpb-file-add"]'),
+    previewRow.locator('[data-testid="dpb-file-empty"]'),
   ).toHaveCount(0);
 });

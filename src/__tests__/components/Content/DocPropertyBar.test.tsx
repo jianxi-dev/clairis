@@ -1696,7 +1696,7 @@ describe("DocPropertyBar 文件和媒体字段（#2187）", () => {
     });
     const { container } = mountFile();
     const row = container.querySelector('[data-key="attachments"]')!;
-    expect(row.querySelector('[data-testid="dpb-file-add"]')).not.toBeNull();
+    expect(row.querySelector('[data-testid="dpb-file-empty"]')).not.toBeNull();
     expect(row.querySelector('[data-testid="dpb-file-chip"]')).toBeNull();
   });
 
@@ -1707,7 +1707,7 @@ describe("DocPropertyBar 文件和媒体字段（#2187）", () => {
     dialogOpen.mockResolvedValue(["/Users/test/a.pdf", "/Users/test/b.png"]);
     const { container, dispatchRef } = mountFile();
 
-    fireEvent.click(container.querySelector('[data-testid="dpb-file-add"]')!);
+    fireEvent.click(container.querySelector('[data-testid="dpb-file-empty"]')!);
     expect(dialogOpen).toHaveBeenCalledTimes(1);
     expect(dialogOpen.mock.calls[0][0]).toMatchObject({
       multiple: true,
@@ -1727,7 +1727,7 @@ describe("DocPropertyBar 文件和媒体字段（#2187）", () => {
     dialogOpen.mockResolvedValue(["/Users/test/sub/c.pdf"]);
     const { dispatchRef } = mountFile();
 
-    fireEvent.click(document.querySelector('[data-testid="dpb-file-add"]')!);
+    fireEvent.click(document.querySelector('[data-testid="dpb-file-empty"]')!);
     await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
     expect(dispatchRef.current[0].changes.insert).toContain("- sub/c.pdf");
     expect(dispatchRef.current[0].changes.insert).not.toContain(
@@ -1742,7 +1742,7 @@ describe("DocPropertyBar 文件和媒体字段（#2187）", () => {
     dialogOpen.mockResolvedValue(["/Users/test/a.pdf", "/Users/test/a.pdf"]);
     const { dispatchRef } = mountFile();
 
-    fireEvent.click(document.querySelector('[data-testid="dpb-file-add"]')!);
+    fireEvent.click(document.querySelector('[data-testid="dpb-file-empty"]')!);
     await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
     const insert = dispatchRef.current[0].changes.insert;
     expect(insert.match(/- a\.pdf/g)).toHaveLength(1);
@@ -1755,7 +1755,7 @@ describe("DocPropertyBar 文件和媒体字段（#2187）", () => {
     dialogOpen.mockResolvedValue(null);
     const { dispatchRef } = mountFile();
 
-    fireEvent.click(document.querySelector('[data-testid="dpb-file-add"]')!);
+    fireEvent.click(document.querySelector('[data-testid="dpb-file-empty"]')!);
     await waitFor(() => expect(dialogOpen).toHaveBeenCalled());
     expect(dispatchRef.current).toHaveLength(0);
   });
@@ -1856,7 +1856,7 @@ attachments:
       1,
     );
     expect(row.querySelector('[data-testid="dpb-file-chip-x"]')).toBeNull();
-    expect(row.querySelector('[data-testid="dpb-file-add"]')).toBeNull();
+    expect(row.querySelector('[data-testid="dpb-file-empty"]')).toBeNull();
   });
 
   it("缺失文件：打开失败不写回页签", async () => {
