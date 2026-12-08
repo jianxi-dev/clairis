@@ -239,6 +239,51 @@ describe("EditorDecorationsOptions.disable", () => {
   });
 });
 
+describe("嵌套编辑器装饰（buildContainerEditorExtensions）", () => {
+  let host: HTMLElement;
+
+  beforeEach(() => {
+    installPolyfills();
+    resetDecorationGuards();
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    host.remove();
+    resetDecorationGuards();
+  });
+
+  it("分栏在嵌套视图里渲染成布局容器（不显示 `:::` 源码）", () => {
+    const handle = openContainerEditor({
+      host,
+      doc: "::: {.col-2}\n左栏\n\n右栏\n:::",
+      extensions: buildContainerEditorExtensions(),
+    });
+    const view = handle.getView();
+    view.requestMeasure();
+
+    const columns = view.dom.querySelector(".cm-columns");
+    expect(columns).not.toBeNull();
+    expect(columns?.querySelectorAll(".cm-column")).toHaveLength(2);
+    expect(view.dom.textContent).not.toContain(":::");
+    handle.destroy();
+  });
+
+  it("引用卡片不在嵌套视图里递归（`> ` 行保持源码）", () => {
+    const handle = openContainerEditor({
+      host,
+      doc: "> 引用一行",
+      extensions: buildContainerEditorExtensions(),
+    });
+    const view = handle.getView();
+    view.requestMeasure();
+
+    expect(view.dom.querySelector(".cm-quote-container")).toBeNull();
+    handle.destroy();
+  });
+});
+
 /**
  * 嵌套视图里的表格：单元格按压必须经 `view.dom` 委托收到（widget 在 mousedown
  * 捕获期被 CM6 重建，逐节点监听器随旧节点分离）。这是 bug4 的回归契约。

@@ -3890,6 +3890,16 @@ body.cm-table-bar-dragging * {
   background: var(--app-accent);
 }
 
+/* 只读骨架（引用 / 标注内容区的分栏）没有拖拽调宽：不显示 col-resize 光标，
+ * 避免「看着能拖其实不能」的交互误导；顶层分栏的拖拽 gutter 不带这个类。 */
+.cm-content .cm-column-gutter-static {
+  cursor: default;
+}
+
+.cm-content .cm-column-gutter-static:hover .cm-column-gutter-line {
+  background: var(--app-border);
+}
+
 /* ── 块手柄（md-orchestration 1.2 / design D6） ────────────────────
  *
  * 42×26 药丸：左段块型图标、右段拖拽把手；空行退化为单段「+」。

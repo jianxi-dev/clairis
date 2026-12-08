@@ -12,7 +12,7 @@ import { mkdirSync } from "node:fs";
  * 本文件只断言用户可见/可测的结果：DOM 结构、计算样式、源码文本往返。
  */
 
-const APP_URL = process.env.APP_URL ?? "http://localhost:1442";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/2275");
 
 mkdirSync(path.join(ART, "before"), { recursive: true });
@@ -256,4 +256,119 @@ test("既有能力不回归：引用内列表与媒体仍在容器内渲染", as
   expect(state.lists).toBeGreaterThanOrEqual(2);
   expect(state.media).toBeGreaterThanOrEqual(1);
   expect(state.text).not.toContain("- 列表项一");
+});
+
+test("引用容器：编辑态内 `::: {.col-2}` 渲染成分栏容器，`:::` 不进文本", async ({
+  page,
+}) => {
+  const body = [
+    "> 引用前言",
+    ">",
+    "> ::: {.col-2}",
+    "> 左栏内容",
+    ">",
+    "> 右栏内容",
+    "> :::",
+    ">",
+    "> 引用结尾",
+    "",
+    "普通段落",
+  ].join("\n");
+  await openQuoteDoc(page, body);
+  await shot(page, "after/05-quote-columns");
+
+  const state = await page.evaluate(() => {
+    const quote = document.querySelector<HTMLElement>(".cm-quote-container");
+    const columns = quote?.querySelector<HTMLElement>(".cm-columns");
+    return {
+      quoteFound: !!quote,
+      columnsFound: !!columns,
+      count: columns?.classList.contains("cm-columns-2") ?? false,
+      columnCount: columns?.querySelectorAll(".cm-column").length ?? 0,
+      left: columns?.querySelector('.cm-column[data-col="0"]')?.textContent ?? "",
+      right:
+        columns?.querySelector('.cm-column[data-col="1"]')?.textContent ?? "",
+      quoteText: quote?.textContent ?? "",
+    };
+  });
+
+  expect(state.quoteFound).toBe(true);
+  expect(state.columnsFound).toBe(true);
+  expect(state.count).toBe(true);
+  expect(state.columnCount).toBe(2);
+  expect(state.left).toContain("左栏内容");
+  expect(state.right).toContain("右栏内容");
+  expect(state.quoteText).not.toContain(":::");
+  expect(state.quoteText).not.toContain("{.col-2}");
+});
+
+test("引用内分栏：点击进嵌套编辑后源码可见可编辑，提交写回", async ({
+  page,
+}) => {
+  const body = [
+    "> 引用前言",
+    ">",
+    "> ::: {.col-2}",
+    "> 左栏内容",
+    ">",
+    "> 右栏内容",
+    "> :::",
+    ">",
+    "> 引用结尾",
+    "",
+    "普通段落",
+  ].join("\n");
+  await openQuoteDoc(page, body);
+
+  await page.locator(".cm-quote-container .cm-quote-body").click();
+  const nested = page.locator('[data-testid="cm-quote-editor"]').first();
+  await expect(nested).toBeVisible();
+  await shot(page, "after/06-quote-columns-nested");
+
+  // 嵌套视图里分栏由 createColumnsDecorations 接管，仍是两栏布局。
+  const nestedState = await page.evaluate(() => {
+    const root = document.querySelector<HTMLElement>(
+      '[data-testid="cm-quote-editor"]',
+    );
+    const columns = root?.querySelector<HTMLElement>(".cm-columns");
+    return {
+      found: !!columns,
+      columnCount: columns?.querySelectorAll(".cm-column").length ?? 0,
+      text: root?.textContent ?? "",
+    };
+  });
+  expect(nestedState.found).toBe(true);
+  expect(nestedState.columnCount).toBe(2);
+  expect(nestedState.text).not.toContain(":::");
+
+  // 在引用结尾行尾追加一个空格（制造可观测的写回），再点容器外提交。
+  const lastLine = nested.locator(".cm-line").filter({ hasText: "引用结尾" });
+  await lastLine.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" ");
+  await page.locator(".cm-line").filter({ hasText: "普通段落" }).click();
+  await expect(nested).toHaveCount(0);
+
+  const src = await getSource(page);
+  expect(src).toContain("::: {.col-2}");
+  expect(src).toContain("> 引用结尾 ");
+});
+
+test("引用内未闭合分栏围栏回落普通行，不出半渲染容器", async ({
+  page,
+}) => {
+  const body = ["> 引用前言", ">", "> ::: {.col-2}", "> 左栏内容", "> 引用结尾", ""].join(
+    "\n",
+  );
+  await openQuoteDoc(page, body);
+
+  const state = await page.evaluate(() => {
+    const quote = document.querySelector<HTMLElement>(".cm-quote-container");
+    return {
+      columns: quote?.querySelectorAll(".cm-columns").length ?? 0,
+      text: quote?.textContent ?? "",
+    };
+  });
+  expect(state.columns).toBe(0);
+  expect(state.text).toContain("::: {.col-2}");
 });

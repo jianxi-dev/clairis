@@ -133,8 +133,8 @@ export interface EditorDecorationsOptions {
   /**
    * 按模块名跳过指定装饰模块（如 `"columns"` / `"frontmatterHide"`）。
    *
-   * 供嵌套在容器（分栏、高亮块）内的子编辑器使用：子文档里再跑一遍容器自身的
-   * 装饰会递归渲染（分栏 widget 套分栏 widget），必须在装配时排除。
+   * 供嵌套在容器（分栏、高亮块、引用）内的子编辑器使用：子文档里再跑一遍容器
+   * 自身的装饰会递归渲染（引用卡片套引用卡片），必须在装配时排除。
    */
   disable?: ReadonlySet<string>;
   /**
