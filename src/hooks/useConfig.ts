@@ -14,7 +14,6 @@ import type {
   AppConfig,
   HeadingColors,
   HeadingFonts,
-  PropertyBarConfig,
   ScrollPosition,
   MediaPlaylistEntry,
   Theme,
@@ -488,13 +487,6 @@ export async function saveAppConfig(): Promise<void> {
   } catch (e) {
     log.error("Config", "Failed to save config", e);
   }
-}
-
-/** 文档属性面板样式桥接：设置改了显示样式立即换形态（字段内容与顺序不变）。 */
-export function applyPropertyBarConfig(config: PropertyBarConfig): void {
-  useDocPropertyPanelStore
-    .getState()
-    .setVariant(config.displayStyle === "dual" ? "B" : "A");
 }
 
 /**

@@ -7,7 +7,11 @@ import { modeDefault } from "../lib/propertyBarConfig";
  *
  * 只存「显示态」：显隐（⌘⇧Y）、折叠与显示样式（A 一行条 / B 精排双列）。
  * 面板内容一律从当前页签 `content` 实时解析，绝不在这里存字段快照。
- * 形态优先级：用户手动偏好 > 窄窗自动胶囊 > 配置默认；窄窗自动不改写偏好。
+ *
+ * 形态收口（#2291 / D1）：A 一行条暂不启用，生效形态固定 B。
+ * `preference` / `fallback` / `narrow` 字段与 A 渲染分支全部保留（零迁移成本），
+ * 但 `setVariant` / `toggleVariant` / `applyLoadedPreference` / `setNarrow`
+ * 一律把 `variant` 收敛到 `"B"`；未来恢复只需还原这里的计算式与入口。
  */
 
 export type DocPropertyVariant = "A" | "B";
@@ -84,7 +88,10 @@ interface DocPropertyPanelStore {
   paletteRequest: DocPropertyPaletteRequest | null;
   toggleHidden: () => void;
   setHidden: (v: boolean) => void;
-  /** 手动选择形态：写偏好并立即生效（AB 图标 / 设置共用）。 */
+  /**
+   * 手动选择形态：写偏好并立即生效（AB 图标 / 设置共用）。
+   * #2291：入口已移除，偏好仍记录（供未来恢复），生效形态固定 B。
+   */
   setVariant: (v: DocPropertyVariant) => void;
   toggleVariant: () => void;
   /** 配置加载：写入偏好与配置默认，重算生效形态。 */
@@ -108,9 +115,9 @@ interface DocPropertyPanelStore {
 export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
   (set, get) => ({
     hidden: false,
-    variant: "A",
+    variant: "B",
     preference: null,
-    fallback: "A",
+    fallback: "B",
     narrow: false,
     collapsed: false,
     paletteRequest: null,
@@ -129,29 +136,26 @@ export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
       const next = normalizeDocPropertyVariant(v);
       if (!next) return;
       markExplicitDocPropertyChoice();
-      set({ preference: next, variant: next });
+      set({ preference: next, variant: "B" });
     },
     toggleVariant: () => {
       const next: DocPropertyVariant = get().variant === "A" ? "B" : "A";
       markExplicitDocPropertyChoice();
-      set({ preference: next, variant: next });
+      set({ preference: next, variant: "B" });
     },
-    // 配置回填时沿用当前窄窗态：否则窄窗启动会被配置默认拉回 A。
     // 无显式选择标记的存储值视为历史污染，不生效（#1147）。
+    // #2291：生效形态固定 B，preference / fallback 仅记录，不参与计算。
     applyLoadedPreference: (preference, fallback) =>
-      set((s) => {
-        const effective = hasExplicitDocPropertyChoice() ? preference : null;
-        return {
-          preference: effective,
-          fallback,
-          variant: effective ?? (s.narrow ? "B" : fallback),
-        };
+      set({
+        preference: hasExplicitDocPropertyChoice() ? preference : null,
+        fallback,
+        variant: "B",
       }),
     setNarrow: (narrow) =>
-      set((s) => ({
+      set({
         narrow,
-        variant: s.preference ?? (narrow ? "B" : s.fallback),
-      })),
+        variant: "B",
+      }),
     setCollapsed: (v) => set({ collapsed: v }),
     applyModeDefault: (mode, cfg) => {
       if (mode !== "preview" && mode !== "edit") return;

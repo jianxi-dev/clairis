@@ -3216,7 +3216,6 @@ export default function DocPropertyBar({
   const collapsed = useDocPropertyPanelStore((s) => s.collapsed);
   const setCollapsed = useDocPropertyPanelStore((s) => s.setCollapsed);
   const setHidden = useDocPropertyPanelStore((s) => s.setHidden);
-  const toggleVariant = useDocPropertyPanelStore((s) => s.toggleVariant);
   const applyModeDefault = useDocPropertyPanelStore((s) => s.applyModeDefault);
   const paletteRequest = useDocPropertyPanelStore((s) => s.paletteRequest);
   const consumePaletteRequest = useDocPropertyPanelStore(
@@ -4042,8 +4041,8 @@ export default function DocPropertyBar({
         e.stopPropagation();
       setPaletteOpen(false);
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
   }, [paletteOpen, panelRef]);
 
   // 页签右键菜单「添加字段」：仅本面板文档匹配时开板并滚入视野。
@@ -4253,24 +4252,6 @@ export default function DocPropertyBar({
     </button>
   ) : null;
 
-  const variantToggle = (
-    <button
-      type="button"
-      className="dpb-tpl-btn dpb-variant-toggle"
-      data-testid="dpb-variant-toggle"
-      title="切换到 L 一行条 / T 精排双列"
-      aria-label="切换属性面板形态"
-      aria-pressed={variant === "B"}
-      onClick={toggleVariant}
-    >
-      <Icon
-        name="docPropertyVariant"
-        size={14}
-        part={variant === "B" ? 1 : 0}
-      />
-    </button>
-  );
-
   const managedDatesView =
     managedDates.length > 0 ? (
       <span className="dpb-dates" data-testid="dpb-managed-dates">
@@ -4347,7 +4328,6 @@ export default function DocPropertyBar({
               />
             )}
             {selectAllButton}
-            {variantToggle}
             {tplStatus && (
               <span
                 className="dpb-tpl-status"
@@ -4517,7 +4497,6 @@ export default function DocPropertyBar({
             />
           )}
           {selectAllButton}
-          {variantToggle}
           {tplStatus && (
             <span
               className="dpb-tpl-status"

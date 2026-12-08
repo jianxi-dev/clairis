@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => null),
@@ -9,7 +9,6 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { normalizePropertyBar } from "../../lib/propertyBarConfig";
-import { applyPropertyBarConfig } from "../../hooks/useConfig";
 import { useDocPropertyPanelStore } from "../../stores/docPropertyPanel";
 
 describe("文档属性面板配置归一化", () => {
@@ -63,24 +62,42 @@ describe("文档属性面板配置归一化", () => {
   });
 });
 
-describe("文档属性面板样式桥接", () => {
+describe("#2291 形态收口：存储字段保留、生效形态固定 B", () => {
   beforeEach(() => {
-    useDocPropertyPanelStore.getState().setVariant("A");
+    window.localStorage.removeItem("biaoyue.docPropertyVariant.explicit");
+    useDocPropertyPanelStore.setState({
+      preference: null,
+      fallback: "A",
+      narrow: false,
+      variant: "B",
+      paletteRequest: null,
+    });
   });
 
-  it("dual 立即切到 B，list 切回 A", () => {
-    applyPropertyBarConfig({
+  it("docPropertyVariant / displayStyle 存储字段保留（归一化不丢、不改写）", () => {
+    const { config } = normalizePropertyBar({
       displayStyle: "dual",
       displayDefault: { preview: "show", edit: "show" },
       newDocVisible: true,
     });
-    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
+    // 字段仍在配置对象里，旧值原样保留（不迁移成别的值）。
+    expect(Object.keys(config)).toContain("displayStyle");
+    expect(config.displayStyle).toBe("dual");
+  });
 
-    applyPropertyBarConfig({
-      displayStyle: "list",
-      displayDefault: { preview: "show", edit: "show" },
-      newDocVisible: true,
-    });
-    expect(useDocPropertyPanelStore.getState().variant).toBe("A");
+  it("旧偏好 A + legacy 默认 list 启动仍为 B", () => {
+    window.localStorage.setItem("biaoyue.docPropertyVariant.explicit", "1");
+    useDocPropertyPanelStore.getState().applyLoadedPreference("A", "A");
+    expect(useDocPropertyPanelStore.getState().preference).toBe("A");
+    expect(useDocPropertyPanelStore.getState().fallback).toBe("A");
+    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
+  });
+
+  it("窄窗切换不改变生效形态（仍 B）", () => {
+    useDocPropertyPanelStore.getState().setNarrow(true);
+    expect(useDocPropertyPanelStore.getState().narrow).toBe(true);
+    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
+    useDocPropertyPanelStore.getState().setNarrow(false);
+    expect(useDocPropertyPanelStore.getState().variant).toBe("B");
   });
 });

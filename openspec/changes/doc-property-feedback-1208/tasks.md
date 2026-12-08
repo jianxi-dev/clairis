@@ -6,7 +6,7 @@
 
 ## 1. 模式收口（A 停用 + 固定 B）
 
-- [ ] 1.1 A 模式入口移除、面板固定 B 精排双列；用户可见结果：设置页无「显示样式」、标题栏无 L/T 切换，任意旧配置启动均为 B。
+- [x] 1.1 A 模式入口移除、面板固定 B 精排双列；用户可见结果：设置页无「显示样式」、标题栏无 L/T 切换，任意旧配置启动均为 B。
   - `SettingsView.tsx`：移除 `settings-doc-property` 下的「显示样式」子块（保留预览态/编辑态/新建默认显隐）。
   - `DocPropertyBar.tsx`：移除 `variantToggle` 定义与渲染；`docPropertyPanel.ts` 的 `applyLoadedPreference` / `setNarrow` 生效形态固定 `"B"`（保留 `preference` / `fallback` / `narrow` 字段）。
   - `useConfig.ts`：停用 `applyPropertyBarConfig` 对 `setVariant` 的调用（`displayStyle` 仍持久化，不迁移）。
