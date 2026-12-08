@@ -184,6 +184,27 @@ describe("renderMarkdown 图片属性块", () => {
   });
 });
 
+describe("renderMarkdown 图片语法引用的视频（#2282）", () => {
+  it("图片语法视频带 {width} 时占位拿到宽度且属性文本不露", () => {
+    const html = renderMarkdown("![clip](<assets/clip.mp4>){width=863}", {
+      resolveMedia: (href) => `media://localhost/${href}`,
+    });
+    expect(html).toContain("preview-media-slot");
+    expect(html).toContain('width="863"');
+    expect(html).toContain("width: 863px");
+    expect(html).not.toContain("width=863");
+    expect(html).not.toContain("{width");
+  });
+
+  it("图片语法视频无属性块时保持默认占位（不回归）", () => {
+    const html = renderMarkdown("![clip](assets/clip.mp4)", {
+      resolveMedia: (href) => `media://localhost/${href}`,
+    });
+    expect(html).toContain("preview-media-slot");
+    expect(html).not.toContain("data-img-width");
+  });
+});
+
 describe("renderMarkdown 安全", () => {
   it("剥离脚本标签与事件属性", () => {
     const html = renderMarkdown(

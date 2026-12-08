@@ -1077,10 +1077,12 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   background: #000;
 }
 
-/* #1863：MD 内嵌视频占位（VideoPlayer 由 MediaPlayerHost 内嵌分支定位到此）。 */
+/* #1863：MD 内嵌视频占位（VideoPlayer 由 MediaPlayerHost 内嵌分支定位到此）。
+ * 16:9 稳定盒与编辑态视频块同档（#2282）；显式 {width} 由内联样式覆盖。 */
 .preview-content .preview-media-slot {
   width: 66.67%;
   max-width: 100%;
+  aspect-ratio: 16 / 9;
   margin-inline: auto;
   border-radius: var(--media-radius);
   background: #000;
