@@ -128,7 +128,7 @@
 
 ## 13. 标签自动键 + 收尾验证
 
-- [ ] 13.1 添加标签类型自动命名 `tags`，收尾四道机检全绿；用户可见结果：标签行马上可用，不用先改名。
+- [x] 13.1 添加标签类型自动命名 `tags`，收尾四道机检全绿；用户可见结果：标签行马上可用，不用先改名。
   - `DocPropertyBar.tsx`：`insertField` 增 `preferredKey`；选择区 / 拖入 `tags` 类型时传 `"tags"`，键名 `uniqueKey("tags", keys)`，跳过改名态。
   - 验收：单测 + e2e 锁「添加标签自动 `tags`」「占用时 `tags-2`」；`openspec validate --strict`、`cw-data-surface.sh new`、`cw-conformance.sh verify` 全绿。
   - **接线归属**: 本票自身即接线（`insertField` 调用点）。
