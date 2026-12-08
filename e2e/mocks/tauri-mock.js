@@ -1246,12 +1246,16 @@ function mockInvoke(cmd, args) {
     const sizes = window.__biaoyue_file_sizes__;
     const size =
       sizes && typeof sizes[args.path] === "number" ? sizes[args.path] : 350;
+    const createdNull = window.__biaoyue_file_info_created_null__;
     return {
       path: args.path,
       size: size,
       is_dir: false,
       modified: 1719000000,
-      created: 1718913600,
+      created:
+        Array.isArray(createdNull) && createdNull.indexOf(args.path) >= 0
+          ? null
+          : 1718913600,
     };
   }
   if (cmd === "list_extension_packages") {

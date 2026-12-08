@@ -37,6 +37,14 @@ describe("withManagedDatesForSave（D11）", () => {
     expect(r.text).toBe(doc);
   });
 
+  it("created 不可用：不生成 created，只补 updated", () => {
+    const doc = "---\ntitle: 无创建时间\n---\n\n# 正文\n";
+    const r = withManagedDatesForSave(doc, null, updated);
+    expect(r.changed).toBe(true);
+    expect(r.text).not.toContain("created:");
+    expect(r.text).toContain(`updated: ${ymd(updated)}`);
+  });
+
   it("无 frontmatter：在正文前新建块，正文保留", () => {
     const doc = "# 只有正文\n";
     const r = withManagedDatesForSave(doc, created, updated);

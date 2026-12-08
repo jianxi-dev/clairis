@@ -21,17 +21,17 @@ export interface ManagedDatesSaveResult extends FrontmatterWriteResult {
  * - 只补缺失键；已存在的键原样保留，不覆盖。
  * - 两键在同一 frontmatter 块变更里一次性写入，调用方用单个 CM 事务派发，
  *   因而可一次撤销。
- * - created 取文件创建时间（调用方已回落 modified），updated 取保存时刻。
+ * - created 取文件创建时间；不可用（null）时不写 created，updated 取保存时刻。
  */
 export function withManagedDatesForSave(
   content: string,
-  createdSec: number,
+  createdSec: number | null,
   updatedSec: number,
 ): ManagedDatesSaveResult {
   const parsed = parseFrontmatter(content);
   const present = new Set(parsed.fields.map((f) => f.key));
   const additions: FrontmatterField[] = [];
-  if (!present.has("created")) {
+  if (!present.has("created") && createdSec !== null) {
     const value = localYmd(createdSec);
     additions.push({ key: "created", type: "date", value, display: value });
   }

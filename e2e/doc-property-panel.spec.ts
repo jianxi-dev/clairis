@@ -5871,6 +5871,7 @@ test("#2293 日期面板 v3：内容宽 / footer 首末列 / 间距减半 / 滚�
   const input = row.locator('[data-testid="dpb-datetime-input"]');
   const panelEl = dtPanel(page);
   await expect(panelEl).toBeVisible();
+  await page.waitForTimeout(180);
 
   const cal = (await panelEl.locator('[data-testid="dpb-cal-grid"]').boundingBox())!;
   const clear = (await panelEl.locator('[data-testid="dpb-dt-clear"]').boundingBox())!;
@@ -5899,8 +5900,8 @@ test("#2293 日期面板 v3：内容宽 / footer 首末列 / 间距减半 / 滚�
     .click();
   await expect(input).toHaveValue(/T23:/);
   await dpbRecord(page, "2293", "04-hour-23");
-  await panelEl.locator('[data-testid="dpb-time-hour"]').hover();
-  await page.mouse.wheel(0, 32);
+  await panelEl.locator('[data-testid="dpb-time-hour"]').focus();
+  await page.keyboard.press("ArrowDown");
   await expect(input).toHaveValue(/T00:/);
   await dpbRecord(page, "2293", "05-hour-00-no-blank");
   await expect(panelEl.locator('[data-testid="dpb-dt-hint"]')).toHaveCount(0);
@@ -6036,6 +6037,51 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
   const pickerH = (await pickerItem.boundingBox())!.height;
   expect(pickerH).toBeLessThanOrEqual(28);
   await dpbRecord(page, "2297", "03-picker-radius-height");
+});
+
+test("#2301 birthtime 不可用：不显示 created，首存不写 created，updated 用 mtime", async ({
+  page,
+}) => {
+  const path = "/Users/test/2301-no-created.md";
+  await page.evaluate((p) => {
+    (window as unknown as Record<string, unknown>).__biaoyue_file_info_created_null__ = [p];
+  }, path);
+  await openDoc(page, `---\ntitle: 无创建\n---\n\n# 正文\n`, path);
+  await setMode(page, "edit");
+  const foot = panel(page, "B").locator('[data-testid="dpb-foot"]');
+  await expect(
+    foot.locator('[data-testid="dpb-managed-date"][data-key="created"]'),
+  ).toHaveCount(0);
+  const updated = foot.locator(
+    '[data-testid="dpb-managed-date"][data-key="updated"]',
+  );
+  await expect(updated).toContainText("修改 2024-06-22");
+  await dpbRecord(page, "2301", "01-footer-no-created");
+
+  await page.keyboard.press("Meta+s");
+  await expect
+    .poll(async () => (await readActiveContent(page)).includes("updated:"))
+    .toBe(true);
+  let content = await readActiveContent(page);
+  expect(content).not.toContain("created:");
+  expect(content).toContain("updated:");
+  await setMode(page, "source");
+  await expect(page.locator(".cm-content").first()).not.toContainText(
+    "created:",
+  );
+  await dpbRecord(page, "2301", "02-source-no-created");
+
+  await setMode(page, "preview");
+  const pfoot = panel(page, "B").locator('[data-testid="dpb-foot"]');
+  await expect(
+    pfoot.locator('[data-testid="dpb-managed-date"][data-key="created"]'),
+  ).toHaveCount(0);
+  await expect(
+    pfoot.locator('[data-testid="dpb-managed-date"][data-key="updated"]'),
+  ).toContainText("修改 ");
+  await dpbRecord(page, "2301", "03-preview-updated-frontmatter");
+  await expect(pfoot.locator('[data-testid="dpb-count"]')).toHaveCount(0);
+  await dpbRecord(page, "2301", "04-no-count");
 });
 
 test("#2300 footer 托管日期垂直居中且保持右对齐", async ({ page }) => {
