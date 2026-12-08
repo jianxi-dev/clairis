@@ -597,6 +597,27 @@ function ValueView({
       </span>
     );
   }
+  if (field.type === "multiselect") {
+    const items = toListValue(field.value);
+    if (items.length > 0) {
+      return (
+        <span className="dpb-tags-group" data-testid="dpb-value">
+          {items.map((item, i) => {
+            const name = String(item);
+            return (
+              <span
+                className="dpb-opt-chip dpb-hash-color"
+                key={`${name}-${i}`}
+                data-color={tagColor(name)}
+              >
+                {name}
+              </span>
+            );
+          })}
+        </span>
+      );
+    }
+  }
   const copyLabel = CONTACT_COPY_LABEL[field.type];
   if (copyLabel && field.display !== "") {
     // 链接目标：邮箱 mailto:、电话 tel:（剥离显示用的空格 / 连字符，仅留数字与 +）；
