@@ -5900,6 +5900,62 @@ test("#2293 日期面板 v3：内容宽 / footer 首末列 / 间距减半 / 滚�
   await expect(panelEl.locator('[data-testid="dpb-dt-hint"]')).toHaveCount(0);
 });
 
+test("#2294 双击多选 chip / 普通值区仍停留面板，不切成源码", async ({
+  page,
+}) => {
+  const multiDoc = `---\ntitle: 多选双击\nchoice:\n  - 乙\n  - 丙\n---\n\n# 正文\n`;
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "doc-field-types:/Users/test/2294-multi.md",
+      JSON.stringify({ choice: "multiselect" }),
+    );
+  });
+  await openDoc(page, multiDoc, "/Users/test/2294-multi.md");
+  await setMode(page, "edit");
+  const chip = panel(page, "B")
+    .locator('[data-key="choice"] .dpb-opt-chip')
+    .first();
+  await chip.dblclick();
+  await expect(panel(page, "B")).toBeVisible();
+  await expect(page.locator(".cm-content").first()).not.toContainText(
+    "choice:",
+  );
+  await dpbRecord(page, "2294", "01-dblclick-multiselect");
+
+  await openDoc(page, EDIT_DOC, "/Users/test/2294-text.md");
+  await setMode(page, "edit");
+  const noteValue = panel(page, "B").locator(
+    '[data-key="note"] [data-testid="dpb-value"]',
+  );
+  await noteValue.dblclick();
+  await expect(panel(page, "B")).toBeVisible();
+  await expect(page.locator(".cm-content").first()).not.toContainText("note:");
+  await dpbRecord(page, "2294", "02-dblclick-text");
+});
+
+test("#2294 字段类型提示只保留一层", async ({ page }) => {
+  await openDoc(page, EDIT_DOC, "/Users/test/2294-tip.md");
+  await setMode(page, "edit");
+  const row = panel(page, "B").locator('[data-key="note"]');
+  await expect(row.locator(".dpb-b-type[title]")).toHaveCount(0);
+  await expect(row.locator('[data-testid="dpb-type"]')).toHaveAttribute(
+    "title",
+    "文本（点击选择类型）",
+  );
+  await expect(row.locator('[data-testid="dpb-type"]')).toHaveCount(1);
+  await dpbRecord(page, "2294", "03-tip-edit");
+
+  await setMode(page, "preview");
+  const previewRow = panel(page, "B").locator('[data-key="note"]');
+  await expect(previewRow.locator(".dpb-b-type[title]")).toHaveCount(0);
+  await expect(previewRow.locator(".dpb-type-ro[title]")).toHaveCount(1);
+  await expect(previewRow.locator(".dpb-type-ro")).toHaveAttribute(
+    "title",
+    "文本",
+  );
+  await dpbRecord(page, "2294", "04-tip-preview");
+});
+
 test("O8 日期选择器无底部提示", async ({ page }) => {
   for (const [doc, key, path] of [
     [EXTERNAL_DOC, "createdate", "/Users/test/o8-date.md"],

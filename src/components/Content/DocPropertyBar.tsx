@@ -1003,6 +1003,7 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
   const doneRef = useRef(false);
   const pointerInsideRef = useRef(false);
   const lastDownRef = useRef<{ t: number; x: number; y: number } | null>(null);
+
   const errorTimer = useRef<number | null>(null);
   const latest = useRef({ draft: "", touched: false });
   latest.current = { draft, touched };
@@ -4005,6 +4006,14 @@ export default function DocPropertyBar({
     if (id != null) toggleRow(id);
   };
 
+  const onPanelDoubleClickCapture = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (!t || typeof t.closest !== "function") return;
+    if (t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   useEffect(() => {
     if (!editable || selected.size === 0) return;
     const onDocClick = (e: MouseEvent) => {
@@ -4297,6 +4306,7 @@ export default function DocPropertyBar({
         className={`dpb-panel dpb-b${selectMode ? " select-mode" : ""}${drop ? " dpb-dragging" : ""}${collapsed ? " dpb-collapsed" : ""}`}
         data-testid="dpb-b"
         onClickCapture={onPanelClickCapture}
+        onDoubleClickCapture={onPanelDoubleClickCapture}
       >
         <div className="dpb-b-head">
           {foldTriangle}
@@ -4356,7 +4366,7 @@ export default function DocPropertyBar({
                   >
                     {editable ? "⠿" : ""}
                   </span>
-                  <span className="dpb-b-type" title={TYPE_LABEL[field.type]}>
+                  <span className="dpb-b-type">
                     <TypeSelector
                       field={field}
                       editable={editable}
@@ -4442,6 +4452,7 @@ export default function DocPropertyBar({
       className={`dpb-panel dpb-a${selectMode ? " select-mode" : ""}${drop ? " dpb-dragging" : ""}${collapsed ? " dpb-collapsed" : ""}`}
       data-testid="dpb-a"
       onClickCapture={onPanelClickCapture}
+      onDoubleClickCapture={onPanelDoubleClickCapture}
     >
       <div className="dpb-a-line">
         {foldTriangle}
