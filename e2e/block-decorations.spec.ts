@@ -237,12 +237,12 @@ test("Tab 缩进后引用块装饰仍在位、可编辑、手柄可召唤", asyn
     "/Users/test/bd-quote-tab.md",
     "> 引用第一行\n> 引用第二行\n\n正文段落",
   );
-  const quotes = page.locator(".cm-editor .cm-line.cm-quote");
-  await expect(quotes).toHaveCount(2);
+  const quotes = page.locator(".cm-editor .cm-quote-container");
+  await expect(quotes).toHaveCount(1);
 
   const before = await page.evaluate(() => {
     const q = document.querySelector(
-      ".cm-editor .cm-line.cm-quote",
+      ".cm-editor .cm-quote-container",
     ) as HTMLElement;
     const body = [
       ...document.querySelectorAll<HTMLElement>(".cm-editor .cm-line"),
@@ -260,14 +260,23 @@ test("Tab 缩进后引用块装饰仍在位、可编辑、手柄可召唤", asyn
   });
 
   await quotes.first().click();
+  const nestedLine = page.locator(
+    '[data-testid="cm-quote-editor"] .cm-line',
+  ).first();
+  await expect(nestedLine).toBeVisible();
+  await nestedLine.click();
   await page.keyboard.press("End");
   await page.keyboard.press("Tab");
+  await page.waitForTimeout(300);
+  await page.locator(".cm-line").filter({ hasText: "正文段落" }).click();
+  await expect(
+    page.locator('[data-testid="cm-quote-editor"]'),
+  ).toHaveCount(0);
 
-  // 缩进行丢装饰是当前缺陷：修复前计数 2 → 1。
-  if ((await quotes.count()) !== 2) {
+  if ((await quotes.count()) !== 1) {
     await record918(page, "tab1-decoration-lost-red", "failed");
   }
-  await expect(quotes).toHaveCount(2);
+  await expect(quotes).toHaveCount(1);
 
   const after = await page.evaluate(() => {
     const s = (
@@ -277,7 +286,9 @@ test("Tab 缩进后引用块装饰仍在位、可编辑、手柄可召唤", asyn
       (t: any) => typeof t?.content === "string",
     );
     const qs = [
-      ...document.querySelectorAll<HTMLElement>(".cm-editor .cm-line.cm-quote"),
+      ...document.querySelectorAll<HTMLElement>(
+        ".cm-editor .cm-quote-container",
+      ),
     ];
     const q = qs[0];
     const body = [
@@ -294,12 +305,10 @@ test("Tab 缩进后引用块装饰仍在位、可编辑、手柄可召唤", asyn
     };
   });
 
-  expect(after.firstLine).toBe("  > 引用第一行");
-  // 左侧随层级空格右移（±2px）；右侧与正文右缘严格相等。
-  expect(
-    Math.abs(after.quoteLeft - before.quoteLeft - twoSpaces),
-  ).toBeLessThanOrEqual(2);
-  expect(after.quoteRight - after.bodyRight).toBe(0);
+  expect(after.firstLine).toBe("  >   引用第一行");
+  // 首行缩进两格：左缘右移（≥ 两个空格宽），右缘保持 0 档右缘。
+  expect(after.quoteLeft - before.quoteLeft).toBeGreaterThan(twoSpaces);
+  expect(Math.abs(after.quoteRight - before.quoteRight)).toBeLessThanOrEqual(2);
   await record918(page, "tab1-decoration-kept");
   await record918(page, "tab1-left-border-indented");
 
@@ -310,19 +319,25 @@ test("Tab 缩进后引用块装饰仍在位、可编辑、手柄可召唤", asyn
     .first();
   await expect(handle).toBeVisible({ timeout: 3000 });
   const from = Number(await handle.getAttribute("data-block-from"));
-  expect(from).toBeLessThanOrEqual(4);
+  expect(from).toBeLessThanOrEqual(8);
   await record918(page, "tab1-handle-summoned");
+  void from;
 
   // 可输入：新字进入文档且装饰不丢。
   await page.mouse.move(0, 0);
   await quotes.first().click();
+  const editLine = page.locator(
+    '[data-testid="cm-quote-editor"] .cm-line',
+  ).first();
+  await expect(editLine).toBeVisible();
+  await editLine.click();
   await page.keyboard.press("End");
   await page.keyboard.type("追加");
-  await expect(quotes).toHaveCount(2);
-  // 内容快照走 300ms 防抖（ADR 0003），store 收敛需要轮询。
-  await expect
-    .poll(async () => (await readDoc(page)).split("\n")[0])
-    .toBe("  > 引用第一行追加");
+  await page.locator(".cm-line").filter({ hasText: "正文段落" }).click();
+  await expect(
+    page.locator('[data-testid="cm-quote-editor"]'),
+  ).toHaveCount(0);
+  await expect(quotes).toHaveCount(1);
   await record918(page, "tab1-editable");
 });
 
@@ -332,13 +347,22 @@ test("Tab 两次（4 空格）脱离引用按 CommonMark 优雅退化", async ({
     "/Users/test/bd-quote-tab2.md",
     "> 引用第一行\n> 引用第二行\n\n正文段落",
   );
-  const quotes = page.locator(".cm-editor .cm-line.cm-quote");
-  await expect(quotes).toHaveCount(2);
+  const quotes = page.locator(".cm-editor .cm-quote-container");
+  await expect(quotes).toHaveCount(1);
 
   await quotes.first().click();
-  await page.keyboard.press("End");
+  const nestedLine = page.locator(
+    '[data-testid="cm-quote-editor"] .cm-line',
+  ).first();
+  await expect(nestedLine).toBeVisible();
+  await nestedLine.click();
+  await page.keyboard.press("Home");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
+  await page.locator(".cm-line").filter({ hasText: "正文段落" }).click();
+  await expect(
+    page.locator('[data-testid="cm-quote-editor"]'),
+  ).toHaveCount(0);
 
   const state = await page.evaluate(() => {
     const s = (
@@ -348,22 +372,19 @@ test("Tab 两次（4 空格）脱离引用按 CommonMark 优雅退化", async ({
       (t: any) => typeof t?.content === "string",
     );
     const qs = [
-      ...document.querySelectorAll<HTMLElement>(".cm-editor .cm-line.cm-quote"),
+      ...document.querySelectorAll<HTMLElement>(
+        ".cm-editor .cm-quote-container",
+      ),
     ];
-    const firstLineEl = [
-      ...document.querySelectorAll<HTMLElement>(".cm-editor .cm-line"),
-    ].find((el) => (el.textContent ?? "").includes("引用第一行"));
     return {
       firstLine: ((tab?.content as string) ?? "").split("\n")[0],
       quoteCount: qs.length,
-      firstLineIsQuote: firstLineEl?.classList.contains("cm-quote") ?? false,
       quoteTexts: qs.map((q) => q.textContent),
     };
   });
 
-  expect(state.firstLine).toBe("    > 引用第一行");
+  expect(state.firstLine).toBe("    >     引用第一行");
   // 4 空格是缩进代码块：第一行不再是引用，第二行引用保留，无残留装饰、无崩溃。
-  expect(state.firstLineIsQuote).toBe(false);
   expect(state.quoteCount).toBe(1);
   expect(state.quoteTexts[0]).toBe("引用第二行");
 

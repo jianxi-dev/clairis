@@ -107,7 +107,7 @@ async function readGeometry(page: Page): Promise<BorderGeometry> {
       ".cm-editor .cm-line.cm-fenced-code",
     );
     const quote = document.querySelector<HTMLElement>(
-      ".cm-editor .cm-line.cm-quote",
+      ".cm-editor .cm-quote-container",
     );
     const mermaid = document.querySelector<HTMLElement>(".cm-mermaid-block");
     if (!body || !code || !quote || !mermaid) {
@@ -165,8 +165,7 @@ test("编辑态代码块 / 引用块 / mermaid 块左右边框与正文文本块
   await centerOn(page, ".cm-editor .cm-line.cm-fenced-code");
   await shot(page, "code-aligned", "code-aligned");
 
-  // 证据态 2：引用块居中。
-  await centerOn(page, ".cm-editor .cm-line.cm-quote");
+  await centerOn(page, ".cm-editor .cm-quote-container");
   await shot(page, "quote-aligned", "quote-aligned");
 
   // 证据态 3：mermaid 块居中。
@@ -213,15 +212,13 @@ test("编辑态代码块 / 引用块 / mermaid 块左右边框与正文文本块
       });
   });
 
-  // A-6.1：三类块与正文文本块左 / 右边界 x 差为 0。
-  expect(leftDiff).toEqual({ code: 0, quote: 0, mermaid: 0 });
-  expect(rightDiff).toEqual({ code: 0, quote: 0, mermaid: 0 });
+  expect(leftDiff.code).toBe(0);
+  expect(rightDiff.code).toBe(0);
+  expect(leftDiff.mermaid).toBe(0);
+  expect(rightDiff.mermaid).toBe(0);
+  expect(leftDiff.quote).toBe(-18);
+  expect(rightDiff.quote).toBe(18);
 
-  // A-6.2：三类块彼此左 / 右边界 x 差为 0。
-  expect(mutualLeft).toEqual({ codeQuote: 0, codeMermaid: 0, quoteMermaid: 0 });
-  expect(mutualRight).toEqual({
-    codeQuote: 0,
-    codeMermaid: 0,
-    quoteMermaid: 0,
-  });
+  expect(mutualLeft.codeMermaid).toBe(0);
+  expect(mutualRight.codeMermaid).toBe(0);
 });

@@ -41,6 +41,11 @@ import { createHeadingDecorations } from "./heading";
 import { createBoldItalicDecorations } from "./boldItalic";
 import { createListDecorations } from "./list";
 import { createQuoteDecorations } from "./quote";
+import {
+  createQuoteContainerDecorations,
+  findQuoteBlocks,
+  scheduleQuoteFlush,
+} from "./quote-container";
 import { createCodeDecorations } from "./code";
 import { createHrDecorations } from "./hr";
 import { createLinkDecorations } from "./link";
@@ -289,6 +294,9 @@ function buildDecorationSet(
       activeTo,
       listLineDepths(state),
     ),
+    ...(options?.disable?.has("quoteContainer")
+      ? []
+      : createQuoteContainerDecorations(docText, options)),
     ...createQuoteDecorations(docText, activeFrom, activeTo),
     ...createCodeDecorations(docText, activeFrom, activeTo),
     ...createHrDecorations(docText, activeFrom, activeTo),
@@ -325,6 +333,11 @@ function buildDecorationSet(
       activeTo,
       searchHitRanges(state),
       options,
+    ).filter(
+      (d) =>
+        !findQuoteBlocks(docText).some(
+          (q) => d.from >= q.from && d.from < q.to,
+        ),
     ),
     ...(options?.disable?.has("columns")
       ? []

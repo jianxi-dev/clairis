@@ -354,7 +354,6 @@ const TEXT_LINE_TYPES = new Set([
   "heading",
   "list",
   "task",
-  "blockquote",
 ]);
 
 /**
@@ -366,6 +365,7 @@ const TEXT_LINE_TYPES = new Set([
 const WIDGET_SELECTOR: Record<string, string> = {
   table: ".cm-table-wrap",
   callout: ".cm-callout",
+  blockquote: ".cm-quote-container",
 };
 
 function isTextLineType(type: string): boolean {
@@ -1115,6 +1115,26 @@ class BlockHandlePlugin {
       }
     }
 
+    // 引用容器内的嵌套块（段落 / 标题）：行盒在 widget DOM 内，`domAtPos`
+    // 拿不到 `.cm-line`，改贴引用卡片矩形（与容器手柄同策略）。
+    const quoteCard = this.quoteCardOf(entry.block.from);
+    if (quoteCard) {
+      if (!isRectInViewport(quoteCard, viewport)) {
+        this.hideHandle(el);
+        return;
+      }
+      this.showHandle(el);
+      el.style.top = `${Math.max(
+        0,
+        Math.round(quoteCard.top + quoteCard.height / 2 - base.top - HANDLE_HEIGHT_PX / 2),
+      )}px`;
+      el.style.left = `${Math.max(
+        0,
+        Math.round(quoteCard.left - base.left - HANDLE_WIDTH_PX - HANDLE_GAP_PX),
+      )}px`;
+      return;
+    }
+
     const lineRect = this.lineRectAt(entry.lineFrom ?? entry.block.from);
     if (!lineRect || !isRectInViewport(lineRect, viewport)) {
       this.hideHandle(el);
@@ -1128,6 +1148,26 @@ class BlockHandlePlugin {
     this.showHandle(el);
     el.style.top = `${Math.max(0, Math.round(lineRect.top - base.top))}px`;
     el.style.left = `${Math.max(0, Math.round(left - HANDLE_WIDTH_PX - HANDLE_GAP_PX))}px`;
+  }
+
+  /** 位置所在的引用卡片矩形；不在引用容器内返回 null。 */
+  private quoteCardOf(pos: number): DOMRect | null {
+    const el = this.view.dom.querySelector<HTMLElement>(
+      `.cm-quote-container[data-quote-from="${pos}"]`,
+    );
+    if (el) return el.getBoundingClientRect();
+    for (const card of this.view.dom.querySelectorAll<HTMLElement>(
+      ".cm-quote-container",
+    ) ) {
+      const from = Number(card.dataset.quoteFrom);
+      if (Number.isFinite(from) && pos >= from) {
+        const to = Number(card.dataset.quoteTo);
+        if (Number.isFinite(to) && pos < to) {
+          return card.getBoundingClientRect();
+        }
+      }
+    }
+    return null;
   }
 
   private hideHandle(el: HTMLElement): void {
@@ -1190,6 +1230,14 @@ class BlockHandlePlugin {
   private blockWidgetRect(block: BlockRange): DOMRect | null {
     const selector = WIDGET_SELECTOR[block.type];
     if (!selector) return null;
+    // 引用卡片是 block widget，`domAtPos(block.from)` 拿不到 `.cm-line`
+    // （widget 替换了行盒），按 data-quote-from 直接定位。
+    if (block.type === "blockquote") {
+      const el = this.view.dom.querySelector<HTMLElement>(
+        `.cm-quote-container[data-quote-from="${block.from}"]`,
+      );
+      return el ? el.getBoundingClientRect() : null;
+    }
     const line = this.lineElAt(block.from);
     const el = line?.querySelector<HTMLElement>(selector) ?? null;
     return el ? el.getBoundingClientRect() : null;

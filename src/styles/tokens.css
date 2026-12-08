@@ -49,6 +49,8 @@
   --app-border-strong: #d8d3c8;
 
   --app-radius: 6px;
+  /* 引用卡片左竖线宽（reader.css blockquote 同值）。 */
+  --quote-border-w: 2px;
   /* 设计系统 §5 圆角刻度（此前只以 fallback 形式散落在 editor.css）。
      菜单行 --radius-6 / 菜单与浮窗面板 --radius-12；--radius-4 / --radius-8
      保留给控件与卡片。 */

@@ -241,14 +241,14 @@ test("#917 引用块/单元格/分栏内均可召唤手柄，菜单与统一菜�
 
   await openDoc(page, "/tmp/nested-handle-917.md", NESTED_DOC);
 
-  // 嵌套容器内不显示源码标记（引用走主编辑器装饰渲染）。
-  const quote = page.locator(".cm-quote").first();
+  // 引用卡片内不显示源码标记（引用走容器渲染）。
+  const quote = page.locator(".cm-quote-container").first();
   await expect(quote).not.toContainText("##");
   await expect(quote).not.toContainText("**");
 
-  // 引用内嵌套段落的转换手柄：hover 左缘召唤 → 手柄 → 统一菜单。
-  const quoteLine = page.locator(".cm-line", { hasText: "引用第一段" });
-  const qbox = (await quoteLine.boundingBox())!;
+  // 引用卡片内的段落行：hover 卡片左缘召唤 → 手柄 → 统一菜单。
+  const quoteCard = page.locator(".cm-quote-container").first();
+  const qbox = (await quoteCard.boundingBox())!;
   const zone = await summonZone();
   await page.mouse.move(
     Math.max(qbox.x, zone.left + zone.width * 0.1),

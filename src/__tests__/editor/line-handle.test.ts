@@ -93,11 +93,12 @@ describe("collectHandleSpecs 行级枚举", () => {
     expect(heading[0].block.type).toBe("heading");
   });
 
-  it("引用：容器与嵌套段落各自按行产出 line 规格（hover 命中嵌套）", () => {
+  it("引用：容器产出 block 规格，嵌套段落各自按行产出 line 规格", () => {
     const quote = specsOf("> 甲\n> 乙");
+    const blocks = quote.filter((s) => s.kind === "block");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].block.type).toBe("blockquote");
     const quoteLines = quote.filter((s) => s.kind === "line");
-    expect(quoteLines).toHaveLength(4);
-    expect(quoteLines.some((s) => s.block.type === "blockquote")).toBe(true);
     expect(quoteLines.some((s) => s.block.type === "paragraph")).toBe(true);
   });
 
