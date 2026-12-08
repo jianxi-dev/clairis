@@ -2708,6 +2708,8 @@ test("B 精排双列：列表 / 标签编辑器同样可用", async ({ page }) =
       .nth(0)
       .locator(".dpb-menu-label"),
   ).toHaveText("list.md");
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="dpb-doc-menu"]')).toHaveCount(0);
 
   await clickChipValue(page, tagsRow.locator('[data-testid="dpb-chip-value"]'));
   await expect(tagsRow.locator('[data-testid="dpb-tag-input"]')).toBeVisible();
@@ -6057,6 +6059,55 @@ async function openSelectPair(page: Page): Promise<void> {
   await openDoc(page, SELECT_B_DOC, "/Users/test/select-b.md");
   await openDoc(page, SELECT_A_DOC, "/Users/test/select-a.md");
 }
+
+test("#2296 列表/电话/邮件/网址输入满格；数字保留内在宽度", async ({
+  page,
+}) => {
+  const doc = `---\ntitle: 宽度\nrelated: []\nsite: https://example.com\nmail: user@example.com\ntel: "13800000000"\ncount: 42\n---\n\n# 正文\n`;
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "doc-field-types:/Users/test/2296-width.md",
+      JSON.stringify({
+        related: "array",
+        site: "url",
+        mail: "email",
+        tel: "phone",
+      }),
+    );
+  });
+  await openDoc(page, doc, "/Users/test/2296-width.md");
+  await setMode(page, "edit");
+  const panelB = panel(page, "B");
+
+  for (const [key, testid, dir] of [
+    ["related", "dpb-link-input", "01-list"],
+    ["tel", "dpb-input", "02-phone"],
+    ["mail", "dpb-input", "03-email"],
+    ["site", "dpb-input", "04-url"],
+  ] as const) {
+    const row = panelB.locator(`[data-key="${key}"]`);
+    await row
+      .locator(key === "related" ? '[data-testid="dpb-chip-value"]' : '[data-testid="dpb-value"]')
+      .click();
+    const input = row.locator(`[data-testid="${testid}"]`);
+    await expect(input).toHaveCount(1);
+    const valueBox = (await row.locator(".dpb-b-value").boundingBox())!;
+    const inputBox = (await input.boundingBox())!;
+    expect(Math.abs(inputBox.width - valueBox.width)).toBeLessThanOrEqual(1);
+    await dpbRecord(page, "2296", dir);
+    await page.keyboard.press("Escape");
+  }
+
+  const countRow = panelB.locator('[data-key="count"]');
+  await countRow.locator('[data-testid="dpb-value"]').click();
+  const countInput = countRow.locator('[data-testid="dpb-input"]');
+  await expect(countInput).toHaveCount(1);
+  const countValue = (await countRow.locator(".dpb-b-value").boundingBox())!;
+  const countBox = (await countInput.boundingBox())!;
+  expect(countBox.width).toBeLessThan(countValue.width - 10);
+  await dpbRecord(page, "2296", "05-number-intrinsic");
+  await page.keyboard.press("Escape");
+});
 
 test("#2295 单选可键入新值 / 菜单可打开 / 失焦提交一次", async ({ page }) => {
   await openSelectPair(page);

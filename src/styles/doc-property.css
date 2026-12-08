@@ -984,7 +984,7 @@
 
 .dpb-dt-wheel {
   display: block;
-  height: var(--dpb-cal-wheel-h);
+  height: var(--dpb-dt-wheel-h, var(--dpb-cal-wheel-h));
   overflow-y: auto;
   scroll-snap-type: y mandatory;
   scrollbar-width: none;
@@ -1400,36 +1400,36 @@
   outline-offset: 0.0625em;
 }
 
-.dpb-file-add {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.27em;
-  padding: 0.18em var(--space-4);
-  border: thin dashed var(--app-border);
+.dpb-file-empty {
+  flex: 1 1 8em;
+  min-width: 6em;
+  min-height: 1.6em;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-4);
   background: transparent;
-  color: var(--app-text-3);
-  border-radius: var(--radius-full);
-  font: inherit;
-  font-size: 0.72em;
-  line-height: 1;
   cursor: pointer;
 }
 
-.dpb-file-add:hover {
-  color: var(--app-accent);
-  border-color: var(--app-accent);
+.dpb-file-empty:hover,
+.dpb-file-empty:focus-visible {
   background: var(--app-accent-soft);
-}
-
-.dpb-file-add:focus-visible {
-  outline: 0.125em solid var(--app-accent);
-  outline-offset: 0.0625em;
 }
 
 .dpb-link-input,
 .dpb-ms-input {
-  flex: 0 1 130px;
-  min-width: 90px;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+}
+
+.dpb-input[data-field-type="url"],
+.dpb-input[data-field-type="email"],
+.dpb-input[data-field-type="phone"] {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
 }
 
 .dpb-tag-input {

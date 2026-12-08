@@ -59,7 +59,7 @@
 
 ## 6. 文件/媒体单击录入 + 满格输入
 
-- [ ] 6.1 文件字段单击值区即开选择框、无「添加文件」，四类输入框占满值列；用户可见结果：点一下就能选文件，长内容不再被挤在小框里。
+- [x] 6.1 文件字段单击值区即开选择框、无「添加文件」，四类输入框占满值列；用户可见结果：点一下就能选文件，长内容不再被挤在小框里。
   - `DocPropertyBar.tsx` 的 `FilesEditor`：移除 `.dpb-file-add`；空白值区 / 整行单击调 `pick()`；已有 chip 单击打开、× 移除。
   - `doc-property.css`：`.dpb-input` 对 `array / phone / email / url` 满格（`width: 100%; max-width: none`）；`.dpb-link-input, .dpb-ms-input` 改 `flex: 1 1 auto`。
   - 验收：e2e 锁「单击值区打开选择框（mock 桥）」「无添加文件」「四类输入宽 = 值列宽（≤1px）」。

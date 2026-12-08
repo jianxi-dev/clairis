@@ -1003,6 +1003,8 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
   const doneRef = useRef(false);
   const pointerInsideRef = useRef(false);
   const lastDownRef = useRef<{ t: number; x: number; y: number } | null>(null);
+  const calRef = useRef<HTMLSpanElement>(null);
+  const [wheelH, setWheelH] = useState<number | null>(null);
 
   const errorTimer = useRef<number | null>(null);
   const latest = useRef({ draft: "", touched: false });
@@ -1069,6 +1071,17 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
       return;
     }
     inputRef.current?.focus();
+  }, [editing]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const el = calRef.current;
+    if (!el) return;
+    const update = () => setWheelH(el.getBoundingClientRect().height);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [editing]);
 
   useEffect(() => {
@@ -1380,13 +1393,16 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
               e.stopPropagation();
               finishRef.current("cancel");
             }}
-            style={{
-              left: (pos ?? anchor ?? { x: 0, y: 0 }).x,
-              top: (pos ?? anchor ?? { x: 0, y: 0 }).y,
-            }}
+            style={
+              {
+                left: (pos ?? anchor ?? { x: 0, y: 0 }).x,
+                top: (pos ?? anchor ?? { x: 0, y: 0 }).y,
+                "--dpb-dt-wheel-h": wheelH ? `${wheelH}px` : undefined,
+              } as React.CSSProperties
+            }
           >
             <span className="dpb-dt-main">
-              <span className="dpb-dt-cal-col">
+              <span className="dpb-dt-cal-col" ref={calRef}>
                 <span className="dpb-dt-head">
                   <button
                     type="button"
@@ -2109,7 +2125,7 @@ function FileChip({
         title={value}
         onClick={() => onOpen(value)}
       >
-        <Icon name="file" size={14} />
+        <Icon name="attachment" size={14} />
         <span className="dpb-file-chip-name">{fileBaseName(value)}</span>
       </button>
       {editable && onRemove && (
@@ -2231,14 +2247,12 @@ function FileField({
       ))}
       <button
         type="button"
-        className="dpb-file-add"
-        data-testid="dpb-file-add"
+        className="dpb-file-empty"
+        data-testid="dpb-file-empty"
+        aria-label="选择文件"
         title="选择文件"
         onClick={pick}
-      >
-        <Icon name="plus" size={14} />
-        添加文件
-      </button>
+      />
     </span>
   );
 }
