@@ -1562,7 +1562,7 @@ describe("DocPropertyBar 选项值稳定哈希配色（#2186）", () => {
       <DocPropertyBar content={OPTION_SELECT_DOC} mode="edit" />,
     );
     const row = container.querySelector('[data-key="category"]')!;
-    fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
+    fireEvent.click(row.querySelector('[data-testid="dpb-select-open"]')!);
     const menuRows = document.querySelectorAll(
       '[data-testid="dpb-select-menu-row"]',
     );

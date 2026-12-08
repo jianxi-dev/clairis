@@ -2309,7 +2309,8 @@ function OptionMenu({
       if (
         target &&
         target !== host &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA") &&
+        e.key !== "Escape"
       ) {
         return;
       }
@@ -2830,9 +2831,13 @@ function SelectEditor({
 }: EditorProps & { editable: boolean }) {
   const tabs = useStore((s) => s.tabs);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const slotRef = useRef<HTMLSpanElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const caretRef = useRef<HTMLButtonElement>(null);
 
   const options = useMemo(
     () =>
@@ -2847,10 +2852,46 @@ function SelectEditor({
     () => new Set(toListValue(field.value)),
     [field.value],
   );
+  const selectValue = toListValue(field.value)[0] ?? "";
+
+  useLayoutEffect(() => {
+    if (editing) inputRef.current?.focus();
+  }, [editing]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open]);
+
+  const startEdit = () => {
+    if (!editable) return;
+    setDraft(selectValue);
+    setEditing(true);
+  };
+
+  const commit = () => {
+    if (!editing) return;
+    setEditing(false);
+    const next = draft.trim();
+    if (next === selectValue) return;
+    onCommit(field.key, next);
+  };
+
+  const cancel = () => {
+    setEditing(false);
+    setDraft(selectValue);
+  };
 
   const openMenu = () => {
     if (!editable) return;
-    const r = slotRef.current?.getBoundingClientRect();
+    const r = caretRef.current?.getBoundingClientRect();
     if (r) {
       setAnchor({
         x: Math.max(8, r.left),
@@ -2861,22 +2902,35 @@ function SelectEditor({
   };
 
   const pick = (value: string) => {
+    setDraft(value);
+    setEditing(false);
     onCommit(field.key, value);
     setOpen(false);
-    requestAnimationFrame(() => {
-      slotRef.current
-        ?.querySelector<HTMLElement>('[data-testid="dpb-value"]')
-        ?.focus();
-    });
   };
-
-  // 值胶囊按名哈希着色（P-3 / D5）：空值不渲染彩色胶囊，只留空白。
-  const selectValue = toListValue(field.value)[0] ?? "";
 
   return (
     <span className="dpb-select" ref={wrapRef}>
       <span className="dpb-value-slot" ref={slotRef}>
-        {selectValue ? (
+        {editing ? (
+          <input
+            ref={inputRef}
+            className="dpb-input dpb-select-input"
+            data-testid="dpb-select-input"
+            value={draft}
+            autoFocus
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commit();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                cancel();
+              }
+            }}
+          />
+        ) : selectValue ? (
           <span
             className="dpb-select-value dpb-hash-color"
             data-testid="dpb-value"
@@ -2884,13 +2938,13 @@ function SelectEditor({
             title={selectValue}
             role={editable ? "button" : undefined}
             tabIndex={editable ? 0 : undefined}
-            onClick={editable ? openMenu : undefined}
+            onClick={editable ? startEdit : undefined}
             onKeyDown={
               editable
                 ? (e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      openMenu();
+                      startEdit();
                     }
                   }
                 : undefined
@@ -2899,12 +2953,25 @@ function SelectEditor({
             {selectValue}
           </span>
         ) : (
-          <ValueView field={field} editable={editable} onStartEdit={openMenu} />
+          <ValueView field={field} editable={editable} onStartEdit={startEdit} />
         )}
       </span>
-      <span className="dpb-select-caret" aria-hidden="true">
+      <button
+        ref={caretRef}
+        type="button"
+        className="dpb-select-caret"
+        data-testid="dpb-select-open"
+        title="选择已有选项"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.stopPropagation();
+          openMenu();
+        }}
+      >
         ▾
-      </span>
+      </button>
       {open && anchor && (
         <OptionMenu
           anchor={anchor}
