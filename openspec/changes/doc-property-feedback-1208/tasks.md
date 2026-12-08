@@ -117,7 +117,7 @@
 
 ## 12. 标题同步 + 不自动加 title
 
-- [ ] 12.1 不自动加 `title`、空标题保留文件名、四条路径同步；用户可见结果：加 `title` 后页签名立即同步，空标题不再显示「未命名」。
+- [x] 12.1 不自动加 `title`、空标题保留文件名、四条路径同步；用户可见结果：加 `title` 后页签名立即同步，空标题不再显示「未命名」。
   - `src/lib/frontmatter.ts`：`newDocFrontmatter` 不写 `title` 键。
   - `src/stores/index.ts`：`setTabTitle` 空值保留文件名；抽 `syncTitleField`，`renameTab` / `setTabTitle` 共用。
   - `DocPropertyBar.tsx`：`handleCommitField` 提交 title 时调 `syncTitleField`；`titleView.display` 空值显示文件名。

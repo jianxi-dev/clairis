@@ -135,6 +135,7 @@ async function openDoc(
   page: Page,
   content = DOC,
   path = "/Users/test/prop.md",
+  title?: string,
 ): Promise<void> {
   await page.evaluate(
     (args) => {
@@ -142,9 +143,13 @@ async function openDoc(
         window as unknown as {
           __biaoyue_openFile__: (p: string, c: string, t?: string) => boolean;
         }
-      ).__biaoyue_openFile__(args.path, args.content, "prop.md");
+      ).__biaoyue_openFile__(
+        args.path,
+        args.content,
+        args.title ?? args.path.split("/").pop(),
+      );
     },
-    { path, content },
+    { path, content, title },
   );
 }
 
@@ -4382,13 +4387,13 @@ async function activeTab(page: Page): Promise<ActiveTabInfo> {
   });
 }
 
-test("新建文档：默认仅标题占位 + 创建/修改日期，页签名未命名", async ({
+test("#2302 新建文档：不自动写 title，仅创建/修改日期，页签名未命名", async ({
   page,
 }) => {
   await newDoc(page);
   const a = panel(page, "B");
-  await expect(a.locator('[data-key="title"] [data-testid="dpb-value"]')).toHaveText("未命名");
-  await expect(a.locator('[data-testid="dpb-row"]')).toHaveCount(1);
+  await expect(a.locator('[data-key="title"]')).toHaveCount(0);
+  await expect(a.locator('[data-testid="dpb-row"]')).toHaveCount(0);
   const dates = a.locator('[data-testid="dpb-managed-dates"]');
   await expect(dates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
     2,
@@ -4401,30 +4406,73 @@ test("新建文档：默认仅标题占位 + 创建/修改日期，页签名未�
 
   await setMode(page, "source");
   const src = page.locator(".cm-content").first();
-  await expect(src).toContainText('title: ""');
+  await expect(src).not.toContainText("title:");
   await expect(src).toContainText("created:");
   await expect(src).toContainText("updated:");
+  await dpbRecord(page, "2302", "01-new-doc-no-title");
 });
 
-test("面板改标题 → 页签名同步，源码标题更新", async ({ page }) => {
-  await newDoc(page);
+test("#2302 空 title 保留文件名，不显示未命名", async ({ page }) => {
+  await openDoc(
+    page,
+    `---
+title: ""
+---
+
+# 正文
+`,
+    "/Users/test/笔记.md",
+    "笔记.md",
+  );
+  await expect.poll(async () => (await activeTab(page)).title).toBe("笔记.md");
+  const a = panel(page, "B");
+  await expect(a).not.toContainText("未命名");
+  await expect(
+    a.locator('[data-key="title"] [data-testid="dpb-value"]'),
+  ).toHaveText("笔记");
+  await dpbRecord(page, "2302", "02-empty-keeps-filename");
+});
+
+test("#2302 面板改标题 → 页签名同步，源码标题更新", async ({ page }) => {
+  await openDoc(
+    page,
+    `---
+title: 会议纪要
+---
+
+# 正文
+`,
+    "/Users/test/meeting.md",
+    "meeting.md",
+  );
+  await setMode(page, "edit");
   const a = panel(page, "B");
   await a.locator('[data-key="title"] [data-testid="dpb-value"]').click();
   const input = a.locator('[data-key="title"] [data-testid="dpb-input"]');
   await expect(input).toBeVisible();
-  await input.fill("会议纪要");
+  await input.fill("会议纪要2");
   await input.press("Enter");
   await expect(input).toHaveCount(0);
 
   const tab = await activeTab(page);
-  expect(tab.title).toBe("会议纪要");
-  expect(tab.content).toContain("会议纪要");
+  expect(tab.title).toBe("会议纪要2.md");
+  expect(tab.content).toContain("会议纪要2");
   await setMode(page, "source");
   await expect(page.locator(".cm-content").first()).toContainText("会议纪要");
 });
 
-test("双击页签重命名 → 回写文档标题字段", async ({ page }) => {
-  await newDoc(page);
+test("#2302 双击页签重命名 → 回写文档标题字段", async ({ page }) => {
+  await openDoc(
+    page,
+    `---
+title: 旧标题
+---
+
+# 正文
+`,
+    "/Users/test/rename.md",
+    "rename.md",
+  );
   await page.locator('[data-tab-id][aria-selected="true"]').dblclick();
   const input = page.locator('[data-testid="tab-title-input"]');
   await expect(input).toBeVisible();
@@ -4433,8 +4481,47 @@ test("双击页签重命名 → 回写文档标题字段", async ({ page }) => {
   await expect(input).toHaveCount(0);
 
   const tab = await activeTab(page);
-  expect(tab.title).toBe("周会记录");
+  expect(tab.title).toBe("周会记录.md");
   expect(tab.content).toContain("周会记录");
+  await dpbRecord(page, "2302", "04-tab-rename");
+});
+
+test("#2302 外部 frontmatter 标题变化 → 页签名同步，无回写循环", async ({
+  page,
+}) => {
+  await openDoc(
+    page,
+    `---
+title: 旧标题
+---
+
+# 正文
+`,
+    "/Users/test/external.md",
+    "external.md",
+  );
+  await page.evaluate(() => {
+    const store = (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => {
+            activeTabId: string;
+            updateTabContent: (id: string, c: string) => void;
+          };
+        };
+      }
+    ).__biaoyue_store__.getState();
+    store.updateTabContent(
+      store.activeTabId,
+      "---\ntitle: 外部标题\n---\n\n# 正文\n",
+    );
+  });
+  await expect.poll(async () => (await activeTab(page)).title).toBe(
+    "外部标题.md",
+  );
+  const tab = await activeTab(page);
+  expect(tab.content.match(/title: 外部标题/g)?.length ?? 0).toBe(1);
+  await dpbRecord(page, "2302", "05-external-sync");
 });
 
 test("#1276 块后空行不并入属性块：首行回车下移、正文输入不破坏 frontmatter", async ({
@@ -4550,7 +4637,7 @@ test("#1263 页签改名只改主名、扩展名只读；面板标题不显示�
 
   await page.locator('[data-tab-id][aria-selected="true"]').dblclick();
   const input = page.locator('[data-testid="tab-title-input"]');
-  await expect(input).toHaveValue("note");
+  await expect(input).toHaveValue("笔记");
   await expect(page.locator('[data-testid="tab-ext"]')).toHaveText(".md");
   await dpbRecord(page, "1263", "02-rename-stem-only");
 
@@ -4825,7 +4912,7 @@ test("无 frontmatter：添加字段自动创建 frontmatter 块并出现可改�
 
   await setMode(page, "source");
   const src = page.locator(".cm-content").first();
-  await expect(src).toContainText('title: ""');
+  await expect(src).not.toContainText("title:");
   await expect(src).toContainText("created:");
   await expect(src).toContainText("updated:");
   await expect(src).toContainText('new-field: ""');
