@@ -323,7 +323,7 @@ function App() {
     const now = Math.floor(Date.now() / 1000);
     const result = withManagedDatesForSave(
       tab.content,
-      info?.created ?? now,
+      info?.created ?? null,
       now,
     );
     if (!result.changed) return tab.content;

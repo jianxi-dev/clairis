@@ -36,8 +36,8 @@ pub struct FileInfo {
     pub size: u64,
     pub is_dir: bool,
     pub modified: u64,
-    /// 文件创建时间（Unix 秒）；平台不支持或读取失败时回落 `modified`。
-    pub created: u64,
+    /// 文件创建时间（Unix 秒）；平台不支持或读取失败时为 None（不回落 modified）。
+    pub created: Option<u64>,
 }
 
 /// Recursively read a directory (max_depth=3).
@@ -150,8 +150,7 @@ pub async fn get_file_info(path: String) -> Result<FileInfo, AppError> {
         .created()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(modified);
+        .map(|d| d.as_secs());
 
     Ok(FileInfo {
         path,

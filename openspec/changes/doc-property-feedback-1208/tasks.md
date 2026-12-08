@@ -106,7 +106,7 @@
 
 ## 11. 托管日期文件元信息唯一来源
 
-- [ ] 11.1 缺失日期只用文件元信息，birthtime 不可用不显示不写；用户可见结果：不再把「打开时间」或相同的两个值伪装成文档日期。
+- [x] 11.1 缺失日期只用文件元信息，birthtime 不可用不显示不写；用户可见结果：不再把「打开时间」或相同的两个值伪装成文档日期。
   - `src-tauri/src/commands/directory.rs`：`FileInfo.created` 改 `Option<u64>`（不再 `unwrap_or(modified)`）。
   - `src/lib/fileInfo.ts`：`created` 不再 `?? modified`；`DocPropertyBar` 的 `fileTimes.created` 为 null 时不渲染 created。
   - `managedDatesOnSave.ts` + `App.tsx`：`createdSec: number | null`，null 时不写 created。
