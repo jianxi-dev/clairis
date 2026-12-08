@@ -6,6 +6,7 @@ import {
   PROP_FIELD_TYPES,
   PROP_FIELD_TYPE_IDS,
   isPropFieldType,
+  normalizePropFieldType,
   propFieldIcon,
   propFieldLabel,
   propFieldTypesByGroup,
@@ -23,7 +24,6 @@ const EXPECTED_ORDER = [
   "tags",
   "select",
   "multiselect",
-  "checkbox",
   "boolean",
   "url",
   "phone",
@@ -40,7 +40,6 @@ const EXPECTED_LABELS: Record<string, string> = {
   tags: "标签",
   select: "单选",
   multiselect: "多选",
-  checkbox: "复选框",
   boolean: "开关",
   url: "网址",
   phone: "电话",
@@ -57,7 +56,6 @@ const EXPECTED_GROUPS: Record<string, string> = {
   tags: "选择",
   select: "选择",
   multiselect: "选择",
-  checkbox: "选择",
   boolean: "选择",
   url: "链接与联系",
   phone: "链接与联系",
@@ -67,10 +65,10 @@ const EXPECTED_GROUPS: Record<string, string> = {
 };
 
 describe("字段类型注册表", () => {
-  it("恰好 14 项且 id 唯一", () => {
-    expect(PROP_FIELD_TYPES).toHaveLength(14);
+  it("恰好 13 项且 id 唯一", () => {
+    expect(PROP_FIELD_TYPES).toHaveLength(13);
     const ids = PROP_FIELD_TYPES.map((t) => t.id);
-    expect(new Set(ids).size).toBe(14);
+    expect(new Set(ids).size).toBe(13);
   });
 
   it("顺序与预期一致", () => {
@@ -89,6 +87,13 @@ describe("字段类型注册表", () => {
     for (const t of PROP_FIELD_TYPES) {
       expect(ICONS[t.icon], `${t.id} 的图标 ${t.icon} 应存在`).toBeTruthy();
     }
+  });
+
+  it("旧 checkbox 归一为 boolean", () => {
+    expect(normalizePropFieldType("checkbox")).toBe("boolean");
+    expect(normalizePropFieldType("boolean")).toBe("boolean");
+    expect(normalizePropFieldType("unknown")).toBeNull();
+    expect(normalizePropFieldType("not-a-type")).toBeNull();
   });
 
   it("unknown 收编态：label「未识别」、icon「question」", () => {
@@ -134,15 +139,19 @@ describe("注册表 ↔ Rust 白名单对账", () => {
     return [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   }
 
-  it("propTemplates.fields.type 白名单与注册表 + unknown 精确集合相等", () => {
+  it("propTemplates.fields.type 白名单 = 注册表 + unknown + legacy checkbox", () => {
     const values = enumArray("propTemplates.fields.type");
-    expect([...values].sort()).toEqual([...PROP_FIELD_TYPE_IDS, "unknown"].sort());
+    expect([...values].sort()).toEqual(
+      [...PROP_FIELD_TYPE_IDS, "unknown", "checkbox"].sort(),
+    );
   });
 
-  it("propAliasMap.value 白名单不含 unknown 且与注册表集合相等", () => {
+  it("propAliasMap.value 白名单 = 注册表 + legacy checkbox，不含 unknown", () => {
     const values = enumArray("propAliasMap.value");
     expect(values).not.toContain("unknown");
-    expect([...values].sort()).toEqual([...PROP_FIELD_TYPE_IDS].sort());
+    expect([...values].sort()).toEqual(
+      [...PROP_FIELD_TYPE_IDS, "checkbox"].sort(),
+    );
   });
 
   it("注册表每个 id 都出现在 config.rs 中", () => {

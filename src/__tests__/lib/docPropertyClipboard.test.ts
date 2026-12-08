@@ -130,7 +130,7 @@ describe("decodeFieldSelection（按类型重建空值）", () => {
 });
 
 describe("新类型字段往返（注册表派生，不再丢字段）", () => {
-  it("tags / url / checkbox 编码后解码保留类型与键", () => {
+  it("tags / url / checkbox 编码后解码保留类型与键（旧 checkbox 归一 boolean）", () => {
     const fields: FrontmatterField[] = [
       { key: "标签", type: "tags", value: ["甲", "乙"], display: "甲、乙" },
       { key: "主页", type: "url", value: "https://example.com", display: "https://example.com" },
@@ -140,7 +140,7 @@ describe("新类型字段往返（注册表派生，不再丢字段）", () => {
     expect(out.map((f) => [f.key, f.type])).toEqual([
       ["标签", "tags"],
       ["主页", "url"],
-      ["已核", "checkbox"],
+      ["已核", "boolean"],
     ]);
   });
 

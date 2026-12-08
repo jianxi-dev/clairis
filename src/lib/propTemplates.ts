@@ -3,7 +3,7 @@ import {
   type FrontmatterField,
   type FrontmatterType,
 } from "./frontmatter";
-import { PROP_FIELD_TYPES } from "./propFieldTypes";
+import { PROP_FIELD_TYPES, normalizePropFieldType } from "./propFieldTypes";
 import type { PropTemplateConfig, PropTemplateFieldConfig } from "../types";
 
 export type { PropTemplateConfig, PropTemplateFieldConfig } from "../types";
@@ -38,7 +38,7 @@ export const BUILTIN_PROP_TEMPLATES: readonly PropTemplateConfig[] = [
 export const BUILTIN_TEMPLATE_NAMES: readonly string[] =
   BUILTIN_PROP_TEMPLATES.map((t) => t.name);
 
-/** 模板字段可选类型 = 注册表 14 项 + unknown 收编态（与面板一致）。 */
+/** 模板字段可选类型 = 注册表 13 项 + unknown 收编态（与面板一致）。 */
 export const PROP_TEMPLATE_FIELD_TYPES: readonly FrontmatterType[] = [
   ...PROP_FIELD_TYPES.map((t) => t.id),
   "unknown",
@@ -72,11 +72,14 @@ function normalizeField(
   let type: FrontmatterType;
   if (rawType == null) {
     type = "text";
-  } else if (PROP_TEMPLATE_FIELD_TYPES.includes(rawType as FrontmatterType)) {
-    type = rawType as FrontmatterType;
   } else {
-    warnings.push(`模板字段「${key}」未知类型 ${rawType}，按文本处理`);
-    type = "text";
+    const normalized = normalizePropFieldType(String(rawType));
+    if (normalized) type = normalized;
+    else if (rawType === "unknown") type = "unknown";
+    else {
+      warnings.push(`模板字段「${key}」未知类型 ${rawType}，按文本处理`);
+      type = "text";
+    }
   }
   return { key, type, value: raw?.value ?? "" };
 }

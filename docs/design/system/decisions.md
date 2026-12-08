@@ -153,3 +153,5 @@ ledger: append-only
 | 缩略图尺寸条图标与宽度（#2169 修订） | — | 修订部件 | 图标由 `ThumbSizeOutlined`（方框 + 对角双箭头）改为 14px 面形放大镜 `SearchOutlined`（圆环 + 向右下手柄，与 `ui/icons` 的 search 同源）；滑块固定宽 100px（不再 `flex:1` 撑满），整条内容水平居中 |
 | 字段类型图标集（doc-property-field-types） | — | 新增部件 | 字段类型选择区 / 类型菜单 11 个图标 `calendar` / `fieldNumber` / `fieldSelect` / `fieldMultiselect` / `fieldCheckbox` / `fieldSwitch` / `fieldTags` / `fieldUrl` / `fieldPhone` / `fieldEmail` / `fieldList`；24×24 viewBox、描边 1.7、密集档 14px，经 `src/ui/icons.ts` 注册表渲染；文本 / 文件和媒体 / 日期时间复用既有 `text` / `file` / `clock`，不新增同义图标 |
 | 字段行密度（#2280） | 类型图标 18px、字段名/值 0.92em；A/B 一致，行高/列宽不回流 | 修订部件 | 2026-12-07 |
+| 数字字段图标换 123 字形（#2292） | — | 修订部件 | `fieldNumber` 由斜杠+四竖换为「1/2/3」字形；24×24 viewBox、等效笔画 1.7、≤6 笔画；来源 doc-property-feedback-1208 / #2292 |
+| 文件和媒体字段附件图标（#2292） | — | 新增部件 | 新增 `attachment`（回形针）概念，`file` 类型图标由 `file` 改为 `attachment`；24×24 viewBox、等效笔画 1.7、密集档 14px，经 `src/ui/icons.ts` 注册表渲染；来源 doc-property-feedback-1208 / #2292 |

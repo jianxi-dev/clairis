@@ -876,7 +876,7 @@ test("O7 无 frontmatter：不渲染空态，页签右键「添加字段」打�
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
-    14,
+    13,
   );
   const inCard = await palette.evaluate(
     (el) => el.closest('[data-testid="dpb-a"], [data-testid="dpb-b"]') !== null,
@@ -1582,7 +1582,7 @@ other: 其他
 # 正文
 `;
 
-test("类型选择器：十四类菜单直选，选「日期」后编辑器变日期并写回日期字面量", async ({
+test("类型选择器：十三类菜单直选，选「日期」后编辑器变日期并写回日期字面量", async ({
   page,
 }) => {
   await openDoc(page, TYPE_DOC);
@@ -1591,7 +1591,9 @@ test("类型选择器：十四类菜单直选，选「日期」后编辑器变�
   await row.locator('[data-testid="dpb-type"]').click();
   const menu = page.locator('[data-testid="dpb-type-menu"]');
   await expect(menu).toBeVisible();
-  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(14);
+  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(13);
+  await expect(menu.locator('[data-type="checkbox"]')).toHaveCount(0);
+  await dpbRecord(page, "2292", "02-type-menu-13");
   await menu.locator('[data-type="date"]').click();
   await expect(menu).toHaveCount(0);
 
@@ -4952,7 +4954,7 @@ test("预览态只读：空态与有 frontmatter 都不出现添加入口", asyn
   await dpbRecord(page, "1018", "05-preview-no-entry");
 });
 
-test("#1041 控件区展开：点「添加字段」出现十四类类型控件", async ({ page }) => {
+test("#1041 控件区展开：点「添加字段」出现十三类类型控件", async ({ page }) => {
   await openDoc(page, ROW_DOC, "/Users/test/palette-open.md");
   await setMode(page, "edit");
   const a = panel(page, "B");
@@ -4961,8 +4963,9 @@ test("#1041 控件区展开：点「添加字段」出现十四类类型控件",
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
-    14,
+    13,
   );
+  await expect(palette.locator('[data-type="checkbox"]')).toHaveCount(0);
   await expect(palette.locator('[data-type="date"]')).toBeVisible();
   await expect(palette.locator('[data-type="text"]')).toBeVisible();
   const inCard = await palette.evaluate(
@@ -4981,7 +4984,6 @@ test("#1041 控件区展开：点「添加字段」出现十四类类型控件",
     "标签",
     "单选",
     "多选",
-    "复选框",
     "开关",
     "网址",
     "电话",
@@ -5000,6 +5002,7 @@ test("#1041 控件区展开：点「添加字段」出现十四类类型控件",
     "source",
     "note",
   ]);
+  await dpbRecord(page, "2292", "01-palette-13");
   await dpbRecord(page, "1041", "palette-open");
 });
 
@@ -5010,7 +5013,7 @@ test("#2280 类型平铺 / 字段图标字号 / 拖入末尾", async ({ page }) 
   await a.locator('[data-testid="dpb-add-field"]').click();
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
-    14,
+    13,
   );
   await expect(palette.locator(".dpb-picker-group-name")).toHaveCount(0);
   await dpbRecord(page, "2280", "01-flat-palette");
@@ -5252,7 +5255,7 @@ test("#1041 键盘可达：聚焦控件 Enter 插入对应类型", async ({ page
   );
 });
 
-test("#1041 窄宽可视：400px 视口控件区不横向溢出且 14 项可达", async ({
+test("#1041 窄宽可视：400px 视口控件区不横向溢出且 13 项可达", async ({
   page,
 }) => {
   await openDoc(page, ROW_DOC, "/Users/test/palette-narrow.md");
@@ -5268,8 +5271,8 @@ test("#1041 窄宽可视：400px 视口控件区不横向溢出且 14 项可达"
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(400 + 0.5);
   const items = palette.locator('[data-testid="dpb-palette-item"]');
-  await expect(items).toHaveCount(14);
-  // 平铺后 14 项在窄窗内换行可达（不再按分组拉高，无需内部滚动）。
+  await expect(items).toHaveCount(13);
+  // 平铺后 13 项在窄窗内换行可达（不再按分组拉高，无需内部滚动）。
   await expect(items.last()).toBeVisible();
 });
 
@@ -6487,28 +6490,35 @@ test("#2184 标签类型：任意字段切为标签后可录入，写回数组�
   await dpbRecord(page, "2184", "03-tags-reopen");
 });
 
-test("#2184 复选框与开关：点击写回布尔，aria-checked 严格 true/false", async ({
+test("#2184 旧 checkbox 归一开关：类型菜单无复选框，点击写回布尔", async ({
   page,
 }) => {
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "doc-field-types:/Users/test/type-check.md",
+      JSON.stringify({ done: "checkbox" }),
+    );
+  });
   await openDoc(page, CHECK_FIELD_DOC, "/Users/test/type-check.md");
   await setMode(page, "edit");
   const a = panel(page, "B");
 
-  // done 初始推断为开关（boolean），先切为复选框类型
   const doneRow = a.locator('[data-key="done"]');
   await doneRow.locator('[data-testid="dpb-type"]').click();
-  await page
-    .locator('[data-testid="dpb-type-menu"] [data-type="checkbox"]')
-    .click();
+  await expect(
+    page.locator('[data-testid="dpb-type-menu"] [data-type="checkbox"]'),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   const box = a.locator('[data-key="done"] [data-testid="dpb-value"]');
-  await expect(box).toHaveAttribute("role", "checkbox");
+  await expect(box).toHaveAttribute("role", "switch");
   await expect(box).toHaveAttribute("aria-checked", "false");
-  await expect(box).toHaveText("☐");
+  await expect(box).toHaveText("○");
   await box.click();
   await expect(box).toHaveAttribute("aria-checked", "true");
-  await expect(box).toHaveText("☑");
-  await dpbRecord(page, "2184", "04-checkbox-on");
+  await expect(box).toHaveText("◉");
+  await dpbRecord(page, "2292", "03-legacy-checkbox-switch");
+  await dpbRecord(page, "2184", "04-legacy-checkbox-switch-on");
 
   let content = await readActiveContent(page);
   expect(content).toContain("done: true");
@@ -6520,6 +6530,7 @@ test("#2184 复选框与开关：点击写回布尔，aria-checked 严格 true/f
   await switchBtn.click();
   await expect(switchBtn).toHaveAttribute("aria-checked", "false");
   await expect(switchBtn).toHaveText("○");
+  await dpbRecord(page, "2292", "04-switch-off");
   await dpbRecord(page, "2184", "05-switch-off");
 
   content = await readActiveContent(page);
@@ -6670,7 +6681,7 @@ test("链接与联系类型：邮箱 / 电话显示态各一个链接节点（#2
   await dpbRecord(page, "2185", "06-mailto-tel-links");
 });
 
-test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter 预览、14 类入口", async ({
+test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter 预览、13 类入口", async ({
   page,
 }) => {
   await openDoc(page);
@@ -6707,6 +6718,6 @@ test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter �
     .click();
   await expect(
     page.locator('[data-testid="dpb-field-palette"] [data-testid="dpb-palette-item"]'),
-  ).toHaveCount(14);
-  await dpbRecord(page, "2194", "05-palette-14");
+  ).toHaveCount(13);
+  await dpbRecord(page, "2194", "05-palette-13");
 });

@@ -1,10 +1,6 @@
 import type { FrontmatterType } from "./frontmatter";
-import { PROP_FIELD_TYPES } from "./propFieldTypes";
+import { normalizePropFieldType } from "./propFieldTypes";
 
-const FIELD_TYPES: ReadonlySet<string> = new Set<FrontmatterType>([
-  ...PROP_FIELD_TYPES.map((t) => t.id),
-  "unknown",
-]);
 
 export function docFieldTypesKey(docId: string): string {
   return `doc-field-types:${docId}`;
@@ -22,7 +18,9 @@ export function readDocFieldTypes(
     }
     const out: Record<string, FrontmatterType> = {};
     for (const [key, type] of Object.entries(parsed)) {
-      if (FIELD_TYPES.has(type as string)) out[key] = type as FrontmatterType;
+      const normalized = normalizePropFieldType(String(type));
+      if (normalized) out[key] = normalized;
+      else if (type === "unknown") out[key] = "unknown";
     }
     return out;
   } catch {
