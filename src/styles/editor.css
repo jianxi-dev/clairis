@@ -700,7 +700,6 @@ body {
  * blockquote 同一配方（左竖线 + 底色 + 右侧圆角）。卡片外沿与正文行盒同宽，
  * 左右缘与预览态对齐（E-8）。 */
 .cm-content .cm-quote-container {
-  --quote-border-w: 2px;
   max-width: calc(var(--type-measure, 1080px) + 2em + var(--quote-border-w));
   margin-inline: auto;
   margin-block: 0.4em 0;
@@ -802,6 +801,14 @@ body {
   background: transparent;
   box-shadow: none;
   outline: none !important;
+}
+
+/* 容器内容区的引用行（`block-dom.ts` 的 `QUOTE_CLASS`）：标注 / 分栏内容里
+ * 的 `> ` 行复用正文引用外观（左竖线 + 底色）。 */
+.cm-content .cm-quote {
+  padding-inline: 1em;
+  color: var(--app-text-2);
+  background: var(--reader-accent-soft);
 }
 
 /* 活跃引用块：低透明度显示 `> ` 前缀（行装饰路径保留，供 block-dom 内容区复用） */
