@@ -155,7 +155,6 @@ export type IconName =
   | "fieldNumber"
   | "fieldSelect"
   | "fieldMultiselect"
-  | "fieldCheckbox"
   | "fieldSwitch"
   | "fieldTags"
   | "fieldUrl"
@@ -828,10 +827,6 @@ export const ICONS: Record<IconName, IconDef> = {
   fieldMultiselect: {
     label: "多选",
     s: "M4 5h16v14H4z M8 10l2.5 2.5L16 8 M8 15l2.5 2.5L16 13",
-  },
-  fieldCheckbox: {
-    label: "复选框",
-    s: "M4.5 4.5h15v15h-15z M8 12.5l2.5 2.5 5.5-6",
   },
   fieldSwitch: {
     label: "开关",
