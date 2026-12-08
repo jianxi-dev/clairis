@@ -69,7 +69,7 @@
 
 ## 7. 胶囊滑出 + 高度档
 
-- [ ] 7.1 标签/多选/单选胶囊收高、圆角收小，关闭按钮默认不占位、悬停滑出撑开；用户可见结果：平时没有一排空白，悬停才出现关闭按钮。
+- [x] 7.1 标签/多选/单选胶囊收高、圆角收小，关闭按钮默认不占位、悬停滑出撑开；用户可见结果：平时没有一排空白，悬停才出现关闭按钮。
   - `doc-property.css`：`.dpb-chip-x, .dpb-tag-x` 默认 `width: 0; overflow: hidden`，hover/focus-within 展开 14px；`.dpb-opt-chip / .dpb-select-value / .dpb-tag` 圆角改 `--radius-8`、padding 收一档；`.dpb-picker-item` 圆角 `--radius-8`。
   - 验收：单测 + e2e 锁「默认关闭按钮宽度 0」「悬停展开到 14px」「胶囊总宽变化」「TagIcon 保留」。
   - **接线归属**: 本票自身即接线（样式 + 既有 DOM）。
