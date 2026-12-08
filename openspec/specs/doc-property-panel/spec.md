@@ -59,43 +59,66 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 ### Requirement: P-2 显示样式两态与显隐配置
 
-显示样式 SHALL 提供 **L 一行条 / T 精排双列** 两态（L = List 一行条，T = Table 精排双列），SHALL 可在设置中切换，两态共享同一字段顺序与操作引擎。预览/编辑模式 SHALL 分别可设默认「展开 / 折叠 / 隐藏」；新建文档的默认显隐 SHALL 为全局设置（不做模板级或文件级覆盖）。`⌘⇧Y` SHALL 一键切换面板显隐。**形态切换 SHALL 写入全局偏好 `docPropertyVariant` 并持久化**（展示语义为 L / T，**存储值仍为 `A` / `B`**，默认 A，为面板形态的唯一来源）；**属性区标题栏右侧按钮区 SHALL 提供 L/T 切换图标**（与模板 / 折叠 / 设置同组），图标图形与提示语义使用 L / T，点击在两态间切换；**窄窗（窗口宽度 < 720px）SHALL 默认使用胶囊形态，用户手动切换后 SHALL 以用户选择为准**（用户手动切换的优先级高于窄窗自动覆盖，仅当用户从未手动切换且窄窗时走胶囊）。**L/T 仅为展示层语义，存储层 `docPropertyVariant` 与设置 `displayStyle`（`list` / `dual`）取值保持不变**，已有用户配置 SHALL NOT 被迁移或改写。
+显示样式 SHALL 固定为 **T 精排双列（B）** 单态；A 一行条模式暂不启用。设置页 SHALL NOT 渲染「显示样式」区块，属性区标题栏 SHALL NOT 提供 L/T 切换图标。`docPropertyVariant` 与 `displayStyle` 存储字段 SHALL 保留、旧值 SHALL NOT 被迁移或改写，但 SHALL NOT 再驱动生效形态。预览 / 编辑模式 SHALL 分别可设默认「展开 / 折叠 / 隐藏」；新建文档的默认显隐 SHALL 为全局设置。`⌘⇧Y` SHALL 一键切换面板显隐。
+
+#### Scenario: 设置页无显示样式
+
+- **WHEN** 用户打开设置页的「文档属性」区
+- **THEN** SHALL NOT 渲染「显示样式」选项块
+
+#### Scenario: 标题栏无 L/T 切换
+
+- **WHEN** 用户查看属性区标题栏右侧按钮区
+- **THEN** SHALL NOT 渲染 L/T 形态切换图标
+
+#### Scenario: 面板固定 B
+
+- **WHEN** 用户以任意旧配置（`docPropertyVariant: A` 或 `displayStyle: list`）启动应用
+- **THEN** 属性面板 SHALL 以 B 精排双列渲染
 
 #### Scenario: 样式切换
 
-- **WHEN** 用户在设置中把显示样式从 L 一行条切换为 T 精排双列
-- **THEN** 当前面板立即以 T 形态渲染，字段内容与顺序不变
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起该入口已移除。
+
+- **WHEN** 用户在设置中寻找「显示样式」切换项
+- **THEN** SHALL NOT 渲染该切换项，面板始终以 B 精排双列渲染，字段内容与顺序不变
+
+#### Scenario: AB 图标切换并持久化
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起该入口已移除。
+
+- **WHEN** 用户在属性区标题栏寻找 L/T 切换图标
+- **THEN** SHALL NOT 渲染切换图标；旧 `docPropertyVariant` 值仍保留但 SHALL NOT 驱动面板形态
+
+#### Scenario: 窄窗自动胶囊
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起不再自动切换形态。
+
+- **WHEN** 用户从未手动切换形态且窗口宽度小于 720px
+- **THEN** 属性面板仍以 B 精排双列渲染，SHALL NOT 因窄窗自动切换为其他形态
+
+#### Scenario: 手动切换优先于窄窗
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起手动切换入口已移除。
+
+- **WHEN** 用户已有旧的手动形态偏好，随后窗口宽度变化（含跨过 720px）
+- **THEN** 面板保持 B 精排双列，旧偏好 SHALL NOT 改变生效形态
+
+#### Scenario: L/T 图标语义与存储兼容
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起 L/T 仅为历史存储语义。
+
+- **WHEN** 用户查看属性区标题栏或设置区
+- **THEN** SHALL NOT 出现 L/T 切换图标或「显示样式」选项；既有 `docPropertyVariant` 存储值 `A` / `B` 与 `displayStyle` `list` / `dual` SHALL NOT 被迁移或改写，但 SHALL NOT 再驱动生效形态
 
 #### Scenario: 全局新建默认
 
 - **WHEN** 用户把「新建默认显隐」设为隐藏后新建文档
 - **THEN** 新文档的面板默认隐藏并显示恢复提示（⌘⇧Y 可恢复），此设置全局生效
 
-#### Scenario: AB 图标切换并持久化
-
-> 场景标题沿用旧名以保持条款可追溯；自本 change 起图标语义由 A/B 改为 L/T，存储值 A/B 不变。
-
-- **WHEN** 用户在属性区标题栏点击 L/T 切换图标
-- **THEN** 面板在 L 一行条与 T 精排双列间切换，切换写入全局偏好 `docPropertyVariant`（存储值 A/B）并持久化，重开应用后仍为上次形态
-
-#### Scenario: 窄窗自动胶囊
-
-- **WHEN** 用户从未手动切换形态且窗口宽度小于 720px
-- **THEN** 属性区自动使用胶囊（T）形态，用户不被挤成一列
-
-#### Scenario: 手动切换优先于窄窗
-
-- **WHEN** 用户已手动切换过形态，随后窗口宽度变化（含跨过 720px）
-- **THEN** 面板保持用户选择的形态，窄窗自动覆盖 SHALL NOT 生效
-
-#### Scenario: L/T 图标语义与存储兼容
-
-- **WHEN** 用户查看属性区标题栏的形态切换图标与设置区「显示样式」选项
-- **THEN** 图标与选项文案使用 L（一行条）/ T（精排双列）语义；既有 `docPropertyVariant` 存储值 `A` / `B` 与 `displayStyle` `list` / `dual` SHALL NOT 改变，已存偏好在升级后仍生效
-
 ### Requirement: P-3 字段类型系统与智能编辑
 
-字段 SHALL 支持十三类用户可选类型：文本、数字、日期、日期时间、标签、单选、多选、复选框、开关、网址、文件和媒体、电话、电子邮件；并保留「列表（`[[` 文档链接）」作为兼容类型（合计 14 个可选项）。类型选择器 SHALL 为字段名前的无边框纯图标（全类型图标经 `src/ui/icons.ts` 注册表渲染，24×24、描边 1.7px），点击弹出图标+文字菜单直选；菜单 SHALL 列出十三类 + 列表共 14 项。值编辑器 SHALL 按类型智能渲染：文本框（超 40 字符自动切多行文本域）、数字框、日期选择、日期时间选择、标签胶囊、单选菜单、多选菜单、方形复选框、布尔开关、网址/电话/电子邮件文本框、文件选择器、`[[` 文档链接菜单。**下拉与复选 SHALL 使用选项编辑器（SHALL NOT 回落为自由文本框，SHALL NOT 复用 `[[` 文档链接编辑器）：下拉点开列出现有选项（来源 = 已打开页签中同键出现过的值，SHALL NOT 新增配置或持久化键）并允许底部输入行新增选项，当前值高亮；复选为多选同构。复选与列表的值区输入框 SHALL 只在编辑态渲染，非编辑态 SHALL NOT 渲染常驻输入框；列表保留 `[[` 文档链接语义**。**复选、列表、标签三类 chip 编辑器 SHALL 在点击值区进入编辑态后才渲染输入框；Enter 确认后 SHALL 提交该项并保留输入框聚焦、继续弹出已有项菜单，供连续录入；Esc / 失焦 / 点击外部 SHALL 退出编辑态并隐藏输入框**。**日期与日期时间字段在编辑态的值区 SHALL 渲染为可编辑文本控件**：点击值区 SHALL 打开自绘面板；值区 SHALL 接受直接键入与粘贴；控件 SHALL 与面板同处既有 `DatetimeEditor`，SHALL NOT 新建第二个选择器，SHALL NOT 使用原生 `date` / `time` 控件。**日期时间字段 SHALL 提供单一面板选择器**（一个 popover 内同时完成日期与时间选择）：面板 SHALL 含月历网格（选日期）与紧邻日历右侧的时分滚轮列（选时间）；提交时 SHALL 把日期与时间组合为 `YYYY-MM-DDTHH:mm`，SHALL NOT 使用分离的「日期控件 + 时间控件」双控件，SHALL NOT 使用文本步进框 + 上下箭头的旧式时分控件。日期字段保持仅日期（不扩时间）。**日期字段单击日历日格 SHALL 立即写回所选 `YYYY-MM-DD` 并关闭面板**（「今天」同路径），该次选择 SHALL 只写回一次，SHALL NOT 因随后的失焦或外部点击重复提交；**日期时间字段的日格与时分操作 SHALL 只改草稿、SHALL NOT 提前提交**。**双击值区 SHALL 打开面板并把焦点移到时分输入（日期时间）或日历日格（日期），SHALL NOT 触发保存**。面板 SHALL 键盘可达（Tab 在月历与时分控件间移动、Enter 提交、Esc 取消）；日期时间面板内操作 SHALL NOT 触发提前提交，SHALL 沿用既有值编辑器 onBlur 提交链路（面板关闭或失焦时提交）；日期字段的日格单击是显式例外。写回前 SHALL 按类型做 YAML 合法性校验（数字为数值字面量、布尔为 `true/false`、日期为 `YYYY-MM-DD`、日期时间为 `YYYY-MM-DDTHH:mm`），非法输入 SHALL 还原原值并提示；**日期与日期时间的空输入 SHALL 视为合法空值并写回空值**（SHALL NOT 补「今天」、SHALL NOT 渲染 `—`）；**日期输入 SHALL 接受 `YYYY-MM-DD` 与 `YYYY/MM/DD` 并归一化为 `YYYY-MM-DD`；日期时间输入 SHALL 接受 `T` 或空格分隔、可选秒、以及以 `/` 分隔的日期部分，并归一化为 `YYYY-MM-DDTHH:mm`（秒为 `00` 时省略，秒非 `00` 时保留 `:ss`）**；**Enter / 失焦 SHALL 保存，Esc SHALL 回退原值，一次提交 SHALL 只发生一次**。**空值字段的值节点 SHALL NOT 渲染占位横线（如 `—`）或任何假值文案**，空态只以空白表示。**布尔字段的值内 SHALL NOT 出现「开/关」文字**：显示态与编辑态值内仅保留状态图形（true `◉` / false `○`），状态文案 SHALL 移至 `title` 提示（`已开启` / `已关闭`），编辑态 SHALL 保留 `role="switch"` 与 `aria-checked`/`aria-label` 状态语义。**空值字段与纯字符串字段的类型 SHALL 默认为 `text`**（空串、以及非日期/日期时间的纯字符串都不再回落未知类型；`unknown` 只保留给无法推断的非字符串值）；列表类型字段遇到非数组值时 SHALL 按单元素序列化展示与写回，SHALL NOT 抛错或崩溃。**日期字段 SHALL 改用与日期时间相同的自绘面板**（仅日期、无时分，提交 `YYYY-MM-DD`），SHALL NOT 使用原生 `date` 控件。**日期时间字段的展示格式 SHALL 为 `YYYY-MM-DD HH:mm`**（秒非 `00` 时才附 `:ss`，SHALL NOT 显示毫秒或时区后缀，YAML 原值不改写）。**面板内按 Tab 键 SHALL 在面板控件间移动焦点，SHALL NOT 把 Tab 写入正文**。**值区占位符 SHALL 显示格式（日期 `YYYY-MM-DD`、日期时间 `YYYY-MM-DD HH:mm`），SHALL NOT 使用「选择日期」「选择日期时间」这类动词短语；空字段打开面板时 SHALL 以当前日期与当前时刻预置草稿（时分 SHALL NOT 固定为 00:00）；面板 footer SHALL 含「清除」按钮，点击 SHALL 写回空值并关闭面板**。**日期与日期时间面板底部提示（`.dpb-dt-foot` 内的 `.dpb-dt-hint`）SHALL 默认隐藏（`opacity: 0`），指针进入 `.dpb-dt-hint` 文字自身区域（`:hover`）或该文字获得键盘焦点（`:focus-visible`）时 SHALL 显现；footer 行的其他区域悬停 SHALL NOT 触发；显隐 SHALL 只改透明度，SHALL NOT 改变 footer 与面板高度（无回流）**；两个选择器共用同一 footer，SHALL 一致生效；既有 Esc 取消 / Enter 保存 / 点击外部保存行为 SHALL 不变。 **标签字段 SHALL 复用既有标签彩色胶囊与建议输入（P-5），值存储为字符串数组。复选框字段 SHALL 以方形勾选框呈现（true 勾选 / false 空框），开关字段 SHALL 沿用既有 ◉/○ 开关；二者 YAML 存储同为布尔值。网址、电话、电子邮件字段 SHALL 以文本控件录入并在写回前校验（网址为 http/https URL、电子邮件为邮箱格式、电话为宽松电话字符）；显示态 SHALL 提供可点击或可复制动作。文件和媒体字段 SHALL 以单击打开系统文件选择框的方式录入，值存储为字符串数组（相对库路径或 URL）；本 change SHALL NOT 自动复制附件或生成缩略图。列表字段 SHALL 保留 `[[文档链接` 语义，SHALL NOT 与文件和媒体合并。单选与多选的值胶囊 SHALL 按值名称稳定哈希着色（与标签同一 10 色板），同名同色；选项菜单行 SHALL 使用同一色索引。**
+字段 SHALL 支持十二类用户可选类型：文本、数字、日期、日期时间、标签、单选、多选、开关、网址、文件和媒体、电话、电子邮件；并保留「列表（`[[` 文档链接）」作为兼容类型（合计 13 个可选项）。类型选择器 SHALL 为字段名前的无边框纯图标（全类型图标经 `src/ui/icons.ts` 注册表渲染，24×24、描边 1.7px），点击弹出图标+文字菜单直选；菜单 SHALL 列出十二类 + 列表共 13 项。值编辑器 SHALL 按类型智能渲染：文本框（超 40 字符自动切多行文本域）、数字框、日期选择、日期时间选择、标签胶囊、单选双通道、多选菜单、布尔开关、网址/电话/电子邮件文本框、文件选择器、`[[` 文档链接菜单。**单选 SHALL 支持直接键入并提交（Enter / 失焦）与 ▾ 选项菜单双通道**，SHALL NOT 出现菜单打不开；键入值写回字符串。**复选框类型 SHALL NOT 出现在注册表、选择区、类型菜单与模板类型下拉中**；旧 `checkbox` 覆盖、旧 `propTemplates` / `propAliasMap` 模板 / 别名配置读取时 SHALL 归一为 `boolean`，Rust 白名单仅为向后兼容加载保留 `checkbox`。多选与列表的值区输入框 SHALL 只在编辑态渲染，非编辑态 SHALL NOT 渲染常驻输入框；列表保留 `[[` 文档链接语义。**复选、列表、标签三类 chip 编辑器 SHALL 在点击值区进入编辑态后才渲染输入框；Enter 确认后 SHALL 提交该项并保留输入框聚焦、继续弹出已有项菜单，供连续录入；Esc / 失焦 / 点击外部 SHALL 退出编辑态并隐藏输入框**。**日期与日期时间字段在编辑态的值区 SHALL 渲染为可编辑文本控件**：点击值区 SHALL 打开自绘面板；值区 SHALL 接受直接键入与粘贴；控件 SHALL 与面板同处既有 `DatetimeEditor`，SHALL NOT 新建第二个选择器，SHALL NOT 使用原生 `date` / `time` 控件。**日期时间字段 SHALL 提供单一面板选择器**（一个 popover 内同时完成日期与时间选择）：面板 SHALL 含月历网格（选日期）与紧邻日历右侧的时分滚轮列（选时间）；提交时 SHALL 把日期与时间组合为 `YYYY-MM-DDTHH:mm`，SHALL NOT 使用分离的「日期控件 + 时间控件」双控件，SHALL NOT 使用文本步进框 + 上下箭头的旧式时分控件。日期字段保持仅日期（不扩时间）。**日期字段单击日历日格 SHALL 立即写回所选 `YYYY-MM-DD` 并关闭面板**（「今天」同路径），该次选择 SHALL 只写回一次，SHALL NOT 因随后的失焦或外部点击重复提交；**日期时间字段的日格与时分操作 SHALL 只改草稿、SHALL NOT 提前提交**。**双击值区 SHALL 打开面板并把焦点移到时分输入（日期时间）或日历日格（日期），SHALL NOT 触发保存**。面板 SHALL 键盘可达（Tab 在月历与时分控件间移动、Enter 提交、Esc 取消）；日期时间面板内操作 SHALL NOT 触发提前提交，SHALL 沿用既有值编辑器 onBlur 提交链路（面板关闭或失焦时提交）；日期字段的日格单击是显式例外。写回前 SHALL 按类型做 YAML 合法性校验（数字为数值字面量、布尔为 `true/false`、日期为 `YYYY-MM-DD`、日期时间为 `YYYY-MM-DDTHH:mm`），非法输入 SHALL 还原原值并提示；**日期与日期时间的空输入 SHALL 视为合法空值并写回空值**（SHALL NOT 补「今天」、SHALL NOT 渲染 `—`）；**日期输入 SHALL 接受 `YYYY-MM-DD` 与 `YYYY/MM/DD` 并归一化为 `YYYY-MM-DD`；日期时间输入 SHALL 接受 `T` 或空格分隔、可选秒、以及以 `/` 分隔的日期部分，并归一化为 `YYYY-MM-DDTHH:mm`（秒为 `00` 时省略，秒非 `00` 时保留 `:ss`）**；**Enter / 失焦 SHALL 保存，Esc SHALL 回退原值，一次提交 SHALL 只发生一次**。**空值字段的值节点 SHALL NOT 渲染占位横线（如 `—`）或任何假值文案**，空态只以空白表示。**布尔字段的值内 SHALL NOT 出现「开/关」文字**：显示态与编辑态值内仅保留状态图形（true `◉` / false `○`），状态文案 SHALL 移至 `title` 提示（`已开启` / `已关闭`），编辑态 SHALL 保留 `role="switch"` 与 `aria-checked`/`aria-label` 状态语义。**空值字段与纯字符串字段的类型 SHALL 默认为 `text`**（空串、以及非日期/日期时间的纯字符串都不再回落未知类型；`unknown` 只保留给无法推断的非字符串值）；列表类型字段遇到非数组值时 SHALL 按单元素序列化展示与写回，SHALL NOT 抛错或崩溃。**日期字段 SHALL 改用与日期时间相同的自绘面板**（仅日期、无时分，提交 `YYYY-MM-DD`），SHALL NOT 使用原生 `date` 控件。**日期时间字段的展示格式 SHALL 为 `YYYY-MM-DD HH:mm`**（秒非 `00` 时才附 `:ss`，SHALL NOT 显示毫秒或时区后缀，YAML 原值不改写）。**面板内按 Tab 键 SHALL 在面板控件间移动焦点，SHALL NOT 把 Tab 写入正文**。**值区占位符 SHALL 显示格式（日期 `YYYY-MM-DD`、日期时间 `YYYY-MM-DD HH:mm`），SHALL NOT 使用「选择日期」「选择日期时间」这类动词短语；空字段打开面板时 SHALL 以当前日期与当前时刻预置草稿（时分 SHALL NOT 固定为 00:00）；面板 footer SHALL 含「清除」按钮，点击 SHALL 写回空值并关闭面板**。**日期与日期时间面板底部 SHALL NOT 渲染提示文字**（无 `.dpb-dt-hint`）。**标签字段 SHALL 复用既有标签彩色胶囊与建议输入（P-5），值存储为字符串数组。开关字段 SHALL 沿用既有 ◉/○ 开关。网址、电话、电子邮件字段 SHALL 以文本控件录入并在写回前校验（网址为 http/https URL、电子邮件为邮箱格式、电话为宽松电话字符）；显示态 SHALL 提供可点击或可复制动作。文件和媒体字段 SHALL 以单击打开系统文件选择框的方式录入，值区 SHALL NOT 渲染「添加文件」按钮，值存储为字符串数组（相对库路径或 URL）；本 change SHALL NOT 自动复制附件或生成缩略图。列表字段 SHALL 保留 `[[文档链接` 语义，SHALL NOT 与文件和媒体合并。单选与多选的值胶囊 SHALL 按值名称稳定哈希着色（与标签同一 10 色板），同名同色；选项菜单行 SHALL 使用同一色索引。**
 
 #### Scenario: 类型切换后编辑器随变
 
@@ -187,11 +210,6 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 - **WHEN** 用户点击日期字段的值区
 - **THEN** SHALL 出现与日期时间共用的自绘面板（仅日期、无时分），提交值 SHALL 为 `YYYY-MM-DD`；SHALL NOT 出现原生 `date` 控件
 
-#### Scenario: 日期面板底部提示悬停显现
-
-- **WHEN** 用户打开日期或日期时间选择器，指针未进入底部 footer
-- **THEN** 底部提示「Esc 取消 · Enter 保存 · 点击外部保存」SHALL 不可见（计算 `opacity` 为 0）；指针进入 footer 任意位置或 footer 内元素获焦时 SHALL 可见；footer 高度保持不变，Esc / Enter / 点击外部保存行为不变
-
 #### Scenario: 面板 Tab 不写入正文
 
 - **WHEN** 光标在日期时间面板的时/分输入框内按 Tab
@@ -221,6 +239,13 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 - **WHEN** 用户在复选 / 列表 / 标签值区点击进入编辑态并 Enter 确认一项
 - **THEN** 该项 SHALL 提交，输入框 SHALL 保留聚焦并继续弹出已有项菜单供连续录入；Esc / 失焦 / 点击外部 SHALL 退出编辑态并隐藏输入框；非编辑态 SHALL NOT 渲染常驻输入框
+
+#### Scenario: 日期面板底部提示悬停显现
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起提示已移除。
+
+- **WHEN** 用户打开日期或日期时间选择器
+- **THEN** 底部提示 SHALL NOT 渲染；footer 只保留操作按钮，Esc / Enter / 点击外部保存行为不变
 
 ### Requirement: P-4 字段行操作与选择模式
 
@@ -470,7 +495,7 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 ### Requirement: P-10 A/B 视觉锚点
 
-面板视觉 SHALL 遵守设计系统：面板 SHALL 为**圆角卡片**内联在正文顶端，其宽度 SHALL 对齐正文测量宽度（`--type-measure` 口径），并随窗口宽度收缩；极端窄宽下字段 SHALL 换行而非横向溢出。卡片结构 SHALL 为：标题行（标题 + 标签胶囊 + 「+标签」）、操作行（添加字段 / 模板 / 全选 / 形态切换）、字段胶囊区、锁定字段区。A 一行条 / B 精排双列两态共享同一字段顺序与操作引擎；字段行采用 P-4 的单行胶囊结构（类型图标 | 字段名 | 值 | 叉号），A 胶囊列间距取设计系统 token（行手柄悬停显示于胶囊左外侧，不占布局）。**A 一行条字段胶囊 SHALL 为紧凑高度（垂直内距使胶囊高度 ≈ 文字行高 + 4px，取 `--dpb-chip-height`），SHALL NOT 继承正文行高形成大片留白**。**右侧按钮顺序两态一致**：A 与 B SHALL 均为「添加字段 → 模板 → 全选 → 形态切换」；折叠控件 SHALL NOT 位于右侧工具条，添加字段按钮索引 SHALL 为 0；**原「A 模式新建字段按钮位于末位」条款 SHALL 废止**。**footer 两态一致**：A 与 B 的底部 footer 在本 change 起 SHALL NOT 渲染「N 个字段」计数，仅保留右对齐的托管日期；**原「计数在左、托管日期在右」及「A footer 日期在左、计数在右」条款均 SHALL 废止**。**B 精排双列标签列 SHALL 固定为 8 个汉字宽（取 `--dpb-label-width`），名称左对齐、值列左对齐且各行左缘统一；任一名称超过 8 字时 SHALL 显示全名（SHALL NOT 省略），该列按面板内最长实际名称统一加宽，所有值列随之后移**；列间 SHALL NOT 渲染竖向分隔线。A 一行条胶囊遵循同一优先级：字段名在 cap 内完整显示、超出才省略号，值让位换行。**字段名与值字号 SHALL 随正文字号**（⌘+/- 同步变化），**字段值字重 SHALL 为常规（非粗体）**，**面板标题字号 SHALL 固定、不跟随正文字号**。**形态切换图标 SHALL 为字形语义**：A = L 形（左侧竖笔 + 底横向右伸出），B = T 形（顶横左右伸出 + 居中竖笔）。字段值两行截断（超两行隐藏）；**值被截断（两行截断或胶囊宽度截断）时 SHALL 以 `title` 属性暴露完整文本，A/B 两态一致**；B 预览态每行渲染静态类型图标并保持列位对齐；底部统计（「N 个字段」）SHALL NOT 渲染。**footer 垂直内距 SHALL 取 design-system §3 间距刻度**；**footer 行高 SHALL 收至 `--dpb-footer-height`（约为上一版一半），SHALL NOT 因计数移除改变布局高度**；**预览态 SHALL NOT 渲染字段计数**；托管日期仍右对齐、垂直居中。
+面板视觉 SHALL 遵守设计系统：面板 SHALL 为**圆角卡片**内联在正文顶端，其宽度 SHALL 对齐正文测量宽度（`--type-measure` 口径），并随窗口宽度收缩；极端窄宽下字段 SHALL 换行而非横向溢出。卡片结构 SHALL 为：标题行（标题 + 标签胶囊 + 「+标签」）、操作行（添加字段 / 模板 / 全选）、字段胶囊区、锁定字段区。**面板固定为 B 精排双列；A 一行条暂不启用**（A 渲染代码保留但无入口）。字段行采用 P-4 的单行胶囊结构（类型图标 | 字段名 | 值 | 叉号）。**右侧按钮顺序**：SHALL 为「添加字段 → 模板 → 全选」；折叠控件 SHALL NOT 位于右侧工具条，添加字段按钮索引 SHALL 为 0；**形态切换按钮 SHALL NOT 渲染**。**footer**：SHALL NOT 渲染「N 个字段」计数，仅保留右对齐的托管日期；托管日期 SHALL 在 footer 内容盒内垂直居中（盒中心差 ≤1px）。**B 精排双列标签列 SHALL 固定为 8 个汉字宽（取 `--dpb-label-width`），名称左对齐、值列左对齐且各行左缘统一；任一名称超过 8 字时 SHALL 显示全名（SHALL NOT 省略），该列按面板内最长实际名称统一加宽，所有值列随之后移**；列间 SHALL NOT 渲染竖向分隔线。**字段名与值字号 SHALL 随正文字号**（⌘+/- 同步变化），**字段值字重 SHALL 为常规（非粗体）**，**面板标题字号 SHALL 固定、不跟随正文字号**。字段值两行截断（超两行隐藏）；**值被截断时 SHALL 以 `title` 属性暴露完整文本**；B 预览态每行渲染静态类型图标并保持列位对齐；底部统计（「N 个字段」）SHALL NOT 渲染。**footer 垂直内距 SHALL 取 design-system §3 间距刻度**；**footer 行高 SHALL 收至 `--dpb-footer-height`**。
 
 #### Scenario: 面板宽度跟随正文
 
@@ -482,30 +507,20 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 - **WHEN** 窗口宽度收缩到 300px
 - **THEN** 面板内字段 SHALL 换行排列，SHALL NOT 出现横向滚动或裁切
 
-#### Scenario: 按钮顺序两态一致
+#### Scenario: 按钮顺序
 
-- **WHEN** 用户分别在 B 模式与 A 模式查看标题右侧按钮区
-- **THEN** 两态按钮顺序 SHALL 均为「添加字段 → 模板 → 全选 → 形态切换」，添加字段按钮索引 SHALL 为 0；折叠控件 SHALL NOT 位于右侧工具条
+- **WHEN** 用户查看标题右侧按钮区
+- **THEN** 按钮顺序 SHALL 为「添加字段 → 模板 → 全选」，添加字段按钮索引 SHALL 为 0；SHALL NOT 渲染形态切换按钮
 
-#### Scenario: 新建字段按钮位次
+#### Scenario: footer 顺序
 
-- **WHEN** 用户分别在 B 模式与 A 模式查看标题右侧按钮区
-- **THEN** 两态新建字段按钮索引 SHALL 均为 0（原「A 模式末位」口径已废止）
-
-#### Scenario: footer 顺序两态一致
-
-- **WHEN** 用户分别在 A / B 两态查看面板底部 footer
-- **THEN** footer SHALL 只显示右对齐的托管日期，SHALL NOT 渲染「N 个字段」计数；托管日期 SHALL 在 footer 内容盒内垂直居中
+- **WHEN** 用户查看面板底部 footer
+- **THEN** footer SHALL 只显示右对齐的托管日期，SHALL NOT 渲染「N 个字段」计数
 
 #### Scenario: 字号跟随正文
 
 - **WHEN** 用户按 ⌘+ / ⌘- 调整正文字号
 - **THEN** 字段名与值的计算字号 SHALL 随正文字号同步变化，面板标题字号 SHALL 保持固定
-
-#### Scenario: 形态切换图标语义
-
-- **WHEN** 用户查看形态切换图标
-- **THEN** A（L）形态 SHALL 为 L 形（左侧竖笔 + 底横向右伸出），B（T）形态 SHALL 为 T 形（顶横左右伸出 + 居中竖笔）
 
 #### Scenario: B 预览态列位
 
@@ -515,7 +530,7 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 #### Scenario: 截断值 title 全文
 
 - **WHEN** 某字段值被两行截断或胶囊宽度截断
-- **THEN** A/B 两态该值节点的 `title` SHALL 等于完整显示文本
+- **THEN** 该值节点的 `title` SHALL 等于完整显示文本
 
 #### Scenario: B 标签列随内容自适应
 
@@ -537,22 +552,50 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 #### Scenario: 预览计数胶囊
 
-- **WHEN** 用户在预览态查看 footer 计数
+#### Scenario: 按钮顺序两态一致
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用，以下按唯一 B 形态验收。
+
+- **WHEN** 用户查看属性面板操作条
+- **THEN** 按钮顺序 SHALL 保持既有语义，不因 A 模式停用而改变
+
+#### Scenario: 新建字段按钮位次
+
+> 场景标题沿用旧名以保持条款可追溯。
+
+- **WHEN** 用户查看操作条的新建字段入口
+- **THEN** 入口位次 SHALL 保持既有语义
+
+#### Scenario: footer 顺序两态一致
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用，以下按唯一 B 形态验收。
+
+- **WHEN** 用户查看面板 footer
+- **THEN** footer 操作顺序 SHALL 保持既有语义
+
+#### Scenario: 形态切换图标语义
+
+> 场景标题沿用旧名以保持条款可追溯；形态切换入口已移除。
+
+- **WHEN** 用户查看标题栏右侧按钮区
+- **THEN** SHALL NOT 渲染 L/T 形态切换图标
+
+- **WHEN** 用户在预览态查看 footer
 - **THEN** 字段计数 SHALL NOT 渲染；托管日期仍右对齐并在 footer 内垂直居中
 
 #### Scenario: footer 日期垂直居中
 
-- **WHEN** 用户在 A 或 B 模式查看含 `created` / `updated` 的文档 footer
+- **WHEN** 用户查看含 `created` / `updated` 的文档 footer
 - **THEN** 托管日期 SHALL 在 footer 内容盒内垂直居中（与 footer 上下内缘的中心差 ≤1px），且 SHALL NOT 渲染「N 个字段」计数
 
 ### Requirement: 添加字段控件区
 
-编辑态点「添加字段」SHALL 在属性卡片内、字段行之上展开**字段选择区**（与选中操作条同一横向带），SHALL NOT 使用锚定浮层菜单或面板左侧停靠。选择区 SHALL 为十三类 + 列表共 14 项，按「基础 / 选择 / 链接与联系 / 媒体」分组，每项复用类型注册表的图标与文案；窄窗 SHALL 换行排列，SHALL NOT 横向溢出。用户单击某项 SHALL 在字段末尾插入对应类型的空字段并进入字段名编辑态，选择区 SHALL 保持展开以支持连续添加；用户把某项拖入字段区的落点后，SHALL 在该位置插入对应类型的空字段并进入字段名编辑态，拖拽落点 SHALL 复用现有行排序的落点计算，拖拽开始 SHALL 收起选择区。插入 SHALL 是一次可撤销的单一事务写回。选择区 SHALL 通过自身关闭按钮、Esc、或再次点击「添加字段」关闭；点击选择区外部 SHALL NOT 关闭；关闭与展开 SHALL NOT 修改文档内容。选择区在预览态 SHALL NOT 渲染。**页签右键菜单 SHALL 提供「添加字段」命令**，点击后打开该页签文档的选择区并滚入视野、关闭菜单；分屏下 SHALL 只打开被右键页签对应文档的面板。
+编辑态点「添加字段」SHALL 在属性卡片内、字段行之上展开**字段选择区**（与选中操作条同一横向带），SHALL NOT 使用锚定浮层菜单或面板左侧停靠。选择区 SHALL 为十二类 + 列表共 13 项，按「基础 / 选择 / 链接与联系 / 媒体」分组，每项复用类型注册表的图标与文案；窄窗 SHALL 换行排列，SHALL NOT 横向溢出。用户单击某项 SHALL 在字段末尾插入对应类型的空字段并进入字段名编辑态，选择区 SHALL 保持展开以支持连续添加；用户把某项拖入字段区的落点后，SHALL 在该位置插入对应类型的空字段并进入字段名编辑态，拖拽落点 SHALL 复用现有行排序的落点计算，拖拽开始 SHALL 收起选择区。**添加「标签」类型时字段键 SHALL 自动为 `tags`（占用则 `tags-2`…），SHALL NOT 进入 `new-field` 改名态。** 插入 SHALL 是一次可撤销的单一事务写回。选择区 SHALL 通过自身关闭按钮、Esc、或再次点击「添加字段」关闭；点击选择区外部 SHALL NOT 关闭；关闭与展开 SHALL NOT 修改文档内容。选择区在预览态 SHALL NOT 渲染。**字段选择区 SHALL NOT 渲染「拖入此处添加字段」虚线行**；行间与字段区末尾落点 SHALL 保留。**页签右键菜单 SHALL 提供「添加字段」命令**，点击后打开该页签文档的选择区并滚入视野、关闭菜单；分屏下 SHALL 只打开被右键页签对应文档的面板。
 
 #### Scenario: 控件区展开
 
 - **WHEN** 用户点击「添加字段」
-- **THEN** 选择区 SHALL 出现在属性卡片内、字段行之上，含 14 项、分组排列、每项带类型图标与文案；SHALL NOT 出现锚定浮层
+- **THEN** 选择区 SHALL 出现在属性卡片内、字段行之上，含 13 项、分组排列、每项带类型图标与文案；SHALL NOT 出现锚定浮层
 
 #### Scenario: 单击添加与连续添加
 
@@ -586,17 +629,12 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 
 ### Requirement: 托管日期只读展示
 
-托管日期（`created` / `updated`）SHALL 经 `isManagedDateKey` 从可编辑字段列表排除，SHALL NOT 作为字段行渲染。两日期 SHALL 以**只读形式**展示，带锁图标、SHALL NOT 出现输入框、SHALL NOT 可点击编辑。**新增值区输入能力 SHALL NOT 作用于托管日期**：`created` / `updated` SHALL NOT 渲染文本输入、SHALL NOT 接受键入或粘贴、双击 SHALL NOT 打开日期面板。**A 一行条模式与 B 精排双列模式的 footer SHALL 一致：SHALL NOT 渲染「N 个字段」计数，只显示右对齐、垂直居中的托管日期**（日期存在才追加）。**锁图标尺寸 SHALL 小于其他面板图标一档**。日期 SHALL 使用更浅一档颜色。日期值 SHALL 优先取自 frontmatter。**frontmatter 缺失对应键时，面板 SHALL 以文件元信息回退展示**：`created` 取文件创建时间（不可用回落修改时间），`updated` 取文件修改时间；回退值 SHALL 只读、带同一锁图标，SHALL NOT 在打开文档时写回文件。**用户首次保存该文档时，缺失的 `created` / `updated` SHALL 与正文写入同一可撤销事务**：`created` 取创建时间（回落修改时间），`updated` 取保存时刻；已存在的键 SHALL NOT 被覆盖。日期与计数 SHALL 使用更浅一档颜色；footer 悬停或聚焦时 SHALL 恢复可读对比。
+托管日期（`created` / `updated`）SHALL 经 `isManagedDateKey` 从可编辑字段列表排除，SHALL NOT 作为字段行渲染。两日期 SHALL 以**只读形式**展示，带锁图标、SHALL NOT 出现输入框、SHALL NOT 可点击编辑。**新增值区输入能力 SHALL NOT 作用于托管日期**：`created` / `updated` SHALL NOT 渲染文本输入、SHALL NOT 接受键入或粘贴、双击 SHALL NOT 打开日期面板。**footer SHALL NOT 渲染「N 个字段」计数，只显示右对齐、垂直居中的托管日期**（日期存在才追加）。**锁图标尺寸 SHALL 小于其他面板图标一档**。日期 SHALL 使用更浅一档颜色。日期值 SHALL 优先取自 frontmatter。**frontmatter 缺失对应键时，面板 SHALL 以文件元信息回退展示**：`created` 取文件 birthtime，`updated` 取文件 mtime；**birthtime 不可用时 SHALL NOT 渲染 `created`，SHALL NOT 用修改时间冒充创建时间，SHALL NOT 使用打开时间，SHALL NOT 引入 git**；回退值 SHALL 只读、带同一锁图标，SHALL NOT 在打开文档时写回文件。**用户首次保存该文档时，缺失的键 SHALL 与正文写入同一可撤销事务**：`created` 只在 birthtime 可得时写入，`updated` 取保存时刻；已存在的键 SHALL NOT 被覆盖。footer 悬停或聚焦时 SHALL 恢复可读对比。
 
-#### Scenario: A 模式 footer 左侧只读日期
+#### Scenario: footer 右侧只读日期
 
-- **WHEN** 用户在 A 一行条模式查看含 `created` / `updated` 的文档
-- **THEN** 底部 footer SHALL 只显示右对齐、垂直居中的创建/修改日期，带锁图标，无可编辑输入框，且 SHALL NOT 渲染「N 个字段」计数
-
-#### Scenario: B 模式备注行右侧只读日期
-
-- **WHEN** 用户在 B 精排双列模式查看含 `created` / `updated` 的文档
-- **THEN** footer SHALL 显示右对齐、垂直居中的两日期，带锁图标，无可编辑输入框，且 SHALL NOT 渲染计数
+- **WHEN** 用户查看含 `created` / `updated` 的文档
+- **THEN** footer SHALL 显示右对齐、垂直居中的两日期，带锁图标，无可编辑输入框，且 SHALL NOT 渲染「N 个字段」计数
 
 #### Scenario: 托管日期排除出字段行
 
@@ -606,46 +644,83 @@ TBD - created by archiving change doc-property-and-search-panel. Update Purpose 
 #### Scenario: 缺失日期不渲染空壳
 
 - **WHEN** 文档 frontmatter 缺失 `created` / `updated`，用户打开该文档
-- **THEN** footer SHALL 以文件创建时间（不可用回落修改时间）与修改时间只读展示两个日期，带锁图标；SHALL NOT 在打开时写回文件
+- **THEN** footer SHALL 以文件 birthtime 与 mtime 只读展示可得日期，带锁图标；SHALL NOT 在打开时写回文件
+
+#### Scenario: birthtime 缺失不显示 created
+
+- **WHEN** 文件 birthtime 不可用且 frontmatter 缺 `created`
+- **THEN** footer SHALL NOT 渲染「创建」日期
 
 #### Scenario: 首次保存写回缺失日期
 
 - **WHEN** 文档缺失 `created` / `updated`，用户修改正文并保存
-- **THEN** 两个键 SHALL 与正文在同一可撤销事务中写入：`created` 为创建时间（回落修改时间），`updated` 为保存时刻；已存在的键 SHALL NOT 被覆盖
+- **THEN** 可得的键 SHALL 与正文在同一可撤销事务中写入：`created` 为 birthtime（不可得则不写），`updated` 为保存时刻；已存在的键 SHALL NOT 被覆盖
 
 #### Scenario: 锁图标更小且计数弱化
 
 - **WHEN** 用户查看 footer 的锁图标
 - **THEN** 锁图标渲染尺寸 SHALL 小于其他面板图标一档
 
-#### Scenario: footer 两态一致且计数恒显示
-
-- **WHEN** 用户在 A 一行条模式或 B 精排双列模式查看含 `created` / `updated` 的文档
-- **THEN** 两态 footer SHALL 一致：SHALL NOT 渲染「N 个字段」计数，只显示右对齐、垂直居中的托管日期（本 change 起计数移除），带锁图标，无可编辑输入框
-
 #### Scenario: 托管日期无输入与双击入口
 
 - **WHEN** 用户在编辑态对 footer 的 `created` / `updated` 键入、粘贴或双击
 - **THEN** SHALL NOT 出现文本输入框或日期面板，日期值 SHALL 保持不变
 
+#### Scenario: A 模式 footer 左侧只读日期
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用，统一按 B 形态验收。
+
+- **WHEN** 用户以旧 A 配置启动应用
+- **THEN** A 模式入口 SHALL NOT 渲染，托管日期在 B 形态 footer 右侧只读展示
+
+#### Scenario: B 模式备注行右侧只读日期
+
+> 场景标题沿用旧名以保持条款可追溯。
+
+- **WHEN** 文档含 created / updated
+- **THEN** 托管日期 SHALL 在 B 形态 footer 右侧只读展示，不进入字段行
+
+#### Scenario: footer 两态一致且计数恒显示
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用。
+
+- **WHEN** 用户查看面板 footer
+- **THEN** 托管日期 SHALL 只读展示，字段计数保持既有显隐规则
+
 ### Requirement: AB 形态切换入口与窄窗自适应
 
-属性区标题栏右侧按钮区 SHALL 提供 **AB 形态切换图标**（与模板 / 折叠 / 设置同组），SHALL 经仓库图标注册表（`src/ui/icons` 的 `iconSvg`）渲染，SHALL NOT 使用 Unicode 字形或组件内联一次性 SVG；点击 SHALL 在 A 一行条与 B 精排双列间切换并写入全局偏好 `docPropertyVariant`。**窄窗自适应**：窗口宽度 < 720px 且用户从未手动切换形态时 SHALL 使用胶囊（B）形态，用户手动切换后 SHALL 以用户选择为准。
+属性区 SHALL NOT 提供 AB 形态切换图标；面板固定为 B 精排双列。窄窗自适应条款 SHALL 废止（不再有形态切换）。`docPropertyVariant` 与 `displayStyle` 存储字段 SHALL 保留、旧值 SHALL NOT 迁移。
+
+#### Scenario: 无切换入口
+
+- **WHEN** 用户查看属性区标题栏右侧按钮区
+- **THEN** SHALL NOT 渲染 AB / L/T 形态切换图标
+
+#### Scenario: 固定 B
+
+- **WHEN** 用户以任意旧配置启动应用
+- **THEN** 面板 SHALL 以 B 形态渲染
 
 #### Scenario: AB 图标位于标题栏右侧
 
-- **WHEN** 用户查看属性区标题栏
-- **THEN** 标题栏右侧按钮区 SHALL 含 AB 切换图标，与模板 / 折叠 / 设置同组
+> 场景标题沿用旧名以保持条款可追溯；本 change 已移除该入口。
+
+- **WHEN** 用户查看属性区标题栏右侧按钮区
+- **THEN** SHALL NOT 渲染 AB / L/T 形态切换图标
 
 #### Scenario: 点击 AB 图标切换并持久化
 
-- **WHEN** 用户点击 AB 切换图标
-- **THEN** 面板在 A / B 间切换，写入 `docPropertyVariant` 并持久化，重开应用后保持
+> 场景标题沿用旧名以保持条款可追溯；本 change 已移除该入口。
+
+- **WHEN** 用户寻找形态切换入口
+- **THEN** 面板 SHALL 固定为 B；旧 `docPropertyVariant` 值保留但不驱动形态
 
 #### Scenario: 窄窗自动胶囊且手动优先
 
-- **WHEN** 窗口宽度小于 720px 且用户从未手动切换
-- **THEN** 属性区自动使用胶囊形态；用户手动切换后窗口宽度变化，面板保持用户选择的形态
+> 场景标题沿用旧名以保持条款可追溯；本 change 已停用自动切换。
+
+- **WHEN** 窗口宽度小于 720px 或存在旧手动偏好
+- **THEN** 面板 SHALL 仍固定为 B 精排双列，不再自动切换形态
 
 ### Requirement: frontmatter 解析容错与外部文档适配
 
@@ -721,41 +796,48 @@ frontmatter 解析 SHALL 先尝试整块 YAML 解析；**整块解析失败时 S
 
 ### Requirement: 值区整列可点（B 模式）
 
-B 精排双列模式下，标签、列表、多选（以及采用 chip 值区的字段）的值编辑器 SHALL 填满值列（`1fr` 轨道）的整块可点区域；点击值列内任意空白 SHALL 进入录入态，SHALL NOT 仅限胶囊本体或输入框附近的小区域。A 一行条模式的 chip 值区 SHALL 同样吃掉胶囊内剩余宽度。非编辑态的整列点击热区 SHALL 保持行高，SHALL NOT 改变行高或列宽。预览态 SHALL NOT 进入编辑。
+B 精排双列模式下，标签、列表、多选（以及采用 chip 值区的字段）的值编辑器 SHALL 填满值列（`1fr` 轨道）的整块可点区域；点击值列内任意空白 SHALL 进入录入态，SHALL NOT 仅限胶囊本体或输入框附近的小区域。**列表、电话、电子邮件、网址的输入框宽度 SHALL 等于值列宽**。非编辑态的整列点击热区 SHALL 保持行高，SHALL NOT 改变行高或列宽。预览态 SHALL NOT 进入编辑。
 
 #### Scenario: B 模式空白点击进入录入
 
 - **WHEN** 用户在 B 模式的标签 / 列表 / 多选值列内、胶囊之外的空白处点击
 - **THEN** SHALL 进入该值的录入态并渲染输入框
 
-#### Scenario: A 模式胶囊内空白可点
-
-- **WHEN** 用户在 A 模式某个 chip 类值胶囊内的空白处点击
-- **THEN** SHALL 进入该值的录入态
-
 #### Scenario: 热区不改变行高
 
 - **WHEN** 值区点击热区扩展后测量字段行
 - **THEN** 行高与列宽 SHALL 与扩展前一致（中心差 ≤1px）
+
+#### Scenario: 四类输入满格
+
+- **WHEN** 用户编辑列表 / 电话 / 电子邮件 / 网址字段
+- **THEN** 输入框计算宽度 SHALL 等于值列宽（容差 ≤1px）
 
 #### Scenario: 预览态不响应
 
 - **WHEN** 用户在预览态点击值列空白
 - **THEN** SHALL NOT 进入录入态
 
+#### Scenario: A 模式胶囊内空白可点
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用。
+
+- **WHEN** 用户以旧 A 配置启动应用
+- **THEN** A 模式入口 SHALL NOT 渲染，B 模式值区空白仍可点击进入录入
+
 ### Requirement: 日期时间面板 v2
 
-日期与日期时间面板 SHALL 满足：① 时分滚轮容器 SHALL 为竖胶囊形（全圆角），可见行数 SHALL 不少于 7 行，SHALL NOT 只在顶部显示少量行；② 时分滚轮与方向键 SHALL 支持循环（23→00、00→23；59→00、00→59）；③ 顶部左右切换控件 SHALL 与月历首/末日期列对齐；④ 面板内任意控件被点击后，按 Esc SHALL 取消并关闭面板（SHALL NOT 因焦点离开输入框而失效）；⑤ 底部提示 SHALL 保留全文「Esc 取消 · Enter 保存 · 点击外部保存」，仅「点击外部保存」文字自身区域 hover 或获焦时整条提示显现，其余区域 SHALL NOT 触发，移出即隐藏；⑥ 日期输入框 SHALL 至少 12ch 宽、日期时间输入框至少 18ch 宽，且宽度 SHALL 计入内边距与边框，SHALL NOT 裁切数字。
+日期与日期时间面板 SHALL 满足：① 时分滚轮容器 SHALL 为竖胶囊形（全圆角），可见行数 SHALL 不少于 7 行；② 时分滚轮与方向键 SHALL 支持循环（23→00、00→23；59→00、00→59），**滚动过程中 SHALL NOT 出现空白带**；③ 顶部左右切换控件 SHALL 与月历首/末日期列对齐；④ 面板内任意控件被点击后，按 Esc SHALL 取消并关闭面板；⑤ **面板底部 SHALL NOT 渲染提示文字**（无 `.dpb-dt-hint`）；⑥ 日期输入框 SHALL 至少 12ch 宽、日期时间输入框至少 18ch 宽，且宽度 SHALL 计入内边距与边框，SHALL NOT 裁切数字；⑦ **面板宽度 SHALL 为内容宽**（去掉固定 300px）；⑧ **footer「清除」与「今天」SHALL 分别与月历首列左缘、末列右缘对齐**；⑨ **日历列与时分滚轮列的间距 SHALL 减半**；⑩ **滚轮高度 SHALL 下延到与 footer 按钮底对齐**。
 
 #### Scenario: 滚轮可见行数
 
 - **WHEN** 用户打开日期时间面板
 - **THEN** 小时与分钟滚轮 SHALL 各自至少同时可见 7 行，容器为竖胶囊形
 
-#### Scenario: 时分循环
+#### Scenario: 时分循环无空白
 
 - **WHEN** 用户在 23 时继续向下滚动、或在 00 时继续向上滚动（分钟同理）
-- **THEN** 值 SHALL 回绕到 00 / 23（分钟回绕到 00 / 59），不停止在端点
+- **THEN** 值 SHALL 回绕到 00 / 23（分钟回绕到 00 / 59），滚动过程中 SHALL NOT 出现空白停留
 
 #### Scenario: 顶部箭头对齐日历列
 
@@ -767,19 +849,53 @@ B 精排双列模式下，标签、列表、多选（以及采用 chip 值区的
 - **WHEN** 用户点击面板内的日历日格 / 滚轮 / 今天 / 清除，随后按 Esc
 - **THEN** 面板 SHALL 关闭并取消本次编辑；SHALL NOT 需要先点回输入框
 
-#### Scenario: 提示仅短语触发
+#### Scenario: 无底部提示
 
-- **WHEN** 指针进入「点击外部保存」文字自身区域或该文字获焦
-- **THEN** 整条提示「Esc 取消 · Enter 保存 · 点击外部保存」SHALL 显现；指针进入 footer 其他区域 SHALL NOT 触发；移出该文字区域 SHALL 隐藏
+- **WHEN** 用户打开日期或日期时间面板
+- **THEN** SHALL NOT 渲染底部提示文字
 
 #### Scenario: 输入框不裁切
 
 - **WHEN** 日期时间值区显示 `2026-12-26T18:30`
 - **THEN** 输入框 SHALL 完整显示全部字符（含末尾分钟），SHALL NOT 出现裁切或重叠
 
+#### Scenario: footer 按钮对齐首未列
+
+- **WHEN** 用户查看面板 footer
+- **THEN** 「清除」左缘 SHALL 与月历首列左缘对齐，「今天」右缘 SHALL 与月历末列右缘对齐（容差 ≤2px）
+
+#### Scenario: 面板内容宽
+
+- **WHEN** 用户打开日期面板
+- **THEN** 面板宽度 SHALL 由内容决定：日期面板 = 月历列宽 + 左右内距；日期时间面板 = 月历列宽 + 减半间距 + 时分列宽 + 左右内距；SHALL NOT 为固定 300px
+
+#### Scenario: 日历与滚轮间距减半
+
+- **WHEN** 用户测量日历列与时分滚轮列的间距
+- **THEN** 间距 SHALL 为原 `--dpb-cal-gap` 的一半
+
+#### Scenario: 滚轮底与 footer 底齐
+
+- **WHEN** 用户测量滚轮容器底缘与 footer 按钮底缘
+- **THEN** 两者底缘差 SHALL ≤1px
+
+#### Scenario: 时分循环
+
+> 场景标题沿用旧名以保持条款可追溯；v3 继续保证连续循环。
+
+- **WHEN** 用户从 59 继续滚动到 00，或从 00 反向滚动到 59
+- **THEN** 时分滚轮 SHALL 连续衔接，不出现空白停留
+
+#### Scenario: 提示仅短语触发
+
+> 场景标题沿用旧名以保持条款可追溯；v3 已移除底部提示。
+
+- **WHEN** 用户打开日期或日期时间选择器
+- **THEN** SHALL NOT 渲染底部提示文字
+
 ### Requirement: 选项值稳定哈希配色
 
-单选与多选的值胶囊 SHALL 按值名称稳定哈希着色，复用标签的 10 色板与 `tagColor` 算法：同名同色，增删其他选项 SHALL NOT 改变既有颜色；选项菜单行 SHALL 使用与值胶囊相同的色索引。SHALL NOT 提供手工改色。
+单选与多选的值胶囊 SHALL 按值名称稳定哈希着色，复用标签的 10 色板与 `tagColor` 算法：同名同色，增删其他选项 SHALL NOT 改变既有颜色；选项菜单行 SHALL 使用与值胶囊相同的色索引。**预览态多选 SHALL 渲染同款只读彩色胶囊。** SHALL NOT 提供手工改色。
 
 #### Scenario: 稳定哈希配色
 
@@ -795,4 +911,231 @@ B 精排双列模式下，标签、列表、多选（以及采用 chip 值区的
 
 - **WHEN** 用户查看单选 / 多选的值胶囊或选项菜单
 - **THEN** SHALL NOT 出现手工改色入口
+
+#### Scenario: 预览态多选胶囊同色
+
+- **WHEN** 用户在预览态查看多选值
+- **THEN** 胶囊色索引 SHALL 与编辑态一致
+
+### Requirement: 面板内双击稳定
+
+属性面板内的双击 SHALL NOT 改变文档模式或撤掉属性面板。面板宿主 SHALL 在捕获阶段拦截非输入控件的 `dblclick` 默认行为与选区逃逸；多选 / 标签 / 单选胶囊与值区均在守卫范围内。源码 SHALL 只在源码模式或显式源码入口出现。
+
+#### Scenario: 双击多选 chip 仍停留面板
+
+- **WHEN** 用户在 B 模式双击多选值区的某个胶囊
+- **THEN** 属性面板 SHALL 保持渲染，文档 SHALL 仍处于编辑模式，frontmatter 源码块 SHALL 不可见
+
+#### Scenario: 双击普通值区仍停留面板
+
+- **WHEN** 用户在 B 模式双击文本 / 数字字段的值区
+- **THEN** 属性面板 SHALL 保持渲染，文档 SHALL 仍处于编辑模式
+
+#### Scenario: 源码模式仍可显示源码
+
+- **WHEN** 用户切换到源码模式
+- **THEN** frontmatter 以原始 YAML 文本呈现，面板不渲染
+
+### Requirement: 单选双通道录入
+
+单选字段的值区 SHALL 支持两条录入通道：直接键入并提交（Enter / 失焦），以及点击右侧 ▾ 打开选项菜单选择已有值。键入值 SHALL 写回字符串，SHALL NOT 受选项聚合限制。选项菜单 SHALL 可打开，SHALL NOT 出现「点击值区菜单不出现」的情况。
+
+#### Scenario: 直接键入新值
+
+- **WHEN** 用户在单选值区键入 `新选项` 并按 Enter
+- **THEN** 该字段 SHALL 写回字符串 `新选项`，值胶囊按名哈希着色显示 `新选项`
+
+#### Scenario: 菜单仍可打开并选择
+
+- **WHEN** 用户点击单选值区右侧 ▾
+- **THEN** 选项菜单 SHALL 出现，列出现有选项与底部新增行；点击某选项 SHALL 写回该值
+
+#### Scenario: 失焦提交
+
+- **WHEN** 用户在单选值区键入 `草稿` 后点击面板外
+- **THEN** 该字段 SHALL 写回 `草稿`，一次提交只发生一次
+
+### Requirement: 字段类型注册表（13 项）
+
+字段类型注册表 SHALL 含 12 类 + 列表共 13 项，SHALL NOT 含「复选框」。选择区、类型菜单、设置页模板类型下拉 SHALL 全部由注册表派生，SHALL NOT 保留第二份清单。旧路径级覆盖中的 `checkbox` 读取时 SHALL 归一为 `boolean`；旧 `propTemplates` / `propAliasMap` 值 `checkbox` SHALL 归一为 `boolean`；Rust 白名单 SHALL 仅为向后兼容加载保留 `checkbox`；UI 注册表 SHALL NOT 暴露 `checkbox`。既有 `true` / `false` 值 SHALL 继续按开关展示，SHALL NOT 写回 YAML。
+
+#### Scenario: 注册表项数
+
+- **WHEN** 读取 `PROP_FIELD_TYPES`
+- **THEN** 项数 SHALL 为 13，`checkbox` SHALL 不在清单内
+
+#### Scenario: 旧 checkbox 覆盖归一
+
+- **WHEN** 某文档的路径级类型覆盖含 `checkbox`
+- **THEN** 读取时该字段类型 SHALL 归一为 `boolean`，按开关展示，抛错次数 SHALL 为 0
+
+#### Scenario: 旧布尔值仍按开关展示
+
+- **WHEN** frontmatter 含 `flag: true` 且类型覆盖为 `checkbox`
+- **THEN** 面板 SHALL 显示开关（`◉` / `○`），SHALL NOT 显示方形复选框
+
+#### Scenario: 旧模板 / 别名 checkbox 配置加载
+
+- **WHEN** 旧 `propTemplates` / `propAliasMap` 配置含 `checkbox` 值
+- **THEN** 配置 SHALL 正常加载，字段类型 SHALL 渲染为布尔开关，校验错误数 SHALL 为 0
+
+### Requirement: 文件字段单击录入
+
+文件和媒体字段的值区 SHALL 以单击打开系统文件选择框（空白值区或整行单击），SHALL NOT 需要双击。值区 SHALL NOT 渲染「添加文件」按钮。已有文件 chip 单击 SHALL 打开文件，× SHALL 移除该 chip。
+
+#### Scenario: 单击空白值区打开选择框
+
+- **WHEN** 用户单击文件字段的空白值区
+- **THEN** 系统文件选择框 SHALL 打开（e2e 以 mock 桥断言调用），SHALL NOT 触发双击才打开
+
+#### Scenario: 无添加文件按钮
+
+- **WHEN** 用户查看文件字段的值区
+- **THEN** SHALL NOT 渲染 `.dpb-file-add` 按钮
+
+#### Scenario: 已有 chip 的打开与移除
+
+- **WHEN** 用户单击某个文件 chip 本体
+- **THEN** 该文件 SHALL 被打开；点击 chip 的 × SHALL 从值列表移除该路径
+
+### Requirement: 值输入满格
+
+列表、电话、电子邮件、网址字段在编辑态的输入框宽度 SHALL 等于值列宽（`100%`），SHALL NOT 被 `max-width` 截断。数字、日期、日期时间、布尔编辑器 SHALL 保留内在宽度。
+
+#### Scenario: 四类输入框占满值列
+
+- **WHEN** 用户分别编辑列表 / 电话 / 电子邮件 / 网址字段
+- **THEN** 各输入框计算宽度 SHALL 等于其值列宽（容差 ≤1px）
+
+#### Scenario: 数字保留内在宽度
+
+- **WHEN** 用户编辑数字字段
+- **THEN** 输入框宽度 SHALL 为内在宽度，不占满值列
+
+### Requirement: 胶囊滑出关闭按钮
+
+标签与多选胶囊的关闭按钮默认宽度 SHALL 为 0（不预留占位），胶囊宽度 SHALL 只含文字与既有内距。指针移入胶囊或胶囊获得焦点时关闭按钮 SHALL 展开到可点宽度并把胶囊撑开。标签胶囊 SHALL 保留标签形图标。
+
+#### Scenario: 默认不预留关闭按钮宽度
+
+- **WHEN** 用户查看标签 / 多选胶囊（指针不在其上）
+- **THEN** 关闭按钮计算宽度 SHALL 为 0，胶囊宽度 SHALL 小于悬停态
+
+#### Scenario: 悬停展开关闭按钮
+
+- **WHEN** 用户把指针移入某个标签胶囊
+- **THEN** 该胶囊的关闭按钮宽度 SHALL 展开到 14px，胶囊总宽 SHALL 增大
+
+#### Scenario: 保留标签图标
+
+- **WHEN** 用户查看标签胶囊
+- **THEN** 文字前 SHALL 存在标签形图标
+
+### Requirement: 预览态多选只读胶囊
+
+预览态的多选值 SHALL 渲染为只读彩色胶囊（按值名稳定哈希着色），SHALL NOT 退化为逗号分隔纯文本。只读胶囊 SHALL NOT 带 ×、SHALL NOT 可拖动。空值 SHALL 仍空白。
+
+#### Scenario: 预览态多选为胶囊
+
+- **WHEN** 用户在预览态查看多选字段
+- **THEN** 每个值 SHALL 渲染为 `.dpb-opt-chip.dpb-hash-color` 胶囊，颜色索引与编辑态一致
+
+#### Scenario: 只读胶囊无关闭与拖动
+
+- **WHEN** 用户在预览态查看多选胶囊
+- **THEN** SHALL NOT 渲染 × 按钮，SHALL NOT 响应拖动排序
+
+### Requirement: 字段区末尾落点
+
+字段选择区的「拖入此处添加字段」虚线行 SHALL NOT 渲染。类型拖拽仍 SHALL 支持行间落点与字段区末尾落点；拖到末尾 SHALL 在字段列表末尾插入对应类型的空字段并进入字段名编辑态。
+
+#### Scenario: 无落点虚线行
+
+- **WHEN** 用户展开字段选择区
+- **THEN** SHALL NOT 渲染 `.dpb-drop-slot` 行与「拖入此处添加字段」文案
+
+#### Scenario: 末尾拖入仍新增字段
+
+- **WHEN** 用户把「日期」项拖到字段区末尾释放
+- **THEN** 字段列表末尾 SHALL 出现一个日期类型空字段并进入改名态
+
+### Requirement: 字段类型提示唯一
+
+同一字段类型控件 SHALL 只保留一层 `title` 提示：编辑态为「<类型名>（点击选择类型）」，只读态为「<类型名>」。外层容器 SHALL NOT 叠加第二层 `title`；全局提示层 SHALL NOT 对同一控件重复接管。
+
+#### Scenario: 编辑态提示唯一
+
+- **WHEN** 用户查看编辑态某字段行的类型图标
+- **THEN** 只有可点击按钮带 `title`，外层 `.dpb-b-type` SHALL NOT 带 `title`
+
+#### Scenario: 只读态提示唯一
+
+- **WHEN** 用户查看只读态某字段行的类型图标
+- **THEN** 提示 SHALL 为「<类型名>」，SHALL NOT 出现第二种文案
+
+### Requirement: 数字与附件图标
+
+数字字段的类型图标 SHALL 为语义直白的「123」字形（24×24 viewBox、描边 1.7、≤6 笔画）。文件和媒体字段的类型图标 SHALL 为回形针（`attachment`）概念，与普通文件图标可区分。两图标 SHALL 经 `src/ui/icons.ts` 注册表渲染。
+
+#### Scenario: 数字图标可辨
+
+- **WHEN** 用户查看数字字段的类型图标
+- **THEN** 图标 SHALL 为「123」字形，与 `fieldSelect` / `fieldTags` 等并列可区分
+
+#### Scenario: 附件图标可辨
+
+- **WHEN** 用户查看文件和媒体字段的类型图标
+- **THEN** 图标 SHALL 为回形针形，SHALL NOT 复用 `file` 图标
+
+### Requirement: 标签字段自动键
+
+通过字段选择区或拖入添加「标签」类型时，字段键 SHALL 自动使用 `tags`；`tags` 已被占用时 SHALL 顺延为 `tags-2`、`tags-3`…。添加后 SHALL 直接进入标签行，SHALL NOT 进入 `new-field` 改名态。
+
+#### Scenario: 自动使用 tags
+
+- **WHEN** 用户单击选择区的「标签」项
+- **THEN** 新字段键 SHALL 为 `tags`，字段名为 `tags`，不进入改名态
+
+#### Scenario: 占用顺延
+
+- **WHEN** 文档已存在 `tags` 字段，用户再次添加「标签」类型
+- **THEN** 新字段键 SHALL 为 `tags-2`
+
+### Requirement: 标题不同步与保留文件名
+
+系统 SHALL NOT 自动向 frontmatter 写入 `title` 键。`title` 值为空时，页签名 SHALL 保留当前文件名，SHALL NOT 显示「未命名」。标题与页签名的同步 SHALL 覆盖四条路径：面板提交 `title`、新增标题字段、重命名页签、外部 frontmatter 变化。
+
+#### Scenario: 新建不含 title
+
+- **WHEN** 用户新建文档
+- **THEN** frontmatter SHALL 不含 `title` 键
+
+#### Scenario: 空 title 保留文件名
+
+- **WHEN** 文档存在 `title: ""` 且文件名为 `笔记.md`
+- **THEN** 页签名 SHALL 显示 `笔记.md`，SHALL NOT 显示「未命名」
+
+#### Scenario: 四条路径同步
+
+- **WHEN** 用户分别在面板提交 `title`、新增标题字段、重命名页签、外部改动 frontmatter 的 `title`
+- **THEN** 四种路径后页签名与 `title` 值 SHALL 一致（面板显示主名，页签名保留扩展名）
+
+### Requirement: 托管日期文件元信息唯一来源
+
+托管日期的 `created` SHALL 只取文件 birthtime，`updated` SHALL 只取文件 mtime。birthtime 不可用时面板 SHALL NOT 渲染 `created`，首次保存 SHALL NOT 写 `created`；SHALL NOT 用修改时间冒充创建时间，SHALL NOT 使用打开时间，SHALL NOT 引入 git。
+
+#### Scenario: birthtime 缺失不显示 created
+
+- **WHEN** 文件 birthtime 不可用且 frontmatter 缺 `created`
+- **THEN** footer SHALL NOT 渲染「创建」日期
+
+#### Scenario: birthtime 缺失首存不写 created
+
+- **WHEN** 文件 birthtime 不可用，用户修改正文并保存
+- **THEN** frontmatter SHALL 只补 `updated`，SHALL NOT 写 `created`
+
+#### Scenario: updated 用 mtime
+
+- **WHEN** frontmatter 缺 `updated` 且文件 mtime 可读
+- **THEN** footer 的「修改」日期 SHALL 等于文件 mtime 的 `YYYY-MM-DD`
 

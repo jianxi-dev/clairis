@@ -243,6 +243,41 @@
 - **WHEN** 用户以任意旧配置（`docPropertyVariant: A` 或 `displayStyle: list`）启动应用
 - **THEN** 属性面板 SHALL 以 B 精排双列渲染
 
+#### Scenario: 样式切换
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起该入口已移除。
+
+- **WHEN** 用户在设置中寻找「显示样式」切换项
+- **THEN** SHALL NOT 渲染该切换项，面板始终以 B 精排双列渲染，字段内容与顺序不变
+
+#### Scenario: AB 图标切换并持久化
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起该入口已移除。
+
+- **WHEN** 用户在属性区标题栏寻找 L/T 切换图标
+- **THEN** SHALL NOT 渲染切换图标；旧 `docPropertyVariant` 值仍保留但 SHALL NOT 驱动面板形态
+
+#### Scenario: 窄窗自动胶囊
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起不再自动切换形态。
+
+- **WHEN** 用户从未手动切换形态且窗口宽度小于 720px
+- **THEN** 属性面板仍以 B 精排双列渲染，SHALL NOT 因窄窗自动切换为其他形态
+
+#### Scenario: 手动切换优先于窄窗
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起手动切换入口已移除。
+
+- **WHEN** 用户已有旧的手动形态偏好，随后窗口宽度变化（含跨过 720px）
+- **THEN** 面板保持 B 精排双列，旧偏好 SHALL NOT 改变生效形态
+
+#### Scenario: L/T 图标语义与存储兼容
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起 L/T 仅为历史存储语义。
+
+- **WHEN** 用户查看属性区标题栏或设置区
+- **THEN** SHALL NOT 出现 L/T 切换图标或「显示样式」选项；既有 `docPropertyVariant` 存储值 `A` / `B` 与 `displayStyle` `list` / `dual` SHALL NOT 被迁移或改写，但 SHALL NOT 再驱动生效形态
+
 #### Scenario: 全局新建默认
 
 - **WHEN** 用户把「新建默认显隐」设为隐藏后新建文档
@@ -372,6 +407,14 @@
 - **WHEN** 用户在复选 / 列表 / 标签值区点击进入编辑态并 Enter 确认一项
 - **THEN** 该项 SHALL 提交，输入框 SHALL 保留聚焦并继续弹出已有项菜单供连续录入；Esc / 失焦 / 点击外部 SHALL 退出编辑态并隐藏输入框；非编辑态 SHALL NOT 渲染常驻输入框
 
+
+#### Scenario: 日期面板底部提示悬停显现
+
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起提示已移除。
+
+- **WHEN** 用户打开日期或日期时间选择器
+- **THEN** 底部提示 SHALL NOT 渲染；footer 只保留操作按钮，Esc / Enter / 点击外部保存行为不变
+
 ### Requirement: P-10 A/B 视觉锚点
 
 面板视觉 SHALL 遵守设计系统：面板 SHALL 为**圆角卡片**内联在正文顶端，其宽度 SHALL 对齐正文测量宽度（`--type-measure` 口径），并随窗口宽度收缩；极端窄宽下字段 SHALL 换行而非横向溢出。卡片结构 SHALL 为：标题行（标题 + 标签胶囊 + 「+标签」）、操作行（添加字段 / 模板 / 全选）、字段胶囊区、锁定字段区。**面板固定为 B 精排双列；A 一行条暂不启用**（A 渲染代码保留但无入口）。字段行采用 P-4 的单行胶囊结构（类型图标 | 字段名 | 值 | 叉号）。**右侧按钮顺序**：SHALL 为「添加字段 → 模板 → 全选」；折叠控件 SHALL NOT 位于右侧工具条，添加字段按钮索引 SHALL 为 0；**形态切换按钮 SHALL NOT 渲染**。**footer**：SHALL NOT 渲染「N 个字段」计数，仅保留右对齐的托管日期；托管日期 SHALL 在 footer 内容盒内垂直居中（盒中心差 ≤1px）。**B 精排双列标签列 SHALL 固定为 8 个汉字宽（取 `--dpb-label-width`），名称左对齐、值列左对齐且各行左缘统一；任一名称超过 8 字时 SHALL 显示全名（SHALL NOT 省略），该列按面板内最长实际名称统一加宽，所有值列随之后移**；列间 SHALL NOT 渲染竖向分隔线。**字段名与值字号 SHALL 随正文字号**（⌘+/- 同步变化），**字段值字重 SHALL 为常规（非粗体）**，**面板标题字号 SHALL 固定、不跟随正文字号**。字段值两行截断（超两行隐藏）；**值被截断时 SHALL 以 `title` 属性暴露完整文本**；B 预览态每行渲染静态类型图标并保持列位对齐；底部统计（「N 个字段」）SHALL NOT 渲染。**footer 垂直内距 SHALL 取 design-system §3 间距刻度**；**footer 行高 SHALL 收至 `--dpb-footer-height`**。
@@ -430,6 +473,35 @@
 - **THEN** 值的计算字重为常规（非粗体），字号与字段名一致并随正文字号同步
 
 #### Scenario: 预览计数胶囊
+
+
+#### Scenario: 按钮顺序两态一致
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用，以下按唯一 B 形态验收。
+
+- **WHEN** 用户查看属性面板操作条
+- **THEN** 按钮顺序 SHALL 保持既有语义，不因 A 模式停用而改变
+
+#### Scenario: 新建字段按钮位次
+
+> 场景标题沿用旧名以保持条款可追溯。
+
+- **WHEN** 用户查看操作条的新建字段入口
+- **THEN** 入口位次 SHALL 保持既有语义
+
+#### Scenario: footer 顺序两态一致
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用，以下按唯一 B 形态验收。
+
+- **WHEN** 用户查看面板 footer
+- **THEN** footer 操作顺序 SHALL 保持既有语义
+
+#### Scenario: 形态切换图标语义
+
+> 场景标题沿用旧名以保持条款可追溯；形态切换入口已移除。
+
+- **WHEN** 用户查看标题栏右侧按钮区
+- **THEN** SHALL NOT 渲染 L/T 形态切换图标
 
 - **WHEN** 用户在预览态查看 footer
 - **THEN** 字段计数 SHALL NOT 渲染；托管日期仍右对齐并在 footer 内垂直居中
@@ -517,6 +589,27 @@
 - **WHEN** 用户在编辑态对 footer 的 `created` / `updated` 键入、粘贴或双击
 - **THEN** SHALL NOT 出现文本输入框或日期面板，日期值 SHALL 保持不变
 
+#### Scenario: A 模式 footer 左侧只读日期
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用，统一按 B 形态验收。
+
+- **WHEN** 用户以旧 A 配置启动应用
+- **THEN** A 模式入口 SHALL NOT 渲染，托管日期在 B 形态 footer 右侧只读展示
+
+#### Scenario: B 模式备注行右侧只读日期
+
+> 场景标题沿用旧名以保持条款可追溯。
+
+- **WHEN** 文档含 created / updated
+- **THEN** 托管日期 SHALL 在 B 形态 footer 右侧只读展示，不进入字段行
+
+#### Scenario: footer 两态一致且计数恒显示
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用。
+
+- **WHEN** 用户查看面板 footer
+- **THEN** 托管日期 SHALL 只读展示，字段计数保持既有显隐规则
+
 ### Requirement: AB 形态切换入口与窄窗自适应
 
 属性区 SHALL NOT 提供 AB 形态切换图标；面板固定为 B 精排双列。窄窗自适应条款 SHALL 废止（不再有形态切换）。`docPropertyVariant` 与 `displayStyle` 存储字段 SHALL 保留、旧值 SHALL NOT 迁移。
@@ -530,6 +623,27 @@
 
 - **WHEN** 用户以任意旧配置启动应用
 - **THEN** 面板 SHALL 以 B 形态渲染
+
+#### Scenario: AB 图标位于标题栏右侧
+
+> 场景标题沿用旧名以保持条款可追溯；本 change 已移除该入口。
+
+- **WHEN** 用户查看属性区标题栏右侧按钮区
+- **THEN** SHALL NOT 渲染 AB / L/T 形态切换图标
+
+#### Scenario: 点击 AB 图标切换并持久化
+
+> 场景标题沿用旧名以保持条款可追溯；本 change 已移除该入口。
+
+- **WHEN** 用户寻找形态切换入口
+- **THEN** 面板 SHALL 固定为 B；旧 `docPropertyVariant` 值保留但不驱动形态
+
+#### Scenario: 窄窗自动胶囊且手动优先
+
+> 场景标题沿用旧名以保持条款可追溯；本 change 已停用自动切换。
+
+- **WHEN** 窗口宽度小于 720px 或存在旧手动偏好
+- **THEN** 面板 SHALL 仍固定为 B 精排双列，不再自动切换形态
 
 ### Requirement: 值区整列可点（B 模式）
 
@@ -554,6 +668,13 @@ B 精排双列模式下，标签、列表、多选（以及采用 chip 值区的
 
 - **WHEN** 用户在预览态点击值列空白
 - **THEN** SHALL NOT 进入录入态
+
+#### Scenario: A 模式胶囊内空白可点
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用。
+
+- **WHEN** 用户以旧 A 配置启动应用
+- **THEN** A 模式入口 SHALL NOT 渲染，B 模式值区空白仍可点击进入录入
 
 ### Requirement: 日期时间面板 v2
 
@@ -608,6 +729,20 @@ B 精排双列模式下，标签、列表、多选（以及采用 chip 值区的
 
 - **WHEN** 用户测量滚轮容器底缘与 footer 按钮底缘
 - **THEN** 两者底缘差 SHALL ≤1px
+
+#### Scenario: 时分循环
+
+> 场景标题沿用旧名以保持条款可追溯；v3 继续保证连续循环。
+
+- **WHEN** 用户从 59 继续滚动到 00，或从 00 反向滚动到 59
+- **THEN** 时分滚轮 SHALL 连续衔接，不出现空白停留
+
+#### Scenario: 提示仅短语触发
+
+> 场景标题沿用旧名以保持条款可追溯；v3 已移除底部提示。
+
+- **WHEN** 用户打开日期或日期时间选择器
+- **THEN** SHALL NOT 渲染底部提示文字
 
 ### Requirement: 选项值稳定哈希配色
 
