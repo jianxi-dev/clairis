@@ -10,7 +10,7 @@
       "SPEC_PRESETS": 6
     },
     "src/lib/shortcuts.ts": {
-      "FALLBACK_SHORTCUTS": 62
+      "FALLBACK_SHORTCUTS": 63
     }
   }
 }
