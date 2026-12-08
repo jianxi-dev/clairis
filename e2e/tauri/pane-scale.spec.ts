@@ -1274,9 +1274,11 @@ test.describe("#2043 关爱缩放下的拖拽坐标归一", () => {
     const float = page.locator('[data-testid="search-float"]');
     await expect(float).toBeVisible({ timeout: 5000 });
 
-    // 先拖到超过最小高（240 本地），避免「内容驱动高度 < 最小」时高度被钳制，
-    // 使高度变化不等于拖拽量。宽度起始 300 > 最小 280，不受影响。
-    await dragBy(page, "search-float-resize-se", 0, 200);
+    // 输入关键字使结果区存在：#2075 起空结果（无关键字 / 无命中）拖尺寸不写
+    // sessionHeight、高度保持内容驱动（#2074-3 明确语义），故高度归一断言
+    // 必须在有关键字下验证（#2043 原意即坐标归一，非空结果展开）。
+    await page.locator('[data-testid="search-float-input"]').fill("段落");
+
     const before = await visualBox(float);
     await dragBy(page, "search-float-resize-se", 120, 120);
     const after = await visualBox(float);
@@ -1298,7 +1300,12 @@ test.describe("#2043 关爱缩放下的拖拽坐标归一", () => {
     const float = page.locator('[data-testid="search-float"]');
     await expect(float).toBeVisible({ timeout: 5000 });
 
-    await dragBy(page, "search-float-resize-se", 0, 200);
+    // 同小档：有关键字使结果区存在，高度归一断言才成立（#2075 / #2074-3）。
+    await page.locator('[data-testid="search-float-input"]').fill("段落");
+
+    // 大档内容驱动高度已接近宿主底，直接 +120 会被宿主下缘钳制；先收缩 200
+    // 腾出空间，再验证 +120 的坐标归一（否则测的是钳制不是归一）。
+    await dragBy(page, "search-float-resize-se", 0, -200);
     const before = await visualBox(float);
     await dragBy(page, "search-float-resize-se", 120, 120);
     const after = await visualBox(float);
