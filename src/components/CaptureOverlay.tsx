@@ -538,16 +538,6 @@ export default function CaptureOverlay() {
     itemCount++;
   }
 
-  // Use CSS flex for height calculation instead of JS pixel math
-  // In overlay mode store.overlayHeight is wrong (420 vs actual 100vh)
-  const panelsH = IS_OVERLAY_WINDOW
-    ? 0
-    : store.overlayHeight - TOP_BAR_H - FOOTER_H;
-  const textareaH = IS_OVERLAY_WINDOW
-    ? 0
-    : store.collapsed
-      ? panelsH
-      : Math.max(60, Math.round(panelsH * store.panelRatio) - HANDLE_H / 2);
   // Overlay window: fill entire window, no fixed positioning
   // Main window: position: fixed with stored coordinates
   const containerStyle: React.CSSProperties = IS_OVERLAY_WINDOW

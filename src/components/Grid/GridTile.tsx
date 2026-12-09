@@ -40,22 +40,21 @@ const ROW_SPAN: Record<GridTileSize, string> = {
 };
 
 function GridVideoThumb({ src }: { src: string }) {
-  const [ready, setReady] = useState(false);
+  const [readySrc, setReadySrc] = useState<string | null>(null);
   useEffect(() => {
     if (!isTauriEnv() || !src) return;
     let cancelled = false;
-    setReady(false);
     void invoke("register_media_path", { path: src })
       .catch(() => {})
       .finally(() => {
-        if (!cancelled) setReady(true);
+        if (!cancelled) setReadySrc(src);
       });
     return () => {
       cancelled = true;
     };
   }, [src]);
 
-  const showVideo = isTauriEnv() && !!src && ready;
+  const showVideo = isTauriEnv() && !!src && readySrc === src;
   return (
     <div
       className="relative flex h-full w-full items-center justify-center"

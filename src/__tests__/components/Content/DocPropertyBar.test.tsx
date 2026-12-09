@@ -21,13 +21,14 @@ vi.mock("../../../editors/editorRef", () => ({
   getPanelEditorView: () => editorRefs.activeView,
 }));
 
-import DocPropertyBar, {
+import DocPropertyBar from "../../../components/Content/DocPropertyBar";
+import {
   aDropIndicator,
   chipDragTarget,
   collectFieldOptions,
   type ChipBox,
   type DropRowBox,
-} from "../../../components/Content/DocPropertyBar";
+} from "../../../components/Content/docPropertyBarGeometry";
 import { useDocPropertyPanelStore } from "../../../stores/docPropertyPanel";
 import { useEditorStore } from "../../../stores/editorStore";
 import { useStore } from "../../../stores/index";

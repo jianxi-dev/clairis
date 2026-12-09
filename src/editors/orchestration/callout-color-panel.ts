@@ -229,7 +229,6 @@ export function randomHighlightColors(
 export function resetCalloutColors(
   view: EditorView,
   from: number,
-  to: number,
 ): boolean {
   const range = resolveCalloutRange(view, from);
   if (!range) return false;

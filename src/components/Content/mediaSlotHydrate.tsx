@@ -1,0 +1,73 @@
+/**
+ * MD 内嵌视频占位的水合（从 `previewMedia.tsx` 抽出）。
+ *
+ * `previewMedia.tsx` 含组件（MediaPreviewRegistrar），混出非组件导出会触发
+ * `react-refresh/only-export-components`（fast refresh 要求组件文件只导出组件）。
+ * 逻辑逐字沿用原实现。
+ */
+
+import { createRoot } from "react-dom/client";
+import { mediaUrlToPath } from "../../lib/mediaUrl";
+import { MediaPreviewRegistrar } from "./previewMedia";
+import { FloatingMediaPlayer } from "./FloatingMediaPlayer";
+
+/** 占位解析结果；`mounted` 为真表示已挂载过（StrictMode / 重复 effect 守卫）。 */
+interface SlotSource {
+  filePath: string;
+  mounted: boolean;
+}
+
+/** 读占位上的媒体源；解析不出本地路径（非 Tauri / 远程链接）返回 null。 */
+function readSlotSource(slot: HTMLElement): SlotSource | null {
+  if (slot.dataset.mediaSlotMounted === "true") return null;
+  const filePath = mediaUrlToPath(slot.dataset.mediaSrc ?? "");
+  return filePath ? { filePath, mounted: false } : null;
+}
+
+/** 占位挂载守卫：同一占位只挂一次（重复 createRoot 会撞「React is already rendering」）。 */
+function markSlotMounted(slot: HTMLElement): void {
+  slot.dataset.mediaSlotMounted = "true";
+}
+
+/**
+ * MD 内嵌视频占位：把渲染器出的 `.preview-media-slot` 换成常驻 VideoPlayer 的
+ * 注册容器（embedded=true，#1863）。占位自身留在 DOM 里供 MediaPlayerHost
+ * 内嵌分支定位（`data-media-slot` = 所属格 id）。
+ */
+export function hydratePreviewMediaSlots(root: HTMLElement): void {
+  root
+    .querySelectorAll<HTMLElement>(".preview-media-slot[data-media-src]")
+    .forEach((slot) => {
+      const source = readSlotSource(slot);
+      if (!source) return;
+      const paneId =
+        slot.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? "";
+      if (!paneId) return;
+      slot.dataset.mediaSlot = paneId;
+      markSlotMounted(slot);
+      createRoot(slot).render(
+        <MediaPreviewRegistrar
+          filePath={source.filePath}
+          fileKind="video"
+          embedded
+        />,
+      );
+    });
+}
+
+/**
+ * 浮层内嵌视频占位（#2255）：占位内联 VideoPlayer（embedded），不注册到
+ * MediaPlayerHost（浮层不在格内，宿主定位不到）。
+ */
+export function hydrateFloatingMediaSlot(slot: HTMLElement): void {
+  const source = readSlotSource(slot);
+  if (!source) return;
+  markSlotMounted(slot);
+  // 占位在正文流里只有宽度无高度（未加载时视频无 intrinsic ratio），
+  // 故补 minHeight 并转 positioning context 让播放器铺满自身。
+  slot.style.position = "relative";
+  slot.style.minHeight = "200px";
+  createRoot(slot).render(
+    <FloatingMediaPlayer filePath={source.filePath} />,
+  );
+}

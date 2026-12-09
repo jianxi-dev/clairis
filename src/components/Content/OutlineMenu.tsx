@@ -26,8 +26,6 @@ import {
   type OutlineHeading,
 } from "../../lib/outline";
 import {
-  OUTLINE_DEFAULT_MAX_H,
-  OUTLINE_DEFAULT_W,
   OUTLINE_RESIZE_EDGES,
   resizeOutlineRect,
   resolveOutlineMaxH,

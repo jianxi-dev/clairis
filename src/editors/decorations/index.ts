@@ -44,7 +44,6 @@ import { createQuoteDecorations } from "./quote";
 import {
   createQuoteContainerDecorations,
   findQuoteBlocks,
-  scheduleQuoteFlush,
 } from "./quote-container";
 import { createCodeDecorations } from "./code";
 import { createHrDecorations } from "./hr";
