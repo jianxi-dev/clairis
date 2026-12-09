@@ -6131,7 +6131,7 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
   await expect(tag.locator(".dpb-tag-ico")).toHaveCount(1);
   expect(
     await tag.evaluate((el) => getComputedStyle(el).borderRadius),
-  ).toBe("8px");
+  ).toBe("999px");
   await dpbRecord(page, "2297", "00-tag-default");
   await tag.hover();
   await expect.poll(async () => Number(await xWidth()), { timeout: 2000 }).toBe(
@@ -6153,14 +6153,22 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
     .locator('[data-key="choice"] .dpb-opt-chip')
     .first();
   const chipX = chip.locator(".dpb-chip-x");
-  expect(
-    Number(
-      (await chipX.evaluate((el) => getComputedStyle(el).width)).replace(
-        "px",
-        "",
-      ),
-    ),
-  ).toBe(0);
+  // 打开新文档后鼠标仍停在旧位置，可能正落在放大后的 chip 上；叉号宽度带
+  // 0.12s 过渡，直接读会读到中间值。先把指针移开并等过渡归零再测默认态。
+  await page.mouse.move(4, 4);
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  await expect
+    .poll(
+      async () =>
+        Number(
+          (await chipX.evaluate((el) => getComputedStyle(el).width)).replace(
+            "px",
+            "",
+          ),
+        ),
+      { timeout: 2000 },
+    )
+    .toBe(0);
   const chipBefore = (await chip.boundingBox())!.width;
   await chip.hover();
   await expect
@@ -6178,7 +6186,7 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
   expect((await chip.boundingBox())!.width).toBeGreaterThan(chipBefore);
   expect(
     await chip.evaluate((el) => getComputedStyle(el).borderRadius),
-  ).toBe("8px");
+  ).toBe("999px");
   await dpbRecord(page, "2297", "02-multi-hover-expand");
 
   await panel(page, "B").locator('[data-testid="dpb-add-field"]').click();
@@ -6187,10 +6195,157 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
     .first();
   expect(
     await pickerItem.evaluate((el) => getComputedStyle(el).borderRadius),
-  ).toBe("8px");
+  ).toBe("999px");
   const pickerH = (await pickerItem.boundingBox())!.height;
   expect(pickerH).toBeLessThanOrEqual(28);
   await dpbRecord(page, "2297", "03-picker-radius-height");
+});
+
+test("#2333 胶囊视觉统一：同圆角 / 同字号 / 关闭钮悬停显现 / 附件居中", async ({
+  page,
+}) => {
+  const doc = `---
+title: 胶囊统一
+tags:
+  - 甲
+related:
+  - "[[设计说明.md]]"
+choice:
+  - 乙
+attachments:
+  - a.pdf
+---
+
+# 正文
+`;
+  const path = "/Users/test/2333-unify.md";
+  await page.evaluate((p) => {
+    localStorage.setItem(
+      "doc-field-types:" + p,
+      JSON.stringify({
+        related: "array",
+        choice: "multiselect",
+        attachments: "file",
+      }),
+    );
+  }, path);
+  await openDoc(page, doc, path);
+  await setMode(page, "edit");
+
+  // 圆角一致：picker / tag / link / opt / file 同为 --radius-full（999px）。
+  await panel(page, "B").locator('[data-testid="dpb-add-field"]').click();
+  const pickerItem = page.locator('[data-testid="dpb-palette-item"]').first();
+  const radii = [
+    await pickerItem.evaluate((el) => getComputedStyle(el).borderRadius),
+    await panel(page, "B")
+      .locator('[data-key="tags"] .dpb-tag')
+      .first()
+      .evaluate((el) => getComputedStyle(el).borderRadius),
+    await panel(page, "B")
+      .locator('[data-key="related"] .dpb-link-chip')
+      .first()
+      .evaluate((el) => getComputedStyle(el).borderRadius),
+    await panel(page, "B")
+      .locator('[data-key="choice"] .dpb-opt-chip')
+      .first()
+      .evaluate((el) => getComputedStyle(el).borderRadius),
+    await panel(page, "B")
+      .locator('[data-key="attachments"] .dpb-file-chip')
+      .first()
+      .evaluate((el) => getComputedStyle(el).borderRadius),
+  ];
+  for (const r of radii) {
+    expect(r).toBe("999px");
+  }
+
+  // 字号一致：胶囊内文字 = 字段行字号。
+  const rowFont = await panel(page, "B")
+    .locator('[data-key="tags"]')
+    .evaluate((el) => getComputedStyle(el).fontSize);
+  const chipFonts = [
+    await panel(page, "B")
+      .locator('[data-key="tags"] .dpb-tag')
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontSize),
+    await panel(page, "B")
+      .locator('[data-key="related"] .dpb-link-chip')
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontSize),
+    await panel(page, "B")
+      .locator('[data-key="choice"] .dpb-opt-chip')
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontSize),
+    await panel(page, "B")
+      .locator('[data-key="attachments"] .dpb-file-chip')
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontSize),
+  ];
+  const pickerFont = await pickerItem.evaluate(
+    (el) => getComputedStyle(el).fontSize,
+  );
+  for (const f of [...chipFonts, pickerFont]) {
+    expect(f).toBe(rowFont);
+  }
+
+  // 关闭钮统一：link / file 叉号默认 0 宽，hover 父级后 14px。
+  for (const key of ["related", "attachments"]) {
+    const chip = panel(page, "B")
+      .locator(`[data-key="${key}"]`)
+      .locator(".dpb-link-chip, .dpb-file-chip")
+      .first();
+    const x = chip.locator(".dpb-chip-x");
+    expect(
+      Number(
+        (await x.evaluate((el) => getComputedStyle(el).width)).replace(
+          "px",
+          "",
+        ),
+      ),
+    ).toBe(0);
+    await chip.hover();
+    await expect
+      .poll(
+        async () =>
+          Number(
+            (await x.evaluate((el) => getComputedStyle(el).width)).replace(
+              "px",
+              "",
+            ),
+          ),
+        { timeout: 2000 },
+      )
+      .toBe(14);
+  }
+
+  // 附件内容居中：先移开指针让叉号收回到 0 宽，再量真实内容盒左右内距。
+  await page.mouse.move(4, 4);
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  const fileChip = panel(page, "B")
+    .locator('[data-key="attachments"] .dpb-file-chip')
+    .first();
+  const fileX = fileChip.locator(".dpb-chip-x");
+  await expect
+    .poll(
+      async () =>
+        Number(
+          (await fileX.evaluate((el) => getComputedStyle(el).width)).replace(
+            "px",
+            "",
+          ),
+        ),
+      { timeout: 2000 },
+    )
+    .toBe(0);
+  const fileBox = (await fileChip.boundingBox())!;
+  const fileMainBox = (await fileChip
+    .locator(".dpb-file-chip-main")
+    .boundingBox())!;
+  const insetLeft = fileMainBox.x - fileBox.x;
+  const insetRight =
+    fileBox.x + fileBox.width - (fileMainBox.x + fileMainBox.width);
+  expect(Math.abs(insetLeft - insetRight)).toBeLessThanOrEqual(1.5);
+
+  await dpbRecord(page, "2333", "01-chip-unify");
 });
 
 test("#2301 birthtime 不可用：不显示 created，首存不写 created，updated 用 mtime", async ({

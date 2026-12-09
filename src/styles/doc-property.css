@@ -94,8 +94,8 @@
   border: 1px solid var(--dpb-tag-bd, var(--app-border));
   background: var(--dpb-tag-bg, var(--app-sunken));
   color: var(--dpb-tag-fg, var(--app-text-2));
-  border-radius: var(--radius-8);
-  font-size: 11px;
+  border-radius: var(--radius-full);
+  font-size: 1em;
   padding: 1px 8px;
   white-space: nowrap;
 }
@@ -501,7 +501,13 @@
   transition: opacity 0.12s;
 }
 
-.dpb-tag > .dpb-tag-x {
+/* 带关闭钮的值胶囊（标签 / 链接 / 文件 / 选项）统一占位策略：默认 0 宽、
+   不占独立宽度、不可见；父级 hover / focus-within 或按钮 focus-visible 时
+   展开到 14px。共享同一选择器组，避免逐类型复制四份。 */
+.dpb-tag > .dpb-tag-x,
+.dpb-link-chip > .dpb-chip-x,
+.dpb-file-chip > .dpb-chip-x,
+.dpb-opt-chip > .dpb-chip-x {
   width: 0;
   margin-left: calc(-1 * var(--space-4));
   opacity: 0;
@@ -514,7 +520,16 @@
 
 .dpb-tag:hover > .dpb-tag-x,
 .dpb-tag:focus-within > .dpb-tag-x,
-.dpb-tag > .dpb-tag-x:focus-visible {
+.dpb-tag > .dpb-tag-x:focus-visible,
+.dpb-link-chip:hover > .dpb-chip-x,
+.dpb-link-chip:focus-within > .dpb-chip-x,
+.dpb-link-chip > .dpb-chip-x:focus-visible,
+.dpb-file-chip:hover > .dpb-chip-x,
+.dpb-file-chip:focus-within > .dpb-chip-x,
+.dpb-file-chip > .dpb-chip-x:focus-visible,
+.dpb-opt-chip:hover > .dpb-chip-x,
+.dpb-opt-chip:focus-within > .dpb-chip-x,
+.dpb-opt-chip > .dpb-chip-x:focus-visible {
   width: 14px;
   margin-left: 0;
   opacity: 1;
@@ -1334,13 +1349,13 @@
 .dpb-link-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: var(--space-4);
   border: 1px solid var(--app-border);
   background: var(--app-sunken);
   color: var(--app-text-2);
   border-radius: var(--radius-full);
-  font-size: 11px;
-  padding: 2px var(--space-4) 2px 9px;
+  font-size: 1em;
+  padding: 1px 8px;
   white-space: nowrap;
 }
 
@@ -1348,13 +1363,13 @@
 .dpb-select-value {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-4);
   border: 1px solid var(--app-border);
   background: var(--app-sunken);
   color: var(--app-text-2);
-  border-radius: var(--radius-8);
-  font-size: 11px;
-  padding: 1px 6px 1px 8px;
+  border-radius: var(--radius-full);
+  font-size: 1em;
+  padding: 1px 8px;
   white-space: nowrap;
 }
 
@@ -1389,24 +1404,6 @@
   cursor: pointer;
 }
 
-.dpb-opt-chip > .dpb-chip-x {
-  width: 0;
-  margin-left: -2px;
-  opacity: 0;
-  overflow: hidden;
-  transition:
-    width 0.12s,
-    margin-left 0.12s,
-    opacity 0.12s;
-}
-
-.dpb-opt-chip:hover > .dpb-chip-x,
-.dpb-opt-chip:focus-within > .dpb-chip-x {
-  width: 14px;
-  margin-left: 0;
-  opacity: 1;
-}
-
 .dpb-chip-x:hover,
 .dpb-tag-x:hover {
   color: var(--app-accent);
@@ -1425,26 +1422,26 @@
 .dpb-file-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.27em;
+  gap: var(--space-4);
   min-width: 0;
   border: thin solid var(--app-border);
   background: var(--app-sunken);
   color: var(--app-text-2);
   border-radius: var(--radius-full);
-  padding: 0.18em var(--space-4) 0.18em 0.82em;
+  padding: 1px 8px;
 }
 
 .dpb-file-chip-main {
   display: inline-flex;
   align-items: center;
-  gap: 0.27em;
+  gap: var(--space-4);
   min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.72em;
+  font-size: inherit;
   line-height: 1;
   cursor: pointer;
   border-radius: var(--radius-full);
@@ -1802,7 +1799,7 @@
   gap: var(--space-4);
   padding: 1px 8px;
   border: thin solid var(--app-border);
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-full);
   background: var(--app-surface);
   color: var(--app-text-2);
   font: inherit;
@@ -1827,7 +1824,6 @@
   flex: 0 0 auto;
   color: var(--app-text-3);
 }
-
 
 .dpb-drag-ghost {
   position: fixed;
