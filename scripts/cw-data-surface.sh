@@ -28,6 +28,10 @@
 # =============================================================================
 set -euo pipefail
 
+# BWK awk（macOS 自带）在 UTF-8 locale 下把不同汉字判为相等（按 collation 比较），
+# 落点列比对会失真、全部误判「缺落点行」；统一用字节语义（本脚本比较全是精确字面量）。
+export LC_ALL=C
+
 EXIT_OK=0
 EXIT_VIOLATION=1
 EXIT_ENV=3
@@ -152,7 +156,7 @@ extract_rows() {
       }
       if (line ~ /^#+[ \t]/) exit
       if (line ~ /^[ \t]*\|/) {
-        n = split(line, a, "|")
+        n = split(line, a, "[|]")
         if (n < 6) next
         c1 = clean(a[2]); c2 = clean(a[3]); c3 = clean(a[4]); c4 = clean(a[5])
         if (c1 == "" || c1 ~ /^-+$/) next

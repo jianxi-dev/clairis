@@ -32,4 +32,4 @@
 
 ## 7. 收尾验证
 
-- [ ] 7.1 全量 tsc / 单测 / e2e / conformance / data-surface 机检通过；用户可见结果：本批可安全交付。
+- [x] 7.1 全量 tsc / 单测 / e2e / conformance / data-surface 机检通过；用户可见结果：本批可安全交付。

@@ -1,0 +1,137 @@
+{
+  "change": "doc-property-feedback-1209",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "字段胶囊视觉统一",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "类型胶囊与值胶囊圆角相同",
+          "kind": "exact",
+          "assert": "两者计算样式 border-radius 相等",
+          "source": "design-system:§7.6"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "带关闭钮值胶囊悬停才显现关闭钮",
+          "kind": "state-machine",
+          "assert": "未悬停关闭钮不占独立宽度，悬停后可见",
+          "source": "e2e:doc-property-panel.spec.ts#capsule"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "日期时间面板 v4",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "时分滚轮高度不随关爱缩放变化",
+          "kind": "exact",
+          "assert": "小 / 中 / 大档高度差为 0px",
+          "source": "e2e:doc-property-panel.spec.ts#datetime-wheel"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "59→00 与 00→59 连续循环",
+          "kind": "state-machine",
+          "assert": "端点衔接无空白项",
+          "source": "e2e:doc-property-panel.spec.ts#datetime-loop"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "日期输入字号一致",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "输入态字号与显示态一致",
+          "kind": "exact",
+          "assert": "font-size 差 ≤ 0.1px",
+          "source": "e2e:doc-property-panel.spec.ts#2335"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "数字字段图标可辨识",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "数字字段图标渲染 123 字形",
+          "kind": "exact",
+          "assert": "图标 path 等于 ICONS.fieldNumber",
+          "source": "src/ui/icons.ts#fieldNumber"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "列表文档链接显示态",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "编辑态胶囊只显示文档名",
+          "kind": "exact",
+          "assert": "文本为 设计说明.md，不含 `[[`",
+          "source": "e2e:doc-property-panel.spec.ts#2336"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "存储保留链接语法",
+          "kind": "exact",
+          "assert": "源码含 `[[设计说明.md]]`",
+          "source": "e2e:doc-property-panel.spec.ts#2336"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "多选点击稳定",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "单击 / 双击多选不切源码",
+          "kind": "state-machine",
+          "assert": "面板保持可见，cm-content 不含 choice:",
+          "source": "e2e:doc-property-panel.spec.ts#2337"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "字段类型覆盖持久化",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "改路径后多选类型保持",
+          "kind": "state-machine",
+          "assert": ".dpb-opt-chip 计数 2 且 .dpb-link-chip 计数 0",
+          "source": "e2e:doc-property-panel.spec.ts#2337"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "单选新增入口收敛",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "新增选择区无单选",
+          "kind": "exact",
+          "assert": "调色板项 12 且无 data-type=select",
+          "source": "e2e:doc-property-panel.spec.ts#2338"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "存量单选字段仍可展示与编辑",
+          "kind": "state-machine",
+          "assert": "行类型 title 含 单选，可进入输入",
+          "source": "e2e:doc-property-panel.spec.ts#2338"
+        }
+      ]
+    }
+  ]
+}
