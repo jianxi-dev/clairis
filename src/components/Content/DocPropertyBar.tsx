@@ -743,68 +743,84 @@ interface TimeWheelProps {
 function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
   const scrollRef = useRef<HTMLSpanElement>(null);
   const valueRef = useRef(value);
-  const lastValueRef = useRef(value);
+  const lastPropRef = useRef(value);
+  const localCommitRef = useRef<number | null>(null);
   const suppressRef = useRef(false);
   const scrollTimer = useRef<number | null>(null);
+  const suppressTimer = useRef<number | null>(null);
+
+  const span = max + 1;
+  // 整段重复 5 份，滚动停在中间那份；越过相邻份时按周期平移 scrollTop，
+  // 视觉内容完全一致所以无跳变，且内容无伪元素垫高处，首尾也不出现空白带。
+  const copies = 5;
+  const middle = 2;
+
+  const beginSuppress = useCallback(() => {
+    suppressRef.current = true;
+    if (suppressTimer.current !== null) window.clearTimeout(suppressTimer.current);
+    suppressTimer.current = window.setTimeout(() => {
+      suppressRef.current = false;
+      suppressTimer.current = null;
+    }, 80);
+  }, []);
+
+  const centerIndex = useCallback((index: number) => {
+    const el = scrollRef.current;
+    if (!el || el.clientHeight === 0) return;
+    const items = el.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]");
+    const item = items[index];
+    if (!item) return;
+    const top = item.offsetTop - (el.clientHeight - item.offsetHeight) / 2;
+    beginSuppress();
+    el.scrollTo({ top: Math.max(0, top), behavior: "auto" });
+  }, [beginSuppress]);
+
+  const alignValue = useCallback(
+    (next: number) => centerIndex(middle * span + next),
+    [centerIndex, middle, span],
+  );
+
+  const push = useCallback(
+    (next: number) => {
+      if (scrollTimer.current !== null) {
+        window.clearTimeout(scrollTimer.current);
+        scrollTimer.current = null;
+      }
+      if (next === valueRef.current) {
+        alignValue(next);
+        return;
+      }
+      localCommitRef.current = next;
+      alignValue(next);
+      onChange(next);
+    },
+    [alignValue, onChange],
+  );
 
   useEffect(
     () => () => {
-      if (scrollTimer.current !== null)
-        window.clearTimeout(scrollTimer.current);
+      if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current);
+      if (suppressTimer.current !== null) window.clearTimeout(suppressTimer.current);
     },
     [],
   );
 
-  const span = max + 1;
-  // 首/末各垫 6 项真实值，端点回绕时上下仍是连续数字，滚动过程无空白带。
-  const pad = Math.min(6, span);
-  const alignTo = useCallback(
-    (next: number) => {
-      if (scrollTimer.current !== null) {
-        window.clearTimeout(scrollTimer.current);
-        scrollTimer.current = null;
-      }
-      const el = scrollRef.current;
-      if (!el || el.clientHeight === 0) return;
-      const item = el.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]")[
-        pad + next
-      ];
-      if (!item) return;
-      const top = item.offsetTop - (el.clientHeight - item.offsetHeight) / 2;
-      suppressRef.current = true;
-      el.scrollTo({ top: Math.max(0, top), behavior: "auto" });
-      window.setTimeout(() => {
-        suppressRef.current = false;
-      }, 80);
-    },
-    [pad],
-  );
-
   useEffect(() => {
-    const raf = requestAnimationFrame(() => alignTo(valueRef.current));
+    const raf = requestAnimationFrame(() => alignValue(valueRef.current));
     return () => cancelAnimationFrame(raf);
-  }, [alignTo]);
+  }, [alignValue]);
 
   useEffect(() => {
     valueRef.current = value;
-    if (lastValueRef.current === value) return;
-    lastValueRef.current = value;
-    // 只拦 onScroll 的程序化滚动事件；新值本身必须对齐。
-    // 旧实现这里 return 会让 0→23 这类快速回绕停在旧滚动位置，随后
-    // 90ms 防抖用旧 scrollTop 把值改回 0（#2189）。
-    alignTo(value);
-  }, [value, alignTo]);
-
-  const emit = useCallback(
-    (next: number) => {
-      if (scrollTimer.current !== null) {
-        window.clearTimeout(scrollTimer.current);
-        scrollTimer.current = null;
-      }
-      onChange(next);
-    },
-    [onChange],
-  );
+    if (lastPropRef.current === value) return;
+    lastPropRef.current = value;
+    // 自己发起的滚动 / 点击 / 键盘已就位，跳过二次对齐以免 23↔00 回绕时跳动。
+    if (localCommitRef.current === value) {
+      localCommitRef.current = null;
+      return;
+    }
+    alignValue(value);
+  }, [value, alignValue]);
 
   const commitNearest = useCallback(() => {
     if (suppressRef.current) return;
@@ -815,7 +831,7 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
     );
     if (items.length === 0) return;
     const center = el.scrollTop + el.clientHeight / 2;
-    let best = valueRef.current;
+    let best = 0;
     let bestDist = Number.POSITIVE_INFINITY;
     items.forEach((item, index) => {
       const mid = item.offsetTop + item.offsetHeight / 2;
@@ -825,15 +841,20 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
         best = index;
       }
     });
-    let next: number;
-    if (best < pad) next = span - pad + best;
-    else if (best < pad + span) next = best - pad;
-    else next = best - (pad + span);
+    const copy = Math.floor(best / span);
+    if (copy !== middle) {
+      const target = best + (middle - copy) * span;
+      const delta = items[target].offsetTop - items[best].offsetTop;
+      best = target;
+      beginSuppress();
+      el.scrollTop += delta;
+    }
+    const next = best % span;
     if (next !== valueRef.current) {
-      lastValueRef.current = next;
+      localCommitRef.current = next;
       onChange(next);
     }
-  }, [onChange, pad, span]);
+  }, [beginSuppress, middle, onChange, span]);
 
   return (
     <span
@@ -845,6 +866,17 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
       tabIndex={0}
       onScroll={() => {
         if (suppressRef.current) return;
+        const el = scrollRef.current;
+        if (!el) return;
+        // 触到物理首尾时立即回中段，避免停在滚不动的位置；回中后同一手势
+        // 可继续滚到下一份，不会出现空白或“无法循环”。
+        if (
+          el.scrollTop <= 1 ||
+          el.scrollTop >= el.scrollHeight - el.clientHeight - 1
+        ) {
+          alignValue(valueRef.current);
+          return;
+        }
         if (scrollTimer.current !== null)
           window.clearTimeout(scrollTimer.current);
         scrollTimer.current = window.setTimeout(() => {
@@ -855,20 +887,17 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
       onKeyDown={(e) => {
         if (e.key === "ArrowDown" || e.key === "ArrowRight") {
           e.preventDefault();
-          emit(wrapStep(value + 1, max));
+          push(wrapStep(value + 1, max));
         } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
           e.preventDefault();
-          emit(wrapStep(value - 1, max));
+          push(wrapStep(value - 1, max));
         }
       }}
     >
-      {Array.from({ length: pad + span + pad }, (_, index) => {
-        const primary = index >= pad && index < pad + span;
-        const i = primary
-          ? index - pad
-          : index < pad
-            ? span - pad + index
-            : index - (pad + span);
+      {Array.from({ length: span * copies }, (_, index) => {
+        const i = index % span;
+        const primary = Math.floor(index / span) === middle;
+        const selected = primary && i === value;
         return (
           <button
             key={index}
@@ -877,11 +906,9 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
             data-dpb-wheel-item=""
             data-testid={primary ? `${testId}-item` : undefined}
             data-value={pad2(i)}
-            className={`dpb-dt-wheel-item${
-              primary && i === value ? " dpb-dt-wheel-sel" : ""
-            }`}
-            aria-selected={primary && i === value}
-            onClick={() => emit(i)}
+            className={`dpb-dt-wheel-item${selected ? " dpb-dt-wheel-sel" : ""}`}
+            aria-selected={selected}
+            onClick={() => push(i)}
           >
             {pad2(i)}
           </button>
@@ -992,7 +1019,10 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
     if (!editing) return;
     const el = calRef.current;
     if (!el) return;
-    const update = () => setWheelH(el.getBoundingClientRect().height);
+    // 用布局高度（offsetHeight）而非 getBoundingClientRect：面板在关爱缩放下
+    // 由父级 CSS scale 缩放，rect 返回的是已缩放高度，写进 px token 会被再缩放
+    // 一次（#2334 大档滚轮远长于日历）。offsetHeight 不受 scale 影响。
+    const update = () => setWheelH(el.offsetHeight);
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);

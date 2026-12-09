@@ -893,8 +893,10 @@
 
 .dpb-dt-main {
   display: flex;
-  align-items: stretch;
-  gap: calc(var(--dpb-cal-gap) / 2);
+  /* 不能用 stretch：滚轮高度由 JS 按日历列测量写回，stretch 会让日历列反过来
+     被滚轮撑高，测量值每帧递增（#2334 关爱缩放下高度指数级放大）。 */
+  align-items: flex-start;
+  gap: var(--dpb-cal-gap);
 }
 
 .dpb-dt-cal-col {
@@ -1042,14 +1044,6 @@
 
 .dpb-dt-wheel::-webkit-scrollbar {
   display: none;
-}
-
-.dpb-dt-wheel::before,
-.dpb-dt-wheel::after {
-  content: "";
-  display: block;
-  /* 7 行视口需 3 行垫高，首/末项才能滚到正中；2 行会让 23/59 端点偏心一行。 */
-  height: calc(var(--dpb-cal-cell, 32px) * 3);
 }
 
 .dpb-dt-wheel:focus-visible {
