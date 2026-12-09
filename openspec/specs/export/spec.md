@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change export-html. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: EX-1 单文件离线产物
 
 导出的 HTML SHALL 是单文件：样式内联、不引用 CDN 或外部脚本；可读到的相对路径图片 SHALL 内联为 data URL；读不到的图片 SHALL 保留原引用并在结果中报告数量；文档中的 mermaid 图块 SHALL 以 `<svg>` 内联进产物，SHALL NOT 只保留源码文本。
@@ -86,6 +88,8 @@ TBD - created by archiving change export-html. Update Purpose after archive.
 
 应用 SHALL 提供 Markdown 打印入口，位于文件右键菜单「导出」正下方的独立菜单项；导出二级项 SHALL NOT 含打印。打印 SHALL 始终按 Markdown 预览态输出：调用系统打印对话框前 SHALL 以同一 Markdown 渲染管线构造打印专用视图并完成 mermaid 绘制，打印内容 SHALL 与屏幕预览一致，SHALL NOT 输出编辑器源码或源码态文本。打印版式 SHALL 为 A4 纵向、页边距 10mm、无页眉页脚；SHALL 隐藏应用外壳、页签、工具条与浮层。代码块、引用块、表格、图片与 mermaid 图 SHALL 避免跨页断裂，一级标题 SHALL 另起一页。打印结束后 SHALL 移除打印视图并恢复打印前的编辑/预览模式与滚动位置。
 
+打印产物 SHALL 内容完整：打印视图中的全部内容 SHALL 出现在输出产物中，SHALL NOT 出现中段或尾部截断——一切会裁剪或抑制分页的容器（代码块 `overflow`、`contain`、父链高度、`break-inside` 冲突）SHALL 在打印媒体下放开；分页约束 SHALL NOT 导致内容被裁掉而非移入下一页。同名行内公式等内容 SHALL NOT 被重复渲染。
+
 #### Scenario: 打印入口可用
 
 - **WHEN** 用户在文件右键菜单点击「打印」
@@ -121,3 +125,12 @@ TBD - created by archiving change export-html. Update Purpose after archive.
 - **WHEN** 打印流程结束
 - **THEN** 打印专用视图 SHALL 被移除，格模式与滚动位置 SHALL 与打印前一致
 
+#### Scenario: 打印产物尾部内容完整
+
+- **WHEN** 用户打印含 mermaid、代码块、引用块与高亮块的文档并经系统打印栈存为 PDF
+- **THEN** 输出 PDF 的文本 SHALL 含 mermaid 之后的全部小节（含代码块内容、引用块与高亮块文案），SHALL NOT 在 mermaid 处终止
+
+#### Scenario: 打印产物无重复公式
+
+- **WHEN** 源文档含两行内容相同的行内公式并打印
+- **THEN** 输出产物中该公式出现次数 SHALL 等于源出现次数

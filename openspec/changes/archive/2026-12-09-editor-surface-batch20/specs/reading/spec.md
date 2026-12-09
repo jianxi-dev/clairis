@@ -49,6 +49,16 @@ Markdown 预览/编辑态与 HTML 预览中嵌入的视频 SHALL 正常显示并
 - **WHEN** 用户查看内嵌视频控件
 - **THEN** 音量滑块 thumb 的宽度 SHALL 大于 0，且与轨道颜色有可见对比
 
+#### Scenario: 未播放显示首帧
+
+- **WHEN** 用户打开含视频链接的文档且视频尚未播放
+- **THEN** 视频块 SHALL 显示首帧画面（poster 或取帧），SHALL NOT 为黑屏
+
+#### Scenario: 编辑态与容器同引擎
+
+- **WHEN** 用户在编辑模式查看顶层视频块、标注 / 表格 / 分栏内的视频
+- **THEN** 这些视频 SHALL 显示与预览态同一 ArtPlayer 控制条，SHALL NOT 出现原生 `<video>` 控件
+
 #### Scenario: 默认宽度为页面三分之二
 
 - **WHEN** 用户在编辑态或预览态查看嵌入视频

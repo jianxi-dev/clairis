@@ -8,7 +8,9 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 - 需求基线：`docs/CORE-REQUIREMENTS-clairis.md` §二 阶段矩阵（Phase M：打开文件、拖拽打开、新建文档、自动保存 2s debounce；Phase R：全部文件视图）、§三 快捷键体系（Cmd+O / Cmd+N）；`docs/MVP-需求跟踪表.md` 模块 C（C-1 至 C-5 均标 ✅）
 - C-5 批准设计（全部文件视图）：`docs/design/approved/navigation/spec.md` §3.2（经由统一文件面板呈现，面板整体规格见 navigation 域 B-3）
+
 ## Requirements
+
 ### Requirement: C-1 打开文件
 
 ⌘O / 点击打开文件 SHALL 弹出系统文件选择器，过滤器 SHALL 至少包含：文档（含 `md`、`html`、`txt`、`sh`、`bash`、`zsh`、`py`、`json`、`css` 等文本/脚本）、图片（含 `png`、`jpg`、`heif`、`heic`、`svg`、`webp`、`avif`）、视频、音频（含 `mp3`、`wav`、`m4a`、`flac`、`ogg`、`aac`）、PDF。选中的脚本 SHALL 以源码打开；HEIF/HEIC SHALL 进入图片预览；音频 SHALL 进入音频播放器。
@@ -457,7 +459,7 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 ### Requirement: 导出菜单顺序与 PDF 导出
 
-系统 SHALL 按 word、mdpkg、图片、pdf、html、zip 的顺序渲染导出菜单，并提供 PDF 导出（复用 md-bundle 能力）。
+系统 SHALL 按 word、mdpkg、图片、pdf、html、zip 的顺序渲染导出菜单，并提供 PDF 导出（复用 md-bundle 能力）。应用内 PDF 导出 SHALL 保证单页产物内容完整：栅格化前 SHALL 等待内容（含图片）完成解码并按真实高度量高；画布高度 SHALL 按缩放系数折算为设备像素后再与上限比较；超出上限时 SHALL 显式拒绝并给出可读错误，SHALL NOT 产出被裁切或残缺的图。
 
 页签右键「导出」子菜单 SHALL 默认向**右**展开；当子菜单右缘触及视口右边界时 SHALL 翻转向左展开，SHALL NOT 被窗口裁切。翻转判据 SHALL 复用既有浮层裁剪逻辑，SHALL NOT 新写一套。
 
@@ -475,6 +477,16 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 - **WHEN** 用户把窗口收窄到子菜单右侧空间不足后点击「导出」
 - **THEN** 子菜单 SHALL 出现在导出项的左侧，完整可见，右缘越出视口像素为 0
+
+#### Scenario: 单页导出内容完整
+
+- **WHEN** 用户导出含图片的长文档为 PDF
+- **THEN** 产物 SHALL 在单页内包含文档全部内容（含图片之后的文本），SHALL NOT 在未解码图片之后被裁断
+
+#### Scenario: 超长文档显式拒绝
+
+- **WHEN** 文档高度按缩放折算后超出画布上限
+- **THEN** 导出 SHALL 显式拒绝并提示，SHALL NOT 产出残缺图
 
 ### Requirement: 播放列表交互与添加文件（反馈修正批）
 
@@ -563,4 +575,3 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 - **WHEN** 应用处于深色主题
 - **THEN** 无论媒体主题为固定暗色还是跟随，播放器表面 SHALL 均为暗色，SHALL NOT 出现浅色残留
-
