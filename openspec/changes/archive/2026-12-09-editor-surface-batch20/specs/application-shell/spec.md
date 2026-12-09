@@ -14,6 +14,16 @@
 - **WHEN** 窗口已处于全屏状态时用户再次双击页签栏空白区域
 - **THEN** 窗口 SHALL 退出全屏（`isFullscreen()` 变为 `false`）
 
+#### Scenario: 双击不被窗口拖动夺走
+
+- **WHEN** 用户在页签条空白处双击，两记按下之间的位移不超过 4px
+- **THEN** 窗口全屏状态 SHALL 完成一次切换，且 SHALL NOT 发生窗口拖动
+
+#### Scenario: 超过阈值不触发全屏
+
+- **WHEN** 用户在页签条空白处按下后位移超过 4px 再松开
+- **THEN** 窗口位置 SHALL 改变（窗口拖动），且窗口全屏状态 SHALL NOT 变化
+
 ## REMOVED Requirements
 
 ### Requirement: 页签栏空白双击新建文档

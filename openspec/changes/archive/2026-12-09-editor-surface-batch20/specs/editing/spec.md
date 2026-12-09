@@ -72,6 +72,11 @@ Markdown 编辑态与 HTML 可视化编辑态 SHALL 各自使用各自的选区�
 - **WHEN** 用户在 Markdown 编辑态选中一段文本
 - **THEN** 出现的工具条 SHALL NOT 含 HTML 可视化编辑专属按钮
 
+#### Scenario: md 工具条集合与 md-bundle 一致
+
+- **WHEN** 用户在 Markdown 编辑态选中文本
+- **THEN** 工具条按钮集合 SHALL 等于 md-bundle 的集合（改写 / 翻译 / 润色 + 格式组）
+
 #### Scenario: md 工具条按钮集合收敛
 
 - **WHEN** 用户在 Markdown 编辑态选中文本

@@ -10,7 +10,9 @@ application-shell 域定义标月桌面端的整体界面布局决策与空状�
 - B-2 / B-4 / B-5 批准设计：`docs/design/approved/empty-state/spec.md`（空状态分块、示例文件释放与标记机制）；示例文件内容见 `src-tauri/samples/`
 - 需求基线：`docs/CORE-REQUIREMENTS-clairis.md` §四 UI 架构 4.1（空状态与导航入口、内置示例文件）、4.5（文档模式分栏规则）；`docs/MVP-需求跟踪表.md` 模块 G / B（均标 ✅）
 - 启动面板/欢迎页（B-1）与统一文件面板（B-3）归属 navigation 域
+
 ## Requirements
+
 ### Requirement: G-1 移除左侧栏逻辑
 
 应用外壳 SHALL 移除左侧栏：Toolbar 中的左栏按钮 SHALL 被移除，用于切换左侧栏的旧 `Cmd+\` 快捷键 SHALL 被移除，布局参数 `leftSidebar` SHALL 传 null。导航职责由统一文件面板（Cmd+P，见 navigation 域 B-3）承担。
@@ -579,19 +581,38 @@ application-shell 域定义标月桌面端的整体界面布局决策与空状�
 - **WHEN** 用户把窗口收窄到菜单放不下后打开栏目更多操作菜单
 - **THEN** 菜单完整可见，右缘越出视口像素为 0；缩放后仍不越界且无残留浮层（A-11.1）
 
+### Requirement: 页签空白拖动移动窗口
+
+按住页签栏空白区域并移动超过阈值 SHALL 移动应用窗口（调用窗口拖动能力）；按压处 SHALL 显示拖动鼠标指针。拖动期间 SHALL 只呈现一个拖动反馈浮层，SHALL NOT 触发栏目（pane）拖动换位，SHALL NOT 使当前格与其它格互换。未超过阈值 SHALL 视为点击，SHALL NOT 移动窗口。
+
+#### Scenario: 空白处显示拖动指针
+
+- **WHEN** 用户把指针移到页签栏空白区域
+- **THEN** 该区域计算 `cursor` SHALL 为抓取/移动语义
+
+#### Scenario: 拖动移动窗口且不换格
+
+- **WHEN** 用户在页签栏空白按下滑动超过阈值
+- **THEN** 窗口拖动 SHALL 被触发 1 次，栏目拖动浮层节点数 SHALL 为 0，页签/栏目顺序 SHALL 保持不变
+
+#### Scenario: 未超阈值视为点击
+
+- **WHEN** 用户在页签栏空白按下并移动小于阈值后释放
+- **THEN** 窗口 SHALL NOT 移动，SHALL NOT 触发栏目拖动
+
 ### Requirement: 页签空白双击切换窗口全屏
 
-双击页签栏空白区域 SHALL 切换应用窗口的全屏状态（窗口 `setFullscreen`）：首次双击进入全屏，再次双击还原；SHALL NOT 新建文档。双击判定窗口内的第二记按下 SHALL NOT 启动窗口拖动，窗口拖动 SHALL NOT 吞掉双击。
+双击页签栏空白区域 SHALL 进入应用窗口的**全屏**（脱离文档页面、覆盖整个屏幕，而非最大化）；再次双击 SHALL 还原。SHALL NOT 新建文档。实现 SHALL 调用窗口全屏能力（`setFullscreen`）而非最大化能力，并 SHALL 在权限清单中具备对应权限。
 
 #### Scenario: 双击进入全屏
 
 - **WHEN** 用户双击页签栏空白区域
-- **THEN** 窗口 `isFullscreen()` SHALL 为 `true`，且页签数量 SHALL 保持不变
+- **THEN** 窗口 SHALL 进入全屏（`isFullscreen()` 为 `true`），且页签数量 SHALL 保持不变
 
 #### Scenario: 再次双击还原
 
 - **WHEN** 窗口已处于全屏状态时用户再次双击页签栏空白区域
-- **THEN** 窗口 `isFullscreen()` SHALL 变为 `false`
+- **THEN** 窗口 SHALL 退出全屏（`isFullscreen()` 变为 `false`）
 
 #### Scenario: 双击不被窗口拖动夺走
 

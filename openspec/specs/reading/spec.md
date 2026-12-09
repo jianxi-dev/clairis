@@ -10,7 +10,9 @@ reading 域定义标月桌面端的核心阅读体验：文件打开后的可读
 - A-6 批准设计：`docs/design/approved/font-size-scaling/spec.md`（v3，2026-07-12 定稿，Codex 两轮对抗）
 - A-9 批准设计：`docs/design/approved/reading-progress/spec.md`（v2，2026-07-12 定稿）
 - 需求基线：`docs/CORE-REQUIREMENTS-clairis.md` §二 阶段矩阵（Phase M / Phase R）、§三 快捷键体系；`docs/MVP-需求跟踪表.md` 模块 A（A-1 至 A-9 均标 ✅）
+
 ## Requirements
+
 ### Requirement: A-1 冷启动秒开
 
 应用 SHALL 在冷启动后 1.0 秒内达到可交互状态（TTI < 1.0s），且从系统双击文件到内容可读 SHALL 在 1.5 秒内完成。
@@ -470,12 +472,22 @@ PDF 悬浮预览 SHALL 与阅读空间卡片缩略图一致，隐藏 embedpdf �
 
 ### Requirement: 卡片缩略图高度
 
-阅读空间卡片缩略图 SHALL 保持 4:3 比例并降低高度（宽 64 × 高 48），SHALL NOT 与上方标题/摘要或下方动作行重叠。
+阅读空间卡片缩略图 SHALL 保持 4:3 比例并降低高度（宽 64 × 高 48），SHALL NOT 与上方标题/摘要或下方动作行重叠。视频卡片的缩略图 SHALL 显示真实首帧画面，SHALL NOT 只显示类型色底 + 图标；卡片存在进度/时间文字时，标题 SHALL NOT 与其重叠。
 
 #### Scenario: 缩略图不与文字重叠
 
 - **WHEN** 卡片处于最小高度
 - **THEN** 缩略图矩形 SHALL NOT 与标题、摘要、底部动作行任一矩形相交
+
+#### Scenario: 视频卡片显示真实首帧
+
+- **WHEN** 阅读空间显示一个视频文件卡片
+- **THEN** 其缩略图内 SHALL 存在取帧后的 `<video>`（`currentTime` > 0 或已绘制首帧），SHALL NOT 只有图标占位
+
+#### Scenario: 文本卡片标题不压进度
+
+- **WHEN** 阅读空间显示一个含阅读进度的文本文件卡片
+- **THEN** 标题矩形与进度/时间文字矩形的交集面积 SHALL 为 0
 
 ### Requirement: 页面宽度控件与 PDF 主题（第十一批）
 
@@ -492,15 +504,6 @@ PDF 查看器的文件选项、大纲/书签面板、页数、缩放菜单与按
 
 - **WHEN** 用户在亮/暗/暖主题间切换并打开 PDF
 - **THEN** 按钮栏下边线与面板文字颜色 SHALL 随主题变化，SHALL NOT 保持固定色值
-
-### Requirement: 视频打开即自动播放且多路独立
-
-系统 SHALL 在打开视频时自动开始播放，不显示等待点击的加载态；多个视频格各自独立播放与出声，互不影响。
-
-#### Scenario: 两格同时播放
-
-- **WHEN** 用户在两个格各打开一个视频
-- **THEN** 800ms 内两个 `<video>` 均 `paused === false` 且 `muted === false`（A-8.1–A-8.2）
 
 ### Requirement: HTML 卡片真实缩略图
 
@@ -567,12 +570,17 @@ PDF 顶部按钮栏 SHALL 支持固定显示与固定隐藏两种状态，并 SH
 
 ### Requirement: A-19 预览图片圆角
 
-预览态图片的四个角 SHALL 为 12px 圆角，上下两角半径 SHALL 相同。
+预览态图片的四个角 SHALL 为圆角，且其圆角半径 SHALL 与视频块使用的圆角一致（取同一设计系统 token），上下两角半径 SHALL 相同。
 
 #### Scenario: 四角半径一致
 
 - **WHEN** 用户在预览态打开含图片的文档
-- **THEN** 图片计算 `border-radius` SHALL 为 `12px`，四个角 SHALL 相同
+- **THEN** 图片四个角的计算 `border-radius` SHALL 相同
+
+#### Scenario: 图片圆角与视频一致
+
+- **WHEN** 同一文档同时含图片与视频块
+- **THEN** 图片与视频块的计算 `border-radius` SHALL 相等
 
 ### Requirement: 预览分栏渲染
 
@@ -601,6 +609,8 @@ Markdown 预览/编辑态与 HTML 预览中嵌入的视频 SHALL 正常显示并
 
 **编辑态与容器上下文**：编辑模式的 MD 视频块，以及标注 / 表格单元格 / 分栏内的内嵌视频，SHALL 与预览态内嵌视频共用同一播放器（ArtPlayer 的 `embedded` 分支），SHALL NOT 退化为原生 `<video>` 控件；控制条 / 快捷键 / 点击模型 SHALL 一致。编辑态与容器上下文的播放行为见 editing 域「编辑态媒体播放」条款。
 
+嵌入视频在编辑态与预览态的默认宽度 SHALL 为页面宽度的三分之二（约内容区宽的 2/3）。视频右键菜单 SHALL 提供「全屏」，点击后 SHALL 脱离文档页面、以整个计算机屏幕显示；速率控件左侧 SHALL 提供宽度档菜单，含「满页面宽度」与「全屏」两档，编辑态与预览态 SHALL 都支持。
+
 #### Scenario: 两处视频可播放
 
 - **WHEN** 用户打开含视频链接的 Markdown 与 HTML 文档
@@ -620,6 +630,21 @@ Markdown 预览/编辑态与 HTML 预览中嵌入的视频 SHALL 正常显示并
 
 - **WHEN** 用户在编辑模式查看顶层视频块、标注 / 表格 / 分栏内的视频
 - **THEN** 这些视频 SHALL 显示与预览态同一 ArtPlayer 控制条，SHALL NOT 出现原生 `<video>` 控件
+
+#### Scenario: 默认宽度为页面三分之二
+
+- **WHEN** 用户在编辑态或预览态查看嵌入视频
+- **THEN** 视频显示宽度 SHALL 约为内容区宽度的 2/3（容差 ±5%）
+
+#### Scenario: 宽度档菜单
+
+- **WHEN** 用户点击速率控件左侧的宽度图标
+- **THEN** SHALL 弹出含「满页面宽度」与「全屏」两档的菜单，选择后视频宽度 SHALL 相应切换
+
+#### Scenario: 全屏脱离文档
+
+- **WHEN** 用户在视频右键菜单点击「全屏」
+- **THEN** 视频 SHALL 脱离当前文档页面、以整个屏幕显示，退出后 SHALL 回到原文档位置
 
 ### Requirement: 含图片文档可滚动回顶部
 
@@ -992,4 +1017,3 @@ Markdown 中插入的 pdf / md / html / 内嵌页面等文件 SHALL 在正文中
 
 - **WHEN** 查看器控制条显示
 - **THEN** SHALL NOT 存在「复位」按钮；点击百分比读数 SHALL 复位到 100% + 0°，双击与 `⌘/Ctrl+0` 复位 SHALL 保留
-

@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change text-config-layer. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: CF-1 配置三层与合并
 
 配置 SHALL 分为三层：`defaults/settings.json`（只读默认）、`user/settings.json`（用户与 AI 可写）、`state/state.json`（派生状态）。应用加载的**有效配置** SHALL 为 defaults 与 user 的深合并（user 同名键覆盖 defaults），`recentFiles` 与 `scrollPositions` SHALL 只来自 state 层。对外暴露的 `AppConfig` JSON 结构 SHALL 保持不变。
@@ -114,17 +116,18 @@ TBD - created by archiving change text-config-layer. Update Purpose after archiv
 
 **显示值与搜索词分离**：输入框显示值 SHALL 为当前已选字体的本地化名（未配置时显示「默认」占位）；搜索词 SHALL 为独立状态，仅在用户输入时更新。点击输入框展开候选 SHALL 显示**全量**候选（此时搜索词为空，SHALL NOT 用已选字体名当过滤词）；输入字符 SHALL 按搜索词过滤；删除字符到空 SHALL 恢复全量候选。
 
+
+**显示契约（待裁决，见 #2345）**：未配置级别输入框的显示语义存在两条相反实现——#959 主张「显示当前生效字体（含默认栈）」，#1204（#1177）主张「显示『默认』占位、区分显式配置与默认栈」。当前 main 与主规格采用 #1204 语义；#959 的「预设不含国家专有字体」已由 #1143 改为本机 `NSFontManager` 枚举（不再有硬编码预设常量）。裁决后同步本条与设置面板实现。
+
 #### Scenario: 逐级配置持久化
 
 - **WHEN** 用户为 H1 选择字体 A 并保存设置
-- **THEN** 配置 `heading_fonts` SHALL 含 H1 键且值为字体 A 的原始族名，重启后仍生效；输入框显示 A 的本地化名
+- **THEN** 配置 `heading_fonts` SHALL 含 H1 键且值为字体 A，重启后仍生效
 
 #### Scenario: 默认回落
 
-> 场景标题沿用旧名以保持条款可追溯；自本 change 起「未配置」包含历史遗留的默认栈值，显示层以「默认」占位表达。
-
-- **WHEN** 用户未配置任何标题字体，或历史配置值等于默认栈
-- **THEN** 输入框 SHALL 显示「默认」占位而非整串字体栈；H1–H6 计算 `font-family` SHALL 等于 `--type-font-sans`
+- **WHEN** 用户未配置任何标题字体
+- **THEN** H1–H6 计算 `font-family` SHALL 等于 `--type-font-sans`
 
 #### Scenario: 非法值拒绝
 
@@ -132,8 +135,6 @@ TBD - created by archiving change text-config-layer. Update Purpose after archiv
 - **THEN** 该校验 SHALL 拒绝并回落到默认值
 
 #### Scenario: 本机字体候选列表
-
-> 场景标题沿用旧名以保持条款可追溯；自本 change 起候选列表为自绘受控列表，不再使用浏览器原生 `<datalist>`。
 
 - **WHEN** 用户打开设置场景并加载标题字体设置
 - **THEN** 自绘候选列表 SHALL 非空，其内容 SHALL 来自原生枚举命令返回的本机已安装字体族（含本地化名为 CJK 的族），SHALL NOT 是写死的常量数组，SHALL NOT 是浏览器原生 `<datalist>` 弹层
@@ -292,4 +293,3 @@ TBD - created by archiving change text-config-layer. Update Purpose after archiv
 
 - **WHEN** 修改 `mediaTheme` 后从写前快照恢复
 - **THEN** 有效 `mediaTheme` SHALL 回到修改前的值
-
