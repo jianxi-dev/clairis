@@ -229,8 +229,9 @@ pub fn ordered_number(siblings: &[Block], index: usize) -> u32 {
 
 #### 4b.「栏内输入多格式内容后显示格式错乱」逐条诊断
 
+<!-- table-widths: 11,45,44 -->
 | # | 病因 | Quiet 的对应做法 |
-|---|---|---|
+| --- | --- | --- |
 | 1 | **栏正文渲染是"逐行 DOM 孪生"，只认标题/列表/行内**。`renderBlockDom`（`block-dom.ts:33-56`）逐行 `renderBlockLine`：headingRegex → 标题；`classifyListLine` → 列表行；其余全是普通行 + `renderCellText` 行内渲染。**代码围栏、表格、callout、图片、数学块在栏内统统按普通文本行输出**——输入多格式内容必然错乱。 | 栏内 children 就是完整的块列表，走与正文**同一条**渲染路径（`grid.rs:206` `self.blocks(&c.children, col_env, cx)`），任何块类型无需栏内特判。 |
 | 2 | **`splitCells` 按空行切"顶层块"**（`columns.ts:356-371` 正则 `\S[^\n]*(?:\n(?!\s*\n)[^\n]*)*`）。多行结构（表格、代码块内部的空行、块间空行）会被切成多个"cell"，与栏数错位后 `padded` 重排（`columns.ts:77-81`）——**内容跨栏串位**。且 `rebuildColumns` 对嵌套围栏直接返回 null 拒绝（`columns.ts:70-73`），嵌套 `:::` 静默失效。 | 模型上栏的 children 是显式块列表，"哪一块属于哪栏"由树结构回答，不需要文本启发式。 |
 | 3 | **textarea 是纯文本**：栏内"输入多格式"只能得到一段纯文本，写回后由上述孪生渲染再退化一层。格式在 栏编辑器↔文档 两处各降级一次。 | 不存在栏内第二编辑器；块类型转换走 Core 的 `turn_into`/slash 菜单，RichText runs 保持不丢。 |

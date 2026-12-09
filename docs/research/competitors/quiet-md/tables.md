@@ -17,7 +17,7 @@ last_updated: 2026-11-22
 ## 0. 总览：Quiet 有两套完全独立的表格
 
 <!-- table-widths: 11,29,60 -->
-|  | 富文本表格（本文重点） | <span class="mdb-color-orange">数据表（DataTable）</span> |
+|  分类| 富文本表格（本文重点） | <span class="mdb-color-orange">数据表（DataTable）</span> |
 | --- | --- | --- |
 | 块类型 | `BlockKind::Table(Table)` — `crates/core/src/model.rs:752` | `BlockKind::DataTable(TableRef)` — `crates/core/src/model.rs:767`（"a view onto a `.sqlite` file"） |
 | 存储 | 文档树内嵌（DocxXML `<table>`） | 独立 `.sqlite` 文件，块内只存 `src`/`width`/`height`/视图状态 |
