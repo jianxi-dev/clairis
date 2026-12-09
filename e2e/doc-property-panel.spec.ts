@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tagColor } from "../src/lib/frontmatter";
+import { ICONS } from "../src/ui/icons";
 import { revealStatusBar } from "./helpers/ui-probe";
 
 /**
@@ -2512,6 +2513,7 @@ test("列表 [[ 菜单：⏎ 选用成 chip，× 移除，源码同步", async (
     "[[second.md]]",
   );
 
+  await chips.nth(1).hover();
   await chips.nth(1).locator('[data-testid="dpb-link-chip-x"]').click();
   await expect(chips).toHaveCount(1);
 
@@ -7542,4 +7544,54 @@ test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter �
     page.locator('[data-testid="dpb-field-palette"] [data-testid="dpb-palette-item"]'),
   ).toHaveCount(13);
   await dpbRecord(page, "2194", "05-palette-13");
+});
+
+test("#2335 日期输入字号一致 / 数字图标 123", async ({ page }) => {
+  // 日期时间：显示态值区与输入态输入框字号一致（≤0.1px 差）
+  await openDoc(page, DATETIME_DOC, "/Users/test/2335-dt.md");
+  await setMode(page, "edit");
+  const dtRow = panel(page, "B").locator('[data-key="评审时间"]');
+  const dtValue = dtRow.locator('[data-testid="dpb-value"]');
+  const dtDisplayFont = await dtValue.evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).fontSize),
+  );
+  await dtValue.click();
+  const dtInput = dtRow.locator('[data-testid="dpb-datetime-input"]');
+  await expect(dtInput).toHaveCount(1);
+  const dtInputFont = await dtInput.evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).fontSize),
+  );
+  expect(Math.abs(dtInputFont - dtDisplayFont)).toBeLessThanOrEqual(0.1);
+  await dpbRecord(page, "2335", "01-datetime-font-match");
+  await page.keyboard.press("Escape");
+
+  // 日期：TYPE_DOC 的 author 行切成「日期」后同样一致
+  await openDoc(page, TYPE_DOC, "/Users/test/2335-date.md");
+  await setMode(page, "edit");
+  const dateRow = panel(page, "B").locator('[data-key="author"]');
+  await dateRow.locator('[data-testid="dpb-type"]').click();
+  await page.locator('[data-testid="dpb-type-menu"] [data-type="date"]').click();
+  await expect(page.locator('[data-testid="dpb-type-menu"]')).toHaveCount(0);
+  const dateValue = dateRow.locator('[data-testid="dpb-value"]');
+  const dateDisplayFont = await dateValue.evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).fontSize),
+  );
+  await dateValue.click();
+  const dateInput = dateRow.locator('[data-testid="dpb-datetime-input"]');
+  await expect(dateInput).toHaveCount(1);
+  const dateInputFont = await dateInput.evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).fontSize),
+  );
+  expect(Math.abs(dateInputFont - dateDisplayFont)).toBeLessThanOrEqual(0.1);
+  await dpbRecord(page, "2335", "02-date-font-match");
+  await page.keyboard.press("Escape");
+
+  // 数字：类型图标渲染的是 ICONS.fieldNumber 的 123 字形
+  await openDoc(page, CAPSULE_DOC, "/Users/test/2335-number.md");
+  await setMode(page, "edit");
+  const numRow = panel(page, "B").locator('[data-key="score"]');
+  const iconPath = numRow.locator('[data-testid="dpb-type"] svg path');
+  await expect(iconPath).toHaveCount(1);
+  expect(await iconPath.getAttribute("d")).toBe(ICONS.fieldNumber.s);
+  await dpbRecord(page, "2335", "03-number-icon");
 });

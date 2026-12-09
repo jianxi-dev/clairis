@@ -1065,7 +1065,10 @@ function DatetimeEditor({ field, editable, onCommit }: DatetimeEditorProps) {
   useEffect(() => {
     if (!editing) return;
     const remeasure = () => {
-      const r = slotRef.current?.getBoundingClientRect();
+      // 编辑态锚定可见输入框（.dpb-dt-editor），不是外层 slot：字号变大后
+      // slot 的 inline 行盒会让槽底比输入框底低约 2px，面板会多出这段间隙。
+      const el = wrapRef.current ?? slotRef.current;
+      const r = el?.getBoundingClientRect();
       if (!r) return;
       setAnchor({ x: Math.max(8, r.left), y: r.bottom + 4 });
     };

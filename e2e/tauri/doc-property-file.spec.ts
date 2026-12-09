@@ -135,6 +135,7 @@ test("移除一个文件后写回剩余数组", async ({ page }) => {
   await row.locator('[data-testid="dpb-file-empty"]').click();
   await expect(row.locator('[data-testid="dpb-file-chip"]')).toHaveCount(2);
 
+  await row.locator('[data-testid="dpb-file-chip"]').first().hover();
   await row.locator('[data-testid="dpb-file-chip-x"]').first().click();
   await expect(row.locator('[data-testid="dpb-file-chip"]')).toHaveCount(1);
   const content = await docContent(page);

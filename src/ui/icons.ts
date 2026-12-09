@@ -818,7 +818,7 @@ export const ICONS: Record<IconName, IconDef> = {
   },
   fieldNumber: {
     label: "数字",
-    s: "M4 8l2-1v9 M4 16h4 M10 8h4v3l-4 4h4 M17 8h4v3h-3v2h3",
+    s: "M4 8l2-1v9 M3 17h5 M10 8h4v4l-4 4h4 M17 8h4v4h-3 M17 12h3v4h-4",
   },
   fieldSelect: {
     label: "单选",
