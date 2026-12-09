@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { reconcileFullscreen } from "../../lib/fullscreenReconcile";
+import {
+  createWindowFullscreenGuard,
+  reconcileFullscreen,
+} from "../../lib/fullscreenReconcile";
 
 /**
  * 全屏状态对账（#944）。
@@ -69,5 +72,110 @@ describe("reconcileFullscreen 全屏状态对账", () => {
         resetWidthMode: false,
       });
     }
+  });
+});
+
+describe("createWindowFullscreenGuard 窗口全屏动作守卫（#1838）", () => {
+  const tick = async (n = 4): Promise<void> => {
+    for (let i = 0; i < n; i += 1) await Promise.resolve();
+  };
+
+  it("在飞链期间的反向触发被排队，收尾后按最新目标补发", async () => {
+    const started: boolean[] = [];
+    const releases: Array<() => void> = [];
+    const guard = createWindowFullscreenGuard((on) => {
+      started.push(on);
+      return new Promise<void>((resolve) => {
+        releases.push(resolve);
+      });
+    });
+
+    expect(guard.run(true)).toBe(true);
+    // 进入链未收尾时触发退出：不得并发第二条链，须排队。
+    expect(guard.run(false)).toBe(false);
+    expect(started).toEqual([true]);
+    expect(guard.inFlight).toBe(true);
+
+    releases[0]();
+    await tick();
+    // 排队目标在收尾后补发，顺序为进入 → 退出（后发覆盖先发）。
+    expect(started).toEqual([true, false]);
+    // 补发的退出链自身在飞，须由调用方收尾。
+    expect(guard.inFlight).toBe(true);
+    releases[1]();
+    await tick();
+    expect(guard.inFlight).toBe(false);
+  });
+
+  it("在飞链期间的同向触发被合并（不重发）", async () => {
+    const started: boolean[] = [];
+    const releases: Array<() => void> = [];
+    const guard = createWindowFullscreenGuard((on) => {
+      started.push(on);
+      return new Promise<void>((resolve) => {
+        releases.push(resolve);
+      });
+    });
+
+    guard.run(true);
+    expect(guard.run(true)).toBe(false);
+    releases[0]();
+    await tick();
+    expect(started).toEqual([true]);
+  });
+
+  it("连续反向触发只保留最新目标（排队被更晚目标覆盖）", async () => {
+    const started: boolean[] = [];
+    const releases: Array<() => void> = [];
+    const guard = createWindowFullscreenGuard((on) => {
+      started.push(on);
+      return new Promise<void>((resolve) => {
+        releases.push(resolve);
+      });
+    });
+
+    guard.run(true);
+    guard.run(false);
+    guard.run(true);
+    releases[0]();
+    await tick();
+    // 排队态只留最后一次目标 true，收尾后补发一次。
+    expect(started).toEqual([true, true]);
+    releases[1]();
+    await tick();
+    expect(started).toEqual([true, true]);
+  });
+
+  it("reset 丢弃排队目标且不影响已发链", async () => {
+    const started: boolean[] = [];
+    const releases: Array<() => void> = [];
+    const guard = createWindowFullscreenGuard((on) => {
+      started.push(on);
+      return new Promise<void>((resolve) => {
+        releases.push(resolve);
+      });
+    });
+
+    guard.run(true);
+    guard.run(false);
+    guard.reset();
+    releases[0]();
+    await tick();
+    expect(started).toEqual([true]);
+  });
+
+  it("应用链 reject 也收尾并放行排队目标（不被失败链卡死）", async () => {
+    const started: boolean[] = [];
+    const guard = createWindowFullscreenGuard((on) => {
+      started.push(on);
+      return on ? Promise.reject(new Error("boom")) : Promise.resolve();
+    });
+
+    guard.run(true);
+    await tick();
+    expect(guard.inFlight).toBe(false);
+    guard.run(false);
+    await tick();
+    expect(started).toEqual([true, false]);
   });
 });

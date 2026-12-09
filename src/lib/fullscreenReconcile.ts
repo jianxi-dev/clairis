@@ -67,3 +67,69 @@ export function reconcileFullscreen(
   // 视频网页全屏（#1148）——视频保持原位，既不补网页状态也不动装饰。
   return IDLE;
 }
+
+/**
+ * 窗口全屏动作的 in-flight 守卫（#1838）。
+ *
+ * `syncWindowFullscreen` 与 `onResized` 对账都无守卫：进入全屏的
+ * `setDecorations(false) → setFullscreen(true)` 与退出全屏的
+ * `setFullscreen(false) → setDecorations(true)` 各是两段异步链，期间任何
+ * 反向触发（Esc / 双击 / resize 对账）都会并发再发一条链。两条链的
+ * `.then` 完成顺序不保证，后发先至时先发链的收尾会覆盖后发链的目标态
+ * （表现为退出卡顿 / 画面错乱 / 状态互相覆盖）。
+ *
+ * 守卫语义：同一时刻只允许一条链在飞；新目标与在飞目标相同则合并
+ * （跳过重复链），不同则**排队**（在飞链收尾后按最新目标补一条）。
+ * 排队而非丢弃：退出全屏的收尾不能被进入链的收尾覆盖。
+ */
+export interface WindowFullscreenGuard {
+  /** 发起一次窗口全屏动作；返回 false 表示被合并进在飞链（未新发）。 */
+  run(on: boolean): boolean;
+  /** 当前是否有链在飞（供测试与探针）。 */
+  readonly inFlight: boolean;
+  /** 丢弃在飞链与排队目标（卸载兜底）。 */
+  reset(): void;
+}
+
+export function createWindowFullscreenGuard(
+  apply: (on: boolean) => Promise<unknown>,
+): WindowFullscreenGuard {
+  let inFlight = false;
+  let queued: boolean | null = null;
+  let flyingTarget: boolean | null = null;
+
+  const drain = (): void => {
+    if (inFlight || queued === null) return;
+    const next = queued;
+    queued = null;
+    flyingTarget = null;
+    void run(next);
+  };
+
+  const run = (on: boolean): boolean => {
+    if (inFlight) {
+      // 排队目标始终更新为最新；无排队时与在飞同向才合并。
+      if (queued !== null || flyingTarget !== on) queued = on;
+      return false;
+    }
+    flyingTarget = on;
+    inFlight = true;
+    apply(on)
+      .catch(() => {})
+      .finally(() => {
+        inFlight = false;
+        drain();
+      });
+    return true;
+  };
+
+  return {
+    run,
+    get inFlight() {
+      return inFlight;
+    },
+    reset() {
+      queued = null;
+    },
+  };
+}

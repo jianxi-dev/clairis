@@ -32,6 +32,7 @@ import {
 import { nextPaneMode, type PaneMenuAction } from "../../lib/paneHeaderMenu";
 import { getMenuItems, type MenuItem } from "../../lib/dataSurfaces/store";
 import { log } from "../../utils/log";
+import { fullscreenProbe } from "../../utils/fullscreenProbe";
 import { popOverlay, pushOverlay } from "../../lib/overlayGate";
 import type { EditorMode, Tab } from "../../types";
 import TabBar from "../TabBar";
@@ -829,6 +830,15 @@ export default function PaneTreeView() {
   const focusedPaneId = useStore((s) => s.focusedPaneId);
   const fullscreenPaneId = useStore((s) => s.fullscreenPaneId);
   const rootIsLeaf = paneRoot.type === "leaf";
+  const prevFullscreenRef = useRef<string | null>(fullscreenPaneId);
+
+  // 全屏进出探针（#1838，DEV + opt-in）：状态切换即打点，两帧后报布局与稳定性。
+  useEffect(() => {
+    const prev = prevFullscreenRef.current;
+    if (prev === fullscreenPaneId) return;
+    prevFullscreenRef.current = fullscreenPaneId;
+    void fullscreenProbe(fullscreenPaneId !== null, "store");
+  }, [fullscreenPaneId]);
   const { startPaneDrag, overlay } = usePaneDragController();
   const topLeftId = fullscreenPaneId ?? topLeftLeafId(paneRoot);
 
