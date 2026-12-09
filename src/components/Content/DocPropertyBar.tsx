@@ -33,6 +33,7 @@ import {
   dedupeValues,
   findTitleField,
   formatFrontmatterValue,
+  formatLinkText,
   parseFrontmatter,
   parseLinkListText,
   parseTagListText,
@@ -1929,10 +1930,11 @@ function LinkListEditor({ field, onCommit }: EditorProps) {
       <span
         className="dpb-link-chip"
         key={`${item}-${i}`}
+        title={item}
         data-chip-index={i}
         onPointerDown={reorder(i)}
       >
-        <span className="dpb-link-chip-text">{item}</span>
+        <span className="dpb-link-chip-text">{formatLinkText(item)}</span>
         <button
           type="button"
           className="dpb-chip-x"

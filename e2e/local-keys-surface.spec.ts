@@ -33,7 +33,8 @@ function remapLocal(id: string, chord: string): unknown[] {
 }
 
 function panel(page: Page): Locator {
-  return page.locator('[data-testid="dpb-a"]');
+  // #2291 起生效形态固定 B（A 一行条停用、dpb-a 不再渲染）；本守护随面板收口改指 dpb-b。
+  return page.locator('[data-testid="dpb-b"]');
 }
 
 async function clickChipValue(page: Page, target: Locator): Promise<void> {
@@ -102,7 +103,7 @@ test("改 local-doc-menu-pick=⌥1–9：Alt+1 直选第一项，Esc 关闭", as
 
   await page.keyboard.press("Alt+1");
   await expect(row.locator(".dpb-link-chip-text").last()).toHaveText(
-    "[[list.md]]",
+    "list.md",
   );
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="dpb-doc-menu"]')).toHaveCount(0);
@@ -134,7 +135,7 @@ test("默认面：⌘2 直选第二项且不触发全局卡片直开", async ({ 
 
   await page.keyboard.press("Meta+2");
   await expect(row.locator(".dpb-link-chip-text").last()).toHaveText(
-    "[[second.md]]",
+    "second.md",
   );
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="dpb-doc-menu"]')).toHaveCount(0);
