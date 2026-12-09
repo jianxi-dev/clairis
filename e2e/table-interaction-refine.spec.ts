@@ -238,11 +238,13 @@ test("R-5 整列删除走列条 + 删除入口，唯一一列无入口", async (
   await expect(table).toBeVisible();
   await wrap.hover();
 
-  await expect(page.locator(".cm-table-toolbar-delete")).toHaveCount(0);
+  await expect(
+    page.locator(".capsule-btn[data-action='history-delete']"),
+  ).toHaveCount(0);
   const colsBefore = await table.locator("thead th").count();
 
   await page.locator('.cm-table-col-bar[data-col="1"]').click();
-  const del = page.locator(".cm-table-toolbar-delete");
+  const del = page.locator(".capsule-btn[data-action='history-delete']");
   await expect(del).toHaveCount(1);
   await del.click();
   await expect(table.locator("thead th")).toHaveCount(colsBefore - 1);
@@ -254,7 +256,9 @@ test("R-5 整列删除走列条 + 删除入口，唯一一列无入口", async (
   );
   await wrap.hover();
   await page.locator('.cm-table-col-bar[data-col="0"]').click();
-  await expect(page.locator(".cm-table-toolbar-delete")).toHaveCount(0);
+  await expect(
+    page.locator(".capsule-btn[data-action='history-delete']"),
+  ).toHaveCount(0);
 });
 
 test("R-6 默认宽度按内容、外框圆角与左右居中", async ({ page }) => {
@@ -422,8 +426,9 @@ test("R-8 拖列条移动整列：列序 / widths / 对齐同步，一步 undo�
   const barBox = (await bar.boundingBox())!;
   const target = await page.evaluate(
     () =>
-      document.querySelector("table.cm-table thead tr")!.cells[2].getBoundingClientRect()
-        .right,
+      document
+        .querySelector("table.cm-table thead tr")!
+        .cells[2].getBoundingClientRect().right,
   );
   await page.mouse.move(
     barBox.x + barBox.width / 2,
@@ -437,9 +442,17 @@ test("R-8 拖列条移动整列：列序 / widths / 对齐同步，一步 undo�
   await expect
     .poll(async () => table.locator("thead th").allTextContents())
     .toEqual(["B", "C", "A"]);
-  const bodyFirst = await table.locator("tbody tr").first().locator("td").allTextContents();
+  const bodyFirst = await table
+    .locator("tbody tr")
+    .first()
+    .locator("td")
+    .allTextContents();
   expect(bodyFirst).toEqual(["2", "3", "1"]);
-  const bodyLast = await table.locator("tbody tr").last().locator("td").allTextContents();
+  const bodyLast = await table
+    .locator("tbody tr")
+    .last()
+    .locator("td")
+    .allTextContents();
   expect(bodyLast).toEqual(["5", "6", "4"]);
 
   // widths 注释与对齐随列移动：A(40) → 末位、左对齐跟随 A。
@@ -486,11 +499,13 @@ test("R-8 拖列条小于阈值仍是选中（不移动）", async ({ page }) =>
   await page.mouse.up();
 
   await expect(page.locator(".cm-table-drop-line-col")).toHaveCount(0);
-  await expect
-    .poll(async () => readSource(page))
-    .toBe(before);
-  await expect(page.locator("th[data-col='0'], td[data-col='0']")).toHaveCount(3);
-  for (const cell of await page.locator("th[data-col='0'], td[data-col='0']").all()) {
+  await expect.poll(async () => readSource(page)).toBe(before);
+  await expect(page.locator("th[data-col='0'], td[data-col='0']")).toHaveCount(
+    3,
+  );
+  for (const cell of await page
+    .locator("th[data-col='0'], td[data-col='0']")
+    .all()) {
     await expect(cell).toHaveClass(/cm-table-cell-selected/);
   }
 });
@@ -569,9 +584,7 @@ test("#2227 拖列条各取消路径不残留插入线：Escape / 窗口失焦 /
     await expect(page.locator(".cm-table-wrap")).not.toHaveAttribute(
       "data-bar-dragging",
     );
-    await expect(page.locator("body")).not.toHaveClass(
-      /cm-table-bar-dragging/,
-    );
+    await expect(page.locator("body")).not.toHaveClass(/cm-table-bar-dragging/);
     await expect
       .poll(async () => table.locator("thead th").allTextContents())
       .toEqual(["A", "B", "C"]);
@@ -647,9 +660,15 @@ test("R-8 拖行条移动整行，一步 undo；零滚动条（#2149）", async 
   await page.mouse.up();
 
   await expect
-    .poll(async () => table.locator("tbody tr").first().locator("td").allTextContents())
+    .poll(async () =>
+      table.locator("tbody tr").first().locator("td").allTextContents(),
+    )
     .toEqual(["4", "5", "6"]);
-  const lastRow = await table.locator("tbody tr").last().locator("td").allTextContents();
+  const lastRow = await table
+    .locator("tbody tr")
+    .last()
+    .locator("td")
+    .allTextContents();
   expect(lastRow).toEqual(["1", "2", "3"]);
   const after = await readSource(page);
   expect(after).toContain("| 4 | 5 | 6 |");
@@ -664,6 +683,8 @@ test("R-8 拖行条移动整行，一步 undo；零滚动条（#2149）", async 
     docScrollWidth: document.documentElement.scrollWidth,
     docClientWidth: document.documentElement.clientWidth,
   }));
-  expect(overflow.wrapScrollWidth).toBeLessThanOrEqual(overflow.wrapClientWidth);
+  expect(overflow.wrapScrollWidth).toBeLessThanOrEqual(
+    overflow.wrapClientWidth,
+  );
   expect(overflow.docScrollWidth).toBeLessThanOrEqual(overflow.docClientWidth);
 });
