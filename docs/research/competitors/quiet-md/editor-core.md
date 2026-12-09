@@ -191,9 +191,7 @@ pub fn checkpoint(&mut self, kind: EditKind) {
 ### 4.2 图标按 BlockKind 的映射表
 
 `overlays.rs:62-93 kind_icon()`：
-
-<!-- table-widths: 5000,-4900 -->
-<!-- table-widths: 43,57 -->
+<!-- table-widths: 31,69 -->
 | BlockKind | 图标 |
 | --- | --- |
 | Text | `type` |
