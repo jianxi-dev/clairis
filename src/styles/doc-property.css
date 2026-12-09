@@ -96,6 +96,7 @@
   color: var(--dpb-tag-fg, var(--app-text-2));
   border-radius: var(--radius-full);
   font-size: 1em;
+  line-height: 1.15;
   padding: 1px 8px;
   white-space: nowrap;
 }
@@ -869,7 +870,9 @@
   min-width: 8ch;
   max-width: 100%;
   box-sizing: border-box;
-  font-size: 12px;
+  /* #2335：输入态与显示态同字号（继承字段行字号，与 .dpb-input 一致），
+     不再固定 12px 导致聚焦后文字变小。行高 / 内距保持原值，避免盒高跳动。 */
+  font-size: 1em;
   line-height: 1.4;
   padding: 2px 6px;
   background: var(--app-bg);
@@ -1349,6 +1352,7 @@
   color: var(--app-text-2);
   border-radius: var(--radius-full);
   font-size: 1em;
+  line-height: 1.15;
   padding: 1px 8px;
   white-space: nowrap;
 }
@@ -1363,6 +1367,7 @@
   color: var(--app-text-2);
   border-radius: var(--radius-full);
   font-size: 1em;
+  line-height: 1.15;
   padding: 1px 8px;
   white-space: nowrap;
 }
@@ -1422,6 +1427,7 @@
   background: var(--app-sunken);
   color: var(--app-text-2);
   border-radius: var(--radius-full);
+  line-height: 1.15;
   padding: 1px 8px;
 }
 

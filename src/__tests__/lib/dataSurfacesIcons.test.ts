@@ -67,6 +67,15 @@ describe("图标面（icons）", () => {
     }
   });
 
+  it("默认 icons 面 fieldNumber.s 与 ICONS.fieldNumber.s 逐字一致（#2335）", () => {
+    const item = (defaultIcons.items as { key: string; s?: string }[]).find(
+      (i) => i.key === "fieldNumber",
+    );
+    expect(item?.s).toBe(ICONS.fieldNumber.s);
+    setSurfaces([iconsPayload()]);
+    expect(getIconSpec("fieldNumber")?.s).toBe(ICONS.fieldNumber.s);
+  });
+
   it("覆盖改名生效：查回新 label", () => {
     const renamed: SurfacePayload = {
       id: "icons",
