@@ -13,7 +13,7 @@ import { test, expect, type Page } from "@playwright/test";
  * 截图落 `.artifacts/1854/`，由 `scripts/cw-evidence.sh record-state` 汇总。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/1854");
 const EVIDENCE = path.resolve(process.cwd(), "scripts/cw-evidence.sh");
 

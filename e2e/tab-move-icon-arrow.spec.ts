@@ -12,7 +12,7 @@ import { ICONS } from "../src/ui/icons";
  * 走真实右键菜单渲染 + 计算 `d` 路径；截图落 `.artifacts/1855/`。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/1855");
 
 test.beforeAll(() => {

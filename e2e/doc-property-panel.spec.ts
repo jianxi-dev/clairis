@@ -16,9 +16,7 @@ import { revealStatusBar } from "./helpers/ui-probe";
  */
 
 // 端口跟随 Playwright baseURL（PW_DEV_PORT 覆盖），避免并行 worktree 互踩。
-const APP_URL = process.env.PW_DEV_PORT
-  ? `http://localhost:${process.env.PW_DEV_PORT}`
-  : "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 /** 单用例证据采集：截图落 .artifacts/<dir>/ 并合并 state-coverage.json（IC-2 ≥4 态）。 */
 async function dpbRecord(

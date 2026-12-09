@@ -10,7 +10,7 @@ import path from "node:path";
  * 无固定 sleep：等待 locator 出现/消失。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(
   process.cwd(),
   ".artifacts",

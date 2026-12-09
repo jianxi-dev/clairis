@@ -5,7 +5,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = resolve(process.cwd(), ".artifacts/1785");
 
 const DEFAULTS = JSON.parse(

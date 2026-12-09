@@ -1,7 +1,8 @@
 import { defineConfig } from "@playwright/test";
 
-/** 本地多 worktree 并行时用 PW_DEV_PORT 指定独立端口，避免复用别的检出。 */
-const DEV_PORT = process.env.PW_DEV_PORT ?? "1420";
+// 缺省必须与 playwright.config.ts 一致：否则 reuseExistingServer 会复用另一套
+// suite 留下的 dev server，测试跑在别的检出上。
+const DEV_PORT = process.env.PW_DEV_PORT ?? "1424";
 
 export default defineConfig({
   testDir: "./e2e/tauri",

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const DIR = "/tmp/movies";
 const EPS = ["ep1.mp4", "ep2.mp4", "ep3.mp4"];
 

@@ -10,7 +10,7 @@ import { test, expect, type Page } from "@playwright/test";
  * 只断言 DOM 元素、焦点、源码文本，不写实现细节。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });

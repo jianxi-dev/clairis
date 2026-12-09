@@ -13,7 +13,7 @@ import { test, expect, type Page } from "@playwright/test";
  * 骨架沿用已绿的 `e2e/container-wysiwyg.spec.ts`（分栏版）。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });

@@ -52,7 +52,7 @@ async function boot(page: Page): Promise<void> {
     };
     w.__dragCalls__ = 0;
   });
-  await page.goto("http://localhost:1424", { waitUntil: "networkidle" });
+  await page.goto(`http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
 }
 

@@ -9,7 +9,7 @@ import { dirname, resolve } from "node:path";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
-const APP_URL = process.env.GRID_APP_URL ?? "http://localhost:1424";
+const APP_URL = process.env.GRID_APP_URL ?? `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = resolve(process.cwd(), ".artifacts/1783");
 
 const DEFAULTS = JSON.parse(
