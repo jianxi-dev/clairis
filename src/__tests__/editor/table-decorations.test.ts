@@ -1050,3 +1050,233 @@ describe("单元格下划线归一（normalizeUnderline 选区作用域）", () 
     expect(cellDomToMarkdown(editor)).toBe("A and <u>B</u>");
   });
 });
+
+/**
+ * 表格选区胶囊（#2146）。
+ *
+ * 走真实路径：点列条选中整列 → selectColumnFor → refreshOverlay → renderBoundaries
+ * 挂载胶囊。jsdom 无布局，polyfill 已补 getBoundingClientRect。
+ */
+describe("表格选区胶囊（#2146）", () => {
+  let parent: HTMLElement;
+  let view: EditorView;
+
+  function installPolyfills(): void {
+    if (typeof globalThis.requestAnimationFrame !== "function") {
+      globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+        setTimeout(
+          () => cb(performance.now()),
+          16,
+        )) as unknown as typeof requestAnimationFrame;
+      globalThis.cancelAnimationFrame = ((id: number) =>
+        clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
+    }
+    if (typeof globalThis.ResizeObserver !== "function") {
+      globalThis.ResizeObserver = class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      } as unknown as typeof ResizeObserver;
+    }
+    if (typeof Range !== "undefined") {
+      const proto = Range.prototype as unknown as Record<string, unknown>;
+      if (!("getClientRects" in proto)) {
+        proto.getClientRects = () => [] as unknown as DOMRectList;
+      }
+      if (!("getBoundingClientRect" in proto)) {
+        proto.getBoundingClientRect = () =>
+          ({
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: 0,
+            height: 0,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          }) as DOMRect;
+      }
+    }
+  }
+
+  beforeEach(() => {
+    installPolyfills();
+    resetDecorationGuards();
+    parent = document.createElement("div");
+    document.body.appendChild(parent);
+  });
+
+  afterEach(() => {
+    view.destroy();
+    parent.remove();
+    resetDecorationGuards();
+  });
+
+  function nextFrame(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 40));
+  }
+
+  function makeView(): EditorView {
+    const doc = ["| A | B |", "| --- | --- |", "| 甲 | 乙 |"].join("\n");
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc,
+        extensions: [markdown(), editorDecorations()],
+      }),
+    });
+    view.requestMeasure();
+    return view;
+  }
+
+  async function selectColumn(col: number): Promise<void> {
+    const bar = view.dom.querySelector<HTMLElement>(
+      `.cm-table-col-bar[data-col="${col}"]`,
+    );
+    if (!bar) throw new Error("column bar not found");
+    bar.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, cancelable: true }),
+    );
+    window.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, cancelable: true }),
+    );
+    await nextFrame();
+  }
+
+  function capsuleActions(): string[] {
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    if (!capsule) throw new Error("cell selection capsule not mounted");
+    return Array.from(
+      capsule.querySelectorAll<HTMLElement>(".capsule-btn"),
+    ).map((btn) => btn.dataset.action ?? "");
+  }
+
+  it("整列选区挂载胶囊：链接/对齐/清除格式 + 粗斜下划删除线代码颜色复制 + 删除", async () => {
+    makeView();
+    await nextFrame();
+    await selectColumn(0);
+
+    const actions = capsuleActions();
+    expect(actions).toContain("format-link");
+    expect(actions).toContain("align");
+    expect(actions).toContain("clear-format");
+    expect(actions).toContain("format-bold");
+    expect(actions).toContain("format-italic");
+    expect(actions).toContain("format-underline");
+    expect(actions).toContain("format-strike");
+    expect(actions).toContain("format-code");
+    expect(actions).toContain("capsule-font");
+    expect(actions).toContain("history-copy");
+    expect(actions).toContain("history-delete");
+  });
+
+  it("部分单元格选区（非整行整列）不出现删除按钮", async () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: ["| A | B | C |", "| --- | --- | --- |", "| 甲 | 乙 | 丙 |"].join(
+          "\n",
+        ),
+        extensions: [markdown(), editorDecorations()],
+      }),
+    });
+    view.requestMeasure();
+    await nextFrame();
+    const cellA = view.dom.querySelector<HTMLElement>(
+      'td[data-row="0"][data-col="0"]',
+    );
+    const cellB = view.dom.querySelector<HTMLElement>(
+      'td[data-row="0"][data-col="1"]',
+    );
+    if (!cellA || !cellB) throw new Error("cells not found");
+    cellA.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+    );
+    cellB.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+    document.dispatchEvent(
+      new MouseEvent("mouseup", { bubbles: true, cancelable: true }),
+    );
+    await nextFrame();
+    const actions = capsuleActions();
+    expect(actions).toContain("format-link");
+    expect(actions).not.toContain("history-delete");
+  });
+
+  it("align 面板：点居中把所选列设为居中", async () => {
+    makeView();
+    await nextFrame();
+    await selectColumn(0);
+
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    capsule!
+      .querySelector<HTMLButtonElement>('.capsule-btn[data-action="align"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+    const panel = capsule!.querySelector('[data-testid="capsule-align-panel"]');
+    if (!panel) throw new Error("align panel not open");
+    panel
+      .querySelector<HTMLButtonElement>('[data-testid="capsule-align-center"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+
+    expect(view.state.doc.toString().split("\n")[2]).toBe("| :---: | --- |");
+  });
+
+  it("format-link 把单元格文本包成 [text]()", async () => {
+    makeView();
+    await nextFrame();
+    await selectColumn(0);
+
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    capsule!
+      .querySelector<HTMLButtonElement>(
+        '.capsule-btn[data-action="format-link"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+
+    const doc = view.state.doc.toString();
+    expect(doc).toContain("[A]()");
+    expect(doc).toContain("[甲]()");
+  });
+
+  it("clear-format 剥掉行内标记但保留链接", async () => {
+    const doc = [
+      "| **A** | B |",
+      "| --- | --- |",
+      "| [甲](https://x) | 乙 |",
+    ].join("\n");
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc,
+        extensions: [markdown(), editorDecorations()],
+      }),
+    });
+    view.requestMeasure();
+    await nextFrame();
+    await selectColumn(0);
+
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    capsule!
+      .querySelector<HTMLButtonElement>(
+        '.capsule-btn[data-action="clear-format"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+
+    const next = view.state.doc.toString();
+    expect(next).toContain("| A |");
+    expect(next).not.toContain("**");
+    expect(next).toContain("[甲](https://x)");
+  });
+});
