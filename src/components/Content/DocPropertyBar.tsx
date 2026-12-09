@@ -4178,7 +4178,10 @@ export default function DocPropertyBar({
     window.addEventListener("pointerup", onUp);
   };
 
-  const pickerTypes = paletteOpen ? PROP_FIELD_TYPES : [];
+  // #2338：新增字段不再提供「单选」入口；注册表保留 select，存量单选字段照常展示与编辑。
+  const pickerTypes = paletteOpen
+    ? PROP_FIELD_TYPES.filter((t) => t.id !== "select")
+    : [];
 
   const paletteBlock =
     paletteOpen && editable ? (

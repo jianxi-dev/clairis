@@ -880,7 +880,7 @@ test("O7 无 frontmatter：不渲染空态，页签右键「添加字段」打�
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
-    13,
+    12,
   );
   const inCard = await palette.evaluate(
     (el) => el.closest('[data-testid="dpb-a"], [data-testid="dpb-b"]') !== null,
@@ -5056,7 +5056,7 @@ test("#1041 控件区展开：点「添加字段」出现十三类类型控件",
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
-    13,
+    12,
   );
   await expect(palette.locator('[data-type="checkbox"]')).toHaveCount(0);
   await expect(palette.locator('[data-type="date"]')).toBeVisible();
@@ -5075,7 +5075,6 @@ test("#1041 控件区展开：点「添加字段」出现十三类类型控件",
     "日期",
     "日期时间",
     "标签",
-    "单选",
     "多选",
     "开关",
     "网址",
@@ -5095,7 +5094,7 @@ test("#1041 控件区展开：点「添加字段」出现十三类类型控件",
     "source",
     "note",
   ]);
-  await dpbRecord(page, "2292", "01-palette-13");
+  await dpbRecord(page, "2292", "01-palette-12");
   await dpbRecord(page, "1041", "palette-open");
 });
 
@@ -5106,7 +5105,7 @@ test("#2280 类型平铺 / 字段图标字号 / 拖入末尾", async ({ page }) 
   await a.locator('[data-testid="dpb-add-field"]').click();
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
-    13,
+    12,
   );
   await expect(palette.locator(".dpb-picker-group-name")).toHaveCount(0);
   await dpbRecord(page, "2280", "01-flat-palette");
@@ -5408,7 +5407,7 @@ test("#1041 键盘可达：聚焦控件 Enter 插入对应类型", async ({ page
 
   await b.locator('[data-testid="dpb-add-field"]').click();
   const item = page.locator(
-    '[data-testid="dpb-palette-item"][data-type="select"]',
+    '[data-testid="dpb-palette-item"][data-type="date"]',
   );
   await item.focus();
   await page.keyboard.press("Enter");
@@ -5417,11 +5416,11 @@ test("#1041 键盘可达：聚焦控件 Enter 插入对应类型", async ({ page
   await expect(row).toHaveCount(1);
   await expect(row.locator('[data-testid="dpb-type"]')).toHaveAttribute(
     "title",
-    "单选（点击选择类型）",
+    "日期（点击选择类型）",
   );
 });
 
-test("#1041 窄宽可视：400px 视口控件区不横向溢出且 13 项可达", async ({
+test("#1041 窄宽可视：400px 视口控件区不横向溢出且 12 项可达", async ({
   page,
 }) => {
   await openDoc(page, ROW_DOC, "/Users/test/palette-narrow.md");
@@ -5437,8 +5436,8 @@ test("#1041 窄宽可视：400px 视口控件区不横向溢出且 13 项可达"
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(400 + 0.5);
   const items = palette.locator('[data-testid="dpb-palette-item"]');
-  await expect(items).toHaveCount(13);
-  // 平铺后 13 项在窄窗内换行可达（不再按分组拉高，无需内部滚动）。
+  await expect(items).toHaveCount(12);
+  // 平铺后 12 项在窄窗内换行可达（不再按分组拉高，无需内部滚动）。
   await expect(items.last()).toBeVisible();
 });
 
@@ -7530,7 +7529,7 @@ test("链接与联系类型：邮箱 / 电话显示态各一个链接节点（#2
   await dpbRecord(page, "2185", "06-mailto-tel-links");
 });
 
-test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter 预览、13 类入口", async ({
+test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter 预览、12 类入口（不含单选）", async ({
   page,
 }) => {
   await openDoc(page);
@@ -7567,8 +7566,8 @@ test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter �
     .click();
   await expect(
     page.locator('[data-testid="dpb-field-palette"] [data-testid="dpb-palette-item"]'),
-  ).toHaveCount(13);
-  await dpbRecord(page, "2194", "05-palette-13");
+  ).toHaveCount(12);
+  await dpbRecord(page, "2194", "05-palette-12");
 });
 
 test("#2335 日期输入字号一致 / 数字图标 123", async ({ page }) => {
@@ -7689,4 +7688,37 @@ test("#2337 类型覆盖改路径（保存 / 重命名）后保持，多选不�
     /多选/,
   );
   await dpbRecord(page, "2337", "03-type-after-rename");
+});
+
+test("#2338 新增字段选择区无单选，存量单选字段仍可用", async ({ page }) => {
+  const doc = `---\ntitle: 单选存量\ncategory: 甲\n---\n\n# 正文\n`;
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "doc-field-types:/Users/test/2338-select.md",
+      JSON.stringify({ category: "select" }),
+    );
+  });
+  await openDoc(page, doc, "/Users/test/2338-select.md");
+  await setMode(page, "edit");
+
+  await panel(page, "B").locator('[data-testid="dpb-add-field"]').click();
+  const palette = page.locator('[data-testid="dpb-field-palette"]');
+  await expect(palette).toBeVisible();
+  await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
+    12,
+  );
+  await expect(palette.locator('[data-type="select"]')).toHaveCount(0);
+  await dpbRecord(page, "2338", "01-palette-no-select");
+  await palette.locator('[data-testid="dpb-palette-close"]').click();
+
+  const row = panel(page, "B").locator('[data-key="category"]');
+  await expect(row.locator('[data-testid="dpb-type"]')).toHaveAttribute(
+    "title",
+    /单选/,
+  );
+  await expect(row.locator(".dpb-select-value")).toHaveCount(1);
+  await expect(row.locator('[data-testid="dpb-select-open"]')).toHaveCount(1);
+  await row.locator('[data-testid="dpb-value"]').click();
+  await expect(row.locator('[data-testid="dpb-select-input"]')).toHaveCount(1);
+  await dpbRecord(page, "2338", "02-existing-select-usable");
 });
