@@ -6015,7 +6015,7 @@ test("O5 / #2192 footer 收敛：无计数、日期右对齐垂直居中、两�
   await assertFoot("preview");
 });
 
-test("#2293 日期面板 v3：内容宽 / footer 首末列 / 间距减半 / 滚轮底对齐 / 循环", async ({
+test("#2293 日期面板 v3：内容宽 / footer 首末列 / 间距加倍 / 滚轮底对齐 / 循环", async ({
   page,
 }) => {
   await openDoc(page, DATETIME_DOC, "/Users/test/2293-dt.md");
@@ -6039,7 +6039,7 @@ test("#2293 日期面板 v3：内容宽 / footer 首末列 / 间距减半 / 滚�
   await dpbRecord(page, "2293", "02-footer-first-last-column");
 
   const gap = timeCol.x - (cal.x + cal.width);
-  expect(gap).toBeCloseTo(4, 0);
+  expect(gap).toBeCloseTo(8, 0);
   expect(Math.abs(hourBox.y + hourBox.height - (today.y + today.height))).toBeLessThanOrEqual(1);
   await dpbRecord(page, "2293", "03-gap-and-wheel-bottom");
 
@@ -6059,6 +6059,200 @@ test("#2293 日期面板 v3：内容宽 / footer 首末列 / 间距减半 / 滚�
   await expect(input).toHaveValue(/T00:/);
   await dpbRecord(page, "2293", "05-hour-00-no-blank");
   await expect(panelEl.locator('[data-testid="dpb-dt-hint"]')).toHaveCount(0);
+});
+
+test("#2334 日期时间面板 v4：关爱缩放高度稳定 / 循环无空白 / 间距翻倍", async ({
+  page,
+}) => {
+  await openDoc(page, DATETIME_DOC, "/Users/test/2334-dt.md");
+  await setMode(page, "edit");
+  const row = panel(page, "B").locator('[data-key="评审时间"]');
+
+  const setScale = async (factor: number) => {
+    await page.evaluate((f) => {
+      const root = document.documentElement as HTMLElement;
+      root.style.setProperty("--pane-scale-factor", String(f));
+      if (f === 1) delete root.dataset.paneScaleActive;
+      else root.dataset.paneScaleActive = "true";
+    }, factor);
+  };
+
+  const openPanel = async () => {
+    await row.locator('[data-testid="dpb-value"]').click();
+    await expect(dtPanel(page)).toBeVisible();
+    await page.waitForTimeout(180);
+  };
+
+  const readHeights = () =>
+    page.evaluate(() => {
+      const cal = document.querySelector(".dpb-dt-cal-col") as HTMLElement;
+      const wheel = document.querySelector(
+        '[data-testid="dpb-time-hour"]',
+      ) as HTMLElement;
+      const cr = cal.getBoundingClientRect();
+      const wr = wheel.getBoundingClientRect();
+      return {
+        calOffset: cal.offsetHeight,
+        wheelOffset: wheel.offsetHeight,
+        calRect: cr.height,
+        wheelRect: wr.height,
+      };
+    });
+
+  const closePanel = async () => {
+    await page.keyboard.press("Escape");
+    await expect(dtPanel(page)).toHaveCount(0);
+    await page.waitForTimeout(60);
+  };
+
+  const wheelOffsets: number[] = [];
+  const heightRatios: number[] = [];
+  for (const factor of [0.9, 1, 1.2, 1.4]) {
+    await setScale(factor);
+    await openPanel();
+    const h = await readHeights();
+    wheelOffsets.push(h.wheelOffset);
+    heightRatios.push(h.wheelRect / h.calRect);
+    await dpbRecord(page, "2334", `01-scale-${factor}`);
+    await closePanel();
+  }
+
+  for (const offset of wheelOffsets) {
+    expect(Math.abs(offset - wheelOffsets[0])).toBeLessThanOrEqual(1);
+  }
+  for (const ratio of heightRatios) {
+    expect(Math.abs(ratio - 1)).toBeLessThanOrEqual(0.02);
+  }
+  await dpbRecord(page, "2334", "02-scale-heights-stable");
+
+  await setScale(1);
+  await openPanel();
+  const panelEl = dtPanel(page);
+  const gapInfo = await page.evaluate(() => {
+    const gapToken =
+      parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue(
+          "--dpb-cal-gap",
+        ),
+      ) || 8;
+    const cal = document
+      .querySelector('[data-testid="dpb-cal-grid"]')!
+      .getBoundingClientRect();
+    const time = document
+      .querySelector(".dpb-dt-time")!
+      .getBoundingClientRect();
+    return { gapToken, gap: time.left - cal.right };
+  });
+  expect(gapInfo.gap).toBeCloseTo(gapInfo.gapToken, 0);
+  await dpbRecord(page, "2334", "03-gap-doubled");
+
+  const input = row.locator('[data-testid="dpb-datetime-input"]');
+  const hour = panelEl.locator('[data-testid="dpb-time-hour"]');
+  const minute = panelEl.locator('[data-testid="dpb-time-minute"]');
+  const pick = async (wheel: "hour" | "minute", value: number) => {
+    await panelEl
+      .locator(`[data-testid="dpb-time-${wheel}-item"][data-value="${value}"]`)
+      .click();
+    await expect(input).toHaveValue(
+      wheel === "hour"
+        ? new RegExp(`T${String(value).padStart(2, "0")}:`)
+        : new RegExp(`:${String(value).padStart(2, "0")}$`),
+    );
+    // 点击定位后程序化滚动有 80ms 抑制窗，等它结束再滚轮，避免首个滚动被吞。
+    await page.waitForTimeout(120);
+  };
+
+  // 方向键：23→00→23、59→00→59
+  await pick("hour", 23);
+  await hour.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(input).toHaveValue(/T00:/);
+  await page.keyboard.press("ArrowUp");
+  await expect(input).toHaveValue(/T23:/);
+  await pick("minute", 59);
+  await minute.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(input).toHaveValue(/:00$/);
+  await page.keyboard.press("ArrowUp");
+  await expect(input).toHaveValue(/:59$/);
+  await dpbRecord(page, "2334", "04-loop-keyboard");
+
+  // 鼠标滚轮：23→00→23、59→00→59
+  await pick("hour", 23);
+  await hour.hover();
+  await page.mouse.wheel(0, 32);
+  await expect(input).toHaveValue(/T00:/);
+  await page.mouse.wheel(0, -32);
+  await expect(input).toHaveValue(/T23:/);
+  await pick("minute", 59);
+  await minute.hover();
+  await page.mouse.wheel(0, 32);
+  await expect(input).toHaveValue(/:00$/);
+  await page.mouse.wheel(0, -32);
+  await expect(input).toHaveValue(/:59$/);
+  await dpbRecord(page, "2334", "05-loop-wheel");
+
+  // 选中项居中（不因回绕 / 端点回收而偏出可视区）
+  const centering = await page.evaluate(() => {
+    const wheel = document.querySelector(
+      '[data-testid="dpb-time-hour"]',
+    ) as HTMLElement;
+    const sel = wheel.querySelector(".dpb-dt-wheel-sel") as HTMLElement;
+    const wr = wheel.getBoundingClientRect();
+    const sr = sel.getBoundingClientRect();
+    return Math.abs((wr.top + wr.bottom) / 2 - (sr.top + sr.bottom) / 2);
+  });
+  expect(centering).toBeLessThanOrEqual(2);
+
+  // 滚轮首尾滚动位置不出现空白：可见行连续铺满、无空档
+  const measureEdges = (where: "top" | "max") =>
+    page.evaluate((edge) => {
+      const wheel = document.querySelector(
+        '[data-testid="dpb-time-hour"]',
+      ) as HTMLElement;
+      wheel.scrollTop = edge === "top" ? 0 : wheel.scrollHeight;
+    }, where);
+
+  const readVisible = () =>
+    page.evaluate(() => {
+      const wheel = document.querySelector(
+        '[data-testid="dpb-time-hour"]',
+      ) as HTMLElement;
+      const wr = wheel.getBoundingClientRect();
+      const items = Array.from(
+        wheel.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]"),
+      );
+      const visible = items
+        .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+        .filter(
+          (x) => x.rect.bottom > wr.top + 0.5 && x.rect.top < wr.bottom - 0.5,
+        )
+        .sort((a, b) => a.rect.top - b.rect.top);
+      const gaps: number[] = [];
+      for (let i = 1; i < visible.length; i += 1) {
+        gaps.push(visible[i].rect.top - visible[i - 1].rect.bottom);
+      }
+      return {
+        count: visible.length,
+        maxGap: gaps.length ? Math.max(...gaps) : 0,
+        texts: visible.map((v) => v.el.textContent),
+        scrollTop: wheel.scrollTop,
+        maxScroll: wheel.scrollHeight - wheel.clientHeight,
+      };
+    });
+
+  for (const edge of ["top", "max"] as const) {
+    await measureEdges(edge);
+    await page.waitForTimeout(220);
+    const vis = await readVisible();
+    expect(vis.count).toBeGreaterThan(0);
+    expect(vis.maxGap).toBeLessThanOrEqual(1);
+    expect(vis.texts.every((t) => t && t.trim().length > 0)).toBe(true);
+    // 触到物理首尾后必须回中段，否则同一方向无法继续滚、循环会停住。
+    expect(vis.scrollTop).toBeGreaterThan(1);
+    expect(vis.scrollTop).toBeLessThan(vis.maxScroll - 1);
+  }
+  await dpbRecord(page, "2334", "06-scroll-edges-no-blank");
 });
 
 test("#2294 双击多选 chip / 普通值区仍停留面板，不切成源码", async ({
