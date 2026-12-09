@@ -9,6 +9,7 @@ import type {
   MediaPlaylistEntry,
 } from "../types";
 import type { FileTypeKind } from "../lib/fileType";
+import { migrateDocFieldTypes } from "../lib/docFieldTypes";
 import { useEditorStore } from "./editorStore";
 import { useDocPropertyPanelStore } from "./docPropertyPanel";
 import { mediaPlayer } from "../components/Content/mediaPlayerState";
@@ -883,6 +884,9 @@ export const useStore = create<AppStore>((set, get) => ({
     const tab = tabs[tabId];
     if (!tab) return;
     const title = path.split("/").pop() || tab.title;
+    // #2337：类型覆盖按路径持久，改路径（保存为新文件 / 重命名）时迁移到新键，
+    // 否则旧键被孤立、新键为空，标签 / 多选 / 电话等类型回落为推断列表。
+    migrateDocFieldTypes(tab.path ?? tab.id, path);
     set({
       tabs: { ...tabs, [tabId]: { ...tab, path, title, dirty: false } },
     });

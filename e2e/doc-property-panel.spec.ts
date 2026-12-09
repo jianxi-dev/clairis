@@ -7620,3 +7620,73 @@ test("#2335 日期输入字号一致 / 数字图标 123", async ({ page }) => {
   expect(await iconPath.getAttribute("d")).toBe(ICONS.fieldNumber.s);
   await dpbRecord(page, "2335", "03-number-icon");
 });
+
+test("#2337 多选单击 / 双击不切源码，面板保持", async ({ page }) => {
+  const doc = `---\ntitle: 多选点击\nchoice:\n  - 乙\n  - 丙\n---\n\n# 正文\n`;
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "doc-field-types:/Users/test/2337-click.md",
+      JSON.stringify({ choice: "multiselect" }),
+    );
+  });
+  await openDoc(page, doc, "/Users/test/2337-click.md");
+  await setMode(page, "edit");
+  const row = panel(page, "B").locator('[data-key="choice"]');
+  const chip = row.locator(".dpb-opt-chip").first();
+  await expect(chip).toBeVisible();
+
+  await chip.click();
+  await expect(panel(page, "B")).toBeVisible();
+  await expect(page.locator(".cm-content").first()).not.toContainText("choice:");
+  await dpbRecord(page, "2337", "01-single-click-multiselect");
+
+  await chip.dblclick();
+  await expect(panel(page, "B")).toBeVisible();
+  await expect(page.locator(".cm-content").first()).not.toContainText("choice:");
+  await dpbRecord(page, "2337", "02-double-click-multiselect");
+});
+
+test("#2337 类型覆盖改路径（保存 / 重命名）后保持，多选不被还原为列表", async ({
+  page,
+}) => {
+  const doc = `---\ntitle: 类型保持\nchoice:\n  - 甲\n  - 乙\n---\n\n# 正文\n`;
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "doc-field-types:/Users/test/2337-type.md",
+      JSON.stringify({ choice: "multiselect" }),
+    );
+  });
+  await openDoc(page, doc, "/Users/test/2337-type.md");
+  await setMode(page, "edit");
+
+  const before = panel(page, "B").locator('[data-key="choice"]');
+  await expect(before.locator(".dpb-opt-chip")).toHaveCount(2);
+  await expect(before.locator('[data-testid="dpb-type"]')).toHaveAttribute(
+    "title",
+    /多选/,
+  );
+
+  // 真实保存 / 重命名路径：store.setTabPath 改文档路径。
+  await page.evaluate(() => {
+    const st = (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => {
+            activeTabId: string;
+            setTabPath: (id: string, path: string) => void;
+          };
+        };
+      }
+    ).__biaoyue_store__.getState();
+    st.setTabPath(st.activeTabId, "/Users/test/2337-type-renamed.md");
+  });
+
+  const after = panel(page, "B").locator('[data-key="choice"]');
+  await expect(after.locator(".dpb-opt-chip")).toHaveCount(2);
+  await expect(after.locator(".dpb-link-chip")).toHaveCount(0);
+  await expect(after.locator('[data-testid="dpb-type"]')).toHaveAttribute(
+    "title",
+    /多选/,
+  );
+  await dpbRecord(page, "2337", "03-type-after-rename");
+});
