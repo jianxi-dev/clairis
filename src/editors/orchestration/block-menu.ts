@@ -761,7 +761,7 @@ export function openBlockMenu(
               },
               onReset: () => {
                 closeBlockMenu(view);
-                resetCalloutColors(view, block.from, block.to);
+                resetCalloutColors(view, block.from);
               },
             }),
           );
@@ -785,7 +785,7 @@ export function openBlockMenu(
               },
               onReset: () => {
                 closeBlockMenu(view);
-                resetCalloutColors(view, block.from, block.to);
+                resetCalloutColors(view, block.from);
               },
             }),
           );

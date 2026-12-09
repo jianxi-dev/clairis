@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   decideNextIndex,
   shuffleRoundNeedsReset,
-} from "../components/Content/VideoPlayer";
+} from "../components/Content/videoShuffle";
 
 const shuffle = (listLength: number, currentIndex: number, played: number[]) =>
   decideNextIndex({

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import Icon from "../../components/Icon";
 import { useAnchoredPosition } from "./useAnchoredPosition";
 import { useLayerDismiss } from "./useLayerDismiss";
@@ -46,18 +46,12 @@ export function Menu({ anchor, items, onClose, testId, boundsOf, triggerRef }: M
       false,
   });
   const listRef = useRef<HTMLDivElement | null>(null);
-  const [ready, setReady] = useState(false);
 
-  useEffect(() => {
-    setReady(true);
-  }, []);
-
-  useEffect(() => {
-    if (!ready) return;
+  useLayoutEffect(() => {
     listRef.current
       ?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
       ?.focus();
-  }, [ready]);
+  }, []);
 
   const move = (dir: 1 | -1) => {
     const list = Array.from(

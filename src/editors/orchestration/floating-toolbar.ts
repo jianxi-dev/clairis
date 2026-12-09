@@ -403,7 +403,7 @@ function createCalloutBar(
       applyCalloutColorToBlock(view, block.from, block.to, key, className);
     };
     const onReset = (): void => {
-      resetCalloutColors(view, block.from, block.to);
+      resetCalloutColors(view, block.from);
     };
     wrap.appendChild(
       mark

@@ -28,7 +28,7 @@ import {
 } from "../../renderers";
 import { mediaUrlForPath, resolveDocMediaHref } from "../../lib/mediaUrl";
 import VideoPlayer from "../Content/VideoPlayer";
-import { hydrateFloatingMediaSlot } from "../Content/previewMedia";
+import { hydrateFloatingMediaSlot } from "../Content/mediaSlotHydrate";
 import { mediaPlayer } from "../Content/mediaPlayerState";
 import { isTauriEnv } from "../../utils/tauri";
 import { pdfThumbOf } from "../../lib/pdfThumb";

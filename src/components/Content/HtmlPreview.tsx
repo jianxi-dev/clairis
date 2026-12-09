@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useCallback, useEffect } from "react";
+import { useState, useMemo, useRef, useCallback } from "react";
 import { rewriteHtmlPaths, buildAssetUrl } from "../../renderers";
 import { useEditorStore } from "../../stores/editorStore";
 import { isTauriEnv } from "../../utils/tauri";
@@ -23,7 +23,11 @@ export default function HtmlPreview({
 }: HtmlPreviewProps) {
   const [error, setError] = useState<string | null>(null);
   // 首帧骨架：iframe 文档（尤其带 CDN 脚本/字体的页面）加载期间不再是一片空白。
-  const [loading, setLoading] = useState(true);
+  // 切文件 / 切加载方式即重新进入骨架态；srcDoc 内容变化不重置，避免编辑时闪烁。
+  const [loaded, setLoaded] = useState<{ filePath?: string | null; live: boolean } | null>(
+    null,
+  );
+  const loading = !loaded || loaded.filePath !== filePath || loaded.live !== live;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const fontSize = useEditorStore((s) => s.fontSize);
 
@@ -43,15 +47,10 @@ export default function HtmlPreview({
     });
   }, []);
 
-  // 切换文件或加载方式时重新进入骨架态；srcDoc 内容变化不重置，避免编辑时闪烁。
-  useEffect(() => {
-    setLoading(true);
-  }, [filePath, live]);
-
   const onFrameLoad = useCallback(() => {
-    setLoading(false);
+    setLoaded({ filePath, live });
     nudgePaint();
-  }, [nudgePaint]);
+  }, [filePath, live, nudgePaint]);
 
   // 已保存文件走 asset 直载：脚本能跑、相对引用天然解析、CDN/外链字体不被拦。
   // dirty 内容仍走 srcdoc——预览必须反映未保存的编辑（E-15），且未保存内容

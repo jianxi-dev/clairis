@@ -31,8 +31,8 @@ import HtmlPreview from "./HtmlPreview";
 import PdfViewer from "./PdfViewer";
 import {
   MediaPreviewRegistrar,
-  hydratePreviewMediaSlots,
 } from "./previewMedia";
+import { hydratePreviewMediaSlots } from "./mediaSlotHydrate";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores";
 import { leafOfTab } from "../../lib/paneTree";

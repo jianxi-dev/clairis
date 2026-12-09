@@ -8,7 +8,6 @@ import {
   chooseTipSide,
   tipAnchorFor,
   type TipSide,
-  type TipSize,
 } from "../ui/primitives/tipPlacement";
 import { useTipMeasure } from "../ui/primitives/useTipMeasure";
 
