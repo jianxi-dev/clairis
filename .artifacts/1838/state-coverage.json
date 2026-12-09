@@ -1,0 +1,40 @@
+{
+  "task": "1838",
+  "states": [
+    {
+      "state": "01-single-pane",
+      "screenshot": ".artifacts/1838/01-single-pane.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-09T06:44:48.590Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "02-two-panes",
+      "screenshot": ".artifacts/1838/02-two-panes.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-09T06:44:48.863Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "03-three-panes",
+      "screenshot": ".artifacts/1838/03-three-panes.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-09T06:44:49.141Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "04-fullscreen",
+      "screenshot": ".artifacts/1838/04-fullscreen.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-09T06:44:49.438Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "05-exited",
+      "screenshot": ".artifacts/1838/05-exited.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-09T06:44:49.696Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}

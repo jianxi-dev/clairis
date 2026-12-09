@@ -26,7 +26,10 @@ import {
 import { mediaDirOf, readSavedMediaIndex, saveMediaIndex } from "./mediaIndex";
 import { mediaKindOf, mediaUrlForPath } from "../../lib/mediaUrl";
 import { pickMediaPaths } from "../../lib/playlistMediaPicker";
-import { reconcileFullscreen } from "../../lib/fullscreenReconcile";
+import {
+  createWindowFullscreenGuard,
+  reconcileFullscreen,
+} from "../../lib/fullscreenReconcile";
 import { isTauriEnv } from "../../utils/tauri";
 import { mediaHotkeyBindings } from "../../lib/keybindings/mediaHotkeys";
 import { getSurfaceItems } from "../../lib/dataSurfaces/store";
@@ -261,6 +264,10 @@ export default function VideoPlayer({
   webFullscreenRef.current = webFullscreen;
   widthModeRef.current = widthMode;
   const skipWindowSyncRef = useRef(false);
+  // 窗口全屏动作守卫（#1838）：进入/退出链各两段异步，并发触发会互相覆盖。
+  const windowFullscreenGuardRef = useRef<ReturnType<
+    typeof createWindowFullscreenGuard
+  > | null>(null);
   const [, setLoopMode] = useState<LoopMode>("none");
   const [rate, setRate] = useState(1);
   const [frame, setFrame] = useState({
@@ -1088,15 +1095,19 @@ export default function VideoPlayer({
 
   // 全屏时隐藏系统标题栏（关闭/最小化/最大化按钮）
   const syncWindowFullscreen = useCallback((on: boolean) => {
-    const win = getCurrentWindow();
-    // setDecorations(false) 直接移除标题栏与窗口按钮（macOS 可靠路径），
-    // setFullscreen 进入原生全屏兜底；进入时先去装饰再全屏，退出时先退全屏再还原
-    const apply = on
-      ? win.setDecorations(false).then(() => win.setFullscreen(true))
-      : win.setFullscreen(false).then(() => win.setDecorations(true));
-    void apply.catch((err) => {
-      console.warn("window fullscreen sync failed", on, err);
-    });
+    if (!windowFullscreenGuardRef.current) {
+      windowFullscreenGuardRef.current = createWindowFullscreenGuard(
+        (target) => {
+          const win = getCurrentWindow();
+          // setDecorations(false) 直接移除标题栏与窗口按钮（macOS 可靠路径），
+          // setFullscreen 进入原生全屏兜底；进入时先去装饰再全屏，退出时先退全屏再还原
+          return target
+            ? win.setDecorations(false).then(() => win.setFullscreen(true))
+            : win.setFullscreen(false).then(() => win.setDecorations(true));
+        },
+      );
+    }
+    windowFullscreenGuardRef.current.run(on);
   }, []);
 
   // 宽度档：满页面宽度只铺满 webview；全屏再叠加 OS 窗口全屏。
@@ -1993,10 +2004,16 @@ export default function VideoPlayer({
               widthModeRef.current = nextMode;
               setWidthModeState(nextMode);
             }
-            if (action.decorations !== null) {
+            // 经守卫下发：与 syncWindowFullscreen 共用同一条在飞链，
+            // 否则对账链与用户触发的进入/退出链会并发互相覆盖（#1838）。
+            if (
+              action.decorations !== null &&
+              action.nativeFullscreen !== null
+            ) {
+              syncWindowFullscreen(action.nativeFullscreen);
+            } else if (action.decorations !== null) {
               void win.setDecorations(action.decorations).catch(() => {});
-            }
-            if (action.nativeFullscreen !== null) {
+            } else if (action.nativeFullscreen !== null) {
               void win.setFullscreen(action.nativeFullscreen).catch(() => {});
             }
           })
@@ -2010,8 +2027,9 @@ export default function VideoPlayer({
     return () => {
       cancelled = true;
       unlisten?.();
+      windowFullscreenGuardRef.current?.reset();
     };
-  }, []);
+  }, [syncWindowFullscreen]);
 
   // 播放源切换（媒体 tab 切换）：经 switchTo 更新，不重建实例（画中画/播放状态保持）。
   useEffect(() => {

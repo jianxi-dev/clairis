@@ -42,6 +42,7 @@ import {
 } from "./editors/keybindings";
 import { saveAppConfig, useConfig } from "./hooks/useConfig";
 import { installWidthProbe, widthProbe } from "./utils/widthProbe";
+import { installFullscreenProbe } from "./utils/fullscreenProbe";
 import { getPaneModeItems } from "./lib/dataSurfaces/store";
 import { flushAllContent, flushTabContent } from "./editors/contentSync";
 import { RAIL_KIND_ORDER } from "./lib/railView";
@@ -111,6 +112,7 @@ function App() {
   const { setTheme, scheduleSave, scheduleSaveDerived } = useConfig();
   useEffect(() => {
     installWidthProbe();
+    installFullscreenProbe();
   }, []);
   const theme = useEditorStore((s) => s.config.theme ?? "system");
   const paneMode = useEditorStore((s) => s.config.paneMode ?? "standard");
