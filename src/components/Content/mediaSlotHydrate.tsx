@@ -11,17 +11,16 @@ import { mediaUrlToPath } from "../../lib/mediaUrl";
 import { MediaPreviewRegistrar } from "./previewMedia";
 import { FloatingMediaPlayer } from "./FloatingMediaPlayer";
 
-/** 占位解析结果；`mounted` 为真表示已挂载过（StrictMode / 重复 effect 守卫）。 */
+/** 占位解析结果。 */
 interface SlotSource {
   filePath: string;
-  mounted: boolean;
 }
 
 /** 读占位上的媒体源；解析不出本地路径（非 Tauri / 远程链接）返回 null。 */
 function readSlotSource(slot: HTMLElement): SlotSource | null {
   if (slot.dataset.mediaSlotMounted === "true") return null;
   const filePath = mediaUrlToPath(slot.dataset.mediaSrc ?? "");
-  return filePath ? { filePath, mounted: false } : null;
+  return filePath ? { filePath } : null;
 }
 
 /** 占位挂载守卫：同一占位只挂一次（重复 createRoot 会撞「React is already rendering」）。 */
