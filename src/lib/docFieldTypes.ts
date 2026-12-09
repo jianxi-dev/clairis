@@ -42,3 +42,18 @@ export function writeDocFieldTypes(
     // 存储不可用（隐私模式 / 配额）：保持内存态，不影响当次类型判定。
   }
 }
+
+/**
+ * 文档标识变更（保存为新文件 / 重命名）时把类型覆盖迁到新键（#2337）。
+ *
+ * 覆盖的持久键是文档路径；`setTabPath` 改路径后若不迁移，旧键被孤立、新键为空，
+ * 标签 / 多选 / 电话等类型会回落到推断形态（列表）。新键已有值优先，旧键保留以
+ * 兼容历史读取。
+ */
+export function migrateDocFieldTypes(fromId: string, toId: string): void {
+  if (!fromId || !toId || fromId === toId) return;
+  const from = readDocFieldTypes(fromId);
+  if (Object.keys(from).length === 0) return;
+  const to = readDocFieldTypes(toId);
+  writeDocFieldTypes(toId, { ...from, ...to });
+}
