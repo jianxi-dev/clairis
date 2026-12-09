@@ -47,7 +47,7 @@ async function openCalloutImageDoc(page: Page, path: string) {
  * 同时守住反面：点主编辑器正文（容器外真实元素）仍要提交并写回源码。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });

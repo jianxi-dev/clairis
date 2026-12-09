@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 const LONG_DOC =
   "# 阅读测试\n\n" +
@@ -117,21 +117,19 @@ test("阅读模式：滚动位置在关闭后重开时恢复", async ({ page }) 
 
   await openFile(page, "/Users/test/进度.md", LONG_DOC);
 
-  // 滚动到中部并派发 scroll（触发 200ms debounce 写入）
-  const scrolled = await page.evaluate(() => {
-    const container = document.querySelector(
-      ".cm-editor-container ~ div, [style*='overflow: auto']",
-    ) as HTMLElement | null;
-    if (!container) return null;
-    container.scrollTop = 400;
-    container.dispatchEvent(new Event("scroll"));
-    return {
-      scrollTop: container.scrollTop,
-      scrollHeight: container.scrollHeight,
-    };
-  });
-  expect(scrolled?.scrollTop).toBe(400);
-  await page.waitForTimeout(400); // 200ms debounce + store 更新
+  // 用真实输入滚到中部：程序设 scrollTop + 派发 scroll 只写 store 缓存，没走
+  // 用户滚动路径，重开时恢复不到（见 #1598 批次 3 机制说明）。键盘比滚轮确定。
+  const scroller = page.locator("[style*='overflow: auto']");
+  await scroller.click({ position: { x: 100, y: 100 } });
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Space");
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const s = (window as unknown as Record<string, any>).__biaoyue_store__;
+        return s.getState().scrollPositions["/Users/test/进度.md"]?.scrollPos;
+      }),
+    )
+    .toBeGreaterThan(300);
 
   // 关闭 tab（captureScrollNow 立即写入）
   const tabInfo = await page.evaluate(() => {

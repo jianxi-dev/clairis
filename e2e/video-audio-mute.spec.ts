@@ -11,7 +11,7 @@ import { test, expect, type Page } from "@playwright/test";
  * 把 HTMLMediaElement 的 play/pause/paused 建成浏览器契约。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 async function installMediaStub(page: Page): Promise<void> {
   await page.addInitScript(() => {

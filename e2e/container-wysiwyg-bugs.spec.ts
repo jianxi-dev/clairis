@@ -10,7 +10,7 @@ import { test, expect, type Page } from "@playwright/test";
  * bug2（英文任务回车清行）在此文件外单独排查，无稳定复现则不写断言。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });

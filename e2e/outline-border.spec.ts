@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 /** 临时探针元素上 CSS 变量的解析值（等值判据，不复制像素值）。 */
 function resolveToken(page: Page, token: string): Promise<string> {

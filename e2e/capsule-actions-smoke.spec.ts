@@ -8,7 +8,7 @@ test("[selection-toolbar-v2/4.2] 胶囊全部动作冒烟：可点击、不崩�
   page,
 }) => {
   await page.addInitScript({ path: "e2e/mocks/tauri-mock.js" });
-  await page.goto("http://localhost:1424");
+  await page.goto(`http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`);
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
   await page.evaluate(() =>
     window.__biaoyue_openFile__("/tmp/smoke.md", "冒烟测试正文内容", "smoke.md"),

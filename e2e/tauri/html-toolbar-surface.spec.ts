@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../..");
@@ -85,36 +85,24 @@ test("覆盖顺序驱动渲染顺序，未知 id 被过滤", async ({ page }) =>
   expect(await actionIds(page, bar)).toEqual(["format-bold", "format-italic"]);
 });
 
-test("覆盖为 null 渲染完整默认 12 项", async ({ page }) => {
+test("覆盖为 null 渲染完整默认项集", async ({ page }) => {
   await boot(page);
   await setToolbarItems(page, null);
   const bar = await openBar(page);
   expect(await actionIds(page, bar)).toHaveLength(DEFAULT_TOOLBAR.length);
 });
 
-test("覆盖为空数组回落默认 12 项", async ({ page }) => {
+test("覆盖为空数组回落默认项集", async ({ page }) => {
   await boot(page);
   await setToolbarItems(page, []);
   const bar = await openBar(page);
   expect(await actionIds(page, bar)).toHaveLength(DEFAULT_TOOLBAR.length);
 });
 
-test("默认顺序与既有内置顺序一致（回归红线）", async ({ page }) => {
+test("默认顺序与 html-toolbar.default.json 逐项一致（回归红线）", async ({ page }) => {
   await boot(page);
   const bar = await openBar(page);
-  expect(await actionIds(page, bar)).toEqual([
-    "ai-rewrite",
-    "ai-translate",
-    "ai-polish",
-    "format-bold",
-    "format-italic",
-    "format-underline",
-    "format-strike",
-    "format-code",
-    "format-link",
-    "insert-snippet",
-    "align-left",
-    "align-center",
-    "align-right",
-  ]);
+  // 期望值直接来自默认源文件，不写死份数：源文件增删项时这里自动跟随，
+  // 而「渲染顺序 == 源顺序」的断言强度不随项数变化。
+  expect(await actionIds(page, bar)).toEqual(DEFAULT_TOOLBAR);
 });

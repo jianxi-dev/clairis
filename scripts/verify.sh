@@ -131,7 +131,30 @@ fi
 
 # 5. E2E Browser (UI layout)
 echo ""
-echo "── 5. E2E Browser (14 UI tests) ──"
+echo "── 5. E2E 端口校验 ──"
+# reuseExistingServer 会复用端口上别的检出留下的 dev server（跑错代码），开跑前校验占用者 cwd。
+E2E_PORT="${PW_DEV_PORT:-1424}"
+echo "  dev server 端口：${E2E_PORT}"
+echo "  当前工作目录：$(pwd)"
+PORT_PID="$(lsof -ti:"${E2E_PORT}" 2>/dev/null | head -1 || true)"
+if [ -n "${PORT_PID}" ]; then
+  PORT_CWD="$(lsof -p "${PORT_PID}" 2>/dev/null | awk '$4=="cwd"{print $NF}' | head -1 || true)"
+  echo "  端口已被 PID ${PORT_PID} 占用，其 cwd：${PORT_CWD:-未知}"
+  if [ "${PORT_CWD}" != "$(pwd)" ]; then
+    echo "  ❌ 端口 ${E2E_PORT} 上的 dev server 不属于当前工作区（${PORT_CWD}）。"
+    echo "     reuseExistingServer 会复用它 → 测试将跑在别的检出上。"
+    echo "     处置：换端口重跑（PW_DEV_PORT=<空闲端口> bash scripts/verify.sh），"
+    echo "     或先停掉该进程（kill ${PORT_PID}）。"
+    FAIL=1
+  else
+    echo "  ✅ 端口占用者属于当前工作区，可安全复用。"
+  fi
+else
+  echo "  端口空闲，Playwright 将自行启动 dev server。"
+fi
+
+echo ""
+echo "── 5b. E2E Browser (UI layout) ──"
 if npx playwright test --reporter=dot 2>&1; then
   echo "  ✅ E2E Browser"
 else

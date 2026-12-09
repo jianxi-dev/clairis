@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
  * 无 pageerror。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 const DOC_A = readFileSync(
   "docs/research/competitors/quiet-md/home-theme-menu.md",

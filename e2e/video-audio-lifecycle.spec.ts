@@ -13,7 +13,7 @@ import { test, expect, type Page } from "@playwright/test";
  * 断言「应用是否调用了 play/pause」，并统计出声元素数量。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 interface MediaItem {
   path: string;

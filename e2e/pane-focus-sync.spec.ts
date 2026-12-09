@@ -20,7 +20,7 @@ import { mkdirSync, readFileSync } from "node:fs";
  * toggle-fullscreen-pane → store.toggleFullscreenPane）可达，而非直接调 store 动作。
  */
 
-const APP_URL = "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 // 与 pane-tree.spec.ts 一致：用 Control 作 meta（真机 ⌘⇧↵ 会被浏览器 chrome 抢走，
 // App 的 meta 判定是 `metaKey || ctrlKey`）。
