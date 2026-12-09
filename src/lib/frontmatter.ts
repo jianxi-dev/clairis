@@ -386,6 +386,17 @@ export function toListValue(value: unknown): string[] {
   return [String(value)];
 }
 
+const LINK_TEXT_RE = /^\[\[([^\[\]]+)\]\]$/;
+
+/**
+ * 列表链接显示文本（#2336）：整项恰为 `[[文档名]]` 时去掉方括号返回文档名，
+ * 其余文本原样返回。只影响显示（预览 / 胶囊），不参与存储与写回。
+ */
+export function formatLinkText(item: string): string {
+  const m = LINK_TEXT_RE.exec(item);
+  return m ? m[1] : item;
+}
+
 /** 显示层格式化；空值返回空串（由 UI 决定占位符）。 */
 export function formatFrontmatterValue(
   value: unknown,
@@ -402,6 +413,8 @@ export function formatFrontmatterValue(
     case "checkbox":
       return value ? "☑" : "☐";
     case "array":
+      // 列表项若整体是 `[[文档名]]`，显示层去掉方括号（#2336）；值本身不变。
+      return toListValue(value).map(formatLinkText).join("、");
     case "tags":
     case "file":
       return toListValue(value).join("、");

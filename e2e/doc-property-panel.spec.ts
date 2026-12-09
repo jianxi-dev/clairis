@@ -2510,7 +2510,7 @@ test("列表 [[ 菜单：⏎ 选用成 chip，× 移除，源码同步", async (
   const chips = row.locator(".dpb-link-chip");
   await expect(chips).toHaveCount(2);
   await expect(chips.nth(1).locator(".dpb-link-chip-text")).toHaveText(
-    "[[second.md]]",
+    "second.md",
   );
 
   await chips.nth(1).hover();
@@ -2538,10 +2538,35 @@ test("菜单打开时 ⌘2 直选第 2 项，不触发全局卡片直开", async
   await expect(page.locator('[data-testid="dpb-doc-menu"]')).toHaveCount(0);
 
   await expect(row.locator(".dpb-link-chip-text").last()).toHaveText(
-    "[[second.md]]",
+    "second.md",
   );
   expect(await sceneOf(page)).toBe("workspace");
   await expect(panel(page, "B")).toBeVisible();
+});
+
+test("#2336 列表链接：编辑/预览只显示文档名，YAML 保留语法", async ({
+  page,
+}) => {
+  await openLinkDocs(page);
+  await setMode(page, "edit");
+  const editRow = panel(page, "B").locator('[data-key="related"]');
+  const chipText = editRow.locator(".dpb-link-chip-text").first();
+  await expect(chipText).toHaveText("设计说明.md");
+  await expect(chipText).not.toContainText("[[");
+
+  await setMode(page, "preview");
+  const previewRow = panel(page, "B").locator('[data-key="related"]');
+  const value = previewRow.locator('[data-testid="dpb-value"]');
+  await expect(value).toBeVisible();
+  await expect(value).toHaveText("设计说明.md");
+  await expect(value).not.toContainText("[[");
+
+  await setMode(page, "source");
+  const cm = page.locator(".cm-content").first();
+  await expect(cm).toContainText("related:");
+  await expect(cm).toContainText("[[设计说明.md]]");
+
+  await dpbRecord(page, "2336", "01-edit-preview-source");
 });
 
 test("外部 frontmatter 兜底：模板占位可识别、常见键不再未识别（#1258）", async ({

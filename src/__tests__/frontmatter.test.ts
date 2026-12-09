@@ -10,6 +10,7 @@ import {
   dedupeKeys,
   findTitleField,
   formatFrontmatterValue,
+  formatLinkText,
   inferFrontmatterType,
   isManagedDateKey,
   managedDateDisplay,
@@ -405,6 +406,24 @@ describe("新类型格式化与转换", () => {
     expect(inferFrontmatterType("https://example.com")).toBe("text");
     expect(inferFrontmatterType("a@b.co")).toBe("text");
     expect(inferFrontmatterType("+86 138-0000-0000")).toBe("text");
+  });
+});
+
+describe("列表链接显示（#2336）", () => {
+  it("整项为 [[文档名]] 时只显示文档名", () => {
+    expect(formatLinkText("[[设计说明.md]]")).toBe("设计说明.md");
+  });
+
+  it("普通文本与非整体匹配原样返回", () => {
+    expect(formatLinkText("普通")).toBe("普通");
+    expect(formatLinkText("[[name]] 后缀")).toBe("[[name]] 后缀");
+    expect(formatLinkText("[[a]] [[b]]")).toBe("[[a]] [[b]]");
+  });
+
+  it("array 格式化逐项去方括号后顿号连接", () => {
+    expect(
+      formatFrontmatterValue(["[[设计说明.md]]", "普通"], "array"),
+    ).toBe("设计说明.md、普通");
   });
 });
 
