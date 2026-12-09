@@ -38,12 +38,12 @@ import {
 } from "../slash";
 
 import { renderIcon, ADD_ICON_NAME } from "../icons";
+import { BACKGROUND_COLORS, FONT_COLORS } from "../orchestration/color-palette";
 import {
-  BACKGROUND_COLORS,
-  FONT_COLORS,
-  type ColorSwatch,
-} from "../orchestration/color-palette";
-import { createCapsuleToolbar } from "../orchestration/capsule-toolbar";
+  createCapsuleToolbar,
+  type CapsuleItem,
+} from "../orchestration/capsule-toolbar";
+import { stripInlineMarks } from "../orchestration/toolbar-shared";
 import {
   cellDomToMarkdown,
   parseCellBackground,
@@ -1008,6 +1008,7 @@ export function paintCellSelection(view: EditorView): void {
         .forEach((node) => node.remove());
     }
     if (!selection) {
+      closeCellSelectionCapsule();
       table
         .closest(".cm-table-wrap")
         ?.querySelectorAll(".cm-table-toolbar, .cm-table-selection-delete")
@@ -1071,11 +1072,24 @@ function widgetColumns(view: EditorView, tableIndex: number): number {
  */
 let cellCapsule: ReturnType<typeof createCapsuleToolbar> | null = null;
 let cellCapsuleAnchor: HTMLElement | null = null;
+/** 表格选区胶囊（#2146）句柄与其所属视图；同一视图只保留一个。 */
+let cellSelectionCapsule: ReturnType<typeof createCapsuleToolbar> | null = null;
+let cellCapsuleView: EditorView | null = null;
+/** 已挂载胶囊的选区签名；选区变化时重建，resize 时不变则复用。 */
+let cellCapsuleSignature = "";
 
 function closeCellCapsule(): void {
   cellCapsule?.destroy();
   cellCapsule = null;
   cellCapsuleAnchor = null;
+}
+
+/** 销毁表格选区胶囊（#2146）；模块级，供 openCellEditor 等模块函数调用。 */
+function closeCellSelectionCapsule(): void {
+  cellSelectionCapsule?.destroy();
+  cellSelectionCapsule = null;
+  cellCapsuleView = null;
+  cellCapsuleSignature = "";
 }
 
 function wrapCellSelection(
@@ -1185,7 +1199,8 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
   if (cellCapsuleAnchor === editor && cellCapsule) return;
   closeCellCapsule();
   cellCapsuleAnchor = editor;
-  // 同一格上只允许一个工具条：胶囊打开时无条件摘掉旧表格工具条（#12）。
+  // 同一格上只允许一个工具条：文本编辑胶囊打开时无条件摘掉可能残留的旧表格
+  // 工具条 DOM（#12；旧 cm-table-toolbar 已废弃，路径保留兼容历史残留）。
   editor
     .closest(".cm-table-wrap")
     ?.querySelector(".cm-table-toolbar")
@@ -1391,8 +1406,10 @@ function openCellEditor(
     .forEach((node) => (node.contentEditable = "false"));
   host.classList.add("cm-table-cell-editing");
   host.insertBefore(editor, host.querySelector(".cm-table-cell-handle"));
-  // 兜底：编辑器开起前 overlay 可能已渲染过表格工具条（历史选区刷新），编辑态
-  // 它必须消失——只挡住「刷新时渲染」不够，已渲染的 DOM 要摘掉。
+  // 兜底：编辑器开起前 overlay 可能已渲染过表格选区胶囊（历史选区刷新），编辑态
+  // 它必须消失——只挡住「刷新时渲染」不够，已渲染的 DOM 要摘掉。旧 cm-table-toolbar
+  // 清理路径保留，兼容可能残留的历史 DOM。
+  closeCellSelectionCapsule();
   host.closest(".cm-table-wrap")?.querySelector(".cm-table-toolbar")?.remove();
   editor.focus();
   placeCaretAt(editor, initial.length);
@@ -1907,6 +1924,7 @@ function installTablePointer(view: EditorView): void {
       if (event.key !== "Escape") return;
       if (!getCellSelection(view)) return;
       clearCellSelection(view);
+      closeCellSelectionCapsule();
       view.dom
         .querySelectorAll(".cm-table-toolbar")
         .forEach((node) => node.remove());
@@ -2248,6 +2266,86 @@ export class TableWidget extends WidgetType {
   }
 
   /**
+   * 给选区单元格的整段文本包链接 `[text](url)`（#2146）。
+   *
+   * 已整体是 `[…](…)` 时剥壳还原纯文本（再点一次 = 取消链接）；否则把内层文本
+   * （去背景 span）包成 `[内层](url)`，背景 span 保留在外。空单元格不写。
+   */
+  private applyCellLink(view: EditorView): void {
+    const selection = getCellSelection(view);
+    if (!selection) return;
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const rect = cellRect(selection);
+    const LINK_RE = /^\[([^\]]*)\]\([^)]*\)$/;
+    const apply = (text: string): string => {
+      const background = parseCellBackground(text);
+      const inner = background ? background.inner : text;
+      const trimmed = inner.trim();
+      const next = LINK_RE.test(trimmed)
+        ? inner.replace(trimmed, trimmed.replace(LINK_RE, "$1"))
+        : `[${inner}]()`;
+      return background
+        ? `<span class="${background.colorClass}">${next}</span>`
+        : next;
+    };
+    const header = [...block.header];
+    const rows = block.rows.map((row) => [...row]);
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        if (r === -1) header[c] = apply(header[c] ?? "");
+        else if (rows[r]) rows[r][c] = apply(rows[r][c] ?? "");
+      }
+    }
+    this.applyTableRewrite(
+      view,
+      block,
+      header,
+      rows,
+      rect,
+      block.widths,
+      block.aligns,
+    );
+  }
+
+  /**
+   * 清除选区单元格的行内格式（#2146）：对每个单元格内层文本跑 `stripInlineMarks`，
+   * 剥掉粗 / 斜 / 删除线 / 代码 / `<u>` / 颜色 span，保留链接与背景 span。
+   */
+  private clearCellFormat(view: EditorView): void {
+    const selection = getCellSelection(view);
+    if (!selection) return;
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const rect = cellRect(selection);
+    const apply = (text: string): string => {
+      const background = parseCellBackground(text);
+      const inner = background ? background.inner : text;
+      const next = stripInlineMarks(inner);
+      return background
+        ? `<span class="${background.colorClass}">${next}</span>`
+        : next;
+    };
+    const header = [...block.header];
+    const rows = block.rows.map((row) => [...row]);
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        if (r === -1) header[c] = apply(header[c] ?? "");
+        else if (rows[r]) rows[r][c] = apply(rows[r][c] ?? "");
+      }
+    }
+    this.applyTableRewrite(
+      view,
+      block,
+      header,
+      rows,
+      rect,
+      block.widths,
+      block.aligns,
+    );
+  }
+
+  /**
    * 写回表格并让正在编辑的单元格即时可见。
    *
    * 先派发（块源码前进），再把新文本渲染进该单元格的编辑层——`updateDOM` 会
@@ -2296,139 +2394,26 @@ export class TableWidget extends WidgetType {
     );
   }
 
-  /**
-   * 工具条色板入口（T 文字色 / 背景 共用）：打开一个挂在 wrap 内的浮层，
-   * 选色回调 `pick`。浮层绝对定位在 `btn` 下方；点外部或 Esc 关闭，工具条重建
-   * （renderBoundaries 清空 container）时自然移除。`kind` 决定色板类名与 data
-   * 属性，`colors` 提供色格。
-   */
-  private addPaletteButton(
-    toolbar: HTMLElement,
-    view: EditorView,
-    options: {
-      readonly label: string;
-      readonly title: string;
-      readonly kind: "font" | "background";
-      readonly colors: readonly ColorSwatch[];
-      readonly pick: (color: string) => void;
-    },
-  ): void {
-    const { label, title, kind, colors, pick } = options;
-    const onPress = (el: HTMLElement, handler: () => void): void => {
-      el.addEventListener("pointerdown", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        handler();
-      });
-    };
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = `cm-table-toolbar-btn cm-table-color-btn cm-table-${kind}-btn`;
-    btn.textContent = label;
-    btn.title = title;
-    btn.setAttribute("aria-label", title);
-    toolbar.appendChild(btn);
-
-    const wrap = this.wrapEl?.isConnected
-      ? this.wrapEl
-      : view.dom.querySelector<HTMLElement>(
-          `.cm-table-wrap[data-table-index="${this.tableIndex}"]`,
-        );
-    if (!wrap) return;
-
-    let palette: HTMLElement | null = null;
-    const closePalette = (): void => {
-      palette?.remove();
-      palette = null;
-      view.dom.removeEventListener("mousedown", onOutside, true);
-      view.dom.removeEventListener("keydown", onEsc, true);
-    };
-    const onOutside = (event: Event): void => {
-      const path = event.composedPath();
-      if (path.some((n) => n instanceof HTMLElement && n === palette)) return;
-      closePalette();
-    };
-    const onEsc = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        closePalette();
-      }
-    };
-    const toggle = (): void => {
-      if (palette) {
-        closePalette();
-        return;
-      }
-      palette = document.createElement("div");
-      palette.className = "cm-table-color-palette";
-      palette.setAttribute("data-testid", "cm-table-color-palette");
-      palette.dataset.kind = kind;
-      const choose = (color: string): void => {
-        pick(color);
-        closePalette();
-      };
-      const swatch = (
-        name: string,
-        color: string,
-        swatchColor: string,
-        isDefault: boolean,
-      ): void => {
-        const el = document.createElement("button");
-        el.type = "button";
-        el.className = "cm-table-color-swatch";
-        el.title = name;
-        el.setAttribute("aria-label", name);
-        el.dataset.color = color;
-        if (isDefault) el.classList.add("cm-table-color-swatch-default");
-        else if (swatchColor) el.style.background = swatchColor;
-        onPress(el, () => choose(color));
-        palette!.appendChild(el);
-      };
-      for (const entry of colors) {
-        const color = entry.className
-          ? entry.className.replace(/^mdb-(color|bg)-/, "")
-          : "";
-        swatch(entry.label, color, entry.swatch, Boolean(entry.isDefault));
-      }
-      const btnRect = btn.getBoundingClientRect();
-      const wrapRect = wrap.getBoundingClientRect();
-      palette.style.position = "absolute";
-      palette.style.left = `${btnRect.left - wrapRect.left}px`;
-      palette.style.top = `${btnRect.bottom - wrapRect.top + 4}px`;
-      palette.style.zIndex = "10";
-      wrap.appendChild(palette);
-      view.dom.addEventListener("mousedown", onOutside, true);
-      view.dom.addEventListener("keydown", onEsc, true);
-    };
-    onPress(btn, toggle);
-  }
-
-  /**
-   * 工具条 T 按钮：打开 8 色 + 默认的文字色板浮层。选色 = 给选区单元格内层文本
-   * 包 / 换 / 剥 `mdb-color-*` span。
-   */
-  private addColorButton(toolbar: HTMLElement, view: EditorView): void {
-    this.addPaletteButton(toolbar, view, {
-      label: "T",
-      title: "文字色",
-      kind: "font",
-      colors: FONT_COLORS,
-      pick: (color) => this.applyCellColorToSelection(view, color),
-    });
-  }
-
-  /**
-   * 工具条「背景」按钮：打开 15 色 + 无的背景色板浮层。选色 = 给选区单元格
-   * 外层文本包 / 换 / 剥 `mdb-bg-*` span。
-   */
-  private addBackgroundButton(toolbar: HTMLElement, view: EditorView): void {
-    this.addPaletteButton(toolbar, view, {
-      label: "背景",
-      title: "背景色",
-      kind: "background",
-      colors: BACKGROUND_COLORS,
-      pick: (color) => this.applyCellBackgroundToSelection(view, color),
-    });
+  /** 把所选列设为指定对齐（胶囊对齐面板左 / 中 / 右三项）。 */
+  private setColumnAlign(view: EditorView, align: Align): void {
+    const selection = getCellSelection(view);
+    if (!selection) return;
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const rect = cellRect(selection);
+    const aligns = [...block.aligns];
+    for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+      aligns[c] = align;
+    }
+    this.applyTableRewrite(
+      view,
+      block,
+      [...block.header],
+      block.rows,
+      rect,
+      block.widths,
+      aligns,
+    );
   }
 
   /** 给选区单元格的内层文本上 / 换 / 剥文字色 span。 */
@@ -2598,6 +2583,7 @@ export class TableWidget extends WidgetType {
       activeColumnResizes.delete(view);
       // 松手时清掉拖拽期间可能残留的选区与旧工具条（#11）。
       clearCellSelection(view);
+      closeCellSelectionCapsule();
       view.dom
         .querySelectorAll(".cm-table-toolbar")
         .forEach((node) => node.remove());
@@ -3580,12 +3566,12 @@ export class TableWidget extends WidgetType {
       if (owner) onPress(bar, (event) => this.startRowDrag(owner, r, event));
     }
 
-    // 选区存在时浮出表格工具条（Quiet 式）：行内 mark 切换 + 整行/整列删除。
-    // 单元格文本编辑态不显示：编辑格的行内格式已由正文同款选区胶囊承担
-    // （selectionchange → openCellCapsule），两套工具条叠在同一格上会让旧条
-    // 盖住胶囊（2026-12-07 用户反馈①）。按压进行中也不渲染：点击路径 mousedown
-    // 就设选区、mouseup 才开编辑器，中途渲染的工具条会闪现一帧再残留
-    // （反馈⑤）。
+    // 选区存在时浮出表格选区胶囊（#2146）：与正文选区工具条同一组件、同一视觉
+    // 语言，按钮集为单元格可适用的子集（链接 / 对齐 / 清除格式 + 粗斜下划删除线
+    // 代码 / 颜色 / 复制，整行整列再加删除）。单元格文本编辑态不显示：编辑格的
+    // 行内格式已由正文同款选区胶囊承担（selectionchange → openCellCapsule），
+    // 两套工具条叠在同一格上会互相盖住。按压进行中也不渲染：点击路径 mousedown
+    // 就设选区、mouseup 才开编辑器，中途渲染的工具条会闪现一帧再残留（反馈⑤）。
     const selection = this.view ? getCellSelection(this.view) : null;
     if (
       selection &&
@@ -3604,68 +3590,235 @@ export class TableWidget extends WidgetType {
         rect.minCol === 0 &&
         rect.maxCol === this.header.length - 1 &&
         rect.minRow === rect.maxRow;
-      const toolbar = document.createElement("div");
-      toolbar.className = "cm-table-toolbar";
-      toolbar.setAttribute("data-testid", "cm-table-toolbar");
-      const addBtn = (
-        label: string,
-        title: string,
-        handler: () => void,
-        extra = "",
-      ): void => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `cm-table-toolbar-btn ${extra}`.trim();
-        btn.textContent = label;
-        btn.title = title;
-        btn.setAttribute("aria-label", title);
-        onPress(btn, handler);
-        toolbar.appendChild(btn);
-      };
-      addBtn("B", "加粗", () =>
-        this.applyInlineMark(owner, { open: "**", close: "**" }),
+      const anchor = this.cellSelectionAnchor(rect, originX, originY);
+      this.mountCellCapsule(
+        owner,
+        rect,
+        {
+          delete: (isColumn && this.header.length > 1) || isRow,
+        },
+        anchor,
       );
-      addBtn("I", "斜体", () =>
-        this.applyInlineMark(owner, { open: "*", close: "*" }),
-      );
-      addBtn("S", "删除线", () =>
-        this.applyInlineMark(owner, { open: "~~", close: "~~" }),
-      );
-      addBtn("</>", "行内代码", () =>
-        this.applyInlineMark(owner, { open: "`", close: "`" }),
-      );
-      addBtn("U", "下划线", () =>
-        this.applyInlineMark(owner, { open: "<u>", close: "</u>" }),
-      );
-      addBtn("ƒx", "行内公式", () =>
-        this.applyInlineMark(owner, { open: "$", close: "$" }),
-      );
-      addBtn("≡", "列对齐", () => this.cycleColumnAlign(owner));
-      this.addColorButton(toolbar, owner);
-      this.addBackgroundButton(toolbar, owner);
-      if ((isColumn && this.header.length > 1) || isRow) {
-        addBtn(
-          "删除",
-          "删除所选行/列",
-          () => this.deleteSelectionFor(owner),
-          "cm-table-toolbar-delete",
-        );
-      }
-      const left = Math.max(
-        0,
-        Math.min(
-          originX + (colX[rect.minCol - 1] ?? pctLeft(rect.minCol)),
-          wrapRect.width - 240,
-        ),
-      );
-      toolbar.style.position = "absolute";
-      toolbar.style.left = `${left}px`;
-      toolbar.style.top = `${originY + (rowY[rect.minRow] ?? 0) - 40}px`;
-      toolbar.style.zIndex = "9";
-      container.appendChild(toolbar);
+    } else {
+      this.closeCellSelectionCapsule();
     }
 
     if (wrap.matches(":hover")) wrap.dataset.peOn = "1";
+  }
+
+  /**
+   * 选区胶囊的视口锚点：取选区左上角单元格的矩形，水平居中、放在单元格上方。
+   * 胶囊 `place` 会再按自身尺寸夹进视口，这里只给一个大致落点。
+   */
+  private cellSelectionAnchor(
+    rect: { minRow: number; maxRow: number; minCol: number; maxCol: number },
+    originX: number,
+    originY: number,
+  ): { x: number; y: number } {
+    const host = this.view?.dom.querySelector<HTMLElement>(
+      `.cm-table[data-table-index="${this.tableIndex}"]`,
+    );
+    const row = rect.minRow === -1 ? -1 : rect.minRow;
+    const cell = host?.querySelector<HTMLElement>(
+      `[data-row="${row}"][data-col="${rect.minCol}"]`,
+    );
+    const cellRect = cell?.getBoundingClientRect();
+    if (cellRect && cellRect.width > 0) {
+      return {
+        x: cellRect.left + cellRect.width / 2,
+        y: cellRect.top,
+      };
+    }
+    return {
+      x:
+        originX +
+        (this.widths.slice(0, rect.minCol).reduce((a, b) => a + b, 0) / 100) *
+          FALLBACK_TABLE_WIDTH,
+      y:
+        originY +
+        (rect.minRow === -1 ? 0 : FALLBACK_ROW_HEIGHT * (rect.minRow + 1)),
+    };
+  }
+
+  /**
+   * 挂载（或重挂）表格选区胶囊。同一视图只保留一个：先销毁旧的，避免
+   * renderBoundaries 因 resize / 重建反复调用时叠出多条工具条。
+   */
+  private mountCellCapsule(
+    view: EditorView,
+    rect: { minRow: number; maxRow: number; minCol: number; maxCol: number },
+    options: { delete: boolean },
+    anchor: { x: number; y: number },
+  ): void {
+    const signature = `${rect.minRow},${rect.maxRow},${rect.minCol},${rect.maxCol}/${options.delete}`;
+    if (cellCapsuleView === view && cellCapsuleSignature === signature) return;
+    this.closeCellSelectionCapsule();
+    cellCapsuleView = view;
+    cellCapsuleSignature = signature;
+
+    const block = this.currentBlock(view);
+    const aligns = block?.aligns ?? [];
+    const currentAlign = (() => {
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        const a = aligns[c];
+        if (a) return a;
+      }
+      return null;
+    })();
+
+    const primary: CapsuleItem[] = [
+      {
+        id: "format-link",
+        label: "链接",
+        icon: "link",
+        run: () => this.applyCellLink(view),
+      },
+      {
+        id: "align",
+        label: "对齐",
+        icon: "alignLeft",
+        run: () => this.cycleColumnAlign(view),
+      },
+      {
+        id: "clear-format",
+        label: "清除格式",
+        icon: "brush",
+        run: () => this.clearCellFormat(view),
+      },
+    ];
+    const secondary: CapsuleItem[] = [
+      {
+        id: "format-bold",
+        label: "加粗",
+        icon: "bold",
+        run: () => this.applyInlineMark(view, { open: "**", close: "**" }),
+      },
+      {
+        id: "format-italic",
+        label: "斜体",
+        icon: "italic",
+        run: () => this.applyInlineMark(view, { open: "*", close: "*" }),
+      },
+      {
+        id: "format-underline",
+        label: "下划线",
+        icon: "underline",
+        run: () => this.applyInlineMark(view, { open: "<u>", close: "</u>" }),
+      },
+      {
+        id: "format-strike",
+        label: "删除线",
+        icon: "strike",
+        run: () => this.applyInlineMark(view, { open: "~~", close: "~~" }),
+      },
+      {
+        id: "format-code",
+        label: "行内代码",
+        icon: "code",
+        run: () => this.applyInlineMark(view, { open: "`", close: "`" }),
+      },
+      {
+        id: "capsule-font",
+        label: "颜色",
+        icon: "palette",
+        run: () => {},
+      },
+      {
+        id: "history-copy",
+        label: "复制",
+        icon: "copy",
+        run: () => {
+          const text = this.selectedCellsText(rect);
+          void navigator.clipboard?.writeText(text).catch(() => {});
+        },
+      },
+    ];
+    if (options.delete) {
+      secondary.push({
+        id: "history-delete",
+        label: "删除",
+        icon: "trash",
+        run: () => this.deleteSelectionFor(view),
+      });
+    }
+
+    const handle = createCapsuleToolbar(
+      primary,
+      secondary,
+      () => {
+        if (cellCapsuleView === view) cellCapsuleView = null;
+      },
+      {
+        font: FONT_COLORS,
+        background: BACKGROUND_COLORS,
+        apply: (kind, className) => {
+          if (kind === "font") this.applyCellColorToSelection(view, className);
+          else this.applyCellBackgroundToSelection(view, className);
+        },
+        current: () => {
+          const text = this.selectedCellsText(rect);
+          const font = /<span class="mdb-color-/.test(text)
+            ? ((text.match(/<span class="(mdb-color-[\w-]+)"/) ?? [])[1] ?? "")
+            : "";
+          const background = /<span class="mdb-bg-/.test(text)
+            ? ((text.match(/<span class="(mdb-bg-[\w-]+)"/) ?? [])[1] ?? "")
+            : "";
+          return { font, background };
+        },
+      },
+      anchor,
+      {
+        current: currentAlign,
+        run: (value) => {
+          if (value === "left" || value === "center" || value === "right") {
+            this.setColumnAlign(view, value);
+            return;
+          }
+          this.cycleColumnAlign(view);
+        },
+      },
+      {
+        run: (patch) => {
+          if (patch === "restore") {
+            this.applyInlineMark(view, { open: "<u>", close: "</u>" });
+            return;
+          }
+          const style = patch.style ?? "solid";
+          const color = patch.color ?? "";
+          const open = `<u style="${color ? `text-decoration-color:${color};` : ""}text-decoration-style:${style}">`;
+          this.applyInlineMark(view, { open, close: "</u>" });
+        },
+        current: () => ({}),
+      },
+    );
+    cellSelectionCapsule = handle;
+  }
+
+  /** 销毁表格选区胶囊（#2146）。 */
+  private closeCellSelectionCapsule(): void {
+    closeCellSelectionCapsule();
+  }
+
+  /** 选区矩形内所有单元格文本（制表符分隔），供复制与色板当前态读取。 */
+  private selectedCellsText(rect: {
+    minRow: number;
+    maxRow: number;
+    minCol: number;
+    maxCol: number;
+  }): string {
+    const block = this.currentBlock(this.view!);
+    if (!block) return "";
+    const lines: string[] = [];
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      const cells: string[] = [];
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        const raw =
+          r === -1 ? (block.header[c] ?? "") : (block.rows[r]?.[c] ?? "");
+        cells.push(stripCellBackground(raw));
+      }
+      lines.push(cells.join("\t"));
+    }
+    return lines.join("\n");
   }
 
   /**
