@@ -142,9 +142,13 @@ test("启动恢复：三格 + 全部页签上屏，内容逐格填充，无 page
 
   const tabs = page.locator("[role='tab']");
   await expect(tabs).toHaveCount(3, { timeout: 10000 });
-  await expect(tabs.nth(0)).toHaveAttribute("aria-label", "a.md");
-  await expect(tabs.nth(1)).toHaveAttribute("aria-label", "b.md");
-  await expect(tabs.nth(2)).toHaveAttribute("aria-label", "c.md");
+  // 页签名 = frontmatter title + 原扩展名（#2302 四路同步，PR #2325）：恢复回填是
+  // 外部内容灌入，DocPropertyBar 的 title 同步 effect 会把页签名改成文档标题。
+  // 三篇 mock 文档的 frontmatter title 分别是 home-theme-menu / editor-core /
+  // 00-overview，路径 a/b/c.md 只是 mock 的磁盘占位，不再决定页签名。
+  await expect(tabs.nth(0)).toHaveAttribute("aria-label", "home-theme-menu.md");
+  await expect(tabs.nth(1)).toHaveAttribute("aria-label", "editor-core.md");
+  await expect(tabs.nth(2)).toHaveAttribute("aria-label", "00-overview.md");
 
   const prose = page.locator(".preview-prose");
   await expect(prose).toHaveCount(3, { timeout: 10000 });
