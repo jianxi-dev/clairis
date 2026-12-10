@@ -48,7 +48,10 @@ import {
   keepColorPanelOpen,
   type ColorFamily,
 } from "./block-color";
-import { toggleBlockAlignmentText } from "./block-alignment";
+import {
+  expandToOuterAlignment,
+  toggleBlockAlignmentText,
+} from "./block-alignment";
 import {
   BACKGROUND_COLORS,
   FONT_COLORS,
@@ -946,7 +949,6 @@ export function openBlockMenu(
     panelEl.style.left = `${rowRect.right - own.left + 4}px`;
     panelEl.style.top = `${rowRect.top - own.top}px`;
 
-    const blockText = view.state.doc.sliceString(block.from, block.to);
     // 缩进的空白在块范围之外（block.from 落在内容首字），单独取到行首，
     // 否则「减少缩进」永远看不到要剥的空格。
     const lineStart = view.state.doc.lineAt(block.from).from;
@@ -964,11 +966,18 @@ export function openBlockMenu(
         event.preventDefault();
         event.stopPropagation();
         if (item.align) {
-          const next = toggleBlockAlignmentText(blockText, item.align);
+          const docText = view.state.doc.toString();
+          const range = expandToOuterAlignment(docText, block.from, block.to);
+          const alignFrom = range?.from ?? block.from;
+          const alignTo = range?.to ?? block.to;
+          const next = toggleBlockAlignmentText(
+            docText.slice(alignFrom, alignTo),
+            item.align,
+          );
           closeBlockMenu(view);
-          if (next === blockText) return;
+          if (next === docText.slice(alignFrom, alignTo)) return;
           view.dispatch({
-            changes: { from: block.from, to: block.to, insert: next },
+            changes: { from: alignFrom, to: alignTo, insert: next },
           });
           return;
         }

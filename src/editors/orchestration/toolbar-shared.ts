@@ -8,6 +8,7 @@ import type { EditorView } from "@codemirror/view";
 
 import { getBlocks, getBlockAt, type Block } from "../block-model";
 import {
+  expandToOuterAlignment,
   toggleBlockAlignmentText,
   type BlockAlignment,
 } from "./block-alignment";
@@ -195,18 +196,22 @@ export function blockAt(view: EditorView, pos: number): Block | null {
   );
 }
 
-/** 对块应用对齐（Pandoc 围栏 div 语义）。 */
+/** 对块应用对齐（Pandoc 围栏 div 语义）；范围先扩到最外层对齐围栏（#2379）。 */
 export function alignBlock(
   view: EditorView,
   block: Block,
   alignment: BlockAlignment,
 ): void {
-  const blockText = view.state.doc.sliceString(block.from, block.to);
+  const docText = view.state.doc.toString();
+  const range = expandToOuterAlignment(docText, block.from, block.to);
+  const from = range?.from ?? block.from;
+  const to = range?.to ?? block.to;
+  const blockText = docText.slice(from, to);
   const next = toggleBlockAlignmentText(blockText, alignment);
   if (next === blockText) return;
   view.dispatch({
-    changes: { from: block.from, to: block.to, insert: next },
-    selection: { anchor: block.from, head: block.from + next.length },
+    changes: { from, to, insert: next },
+    selection: { anchor: from, head: from + next.length },
   });
 }
 
