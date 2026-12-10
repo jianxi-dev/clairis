@@ -1861,6 +1861,14 @@ export default function VideoPlayer({
       if (rowClickTimer.current) window.clearTimeout(rowClickTimer.current);
       // 卸载即断流（A-5.6 单路声音）：destroy 只移除 DOM，不停止媒体播放；
       // 先 pause + 清 src，避免旧 <video> 继续出声。
+      // Web Audio 闸门独立于 video.pause()：art.pause() 在已暂停态不派发
+      // video:pause，onPause 的 suspend 不保证执行 → 残留声音（#2372）。
+      // 故显式 suspend + close，不依赖事件时序。
+      const gate = audioGateRef.current;
+      if (gate) {
+        void Promise.resolve(gate.ctx.suspend()).catch(() => {});
+        audioGateRef.current = null;
+      }
       art.pause();
       art.video.removeAttribute("src");
       art.video.load();
@@ -2173,6 +2181,7 @@ export default function VideoPlayer({
         source?.disconnect();
         analyser?.disconnect();
         gain?.disconnect();
+        if (audioCtx?.state === "running") void audioCtx.suspend();
         void audioCtx?.close();
       } catch {
         // 忽略

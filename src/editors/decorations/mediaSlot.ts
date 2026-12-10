@@ -8,7 +8,7 @@
  *
  * 注册口径与预览态一致（`PreviewView.tsx` 的 `MediaPreviewRegistrar`）：
  * `mediaPlayer.show({ filePath, url, fileKind:"video", paneId, embedded:true })`，
- * 卸载走 `minimize(paneId)`。
+ * 卸载按源所属文档是否仍打开分流 minimize / destroy（见 `syncEditMediaSlots`）。
  *
  * 为什么扫描 DOM 而不是在 widget 的 `toDOM` 里注册：CM6 的 `toDOM` 不是
  * React 生命周期，且 `updateDOM` 会复用同一占位 DOM。注册由伴生 ViewPlugin
@@ -17,6 +17,7 @@
  */
 import { mediaUrlToPath } from "../../lib/mediaUrl";
 import { mediaPlayer } from "../../components/Content/mediaPlayerState";
+import { useStore } from "../../stores/index";
 
 /** 占位容器的 data 属性名（与预览态 `.preview-media-slot` 同形）。 */
 export const MEDIA_SLOT_ATTR = "data-media-slot";
@@ -71,9 +72,10 @@ export function renderContainerMediaSlot(init: {
  * 占位注册记录（按格 + 块 key 去重）。
  *
  * 同一格同一块重复注册（StrictMode / 装饰重建）不重复 `show`；源变化才更新。
- * `minimize` 只在占位真正卸载时调用，避免「重建即卸载」把播放器移出视口。
+ * 值存 `{ url, filePath }`：url 用于判断源是否变化，filePath 用于卸载时区分
+ * 「占位临时出 DOM（文档仍打开）」与「源所属文档已关闭」。
  */
-const registered = new Map<string, string>();
+const registered = new Map<string, { url: string; filePath: string }>();
 
 function slotKeyOf(el: HTMLElement): string | null {
   const slot = el.getAttribute(MEDIA_SLOT_ATTR);
@@ -118,8 +120,8 @@ export function syncEditMediaSlots(root: ParentNode): Set<string> {
       if (!key || !source) return;
       seen.add(key);
       const previous = registered.get(key);
-      if (previous === source.url) return;
-      registered.set(key, source.url);
+      if (previous?.url === source.url) return;
+      registered.set(key, { url: source.url, filePath: source.filePath });
       mediaPlayer.show({
         filePath: source.filePath,
         url: source.url,
@@ -129,11 +131,23 @@ export function syncEditMediaSlots(root: ParentNode): Set<string> {
         slotKey: source.slotKey,
       });
     });
-  // 卸载：占位已从 DOM 消失（块被删 / 模式切换拆除视图）。
-  for (const key of Array.from(registered.keys())) {
+  // 卸载：占位已从 DOM 消失。区分两种成因——
+  // - 源所属文档仍在打开的页签里（模式切换重配装饰 / 键入重排会让占位短暂出
+  //   DOM，随后装回）→ minimize 保留实例，占位回来后 show 续播（#2254 契约：
+  //   切预览再切回后播放不重启、不中断）。
+  // - 源所属文档已关闭 → destroy，源不再有占位可定位，留着只会残留画面 / 声音
+  //   （#2376；页签关闭路径的 stop(path) 也按 filePath 兜底）。
+  const openDirs = Object.values(useStore.getState().tabs)
+    .map((t) => t.path)
+    .filter((p): p is string => p !== null)
+    .map((p) => p.slice(0, p.lastIndexOf("/") + 1));
+  for (const [key, entry] of Array.from(registered.entries())) {
     if (seen.has(key)) continue;
     registered.delete(key);
-    mediaPlayer.minimize(key);
+    const dir = entry.filePath.slice(0, entry.filePath.lastIndexOf("/") + 1);
+    const docOpen = openDirs.some((open) => dir.startsWith(open));
+    if (docOpen) mediaPlayer.minimize(key);
+    else mediaPlayer.destroy(key);
   }
   return seen;
 }

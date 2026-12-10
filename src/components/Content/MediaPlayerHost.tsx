@@ -127,14 +127,35 @@ function PaneMediaPlayer({
     }
     const host = hostRef.current;
     if (!host) return;
-    const update = () =>
+    let raf = 0;
+    let probeRaf = 0;
+    const update = () => {
+      raf = 0;
       setPaneRect({
         paneId,
         rect: embedded
           ? readSlotRect(host, paneId, slotKey)
           : readPaneRect(host, paneId),
       });
+    };
+    const schedule = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(update);
+    };
     update();
+    // 首帧兜底（#2371）：slot / 内容区首帧可能尚未布局（rect 为 0 → readXxxRect
+    // 返回 null → offscreen），此后无事件再触发重算。双帧后再补一次；仍为 0
+    // 则再追一帧（封顶 3 次），避免覆盖层永久停在屏外。
+    let retries = 0;
+    const probe = (): void => {
+      if (retries >= 3) return;
+      retries += 1;
+      schedule();
+      if (retries < 3) {
+        probeRaf = requestAnimationFrame(probe);
+      }
+    };
+    probeRaf = requestAnimationFrame(probe);
     const pane = document.querySelector(`[data-pane-id="${paneId}"]`);
     const content =
       pane && pane.children.length > 1
@@ -144,13 +165,31 @@ function PaneMediaPlayer({
       ? document.querySelector(slotSelector(paneId, slotKey))
       : null;
     const target = slot ?? content;
-    if (typeof ResizeObserver === "undefined" || !target) return;
-    const ro = new ResizeObserver(update);
+    // 滚动重算（#2373）：readXxxRect 用视口相对坐标，滚动时占位在动、覆盖层
+    // 不动 → 漂移。scroll 不冒泡，但捕获阶段能吃到内滚容器（.preview-content /
+    // .cm-scroller / .content-scroll），rAF 节流合并连续滚动。
+    window.addEventListener("scroll", schedule, {
+      capture: true,
+      passive: true,
+    });
+    if (typeof ResizeObserver === "undefined" || !target) {
+      window.addEventListener("resize", schedule);
+      return () => {
+        if (raf) cancelAnimationFrame(raf);
+        if (probeRaf) cancelAnimationFrame(probeRaf);
+        window.removeEventListener("scroll", schedule, { capture: true });
+        window.removeEventListener("resize", schedule);
+      };
+    }
+    const ro = new ResizeObserver(schedule);
     ro.observe(target);
-    window.addEventListener("resize", update);
+    window.addEventListener("resize", schedule);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
+      if (probeRaf) cancelAnimationFrame(probeRaf);
       ro.disconnect();
-      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", schedule, { capture: true });
+      window.removeEventListener("resize", schedule);
     };
   }, [paneId, embedded, slotKey]);
 
