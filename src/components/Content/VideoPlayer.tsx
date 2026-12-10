@@ -18,6 +18,12 @@ import { isMediaMuted, setMediaMuted, subscribeMediaMute } from "./mediaMute";
 import { decideNextIndex, shuffleRoundNeedsReset } from "./videoShuffle";
 import { splitPlaylistEntries } from "./videoTrackFilter";
 import {
+  classifyVideoError,
+  isMediaUrl,
+  MEDIA_MAX_RETRIES,
+  mediaRetryDelayMs,
+} from "./videoErrorReason";
+import {
   clampBrightness,
   clampSeek,
   clampVolume,
@@ -1701,21 +1707,52 @@ export default function VideoPlayer({
     art.on("muted", syncMuted);
     art.on("video:volumechange", syncMuteFromVolume);
 
-    // media:// 首请求可能仍抢跑在登记之前（协议侧 404）；此时重登记一次并
-    // 重载，单次兜底。非 media://（远程/本地 http）不重试，避免掩盖真错误。
-    let mediaRetried = false;
+    // media:// 首请求可能仍抢跑在登记之前（协议侧 404）：重登记后重载，最多
+    // MEDIA_MAX_RETRIES 次（#2374，原 1 次不够）；第二次前稍作退避，避开
+    // ArtPlayer 内建重连（RECONNECT_SLEEP_TIME=1000ms）。非 media:// 不重试，
+    // 避免掩盖真错误。重试仍失败则按原因分流文案（见 videoErrorReason.ts）。
+    let mediaRetryCount = 0;
+    let mediaRetryTimer: number | null = null;
+    const clearMediaRetryTimer = () => {
+      if (mediaRetryTimer != null) {
+        window.clearTimeout(mediaRetryTimer);
+        mediaRetryTimer = null;
+      }
+    };
     art.on("video:error", () => {
-      const current = art.video?.currentSrc || art.url || "";
-      if (!mediaRetried && current.startsWith("media://")) {
-        mediaRetried = true;
-        void invoke("register_media_path", { path: filePath })
-          .catch(() => {})
-          .finally(() => {
-            void art.switchUrl(art.url).catch(() => {});
-          });
+      const video = art.video;
+      const current = video?.currentSrc || art.url || "";
+      const errorCode = video?.error?.code ?? null;
+      const networkState = video?.networkState ?? null;
+      if (
+        mediaRetryCount < MEDIA_MAX_RETRIES &&
+        isMediaUrl(current) &&
+        !(errorCode != null && [3, 4].includes(errorCode))
+      ) {
+        const attempt = mediaRetryCount + 1;
+        mediaRetryCount = attempt;
+        clearMediaRetryTimer();
+        const delay = mediaRetryDelayMs(attempt);
+        const reload = () => {
+          mediaRetryTimer = null;
+          void invoke("register_media_path", { path: filePath })
+            .catch(() => {})
+            .finally(() => {
+              void art.switchUrl(art.url).catch(() => {});
+            });
+        };
+        if (delay > 0) mediaRetryTimer = window.setTimeout(reload, delay);
+        else reload();
         return;
       }
-      setError("视频加载失败（可能编码不受支持或文件不可访问）");
+      setError(
+        classifyVideoError({
+          url: current,
+          retryCount: mediaRetryCount,
+          errorCode,
+          networkState,
+        }).message,
+      );
     });
 
     // 播放位置回报（#1837）：宿主记录当前源位置，供悬浮小窗在当前位置续播。
@@ -1846,6 +1883,7 @@ export default function VideoPlayer({
 
     return () => {
       fitObserver.disconnect();
+      clearMediaRetryTimer();
       window.removeEventListener("resize", scheduleFit);
       art.off("resize", scheduleFit);
       art.off("video:volumechange", syncMuteFromVolume);
