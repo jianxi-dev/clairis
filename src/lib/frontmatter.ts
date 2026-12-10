@@ -863,6 +863,16 @@ export function parseFrontmatter(
 }
 
 /**
+ * frontmatter 结束偏移（闭合 `---` 行及其尾随换行之后）；无 frontmatter 返回 0。
+ *
+ * 行内格式动作（粗体/斜体/下划线/颜色）派发前用它把作用区间夹到正文，
+ * 避免 `<u>`/`<span>` 写进 frontmatter 与选区之外（#2358）。
+ */
+export function frontmatterEndOf(text: string): number {
+  return parseFrontmatter(text).end;
+}
+
+/**
  * 写回时把 opening fence 归位到第 0 列：容忍历史文件前导空格/Tab，
  * 首次编辑即修复（#1277）。BOM 保留。
  */
