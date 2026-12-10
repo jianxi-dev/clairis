@@ -429,7 +429,12 @@ function createCalloutBar(
     document.body.appendChild(wrap);
     const btnRect = colorButton.getBoundingClientRect();
     const width = wrap.offsetWidth || 232;
-    wrap.style.left = `${Math.max(8, Math.min(btnRect.left, window.innerWidth - width - 8))}px`;
+    // 以按钮水平中心为面板中心（#2384），再按视口夹取（与 callout 工具条同惯例）。
+    const preferredLeft = btnRect.left + btnRect.width / 2 - width / 2;
+    wrap.style.left = `${Math.max(
+      8,
+      Math.min(preferredLeft, window.innerWidth - width - 8),
+    )}px`;
     wrap.style.top = `${btnRect.bottom + 6}px`;
     popup = wrap;
     openedAt = Date.now();
