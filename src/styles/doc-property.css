@@ -824,9 +824,22 @@
 }
 
 .dpb-textarea {
-  resize: vertical;
-  min-height: 54px;
+  resize: none;
+  min-height: 1.5em;
   line-height: 1.5;
+  /* 首次超宽即换行：pre-wrap 保留换行符并按宽度折行，break-word 兜底长词 */
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+/* 文本值展示态：全量显示，不做两行截断（#2410） */
+.dpb-text-wrap {
+  display: block;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* 文本类值输入填满本行；数字等特殊格式保留内在宽度（#1261） */
