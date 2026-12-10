@@ -44,12 +44,12 @@ footer 的托管日期值 SHALL 以斜体渲染；日期文本后 SHALL 带下�
 
 ### Requirement: 标题与关爱缩放范围
 
-「文档属性」标题 SHALL 取「添加字段」按钮同色 token、SHALL NOT 加粗、字号 SHALL 固定 17px、SHALL NOT 随关爱缩放；操作控件（添加字段 / 模板 / 更多菜单 / 全选）与属性浮层菜单 SHALL 随关爱缩放档位缩放；托管日期 SHALL NOT 随关爱缩放。
+「文档属性」标题 SHALL 取「添加字段」按钮同色 token、SHALL NOT 加粗、字号 SHALL 保持各变体改造前现状（A 变体 17px / B 变体 12px）、SHALL NOT 随关爱缩放；操作控件（添加字段 / 模板 / 更多菜单 / 全选）与属性浮层菜单 SHALL 随关爱缩放档位缩放；托管日期 SHALL NOT 随关爱缩放。
 
 #### Scenario: 标题不缩放
 
 - **WHEN** 用户在关爱模式小 / 中 / 大档间切换后查看「文档属性」标题
-- **THEN** 标题字号 SHALL 恒为 17px、`font-weight` SHALL NOT 为粗体、色值 SHALL 与「添加字段」一致
+- **THEN** 标题字号 SHALL 恒为各变体现状（A 17px / B 12px）、`font-weight` SHALL NOT 为粗体、色值 SHALL 与「添加字段」一致
 
 #### Scenario: 操作控件随缩放
 
