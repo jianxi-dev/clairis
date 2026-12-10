@@ -262,10 +262,14 @@
   gap: var(--space-4);
 }
 
+/* 面板标题（doc-property-batch23 / 4.1，design-system §4.1）：
+   字号保持改造前现状（A = 17px，不随正文 / 关爱档缩放）、常规字重、色取
+   「添加字段」按钮（.dpb-tpl-btn）同 token --app-text-3；标题是面板标识，
+   缩放会破坏识别性。 */
 .dpb-a-title {
   font-size: 17px;
-  font-weight: 650;
-  color: var(--app-text-strong);
+  font-weight: 400;
+  color: var(--app-text-3);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -368,10 +372,13 @@
   border-bottom: 1px solid var(--app-border);
 }
 
+/* 面板标题（doc-property-batch23 / 4.1，design-system §4.1）：字号保持改造前
+   现状（B = 12px，与 A 的 17px 各自不动）、常规字重、色取「添加字段」按钮
+   （.dpb-tpl-btn）同 token --app-text-3。 */
 .dpb-b-title {
   font-size: 12px;
-  font-weight: 650;
-  color: var(--app-text-strong);
+  font-weight: 400;
+  color: var(--app-text-3);
 }
 
 .dpb-b-tools {
