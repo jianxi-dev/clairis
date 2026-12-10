@@ -66,7 +66,8 @@ async function newDoc(page: Page): Promise<void> {
 }
 
 async function applyTemplate(page: Page, name: string): Promise<void> {
-  await page.locator('[data-testid="dpb-template"]').click();
+  await page.locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
   await page.locator(`[data-name="${name}"]`).click();
 }
 

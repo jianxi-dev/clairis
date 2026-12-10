@@ -977,6 +977,16 @@ function mockInvoke(cmd, args) {
         new Error("mock open_file_direct 失败: " + args.path),
       );
     }
+    // 「从文件复制」用例按路径注入源文（__biaoyue_copy_source__）；
+    // 未注入时回落按路径名生成占位内容。
+    var copySource = window.__biaoyue_copy_source__;
+    if (typeof copySource === "string") {
+      return {
+        content: copySource,
+        path: args.path,
+        file_size: copySource.length,
+      };
+    }
     return {
       content: "# " + args.path.split("/").pop() + "\n\n文件内容。",
       path: args.path,

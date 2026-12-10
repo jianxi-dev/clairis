@@ -115,7 +115,7 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     const order = Array.from(
       container.querySelectorAll('[data-testid="dpb-tools"] button'),
     ).map((el) => el.getAttribute("data-testid"));
-    expect(order).toEqual(["dpb-add-field", "dpb-template", "dpb-select-all"]);
+    expect(order).toEqual(["dpb-add-field", "dpb-more", "dpb-select-all"]);
   });
 
   it("托管日期：编辑态无文本输入，双击不出现日期面板", () => {
@@ -228,8 +228,11 @@ describe("模板字段类型跨会话保持（#1034）", () => {
         docId={PERSIST_DOC}
       />,
     );
+    fireEvent.pointerEnter(
+      first.container.querySelector('[data-testid="dpb-more"]')!,
+    );
     fireEvent.click(
-      first.container.querySelector('[data-testid="dpb-template"]')!,
+      document.querySelector('[data-testid="dpb-menu-from-template"]')!,
     );
     fireEvent.click(document.querySelector('[data-name="通用"]')!);
 
@@ -2005,5 +2008,226 @@ describe("DocPropertyBar 内联字段选择区（#2188）", () => {
       container.querySelector('[data-testid="dpb-field-palette"]'),
     ).not.toBeNull();
     expect(useDocPropertyPanelStore.getState().paletteRequest).toBeNull();
+  });
+});
+
+const MORE_DOC = `---
+title: 当前文档
+note: 旧备注
+---
+
+# 正文
+`;
+
+function mountMore(doc = MORE_DOC, mode: "edit" | "preview" = "edit") {
+  const dispatchRef: {
+    current: Array<{ changes: { from: number; to: number; insert: string } }>;
+  } = { current: [] };
+  editorRefs.activeView = {
+    dispatch: (spec) => dispatchRef.current.push(spec),
+    focus: () => {},
+  };
+  const view = render(
+    <DocPropertyBar content={doc} mode={mode} docKey="tab-more" />,
+  );
+  return { ...view, dispatchRef };
+}
+
+function openMore(container: HTMLElement): HTMLElement {
+  fireEvent.pointerEnter(container.querySelector('[data-testid="dpb-more"]')!);
+  return document.querySelector('[data-testid="dpb-more-menu"]')!;
+}
+
+describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
+  beforeEach(() => {
+    dialogOpen.mockReset();
+    invokeMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+    useEditorStore.getState().setConfig({
+      propTemplates: undefined,
+      propAliasMap: undefined,
+    });
+    vi.restoreAllMocks();
+  });
+
+  it("悬入「…」展开菜单，三项顺序固定", () => {
+    const { container } = mountMore();
+    expect(document.querySelector('[data-testid="dpb-more-menu"]')).toBeNull();
+    const menu = openMore(container);
+    expect(menu).not.toBeNull();
+    const items = Array.from(
+      menu.querySelectorAll('[role="menuitem"]'),
+    ).map((el) => el.getAttribute("data-testid"));
+    expect(items).toEqual([
+      "dpb-menu-add-field",
+      "dpb-menu-copy-from-file",
+      "dpb-menu-from-template",
+    ]);
+  });
+
+  it("外部点击关闭菜单", () => {
+    const { container } = mountMore();
+    openMore(container);
+    fireEvent.click(document.body);
+    expect(document.querySelector('[data-testid="dpb-more-menu"]')).toBeNull();
+  });
+
+  it("Esc 关闭菜单", () => {
+    const { container } = mountMore();
+    openMore(container);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.querySelector('[data-testid="dpb-more-menu"]')).toBeNull();
+  });
+
+  it("菜单项「添加字段」触发选择区", () => {
+    const { container } = mountMore();
+    const menu = openMore(container);
+    fireEvent.click(
+      menu.querySelector('[data-testid="dpb-menu-add-field"]')!,
+    );
+    expect(
+      container.querySelector('[data-testid="dpb-field-palette"]'),
+    ).not.toBeNull();
+    expect(document.querySelector('[data-testid="dpb-more-menu"]')).toBeNull();
+  });
+
+  it("「从文件复制」：同名键覆盖值、新名键追加", async () => {
+    dialogOpen.mockResolvedValue("/Users/test/来源.md");
+    invokeMock.mockResolvedValue({
+      path: "/Users/test/来源.md",
+      content: `---\ntitle: 当前文档\nnote: 新备注\nauthor: 张三\n---\n\n# 正文\n`,
+    });
+    const { container, dispatchRef } = mountMore();
+    const menu = openMore(container);
+    fireEvent.click(
+      menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
+    );
+
+    await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
+    const insert = dispatchRef.current[0].changes.insert;
+    expect(insert).toContain("note: 新备注");
+    expect(insert).toContain("author: 张三");
+    expect(insert).not.toContain("旧备注");
+  });
+
+  it("「从文件复制」：键名冲突按 uniqueKey 顺延，不静默丢弃", async () => {
+    dialogOpen.mockResolvedValue("/Users/test/来源.md");
+    invokeMock.mockResolvedValue({
+      path: "/Users/test/来源.md",
+      content: `---\ntitle: 当前文档\ntitle-2: 第二个标题\n---\n\n# 正文\n`,
+    });
+    const { dispatchRef } = mountMore(`---\ntitle: 当前文档\n---\n\n# 正文\n`);
+    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    fireEvent.click(
+      menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
+    );
+
+    await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
+    const insert = dispatchRef.current[0].changes.insert;
+    expect(insert).toContain("title: 当前文档");
+    expect(insert).toContain("title-2: 第二个标题");
+  });
+
+  it("「从文件复制」：现有同名键被覆盖值，键数与键名不变", async () => {
+    dialogOpen.mockResolvedValue("/Users/test/来源.md");
+    invokeMock.mockResolvedValue({
+      path: "/Users/test/来源.md",
+      content: `---\ntitle: 复制来的标题\n---\n\n# 正文\n`,
+    });
+    const { dispatchRef } = mountMore();
+    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    fireEvent.click(
+      menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
+    );
+
+    await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
+    const next = dispatchRef.current[0].changes.insert;
+    expect(next).toContain("title: 复制来的标题");
+    expect(next).not.toContain("title-2");
+    expect(next.match(/^title:/gm)).toHaveLength(1);
+    expect(next.match(/^note:/gm)).toHaveLength(1);
+    expect(next).toContain("旧备注");
+  });
+
+  it("「从文件复制」：新键与已有键冲突按 -2 顺延且值正确", async () => {
+    dialogOpen.mockResolvedValue("/Users/test/来源.md");
+    invokeMock.mockResolvedValue({
+      path: "/Users/test/来源.md",
+      content: `---\ntitle: 复制来的标题\nnote: 复制来的备注\n---\n\n# 正文\n`,
+    });
+    const { dispatchRef } = mountMore(`---\ntitle: 当前文档\nnote: 旧备注\n---\n\n# 正文\n`);
+    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    fireEvent.click(
+      menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
+    );
+
+    await waitFor(() => expect(dispatchRef.current).toHaveLength(1));
+    const next = dispatchRef.current[0].changes.insert;
+    expect(next).toContain("title: 复制来的标题");
+    expect(next).toContain("note: 复制来的备注");
+    expect(next).not.toContain("note-2");
+    expect(next).not.toContain("旧备注");
+  });
+
+  it("「从文件复制」：所选文件无属性字段时不写回", async () => {
+    dialogOpen.mockResolvedValue("/Users/test/空.md");
+    invokeMock.mockResolvedValue({
+      path: "/Users/test/空.md",
+      content: `# 只有正文\n`,
+    });
+    const { dispatchRef } = mountMore();
+    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    fireEvent.click(
+      menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
+    );
+
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="dpb-tpl-status"]'))
+        .not.toBeNull(),
+    );
+    expect(dispatchRef.current).toHaveLength(0);
+  });
+
+  it("用户取消选择框时不写回", async () => {
+    dialogOpen.mockResolvedValue(null);
+    const { dispatchRef } = mountMore();
+    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    fireEvent.click(
+      menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
+    );
+    await waitFor(() => expect(dialogOpen).toHaveBeenCalled());
+    expect(dispatchRef.current).toHaveLength(0);
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("选择框带 Markdown 过滤器且单选", () => {
+    dialogOpen.mockResolvedValue(null);
+    const { container } = mountMore();
+    const menu = openMore(container);
+    fireEvent.click(
+      menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
+    );
+    expect(dialogOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        multiple: false,
+        filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
+      }),
+    );
+  });
+
+  it("A 变体同样有「…」菜单", () => {
+    useDocPropertyPanelStore.getState().setVariant("A");
+    const { container } = mountMore();
+    expect(container.querySelector('[data-testid="dpb-more"]')).not.toBeNull();
+    const menu = openMore(container);
+    expect(
+      menu.querySelector('[data-testid="dpb-menu-copy-from-file"]'),
+    ).not.toBeNull();
   });
 });
