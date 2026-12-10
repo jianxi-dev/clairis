@@ -595,7 +595,7 @@ function ValueView({
   }
   return (
     <span
-      className={`dpb-v dpb-clamp2${editable ? " dpb-v-clickable" : ""}`}
+      className={`dpb-v dpb-text-wrap${editable ? " dpb-v-clickable" : ""}`}
       data-testid="dpb-value"
       title={field.display || undefined}
       role={editable ? "button" : undefined}
@@ -644,9 +644,6 @@ function splitDatetime(raw: string): { date: string; time: string } {
     time: "",
   };
 }
-
-/** 单行文本超过此长度即进入多行文本域（P-3，阈值 40）。 */
-const MULTILINE_THRESHOLD = 40;
 
 /** 软键盘档位：数字 / 网址 / 邮箱 / 电话各自唤起对应键盘，其余不设。 */
 function inputModeFor(
@@ -1590,18 +1587,30 @@ interface ValueEditorProps {
 function ValueEditor({ field, editable, onCommit }: ValueEditorProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
-  const [multiline, setMultiline] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errorTimer = useRef<number | null>(null);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+
+  // 文本类值一律走多行文本域：进入编辑即 white-space: pre-wrap + 自动增高，
+  // 首次超宽就换行（修「须先按回车才换行」缺陷）。
+  const multiline = field.type === "text" || field.type === "unknown";
+
+  /** 文本域高度随内容自适应（auto-resize）：先收口到一行再撑到内容高。 */
+  const autoresize = useCallback(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
+  useLayoutEffect(() => {
+    if (editing && multiline) autoresize();
+  }, [editing, multiline, draft, autoresize]);
 
   const startEdit = () => {
     if (!editable) return;
     const raw = rawForEdit(field);
     setDraft(raw);
-    setMultiline(
-      (field.type === "text" || field.type === "unknown") &&
-        raw.length > MULTILINE_THRESHOLD,
-    );
     setError(null);
     setEditing(true);
   };
@@ -1685,14 +1694,22 @@ function ValueEditor({ field, editable, onCommit }: ValueEditorProps) {
     if (multiline) {
       return (
         <textarea
+          ref={areaRef}
           className="dpb-input dpb-textarea"
           data-testid="dpb-input"
           data-field-type={field.type}
-          rows={3}
+          rows={1}
           autoFocus
           {...shared}
           onKeyDown={(e) => {
-            if (e.key === "Escape") cancel();
+            // Enter 提交、Shift+Enter 换行：既保留既有 Enter 提交语义，
+            // 又让多行文本域可插入换行。
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              commit();
+            } else if (e.key === "Escape") {
+              cancel();
+            }
           }}
         />
       );

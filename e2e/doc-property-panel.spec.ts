@@ -793,7 +793,7 @@ test("#1313 B 标签列 8 字基准 + 整列对齐 + 长名全显；A 空值输�
   await dpbRecord(page, "1313", "05-renamed-back");
 });
 
-test("长值两行截断：clientHeight ≈ 2 × line-height，title 为全文", async ({
+test("长值全量显示：无 max-height / overflow 截断，title 为全文（#2410）", async ({
   page,
 }) => {
   await openDoc(page, LONG_DOC);
@@ -805,6 +805,7 @@ test("长值两行截断：clientHeight ≈ 2 × line-height，title 为全文",
   const metrics = await value.evaluate((el) => {
     const cs = getComputedStyle(el);
     return {
+      cls: el.className,
       maxHeight: cs.maxHeight,
       lineHeight: cs.lineHeight,
       clientHeight: el.clientHeight,
@@ -813,16 +814,19 @@ test("长值两行截断：clientHeight ≈ 2 × line-height，title 为全文",
     };
   });
   const line = parseFloat(metrics.lineHeight);
-  expect(metrics.overflow).toBe("hidden");
-  expect(Math.abs(parseFloat(metrics.maxHeight) - 2 * line)).toBeLessThan(1);
-  expect(Math.abs(metrics.clientHeight - 2 * line)).toBeLessThan(2);
-  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+  expect(metrics.cls).toContain("dpb-text-wrap");
+  expect(metrics.cls).not.toContain("dpb-clamp2");
+  expect(metrics.maxHeight).toBe("none");
+  expect(metrics.overflow).not.toBe("hidden");
+  // 全量显示：内容不被截断（高度随内容超过两行）。
+  expect(metrics.scrollHeight).toBe(metrics.clientHeight);
+  expect(metrics.clientHeight).toBeGreaterThan(2 * line + 2);
 
   const full = await value.getAttribute("title");
   expect(full).toContain("用来验证两行截断");
 });
 
-test("B1b 截断值 title 全文：B 两行一致，短值/空值口径", async ({ page }) => {
+test("B1b 全量值 title 全文：B 无截断，短值/空值口径（#2410）", async ({ page }) => {
   await openDoc(page, LONG_DOC);
   const value = panel(page, "B").locator(
     '[data-key="note"] [data-testid="dpb-value"]',
@@ -835,7 +839,7 @@ test("B1b 截断值 title 全文：B 两行一致，短值/空值口径", async 
     clientHeight: el.clientHeight,
     scrollHeight: el.scrollHeight,
   }));
-  expect(clamp.scrollHeight).toBeGreaterThan(clamp.clientHeight);
+  expect(clamp.scrollHeight).toBe(clamp.clientHeight);
   await dpbRecord(page, "1285", "01-long-title-full");
 
   await openDoc(page, ROW_DOC, "/Users/test/b1b-short.md");
@@ -1140,7 +1144,7 @@ test("修改值后 Ctrl+Z 源码回退到修改前", async ({ page }) => {
   await expect(src).not.toContainText("临时改动");
 });
 
-test("长文本（>40 字符）点击值出现多行文本域，Enter 换行、失焦提交", async ({
+test("长文本（>40 字符）点击值出现多行文本域，Shift+Enter 换行、Enter 提交", async ({
   page,
 }) => {
   await openDoc(page, LONG_NOTE_DOC);
@@ -1151,10 +1155,10 @@ test("长文本（>40 字符）点击值出现多行文本域，Enter 换行、�
   await expect(box).toBeVisible();
   await expect(box).toHaveJSProperty("tagName", "TEXTAREA");
   await box.fill("第一行");
-  await box.press("Enter");
+  await box.press("Shift+Enter");
   await box.type("第二行");
   await expect(box).toHaveValue("第一行\n第二行");
-  await page.locator(".dpb-b-title").click();
+  await box.press("Enter");
   await expect(box).toHaveCount(0);
   await expect(row.locator('[data-testid="dpb-value"]')).toContainText(
     "第一行",

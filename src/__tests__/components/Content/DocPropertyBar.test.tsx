@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -2429,5 +2431,111 @@ describe("DocPropertyBar 字段名录入（#2409）", () => {
     expect(
       container.querySelector('[data-testid="dpb-rename-input"]'),
     ).toBeNull();
+  });
+});
+
+const TEXT_WRAP_DOC = `---
+title: 文本换行
+note: 这是一段很长的属性值，用来验证展示态不再两行截断、编辑态首次超宽即换行。它必须足够长，长到在面板宽度内也无法一行放下，因而会折成多行。
+---
+
+# 正文
+`;
+
+const DOC_PROPERTY_CSS = readFileSync(
+  resolve(__dirname, "../../../styles/doc-property.css"),
+  "utf8",
+).replace(/\/\*[\s\S]*?\*\//g, "");
+
+/** 取指定选择器的规则体（jsdom 不加载 CSS，测试注入真实规则再取计算样式）。 */
+function cssRuleBody(selector: string): string {
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  for (const m of DOC_PROPERTY_CSS.matchAll(re)) {
+    const selectors = m[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (selectors.includes(selector)) return m[2];
+  }
+  throw new Error(`doc-property.css 缺少 ${selector} 规则`);
+}
+
+describe("DocPropertyBar 文本值换行与展示（#2410）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  it("展示态：文本值不再带 dpb-clamp2，改为 dpb-text-wrap 全量显示", () => {
+    const { container } = render(
+      <DocPropertyBar content={TEXT_WRAP_DOC} mode="edit" docKey="tab-tw" />,
+    );
+    const value = container.querySelector(
+      '[data-key="note"] [data-testid="dpb-value"]',
+    )!;
+    expect(value.classList.contains("dpb-clamp2")).toBe(false);
+    expect(value.classList.contains("dpb-text-wrap")).toBe(true);
+
+    const style = document.createElement("style");
+    style.textContent = `.dpb-text-wrap{${cssRuleBody(".dpb-text-wrap")}}`;
+    document.head.appendChild(style);
+    try {
+      expect(getComputedStyle(value).whiteSpace).toBe("pre-wrap");
+      expect(getComputedStyle(value).maxHeight).toBe("none");
+      expect(getComputedStyle(value).overflow).not.toBe("hidden");
+    } finally {
+      style.remove();
+    }
+  });
+
+  it("编辑态：空/短文本值进入编辑即多行文本域，首次超宽即换行（无需先回车）", () => {
+    const { container } = render(
+      <DocPropertyBar
+        content={`---\ntitle: 空值换行\nnote: 短\n---\n\n# 正文\n`}
+        mode="edit"
+        docKey="tab-tw-edit"
+      />,
+    );
+    const row = container.querySelector('[data-key="note"]')!;
+    fireEvent.click(row.querySelector('[data-testid="dpb-value"]')!);
+
+    const input = row.querySelector<HTMLTextAreaElement>(
+      '[data-testid="dpb-input"]',
+    )!;
+    expect(input.tagName).toBe("TEXTAREA");
+
+    const style = document.createElement("style");
+    style.textContent = `.dpb-textarea{${cssRuleBody(".dpb-textarea")}}`;
+    document.head.appendChild(style);
+    try {
+      expect(getComputedStyle(input).whiteSpace).toBe("pre-wrap");
+    } finally {
+      style.remove();
+    }
+
+    fireEvent.change(input, {
+      target: { value: "一".repeat(200) },
+    });
+    expect(input.value).toBe("一".repeat(200));
+  });
+
+  it("联系类值展示态仍保留 dpb-clamp2 两行截断（不全局删除）", () => {
+    useEditorStore.getState().setConfig({
+      propAliasMap: { mail: "email" },
+    });
+    const { container } = render(
+      <DocPropertyBar
+        content={`---\ntitle: 联系\nmail: ${"a".repeat(80)}@example.com\n---\n\n# 正文\n`}
+        mode="edit"
+        docKey="tab-tw-contact"
+      />,
+    );
+    const value = container.querySelector(
+      '[data-key="mail"] [data-testid="dpb-value"]',
+    )!;
+    expect(value.classList.contains("dpb-clamp2")).toBe(true);
+    expect(value.classList.contains("dpb-text-wrap")).toBe(false);
   });
 });
