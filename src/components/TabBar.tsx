@@ -135,6 +135,7 @@ export default function TabBar({
     from: number;
     tabId: string;
     startX: number;
+    startY: number;
     active: boolean;
     /** 捕获指针的元素与 id：指针越过正文 iframe 时仍能收到 move/up。 */
     el: HTMLElement;
@@ -185,7 +186,12 @@ export default function TabBar({
       const drag = dragRef.current;
       if (!drag) return;
       if (!drag.active) {
-        if (Math.abs(e.clientX - drag.startX) < DRAG_THRESHOLD_PX) return;
+        // 双轴判定：单击页签名后竖直移动只是手抖，不该粘连成拖拽（#2382）。
+        if (
+          Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) <
+          DRAG_THRESHOLD_PX
+        )
+          return;
         drag.active = true;
         document.documentElement.dataset.tabDrag = "true";
         setDragFrom(drag.from);
@@ -688,6 +694,7 @@ export default function TabBar({
                           from: index,
                           tabId: id,
                           startX: e.clientX,
+                          startY: e.clientY,
                           active: false,
                           el,
                           pointerId: e.pointerId,
