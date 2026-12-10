@@ -5225,6 +5225,37 @@ test("#2188 单击添加保持展开，×/Esc 关闭且不改文档", async ({ p
   await dpbRecord(page, "1041", "inline-add-close");
 });
 
+test("#2408 选择区无「字段类型」字样、关闭钮保留、胶囊与 .dpb-tag 同高", async ({
+  page,
+}) => {
+  await openDoc(page, ROW_DOC_TAGS, "/Users/test/palette-metrics.md");
+  await setMode(page, "edit");
+  const a = panel(page, "B");
+
+  await a.locator('[data-testid="dpb-add-field"]').click();
+  const palette = page.locator('[data-testid="dpb-field-palette"]');
+  await expect(palette).toBeVisible();
+  await expect(palette).not.toContainText("字段类型");
+  const close = palette.locator('[data-testid="dpb-palette-close"]');
+  await expect(close).toBeVisible();
+  await close.click();
+  await expect(palette).toHaveCount(0);
+
+  await a.locator('[data-testid="dpb-add-field"]').click();
+  await expect(palette).toBeVisible();
+  const heights = await page.evaluate(() => {
+    const item = document.querySelector(".dpb-picker-item") as HTMLElement;
+    const tag = document.querySelector(".dpb-tag") as HTMLElement;
+    if (!item || !tag) throw new Error("缺少胶囊元素");
+    return {
+      item: item.getBoundingClientRect().height,
+      tag: tag.getBoundingClientRect().height,
+    };
+  });
+  expect(heights.item).toBe(heights.tag);
+  await dpbRecord(page, "2408", "01-picker-tight");
+});
+
 test("#2303 添加标签自动 tags，不进入 new-field 改名态", async ({ page }) => {
   await openDoc(
     page,

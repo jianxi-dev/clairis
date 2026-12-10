@@ -4422,7 +4422,6 @@ export default function DocPropertyBar({
         aria-label="添加字段控件区"
       >
         <div className="dpb-picker-head">
-          <span className="dpb-picker-title">字段类型</span>
           <button
             type="button"
             className="dpb-picker-close"
