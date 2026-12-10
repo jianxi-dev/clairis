@@ -79,9 +79,34 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     const dates = foot.querySelector('[data-testid="dpb-managed-dates"]');
     expect(dates).not.toBeNull();
     expect(foot.querySelector(".dpb-lock")).not.toBeNull();
-    expect(dates!.textContent).toContain("创建 2026-11-14");
-    expect(dates!.textContent).toContain("修改 2026-11-15");
+    expect(dates!.textContent).toContain("2026-11-14");
+    expect(dates!.textContent).toContain("2026-11-15");
     expect(foot.querySelector('[data-testid="dpb-input"]')).toBeNull();
+  });
+
+  it("#2404：托管日期值斜体 + 下角标 C/M，不含「创建 / 修改」汉字", () => {
+    const { container } = render(<DocPropertyBar content={DOC} mode="edit" />);
+    const dates = container.querySelector('[data-testid="dpb-managed-dates"]')!;
+    expect(dates.textContent).not.toContain("创建");
+    expect(dates.textContent).not.toContain("修改");
+
+    const created = dates.querySelector(
+      '[data-testid="dpb-managed-date"][data-key="created"]',
+    )!;
+    const updated = dates.querySelector(
+      '[data-testid="dpb-managed-date"][data-key="updated"]',
+    )!;
+    expect(created.querySelector(".dpb-date-value")!.textContent).toBe(
+      "2026-11-14",
+    );
+    expect(created.querySelector(".dpb-date-sub")!.textContent).toBe("C");
+    expect(updated.querySelector(".dpb-date-value")!.textContent).toBe(
+      "2026-11-15",
+    );
+    expect(updated.querySelector(".dpb-date-sub")!.textContent).toBe("M");
+    // 下角标必须是 sub 元素（语义 + 默认下角标定位）
+    expect(created.querySelector("sub.dpb-date-sub")).not.toBeNull();
+    expect(updated.querySelector("sub.dpb-date-sub")).not.toBeNull();
   });
 
   it("#2291：挂载即收敛 B（A 分支不可达），托管日期仍在 footer 只读展示", () => {
@@ -101,7 +126,8 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     }
     const foot = container.querySelector(".dpb-b-foot")!;
     const dates = foot.querySelector('[data-testid="dpb-managed-dates"]')!;
-    expect(dates.textContent).toContain("创建 2026-11-14");
+    expect(dates.textContent).toContain("2026-11-14");
+    expect(dates.textContent).not.toContain("创建");
     expect(foot.querySelector('[data-testid="dpb-count"]')).toBeNull();
     expect(foot.querySelector('[data-testid="dpb-input"]')).toBeNull();
     expect(foot.querySelector(".dpb-lock")!.getAttribute("width")).toBe("12");
@@ -133,7 +159,8 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     expect(
       container.querySelector('[data-testid="dpb-datetime-editor"]'),
     ).toBeNull();
-    expect(dates.textContent).toContain("创建 2026-11-14");
+    expect(dates.textContent).toContain("2026-11-14");
+    expect(dates.textContent).not.toContain("创建");
   });
 
   it("B 编辑态：自由键仍可编辑、类型菜单可弹出（守卫不误伤）", () => {

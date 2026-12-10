@@ -1188,10 +1188,10 @@ test("#1129 托管日期只读展示：A/B footer 无计数、日期右对齐垂
   );
   await expect(
     aDates.locator('[data-testid="dpb-managed-date"][data-key="created"]'),
-  ).toHaveText("创建 2026-11-14");
+  ).toHaveText("2026-11-14C");
   await expect(
     aDates.locator('[data-testid="dpb-managed-date"][data-key="updated"]'),
-  ).toHaveText("修改 2026-11-15");
+  ).toHaveText("2026-11-15M");
   await expect(aFoot.locator("input, textarea, button")).toHaveCount(0);
 
   const aFootBox = (await aFoot.boundingBox())!;
@@ -1300,10 +1300,10 @@ test("#1129 缺失日期键用文件元信息回退，部分缺失只补缺失�
   ).toHaveCount(2);
   await expect(
     pDates.locator('[data-testid="dpb-managed-date"][data-key="created"]'),
-  ).toHaveText("创建 2026-11-14");
+  ).toHaveText("2026-11-14C");
   await expect(
     pDates.locator('[data-testid="dpb-managed-date"][data-key="updated"]'),
-  ).toContainText("修改");
+  ).toContainText("M");
   await dpbRecord(page, "1129", "04-partial-fallback");
 });
 
@@ -1334,7 +1334,8 @@ test("#2193 托管日期回退与首次保存写回", async ({ page }) => {
   const createdText = (await dates
     .locator('[data-testid="dpb-managed-date"][data-key="created"]')
     .textContent())!;
-  const createdDate = createdText.replace(/^创建\s*/, "");
+  // #2404 起 footer 不再有「创建」汉字，文本形如 `2026-11-14C`；去掉下角标取日期值。
+  const createdDate = createdText.replace(/[CM]$/, "");
   await dpbRecord(page, "2193", "01-fallback-readonly");
 
   await editNoteAndSave();
@@ -1752,7 +1753,7 @@ test("托管日期：编辑态无输入，双击不出现日期面板", async ({
   await expect(
     panel(page, "B").locator('[data-testid="dpb-datetime-editor"]'),
   ).toHaveCount(0);
-  await expect(created).toContainText("创建 2026-11-14");
+  await expect(created).toContainText("2026-11-14");
 });
 
 test("日期时间字段：单一面板（月历 + 时分滚轮），组合写回 YYYY-MM-DDTHH:mm", async ({
@@ -4425,7 +4426,7 @@ test("#2302 新建文档：不自动写 title，仅创建/修改日期，页签�
   );
   await expect(
     dates.locator('[data-testid="dpb-managed-date"][data-key="created"]'),
-  ).toContainText("创建");
+  ).toContainText("C");
   await expect(a.locator('[data-testid="dpb-count"]')).toHaveCount(0);
   expect((await activeTab(page)).title).toBe("未命名");
 
@@ -6584,7 +6585,7 @@ test("#2301 birthtime 不可用：不显示 created，首存不写 created，upd
   const updated = foot.locator(
     '[data-testid="dpb-managed-date"][data-key="updated"]',
   );
-  await expect(updated).toContainText("修改 2024-06-22");
+  await expect(updated).toContainText("2024-06-22");
   await dpbRecord(page, "2301", "01-footer-no-created");
 
   await page.keyboard.press("Meta+s");
@@ -6607,7 +6608,7 @@ test("#2301 birthtime 不可用：不显示 created，首存不写 created，upd
   ).toHaveCount(0);
   await expect(
     pfoot.locator('[data-testid="dpb-managed-date"][data-key="updated"]'),
-  ).toContainText("修改 ");
+  ).toContainText("M");
   await dpbRecord(page, "2301", "03-preview-updated-frontmatter");
   await expect(pfoot.locator('[data-testid="dpb-count"]')).toHaveCount(0);
   await dpbRecord(page, "2301", "04-no-count");

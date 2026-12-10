@@ -628,6 +628,18 @@
   white-space: nowrap;
 }
 
+/* 托管日期值斜体 + 下角标 C/M（doc-property-batch23 / 1.1，design-system §7.2）。
+   下角标用 em 相对日期字号，不写死 px（px 门禁）。 */
+.dpb-date-value {
+  font-style: italic;
+}
+
+.dpb-date-sub {
+  font-size: 0.72em;
+  vertical-align: sub;
+  margin-left: 0.15em;
+}
+
 .dpb-dates .dpb-lock {
   align-self: center;
   flex: 0 0 auto;
