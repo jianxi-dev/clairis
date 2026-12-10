@@ -1973,6 +1973,35 @@ describe("DocPropertyBar 内联字段选择区（#2188）", () => {
     ).not.toBeNull();
   });
 
+  it("#2408：选择区不含「字段类型」字样，关闭钮保留", () => {
+    const { container } = mountPicker();
+    const picker = openPicker(container);
+    expect(picker.textContent).not.toContain("字段类型");
+    expect(picker.querySelector(".dpb-picker-title")).toBeNull();
+    expect(
+      picker.querySelector('[data-testid="dpb-palette-close"]'),
+    ).not.toBeNull();
+  });
+
+  it("#2408：选择区胶囊与标签名胶囊同高（line-height / padding / font-size 同口径）", () => {
+    const { container } = mountPicker(`---\ntitle: 选择区\ntags:\n  - 甲\n---\n\n# 正文\n`);
+    const picker = openPicker(container);
+    const item = picker.querySelector(".dpb-picker-item")!;
+    const tag = container.querySelector(".dpb-tag")!;
+    expect(getComputedStyle(item).paddingTop).toBe(
+      getComputedStyle(tag).paddingTop,
+    );
+    expect(getComputedStyle(item).paddingBottom).toBe(
+      getComputedStyle(tag).paddingBottom,
+    );
+    expect(getComputedStyle(item).fontSize).toBe(
+      getComputedStyle(tag).fontSize,
+    );
+    expect(getComputedStyle(item).lineHeight).toBe(
+      getComputedStyle(tag).lineHeight,
+    );
+  });
+
   it("单击条目追加空字段并保持选择区展开", () => {
     const { container, dispatchRef } = mountPicker();
     const picker = openPicker(container);

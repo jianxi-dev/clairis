@@ -1725,7 +1725,7 @@
 /* ── 内联字段选择区（#1041 / D6）────────────────────────── */
 .dpb-picker {
   margin-bottom: var(--space-8);
-  padding: var(--space-4) var(--space-8);
+  padding: var(--space-4) var(--space-8) var(--space-8);
   border: thin solid var(--app-border);
   border-radius: var(--radius-8);
   background: var(--app-sunken);
@@ -1735,12 +1735,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-4);
-}
-
-.dpb-picker-title {
-  font-size: var(--dpb-meta-font-size, 1em);
-  font-weight: 650;
-  color: var(--app-text-3);
+  margin-top: calc(-1 * var(--space-4));
 }
 
 .dpb-picker-close {
@@ -1790,6 +1785,7 @@
 .dpb-picker-items {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-4);
   min-width: 0;
 }
@@ -1804,11 +1800,13 @@
   background: var(--app-surface);
   color: var(--app-text-2);
   font: inherit;
-  line-height: 1.2;
+  line-height: 1.15;
   font-size: var(--dpb-field-font-size, 1em);
   white-space: nowrap;
   cursor: pointer;
   touch-action: none;
+  /* 对齐标签名胶囊 .dpb-tag 的自然盒高：line-height 1.15em + 上下 padding 1px×2 + 上下 border 1px×2。 */
+  min-height: calc(1.15em + 2px + 2px);
 }
 
 .dpb-picker-item:hover,
@@ -1819,11 +1817,21 @@
 }
 
 .dpb-picker-ico {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
+  width: 1.15em;
+  height: 1.15em;
   color: var(--app-text-3);
+  line-height: 0;
+}
+
+.dpb-picker-ico > svg {
+  position: absolute;
+  inset: 0;
+  margin: auto;
 }
 
 .dpb-drag-ghost {
