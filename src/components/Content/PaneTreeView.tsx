@@ -8,6 +8,7 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -220,6 +221,7 @@ function PaneNode({
               showClosePane={!rootIsLeaf}
               paneFocused={focusedPaneId === node.id}
               topLeft={node.id === topLeftId}
+              containerRef={containerRef}
             />
           )}
         </div>
@@ -311,6 +313,7 @@ function PaneHeader({
   showClosePane,
   paneFocused,
   topLeft,
+  containerRef,
 }: {
   leafId: string;
   tabs: string[];
@@ -320,6 +323,7 @@ function PaneHeader({
   paneFocused: boolean;
   showClosePane: boolean;
   topLeft: boolean;
+  containerRef: RefObject<HTMLDivElement | null>;
 }) {
   const allTabs = useStore((s) => s.tabs);
   const fullscreenPaneId = useStore((s) => s.fullscreenPaneId);
@@ -405,9 +409,10 @@ function PaneHeader({
 
   /**
    * 栏目「更多操作」菜单落位（ui-polish-batch15 11.1）：默认中心对齐按钮；
-   * 水平方向右缘越出视口时左移、左缘越出时右移，垂直方向下方放不下时向上
-   * 展开，两轴各自独立判定并夹进 8px 边距。菜单容器（.relative）是定位基准，
-   * 视口坐标需减去容器 rect 后再写成 left/top。
+   * 水平方向右缘越出可视区时左移、左缘越出时右移，垂直方向下方放不下时向上
+   * 展开。水平边界取视口与格容器右缘的更紧者（#2381：只按视口夹时，靠近格
+   * 右缘的菜单仍会探出容器被裁切）。菜单容器（.relative）是定位基准，视口坐标
+   * 需减去容器 rect 后再写成 left/top。
    */
   const measureMenu = useCallback(() => {
     const box = menuRef.current?.getBoundingClientRect();
@@ -419,9 +424,13 @@ function PaneHeader({
     const menuH = panel.offsetHeight;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    // 水平：中心对齐按钮，越界则夹进视口
+    // 格容器右缘：菜单不得越出所在格（pane-leaf overflow-hidden 会裁切）
+    const paneEl = containerRef.current;
+    const paneRight = paneEl?.getBoundingClientRect().right ?? vw;
+    const rightBound = Math.min(vw, paneRight);
+    // 水平：中心对齐按钮，越界则夹进 [margin, rightBound - margin - menuW]
     const centre = btn.left + btn.width / 2 - menuW / 2;
-    const left = Math.max(margin, Math.min(centre, vw - margin - menuW));
+    const left = Math.max(margin, Math.min(centre, rightBound - margin - menuW));
     // 垂直：默认按钮下方 4px，下方放不下则翻到按钮上方 4px
     let top = box.height + 4;
     if (box.bottom + 4 + menuH > vh - margin) top = -menuH - 4;
@@ -430,7 +439,7 @@ function PaneHeader({
       Math.min(box.top + top, vh - margin - menuH),
     );
     setMenuPos({ left: left - box.left, top: topViewport - box.top });
-  }, []);
+  }, [containerRef]);
 
   useLayoutEffect(() => {
     if (!menuOpen) return;
@@ -636,7 +645,6 @@ function PaneHeader({
                         left: "50%",
                         top: "100%",
                         marginTop: 4,
-                        transform: "translateX(-50%)",
                       }),
                   background: "var(--app-surface)",
                   borderColor: "var(--app-border)",
