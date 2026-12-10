@@ -476,7 +476,6 @@ test("#1317 折叠三角：标题行内倒三角取代右侧文字按钮", async
   expect(await toolOrder(b.locator('[data-testid="dpb-tools"]'))).toEqual([
     "dpb-add-field",
     "dpb-more",
-    "dpb-select-all",
   ]);
   await dpbRecord(page, "1317", "01-b-triangle-before-title");
 
@@ -3656,17 +3655,21 @@ note: 已有备注
   await dpbRecord(page, "1161", "06-source-doc-unchanged");
 });
 
-test("全选含标签行、排除标题位，可手动再选标题", async ({ page }) => {
+test("#2406 全选移入「更多」菜单：含 title 与标签行，只做全选无反选", async ({
+  page,
+}) => {
   await openDoc(page, ROW_DOC_TAGS);
   await setVariant(page, "B");
   await setMode(page, "edit");
   const b = panel(page, "B");
+  await expect(b.locator('[data-testid="dpb-select-all"]')).toHaveCount(0);
 
-  await b.locator('[data-testid="dpb-select-all"]').click();
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-select-all"]').click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
-    "已选 3 项",
+    "已选 4 项",
   );
-  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(0);
+  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
   await expect(b.locator('[data-key="tags"].dpb-row-selected')).toHaveCount(1);
   await expect(b.locator('[data-key="category"].dpb-row-selected')).toHaveCount(
     1,
@@ -3675,31 +3678,34 @@ test("全选含标签行、排除标题位，可手动再选标题", async ({ pa
     1,
   );
 
-  await b.locator('[data-key="title"] [data-testid="dpb-row-handle"]').click();
-  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-select-all"]').click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 4 项",
   );
+  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
+  await expect(b.locator('[data-key="category"].dpb-row-selected')).toHaveCount(
+    1,
+  );
 });
 
-test("全选/反选二态：连点两次全选→补集，文案两取值，标题不参与、标签纳入", async ({
+test("#2406 全选单动作：重复点击保持全选，含 title，无反选", async ({
   page,
 }) => {
   await openDoc(page, THREE_SELECTABLE_DOC);
   await setVariant(page, "B");
   await setMode(page, "edit");
   const b = panel(page, "B");
-  const selectAll = b.locator('[data-testid="dpb-select-all"]');
+  const selectAll = () => page.locator('[data-testid="dpb-menu-select-all"]');
 
   await expect(b.locator('[data-testid="dpb-ops"]')).toHaveCount(0);
-  await expect(selectAll).toHaveText("全选");
 
-  await selectAll.click();
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await selectAll().click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
-    "已选 4 项",
+    "已选 5 项",
   );
-  await expect(selectAll).toHaveText("反选");
-  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(0);
+  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
   await expect(b.locator('[data-key="tags"].dpb-row-selected')).toHaveCount(1);
   await expect(b.locator('[data-key="score"].dpb-row-selected')).toHaveCount(1);
   await expect(b.locator('[data-key="note"].dpb-row-selected')).toHaveCount(1);
@@ -3708,38 +3714,37 @@ test("全选/反选二态：连点两次全选→补集，文案两取值，标�
   );
   await dpbRecord(page, "1042", "01-selected-all");
 
-  await selectAll.click();
-  await expect(b.locator('[data-testid="dpb-ops"]')).toHaveCount(0);
-  await expect(selectAll).toHaveText("全选");
-  await expect(b.locator(".dpb-row-selected")).toHaveCount(0);
-  await dpbRecord(page, "1042", "02-inverted-empty");
-
-  await selectAll.click();
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await selectAll().click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
-    "已选 4 项",
+    "已选 5 项",
   );
+  await expect(b.locator(".dpb-row-selected")).toHaveCount(5);
+  await dpbRecord(page, "1042", "02-again-still-all");
+
   await page.locator(".cm-content").first().click();
   await expect(b.locator('[data-testid="dpb-ops"]')).toHaveCount(0);
-  await expect(selectAll).toHaveText("全选");
   await expect(b.locator(".dpb-row-selected")).toHaveCount(0);
   await dpbRecord(page, "1042", "03-cleared-after-outside-click");
 
-  await selectAll.click();
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await selectAll().click();
   await b.locator('[data-key="score"] [data-testid="dpb-row-handle"]').click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
-    "已选 3 项",
+    "已选 4 项",
   );
-  await selectAll.click();
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await selectAll().click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
-    "已选 1 项",
+    "已选 5 项",
   );
   await expect(b.locator('[data-key="score"].dpb-row-selected')).toHaveCount(1);
-  await expect(b.locator('[data-key="note"].dpb-row-selected')).toHaveCount(0);
+  await expect(b.locator('[data-key="note"].dpb-row-selected')).toHaveCount(1);
   await expect(b.locator('[data-key="category"].dpb-row-selected')).toHaveCount(
-    0,
+    1,
   );
-  await expect(b.locator('[data-key="tags"].dpb-row-selected')).toHaveCount(0);
-  await dpbRecord(page, "1042", "04-partial-invert");
+  await expect(b.locator('[data-key="tags"].dpb-row-selected')).toHaveCount(1);
+  await dpbRecord(page, "1042", "04-again-not-invert");
 });
 
 test("三元组交互：单击字段名改名、手柄选中、选中后点其他字段任意位置切换选中", async ({
@@ -3762,7 +3767,6 @@ test("三元组交互：单击字段名改名、手柄选中、选中后点其�
     .locator('[data-key="category"] [data-testid="dpb-row-handle"]')
     .click();
   await expect(panel(page, "B")).toHaveClass(/select-mode/);
-  await expect(a.locator('[data-testid="dpb-select-all"]')).toHaveText("反选");
   await expect(a.locator('[data-key="category"].dpb-row-selected')).toHaveCount(
     1,
   );
@@ -3812,16 +3816,15 @@ test("三元组交互：单击字段名改名、手柄选中、选中后点其�
   await expect(a.locator('[data-testid="dpb-input"]')).toBeVisible();
 });
 
-test("#1128 选择模型四态：0 选中全选 / 选中即反选 / 标签参与 / 反选互补", async ({
+test("#1128 选择模型：0 选中 / 单选 / 标签参与 / 全选含 title 与标签", async ({
   page,
 }) => {
   await openDoc(page, ROW_DOC_TAGS);
   await setVariant(page, "B");
   await setMode(page, "edit");
   const b = panel(page, "B");
-  const selectAll = b.locator('[data-testid="dpb-select-all"]');
+  const selectAll = () => page.locator('[data-testid="dpb-menu-select-all"]');
 
-  await expect(selectAll).toHaveText("全选");
   await expect(b.locator(".dpb-row-selected")).toHaveCount(0);
   await dpbRecord(page, "1128", "01-zero-select-all");
 
@@ -3837,7 +3840,6 @@ test("#1128 选择模型四态：0 选中全选 / 选中即反选 / 标签参与
   await b
     .locator('[data-key="category"] [data-testid="dpb-row-handle"]')
     .click();
-  await expect(selectAll).toHaveText("反选");
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 1 项",
   );
@@ -3848,7 +3850,7 @@ test("#1128 选择模型四态：0 选中全选 / 选中即反选 / 标签参与
   ).toBe(soft);
   expect(await effectiveBg(page, '[data-key="author"]')).not.toBe(soft);
   await dpbRecord(page, "1162", "01-b-row-selected");
-  await dpbRecord(page, "1128", "02-one-name-invert-ready");
+  await dpbRecord(page, "1128", "02-one-name-selected");
 
   await b.locator('[data-key="tags"] [data-testid="dpb-row-handle"]').click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
@@ -3858,31 +3860,37 @@ test("#1128 选择模型四态：0 选中全选 / 选中即反选 / 标签参与
   expect(await effectiveBg(page, '[data-key="tags"] .dpb-tag')).not.toBe(soft);
   await dpbRecord(page, "1162", "02-b-value-through");
 
-  await selectAll.click();
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await selectAll().click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
-    "已选 1 项",
+    "已选 4 项",
   );
   await expect(b.locator('[data-key="author"].dpb-row-selected')).toHaveCount(
     1,
   );
   await expect(b.locator('[data-key="category"].dpb-row-selected')).toHaveCount(
-    0,
+    1,
   );
-  await expect(b.locator('[data-key="tags"].dpb-row-selected')).toHaveCount(0);
-  await expect(selectAll).toHaveText("反选");
-  await dpbRecord(page, "1128", "03-inverted-complement");
+  await expect(b.locator('[data-key="tags"].dpb-row-selected')).toHaveCount(1);
+  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
+  await dpbRecord(page, "1128", "03-select-all-with-title");
 
   await b.locator('[data-key="author"] [data-testid="dpb-value"]').click();
-  await expect(b.locator('[data-testid="dpb-ops"]')).toHaveCount(0);
-  await expect(selectAll).toHaveText("全选");
-
-  await selectAll.click();
+  // #1128：点值区切换该行选中（author 取消），其余保持选中。
+  await expect(b.locator('[data-key="author"].dpb-row-selected')).toHaveCount(0);
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 3 项",
   );
+
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await selectAll().click();
+  await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
+    "已选 4 项",
+  );
   await expect(b.locator('[data-key="tags"].dpb-row-selected')).toHaveCount(1);
-  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(0);
-  await dpbRecord(page, "1128", "04-select-all-tags-no-title");
+  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
+  await expect(b.locator('[data-key="author"].dpb-row-selected')).toHaveCount(1);
+  await dpbRecord(page, "1128", "04-select-all-again");
 });
 
 test("操作条：无选中不出现；选中出现且粘贴禁用；复制后可用；取消隐藏", async ({
@@ -4006,8 +4014,10 @@ test("删除所选字段保留标题位", async ({ page }) => {
   await setMode(page, "edit");
   const b = panel(page, "B");
 
-  await b.locator('[data-testid="dpb-select-all"]').click();
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-select-all"]').click();
   await b.locator('[data-testid="dpb-ops-del"]').click();
+  // handleDelete 始终排除标题位，故全选含 title 后删除仍保留 title。
   expect(await rowKeys(page, "B")).toEqual(["title"]);
   await expect(b.locator('[data-key="title"]')).toHaveCount(1);
 });
@@ -5648,9 +5658,7 @@ test("#1260 头部按钮居中、footer 日期右对齐/弱化、L-T 图标、�
   );
   expect(centers.length).toBeGreaterThan(0);
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
-  await expect(tools.locator('[data-testid="dpb-select-all"] svg')).toHaveCount(
-    1,
-  );
+  await expect(tools.locator('[data-testid="dpb-select-all"]')).toHaveCount(0);
   await dpbRecord(page, "1260", "01-b-chrome");
 
   await b.locator('[data-testid="dpb-fold-triangle"]').click();
@@ -5772,7 +5780,7 @@ test("#1043 新建字段按钮位次：A/B 均为首位，按钮顺序一致（#
 
   const bOrder = await orderOf("B");
   expect(bOrder[0], "添加字段应为按钮区首位").toBe("dpb-add-field");
-  expect(bOrder).toEqual(["dpb-add-field", "dpb-more", "dpb-select-all"]);
+  expect(bOrder).toEqual(["dpb-add-field", "dpb-more"]);
   await dpbRecord(page, "1043", "01-b-add-first");
 
   // 无残留 / 无重复节点
