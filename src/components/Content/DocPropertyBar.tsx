@@ -4295,7 +4295,10 @@ export default function DocPropertyBar({
             data-key={d.key}
             key={d.key}
           >
-            {d.label} {d.text}
+            {/* 托管日期值斜体 + 下角标 C/M（doc-property-batch23 / 1.1）；
+                汉字「创建 / 修改」标签已取消，键义由下角标承载。 */}
+            <span className="dpb-date-value">{d.text}</span>
+            <sub className="dpb-date-sub">{d.key === "created" ? "C" : "M"}</sub>
           </span>
         ))}
       </span>
