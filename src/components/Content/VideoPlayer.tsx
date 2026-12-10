@@ -543,9 +543,14 @@ export default function VideoPlayer({
       const center = cursorX ?? br.left + br.width / 2;
       const raw = center - cr.left - popoverWidth / 2;
       const maxLeft = Math.max(8, cr.width - popoverWidth - 8);
+      // 浮层以 rootRef 为定位基准（absolute 最近 positioned 祖先），bottom 必须
+      // 按 rootRef 底缘算；rootRef 可能比 containerRef 高（内容溢出），用 cr.bottom
+      // 会让面板底缘越出容器（#2377）。
+      const rr = rootRef.current?.getBoundingClientRect();
+      const baseBottom = rr ? rr.bottom : cr.bottom;
       return {
         left: Math.min(Math.max(8, raw), maxLeft),
-        bottom: cr.bottom - br.top,
+        bottom: baseBottom - br.top,
       };
     },
     [],
