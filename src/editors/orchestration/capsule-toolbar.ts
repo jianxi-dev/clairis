@@ -76,6 +76,14 @@ export interface CapsuleHandle {
 
 const GAP = 8;
 
+/**
+ * 跨实例互斥（#2380）：同一时刻全局只允许挂一块二级面板。
+ * `table.ts` 会跑两条独立实例（表格选区胶囊 + 单元格编辑胶囊），各自持有
+ * 独立的 `openPanel` 槽；打开新面板前必须先关掉别的实例遗留的面板。
+ * 用函数身份比较，避免字符串 id 误判。
+ */
+let activePanelCloser: (() => void) | null = null;
+
 /** 面板类型：决定点击按钮时打开哪一块浮层。 */
 type PanelKind = "color" | "align" | "underline" | "ai" | "convert";
 
@@ -186,6 +194,7 @@ export function createCapsuleToolbar(
     openPanel?.el.remove();
     openPanel = null;
     root.classList.remove("is-palette");
+    if (activePanelCloser === closePanel) activePanelCloser = null;
   };
 
   /** 面板锚定：按钮矩形相对胶囊根，夹在视口内（顶层行向下展开，底层行向上展开）。 */
@@ -220,9 +229,13 @@ export function createCapsuleToolbar(
       return;
     }
     closePanel();
+    if (activePanelCloser && activePanelCloser !== closePanel) {
+      activePanelCloser();
+    }
     const panel = build();
     root.appendChild(panel);
     openPanel = { kind, el: panel, btn };
+    activePanelCloser = closePanel;
     root.classList.add("is-palette");
     requestAnimationFrame(() => {
       if (openPanel?.el === panel) placePanel(panel, btn);
@@ -574,7 +587,10 @@ export function createCapsuleToolbar(
     const btn = findButton(item.id);
     if (!btn) continue;
     btn.addEventListener("pointerenter", () => {
-      if (openPanel && openPanel.btn !== btn) closePanel();
+      // 已开面板正是该按钮打开的：不重复调度，否则 90ms 后 openPanelOf 的
+      // 同 kind 分支会把面板关掉（#2380：按钮间滑动时旧面板被 toggle 消失）。
+      if (openPanel?.btn === btn) return;
+      closePanel();
       scheduleOpen(open);
     });
   }
