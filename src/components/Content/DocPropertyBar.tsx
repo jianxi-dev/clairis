@@ -9,6 +9,8 @@ import {
   type ClipboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -539,36 +541,67 @@ function ValueView({
   const copyLabel = CONTACT_COPY_LABEL[field.type];
   if (copyLabel && field.display !== "") {
     // 链接目标：邮箱 mailto:、电话 tel:（剥离显示用的空格 / 连字符，仅留数字与 +）；
-    // 网址保持纯文本 + 复制（A-3.2/A-3.3 只要求邮箱与电话各一个链接节点）。
+    // 网址为 http/https 时渲染为可点链接，点击经系统默认浏览器打开（#2411），
+    // 非 http/https（裸域名、其它 scheme）保持纯文本可编辑。
+    const isHttpUrl =
+      field.type === "url" && /^https?:\/\/\S+$/i.test(field.display);
     const href =
       field.type === "email"
         ? `mailto:${field.display}`
         : field.type === "phone"
           ? `tel:${field.display.replace(/[^\d+]/g, "")}`
-          : null;
+          : isHttpUrl
+            ? field.display
+            : null;
     const valueProps = {
-      className: `dpb-v dpb-clamp2${editable ? " dpb-v-clickable" : ""}`,
-      "data-testid": "dpb-value",
+      className: `dpb-v dpb-clamp2${editable ? " dpb-v-clickable" : ""}${
+        isHttpUrl ? " dpb-url-link" : ""
+      }`,
+      "data-testid": isHttpUrl ? "dpb-url-link" : "dpb-value",
       title: field.display,
       role: editable ? ("button" as const) : undefined,
       tabIndex: editable ? 0 : undefined,
       onClick: editable
-        ? (e: React.MouseEvent) => {
+        ? (e: ReactMouseEvent) => {
             e.preventDefault();
+            if (isHttpUrl) {
+              void invoke("open_file_external", { path: field.display }).catch(
+                () => {},
+              );
+              return;
+            }
             onStartEdit?.();
           }
         : undefined,
       onKeyDown: editable
-        ? (e: React.KeyboardEvent) => {
+        ? (e: ReactKeyboardEvent) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
+              if (isHttpUrl) {
+                void invoke("open_file_external", { path: field.display }).catch(
+                  () => {},
+                );
+                return;
+              }
               onStartEdit?.();
             }
           }
         : undefined,
     };
     return (
-      <span className="dpb-contact">
+      <span
+        className="dpb-contact"
+        onClick={
+          editable
+            ? (e: ReactMouseEvent) => {
+                const t = e.target as HTMLElement | null;
+                if (t?.closest("a, .dpb-copy-btn")) return;
+                e.preventDefault();
+                onStartEdit?.();
+              }
+            : undefined
+        }
+      >
         {href ? (
           <a href={href} {...valueProps}>
             {field.display}
