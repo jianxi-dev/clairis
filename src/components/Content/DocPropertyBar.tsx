@@ -346,6 +346,8 @@ function RenameLabel({
   const [error, setError] = useState<string | null>(null);
   const doneRef = useRef(false);
   const errorTimer = useRef<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const widthEm = Math.min(Math.max(draft.length, 8), 16);
 
   const locked = isManagedDateKey(field.key);
   const renameable = editable && !locked;
@@ -404,24 +406,44 @@ function RenameLabel({
       data-select-node={selectId != null ? String(selectId) : undefined}
     >
       {editing ? (
-        <input
-          className={`dpb-input dpb-rename ${className}`}
-          data-testid="dpb-rename-input"
-          value={draft}
-          autoFocus
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              commit();
-            } else if (e.key === "Escape") {
-              doneRef.current = true;
-              setEditing(false);
+        <span className="dpb-rename-row">
+          <input
+            ref={inputRef}
+            className={`dpb-input dpb-rename ${className}`}
+            data-testid="dpb-rename-input"
+            style={{ width: `${widthEm}em` }}
+            value={draft}
+            autoFocus
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commit();
+              } else if (e.key === "Escape") {
+                doneRef.current = true;
+                setEditing(false);
+                setError(null);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="dpb-name-clear"
+            data-testid="dpb-name-clear"
+            title="清除字段名"
+            aria-label="清除字段名"
+            tabIndex={-1}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setDraft("");
               setError(null);
-            }
-          }}
-        />
+              inputRef.current?.focus();
+            }}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </span>
       ) : (
         <span
           className={`${className}${renameable ? " dpb-label-clickable" : ""}${selected ? " dpb-node-selected" : ""}`}

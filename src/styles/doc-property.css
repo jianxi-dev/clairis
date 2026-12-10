@@ -1316,10 +1316,44 @@
   outline-offset: 1px;
 }
 
+/* 字段名录入行：输入框 + 清除钮同排；清除钮不挤压输入框的 8em 起宽。 */
+.dpb-rename-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* 字段名录入框：起宽 8 个汉字（--dpb-label-width），随内容增长，
+   上限沿用标签列既有 --dpb-label-max-width（16em），不放宽。 */
 .dpb-rename {
   flex: 0 0 auto;
-  width: 92px;
-  max-width: 92px;
+  width: var(--dpb-label-width, 8em);
+  max-width: var(--dpb-label-max-width, 16em);
+}
+
+/* 一键清除钮：仅编辑态渲染，与输入框同排。z-index 抬到值列之上，
+   避免长名时钮体伸入值列被值节点盖住点不中。 */
+.dpb-name-clear {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.2em;
+  height: 1.2em;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--app-text-3);
+  cursor: pointer;
+}
+
+.dpb-name-clear:hover {
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
 }
 
 .dpb-label-cell {

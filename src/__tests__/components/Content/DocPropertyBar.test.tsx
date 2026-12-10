@@ -2329,3 +2329,105 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
     ).not.toBeNull();
   });
 });
+
+const NAME_DOC = `---
+title: 字段名
+note: 备注
+---
+
+# 正文
+`;
+
+function mountName(doc = NAME_DOC) {
+  const dispatchRef: {
+    current: Array<{ changes: { from: number; to: number; insert: string } }>;
+  } = { current: [] };
+  editorRefs.activeView = {
+    dispatch: (spec) => dispatchRef.current.push(spec),
+    focus: () => {},
+  };
+  const view = render(
+    <DocPropertyBar content={doc} mode="edit" docKey="tab-name" />,
+  );
+  return { ...view, dispatchRef };
+}
+
+/** 打开某键的就地改名输入框。 */
+function openRename(container: HTMLElement, key: string): HTMLInputElement {
+  const row = container.querySelector(`[data-key="${key}"]`)!;
+  fireEvent.click(row.querySelector('[data-testid="dpb-label"]')!);
+  return row.querySelector<HTMLInputElement>(
+    '[data-testid="dpb-rename-input"]',
+  )!;
+}
+
+describe("DocPropertyBar 字段名录入（#2409）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  it("默认起宽 8em：空内容时内联宽度 = 8em", () => {
+    const { container } = mountName();
+    const input = openRename(container, "note");
+    expect(input.style.width).toBe("8em");
+  });
+
+  it("随内容增长且受既有最大宽约束：长名宽度 > 8em 且 ≤ 16em", () => {
+    const { container } = mountName();
+    const input = openRename(container, "note");
+    fireEvent.change(input, {
+      target: { value: "一个非常长的字段名称用来验证增长".repeat(3) },
+    });
+    const width = input.style.width;
+    expect(width).toMatch(/^[\d.]+em$/);
+    const em = parseFloat(width);
+    expect(em).toBeGreaterThan(8);
+    expect(em).toBeLessThanOrEqual(16);
+  });
+
+  it("清除钮仅编辑态出现，点击清空内容且焦点仍在输入框", () => {
+    const { container } = mountName();
+    const input = openRename(container, "note");
+    expect(document.activeElement).toBe(input);
+
+    const clear = input.parentElement!.querySelector<HTMLButtonElement>(
+      '[data-testid="dpb-name-clear"]',
+    )!;
+    expect(clear).not.toBeNull();
+    expect(input.value).toBe("note");
+
+    fireEvent.mouseDown(clear);
+    fireEvent.click(clear);
+
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("清除后宽度回落到 8em 起宽", () => {
+    const { container } = mountName();
+    const input = openRename(container, "note");
+    fireEvent.change(input, { target: { value: "很长的字段名".repeat(6) } });
+    expect(parseFloat(input.style.width)).toBeGreaterThan(8);
+
+    const clear = input.parentElement!.querySelector<HTMLButtonElement>(
+      '[data-testid="dpb-name-clear"]',
+    )!;
+    fireEvent.mouseDown(clear);
+    fireEvent.click(clear);
+
+    expect(input.style.width).toBe("8em");
+  });
+
+  it("非编辑态（预览）不渲染清除钮", () => {
+    const { container } = render(
+      <DocPropertyBar content={NAME_DOC} mode="preview" docKey="tab-name-ro" />,
+    );
+    expect(container.querySelector('[data-testid="dpb-name-clear"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="dpb-rename-input"]'),
+    ).toBeNull();
+  });
+});
