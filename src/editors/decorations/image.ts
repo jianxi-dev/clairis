@@ -553,7 +553,7 @@ function escapeImageTitle(value: string): string {
 /** 在 action（派发写回）前后锁住视图及其**所有祖先** scroller。标注/分栏内编辑时
  * `view.scrollDOM` 是嵌套 scroller，用户看到的却是主 scroller——只 pin 嵌套会让主
  * 文档因 widget 重建高度变化而上下跳。逐个 pin 到各自写前位置。 */
-function pinViewScrollers(view: EditorView, action: () => void): void {
+export function pinViewScrollers(view: EditorView, action: () => void): void {
   const scrollers: HTMLElement[] = [];
   for (let node: Element | null = view.scrollDOM; node; node = node.parentElement) {
     if (node.classList.contains("cm-scroller")) {
