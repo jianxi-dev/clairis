@@ -45,6 +45,7 @@ import {
 } from "./callout-color-panel";
 import { renderIcon } from "../icons";
 import { menuShortcut } from "../../lib/menu-shortcuts";
+import { frontmatterEndOf } from "../../lib/frontmatter";
 import {
   createRoulette,
   type RouletteActions,
@@ -494,6 +495,10 @@ export function underlinePatchText(
   patch: { style?: string; color?: string } | "restore",
 ): string {
   if (selFrom >= selTo) return text;
+  const fmEnd = frontmatterEndOf(text);
+  const from = Math.max(selFrom, fmEnd);
+  if (selTo <= fmEnd || from >= selTo) return text;
+  selFrom = from;
   const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
   const hits: Array<{ from: number; to: number; attrs: string }> = [];
   let m: RegExpExecArray | null;
@@ -639,15 +644,16 @@ export function floatingToolbar(allowCapsule = false) {
       const paintWrap = (open: string, close: string): boolean => {
         const sel = view.state.selection.main;
         if (sel.from === sel.to) return false;
+        const docText = view.state.doc.toString();
+        const fmEnd = frontmatterEndOf(docText);
+        const from = Math.max(sel.from, fmEnd);
+        if (sel.to <= fmEnd || from >= sel.to) return false;
         let end = sel.to;
-        while (
-          end > sel.from &&
-          view.state.doc.sliceString(end - 1, end) === "\n"
-        ) {
+        while (end > from && docText.slice(end - 1, end) === "\n") {
           end -= 1;
         }
-        const docText = view.state.doc.toString();
-        const range = wrappedMarkRange(docText, sel.from, end, open, close);
+        if (from >= end) return false;
+        const range = wrappedMarkRange(docText, from, end, open, close);
         const text = docText.slice(range.from, range.to);
         if (text.startsWith(range.open) && text.endsWith(range.close)) {
           return false;
@@ -669,7 +675,10 @@ export function floatingToolbar(allowCapsule = false) {
         const sel = view.state.selection.main;
         if (sel.from === sel.to) return false;
         const doc = view.state.doc.toString();
-        const selected = doc.slice(sel.from, sel.to);
+        const fmEnd = frontmatterEndOf(doc);
+        const from = Math.max(sel.from, fmEnd);
+        if (sel.to <= fmEnd || from >= sel.to) return false;
+        const selected = doc.slice(from, sel.to);
         if (selected.includes(`class="${className}"`)) return false;
         const same = new RegExp(`^<span class="(${prefix}-[\\w-]+)">`).exec(
           selected,
@@ -680,13 +689,13 @@ export function floatingToolbar(allowCapsule = false) {
           const open = `<span class="${className}">`;
           view.dispatch({
             changes: {
-              from: sel.from,
+              from,
               to: sel.to,
               insert: `${open}${inner}</span>`,
             },
             selection: {
-              anchor: sel.from + open.length,
-              head: sel.from + open.length + inner.length,
+              anchor: from + open.length,
+              head: from + open.length + inner.length,
             },
           });
           return true;
@@ -694,7 +703,6 @@ export function floatingToolbar(allowCapsule = false) {
         toggleRangeSpan(view, className, prefix);
         return true;
       };
-
       let changed = false;
       if (m.bold) changed = paintWrap("**", "**") || changed;
       if (m.italic) changed = paintWrap("*", "*") || changed;

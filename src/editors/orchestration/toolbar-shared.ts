@@ -7,6 +7,7 @@
 import type { EditorView } from "@codemirror/view";
 
 import { getBlocks, getBlockAt, type Block } from "../block-model";
+import { frontmatterEndOf } from "../../lib/frontmatter";
 import {
   toggleBlockAlignmentText,
   type BlockAlignment,
@@ -73,19 +74,24 @@ export function toggleWrap(
   before: string,
   after: string,
 ): void {
-  const { from, to, empty } = view.state.selection.main;
+  const { from: rawFrom, to: rawTo, empty } = view.state.selection.main;
   const doc = view.state.doc;
+  const docText = doc.toString();
+  const fmEnd = frontmatterEndOf(docText);
 
   if (empty) {
+    if (rawFrom < fmEnd) return;
     view.dispatch({
-      changes: { from, to, insert: `${before}${after}` },
-      selection: { anchor: from + before.length },
+      changes: { from: rawFrom, to: rawTo, insert: `${before}${after}` },
+      selection: { anchor: rawFrom + before.length },
     });
     return;
   }
 
-  const docText = doc.toString();
-  const range = wrappedMarkRange(docText, from, to, before, after);
+  const from = Math.max(rawFrom, fmEnd);
+  if (rawTo <= fmEnd || from >= rawTo) return;
+
+  const range = wrappedMarkRange(docText, from, rawTo, before, after);
   const wrapFrom = range.from;
   const wrapTo = range.to;
   const open = range.open;
@@ -146,10 +152,16 @@ export function toggleRangeSpan(
   className: string,
   prefix: string,
 ): void {
-  const { from, to } = view.state.selection.main;
-  if (from === to) return;
+  const { from: rawFrom, to: rawTo } = view.state.selection.main;
+  if (rawFrom === rawTo) return;
 
   const doc = view.state.doc;
+  // 夹到 frontmatter 之后：区间完全落在 frontmatter 内直接 no-op（#2358）。
+  const fmEnd = frontmatterEndOf(doc.toString());
+  const from = Math.max(rawFrom, fmEnd);
+  const to = rawTo;
+  if (to <= fmEnd || from >= to) return;
+
   const selected = doc.sliceString(from, to);
   const openTag = `<span class="${className}">`;
   const closeTag = "</span>";
