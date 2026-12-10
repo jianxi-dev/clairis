@@ -68,7 +68,7 @@ test.beforeEach(async ({ page }) => {
   await setMode(page, "edit");
 });
 
-test("「…」悬入展开二级菜单，三项顺序固定", async ({ page }) => {
+test("「…」悬入展开二级菜单，四项顺序固定", async ({ page }) => {
   const more = panel(page).locator('[data-testid="dpb-more"]');
   await expect(more).toBeVisible();
   await expect(page.locator('[data-testid="dpb-more-menu"]')).toHaveCount(0);
@@ -84,7 +84,59 @@ test("「…」悬入展开二级菜单，三项顺序固定", async ({ page }) 
     "dpb-menu-add-field",
     "dpb-menu-copy-from-file",
     "dpb-menu-from-template",
+    "dpb-menu-select-all",
   ]);
+  await expect(menu).not.toContainText("反选");
+});
+
+test("菜单「全选」选中 title 与全部字段，重复点击仍全选（不反选）", async ({
+  page,
+}) => {
+  await openDoc(
+    page,
+    `---\ntitle: 全选文档\ntags:\n  - 甲\nnote: 备注\n---\n\n# 正文\n`,
+  );
+  await page.evaluate(
+    (content) => {
+      const store = (
+        window as unknown as {
+          __biaoyue_store__: {
+            getState: () => {
+              tabs: Record<string, { content?: string }>;
+              activeTabId: string | null;
+              updateTabContent: (id: string, c: string) => void;
+            };
+          };
+        }
+      ).__biaoyue_store__.getState();
+      const id = store.activeTabId ?? Object.keys(store.tabs)[0];
+      store.updateTabContent(id, content);
+    },
+    `---\ntitle: 全选文档\ntags:\n  - 甲\nnote: 备注\n---\n\n# 正文\n`,
+  );
+  await expect(panel(page).locator('[data-key="note"]')).toBeVisible();
+  await expect(panel(page).locator('[data-key="tags"]')).toBeVisible();
+  await expect(panel(page).locator('[data-key="title"]')).toBeVisible();
+  const b = panel(page);
+  await expect(b.locator('[data-testid="dpb-select-all"]')).toHaveCount(0);
+
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-select-all"]').click();
+
+  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
+  await expect(b.locator('[data-key="tags"].dpb-row-selected')).toHaveCount(1);
+  await expect(b.locator('[data-key="note"].dpb-row-selected')).toHaveCount(1);
+  await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
+    "已选 3 项",
+  );
+
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-select-all"]').click();
+  await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
+  await expect(b.locator('[data-key="note"].dpb-row-selected')).toHaveCount(1);
+  await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
+    "已选 3 项",
+  );
 });
 
 test("菜单项「添加字段」打开字段选择区", async ({ page }) => {

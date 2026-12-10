@@ -1617,28 +1617,6 @@
   opacity: 1;
 }
 
-.dpb-select-all {
-  font: inherit;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  min-height: 22px;
-  font-size: 11px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--app-text-3);
-  border-radius: var(--radius-4);
-  padding: 2px 7px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.dpb-select-all:hover {
-  color: var(--app-accent);
-  background: var(--app-accent-soft);
-}
-
 .dpb-select-mode [data-row-id] {
   cursor: pointer;
 }

@@ -133,7 +133,7 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     expect(foot.querySelector(".dpb-lock")!.getAttribute("width")).toBe("12");
   });
 
-  it("#2291：标题栏无 L/T 形态切换按钮，右侧顺序为 添加字段 → 模板 → 全选", () => {
+  it("#2291：标题栏无 L/T 形态切换按钮，右侧顺序为 添加字段 → 更多", () => {
     const { container } = render(<DocPropertyBar content={DOC} mode="edit" />);
     expect(
       container.querySelector('[data-testid="dpb-variant-toggle"]'),
@@ -141,7 +141,9 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     const order = Array.from(
       container.querySelectorAll('[data-testid="dpb-tools"] button'),
     ).map((el) => el.getAttribute("data-testid"));
-    expect(order).toEqual(["dpb-add-field", "dpb-more", "dpb-select-all"]);
+    expect(order).toEqual(["dpb-add-field", "dpb-more"]);
+    // #2406：全选入口移入「更多」菜单，头区不再平铺。
+    expect(container.querySelector('[data-testid="dpb-select-all"]')).toBeNull();
   });
 
   it("托管日期：编辑态无文本输入，双击不出现日期面板", () => {
@@ -2083,7 +2085,7 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
     vi.restoreAllMocks();
   });
 
-  it("悬入「…」展开菜单，三项顺序固定", () => {
+  it("悬入「…」展开菜单，四项顺序固定（全选在「从模版复制」下方）", () => {
     const { container } = mountMore();
     expect(document.querySelector('[data-testid="dpb-more-menu"]')).toBeNull();
     const menu = openMore(container);
@@ -2095,7 +2097,47 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
       "dpb-menu-add-field",
       "dpb-menu-copy-from-file",
       "dpb-menu-from-template",
+      "dpb-menu-select-all",
     ]);
+    expect(menu.textContent).not.toContain("反选");
+  });
+
+  it("#2406：菜单「全选」选中 title 与全部字段，重复点击仍全选", () => {
+    const { container } = mountMore();
+    const menu = openMore(container);
+    const selectAll = menu.querySelector(
+      '[data-testid="dpb-menu-select-all"]',
+    )!;
+    expect(container.querySelector('[data-testid="dpb-select-all"]')).toBeNull();
+
+    fireEvent.click(selectAll);
+    expect(container.querySelector(".dpb-row-selected")).not.toBeNull();
+
+    fireEvent.pointerEnter(container.querySelector('[data-testid="dpb-more"]')!);
+    const menu2 = document.querySelector('[data-testid="dpb-more-menu"]')!;
+    fireEvent.click(
+      menu2.querySelector('[data-testid="dpb-menu-select-all"]')!,
+    );
+    expect(container.querySelector(".dpb-row-selected")).not.toBeNull();
+  });
+
+  it("#2406：全选后点击正文清空，再点全选仍全选（不反选）", () => {
+    const { container } = mountMore();
+    const menu = openMore(container);
+    fireEvent.click(
+      menu.querySelector('[data-testid="dpb-menu-select-all"]')!,
+    );
+    expect(container.querySelector(".dpb-row-selected")).not.toBeNull();
+
+    fireEvent.click(document.body);
+    expect(container.querySelector(".dpb-row-selected")).toBeNull();
+
+    fireEvent.pointerEnter(container.querySelector('[data-testid="dpb-more"]')!);
+    const menu2 = document.querySelector('[data-testid="dpb-more-menu"]')!;
+    fireEvent.click(
+      menu2.querySelector('[data-testid="dpb-menu-select-all"]')!,
+    );
+    expect(container.querySelector(".dpb-row-selected")).not.toBeNull();
   });
 
   it("外部点击关闭菜单", () => {

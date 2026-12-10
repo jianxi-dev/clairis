@@ -3042,6 +3042,7 @@ interface MoreMenuProps {
   onApply: (template: PropTemplateConfig) => void;
   onAddField: () => void;
   onCopyFromFile: () => void;
+  onSelectAll: () => void;
   canCopyFile: boolean;
 }
 
@@ -3050,6 +3051,7 @@ function MoreMenu({
   onApply,
   onAddField,
   onCopyFromFile,
+  onSelectAll,
   canCopyFile,
 }: MoreMenuProps) {
   const [open, setOpen] = useState(false);
@@ -3161,6 +3163,21 @@ function MoreMenu({
               }}
               onClose={() => setOpen(false)}
             />
+            <button
+              type="button"
+              role="menuitem"
+              className="dpb-menu-row"
+              data-testid="dpb-menu-select-all"
+              onClick={() => {
+                setOpen(false);
+                onSelectAll();
+              }}
+            >
+              <span className="dpb-menu-ico">
+                <Icon name="selectAll" size={14} />
+              </span>
+              <span className="dpb-menu-label">全选</span>
+            </button>
           </span>,
           document.body,
         )}
@@ -3874,16 +3891,14 @@ export default function DocPropertyBar({
   const titleIdx = titleField ? fields.indexOf(titleField) : -1;
   const tagsIdx = tagsField ? fields.indexOf(tagsField) : -1;
   const selectMode = editable && selected.size > 0;
-  const hasSelection = selected.size > 0;
-  // 可选中节点 = 字段名（标题位除外）+ 标签行；值不参与选中（#1128）。
+  // 可选中节点 = 全部字段（含标题位）+ 标签行；值不参与选中（#1128）。
+  // #2406：全选选择集纳入 title，故标题位不再排除。
+  // rowId 口径须与渲染一致：tags 行用 "tags"，其余用数字索引（否则计数与实际高亮不符）。
   const selectableIds = useMemo(() => {
     const ids: FrontmatterRowId[] = [];
-    fields.forEach((_, i) => {
-      if (i !== titleIdx && i !== tagsIdx) ids.push(i);
-    });
-    if (tagsIdx >= 0) ids.push("tags");
+    fields.forEach((_, i) => ids.push(i === tagsIdx ? "tags" : i));
     return ids;
-  }, [fields, titleIdx, tagsIdx]);
+  }, [fields, tagsIdx]);
 
   const numericSelected = useCallback((): number[] => {
     return [...selectedRef.current]
@@ -3981,17 +3996,11 @@ export default function DocPropertyBar({
     [applySelection],
   );
 
-  const handleSelectAll = useCallback(() => {
-    const cur = selectedRef.current;
-    if (cur.size === 0) {
-      applySelection(selectableIds);
-      return;
-    }
-    // 反选 = 可选中集合内反转；标题位不进入全选 / 反选，保留其手动选中态。
-    const next = selectableIds.filter((id) => !cur.has(id));
-    if (titleIdx >= 0 && cur.has(titleIdx)) next.push(titleIdx);
-    applySelection(next);
-  }, [selectableIds, titleIdx, applySelection]);
+  // #2406：只做全选（含 title），无反选；重复点击保持全选。
+  const handleSelectAll = useCallback(
+    () => applySelection(selectableIds),
+    [selectableIds, applySelection],
+  );
 
   const handleClear = useCallback(() => applySelection([]), [applySelection]);
 
@@ -4286,6 +4295,8 @@ export default function DocPropertyBar({
       if (t.closest("[data-row-id]")) return;
       if (t.closest('[data-testid="dpb-ops"]')) return;
       if (t.closest('[data-testid="dpb-tools"]')) return;
+      // 「更多」菜单 portal 到 body，点菜单项（如全选）不应被当作面板外点击清空选中。
+      if (t.closest(".dpb-menu")) return;
       if (selectedRef.current.size > 0) applySelection([]);
     };
     document.addEventListener("click", onDocClick);
@@ -4489,19 +4500,6 @@ export default function DocPropertyBar({
     </button>
   );
 
-  const selectAllButton = editable ? (
-    <button
-      type="button"
-      className="dpb-select-all"
-      data-testid="dpb-select-all"
-      title={hasSelection ? "反选（不含标题）" : "全选（不含标题）"}
-      onClick={handleSelectAll}
-    >
-      <Icon name="selectAll" size={14} />
-      {hasSelection ? "反选" : "全选"}
-    </button>
-  ) : null;
-
   const managedDatesView =
     managedDates.length > 0 ? (
       <span className="dpb-dates" data-testid="dpb-managed-dates">
@@ -4581,10 +4579,10 @@ export default function DocPropertyBar({
                 onApply={handleApplyTemplate}
                 onAddField={togglePalette}
                 onCopyFromFile={handleCopyFromFile}
+                onSelectAll={handleSelectAll}
                 canCopyFile={isTauriEnv()}
               />
             )}
-            {selectAllButton}
             {tplStatus && (
               <span
                 className="dpb-tpl-status"
@@ -4753,10 +4751,10 @@ export default function DocPropertyBar({
               onApply={handleApplyTemplate}
               onAddField={togglePalette}
               onCopyFromFile={handleCopyFromFile}
+              onSelectAll={handleSelectAll}
               canCopyFile={isTauriEnv()}
             />
           )}
-          {selectAllButton}
           {tplStatus && (
             <span
               className="dpb-tpl-status"
