@@ -1281,6 +1281,10 @@
   font-size: 10px;
 }
 
+.dpb-submenu {
+  z-index: 91;
+}
+
 .dpb-menu-empty {
   cursor: default;
 }

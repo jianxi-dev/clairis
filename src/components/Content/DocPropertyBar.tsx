@@ -72,6 +72,7 @@ import { getFileInfo } from "../../lib/fileInfo";
 import { getPanelEditorView } from "../../editors/editorRef";
 import { flushTabContent } from "../../editors/contentSync";
 import { log } from "../../utils/log";
+import { isTauriEnv } from "../../utils/tauri";
 import { useEditorStore } from "../../stores/editorStore";
 import { useDocPropertyPanelStore } from "../../stores/docPropertyPanel";
 import { useStore } from "../../stores/index";
@@ -3036,12 +3037,21 @@ function readTabDocFieldTypes(tab: {
   return key ? readDocFieldTypes(key) : {};
 }
 
-interface TemplateMenuButtonProps {
+interface MoreMenuProps {
   templates: readonly PropTemplateConfig[];
   onApply: (template: PropTemplateConfig) => void;
+  onAddField: () => void;
+  onCopyFromFile: () => void;
+  canCopyFile: boolean;
 }
 
-function TemplateMenuButton({ templates, onApply }: TemplateMenuButtonProps) {
+function MoreMenu({
+  templates,
+  onApply,
+  onAddField,
+  onCopyFromFile,
+  canCopyFile,
+}: MoreMenuProps) {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -3051,7 +3061,9 @@ function TemplateMenuButton({ templates, onApply }: TemplateMenuButtonProps) {
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
+    // 外部点击关闭用 click 而非 mousedown：mousedown 阶段菜单项的 click 还没派发，
+    // 此时卸载 portal 会让「点菜单项」丢失（子菜单项尤甚）。click 阶段菜单项已处理完。
+    const onOutside = (e: MouseEvent) => {
       const t = e.target as Node;
       if (btnRef.current?.contains(t)) return;
       if (menuRef.current?.contains(t)) return;
@@ -3063,25 +3075,23 @@ function TemplateMenuButton({ templates, onApply }: TemplateMenuButtonProps) {
         setOpen(false);
       }
     };
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("click", onOutside);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("click", onOutside);
       document.removeEventListener("keydown", onKey);
     };
   }, [open, menuRef]);
 
-  const toggle = () => {
-    if (!open) {
-      const r = btnRef.current?.getBoundingClientRect();
-      if (r) {
-        setAnchor({
-          x: Math.max(8, r.left),
-          y: Math.min(window.innerHeight - 220, r.bottom + 4),
-        });
-      }
+  const openMenu = () => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (r) {
+      setAnchor({
+        x: Math.max(8, r.left),
+        y: Math.min(window.innerHeight - 220, r.bottom + 4),
+      });
     }
-    setOpen((v) => !v);
+    setOpen(true);
   };
 
   return (
@@ -3090,13 +3100,15 @@ function TemplateMenuButton({ templates, onApply }: TemplateMenuButtonProps) {
         ref={btnRef}
         type="button"
         className="dpb-tpl-btn"
-        data-testid="dpb-template"
-        title="套用属性模板（只补缺失键）"
+        data-testid="dpb-more"
+        title="更多"
+        aria-label="更多"
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={toggle}
+        onPointerEnter={openMenu}
+        onClick={openMenu}
       >
-        ▤ 模板
+        <Icon name="more" size={14} />
       </button>
       {open &&
         anchor &&
@@ -3104,6 +3116,135 @@ function TemplateMenuButton({ templates, onApply }: TemplateMenuButtonProps) {
           <span
             ref={menuRef}
             className="dpb-menu"
+            data-testid="dpb-more-menu"
+            role="menu"
+            aria-label="更多操作"
+            style={{ left: (menuPos ?? anchor).x, top: (menuPos ?? anchor).y }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="dpb-menu-row"
+              data-testid="dpb-menu-add-field"
+              onClick={() => {
+                setOpen(false);
+                onAddField();
+              }}
+            >
+              <span className="dpb-menu-ico">
+                <Icon name="plus" size={14} />
+              </span>
+              <span className="dpb-menu-label">添加字段</span>
+            </button>
+            {canCopyFile && (
+              <button
+                type="button"
+                role="menuitem"
+                className="dpb-menu-row"
+                data-testid="dpb-menu-copy-from-file"
+                onClick={() => {
+                  setOpen(false);
+                  onCopyFromFile();
+                }}
+              >
+                <span className="dpb-menu-ico">
+                  <Icon name="copyFile" size={14} />
+                </span>
+                <span className="dpb-menu-label">从文件复制</span>
+              </button>
+            )}
+            <TemplateSubmenu
+              templates={templates}
+              onApply={(t) => {
+                setOpen(false);
+                onApply(t);
+              }}
+              onClose={() => setOpen(false)}
+            />
+          </span>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+interface TemplateSubmenuProps {
+  templates: readonly PropTemplateConfig[];
+  onApply: (template: PropTemplateConfig) => void;
+  onClose: () => void;
+}
+
+function TemplateSubmenu({
+  templates,
+  onApply,
+  onClose,
+}: TemplateSubmenuProps) {
+  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const { pos: menuPos, ref: menuRef } = useAnchoredPosition(
+    open ? anchor : null,
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (btnRef.current?.contains(t)) return;
+      if (menuRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+        onClose();
+      }
+    };
+    document.addEventListener("click", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, menuRef, onClose]);
+
+  const openSub = () => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (r) {
+      setAnchor({
+        x: Math.min(window.innerWidth - 160, r.right + 4),
+        y: Math.max(8, r.top - 4),
+      });
+    }
+    setOpen(true);
+  };
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        role="menuitem"
+        className="dpb-menu-row"
+        data-testid="dpb-menu-from-template"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onPointerEnter={openSub}
+        onClick={openSub}
+      >
+        <span className="dpb-menu-ico">
+          <Icon name="grid" size={14} />
+        </span>
+        <span className="dpb-menu-label">从模版复制</span>
+        <span className="dpb-menu-key">›</span>
+      </button>
+      {open &&
+        anchor &&
+        createPortal(
+          <span
+            ref={menuRef}
+            className="dpb-menu dpb-submenu"
             data-testid="dpb-template-menu"
             role="menu"
             aria-label="属性模板"
@@ -3125,7 +3266,9 @@ function TemplateMenuButton({ templates, onApply }: TemplateMenuButtonProps) {
                     onApply(t);
                   }}
                 >
-                  <span className="dpb-menu-ico">▤</span>
+                  <span className="dpb-menu-ico">
+                    <Icon name="grid" size={14} />
+                  </span>
                   <span className="dpb-menu-label">{t.name}</span>
                 </button>
               ))
@@ -3473,6 +3616,81 @@ export default function DocPropertyBar({
     },
     [content, propAliasMap, showTplStatus, typeKey, panelId],
   );
+
+  const handleCopyFromFile = useCallback(async () => {
+    if (!isTauriEnv()) return;
+    let picked: string | string[] | null;
+    try {
+      picked = await open({
+        multiple: false,
+        directory: false,
+        title: "选择要复制属性的文件",
+        filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
+      });
+    } catch (e) {
+      log.warn("DocPropertyBar", "打开文件选择框失败", e);
+      return;
+    }
+    if (picked === null) return;
+    const path = Array.isArray(picked) ? picked[0] : picked;
+    if (typeof path !== "string" || path === "") return;
+
+    let text: string;
+    try {
+      const result = await invoke<{ content: string; path: string }>(
+        "open_file_direct",
+        { path },
+      );
+      text = result.content;
+    } catch (e) {
+      log.warn("DocPropertyBar", "读取所选文件失败", e);
+      showTplStatus(`读取文件失败：${path.split(/[\\/]/).pop() ?? path}`);
+      return;
+    }
+
+    const base = parseFrontmatter(content, propAliasMap);
+    const baseFields = base.present ? base.fields : [];
+    const incoming = parseFrontmatter(text, propAliasMap).fields;
+    if (incoming.length === 0) {
+      showTplStatus("所选文件没有属性字段");
+      return;
+    }
+
+    const taken = new Set(baseFields.map((f) => f.key));
+    const byKey = new Map(baseFields.map((f) => [f.key, f]));
+    let added = 0;
+    let overwritten = 0;
+    for (const field of incoming) {
+      if (byKey.has(field.key)) {
+        byKey.set(field.key, { ...byKey.get(field.key)!, value: field.value });
+        overwritten += 1;
+        continue;
+      }
+      const key = uniqueKey(field.key, taken);
+      taken.add(key);
+      byKey.set(key, { ...field, key });
+      added += 1;
+    }
+    if (added === 0 && overwritten === 0) return;
+
+    const next = [...byKey.values()];
+    const result = writeFrontmatterOrdered(content, next);
+    if (result.text !== content) {
+      getPanelEditorView(panelId)?.dispatch({
+        changes: { from: result.from, to: result.to, insert: result.block },
+      });
+    }
+    setOverrideMap((prev) => {
+      const cur = prev[typeKey] ?? {};
+      const merged = { ...cur };
+      for (const field of next) merged[field.key] = field.type;
+      return { ...prev, [typeKey]: merged };
+    });
+    const renamed = added + overwritten;
+    showTplStatus(
+      `从文件复制 → 新增 ${added} 个字段、覆盖 ${overwritten} 个字段（共 ${renamed} 项）`,
+    );
+  }, [content, propAliasMap, showTplStatus, typeKey, panelId]);
 
   const [typeErrors, setTypeErrors] = useState<Record<string, string>>({});
   const typeErrorTimer = useRef<number | null>(null);
@@ -4358,9 +4576,12 @@ export default function DocPropertyBar({
               </button>
             )}
             {editable && (
-              <TemplateMenuButton
+              <MoreMenu
                 templates={propTemplates}
                 onApply={handleApplyTemplate}
+                onAddField={togglePalette}
+                onCopyFromFile={handleCopyFromFile}
+                canCopyFile={isTauriEnv()}
               />
             )}
             {selectAllButton}
@@ -4527,9 +4748,12 @@ export default function DocPropertyBar({
             </button>
           )}
           {editable && (
-            <TemplateMenuButton
+            <MoreMenu
               templates={propTemplates}
               onApply={handleApplyTemplate}
+              onAddField={togglePalette}
+              onCopyFromFile={handleCopyFromFile}
+              canCopyFile={isTauriEnv()}
             />
           )}
           {selectAllButton}

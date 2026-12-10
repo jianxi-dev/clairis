@@ -166,6 +166,15 @@ async function setMode(page: Page, mode: "preview" | "edit" | "source") {
   }, mode);
 }
 
+/**
+ * 走「更多」→「从模版复制」选模板（真实 hover / click 链，与用户操作一致）。
+ */
+async function applyTemplate(page: Page, name: string): Promise<void> {
+  await page.locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
+  await page.locator(`[data-name="${name}"]`).click();
+}
+
 /** #2291：写偏好（旧配置路径），生效形态由 store 固定为 B。 */
 async function setVariant(page: Page, variant: "A" | "B") {
   await page.evaluate((v) => {
@@ -466,7 +475,7 @@ test("#1317 折叠三角：标题行内倒三角取代右侧文字按钮", async
   );
   expect(await toolOrder(b.locator('[data-testid="dpb-tools"]'))).toEqual([
     "dpb-add-field",
-    "dpb-template",
+    "dpb-more",
     "dpb-select-all",
   ]);
   await dpbRecord(page, "1317", "01-b-triangle-before-title");
@@ -4763,7 +4772,8 @@ test("模板菜单：通用 / 会议记录 / 需求 三项，A/B 两态可用", 
 }) => {
   await newDoc(page);
   const a = panel(page, "B");
-  await a.locator('[data-testid="dpb-template"]').click();
+  await a.locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
   const menu = page.locator('[data-testid="dpb-template-menu"]');
   await expect(menu).toBeVisible();
   await expect(menu.locator('[data-testid="dpb-template-option"]')).toHaveCount(
@@ -4776,7 +4786,8 @@ test("模板菜单：通用 / 会议记录 / 需求 三项，A/B 两态可用", 
   await expect(menu).toHaveCount(0);
 
   await setVariant(page, "B");
-  await panel(page, "B").locator('[data-testid="dpb-template"]').click();
+  await panel(page, "B").locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
   await expect(page.locator('[data-testid="dpb-template-menu"]')).toBeVisible();
 });
 
@@ -4792,8 +4803,7 @@ test("套用模板只补缺失键：已有 status 不覆盖", async ({ page }) =
   await openDoc(page, TPL_DOC, "/Users/test/tpl.md");
   await setMode(page, "edit");
   const a = panel(page, "B");
-  await a.locator('[data-testid="dpb-template"]').click();
-  await page.locator('[data-name="通用"]').click();
+  await applyTemplate(page, "通用");
 
   await expect(page.locator('[data-testid="dpb-tpl-status"]')).toContainText(
     "新增 2 个字段",
@@ -4814,8 +4824,7 @@ test("套用模板后 Ctrl+Z 一次撤销整次套用", async ({ page }) => {
   await openDoc(page, TPL_DOC, "/Users/test/tpl.md");
   await setMode(page, "edit");
   const a = panel(page, "B");
-  await a.locator('[data-testid="dpb-template"]').click();
-  await page.locator('[data-name="通用"]').click();
+  await applyTemplate(page, "通用");
   await expect(a.locator('[data-key="category"]')).toHaveCount(1);
 
   await page.locator(".cm-content").first().click();
@@ -4834,8 +4843,7 @@ test("套用后源码不写任何模板标记", async ({ page }) => {
   await openDoc(page, TPL_DOC, "/Users/test/tpl.md");
   await setMode(page, "edit");
   const a = panel(page, "B");
-  await a.locator('[data-testid="dpb-template"]').click();
-  await page.locator('[data-name="需求"]').click();
+  await applyTemplate(page, "需求");
   await expect(a.locator('[data-key="优先级"]')).toHaveCount(1);
 
   await setMode(page, "source");
@@ -5764,7 +5772,7 @@ test("#1043 新建字段按钮位次：A/B 均为首位，按钮顺序一致（#
 
   const bOrder = await orderOf("B");
   expect(bOrder[0], "添加字段应为按钮区首位").toBe("dpb-add-field");
-  expect(bOrder).toEqual(["dpb-add-field", "dpb-template", "dpb-select-all"]);
+  expect(bOrder).toEqual(["dpb-add-field", "dpb-more", "dpb-select-all"]);
   await dpbRecord(page, "1043", "01-b-add-first");
 
   // 无残留 / 无重复节点

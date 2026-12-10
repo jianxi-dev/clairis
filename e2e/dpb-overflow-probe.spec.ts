@@ -358,7 +358,8 @@ test("复现矩阵：菜单浮层（类型 / 模板 / 标签建议）", async ({
       await page.keyboard.press("Escape");
 
       // 模板菜单
-      await panel.locator('[data-testid="dpb-template"]').click();
+      await panel.locator('[data-testid="dpb-more"]').hover();
+      await page.locator('[data-testid="dpb-menu-from-template"]').hover();
       await expect(
         page.locator('[data-testid="dpb-template-menu"]'),
       ).toBeVisible();
@@ -471,7 +472,8 @@ test("复现矩阵：建议菜单与模板状态", async ({ page }) => {
       await page.waitForTimeout(80);
 
       // 套用模板后的状态文案（长模板名场景的近似）
-      await panel.locator('[data-testid="dpb-template"]').click();
+      await panel.locator('[data-testid="dpb-more"]').hover();
+      await page.locator('[data-testid="dpb-menu-from-template"]').hover();
       await page.locator('[data-testid="dpb-template-option"]').first().click();
       await expect(
         page.locator('[data-testid="dpb-tpl-status"]'),
