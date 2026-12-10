@@ -1077,6 +1077,20 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   text-align: center;
 }
 
+/* 本地引用解析失败（浏览器 / 未保存文档）：显式占位，与编辑态
+ * `.cm-media-placeholder` 同视觉，明确「读不到」而非裂图（#2378）。 */
+.preview-content .preview-media-unresolved {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.25em 0.5em;
+  border: 1px dashed var(--app-border);
+  border-radius: var(--radius-4);
+  color: var(--app-text-2);
+  font-style: italic;
+  word-break: break-all;
+}
+
 .preview-content img {
   max-width: 100%;
   height: auto;

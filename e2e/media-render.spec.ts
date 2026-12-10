@@ -572,3 +572,31 @@ test("解析失败：编辑态出显式占位，不再写原始相对路径", as
   await expect(page.locator(".cm-image-widget img")).toHaveCount(0);
   await expect(page.locator(".cm-media-widget video")).toHaveCount(0);
 });
+
+test("解析失败：预览态出显式占位，不写裸相对 src（#2378）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(() => {
+    const win = window as unknown as Record<string, any>;
+    win.__biaoyue_openFile__(
+      "/note.md",
+      "![pic](assets/pic.png)\n\n![clip](assets/clip.mp4)\n",
+      "note.md",
+    );
+    win.__biaoyue_store__.getState().setEditorMode("preview");
+  });
+  await page.locator(".preview-content").waitFor({ timeout: 10000 });
+
+  const placeholders = page.locator(".preview-media-unresolved");
+  await expect(placeholders).toHaveCount(2);
+  await expect(placeholders.nth(0)).toContainText("[图片: assets/pic.png]");
+  await expect(placeholders.nth(1)).toContainText("[视频: assets/clip.mp4]");
+  // 回归要点：旧实现 `resolved ?? href` 把 null 兜底成裸相对 src，必然 404。
+  await expect(page.locator(".preview-content img")).toHaveCount(0);
+  await expect(
+    page.locator('.preview-content [data-media-src="assets/clip.mp4"]'),
+  ).toHaveCount(0);
+});

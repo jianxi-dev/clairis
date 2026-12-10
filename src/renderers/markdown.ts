@@ -1,6 +1,10 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { mediaKindOf } from "../lib/mediaUrl";
+import {
+  isExternalHref,
+  mediaKindOf,
+  type MediaKind,
+} from "../lib/mediaUrl";
 import { FRONTMATTER_RE } from "../lib/frontmatter";
 import { highlightCodeBlock } from "./highlight";
 import {
@@ -113,6 +117,11 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** 解析失败占位的类型标签，与编辑态 image.ts 的 MEDIA_KIND_LABEL 同口径。 */
+function mediaKindLabel(kind: MediaKind): string {
+  return kind === "video" ? "视频" : kind === "audio" ? "音频" : "图片";
+}
+
 marked.use({
   extensions: [mathBlockExtension, mathInlineExtension],
   tokenizer: {
@@ -182,11 +191,24 @@ marked.use({
       const caption = title
         ? `<figcaption>${escapeHtml(title)}</figcaption>`
         : "";
-      // 文档内相对引用要落到文档目录并换成 WebView 能读的协议；
-      // 解析不出来（浏览器 / 未保存文档）就保留原 href，至少不伪造一个路径。
-      const resolved = activeResolveMedia?.(href) ?? href;
-      const src = escapeHtml(resolved);
+      // 文档内相对引用要落到文档目录并换成 WebView 能读的协议。
+      // `resolveDocMediaHref` 的契约（mediaUrl.ts）：返回 null 表示当前环境
+      // 读不了本地文件（浏览器 / 未保存文档 / 路径无目录分量），调用方应退回
+      // 文字回退，而不是放一个必然 404 的 src。旧实现 `?? href` 把 null 兜底
+      // 成原始相对 href → `<img src="assets/pic.png">` → dev server 404 →
+      // 裂图/占位（#2378）。解析不出就出显式占位，与编辑态
+      // `appendUnresolvedPlaceholder`（image.ts）同口径。
+      const resolved = activeResolveMedia ? activeResolveMedia(href) : href;
       const kind = mediaKindOf(href);
+      const embed = classifyFileEmbed(href);
+      const unresolved =
+        resolved === null && !isExternalHref(href) && embed !== "md";
+      const src = escapeHtml(resolved ?? href);
+      // md 内嵌由调用方（PreviewView）读文件后填充，不依赖 resolveMedia 的协议
+      // 解析；外部链接本就不经本地解析。两者都不因解析失败出占位。
+      if (unresolved) {
+        return `<figure class="wide"><div class="preview-media-unresolved preview-media-unresolved-${kind}">[${mediaKindLabel(kind)}: ${escapeHtml(href)}]</div>${caption}</figure>`;
+      }
       if (kind === "video" || kind === "audio") {
         // `![](clip.mp4)` 在预览里是播放器，不是一张裂图。
         // 视频走占位容器，由 PreviewView 注册到常驻 VideoPlayer（embedded=true，#1863）；
@@ -199,7 +221,6 @@ marked.use({
         return `<figure class="wide"><audio controls preload="metadata" src="${src}"></audio>${caption}</figure>`;
       }
       // 非图片引用不再退化成裂图：md / pdf / html / 网页 / 附件卡各有形态。
-      const embed = classifyFileEmbed(href);
       if (embed === "md") {
         // 内容由调用方（PreviewView）读文件后填充，这里先出可见容器。
         return `<figure class="wide"><div class="preview-embed-md" data-embed-kind="md" data-embed-path="${escapeHtml(href)}" data-embed-name="${alt}"></div>${caption ? `<figcaption>${escapeHtml(title ?? "")}</figcaption>` : ""}</figure>`;
@@ -215,7 +236,7 @@ marked.use({
         const name = alt || baseNameOfHref(href);
         const type = fileTypeOf(href);
         const open = isTauriEnv()
-          ? `<a class="preview-embed-open" href="${escapeHtml(resolved)}" target="_blank" rel="noopener">打开</a>`
+          ? `<a class="preview-embed-open" href="${escapeHtml(resolved ?? href)}" target="_blank" rel="noopener">打开</a>`
           : "";
         return (
           `<figure class="wide"><div class="preview-embed-attachment" data-embed-kind="file" data-embed-path="${escapeHtml(href)}">` +
