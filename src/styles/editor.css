@@ -3333,7 +3333,7 @@ body.cm-table-bar-dragging * {
   position: relative;
   display: flex;
   align-items: baseline;
-  gap: 0;
+  gap: 0.5em;
 }
 
 .cm-content .cm-callout-icon {
