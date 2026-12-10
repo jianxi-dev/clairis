@@ -1084,8 +1084,8 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   align-items: center;
   max-width: 100%;
   padding: 0.25em 0.5em;
-  border: 1px dashed var(--app-border);
-  border-radius: var(--radius-4);
+  border-radius: var(--reader-radius);
+  background: var(--reader-sunken);
   color: var(--app-text-2);
   font-style: italic;
   word-break: break-all;
