@@ -769,6 +769,11 @@
   min-width: 0;
 }
 
+/* 值列内联系类容器铺满整列：链接 / 复制按钮之外的空白也可点击进入编辑（#2411）。 */
+.dpb-b-value > .dpb-contact {
+  width: 100%;
+}
+
 .dpb-copy-btn {
   display: inline-flex;
   align-items: center;
@@ -803,6 +808,20 @@
 
 .dpb-contact a.dpb-v:hover {
   color: var(--app-text-strong);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+/* 网址链接（#2411）：链接色 + 下划线，字号不加粗，与值同字号。 */
+.dpb-contact a.dpb-url-link {
+  color: var(--app-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  font-weight: inherit;
+}
+
+.dpb-contact a.dpb-url-link:hover {
+  color: var(--app-accent);
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }

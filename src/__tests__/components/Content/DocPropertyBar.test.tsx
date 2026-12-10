@@ -1255,7 +1255,7 @@ describe("DocPropertyBar 旧 checkbox 归一与开关（#2292）", () => {
 
 const CONTACT_DOC = `---
 title: 联系属性
-site: https://example.com
+site: example.com
 mail: user@example.com
 tel: "+86 138-0000-0000"
 ---
@@ -1324,7 +1324,7 @@ describe("DocPropertyBar 链接与联系类型（#2185）", () => {
     fireEvent.click(
       container.querySelector('[data-key="site"] [data-testid="dpb-copy"]')!,
     );
-    expect(writeText).toHaveBeenCalledWith("https://example.com");
+    expect(writeText).toHaveBeenCalledWith("example.com");
 
     fireEvent.click(
       container.querySelector('[data-key="mail"] [data-testid="dpb-copy"]')!,
@@ -1384,7 +1384,7 @@ describe("DocPropertyBar 链接与联系类型（#2185）", () => {
     expect(
       container.querySelector('[data-key="site"] [data-testid="dpb-value"]')!
         .textContent,
-    ).toBe("https://example.com");
+    ).toBe("example.com");
   });
 
   it("合法输入按 trim 后的字符串写回 YAML", () => {
@@ -2537,5 +2537,106 @@ describe("DocPropertyBar 文本值换行与展示（#2410）", () => {
     )!;
     expect(value.classList.contains("dpb-clamp2")).toBe(true);
     expect(value.classList.contains("dpb-text-wrap")).toBe(false);
+  });
+});
+
+const URL_DOC = `---
+title: 网址属性
+site: https://example.com/docs
+---
+
+# 正文
+`;
+
+const URL_NON_HTTP_DOC = `---
+title: 非网址协议
+site: ftp://example.com/file
+---
+
+# 正文
+`;
+
+describe("DocPropertyBar 网址值链接化（#2411）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(null);
+    useEditorStore.getState().setConfig({
+      propAliasMap: { site: "url" },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+    useEditorStore.getState().setConfig({ propAliasMap: undefined });
+    vi.restoreAllMocks();
+  });
+
+  it("http/https 网址渲染为可点链接，href 正确且带链接语义", () => {
+    const { container } = render(
+      <DocPropertyBar content={URL_DOC} mode="edit" docKey="tab-url" />,
+    );
+    const link = container.querySelector(
+      '[data-key="site"] [data-testid="dpb-url-link"]',
+    )!;
+    expect(link).not.toBeNull();
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe("https://example.com/docs");
+    expect(link.getAttribute("data-testid")).toBe("dpb-url-link");
+  });
+
+  it("点击链接不进入编辑态，经系统浏览器打开（invoke open_file_external）", () => {
+    const { container } = render(
+      <DocPropertyBar content={URL_DOC} mode="edit" docKey="tab-url-click" />,
+    );
+    const link = container.querySelector(
+      '[data-key="site"] [data-testid="dpb-url-link"]',
+    )!;
+    fireEvent.click(link);
+
+    expect(invokeMock).toHaveBeenCalledWith("open_file_external", {
+      path: "https://example.com/docs",
+    });
+    expect(
+      container.querySelector('[data-key="site"] [data-testid="dpb-input"]'),
+    ).toBeNull();
+  });
+
+  it("点击值区空白（非链接部分）进入编辑态", () => {
+    const { container } = render(
+      <DocPropertyBar content={URL_DOC} mode="edit" docKey="tab-url-blank" />,
+    );
+    const copyBtn = container.querySelector(
+      '[data-key="site"] [data-testid="dpb-copy"]',
+    )!;
+    fireEvent.click(copyBtn);
+    expect(
+      container.querySelector('[data-key="site"] [data-testid="dpb-input"]'),
+    ).toBeNull();
+  });
+
+  it("非 http/https（ftp、裸域名）按纯文本渲染，不出链接元素", () => {
+    const { container } = render(
+      <DocPropertyBar
+        content={URL_NON_HTTP_DOC}
+        mode="edit"
+        docKey="tab-url-ftp"
+      />,
+    );
+    expect(
+      container.querySelector('[data-key="site"] [data-testid="dpb-url-link"]'),
+    ).toBeNull();
+    const value = container.querySelector(
+      '[data-key="site"] [data-testid="dpb-value"]',
+    )!;
+    expect(value.tagName).toBe("SPAN");
+    expect(value.textContent).toBe("ftp://example.com/file");
+    // 仍可编辑
+    fireEvent.click(value);
+    expect(
+      container.querySelector('[data-key="site"] [data-testid="dpb-input"]'),
+    ).not.toBeNull();
   });
 });

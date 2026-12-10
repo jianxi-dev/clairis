@@ -231,6 +231,13 @@ async function clickChipValue(page: Page, target: Locator): Promise<void> {
   await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2);
 }
 
+/** 点击联系类值区链接 / 复制按钮之外的空白进入编辑态（#2411）。 */
+async function clickContactBlank(page: Page, row: Locator): Promise<void> {
+  const copy = row.locator('[data-testid="dpb-copy"]');
+  const box = (await copy.boundingBox())!;
+  await page.mouse.click(box.x + box.width + 20, box.y + box.height / 2);
+}
+
 test.beforeEach(async ({ page }) => {
   await boot(page);
 });
@@ -6837,7 +6844,7 @@ async function openSelectPair(page: Page): Promise<void> {
 test("#2296 列表/电话/邮件/网址输入满格；数字保留内在宽度", async ({
   page,
 }) => {
-  const doc = `---\ntitle: 宽度\nrelated: []\nsite: https://example.com\nmail: user@example.com\ntel: "13800000000"\ncount: 42\n---\n\n# 正文\n`;
+  const doc = `---\ntitle: 宽度\nrelated: []\nsite: example.com\nmail: user@example.com\ntel: "13800000000"\ncount: 42\n---\n\n# 正文\n`;
   await page.evaluate(() => {
     localStorage.setItem(
       "doc-field-types:/Users/test/2296-width.md",
@@ -7496,7 +7503,7 @@ test("链接与联系类型：非法输入不写回并提示（#2185）", async 
   await row.locator('[data-testid="dpb-type"]').click();
   await page.locator('[data-testid="dpb-type-menu"] [data-type="url"]').click();
 
-  await row.locator('[data-testid="dpb-value"]').click();
+  await clickContactBlank(page, row);
   const input = row.locator('[data-testid="dpb-input"]');
   await expect(input).toHaveAttribute("inputmode", "url");
   await expect(input).toHaveAttribute("type", "text");
@@ -7506,7 +7513,7 @@ test("链接与联系类型：非法输入不写回并提示（#2185）", async 
   await expect(row.locator('[data-testid="dpb-error"]')).toContainText(
     "网址须以 http:// 或 https:// 开头",
   );
-  await expect(row.locator('[data-testid="dpb-value"]')).toHaveText(
+  await expect(row.locator('[data-testid="dpb-url-link"]')).toHaveText(
     "https://example.com",
   );
   const content = await readActiveContent(page);
