@@ -2,8 +2,8 @@
  * 编辑态视频占位注册（video-embed-artplayer / #2254）。
  *
  * 契约：widget 出占位（data-media-slot / data-media-src / data-media-from），
- * 伴生插件扫 DOM 注册到 mediaPlayer（embedded=true）；占位移除时 minimize。
- * 同格多块按 slotKey 区分，互不覆盖。
+ * 伴生插件扫 DOM 注册到 mediaPlayer（embedded=true）；占位移除时按源所属文档
+ * 是否仍打开分流 minimize / destroy。同格多块按 slotKey 区分，互不覆盖。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
@@ -193,7 +193,7 @@ describe("编辑态视频占位注册（#2254）", () => {
     });
   });
 
-  it("占位移除（块被删）→ minimize 该源（与预览态同口径：保持播放、移出视口）", async () => {
+  it("占位移除（块被删）→ 销毁该源（#2376：源不再残留）", async () => {
     view = new EditorView({
       parent,
       state: EditorState.create({
@@ -214,11 +214,9 @@ describe("编辑态视频占位注册（#2254）", () => {
     });
     view.dispatch({ changes: { from: 0, to: 16 } });
     await vi.waitFor(() => {
-      const src = mediaPlayer
-        .getState()
-        .sources.find((s) => s.paneId === "pane-1");
-      const key = src ? `pane-1@${src.slotKey}` : "pane-1@0";
-      expect(mediaPlayer.getState().visibility[key]).toBe(false);
+      expect(
+        mediaPlayer.getState().sources.some((s) => s.paneId === "pane-1"),
+      ).toBe(false);
     });
   });
 

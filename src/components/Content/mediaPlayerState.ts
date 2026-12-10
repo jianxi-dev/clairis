@@ -84,6 +84,24 @@ export const mediaPlayer = {
     visible = { ...visible, [key]: false };
     emit();
   },
+  /**
+   * 占位从 DOM 消失（切文档 / 块删除 / 视图拆除）：销毁源，不再保留实例。
+   * 与 `minimize` 的区别是生命周期——`minimize` 服务「切走再切回继续播」，
+   * 此处服务「占位已不存在」，源留着只会残留画面 / 声音（#2376）。
+   */
+  destroy(key: string) {
+    const index = sources.findIndex((s) => mediaKey(s) === key);
+    if (index < 0) return;
+    sources = sources.filter((s) => mediaKey(s) !== key);
+    const nextVisible = { ...visible };
+    delete nextVisible[key];
+    visible = nextVisible;
+    if (lastKey === key) {
+      lastKey = sources.length ? mediaKey(sources[sources.length - 1]) : null;
+      currentTime = 0;
+    }
+    emit();
+  },
   /** 关闭媒体：传路径只停匹配文件；不传则清空全部 */
   stop(filePath?: string) {
     if (filePath === undefined) {

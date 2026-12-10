@@ -117,7 +117,7 @@ describe("容器内嵌视频占位（#2256）", () => {
     host.remove();
   });
 
-  it("占位移除时卸载（minimize，与预览态同口径：保持播放、移出视口）", () => {
+  it("占位移除时销毁源（#2376：切文档后不残留画面/声音）", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     host.replaceChildren(renderBlockDom("![clip](assets/clip.mp4)", OPTIONS));
@@ -126,12 +126,12 @@ describe("容器内嵌视频占位（#2256）", () => {
       .getState()
       .sources.find((s) => s.paneId === "pane-1");
     expect(src).toBeTruthy();
-    const key = `pane-1@${src!.slotKey}`;
-    expect(mediaPlayer.getState().visibility[key]).toBe(true);
 
     host.replaceChildren();
     syncEditMediaSlots(host);
-    expect(mediaPlayer.getState().visibility[key]).toBe(false);
+    expect(
+      mediaPlayer.getState().sources.find((s) => s.paneId === "pane-1"),
+    ).toBeFalsy();
     host.remove();
   });
 
