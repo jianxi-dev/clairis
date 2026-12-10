@@ -84,7 +84,13 @@ export function findFrontmatterBlock(text: string): FrontmatterBlock | null {
  * 选区或光标是否严格落入块区间 `(start, bodyStart)`。
  *
  * 端点语义：块起点与正文首字符都是边界，不算块内——新建编辑器默认光标停在
- * 块起点，若把它算作命中，整块永远不会隐藏。非空选区跨边界仍算命中。
+ * 块起点，若把它算作命中，整块永远不会隐藏。非空选区跨边界仍算命中；唯
+ * 起点贴块起点（`from === start`）的例外见下。
+ *
+ * 例外：选区**起点贴在块起点**（`from === start`）时不算命中。全选（⌘A，
+ * 选区 0..doc.length）与双击落点 0 经 `groupAt` 取到的首行（0..3）都从块
+ * 起点开始，是程序化/边界落点而非用户显式把光标送进块内，不应触发揭示
+ * （#2391 / #2392）。显式拖选进块内（起点在块内）仍算命中。
  */
 export function frontmatterTouchesSelection(
   state: EditorState,
@@ -96,6 +102,8 @@ export function frontmatterTouchesSelection(
     if (from === to) {
       // 块起点是边界（正文即将开始处），不算块内；块尾/正文首字符同理。
       if (from > block.start && from < block.bodyStart) return true;
+    } else if (from === block.start) {
+      continue;
     } else if (from < block.bodyStart && to > block.start) {
       return true;
     }

@@ -1,11 +1,18 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { selectAll } from "@codemirror/commands";
+import { markdown } from "@codemirror/lang-markdown";
 import {
   createFrontmatterHideDecorations,
   findFrontmatterBlock,
   frontmatterSelectionFix,
   frontmatterTouchesSelection,
 } from "../../../editors/decorations/frontmatterHide";
+import {
+  editorDecorations,
+  resetDecorationGuards,
+} from "../../../editors/decorations";
 
 const DOC = `---
 title: 甲
@@ -129,6 +136,37 @@ describe("createFrontmatterHideDecorations", () => {
       createFrontmatterHideDecorations(state, { hide: true, embedPanel: true }),
     ).toBeNull();
   });
+
+  // #2391：⌘A 全选（选区 0..doc.length）覆盖 frontmatter 区间，隐藏装饰被撤销、
+  // 源码块亮出。全选是程序化选区，不是「用户显式落入块内」，不应触发揭示。
+  it("#2391：全选覆盖 frontmatter 时仍隐藏（不揭示源码）", () => {
+    const state = EditorState.create({
+      doc: DOC,
+      selection: { anchor: 0, head: DOC.length },
+    });
+    const result = createFrontmatterHideDecorations(state, {
+      hide: true,
+      embedPanel: true,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.from).toBe(0);
+  });
+
+  // #2392：双击落点 0 经 groupAt 取到 frontmatter 首行（0..3），同样不应揭示。
+  it("#2392：双击落点 0 取首行时不揭示源码", () => {
+    const state = EditorState.create({
+      doc: DOC,
+      selection: { anchor: 0, head: 3 },
+    });
+    const result = createFrontmatterHideDecorations(state, {
+      hide: true,
+      embedPanel: true,
+    });
+    expect(result).not.toBeNull();
+    expect(frontmatterTouchesSelection(state, findFrontmatterBlock(DOC)!)).toBe(
+      false,
+    );
+  });
 });
 
 describe("frontmatterSelectionFix", () => {
@@ -166,5 +204,57 @@ describe("frontmatterSelectionFix", () => {
     expect(frontmatterSelectionFix(selection, { hide: true })).toEqual({
       anchor: block.bodyStart,
     });
+  });
+});
+
+describe("#2391 真实 EditorView：⌘A 全选不揭示 frontmatter", () => {
+  let parent: HTMLElement;
+  let view: EditorView;
+
+  beforeEach(() => {
+    if (typeof globalThis.requestAnimationFrame !== "function") {
+      globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+        setTimeout(() => cb(performance.now()), 16)) as unknown as typeof requestAnimationFrame;
+      globalThis.cancelAnimationFrame = ((id: number) =>
+        clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
+    }
+    if (typeof globalThis.ResizeObserver !== "function") {
+      globalThis.ResizeObserver = class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      } as unknown as typeof ResizeObserver;
+    }
+    resetDecorationGuards();
+    parent = document.createElement("div");
+    document.body.appendChild(parent);
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: DOC,
+        extensions: [
+          markdown(),
+          editorDecorations({
+            frontmatterHide: { hide: true, embedPanel: true },
+          }),
+        ],
+      }),
+    });
+    view.requestMeasure();
+  });
+
+  afterEach(() => {
+    view.destroy();
+    parent.remove();
+    resetDecorationGuards();
+  });
+
+  it("派发 selectAll（⌘A 同一命令）后 frontmatter 源码仍被隐藏、面板宿主仍在", () => {
+    expect(selectAll(view)).toBe(true);
+    expect(view.state.selection.main.from).toBe(0);
+    expect(view.state.selection.main.to).toBe(DOC.length);
+    view.requestMeasure();
+    expect(view.dom.textContent).not.toContain("title: 甲");
+    expect(view.dom.querySelector(".cm-dpb-embed")).not.toBeNull();
   });
 });
