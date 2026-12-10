@@ -3,6 +3,7 @@ import {
   blockAlignmentOf,
   clearBlockAlignment,
   clearBlockAlignmentText,
+  expandToOuterAlignment,
   toggleBlockAlignment,
   toggleBlockAlignmentText,
 } from "../../editors/orchestration/block-alignment";
@@ -103,5 +104,79 @@ describe("toggleBlockAlignment / clearBlockAlignment（文档级）", () => {
   it("范围非法 / 空块原样返回", () => {
     expect(toggleBlockAlignment(DOC, 5, 5, "center")).toBe(DOC);
     expect(clearBlockAlignment(DOC, 0, 0)).toBe(DOC);
+  });
+});
+
+describe("expandToOuterAlignment", () => {
+  it("无外层围栏返回 null", () => {
+    const doc = "# 标题\n\n正文段落\n\n结尾\n";
+    const from = doc.indexOf("正文段落");
+    expect(expandToOuterAlignment(doc, from, from + 4)).toBeNull();
+  });
+
+  it("内层 center 外层 justify：扩到最外层开栏行首与配对闭合行尾", () => {
+    const doc = [
+      "::: {.align-justify}",
+      "外层正文",
+      "::: {.align-center}",
+      "内层正文",
+      ":::",
+      ":::",
+      "",
+      "后续正文",
+    ].join("\n");
+    const from = doc.indexOf("内层正文");
+    const range = expandToOuterAlignment(doc, from, from + 4);
+    expect(range).not.toBeNull();
+    expect(doc.slice(range!.from, range!.to)).toBe(
+      "::: {.align-justify}\n外层正文\n::: {.align-center}\n内层正文\n:::\n:::",
+    );
+  });
+
+  it("多层 bare ::: 闭合：栈配对找到最外层闭合", () => {
+    const doc = [
+      "::: {.align-justify}",
+      "::: {.align-center}",
+      "内层正文",
+      ":::",
+      ":::",
+      ":::",
+      "",
+      "后续正文",
+    ].join("\n");
+    const from = doc.indexOf("内层正文");
+    const range = expandToOuterAlignment(doc, from, from + 4);
+    // 两个开栏（justify / center），三个闭合行：前两个配对内层与外层，
+    // 第三个是外层 justify 的闭合 → 上界落在它。
+    expect(doc.slice(range!.from, range!.to)).toBe(
+      "::: {.align-justify}\n::: {.align-center}\n内层正文\n:::\n:::",
+    );
+  });
+
+  it("未闭合时只扩到 blockTo 所在行尾，不吞块后正文", () => {
+    const doc = ["::: {.align-justify}", "外层正文", "内层正文", "", "后续正文"].join(
+      "\n",
+    );
+    const from = doc.indexOf("内层正文");
+    const range = expandToOuterAlignment(doc, from, from + 4);
+    expect(doc.slice(range!.from, range!.to)).toBe(
+      "::: {.align-justify}\n外层正文\n内层正文",
+    );
+  });
+
+  it("frontmatter 边界：--- 之上不再扩展", () => {
+    const doc = [
+      "---",
+      "title: x",
+      "---",
+      "::: {.align-justify}",
+      "正文",
+      ":::",
+    ].join("\n");
+    const from = doc.indexOf("正文");
+    const range = expandToOuterAlignment(doc, from, from + 2);
+    expect(doc.slice(range!.from, range!.to)).toBe(
+      "::: {.align-justify}\n正文\n:::",
+    );
   });
 });
