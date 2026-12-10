@@ -36,6 +36,7 @@ import {
   openCalloutEmojiPicker,
 } from "./callout-emoji";
 import { getCalloutSlashCommands } from "./callout-insert";
+import { pinViewScrollers } from "./image";
 import { renderBlockDom } from "./block-dom";
 import { renderIcon } from "../icons";
 import {
@@ -182,7 +183,13 @@ export function flushCalloutEdits(view: EditorView): boolean {
   flushingViews.add(view);
   calloutBlurSuppressed = true;
   try {
-    view.dispatch({ changes });
+    // 写回重建 widget DOM、段落重排，CM6 的滚动锚定/光标揭示会把视口带偏
+    // （#2385：点标注后画面上跳）。与图片写回（#1603/#1678）同一策略：夹住
+    // view 及其所有祖先 scroller——标注内是嵌套 scroller，只 pin 嵌套层主
+    // scroller 仍会跳。scrollIntoView:false 杜绝派发本身请求揭示。
+    pinViewScrollers(view, () => {
+      view.dispatch({ changes, scrollIntoView: false });
+    });
   } catch {
     // 只在更新周期内可达：保留暂存文本，等 CM6 空闲后由延后的 flush 重试。
     scheduleCalloutFlush(view);
