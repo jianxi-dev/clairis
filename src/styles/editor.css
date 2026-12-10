@@ -1986,6 +1986,8 @@ html[data-pane-mode="hardcore"][data-pane-revealed="true"]
  *   .biaoyue-outline               大纲菜单（按钮 + 面板同一容器）
  *   .dpb-panel                     文档属性面板（固定宿主 / 预览流内嵌 / 编辑态嵌入）
  *   .dpb-menu                      文档属性各浮层菜单（类型 / 模板 / 选项 / 调色板）
+ *   .dpb-tpl-btn                   文档属性操作控件（添加字段 / 更多菜单按钮）
+ *   .dpb-ops                       文档属性选中操作条（胶囊工具条）
  *   .app-tip                       全局胶囊提示层（TooltipLayer）
  *   .tab-context-menu              页签右键菜单（data-tab-menu）
  *   .tab-info                      页签名下拉信息窗（悬停态）
@@ -2031,6 +2033,8 @@ html[data-pane-scale-active="true"]
   :is(
     .biaoyue-outline,
     .dpb-menu,
+    .dpb-tpl-btn,
+    .dpb-ops,
     .tab-context-menu:not([data-menu-nested]),
     .tab-info,
     .context-menu,
