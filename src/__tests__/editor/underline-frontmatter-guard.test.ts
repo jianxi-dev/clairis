@@ -76,6 +76,38 @@ describe("#2358 行内格式不写进 frontmatter", () => {
     const next = underlinePatchText(doc, 0, doc.length, "restore");
     expect(next).toBe(`${FM}hello world`);
   });
+
+  it("命中分支：选区在已有 <u> 之后，frontmatter 与旧 <u> 逐字保留", () => {
+    const doc = `${FM}前文<u>已线</u>后文`;
+    const selFrom = doc.indexOf("后文");
+    const next = underlinePatchText(doc, selFrom, doc.length, {
+      style: "wavy",
+    });
+    expect(next).toBe(
+      `${FM}前文<u>已线</u><u style="text-decoration-style:wavy">后文</u>`,
+    );
+  });
+
+  it("命中分支：selFrom 落在已有 <u> 内部，frontmatter 不被包且标签闭合完整", () => {
+    const doc = `${FM}前文<u>已线中段</u>后文`;
+    const selFrom = doc.indexOf("中段");
+    const next = underlinePatchText(doc, selFrom, doc.length, {
+      style: "wavy",
+    });
+    expect(next).toBe(
+      `${FM}前文<u style="text-decoration-style:wavy">已线中段</u><u style="text-decoration-style:wavy">后文</u>`,
+    );
+    expect((next.match(/<u /g) ?? []).length).toBe(
+      (next.match(/<\/u>/g) ?? []).length,
+    );
+  });
+
+  it("restore：选区在已有 <u> 之后，旧 <u> 与 frontmatter 不动", () => {
+    const doc = `${FM}前文<u>已线</u>后文`;
+    const selFrom = doc.indexOf("后文");
+    const next = underlinePatchText(doc, selFrom, doc.length, "restore");
+    expect(next).toBe(doc);
+  });
 });
 
 describe("#2358 toggleWrap / toggleRangeSpan 夹取", () => {

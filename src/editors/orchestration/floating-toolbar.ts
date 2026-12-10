@@ -510,8 +510,12 @@ export function underlinePatchText(
 
   if (patch === "restore") {
     if (hits.length === 0) return text;
-    let out = "";
-    let cursor = 0;
+    // 从「选区起点与第一个相交 <u> 开标签起点」中更靠前者重建：选区之前的
+    // 文本逐字保留（不把选区前内容包进新样式），且 selFrom 落在 <u> 内部时
+    // 不会把开标签切在中间留下未闭合（#2358）。全选时起点为 0，行为不变。
+    const rebuildFrom = hits[0].from < selFrom ? hits[0].from : selFrom;
+    let out = text.slice(0, rebuildFrom);
+    let cursor = rebuildFrom;
     for (const hit of hits) {
       out += text.slice(cursor, hit.from);
       out += text.slice(hit.from + hit.attrs.length + 3, hit.to - 4);
@@ -554,8 +558,12 @@ export function underlinePatchText(
   };
 
   // 未覆盖空隙统一补 open+gap+</u>，命中段改写属性，避免孤立 </u>。
-  let out = "";
-  let cursor = 0;
+  // 重建起点取「selFrom 与第一个相交 <u> 开标签起点」中更靠前者：选区之前的
+  // 文本逐字保留（#2358 用户场景），selFrom 落在 <u> 内部时开标签不被切断，
+  // 全选时起点为 0、选区内前导空隙照常包裹。
+  const rebuildFrom = hits[0].from < selFrom ? hits[0].from : selFrom;
+  let out = text.slice(0, rebuildFrom);
+  let cursor = rebuildFrom;
   for (const hit of hits) {
     if (hit.from > cursor) {
       out += open + text.slice(cursor, hit.from) + "</u>";
