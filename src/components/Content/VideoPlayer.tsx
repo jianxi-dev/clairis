@@ -16,6 +16,7 @@ import Icon from "../Icon";
 import { iconSvg, type IconName } from "../../ui/icons";
 import { isMediaMuted, setMediaMuted, subscribeMediaMute } from "./mediaMute";
 import { decideNextIndex, shuffleRoundNeedsReset } from "./videoShuffle";
+import { splitPlaylistEntries } from "./videoTrackFilter";
 import {
   clampBrightness,
   clampSeek,
@@ -605,8 +606,11 @@ export default function VideoPlayer({
         // 文件名自然序：数字按数值比较（ep2 排在 ep10 前），顺序稳定可复现（D9）
         const byName = (a: MediaEntry, b: MediaEntry) =>
           a.name.localeCompare(b.name, undefined, { numeric: true });
-        const media = items.filter((i) => i.kind !== "subtitle").sort(byName);
-        const subs = items.filter((i) => i.kind === "subtitle").sort(byName);
+        // 白名单分流：只收 video/audio（可播）与 subtitle（轨道）；图片等
+        // 非播放条目被丢弃，避免同目录 png 混进播放列表（#2375）。
+        const { media: scannedMedia, subs } = splitPlaylistEntries(items);
+        const media = scannedMedia.sort(byName);
+        subs.sort(byName);
         const stem = baseName(filePath).replace(/\.[^.]+$/, "");
         const sameName = subs.filter((s) => s.target === stem);
         const dir = mediaDirOf(filePath);
