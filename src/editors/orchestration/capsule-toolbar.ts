@@ -97,7 +97,7 @@ function node<K extends keyof HTMLElementTagNameMap>(
 }
 
 /** 对齐二级面板七项（#8）：左 / 居中 / 右 / 两端 / 分散 + 增加 / 减少缩进。 */
-const ALIGN_OPTIONS: Array<{
+export const ALIGN_OPTIONS: Array<{
   value:
     | "left"
     | "center"

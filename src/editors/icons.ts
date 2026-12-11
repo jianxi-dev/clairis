@@ -370,6 +370,18 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     kind: "paths",
     paths: ["M4 5h16v2H4zM4 11h16v2H4zM4 17h16v2H4z"],
   },
+  // 两端对齐 / 分散对齐：与 `ui/icons.ts` 的 alignJustify / alignDistribute
+  // 同源（SSOT），供块菜单二级面板与选区工具条共用同一套对齐图形。
+  AlignJustifyOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.alignJustify.s ?? ""],
+  },
+  AlignDistributeOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.alignDistribute.s ?? ""],
+  },
 
   // 缩进 / 反缩进 —— 线条错位 + 指向箭头，语义区别于对齐图标。
   IndentIncreaseOutlined: {
