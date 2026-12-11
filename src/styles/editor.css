@@ -2002,6 +2002,9 @@ html[data-pane-mode="hardcore"][data-pane-revealed="true"]
  *   .search-float                  搜索替换浮窗
  *   .search-float-statusbar        搜索替换浮窗的状态栏
  *   .cm-floating-toolbar           选区 / 块浮动工具条
+ *   .app-capsule-toolbar           选区胶囊工具条（含 .capsule-panel 二级面板，随根缩放）
+ *   .cm-block-menu                 块菜单（挂 view.dom，absolute 锚定）
+ *   .cm-block-menu-flyout          块菜单二级面板（与根同级挂 view.dom，需单列）
  *
  * 瞬态反馈（AI 气泡 / 撤销条）只缩放、不隐藏：本块只改 zoom，不碰显隐。
  * 浮层多经 createPortal 渲到 document.body，html[data-pane-scale-active] 后代
@@ -2042,6 +2045,9 @@ html[data-pane-scale-active="true"]
     .search-float,
     .search-float-statusbar,
     .cm-floating-toolbar,
+    .app-capsule-toolbar,
+    .cm-block-menu,
+    .cm-block-menu-flyout,
     [data-ai-bubble]
   ) {
   scale: var(--pane-scale-factor, 1);
