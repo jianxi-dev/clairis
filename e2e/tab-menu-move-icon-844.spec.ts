@@ -142,14 +142,14 @@ test.describe("导出二级 hover 展开与并集收起（#910 supersede A-13.3�
 });
 
 test.describe("菜单整体仍就绪", () => {
-  test("右键菜单打开且顶层 13 行", async ({ page }) => {
+  test("右键菜单打开且顶层 12 行", async ({ page }) => {
     await boot(page);
     await openTabMenu(page);
     await expect(
       page.locator(
-        "[data-tab-menu] > button, [data-tab-menu] > [data-export-row]",
+        "[data-tab-menu] > button, [data-tab-menu] > [data-export-row], [data-tab-menu] > [data-move-row]",
       ),
-    ).toHaveCount(13);
+    ).toHaveCount(12);
     await shot(page, "menu-open");
   });
 });

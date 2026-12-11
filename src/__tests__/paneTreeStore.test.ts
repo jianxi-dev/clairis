@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useStore } from "../stores/index";
 import { findLeaf, leafCount, listLeaves } from "../lib/paneTree";
+import type { PaneDir, PaneSide } from "../lib/paneTree";
 
 function tabIdByPath(path: string): string {
   const tab = Object.values(useStore.getState().tabs).find(
@@ -218,6 +219,50 @@ describe("pane 递归树 store（layout-portal 3.1）", () => {
     const newLeaf = findLeaf(s.paneRoot, s.focusedPaneId);
     expect(newLeaf?.tabs).toEqual([aId]);
     expect(s.activeTabId).toBe(aId);
+  });
+
+  it("moveTabToSide 四向把页签移到目标侧新格（左/上 = 新格在左/上）", () => {
+    const cases: Array<{
+      side: PaneSide;
+      dir: PaneDir;
+      newFirst: boolean;
+    }> = [
+      { side: "left", dir: "row", newFirst: true },
+      { side: "top", dir: "col", newFirst: true },
+      { side: "right", dir: "row", newFirst: false },
+      { side: "bottom", dir: "col", newFirst: false },
+    ];
+
+    for (const c of cases) {
+      useStore.getState().reset();
+      useStore.getState().openFile("/a.md", "a");
+      useStore.getState().openFile("/b.md", "b");
+      const id = tabIdByPath("/a.md");
+      const bId = tabIdByPath("/b.md");
+
+      useStore.getState().moveTabToSide(id, c.side);
+
+      const s = useStore.getState();
+      expect(leafCount(s.paneRoot), c.side).toBe(2);
+      expect(findLeaf(s.paneRoot, "main")?.tabs, c.side).toEqual([bId]);
+      const newLeaf = findLeaf(s.paneRoot, s.focusedPaneId);
+      expect(newLeaf?.tabs, c.side).toEqual([id]);
+      expect(s.activeTabId, c.side).toBe(id);
+      expect(s.scene, c.side).toBe("workspace");
+      // 新格在目标侧：左/上为 children[0]，右/下为 children[1]。
+      const branch = s.paneRoot;
+      expect(branch.type, c.side).toBe("node");
+      if (branch.type === "node") {
+        expect(branch.dir, c.side).toBe(c.dir);
+        expect(branch.children[c.newFirst ? 0 : 1].type, c.side).toBe("leaf");
+        if (branch.children[c.newFirst ? 0 : 1].type === "leaf") {
+          expect(
+            branch.children[c.newFirst ? 0 : 1].id,
+            c.side,
+          ).toBe(s.focusedPaneId);
+        }
+      }
+    }
   });
 
   it("dropFileOnPane：文件已在目标格时不复制栏目（#272）", () => {

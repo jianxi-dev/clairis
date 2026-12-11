@@ -48,6 +48,8 @@ export type IconName =
   | "share"
   | "splitRight"
   | "splitDown"
+  | "splitLeft"
+  | "splitUp"
   | "locate"
   | "refresh"
   | "copyPath"
@@ -364,6 +366,22 @@ export const ICONS: Record<IconName, IconDef> = {
   splitDown: {
     label: "向下分栏",
     parts: [{ s: "M5 4h14v6.5H5z" }, { s: "M5 13.5h14v6.5H5z", dash: "2 2" }],
+  },
+  /** 「向左分栏」：新格在左（虚线格），原格在右。 */
+  splitLeft: {
+    label: "向左分栏",
+    parts: [
+      { s: "M4 5h6.5v14H4z", dash: "2 2" },
+      { s: "M13.5 5h6.5v14h-6.5z" },
+    ],
+  },
+  /** 「向上分栏」：新格在上（虚线格），原格在下。 */
+  splitUp: {
+    label: "向上分栏",
+    parts: [
+      { s: "M5 4h14v6.5H5z", dash: "2 2" },
+      { s: "M5 13.5h14v6.5H5z" },
+    ],
   },
   refresh: {
     label: "刷新",

@@ -131,15 +131,15 @@ test.describe("菜单面（六处接线）", () => {
       item.id === "tab-close"
         ? { ...item, order: 1 }
         : item.id === "tab-preview"
-          ? { ...item, order: 13 }
+          ? { ...item, order: 12 }
           : item,
     );
     await boot(page, reordered);
     await page.locator('[role="tab"]').first().click({ button: "right" });
     const rows = page.locator(
-      "[data-tab-menu] > button, [data-tab-menu] > [data-export-row]",
+      "[data-tab-menu] > button, [data-tab-menu] > [data-export-row], [data-tab-menu] > [data-move-row]",
     );
-    await expect(rows).toHaveCount(13);
+    await expect(rows).toHaveCount(12);
     const labels = await rows.evaluateAll((els) =>
       els.map((el) => el.textContent?.trim() ?? ""),
     );

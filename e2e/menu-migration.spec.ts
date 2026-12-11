@@ -34,7 +34,7 @@ async function boot(page: Page): Promise<void> {
 /** 顶层可点项 + 导出行容器，按文档顺序。 */
 function menuRows(page: Page) {
   return page.locator(
-    "[data-tab-menu] > button, [data-tab-menu] > [data-export-row]",
+    "[data-tab-menu] > button, [data-tab-menu] > [data-export-row], [data-tab-menu] > [data-move-row]",
   );
 }
 
@@ -43,22 +43,21 @@ async function openTabMenu(page: Page): Promise<void> {
   await expect(page.locator("[data-tab-menu]")).toHaveCount(1);
 }
 
-test.describe("页签右键菜单：13 项与顺序", () => {
-  test("顶层恰好 13 项，导出 < 打印+1 < 复制路径 < 复制文件 < 打开文件位置，刷新 < 关闭", async ({
+test.describe("页签右键菜单：12 项与顺序", () => {
+  test("顶层恰好 12 项，导出 < 打印+1 < 复制路径 < 复制文件 < 打开文件位置，刷新 < 关闭", async ({
     page,
   }) => {
     await boot(page);
     await openTabMenu(page);
 
-    await expect(menuRows(page)).toHaveCount(13);
+    await expect(menuRows(page)).toHaveCount(12);
 
     const labels = await menuRows(page).evaluateAll((els) =>
       els.map((el) => el.textContent?.trim() ?? ""),
     );
     expect(labels).toEqual([
       "悬浮小窗",
-      "向右分栏",
-      "向下分栏",
+      "页签迁移",
       "添加字段",
       "导出",
       "打印",

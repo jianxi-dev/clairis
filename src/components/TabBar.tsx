@@ -267,9 +267,12 @@ export default function TabBar({
   const [menu, setMenu] = useState<CtxMenu | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const exportCloseTimer = useRef<number | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const moveCloseTimer = useRef<number | null>(null);
   const [submenuSide, setSubmenuSide] = useState<"left" | "right">("right");
   const [submenuAlignTop, setSubmenuAlignTop] = useState(true);
   const exportSubmenuRef = useRef<HTMLDivElement>(null);
+  const moveSubmenuRef = useRef<HTMLDivElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -332,6 +335,7 @@ export default function TabBar({
       e.preventDefault();
       e.stopPropagation();
       setExportOpen(false);
+      setMoveOpen(false);
       // 不清悬停计时的话，右键前那 260ms 到点会让信息窗与菜单同屏（#1607）。
       closeInfo();
       setMenu({ x: e.clientX, y: e.clientY, tabId });
@@ -344,8 +348,13 @@ export default function TabBar({
       window.clearTimeout(exportCloseTimer.current);
       exportCloseTimer.current = null;
     }
+    if (moveCloseTimer.current !== null) {
+      window.clearTimeout(moveCloseTimer.current);
+      moveCloseTimer.current = null;
+    }
     setMenu(null);
     setExportOpen(false);
+    setMoveOpen(false);
   }, []);
 
   // 导出子菜单收起条件 = 指针离开「导出行 ∪ 二级面板」并集（#910）。
@@ -374,6 +383,39 @@ export default function TabBar({
     setSubmenuSide(rect.right > window.innerWidth - margin ? "left" : "right");
     setSubmenuAlignTop(rect.bottom <= window.innerHeight - margin);
   }, [exportOpen]);
+
+  const cancelMoveClose = useCallback(() => {
+    if (moveCloseTimer.current !== null) {
+      window.clearTimeout(moveCloseTimer.current);
+      moveCloseTimer.current = null;
+    }
+  }, []);
+  const scheduleMoveClose = useCallback(() => {
+    cancelMoveClose();
+    moveCloseTimer.current = window.setTimeout(() => {
+      moveCloseTimer.current = null;
+      setMoveOpen(false);
+    }, 120);
+  }, [cancelMoveClose]);
+
+  useEffect(() => {
+    if (!moveOpen) return;
+    const sub = moveSubmenuRef.current;
+    if (!sub) return;
+    const rect = sub.getBoundingClientRect();
+    const margin = 8;
+    setSubmenuSide(rect.right > window.innerWidth - margin ? "left" : "right");
+    setSubmenuAlignTop(rect.bottom <= window.innerHeight - margin);
+  }, [moveOpen]);
+
+  useEffect(
+    () => () => {
+      if (moveCloseTimer.current !== null) {
+        window.clearTimeout(moveCloseTimer.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!menu) return;
@@ -444,6 +486,7 @@ export default function TabBar({
   const tabMenuItems = useMenuItems("tab-context").filter(
     (item) => item.action !== "copyFile" || canCopyFile(),
   );
+  const moveSubmenuItems = useMenuItems("tab-move-submenu");
   const rawExportItems = useMenuItems("export-submenu");
   const unknownExportKey = rawExportItems
     .filter((item) => !isExportMenuAction(item.action))
@@ -502,6 +545,18 @@ export default function TabBar({
           return true;
         case "splitDown":
           useStore.getState().splitPaneWithTab("col", menu.tabId);
+          return true;
+        case "moveTabLeft":
+          useStore.getState().moveTabToSide(menu.tabId, "left");
+          return true;
+        case "moveTabRight":
+          useStore.getState().moveTabToSide(menu.tabId, "right");
+          return true;
+        case "moveTabUp":
+          useStore.getState().moveTabToSide(menu.tabId, "top");
+          return true;
+        case "moveTabDown":
+          useStore.getState().moveTabToSide(menu.tabId, "bottom");
           return true;
         case "addField":
           useDocPropertyPanelStore.getState().requestPalette(menu.tabId);
@@ -943,6 +998,69 @@ export default function TabBar({
                                 showNotice,
                               );
                               closeMenu();
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Icon name={sub.icon} size={18} />
+                            <span>{sub.label}</span>
+                            {kbd(sub.action)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+              if (item.action === "moveTabSubmenu") {
+                return (
+                  <div
+                    key={item.id}
+                    data-move-row
+                    className="relative"
+                    onPointerEnter={cancelMoveClose}
+                    onPointerLeave={scheduleMoveClose}
+                  >
+                    <button
+                      data-menu-item="moveTabSubmenu"
+                      aria-haspopup="menu"
+                      aria-expanded={moveOpen}
+                      className="w-full flex items-center gap-2 text-left px-3 py-1.5 hover:bg-[var(--app-sunken)]"
+                      onMouseEnter={() => setMoveOpen(true)}
+                      onClick={() => setMoveOpen(true)}
+                    >
+                      <Icon name={item.icon} size={18} />
+                      {item.label}
+                      {kbd(item.action)}
+                      <span
+                        className="ml-auto h-0 w-0 border-y-4 border-l-4 border-y-transparent border-l-[var(--app-text-3)]"
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {moveOpen && (
+                      <div
+                        data-testid="tab-move-submenu"
+                        data-menu-nested=""
+                        role="menu"
+                        ref={moveSubmenuRef}
+                        className="tab-context-menu absolute min-w-[132px] border py-1 text-xs shadow-lg"
+                        style={{
+                          ...(submenuSide === "left"
+                            ? { right: "100%", marginRight: 1 }
+                            : { left: "100%", marginLeft: 1 }),
+                          ...(submenuAlignTop ? { top: 0 } : { bottom: 0 }),
+                          background: "var(--app-surface)",
+                          borderColor: "var(--app-border)",
+                          color: "var(--app-text-2)",
+                        }}
+                      >
+                        {moveSubmenuItems.map((sub) => (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            role="menuitem"
+                            data-move-item={sub.action}
+                            onClick={() => {
+                              if (runTabAction(sub.action)) closeMenu();
                             }}
                             className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-50"
                           >
