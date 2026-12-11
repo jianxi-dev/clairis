@@ -206,6 +206,11 @@ function panel(page: Page, variant: "A" | "B") {
   return page.locator(`[data-testid="dpb-${variant.toLowerCase()}"]`);
 }
 
+async function openPalette(page: Page, variant: "A" | "B"): Promise<void> {
+  await panel(page, variant).locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-add-field"]').click();
+}
+
 /**
  * 日期时间面板已 portal 到 document.body（#1652），不再是编辑器的 DOM 后代，
  * 故按 testid 全局定位；断言内容不变。
@@ -481,7 +486,6 @@ test("#1317 折叠三角：标题行内倒三角取代右侧文字按钮", async
     (await b.locator(".dpb-b-title").boundingBox())!.x,
   );
   expect(await toolOrder(b.locator('[data-testid="dpb-tools"]'))).toEqual([
-    "dpb-add-field",
     "dpb-more",
   ]);
   await dpbRecord(page, "1317", "01-b-triangle-before-title");
@@ -4460,12 +4464,12 @@ test("O7 分屏：右键页签「添加字段」只打开被右键页签文档�
     (el) => el.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? "",
   );
   expect(inPane).toBe(paneId);
-  const paneAdd = page.locator(
-    `[data-pane-id="${paneId}"] [data-testid="dpb-add-field"]`,
+  const paneHead = page.locator(
+    `[data-pane-id="${paneId}"] .dpb-b-head`,
   );
-  const addBox = (await paneAdd.boundingBox())!;
+  const headBox = (await paneHead.boundingBox())!;
   const paletteBox = (await palettes.boundingBox())!;
-  expect(paletteBox.y).toBeGreaterThanOrEqual(addBox.y - 0.5);
+  expect(paletteBox.y).toBeGreaterThanOrEqual(headBox.y - 0.5);
 
   await page.keyboard.press("Escape");
   await expect(palettes).toHaveCount(0);
@@ -5031,7 +5035,7 @@ test("无 frontmatter：添加字段自动创建 frontmatter 块并出现可改�
   await expect(page.locator('[data-testid="dpb-empty"]')).toHaveCount(0);
 
   const a = panel(page, "B");
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await page
     .locator('[data-testid="dpb-palette-item"][data-type="text"]')
     .click();
@@ -5058,7 +5062,7 @@ test("B 态添加字段：追加空文本行，就地改名并编辑值，一次
   const a = panel(page, "B");
   const before = await rowKeys(page, "B");
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await page
     .locator('[data-testid="dpb-palette-item"][data-type="text"]')
     .click();
@@ -5096,9 +5100,9 @@ test("B 态底部添加字段：追加空行、改名并同步源码", async ({ 
   await setVariant(page, "B");
   await setMode(page, "edit");
   const b = panel(page, "B");
-  await expect(b.locator('[data-testid="dpb-add-field"]')).toBeVisible();
+  await expect(b.locator('[data-testid="dpb-more"]')).toBeVisible();
 
-  await b.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await page
     .locator('[data-testid="dpb-palette-item"][data-type="text"]')
     .click();
@@ -5124,7 +5128,7 @@ test("添加字段键名去重：连续添加得到 new-field 与 new-field-2", 
   await setMode(page, "edit");
   const a = panel(page, "B");
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="text"]',
   );
@@ -5139,15 +5143,15 @@ test("添加字段键名去重：连续添加得到 new-field 与 new-field-2", 
 test("预览态只读：空态与有 frontmatter 都不出现添加入口", async ({ page }) => {
   await openDoc(page, ROW_DOC, "/Users/test/add-field-preview.md");
   await expect(
-    panel(page, "B").locator('[data-testid="dpb-add-field"]'),
+    panel(page, "B").locator('[data-testid="dpb-more"]'),
   ).toHaveCount(0);
   await setVariant(page, "B");
   await expect(
-    panel(page, "B").locator('[data-testid="dpb-add-field"]'),
+    panel(page, "B").locator('[data-testid="dpb-more"]'),
   ).toHaveCount(0);
 
   await openDoc(page, "# 只有正文\n", "/Users/test/add-field-preview-empty.md");
-  await expect(page.locator('[data-testid="dpb-add-field"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="dpb-more"]')).toHaveCount(0);
   await expect(page.locator('[data-testid="dpb-empty"]')).toHaveCount(0);
   await expect(panel(page, "B")).toBeVisible();
   await dpbRecord(page, "1018", "05-preview-no-entry");
@@ -5158,7 +5162,7 @@ test("#1041 控件区展开：点「添加字段」出现十三类类型控件",
   await setMode(page, "edit");
   const a = panel(page, "B");
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
@@ -5208,7 +5212,7 @@ test("#2280 类型平铺 / 字段图标字号 / 拖入末尾", async ({ page }) 
   await openDoc(page, ROW_DOC, "/Users/test/2280-polish.md");
   await setMode(page, "edit");
   const a = panel(page, "B");
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
     12,
@@ -5231,7 +5235,7 @@ test("#2280 类型平铺 / 字段图标字号 / 拖入末尾", async ({ page }) 
   expect(fieldFont).toBeLessThan(bodyFont);
   await dpbRecord(page, "2280", "02-icon-font");
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await expect(page.locator('[data-testid="dpb-drop-slot"]')).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("拖入此处添加字段");
   await dpbRecord(page, "2299", "01-palette-no-slot");
@@ -5279,19 +5283,19 @@ test("#2188 单击添加保持展开，×/Esc 关闭且不改文档", async ({ p
   const beforeText = await docText(page);
   const palette = page.locator('[data-testid="dpb-field-palette"]');
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await expect(palette).toBeVisible();
   await palette.locator('[data-testid="dpb-palette-close"]').click();
   await expect(palette).toHaveCount(0);
   expect(await docText(page)).toBe(beforeText);
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await expect(palette).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
   expect(await docText(page)).toBe(beforeText);
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await expect(palette).toBeVisible();
   await page.locator(".cm-content").first().click();
   await expect(palette).toBeVisible();
@@ -5299,7 +5303,7 @@ test("#2188 单击添加保持展开，×/Esc 关闭且不改文档", async ({ p
   await expect(palette).toHaveCount(0);
   expect(await docText(page)).toBe(beforeText);
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await palette.locator('[data-type="date"]').click();
   await expect(a.locator('[data-key="new-field"]')).toHaveCount(1);
   await expect(palette).toBeVisible();
@@ -5319,7 +5323,7 @@ test("#2408 选择区无「字段类型」字样、关闭钮保留、胶囊与 .
   await setMode(page, "edit");
   const a = panel(page, "B");
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette).not.toContainText("字段类型");
@@ -5328,7 +5332,7 @@ test("#2408 选择区无「字段类型」字样、关闭钮保留、胶囊与 .
   await close.click();
   await expect(palette).toHaveCount(0);
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await expect(palette).toBeVisible();
   const heights = await page.evaluate(() => {
     const item = document.querySelector(".dpb-picker-item") as HTMLElement;
@@ -5356,7 +5360,7 @@ title: 标签
   );
   await setMode(page, "edit");
   const a = panel(page, "B");
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await page
     .locator('[data-testid="dpb-palette-item"][data-type="tags"]')
     .click();
@@ -5388,7 +5392,7 @@ tags:
   );
   await setMode(page, "edit");
   const a = panel(page, "B");
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await page
     .locator('[data-testid="dpb-palette-item"][data-type="tags"]')
     .click();
@@ -5420,7 +5424,7 @@ test("#1041 拖入日期控件：落点插入日期类型空字段并进入改�
   await setMode(page, "edit");
   const b = panel(page, "B");
 
-  await b.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const author = (await b.locator('[data-key="author"]').boundingBox())!;
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="date"]',
@@ -5469,7 +5473,7 @@ test("#1041 拖放取消：松手在字段区外不插入、无残留", async ({
   const beforeKeys = await rowKeys(page, "B");
   const beforeText = await docText(page);
 
-  await b.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="date"]',
   );
@@ -5501,7 +5505,7 @@ test("#1041 插入一次撤销：Ctrl+Z 回到插入前 frontmatter（状态往�
   const beforeKeys = await rowKeys(page, "B");
   const beforeText = await docText(page);
 
-  await b.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const author = (await b.locator('[data-key="author"]').boundingBox())!;
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="date"]',
@@ -5542,7 +5546,7 @@ test("#1041 键盘可达：聚焦控件 Enter 插入对应类型", async ({ page
   await setMode(page, "edit");
   const b = panel(page, "B");
 
-  await b.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="date"]',
   );
@@ -5567,7 +5571,7 @@ test("#1041 窄宽可视：400px 视口控件区不横向溢出且 12 项可达"
   // 窄窗自动胶囊（#1129）：此处应只有 B 面板可见。
   const a = page.locator('[data-testid="dpb-a"], [data-testid="dpb-b"]');
 
-  await a.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   const box = (await palette.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
@@ -5883,7 +5887,7 @@ test("#1261 字段行：去类型文字、垂直居中、文本值满行、字�
   await dpbRecord(page, "1261", "04-delete-hover");
 });
 
-test("#1043 新建字段按钮位次：A/B 均为首位，按钮顺序一致（#1260 改规格）", async ({
+test("#1043/#2448 头部无添加字段按钮，入口只留「更多」菜单", async ({
   page,
 }) => {
   await openDoc(page, ROW_DOC, "/Users/test/add-field-order.md");
@@ -5897,18 +5901,15 @@ test("#1043 新建字段按钮位次：A/B 均为首位，按钮顺序一致（#
       );
 
   const bOrder = await orderOf("B");
-  expect(bOrder[0], "添加字段应为按钮区首位").toBe("dpb-add-field");
-  expect(bOrder).toEqual(["dpb-add-field", "dpb-more"]);
+  expect(bOrder).toEqual(["dpb-more"]);
   await dpbRecord(page, "1043", "01-b-add-first");
 
-  // 无残留 / 无重复节点
   const bAgain = await orderOf("B");
   expect(bAgain).toEqual(bOrder);
-  expect(bAgain.filter((t) => t === "dpb-add-field")).toHaveLength(1);
+  expect(bAgain.filter((t) => t === "dpb-add-field")).toHaveLength(0);
   await dpbRecord(page, "1043", "03-b-again-first");
 
-  // 调色板仍锚定按钮新位置
-  await panel(page, "B").locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   await expect(page.locator('[data-testid="dpb-field-palette"]')).toBeVisible();
   await page.keyboard.press("Escape");
 });
@@ -6023,7 +6024,7 @@ test("#1245 托管日期文档调色板：拖到中间行插入而非追加到�
   await setMode(page, "edit");
   const b = panel(page, "B");
 
-  await b.locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const author = (await b.locator('[data-key="author"]').boundingBox())!;
   const item = page.locator(
     '[data-testid="dpb-palette-item"][data-type="date"]',
@@ -6544,7 +6545,7 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
   ).toBe("999px");
   await dpbRecord(page, "2297", "02-multi-hover-expand");
 
-  await panel(page, "B").locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const pickerItem = page
     .locator('[data-testid="dpb-palette-item"]')
     .first();
@@ -6588,7 +6589,7 @@ attachments:
   await setMode(page, "edit");
 
   // 圆角一致：picker / tag / link / opt / file 同为 --radius-full（999px）。
-  await panel(page, "B").locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const pickerItem = page.locator('[data-testid="dpb-palette-item"]').first();
   const radii = [
     await pickerItem.evaluate((el) => getComputedStyle(el).borderRadius),
@@ -7696,9 +7697,7 @@ test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter �
   await dpbRecord(page, "2194", "04-no-frontmatter-preview");
 
   await setMode(page, "edit");
-  await panel(page, "B")
-    .locator('[data-testid="dpb-add-field"]')
-    .click();
+  await openPalette(page, "B");
   await expect(
     page.locator('[data-testid="dpb-field-palette"] [data-testid="dpb-palette-item"]'),
   ).toHaveCount(12);
@@ -7838,7 +7837,7 @@ test("#2338/#2447 新增区与改类型菜单均无单选，存量单选字段�
   await openDoc(page, doc, "/Users/test/2338-select.md");
   await setMode(page, "edit");
 
-  await panel(page, "B").locator('[data-testid="dpb-add-field"]').click();
+  await openPalette(page, "B");
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(

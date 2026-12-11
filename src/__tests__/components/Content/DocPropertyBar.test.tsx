@@ -135,7 +135,7 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     expect(foot.querySelector(".dpb-lock")!.getAttribute("width")).toBe("12");
   });
 
-  it("#2291：标题栏无 L/T 形态切换按钮，右侧顺序为 添加字段 → 更多", () => {
+  it("#2291/#2448：标题栏无 L/T 形态切换按钮，头部仅「更多」（添加字段入口已移入菜单）", () => {
     const { container } = render(<DocPropertyBar content={DOC} mode="edit" />);
     expect(
       container.querySelector('[data-testid="dpb-variant-toggle"]'),
@@ -143,7 +143,8 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     const order = Array.from(
       container.querySelectorAll('[data-testid="dpb-tools"] button'),
     ).map((el) => el.getAttribute("data-testid"));
-    expect(order).toEqual(["dpb-add-field", "dpb-more"]);
+    expect(order).toEqual(["dpb-more"]);
+    expect(container.querySelector('[data-testid="dpb-add-field"]')).toBeNull();
     // #2406：全选入口移入「更多」菜单，头区不再平铺。
     expect(container.querySelector('[data-testid="dpb-select-all"]')).toBeNull();
   });
@@ -1940,7 +1941,10 @@ function mountPicker(doc = PICKER_DOC, mode: "edit" | "preview" = "edit") {
 }
 
 function openPicker(container: HTMLElement): HTMLElement {
-  fireEvent.click(container.querySelector('[data-testid="dpb-add-field"]')!);
+  fireEvent.pointerEnter(container.querySelector('[data-testid="dpb-more"]')!);
+  fireEvent.click(
+    document.querySelector('[data-testid="dpb-menu-add-field"]')!,
+  );
   return container.querySelector('[data-testid="dpb-field-palette"]')!;
 }
 
@@ -2043,7 +2047,7 @@ describe("DocPropertyBar 内联字段选择区（#2188）", () => {
 
   it("预览态不渲染选择区", () => {
     const { container } = mountPicker(PICKER_DOC, "preview");
-    expect(container.querySelector('[data-testid="dpb-add-field"]')).toBeNull();
+    expect(container.querySelector('[data-testid="dpb-more"]')).toBeNull();
     expect(
       container.querySelector('[data-testid="dpb-field-palette"]'),
     ).toBeNull();

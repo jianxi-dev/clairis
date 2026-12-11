@@ -126,8 +126,9 @@ test("点字段值仍可进编辑（拦截不误伤控件）", async ({ page }) 
   ).toBeFocused();
 });
 
-test("点「添加字段」仍开选择区（拦截不误伤控件）", async ({ page }) => {
-  await page.locator(".cm-dpb-embed [data-testid='dpb-add-field']").click();
+test("点「更多」→「添加字段」仍开选择区（拦截不误伤控件）", async ({ page }) => {
+  await page.locator(".cm-dpb-embed [data-testid='dpb-more']").click();
+  await page.locator('[data-testid="dpb-menu-add-field"]').click();
   await expect(
     page.locator(".cm-dpb-embed [data-testid='dpb-field-palette']"),
   ).toBeVisible();
