@@ -1609,9 +1609,11 @@ test("类型选择器：十三类菜单直选，选「日期」后编辑器变�
   await row.locator('[data-testid="dpb-type"]').click();
   const menu = page.locator('[data-testid="dpb-type-menu"]');
   await expect(menu).toBeVisible();
-  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(13);
+  // #2447：改类型菜单与新增选择区同口径，12 项、无「单选」。
+  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(12);
   await expect(menu.locator('[data-type="checkbox"]')).toHaveCount(0);
-  await dpbRecord(page, "2292", "02-type-menu-13");
+  await expect(menu.locator('[data-type="select"]')).toHaveCount(0);
+  await dpbRecord(page, "2292", "02-type-menu-12");
   await menu.locator('[data-type="date"]').click();
   await expect(menu).toHaveCount(0);
 
@@ -2376,7 +2378,9 @@ test("外部文件：createdate 自动识别为日期（日历图标）且显示
   await expect(page.locator('[data-testid="dpb-type-menu"]')).toHaveCount(0);
 });
 
-test("纯字符串默认文本：改选「单选」后原值保留", async ({ page }) => {
+test("#2447 改类型菜单无「单选」：文本字段可选类型不含 select，其余类型照常切换", async ({
+  page,
+}) => {
   await openDoc(page, ADOPT_DOC);
   await setMode(page, "edit");
   const row = panel(page, "B").locator('[data-key="priority"]');
@@ -2389,15 +2393,15 @@ test("纯字符串默认文本：改选「单选」后原值保留", async ({ pa
     /文本/,
   );
   await row.locator('[data-testid="dpb-type"]').click();
-  await page
-    .locator('[data-testid="dpb-type-menu"] [data-type="select"]')
-    .click();
-  await expect(
-    row.locator('[data-testid="dpb-type"] .dpb-ico-svg'),
-  ).toHaveCount(1);
+  const menu = page.locator('[data-testid="dpb-type-menu"]');
+  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(12);
+  await expect(menu.locator('[data-type="select"]')).toHaveCount(0);
+  // 改选其他类型仍生效（证明菜单只是少了单选，未失效）。
+  await menu.locator('[data-type="number"]').click();
+  await expect(menu).toHaveCount(0);
   await expect(row.locator('[data-testid="dpb-type"]')).toHaveAttribute(
     "title",
-    /单选/,
+    /数字/,
   );
   await expect(row.locator('[data-testid="dpb-value"]')).toHaveText("高");
 });
@@ -7821,7 +7825,9 @@ test("#2337 类型覆盖改路径（保存 / 重命名）后保持，多选不�
   await dpbRecord(page, "2337", "03-type-after-rename");
 });
 
-test("#2338 新增字段选择区无单选，存量单选字段仍可用", async ({ page }) => {
+test("#2338/#2447 新增区与改类型菜单均无单选，存量单选字段仍可用", async ({
+  page,
+}) => {
   const doc = `---\ntitle: 单选存量\ncategory: 甲\n---\n\n# 正文\n`;
   await page.evaluate(() => {
     localStorage.setItem(
@@ -7839,7 +7845,7 @@ test("#2338 新增字段选择区无单选，存量单选字段仍可用", async
     12,
   );
   await expect(palette.locator('[data-type="select"]')).toHaveCount(0);
-  await dpbRecord(page, "2338", "01-palette-no-select");
+  await dpbRecord(page, "2447", "01-palette-no-select");
   await palette.locator('[data-testid="dpb-palette-close"]').click();
 
   const row = panel(page, "B").locator('[data-key="category"]');
@@ -7851,5 +7857,25 @@ test("#2338 新增字段选择区无单选，存量单选字段仍可用", async
   await expect(row.locator('[data-testid="dpb-select-open"]')).toHaveCount(1);
   await row.locator('[data-testid="dpb-value"]').click();
   await expect(row.locator('[data-testid="dpb-select-input"]')).toHaveCount(1);
-  await dpbRecord(page, "2338", "02-existing-select-usable");
+  await dpbRecord(page, "2447", "02-existing-select-usable");
+  await page.keyboard.press("Escape");
+
+  // #2447：改类型菜单与新增区同口径 12 项、无「单选」。
+  await row.locator('[data-testid="dpb-type"]').click();
+  const menu = page.locator('[data-testid="dpb-type-menu"]');
+  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(12);
+  await expect(menu.locator('[data-type="select"]')).toHaveCount(0);
+  await dpbRecord(page, "2447", "03-change-menu-no-select");
+
+  // 选其他类型后菜单关闭，切换过程无残留「单选」项。
+  await menu.locator('[data-type="text"]').click();
+  await expect(menu).toHaveCount(0);
+  await expect(
+    page.locator('[data-testid="dpb-type-menu"] [data-type="select"]'),
+  ).toHaveCount(0);
+  await expect(row.locator('[data-testid="dpb-type"]')).toHaveAttribute(
+    "title",
+    /文本/,
+  );
+  await dpbRecord(page, "2447", "04-switched-no-residue");
 });

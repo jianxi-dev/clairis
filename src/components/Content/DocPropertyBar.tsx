@@ -195,8 +195,10 @@ function OpsBar({
   );
 }
 
-/** 类型菜单直选：注册表 14 项（unknown 是收编态，不可选）。 */
-const PICKABLE_TYPES: readonly FrontmatterType[] = PROP_FIELD_TYPE_IDS;
+/** 入口可选类型：注册表去「单选」（#2338/#2447）；注册表保留 select 供存量字段渲染编辑。 */
+const PICKABLE_TYPES: readonly FrontmatterType[] = PROP_FIELD_TYPE_IDS.filter(
+  (id) => id !== "select",
+);
 
 /** 类型中文名：注册表派生 + unknown 收编态，不留第二份手写清单。 */
 const TYPE_LABEL = {
@@ -4579,9 +4581,9 @@ export default function DocPropertyBar({
     window.addEventListener("pointerup", onUp);
   };
 
-  // #2338：新增字段不再提供「单选」入口；注册表保留 select，存量单选字段照常展示与编辑。
+  // 新增字段与改类型菜单共用 PICKABLE_TYPES（#2338/#2447）。
   const pickerTypes = paletteOpen
-    ? PROP_FIELD_TYPES.filter((t) => t.id !== "select")
+    ? PROP_FIELD_TYPES.filter((t) => PICKABLE_TYPES.includes(t.id))
     : [];
 
   const paletteBlock =
