@@ -109,7 +109,7 @@ export function cellRect(selection: CellSelection): CellRect {
   };
 }
 
-/** 选区覆盖的单元格数量（单个单元格为 1）。 */
+/** 选区覆盖的单元格数量（单个单元格为 1）。表头行 -1 与正文行连续计数。 */
 export function cellSelectionCount(selection: CellSelection): number {
   const rect = cellRect(selection);
   return (rect.maxRow - rect.minRow + 1) * (rect.maxCol - rect.minCol + 1);
