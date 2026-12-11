@@ -411,30 +411,34 @@ export function createCapsuleToolbar(
         const styleHead = node("div", "capsule-panel-label");
         styleHead.textContent = "线型";
         panel.appendChild(styleHead);
-        const styleRow = node("div", "capsule-panel-row");
-        for (const style of UNDERLINE_STYLES) {
-          const sample = node("button", "capsule-panel-sample");
-          sample.type = "button";
-          sample.textContent = "文字";
-          sample.title = style.label;
-          sample.setAttribute("aria-label", `下划线${style.label}`);
-          if (UNDERLINE_CUSTOM_STYLES.has(style.value)) {
-            sample.classList.add(`capsule-underline-${style.value}`);
-          } else {
-            sample.style.textDecorationLine = "underline";
-            sample.style.textDecorationStyle = style.value;
+        // 两排（#2452）：第一排 4 基础线型，第二排 4 新增线型。
+        const UNDERLINE_STYLE_ROWS = [UNDERLINE_STYLES.slice(0, 4), UNDERLINE_STYLES.slice(4)];
+        for (const rowStyles of UNDERLINE_STYLE_ROWS) {
+          const styleRow = node("div", "capsule-panel-row");
+          for (const style of rowStyles) {
+            const sample = node("button", "capsule-panel-sample");
+            sample.type = "button";
+            sample.textContent = "文字";
+            sample.title = style.label;
+            sample.setAttribute("aria-label", `下划线${style.label}`);
+            if (UNDERLINE_CUSTOM_STYLES.has(style.value)) {
+              sample.classList.add(`capsule-underline-${style.value}`);
+            } else {
+              sample.style.textDecorationLine = "underline";
+              sample.style.textDecorationStyle = style.value;
+            }
+            sample.addEventListener("pointerdown", (e) => e.preventDefault());
+            sample.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              underline.run({ style: style.value });
+              repaint();
+            });
+            samples.push({ el: sample, value: style.value });
+            styleRow.appendChild(sample);
           }
-          sample.addEventListener("pointerdown", (e) => e.preventDefault());
-          sample.addEventListener("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            underline.run({ style: style.value });
-            repaint();
-          });
-          samples.push({ el: sample, value: style.value });
-          styleRow.appendChild(sample);
+          panel.appendChild(styleRow);
         }
-        panel.appendChild(styleRow);
 
         const restore = node("button", "capsule-panel-restore");
         restore.type = "button";

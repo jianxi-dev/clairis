@@ -5488,6 +5488,16 @@ body.cm-table-bar-dragging * {
   text-underline-offset: 0.15em;
 }
 
+/* 线型两排（#2452）：每排 4 枚等宽，排宽对齐面板内色点行。 */
+.capsule-panel-row:has(.capsule-panel-sample) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.capsule-panel-row .capsule-panel-sample {
+  min-width: 0;
+}
+
 .capsule-panel-sample:hover {
   background: var(--app-sunken);
 }
