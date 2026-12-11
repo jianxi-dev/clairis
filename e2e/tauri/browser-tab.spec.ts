@@ -191,3 +191,44 @@ test("地址栏历史建议：匹配 mock 历史、↓ 选择、Enter 导航选�
   await address.press("Escape");
   await expect(page.getByTestId("browser-address-suggestions")).not.toBeVisible();
 });
+
+test("外部 scheme 确认条：确认后走系统打开、取消不触发", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  const tabId = await page.evaluate(() =>
+    (window as unknown as {
+      __biaoyue_store__: { getState: () => { activeTabId: string } };
+    }).__biaoyue_store__.getState().activeTabId,
+  );
+  const emitExternal = (url: string) =>
+    page.evaluate(([id, u]) => {
+      (
+        window as unknown as {
+          __mock_emit__: (event: string, payload: unknown) => void;
+        }
+      ).__mock_emit__("browser://external", { tabId: id, url: u });
+    }, [tabId, url]);
+
+  // 取消：不触发系统打开
+  await emitExternal("mailto:someone@example.com");
+  await expect(page.getByTestId("browser-external-confirm")).toBeVisible();
+  await page.getByTestId("browser-external-cancel").click();
+  await expect(page.getByTestId("browser-external-confirm")).not.toBeVisible();
+  expect(
+    (await calls(page)).some((c) => c.cmd === "browser_open_external"),
+  ).toBe(false);
+
+  // 确认：走 browser_open_external
+  await emitExternal("mailto:someone@example.com");
+  await page.getByTestId("browser-external-open").click();
+  await expect(page.getByTestId("browser-external-confirm")).not.toBeVisible();
+  await expect
+    .poll(async () =>
+      (await calls(page)).some(
+        (c) =>
+          c.cmd === "browser_open_external" &&
+          c.args.url === "mailto:someone@example.com",
+      ),
+    )
+    .toBe(true);
+});

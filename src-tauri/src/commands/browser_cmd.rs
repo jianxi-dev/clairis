@@ -174,6 +174,9 @@ pub fn browser_open(
     //（orca 是新开标签，MVP 收敛为当前页签，保住「点链接能打开」）。
     let tab_new_window = tab_id.clone();
     let app_new_window = app.clone();
+    // 外部 scheme（mailto:/tel: 等）确认路由（BR-11）。
+    let tab_external = tab_id.clone();
+    let app_external = app.clone();
 
     let builder = tauri::webview::WebviewBuilder::new(
         label.clone(),
@@ -233,6 +236,24 @@ pub fn browser_open(
             );
         }
         tauri::webview::NewWindowResponse::Deny
+    })
+    .on_navigation(move |url| {
+        let scheme = url.scheme();
+        if scheme == "http" || scheme == "https" {
+            return true;
+        }
+        // 危险 scheme 一律拒绝且不提示（BR-11：无确认入口，防 web→本地）。
+        if matches!(scheme, "file" | "javascript" | "data") {
+            return false;
+        }
+        // 其余 scheme（mailto:/tel: 等）取消导航并交前端确认后走系统打开。
+        // 已知限制：wry navigation_handler 不带框架信息，无法在此区分主/子框架
+        // （iframe 外链是病态场景），防刷屏由前端「同 URL 已在确认中」去重兜底。
+        let _ = app_external.emit(
+            "browser://external",
+            serde_json::json!({ "tabId": tab_external, "url": url.to_string() }),
+        );
+        false
     });
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
@@ -445,10 +466,28 @@ pub fn browser_clear_site_data(app: AppHandle) -> Result<(), AppError> {
     Ok(())
 }
 
+/// 在系统默认浏览器/关联应用打开 URL。外部 scheme 路由（BR-11）共用：
+/// 只拒绝 file/javascript/data（防 web→本地与脚本注入），mailto:/tel: 等
+/// 交系统按注册关联处理。
+fn validate_external_url(raw: &str) -> Result<url::Url, AppError> {
+    let parsed = url::Url::parse(raw).map_err(|e| AppError::Validation {
+        context: "browser_open_external".into(),
+        message: format!("无法解析网址：{e}"),
+    })?;
+    let scheme = parsed.scheme();
+    if matches!(scheme, "file" | "javascript" | "data") {
+        return Err(AppError::Validation {
+            context: "browser_open_external".into(),
+            message: format!("不支持的协议：{scheme}"),
+        });
+    }
+    Ok(parsed)
+}
+
 /// 在系统默认浏览器打开 URL（不经过 PathBuf，跨平台可靠）。
 #[tauri::command]
 pub async fn browser_open_external(url: String) -> Result<(), AppError> {
-    let target = validate_url(&url)?;
+    let target = validate_external_url(&url)?;
     #[cfg(target_os = "macos")]
     let result = tokio::process::Command::new("open")
         .arg(target.as_str())
@@ -502,6 +541,16 @@ mod tests {
     #[test]
     fn rejects_garbage() {
         assert!(validate_url("not a url").is_err());
+    }
+
+    #[test]
+    fn external_url_allows_mailto_and_rejects_dangerous() {
+        assert!(validate_external_url("mailto:a@b.com").is_ok());
+        assert!(validate_external_url("tel:+8612345678901").is_ok());
+        assert!(validate_external_url("https://example.com").is_ok());
+        assert!(validate_external_url("file:///etc/passwd").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("data:text/html,x").is_err());
     }
 
     // ── BrowserNavState ──────────────────────────────────────────

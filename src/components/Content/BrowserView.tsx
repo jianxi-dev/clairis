@@ -52,6 +52,11 @@ interface StatePayload {
   canGoForward: boolean;
 }
 
+interface ExternalPayload {
+  tabId: string;
+  url: string;
+}
+
 export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const tab = useStore((s) => s.tabs[tabId]);
   const updateBrowserState = useStore((s) => s.updateBrowserState);
@@ -90,6 +95,24 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     });
     return () => unlisten?.();
   }, [tabId, updateBrowserState]);
+
+  // 外部 scheme 确认（BR-11）：Rust 取消导航并广播，本页签弹出确认条；
+  // 同 URL 已在确认中则去重，防 iframe/重复触发刷屏。
+  const [externalConfirm, setExternalConfirm] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let unlisten: (() => void) | undefined;
+    void listen("browser://external", (event) => {
+      const payload = event.payload as ExternalPayload;
+      if (payload.tabId !== tabId) return;
+      setExternalConfirm((current) =>
+        current === payload.url ? current : payload.url,
+      );
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, [tabId]);
 
   // 计算占位区 bounds；rAF 节流避免分屏拖动时逐事件打满 IPC。
   const rafRef = useRef<number | null>(null);
@@ -364,6 +387,36 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           <Icon name="arrowUp" size={18} />
         </button>
       </div>
+      {externalConfirm && (
+        <div
+          data-testid="browser-external-confirm"
+          className="app-chrome shrink-0 flex items-center gap-2 px-2 py-1.5 border-b border-[var(--app-border)] text-[12px] text-[var(--app-text-2)]"
+        >
+          <Icon name="arrowUp" size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
+            用系统应用打开 <span className="text-[var(--app-text)]">{externalConfirm}</span> ？
+          </span>
+          <button
+            type="button"
+            data-testid="browser-external-open"
+            onClick={() => {
+              void invoke("browser_open_external", { url: externalConfirm });
+              setExternalConfirm(null);
+            }}
+            className="shrink-0 rounded border border-[var(--app-border)] bg-[var(--app-sunken)] px-2 py-0.5 hover:text-[var(--app-chrome-hover)]"
+          >
+            打开
+          </button>
+          <button
+            type="button"
+            data-testid="browser-external-cancel"
+            onClick={() => setExternalConfirm(null)}
+            className="shrink-0 rounded border border-[var(--app-border)] px-2 py-0.5 text-[var(--app-text-3)] hover:text-[var(--app-chrome-hover)]"
+          >
+            取消
+          </button>
+        </div>
+      )}
       <div
         ref={placeholderRef}
         data-testid="browser-placeholder"
