@@ -156,3 +156,196 @@ describe("table cell selection + toolbar (ticket #328)", () => {
     expect(cellSelectionCount(selection)).toBe(4);
   });
 });
+
+/**
+ * 票 #2367（change editor-surface-batch22/8.1）：多行多列选区。
+ *
+ * 矩形几何与拖拽 / shift 延伸复用既有 `cell-selection.ts` + `beginCellDrag` /
+ * `wireCell`；这里锁死票面三条验收：shift 区间高亮格数 = 矩形面积、拖拽跨行
+ * 跨列高亮、整行 / 整列选区删除后源码只少目标。
+ */
+describe("表格多行多列选区（#2367）", () => {
+  let parent: HTMLElement;
+  let view: EditorView;
+
+  beforeEach(() => {
+    installPolyfills();
+    resetDecorationGuards();
+    parent = document.createElement("div");
+    document.body.appendChild(parent);
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: [
+          "前段。",
+          "",
+          "| A | B | C |",
+          "| --- | --- | --- |",
+          "| 1 | 2 | 3 |",
+          "| 4 | 5 | 6 |",
+          "| 7 | 8 | 9 |",
+          "",
+          "后段。",
+        ].join("\n"),
+        extensions: [markdown(), editorDecorations()],
+      }),
+    });
+    view.requestMeasure();
+  });
+
+  afterEach(() => {
+    view.destroy();
+    parent.remove();
+    resetDecorationGuards();
+  });
+
+  function nextFrame(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 40));
+  }
+
+  function cell(row: number, col: number): HTMLElement {
+    const el = view.dom.querySelector<HTMLElement>(
+      `.cm-table [data-row="${row}"][data-col="${col}"]`,
+    );
+    if (!el) throw new Error(`cell ${row}:${col} not found`);
+    return el;
+  }
+
+  function selectedCells(): HTMLElement[] {
+    return Array.from(
+      view.dom.querySelectorAll<HTMLElement>(
+        ".cm-table .cm-table-cell-selected",
+      ),
+    );
+  }
+
+  function mousedown(el: HTMLElement, shiftKey = false): void {
+    el.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        shiftKey,
+      }),
+    );
+  }
+
+  function mouseenter(el: HTMLElement): void {
+    el.dispatchEvent(new MouseEvent("mouseenter"));
+  }
+
+  function docMouseup(): void {
+    document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  }
+
+  it("shift 区间：两格为对角，高亮格数 = 矩形面积", async () => {
+    mousedown(cell(0, 0));
+    docMouseup();
+    mousedown(cell(2, 2), true);
+    await nextFrame();
+
+    const selection = getCellSelection(view);
+    expect(selection).not.toBeNull();
+    // 3 行 × 3 列 = 9。
+    expect(cellSelectionCount(selection!)).toBe(9);
+    expect(selectedCells()).toHaveLength(9);
+    for (let r = 0; r <= 2; r += 1) {
+      for (let c = 0; c <= 2; c += 1) {
+        expect(cell(r, c).classList.contains("cm-table-cell-selected")).toBe(
+          true,
+        );
+      }
+    }
+  });
+
+  it("拖拽跨行跨列：跨越区域全部高亮", async () => {
+    mousedown(cell(0, 0));
+    mouseenter(cell(1, 1));
+    mouseenter(cell(2, 2));
+    docMouseup();
+    await nextFrame();
+
+    const selection = getCellSelection(view);
+    expect(selection).not.toBeNull();
+    expect(cellSelectionCount(selection!)).toBe(9);
+    expect(selectedCells()).toHaveLength(9);
+    expect(cell(2, 2).classList.contains("cm-table-cell-selected")).toBe(true);
+    // 拖拽不开编辑器。
+    expect(view.dom.querySelector(".cm-table-cell-input")).toBeNull();
+  });
+
+  it("整行选区删除：源码只少目标行，其余字节不变", async () => {
+    const before = view.state.doc.toString();
+    mousedown(cell(1, 0));
+    docMouseup();
+    mousedown(cell(1, 2), true);
+    await nextFrame();
+
+    const selection = getCellSelection(view);
+    expect(selection).not.toBeNull();
+    // 整行 = 1 行 × 3 列。
+    expect(cellSelectionCount(selection!)).toBe(3);
+    expect(selectedCells()).toHaveLength(3);
+
+    clickDelete();
+    await nextFrame();
+
+    const after = view.state.doc.toString();
+    const afterLines = after.split("\n");
+    // 删行重算列宽后写入宽度注释行，净增 0 行；表格本体外字节不变。
+    expect(afterLines).toEqual([
+      "前段。",
+      "",
+      "<!-- table-widths: 34,33,33 -->",
+      "| A | B | C |",
+      "| --- | --- | --- |",
+      "| 1 | 2 | 3 |",
+      "| 7 | 8 | 9 |",
+      "",
+      "后段。",
+    ]);
+    expect(afterLines).not.toContain("| 4 | 5 | 6 |");
+  });
+
+  it("整列选区删除：源码只少目标列，其余字节不变", async () => {
+    const before = view.state.doc.toString();
+    mousedown(cell(-1, 1));
+    docMouseup();
+    mousedown(cell(2, 1), true);
+    await nextFrame();
+
+    const selection = getCellSelection(view);
+    expect(selection).not.toBeNull();
+    // 整列 = 表头 + 3 行 = 4 格。
+    expect(cellSelectionCount(selection!)).toBe(4);
+    expect(selectedCells()).toHaveLength(4);
+
+    clickDelete();
+    await nextFrame();
+
+    const after = view.state.doc.toString();
+    const afterLines = after.split("\n");
+    // 删列会重算列宽并写入宽度注释行（既有 rewrite 行为），表格本体外字节不变。
+    expect(afterLines[0]).toBe("前段。");
+    expect(afterLines[1]).toBe("");
+    expect(afterLines[2]).toBe("<!-- table-widths: 50,50 -->");
+    expect(afterLines[3]).toBe("| A | C |");
+    expect(afterLines[4]).toBe("| --- | --- |");
+    expect(afterLines[5]).toBe("| 1 | 3 |");
+    expect(afterLines[6]).toBe("| 4 | 6 |");
+    expect(afterLines[7]).toBe("| 7 | 9 |");
+    expect(afterLines[8]).toBe("");
+    expect(afterLines[9]).toBe("后段。");
+    expect(afterLines).toHaveLength(10);
+  });
+
+  function clickDelete(): void {
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    const del = capsule?.querySelector<HTMLButtonElement>(
+      '.capsule-btn[data-action="history-delete"]',
+    );
+    if (!del) throw new Error("delete entry not mounted");
+    del.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  }
+});

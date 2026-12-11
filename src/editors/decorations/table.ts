@@ -1368,6 +1368,21 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
   );
 }
 
+/**
+ * 落定正在编辑的单元格（提交 + 拆编辑层），供 shift 选区延伸前调用。
+ *
+ * 编辑层的提交挂在 `blur` 上，而 `blur()` 只在元素真有焦点时才触发。shift
+ * 按压已先 `preventDefault`（焦点没进编辑层），所以这里显式派发 `blur`，让
+ * 提交路径一定跑到；编辑层拆掉后选区工具条才允许渲染。
+ */
+function settleOpenCellEditor(view: EditorView): void {
+  const input = view.dom.querySelector<HTMLElement>(".cm-table-cell-input");
+  if (!input) return;
+  input.dispatchEvent(new FocusEvent("blur"));
+  if (input.isConnected) input.blur();
+  if (input.isConnected) input.remove();
+}
+
 function openCellEditor(
   view: EditorView,
   tableIndex: number,
@@ -1632,7 +1647,13 @@ function openCellEditor(
     if (advancing) return;
     commit();
   });
-  editor.addEventListener("mousedown", (event) => event.stopPropagation());
+  // shift 按压要放行给 `view.dom` 的委托处理器（`installTablePointer`）：
+  // 编辑态下 shift 点另一格是「从当前格延伸选区」，被这里吞掉就永远只是编辑
+  // 当前格。非 shift 仍拦住，避免点击落进文档把光标移到表格源码。
+  editor.addEventListener("mousedown", (event) => {
+    if (event.shiftKey) return;
+    event.stopPropagation();
+  });
   document.addEventListener("selectionchange", onCellSelectionChange);
 }
 
@@ -1833,12 +1854,18 @@ if (typeof document !== "undefined") {
         liveTableWidgets.get(view)?.refreshOverlay(view);
         continue;
       }
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() =>
-          openCellEditor(view, drag.tableIndex, drag.anchorRow, drag.anchorCol),
-        );
-      } else {
+      const open = (): void =>
         openCellEditor(view, drag.tableIndex, drag.anchorRow, drag.anchorCol);
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          // 起手按压排的这一发可能晚于用户的 shift 延伸落地：选区已是显式
+          // 范围时不再开编辑器，否则编辑层会盖回刚延伸出的选区工具条。
+          const current = getCellSelection(view);
+          if (current?.explicit) return;
+          open();
+        });
+      } else {
+        open();
       }
     }
   });
@@ -3209,14 +3236,38 @@ export class TableWidget extends WidgetType {
     view.dom.querySelector<HTMLElement>(".cm-table-cell-input")?.blur();
 
     const existing = getCellSelection(view);
-    if (event.shiftKey && existing && existing.tableIndex === tableIndex) {
-      // Shift-click 把当前 anchor 延伸到这个单元格；不开编辑器。
-      setCellSelection(view, {
-        ...existing,
-        headRow: row,
-        headCol: col,
-        explicit: true,
-      });
+    if (event.shiftKey) {
+      // Shift 按压一律不进编辑态：已有选区则延伸成矩形，没有则把本次按压记成
+      // anchor 并标记 `moved`，松手时保留选区而不开编辑器（否则 shift 起手
+      // 的那一格会被当成普通点击，编辑层吞掉选区胶囊）。
+      //
+      // 编辑层可能还挂在当前格上（用户点 A 格进入编辑，再 shift 点 B）。它
+      // 挡住了选区工具条（`renderBoundaries` 见 input 即不渲染），所以先落定
+      // 编辑再延伸选区——选区操作优先于编辑。
+      settleOpenCellEditor(view);
+      if (existing && existing.tableIndex === tableIndex) {
+        setCellSelection(view, {
+          ...existing,
+          headRow: row,
+          headCol: col,
+          explicit: true,
+        });
+      } else {
+        setCellSelection(view, {
+          tableIndex,
+          anchorRow: row,
+          anchorCol: col,
+          headRow: row,
+          headCol: col,
+          explicit: true,
+        });
+        activeCellDrags.set(view, {
+          tableIndex,
+          anchorRow: row,
+          anchorCol: col,
+          moved: true,
+        });
+      }
       this.refreshOverlay(view);
       return;
     }
