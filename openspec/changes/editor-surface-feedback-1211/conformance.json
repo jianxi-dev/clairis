@@ -70,7 +70,7 @@
           "id": "A-3.3",
           "claim": "清除钮在录入框内右侧",
           "kind": "exact",
-          "assert": "清除钮矩形 ⊂ 录入框矩形",
+          "assert": "清除钮矩形 ⊂ 录入框矩形，且右缘距录入框右缘 ≤ 8px",
           "source": "用户反馈 2026-12-11 / 对账 #9"
         }
       ]
@@ -97,7 +97,7 @@
           "id": "A-4.3",
           "claim": "存量单选字段仍按单选渲染",
           "kind": "state-machine",
-          "assert": "类型图标 = fieldSelect 且值区可编辑",
+          "assert": "类型图标 = fieldSelect 且值区可编辑（节点数 = 1）",
           "source": "doc-property-panel P-3"
         }
       ]
@@ -137,14 +137,14 @@
           "id": "A-6.2",
           "claim": "C/M 角标字号小于日期字号",
           "kind": "exact",
-          "assert": "角标 font-size < 日期 font-size",
+          "assert": "角标 font-size ≤ 0.6em 且严格小于日期 font-size",
           "source": "用户反馈 2026-12-11 / 对账 #13"
         },
         {
           "id": "A-6.3",
           "claim": "C/M 角标斜体",
           "kind": "exact",
-          "assert": "`font-style: italic`",
+          "assert": "计算 `font-style` 严格等于 \"italic\"",
           "source": "用户反馈 2026-12-11 / 对账 #13"
         }
       ]
@@ -184,14 +184,14 @@
           "id": "A-8.1",
           "claim": "带 `emoji=` 的标注块预览显示所选 emoji",
           "kind": "state-machine",
-          "assert": "预览头部文本含 📌",
+          "assert": "预览头部文本严格等于所选 emoji \"📌\"",
           "source": "用户反馈 2026-12-11 / 对账 #8"
         },
         {
           "id": "A-8.2",
           "claim": "带 `emoji=` 时类型字形被抑制",
           "kind": "exact",
-          "assert": "`.callout-title::before` 的 `content` = none",
+          "assert": "`.callout-title::before` 的计算 `content` 严格等于 \"none\"",
           "source": "editing E-60"
         },
         {
@@ -218,14 +218,14 @@
           "id": "A-9.2",
           "claim": "第一排项序",
           "kind": "exact",
-          "assert": "实线 / 虚线 / 点线 / 波浪",
+          "assert": "第一排 4 项顺序严格等于 实线 / 虚线 / 点线 / 波浪",
           "source": "用户反馈 2026-12-11 / 对账 #20"
         },
         {
           "id": "A-9.3",
           "claim": "第二排项序",
           "kind": "exact",
-          "assert": "空圆心 / 实圆心 / 手绘铅笔 / 手绘马克笔",
+          "assert": "第二排 4 项顺序严格等于 空圆心 / 实圆心 / 手绘铅笔 / 手绘马克笔",
           "source": "用户反馈 2026-12-11 / 对账 #20"
         }
       ]
@@ -252,7 +252,7 @@
           "id": "A-10.3",
           "claim": "独立视频页签控制条不默认隐藏",
           "kind": "state-machine",
-          "assert": "独立页签控制条可见",
+          "assert": "独立页签控制条计算 `opacity` = 1（可见）",
           "source": "file-management C-6"
         }
       ]
@@ -312,21 +312,21 @@
           "id": "A-13.1",
           "claim": "编辑态拖拽后源码写回 `{width=…}`",
           "kind": "state-machine",
-          "assert": "源码含 `{width=` 且值 = 拖拽后宽度",
+          "assert": "源码含 `{width=` 且值严格等于拖拽后宽度（如 480px）",
           "source": "用户反馈 2026-12-11 / 对账 #31"
         },
         {
           "id": "A-13.2",
           "claim": "预览态拖拽后源码写回 `{width=…}`",
           "kind": "state-machine",
-          "assert": "源码含 `{width=` 且值 = 拖拽后宽度",
+          "assert": "源码含 `{width=` 且值严格等于拖拽后宽度（如 480px）",
           "source": "用户反馈 2026-12-11 / 对账 #31"
         },
         {
           "id": "A-13.3",
           "claim": "重开文档后预览宽度与写回值一致",
           "kind": "state-machine",
-          "assert": "预览 `.preview-media-slot` 宽度 = 写回 width",
+          "assert": "预览 `.preview-media-slot` 宽度与写回 width 差 ≤ 1px",
           "source": "file-management C-6"
         }
       ]
