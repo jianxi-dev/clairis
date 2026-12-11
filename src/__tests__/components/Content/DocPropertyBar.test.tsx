@@ -2753,3 +2753,64 @@ describe("DocPropertyBar title / tags 行删除（#2412）", () => {
     );
   });
 });
+
+const TOOLTIP_DOC = `---
+title: 提示取消
+note: 备注值
+published: true
+---
+
+# 正文
+`;
+
+describe("DocPropertyBar 三处悬浮提示取消（#2413）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  it("选中图标按钮 / 字段名 / 字段值三处均无 title 属性", () => {
+    const { container } = render(
+      <DocPropertyBar content={TOOLTIP_DOC} mode="edit" docKey="tab-t2413" />,
+    );
+    const row = container.querySelector('[data-key="note"]')!;
+    expect(row).not.toBeNull();
+
+    const handle = row.querySelector('[data-testid="dpb-row-handle"]')!;
+    expect(handle).not.toBeNull();
+    expect(handle.getAttribute("title")).toBeNull();
+
+    const label = row.querySelector('[data-testid="dpb-label"]')!;
+    expect(label).not.toBeNull();
+    expect(label.getAttribute("title")).toBeNull();
+
+    const value = row.querySelector('[data-testid="dpb-value"]')!;
+    expect(value).not.toBeNull();
+    expect(value.getAttribute("title")).toBeNull();
+  });
+
+  it("删除钮与类型图标仍保留 title（防误删）", () => {
+    const { container } = render(
+      <DocPropertyBar content={TOOLTIP_DOC} mode="edit" docKey="tab-t2413b" />,
+    );
+    const row = container.querySelector('[data-key="note"]')!;
+
+    const del = row.querySelector('[data-testid="dpb-row-del"]')!;
+    expect(del.getAttribute("title")).toBe("删除该字段");
+
+    const type = row.querySelector('[data-testid="dpb-type"]')!;
+    expect(type.getAttribute("title")).toBeTruthy();
+  });
+
+  it("布尔值仍保留状态 title（不在取消范围）", () => {
+    const { container } = render(
+      <DocPropertyBar content={TOOLTIP_DOC} mode="preview" docKey="tab-t2413c" />,
+    );
+    const value = container.querySelector(
+      '[data-key="published"] .dpb-bool',
+    )!;
+    expect(value.getAttribute("title")).toBe("已开启");
+  });
+});

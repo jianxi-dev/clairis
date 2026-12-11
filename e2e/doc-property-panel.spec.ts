@@ -800,7 +800,7 @@ test("#1313 B 标签列 8 字基准 + 整列对齐 + 长名全显；A 空值输�
   await dpbRecord(page, "1313", "05-renamed-back");
 });
 
-test("长值全量显示：无 max-height / overflow 截断，title 为全文（#2410）", async ({
+test("长值全量显示：无 max-height / overflow 截断（#2410）", async ({
   page,
 }) => {
   await openDoc(page, LONG_DOC);
@@ -828,12 +828,9 @@ test("长值全量显示：无 max-height / overflow 截断，title 为全文（
   // 全量显示：内容不被截断（高度随内容超过两行）。
   expect(metrics.scrollHeight).toBe(metrics.clientHeight);
   expect(metrics.clientHeight).toBeGreaterThan(2 * line + 2);
-
-  const full = await value.getAttribute("title");
-  expect(full).toContain("用来验证两行截断");
 });
 
-test("B1b 全量值 title 全文：B 无截断，短值/空值口径（#2410）", async ({ page }) => {
+test("B1b 全量值：B 无截断，短值/空值口径（#2410）", async ({ page }) => {
   await openDoc(page, LONG_DOC);
   const value = panel(page, "B").locator(
     '[data-key="note"] [data-testid="dpb-value"]',
@@ -841,7 +838,6 @@ test("B1b 全量值 title 全文：B 无截断，短值/空值口径（#2410）"
   await expect(value).toBeVisible();
   const text = (await value.textContent()) ?? "";
   expect(text.length).toBeGreaterThan(24);
-  expect(await value.getAttribute("title")).toBe(text);
   const clamp = await value.evaluate((el) => ({
     clientHeight: el.clientHeight,
     scrollHeight: el.scrollHeight,
@@ -854,7 +850,6 @@ test("B1b 全量值 title 全文：B 无截断，短值/空值口径（#2410）"
     '[data-key="category"] [data-testid="dpb-value"]',
   );
   await expect(short).toHaveText("草稿");
-  expect(await short.getAttribute("title")).toBe("草稿");
 
   await openDoc(page, CAPSULE_DOC, "/Users/test/b1b-empty.md");
   const empty = panel(page, "B").locator(
@@ -862,7 +857,6 @@ test("B1b 全量值 title 全文：B 无截断，短值/空值口径（#2410）"
   );
   await expect(empty).toHaveCount(1);
   expect((await empty.textContent())?.trim()).toBe("");
-  expect(await empty.getAttribute("title")).toBeNull();
 });
 
 test("O7 无 frontmatter：不渲染空态，页签右键「添加字段」打开调色板并 Esc 收起", async ({
@@ -4031,6 +4025,39 @@ test("#2412 全选删除含标题位：title 一并删除", async ({ page }) => 
   // #2412：title 不再排除，全选删除后标题位一并消失。
   expect(await rowKeys(page, "B")).toEqual([]);
   await expect(b.locator('[data-key="title"]')).toHaveCount(0);
+});
+
+test("#2413 选中图标按钮 / 字段名 / 字段值三处无 title 悬浮提示", async ({
+  page,
+}) => {
+  await openDoc(page, ROW_DOC);
+  await setVariant(page, "B");
+  await setMode(page, "edit");
+  const b = panel(page, "B");
+  const row = b.locator('[data-key="note"]');
+
+  await expect(row.locator('[data-testid="dpb-row-handle"]')).not.toHaveAttribute(
+    "title",
+    /.+/,
+  );
+  await expect(row.locator('[data-testid="dpb-label"]')).not.toHaveAttribute(
+    "title",
+    /.+/,
+  );
+  await expect(row.locator('[data-testid="dpb-value"]')).not.toHaveAttribute(
+    "title",
+    /.+/,
+  );
+  // 防误删：删除钮与类型图标仍保留 title。
+  await expect(row.locator('[data-testid="dpb-row-del"]')).toHaveAttribute(
+    "title",
+    "删除该字段",
+  );
+  await expect(row.locator('[data-testid="dpb-type"]')).not.toHaveAttribute(
+    "title",
+    /^$/,
+  );
+  await dpbRecord(page, "2413", "01-three-titles-removed");
 });
 
 test("结构变更单事务：删除所选行后 Ctrl+Z 一次恢复", async ({ page }) => {

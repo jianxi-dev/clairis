@@ -451,7 +451,8 @@ function RenameLabel({
           className={`${className}${renameable ? " dpb-label-clickable" : ""}${selected ? " dpb-node-selected" : ""}`}
           data-testid="dpb-label"
           data-renameable={renameable ? "true" : "false"}
-          title={renameable ? "点击改名" : undefined}
+          // #2413：取消字段名 title 悬浮提示；改名语义由 aria-label 保留。
+          aria-label={renameable ? "点击改名" : undefined}
           role={renameable ? "button" : undefined}
           tabIndex={renameable ? 0 : undefined}
           onClick={renameable ? start : undefined}
@@ -558,7 +559,8 @@ function ValueView({
         isHttpUrl ? " dpb-url-link" : ""
       }`,
       "data-testid": isHttpUrl ? "dpb-url-link" : "dpb-value",
-      title: field.display,
+      // #2413：取消字段值 title 悬浮提示；完整值语义由 aria-label 保留。
+      "aria-label": field.display,
       role: editable ? ("button" as const) : undefined,
       tabIndex: editable ? 0 : undefined,
       onClick: editable
@@ -630,7 +632,8 @@ function ValueView({
     <span
       className={`dpb-v dpb-text-wrap${editable ? " dpb-v-clickable" : ""}`}
       data-testid="dpb-value"
-      title={field.display || undefined}
+      // #2413：取消字段值 title 悬浮提示；完整值语义由 aria-label 保留。
+      aria-label={field.display || undefined}
       role={editable ? "button" : undefined}
       tabIndex={editable ? 0 : undefined}
       onClick={editable ? onStartEdit : undefined}
@@ -2003,7 +2006,8 @@ function LinkListEditor({ field, onCommit }: EditorProps) {
       <span
         className="dpb-link-chip"
         key={`${item}-${i}`}
-        title={item}
+        // #2413：取消字段值 title 悬浮提示；完整链接语义由 aria-label 保留。
+        aria-label={item}
         data-chip-index={i}
         onPointerDown={reorder(i)}
       >
@@ -2141,7 +2145,8 @@ function FileChip({
         type="button"
         className="dpb-file-chip-main"
         data-testid="dpb-file-chip"
-        title={value}
+        // #2413：取消字段值 title 悬浮提示；完整路径语义由 aria-label 保留。
+        aria-label={value}
         onClick={() => onOpen(value)}
       >
         <Icon name="attachment" size={14} />
@@ -2968,7 +2973,8 @@ function SelectEditor({
             className="dpb-select-value dpb-hash-color"
             data-testid="dpb-value"
             data-color={tagColor(selectValue)}
-            title={selectValue}
+            // #2413：取消字段值 title 悬浮提示；完整值语义由 aria-label 保留。
+            aria-label={selectValue}
             role={editable ? "button" : undefined}
             tabIndex={editable ? 0 : undefined}
             onClick={editable ? startEdit : undefined}
@@ -4681,7 +4687,7 @@ export default function DocPropertyBar({
                   <span
                     className="dpb-b-handle"
                     data-testid="dpb-row-handle"
-                    title="点击选中（可多选）· 拖动排序"
+                    aria-label="点击选中（可多选）· 拖动排序"
                     onPointerDown={(e) => onHandlePointerDown(e, rowId)}
                   >
                     {editable ? "⠿" : ""}
@@ -4782,7 +4788,7 @@ export default function DocPropertyBar({
               <span
                 className="dpb-row-handle dpb-row-handle-title"
                 data-testid="dpb-row-handle"
-                title="点击选中标题位"
+                aria-label="点击选中标题位"
                 onPointerDown={(e) => onHandlePointerDown(e, titleIdx)}
               >
                 ⠿
@@ -4853,7 +4859,7 @@ export default function DocPropertyBar({
                     <span
                       className="dpb-row-handle"
                       data-testid="dpb-row-handle"
-                      title="点击选中（可多选）· 拖动排序"
+                      aria-label="点击选中（可多选）· 拖动排序"
                       onPointerDown={(e) => onHandlePointerDown(e, rowId)}
                     >
                       ⠿
@@ -4919,7 +4925,7 @@ export default function DocPropertyBar({
                   <span
                     className="dpb-row-handle"
                     data-testid="dpb-row-handle"
-                    title="点击选中标签行"
+                    aria-label="点击选中标签行"
                     onPointerDown={(e) => onHandlePointerDown(e, "tags")}
                   >
                     ⠿
