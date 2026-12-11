@@ -136,6 +136,26 @@ export function parseAddress(input: string): { kind: "url"; url: string } | { ki
   } catch {
     // 非 URL
   }
+  // 域名启发式：无 scheme 但形如 bilibili.com / www.zhihu.com/question/123 /
+  // localhost:3000/app，自动补 https://。要求全程无空白；主机名要么含点分段，
+  // 要么是本机名（localhost / 127.0.0.1）且显式带端口——裸单词不当 URL。
+  const hostMatch = trimmed.match(
+    /^([\w-]+(?:\.[\w-]+)*)(:\d+)?([/?#].*)?$/,
+  );
+  if (hostMatch && !/\s/.test(trimmed)) {
+    const host = hostMatch[1];
+    const hasPort = Boolean(hostMatch[2]);
+    const looksLikeHost =
+      host.includes(".") ||
+      ((host === "localhost" || host === "127.0.0.1") && hasPort);
+    if (looksLikeHost) {
+      try {
+        return { kind: "url", url: new URL(`https://${trimmed}`).toString() };
+      } catch {
+        // 罕见形态解析失败：回落搜索词。
+      }
+    }
+  }
   return { kind: "search", query: trimmed };
 }
 

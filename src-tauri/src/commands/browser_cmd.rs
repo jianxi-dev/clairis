@@ -82,6 +82,10 @@ pub fn browser_open(
     let app_title = app.clone();
     let tab_page = tab_id.clone();
     let tab_title = tab_id.clone();
+    // target=_blank / window.open 的新窗口请求：拒开新窗，改在当前页签内导航
+    //（orca 是新开标签，MVP 收敛为当前页签，保住「点链接能打开」）。
+    let tab_new_window = tab_id.clone();
+    let app_new_window = app.clone();
 
     let builder = tauri::webview::WebviewBuilder::new(
         label.clone(),
@@ -100,7 +104,30 @@ pub fn browser_open(
     .on_document_title_changed(move |_webview, title| {
         let url = _webview.url().map(|u| u.to_string()).unwrap_or_default();
         emit_state(&app_title, &tab_title, url, title, false);
+    })
+    .on_new_window(move |url, _features| {
+        // 同步路径拿 app handle 发导航；当前 webview 可能已关，查不到就忽略。
+        if let Some(webview) = registry().lock().unwrap().get(&tab_new_window) {
+            let _ = webview.navigate(url.clone());
+            emit_state(
+                &app_new_window,
+                &tab_new_window,
+                url.to_string(),
+                String::new(),
+                true,
+            );
+        }
+        tauri::webview::NewWindowResponse::Deny
     });
+
+    // WKWebView 缺省 UA 会被部分站点（如 bilibili）判为「浏览器版本过低」，
+    // macOS 下显式给现代 Safari UA；其它平台保持引擎缺省 UA。
+    #[cfg(target_os = "macos")]
+    let builder = {
+        builder.user_agent(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
+        )
+    };
 
     let position = tauri::LogicalPosition::new(x, y);
     let size = tauri::LogicalSize::new(width.max(1.0), height.max(1.0));
