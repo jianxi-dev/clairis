@@ -1348,28 +1348,31 @@
   outline-offset: 1px;
 }
 
-/* 字段名录入行：输入框 + 清除钮同排；清除钮不挤压输入框的 8em 起宽。 */
+/* 字段名录入行：清除钮绝对定位在输入框内右侧，故本行只作相对定位容器，
+   宽度跟随输入框（flex 子项撑满单元格，单元格轨道宽即输入框宽）。 */
 .dpb-rename-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
   min-width: 0;
 }
 
-/* 字段名录入框：起宽 8 个汉字（--dpb-label-width），随内容增长，
-   上限沿用标签列既有 --dpb-label-max-width（16em），不放宽。 */
+/* 字段名录入框：默认 10 个汉字宽，随内容增长，清空后保持 10 汉字不缩窄；
+   上限沿用标签列既有 --dpb-label-max-width（16em），不放宽。右内边距给清除钮留位。 */
 .dpb-rename {
   flex: 0 0 auto;
-  width: var(--dpb-label-width, 8em);
+  width: 10em;
   max-width: var(--dpb-label-max-width, 16em);
+  padding-right: 1.4em;
 }
 
-/* 一键清除钮：仅编辑态渲染，与输入框同排。z-index 抬到值列之上，
-   避免长名时钮体伸入值列被值节点盖住点不中。 */
+/* 一键清除钮：仅编辑态渲染，绝对定位在录入框内右侧。 */
 .dpb-name-clear {
-  position: relative;
+  position: absolute;
+  right: 0.2em;
+  top: 50%;
+  transform: translateY(-50%);
   z-index: 1;
-  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
