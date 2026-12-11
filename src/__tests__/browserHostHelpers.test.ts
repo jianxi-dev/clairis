@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  isWebUrlPath,
   matchHistorySuggestions,
   parseAddress,
   searchUrl,
@@ -81,5 +82,15 @@ describe("matchHistorySuggestions（BR-9 地址栏历史建议）", () => {
     expect(out[0].title).toBe("新");
     const capped = matchHistorySuggestions("e", entries, 1);
     expect(capped).toHaveLength(1);
+  });
+});
+
+describe("isWebUrlPath（BR-10 会话恢复分支）", () => {
+  it("http(s) 识别、其它 scheme 与文件路径不误判", () => {
+    expect(isWebUrlPath("https://www.bing.com")).toBe(true);
+    expect(isWebUrlPath("HTTP://EXAMPLE.com/x")).toBe(true);
+    expect(isWebUrlPath("file:///etc/passwd")).toBe(false);
+    expect(isWebUrlPath("/Users/me/笔记.md")).toBe(false);
+    expect(isWebUrlPath("mailto:a@b.com")).toBe(false);
   });
 });

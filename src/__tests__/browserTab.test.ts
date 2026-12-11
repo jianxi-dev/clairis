@@ -80,3 +80,29 @@ describe("browser tab store", () => {
     expect(useStore.getState().tabs[docId]).toBeDefined();
   });
 });
+
+describe("browser 页签会话恢复（BR-10）", () => {
+  beforeEach(() => {
+    useStore.getState().reset();
+  });
+
+  it("updateBrowserState 的 url 同步 tab.path（paneLayout 序列化按 path 取值）", () => {
+    const id = useStore.getState().newBrowserTab("https://start.example.com");
+    useStore.getState().updateBrowserState(id, {
+      url: "https://last.example.com/page",
+      loading: false,
+    });
+    expect(useStore.getState().tabs[id].path).toBe("https://last.example.com/page");
+  });
+
+  it("paneLayoutJson 序列化浏览器页签的最后 URL", () => {
+    const id = useStore.getState().newBrowserTab("https://start.example.com");
+    useStore.getState().updateBrowserState(id, {
+      url: "https://last.example.com/page",
+      loading: false,
+    });
+    const json = useStore.getState().paneLayoutJson();
+    expect(json).toContain("https://last.example.com/page");
+    expect(json).not.toContain("https://start.example.com");
+  });
+});

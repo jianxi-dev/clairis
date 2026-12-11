@@ -8,6 +8,7 @@ import {
   useDocPropertyPanelStore,
 } from "../stores/docPropertyPanel";
 import { isTauriEnv } from "../utils/tauri";
+import { isWebUrlPath } from "../lib/browserHost";
 import { widthProbe } from "../utils/widthProbe";
 import { log } from "../utils/log";
 import type {
@@ -529,6 +530,12 @@ async function restorePaneLayout(
   const skeletonPaths: string[] = [];
   for (const path of paths) {
     if (Object.values(store.tabs).some((t) => t.path === path)) continue;
+    if (isWebUrlPath(path)) {
+      // 浏览器页签骨架（BR-10）：按 URL 重建，不走文件读取回填；
+      // 加载失败由子 webview 显示站点错误页，页签保留不静默移除。
+      store.newBrowserTab(path);
+      continue;
+    }
     store.openFileSkeleton(path);
     skeletonPaths.push(path);
   }

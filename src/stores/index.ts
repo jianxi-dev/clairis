@@ -1123,6 +1123,9 @@ export const useStore = create<AppStore>((set, get) => ({
     if (!tab || tab.fileKind !== "browser") return;
     const next: Tab = {
       ...tab,
+      // path 跟随当前 URL（BR-10 会话恢复）：paneLayout 序列化按 path 存，
+      // 不跟随则重启只能还原初始 URL 而非最后访问页。
+      ...(patch.url ? { path: patch.url } : {}),
       browserState: { ...(tab.browserState ?? {
         url: tab.path ?? DEFAULT_BROWSER_URL,
         title: tab.title,
@@ -1131,7 +1134,7 @@ export const useStore = create<AppStore>((set, get) => ({
         canGoForward: false,
       }), ...patch },
     };
-    // 标题跟随页面（tab.path 仍是初始 URL，不给它改写成当前 URL）。
+    // 标题跟随页面。
     if (patch.title) next.title = patch.title;
     set({ tabs: { ...state.tabs, [tabId]: next } });
   },

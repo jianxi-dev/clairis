@@ -164,6 +164,11 @@ export function searchUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query)}`;
 }
 
+/** 判断路径是否为 http(s) URL（会话恢复分支：浏览器页签按 URL 重建）。 */
+export function isWebUrlPath(path: string): boolean {
+  return /^https?:\/\//i.test(path);
+}
+
 /** 全局历史条目（与 Rust BrowserHistoryEntry 对齐）。 */
 export interface BrowserHistoryEntry {
   url: string;
