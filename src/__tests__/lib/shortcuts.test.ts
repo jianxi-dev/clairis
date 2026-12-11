@@ -23,8 +23,8 @@ describe("shortcuts registry", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("global count 12 / core count 7", () => {
-    expect(shortcutsByFamily("global")).toHaveLength(12);
+  it("global count 13 / core count 7", () => {
+    expect(shortcutsByFamily("global")).toHaveLength(13);
     expect(coreShortcuts()).toHaveLength(7);
     expect(coreShortcuts().every((s) => s.family === "global")).toBe(true);
   });
@@ -47,9 +47,9 @@ describe("shortcuts registry", () => {
     }
   });
 
-  it("global family stays 12 and its entries are not local", () => {
+  it("global family stays 13 and its entries are not local", () => {
     const globals = shortcutsByFamily("global");
-    expect(globals).toHaveLength(12);
+    expect(globals).toHaveLength(13);
     expect(globals.every((s) => s.scope !== "local")).toBe(true);
   });
 

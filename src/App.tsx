@@ -23,6 +23,7 @@ import PortalView from "./components/PortalView";
 import GridView from "./components/GridView";
 import ShortcutOverlay from "./components/ShortcutOverlay";
 import QuickOpen from "./components/QuickOpen";
+import BrowserHistoryDialog from "./components/BrowserHistoryDialog";
 import CaptureOverlay from "./components/CaptureOverlay";
 import CommandOverlay from "./components/ai/CommandOverlay";
 import UndoBar from "./components/ai/UndoBar";
@@ -120,6 +121,7 @@ function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [quickOpenQuery, setQuickOpenQuery] = useState("");
+  const [browserHistoryOpen, setBrowserHistoryOpen] = useState(false);
   const settingsReturnRef = useRef<Scene>("workspace");
 
   // Init config loading + theme on mount
@@ -642,6 +644,14 @@ function App() {
     setQuickOpenOpen(false);
     openBrowserTabDeduped();
   }, []);
+  const handleQuickOpenHistory = useCallback(() => {
+    setQuickOpenOpen(false);
+    setBrowserHistoryOpen(true);
+  }, []);
+  const handleBrowserHistoryClose = useCallback(
+    () => setBrowserHistoryOpen(false),
+    [],
+  );
 
   // macOS 原生菜单（Cmd+=/-/0）拦截键盘，由 Rust 侧菜单项转发为 preview-scale 事件
   useEffect(() => {
@@ -837,6 +847,7 @@ function App() {
           "open-file",
           "new-file",
           "new-browser-tab",
+          "open-browser-history",
           "open-settings",
           "open-grid",
           "toggle-ai-overlay",
@@ -908,6 +919,12 @@ function App() {
         case "new-browser-tab":
           e.preventDefault();
           openBrowserTabDeduped();
+          return;
+
+        case "open-browser-history":
+          e.preventDefault();
+          setQuickOpenOpen(false);
+          setBrowserHistoryOpen(true);
           return;
 
         case "closeTab":
@@ -1471,6 +1488,11 @@ function App() {
         onOpenGrid={handleQuickOpenGrid}
         onOpenSettings={handleQuickOpenSettings}
         onOpenBrowser={handleQuickOpenBrowser}
+        onOpenHistory={handleQuickOpenHistory}
+      />
+      <BrowserHistoryDialog
+        open={browserHistoryOpen}
+        onClose={handleBrowserHistoryClose}
       />
     </div>
   );

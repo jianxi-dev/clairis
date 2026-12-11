@@ -16,6 +16,9 @@ use commands::browser_cmd::{
     browser_navigate, browser_open, browser_open_external, browser_reload, browser_set_bounds,
     browser_show,
 };
+use commands::browser_history::{
+    browser_history_clear, browser_history_list, browser_history_remove,
+};
 use commands::config_cmd::{
     delete_api_key, get_api_key, list_config_snapshots, list_extensions, list_system_fonts,
     load_config, restore_config_snapshot, restore_surface_snapshot, save_config, set_api_key,
@@ -418,6 +421,9 @@ pub fn run() {
             browser_show,
             browser_close,
             browser_clear_site_data,
+            browser_history_list,
+            browser_history_remove,
+            browser_history_clear,
             run_agent_turn,
         ])
         .run(tauri::generate_context!())

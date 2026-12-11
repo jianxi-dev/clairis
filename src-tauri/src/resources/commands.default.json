@@ -368,6 +368,12 @@
       "scope": "global"
     },
     {
+      "id": "open-browser-history",
+      "label": "全局历史",
+      "icon": "clock",
+      "scope": "global"
+    },
+    {
       "id": "filter-type",
       "label": "类型过滤",
       "icon": "search",

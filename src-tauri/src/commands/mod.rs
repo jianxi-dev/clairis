@@ -1,5 +1,6 @@
 pub mod ai_agent_cmd;
 pub mod browser_cmd;
+pub mod browser_history;
 pub mod capture;
 pub mod config_cmd;
 pub mod directory;

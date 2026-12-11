@@ -1355,9 +1355,9 @@ pub fn materialize(spec: &SurfaceSpec, base: &Path) -> Vec<Value> {
 
 /// 默认层版本：内嵌默认有实质变更时 +1；启动迁移据此把过期物化文件重建。
 // v5: keybindings 默认面新增 file-new-browser-tab（⌘⌥T，browser-in-tab）。
-// bump 后 refresh_stale_defaults 会把旧物化面（63 条）快照并重建为 64 条；
-// 不 bump 则用户配置目录旧面永不刷新，新快捷键静默失效。
-const DEFAULTS_LAYER_VERSION: u32 = 5;
+// v6: keybindings 默认面新增 global-browser-history（⌘Y，browser-history-session
+//     BR-8 全局历史对话框）。
+const DEFAULTS_LAYER_VERSION: u32 = 6;
 const DEFAULTS_VERSION_MARKER: &str = ".defaults-version";
 
 fn defaults_layer_marker(base: &Path) -> PathBuf {
@@ -5225,7 +5225,7 @@ mod tests {
     #[test]
     fn keybindings_内嵌默认_条数与SHORTCUTS一致且全部可解析() {
         let items = embedded_defaults_json(keybindings_spec());
-        assert_eq!(items.len(), 63, "默认键位与 SHORTCUTS 逐条一致");
+        assert_eq!(items.len(), 65, "默认键位与 SHORTCUTS 逐条一致");
         for entry in &items {
             assert!(
                 validate_keybinding_item(entry).is_some(),
@@ -5335,7 +5335,7 @@ mod tests {
             r#"{"items":[{"id":"global-quick-open","label":"测试打开"}]}"#,
         );
         let loaded = load_surface(keybindings_spec(), base);
-        assert_eq!(loaded.items.len(), 63, "未列出的默认项必须保留");
+        assert_eq!(loaded.items.len(), 65, "未列出的默认项必须保留");
         let find = |id: &str| {
             loaded
                 .items
@@ -5373,7 +5373,7 @@ mod tests {
         materialize(keybindings_spec(), base);
         write_keybindings_user(base, r#"{"items":[{"id":"nope","label":"未知"}]}"#);
         let loaded = load_surface(keybindings_spec(), base);
-        assert_eq!(loaded.items.len(), 63);
+        assert_eq!(loaded.items.len(), 65);
         assert!(
             loaded
                 .warnings

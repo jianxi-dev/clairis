@@ -163,6 +163,19 @@
       "remappable": true
     },
     {
+      "id": "global-browser-history",
+      "keys": {
+        "global": "⌘Y"
+      },
+      "command": "open-browser-history",
+      "kind": "chord",
+      "family": "global",
+      "label": "全局历史",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
       "id": "type-filter-markdown",
       "keys": {
         "global": "⌥1"

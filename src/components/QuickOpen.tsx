@@ -25,6 +25,7 @@ export interface QuickOpenProps {
   onOpenGrid: () => void;
   onOpenSettings: () => void;
   onOpenBrowser?: () => void;
+  onOpenHistory?: () => void;
 }
 
 const GROUPS: Array<{ kind: QuickItem["kind"]; label: string }> = [
@@ -78,6 +79,7 @@ export default function QuickOpen({
   onOpenGrid,
   onOpenSettings,
   onOpenBrowser,
+  onOpenHistory,
 }: QuickOpenProps) {
   const tabs = useStore((s) => s.tabs);
   const recentFiles = useStore((s) => s.recentFiles);
@@ -108,8 +110,15 @@ export default function QuickOpen({
         icon: "globe" as IconName,
         run: () => onOpenBrowser?.(),
       },
+      {
+        key: "cmd:history",
+        label: "全局历史",
+        hint: "⌘Y",
+        icon: "clock" as IconName,
+        run: () => onOpenHistory?.(),
+      },
     ],
-    [onOpenGrid, onOpenSettings, onOpenBrowser],
+    [onOpenGrid, onOpenSettings, onOpenBrowser, onOpenHistory],
   );
 
   const items = useMemo(

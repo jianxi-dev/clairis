@@ -1474,6 +1474,26 @@ function mockInvoke(cmd, args) {
     window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
     return null;
   }
+  // ── 全局访问历史（browser-history-session 票 2）mock ────────
+  // 内存数组驱动 list/remove/clear；record 在 Rust 侧，mock 不模拟。
+  if (cmd === "browser_history_list") {
+    window.__biaoyue_history__ = window.__biaoyue_history__ || [
+      { url: "https://example.com/a", title: "A 页", visitedAt: "2026-12-12T10:00:00Z" },
+      { url: "https://example.com/b", title: "", visitedAt: "2026-12-12T11:00:00Z" },
+    ];
+    return window.__biaoyue_history__;
+  }
+  if (cmd === "browser_history_remove") {
+    const history = window.__biaoyue_history__ || [];
+    window.__biaoyue_history__ = history.filter(
+      (item) => !(item.url === (args || {}).url && item.visitedAt === (args || {}).visitedAt),
+    );
+    return null;
+  }
+  if (cmd === "browser_history_clear") {
+    window.__biaoyue_history__ = [];
+    return null;
+  }
   if (responses[cmd]) return responses[cmd];
   console.warn("[TauriMock] unknown command:", cmd);
   return null;

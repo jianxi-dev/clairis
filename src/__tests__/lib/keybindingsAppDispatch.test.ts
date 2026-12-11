@@ -90,9 +90,9 @@ describe("回落集构建", () => {
 });
 
 describe("buildAppBindingMap", () => {
-  it("64 条默认 JSON 构建成功、无告警，含三条锚点映射", () => {
+  it("65 条默认 JSON 构建成功、无告警，含三条锚点映射", () => {
     const items = defaultSpecs();
-    expect(items).toHaveLength(64);
+    expect(items).toHaveLength(65);
     const { map, warnings } = buildAppBindingMap(items);
     expect(warnings).toEqual([]);
     expect(map).not.toBeNull();

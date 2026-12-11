@@ -32,6 +32,7 @@ export const APP_FALLBACK_COMMANDS: Record<string, string> = {
   "global-doc-property-toggle": "toggle-property-bar",
   "global-shortcuts": "toggle-shortcuts",
   "global-escape": "dismiss-layer",
+  "global-browser-history": "open-browser-history",
   "type-filter-markdown": "filter-type",
   "type-filter-html": "filter-type",
   "type-filter-text": "filter-type",

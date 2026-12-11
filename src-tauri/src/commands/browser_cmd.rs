@@ -12,6 +12,8 @@ use tauri::{AppHandle, Emitter, Manager, Webview, Wry};
 
 use crate::errors::AppError;
 
+use super::browser_history;
+
 /// 单页签自建导航栈（后退 / 当前 / 前进）。wry/tauri 无原生 goBack/canGoBack
 /// API（eval("history.back()") 拿不到栈态且会话恢复后引擎栈为空），故自建：
 /// 后退/前进 = 栈重放 browser_navigate。已知限制：重放丢 SPA 页内状态
@@ -186,6 +188,7 @@ pub fn browser_open(
                 if let Some(state) = registry().lock().unwrap().get_mut(&tab_page) {
                     state.nav.record(final_url.as_str());
                 }
+                browser_history::record(&app_page, final_url.as_str());
             }
         }
         // 真机取证探针（仅 dev 构建）：页面加载完成把落地 URL 路径、WebGL
@@ -211,6 +214,9 @@ pub fn browser_open(
         #[cfg(debug_assertions)]
         eprintln!("[browser] title tab={tab_title} title={title:?}");
         let url = _webview.url().map(|u| u.to_string()).unwrap_or_default();
+        if !url.is_empty() {
+            browser_history::update_title(&app_title, &url, &title);
+        }
         emit_state_for(&app_title, &tab_title, url, title, false);
     })
     .on_new_window(move |url, _features| {
@@ -423,7 +429,9 @@ pub fn browser_close(tab_id: String) -> Result<(), AppError> {
 /// 2026-12-12）：清掉坏 UA 时期种下的指纹 cookie 验证假设。未接入任何
 /// 常规 UI 入口；前端仅 dev 构建经地址栏魔法词触发。
 #[tauri::command]
-pub fn browser_clear_site_data() -> Result<(), AppError> {
+pub fn browser_clear_site_data(app: AppHandle) -> Result<(), AppError> {
+    // 诊断入口连带清访问历史：语义为「回到干净状态」。
+    browser_history::clear(&app);
     let reg = registry().lock().unwrap();
     for (tab_id, state) in reg.iter() {
         state
