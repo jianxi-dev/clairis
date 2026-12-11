@@ -197,14 +197,16 @@ export function createCapsuleToolbar(
     if (activePanelCloser === closePanel) activePanelCloser = null;
   };
 
-  /** 面板锚定：按钮矩形相对胶囊根，夹在视口内（顶层行向下展开，底层行向上展开）。 */
+  /** 面板锚定：按钮矩形相对胶囊根，夹在视口内（面板垂直中心 = 按钮中心）。 */
   const placePanel = (panel: HTMLElement, btn: HTMLButtonElement): void => {
     const rootRect = root.getBoundingClientRect();
     const btnRect = btn.getBoundingClientRect();
     const width = panel.offsetWidth || 0;
     const height = panel.offsetHeight || 0;
     let left = btnRect.left - rootRect.left;
-    let top = btnRect.bottom - rootRect.top + 4;
+    // 垂直居中（#2364）：面板中心 = 按钮中心。面板比按钮高时居中会越出按钮上下
+    // 缘，此时贴按钮下缘 / 上缘展开，避免盖住相邻行。
+    let top = btnRect.top + btnRect.height / 2 - height / 2 - rootRect.top;
     if (
       top + height > window.innerHeight - GAP &&
       btnRect.top - rootRect.top - height - GAP > 0
