@@ -104,19 +104,20 @@ test("控制条顺序：上下集夹住播放键，截图→画中画", async ({
 });
 
 /**
- * #1859（supersede #1230）：独立视频页签是 standalone 上下文，控制条仍提供
- * 「全屏」按钮（点击进网页全屏），但「满页面宽度」档仍 embedded-only。
+ * #1859（supersede #1230）：独立视频页签是 standalone 上下文，控制条提供
+ * 「全屏」按钮（点击进网页全屏）。
+ * #2455 后「满页面宽度」档改由独立页签保留（内嵌态隐藏），本用例同步断言其存在。
  * 快捷键不变：F 仍可进出网页全屏并联动窗口全屏。
  */
-test("[#1859] 独立视频页签有全屏按钮、无宽度档，点击进全屏", async ({
+test("[#1859] 独立视频页签有全屏与宽度档，点击进全屏", async ({
   page,
 }) => {
   await openMedia(page, "/Users/test/clip.mp4");
   await installFullscreenSpy(page);
 
-  // 宽度档仍 embedded-only：独立页签节点数严格为 0
-  await expect(page.locator(".art-control[data-name='width']")).toHaveCount(0);
-  // 全屏按钮恢复：独立页签存在且唯一
+  // #2455：宽度档改由独立页签保留（内嵌态隐藏）
+  await expect(page.locator(".art-control[data-name='width']")).toHaveCount(1);
+  // 全屏按钮：独立页签存在且唯一
   const fullscreen = page.locator(".art-control[data-name='fullscreen']");
   await expect(fullscreen).toHaveCount(1);
 
@@ -850,4 +851,116 @@ test("[#2453] 独立视频页签控制条不默认隐藏", async ({ page }) => {
       { timeout: 3000 },
     )
     .toBeGreaterThan(0);
+});
+
+// #2455：MD 内嵌视频控制条隐藏「全屏 / 满页面宽度 / 上一集下一集（左右箭头组）」，
+// 独立视频页签保留这些按钮。断言真实 DOM 节点数（QG-4），不断言元素存在。
+test("[#2455] 内嵌态隐藏全屏/满宽/左右箭头，独立页签保留", async ({
+  page,
+}) => {
+  const evidenceDir = path.resolve(process.cwd(), ".artifacts/2455");
+  mkdirSync(evidenceDir, { recursive: true });
+  const shot = async (name: string): Promise<void> => {
+    await page.screenshot({ path: path.join(evidenceDir, name) });
+  };
+
+  // ── 态 1：内嵌态默认隐藏（控制条收起，#2453 交互不变） ──
+  await openEmbeddedDoc(page);
+  const embedded = page.locator("[data-media-pane] .art-video-player").first();
+  await embedded.waitFor({ timeout: 10000 });
+  await expect
+    .poll(() => embeddedBottomOpacity(page), { timeout: 5000 })
+    .toBe(0);
+  await shot("01-embedded-default-hidden.png");
+
+  // ── 态 2：内嵌态滑入显示后，四个按钮节点数均为 0 ──
+  const ebox = (await embedded.boundingBox())!;
+  await page.mouse.move(ebox.x + ebox.width / 2, ebox.y + ebox.height / 2);
+  await expect
+    .poll(() => embeddedBottomOpacity(page), { timeout: 3000 })
+    .toBe(1);
+  await expect(
+    embedded.locator(".art-control[data-name='fullscreen']"),
+  ).toHaveCount(0);
+  await expect(
+    embedded.locator(".art-control[data-name='width']"),
+  ).toHaveCount(0);
+  await expect(
+    embedded.locator(".art-control[data-name='prev']"),
+  ).toHaveCount(0);
+  await expect(
+    embedded.locator(".art-control[data-name='next']"),
+  ).toHaveCount(0);
+  // 保留项仍在：倍速 / 字幕 / 旋转 / 播放列表 / 画面 / 循环 / 截图 / 画中画 / 时间戳笔记 / 快捷键
+  for (const name of [
+    "rate",
+    "subtitle",
+    "rotate",
+    "playlist",
+    "visual",
+    "loop",
+    "screenshot",
+    "pip",
+    "note",
+    "hints",
+  ]) {
+    await expect(embedded.locator(`.art-control[data-name='${name}']`)).toHaveCount(
+      1,
+    );
+  }
+  await shot("02-embedded-hover-no-fullscreen-width-arrows.png");
+
+  // ── 态 3：切到独立视频页签，四个按钮均恢复 ──
+  await openMedia(page, "/Users/test/clip.mp4");
+  const independent = page.locator(".art-video-player").first();
+  await independent.waitFor({ timeout: 10000 });
+  await expect(
+    independent.locator(".art-control[data-name='fullscreen']"),
+  ).toHaveCount(1);
+  await expect(
+    independent.locator(".art-control[data-name='width']"),
+  ).toHaveCount(1);
+  await expect(
+    independent.locator(".art-control[data-name='prev']"),
+  ).toHaveCount(1);
+  await expect(
+    independent.locator(".art-control[data-name='next']"),
+  ).toHaveCount(1);
+  await shot("03-independent-keeps-fullscreen-width-arrows.png");
+
+  // ── 态 4：切回内嵌文档，按钮集各自保持、无残留 ──
+  // 先关掉独立视频页签，避免其媒体面板仍在 DOM 中干扰内嵌面板定位。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    const st = w.__biaoyue_store__.getState();
+    const entry = Object.entries(st.tabs).find(
+      ([, t]: [string, any]) => t.path === "/Users/test/clip.mp4",
+    );
+    if (entry) st.closeTab(entry[0]);
+  });
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_openFile__(
+      "/tmp/2455/doc.md",
+      "![clip](assets/clip.mp4)\n",
+      "doc.md",
+    );
+    w.__biaoyue_store__.getState().setEditorMode("preview");
+  });
+  await page.locator(".preview-content").waitFor({ timeout: 10000 });
+  const embedded2 = page.locator("[data-media-pane] .art-video-player").first();
+  await embedded2.waitFor({ timeout: 10000 });
+  await expect(
+    embedded2.locator(".art-control[data-name='fullscreen']"),
+  ).toHaveCount(0);
+  await expect(
+    embedded2.locator(".art-control[data-name='width']"),
+  ).toHaveCount(0);
+  await expect(
+    embedded2.locator(".art-control[data-name='prev']"),
+  ).toHaveCount(0);
+  await expect(
+    embedded2.locator(".art-control[data-name='next']"),
+  ).toHaveCount(0);
+  await shot("04-switch-back-embedded-still-hidden.png");
 });

@@ -133,10 +133,11 @@ describe("FloatingPreview 媒体真实渲染", () => {
     render(<FloatingPreview onOpenPath={async () => {}} />);
     await act(async () => {});
     // #1863：悬浮窗视频统一挂 VideoPlayer（ArtPlayer）embedded 分支
+    // #2455 后宽度档内嵌态隐藏，改用播放列表控件作挂载代理
     const media = document.querySelector('[data-testid="preview-media"]');
     expect(media).not.toBeNull();
     expect(
-      media!.querySelector(".art-control[data-name='width']"),
+      media!.querySelector(".art-control[data-name='playlist']"),
     ).not.toBeNull();
     const video = media!.querySelector("video");
     expect(video).not.toBeNull();

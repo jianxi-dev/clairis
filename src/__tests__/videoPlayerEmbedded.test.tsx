@@ -28,23 +28,30 @@ async function renderPlayer(embedded?: boolean) {
   return view;
 }
 
-describe("VideoPlayer 控件显隐：全屏全上下文可用，宽度档仅 embedded（#1859）", () => {
-  it("默认（未传 embedded）注册全屏、不注册宽度档", async () => {
+describe("VideoPlayer 控件显隐：#2455 内嵌态裁剪 / 独立页签保留", () => {
+  it("默认（未传 embedded）注册全屏与宽度档", async () => {
     const { container } = await renderPlayer();
     expect(container.querySelector("[data-name='fullscreen']")).not.toBeNull();
-    expect(container.querySelector("[data-name='width']")).toBeNull();
+    expect(container.querySelector("[data-name='width']")).not.toBeNull();
   });
 
-  it("embedded=false 显式传入同样注册全屏、不注册宽度档", async () => {
+  it("embedded=false 显式传入同样注册全屏与宽度档", async () => {
     const { container } = await renderPlayer(false);
     expect(container.querySelector("[data-name='fullscreen']")).not.toBeNull();
-    expect(container.querySelector("[data-name='width']")).toBeNull();
+    expect(container.querySelector("[data-name='width']")).not.toBeNull();
   });
 
-  it("embedded=true 注册宽度与全屏控件", async () => {
+  it("embedded=true 隐藏全屏、宽度档、上一集与下一集", async () => {
     const { container } = await renderPlayer(true);
-    expect(container.querySelector("[data-name='width']")).not.toBeNull();
-    expect(container.querySelector("[data-name='fullscreen']")).not.toBeNull();
+    expect(container.querySelector("[data-name='fullscreen']")).toBeNull();
+    expect(container.querySelector("[data-name='width']")).toBeNull();
+    expect(container.querySelector("[data-name='prev']")).toBeNull();
+    expect(container.querySelector("[data-name='next']")).toBeNull();
+    // 保留项仍在
+    expect(container.querySelector("[data-name='rate']")).not.toBeNull();
+    expect(container.querySelector("[data-name='subtitle']")).not.toBeNull();
+    expect(container.querySelector("[data-name='rotate']")).not.toBeNull();
+    expect(container.querySelector("[data-name='playlist']")).not.toBeNull();
   });
 
   it("独立页签点击全屏控件进入网页全屏态", async () => {
@@ -62,8 +69,8 @@ describe("VideoPlayer 控件显隐：全屏全上下文可用，宽度档仅 emb
     });
   });
 
-  it("embedded=true 宽度档菜单恰好两档", async () => {
-    const { container } = await renderPlayer(true);
+  it("独立页签宽度档菜单恰好两档", async () => {
+    const { container } = await renderPlayer(false);
     fireEvent.click(container.querySelector("[data-name='width']")!);
     const items = container.querySelectorAll(".width-menu-item");
     expect(items).toHaveLength(2);
