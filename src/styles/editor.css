@@ -876,6 +876,7 @@ body {
  * 的 `> ` 行复用正文引用外观（左竖线 + 底色）。 */
 .cm-content .cm-quote {
   padding-inline: 1em;
+  border-inline-start: var(--quote-border-w) solid var(--reader-accent);
   color: var(--app-text-2);
   background: var(--reader-accent-soft);
 }
