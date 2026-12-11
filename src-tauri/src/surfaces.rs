@@ -1354,7 +1354,10 @@ pub fn materialize(spec: &SurfaceSpec, base: &Path) -> Vec<Value> {
 }
 
 /// 默认层版本：内嵌默认有实质变更时 +1；启动迁移据此把过期物化文件重建。
-const DEFAULTS_LAYER_VERSION: u32 = 4;
+// v5: keybindings 默认面新增 file-new-browser-tab（⌘⌥T，browser-in-tab）。
+// bump 后 refresh_stale_defaults 会把旧物化面（63 条）快照并重建为 64 条；
+// 不 bump 则用户配置目录旧面永不刷新，新快捷键静默失效。
+const DEFAULTS_LAYER_VERSION: u32 = 5;
 const DEFAULTS_VERSION_MARKER: &str = ".defaults-version";
 
 fn defaults_layer_marker(base: &Path) -> PathBuf {

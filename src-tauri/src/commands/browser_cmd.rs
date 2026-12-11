@@ -128,7 +128,7 @@ pub fn browser_open(
     #[cfg(target_os = "macos")]
     let builder = {
         let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
-        tracing::info!(target: "browser", tab = %tab_id, url = %target, ua = %ua, "browser_open with custom UA");
+        eprintln!("[browser] browser_open tab={tab_id} url={target} ua={ua}");
         builder.user_agent(ua)
     };
 
