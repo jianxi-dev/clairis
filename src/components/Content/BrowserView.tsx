@@ -12,6 +12,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -25,11 +26,13 @@ import {
   closeBrowser,
   ensureBrowser,
   hideBrowser,
+  matchHistorySuggestions,
   navigateBrowser,
   parseAddress,
   searchUrl,
   showBrowser,
   syncBounds,
+  type BrowserHistoryEntry,
 } from "../../lib/browserHost";
 import { isTauriEnv } from "../../utils/tauri";
 import Icon from "../Icon";
@@ -148,6 +151,42 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     };
   }, [pushBounds]);
 
+  // 地址栏历史建议（BR-9）：聚焦时拉一次全局历史，输入实时过滤；
+  // 行 0 是「Enter 将执行的动作」提示，↓ 从行 0 进入历史建议。
+  const [history, setHistory] = useState<BrowserHistoryEntry[]>([]);
+  const [historyDismissed, setHistoryDismissed] = useState(false);
+  const [sugIndex, setSugIndex] = useState<number | null>(null);
+  const [addressFocused, setAddressFocused] = useState(false);
+  const suggestions = useMemo(
+    () => matchHistorySuggestions(address, history),
+    [address, history],
+  );
+  const showSuggestions =
+    addressFocused && !historyDismissed && suggestions.length > 0;
+  const defaultActionLabel = useMemo(() => {
+    const parsed = parseAddress(address.trim());
+    return parsed.kind === "url"
+      ? `打开 ${parsed.url}`
+      : `搜索 “${parsed.query}”`;
+  }, [address]);
+  const loadHistory = useCallback(() => {
+    if (!isTauriEnv()) return;
+    invoke<BrowserHistoryEntry[]>("browser_history_list")
+      .then((list) => setHistory([...list].reverse()))
+      .catch((e) => console.error("[browser] history load failed", e));
+  }, []);
+  const pickSuggestion = useCallback(
+    (entry: BrowserHistoryEntry) => {
+      void navigateBrowser(tabId, entry.url).catch((err) =>
+        console.error("[browser] navigate failed", err),
+      );
+      setSugIndex(null);
+      setHistoryDismissed(true);
+      addressInputRef.current?.blur();
+    },
+    [tabId],
+  );
+
   const onNavigate = useCallback(
     (e: FormEvent) => {
       e.preventDefault();
@@ -173,11 +212,15 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       const parsed = parseAddress(address);
       const url = parsed.kind === "url" ? parsed.url : searchUrl(parsed.query);
       if (!url.trim()) return;
-      void navigateBrowser(tabId, url).catch((err) =>
+      // 建议选中时 Enter 取选中项而非默认动作（行 0 语义，见 suggestions 提示行）
+      const picked = sugIndex !== null ? suggestions[sugIndex] : undefined;
+      void navigateBrowser(tabId, picked?.url ?? url).catch((err) =>
         console.error("[browser] navigate failed", err),
       );
+      setSugIndex(null);
+      setHistoryDismissed(true);
     },
-    [address, tabId],
+    [address, tabId, sugIndex, suggestions],
   );
 
   const state = tab?.browserState;
@@ -220,19 +263,92 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         >
           <Icon name="refresh" size={18} />
         </button>
-        <form onSubmit={onNavigate} className="flex-1 min-w-0 ml-1">
+        <form onSubmit={onNavigate} className="flex-1 min-w-0 ml-1 relative">
           <div className="flex items-center gap-1 px-2 h-6 rounded-md border border-[var(--app-border)] bg-[var(--app-sunken)]">
             <Icon name="globe" size={14} />
             <input
               ref={addressInputRef}
               data-testid="browser-address"
               value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => {
+                setAddress(e.target.value);
+                setSugIndex(null);
+                setHistoryDismissed(false);
+              }}
+              onFocus={(e) => {
+                e.currentTarget.select();
+                setAddressFocused(true);
+                setHistoryDismissed(false);
+                loadHistory();
+              }}
+              onBlur={() => setAddressFocused(false)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  if (suggestions.length === 0) return;
+                  e.preventDefault();
+                  setSugIndex((i) =>
+                    i === null ? 0 : Math.min(i + 1, suggestions.length - 1),
+                  );
+                } else if (e.key === "ArrowUp") {
+                  if (sugIndex === null) return;
+                  e.preventDefault();
+                  setSugIndex((i) =>
+                    i === null || i <= 0 ? null : i - 1,
+                  );
+                } else if (e.key === "Escape") {
+                  if (showSuggestions) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setHistoryDismissed(true);
+                    setSugIndex(null);
+                  }
+                }
+              }}
               placeholder="输入网址或搜索"
               className="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-[var(--app-text)]"
             />
           </div>
+          {showSuggestions && (
+            <div
+              data-testid="browser-address-suggestions"
+              className="absolute left-0 right-0 top-full mt-1 z-20 overflow-hidden rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] shadow-lg"
+              onMouseDown={(e) => e.preventDefault()}
+            >
+              {/* 行 0：Enter 默认动作提示（↓ 进入历史建议） */}
+              <div
+                data-testid="browser-address-suggestion-default"
+                data-active={sugIndex === null ? "true" : "false"}
+                className={`flex items-center gap-2 px-2 py-1 text-[12px] text-[var(--app-text-2)] ${
+                  sugIndex === null ? "bg-[var(--app-accent-soft)]" : ""
+                }`}
+              >
+                <Icon name="search" size={14} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{defaultActionLabel}</span>
+                <span className="shrink-0 text-[11px] text-[var(--app-text-3)]">Enter</span>
+              </div>
+              {suggestions.map((entry, i) => (
+                <div
+                  key={`${entry.url}\u0000${entry.visitedAt}`}
+                  data-testid="browser-address-suggestion"
+                  data-active={sugIndex === i ? "true" : "false"}
+                  onClick={() => pickSuggestion(entry)}
+                  className={`flex items-center gap-2 px-2 py-1 text-[12px] cursor-pointer ${
+                    sugIndex === i
+                      ? "bg-[var(--app-accent-soft)] text-[var(--app-text)]"
+                      : "text-[var(--app-text-2)]"
+                  }`}
+                >
+                  <Icon name="clock" size={14} className="shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">
+                    {entry.title || entry.url}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-[var(--app-text-3)]">
+                    {entry.title ? entry.url : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </form>
         <button
           type="button"

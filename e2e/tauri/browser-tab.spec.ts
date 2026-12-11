@@ -160,3 +160,34 @@ test("切换走浏览器页签触发 hide，关闭触发 browser_close", async (
     )
     .toBe(true);
 });
+
+test("地址栏历史建议：匹配 mock 历史、↓ 选择、Enter 导航选中项", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  const address = page.getByTestId("browser-address");
+  await address.click();
+  await address.fill("example.com");
+  await expect(page.getByTestId("browser-address-suggestions")).toBeVisible();
+  // 行 0 默认动作 + 2 条 mock 历史匹配
+  await expect(page.getByTestId("browser-address-suggestion-default")).toContainText("打开");
+  const suggestions = page.getByTestId("browser-address-suggestion");
+  await expect(suggestions).toHaveCount(2);
+  // ↓ 一次：行 0 → 第 1 条建议（mock 最新在前 = example.com/b）
+  await address.press("ArrowDown");
+  await expect(suggestions.nth(0)).toHaveAttribute("data-active", "true");
+  // Enter 导航选中项
+  await address.press("Enter");
+  await expect
+    .poll(async () => {
+      const nav = (await calls(page))
+        .filter((c) => c.cmd === "browser_navigate")
+        .pop();
+      return nav?.args.url;
+    })
+    .toBe("https://example.com/b");
+  // Escape 关闭建议层（换查询串确保触发 change 复位 dismissed）
+  await address.fill("example");
+  await expect(page.getByTestId("browser-address-suggestions")).toBeVisible();
+  await address.press("Escape");
+  await expect(page.getByTestId("browser-address-suggestions")).not.toBeVisible();
+});

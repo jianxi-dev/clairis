@@ -163,3 +163,35 @@ export function parseAddress(input: string): { kind: "url"; url: string } | { ki
 export function searchUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query)}`;
 }
+
+/** 全局历史条目（与 Rust BrowserHistoryEntry 对齐）。 */
+export interface BrowserHistoryEntry {
+  url: string;
+  title: string;
+  visitedAt: string;
+}
+
+/**
+ * 地址栏历史建议（BR-9，纯函数）：按输入对 URL 与标题做大小写不敏感子串
+ * 匹配，去重（同 URL 只留最新），最多 `limit` 条；保持传入序（最新在前）。
+ */
+export function matchHistorySuggestions(
+  query: string,
+  entries: readonly BrowserHistoryEntry[],
+  limit = 8,
+): BrowserHistoryEntry[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  const seen = new Set<string>();
+  const out: BrowserHistoryEntry[] = [];
+  for (const entry of entries) {
+    if (out.length >= limit) break;
+    if (seen.has(entry.url)) continue;
+    const haystack = `${entry.url}\u0000${entry.title}`.toLowerCase();
+    if (haystack.includes(needle)) {
+      seen.add(entry.url);
+      out.push(entry);
+    }
+  }
+  return out;
+}

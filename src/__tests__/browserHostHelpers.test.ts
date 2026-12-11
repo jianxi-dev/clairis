@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { parseAddress, searchUrl } from "../lib/browserHost";
+import {
+  matchHistorySuggestions,
+  parseAddress,
+  searchUrl,
+} from "../lib/browserHost";
 
 describe("browser address helpers", () => {
   it("recognizes http(s) URLs", () => {
@@ -41,5 +45,41 @@ describe("browser address helpers", () => {
 
   it("searchUrl encodes query", () => {
     expect(searchUrl("a b")).toContain("q=a%20b");
+  });
+});
+
+describe("matchHistorySuggestions（BR-9 地址栏历史建议）", () => {
+  const entries = [
+    { url: "https://example.com/a", title: "A 页", visitedAt: "t3" },
+    { url: "https://example.com/b", title: "", visitedAt: "t2" },
+    { url: "https://other.org/x", title: "其它", visitedAt: "t1" },
+  ];
+
+  it("按 URL 与标题大小写不敏感匹配，保持传入序（最新在前）", () => {
+    const out = matchHistorySuggestions("EXAMPLE", entries);
+    expect(out.map((e) => e.url)).toEqual([
+      "https://example.com/a",
+      "https://example.com/b",
+    ]);
+    const byTitle = matchHistorySuggestions("其它", entries);
+    expect(byTitle.map((e) => e.url)).toEqual(["https://other.org/x"]);
+  });
+
+  it("空查询返回空数组", () => {
+    expect(matchHistorySuggestions("", entries)).toEqual([]);
+    expect(matchHistorySuggestions("   ", entries)).toEqual([]);
+  });
+
+  it("同 URL 去重只留一条，且受 limit 截断", () => {
+    const dupes = [
+      { url: "https://d.com", title: "新", visitedAt: "t2" },
+      { url: "https://d.com", title: "旧", visitedAt: "t1" },
+      { url: "https://d.com/2", title: "", visitedAt: "t0" },
+    ];
+    const out = matchHistorySuggestions("d.com", dupes);
+    expect(out).toHaveLength(2);
+    expect(out[0].title).toBe("新");
+    const capped = matchHistorySuggestions("e", entries, 1);
+    expect(capped).toHaveLength(1);
   });
 });
