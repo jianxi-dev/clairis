@@ -33,7 +33,10 @@ function markSlotMounted(slot: HTMLElement): void {
  * 注册容器（embedded=true，#1863）。占位自身留在 DOM 里供 MediaPlayerHost
  * 内嵌分支定位（`data-media-slot` = 所属格 id）。
  */
-export function hydratePreviewMediaSlots(root: HTMLElement): void {
+export function hydratePreviewMediaSlots(
+  root: HTMLElement,
+  onResizeHandle?: (el: HTMLElement) => void,
+): void {
   root
     .querySelectorAll<HTMLElement>(".preview-media-slot[data-media-src]")
     .forEach((slot) => {
@@ -49,6 +52,7 @@ export function hydratePreviewMediaSlots(root: HTMLElement): void {
           filePath={source.filePath}
           fileKind="video"
           embedded
+          onResizeHandle={onResizeHandle}
         />,
       );
     });

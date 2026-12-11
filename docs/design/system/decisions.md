@@ -158,3 +158,4 @@ ledger: append-only
 | 日期面板 v3（#2293） | — | 修订部件 | 面板宽改为内容宽（日历 7 列 + 4px 间距 + 76px 滚轮 + 20px 内距，不再固定 300px）；滚轮高 = 7×cell + 66px，底缘与 footer 按钮底缘齐；footer 内嵌日历列，「清除」左缘对齐首列、「今天」右缘对齐末列；删除底部提示；来源 doc-property-feedback-1208 / #2293 |
 | 胶囊滑出与圆角（#2297） | — | 修订部件 | 标签/多选关闭按钮默认 width/margin 0、opacity 0，hover/focus 展开 14px 并撑开胶囊；标签/多选/单选胶囊与 picker 圆角改 `--radius-8`；picker 高度收至 1px 内距 + line-height 1.2；来源 doc-property-feedback-1208 / #2297 |
 | 移除 fieldCheckbox 图标（#2292） | — | 删除部件 | 复选框类型已取消，`fieldCheckbox` 图标无消费方；从 ICONS / icons.default.json / tauri mock 同步删除；文件和媒体改用 `attachment`；来源 doc-property-feedback-1208 / #2292 |
+| 预览态内嵌视频宽度拖拽手柄（#2456） | 媒体播放器 | 新增部件 | 预览态 `.preview-media-slot` 右侧出 10×10 主色圆形把手（`ew-resize`），几何/配色与编辑态 `.cm-image-handle[data-handle="e"]` 逐字一致（`right:-5px`、`--app-accent`、`--app-surface` 描边）；挂在 slot 层（z-index 41）以压住播放器覆盖层（z-index 40）；拖拽写回既有 `{width=…}`，不新增视觉档 | editor-surface-feedback-1211 / #2456 |

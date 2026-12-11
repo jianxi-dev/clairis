@@ -307,13 +307,13 @@
       }
     },
     "src/styles/reader.css": {
-      "total": 65,
+      "total": 69,
       "byClass": {
-        "spacing": 1,
+        "spacing": 2,
         "radius": 2,
-        "size": 12,
+        "size": 14,
         "border": 3,
-        "other": 47
+        "other": 48
       }
     },
     "src/styles/search-float.css": {

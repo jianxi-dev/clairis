@@ -134,10 +134,9 @@ export const MAX_IMAGE_HEIGHT = MAX_IMAGE_WIDTH;
 /** 裁剪矩形单边最小值（原图像素）。 */
 export const MIN_CROP_SIZE = 8;
 
-function clampWidth(value: number): number {
+export function clampWidth(value: number): number {
   return Math.max(MIN_IMAGE_WIDTH, Math.min(value, MAX_IMAGE_WIDTH));
 }
-
 function clampHeight(value: number): number {
   return Math.max(MIN_IMAGE_HEIGHT, Math.min(value, MAX_IMAGE_HEIGHT));
 }
@@ -474,8 +473,30 @@ export function writeImageAttributes(
   attrs: ImageAttributes,
 ): boolean {
   const text = view.state.doc.toString();
+  const changes = buildImageAttributeEdit(text, from, attrs);
+  if (changes === null) return false;
+  if (changes.length > 0) {
+    pinViewScrollers(view, () =>
+      view.dispatch({ changes, scrollIntoView: false }),
+    );
+  }
+  return true;
+}
+
+/**
+ * 求「把 `from` 处引用的属性块改成 `attrs`」的变更集。
+ *
+ * `writeImageAttributes`（CM6 视图路径）与 `applyMediaWidthToText`（纯文本
+ * 路径，预览态无视图）共用：旧 `<!--w=N-->` 注释惰性迁移、属性块定位逐字
+ * 同构，抽出一处避免控制流复制。返回 null 表示 `from` 不是可写引用。
+ */
+function buildImageAttributeEdit(
+  text: string,
+  from: number,
+  attrs: ImageAttributes,
+): Array<{ from: number; to: number; insert: string }> | null {
   const ref = scanImageReference(text, from);
-  if (!ref) return false;
+  if (!ref) return null;
   const serialized = serializeImageAttributes(attrs);
   const afterAttrs = ref.attrEnd ?? ref.end;
   const commentEnd = imageWidthCommentEnd(text, afterAttrs);
@@ -491,12 +512,7 @@ export function writeImageAttributes(
       changes.push({ from: ref.end, to, insert: serialized });
     }
   }
-  if (changes.length > 0) {
-    pinViewScrollers(view, () =>
-      view.dispatch({ changes, scrollIntoView: false }),
-    );
-  }
-  return true;
+  return changes;
 }
 
 /**
@@ -510,8 +526,25 @@ export function applyImageSize(
   height: number | null,
 ): boolean {
   const text = view.state.doc.toString();
+  const attrs = imageAttributesForWidth(text, from, width);
+  if (attrs === null) return false;
+  if (height !== null) attrs.height = Math.round(clampHeight(height));
+  return writeImageAttributes(view, from, attrs);
+}
+
+/**
+ * 读 `from` 处引用的现有属性，把宽度设为 `width`（null 表示不变）。
+ *
+ * `applyImageSize`（视图路径）与 `applyMediaWidthToText`（纯文本路径）共用：
+ * 旧 `<!--w=N-->` 注释惰性读取、align / crop / title 保留逐字同构。
+ */
+function imageAttributesForWidth(
+  text: string,
+  from: number,
+  width: number | null,
+): ImageAttributes | null {
   const ref = scanImageReference(text, from);
-  if (!ref) return false;
+  if (!ref) return null;
   const attrs: ImageAttributes =
     ref.attrText !== null
       ? parseImageAttributes(ref.attrText)
@@ -521,8 +554,7 @@ export function applyImageSize(
     if (legacy !== null) attrs.width = legacy;
   }
   if (width !== null) attrs.width = Math.round(clampWidth(width));
-  if (height !== null) attrs.height = Math.round(clampHeight(height));
-  return writeImageAttributes(view, from, attrs);
+  return attrs;
 }
 
 /** 只改宽度的便捷包装（保留旧导出）。 */
@@ -532,6 +564,34 @@ export function applyImageWidth(
   width: number,
 ): boolean {
   return applyImageSize(view, from, width, null);
+}
+
+/**
+ * 把 `width` 写进 `text` 中起点为 `from` 的媒体引用，返回新全文。
+ *
+ * 与 `applyImageSize` 同一套解析 / 序列化（`scanImageReference` +
+ * `parseImageAttributes` + `serializeImageAttributes`），不另起一套 `{width}`
+ * 解析。供**拿不到 EditorView** 的调用方使用：预览态（PreviewView）在格内是
+ * 只读渲染，没有 CM6 视图，拖拽写回经 store 落文档时用本函数求目标全文，
+ * 再由调用方写回（`updateTabContent`）。
+ *
+ * 返回 null 表示 `from` 处不是可写的媒体引用（无引用 / 无路径）。
+ */
+export function applyMediaWidthToText(
+  text: string,
+  from: number,
+  width: number,
+): string | null {
+  const attrs = imageAttributesForWidth(text, from, width);
+  if (attrs === null) return null;
+  const changes = buildImageAttributeEdit(text, from, attrs);
+  if (changes === null) return null;
+  let out = text;
+  // 变更按 from 降序应用，避免前面的插入让后面的偏移失效。
+  for (const change of [...changes].sort((a, b) => b.from - a.from)) {
+    out = out.slice(0, change.from) + change.insert + out.slice(change.to);
+  }
+  return out;
 }
 
 /** 引号壳里的转义：只处理反斜杠与双引号（写入恒用双引号壳）。 */
@@ -1535,7 +1595,14 @@ class MediaWidget extends WidgetType {
       const width = widthAt(dx, dy);
       const view = EditorView.findFromDOM(container);
       if (!view) return;
-      applyImageSize(view, this._from, Math.round(width), null);
+      // 同图片：写回位置用 DOM 上的实时偏移，避免复用 DOM 时写到旧位置（#1456）。
+      const liveFrom = Number(container.dataset.mediaFrom);
+      applyImageSize(
+        view,
+        Number.isFinite(liveFrom) ? liveFrom : this._from,
+        Math.round(width),
+        null,
+      );
     };
 
     window.addEventListener("mousemove", onMove);

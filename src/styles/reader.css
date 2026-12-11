@@ -1163,6 +1163,23 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   margin-inline: auto;
   border-radius: var(--media-radius);
   background: #000;
+  position: relative;
+}
+
+/* #2456：预览态内嵌视频宽度拖拽手柄（写回 {width=…}，与编辑态同语法）。 */
+.preview-content .preview-media-resize-handle {
+  position: absolute;
+  top: 50%;
+  right: -5px;
+  transform: translateY(-50%);
+  width: 10px;
+  height: 10px;
+  border: none;
+  border-radius: 50%;
+  background: var(--app-accent);
+  box-shadow: 0 0 0 1px var(--app-surface);
+  cursor: ew-resize;
+  z-index: 41;
 }
 
 .preview-content audio {

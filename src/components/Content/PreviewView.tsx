@@ -21,7 +21,14 @@ import {
 import {
   resolveDocMediaHref,
   resolveRelativeToDoc,
+  mediaUrlToPath,
 } from "../../lib/mediaUrl";
+import {
+  clampWidth,
+  findFencedRanges,
+  isInsideRange,
+  scanImageReference,
+} from "../../editors/decorations/image";
 import { anchorFromGrid, clampPreviewSize } from "../../lib/previewAnchor";
 import {
   isCapabilityEnabled,
@@ -56,6 +63,11 @@ interface PreviewViewProps {
   fileKind?: FileKind;
   filePath?: string | null;
   leading?: React.ReactNode;
+  /**
+   * 预览态内联媒体（视频）拖拽写回 `{width=…}` 的落文档回调（#2456）。
+   * 缺省时预览态不出拖拽手柄（浮窗 / 独立页签等无文档上下文场景）。
+   */
+  onMediaResize?: (from: number, width: number) => void;
 }
 
 const PLAIN_TEXT_KINDS: FileKind[] = [
@@ -126,6 +138,7 @@ export default function PreviewView({
   fileKind = "markdown",
   filePath = null,
   leading,
+  onMediaResize,
 }: PreviewViewProps) {
   const headingColors = useEditorStore((s) => s.headingColors);
   const headingFonts = useEditorStore((s) => s.config.headingFonts);
@@ -258,6 +271,7 @@ export default function PreviewView({
       typeVars={typeVars}
       leading={leading}
       filePath={filePath}
+      onMediaResize={onMediaResize}
     />
   );
 }
@@ -490,6 +504,101 @@ async function hydratePreviewEmbeds(
   }
 }
 
+/** 拖拽阈值：位移 < 3px 视为点击，不写文档（与编辑态 beginResize 同口径）。 */
+const PREVIEW_MEDIA_DRAG_THRESHOLD = 3;
+
+/**
+ * 预览态内嵌视频拖拽改宽（#2456）。
+ *
+ * 预览态是只读渲染，没有 EditorView——写回经 `onWrite(from, width)` 交回宿主
+ * （ContentArea），由宿主用同一套解析 / 序列化（`applyMediaWidthToText`）落
+ * 文档。占位 `.preview-media-slot` 带 `data-media-src`（media:// URL），据它
+ * 反查文档里的媒体引用起点：URL → 绝对路径 → 引用路径 → `scanImageReference`。
+ *
+ * 手柄渲染在 React 管理的占位内（`MediaPreviewRegistrar` 的 `onResizeHandle`），
+ * 否则 React 首次提交会清除直接挂到 slot 上的子节点。
+ */
+function makePreviewMediaResizeHandler(
+  content: string,
+  docPath: string | null,
+  onWrite: (from: number, width: number) => void,
+): (el: HTMLElement) => void {
+  return (el) => {
+    // onResizeHandle 收到的是 React 管理的内层占位 div；媒体源在祖先
+    // `.preview-media-slot` 上，手柄也挂到那一层（z-index 才压得住播放器覆盖层）。
+    const slot = (el.closest(".preview-media-slot") as HTMLElement) ?? el;
+    if (slot.dataset.resizeHandle === "true") return;
+    slot.dataset.resizeHandle = "true";
+    const handle = document.createElement("span");
+    handle.className = "preview-media-resize-handle";
+    handle.dataset.handle = "e";
+    handle.title = "拖动调整视频大小";
+    slot.appendChild(handle);
+
+    handle.addEventListener("mousedown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startW = slot.getBoundingClientRect().width;
+      if (startW <= 0) return;
+      const originalWidth = slot.style.width;
+      const from = mediaSlotDocFrom(slot, content, docPath);
+      if (from === null) return;
+
+      const onMove = (move: MouseEvent): void => {
+        const width = clampWidth(startW + move.clientX - startX);
+        slot.style.width = `${Math.round(width)}px`;
+      };
+      const onUp = (up: MouseEvent): void => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        slot.style.width = originalWidth;
+        const dx = up.clientX - startX;
+        const dy = up.clientY - startY;
+        // 与编辑态 beginResize 同口径：位移 < 3px 视为点击，不写文档。
+        if (Math.hypot(dx, dy) < PREVIEW_MEDIA_DRAG_THRESHOLD) return;
+        onWrite(from, clampWidth(startW + dx));
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+  };
+}
+
+/**
+ * 由占位的 `data-media-src`（media:// URL）反查它在 `content` 里的引用起点。
+ *
+ * URL → 绝对路径（`mediaUrlToPath`）→ 逐引用比对解析后的目标路径。解析不出
+ * （远程链接 / 非 Tauri）返回 null，手柄不写回。
+ */
+function mediaSlotDocFrom(
+  slot: HTMLElement,
+  content: string,
+  docPath: string | null,
+): number | null {
+  const src = slot.dataset.mediaSrc ?? "";
+  const absolute = mediaUrlToPath(src);
+  if (!absolute || !docPath) return null;
+  const fenced = findFencedRanges(content);
+  let pos = 0;
+  while (pos < content.length) {
+    const idx = content.indexOf("![", pos);
+    if (idx < 0) break;
+    const ref = scanImageReference(content, idx);
+    if (!ref) {
+      pos = idx + 2;
+      continue;
+    }
+    pos = ref.attrEnd ?? ref.end;
+    if (isInsideRange(idx, fenced)) continue;
+    const resolved = resolveRelativeToDoc(ref.path, docPath);
+    if (resolved === absolute) return ref.start;
+  }
+  return null;
+}
+
 function ZoomablePreview({
   html,
   content = "",
@@ -497,6 +606,7 @@ function ZoomablePreview({
   typeVars,
   leading,
   filePath,
+  onMediaResize,
 }: {
   html: string | null;
   content?: string;
@@ -504,6 +614,7 @@ function ZoomablePreview({
   typeVars: React.CSSProperties;
   leading?: React.ReactNode;
   filePath?: string | null;
+  onMediaResize?: (from: number, width: number) => void;
 }) {
   const { zoom, onWheel, resetZoom, bindGesture } = usePreviewZoom();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -527,8 +638,15 @@ function ZoomablePreview({
     decoratePreviewHeadings(el);
     wireVideoFirstFrames(el);
     void hydratePreviewEmbeds(el, filePath ?? null);
-    hydratePreviewMediaSlots(el);
-  }, [html, filePath]);
+    if (onMediaResize) {
+      hydratePreviewMediaSlots(
+        el,
+        makePreviewMediaResizeHandler(content, filePath ?? null, onMediaResize),
+      );
+    } else {
+      hydratePreviewMediaSlots(el);
+    }
+  }, [html, filePath, content, onMediaResize]);
 
   // 预览表格复用编辑态的内容列宽策略：按单元格文本估算并落 colgroup，
   // 与编辑态默认宽度一致，避免短列竖排、长列挤压。

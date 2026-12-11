@@ -19,19 +19,26 @@ export function MediaPreviewRegistrar({
   filePath,
   fileKind,
   embedded = false,
+  onResizeHandle,
 }: {
   filePath: string;
   fileKind: "video" | "audio";
   /** MD 内嵌视频 → embedded=true（#1863）；独立媒体页签 → false（#1859） */
   embedded?: boolean;
+  /** 预览态宽度拖拽手柄（#2456）：由宿主注入，渲染进 React 管理的占位内。 */
+  onResizeHandle?: (el: HTMLElement) => void;
 }) {
   const placeholderRef = useRef<HTMLDivElement | null>(null);
   // 占位节点重新挂载（页签被移到别的格）时自增，触发下面的 effect 重跑。
   const [mountEpoch, setMountEpoch] = useState(0);
-  const refCallback = useCallback((el: HTMLDivElement | null) => {
-    placeholderRef.current = el;
-    setMountEpoch((n) => n + 1);
-  }, []);
+  const refCallback = useCallback(
+    (el: HTMLDivElement | null) => {
+      placeholderRef.current = el;
+      setMountEpoch((n) => n + 1);
+      if (el && onResizeHandle) onResizeHandle(el);
+    },
+    [onResizeHandle],
+  );
 
   useEffect(() => {
     // effect 在 ref 挂载后运行，此刻读到正确的所属格；直接读 DOM 避免首帧

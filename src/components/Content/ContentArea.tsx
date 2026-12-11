@@ -48,6 +48,7 @@ import {
   scanImageReference,
   writeImageAttributes,
   writeImageTitle,
+  applyMediaWidthToText,
 } from "../../editors/decorations/image";
 import {
   closeImageCrop,
@@ -1373,6 +1374,18 @@ function ContentArea({
             content={tab.content}
             fileKind={tab.fileKind}
             filePath={tab.path}
+            onMediaResize={(from, width) => {
+              // 预览态编辑器视图是空的（未预热），写回走文本路径：先 flush
+              // 节流快照，再用与编辑态同一套解析 / 序列化求目标全文，经 store
+              // 落文档（切回编辑态时内容同步会把它灌进 CM6）。
+              if (!tab.id) return;
+              flushTabContent(tab.id);
+              const base =
+                useStore.getState().tabs[tab.id]?.content ?? tab.content;
+              const next = applyMediaWidthToText(base, from, Math.round(width));
+              if (next === null || next === base) return;
+              useStore.getState().updateTabContent(tab.id, next, "external");
+            }}
             leading={
               showPreviewPropertyBlock ? (
                 <div
