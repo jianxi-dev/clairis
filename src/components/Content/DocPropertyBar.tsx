@@ -3490,7 +3490,9 @@ export default function DocPropertyBar({
   const variant = useDocPropertyPanelStore((s) => s.variant);
   const tabTitle = useStore((s) => (docKey ? s.tabs[docKey]?.title : undefined));
   const collapsed = useDocPropertyPanelStore((s) => s.collapsed);
+  const fullyHidden = useDocPropertyPanelStore((s) => s.fullyHidden);
   const setCollapsed = useDocPropertyPanelStore((s) => s.setCollapsed);
+  const setFullyHidden = useDocPropertyPanelStore((s) => s.setFullyHidden);
   const setCollapsedManual = useDocPropertyPanelStore(
     (s) => s.setCollapsedManual,
   );
@@ -3628,6 +3630,8 @@ export default function DocPropertyBar({
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
   }, []);
+
+  const [hoverRevealed, setHoverRevealed] = useState(false);
 
   const handleCommitField = useCallback(
     (key: string, value: unknown) => {
@@ -3921,18 +3925,37 @@ export default function DocPropertyBar({
     () => allFields.filter((f) => !isManagedDateKey(f.key)),
     [allFields],
   );
-  // 可编辑用户字段数（#2360）：默认折叠判定只看这个计数——为 0（仅托管日期
-  // 或无字段）时默认折叠，≥1 时默认展开。
+  // 可编辑用户字段数：默认显隐判定只看这个计数——为 0（仅托管日期或无字段）
+  // 时默认完全隐藏，≥1 时默认展开。
   const userFieldCount = fields.length;
 
-  // 默认折叠策略（#2360）：无用户字段（仅托管日期 / 无字段）默认折叠，有用户
-  // 字段默认展开。仅在没有手动标记时生效；用户点倒三角后写标记，模式切换与
-  // 面板宿主重挂载都不覆盖（标记跨重挂载保留）。切文档（docKey 变）按新文档
-  // 字段数重新判定。
+  // 默认显隐策略（#2450，取代 #2360 的折叠标题行口径）：无用户字段（仅托管
+  // 日期 / 无字段）默认完全隐藏——不渲染折叠标题行、不渲染任何面板节点，鼠标
+  // 滑入面板区域才显示；有用户字段默认展开。仅在没有手动标记时生效；用户手动
+  // 展开 / 折叠后写标记，模式切换与面板宿主重挂载都不覆盖（标记跨重挂载保留）。
+  // 切文档（docKey 变）按新文档字段数重新判定。
   useEffect(() => {
-    if (hasManualCollapsedChoice()) return;
-    setCollapsed(userFieldCount === 0);
-  }, [userFieldCount, docKey, setCollapsed]);
+    if (userFieldCount > 0) {
+      setFullyHidden(false);
+      return;
+    }
+    // 手动展开 / 折叠标记存在时面板保持可见，仅按标记决定展开 / 折叠。
+    if (hasManualCollapsedChoice()) {
+      setFullyHidden(false);
+      return;
+    }
+    // 完全隐藏态与折叠态互斥：隐藏时面板要么不可见要么完整展开。
+    if (!fullyHidden) {
+      setFullyHidden(true);
+      setCollapsed(false);
+    }
+  }, [userFieldCount, docKey, fullyHidden, setCollapsed, setFullyHidden]);
+  // 手动展开 / 折叠写入标记后立即退出完全隐藏态：effect 要等下一次渲染才看到
+  // 标记，期间面板仍被哨兵取代（#2450 手动选择不被默认覆盖）。
+  const handleFoldToggle = useCallback(() => {
+    setFullyHidden(false);
+    setCollapsedManual(!collapsed);
+  }, [collapsed, setCollapsedManual, setFullyHidden]);
   const managedDates = useMemo(() => {
     const present = new Map(
       allFields.filter((f) => isManagedDateKey(f.key)).map((f) => [f.key, f]),
@@ -4478,9 +4501,12 @@ export default function DocPropertyBar({
 
   // 「添加字段」：内联选择区开关。展开时若处于折叠态先展开卡片（选择区在卡内）。
   const togglePalette = useCallback(() => {
-    if (!paletteOpen) setCollapsed(false);
+    if (!paletteOpen) {
+      setFullyHidden(false);
+      setCollapsed(false);
+    }
     setPaletteOpen((v) => !v);
-  }, [paletteOpen, setCollapsed]);
+  }, [paletteOpen, setCollapsed, setFullyHidden]);
 
   useEffect(() => {
     if (!paletteOpen) return;
@@ -4500,6 +4526,7 @@ export default function DocPropertyBar({
   useEffect(() => {
     if (!paletteRequest || paletteRequest.docKey !== docKey) return;
     if (!editable || hidden) return;
+    setFullyHidden(false);
     setCollapsed(false);
     setPaletteOpen(true);
     consumePaletteRequest(paletteRequest.seq);
@@ -4513,6 +4540,7 @@ export default function DocPropertyBar({
     hidden,
     collapsed,
     setCollapsed,
+    setFullyHidden,
     consumePaletteRequest,
   ]);
 
@@ -4655,6 +4683,20 @@ export default function DocPropertyBar({
 
   if (hidden) return null;
 
+  // #2450：完全隐藏态默认不渲染面板，只留一条与面板同位的透明 hover 哨兵；
+  // 鼠标滑入哨兵显示面板，移出恢复隐藏。哨兵与面板同宽同高占位，故显示前后
+  // 正文不跳动。手动展开 / 折叠写标记后不再进入本态（见上方默认显隐 effect）。
+  if (fullyHidden && !hoverRevealed) {
+    return (
+      <div
+        className="dpb-reveal-zone"
+        data-testid="dpb-reveal-zone"
+        aria-hidden="true"
+        onMouseEnter={() => setHoverRevealed(true)}
+      />
+    );
+  }
+
   // D8：预览态也渲染折叠控件（常显、可点击）；编辑态仍由 CSS 默认透明、
   // 标题行 hover/focus 显现。折叠只改展示，不写回内容。
   const foldTriangle = (
@@ -4665,7 +4707,7 @@ export default function DocPropertyBar({
       aria-expanded={!collapsed}
       aria-label={collapsed ? "展开" : "折叠"}
       title={collapsed ? "展开" : "折叠"}
-      onClick={() => setCollapsedManual(!collapsed)}
+      onClick={handleFoldToggle}
     >
       <Icon name="foldTriangle" size={14} className="dpb-fold-triangle-icon" />
     </button>
@@ -4728,6 +4770,9 @@ export default function DocPropertyBar({
         onClickCapture={onPanelClickCapture}
         onDoubleClickCapture={onPanelDoubleClickCapture}
         onMouseDownCapture={onPanelMouseDownCapture}
+        onMouseLeave={
+          fullyHidden ? () => setHoverRevealed(false) : undefined
+        }
       >
         <div className="dpb-b-head">
           {foldTriangle}
@@ -4864,6 +4909,7 @@ export default function DocPropertyBar({
       onClickCapture={onPanelClickCapture}
       onDoubleClickCapture={onPanelDoubleClickCapture}
       onMouseDownCapture={onPanelMouseDownCapture}
+      onMouseLeave={fullyHidden ? () => setHoverRevealed(false) : undefined}
     >
       <div className="dpb-a-line">
         {foldTriangle}

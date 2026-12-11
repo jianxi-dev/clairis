@@ -620,6 +620,16 @@
   transition: opacity 0.18s;
 }
 
+/* #2450 完全隐藏态的 hover 哨兵：与面板同宽同高占位（宽度对齐正文测量列），
+   透明、无边框，仅作为指针目标；鼠标滑入时面板在同一位置显示，正文不跳动。 */
+.dpb-reveal-zone {
+  width: 100%;
+  max-width: var(--type-measure, 1080px);
+  margin-inline: auto;
+  height: var(--dpb-reveal-height, 2.5em);
+  cursor: default;
+}
+
 .dpb-panel.dpb-collapsed:hover,
 .dpb-panel.dpb-collapsed:focus-within {
   opacity: 1;
