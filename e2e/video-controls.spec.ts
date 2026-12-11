@@ -689,3 +689,165 @@ test("[#905] 截图控件是 camera 图形，与播放角标 play 不同形", as
   expect(shotD.length, "截图图标缺形状").toBeGreaterThan(0);
   expect(shotD, "截图与播放复用了同一条 path").not.toBe(ICONS.play.d);
 });
+
+// #2453：MD 内嵌视频控制条默认隐藏，指针滑入显示、移出延时隐藏；
+// 独立视频页签保持既有显隐（不默认隐藏）。断言计算 opacity（QG-4），
+// 不断言元素存在。media:// 在 mock 浏览器无处理器，重写为内置 tiny.mp4。
+async function installRealVideoSrc(page: Page): Promise<void> {
+  await page.addInitScript((b64) => {
+    const DATA = `data:video/mp4;base64,${b64}`;
+    const proto = HTMLMediaElement.prototype as unknown as Record<
+      string,
+      unknown
+    >;
+    const desc = Object.getOwnPropertyDescriptor(proto, "src");
+    if (!desc?.get || !desc.set) return;
+    Object.defineProperty(proto, "src", {
+      configurable: true,
+      get: desc.get,
+      set(this: HTMLMediaElement, value: string) {
+        const next =
+          typeof value === "string" &&
+          (value.startsWith("media://") || value.startsWith("asset:"))
+            ? DATA
+            : value;
+        desc.set?.call(this, next);
+      },
+    });
+    const origSet = proto.setAttribute as (
+      this: Element,
+      name: string,
+      value: string,
+    ) => void;
+    proto.setAttribute = function (name: string, value: string) {
+      if (
+        name === "src" &&
+        typeof value === "string" &&
+        (value.startsWith("media://") || value.startsWith("asset:"))
+      ) {
+        value = DATA;
+      }
+      origSet.call(this, name, value);
+    } as typeof proto.setAttribute;
+  }, TINY_MP4);
+}
+
+async function openEmbeddedDoc(page: Page): Promise<void> {
+  await installRealVideoSrc(page);
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_openFile__(
+      "/tmp/2453/doc.md",
+      "![clip](assets/clip.mp4)\n",
+      "doc.md",
+    );
+    w.__biaoyue_store__.getState().setEditorMode("preview");
+  });
+  await page.locator(".preview-content").waitFor({ timeout: 10000 });
+  await page
+    .locator("[data-media-pane] .art-video-player")
+    .first()
+    .waitFor({ timeout: 10000 });
+}
+
+function embeddedBottomOpacity(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const el = document.querySelector(
+      "[data-media-pane] .art-video-player .art-bottom",
+    ) as HTMLElement | null;
+    return el ? Number(getComputedStyle(el).opacity) : -1;
+  });
+}
+
+test("[#2453] 内嵌视频控制条默认隐藏，滑入显示、移出延时隐藏", async ({
+  page,
+}) => {
+  const evidenceDir = path.resolve(process.cwd(), ".artifacts/2453");
+  mkdirSync(evidenceDir, { recursive: true });
+  const shot = async (name: string): Promise<void> => {
+    await page.screenshot({ path: path.join(evidenceDir, name) });
+  };
+
+  await openEmbeddedDoc(page);
+  const player = page.locator("[data-media-pane] .art-video-player").first();
+
+  // 默认隐藏：指针不在视频区域时控制条 opacity = 0
+  await expect
+    .poll(() => embeddedBottomOpacity(page), { timeout: 5000 })
+    .toBe(0);
+  await shot("01-embedded-default-hidden.png");
+
+  // 滑入显示：opacity 严格为 1
+  const box = (await player.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect
+    .poll(() => embeddedBottomOpacity(page), { timeout: 3000 })
+    .toBe(1);
+  await shot("02-embedded-hover-visible.png");
+
+  // 移出延时隐藏：回到 0，无残留常显
+  await page.mouse.move(80, 80);
+  await expect
+    .poll(() => embeddedBottomOpacity(page), { timeout: 3000 })
+    .toBe(0);
+  await shot("03-embedded-leave-hidden.png");
+
+  writeFileSync(
+    path.join(evidenceDir, "state-coverage.json"),
+    JSON.stringify(
+      {
+        states: [
+          {
+            state: "embedded-default-hidden",
+            screenshot: "01-embedded-default-hidden.png",
+            assertion: "passed",
+          },
+          {
+            state: "embedded-hover-visible",
+            screenshot: "02-embedded-hover-visible.png",
+            assertion: "passed",
+          },
+          {
+            state: "embedded-leave-hidden",
+            screenshot: "03-embedded-leave-hidden.png",
+            assertion: "passed",
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+  );
+});
+
+test("[#2453] 独立视频页签控制条不默认隐藏", async ({ page }) => {
+  await openMedia(page, "/Users/test/clip.mp4");
+  const player = page.locator(".art-video-player").first();
+  const box = (await player.boundingBox())!;
+  // 独立页签初始即显示（ArtPlayer 既有行为），指针移出后仍不默认隐藏
+  await page.mouse.move(80, 80);
+  const opacity = await page.evaluate(() => {
+    const el = document.querySelector(
+      ".art-video-player .art-bottom",
+    ) as HTMLElement | null;
+    return el ? Number(getComputedStyle(el).opacity) : -1;
+  });
+  expect(opacity).toBeGreaterThan(0);
+  // 滑入仍显示
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const el = document.querySelector(
+            ".art-video-player .art-bottom",
+          ) as HTMLElement | null;
+          return el ? Number(getComputedStyle(el).opacity) : -1;
+        }),
+      { timeout: 3000 },
+    )
+    .toBeGreaterThan(0);
+});

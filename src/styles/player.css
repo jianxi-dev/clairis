@@ -284,3 +284,14 @@
 .art-video-player.art-video-player.vp-thumb-show .art-progress-tip {
   display: none;
 }
+
+/* #2453：嵌入态控制条默认隐藏，hover 才显示。ArtPlayer 的
+   .art-hover / .art-control-show 会把 .art-bottom 顶到 opacity:1，嵌入态用
+   !important 反压：默认 0，仅 art-control-show（hover / 单击切换置位）为 1。
+   独立页签无 vp-embedded 类，保持 ArtPlayer 既有显隐。 */
+.art-video-player.vp-embedded .art-bottom {
+  opacity: 0 !important;
+}
+.art-video-player.vp-embedded.art-control-show .art-bottom {
+  opacity: 1 !important;
+}

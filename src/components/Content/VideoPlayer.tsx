@@ -1401,6 +1401,12 @@ export default function VideoPlayer({
     });
     artRef.current = art;
     setBrightnessHudHost(art.template.$player);
+    // #2453：嵌入态控制条默认隐藏（编辑态与预览态同）。ArtPlayer 初始 HTML 带
+    // art-control-show，canplay 还会再置一次；故 ready 时统一收起，显隐交给
+    // 下方 hover effect（pointer 进入显示 / 移出延时隐藏）与既有单击切换。
+    if (embeddedRef.current) {
+      art.template.$player.classList.add("vp-embedded");
+    }
     art.muted = isMediaMuted(filePath);
     if (pendingIndexRef.current >= 0) {
       const pending = pendingIndexRef.current;
@@ -1657,6 +1663,10 @@ export default function VideoPlayer({
       }
     };
     art.on("ready", () => {
+      if (embeddedRef.current) {
+        // canplay 已把 controls.show 置真（ArtPlayer 内置），嵌入态必须收回默认隐藏。
+        art.controls.show = false;
+      }
       try {
         const settings = JSON.parse(
           localStorage.getItem("artplayer_settings") ?? "{}",
@@ -2007,6 +2017,53 @@ export default function VideoPlayer({
         window.clearTimeout(clickTimer.current);
         clickTimer.current = null;
       }
+    };
+  }, []);
+
+  // #2453：嵌入态控制条 hover 显隐。ArtPlayer 的 art-hover / art-control-show
+  // 会在指针滑入时常显，嵌入态改为「默认隐藏、滑入显示、移出延时隐藏」。
+  // 用 document pointermove + 边界判定而非 $player 的 pointerenter：编辑态覆盖层
+  // 根 pointer-events:none，$player 收不到指针事件，只有文档级能覆盖两种模式。
+  useEffect(() => {
+    if (!embeddedRef.current) return;
+    const art = artRef.current;
+    const player = art?.template?.$player;
+    if (!art || !player) return;
+    let inside = false;
+    let hideTimer: number | null = null;
+    const show = () => {
+      if (hideTimer !== null) {
+        window.clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      art.controls.show = true;
+    };
+    const hide = () => {
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        hideTimer = null;
+        art.controls.show = false;
+      }, 250);
+    };
+    const onMove = (e: PointerEvent) => {
+      const r = player.getBoundingClientRect();
+      const isIn =
+        e.clientX >= r.left &&
+        e.clientX <= r.right &&
+        e.clientY >= r.top &&
+        e.clientY <= r.bottom;
+      if (isIn && !inside) {
+        inside = true;
+        show();
+      } else if (!isIn && inside) {
+        inside = false;
+        hide();
+      }
+    };
+    document.addEventListener("pointermove", onMove);
+    return () => {
+      document.removeEventListener("pointermove", onMove);
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
     };
   }, []);
 
