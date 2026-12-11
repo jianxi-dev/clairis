@@ -129,7 +129,7 @@ test("[#2256] 标注内嵌视频挂 ArtPlayer，原生 video 节点数 = 0", asy
   const player = page.locator("[data-media-pane] .art-video-player").first();
   await expect(player).toBeVisible({ timeout: 10000 });
   await expect(
-    page.locator("[data-media-pane] .art-control[data-name='width']"),
+    page.locator("[data-media-pane] .art-control[data-name='playlist']"),
   ).toHaveCount(1);
   // 正文流内不再有原生 video。
   await expect(page.locator(".cm-content video")).toHaveCount(0);
@@ -156,7 +156,7 @@ test("[#2256] 表格单元格内嵌视频挂 ArtPlayer，原生 video 节点数 
   await expect(player).toBeVisible({ timeout: 10000 });
   // A-2.2：ArtPlayer 控制条节点数 = 1。
   await expect(
-    page.locator("[data-media-pane] .art-control[data-name='width']"),
+    page.locator("[data-media-pane] .art-control[data-name='playlist']"),
   ).toHaveCount(1);
   await expect(page.locator(".cm-content video")).toHaveCount(0);
 
@@ -197,7 +197,7 @@ test("[#2256] 分栏内嵌视频挂 ArtPlayer，原生 video 节点数 = 0", asy
   await expect(player).toBeVisible({ timeout: 10000 });
   // A-2.2：ArtPlayer 控制条节点数 = 1。
   await expect(
-    page.locator("[data-media-pane] .art-control[data-name='width']"),
+    page.locator("[data-media-pane] .art-control[data-name='playlist']"),
   ).toHaveCount(1);
   await expect(page.locator(".cm-content video")).toHaveCount(0);
 });

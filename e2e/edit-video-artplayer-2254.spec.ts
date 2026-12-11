@@ -132,11 +132,11 @@ test("[#2254] 编辑态视频块挂 ArtPlayer 覆盖层，原生 video 节点数
   await expect(slot).toHaveAttribute("data-media-slot", /.+/);
   await expect(slot).toHaveAttribute("data-media-from", "0");
 
-  // ArtPlayer 覆盖层挂载（embedded 分支：宽度档控件存在）。
+  // ArtPlayer 覆盖层挂载（embedded 分支：播放列表控件存在；#2455 后宽度档内嵌态隐藏）。
   const player = page.locator("[data-media-pane] .art-video-player").first();
   await expect(player).toBeVisible({ timeout: 10000 });
   await expect(
-    page.locator("[data-media-pane] .art-control[data-name='width']"),
+    page.locator("[data-media-pane] .art-control[data-name='playlist']"),
   ).toHaveCount(1);
 
   // 正文流内不再有原生 <video>（第二套引擎）。

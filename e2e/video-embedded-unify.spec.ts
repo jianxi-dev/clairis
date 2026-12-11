@@ -8,8 +8,9 @@ import { mkdirSync } from "node:fs";
  * 悬浮窗显示当前源并在当前播放位置续播（不停留在捕获 url 的首帧）。
  *
  * 断言走真实行为：真实打开文档 / 真实唤出悬浮窗 / 真实读 <video>.src 与 currentTime。
- * embedded=true 的可观测代理：宽度档控件（`data-name='width'`）仅 embedded 注册，
- * 故「宽度档控件存在」= 「VideoPlayer 以 embedded=true 挂载」。
+ * embedded=true 的可观测代理：播放列表控件（`data-name='playlist'`）在 embedded
+ * 与独立页签均注册，故改用「正文流内无裸 <video>」+ 共享菜单控件证明统一挂载。
+ * #2455 后宽度档控件（`data-name='width'`）改由独立页签保留，内嵌态为 0。
  */
 
 const OUT = ".artifacts/1863";
@@ -139,10 +140,10 @@ test("[#1863] MD 内嵌视频挂 VideoPlayer 且 embedded=true", async ({ page }
   // 统一引擎：内嵌视频注册到常驻 VideoPlayer（ArtPlayer），不再有裸 <video>
   const player = page.locator("[data-media-pane] .art-video-player").first();
   await expect(player).toBeVisible({ timeout: 10000 });
-  // embedded=true 的可观测代理：宽度档控件仅 embedded 注册
+  // #2455：宽度档控件内嵌态隐藏（独立页签保留），故此处节点数为 0
   await expect(
     page.locator("[data-media-pane] .art-control[data-name='width']"),
-  ).toHaveCount(1);
+  ).toHaveCount(0);
   // 共享能力：播放列表 / 字幕 / 倍速菜单控件齐备
   await expect(
     page.locator("[data-media-pane] .art-control[data-name='playlist']"),
@@ -167,7 +168,8 @@ test("[#1837] 悬浮窗挂 VideoPlayer embedded=true 且显示当前源", async 
   const win = page.locator('[data-testid="floating-preview"]');
   const player = win.locator(".art-video-player");
   await expect(player).toHaveCount(1);
-  await expect(win.locator(".art-control[data-name='width']")).toHaveCount(1);
+  // #2455：悬浮窗同属 embedded 分支，宽度档控件隐藏
+  await expect(win.locator(".art-control[data-name='width']")).toHaveCount(0);
 
   // 显示当前源：悬浮窗标题栏的预览路径 = 当前文件
   expect(await win.getAttribute("data-preview-path")).toContain("clip.mp4");

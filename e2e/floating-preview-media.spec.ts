@@ -265,7 +265,9 @@ test("[#899][#1863] 视频浮层预览挂 VideoPlayer（embedded）", async ({
   await expect(media).toBeVisible();
   const player = media.locator(".art-video-player");
   await expect(player).toHaveCount(1);
-  await expect(media.locator(".art-control[data-name='width']")).toHaveCount(1);
+  await expect(
+    media.locator(".art-control[data-name='playlist']"),
+  ).toHaveCount(1);
   // 播放器内真实 <video> 已挂（mock 下 src 重写为可播放 data URL）
   const video = player.locator("video");
   await expect(video).toHaveCount(1);

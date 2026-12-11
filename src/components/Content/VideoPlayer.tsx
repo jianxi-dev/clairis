@@ -1181,32 +1181,37 @@ export default function VideoPlayer({
       // 右键画面不再弹菜单（#1862）：统一为空，右键改为切换播放/暂停。
       contextmenu: [],
       controls: [
-        {
-          name: "prev",
-          position: "left",
-          index: 5,
-          html: controlSvg("prev"),
-          tooltip: "上一集",
-          mounted: function ($control) {
-            $control.dataset.name = "prev";
-            this.proxy($control, "click", () => {
-              void playIndex(nextIndexByModeRef.current(-1));
-            });
-          },
-        },
-        {
-          name: "next",
-          position: "left",
-          index: 15,
-          html: controlSvg("next"),
-          tooltip: "下一集",
-          mounted: function ($control) {
-            $control.dataset.name = "next";
-            this.proxy($control, "click", () => {
-              void playIndex(nextIndexByModeRef.current(1));
-            });
-          },
-        },
+        // #2455：上一集 / 下一集（左右箭头组）仅独立视频页签提供，内嵌态隐藏。
+        ...(!embeddedRef.current
+          ? [
+              {
+                name: "prev",
+                position: "left",
+                index: 5,
+                html: controlSvg("prev"),
+                tooltip: "上一集",
+                mounted: function (this: Artplayer, $control: HTMLElement) {
+                  $control.dataset.name = "prev";
+                  this.proxy($control, "click", () => {
+                    void playIndex(nextIndexByModeRef.current(-1));
+                  });
+                },
+              },
+              {
+                name: "next",
+                position: "left",
+                index: 15,
+                html: controlSvg("next"),
+                tooltip: "下一集",
+                mounted: function (this: Artplayer, $control: HTMLElement) {
+                  $control.dataset.name = "next";
+                  this.proxy($control, "click", () => {
+                    void playIndex(nextIndexByModeRef.current(1));
+                  });
+                },
+              },
+            ]
+          : []),
         {
           name: "screenshot",
           position: "right",
@@ -1250,7 +1255,8 @@ export default function VideoPlayer({
             });
           },
         },
-        ...(embeddedRef.current
+        // #2455：宽度档（满页面宽度）内嵌态隐藏，改由独立视频页签保留。
+        ...(!embeddedRef.current
           ? [
               {
                 name: "width",
@@ -1365,21 +1371,26 @@ export default function VideoPlayer({
             this.proxy($control, "click", () => openNote());
           },
         },
-        {
-          name: "fullscreen",
-          position: "right",
-          index: 78,
-          html: controlSvg("fullscreen"),
-          tooltip: "全屏",
-          mounted: function (this: Artplayer, $control: HTMLElement) {
-            $control.dataset.name = "fullscreen";
-            this.proxy($control, "click", () => {
-              const player = artRef.current;
-              if (!player) return;
-              player.fullscreenWeb = !player.fullscreenWeb;
-            });
-          },
-        },
+        // #2455：全屏按钮内嵌态隐藏，独立视频页签保留。
+        ...(!embeddedRef.current
+          ? [
+              {
+                name: "fullscreen",
+                position: "right",
+                index: 78,
+                html: controlSvg("fullscreen"),
+                tooltip: "全屏",
+                mounted: function (this: Artplayer, $control: HTMLElement) {
+                  $control.dataset.name = "fullscreen";
+                  this.proxy($control, "click", () => {
+                    const player = artRef.current;
+                    if (!player) return;
+                    player.fullscreenWeb = !player.fullscreenWeb;
+                  });
+                },
+              },
+            ]
+          : []),
         {
           name: "hints",
           position: "right",

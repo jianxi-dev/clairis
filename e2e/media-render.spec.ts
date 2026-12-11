@@ -211,7 +211,7 @@ test("MD 嵌入视频渲染成 VideoPlayer 并可播放", async ({ page }) => {
   const player = page.locator("[data-media-pane] .art-video-player").first();
   await expect(player).toBeVisible({ timeout: 10000 });
   await expect(
-    page.locator("[data-media-pane] .art-control[data-name='width']"),
+    page.locator("[data-media-pane] .art-control[data-name='playlist']"),
   ).toHaveCount(1);
   // 占位保留原始 media:// src（#1863 注册源）
   const slot = page.locator(".preview-content [data-media-src]").first();

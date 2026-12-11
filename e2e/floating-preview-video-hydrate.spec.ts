@@ -124,10 +124,10 @@ test("[#2255] 悬浮窗内嵌 MD 视频挂 ArtPlayer（embedded）且占位残�
     '[data-testid="floating-preview"] .art-video-player',
   );
   await expect(player).toHaveCount(1, { timeout: 10000 });
-  // embedded=true 的可观测代理：宽度档控件仅 embedded 注册
+  // ArtPlayer 挂载代理：播放列表控件（#2455 后宽度档内嵌态隐藏）
   await expect(
     page.locator(
-      '[data-testid="floating-preview"] .art-control[data-name="width"]',
+      '[data-testid="floating-preview"] .art-control[data-name="playlist"]',
     ),
   ).toHaveCount(1);
   // 层级 2 可见性：播放器在浮层内真实占位（非 display:none / 零尺寸）
@@ -233,6 +233,6 @@ test("[#2255] 独立视频文件悬浮窗行为不变（仍挂 VideoPlayer）", 
   const win = page.locator('[data-testid="floating-preview"]');
   await win.locator(".art-video-player").waitFor({ timeout: 10000 });
   await expect(
-    win.locator(".art-control[data-name='width']"),
+    win.locator(".art-control[data-name='playlist']"),
   ).toHaveCount(1);
 });
