@@ -2371,13 +2371,13 @@ describe("DocPropertyBar 字段名录入（#2409）", () => {
     editorRefs.activeView = null;
   });
 
-  it("默认起宽 8em：空内容时内联宽度 = 8em", () => {
+  it("默认起宽 10em：空内容时内联宽度 = 10em", () => {
     const { container } = mountName();
     const input = openRename(container, "note");
-    expect(input.style.width).toBe("8em");
+    expect(input.style.width).toBe("10em");
   });
 
-  it("随内容增长且受既有最大宽约束：长名宽度 > 8em 且 ≤ 16em", () => {
+  it("随内容增长且受既有最大宽约束：长名宽度 > 10em 且 ≤ 16em", () => {
     const { container } = mountName();
     const input = openRename(container, "note");
     fireEvent.change(input, {
@@ -2386,7 +2386,7 @@ describe("DocPropertyBar 字段名录入（#2409）", () => {
     const width = input.style.width;
     expect(width).toMatch(/^[\d.]+em$/);
     const em = parseFloat(width);
-    expect(em).toBeGreaterThan(8);
+    expect(em).toBeGreaterThan(10);
     expect(em).toBeLessThanOrEqual(16);
   });
 
@@ -2408,11 +2408,11 @@ describe("DocPropertyBar 字段名录入（#2409）", () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it("清除后宽度回落到 8em 起宽", () => {
+  it("清除后宽度保持 10em 不缩窄", () => {
     const { container } = mountName();
     const input = openRename(container, "note");
     fireEvent.change(input, { target: { value: "很长的字段名".repeat(6) } });
-    expect(parseFloat(input.style.width)).toBeGreaterThan(8);
+    expect(parseFloat(input.style.width)).toBeGreaterThan(10);
 
     const clear = input.parentElement!.querySelector<HTMLButtonElement>(
       '[data-testid="dpb-name-clear"]',
@@ -2420,7 +2420,7 @@ describe("DocPropertyBar 字段名录入（#2409）", () => {
     fireEvent.mouseDown(clear);
     fireEvent.click(clear);
 
-    expect(input.style.width).toBe("8em");
+    expect(input.style.width).toBe("10em");
   });
 
   it("非编辑态（预览）不渲染清除钮", () => {
