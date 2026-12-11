@@ -1828,12 +1828,17 @@ export default function VideoPlayer({
     };
     // 旋转态外框按旋转后比例适配（#1844）：$player 用百分比按 letterbox 同法重算，
     // 并把 <video> 预置为外框的纵横互换尺寸——contain 后整盒恰好自然比例，
-    // 旋转 90° 即铺满外框；0°/180° 清掉预置并回 autoSize 原路。
+    // 旋转 90°/270° 即铺满外框。180° 画面倒置但比例不变（#2454）：$player 保持
+    // 自然比例、video 不互换，仅走同一条外框适配避免 autoSize 的黑边/错位；
+    // 0° 清掉预置并回 autoSize 原路。
     const applyRotatedFit = (): void => {
       const player = art.template.$player;
       const video = art.video;
       if (!video.videoWidth || !video.videoHeight) return;
-      const ratio = video.videoHeight / video.videoWidth;
+      const swap = frameRef.current.rotation % 180 !== 0;
+      const ratio = swap
+        ? video.videoHeight / video.videoWidth
+        : video.videoWidth / video.videoHeight;
       const { width: cw, height: ch } = container.getBoundingClientRect();
       if (cw / ch > ratio) {
         player.style.width = `${((ch * ratio) / cw) * 100}%`;
@@ -1845,12 +1850,20 @@ export default function VideoPlayer({
       const pr = player.getBoundingClientRect();
       if (pr.width > 0 && pr.height > 0) {
         video.style.position = "absolute";
-        video.style.width = `${((pr.height / pr.width) * 100).toFixed(4)}%`;
-        video.style.height = `${((pr.width / pr.height) * 100).toFixed(4)}%`;
         video.style.maxWidth = "none";
         video.style.maxHeight = "none";
-        video.style.left = "50%";
-        video.style.top = "50%";
+        if (swap) {
+          video.style.width = `${((pr.height / pr.width) * 100).toFixed(4)}%`;
+          video.style.height = `${((pr.width / pr.height) * 100).toFixed(4)}%`;
+          video.style.left = "50%";
+          video.style.top = "50%";
+        } else {
+          // 180°：比例不变，画面直接铺满外框，靠 rotate(180deg) 倒置（#2454）。
+          video.style.width = "100%";
+          video.style.height = "100%";
+          video.style.left = "0";
+          video.style.top = "0";
+        }
       }
     };
     const refitForRotation = (rotated: boolean): void => {
@@ -1883,7 +1896,7 @@ export default function VideoPlayer({
         fitRaf = 0;
         // 网页全屏下 $player 固定为视口 100%，autoSize 会把它压回 letterbox，按钮区落到 $player 外。
         if (!art.fullscreenWeb) {
-          if (frameRef.current.rotation % 180 !== 0) applyRotatedFit();
+          if (frameRef.current.rotation % 360 !== 0) applyRotatedFit();
           else art.autoSize();
         }
         applyCompact();
@@ -2324,10 +2337,12 @@ export default function VideoPlayer({
   useEffect(() => {
     const video = artRef.current?.video;
     if (!video) return;
-    // 旋转态元素已预置为纵横互换并居中，transform 前置 translate(-50%,-50%)
-    // 保持居中锚点，pan/zoom 语义不变（#1844）。
-    const rotated = frame.rotation % 180 !== 0;
-    const base = rotated
+    // 90°/270° 元素已预置为纵横互换并居中，transform 前置 translate(-50%,-50%)
+    // 保持居中锚点，pan/zoom 语义不变（#1844）。180° 画面倒置但比例不变
+    // （#2454）：外框走旋转适配但元素不互换、不偏移，故无需居中锚点。
+    const swapped = frame.rotation % 180 !== 0;
+    const rotated = frame.rotation % 360 !== 0;
+    const base = swapped
       ? `translate(-50%, -50%) translate(${frame.panX}px, ${frame.panY}px) rotate(${frame.rotation}deg)`
       : `translate(${frame.panX}px, ${frame.panY}px) rotate(${frame.rotation}deg)`;
     video.style.transform = `${base} scale(${frame.zoom})`;
