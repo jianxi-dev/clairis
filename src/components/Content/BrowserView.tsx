@@ -22,6 +22,7 @@ import { useStore, DEFAULT_BROWSER_URL } from "../../stores";
 import {
   boundsFromRect,
   browserHistory,
+  closeBrowser,
   ensureBrowser,
   hideBrowser,
   navigateBrowser,
@@ -97,19 +98,36 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   }, [tabId]);
 
   // 创建 / 显示 / 隐藏 + bounds 同步。
+  // 清理路径必须 hide：切到非浏览器页签时本组件整体卸载，原生子 webview
+  // 不随 DOM 移除，漏掉 hide 会一直浮在最上层盖住新页签（真机实测）。
+  // desiredRef 守卫在途的 open：卸载/切走后 resolve 的 open 只 hide 不 show。
+  const desiredRef = useRef(new Map<string, boolean>());
   useEffect(() => {
     const url = tab?.browserState?.url ?? tab?.path ?? "";
     if (!url) return;
     const el = placeholderRef.current;
     if (!el) return;
 
+    const desired = desiredRef.current;
+    desired.set(tabId, active);
     if (active) {
       void ensureBrowser(tabId, url, boundsFromRect(el.getBoundingClientRect()))
-        .then(() => showBrowser(tabId))
+        .then(() => {
+          if (desired.get(tabId)) void showBrowser(tabId);
+          else void hideBrowser(tabId);
+        })
         .catch((e) => console.error("[browser] open failed", e));
     } else {
       void hideBrowser(tabId);
     }
+    return () => {
+      // desiredRef 存的是与首次渲染同一实例的 Map；清理时读它取的是最新
+      // desired 状态（effect 只在事件后运行，不涉渲染期读取）。
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      const cleanupDesired = desiredRef.current;
+      cleanupDesired.delete(tabId);
+      void hideBrowser(tabId);
+    };
   }, [tabId, active]); // url 故意不进依赖：导航走 browser_navigate，不重建 webview
 
   // 占位区尺寸 / 窗口 resize 跟随。
@@ -129,6 +147,25 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const onNavigate = useCallback(
     (e: FormEvent) => {
       e.preventDefault();
+      // dev-only 诊断入口：地址栏输入 `biaoyue:clear-data` 清空子 webview
+      // 浏览数据（cookie/localStorage/缓存）后按当前网址重建。用于验证
+      // bilibili 服务端按 buvid 指纹标记客户端的假设（2026-12-12）。
+      if (import.meta.env.DEV && address.trim() === "biaoyue:clear-data") {
+        void (async () => {
+          await invoke("browser_clear_site_data");
+          await closeBrowser(tabId);
+          const el = placeholderRef.current;
+          const url = tab?.browserState?.url ?? tab?.path ?? DEFAULT_BROWSER_URL;
+          if (el) {
+            await ensureBrowser(
+              tabId,
+              url,
+              boundsFromRect(el.getBoundingClientRect()),
+            );
+          }
+        })().catch((err) => console.error("[browser] clear-data failed", err));
+        return;
+      }
       const parsed = parseAddress(address);
       const url = parsed.kind === "url" ? parsed.url : searchUrl(parsed.query);
       if (!url.trim()) return;

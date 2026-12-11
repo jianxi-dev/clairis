@@ -12,8 +12,9 @@ mod validation;
 
 use commands::ai_agent_cmd::run_agent_turn;
 use commands::browser_cmd::{
-    browser_back, browser_close, browser_forward, browser_hide, browser_navigate, browser_open,
-    browser_open_external, browser_reload, browser_set_bounds, browser_show,
+    browser_back, browser_clear_site_data, browser_close, browser_forward, browser_hide,
+    browser_navigate, browser_open, browser_open_external, browser_reload, browser_set_bounds,
+    browser_show,
 };
 use commands::config_cmd::{
     delete_api_key, get_api_key, list_config_snapshots, list_extensions, list_system_fonts,
@@ -293,6 +294,33 @@ pub fn run() {
                     })?;
             }
 
+            // ⌘⌥T 新建浏览器页签：带 ⌘ 的键走 AppKit performKeyEquivalent，
+            // 标准键绑定 toggleToolbarShown: 在网页收到 keydown 前把它吞掉
+            // （真机实测 2026-12-11：⌃⌥T 可达网页并正常触发，⌘⌥T 到不了）。
+            // 与 ⌘+=/-/0 同款方案：global_shortcut 系统层监听，主窗口聚焦时
+            // 转发给前端；不聚焦不转发，避免全局误触发。
+            let new_browser_tab = tauri_plugin_global_shortcut::Shortcut::new(
+                Some(Modifiers::META | Modifiers::ALT),
+                Code::KeyT,
+            );
+            app.global_shortcut()
+                .on_shortcut(new_browser_tab, move |app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        let focused = app
+                            .get_webview_window("main")
+                            .map(|w| w.is_focused().unwrap_or(false))
+                            .unwrap_or(false);
+                        // 真机取证探针（仅 dev）：每次按下都打日志。用于诊断
+                        // 「浏览器页签可见时 ⌘⌥T 失灵」——若失灵场景日志缺失，
+                        // 说明 handler 未触发；有日志无页签，则问题在转发下游。
+                        #[cfg(debug_assertions)]
+                        eprintln!("[shortcut] browser-new-tab focused={focused}");
+                        if focused {
+                            let _ = app.emit("browser-new-tab", ());
+                        }
+                    }
+                })?;
+
             // #2079 轮 10：窗口创建即铺层栈底色（默认纸色）——页面首次绘制
             // 前的间隙不再露出系统黑底；主题色由前端 applyTheme 经 command
             // 重铺（暖/暗色加载后覆盖此默认）。
@@ -389,6 +417,7 @@ pub fn run() {
             browser_hide,
             browser_show,
             browser_close,
+            browser_clear_site_data,
             run_agent_turn,
         ])
         .run(tauri::generate_context!())

@@ -93,6 +93,17 @@ pub fn browser_open(
     )
     .on_page_load(move |_webview, payload| {
         let loading = payload.event() == tauri::webview::PageLoadEvent::Started;
+        // 真机取证探针（仅 dev 构建）：页面加载完成把落地 URL 路径、WebGL
+        // 渲染器、MSE 支持、cookie 名单写进 document.title，经 title-changed
+        // 日志回传。只取 cookie 名不取值，避免日志泄露会话 token。
+        // 背景（2026-12-11）：UA 探针证实 JS 侧 UA 正确仍被 bilibili 服务端
+        // 拦截，Playwright WebKit 全组合放行 → 判定依据是第三类信号，据此取证。
+        #[cfg(debug_assertions)]
+        if !loading {
+            let _ = _webview.eval(
+                "(() => { let gl='nogl'; try { const c=document.createElement('canvas'); const g=c.getContext('webgl')||c.getContext('experimental-webgl'); if (g) { const d=g.getExtension('WEBGL_debug_renderer_info'); gl=d?String(g.getParameter(d.UNMASKED_RENDERER_WEBGL)):String(g.getParameter(g.RENDERER)); } } catch(e) { gl='err'; } document.title='DBG::'+location.host+location.pathname.slice(0,40)+' |GL::'+gl.slice(0,50)+' |MSE::'+(window.MediaSource?'y':'n')+' |CK::'+document.cookie.split(';').map(s=>s.trim().split('=')[0]).slice(0,15).join(','); })()",
+            );
+        }
         emit_state(
             &app_page,
             &tab_page,
@@ -102,6 +113,8 @@ pub fn browser_open(
         );
     })
     .on_document_title_changed(move |_webview, title| {
+        #[cfg(debug_assertions)]
+        eprintln!("[browser] title tab={tab_title} title={title:?}");
         let url = _webview.url().map(|u| u.to_string()).unwrap_or_default();
         emit_state(&app_title, &tab_title, url, title, false);
     })
@@ -121,13 +134,20 @@ pub fn browser_open(
     });
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
-    // 站点 UA 解析不到浏览器名就判「浏览器版本过低」（bilibili 实测）。伪装
-    // UA 的版本号会随时间过时——曾用 Version/17.6（2024 中）被 B 站拦截，
-    // 改跟当前大版本（2026-12：Safari 26.x，Apple 与 macOS 对齐版本号）。
-    // 引擎号 AppleWebKit/605.1.15 自 Safari 13 起恒定，无需更新。
+    // 站点 UA 解析不到浏览器名就判「浏览器版本过低」。伪装 Safari 26 后真机
+    // 探针证实 navigator.userAgent 已是正确字符串，但 bilibili 仍 302 到
+    // 「浏览器下载建议」拦截页（2026-12-11 真机取证：UA 正确仍被拦，判定在
+    // 服务端而非 UA 解析）。本地解耦实验证实服务端既不看请求头 UA 也不看
+    // JS 侧 UA；真机 DBG 探针显示 WebGL/MSE 正常，cookie 有坏 UA 时期种下的
+    // buvid3/buvid4/buvid_fp 指纹。换 Chrome 桌面 UA（WebKit 引擎实测首页
+    // 与视频页放行）+ `browser_clear_site_data` 清站点数据后放行（2026-12-12
+    // 真机确认）：根因为服务端按 buvid 指纹 cookie 记住「低版本客户端」标记，
+    // 跨会话有效，清 cookie 才解；UA 保持 Chrome 桌面形以免标记复发。
+    // 已知折衷：JS 侧报 Chrome 而引擎是 WebKit，个别站点特性检测可能错位，
+    // 遇到再按站点处理。版本号取实测通过组合（Chrome 131），不要凭空抬高。
     #[cfg(target_os = "macos")]
     let builder = {
-        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
         eprintln!("[browser] browser_open tab={tab_id} url={target} ua={ua}");
         builder.user_agent(ua)
     };
@@ -261,6 +281,24 @@ pub fn browser_close(tab_id: String) -> Result<(), AppError> {
             context: "browser_close".into(),
             message: format!("关闭失败：{e}"),
         })?;
+    }
+    Ok(())
+}
+
+/// 清空应用内所有子 webview 的浏览数据（cookie/localStorage/缓存）。
+/// 诊断用途（bilibili 服务端按 buvid 指纹标记客户端、跨会话反复拦截，
+/// 2026-12-12）：清掉坏 UA 时期种下的指纹 cookie 验证假设。未接入任何
+/// 常规 UI 入口；前端仅 dev 构建经地址栏魔法词触发。
+#[tauri::command]
+pub fn browser_clear_site_data() -> Result<(), AppError> {
+    let reg = registry().lock().unwrap();
+    for (tab_id, webview) in reg.iter() {
+        webview
+            .clear_all_browsing_data()
+            .map_err(|e| AppError::Validation {
+                context: "browser_clear_site_data".into(),
+                message: format!("清除页签 {tab_id} 浏览数据失败：{e}"),
+            })?;
     }
     Ok(())
 }

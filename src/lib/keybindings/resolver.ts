@@ -140,11 +140,20 @@ export function chordFromEvent(event: {
   if (event.shiftKey) modifiers += "⇧";
   // mac 的 Option+数字会给出符号键（Option+2 → `™`），但 code 恒为 Digit2；
   // 注册表按数字书写，取 code 的数字才能命中 ⌥1–9 / ⌘⌥1–9。
+  // Option+字母同理：真机 WKWebView 给替换字符（⌘⌥T → `†`），code 恒为 KeyT；
+  // 取 code 字母才能命中 ⌘⌥T 等键位（2026-12-11 真机：⌘⌥T 不触发即此因）。
   const digitCode =
     event.code !== undefined
       ? /^(?:Digit|Numpad)([0-9])$/.exec(event.code)
       : null;
-  const key = event.altKey && digitCode !== null ? digitCode[1] : event.key;
+  const letterCode =
+    event.code !== undefined ? /^Key([A-Z])$/.exec(event.code) : null;
+  const key =
+    event.altKey && digitCode !== null
+      ? digitCode[1]
+      : event.altKey && letterCode !== null
+        ? letterCode[1]
+        : event.key;
   const named = baseSymbol(namedKey(key), event.shiftKey);
   const body =
     named.length === 1 && /[a-z]/.test(named) ? named.toUpperCase() : named;

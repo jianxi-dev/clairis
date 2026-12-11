@@ -97,6 +97,19 @@ function isEditableTarget(target: EventTarget | null): boolean {
 /** 底边热区高度，与 editor.css 的 .status-hotzone 同源（设计系统 §3 `--space-16`）。 */
 const STATUS_HOTZONE_HEIGHT = 16;
 
+// ⌘⌥T 双路径触发去重：Rust global_shortcut 转发与网页 keydown 可能同拍到达
+// （一次按键建两个页签，真机实测）。400ms 内只建一个；⌃⌥T/QuickOpen 等其余
+// 入口共用，快速连按最多也只建一个。
+let lastBrowserTabAt = 0;
+function openBrowserTabDeduped(): string {
+  const now = Date.now();
+  if (now - lastBrowserTabAt < 400) {
+    return useStore.getState().activeTabId ?? "";
+  }
+  lastBrowserTabAt = now;
+  return useStore.getState().newBrowserTab();
+}
+
 function App() {
   const activeTabId = useStore((s) => s.activeTabId);
   const tabs = useStore((s) => s.tabs);
@@ -627,7 +640,7 @@ function App() {
   }, [openSettings]);
   const handleQuickOpenBrowser = useCallback(() => {
     setQuickOpenOpen(false);
-    useStore.getState().newBrowserTab();
+    openBrowserTabDeduped();
   }, []);
 
   // macOS 原生菜单（Cmd+=/-/0）拦截键盘，由 Rust 侧菜单项转发为 preview-scale 事件
@@ -643,6 +656,22 @@ function App() {
       unlisten?.();
     };
   }, [handleScaleDelta]);
+
+  // ⌘⌥T 由 Rust global_shortcut 聚焦时转发为 browser-new-tab 事件（浏览器页签
+  // 可见时原生子 webview 会挡住主 webview 的 keydown，Rust 路径是唯一可靠
+  // 入口）；⌃⌥T 仍走网页 keydown 正常触发。
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    listen("browser-new-tab", () => openBrowserTabDeduped())
+      .then((un) => {
+        unlisten = un;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   // browser 页签被移除（closeTab/关格/重置）时销毁对应原生子 webview。
   // store 保持纯，不感知 IPC；这里对账 tabs 里还存在的 browser tabId。
@@ -807,6 +836,7 @@ function App() {
           "quick-open",
           "open-file",
           "new-file",
+          "new-browser-tab",
           "open-settings",
           "open-grid",
           "toggle-ai-overlay",
@@ -877,7 +907,7 @@ function App() {
 
         case "new-browser-tab":
           e.preventDefault();
-          store.newBrowserTab();
+          openBrowserTabDeduped();
           return;
 
         case "closeTab":
