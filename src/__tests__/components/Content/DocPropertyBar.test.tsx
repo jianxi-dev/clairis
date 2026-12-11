@@ -2814,3 +2814,76 @@ describe("DocPropertyBar 三处悬浮提示取消（#2413）", () => {
     expect(value.getAttribute("title")).toBe("已开启");
   });
 });
+
+const PIERCE_DOC = `---
+title: 穿透复现
+note: 备注
+---
+
+# 正文
+`;
+
+describe("DocPropertyBar 点击穿透（#2414）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  /**
+   * 面板是 `.cm-content`（contenteditable）的子节点。点击面板空白 / 边缘时，
+   * 若面板根不拦截 mousedown，浏览器原生行为会把焦点与选区送进 contenteditable
+   * ——正文出现光标（用户看到的「闪」）。这里用 jsdom 复现：把面板挂进一个
+   * contenteditable 宿主，点空白处，断言焦点落进宿主（红）。
+   */
+  /**
+   * 面板在真实应用里是 `.cm-content`（contenteditable）的子节点。浏览器对
+   * contenteditable 子树的 mousedown 默认行为是把焦点与选区送进 contenteditable
+   * ——面板根只有 `preventDefault` 才能拦住。jsdom 不实现该原生焦点行为，故断言
+   * 「面板根的 mousedown 是否被拦截」这一直接成因。
+   */
+  it("点面板空白：面板根拦截 mousedown（不把焦点让给 contenteditable）", () => {
+    const { container } = render(
+      <DocPropertyBar content={PIERCE_DOC} mode="edit" docKey="tab-t2414" />,
+    );
+    const panel = container.querySelector('[data-testid="dpb-b"]')!;
+
+    const body = panel.querySelector(".dpb-b-body")!;
+    const ev = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+    });
+    body.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+  });
+
+  it("点字段名仍可进改名（拦截不误伤控件）", () => {
+    const { container } = render(
+      <DocPropertyBar content={PIERCE_DOC} mode="edit" docKey="tab-t2414b" />,
+    );
+    const label = container.querySelector(
+      '[data-key="note"] [data-testid="dpb-label"]',
+    )!;
+    fireEvent.click(label);
+    expect(
+      container.querySelector(
+        '[data-key="note"] [data-testid="dpb-rename-input"]',
+      ),
+    ).not.toBeNull();
+  });
+
+  it("点字段值仍可进编辑（拦截不误伤控件）", () => {
+    const { container } = render(
+      <DocPropertyBar content={PIERCE_DOC} mode="edit" docKey="tab-t2414c" />,
+    );
+    const value = container.querySelector(
+      '[data-key="note"] [data-testid="dpb-value"]',
+    )!;
+    fireEvent.click(value);
+    expect(
+      container.querySelector('[data-key="note"] [data-testid="dpb-input"]'),
+    ).not.toBeNull();
+  });
+});
