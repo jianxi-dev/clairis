@@ -2887,3 +2887,153 @@ describe("DocPropertyBar 点击穿透（#2414）", () => {
     ).not.toBeNull();
   });
 });
+
+const COLLAPSE_DATES_DOC = `---
+created: 2026-11-14
+updated: 2026-11-15T10:30:00
+---
+
+# 正文
+`;
+
+const COLLAPSE_EMPTY_DOC = `---
+---
+
+# 正文
+`;
+
+const COLLAPSE_USER_DOC = `---
+title: 有字段
+note: 备注
+---
+
+# 正文
+`;
+
+describe("DocPropertyBar 默认折叠策略（#2360）", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    editorRefs.activeView = { dispatch: () => {}, focus: () => {} };
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  it("仅托管日期：默认折叠（无字段行，只见标题行）", async () => {
+    const { container } = render(
+      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360a" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+    );
+    expect(container.querySelector(".dpb-b-body")).toBeNull();
+    expect(container.querySelector(".dpb-b-title")!.textContent).toBe(
+      "文档属性",
+    );
+    expect(
+      container.querySelector('[data-testid="dpb-fold-triangle"]'),
+    ).not.toBeNull();
+  });
+
+  it("无字段：默认折叠", async () => {
+    const { container } = render(
+      <DocPropertyBar content={COLLAPSE_EMPTY_DOC} mode="edit" docKey="tab-c2360b" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+    );
+    expect(container.querySelector(".dpb-b-body")).toBeNull();
+  });
+
+  it("有用户字段：默认展开", async () => {
+    const { container } = render(
+      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360c" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+    );
+    expect(container.querySelector(".dpb-b-body")).not.toBeNull();
+    expect(container.querySelectorAll('[data-testid="dpb-row"]')).toHaveLength(2);
+  });
+
+  it("手动展开后切预览 / 编辑模式仍展开", async () => {
+    const { rerender } = render(
+      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360d" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+    );
+    fireEvent.click(
+      document.querySelector('[data-testid="dpb-fold-triangle"]')!,
+    );
+    expect(useDocPropertyPanelStore.getState().collapsed).toBe(false);
+
+    rerender(
+      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="preview" docKey="tab-c2360d" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+    );
+
+    rerender(
+      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360d" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+    );
+  });
+
+  it("手动折叠后切模式仍折叠", async () => {
+    const { rerender } = render(
+      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360e" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+    );
+    fireEvent.click(
+      document.querySelector('[data-testid="dpb-fold-triangle"]')!,
+    );
+    expect(useDocPropertyPanelStore.getState().collapsed).toBe(true);
+
+    rerender(
+      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="preview" docKey="tab-c2360e" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+    );
+
+    rerender(
+      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360e" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+    );
+  });
+
+  it("切换文档按新文档字段数重新判定（手动标记缺失）", async () => {
+    const { rerender } = render(
+      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360f" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+    );
+
+    rerender(
+      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360g" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+    );
+
+    rerender(
+      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360h" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+    );
+  });
+});

@@ -4520,6 +4520,8 @@ test("#2302 新建文档：不自动写 title，仅创建/修改日期，页签�
   const a = panel(page, "B");
   await expect(a.locator('[data-key="title"]')).toHaveCount(0);
   await expect(a.locator('[data-testid="dpb-row"]')).toHaveCount(0);
+  // #2360：仅托管日期默认折叠，先手动展开再验证日期渲染。
+  await a.locator('[data-testid="dpb-fold-triangle"]').click();
   const dates = a.locator('[data-testid="dpb-managed-dates"]');
   await expect(dates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
     2,

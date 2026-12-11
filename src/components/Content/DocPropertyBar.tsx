@@ -76,7 +76,10 @@ import { flushTabContent } from "../../editors/contentSync";
 import { log } from "../../utils/log";
 import { isTauriEnv } from "../../utils/tauri";
 import { useEditorStore } from "../../stores/editorStore";
-import { useDocPropertyPanelStore } from "../../stores/docPropertyPanel";
+import {
+  hasManualCollapsedChoice,
+  useDocPropertyPanelStore,
+} from "../../stores/docPropertyPanel";
 import { useStore } from "../../stores/index";
 import Icon from "../Icon";
 import type { IconName } from "../../ui/icons";
@@ -3475,6 +3478,9 @@ export default function DocPropertyBar({
   const tabTitle = useStore((s) => (docKey ? s.tabs[docKey]?.title : undefined));
   const collapsed = useDocPropertyPanelStore((s) => s.collapsed);
   const setCollapsed = useDocPropertyPanelStore((s) => s.setCollapsed);
+  const setCollapsedManual = useDocPropertyPanelStore(
+    (s) => s.setCollapsedManual,
+  );
   const setHidden = useDocPropertyPanelStore((s) => s.setHidden);
   const applyModeDefault = useDocPropertyPanelStore((s) => s.applyModeDefault);
   const paletteRequest = useDocPropertyPanelStore((s) => s.paletteRequest);
@@ -3901,6 +3907,18 @@ export default function DocPropertyBar({
     () => allFields.filter((f) => !isManagedDateKey(f.key)),
     [allFields],
   );
+  // 可编辑用户字段数（#2360）：默认折叠判定只看这个计数——为 0（仅托管日期
+  // 或无字段）时默认折叠，≥1 时默认展开。
+  const userFieldCount = fields.length;
+
+  // 默认折叠策略（#2360）：无用户字段（仅托管日期 / 无字段）默认折叠，有用户
+  // 字段默认展开。仅在没有手动标记时生效；用户点倒三角后写标记，模式切换与
+  // 面板宿主重挂载都不覆盖（标记跨重挂载保留）。切文档（docKey 变）按新文档
+  // 字段数重新判定。
+  useEffect(() => {
+    if (hasManualCollapsedChoice()) return;
+    setCollapsed(userFieldCount === 0);
+  }, [userFieldCount, docKey, setCollapsed]);
   const managedDates = useMemo(() => {
     const present = new Map(
       allFields.filter((f) => isManagedDateKey(f.key)).map((f) => [f.key, f]),
@@ -4610,7 +4628,7 @@ export default function DocPropertyBar({
       aria-expanded={!collapsed}
       aria-label={collapsed ? "展开" : "折叠"}
       title={collapsed ? "展开" : "折叠"}
-      onClick={() => setCollapsed(!collapsed)}
+      onClick={() => setCollapsedManual(!collapsed)}
     >
       <Icon name="foldTriangle" size={14} className="dpb-fold-triangle-icon" />
     </button>
