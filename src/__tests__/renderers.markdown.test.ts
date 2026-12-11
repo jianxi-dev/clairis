@@ -71,4 +71,18 @@ describe("renderMarkdown — callout 三色属性", () => {
     expect(html).not.toContain("--callout-border");
     expect(html).not.toContain("--callout-text");
   });
+
+  it("带 emoji= 的标注块渲染真实 emoji 节点并标记自定义属性", () => {
+    const html = renderMarkdown("> [!NOTE]{emoji=📌} 标题\n> 正文");
+    expect(html).toContain('data-callout="note"');
+    expect(html).toContain("data-callout-custom-emoji");
+    expect(html).toContain("callout-title-emoji");
+    expect(html).toContain("📌");
+  });
+
+  it("无 emoji= 的标注块不设自定义属性（类型 glyph 保留）", () => {
+    const html = renderMarkdown("> [!NOTE] 标题\n> 正文");
+    expect(html).not.toContain("data-callout-custom-emoji");
+    expect(html).not.toContain("callout-title-emoji");
+  });
 });

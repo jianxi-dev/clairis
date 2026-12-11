@@ -1032,6 +1032,16 @@ function buildCalloutCard(
   // 空标题不补默认名：标注块的图标由 .callout-title::before 的 per-type
   // glyph 提供，标题槽留空即可（纯高亮不建标题槽）。
   titleEl.innerHTML = titleHtml;
+  // 自定义 emoji：把首行属性里的 emoji 作为真实文本节点放进标题槽，并标记
+  // data-callout-custom-emoji 让 CSS 抑制 per-type glyph（否则 ⓘ/✓ 与所选
+  // emoji 并列出现）。无属性时不动，类型默认 glyph 保留。
+  if (attrs.emoji) {
+    el.setAttribute("data-callout-custom-emoji", "");
+    const emojiEl = doc.createElement("span");
+    emojiEl.className = "callout-title-emoji";
+    emojiEl.textContent = attrs.emoji;
+    titleEl.prepend(emojiEl);
+  }
   el.appendChild(titleEl);
 
   if (bodyHtml) {

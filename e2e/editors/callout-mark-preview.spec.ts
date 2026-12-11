@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 
 /**
@@ -8,6 +10,17 @@ import { test, expect, type Page } from "@playwright/test";
  * - `> [!NOTE]`（空标题）：不补默认名「注释」，只留空标题槽（图标由 per-type
  *   ::before glyph 提供）。
  */
+
+/** 证据截图落 `.artifacts/2451/`，由 `scripts/cw-evidence.sh record-state` 汇总。 */
+const ART = path.resolve(process.cwd(), ".artifacts/2451");
+
+test.beforeAll(() => {
+  mkdirSync(ART, { recursive: true });
+});
+
+async function shot(page: Page, state: string): Promise<void> {
+  await page.screenshot({ path: path.join(ART, `${state}.png`) });
+}
 
 interface BridgeState {
   setEditorMode: (mode: string) => void;
@@ -105,6 +118,8 @@ test("阅读态纯高亮：四边 1px / 4px 圆角 / emoji 内联", async ({
   expect(geometry!.display).toBe("grid");
   expect(geometry!.sameParent).toBe(true);
   expect(geometry!.bodyLeft).toBeGreaterThan(geometry!.iconRight);
+
+  await shot(page, "01-highlight-default-glyph");
 });
 
 test("空标题标注块不补默认名，只留空标题槽", async ({ page }) => {
@@ -120,6 +135,89 @@ test("空标题标注块不补默认名，只留空标题槽", async ({ page }) 
   expect((await title.textContent()) ?? "").toBe("");
   await expect(note).not.toContainText("注释");
   await expect(page.locator(".preview-content")).not.toContainText("注释");
+});
+
+const ANNOTATION_TYPES = [
+  "note",
+  "info",
+  "abstract",
+  "todo",
+  "tip",
+  "success",
+  "question",
+  "warning",
+  "failure",
+  "danger",
+  "bug",
+  "example",
+  "quote",
+] as const;
+
+/** 13 类语义标注，每类一个不同 emoji；另加一个无 emoji= 的 note 与纯高亮。 */
+const EMOJI_DOC = [
+  ...ANNOTATION_TYPES.map(
+    (type, i) => `> [!${type.toUpperCase()}]{emoji=${["📌", "👍", "🔴", "🎯", "🚀", "🧠", "🔥", "📎", "🌟", "😄", "🙌", "🚨", "💬"][i]}} 标题${i}`,
+  ),
+  "> [!NOTE] 默认块",
+  "> [!highlight]",
+  "> 高亮正文",
+  "",
+].join("\n");
+
+async function openEmojiDoc(page: Page): Promise<void> {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await page.evaluate((body) => {
+    const win = window as unknown as BridgeWindow;
+    win.__biaoyue_openFile__("/tmp/callout-emoji-preview.md", body, "doc.md");
+    win.__biaoyue_store__.getState().setEditorMode("edit");
+  }, EMOJI_DOC);
+  await page.locator(".cm-content").waitFor({ timeout: 10000 });
+}
+
+test("13 类标注预览态显示所选 emoji，抑制 per-type glyph", async ({
+  page,
+}) => {
+  await openEmojiDoc(page);
+  await switchToPreview(page);
+
+  const chosen = ["📌", "👍", "🔴", "🎯", "🚀", "🧠", "🔥", "📎", "🌟", "😄", "🙌", "🚨", "💬"];
+
+  for (let i = 0; i < ANNOTATION_TYPES.length; i += 1) {
+    const type = ANNOTATION_TYPES[i];
+    const card = page.locator(`.preview-content .callout[data-callout="${type}"]`).first();
+    await expect(card).toBeVisible();
+    await expect(card).toHaveAttribute("data-callout-custom-emoji", "");
+
+    const emoji = card.locator(".callout-title-emoji");
+    await expect(emoji).toHaveText(chosen[i]);
+
+    const before = await card
+      .locator(".callout-title")
+      .evaluate((el) => getComputedStyle(el, "::before").content);
+    expect(before).toBe("none");
+  }
+
+  // 无 emoji= 的块：无自定义属性，per-type glyph 保留。
+  const defaults = page.locator('.preview-content .callout[data-callout="note"]');
+  await expect(defaults).toHaveCount(2);
+  const plain = defaults.last();
+  await expect(plain).not.toHaveAttribute("data-callout-custom-emoji", "");
+  await expect(plain.locator(".callout-title-emoji")).toHaveCount(0);
+  const plainBefore = await plain
+    .locator(".callout-title")
+    .evaluate((el) => getComputedStyle(el, "::before").content);
+  expect(plainBefore).toBe('"ⓘ"');
+
+  // 纯高亮不受影响：仍显示默认 emoji、无标题栏。
+  const mark = page.locator(".preview-content .callout.callout-mark").first();
+  await expect(mark).toBeVisible();
+  await expect(mark).not.toHaveAttribute("data-callout-custom-emoji", "");
+  await expect(mark.locator(".callout-title")).toHaveCount(0);
+  await expect(mark.locator(".callout-mark-icon")).toHaveText("🖍️");
+
+  await shot(page, "02-thirteen-types-custom-emoji");
 });
 
 test("编辑态改过的 emoji 在预览态可见，恢复默认后回到 🖍️", async ({
@@ -146,10 +244,14 @@ test("编辑态改过的 emoji 在预览态可见，恢复默认后回到 🖍�
   expect(picked).not.toBe("");
   await expect(card).toHaveAttribute("data-callout-emoji", picked);
 
+  await shot(page, "03-edit-mode-custom-emoji");
+
   await switchToPreview(page);
   const mark = page.locator(".preview-content .callout-mark").first();
   await expect(mark.locator(".callout-mark-icon")).toHaveText(picked);
   await expect(mark).toHaveAttribute("data-callout-emoji", picked);
+
+  await shot(page, "04-preview-parity-custom-emoji");
 
   await page.evaluate(() => {
     const win = window as unknown as BridgeWindow;

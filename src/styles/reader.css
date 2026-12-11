@@ -1432,6 +1432,10 @@ details.callout > summary::before {
   font-family: var(--type-font-sans);
 }
 
+.callout-title-emoji {
+  line-height: 1;
+}
+
 .callout[data-callout="note"] .callout-title::before,
 .callout[data-callout="info"] .callout-title::before,
 .callout[data-callout="note"] > summary::before,
@@ -1504,6 +1508,13 @@ details.callout > summary::before {
 .callout[data-callout="quote"] > summary::before,
 .callout[data-callout="cite"] > summary::before {
   content: "❞";
+}
+
+/* 首行写了 {emoji=…} 时，标题槽里已有真实 emoji 节点，per-type glyph 必须让位，
+ * 否则 ⓘ/✓ 与所选 emoji 并列出现。仅抑制 glyph，不动类型色板。 */
+.callout[data-callout-custom-emoji] .callout-title::before,
+.callout[data-callout-custom-emoji] > summary::before {
+  content: none;
 }
 
 /* ── 公式（KaTeX）─────────────────────────────────── */
