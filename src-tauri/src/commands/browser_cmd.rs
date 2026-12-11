@@ -12,9 +12,6 @@ use tauri::{AppHandle, Emitter, Manager, Webview, Wry};
 
 use crate::errors::AppError;
 
-/// 默认起始页（走 http(s) 白名单）。
-const DEFAULT_URL: &str = "https://www.bing.com";
-
 /// tabId -> 子 webview 注册表。
 fn registry() -> &'static Mutex<HashMap<String, Webview<Wry>>> {
     static REG: OnceLock<Mutex<HashMap<String, Webview<Wry>>>> = OnceLock::new();
@@ -273,20 +270,6 @@ pub async fn browser_open_external(url: String) -> Result<(), AppError> {
             message: format!("系统浏览器打开失败：{e}"),
         }),
     }
-}
-
-/// 应用退出 / 窗口关闭时清理所有子 webview。
-pub fn close_all() {
-    let mut reg = registry().lock().unwrap();
-    for (_, webview) in reg.drain() {
-        let _ = webview.close();
-    }
-}
-
-/// 供单测使用的 URL 白名单默认页。
-#[cfg(test)]
-pub fn default_url() -> &'static str {
-    DEFAULT_URL
 }
 
 #[cfg(test)]
