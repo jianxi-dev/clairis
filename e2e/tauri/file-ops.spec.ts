@@ -82,11 +82,13 @@ test.describe("Biaoyue — Tauri Mocked", () => {
     // Context menu opens
     const menu = page.locator(".fixed.z-50");
     await expect(menu).toBeVisible({ timeout: 3000 });
-    await expect(page.getByText("向右分栏")).toBeVisible();
-    await expect(page.getByText("向下分栏")).toBeVisible();
+    await expect(page.getByText("页签迁移")).toBeVisible();
+    await page.locator('[data-menu-item="moveTabSubmenu"]').click();
+    await expect(page.locator('[data-move-item="moveTabRight"]')).toBeVisible();
+    await expect(page.locator('[data-move-item="moveTabDown"]')).toBeVisible();
 
     // Click 向右分栏
-    await page.getByText("向右分栏").click();
+    await page.locator('[data-move-item="moveTabRight"]').click();
     await page.waitForTimeout(500);
 
     await page.screenshot({ path: "test-results/tauri-split-after.png" });

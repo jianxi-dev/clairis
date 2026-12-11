@@ -488,7 +488,8 @@ test("页签右键分栏把文件搬进新格（#272）", async ({ page }) => {
 
   const tab = page.locator('[data-pane-id="main"] [data-tab-id]').first();
   await tab.click({ button: "right" });
-  await page.getByText("向右分栏", { exact: true }).click();
+  await page.locator('[data-menu-item="moveTabSubmenu"]').click();
+  await page.locator('[data-move-item="moveTabRight"]').click();
 
   await expect.poll(() => paneIds(page)).toHaveLength(2);
   expect(await paneTabPaths(page, "main")).toEqual([]);

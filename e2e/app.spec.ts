@@ -118,7 +118,9 @@ test.describe("Biaoyue E2E", () => {
     // Context menu should appear
     const menu = page.locator(".fixed.z-50");
     await expect(menu).toBeVisible();
-    // Should have split options
+    // 分栏动作收进「页签迁移」子菜单（#2369）
+    await expect(page.getByText("页签迁移")).toBeVisible();
+    await page.locator('[data-menu-item="moveTabSubmenu"]').click();
     await expect(page.getByText("向右分栏")).toBeVisible();
     await expect(page.getByText("向下分栏")).toBeVisible();
   });

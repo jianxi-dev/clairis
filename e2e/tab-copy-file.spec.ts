@@ -57,7 +57,7 @@ async function boot(page: Page): Promise<void> {
 /** 顶层可点行（含导出行容器），按文档顺序。 */
 function menuRows(page: Page) {
   return page.locator(
-    "[data-tab-menu] > button, [data-tab-menu] > [data-export-row]",
+    "[data-tab-menu] > button, [data-tab-menu] > [data-export-row], [data-tab-menu] > [data-move-row]",
   );
 }
 
@@ -69,15 +69,14 @@ test.describe("页签右键菜单「复制文件」（#1854 / batch24 4.1）", (
     await page.locator('[role="tab"]').first().click({ button: "right" });
 
     const rows = menuRows(page);
-    await expect(rows).toHaveCount(13);
+    await expect(rows).toHaveCount(12);
 
     const labels = await rows.evaluateAll((els) =>
       els.map((el) => el.textContent?.trim() ?? ""),
     );
     expect(labels).toEqual([
       "悬浮小窗",
-      "向右分栏",
-      "向下分栏",
+      "页签迁移",
       "添加字段",
       "导出",
       "打印",
@@ -96,7 +95,7 @@ test.describe("页签右键菜单「复制文件」（#1854 / batch24 4.1）", (
     await expect(item).toHaveText(/复制文件/);
     expect(await item.locator("svg").count()).toBe(1);
 
-    await shot(page, "menu-open-13");
+    await shot(page, "menu-open-12");
 
     const yOf = async (action: string) =>
       (await page.locator(`[data-menu-item="${action}"]`).boundingBox())!.y;
@@ -130,19 +129,19 @@ test.describe("页签右键菜单「复制文件」（#1854 / batch24 4.1）", (
       userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
     });
 
-    test("不渲染「复制文件」，仍为 12 项", async ({ page }) => {
+    test("不渲染「复制文件」，仍为 11 项", async ({ page }) => {
       await boot(page);
       await page.locator('[role="tab"]').first().click({ button: "right" });
 
       const rows = menuRows(page);
-      await expect(rows).toHaveCount(12);
+      await expect(rows).toHaveCount(11);
       await expect(page.locator('[data-menu-item="copyFile"]')).toHaveCount(0);
       const labels = await rows.evaluateAll((els) =>
         els.map((el) => el.textContent?.trim() ?? ""),
       );
       expect(labels).not.toContain("复制文件");
 
-      await shot(page, "non-macos-12");
+      await shot(page, "non-macos-11");
     });
   });
 

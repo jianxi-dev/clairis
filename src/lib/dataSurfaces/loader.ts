@@ -111,6 +111,7 @@ export const MENU_GROUPS = [
   "ai-pane",
   "export-submenu",
   "tab-context",
+  "tab-move-submenu",
   "preview-context",
   "ai-float-presets",
 ] as const;

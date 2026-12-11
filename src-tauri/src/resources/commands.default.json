@@ -248,6 +248,48 @@
       "scope": "pane"
     },
     {
+      "id": "splitLeft",
+      "label": "左分",
+      "icon": "splitLeft",
+      "scope": "pane"
+    },
+    {
+      "id": "splitUp",
+      "label": "上分",
+      "icon": "splitUp",
+      "scope": "pane"
+    },
+    {
+      "id": "moveTabSubmenu",
+      "label": "页签迁移",
+      "icon": "moveTo",
+      "scope": "pane"
+    },
+    {
+      "id": "moveTabLeft",
+      "label": "左分栏",
+      "icon": "splitLeft",
+      "scope": "pane"
+    },
+    {
+      "id": "moveTabRight",
+      "label": "右分栏",
+      "icon": "splitRight",
+      "scope": "pane"
+    },
+    {
+      "id": "moveTabUp",
+      "label": "上分栏",
+      "icon": "splitUp",
+      "scope": "pane"
+    },
+    {
+      "id": "moveTabDown",
+      "label": "下分栏",
+      "icon": "splitDown",
+      "scope": "pane"
+    },
+    {
       "id": "undockAi",
       "label": "脱离为小窗",
       "icon": "export",

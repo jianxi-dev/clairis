@@ -545,6 +545,7 @@ pub const MENU_GROUPS: &[&str] = &[
     "ai-pane",
     "export-submenu",
     "tab-context",
+    "tab-move-submenu",
     "preview-context",
     "ai-float-presets",
 ];
@@ -2904,10 +2905,10 @@ mod tests {
     // ── menus（T2 新增）───────────────────────────────────────
 
     #[test]
-    fn menus_内嵌默认_六组齐全且项数与现值一致() {
+    fn menus_内嵌默认_七组齐全且项数与现值一致() {
         let items = embedded_defaults_json(menus_spec());
-        // 6 + 1 + 6 + 13 + 4 + 6 = 36（回归红线：默认集合项数契约）
-        assert_eq!(items.len(), 36);
+        // 6 + 1 + 6 + 12 + 4 + 4 + 6 = 39（回归红线：默认集合项数契约）
+        assert_eq!(items.len(), 39);
         let mut groups: Vec<&str> = items
             .iter()
             .filter_map(|i| i.get("group")?.as_str())
@@ -2916,7 +2917,7 @@ mod tests {
         groups.dedup();
         let mut expected: Vec<&str> = MENU_GROUPS.to_vec();
         expected.sort_unstable();
-        assert_eq!(groups, expected, "六组分组集合必须逐值一致");
+        assert_eq!(groups, expected, "七组分组集合必须逐值一致");
         // 每组至少一项
         for group in MENU_GROUPS {
             assert!(
@@ -3000,13 +3001,13 @@ mod tests {
     }
 
     #[test]
-    fn menus_页签右键组_恰好13项且顺序文案与现值一致() {
+    fn menus_页签右键组_恰好12项且顺序文案与现值一致() {
         let items = embedded_defaults_json(menus_spec());
         let tab: Vec<&Value> = items
             .iter()
             .filter(|i| i.get("group").and_then(|v| v.as_str()) == Some("tab-context"))
             .collect();
-        assert_eq!(tab.len(), 13);
+        assert_eq!(tab.len(), 12);
         let labels: Vec<&str> = tab
             .iter()
             .filter_map(|i| i.get("label")?.as_str())
@@ -3015,8 +3016,7 @@ mod tests {
             labels,
             vec![
                 "悬浮小窗",
-                "向右分栏",
-                "向下分栏",
+                "页签迁移",
                 "添加字段",
                 "导出",
                 "打印",
@@ -3112,7 +3112,7 @@ mod tests {
         let dir = temp_base("menus_materialize");
         let base = dir.path();
         let items = materialize(menus_spec(), base);
-        assert_eq!(items.len(), 36);
+        assert_eq!(items.len(), 39);
         let path = surface_file_path(base, menus_spec());
         assert!(path.exists());
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -3134,7 +3134,7 @@ mod tests {
             group_ids(&loaded.items, "pane-header"),
             vec!["pane-source", "pane-new-file"]
         );
-        assert_eq!(group_count(&loaded.items, "tab-context"), 13);
+        assert_eq!(group_count(&loaded.items, "tab-context"), 12);
         assert_eq!(loaded.warnings, Vec::<String>::new());
     }
 
@@ -3181,7 +3181,7 @@ mod tests {
             group_ids(&loaded.items, "pane-header"),
             vec!["pane-source", "pane-new-file", "pane-share"]
         );
-        assert_eq!(group_count(&loaded.items, "tab-context"), 13);
+        assert_eq!(group_count(&loaded.items, "tab-context"), 12);
         assert_eq!(menu_enabled(&loaded.items, "pane-source"), Some(true));
         // 深合并后仍带默认的 icon/action/group/order
         let source = loaded
@@ -3328,13 +3328,14 @@ mod tests {
             vec!["pane-new-file", "pane-share", "pane-source"]
         );
         assert_eq!(menu_label(&loaded.items, "pane-source"), Some("查看源码"));
-        // 其余五组保持默认（用户场景：页签右键不再被清空）
-        assert_eq!(group_count(&loaded.items, "tab-context"), 13);
+        // 其余组保持默认（用户场景：页签右键不再被清空）
+        assert_eq!(group_count(&loaded.items, "tab-context"), 12);
+        assert_eq!(group_count(&loaded.items, "tab-move-submenu"), 4);
         assert_eq!(group_count(&loaded.items, "preview-context"), 4);
         assert_eq!(group_count(&loaded.items, "ai-float-presets"), 6);
         assert_eq!(group_count(&loaded.items, "ai-pane"), 1);
         assert_eq!(group_count(&loaded.items, "export-submenu"), 6);
-        assert_eq!(loaded.items.len(), 3 + 13 + 4 + 6 + 1 + 6);
+        assert_eq!(loaded.items.len(), 3 + 12 + 4 + 4 + 6 + 1 + 6);
         assert_eq!(loaded.warnings, Vec::<String>::new());
     }
 
@@ -3360,7 +3361,7 @@ mod tests {
             menu_label(&loaded.items, "preview-copy-path"),
             Some("拷贝路径")
         );
-        assert_eq!(group_count(&loaded.items, "tab-context"), 13);
+        assert_eq!(group_count(&loaded.items, "tab-context"), 12);
         assert_eq!(group_count(&loaded.items, "export-submenu"), 6);
         assert_eq!(group_count(&loaded.items, "ai-float-presets"), 6);
         assert_eq!(group_count(&loaded.items, "ai-pane"), 1);
@@ -3416,7 +3417,7 @@ mod tests {
         assert_eq!(loaded.warnings.len(), 1, "未知 id 聚合为一条告警");
         assert!(loaded.warnings[0].contains("nope"));
         // 未覆盖组不受影响
-        assert_eq!(group_count(&loaded.items, "tab-context"), 13);
+        assert_eq!(group_count(&loaded.items, "tab-context"), 12);
     }
 
     #[test]
@@ -3468,7 +3469,7 @@ mod tests {
         ] {
             assert_eq!(menu_enabled(&loaded.items, id), Some(false), "{id} 应停用");
         }
-        assert_eq!(group_count(&loaded.items, "tab-context"), 13);
+        assert_eq!(group_count(&loaded.items, "tab-context"), 12);
     }
 
     #[test]
@@ -3487,7 +3488,7 @@ mod tests {
         // pane-header 组出现且含合法项 pane-source → 该组替换为 pane-source
         assert_eq!(group_ids(&loaded.items, "pane-header"), vec!["pane-source"]);
         // 未覆盖组保留默认
-        assert_eq!(group_count(&loaded.items, "tab-context"), 13);
+        assert_eq!(group_count(&loaded.items, "tab-context"), 12);
         // 未知 id 与非法项各聚合一条
         assert_eq!(loaded.warnings.len(), 2);
     }
@@ -3510,7 +3511,7 @@ mod tests {
         let filler = "x".repeat(SURFACE_OVERRIDE_MAX_BYTES as usize + 1024);
         write_menus_user(base, &format!(r#"{{"items":[],"filler":"{filler}"}}"#));
         let loaded = load_surface(menus_spec(), base);
-        assert_eq!(loaded.items.len(), 36, "超限覆盖应被忽略，回落默认 36 项");
+        assert_eq!(loaded.items.len(), 39, "超限覆盖应被忽略，回落默认 39 项");
     }
 
     fn rp_spec() -> &'static SurfaceSpec {
@@ -3971,7 +3972,7 @@ mod tests {
         write_menus_user(base, r#"{"items":[]}"#);
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(loaded.items, defaults);
-        assert_eq!(loaded.items.len(), 36);
+        assert_eq!(loaded.items.len(), 39);
     }
 
     #[test]
@@ -3987,8 +3988,8 @@ mod tests {
         value["items"][1].as_object_mut().unwrap().remove("label");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
         let loaded = load_surface(menus_spec(), base);
-        // 两项被过滤，其余 34 项保留
-        assert_eq!(loaded.items.len(), 34);
+        // 两项被过滤，其余 37 项保留
+        assert_eq!(loaded.items.len(), 37);
         assert_eq!(loaded.warnings.len(), 1);
         assert!(loaded.warnings[0].contains("pane-new-file"));
         assert!(loaded.warnings[0].contains("pane-share"));
@@ -4003,7 +4004,7 @@ mod tests {
         std::fs::write(&path, "not-json").unwrap();
         let items = materialize(menus_spec(), base);
         assert_eq!(items, embedded_defaults_json(menus_spec()));
-        assert_eq!(items.len(), 36);
+        assert_eq!(items.len(), 39);
     }
 
     #[test]

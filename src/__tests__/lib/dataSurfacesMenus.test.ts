@@ -44,6 +44,7 @@ describe("菜单面（menus）", () => {
       "ai-pane",
       "export-submenu",
       "tab-context",
+      "tab-move-submenu",
       "preview-context",
       "ai-float-presets",
     ] as const;
@@ -55,7 +56,8 @@ describe("菜单面（menus）", () => {
       "pane-header": 6,
       "ai-pane": 1,
       "export-submenu": 6,
-      "tab-context": 13,
+      "tab-context": 12,
+      "tab-move-submenu": 4,
       "preview-context": 4,
       "ai-float-presets": 6,
     });
@@ -127,7 +129,8 @@ describe("菜单面（menus）", () => {
     const empty = normalizeSurface(menusPayload(), []);
     setSurfaces([empty]);
     expect(getMenuItems("pane-header")).toHaveLength(6);
-    expect(getMenuItems("tab-context")).toHaveLength(13);
+    expect(getMenuItems("tab-context")).toHaveLength(12);
+    expect(getMenuItems("tab-move-submenu")).toHaveLength(4);
   });
 
   it("坏项（缺 action / 未知 group）在加载时被过滤", () => {
@@ -184,6 +187,7 @@ describe("菜单面（menus）", () => {
       getMenuItems("ai-pane").length +
       getMenuItems("export-submenu").length +
       getMenuItems("tab-context").length +
+      getMenuItems("tab-move-submenu").length +
       getMenuItems("preview-context").length +
       getMenuItems("ai-float-presets").length;
     expect(total).toBe(defaultMenus.items.length);

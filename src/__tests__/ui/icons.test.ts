@@ -77,9 +77,13 @@ describe("IconDef 双字段契约", () => {
 
 // IconDef 可能把子路径放在 parts 而非 d/s，去重要覆盖两种存法。
 function pathsOf(def: IconDef): string[] {
-  const parts = def.parts ?? [{ d: def.d, s: def.s }];
+  const parts = def.parts ?? [{ d: def.d, s: def.s, dash: def.dash }];
   return parts.flatMap((part) =>
-    [part.d, part.s].filter((v): v is string => !!v),
+    [
+      part.d,
+      part.s,
+      part.dash ? `dash:${part.dash}` : "",
+    ].filter((v): v is string => !!v),
   );
 }
 

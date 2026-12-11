@@ -446,6 +446,8 @@ interface AppStore {
   splitPane: (dir: PaneDir) => void;
   /** 在 tabId 所在格的指定方向新建一格，并把该页签搬进去（页签右键分栏）。 */
   splitPaneWithTab: (dir: PaneDir, tabId: string) => void;
+  /** 页签迁移四向：把页签移到目标侧新格（左 / 上 = 新格在左 / 上）。 */
+  moveTabToSide: (tabId: string, side: PaneSide) => void;
   closePane: (leafId: string) => void;
   focusPane: (id: string) => void;
   toggleFullscreenPane: () => void;
@@ -1233,6 +1235,38 @@ export const useStore = create<AppStore>((set, get) => ({
     const split = splitLeaf(state.paneRoot, source.id, dir, newLeaf);
     if (split === state.paneRoot) return;
     // 先移除源格页签再落入新格：先加后删会让同一 tabId 短暂出现在两格。
+    const paneRoot = addTab(
+      removeTab(split, source.id, tabId),
+      newLeaf.id,
+      tabId,
+    );
+    set({
+      paneRoot,
+      focusedPaneId: newLeaf.id,
+      activeTabId: tabId,
+      fullscreenPaneId: null,
+      scene: "workspace",
+    });
+  },
+
+  moveTabToSide: (tabId, side) => {
+    // 右 / 下与既有 splitPaneWithTab 同语义（新格在右 / 下）；左 / 上走
+    // splitLeafSide，把新格放到该侧。
+    if (side === "right" || side === "bottom") {
+      get().splitPaneWithTab(side === "right" ? "row" : "col", tabId);
+      return;
+    }
+    const state = get();
+    const source = leafOfTab(state.paneRoot, tabId);
+    if (!source) return;
+    const newLeaf = createLeaf(generatePaneId());
+    const split = splitLeafSide(
+      state.paneRoot,
+      source.id,
+      side,
+      newLeaf,
+    );
+    if (split === state.paneRoot) return;
     const paneRoot = addTab(
       removeTab(split, source.id, tabId),
       newLeaf.id,
