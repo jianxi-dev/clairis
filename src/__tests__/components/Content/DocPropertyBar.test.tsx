@@ -2640,3 +2640,116 @@ describe("DocPropertyBar 网址值链接化（#2411）", () => {
     ).not.toBeNull();
   });
 });
+
+const TITLE_TAGS_DOC = `---
+title: 标题与标签
+tags:
+  - 甲
+  - 乙
+category: 草稿
+created: 2026-11-14
+updated: 2026-11-15T10:30:00
+---
+
+# 正文
+`;
+
+describe("DocPropertyBar title / tags 行删除（#2412）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  it("B 变体：title / tags 行渲染删除钮，托管日期仍无", () => {
+    useDocPropertyPanelStore.getState().setVariant("B");
+    const { container } = render(
+      <DocPropertyBar content={TITLE_TAGS_DOC} mode="edit" />,
+    );
+    expect(
+      container.querySelector('[data-key="title"] [data-testid="dpb-row-del"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-key="tags"] [data-testid="dpb-row-del"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-key="category"] [data-testid="dpb-row-del"]'),
+    ).not.toBeNull();
+    for (const key of ["created", "updated"]) {
+      expect(
+        container.querySelector(
+          `[data-key="${key}"] [data-testid="dpb-row-del"]`,
+        ),
+      ).toBeNull();
+    }
+  });
+
+  it("B 变体：删除 title 后行消失且不自动重建", () => {
+    const dispatchRef = mountWithDispatch();
+    const { container, rerender } = render(
+      <DocPropertyBar content={TITLE_TAGS_DOC} mode="edit" docKey="tab-t2412" />,
+    );
+    fireEvent.click(
+      container.querySelector(
+        '[data-key="title"] [data-testid="dpb-row-del"]',
+      )!,
+    );
+    expect(dispatchRef.current).toHaveLength(1);
+    expect(dispatchRef.current[0].changes.insert).not.toContain("title:");
+
+    const next =
+      TITLE_TAGS_DOC.slice(0, dispatchRef.current[0].changes.from) +
+      dispatchRef.current[0].changes.insert +
+      TITLE_TAGS_DOC.slice(dispatchRef.current[0].changes.to);
+    rerender(
+      <DocPropertyBar content={next} mode="edit" docKey="tab-t2412" />,
+    );
+    expect(container.querySelector('[data-key="title"]')).toBeNull();
+  });
+
+  it("B 变体：删除 tags 后行消失且不自动重建", () => {
+    const dispatchRef = mountWithDispatch();
+    const { container, rerender } = render(
+      <DocPropertyBar content={TITLE_TAGS_DOC} mode="edit" docKey="tab-t2412b" />,
+    );
+    fireEvent.click(
+      container.querySelector(
+        '[data-key="tags"] [data-testid="dpb-row-del"]',
+      )!,
+    );
+    expect(dispatchRef.current).toHaveLength(1);
+    expect(dispatchRef.current[0].changes.insert).not.toContain("tags:");
+
+    const next =
+      TITLE_TAGS_DOC.slice(0, dispatchRef.current[0].changes.from) +
+      dispatchRef.current[0].changes.insert +
+      TITLE_TAGS_DOC.slice(dispatchRef.current[0].changes.to);
+    rerender(
+      <DocPropertyBar content={next} mode="edit" docKey="tab-t2412b" />,
+    );
+    expect(container.querySelector('[data-key="tags"]')).toBeNull();
+  });
+
+  it("B 变体：删除 title / tags 后托管日期仍在 footer", () => {
+    const dispatchRef = mountWithDispatch();
+    const { container } = render(
+      <DocPropertyBar content={TITLE_TAGS_DOC} mode="edit" docKey="tab-t2412c" />,
+    );
+    fireEvent.click(
+      container.querySelector(
+        '[data-key="title"] [data-testid="dpb-row-del"]',
+      )!,
+    );
+    fireEvent.click(
+      container.querySelector(
+        '[data-key="tags"] [data-testid="dpb-row-del"]',
+      )!,
+    );
+    const foot = container.querySelector(".dpb-b-foot")!;
+    expect(foot.querySelector(".dpb-lock")).not.toBeNull();
+    expect(foot.querySelectorAll('[data-testid="dpb-managed-date"]')).toHaveLength(
+      2,
+    );
+  });
+});

@@ -4124,17 +4124,14 @@ export default function DocPropertyBar({
   }, [clipboard, fields, numericSelected, commitFields, typeKey]);
 
   const handleDelete = useCallback(() => {
-    const nums = numericSelected().filter((i) => i !== titleIdx);
-    const wantsTags = selectedRef.current.has("tags") && tagsIdx >= 0;
-    if (nums.length === 0 && !wantsTags) return;
+    // #2412：title / tags 不再排除，选中即真删除（tags 不再置空保留）。
+    const nums = numericSelected();
+    if (nums.length === 0 && !selectedRef.current.has("tags")) return;
     const dropSet = new Set(nums);
+    if (selectedRef.current.has("tags")) dropSet.add(tagsIdx);
     const next = fields.filter((_, i) => !dropSet.has(i));
-    if (wantsTags) {
-      const ti = next.findIndex((f) => f.key === "tags");
-      if (ti >= 0) next[ti] = { ...next[ti], value: [], display: "" };
-    }
     commitFields(next, []);
-  }, [fields, titleIdx, tagsIdx, numericSelected, commitFields]);
+  }, [fields, tagsIdx, numericSelected, commitFields]);
 
   /** B 态行内单行删除：把该行设为唯一选中后复用批量删除，保持单事务可撤销（P-4）。 */
   const handleDeleteRow = useCallback(
@@ -4737,10 +4734,8 @@ export default function DocPropertyBar({
                   <span className="dpb-b-x">
                     {isManagedDateKey(field.key) ? (
                       <Icon name="lock" size={12} className="dpb-lock" />
-                    ) : field !== titleField &&
-                      field !== tagsField &&
-                      editable &&
-                      !selectMode ? (
+                    ) : editable && !selectMode ? (
+                      // #2412：title / tags 行放开删除，与其余字段共用同一删除链路。
                       <button
                         type="button"
                         className="dpb-row-x"
@@ -4947,6 +4942,19 @@ export default function DocPropertyBar({
                   onCommit={handleCommitField}
                   selected={selected.has("tags")}
                 />
+                {/* #2412：A 变体 tags 行同样放开删除，与 B 变体行为一致。 */}
+                {editable && !selectMode && (
+                  <button
+                    type="button"
+                    className="dpb-row-x"
+                    data-testid="dpb-row-del"
+                    title="删除该字段"
+                    aria-label="删除字段 tags"
+                    onClick={() => handleDeleteRow("tags")}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                )}
               </span>
             )}
           </div>
