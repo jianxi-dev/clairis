@@ -2203,6 +2203,11 @@ html[data-pane-scale-active="true"]
   box-shadow: var(--app-shadow);
   font-size: 12px;
   line-height: 18px;
+  /* 横向滑入相邻页签时锚点平移（#2445）：已开态原地改 left/top，
+     由本过渡平滑移动而非瞬时跳变；首悬停弹出不受影响（从无到有）。 */
+  transition:
+    left 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .tab-info__row {
@@ -2340,6 +2345,9 @@ html[data-tab-drag="true"] body * {
 
 @media (prefers-reduced-motion: reduce) {
   .app-chrome {
+    transition: none;
+  }
+  .tab-info {
     transition: none;
   }
 }

@@ -788,3 +788,152 @@ test.describe("信息窗复制图标弱化色 + hover + 图形（#1856 / batch24
     await shot1856(page, "05-left-aligned");
   });
 });
+
+test.describe("横向滑入相邻页签：信息窗保持挂载、锚点平移、内容平滑切换（#2445）", () => {
+  const ART_2445 = ".artifacts/2445";
+
+  async function shot2445(page: Page, name: string) {
+    mkdirSync(ART_2445, { recursive: true });
+    const file = path.join(ART_2445, `${name}.png`);
+    await page.screenshot({ path: file });
+    execFileSync(
+      "bash",
+      [
+        "scripts/cw-evidence.sh",
+        "record-state",
+        path.resolve(process.cwd(), ART_2445),
+        "--state",
+        name,
+        "--screenshot",
+        file,
+        "--assertion",
+        "passed",
+      ],
+      { stdio: "ignore" },
+    );
+  }
+
+  /** 打开两个页签，返回页签条内相邻两页签的横向中心坐标。 */
+  async function twoAdjacentTabs(
+    page: Page,
+  ): Promise<{ a: { x: number; y: number }; b: { x: number; y: number } }> {
+    await boot(page, FILE_A);
+    await page.evaluate(
+      ([p, c]) => {
+        const w = window as unknown as Record<string, unknown>;
+        (w.__biaoyue_openFile__ as (a: string, b: string, t: string) => void)(
+          p,
+          c,
+          "文件名.md",
+        );
+      },
+      [FILE_B, DOC],
+    );
+    const tabs = page.locator("[data-tab-id]");
+    await expect(tabs).toHaveCount(2);
+    const boxA = await tabs.nth(0).boundingBox();
+    const boxB = await tabs.nth(1).boundingBox();
+    if (!boxA || !boxB) throw new Error("页签矩形不可得");
+    return {
+      a: { x: boxA.x + boxA.width / 2, y: boxA.y + boxA.height / 2 },
+      b: { x: boxB.x + boxB.width / 2, y: boxB.y + boxB.height / 2 },
+    };
+  }
+
+  test("已开态横向滑入相邻页签：节点不卸载、锚点平移、内容切换、离开仍关闭", async ({
+    page,
+  }) => {
+    const { a, b } = await twoAdjacentTabs(page);
+    const info = page.locator(INFO);
+
+    // 首悬停：满 400ms 才弹出（保留首悬停延迟）。
+    await page.mouse.move(a.x, a.y, { steps: 4 });
+    await expect(info).toBeVisible({ timeout: 3000 });
+    await expect(info.getByTestId("tab-info-name")).toContainText(
+      "招待明细.md",
+    );
+    await shot2445(page, "01-open-on-a");
+
+    // 记录信息窗节点，并挂 MutationObserver 统计「移除→重挂」次数。
+    // 关键断言：滑入 B 的全过程中节点数恒 ≥ 1，不出现卸载空窗。
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __info_removals__?: number;
+        __info_node__?: HTMLDivElement | null;
+      };
+      w.__info_removals__ = 0;
+      const obs = new MutationObserver(() => {
+        const nodes = document.querySelectorAll('[data-testid="tab-info-popover"]');
+        if (nodes.length === 0) w.__info_removals__! += 1;
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+      w.__info_node__ =
+        document.querySelector<HTMLDivElement>('[data-testid="tab-info-popover"]');
+    });
+
+    // 横向滑入 B（多步移动，模拟真实指针轨迹）。
+    await page.mouse.move(b.x, b.y, { steps: 12 });
+
+    // 内容切换为 B。
+    await expect(info.getByTestId("tab-info-name")).toContainText("文件名.md");
+    await expect(info.getByTestId("tab-info-path")).toContainText("very");
+    await expect(info.getByTestId("tab-info-path")).toContainText("deep");
+
+    // 锚点平移：信息窗左缘与页签 B 左缘差 ≤ 2px。
+    // 平移有 160ms CSS transition，等它稳定后再测（否则读到动画中间值）。
+    const boxB = await page.locator("[data-tab-id]").nth(1).boundingBox();
+    expect(boxB).not.toBeNull();
+    await expect
+      .poll(
+        async () => {
+          const popBox = await info.boundingBox();
+          return popBox ? Math.abs(popBox.x - boxB!.x) : Infinity;
+        },
+        { timeout: 3000 },
+      )
+    .toBeLessThanOrEqual(2);
+
+    // 节点从未被移除（无卸载空窗）。
+    const removals = await page.evaluate(
+      () =>
+        (window as unknown as { __info_removals__?: number }).__info_removals__ ??
+        0,
+    );
+    expect(removals).toBe(0);
+    // 单实例：始终只有一个 tab-info-popover。
+    await expect(info).toHaveCount(1);
+    await shot2445(page, "02-moved-to-b");
+
+    // 平移有 CSS transition（非瞬时跳变）：计算样式含 left/top 过渡。
+    const transition = await info.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        property: cs.transitionProperty,
+        duration: cs.transitionDuration,
+      };
+    });
+    expect(transition.property).toContain("left");
+    expect(transition.property).toContain("top");
+    expect(parseFloat(transition.duration)).toBeGreaterThan(0);
+
+    // 滑回 A：内容恢复为 A，无 B 残留。
+    await page.mouse.move(a.x, a.y, { steps: 12 });
+    await expect(info.getByTestId("tab-info-name")).toContainText(
+      "招待明细.md",
+    );
+    await expect(info.getByTestId("tab-info-path")).toContainText("费用");
+    await expect(info.getByTestId("tab-info-path")).not.toContainText("very");
+    const removalsAfterBack = await page.evaluate(
+      () =>
+        (window as unknown as { __info_removals__?: number }).__info_removals__ ??
+        0,
+    );
+    expect(removalsAfterBack).toBe(0);
+    await shot2445(page, "03-back-to-a");
+
+    // 离开页签条整体：160ms 后关闭。
+    await page.mouse.move(900, 620, { steps: 4 });
+    await expect(info).toHaveCount(0, { timeout: 3000 });
+    await shot2445(page, "04-closed-on-leave");
+  });
+});

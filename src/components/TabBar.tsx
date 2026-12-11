@@ -317,13 +317,21 @@ export default function TabBar({
       if (!tabs[id]?.path) return;
       clearInfoTimer();
       const rect = e.currentTarget.getBoundingClientRect();
-      infoTimer.current = window.setTimeout(() => {
-        infoTimer.current = null;
-        setInfoAnchor({
-          tabId: id,
-          rect: { left: rect.left, bottom: rect.bottom, width: rect.width },
-        });
-      }, noticeDurationMs(useEditorStore.getState().config.noticeDuration));
+      const nextAnchor = {
+        tabId: id,
+        rect: { left: rect.left, bottom: rect.bottom, width: rect.width },
+      };
+      // 已开态横向滑入相邻页签：原地改锚点（不先置 null），保持单实例挂载，
+      // 由 .tab-info 的 left/top transition 平滑平移；内容随 tab 直接切换。
+      // 先清空再重排首悬停延迟会让信息窗卸载空窗（#2445）。
+      setInfoAnchor((prev) => {
+        if (prev) return nextAnchor;
+        infoTimer.current = window.setTimeout(() => {
+          infoTimer.current = null;
+          setInfoAnchor(nextAnchor);
+        }, noticeDurationMs(useEditorStore.getState().config.noticeDuration));
+        return prev;
+      });
     },
     [clearInfoTimer, tabs],
   );
