@@ -5,29 +5,29 @@
       "state": "light-bool-on",
       "screenshot": ".artifacts/1647/light-bool-on.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-27T17:55:14.406Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:30:26.830Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "dark-bool-on",
       "screenshot": ".artifacts/1647/dark-bool-on.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-27T17:55:14.564Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:30:26.960Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "warm-bool-on",
       "screenshot": ".artifacts/1647/warm-bool-on.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-27T17:55:14.679Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:30:27.091Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "dark-date-cell",
       "screenshot": ".artifacts/1647/dark-date-cell.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-27T17:55:14.895Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:30:27.331Z",
+      "runner": "mason@unknown"
     }
   ]
 }

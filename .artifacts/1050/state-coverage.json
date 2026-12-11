@@ -9,30 +9,30 @@
     },
     {
       "state": "01-drag-trail",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1050/.artifacts/1050/01-drag-trail.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1050/01-drag-trail.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-18T06:07:25Z",
+      "recorded_at": "2026-12-11T13:36:18Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "02-body-synced",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1050/.artifacts/1050/02-body-synced.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1050/02-body-synced.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-18T06:07:25Z",
+      "recorded_at": "2026-12-11T13:36:18Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "03-cancel-restores",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1050/.artifacts/1050/03-cancel-restores.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1050/03-cancel-restores.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-18T06:07:26Z",
+      "recorded_at": "2026-12-11T13:36:21Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "04-badges-hover-only",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1050/.artifacts/1050/04-badges-hover-only.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1050/04-badges-hover-only.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-18T06:07:27Z",
+      "recorded_at": "2026-12-11T13:36:23Z",
       "runner": "mason@MMBP"
     }
   ]

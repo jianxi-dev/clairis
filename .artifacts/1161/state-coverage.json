@@ -5,43 +5,43 @@
       "state": "01-copy-keeps-source-values",
       "screenshot": ".artifacts/1161/01-copy-keeps-source-values.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:59:26.259Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:25.860Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "02-pasted-empty-values",
       "screenshot": ".artifacts/1161/02-pasted-empty-values.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:59:26.341Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:25.955Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "03-deduped-empty-values",
       "screenshot": ".artifacts/1161/03-deduped-empty-values.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:59:26.399Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:26.023Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "04-cross-doc-copied",
       "screenshot": ".artifacts/1161/04-cross-doc-copied.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:59:27.442Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:27.174Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "05-cross-doc-pasted-empty",
       "screenshot": ".artifacts/1161/05-cross-doc-pasted-empty.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:59:27.525Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:27.305Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "06-source-doc-unchanged",
       "screenshot": ".artifacts/1161/06-source-doc-unchanged.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:59:27.558Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:27.356Z",
+      "runner": "mason@unknown"
     }
   ]
 }

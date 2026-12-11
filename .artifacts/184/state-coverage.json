@@ -5,77 +5,203 @@
       "state": "01-builtins",
       "screenshot": ".artifacts/184/01-builtins.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:44.651Z",
+      "recorded_at": "2026-12-11T13:31:32.110Z",
       "runner": "mason@unknown"
     },
     {
       "state": "02-imported",
       "screenshot": ".artifacts/184/02-imported.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:44.690Z",
+      "recorded_at": "2026-12-11T13:31:32.180Z",
       "runner": "mason@unknown"
     },
     {
       "state": "03-toggled",
       "screenshot": ".artifacts/184/03-toggled.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:44.741Z",
+      "recorded_at": "2026-12-11T13:31:32.305Z",
       "runner": "mason@unknown"
     },
     {
       "state": "04-exported",
       "screenshot": ".artifacts/184/04-exported.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:44.778Z",
+      "recorded_at": "2026-12-11T13:31:32.346Z",
       "runner": "mason@unknown"
     },
     {
       "state": "05-preview",
       "screenshot": ".artifacts/184/05-preview.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:44.812Z",
+      "recorded_at": "2026-12-11T13:31:32.394Z",
       "runner": "mason@unknown"
     },
     {
       "state": "06-removed",
       "screenshot": ".artifacts/184/06-removed.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:44.845Z",
+      "recorded_at": "2026-12-11T13:31:32.433Z",
       "runner": "mason@unknown"
     },
     {
       "state": "07-reimported",
       "screenshot": ".artifacts/184/07-reimported.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:44.877Z",
+      "recorded_at": "2026-12-11T13:31:32.471Z",
       "runner": "mason@unknown"
     },
     {
       "state": "08-generating",
       "screenshot": ".artifacts/184/08-generating.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:46.018Z",
+      "recorded_at": "2026-12-11T13:31:33.682Z",
       "runner": "mason@unknown"
     },
     {
       "state": "09-ai-row",
       "screenshot": ".artifacts/184/09-ai-row.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:46.328Z",
+      "recorded_at": "2026-12-11T13:31:34.001Z",
       "runner": "mason@unknown"
     },
     {
       "state": "10-ai-preview",
       "screenshot": ".artifacts/184/10-ai-preview.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:46.368Z",
+      "recorded_at": "2026-12-11T13:31:34.045Z",
       "runner": "mason@unknown"
     },
     {
       "state": "11-cancelled",
       "screenshot": ".artifacts/184/11-cancelled.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T15:45:46.439Z",
+      "recorded_at": "2026-12-11T13:31:34.112Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "12-v2-kind-permissions",
+      "screenshot": ".artifacts/184/12-v2-kind-permissions.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:35.135Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "13-v2-reopened",
+      "screenshot": ".artifacts/184/13-v2-reopened.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:35.200Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "14-contributions-imported",
+      "screenshot": ".artifacts/184/14-contributions-imported.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:36.298Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "15-contribution-pane-menu",
+      "screenshot": ".artifacts/184/15-contribution-pane-menu.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:36.479Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "16-contribution-slash-snippet",
+      "screenshot": ".artifacts/184/16-contribution-slash-snippet.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:36.628Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "17-contribution-toolbar-warning",
+      "screenshot": ".artifacts/184/17-contribution-toolbar-warning.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:37.796Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "18-contribution-toolbar-not-projected",
+      "screenshot": ".artifacts/184/18-contribution-toolbar-not-projected.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:37.853Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "19-contribution-bad-action-warning",
+      "screenshot": ".artifacts/184/19-contribution-bad-action-warning.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:38.911Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "20-contribution-bad-action-absent",
+      "screenshot": ".artifacts/184/20-contribution-bad-action-absent.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:39.079Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "21-enabled-contributions",
+      "screenshot": ".artifacts/184/21-enabled-contributions.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:40.369Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "22-disabled-contributions-gone",
+      "screenshot": ".artifacts/184/22-disabled-contributions-gone.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:40.570Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "23-reenabled-contributions",
+      "screenshot": ".artifacts/184/23-reenabled-contributions.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:40.736Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "24-legacy-marker-disabled",
+      "screenshot": ".artifacts/184/24-legacy-marker-disabled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:41.708Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "25-settings-beats-legacy-marker",
+      "screenshot": ".artifacts/184/25-settings-beats-legacy-marker.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:41.779Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "26-enabled-state-survives-reload",
+      "screenshot": ".artifacts/184/26-enabled-state-survives-reload.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:42.542Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "27-patch-config-extension-enabled",
+      "screenshot": ".artifacts/184/27-patch-config-extension-enabled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:43.792Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "28-min-version-high-warning",
+      "screenshot": ".artifacts/184/28-min-version-high-warning.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:44.921Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "29-min-version-equal-restored",
+      "screenshot": ".artifacts/184/29-min-version-equal-restored.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:31:45.262Z",
       "runner": "mason@unknown"
     }
   ]

@@ -5,29 +5,29 @@
       "state": "normal-search-hover-card",
       "screenshot": ".artifacts/1173/normal-search-hover-card.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:58:23.575Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:41:56.310Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "replace-mode-hover-card",
       "screenshot": ".artifacts/1173/replace-mode-hover-card.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:58:23.642Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:41:56.362Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "hover-leave-dismissed",
       "screenshot": ".artifacts/1173/hover-leave-dismissed.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:58:23.690Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:41:56.402Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "preview-mode-no-card",
       "screenshot": ".artifacts/1173/preview-mode-no-card.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:58:23.748Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:41:56.451Z",
+      "runner": "mason@unknown"
     }
   ]
 }

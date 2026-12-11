@@ -42,6 +42,34 @@
       "assertion": "passed",
       "recorded_at": "2026-11-20T13:50:04.400Z",
       "runner": "unknown@unknown"
+    },
+    {
+      "state": "edit-b-vertical-gap",
+      "screenshot": ".artifacts/1246/edit-b-vertical-gap.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:28:23.407Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "edit-b-vertical-gap-result",
+      "screenshot": ".artifacts/1246/edit-b-vertical-gap-result.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:28:23.446Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "edit-b-row-start",
+      "screenshot": ".artifacts/1246/edit-b-row-start.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:28:24.706Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "edit-b-row-start-result",
+      "screenshot": ".artifacts/1246/edit-b-row-start-result.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:28:24.747Z",
+      "runner": "mason@unknown"
     }
   ]
 }

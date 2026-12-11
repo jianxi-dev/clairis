@@ -28,6 +28,13 @@
       "assertion": "passed",
       "recorded_at": "2026-11-20T03:35:46.586Z",
       "runner": "mason@unknown"
+    },
+    {
+      "state": "04-hidden-no-note",
+      "screenshot": ".artifacts/1226/04-hidden-no-note.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:03.466Z",
+      "runner": "mason@unknown"
     }
   ]
 }

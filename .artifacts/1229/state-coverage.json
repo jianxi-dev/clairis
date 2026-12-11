@@ -23,10 +23,31 @@
       "runner": "mason@unknown"
     },
     {
+      "state": "edit-b-drag-middle",
+      "screenshot": ".artifacts/1229/edit-b-drag-middle.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:28:19.506Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "edit-b-drag-middle-result",
+      "screenshot": ".artifacts/1229/edit-b-drag-middle-result.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:28:19.537Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "edit-b-block-move",
+      "screenshot": ".artifacts/1229/edit-b-block-move.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:28:20.682Z",
+      "runner": "mason@unknown"
+    },
+    {
       "state": "edit-B-drag-middle",
       "screenshot": ".artifacts/1229/edit-B-drag-middle.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-20T06:35:54.558Z",
+      "recorded_at": "2026-12-11T13:28:22.082Z",
       "runner": "mason@unknown"
     }
   ]

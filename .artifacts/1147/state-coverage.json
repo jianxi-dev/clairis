@@ -35,6 +35,27 @@
       "assertion": "passed",
       "recorded_at": "2026-11-19T15:25:49.276Z",
       "runner": "unknown@unknown"
+    },
+    {
+      "state": "01-wide-b",
+      "screenshot": ".artifacts/1147/01-wide-b.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:27:26.988Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "02-narrow-b",
+      "screenshot": ".artifacts/1147/02-narrow-b.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:27:27.010Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "03-storage-kept",
+      "screenshot": ".artifacts/1147/03-storage-kept.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:27:27.025Z",
+      "runner": "mason@unknown"
     }
   ]
 }

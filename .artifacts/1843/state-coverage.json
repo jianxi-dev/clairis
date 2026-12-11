@@ -2,10 +2,10 @@
   "task": "1843-proportional-shrink",
   "states": [
     {
-      "state": "01-long-cap-ellipsis",
-      "screenshot": "01-title-ellipsis.png",
+      "state": "01-long-cap-clip",
+      "screenshot": "01-title-clip.png",
       "assertion": "passed",
-      "detail": "长名省略号+上限钳制：长页签 256.0px ≈ tabMaxWidth 256px，短页签 118.4px"
+      "detail": "长名硬裁+上限钳制：长页签 256.0px ≈ tabMaxWidth 256px，短页签 118.4px"
     },
     {
       "state": "04-narrow-proportional-shrink",

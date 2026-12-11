@@ -2,45 +2,59 @@
   "states": [
     {
       "state": "empty-collapsed",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/01-empty-collapsed.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1992/01-empty-collapsed.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-03T03:58:42Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:41:31Z",
+      "runner": "mason@MMBP"
     },
     {
       "state": "one-row",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/02-one-row.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1992/02-one-row.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-03T03:58:45Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:41:32Z",
+      "runner": "mason@MMBP"
     },
     {
       "state": "five-rows",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/02-five-rows.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1992/02-five-rows.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-03T03:58:45Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:41:32Z",
+      "runner": "mason@MMBP"
     },
     {
       "state": "twelve-rows",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/03-twelve-rows.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1992/03-twelve-rows.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-03T03:58:45Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:41:32Z",
+      "runner": "mason@MMBP"
     },
     {
       "state": "many-cap",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/04-many-cap.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1992/04-many-cap.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-03T03:58:47Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:41:33Z",
+      "runner": "mason@MMBP"
     },
     {
       "state": "session-height",
-      "screenshot": "/Users/mason/ToHighs/clairis-wt-1992-height/.artifacts/1992/05-session-height.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1992/05-session-height.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-03T03:58:48Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:41:35Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "resize-collapse",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1992/06-resize-collapse.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:41:36Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "resize-expand-restore",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1992/07-resize-expand-restore.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:41:37Z",
+      "runner": "mason@MMBP"
     }
   ]
 }

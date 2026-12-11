@@ -5,133 +5,133 @@
       "state": "01-j-next-row",
       "screenshot": ".artifacts/181/01-j-next-row.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:28.671Z",
+      "recorded_at": "2026-12-11T13:32:04.137Z",
       "runner": "mason@unknown"
     },
     {
       "state": "02-l-same-row",
       "screenshot": ".artifacts/181/02-l-same-row.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:28.730Z",
+      "recorded_at": "2026-12-11T13:32:04.198Z",
       "runner": "mason@unknown"
     },
     {
       "state": "03-end",
       "screenshot": ".artifacts/181/03-end.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:29.654Z",
+      "recorded_at": "2026-12-11T13:32:05.321Z",
       "runner": "mason@unknown"
     },
     {
       "state": "04-home",
       "screenshot": ".artifacts/181/04-home.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:29.672Z",
+      "recorded_at": "2026-12-11T13:32:05.345Z",
       "runner": "mason@unknown"
     },
     {
       "state": "05-page-down",
       "screenshot": ".artifacts/181/05-page-down.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:30.644Z",
+      "recorded_at": "2026-12-11T13:32:06.444Z",
       "runner": "mason@unknown"
     },
     {
       "state": "06-numbers",
       "screenshot": ".artifacts/181/06-numbers.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:31.706Z",
+      "recorded_at": "2026-12-11T13:32:07.621Z",
       "runner": "mason@unknown"
     },
     {
       "state": "07-numbers-after-page",
       "screenshot": ".artifacts/181/07-numbers-after-page.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:31.829Z",
+      "recorded_at": "2026-12-11T13:32:07.742Z",
       "runner": "mason@unknown"
     },
     {
       "state": "08-digit-open",
       "screenshot": ".artifacts/181/08-digit-open.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:32.819Z",
+      "recorded_at": "2026-12-11T13:32:08.746Z",
       "runner": "mason@unknown"
     },
     {
       "state": "09-digit-split-right",
       "screenshot": ".artifacts/181/09-digit-split-right.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:33.730Z",
+      "recorded_at": "2026-12-11T13:32:10.068Z",
       "runner": "mason@unknown"
     },
     {
       "state": "19-split-existing",
       "screenshot": ".artifacts/181/19-split-existing.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:34.895Z",
+      "recorded_at": "2026-12-11T13:32:11.204Z",
       "runner": "mason@unknown"
     },
     {
       "state": "10-digit-split-down",
       "screenshot": ".artifacts/181/10-digit-split-down.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:35.785Z",
+      "recorded_at": "2026-12-11T13:32:12.344Z",
       "runner": "mason@unknown"
     },
     {
       "state": "11-locate-rail",
       "screenshot": ".artifacts/181/11-locate-rail.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:36.680Z",
+      "recorded_at": "2026-12-11T13:32:13.678Z",
       "runner": "mason@unknown"
     },
     {
       "state": "15-enter-open",
       "screenshot": ".artifacts/181/15-enter-open.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:37.649Z",
+      "recorded_at": "2026-12-11T13:32:14.829Z",
       "runner": "mason@unknown"
     },
     {
       "state": "16-cmd-enter-split",
       "screenshot": ".artifacts/181/16-cmd-enter-split.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:38.845Z",
+      "recorded_at": "2026-12-11T13:32:15.976Z",
       "runner": "mason@unknown"
     },
     {
       "state": "17-tab-cycle",
       "screenshot": ".artifacts/181/17-tab-cycle.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:39.816Z",
+      "recorded_at": "2026-12-11T13:32:17.253Z",
       "runner": "mason@unknown"
     },
     {
       "state": "18-typing-inert",
       "screenshot": ".artifacts/181/18-typing-inert.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:40.811Z",
+      "recorded_at": "2026-12-11T13:32:18.393Z",
       "runner": "mason@unknown"
     },
     {
       "state": "12-esc-typed",
       "screenshot": ".artifacts/181/12-esc-typed.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:41.839Z",
+      "recorded_at": "2026-12-11T13:32:19.460Z",
       "runner": "mason@unknown"
     },
     {
       "state": "13-esc-clear-query",
       "screenshot": ".artifacts/181/13-esc-clear-query.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:41.872Z",
+      "recorded_at": "2026-12-11T13:32:19.487Z",
       "runner": "mason@unknown"
     },
     {
       "state": "14-esc-close-grid",
       "screenshot": ".artifacts/181/14-esc-close-grid.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T12:35:41.896Z",
+      "recorded_at": "2026-12-11T13:32:19.511Z",
       "runner": "mason@unknown"
     }
   ]

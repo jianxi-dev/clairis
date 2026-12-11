@@ -5,29 +5,29 @@
       "state": "03-a-row-selected",
       "screenshot": ".artifacts/1162/03-a-row-selected.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:33:18.963Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:31.073Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "04-a-value-through",
       "screenshot": ".artifacts/1162/04-a-value-through.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:33:18.996Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:31.112Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "01-b-row-selected",
       "screenshot": ".artifacts/1162/01-b-row-selected.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:33:20.062Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:32.346Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "02-b-value-through",
       "screenshot": ".artifacts/1162/02-b-value-through.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T12:33:20.112Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:28:32.403Z",
+      "runner": "mason@unknown"
     }
   ]
 }

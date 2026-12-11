@@ -5,50 +5,50 @@
       "state": "01-tab-export-disabled-no-path",
       "screenshot": ".artifacts/1648/01-tab-export-disabled-no-path.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-28T06:48:03.951Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:35:04.573Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "02-tab-export-enabled-with-path",
       "screenshot": ".artifacts/1648/02-tab-export-enabled-with-path.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-28T06:48:05.057Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:35:05.779Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "03-pane-locate-disabled-no-path",
       "screenshot": ".artifacts/1648/03-pane-locate-disabled-no-path.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-28T06:48:06.173Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:35:07.308Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "04-pane-locate-enabled-with-path",
       "screenshot": ".artifacts/1648/04-pane-locate-enabled-with-path.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-28T06:48:07.314Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:35:08.493Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "05-ai-send-disabled-empty",
       "screenshot": ".artifacts/1648/05-ai-send-disabled-empty.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-28T06:48:08.325Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:35:09.689Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "06-ai-send-enabled-with-input",
       "screenshot": ".artifacts/1648/06-ai-send-enabled-with-input.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-28T06:48:08.366Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:35:09.735Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "07-esc-layered-content-unchanged",
       "screenshot": ".artifacts/1648/07-esc-layered-content-unchanged.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-28T06:48:09.446Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:35:12.205Z",
+      "runner": "mason@unknown"
     }
   ]
 }

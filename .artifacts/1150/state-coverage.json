@@ -2,44 +2,44 @@
   "states": [
     {
       "state": "01-default-hidden",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1150/01-default-hidden.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1150/01-default-hidden.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:50:24Z",
+      "recorded_at": "2026-12-11T13:42:59Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "02-hotzone-peek",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1150/02-hotzone-peek.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1150/02-hotzone-peek.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:50:27Z",
+      "recorded_at": "2026-12-11T13:43:00Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "05-hotzone-instant-show",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1150/05-hotzone-instant-show.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1150/05-hotzone-instant-show.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:50:29Z",
+      "recorded_at": "2026-12-11T13:43:02Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "06-hotzone-instant-hide",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1150/06-hotzone-instant-hide.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1150/06-hotzone-instant-hide.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:50:29Z",
+      "recorded_at": "2026-12-11T13:43:02Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "03-pinned-visible",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1150/03-pinned-visible.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1150/03-pinned-visible.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:50:31Z",
+      "recorded_at": "2026-12-11T13:43:03Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "04-unpinned-hidden",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1150/04-unpinned-hidden.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1150/04-unpinned-hidden.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T16:50:31Z",
+      "recorded_at": "2026-12-11T13:43:03Z",
       "runner": "mason@MMBP"
     }
   ]

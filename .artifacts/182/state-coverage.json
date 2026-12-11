@@ -5,105 +5,105 @@
       "state": "01-scene-open",
       "screenshot": ".artifacts/182/01-scene-open.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:56.016Z",
+      "recorded_at": "2026-12-11T13:42:20.665Z",
       "runner": "mason@unknown"
     },
     {
       "state": "02-nav-editor",
       "screenshot": ".artifacts/182/02-nav-editor.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:56.137Z",
+      "recorded_at": "2026-12-11T13:42:20.748Z",
       "runner": "mason@unknown"
     },
     {
       "state": "03-esc-closed",
       "screenshot": ".artifacts/182/03-esc-closed.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:56.177Z",
+      "recorded_at": "2026-12-11T13:42:20.775Z",
       "runner": "mason@unknown"
     },
     {
       "state": "04-theme-default",
       "screenshot": ".artifacts/182/04-theme-default.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:57.232Z",
+      "recorded_at": "2026-12-11T13:42:22.006Z",
       "runner": "mason@unknown"
     },
     {
       "state": "05-system-dark",
       "screenshot": ".artifacts/182/05-system-dark.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:57.270Z",
+      "recorded_at": "2026-12-11T13:42:22.056Z",
       "runner": "mason@unknown"
     },
     {
       "state": "06-warm",
       "screenshot": ".artifacts/182/06-warm.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:57.374Z",
+      "recorded_at": "2026-12-11T13:42:22.131Z",
       "runner": "mason@unknown"
     },
     {
       "state": "07-light",
       "screenshot": ".artifacts/182/07-light.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:57.430Z",
+      "recorded_at": "2026-12-11T13:42:22.190Z",
       "runner": "mason@unknown"
     },
     {
       "state": "08-font-19",
       "screenshot": ".artifacts/182/08-font-19.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:58.587Z",
+      "recorded_at": "2026-12-11T13:42:23.263Z",
       "runner": "mason@unknown"
     },
     {
       "state": "09-font-15",
       "screenshot": ".artifacts/182/09-font-15.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:58.678Z",
+      "recorded_at": "2026-12-11T13:42:23.351Z",
       "runner": "mason@unknown"
     },
     {
       "state": "10-preview-off",
       "screenshot": ".artifacts/182/10-preview-off.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:59.816Z",
+      "recorded_at": "2026-12-11T13:42:24.384Z",
       "runner": "mason@unknown"
     },
     {
       "state": "11-grid-no-preview",
       "screenshot": ".artifacts/182/11-grid-no-preview.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:59.913Z",
+      "recorded_at": "2026-12-11T13:42:24.515Z",
       "runner": "mason@unknown"
     },
     {
       "state": "12-preview-click",
       "screenshot": ".artifacts/182/12-preview-click.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:24:59.968Z",
+      "recorded_at": "2026-12-11T13:42:24.601Z",
       "runner": "mason@unknown"
     },
     {
       "state": "13-grid-preview-restored",
       "screenshot": ".artifacts/182/13-grid-preview-restored.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:25:00.018Z",
+      "recorded_at": "2026-12-11T13:42:24.658Z",
       "runner": "mason@unknown"
     },
     {
       "state": "14-shortcuts-core",
       "screenshot": ".artifacts/182/14-shortcuts-core.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:25:00.899Z",
+      "recorded_at": "2026-12-11T13:42:25.714Z",
       "runner": "mason@unknown"
     },
     {
       "state": "15-shortcuts-full",
       "screenshot": ".artifacts/182/15-shortcuts-full.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-05T13:25:00.942Z",
+      "recorded_at": "2026-12-11T13:42:25.762Z",
       "runner": "mason@unknown"
     }
   ]

@@ -2,13 +2,6 @@
   "task": "1019",
   "states": [
     {
-      "state": "01-edit-expanded-hidden",
-      "screenshot": ".artifacts/1019/01-edit-expanded-hidden.png",
-      "assertion": "passed",
-      "recorded_at": "2026-11-17T13:12:44.876Z",
-      "runner": "mason@unknown"
-    },
-    {
       "state": "02-collapsed-summary",
       "screenshot": ".artifacts/1019/02-collapsed-summary.png",
       "assertion": "passed",
@@ -23,10 +16,45 @@
       "runner": "mason@unknown"
     },
     {
+      "state": "01-edit-expanded-hidden",
+      "screenshot": ".artifacts/1019/01-edit-expanded-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:30.825Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "02-collapsed-bar-in-body",
+      "screenshot": ".artifacts/1019/02-collapsed-bar-in-body.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:30.918Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "03-expanded-restored",
+      "screenshot": ".artifacts/1019/03-expanded-restored.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:30.964Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "03-panel-hidden-yaml-still-hidden",
+      "screenshot": ".artifacts/1019/03-panel-hidden-yaml-still-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:32.204Z",
+      "runner": "mason@unknown"
+    },
+    {
       "state": "04-source-yaml-visible",
       "screenshot": ".artifacts/1019/04-source-yaml-visible.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-17T13:12:45.993Z",
+      "recorded_at": "2026-12-11T13:29:32.240Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "05-source-caret-edit-hidden",
+      "screenshot": ".artifacts/1019/05-source-caret-edit-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:33.538Z",
       "runner": "mason@unknown"
     }
   ]

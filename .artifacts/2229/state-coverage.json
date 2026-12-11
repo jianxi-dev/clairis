@@ -2,31 +2,31 @@
   "states": [
     {
       "state": "01-pane-shorter-panel-shrinks",
-      "screenshot": "/Users/mason/ToHighs/clairis-g1-2229/.artifacts/2229/01-pane-shorter-panel-shrinks.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/2229/01-pane-shorter-panel-shrinks.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-07T09:34:27Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:36:02Z",
+      "runner": "mason@MMBP"
     },
     {
       "state": "02-pane-taller-panel-grows",
-      "screenshot": "/Users/mason/ToHighs/clairis-g1-2229/.artifacts/2229/02-pane-taller-panel-grows.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/2229/02-pane-taller-panel-grows.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-07T09:34:28Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:36:04Z",
+      "runner": "mason@MMBP"
     },
     {
       "state": "03-divider-drag-panel-follows",
-      "screenshot": "/Users/mason/ToHighs/clairis-g1-2229/.artifacts/2229/03-divider-drag-panel-follows.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/2229/03-divider-drag-panel-follows.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-07T09:34:30Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:36:06Z",
+      "runner": "mason@MMBP"
     },
     {
       "state": "04-zoom-large-panel-follows",
-      "screenshot": "/Users/mason/ToHighs/clairis-g1-2229/.artifacts/2229/04-zoom-large-panel-follows.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/2229/04-zoom-large-panel-follows.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-07T09:34:33Z",
-      "runner": "unknown@MMBP"
+      "recorded_at": "2026-12-11T13:36:09Z",
+      "runner": "mason@MMBP"
     }
   ]
 }

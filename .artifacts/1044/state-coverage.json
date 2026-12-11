@@ -28,6 +28,34 @@
       "assertion": "passed",
       "recorded_at": "2026-11-17T23:33:06.829Z",
       "runner": "mason@unknown"
+    },
+    {
+      "state": "01-single-panel",
+      "screenshot": ".artifacts/1044/01-single-panel.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:27:33.250Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "02-commit-combined",
+      "screenshot": ".artifacts/1044/02-commit-combined.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:27:33.402Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "03-esc-cancelled",
+      "screenshot": ".artifacts/1044/03-esc-cancelled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:27:34.479Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "04-blur-committed",
+      "screenshot": ".artifacts/1044/04-blur-committed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:27:36.895Z",
+      "runner": "mason@unknown"
     }
   ]
 }

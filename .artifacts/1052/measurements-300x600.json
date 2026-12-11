@@ -13,24 +13,24 @@
     "width": 138,
     "height": 27,
     "overflowX": "auto",
-    "scrollWidth": 186,
+    "scrollWidth": 344,
     "clientWidth": 138
   },
   "propertyHost": {
     "left": 0,
     "right": 300,
-    "top": 28,
-    "bottom": 116.5,
+    "top": 68,
+    "bottom": 204.71875,
     "width": 300,
-    "height": 88.5
+    "height": 136.71875
   },
   "workspaceBody": {
     "left": 0,
     "right": 300,
     "top": 0,
-    "bottom": 563,
+    "bottom": 600,
     "width": 300,
-    "height": 563
+    "height": 600
   },
   "rootsOver": []
 }

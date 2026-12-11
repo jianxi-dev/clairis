@@ -2,20 +2,6 @@
   "task": "1245",
   "states": [
     {
-      "state": "01-b-managed-drag-over",
-      "screenshot": ".artifacts/1245/01-b-managed-drag-over.png",
-      "assertion": "passed",
-      "recorded_at": "2026-11-20T12:28:04.413Z",
-      "runner": "unknown@unknown"
-    },
-    {
-      "state": "02-b-managed-drag-result",
-      "screenshot": ".artifacts/1245/02-b-managed-drag-result.png",
-      "assertion": "passed",
-      "recorded_at": "2026-11-20T12:28:04.449Z",
-      "runner": "unknown@unknown"
-    },
-    {
       "state": "03-a-managed-drag-over",
       "screenshot": ".artifacts/1245/03-a-managed-drag-over.png",
       "assertion": "passed",
@@ -30,18 +16,46 @@
       "runner": "unknown@unknown"
     },
     {
+      "state": "01-b-managed-drag-over",
+      "screenshot": ".artifacts/1245/01-b-managed-drag-over.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:45.007Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "02-b-managed-drag-result",
+      "screenshot": ".artifacts/1245/02-b-managed-drag-result.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:45.056Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "03-b-managed-drag-over",
+      "screenshot": ".artifacts/1245/03-b-managed-drag-over.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:46.329Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "04-b-managed-drag-result",
+      "screenshot": ".artifacts/1245/04-b-managed-drag-result.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:29:46.362Z",
+      "runner": "mason@unknown"
+    },
+    {
       "state": "05-palette-middle-over",
       "screenshot": ".artifacts/1245/05-palette-middle-over.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-20T12:28:07.500Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:29:47.699Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "06-palette-middle-result",
       "screenshot": ".artifacts/1245/06-palette-middle-result.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-20T12:28:07.532Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:29:47.755Z",
+      "runner": "mason@unknown"
     }
   ]
 }

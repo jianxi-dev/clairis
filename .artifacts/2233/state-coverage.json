@@ -16,30 +16,30 @@
     },
     {
       "state": "01-unpinned",
-      "screenshot": "/Users/mason/ToHighs/clairis-g1-2233/.artifacts/2233/01-unpinned.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/2233/01-unpinned.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-07T11:24:31Z",
+      "recorded_at": "2026-12-11T13:35:57Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "02-pinned",
-      "screenshot": "/Users/mason/ToHighs/clairis-g1-2233/.artifacts/2233/02-pinned.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/2233/02-pinned.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-07T11:24:33Z",
+      "recorded_at": "2026-12-11T13:35:59Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "03-hover-item",
-      "screenshot": "/Users/mason/ToHighs/clairis-g1-2233/.artifacts/2233/03-hover-item.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/2233/03-hover-item.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-07T11:24:35Z",
+      "recorded_at": "2026-12-11T13:36:00Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "04-zoom-xlarge",
-      "screenshot": "/Users/mason/ToHighs/clairis-g1-2233/.artifacts/2233/04-zoom-xlarge.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/2233/04-zoom-xlarge.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-07T11:24:36Z",
+      "recorded_at": "2026-12-11T13:36:02Z",
       "runner": "mason@MMBP"
     }
   ]

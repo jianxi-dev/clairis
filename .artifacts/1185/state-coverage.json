@@ -5,29 +5,29 @@
       "state": "01-pip-a-entered",
       "screenshot": ".artifacts/1185/01-pip-a-entered.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T21:18:39.002Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:46:49.237Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "02-pip-b-requested",
       "screenshot": ".artifacts/1185/02-pip-b-requested.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T21:18:39.093Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:46:49.303Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "03-only-one-pip-element",
       "screenshot": ".artifacts/1185/03-only-one-pip-element.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T21:18:39.126Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:46:49.326Z",
+      "runner": "mason@unknown"
     },
     {
       "state": "04-exit-called-before-replace",
       "screenshot": ".artifacts/1185/04-exit-called-before-replace.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-19T21:18:39.160Z",
-      "runner": "unknown@unknown"
+      "recorded_at": "2026-12-11T13:46:49.343Z",
+      "runner": "mason@unknown"
     }
   ]
 }

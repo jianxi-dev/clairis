@@ -5,28 +5,28 @@
       "state": "01-edit-gap-one-line",
       "screenshot": ".artifacts/1227/01-edit-gap-one-line.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-20T04:23:07.928Z",
+      "recorded_at": "2026-12-11T13:29:33.164Z",
       "runner": "mason@unknown"
     },
     {
       "state": "02-edit-gap-no-blank-line",
       "screenshot": ".artifacts/1227/02-edit-gap-no-blank-line.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-20T04:23:07.998Z",
+      "recorded_at": "2026-12-11T13:29:33.214Z",
       "runner": "mason@unknown"
     },
     {
       "state": "03-collapsed-gap-one-line",
       "screenshot": ".artifacts/1227/03-collapsed-gap-one-line.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-20T04:23:09.099Z",
+      "recorded_at": "2026-12-11T13:29:34.440Z",
       "runner": "mason@unknown"
     },
     {
       "state": "04-preview-column-aligned",
       "screenshot": ".artifacts/1227/04-preview-column-aligned.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-20T04:23:09.955Z",
+      "recorded_at": "2026-12-11T13:29:35.399Z",
       "runner": "mason@unknown"
     }
   ]

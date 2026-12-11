@@ -19,6 +19,13 @@
       "state": "large-workspace",
       "screenshot": "ev-large-workspace.png",
       "assertion": "passed"
+    },
+    {
+      "state": "2251-four-scales",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1585/2251-four-scales.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-11T13:53:08Z",
+      "runner": "mason@MMBP"
     }
   ]
 }

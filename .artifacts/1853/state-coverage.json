@@ -2,44 +2,44 @@
   "states": [
     {
       "state": "empty-query-no-results",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/01-empty-query-no-results.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1853/01-empty-query-no-results.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T12:36:46Z",
+      "recorded_at": "2026-12-11T13:41:25Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "no-match-keeps-empty-state",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/02-no-match-keeps-empty-state.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1853/02-no-match-keeps-empty-state.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T12:36:46Z",
+      "recorded_at": "2026-12-11T13:41:26Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "collapsed-input-dist",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/03-collapsed-input-dist.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1853/03-collapsed-input-dist.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T12:36:48Z",
+      "recorded_at": "2026-12-11T13:41:27Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "tick-expands",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/04-tick-expands.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1853/04-tick-expands.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T12:36:49Z",
+      "recorded_at": "2026-12-11T13:41:28Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "refill-expands",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/05-refill-expands.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1853/05-refill-expands.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T12:36:50Z",
+      "recorded_at": "2026-12-11T13:41:29Z",
       "runner": "mason@MMBP"
     },
     {
       "state": "drag-not-collapse",
-      "screenshot": "/Users/mason/ToHighs/clairis/.artifacts/1853/06-drag-not-collapse.png",
+      "screenshot": "/Users/mason/ToHighs/clairis-browser-tab/.artifacts/1853/06-drag-not-collapse.png",
       "assertion": "passed",
-      "recorded_at": "2026-11-30T12:36:51Z",
+      "recorded_at": "2026-12-11T13:41:31Z",
       "runner": "mason@MMBP"
     }
   ]
