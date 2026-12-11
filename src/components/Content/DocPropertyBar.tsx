@@ -3988,6 +3988,7 @@ export default function DocPropertyBar({
       // 否则清除钮的 right 参照整列而非输入框（#2446）。em 基准取输入框自身
       // 字号（继承 .dpb-b-row 的 --dpb-field-font-size，小于 body），否则轨道
       // 会比输入框宽出一个字号差，清除钮仍溢出。
+      // 仅录入态纳入输入框：非录入态标签列回 8em 基准（#2476）。
       const editingInput = body.querySelector<HTMLElement>(
         '[data-testid="dpb-rename-input"]',
       );
@@ -4000,7 +4001,9 @@ export default function DocPropertyBar({
       const editingWidth = editingInput
         ? editingInput.getBoundingClientRect().width
         : 0;
-      const target = Math.min(Math.max(max, inputMin, editingWidth), cap);
+      const target = editingInput
+        ? Math.min(Math.max(max, inputMin, editingWidth), cap)
+        : max;
       if (target > base) {
         body.style.setProperty("--dpb-label-col", `${target}px`);
       } else {
