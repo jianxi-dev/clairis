@@ -51,6 +51,7 @@ import {
 import {
   expandToOuterAlignment,
   toggleBlockAlignmentText,
+  type BlockAlignment,
 } from "./block-alignment";
 import {
   BACKGROUND_COLORS,
@@ -159,12 +160,16 @@ const IMAGE_ACTION_ROWS: ReadonlyArray<readonly [string, string, string]> = [
   ["删除", "DeleteTrashOutlined", "delete"],
 ];
 
-/** 「对齐与缩进」二级：三项对齐（带图标）+ 两项缩进。顺序即用户心智顺序。 */
+/**
+ * 「对齐与缩进」二级：五项对齐（带图标）+ 两项缩进。
+ * 与 `capsule-toolbar.ts` 的 `ALIGN_OPTIONS` 同值同序（左 / 中 / 右 / 两端 /
+ * 分散 / 增加缩进 / 减少缩进），两处对齐面板读同一套用户心智顺序。
+ */
 const ALIGN_INDENT_ITEMS: ReadonlyArray<{
   key: string;
   label: string;
   icon: string;
-  align?: "left" | "center" | "right";
+  align?: BlockAlignment;
   indent?: "indent" | "outdent";
 }> = [
   { key: "left", label: "左对齐", icon: "AlignLeftOutlined", align: "left" },
@@ -175,6 +180,18 @@ const ALIGN_INDENT_ITEMS: ReadonlyArray<{
     align: "center",
   },
   { key: "right", label: "右对齐", icon: "AlignRightOutlined", align: "right" },
+  {
+    key: "justify",
+    label: "两端对齐",
+    icon: "AlignJustifyOutlined",
+    align: "justify",
+  },
+  {
+    key: "distribute",
+    label: "分散对齐",
+    icon: "AlignDistributeOutlined",
+    align: "distribute",
+  },
   {
     key: "indent",
     label: "增加缩进",
@@ -906,7 +923,7 @@ export function openBlockMenu(
     panel.appendChild(colorRow);
   }
 
-  // 对齐与缩进（#373）：两项合并成一行，二级菜单 3 对齐 + 2 缩进。
+  // 对齐与缩进（#373）：两项合并成一行，二级菜单 5 对齐 + 2 缩进。
   const alignRow = document.createElement("button");
   alignRow.type = "button";
   alignRow.className = "cm-block-menu-item";

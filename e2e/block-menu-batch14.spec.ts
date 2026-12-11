@@ -166,14 +166,14 @@ test("对齐与缩进行及其子项图标真实有面积（#649）", async ({ p
   await row.hover();
   const panel = page.locator('[data-testid="block-menu-align-panel"]');
   await expect(panel).toBeVisible({ timeout: 2000 });
-  await expect(panel.locator("button")).toHaveCount(5);
+  await expect(panel.locator("button")).toHaveCount(7);
   const optionBoxes = await panel.evaluate((p) =>
     Array.from(p.querySelectorAll("button svg path")).map((n) => {
       const b = (n as SVGPathElement).getBBox();
       return { w: Math.round(b.width), h: Math.round(b.height) };
     }),
   );
-  expect(optionBoxes.length).toBeGreaterThanOrEqual(5);
+  expect(optionBoxes.length).toBeGreaterThanOrEqual(7);
   expect(optionBoxes.every((b) => b.w > 0 && b.h > 0)).toBe(true);
 });
 

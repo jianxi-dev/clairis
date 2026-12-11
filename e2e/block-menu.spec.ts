@@ -647,7 +647,7 @@ test("选区工具条同样走统一落位，贴选区下方且不越视口", as
   await page.screenshot({ path: ".artifacts/371/04-toolbar.png" });
 });
 
-test("「对齐与缩进」二级恰好 5 项：3 对齐带图标 + 2 缩进", async ({ page }) => {
+test("「对齐与缩进」二级恰好 7 项：5 对齐带图标 + 2 缩进", async ({ page }) => {
   await hoverHandle(page, 2);
 
   const row = page.locator('[data-testid="block-menu-align"]');
@@ -658,8 +658,8 @@ test("「对齐与缩进」二级恰好 5 项：3 对齐带图标 + 2 缩进", a
   await expect(panel).toBeVisible({ timeout: 3000 });
   await expect(
     panel.locator('[data-testid="block-menu-align-option"]'),
-  ).toHaveCount(5);
-  for (const key of ["left", "center", "right"]) {
+  ).toHaveCount(7);
+  for (const key of ["left", "center", "right", "justify", "distribute"]) {
     await expect(panel.locator(`[data-alignment="${key}"] svg`)).toHaveCount(1);
   }
   await expect(panel.locator('[data-alignment="indent"] svg')).toHaveCount(1);
