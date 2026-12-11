@@ -27,6 +27,7 @@ import {
   scanImageReference,
   serializeImageAttributes,
   writeImageAttributes,
+  applyMediaWidthToText,
   type ImageResolver,
 } from "../../editors/decorations/image";
 import {
@@ -684,6 +685,30 @@ describe("block decorations", () => {
       expect(view.state.doc.toString()).toBe(
         "![a](b.png){width=200 height=50 align=left}",
       );
+    });
+
+    it("applyMediaWidthToText 写入视频宽度并保留 align（#2456）", () => {
+      const md = "![clip](<assets/clip.mp4>){align=left}";
+      const next = applyMediaWidthToText(md, 0, 837);
+      expect(next).toBe("![clip](<assets/clip.mp4>){width=837 align=left}");
+    });
+
+    it("applyMediaWidthToText 无属性块时追加 {width=…}（#2456）", () => {
+      expect(applyMediaWidthToText("![clip](clip.mp4)\n", 0, 640)).toBe(
+        "![clip](clip.mp4){width=640}\n",
+      );
+    });
+
+    it("applyMediaWidthToText 引用起点非 0 时定位正确（#2456）", () => {
+      const md = "前文\n\n![clip](clip.mp4)\n";
+      const from = md.indexOf("![");
+      expect(applyMediaWidthToText(md, from, 500)).toBe(
+        "前文\n\n![clip](clip.mp4){width=500}\n",
+      );
+    });
+
+    it("applyMediaWidthToText 非媒体引用返回 null（#2456）", () => {
+      expect(applyMediaWidthToText("普通文本\n", 0, 500)).toBeNull();
     });
 
     it("widget hides the attribute block so neither is visible", () => {
