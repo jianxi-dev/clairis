@@ -32,9 +32,9 @@ function ruleBody(css: string, selector: string): string {
 }
 
 describe("#2407 面板标题样式", () => {
-  it("字号各保持改造前现状：A = 17px、B = 12px", () => {
+  it("字号各保持改造前现状：A = 17px、B = 12px（B 取 --fs-12 字号档）", () => {
     expect(ruleBody(docCss, ".dpb-a-title")).toMatch(/font-size:\s*17px/);
-    expect(ruleBody(docCss, ".dpb-b-title")).toMatch(/font-size:\s*12px/);
+    expect(ruleBody(docCss, ".dpb-b-title")).toMatch(/font-size:\s*var\(--fs-12\)/);
   });
 
   it("两变体均为 400、--app-text-3", () => {
