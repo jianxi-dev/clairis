@@ -13,7 +13,7 @@ mod validation;
 use commands::ai_agent_cmd::run_agent_turn;
 use commands::browser_cmd::{
     browser_back, browser_close, browser_forward, browser_hide, browser_navigate, browser_open,
-    browser_reload, browser_set_bounds, browser_show,
+    browser_open_external, browser_reload, browser_set_bounds, browser_show,
 };
 use commands::config_cmd::{
     delete_api_key, get_api_key, list_config_snapshots, list_extensions, list_system_fonts,
@@ -380,6 +380,7 @@ pub fn run() {
             commands::capture::show_overlay_window,
             commands::capture::hide_overlay_window,
             browser_open,
+            browser_open_external,
             browser_navigate,
             browser_back,
             browser_forward,

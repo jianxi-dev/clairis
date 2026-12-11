@@ -63,7 +63,7 @@ describe("QuickOpen —— 三类结果与过滤", () => {
     expect(screen.getByText("页签")).toBeInTheDocument();
     expect(screen.getByText("最近文件")).toBeInTheDocument();
     expect(screen.getByText("命令")).toBeInTheDocument();
-    expect(screen.getAllByTestId("quick-open-row")).toHaveLength(5);
+    expect(screen.getAllByTestId("quick-open-row")).toHaveLength(6);
   });
 
   it("输入跨三类联合过滤：只保留命中项", () => {
@@ -115,8 +115,8 @@ describe("QuickOpen —— 三类结果与过滤", () => {
     });
     setup();
     const items = screen.getAllByTestId("quick-open-row");
-    // 2 个页签 + 1 个未打开的最近文件 + 2 个命令
-    expect(items).toHaveLength(5);
+    // 2 个页签 + 1 个未打开的最近文件 + 3 个命令（含新建浏览器页签）
+    expect(items).toHaveLength(6);
     expect(
       items.filter((el) => el.getAttribute("data-quick-kind") === "recent"),
     ).toHaveLength(1);

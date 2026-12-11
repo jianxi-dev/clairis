@@ -1,0 +1,204 @@
+/**
+ * 页签内真实浏览器视图。
+ *
+ * 原生子 webview 浮在 DOM 上，本组件只做两件事：
+ *  1. 渲染一个占位 div —— 它的 DOM 矩形就是子 webview 应覆盖的位置；
+ *  2. 渲染浏览器工具栏（地址栏 + 后退/前进/刷新），并把用户操作转成 IPC。
+ *
+ * 关键约束（AGENTS.md）：WKWebView 焦点/滚动/输入法差异只在真机可见，本地
+ * headless 绿灯不是验收证据。bounds 取 getBoundingClientRect 的逻辑像素，
+ * 相对主窗口直接传 Rust（Tauri 内部按 scale_factor 换算）。
+ */
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { useStore } from "../../stores";
+import {
+  boundsFromRect,
+  browserHistory,
+  ensureBrowser,
+  hideBrowser,
+  navigateBrowser,
+  parseAddress,
+  searchUrl,
+  showBrowser,
+  syncBounds,
+} from "../../lib/browserHost";
+import { isTauriEnv } from "../../utils/tauri";
+import Icon from "../Icon";
+
+interface BrowserViewProps {
+  tabId: string;
+  /** 当前 pane 是否激活（非激活 pane 的 webview 也要隐藏）。 */
+  active: boolean;
+}
+
+interface StatePayload {
+  tabId: string;
+  url: string;
+  title: string;
+  loading: boolean;
+}
+
+export default function BrowserView({ tabId, active }: BrowserViewProps) {
+  const tab = useStore((s) => s.tabs[tabId]);
+  const updateBrowserState = useStore((s) => s.updateBrowserState);
+  const placeholderRef = useRef<HTMLDivElement>(null);
+  const [address, setAddress] = useState(
+    tab?.browserState?.url ?? tab?.path ?? "",
+  );
+
+  // 回灌 browser://state 事件 → store + 地址栏。
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let unlisten: (() => void) | undefined;
+    void listen("browser://state", (event) => {
+      const payload = event.payload as StatePayload;
+      if (payload.tabId !== tabId) return;
+      updateBrowserState(tabId, {
+        url: payload.url,
+        title: payload.title,
+        loading: payload.loading,
+      });
+      if (payload.url) setAddress(payload.url);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, [tabId, updateBrowserState]);
+
+  // 计算占位区 bounds；rAF 节流避免分屏拖动时逐事件打满 IPC。
+  const rafRef = useRef<number | null>(null);
+  const pushBounds = useCallback(() => {
+    const el = placeholderRef.current;
+    if (!el) return;
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const rect = el.getBoundingClientRect();
+      void syncBounds(tabId, boundsFromRect(rect));
+    });
+  }, [tabId]);
+
+  // 创建 / 显示 / 隐藏 + bounds 同步。
+  useEffect(() => {
+    const url = tab?.browserState?.url ?? tab?.path ?? "";
+    if (!url) return;
+    const el = placeholderRef.current;
+    if (!el) return;
+
+    if (active) {
+      void ensureBrowser(tabId, url, boundsFromRect(el.getBoundingClientRect()))
+        .then(() => showBrowser(tabId))
+        .catch((e) => console.error("[browser] open failed", e));
+    } else {
+      void hideBrowser(tabId);
+    }
+  }, [tabId, active]); // url 故意不进依赖：导航走 browser_navigate，不重建 webview
+
+  // 占位区尺寸 / 窗口 resize 跟随。
+  useEffect(() => {
+    const el = placeholderRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(pushBounds);
+    ro.observe(el);
+    window.addEventListener("resize", pushBounds);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", pushBounds);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, [pushBounds]);
+
+  const onNavigate = useCallback(
+    (e: FormEvent) => {
+      e.preventDefault();
+      const parsed = parseAddress(address);
+      const url = parsed.kind === "url" ? parsed.url : searchUrl(parsed.query);
+      if (!url.trim()) return;
+      void navigateBrowser(tabId, url).catch((err) =>
+        console.error("[browser] navigate failed", err),
+      );
+    },
+    [address, tabId],
+  );
+
+  const state = tab?.browserState;
+
+  return (
+    <div className="flex flex-col h-full w-full overflow-hidden bg-[var(--app-bg)]">
+      <div
+        data-testid="browser-toolbar"
+        className="app-chrome shrink-0 flex items-center gap-1 h-9 px-2 border-b border-[var(--app-border)]"
+      >
+        <button
+          type="button"
+          data-testid="browser-back"
+          title="后退"
+          aria-label="后退"
+          onClick={() => void browserHistory(tabId, "back")}
+          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+        >
+          <Icon name="chevronLeft" size={18} />
+        </button>
+        <button
+          type="button"
+          data-testid="browser-forward"
+          title="前进"
+          aria-label="前进"
+          onClick={() => void browserHistory(tabId, "forward")}
+          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+        >
+          <Icon name="chevronRight" size={18} />
+        </button>
+        <button
+          type="button"
+          data-testid="browser-reload"
+          title={state?.loading ? "停止/刷新" : "刷新"}
+          aria-label="刷新"
+          onClick={() => void browserHistory(tabId, "reload")}
+          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+        >
+          <Icon name="refresh" size={18} />
+        </button>
+        <form onSubmit={onNavigate} className="flex-1 min-w-0 ml-1">
+          <div className="flex items-center gap-1 px-2 h-6 rounded-md border border-[var(--app-border)] bg-[var(--app-sunken)]">
+            <Icon name="globe" size={14} />
+            <input
+              data-testid="browser-address"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
+              placeholder="输入网址或搜索"
+              className="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-[var(--app-text)]"
+            />
+          </div>
+        </form>
+        <button
+          type="button"
+          data-testid="browser-open-external"
+          title="在系统浏览器打开"
+          aria-label="在系统浏览器打开"
+          onClick={() => {
+            const u = state?.url || address;
+            if (u) void invoke("browser_open_external", { url: u });
+          }}
+          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+        >
+          <Icon name="arrowUp" size={18} />
+        </button>
+      </div>
+      <div
+        ref={placeholderRef}
+        data-testid="browser-placeholder"
+        className="relative flex-1 min-h-0 w-full"
+      />
+    </div>
+  );
+}

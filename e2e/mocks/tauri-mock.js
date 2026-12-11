@@ -1463,6 +1463,17 @@ function mockInvoke(cmd, args) {
     }
     return cloneJson(DEFAULT_SYSTEM_FONTS);
   }
+  // ── 页签内浏览器（browser-in-tab）mock ─────────────────────
+  // 记录调用供 e2e 断言 create/navigate/bounds/close 的链路；不渲染真实网页。
+  if (cmd === "browser_open" || cmd === "browser_navigate" ||
+      cmd === "browser_back" || cmd === "browser_forward" ||
+      cmd === "browser_reload" || cmd === "browser_set_bounds" ||
+      cmd === "browser_hide" || cmd === "browser_show" ||
+      cmd === "browser_close" || cmd === "browser_open_external") {
+    window.__biaoyue_browser_calls__ = window.__biaoyue_browser_calls__ || [];
+    window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
+    return null;
+  }
   if (responses[cmd]) return responses[cmd];
   console.warn("[TauriMock] unknown command:", cmd);
   return null;

@@ -1,0 +1,64 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import {
+  useStore,
+  DEFAULT_BROWSER_URL,
+} from "../stores/index";
+
+describe("browser tab store", () => {
+  beforeEach(() => {
+    useStore.getState().reset();
+  });
+
+  it("newBrowserTab 默认加载起始页并激活 browser 页签", () => {
+    const id = useStore.getState().newBrowserTab();
+    const state = useStore.getState();
+    const tab = state.tabs[id];
+    expect(tab).toBeDefined();
+    expect(tab.fileKind).toBe("browser");
+    expect(tab.path).toBe(DEFAULT_BROWSER_URL);
+    expect(tab.content).toBe("");
+    expect(tab.editorMode).toBe("preview");
+    expect(tab.browserState?.url).toBe(DEFAULT_BROWSER_URL);
+    expect(tab.browserState?.loading).toBe(true);
+    expect(state.activeTabId).toBe(id);
+  });
+
+  it("newBrowserTab 接受自定义 URL 并存入 path", () => {
+    const id = useStore.getState().newBrowserTab("https://example.com/page");
+    const tab = useStore.getState().tabs[id];
+    expect(tab.path).toBe("https://example.com/page");
+    expect(tab.browserState?.url).toBe("https://example.com/page");
+  });
+
+  it("updateBrowserState 回灌 url/title/loading 并同步页签标题", () => {
+    const id = useStore.getState().newBrowserTab();
+    useStore.getState().updateBrowserState(id, {
+      url: "https://example.com",
+      title: "示例站点",
+      loading: false,
+    });
+    const tab = useStore.getState().tabs[id];
+    expect(tab.browserState?.url).toBe("https://example.com");
+    expect(tab.browserState?.title).toBe("示例站点");
+    expect(tab.browserState?.loading).toBe(false);
+    expect(tab.title).toBe("示例站点");
+  });
+
+  it("updateBrowserState 忽略非 browser 页签", () => {
+    useStore.getState().openFile("/a.md", "# hi");
+    const id = Object.keys(useStore.getState().tabs)[0];
+    const before = JSON.stringify(useStore.getState().tabs[id]);
+    useStore.getState().updateBrowserState(id, { title: "x" });
+    expect(JSON.stringify(useStore.getState().tabs[id])).toBe(before);
+  });
+
+  it("browser 页签与文档页签共存，关闭浏览器页签不影响其它页签", () => {
+    useStore.getState().openFile("/doc.md", "# doc");
+    const docId = Object.keys(useStore.getState().tabs)[0];
+    const browserId = useStore.getState().newBrowserTab();
+    expect(Object.keys(useStore.getState().tabs)).toHaveLength(2);
+    useStore.getState().closeTab(browserId);
+    expect(useStore.getState().tabs[browserId]).toBeUndefined();
+    expect(useStore.getState().tabs[docId]).toBeDefined();
+  });
+});

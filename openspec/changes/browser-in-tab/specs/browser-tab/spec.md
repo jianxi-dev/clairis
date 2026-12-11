@@ -2,7 +2,7 @@
 
 ### Requirement: BR-1 新建浏览器页签
 
-应用 SHALL 提供入口（QuickOpen 命令「新建浏览器页签」与 ⌘T 快捷键）在当前窗格新建 `browser` 页签；新页签 SHALL 加载默认起始页 URL，并在页签栏以 globe 图标与网页标题显示。
+应用 SHALL 提供入口（QuickOpen 命令「新建浏览器页签」与 ⌘⌥T / Ctrl+Alt+T 快捷键）在当前窗格新建 `browser` 页签；新页签 SHALL 加载默认起始页 URL，并在页签栏以 globe 图标与网页标题显示。⌘T 已被「新页签」（新建文档）占用，故浏览器另取 ⌘⌥T，不改动既有键位。
 
 #### Scenario: QuickOpen 新建
 
@@ -11,7 +11,7 @@
 
 #### Scenario: 快捷键新建
 
-- **WHEN** 用户按 ⌘T（macOS）/ Ctrl+T（其它平台）
+- **WHEN** 用户按 ⌘⌥T（macOS）/ Ctrl+Alt+T（其它平台）
 - **THEN** SHALL 新建一个 browser 页签并加载默认起始页
 
 ### Requirement: BR-2 地址栏导航

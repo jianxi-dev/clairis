@@ -287,6 +287,13 @@ export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
     implemented: true,
   },
   {
+    id: "file-new-browser-tab",
+    keys: "⌘⌥T",
+    label: "新建浏览器页签",
+    family: "file",
+    implemented: true,
+  },
+  {
     id: "file-close-tab",
     keys: "⌘W",
     label: "关页签 / 格",

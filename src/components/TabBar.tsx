@@ -714,10 +714,17 @@ export default function TabBar({
         {tabIds.map((id, index) => {
           const tab = tabs[id];
           const isActive = id === activeTabId;
-          const tabKind = tab.path ? fileTypeOf(tab.path) : "markdown";
+          const isBrowser = tab.fileKind === "browser";
+          // browser 页签的 path 是 URL，fileTypeOf 会误判；复用 html 的色，图标单独给 globe。
+          const tabKind = isBrowser
+            ? "html"
+            : tab.path
+              ? fileTypeOf(tab.path)
+              : "markdown";
           const typeColor = colorOfType(tabKind);
           const iconColor =
             isActive && paneFocused ? typeColor : "var(--app-chrome-rest)";
+          const tabIcon = isBrowser ? "globe" : iconOfType(tabKind);
           const isDragged = dragFrom === index;
           return (
             <Fragment key={id}>
@@ -792,7 +799,7 @@ export default function TabBar({
                 }`}
               >
                 <Icon
-                  name={iconOfType(tabKind)}
+                  name={tabIcon}
                   size={18}
                   color={iconColor}
                   className="mr-0.5"

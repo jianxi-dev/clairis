@@ -5,7 +5,8 @@ import { useStore } from "./stores/index";
 import { defaultSaveName } from "./lib/pathName";
 import { getFileInfo } from "./lib/fileInfo";
 import { withManagedDatesForSave } from "./lib/managedDatesOnSave";
-import { isMediaKind } from "./stores/index";
+import { isBrowserKind, isMediaKind } from "./stores/index";
+import { closeBrowser } from "./lib/browserHost";
 import { useEditorStore } from "./stores/editorStore";
 import { useCaptureOverlayStore } from "./stores/captureOverlay";
 import { useDocPropertyPanelStore } from "./stores/docPropertyPanel";
@@ -343,7 +344,7 @@ function App() {
 
   const handleSaveFile = useCallback(async () => {
     if (!isTauri || !activeTab) return;
-    if (isMediaKind(activeTab.fileKind)) return;
+    if (isBrowserKind(activeTab.fileKind) || isMediaKind(activeTab.fileKind)) return;
     const tabId = activeTab.id;
     // 保存一律先 flush：节流窗口内 store 快照滞后于 live 视图，直接读会存到旧文。
     flushTabContent(tabId);
@@ -524,7 +525,7 @@ function App() {
 
   useEffect(() => {
     if (!activeTab?.dirty || !activeTab?.path) return;
-    if (isMediaKind(activeTab.fileKind)) return;
+    if (isBrowserKind(activeTab.fileKind) || isMediaKind(activeTab.fileKind)) return;
     const tabId = activeTab.id;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
 
@@ -624,6 +625,10 @@ function App() {
     setQuickOpenOpen(false);
     openSettings();
   }, [openSettings]);
+  const handleQuickOpenBrowser = useCallback(() => {
+    setQuickOpenOpen(false);
+    useStore.getState().newBrowserTab();
+  }, []);
 
   // macOS 原生菜单（Cmd+=/-/0）拦截键盘，由 Rust 侧菜单项转发为 preview-scale 事件
   useEffect(() => {
@@ -638,6 +643,28 @@ function App() {
       unlisten?.();
     };
   }, [handleScaleDelta]);
+
+  // browser 页签被移除（closeTab/关格/重置）时销毁对应原生子 webview。
+  // store 保持纯，不感知 IPC；这里对账 tabs 里还存在的 browser tabId。
+  useEffect(() => {
+    if (!isTauri) return;
+    let prev = new Set(
+      Object.values(useStore.getState().tabs)
+        .filter((t) => t.fileKind === "browser")
+        .map((t) => t.id),
+    );
+    return useStore.subscribe((state) => {
+      const now = new Set(
+        Object.values(state.tabs)
+          .filter((t) => t.fileKind === "browser")
+          .map((t) => t.id),
+      );
+      for (const id of prev) {
+        if (!now.has(id)) void closeBrowser(id);
+      }
+      prev = now;
+    });
+  }, []);
 
   useEffect(() => {
     // 固定隐藏是 collapsed 的强化态：其它可见性快捷键先取消隐藏，
@@ -846,6 +873,11 @@ function App() {
         case "new-tab":
           e.preventDefault();
           store.newTab();
+          return;
+
+        case "new-browser-tab":
+          e.preventDefault();
+          store.newBrowserTab();
           return;
 
         case "closeTab":
@@ -1408,6 +1440,7 @@ function App() {
         onOpenPath={handleQuickOpenPath}
         onOpenGrid={handleQuickOpenGrid}
         onOpenSettings={handleQuickOpenSettings}
+        onOpenBrowser={handleQuickOpenBrowser}
       />
     </div>
   );

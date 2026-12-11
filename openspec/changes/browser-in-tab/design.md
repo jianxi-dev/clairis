@@ -51,11 +51,11 @@ QuickOpen commands 增 `cmd:browser`（label「新建浏览器页签」，hint�
 | 落点 | 位置 | 载体/符号 | 判据 |
 |---|---|---|---|
 | 规格 | design-system:§2,design-system:§7 | openspec/specs/browser-tab/spec.md BR-1..BR-6 | 图标复用既有键、控件密度取 token；行为断言逐条覆盖 |
-| 存储 | src/types/index.ts / src/stores/index.ts | Tab.browserState / newBrowserTab | URL 存 path，browser 页签不落盘 |
+| 存储 | src/stores/index.ts | newBrowserTab | URL 存 path，browser 页签不落盘；Tab.browserState 见同文件类型引用 |
 | 校验 | src-tauri/src/commands/browser_cmd.rs | validate_url | 仅 http(s)，拒绝 file/javascript/data |
-| 桥接 | src-tauri/src/lib.rs + capabilities/default.json | generate_handler! + core:webview 权限 | 命令注册且权限放行，编译通过 |
-| 消费 | src/components/Content/BrowserView.tsx + QuickOpen + App.tsx | BrowserView / cmd:browser / ⌘T | 新建、导航、bounds、关闭可见可用 |
-| 回滚 | git（worktree 分支 feat/browser-tab） | revert commit | 移除文件与注册即可回退，无用户数据迁移 |
+| 桥接 | src-tauri/src/lib.rs | browser_open | generate_handler! 注册全部 browser 命令，编译通过 |
+| 消费 | src/components/Content/BrowserView.tsx | BrowserView | 新建、导航、bounds、关闭可见可用；入口分散在 QuickOpen/App/TabBar |
+| 回滚 | git | revert commit | 移除文件与注册即可回退，无用户数据迁移，缺省回落无浏览器页签 |
 
 票面第 8 字段（数据面）：T1=`规格,校验,桥接`；T2=`存储,消费,回滚`。
 

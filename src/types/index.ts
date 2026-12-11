@@ -16,7 +16,8 @@ export type FileKind =
   | "image"
   | "video"
   | "audio"
-  | "pdf";
+  | "pdf"
+  | "browser";
 
 export type TranslationProvider = "ollama" | "openai";
 
@@ -259,6 +260,17 @@ export interface Tab {
    * 可视化回写、磁盘刷新等非编辑器来源）。同上，缺省 `"external"`。
    */
   lastWriter?: string;
+  /** 浏览器页签的运行态（url/title/loading/前进后退可用态）；仅 fileKind=browser 时有值。 */
+  browserState?: TabBrowserState;
+}
+
+/** 浏览器页签运行态：由 Rust browser://state 事件回灌，驱动地址栏与按钮。 */
+export interface TabBrowserState {
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
 }
 
 export type RawMarkdown = string;

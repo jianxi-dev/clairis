@@ -1,0 +1,145 @@
+/**
+ * 原生子 webview 生命周期桥接（页签内浏览器）。
+ *
+ * store 保持纯（不碰 IPC）；本模块负责把「browser 页签」映射到 Rust 侧以
+ * tabId 为 label 的子 webview。浏览器页签切换 pane / 窗口 resize / 全屏时
+ * 由 BrowserView 调用 syncBounds 更新定位；页签真正关闭时由 App 层的对账
+ * effect 调用 closeBrowser 销毁。
+ *
+ * 切走页签只 hide（不 close），以保留历史；再次激活 show。
+ */
+import { invoke } from "@tauri-apps/api/core";
+import { isTauriEnv } from "../utils/tauri";
+
+/** 已创建的 webview（按 tabId）。避免重开丢历史。 */
+const opened = new Set<string>();
+
+export interface BrowserBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 确保 tabId 对应的子 webview 已创建并加载 url。幂等。 */
+export async function ensureBrowser(
+  tabId: string,
+  url: string,
+  bounds: BrowserBounds,
+): Promise<void> {
+  if (!isTauriEnv()) return;
+  if (!opened.has(tabId)) {
+    opened.add(tabId);
+    try {
+      await invoke("browser_open", {
+        tabId,
+        url,
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+      });
+    } catch (e) {
+      opened.delete(tabId);
+      throw e;
+    }
+  } else {
+    await syncBounds(tabId, bounds);
+  }
+}
+
+/** 更新子 webview 相对主窗口的 bounds（逻辑像素）。 */
+export async function syncBounds(
+  tabId: string,
+  bounds: BrowserBounds,
+): Promise<void> {
+  if (!isTauriEnv() || !opened.has(tabId)) return;
+  try {
+    await invoke("browser_set_bounds", {
+      tabId,
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+    });
+  } catch {
+    // 页签可能刚关闭；忽略竞态。
+  }
+}
+
+export async function hideBrowser(tabId: string): Promise<void> {
+  if (!isTauriEnv() || !opened.has(tabId)) return;
+  try {
+    await invoke("browser_hide", { tabId });
+  } catch {
+    // ignore
+  }
+}
+
+export async function showBrowser(tabId: string): Promise<void> {
+  if (!isTauriEnv() || !opened.has(tabId)) return;
+  try {
+    await invoke("browser_show", { tabId });
+  } catch {
+    // ignore
+  }
+}
+
+export async function navigateBrowser(tabId: string, url: string): Promise<void> {
+  if (!isTauriEnv() || !opened.has(tabId)) return;
+  await invoke("browser_navigate", { tabId, url });
+}
+
+export async function browserHistory(
+  tabId: string,
+  action: "back" | "forward" | "reload",
+): Promise<void> {
+  if (!isTauriEnv() || !opened.has(tabId)) return;
+  const cmd =
+    action === "back"
+      ? "browser_back"
+      : action === "forward"
+        ? "browser_forward"
+        : "browser_reload";
+  await invoke(cmd, { tabId });
+}
+
+/** 关闭并销毁子 webview。 */
+export async function closeBrowser(tabId: string): Promise<void> {
+  if (!opened.delete(tabId)) return;
+  if (!isTauriEnv()) return;
+  try {
+    await invoke("browser_close", { tabId });
+  } catch {
+    // ignore
+  }
+}
+
+/** 纯函数：DOM 占位区矩形 → 相对主窗口的逻辑像素 bounds。 */
+export function boundsFromRect(rect: DOMRect): BrowserBounds {
+  return {
+    x: rect.left,
+    y: rect.top,
+    width: Math.max(0, rect.width),
+    height: Math.max(0, rect.height),
+  };
+}
+
+/** 判断输入是否为 http(s) URL；否则视为搜索词。 */
+export function parseAddress(input: string): { kind: "url"; url: string } | { kind: "search"; query: string } {
+  const trimmed = input.trim();
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      return { kind: "url", url: u.toString() };
+    }
+  } catch {
+    // 非 URL
+  }
+  return { kind: "search", query: trimmed };
+}
+
+/** 把搜索词拼成默认搜索引擎 URL（Bing，与 Rust 默认起始页同源）。 */
+export function searchUrl(query: string): string {
+  return `https://www.bing.com/search?q=${encodeURIComponent(query)}`;
+}

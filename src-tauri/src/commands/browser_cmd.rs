@@ -238,6 +238,43 @@ pub fn browser_close(tab_id: String) -> Result<(), AppError> {
     Ok(())
 }
 
+/// 在系统默认浏览器打开 URL（不经过 PathBuf，跨平台可靠）。
+#[tauri::command]
+pub async fn browser_open_external(url: String) -> Result<(), AppError> {
+    let target = validate_url(&url)?;
+    #[cfg(target_os = "macos")]
+    let result = tokio::process::Command::new("open")
+        .arg(target.as_str())
+        .status()
+        .await;
+    #[cfg(target_os = "windows")]
+    let result = {
+        use std::process::Stdio;
+        tokio::process::Command::new("cmd")
+            .args(["/C", "start", "", target.as_str()])
+            .stdin(Stdio::null())
+            .status()
+            .await
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = tokio::process::Command::new("xdg-open")
+        .arg(target.as_str())
+        .status()
+        .await;
+
+    match result {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(AppError::Validation {
+            context: "browser_open_external".into(),
+            message: format!("系统浏览器打开失败：{status}"),
+        }),
+        Err(e) => Err(AppError::Validation {
+            context: "browser_open_external".into(),
+            message: format!("系统浏览器打开失败：{e}"),
+        }),
+    }
+}
+
 /// 应用退出 / 窗口关闭时清理所有子 webview。
 pub fn close_all() {
     let mut reg = registry().lock().unwrap();

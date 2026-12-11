@@ -404,6 +404,12 @@
       "scope": "global"
     },
     {
+      "id": "new-browser-tab",
+      "label": "新建浏览器页签",
+      "icon": "globe",
+      "scope": "global"
+    },
+    {
       "id": "toggle-pin-file",
       "label": "收藏",
       "icon": "heart",

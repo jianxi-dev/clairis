@@ -158,6 +158,9 @@ function generateId(): string {
   return `tab-${nextId++}`;
 }
 
+/** 浏览器页签默认起始页（Rust 侧同协议白名单）。 */
+export const DEFAULT_BROWSER_URL = "https://www.bing.com";
+
 /**
  * 新 leaf id。统一走 paneTree 的全局唯一生成器：模块级计数器重启后会与
  * 持久化布局里的 `pane-N` 撞车，造成 `findLeaf` / `data-pane-id` / React key
@@ -272,6 +275,11 @@ export function isMediaKind(kind: FileKind): boolean {
   );
 }
 
+/** 浏览器页签不落盘、不做内容同步；所有 save/flush 入口据此跳过。 */
+export function isBrowserKind(kind: FileKind): boolean {
+  return kind === "browser";
+}
+
 function extractFileName(path: string): string {
   const parts = path.split("/");
   return parts[parts.length - 1] || path;
@@ -372,6 +380,10 @@ interface AppStore {
   openFileSkeleton: (path: string) => string;
   newTab: () => void;
   newTabWith: (title: string, content: string, frontmatterTitle?: string) => void;
+  /** 在当前窗格新建浏览器页签；url 省略时用默认起始页。 */
+  newBrowserTab: (url?: string) => string;
+  /** 回灌 browser://state 事件，更新浏览器页签运行态。 */
+  updateBrowserState: (tabId: string, patch: Partial<import("../types").TabBrowserState>) => void;
   switchTab: (id: string) => void;
   closeTab: (id: string) => void;
   /**
@@ -1060,6 +1072,68 @@ export const useStore = create<AppStore>((set, get) => ({
       .setHidden(
         !(useEditorStore.getState().config.propertyBar?.newDocVisible ?? true),
       );
+  },
+
+  newBrowserTab: (url = DEFAULT_BROWSER_URL) => {
+    const state = get();
+    const id = generateId();
+    const title = "浏览器";
+    const tab: Tab = {
+      id,
+      title,
+      path: url,
+      fileKind: "browser",
+      content: "",
+      dirty: false,
+      editorMode: "preview",
+      scrollPos: 0,
+      contentHeight: 0,
+      contentRevision: 0,
+      lastWriter: "external",
+      browserState: {
+        url,
+        title,
+        loading: true,
+        canGoBack: false,
+        canGoForward: false,
+      },
+    };
+    const hostLeaf = tabsHostLeaf(
+      state.paneRoot,
+      state.focusedPaneId,
+      state.lastTabsPaneId,
+    );
+    let paneRoot = state.paneRoot;
+    if (hostLeaf) {
+      paneRoot = addTab(paneRoot, hostLeaf.id, id);
+    }
+    set({
+      tabs: { ...state.tabs, [id]: tab },
+      activeTabId: id,
+      focusedPaneId: hostLeaf?.id ?? state.focusedPaneId,
+      paneRoot,
+      scene: "workspace",
+    });
+    return id;
+  },
+
+  updateBrowserState: (tabId, patch) => {
+    const state = get();
+    const tab = state.tabs[tabId];
+    if (!tab || tab.fileKind !== "browser") return;
+    const next: Tab = {
+      ...tab,
+      browserState: { ...(tab.browserState ?? {
+        url: tab.path ?? DEFAULT_BROWSER_URL,
+        title: tab.title,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+      }), ...patch },
+    };
+    // 标题跟随页面（tab.path 仍是初始 URL，不给它改写成当前 URL）。
+    if (patch.title) next.title = patch.title;
+    set({ tabs: { ...state.tabs, [tabId]: next } });
   },
 
   toggleLeftSidebar: () =>

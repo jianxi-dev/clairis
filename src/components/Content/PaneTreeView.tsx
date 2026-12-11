@@ -40,6 +40,7 @@ import TabBar from "../TabBar";
 import ErrorBoundary from "../ErrorBoundary";
 import Icon from "../Icon";
 import ContentArea from "./ContentArea";
+import BrowserView from "./BrowserView";
 import MediaPlayerHost from "./MediaPlayerHost";
 import PaneDivider from "./PaneDivider";
 import AiDockedPane from "../ai/AiDockedPane";
@@ -251,6 +252,7 @@ function PaneNode({
                 leafId={node.id}
                 activeTabId={node.activeTabId}
                 editorMode={node.editorMode}
+                paneVisible={!hidden}
               />
             </ErrorBoundary>
           )}
@@ -817,13 +819,20 @@ function PaneBody({
   leafId,
   activeTabId,
   editorMode,
+  paneVisible = true,
 }: {
   leafId: string;
   activeTabId: string | null;
   editorMode: EditorMode;
+  paneVisible?: boolean;
 }) {
   const allTabs = useStore((s) => s.tabs);
   const activeTab = activeTabId ? (allTabs[activeTabId] ?? null) : null;
+  // 浏览器页签交给 BrowserView：原生子 webview 浮在 DOM 之上，必须绕开
+  // ContentArea 的 CodeMirror / Preview 渲染与 textarea 焦点拦截。
+  if (activeTab?.fileKind === "browser") {
+    return <BrowserView tabId={activeTab.id} active={paneVisible} />;
+  }
   return (
     <ContentArea
       panelId={leafId}

@@ -47,6 +47,7 @@ export const APP_FALLBACK_COMMANDS: Record<string, string> = {
   "file-save": "save-file",
   "file-new": "new-file",
   "file-new-tab": "new-tab",
+  "file-new-browser-tab": "new-browser-tab",
   "file-close-tab": "closeTab",
   "file-pin": "toggle-pin-file",
   "workspace-open-selected": "open-selected",
