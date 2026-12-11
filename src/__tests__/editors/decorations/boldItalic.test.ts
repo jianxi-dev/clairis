@@ -136,6 +136,22 @@ describe("boldItalic decoration", () => {
       expect(underline!.to).toBe(10);
     });
 
+    it("自绘线型加 cm-underline-<value> 类并保留内联 style（#2366）", () => {
+      const result = createBoldItalicDecorations(
+        '<u style="text-decoration-style:hollow-dot">圆点</u>',
+      );
+      const underline = result.find(
+        (d) => d.value.spec.class === UNDERLINE_CLASS,
+      );
+      expect(underline).toBeDefined();
+      expect(underline!.value.spec.attributes?.class).toBe(
+        "cm-underline cm-underline-hollow-dot",
+      );
+      expect(underline!.value.spec.attributes?.style).toContain(
+        "text-decoration-style: hollow-dot",
+      );
+    });
+
     it("hides mdb-bg-* span tags and applies cm-bg-*", () => {
       const result = createBoldItalicDecorations(
         'A <span class="mdb-bg-blue">tinted</span> B',

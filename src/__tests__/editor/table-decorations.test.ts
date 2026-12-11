@@ -334,6 +334,19 @@ describe("renderCellText 工具条补全 marks", () => {
     );
   });
 
+  it("自绘线型的 <u style> 受控形状往返保留（#2366）", () => {
+    for (const value of [
+      "hollow-dot",
+      "filled-dot",
+      "sketch-pencil",
+      "sketch-marker",
+    ]) {
+      expect(
+        roundTrip(`<u style="text-decoration-style:${value}">hi</u>`),
+      ).toBe(`<u style="text-decoration-style:${value}">hi</u>`);
+    }
+  });
+
   it("非受控 style 的 <u> 不作为格式存活（字面转义往返）", () => {
     expect(renderCellText('<u style="color:red">hi</u>')).not.toMatch(/^<u /);
     expect(roundTrip('<u style="color:red">hi</u>')).toBe(

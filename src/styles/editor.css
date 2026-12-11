@@ -395,8 +395,51 @@ body {
 
 .cm-underline {
   text-decoration: underline;
-  /* 与文字留出空隙：下划线压字沿（2026-12-07 反馈③）。 */
-  text-underline-offset: 0.15em;
+  /* 与文字留出空隙：下划线压字沿（2026-12-07 反馈③）；#2366 线条整体下移。 */
+  text-underline-offset: 0.3em;
+}
+
+/* 自绘线型（#2366）：空圆心 / 实圆心 / 手绘铅笔 / 手绘马克笔。
+   原生 text-decoration 关掉，改用 background-image 画在文字下方——圆点型按
+   字分布（background-size + repeat-x），手绘型用 SVG 笔触。 */
+.cm-underline-hollow-dot,
+.cm-underline-filled-dot,
+.cm-underline-sketch-pencil,
+.cm-underline-sketch-marker {
+  text-decoration: none;
+  background-repeat: repeat-x;
+  background-position: 0 100%;
+  padding-bottom: 0.15em;
+}
+
+.cm-underline-hollow-dot {
+  background-image: radial-gradient(
+    circle at center,
+    transparent 0.14em,
+    currentColor 0.15em,
+    currentColor 0.2em,
+    transparent 0.21em
+  );
+  background-size: 0.55em 0.3em;
+}
+
+.cm-underline-filled-dot {
+  background-image: radial-gradient(
+    circle at center,
+    currentColor 0.16em,
+    transparent 0.17em
+  );
+  background-size: 0.5em 0.3em;
+}
+
+.cm-underline-sketch-pencil {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='currentColor' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 1.2em 0.4em;
+}
+
+.cm-underline-sketch-marker {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 1.2em 0.5em;
 }
 
 /* 编辑态块对齐（#6）：围栏隐藏后按对齐值渲染正文行。
@@ -2747,10 +2790,10 @@ html[data-tab-drag="true"] body * {
   box-shadow: inset 0 2px 0 var(--app-accent);
 }
 
-/* 单元格内下划线与文字留出空隙（与正文编辑端一致）。 */
+/* 单元格内下划线与文字留出空隙（与正文编辑端一致，#2366 同步下移）。 */
 .cm-table-cell-text u,
 .cm-table-cell-input u {
-  text-underline-offset: 0.15em;
+  text-underline-offset: 0.3em;
 }
 
 .cm-table-cell-bg-red {
@@ -5454,6 +5497,48 @@ body.cm-table-bar-dragging * {
   border-color: var(--app-accent);
   background: var(--app-accent-soft);
   color: var(--app-accent);
+}
+
+/* 自绘线型样例（#2366）：与正文 .cm-underline-* 同一套 background-image 配方，
+   让面板预览与实际应用同貌。 */
+.capsule-underline-hollow-dot,
+.capsule-underline-filled-dot,
+.capsule-underline-sketch-pencil,
+.capsule-underline-sketch-marker {
+  text-decoration: none;
+  background-repeat: repeat-x;
+  background-position: 0 100%;
+  padding-bottom: 0.15em;
+}
+
+.capsule-underline-hollow-dot {
+  background-image: radial-gradient(
+    circle at center,
+    transparent 0.14em,
+    currentColor 0.15em,
+    currentColor 0.2em,
+    transparent 0.21em
+  );
+  background-size: 0.55em 0.3em;
+}
+
+.capsule-underline-filled-dot {
+  background-image: radial-gradient(
+    circle at center,
+    currentColor 0.16em,
+    transparent 0.17em
+  );
+  background-size: 0.5em 0.3em;
+}
+
+.capsule-underline-sketch-pencil {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='currentColor' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 1.2em 0.4em;
+}
+
+.capsule-underline-sketch-marker {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 1.2em 0.5em;
 }
 
 .capsule-swatch.is-active {
