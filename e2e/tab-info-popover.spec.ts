@@ -197,6 +197,89 @@ test("字段显隐行仅活动页签渲染，点击不关闭信息窗（#1314 / 
   await expect(toggle).toHaveText("显示字段");
 });
 
+test("非 markdown 活动页签不渲染字段行，markdown 活动页签渲染，切换无残留（#2444 / P-11）", async ({
+  page,
+}) => {
+  const TXT = "/Users/mason/Documents/TJProject/HSYH/费用/招待明细.txt";
+  const MD = "/Users/mason/Documents/TJProject/HSYH/费用/招待明细.md";
+  const MD2 = "/Users/mason/Documents/TJProject/HSYH/费用/第二篇.md";
+  await boot(page, TXT);
+  const info = page.locator(INFO);
+
+  // A-1.1：非 markdown 活动页签 → 字段行节点数 0（信息窗其余行仍在）
+  const txtTab = await activeTab(page);
+  await txtTab.hover();
+  await expect(info).toBeVisible({ timeout: 3000 });
+  await expect(info.locator(".tab-info__row")).toHaveCount(3);
+  await expect(info.getByTestId("tab-info-fields")).toHaveCount(0);
+  await expect(info.getByTestId("tab-info-name")).toContainText(
+    "招待明细.txt",
+  );
+  await shot(page, "2444-non-md-no-fields-row");
+
+  // A-1.2：切到 markdown 活动页签 → 字段行恢复（节点数 1）
+  await page.evaluate(
+    ([p, c]) => {
+      const w = window as unknown as Record<string, unknown>;
+      (w.__biaoyue_openFile__ as (a: string, b: string, t: string) => void)(
+        p,
+        c,
+        "招待明细.md",
+      );
+    },
+    [MD, DOC],
+  );
+  const mdTab = page.locator("[data-tab-id]").filter({
+    hasText: "招待明细.md",
+  });
+  await page.mouse.move(900, 620);
+  await expect(info).toHaveCount(0, { timeout: 3000 });
+  await mdTab.first().hover();
+  await expect(info).toBeVisible({ timeout: 3000 });
+  await expect(info.getByTestId("tab-info-fields")).toHaveCount(1);
+  await expect(info.getByTestId("tab-info-fields-toggle")).toHaveText(
+    "隐藏字段",
+  );
+  await shot(page, "2444-md-active-fields-row");
+
+  // A-1.3：非活动 markdown 页签 → 字段行节点数 0（活动页签条件不被移除）
+  await page.evaluate(
+    ([p, c]) => {
+      const w = window as unknown as Record<string, unknown>;
+      (w.__biaoyue_openFile__ as (a: string, b: string, t: string) => void)(
+        p,
+        c,
+        "第二篇.md",
+      );
+    },
+    [MD2, DOC],
+  );
+  await page.mouse.move(900, 620);
+  await expect(info).toHaveCount(0, { timeout: 3000 });
+  await mdTab.first().hover();
+  await expect(info).toBeVisible({ timeout: 3000 });
+  await expect(info.getByTestId("tab-info-fields")).toHaveCount(0);
+  await shot(page, "2444-inactive-md-no-fields-row");
+
+  // A-1.4：markdown ↔ 非 markdown 活动页签往返，字段行随活动页签类型出现/消失，无残留
+  const txtTab2 = page.locator("[data-tab-id]").filter({
+    hasText: "招待明细.txt",
+  });
+  await page.mouse.move(900, 620);
+  await expect(info).toHaveCount(0, { timeout: 3000 });
+  await txtTab2.first().hover();
+  await expect(info).toBeVisible({ timeout: 3000 });
+  await expect(info.getByTestId("tab-info-fields")).toHaveCount(0);
+  await page.mouse.move(900, 620);
+  await expect(info).toHaveCount(0, { timeout: 3000 });
+  const activeMd = page.locator('[data-tab-id][aria-selected="true"]');
+  await expect(activeMd).toContainText("第二篇.md");
+  await activeMd.hover();
+  await expect(info).toBeVisible({ timeout: 3000 });
+  await expect(info.getByTestId("tab-info-fields")).toHaveCount(1);
+  await shot(page, "2444-switch-no-residue");
+});
+
 test("字段显隐行前置状态图标随面板同步切换，无内联 SVG（#1329 / D11）", async ({
   page,
 }) => {

@@ -150,6 +150,8 @@ export default function TabInfoPopover({
         : "最近保存: 未知";
 
   const isActiveTab = useStore((s) => s.activeTabId === tab.id);
+  // P-11：字段显隐行仅活动页签 ∧ markdown 文档渲染（非 markdown 不暴露字段入口）。
+  const isMarkdownDoc = kind === "markdown";
   const panelHidden = useDocPropertyPanelStore((s) => s.hidden);
   const togglePanelHidden = useDocPropertyPanelStore((s) => s.toggleHidden);
   // 与面板 footer 同源：不做别名/类型映射、沿用托管日期排除，计数严格一致。
@@ -229,7 +231,7 @@ export default function TabInfoPopover({
               )}
             </span>
           </div>
-          {isActiveTab && (
+          {isActiveTab && isMarkdownDoc && (
             <div className="tab-info__row" data-testid="tab-info-fields">
               <span
                 className="tab-info__icon"
