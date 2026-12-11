@@ -71,6 +71,37 @@ function markExplicitDocPropertyChoice(): void {
   }
 }
 
+/**
+ * 折叠手动标记（#2360）。
+ *
+ * 与形态偏好同构：只有用户点倒三角才写，默认折叠判定不写。
+ * 值 `"1"` = 手动展开、`"0"` = 手动折叠；缺失 = 未手动选择（按文档字段数判定）。
+ * 标记跨模式切换与面板宿主重挂载保留，故落 localStorage。
+ */
+const COLLAPSED_MANUAL_KEY = "biaoyue.docPropertyCollapsed.manual";
+
+/** 用户是否手动选择过折叠态（标记缺失 = 默认判定可信）。 */
+export function hasManualCollapsedChoice(): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    const v = window.localStorage.getItem(COLLAPSED_MANUAL_KEY);
+    return v === "0" || v === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** 记录一次手动折叠 / 展开；存储不可用时静默降级（当次仍生效）。 */
+function markManualCollapsed(collapsed: boolean): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(COLLAPSED_MANUAL_KEY, collapsed ? "0" : "1");
+    }
+  } catch {
+    // 隐私模式 / 配额：忽略，不影响当次切换。
+  }
+}
+
 interface DocPropertyPanelStore {
   /** 面板显隐。隐藏只改显示，不改文档内容（数据仍在 frontmatter 里）。 */
   hidden: boolean;
@@ -101,6 +132,8 @@ interface DocPropertyPanelStore {
   ) => void;
   setNarrow: (narrow: boolean) => void;
   setCollapsed: (v: boolean) => void;
+  /** 用户手动折叠 / 展开：写标记并立即生效，跨模式与重挂载保留（#2360）。 */
+  setCollapsedManual: (v: boolean) => void;
   /** 请求打开某文档的字段调色板（页签右键菜单）。 */
   requestPalette: (docKey: string) => void;
   /** 消费请求：仅当 seq 匹配当前请求时清空，避免陈旧面板清掉新请求。 */
@@ -157,10 +190,19 @@ export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
         variant: "B",
       }),
     setCollapsed: (v) => set({ collapsed: v }),
+    setCollapsedManual: (v) => {
+      markManualCollapsed(v);
+      set({ collapsed: v });
+    },
     applyModeDefault: (mode, cfg) => {
       if (mode !== "preview" && mode !== "edit") return;
       const d = modeDefault(cfg, mode);
-      set({ hidden: d === "hide", collapsed: d === "collapse" });
+      // 手动折叠标记优先（#2360）：用户点过倒三角后，模式切换不覆盖折叠态。
+      const manual = hasManualCollapsedChoice();
+      set({
+        hidden: d === "hide",
+        collapsed: manual ? get().collapsed : d === "collapse",
+      });
     },
   }),
 );
