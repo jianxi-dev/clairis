@@ -45,6 +45,8 @@ interface StatePayload {
   url: string;
   title: string;
   loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
 }
 
 export default function BrowserView({ tabId, active }: BrowserViewProps) {
@@ -76,6 +78,8 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         url: payload.url,
         title: payload.title,
         loading: payload.loading,
+        canGoBack: payload.canGoBack,
+        canGoForward: payload.canGoForward,
       });
       if (payload.url) setAddress(payload.url);
     }).then((fn) => {
@@ -190,7 +194,8 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           title="后退"
           aria-label="后退"
           onClick={() => void browserHistory(tabId, "back")}
-          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+          disabled={!(state?.canGoBack ?? false)}
+          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] disabled:opacity-40 disabled:pointer-events-none"
         >
           <Icon name="chevronLeft" size={18} />
         </button>
@@ -200,7 +205,8 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           title="前进"
           aria-label="前进"
           onClick={() => void browserHistory(tabId, "forward")}
-          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+          disabled={!(state?.canGoForward ?? false)}
+          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] disabled:opacity-40 disabled:pointer-events-none"
         >
           <Icon name="chevronRight" size={18} />
         </button>

@@ -63,21 +63,71 @@ test("地址栏导航触发 browser_navigate", async ({ page }) => {
   expect(nav?.args.url).toBe("https://example.com/docs");
 });
 
-test("前进后退刷新三个按钮触发对应命令", async ({ page }) => {
+test("后退/前进按钮随栈态启停并触发对应命令", async ({ page }) => {
   await boot(page);
   await newBrowserTab(page);
+  const tabId = await page.evaluate(() =>
+    (window as unknown as {
+      __biaoyue_store__: { getState: () => { activeTabId: string } };
+    }).__biaoyue_store__.getState().activeTabId,
+  );
+
+  // 初始栈空：后退/前进均禁用（点击不产生命令调用）
+  await expect(page.getByTestId("browser-back")).toBeDisabled();
+  await expect(page.getByTestId("browser-forward")).toBeDisabled();
+  await page.getByTestId("browser-back").click({ force: true });
+  await page.getByTestId("browser-forward").click({ force: true });
+  expect(
+    (await calls(page)).some((c) => c.cmd === "browser_back" || c.cmd === "browser_forward"),
+  ).toBe(false);
+
+  // 事件回灌 canGoBack → 后退启用，点击触发 browser_back
+  await page.evaluate(([id]) => {
+    (
+      window as unknown as {
+        __mock_emit__: (event: string, payload: unknown) => void;
+      }
+    ).__mock_emit__("browser://state", {
+      tabId: id,
+      url: "https://example.com/a",
+      title: "",
+      loading: false,
+      canGoBack: true,
+      canGoForward: false,
+    });
+  }, [tabId]);
+  await expect(page.getByTestId("browser-back")).toBeEnabled();
+  await expect(page.getByTestId("browser-forward")).toBeDisabled();
   await page.getByTestId("browser-back").click();
+  await expect
+    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_back"))
+    .toBe(true);
+
+  // 事件回灌 canGoForward → 前进启用，点击触发 browser_forward
+  await page.evaluate(([id]) => {
+    (
+      window as unknown as {
+        __mock_emit__: (event: string, payload: unknown) => void;
+      }
+    ).__mock_emit__("browser://state", {
+      tabId: id,
+      url: "https://example.com/b",
+      title: "",
+      loading: false,
+      canGoBack: true,
+      canGoForward: true,
+    });
+  }, [tabId]);
+  await expect(page.getByTestId("browser-forward")).toBeEnabled();
   await page.getByTestId("browser-forward").click();
+  await expect
+    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_forward"))
+    .toBe(true);
+
+  // 刷新不受栈态影响
   await page.getByTestId("browser-reload").click();
   await expect
-    .poll(async () => {
-      const cmds = (await calls(page)).map((c) => c.cmd);
-      return (
-        cmds.includes("browser_back") &&
-        cmds.includes("browser_forward") &&
-        cmds.includes("browser_reload")
-      );
-    })
+    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_reload"))
     .toBe(true);
 });
 

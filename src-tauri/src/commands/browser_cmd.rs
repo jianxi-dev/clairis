@@ -12,9 +12,68 @@ use tauri::{AppHandle, Emitter, Manager, Webview, Wry};
 
 use crate::errors::AppError;
 
-/// tabId -> 子 webview 注册表。
-fn registry() -> &'static Mutex<HashMap<String, Webview<Wry>>> {
-    static REG: OnceLock<Mutex<HashMap<String, Webview<Wry>>>> = OnceLock::new();
+/// 单页签自建导航栈（后退 / 当前 / 前进）。wry/tauri 无原生 goBack/canGoBack
+/// API（eval("history.back()") 拿不到栈态且会话恢复后引擎栈为空），故自建：
+/// 后退/前进 = 栈重放 browser_navigate。已知限制：重放丢 SPA 页内状态
+/// （design.md D1，备选「在线栈走 eval + 恢复后重放」混合，真机验收后再议）。
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
+struct BrowserNavState {
+    back: Vec<String>,
+    cur: String,
+    forward: Vec<String>,
+}
+
+impl BrowserNavState {
+    /// 主框架加载完成（最终 URL）时记录：刷新与同 URL 忽略；新导航截断 forward
+    /// （标准浏览器语义）；首次加载只落 cur 不入后退栈。
+    fn record(&mut self, url: &str) {
+        if url == self.cur {
+            return;
+        }
+        if !self.cur.is_empty() {
+            let prev = std::mem::take(&mut self.cur);
+            self.back.push(prev);
+        }
+        self.forward.clear();
+        self.cur = url.to_string();
+    }
+
+    /// 后退一步，返回应重放的 URL；栈空返回 None。
+    fn go_back(&mut self) -> Option<String> {
+        let prev = self.back.pop()?;
+        let cur = std::mem::replace(&mut self.cur, prev);
+        self.forward.push(cur);
+        Some(self.cur.clone())
+    }
+
+    /// 前进一步，返回应重放的 URL；栈空返回 None。
+    fn go_forward(&mut self) -> Option<String> {
+        let next = self.forward.pop()?;
+        let cur = std::mem::replace(&mut self.cur, next);
+        self.back.push(cur);
+        Some(self.cur.clone())
+    }
+
+    fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+}
+
+/// 单页签状态：子 webview + 自建导航栈。
+struct BrowserTabState {
+    webview: Webview<Wry>,
+    nav: BrowserNavState,
+}
+
+/// tabId -> 页签状态注册表。
+type Registry = Mutex<HashMap<String, BrowserTabState>>;
+
+fn registry() -> &'static Registry {
+    static REG: OnceLock<Registry> = OnceLock::new();
     REG.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -34,23 +93,50 @@ pub fn validate_url(raw: &str) -> Result<url::Url, AppError> {
     Ok(parsed)
 }
 
-/// 浏览器页签事件负载：驱动前端地址栏与按钮态。
+/// 浏览器页签事件负载：驱动前端地址栏与后退/前进按钮态。
+/// camelCase 与前端 `StatePayload` 对齐（tabId/canGoBack/canGoForward）；
+/// MVP 曾缺 rename 导致 tab_id 对不上、事件回灌被前端过滤丢弃（潜伏 bug，
+/// 2026-12-12 随本票修复）。
 #[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BrowserStateEvent {
     pub tab_id: String,
     pub url: String,
     pub title: String,
     pub loading: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
 }
 
-fn emit_state(app: &AppHandle, tab_id: &str, url: String, title: String, loading: bool) {
+fn emit_state(
+    app: &AppHandle,
+    tab_id: &str,
+    url: String,
+    title: String,
+    loading: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
+) {
     let payload = BrowserStateEvent {
         tab_id: tab_id.to_string(),
         url,
         title,
         loading,
+        can_go_back,
+        can_go_forward,
     };
     let _ = app.emit("browser://state", payload);
+}
+
+/// 从注册表读页签栈态并 emit；页签不存在时按双 false 保守 emit。
+fn emit_state_for(app: &AppHandle, tab_id: &str, url: String, title: String, loading: bool) {
+    let (can_back, can_fwd) = registry()
+        .lock()
+        .unwrap()
+        .get(tab_id)
+        .map(|s| (s.nav.can_go_back(), s.nav.can_go_forward()))
+        .unwrap_or((false, false));
+    emit_state(app, tab_id, url, title, loading, can_back, can_fwd);
 }
 
 /// 新建子 webview 并挂到主窗口。position/size 为相对窗口的逻辑像素。
@@ -66,7 +152,7 @@ pub fn browser_open(
 ) -> Result<(), AppError> {
     // 已存在则先关掉旧的（防御重复 open）。
     if let Some(old) = registry().lock().unwrap().remove(&tab_id) {
-        let _ = old.close();
+        let _ = old.webview.close();
     }
 
     let target = validate_url(&url)?;
@@ -91,8 +177,17 @@ pub fn browser_open(
         label.clone(),
         tauri::WebviewUrl::External(target.clone()),
     )
-    .on_page_load(move |_webview, payload| {
+    .on_page_load(move |webview, payload| {
         let loading = payload.event() == tauri::webview::PageLoadEvent::Started;
+        // 主框架导航记录点（见 BrowserNavState 注释）：仅 Finished 记最终 URL
+        // （didCommit/didFinish 仅主框架回调，不受 iframe 污染）。
+        if !loading {
+            if let Ok(final_url) = webview.url() {
+                if let Some(state) = registry().lock().unwrap().get_mut(&tab_page) {
+                    state.nav.record(final_url.as_str());
+                }
+            }
+        }
         // 真机取证探针（仅 dev 构建）：页面加载完成把落地 URL 路径、WebGL
         // 渲染器、MSE 支持、cookie 名单写进 document.title，经 title-changed
         // 日志回传。只取 cookie 名不取值，避免日志泄露会话 token。
@@ -100,11 +195,11 @@ pub fn browser_open(
         // 拦截，Playwright WebKit 全组合放行 → 判定依据是第三类信号，据此取证。
         #[cfg(debug_assertions)]
         if !loading {
-            let _ = _webview.eval(
+            let _ = webview.eval(
                 "(() => { let gl='nogl'; try { const c=document.createElement('canvas'); const g=c.getContext('webgl')||c.getContext('experimental-webgl'); if (g) { const d=g.getExtension('WEBGL_debug_renderer_info'); gl=d?String(g.getParameter(d.UNMASKED_RENDERER_WEBGL)):String(g.getParameter(g.RENDERER)); } } catch(e) { gl='err'; } document.title='DBG::'+location.host+location.pathname.slice(0,40)+' |GL::'+gl.slice(0,50)+' |MSE::'+(window.MediaSource?'y':'n')+' |CK::'+document.cookie.split(';').map(s=>s.trim().split('=')[0]).slice(0,15).join(','); })()",
             );
         }
-        emit_state(
+        emit_state_for(
             &app_page,
             &tab_page,
             payload.url().to_string(),
@@ -116,13 +211,14 @@ pub fn browser_open(
         #[cfg(debug_assertions)]
         eprintln!("[browser] title tab={tab_title} title={title:?}");
         let url = _webview.url().map(|u| u.to_string()).unwrap_or_default();
-        emit_state(&app_title, &tab_title, url, title, false);
+        emit_state_for(&app_title, &tab_title, url, title, false);
     })
     .on_new_window(move |url, _features| {
         // 同步路径拿 app handle 发导航；当前 webview 可能已关，查不到就忽略。
-        if let Some(webview) = registry().lock().unwrap().get(&tab_new_window) {
-            let _ = webview.navigate(url.clone());
-            emit_state(
+        // 栈记录交给随后的 on_page_load(Finished)，这里只发导航。
+        if let Some(state) = registry().lock().unwrap().get(&tab_new_window) {
+            let _ = state.webview.navigate(url.clone());
+            emit_state_for(
                 &app_new_window,
                 &tab_new_window,
                 url.to_string(),
@@ -161,64 +257,101 @@ pub fn browser_open(
             message: format!("创建子 webview 失败：{e}"),
         })?;
 
-    registry().lock().unwrap().insert(tab_id.clone(), webview);
-    emit_state(&app, &tab_id, target.to_string(), String::new(), true);
+    registry().lock().unwrap().insert(
+        tab_id.clone(),
+        BrowserTabState {
+            webview,
+            nav: BrowserNavState::default(),
+        },
+    );
+    emit_state_for(&app, &tab_id, target.to_string(), String::new(), true);
     Ok(())
 }
 
-/// 地址栏导航；非 http(s) 被拒。
+/// 地址栏导航；非 http(s) 被拒。栈记录交给随后的 on_page_load(Finished)。
 #[tauri::command]
 pub fn browser_navigate(tab_id: String, url: String) -> Result<(), AppError> {
     let target = validate_url(&url)?;
     let reg = registry().lock().unwrap();
-    let webview = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+    let state = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
         context: "browser_navigate".into(),
         message: "浏览器页签不存在".into(),
     })?;
-    webview.navigate(target).map_err(|e| AppError::Validation {
-        context: "browser_navigate".into(),
-        message: format!("导航失败：{e}"),
-    })
-}
-
-/// 后退（eval history.back；子 webview 无原生 go_back API）。
-#[tauri::command]
-pub fn browser_back(tab_id: String) -> Result<(), AppError> {
-    let reg = registry().lock().unwrap();
-    let webview = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
-        context: "browser_back".into(),
-        message: "浏览器页签不存在".into(),
-    })?;
-    webview
-        .eval("window.history.back()")
+    state
+        .webview
+        .navigate(target)
         .map_err(|e| AppError::Validation {
-            context: "browser_back".into(),
-            message: format!("后退失败：{e}"),
+            context: "browser_navigate".into(),
+            message: format!("导航失败：{e}"),
         })
 }
 
+/// 后退：自建栈重放（见 BrowserNavState）；栈空为无操作（按钮态已禁用，
+/// 此处兜底返回 Ok）。
 #[tauri::command]
-pub fn browser_forward(tab_id: String) -> Result<(), AppError> {
-    let reg = registry().lock().unwrap();
-    let webview = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
-        context: "browser_forward".into(),
-        message: "浏览器页签不存在".into(),
-    })?;
-    webview
-        .eval("window.history.forward()")
-        .map_err(|e| AppError::Validation {
+pub fn browser_back(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+    let target = {
+        let mut reg = registry().lock().unwrap();
+        let state = reg.get_mut(&tab_id).ok_or_else(|| AppError::Validation {
+            context: "browser_back".into(),
+            message: "浏览器页签不存在".into(),
+        })?;
+        let Some(target) = state.nav.go_back() else {
+            return Ok(());
+        };
+        target
+    };
+    navigate_replay(&target, &tab_id, "browser_back")?;
+    emit_state_for(&app, &tab_id, target, String::new(), true);
+    Ok(())
+}
+
+/// 前进：自建栈重放；栈空为无操作。
+#[tauri::command]
+pub fn browser_forward(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+    let target = {
+        let mut reg = registry().lock().unwrap();
+        let state = reg.get_mut(&tab_id).ok_or_else(|| AppError::Validation {
             context: "browser_forward".into(),
-            message: format!("前进失败：{e}"),
+            message: "浏览器页签不存在".into(),
+        })?;
+        let Some(target) = state.nav.go_forward() else {
+            return Ok(());
+        };
+        target
+    };
+    navigate_replay(&target, &tab_id, "browser_forward")?;
+    emit_state_for(&app, &tab_id, target, String::new(), true);
+    Ok(())
+}
+
+/// 栈重放的共用导航：锁外执行，避免 navigate 回调重入注册表死锁。
+fn navigate_replay(target: &str, tab_id: &str, context: &str) -> Result<(), AppError> {
+    let parsed = validate_url(target)?;
+    let webview = {
+        let reg = registry().lock().unwrap();
+        reg.get(tab_id)
+            .map(|s| s.webview.clone())
+            .ok_or_else(|| AppError::Validation {
+                context: context.into(),
+                message: "浏览器页签不存在".into(),
+            })?
+    };
+    webview
+        .navigate(parsed)
+        .map_err(|e| AppError::Validation {
+            context: context.into(),
+            message: format!("导航失败：{e}"),
         })
 }
 
 #[tauri::command]
 pub fn browser_reload(tab_id: String) -> Result<(), AppError> {
     let reg = registry().lock().unwrap();
-    let webview = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+    let webview = &reg.get(&tab_id).ok_or_else(|| AppError::Validation {
         context: "browser_reload".into(),
         message: "浏览器页签不存在".into(),
-    })?;
+    })?.webview;
     webview.reload().map_err(|e| AppError::Validation {
         context: "browser_reload".into(),
         message: format!("刷新失败：{e}"),
@@ -235,10 +368,10 @@ pub fn browser_set_bounds(
     height: f64,
 ) -> Result<(), AppError> {
     let reg = registry().lock().unwrap();
-    let webview = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+    let webview = &reg.get(&tab_id).ok_or_else(|| AppError::Validation {
         context: "browser_set_bounds".into(),
         message: "浏览器页签不存在".into(),
-    })?;
+    })?.webview;
     let rect = tauri::Rect {
         position: tauri::Position::Logical(tauri::LogicalPosition::new(x, y)),
         size: tauri::Size::Logical(tauri::LogicalSize::new(width.max(0.0), height.max(0.0))),
@@ -252,8 +385,8 @@ pub fn browser_set_bounds(
 #[tauri::command]
 pub fn browser_hide(tab_id: String) -> Result<(), AppError> {
     let reg = registry().lock().unwrap();
-    if let Some(webview) = reg.get(&tab_id) {
-        webview.hide().map_err(|e| AppError::Validation {
+    if let Some(state) = reg.get(&tab_id) {
+        state.webview.hide().map_err(|e| AppError::Validation {
             context: "browser_hide".into(),
             message: format!("隐藏失败：{e}"),
         })?;
@@ -264,8 +397,8 @@ pub fn browser_hide(tab_id: String) -> Result<(), AppError> {
 #[tauri::command]
 pub fn browser_show(tab_id: String) -> Result<(), AppError> {
     let reg = registry().lock().unwrap();
-    if let Some(webview) = reg.get(&tab_id) {
-        webview.show().map_err(|e| AppError::Validation {
+    if let Some(state) = reg.get(&tab_id) {
+        state.webview.show().map_err(|e| AppError::Validation {
             context: "browser_show".into(),
             message: format!("显示失败：{e}"),
         })?;
@@ -276,8 +409,8 @@ pub fn browser_show(tab_id: String) -> Result<(), AppError> {
 /// 关闭页签时销毁子 webview。
 #[tauri::command]
 pub fn browser_close(tab_id: String) -> Result<(), AppError> {
-    if let Some(webview) = registry().lock().unwrap().remove(&tab_id) {
-        webview.close().map_err(|e| AppError::Validation {
+    if let Some(state) = registry().lock().unwrap().remove(&tab_id) {
+        state.webview.close().map_err(|e| AppError::Validation {
             context: "browser_close".into(),
             message: format!("关闭失败：{e}"),
         })?;
@@ -292,8 +425,9 @@ pub fn browser_close(tab_id: String) -> Result<(), AppError> {
 #[tauri::command]
 pub fn browser_clear_site_data() -> Result<(), AppError> {
     let reg = registry().lock().unwrap();
-    for (tab_id, webview) in reg.iter() {
-        webview
+    for (tab_id, state) in reg.iter() {
+        state
+            .webview
             .clear_all_browsing_data()
             .map_err(|e| AppError::Validation {
                 context: "browser_clear_site_data".into(),
@@ -360,5 +494,65 @@ mod tests {
     #[test]
     fn rejects_garbage() {
         assert!(validate_url("not a url").is_err());
+    }
+
+    // ── BrowserNavState ──────────────────────────────────────────
+
+    fn nav_with(cur: &str, back: &[&str], forward: &[&str]) -> BrowserNavState {
+        BrowserNavState {
+            back: back.iter().map(|s| s.to_string()).collect(),
+            cur: cur.to_string(),
+            forward: forward.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn record_initial_lands_cur_only() {
+        let mut nav = BrowserNavState::default();
+        nav.record("https://a.com");
+        assert_eq!(nav.cur, "https://a.com");
+        assert!(!nav.can_go_back());
+        assert!(!nav.can_go_forward());
+    }
+
+    #[test]
+    fn record_same_url_is_refresh_not_push() {
+        let mut nav = nav_with("https://a.com", &[], &[]);
+        nav.record("https://a.com");
+        assert!(nav.back.is_empty());
+        assert!(!nav.can_go_back());
+    }
+
+    #[test]
+    fn record_new_page_truncates_forward() {
+        let mut nav = nav_with("https://a.com", &["https://root.com"], &["https://b.com"]);
+        nav.record("https://c.com");
+        assert_eq!(nav.cur, "https://c.com");
+        assert_eq!(nav.back, vec!["https://root.com", "https://a.com"]);
+        assert!(nav.forward.is_empty());
+        assert!(nav.can_go_back());
+        assert!(!nav.can_go_forward());
+    }
+
+    #[test]
+    fn back_forward_roundtrip() {
+        let mut nav = nav_with("https://c.com", &["https://a.com", "https://b.com"], &[]);
+        assert_eq!(nav.go_back().as_deref(), Some("https://b.com"));
+        assert_eq!(nav.cur, "https://b.com");
+        assert!(nav.can_go_forward());
+        assert_eq!(nav.go_back().as_deref(), Some("https://a.com"));
+        assert!(!nav.can_go_back());
+        assert_eq!(nav.go_forward().as_deref(), Some("https://b.com"));
+        assert_eq!(nav.go_forward().as_deref(), Some("https://c.com"));
+        assert!(!nav.can_go_forward());
+        assert!(nav.can_go_back());
+    }
+
+    #[test]
+    fn back_on_empty_returns_none() {
+        let mut nav = nav_with("https://a.com", &[], &[]);
+        assert_eq!(nav.go_back(), None);
+        assert_eq!(nav.go_forward(), None);
+        assert_eq!(nav.cur, "https://a.com");
     }
 }

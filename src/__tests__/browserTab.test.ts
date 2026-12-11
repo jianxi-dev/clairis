@@ -44,6 +44,24 @@ describe("browser tab store", () => {
     expect(tab.title).toBe("示例站点");
   });
 
+  it("updateBrowserState 回灌 canGoBack/canGoForward 驱动按钮态", () => {
+    const id = useStore.getState().newBrowserTab();
+    const tab = () => useStore.getState().tabs[id];
+    expect(tab().browserState?.canGoBack).toBe(false);
+    expect(tab().browserState?.canGoForward).toBe(false);
+    useStore.getState().updateBrowserState(id, {
+      url: "https://example.com",
+      loading: false,
+      canGoBack: true,
+      canGoForward: false,
+    });
+    expect(tab().browserState?.canGoBack).toBe(true);
+    expect(tab().browserState?.canGoForward).toBe(false);
+    useStore.getState().updateBrowserState(id, { canGoForward: true });
+    expect(tab().browserState?.canGoForward).toBe(true);
+    expect(tab().browserState?.canGoBack).toBe(true);
+  });
+
   it("updateBrowserState 忽略非 browser 页签", () => {
     useStore.getState().openFile("/a.md", "# hi");
     const id = Object.keys(useStore.getState().tabs)[0];
