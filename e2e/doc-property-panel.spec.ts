@@ -4019,7 +4019,7 @@ test("操作条七按钮为注册表 SVG 图标：无字形文本、描边 1.7�
   await dpbRecord(page, "1022", "04-close-clears");
 });
 
-test("删除所选字段保留标题位", async ({ page }) => {
+test("#2412 全选删除含标题位：title 一并删除", async ({ page }) => {
   await openDoc(page, ROW_DOC);
   await setVariant(page, "B");
   await setMode(page, "edit");
@@ -4028,9 +4028,9 @@ test("删除所选字段保留标题位", async ({ page }) => {
   await b.locator('[data-testid="dpb-more"]').hover();
   await page.locator('[data-testid="dpb-menu-select-all"]').click();
   await b.locator('[data-testid="dpb-ops-del"]').click();
-  // handleDelete 始终排除标题位，故全选含 title 后删除仍保留 title。
-  expect(await rowKeys(page, "B")).toEqual(["title"]);
-  await expect(b.locator('[data-key="title"]')).toHaveCount(1);
+  // #2412：title 不再排除，全选删除后标题位一并消失。
+  expect(await rowKeys(page, "B")).toEqual([]);
+  await expect(b.locator('[data-key="title"]')).toHaveCount(0);
 });
 
 test("结构变更单事务：删除所选行后 Ctrl+Z 一次恢复", async ({ page }) => {
@@ -4102,7 +4102,7 @@ test("B 行尾删除后可 Ctrl+Z 一次恢复", async ({ page }) => {
   await dpbRecord(page, "1016", "02-undo-restored");
 });
 
-test("B 行尾删除按钮：标题 / 标签行不渲染，普通字段渲染；日期无行", async ({
+test("B 行尾删除按钮：标题 / 标签行渲染，普通字段渲染；日期无行", async ({
   page,
 }) => {
   await openDoc(page);
@@ -4115,16 +4115,59 @@ test("B 行尾删除按钮：标题 / 标签行不渲染，普通字段渲染；
       b.locator(`[data-testid="dpb-row"][data-key="${key}"]`),
     ).toHaveCount(0);
   }
+  // #2412：title / tags 行放开删除。
   await expect(
     b.locator('[data-key="title"] [data-testid="dpb-row-del"]'),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
   await expect(
     b.locator('[data-key="tags"] [data-testid="dpb-row-del"]'),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
   await expect(
     b.locator('[data-key="count"] [data-testid="dpb-row-del"]'),
   ).toHaveCount(1);
   await dpbRecord(page, "1016", "03-managed-row-lock-only");
+});
+
+test("#2412 B 删除 title 行：行消失且不自动重建", async ({ page }) => {
+  await openDoc(page, ROW_DOC_TAGS, "/Users/test/del-title.md");
+  await setVariant(page, "B");
+  await setMode(page, "edit");
+  const b = panel(page, "B");
+
+  await b.locator('[data-key="title"] [data-testid="dpb-row-del"]').click();
+  await expect(b.locator('[data-key="title"]')).toHaveCount(0);
+  expect(await rowKeys(page, "B")).toEqual(["tags", "category", "author"]);
+  await setMode(page, "source");
+  await expect(page.locator(".cm-content").first()).not.toContainText("title:");
+  await dpbRecord(page, "2412", "01-title-deleted");
+});
+
+test("#2412 B 删除 tags 行：行消失且不自动重建", async ({ page }) => {
+  await openDoc(page, ROW_DOC_TAGS, "/Users/test/del-tags.md");
+  await setVariant(page, "B");
+  await setMode(page, "edit");
+  const b = panel(page, "B");
+
+  await b.locator('[data-key="tags"] [data-testid="dpb-row-del"]').click();
+  await expect(b.locator('[data-key="tags"]')).toHaveCount(0);
+  expect(await rowKeys(page, "B")).toEqual(["title", "category", "author"]);
+  await setMode(page, "source");
+  await expect(page.locator(".cm-content").first()).not.toContainText("tags:");
+  await dpbRecord(page, "2412", "02-tags-deleted");
+});
+
+test("#2412 B 删除 title / tags 后托管日期仍只读展示", async ({ page }) => {
+  await openDoc(page, ROW_DOC_TAGS, "/Users/test/del-title-tags.md");
+  await setVariant(page, "B");
+  await setMode(page, "edit");
+  const b = panel(page, "B");
+
+  await b.locator('[data-key="title"] [data-testid="dpb-row-del"]').click();
+  await b.locator('[data-key="tags"] [data-testid="dpb-row-del"]').click();
+  const foot = b.locator(".dpb-b-foot");
+  await expect(foot.locator(".dpb-lock")).toHaveCount(1);
+  await expect(foot.locator('[data-testid="dpb-managed-date"]')).toHaveCount(2);
+  await dpbRecord(page, "2412", "03-managed-dates-kept");
 });
 
 test("选择模式：选中一行后所有行尾删除按钮隐藏", async ({ page }) => {
