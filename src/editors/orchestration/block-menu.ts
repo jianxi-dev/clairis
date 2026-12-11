@@ -82,6 +82,17 @@ function flipFlyoutIfNeeded(
   panelEl.style.left = `${Math.max(4, rowRect.left - own.left - panel.width - 4)}px`;
 }
 
+/** 二级面板垂直居中于触发行（#2364）：面板中心 = 行中心。 */
+function centerFlyoutVertically(
+  panelEl: HTMLElement,
+  rowRect: DOMRect,
+  own: DOMRect,
+): void {
+  panelEl.style.top = `${
+    rowRect.top + rowRect.height / 2 - panelEl.offsetHeight / 2 - own.top
+  }px`;
+}
+
 export { MENU_ROW_HEIGHT, MENU_WIDTH };
 
 /** 菜单 id 前缀：Esc / 外部点击用它识别块菜单层。 */
@@ -293,7 +304,6 @@ function openConvertFlyout(
   const own = view.dom.getBoundingClientRect();
   const cellRect = cell.getBoundingClientRect();
   panelEl.style.left = `${cellRect.right - own.left + 4}px`;
-  panelEl.style.top = `${cellRect.top - own.top}px`;
   for (const child of children) {
     const option = document.createElement("button");
     option.type = "button";
@@ -323,6 +333,7 @@ function openConvertFlyout(
     panelEl.appendChild(option);
   }
   view.dom.appendChild(panelEl);
+  centerFlyoutVertically(panelEl, cellRect, own);
   const close = (): void => {
     panelEl.remove();
     removeFlyoutCloser(view, close);
@@ -649,7 +660,6 @@ export function openBlockMenu(
       const rowRect = typeRow.getBoundingClientRect();
       const own = view.dom.getBoundingClientRect();
       panelEl.style.left = `${rowRect.right - own.left + 4}px`;
-      panelEl.style.top = `${rowRect.top - own.top}px`;
       for (const type of CALLOUT_ANNOTATION_TYPES) {
         const option = document.createElement("button");
         option.type = "button";
@@ -684,6 +694,7 @@ export function openBlockMenu(
         panelEl.appendChild(option);
       }
       view.dom.appendChild(panelEl);
+      centerFlyoutVertically(panelEl, rowRect, own);
       panelEl.addEventListener("pointerenter", () => {
         cancelPendingClose(view);
         if (!releaseTypeKeepOpen) {
@@ -752,7 +763,6 @@ export function openBlockMenu(
       const own = view.dom.getBoundingClientRect();
       const rowRect = colorRow.getBoundingClientRect();
       panelEl.style.left = `${rowRect.right - own.left + 4}px`;
-      panelEl.style.top = `${rowRect.top - own.top}px`;
 
       const blockText = view.state.doc.sliceString(block.from, block.to);
 
@@ -895,6 +905,7 @@ export function openBlockMenu(
       }
 
       view.dom.appendChild(panelEl);
+      centerFlyoutVertically(panelEl, rowRect, own);
       flipFlyoutIfNeeded(view, panelEl, rowRect);
       panelEl.addEventListener("pointerenter", () => {
         cancelPendingClose(view);
@@ -964,7 +975,6 @@ export function openBlockMenu(
     const own = view.dom.getBoundingClientRect();
     const rowRect = alignRow.getBoundingClientRect();
     panelEl.style.left = `${rowRect.right - own.left + 4}px`;
-    panelEl.style.top = `${rowRect.top - own.top}px`;
 
     // 缩进的空白在块范围之外（block.from 落在内容首字），单独取到行首，
     // 否则「减少缩进」永远看不到要剥的空格。
@@ -1013,6 +1023,7 @@ export function openBlockMenu(
     }
 
     view.dom.appendChild(panelEl);
+    centerFlyoutVertically(panelEl, rowRect, own);
     flipFlyoutIfNeeded(view, panelEl, rowRect);
     panelEl.addEventListener("pointerenter", () => {
       cancelPendingClose(view);

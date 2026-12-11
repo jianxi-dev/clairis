@@ -3943,6 +3943,7 @@ body.cm-table-bar-dragging * {
 }
 
 .cm-block-menu-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-8);
@@ -4110,11 +4111,18 @@ body.cm-table-bar-dragging * {
   background: var(--app-sunken);
 }
 
+/* 二级面板指示三角（#2364）：贴行底缘、与行图标列水平居中
+   （图标 20px + 行内距 --space-8 8px → 中心 = 8 + 10 = 18px），
+   不靠行右缘；尺寸收敛为小徽标，不与图标 / 文字重叠。 */
 .cm-block-menu-chevron {
-  margin-inline-start: auto;
-  font-size: 15px;
+  position: absolute;
+  bottom: 0.0625rem;
+  left: calc(var(--space-8) + 10px);
+  transform: translateX(-50%);
+  font-size: 10px;
   line-height: 1;
   color: var(--app-text-3);
+  pointer-events: none;
 }
 
 .cm-block-menu-separator {
@@ -5395,12 +5403,13 @@ body.cm-table-bar-dragging * {
   background: transparent;
 }
 
-/* 带二级面板的按钮：右下角小三角。 */
+/* 带二级面板的按钮：小三角与图标水平居中（#2364）。 */
 .capsule-btn.has-panel::after {
   content: "";
   position: absolute;
-  right: var(--space-2);
+  left: 50%;
   bottom: 0.0625rem;
+  transform: translateX(-50%);
   width: 0;
   height: 0;
   border-left: 0.1875rem solid transparent;
