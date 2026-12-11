@@ -10,9 +10,7 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 - B-3 / B-6 / B-7 / B-8 批准设计：`docs/design/approved/navigation/spec.md`（经由跟踪表 B-3/B+ 行登记）
 - 需求基线：`docs/CORE-REQUIREMENTS-clairis.md` §四 UI 架构 4.1（空状态与导航入口表）、4.2（统一文件面板规则）、§三 快捷键体系（Cmd+P、Ctrl+1~9、Cmd+[/Cmd+]）；`docs/MVP-需求跟踪表.md` 模块 B 与 B+（均标 ✅）
 - 空状态的"继续上次/最近保存"分块（B-2）、示例文件释放（B-4）与空状态设计规则（B-5）归属 application-shell 域
-
 ## Requirements
-
 ### Requirement: B-1 启动面板（欢迎页）
 
 用户启动应用时 SHALL 首先进入门户启动首屏（布局规格 v1.0 §2）：顶部问候语+日期（安静无装饰）、继续阅读 1 张 hero 卡（上次文件+阅读进度+打开）、最近文件 4–6 张富卡片（标题/父路径/时间/1–2 行真摘要/进度）、分类磁贴 8 类（Markdown/HTML/文本/PDF/视频/图片/代码/音频+计数，点击→网格并按类型过滤）、快速动作（新建文档/打开文件/生成学习页/AI 指令，图标+文字，主入口唯一带字处）、底部 ⌘P 搜索全部提示。门户 SHALL 无「来源」概念（组织维度=时间/类型/主题）。首次启动（无任何文件）SHALL 显示引导三动作（新建/打开/导入）替代 hero 与磁贴数据。`0-welcome.md` 欢迎页职责 SHALL 由门户空态引导承接；原「继续上次/最近保存」分块数据（application-shell 域 B-2）SHALL 由门户「继续阅读/最近文件」承接。
@@ -104,22 +102,15 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 ### Requirement: 页签条与格头
 
-每格 SHALL 支持多页签：⌘T 新页签（当前格）、⌘W 关页签（最后一签关格）、拖拽排序；页签 SHALL 为类型色图标 + 标题 + ×。**页签 SHALL 弹性布局**：页签 SHALL NOT 伸展（`flex: 0 1 auto`），最大宽度取 `--tab-max-width`（与页签信息窗 `--tab-info-width` 同宽）；短名按实际内容宽度、长名在最大宽度内以省略号收尾；**窗格变窄时全部页签 SHALL 按可用宽度同比例收缩（`flex-shrink`），不设内容保底、不先截断到保底再滚动**（`min-width: 0`，跨引擎一致）；标题在收缩后的可用宽度内仍 SHALL 以 `text-overflow: ellipsis` 收尾、单行 `white-space: nowrap`，SHALL NOT 换行；页签条 `overflow-x: auto` 仅作极端兜底，本模型下 SHALL NOT 因保底被击穿而先行横向滚动，SHALL NOT 压缩到不可读或溢出容器。完整文件名由页签名信息窗承载（权威表述见 application-shell 域「G-6 顶栏职责与页签身份」，两处 SHALL 一致）。相邻页签之间的间距 SHALL 为 **32px**（容差 ±2px）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。双击页签标题 SHALL 进入就地重命名（回车提交、Esc 取消、失焦提交），输入框只承载文件主名，扩展名 SHALL 以只读后缀呈现且 SHALL NOT 可编辑，提交时 SHALL 把原扩展名接回；仅改变显示标题与 frontmatter 标题，SHALL NOT 改变文件路径。格头 SHALL 为页签条，右侧 SHALL 为模式图标（点击=预览↔编辑）、全屏图标、⋯ 菜单；⋯ 菜单 SHALL 恰含 6 项（新建文件/分享/右分/下分/源码模式/定位，均带图标，不含全屏）；导出、刷新、打开文件位置 SHALL NOT 出现在格头 ⋯ 菜单。
+每格 SHALL 支持多页签：⌘T 新页签（当前格）、⌘W 关页签（最后一签关格）、拖拽排序；页签 SHALL 为类型色图标 + 标题 + ×。**页签 SHALL 弹性布局**：页签 SHALL NOT 伸展（`flex: 0 1 auto`），最大宽度取 `--tab-max-width`（与页签信息窗 `--tab-info-width` 同宽）；短名按实际内容宽度、长名在最大宽度内**硬裁到可用宽度**（`overflow: hidden`，SHALL NOT 以省略号「…」收尾）；**窗格变窄时全部页签 SHALL 按可用宽度同比例收缩（`flex-shrink`），不设内容保底、不先截断到保底再滚动**（`min-width: 0`，跨引擎一致）；标题 SHALL 单行 `white-space: nowrap`，SHALL NOT 换行；页签条 `overflow-x: auto` 仅作极端兜底，本模型下 SHALL NOT 因保底被击穿而先行横向滚动，SHALL NOT 压缩到不可读或溢出容器。完整文件名由页签名信息窗承载（权威表述见 application-shell 域「G-6 顶栏职责与页签身份」，两处 SHALL 一致）。相邻页签之间的间距 SHALL 为 **32px**（容差 ±2px）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。双击页签标题 SHALL 进入就地重命名（回车提交、Esc 取消、失焦提交），输入框只承载文件主名，扩展名 SHALL 以只读后缀呈现且 SHALL NOT 可编辑，提交时 SHALL 把原扩展名接回；仅改变显示标题与 frontmatter 标题，SHALL NOT 改变文件路径。格头 SHALL 为页签条，右侧 SHALL 为模式图标（点击=预览↔编辑）、全屏图标、⋯ 菜单；⋯ 菜单 SHALL 恰含 6 项（新建文件/分享/右分/下分/源码模式/定位，均带图标，不含全屏）；导出、刷新、打开文件位置 SHALL NOT 出现在格头 ⋯ 菜单。
 
 拖拽页签期间 SHALL NOT 选中经过的正文文字：拖拽一旦超过阈值，应用 SHALL 进入全局禁选会话，拖拽结束或取消后恢复；拖拽前的既有选区 SHALL NOT 被清空，但拖拽期间 `window.getSelection().toString()` SHALL 保持为空。
 
 页签选中态 SHALL NOT 使用描边、下划线或外框线；选中页签标题 SHALL 使用 `--app-text-strong`（亮色近黑 / 暗色近白），未选中页签文字 SHALL 使用次级色。页签图标 SHALL 分级着色：只有**聚焦栏目的活动页签**图标保留文件类型色；未选中页签与其他栏目的活动页签图标 SHALL 使用 chrome 静息灰。其他栏目的活动页签标题 SHALL 仍使用选中色，以表示该文件处于打开状态。页签容器 SHALL NOT 自绘底边框。栏目处于聚焦态时 SHALL NOT 绘制强调色内描边——聚焦语义由页签与内容表达，拖拽落区环除外。
 
-页签右键菜单 SHALL 恰含 13 项，顺序为：悬浮小窗、向右分栏、向下分栏、添加字段、导出、打印、复制路径、复制文件、打开文件位置、移动到…、刷新、关闭、关闭其他；每项 SHALL 带图标。**「复制文件」SHALL 把当前文件本身写入系统剪贴板**（复用既有 `copy_file_to_clipboard` 能力），仅 macOS 渲染；SHALL NOT 落盘新文件。**「添加字段」SHALL 打开被右击页签文档的字段调色板并关闭菜单**（无 frontmatter 的文档同样可用；分屏下 SHALL 只打开被右击页签对应文档的面板，权威表述见 doc-property-panel 域「添加字段控件区」）。导出 SHALL 在菜单内就地展开二级项（Word/.mdpkg/图片/PDF/HTML/ZIP），点击 SHALL NOT 关闭菜单后再去格头菜单打开子菜单；打印 SHALL 为导出下方的独立项，SHALL NOT 出现在导出二级项中。点击「悬浮小窗」SHALL 以被右击页签为锚唤出与文件卡片同款的悬浮预览窗，SHALL NOT 新建第二套悬浮窗实现。
+页签右键菜单 SHALL 含：悬浮小窗、页签迁移（子菜单）、添加字段、导出、打印、复制路径、复制文件、打开文件位置、移动到…、刷新、关闭、关闭其他；每项 SHALL 带图标。**「页签迁移」SHALL 为子菜单**，含 左分栏 / 右分栏 / 上分栏 / 下分栏 四项，点击后 SHALL 把当前页签移到目标侧的新格（左 / 上 = 新格在左 / 上，右 / 下 = 新格在右 / 下）。**「复制文件」SHALL 位于「复制路径」下方**，把当前文件本身写入系统剪贴板（复用既有 `copy_file_to_clipboard` 能力），仅 macOS 渲染；SHALL NOT 落盘新文件。**「添加字段」SHALL 打开被右击页签文档的字段调色板并关闭菜单**（无 frontmatter 的文档同样可用；分屏下 SHALL 只打开被右击页签对应文档的面板，权威表述见 doc-property-panel 域「添加字段控件区」）。导出 SHALL 在菜单内就地展开二级项（Word/.mdpkg/图片/PDF/HTML/ZIP），点击 SHALL NOT 关闭菜单后再去格头菜单打开子菜单；打印 SHALL 为导出下方的独立项，SHALL NOT 出现在导出二级项中。点击「悬浮小窗」SHALL 以被右击页签为锚唤出与文件卡片同款的悬浮预览窗，SHALL NOT 新建第二套悬浮窗实现。
 
 页签名鼠标滑入 SHALL 显示下拉信息窗（矩形圆角 8px、宽度取 token `--tab-info-width`，视口不足时按 `100vw - 16px` 钳制）：① 文件名（最大字号，SHALL 换行显示完整名，SHALL NOT 以省略号截断）；② 完整路径，路径每层文件夹可单击在文件管理器中定位该层；③ 最近保存时间；「复制路径」与「复制文件」两个图标动作 SHALL 位于「最近保存时间」行右侧（SHALL NOT 位于文件名节点之后），两图标 SHALL 可区分（复制路径用路径语义图形、复制文件用文件语义图形，SHALL NOT 复用同一图形），默认颜色 SHALL 使用比 `--app-text-3` 更淡的弱化色档（`design-system:§6`），悬停 SHALL 变亮到 `--app-text`。**文件名与完整路径 SHALL 保持左对齐**，SHALL NOT 改为右对齐。复制成功 SHALL 以**悬浮 toast** 呈现：toast SHALL 锚定触发按钮、为圆角胶囊、约 2000ms 后自动消失、SHALL NOT 阻挡指针交互；SHALL NOT 以行内文本嵌在路径后。鼠标点按页签条空白处并移动超过阈值 SHALL 拖动窗口；未超阈值 SHALL 视为点击，SHALL NOT 触发窗口拖动。
-
-#### Scenario: 页签名无省略号
-
-> 场景标题沿用旧名；自本 change 起页签改为弹性等比伸缩，不再有固定 120px 上限；标题在伸缩后的可用宽度内仍以省略号收尾，完整名由信息窗承载。
-
-- **WHEN** 页签标题文本宽度超过其所在页签分配到的宽度
-- **THEN** 该页签标题容器的 `text-overflow` SHALL 为 `ellipsis`，`white-space` SHALL 为 `nowrap`，`-webkit-line-clamp` SHALL 为 `none`，且标题 SHALL NOT 换行
 
 #### Scenario: 页签间距为指针尺寸
 
@@ -137,7 +128,6 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 - **WHEN** 用户按住页签拖到另一栏，指针经过正文段落
 - **THEN** `window.getSelection().toString()` 的长度 SHALL 为 0
-
 #### Scenario: 选中页签标题为强文字色
 
 - **WHEN** 某页签处于选中态
@@ -259,6 +249,23 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 - **WHEN** 用户双击页签标题进入就地重命名输入态
 - **THEN** 输入框 SHALL 只承载文件主名，扩展名 SHALL 以只读后缀呈现且 SHALL NOT 可编辑；提交后页签标题 SHALL 仍以原扩展名（`.md` / `.markdown` / `.txt`）结尾，文件路径 SHALL 不变
+
+#### Scenario: 页签迁移四向子菜单
+
+- **WHEN** 用户右键某页签并展开「页签迁移」
+- **THEN** SHALL 出现 左分栏 / 右分栏 / 上分栏 / 下分栏 四项；点击「左分栏」后当前页签 SHALL 位于新格的右侧（新格在左），点击「上分栏」后当前页签 SHALL 位于新格的下侧（新格在上）
+
+#### Scenario: 复制文件位于复制路径下方
+
+- **WHEN** 用户右键某文件页签
+- **THEN** 「复制文件」项 SHALL 紧随「复制路径」之后出现
+
+#### Scenario: 页签名无省略号
+
+> 场景标题沿用旧名；自本 change 起页签名在可用宽度内硬裁（`text-overflow: clip`），完整名由页签信息窗承载。
+
+- **WHEN** 页签标题文本宽度超过其所在页签分配到的宽度
+- **THEN** 该页签标题容器的 `text-overflow` SHALL 为 `clip`，`white-space` SHALL 为 `nowrap`，SHALL NOT 换行，且标题 SHALL NOT 出现「…」
 
 ### Requirement: 拖拽换位与四向落区
 
@@ -787,3 +794,4 @@ AI 入口图标 SHALL 保持强调色常亮，不受上述静息/悬停规则约
 
 - **WHEN** 用户打开页签右键菜单
 - **THEN** 「移动到」图标 SHALL 含向右箭头，其 path SHALL 与「打开文件位置」不同
+
