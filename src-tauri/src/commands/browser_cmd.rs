@@ -120,13 +120,16 @@ pub fn browser_open(
         tauri::webview::NewWindowResponse::Deny
     });
 
-    // WKWebView 缺省 UA 会被部分站点（如 bilibili）判为「浏览器版本过低」，
-    // macOS 下显式给现代 Safari UA；其它平台保持引擎缺省 UA。
+    // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
+    // 站点 UA 解析不到浏览器名就判「浏览器版本过低」（bilibili 实测）。伪装
+    // UA 的版本号会随时间过时——曾用 Version/17.6（2024 中）被 B 站拦截，
+    // 改跟当前大版本（2026-12：Safari 26.x，Apple 与 macOS 对齐版本号）。
+    // 引擎号 AppleWebKit/605.1.15 自 Safari 13 起恒定，无需更新。
     #[cfg(target_os = "macos")]
     let builder = {
-        builder.user_agent(
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
-        )
+        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+        tracing::info!(target: "browser", tab = %tab_id, url = %target, ua = %ua, "browser_open with custom UA");
+        builder.user_agent(ua)
     };
 
     let position = tauri::LogicalPosition::new(x, y);

@@ -18,7 +18,7 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { useStore } from "../../stores";
+import { useStore, DEFAULT_BROWSER_URL } from "../../stores";
 import {
   boundsFromRect,
   browserHistory,
@@ -50,9 +50,19 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const tab = useStore((s) => s.tabs[tabId]);
   const updateBrowserState = useStore((s) => s.updateBrowserState);
   const placeholderRef = useRef<HTMLDivElement>(null);
+  const addressInputRef = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState(
     tab?.browserState?.url ?? tab?.path ?? "",
   );
+
+  // 新建页签（仍在默认起始页）时聚焦地址栏，直接输入网址即可导航；
+  // 已导航过的页签切回来不抢焦点（页面交互优先）。
+  useEffect(() => {
+    if ((tab?.browserState?.url ?? tab?.path ?? "") === DEFAULT_BROWSER_URL) {
+      addressInputRef.current?.focus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 回灌 browser://state 事件 → store + 地址栏。
   useEffect(() => {
@@ -171,6 +181,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           <div className="flex items-center gap-1 px-2 h-6 rounded-md border border-[var(--app-border)] bg-[var(--app-sunken)]">
             <Icon name="globe" size={14} />
             <input
+              ref={addressInputRef}
               data-testid="browser-address"
               value={address}
               onChange={(e) => setAddress(e.target.value)}
