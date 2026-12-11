@@ -91,10 +91,17 @@ test.beforeEach(async ({ page }) => {
 
 test("#2407 操作控件随关爱档缩放，标题与托管日期不缩放", async ({ page }) => {
   const panel = page.locator('[data-testid="dpb-b"]');
-  const addField = panel.locator('[data-testid="dpb-add-field"]');
   const more = panel.locator('[data-testid="dpb-more"]');
   const title = panel.locator(".dpb-b-title");
   const footDate = panel.locator('[data-testid="dpb-managed-date"]').first();
+
+  await page.mouse.move(4, 4);
+  const addColor = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="dpb-more"]',
+    ) as HTMLElement;
+    return getComputedStyle(el).color;
+  });
 
   // 先打开「更多」菜单，让菜单与「全选」项进入 DOM（portal 到 body）。
   await more.hover();
@@ -103,7 +110,7 @@ test("#2407 操作控件随关爱档缩放，标题与托管日期不缩放", as
   const selectAll = menu.locator('[data-testid="dpb-menu-select-all"]');
 
   const readAll = async () => ({
-    add: await box(page, '[data-testid="dpb-add-field"]'),
+    add: await box(page, '[data-testid="dpb-menu-add-field"]'),
     more: await box(page, '[data-testid="dpb-more"]'),
     menu: await box(page, '[data-testid="dpb-more-menu"]'),
     selectAll: await box(page, '[data-testid="dpb-menu-select-all"]'),
@@ -138,12 +145,6 @@ test("#2407 操作控件随关爱档缩放，标题与托管日期不缩放", as
   expect(at12.title.size).toBe(12);
   expect(at1.title.size).toBe(12);
   expect(Number(at12.title.weight)).toBeLessThan(700);
-  const addColor = await page.evaluate(() => {
-    const el = document.querySelector(
-      '[data-testid="dpb-add-field"]',
-    ) as HTMLElement;
-    return getComputedStyle(el).color;
-  });
   expect(at12.title.color).toBe(addColor);
 
   // 托管日期：尺寸严格不变（footer 不挂缩放类）。

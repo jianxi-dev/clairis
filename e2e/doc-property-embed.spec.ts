@@ -298,7 +298,8 @@ test("无 frontmatter 文档：添加首字段后转为嵌入形态且面板保�
   await expect(page.locator('[data-testid="dpb-empty"]')).toHaveCount(0);
   await expect(page.locator('[data-testid="dpb-a"]')).toBeVisible();
 
-  await page.locator('[data-testid="dpb-add-field"]').click();
+  await page.locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-add-field"]').click();
   await page
     .locator('[data-testid="dpb-palette-item"][data-type="text"]')
     .click();

@@ -3538,7 +3538,6 @@ export default function DocPropertyBar({
   const suppressItemClick = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const bBodyRef = useRef<HTMLDivElement>(null);
-  const addFieldRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const selected = useMemo(
     () => new Set(selMap[docKey] ?? []),
@@ -4533,7 +4532,6 @@ export default function DocPropertyBar({
     if (el.closest(".dpb-ops")) return false;
     if (el.closest(".dpb-menu")) return false;
     if (el.closest(".dpb-picker")) return false;
-    if (el.closest('[data-testid="dpb-add-field"]')) return false;
     return true;
   };
 
@@ -4736,18 +4734,6 @@ export default function DocPropertyBar({
           <span className="dpb-b-title">文档属性</span>
           <span className="dpb-b-tools" data-testid="dpb-tools">
             {editable && (
-              <button
-                type="button"
-                className="dpb-tpl-btn"
-                ref={addFieldRef}
-                data-testid="dpb-add-field"
-                title="添加字段"
-                onClick={togglePalette}
-              >
-                + 添加字段
-              </button>
-            )}
-            {editable && (
               <MoreMenu
                 templates={propTemplates}
                 onApply={handleApplyTemplate}
@@ -4907,18 +4893,6 @@ export default function DocPropertyBar({
         )}
         <span className="dpb-a-spacer" />
         <span className="dpb-a-tools" data-testid="dpb-tools">
-          {editable && (
-            <button
-              type="button"
-              className="dpb-tpl-btn"
-              ref={addFieldRef}
-              data-testid="dpb-add-field"
-              title="添加字段"
-              onClick={togglePalette}
-            >
-              + 添加字段
-            </button>
-          )}
           {editable && (
             <MoreMenu
               templates={propTemplates}
