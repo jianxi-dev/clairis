@@ -52,6 +52,7 @@ function resetPanel(): void {
     variant: "B",
     hidden: false,
     collapsed: false,
+    fullyHidden: false,
   });
 }
 
@@ -2914,7 +2915,7 @@ note: 备注
 # 正文
 `;
 
-describe("DocPropertyBar 默认折叠策略（#2360）", () => {
+describe("DocPropertyBar 默认显隐策略（#2450，取代 #2360 折叠标题行）", () => {
   beforeEach(() => {
     localStorage.clear();
     editorRefs.activeView = { dispatch: () => {}, focus: () => {} };
@@ -2927,50 +2928,99 @@ describe("DocPropertyBar 默认折叠策略（#2360）", () => {
     editorRefs.activeView = null;
   });
 
-  it("仅托管日期：默认折叠（无字段行，只见标题行）", async () => {
+  it("仅托管日期：默认完全隐藏（无面板节点、无折叠标题行）", async () => {
     const { container } = render(
       <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360a" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(true),
     );
+    expect(container.querySelector(".dpb-panel")).toBeNull();
     expect(container.querySelector(".dpb-b-body")).toBeNull();
-    expect(container.querySelector(".dpb-b-title")!.textContent).toBe(
-      "文档属性",
-    );
+    expect(container.querySelector(".dpb-b-title")).toBeNull();
     expect(
       container.querySelector('[data-testid="dpb-fold-triangle"]'),
+    ).toBeNull();
+    // 只留透明 hover 哨兵作为指针目标。
+    expect(
+      container.querySelector('[data-testid="dpb-reveal-zone"]'),
     ).not.toBeNull();
   });
 
-  it("无字段：默认折叠", async () => {
+  it("无字段：默认完全隐藏", async () => {
     const { container } = render(
       <DocPropertyBar content={COLLAPSE_EMPTY_DOC} mode="edit" docKey="tab-c2360b" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(true),
     );
+    expect(container.querySelector(".dpb-panel")).toBeNull();
     expect(container.querySelector(".dpb-b-body")).toBeNull();
   });
 
-  it("有用户字段：默认展开", async () => {
+  it("hover 哨兵显示面板，移出恢复隐藏", async () => {
+    const { container } = render(
+      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360b2" />,
+    );
+    const zone = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>(
+        '[data-testid="dpb-reveal-zone"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(container.querySelector(".dpb-panel")).toBeNull();
+
+    fireEvent.mouseEnter(zone);
+    await waitFor(() =>
+      expect(container.querySelector(".dpb-panel")).not.toBeNull(),
+    );
+    expect(container.querySelector(".dpb-b-body")).not.toBeNull();
+
+    fireEvent.mouseLeave(container.querySelector(".dpb-panel")!);
+    await waitFor(() =>
+      expect(container.querySelector(".dpb-panel")).toBeNull(),
+    );
+    expect(
+      container.querySelector('[data-testid="dpb-reveal-zone"]'),
+    ).not.toBeNull();
+  });
+
+  it("有用户字段：默认展开（非完全隐藏、无哨兵）", async () => {
     const { container } = render(
       <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360c" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(false),
     );
+    expect(container.querySelector(".dpb-panel")).not.toBeNull();
     expect(container.querySelector(".dpb-b-body")).not.toBeNull();
     expect(container.querySelectorAll('[data-testid="dpb-row"]')).toHaveLength(2);
+    expect(
+      container.querySelector('[data-testid="dpb-reveal-zone"]'),
+    ).toBeNull();
   });
 
-  it("手动展开后切预览 / 编辑模式仍展开", async () => {
-    const { rerender } = render(
+  it("hover 显示后手动展开，切预览 / 编辑模式仍展开", async () => {
+    const { container, rerender } = render(
       <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360d" />,
     );
+    const zone = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>(
+        '[data-testid="dpb-reveal-zone"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    fireEvent.mouseEnter(zone);
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+      expect(container.querySelector(".dpb-panel")).not.toBeNull(),
     );
+    // hover 显示后面板默认展开；手动折叠再展开，写入「手动展开」标记。
+    fireEvent.click(
+      document.querySelector('[data-testid="dpb-fold-triangle"]')!,
+    );
+    expect(useDocPropertyPanelStore.getState().collapsed).toBe(true);
     fireEvent.click(
       document.querySelector('[data-testid="dpb-fold-triangle"]')!,
     );
@@ -2980,15 +3030,18 @@ describe("DocPropertyBar 默认折叠策略（#2360）", () => {
       <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="preview" docKey="tab-c2360d" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(false),
     );
+    expect(container.querySelector(".dpb-panel")).not.toBeNull();
 
     rerender(
       <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360d" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(false),
     );
+    expect(container.querySelector(".dpb-panel")).not.toBeNull();
+    expect(useDocPropertyPanelStore.getState().collapsed).toBe(false);
   });
 
   it("手动折叠后切模式仍折叠", async () => {
@@ -3023,21 +3076,21 @@ describe("DocPropertyBar 默认折叠策略（#2360）", () => {
       <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360f" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(true),
     );
 
     rerender(
       <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360g" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(false),
     );
 
     rerender(
       <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360h" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(true),
     );
   });
 });

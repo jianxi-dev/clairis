@@ -115,6 +115,13 @@ interface DocPropertyPanelStore {
   narrow: boolean;
   /** 折叠态：仅编辑态可折叠，预览态不渲染折叠按钮。 */
   collapsed: boolean;
+  /**
+   * 完全隐藏态（#2450）：仅日期 / 无用户字段的文档默认完全隐藏，不渲染折叠
+   * 标题行、不渲染任何面板节点。鼠标滑入面板区域时显示，移出恢复隐藏。
+   * 与 `collapsed` 互斥——本态下 `collapsed` 恒为 false（面板要么不可见，要么
+   * 完整展开）。手动展开 / 折叠写既有折叠标记，跨模式与重挂载保留。
+   */
+  fullyHidden: boolean;
   /** 添加字段调色板的跨组件请求；会话态，不落盘。 */
   paletteRequest: DocPropertyPaletteRequest | null;
   toggleHidden: () => void;
@@ -132,6 +139,8 @@ interface DocPropertyPanelStore {
   ) => void;
   setNarrow: (narrow: boolean) => void;
   setCollapsed: (v: boolean) => void;
+  /** 完全隐藏态开关（#2450）：只在仅日期 / 无用户字段的文档上生效。 */
+  setFullyHidden: (v: boolean) => void;
   /** 用户手动折叠 / 展开：写标记并立即生效，跨模式与重挂载保留（#2360）。 */
   setCollapsedManual: (v: boolean) => void;
   /** 请求打开某文档的字段调色板（页签右键菜单）。 */
@@ -153,6 +162,7 @@ export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
     fallback: "B",
     narrow: false,
     collapsed: false,
+    fullyHidden: false,
     paletteRequest: null,
     requestPalette: (docKey) => {
       paletteSeq += 1;
@@ -190,6 +200,7 @@ export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
         variant: "B",
       }),
     setCollapsed: (v) => set({ collapsed: v }),
+    setFullyHidden: (v) => set({ fullyHidden: v }),
     setCollapsedManual: (v) => {
       markManualCollapsed(v);
       set({ collapsed: v });
@@ -199,9 +210,12 @@ export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
       const d = modeDefault(cfg, mode);
       // 手动折叠标记优先（#2360）：用户点过倒三角后，模式切换不覆盖折叠态。
       const manual = hasManualCollapsedChoice();
+      // #2450：完全隐藏态是「仅日期 / 无用户字段」文档的默认，不是折叠态；
+      // 模式切换不得把它压成 collapsed（那会渲染折叠标题行）。
+      const fullyHidden = get().fullyHidden;
       set({
         hidden: d === "hide",
-        collapsed: manual ? get().collapsed : d === "collapse",
+        collapsed: fullyHidden ? false : manual ? get().collapsed : d === "collapse",
       });
     },
   }),
