@@ -450,3 +450,101 @@ describe("胶囊选区工具条（第四轮）", () => {
     handle.destroy();
   });
 });
+
+describe("下划线线型八项（#2366）", () => {
+  let parent: HTMLElement;
+
+  beforeEach(() => {
+    parent = document.createElement("div");
+    document.body.appendChild(parent);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    parent.remove();
+  });
+
+  function mount() {
+    const underlineRuns: Array<{ style?: string; color?: string } | "restore"> =
+      [];
+    const handle = createCapsuleToolbar(
+      [item("format-underline")],
+      [],
+      () => {},
+      {
+        font: FONT_COLORS,
+        background: FONT_COLORS,
+        apply: () => {},
+        current: () => ({ font: "", background: "" }),
+      },
+      { x: 100, y: 100 },
+      undefined,
+      { run: (patch) => underlineRuns.push(patch), current: () => ({}) },
+    );
+    document.body.appendChild(handle.element);
+    return { handle, underlineRuns };
+  }
+
+  function openPanel(handle: ReturnType<typeof createCapsuleToolbar>) {
+    const btn = handle.element.querySelector(
+      '.capsule-btn[data-action="format-underline"]',
+    )!;
+    btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+    vi.advanceTimersByTime(200);
+    return handle.element.querySelector(
+      '[data-testid="capsule-underline-panel"]',
+    )!;
+  }
+
+  it("线型行含 8 项，标签依次为实线/虚线/点线/波浪/空圆心/实圆心/手绘铅笔/手绘马克笔", () => {
+    vi.useFakeTimers();
+    const { handle } = mount();
+    const panel = openPanel(handle);
+    const labels = Array.from(
+      panel.querySelectorAll(".capsule-panel-sample"),
+    ).map((el) => el.getAttribute("aria-label"));
+    expect(labels).toEqual([
+      "下划线实线",
+      "下划线虚线",
+      "下划线点线",
+      "下划线波浪",
+      "下划线空圆心",
+      "下划线实圆心",
+      "下划线手绘铅笔",
+      "下划线手绘马克笔",
+    ]);
+    handle.destroy();
+  });
+
+  it("原生项用 text-decoration-style，自绘项用类名", () => {
+    vi.useFakeTimers();
+    const { handle } = mount();
+    const panel = openPanel(handle);
+    const samples = Array.from(
+      panel.querySelectorAll<HTMLButtonElement>(".capsule-panel-sample"),
+    );
+    const native = samples.slice(0, 4);
+    for (const el of native) {
+      expect(el.style.textDecorationLine).toBe("underline");
+      expect(el.className).not.toContain("capsule-underline-");
+    }
+    const custom = samples.slice(4);
+    for (const el of custom) {
+      expect(el.style.textDecorationLine).toBe("");
+      expect(el.className).toMatch(/capsule-underline-/);
+    }
+    handle.destroy();
+  });
+
+  it("选自绘项写回对应 style 值", () => {
+    vi.useFakeTimers();
+    const { handle, underlineRuns } = mount();
+    const panel = openPanel(handle);
+    const target = panel.querySelector(
+      '.capsule-panel-sample[aria-label="下划线空圆心"]',
+    )!;
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(underlineRuns).toEqual([{ style: "hollow-dot" }]);
+    handle.destroy();
+  });
+});

@@ -418,8 +418,12 @@ export function createCapsuleToolbar(
           sample.textContent = "文字";
           sample.title = style.label;
           sample.setAttribute("aria-label", `下划线${style.label}`);
-          sample.style.textDecorationLine = "underline";
-          sample.style.textDecorationStyle = style.value;
+          if (UNDERLINE_CUSTOM_STYLES.has(style.value)) {
+            sample.classList.add(`capsule-underline-${style.value}`);
+          } else {
+            sample.style.textDecorationLine = "underline";
+            sample.style.textDecorationStyle = style.value;
+          }
           sample.addEventListener("pointerdown", (e) => e.preventDefault());
           sample.addEventListener("click", (e) => {
             e.preventDefault();
@@ -646,9 +650,29 @@ export function createCapsuleToolbar(
   };
 }
 
+const NATIVE_UNDERLINE_STYLES = new Set([
+  "solid",
+  "dashed",
+  "dotted",
+  "double",
+  "wavy",
+]);
+
+// value 同时是写回源码的 text-decoration-style 值与 CSS 类名后缀
+// （cm-underline-<value> / capsule-underline-<value>）；非原生值走 background-image 自绘。
 const UNDERLINE_STYLES: Array<{ value: string; label: string }> = [
   { value: "solid", label: "实线" },
   { value: "dashed", label: "虚线" },
   { value: "dotted", label: "点线" },
   { value: "wavy", label: "波浪" },
+  { value: "hollow-dot", label: "空圆心" },
+  { value: "filled-dot", label: "实圆心" },
+  { value: "sketch-pencil", label: "手绘铅笔" },
+  { value: "sketch-marker", label: "手绘马克笔" },
 ];
+
+const UNDERLINE_CUSTOM_STYLES = new Set(
+  UNDERLINE_STYLES.filter((s) => !NATIVE_UNDERLINE_STYLES.has(s.value)).map(
+    (s) => s.value,
+  ),
+);

@@ -42,6 +42,15 @@ export const ITALIC_CLASS = "cm-em";
 export const STRIKE_CLASS = "cm-strikethrough";
 export const UNDERLINE_CLASS = "cm-underline";
 
+// 与 capsule-toolbar.ts 的 UNDERLINE_CUSTOM_STYLES 同域：这些值无原生
+// text-decoration-style 实现，改由 CSS background-image 自绘。
+export const UNDERLINE_CUSTOM_STYLES = new Set([
+  "hollow-dot",
+  "filled-dot",
+  "sketch-pencil",
+  "sketch-marker",
+]);
+
 /** 带原始 HTML 透传 span 的类族（字体 / 文字色 / 背景色 / 边框色）。 */
 type SpanFamily = "font" | "color" | "bg" | "border";
 
@@ -219,7 +228,13 @@ export function createBoldItalicDecorations(
     const colorMatch = /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
       attrs,
     );
-    if (styleMatch) styleParts.push(`text-decoration-style: ${styleMatch[1]}`);
+    if (styleMatch) {
+      const value = styleMatch[1];
+      if (UNDERLINE_CUSTOM_STYLES.has(value)) {
+        attributes.class = `${UNDERLINE_CLASS} cm-underline-${value}`;
+      }
+      styleParts.push(`text-decoration-style: ${value}`);
+    }
     if (colorMatch) styleParts.push(`text-decoration-color: ${colorMatch[1]}`);
     if (styleParts.length > 0) attributes.style = styleParts.join("; ");
     decorations.push(Decoration.replace({}).range(from, from + openLen));

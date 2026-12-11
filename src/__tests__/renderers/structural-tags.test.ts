@@ -37,6 +37,30 @@ description: 从客户需求文档自动生成 OA 系统概要设计说明书。
 | template-structure.md | 模板章节结构详解 |
 `;
 
+describe("renderMarkdown 下划线自绘线型（#2366）", () => {
+  it("保留 <u> 的 text-decoration-style 内联样式", () => {
+    const html = renderMarkdown(
+      '<u style="text-decoration-style:hollow-dot">圆点</u>',
+    );
+    expect(html).toContain("<u");
+    expect(html).toContain("text-decoration-style:hollow-dot");
+  });
+
+  it("四个自绘值都保留", () => {
+    for (const value of [
+      "hollow-dot",
+      "filled-dot",
+      "sketch-pencil",
+      "sketch-marker",
+    ]) {
+      const html = renderMarkdown(
+        `<u style="text-decoration-style:${value}">x</u>`,
+      );
+      expect(html).toContain(`text-decoration-style:${value}`);
+    }
+  });
+});
+
 describe("renderMarkdown 未知结构标签", () => {
   it("未知结构标签独占行被清理，后续标题渲染为 h2 而非字面文本", () => {
     const html = renderMarkdown(STRUCTURAL_DOC);
