@@ -8,9 +8,7 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 - 需求基线：`docs/CORE-REQUIREMENTS-clairis.md` §二 阶段矩阵（Phase M：打开文件、拖拽打开、新建文档、自动保存 2s debounce；Phase R：全部文件视图）、§三 快捷键体系（Cmd+O / Cmd+N）；`docs/MVP-需求跟踪表.md` 模块 C（C-1 至 C-5 均标 ✅）
 - C-5 批准设计（全部文件视图）：`docs/design/approved/navigation/spec.md` §3.2（经由统一文件面板呈现，面板整体规格见 navigation 域 B-3）
-
 ## Requirements
-
 ### Requirement: C-1 打开文件
 
 ⌘O / 点击打开文件 SHALL 弹出系统文件选择器，过滤器 SHALL 至少包含：文档（含 `md`、`html`、`txt`、`sh`、`bash`、`zsh`、`py`、`json`、`css` 等文本/脚本）、图片（含 `png`、`jpg`、`heif`、`heic`、`svg`、`webp`、`avif`）、视频、音频（含 `mp3`、`wav`、`m4a`、`flac`、`ogg`、`aac`）、PDF。选中的脚本 SHALL 以源码打开；HEIF/HEIC SHALL 进入图片预览；音频 SHALL 进入音频播放器。
@@ -161,6 +159,14 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 **独立页签全屏**：独立视频页签的控制条 SHALL 提供全屏按钮，点击后 SHALL 进入全屏态。**宽度档（满页面宽度）SHALL 仅 MD 内嵌视频上下文提供**；本条款取代 batch20 C-6 delta 的「独立视频页签 SHALL NOT 显示『全屏』与『满页面宽度』图标；这两项能力 SHALL 仅在 MD 内嵌视频上下文提供」（该行自本 change 起 superseded）。
 
 **embedded 统一**：MD 内嵌视频与悬浮小窗 SHALL 统一挂 `VideoPlayer`（ArtPlayer）的 embedded 分支（`embedded=true`），共享菜单 / 全屏 / 播放列表 / 字幕 / 续播；生产 SHALL NOT 存在无 `embedded=true` 的 MD 内嵌挂载。悬浮小窗 SHALL 显示当前播放源并在当前播放位置续播，SHALL NOT 使用捕获 url 只取首帧。**编辑态 MD 内嵌视频（含标注 / 表格单元格 / 分栏内的内嵌视频）SHALL 同样挂 embedded 分支**，与预览态共用同一控制条 / 快捷键 / 点击模型 / 续播；编辑态播放行为见 editing 域「编辑态媒体播放」条款。
+
+**嵌入态控制条默认隐藏**：MD 内嵌视频（编辑态与预览态）的控制条 SHALL 默认不显示；指针移入视频区域时 SHALL 显示控制条，移出后 SHALL 延时隐藏。独立视频页签控制条 SHALL 保持既有显隐行为（不改为默认隐藏）。
+
+**旋转全向适配**：旋转 0° / 90° / 180° / 270° 后视频 SHALL 都按容器适配，保持宽高比；180° SHALL NOT 出现黑边错位。
+
+**嵌入态按钮裁剪**：MD 内嵌视频控制条 SHALL NOT 显示「全屏」「满页面宽度」「上一集 / 下一集（左右箭头组）」按钮；独立视频页签控制条 SHALL 保留这些按钮。
+
+**嵌入视频两态可调整窗口大小**：MD 内嵌视频在编辑态与预览态 SHALL 都可调整窗口大小（拖拽手柄）；调整值 SHALL 复用既有 `{width=…}` 属性语法持久化到文档，预览态 SHALL 读取同一值。
 
 **在线 URL 约束**：http(s) 视频链接 SHALL 保持既有远程媒体 / iframe 链路（`classifyFileEmbed` 对远程视频扩展名返回 null，交既有远程渲染；非媒体扩展名走 iframe），SHALL NOT 改走 `media://` 或 ArtPlayer——远程源受防盗链与 referer 约束，无法走 Range 流式。本约束自本 change 起生效，作为「embedded 统一」的显式例外。
 
@@ -330,6 +336,26 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 - **WHEN** 迷你窗播放视频 A 期间，用户对视频 B 发起画中画
 - **THEN** SHALL 只存在一个迷你窗且其内容 SHALL 替换为视频 B
+
+#### Scenario: 嵌入态控制条默认隐藏
+
+- **WHEN** 用户打开含 MD 内嵌视频的文档（编辑态或预览态），指针不在视频区域
+- **THEN** 控制条 SHALL 默认不显示；指针移入视频区域后 SHALL 显示，移出后 SHALL 延时隐藏
+
+#### Scenario: 旋转 180° 适配
+
+- **WHEN** 用户在 MD 内嵌视频点击旋转按钮使画面旋转 180°
+- **THEN** 视频 SHALL 按容器适配并保持宽高比，SHALL NOT 出现黑边错位
+
+#### Scenario: 嵌入态隐藏全屏满宽箭头
+
+- **WHEN** 用户查看 MD 内嵌视频控制条
+- **THEN** SHALL NOT 出现「全屏」「满页面宽度」「上一集 / 下一集」按钮；独立视频页签控制条 SHALL 保留这些按钮
+
+#### Scenario: 嵌入视频两态可调整大小
+
+- **WHEN** 用户在编辑态或预览态拖拽 MD 内嵌视频的宽度手柄
+- **THEN** 视频窗口宽度 SHALL 随之变化；文档源码 SHALL 写回 `{width=…}` 属性（编辑态）或预览 SHALL 读取同一值（预览态）
 
 **音频模式**：音频文件播放 SHALL NOT 显示画面（海报/首帧图像层）与全屏按钮；音频 SHALL 仅呈现控制条与频谱。
 
@@ -575,3 +601,4 @@ file-management 域定义标月桌面端的文件管理基础能力：按格式�
 
 - **WHEN** 应用处于深色主题
 - **THEN** 无论媒体主题为固定暗色还是跟随，播放器表面 SHALL 均为暗色，SHALL NOT 出现浅色残留
+

@@ -155,6 +155,11 @@
 - **WHEN** 窗口宽度收缩到 300px
 - **THEN** 面板内字段 SHALL 换行排列，SHALL NOT 出现横向滚动或裁切
 
+#### Scenario: 按钮顺序
+
+- **WHEN** 用户查看标题右侧按钮区
+- **THEN** 按钮顺序 SHALL 为「添加字段 → 模板 → 全选」，添加字段按钮索引 SHALL 为 0；SHALL NOT 渲染形态切换按钮
+
 #### Scenario: 头部无添加字段按钮
 
 - **WHEN** 用户查看标题右侧按钮区
@@ -199,6 +204,20 @@
 - **THEN** 值的计算字重为常规（非粗体），字号与字段名一致并随正文字号同步
 
 #### Scenario: 预览计数胶囊
+
+#### Scenario: 按钮顺序两态一致
+
+> 场景标题沿用旧名以保持条款可追溯；A 模式入口已停用，以下按唯一 B 形态验收。
+
+- **WHEN** 用户查看属性面板操作条
+- **THEN** 按钮顺序 SHALL 保持既有语义，不因 A 模式停用而改变
+
+#### Scenario: 新建字段按钮位次
+
+> 场景标题沿用旧名以保持条款可追溯。
+
+- **WHEN** 用户查看操作条的新建字段入口
+- **THEN** 入口位次 SHALL 保持既有语义
 
 #### Scenario: footer 顺序两态一致
 
@@ -260,6 +279,11 @@ footer 的托管日期值 SHALL 以斜体渲染；日期文本后 SHALL 带下�
 - **WHEN** 用户查看 footer 的创建 / 修改日期
 - **THEN** 日期值 SHALL 为斜体，日期后 SHALL 显示下角标 `C` / `M`，SHALL NOT 出现「创建」「修改」汉字
 
+#### Scenario: 字号一致
+
+- **WHEN** 用户测量 footer 托管日期文字与「添加字段」控件文字
+- **THEN** 两者字号 SHALL 一致
+
 #### Scenario: 角标缩小且斜体
 
 - **WHEN** 用户查看 footer 托管日期的 C / M 角标
@@ -279,6 +303,16 @@ footer 的托管日期值 SHALL 以斜体渲染；日期文本后 SHALL 带下�
 - **WHEN** 用户打开字段名录入框
 - **THEN** 录入框默认宽度 SHALL 约等于 10 个汉字
 
+#### Scenario: 8 汉字起宽与增长
+
+- **WHEN** 用户打开字段名录入框
+- **THEN** 录入框默认宽度 SHALL 约等于 8 个汉字；输入更长名时宽度 SHALL 增大且不超过既有最大宽
+
+#### Scenario: 一键清除保持焦点
+
+- **WHEN** 用户在编辑态点击清除（×）
+- **THEN** 录入框内容 SHALL 清空，焦点 SHALL 仍在录入框
+
 #### Scenario: 清空不缩窄
 
 - **WHEN** 用户在录入框内点击清除（×）清空内容
@@ -293,6 +327,11 @@ footer 的托管日期值 SHALL 以斜体渲染；日期文本后 SHALL 带下�
 
 当文档只有托管日期（`created` / `updated`）字段、或没有任何用户字段时，属性面板 SHALL **完全隐藏**（SHALL NOT 渲染折叠标题行，SHALL NOT 渲染任何面板节点）；当文档存在至少一个用户字段时 SHALL 默认展开。**完全隐藏态 SHALL 在鼠标滑入面板区域时显示面板**（hover 显示），移出后恢复隐藏；该显隐 SHALL NOT 修改文档内容。用户手动展开或折叠后，该手动选择 SHALL 被记住，模式切换（预览 ↔ 编辑）与面板宿主重挂载 SHALL NOT 覆盖它。**本条取代 #2360 的「折叠标题行」口径**：#2360 引入的「折叠态仍渲染折叠标题行（倒三角 + 标题）」自本 change 起 superseded，仅日期 / 无用户字段文档不再显示折叠标题行；P-1 的落位、只读、间距与 CSS 切换语义不变。
 
+#### Scenario: 仅托管日期默认折叠
+
+- **WHEN** 文档 frontmatter 只有 `created` / `updated`，用户打开该文档
+- **THEN** 属性面板 SHALL 默认折叠（只显示折叠标题行），SHALL NOT 展开字段区
+
 #### Scenario: 仅托管日期完全隐藏
 
 - **WHEN** 文档 frontmatter 只有 `created` / `updated`，用户打开该文档
@@ -302,6 +341,11 @@ footer 的托管日期值 SHALL 以斜体渲染；日期文本后 SHALL 带下�
 
 - **WHEN** 文档只有托管日期且面板完全隐藏，用户把鼠标滑入面板所在区域
 - **THEN** 面板 SHALL 显示；鼠标移出后 SHALL 恢复完全隐藏
+
+#### Scenario: 无字段默认折叠
+
+- **WHEN** 文档 frontmatter 为空或不含任何用户字段，用户打开该文档
+- **THEN** 属性面板 SHALL 默认折叠
 
 #### Scenario: 无字段完全隐藏
 
@@ -320,21 +364,3 @@ footer 的托管日期值 SHALL 以斜体渲染；日期文本后 SHALL 带下�
 
 ## ADDED Requirements
 
-### Requirement: 单选新增入口收敛
-
-新增字段选择区 SHALL NOT 提供「单选」入口；**修改字段类型菜单 SHALL NOT 提供「单选」入口**（与新增区口径一致）。既有单选字段 SHALL 继续按原语义展示与编辑。
-
-#### Scenario: 选择区无单选
-
-- **WHEN** 用户展开新增字段选择区
-- **THEN** SHALL NOT 出现「单选」选项
-
-#### Scenario: 修改类型菜单无单选
-
-- **WHEN** 用户点击某字段行的类型图标打开修改类型菜单
-- **THEN** SHALL NOT 出现「单选」选项
-
-#### Scenario: 存量单选字段可用
-
-- **WHEN** 文档已存在单选字段
-- **THEN** 该字段 SHALL 继续按单选语义展示与编辑

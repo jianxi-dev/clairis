@@ -110,7 +110,7 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 页签右键菜单 SHALL 含：悬浮小窗、页签迁移（子菜单）、添加字段、导出、打印、复制路径、复制文件、打开文件位置、移动到…、刷新、关闭、关闭其他；每项 SHALL 带图标。**「页签迁移」SHALL 为子菜单**，含 左分栏 / 右分栏 / 上分栏 / 下分栏 四项，点击后 SHALL 把当前页签移到目标侧的新格（左 / 上 = 新格在左 / 上，右 / 下 = 新格在右 / 下）。**「复制文件」SHALL 位于「复制路径」下方**，把当前文件本身写入系统剪贴板（复用既有 `copy_file_to_clipboard` 能力），仅 macOS 渲染；SHALL NOT 落盘新文件。**「添加字段」SHALL 打开被右击页签文档的字段调色板并关闭菜单**（无 frontmatter 的文档同样可用；分屏下 SHALL 只打开被右击页签对应文档的面板，权威表述见 doc-property-panel 域「添加字段控件区」）。导出 SHALL 在菜单内就地展开二级项（Word/.mdpkg/图片/PDF/HTML/ZIP），点击 SHALL NOT 关闭菜单后再去格头菜单打开子菜单；打印 SHALL 为导出下方的独立项，SHALL NOT 出现在导出二级项中。点击「悬浮小窗」SHALL 以被右击页签为锚唤出与文件卡片同款的悬浮预览窗，SHALL NOT 新建第二套悬浮窗实现。
 
-页签名鼠标滑入 SHALL 显示下拉信息窗（矩形圆角 8px、宽度取 token `--tab-info-width`，视口不足时按 `100vw - 16px` 钳制）：① 文件名（最大字号，SHALL 换行显示完整名，SHALL NOT 以省略号截断）；② 完整路径，路径每层文件夹可单击在文件管理器中定位该层；③ 最近保存时间；「复制路径」与「复制文件」两个图标动作 SHALL 位于「最近保存时间」行右侧（SHALL NOT 位于文件名节点之后），两图标 SHALL 可区分（复制路径用路径语义图形、复制文件用文件语义图形，SHALL NOT 复用同一图形），默认颜色 SHALL 使用比 `--app-text-3` 更淡的弱化色档（`design-system:§6`），悬停 SHALL 变亮到 `--app-text`。**文件名与完整路径 SHALL 保持左对齐**，SHALL NOT 改为右对齐。复制成功 SHALL 以**悬浮 toast** 呈现：toast SHALL 锚定触发按钮、为圆角胶囊、约 2000ms 后自动消失、SHALL NOT 阻挡指针交互；SHALL NOT 以行内文本嵌在路径后。鼠标点按页签条空白处并移动超过阈值 SHALL 拖动窗口；未超阈值 SHALL 视为点击，SHALL NOT 触发窗口拖动。
+页签名鼠标滑入 SHALL 显示下拉信息窗（矩形圆角 8px、宽度取 token `--tab-info-width`，视口不足时按 `100vw - 16px` 钳制）：① 文件名（最大字号，SHALL 换行显示完整名，SHALL NOT 以省略号截断）；② 完整路径，路径每层文件夹可单击在文件管理器中定位该层；③ 最近保存时间；「复制路径」与「复制文件」两个图标动作 SHALL 位于「最近保存时间」行右侧（SHALL NOT 位于文件名节点之后），两图标 SHALL 可区分（复制路径用路径语义图形、复制文件用文件语义图形，SHALL NOT 复用同一图形），默认颜色 SHALL 使用比 `--app-text-3` 更淡的弱化色档（`design-system:§6`），悬停 SHALL 变亮到 `--app-text`。**文件名与完整路径 SHALL 保持左对齐**，SHALL NOT 改为右对齐。复制成功 SHALL 以**悬浮 toast** 呈现：toast SHALL 锚定触发按钮、为圆角胶囊、约 2000ms 后自动消失、SHALL NOT 阻挡指针交互；SHALL NOT 以行内文本嵌在路径后。**信息窗的字段显隐行（「隐藏字段 / N 个字段 / ⌘⇧Y」）SHALL 仅在所属页签为当前活动页签且该页签为 markdown 文档时渲染**（活动页签 ∧ markdown；权威表述见 doc-property-panel 域「P-11 页签信息窗字段显隐入口」）。**指针从一页签横向滑入相邻页签时，信息窗 SHALL 保持单实例挂载**：锚点随悬停页签平移到新页签下方，内容直接切换为新页签信息，SHALL NOT 先卸载再重现（不出现空窗）；平移过渡 SHALL 平滑。鼠标点按页签条空白处并移动超过阈值 SHALL 拖动窗口；未超阈值 SHALL 视为点击，SHALL NOT 触发窗口拖动。
 
 #### Scenario: 页签间距为指针尺寸
 
@@ -266,6 +266,16 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 - **WHEN** 页签标题文本宽度超过其所在页签分配到的宽度
 - **THEN** 该页签标题容器的 `text-overflow` SHALL 为 `clip`，`white-space` SHALL 为 `nowrap`，SHALL NOT 换行，且标题 SHALL NOT 出现「…」
+
+#### Scenario: 信息窗字段行仅 markdown 活动页签
+
+- **WHEN** 用户打开一个非 markdown 文档（如纯文本 / 图片 / 视频）的页签信息窗，且该页签为当前活动页签
+- **THEN** 该信息窗 SHALL NOT 渲染字段显隐行（「隐藏字段 / N 个字段 / ⌘⇧Y」）
+
+#### Scenario: 横向滑入相邻页签平滑切换
+
+- **WHEN** 信息窗已显示在页签 A 上，用户把指针横向滑入相邻页签 B
+- **THEN** 信息窗 SHALL 保持挂载（不出现卸载空窗），锚点平移到 B 下方，内容切换为 B 的信息；平移过程 SHALL 平滑
 
 ### Requirement: 拖拽换位与四向落区
 
