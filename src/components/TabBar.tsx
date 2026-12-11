@@ -783,7 +783,7 @@ export default function TabBar({
                 ) : (
                   <span
                     data-testid="tab-title"
-                    className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
+                    className="min-w-0 overflow-hidden text-clip whitespace-nowrap"
                   >
                     {tab.title}
                   </span>

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "fs";
 
-const APP_URL = process.env.BIAOYUE_E2E_URL ?? "http://localhost:1424";
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ARTIFACT_DIR = ".artifacts/1843";
 
 /**
@@ -186,7 +186,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     await page.screenshot({ path: `${ARTIFACT_DIR}/02-tab-inner-gap.png` });
   });
 
-  test("长标题省略号收尾、短标题按实际宽度显示（A-1.1/A-1.2/A-1.3 / #1231）", async ({
+  test("长标题硬裁到可用宽度、短标题按实际宽度显示（A-1.1/A-1.2/A-1.3 / #1231，#2368 反转省略号）", async ({
     page,
   }) => {
     // 收窄视口，让长标题确实超过分配宽度（弹性布局下没有固定上限可依赖）
@@ -203,7 +203,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     const styles = await readTitleStyles(page);
     expect(styles.length).toBe(2);
 
-    // A-1.1/A-1.2：长标题在分配宽度内以省略号收尾、单行不换行
+    // A-1.1/A-1.2（#2368 反转 #1231）：长标题在分配宽度内硬裁、无省略号，单行不换行
     const long = await titles.last().evaluate((el) => {
       const cs = getComputedStyle(el);
       return {
@@ -217,7 +217,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
         ),
       };
     });
-    expect(long.textOverflow).toBe("ellipsis");
+    expect(long.textOverflow).toBe("clip");
     expect(long.whiteSpace).toBe("nowrap");
     expect(long.lineClamp).toBe("none");
     expect(long.lines).toBe(1);
@@ -234,12 +234,12 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     expect(Math.abs(m.widths[1] - m.tabMaxWidth)).toBeLessThanOrEqual(1);
     expect(m.widths[0]).toBeLessThan(m.tabMaxWidth);
 
-    await page.screenshot({ path: `${ARTIFACT_DIR}/01-title-ellipsis.png` });
+    await page.screenshot({ path: `${ARTIFACT_DIR}/01-title-clip.png` });
     coverage.push({
-      state: "01-long-cap-ellipsis",
-      screenshot: "01-title-ellipsis.png",
+      state: "01-long-cap-clip",
+      screenshot: "01-title-clip.png",
       assertion: "passed",
-      detail: `长名省略号+上限钳制：长页签 ${m.widths[1].toFixed(1)}px ≈ tabMaxWidth ${m.tabMaxWidth}px，短页签 ${m.widths[0].toFixed(1)}px`,
+      detail: `长名硬裁+上限钳制：长页签 ${m.widths[1].toFixed(1)}px ≈ tabMaxWidth ${m.tabMaxWidth}px，短页签 ${m.widths[0].toFixed(1)}px`,
     });
   });
 
@@ -429,7 +429,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     });
   });
 
-  test("关闭页签后页签间距保持 32px 且长标题仍省略", async ({ page }) => {
+  test("关闭页签后页签间距保持 32px 且长标题仍硬裁", async ({ page }) => {
     await boot(page);
     await openFile(
       page,
@@ -455,9 +455,9 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     expect(gapAfter).toBe("32px");
 
     const styles = await readTitleStyles(page);
-    // 长标题在关闭其他页签后仍以省略号收尾（不会因空间变宽而回退成全显）
+    // 长标题在关闭其他页签后仍硬裁（不会因空间变宽而回退成全显）
     expect(
-      styles.filter((s) => s.textOverflow === "ellipsis").length,
+      styles.filter((s) => s.textOverflow === "clip").length,
     ).toBeGreaterThanOrEqual(1);
     for (const st of styles) {
       expect(st.lineClamp).toBe("none");
