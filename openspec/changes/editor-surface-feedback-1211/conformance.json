@@ -1,0 +1,335 @@
+{
+  "change": "editor-surface-feedback-1211",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "页签信息窗字段行过滤（tasks 1.1）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "非 markdown 活动页签信息窗无字段行",
+          "kind": "state-machine",
+          "assert": "`tab-info-fields` 节点数 = 0",
+          "source": "用户反馈 2026-12-11 / 对账 #3"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "markdown 活动页签信息窗有字段行",
+          "kind": "state-machine",
+          "assert": "`tab-info-fields` 节点数 = 1",
+          "source": "用户反馈 2026-12-11 / 对账 #3"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "非活动 markdown 页签信息窗无字段行",
+          "kind": "state-machine",
+          "assert": "`tab-info-fields` 节点数 = 0",
+          "source": "doc-property-panel P-11"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "页签信息窗横向平滑切换（tasks 2.1）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "从页签 A 滑入 B 期间信息窗不卸载",
+          "kind": "state-machine",
+          "assert": "滑入过程 `tab-info-popover` 节点数恒 ≥ 1",
+          "source": "用户反馈 2026-12-11 / 对账 #4"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "平移后信息窗锚点 x 与页签 B 左缘差",
+          "kind": "exact",
+          "assert": "≤ 2px",
+          "source": "design D2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "字段名清除钮与宽度（tasks 3.1）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "空录入框默认宽度",
+          "kind": "exact",
+          "assert": "≈ 10 个汉字宽（容差 ±1px）",
+          "source": "用户反馈 2026-12-11 / 对账 #9"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "清空后宽度不缩窄",
+          "kind": "state-machine",
+          "assert": "清除前后宽度差 ≤ 1px",
+          "source": "用户反馈 2026-12-11 / 对账 #9"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "清除钮在录入框内右侧",
+          "kind": "exact",
+          "assert": "清除钮矩形 ⊂ 录入框矩形",
+          "source": "用户反馈 2026-12-11 / 对账 #9"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "两处隐藏单选（tasks 4.1）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "修改类型菜单项数",
+          "kind": "exact",
+          "assert": "12（不含单选）",
+          "source": "用户反馈 2026-12-11 / 对账 #10"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "新增选择区项数",
+          "kind": "exact",
+          "assert": "12（不含单选）",
+          "source": "doc-property-feedback-1209 6.1"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "存量单选字段仍按单选渲染",
+          "kind": "state-machine",
+          "assert": "类型图标 = fieldSelect 且值区可编辑",
+          "source": "doc-property-panel P-3"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "移除头部添加字段（tasks 5.1）",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "面板头部添加字段按钮节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "用户反馈 2026-12-11 / 对账 #11"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "「更多」菜单含添加字段项",
+          "kind": "state-machine",
+          "assert": "`dpb-menu-add-field` 节点数 = 1",
+          "source": "doc-property-panel 头区「更多」菜单"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "托管日期字号与角标（tasks 6.1）",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "footer 托管日期字号与「文档属性」标题字号差",
+          "kind": "exact",
+          "assert": "≤ 0.1px",
+          "source": "用户反馈 2026-12-11 / 对账 #13"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "C/M 角标字号小于日期字号",
+          "kind": "exact",
+          "assert": "角标 font-size < 日期 font-size",
+          "source": "用户反馈 2026-12-11 / 对账 #13"
+        },
+        {
+          "id": "A-6.3",
+          "claim": "C/M 角标斜体",
+          "kind": "exact",
+          "assert": "`font-style: italic`",
+          "source": "用户反馈 2026-12-11 / 对账 #13"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "仅日期完全隐藏 + hover 显示（tasks 7.1）",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "仅日期文档默认无面板节点",
+          "kind": "state-machine",
+          "assert": "`.dpb-panel` 节点数 = 0（无折叠标题行）",
+          "source": "用户反馈 2026-12-11 / 对账 #14"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "hover 后面板可见",
+          "kind": "state-machine",
+          "assert": "hover 后 `.dpb-panel` 节点数 = 1 且 `opacity` = 1",
+          "source": "用户反馈 2026-12-11 / 对账 #14"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "有用户字段文档默认展开",
+          "kind": "state-machine",
+          "assert": "`.dpb-panel` 节点数 = 1 且非折叠",
+          "source": "doc-property-panel 默认折叠策略"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "标注 emoji 13 类预览（tasks 8.1）",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "带 `emoji=` 的标注块预览显示所选 emoji",
+          "kind": "state-machine",
+          "assert": "预览头部文本含 📌",
+          "source": "用户反馈 2026-12-11 / 对账 #8"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "带 `emoji=` 时类型字形被抑制",
+          "kind": "exact",
+          "assert": "`.callout-title::before` 的 `content` = none",
+          "source": "editing E-60"
+        },
+        {
+          "id": "A-8.3",
+          "claim": "13 类标注块各自显示所选 emoji",
+          "kind": "state-machine",
+          "assert": "13 类各一块预览头部 = 各自 emoji",
+          "source": "editing E-60 / E-52"
+        }
+      ]
+    },
+    {
+      "id": "R-9",
+      "text": "下划线 4+4 两排（tasks 9.1）",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "线型区排数",
+          "kind": "exact",
+          "assert": "2",
+          "source": "用户反馈 2026-12-11 / 对账 #20"
+        },
+        {
+          "id": "A-9.2",
+          "claim": "第一排项序",
+          "kind": "exact",
+          "assert": "实线 / 虚线 / 点线 / 波浪",
+          "source": "用户反馈 2026-12-11 / 对账 #20"
+        },
+        {
+          "id": "A-9.3",
+          "claim": "第二排项序",
+          "kind": "exact",
+          "assert": "空圆心 / 实圆心 / 手绘铅笔 / 手绘马克笔",
+          "source": "用户反馈 2026-12-11 / 对账 #20"
+        }
+      ]
+    },
+    {
+      "id": "R-10",
+      "text": "嵌入视频控制条默认隐藏（tasks 10.1）",
+      "anchors": [
+        {
+          "id": "A-10.1",
+          "claim": "嵌入态默认控制条不可见",
+          "kind": "state-machine",
+          "assert": "控制条 `opacity` = 0 或不可见",
+          "source": "用户反馈 2026-12-11 / 对账 #26"
+        },
+        {
+          "id": "A-10.2",
+          "claim": "hover 后控制条可见",
+          "kind": "state-machine",
+          "assert": "hover 后控制条 `opacity` = 1",
+          "source": "用户反馈 2026-12-11 / 对账 #26"
+        },
+        {
+          "id": "A-10.3",
+          "claim": "独立视频页签控制条不默认隐藏",
+          "kind": "state-machine",
+          "assert": "独立页签控制条可见",
+          "source": "file-management C-6"
+        }
+      ]
+    },
+    {
+      "id": "R-11",
+      "text": "旋转 180° 适配（tasks 11.1）",
+      "anchors": [
+        {
+          "id": "A-11.1",
+          "claim": "旋转 180° 后视频外框尺寸与容器比例一致",
+          "kind": "exact",
+          "assert": "外框宽高比与容器宽高比差 ≤ 0.02（无 letterbox 黑边）",
+          "source": "用户反馈 2026-12-11 / 对账 #27"
+        },
+        {
+          "id": "A-11.2",
+          "claim": "旋转 180° 后画面 transform 含 rotate(180deg)",
+          "kind": "exact",
+          "assert": "`transform` 含 `rotate(180deg)`",
+          "source": "file-management C-6"
+        }
+      ]
+    },
+    {
+      "id": "R-12",
+      "text": "嵌入态隐藏全屏满宽箭头（tasks 12.1）",
+      "anchors": [
+        {
+          "id": "A-12.1",
+          "claim": "嵌入态全屏按钮节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "用户反馈 2026-12-11 / 对账 #30"
+        },
+        {
+          "id": "A-12.2",
+          "claim": "嵌入态上一集 / 下一集按钮节点数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "用户反馈 2026-12-11 / 对账 #30"
+        },
+        {
+          "id": "A-12.3",
+          "claim": "独立页签保留这些按钮",
+          "kind": "state-machine",
+          "assert": "独立页签 `data-name=\"fullscreen\"` 节点数 = 1",
+          "source": "file-management C-6"
+        }
+      ]
+    },
+    {
+      "id": "R-13",
+      "text": "嵌入视频两态可调整窗口大小（tasks 13.1）",
+      "anchors": [
+        {
+          "id": "A-13.1",
+          "claim": "编辑态拖拽后源码写回 `{width=…}`",
+          "kind": "state-machine",
+          "assert": "源码含 `{width=` 且值 = 拖拽后宽度",
+          "source": "用户反馈 2026-12-11 / 对账 #31"
+        },
+        {
+          "id": "A-13.2",
+          "claim": "预览态拖拽后源码写回 `{width=…}`",
+          "kind": "state-machine",
+          "assert": "源码含 `{width=` 且值 = 拖拽后宽度",
+          "source": "用户反馈 2026-12-11 / 对账 #31"
+        },
+        {
+          "id": "A-13.3",
+          "claim": "重开文档后预览宽度与写回值一致",
+          "kind": "state-machine",
+          "assert": "预览 `.preview-media-slot` 宽度 = 写回 width",
+          "source": "file-management C-6"
+        }
+      ]
+    }
+  ]
+}
