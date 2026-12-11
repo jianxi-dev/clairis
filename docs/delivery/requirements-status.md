@@ -2,7 +2,7 @@
 title: 需求实现状态总览
 type: delivery
 status: accepted
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 source_of_truth: supporting
 ---
 
@@ -338,6 +338,17 @@ openspec status --change <name>   # 单个变更工件完成度
 | X-1 | 数据文件扩展点（snippets / templates） | ✅ | change `extension-points`（归档 2026-11-03）；`src-tauri/src/extensions.rs`、`src/lib/extensions/` |
 | X-2 | 主题 token 覆盖（`theme.toml` 白名单） | ✅ | 同上；`src/lib/extensions/theme-tokens.ts` |
 | X-3 | 核心能力开关（幂等 enable/disable） | ✅ | 同上；`src/lib/capabilities.ts`、`src/components/SettingsDialog.tsx` |
+
+### browser-tab（6，2026-12-11 新增）
+
+| 编号 | 需求 | 状态 | 证据 |
+|---|---|---|---|
+| BR-1 | 新建浏览器页签（QuickOpen 命令 + ⌘⌥T 快捷键） | ✅ | change `browser-in-tab`（归档 2026-12-11）；`e2e/tauri/browser-tab.spec.ts` |
+| BR-2 | 地址栏导航（URL 直达 / 非 URL 走默认搜索引擎） | ✅ | 同上；`src/components/Content/BrowserView.tsx`、`src/lib/browserHost.ts` |
+| BR-3 | 前进 / 后退 / 刷新 | ✅ | 同上；`src-tauri/src/commands/browser_cmd.rs` |
+| BR-4 | bounds 同步与可见性（切页签隐藏 / resize / 分屏 / 全屏） | ✅ | 同上；WKWebView 真机交互需手动确认 |
+| BR-5 | 关闭页签销毁子 webview | ✅ | 同上；App 层 browser 页签对账 |
+| BR-6 | URL 白名单（仅 http/https） | ✅ | 同上；Rust `validate_url` 单测 |
 
 ---
 
