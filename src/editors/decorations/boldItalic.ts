@@ -12,6 +12,10 @@ import type { Range } from "@codemirror/state";
 import { Decoration } from "@codemirror/view";
 import { fencedCodeRanges } from "./code";
 
+// 粗斜体组合 `***…***` 必须先于 bold/italic 匹配：`boldRegex` 会非贪婪吃掉
+// `***先把**`（前两个 `*` + 后两个 `*`），留下首尾各一个 `*` 字面残留，而
+// `italicRegex` 的双星号守卫又无法在 `***` 上匹配（#2469）。
+export const boldItalicRegex = /\*{3}(.+?)\*{3}/g;
 export const boldRegex = /\*\*(.+?)\*\*/g;
 export const italicRegex = /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)|_(.+?)_/g;
 export const strikeRegex = /~~(.+?)~~/g;
@@ -158,13 +162,36 @@ export function createBoldItalicDecorations(
   const inFence = (pos: number): boolean =>
     fences.some((range) => pos >= range.from && pos <= range.to);
 
+  // 粗斜体组合：***text*** → 隐藏三对星号，正文同时加粗 + 斜体（#2469）。
+  // 先收集组合区间，bold/italic 循环跳过落在其中的匹配，避免部分匹配残留星号。
+  const combined: Array<{ from: number; to: number }> = [];
+  boldItalicRegex.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = boldItalicRegex.exec(text)) !== null) {
+    if (inFence(match.index)) continue;
+    const from = match.index;
+    const to = from + match[0].length;
+    const delimLen = 3;
+    combined.push({ from, to });
+    decorations.push(Decoration.replace({}).range(from, from + delimLen));
+    decorations.push(
+      Decoration.mark({ class: `${BOLD_CLASS} ${ITALIC_CLASS}` }).range(
+        from + delimLen,
+        to - delimLen,
+      ),
+    );
+    decorations.push(Decoration.replace({}).range(to - delimLen, to));
+  }
+  const inCombined = (from: number, to: number): boolean =>
+    combined.some((range) => from < range.to && to > range.from);
+
   // 加粗：**text** → 隐藏 **，正文加粗
   boldRegex.lastIndex = 0;
-  let match: RegExpExecArray | null;
   while ((match = boldRegex.exec(text)) !== null) {
     if (inFence(match.index)) continue;
     const from = match.index;
     const to = from + match[0].length;
+    if (inCombined(from, to)) continue;
     const delimLen = 2;
 
     decorations.push(Decoration.replace({}).range(from, from + delimLen));
@@ -183,6 +210,7 @@ export function createBoldItalicDecorations(
     if (inFence(match.index)) continue;
     const from = match.index;
     const to = from + match[0].length;
+    if (inCombined(from, to)) continue;
     const delimLen = 1;
 
     decorations.push(Decoration.replace({}).range(from, from + delimLen));

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  boldItalicRegex,
   boldRegex,
   italicRegex,
   BOLD_CLASS,
@@ -204,6 +205,75 @@ describe("boldItalic decoration", () => {
       expect(underlined).toBeDefined();
       expect(underlined!.from).toBe(33);
       expect(underlined!.to).toBe(35);
+    });
+  });
+
+  describe("粗斜体组合 ***…***（#2469）", () => {
+    it("boldItalicRegex 匹配 ***text***", () => {
+      boldItalicRegex.lastIndex = 0;
+      const m = boldItalicRegex.exec("***先把***");
+      expect(m).not.toBeNull();
+      expect(m![0]).toBe("***先把***");
+    });
+
+    it("***先把*** 隐藏全部六个星号，内容同时带 cm-strong 与 cm-em", () => {
+      const result = createBoldItalicDecorations("***先把***");
+      const combined = result.find(
+        (d) =>
+          d.value.spec.class === `${BOLD_CLASS} ${ITALIC_CLASS}` ||
+          (typeof d.value.spec.class === "string" &&
+            d.value.spec.class.includes(BOLD_CLASS) &&
+            d.value.spec.class.includes(ITALIC_CLASS)),
+      );
+      expect(combined).toBeDefined();
+      expect(combined!.from).toBe(3);
+      expect(combined!.to).toBe(5);
+      // 三对星号全部隐藏：replace 装饰覆盖 [0,3) 与 [5,8)
+      const hidden = result.filter((d) => d.value.spec.class === undefined);
+      expect(hidden).toHaveLength(2);
+      expect(hidden[0].from).toBe(0);
+      expect(hidden[0].to).toBe(3);
+      expect(hidden[1].from).toBe(5);
+      expect(hidden[1].to).toBe(8);
+      // 不得再出现只加粗的部分匹配
+      expect(
+        result.find((d) => d.value.spec.class === BOLD_CLASS),
+      ).toBeUndefined();
+      expect(
+        result.find((d) => d.value.spec.class === ITALIC_CLASS),
+      ).toBeUndefined();
+    });
+
+    it("***粗斜*** 同样渲染为粗斜体", () => {
+      const result = createBoldItalicDecorations("***粗斜***");
+      const combined = result.find(
+        (d) =>
+          typeof d.value.spec.class === "string" &&
+          d.value.spec.class.includes(BOLD_CLASS) &&
+          d.value.spec.class.includes(ITALIC_CLASS),
+      );
+      expect(combined).toBeDefined();
+      expect(combined!.from).toBe(3);
+      expect(combined!.to).toBe(5);
+    });
+
+    it("组合与独立标记混排时互不吞并", () => {
+      const result = createBoldItalicDecorations("**a** ***b*** *c*");
+      const classes = result
+        .filter((d) => typeof d.value.spec.class === "string")
+        .map((d) => d.value.spec.class);
+      expect(classes).toContain(`${BOLD_CLASS} ${ITALIC_CLASS}`);
+      expect(classes).toContain(BOLD_CLASS);
+      expect(classes).toContain(ITALIC_CLASS);
+    });
+
+    it("**粗** / *斜* / ~~删~~ 不回归", () => {
+      const bold = createBoldItalicDecorations("**粗**");
+      expect(bold.find((d) => d.value.spec.class === BOLD_CLASS)).toBeDefined();
+      const italic = createBoldItalicDecorations("*斜*");
+      expect(italic.find((d) => d.value.spec.class === ITALIC_CLASS)).toBeDefined();
+      const strike = createBoldItalicDecorations("~~删~~");
+      expect(strike.find((d) => d.value.spec.class === STRIKE_CLASS)).toBeDefined();
     });
   });
 

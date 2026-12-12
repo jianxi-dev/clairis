@@ -61,11 +61,37 @@ function wrapSelection(view: EditorView, open: string, close: string): void {
   const text = doc.sliceString(sel.from, end);
   const before = doc.sliceString(Math.max(0, sel.from - open.length), sel.from);
   const after = doc.sliceString(end, Math.min(doc.length, end + close.length));
+  // `**…**` 已包住选区时，斜体改用 `_…_`，避免写出 `***…***`（#2288）；对称地，
+  // `*…*` 已包住选区时，加粗改用 `**_…_**`（#2469）。
   const italicInsideBold =
     open === "*" &&
     (doc.sliceString(Math.max(0, sel.from - 2), sel.from) === "**" ||
       doc.sliceString(end, Math.min(doc.length, end + 2)) === "**");
-  if (before === open && after === close && !italicInsideBold) {
+  const boldInsideItalic =
+    open === "**" &&
+    doc.sliceString(Math.max(0, sel.from - 1), sel.from) === "*" &&
+    doc.sliceString(end, Math.min(doc.length, end + 1)) === "*";
+  if (boldInsideItalic) {
+    view.dispatch({
+      changes: [
+        { from: sel.from - 1, insert: "**_" },
+        { from: end + 1, insert: "_**" },
+      ],
+      selection: { anchor: sel.from + 2, head: end + 2 },
+    });
+    return;
+  }
+  if (italicInsideBold) {
+    view.dispatch({
+      changes: [
+        { from: sel.from, insert: "_" },
+        { from: end, insert: "_" },
+      ],
+      selection: { anchor: sel.from + 1, head: end + 1 },
+    });
+    return;
+  }
+  if (before === open && after === close) {
     view.dispatch({
       changes: [
         { from: sel.from - open.length, to: sel.from, insert: "" },
