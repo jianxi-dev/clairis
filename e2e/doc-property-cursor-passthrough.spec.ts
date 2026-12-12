@@ -126,6 +126,66 @@ test("点字段值仍可进编辑（拦截不误伤控件）", async ({ page }) 
   ).toBeFocused();
 });
 
+/** 宿主留白：`.cm-dpb-embed` 左右各 (纸宽 - 面板宽) / 2 的空白带。 */
+async function hostBox(page: Page) {
+  return (await page.locator(".cm-content > .cm-dpb-embed").boundingBox())!;
+}
+
+/** 正文选区工具条（胶囊）数。 */
+async function capsuleCount(page: Page): Promise<number> {
+  return page.locator('[data-testid="selection-capsule"]').count();
+}
+
+test("点宿主右侧留白：正文不聚焦、无光标（#2459）", async ({ page }) => {
+  const host = await hostBox(page);
+  const panel = (await page
+    .locator(".cm-content > .cm-dpb-embed .dpb-panel")
+    .boundingBox())!;
+
+  await blurEditor(page);
+  expect(await editorFocused(page)).toBe(false);
+
+  // 面板右缘之外、宿主之内的留白（面板右缘 + 10px）。
+  await page.mouse.click(panel.x + panel.width + 10, host.y + host.height / 2);
+
+  expect(await editorFocused(page)).toBe(false);
+  await expect(page.locator(".cm-editor.cm-focused .cm-cursor")).toHaveCount(0);
+});
+
+test("点宿主左侧留白：正文不聚焦、无光标（#2459）", async ({ page }) => {
+  const host = await hostBox(page);
+  const panel = (await page
+    .locator(".cm-content > .cm-dpb-embed .dpb-panel")
+    .boundingBox())!;
+
+  await blurEditor(page);
+  expect(await editorFocused(page)).toBe(false);
+
+  // 宿主左缘与面板左缘之间的留白。
+  await page.mouse.click(panel.x - 10, host.y + host.height / 2);
+
+  expect(await editorFocused(page)).toBe(false);
+  await expect(page.locator(".cm-editor.cm-focused .cm-cursor")).toHaveCount(0);
+});
+
+test("正文有选区时点宿主留白：工具条消失（#2459）", async ({ page }) => {
+  const host = await hostBox(page);
+  const panel = (await page
+    .locator(".cm-content > .cm-dpb-embed .dpb-panel")
+    .boundingBox())!;
+
+  // 先在正文造出选区（面板下方正文行内 shift-click 拖选）。
+  await page.mouse.click(panel.x + 200, panel.y + panel.height + 60);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(panel.x + 400, panel.y + panel.height + 60);
+  await page.keyboard.up("Shift");
+  await expect(page.locator('[data-testid="selection-capsule"]')).toHaveCount(1);
+
+  // 点宿主右侧留白：选区清空，工具条必须随之消失。
+  await page.mouse.click(panel.x + panel.width + 10, host.y + host.height / 2);
+  await expect(page.locator('[data-testid="selection-capsule"]')).toHaveCount(0);
+});
+
 test("点「更多」→「添加字段」仍开选择区（拦截不误伤控件）", async ({ page }) => {
   await page.locator(".cm-dpb-embed [data-testid='dpb-more']").click();
   await page.locator('[data-testid="dpb-menu-add-field"]').click();

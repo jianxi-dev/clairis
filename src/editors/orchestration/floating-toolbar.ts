@@ -60,6 +60,8 @@ import {
 } from "./capsule-toolbar";
 import type { IconName } from "../../ui/icons";
 import { getCapsuleItems } from "../../lib/dataSurfaces/store";
+import { DPB_EMBED_CLASS } from "../decorations/docPropertyEmbed";
+import { PANEL_CONTROL_SELECTOR } from "../../components/Content/docPropertyControls";
 import { BACKGROUND_COLORS, FONT_COLORS, mapHueToType } from "./color-palette";
 import {
   ROULETTE_BOX,
@@ -1468,6 +1470,15 @@ export function floatingToolbar(allowCapsule = false) {
       ) {
         return;
       }
+      // 属性块宿主留白：pointerup 时 CM 选区仍是按下前的旧值（mousedown 被
+      // preventDefault，未落新光标），据此 scheduleShow 会把刚隐藏的工具条
+      // 重新弹出（#2459）。宿主留白不重弹。
+      const t = e.target as HTMLElement | null;
+      if (t && typeof t.closest === "function") {
+        if (t.closest(`.${DPB_EMBED_CLASS}`) && !t.closest(PANEL_CONTROL_SELECTOR)) {
+          return;
+        }
+      }
       const { from, to } = view.state.selection.main;
       if (to > from) scheduleShow();
     };
@@ -1510,7 +1521,19 @@ export function floatingToolbar(allowCapsule = false) {
       show();
     };
 
+    // 属性块宿主留白点击：选区被清空但工具条显隐只依赖选区（scheduleShow 要求
+    // from !== to），会残留（#2459）。宿主 mousedown 已 preventDefault 阻断正文
+    // 获焦，这里在同源捕获阶段强制隐藏，保证工具条不残留。
+    const onEmbedHostPress = (e: PointerEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || typeof t.closest !== "function") return;
+      if (!t.closest(`.${DPB_EMBED_CLASS}`)) return;
+      if (t.closest(PANEL_CONTROL_SELECTOR)) return;
+      hide();
+    };
+
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointerdown", onEmbedHostPress, true);
     document.addEventListener("pointermove", onPointerMove, true);
     document.addEventListener("pointerup", onPointerUp, true);
     document.addEventListener("keydown", onKeyDown, true);
@@ -1563,6 +1586,7 @@ export function floatingToolbar(allowCapsule = false) {
       },
       destroy(): void {
         document.removeEventListener("pointerdown", onPointerDown, true);
+        document.removeEventListener("pointerdown", onEmbedHostPress, true);
         document.removeEventListener("pointermove", onPointerMove, true);
         document.removeEventListener("pointerup", onPointerUp, true);
         document.removeEventListener("keydown", onKeyDown, true);

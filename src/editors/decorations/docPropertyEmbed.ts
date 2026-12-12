@@ -17,6 +17,7 @@
  * React 处理，不进编辑器事务，也不触发 CM6 的文档变更检测。
  */
 import { WidgetType } from "@codemirror/view";
+import { PANEL_CONTROL_SELECTOR } from "../../components/Content/docPropertyControls";
 
 /** 块宿主 class（CSS manifest 要求 `cm-` 前缀并在 src/styles 落规则）。 */
 export const DPB_EMBED_CLASS = "cm-dpb-embed";
@@ -31,6 +32,17 @@ export class DocPropertyEmbedWidget extends WidgetType {
     const el = document.createElement("div");
     el.className = DPB_EMBED_CLASS;
     el.dataset.testid = "doc-property-host";
+    // 宿主宽 100%、面板 max-width 居中，两侧各留白（#1243）。留白仍在
+    // `.cm-content`（contenteditable）内，点击会穿透进正文获焦（#2459）。
+    // 在宿主捕获 mousedown 阻断默认行为：面板内空白与宿主留白一致处理，
+    // 控件（输入框 / 按钮 / 值区 / 行）放行，改名与编辑不受影响。
+    el.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      const t = e.target as HTMLElement | null;
+      if (!t || typeof t.closest !== "function") return;
+      if (t.closest(PANEL_CONTROL_SELECTOR)) return;
+      e.preventDefault();
+    }, true);
     return el;
   }
 
