@@ -122,25 +122,59 @@ export async function closeBrowser(tabId: string): Promise<void> {
 
 let suppressCount = 0;
 
-/** DOM 浮层打开：网页 alpha 渐隐（幂等，计数式）。原生层恒在 DOM 之上，
- * 浮层显示期间把子 webview 透明度调到 0——主 webview 的浮层与占位区
- * 保持可见，等同系统菜单弹出的背景变暗；不用 hide（占位区变白屏）。 */
-export function suppressBrowserWebviews(): void {
-  suppressCount += 1;
-  if (suppressCount > 1) return;
-  for (const tabId of opened) {
-    void invoke("browser_set_view_alpha", { tabId, alpha: 0 }).catch(() => {});
-  }
+export interface SuppressVisual {
+  tabId: string;
+  image: string;
 }
 
-/** DOM 浮层关闭：网页 alpha 恢复（计数归零才真正恢复）。 */
-export function restoreBrowserWebviews(): void {
+let suppressVisualCb: ((v: SuppressVisual | null) => void) | null = null;
+
+/** 订阅抑制视觉状态：suppress 时回调（占位区渲染网页快照），restore
+ * 时回调 null。BrowserView 注册；返回注销函数。 */
+export function onSuppressVisual(
+  cb: (v: SuppressVisual | null) => void,
+): () => void {
+  suppressVisualCb = cb;
+  return () => {
+    if (suppressVisualCb === cb) suppressVisualCb = null;
+  };
+}
+
+/** DOM 浮层打开（幂等，计数式）：激活页签先抓网页快照铺占位区（视觉
+ * 连续），再 hide 子 webview——原生层恒在 DOM 之上，hide 后主 webview
+ * 的浮层与快照可见。快照失败时仍 hide（退化为占位区底色）。 */
+export async function suppressBrowserWebviews(
+  activeTabId?: string,
+): Promise<void> {
+  suppressCount += 1;
+  if (suppressCount > 1) return;
+  let image: string | null = null;
+  if (activeTabId && opened.has(activeTabId)) {
+    try {
+      image = await invoke<string | null>("browser_snapshot", {
+        tabId: activeTabId,
+      });
+    } catch {
+      image = null;
+    }
+  }
+  for (const tabId of opened) {
+    void invoke("browser_hide", { tabId }).catch(() => {});
+  }
+  suppressVisualCb?.(
+    image && activeTabId ? { tabId: activeTabId, image } : null,
+  );
+}
+
+/** DOM 浮层关闭：恢复显示并清除快照（计数归零才真正恢复）。 */
+export async function restoreBrowserWebviews(): Promise<void> {
   if (suppressCount === 0) return;
   suppressCount -= 1;
   if (suppressCount > 0) return;
   for (const tabId of opened) {
-    void invoke("browser_set_view_alpha", { tabId, alpha: 1 }).catch(() => {});
+    void invoke("browser_show", { tabId }).catch(() => {});
   }
+  suppressVisualCb?.(null);
 }
 
 /** 纯函数：DOM 占位区矩形 → 相对主窗口的逻辑像素 bounds。 */
@@ -150,6 +184,20 @@ export function boundsFromRect(rect: DOMRect): BrowserBounds {
     y: rect.top,
     width: Math.max(0, rect.width),
     height: Math.max(0, rect.height),
+  };
+}
+
+/** 子 webview 底部让出的状态栏触发带高度（px，逻辑像素）：状态栏靠全局
+ * mousemove 触发（peek），该事件只在主 webview 有——子 webview 占满占位区
+ * 会永远挡住它（真机反馈），底部让出一条 DOM 热区。 */
+export const STATUS_BAR_TRIGGER_BAND = 36;
+
+/** boundsFromRect + 底部触发带 inset（BrowserView 三处调用统一入口）。 */
+export function boundsFromRectWithBand(rect: DOMRect): BrowserBounds {
+  const b = boundsFromRect(rect);
+  return {
+    ...b,
+    height: Math.max(0, b.height - STATUS_BAR_TRIGGER_BAND),
   };
 }
 

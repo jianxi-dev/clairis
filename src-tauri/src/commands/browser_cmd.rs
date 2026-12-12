@@ -992,6 +992,131 @@ pub fn browser_set_view_alpha(tab_id: String, alpha: f64) -> Result<(), AppError
         })
 }
 
+/// 子 webview 页面快照（浮层期间的视觉保留，BR-13 后续）：CGWindowList
+/// 只截子 webview 所在窗口 → PNG base64。浮层显示前抓取铺在占位区 DOM，
+/// 网页以截图形式保留（视觉连续），子 webview 照常 hide——替代 alpha
+/// 渐隐（跨进程合成层不吃 NSView alpha，实测无效）与白屏 hide。
+#[tauri::command]
+pub async fn browser_snapshot(
+    tab_id: String,
+) -> Result<Option<String>, AppError> {
+    use base64::Engine as _;
+    let webview = {
+        let reg = registry().lock().unwrap();
+        reg.get(&tab_id)
+            .map(|s| s.webview.clone())
+            .ok_or_else(|| AppError::Validation {
+                context: "browser_snapshot".into(),
+                message: "浏览器页签不存在".into(),
+            })?
+    };
+    // with_webview 闭包在主线程执行：窗口号 + 窗口坐标在此收集并同步截图
+    //（CGWindowListCreateImage 为同步 C API），无需跨线程回调。
+    let result = std::sync::mpsc::channel();
+    let (tx, rx) = result;
+    webview
+        .with_webview(move |platform| {
+            #[cfg(target_os = "macos")]
+            {
+                use cocoa::base::{id, nil};
+                use core_graphics::window::{
+                    kCGWindowImageBestResolution, kCGWindowListOptionIncludingWindow,
+                    CGWindowListCreateImage,
+                };
+                // NSBitmapImageFileType 枚举（cocoa 未导出）：PNG = 4。
+                const NSBITMAP_IMAGE_TYPE_PNG: u32 = 4;
+                use objc::sel;
+                use objc::sel_impl;
+                let ns_view: id = platform.inner() as id;
+                if ns_view.is_null() {
+                    let _ = tx.send(Err("WKWebView 为空".into()));
+                    return;
+                }
+                unsafe {
+                    let window_no: i64 = objc::msg_send![ns_view, windowNumber];
+                    if window_no == 0 {
+                        let _ = tx.send(Err("窗口号无效".into()));
+                        return;
+                    }
+                    let cg = CGWindowListCreateImage(
+                        core_graphics::geometry::CGRect::default(),
+                        kCGWindowListOptionIncludingWindow,
+                        window_no as u32,
+                        kCGWindowImageBestResolution,
+                    );
+                    if cg.is_null() {
+                        let _ = tx.send(Err("窗口截图失败".into()));
+                        return;
+                    }
+                    let rep: id = objc::msg_send![
+                        objc::class!(NSBitmapImageRep),
+                        alloc
+                    ];
+                    let rep: id = objc::msg_send![
+                        rep,
+                        initWithCGImage: cg
+                    ];
+                    if rep.is_null() {
+                        let _ = tx.send(Err("位图转换失败".into()));
+                        return;
+                    }
+                    let png: id = objc::msg_send![
+                        rep,
+                        representationUsingType: NSBITMAP_IMAGE_TYPE_PNG
+                            properties: nil
+                    ];
+                    let len: usize = objc::msg_send![png, length];
+                    let bytes: *const u8 = objc::msg_send![png, bytes];
+                    let buf = std::slice::from_raw_parts(bytes, len);
+                    let _ = tx.send(Ok(buf.to_vec()));
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = tx.send(Err("不支持的平台".into()));
+            }
+        })
+        .map_err(|e| AppError::Validation {
+            context: "browser_snapshot".into(),
+            message: format!("发起快照失败：{e}"),
+        })?;
+    let png: Vec<u8> = match tauri::async_runtime::spawn_blocking(move || {
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+    })
+    .await
+    {
+        Ok(inner) => match inner {
+            // channel 载荷本身是 Result<Vec<u8>, String>（截图错误也走
+            // channel），加 JoinError 一层共三层。
+            Ok(payload) => match payload {
+                Ok(bytes) => bytes,
+                Err(msg) => {
+                    return Err(AppError::Validation {
+                        context: "browser_snapshot".into(),
+                        message: msg,
+                    });
+                }
+            },
+            Err(e) => {
+                return Err(AppError::Validation {
+                    context: "browser_snapshot".into(),
+                    message: e.to_string(),
+                });
+            }
+        },
+        Err(e) => {
+            return Err(AppError::Validation {
+                context: "browser_snapshot".into(),
+                message: format!("快照任务失败：{e}"),
+            });
+        }
+    };
+    Ok(Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png)
+    )))
+}
+
 /// 在系统默认浏览器打开 URL（不经过 PathBuf，跨平台可靠）。
 #[tauri::command]
 pub async fn browser_open_external(url: String) -> Result<(), AppError> {

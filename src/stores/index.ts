@@ -1104,7 +1104,7 @@ export const useStore = create<AppStore>((set, get) => ({
       lastWriter: "external",
       browserState: {
         url,
-        title,
+        title: initialTitle,
         loading: true,
         canGoBack: false,
         canGoForward: false,

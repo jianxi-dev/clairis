@@ -88,6 +88,8 @@ export interface SerializedPaneLayout {
   version: 1;
   focusedId: string;
   root: SerializedNode;
+  /** 浏览器页签 path → 持久化标题（parse 时从对象形态元素收集，BR-10）。 */
+  titles?: Record<string, string>;
 }
 
 const EDITOR_MODES: readonly EditorMode[] = ["preview", "edit", "source"];
@@ -633,7 +635,8 @@ export function restoreLayout(
       const isAi = n.kind === "ai";
       if (isAi) anyAi = true;
       const tabs: string[] = [];
-      for (const path of n.tabs) {
+      for (const entry of n.tabs) {
+        const path = typeof entry === "string" ? entry : entry.path;
         const id = idOfPath(path);
         if (id && !tabs.includes(id)) tabs.push(id);
       }

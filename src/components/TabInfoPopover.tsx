@@ -104,8 +104,15 @@ export default function TabInfoPopover({
   // 信息窗显示期间网页 alpha 渐隐（原生层恒在 DOM 之上，浮层需透出）；
   // 卸载恢复。alpha 方案不白屏，替代早前的 hide 抑制（用户否决）。
   useEffect(() => {
-    suppressBrowserWebviews();
-    return () => restoreBrowserWebviews();
+    const st = useStore.getState();
+    const activeTabId =
+      st.activeTabId && st.tabs[st.activeTabId]?.fileKind === "browser"
+        ? st.activeTabId
+        : undefined;
+    void suppressBrowserWebviews(activeTabId);
+    return () => {
+      void restoreBrowserWebviews();
+    };
   }, []);
 
 
