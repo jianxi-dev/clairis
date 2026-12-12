@@ -80,6 +80,13 @@ interface VideoPlayerProps {
   fileKind?: "video" | "audio";
   /** MD 内嵌视频上下文：仅此上下文提供「满页面宽度」档（#1859；全屏全上下文可用） */
   embedded?: boolean;
+  /**
+   * 内嵌占位定位键（#2467）：编辑态覆盖层根 pointer-events:none，右键命中的
+   * 是 `.cm-media-widget` 占位而非 `$player`，须按 `paneId@slotKey` 精确匹配回
+   * 本播放器。预览态 slotKey 缺省，按 paneId 单占位匹配。
+   */
+  paneId?: string;
+  slotKey?: string;
   /** 初始播放位置（秒）：悬浮小窗在当前位置续播（#1837） */
   initialTime?: number;
   /** 播放位置回报（秒）：宿主据此记录当前源位置供悬浮窗续播（#1837） */
@@ -239,6 +246,8 @@ export default function VideoPlayer({
   url,
   fileKind = "video",
   embedded = false,
+  paneId,
+  slotKey,
   initialTime = 0,
   onTimeUpdate,
 }: VideoPlayerProps) {
@@ -265,6 +274,14 @@ export default function VideoPlayer({
   useEffect(() => {
     embeddedRef.current = embedded;
   }, [embedded]);
+  const paneIdRef = useRef(paneId);
+  useEffect(() => {
+    paneIdRef.current = paneId;
+  }, [paneId]);
+  const slotKeyRef = useRef(slotKey);
+  useEffect(() => {
+    slotKeyRef.current = slotKey;
+  }, [slotKey]);
   const initialTimeRef = useRef(initialTime);
   useEffect(() => {
     initialTimeRef.current = initialTime;
@@ -1194,37 +1211,32 @@ export default function VideoPlayer({
       // 右键画面不再弹菜单（#1862）：统一为空，右键改为切换播放/暂停。
       contextmenu: [],
       controls: [
-        // #2455：上一集 / 下一集（左右箭头组）仅独立视频页签提供，内嵌态隐藏。
-        ...(!embeddedRef.current
-          ? [
-              {
-                name: "prev",
-                position: "left",
-                index: 5,
-                html: controlSvg("prev"),
-                tooltip: "上一集",
-                mounted: function (this: Artplayer, $control: HTMLElement) {
-                  $control.dataset.name = "prev";
-                  this.proxy($control, "click", () => {
-                    void playIndex(nextIndexByModeRef.current(-1));
-                  });
-                },
-              },
-              {
-                name: "next",
-                position: "left",
-                index: 15,
-                html: controlSvg("next"),
-                tooltip: "下一集",
-                mounted: function (this: Artplayer, $control: HTMLElement) {
-                  $control.dataset.name = "next";
-                  this.proxy($control, "click", () => {
-                    void playIndex(nextIndexByModeRef.current(1));
-                  });
-                },
-              },
-            ]
-          : []),
+        {
+          name: "prev",
+          position: "left",
+          index: 5,
+          html: controlSvg("prev"),
+          tooltip: "上一集",
+          mounted: function (this: Artplayer, $control: HTMLElement) {
+            $control.dataset.name = "prev";
+            this.proxy($control, "click", () => {
+              void playIndex(nextIndexByModeRef.current(-1));
+            });
+          },
+        },
+        {
+          name: "next",
+          position: "left",
+          index: 15,
+          html: controlSvg("next"),
+          tooltip: "下一集",
+          mounted: function (this: Artplayer, $control: HTMLElement) {
+            $control.dataset.name = "next";
+            this.proxy($control, "click", () => {
+              void playIndex(nextIndexByModeRef.current(1));
+            });
+          },
+        },
         {
           name: "screenshot",
           position: "right",
@@ -1384,26 +1396,21 @@ export default function VideoPlayer({
             this.proxy($control, "click", () => openNote());
           },
         },
-        // #2455：全屏按钮内嵌态隐藏，独立视频页签保留。
-        ...(!embeddedRef.current
-          ? [
-              {
-                name: "fullscreen",
-                position: "right",
-                index: 78,
-                html: controlSvg("fullscreen"),
-                tooltip: "全屏",
-                mounted: function (this: Artplayer, $control: HTMLElement) {
-                  $control.dataset.name = "fullscreen";
-                  this.proxy($control, "click", () => {
-                    const player = artRef.current;
-                    if (!player) return;
-                    player.fullscreenWeb = !player.fullscreenWeb;
-                  });
-                },
-              },
-            ]
-          : []),
+        {
+          name: "fullscreen",
+          position: "right",
+          index: 78,
+          html: controlSvg("fullscreen"),
+          tooltip: "全屏",
+          mounted: function (this: Artplayer, $control: HTMLElement) {
+            $control.dataset.name = "fullscreen";
+            this.proxy($control, "click", () => {
+              const player = artRef.current;
+              if (!player) return;
+              player.fullscreenWeb = !player.fullscreenWeb;
+            });
+          },
+        },
         {
           name: "hints",
           position: "right",
@@ -2027,11 +2034,28 @@ export default function VideoPlayer({
       }
       art.fullscreenWeb = !art.fullscreenWeb;
     };
+    // 编辑态覆盖层根 pointer-events:none，右键命中的是 `.cm-media-widget` 占位
+    // 而非 `$player`（#2467）。此时按 paneId@slotKey 精确匹配回本播放器的占位，
+    // 两个内嵌视频各匹配各的，不会互相误触。
+    const matchesOwnSlot = (target: HTMLElement): boolean => {
+      const pane = paneIdRef.current;
+      if (!pane) return false;
+      const from = slotKeyRef.current;
+      const selector =
+        from && from !== pane
+          ? `[data-media-slot="${CSS.escape(pane)}"][data-media-from="${CSS.escape(from)}"]`
+          : `[data-media-slot="${CSS.escape(pane)}"]`;
+      const slot = target.closest(selector);
+      return !!slot && slot.classList.contains("cm-media-widget");
+    };
     const onCaptureContextMenu = (e: MouseEvent) => {
       const art = artRef.current;
       if (!art) return;
       const target = e.target as HTMLElement | null;
-      if (!target || !art.template.$player.contains(target)) return;
+      if (!target) return;
+      const inPlayer = art.template.$player.contains(target);
+      // 画面区右键：$player 内（预览态 / 独立页签）或本播放器占位（编辑态）。
+      if (!inPlayer && !matchesOwnSlot(target)) return;
       if (inChrome(target)) {
         e.preventDefault();
         e.stopPropagation();

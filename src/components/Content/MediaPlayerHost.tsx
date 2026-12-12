@@ -221,6 +221,8 @@ function PaneMediaPlayer({
         url={source.url}
         fileKind={source.fileKind}
         embedded={source.embedded === true}
+        paneId={paneId ?? undefined}
+        slotKey={slotKey}
         onTimeUpdate={(time) =>
           mediaPlayer.setCurrentTime(mediaKey(source), time)
         }

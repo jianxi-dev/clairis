@@ -853,12 +853,12 @@ test("[#2453] 独立视频页签控制条不默认隐藏", async ({ page }) => {
     .toBeGreaterThan(0);
 });
 
-// #2455：MD 内嵌视频控制条隐藏「全屏 / 满页面宽度 / 上一集下一集（左右箭头组）」，
-// 独立视频页签保留这些按钮。断言真实 DOM 节点数（QG-4），不断言元素存在。
-test("[#2455] 内嵌态隐藏全屏/满宽/左右箭头，独立页签保留", async ({
+// #2455 反转：用户要求内嵌态恢复「全屏 / 上一集下一集（左右箭头组）」，仅「满页面
+// 宽度」档仍由独立页签保留。断言真实 DOM 节点数（QG-4），不断言元素存在。
+test("[#2455] 内嵌态恢复全屏/左右箭头，仍隐藏满宽档；独立页签全保留", async ({
   page,
 }) => {
-  const evidenceDir = path.resolve(process.cwd(), ".artifacts/2455");
+  const evidenceDir = path.resolve(process.cwd(), ".artifacts/2455-2467");
   mkdirSync(evidenceDir, { recursive: true });
   const shot = async (name: string): Promise<void> => {
     await page.screenshot({ path: path.join(evidenceDir, name) });
@@ -873,23 +873,19 @@ test("[#2455] 内嵌态隐藏全屏/满宽/左右箭头，独立页签保留", a
     .toBe(0);
   await shot("01-embedded-default-hidden.png");
 
-  // ── 态 2：内嵌态滑入显示后，四个按钮节点数均为 0 ──
+  // ── 态 2：内嵌态滑入显示后，恢复项各 1、满宽档仍 0 ──
   const ebox = (await embedded.boundingBox())!;
   await page.mouse.move(ebox.x + ebox.width / 2, ebox.y + ebox.height / 2);
   await expect
     .poll(() => embeddedBottomOpacity(page), { timeout: 3000 })
     .toBe(1);
-  await expect(
-    embedded.locator(".art-control[data-name='fullscreen']"),
-  ).toHaveCount(0);
+  for (const name of ["fullscreen", "prev", "next"]) {
+    await expect(
+      embedded.locator(`.art-control[data-name='${name}']`),
+    ).toHaveCount(1);
+  }
   await expect(
     embedded.locator(".art-control[data-name='width']"),
-  ).toHaveCount(0);
-  await expect(
-    embedded.locator(".art-control[data-name='prev']"),
-  ).toHaveCount(0);
-  await expect(
-    embedded.locator(".art-control[data-name='next']"),
   ).toHaveCount(0);
   // 保留项仍在：倍速 / 字幕 / 旋转 / 播放列表 / 画面 / 循环 / 截图 / 画中画 / 时间戳笔记 / 快捷键
   for (const name of [
@@ -908,25 +904,18 @@ test("[#2455] 内嵌态隐藏全屏/满宽/左右箭头，独立页签保留", a
       1,
     );
   }
-  await shot("02-embedded-hover-no-fullscreen-width-arrows.png");
+  await shot("02-embedded-hover-restored-controls.png");
 
-  // ── 态 3：切到独立视频页签，四个按钮均恢复 ──
+  // ── 态 3：切到独立视频页签，四个按钮均存在 ──
   await openMedia(page, "/Users/test/clip.mp4");
   const independent = page.locator(".art-video-player").first();
   await independent.waitFor({ timeout: 10000 });
-  await expect(
-    independent.locator(".art-control[data-name='fullscreen']"),
-  ).toHaveCount(1);
-  await expect(
-    independent.locator(".art-control[data-name='width']"),
-  ).toHaveCount(1);
-  await expect(
-    independent.locator(".art-control[data-name='prev']"),
-  ).toHaveCount(1);
-  await expect(
-    independent.locator(".art-control[data-name='next']"),
-  ).toHaveCount(1);
-  await shot("03-independent-keeps-fullscreen-width-arrows.png");
+  for (const name of ["fullscreen", "width", "prev", "next"]) {
+    await expect(
+      independent.locator(`.art-control[data-name='${name}']`),
+    ).toHaveCount(1);
+  }
+  await shot("03-independent-keeps-all.png");
 
   // ── 态 4：切回内嵌文档，按钮集各自保持、无残留 ──
   // 先关掉独立视频页签，避免其媒体面板仍在 DOM 中干扰内嵌面板定位。
@@ -950,17 +939,175 @@ test("[#2455] 内嵌态隐藏全屏/满宽/左右箭头，独立页签保留", a
   await page.locator(".preview-content").waitFor({ timeout: 10000 });
   const embedded2 = page.locator("[data-media-pane] .art-video-player").first();
   await embedded2.waitFor({ timeout: 10000 });
-  await expect(
-    embedded2.locator(".art-control[data-name='fullscreen']"),
-  ).toHaveCount(0);
+  for (const name of ["fullscreen", "prev", "next"]) {
+    await expect(
+      embedded2.locator(`.art-control[data-name='${name}']`),
+    ).toHaveCount(1);
+  }
   await expect(
     embedded2.locator(".art-control[data-name='width']"),
   ).toHaveCount(0);
-  await expect(
-    embedded2.locator(".art-control[data-name='prev']"),
-  ).toHaveCount(0);
-  await expect(
-    embedded2.locator(".art-control[data-name='next']"),
-  ).toHaveCount(0);
-  await shot("04-switch-back-embedded-still-hidden.png");
+  await shot("04-switch-back-embedded-still-restored.png");
+});
+
+// #2467：编辑态覆盖层根 pointer-events:none，右键命中的是 `.cm-media-widget` 占位
+// 而非 `$player`，旧 handler 的 `$player.contains` 直接 return → 画面不动。修复后按
+// paneId@slotKey 精确匹配回本播放器，右键切播放/暂停；同格两个视频各匹配各的。
+test("[#2467] 编辑态右键画面切播放/暂停（按占位精确匹配）", async ({
+  page,
+}) => {
+  const evidenceDir = path.resolve(process.cwd(), ".artifacts/2455-2467");
+  mkdirSync(evidenceDir, { recursive: true });
+  const shot = async (name: string): Promise<void> => {
+    await page.screenshot({ path: path.join(evidenceDir, name) });
+  };
+
+  await installRealVideoSrc(page);
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_openFile__(
+      "/tmp/2467/doc.md",
+      "![clip](assets/clip.mp4)\n",
+      "doc.md",
+    );
+    w.__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  await page.locator(".cm-content").waitFor({ timeout: 10000 });
+  const player = page.locator("[data-media-pane] .art-video-player").first();
+  await player.waitFor({ timeout: 10000 });
+  const slot = page.locator(".cm-media-widget[data-media-kind='video']").first();
+  await slot.waitFor({ timeout: 10000 });
+
+  const readPaused = () =>
+    page.evaluate(
+      () =>
+        (
+          document.querySelector(
+            "[data-media-pane] .art-video-player video",
+          ) as HTMLVideoElement
+        )?.paused ?? true,
+    );
+
+  expect(await readPaused()).toBe(true);
+  const sb = (await slot.boundingBox())!;
+  // 占位中心可能落在浮层下，用 elementFromPoint 找真实命中点。
+  const pt = await page.evaluate(() => {
+    const el = document.querySelector(
+      ".cm-media-widget[data-media-kind='video']",
+    ) as HTMLElement;
+    const r = el.getBoundingClientRect();
+    for (const fy of [0.1, 0.2, 0.3, 0.5, 0.7, 0.9]) {
+      const x = r.x + r.width / 2;
+      const y = r.y + r.height * fy;
+      if (document.elementFromPoint(x, y) === el) return { x, y };
+    }
+    return null;
+  });
+  expect(pt).not.toBeNull();
+  await page.mouse.click(pt!.x, pt!.y, { button: "right" });
+  await expect.poll(readPaused, { timeout: 5000 }).toBe(false);
+  await shot("05-edit-rightclick-playing.png");
+
+  await page.mouse.click(pt!.x, pt!.y, { button: "right" });
+  await expect.poll(readPaused, { timeout: 5000 }).toBe(true);
+  await shot("06-edit-rightclick-paused.png");
+
+  // 控制条按钮右键不切播放（inChrome 守卫）。
+  await page.locator("[data-media-pane] .art-control[data-name='loop']").click({
+    button: "right",
+  });
+  await expect.poll(readPaused, { timeout: 3000 }).toBe(true);
+  await shot("07-chrome-rightclick-no-toggle.png");
+
+  writeFileSync(
+    path.join(evidenceDir, "state-coverage.json"),
+    JSON.stringify(
+      {
+        states: [
+          {
+            state: "embedded-controls-visible",
+            screenshot: "02-embedded-hover-restored-controls.png",
+            assertion: "passed",
+          },
+          {
+            state: "edit-rightclick-playing",
+            screenshot: "05-edit-rightclick-playing.png",
+            assertion: "passed",
+          },
+          {
+            state: "edit-rightclick-paused",
+            screenshot: "06-edit-rightclick-paused.png",
+            assertion: "passed",
+          },
+          {
+            state: "chrome-rightclick-no-toggle",
+            screenshot: "07-chrome-rightclick-no-toggle.png",
+            assertion: "passed",
+          },
+          {
+            state: "standalone-regression",
+            screenshot: "03-independent-keeps-all.png",
+            assertion: "passed",
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+  );
+});
+
+// #2467：同格两个内嵌视频，右键各自占位只切自己，不互相误触。
+test("[#2467] 同格两个内嵌视频右键互不误触", async ({ page }) => {
+  await installRealVideoSrc(page);
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_openFile__(
+      "/tmp/2467/two.md",
+      "![a](assets/a.mp4)\n\n![b](assets/b.mp4)\n",
+      "two.md",
+    );
+    w.__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  await page.locator(".cm-content").waitFor({ timeout: 10000 });
+  await page
+    .locator("[data-media-pane] .art-video-player")
+    .first()
+    .waitFor({ timeout: 10000 });
+  await page.waitForTimeout(600);
+
+  const readPaused = () =>
+    page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll("[data-media-pane] .art-video-player video"),
+      ).map((v) => (v as HTMLVideoElement).paused),
+    );
+  expect(await readPaused()).toEqual([true, true]);
+
+  const pt = await page.evaluate(() => {
+    const slots = document.querySelectorAll(
+      ".cm-media-widget[data-media-kind='video']",
+    );
+    const el = slots[1] as HTMLElement;
+    const r = el.getBoundingClientRect();
+    for (const fy of [0.1, 0.2, 0.3, 0.5, 0.7, 0.9]) {
+      const x = r.x + r.width / 2;
+      const y = r.y + r.height * fy;
+      if (document.elementFromPoint(x, y) === el) return { x, y };
+    }
+    return null;
+  });
+  expect(pt).not.toBeNull();
+  await page.mouse.click(pt!.x, pt!.y, { button: "right" });
+  await page.waitForTimeout(400);
+  expect(await readPaused()).toEqual([true, false]);
+  await page.mouse.click(pt!.x, pt!.y, { button: "right" });
+  await page.waitForTimeout(400);
+  expect(await readPaused()).toEqual([true, true]);
 });
