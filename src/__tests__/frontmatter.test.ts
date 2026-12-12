@@ -402,10 +402,18 @@ describe("新类型格式化与转换", () => {
     });
   });
 
-  it("inferFrontmatterType 不新增推断（url/email/phone 仍为 text）", () => {
-    expect(inferFrontmatterType("https://example.com")).toBe("text");
-    expect(inferFrontmatterType("a@b.co")).toBe("text");
-    expect(inferFrontmatterType("+86 138-0000-0000")).toBe("text");
+  it("inferFrontmatterType 推断 url / email / phone", () => {
+    expect(inferFrontmatterType("https://example.com")).toBe("url");
+    expect(inferFrontmatterType("http://a.b/c?d=1")).toBe("url");
+    expect(inferFrontmatterType("a@b.co")).toBe("email");
+    expect(inferFrontmatterType("+86 138-0000-0000")).toBe("phone");
+    expect(inferFrontmatterType("(010) 1234-5678")).toBe("phone");
+  });
+
+  it("inferFrontmatterType 形状不明值不推断为电话", () => {
+    expect(inferFrontmatterType("13800000000")).toBe("text");
+    expect(inferFrontmatterType("20260102")).toBe("text");
+    expect(inferFrontmatterType("123")).toBe("text");
   });
 });
 
@@ -747,6 +755,15 @@ describe("inferFrontmatterType", () => {
 
   it("非字符串不可推断值仍为 unknown", () => {
     expect(inferFrontmatterType({ a: 1 })).toBe("unknown");
+  });
+
+  it("url / email / phone 推断不回归日期与普通文本", () => {
+    expect(inferFrontmatterType("2026-11-14")).toBe("date");
+    expect(inferFrontmatterType("2026-11-15T10:30:00")).toBe("datetime");
+    expect(inferFrontmatterType("hello")).toBe("text");
+    expect(inferFrontmatterType("高")).toBe("text");
+    expect(inferFrontmatterType("ftp://example.com")).toBe("text");
+    expect(inferFrontmatterType("a@b")).toBe("text");
   });
 });
 

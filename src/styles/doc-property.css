@@ -1373,11 +1373,12 @@
   min-width: 0;
 }
 
-/* 字段名录入框：默认 10 个汉字宽，随内容增长，清空后保持 10 汉字不缩窄；
+/* 字段名录入框：宽度与标签列轨道一致（100%），随轨道按内容增长，
    上限沿用标签列既有 --dpb-label-max-width（16em），不放宽。右内边距给清除钮留位。 */
 .dpb-rename {
   flex: 0 0 auto;
-  width: 10em;
+  box-sizing: border-box;
+  width: 100%;
   max-width: var(--dpb-label-max-width, 16em);
   padding-right: 1.4em;
 }

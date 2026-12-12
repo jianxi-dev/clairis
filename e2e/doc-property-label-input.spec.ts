@@ -119,10 +119,10 @@ test("#2446 字段名录入框：10 汉字起宽、随内容增长受上限、�
   const input = await openRename(page, "note");
   await expect(input).toBeFocused();
 
-  // 起宽 ≈ 10 个汉字（1 汉字 ≈ 1em），容差半字。
+  // 录入框与标签列轨道等宽（#2446），且不超过既有最大宽（16em）。
   const base = await metrics(input);
-  expect(base.width).toBeGreaterThan(base.fontSize * 9.5);
-  expect(base.width).toBeLessThan(base.fontSize * 10.5);
+  expect(base.width).toBeGreaterThan(base.fontSize * 7.5);
+  expect(base.width).toBeLessThanOrEqual(base.fontSize * 16 + 1);
   await shotNameCell(page, "default-10char");
 
   // 清除钮仅编辑态出现。
@@ -130,20 +130,18 @@ test("#2446 字段名录入框：10 汉字起宽、随内容增长受上限、�
   await expect(clear).toHaveCount(1);
   await expect(clear.locator("svg")).toHaveAttribute("data-icon", "close");
 
-  // 输入长名：宽度增大且不超过既有最大宽（16em）。
+  // 输入长名：宽度与标签列一致（不随内容跳变），仍不超上限。
   await input.fill("一个非常长的字段名称用来验证随内容增长".repeat(2));
   const grown = await metrics(input);
-  expect(grown.width).toBeGreaterThan(base.width + 1);
+  expect(Math.abs(grown.width - base.width)).toBeLessThanOrEqual(2);
   expect(grown.width).toBeLessThanOrEqual(grown.fontSize * 16 + 1);
 
-  // 一键清除：内容清空、焦点仍在输入框、宽度保持 10 汉字不缩窄。
+  // 一键清除：内容清空、焦点仍在输入框、宽度不变。
   await clear.click();
   await expect(input).toHaveValue("");
   await expect(input).toBeFocused();
   const cleared = await metrics(input);
   expect(Math.abs(cleared.width - base.width)).toBeLessThanOrEqual(1);
-  expect(cleared.width).toBeGreaterThan(cleared.fontSize * 9.5);
-  expect(cleared.width).toBeLessThan(cleared.fontSize * 10.5);
   await shotNameCell(page, "clear-after-add-width-kept");
 });
 
@@ -177,10 +175,10 @@ test("#2446 清除后键入新名再清除，宽度仍保持 10 汉字不缩窄"
   const afterSecond = await metrics(input);
   expect(Math.abs(afterSecond.width - base.width)).toBeLessThanOrEqual(1);
 
-  // 长名长到上限再清除：宽度回落到 10 汉字而非停在长名宽（不缩窄语义）。
+  // 长名再清除：录入框与标签列等宽，宽度不随内容累积。
   await input.fill("一个非常长的字段名称用来验证随内容增长".repeat(2));
   const grown = await metrics(input);
-  expect(grown.width).toBeGreaterThan(base.width + 1);
+  expect(Math.abs(grown.width - base.width)).toBeLessThanOrEqual(2);
   await clear.click();
   await expect(input).toHaveValue("");
   const afterGrown = await metrics(input);
