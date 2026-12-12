@@ -49,6 +49,28 @@ if (isShowcase) {
   });
 } else if (isHistoryWindow) {
   console.info("[Biaoyue] History window detected, mounting history dialog...");
+  // 主题跟随主窗口：独立 webview 上下文不跑 App，启动与 config-changed
+  // 时按配置应用 dark/warm class（tokens.css 同源变体）。
+  import("./hooks/useConfig").then(({ applyTheme }) => {
+    import("@tauri-apps/api/core")
+      .then(async ({ invoke }) => {
+        const cfg = await invoke<{ theme?: string }>("load_config");
+        applyTheme(cfg.theme ?? "system");
+      })
+      .catch(() => {});
+    import("@tauri-apps/api/event")
+      .then(({ listen }) => {
+        listen("config-changed", () => {
+          import("@tauri-apps/api/core")
+            .then(async ({ invoke }) => {
+              const cfg = await invoke<{ theme?: string }>("load_config");
+              applyTheme(cfg.theme ?? "system");
+            })
+            .catch(() => {});
+        });
+      })
+      .catch(() => {});
+  });
   import("./components/BrowserHistoryDialog").then((mod) => {
     const BrowserHistoryDialog = mod.default;
     ReactDOM.createRoot(rootEl as HTMLElement).render(

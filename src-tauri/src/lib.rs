@@ -252,7 +252,7 @@ pub fn run() {
             // 浏览器子 webview（原生层）盖住，⌘Y 对话框升级为独立窗口——独立
             // NSWindow 恒在宿主子视图之上。隐藏创建，⌘Y 时定位到主窗口内容区
             // 中央并显示（browser_show_history_window）。
-            WebviewWindowBuilder::new(
+            let browser_history_window = WebviewWindowBuilder::new(
                 app,
                 "browser-history",
                 WebviewUrl::App("index.html?window=history".into()),
@@ -265,6 +265,64 @@ pub fn run() {
             .skip_taskbar(true)
             .build()
             .expect("failed to create browser-history window");
+
+            // History window: 跟随全屏 Space（CanJoinAllSpaces + Auxiliary）、
+            // 透明底 + 圆角（design-system §5 浮窗面板 --radius-12）。
+            #[cfg(target_os = "macos")]
+            {
+                use cocoa::appkit::{
+                    NSColor, NSWindowCollectionBehaviorCanJoinAllSpaces,
+                    NSWindowCollectionBehaviorFullScreenAuxiliary,
+                };
+                use cocoa::base::id;
+                use objc::sel;
+                use objc::sel_impl;
+                use raw_window_handle::HasWindowHandle;
+                use std::ptr::null_mut;
+
+                if let Ok(handle) = browser_history_window.window_handle() {
+                    if let raw_window_handle::RawWindowHandle::AppKit(h) = handle.as_raw() {
+                        let ns_view: id = h.ns_view.as_ptr() as id;
+                        let ns_window: id = unsafe { objc::msg_send![ns_view, window] };
+                        if !ns_window.is_null() {
+                            unsafe {
+                                let _: () = objc::msg_send![ns_window, setOpaque: false];
+                                let _: () = objc::msg_send![
+                                    ns_window,
+                                    setTitlebarAppearsTransparent: true
+                                ];
+                                let clear: id = NSColor::clearColor(null_mut());
+                                let _: () =
+                                    objc::msg_send![ns_window, setBackgroundColor: clear];
+                                // 主窗口全屏时历史小窗随行（全屏辅助窗口语义）。
+                                let behavior: i64 =
+                                    (NSWindowCollectionBehaviorCanJoinAllSpaces
+                                        | NSWindowCollectionBehaviorFullScreenAuxiliary)
+                                        as i64;
+                                let _: () =
+                                    objc::msg_send![ns_window, setCollectionBehavior: behavior];
+                                let content_view: id =
+                                    objc::msg_send![ns_window, contentView];
+                                if !content_view.is_null() {
+                                    let _: () =
+                                        objc::msg_send![content_view, setWantsLayer: true];
+                                    let layer: id = objc::msg_send![content_view, layer];
+                                    if !layer.is_null() {
+                                        let scale = browser_history_window
+                                            .scale_factor()
+                                            .unwrap_or(2.0);
+                                        let radius: f64 = 12.0 * scale;
+                                        let _: () =
+                                            objc::msg_send![layer, setCornerRadius: radius];
+                                        let _: () =
+                                            objc::msg_send![layer, setMasksToBounds: true];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // Set overlay window background transparent (macOS)
             // CRITICAL: setOpaque(false) MUST come before setBackgroundColor(.clear)
