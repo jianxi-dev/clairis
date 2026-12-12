@@ -1,0 +1,80 @@
+{
+  "change": "browser-batch5-navigation",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "BR-16 链接路由策略",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "策略②新页签打开",
+          "kind": "state-machine",
+          "assert": "策略 new-tab 下 window.open/target=_blank 触发后页签数 +1 且新页签 URL = 目标 URL，原页签 URL 不变",
+          "source": "决策#D1（探索稿批五：策略②为默认）"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "策略①回退现状",
+          "kind": "state-machine",
+          "assert": "策略 current-tab 下同动作切换到 browser_navigate（当前页签导航），页签数 = 原值不变",
+          "source": "决策#D1（现状行为）"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "策略可配置与回落",
+          "kind": "exact",
+          "assert": "policy 设为 \"current-tab\" 生效；设为 \"bogus\" 校验拒绝并回落 \"new-tab\"",
+          "source": "决策#D1（validate_config 枚举）"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "原生 popup 同策略",
+          "kind": "state-machine",
+          "assert": "on_new_window 在策略②下切换到新页签事件路径；\"about:\"/\"blob:\" scheme 仍纯 Deny 不路由",
+          "source": "一手观察：browser_cmd.rs 现有 popup 处理（2026-12-12 quiet.md 实测语义）"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "BR-17 地址栏输入建议与地址显示",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "行内补全显示",
+          "kind": "exact",
+          "assert": "输入为某历史 URL 前缀时幽灵文字显示候选后缀；输入与候选全等时后缀长度 = 0（不显示）",
+          "source": "决策#D2（inlineCompletion 纯函数）"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "Tab 接受补全",
+          "kind": "state-machine",
+          "assert": "按 Tab 后输入值切换到完整候选 URL",
+          "source": "决策#D2（Tab 回填）"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "切页签提示",
+          "kind": "state-machine",
+          "assert": "输入命中已开 browser 页签 URL（去尾部斜杠）时建议区出现 \"切换到已开页签\" 行，选中后该页签获得焦点且页签数不变",
+          "source": "决策#D2（matchingOpenTab + focusTab）"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "非聚焦隐藏前缀",
+          "kind": "exact",
+          "assert": "非聚焦且 https 时输入框显示值不含 \"https://\" 前缀且等于去前缀 URL；聚焦时显示完整 URL",
+          "source": "决策#D3（displayAddress）"
+        },
+        {
+          "id": "A-2.5",
+          "claim": "公网 http 警示",
+          "kind": "exact",
+          "assert": "公网 http 站点非聚焦时输入框显示值含 \"http://\" 前缀且带警示色档；localhost 不触发警示",
+          "source": "决策#D3（displayAddress + 语义 token）"
+        }
+      ]
+    }
+  ]
+}

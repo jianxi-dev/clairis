@@ -158,6 +158,10 @@ pub struct AppConfig {
     /// 缺省 None = 30 分钟暂停媒体 / 24 小时销毁重建（browser_cmd 消费端回落）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_sleep: Option<BrowserSleepSettings>,
+    /// 浏览器链接路由策略（browser-batch5-navigation BR-16）。
+    /// 缺省 None = new-tab（新页签打开，browser_cmd 消费端回落）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_link_routing: Option<BrowserLinkRoutingSettings>,
 }
 
 /// 浏览器页签休眠阈值。字段均可选，消费端对 None 回落默认值。
@@ -170,6 +174,15 @@ pub struct BrowserSleepSettings {
     /// 隐藏超过该小时数销毁子 webview（切回时重建）。缺省 24。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destroy_after_hours: Option<u32>,
+}
+
+/// 浏览器链接路由策略。字段可选，消费端对 None 回落默认 new-tab。
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserLinkRoutingSettings {
+    /// "current-tab"（当前页签导航）| "new-tab"（新浏览器页签打开）。缺省 new-tab。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
 }
 
 /// 扩展包启用态（extension-package-v2 D5）：settings 优先于旧 `.disabled` 标记。
@@ -324,6 +337,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             browser_sleep: None,
+            browser_link_routing: None,
             font_size: Some(17.0),
             heading_colors: None,
             reader_font_size: Some(17.0),
@@ -800,6 +814,18 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
                     "休眠暂停阈值（{suspend} 分）须早于销毁阈值（{destroy} 时）"
                 ),
             });
+        }
+    }
+    if let Some(routing) = &config.browser_link_routing {
+        if let Some(policy) = &routing.policy {
+            if policy != "current-tab" && policy != "new-tab" {
+                return Err(AppError::Validation {
+                    context: "browserLinkRouting.policy".into(),
+                    message: format!(
+                        "链接路由策略仅接受 current-tab / new-tab，得到 {policy}"
+                    ),
+                });
+            }
         }
     }
     if let Some(spec) = &config.rail_view_spec {
@@ -1824,6 +1850,23 @@ mod tests {
         assert!(validate_config(&config).is_ok());
         config.ai_confirm_density = Some("always".into());
         assert!(validate_config(&config).is_ok());
+
+        // browserLinkRouting（BR-16）：缺省合法；枚举外拒绝。
+        config.browser_link_routing = Some(BrowserLinkRoutingSettings {
+            policy: Some("new-tab".into()),
+        });
+        assert!(validate_config(&config).is_ok());
+        config.browser_link_routing = Some(BrowserLinkRoutingSettings {
+            policy: Some("current-tab".into()),
+        });
+        assert!(validate_config(&config).is_ok());
+        config.browser_link_routing = Some(BrowserLinkRoutingSettings {
+            policy: Some("bogus".into()),
+        });
+        assert!(validate_config(&config).is_err());
+        config.browser_link_routing = Some(BrowserLinkRoutingSettings { policy: None });
+        assert!(validate_config(&config).is_ok());
+        config.browser_link_routing = None;
 
         for skin in ["paper", "indigo", "moss", "clay", "plain"] {
             config.reader_skin = Some(skin.into());

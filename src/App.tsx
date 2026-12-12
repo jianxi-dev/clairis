@@ -11,6 +11,7 @@ import { useEditorStore } from "./stores/editorStore";
 import { useCaptureOverlayStore } from "./stores/captureOverlay";
 import { useDocPropertyPanelStore } from "./stores/docPropertyPanel";
 import { useSearchFloatStore } from "./stores/searchFloat";
+import { isTauriEnv } from "./utils/tauri";
 import { useBrowserFindStore } from "./stores/browserFind";
 import StatusBar from "./components/StatusBar";
 import TooltipLayer from "./components/TooltipLayer";
@@ -128,6 +129,21 @@ function App() {
   useEffect(() => {
     installWidthProbe();
     installFullscreenProbe();
+  }, []);
+  // BR-16：策略②链接路由——Rust 全局事件唯一消费点（App 单实例挂载，
+  // 多 pane 的 BrowserView 各挂监听会重复建签）。
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let unlisten: (() => void) | undefined;
+    void listen("browser://linkroute", (event) => {
+      const payload = event.payload as { tabId?: string; url?: string };
+      if (payload?.url) {
+        useStore.getState().newBrowserTab(payload.url);
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
   }, []);
   const theme = useEditorStore((s) => s.config.theme ?? "system");
   const paneMode = useEditorStore((s) => s.config.paneMode ?? "standard");

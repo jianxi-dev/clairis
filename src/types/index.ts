@@ -176,6 +176,10 @@ export interface AppConfig {
     suspendAfterMinutes?: number | null;
     destroyAfterHours?: number | null;
   } | null;
+  /** 浏览器链接路由策略（browser-batch5-navigation BR-16）；缺省 new-tab */
+  browserLinkRouting?: {
+    policy?: "current-tab" | "new-tab" | null;
+  } | null;
 }
 
 export type Theme = "system" | "light" | "dark" | "warm";

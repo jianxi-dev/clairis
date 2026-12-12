@@ -247,13 +247,23 @@ pub fn browser_open(
 /// 流程根本不发起，decidePolicy 走正常 allow 路径。已知折衷：依赖
 /// window.open 返回 window 对象做 postMessage 的 OAuth 弹窗类流程会被破坏，
 /// 遇到再按站点处理（orca 同款思路同款折衷）。
+/// BR-16 策略化：页面层劫持后不再直接 location.href，改经注入桥
+/// 'linkroute' 上报，由 Rust 按策略分流（current-tab 延迟跳转 / new-tab
+/// emit 前端新开页签）；桥缺失时兜底回退 location.href（旧路径）。
 const LINK_ROUTING_JS: &str = r#"(function(){
   if (window.__biaoyueLinkRouting) return;
   window.__biaoyueLinkRouting = true;
+  function route(url) {
+    if (window.__biaoyueBridge) {
+      window.__biaoyueBridge.post('linkroute', { url: url });
+    } else {
+      window.location.href = url;
+    }
+  }
   var origOpen = window.open;
   window.open = function(url) {
     if (typeof url === 'string' && url.indexOf('http') === 0) {
-      window.location.href = url;
+      route(url);
       return null;
     }
     return origOpen.apply(this, arguments);
@@ -264,7 +274,7 @@ const LINK_ROUTING_JS: &str = r#"(function(){
     if (el && el.getAttribute('target') === '_blank' && el.href &&
         el.href.indexOf('http') === 0) {
       e.preventDefault();
-      window.location.href = el.href;
+      route(el.href);
     }
   }, true);
 })();
@@ -321,6 +331,31 @@ fn decode_bridge_payload(url: &url::Url) -> Option<BridgeMessage> {
     }
     let payload: serde_json::Value = serde_json::from_str(&payload_raw).ok()?;
     Some(BridgeMessage { kind, payload })
+}
+
+/// 链接路由策略纯函数（BR-16）：None/current-tab 外一律按 new-tab。
+/// validate_config 拒写非法值；手改文件出现未知值时运行时保守回落默认。
+fn policy_wants_new_tab(policy: Option<&str>) -> bool {
+    !matches!(policy, Some("current-tab"))
+}
+
+/// 从配置热读路由策略（每次链接事件读取，改配置即生效）。
+fn link_route_new_tab(app: &AppHandle) -> bool {
+    let base = crate::config::config_base(app);
+    let policy = crate::config::load_config_at(&base)
+        .ok()
+        .and_then(|c| c.browser_link_routing)
+        .and_then(|r| r.policy);
+    policy_wants_new_tab(policy.as_deref())
+}
+
+/// 从 'linkroute' 桥负载提取目标 URL。
+fn linkroute_url(payload: &serde_json::Value) -> Option<String> {
+    let url = payload.get("url")?.as_str()?;
+    if url.is_empty() {
+        return None;
+    }
+    Some(url.to_string())
 }
 
 /// 下载类扩展名：响应头未知的 Content-Disposition 场景在导航阶段即取消，
@@ -501,11 +536,12 @@ fn make_builder(
         emit_state_for(&app_title, &tab_title, url, title, false);
     })
     .on_new_window(move |url, _features| {
-        // target=_blank / window.open：拒开新窗，让当前页签自己跳过去。
-        // 不能在这里调 webview.navigate：Deny 返回会取消 WebKit 的 popup
-        // 流程，把紧跟着的 loadRequest 一并取消（真机取证：new-window 后
-        // 无任何 title/DBG 日志，导航无声死亡）。改走页面级 location.href，
-        // 与 popup 流程解耦。
+        // target=_blank / window.open：拒开新窗。BR-16 策略分流——
+        // current-tab：让当前页签自己跳过去（不能在这里调 webview.navigate：
+        // Deny 返回会取消 WebKit 的 popup 流程，把紧跟着的 loadRequest 一并
+        // 取消——真机取证：new-window 后无任何 title/DBG 日志，导航无声死亡。
+        // 改走页面级延迟 location.href，与 popup 流程解耦）；new-tab：emit
+        // 前端新开页签。
         #[cfg(debug_assertions)]
         eprintln!("[browser] new-window url={url}");
         // about:blank 是 WebKit 内部空白页（站点打印/占位流程常用）：
@@ -514,21 +550,31 @@ fn make_builder(
         if url.scheme() == "about" || url.scheme() == "blob" {
             return tauri::webview::NewWindowResponse::Deny;
         }
-        if let Some(state) = registry().lock().unwrap().get(&tab_new_window) {
-            // setTimeout 包一层：Deny 返回前同步执行的跳转（navigate 与
-            // 直接 eval location.href 实测都会）会被 popup 流程吞掉，延迟
-            // 到决策结束再跳才真正生效。
-            let js = format!(
-                "setTimeout(function(){{ window.location.href = {}; }}, 50);",
-                serde_json::to_string(url.as_str()).unwrap_or_default()
-            );
-            let _ = state.webview.eval(&js);
-            emit_state_for(
-                &app_new_window,
-                &tab_new_window,
-                url.to_string(),
-                String::new(),
-                true,
+        if !link_route_new_tab(&app_new_window) {
+            if let Some(state) = registry().lock().unwrap().get(&tab_new_window) {
+                // setTimeout 包一层：Deny 返回前同步执行的跳转（navigate 与
+                // 直接 eval location.href 实测都会）会被 popup 流程吞掉，延迟
+                // 到决策结束再跳才真正生效。
+                let js = format!(
+                    "setTimeout(function(){{ window.location.href = {}; }}, 50);",
+                    serde_json::to_string(url.as_str()).unwrap_or_default()
+                );
+                let _ = state.webview.eval(&js);
+                emit_state_for(
+                    &app_new_window,
+                    &tab_new_window,
+                    url.to_string(),
+                    String::new(),
+                    true,
+                );
+            }
+        } else {
+            let _ = app_new_window.emit(
+                "browser://linkroute",
+                serde_json::json!({
+                    "tabId": tab_new_window,
+                    "url": url.to_string(),
+                }),
             );
         }
         tauri::webview::NewWindowResponse::Deny
@@ -548,6 +594,35 @@ fn make_builder(
                         msg.kind,
                         msg.payload.to_string().len()
                     );
+                    // 'linkroute'（BR-16）：按策略就地分流，不走通用事件——
+                    // current-tab 需在 Rust 侧 eval 跳转，无前端参与。
+                    if msg.kind == "linkroute" {
+                        if let Some(target) = linkroute_url(&msg.payload) {
+                            if link_route_new_tab(&app_bridge) {
+                                #[cfg(debug_assertions)]
+                                eprintln!("[browser] linkroute new-tab url={target}");
+                                let _ = app_bridge.emit(
+                                    "browser://linkroute",
+                                    serde_json::json!({
+                                        "tabId": tab_bridge,
+                                        "url": target,
+                                    }),
+                                );
+                            } else if let Some(state) =
+                                registry().lock().unwrap().get(&tab_bridge)
+                            {
+                                #[cfg(debug_assertions)]
+                                eprintln!("[browser] linkroute current-tab url={target}");
+                                // 延迟跳转（popup 流程经验：同步跳转会被吞，#2491）。
+                                let js = format!(
+                                    "setTimeout(function(){{ window.location.href = {}; }}, 50);",
+                                    serde_json::to_string(&target).unwrap_or_default()
+                                );
+                                let _ = state.webview.eval(&js);
+                            }
+                        }
+                        return false;
+                    }
                     let _ = app_bridge.emit(
                         "browser://bridge",
                         serde_json::json!({
@@ -1443,6 +1518,26 @@ mod tests {
     fn find_eval_rejects_unknown_action() {
         assert!(build_find_eval("hack", None).is_none());
         assert!(build_find_eval("", None).is_none());
+    }
+
+    // ── 链接路由策略（BR-16）─────────────────────────────────────
+
+    #[test]
+    fn policy_defaults_to_new_tab() {
+        assert!(policy_wants_new_tab(None));
+        assert!(policy_wants_new_tab(Some("new-tab")));
+        // 非法值（validate 拒写；手改文件场景）运行时回落默认。
+        assert!(policy_wants_new_tab(Some("bogus")));
+        assert!(!policy_wants_new_tab(Some("current-tab")));
+    }
+
+    #[test]
+    fn linkroute_url_extract_and_reject() {
+        let p = serde_json::json!({ "url": "https://example.com/x" });
+        assert_eq!(linkroute_url(&p).as_deref(), Some("https://example.com/x"));
+        assert!(linkroute_url(&serde_json::json!({ "url": "" })).is_none());
+        assert!(linkroute_url(&serde_json::json!({ "other": 1 })).is_none());
+        assert!(linkroute_url(&serde_json::json!(null)).is_none());
     }
 
     #[test]
