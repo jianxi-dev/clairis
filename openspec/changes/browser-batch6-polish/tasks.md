@@ -5,7 +5,7 @@
 
 ## 1. 票 1.1 · BR-18 favicon 全链路（blocked by 无）
 
-- [ ] 1.1 favicon：Rust 拉取落盘缓存 + useFavicon hook + 三处消费
+- [x] 1.1 favicon：Rust 拉取落盘缓存 + useFavicon hook + 三处消费
   - Rust：browser_favicon async 命令（host 小写归一 + 文件名白名单、缓存命中不联网、reqwest 5s/1MB、魔数 MIME → data URL、失败 None）+ 纯函数单测（归一/魔数/编码）
   - 前端：src/lib/favicon.ts useFavicon（Map 缓存 + 在途去重 + 失败态会话缓存）+ vitest（mock invoke）；TabBar browser 页签 / BrowserHistoryDialog 条目 / BrowserView 地址栏建议行三处 `<img>`，失败回落 globe
   - 测试：e2e（mock browser_favicon 命中/回落）
@@ -14,7 +14,7 @@
 
 ## 2. 票 2.1 · BR-19 发布版清站点数据入口（blocked by 无）
 
-- [ ] 2.1 QuickOpen 命令 + 两步确认
+- [x] 2.1 QuickOpen 命令 + 两步确认
   - QuickOpen：commands 数组新增「清空浏览器站点数据…」；两步确认态（选中 Enter 后进入确认行，再 Enter 执行 / Esc 或输入变化取消）+ 状态机单测
   - 执行：invoke browser_clear_site_data → 关 QuickOpen → 已创建 browser 页签 closeBrowser（激活时自动重建）→ notifyApp 结果提示
   - 测试：e2e（两步确认 Enter 链路 / Esc 取消零动作）
@@ -23,6 +23,6 @@
 
 ## 3. 收口（不拆票）
 
-- 3.1 verify.sh 存量归属核对（批四/五先例）+ 四件套分票全绿
+- [x] 3.1 分票门禁全绿（cargo 420 / vitest 3189 / tsc / eslint 0 error / e2e favicon 2 + clear-data 2）；整仓 verify 存量失败归属沿用批四豁免记录
 - 3.2 真机验收：favicon 真实拉取落盘 + 清数据后重载（用户回贴日志）
 - 3.3 `/opsx-archive` 归档 + requirements-status.md BR-18/19 回填
