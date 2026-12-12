@@ -21,8 +21,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, DEFAULT_BROWSER_URL } from "../../stores";
 import {
-  boundsFromRectWithBand,
-  onSuppressVisual,
+  boundsFromRect,
   browserHistory,
   closeBrowser,
   ensureBrowser,
@@ -62,15 +61,6 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const tab = useStore((s) => s.tabs[tabId]);
   const updateBrowserState = useStore((s) => s.updateBrowserState);
   const placeholderRef = useRef<HTMLDivElement>(null);
-  // 浮层抑制期间的网页快照（browserHost suppress 回调）：占位区渲染
-  // 截图保持视觉连续（子 webview hide 期间不再白屏）。
-  const [suppressImage, setSuppressImage] = useState<string | null>(null);
-  useEffect(() => {
-    const un = onSuppressVisual((v) => {
-      setSuppressImage(v && v.tabId === tabId ? v.image : null);
-    });
-    return un;
-  }, [tabId]);
   const addressInputRef = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState(
     tab?.browserState?.url ?? tab?.path ?? "",
@@ -133,7 +123,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
       const rect = el.getBoundingClientRect();
-      void syncBounds(tabId, boundsFromRectWithBand(rect));
+      void syncBounds(tabId, boundsFromRect(rect));
     });
   }, [tabId]);
 
@@ -151,7 +141,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     const desired = desiredRef.current;
     desired.set(tabId, active);
     if (active) {
-      void ensureBrowser(tabId, url, boundsFromRectWithBand(el.getBoundingClientRect()))
+      void ensureBrowser(tabId, url, boundsFromRect(el.getBoundingClientRect()))
         .then(() => {
           if (desired.get(tabId)) void showBrowser(tabId);
           else void hideBrowser(tabId);
@@ -236,7 +226,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
             await ensureBrowser(
               tabId,
               url,
-              boundsFromRectWithBand(el.getBoundingClientRect()),
+              boundsFromRect(el.getBoundingClientRect()),
             );
           }
         })().catch((err) => console.error("[browser] clear-data failed", err));
@@ -431,17 +421,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         ref={placeholderRef}
         data-testid="browser-placeholder"
         className="relative flex-1 min-h-0 w-full"
-      >
-        {suppressImage && (
-          <img
-            src={suppressImage}
-            alt=""
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top"
-            data-testid="browser-suppress-snapshot"
-          />
-        )}
-      </div>
+      />
     </div>
   );
 }

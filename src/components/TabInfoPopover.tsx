@@ -8,10 +8,6 @@ import { getFileModified } from "../lib/fileInfo";
 import { isManagedDateKey, parseFrontmatter } from "../lib/frontmatter";
 import { useStore } from "../stores";
 import { useDocPropertyPanelStore } from "../stores/docPropertyPanel";
-import {
-  restoreBrowserWebviews,
-  suppressBrowserWebviews,
-} from "../lib/browserHost";
 import type { Tab } from "../types";
 
 /** 信息窗与页签名之间的间距（px）。 */
@@ -101,19 +97,6 @@ export default function TabInfoPopover({
     [],
   );
 
-  // 信息窗显示期间网页 alpha 渐隐（原生层恒在 DOM 之上，浮层需透出）；
-  // 卸载恢复。alpha 方案不白屏，替代早前的 hide 抑制（用户否决）。
-  useEffect(() => {
-    const st = useStore.getState();
-    const activeTabId =
-      st.activeTabId && st.tabs[st.activeTabId]?.fileKind === "browser"
-        ? st.activeTabId
-        : undefined;
-    void suppressBrowserWebviews(activeTabId);
-    return () => {
-      void restoreBrowserWebviews();
-    };
-  }, []);
 
 
   const flash = (text: string, anchor: DOMRect) => {
