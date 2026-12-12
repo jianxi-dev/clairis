@@ -340,6 +340,12 @@ fn make_builder(
         // 与 popup 流程解耦。
         #[cfg(debug_assertions)]
         eprintln!("[browser] new-window url={url}");
+        // about:blank 是 WebKit 内部空白页（站点打印/占位流程常用）：
+        // 纯 Deny，不跳转也不提示——跳转会把当前页变成空白页（quiet.md
+        // 打印流程实测）。blob: 同理交 WebKit 内部处理。
+        if url.scheme() == "about" || url.scheme() == "blob" {
+            return tauri::webview::NewWindowResponse::Deny;
+        }
         if let Some(state) = registry().lock().unwrap().get(&tab_new_window) {
             // setTimeout 包一层：Deny 返回前同步执行的跳转（navigate 与
             // 直接 eval location.href 实测都会）会被 popup 流程吞掉，延迟
@@ -365,6 +371,10 @@ fn make_builder(
             true
         } else if matches!(scheme, "file" | "javascript" | "data") {
             // 危险 scheme 一律拒绝且不提示（BR-11：无确认入口，防 web→本地）。
+            false
+        } else if matches!(scheme, "about" | "blob") {
+            // WebKit 内部空白页/站点内存预览：静默取消（iframe 常态），
+            // 不弹外部确认条（quiet.md 打印流程误弹取证，2026-12-12）。
             false
         } else {
             // 其余 scheme（mailto:/tel: 等）取消导航并交前端确认后走系统打开。
