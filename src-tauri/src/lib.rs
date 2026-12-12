@@ -270,10 +270,11 @@ pub fn run() {
             // 透明底 + 圆角（design-system §5 浮窗面板 --radius-12）。
             #[cfg(target_os = "macos")]
             {
-                use cocoa::appkit::{
-                    NSColor, NSWindowCollectionBehaviorCanJoinAllSpaces,
-                    NSWindowCollectionBehaviorFullScreenAuxiliary,
-                };
+                use cocoa::appkit::NSColor;
+                // NSWindowCollectionBehavior 位标志（cocoa bitflags 导出名
+                // 前缀与符号名相同但未直接导出，按位值书写：CanJoinAllSpaces
+                // = 1<<0，FullScreenAuxiliary = 1<<8）。
+                const COLLECTION_BEHAVIOR_JOIN_ALL_SPACES_AUXILIARY: i64 = 1 | (1 << 8);
                 use cocoa::base::id;
                 use objc::sel;
                 use objc::sel_impl;
@@ -295,12 +296,11 @@ pub fn run() {
                                 let _: () =
                                     objc::msg_send![ns_window, setBackgroundColor: clear];
                                 // 主窗口全屏时历史小窗随行（全屏辅助窗口语义）。
-                                let behavior: i64 =
-                                    (NSWindowCollectionBehaviorCanJoinAllSpaces
-                                        | NSWindowCollectionBehaviorFullScreenAuxiliary)
-                                        as i64;
-                                let _: () =
-                                    objc::msg_send![ns_window, setCollectionBehavior: behavior];
+                                let _: () = objc::msg_send![
+                                    ns_window,
+                                    setCollectionBehavior:
+                                        COLLECTION_BEHAVIOR_JOIN_ALL_SPACES_AUXILIARY
+                                ];
                                 let content_view: id =
                                     objc::msg_send![ns_window, contentView];
                                 if !content_view.is_null() {

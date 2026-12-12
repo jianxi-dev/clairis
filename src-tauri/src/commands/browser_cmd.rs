@@ -270,6 +270,66 @@ const LINK_ROUTING_JS: &str = r#"(function(){
 })();
 "#;
 
+/// 下载类扩展名：响应头未知的 Content-Disposition 场景在导航阶段即取消，
+/// 走自实现下载（页签留在原页，不再白屏转圈）。pdf 等可浏览格式不在此列。
+const DOWNLOAD_EXTS: &[&str] = &[
+    "exe", "dmg", "zip", "pkg", "msi", "deb", "rpm", "7z", "rar", "tar", "gz",
+    "tgz", "iso", "appimage",
+];
+
+fn is_download_url(url: &url::Url) -> bool {
+    let path = url.path().to_lowercase();
+    DOWNLOAD_EXTS
+        .iter()
+        .any(|ext| path.ends_with(&format!(".{ext}")))
+}
+
+/// 百分号解码（URL path 段 → 文件名）。非法序列原样保留。
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(
+                std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"),
+                16,
+            ) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 重名自增：（macOS 习惯近似，避免静默覆盖）。
+fn unique_path(dir: &std::path::Path, filename: &str) -> std::path::PathBuf {
+    let base = std::path::Path::new(filename);
+    let stem = base
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "download".into());
+    let ext = base
+        .extension()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut candidate = dir.join(filename);
+    let mut n = 1;
+    while candidate.exists() {
+        candidate = if ext.is_empty() {
+            dir.join(format!("{stem} ({n})"))
+        } else {
+            dir.join(format!("{stem} ({n}).{ext}"))
+        };
+        n += 1;
+    }
+    candidate
+}
+
 /// Rust 侧后台下载（BR-13）：GET 跟随重定向 → 流式写盘 → 事件提示结果。
 /// 绕开 wry 下载 delegate 的重定向缺失（#2493）。
 fn start_background_download(app: &AppHandle, url: String, destination: PathBuf) {
@@ -423,6 +483,20 @@ fn make_builder(
             true
         } else if matches!(scheme, "file" | "javascript" | "data") {
             // 危险 scheme 一律拒绝且不提示（BR-11：无确认入口，防 web→本地）。
+            false
+        } else if is_download_url(url) {
+            // 下载类扩展名：取消页面导航（否则页签跳去加载文件白屏转圈），
+            // 直接自实现下载；响应阶段的 DownloadEvent::Requested 不会再来。
+            let dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
+            let filename =
+                percent_decode(url.path().rsplit('/').next().unwrap_or("download"));
+            let target = unique_path(&dir, &filename);
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[browser] nav download-ext url={url} dest={}",
+                target.display()
+            );
+            start_background_download(&app_external, url.to_string(), target);
             false
         } else if matches!(scheme, "about" | "blob") {
             // WebKit 内部空白页/站点内存预览：静默取消（iframe 常态），
