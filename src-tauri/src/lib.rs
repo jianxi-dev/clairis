@@ -248,6 +248,24 @@ pub fn run() {
             .build()
             .expect("failed to create overlay window");
 
+            // 全局历史原生小窗（BR-8，browser-batch3-resources）：DOM 浮层会被
+            // 浏览器子 webview（原生层）盖住，⌘Y 对话框升级为独立窗口——独立
+            // NSWindow 恒在宿主子视图之上。隐藏创建，⌘Y 时定位到主窗口内容区
+            // 中央并显示（browser_show_history_window）。
+            WebviewWindowBuilder::new(
+                app,
+                "browser-history",
+                WebviewUrl::App("index.html?window=history".into()),
+            )
+            .title("全局历史")
+            .decorations(false)
+            .inner_size(400.0, 460.0)
+            .min_inner_size(320.0, 360.0)
+            .visible(false)
+            .skip_taskbar(true)
+            .build()
+            .expect("failed to create browser-history window");
+
             // Set overlay window background transparent (macOS)
             // CRITICAL: setOpaque(false) MUST come before setBackgroundColor(.clear)
             // Otherwise macOS ignores the clear background and shows white
@@ -358,7 +376,9 @@ pub fn run() {
                         #[cfg(debug_assertions)]
                         eprintln!("[shortcut] browser-history focused={focused}");
                         if focused {
-                            let _ = app.emit("open-browser-history", ());
+                            let _ = commands::browser_cmd::browser_show_history_window(
+                                app.clone(),
+                            );
                         }
                     }
                 })?;

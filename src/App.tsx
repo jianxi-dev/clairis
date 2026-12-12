@@ -23,7 +23,6 @@ import PortalView from "./components/PortalView";
 import GridView from "./components/GridView";
 import ShortcutOverlay from "./components/ShortcutOverlay";
 import QuickOpen from "./components/QuickOpen";
-import BrowserHistoryDialog from "./components/BrowserHistoryDialog";
 import CaptureOverlay from "./components/CaptureOverlay";
 import CommandOverlay from "./components/ai/CommandOverlay";
 import UndoBar from "./components/ai/UndoBar";
@@ -121,7 +120,6 @@ function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [quickOpenQuery, setQuickOpenQuery] = useState("");
-  const [browserHistoryOpen, setBrowserHistoryOpen] = useState(false);
   const settingsReturnRef = useRef<Scene>("workspace");
 
   // Init config loading + theme on mount
@@ -646,12 +644,8 @@ function App() {
   }, []);
   const handleQuickOpenHistory = useCallback(() => {
     setQuickOpenOpen(false);
-    setBrowserHistoryOpen(true);
+    void invoke("browser_show_history_window");
   }, []);
-  const handleBrowserHistoryClose = useCallback(
-    () => setBrowserHistoryOpen(false),
-    [],
-  );
 
   // macOS 原生菜单（Cmd+=/-/0）拦截键盘，由 Rust 侧菜单项转发为 preview-scale 事件
   useEffect(() => {
@@ -709,14 +703,13 @@ function App() {
     };
   }, []);
 
-  // ⌘Y 由 Rust global_shortcut 聚焦时转发（浏览器页签可见时原生子 webview
-  // 挡住主 webview 的 keydown，同 ⌘⌥T 模式）。
+  // 全局历史小窗（?window=history）点击条目 → 主窗口新建浏览器页签。
   useEffect(() => {
     if (!isTauri) return;
     let unlisten: (() => void) | undefined;
-    listen("open-browser-history", () => {
-      setQuickOpenOpen(false);
-      setBrowserHistoryOpen(true);
+    listen("browser-history-open-url", (e) => {
+      const url = e.payload as string;
+      useStore.getState().newBrowserTab(url);
     })
       .then((un) => {
         unlisten = un;
@@ -967,8 +960,9 @@ function App() {
 
         case "open-browser-history":
           e.preventDefault();
+          // 全局历史已升级为原生小窗（?window=history），主窗口不再承载
           setQuickOpenOpen(false);
-          setBrowserHistoryOpen(true);
+          void invoke("browser_show_history_window");
           return;
 
         case "closeTab":
@@ -1533,10 +1527,6 @@ function App() {
         onOpenSettings={handleQuickOpenSettings}
         onOpenBrowser={handleQuickOpenBrowser}
         onOpenHistory={handleQuickOpenHistory}
-      />
-      <BrowserHistoryDialog
-        open={browserHistoryOpen}
-        onClose={handleBrowserHistoryClose}
       />
     </div>
   );

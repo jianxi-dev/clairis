@@ -22,6 +22,8 @@ interface HistoryEntry {
 export interface BrowserHistoryDialogProps {
   open: boolean;
   onClose: () => void;
+  /** 独立原生小窗模式（?window=history）：无遮罩、条目跨窗口广播打开。 */
+  standalone?: boolean;
 }
 
 /** RFC3339（秒级）→ `MM-DD HH:mm` 展示；解析失败原样返回。 */
@@ -32,7 +34,11 @@ function formatTime(rfc3339: string): string {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export default function BrowserHistoryDialog({ open, onClose }: BrowserHistoryDialogProps) {
+export default function BrowserHistoryDialog({
+  open,
+  onClose,
+  standalone = false,
+}: BrowserHistoryDialogProps) {
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -77,10 +83,18 @@ export default function BrowserHistoryDialog({ open, onClose }: BrowserHistoryDi
 
   const openEntry = useCallback(
     (entry: HistoryEntry) => {
+      if (standalone) {
+        // 独立历史小窗：跨窗口广播，由主窗口新建浏览器页签。
+        void import("@tauri-apps/api/event").then(({ emit }) => {
+          void emit("browser-history-open-url", entry.url);
+        });
+        onClose();
+        return;
+      }
       useStore.getState().newBrowserTab(entry.url);
       onClose();
     },
-    [onClose],
+    [onClose, standalone],
   );
 
   const removeEntry = useCallback(async (entry: HistoryEntry) => {
@@ -147,13 +161,21 @@ export default function BrowserHistoryDialog({ open, onClose }: BrowserHistoryDi
       data-testid="browser-history"
       role="dialog"
       aria-label="全局历史"
-      className="fixed inset-0 z-[70] flex items-start justify-center bg-black/30 p-4 pt-[12vh]"
+      className={
+        standalone
+          ? "flex h-screen w-screen flex-col bg-[var(--app-bg)]"
+          : "fixed inset-0 z-[70] flex items-start justify-center bg-black/30 p-4 pt-[12vh]"
+      }
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!standalone && e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="w-[560px] max-w-full overflow-hidden rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] shadow-2xl"
+        className={
+          standalone
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden border-[var(--app-border)] bg-[var(--app-bg)]"
+            : "w-[560px] max-w-full overflow-hidden rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] shadow-2xl"
+        }
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-[var(--app-border)] px-3 py-2.5">
@@ -183,7 +205,11 @@ export default function BrowserHistoryDialog({ open, onClose }: BrowserHistoryDi
         </div>
 
         <div
-          className="max-h-[52vh] overflow-y-auto py-1"
+          className={
+            standalone
+              ? "min-h-0 flex-1 overflow-y-auto py-1"
+              : "max-h-[52vh] overflow-y-auto py-1"
+          }
           aria-label="全局历史列表"
         >
           {filtered.length === 0 && (

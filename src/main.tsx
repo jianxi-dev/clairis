@@ -19,6 +19,8 @@ if (!rootEl) {
 // Detect which window we're in via URL param
 const urlParams = new URLSearchParams(window.location.search);
 const isOverlay = urlParams.get("window") === "overlay";
+// 全局历史原生小窗（BR-8）：独立窗口承载，避开浏览器子 webview 遮挡。
+const isHistoryWindow = urlParams.get("window") === "history";
 // 对照场只在 dev 出现；生产构建不含本分支与 Showcase（2.4 扩为四基件 × 6 态 × 明暗）
 const isShowcase = import.meta.env.DEV && urlParams.has("showcase");
 
@@ -42,6 +44,24 @@ if (isShowcase) {
     ReactDOM.createRoot(rootEl as HTMLElement).render(
       <React.StrictMode>
         <CaptureOverlay />
+      </React.StrictMode>,
+    );
+  });
+} else if (isHistoryWindow) {
+  console.info("[Biaoyue] History window detected, mounting history dialog...");
+  import("./components/BrowserHistoryDialog").then((mod) => {
+    const BrowserHistoryDialog = mod.default;
+    ReactDOM.createRoot(rootEl as HTMLElement).render(
+      <React.StrictMode>
+        <BrowserHistoryDialog
+          open
+          standalone
+          onClose={() => {
+            import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
+              void getCurrentWindow().hide();
+            });
+          }}
+        />
       </React.StrictMode>,
     );
   });

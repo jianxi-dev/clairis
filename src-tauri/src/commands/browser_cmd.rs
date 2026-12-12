@@ -794,6 +794,47 @@ fn sleep_sweep(app: &AppHandle, base: &Path) {
     }
 }
 
+/// 定位并显示全局历史原生小窗（BR-8）：主窗口内容区中央。已显示则仅聚焦。
+#[tauri::command]
+pub fn browser_show_history_window(app: tauri::AppHandle) -> Result<(), AppError> {
+    show_history_window(&app)
+}
+
+fn show_history_window(app: &AppHandle) -> Result<(), AppError> {
+    use tauri::Manager;
+    let main = app.get_window("main").ok_or_else(|| AppError::Validation {
+        context: "browser_show_history_window".into(),
+        message: "主窗口不存在".into(),
+    })?;
+    let history = app
+        .get_webview_window("browser-history")
+        .ok_or_else(|| AppError::Validation {
+            context: "browser_show_history_window".into(),
+            message: "历史窗口不存在".into(),
+        })?;
+    // 主窗口居中定位（物理像素直算；历史窗尺寸用逻辑默认 × 主窗 scale 近似）。
+    let main_pos = main
+        .outer_position()
+        .unwrap_or(tauri::PhysicalPosition::new(0, 0));
+    let main_size = main
+        .outer_size()
+        .unwrap_or(tauri::PhysicalSize::new(1200, 800));
+    let scale = main.scale_factor().unwrap_or(1.0);
+    let hist_size = history.inner_size().unwrap_or(tauri::PhysicalSize::new(
+        (400.0 * scale) as u32,
+        (460.0 * scale) as u32,
+    ));
+    let x = main_pos.x + ((main_size.width as i32) - hist_size.width as i32) / 2;
+    let y = main_pos.y + ((main_size.height as i32) - hist_size.height as i32) / 3;
+    let _ = history.set_position(tauri::PhysicalPosition::new(
+        x.max(main_pos.x + 16),
+        y.max(main_pos.y + 16),
+    ));
+    let _ = history.show();
+    let _ = history.set_focus();
+    Ok(())
+}
+
 /// 在系统默认浏览器打开 URL（不经过 PathBuf，跨平台可靠）。
 #[tauri::command]
 pub async fn browser_open_external(url: String) -> Result<(), AppError> {
