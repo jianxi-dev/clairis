@@ -66,6 +66,18 @@ function readSlotRect(
   };
 }
 
+/** 0.5px 阈值判定两个 rect 是否等价：小于阈值的位移视为相同，不触发写回。 */
+function rectsEqual(a: Rect | null, b: Rect | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.left - b.left) < 0.5 &&
+    Math.abs(a.top - b.top) < 0.5 &&
+    Math.abs(a.width - b.width) < 0.5 &&
+    Math.abs(a.height - b.height) < 0.5
+  );
+}
+
 /**
  * 媒体播放器宿主（挂在 PaneTreeView/ContentSplitView 层，不随 tab 卸载）
  *
@@ -119,10 +131,17 @@ function PaneMediaPlayer({
   } | null>(null);
   const probed = paneRect?.paneId === paneId;
   const rect = probed ? paneRect.rect : null;
+  // 上一次写回的 rect（含 paneId）：0.5px 阈值去重，避免滚动帧内重复
+  // setPaneRect 触发 React 重渲染（#2465）。
+  const lastRectRef = useRef<{
+    paneId: string;
+    rect: Rect | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!paneId) {
       setPaneRect(null);
+      lastRectRef.current = null;
       return;
     }
     const host = hostRef.current;
@@ -131,12 +150,15 @@ function PaneMediaPlayer({
     let probeRaf = 0;
     const update = () => {
       raf = 0;
-      setPaneRect({
-        paneId,
-        rect: embedded
-          ? readSlotRect(host, paneId, slotKey)
-          : readPaneRect(host, paneId),
-      });
+      const next = embedded
+        ? readSlotRect(host, paneId, slotKey)
+        : readPaneRect(host, paneId);
+      const prev = lastRectRef.current;
+      if (prev && prev.paneId === paneId && rectsEqual(prev.rect, next)) {
+        return;
+      }
+      lastRectRef.current = { paneId, rect: next };
+      setPaneRect({ paneId, rect: next });
     };
     const schedule = () => {
       if (raf) return;
@@ -195,10 +217,18 @@ function PaneMediaPlayer({
 
   const offscreen = !visible || (paneId !== null && (!probed || rect === null));
 
+  // 定位走 transform 而非 top/left（#2465）：写 top/left 会触发布局，与
+  // WKWebView 滚动锚定（scroll anchoring）在滚动帧内互相拉扯，形成上下颤抖。
+  // translate3d 走合成层，不触发布局；left/top 恒为 0 作基准。
+  const x = offscreen ? -99999 : rect ? rect.left : 0;
+  const y = rect ? rect.top : 0;
   const style: CSSProperties = {
     position: "absolute",
-    left: offscreen ? -99999 : rect ? rect.left : 0,
-    top: rect ? rect.top : 0,
+    left: 0,
+    top: 0,
+    transform: `translate3d(${x}px, ${y}px, 0)`,
+    willChange: "transform",
+    backfaceVisibility: "hidden",
     width: rect ? rect.width : "100%",
     height: rect ? rect.height : "100%",
     zIndex: 40,
