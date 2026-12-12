@@ -275,6 +275,9 @@ pub fn run() {
             // 历史小窗随行全屏 Space（主窗口全屏时不脱离，BR-8 真机反馈）。
             #[cfg(target_os = "macos")]
             {
+                use cocoa::base::id;
+                use objc::sel;
+                use objc::sel_impl;
                 use raw_window_handle::HasWindowHandle;
                 if let Ok(handle) = browser_history_window.window_handle() {
                     if let raw_window_handle::RawWindowHandle::AppKit(h) = handle.as_raw() {
