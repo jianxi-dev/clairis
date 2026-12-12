@@ -333,21 +333,13 @@ pub fn run() {
                                                 return;
                                             }
                                             unsafe {
-                                                let no: id = objc::msg_send![
-                                                    objc::class!(NSNumber),
-                                                    numberWithBool: false
-                                                ];
-                                                let key: id = objc::msg_send![
-                                                    objc::class!(NSString),
-                                                    stringWithUTF8String:
-                                                        b"drawsBackground\0"
-                                                            .as_ptr()
-                                                            as *const std::os::raw::c_char
-                                                ];
+                                                // WKWebView 私有 API（创建后
+                                                // 唯一可行的 webview 底透明
+                                                // 手段）；公开 KVC key
+                                                // "drawsBackground" 实测无效。
                                                 let _: () = objc::msg_send![
                                                     wk,
-                                                    setValue: no
-                                                        forKey: key
+                                                    _setDrawsBackground: false
                                                 ];
                                             }
                                         })
