@@ -677,11 +677,21 @@ function App() {
     };
   }, []);
 
-  // 下载结果提示（BR-13，browser-batch3-resources）：Rust on_download 完成
-  // 后广播，notifyApp 文本提示（macOS 的路径由 Requested 阶段缓存回传）。
+  // 下载提示（BR-13，browser-batch3-resources）：开始与完成两条事件，
+  // notifyApp 文本提示（macOS 的路径由 Requested 阶段缓存回传）。
   useEffect(() => {
     if (!isTauri) return;
-    let unlisten: (() => void) | undefined;
+    let unlistenStarted: (() => void) | undefined;
+    let unlistenFinished: (() => void) | undefined;
+    listen("browser://download-started", (e) => {
+      const payload = e.payload as { url: string; path: string };
+      const name = payload.path.split("/").pop() || payload.url;
+      notifyApp(`开始下载：${name}`);
+    })
+      .then((un) => {
+        unlistenStarted = un;
+      })
+      .catch(() => {});
     listen("browser://download", (e) => {
       const payload = e.payload as {
         url: string;
@@ -695,11 +705,12 @@ function App() {
       );
     })
       .then((un) => {
-        unlisten = un;
+        unlistenFinished = un;
       })
       .catch(() => {});
     return () => {
-      unlisten?.();
+      unlistenStarted?.();
+      unlistenFinished?.();
     };
   }, []);
 

@@ -496,6 +496,13 @@ fn make_builder(
                 "[browser] nav download-ext url={url} dest={}",
                 target.display()
             );
+            let _ = app_external.emit(
+                "browser://download-started",
+                serde_json::json!({
+                    "url": url.to_string(),
+                    "path": target.display().to_string(),
+                }),
+            );
             start_background_download(&app_external, url.to_string(), target);
             false
         } else if matches!(scheme, "about" | "blob") {
@@ -543,6 +550,13 @@ fn make_builder(
             eprintln!(
                 "[browser] download requested url={url} dest={}",
                 target.display()
+            );
+            let _ = app_download.emit(
+                "browser://download-started",
+                serde_json::json!({
+                    "url": url.to_string(),
+                    "path": target.display().to_string(),
+                }),
             );
             start_background_download(&app_download, url.to_string(), target);
             false

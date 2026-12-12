@@ -58,15 +58,25 @@ if (isShowcase) {
         applyTheme(cfg.theme ?? "system");
       })
       .catch(() => {});
+    const applyCurrentTheme = () => {
+      import("@tauri-apps/api/core")
+        .then(async ({ invoke }) => {
+          const cfg = await invoke<{ theme?: string }>("load_config");
+          applyTheme(cfg.theme ?? "system");
+        })
+        .catch(() => {});
+    };
+    applyCurrentTheme();
+    // 配置变更与窗口聚焦时都重应用：主窗口切主题不必等写盘广播。
     import("@tauri-apps/api/event")
       .then(({ listen }) => {
-        listen("config-changed", () => {
-          import("@tauri-apps/api/core")
-            .then(async ({ invoke }) => {
-              const cfg = await invoke<{ theme?: string }>("load_config");
-              applyTheme(cfg.theme ?? "system");
-            })
-            .catch(() => {});
+        listen("config-changed", applyCurrentTheme).catch(() => {});
+      })
+      .catch(() => {});
+    import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => {
+        void getCurrentWindow().onFocusChanged(({ payload }) => {
+          if (payload) applyCurrentTheme();
         });
       })
       .catch(() => {});
