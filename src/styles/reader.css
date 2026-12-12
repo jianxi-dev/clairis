@@ -160,8 +160,9 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
 }
 
 /* 自绘线型（#2366）：预览态 <u> 带内联 text-decoration-style，与编辑端同配方。
-   线色取 --u-color（#2461）：内联 style 里的 --u-color 由面板写入并透传，
-   手绘型走 mask（data-URI SVG 不解析 var()，同编辑端）。 */
+   线色取 --u-color（#2461）：内联 style 里的 --u-color 由面板写入并透传。
+   圆点型与手绘型同走 mask（data-URI SVG 不解析 var()），几何与编辑端逐字一致
+   （见 editor.css 同段注释）：mask 盒 1em × 0.42em，圆心在盒中心。 */
 .preview-content u[style*="hollow-dot"],
 .preview-content u[style*="filled-dot"],
 .preview-content u[style*="sketch-pencil"],
@@ -172,24 +173,28 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   padding-bottom: 0.15em;
 }
 
+.preview-content u[style*="hollow-dot"],
+.preview-content u[style*="filled-dot"] {
+  background-color: var(--u-color, currentColor);
+  background-repeat: no-repeat;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-origin: content-box;
+  mask-origin: content-box;
+  -webkit-mask-position: 0 calc(100% + 0.15em);
+  mask-position: 0 calc(100% + 0.15em);
+  -webkit-mask-size: 1em 0.42em;
+  mask-size: 1em 0.42em;
+}
+
 .preview-content u[style*="hollow-dot"] {
-  background-image: radial-gradient(
-    circle at center,
-    transparent 0.14em,
-    var(--u-color, currentColor) 0.15em,
-    var(--u-color, currentColor) 0.2em,
-    transparent 0.21em
-  );
-  background-size: 1em 0.3em;
+  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='18' fill='none' stroke='white' stroke-width='6'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='18' fill='none' stroke='white' stroke-width='6'/%3E%3C/svg%3E");
 }
 
 .preview-content u[style*="filled-dot"] {
-  background-image: radial-gradient(
-    circle at center,
-    var(--u-color, currentColor) 0.16em,
-    transparent 0.17em
-  );
-  background-size: 1em 0.3em;
+  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='17' fill='white'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='17' fill='white'/%3E%3C/svg%3E");
 }
 
 .preview-content u[style*="sketch-pencil"],
