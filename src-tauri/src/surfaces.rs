@@ -2789,23 +2789,47 @@ mod tests {
     }
 
     #[test]
-    fn 默认层迁移_同版本内已存在文件保持磁盘内容() {
+    fn 默认层迁移_同版本内内容一致时保持磁盘内容() {
         let dir = temp_base("defaults_keep");
         let base = dir.path();
         let items = materialize(toolbar_spec(), base);
         let path = surface_file_path(base, toolbar_spec());
-        std::fs::write(&path, r#"{"id":"html-toolbar","items":[]}"#).unwrap();
-        // 版本标记置为当前 → 迁移不运行，尊重磁盘
+        // 版本标记置为当前且内容与内嵌一致 → 幂等不动。
         std::fs::write(
             defaults_layer_marker(base),
             DEFAULTS_LAYER_VERSION.to_string(),
         )
         .unwrap();
         assert_eq!(refresh_stale_defaults(base), 0);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let on_disk = parsed.get("items").and_then(|v| v.as_array()).unwrap();
         assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            r#"{"id":"html-toolbar","items":[]}"#
+            serde_json::to_value(on_disk).unwrap(),
+            serde_json::to_value(&items).unwrap()
         );
+        assert_eq!(items.len(), embedded_defaults_json(toolbar_spec()).len());
+    }
+
+    #[test]
+    fn 默认层迁移_同版本内容过期自愈重建_跨进程旧默认覆盖场景() {
+        // #2492：跨 worktree 多版本进程共享配置目录——主仓旧内嵌覆盖物化面
+        // 而 marker 已到位，旧短路逻辑让过期面永不自愈（⌘Y 条目丢失取证）。
+        let dir = temp_base("defaults_selfheal");
+        let base = dir.path();
+        materialize(toolbar_spec(), base);
+        let path = surface_file_path(base, toolbar_spec());
+        std::fs::write(&path, r#"{"id":"html-toolbar","items":[]}"#).unwrap();
+        std::fs::write(
+            defaults_layer_marker(base),
+            DEFAULTS_LAYER_VERSION.to_string(),
+        )
+        .unwrap();
+        // marker 已到位但内容与内嵌不一致 → 仍须自愈重建。
+        assert_eq!(refresh_stale_defaults(base), 1);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let items = parsed.get("items").and_then(|v| v.as_array()).unwrap();
         assert_eq!(items.len(), embedded_defaults_json(toolbar_spec()).len());
     }
 
