@@ -23,14 +23,14 @@ browser 页签进入隐藏态（切换走 / 全屏遮挡）时应用 SHALL 记�
 
 ### Requirement: BR-13 下载处理
 
-子 webview 触发文件下载时，应用 SHALL 弹出保存位置对话框；用户确认后 SHALL 将下载落盘到所选位置（改写 `on_download` 的 destination），完成后 SHALL 给出成功/失败提示；用户取消对话框 SHALL 取消该下载。下载 SHALL 不影响当前页导航状态。
+子 webview 触发文件下载时，应用 SHALL 将下载落盘到系统下载目录（默认保留站点建议的文件名），完成后 SHALL 给出成功/失败提示。下载 SHALL 不影响当前页导航状态。「保存位置对话框」列为后续增强（spike 结论：阻塞式对话框不可在主线程调用，异步方案待研究，见 design D3）。
 
-#### Scenario: 下载到所选位置
+#### Scenario: 下载到下载目录
 
-- **WHEN** 用户点击页内下载链接并在保存对话框中选择位置
-- **THEN** 文件 SHALL 落盘到所选位置，完成后应用 SHALL 提示下载结果
+- **WHEN** 用户点击页内下载链接
+- **THEN** 文件 SHALL 落盘到系统下载目录，完成后应用 SHALL 提示下载结果
 
-#### Scenario: 取消下载
+#### Scenario: 下载失败提示
 
-- **WHEN** 用户在保存对话框中点取消
-- **THEN** 该下载 SHALL 被取消，当前页保持不变且无失败提示
+- **WHEN** 下载过程失败
+- **THEN** 应用 SHALL 给出失败提示，当前页保持不变

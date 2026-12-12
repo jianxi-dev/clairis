@@ -6,7 +6,7 @@
 //! 关闭页签才 `browser_close`。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use tauri::{AppHandle, Emitter, Manager, Webview, Wry};
@@ -240,6 +240,15 @@ pub fn browser_open(
     Ok(())
 }
 
+/// 下载中条目的 url → 预期落盘路径（BR-13）：Requested 登记，Finished 消费
+/// 后移除（macOS Finished 不回 path，用缓存值提示）。
+static DOWNLOAD_PATHS: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+
+fn download_paths() -> &'static Mutex<HashMap<String, PathBuf>> {
+    static REG: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// 构造浏览器子 webview 的 builder（事件回调 + UA）。browser_open 与休眠
 /// 重建（BR-12 dormant）共用，保证回调语义一致。
 fn make_builder(
@@ -336,6 +345,50 @@ fn make_builder(
             serde_json::json!({ "tabId": tab_external, "url": url.to_string() }),
         );
         false
+    });
+
+    // 下载处理（BR-13）：spike 结论（design D3）——阻塞式保存对话框不可在
+    // 主线程调用（on_download 回调在主线程），降级为自动落盘到系统下载目录
+    // （保留站点建议文件名）；保存位置对话框列后续增强。Requested 登记
+    // 预期路径，Finished（macOS 不回 path）用缓存值经事件提示前端。
+    let app_download = app.clone();
+    let builder = builder.on_download(move |_webview, event| match event {
+        tauri::webview::DownloadEvent::Requested { url, destination } => {
+            let dir = dirs::download_dir().unwrap_or_else(|| {
+                std::env::temp_dir()
+            });
+            let filename = destination
+                .file_name()
+                .map(|f| f.to_os_string())
+                .unwrap_or_else(|| "download".into());
+            let target = dir.join(filename);
+            download_paths()
+                .lock()
+                .unwrap()
+                .insert(url.to_string(), target.clone());
+            eprintln!("[browser] download requested url={url} to={}", target.display());
+            *destination = target;
+            true
+        }
+        tauri::webview::DownloadEvent::Finished { url, path: _, success } => {
+            let path = download_paths()
+                .lock()
+                .unwrap()
+                .remove(&url.to_string())
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            let _ = app_download.emit(
+                "browser://download",
+                serde_json::json!({
+                    "url": url.to_string(),
+                    "path": path,
+                    "success": success,
+                }),
+            );
+            success
+        }
+        // #[non_exhaustive]：未来新增事件分支按默认放行
+        _ => true,
     });
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），

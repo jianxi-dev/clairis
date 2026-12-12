@@ -683,6 +683,32 @@ function App() {
     };
   }, []);
 
+  // 下载结果提示（BR-13，browser-batch3-resources）：Rust on_download 完成
+  // 后广播，notifyApp 文本提示（macOS 的路径由 Requested 阶段缓存回传）。
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    listen("browser://download", (e) => {
+      const payload = e.payload as {
+        url: string;
+        path: string;
+        success: boolean;
+      };
+      notifyApp(
+        payload.success
+          ? `下载完成：${payload.path || payload.url}`
+          : `下载失败：${payload.url}`,
+      );
+    })
+      .then((un) => {
+        unlisten = un;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
   // browser 页签被移除（closeTab/关格/重置）时销毁对应原生子 webview。
   // store 保持纯，不感知 IPC；这里对账 tabs 里还存在的 browser tabId。
   useEffect(() => {
