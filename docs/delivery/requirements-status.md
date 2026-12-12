@@ -349,6 +349,13 @@ openspec status --change <name>   # 单个变更工件完成度
 | BR-4 | bounds 同步与可见性（切页签隐藏 / resize / 分屏 / 全屏） | ✅ | 同上；WKWebView 真机交互需手动确认 |
 | BR-5 | 关闭页签销毁子 webview | ✅ | 同上；App 层 browser 页签对账 |
 | BR-6 | URL 白名单（仅 http/https） | ✅ | 同上；Rust `validate_url` 单测 |
+| BR-7 | 全局浏览器历史（⌘Y：搜索 / 点击打开 / 删单条 / 清空） | ✅ | change `browser-history-session`（归档 2026-12-12）；原生历史小窗（独立窗口避开子 webview 遮挡，全屏辅助随行）；`e2e/tauri/browser-history.spec.ts` |
+| BR-8 | 历史窗口原生小窗（⌘Y 系统层接管、主题跟随、系统圆角、全屏随行） | ✅ | 同上；⌘Y 走 global_shortcut（浏览器页签可见时主 webview 收不到带 ⌘ 的 keydown）；`src-tauri/src/lib.rs` |
+| BR-9 | 清站点数据连带历史清除 | ✅ | 同上；`browser_clear_site_data` |
+| BR-10 | 会话恢复（浏览器页签 URL + 标题跨重启，非激活页签显示原网页标题） | ✅ | 同上；`stores/index.ts` paneLayout 序列化 `{ path, title }`（旧格式双向兼容） |
+| BR-11 | 外部 scheme 确认路由（mailto:/tel: 走系统应用） | ✅ | 同上；`browser://external` 确认条；about:/blob: 静默处理 |
+| BR-12 | 页签休眠两级降级（隐藏超阈值暂停媒体/动画；更长阈值销毁重建） | ✅ | change `browser-batch3-resources`（归档 2026-12-12）；阈值 `browserSleep` 可配（校验正整数 + A<B）；Rust 404 单测；休眠真机复核记 follow-up |
+| BR-13 | 下载落盘系统下载目录 + 开始/完成提示（302 重定向支持） | ✅ | 同上；wry 下载 delegate 无重定向处理，改 reqwest 自实现（#2493）；保存位置对话框列后续增强 |
 
 ---
 

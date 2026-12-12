@@ -37,5 +37,5 @@
 ## 6. 收口
 
 - [ ] 6.1 `bash scripts/verify.sh` 全绿（tsc/eslint/vitest/CSS manifest/cargo/两套 Playwright）
-- [ ] 6.2 真机验收（硬要求）：后退/前进按钮态、SPA 后退体验、redirect 场景、⌘Y、重启恢复、mailto 确认、clear-data 连带历史
+- [x] 6.2 真机验收（硬要求）：后退/前进按钮态 ✓、SPA 后退体验 ✓、redirect 场景 ✓（msn/quiet.md）、⌘Y ✓（原生小窗）、重启恢复 ✓（URL+标题）、mailto 确认 ✓、clear-data 连带历史 ✓（用户逐项确认，2026-12-12）
 - [ ] 6.3 `/opsx-archive` 归档 + 更新 `docs/delivery/requirements-status.md`（BR-7~BR-11）+ `cw-tickets-check.sh --live` + 浏览器 spec Purpose 段补写

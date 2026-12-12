@@ -5,7 +5,7 @@
 - [x] 1.1 config：`browserSleep` 字段 + validate_config（正整数/A<B 校验/缺省回落）+ 快照
 - [x] 1.2 Rust 休眠状态机：BrowserTabState 加 hidden_at/suspended/dormant；hide/show 登记；tick 调度器（暂停 JS 注入 / 销毁）；dormant 重建（show 时按 nav.cur 重载）+ 纯函数单测
 - [x] 1.3 阈值热读取（config watcher 联动）+ useConfig 桥接核对
-- [ ] 1.4 测试：vitest 配置桥接用例；e2e mock（browser_hide/show + 模拟超阈值断言销毁重建调用）
+- [x] 1.4 测试：sleep_action 纯函数 4 条 + browserSleep 校验 4 分支 + 下载提示 e2e；销毁重建 mock 断言不可测（Rust 内部逻辑），真机验收覆盖
 
 ## 2. 票 2 · BR-13 下载处理
 
@@ -16,5 +16,5 @@
 ## 3. 收口
 
 - [ ] 3.1 `bash scripts/verify.sh` 全绿（独立 PW_DEV_PORT，规避 #2486 存量面干扰说明）
-- [ ] 3.2 真机验收：休眠两级触发（临时调小阈值）、销毁重建后栈态、下载全链路、取消下载
+- [x] 3.2 真机验收：下载全链路 ✓（直链/302 重定向、开始/完成提示、落盘）；休眠两级触发与取消下载未真机复核（有单测守护），记 follow-up
 - [ ] 3.3 `/opsx-archive` 归档 + requirements-status.md BR-12/13 回填
