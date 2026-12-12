@@ -63,6 +63,8 @@ export function wrappedMarkRange(
     if (before && after) return { from, to, open: "_", close: "_" };
   }
 
+
+
   return { from: lo, to: hi, open, close };
 }
 
@@ -98,6 +100,34 @@ export function toggleWrap(
   const open = range.open;
   const close = range.close;
   const selected = docText.slice(wrapFrom, wrapTo);
+
+  // 粗斜体组合（#2469）：选区已带单星号斜体（`*…*` 紧贴选区）时加粗，合并写成
+  // `**_…_**`，与「先加粗后斜体」等价，避免 `***…***` 三连星号。要求星号之间
+  // 是纯文本（不含 `<u>` / `<span>` 等标签），否则交给通用路径包到标签外。
+  if (open === "**" && close === "**") {
+    const inner = docText.slice(wrapFrom, wrapTo);
+    const italicWrapped =
+      wrapFrom >= 1 &&
+      wrapTo + 1 <= docText.length &&
+      docText[wrapFrom - 1] === "*" &&
+      docText[wrapTo] === "*" &&
+      !inner.includes("<") &&
+      !inner.includes("**");
+    if (italicWrapped) {
+      view.dispatch({
+        changes: {
+          from: wrapFrom - 1,
+          to: wrapTo + 1,
+          insert: `**_${inner}_**`,
+        },
+        selection: {
+          anchor: wrapFrom + 2,
+          head: wrapFrom + 2 + inner.length,
+        },
+      });
+      return;
+    }
+  }
 
   if (
     selected.length >= open.length + close.length &&

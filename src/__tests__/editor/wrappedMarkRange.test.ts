@@ -118,3 +118,23 @@ describe("toggleWrap 与 <u> 组合（#2288）", () => {
     expect(selectAndWrap("正文", 0, 2, "**", "**")).toBe("**正文**");
   });
 });
+
+describe("toggleWrap 粗斜体两种顺序（#2469）", () => {
+  it("先斜体后加粗：写出 **_…_**，无三连星号", () => {
+    const doc = "先把";
+    const italic = selectAndWrap(doc, 0, 2, "*", "*");
+    expect(italic).toBe("*先把*");
+    const both = selectAndWrap(italic, 1, 3, "**", "**");
+    expect(both).toBe("**_先把_**");
+    expect(both).not.toContain("***");
+  });
+
+  it("先加粗后斜体：写出 **_…_**，与上一顺序等价", () => {
+    const doc = "先把";
+    const bold = selectAndWrap(doc, 0, 2, "**", "**");
+    expect(bold).toBe("**先把**");
+    const both = selectAndWrap(bold, 2, 4, "*", "*");
+    expect(both).toBe("**_先把_**");
+    expect(both).not.toContain("***");
+  });
+});
