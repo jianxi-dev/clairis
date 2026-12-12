@@ -88,6 +88,12 @@
 | S3 on_download 行为 | `DownloadEvent.destination` 改写后 wry 是否真正落盘、失败回调语义 | 写 20 行 PoC 挂 browser 页签试 |
 | S4 休眠重建体验 | 销毁重建后 cookie/登录态保持（data store 持久）但滚动/表单丢失的接受度 | 真机在 bilibili/知乎试 |
 
+### Spike 结论（2026-12-12 更新）
+
+- **S1 手势透传**：tauri 2.11.3 的 Rust builder 与 JS API 均无 `back_forward_navigation_gestures` 透传（wry 独有，仅 macOS）。路线 = 给 tauri 提 PR 透传（一行级，上游友好）；fork 为最后手段。
+- **S3 下载语义**（源码核实，PoC 免了）：`DownloadEvent::Requested { url, destination: &mut PathBuf }` 可改写落盘路径（须绝对路径），返回 false 取消；`Finished { url, path, success }` **macOS 上 path 恒为 None**（API 限制），只有 success 布尔。设计对策：Requested 改写路径时缓存路径，Finished(success) 用缓存路径提示用户。
+- **意外发现**：tauri ≥2.3.0 提供 `backgroundThrottling`（后台节流策略，macOS 14+ / iOS 17+）——页签休眠第①级可部分借力（隐藏 webview 的 timer 节流可显式配置）。升级 tauri 时一并评估。
+
 ## 四、流程与纪律提醒
 
 - 每批次启动走 `/opsx-propose`（proposal + design + tasks，中文）；触及配置字段/快捷键/命令的批次 design.md 必写「## 数据面」六栏表，G0/G0-POST/G1 跑 `cw-data-surface.sh`。
