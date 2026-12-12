@@ -115,6 +115,32 @@ export async function closeBrowser(tabId: string): Promise<void> {
   }
 }
 
+// ── DOM 浮层期间的子 webview 抑制（tab-info 遮挡修复）────────────
+// 原生子 webview 恒在 DOM 之上：页签信息窗等 DOM 浮层伸进内容区的部分
+// 会被盖住。浮层显示期间临时隐藏全部子 webview（计数式，支持嵌套），
+// 关闭时恢复。隐藏会启动 Rust 侧休眠计时（hidden_at），浮层关闭即清位。
+
+let suppressCount = 0;
+
+/** DOM 浮层打开：隐藏所有已创建的浏览器子 webview（幂等，计数式）。 */
+export function suppressBrowserWebviews(): void {
+  suppressCount += 1;
+  if (suppressCount > 1) return;
+  for (const tabId of opened) {
+    void invoke("browser_hide", { tabId }).catch(() => {});
+  }
+}
+
+/** DOM 浮层关闭：恢复显示（计数归零才真正恢复）。 */
+export function restoreBrowserWebviews(): void {
+  if (suppressCount === 0) return;
+  suppressCount -= 1;
+  if (suppressCount > 0) return;
+  for (const tabId of opened) {
+    void invoke("browser_show", { tabId }).catch(() => {});
+  }
+}
+
 /** 纯函数：DOM 占位区矩形 → 相对主窗口的逻辑像素 bounds。 */
 export function boundsFromRect(rect: DOMRect): BrowserBounds {
   return {

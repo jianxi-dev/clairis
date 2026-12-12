@@ -8,6 +8,10 @@ import { getFileModified } from "../lib/fileInfo";
 import { isManagedDateKey, parseFrontmatter } from "../lib/frontmatter";
 import { useStore } from "../stores";
 import { useDocPropertyPanelStore } from "../stores/docPropertyPanel";
+import {
+  restoreBrowserWebviews,
+  suppressBrowserWebviews,
+} from "../lib/browserHost";
 import type { Tab } from "../types";
 
 /** 信息窗与页签名之间的间距（px）。 */
@@ -96,6 +100,13 @@ export default function TabInfoPopover({
     },
     [],
   );
+
+  // 信息窗显示期间隐藏浏览器子 webview：原生子视图恒在 DOM 之上，会把
+  // 本浮层伸进内容区的部分盖住（真机实测）。计数式抑制，卸载恢复。
+  useEffect(() => {
+    suppressBrowserWebviews();
+    return () => restoreBrowserWebviews();
+  }, []);
 
   const flash = (text: string, anchor: DOMRect) => {
     setToast({ text, x: anchor.left + anchor.width / 2, y: anchor.bottom + 6 });
