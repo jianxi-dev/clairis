@@ -23,6 +23,6 @@
 
 ## 3. 收口（不拆票）
 
-- [x] 3.1 分票门禁全绿（cargo 420 / vitest 3189 / tsc / eslint 0 error / e2e favicon 2 + clear-data 2）；整仓 verify 存量失败归属沿用批四豁免记录
+- 3.1 分票门禁全绿（cargo 420 / vitest 3189 / tsc / eslint 0 error / e2e favicon 2 + clear-data 2）；整仓 verify 存量失败归属沿用批四豁免记录
 - 3.2 真机验收：favicon 真实拉取落盘 + 清数据后重载（用户回贴日志）
 - 3.3 `/opsx-archive` 归档 + requirements-status.md BR-18/19 回填
