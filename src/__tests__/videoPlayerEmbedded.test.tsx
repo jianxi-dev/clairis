@@ -28,7 +28,7 @@ async function renderPlayer(embedded?: boolean) {
   return view;
 }
 
-describe("VideoPlayer 控件显隐：#2455 内嵌态裁剪 / 独立页签保留", () => {
+describe("VideoPlayer 控件显隐：#2455 内嵌态恢复箭头/全屏 / 独立页签保留", () => {
   it("默认（未传 embedded）注册全屏与宽度档", async () => {
     const { container } = await renderPlayer();
     expect(container.querySelector("[data-name='fullscreen']")).not.toBeNull();
@@ -41,17 +41,31 @@ describe("VideoPlayer 控件显隐：#2455 内嵌态裁剪 / 独立页签保留"
     expect(container.querySelector("[data-name='width']")).not.toBeNull();
   });
 
-  it("embedded=true 隐藏全屏、宽度档、上一集与下一集", async () => {
+  it("embedded=true 恢复全屏/上一集/下一集，仅隐藏宽度档", async () => {
     const { container } = await renderPlayer(true);
-    expect(container.querySelector("[data-name='fullscreen']")).toBeNull();
+    expect(container.querySelector("[data-name='fullscreen']")).not.toBeNull();
+    expect(container.querySelector("[data-name='prev']")).not.toBeNull();
+    expect(container.querySelector("[data-name='next']")).not.toBeNull();
     expect(container.querySelector("[data-name='width']")).toBeNull();
-    expect(container.querySelector("[data-name='prev']")).toBeNull();
-    expect(container.querySelector("[data-name='next']")).toBeNull();
     // 保留项仍在
     expect(container.querySelector("[data-name='rate']")).not.toBeNull();
     expect(container.querySelector("[data-name='subtitle']")).not.toBeNull();
     expect(container.querySelector("[data-name='rotate']")).not.toBeNull();
     expect(container.querySelector("[data-name='playlist']")).not.toBeNull();
+  });
+
+  it("embedded=true 全屏控件点击进网页全屏态", async () => {
+    const { container } = await renderPlayer(true);
+    const player = container.querySelector(".art-video-player")!;
+    const control = container.querySelector("[data-name='fullscreen']")!;
+    fireEvent.click(control);
+    await waitFor(() => {
+      expect(player.classList.contains("art-fullscreen-web")).toBe(true);
+    });
+    fireEvent.click(control);
+    await waitFor(() => {
+      expect(player.classList.contains("art-fullscreen-web")).toBe(false);
+    });
   });
 
   it("独立页签点击全屏控件进入网页全屏态", async () => {
