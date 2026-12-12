@@ -2376,23 +2376,20 @@ describe("DocPropertyBar 字段名录入（#2409）", () => {
     editorRefs.activeView = null;
   });
 
-  it("默认起宽 10em：空内容时内联宽度 = 10em", () => {
+  it("录入框不写内联宽度：宽度由 .dpb-rename 的 CSS 决定（#2446 对齐标签列）", () => {
     const { container } = mountName();
     const input = openRename(container, "note");
-    expect(input.style.width).toBe("10em");
+    expect(input.style.width).toBe("");
+    expect(input.classList.contains("dpb-rename")).toBe(true);
   });
 
-  it("随内容增长且受既有最大宽约束：长名宽度 > 10em 且 ≤ 16em", () => {
+  it("长名不写内联宽度：宽度不随内容累积", () => {
     const { container } = mountName();
     const input = openRename(container, "note");
     fireEvent.change(input, {
       target: { value: "一个非常长的字段名称用来验证增长".repeat(3) },
     });
-    const width = input.style.width;
-    expect(width).toMatch(/^[\d.]+em$/);
-    const em = parseFloat(width);
-    expect(em).toBeGreaterThan(10);
-    expect(em).toBeLessThanOrEqual(16);
+    expect(input.style.width).toBe("");
   });
 
   it("清除钮仅编辑态出现，点击清空内容且焦点仍在输入框", () => {
@@ -2413,11 +2410,11 @@ describe("DocPropertyBar 字段名录入（#2409）", () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it("清除后宽度保持 10em 不缩窄", () => {
+  it("清除后宽度不变（无内联宽度可缩窄）", () => {
     const { container } = mountName();
     const input = openRename(container, "note");
     fireEvent.change(input, { target: { value: "很长的字段名".repeat(6) } });
-    expect(parseFloat(input.style.width)).toBeGreaterThan(10);
+    expect(input.style.width).toBe("");
 
     const clear = input.parentElement!.querySelector<HTMLButtonElement>(
       '[data-testid="dpb-name-clear"]',
@@ -2425,7 +2422,7 @@ describe("DocPropertyBar 字段名录入（#2409）", () => {
     fireEvent.mouseDown(clear);
     fireEvent.click(clear);
 
-    expect(input.style.width).toBe("10em");
+    expect(input.style.width).toBe("");
   });
 
   it("非编辑态（预览）不渲染清除钮", () => {

@@ -358,9 +358,6 @@ function RenameLabel({
   const doneRef = useRef(false);
   const errorTimer = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  // 字段名录入框：默认 10 个汉字宽；按字符数增长（汉字 1em、ASCII 约半宽），
-  // 清空后保持 10 汉字不缩窄；上限沿用标签列 --dpb-label-max-width（16em）。
-  const widthEm = Math.min(Math.max(draft.length, 10), 16);
 
   const locked = isManagedDateKey(field.key);
   const renameable = editable && !locked;
@@ -426,7 +423,6 @@ function RenameLabel({
             ref={inputRef}
             className={`dpb-input dpb-rename ${className}`}
             data-testid="dpb-rename-input"
-            style={{ width: `${widthEm}em` }}
             value={draft}
             autoFocus
             onChange={(e) => {
@@ -1929,10 +1925,13 @@ function useChipReorder(items: string[], onCommit: (next: string[]) => void) {
 function ChipValueArea({
   guardSelector,
   onStartEdit,
+  hint = "点击编辑",
   children,
 }: {
   guardSelector: string;
   onStartEdit: () => void;
+  /** 多选值区已有「选择已有选项」下拉，传 null 时不渲染悬浮提示。 */
+  hint?: string | null;
   children: ReactNode;
 }) {
   return (
@@ -1941,7 +1940,7 @@ function ChipValueArea({
       data-testid="dpb-chip-value"
       role="button"
       tabIndex={0}
-      title="点击编辑"
+      title={hint ?? undefined}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest(guardSelector)) return;
         onStartEdit();
@@ -2609,6 +2608,7 @@ function MultiselectEditor({ field, onCommit }: EditorProps) {
         <ChipValueArea
           guardSelector=".dpb-chip-x, .dpb-tag-x, .dpb-tag-name, .dpb-tag-rename"
           onStartEdit={() => setEditing(true)}
+          hint={null}
         >
           {renderChips()}
         </ChipValueArea>

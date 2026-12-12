@@ -91,6 +91,10 @@ export interface FrontmatterWriteResult {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
 
+const URL_RE = /^https?:\/\/\S+$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^[0-9+\-() ]{3,32}$/;
+
 /**
  * 标签色板（design-system §6「标签色板」唯一数值来源，10 色）。
  *
@@ -361,8 +365,15 @@ export function findTitleField(
 }
 
 /**
- * 值 → 类型推断。字符串在日期 / 日期时间之后回退 `text`（纯字符串即文本）；
- * `unknown` 仅保留给非字符串且不可推断的值（如对象）。
+ * 值 → 类型推断。字符串依次判日期 / 日期时间 / 网址 / 邮箱 / 电话，
+ * 都不命中才回退 `text`（纯字符串即文本）；`unknown` 仅保留给非字符串且
+ * 不可推断的值（如对象）。
+ *
+ * 联系类推断只认「形状明确」的值，避免把普通文本误判：
+ * - url：`http(s)://` 开头（与 `validateFieldValue` 的 url 校验同一正则）；
+ * - email：`local@domain.tld` 形状；
+ * - phone：仅数字 / `+` `-` `(` `)` 空格，且必须含 `+` 或分隔符——纯数字串
+ *   是普通文本（如编号 / 年份），不推断为电话。
  */
 export function inferFrontmatterType(value: unknown): FrontmatterType {
   if (typeof value === "number") return "number";
@@ -371,6 +382,9 @@ export function inferFrontmatterType(value: unknown): FrontmatterType {
   if (typeof value === "string") {
     if (DATE_RE.test(value)) return "date";
     if (DATETIME_RE.test(value)) return "datetime";
+    if (URL_RE.test(value)) return "url";
+    if (EMAIL_RE.test(value)) return "email";
+    if (PHONE_RE.test(value) && /[+()\-]/.test(value)) return "phone";
     return "text";
   }
   return "unknown";
@@ -434,10 +448,6 @@ export function formatFrontmatterValue(
 
 const DATETIME_RE_INPUT =
   /^(\d{4})[-/](\d{2})[-/](\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
-
-const URL_RE = /^https?:\/\/\S+$/i;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_RE = /^[0-9+\-() ]{3,32}$/;
 
 /** 公历日期合法性（拒绝 2026-02-30 这类溢出）。 */
 function isValidDateParts(y: number, m: number, d: number): boolean {
