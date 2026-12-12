@@ -407,14 +407,19 @@ body {
    在 background-image 里只跟随元素 color，不跟随 text-decoration-color。
    手绘型（铅笔/马克笔）走 mask：data-URI SVG 是外部资源，var() 与 currentColor
    都不在其中解析（实测渲染成黑），只有 mask + background-color 能让笔触跟随
-   --u-color。圆点型是普通渐变，var() 正常解析，无需 mask。 */
+   --u-color。圆点型是普通渐变，var() 正常解析，无需 mask。
+   纵向基准（#2462）：原生 .cm-underline 用 text-underline-offset: 0.3em，
+   自绘型曾只垫 padding-bottom: 0.15em，画在基线下方 2.55px 处，比原生高。
+   现保持 padding-bottom: 0.15em（不动行盒高度），把背景整体再下移 0.15em
+   （background-position: 0 calc(100% + 0.15em)），使线顶与原生 0.3em 基准
+   对齐（1px 内）。 */
 .cm-underline-hollow-dot,
 .cm-underline-filled-dot,
 .cm-underline-sketch-pencil,
 .cm-underline-sketch-marker {
   text-decoration: none;
   background-repeat: repeat-x;
-  background-position: 0 100%;
+  background-position: 0 calc(100% + 0.15em);
   padding-bottom: 0.15em;
 }
 
@@ -444,8 +449,8 @@ body {
   background-repeat: no-repeat;
   -webkit-mask-repeat: repeat-x;
   mask-repeat: repeat-x;
-  -webkit-mask-position: 0 100%;
-  mask-position: 0 100%;
+  -webkit-mask-position: 0 calc(100% + 0.15em);
+  mask-position: 0 calc(100% + 0.15em);
 }
 
 .cm-underline-sketch-pencil {
@@ -5545,7 +5550,7 @@ body.cm-table-bar-dragging * {
 .capsule-underline-sketch-marker {
   text-decoration: none;
   background-repeat: repeat-x;
-  background-position: 0 100%;
+  background-position: 0 calc(100% + 0.15em);
   padding-bottom: 0.15em;
 }
 
@@ -5575,8 +5580,8 @@ body.cm-table-bar-dragging * {
   background-repeat: no-repeat;
   -webkit-mask-repeat: repeat-x;
   mask-repeat: repeat-x;
-  -webkit-mask-position: 0 100%;
-  mask-position: 0 100%;
+  -webkit-mask-position: 0 calc(100% + 0.15em);
+  mask-position: 0 calc(100% + 0.15em);
 }
 
 .capsule-underline-sketch-pencil {

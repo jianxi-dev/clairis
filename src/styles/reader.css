@@ -168,7 +168,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
 .preview-content u[style*="sketch-marker"] {
   text-decoration: none;
   background-repeat: repeat-x;
-  background-position: 0 100%;
+  background-position: 0 calc(100% + 0.15em);
   padding-bottom: 0.15em;
 }
 
@@ -198,8 +198,8 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   background-repeat: no-repeat;
   -webkit-mask-repeat: repeat-x;
   mask-repeat: repeat-x;
-  -webkit-mask-position: 0 100%;
-  mask-position: 0 100%;
+  -webkit-mask-position: 0 calc(100% + 0.15em);
+  mask-position: 0 calc(100% + 0.15em);
 }
 
 .preview-content u[style*="sketch-pencil"] {
