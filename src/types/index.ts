@@ -171,6 +171,11 @@ export interface AppConfig {
   outlineMaxH?: number | null;
   /** 搜索浮窗宽度（editor-surface-batch28 / C.1，px，280–900）；缺省回落 300 */
   searchFloatW?: number | null;
+  /** 浏览器页签休眠阈值（browser-batch3-resources BR-12）；缺省 30 分钟 / 24 小时 */
+  browserSleep?: {
+    suspendAfterMinutes?: number | null;
+    destroyAfterHours?: number | null;
+  } | null;
 }
 
 export type Theme = "system" | "light" | "dark" | "warm";

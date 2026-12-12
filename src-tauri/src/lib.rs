@@ -352,6 +352,8 @@ pub fn run() {
             config::spawn_config_watcher(app.handle().clone());
             surfaces::spawn_surfaces_watcher(app.handle().clone());
             config::seed_skill_map(app.handle());
+            // 浏览器页签休眠调度（BR-12）：每分钟扫描隐藏页签。
+            commands::browser_cmd::spawn_sleep_scheduler(app.handle().clone());
 
             Ok(())
         })

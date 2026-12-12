@@ -6,9 +6,11 @@
 //! 关闭页签才 `browser_close`。
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use tauri::{AppHandle, Emitter, Manager, Webview, Wry};
+use tracing::warn;
 
 use crate::errors::AppError;
 
@@ -65,11 +67,58 @@ impl BrowserNavState {
     }
 }
 
-/// 单页签状态：子 webview + 自建导航栈。
+/// 单页签状态：子 webview + 自建导航栈 + 休眠态（BR-12）。
 struct BrowserTabState {
     webview: Webview<Wry>,
     nav: BrowserNavState,
+    /// 隐藏起始时刻（hide 置位、show 清除）；None = 可见。
+    hidden_at: Option<std::time::Instant>,
+    /// 已注入暂停 JS（阈值 A 触发过）。
+    suspended: bool,
+    /// 已销毁等待重建（阈值 B 触发过）；webview 字段此时指向已 close 的句柄，
+    /// show 时按 nav.cur 重建并替换。
+    dormant: bool,
+    /// 最近一次已知 bounds（逻辑像素，open/set_bounds 更新），休眠重建用。
+    bounds: (f64, f64, f64, f64),
 }
+
+/// 休眠动作判定（纯函数，可测）。
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum SleepAction {
+    None,
+    Suspend,
+    Destroy,
+}
+
+fn sleep_action(
+    hidden_secs: u64,
+    suspend_mins: u32,
+    destroy_hours: u32,
+    suspended: bool,
+    dormant: bool,
+) -> SleepAction {
+    // hidden_secs == 0 视作可见（hidden_at 未置位）。
+    if dormant || hidden_secs == 0 {
+        return SleepAction::None;
+    }
+    if hidden_secs >= destroy_hours as u64 * 3600 {
+        return SleepAction::Destroy;
+    }
+    if !suspended && hidden_secs >= suspend_mins as u64 * 60 {
+        return SleepAction::Suspend;
+    }
+    SleepAction::None
+}
+
+/// 隐藏超阈值 A：暂停页内媒体与动画（幂等，show 时 RESUME_JS 还原）。
+const SUSPEND_JS: &str = "if(!window.__biaoyueSuspended){window.__biaoyueSuspended=true;document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});var s=document.createElement('style');s.id='biaoyue-suspend-style';s.textContent='*{animation-play-state:paused !important}';(document.head||document.documentElement).appendChild(s);}";
+
+/// 显示时还原动画（媒体保持暂停，交用户手动播放）。
+const RESUME_JS: &str = "if(window.__biaoyueSuspended){window.__biaoyueSuspended=false;var s=document.getElementById('biaoyue-suspend-style');if(s&&s.parentNode){s.parentNode.removeChild(s);}}";
+
+/// 休眠调度默认阈值（config 缺省回落值）。
+const DEFAULT_SUSPEND_MINS: u32 = 30;
+const DEFAULT_DESTROY_HOURS: u32 = 24;
 
 /// tabId -> 页签状态注册表。
 type Registry = Mutex<HashMap<String, BrowserTabState>>;
@@ -165,21 +214,54 @@ pub fn browser_open(
             message: "主窗口不存在".into(),
         })?;
 
-    let label = tab_id.clone();
+    let builder = make_builder(&app, &tab_id, target.clone());
+
+    let position = tauri::LogicalPosition::new(x, y);
+    let size = tauri::LogicalSize::new(width.max(1.0), height.max(1.0));
+    let webview = window
+        .add_child(builder, position, size)
+        .map_err(|e| AppError::Validation {
+            context: "browser_open".into(),
+            message: format!("创建子 webview 失败：{e}"),
+        })?;
+
+    registry().lock().unwrap().insert(
+        tab_id.clone(),
+        BrowserTabState {
+            webview,
+            nav: BrowserNavState::default(),
+            hidden_at: None,
+            suspended: false,
+            dormant: false,
+            bounds: (x, y, width, height),
+        },
+    );
+    emit_state_for(&app, &tab_id, target.to_string(), String::new(), true);
+    Ok(())
+}
+
+/// 构造浏览器子 webview 的 builder（事件回调 + UA）。browser_open 与休眠
+/// 重建（BR-12 dormant）共用，保证回调语义一致。
+fn make_builder(
+    app: &AppHandle,
+    tab_id: &str,
+    target: url::Url,
+) -> tauri::webview::WebviewBuilder<Wry> {
+    let label = tab_id.to_string();
     let app_page = app.clone();
     let app_title = app.clone();
-    let tab_page = tab_id.clone();
-    let tab_title = tab_id.clone();
+    let tab_page = tab_id.to_string();
+    let tab_title = tab_id.to_string();
     // target=_blank / window.open 的新窗口请求：拒开新窗，改在当前页签内导航
     //（orca 是新开标签，MVP 收敛为当前页签，保住「点链接能打开」）。
-    let tab_new_window = tab_id.clone();
+    let tab_new_window = tab_id.to_string();
     let app_new_window = app.clone();
     // 外部 scheme（mailto:/tel: 等）确认路由（BR-11）。
-    let tab_external = tab_id.clone();
+    let tab_external = tab_id.to_string();
     let app_external = app.clone();
 
     let builder = tauri::webview::WebviewBuilder::new(
-        label.clone(),
+        label,
         tauri::WebviewUrl::External(target.clone()),
     )
     .on_page_load(move |webview, payload| {
@@ -271,28 +353,11 @@ pub fn browser_open(
     #[cfg(target_os = "macos")]
     let builder = {
         let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-        eprintln!("[browser] browser_open tab={tab_id} url={target} ua={ua}");
+        eprintln!("[browser] builder tab={tab_id} ua={ua}");
         builder.user_agent(ua)
     };
 
-    let position = tauri::LogicalPosition::new(x, y);
-    let size = tauri::LogicalSize::new(width.max(1.0), height.max(1.0));
-    let webview = window
-        .add_child(builder, position, size)
-        .map_err(|e| AppError::Validation {
-            context: "browser_open".into(),
-            message: format!("创建子 webview 失败：{e}"),
-        })?;
-
-    registry().lock().unwrap().insert(
-        tab_id.clone(),
-        BrowserTabState {
-            webview,
-            nav: BrowserNavState::default(),
-        },
-    );
-    emit_state_for(&app, &tab_id, target.to_string(), String::new(), true);
-    Ok(())
+    builder
 }
 
 /// 地址栏导航；非 http(s) 被拒。栈记录交给随后的 on_page_load(Finished)。
@@ -394,16 +459,17 @@ pub fn browser_set_bounds(
     width: f64,
     height: f64,
 ) -> Result<(), AppError> {
-    let reg = registry().lock().unwrap();
-    let webview = &reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+    let mut reg = registry().lock().unwrap();
+    let state = reg.get_mut(&tab_id).ok_or_else(|| AppError::Validation {
         context: "browser_set_bounds".into(),
         message: "浏览器页签不存在".into(),
-    })?.webview;
+    })?;
+    state.bounds = (x, y, width, height);
     let rect = tauri::Rect {
         position: tauri::Position::Logical(tauri::LogicalPosition::new(x, y)),
         size: tauri::Size::Logical(tauri::LogicalSize::new(width.max(0.0), height.max(0.0))),
     };
-    webview.set_bounds(rect).map_err(|e| AppError::Validation {
+    state.webview.set_bounds(rect).map_err(|e| AppError::Validation {
         context: "browser_set_bounds".into(),
         message: format!("设置边界失败：{e}"),
     })
@@ -411,8 +477,12 @@ pub fn browser_set_bounds(
 
 #[tauri::command]
 pub fn browser_hide(tab_id: String) -> Result<(), AppError> {
-    let reg = registry().lock().unwrap();
-    if let Some(state) = reg.get(&tab_id) {
+    let mut reg = registry().lock().unwrap();
+    if let Some(state) = reg.get_mut(&tab_id) {
+        // 休眠计时起点（BR-12）：只在从可见转隐藏时置位，重复 hide 不重置。
+        if state.hidden_at.is_none() {
+            state.hidden_at = Some(std::time::Instant::now());
+        }
         state.webview.hide().map_err(|e| AppError::Validation {
             context: "browser_hide".into(),
             message: format!("隐藏失败：{e}"),
@@ -422,7 +492,57 @@ pub fn browser_hide(tab_id: String) -> Result<(), AppError> {
 }
 
 #[tauri::command]
-pub fn browser_show(tab_id: String) -> Result<(), AppError> {
+pub fn browser_show(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+    let suspended = {
+        let mut reg = registry().lock().unwrap();
+        let state = reg.get_mut(&tab_id);
+        let Some(state) = state else { return Ok(()) };
+        state.hidden_at = None;
+        if state.dormant {
+            // 休眠销毁（BR-12 阈值 B）：按休眠时的当前 URL 重建子 webview，
+            // 栈保留（重放到 cur）。必须先替换注册表句柄再操作 webview。
+            let url = state.nav.cur.clone();
+            let (x, y, width, height) = state.bounds;
+            drop(reg);
+            let target = validate_url(&url)?;
+            let window = app.get_window("main").ok_or_else(|| AppError::Validation {
+                context: "browser_show".into(),
+                message: "主窗口不存在".into(),
+            })?;
+            let builder = make_builder(&app, &tab_id, target);
+            let webview = window
+                .add_child(
+                    builder,
+                    tauri::LogicalPosition::new(x, y),
+                    tauri::LogicalSize::new(width.max(1.0), height.max(1.0)),
+                )
+                .map_err(|e| AppError::Validation {
+                    context: "browser_show".into(),
+                    message: format!("休眠重建失败：{e}"),
+                })?;
+            {
+                let mut reg = registry().lock().unwrap();
+                if let Some(state) = reg.get_mut(&tab_id) {
+                    state.webview = webview;
+                    state.dormant = false;
+                    state.suspended = false;
+                }
+            }
+            return Ok(());
+        }
+        let was_suspended = state.suspended;
+        if was_suspended {
+            state.suspended = false;
+        }
+        was_suspended
+    };
+    // 还原动画（媒体保持暂停，交用户手动播放）。
+    if suspended {
+        let reg = registry().lock().unwrap();
+        if let Some(state) = reg.get(&tab_id) {
+            let _ = state.webview.eval(RESUME_JS);
+        }
+    }
     let reg = registry().lock().unwrap();
     if let Some(state) = reg.get(&tab_id) {
         state.webview.show().map_err(|e| AppError::Validation {
@@ -484,6 +604,85 @@ fn validate_external_url(raw: &str) -> Result<url::Url, AppError> {
     Ok(parsed)
 }
 
+/// 休眠调度器（BR-12）：每分钟扫一遍注册表，对隐藏超阈值的页签执行
+/// 暂停注入（阈值 A）或销毁（阈值 B）。webview 操作须在主线程，经
+/// run_on_main_thread 派发；阈值每轮从配置文件读取（改配置热生效）。
+pub fn spawn_sleep_scheduler(app: AppHandle) {
+    let base = crate::config::config_base(&app);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        let sweep_app = app.clone();
+        let cb_app = sweep_app.clone();
+        let base = base.clone();
+        let dispatch = sweep_app.run_on_main_thread(move || sleep_sweep(&cb_app, &base));
+        if dispatch.is_err() {
+            return; // 应用退出
+        }
+    });
+}
+
+/// 单轮休眠扫描（主线程执行）。
+fn sleep_sweep(app: &AppHandle, base: &Path) {
+    let _ = app;
+    let thresholds = crate::config::load_config_at(base)
+        .ok()
+        .and_then(|c| c.browser_sleep);
+    let suspend_mins = thresholds
+        .as_ref()
+        .and_then(|s| s.suspend_after_minutes)
+        .unwrap_or(DEFAULT_SUSPEND_MINS);
+    let destroy_hours = thresholds
+        .as_ref()
+        .and_then(|s| s.destroy_after_hours)
+        .unwrap_or(DEFAULT_DESTROY_HOURS);
+
+    let mut to_suspend: Vec<String> = Vec::new();
+    let mut to_destroy: Vec<String> = Vec::new();
+    {
+        let reg = registry().lock().unwrap();
+        for (tab_id, state) in reg.iter() {
+            let Some(hidden_at) = state.hidden_at else {
+                continue;
+            };
+            let hidden_secs = hidden_at.elapsed().as_secs();
+            // 首页尚未加载完成（cur 为空）的页签销毁后将无法重建，降级为仅暂停。
+            let cur_empty = state.nav.cur.is_empty();
+            match sleep_action(
+                hidden_secs,
+                suspend_mins,
+                destroy_hours,
+                state.suspended,
+                state.dormant,
+            ) {
+                SleepAction::Destroy if !cur_empty => to_destroy.push(tab_id.clone()),
+                SleepAction::Suspend | SleepAction::Destroy => to_suspend.push(tab_id.clone()),
+                SleepAction::None => {}
+            }
+        }
+    }
+    for tab_id in to_suspend {
+        let mut reg = registry().lock().unwrap();
+        if let Some(state) = reg.get_mut(&tab_id) {
+            if state.webview.eval(SUSPEND_JS).is_ok() {
+                state.suspended = true;
+                eprintln!("[browser] sleep-suspend tab={tab_id}");
+            }
+        }
+    }
+    for tab_id in to_destroy {
+        let mut reg = registry().lock().unwrap();
+        if let Some(state) = reg.get_mut(&tab_id) {
+            if let Err(e) = state.webview.close() {
+                warn!(error = %e, tab = %tab_id, "休眠销毁失败，下轮重试");
+                continue;
+            }
+            state.dormant = true;
+            state.suspended = false;
+            eprintln!("[browser] dormant tab={tab_id}");
+        }
+    }
+}
+
 /// 在系统默认浏览器打开 URL（不经过 PathBuf，跨平台可靠）。
 #[tauri::command]
 pub async fn browser_open_external(url: String) -> Result<(), AppError> {
@@ -541,6 +740,34 @@ mod tests {
     #[test]
     fn rejects_garbage() {
         assert!(validate_url("not a url").is_err());
+    }
+
+    // ── 休眠判定（BR-12）──────────────────────────────────────
+
+    #[test]
+    fn sleep_action_visible_or_dormant_is_none() {
+        assert_eq!(sleep_action(0, 30, 24, false, false), SleepAction::None);
+        assert_eq!(sleep_action(1, 30, 24, false, false), SleepAction::None);
+        assert_eq!(sleep_action(99_999, 30, 24, false, true), SleepAction::None);
+    }
+
+    #[test]
+    fn sleep_action_thresholds() {
+        // 未超阈值（恰在阈值上仍算触发，>= 语义）
+        assert_eq!(sleep_action(1_799, 30, 24, false, false), SleepAction::None);
+        assert_eq!(sleep_action(1_800, 30, 24, false, false), SleepAction::Suspend);
+        // 超阈值 A（30 分）未超 B：Suspend；已 suspended 则不重复
+        assert_eq!(sleep_action(1_801, 30, 24, false, false), SleepAction::Suspend);
+        assert_eq!(sleep_action(1_801, 30, 24, true, false), SleepAction::None);
+        // 超阈值 B（24 时）：Destroy，suspended 与否无关
+        assert_eq!(sleep_action(86_400, 30, 24, false, false), SleepAction::Destroy);
+        assert_eq!(sleep_action(86_401, 30, 24, true, false), SleepAction::Destroy);
+    }
+
+    #[test]
+    fn sleep_action_destroy_wins_over_suspend() {
+        // 同时超 A 与 B：Destroy 优先
+        assert_eq!(sleep_action(90_000, 30, 24, false, false), SleepAction::Destroy);
     }
 
     #[test]
