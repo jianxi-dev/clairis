@@ -834,6 +834,27 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
     }, 80);
   }, []);
 
+  // 视口高被外部（关爱缩放 / 日历列测量）撑到超过一份内容（span×行高）时，
+  // 物理端会铺不满而出现空白带。这里把视口收敛到不超过一份，5 份拷贝两端
+  // 各一整份的余量才始终成立。
+  const clampViewport = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || el.clientHeight === 0) return;
+    const items = el.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]");
+    if (items.length === 0) return;
+    const copyH = items[0].offsetHeight * span;
+    el.style.maxHeight = el.clientHeight > copyH ? `${copyH}px` : "";
+  }, [span]);
+
+  useLayoutEffect(() => {
+    clampViewport();
+    const el = scrollRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(clampViewport);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [clampViewport]);
+
   const centerIndex = useCallback((index: number) => {
     const el = scrollRef.current;
     if (!el || el.clientHeight === 0) return;
@@ -938,11 +959,14 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
         if (suppressRef.current) return;
         const el = scrollRef.current;
         if (!el) return;
-        // 触到物理首尾时立即回中段，避免停在滚不动的位置；回中后同一手势
-        // 可继续滚到下一份，不会出现空白或“无法循环”。
+        // 接近物理首尾（留两行余量）即回中段，避免停在滚不动的位置而露出
+        // 空白带；回中后同一手势可继续滚到下一份，循环不会断。
+        const itemH = el.querySelector<HTMLElement>("[data-dpb-wheel-item]")
+          ?.offsetHeight ?? 0;
+        const edge = itemH * 2;
         if (
-          el.scrollTop <= 1 ||
-          el.scrollTop >= el.scrollHeight - el.clientHeight - 1
+          el.scrollTop <= edge ||
+          el.scrollTop >= el.scrollHeight - el.clientHeight - edge
         ) {
           alignValue(valueRef.current);
           return;
