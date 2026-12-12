@@ -270,13 +270,65 @@ const LINK_ROUTING_JS: &str = r#"(function(){
 })();
 "#;
 
-/// 下载中条目的 url → 预期落盘路径（BR-13）：Requested 登记，Finished 消费
-/// 后移除（macOS Finished 不回 path，用缓存值提示）。
-static DOWNLOAD_PATHS: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
-
-fn download_paths() -> &'static Mutex<HashMap<String, PathBuf>> {
-    static REG: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(HashMap::new()))
+/// Rust 侧后台下载（BR-13）：GET 跟随重定向 → 流式写盘 → 事件提示结果。
+/// 绕开 wry 下载 delegate 的重定向缺失（#2493）。
+fn start_background_download(app: &AppHandle, url: String, destination: PathBuf) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let client = reqwest::Client::new();
+        let outcome = match client.get(&url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                match tokio::fs::File::create(&destination).await {
+                    Ok(mut file) => {
+                        use futures_util::StreamExt;
+                        use tokio::io::AsyncWriteExt;
+                        let mut stream = resp.bytes_stream();
+                        let mut ok = true;
+                        while let Some(chunk) = stream.next().await {
+                            match chunk {
+                                Ok(bytes) => {
+                                    if file.write_all(&bytes).await.is_err() {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                                Err(_) => {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if file.flush().await.is_err() {
+                            ok = false;
+                        }
+                        ok
+                    }
+                    Err(_) => false,
+                }
+            }
+            Ok(resp) => {
+                warn!(status = %resp.status(), url = %url, "下载响应状态异常");
+                false
+            }
+            Err(e) => {
+                warn!(error = %e, url = %url, "下载请求失败");
+                false
+            }
+        };
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[browser] download finished url={url} success={outcome} dest={}",
+            destination.display()
+        );
+        let _ = app.emit(
+            "browser://download",
+            serde_json::json!({
+                "url": url,
+                "path": destination.display().to_string(),
+                "success": outcome,
+            }),
+        );
+    });
 }
 
 /// 构造浏览器子 webview 的 builder（事件回调 + UA）。browser_open 与休眠
@@ -399,48 +451,29 @@ fn make_builder(
     // 主线程调用（on_download 回调在主线程），降级为自动落盘到系统下载目录
     // （保留站点建议文件名）；保存位置对话框列后续增强。Requested 登记
     // 预期路径，Finished（macOS 不回 path）用缓存值经事件提示前端。
+    // 下载处理（BR-13）：wry 下载 delegate 不处理 302 重定向（/latest 链接
+    // 静默失败、直链成功的差异取证，真机 2026-12-12）——取消 WebKit 下载，
+    // 改 Rust 侧 reqwest 自实现（跟随重定向、流式写盘、完成经事件提示）。
+    // 阻塞式保存对话框不可在主线程调用（design D3），自动落盘到系统下载
+    // 目录（保留站点建议文件名），对话框列后续增强。
     let app_download = app.clone();
     let builder = builder.on_download(move |_webview, event| match event {
         tauri::webview::DownloadEvent::Requested { url, destination } => {
-            let dir = dirs::download_dir().unwrap_or_else(|| {
-                std::env::temp_dir()
-            });
-            #[cfg(debug_assertions)]
-            eprintln!(
-                "[browser] download requested url={url} dest={}",
-                destination.display()
-            );
+            let dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
             let filename = destination
                 .file_name()
                 .map(|f| f.to_os_string())
                 .unwrap_or_else(|| "download".into());
             let target = dir.join(filename);
-            download_paths()
-                .lock()
-                .unwrap()
-                .insert(url.to_string(), target.clone());
-            eprintln!("[browser] download requested url={url} to={}", target.display());
-            *destination = target;
-            true
-        }
-        tauri::webview::DownloadEvent::Finished { url, path: _, success } => {
-            let path = download_paths()
-                .lock()
-                .unwrap()
-                .remove(&url.to_string())
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            let _ = app_download.emit(
-                "browser://download",
-                serde_json::json!({
-                    "url": url.to_string(),
-                    "path": path,
-                    "success": success,
-                }),
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[browser] download requested url={url} dest={}",
+                target.display()
             );
-            success
+            start_background_download(&app_download, url.to_string(), target);
+            false
         }
-        // #[non_exhaustive]：未来新增事件分支按默认放行
+        // WebKit 下载已被取消，Finished 不会到来；#[non_exhaustive] 兜底放行。
         _ => true,
     })
     .initialization_script(LINK_ROUTING_JS);
