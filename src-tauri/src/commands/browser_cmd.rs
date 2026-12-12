@@ -285,17 +285,6 @@ fn make_builder(
                 browser_history::record(&app_page, final_url.as_str());
             }
         }
-        // 真机取证探针（仅 dev 构建）：页面加载完成把落地 URL 路径、WebGL
-        // 渲染器、MSE 支持、cookie 名单写进 document.title，经 title-changed
-        // 日志回传。只取 cookie 名不取值，避免日志泄露会话 token。
-        // 背景（2026-12-11）：UA 探针证实 JS 侧 UA 正确仍被 bilibili 服务端
-        // 拦截，Playwright WebKit 全组合放行 → 判定依据是第三类信号，据此取证。
-        #[cfg(debug_assertions)]
-        if !loading {
-            let _ = webview.eval(
-                "(() => { let gl='nogl'; try { const c=document.createElement('canvas'); const g=c.getContext('webgl')||c.getContext('experimental-webgl'); if (g) { const d=g.getExtension('WEBGL_debug_renderer_info'); gl=d?String(g.getParameter(d.UNMASKED_RENDERER_WEBGL)):String(g.getParameter(g.RENDERER)); } } catch(e) { gl='err'; } document.title='DBG::'+location.host+location.pathname.slice(0,40)+' |GL::'+gl.slice(0,50)+' |MSE::'+(window.MediaSource?'y':'n')+' |CK::'+document.cookie.split(';').map(s=>s.trim().split('=')[0]).slice(0,15).join(','); })()",
-            );
-        }
         emit_state_for(
             &app_page,
             &tab_page,
