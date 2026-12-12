@@ -533,7 +533,8 @@ async function restorePaneLayout(
     if (isWebUrlPath(path)) {
       // 浏览器页签骨架（BR-10）：按 URL 重建，不走文件读取回填；
       // 加载失败由子 webview 显示站点错误页，页签保留不静默移除。
-      store.newBrowserTab(path);
+      // 标题回填：paneLayout 持久化的网页标题（无则退 URL 域名）。
+      store.newBrowserTab(path, parsed.titles[path]);
       continue;
     }
     store.openFileSkeleton(path);

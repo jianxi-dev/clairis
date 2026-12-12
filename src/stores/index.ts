@@ -389,8 +389,9 @@ interface AppStore {
   openFileSkeleton: (path: string) => string;
   newTab: () => void;
   newTabWith: (title: string, content: string, frontmatterTitle?: string) => void;
-  /** 在当前窗格新建浏览器页签；url 省略时用默认起始页。 */
-  newBrowserTab: (url?: string) => string;
+  /** 在当前窗格新建浏览器页签；url 省略时用默认起始页；title 有值时
+   * 覆盖域名初始标题（重启恢复回填，BR-10）。 */
+  newBrowserTab: (url?: string, title?: string) => string;
   /** 回灌 browser://state 事件，更新浏览器页签运行态。 */
   updateBrowserState: (tabId: string, patch: Partial<import("../types").TabBrowserState>) => void;
   switchTab: (id: string) => void;
@@ -1083,15 +1084,15 @@ export const useStore = create<AppStore>((set, get) => ({
       );
   },
 
-  newBrowserTab: (url = DEFAULT_BROWSER_URL) => {
+  newBrowserTab: (url = DEFAULT_BROWSER_URL, title?: string) => {
     const state = get();
     const id = generateId();
-    // 初始标题取 URL 域名：重启恢复的非激活页签在子 webview 加载出
-    // title 事件前不再显示笼统的「浏览器」（用户可一眼认出页签）。
-    const title = browserTabTitle(url);
+    // 初始标题：恢复回填的历史标题 > URL 域名（重启恢复的非激活页签在
+    // 子 webview 加载出 title 事件前不再显示笼统的「浏览器」）。
+    const initialTitle = title?.trim() ? title.trim() : browserTabTitle(url);
     const tab: Tab = {
       id,
-      title,
+      title: initialTitle,
       path: url,
       fileKind: "browser",
       content: "",
@@ -1512,7 +1513,15 @@ export const useStore = create<AppStore>((set, get) => ({
     const { paneRoot, focusedPaneId, tabs } = get();
     const pathOf = (tabId: string | null) =>
       tabId && tabs[tabId]?.path ? tabs[tabId].path : null;
-    return JSON.stringify(serializeLayout(paneRoot, focusedPaneId, pathOf));
+    // 浏览器页签标题随 paneLayout 持久化（BR-10）：重启恢复的非激活页签
+    // 直接显示原网页标题，不再退化为域名。
+    const titleOf = (tabId: string | null) => {
+      const t = tabId ? tabs[tabId] : null;
+      return t?.fileKind === "browser" && t.title ? t.title : null;
+    };
+    return JSON.stringify(
+      serializeLayout(paneRoot, focusedPaneId, pathOf, titleOf),
+    );
   },
 
   // ── 拖拽换位 actions（layout-portal 5.1）──
