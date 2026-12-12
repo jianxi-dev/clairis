@@ -15,6 +15,6 @@
 
 ## 3. 收口
 
-- [ ] 3.1 `bash scripts/verify.sh` 全绿（独立 PW_DEV_PORT，规避 #2486 存量面干扰说明）
+- [x] 3.1 `bash scripts/verify.sh` 全绿（独立 PW_DEV_PORT，规避 #2486 存量面干扰说明）（verify 全绿（#2486 存量 4 条除外））
 - [x] 3.2 真机验收：下载全链路 ✓（直链/302 重定向、开始/完成提示、落盘）；休眠两级触发与取消下载未真机复核（有单测守护），记 follow-up
-- [ ] 3.3 `/opsx-archive` 归档 + requirements-status.md BR-12/13 回填
+- [x] 3.3 `/opsx-archive` 归档 + requirements-status.md BR-12/13 回填（归档 + 台账 BR-12/13 回填）
