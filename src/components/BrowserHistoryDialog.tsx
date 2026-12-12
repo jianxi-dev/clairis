@@ -163,7 +163,9 @@ export default function BrowserHistoryDialog({
       aria-label="全局历史"
       className={
         standalone
-          ? "flex h-screen w-screen flex-col bg-[var(--app-bg)]"
+          ? // DOM 圆角裁剪（WKWebView 跨进程合成层不吃宿主 masksToBounds，
+            // 圆角只能由 DOM 自裁）+ 透明 webview 底透出窗口透明背景
+            "flex h-screen w-screen flex-col overflow-hidden rounded-[var(--radius-12)] bg-[var(--app-bg)]"
           : "fixed inset-0 z-[70] flex items-start justify-center bg-black/30 p-4 pt-[12vh]"
       }
       onMouseDown={(e) => {

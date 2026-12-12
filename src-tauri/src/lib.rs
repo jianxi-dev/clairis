@@ -318,6 +318,41 @@ pub fn run() {
                                             objc::msg_send![layer, setMasksToBounds: true];
                                     }
                                 }
+                                // WKWebView 底转透明：跨进程合成层不吃宿主
+                                // masksToBounds，圆角由 DOM 自裁（webview 底
+                                // 不透明会遮住四角透明区）。drawsBackground
+                                // KVC 与 paint_main_window_layers 同款手法。
+                                if let Ok(wv_handle) =
+                                    browser_history_window.window_handle()
+                                {
+                                    browser_history_window
+                                        .with_webview(move |platform| {
+                                            let wk: id =
+                                                platform.inner() as id;
+                                            if wk.is_null() {
+                                                return;
+                                            }
+                                            unsafe {
+                                                let no: id = objc::msg_send![
+                                                    objc::class!(NSNumber),
+                                                    numberWithBool: false
+                                                ];
+                                                let key: id = objc::msg_send![
+                                                    objc::class!(NSString),
+                                                    stringWithUTF8String:
+                                                        b"drawsBackground\0"
+                                                            .as_ptr()
+                                                            as *const std::os::raw::c_char
+                                                ];
+                                                let _: () = objc::msg_send![
+                                                    wk,
+                                                    setValue: no
+                                                        forKey: key
+                                                ];
+                                            }
+                                        })
+                                        .map_err(|e| e.to_string())?;
+                                }
                             }
                         }
                     }
