@@ -1393,13 +1393,10 @@ fn snapshot_default_file(base: &Path, spec: &SurfaceSpec) -> std::io::Result<()>
 /// 只刷新真正过期的面。返回刷新的面数。
 pub fn refresh_stale_defaults(base: &Path) -> usize {
     let marker = defaults_layer_marker(base);
-    let stored = std::fs::read_to_string(&marker)
-        .ok()
-        .and_then(|raw| raw.trim().parse::<u32>().ok())
-        .unwrap_or(0);
-    if stored >= DEFAULTS_LAYER_VERSION {
-        return 0;
-    }
+    // 不做 marker 短路：marker 只进不退，跨 worktree/多版本进程共享同一
+    // 配置目录时（主仓旧默认覆盖物化面、marker 已到位），短路会让过期
+    // 物化面永不自愈（真机取证 #2492：⌘Y 条目丢失）。改为每次启动按内容
+    // 比对，不一致即快照+重建（幂等，代价 = 读几个 JSON）。
     let mut refreshed = 0usize;
     for spec in SURFACES {
         let path = surface_file_path(base, spec);

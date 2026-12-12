@@ -395,6 +395,11 @@ fn make_builder(
             let dir = dirs::download_dir().unwrap_or_else(|| {
                 std::env::temp_dir()
             });
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[browser] download requested url={url} dest={}",
+                destination.display()
+            );
             let filename = destination
                 .file_name()
                 .map(|f| f.to_os_string())
