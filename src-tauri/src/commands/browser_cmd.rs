@@ -240,6 +240,36 @@ pub fn browser_open(
     Ok(())
 }
 
+/// 链接路由劫持脚本（每次主框架加载前注入）：把 target=_blank / window.open
+/// 的新窗口意图在页面层转成当前页导航。背景：WebKit 的 popup 流程中，
+/// on_new_window Deny 会连带取消同 URL 的导航（navigate / eval location.href /
+/// setTimeout 延迟跳转实测全被吞，真机取证 #2491）——在页面层劫持后 popup
+/// 流程根本不发起，decidePolicy 走正常 allow 路径。已知折衷：依赖
+/// window.open 返回 window 对象做 postMessage 的 OAuth 弹窗类流程会被破坏，
+/// 遇到再按站点处理（orca 同款思路同款折衷）。
+const LINK_ROUTING_JS: &str = r#"(function(){
+  if (window.__biaoyueLinkRouting) return;
+  window.__biaoyueLinkRouting = true;
+  var origOpen = window.open;
+  window.open = function(url) {
+    if (typeof url === 'string' && url.indexOf('http') === 0) {
+      window.location.href = url;
+      return null;
+    }
+    return origOpen.apply(this, arguments);
+  };
+  document.addEventListener('click', function(e) {
+    var el = e.target;
+    while (el && el.tagName !== 'A') { el = el.parentElement; }
+    if (el && el.getAttribute('target') === '_blank' && el.href &&
+        el.href.indexOf('http') === 0) {
+      e.preventDefault();
+      window.location.href = el.href;
+    }
+  }, true);
+})();
+"#;
+
 /// 下载中条目的 url → 预期落盘路径（BR-13）：Requested 登记，Finished 消费
 /// 后移除（macOS Finished 不回 path，用缓存值提示）。
 static DOWNLOAD_PATHS: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
@@ -397,7 +427,8 @@ fn make_builder(
         }
         // #[non_exhaustive]：未来新增事件分支按默认放行
         _ => true,
-    });
+    })
+    .initialization_script(LINK_ROUTING_JS);
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
     // 站点 UA 解析不到浏览器名就判「浏览器版本过低」。伪装 Safari 26 后真机
