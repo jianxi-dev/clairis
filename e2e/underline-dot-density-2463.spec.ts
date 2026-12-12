@@ -120,7 +120,9 @@ test("圆点型每字 1 个：background-size 宽 = 1em（#2463）", async ({ pa
     const cs = await el.evaluate((node) => {
       const c = getComputedStyle(node);
       return {
-        backgroundSize: c.backgroundSize,
+        // #2464 起圆点型走矢量 mask，周期在 mask-size（background-size 为 auto）。
+        maskSize: c.maskSize,
+        maskPosition: c.maskPosition,
         backgroundPosition: c.backgroundPosition,
         fontSize: c.fontSize,
         text: node.textContent,
@@ -129,9 +131,9 @@ test("圆点型每字 1 个：background-size 宽 = 1em（#2463）", async ({ pa
     expect(cs.text).toBe(CN_TEXT);
     expect(cs.fontSize).toBe("17px");
     // 水平周期 = 1em = 17px（修复前 9.35px / 8.5px）。
-    expect(cs.backgroundSize).toBe("17px 5.1px");
+    expect(cs.maskSize).toBe("17px 7.14px");
     // 纵向基准保持 #2462 的 0.15em 下移。
-    expect(cs.backgroundPosition).toBe("0px calc(100% + 2.55px)");
+    expect(cs.maskPosition).toBe("0px calc(100% + 2.55px)");
 
     const dots = await countDots(page, el);
     // 7 个圆点对应 7 个汉字（句号无下划线圆点）。
@@ -154,10 +156,10 @@ test("预览态圆点型同样每字 1 个（#2463）", async ({ page }) => {
     await expect(el).toHaveCount(1, { timeout: 3000 });
     const cs = await el.evaluate((node) => {
       const c = getComputedStyle(node);
-      return { backgroundSize: c.backgroundSize, fontSize: c.fontSize };
+      return { maskSize: c.maskSize, fontSize: c.fontSize };
     });
     expect(cs.fontSize).toBe("17px");
-    expect(cs.backgroundSize).toBe("17px 5.1px");
+    expect(cs.maskSize).toBe("17px 7.14px");
 
     const dots = await countDots(page, el);
     expect(dots.count, `预览态 ${label} 每字 1 个圆点`).toBe(7);
@@ -176,13 +178,14 @@ test("面板样例圆点型周期 = 1em（#2463）", async ({ page }) => {
     const sample = panel.locator(`.capsule-underline-${value}`);
     const cs = await sample.evaluate((node) => {
       const c = getComputedStyle(node);
-      return { backgroundSize: c.backgroundSize, fontSize: c.fontSize };
+      return { maskSize: c.maskSize, fontSize: c.fontSize };
     });
-    const [w, h] = cs.backgroundSize.split(" ");
+    const [w, h] = cs.maskSize.split(" ");
     const emW = parseFloat(w) / parseFloat(cs.fontSize);
     const emH = parseFloat(h) / parseFloat(cs.fontSize);
     expect(emW, `样例 ${label} 水平周期`).toBe(1);
-    expect(emH, `样例 ${label} 纵向基准`).toBeCloseTo(0.3, 5);
+    // #2464：mask 盒加高到 0.42em 以容纳整圆（原 0.3em 会裁切）。
+    expect(emH, `样例 ${label} mask 盒高`).toBeCloseTo(0.42, 5);
   }
   await panel.screenshot({ path: `${ARTIFACT_DIR}/toolbar-samples.png` });
 });

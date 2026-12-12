@@ -96,9 +96,15 @@ test("线型面板两排 4+4；顺序、写回与恢复默认", async ({ page })
       ".cm-underline-hollow-dot",
     ) as HTMLElement;
     const cs = getComputedStyle(el);
-    return { bg: cs.backgroundImage, offset: parseFloat(cs.textUnderlineOffset) };
+    return {
+      mask: cs.maskImage,
+      bg: cs.backgroundImage,
+      offset: parseFloat(cs.textUnderlineOffset),
+    };
   });
-  expect(m.bg).toContain("radial-gradient");
+  // #2464：圆点型从 radial-gradient 改矢量 mask（边缘不再被栅格化/裁切）。
+  expect(m.mask).toContain("data:image/svg");
+  expect(m.bg).toBe("none");
   expect(m.offset).toBeGreaterThan(3);
 
   // 第二排末项写回：手绘马克笔。
