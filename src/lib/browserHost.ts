@@ -122,22 +122,24 @@ export async function closeBrowser(tabId: string): Promise<void> {
 
 let suppressCount = 0;
 
-/** DOM 浮层打开：隐藏所有已创建的浏览器子 webview（幂等，计数式）。 */
+/** DOM 浮层打开：网页 alpha 渐隐（幂等，计数式）。原生层恒在 DOM 之上，
+ * 浮层显示期间把子 webview 透明度调到 0——主 webview 的浮层与占位区
+ * 保持可见，等同系统菜单弹出的背景变暗；不用 hide（占位区变白屏）。 */
 export function suppressBrowserWebviews(): void {
   suppressCount += 1;
   if (suppressCount > 1) return;
   for (const tabId of opened) {
-    void invoke("browser_hide", { tabId }).catch(() => {});
+    void invoke("browser_set_view_alpha", { tabId, alpha: 0 }).catch(() => {});
   }
 }
 
-/** DOM 浮层关闭：恢复显示（计数归零才真正恢复）。 */
+/** DOM 浮层关闭：网页 alpha 恢复（计数归零才真正恢复）。 */
 export function restoreBrowserWebviews(): void {
   if (suppressCount === 0) return;
   suppressCount -= 1;
   if (suppressCount > 0) return;
   for (const tabId of opened) {
-    void invoke("browser_show", { tabId }).catch(() => {});
+    void invoke("browser_set_view_alpha", { tabId, alpha: 1 }).catch(() => {});
   }
 }
 

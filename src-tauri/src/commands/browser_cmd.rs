@@ -956,6 +956,42 @@ fn show_history_window(app: &AppHandle) -> Result<(), AppError> {
     Ok(())
 }
 
+/// 子 webview 透明度调节（浮层遮挡的通用解，browser-batch3-resources
+/// 后续）：原生层恒在 DOM 之上，浮层显示期间把网页 alpha 渐隐（不是
+/// hide——主 webview 的浮层与占位区保持可见，体验等同系统菜单弹出的
+/// 背景变暗），关闭时恢复。
+#[tauri::command]
+pub fn browser_set_view_alpha(tab_id: String, alpha: f64) -> Result<(), AppError> {
+    let reg = registry().lock().unwrap();
+    let state = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+        context: "browser_set_view_alpha".into(),
+        message: "浏览器页签不存在".into(),
+    })?;
+    let webview = state.webview.clone();
+    drop(reg);
+    let clamped = alpha.clamp(0.0, 1.0);
+    webview
+        .with_webview(move |platform| {
+            #[cfg(target_os = "macos")]
+            {
+                use cocoa::base::id;
+                use objc::sel;
+                use objc::sel_impl;
+                let ns_view: id = platform.inner() as id;
+                if !ns_view.is_null() {
+                    unsafe {
+                        let _: () =
+                            objc::msg_send![ns_view, setAlphaValue: clamped as f64];
+                    }
+                }
+            }
+        })
+        .map_err(|e| AppError::Validation {
+            context: "browser_set_view_alpha".into(),
+            message: format!("设置透明度失败：{e}"),
+        })
+}
+
 /// 在系统默认浏览器打开 URL（不经过 PathBuf，跨平台可靠）。
 #[tauri::command]
 pub async fn browser_open_external(url: String) -> Result<(), AppError> {

@@ -14,7 +14,7 @@ use commands::ai_agent_cmd::run_agent_turn;
 use commands::browser_cmd::{
     browser_back, browser_clear_site_data, browser_close, browser_forward, browser_hide,
     browser_navigate, browser_open, browser_open_external, browser_reload, browser_set_bounds,
-    browser_show,
+    browser_set_view_alpha, browser_show,
 };
 use commands::browser_history::{
     browser_history_clear, browser_history_list, browser_history_remove,
@@ -554,6 +554,7 @@ pub fn run() {
             browser_show,
             browser_close,
             browser_clear_site_data,
+            browser_set_view_alpha,
             browser_history_list,
             browser_history_remove,
             browser_history_clear,
