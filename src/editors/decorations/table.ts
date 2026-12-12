@@ -1266,7 +1266,11 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
           .map((part) => part.trim())
           .filter((part) => U_STYLE_PART_RE.test(part));
         if (patch.style) parts.push(`text-decoration-style:${patch.style}`);
-        if (patch.color) parts.push(`text-decoration-color:${patch.color}`);
+        if (patch.color) {
+          parts.push(`text-decoration-color:${patch.color}`);
+          // 自绘线型从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
+          parts.push(`--u-color:${patch.color}`);
+        }
         if (parts.length > 0) u.setAttribute("style", parts.join(";"));
         else u.removeAttribute("style");
       }
@@ -1274,7 +1278,11 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
       const wrapU = document.createElement("u");
       const parts: string[] = [];
       if (patch.style) parts.push(`text-decoration-style:${patch.style}`);
-      if (patch.color) parts.push(`text-decoration-color:${patch.color}`);
+      if (patch.color) {
+        parts.push(`text-decoration-color:${patch.color}`);
+        // 自绘线型从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
+        parts.push(`--u-color:${patch.color}`);
+      }
       if (parts.length > 0) wrapU.setAttribute("style", parts.join(";"));
       try {
         range.surroundContents(wrapU);
@@ -3836,7 +3844,10 @@ export class TableWidget extends WidgetType {
           }
           const style = patch.style ?? "solid";
           const color = patch.color ?? "";
-          const open = `<u style="${color ? `text-decoration-color:${color};` : ""}text-decoration-style:${style}">`;
+          const colorParts = color
+            ? `text-decoration-color:${color};--u-color:${color};`
+            : "";
+          const open = `<u style="${colorParts}text-decoration-style:${style}">`;
           this.applyInlineMark(view, { open, close: "</u>" });
         },
         current: () => ({}),

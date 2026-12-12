@@ -49,7 +49,7 @@ describe("#2358 行内格式不写进 frontmatter", () => {
     const next = underlinePatchText(DOC, 0, DOC.length, { color: "#f0000e" });
     expect(next.startsWith(FM)).toBe(true);
     expect(next.slice(FM.length)).toBe(
-      '<u style="text-decoration-color:#f0000e">hello world</u>',
+      '<u style="text-decoration-color:#f0000e;--u-color:#f0000e">hello world</u>',
     );
     expect(balanceOf(next)).toBe(true);
   });

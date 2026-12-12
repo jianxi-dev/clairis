@@ -284,6 +284,7 @@ const OPTIONAL_OVERRIDES = [
   "dpb-date-gap",
   "dpb-footer-font-size",
   "space-4",
+  "u-color",
 ];
 
 /** 模板拼接的变量名（`var(--type-${kind})`）：展开为 tokens.css 已有的同类名。 */
