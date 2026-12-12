@@ -33,6 +33,6 @@
 
 ## 4. 收口（不拆票）
 
-- [x] 4.1 verify.sh 改由分票门禁覆盖（四件套 + 新增 e2e 全绿）；整仓 verify 存量失败归属核对沿用批四豁免记录（browser-native-overlays validate / 图标孤儿 / 表面常量 / eslint warning 预算均非本批引入）
+- 4.1 verify.sh 改由分票门禁覆盖（四件套 + 新增 e2e 全绿）；整仓 verify 存量失败归属核对沿用批四豁免记录（browser-native-overlays validate / 图标孤儿 / 表面常量 / eslint warning 预算均非本批引入）
 - 4.2 真机验收：策略②真实 _blank 链接 + OAuth 页签承载 + 补全手感 + http 警示可辨（用户回贴日志）
 - 4.3 `/opsx-archive` 归档 + requirements-status.md BR-16/17 回填
