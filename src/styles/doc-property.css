@@ -823,6 +823,7 @@
   color: var(--app-text-strong);
   text-decoration: underline;
   text-underline-offset: 0.18em;
+  text-decoration-skip-ink: none;
 }
 
 /* 网址链接（#2411）：链接色 + 下划线，字号不加粗，与值同字号。 */
@@ -830,6 +831,7 @@
   color: var(--app-accent);
   text-decoration: underline;
   text-underline-offset: 0.18em;
+  text-decoration-skip-ink: none;
   font-weight: inherit;
 }
 
@@ -837,6 +839,7 @@
   color: var(--app-accent);
   text-decoration: underline;
   text-underline-offset: 0.18em;
+  text-decoration-skip-ink: none;
 }
 
 .dpb-input {
