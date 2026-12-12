@@ -125,16 +125,24 @@ if (isShowcase) {
     if (isTauriEnv()) {
       import("@tauri-apps/api/window")
         .then(({ getCurrentWindow }) => {
+          // 隐藏窗口的 rAF 可能永不触发（BR-10 会话恢复使 add_child 在
+          // show 之前执行，主窗口从创建起就处于隐藏态）——rAF 与超时
+          // 双通道，先到先 show（幂等），超时通道兜底保证窗口必然显示。
+          let shown = false;
+          const showOnce = () => {
+            if (shown) return;
+            shown = true;
+            try {
+              void getCurrentWindow().show();
+            } catch {
+              // mock 环境（__TAURI_INTERNALS__.metadata 为空）下
+              // getCurrentWindow 抛错，静默即可。
+            }
+          };
           requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              try {
-                void getCurrentWindow().show();
-              } catch {
-                // mock 环境（__TAURI_INTERNALS__.metadata 为空）下
-                // getCurrentWindow 抛错，静默即可。
-              }
-            });
+            requestAnimationFrame(showOnce);
           });
+          setTimeout(showOnce, 400);
         })
         .catch(() => {});
     }

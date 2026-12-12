@@ -59,9 +59,12 @@ fn load_surfaces(app: tauri::AppHandle) -> Vec<surfaces::SurfaceLoad> {
 fn paint_main_window_layers(app: &tauri::AppHandle, r: u8, g: u8, b: u8) -> Result<(), String> {
     use tauri::Manager;
     let window_color = tauri::window::Color(r, g, b, 255);
+    // BR-10 之后主窗口挂着 label≠main 的子 webview（浏览器页签），
+    // is_webview_window 变 false → get_webview_window("main") 恒为 None；
+    // 底色属 webview 视觉，改走 webview 级句柄（主 webview label=main 仍在）。
     let main = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window not found".to_string())?;
+        .get_webview("main")
+        .ok_or_else(|| "main webview not found".to_string())?;
     main.set_background_color(Some(window_color))
         .map_err(|e| e.to_string())?;
     use cocoa::appkit::NSColor;
@@ -165,8 +168,24 @@ pub fn run() {
             menu.append(&settings)?;
             Ok(menu)
         })
-        .on_menu_event(|app, event| {
-            use tauri::Emitter;
+        .on_window_event(|window, event| {
+            // 窗口销毁取证（仅 dev）：诊断「启动完成但无窗口」——主窗口
+            // 在 setup 后 5 秒内从注册表消失，此处指认 Destroyed/CloseRequested。
+            #[cfg(debug_assertions)]
+            match event {
+                tauri::WindowEvent::Destroyed => {
+                    eprintln!("[window] Destroyed label={}", window.label());
+                }
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    eprintln!(
+                        "[window] CloseRequested label={}",
+                        window.label()
+                    );
+                }
+                _ => {}
+            }
+        })
+        .on_menu_event(|app, event| {            use tauri::Emitter;
             let id = event.id();
             if id == "open-settings" {
                 let _ = app.emit("open-settings", ());
@@ -187,6 +206,31 @@ pub fn run() {
             use tauri::webview::WebviewWindowBuilder;
             use tauri::Manager;
             use tauri::WebviewUrl;
+
+            // 窗口探针（仅 dev）：确认主窗口是否随 conf 创建成功（诊断
+            // 「启动完成但无窗口」——零窗口 = conf 窗口未建成）。
+            #[cfg(debug_assertions)]
+            {
+                eprintln!(
+                    "[window] setup: main window exists={} overlay exists={}",
+                    app.get_window("main").is_some(),
+                    app.get_window("overlay").is_some()
+                );
+                // 主窗口生命周期监视：setup 时存在、5s 兜底时消失——抓销毁时刻。
+                let watch_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    for i in 1..=30 {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        use tauri::Manager;
+                        eprintln!(
+                            "[window] t+{}ms main={} overlay={}",
+                            i * 200,
+                            watch_handle.get_window("main").is_some(),
+                            watch_handle.get_window("overlay").is_some()
+                        );
+                    }
+                });
+            }
 
             // Create overlay window (hidden initially, no decorations, always on top)
             let overlay = WebviewWindowBuilder::new(
@@ -279,7 +323,7 @@ pub fn run() {
             use tauri::Emitter;
             let emit_scale = |app: &tauri::AppHandle, delta: i32| {
                 let focused = app
-                    .get_webview_window("main")
+                    .get_window("main")
                     .map(|w| w.is_focused().unwrap_or(false))
                     .unwrap_or(false);
                 if focused {
@@ -309,8 +353,10 @@ pub fn run() {
             app.global_shortcut()
                 .on_shortcut(new_browser_tab, move |app, _shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        // BR-10 后 get_webview_window("main") 因子 webview
+                        // 入驻恒为 None，窗口级操作一律 get_window。
                         let focused = app
-                            .get_webview_window("main")
+                            .get_window("main")
                             .map(|w| w.is_focused().unwrap_or(false))
                             .unwrap_or(false);
                         // 真机取证探针（仅 dev）：每次按下都打日志。用于诊断
@@ -340,8 +386,44 @@ pub fn run() {
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     use tauri::Manager;
-                    if let Some(w) = fallback_handle.get_webview_window("main") {
-                        let _ = w.show();
+                    #[cfg(debug_assertions)]
+                    eprintln!(
+                        "[window] 5s fallback: main window exists={}",
+                        fallback_handle.get_window("main").is_some()
+                    );
+                    if let Some(w) = fallback_handle.get_window("main") {
+                        let visible = w.is_visible().unwrap_or(false);
+                        #[cfg(debug_assertions)]
+                        eprintln!(
+                            "[window] 5s fallback: show (before visible={visible})"
+                        );
+                        let result = w.show();
+                        #[cfg(debug_assertions)]
+                        match &result {
+                            Ok(()) => {
+                                let visible = w.is_visible().unwrap_or(false);
+                                let pos = w
+                                    .outer_position()
+                                    .map(|p| (p.x, p.y))
+                                    .unwrap_or_default();
+                                let size = w
+                                    .outer_size()
+                                    .map(|s| (s.width, s.height))
+                                    .unwrap_or_default();
+                                eprintln!(
+                                    "[window] fallback after show: visible={visible} pos={pos:?} size={size:?}"
+                                );
+                            }
+                            Err(e) => eprintln!("[window] fallback show Err: {e}"),
+                        }
+                        let _ = result;
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        #[cfg(debug_assertions)]
+                        eprintln!(
+                            "[window] fallback +2s: visible={} minimized={}",
+                            w.is_visible().unwrap_or(false),
+                            w.is_minimized().unwrap_or(false)
+                        );
                     }
                 });
             }

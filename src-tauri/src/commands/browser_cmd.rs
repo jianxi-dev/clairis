@@ -609,6 +609,8 @@ pub fn browser_show(app: AppHandle, tab_id: String) -> Result<(), AppError> {
 /// 关闭页签时销毁子 webview。
 #[tauri::command]
 pub fn browser_close(tab_id: String) -> Result<(), AppError> {
+    #[cfg(debug_assertions)]
+    eprintln!("[browser] close command tab={tab_id}");
     if let Some(state) = registry().lock().unwrap().remove(&tab_id) {
         state.webview.close().map_err(|e| AppError::Validation {
             context: "browser_close".into(),
@@ -725,6 +727,8 @@ fn sleep_sweep(app: &AppHandle, base: &Path) {
     for tab_id in to_destroy {
         let mut reg = registry().lock().unwrap();
         if let Some(state) = reg.get_mut(&tab_id) {
+            #[cfg(debug_assertions)]
+            eprintln!("[browser] sleep-destroy tab={tab_id}");
             if let Err(e) = state.webview.close() {
                 warn!(error = %e, tab = %tab_id, "休眠销毁失败，下轮重试");
                 continue;
