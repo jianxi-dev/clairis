@@ -212,6 +212,19 @@ function RateDial({ rate }: { rate: number }) {
 type PopoverKind =
   "playlist" | "subtitle" | "hints" | "rate" | "visual" | "width" | null;
 
+const POPOVER_WIDTH: Record<Exclude<PopoverKind, null>, number> = {
+  playlist: 260,
+  subtitle: 230,
+  hints: 168,
+  rate: 88,
+  visual: 210,
+  width: 150,
+};
+
+function popoverWidthFor(kind: PopoverKind): number {
+  return kind ? POPOVER_WIDTH[kind] : 0;
+}
+
 /** 宽度档：默认（格内）/ 满页面宽度（铺满 webview）/ 全屏（整个计算机屏幕）。 */
 type WidthMode = "default" | "page" | "fullscreen";
 
@@ -2490,6 +2503,20 @@ export default function VideoPlayer({
     overflowY: "auto",
   };
 
+  // #2468：按钮与浮层间保留 8px 视觉间距，但间隙无元素覆盖——指针穿越时
+  // 既不在按钮也不在菜单，180ms 宽限倒计时继续，菜单在到达前消失。这里加一条
+  // 透明 hover 桥覆盖间隙（不遮挡其他控件、不参与视觉），进入即取消关闭。
+  // 宽度与浮层一致、水平对齐浮层，垂直夹在按钮顶与菜单底之间。
+  const popoverBridgeStyle: React.CSSProperties = {
+    position: popoverFixed ? "fixed" : "absolute",
+    left: popoverAnchor.left,
+    bottom: popoverAnchor.bottom,
+    width: popoverWidthFor(popover),
+    height: 8,
+    zIndex: popoverFixed ? 100000 : 100,
+    background: "transparent",
+  };
+
   const popoverPanel = (
     <>
       {/* 倍速菜单（从按钮处弹出） */}
@@ -3015,10 +3042,28 @@ export default function VideoPlayer({
           ? createPortal(
               <div data-media-theme={mediaDark ? "dark" : undefined}>
                 {popoverPanel}
+                <div
+                  className="vp-popover-bridge"
+                  style={popoverBridgeStyle}
+                  onMouseEnter={cancelPopoverClose}
+                  onPointerEnter={cancelPopoverClose}
+                  onPointerMove={cancelPopoverClose}
+                />
               </div>,
               document.body,
             )
-          : popoverPanel)}
+          : (
+            <>
+              {popoverPanel}
+              <div
+                className="vp-popover-bridge"
+                style={popoverBridgeStyle}
+                onMouseEnter={cancelPopoverClose}
+                onPointerEnter={cancelPopoverClose}
+                onPointerMove={cancelPopoverClose}
+              />
+            </>
+          ))}
 
       {/* 时间戳笔记窗口：可拖动 + 可调整大小 */}
       {showNote && (
