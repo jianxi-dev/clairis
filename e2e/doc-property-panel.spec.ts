@@ -6417,6 +6417,110 @@ test("#2334 日期时间面板 v4：关爱缩放高度稳定 / 循环无空白 /
   await dpbRecord(page, "2334", "06-scroll-edges-no-blank");
 });
 
+test("#2514 日期时间滚轮无空白带且不清空日期", async ({ page }) => {
+  await openDoc(page, DATETIME_DOC, "/Users/test/2514-dt.md");
+  await setMode(page, "edit");
+  const row = panel(page, "B").locator('[data-key="评审时间"]');
+  await row.locator('[data-testid="dpb-value"]').click();
+  const panelEl = dtPanel(page);
+  await expect(panelEl).toBeVisible();
+  const input = row.locator('[data-testid="dpb-datetime-input"]');
+  const initialDraft = await input.inputValue();
+  const initialCal = await page.locator('[data-testid="dpb-cal-day"]').count();
+
+  // 视口被撑到超过一份内容（复现条件）时必须被收敛到不超过一份，
+  // 否则物理端铺不满出现空白带。
+  const readWheel = (id: string) =>
+    page.evaluate((testId) => {
+      const wheel = document.querySelector(
+        `[data-testid="${testId}"]`,
+      ) as HTMLElement;
+      const wr = wheel.getBoundingClientRect();
+      const items = Array.from(
+        wheel.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]"),
+      );
+      const visible = items.filter((it) => {
+        const r = it.getBoundingClientRect();
+        return r.bottom > wr.top + 0.5 && r.top < wr.bottom - 0.5;
+      });
+      const sorted = visible
+        .map((it) => it.getBoundingClientRect())
+        .sort((a, b) => a.top - b.top);
+      const gaps: number[] = [];
+      for (let i = 1; i < sorted.length; i += 1) {
+        gaps.push(sorted[i].top - sorted[i - 1].bottom);
+      }
+      return {
+        clientH: wheel.clientHeight,
+        scrollH: wheel.scrollHeight,
+        count: visible.length,
+        maxGap: gaps.length ? Math.max(...gaps) : 0,
+        firstTop: sorted.length ? sorted[0].top - wr.top : null,
+        lastBottom: sorted.length ? wr.bottom - sorted[sorted.length - 1].bottom : null,
+        texts: visible.map((it) => it.textContent),
+      };
+    }, id);
+
+  // 关爱缩放到大档（用户截图的形态）
+  await page.evaluate(() => {
+    const root = document.documentElement as HTMLElement;
+    root.style.setProperty("--pane-scale-factor", "1.4");
+    root.dataset.paneScaleActive = "true";
+  });
+  await page.waitForTimeout(250);
+
+  const hour = panelEl.locator('[data-testid="dpb-time-hour"]');
+  const minute = panelEl.locator('[data-testid="dpb-time-minute"]');
+
+  // 小时滚轮：慢滚到底 / 顶，视口始终被铺满（无空白带）
+  await hour.hover();
+  for (let i = 0; i < 60; i += 1) await page.mouse.wheel(0, 32);
+  await page.waitForTimeout(400);
+  const hourBottom = await readWheel("dpb-time-hour");
+  expect(hourBottom.maxGap).toBeLessThanOrEqual(1);
+  expect(hourBottom.firstTop!).toBeLessThanOrEqual(2);
+  expect(hourBottom.lastBottom!).toBeLessThanOrEqual(2);
+  await dpbRecord(page, "2514", "01-hour-bottom");
+
+  for (let i = 0; i < 80; i += 1) await page.mouse.wheel(0, -32);
+  await page.waitForTimeout(400);
+  const hourTop = await readWheel("dpb-time-hour");
+  expect(hourTop.maxGap).toBeLessThanOrEqual(1);
+  expect(hourTop.firstTop!).toBeLessThanOrEqual(2);
+  expect(hourTop.lastBottom!).toBeLessThanOrEqual(2);
+  await dpbRecord(page, "2514", "02-hour-top");
+
+  // 分钟滚轮：慢滚到底 / 顶
+  await minute.hover();
+  for (let i = 0; i < 80; i += 1) await page.mouse.wheel(0, 32);
+  await page.waitForTimeout(400);
+  const minuteBottom = await readWheel("dpb-time-minute");
+  expect(minuteBottom.maxGap).toBeLessThanOrEqual(1);
+  expect(minuteBottom.firstTop!).toBeLessThanOrEqual(2);
+  expect(minuteBottom.lastBottom!).toBeLessThanOrEqual(2);
+  await dpbRecord(page, "2514", "03-minute-bottom");
+
+  for (let i = 0; i < 100; i += 1) await page.mouse.wheel(0, -32);
+  await page.waitForTimeout(400);
+  const minuteTop = await readWheel("dpb-time-minute");
+  expect(minuteTop.maxGap).toBeLessThanOrEqual(1);
+  expect(minuteTop.firstTop!).toBeLessThanOrEqual(2);
+  expect(minuteTop.lastBottom!).toBeLessThanOrEqual(2);
+  await dpbRecord(page, "2514", "04-minute-top");
+
+  // 滚动时间滚轮不清空日历：格子数与选中日保持
+  expect(await page.locator('[data-testid="dpb-cal-day"]').count()).toBe(
+    initialCal,
+  );
+  expect(
+    await page.locator('[data-testid="dpb-cal-day"].dpb-dt-cell-sel').count(),
+  ).toBe(1);
+  // 草拟值仍是完整日期时间（日期段未被清掉）
+  expect(await input.inputValue()).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  expect((await input.inputValue()).slice(0, 10)).toBe(initialDraft.slice(0, 10));
+  await dpbRecord(page, "2514", "05-date-preserved");
+});
+
 test("#2294 双击多选 chip / 普通值区仍停留面板，不切成源码", async ({
   page,
 }) => {
