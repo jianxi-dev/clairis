@@ -680,6 +680,14 @@ export default function TabBar({
             ? null
             : { t: now, x: e.clientX, y: e.clientY };
           if (isSecondOfDoubleClick) return;
+          // 按下即禁选并捕获指针：与页签本体拖拽路径对齐（#2457）。
+          // 空白路径此前不置 data-tab-drag、不 preventDefault、不捕获指针，
+          // 阈值前的移动走浏览器原生拖选，会选中正文 / 文档属性面板文字。
+          // 捕获指针同时让手势稳定——拖过正文 iframe 时轨迹不中断。
+          e.preventDefault();
+          const el = e.currentTarget;
+          el.setPointerCapture?.(e.pointerId);
+          document.documentElement.dataset.tabDrag = "true";
           const startX = e.clientX;
           const startY = e.clientY;
           let started = false;
@@ -687,7 +695,17 @@ export default function TabBar({
             window.removeEventListener("pointermove", onMove);
             window.removeEventListener("pointerup", onUp);
             window.removeEventListener("pointercancel", onUp);
+            window.removeEventListener("lostpointercapture", onLost);
+            // 每条退出路径都要清禁选标记，否则面板文字被永久锁死。
+            delete document.documentElement.dataset.tabDrag;
+            if (el.hasPointerCapture?.(e.pointerId)) {
+              el.releasePointerCapture(e.pointerId);
+            }
           };
+          function onLost() {
+            // 捕获丢失（如系统手势接管）等同手势结束，清标记避免残留禁选。
+            cleanup();
+          }
           function onMove(ev: PointerEvent) {
             if (started) return;
             // 未超阈值视为点击，不拖窗（AGENTS.md 拖拽阈值约定）。
@@ -712,6 +730,7 @@ export default function TabBar({
           window.addEventListener("pointermove", onMove);
           window.addEventListener("pointerup", onUp);
           window.addEventListener("pointercancel", onUp);
+          window.addEventListener("lostpointercapture", onLost);
         }}
         className="tab-strip flex min-h-[26px] w-full min-w-0 items-center gap-8 select-none overflow-x-auto px-1"
         style={{
