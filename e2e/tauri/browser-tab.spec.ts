@@ -232,3 +232,25 @@ test("外部 scheme 确认条：确认后走系统打开、取消不触发", asy
     )
     .toBe(true);
 });
+
+test("下载完成事件 → 应用提示（BR-13）", async ({ page }) => {
+  await boot(page);
+  const tabId = await page.evaluate(() =>
+    (window as unknown as {
+      __biaoyue_store__: { getState: () => { activeTabId: string } };
+    }).__biaoyue_store__.getState().activeTabId,
+  );
+  await page.evaluate(([id]) => {
+    (
+      window as unknown as {
+        __mock_emit__: (event: string, payload: unknown) => void;
+      }
+    ).__mock_emit__("browser://download", {
+      url: "https://example.com/setup.zip",
+      path: "/Users/me/Downloads/setup.zip",
+      success: true,
+    });
+  }, [tabId]);
+  await expect(page.getByTestId("app-notice")).toContainText("下载完成");
+  await expect(page.getByTestId("app-notice")).toContainText("setup.zip");
+});
