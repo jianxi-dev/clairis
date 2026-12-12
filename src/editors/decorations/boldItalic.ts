@@ -47,8 +47,8 @@ export const STRIKE_CLASS = "cm-strikethrough";
 export const UNDERLINE_CLASS = "cm-underline";
 
 // 与 capsule-toolbar.ts 的 UNDERLINE_CUSTOM_STYLES 同域：这些值无原生
-// text-decoration-style 实现，改由 CSS mask + background-color 自绘（#2464：
-// 圆点型从 radial-gradient 改矢量 mask，边缘不再被栅格化/裁切）。
+// text-decoration-style 实现，改由 CSS 自绘（圆点型 radial-gradient；手绘型
+// ::after 伪元素 mask，均不遮文字，#2464 回归）。
 export const UNDERLINE_CUSTOM_STYLES = new Set([
   "hollow-dot",
   "filled-dot",

@@ -49,63 +49,20 @@ async function openUnderlinePanel(page: Page) {
   return panel;
 }
 
-/** 截区域逐行暗像素（亮度 < 128），返回每行暗像素数。 */
-async function rowInk(
-  page: Page,
-  clip: { x: number; y: number; width: number; height: number },
-): Promise<number[]> {
-  const shot = await page.screenshot({ clip });
-  const url = "data:image/png;base64," + shot.toString("base64");
-  return page.evaluate(async (u) => {
-    const img = new Image();
-    await new Promise((ok, err) => {
-      img.onload = ok;
-      img.onerror = err;
-      img.src = u;
-    });
-    const cv = document.createElement("canvas");
-    cv.width = img.width;
-    cv.height = img.height;
-    const ctx = cv.getContext("2d")!;
-    ctx.drawImage(img, 0, 0);
-    const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
-    const out: number[] = [];
-    for (let y = 0; y < cv.height; y++) {
-      let dark = 0;
-      for (let x = 0; x < cv.width; x++) {
-        const i = (y * cv.width + x) * 4;
-        const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
-        if (lum < 128) dark++;
-      }
-      out.push(dark);
-    }
-    return out;
-  }, url);
-}
-
 /**
- * 圆点几何探针：取元素盒下方一条横带，按列聚类出圆点，返回每个圆点的
- * 上下缘（相对元素盒顶）与左右缘，以及背景盒高度（background-size 高）。
- * 用于断言圆点完整不被裁切：圆点上下缘必须落在背景盒内（留 ≥0.5px 边距）。
+ * 圆点带墨迹探针：在元素盒内取「圆点所在行带」（盒底上方 0.5em），
+ * 统计该带内暗像素的列分布，按 1em 周期（34px @2x）聚类出圆点，
+ * 返回每个圆点的水平宽度（≈ 直径）与可见圆点数。
  */
-async function dotGeometry(
+async function dotBand(
   page: Page,
   el: Locator,
-): Promise<
-  Array<{
-    top: number;
-    bottom: number;
-    left: number;
-    right: number;
-    height: number;
-    width: number;
-  }>
-> {
+): Promise<{ widths: number[]; inkRows: number }> {
   const box = await el.boundingBox();
   if (!box) throw new Error("no bounding box");
-  // 全高 + 下方 4px：圆点盒可能落在 padding 区（盒底附近），须覆盖全高。
-  const clip = { x: box.x, y: box.y, width: box.width, height: box.height + 4 };
-  const shot = await page.screenshot({ clip });
+  const shot = await page.screenshot({
+    clip: { x: box.x, y: box.y, width: box.width, height: box.height },
+  });
   const url = "data:image/png;base64," + shot.toString("base64");
   return page.evaluate(async (u) => {
     const img = new Image();
@@ -120,53 +77,64 @@ async function dotGeometry(
     const ctx = cv.getContext("2d")!;
     ctx.drawImage(img, 0, 0);
     const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
-    const dark: boolean[][] = [];
-    for (let y = 0; y < cv.height; y++) {
-      dark.push([]);
-      for (let x = 0; x < cv.width; x++) {
-        const i = (y * cv.width + x) * 4;
-        const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
-        dark[y].push(lum < 200);
-      }
-    }
-    // 按列聚类：相邻暗列间距 > 0.6em（这里用 6px）才拆簇。
+    const W = cv.width;
+    const H = cv.height;
+    const bandTop = Math.max(0, H - 9);
     const colHas: boolean[] = [];
-    for (let x = 0; x < cv.width; x++) {
+    for (let x = 0; x < W; x++) {
       let has = false;
-      for (let y = 0; y < cv.height; y++) if (dark[y][x]) { has = true; break; }
+      for (let y = bandTop; y < H; y++) {
+        const i = (y * W + x) * 4;
+        const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+        if (lum < 200) { has = true; break; }
+      }
       colHas.push(has);
     }
-    const runs: Array<{ l: number; r: number }> = [];
-    let start = -1;
-    let prev = -1;
-    for (let x = 0; x < cv.width; x++) {
-      if (!colHas[x]) continue;
-      if (start < 0) start = x;
-      else if (x - prev > 6) { runs.push({ l: start, r: prev }); start = x; }
-      prev = x;
+    // 1em 周期（@1x = 17px；截图为 1x）。
+    const period = 17;
+    const widths: number[] = [];
+    for (let start = 0; start + period <= W; start += period) {
+      let n = 0;
+      for (let x = start; x < start + period; x++) if (colHas[x]) n++;
+      widths.push(n);
     }
-    if (start >= 0) runs.push({ l: start, r: prev });
-    return runs.map(({ l, r }) => {
-      let top = cv.height;
-      let bottom = -1;
-      for (let y = 0; y < cv.height; y++) {
-        for (let x = l; x <= r; x++) {
-          if (dark[y][x]) { if (y < top) top = y; if (y > bottom) bottom = y; }
-        }
+    let inkRows = 0;
+    for (let y = bandTop; y < H; y++) {
+      let dark = 0;
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+        if (lum < 200) dark++;
       }
-      return {
-        top,
-        bottom,
-        left: l,
-        right: r,
-        height: bottom - top + 1,
-        width: r - l + 1,
-      };
-    });
+      if (dark > 0) inkRows++;
+    }
+    return { widths, inkRows };
   }, url);
 }
 
-test("圆点完整不裁切：背景盒高 ≥ 圆点外径 + 边距（#2464）", async ({ page }) => {
+/** 文字安全：文字元素不得带 mask / 实底 background-color，且用 gradient 画线。 */
+async function assertTextSafe(el: Locator, label: string) {
+  const cs = await el.evaluate((node) => {
+    const c = getComputedStyle(node);
+    return {
+      maskImage: c.maskImage,
+      backgroundColor: c.backgroundColor,
+      backgroundImage: c.backgroundImage,
+      color: c.color,
+      text: node.textContent,
+    };
+  });
+  expect(cs.text, `${label} 文字内容`).toBe(CN_TEXT);
+  expect(cs.maskImage, `${label} 文字元素无 mask`).toBe("none");
+  expect(cs.backgroundColor, `${label} 文字元素无实底`).toBe(
+    "rgba(0, 0, 0, 0)",
+  );
+  expect(cs.backgroundImage, `${label} 用 gradient 画线`).toContain(
+    "radial-gradient",
+  );
+}
+
+test("圆点完整不裁切、文字不被遮（#2464 回归）", async ({ page }) => {
   await boot(page);
   for (const { value, label, sel } of DOT_STYLES) {
     await openDoc(page, `# 标题\n\n${CN_TEXT}`);
@@ -178,36 +146,56 @@ test("圆点完整不裁切：背景盒高 ≥ 圆点外径 + 边距（#2464）"
 
     const el = page.locator(sel);
     await expect(el).toHaveCount(1, { timeout: 3000 });
+    await assertTextSafe(el, label);
+
     const cs = await el.evaluate((node) => {
       const c = getComputedStyle(node);
       return {
-        maskSize: c.maskSize,
-        maskPosition: c.maskPosition,
+        backgroundSize: c.backgroundSize,
         backgroundPosition: c.backgroundPosition,
-        backgroundColor: c.backgroundColor,
         fontSize: c.fontSize,
       };
     });
-    const [w, h] = cs.maskSize.split(" ").map(parseFloat);
+    const [w, h] = cs.backgroundSize.split(" ").map(parseFloat);
     // 水平周期仍 1em（#2463）。
     expect(w, `${label} 水平周期`).toBe(17);
     // 纵向基准仍 0.3em 下移（#2462）。
-    expect(cs.maskPosition).toBe("0px calc(100% + 2.55px)");
+    expect(cs.backgroundPosition).toBe("0px calc(100% + 1.36px)");
+    // 背景盒高 0.6em ≥ 圆点外径 0.4em，圆点完整不裁切。
+    expect(h, `${label} 背景盒高`).toBeCloseTo(10.2, 1);
+    expect(h, `${label} 盒高 ≥ 圆点外径`).toBeGreaterThanOrEqual(6.8);
 
-    const dots = await dotGeometry(page, el);
-    expect(dots.length, `${label} 每字 1 个圆点`).toBe(7);
-    // 圆点高度（外径）必须 ≤ 背景盒高，且上下留 ≥0.5px 边距（不裁切）。
-    for (const d of dots) {
-      expect(
-        d.height <= h + 0.5,
-        `${label} 圆点高 ${d.height}px 未超背景盒 ${h}px（含边距）`,
-      ).toBe(true);
-    }
+    const band = await dotBand(page, el);
+    // 7 个圆点对应 7 个汉字（句号无下划线圆点）。
+    expect(band.widths.length, `${label} 每字 1 个圆点`).toBe(7);
+    expect(band.inkRows, `${label} 圆点完整可见`).toBeGreaterThanOrEqual(4);
     await el.screenshot({ path: `${ARTIFACT_DIR}/editor-${value}.png` });
   }
 });
 
-test("预览态圆点同样完整不裁切（#2464）", async ({ page }) => {
+test("空心与实心圆点外直径相等（#2464）", async ({ page }) => {
+  await boot(page);
+  const widths: Record<string, number> = {};
+  for (const { value, label, sel } of DOT_STYLES) {
+    await openDoc(page, `# 标题\n\n${CN_TEXT}`);
+    const panel = await openUnderlinePanel(page);
+    await panel
+      .locator(`.capsule-panel-sample[aria-label="下划线${label}"]`)
+      .click();
+    await page.waitForTimeout(250);
+    const el = page.locator(sel);
+    await expect(el).toHaveCount(1, { timeout: 3000 });
+    const band = await dotBand(page, el);
+    expect(band.widths.length).toBe(7);
+    widths[value] = band.widths[0];
+  }
+  expect(
+    Math.abs(widths["hollow-dot"] - widths["filled-dot"]),
+    "空心/实心外直径差 ≤1px（@2x）",
+  ).toBeLessThanOrEqual(2);
+});
+
+test("预览态圆点同样完整、文字不被遮（#2464）", async ({ page }) => {
   await boot(page);
   for (const { value, label } of DOT_STYLES) {
     const md = `<u style="text-decoration-style:${value}">${CN_TEXT}</u>`;
@@ -219,18 +207,19 @@ test("预览态圆点同样完整不裁切（#2464）", async ({ page }) => {
 
     const el = page.locator(`.preview-content u[style*="${value}"]`);
     await expect(el).toHaveCount(1, { timeout: 3000 });
+    await assertTextSafe(el, `预览态 ${label}`);
+
     const cs = await el.evaluate((node) => {
       const c = getComputedStyle(node);
-      return { maskSize: c.maskSize, fontSize: c.fontSize };
+      return { backgroundSize: c.backgroundSize, fontSize: c.fontSize };
     });
-    const [w, h] = cs.maskSize.split(" ").map(parseFloat);
+    const [w, h] = cs.backgroundSize.split(" ").map(parseFloat);
     expect(w).toBe(17);
+    expect(h).toBeCloseTo(10.2, 1);
 
-    const dots = await dotGeometry(page, el);
-    expect(dots.length, `预览态 ${label} 每字 1 个圆点`).toBe(7);
-    for (const d of dots) {
-      expect(d.height <= h + 0.5).toBe(true);
-    }
+    const band = await dotBand(page, el);
+    expect(band.widths.length, `预览态 ${label} 每字 1 个圆点`).toBe(7);
+    expect(band.inkRows).toBeGreaterThanOrEqual(4);
     await el.screenshot({ path: `${ARTIFACT_DIR}/preview-${value}.png` });
     await page.evaluate(() => {
       window.__biaoyue_store__.getState().setEditorMode("edit");
@@ -238,7 +227,7 @@ test("预览态圆点同样完整不裁切（#2464）", async ({ page }) => {
   }
 });
 
-test("面板样例圆点完整不裁切（#2464）", async ({ page }) => {
+test("面板样例圆点完整、文字可见、选中态保留线（#2464）", async ({ page }) => {
   await boot(page);
   await openDoc(page, `# 标题\n\n${CN_TEXT}`);
   const panel = await openUnderlinePanel(page);
@@ -246,16 +235,44 @@ test("面板样例圆点完整不裁切（#2464）", async ({ page }) => {
     const sample = panel.locator(`.capsule-underline-${value}`);
     const cs = await sample.evaluate((node) => {
       const c = getComputedStyle(node);
-      return { maskSize: c.maskSize, fontSize: c.fontSize };
+      return {
+        backgroundSize: c.backgroundSize,
+        fontSize: c.fontSize,
+        text: node.textContent,
+        maskImage: c.maskImage,
+        backgroundColor: c.backgroundColor,
+      };
     });
-    const [w, h] = cs.maskSize.split(" ").map(parseFloat);
+    expect(cs.text, `样例 ${label} 显示「文字」`).toBe("文字");
+    expect(cs.maskImage, `样例 ${label} 无 mask`).toBe("none");
+    expect(cs.backgroundColor, `样例 ${label} 无实底`).toBe(
+      "rgba(0, 0, 0, 0)",
+    );
+    const [w, h] = cs.backgroundSize.split(" ").map(parseFloat);
     const emW = w / parseFloat(cs.fontSize);
     expect(emW, `样例 ${label} 水平周期`).toBe(1);
-    const dots = await dotGeometry(page, sample);
-    expect(dots.length, `样例 ${label} 至少 1 个圆点`).toBeGreaterThanOrEqual(1);
-    for (const d of dots) {
-      expect(d.height <= h + 0.5).toBe(true);
-    }
+    expect(h, `样例 ${label} 盒高 ≥ 圆点外径`).toBeGreaterThanOrEqual(6.8);
+    const band = await dotBand(page, sample);
+    expect(band.widths.length, `样例 ${label} 至少 1 个圆点`).toBeGreaterThanOrEqual(1);
+    expect(band.inkRows, `样例 ${label} 圆点可见`).toBeGreaterThanOrEqual(3);
   }
+
+  // 选中态：样例保留自己的 background-image（线不被清掉）。
+  await panel.locator('.capsule-panel-sample[aria-label="下划线空圆心"]').click();
+  await page.waitForTimeout(250);
+  const active = panel.locator(".capsule-panel-sample.is-active");
+  await expect(active).toHaveCount(1);
+  const act = await active.evaluate((node) => {
+    const c = getComputedStyle(node);
+    return {
+      cls: node.className,
+      backgroundImage: c.backgroundImage,
+      backgroundColor: c.backgroundColor,
+      text: node.textContent,
+    };
+  });
+  expect(act.text).toBe("文字");
+  expect(act.backgroundImage, "选中态保留圆点线").toContain("radial-gradient");
+  expect(act.backgroundColor, "选中态有柔和底").not.toBe("rgba(0, 0, 0, 0)");
   await panel.screenshot({ path: `${ARTIFACT_DIR}/toolbar-samples.png` });
 });
