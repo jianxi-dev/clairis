@@ -161,6 +161,15 @@ function generateId(): string {
 /** 浏览器页签默认起始页（Rust 侧同协议白名单）。 */
 export const DEFAULT_BROWSER_URL = "https://www.bing.com";
 
+/** 浏览器页签初始标题：URL 域名（解析失败退回「浏览器」）。 */
+function browserTabTitle(url: string): string {
+  try {
+    return new URL(url).hostname || "浏览器";
+  } catch {
+    return "浏览器";
+  }
+}
+
 /**
  * 新 leaf id。统一走 paneTree 的全局唯一生成器：模块级计数器重启后会与
  * 持久化布局里的 `pane-N` 撞车，造成 `findLeaf` / `data-pane-id` / React key
@@ -1077,7 +1086,9 @@ export const useStore = create<AppStore>((set, get) => ({
   newBrowserTab: (url = DEFAULT_BROWSER_URL) => {
     const state = get();
     const id = generateId();
-    const title = "浏览器";
+    // 初始标题取 URL 域名：重启恢复的非激活页签在子 webview 加载出
+    // title 事件前不再显示笼统的「浏览器」（用户可一眼认出页签）。
+    const title = browserTabTitle(url);
     const tab: Tab = {
       id,
       title,
