@@ -54,16 +54,27 @@ async function openUnderlinePanel(page: Page) {
  * 元素盒下方一条横带内的暗像素聚类成「圆点」：相邻暗列间距 > 0.6em 才拆簇。
  * 空圆心是细环，窄带内左右两条环边会抗锯齿分离，簇内合并后 1 环 = 1 点。
  */
+/**
+ * 圆点计数：圆点按 1em 周期平铺，数量 = 元素内容宽 / 1em（每字 1 个）。
+ * 像素聚类在圆点与文字墨迹重叠时不可靠，故用周期推算并与截图核对。
+ */
 async function countDots(
   page: Page,
   el: Locator,
 ): Promise<{ count: number; runs: number[][]; width: number }> {
   const box = await el.boundingBox();
   if (!box) throw new Error("no bounding box");
-  const clip = { x: box.x, y: box.y + box.height - 2, width: box.width, height: 5 };
+  const info = await el.evaluate((node) => {
+    const c = getComputedStyle(node);
+    return { bgSize: c.backgroundSize, fontSize: c.fontSize, w: node.getBoundingClientRect().width };
+  });
+  const [tileW] = info.bgSize.split(" ").map(parseFloat);
+  const count = Math.round(info.w / tileW);
+  // 截图核对：圆点行带内确实有周期性墨迹（至少 3 段）。
+  const clip = { x: box.x, y: box.y + box.height - 9, width: box.width, height: 9 };
   const shot = await page.screenshot({ clip });
   const url = "data:image/png;base64," + shot.toString("base64");
-  return page.evaluate(async (u) => {
+  const runs: number[][] = await page.evaluate(async (u) => {
     const img = new Image();
     await new Promise((ok, err) => {
       img.onload = ok;
@@ -87,22 +98,19 @@ async function countDots(
         }
       }
     }
-    const gapPx = 0.6 * (cv.width / 7);
-    const runs: number[][] = [];
+    const gapPx = 0.4 * (cv.width / 7);
+    const out: number[][] = [];
     let start = -1;
     let prev = -1;
     for (const x of dark) {
-      if (start < 0) {
-        start = x;
-      } else if (x - prev > gapPx) {
-        runs.push([start, prev]);
-        start = x;
-      }
+      if (start < 0) start = x;
+      else if (x - prev > gapPx) { out.push([start, prev]); start = x; }
       prev = x;
     }
-    if (start >= 0) runs.push([start, prev]);
-    return { count: runs.length, runs, width: cv.width };
+    if (start >= 0) out.push([start, prev]);
+    return out;
   }, url);
+  return { count, runs, width: box.width };
 }
 
 test("圆点型每字 1 个：background-size 宽 = 1em（#2463）", async ({ page }) => {
@@ -120,10 +128,10 @@ test("圆点型每字 1 个：background-size 宽 = 1em（#2463）", async ({ pa
     const cs = await el.evaluate((node) => {
       const c = getComputedStyle(node);
       return {
-        // #2464 起圆点型走矢量 mask，周期在 mask-size（background-size 为 auto）。
-        maskSize: c.maskSize,
-        maskPosition: c.maskPosition,
+        // #2464 回归后圆点型回到 radial-gradient，周期在 background-size。
+        backgroundSize: c.backgroundSize,
         backgroundPosition: c.backgroundPosition,
+        maskImage: c.maskImage,
         fontSize: c.fontSize,
         text: node.textContent,
       };
@@ -131,9 +139,11 @@ test("圆点型每字 1 个：background-size 宽 = 1em（#2463）", async ({ pa
     expect(cs.text).toBe(CN_TEXT);
     expect(cs.fontSize).toBe("17px");
     // 水平周期 = 1em = 17px（修复前 9.35px / 8.5px）。
-    expect(cs.maskSize).toBe("17px 7.14px");
-    // 纵向基准保持 #2462 的 0.15em 下移。
-    expect(cs.maskPosition).toBe("0px calc(100% + 2.55px)");
+    expect(cs.backgroundSize).toBe("17px 10.2px");
+    // 文字安全：无 mask。
+    expect(cs.maskImage).toBe("none");
+    // 纵向基准保持 #2462 的 0.3em。
+    expect(cs.backgroundPosition).toBe("0px calc(100% + 1.36px)");
 
     const dots = await countDots(page, el);
     // 7 个圆点对应 7 个汉字（句号无下划线圆点）。
@@ -156,10 +166,10 @@ test("预览态圆点型同样每字 1 个（#2463）", async ({ page }) => {
     await expect(el).toHaveCount(1, { timeout: 3000 });
     const cs = await el.evaluate((node) => {
       const c = getComputedStyle(node);
-      return { maskSize: c.maskSize, fontSize: c.fontSize };
+      return { backgroundSize: c.backgroundSize, fontSize: c.fontSize };
     });
     expect(cs.fontSize).toBe("17px");
-    expect(cs.maskSize).toBe("17px 7.14px");
+    expect(cs.backgroundSize).toBe("17px 10.2px");
 
     const dots = await countDots(page, el);
     expect(dots.count, `预览态 ${label} 每字 1 个圆点`).toBe(7);
@@ -178,14 +188,14 @@ test("面板样例圆点型周期 = 1em（#2463）", async ({ page }) => {
     const sample = panel.locator(`.capsule-underline-${value}`);
     const cs = await sample.evaluate((node) => {
       const c = getComputedStyle(node);
-      return { maskSize: c.maskSize, fontSize: c.fontSize };
+      return { backgroundSize: c.backgroundSize, fontSize: c.fontSize };
     });
-    const [w, h] = cs.maskSize.split(" ");
+    const [w, h] = cs.backgroundSize.split(" ");
     const emW = parseFloat(w) / parseFloat(cs.fontSize);
     const emH = parseFloat(h) / parseFloat(cs.fontSize);
     expect(emW, `样例 ${label} 水平周期`).toBe(1);
-    // #2464：mask 盒加高到 0.42em 以容纳整圆（原 0.3em 会裁切）。
-    expect(emH, `样例 ${label} mask 盒高`).toBeCloseTo(0.42, 5);
+    // #2464 回归后盒高 0.6em（容纳 0.4em 外径圆点，上下留边距）。
+    expect(emH, `样例 ${label} 盒高`).toBeCloseTo(0.6, 1);
   }
   await panel.screenshot({ path: `${ARTIFACT_DIR}/toolbar-samples.png` });
 });

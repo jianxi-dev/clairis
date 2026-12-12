@@ -69,10 +69,13 @@ test("自绘四线型跟随所选线色（编辑态，#2461）", async ({ page }
     await expect(el).toHaveCount(1, { timeout: 3000 });
     const cs = await el.evaluate((node) => {
       const c = getComputedStyle(node);
+      const after = getComputedStyle(node, "::after");
       return {
         backgroundImage: c.backgroundImage,
         backgroundColor: c.backgroundColor,
         maskImage: c.maskImage,
+        afterBackgroundColor: after.backgroundColor,
+        afterMaskImage: after.maskImage,
         color: c.color,
         textDecorationColor: c.textDecorationColor,
       };
@@ -81,8 +84,12 @@ test("自绘四线型跟随所选线色（编辑态，#2461）", async ({ page }
     expect(cs.color).toBe("rgb(36, 38, 43)");
     // 线色是所选红。
     expect(cs.textDecorationColor).toBe(RED_RGB);
-    // 自绘取色：圆点型在 background-image，手绘型在 background-color + mask。
-    const painted = `${cs.backgroundImage} ${cs.backgroundColor} ${cs.maskImage}`;
+    // 文字安全：文字元素本身无 mask、无实底。
+    expect(cs.maskImage).toBe("none");
+    expect(cs.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    // 自绘取色：圆点型在 background-image（gradient 解析 var(--u-color)），
+    // 手绘型在 ::after 的 background-color。
+    const painted = `${cs.backgroundImage} ${cs.afterBackgroundColor}`;
     expect(painted).toContain(RED_RGB);
 
     await el.screenshot({ path: `${ARTIFACT_DIR}/editor-${style}.png` });
@@ -105,17 +112,21 @@ test("自绘四线型跟随所选线色（预览态，#2461）", async ({ page }
     await expect(el).toHaveAttribute("style", /--u-color:#f0000e/);
     const cs = await el.evaluate((node) => {
       const c = getComputedStyle(node);
+      const after = getComputedStyle(node, "::after");
       return {
         backgroundImage: c.backgroundImage,
         backgroundColor: c.backgroundColor,
         maskImage: c.maskImage,
+        afterBackgroundColor: after.backgroundColor,
         color: c.color,
         textDecorationColor: c.textDecorationColor,
       };
     });
     expect(cs.color).toBe("rgb(36, 38, 43)");
     expect(cs.textDecorationColor).toBe(RED_RGB);
-    const painted = `${cs.backgroundImage} ${cs.backgroundColor} ${cs.maskImage}`;
+    expect(cs.maskImage).toBe("none");
+    expect(cs.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    const painted = `${cs.backgroundImage} ${cs.afterBackgroundColor}`;
     expect(painted).toContain(RED_RGB);
 
     await el.screenshot({ path: `${ARTIFACT_DIR}/preview-${style}.png` });
@@ -134,16 +145,20 @@ test("面板样例跟随所选线色（#2461）", async ({ page }) => {
     const sample = panel.locator(`.capsule-underline-${style}`);
     const cs = await sample.evaluate((node) => {
       const c = getComputedStyle(node);
+      const after = getComputedStyle(node, "::after");
       return {
         backgroundImage: c.backgroundImage,
         backgroundColor: c.backgroundColor,
         maskImage: c.maskImage,
+        afterBackgroundColor: after.backgroundColor,
         textDecorationColor: c.textDecorationColor,
       };
     });
     expect(cs.textDecorationColor).toBe(RED_RGB);
+    expect(cs.maskImage).toBe("none");
+    expect(cs.backgroundColor).toBe("rgba(0, 0, 0, 0)");
     expect(
-      `${cs.backgroundImage} ${cs.backgroundColor} ${cs.maskImage}`,
+      `${cs.backgroundImage} ${cs.afterBackgroundColor}`,
     ).toContain(RED_RGB);
   }
   await panel.screenshot({ path: `${ARTIFACT_DIR}/toolbar-samples.png` });

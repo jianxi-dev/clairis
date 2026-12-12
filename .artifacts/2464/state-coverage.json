@@ -1,0 +1,50 @@
+{
+  "deviceScaleFactor": 2,
+  "states": [
+    {
+      "state": "edit-hollow",
+      "screenshot": "editor-hollow-dot.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "edit-filled",
+      "screenshot": "editor-filled-dot.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "edit-pencil",
+      "screenshot": "edit-pencil.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "edit-marker",
+      "screenshot": "edit-marker.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "preview-hollow",
+      "screenshot": "preview-hollow-dot.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "preview-filled",
+      "screenshot": "preview-filled-dot.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "preview-pencil",
+      "screenshot": "preview-pencil.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "preview-marker",
+      "screenshot": "preview-marker.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "panel-selected",
+      "screenshot": "toolbar-samples.png",
+      "assertion": "passed"
+    }
+  ]
+}

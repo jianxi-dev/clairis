@@ -405,83 +405,95 @@ body {
    取色用 var(--u-color, currentColor)：面板把所选线色写进 --u-color（#2461），
    没写时回落 currentColor。不能用 text-decoration-color 取色——currentColor
    在 background-image 里只跟随元素 color，不跟随 text-decoration-color。
-   手绘型（铅笔/马克笔）与圆点型都走 mask：data-URI SVG 是外部资源，var() 与
-   currentColor 都不在其中解析（实测渲染成黑），只有 mask + background-color 能让
-   笔触跟随 --u-color。圆点型曾用 radial-gradient（#2366），但渐变被栅格化进
-   background-size 的 0.3em 高盒后 repeat-x，圆缘被像素化（弧线粗糙），且圆点
-   外径（0.21em）贴/超出盒上下缘被裁切（#2464）。改矢量 mask 后边缘由 SVG
-   几何直接抗锯齿，不再依赖栅格分辨率；mask 盒加高到 0.42em（圆心仍在盒中心），
-   圆点上下留 ≥0.03em 边距，不再裁切。
+   文字安全（#2464 回归）：圆点型是普通 radial-gradient，var() 正常解析，
+   只画线、不遮字。手绘型不能把 mask 放在文字元素上——mask 会连同文字一起
+   遮住（实测文字被裁成实心块/不可见）。改画在 ::after 伪元素：实底
+   background-color + SVG mask，只遮伪元素自己，文字元素保持干净。
    纵向基准（#2462）：原生 .cm-underline 用 text-underline-offset: 0.3em，
-   自绘型曾只垫 padding-bottom: 0.15em，画在基线下方 2.55px 处，比原生高。
-   现保持 padding-bottom: 0.15em（不动行盒高度），把背景整体再下移 0.15em
+   自绘型垫 padding-bottom: 0.15em（不动行盒高度），把背景整体再下移 0.15em
    （background-position: 0 calc(100% + 0.15em)），使线顶与原生 0.3em 基准
-   对齐（1px 内）。圆点 mask 盒高 0.42em、圆心在盒中心（0.21em），下移后
-   圆心落在盒底上方 0.21em，与渐变时代圆心位置一致，故 8 线型纵向对齐不变。 */
+   对齐（1px 内）。 */
 .cm-underline-hollow-dot,
 .cm-underline-filled-dot,
 .cm-underline-sketch-pencil,
 .cm-underline-sketch-marker {
   text-decoration: none;
-  background-repeat: repeat-x;
-  background-position: 0 calc(100% + 0.15em);
   padding-bottom: 0.15em;
 }
 
-/* 圆点型（#2464）：矢量 mask + background-color。
-   mask 盒 1em × 0.42em（圆心在盒中心 0.21em），repeat-x 后每字 1 个圆点。
-   SVG 用 100×42 视盒，圆心 (50,21)；空心环外径 21 / 内径 15（描边 6），
-   实心圆半径 17。mask 用 alpha：白=显色，黑=透明。
-   几何：mask-origin: content-box + mask-position: calc(100% + 0.15em) 使
-   mask 盒底落在 padding 盒底（= 内容盒底 + 0.15em），圆点下缘与渐变时代一致
-   （线底不变，#2462 对齐不变）；圆心相应在内容盒底上方 0.06em（上移 1px），
-   圆点完整落在元素内不被裁切。 */
+/* 圆点型（#2464 回归后）：radial-gradient 直接画圆，文字元素无 mask、无实底。
+   空心环外半径 0.2em、环宽 0.06em（内半径 0.14em）；实心圆半径 0.2em——
+   两者外直径同为 0.4em，视觉等径。背景盒 1em × 0.6em，圆在盒内居中，
+   repeat-x 后每字 1 圆点；盒高 0.6em 给圆上下各留 0.1em 边距，不再裁切。
+   下移后圆底下缘落在内容盒底下方 0.15em（= 原生线底，#2462 对齐不变）。 */
 .cm-underline-hollow-dot,
 .cm-underline-filled-dot {
-  background-color: var(--u-color, currentColor);
-  background-repeat: no-repeat;
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-origin: content-box;
-  mask-origin: content-box;
-  -webkit-mask-position: 0 calc(100% + 0.15em);
-  mask-position: 0 calc(100% + 0.15em);
-  -webkit-mask-size: 1em 0.42em;
-  mask-size: 1em 0.42em;
-}
-
-.cm-underline-hollow-dot {
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='18' fill='none' stroke='white' stroke-width='6'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='18' fill='none' stroke='white' stroke-width='6'/%3E%3C/svg%3E");
+  background-image: radial-gradient(
+    circle at center,
+    transparent 0.14em,
+    var(--u-color, currentColor) 0.15em,
+    var(--u-color, currentColor) 0.2em,
+    transparent 0.21em
+  );
+  background-repeat: repeat-x;
+  background-position: 0 calc(100% + 0.08em);
+  background-size: 1em 0.6em;
 }
 
 .cm-underline-filled-dot {
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='17' fill='white'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='17' fill='white'/%3E%3C/svg%3E");
+  background-image: radial-gradient(
+    circle at center,
+    var(--u-color, currentColor) 0.19em,
+    var(--u-color, currentColor) 0.2em,
+    transparent 0.21em
+  );
 }
 
+/* 手绘型（铅笔/马克笔）：画在 ::after 伪元素上，文字元素不参与 mask。
+   ::after 实底 background-color 取 --u-color，SVG mask 只遮伪元素自身的笔触；
+   content 为空、绝对定位在文字下方，不占布局、不影响行盒。
+   伪元素高 = mask 盒高（0.4em / 0.5em），顶边落在内容盒底（= 元素盒底 - 0.15em
+   padding），使线底与圆点型一致（内容盒底下方 0.15em，#2462 对齐不变）。 */
 .cm-underline-sketch-pencil,
 .cm-underline-sketch-marker {
-  background-color: var(--u-color, currentColor);
-  background-repeat: no-repeat;
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-position: 0 calc(100% + 0.15em);
-  mask-position: 0 calc(100% + 0.15em);
+  position: relative;
 }
 
-.cm-underline-sketch-pencil {
+.cm-underline-sketch-pencil::after,
+.cm-underline-sketch-marker::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% - 0.315em);
+  height: 0.4em;
+  background-color: var(--u-color, currentColor);
+  background-repeat: repeat-x;
+  pointer-events: none;
+}
+
+.cm-underline-sketch-pencil::after {
   -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
   -webkit-mask-size: 1.2em 0.4em;
   mask-size: 1.2em 0.4em;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
 }
 
-.cm-underline-sketch-marker {
+.cm-underline-sketch-marker::after {
+  top: calc(100% - 0.43em);
+  height: 0.5em;
   -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
   -webkit-mask-size: 1.2em 0.5em;
   mask-size: 1.2em 0.5em;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
 }
 
 /* 编辑态块对齐（#6）：围栏隐藏后按对齐值渲染正文行。
@@ -5549,75 +5561,94 @@ body.cm-table-bar-dragging * {
 }
 
 .capsule-panel-sample:hover {
-  background: var(--app-sunken);
+  background-color: var(--app-sunken);
 }
 
-/* 选中态：当前选区已应用的线型 / 线色，给点击即时反馈（2026-12-07 反馈③）。 */
+/* 选中态：当前选区已应用的线型 / 线色，给点击即时反馈（2026-12-07 反馈③）。
+   只用 background-color（不用 background 简写）：简写会把样例的
+   background-image（自绘线）一起清成 none，选中后线消失（#2464 回归）。 */
 .capsule-panel-sample.is-active {
   border-color: var(--app-accent);
-  background: var(--app-accent-soft);
+  background-color: var(--app-accent-soft);
   color: var(--app-accent);
 }
 
-/* 自绘线型样例（#2366）：与正文 .cm-underline-* 同配方（含 mask 手绘型），
-   让面板预览与实际应用同貌。线色由 capsule-toolbar 写在 --u-color 上（#2461）。 */
+/* 自绘线型样例（#2366）：与正文 .cm-underline-* 同配方（圆点 gradient /
+   手绘 ::after），让面板预览与实际应用同貌。线色由 capsule-toolbar 写在
+   --u-color 上（#2461）。 */
 .capsule-underline-hollow-dot,
 .capsule-underline-filled-dot,
 .capsule-underline-sketch-pencil,
 .capsule-underline-sketch-marker {
   text-decoration: none;
-  background-repeat: repeat-x;
-  background-position: 0 calc(100% + 0.15em);
   padding-bottom: 0.15em;
 }
 
-/* 圆点样例与正文同配方：矢量 mask + background-color（#2464），几何逐字一致。 */
+/* 圆点样例与正文同配方：radial-gradient，文字元素无 mask（#2464 回归）。 */
 .capsule-underline-hollow-dot,
 .capsule-underline-filled-dot {
-  background-color: var(--u-color, currentColor);
-  background-repeat: no-repeat;
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-origin: content-box;
-  mask-origin: content-box;
-  -webkit-mask-position: 0 calc(100% + 0.15em);
-  mask-position: 0 calc(100% + 0.15em);
-  -webkit-mask-size: 1em 0.42em;
-  mask-size: 1em 0.42em;
-}
-
-.capsule-underline-hollow-dot {
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='18' fill='none' stroke='white' stroke-width='6'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='18' fill='none' stroke='white' stroke-width='6'/%3E%3C/svg%3E");
+  background-image: radial-gradient(
+    circle at center,
+    transparent 0.14em,
+    var(--u-color, currentColor) 0.15em,
+    var(--u-color, currentColor) 0.2em,
+    transparent 0.21em
+  );
+  background-repeat: repeat-x;
+  background-position: 0 calc(100% + 0.08em);
+  background-size: 1em 0.6em;
 }
 
 .capsule-underline-filled-dot {
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='17' fill='white'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='42' viewBox='0 0 100 42'%3E%3Ccircle cx='50' cy='21' r='17' fill='white'/%3E%3C/svg%3E");
+  background-image: radial-gradient(
+    circle at center,
+    var(--u-color, currentColor) 0.19em,
+    var(--u-color, currentColor) 0.2em,
+    transparent 0.21em
+  );
 }
 
+/* 手绘样例与正文同配方：画在 ::after 伪元素上，只遮伪元素自身。 */
 .capsule-underline-sketch-pencil,
 .capsule-underline-sketch-marker {
-  background-color: var(--u-color, currentColor);
-  background-repeat: no-repeat;
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-position: 0 calc(100% + 0.15em);
-  mask-position: 0 calc(100% + 0.15em);
+  position: relative;
 }
 
-.capsule-underline-sketch-pencil {
+.capsule-underline-sketch-pencil::after,
+.capsule-underline-sketch-marker::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% - 0.315em);
+  height: 0.4em;
+  background-color: var(--u-color, currentColor);
+  background-repeat: repeat-x;
+  pointer-events: none;
+}
+
+.capsule-underline-sketch-pencil::after {
   -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
   -webkit-mask-size: 1.2em 0.4em;
   mask-size: 1.2em 0.4em;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
 }
 
-.capsule-underline-sketch-marker {
+.capsule-underline-sketch-marker::after {
+  top: calc(100% - 0.43em);
+  height: 0.5em;
   -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
   -webkit-mask-size: 1.2em 0.5em;
   mask-size: 1.2em 0.5em;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
 }
 
 .capsule-swatch.is-active {

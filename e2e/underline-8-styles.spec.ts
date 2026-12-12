@@ -99,12 +99,14 @@ test("线型面板两排 4+4；顺序、写回与恢复默认", async ({ page })
     return {
       mask: cs.maskImage,
       bg: cs.backgroundImage,
+      bgColor: cs.backgroundColor,
       offset: parseFloat(cs.textUnderlineOffset),
     };
   });
-  // #2464：圆点型从 radial-gradient 改矢量 mask（边缘不再被栅格化/裁切）。
-  expect(m.mask).toContain("data:image/svg");
-  expect(m.bg).toBe("none");
+  // #2464 回归：圆点型回到 radial-gradient，文字元素无 mask、无实底。
+  expect(m.mask).toBe("none");
+  expect(m.bg).toContain("radial-gradient");
+  expect(m.bgColor).toBe("rgba(0, 0, 0, 0)");
   expect(m.offset).toBeGreaterThan(3);
 
   // 第二排末项写回：手绘马克笔。
