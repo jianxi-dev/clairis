@@ -1,3 +1,11 @@
+---
+title: "浏览器迁移后续批次研究方案（未实现功能）"
+type: design
+status: draft
+last_updated: 2026-12-12
+source_of_truth: historical
+---
+
 # 浏览器迁移后续批次研究方案（未实现功能）
 
 > 状态：**未定案探索**（design/explorations 定位：非实现依据；各批次启动前须走 OpenSpec 闭环）
