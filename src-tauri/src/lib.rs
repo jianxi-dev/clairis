@@ -341,6 +341,28 @@ pub fn run() {
                     })?;
             }
 
+            // ⌘Y 全局历史对话框：与 ⌘⌥T 同款机制——浏览器页签可见时带 ⌘ 的
+            // keydown 落在原生子 webview，主 webview 收不到，系统层接管转发
+            // （主窗口聚焦才转发，避免全局误触发）。
+            let open_browser_history = tauri_plugin_global_shortcut::Shortcut::new(
+                Some(Modifiers::META),
+                Code::KeyY,
+            );
+            app.global_shortcut()
+                .on_shortcut(open_browser_history, move |app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        let focused = app
+                            .get_window("main")
+                            .map(|w| w.is_focused().unwrap_or(false))
+                            .unwrap_or(false);
+                        #[cfg(debug_assertions)]
+                        eprintln!("[shortcut] browser-history focused={focused}");
+                        if focused {
+                            let _ = app.emit("open-browser-history", ());
+                        }
+                    }
+                })?;
+
             // ⌘⌥T 新建浏览器页签：带 ⌘ 的键走 AppKit performKeyEquivalent，
             // 标准键绑定 toggleToolbarShown: 在网页收到 keydown 前把它吞掉
             // （真机实测 2026-12-11：⌃⌥T 可达网页并正常触发，⌘⌥T 到不了）。

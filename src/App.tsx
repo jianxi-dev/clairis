@@ -709,6 +709,24 @@ function App() {
     };
   }, []);
 
+  // ⌘Y 由 Rust global_shortcut 聚焦时转发（浏览器页签可见时原生子 webview
+  // 挡住主 webview 的 keydown，同 ⌘⌥T 模式）。
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    listen("open-browser-history", () => {
+      setQuickOpenOpen(false);
+      setBrowserHistoryOpen(true);
+    })
+      .then((un) => {
+        unlisten = un;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
   // browser 页签被移除（closeTab/关格/重置）时销毁对应原生子 webview。
   // store 保持纯，不感知 IPC；这里对账 tabs 里还存在的 browser tabId。
   useEffect(() => {
