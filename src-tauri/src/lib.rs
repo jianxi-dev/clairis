@@ -292,6 +292,21 @@ pub fn run() {
                                     ns_window,
                                     setCollectionBehavior: behavior
                                 ];
+                                // Overlay 标题栏的交通灯按钮悬浮盖住搜索框，
+                                // 隐藏（关闭走 Esc/清空，拖动经标题栏保留）。
+                                for kind in [
+                                    cocoa::appkit::NSWindowButton::NSWindowCloseButton,
+                                    cocoa::appkit::NSWindowButton::NSWindowMiniaturizeButton,
+                                    cocoa::appkit::NSWindowButton::NSWindowZoomButton,
+                                ] {
+                                    let btn: id = objc::msg_send![
+                                        ns_window,
+                                        standardWindowButton: kind
+                                    ];
+                                    if !btn.is_null() {
+                                        let _: () = objc::msg_send![btn, setHidden: true];
+                                    }
+                                }
                             }
                         }
                     }
