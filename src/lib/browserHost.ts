@@ -175,6 +175,71 @@ export async function browserFind(
   }
 }
 
+/**
+ * 地址栏行内补全（BR-17，纯函数）：取全局历史中第一个以输入为大小写不敏感
+ * 前缀的 URL 作候选；输入与候选全等（补全长 = 0）或无匹配时返回 null。
+ */
+export function inlineCompletion(
+  input: string,
+  entries: readonly BrowserHistoryEntry[],
+): string | null {
+  const needle = input.trim().toLowerCase();
+  if (!needle) return null;
+  for (const entry of entries) {
+    const url = entry.url.toLowerCase();
+    if (url.startsWith(needle) && url !== needle) {
+      return entry.url;
+    }
+  }
+  return null;
+}
+
+/** URL 归一化（切页签比对用）：去尾部斜杠、小写、去前导空白。 */
+function normalizeUrlForTabMatch(url: string): string {
+  return url.trim().replace(/\/+$/, "").toLowerCase();
+}
+
+/**
+ * 已开页签切换提示（BR-17，纯函数）：输入归一化后与已开 browser 页签 URL
+ * 比对全等，命中返回该页签（取最先命中的）。input 空时不匹配。
+ */
+export function matchingOpenTab(
+  input: string,
+  tabs: readonly { id: string; title?: string; path?: string | null; fileKind?: string }[],
+): { tabId: string; title: string } | null {
+  const needle = normalizeUrlForTabMatch(input);
+  if (!needle) return null;
+  for (const tab of tabs) {
+    if (tab.fileKind !== "browser" || !tab.path) continue;
+    if (normalizeUrlForTabMatch(tab.path) === needle) {
+      return { tabId: tab.id, title: tab.title ?? tab.path };
+    }
+  }
+  return null;
+}
+
+/**
+ * 地址栏显示策略（BR-17，纯函数）：非聚焦且 https 时去前缀；聚焦或非 https
+ * 恒完整。内部真实 URL 不变——仅展示层裁剪，防把裁剪值当输入提交。
+ */
+export function displayAddress(url: string, focused: boolean): string {
+  if (!url || focused) return url;
+  if (/^https:\/\//i.test(url)) {
+    return url.slice("https://".length);
+  }
+  return url;
+}
+
+/** 公网 http 判定（BR-17 警示样式用）：localhost/127.0.0.1 不视为公网。 */
+export function isPublicHttpUrl(url: string): boolean {
+  if (!/^http:\/\//i.test(url)) return false;
+  const host = url
+    .slice("http://".length)
+    .split(/[/:?#]/)[0]
+    .toLowerCase();
+  return host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]";
+}
+
 // ── DOM 浮层期间的子 webview 抑制（tab-info 遮挡修复）────────────
 // 原生子 webview 恒在 DOM 之上：页签信息窗等 DOM 浮层伸进内容区的部分
 // 会被盖住。浮层显示期间临时隐藏全部子 webview（计数式，支持嵌套），

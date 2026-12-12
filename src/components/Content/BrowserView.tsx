@@ -28,9 +28,13 @@ import {
   browserHistory,
   closeBrowser,
   dispatchBridgeMessage,
+  displayAddress,
   ensureBrowser,
   hideBrowser,
+  inlineCompletion,
+  isPublicHttpUrl,
   matchHistorySuggestions,
+  matchingOpenTab,
   navigateBrowser,
   onBridgeMessage,
   parseAddress,
@@ -327,8 +331,21 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     () => matchHistorySuggestions(address, history),
     [address, history],
   );
+  // BR-17：行内补全候选（聚焦且有候选时出幽灵文字，Tab 接受）与已开页签命中。
+  const allTabs = useStore((s) => s.tabs);
+  const switchTab = useStore((s) => s.switchTab);
+  const completion = useMemo(
+    () => (addressFocused && !historyDismissed ? inlineCompletion(address, history) : null),
+    [address, history, addressFocused, historyDismissed],
+  );
+  const openTabMatch = useMemo(
+    () => (addressFocused && !historyDismissed ? matchingOpenTab(address, Object.values(allTabs)) : null),
+    [address, allTabs, addressFocused, historyDismissed],
+  );
   const showSuggestions =
-    addressFocused && !historyDismissed && suggestions.length > 0;
+    addressFocused &&
+    !historyDismissed &&
+    (suggestions.length > 0 || openTabMatch !== null);
   const defaultActionLabel = useMemo(() => {
     const parsed = parseAddress(address.trim());
     return parsed.kind === "url"
@@ -475,6 +492,8 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   );
 
   const state = tab?.browserState;
+  // BR-17：公网 http 警示（localhost/127.0.0.1 不触发）。
+  const httpWarn = isPublicHttpUrl(state?.url ?? address);
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden bg-[var(--app-bg)]">
@@ -515,12 +534,12 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           <Icon name="refresh" size={18} />
         </button>
         <form onSubmit={onNavigate} className="flex-1 min-w-0 ml-1 relative">
-          <div className="flex items-center gap-1 px-2 h-6 rounded-md border border-[var(--app-border)] bg-[var(--app-sunken)]">
+          <div className="relative flex items-center gap-1 px-2 h-6 rounded-md border border-[var(--app-border)] bg-[var(--app-sunken)]">
             <Icon name="globe" size={14} />
             <input
               ref={addressInputRef}
               data-testid="browser-address"
-              value={address}
+              value={displayAddress(address, addressFocused)}
               onChange={(e) => {
                 setAddress(e.target.value);
                 setSugIndex(null);
@@ -546,6 +565,11 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                   setSugIndex((i) =>
                     i === null || i <= 0 ? null : i - 1,
                   );
+                } else if (e.key === "Tab" && completion) {
+                  // BR-17：Tab 接受行内补全。
+                  e.preventDefault();
+                  setAddress(completion);
+                  setSugIndex(null);
                 } else if (e.key === "Escape") {
                   if (showSuggestions) {
                     e.preventDefault();
@@ -556,8 +580,22 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                 }
               }}
               placeholder="输入网址或搜索"
-              className="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-[var(--app-text)]"
+              className={`flex-1 min-w-0 bg-transparent outline-none text-[13px] ${
+                httpWarn
+                  ? "text-[var(--app-danger)]"
+                  : "text-[var(--app-text)]"
+              }`}
             />
+            {completion && (
+              <span
+                data-testid="browser-address-completion"
+                aria-hidden="true"
+                className="pointer-events-none absolute left-[26px] top-1/2 -translate-y-1/2 text-[13px] text-[var(--app-text-3)] whitespace-nowrap overflow-hidden max-w-[calc(100%-40px)]"
+              >
+                <span className="invisible">{address}</span>
+                {completion.slice(address.length)}
+              </span>
+            )}
           </div>
           {showSuggestions && (
             <div
@@ -565,6 +603,24 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
               className="absolute left-0 right-0 top-full mt-1 z-20 overflow-hidden rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] shadow-lg"
               onMouseDown={(e) => e.preventDefault()}
             >
+              {/* BR-17：命中已开页签 → 切换提示行（选中聚焦不新建） */}
+              {openTabMatch && (
+                <div
+                  data-testid="browser-address-switch-tab"
+                  onClick={() => {
+                    switchTab(openTabMatch.tabId);
+                    setSugIndex(null);
+                    setHistoryDismissed(true);
+                    addressInputRef.current?.blur();
+                  }}
+                  className="flex items-center gap-2 px-2 py-1 text-[12px] cursor-pointer text-[var(--app-text)] bg-[var(--app-accent-soft)]"
+                >
+                  <Icon name="chevronRight" size={14} className="shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">
+                    切换到已开页签：{openTabMatch.title}
+                  </span>
+                </div>
+              )}
               {/* 行 0：Enter 默认动作提示（↓ 进入历史建议） */}
               <div
                 data-testid="browser-address-suggestion-default"
