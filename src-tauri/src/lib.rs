@@ -292,6 +292,14 @@ pub fn run() {
                                     ns_window,
                                     setCollectionBehavior: behavior
                                 ];
+                                #[cfg(debug_assertions)]
+                                {
+                                    let read_back: i64 =
+                                        objc::msg_send![ns_window, collectionBehavior];
+                                    eprintln!(
+                                        "[window] history collectionBehavior set={behavior:#x} read_back={read_back:#x}"
+                                    );
+                                }
                                 // Overlay 标题栏的交通灯按钮悬浮盖住搜索框，
                                 // 隐藏（关闭走 Esc/清空，拖动经标题栏保留）。
                                 for kind in [
