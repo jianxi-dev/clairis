@@ -314,10 +314,19 @@ fn make_builder(
         emit_state_for(&app_title, &tab_title, url, title, false);
     })
     .on_new_window(move |url, _features| {
-        // 同步路径拿 app handle 发导航；当前 webview 可能已关，查不到就忽略。
-        // 栈记录交给随后的 on_page_load(Finished)，这里只发导航。
+        // target=_blank / window.open：拒开新窗，让当前页签自己跳过去。
+        // 不能在这里调 webview.navigate：Deny 返回会取消 WebKit 的 popup
+        // 流程，把紧跟着的 loadRequest 一并取消（真机取证：new-window 后
+        // 无任何 title/DBG 日志，导航无声死亡）。改走页面级 location.href，
+        // 与 popup 流程解耦。
+        #[cfg(debug_assertions)]
+        eprintln!("[browser] new-window url={url}");
         if let Some(state) = registry().lock().unwrap().get(&tab_new_window) {
-            let _ = state.webview.navigate(url.clone());
+            let js = format!(
+                "window.location.href = {}",
+                serde_json::to_string(url.as_str()).unwrap_or_default()
+            );
+            let _ = state.webview.eval(&js);
             emit_state_for(
                 &app_new_window,
                 &tab_new_window,
@@ -330,21 +339,28 @@ fn make_builder(
     })
     .on_navigation(move |url| {
         let scheme = url.scheme();
-        if scheme == "http" || scheme == "https" {
-            return true;
-        }
-        // 危险 scheme 一律拒绝且不提示（BR-11：无确认入口，防 web→本地）。
-        if matches!(scheme, "file" | "javascript" | "data") {
-            return false;
-        }
-        // 其余 scheme（mailto:/tel: 等）取消导航并交前端确认后走系统打开。
-        // 已知限制：wry navigation_handler 不带框架信息，无法在此区分主/子框架
-        // （iframe 外链是病态场景），防刷屏由前端「同 URL 已在确认中」去重兜底。
-        let _ = app_external.emit(
-            "browser://external",
-            serde_json::json!({ "tabId": tab_external, "url": url.to_string() }),
+        let allow = if scheme == "http" || scheme == "https" {
+            true
+        } else if matches!(scheme, "file" | "javascript" | "data") {
+            // 危险 scheme 一律拒绝且不提示（BR-11：无确认入口，防 web→本地）。
+            false
+        } else {
+            // 其余 scheme（mailto:/tel: 等）取消导航并交前端确认后走系统打开。
+            // 已知限制：wry navigation_handler 不带框架信息，无法在此区分主/子框架
+            // （iframe 外链是病态场景），防刷屏由前端「同 URL 已在确认中」去重兜底。
+            let _ = app_external.emit(
+                "browser://external",
+                serde_json::json!({ "tabId": tab_external, "url": url.to_string() }),
+            );
+            false
+        };
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[browser] nav {} {}",
+            if allow { "allow" } else { "cancel" },
+            url.as_str()
         );
-        false
+        allow
     });
 
     // 下载处理（BR-13）：spike 结论（design D3）——阻塞式保存对话框不可在
