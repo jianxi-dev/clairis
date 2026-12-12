@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import Icon from "./Icon";
+import FaviconImg from "./FaviconImg";
 import { colorOfType, fileTypeOf, iconOfType } from "../lib/fileType";
 import { joinStemExt, splitStemExt } from "../lib/pathName";
 import {
@@ -798,12 +799,22 @@ export default function TabBar({
                     : "rounded-none bg-transparent text-[var(--app-chrome-rest)] hover:rounded-full hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
                 }`}
               >
-                <Icon
-                  name={tabIcon}
-                  size={18}
-                  color={iconColor}
-                  className="mr-0.5"
-                />
+                {isBrowser ? (
+                  // BR-18：browser 页签显示站点图标（失败/未到回落 globe）。
+                  <FaviconImg
+                    url={tab.path}
+                    fallback="globe"
+                    size={18}
+                    className="mr-0.5"
+                  />
+                ) : (
+                  <Icon
+                    name={tabIcon}
+                    size={18}
+                    color={iconColor}
+                    className="mr-0.5"
+                  />
+                )}
                 {editingId === id ? (
                   <span className="inline-flex min-w-0 items-center gap-0.5">
                     <input

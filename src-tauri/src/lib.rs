@@ -13,6 +13,7 @@ mod validation;
 use commands::ai_agent_cmd::run_agent_turn;
 use commands::browser_cmd::{
     browser_back, browser_clear_site_data, browser_close, browser_find, browser_forward,
+    browser_favicon,
     browser_hide, browser_navigate, browser_open, browser_open_external, browser_reload,
     browser_set_bounds, browser_show,
 };
@@ -546,6 +547,7 @@ pub fn run() {
             browser_open,
             browser_open_external,
             browser_find,
+            browser_favicon,
             browser_navigate,
             browser_back,
             browser_forward,

@@ -53,6 +53,7 @@ import {
   type ContextMenuItem,
 } from "../../lib/browserContextMenu";
 import Icon from "../Icon";
+import FaviconImg from "../FaviconImg";
 
 interface BrowserViewProps {
   tabId: string;
@@ -645,7 +646,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                       : "text-[var(--app-text-2)]"
                   }`}
                 >
-                  <Icon name="clock" size={14} className="shrink-0" />
+                  <FaviconImg url={entry.url} fallback="clock" size={14} className="shrink-0" />
                   <span className="min-w-0 flex-1 truncate">
                     {entry.title || entry.url}
                   </span>

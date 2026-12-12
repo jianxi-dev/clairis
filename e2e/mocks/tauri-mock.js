@@ -1508,6 +1508,21 @@ function mockInvoke(cmd, args) {
       (window.__biaoyue_history_window_calls__ || 0) + 1;
     return null;
   }
+  // ── favicon（BR-18，票 1.1）：example.com 命中，其余 null（回落 globe）──
+  if (cmd === "browser_favicon") {
+    var host = "";
+    try { host = new URL(args.url).host.toLowerCase(); } catch (e) {}
+    if (host === "example.com") {
+      return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    }
+    return null;
+  }
+  // ── 清站点数据（BR-19，票 2.1）：记录调用供断言 ──
+  if (cmd === "browser_clear_site_data") {
+    window.__biaoyue_browser_calls__ = window.__biaoyue_browser_calls__ || [];
+    window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
+    return null;
+  }
   if (responses[cmd]) return responses[cmd];
   console.warn("[TauriMock] unknown command:", cmd);
   return null;

@@ -4,6 +4,7 @@ import { useStore } from "../stores/index";
 import { isTauriEnv } from "../utils/tauri";
 import type { IconName } from "../ui/icons";
 import Icon from "./Icon";
+import FaviconImg from "./FaviconImg";
 
 /**
  * 全局历史对话框（BR-8，browser-history-session 票 2）。
@@ -237,8 +238,9 @@ export default function BrowserHistoryDialog({
                 role="button"
                 tabIndex={-1}
               >
-                <Icon
-                  name="globe"
+                <FaviconImg
+                  url={entry.url}
+                  fallback="globe"
                   size={14}
                   className="shrink-0 text-[var(--app-accent)]"
                 />

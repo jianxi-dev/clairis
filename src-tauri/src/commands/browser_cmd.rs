@@ -945,6 +945,119 @@ pub fn browser_find(
     Ok(())
 }
 
+// ── favicon 全链路（BR-18，design D1）────────────────────────
+
+/// favicon 响应体上限：站点图标量级远低于此，超限视为异常拒绝。
+const FAVICON_MAX_BYTES: usize = 1024 * 1024;
+
+/// 纯函数：http(s) URL → 小写 host（无 host 返回 None）。
+fn favicon_host(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()?
+        .host_str()
+        .map(|h| h.trim().to_lowercase())
+        .filter(|h| !h.is_empty())
+}
+
+/// 纯函数：host → 缓存文件名（ASCII 字母数字与 .-_ 白名单，其余替换 _）。
+fn favicon_cache_key(host: &str) -> String {
+    host.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// 纯函数：魔数 → MIME（ico/png/jpeg/gif/webp），非图返回 None。
+fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        Some("image/x-icon")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// 纯函数：图字节 → data URL；空体/超 1MB/非图返回 None。
+fn bytes_to_data_url(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > FAVICON_MAX_BYTES {
+        return None;
+    }
+    let mime = sniff_image_mime(bytes)?;
+    use base64::Engine as _;
+    Some(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+/// favicon 缓存目录（app cache dir/favicon/）。
+fn favicon_cache_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| AppError::Validation {
+            context: "browser_favicon".into(),
+            message: format!("缓存目录不可用: {e}"),
+        })?
+        .join("favicon");
+    Ok(dir)
+}
+
+/// 站点图标（BR-18）：缓存命中直接返回；未命中拉 `https://<host>/favicon.ico`
+/// （5s 超时 / 1MB 上限 / 魔数校验），落盘后以 data URL 返回。所有失败路径
+/// 返回 Ok(None)——前端按回落图标处理，不区分失败原因。
+#[tauri::command]
+pub async fn browser_favicon(
+    app: AppHandle,
+    url: String,
+) -> Result<Option<String>, AppError> {
+    let Some(host) = favicon_host(&url) else {
+        return Ok(None);
+    };
+    let dir = favicon_cache_dir(&app)?;
+    let path = dir.join(favicon_cache_key(&host));
+    if let Ok(bytes) = tokio::fs::read(&path).await {
+        return Ok(bytes_to_data_url(&bytes));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|e| AppError::Validation {
+            context: "browser_favicon".into(),
+            message: format!("HTTP 客户端构建失败: {e}"),
+        })?;
+    let resp = match client
+        .get(format!("https://{host}/favicon.ico"))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r,
+        _ => return Ok(None),
+    };
+    let bytes = match resp.bytes().await {
+        Ok(b) => b,
+        Err(_) => return Ok(None),
+    };
+    let Some(data_url) = bytes_to_data_url(&bytes) else {
+        return Ok(None);
+    };
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let _ = tokio::fs::write(&path, &bytes).await;
+    Ok(Some(data_url))
+}
+
 /// 地址栏导航；非 http(s) 被拒。栈记录交给随后的 on_page_load(Finished)。
 #[tauri::command]
 pub fn browser_navigate(tab_id: String, url: String) -> Result<(), AppError> {
@@ -1538,6 +1651,53 @@ mod tests {
         assert!(linkroute_url(&serde_json::json!({ "url": "" })).is_none());
         assert!(linkroute_url(&serde_json::json!({ "other": 1 })).is_none());
         assert!(linkroute_url(&serde_json::json!(null)).is_none());
+    }
+
+    // ── favicon（BR-18）──────────────────────────────────────────
+
+    #[test]
+    fn favicon_host_normalizes_lowercase() {
+        assert_eq!(
+            favicon_host("https://Example.COM/a").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(favicon_host("http://LOCALHOST:3000").as_deref(), Some("localhost"));
+        assert!(favicon_host("bilibili").is_none());
+        assert!(favicon_host("").is_none());
+    }
+
+    #[test]
+    fn favicon_cache_key_whitelists_filename() {
+        assert_eq!(favicon_cache_key("example.com"), "example.com");
+        assert_eq!(favicon_cache_key("a_b-c.d"), "a_b-c.d");
+        assert_eq!(favicon_cache_key("中文.com"), "__.com");
+        assert_eq!(favicon_cache_key("x/y\\z"), "x_y_z");
+    }
+
+    #[test]
+    fn favicon_mime_sniffing() {
+        assert_eq!(
+            sniff_image_mime(&[0x00, 0x00, 0x01, 0x00, 0x01]),
+            Some("image/x-icon")
+        );
+        assert_eq!(
+            sniff_image_mime(&[0x89, b'P', b'N', b'G', 0x0D]),
+            Some("image/png")
+        );
+        assert_eq!(sniff_image_mime(b"GIF89a"), Some("image/gif"));
+        assert_eq!(sniff_image_mime(b"<html>"), None);
+        assert_eq!(sniff_image_mime(&[]), None);
+    }
+
+    #[test]
+    fn favicon_data_url_caps_and_encodes() {
+        let png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A];
+        let url = bytes_to_data_url(&png).expect("small png encodes");
+        assert!(url.starts_with("data:image/png;base64,"));
+        let big = vec![0x89u8; FAVICON_MAX_BYTES + 1];
+        assert!(bytes_to_data_url(&big).is_none());
+        assert!(bytes_to_data_url(b"<html>not an image</html>").is_none());
+        assert!(bytes_to_data_url(&[]).is_none());
     }
 
     #[test]

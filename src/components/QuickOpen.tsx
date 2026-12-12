@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../stores/index";
+import { invoke } from "@tauri-apps/api/core";
+import { closeBrowser } from "../lib/browserHost";
+import { notifyApp } from "../lib/appNotice";
 import { fileTypeOf, iconOfType, colorOfType } from "../lib/fileType";
 import { buildQuickItems, type QuickItem } from "../lib/quickOpen";
 import type { IconName } from "../ui/icons";
 import Icon from "./Icon";
+
+/** BR-19：清站点数据命令键（固定 commands 面，两步确认）。 */
+const CLEAR_DATA_KEY = "cmd:browser-clear-data";
 
 /**
  * 快速打开（reading-surface-refine 6.1）。
@@ -82,6 +88,8 @@ export default function QuickOpen({
   onOpenHistory,
 }: QuickOpenProps) {
   const tabs = useStore((s) => s.tabs);
+  // BR-19：清站点数据命令两步确认态。
+  const [confirming, setConfirming] = useState(false);
   const recentFiles = useStore((s) => s.recentFiles);
   const inputRef = useRef<HTMLInputElement>(null);
   // 选中项与查询绑定：查询一变即回到首项，避免依赖 effect 重置。
@@ -116,6 +124,13 @@ export default function QuickOpen({
         hint: "⌘Y",
         icon: "clock" as IconName,
         run: () => onOpenHistory?.(),
+      },
+      {
+        key: CLEAR_DATA_KEY,
+        label: "清空浏览器站点数据…",
+        hint: "",
+        icon: "refresh" as IconName,
+        run: () => {},
       },
     ],
     [onOpenGrid, onOpenSettings, onOpenBrowser, onOpenHistory],
@@ -161,6 +176,11 @@ export default function QuickOpen({
   const runItem = useCallback(
     (item: QuickItem | undefined) => {
       if (!item) return;
+      // BR-19：清站点数据命令两步确认——第一次 Enter 只进确认态不执行。
+      if (item.key === CLEAR_DATA_KEY) {
+        setConfirming(true);
+        return;
+      }
       if (item.kind === "tab") onOpenTab(item.tabId);
       else if (item.kind === "recent") onOpenPath(item.path);
       else item.run();
@@ -169,6 +189,25 @@ export default function QuickOpen({
     [onOpenTab, onOpenPath, onClose],
   );
 
+  // BR-19 确认态执行：清数据 → 已创建 browser 页签销毁（切回自动重建）→ 提示。
+  const confirmClearSiteData = useCallback(() => {
+    setConfirming(false);
+    void (async () => {
+      try {
+        await invoke("browser_clear_site_data");
+        const st = useStore.getState();
+        for (const t of Object.values(st.tabs)) {
+          if (t.fileKind === "browser") void closeBrowser(t.id);
+        }
+        notifyApp("浏览器站点数据已清空，页签将在切回时重载");
+      } catch (e) {
+        notifyApp("清空浏览器站点数据失败");
+        console.error("[quick-open] clear site data failed", e);
+      }
+      onClose();
+    })();
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -176,6 +215,10 @@ export default function QuickOpen({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        if (confirming) {
+          setConfirming(false);
+          return;
+        }
         onClose();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -191,13 +234,33 @@ export default function QuickOpen({
       } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
-        runItem(items[active]);
+        if (confirming) {
+          // 确认态：仍停在清数据命令上再按 Enter 才执行；移开则回到普通执行。
+          if (items[active]?.key === CLEAR_DATA_KEY) confirmClearSiteData();
+          else {
+            setConfirming(false);
+            runItem(items[active]);
+          }
+        } else {
+          runItem(items[active]);
+        }
       }
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () =>
       window.removeEventListener("keydown", onKey, { capture: true });
-  }, [open, items, active, query, onClose, onOpenTab, onOpenPath, runItem]);
+  }, [
+    open,
+    items,
+    active,
+    query,
+    confirming,
+    confirmClearSiteData,
+    onClose,
+    onOpenTab,
+    onOpenPath,
+    runItem,
+  ]);
 
   if (!open) return null;
 
@@ -221,7 +284,10 @@ export default function QuickOpen({
             ref={inputRef}
             data-testid="quick-open-input"
             value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
+            onChange={(e) => {
+              setConfirming(false);
+              onQueryChange(e.target.value);
+            }}
             placeholder="搜索页签、最近文件与命令…"
             className="min-w-0 flex-1 bg-transparent text-sm text-[var(--app-text)] outline-none placeholder:text-[var(--app-text-3)]"
           />
@@ -301,6 +367,14 @@ export default function QuickOpen({
             </section>
           ))}
         </div>
+        {confirming && (
+          <div
+            data-testid="quick-open-confirm-clear"
+            className="border-t border-[var(--app-border)] px-4 py-2 text-[12px] text-[var(--app-danger)]"
+          >
+            再按 Enter 确认清空浏览器站点数据（Esc 取消）
+          </div>
+        )}
       </div>
     </div>
   );
