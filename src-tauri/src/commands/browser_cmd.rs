@@ -651,7 +651,8 @@ fn make_builder(
     })
     .initialization_script(LINK_ROUTING_JS)
     .initialization_script(BRIDGE_JS)
-    .initialization_script(FIND_JS);
+    .initialization_script(FIND_JS)
+    .initialization_script(CONTEXT_JS);
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
     // 站点 UA 解析不到浏览器名就判「浏览器版本过低」。伪装 Safari 26 后真机
@@ -674,6 +675,37 @@ fn make_builder(
 
     builder
 }
+
+/// 右键元数据采集（BR-15，design D3）：capture 监听 contextmenu，取最近
+/// 链接/图片与选区文本（截断 2KB）+ 客户区坐标，经注入桥 'context' 上报，
+/// 随后 preventDefault 阻止系统菜单（真机权衡项：拼写/输入法菜单丢失，
+/// 不可接受则降级为仅空白区 preventDefault，见 design D3）。
+const CONTEXT_JS: &str = r#"(function(){
+  if (window.__biaoyueContextBound) return;
+  window.__biaoyueContextBound = true;
+  document.addEventListener('contextmenu', function(e) {
+    var link = null, img = null;
+    for (var n = e.target; n && n.nodeType === 1; n = n.parentElement) {
+      if (!link && n.tagName === 'A' && n.href) link = n.href;
+      if (!img && n.tagName === 'IMG') img = n.currentSrc || n.src || null;
+      if (link && img) break;
+    }
+    var sel = '';
+    try { sel = String(window.getSelection() || ''); } catch (err) { sel = ''; }
+    if (sel.length > 2048) sel = sel.slice(0, 2048);
+    if (window.__biaoyueBridge) {
+      window.__biaoyueBridge.post('context', {
+        linkUrl: link,
+        imgSrc: img,
+        selection: sel || null,
+        x: e.clientX,
+        y: e.clientY
+      });
+    }
+    e.preventDefault();
+  }, true);
+})();
+"#;
 
 /// 页内查找引擎（BR-14，design D2）：经初始化脚本注入，host 用 eval 下发指令
 /// （`__biaoyueFind.run(action, arg)`），结果经注入桥 'find' 类型回传。

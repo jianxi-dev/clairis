@@ -18,6 +18,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, DEFAULT_BROWSER_URL } from "../../stores";
@@ -42,6 +43,11 @@ import {
 } from "../../lib/browserHost";
 import { isTauriEnv } from "../../utils/tauri";
 import { useBrowserFindStore } from "../../stores/browserFind";
+import {
+  contextMenuItems,
+  type BrowserContextMenuTarget,
+  type ContextMenuItem,
+} from "../../lib/browserContextMenu";
 import Icon from "../Icon";
 
 interface BrowserViewProps {
@@ -401,6 +407,73 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     [tabId],
   );
 
+  // 右键菜单（BR-15）：桥 'context' 消息 → 占位区偏移换算窗口坐标 → 自绘
+  // 菜单（createPortal 逃逸层叠上下文，AGENTS UI 清单 #4）。动作集纯函数
+  // 见 lib/browserContextMenu.ts；关闭时机：动作执行/点击外部/Esc/切页签卸载。
+  const [contextMenu, setContextMenu] = useState<{
+    target: BrowserContextMenuTarget;
+    wx: number;
+    wy: number;
+  } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const off = onBridgeMessage("context", (msg) => {
+      const target = msg.payload as BrowserContextMenuTarget;
+      if (!target || typeof target.x !== "number") return;
+      const rect = placeholderRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      // 粗估菜单尺寸钳制在窗口内（右/下边距 8px）。
+      const menuW = 176;
+      const menuH = 120;
+      setContextMenu({
+        target,
+        wx: Math.min(rect.left + target.x, window.innerWidth - menuW - 8),
+        wy: Math.min(rect.top + target.y, window.innerHeight - menuH - 8),
+      });
+    });
+    return off;
+  }, []);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onOutside = (e: MouseEvent) => {
+      const el = contextMenuRef.current;
+      if (el && e.target instanceof Node && el.contains(e.target)) return;
+      setContextMenu(null);
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onEsc);
+    };
+  }, [contextMenu]);
+
+  const runContextAction = useCallback(
+    (item: ContextMenuItem) => {
+      const t = contextMenu?.target;
+      if (!t) return;
+      if (item.action === "open-tab" && t.linkUrl) {
+        useStore.getState().newBrowserTab(t.linkUrl);
+      } else if (item.action === "copy" && item.copyText) {
+        void navigator.clipboard
+          .writeText(item.copyText)
+          .catch((err) => console.error("[browser] copy failed", err));
+      } else if (item.action === "back") {
+        void browserHistory(tabId, "back");
+      } else if (item.action === "forward") {
+        void browserHistory(tabId, "forward");
+      } else if (item.action === "reload") {
+        void browserHistory(tabId, "reload");
+      }
+      setContextMenu(null);
+    },
+    [contextMenu, tabId],
+  );
+
   const state = tab?.browserState;
 
   return (
@@ -543,6 +616,33 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         </button>
       </div>
       {findOpen && <BrowserFindBar tabId={tabId} onClose={closeFind} />}
+      {contextMenu &&
+        createPortal(
+          <div
+            ref={contextMenuRef}
+            data-testid="browser-context-menu"
+            className="fixed z-[2147483000] min-w-[168px] overflow-hidden rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] py-1 shadow-lg"
+            style={{ left: contextMenu.wx, top: contextMenu.wy }}
+          >
+            {contextMenuItems(
+              contextMenu.target,
+              state?.canGoBack ?? false,
+              state?.canGoForward ?? false,
+            ).map((item: ContextMenuItem) => (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`browser-context-${item.id}`}
+                disabled={item.disabled}
+                onClick={() => runContextAction(item)}
+                className="block w-full px-3 py-1 text-left text-[13px] text-[var(--app-text)] hover:bg-[var(--app-sunken)] disabled:opacity-40 disabled:pointer-events-none"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
       {externalConfirm && (
         <div
           data-testid="browser-external-confirm"
