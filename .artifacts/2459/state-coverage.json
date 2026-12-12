@@ -1,0 +1,33 @@
+{
+  "task": "dpb-toolbar",
+  "states": [
+    {
+      "state": "selection-toolbar",
+      "screenshot": ".artifacts/dpb-toolbar/selection-toolbar.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-12T21:11:36.599Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "input-focus-hides-toolbar",
+      "screenshot": ".artifacts/dpb-toolbar/input-focus-hides-toolbar.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-12T21:11:37.382Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "panel-blank-hides-toolbar",
+      "screenshot": ".artifacts/dpb-toolbar/panel-blank-hides-toolbar.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-12T21:11:39.779Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "triangle-centered",
+      "screenshot": ".artifacts/dpb-toolbar/triangle-centered.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-12T21:11:42.099Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}
