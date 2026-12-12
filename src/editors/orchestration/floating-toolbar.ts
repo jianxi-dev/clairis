@@ -1532,8 +1532,27 @@ export function floatingToolbar(allowCapsule = false) {
       hide();
     };
 
+    // 属性面板录入框（input / textarea / select）获得焦点：正文选区已失效，
+    // 工具条必须立即消失，且不能因后续 selection/pointerup 重新弹出（#2459）。
+    // 只匹配面板内输入类控件：编辑器自身与工具条自身控件不受影响。
+    const onEmbedInputFocus = (e: FocusEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || typeof t.closest !== "function") return;
+      if (!t.closest(`.${DPB_EMBED_CLASS}`)) return;
+      if (!t.closest("input, textarea, select")) return;
+      hide();
+      // 焦点离开正文后 CM6 仍保留旧选区（window 级 blur 不总会触发 view.dom
+      // 的 blur，例如应用窗口失焦 / 面板 portal 抢焦）。清空选区，避免正文
+      // 残留高亮与光标；正常回正文编辑时用户重新选区即可。
+      const { from, to } = view.state.selection.main;
+      if (from !== to) {
+        view.dispatch({ selection: { anchor: from } });
+      }
+    };
+
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("pointerdown", onEmbedHostPress, true);
+    document.addEventListener("focusin", onEmbedInputFocus, true);
     document.addEventListener("pointermove", onPointerMove, true);
     document.addEventListener("pointerup", onPointerUp, true);
     document.addEventListener("keydown", onKeyDown, true);
@@ -1587,6 +1606,7 @@ export function floatingToolbar(allowCapsule = false) {
       destroy(): void {
         document.removeEventListener("pointerdown", onPointerDown, true);
         document.removeEventListener("pointerdown", onEmbedHostPress, true);
+        document.removeEventListener("focusin", onEmbedInputFocus, true);
         document.removeEventListener("pointermove", onPointerMove, true);
         document.removeEventListener("pointerup", onPointerUp, true);
         document.removeEventListener("keydown", onKeyDown, true);

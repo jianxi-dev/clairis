@@ -5508,11 +5508,14 @@ body.cm-table-bar-dragging * {
   background: transparent;
 }
 
-/* 带二级面板的按钮：小三角与图标水平居中（#2364）。 */
+/* 带二级面板的按钮：小三角与图标水平居中（#2364）。
+   按钮为 flex + padding 0 var(--space-4)：图标（16px）被 justify-content:center
+   放在内容盒内，其中心 = padding-left + 8px = --space-4 + 8px，而非按钮几何
+   中心（left:50%）。按内容盒中心定位，三角才与图标对齐。 */
 .capsule-btn.has-panel::after {
   content: "";
   position: absolute;
-  left: 50%;
+  left: calc(var(--space-4) + 0.5rem);
   bottom: 0.0625rem;
   transform: translateX(-50%);
   width: 0;
