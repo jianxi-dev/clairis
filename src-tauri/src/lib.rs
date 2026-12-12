@@ -258,141 +258,37 @@ pub fn run() {
                 WebviewUrl::App("index.html?window=history".into()),
             )
             .title("全局历史")
-            .decorations(false)
+            // 与主窗口同款（Overlay 标题栏 + 隐藏标题）：系统圆角 + 可拖动，
+            // 规避无边框窗口无系统圆角的问题（WKWebView 跨进程合成层不吃
+            // 宿主 layer 裁剪，透明+layer 圆角方案实测失效）。
+            .decorations(true)
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
             .inner_size(400.0, 460.0)
             .min_inner_size(320.0, 360.0)
             .visible(false)
             .skip_taskbar(true)
+            .background_color(tauri::window::Color(0xf7, 0xf7, 0xf6, 255))
             .build()
             .expect("failed to create browser-history window");
 
-            // History window: 跟随全屏 Space（CanJoinAllSpaces + Auxiliary）、
-            // 透明底 + 圆角（design-system §5 浮窗面板 --radius-12）。
+            // 历史小窗随行全屏 Space（主窗口全屏时不脱离，BR-8 真机反馈）。
             #[cfg(target_os = "macos")]
             {
-                use cocoa::appkit::NSColor;
-                // NSWindowCollectionBehavior 位标志（cocoa bitflags 导出名
-                // 前缀与符号名相同但未直接导出，按位值书写：CanJoinAllSpaces
-                // = 1<<0，FullScreenAuxiliary = 1<<8）。
-                const COLLECTION_BEHAVIOR_JOIN_ALL_SPACES_AUXILIARY: i64 = 1 | (1 << 8);
-                use cocoa::base::id;
-                use objc::sel;
-                use objc::sel_impl;
                 use raw_window_handle::HasWindowHandle;
-                use std::ptr::null_mut;
-
                 if let Ok(handle) = browser_history_window.window_handle() {
                     if let raw_window_handle::RawWindowHandle::AppKit(h) = handle.as_raw() {
                         let ns_view: id = h.ns_view.as_ptr() as id;
                         let ns_window: id = unsafe { objc::msg_send![ns_view, window] };
                         if !ns_window.is_null() {
                             unsafe {
-                                let _: () = objc::msg_send![ns_window, setOpaque: false];
+                                // CanJoinAllSpaces = 1<<0，FullScreenAuxiliary = 1<<8
+                                //（cocoa bitflags 常量未直接导出，按位值书写）。
+                                let behavior: i64 = 1 | (1 << 8);
                                 let _: () = objc::msg_send![
                                     ns_window,
-                                    setTitlebarAppearsTransparent: true
+                                    setCollectionBehavior: behavior
                                 ];
-                                let clear: id = NSColor::clearColor(null_mut());
-                                let _: () =
-                                    objc::msg_send![ns_window, setBackgroundColor: clear];
-                                // 主窗口全屏时历史小窗随行（全屏辅助窗口语义）。
-                                let _: () = objc::msg_send![
-                                    ns_window,
-                                    setCollectionBehavior:
-                                        COLLECTION_BEHAVIOR_JOIN_ALL_SPACES_AUXILIARY
-                                ];
-                                let content_view: id =
-                                    objc::msg_send![ns_window, contentView];
-                                if !content_view.is_null() {
-                                    let _: () =
-                                        objc::msg_send![content_view, setWantsLayer: true];
-                                    let layer: id = objc::msg_send![content_view, layer];
-                                    if !layer.is_null() {
-                                        let scale = browser_history_window
-                                            .scale_factor()
-                                            .unwrap_or(2.0);
-                                        let radius: f64 = 12.0 * scale;
-                                        let _: () =
-                                            objc::msg_send![layer, setCornerRadius: radius];
-                                        let _: () =
-                                            objc::msg_send![layer, setMasksToBounds: true];
-                                    }
-                                }
-                                // WKWebView 底转透明：跨进程合成层不吃宿主
-                                // masksToBounds，圆角由 DOM 自裁（webview 底
-                                // 不透明会遮住四角透明区）。drawsBackground
-                                // KVC 与 paint_main_window_layers 同款手法。
-                                if let Ok(wv_handle) =
-                                    browser_history_window.window_handle()
-                                {
-                                    browser_history_window
-                                        .with_webview(move |platform| {
-                                            let wk: id =
-                                                platform.inner() as id;
-                                            if wk.is_null() {
-                                                return;
-                                            }
-                                            unsafe {
-                                                // WKWebView 私有 API（创建后
-                                                // 唯一可行的 webview 底透明
-                                                // 手段）；公开 KVC key
-                                                // "drawsBackground" 实测无效。
-                                                let _: () = objc::msg_send![
-                                                    wk,
-                                                    _setDrawsBackground: false
-                                                ];
-                                            }
-                                        })
-                                        .map_err(|e| e.to_string())?;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Set overlay window background transparent (macOS)
-            // CRITICAL: setOpaque(false) MUST come before setBackgroundColor(.clear)
-            // Otherwise macOS ignores the clear background and shows white
-            #[cfg(target_os = "macos")]
-            {
-                use cocoa::appkit::NSColor;
-                use cocoa::base::id;
-                use objc::sel;
-                use objc::sel_impl;
-                use raw_window_handle::HasWindowHandle;
-                use std::ptr::null_mut;
-
-                if let Ok(handle) = overlay.window_handle() {
-                    if let raw_window_handle::RawWindowHandle::AppKit(h) = handle.as_raw() {
-                        let ns_view: id = h.ns_view.as_ptr() as id;
-                        let ns_window: id = unsafe { objc::msg_send![ns_view, window] };
-                        if !ns_window.is_null() {
-                            unsafe {
-                                // 1. Must precede setBackgroundColor(.clear) or macOS shows white
-                                let _: () = objc::msg_send![ns_window, setOpaque: false];
-                                // 2. Make titlebar transparent so no gray bar shows
-                                let _: () =
-                                    objc::msg_send![ns_window, setTitlebarAppearsTransparent: true];
-                                // 3. Set NSWindow background to clear
-                                let clear: id = NSColor::clearColor(null_mut());
-                                let _: () = objc::msg_send![ns_window, setBackgroundColor: clear];
-                                // 4. Clear WKWebView layer background (the actual white source)
-                                let content_view: id = objc::msg_send![ns_window, contentView];
-                                if !content_view.is_null() {
-                                    let subviews: id = objc::msg_send![content_view, subviews];
-                                    let count: usize = objc::msg_send![subviews, count];
-                                    for i in 0..count {
-                                        let subview: id =
-                                            objc::msg_send![subviews, objectAtIndex: i];
-                                        let _: () = objc::msg_send![subview, setWantsLayer: true];
-                                        let layer: id = objc::msg_send![subview, layer];
-                                        if !layer.is_null() {
-                                            let _: () =
-                                                objc::msg_send![layer, setBackgroundColor: clear];
-                                        }
-                                    }
-                                }
                             }
                         }
                     }

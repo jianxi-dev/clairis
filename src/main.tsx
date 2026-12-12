@@ -81,9 +81,6 @@ if (isShowcase) {
       })
       .catch(() => {});
   });
-  // 圆角裁剪依赖透明底：body/html 背景清空（DOM 圆角外透出窗口透明背景）
-  document.documentElement.style.background = "transparent";
-  document.body.style.background = "transparent";
   import("./components/BrowserHistoryDialog").then((mod) => {
     const BrowserHistoryDialog = mod.default;
     ReactDOM.createRoot(rootEl as HTMLElement).render(
