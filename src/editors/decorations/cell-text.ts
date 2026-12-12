@@ -121,9 +121,9 @@ export function parseCellMath(text: string): string | null {
   return match ? match[1] : null;
 }
 
-/** 下划线样式属性（正文 3.1 面板同款受控值域）：线型白名单或 #hex 颜色。 */
+/** 下划线样式属性（正文 3.1 面板同款受控值域）：线型白名单、#hex 颜色，以及自绘线型取色用的 --u-color（#2461）。 */
 export const U_STYLE_PART_RE =
-  /^(?:text-decoration-style:(?:dashed|dotted|solid|double|wavy|hollow-dot|filled-dot|sketch-pencil|sketch-marker)|text-decoration-color:#[0-9a-fA-F]{3,8})$/;
+  /^(?:text-decoration-style:(?:dashed|dotted|solid|double|wavy|hollow-dot|filled-dot|sketch-pencil|sketch-marker)|text-decoration-color:#[0-9a-fA-F]{3,8}|--u-color:#[0-9a-fA-F]{3,8})$/;
 
 /** 放行标签的开标签：`<u>`、`<u style="text-decoration-*">`（下划线样式面板）、8 色 `mdb-color-*` span。 */
 const ALLOWED_OPEN_RE = new RegExp(

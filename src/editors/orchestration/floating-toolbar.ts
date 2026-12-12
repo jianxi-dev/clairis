@@ -531,7 +531,11 @@ export function underlinePatchText(
 
   const styleParts: string[] = [];
   if (patch.style) styleParts.push(`text-decoration-style:${patch.style}`);
-  if (patch.color) styleParts.push(`text-decoration-color:${patch.color}`);
+  if (patch.color) {
+    styleParts.push(`text-decoration-color:${patch.color}`);
+    // 自绘线型从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
+    styleParts.push(`--u-color:${patch.color}`);
+  }
   const open =
     styleParts.length > 0 ? `<u style="${styleParts.join(";")}">` : "<u>";
 
@@ -558,7 +562,11 @@ export function underlinePatchText(
     const nextColor = color !== undefined ? color || undefined : existingColor;
     const parts: string[] = [];
     if (nextStyle) parts.push(`text-decoration-style:${nextStyle}`);
-    if (nextColor) parts.push(`text-decoration-color:${nextColor}`);
+    if (nextColor) {
+      parts.push(`text-decoration-color:${nextColor}`);
+      // 自绘线型从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
+      parts.push(`--u-color:${nextColor}`);
+    }
     return parts.length > 0 ? `<u style="${parts.join(";")}">` : "<u>";
   };
 

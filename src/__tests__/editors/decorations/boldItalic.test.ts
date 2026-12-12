@@ -153,6 +153,30 @@ describe("boldItalic decoration", () => {
       );
     });
 
+    it("线色同时写 text-decoration-color 与 --u-color（#2461）", () => {
+      const result = createBoldItalicDecorations(
+        '<u style="text-decoration-style:hollow-dot;text-decoration-color:#f0000e">圆点</u>',
+      );
+      const underline = result.find(
+        (d) => d.value.spec.class === UNDERLINE_CLASS,
+      );
+      const style = underline!.value.spec.attributes?.style ?? "";
+      expect(style).toContain("text-decoration-color: #f0000e");
+      expect(style).toContain("--u-color: #f0000e");
+    });
+
+    it("无线色时不写 --u-color（回落 currentColor）", () => {
+      const result = createBoldItalicDecorations(
+        '<u style="text-decoration-style:hollow-dot">圆点</u>',
+      );
+      const underline = result.find(
+        (d) => d.value.spec.class === UNDERLINE_CLASS,
+      );
+      expect(underline!.value.spec.attributes?.style ?? "").not.toContain(
+        "--u-color",
+      );
+    });
+
     it("hides mdb-bg-* span tags and applies cm-bg-*", () => {
       const result = createBoldItalicDecorations(
         'A <span class="mdb-bg-blue">tinted</span> B',

@@ -263,7 +263,12 @@ export function createBoldItalicDecorations(
       }
       styleParts.push(`text-decoration-style: ${value}`);
     }
-    if (colorMatch) styleParts.push(`text-decoration-color: ${colorMatch[1]}`);
+    if (colorMatch) {
+      styleParts.push(`text-decoration-color: ${colorMatch[1]}`);
+      // 自绘线型（圆点/手绘）从 --u-color 取色：currentColor 只跟随元素 color，
+      // 不跟随 text-decoration-color（#2461）。原生线型不需要此变量。
+      styleParts.push(`--u-color: ${colorMatch[1]}`);
+    }
     if (styleParts.length > 0) attributes.style = styleParts.join("; ");
     decorations.push(Decoration.replace({}).range(from, from + openLen));
     decorations.push(

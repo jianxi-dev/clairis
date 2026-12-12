@@ -401,7 +401,13 @@ body {
 
 /* 自绘线型（#2366）：空圆心 / 实圆心 / 手绘铅笔 / 手绘马克笔。
    原生 text-decoration 关掉，改用 background-image 画在文字下方——圆点型按
-   字分布（background-size + repeat-x），手绘型用 SVG 笔触。 */
+   字分布（background-size + repeat-x），手绘型用 SVG 笔触。
+   取色用 var(--u-color, currentColor)：面板把所选线色写进 --u-color（#2461），
+   没写时回落 currentColor。不能用 text-decoration-color 取色——currentColor
+   在 background-image 里只跟随元素 color，不跟随 text-decoration-color。
+   手绘型（铅笔/马克笔）走 mask：data-URI SVG 是外部资源，var() 与 currentColor
+   都不在其中解析（实测渲染成黑），只有 mask + background-color 能让笔触跟随
+   --u-color。圆点型是普通渐变，var() 正常解析，无需 mask。 */
 .cm-underline-hollow-dot,
 .cm-underline-filled-dot,
 .cm-underline-sketch-pencil,
@@ -416,8 +422,8 @@ body {
   background-image: radial-gradient(
     circle at center,
     transparent 0.14em,
-    currentColor 0.15em,
-    currentColor 0.2em,
+    var(--u-color, currentColor) 0.15em,
+    var(--u-color, currentColor) 0.2em,
     transparent 0.21em
   );
   background-size: 0.55em 0.3em;
@@ -426,20 +432,34 @@ body {
 .cm-underline-filled-dot {
   background-image: radial-gradient(
     circle at center,
-    currentColor 0.16em,
+    var(--u-color, currentColor) 0.16em,
     transparent 0.17em
   );
   background-size: 0.5em 0.3em;
 }
 
+.cm-underline-sketch-pencil,
+.cm-underline-sketch-marker {
+  background-color: var(--u-color, currentColor);
+  background-repeat: no-repeat;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-position: 0 100%;
+  mask-position: 0 100%;
+}
+
 .cm-underline-sketch-pencil {
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='currentColor' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
-  background-size: 1.2em 0.4em;
+  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-size: 1.2em 0.4em;
+  mask-size: 1.2em 0.4em;
 }
 
 .cm-underline-sketch-marker {
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
-  background-size: 1.2em 0.5em;
+  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-size: 1.2em 0.5em;
+  mask-size: 1.2em 0.5em;
 }
 
 /* 编辑态块对齐（#6）：围栏隐藏后按对齐值渲染正文行。
@@ -5517,8 +5537,8 @@ body.cm-table-bar-dragging * {
   color: var(--app-accent);
 }
 
-/* 自绘线型样例（#2366）：与正文 .cm-underline-* 同一套 background-image 配方，
-   让面板预览与实际应用同貌。 */
+/* 自绘线型样例（#2366）：与正文 .cm-underline-* 同配方（含 mask 手绘型），
+   让面板预览与实际应用同貌。线色由 capsule-toolbar 写在 --u-color 上（#2461）。 */
 .capsule-underline-hollow-dot,
 .capsule-underline-filled-dot,
 .capsule-underline-sketch-pencil,
@@ -5533,8 +5553,8 @@ body.cm-table-bar-dragging * {
   background-image: radial-gradient(
     circle at center,
     transparent 0.14em,
-    currentColor 0.15em,
-    currentColor 0.2em,
+    var(--u-color, currentColor) 0.15em,
+    var(--u-color, currentColor) 0.2em,
     transparent 0.21em
   );
   background-size: 0.55em 0.3em;
@@ -5543,20 +5563,34 @@ body.cm-table-bar-dragging * {
 .capsule-underline-filled-dot {
   background-image: radial-gradient(
     circle at center,
-    currentColor 0.16em,
+    var(--u-color, currentColor) 0.16em,
     transparent 0.17em
   );
   background-size: 0.5em 0.3em;
 }
 
+.capsule-underline-sketch-pencil,
+.capsule-underline-sketch-marker {
+  background-color: var(--u-color, currentColor);
+  background-repeat: no-repeat;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-position: 0 100%;
+  mask-position: 0 100%;
+}
+
 .capsule-underline-sketch-pencil {
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='currentColor' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
-  background-size: 1.2em 0.4em;
+  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-size: 1.2em 0.4em;
+  mask-size: 1.2em 0.4em;
 }
 
 .capsule-underline-sketch-marker {
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
-  background-size: 1.2em 0.5em;
+  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-size: 1.2em 0.5em;
+  mask-size: 1.2em 0.5em;
 }
 
 .capsule-swatch.is-active {

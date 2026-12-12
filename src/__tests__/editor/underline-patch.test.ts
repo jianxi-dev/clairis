@@ -23,8 +23,12 @@ describe("下划线补丁（#17 / #18）", () => {
     const next = underlinePatchText(doc, 0, doc.length, {
       color: "#f0000e",
     });
-    expect(next).toContain('<u style="text-decoration-color:#f0000e">旧</u>');
-    expect(next).toContain('<u style="text-decoration-color:#f0000e">新</u>');
+    expect(next).toContain(
+      '<u style="text-decoration-color:#f0000e;--u-color:#f0000e">旧</u>',
+    );
+    expect(next).toContain(
+      '<u style="text-decoration-color:#f0000e;--u-color:#f0000e">新</u>',
+    );
   });
 
   it("未命中 <u> 时整段包裹", () => {
@@ -37,7 +41,9 @@ describe("下划线补丁（#17 / #18）", () => {
   it("选区只覆盖部分 <u> 时仍改写该 <u>", () => {
     const doc = '<u style="text-decoration-color:#f0000e">正文</u>';
     const next = underlinePatchText(doc, 3, 5, { color: "#419e34" });
-    expect(next).toBe('<u style="text-decoration-color:#419e34">正文</u>');
+    expect(next).toBe(
+      '<u style="text-decoration-color:#419e34;--u-color:#419e34">正文</u>',
+    );
   });
 
   it("前导未覆盖段不再产生孤立 </u>", () => {
@@ -45,9 +51,8 @@ describe("下划线补丁（#17 / #18）", () => {
     const next = underlinePatchText(doc, 0, doc.length, {
       color: "#f0000e",
     });
-    expect(next).toBe(
-      '<u style="text-decoration-color:#f0000e">新</u><u style="text-decoration-color:#f0000e">旧</u>',
-    );
+    const open = '<u style="text-decoration-color:#f0000e;--u-color:#f0000e">';
+    expect(next).toBe(`${open}新</u>${open}旧</u>`);
   });
 
   it("前导/中段/尾随空隙都各自成对包裹，标签平衡", () => {
@@ -55,7 +60,7 @@ describe("下划线补丁（#17 / #18）", () => {
     const next = underlinePatchText(doc, 0, doc.length, {
       color: "#f0000e",
     });
-    const open = '<u style="text-decoration-color:#f0000e">';
+    const open = '<u style="text-decoration-color:#f0000e;--u-color:#f0000e">';
     expect(next).toBe(
       `${open}甲</u>${open}乙</u>${open}丙</u>${open}丁</u>${open}戊</u>`,
     );

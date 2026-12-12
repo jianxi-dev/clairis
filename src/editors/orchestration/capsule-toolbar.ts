@@ -381,6 +381,9 @@ export function createCapsuleToolbar(
               sample.value === state.style,
             );
             sample.el.style.textDecorationColor = state.color ?? "currentColor";
+            // 自绘线型样例从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
+            if (state.color) sample.el.style.setProperty("--u-color", state.color);
+            else sample.el.style.removeProperty("--u-color");
           }
         };
 
