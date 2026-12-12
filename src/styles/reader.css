@@ -180,7 +180,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
     var(--u-color, currentColor) 0.2em,
     transparent 0.21em
   );
-  background-size: 0.55em 0.3em;
+  background-size: 1em 0.3em;
 }
 
 .preview-content u[style*="filled-dot"] {
@@ -189,7 +189,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
     var(--u-color, currentColor) 0.16em,
     transparent 0.17em
   );
-  background-size: 0.5em 0.3em;
+  background-size: 1em 0.3em;
 }
 
 .preview-content u[style*="sketch-pencil"],

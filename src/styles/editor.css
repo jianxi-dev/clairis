@@ -431,7 +431,7 @@ body {
     var(--u-color, currentColor) 0.2em,
     transparent 0.21em
   );
-  background-size: 0.55em 0.3em;
+  background-size: 1em 0.3em;
 }
 
 .cm-underline-filled-dot {
@@ -440,7 +440,7 @@ body {
     var(--u-color, currentColor) 0.16em,
     transparent 0.17em
   );
-  background-size: 0.5em 0.3em;
+  background-size: 1em 0.3em;
 }
 
 .cm-underline-sketch-pencil,
@@ -5562,7 +5562,7 @@ body.cm-table-bar-dragging * {
     var(--u-color, currentColor) 0.2em,
     transparent 0.21em
   );
-  background-size: 0.55em 0.3em;
+  background-size: 1em 0.3em;
 }
 
 .capsule-underline-filled-dot {
@@ -5571,7 +5571,7 @@ body.cm-table-bar-dragging * {
     var(--u-color, currentColor) 0.16em,
     transparent 0.17em
   );
-  background-size: 0.5em 0.3em;
+  background-size: 1em 0.3em;
 }
 
 .capsule-underline-sketch-pencil,
