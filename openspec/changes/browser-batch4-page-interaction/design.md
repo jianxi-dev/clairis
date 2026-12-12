@@ -6,8 +6,9 @@
 
 **决策**：guest→宿主单向消息通道走 **`on_navigation` 拦截自定义 scheme `biaoyue-bridge://`**。
 
-- guest 侧：`initialization_script` 注入 `window.__biaoyueBridge.post(type, payload)`（JSON → encodeURIComponent → `location.href = 'biaoyue-bridge://event?t=…&p=…'`）。
-- 宿主侧：`WebviewWindowBuilder.on_navigation`（tauri 2.11.3 已暴露，browser_cmd.rs builder 现挂 on_new_window/on_download/initialization_script 同位）命中该 scheme → `return false` 取消导航 + 解码负载 → `app.emit("browser://bridge", {tabId, type, payload})` 转发主 webview（复用 BR-13 `browser://download` 事件模式）。
+- guest 侧：`initialization_script` 注入 `window.__biaoyueBridge.post(type, payload)`（JSON → encodeURIComponent → `location.href = 'biaoyue-bridge://msg?t=…&p=…'`，host 固定 `msg`）。
+- 宿主侧：`WebviewWindowBuilder.on_navigation`（tauri 2.11.3 已暴露，browser_cmd.rs builder 现挂 on_new_window/on_download/initialization_script 同位）命中该 scheme → `return false` 取消导航 + 解码负载（host 白名单精确匹配 `msg`）→ `app.emit("browser://bridge", {tabId, type, payload})` 转发主 webview（复用 BR-13 `browser://download` 事件模式）。
+- **信任边界（已知缺口，票 2.1 前评估）**：任何 guest 页面 JS 可直接拼 `biaoyue-bridge://` URL 伪造消息（同内容世界无法做来源鉴权）。当前无消费方未变现；票 2.1/3.1 接入前按「消息只是页面自身可控数据的转发」评估危害面（伪造 context 仅影响自绘菜单显示内容），如需根治走 WKWebView 独立 content world（需 with_webview objc 管线，成本另评）。
 - **备选已排除**：tauri 2.11.3 WebviewWindowBuilder 无 `on_ipc`/`with_ipc_handler`（Cargo registry 源码核实）；`with_webview` + objc2 WKScriptMessageHandler 平台耦合重；custom protocol fetch 跨源受 WKWebView CORS 限制。
 - **风险与对策**：选区大文本 URL 编码长度——WebKit URL 上限远大于元数据负载，够用；桥脚本幂等（`window.__biaoyueBridge` 哨兵，同 LINK_ROUTING_JS 模式）；导航取消不得误伤业务导航——scheme 白名单精确匹配 `biaoyue-bridge://` 前缀。
 - 桥消息类型本批两个：`find`（查找指令/结果回传）、`context`（右键元数据上报）。批五 link routing 策略②直接消费同一通道。

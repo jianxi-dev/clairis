@@ -270,6 +270,59 @@ const LINK_ROUTING_JS: &str = r#"(function(){
 })();
 "#;
 
+/// JS 注入桥（browser-batch4 design D1）：guest→宿主单向消息通道。
+/// tauri 2.11.3 未透传 on_ipc/with_ipc_handler（源码核实），导航通道为
+/// 已验证路径（LINK_ROUTING_JS 同机制）：guest post() 把 (type, payload)
+/// 编进自定义 scheme URL，on_navigation 拦截后取消导航并转发主 webview。
+const BRIDGE_SCHEME: &str = "biaoyue-bridge";
+
+/// 负载上限 64KB：选区/链接/图片元数据量级远低于此，超限视为异常直接丢弃。
+const BRIDGE_PAYLOAD_MAX: usize = 64 * 1024;
+
+const BRIDGE_JS: &str = r#"(function(){
+  if (window.__biaoyueBridge) return;
+  window.__biaoyueBridge = {
+    post: function(type, payload) {
+      try {
+        var q = 't=' + encodeURIComponent(String(type)) +
+                '&p=' + encodeURIComponent(JSON.stringify(payload === undefined ? null : payload));
+        window.location.href = 'biaoyue-bridge://msg?' + q;
+      } catch (e) { /* 桥失败不影响页面 */ }
+    }
+  };
+})();
+"#;
+
+/// 已解码的桥消息（payload 为 JSON 值；类型即消息用途，如 find/context）。
+pub struct BridgeMessage {
+    pub kind: String,
+    pub payload: serde_json::Value,
+}
+
+/// 纯函数：`biaoyue-bridge://msg?t=<type>&p=<urlencoded json>` → 消息。
+/// scheme/host 白名单精确匹配（其余 URL 返回 None，由调用方放行业务导航）。
+fn decode_bridge_payload(url: &url::Url) -> Option<BridgeMessage> {
+    if url.scheme() != BRIDGE_SCHEME || url.host_str() != Some("msg") {
+        return None;
+    }
+    let mut kind: Option<String> = None;
+    let mut payload_raw: Option<String> = None;
+    for (k, v) in url.query_pairs() {
+        match k.as_ref() {
+            "t" => kind = Some(v.into_owned()),
+            "p" => payload_raw = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+    let kind = kind?;
+    let payload_raw = payload_raw?;
+    if kind.is_empty() || payload_raw.len() > BRIDGE_PAYLOAD_MAX {
+        return None;
+    }
+    let payload: serde_json::Value = serde_json::from_str(&payload_raw).ok()?;
+    Some(BridgeMessage { kind, payload })
+}
+
 /// 下载类扩展名：响应头未知的 Content-Disposition 场景在导航阶段即取消，
 /// 走自实现下载（页签留在原页，不再白屏转圈）。pdf 等可浏览格式不在此列。
 const DOWNLOAD_EXTS: &[&str] = &[
@@ -410,6 +463,9 @@ fn make_builder(
     // 外部 scheme（mailto:/tel: 等）确认路由（BR-11）。
     let tab_external = tab_id.to_string();
     let app_external = app.clone();
+    // 注入桥消息转发（design D1）。
+    let tab_bridge = tab_id.to_string();
+    let app_bridge = app.clone();
 
     let builder = tauri::webview::WebviewBuilder::new(
         label,
@@ -479,6 +535,35 @@ fn make_builder(
     })
     .on_navigation(move |url| {
         let scheme = url.scheme();
+        // 注入桥消息（design D1）：取消该次「导航」，解码负载转发主 webview。
+        // 放在 http/https 判定之前：桥 scheme 永远不该进业务路由。覆盖缺口
+        // 说明：闭包内分支顺序无直接单测（decode 纯函数已单测白名单/负载校验），
+        // 分支命中与转发由 e2e/browser-bridge.spec.ts 集成守护 + 真机探针确认。
+        if scheme == BRIDGE_SCHEME {
+            match decode_bridge_payload(url) {
+                Some(msg) => {
+                    #[cfg(debug_assertions)]
+                    eprintln!(
+                        "[browser] bridge tab={tab_bridge} type={} size={}",
+                        msg.kind,
+                        msg.payload.to_string().len()
+                    );
+                    let _ = app_bridge.emit(
+                        "browser://bridge",
+                        serde_json::json!({
+                            "tabId": tab_bridge,
+                            "type": msg.kind,
+                            "payload": msg.payload,
+                        }),
+                    );
+                }
+                None => {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[browser] bridge decode failed url={url}");
+                }
+            }
+            return false;
+        }
         let allow = if scheme == "http" || scheme == "https" {
             true
         } else if matches!(scheme, "file" | "javascript" | "data") {
@@ -564,7 +649,8 @@ fn make_builder(
         // WebKit 下载已被取消，Finished 不会到来；#[non_exhaustive] 兜底放行。
         _ => true,
     })
-    .initialization_script(LINK_ROUTING_JS);
+    .initialization_script(LINK_ROUTING_JS)
+    .initialization_script(BRIDGE_JS);
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
     // 站点 UA 解析不到浏览器名就判「浏览器版本过低」。伪装 Safari 26 后真机
@@ -1041,6 +1127,97 @@ mod tests {
     fn sleep_action_destroy_wins_over_suspend() {
         // 同时超 A 与 B：Destroy 优先
         assert_eq!(sleep_action(90_000, 30, 24, false, false), SleepAction::Destroy);
+    }
+
+    // ── 注入桥（design D1）───────────────────────────────────────
+
+    fn bridge_url(t: &str, p_json: &str) -> url::Url {
+        url::Url::parse(&format!(
+            "biaoyue-bridge://msg?t={}&p={}",
+            urlencode_component(t),
+            urlencode_component(p_json)
+        ))
+        .unwrap()
+    }
+
+    /// 与 JS encodeURIComponent 对齐的最小编码（测试用，覆盖 JSON 常见字符）。
+    fn urlencode_component(s: &str) -> String {
+        let mut out = String::new();
+        for b in s.as_bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    out.push(*b as char)
+                }
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn bridge_decode_valid_message() {
+        let msg = decode_bridge_payload(&bridge_url(
+            "find",
+            r#"{"action":"goto","index":3}"#,
+        ))
+        .expect("valid bridge message should decode");
+        assert_eq!(msg.kind, "find");
+        assert_eq!(msg.payload["action"], "goto");
+        assert_eq!(msg.payload["index"], 3);
+    }
+
+    #[test]
+    fn bridge_decode_rejects_wrong_scheme_or_host() {
+        // 非白名单 scheme/host 返回 None：on_navigation 分支不命中，
+        // 业务导航（http/https 等）不被桥拦截误伤。
+        assert!(decode_bridge_payload(&url::Url::parse("https://example.com/x").unwrap()).is_none());
+        assert!(
+            decode_bridge_payload(&url::Url::parse("biaoyue-bridge://evil?t=a&p=b").unwrap())
+                .is_none()
+        );
+        assert!(decode_bridge_payload(&url::Url::parse("other-scheme://msg?t=a&p=b").unwrap()).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_rejects_missing_or_empty_type() {
+        let no_t = url::Url::parse("biaoyue-bridge://msg?p=%7B%7D").unwrap();
+        assert!(decode_bridge_payload(&no_t).is_none());
+        let empty_t = url::Url::parse("biaoyue-bridge://msg?t=&p=%7B%7D").unwrap();
+        assert!(decode_bridge_payload(&empty_t).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_rejects_missing_payload() {
+        let no_p = url::Url::parse("biaoyue-bridge://msg?t=find").unwrap();
+        assert!(decode_bridge_payload(&no_p).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_rejects_invalid_json() {
+        let bad = bridge_url("find", "{not-json");
+        assert!(decode_bridge_payload(&bad).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_rejects_oversized_payload() {
+        let big = "x".repeat(BRIDGE_PAYLOAD_MAX + 1);
+        let url = url::Url::parse(&format!(
+            "biaoyue-bridge://msg?t=find&p={}",
+            urlencode_component(&format!(r#""{big}""#))
+        ))
+        .unwrap();
+        assert!(decode_bridge_payload(&url).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_accepts_null_payload_and_unicode() {
+        let msg = decode_bridge_payload(&bridge_url("context", "null"))
+            .expect("null payload is a valid JSON value");
+        assert_eq!(msg.kind, "context");
+        assert_eq!(msg.payload, serde_json::Value::Null);
+        let uni = decode_bridge_payload(&bridge_url("context", r#"{"text":"中文选区"}"#))
+            .expect("unicode payload should survive percent round-trip");
+        assert_eq!(uni.payload["text"], "中文选区");
     }
 
     #[test]

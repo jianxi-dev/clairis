@@ -24,6 +24,7 @@ import {
   boundsFromRect,
   browserHistory,
   closeBrowser,
+  dispatchBridgeMessage,
   ensureBrowser,
   hideBrowser,
   matchHistorySuggestions,
@@ -32,6 +33,7 @@ import {
   searchUrl,
   showBrowser,
   syncBounds,
+  type BridgeMessage,
   type BrowserHistoryEntry,
 } from "../../lib/browserHost";
 import { isTauriEnv } from "../../utils/tauri";
@@ -108,6 +110,30 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       setExternalConfirm((current) =>
         current === payload.url ? current : payload.url,
       );
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, [tabId]);
+
+  // JS 注入桥（design D1）：guest→宿主消息经 Rust 转发至此，按类型分发；
+  // 消费方（页内查找/右键菜单）经 onBridgeMessage 订阅，未消费类型静默忽略。
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let unlisten: (() => void) | undefined;
+    void listen("browser://bridge", (event) => {
+      const payload = event.payload as BridgeMessage;
+      if (payload.tabId !== tabId) return;
+      if (import.meta.env.DEV) {
+        // 真机取证探针：确认桥消息真实到达（headless 不复现 WKWebView 行为）。
+        console.log(
+          "[browser] bridge tab=",
+          payload.tabId,
+          "type=",
+          payload.type,
+        );
+      }
+      dispatchBridgeMessage(payload);
     }).then((fn) => {
       unlisten = fn;
     });

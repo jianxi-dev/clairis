@@ -9,7 +9,7 @@
 - [ ] 1.1 注入桥基建：guest→宿主单向消息通道 + 事件分发表 + e2e mock 桩
   - Rust：`biaoyue-bridge://` scheme 常量；decode_bridge_payload 纯函数（合法/非法/超长/非白名单 scheme 放行）+ 单测；BRIDGE_JS 常量（幂等哨兵 + `window.__biaoyueBridge.post`）挂 `initialization_script`；`on_navigation` 拦截该 scheme（return false 取消 + 解码 + `app.emit("browser://bridge")`）；业务导航不误伤单测
   - 前端：BrowserView.tsx 监听 `browser://bridge` 分发表（type=find/context 路由，未消费类型静默忽略）+ dev-only 探针日志
-  - e2e：`e2e/browser-bridge.spec.ts`（mock 桩 + 桥消息到达断言）
+  - e2e：`e2e/tauri/browser-bridge.spec.ts`（tauri mock 套件——mock 桩依赖 playwright.tauri.config.ts 注入 __mock_emit__；tasks 初稿误写顶层路径，此处为有理由的修正）
   - 接线归属：桥 emit 与分发表在本票接线（browser_cmd.rs builder + BrowserView.tsx）；票 2.1/3.1 仅消费既有通道
 
 ## 2. 票 2.1 · BR-14 页内查找（blocked by 票 1.1）

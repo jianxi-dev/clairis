@@ -115,6 +115,44 @@ export async function closeBrowser(tabId: string): Promise<void> {
   }
 }
 
+// ── JS 注入桥（browser-batch4 design D1）────────────────────
+// guest→宿主单向消息通道：guest post() → biaoyue-bridge:// → Rust
+// on_navigation 拦截 → browser://bridge 事件 → BrowserView 监听分发至此。
+
+/** 桥消息（与 Rust decode_bridge_payload 事件负载对齐）。 */
+export interface BridgeMessage {
+  tabId: string;
+  type: string;
+  payload: unknown;
+}
+
+type BridgeHandler = (msg: BridgeMessage) => void;
+const bridgeHandlers = new Map<string, Set<BridgeHandler>>();
+
+/** 订阅某类型的桥消息（如 find/context）；返回取消订阅函数。 */
+export function onBridgeMessage(
+  type: string,
+  handler: BridgeHandler,
+): () => void {
+  let set = bridgeHandlers.get(type);
+  if (!set) {
+    set = new Set();
+    bridgeHandlers.set(type, set);
+  }
+  set.add(handler);
+  return () => {
+    set.delete(handler);
+    if (set.size === 0) bridgeHandlers.delete(type);
+  };
+}
+
+/** 分发桥消息（BrowserView 的 browser://bridge 监听调用；应用内接线入口）。 */
+export function dispatchBridgeMessage(msg: BridgeMessage): void {
+  const set = bridgeHandlers.get(msg.type);
+  if (!set) return;
+  for (const handler of set) handler(msg);
+}
+
 // ── DOM 浮层期间的子 webview 抑制（tab-info 遮挡修复）────────────
 // 原生子 webview 恒在 DOM 之上：页签信息窗等 DOM 浮层伸进内容区的部分
 // 会被盖住。浮层显示期间临时隐藏全部子 webview（计数式，支持嵌套），
