@@ -16,12 +16,14 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, DEFAULT_BROWSER_URL } from "../../stores";
 import {
   boundsFromRect,
+  browserFind,
   browserHistory,
   closeBrowser,
   dispatchBridgeMessage,
@@ -29,20 +31,129 @@ import {
   hideBrowser,
   matchHistorySuggestions,
   navigateBrowser,
+  onBridgeMessage,
   parseAddress,
   searchUrl,
   showBrowser,
   syncBounds,
   type BridgeMessage,
+  type BrowserFindResult,
   type BrowserHistoryEntry,
 } from "../../lib/browserHost";
 import { isTauriEnv } from "../../utils/tauri";
+import { useBrowserFindStore } from "../../stores/browserFind";
 import Icon from "../Icon";
 
 interface BrowserViewProps {
   tabId: string;
   /** 当前 pane 是否激活（非激活 pane 的 webview 也要隐藏）。 */
   active: boolean;
+}
+
+interface BrowserViewProps {
+  tabId: string;
+  /** 当前 pane 是否激活（非激活 pane 的 webview 也要隐藏）。 */
+  active: boolean;
+}
+
+/**
+ * 页内查找条（BR-14）：输入防抖 200ms 下发 find，桥 'find' 回传更新计数；
+ * Enter 向后 / Shift+Enter 向前环形跳转，Esc 关闭。状态自持，卸载即复位
+ * （guest 高亮清除由父层在关闭/卸载时机下发 clear）。
+ */
+function BrowserFindBar({
+  tabId,
+  onClose,
+}: {
+  tabId: string;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [current, setCurrent] = useState(0);
+  const [total, setTotal] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const debounceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    // 桥 'find' 结果回传 → 计数更新（订阅票 1.1 分发表）。
+    const off = onBridgeMessage("find", (msg) => {
+      const payload = msg.payload as BrowserFindResult;
+      if (payload?.action !== "result") return;
+      setTotal(payload.total);
+      setCurrent(payload.current);
+    });
+    return () => {
+      off();
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
+      }
+    };
+  }, []);
+
+  const onFindChange = (value: string) => {
+    setQuery(value);
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+    }
+    if (!value.trim()) {
+      void browserFind(tabId, "clear");
+      return;
+    }
+    debounceRef.current = window.setTimeout(() => {
+      debounceRef.current = null;
+      void browserFind(tabId, "find", value);
+    }, 200);
+  };
+
+  const onFindKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === "Enter" && total > 0) {
+      e.preventDefault();
+      // Enter 向后循环、Shift+Enter 向前（1 起始，环形）。
+      const dir = e.shiftKey ? -1 : 1;
+      const next = (((current - 1 + dir) % total) + total) % total + 1;
+      setCurrent(next);
+      void browserFind(tabId, "goto", String(next));
+    }
+  };
+
+  return (
+    <div
+      data-testid="browser-find-bar"
+      className="app-chrome shrink-0 flex items-center gap-2 px-2 py-1.5 border-b border-[var(--app-border)]"
+    >
+      <Icon name="search" size={14} className="shrink-0 text-[var(--app-text-3)]" />
+      <input
+        ref={inputRef}
+        data-testid="browser-find-input"
+        value={query}
+        onChange={(e) => onFindChange(e.target.value)}
+        onKeyDown={onFindKeyDown}
+        placeholder="页内查找"
+        className="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-[var(--app-text)]"
+      />
+      <span
+        data-testid="browser-find-count"
+        className="shrink-0 text-[12px] text-[var(--app-text-3)]"
+      >
+        {total > 0 ? `${current}/${total}` : "0/0"}
+      </span>
+      <button
+        type="button"
+        data-testid="browser-find-close"
+        title="关闭查找（Esc）"
+        aria-label="关闭查找"
+        onClick={onClose}
+        className="shrink-0 p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+      >
+        <Icon name="close" size={14} />
+      </button>
+    </div>
+  );
 }
 
 interface StatePayload {
@@ -126,7 +237,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       if (payload.tabId !== tabId) return;
       if (import.meta.env.DEV) {
         // 真机取证探针：确认桥消息真实到达（headless 不复现 WKWebView 行为）。
-        console.log(
+        console.info(
           "[browser] bridge tab=",
           payload.tabId,
           "type=",
@@ -272,6 +383,24 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     [address, tabId, sugIndex, suggestions],
   );
 
+  // 页内查找条（BR-14）：⌘F 分流打开（browserFind store）。条内状态由
+  // BrowserFindBar 自持（卸载即复位）；关闭时机由父层下发 clear 清 guest 高亮。
+  const findOpen = useBrowserFindStore((s) => s.openTabId === tabId);
+  const closeFind = useBrowserFindStore((s) => s.close);
+  const wasFindOpenRef = useRef(false);
+  useEffect(() => {
+    const was = wasFindOpenRef.current;
+    wasFindOpenRef.current = findOpen;
+    if (was && !findOpen) void browserFind(tabId, "clear");
+  }, [findOpen, tabId]);
+  // 兜底：查找条开着时切走/卸载（组件树销毁不跑上面的 effect）也清高亮。
+  useEffect(
+    () => () => {
+      void browserFind(tabId, "clear");
+    },
+    [tabId],
+  );
+
   const state = tab?.browserState;
 
   return (
@@ -413,6 +542,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           <Icon name="arrowUp" size={18} />
         </button>
       </div>
+      {findOpen && <BrowserFindBar tabId={tabId} onClose={closeFind} />}
       {externalConfirm && (
         <div
           data-testid="browser-external-confirm"

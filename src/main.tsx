@@ -9,6 +9,7 @@ import "./styles/tokens.css";
 import "./styles/primitives.css";
 import "./styles/reader.css";
 import "./styles/player.css";
+import "./styles/browser.css";
 import "./styles/print.css";
 
 const rootEl = document.getElementById("root");

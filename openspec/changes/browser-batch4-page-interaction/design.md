@@ -16,10 +16,12 @@
 ## D2 find in page（BR-14）
 
 - **键位分流**：⌘F 全局处理处按 `fileKind === 'browser'` 分流（tabs store 已有 browser 语义，`src/stores/index.ts` detectFileKind/isBrowserTab）→ 打开 browser 查找条；编辑器页签搜索浮窗路径不动。**不新增键位注册**。探索稿提到的 `DEFAULTS_LAYER_VERSION` 在当前代码未检索到——G1 实施时核实是否有键位版本机制需 bump；无则记录结论。
-- **guest 侧高亮**：注入桥下发 `{action:'find', query}` → guest 脚本遍历文本节点包 `<mark data-biaoyue-find>`（mark.js 式）；大文档虚拟化：**渲染上限 500 个高亮节点**，超出部分只计数不渲染，跳转时按需渲染目标节点附近匹配。
+- **guest 侧高亮**（2026-12-13 修订：mark.js 包裹 → **CSS Custom Highlight API**）：TreeWalker 扫文本节点建 Range，`CSS.highlights` 注册 `biaoyue-find`（批量层）与 `biaoyue-find-active`（当前项层）。**零 DOM 变更**——「不修改页面内容语义」从 unwrap 恢复降级为构造性满足，消除包裹/拆分文本节点的 stale 引用问题；WKWebView Safari 17.2+ 支持（真机确认项），不支持 API 的引擎只计数无高亮。原 mark.js 方案降为备选记录。
+- **虚拟化**：批量层上限 **500 个 Range**（匹配数 >500 时超出部分只计数不渲染）；当前项走 active 层**恒渲染**，跳转在全部匹配上可用（含 >500 区间）。
+- **滚动**：当前项 Range 出视口时经 startContainer 父元素 `scrollIntoView({block:'center'})`（容器级滚动，长段落内精确滚动真机打磨）。
 - **回传**：计数/当前位置经桥 `find` 类型回传（`{total, current}`），查找条显示「当前/总数」。
 - **跳转**：Enter/Shift+Enter → 桥下发 `{action:'goto', index}` → guest scrollTo + active 高亮样式。
-- **清除**：Esc/关闭 → `{action:'clear'}` → 移除全部 mark 与样式；页面语义不动（卸载时恢复原 DOM 结构，mark 仅包裹文本节点，关闭时 unwrap）。
+- **清除**：Esc/关闭 → `{action:'clear'}` → `CSS.highlights.delete` 两层注册；页面语义不动（API 本身零 DOM 变更）。
 - iframe 内匹配本批不支持（跨源 iframe 注入桥脚本不达——WKWebView initialization_script 默认主 frame；记 Out of Scope 真机说明）。
 
 ## D3 右键菜单（BR-15）

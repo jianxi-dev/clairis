@@ -650,7 +650,8 @@ fn make_builder(
         _ => true,
     })
     .initialization_script(LINK_ROUTING_JS)
-    .initialization_script(BRIDGE_JS);
+    .initialization_script(BRIDGE_JS)
+    .initialization_script(FIND_JS);
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
     // 站点 UA 解析不到浏览器名就判「浏览器版本过低」。伪装 Safari 26 后真机
@@ -672,6 +673,169 @@ fn make_builder(
     };
 
     builder
+}
+
+/// 页内查找引擎（BR-14，design D2）：经初始化脚本注入，host 用 eval 下发指令
+/// （`__biaoyueFind.run(action, arg)`），结果经注入桥 'find' 类型回传。
+/// 高亮走 CSS Custom Highlight API（WKWebView Safari 17.2+ 支持）：零 DOM 变更，
+/// 满足「查找不改页面内容语义」；不支持的引擎只计数不高亮（真机验收覆盖）。
+/// 虚拟化：批量高亮层上限 CAP=500 个 Range（超出部分只计数不渲染），当前项
+/// 走独立 active 层恒渲染——匹配数超上限时跳转仍可用（滚动到当前项）。
+const FIND_JS: &str = r#"(function(){
+  if (window.__biaoyueFind) return;
+  var CAP = 500;
+  var BULK = 'biaoyue-find';
+  var ACTIVE = 'biaoyue-find-active';
+  var state = { query: '', ranges: [], total: 0, current: -1 };
+
+  function post() {
+    if (window.__biaoyueBridge) {
+      window.__biaoyueBridge.post('find', {
+        action: 'result',
+        total: state.total,
+        current: state.current + 1
+      });
+    }
+  }
+
+  function clearAll() {
+    if (window.CSS && CSS.highlights) {
+      CSS.highlights.delete(BULK);
+      CSS.highlights.delete(ACTIVE);
+    }
+    state.query = '';
+    state.ranges = [];
+    state.total = 0;
+    state.current = -1;
+  }
+
+  function collect(query) {
+    var ranges = [];
+    if (!query || !document.body) return ranges;
+    var needle = query.toLowerCase();
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        var p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        var tag = p.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' ||
+            tag === 'TEXTAREA' || tag === 'IFRAME') return NodeFilter.FILTER_REJECT;
+        return node.nodeValue && node.nodeValue.trim()
+          ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      }
+    });
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (var i = 0; i < nodes.length; i++) {
+      var text = nodes[i].nodeValue;
+      var lower = text.toLowerCase();
+      var idx = lower.indexOf(needle);
+      while (idx !== -1) {
+        var r = document.createRange();
+        r.setStart(nodes[i], idx);
+        r.setEnd(nodes[i], idx + needle.length);
+        ranges.push(r);
+        idx = lower.indexOf(needle, idx + needle.length);
+      }
+    }
+    return ranges;
+  }
+
+  function applyHighlights() {
+    if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
+    CSS.highlights.delete(BULK);
+    CSS.highlights.delete(ACTIVE);
+    if (state.total === 0) return;
+    var bulk = state.ranges.slice(0, CAP);
+    var h = new Highlight();
+    for (var i = 0; i < bulk.length; i++) h.add(bulk[i]);
+    CSS.highlights.set(BULK, h);
+    if (state.current >= 0 && state.current < state.ranges.length) {
+      CSS.highlights.set(ACTIVE, new Highlight(state.ranges[state.current]));
+    }
+  }
+
+  function scrollToRange(range) {
+    try {
+      var rect = range.getBoundingClientRect();
+      if (rect.top < 0 || rect.bottom > window.innerHeight) {
+        var node = range.startContainer;
+        var el = node.nodeType === 3 ? node.parentElement : node;
+        if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+      }
+    } catch (e) { /* 滚动失败不影响查找 */ }
+  }
+
+  window.__biaoyueFind = {
+    run: function (action, arg) {
+      if (action === 'find') {
+        clearAll();
+        state.query = String(arg == null ? '' : arg);
+        if (state.query) {
+          state.ranges = collect(state.query);
+          state.total = state.ranges.length;
+        }
+        applyHighlights();
+      } else if (action === 'goto') {
+        var n = Number(arg) - 1;
+        if (state.total > 0 && n >= 0 && n < state.ranges.length && n !== state.current) {
+          state.current = n;
+          applyHighlights();
+          scrollToRange(state.ranges[n]);
+        }
+      } else if (action === 'clear') {
+        clearAll();
+      }
+      post();
+    }
+  };
+})();
+"#;
+
+/// 纯函数：查找动作+参数 → guest eval 脚本。未知动作/非法序号返回 None。
+/// find 的查询词经 serde_json 编码为 JS 字符串字面量（JSON 字符串是合法
+/// JS 表达式；U+2028/2029 未转义的极端场景真机再议）。
+fn build_find_eval(action: &str, arg: Option<&str>) -> Option<String> {
+    match action {
+        "find" => {
+            let literal = serde_json::to_string(arg.unwrap_or(""))
+                .unwrap_or_else(|_| "\"\"".into());
+            Some(format!(
+                "window.__biaoyueFind&&__biaoyueFind.run('find',{literal});"
+            ))
+        }
+        "goto" => {
+            let n: u32 = arg.and_then(|s| s.trim().parse().ok())?;
+            if n == 0 {
+                return None;
+            }
+            Some(format!(
+                "window.__biaoyueFind&&__biaoyueFind.run('goto',{n});"
+            ))
+        }
+        "clear" => Some("window.__biaoyueFind&&__biaoyueFind.run('clear');".into()),
+        _ => None,
+    }
+}
+
+/// 页内查找指令下发（BR-14）。动作：find（arg=查询词）/ goto（arg=1 起始序号）/ clear。
+#[tauri::command]
+pub fn browser_find(
+    tab_id: String,
+    action: String,
+    arg: Option<String>,
+) -> Result<(), AppError> {
+    let reg = registry().lock().unwrap();
+    let state = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+        context: "browser_find".into(),
+        message: "浏览器页签不存在".into(),
+    })?;
+    let js = build_find_eval(&action, arg.as_deref()).ok_or_else(|| AppError::Validation {
+        context: "browser_find".into(),
+        message: format!("未知查找动作或非法参数: {action}"),
+    })?;
+    let _ = state.webview.eval(&js);
+    Ok(())
 }
 
 /// 地址栏导航；非 http(s) 被拒。栈记录交给随后的 on_page_load(Finished)。
@@ -1218,6 +1382,35 @@ mod tests {
         let uni = decode_bridge_payload(&bridge_url("context", r#"{"text":"中文选区"}"#))
             .expect("unicode payload should survive percent round-trip");
         assert_eq!(uni.payload["text"], "中文选区");
+    }
+
+    #[test]
+    fn find_eval_builds_valid_script() {
+        let js = build_find_eval("find", Some("例")).unwrap();
+        assert!(js.contains("__biaoyueFind.run('find'"));
+        assert!(js.contains("例"));
+        // 查询词含引号/反斜杠经 JSON 编码不破坏脚本
+        let tricky = build_find_eval("find", Some(r#"a"b\c'"#)).unwrap();
+        assert!(tricky.contains(r#"a\"b\\c'"#));
+    }
+
+    #[test]
+    fn find_eval_goto_and_clear() {
+        assert!(build_find_eval("goto", Some("3"))
+            .unwrap()
+            .contains("__biaoyueFind.run('goto',3)"));
+        // 0 与非数字序号拒绝（goto 为 1 起始）
+        assert!(build_find_eval("goto", Some("0")).is_none());
+        assert!(build_find_eval("goto", Some("abc")).is_none());
+        assert!(build_find_eval("clear", None)
+            .unwrap()
+            .contains("__biaoyueFind.run('clear')"));
+    }
+
+    #[test]
+    fn find_eval_rejects_unknown_action() {
+        assert!(build_find_eval("hack", None).is_none());
+        assert!(build_find_eval("", None).is_none());
     }
 
     #[test]

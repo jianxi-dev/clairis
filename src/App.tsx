@@ -11,6 +11,7 @@ import { useEditorStore } from "./stores/editorStore";
 import { useCaptureOverlayStore } from "./stores/captureOverlay";
 import { useDocPropertyPanelStore } from "./stores/docPropertyPanel";
 import { useSearchFloatStore } from "./stores/searchFloat";
+import { useBrowserFindStore } from "./stores/browserFind";
 import StatusBar from "./components/StatusBar";
 import TooltipLayer from "./components/TooltipLayer";
 import TemplatePicker from "./components/TemplatePicker";
@@ -818,7 +819,8 @@ function App() {
       // 以下键位不在 62 条注册表内（编辑器/原生菜单级，M4 范围外），保持硬编码；
       // 与原实现一致，只在工作区生效（网格/设置是覆盖层）。
       if (store.scene === "workspace") {
-        // Cmd/Ctrl+F：自研搜索浮窗（#981 / S-1）。
+        // Cmd/Ctrl+F：按 active 页签 fileKind 分流（BR-14）——browser 页签
+        // 打开页内查找条，其余走自研搜索浮窗（#981 / S-1）。不新增键位注册。
         if (
           meta &&
           !e.shiftKey &&
@@ -826,6 +828,13 @@ function App() {
           !e.isComposing
         ) {
           e.preventDefault();
+          const activeTab = store.activeTabId
+            ? store.tabs[store.activeTabId]
+            : undefined;
+          if (activeTab?.fileKind === "browser" && store.activeTabId) {
+            useBrowserFindStore.getState().open(store.activeTabId);
+            return;
+          }
           useSearchFloatStore.getState().toggle(store.focusedPaneId || "main");
           return;
         }

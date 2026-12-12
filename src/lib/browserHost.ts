@@ -153,6 +153,28 @@ export function dispatchBridgeMessage(msg: BridgeMessage): void {
   for (const handler of set) handler(msg);
 }
 
+/** 查找条回传负载（guest __biaoyueFind 结果，与 FIND_JS 对齐）。 */
+export interface BrowserFindResult {
+  action: "result";
+  total: number;
+  /** 1 起始的当前匹配序号；无当前项为 0。 */
+  current: number;
+}
+
+/** 页内查找指令下发（BR-14）：find=查询词 / goto=1 起始序号 / clear。 */
+export async function browserFind(
+  tabId: string,
+  action: "find" | "goto" | "clear",
+  arg?: string,
+): Promise<void> {
+  if (!isTauriEnv() || !opened.has(tabId)) return;
+  try {
+    await invoke("browser_find", { tabId, action, arg: arg ?? null });
+  } catch (e) {
+    console.error("[browser] find dispatch failed", e);
+  }
+}
+
 // ── DOM 浮层期间的子 webview 抑制（tab-info 遮挡修复）────────────
 // 原生子 webview 恒在 DOM 之上：页签信息窗等 DOM 浮层伸进内容区的部分
 // 会被盖住。浮层显示期间临时隐藏全部子 webview（计数式，支持嵌套），

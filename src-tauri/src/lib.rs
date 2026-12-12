@@ -12,9 +12,9 @@ mod validation;
 
 use commands::ai_agent_cmd::run_agent_turn;
 use commands::browser_cmd::{
-    browser_back, browser_clear_site_data, browser_close, browser_forward, browser_hide,
-    browser_navigate, browser_open, browser_open_external, browser_reload, browser_set_bounds,
-    browser_show,
+    browser_back, browser_clear_site_data, browser_close, browser_find, browser_forward,
+    browser_hide, browser_navigate, browser_open, browser_open_external, browser_reload,
+    browser_set_bounds, browser_show,
 };
 use commands::browser_history::{
     browser_history_clear, browser_history_list, browser_history_remove,
@@ -545,6 +545,7 @@ pub fn run() {
             commands::capture::hide_overlay_window,
             browser_open,
             browser_open_external,
+            browser_find,
             browser_navigate,
             browser_back,
             browser_forward,
