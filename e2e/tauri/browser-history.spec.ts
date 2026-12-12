@@ -1,78 +1,80 @@
-// 全局历史对话框（BR-8，browser-history-session 票 2）：⌘Y 开合、
-// 列表渲染、点击在新建浏览器页签打开、删除单条。真机持久化由 Rust 落盘，此处守护前端链路。
+// 全局历史（BR-8，browser-batch3-resources）。
+//
+// ⌘Y 唤起已升级为原生小窗（?window=history 独立窗口，规避浏览器子 webview
+// 原生层遮挡）——本 spec 两层守护：
+//  1. 主窗口链路：⌘Y → 键位面 → open-browser-history → browser_show_history_window；
+//  2. 历史窗口页面（直接加载 ?window=history）：对话框交互（列表/过滤/
+//     删除/点击条目跨窗口广播）。真实窗口弹出由真机验收。
 import { test, expect, type Page } from "@playwright/test";
 
-async function boot(page: Page) {
+async function boot(page: Page, url = "/") {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
-  await page.goto("/", { waitUntil: "networkidle" });
-  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
-  await page.evaluate(() => {
-    (
-      window as unknown as {
-        __biaoyue_store__: { getState: () => { setScene: (s: string) => void } };
-      }
-    ).__biaoyue_store__.getState().setScene("workspace");
-  });
+  await page.goto(url, { waitUntil: "networkidle" });
 }
 
-async function openHistory(page: Page) {
+test("主窗口 ⌘Y 触发 browser_show_history_window", async ({ page }) => {
+  await boot(page);
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
   await page.evaluate(() => {
-    // 直接按 ⌘Y 走 App 全局键位派发（守卫 appDispatch → 命令 → 对话框全链路）
     document.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "y",
         metaKey: true,
-        altKey: false,
-        ctrlKey: false,
-        shiftKey: false,
         bubbles: true,
       }),
     );
   });
-  await page.waitForSelector('[data-testid="browser-history"]', { timeout: 5000 });
-}
-
-test("⌘Y 打开全局历史并列出 mock 记录", async ({ page }) => {
-  await boot(page);
-  await openHistory(page);
-  await expect(page.getByTestId("browser-history")).toBeVisible();
-  const rows = page.getByTestId("browser-history-row");
-  await expect(rows).toHaveCount(2);
-  // 最新在前
-  await expect(rows.first()).toContainText("example.com/b");
-  // 搜索过滤
-  await page.getByTestId("browser-history-input").fill("A 页");
-  await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText("A 页");
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __biaoyue_history_window_calls__?: number })
+            .__biaoyue_history_window_calls__ ?? 0,
+      ),
+    )
+    .toBeGreaterThan(0);
 });
 
-test("点击历史行在新建浏览器页签打开", async ({ page }) => {
-  await boot(page);
-  await openHistory(page);
-  await page.getByTestId("browser-history-row").first().click();
-  await expect(page.getByTestId("browser-history")).not.toBeVisible();
-  await page.waitForSelector('[data-testid="browser-toolbar"]');
-  const activePath = await page.evaluate(() => {
-    const store = (
-      window as unknown as {
-        __biaoyue_store__: {
-          getState: () => { activeTabId: string; tabs: Record<string, { path?: string; fileKind?: string }> };
-        };
-      }
-    ).__biaoyue_store__.getState();
-    const tab = store.tabs[store.activeTabId];
-    return { path: tab?.path ?? "", kind: tab?.fileKind ?? "" };
+test.describe("历史窗口页面", () => {
+  test.beforeEach(async ({ page }) => {
+    await boot(page, "/?window=history");
+    await page.waitForSelector('[data-testid="browser-history"]', {
+      timeout: 15000,
+    });
   });
-  expect(activePath.kind).toBe("browser");
-  expect(activePath.path).toBe("https://example.com/b");
-});
 
-test("删除单条后列表更新", async ({ page }) => {
-  await boot(page);
-  await openHistory(page);
-  const rows = page.getByTestId("browser-history-row");
-  await expect(rows).toHaveCount(2);
-  await rows.first().hover();
-  await rows.first().getByTestId("browser-history-remove").click();
-  await expect(rows).toHaveCount(1);
+  test("列出 mock 历史记录（最新在前）并支持搜索过滤", async ({ page }) => {
+    const rows = page.getByTestId("browser-history-row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText("example.com/b");
+    await page.getByTestId("browser-history-input").fill("A 页");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("A 页");
+  });
+
+  test("点击条目广播 browser-history-open-url", async ({ page }) => {
+    await page.getByTestId("browser-history-row").first().click();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const w = window as unknown as {
+            __biaoyue_emits__?: Array<{ event: string; payload: unknown }>;
+          };
+          return (
+            w.__biaoyue_emits__?.filter(
+              (e) => e.event === "browser-history-open-url",
+            ).length ?? 0
+          );
+        }),
+      )
+      .toBeGreaterThan(0);
+  });
+
+  test("删除单条调用 browser_history_remove 并从列表移除", async ({ page }) => {
+    const rows = page.getByTestId("browser-history-row");
+    await expect(rows).toHaveCount(2);
+    await rows.first().hover();
+    await rows.first().getByTestId("browser-history-remove").click();
+    await expect(rows).toHaveCount(1);
+  });
 });

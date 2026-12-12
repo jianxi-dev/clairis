@@ -851,6 +851,14 @@ var DEFAULT_SYSTEM_FONTS = [
 ];
 
 function mockInvoke(cmd, args) {
+  if (cmd === "plugin:event|emit" || cmd === "plugin:event|emit_to") {
+    window.__biaoyue_emits__ = window.__biaoyue_emits__ || [];
+    window.__biaoyue_emits__.push({
+      event: (args || {}).event,
+      payload: (args || {}).payload,
+    });
+    return null;
+  }
   if (cmd === "plugin:event|listen" && args) {
     window.__mock_event_handlers__ = window.__mock_event_handlers__ || {};
     window.__mock_event_handlers__[args.event] = args.handler;
@@ -1492,6 +1500,11 @@ function mockInvoke(cmd, args) {
   }
   if (cmd === "browser_history_clear") {
     window.__biaoyue_history__ = [];
+    return null;
+  }
+  if (cmd === "browser_show_history_window") {
+    window.__biaoyue_history_window_calls__ =
+      (window.__biaoyue_history_window_calls__ || 0) + 1;
     return null;
   }
   if (responses[cmd]) return responses[cmd];
