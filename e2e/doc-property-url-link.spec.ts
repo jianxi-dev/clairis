@@ -19,6 +19,14 @@ site: https://example.com/docs
 # 正文
 `;
 
+const URL_SKIP_INK_DOC = `---
+title: 网址下划线
+site: https://example.com/path
+---
+
+# 正文
+`;
+
 const NON_HTTP_DOC = `---
 title: 非网址协议
 site: ftp://example.com/file
@@ -141,4 +149,46 @@ test("#2411 非 http/https 按纯文本渲染，不出链接且仍可编辑", as
   await expect(
     panel(page).locator('[data-key="site"] [data-testid="dpb-input"]'),
   ).toBeVisible();
+});
+
+test("#2460 网址下划线不跳过降部与斜杠（skip-ink:none）", async ({ page }) => {
+  await boot(page);
+  await openDoc(page, URL_SKIP_INK_DOC, "/Users/test/url-skip-ink.md");
+  const link = panel(page).locator(
+    '[data-key="site"] [data-testid="dpb-url-link"]',
+  );
+  await expect(link).toHaveText("https://example.com/path");
+  await expect(link).toHaveCSS("text-decoration-line", /underline/);
+  expect(
+    await link.evaluate(
+      (el) => getComputedStyle(el).textDecorationSkipInk,
+    ),
+  ).toBe("none");
+
+  await link.hover();
+  await expect(link).toHaveCSS("text-decoration-line", /underline/);
+  expect(
+    await link.evaluate(
+      (el) => getComputedStyle(el).textDecorationSkipInk,
+    ),
+  ).toBe("none");
+});
+
+test("#2460 预览态网址下划线同样不跳过降部与斜杠", async ({ page }) => {
+  await boot(page);
+  await openDoc(page, URL_SKIP_INK_DOC, "/Users/test/url-skip-ink-preview.md");
+  await page.evaluate(() => {
+    const w = window as unknown as BridgeWindow;
+    w.__biaoyue_store__.getState().setEditorMode("preview");
+  });
+  const link = page
+    .locator('[data-testid="doc-property-host"]')
+    .locator('[data-key="site"] [data-testid="dpb-url-link"]');
+  await expect(link).toHaveText("https://example.com/path");
+  await expect(link).toHaveCSS("text-decoration-line", /underline/);
+  expect(
+    await link.evaluate(
+      (el) => getComputedStyle(el).textDecorationSkipInk,
+    ),
+  ).toBe("none");
 });
