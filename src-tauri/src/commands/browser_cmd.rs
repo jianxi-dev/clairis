@@ -311,8 +311,11 @@ fn make_builder(
         #[cfg(debug_assertions)]
         eprintln!("[browser] new-window url={url}");
         if let Some(state) = registry().lock().unwrap().get(&tab_new_window) {
+            // setTimeout 包一层：Deny 返回前同步执行的跳转（navigate 与
+            // 直接 eval location.href 实测都会）会被 popup 流程吞掉，延迟
+            // 到决策结束再跳才真正生效。
             let js = format!(
-                "window.location.href = {}",
+                "setTimeout(function(){{ window.location.href = {}; }}, 50);",
                 serde_json::to_string(url.as_str()).unwrap_or_default()
             );
             let _ = state.webview.eval(&js);
