@@ -81,7 +81,7 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     const foot = container.querySelector(".dpb-b-foot")!;
     const dates = foot.querySelector('[data-testid="dpb-managed-dates"]');
     expect(dates).not.toBeNull();
-    expect(foot.querySelector(".dpb-lock")).not.toBeNull();
+    expect(foot.querySelector(".dpb-lock")).toBeNull();
     expect(dates!.textContent).toContain("2026-11-14");
     expect(dates!.textContent).toContain("2026-11-15");
     expect(foot.querySelector('[data-testid="dpb-input"]')).toBeNull();
@@ -133,7 +133,7 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     expect(dates.textContent).not.toContain("创建");
     expect(foot.querySelector('[data-testid="dpb-count"]')).toBeNull();
     expect(foot.querySelector('[data-testid="dpb-input"]')).toBeNull();
-    expect(foot.querySelector(".dpb-lock")!.getAttribute("width")).toBe("12");
+    expect(foot.querySelector(".dpb-lock")).toBeNull();
   });
 
   it("#2291/#2448：标题栏无 L/T 形态切换按钮，头部仅「更多」（添加字段入口已移入菜单）", () => {
@@ -2749,7 +2749,7 @@ describe("DocPropertyBar title / tags 行删除（#2412）", () => {
       )!,
     );
     const foot = container.querySelector(".dpb-b-foot")!;
-    expect(foot.querySelector(".dpb-lock")).not.toBeNull();
+    expect(foot.querySelector(".dpb-lock")).toBeNull();
     expect(foot.querySelectorAll('[data-testid="dpb-managed-date"]')).toHaveLength(
       2,
     );

@@ -35,7 +35,6 @@ export const TOKEN_NAMES = [
   "dpb-footer-height",
   "dpb-label-max-width",
   "dpb-label-width",
-  "dpb-lock-size",
   "dpb-meta-font-size",
   "dpb-meta-opacity",
   "dpb-row-min-height",

@@ -625,6 +625,8 @@ function ContentArea({
   const currentModeRef = useRef<EditorMode>("preview");
   /** 本面板最近一次写进 store 的修订号（回声判定用，见 updateListener）。 */
   const lastWrittenRevisionRef = useRef(0);
+  /** 已聚焦过正文起点的新建页签 id：同一页签只聚焦一次，避免每次内容同步都抢光标。 */
+  const newDocFocusedRef = useRef<string | null>(null);
 
   // 非阻塞提示：与 PaneTreeView / ReadingRail 同构（时长可配置，缺省 3000ms）。
   const [notice, setNotice] = useState<string | null>(null);
@@ -1224,6 +1226,33 @@ function ContentArea({
     tab?.lastWriter,
     cmVisible,
   ]);
+
+  /**
+   * 新建文档（未落盘）首次装载：把光标放进正文起点并聚焦。
+   *
+   * 新建走 `newDocFrontmatter()`（`---\ncreated…\nupdated…\n---\n\n`），正文为空；
+   * 默认光标停在文首（frontmatter 块起点），属性块下方看不到光标，用户以为
+   * 「没定位」。这里在内容同步后把选区设到 `bodyStart`（frontmatter 闭合后
+   * 第一行），聚焦并把光标滚进视口（#2553）。
+   */
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !tab || !cmVisible) return;
+    if (tab.path) return;
+    if (markdownKind !== true) return;
+    if (newDocFocusedRef.current === tab.id) return;
+    const block = findFrontmatterBlock(tab.content);
+    if (!block) return;
+    newDocFocusedRef.current = tab.id;
+    const frame = requestAnimationFrame(() => {
+      view.dispatch({
+        selection: { anchor: block.bodyStart },
+        scrollIntoView: true,
+      });
+      view.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [tab?.id, tab?.path, tab?.content, cmVisible, markdownKind, tab]);
 
   /**
    * 从预览切回编辑时强制重测视口。

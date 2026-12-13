@@ -1199,7 +1199,7 @@ test("#1129 托管日期只读展示：A/B footer 无计数、日期右对齐垂
   const aFoot = a.locator(".dpb-b-foot");
   const aDates = aFoot.locator('[data-testid="dpb-managed-dates"]');
   await expect(aDates).toBeVisible();
-  await expect(aDates.locator(".dpb-lock")).toHaveCount(1);
+  await expect(aDates.locator(".dpb-lock")).toHaveCount(0);
   await expect(aDates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
     2,
   );
@@ -1228,7 +1228,7 @@ test("#1129 托管日期只读展示：A/B footer 无计数、日期右对齐垂
   const bFoot = b.locator(".dpb-b-foot");
   const bDates = bFoot.locator('[data-testid="dpb-managed-dates"]');
   await expect(bDates).toBeVisible();
-  await expect(bDates.locator(".dpb-lock")).toHaveCount(1);
+  await expect(bDates.locator(".dpb-lock")).toHaveCount(0);
   await expect(bDates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
     2,
   );
@@ -4200,7 +4200,7 @@ test("#2412 B 删除 title / tags 后托管日期仍只读展示", async ({ page
   await b.locator('[data-key="title"] [data-testid="dpb-row-del"]').click();
   await b.locator('[data-key="tags"] [data-testid="dpb-row-del"]').click();
   const foot = b.locator(".dpb-b-foot");
-  await expect(foot.locator(".dpb-lock")).toHaveCount(1);
+  await expect(foot.locator(".dpb-lock")).toHaveCount(0);
   await expect(foot.locator('[data-testid="dpb-managed-date"]')).toHaveCount(2);
   await dpbRecord(page, "2412", "03-managed-dates-kept");
 });
@@ -5746,8 +5746,8 @@ test("#1039 托管日期只读：无字段行 / 无删除改名入口，footer �
       p.locator(`[data-key="${key}"] [data-testid="dpb-label"]`),
     ).toHaveCount(0);
   }
-  await expect(foot.locator(".dpb-lock")).toHaveCount(1);
-  await expect(foot.locator('[data-icon="lock"]')).toHaveCount(1);
+  await expect(foot.locator(".dpb-lock")).toHaveCount(0);
+  await expect(foot.locator('[data-icon="lock"]')).toHaveCount(0);
   await expect(foot.locator('[data-testid="dpb-managed-date"]')).toHaveCount(2);
   await dpbRecord(page, "1039", "04-locked-row");
 });
@@ -5768,8 +5768,7 @@ test("#1260 头部按钮居中、footer 日期右对齐/弱化、L-T 图标、�
     .locator(".dpb-b-foot > *")
     .evaluateAll((els) => els.map((e) => e.getAttribute("data-testid") ?? ""));
   expect(order).toEqual(["dpb-managed-dates"]);
-  const lock = b.locator(".dpb-lock").first();
-  expect(await lock.getAttribute("width")).toBe("12");
+  await expect(b.locator(".dpb-lock")).toHaveCount(0);
 
   const tools = b.locator('[data-testid="dpb-tools"]');
   const centers = await tools.locator("button").evaluateAll((els) =>
@@ -6865,7 +6864,7 @@ test("#2300 footer 托管日期垂直居中且保持右对齐", async ({ page })
   expect(Math.abs(db.x + db.width - (fb.x + fb.width))).toBeLessThanOrEqual(1);
   await expect(foot.locator('[data-testid="dpb-count"]')).toHaveCount(0);
   await expect(foot.locator("input")).toHaveCount(0);
-  await expect(foot.locator(".dpb-lock")).toHaveCount(1);
+  await expect(foot.locator(".dpb-lock")).toHaveCount(0);
   await dpbRecord(page, "2300", "01-edit-centered-right");
 
   await foot.hover();
@@ -6881,7 +6880,7 @@ test("#2300 footer 托管日期垂直居中且保持右对齐", async ({ page })
   expect(Math.abs(pdb.x + pdb.width - (pfb.x + pfb.width))).toBeLessThanOrEqual(1);
   await dpbRecord(page, "2300", "03-preview-centered-right");
   await expect(pfoot.locator('[data-testid="dpb-count"]')).toHaveCount(0);
-  await expect(pfoot.locator(".dpb-lock")).toHaveCount(1);
+  await expect(pfoot.locator(".dpb-lock")).toHaveCount(0);
   await dpbRecord(page, "2300", "04-preview-no-count-lock");
 });
 
