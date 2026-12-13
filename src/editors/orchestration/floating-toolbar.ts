@@ -1521,15 +1521,21 @@ export function floatingToolbar(allowCapsule = false) {
       show();
     };
 
-    // 属性块宿主留白点击：选区被清空但工具条显隐只依赖选区（scheduleShow 要求
-    // from !== to），会残留（#2459）。宿主 mousedown 已 preventDefault 阻断正文
-    // 获焦，这里在同源捕获阶段强制隐藏，保证工具条不残留。
+    // 宿主留白点击：preventDefault 只阻断新光标，旧聚焦/选区仍在，pointerup
+    // 的 scheduleShow 会按旧选区重弹工具条（#2459/#2414）。显式失焦并折叠选区。
     const onEmbedHostPress = (e: PointerEvent) => {
       const t = e.target as HTMLElement | null;
       if (!t || typeof t.closest !== "function") return;
       if (!t.closest(`.${DPB_EMBED_CLASS}`)) return;
       if (t.closest(PANEL_CONTROL_SELECTOR)) return;
       hide();
+      const { from, to } = view.state.selection.main;
+      if (from !== to) {
+        view.dispatch({ selection: { anchor: from } });
+      }
+      if (view.hasFocus) {
+        view.contentDOM.blur();
+      }
     };
 
     // 属性面板录入框（input / textarea / select）获得焦点：正文选区已失效，
@@ -1542,11 +1548,14 @@ export function floatingToolbar(allowCapsule = false) {
       if (!t.closest("input, textarea, select")) return;
       hide();
       // 焦点离开正文后 CM6 仍保留旧选区（window 级 blur 不总会触发 view.dom
-      // 的 blur，例如应用窗口失焦 / 面板 portal 抢焦）。清空选区，避免正文
-      // 残留高亮与光标；正常回正文编辑时用户重新选区即可。
+      // 的 blur，例如应用窗口失焦 / 面板 portal 抢焦）。清空选区并显式失焦，
+      // 避免正文残留高亮与光标；正常回正文编辑时用户重新选区即可。
       const { from, to } = view.state.selection.main;
       if (from !== to) {
         view.dispatch({ selection: { anchor: from } });
+      }
+      if (view.hasFocus) {
+        view.contentDOM.blur();
       }
     };
 

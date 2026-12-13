@@ -168,7 +168,7 @@ test("点宿主左侧留白：正文不聚焦、无光标（#2459）", async ({ 
   await expect(page.locator(".cm-editor.cm-focused .cm-cursor")).toHaveCount(0);
 });
 
-test("正文有选区时点宿主留白：工具条消失（#2459）", async ({ page }) => {
+test("正文有选区时点宿主留白：工具条消失", async ({ page }) => {
   const host = await hostBox(page);
   const panel = (await page
     .locator(".cm-content > .cm-dpb-embed .dpb-panel")
@@ -183,6 +183,29 @@ test("正文有选区时点宿主留白：工具条消失（#2459）", async ({ 
 
   // 点宿主右侧留白：选区清空，工具条必须随之消失。
   await page.mouse.click(panel.x + panel.width + 10, host.y + host.height / 2);
+  await expect(page.locator('[data-testid="selection-capsule"]')).toHaveCount(0);
+});
+
+test("正文有选区时点宿主留白：正文失焦、无光标、工具条不重弹（#2459）", async ({
+  page,
+}) => {
+  const host = await hostBox(page);
+  const panel = (await page
+    .locator(".cm-content > .cm-dpb-embed .dpb-panel")
+    .boundingBox())!;
+
+  await page.mouse.click(panel.x + 200, panel.y + panel.height + 60);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(panel.x + 400, panel.y + panel.height + 60);
+  await page.keyboard.up("Shift");
+  await expect(page.locator('[data-testid="selection-capsule"]')).toHaveCount(1);
+  expect(await editorFocused(page)).toBe(true);
+
+  await page.mouse.click(panel.x + panel.width + 10, host.y + host.height / 2);
+  await page.waitForTimeout(300);
+
+  expect(await editorFocused(page)).toBe(false);
+  await expect(page.locator(".cm-editor.cm-focused .cm-cursor")).toHaveCount(0);
   await expect(page.locator('[data-testid="selection-capsule"]')).toHaveCount(0);
 });
 
