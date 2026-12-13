@@ -27,7 +27,8 @@ use commands::translate::{stop_translation, translate_text};
 use extension_packages::{
     generate_extension_package, import_extension_package, list_extension_packages,
     package_extension_package, pick_extension_source, read_extension_skill,
-    remove_extension_package, set_extension_package_enabled, validate_extension_package,
+    remove_extension_package, set_extension_package_enabled, skill_injection_summary,
+    validate_extension_package,
 };
 
 /// Register a media path for the media:// preview protocol (called by the frontend).
@@ -355,6 +356,7 @@ pub fn run() {
             list_system_fonts,
             list_extensions,
             list_extension_packages,
+            skill_injection_summary,
             import_extension_package,
             set_extension_package_enabled,
             remove_extension_package,

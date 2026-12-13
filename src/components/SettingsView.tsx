@@ -97,6 +97,14 @@ interface ExtensionPackage {
   skill: string;
 }
 
+interface SkillInjectionStatus {
+  id: string;
+  name: string;
+  skillLen: number;
+  injected: boolean;
+  reason: string;
+}
+
 const SOURCE_LABELS: Record<ExtensionPackage["verifiedSource"], string> = {
   builtin: "内置",
   ai: "AI 生成",
@@ -315,6 +323,7 @@ function ExtensionsSection({
   setDropActive: (next: boolean) => void;
 }) {
   const [packages, setPackages] = useState<ExtensionPackage[]>([]);
+  const [injections, setInjections] = useState<SkillInjectionStatus[]>([]);
   const [loading, setLoading] = useState(tauriEnv);
   const [notice, setNotice] = useState("");
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -335,6 +344,14 @@ function ExtensionsSection({
     } finally {
       setLoading(false);
     }
+    try {
+      const summary = await invoke<SkillInjectionStatus[]>(
+        "skill_injection_summary",
+      );
+      setInjections(Array.isArray(summary) ? summary : []);
+    } catch {
+      setInjections([]);
+    }
   }, [tauriEnv]);
 
   useEffect(() => {
@@ -349,6 +366,13 @@ function ExtensionsSection({
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
+      });
+    invoke<SkillInjectionStatus[]>("skill_injection_summary")
+      .then((summary) => {
+        if (!cancelled) setInjections(Array.isArray(summary) ? summary : []);
+      })
+      .catch(() => {
+        if (!cancelled) setInjections([]);
       });
     return () => {
       cancelled = true;
@@ -723,6 +747,53 @@ function ExtensionsSection({
           >
             {notice}
           </p>
+        )}
+      </section>
+
+      <section>
+        <h2 className="mb-2 text-sm font-medium text-[var(--app-text-strong)]">
+          将注入哪些 SKILL
+        </h2>
+        <p className="mb-3 text-xs text-[var(--app-text-3)]">
+          SKILL.md 仅在包为 skill 或声明 skill:inject 时进入 AI
+          上下文；超长会被截断。
+        </p>
+        {injections.length === 0 ? (
+          <p className="text-sm text-[var(--app-text-3)]">暂无可注入的扩展</p>
+        ) : (
+          <ul data-testid="skill-injection-list" className="space-y-1.5">
+            {injections.map((row) => (
+              <li
+                key={row.id}
+                data-testid="skill-injection-row"
+                data-injected={row.injected ? "true" : "false"}
+                className="flex flex-wrap items-center gap-2 rounded border border-[var(--app-border)] px-3 py-1.5"
+              >
+                <span className="truncate text-sm text-[var(--app-text)]">
+                  {row.name}
+                </span>
+                <span
+                  data-testid="skill-injection-state"
+                  className={
+                    row.injected
+                      ? "shrink-0 rounded bg-[var(--app-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--app-accent)]"
+                      : "shrink-0 rounded bg-[var(--app-sunken)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-3)]"
+                  }
+                >
+                  {row.injected ? "已注入" : "未注入"}
+                </span>
+                <span className="shrink-0 text-[10px] text-[var(--app-text-3)]">
+                  {row.skillLen} 字
+                </span>
+                <span
+                  data-testid="skill-injection-reason"
+                  className="min-w-0 flex-1 truncate text-right text-[10px] text-[var(--app-text-3)]"
+                >
+                  {row.reason}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

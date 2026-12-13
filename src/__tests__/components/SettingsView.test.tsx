@@ -307,6 +307,45 @@ describe("SettingsView", () => {
     });
   });
 
+  it("扩展区：注入清单逐包显示注入状态、长度与原因", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages") return [DEMO_PACKAGE];
+      if (cmd === "skill_injection_summary") {
+        return [
+          {
+            id: "demo",
+            name: "演示扩展",
+            skillLen: 8,
+            injected: true,
+            reason: "已注入",
+          },
+          {
+            id: "cfg-plain",
+            name: "配置包",
+            skillLen: 4,
+            injected: false,
+            reason: "非 skill 且未声明 skill:inject",
+          },
+        ];
+      }
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
+
+    const list = await screen.findByTestId("skill-injection-list");
+    expect(list).toBeTruthy();
+    const rows = screen.getAllByTestId("skill-injection-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].getAttribute("data-injected")).toBe("true");
+    expect(rows[0].textContent).toContain("演示扩展");
+    expect(rows[0].textContent).toContain("已注入");
+    expect(rows[0].textContent).toContain("8 字");
+    expect(rows[1].getAttribute("data-injected")).toBe("false");
+    expect(rows[1].textContent).toContain("未注入");
+    expect(rows[1].textContent).toContain("非 skill 且未声明 skill:inject");
+  });
+
   it("AI 服务区：8 个提供方与 2 个规划中条目", () => {
     render(<SettingsView onClose={() => {}} />);
 
