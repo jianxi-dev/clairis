@@ -37,11 +37,7 @@ async function calls(page: Page) {
 
 test("工具栏齿轮打开面板，非法 URL 拒绝（行内提示、无写入）", async ({ page }) => {
   await boot(page);
-  // 双入口齿轮：限定工具栏作用域（初始页内还有一个）
-  await page
-    .getByTestId("browser-toolbar")
-    .getByTestId("browser-settings-btn")
-    .click();
+  await page.getByTestId("browser-settings-btn").click();
   await expect(page.getByTestId("browser-settings-panel")).toBeVisible();
   await page.getByTestId("browser-settings-input").fill("不是网址");
   await page.getByTestId("browser-settings-save").click();
@@ -55,10 +51,7 @@ test("工具栏齿轮打开面板，非法 URL 拒绝（行内提示、无写入
 
 test("写回生效：保存合法 URL 后新建页签直达主页", async ({ page }) => {
   await boot(page);
-  await page
-    .getByTestId("browser-toolbar")
-    .getByTestId("browser-settings-btn")
-    .click();
+  await page.getByTestId("browser-settings-btn").click();
   await page.getByTestId("browser-settings-input").fill("https://home.example.com");
   await page.getByTestId("browser-settings-save").click();
   await expect(page.getByTestId("browser-settings-panel")).toHaveCount(0);
@@ -89,10 +82,7 @@ test("清空保存回初始页", async ({ page }) => {
       }
     ).__biaoyue_store__.getState().newBrowserTab("https://example.com/start");
   });
-  await page
-    .getByTestId("browser-toolbar")
-    .getByTestId("browser-settings-btn")
-    .click();
+  await page.getByTestId("browser-settings-btn").click();
   await page.getByTestId("browser-settings-input").fill("");
   await page.getByTestId("browser-settings-save").click();
   await page.evaluate(() => {

@@ -588,17 +588,6 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         >
           <Icon name="refresh" size={18} />
         </button>
-        {/* BR-22：浏览器设置入口（面板见 BrowserSettingsPanel） */}
-        <button
-          type="button"
-          data-testid="browser-settings-btn"
-          title="浏览器设置"
-          aria-label="浏览器设置"
-          onClick={() => useBrowserSettingsStore.getState().open(tabId)}
-          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
-        >
-          <Icon name="settings" size={18} />
-        </button>
         <form onSubmit={onNavigate} className="flex-1 min-w-0 ml-1 relative">
           <div className="relative flex items-center gap-1 px-2 h-6 rounded-md border border-[var(--app-border)] bg-[var(--app-sunken)]">
             <Icon name="globe" size={14} />
@@ -652,6 +641,20 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                   : "text-[var(--app-text)]"
               }`}
             />
+            {/* BR-22：浏览器设置入口（晨测反馈：移到地址栏最右侧） */}
+            <button
+              type="button"
+              data-testid="browser-settings-btn"
+              title="浏览器设置"
+              aria-label="浏览器设置"
+              onClick={(e) => {
+                e.preventDefault();
+                useBrowserSettingsStore.getState().open(tabId);
+              }}
+              className="shrink-0 p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+            >
+              <Icon name="settings" size={14} />
+            </button>
             {completion && (
               <span
                 data-testid="browser-address-completion"
