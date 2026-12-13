@@ -1148,6 +1148,18 @@ body {
   word-break: break-all;
 }
 
+/* 加载失败兜底（#2543）：在占位基础上给「用系统应用打开」链接着色 */
+.cm-media-fallback {
+  gap: 0.5em;
+  flex-wrap: wrap;
+}
+
+.cm-media-fallback .cm-media-fallback-open {
+  color: var(--app-accent);
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
 /* 选中态：描边 + 四角圆点（#652） */
 .cm-image-widget[data-selected="true"] {
   outline: 2px solid var(--app-accent);

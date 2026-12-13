@@ -31,9 +31,6 @@ import {
 } from "./image";
 import { appendFileTypeIcon } from "./image";
 import {
-  AUDIO_EXT,
-  IMAGE_EXT,
-  VIDEO_EXT,
   isExternalHref,
   resolveDocMediaHref,
   stripAngleWrappers,
@@ -90,8 +87,10 @@ const HTML_EXT = new Set(["html", "htm"]);
 /**
  * 判断一个媒体引用是否要内嵌渲染。
  *
- * - 外部 http(s)：扩展名是图片 / 视频 / 音频时仍交给既有媒体渲染（远程图 /
- *   远程视频），其余按内嵌网页处理。
+ * - 外部 http(s)：扩展名是 pdf / md / html 时内嵌；是图片 / 视频 / 音频时交给
+ *   既有媒体渲染；**其余（无扩展名 / 未知扩展名）不再当网页 iframe**——飞书等
+ *   CDN 的图片 URL 常带 query 且无扩展名，当 iframe 会被放大裁切（#2543）。
+ *   这类引用交回图片渲染，加载失败再出可点开的回退卡。
  * - 本地 pdf / md / html：内嵌。
  * - 其余（含 zip 等）：返回 null，保持既有文件链接卡片。
  */
@@ -99,13 +98,10 @@ export function classifyFileEmbed(path: string): FileEmbedKind | null {
   const clean = stripAngleWrappers(path);
   if (HTTP_URL.test(clean)) {
     const ext = extensionOf(clean);
-    if (
-      ext !== "" &&
-      (IMAGE_EXT.has(ext) || VIDEO_EXT.has(ext) || AUDIO_EXT.has(ext))
-    ) {
-      return null;
-    }
-    return "web";
+    if (ext === "pdf") return "pdf";
+    if (MARKDOWN_EXT.has(ext)) return "md";
+    if (HTML_EXT.has(ext)) return "html";
+    return null;
   }
   // 非 http(s) 的外部链接（data: / ftp: / #anchor）不劫持，保持既有行为。
   if (isExternalHref(clean)) return null;
@@ -156,9 +152,7 @@ function readEmbedState(
   docPath: string | null | undefined,
   path: string,
 ): EmbedCardState {
-  return (
-    embedNameStates.get(nameStateKey(docPath, path)) ?? "embed"
-  );
+  return embedNameStates.get(nameStateKey(docPath, path)) ?? "embed";
 }
 
 function writeEmbedState(
@@ -381,7 +375,8 @@ function updateEmbedPanelAlign(): void {
 function updateEmbedPanelState(): void {
   if (!embedPanelEl) return;
   const el = selectedEmbedEl();
-  const state = (el?.dataset.embedState as EmbedCardState | undefined) ?? "embed";
+  const state =
+    (el?.dataset.embedState as EmbedCardState | undefined) ?? "embed";
   for (const key of ["card", "preview", "embed"] as const) {
     const btn = embedPanelEl.querySelector<HTMLButtonElement>(
       `[data-testid="embed-panel-state-${key}"]`,
@@ -800,7 +795,11 @@ export class FileEmbedWidget extends WidgetType {
     );
   }
 
-  updateDOM(dom: HTMLElement, _view: EditorView, from: FileEmbedWidget): boolean {
+  updateDOM(
+    dom: HTMLElement,
+    _view: EditorView,
+    from: FileEmbedWidget,
+  ): boolean {
     if (
       from._kind !== this._kind ||
       from._alt !== this._alt ||

@@ -508,18 +508,30 @@ describe("block decorations", () => {
       expect(size).not.toBeNull();
     });
 
-    it("pdf / md / html / 网页引用渲染为内嵌 widget，不退化成文件卡片", () => {
+    it("pdf / md / html 引用渲染为内嵌 widget，不退化成文件卡片", () => {
       for (const [ref, kind] of [
         ["![report](report.pdf)", "pdf"],
         ["![note](note.md)", "md"],
         ["![page](page.html)", "html"],
-        ["![web](https://example.com/page)", "web"],
+        ["![web](https://example.com/page.html)", "html"],
       ] as const) {
         const dom = widgetOf(createImageDecorations(ref)[0]).toDOM();
         expect(dom.classList.contains("cm-embed-widget")).toBe(true);
         expect(dom.dataset.embedKind).toBe(kind);
         expect(dom.querySelector(".cm-media-file")).toBeNull();
       }
+    });
+
+    it("无扩展名的远程引用不再当网页 iframe，退化为图片 widget（#2543）", () => {
+      const url = "https://cdn.feishu.cn/x?code=abc";
+      const dom = widgetOf(
+        createImageDecorations(`![图](${url})`, (p) => p)[0],
+      ).toDOM();
+      expect(dom.classList.contains("cm-image-widget")).toBe(true);
+      const img = dom.querySelector("img");
+      expect(img).not.toBeNull();
+      expect(img!.getAttribute("src")).toBe(url);
+      expect(dom.classList.contains("cm-embed-widget")).toBe(false);
     });
 
     it("旧两态值迁移到三态：name → card、content → embed、未知 → embed", () => {
@@ -540,7 +552,7 @@ describe("block decorations", () => {
 
     it("内嵌 widget 头部：类型图标 + 文件名主标题 + 描述副标题", () => {
       const dom = widgetOf(
-        createImageDecorations('![记录](note.md)')[0],
+        createImageDecorations("![记录](note.md)")[0],
       ).toDOM();
       expect(dom.querySelector(".cm-embed-name svg[data-icon]")).not.toBeNull();
       expect(dom.querySelector(".cm-embed-name-text")?.textContent).toBe(

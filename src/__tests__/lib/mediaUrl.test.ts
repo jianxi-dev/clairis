@@ -67,6 +67,40 @@ describe("媒体引用解析", () => {
     expect(mediaKindOf("noext")).toBe("file");
   });
 
+  it("扩展主流媒体格式（#2543）", () => {
+    for (const ext of ["tif", "tiff", "apng"]) {
+      expect(mediaKindOf(`a.${ext}`)).toBe("image");
+    }
+    for (const ext of [
+      "opus",
+      "wma",
+      "oga",
+      "m4b",
+      "mpga",
+      "weba",
+      "mid",
+      "midi",
+      "adts",
+    ]) {
+      expect(mediaKindOf(`a.${ext}`)).toBe("audio");
+    }
+    for (const ext of [
+      "wmv",
+      "asf",
+      "flv",
+      "f4v",
+      "mpeg",
+      "mpg",
+      "3gp",
+      "3g2",
+      "qt",
+      "amv",
+      "gifv",
+    ]) {
+      expect(mediaKindOf(`a.${ext}`)).toBe("video");
+    }
+  });
+
   it("media:// 保留斜杠（不做 %2F 编码）", () => {
     expect(mediaUrlForPath("/Users/张三/a.mp4")).toContain(
       "/Users/%E5%BC%A0%E4%B8%89/a.mp4",
