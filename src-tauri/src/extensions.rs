@@ -100,28 +100,155 @@ pub(crate) fn normalize_token_key(key: &str) -> Option<String> {
     Some(format!("--app-{name}"))
 }
 
+/// 可注入 CSS 的危险前缀（`url(` / `expression(` / `var(`）：所有形状校验共用。
+fn has_forbidden_prefix(value: &str) -> bool {
+    ["url(", "expression(", "var("]
+        .iter()
+        .any(|forbidden| value.starts_with(forbidden))
+}
+
 /// 颜色白名单：`#rgb` / `#rrggbb` / `rgb(` / `rgba(` / `hsl(` / `hsla(` / 具名色。
 /// 明确拒绝 `url(` / `expression(` / `var(` 等可注入 CSS 的值。
 pub(crate) fn is_valid_color(value: &str) -> bool {
     let value = value.trim();
-    if value.is_empty() {
+    if value.is_empty() || has_forbidden_prefix(value) {
         return false;
-    }
-    for forbidden in ["url(", "expression(", "var("] {
-        if value.starts_with(forbidden) {
-            return false;
-        }
     }
     if let Some(hex) = value.strip_prefix('#') {
         return (hex.len() == 3 || hex.len() == 6) && hex.chars().all(|c| c.is_ascii_hexdigit());
     }
     for func in ["rgb(", "rgba(", "hsl(", "hsla("] {
         if value.starts_with(func) {
-            return value.ends_with(')');
+            return is_valid_color_function(value);
         }
     }
     // 具名色：仅字母（拒绝 `red; background:url(...)` 之类）
     value.chars().all(|c| c.is_ascii_alphabetic())
+}
+
+fn is_valid_color_function(value: &str) -> bool {
+    let Some(open) = value.find('(') else {
+        return false;
+    };
+    if !value.ends_with(')') || value[..open].chars().any(|c| !c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let inner = &value[open + 1..value.len() - 1];
+    if inner.contains(';') || inner.contains('(') || inner.contains(')') {
+        return false;
+    }
+    inner
+        .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
+        .filter(|part| !part.trim().is_empty())
+        .all(|part| {
+            part.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '%' | '-' | '+'))
+        })
+}
+
+/// 圆角长度形状：`<number><unit>`，unit ∈ `px|rem|em|%`，或无单位 `0`。
+pub(crate) fn is_valid_radius(value: &str) -> bool {
+    let value = value.trim();
+    if value.is_empty() || has_forbidden_prefix(value) {
+        return false;
+    }
+    let index = value
+        .find(|c: char| c.is_ascii_alphabetic() || c == '%')
+        .unwrap_or(value.len());
+    let (number, unit) = (&value[..index], &value[index..]);
+    if !matches!(unit, "" | "px" | "rem" | "em" | "%") {
+        return false;
+    }
+    let Ok(parsed) = number.trim().parse::<f64>() else {
+        return false;
+    };
+    parsed.is_finite() && parsed >= 0.0
+}
+
+/// 阴影形状：`none`，或 `inset? <length>{2,4} <color>`（可逗号分隔多段）。
+pub(crate) fn is_valid_shadow(value: &str) -> bool {
+    let value = value.trim();
+    if value.is_empty() || has_forbidden_prefix(value) {
+        return false;
+    }
+    if value.eq_ignore_ascii_case("none") {
+        return true;
+    }
+    let layers = split_shadow_layers(value);
+    layers.iter().all(|layer| is_valid_shadow_layer(layer))
+}
+
+/// 按顶层逗号切分阴影层：颜色函数 `rgba(0,0,0,.2)` 内的逗号不切。
+fn split_shadow_layers(value: &str) -> Vec<&str> {
+    let mut layers = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (index, ch) in value.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                layers.push(value[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    layers.push(value[start..].trim());
+    layers
+}
+
+fn is_valid_shadow_layer(layer: &str) -> bool {
+    if layer.is_empty() {
+        return false;
+    }
+    let mut tokens = layer.split_whitespace().peekable();
+    let inset = tokens.peek() == Some(&"inset");
+    if inset {
+        tokens.next();
+    }
+    let mut lengths = 0usize;
+    for token in tokens {
+        if lengths < 4 && is_valid_length(token) {
+            lengths += 1;
+        } else {
+            break;
+        }
+    }
+    if lengths < 2 {
+        return false;
+    }
+    let color = layer
+        .split_whitespace()
+        .skip(usize::from(inset) + lengths)
+        .collect::<Vec<_>>()
+        .join(" ");
+    !color.is_empty() && is_valid_color(&color)
+}
+
+fn is_valid_length(token: &str) -> bool {
+    let index = token
+        .find(|c: char| c.is_ascii_alphabetic() || c == '%')
+        .unwrap_or(token.len());
+    let (number, unit) = (&token[..index], &token[index..]);
+    if !matches!(unit, "" | "px" | "rem" | "em" | "%") {
+        return false;
+    }
+    number
+        .trim()
+        .parse::<f64>()
+        .map(|n| n.is_finite())
+        .unwrap_or(false)
+}
+
+/// 按 token 名分形状校验主题值：颜色 token 走 `is_valid_color`，
+/// `radius` 走长度形状，`shadow` 走阴影形状。
+pub(crate) fn is_valid_token_value(name: &str, value: &str) -> bool {
+    match name {
+        "radius" => is_valid_radius(value),
+        "shadow" => is_valid_shadow(value),
+        _ => is_valid_color(value),
+    }
 }
 
 /// 解析单个 snippet 文件。成功返回 `Some`，失败（缺 id / 非法 frontmatter /
@@ -343,7 +470,12 @@ fn scan_theme(dir: &Path) -> ThemeTokens {
                         invalid += 1;
                         continue;
                     };
-                    if !is_valid_color(value) {
+                    let Some(key) = normalize_token_key(&key) else {
+                        invalid += 1;
+                        continue;
+                    };
+                    let name = key.strip_prefix("--app-").unwrap_or(&key);
+                    if !is_valid_token_value(name, value) {
                         invalid += 1;
                         continue;
                     }
@@ -609,6 +741,87 @@ mod tests {
             snapshot.theme.warnings
         );
         assert!(snapshot.theme.warnings[0].contains("忽略 1 个非法 token"));
+    }
+
+    #[test]
+    fn theme_radius_and_shadow_accept_their_own_shapes() {
+        let dir = temp_dir("theme_radius_shadow");
+        let base = dir.path();
+        write_file(
+            base,
+            "theme.toml",
+            "[tokens]\n--app-radius = \"8px\"\n--app-shadow = \"0 1px 2px rgba(0,0,0,.2)\"\n",
+        );
+
+        let snapshot = scan_extensions(base);
+
+        assert!(
+            snapshot.theme.warnings.is_empty(),
+            "got {:?}",
+            snapshot.theme.warnings
+        );
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-radius")
+                .map(String::as_str),
+            Some("8px")
+        );
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-shadow")
+                .map(String::as_str),
+            Some("0 1px 2px rgba(0,0,0,.2)")
+        );
+    }
+
+    #[test]
+    fn theme_invalid_radius_and_shadow_are_rejected() {
+        let dir = temp_dir("theme_bad_shape");
+        let base = dir.path();
+        write_file(
+            base,
+            "theme.toml",
+            "[tokens]\n--app-radius = \"red\"\n--app-shadow = \"solid\"\n--app-accent = \"#c2410c\"\n",
+        );
+
+        let snapshot = scan_extensions(base);
+
+        assert_eq!(snapshot.theme.tokens.len(), 1);
+        assert!(snapshot.theme.tokens.contains_key("--app-accent"));
+        assert_eq!(
+            snapshot.theme.warnings.len(),
+            1,
+            "got {:?}",
+            snapshot.theme.warnings
+        );
+        assert!(snapshot.theme.warnings[0].contains("忽略 2 个非法 token"));
+    }
+
+    #[test]
+    fn radius_and_shadow_shapes_reject_injection_prefixes() {
+        assert!(!is_valid_radius("url(http://x)"));
+        assert!(!is_valid_radius("expression(alert(1))"));
+        assert!(!is_valid_radius("var(--x)"));
+        assert!(!is_valid_radius("-4px"));
+        assert!(!is_valid_radius("red"));
+        assert!(is_valid_radius("0"));
+        assert!(is_valid_radius("0.5rem"));
+        assert!(is_valid_radius("8px"));
+        assert!(is_valid_radius("50%"));
+
+        assert!(!is_valid_shadow("url(http://x)"));
+        assert!(!is_valid_shadow("expression(alert(1))"));
+        assert!(!is_valid_shadow("var(--x)"));
+        assert!(!is_valid_shadow("solid"));
+        assert!(!is_valid_shadow("0 1px"));
+        assert!(is_valid_shadow("none"));
+        assert!(is_valid_shadow("0 1px 2px rgba(0,0,0,.2)"));
+        assert!(is_valid_shadow("inset 0 1px 2px #000"));
+        assert!(is_valid_shadow("0 1px 2px #000, 0 8px 24px rgba(0,0,0,.1)"));
     }
 
     #[test]
