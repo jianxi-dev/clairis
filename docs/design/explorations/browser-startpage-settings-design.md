@@ -131,6 +131,56 @@
 - 初始页/设置面板为纯 DOM 层（无子 webview），视觉全部引用现有 token（--app-*）与设计系统 §3/§6 档位，不新增色值/字号；新组件（站点格/卡片分区）需在设计系统 decisions.md 登记部件决案。
 - 初始页属高频页面，任何改版须保留旧布局可选项（Safari 14 起始页改版被否决、Arc 改版流失的教训）——即：新功能一律以**可关的增量**落地，不重构已交付形态。
 
+## 五点五、阅读模式 / 收藏系统 / 智能网址建议（2026-12-13 二批增补，BR-23~25 候补）
+
+维护者增补需求（晨间交互）：文章阅读模式（学习 Safari）、收藏系统（拖拽收纳分类 + 快捷键收藏 + 初始页搜索收藏 + 便捷查看检索）、智能化网址建议。以下为经实现调研后的设计选型。
+
+### BR-23 候补 · 文章阅读模式（学习 Safari）
+
+**实现选型**：guest 注入 `@mozilla/readability`（打包 IIFE，atDocumentEnd）——Firefox Reader View 同款提取库（Apache-2.0）。
+
+- **预检与触发分离**：`isProbablyReaderable` 只控制地址栏「阅读」按钮显隐——该预检是"快而糙"启发式（dev.to 实测 117 页过 113，假阴性三类：内容全在 div 里/短段落低于 140 字符/阈值 20 偏高）；**手动触发必须无条件 parse**，失败回退 `<article>/<main>` 语义区，再失败提示不可读。
+- **必须传 `document.cloneNode(true)`**——parse 会修改传入 DOM（官方文档明示）。
+- **净化不可省**：Readability 官方明示不做消毒。生产做法：`serializer: el => el` 直接拿 DOM 节点 → 白名单逐节点重建（标签/属性白名单、去 on*/style/class、剔除 iframe/form/input/svg/audio、外链 rel="noopener noreferrer"、图片 referrerpolicy="no-referrer" + lazy）+ 遍历预算（8 万节点/深度 160），超限显示失败说明而非截断正文。
+- **渲染位置（本仓差异化关键）**：净化 HTML 回传 host，**hideBrowser 抑制子 webview，主 webview DOM 渲染阅读面板**——直接复用现有 Markdown 阅读器排版体系（readerSkin/字号/行宽/主题/目录能力）。这是比 Safari 更好的点：阅读体验与仓内文档阅读完全一致，且不与站点 CSP/样式冲突（Shadow DOM 隔离 + 站内锚点改写）。
+- **入口**：地址栏「阅读」按钮（预检通过时出现）+ 快捷键 + 阅读中一键收藏联动（见 BR-24）。
+- **已知边界**：提取只覆盖当前已加载内容（懒加载/无限滚动会漏）；SPA 路由切换需重新预检；WKWebView 跨世界回传只能 JSON 序列化（DOM 节点须 outerHTML）。
+- **风险**：依赖逆向苹果脚本的方案（Sergio Chan 路线）有版权/审核不确定性——**不采用**，自建 Readability 是公认稳妥路径。
+
+### BR-24 候补 · 收藏系统（书签）
+
+**数据模型**：归一化树 `id → { name, type: folder|bookmark, parentId, childIds[] }`（显式 childIds 排序；移动子树只改两处，与深度无关）——Rust 落盘 **JSON 无损格式**（版本化 + 自动快照，对齐 codex 数据契约前置决策）；**Netscape HTML 定位为迁移格式而非备份格式**（备注/自定义字段/顺序扩展会丢——导入导出须明示损失项）；导入安全边界：文件大小/条目数/标题与备注长度/树深度/重复 id/危险 scheme 校验。
+
+**交互设计**：
+- **快捷键收藏**：⌘D 收藏/取消收藏当前页——**走 global_shortcut 系统层接管**（⌘Y 历史窗口/⌘⌥T 新页签的现成路径，lib.rs:370），覆盖子 webview 焦点场景；**不用 guest keydown 拦截**（codex 二轮纠偏：会被页面监听器抢占，且与 ⌘F 机制重复建设）；非 macOS 走 registry 映射。
+- **拖拽收纳分类**：分两层——① **管理器内拖拽（P0）**：独立收藏管理器窗口（**BR-8 历史窗口同款原生小窗模式**，避开子 webview 遮挡），树形视图 + 三区判定拖拽（文件夹行上 25%=before/下 25%=after/中 50%=inside；书签行上下各半；后代校验悬停即拒；dragstart 必须 setData('text/plain') 否则 Safari 静默丢弃；dragover 必须 preventDefault；键盘替代 Ctrl+X/V + live region 播报）；② **跨 webview 拖 URL 到初始页（P2 spike）**——codex 已裁定本仓拖放入口是 Tauri 文件路径监听，事件链未证实，先做真机 spike。
+- **替代路径（P0，不依赖拖拽）**：初始页「收 +」按钮（读取剪贴板 URL，配合原生菜单「拷贝链接地址」）+ 收藏弹层选分类（最近用过的分类置顶）。
+- **初始页集成**：搜索建议第四类（收藏匹配）；收藏区可折叠展开文件夹（仅一层子级起步）；FaviconImg 复用。
+- **查看检索**：管理器树形视图 + 即时搜索（标题/URL/备注）+ 排序；双击打开、右键管理。
+
+**创意交互**：阅读模式中一键收藏当前文章（自动带 title/excerpt 至默认分类）；⌘D 时弹微型确认条（地址栏同款布局流，非模态）——收藏成功不打断浏览。
+
+### BR-25 候补 · 智能网址建议
+
+**算法选型**：Firefox 147 起新版 frecency（旧版分桶算法已弃）——四档访问权重（Very High/High/Medium/Low）× 双指数衰减（半衰期 30 天，λ=ln2/30）× 采样最近 N 次访问；**不存分数，存「分数衰减到 1 的目标日」**（避免每日全量重算）；新增访问立即重算，其余空闲分批。
+
+**实现位置（更好的设计实现方式）**：frecency 计算放 **Rust 侧** → 新命令 `browser_suggest(query)` 返回排序结果，前端只渲染。
+
+**前置重构（codex 二轮硬要求）**：现有历史不足以支撑 frecency——HISTORY_MAX 仅 500 条、连续重复访问合并、无独立 visit count/transition/稳定 URL 归一化、记录写盘在页面回调链上。须把「历史展示记录」与「排名索引」分离：排名索引保存有界访问事件、规范化 URL、最近选中关系与派生过期时间，后台批量写盘；frecency 纯函数用可注入时钟 + 四档权重/两个衰减因子/采样上限/并列排序/URL 归一化/冷启动测试。**清除历史必须同步清除 adaptive input history 与派生排名数据**；「每域名一页」须保留 query 的归一化规则（不能粗暴删参数）。查询链路：按键 debounce + request id 丢弃迟到结果 + 中文 IME composing 不触发；建议列表升级 combobox/listbox/option + aria-activedescendant（现 div 列表不达标）。
+
+**建议分级**（地址栏与初始页搜索共用）：
+1. **Adaptive Input History**：记录「输入串 → 被选中 URL」，use_count = use_count×0.9+1（渐近上限 10），完全匹配 ×2 加成，90 天衰减清理——**排在 frecency 之前**，"智能感"主要来自这层（Firefox 实证）。
+2. 收藏匹配（前缀/分词）。
+3. frecency top（每域名一页 + 置顶/屏蔽单站单独存储）。
+4. 已开页签切换（BR-17 复用）。
+5. **AI 意图匹配（opt-in，独立门控）**：复用 AI 端点但**独立于端点配置**——需浏览器专用 AI 开关 + provider 可用性探测 + 本地/远程明确标识 + 每次发送范围说明（codex 纠偏：现配置无 key 也有默认端点，"无端点不显示"不成立）；只发送当前 query 与有限候选标题，**模型只返回候选 ID**（不接受自然语言 URL、不执行指令）；默认不随每次输入自动调远程模型。这是其他浏览器没有的差异化（本地 AI 可选）。
+
+**新页签 Top Sites**：对全量历史跑 frecency 取前 N → BR-21 常用站点的数据源升级（现按 visitedAt 排序，升级后按 frecency + 置顶 + 屏蔽）。
+
+**批次顺序（codex 二轮裁定）**：0 归档批七闭合基线 → 1 `browser-startpage-data-v1`（版本化用户数据/原子写/快照/导入校验/恢复契约——供固定站点与书签复用）→ 2 `browser-settings-v2`（先解 browserHome 多义）→ 3 `browser-startpage-enhancements`（先建统一搜索建议壳/结果类型/键盘交互，书签与智能建议再接 provider）→ 4 `browser-bookmarks-v1` 与 `browser-reader-mode-v1` **可并行**（共同前置：浏览器浮层状态/桥结果传输/BrowserView 工具栏集成；「阅读中收藏联动」为两队合并后的集成票；串行则 bookmarks→reader）→ 5 `browser-suggest-v1`（依赖建议壳 + 书签数据 + 加固后的历史索引；纯 frecency 引擎可提前技术验证）。
+
+**验收矩阵补强（codex 要求）**：阅读模式用真实 WKWebView 验证 64KB/500KB/1MB 级文章（长文/代码块/表格/图片/相对链接/恶意 HTML/SPA 切页/提取中途退出）；书签覆盖 0 项/10k 项/深层树/移动成环/并发编辑/导入重复 id/危险 URL/损坏文件/快照恢复；建议覆盖空查询/单字/中文 IME/前缀子串/同域多页/迟到响应/清历史即时失效/AI 本地远程不可用三态。新命令/快捷键/设置字段进 commands/keybindings/data-surface 契约 + BR-23~25 conformance 锚点。
+
 ## 六、验收锚点方向（立项时细化为 A-<n>.<m>）
 
 - 初始页：打开到可输入延迟（首屏无 webview 创建即渲染）；固定站点持久化（重启仍在）；纯净模式开关的显示形态切换；导入导出 round-trip。
@@ -177,13 +227,20 @@ codex 评审结论：**修订后立项**。按其意见重切为三个独立 cha
 
 每 change 照常走 OpenSpec 闭环；真机项并入各批收口。
 
-## 七点五、codex 评审记录（2026-12-13）
+## 七点五、codex 评审记录（2026-12-13，两轮）
 
 - 评审方式：codex CLI（0.167.2，read-only sandbox）通读本稿 + browser-tab 主规格，五维输出（架构冲突/优先级/创意取舍/遗漏/结论）。
 - 结论：**修订后立项**；三 change 重切（§七终稿）+ 三项前置决策 + 六项补强。
 - 关键采纳：误删撤销升 P0（CRUD 默认行为）；待办/清单砍掉（与 MD 任务能力重叠）；魔法词稍后读砍掉（不可发现）；数字键限定初始页作用域；「新页签内容模式」并成枚举不扩布尔；设置搜索/最近修改推迟到设置项 >12 个。
 - 关键纠偏：四轮前把跨 webview 拖拽标为「低风险」——评审指出本仓拖放入口是 Tauri 文件路径监听而非 DOM uri-list，降为 P2 spike；「启动行为三选一」属应用级能力，移出浏览器设置。
 - 评审原文：`.artifacts/codex-review-startpage.md`（留档，不入库）。
+
+### 二轮评审（增补章 BR-23~25）
+
+- 结论：**选型批准，方案待修订**（Readability 净化渲染/归一化树/新版 frecency 三条选型成立；修订点已吸收进上文）。
+- 硬纠偏采纳：① ⌘D 改 global_shortcut（guest keydown 会被页面抢占且与 ⌘F 机制重复）；② Netscape HTML 降为迁移格式（JSON 才是无损备份），导入设安全边界；③ BR-25 前置重构——历史展示记录与排名索引分离（现 HISTORY_MAX=500/重复访问合并/无 URL 归一化，不足支撑 frecency）；④ AI 门控独立于端点配置（默认端点无 key 也存在），浏览器专用开关 + provider 探测 + 只回传候选 ID；⑤ 查询链路 debounce/request id/IME 守卫 + combobox 无障碍；⑥ 清历史联动清 adaptive 数据。
+- 批次顺序修订：书签与阅读模式**可并行**（解耦「阅读中收藏」为集成票）；suggest 最后（依赖建议壳 + 加固历史索引）。
+- 评审原文：`.artifacts/codex-review-round2.md`（留档，不入库）。
 
 ## 八、调研来源（关键项）
 

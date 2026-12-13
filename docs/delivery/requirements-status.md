@@ -363,6 +363,8 @@ openspec status --change <name>   # 单个变更工件完成度
 | BR-18 | 站点图标（favicon 拉取落盘缓存 + 页签/历史/地址栏三处消费，失败回落 globe） | ✅ | change `browser-batch6-polish`（归档 2026-12-13，#2506）；Rust browser_favicon（缓存命中不联网/魔数 MIME/1MB 上限） |
 | BR-19 | 清站点数据入口（QuickOpen 两步确认 + 页签销毁重建 + 结果提示；dev 魔法词保留） | ✅ | 同上（#2509） |
 | BR-20 | 子 webview 网页元素全屏（requestFullscreen 支持） | ✅ | change `browser-batch4-page-interaction` 交付后晨测补（#2502 六轮）；WKWebView 默认禁 HTML5 全屏 API——with_webview objc 补设 elementFullscreenEnabled（仅 macOS） |
+| BR-21 | 初始页（搜索框 + 常用站点 + 设置入口；不载默认地址） | ✅ | change `browser-batch7-startpage`（归档 2026-12-13，#2563）；空 path 语义（首次导航才建子 webview）；browserHome 可配直达 |
+| BR-22 | 浏览器设置（双入口模态面板 + 默认主页写回即时生效） | ✅ | 同上（#2565）；suppressBrowserWebviews 显性模态 |
 
 ---
 
