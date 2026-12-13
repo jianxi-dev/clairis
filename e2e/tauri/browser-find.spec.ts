@@ -230,3 +230,25 @@ test("查找条上一个/下一个按钮（晨测反馈 #2）", async ({ page })
   await page.getByTestId("browser-find-prev").click();
   await expect(page.getByTestId("browser-find-count")).toHaveText("1/3");
 });
+
+test("guest ⌘F 上报唤起查找条（晨测三轮 #3：焦点在子 webview 时主界面收不到按键）", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  const tabId = await page.evaluate(() =>
+    (window as unknown as {
+      __biaoyue_store__: { getState: () => { activeTabId: string } };
+    }).__biaoyue_store__.getState().activeTabId,
+  );
+  await page.evaluate(([id]) => {
+    (
+      window as unknown as {
+        __mock_emit__: (event: string, payload: unknown) => void;
+      }
+    ).__mock_emit__("browser://bridge", {
+      tabId: id,
+      type: "hotkey",
+      payload: { key: "find" },
+    });
+  }, [tabId]);
+  await expect(page.getByTestId("browser-find-bar")).toBeVisible();
+});

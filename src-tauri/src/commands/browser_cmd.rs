@@ -326,6 +326,34 @@ fn decode_bridge_payload(url: &url::Url) -> Option<BridgeMessage> {
     Some(BridgeMessage { kind, payload })
 }
 
+/// linkroute 双发去重（BR-16 晨测三轮）：同页签同 URL 1.5s 内重复路由视为
+/// WebKit popup 策略双发，丢弃第二次。
+fn linkroute_should_emit(prev: Option<&(String, u64)>, url: &str, now: u64) -> bool {
+    !matches!(prev, Some((u, t)) if u == url && now.saturating_sub(*t) < 1500)
+}
+
+static LAST_LINKROUTE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, u64)>>,
+> = std::sync::OnceLock::new();
+
+fn note_linkroute(tab_id: &str, url: &str) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let map = LAST_LINKROUTE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut map = map.lock().unwrap();
+    let entry = map
+        .entry(tab_id.to_string())
+        .or_insert_with(|| (String::new(), 0));
+    let ok = linkroute_should_emit(Some(entry), url, now);
+    if ok {
+        *entry = (url.to_string(), now);
+    }
+    ok
+}
+
 /// 链接路由策略纯函数（BR-16）：None/current-tab 外一律按 new-tab。
 /// validate_config 拒写非法值；手改文件出现未知值时运行时保守回落默认。
 fn policy_wants_new_tab(policy: Option<&str>) -> bool {
@@ -573,7 +601,7 @@ fn make_builder(
                     true,
                 );
             }
-        } else {
+        } else if note_linkroute(&tab_new_window, url.as_str()) {
             let _ = app_new_window.emit(
                 "browser://linkroute",
                 serde_json::json!({
@@ -603,7 +631,7 @@ fn make_builder(
                     // current-tab 需在 Rust 侧 eval 跳转，无前端参与。
                     if msg.kind == "linkroute" {
                         if let Some(target) = linkroute_url(&msg.payload) {
-                            if link_route_new_tab(&app_bridge) {
+                            if link_route_new_tab(&app_bridge) && note_linkroute(&tab_bridge, &target) {
                                 #[cfg(debug_assertions)]
                                 eprintln!("[browser] linkroute new-tab url={target}");
                                 let _ = app_bridge.emit(
@@ -847,7 +875,15 @@ const FIND_JS: &str = r#"(function(){
           el.className = 'biaoyue-find-active';
           el.style.backgroundColor = '#5c5fee';
           el.style.color = '#ffffff';
+          // 滚动兜底：部分站点（晨测 bilibili）scrollIntoView 不滚主文档——
+          // 再按视口位置差用 window.scrollBy 补一刀。
           try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+          try {
+            var r = el.getBoundingClientRect();
+            if (r.top < 0 || r.bottom > window.innerHeight) {
+              window.scrollBy(0, r.top - window.innerHeight / 2);
+            }
+          } catch (e) {}
         }
       } else if (action === 'clear') {
         clearAll();
@@ -862,6 +898,18 @@ const FIND_JS: &str = r#"(function(){
       }
     }
   }
+  // 焦点在原生子 webview 内时，⌘F 到不了主界面（晨测三轮 #3：部分页面
+  // 无法唤起查找条）——guest 层 capture 拦截后经桥上报。
+  document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey &&
+        (e.key === 'f' || e.key === 'F') && !e.isComposing) {
+      e.preventDefault();
+      if (window.__biaoyueBridge) {
+        window.__biaoyueBridge.post('hotkey', { key: 'find' });
+      }
+    }
+  }, true);
+
   window.__biaoyueFind = { run: run };
 })();
 "#;
@@ -1601,6 +1649,16 @@ mod tests {
     }
 
     // ── 链接路由策略（BR-16）─────────────────────────────────────
+
+    #[test]
+    fn linkroute_dedupe_window() {
+        let prev = ("https://a.com".to_string(), 1000u64);
+        // 1.5s 窗口内同 URL 去重；窗口外、不同 URL、无前值均放行
+        assert!(!linkroute_should_emit(Some(&prev), "https://a.com", 2000));
+        assert!(linkroute_should_emit(Some(&prev), "https://a.com", 2600));
+        assert!(linkroute_should_emit(Some(&prev), "https://b.com", 1200));
+        assert!(linkroute_should_emit(None, "https://a.com", 1000));
+    }
 
     #[test]
     fn policy_defaults_to_new_tab() {

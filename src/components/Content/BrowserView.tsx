@@ -276,6 +276,18 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     return () => unlisten?.();
   }, [tabId]);
 
+  // guest ⌘F（BR-14 晨测三轮）：焦点在原生子 webview 内时主界面收不到按键，
+  // guest 层拦截后经桥上报 → 打开查找条。
+  useEffect(() => {
+    const off = onBridgeMessage("hotkey", (msg) => {
+      const payload = msg.payload as { key?: string };
+      if (payload?.key === "find") {
+        useBrowserFindStore.getState().open(tabId);
+      }
+    });
+    return off;
+  }, [tabId]);
+
   // JS 注入桥（design D1）：guest→宿主消息经 Rust 转发至此，按类型分发；
   // 消费方（页内查找/右键菜单）经 onBridgeMessage 订阅，未消费类型静默忽略。
   useEffect(() => {

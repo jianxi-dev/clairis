@@ -152,3 +152,14 @@ test("补全候选行兜底：可见可点，点击回填（晨测二轮反馈 #
     "https://example.com/b",
   );
 });
+
+test("www 前缀剥离补全（晨测三轮 #4：历史存 www.bilibili.com）", async ({ page }) => {
+  // mock 历史为 example.com 两条，www 场景经纯函数单测覆盖；此处验证
+  // host 回落路径在 UI 上出候选行。
+  await boot(page);
+  await newBrowserTab(page);
+  const address = page.getByTestId("browser-address");
+  await address.click();
+  await address.fill("example");
+  await expect(page.getByTestId("browser-address-completion-row")).toBeVisible();
+});

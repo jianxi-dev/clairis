@@ -189,15 +189,22 @@ export function inlineCompletion(
   if (!needle) return null;
   const looksUrl = /^[a-z][a-z0-9+.-]*:\/\//.test(needle) || needle.includes(".");
   // 两轮匹配：① URL 前缀（含 scheme/点的输入）；② 无命中再按 host 前缀
-  // 回落——覆盖部分域名（如 `example.co`）与裸词（如 `git`）。
+  // 回落（剥掉 scheme 与 www. 前缀——晨测三轮：历史存 www.bilibili.com，
+  // 输入 bilibili 也应命中）——覆盖部分域名（如 `example.co`）与裸词（如 `git`）。
   let hostMatch: string | null = null;
   for (const entry of entries) {
     const url = entry.url.toLowerCase();
     const bare = url.replace(/^https?:\/\//, "");
+    const bareNoWww = bare.replace(/^www\./, "");
     if (url.startsWith(needle) && url !== needle) {
       return entry.url;
     }
-    if (!hostMatch && bare.startsWith(needle) && bare !== needle) {
+    if (
+      !hostMatch &&
+      (bare.startsWith(needle) || bareNoWww.startsWith(needle)) &&
+      bare !== needle &&
+      bareNoWww !== needle
+    ) {
       hostMatch = entry.url;
     }
   }

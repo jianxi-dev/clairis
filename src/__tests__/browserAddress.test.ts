@@ -11,6 +11,7 @@ import {
 const history: BrowserHistoryEntry[] = [
   { url: "https://github.com/aaa/bbb", title: "GitHub", visitedAt: "2026-12-12T10:00:00Z" },
   { url: "https://example.com/docs", title: "Docs", visitedAt: "2026-12-12T09:00:00Z" },
+  { url: "https://www.bilibili.com/video/x", title: "B站", visitedAt: "2026-12-12T08:00:00Z" },
 ];
 
 const tabs = [
@@ -31,6 +32,9 @@ describe("inlineCompletion", () => {
     expect(inlineCompletion("EXAMPLE", history)).toBe("https://example.com/docs");
     // host 全等也补全到完整 URL（URL 前缀全等仍不补全）
     expect(inlineCompletion("example.com", history)).toBe("https://example.com/docs");
+    // www. 前缀剥离（晨测三轮 #4：历史存 www.bilibili.com）
+    expect(inlineCompletion("bilibili", history)).toBe("https://www.bilibili.com/video/x");
+    expect(inlineCompletion("www.bilibili.com", history)).toBe("https://www.bilibili.com/video/x");
   });
   it("全等（补全长 0）与无匹配返回 null；空输入返回 null", () => {
     expect(inlineCompletion("https://github.com/aaa/bbb", history)).toBeNull();
