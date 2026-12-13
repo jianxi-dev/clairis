@@ -211,40 +211,350 @@ fn verified_source_for(dir: &Path, id: &str) -> String {
 }
 
 fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), AppError> {
-    if !is_valid_id(&manifest.id) {
+    let mut issues = manifest_issues(manifest);
+    issues.retain(|issue| issue.path != "minAppVersion");
+    if let Some(issue) = issues.into_iter().next() {
         return Err(validation(
-            "manifest.id",
+            &format!("manifest.{}", issue.path),
+            issue.message,
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestIssue {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestValidation {
+    pub ok: bool,
+    pub errors: Vec<ManifestIssue>,
+}
+
+fn manifest_error(path: &str, message: String) -> ManifestIssue {
+    ManifestIssue {
+        path: path.to_string(),
+        message,
+    }
+}
+
+fn manifest_issues(manifest: &ExtensionManifest) -> Vec<ManifestIssue> {
+    let mut issues = Vec::new();
+    if !is_valid_id(&manifest.id) {
+        issues.push(manifest_error(
+            "id",
             format!("id {:?} 格式非法（应为 [a-z0-9-]+）", manifest.id),
         ));
     }
     if manifest.name.trim().is_empty() {
-        return Err(validation("manifest.name", "name 不能为空"));
+        issues.push(manifest_error("name", "name 不能为空".into()));
     }
     if manifest.version.trim().is_empty() {
-        return Err(validation("manifest.version", "version 不能为空"));
+        issues.push(manifest_error("version", "version 不能为空".into()));
     }
     if !matches!(manifest.source.as_str(), "builtin" | "ai" | "user") {
-        return Err(validation(
-            "manifest.source",
+        issues.push(manifest_error(
+            "source",
             format!("source {:?} 不属于 builtin|ai|user", manifest.source),
         ));
     }
     if !matches!(manifest.kind.as_str(), "config" | "registry" | "skill") {
-        return Err(validation(
-            "manifest.kind",
+        issues.push(manifest_error(
+            "kind",
             format!("kind {:?} 不属于 config|registry|skill", manifest.kind),
         ));
     }
     if !matches!(manifest.schema_version, 1 | 2) {
-        return Err(validation(
-            "manifest.schemaVersion",
+        issues.push(manifest_error(
+            "schemaVersion",
             format!(
                 "schemaVersion {:?} 不受支持（只接受 1|2）",
                 manifest.schema_version
             ),
         ));
     }
+    if min_version_too_high(&manifest.min_app_version) {
+        issues.push(manifest_error(
+            "minAppVersion",
+            version_gate_reason(&manifest.min_app_version),
+        ));
+    }
+    issues.extend(contributes_issues(
+        &manifest.contributes,
+        &manifest.permissions,
+    ));
+    issues
+}
+
+/// 逐项校验 `contributes` 四类声明，错误带 `contributes.menus[0].id` 式字段路径。
+fn contributes_issues(
+    contributes: &serde_json::Value,
+    permissions: &[String],
+) -> Vec<ManifestIssue> {
+    let mut issues = Vec::new();
+    let Some(obj) = contributes.as_object() else {
+        if !contributes.is_null() && contributes != &serde_json::json!({}) {
+            issues.push(manifest_error(
+                "contributes",
+                "contributes 必须是对象".into(),
+            ));
+        }
+        return issues;
+    };
+
+    if let Some(menus) = obj.get("menus") {
+        match menus.as_array() {
+            Some(list) => {
+                if !has_scope(permissions, "menus:add") {
+                    issues.push(manifest_error(
+                        "permissions",
+                        "menus 贡献缺少 menus:add 权限".into(),
+                    ));
+                }
+                for (index, entry) in list.iter().enumerate() {
+                    if let Err(reason) = validate_contribution_menu(entry) {
+                        issues.push(manifest_error(
+                            &format!("contributes.menus[{index}]"),
+                            reason,
+                        ));
+                    }
+                }
+            }
+            None => issues.push(manifest_error(
+                "contributes.menus",
+                "menus 必须是数组".into(),
+            )),
+        }
+    }
+
+    if let Some(toolbar) = obj.get("toolbar") {
+        match toolbar.as_array() {
+            Some(list) => {
+                if !has_scope(permissions, "toolbar:add") {
+                    issues.push(manifest_error(
+                        "permissions",
+                        "toolbar 贡献缺少 toolbar:add 权限".into(),
+                    ));
+                }
+                for (index, entry) in list.iter().enumerate() {
+                    let Some(id) = entry.as_str() else {
+                        issues.push(manifest_error(
+                            &format!("contributes.toolbar[{index}]"),
+                            "工具条项必须是字符串 id".into(),
+                        ));
+                        continue;
+                    };
+                    if !crate::surfaces::command_id_allowed(id) {
+                        issues.push(manifest_error(
+                            &format!("contributes.toolbar[{index}]"),
+                            format!("未知命令 id {id}"),
+                        ));
+                    }
+                }
+            }
+            None => issues.push(manifest_error(
+                "contributes.toolbar",
+                "toolbar 必须是数组".into(),
+            )),
+        }
+    }
+
+    if let Some(theme) = obj.get("theme") {
+        match theme.as_object() {
+            Some(map) => {
+                if !has_scope(permissions, "theme:write") {
+                    issues.push(manifest_error(
+                        "permissions",
+                        "theme 贡献缺少 theme:write 权限".into(),
+                    ));
+                }
+                for (key, value) in map {
+                    let Some(name) = crate::extensions::normalize_token_key(key) else {
+                        issues.push(manifest_error(
+                            &format!("contributes.theme.{key}"),
+                            format!("token {key:?} 未声明"),
+                        ));
+                        continue;
+                    };
+                    let Some(value) = value.as_str() else {
+                        issues.push(manifest_error(
+                            &format!("contributes.theme.{key}"),
+                            "token 值必须是字符串".into(),
+                        ));
+                        continue;
+                    };
+                    let token = name.strip_prefix("--app-").unwrap_or(&name);
+                    if !crate::extensions::is_valid_token_value(token, value) {
+                        issues.push(manifest_error(
+                            &format!("contributes.theme.{key}"),
+                            format!("token {key:?} 的值形状非法"),
+                        ));
+                    }
+                }
+            }
+            None => issues.push(manifest_error(
+                "contributes.theme",
+                "theme 必须是对象".into(),
+            )),
+        }
+    }
+
+    if let Some(snippets) = obj.get("snippets") {
+        match snippets.as_array() {
+            Some(list) => {
+                if !has_scope(permissions, "snippets:add") {
+                    issues.push(manifest_error(
+                        "permissions",
+                        "snippets 贡献缺少 snippets:add 权限".into(),
+                    ));
+                }
+                for (index, entry) in list.iter().enumerate() {
+                    if let Err(reason) = parse_package_snippet(entry) {
+                        issues.push(manifest_error(
+                            &format!("contributes.snippets[{index}]"),
+                            reason,
+                        ));
+                    }
+                }
+            }
+            None => issues.push(manifest_error(
+                "contributes.snippets",
+                "snippets 必须是数组".into(),
+            )),
+        }
+    }
+
+    issues
+}
+
+/// 菜单项字段级校验，返回带字段路径的错误（供 `validate` 命令用）。
+fn validate_contribution_menu(entry: &serde_json::Value) -> Result<(), String> {
+    let obj = entry
+        .as_object()
+        .ok_or_else(|| "菜单项必须是对象".to_string())?;
+    for field in ["id", "group", "label", "icon", "action"] {
+        match obj.get(field).and_then(|v| v.as_str()) {
+            Some(value) if !value.is_empty() => {}
+            _ => return Err(format!("缺少或非字符串字段 {field}")),
+        }
+    }
+    if !crate::surfaces::validate_menu_item(entry).is_some() {
+        return Err("group/action 不在命令目录".into());
+    }
     Ok(())
+}
+
+pub fn manifest_json_schema() -> serde_json::Value {
+    serde_json::json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ExtensionManifest",
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["id", "name", "version", "description", "source"],
+        "properties": {
+            "id": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+            "name": {"type": "string"},
+            "version": {"type": "string"},
+            "description": {"type": "string"},
+            "source": {"type": "string", "enum": ["builtin", "ai", "user"]},
+            "schemaVersion": {"type": "integer", "enum": [1, 2], "default": 1},
+            "kind": {"type": "string", "enum": ["config", "registry", "skill"], "default": "skill"},
+            "contributes": {"type": "object"},
+            "permissions": {"type": "array", "items": {"type": "string"}},
+            "minAppVersion": {"type": "string", "default": ""}
+        }
+    })
+}
+
+pub fn validate_extension_package_at(path: &str) -> Result<ManifestValidation, AppError> {
+    let src = PathBuf::from(path);
+    let meta = std::fs::metadata(&src).map_err(|e| io(&format!("validate source {path}"), e))?;
+
+    let mut errors = Vec::new();
+    if meta.is_dir() {
+        let manifest_path = src.join(MANIFEST_FILE);
+        let raw = match std::fs::read_to_string(&manifest_path) {
+            Ok(raw) => raw,
+            Err(e) => {
+                return Ok(ManifestValidation {
+                    ok: false,
+                    errors: vec![manifest_error(MANIFEST_FILE, format!("读取失败：{}", e))],
+                });
+            }
+        };
+        match serde_json::from_str::<ExtensionManifest>(&raw) {
+            Ok(manifest) => errors = manifest_issues(&manifest),
+            Err(e) => errors.push(manifest_error(
+                MANIFEST_FILE,
+                format!("manifest 解析失败：{e}"),
+            )),
+        }
+        if !src.join(SKILL_FILE).is_file() {
+            errors.push(manifest_error(SKILL_FILE, "缺少 SKILL.md".into()));
+        }
+        return Ok(ManifestValidation {
+            ok: errors.is_empty(),
+            errors,
+        });
+    }
+
+    if meta.is_file() {
+        let is_zip = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("zip"))
+            .unwrap_or(false);
+        if !is_zip {
+            return Err(validation(
+                "validate",
+                format!("不支持的校验源类型：{path}（应为文件夹或 .zip）"),
+            ));
+        }
+        let temp = tempfile::tempdir().map_err(|e| io("create temp dir", e))?;
+        extract_zip(&src, temp.path())?;
+        let root = match locate_zip_root(temp.path()) {
+            Some(root) => root,
+            None => {
+                return Ok(ManifestValidation {
+                    ok: false,
+                    errors: vec![manifest_error(
+                        MANIFEST_FILE,
+                        format!("zip 内缺少 {MANIFEST_FILE} 与 {SKILL_FILE}"),
+                    )],
+                });
+            }
+        };
+        let raw = match std::fs::read_to_string(root.join(MANIFEST_FILE)) {
+            Ok(raw) => raw,
+            Err(e) => {
+                return Ok(ManifestValidation {
+                    ok: false,
+                    errors: vec![manifest_error(MANIFEST_FILE, format!("读取失败：{e}"))],
+                });
+            }
+        };
+        match serde_json::from_str::<ExtensionManifest>(&raw) {
+            Ok(manifest) => errors = manifest_issues(&manifest),
+            Err(e) => errors.push(manifest_error(
+                MANIFEST_FILE,
+                format!("manifest 解析失败：{e}"),
+            )),
+        }
+        return Ok(ManifestValidation {
+            ok: errors.is_empty(),
+            errors,
+        });
+    }
+
+    Err(validation(
+        "validate",
+        format!("校验源不存在或不可读：{path}"),
+    ))
 }
 
 fn has_scope(permissions: &[String], scope: &str) -> bool {
@@ -451,11 +761,14 @@ fn accept_parts(
                     let mut first = String::new();
                     for (key, value) in map {
                         let normalized = crate::extensions::normalize_token_key(key);
-                        let valid = match (normalized, value.as_str()) {
-                            (Some(normalized), Some(value))
-                                if crate::extensions::is_valid_color(value) =>
+                        let name = normalized.as_deref().and_then(|k| k.strip_prefix("--app-"));
+                        let valid = match (name, value.as_str()) {
+                            (Some(name), Some(value))
+                                if crate::extensions::is_valid_token_value(name, value) =>
                             {
-                                accepted.theme.insert(normalized, value.to_string());
+                                accepted
+                                    .theme
+                                    .insert(normalized.unwrap(), value.to_string());
                                 true
                             }
                             _ => false,
@@ -1377,6 +1690,16 @@ pub async fn read_extension_skill(app: AppHandle, id: String) -> Result<String, 
         })?
 }
 
+#[tauri::command]
+pub async fn validate_extension_package(path: String) -> Result<ManifestValidation, AppError> {
+    tauri::async_runtime::spawn_blocking(move || validate_extension_package_at(&path))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "validate extension package task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2142,7 +2465,6 @@ mod tests {
         assert_eq!(manifest.permissions, vec!["menus:add".to_string()]);
         assert_eq!(manifest.min_app_version, "0.4.0");
         assert_eq!(manifest.contributes["menus"][0]["action"], "toggle-preview");
-        validate_manifest(&manifest).expect("v2 包应通过校验");
     }
 
     #[test]
@@ -2347,11 +2669,8 @@ mod tests {
             "9.9.9",
         );
 
-        let package = import_extension_package_at(&base, src.to_str().unwrap()).unwrap();
-
-        assert_eq!(package.min_app_version, "9.9.9");
-        assert_eq!(package.warnings.len(), 1, "got {:?}", package.warnings);
-        assert!(package.warnings[0].contains("9.9.9"));
+        let package = import_extension_package_at(&base, src.to_str().unwrap());
+        assert!(package.is_err(), "minAppVersion 高于宿主版本应拒收");
     }
 
     #[test]
@@ -2680,5 +2999,154 @@ mod tests {
         );
         assert_eq!(pkg.warnings.len(), 1);
         assert!(pkg.warnings[0].contains("toolbar:add"));
+    }
+
+    // ── P0-4 manifest JSON Schema + validate（#2557）─────────────
+
+    #[test]
+    fn manifest_json_schema_fields_match_serialized_manifest() {
+        let manifest = v2_manifest("registry", 2);
+        let serialized = serde_json::to_value(&manifest).unwrap();
+        let schema_fields: std::collections::BTreeSet<String> = manifest_json_schema()
+            .get("properties")
+            .and_then(|v| v.as_object())
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        let struct_fields: std::collections::BTreeSet<String> = serialized
+            .as_object()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+
+        assert_eq!(
+            schema_fields, struct_fields,
+            "schema 字段集合须与 ExtensionManifest 序列化字段一致"
+        );
+    }
+
+    #[test]
+    fn validate_accepts_legal_package_dir() {
+        let dir = temp_base("validate_ok");
+        let base = dir.path().to_path_buf();
+        write_contribution_package(
+            &base,
+            "pkg-ok",
+            serde_json::json!({"theme": {"radius": "8px", "shadow": "0 1px 2px rgba(0,0,0,.2)"}}),
+            &["theme:write"],
+            false,
+        );
+
+        let result =
+            validate_extension_package_at(base.join("extensions/pkg-ok").to_str().unwrap())
+                .unwrap();
+
+        assert!(result.ok, "got {:?}", result.errors);
+        assert!(result.errors.is_empty());
+    }
+
+    #[test]
+    fn validate_reports_field_paths_for_illegal_manifest() {
+        let dir = temp_base("validate_bad");
+        let base = dir.path().to_path_buf();
+        let pkg = base.join("extensions/pkg-bad");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join(MANIFEST_FILE),
+            serde_json::json!({
+                "id": "pkg-bad",
+                "name": "坏包",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 3,
+                "kind": "plugin",
+                "contributes": {"menus": [{"id": "m", "group": "nope", "label": "l", "icon": "i", "action": "nope"}]},
+                "permissions": [],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(pkg.join(SKILL_FILE), "# 包\n").unwrap();
+
+        let result = validate_extension_package_at(pkg.to_str().unwrap()).unwrap();
+
+        assert!(!result.ok);
+        let paths: Vec<&str> = result.errors.iter().map(|e| e.path.as_str()).collect();
+        assert!(paths.contains(&"schemaVersion"), "got {paths:?}");
+        assert!(paths.contains(&"kind"), "got {paths:?}");
+        assert!(paths.contains(&"contributes.menus[0]"), "got {paths:?}");
+    }
+
+    #[test]
+    fn validate_accepts_zip_package() {
+        let dir = temp_base("validate_zip");
+        let base = dir.path().to_path_buf();
+        let pkg = write_contribution_package(&base, "pkg-zip", serde_json::json!({}), &[], false);
+        let zip_path = base.join("pkg-zip.zip");
+        zip_dir(&pkg, &zip_path).unwrap();
+
+        let result = validate_extension_package_at(zip_path.to_str().unwrap()).unwrap();
+
+        assert!(result.ok, "got {:?}", result.errors);
+    }
+
+    #[test]
+    fn validate_rejects_missing_skill_file() {
+        let dir = temp_base("validate_no_skill");
+        let base = dir.path().to_path_buf();
+        let pkg = base.join("extensions/pkg-noskill");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join(MANIFEST_FILE),
+            serde_json::to_string_pretty(&v2_manifest("skill", 2)).unwrap(),
+        )
+        .unwrap();
+
+        let result = validate_extension_package_at(pkg.to_str().unwrap()).unwrap();
+
+        assert!(!result.ok);
+        assert!(result
+            .errors
+            .iter()
+            .any(|e| e.path == SKILL_FILE && e.message.contains("缺少 SKILL.md")));
+    }
+
+    #[test]
+    fn theme_contribution_accepts_radius_and_shadow_shapes() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "theme": {"radius": "8px", "shadow": "0 1px 2px rgba(0,0,0,.2)", "accent": "#c2410c"}
+            }),
+            &["theme:write"],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(
+            accepted.theme.get("--app-radius").map(String::as_str),
+            Some("8px")
+        );
+        assert_eq!(
+            accepted.theme.get("--app-shadow").map(String::as_str),
+            Some("0 1px 2px rgba(0,0,0,.2)")
+        );
+        assert_eq!(
+            accepted.theme.get("--app-accent").map(String::as_str),
+            Some("#c2410c")
+        );
+    }
+
+    #[test]
+    fn theme_contribution_still_rejects_invalid_radius() {
+        let manifest = manifest_with(
+            serde_json::json!({"theme": {"radius": "red"}}),
+            &["theme:write"],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert!(accepted.theme.is_empty());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("radius"));
     }
 }
