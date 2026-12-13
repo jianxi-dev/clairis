@@ -7,6 +7,20 @@ import { resetCapabilities } from "../../lib/capabilities";
 import { resetSurfaces, setSurfaces } from "../../lib/dataSurfaces/store";
 import type { SurfacePayload } from "../../lib/dataSurfaces/loader";
 
+const editorViewFake = vi.hoisted(() => ({
+  current: null as null | {
+    state: {
+      selection: { main: { from: number; to: number } };
+      doc: { toString: () => string };
+    };
+    dispatch: (spec: { changes: unknown }) => void;
+  },
+}));
+
+vi.mock("../../editors/editorRef", () => ({
+  getActiveEditorView: () => editorViewFake.current,
+}));
+
 const invokeMock = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -43,6 +57,15 @@ const CARE_SCALE: SurfacePayload = {
     { id: "medium", label: "中", scale: 1.0 },
     { id: "large", label: "大", scale: 1.2 },
     { id: "xlarge", label: "超大", scale: 1.4 },
+  ],
+  warnings: [],
+};
+
+const UNDERLINE_STYLES: SurfacePayload = {
+  id: "underline-styles",
+  items: [
+    { id: "solid", label: "实线", style: "solid", color: "" },
+    { id: "wavy", label: "波浪", style: "wavy", color: "#419e34" },
   ],
   warnings: [],
 };
@@ -550,6 +573,117 @@ describe("SettingsView", () => {
       window.removeEventListener("config-changed", handler);
       window.removeEventListener("surfaces-changed", handler);
       window.removeEventListener("extensions-changed", handler);
+    }
+  });
+
+  it("编辑器区：profile 选择器列出 default + 已导入 profile，切换调 set_active_profile 并派发两事件", async () => {
+    const events: string[] = [];
+    const handler = (e: Event) => events.push(e.type);
+    window.addEventListener("config-changed", handler);
+    window.addEventListener("surfaces-changed", handler);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_profiles") {
+        return [
+          { id: "work", label: "工作", surfaces: ["menus"] },
+          { id: "study", label: "学习", surfaces: [] },
+        ];
+      }
+      if (cmd === "load_config") return { activeProfileId: "default" };
+      return null;
+    });
+
+    try {
+      render(<SettingsView onClose={() => {}} />);
+      fireEvent.click(screen.getAllByTestId("settings-nav-item")[1]);
+
+      const workOption = await screen.findByTestId("profile-select");
+      expect(workOption.getAttribute("data-profile-id")).toBe("default");
+      await vi.waitFor(() => {
+        expect(
+          screen
+            .getAllByTestId("profile-select")
+            .map((el) => el.getAttribute("data-profile-id")),
+        ).toEqual(["default", "work", "study"]);
+      });
+      const options = screen.getAllByTestId("profile-select");
+      expect(options[0].getAttribute("aria-pressed")).toBe("true");
+
+      fireEvent.click(options[1]);
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("set_active_profile", {
+          id: "work",
+        });
+      });
+      expect(events).toContain("config-changed");
+      expect(events).toContain("surfaces-changed");
+      await vi.waitFor(() => {
+        expect(screen.getByTestId("profile-notice").textContent).toContain(
+          "工作",
+        );
+      });
+    } finally {
+      window.removeEventListener("config-changed", handler);
+      window.removeEventListener("surfaces-changed", handler);
+    }
+  });
+
+  it("编辑器区：下划线预设列出面预设，点选把 style+color 应用到活动编辑器选区", async () => {
+    setSurfaces([UNDERLINE_STYLES]);
+    const dispatch = vi.fn();
+    editorViewFake.current = {
+      state: {
+        selection: { main: { from: 0, to: 3 } },
+        doc: { toString: () => "甲乙丙丁" },
+      },
+      dispatch,
+    };
+    try {
+      render(<SettingsView onClose={() => {}} />);
+      fireEvent.click(screen.getAllByTestId("settings-nav-item")[1]);
+
+      const presets = await screen.findAllByTestId("underline-preset");
+      expect(presets.map((el) => el.getAttribute("data-preset-id"))).toEqual([
+        "solid",
+        "wavy",
+      ]);
+
+      fireEvent.click(presets[1]);
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      const spec = dispatch.mock.calls[0][0];
+      expect(spec.changes.from).toBe(0);
+      expect(spec.changes.to).toBe(3);
+      expect(spec.changes.insert).toBe(
+        '<u style="text-decoration-style:wavy;text-decoration-color:#419e34;--u-color:#419e34">甲乙丙</u>',
+      );
+      expect(screen.getByTestId("underline-notice").textContent).toContain(
+        "波浪",
+      );
+    } finally {
+      editorViewFake.current = null;
+    }
+  });
+
+  it("编辑器区：下划线预设无选区时给出可读提示，不派发变更", () => {
+    setSurfaces([UNDERLINE_STYLES]);
+    const dispatch = vi.fn();
+    editorViewFake.current = {
+      state: {
+        selection: { main: { from: 0, to: 0 } },
+        doc: { toString: () => "甲乙丙丁" },
+      },
+      dispatch,
+    };
+    try {
+      render(<SettingsView onClose={() => {}} />);
+      fireEvent.click(screen.getAllByTestId("settings-nav-item")[1]);
+
+      fireEvent.click(screen.getAllByTestId("underline-preset")[0]);
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(screen.getByTestId("underline-notice").textContent).toContain(
+        "请先选中",
+      );
+    } finally {
+      editorViewFake.current = null;
     }
   });
 });
