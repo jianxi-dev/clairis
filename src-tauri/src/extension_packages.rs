@@ -1038,6 +1038,53 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
     (merged, warnings)
 }
 
+/// 激活主题包的 token 贡献（theme-activation-model §3.2）：只取 `activeThemeId`
+/// 指向的 `kind=theme` 已启用包；未选 / 未知 / 未启用 / 非主题包 → 空 + 告警。
+pub fn active_theme_tokens_at(
+    base: &Path,
+    active_theme_id: Option<&str>,
+) -> (BTreeMap<String, String>, Vec<String>) {
+    let Some(id) = active_theme_id else {
+        return (BTreeMap::new(), Vec::new());
+    };
+    let packages = match list_extension_packages_at(base) {
+        Ok(packages) => packages,
+        Err(_) => return (BTreeMap::new(), Vec::new()),
+    };
+    let Some(package) = packages.into_iter().find(|p| p.id == id) else {
+        return (
+            BTreeMap::new(),
+            vec![format!("activeThemeId {id:?} 未知，已回落内置基底主题")],
+        );
+    };
+    if !package.enabled {
+        return (
+            BTreeMap::new(),
+            vec![format!("主题包 {id:?} 未启用，已回落内置基底主题")],
+        );
+    }
+    if package.kind != "theme" {
+        return (
+            BTreeMap::new(),
+            vec![format!(
+                "包 {id:?} 不是主题包（kind={}），已回落内置基底主题",
+                package.kind
+            )],
+        );
+    }
+    if min_version_too_high(&package.min_app_version) {
+        return (
+            BTreeMap::new(),
+            vec![format!(
+                "主题包 {id:?} {}",
+                version_gate_reason(&package.min_app_version)
+            )],
+        );
+    }
+    let (accepted, _) = accept_parts(&package.contributes, &package.permissions, &package.id);
+    (accepted.theme, Vec::new())
+}
+
 // ── 读取单个包目录 ───────────────────────────────────────────
 
 /// 读取 `dir/manifest.json` 与 `dir/SKILL.md`。任一缺失或非法都报错。

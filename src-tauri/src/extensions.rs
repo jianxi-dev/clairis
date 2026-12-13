@@ -522,12 +522,50 @@ fn scan_theme(dir: &Path) -> ThemeTokens {
     ThemeTokens { tokens, warnings }
 }
 
+/// 省略 token 派生（T2）：主题包只声明关键 token 时，其余从内置基底补齐。
+///
+/// `docs/design/system/spec.md` §6 只给出各主题的字面值，未定义 token 间的派生
+/// 公式（如 `surface` 与 `bg` 的换算关系）。因此这里不做臆造换算，缺失 token
+/// 一律回落 `default_theme_tokens()` 的内置基底值。
+/// TODO(theme-pack-batch): spec.md §6 若补 token 派生公式，替换本函数的回落实现。
+fn derive_missing_tokens(tokens: &mut BTreeMap<String, String>) {
+    for (key, value) in default_theme_tokens() {
+        tokens.entry(key).or_insert(value);
+    }
+}
+
 /// 扫描用户扩展目录，返回快照。任何缺失/非法都只记录 warning，不报错。
 pub fn scan_extensions(config_dir: &Path) -> ExtensionsSnapshot {
+    let active_theme_id = crate::config::load_config_at(config_dir)
+        .ok()
+        .and_then(|config| config.active_theme_id)
+        .filter(|id| !id.trim().is_empty());
+    scan_extensions_with_theme(config_dir, active_theme_id.as_deref())
+}
+
+/// 主题合成（theme-activation-model §3.2）：自下而上三层，后者覆盖前者——
+/// 内置基底 ← 激活主题包 ← `theme.toml`。非主题贡献（snippets）沿用启用包聚合。
+pub fn scan_extensions_with_theme(
+    config_dir: &Path,
+    active_theme_id: Option<&str>,
+) -> ExtensionsSnapshot {
     let mut warnings = Vec::new();
     let mut snippets = scan_snippets(config_dir, &mut warnings);
     let templates = scan_templates(config_dir, &mut warnings);
     let mut theme = scan_theme(config_dir);
+
+    let (active_tokens, active_warnings) =
+        crate::extension_packages::active_theme_tokens_at(config_dir, active_theme_id);
+    warnings.extend(active_warnings);
+
+    let mut base = default_theme_tokens();
+    for (key, value) in active_tokens {
+        base.insert(key, value);
+    }
+    derive_missing_tokens(&mut base);
+    for (key, value) in base {
+        theme.tokens.entry(key).or_insert(value);
+    }
 
     let (contributions, package_warnings) =
         crate::extension_packages::enabled_contributions(config_dir);
@@ -543,9 +581,6 @@ pub fn scan_extensions(config_dir: &Path) -> ExtensionsSnapshot {
             body: snippet.body,
             path: format!("extension:{}", snippet.id),
         });
-    }
-    for (key, value) in contributions.theme {
-        theme.tokens.entry(key).or_insert(value);
     }
     warnings.extend(package_warnings);
 
@@ -672,7 +707,8 @@ mod tests {
 
         assert!(snapshot.snippets.is_empty());
         assert!(snapshot.templates.is_empty());
-        assert!(snapshot.theme.tokens.is_empty());
+        // 无主题包激活时，基底 = 内置默认 token（13 个），不再是空表。
+        assert_eq!(snapshot.theme.tokens.len(), DECLARED_TOKENS.len());
         assert!(snapshot.theme.warnings.is_empty());
         assert!(snapshot.warnings.is_empty());
     }
@@ -760,8 +796,8 @@ mod tests {
 
         let snapshot = scan_extensions(base);
 
-        assert_eq!(snapshot.theme.tokens.len(), 1);
         assert!(snapshot.theme.tokens.contains_key("--app-accent"));
+        assert!(!snapshot.theme.tokens.contains_key("--app-not-a-real-token"));
         assert_eq!(
             snapshot.theme.warnings.len(),
             1,
@@ -818,8 +854,17 @@ mod tests {
 
         let snapshot = scan_extensions(base);
 
-        assert_eq!(snapshot.theme.tokens.len(), 1);
         assert!(snapshot.theme.tokens.contains_key("--app-accent"));
+        // 非法 radius/shadow 被丢弃后，基底仍补齐这两个 token（取内置默认值）。
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-radius")
+                .map(String::as_str),
+            Some("6px")
+        );
+        assert!(snapshot.theme.tokens.contains_key("--app-shadow"));
         assert_eq!(
             snapshot.theme.warnings.len(),
             1,
@@ -864,9 +909,17 @@ mod tests {
 
         let snapshot = scan_extensions(base);
 
-        // 只有合法的那个保留
-        assert_eq!(snapshot.theme.tokens.len(), 1);
+        // 合法的那个保留；非法 bg/text 被丢弃后由基底补齐（取内置默认值）。
         assert!(snapshot.theme.tokens.contains_key("--app-accent"));
+        assert!(!snapshot.theme.tokens.contains_key("--unknown"));
+        assert_eq!(
+            snapshot.theme.tokens.get("--app-bg").map(String::as_str),
+            Some("#f7f7f6")
+        );
+        assert_eq!(
+            snapshot.theme.tokens.get("--app-text").map(String::as_str),
+            Some("#24262b")
+        );
         // 3 个非法项聚合成一条 warning
         assert_eq!(
             snapshot.theme.warnings.len(),
@@ -1009,9 +1062,11 @@ mod tests {
                 .map(String::as_str),
             Some("#111111")
         );
+        // pkg 是 config 包（非主题包）且未激活，其 theme 贡献不进基底；
+        // bg 回落内置基底默认值。
         assert_eq!(
             snapshot.theme.tokens.get("--app-bg").map(String::as_str),
-            Some("#ffffff")
+            Some("#f7f7f6")
         );
         assert_eq!(snapshot.snippets.len(), 2);
         let existing = snapshot
@@ -1048,5 +1103,192 @@ mod tests {
             "got {:?}",
             snapshot.warnings
         );
+    }
+
+    fn write_theme_package(base: &Path, id: &str, theme: serde_json::Value) {
+        write_file(
+            base,
+            &format!("extensions/{id}/manifest.json"),
+            &serde_json::json!({
+                "id": id,
+                "name": format!("{id} 主题"),
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 2,
+                "kind": "theme",
+                "contributes": {"theme": theme},
+                "permissions": ["theme:write"],
+            })
+            .to_string(),
+        );
+        write_file(base, &format!("extensions/{id}/SKILL.md"), "# 包\n");
+    }
+
+    #[test]
+    fn active_theme_package_supplies_base_and_other_packages_do_not_mix() {
+        let dir = temp_dir("active_theme");
+        let base = dir.path();
+        write_theme_package(
+            base,
+            "theme-a",
+            serde_json::json!({"accent": "#c2410c", "bg": "#ffffff"}),
+        );
+        write_theme_package(
+            base,
+            "theme-b",
+            serde_json::json!({"accent": "#0f766e", "text": "#101010"}),
+        );
+
+        let snapshot = scan_extensions_with_theme(base, Some("theme-a"));
+
+        assert!(
+            snapshot.warnings.iter().all(|w| !w.contains("回落")),
+            "got {:?}",
+            snapshot.warnings
+        );
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#c2410c")
+        );
+        assert_eq!(
+            snapshot.theme.tokens.get("--app-bg").map(String::as_str),
+            Some("#ffffff")
+        );
+        // theme-b 未激活，其 accent/text 不得混入。
+        assert_ne!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#0f766e")
+        );
+        // theme-a 未声明 text，由内置基底补齐。
+        assert_eq!(
+            snapshot.theme.tokens.get("--app-text").map(String::as_str),
+            Some("#24262b")
+        );
+    }
+
+    #[test]
+    fn theme_toml_overrides_active_theme_base() {
+        let dir = temp_dir("theme_toml_over");
+        let base = dir.path();
+        write_theme_package(
+            base,
+            "theme-a",
+            serde_json::json!({"accent": "#c2410c", "bg": "#ffffff"}),
+        );
+        write_file(base, "theme.toml", "[tokens]\naccent = \"#111111\"\n");
+
+        let snapshot = scan_extensions_with_theme(base, Some("theme-a"));
+
+        // theme.toml 是最高覆盖层，胜过激活包基底。
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#111111")
+        );
+        assert_eq!(
+            snapshot.theme.tokens.get("--app-bg").map(String::as_str),
+            Some("#ffffff")
+        );
+    }
+
+    #[test]
+    fn unknown_active_theme_id_falls_back_to_builtin_with_warning() {
+        let dir = temp_dir("theme_unknown");
+        let base = dir.path();
+        write_theme_package(base, "theme-a", serde_json::json!({"accent": "#c2410c"}));
+
+        let snapshot = scan_extensions_with_theme(base, Some("no-such-theme"));
+
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#6366f1")
+        );
+        assert!(
+            snapshot
+                .warnings
+                .iter()
+                .any(|w| w.contains("no-such-theme") && w.contains("未知")),
+            "got {:?}",
+            snapshot.warnings
+        );
+    }
+
+    #[test]
+    fn missing_active_theme_id_uses_builtin_base_without_warning() {
+        let dir = temp_dir("theme_none");
+        let base = dir.path();
+
+        let snapshot = scan_extensions_with_theme(base, None);
+
+        assert!(snapshot.warnings.is_empty(), "got {:?}", snapshot.warnings);
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#6366f1")
+        );
+    }
+
+    #[test]
+    fn non_theme_package_cannot_be_activated() {
+        let dir = temp_dir("theme_non_theme");
+        let base = dir.path();
+        write_extension_package(
+            base,
+            "config-pkg",
+            serde_json::json!({"theme": {"accent": "#c2410c"}}),
+            &["theme:write"],
+        );
+
+        let snapshot = scan_extensions_with_theme(base, Some("config-pkg"));
+
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#6366f1")
+        );
+        assert!(
+            snapshot
+                .warnings
+                .iter()
+                .any(|w| w.contains("config-pkg") && w.contains("不是主题包")),
+            "got {:?}",
+            snapshot.warnings
+        );
+    }
+
+    #[test]
+    fn derive_missing_tokens_fills_only_absent_keys() {
+        let mut tokens = BTreeMap::new();
+        tokens.insert("--app-accent".into(), "#c2410c".into());
+        derive_missing_tokens(&mut tokens);
+
+        assert_eq!(tokens.len(), DECLARED_TOKENS.len());
+        assert_eq!(
+            tokens.get("--app-accent").map(String::as_str),
+            Some("#c2410c")
+        );
+        assert_eq!(tokens.get("--app-bg").map(String::as_str), Some("#f7f7f6"));
     }
 }
