@@ -192,6 +192,13 @@ test("扩展管理：内置列表、导入、开关、卸载、导出、预览",
   await record(page, "05-preview");
 
   await userRow.locator('[data-testid="extension-remove"]').click();
+  await expect(
+    userRow.locator('[data-testid="extension-remove-confirm"]'),
+  ).toBeVisible();
+  await expect(
+    userRow.locator('[data-testid="extension-remove-summary"]'),
+  ).toContainText("确认卸载");
+  await userRow.locator('[data-testid="extension-remove-confirm-ok"]').click();
   await expect(rows).toHaveCount(2);
   await expect(
     page.locator('[data-testid="extension-row"][data-extension-id="demo"]'),

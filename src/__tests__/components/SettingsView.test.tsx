@@ -7,6 +7,35 @@ import { resetCapabilities } from "../../lib/capabilities";
 import { resetSurfaces, setSurfaces } from "../../lib/dataSurfaces/store";
 import type { SurfacePayload } from "../../lib/dataSurfaces/loader";
 
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+  convertFileSrc: (path: string) =>
+    `asset://localhost/${encodeURIComponent(path)}`,
+}));
+
+const tauriEnvMock = vi.fn(() => true);
+
+vi.mock("../../utils/tauri", () => ({ isTauriEnv: () => tauriEnvMock() }));
+
+const DEMO_PACKAGE = {
+  id: "demo",
+  name: "演示扩展",
+  version: "1.0.0",
+  description: "带贡献的演示包",
+  source: "user",
+  verifiedSource: "user",
+  kind: "skill",
+  permissions: [],
+  minAppVersion: "",
+  contributes: { menus: [{ id: "demo-menu" }], toolbar: ["format-bold"] },
+  warnings: [],
+  enabled: true,
+  dir: "/tmp/demo",
+  skill: "# 演示扩展\n",
+};
+
 const CARE_SCALE: SurfacePayload = {
   id: "care-scale",
   items: [
@@ -54,6 +83,8 @@ beforeEach(() => {
   resetSurfaces();
   setSurfaces([CARE_SCALE]);
   document.documentElement.classList.remove("dark", "warm");
+  invokeMock.mockReset();
+  invokeMock.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -176,7 +207,12 @@ describe("SettingsView", () => {
 
     const scales = screen.getAllByTestId(/^pane-scale-/);
     expect(scales).toHaveLength(4);
-    expect(scales.map((el) => el.textContent)).toEqual(["小", "中", "大", "超大"]);
+    expect(scales.map((el) => el.textContent)).toEqual([
+      "小",
+      "中",
+      "大",
+      "超大",
+    ]);
     expect(screen.getByTestId("pane-scale-medium")).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -223,11 +259,7 @@ describe("SettingsView", () => {
   });
 
   it("扩展区：浏览器预览显示不可用提示", () => {
-    const w = window as unknown as {
-      __TAURI_INTERNALS__?: Record<string, unknown>;
-    };
-    const internals = w.__TAURI_INTERNALS__;
-    delete w.__TAURI_INTERNALS__;
+    tauriEnvMock.mockReturnValue(false);
     try {
       render(<SettingsView onClose={() => {}} />);
 
@@ -237,8 +269,42 @@ describe("SettingsView", () => {
         screen.getByTestId("extensions-disabled-note").textContent,
       ).toContain("浏览器预览不可用");
     } finally {
-      w.__TAURI_INTERNALS__ = internals;
+      tauriEnvMock.mockReturnValue(true);
     }
+  });
+
+  it("扩展区：点卸载先出确认卡，取消不删，确认才调 remove", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages") return [DEMO_PACKAGE];
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
+
+    const row = await screen.findByTestId("extension-row");
+    fireEvent.click(row.querySelector('[data-testid="extension-remove"]')!);
+
+    const confirm = await screen.findByTestId("extension-remove-confirm");
+    expect(confirm.textContent).toContain("演示扩展");
+    expect(confirm.textContent).toContain("菜单");
+    expect(confirm.textContent).toContain("工具条");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "remove_extension_package",
+      expect.anything(),
+    );
+
+    fireEvent.click(screen.getByTestId("extension-remove-confirm-cancel"));
+    expect(screen.queryByTestId("extension-remove-confirm")).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "remove_extension_package",
+      expect.anything(),
+    );
+
+    fireEvent.click(row.querySelector('[data-testid="extension-remove"]')!);
+    fireEvent.click(screen.getByTestId("extension-remove-confirm-ok"));
+    expect(invokeMock).toHaveBeenCalledWith("remove_extension_package", {
+      id: "demo",
+    });
   });
 
   it("AI 服务区：8 个提供方与 2 个规划中条目", () => {

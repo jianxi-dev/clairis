@@ -103,6 +103,21 @@ const SOURCE_LABELS: Record<ExtensionPackage["verifiedSource"], string> = {
   user: "用户导入",
 };
 
+const CONTRIBUTION_LABELS: { key: string; label: string }[] = [
+  { key: "menus", label: "菜单" },
+  { key: "toolbar", label: "工具条" },
+  { key: "theme", label: "主题" },
+  { key: "snippets", label: "片段" },
+];
+
+function contributionSummary(pkg: ExtensionPackage): string {
+  const hits = CONTRIBUTION_LABELS.filter(({ key }) => {
+    const value = pkg.contributes?.[key];
+    return Array.isArray(value) ? value.length > 0 : value != null;
+  }).map(({ label }) => label);
+  return hits.length > 0 ? hits.join("、") : "无贡献";
+}
+
 function notifyExtensionsChanged(): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent("extensions-changed"));
@@ -303,6 +318,9 @@ function ExtensionsSection({
   const [loading, setLoading] = useState(tauriEnv);
   const [notice, setNotice] = useState("");
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<ExtensionPackage | null>(
+    null,
+  );
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const aiRunRef = useRef(0);
@@ -419,7 +437,7 @@ function ExtensionsSection({
       await invoke("remove_extension_package", { id });
       await refresh();
       notifyExtensionsChanged();
-      setNotice("已卸载扩展。");
+      setNotice("已卸载扩展，备份在 snapshots/extensions/。");
     } catch {
       setNotice("卸载失败，请重试。");
     }
@@ -645,12 +663,46 @@ function ExtensionsSection({
                       type="button"
                       data-testid="extension-remove"
                       disabled={isBuiltin}
-                      onClick={() => void removePackage(pkg.id)}
+                      onClick={() => setPendingRemove(pkg)}
                       className="shrink-0 rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       卸载
                     </button>
                   </div>
+                  {pendingRemove?.id === pkg.id && (
+                    <div
+                      data-testid="extension-remove-confirm"
+                      className="mt-2 flex flex-wrap items-center gap-2 rounded border border-[var(--app-accent)] bg-[var(--app-accent-soft)] px-3 py-2"
+                    >
+                      <span
+                        data-testid="extension-remove-summary"
+                        className="text-xs text-[var(--app-text)]"
+                      >
+                        确认卸载「{pendingRemove.name}」？将删除贡献：
+                        {contributionSummary(pendingRemove)}。卸载前会先备份。
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="extension-remove-confirm-ok"
+                        onClick={() => {
+                          const id = pendingRemove.id;
+                          setPendingRemove(null);
+                          void removePackage(id);
+                        }}
+                        className="rounded border border-[var(--app-accent)] px-2 py-1 text-xs text-[var(--app-accent)] hover:bg-[var(--app-sunken)]"
+                      >
+                        确认卸载
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="extension-remove-confirm-cancel"
+                        onClick={() => setPendingRemove(null)}
+                        className="rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  )}
                   {previewId === pkg.id && (
                     <pre
                       data-testid="extension-skill"
