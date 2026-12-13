@@ -157,9 +157,96 @@ test("圆点外径缩小且空心/实心等径（#2464）", async ({ page }) => 
         diameterEm: parseFloat(size[1]) / em,
       };
     });
-    // 背景盒高 = 圆外径 = 0.4em（比上一轮 0.6em 小），空心/实心共用同一盒高。
+    // 背景盒高 0.4em（空心/实心共用同一盒高）；圆外径 0.26em < 盒高。
     expect(metrics.boxH).toBeCloseTo(metrics.em * 0.4, 1);
     await el.screenshot({ path: `${ARTIFACT_DIR}/dot-${style}.png` });
+  }
+});
+
+test("圆点底部不被裁切、顶边仍在原生线顶（#2464 第四轮）", async ({ page }) => {
+  await boot(page);
+  for (const style of ["hollow-dot", "filled-dot"] as const) {
+    await openDoc(page, "# 标题\n\n文字内容测试。");
+    const panel = await openUnderlinePanel(page);
+    await applyColor(page, panel, RED);
+    await panel.locator(`.capsule-underline-${style}`).click();
+    await page.waitForTimeout(250);
+
+    const el = page.locator(`.cm-underline-${style}`);
+    await expect(el).toHaveCount(1, { timeout: 3000 });
+    const box = await el.boundingBox();
+    expect(box).not.toBeNull();
+
+    // 元素盒底 = 圆点可见底 + 余量；圆点必须完整落进盒内（background-clip:
+    // border-box 会裁掉越出盒底的部分）。
+    const geo = await el.evaluate((node) => {
+      const r = node.getBoundingClientRect();
+      const c = getComputedStyle(node);
+      return {
+        elBottom: r.bottom,
+        elHeight: r.height,
+        paddingBottom: c.paddingBottom,
+        backgroundPosition: c.backgroundPosition,
+      };
+    });
+
+    // 像素扫描：元素盒下方区域，红色墨迹的最底行必须距盒底 ≥0（不越盒），
+    // 且最底行与最顶行之间跨度 ≈ 0.26em（完整圆，含抗锯齿）。
+    const shot = await page.screenshot({
+      clip: {
+        x: box!.x - 2,
+        y: box!.y - 2,
+        width: box!.width + 4,
+        height: box!.height + 12,
+      },
+    });
+    const ink = await page.evaluate(async (b64) => {
+      const img = new Image();
+      await new Promise<void>((ok, err) => {
+        img.onload = () => ok();
+        img.onerror = err;
+        img.src = "data:image/png;base64," + b64;
+      });
+      const cv = document.createElement("canvas");
+      cv.width = img.width;
+      cv.height = img.height;
+      const ctx = cv.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      let first = -1;
+      let last = -1;
+      for (let y = 0; y < cv.height; y++) {
+        for (let x = 0; x < cv.width; x++) {
+          const i = (y * cv.width + x) * 4;
+          if (d[i] > 150 && d[i + 1] < 120 && d[i + 2] < 130) {
+            if (first < 0) first = y;
+            last = y;
+            break;
+          }
+        }
+      }
+      return { first, last };
+    }, shot.toString("base64"));
+
+    const inkTopAbs = box!.y - 2 + ink.first;
+    const inkBottomAbs = box!.y - 2 + ink.last;
+    const em = 17;
+    const diameterPx = inkBottomAbs - inkTopAbs + 1;
+    // 完整圆：可见跨度 ≈ 0.26em（4.42px），抗锯齿下 4–6px 都算完整；
+    // 上一轮被裁时只有 4px 且底行正好压在盒底。
+    expect(diameterPx).toBeGreaterThanOrEqual(em * 0.26 - 1);
+    expect(diameterPx).toBeLessThanOrEqual(em * 0.26 + 2);
+    // 底部不越盒：最底墨迹行在元素盒底之上（含盒底行）。
+    expect(inkBottomAbs).toBeLessThanOrEqual(geo.elBottom + 0.5);
+    // 顶边仍在原生线顶附近（文字底下方 ≈1px，#2530 对齐不变）。
+    const textBottom = await el.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect().bottom;
+    });
+    expect(inkTopAbs - textBottom).toBeGreaterThan(0);
+    expect(inkTopAbs - textBottom).toBeLessThanOrEqual(2);
+    await el.screenshot({ path: `${ARTIFACT_DIR}/dot-bottom-${style}.png` });
   }
 });
 

@@ -167,7 +167,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
     文字安全（#2464 回归）：圆点型用 radial-gradient（只画线、不遮字）；手绘型
     画在 ::after 伪元素上（mask 只遮伪元素，不遮文字元素）。
     纵向基准（#2464 第三轮）：与编辑端一致，线**顶**对齐原生线顶（基线下方
-    0.3em），不是内容盒顶。圆点 background-position-y 取 100% + 0.106em；
+    0.3em），不是内容盒顶。圆点 background-position-y 取 100% + 0.049em；
     手绘 ::after top 取 calc(100% − 0.353em)；与编辑端同常数，可见线顶对齐。 */
 .preview-content u.u-underline-hollow-dot,
 .preview-content u.u-underline-filled-dot,
@@ -177,26 +177,29 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   padding-bottom: 0.3em;
 }
 
+/* 圆点外径 0.26em（第四轮缩小）；圆点型单独加 padding-bottom: 0.34em 让圆底
+   落入盒内，底部不被 background-clip: border-box 裁掉（与编辑端同）。 */
 .preview-content u.u-underline-hollow-dot,
 .preview-content u.u-underline-filled-dot {
+  padding-bottom: 0.34em;
   background-image: radial-gradient(
     circle at center,
-    transparent 0.11em,
-    var(--u-color, currentColor) 0.115em,
-    var(--u-color, currentColor) 0.16em,
-    transparent 0.165em
+    transparent 0.085em,
+    var(--u-color, currentColor) 0.09em,
+    var(--u-color, currentColor) 0.13em,
+    transparent 0.135em
   );
   background-repeat: repeat-x;
-  background-position: 0 calc(100% + 0.106em);
+  background-position: 0 calc(100% + 0.049em);
   background-size: 1em 0.4em;
 }
 
 .preview-content u.u-underline-filled-dot {
   background-image: radial-gradient(
     circle at center,
-    var(--u-color, currentColor) 0.155em,
-    var(--u-color, currentColor) 0.16em,
-    transparent 0.165em
+    var(--u-color, currentColor) 0.125em,
+    var(--u-color, currentColor) 0.13em,
+    transparent 0.135em
   );
 }
 

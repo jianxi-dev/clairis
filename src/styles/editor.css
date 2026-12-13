@@ -413,10 +413,9 @@ body {
    把**线顶**放在基线下方 0.3em。自绘型必须把线**顶**放在同一 y，而不是内容盒
    顶（内容盒顶 = 文字顶，圆点会压字）。基线 = 内容盒顶 + 字体 ascent；正文
    ascent 16px / descent 4px（17px 字号，fontBoundingBox），故线顶 = 内容盒底
-   下方 (0.3em − 0.235em) = 0.065em。圆点用 background-position 的 100%（= 填
-   充盒高 − 图块高）再加 0.106em；手绘 ::after 用 top: calc(100% − 0.353em)。
-   两个常数已按实测可见线顶校准（圆点 mask 上边距 0.68px、手绘 SVG 上边距约
-   2px），使可见线顶与原生线顶相差 ≤1px。 */
+    下方 (0.3em − 0.235em) = 0.065em。圆点用 background-position 的 100%（= 填
+    充盒高 − 图块高）再校准；手绘 ::after 用 top: calc(100% − 0.353em)。
+    两个常数已按实测可见线顶校准，使可见线顶与原生线顶相差 ≤1px。 */
 .cm-underline-hollow-dot,
 .cm-underline-filled-dot,
 .cm-underline-sketch-pencil,
@@ -425,32 +424,38 @@ body {
   padding-bottom: 0.3em;
 }
 
-/* 圆点型（#2464 回归后）：radial-gradient 直接画圆，文字元素无 mask、无实底。
-   空心环外半径 0.16em、环宽 0.05em（内半径 0.11em）；实心圆半径 0.16em——
-   两者外直径同为 0.32em（比上一轮 0.4em 小一圈），视觉等径。背景盒 1em × 0.4em，
-   圆在盒内居中，repeat-x 后每字 1 圆点；盒高 0.4em 给圆上下各留 0.04em 边距。
-   图块顶边对齐原生线顶（基线下方 0.3em）：background-position-y 取 100%
-   （= 填充盒高 − 图块高）再 +0.106em。 */
+/* 圆点型（#2464 第四轮）：radial-gradient 直接画圆，文字元素无 mask、无实底。
+   空心环外半径 0.13em、环宽 0.045em（内半径 0.085em）；实心圆半径 0.13em——
+   两者外直径同为 0.26em（比上一轮 0.32em 再小一档），视觉等径。背景盒 1em × 0.4em，
+   圆在盒内居中，repeat-x 后每字 1 圆点。
+   底部不裁切：圆点顶边须留在原生线顶（rel ≈ 21.0px），而 0.26em 圆底落到
+   rel 25.42px，超出 0.3em padding 下的盒底（25.09px）——background-clip 默认
+   border-box 会把圆底裁掉（上一轮 0.32em 即此症状）。故圆点型单独把
+   padding-bottom 加到 0.34em（盒高 25.78px），圆底落入盒内；只加在圆点型，
+   不动共享的 0.3em——手绘型 ::after 用 top: calc(100% − 0.353em)，100% 随
+   padding 变，改了会移位。
+   顶边对齐：background-position-y 取 100%（= 盒高 − 图块高）再 +0.049em。 */
 .cm-underline-hollow-dot,
 .cm-underline-filled-dot {
+  padding-bottom: 0.34em;
   background-image: radial-gradient(
     circle at center,
-    transparent 0.11em,
-    var(--u-color, currentColor) 0.115em,
-    var(--u-color, currentColor) 0.16em,
-    transparent 0.165em
+    transparent 0.085em,
+    var(--u-color, currentColor) 0.09em,
+    var(--u-color, currentColor) 0.13em,
+    transparent 0.135em
   );
   background-repeat: repeat-x;
-  background-position: 0 calc(100% + 0.106em);
+  background-position: 0 calc(100% + 0.049em);
   background-size: 1em 0.4em;
 }
 
 .cm-underline-filled-dot {
   background-image: radial-gradient(
     circle at center,
-    var(--u-color, currentColor) 0.155em,
-    var(--u-color, currentColor) 0.16em,
-    transparent 0.165em
+    var(--u-color, currentColor) 0.125em,
+    var(--u-color, currentColor) 0.13em,
+    transparent 0.135em
   );
 }
 
@@ -5675,16 +5680,16 @@ body.cm-table-bar-dragging * {
   border-top: none;
 }
 
-/* 圆点样例：radial-gradient 直接画圆（无 mask、无实底），与正文同径 0.32em。 */
+/* 圆点样例：radial-gradient 直接画圆（无 mask、无实底），与正文同径 0.26em。 */
 .capsule-panel-sample-line.capsule-underline-hollow-dot,
 .capsule-panel-sample-line.capsule-underline-filled-dot {
   height: 0.4em;
   background-image: radial-gradient(
     circle at center,
-    transparent 0.11em,
-    var(--u-color, currentColor) 0.115em,
-    var(--u-color, currentColor) 0.16em,
-    transparent 0.165em
+    transparent 0.085em,
+    var(--u-color, currentColor) 0.09em,
+    var(--u-color, currentColor) 0.13em,
+    transparent 0.135em
   );
   background-repeat: repeat-x;
   background-position: 0 0;
@@ -5694,9 +5699,9 @@ body.cm-table-bar-dragging * {
 .capsule-panel-sample-line.capsule-underline-filled-dot {
   background-image: radial-gradient(
     circle at center,
-    var(--u-color, currentColor) 0.155em,
-    var(--u-color, currentColor) 0.16em,
-    transparent 0.165em
+    var(--u-color, currentColor) 0.125em,
+    var(--u-color, currentColor) 0.13em,
+    transparent 0.135em
   );
 }
 
