@@ -670,6 +670,27 @@ describe("block decorations", () => {
       expect(ref?.title).toBe("title");
     });
 
+    it("scans a bare path with spaces (Obsidian tolerance, unbracketed)", () => {
+      const name =
+        "【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk - 001 - 【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk.mp4";
+      const md = `![${name}](assets/${name}){width=863}`;
+      const ref = scanImageReference(md, 0);
+      expect(ref?.path).toBe(`assets/${name}`);
+      expect(ref?.end).toBe(`![${name}](assets/${name})`.length);
+      expect(ref?.attrText).toBe("width=863");
+      expect(ref?.title).toBeNull();
+    });
+
+    it("bare path with spaces keeps a quoted title out of the path", () => {
+      const ref = scanImageReference('![a](assets/a b.png "title")', 0);
+      expect(ref?.path).toBe("assets/a b.png");
+      expect(ref?.title).toBe("title");
+    });
+
+    it("bare path with spaces still rejects a cross-line reference", () => {
+      expect(scanImageReference("![a](b.png\nnext line)", 0)).toBeNull();
+    });
+
     it("reads a legacy comment width", () => {
       expect(parseImageWidth("![a](b.png)<!--w=635-->", 11)).toBe(635);
       expect(parseImageWidth("![a](b.png)", 11)).toBeNull();

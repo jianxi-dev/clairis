@@ -203,6 +203,18 @@ describe("renderMarkdown 图片语法引用的视频（#2282）", () => {
     expect(html).toContain("preview-media-slot");
     expect(html).not.toContain("data-img-width");
   });
+
+  it("无尖括号但含空格的中文 / 破折号文件名仍渲染成视频占位", () => {
+    const name =
+      "【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk - 001 - 【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk.mp4";
+    const html = renderMarkdown(`![${name}](assets/${name}){width=863}`, {
+      resolveMedia: (href) => `media://localhost/${encodeURIComponent(href).replace(/%2F/g, "/")}`,
+    });
+    expect(html).toContain("preview-media-slot");
+    expect(html).toContain("media://localhost/");
+    expect(html).not.toContain("![");
+    expect(html).not.toContain("width=863");
+  });
 });
 
 describe("renderMarkdown 安全", () => {

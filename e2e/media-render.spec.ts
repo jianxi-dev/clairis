@@ -605,3 +605,79 @@ test("解析失败：预览态出显式占位，不写裸相对 src（#2378）",
     page.locator('.preview-content [data-media-src="assets/clip.mp4"]'),
   ).toHaveCount(0);
 });
+
+test("无尖括号但含空格的中文 / 破折号文件名：视频仍渲染成播放器并可播", async ({
+  page,
+}) => {
+  const name =
+    "【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk - 001 - 【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk.mp4";
+  await page.addInitScript((b64) => {
+    const DATA = `data:video/mp4;base64,${b64}`;
+    const proto = HTMLMediaElement.prototype as unknown as Record<
+      string,
+      unknown
+    >;
+    const desc = Object.getOwnPropertyDescriptor(proto, "src");
+    if (!desc?.get || !desc.set) return;
+    Object.defineProperty(proto, "src", {
+      configurable: true,
+      get: desc.get,
+      set(this: HTMLMediaElement, value: string) {
+        const next =
+          typeof value === "string" &&
+          (value.startsWith("media://") || value.startsWith("asset:"))
+            ? DATA
+            : value;
+        desc.set?.call(this, next);
+      },
+    });
+    const origSet = proto.setAttribute as (
+      this: Element,
+      name: string,
+      value: string,
+    ) => void;
+    proto.setAttribute = function (name: string, value: string) {
+      if (
+        name === "src" &&
+        typeof value === "string" &&
+        (value.startsWith("media://") || value.startsWith("asset:"))
+      ) {
+        value = DATA;
+      }
+      origSet.call(this, name, value);
+    } as typeof proto.setAttribute;
+  }, TINY_MP4);
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(
+    (n) => {
+      const win = window as unknown as Record<string, any>;
+      win.__biaoyue_openFile__(
+        `/tmp/mspace2/doc.md`,
+        `![${n}](assets/${n}){width=863}\n`,
+        "doc.md",
+      );
+      win.__biaoyue_store__.getState().setEditorMode("preview");
+    },
+    name,
+  );
+  await page.locator(".preview-content").waitFor({ timeout: 10000 });
+
+  const slot = page.locator(".preview-content [data-media-src]").first();
+  await expect(slot).toHaveCount(1);
+  const src = await slot.getAttribute("data-media-src");
+  expect(src?.startsWith("media://")).toBe(true);
+  expect(src).toContain("%20");
+  expect(src).toContain("%E3%80%90");
+  // 退化的典型症状：整段 markdown 源码变成正文
+  await expect(page.locator(".preview-content")).not.toContainText("![");
+  // 播放器挂载且可解码（media:// 已被重写为内置 tiny.mp4）
+  const video = page.locator("[data-media-pane] .art-video-player video").first();
+  await expect(video).toHaveCount(1);
+  await expect
+    .poll(async () => video.evaluate((el) => (el as HTMLVideoElement).readyState), {
+      timeout: 8000,
+    })
+    .toBeGreaterThanOrEqual(2);
+});

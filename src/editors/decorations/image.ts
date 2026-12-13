@@ -300,6 +300,15 @@ export interface ImageReference {
   path: string;
   /** 目标原文（含尖括号壳）。 */
   target: string;
+  /**
+   * 路径原文区间（不含尖括号壳；尖括号引用时为 `<...>` 内部）。
+   * 供渲染层把无尖括号但含空格的 href 规范化成 `<...>`（Obsidian 容忍，
+   * CommonMark 不认，见 #132 后续）。
+   */
+  pathStart: number;
+  pathEnd: number;
+  /** 原文是否已用 `<...>` 包住路径（渲染层据此判断要不要补尖括号）。 */
+  angleWrapped: boolean;
   title: string | null;
   /** 标题原文的区间（含引号），没有标题时为 null。 */
   titleStart: number | null;
@@ -362,98 +371,138 @@ export function scanImageReference(
   while (i < n && isSpaceChar(text[i])) i += 1;
 
   let target = "";
+  let pathStart = i;
+  let pathEnd = i;
+  let angleWrapped = false;
+  let greedyTitle: string | null = null;
+  let greedyTitleStart: number | null = null;
+  let greedyTitleEnd: number | null = null;
+  let greedyClose = -1;
   if (text[i] === "<") {
     const close = text.indexOf(">", i + 1);
     if (close < 0) return null;
     target = text.slice(i + 1, close);
+    pathStart = i + 1;
+    pathEnd = close;
+    angleWrapped = true;
     i = close + 1;
   } else {
     const targetStart = i;
     let parenDepth = 0;
+    let close = -1;
     while (i < n) {
       const ch = text[i];
       if (ch === "\\") {
         i += 2;
         continue;
       }
+      if (parenDepth === 0 && ch === "\n") break;
       if (ch === "(") {
         parenDepth += 1;
         i += 1;
         continue;
       }
       if (ch === ")") {
-        if (parenDepth === 0) break;
+        if (parenDepth === 0) {
+          close = i;
+          break;
+        }
         parenDepth -= 1;
         i += 1;
         continue;
       }
-      if (parenDepth === 0 && isSpaceChar(ch)) break;
       i += 1;
     }
-    target = text.slice(targetStart, i);
+    if (close < 0) return null;
+    const inner = text.slice(targetStart, close);
+    const quoted = /\s+("([^"]*)"|'([^']*)')$/.exec(inner);
+    const parenTitle = quoted ? null : /\s+\(([^()]*)\)$/.exec(inner);
+    if (quoted) {
+      target = inner.slice(0, quoted.index);
+      greedyTitle = quoted[2] ?? quoted[3] ?? "";
+      greedyTitleStart = targetStart + quoted.index + (quoted[0].length - quoted[1].length);
+      greedyTitleEnd = greedyTitleStart + quoted[1].length;
+    } else if (parenTitle) {
+      target = inner.slice(0, parenTitle.index);
+      greedyTitle = parenTitle[1];
+      greedyTitleStart = targetStart + parenTitle.index + 1;
+      greedyTitleEnd = greedyTitleStart + parenTitle[0].length;
+    } else {
+      target = inner;
+    }
+    pathStart = targetStart;
+    pathEnd = targetStart + target.length;
+    greedyClose = close;
+    i = close + 1;
   }
   if (target === "") return null;
 
   // 可选标题：`"..."` / `'...'` / `(...)`。
-  let title: string | null = null;
-  let titleStart: number | null = null;
-  let titleEnd: number | null = null;
-  let j = i;
-  while (j < n && isSpaceChar(text[j])) j += 1;
-  if (text[j] === '"' || text[j] === "'") {
-    const quote = text[j];
-    let k = j + 1;
-    let t = "";
-    while (k < n && text[k] !== quote) {
-      if (text[k] === "\\") {
-        t += text[k + 1] ?? "";
-        k += 2;
-        continue;
+  let title: string | null = greedyTitle;
+  let titleStart: number | null = greedyTitleStart;
+  let titleEnd: number | null = greedyTitleEnd;
+  if (greedyTitle === null) {
+    let j = i;
+    while (j < n && isSpaceChar(text[j])) j += 1;
+    if (text[j] === '"' || text[j] === "'") {
+      const quote = text[j];
+      let k = j + 1;
+      let t = "";
+      while (k < n && text[k] !== quote) {
+        if (text[k] === "\\") {
+          t += text[k + 1] ?? "";
+          k += 2;
+          continue;
+        }
+        t += text[k];
+        k += 1;
       }
-      t += text[k];
-      k += 1;
-    }
-    if (k >= n) return null;
-    title = t;
-    titleStart = j;
-    titleEnd = k + 1;
-    i = k + 1;
-  } else if (text[j] === "(") {
-    let k = j + 1;
-    let depth = 1;
-    let t = "";
-    while (k < n) {
-      const ch = text[k];
-      if (ch === "\\") {
-        t += text[k + 1] ?? "";
-        k += 2;
-        continue;
-      }
-      if (ch === "(") {
-        depth += 1;
+      if (k >= n) return null;
+      title = t;
+      titleStart = j;
+      titleEnd = k + 1;
+      i = k + 1;
+    } else if (text[j] === "(") {
+      let k = j + 1;
+      let depth = 1;
+      let t = "";
+      while (k < n) {
+        const ch = text[k];
+        if (ch === "\\") {
+          t += text[k + 1] ?? "";
+          k += 2;
+          continue;
+        }
+        if (ch === "(") {
+          depth += 1;
+          t += ch;
+          k += 1;
+          continue;
+        }
+        if (ch === ")") {
+          depth -= 1;
+          k += 1;
+          if (depth === 0) break;
+          t += ch;
+          continue;
+        }
         t += ch;
         k += 1;
-        continue;
       }
-      if (ch === ")") {
-        depth -= 1;
-        k += 1;
-        if (depth === 0) break;
-        t += ch;
-        continue;
-      }
-      t += ch;
-      k += 1;
+      if (depth !== 0) return null;
+      title = t;
+      titleStart = j;
+      titleEnd = k;
+      i = k;
     }
-    if (depth !== 0) return null;
-    title = t;
-    titleStart = j;
-    titleEnd = k;
-    i = k;
   }
-  while (i < n && isSpaceChar(text[i])) i += 1;
-  if (text[i] !== ")") return null;
-  i += 1;
+  if (greedyClose >= 0) {
+    i = greedyClose + 1;
+  } else {
+    while (i < n && isSpaceChar(text[i])) i += 1;
+    if (text[i] !== ")") return null;
+    i += 1;
+  }
   const end = i;
 
   let attrText: string | null = null;
@@ -498,6 +547,9 @@ export function scanImageReference(
     alt,
     path: stripAngleWrappers(target),
     target,
+    pathStart,
+    pathEnd,
+    angleWrapped,
     title,
     titleStart,
     titleEnd,
