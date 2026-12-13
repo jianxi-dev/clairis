@@ -1322,10 +1322,13 @@ pub fn browser_close(app: AppHandle, tab_id: String) -> Result<(), AppError> {
     #[cfg(debug_assertions)]
     eprintln!("[browser] close command tab={tab_id}");
     if let Some(state) = registry().lock().unwrap().remove(&tab_id) {
-        // 先恢复层级/不透明再销毁：带沉态销毁会留下透明窗口与失效挖除区。
-        crate::commands::browser_probe::record_cutout(&tab_id, None);
-        let _ =
-            crate::commands::browser_probe::sink_core(&app, &tab_id, state.webview.clone(), Some(false));
+        // 下沉簿记清理 + 最后一个沉态页签时恢复窗口不透明。**不重挂载**
+        // 子 webview——close 前重挂回顶层会产生一帧可见闪动（晨测：窗口
+        // 抖动）；销毁由 wry Drop 自行 removeFromSuperview。
+        let _ = crate::commands::browser_probe::sink_teardown(&app, &tab_id);
+        // 先卸载页面停掉媒体：wry Drop 对 WKWebView 故意 retain 不释放，
+        // 直接 close 页面仍存活继续出声（晨测：关视频页声音不消失）。
+        let _ = crate::commands::browser_probe::stop_page_media(&state.webview);
         state.webview.close().map_err(|e| AppError::Validation {
             context: "browser_close".into(),
             message: format!("关闭失败：{e}"),

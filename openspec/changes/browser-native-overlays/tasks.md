@@ -31,3 +31,13 @@
 - **chrome 区漏桌面**：页签条/工具栏/侧栏表面自身无背景，底色原本全靠 `.app-root` 透下来；`.app-root` 透明后必须自绘。修复：`html.sink-probe` 下给 `.app-chrome`/`.rail-root` 补 `var(--app-bg)` 底色，`.tab-strip` 有 inline `background: transparent` 需 `!important` 盖过。
 
 **像素级验证（解锁屏后）**：窗口截图证实网页透出、页签条/侧栏/工具栏不透明；合成点击命中地址栏文本框、键入生效、建议下拉 opaque 盖在网页之上；弹层豁免日志随建议开合翻转。cargo/tsc/vitest 3189 过（1 失败为 docsGovernanceGate 存量）。
+
+## 晨验修复二轮（2026-12-14 07:10，用户反馈三症状）
+
+透明/页面操作已确认修复。三新反馈处置：
+
+- **设置按钮位置**：齿轮从地址栏胶囊内移到「在系统浏览器打开」（向上箭头）右侧（BR-22 入口微调）；补全幽灵文字右侧预留 40px→24px。像素截图已确认位置正确。
+- **关视频页声音不消失**：根因在 wry——`Drop for InnerWebView`（wkwebview/mod.rs）removeFromSuperview 后**故意 retain**，WKWebView 永不释放，页面仍存活继续出声。修复：browser_close 先 `stop_page_media`（公开 API `loadHTMLString:""` 换空文档停媒体）再 close。
+- **关闭时窗口抖动**：close 路径原先先走 sink_core(false) 把子 webview 重挂回顶层再销毁——重挂产生一帧可见闪动（用户描述为右下→左上抖动）。修复：新增 `sink_teardown`（只清挖除区/沉态簿记 + 最后一个沉态页签时恢复不透明，不触碰子视图）；顺带补 restore 时窗口背景色恢复 windowBackgroundColor（clearColor 残留会在不透明后 resize 暴露区漏异常底色）。
+
+验证：cargo/tsc 绿；vitest 409 相关用例过。真机待用户复核：关视频页声音停止、关闭无抖动。注：GUI 自动化驱动验证因用户实例抢占前台而中止（合成按键可能误入用户实例地址栏，已停止自动化）。

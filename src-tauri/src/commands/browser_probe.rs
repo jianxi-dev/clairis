@@ -353,8 +353,16 @@ pub fn sink_core(
                 ];
                 // 全部页签恢复后还原窗口不透明（切走/关闭浏览器页签的
                 // 唯一恢复点——只清前端 class 会留下永久透明窗口）。
+                // 背景色一并恢复标准色：clearColor 残留会在重变不透明后
+                // 的 resize 暴露区透出异常底色。
                 if sunk_tabs().lock().unwrap().is_empty() {
                     let _: () = objc::msg_send![ns_window, setOpaque: true];
+                    let color: id = objc::msg_send![
+                        objc::class!(NSColor),
+                        windowBackgroundColor
+                    ];
+                    let _: () =
+                        objc::msg_send![ns_window, setBackgroundColor: color];
                     *main_wk_ptr().lock().unwrap() = 0;
                 }
                 #[cfg(debug_assertions)]
@@ -376,6 +384,64 @@ pub fn sink_core(
             message: "下沉仅支持 macOS".into(),
         })
     }
+}
+
+/// 窗口不透明还原（最后一个沉态页签移除时调用；objc 须主线程）。
+/// 背景色一并恢复为标准 windowBackgroundColor——若残留下沉时的 clearColor，
+/// 窗口重变不透明后 resize 暴露区会透出异常底色。
+fn restore_window_opaque(app: &AppHandle<Wry>) -> Result<(), AppError> {
+    let main_wk = main_wk_ptr_of(app)?;
+    app.run_on_main_thread(move || unsafe {
+        let main_wk = main_wk as id;
+        let ns_window: id = objc::msg_send![main_wk, window];
+        let _: () = objc::msg_send![ns_window, setOpaque: true];
+        let color: id =
+            objc::msg_send![objc::class!(NSColor), windowBackgroundColor];
+        let _: () = objc::msg_send![ns_window, setBackgroundColor: color];
+        *main_wk_ptr().lock().unwrap() = 0;
+    })
+    .map_err(|e| AppError::Validation {
+        context: "browser_sink".into(),
+        message: format!("主线程派发失败：{e}"),
+    })
+}
+
+/// 关闭页签前的下沉态清理：只清簿记 + 恢复不透明，**不重挂载子 webview**。
+/// 晨测实证：close 前把子 webview 重挂回顶层会产生一帧可见闪动（用户描述
+/// 为「窗口右下角向左上角抖动」）；销毁由 wry Drop 自行 removeFromSuperview。
+pub fn sink_teardown(app: &AppHandle<Wry>, tab_id: &str) -> Result<(), AppError> {
+    record_cutout(tab_id, None);
+    let was_sunk = sunk_tabs().lock().unwrap().remove(tab_id).is_some();
+    if was_sunk && sunk_tabs().lock().unwrap().is_empty() {
+        restore_window_opaque(app)?;
+    }
+    Ok(())
+}
+
+/// 关闭前卸载页面停掉媒体（公开 API loadHTMLString）。wry 的
+/// `Drop for InnerWebView`（wkwebview/mod.rs）在 removeFromSuperview 后故意
+/// retain——WKWebView 永不释放，直接 close 页面仍存活继续出声
+/// （晨测实证：关闭正在播放的视频页声音不消失）。换成空文档即停。
+pub fn stop_page_media(webview: &Webview<Wry>) -> Result<(), AppError> {
+    let (tx, rx) = std::sync::mpsc::channel::<usize>();
+    webview
+        .with_webview(move |platform| {
+            unsafe {
+                let wk = platform.inner() as id;
+                let empty: id = objc::msg_send![
+                    objc::class!(NSString),
+                    stringWithUTF8String: c"".as_ptr() as *const std::os::raw::c_char
+                ];
+                let _: () = objc::msg_send![wk, loadHTMLString: empty baseURL: nil];
+                let _ = tx.send(1);
+            }
+        })
+        .map_err(|e| AppError::Validation {
+            context: "browser_sink".into(),
+            message: format!("子 webview 访问失败：{e}"),
+        })?;
+    let _ = rx.recv();
+    Ok(())
 }
 
 /// 前端显式开关（toggle 兼容入口）。
