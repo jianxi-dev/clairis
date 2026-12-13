@@ -5527,27 +5527,31 @@ body.cm-table-bar-dragging * {
   background: transparent;
 }
 
-/* 带二级面板的按钮：小三角与图标水平居中（#2364）。
-   按钮为 flex + padding 0 var(--space-4)：图标（16px）被 justify-content:center
-   放在内容盒内，其中心 = padding-left + 8px = --space-4 + 8px，而非按钮几何
-   中心（left:50%）。按内容盒中心定位，三角才与图标对齐。 */
-.capsule-btn.has-panel::after {
-  content: "";
+/* 二级面板小三角（#2364）：JS 按图标矩形摆位；开合只切换朝向，不随面板移动。 */
+.capsule-btn {
+  position: relative;
+}
+
+.capsule-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.capsule-caret {
   position: absolute;
-  left: calc(var(--space-4) + 0.5rem);
-  bottom: 0.0625rem;
-  transform: translateX(-50%);
   width: 0;
   height: 0;
   border-left: 0.1875rem solid transparent;
   border-right: 0.1875rem solid transparent;
-  border-top: 0.1875rem solid currentColor;
+  border-bottom: 0.1875rem solid currentColor;
   opacity: 0.7;
   pointer-events: none;
 }
 
-.capsule-btn {
-  position: relative;
+.capsule-btn.is-panel-open .capsule-caret {
+  border-bottom: 0;
+  border-top: 0.1875rem solid currentColor;
 }
 
 .capsule-panel-row {

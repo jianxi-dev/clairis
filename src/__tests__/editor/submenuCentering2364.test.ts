@@ -207,7 +207,7 @@ describe("#2364 胶囊面板与按钮垂直居中", () => {
     return handle;
   }
 
-  it("面板垂直中心 = 按钮垂直中心", () => {
+  it("面板顶边 = 按钮下缘 + 4px，左边 = 按钮中心 - 面板半宽", () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const btn = element.querySelector<HTMLButtonElement>(
@@ -222,8 +222,66 @@ describe("#2364 胶囊面板与按钮垂直居中", () => {
       const panel = element.querySelector<HTMLElement>(
         '[data-testid="capsule-align-panel"]',
       )!;
-      // 面板顶 = 按钮中心 213 - 面板半高 60 = 153。
-      expect(panel.style.top).toBe("153px");
+      // 顶边 = 按钮下缘 226 + 4 = 230。
+      expect(panel.style.top).toBe("230px");
+      // 左边 = 按钮中心 64 - 面板半宽 80 = -16，夹到视口左缘 8。
+      expect(panel.style.left).toBe("8px");
+    } finally {
+      restorePrototypeOffset();
+    }
+    destroy();
+  });
+
+  it("下方空间不足时翻到按钮上方", () => {
+    vi.useFakeTimers();
+    const { element, destroy } = mount();
+    const btn = element.querySelector<HTMLButtonElement>(
+      '.capsule-btn[data-action="align"]',
+    )!;
+    stubRect(btn, rect({ left: 50, top: 700, width: 28, height: 26 }));
+    stubRect(element, rect({ left: 0, top: 0, width: 200, height: 60 }));
+    stubPrototypeOffset(120, 160);
+    try {
+      btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+      vi.advanceTimersByTime(200);
+      const panel = element.querySelector<HTMLElement>(
+        '[data-testid="capsule-align-panel"]',
+      )!;
+      // 下方 730 + 120 > 760 → 翻上：底边 = 按钮上缘 700 - 4 = 696，顶 = 696 - 120 = 576。
+      expect(panel.style.top).toBe("576px");
+    } finally {
+      restorePrototypeOffset();
+    }
+    destroy();
+  });
+
+  it("三角右缘贴图标右缘 + 2px、中线对齐图标中线", () => {
+    vi.useFakeTimers();
+    const { element, destroy } = mount();
+    const btn = element.querySelector<HTMLButtonElement>(
+      '.capsule-btn[data-action="align"]',
+    )!;
+    const icon = btn.querySelector<HTMLElement>(".capsule-btn-icon")!;
+    const caret = btn.querySelector<HTMLElement>(".capsule-caret")!;
+    stubRect(btn, rect({ left: 50, top: 200, width: 28, height: 26 }));
+    stubRect(icon, rect({ left: 56, top: 205, width: 16, height: 16 }));
+    stubRect(element, rect({ left: 0, top: 0, width: 200, height: 60 }));
+    stubPrototypeOffset(120, 160);
+    Object.defineProperty(caret, "offsetWidth", {
+      configurable: true,
+      get: () => 6,
+    });
+    Object.defineProperty(caret, "offsetHeight", {
+      configurable: true,
+      get: () => 6,
+    });
+    try {
+      btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+      vi.advanceTimersByTime(200);
+      // 相对按钮：图标右缘 72 - 按钮左 50 = 22；left = 22 + 1 - 6 = 17。
+      // top = 图标中线 213 - 按钮顶 200 - 3 = 10。
+      expect(caret.style.left).toBe("17px");
+      expect(caret.style.top).toBe("10px");
     } finally {
       restorePrototypeOffset();
     }

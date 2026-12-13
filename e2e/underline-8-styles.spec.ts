@@ -216,6 +216,8 @@ test("8 线型纵向基准统一 0.3em（#2462）", async ({ page }) => {
 
   const gaps: Array<{ value: string; gap: number }> = [];
   for (const { value, label, sel } of ALL_STYLES) {
+    // 面板水平居中于按钮（#2364）后覆盖范围更宽，先 Esc 关面板再点下一行。
+    await page.keyboard.press("Escape");
     await page.locator(".cm-line").nth(2).click({ clickCount: 3 });
     const capsule = page.locator('[data-testid="selection-capsule"]');
     await expect(capsule).toBeVisible({ timeout: 3000 });
@@ -250,6 +252,7 @@ test("切换线型不改变行盒高度（#2462）", async ({ page }) => {
   const before = await line.evaluate((el) => el.getBoundingClientRect().height);
 
   for (const { label } of ALL_STYLES) {
+    await page.keyboard.press("Escape");
     await page.locator(".cm-line").nth(2).click({ clickCount: 3 });
     const capsule = page.locator('[data-testid="selection-capsule"]');
     await expect(capsule).toBeVisible({ timeout: 3000 });
