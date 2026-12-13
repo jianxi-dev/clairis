@@ -182,6 +182,77 @@ function splitCells(line: string): string[] {
   return parts.slice(1, parts.length - 1).map((cell) => cell.trim());
 }
 
+/**
+ * 剪贴板 TSV → 单元格网格（#2367）。
+ *
+ * 含制表符 = 多列网格，按 `\t` 分列；否则整段是单值（多行文本也视为单值，
+ * 与 quiet `parse_clipboard` 对齐）。引号包裹的字段按 CSV 规则去引号并还原
+ * 内部 `\t` / `\n` / `""`，让 Excel 复制的带引号单元格能原样落回。
+ */
+export function parseClipboardTsv(text: string): string[][] {
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  if (!normalized.includes("\t")) {
+    const single = normalized.replace(/\n$/, "");
+    return [[single]];
+  }
+  const rows: string[][] = [];
+  let cells: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  const pushCell = (): void => {
+    cells.push(current);
+    current = "";
+  };
+  const pushRow = (): void => {
+    pushCell();
+    rows.push(cells);
+    cells = [];
+  };
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (normalized[i + 1] === '"') {
+          current += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === "\t") {
+      pushCell();
+    } else if (ch === "\n") {
+      pushRow();
+    } else {
+      current += ch;
+    }
+  }
+  pushRow();
+  while (rows.length > 1 && rows[rows.length - 1]!.length === 1 && rows[rows.length - 1]![0] === "") {
+    rows.pop();
+  }
+  return rows;
+}
+
+/** 单元格网格 → 剪贴板 TSV（#2367）；含 `\t` / `\n` / `"` 的字段加引号转义。 */
+export function toClipboardTsv(grid: string[][]): string {
+  return grid
+    .map((row) =>
+      row
+        .map((cell) =>
+          /[\t\n"]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell,
+        )
+        .join("\t"),
+    )
+    .join("\n");
+}
+
 function cellSpans(
   line: string,
   lineStart: number,
@@ -862,12 +933,20 @@ const dirtyCells = new WeakMap<EditorView, Map<string, PendingCell>>();
 
 const externalFlushWired = new WeakSet<EditorView>();
 
+/** 已接线单元格批量操作（复制/剪切/粘贴/删除）的视图。 */
+const tableClipboardWired = new WeakSet<EditorView>();
+
 /**
  * 某视图当前渲染的 widget 实例。指针动作是**委托**的（见
  * `installTablePointer`），因为 widget——及其内部每个节点——在 CM6 的 mousedown
  * 处理期间被重建，这会让绑在单个元素上的监听器所依附的节点被分离（#492）。
  */
 const liveTableWidgets = new WeakMap<EditorView, TableWidget>();
+
+/** 某视图当前渲染的表格 widget（测试 / 调试用）。 */
+export function liveTableWidget(view: EditorView): TableWidget | null {
+  return liveTableWidgets.get(view) ?? null;
+}
 
 const tablePointerWired = new WeakSet<EditorView>();
 
@@ -1966,6 +2045,103 @@ function installTablePointer(view: EditorView): void {
     },
     true,
   );
+
+  installTableClipboard(view);
+}
+
+/**
+ * 单元格选区的批量操作接线（#2367）：键盘 Cmd/Ctrl+C/X/V/Delete 与剪贴板
+ * `copy` / `cut` / `paste` 事件。
+ *
+ * 只在**显式单元格选区**存在时接管：没有选区就完全不拦，正文的原生复制 / 粘贴
+ * 与 CM6 默认行为不受影响。捕获阶段绑定，焦点在表格 widget（`contenteditable=false`）
+ * 或单元格编辑层时都能抢在浏览器默认行为之前。
+ */
+function installTableClipboard(view: EditorView): void {
+  if (tableClipboardWired.has(view)) return;
+  tableClipboardWired.add(view);
+
+  const modKey = (event: KeyboardEvent): boolean =>
+    event.metaKey || event.ctrlKey;
+
+  view.dom.addEventListener(
+    "keydown",
+    (event) => {
+      if (!getCellSelection(view)) return;
+      const widget = liveTableWidgets.get(view);
+      if (!widget) return;
+
+      if (modKey(event) && !event.shiftKey && event.key.toLowerCase() === "c") {
+        event.preventDefault();
+        event.stopPropagation();
+        widget.copySelectionFor(view);
+        return;
+      }
+      if (modKey(event) && !event.shiftKey && event.key.toLowerCase() === "x") {
+        event.preventDefault();
+        event.stopPropagation();
+        widget.cutSelectionFor(view);
+        return;
+      }
+      if (modKey(event) && !event.shiftKey && event.key.toLowerCase() === "v") {
+        event.preventDefault();
+        event.stopPropagation();
+        void widget.pasteIntoSelectionFor(view);
+        return;
+      }
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          widget.clearSelectionFor(view);
+        }
+      }
+    },
+    true,
+  );
+
+  const handleCopy = (event: ClipboardEvent): void => {
+    if (!getCellSelection(view)) return;
+    const widget = liveTableWidgets.get(view);
+    if (!widget) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const grid = widget.selectionGridFor(view);
+    if (!grid) return;
+    event.clipboardData?.setData("text/plain", toClipboardTsv(grid));
+    if (!event.clipboardData) widget.copySelectionFor(view);
+  };
+
+  const handleCut = (event: ClipboardEvent): void => {
+    if (!getCellSelection(view)) return;
+    const widget = liveTableWidgets.get(view);
+    if (!widget) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const grid = widget.selectionGridFor(view);
+    if (!grid) return;
+    event.clipboardData?.setData("text/plain", toClipboardTsv(grid));
+    if (!event.clipboardData) widget.cutSelectionFor(view);
+    else widget.clearSelectionFor(view);
+  };
+
+  const handlePaste = (event: ClipboardEvent): void => {
+    if (!getCellSelection(view)) return;
+    const widget = liveTableWidgets.get(view);
+    if (!widget) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    if (!text) {
+      void widget.pasteIntoSelectionFor(view);
+      return;
+    }
+    void widget.pasteTextIntoSelectionFor(view, text);
+  };
+
+  view.dom.addEventListener("copy", handleCopy, true);
+  view.dom.addEventListener("cut", handleCut, true);
+  view.dom.addEventListener("paste", handlePaste, true);
 }
 
 export class TableWidget extends WidgetType {
@@ -2261,6 +2437,148 @@ export class TableWidget extends WidgetType {
       for (const r of [...rows].sort((a, b) => b - a)) this.deleteRow(view, r);
       return;
     }
+  }
+
+  /**
+   * 选区单元格读成网格（#2367）：行 = 表头(-1) 与正文行，列按 `minCol..maxCol`。
+   * 与 `selectedCellsText` 同构，但返回二维数组供复制 / 粘贴规划复用。
+   */
+  selectionGridFor(view: EditorView): string[][] | null {
+    const selection = getCellSelection(view);
+    if (!selection || selection.tableIndex !== this.tableIndex) return null;
+    const block = this.currentBlock(view);
+    if (!block) return null;
+    const rect = cellRect(selection);
+    const grid: string[][] = [];
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      const row: string[] = [];
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        const raw = r === -1 ? (block.header[c] ?? "") : (block.rows[r]?.[c] ?? "");
+        row.push(stripCellBackground(raw));
+      }
+      grid.push(row);
+    }
+    return grid;
+  }
+
+  /** 复制选区单元格为 TSV（#2367）；无选区返回 false。 */
+  copySelectionFor(view: EditorView): boolean {
+    const grid = this.selectionGridFor(view);
+    if (!grid) return false;
+    void navigator.clipboard?.writeText(toClipboardTsv(grid)).catch(() => {});
+    return true;
+  }
+
+  /** 剪切：复制后清空选区单元格（#2367）。 */
+  cutSelectionFor(view: EditorView): boolean {
+    const copied = this.copySelectionFor(view);
+    if (!copied) return false;
+    this.clearSelectionFor(view);
+    return true;
+  }
+
+  /**
+   * 清空选区单元格（#2367）。整行 / 整列选区仍走结构删除（`deleteSelectionFor`），
+   * 只有部分单元格选区被清空。
+   */
+  clearSelectionFor(view: EditorView): boolean {
+    const selection = getCellSelection(view);
+    if (!selection || selection.tableIndex !== this.tableIndex) return false;
+    const block = this.currentBlock(view);
+    if (!block) return false;
+    const rect = cellRect(selection);
+    const isFullColumn =
+      rect.minRow === -1 && rect.maxRow === block.rows.length - 1;
+    const isFullRow =
+      rect.minCol === 0 && rect.maxCol === block.header.length - 1;
+    if (isFullColumn || isFullRow) {
+      this.deleteSelectionFor(view);
+      return true;
+    }
+    const header = [...block.header];
+    const rows = block.rows.map((row) => [...row]);
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        if (r === -1) header[c] = "";
+        else if (rows[r]) rows[r][c] = "";
+      }
+    }
+    this.applyTableRewrite(view, block, header, rows, rect, block.widths, block.aligns);
+    return true;
+  }
+
+  /**
+   * 粘贴剪贴板 TSV（#2367）。剪贴板不可读（非安全上下文 / 权限拒绝）时返回 false。
+   */
+  async pasteIntoSelectionFor(view: EditorView): Promise<boolean> {
+    const text = await navigator.clipboard?.readText().catch(() => "");
+    if (!text) return false;
+    return this.pasteTextIntoSelectionFor(view, text);
+  }
+
+  /**
+   * 把给定 TSV 文本写进选区（#2367）。
+   *
+   * 单值 + 多格选区 → 全部填满；网格 → 从选区左上角写入，行 / 列不足时按 quiet
+   * 语义追加。返回是否真的写入了。
+   */
+  pasteTextIntoSelectionFor(view: EditorView, text: string): boolean {
+    const grid = parseClipboardTsv(text);
+    if (grid.length === 0) return false;
+    const selection = getCellSelection(view);
+    if (!selection || selection.tableIndex !== this.tableIndex) return false;
+    const block = this.currentBlock(view);
+    if (!block) return false;
+    const rect = cellRect(selection);
+
+    let plan: string[][];
+    if (grid.length === 1 && grid[0]!.length === 1) {
+      const single = grid[0]![0]!;
+      const width = rect.maxCol - rect.minCol + 1;
+      const height = rect.maxRow - rect.minRow + 1;
+      plan = Array.from({ length: height }, () =>
+        Array.from({ length: width }, () => single),
+      );
+    } else {
+      plan = grid;
+    }
+
+    const neededCols = rect.minCol + plan[0]!.length;
+    const neededRows = rect.minRow + plan.length;
+    const header = [...block.header];
+    const rows = block.rows.map((row) => [...row]);
+    while (header.length < neededCols) header.push("");
+    for (const row of rows) while (row.length < neededCols) row.push("");
+    while (rows.length < neededRows) {
+      rows.push(new Array(header.length).fill(""));
+    }
+
+    for (let dr = 0; dr < plan.length; dr += 1) {
+      const targetRow = rect.minRow + dr;
+      for (let dc = 0; dc < plan[dr]!.length; dc += 1) {
+        const targetCol = rect.minCol + dc;
+        const value = plan[dr]![dc]!;
+        if (targetRow === -1) header[targetCol] = value;
+        else if (rows[targetRow]) rows[targetRow]![targetCol] = value;
+      }
+    }
+
+    const grownRect = {
+      minRow: rect.minRow,
+      maxRow: Math.max(rect.maxRow, neededRows - 1),
+      minCol: rect.minCol,
+      maxCol: Math.max(rect.maxCol, neededCols - 1),
+    };
+    const widths =
+      header.length === block.header.length
+        ? block.widths
+        : contentColumnWidths(header, rows);
+    const aligns =
+      header.length === block.header.length
+        ? block.aligns
+        : header.map((_, i) => block.aligns[i] ?? null);
+    this.applyTableRewrite(view, block, header, rows, grownRect, widths, aligns);
+    return true;
   }
 
   /** 对选区单元格整体切换一种行内 mark（粗体 / 斜体 / 删除线 / 行内代码 / 下划线 / 公式 / 文字色）。 */
@@ -3787,8 +4105,23 @@ export class TableWidget extends WidgetType {
         label: "复制",
         icon: "copy",
         run: () => {
-          const text = this.selectedCellsText(rect);
-          void navigator.clipboard?.writeText(text).catch(() => {});
+          void this.copySelectionFor(view);
+        },
+      },
+      {
+        id: "history-cut",
+        label: "剪切",
+        icon: "cut",
+        run: () => {
+          void this.cutSelectionFor(view);
+        },
+      },
+      {
+        id: "history-paste",
+        label: "粘贴",
+        icon: "paste",
+        run: () => {
+          void this.pasteIntoSelectionFor(view);
         },
       },
     ];
