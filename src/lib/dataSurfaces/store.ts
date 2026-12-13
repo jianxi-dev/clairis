@@ -26,6 +26,7 @@ import {
   toMenuItem,
   toNewDocSpec,
   type NewDocSpec,
+  type UnderlineStyleSpec,
 } from "./loader";
 
 export type {
@@ -34,6 +35,7 @@ export type {
   CapsuleItemSpec,
   CareScaleSpec,
   PaneModeSpec,
+  UnderlineStyleSpec,
 } from "./loader";
 
 /** 面 id → 最近一次归一化结果。 */
@@ -181,6 +183,11 @@ export function getCapsuleItems(): CapsuleItemSpec[] {
     if (item !== null) out.push(item);
   }
   return out;
+}
+
+/** 取下划线预设面有效项（保持面数据的数组顺序）。未加载过返回空数组。 */
+export function getUnderlineStyles(): UnderlineStyleSpec[] {
+  return getSurfaceItems<UnderlineStyleSpec>("underline-styles");
 }
 
 /**

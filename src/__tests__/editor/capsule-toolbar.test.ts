@@ -10,6 +10,7 @@ import {
   type CapsuleItem,
 } from "../../editors/orchestration/capsule-toolbar";
 import { FONT_COLORS } from "../../editors/orchestration/color-palette";
+import { resetSurfaces, setSurfaces } from "../../lib/dataSurfaces/store";
 
 function item(id: string, overrides: Partial<CapsuleItem> = {}): CapsuleItem {
   return {
@@ -531,8 +532,8 @@ describe("下划线线型八项（#2366）", () => {
       expect(line).not.toBeNull();
     }
     // 原生实线/虚线/点线走 border-top-style；波浪与自绘四型走类名。
-    const lines = samples.map(
-      (el) => el.querySelector<HTMLElement>(".capsule-panel-sample-line")!,
+    const lines = samples.map((el) =>
+      el.querySelector<HTMLElement>(".capsule-panel-sample-line")!,
     );
     expect(lines[0].style.borderTopStyle).toBe("solid");
     expect(lines[1].style.borderTopStyle).toBe("dashed");
@@ -554,5 +555,27 @@ describe("下划线线型八项（#2366）", () => {
     target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(underlineRuns).toEqual([{ style: "hollow-dot" }]);
     handle.destroy();
+  });
+
+  it("线型选项读 underline-styles 面预设（DS-19）", () => {
+    vi.useFakeTimers();
+    const items = [
+      { id: "solid", label: "实线", style: "solid", color: "" },
+      { id: "wavy", label: "水波", style: "wavy", color: "#c2410c" },
+    ];
+    setSurfaces([{ id: "underline-styles", items, warnings: [] }]);
+    const { handle, underlineRuns } = mount();
+    const panel = openPanel(handle);
+    const labels = Array.from(
+      panel.querySelectorAll(".capsule-panel-sample"),
+    ).map((el) => el.getAttribute("aria-label"));
+    expect(labels).toEqual(["下划线实线", "下划线水波"]);
+    const wavy = panel.querySelector(
+      '.capsule-panel-sample[aria-label="下划线水波"]',
+    )!;
+    wavy.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(underlineRuns).toEqual([{ style: "wavy" }]);
+    handle.destroy();
+    resetSurfaces();
   });
 });

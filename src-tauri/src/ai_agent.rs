@@ -433,6 +433,7 @@ fn write_list_override(
     let preset_baseline: Vec<Value> = if spec.shape == crate::surfaces::SurfaceShape::ReaderPreset
         || spec.shape == crate::surfaces::SurfaceShape::CareScale
         || spec.shape == crate::surfaces::SurfaceShape::PaneMode
+        || spec.shape == crate::surfaces::SurfaceShape::UnderlineStyle
     {
         crate::surfaces::load_surface(spec, base).items
     } else {
@@ -498,6 +499,9 @@ fn write_list_override(
             crate::surfaces::SurfaceShape::NewDoc => {
                 crate::surfaces::validate_new_doc(&merged).is_some()
             }
+            crate::surfaces::SurfaceShape::UnderlineStyle => {
+                crate::surfaces::validate_underline_style(&merged).is_some()
+            }
             crate::surfaces::SurfaceShape::Toolbar => {
                 crate::surfaces::validate_toolbar_item(&merged).is_some()
             }
@@ -508,6 +512,7 @@ fn write_list_override(
                 || spec.shape == crate::surfaces::SurfaceShape::ReaderPreset
                 || spec.shape == crate::surfaces::SurfaceShape::CareScale
                 || spec.shape == crate::surfaces::SurfaceShape::PaneMode
+                || spec.shape == crate::surfaces::SurfaceShape::UnderlineStyle
             {
                 // 阅读预设 / 关爱缩放 / 窗格模式允许新 id（自定义档），但必须自带完整字段，否则 invalid。
                 invalid.push(id);
@@ -521,6 +526,7 @@ fn write_list_override(
     let normalized = if spec.shape == crate::surfaces::SurfaceShape::ReaderPreset
         || spec.shape == crate::surfaces::SurfaceShape::CareScale
         || spec.shape == crate::surfaces::SurfaceShape::PaneMode
+        || spec.shape == crate::surfaces::SurfaceShape::UnderlineStyle
     {
         let mut merged_list = preset_baseline;
         for item in normalized {
@@ -1319,13 +1325,13 @@ mod tests {
     }
 
     #[test]
-    fn list_data_surfaces_返回九面与全部元数据字段() {
+    fn list_data_surfaces_返回十面与全部元数据字段() {
         let dir = temp_base("list_surfaces");
         let raw = dispatch_tool(dir.path(), "list_data_surfaces", &json!({})).unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
         let arr = parsed["result"].as_array().expect("result 应为数组");
-        assert_eq!(arr.len(), 9);
+        assert_eq!(arr.len(), 10);
         for item in arr {
             for key in [
                 "id",
@@ -1731,8 +1737,112 @@ mod tests {
         assert_eq!(wide["fontSize"], json!(21), "回滚应恢复写入前的覆盖值");
     }
 
-    // ── #1611：paneMode / paneScale 的 AI 通路锁定（patch_config）──────
+    #[test]
+    fn read_data_surface_underline_styles_返回八条默认() {
+        let dir = temp_base("read_underline");
+        let raw = dispatch_tool(
+            dir.path(),
+            "read_data_surface",
+            &json!({ "id": "underline-styles" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        assert_eq!(parsed["result"]["effective"].as_array().unwrap().len(), 8);
+        assert_eq!(parsed["result"]["defaults"].as_array().unwrap().len(), 8);
+        assert!(parsed["result"]["warnings"].as_array().unwrap().is_empty());
+    }
 
+    #[test]
+    fn patch_data_surface_underline_styles_改名落盘且按id并入() {
+        let dir = temp_base("patch_underline");
+        let base = dir.path();
+        let raw = dispatch_tool(
+            base,
+            "patch_data_surface",
+            &json!({ "id": "underline-styles", "patch": { "items": [ {"id":"wavy","label":"水波"} ] } }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        let effective = parsed["result"]["effective"].as_array().unwrap();
+        assert_eq!(effective.len(), 8, "按 id 并入，未列出项保留");
+        let wavy = effective.iter().find(|i| i["id"] == json!("wavy")).unwrap();
+        assert_eq!(wavy["label"], json!("水波"));
+        assert_eq!(wavy["color"], json!(""), "未覆盖字段保持默认");
+        let override_path = base.join("user").join("underline-styles.json");
+        assert!(override_path.exists());
+    }
+
+    #[test]
+    fn patch_data_surface_underline_styles_非法项拒绝且零写入() {
+        let dir = temp_base("patch_underline_bad");
+        let base = dir.path();
+        let raw = dispatch_tool(
+            base,
+            "patch_data_surface",
+            &json!({ "id": "underline-styles", "patch": { "items": [ {"id":"x","label":"X","style":"rainbow"} ] } }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "未知 style 应拒绝: {raw}");
+        assert!(!base.join("user").join("underline-styles.json").exists());
+    }
+
+    #[test]
+    fn patch_data_surface_underline_styles_items_null_恢复默认并可回滚() {
+        let dir = temp_base("patch_underline_reset");
+        let base = dir.path();
+        dispatch_tool(
+            base,
+            "patch_data_surface",
+            &json!({ "id": "underline-styles", "patch": { "items": [ {"id":"wavy","label":"水波"} ] } }),
+        )
+        .unwrap();
+        let override_path = base.join("user").join("underline-styles.json");
+        assert!(override_path.exists());
+
+        let raw = dispatch_tool(
+            base,
+            "patch_data_surface",
+            &json!({ "id": "underline-styles", "patch": { "items": null } }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        assert!(!override_path.exists(), "重置后覆盖文件应删除");
+        let effective = parsed["result"]["effective"].as_array().unwrap();
+        assert_eq!(effective.len(), 8);
+        let wavy = effective.iter().find(|i| i["id"] == json!("wavy")).unwrap();
+        assert_eq!(wavy["label"], json!("波浪"), "重置后回落默认 label");
+
+        let back = dispatch_tool(
+            base,
+            "restore_surface_snapshot",
+            &json!({ "id": "underline-styles" }),
+        )
+        .unwrap();
+        let back_parsed: Value = serde_json::from_str(&back).unwrap();
+        assert_eq!(back_parsed["ok"], json!(true), "got {back}");
+        let read_back: Value = serde_json::from_str(
+            &dispatch_tool(
+                base,
+                "read_data_surface",
+                &json!({ "id": "underline-styles" }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let wavy = read_back["result"]["effective"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == json!("wavy"))
+            .unwrap();
+        assert_eq!(wavy["label"], json!("水波"), "回滚应恢复写入前的覆盖值");
+    }
+
+    // ── #1611：paneMode / paneScale 的 AI 通路锁定（patch_config）──────
     #[test]
     fn patch_config_pane_preset_keys_persist_and_snapshot_fidelity() {
         let dir = temp_base("patch_preset_keys");

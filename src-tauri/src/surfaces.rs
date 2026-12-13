@@ -41,7 +41,8 @@ use crate::errors::AppError;
 
 /// 面项形状。`menu` 由 T2 追加，`icon` 由 T3 追加，`capsule` 由 T4 追加，
 /// `care-scale` 由 pane-tuning-values-v1 / 1.1 追加，`pane-modes` 由 1.2 追加，
-/// `keybinding` 由 surface-migration-batch2-v1 / 1.1 追加。
+/// `keybinding` 由 surface-migration-batch2-v1 / 1.1 追加，`underline-style`
+/// 由 surface-profiles-batch / D5 追加。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceShape {
     Toolbar,
@@ -53,6 +54,7 @@ pub enum SurfaceShape {
     PaneMode,
     Keybinding,
     NewDoc,
+    UnderlineStyle,
 }
 
 /// 面合并策略（声明层；`load_surface` 仍按 `shape` 分派）。
@@ -244,6 +246,16 @@ pub static SURFACES: &[SurfaceSpec] = &[
         default_source: DefaultSource::Embedded,
         snapshot: SnapshotPolicy::Enabled,
     },
+    SurfaceSpec {
+        id: "underline-styles",
+        default_file: "underline-styles.json",
+        shape: SurfaceShape::UnderlineStyle,
+        merge: MergeStrategy::ById,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
+    },
 ];
 
 pub fn find_surface(id: &str) -> Option<&'static SurfaceSpec> {
@@ -262,6 +274,7 @@ impl SurfaceShape {
             SurfaceShape::PaneMode => "pane-mode",
             SurfaceShape::Keybinding => "keybinding",
             SurfaceShape::NewDoc => "new-doc",
+            SurfaceShape::UnderlineStyle => "underline-style",
         }
     }
 }
@@ -420,6 +433,9 @@ fn embedded_json(spec: &SurfaceSpec) -> &'static str {
         SurfaceShape::PaneMode => include_str!("resources/pane-modes.default.json"),
         SurfaceShape::Keybinding => include_str!("resources/keybindings.default.json"),
         SurfaceShape::NewDoc => include_str!("resources/new-doc.default.json"),
+        SurfaceShape::UnderlineStyle => {
+            include_str!("resources/underline-styles.default.json")
+        }
     }
 }
 
@@ -444,6 +460,7 @@ pub fn user_override_path(base: &Path, spec: &SurfaceSpec) -> PathBuf {
         SurfaceShape::PaneMode => base.join("user").join("pane-modes.json"),
         SurfaceShape::Keybinding => base.join("user").join("keybindings.json"),
         SurfaceShape::NewDoc => base.join("user").join("new-doc.json"),
+        SurfaceShape::UnderlineStyle => base.join("user").join("underline-styles.json"),
     }
 }
 
@@ -918,6 +935,61 @@ pub fn validate_new_doc(entry: &Value) -> Option<NewDocSpec> {
     })
 }
 
+/// 下划线合法线型（与 `capsule-toolbar.ts` 的 `UNDERLINE_STYLES` +
+/// `boldItalic.ts` 的 `UNDERLINE_CUSTOM_STYLES` 同域，由本文件测试对账）。
+pub const UNDERLINE_STYLES: &[&str] = &[
+    "solid",
+    "dashed",
+    "dotted",
+    "wavy",
+    "double",
+    "hollow-dot",
+    "filled-dot",
+    "sketch-pencil",
+    "sketch-marker",
+];
+
+/// 下划线预设项（DS-19 / D5）：`style` 取受控线型值域，`color` 为 `#hex`
+/// （3–8 位）或空串（空串 = `currentColor`）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UnderlineStyleSpec {
+    pub id: String,
+    pub label: String,
+    pub style: String,
+    pub color: String,
+}
+
+/// `#hex` 3–8 位（与 `cell-text.ts` 的 `U_STYLE_PART_RE` 同域）。
+fn is_hex_color(raw: &str) -> bool {
+    let Some(hex) = raw.strip_prefix('#') else {
+        return false;
+    };
+    let len = hex.len();
+    (3..=8).contains(&len) && hex.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// 校验单个下划线预设：缺 `id` / `label`、未知 `style`、非法 `color` → None。
+/// `pub` 供 `ai_agent` 写边界复用同一校验。
+pub fn validate_underline_style(entry: &Value) -> Option<UnderlineStyleSpec> {
+    let obj = entry.as_object()?;
+    let id = obj.get("id")?.as_str()?;
+    let label = obj.get("label")?.as_str()?;
+    let style = obj.get("style")?.as_str()?;
+    if id.is_empty() || label.is_empty() || !UNDERLINE_STYLES.contains(&style) {
+        return None;
+    }
+    let color = obj.get("color").and_then(|v| v.as_str()).unwrap_or("");
+    if !color.is_empty() && !is_hex_color(color) {
+        return None;
+    }
+    Some(UnderlineStyleSpec {
+        id: id.to_string(),
+        label: label.to_string(),
+        style: style.to_string(),
+        color: color.to_string(),
+    })
+}
+
 /// 键位项（DS-12）：`keys` 是 `{global?, local?}` 对象（global 必填），
 /// `command` 引用命令目录，`kind` 区分 `chord`（默认）与 `hold`。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1226,6 +1298,7 @@ fn parse_default_json(spec: &SurfaceSpec, raw: &str) -> (Vec<Value>, Vec<String>
             SurfaceShape::CareScale => validate_care_scale(entry).is_some(),
             SurfaceShape::PaneMode => validate_pane_mode(entry).is_some(),
             SurfaceShape::NewDoc => validate_new_doc(entry).is_some(),
+            SurfaceShape::UnderlineStyle => validate_underline_style(entry).is_some(),
             SurfaceShape::Keybinding => {
                 if validate_keybinding_item(entry).is_none() {
                     false
@@ -1302,7 +1375,8 @@ pub fn embedded_defaults(spec: &SurfaceSpec) -> Vec<SurfaceItem> {
         | SurfaceShape::CareScale
         | SurfaceShape::PaneMode
         | SurfaceShape::Keybinding
-        | SurfaceShape::NewDoc => Vec::new(),
+        | SurfaceShape::NewDoc
+        | SurfaceShape::UnderlineStyle => Vec::new(),
     }
 }
 
@@ -1660,7 +1734,8 @@ fn user_override(spec: &SurfaceSpec, base: &Path) -> Option<Override> {
         | SurfaceShape::CareScale
         | SurfaceShape::PaneMode
         | SurfaceShape::Keybinding
-        | SurfaceShape::NewDoc => {
+        | SurfaceShape::NewDoc
+        | SurfaceShape::UnderlineStyle => {
             let value = read_override_file(spec, base)?;
             let items = value.get("items")?.as_array()?;
             Some(Override::Items(items.clone()))
@@ -2105,6 +2180,7 @@ fn validate_object_list_item(spec: &SurfaceSpec, merged: &mut Value) -> bool {
         SurfaceShape::PaneMode => validate_pane_mode(merged).is_some(),
         SurfaceShape::Keybinding => validate_keybinding_item(merged).is_some(),
         SurfaceShape::NewDoc => validate_new_doc(merged).is_some(),
+        SurfaceShape::UnderlineStyle => validate_underline_style(merged).is_some(),
         _ => false,
     }
 }
@@ -4753,9 +4829,9 @@ mod tests {
     }
 
     #[test]
-    fn 数据面元数据_九面字段齐全() {
+    fn 数据面元数据_十面字段齐全() {
         let metas = surface_metas();
-        assert_eq!(metas.len(), 9);
+        assert_eq!(metas.len(), 10);
         for meta in metas {
             assert!(!meta.id.is_empty());
             assert!(meta.path.ends_with(".json"));
@@ -4782,7 +4858,8 @@ mod tests {
             SurfaceShape::ReaderPreset
             | SurfaceShape::CareScale
             | SurfaceShape::PaneMode
-            | SurfaceShape::Keybinding => "by-id",
+            | SurfaceShape::Keybinding
+            | SurfaceShape::UnderlineStyle => "by-id",
         }
     }
 
@@ -5728,8 +5805,8 @@ mod tests {
         );
         assert_eq!(
             ids.len(),
-            9,
-            "T4 + 阅读预设 + 关爱缩放 + 窗格模式 + 键位 + 新建默认后应登记九面"
+            10,
+            "T4 + 阅读预设 + 关爱缩放 + 窗格模式 + 键位 + 新建默认 + 下划线预设后应登记十面"
         );
     }
 
@@ -6413,8 +6490,8 @@ mod tests {
     }
 
     #[test]
-    fn 注册表_现有九面均非dir默认源() {
-        assert_eq!(SURFACES.len(), 9);
+    fn 注册表_现有十面均非dir默认源() {
+        assert_eq!(SURFACES.len(), 10);
         for spec in SURFACES {
             assert_ne!(
                 spec.default_source,
@@ -6579,8 +6656,8 @@ mod tests {
     }
 
     #[test]
-    fn 注册表_现有九面均非package默认源() {
-        assert_eq!(SURFACES.len(), 9);
+    fn 注册表_现有十面均非package默认源() {
+        assert_eq!(SURFACES.len(), 10);
         for spec in SURFACES {
             assert_ne!(
                 spec.default_source,
@@ -6781,5 +6858,270 @@ mod tests {
             "形状非法与未知面的覆盖应被丢弃"
         );
         assert!(list_profiles_at(base).unwrap()[0].surfaces == vec!["menus".to_string()]);
+    }
+
+    // ── underline-styles（surface-profiles-batch / DS-19）────────────
+
+    fn underline_spec() -> &'static SurfaceSpec {
+        find_surface("underline-styles").expect("underline-styles 必登记")
+    }
+
+    fn write_underline_user(base: &Path, json: &str) {
+        let path = base.join("user").join("underline-styles.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json).unwrap();
+    }
+
+    #[test]
+    fn underline_styles_登记为十面之一且形状映射正确() {
+        let spec = underline_spec();
+        assert_eq!(spec.id, "underline-styles");
+        assert_eq!(spec.default_file, "underline-styles.json");
+        assert_eq!(spec.shape, SurfaceShape::UnderlineStyle);
+        assert_eq!(spec.shape.as_str(), "underline-style");
+        assert_eq!(spec.merge, MergeStrategy::ById);
+        assert_eq!(SURFACES.len(), 10, "新增下划线面后应登记十面");
+    }
+
+    #[test]
+    fn underline_styles_默认八条预设逐值() {
+        let items = embedded_defaults_json(underline_spec());
+        assert_eq!(items.len(), 8, "默认集合 = 既有 8 线型（回归红线）");
+        let ids: Vec<&str> = items.iter().filter_map(|i| i.get("id")?.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "solid",
+                "dashed",
+                "dotted",
+                "wavy",
+                "hollow-dot",
+                "filled-dot",
+                "sketch-pencil",
+                "sketch-marker",
+            ]
+        );
+        let labels: Vec<&str> = items
+            .iter()
+            .filter_map(|i| i.get("label")?.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "实线",
+                "虚线",
+                "点线",
+                "波浪",
+                "空圆心",
+                "实圆心",
+                "手绘铅笔",
+                "手绘马克笔"
+            ]
+        );
+        for item in &items {
+            assert_eq!(
+                item.get("style").and_then(|v| v.as_str()),
+                item.get("id").and_then(|v| v.as_str())
+            );
+            assert_eq!(
+                item.get("color").and_then(|v| v.as_str()),
+                Some(""),
+                "默认预设无自定义色（空串 = currentColor）"
+            );
+        }
+    }
+
+    #[test]
+    fn underline_styles_校验器_合法项通过且缺省color回落空串() {
+        let spec = validate_underline_style(&json!({
+            "id": "my-style", "label": "我的", "style": "wavy", "color": "#c2410c"
+        }))
+        .expect("合法项应通过");
+        assert_eq!(spec.id, "my-style");
+        assert_eq!(spec.style, "wavy");
+        assert_eq!(spec.color, "#c2410c");
+        let no_color = validate_underline_style(&json!({
+            "id": "x", "label": "X", "style": "solid"
+        }))
+        .expect("缺省 color 应回落空串");
+        assert_eq!(no_color.color, "");
+    }
+
+    #[test]
+    fn underline_styles_校验器_未知style被拒() {
+        for style in ["rainbow", "double-dashed", "", "SOLID"] {
+            assert!(
+                validate_underline_style(&json!({
+                    "id": "x", "label": "X", "style": style
+                }))
+                .is_none(),
+                "未知 style {style} 应被拒"
+            );
+        }
+    }
+
+    #[test]
+    fn underline_styles_校验器_非法color被拒() {
+        for color in ["red", "#ff", "#fffffffff", "ff0000", "#gggggg", "#12 34"] {
+            assert!(
+                validate_underline_style(&json!({
+                    "id": "x", "label": "X", "style": "solid", "color": color
+                }))
+                .is_none(),
+                "非法 color {color} 应被拒"
+            );
+        }
+        for color in [
+            "#fff",
+            "#ffff",
+            "#fffff",
+            "#ffffff",
+            "#fffffff",
+            "#ffffffff",
+        ] {
+            assert!(
+                validate_underline_style(&json!({
+                    "id": "x", "label": "X", "style": "solid", "color": color
+                }))
+                .is_some(),
+                "合法 color {color} 应通过"
+            );
+        }
+    }
+
+    #[test]
+    fn underline_styles_校验器_缺id或label被拒() {
+        assert!(validate_underline_style(&json!({"label": "X", "style": "solid"})).is_none());
+        assert!(
+            validate_underline_style(&json!({"id": "", "label": "X", "style": "solid"})).is_none()
+        );
+        assert!(validate_underline_style(&json!({"id": "x", "style": "solid"})).is_none());
+        assert!(
+            validate_underline_style(&json!({"id": "x", "label": "", "style": "solid"})).is_none()
+        );
+        assert!(validate_underline_style(&json!([])).is_none());
+    }
+
+    #[test]
+    fn underline_styles_线型值域与TS_UNDERLINE_STYLE_VALUES对账() {
+        let ts = include_str!("../../src/editors/orchestration/capsule-toolbar.ts");
+        let start = ts
+            .find("export const UNDERLINE_STYLE_VALUES")
+            .expect("capsule-toolbar.ts 应有 UNDERLINE_STYLE_VALUES");
+        let block = &ts[start..];
+        let end = block.find("] as const;").expect("值域数组块");
+        let block = &block[..end];
+        for style in UNDERLINE_STYLES {
+            assert!(
+                block.contains(&format!("\"{style}\"")),
+                "capsule-toolbar.ts 的 UNDERLINE_STYLE_VALUES 缺少线型 {style}"
+            );
+        }
+        let custom = include_str!("../../src/editors/decorations/boldItalic.ts");
+        for style in ["hollow-dot", "filled-dot", "sketch-pencil", "sketch-marker"] {
+            assert!(
+                custom.contains(&format!("\"{style}\"")),
+                "boldItalic.ts 的 UNDERLINE_CUSTOM_STYLES 缺少 {style}"
+            );
+        }
+    }
+
+    #[test]
+    fn underline_styles_物化_首次写文件且与内嵌逐值一致() {
+        let dir = temp_base("underline_materialize");
+        let base = dir.path();
+        let items = materialize(underline_spec(), base);
+        assert_eq!(items.len(), 8);
+        let path = surface_file_path(base, underline_spec());
+        assert!(path.exists());
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let (parsed, warnings) = parse_default_json(underline_spec(), &raw);
+        assert!(warnings.is_empty());
+        assert_eq!(parsed, items);
+    }
+
+    #[test]
+    fn underline_styles_用户覆盖_改名与新增自定义id() {
+        let dir = temp_base("underline_override");
+        let base = dir.path();
+        write_underline_user(
+            base,
+            r##"{"items":[
+                {"id":"wavy","label":"水波"},
+                {"id":"my-style","label":"我的","style":"wavy","color":"#c2410c"}
+            ]}"##,
+        );
+        let loaded = load_surface(underline_spec(), base);
+        // DS-19：按 id 并入——未列出的默认预设保留，新 id 追加在末尾。
+        assert_eq!(loaded.items.len(), 9, "8 默认 + 1 新增");
+        let wavy = loaded
+            .items
+            .iter()
+            .find(|i| i["id"] == json!("wavy"))
+            .expect("wavy 必在有效集合");
+        assert_eq!(wavy["label"], json!("水波"), "改名生效");
+        assert_eq!(wavy["color"], json!(""), "未覆盖字段保持默认");
+        let custom = loaded
+            .items
+            .iter()
+            .find(|i| i["id"] == json!("my-style"))
+            .expect("新 id 追加在末尾");
+        assert_eq!(custom["style"], json!("wavy"));
+        assert_eq!(custom["color"], json!("#c2410c"));
+        assert_eq!(loaded.warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn underline_styles_非法预设被过滤并聚合告警() {
+        let dir = temp_base("underline_invalid");
+        let base = dir.path();
+        write_underline_user(
+            base,
+            r#"{"items":[
+                {"id":"wavy","label":"水波"},
+                {"id":"bad-style","label":"坏","style":"rainbow","color":""},
+                {"id":"bad-color","label":"坏","style":"solid","color":"red"},
+                {"label":"缺 id","style":"solid","color":""}
+            ]}"#,
+        );
+        let loaded = load_surface(underline_spec(), base);
+        // 三条非法被过滤，默认 8 条保留（wavy 改名生效）。
+        assert_eq!(loaded.items.len(), 8);
+        let all = loaded.warnings.join("; ");
+        for id in ["bad-style", "bad-color"] {
+            assert!(all.contains(id), "告警须含被过滤项 id {id}: {all}");
+        }
+        assert!(all.contains("(缺 id)"), "告警须含缺 id 项: {all}");
+    }
+
+    #[test]
+    fn underline_styles_空覆盖回落默认() {
+        let dir = temp_base("underline_empty");
+        let base = dir.path();
+        let defaults = materialize(underline_spec(), base);
+        write_underline_user(base, r#"{"items":[]}"#);
+        let loaded = load_surface(underline_spec(), base);
+        assert_eq!(loaded.items, defaults);
+        assert_eq!(loaded.items.len(), 8);
+    }
+
+    #[test]
+    fn underline_styles_默认文件损坏回落内嵌() {
+        let dir = temp_base("underline_corrupt");
+        let base = dir.path();
+        let path = surface_file_path(base, underline_spec());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not-json").unwrap();
+        let items = materialize(underline_spec(), base);
+        assert_eq!(items, embedded_defaults_json(underline_spec()));
+    }
+
+    #[test]
+    fn underline_styles_用户覆盖路径独立于settings() {
+        let dir = temp_base("underline_path");
+        let base = dir.path();
+        let path = user_override_path(base, underline_spec());
+        assert_eq!(path, base.join("user").join("underline-styles.json"));
+        assert_ne!(path, user_override_path(base, toolbar_spec()));
     }
 }
