@@ -516,22 +516,30 @@ describe("下划线线型八项（#2366）", () => {
     handle.destroy();
   });
 
-  it("原生项用 text-decoration-style，自绘项用类名", () => {
+  it("样例无文字，线元素承载八种线型（#2464 第二轮）", () => {
     vi.useFakeTimers();
     const { handle } = mount();
     const panel = openPanel(handle);
     const samples = Array.from(
       panel.querySelectorAll<HTMLButtonElement>(".capsule-panel-sample"),
     );
-    const native = samples.slice(0, 4);
-    for (const el of native) {
-      expect(el.style.textDecorationLine).toBe("underline");
-      expect(el.className).not.toContain("capsule-underline-");
+    expect(samples).toHaveLength(8);
+    for (const el of samples) {
+      // 样例只画一条固定宽度的线，不再有「文字」。
+      expect(el.textContent).toBe("");
+      const line = el.querySelector<HTMLElement>(".capsule-panel-sample-line");
+      expect(line).not.toBeNull();
     }
-    const custom = samples.slice(4);
-    for (const el of custom) {
-      expect(el.style.textDecorationLine).toBe("");
-      expect(el.className).toMatch(/capsule-underline-/);
+    // 原生实线/虚线/点线走 border-top-style；波浪与自绘四型走类名。
+    const lines = samples.map(
+      (el) => el.querySelector<HTMLElement>(".capsule-panel-sample-line")!,
+    );
+    expect(lines[0].style.borderTopStyle).toBe("solid");
+    expect(lines[1].style.borderTopStyle).toBe("dashed");
+    expect(lines[2].style.borderTopStyle).toBe("dotted");
+    expect(lines[3].className).toContain("capsule-underline-wavy");
+    for (const line of lines.slice(4)) {
+      expect(line.className).toMatch(/capsule-underline-/);
     }
     handle.destroy();
   });
