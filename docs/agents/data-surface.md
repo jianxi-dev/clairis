@@ -116,6 +116,8 @@ bash scripts/surface-new.sh <id> --shape <menu-item|icon|capsule|toolbar|reader-
 
 `--change` 给出时把六栏表追加进 `openspec/changes/<change>/design.md` 的 `## 数据面` 小节；省略则只打印模板不落盘。
 
+> 注：上面的 `--shape` 列的是脚手架当前支持的 5 个形状；数据面形状闭集共 9 个，另 4 个（care-scale / pane-mode / keybinding / new-doc）需手写，详见下方「要点」。
+
 | 步骤 | 做什么 | 脚手架产物 / 手写 |
 |---|---|---|
 | 1 登记 | 在 `src-tauri/src/surfaces.rs` 的 `SURFACES` 表追加一行 `SurfaceSpec { id, default_file, shape }` | 脚本追加（已含同 id 行则跳过） |
@@ -127,7 +129,7 @@ bash scripts/surface-new.sh <id> --shape <menu-item|icon|capsule|toolbar|reader-
 
 要点：
 
-- **形状是闭集**：`menu-item` / `icon` / `capsule` / `toolbar` / `reader-preset`，与 `surfaces.rs` 的 `SurfaceShape` 枚举一一对应；脚本拒绝未知 shape 与非法 id（`[a-z][a-z0-9-]*`）。
+- **形状闭集共 9 个**：`surfaces.rs` 的 `SurfaceShape` 枚举为 9 项——`toolbar` / `menu` / `icon` / `capsule` / `reader-preset` / `care-scale` / `pane-mode` / `keybinding` / `new-doc`（`SurfaceShape::as_str` 口径）。脚手架 `surface-new.sh` 目前只生成其中 5 个（`menu-item` / `icon` / `capsule` / `toolbar` / `reader-preset`；菜单项在脚手架记作 `menu-item`、在枚举记作 `menu`）；`care-scale` / `pane-mode` / `keybinding` / `new-doc` 手写校验与消费端，与自定义面同法。脚本拒绝未知 shape 与非法 id（`[a-z][a-z0-9-]*`）。
 - **幂等**：同一 id 重复运行不覆盖既有非空默认文件或既有登记行，命中即打印「已存在，跳过」并退 0；写盘走临时文件 + `mv`，无半成品。
 - **保真**：六栏落点值由脚本硬编码，与 `cw-data-surface.sh` 的 `REQUIRED_LABELS` 逐字一致；模板不含占位字段名。
 - **自检**：`bash scripts/surface-new.test.sh`（转调 `--self-test`）验证形状解析、六值精确、幂等、非法入参拒绝；CI 可直接跑。
