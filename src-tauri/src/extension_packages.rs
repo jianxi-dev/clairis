@@ -1799,7 +1799,7 @@ pub fn export_migration_package_at(base: &Path, host_version: &str) -> Result<St
 // 包内落 `surfaces/html-toolbar.json`）+ `manifest.json`。联合快照复用
 // config 的事务快照纪律（manifest 作提交点、失败即删命名空间）。
 
-/// profile 包 manifest：`schemaVersion` + 宿主版本 + 导出时间 + 面清单。
+/// profile 包 manifest：`schemaVersion` + 宿主版本 + 导出时间 + 面清单 + profile 清单。
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProfileManifest {
@@ -1810,11 +1810,20 @@ struct ProfileManifest {
     exported_at: String,
     #[serde(default)]
     surfaces: Vec<ProfileManifestSurface>,
+    #[serde(default)]
+    profiles: Vec<ProfileManifestProfile>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProfileManifestSurface {
+    id: String,
+    path: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileManifestProfile {
     id: String,
     path: String,
 }
@@ -1826,6 +1835,18 @@ pub struct ProfileDiff {
     pub added: Vec<String>,
     pub overwritten: Vec<String>,
     pub skipped: Vec<String>,
+    /// profile 定义文件的 diff（`profiles/<id>.json`）。
+    #[serde(default)]
+    pub profiles: Vec<ProfileDiffEntry>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileDiffEntry {
+    pub id: String,
+    pub label: String,
+    /// "added" | "overwritten" | "skipped"。
+    pub kind: String,
 }
 
 impl ProfileDiff {
@@ -1834,6 +1855,7 @@ impl ProfileDiff {
             added: Vec::new(),
             overwritten: Vec::new(),
             skipped: Vec::new(),
+            profiles: Vec::new(),
         }
     }
 }
@@ -1867,6 +1889,11 @@ struct ProfileSnapshotEntry {
 /// profile 包内某面的覆盖文件在包内的相对路径：`surfaces/<id>.json`。
 fn profile_entry_name(spec: &crate::surfaces::SurfaceSpec) -> String {
     format!("surfaces/{}.json", spec.id)
+}
+
+/// profile 包内某个 profile 定义文件的相对路径：`profiles/<id>.json`。
+fn profile_profile_entry_name(id: &str) -> String {
+    format!("profiles/{id}.json")
 }
 
 /// 读取包内某面的覆盖 JSON（`surfaces/<id>.json`）；缺失返回 `None`。
@@ -1945,11 +1972,34 @@ fn write_profile_zip(base: &Path, host_version: &str, out: &Path) -> Result<(), 
         });
     }
 
+    let mut manifest_profiles: Vec<ProfileManifestProfile> = Vec::new();
+    if let Ok(profiles) = crate::surfaces::list_profiles_at(base) {
+        for info in profiles {
+            let Some(path) = crate::surfaces::profile_path(base, &info.id) else {
+                continue;
+            };
+            let Ok(raw) = std::fs::read(&path) else {
+                continue;
+            };
+            let name = profile_profile_entry_name(&info.id);
+            entries.check_file(&name, raw.len() as u64)?;
+            zip.start_file(&name, options)
+                .map_err(|e| zip_err("zip file", e))?;
+            zip.write_all(&raw)
+                .map_err(|e| io(&format!("write zip entry {name}"), e))?;
+            manifest_profiles.push(ProfileManifestProfile {
+                id: info.id.clone(),
+                path: name,
+            });
+        }
+    }
+
     let manifest = ProfileManifest {
         schema_version: PROFILE_MANIFEST_SCHEMA_VERSION,
         host_version: host_version.to_string(),
         exported_at: chrono::Utc::now().to_rfc3339(),
         surfaces: manifest_surfaces,
+        profiles: manifest_profiles,
     };
     let data = serde_json::to_vec_pretty(&manifest).map_err(|e| AppError::Serialization {
         context: "profile manifest".into(),
@@ -2056,11 +2106,62 @@ pub fn preview_profile_diff_at(base: &Path, zip: &Path) -> Result<ProfileDiff, A
             diff.added.push(entry);
         }
     }
+
+    for entry in profile_package_entries(src, "profiles") {
+        let Some(profile) = read_profile_entry(src, &entry) else {
+            diff.profiles.push(ProfileDiffEntry {
+                id: entry
+                    .trim_start_matches("profiles/")
+                    .trim_end_matches(".json")
+                    .to_string(),
+                label: String::new(),
+                kind: "skipped".into(),
+            });
+            continue;
+        };
+        let id = profile.id.clone();
+        let label = profile.label.clone();
+        let exists = crate::surfaces::profile_path(base, &id)
+            .map(|p| p.is_file())
+            .unwrap_or(false);
+        diff.profiles.push(ProfileDiffEntry {
+            id,
+            label,
+            kind: if exists {
+                "overwritten".into()
+            } else {
+                "added".into()
+            },
+        });
+    }
     Ok(diff)
 }
 
-/// 原子应用 profile 包：先拍联合快照（全部数据面用户覆盖），再逐面写；任一面
-/// 失败即用联合快照整体回滚，返回错误（无多文件半写）。
+/// 包内指定前缀下的全部条目名（`surfaces/` / `profiles/`），按字典序。
+fn profile_package_entries(src: &Path, prefix: &str) -> Vec<String> {
+    let dir = src.join(prefix);
+    let mut names: Vec<String> = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries
+            .flatten()
+            .filter(|entry| entry.path().is_file())
+            .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+            .filter(|name| name.ends_with(".json"))
+            .map(|name| format!("{prefix}/{name}"))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    names.sort();
+    names
+}
+
+fn read_profile_entry(src: &Path, entry: &str) -> Option<crate::surfaces::Profile> {
+    let raw = std::fs::read_to_string(src.join(entry)).ok()?;
+    let profile: crate::surfaces::Profile = serde_json::from_str(&raw).ok()?;
+    Some(profile)
+}
+
+/// 原子应用 profile 包：先拍联合快照（全部数据面用户覆盖 + user/settings.json），
+/// 再逐面写 + 落 `profiles/<id>.json`；任一失败即用联合快照整体回滚（无多文件半写）。
 pub fn apply_profile_at(base: &Path, zip: &Path) -> Result<(), AppError> {
     let (temp, _manifest) = open_profile_package(zip)?;
     let src = temp.path();
@@ -2083,21 +2184,111 @@ pub fn apply_profile_at(base: &Path, zip: &Path) -> Result<(), AppError> {
         planned.push((spec, Some(payload)));
     }
 
+    let mut planned_profiles: Vec<crate::surfaces::Profile> = Vec::new();
+    for entry in profile_package_entries(src, "profiles") {
+        let Some(profile) = read_profile_entry(src, &entry) else {
+            return Err(validation(
+                "profile",
+                format!("profile 定义 {entry} 解析失败，应用已中止"),
+            ));
+        };
+        planned_profiles.push(profile);
+    }
+
     let snapshot = create_profile_snapshot_at(base, Some("pre-apply"))?;
 
-    for (spec, payload) in &planned {
-        if let Err(e) = crate::surfaces::install_surface_override(spec, base, payload.as_ref()) {
-            let _ = restore_profile_snapshot_at(base, &snapshot);
-            return Err(AppError::Validation {
-                context: "profile".into(),
-                message: format!(
-                    "数据面 {} 应用失败，已回滚到联合快照 {snapshot}：{e}",
-                    spec.id
-                ),
-            });
+    let apply = || -> Result<(), AppError> {
+        for (spec, payload) in &planned {
+            crate::surfaces::install_surface_override(spec, base, payload.as_ref())?;
         }
+        for profile in &planned_profiles {
+            crate::surfaces::write_profile_at(base, profile)?;
+        }
+        Ok(())
+    };
+
+    if let Err(e) = apply() {
+        let _ = restore_profile_snapshot_at(base, &snapshot);
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("profile 应用失败，已回滚到联合快照 {snapshot}：{e}"),
+        });
     }
     Ok(())
+}
+
+/// 导入 profile 包（SP-2）：把包内 `profiles/<id>.json` 落到 `profiles/` 存储，
+/// 并在 `activate` 时把 `activeProfileId` 切到该 profile（用户确认后）。
+/// 先拍联合快照（含 user/settings.json），任一失败整套回滚。
+/// 返回落盘的 profile id 清单（按包内字典序）。
+pub fn import_profile_package_at(
+    base: &Path,
+    zip: &Path,
+    activate: bool,
+) -> Result<Vec<String>, AppError> {
+    let (temp, _manifest) = open_profile_package(zip)?;
+    let src = temp.path();
+
+    let mut planned: Vec<crate::surfaces::Profile> = Vec::new();
+    for entry in profile_package_entries(src, "profiles") {
+        let Some(profile) = read_profile_entry(src, &entry) else {
+            return Err(validation(
+                "profile",
+                format!("profile 定义 {entry} 解析失败，导入已中止"),
+            ));
+        };
+        planned.push(profile);
+    }
+    if planned.is_empty() {
+        return Err(validation(
+            "profile",
+            "profile 包不含任何 profiles/<id>.json 定义",
+        ));
+    }
+
+    let snapshot = create_profile_snapshot_at(base, Some("pre-import"))?;
+
+    let apply = || -> Result<(), AppError> {
+        for profile in &planned {
+            crate::surfaces::write_profile_at(base, profile)?;
+        }
+        if activate {
+            // 切到包内第一个 profile（字典序），失败即抛，由外层回滚。
+            let id = planned
+                .iter()
+                .min_by(|a, b| a.id.cmp(&b.id))
+                .map(|p| p.id.clone())
+                .expect("非空已判");
+            crate::surfaces::set_active_profile_at(base, &id)?;
+        }
+        Ok(())
+    };
+
+    // 记录导入前已存在的 profile：联合快照只恢复它包含的路径，新增文件回滚时
+    // 须显式删除；已存在文件由快照恢复旧字节，不能被删。
+    let pre_existing: std::collections::HashSet<String> = planned
+        .iter()
+        .filter(|p| {
+            crate::surfaces::profile_path(base, &p.id)
+                .map(|path| path.is_file())
+                .unwrap_or(false)
+        })
+        .map(|p| p.id.clone())
+        .collect();
+
+    if let Err(e) = apply() {
+        let _ = restore_profile_snapshot_at(base, &snapshot);
+        for profile in &planned {
+            if !pre_existing.contains(&profile.id) {
+                let _ = crate::surfaces::delete_profile_at(base, &profile.id);
+            }
+        }
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("profile 导入失败，已回滚到联合快照 {snapshot}：{e}"),
+        });
+    }
+    Ok(planned.into_iter().map(|p| p.id).collect())
 }
 
 /// 拍联合快照：把全部数据面用户覆盖复制进 `snapshots/profile-<RFC3339>/`，
@@ -2123,23 +2314,32 @@ pub fn create_profile_snapshot_at(base: &Path, reason: Option<&str>) -> Result<S
     let result = (|| -> Result<(), AppError> {
         std::fs::create_dir_all(&dir).map_err(|e| io("create snapshot dir", e))?;
         let mut entries: Vec<ProfileSnapshotEntry> = Vec::new();
-        for spec in crate::surfaces::SURFACES {
-            let src = crate::surfaces::user_override_path(base, spec);
+        // 快照范围 = 全部数据面用户覆盖 + user/settings.json（含 activeProfileId，
+        // D4：切换 profile 的回滚依赖它）。html-toolbar 的覆盖本就在该文件里，
+        // 重复条目按「后者覆盖前者」写入，最终字节一致。
+        let mut paths: Vec<PathBuf> = crate::surfaces::SURFACES
+            .iter()
+            .map(|spec| crate::surfaces::user_override_path(base, spec))
+            .collect();
+        paths.push(crate::config::user_path(base));
+        for src in paths {
             if !src.is_file() {
                 continue;
             }
-            // 快照内路径记录为「相对 config_base 的目标路径」（user/<id>.json
-            // 或 user/settings.json），回退时直接 atomic_write 回该路径。
             let rel = src
                 .strip_prefix(base)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| format!("user/{}.json", spec.id));
+                .unwrap_or_else(|_| format!("user/{}", src.file_name().unwrap().to_string_lossy()));
             let data = std::fs::read(&src).map_err(|e| io("read snapshot file", e))?;
             crate::config::atomic_write(&dir.join(&rel), &data)?;
-            entries.push(ProfileSnapshotEntry {
-                path: rel,
-                bytes: data.len() as u64,
-            });
+            if let Some(slot) = entries.iter_mut().find(|e| e.path == rel) {
+                slot.bytes = data.len() as u64;
+            } else {
+                entries.push(ProfileSnapshotEntry {
+                    path: rel,
+                    bytes: data.len() as u64,
+                });
+            }
         }
         let manifest = ProfileSnapshotManifest {
             schema_version: PROFILE_SNAPSHOT_SCHEMA_VERSION,
@@ -2225,7 +2425,8 @@ pub fn restore_profile_snapshot_at(base: &Path, name: &str) -> Result<(), AppErr
     }
     let restored = validate_profile_entries(&dir, &manifest)?;
 
-    create_profile_snapshot_at(base, Some("pre-restore"))?;
+    // 回退前再拍一份（尽力：拍不到不阻止回退，否则原状态永远拿不回来）。
+    let _ = create_profile_snapshot_at(base, Some("pre-restore"));
 
     for (path, data) in restored.iter().rev() {
         let target = base.join(path.strip_prefix(&dir).expect("条目已校验在 dir 内"));
@@ -3239,6 +3440,60 @@ pub async fn list_profile_snapshots(app: AppHandle) -> Result<Vec<ProfileSnapsho
         .await
         .map_err(|e| AppError::Io {
             context: "list profile snapshots task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 导入 profile 包（SP-2）：落 `profiles/<id>.json`，可选切 active。
+#[tauri::command]
+pub async fn import_profile_package(
+    app: AppHandle,
+    path: String,
+    activate: Option<bool>,
+) -> Result<Vec<String>, AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        import_profile_package_at(&base, Path::new(&path), activate.unwrap_or(true))
+    })
+    .await
+    .map_err(|e| AppError::Io {
+        context: "import profile package task join".into(),
+        source: std::io::Error::other(e.to_string()),
+    })?
+}
+
+/// profile 列表（设置页选择器）。
+#[tauri::command]
+pub async fn list_profiles(app: AppHandle) -> Result<Vec<crate::surfaces::ProfileInfo>, AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || crate::surfaces::list_profiles_at(&base))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "list profiles task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 切换 active profile（先拍联合快照，失败回滚）。
+#[tauri::command]
+pub async fn set_active_profile(app: AppHandle, id: String) -> Result<(), AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || crate::surfaces::set_active_profile_at(&base, &id))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "set active profile task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 删除 profile（幂等）。
+#[tauri::command]
+pub async fn delete_profile(app: AppHandle, id: String) -> Result<(), AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || crate::surfaces::delete_profile_at(&base, &id))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "delete profile task join".into(),
             source: std::io::Error::other(e.to_string()),
         })?
 }
@@ -6282,5 +6537,146 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(inbox);
+    }
+
+    // ── profile 包导入（SP-2）─────────────────────────────────────
+
+    fn write_profile_pkg(base: &Path, profiles: &[(&str, &str)]) -> PathBuf {
+        let manifest =
+            serde_json::json!({"schemaVersion": 1, "hostVersion": "0.4.0", "profiles": []});
+        let mut files: Vec<(&str, &[u8])> = Vec::new();
+        for (id, body) in profiles {
+            files.push((
+                Box::leak(format!("profiles/{id}.json").into_boxed_str()) as &str,
+                body.as_bytes(),
+            ));
+        }
+        let zip_path = base.join("profile-pkg.zip");
+        write_migration_zip_at(&zip_path, &manifest, &files);
+        zip_path
+    }
+
+    #[test]
+    fn profile包diff列出profile定义的三分类() {
+        let dir = temp_base("profile_pkg_diff");
+        let base = dir.path().to_path_buf();
+        crate::surfaces::write_profile_at(
+            &base,
+            &crate::surfaces::Profile {
+                id: "work".into(),
+                label: "已有工作".into(),
+                overrides: Default::default(),
+            },
+        )
+        .unwrap();
+
+        let zip_path = write_profile_pkg(
+            &base,
+            &[
+                ("work", r#"{"id":"work","label":"新工作","overrides":{}}"#),
+                ("home", r#"{"id":"home","label":"家里","overrides":{}}"#),
+            ],
+        );
+
+        let diff = preview_profile_diff_at(&base, &zip_path).unwrap();
+        assert_eq!(diff.profiles.len(), 2, "{diff:?}");
+        let work = diff.profiles.iter().find(|p| p.id == "work").unwrap();
+        assert_eq!(work.kind, "overwritten");
+        assert_eq!(work.label, "新工作");
+        let home = diff.profiles.iter().find(|p| p.id == "home").unwrap();
+        assert_eq!(home.kind, "added");
+    }
+
+    #[test]
+    fn profile包导入落盘并可切active且失败回滚() {
+        let dir = temp_base("profile_pkg_import");
+        let base = dir.path().to_path_buf();
+        write_toolbar_settings(&base, &["format-bold"]);
+
+        let zip_path = write_profile_pkg(
+            &base,
+            &[(
+                "work",
+                r#"{"id":"work","label":"工作","overrides":{"menus":{"items":[{"id":"pane-source","label":"profile 层"}]}}}"#,
+            )],
+        );
+
+        let ids = import_profile_package_at(&base, &zip_path, true).unwrap();
+        assert_eq!(ids, vec!["work".to_string()]);
+        assert!(
+            crate::surfaces::profile_path(&base, "work")
+                .unwrap()
+                .is_file(),
+            "profiles/work.json 应落盘"
+        );
+        assert_eq!(
+            crate::surfaces::active_profile_at(&base).as_deref(),
+            Some("work"),
+            "导入后应切到该 profile"
+        );
+
+        // 有效集合应并入 profile 层
+        let menus =
+            crate::surfaces::load_surface(crate::surfaces::find_surface("menus").unwrap(), &base);
+        assert!(
+            menus
+                .items
+                .iter()
+                .any(|v| v.get("label").and_then(|v| v.as_str()) == Some("profile 层")),
+            "profile 层应生效：{:?}",
+            menus.items
+        );
+
+        // 失败回滚：state 目录被占用 → 导入回滚，profile 不落盘
+        let dir2 = temp_base("profile_pkg_rollback");
+        let base2 = dir2.path().to_path_buf();
+        let zip2 = write_profile_pkg(
+            &base2,
+            &[("home", r#"{"id":"home","label":"家里","overrides":{}}"#)],
+        );
+        let blocker = base2.join("state");
+        std::fs::write(&blocker, "not a dir").unwrap();
+        let err = import_profile_package_at(&base2, &zip2, true).expect_err("写 state 应失败");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let _ = std::fs::remove_file(&blocker);
+        assert!(
+            !crate::surfaces::profile_path(&base2, "home")
+                .unwrap()
+                .exists(),
+            "回滚后 profile 不应落盘"
+        );
+    }
+
+    #[test]
+    fn profile包导出含profiles定义() {
+        let dir = temp_base("profile_pkg_export");
+        let base = dir.path().to_path_buf();
+        crate::surfaces::write_profile_at(
+            &base,
+            &crate::surfaces::Profile {
+                id: "work".into(),
+                label: "工作".into(),
+                overrides: Default::default(),
+            },
+        )
+        .unwrap();
+
+        let zip_path = export_profile_package_at(&base, "0.4.0").unwrap();
+        let names = profile_zip_names(Path::new(&zip_path));
+        assert!(
+            names.contains(&"profiles/work.json".to_string()),
+            "导出应含 profiles/work.json：{names:?}"
+        );
+
+        let archive = std::fs::File::open(Path::new(&zip_path)).unwrap();
+        let mut zip = zip::ZipArchive::new(archive).unwrap();
+        let mut manifest = String::new();
+        use std::io::Read as _;
+        zip.by_name(MANIFEST_FILE)
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(value["profiles"][0]["id"], "work", "{manifest}");
     }
 }

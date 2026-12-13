@@ -30,6 +30,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use tauri::{AppHandle, Emitter};
@@ -2747,23 +2748,43 @@ fn unsupported_schema_warning(spec: &SurfaceSpec, version: u32, target: &str) ->
 fn load_embedded_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
     let defaults = materialize(spec, base);
     let over = user_override(spec, base);
-    let mut loaded = match over {
-        None => merge_list_surface(spec, &defaults, None),
-        Some(Override::Ids(ids)) => merge_list_surface(spec, &defaults, Some(&ids)),
-        Some(Override::Items(items)) => match spec.shape {
-            SurfaceShape::Menu => merge_menu_surface(spec, &defaults, Some(&items)),
-            SurfaceShape::Keybinding => merge_keybindings_surface(spec, &defaults, Some(&items)),
-            SurfaceShape::NewDoc => merge_new_doc_surface(spec, &defaults, Some(&items)),
-            _ => merge_object_list_surface(spec, &defaults, Some(&items)),
-        },
-        Some(Override::Map(entries)) => merge_map_surface(spec, &defaults, Some(&entries)),
-    };
+    let mut loaded = merge_override(spec, &defaults, over);
+    // profile 层在用户层之上再并一次（SP-2）：有效集 = 默认 ← 用户层 ← profile 层。
+    let active = active_profile_id_at(base);
+    if active != DEFAULT_PROFILE_ID {
+        match profile_override(spec, base, &active) {
+            Some(profile_over) => {
+                loaded = merge_override(spec, &loaded.items, Some(profile_over));
+            }
+            None => loaded.warnings.insert(
+                0,
+                format!(
+                    "profile {active} 未覆盖数据面 {}（或覆盖形状非法）",
+                    spec.id
+                ),
+            ),
+        }
+    }
     // 默认文件自身被过滤的告警也透传（DS-4：有效集合不因单个非法项整体失败）。
     if let Ok(raw) = std::fs::read_to_string(surface_file_path(base, spec)) {
         let (_, warnings) = parse_default_json(spec, &raw);
         loaded.warnings.splice(0..0, warnings);
     }
     loaded
+}
+
+fn merge_override(spec: &SurfaceSpec, defaults: &[Value], over: Option<Override>) -> SurfaceLoad {
+    match over {
+        None => merge_list_surface(spec, defaults, None),
+        Some(Override::Ids(ids)) => merge_list_surface(spec, defaults, Some(&ids)),
+        Some(Override::Items(items)) => match spec.shape {
+            SurfaceShape::Menu => merge_menu_surface(spec, defaults, Some(&items)),
+            SurfaceShape::Keybinding => merge_keybindings_surface(spec, defaults, Some(&items)),
+            SurfaceShape::NewDoc => merge_new_doc_surface(spec, defaults, Some(&items)),
+            _ => merge_object_list_surface(spec, defaults, Some(&items)),
+        },
+        Some(Override::Map(entries)) => merge_map_surface(spec, defaults, Some(&entries)),
+    }
 }
 
 /// 加载全部已登记面。
@@ -2863,6 +2884,271 @@ pub fn spawn_surfaces_watcher(app: AppHandle) {
             }
         }
     });
+}
+
+// ── presentation profile（surface-profiles-batch / SP-2）─────────────
+//
+// 有效集 = 默认 ← 用户层 ← active profile 层。用户层（user/<面>.json）与 profile 层
+// （profiles/<id>.json）并存，各按该面既有 merge 策略并入；两层都不写默认面。
+
+pub const DEFAULT_PROFILE_ID: &str = "default";
+
+pub(crate) fn profiles_dir(base: &Path) -> PathBuf {
+    base.join("profiles")
+}
+
+pub(crate) fn profile_path(base: &Path, id: &str) -> Option<PathBuf> {
+    is_valid_profile_id(id).then(|| profiles_dir(base).join(format!("{id}.json")))
+}
+
+pub(crate) fn is_valid_profile_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileInfo {
+    pub id: String,
+    pub label: String,
+    pub surfaces: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub overrides: BTreeMap<String, Value>,
+}
+
+impl Profile {
+    fn sanitize(mut self) -> (Self, Vec<String>) {
+        let mut warnings = Vec::new();
+        if !is_valid_profile_id(&self.id) {
+            warnings.push(format!(
+                "profile id {:?} 格式非法（应为 [a-z0-9-]+）",
+                self.id
+            ));
+            self.id = String::new();
+        }
+        if self.label.trim().is_empty() {
+            self.label = self.id.clone();
+        }
+        let mut kept = BTreeMap::new();
+        for (surface_id, payload) in self.overrides {
+            let Some(spec) = find_surface(&surface_id) else {
+                warnings.push(format!("profile {}: 未知数据面 {surface_id}", self.id));
+                continue;
+            };
+            if !surface_override_shape_ok(spec, &payload) {
+                warnings.push(format!(
+                    "profile {}: 数据面 {} 覆盖形状不符，已跳过",
+                    self.id, surface_id
+                ));
+                continue;
+            }
+            kept.insert(surface_id, payload);
+        }
+        self.overrides = kept;
+        (self, warnings)
+    }
+}
+
+pub(crate) fn read_profile_at(base: &Path, id: &str) -> Result<Option<Profile>, AppError> {
+    let Some(path) = profile_path(base, id) else {
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("非法的 profile id：{id}"),
+        });
+    };
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(AppError::Io {
+                context: "read profile".into(),
+                source: e,
+            })
+        }
+    };
+    let parsed: Profile = serde_json::from_str(&raw).map_err(|e| AppError::Serialization {
+        context: format!("parse {}", path.display()),
+        source: e,
+    })?;
+    let (profile, warnings) = parsed.sanitize();
+    if profile.id.is_empty() {
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("profile 文件 {} 的 id 非法", path.display()),
+        });
+    }
+    if profile.id != id {
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("profile 文件名 {id} 与内容 id {} 不一致", profile.id),
+        });
+    }
+    for warning in warnings {
+        warn!(warning = %warning, "profile 含非法覆盖项");
+    }
+    Ok(Some(profile))
+}
+
+pub(crate) fn write_profile_at(base: &Path, profile: &Profile) -> Result<(), AppError> {
+    if !is_valid_profile_id(&profile.id) {
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("非法的 profile id：{}", profile.id),
+        });
+    }
+    let (profile, warnings) = profile.clone().sanitize();
+    for warning in warnings {
+        warn!(warning = %warning, "profile 写入前已丢弃非法覆盖项");
+    }
+    let path = profiles_dir(base).join(format!("{}.json", profile.id));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| AppError::Io {
+            context: "create profiles dir".into(),
+            source: e,
+        })?;
+    }
+    let data = serde_json::to_vec_pretty(&profile).map_err(|e| AppError::Serialization {
+        context: "serialize profile".into(),
+        source: e,
+    })?;
+    crate::config::atomic_write(&path, &data)
+}
+
+pub(crate) fn list_profiles_at(base: &Path) -> Result<Vec<ProfileInfo>, AppError> {
+    let dir = profiles_dir(base);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(AppError::Io {
+                context: "list profiles".into(),
+                source: e,
+            })
+        }
+    };
+    let mut ids: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter(|name| name.ends_with(".json"))
+        .map(|name| name.trim_end_matches(".json").to_string())
+        .filter(|id| is_valid_profile_id(id))
+        .collect();
+    ids.sort();
+    let mut out = Vec::new();
+    for id in ids {
+        match read_profile_at(base, &id) {
+            Ok(Some(profile)) => out.push(ProfileInfo {
+                id: profile.id,
+                label: profile.label,
+                surfaces: profile.overrides.keys().cloned().collect(),
+            }),
+            Ok(None) => {}
+            Err(e) => warn!(id = %id, error = %e, "profile 无法解析，已跳过"),
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn delete_profile_at(base: &Path, id: &str) -> Result<(), AppError> {
+    let Some(path) = profile_path(base, id) else {
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("非法的 profile id：{id}"),
+        });
+    };
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(AppError::Io {
+            context: "delete profile".into(),
+            source: e,
+        }),
+    }
+}
+
+fn profile_override(spec: &SurfaceSpec, base: &Path, profile_id: &str) -> Option<Override> {
+    let profile = read_profile_at(base, profile_id).ok().flatten()?;
+    let payload = profile.overrides.get(spec.id)?;
+    override_from_payload(spec, payload)
+}
+
+fn override_from_payload(spec: &SurfaceSpec, payload: &Value) -> Option<Override> {
+    match spec.shape {
+        SurfaceShape::Toolbar => {
+            let items = payload.get("items")?.as_array()?;
+            Some(Override::Ids(
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect(),
+            ))
+        }
+        SurfaceShape::Icon => {
+            let items = payload.get("items")?.as_object()?;
+            Some(Override::Map(
+                items.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            ))
+        }
+        _ => {
+            let items = payload.get("items")?.as_array()?;
+            Some(Override::Items(items.clone()))
+        }
+    }
+}
+
+pub(crate) fn active_profile_at(base: &Path) -> Option<String> {
+    crate::config::load_config_at(base)
+        .ok()
+        .and_then(|config| config.active_profile_id)
+        .filter(|id| !id.trim().is_empty())
+}
+
+pub(crate) fn active_profile_id_at(base: &Path) -> String {
+    active_profile_at(base).unwrap_or_else(|| DEFAULT_PROFILE_ID.to_string())
+}
+
+pub(crate) fn set_active_profile_at(base: &Path, id: &str) -> Result<(), AppError> {
+    if !is_valid_profile_id(id) {
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("非法的 profile id：{id}"),
+        });
+    }
+    if id != DEFAULT_PROFILE_ID && read_profile_at(base, id)?.is_none() {
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("profile 不存在：{id}"),
+        });
+    }
+
+    let previous = active_profile_at(base);
+    let snapshot = crate::extension_packages::create_profile_snapshot_at(base, Some("pre-switch"))?;
+
+    let result = (|| -> Result<(), AppError> {
+        let mut config = crate::config::load_config_at(base)?;
+        config.active_profile_id = Some(id.to_string());
+        crate::config::save_config_at(base, &config)
+    })();
+
+    if let Err(e) = result {
+        let _ = crate::extension_packages::restore_profile_snapshot_at(base, &snapshot);
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("切换 profile 失败，已回滚到联合快照 {snapshot}：{e}"),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -6303,5 +6589,197 @@ mod tests {
                 spec.id
             );
         }
+    }
+
+    // ── presentation profile（SP-2）───────────────────────────────
+
+    fn write_profile(base: &Path, id: &str, label: &str, overrides: Value) {
+        let profile = json!({ "id": id, "label": label, "overrides": overrides });
+        let path = base.join("profiles").join(format!("{id}.json"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_string_pretty(&profile).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn profile切换生效局部覆盖且不改默认面与用户层() {
+        let dir = temp_base("profile_switch");
+        let base = dir.path();
+        write_user(base, r#"{"htmlToolbarItems":["format-bold"]}"#);
+        write_menus_user(base, r#"{"items":[{"id":"pane-source","label":"用户层"}]}"#);
+        write_profile(
+            base,
+            "work",
+            "工作",
+            json!({
+                "menus": {"items":[{"id":"pane-source","label":"profile 层"}]},
+                "icons": {"items":{"close":{"label":"关窗","s":"M1 1"}}}
+            }),
+        );
+
+        let menus_spec = menus_spec();
+        let before = load_surface(menus_spec, base);
+        assert_eq!(
+            before
+                .items
+                .iter()
+                .find(|v| v.get("id").and_then(|v| v.as_str()) == Some("pane-source"))
+                .and_then(|v| v.get("label"))
+                .and_then(|v| v.as_str()),
+            Some("用户层"),
+            "切换前应为用户层"
+        );
+
+        set_active_profile_at(base, "work").unwrap();
+        assert_eq!(active_profile_at(base).as_deref(), Some("work"));
+
+        let after = load_surface(menus_spec, base);
+        assert_eq!(
+            after
+                .items
+                .iter()
+                .find(|v| v.get("id").and_then(|v| v.as_str()) == Some("pane-source"))
+                .and_then(|v| v.get("label"))
+                .and_then(|v| v.as_str()),
+            Some("profile 层"),
+            "切换后 profile 层应覆盖用户层"
+        );
+
+        // 用户层文件与默认面均未被动过
+        let user_raw = std::fs::read_to_string(base.join("user/menus.json")).unwrap();
+        assert!(
+            user_raw.contains("用户层"),
+            "profile 层不得写 user 层：{user_raw}"
+        );
+        let default_raw =
+            std::fs::read_to_string(surface_file_path(base, menus_spec)).unwrap_or_default();
+        assert!(
+            !default_raw.contains("profile 层"),
+            "profile 层不得写默认面：{default_raw}"
+        );
+
+        // 未覆盖的面（html-toolbar）保持用户层
+        let toolbar = load_surface(toolbar_spec(), base);
+        assert_eq!(item_ids(&toolbar.items), vec!["format-bold"]);
+    }
+
+    #[test]
+    fn profile切回default后有效集回到用户层() {
+        let dir = temp_base("profile_default");
+        let base = dir.path();
+        write_menus_user(base, r#"{"items":[{"id":"pane-source","label":"用户层"}]}"#);
+        write_profile(
+            base,
+            "work",
+            "工作",
+            json!({"menus": {"items":[{"id":"pane-source","label":"profile 层"}]}}),
+        );
+        set_active_profile_at(base, "work").unwrap();
+        set_active_profile_at(base, DEFAULT_PROFILE_ID).unwrap();
+
+        assert_eq!(active_profile_at(base).as_deref(), Some("default"));
+        let menus = load_surface(menus_spec(), base);
+        assert_eq!(
+            menus
+                .items
+                .iter()
+                .find(|v| v.get("id").and_then(|v| v.as_str()) == Some("pane-source"))
+                .and_then(|v| v.get("label"))
+                .and_then(|v| v.as_str()),
+            Some("用户层")
+        );
+    }
+
+    #[test]
+    fn profile切换前拍联合快照且失败回滚activeProfileId不变() {
+        let dir = temp_base("profile_snapshot");
+        let base = dir.path();
+        write_menus_user(base, r#"{"items":[{"id":"pane-source","label":"旧"}]}"#);
+        write_profile(
+            base,
+            "work",
+            "工作",
+            json!({"menus": {"items":[{"id":"pane-source","label":"新"}]}}),
+        );
+
+        set_active_profile_at(base, "work").unwrap();
+        let snapshots = crate::extension_packages::list_profile_snapshots_at(base).unwrap();
+        assert!(
+            snapshots
+                .iter()
+                .any(|s| s.reason.as_deref() == Some("pre-switch")),
+            "切换前应产生 pre-switch 联合快照：{snapshots:?}"
+        );
+        let before = std::fs::read_to_string(base.join("user/settings.json")).unwrap();
+        assert!(before.contains("work"), "切换后 user 层应含 work：{before}");
+
+        // 写 user 层失败：state 目录被文件占用 → save_config_at 的 state 写入失败
+        // （user/settings.json 已写，回滚须把它恢复成快照里的 work）。
+        let blocker = base.join("state");
+        std::fs::remove_dir_all(&blocker).unwrap();
+        std::fs::write(&blocker, "not a dir").unwrap();
+        let err = set_active_profile_at(base, DEFAULT_PROFILE_ID).expect_err("写 state 层应失败");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let _ = std::fs::remove_file(&blocker);
+        std::fs::create_dir_all(&blocker).unwrap();
+
+        let after = std::fs::read_to_string(base.join("user/settings.json")).unwrap();
+        assert_eq!(after, before, "回滚后 user 层应逐字节回到快照值");
+        assert_eq!(
+            active_profile_at(base).as_deref(),
+            Some("work"),
+            "失败后 activeProfileId 不得改变"
+        );
+    }
+
+    #[test]
+    fn profile列表与删除且非法id拒绝() {
+        let dir = temp_base("profile_crud");
+        let base = dir.path();
+        assert!(
+            list_profiles_at(base).unwrap().is_empty(),
+            "目录缺失应为空列表"
+        );
+
+        write_profile(base, "work", "工作", json!({"menus": {"items":[]}}));
+        write_profile(base, "home", "", json!({}));
+        let mut infos = list_profiles_at(base).unwrap();
+        assert_eq!(infos.len(), 2);
+        infos.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(infos[0].id, "home");
+        assert_eq!(infos[0].label, "home", "空 label 应回落 id");
+        assert_eq!(infos[1].id, "work");
+        assert_eq!(infos[1].surfaces, vec!["menus".to_string()]);
+
+        delete_profile_at(base, "work").unwrap();
+        assert_eq!(list_profiles_at(base).unwrap().len(), 1);
+        delete_profile_at(base, "work").unwrap();
+
+        let err = set_active_profile_at(base, "../evil").unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let err = set_active_profile_at(base, "missing").unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn profile覆盖形状非法被跳过且聚合告警() {
+        let dir = temp_base("profile_bad_shape");
+        let base = dir.path();
+        write_profile(
+            base,
+            "work",
+            "工作",
+            json!({
+                "menus": {"items":[{"id":"pane-source","label":"新"}]},
+                "icons": {"items":[]},
+                "unknown-surface": {"items":[]}
+            }),
+        );
+        let profile = read_profile_at(base, "work").unwrap().unwrap();
+        assert_eq!(
+            profile.overrides.keys().collect::<Vec<_>>(),
+            vec!["menus"],
+            "形状非法与未知面的覆盖应被丢弃"
+        );
+        assert!(list_profiles_at(base).unwrap()[0].surfaces == vec!["menus".to_string()]);
     }
 }
