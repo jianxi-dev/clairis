@@ -224,10 +224,15 @@ export function mergeManagedDates(
   return out;
 }
 
-/** 新建文档默认 frontmatter（P-7）：创建 / 修改日期；不自动写 title。 */
+/**
+ * 新建文档默认 frontmatter（P-7）：创建 / 修改日期；不自动写 title。
+ *
+ * 块后留一个空行：属性块（frontmatter 的 replace 型块 widget）与正文首行
+ * 必须是两个独立块，正文从下一行开始，不紧贴属性块（用户反馈 2026-12-13）。
+ */
 export function newDocFrontmatter(now: Date = new Date()): string {
   const stamp = todayStamp(now);
-  return `---\ncreated: ${stamp}\nupdated: ${stamp}\n---\n`;
+  return `---\ncreated: ${stamp}\nupdated: ${stamp}\n---\n\n`;
 }
 
 /**

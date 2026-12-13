@@ -390,7 +390,9 @@
 }
 
 .dpb-b-body {
-  padding: 3px 12px 9px;
+  /* 底部内距归零：footer 顶到面板圆角底边，托管日期行在虚线与底边间居中
+     （用户反馈 2026-12-13；9px 内距会把行挤向虚线）。 */
+  padding: 3px 12px 0;
 }
 
 .dpb-b-row {
@@ -608,7 +610,8 @@
   align-items: center;
   align-self: center;
   gap: var(--dpb-date-gap, 6px);
-  height: var(--dpb-footer-height);
+  /* 不锁死高度：让日期行按内容自然高度在 footer 内垂直居中，避免溢出
+     footer 内容盒（border-box 下 14px 高含 1px 顶边，只剩 13px）。 */
   line-height: 1;
   margin-left: auto;
   min-width: 0;

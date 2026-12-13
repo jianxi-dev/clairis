@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "01-new-doc-next-line",
+      "screenshot": ".artifacts/docprop-r2/01-new-doc-next-line.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-13T06:15:19Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "02-label-edit-short",
+      "screenshot": ".artifacts/docprop-r2/02-label-edit-short.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-13T06:15:28Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "03-label-edit-long",
+      "screenshot": ".artifacts/docprop-r2/03-label-edit-long.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-13T06:15:28Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "04-label-after-commit",
+      "screenshot": ".artifacts/docprop-r2/04-label-after-commit.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-13T06:15:28Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "05-created-date-centered",
+      "screenshot": ".artifacts/docprop-r2/05-created-date-centered.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-13T06:15:28Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
 /**
- * #2409 / #2446 字段名录入框：默认 10 汉字起宽 + 框内右侧一键清除。
+ * #2409 / #2446 字段名录入框：与标签列轨道同宽 + 框内右侧一键清除。
  *
  * 走 e2e/mocks/tauri-mock.js 注入文档；断言落到真实渲染的输入框宽度、
  * 清除钮矩形与输入框矩形的包含关系，不停留在「元素存在」。
@@ -113,17 +113,17 @@ test.beforeEach(async ({ page }) => {
   await setMode(page, "edit");
 });
 
-test("#2446 字段名录入框：10 汉字起宽、随内容增长受上限、清除保持焦点", async ({
+test("#2446 字段名录入框：与标签列轨道同宽、受上限约束、清除保持焦点", async ({
   page,
 }) => {
   const input = await openRename(page, "note");
   await expect(input).toBeFocused();
 
-  // 录入框与标签列轨道等宽（#2446），且不超过既有最大宽（16em）。
+  // 录入框与标签列轨道等宽（8 字基准），且不超过既有最大宽（16em）。
   const base = await metrics(input);
   expect(base.width).toBeGreaterThan(base.fontSize * 7.5);
   expect(base.width).toBeLessThanOrEqual(base.fontSize * 16 + 1);
-  await shotNameCell(page, "default-10char");
+  await shotNameCell(page, "default-track-width");
 
   // 清除钮仅编辑态出现。
   const clear = page.locator('[data-testid="dpb-name-clear"]');
@@ -156,7 +156,7 @@ test("#2446 清除钮在录入框内右侧", async ({ page }) => {
   await shotNameCell(page, "clear-inside-right");
 });
 
-test("#2446 清除后键入新名再清除，宽度仍保持 10 汉字不缩窄", async ({
+test("#2446 清除后键入新名再清除，宽度仍保持轨道宽不缩窄", async ({
   page,
 }) => {
   const input = await openRename(page, "note");
@@ -198,8 +198,14 @@ test("#2446 新增字段：清除后宽度不缩窄", async ({ page }) => {
   );
   await expect(input).toBeVisible();
   const base = await metrics(input);
-  expect(base.width).toBeGreaterThan(base.fontSize * 9.5);
-  expect(base.width).toBeLessThan(base.fontSize * 10.5);
+  // 录入框宽度跟随标签列轨道（8 字基准）：不随内容撑宽，进出编辑不跳。
+  const row = a.locator('[data-key="new-field"]');
+  const trackWidth = await row.evaluate((el) => {
+    const tracks = getComputedStyle(el).gridTemplateColumns.split(/\s+/);
+    return parseFloat(tracks[2]);
+  });
+  expect(Math.abs(base.width - trackWidth)).toBeLessThanOrEqual(1);
+  expect(base.width).toBeLessThanOrEqual(base.fontSize * 16 + 1);
 
   await input.fill("新字段名");
   const clear = a.locator('[data-key="new-field"] [data-testid="dpb-name-clear"]');

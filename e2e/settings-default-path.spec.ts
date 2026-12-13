@@ -73,9 +73,9 @@ test("未落盘页签 Cmd+S 走另存为：初始目录=默认路径，文件名
   );
   expect(saveAs.defaultDir).toBe("/Users/test");
   expect(saveAs.defaultName).toBe("未命名.md");
-  // P-7：新建文档默认仅标题占位 + 自动托管的创建/修改日期，正文为空。
+  // P-7：新建文档默认仅自动托管的创建/修改日期，正文为空；属性块后留空行。
   expect(saveAs.content).toMatch(
-    /^---\ntitle: ""\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n$/,
+    /^---\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n\n$/,
   );
   await expect
     .poll(() =>
