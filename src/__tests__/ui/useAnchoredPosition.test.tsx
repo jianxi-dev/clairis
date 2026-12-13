@@ -140,6 +140,65 @@ describe("useAnchoredPosition clamp（与旧定位 hook 逐字等价）", () => 
     render(<Probe anchor={{ x: 200, y: 150 }} size={{ width: 100, height: 60 }} />);
     expect(probeEl().dataset.side).toBe("");
   });
+
+  it("avoid：落点与父浮层相交 → 推到父右缘外（#2553）", () => {
+    const parent = document.createElement("div");
+    parent.getBoundingClientRect = () =>
+      rect({ left: 200, top: 150, right: 320, bottom: 260, width: 120, height: 110 });
+    document.body.appendChild(parent);
+    // anchor 落在父矩形内，clamp 后 x=200 与父重叠 → 推到 320+4=324。
+    render(
+      <Probe
+        anchor={{ x: 200, y: 150 }}
+        options={{ avoid: () => parent }}
+        size={{ width: 100, height: 60 }}
+      />,
+    );
+    const el = probeEl();
+    expect(Number(el.dataset.posX)).toBe(324);
+    parent.remove();
+  });
+
+  it("avoid：右缘放不下 → 翻到父左缘外（#2553）", () => {
+    const parent = document.createElement("div");
+    parent.getBoundingClientRect = () =>
+      rect({
+        left: VIEW_W - 120,
+        top: 150,
+        right: VIEW_W,
+        bottom: 260,
+        width: 120,
+        height: 110,
+      });
+    document.body.appendChild(parent);
+    // 父贴右缘，右侧放不下 → 翻到父左缘外：left - width - 4。
+    render(
+      <Probe
+        anchor={{ x: VIEW_W - 120, y: 150 }}
+        options={{ avoid: () => parent }}
+        size={{ width: 100, height: 60 }}
+      />,
+    );
+    const el = probeEl();
+    expect(Number(el.dataset.posX)).toBe(VIEW_W - 120 - 100 - 4);
+    parent.remove();
+  });
+
+  it("avoid：与父不相交 → 落点不变", () => {
+    const parent = document.createElement("div");
+    parent.getBoundingClientRect = () =>
+      rect({ left: 600, top: 600, right: 700, bottom: 700, width: 100, height: 100 });
+    document.body.appendChild(parent);
+    render(
+      <Probe
+        anchor={{ x: 200, y: 150 }}
+        options={{ avoid: () => parent }}
+        size={{ width: 100, height: 60 }}
+      />,
+    );
+    expect(Number(probeEl().dataset.posX)).toBe(200);
+    parent.remove();
+  });
 });
 
 describe("useAnchoredPosition flip（12 向）", () => {

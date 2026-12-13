@@ -233,14 +233,6 @@
   opacity: 0.85;
 }
 
-/* 自动托管日期的只读锁定标记（A 胶囊内 / B 行尾占位） */
-.dpb-lock {
-  flex: 0 0 auto;
-  width: var(--dpb-lock-size, 12px);
-  height: var(--dpb-lock-size, 12px);
-  color: var(--app-text-3);
-}
-
 /* ── A 一行条 ───────────────────────────────────────────── */
 .dpb-a {
   padding: 10px 14px;
@@ -661,11 +653,6 @@
   font-style: italic;
   vertical-align: sub;
   margin-left: 0.15em;
-}
-
-.dpb-dates .dpb-lock {
-  align-self: center;
-  flex: 0 0 auto;
 }
 
 .dpb-variant-toggle {

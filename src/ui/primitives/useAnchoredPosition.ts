@@ -20,6 +20,11 @@ export interface AnchoredOptions {
   placement?: "clamp" | "flip";
   /** flip 模式下与视口 / 容器的留白，缺省 8 */
   margin?: number;
+  /**
+   * 需要避让的既有浮层（如父菜单）。clamp 模式下若落点矩形与其相交，
+   * 先把 x 推到其右缘之外；仍越界则翻到其左缘之外（二级菜单不重叠，#2553）。
+   */
+  avoid?: () => HTMLElement | null;
 }
 
 /** 12 向：4 主方位 × 3 对齐 */
@@ -204,7 +209,8 @@ export function useAnchoredPosition<T extends HTMLElement = HTMLSpanElement>(
   anchor: AnchorPoint | null,
   options?: AnchoredOptions,
 ): { pos: AnchorPoint | null; ref: React.RefObject<T>; side?: FlipSide } {
-  const { boundsOf, placement = "clamp", margin = VIEWPORT_MARGIN } = options ?? {};
+  const { boundsOf, placement = "clamp", margin = VIEWPORT_MARGIN, avoid } =
+    options ?? {};
   const [pos, setPos] = useState<AnchorPoint | null>(anchor);
   const [side, setSide] = useState<FlipSide | undefined>(undefined);
   const ref = useRef<T | null>(null);
@@ -216,6 +222,8 @@ export function useAnchoredPosition<T extends HTMLElement = HTMLSpanElement>(
   marginRef.current = margin;
   const placementRef = useRef(placement);
   placementRef.current = placement;
+  const avoidRef = useRef(avoid);
+  avoidRef.current = avoid;
 
   useLayoutEffect(() => {
     if (!anchor) {
@@ -236,11 +244,23 @@ export function useAnchoredPosition<T extends HTMLElement = HTMLSpanElement>(
     if (placementRef.current === "clamp") {
       // 与旧定位 hook 逐字等价（旧实现只夹右 / 下缘，不夹 bounds 下缘）
       const boundsRight = boundsRect?.right ?? Infinity;
-      const x = Math.max(
-        m,
-        Math.min(anchor.x, Math.min(window.innerWidth, boundsRight) - r.width - m),
-      );
+      const viewportRight = Math.min(window.innerWidth, boundsRight);
+      let x = Math.max(m, Math.min(anchor.x, viewportRight - r.width - m));
       const y = Math.max(m, Math.min(anchor.y, window.innerHeight - r.height - m));
+      // 避让父浮层：落点矩形与父菜单相交时先推到其右缘外；仍越界则翻到左缘外。
+      const obstacle = avoidRef.current?.() ?? null;
+      const o = obstacle?.getBoundingClientRect() ?? null;
+      if (o) {
+        const overlapX = x < o.right && x + r.width > o.left;
+        const overlapY = y < o.bottom && y + r.height > o.top;
+        if (overlapX && overlapY) {
+          const right = o.right + 4;
+          x =
+            right + r.width <= viewportRight - m
+              ? right
+              : Math.max(m, o.left - r.width - 4);
+        }
+      }
       setSide(undefined);
       setPos((prev) => (prev && prev.x === x && prev.y === y ? prev : { x, y }));
       return;

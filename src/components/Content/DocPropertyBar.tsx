@@ -3170,6 +3170,25 @@ function MoreMenu({
   const { pos: menuPos, ref: menuRef } = useAnchoredPosition(
     open ? anchor : null,
   );
+  /**
+   * 指针离开「触发钮 ∪ 菜单面板」并集后的宽限关闭计时。
+   * 触发钮与面板之间有一段间隙，指针从触发钮移进面板会先离开触发钮——立即
+   * 关闭会让面板在指针到达前消失；留 120ms 宽限，进入面板即取消（#2553）。
+   */
+  const closeTimer = useRef<number | null>(null);
+  const cancelClose = useCallback(() => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
+  const scheduleClose = useCallback(() => {
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null;
+      setOpen(false);
+    }, 120);
+  }, [cancelClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -3195,7 +3214,10 @@ function MoreMenu({
     };
   }, [open, menuRef]);
 
+  useEffect(() => cancelClose, [cancelClose]);
+
   const openMenu = () => {
+    cancelClose();
     const r = btnRef.current?.getBoundingClientRect();
     if (r) {
       setAnchor({
@@ -3232,6 +3254,8 @@ function MoreMenu({
             role="menu"
             aria-label="更多操作"
             style={{ left: (menuPos ?? anchor).x, top: (menuPos ?? anchor).y }}
+            onPointerEnter={cancelClose}
+            onPointerLeave={scheduleClose}
           >
             <button
               type="button"
@@ -3267,6 +3291,7 @@ function MoreMenu({
             )}
             <TemplateSubmenu
               templates={templates}
+              parentMenuRef={menuRef}
               onApply={(t) => {
                 setOpen(false);
                 onApply(t);
@@ -3297,12 +3322,15 @@ function MoreMenu({
 
 interface TemplateSubmenuProps {
   templates: readonly PropTemplateConfig[];
+  /** 父菜单面板：二级定位时避让它，避免与父菜单重叠（#2553）。 */
+  parentMenuRef: RefObject<HTMLElement | null>;
   onApply: (template: PropTemplateConfig) => void;
   onClose: () => void;
 }
 
 function TemplateSubmenu({
   templates,
+  parentMenuRef,
   onApply,
   onClose,
 }: TemplateSubmenuProps) {
@@ -3311,7 +3339,26 @@ function TemplateSubmenu({
   const btnRef = useRef<HTMLButtonElement>(null);
   const { pos: menuPos, ref: menuRef } = useAnchoredPosition(
     open ? anchor : null,
+    { avoid: () => parentMenuRef.current },
   );
+  /**
+   * 二级面板的宽限关闭：指针从父项移进二级面板要跨过间隙，立即关闭会让
+   * 二级在指针到达前消失。与父菜单共用一套 120ms 宽限语义（#2553）。
+   */
+  const closeTimer = useRef<number | null>(null);
+  const cancelClose = useCallback(() => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
+  const scheduleClose = useCallback(() => {
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null;
+      setOpen(false);
+    }, 120);
+  }, [cancelClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -3336,7 +3383,10 @@ function TemplateSubmenu({
     };
   }, [open, menuRef, onClose]);
 
+  useEffect(() => cancelClose, [cancelClose]);
+
   const openSub = () => {
+    cancelClose();
     const r = btnRef.current?.getBoundingClientRect();
     if (r) {
       setAnchor({
@@ -3376,6 +3426,8 @@ function TemplateSubmenu({
             role="menu"
             aria-label="属性模板"
             style={{ left: (menuPos ?? anchor).x, top: (menuPos ?? anchor).y }}
+            onPointerEnter={cancelClose}
+            onPointerLeave={scheduleClose}
           >
             {templates.length === 0 ? (
               <span className="dpb-menu-row dpb-menu-empty">没有可用模板</span>
@@ -4680,7 +4732,6 @@ export default function DocPropertyBar({
   const managedDatesView =
     managedDates.length > 0 ? (
       <span className="dpb-dates" data-testid="dpb-managed-dates">
-        <Icon name="lock" size={12} className="dpb-lock" />
         {managedDates.map((d) => (
           <span
             className="dpb-date"
@@ -4833,9 +4884,7 @@ export default function DocPropertyBar({
                     )}
                   </span>
                   <span className="dpb-b-x">
-                    {isManagedDateKey(field.key) ? (
-                      <Icon name="lock" size={12} className="dpb-lock" />
-                    ) : editable && !selectMode ? (
+                    {editable && !selectMode ? (
                       // #2412：title / tags 行放开删除，与其余字段共用同一删除链路。
                       <button
                         type="button"
@@ -4982,9 +5031,7 @@ export default function DocPropertyBar({
                       {typeErrors[field.key]}
                     </span>
                   )}
-                  {isManagedDateKey(field.key) ? (
-                    <Icon name="lock" size={12} className="dpb-lock" />
-                  ) : editable && !selectMode ? (
+                  {editable && !selectMode ? (
                     <button
                       type="button"
                       className="dpb-row-x"
