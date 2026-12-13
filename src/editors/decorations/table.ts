@@ -1269,6 +1269,26 @@ function wrapCellSelection(
  * 被 `range.intersectsNode` 命中的 `<u>`（含两端容器本身若是 `<u>`）；只在这些
  * `<u>` 之间按「祖先—后代」合并，把内层 style 并入外层后剥掉内层壳。
  */
+/** 按 <u> 的 text-decoration-style 同步 cm-underline-* 类（自绘线型才需要）。 */
+const UNDERLINE_CUSTOM_CLASS_VALUES = new Set([
+  "hollow-dot",
+  "filled-dot",
+  "sketch-pencil",
+  "sketch-marker",
+]);
+
+function syncUnderlineClass(u: HTMLElement): void {
+  const style = /text-decoration-style:\s*([\w-]+)/.exec(
+    u.getAttribute("style") ?? "",
+  )?.[1];
+  for (const cls of [...u.classList]) {
+    if (cls.startsWith("cm-underline-")) u.classList.remove(cls);
+  }
+  if (style && UNDERLINE_CUSTOM_CLASS_VALUES.has(style)) {
+    u.classList.add(`cm-underline-${style}`);
+  }
+}
+
 function normalizeUnderline(range: globalThis.Range): void {
   const boundary = (node: Node): HTMLElement | null =>
     node instanceof HTMLElement ? node : (node.parentElement ?? null);
@@ -1388,14 +1408,29 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
           .split(";")
           .map((part) => part.trim())
           .filter((part) => U_STYLE_PART_RE.test(part));
-        if (patch.style) parts.push(`text-decoration-style:${patch.style}`);
+        if (patch.style) {
+          // 同属性只留一条：先剥掉既有 text-decoration-style 再补新的。
+          const kept = parts.filter(
+            (part) => !part.startsWith("text-decoration-style:"),
+          );
+          kept.push(`text-decoration-style:${patch.style}`);
+          parts.length = 0;
+          parts.push(...kept);
+        }
         if (patch.color) {
-          parts.push(`text-decoration-color:${patch.color}`);
+          const kept = parts.filter(
+            (part) => !part.startsWith("text-decoration-color:"),
+          );
+          kept.push(`text-decoration-color:${patch.color}`);
           // 自绘线型从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
-          parts.push(`--u-color:${patch.color}`);
+          kept.push(`--u-color:${patch.color}`);
+          parts.length = 0;
+          parts.push(...kept);
         }
         if (parts.length > 0) u.setAttribute("style", parts.join(";"));
         else u.removeAttribute("style");
+        // 自绘线型要补 cm-underline-* 类（否则浏览器按 <u> 默认实线再画一条）。
+        syncUnderlineClass(u);
       }
     } else if (patch !== "restore") {
       const wrapU = document.createElement("u");
@@ -1407,6 +1442,7 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
         parts.push(`--u-color:${patch.color}`);
       }
       if (parts.length > 0) wrapU.setAttribute("style", parts.join(";"));
+      syncUnderlineClass(wrapU);
       try {
         range.surroundContents(wrapU);
       } catch {
