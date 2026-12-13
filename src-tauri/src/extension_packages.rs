@@ -70,6 +70,10 @@ pub struct ExtensionManifest {
     pub permissions: Vec<String>,
     #[serde(default)]
     pub min_app_version: String,
+    /// 声明档：包自报的执行模型（仅作声明，宿主不据此判断）。实际值由宿主从
+    /// `contributes` 推导（见 `derive_execution`），投影到 `ExtensionPackage.execution`。
+    #[serde(default)]
+    pub execution: Option<String>,
 }
 
 fn default_schema_version() -> u32 {
@@ -84,6 +88,16 @@ fn default_contributes() -> serde_json::Value {
     serde_json::json!({})
 }
 
+/// 从 `contributes` 推导包的执行模型（EXT-V2-1 / 设计 D7）。
+///
+/// 现有四类贡献（`menus` / `toolbar` / `theme` / `snippets`）任一非空，或
+/// `contributes` 为空对象，都推导为 `"declarative"`（纯声明档）。
+///
+/// 扩展点：未来出现代码档（可执行代码 / 命令）时，在此按新贡献类型返回 `"code"`。
+fn derive_execution(contributes: &serde_json::Value) -> &'static str {
+    "declarative"
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionPackage {
@@ -95,6 +109,9 @@ pub struct ExtensionPackage {
     pub source: String,
     /// 宿主计算的信任标签："builtin" | "ai" | "user"。
     pub verified_source: String,
+    /// 宿主从 `contributes` 推导的执行模型："declarative"（纯声明档）。
+    /// 推导规则见 `derive_execution`；未来出现代码档时在此扩展。
+    pub execution: String,
     /// "config" | "registry" | "skill"
     pub kind: String,
     pub permissions: Vec<String>,
@@ -471,7 +488,8 @@ pub fn manifest_json_schema() -> serde_json::Value {
             "kind": {"type": "string", "enum": ["config", "registry", "skill"], "default": "skill"},
             "contributes": {"type": "object"},
             "permissions": {"type": "array", "items": {"type": "string"}},
-            "minAppVersion": {"type": "string", "default": ""}
+            "minAppVersion": {"type": "string", "default": ""},
+            "execution": {"type": ["string", "null"]}
         }
     })
 }
@@ -1036,6 +1054,7 @@ fn to_package(
         description: manifest.description,
         source: manifest.source,
         verified_source,
+        execution: derive_execution(&manifest.contributes).to_string(),
         kind: manifest.kind,
         permissions: manifest.permissions,
         min_app_version: manifest.min_app_version,
@@ -1058,6 +1077,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             description: "标月内置的阅读辅助能力（进度、目录、排版）。".into(),
             source: "builtin".into(),
             verified_source: "builtin".into(),
+            execution: derive_execution(&default_contributes()).to_string(),
             kind: "skill".into(),
             permissions: Vec::new(),
             min_app_version: String::new(),
@@ -1074,6 +1094,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             description: "标月内置的大纲辅助能力（标题解析、大纲生成）。".into(),
             source: "builtin".into(),
             verified_source: "builtin".into(),
+            execution: derive_execution(&default_contributes()).to_string(),
             kind: "skill".into(),
             permissions: Vec::new(),
             min_app_version: String::new(),
@@ -1355,6 +1376,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         description: manifest.description,
         source: manifest.source,
         verified_source: "user".into(),
+        execution: derive_execution(&manifest.contributes).to_string(),
         kind: manifest.kind,
         permissions: manifest.permissions,
         min_app_version: manifest.min_app_version,
@@ -1664,6 +1686,7 @@ pub fn generate_extension_package_at(
         contributes: default_contributes(),
         permissions: Vec::new(),
         min_app_version: String::new(),
+        execution: None,
     };
 
     let dir = extensions_dir_base(base).join(&id);
@@ -1691,6 +1714,7 @@ pub fn generate_extension_package_at(
         description: prompt,
         source: "ai".into(),
         verified_source: "ai".into(),
+        execution: derive_execution(&manifest.contributes).to_string(),
         kind: "skill".into(),
         permissions: Vec::new(),
         min_app_version: String::new(),
@@ -2873,6 +2897,7 @@ mod tests {
             contributes: serde_json::json!({}),
             permissions: vec![],
             min_app_version: String::new(),
+            execution: None,
         }
     }
 
@@ -3136,6 +3161,7 @@ mod tests {
             contributes,
             permissions: permissions.iter().map(|s| s.to_string()).collect(),
             min_app_version: String::new(),
+            execution: None,
         }
     }
 
@@ -3214,6 +3240,60 @@ mod tests {
         assert_eq!(accepted.snippets[0].label, "包片段");
         assert_eq!(accepted.snippets[0].keywords, vec!["pkg".to_string()]);
         assert_eq!(accepted.snippets[0].body, "# hi");
+    }
+
+    // ── execution 推导（EXT-V2-1 / 设计 D7）─────────────────────
+
+    #[test]
+    fn derive_execution_is_declarative_for_all_contribution_shapes() {
+        // 四类贡献任一非空，以及空对象，都推导为纯声明档。
+        let four = serde_json::json!({
+            "menus": [{"id": "m", "group": "pane-header", "label": "x",
+                       "icon": "sparkle", "action": "toggle-preview"}],
+            "toolbar": ["format-bold"],
+            "theme": {"accent": "#c2410c"},
+            "snippets": [{"id": "s", "body": "# hi"}]
+        });
+        assert_eq!(derive_execution(&four), "declarative");
+        assert_eq!(derive_execution(&serde_json::json!({})), "declarative");
+        assert_eq!(
+            derive_execution(&serde_json::json!({"menus": []})),
+            "declarative"
+        );
+    }
+
+    #[test]
+    fn package_execution_is_derived_from_contributes_not_manifest_self_report() {
+        // manifest 自报 code，但 contributes 只有声明档 → 宿主推导覆盖为 declarative。
+        let mut manifest = manifest_with(
+            serde_json::json!({"toolbar": ["format-bold"]}),
+            &["toolbar:add"],
+        );
+        manifest.execution = Some("code".into());
+        let package = to_package(
+            manifest,
+            Path::new("/nonexistent"),
+            String::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(package.execution, "declarative");
+
+        // 空 contributes 的包同样推导为 declarative。
+        let empty = manifest_with(serde_json::json!({}), &[]);
+        let package = to_package(
+            empty,
+            Path::new("/nonexistent"),
+            String::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(package.execution, "declarative");
+    }
+
+    #[test]
+    fn builtin_and_generated_packages_are_declarative() {
+        assert!(builtin_packages()
+            .iter()
+            .all(|p| p.execution == "declarative"));
     }
 
     #[test]
