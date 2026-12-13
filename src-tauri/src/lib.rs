@@ -317,6 +317,7 @@ pub fn run() {
             surfaces::migrate_menus_user_override(&base);
             config::spawn_config_watcher(app.handle().clone());
             surfaces::spawn_surfaces_watcher(app.handle().clone());
+            extension_packages::spawn_extensions_watcher(app.handle().clone());
             config::seed_skill_map(app.handle());
 
             Ok(())

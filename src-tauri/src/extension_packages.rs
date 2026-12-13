@@ -15,9 +15,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use tauri::AppHandle;
+use std::time::SystemTime;
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::config::{config_base, ExtensionState};
 use crate::errors::AppError;
@@ -1021,6 +1022,61 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
 
 fn builtin_by_id(id: &str) -> Option<ExtensionPackage> {
     builtin_packages().into_iter().find(|p| p.id == id)
+}
+
+// ── extensions/ 文件指纹 watcher（EXT-V2-7）─────────────────────
+
+/// 单文件指纹 `(mtime, len)`；文件不存在返回 `None`。
+/// 与 `surfaces.rs` 的 `fingerprint` 同构：原地编辑改变 mtime/len，rename 替换按路径取新值。
+fn fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// 扫描 `extensions/` 下每个子目录（动态集合，包可导入 / 删除），
+/// 取包 id → `(manifest 指纹, SKILL 指纹)` 的有序 map。
+/// 目录缺失或非法项跳过；文件缺失记 `None`。
+fn extensions_fingerprint_map(
+    base: &Path,
+) -> BTreeMap<String, (Option<(SystemTime, u64)>, Option<(SystemTime, u64)>)> {
+    let mut map = BTreeMap::new();
+    let dir = extensions_dir_base(base);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(_) => return map,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if !is_valid_id(&id) || is_builtin(&id) {
+            continue;
+        }
+        let manifest = fingerprint(&path.join(MANIFEST_FILE));
+        let skill = fingerprint(&path.join(SKILL_FILE));
+        map.insert(id, (manifest, skill));
+    }
+    map
+}
+
+/// 每 500ms 重扫 `extensions/`，与上一轮指纹 map 比较，任一变化（含新增 / 删除包）
+/// 发 `extensions-changed`（无 payload，前端据此重载扩展与数据面）。首轮只记基线不触发。
+pub fn spawn_extensions_watcher(app: AppHandle) {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn(async move {
+        let mut last = extensions_fingerprint_map(&base);
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let now = extensions_fingerprint_map(&base);
+            if now != last {
+                last = now;
+                info!("扩展包文件被外部修改，通知前端热应用");
+                let _ = app.emit("extensions-changed", ());
+            }
+        }
+    });
 }
 
 // ── 命令实现（核心逻辑按 base 目录拆分，便于单测）─────────────
@@ -3266,5 +3322,103 @@ mod tests {
         assert!(accepted.theme.is_empty());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("radius"));
+    }
+
+    // ── extensions/ 指纹 watcher（EXT-V2-7）──────────────────────
+
+    #[test]
+    fn 指纹map_未改动时保持不变() {
+        let dir = temp_base("fp_stable");
+        let base = dir.path().to_path_buf();
+        write_package(&base, "user-one", "user", "用户扩展一");
+
+        let first = extensions_fingerprint_map(&base);
+        let second = extensions_fingerprint_map(&base);
+
+        assert_eq!(first, second, "无改动时两轮指纹必须一致，否则会刷屏");
+    }
+
+    #[test]
+    fn 指纹map_原地改SKILL后变化() {
+        let dir = temp_base("fp_edit_skill");
+        let base = dir.path().to_path_buf();
+        let pkg = write_package(&base, "user-one", "user", "用户扩展一");
+
+        let before = extensions_fingerprint_map(&base);
+        std::fs::write(pkg.join(SKILL_FILE), "# 用户扩展一\n\n改过的正文\n").unwrap();
+        let after = extensions_fingerprint_map(&base);
+
+        let (before_manifest, before_skill) = before.get("user-one").unwrap();
+        let (after_manifest, after_skill) = after.get("user-one").unwrap();
+        assert_eq!(before_manifest, after_manifest, "manifest 未动，指纹应不变");
+        assert_ne!(before_skill, after_skill, "SKILL.md 原地编辑后指纹必须变化");
+    }
+
+    #[test]
+    fn 指纹map_原地改manifest后变化() {
+        let dir = temp_base("fp_edit_manifest");
+        let base = dir.path().to_path_buf();
+        let pkg = write_package(&base, "user-one", "user", "用户扩展一");
+
+        let before = extensions_fingerprint_map(&base);
+        let manifest = serde_json::json!({
+            "id": "user-one",
+            "name": "用户扩展一",
+            "version": "1.2.4",
+            "description": "改过的描述",
+            "source": "user",
+        });
+        std::fs::write(
+            pkg.join(MANIFEST_FILE),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        let after = extensions_fingerprint_map(&base);
+
+        let (before_manifest, before_skill) = before.get("user-one").unwrap();
+        let (after_manifest, after_skill) = after.get("user-one").unwrap();
+        assert_eq!(before_skill, after_skill, "SKILL.md 未动，指纹应不变");
+        assert_ne!(
+            before_manifest, after_manifest,
+            "manifest 原地编辑后指纹必须变化"
+        );
+    }
+
+    #[test]
+    fn 指纹map_新增包增项() {
+        let dir = temp_base("fp_add");
+        let base = dir.path().to_path_buf();
+        write_package(&base, "user-one", "user", "用户扩展一");
+
+        let before = extensions_fingerprint_map(&base);
+        assert!(!before.contains_key("user-two"));
+        write_package(&base, "user-two", "user", "用户扩展二");
+        let after = extensions_fingerprint_map(&base);
+
+        assert!(after.contains_key("user-two"), "新增包应出现在指纹 map");
+        assert_eq!(before.len() + 1, after.len());
+    }
+
+    #[test]
+    fn 指纹map_删除包减项() {
+        let dir = temp_base("fp_remove");
+        let base = dir.path().to_path_buf();
+        let pkg = write_package(&base, "user-one", "user", "用户扩展一");
+
+        let before = extensions_fingerprint_map(&base);
+        assert!(before.contains_key("user-one"));
+        std::fs::remove_dir_all(&pkg).unwrap();
+        let after = extensions_fingerprint_map(&base);
+
+        assert!(!after.contains_key("user-one"), "删除包后应从指纹 map 消失");
+        assert_eq!(before.len() - 1, after.len());
+    }
+
+    #[test]
+    fn 指纹map_目录缺失返回空map() {
+        let dir = temp_base("fp_missing");
+        let base = dir.path().to_path_buf();
+        let map = extensions_fingerprint_map(&base);
+        assert!(map.is_empty(), "extensions/ 不存在时应返回空 map");
     }
 }
