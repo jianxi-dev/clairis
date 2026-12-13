@@ -417,4 +417,139 @@ describe("SettingsView", () => {
       });
     });
   });
+
+  it("数据与备份：导出环境给出可读 zip 路径提示", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "export_migration_package")
+        return "/Users/test/exports/migration-2026-01-01T00-00-00-000000Z.zip";
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+
+    fireEvent.click(screen.getByTestId("migration-export"));
+    const exportNotice = await screen.findByTestId("migration-import-notice");
+    expect(invokeMock).toHaveBeenCalledWith("export_migration_package");
+    expect(exportNotice.textContent).toContain("已导出环境");
+    expect(exportNotice.textContent).toContain(
+      "/Users/test/exports/migration-",
+    );
+  });
+
+  it("数据与备份：迁移快照与配置快照分列，一键恢复走 restore_migration_snapshot", async () => {
+    const migrationSnaps = [
+      {
+        name: "migration-2026-01-01T00-00-00-000000Z",
+        createdAt: "2026-01-01T00:00:00Z",
+        reason: "before-import",
+      },
+      {
+        name: "migration-2026-01-02T00-00-00-000000Z-pre-restore",
+        createdAt: "2026-01-02T00:00:00Z",
+        reason: "pre-restore",
+      },
+    ];
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_config_snapshots")
+        return ["settings-2026-01-01T00-00-00-000000Z.json"];
+      if (cmd === "list_migration_snapshots") return migrationSnaps;
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+
+    // 迁移快照独立成列，含 name / createdAt / reason。
+    const rows = await screen.findAllByTestId("migration-snapshot-item");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].getAttribute("data-snapshot-name")).toBe(
+      "migration-2026-01-02T00-00-00-000000Z-pre-restore",
+    );
+    expect(rows[0].textContent).toContain("2026-01-02T00:00:00Z");
+    expect(rows[0].textContent).toContain("pre-restore");
+    // 配置快照仍在原列表，未与迁移快照混列。
+    expect(screen.getAllByTestId("snapshot-item")).toHaveLength(1);
+
+    // 一键恢复：确认卡 → 调 restore_migration_snapshot → 提示。
+    fireEvent.click(
+      rows[0].querySelector('[data-testid="migration-snapshot-restore"]')!,
+    );
+    fireEvent.click(screen.getByTestId("migration-snapshot-confirm-ok"));
+    const restoreNotice = await screen.findByTestId(
+      "migration-snapshot-notice",
+    );
+    expect(invokeMock).toHaveBeenCalledWith("restore_migration_snapshot", {
+      name: "migration-2026-01-02T00-00-00-000000Z-pre-restore",
+    });
+    expect(restoreNotice.textContent).toContain("已恢复到所选迁移快照");
+  });
+
+  it("数据与备份：取消迁移快照恢复不调 restore", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_migration_snapshots")
+        return [
+          {
+            name: "migration-2026-01-01T00-00-00-000000Z",
+            createdAt: "2026-01-01T00:00:00Z",
+            reason: null,
+          },
+        ];
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+
+    const row = await screen.findByTestId("migration-snapshot-item");
+    fireEvent.click(
+      row.querySelector('[data-testid="migration-snapshot-restore"]')!,
+    );
+    fireEvent.click(screen.getByTestId("migration-snapshot-cancel"));
+    expect(screen.queryByTestId("migration-snapshot-confirm")).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "restore_migration_snapshot",
+      expect.anything(),
+    );
+  });
+
+  it("数据与备份：导入 / 恢复完成后派发 config/surfaces/extensions 三事件", async () => {
+    const events: string[] = [];
+    const handler = (e: Event) => events.push(e.type);
+    window.addEventListener("config-changed", handler);
+    window.addEventListener("surfaces-changed", handler);
+    window.addEventListener("extensions-changed", handler);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "export_migration_package") return "/tmp/migration.zip";
+      if (cmd === "pick_migration_source") return "/tmp/migration.zip";
+      if (cmd === "preview_migration_import")
+        return { added: ["extensions/fresh"], overwritten: [], skipped: [] };
+      if (cmd === "import_migration_package") return { warnings: [] };
+      if (cmd === "list_migration_snapshots") return [];
+      return null;
+    });
+
+    try {
+      render(<SettingsView onClose={() => {}} />);
+      fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+
+      fireEvent.click(screen.getByTestId("migration-import-pick"));
+      await screen.findByTestId("migration-diff");
+      fireEvent.click(screen.getByTestId("migration-import-confirm"));
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("import_migration_package", {
+          path: "/tmp/migration.zip",
+        });
+      });
+
+      for (const type of [
+        "config-changed",
+        "surfaces-changed",
+        "extensions-changed",
+      ]) {
+        expect(events).toContain(type);
+      }
+    } finally {
+      window.removeEventListener("config-changed", handler);
+      window.removeEventListener("surfaces-changed", handler);
+      window.removeEventListener("extensions-changed", handler);
+    }
+  });
 });
