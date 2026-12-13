@@ -83,6 +83,32 @@ async function selectBody(page: Page) {
   await page.waitForTimeout(400);
 }
 
+async function editorState(page: Page) {
+  return page.evaluate(() => {
+    const cm = document.querySelector(".cm-editor") as HTMLElement | null;
+    const view = (
+      window as unknown as {
+        __biaoyue_editor_ref__?: {
+          getActiveEditorView?: () => {
+            hasFocus: boolean;
+            state: { selection: { main: { from: number; to: number } } };
+            contentDOM: HTMLElement;
+          } | null;
+        };
+      }
+    ).__biaoyue_editor_ref__?.getActiveEditorView?.();
+    const sel = view?.state.selection.main;
+    return {
+      focused: cm?.classList.contains("cm-focused") ?? false,
+      hasFocus: view?.hasFocus ?? false,
+      caret: document.querySelectorAll(".cm-editor.cm-focused .cm-cursor").length,
+      from: sel?.from ?? -1,
+      to: sel?.to ?? -1,
+      activeElement: document.activeElement?.tagName ?? "",
+    };
+  });
+}
+
 test("正文选区唤出工具条；点属性值录入框后工具条消失且不留正文选区", async ({
   page,
 }) => {
@@ -124,6 +150,98 @@ test("点属性面板空白（非控件）工具条消失且正文不聚焦", as
   await record(page, "panel-blank-hides-toolbar");
 
   await expect(page.locator(CAPSULE)).toHaveCount(0);
+});
+
+test("正文有选区时点宿主左侧留白：正文失焦、无光标、工具条不重弹（#2459）", async ({
+  page,
+}) => {
+  await boot(page);
+  await selectBody(page);
+  await expect(page.locator(CAPSULE)).toHaveCount(1, { timeout: 3000 });
+
+  const host = (await page.locator(".cm-content > .cm-dpb-embed").boundingBox())!;
+  const panel = (await page.locator(".cm-content > .cm-dpb-embed .dpb-panel").boundingBox())!;
+  await page.mouse.click(panel.x - 10, host.y + host.height / 2);
+  await page.waitForTimeout(400);
+  await record(page, "host-left-blur");
+
+  const st = await editorState(page);
+  expect(st.focused).toBe(false);
+  expect(st.hasFocus).toBe(false);
+  expect(st.caret).toBe(0);
+  expect(st.from).toBe(st.to);
+  await expect(page.locator(CAPSULE)).toHaveCount(0);
+});
+
+test("正文有选区时点宿主右侧留白：正文失焦、无光标、工具条不重弹（#2459）", async ({
+  page,
+}) => {
+  await boot(page);
+  await selectBody(page);
+  await expect(page.locator(CAPSULE)).toHaveCount(1, { timeout: 3000 });
+
+  const host = (await page.locator(".cm-content > .cm-dpb-embed").boundingBox())!;
+  const panel = (await page.locator(".cm-content > .cm-dpb-embed .dpb-panel").boundingBox())!;
+  await page.mouse.click(panel.x + panel.width + 10, host.y + host.height / 2);
+  await page.waitForTimeout(400);
+  await record(page, "host-right-blur");
+
+  const st = await editorState(page);
+  expect(st.focused).toBe(false);
+  expect(st.hasFocus).toBe(false);
+  expect(st.caret).toBe(0);
+  expect(st.from).toBe(st.to);
+  await expect(page.locator(CAPSULE)).toHaveCount(0);
+});
+
+test("正文有选区时点面板空白：正文失焦、工具条不重弹（#2459）", async ({
+  page,
+}) => {
+  await boot(page);
+  await selectBody(page);
+  await expect(page.locator(CAPSULE)).toHaveCount(1, { timeout: 3000 });
+
+  const panel = (await page.locator(".cm-content > .cm-dpb-embed .dpb-panel").boundingBox())!;
+  await page.mouse.click(panel.x + panel.width - 6, panel.y + panel.height - 6);
+  await page.waitForTimeout(400);
+  await record(page, "panel-blank-blur");
+
+  const st = await editorState(page);
+  expect(st.focused).toBe(false);
+  expect(st.caret).toBe(0);
+  expect(st.from).toBe(st.to);
+  await expect(page.locator(CAPSULE)).toHaveCount(0);
+});
+
+test("点属性值录入框：正文失焦、工具条消失、字段可编辑（#2459）", async ({
+  page,
+}) => {
+  await boot(page);
+  await selectBody(page);
+  await expect(page.locator(CAPSULE)).toHaveCount(1, { timeout: 3000 });
+
+  const titleRow = page.locator('[data-key="title"]');
+  await titleRow.locator('[data-testid="dpb-value"]').click();
+  await page.waitForTimeout(300);
+  const input = titleRow.locator('[data-testid="dpb-input"]');
+  await expect(input).toHaveCount(1, { timeout: 3000 });
+  await input.focus();
+  await page.waitForTimeout(400);
+  await record(page, "input-focus-blur");
+
+  const st = await editorState(page);
+  expect(st.focused).toBe(false);
+  expect(st.caret).toBe(0);
+  expect(st.from).toBe(st.to);
+  expect(st.activeElement).toBe("TEXTAREA");
+  await expect(page.locator(CAPSULE)).toHaveCount(0);
+
+  await input.fill("改后标题");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  await expect(
+    titleRow.locator('[data-testid="dpb-value"]'),
+  ).toContainText("改后标题");
 });
 
 test("二级菜单三角在图标右缘、面板在按钮下方居中（#2364）", async ({
