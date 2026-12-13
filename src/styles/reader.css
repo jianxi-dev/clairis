@@ -166,8 +166,9 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
     旧文档只写 text-decoration-color 时由 propagateUnderlineColor 补出。
     文字安全（#2464 回归）：圆点型用 radial-gradient（只画线、不遮字）；手绘型
     画在 ::after 伪元素上（mask 只遮伪元素，不遮文字元素）。
-    纵向基准（#2464 第二轮）：与编辑端一致，线**顶**对齐基线下方 0.3em，
-    粗的手绘线向下延伸。 */
+    纵向基准（#2464 第三轮）：与编辑端一致，线**顶**对齐原生线顶（基线下方
+    0.3em），不是内容盒顶。圆点 background-position-y 取 100% + 0.106em；
+    手绘 ::after top 取 calc(100% − 0.353em)；与编辑端同常数，可见线顶对齐。 */
 .preview-content u.u-underline-hollow-dot,
 .preview-content u.u-underline-filled-dot,
 .preview-content u.u-underline-sketch-pencil,
@@ -186,7 +187,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
     transparent 0.165em
   );
   background-repeat: repeat-x;
-  background-position: 0 0;
+  background-position: 0 calc(100% + 0.106em);
   background-size: 1em 0.4em;
 }
 
@@ -210,7 +211,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(100% - 0.3em);
+  top: calc(100% - 0.353em);
   height: 0.4em;
   background-color: var(--u-color, currentColor);
   background-repeat: repeat-x;
@@ -229,7 +230,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
 }
 
 .preview-content u.u-underline-sketch-marker::after {
-  top: calc(100% - 0.3em);
+  top: calc(100% - 0.353em);
   height: 0.5em;
   -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
