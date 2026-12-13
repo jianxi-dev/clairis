@@ -26,16 +26,12 @@
 - **样式注入（2026-12-13 晨测修订）**：`::highlight()` 规则必须在 guest 文档内定义——宿主 CSS 管不到子 webview（晨测「高亮不显示」根因）；FIND_JS 注入 `<style id="biaoyue-find-style">`（颜色与宿主 token 同值硬编码）。`run()` 改 try/finally 保证结果回传。
 - iframe 内匹配本批不支持（跨源 iframe 注入桥脚本不达——WKWebView initialization_script 默认主 frame；记 Out of Scope 真机说明）。
 
-## D3 右键菜单（BR-15）
+## D3 右键菜单（2026-12-13 晨测二轮裁定：系统原生承载）
 
-- **采集**：桥脚本监听 `contextmenu`（capture）：`closest('a')`→linkUrl、`closest('img')`→imgSrc、`window.getSelection()`→选区文本（截断 2KB），组装 `context` 消息经桥上报；随后 guest 侧 `preventDefault()`。
-- **渲染**：主 webview 收 `browser://bridge`（type=context）→ 在鼠标位置渲染自绘菜单（复用现有菜单组件体系；坐标经 bounds 换算——browser 子 webview 相对主窗口偏移已有 bounds 同步逻辑 BR-4 可复用）。
-- **动作集（固定，不配置）**：链接→新页签打开（`newBrowserTab` 前端现成）/复制链接地址；图片→复制图片地址；选区→复制选区；空白→后退/前进/刷新（按 BR-7 栈态置灰）。动作执行走既有命令（`browser_back/forward/reload`）与 eval 通道（复制选区 → guest `document.execCommand('copy')` 或桥回传文本走前端剪贴板）。
-- **风险（真机验收项）**：preventDefault 后丢失原生拼写/输入法菜单——探索稿已标注，交付时真机确认可接受性；不可接受则降级（仅空白区 preventDefault，链接/图片上让原生菜单）。
-
-## D4 菜单组件与渲染位置
-
-自绘菜单渲染在主 webview 层（非 guest 内），复用现有浮层/菜单组件；`createPortal` 逃逸层叠上下文（AGENTS.md UI 检查清单第 4 条）；点击外部/滚动/页签切换关闭菜单。
+- **裁定**：放弃自绘菜单。原生子 webview 恒浮在主 webview DOM 之上，自绘菜单（DOM 层）必然被遮挡——suppressBrowserWebviews 抑制会「菜单出现但页面消失」，体验不可接受（真机两轮取证）。
+- **方案**：移除 CONTEXT_JS 注入与自绘菜单渲染，右键交系统原生上下文菜单。原生能力覆盖：拷贝链接地址/拷贝图像地址/拷贝选区/返回/前进/重新载入/在新窗口打开链接。
+- **路由衔接**：原生「在新窗口打开链接」→ on_new_window → BR-16 策略分流（默认新页签）；外部协议（mailto/tel）→ on_new_window 统一交 BR-11 确认条，不建废页签。
+- **已知取舍**：原生菜单文案/排序不可定制（系统语言）；「新页签打开」经「在新窗口中打开」承载。
 
 ## 数据面
 

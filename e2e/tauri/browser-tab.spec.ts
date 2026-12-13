@@ -294,3 +294,13 @@ test("外部 scheme 会话记忆：确认过一次后同 host 直接放行（晨
     )
     .toBe(2);
 });
+
+test("右键不渲染自绘菜单（BR-15 改系统原生承载，晨测二轮）", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  await page.getByTestId("browser-placeholder").click({ button: "right" });
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId("browser-context-menu")).toHaveCount(0);
+  // 页面（工具栏）仍在，未被任何遮挡逻辑隐藏
+  await expect(page.getByTestId("browser-toolbar")).toBeVisible();
+});

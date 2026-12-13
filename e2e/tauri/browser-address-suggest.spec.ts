@@ -139,3 +139,16 @@ test("裸词补全：输入域名前缀出幽灵文字（晨测反馈 #4）", as
     "https://example.com/b",
   );
 });
+
+test("补全候选行兜底：可见可点，点击回填（晨测二轮反馈 #4）", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  const address = page.getByTestId("browser-address");
+  await address.click();
+  await address.fill("example.co");
+  await expect(page.getByTestId("browser-address-completion-row")).toBeVisible();
+  await page.getByTestId("browser-address-completion-row").click();
+  await expect(page.getByTestId("browser-address")).toHaveValue(
+    "https://example.com/b",
+  );
+});

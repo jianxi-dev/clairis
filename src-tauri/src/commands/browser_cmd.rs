@@ -543,6 +543,18 @@ fn make_builder(
         if url.scheme() == "about" || url.scheme() == "blob" {
             return tauri::webview::NewWindowResponse::Deny;
         }
+        // 外部协议（mailto/tel 等）：统一交确认条流程（BR-11），不做页签路由
+        //（晨测二轮：mailto 经 linkroute 会建出无法加载的废页签）。
+        if url.scheme() != "http" && url.scheme() != "https" {
+            let _ = app_new_window.emit(
+                "browser://external",
+                serde_json::json!({
+                    "tabId": tab_new_window,
+                    "url": url.to_string(),
+                }),
+            );
+            return tauri::webview::NewWindowResponse::Deny;
+        }
         if !link_route_new_tab(&app_new_window) {
             if let Some(state) = registry().lock().unwrap().get(&tab_new_window) {
                 // setTimeout 包一层：Deny 返回前同步执行的跳转（navigate 与
@@ -719,8 +731,7 @@ fn make_builder(
     })
     .initialization_script(LINK_ROUTING_JS)
     .initialization_script(BRIDGE_JS)
-    .initialization_script(FIND_JS)
-    .initialization_script(CONTEXT_JS);
+    .initialization_script(FIND_JS);
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
     // 站点 UA 解析不到浏览器名就判「浏览器版本过低」。伪装 Safari 26 后真机
@@ -744,37 +755,6 @@ fn make_builder(
     builder
 }
 
-/// 右键元数据采集（BR-15，design D3）：capture 监听 contextmenu，取最近
-/// 链接/图片与选区文本（截断 2KB）+ 客户区坐标，经注入桥 'context' 上报，
-/// 随后 preventDefault 阻止系统菜单（真机权衡项：拼写/输入法菜单丢失，
-/// 不可接受则降级为仅空白区 preventDefault，见 design D3）。
-const CONTEXT_JS: &str = r#"(function(){
-  if (window.__biaoyueContextBound) return;
-  window.__biaoyueContextBound = true;
-  document.addEventListener('contextmenu', function(e) {
-    var link = null, img = null;
-    for (var n = e.target; n && n.nodeType === 1; n = n.parentElement) {
-      if (!link && n.tagName === 'A' && n.href) link = n.href;
-      if (!img && n.tagName === 'IMG') img = n.currentSrc || n.src || null;
-      if (link && img) break;
-    }
-    var sel = '';
-    try { sel = String(window.getSelection() || ''); } catch (err) { sel = ''; }
-    if (sel.length > 2048) sel = sel.slice(0, 2048);
-    if (window.__biaoyueBridge) {
-      window.__biaoyueBridge.post('context', {
-        linkUrl: link,
-        imgSrc: img,
-        selection: sel || null,
-        x: e.clientX,
-        y: e.clientY
-      });
-    }
-    e.preventDefault();
-  }, true);
-})();
-"#;
-
 /// 页内查找引擎（BR-14，design D2）：经初始化脚本注入，host 用 eval 下发指令
 /// （`__biaoyueFind.run(action, arg)`），结果经注入桥 'find' 类型回传。
 /// 高亮走 CSS Custom Highlight API（WKWebView Safari 17.2+ 支持）：零 DOM 变更，
@@ -784,129 +764,105 @@ const CONTEXT_JS: &str = r#"(function(){
 const FIND_JS: &str = r#"(function(){
   if (window.__biaoyueFind) return;
   var CAP = 500;
-  var BULK = 'biaoyue-find';
-  var ACTIVE = 'biaoyue-find-active';
-  var state = { query: '', ranges: [], total: 0, current: -1 };
+  var state = { query: '', marks: [], total: 0, current: -1 };
 
-  // ::highlight 样式必须在 guest 文档内定义——宿主 CSS 管不到子 webview
-  // （晨测取证：批四首版高亮不显示的根因）。颜色与宿主 token 同值硬编码。
-  function ensureStyle() {
-    if (document.getElementById('biaoyue-find-style')) return;
-    var st = document.createElement('style');
-    st.id = 'biaoyue-find-style';
-    st.textContent =
-      '::highlight(biaoyue-find){background-color:rgba(99,102,241,0.30);color:inherit}' +
-      '::highlight(biaoyue-find-active){background-color:#5c5fee;color:#ffffff}';
-    (document.head || document.documentElement).appendChild(st);
-  }
-  ensureStyle();
-
-  function post() {
-    if (window.__biaoyueBridge) {
-      window.__biaoyueBridge.post('find', {
-        action: 'result',
-        total: state.total,
-        current: state.current + 1
-      });
-    }
-  }
-
+  // mark 包裹引擎（2026-12-13 晨测二轮裁定）：CSS Custom Highlight API 在真机
+  // WKWebView 两轮均不可见，弃用降为备选记录；mark + 内联样式零依赖、必然可见。
+  // 清除 = 还原文本节点 + normalize，页面内容语义不变。
   function clearAll() {
-    if (window.CSS && CSS.highlights) {
-      CSS.highlights.delete(BULK);
-      CSS.highlights.delete(ACTIVE);
+    var parents = [];
+    for (var i = 0; i < state.marks.length; i++) {
+      var m = state.marks[i];
+      if (m.parentNode) {
+        parents.push(m.parentNode);
+        m.parentNode.replaceChild(document.createTextNode(m.textContent), m);
+      }
     }
-    state.query = '';
-    state.ranges = [];
+    for (var k = 0; k < parents.length; k++) {
+      try { parents[k].normalize(); } catch (e) {}
+    }
+    state.marks = [];
     state.total = 0;
     state.current = -1;
   }
 
-  function collect(query) {
-    var ranges = [];
-    if (!query || !document.body) return ranges;
-    var needle = query.toLowerCase();
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: function (node) {
-        var p = node.parentElement;
-        if (!p) return NodeFilter.FILTER_REJECT;
-        var tag = p.tagName;
-        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' ||
-            tag === 'TEXTAREA' || tag === 'IFRAME') return NodeFilter.FILTER_REJECT;
-        return node.nodeValue && node.nodeValue.trim()
-          ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-      }
-    });
-    var nodes = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode);
-    for (var i = 0; i < nodes.length; i++) {
-      var text = nodes[i].nodeValue;
-      var lower = text.toLowerCase();
-      var idx = lower.indexOf(needle);
-      while (idx !== -1) {
-        var r = document.createRange();
-        r.setStart(nodes[i], idx);
-        r.setEnd(nodes[i], idx + needle.length);
-        ranges.push(r);
-        idx = lower.indexOf(needle, idx + needle.length);
-      }
-    }
-    return ranges;
+  function wrap(node, start, end, cls) {
+    var range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    var mark = document.createElement('mark');
+    mark.className = cls;
+    mark.style.backgroundColor =
+      cls === 'biaoyue-find-active' ? '#5c5fee' : 'rgba(99,102,241,0.30)';
+    mark.style.color = cls === 'biaoyue-find-active' ? '#ffffff' : 'inherit';
+    try { range.surroundContents(mark); } catch (e) { return null; }
+    return mark;
   }
 
-  function applyHighlights() {
-    if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
-    CSS.highlights.delete(BULK);
-    CSS.highlights.delete(ACTIVE);
-    if (state.total === 0) return;
-    var bulk = state.ranges.slice(0, CAP);
-    var h = new Highlight();
-    for (var i = 0; i < bulk.length; i++) h.add(bulk[i]);
-    CSS.highlights.set(BULK, h);
-    if (state.current >= 0 && state.current < state.ranges.length) {
-      CSS.highlights.set(ACTIVE, new Highlight(state.ranges[state.current]));
-    }
-  }
-
-  function scrollToRange(range) {
+  function run(action, arg) {
     try {
-      var rect = range.getBoundingClientRect();
-      if (rect.top < 0 || rect.bottom > window.innerHeight) {
-        var node = range.startContainer;
-        var el = node.nodeType === 3 ? node.parentElement : node;
-        if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
-      }
-    } catch (e) { /* 滚动失败不影响查找 */ }
-  }
-
-  window.__biaoyueFind = {
-    run: function (action, arg) {
-      // try/finally：guest 侧异常也不吞结果回传（晨测取证纪律）。
-      try {
-        if (action === 'find') {
-          ensureStyle();
-          clearAll();
-          state.query = String(arg == null ? '' : arg);
-          if (state.query) {
-            state.ranges = collect(state.query);
-            state.total = state.ranges.length;
+      if (action === 'find') {
+        clearAll();
+        state.query = String(arg == null ? '' : arg);
+        if (!state.query || !document.body) return;
+        var needle = state.query.toLowerCase();
+        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+          acceptNode: function (node) {
+            var p = node.parentElement;
+            if (!p) return NodeFilter.FILTER_REJECT;
+            var tag = p.tagName;
+            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' ||
+                tag === 'TEXTAREA' || tag === 'IFRAME') return NodeFilter.FILTER_REJECT;
+            return node.nodeValue && node.nodeValue.toLowerCase().indexOf(needle) !== -1
+              ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
           }
-          applyHighlights();
-        } else if (action === 'goto') {
-          var n = Number(arg) - 1;
-          if (state.total > 0 && n >= 0 && n < state.ranges.length && n !== state.current) {
-            state.current = n;
-            applyHighlights();
-            scrollToRange(state.ranges[n]);
+        });
+        var nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        var total = 0, wrapped = 0;
+        for (var i = 0; i < nodes.length; i++) {
+          var lower = nodes[i].nodeValue.toLowerCase();
+          var hits = [];
+          var idx = lower.indexOf(needle);
+          while (idx !== -1) { hits.push(idx); idx = lower.indexOf(needle, idx + needle.length); }
+          total += hits.length;
+          // 从后往前包裹，前段偏移保持有效；unshift 保持文档序
+          for (var h = hits.length - 1; h >= 0 && wrapped < CAP; h--) {
+            var m = wrap(nodes[i], hits[h], hits[h] + needle.length, 'biaoyue-find');
+            if (m) { state.marks.unshift(m); wrapped++; }
           }
-        } else if (action === 'clear') {
-          clearAll();
         }
-      } finally {
-        post();
+        state.total = total;
+        state.current = -1;
+      } else if (action === 'goto') {
+        var n = Number(arg) - 1;
+        if (state.marks.length > 0 && n >= 0 && n < state.marks.length) {
+          if (state.current >= 0 && state.current < state.marks.length) {
+            state.marks[state.current].className = 'biaoyue-find';
+            state.marks[state.current].style.backgroundColor = 'rgba(99,102,241,0.30)';
+            state.marks[state.current].style.color = 'inherit';
+          }
+          state.current = n;
+          var el = state.marks[n];
+          el.className = 'biaoyue-find-active';
+          el.style.backgroundColor = '#5c5fee';
+          el.style.color = '#ffffff';
+          try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+        }
+      } else if (action === 'clear') {
+        clearAll();
+      }
+    } finally {
+      if (window.__biaoyueBridge) {
+        window.__biaoyueBridge.post('find', {
+          action: 'result',
+          total: state.total,
+          current: state.current + 1
+        });
       }
     }
-  };
+  }
+  window.__biaoyueFind = { run: run };
 })();
 "#;
 
