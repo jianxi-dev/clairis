@@ -278,9 +278,9 @@ describe("#2364 胶囊面板与按钮垂直居中", () => {
     try {
       btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
       vi.advanceTimersByTime(200);
-      // 相对按钮：图标右缘 72 - 按钮左 50 = 22；left = 22 + 1 - 6 = 17。
+      // 相对按钮：图标右缘 72 - 按钮左 50 = 22；left = 22 + 2 - 6 = 18。
       // top = 图标中线 213 - 按钮顶 200 - 3 = 10。
-      expect(caret.style.left).toBe("17px");
+      expect(caret.style.left).toBe("18px");
       expect(caret.style.top).toBe("10px");
     } finally {
       restorePrototypeOffset();
