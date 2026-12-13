@@ -75,6 +75,43 @@ try {
   /* 忽略 */
 }
 
+// 环境迁移（MIG-1..MIG-5）mock state：导出包 / 迁移快照均在内存，
+// 不碰真实文件系统；测试用 window.__biaoyue_migration_env__ 注入初始环境。
+var migrationState = {
+  // 环境 = 一份 config 快照（与 aiState.config 同形状），导出/恢复都作用在它上面。
+  env: null,
+  package: null,
+  exports: [],
+  snapshots: [],
+  seq: 0,
+};
+window.__biaoyue_migration_env__ = null;
+window.__biaoyue_migration_exports__ = [];
+window.__biaoyue_migration_snapshots__ = [];
+function migrationEnv() {
+  // 测试注入优先（window.__biaoyue_migration_env__）：非空时始终以注入为准，
+  // 使测试改环境后导出/快照读到的就是改后值。
+  var injected = window.__biaoyue_migration_env__;
+  if (injected && typeof injected === "object") {
+    migrationState.env = JSON.parse(JSON.stringify(injected));
+    return migrationState.env;
+  }
+  if (!migrationState.env) {
+    migrationState.env = aiState.config
+      ? JSON.parse(JSON.stringify(aiState.config))
+      : {};
+  }
+  return migrationState.env;
+}
+function migrationStamp() {
+  migrationState.seq += 1;
+  return (
+    new Date().toISOString().replace(/[:.]/g, "-") +
+    "-" +
+    String(migrationState.seq)
+  );
+}
+
 // ── 数据面（html-toolbar）mock state ─────────────────────────
 // 默认集合与 src-tauri/src/resources/html-toolbar.default.json 逐项一致；
 // 测试用 window.__biaoyue_surface_items__ 覆盖默认项，用
@@ -1015,10 +1052,6 @@ function mockInvoke(cmd, args) {
     var name = args.from.split("/").pop();
     return args.toDir.replace(/\/$/, "") + "/" + name;
   }
-  if (!aiState.config) {
-    aiState.config = JSON.parse(JSON.stringify(responses.load_config));
-    aiSnapshot();
-  }
   if (cmd === "patch_config" && args && args.patch) {
     aiSnapshot();
     aiState.config = mockDeepMerge(aiState.config, args.patch);
@@ -1037,6 +1070,10 @@ function mockInvoke(cmd, args) {
   }
   if (cmd === "load_config") {
     window.__mock_load_config_calls__ = (window.__mock_load_config_calls__ || 0) + 1;
+    if (!aiState.config) {
+      aiState.config = JSON.parse(JSON.stringify(responses.load_config));
+      aiSnapshot();
+    }
     var cfg = JSON.parse(JSON.stringify(aiState.config));
     // paneMode / paneScale 是测试启动档：window.__biaoyue_pane_mode__ /
     // window.__biaoyue_pane_scale__ 显式覆盖；未设则恒回落默认档，避免上一支
@@ -1066,6 +1103,83 @@ function mockInvoke(cmd, args) {
   }
   if (cmd === "delete_api_key" && args) {
     delete window.__biaoyue_keyring__[args.service + ":" + args.account];
+    return null;
+  }
+  if (cmd === "export_migration_package") {
+    // 导出 = 固化当前环境为一个迁移包（内存），返回可读的 zip 路径。
+    var name = "migration-" + migrationStamp() + ".zip";
+    migrationState.package = {
+      name: name,
+      env: JSON.parse(JSON.stringify(migrationEnv())),
+    };
+    migrationState.exports.push(name);
+    window.__biaoyue_migration_exports__ = migrationState.exports.slice();
+    return "/Users/test/exports/" + name;
+  }
+  if (cmd === "pick_migration_source" && args) {
+    if (args.kind !== "迁移导入") {
+      throw new Error("未知的迁移选取类型: " + args.kind);
+    }
+    if (!migrationState.package) return null;
+    return "/Users/test/exports/" + migrationState.package.name;
+  }
+  if (cmd === "preview_migration_import" && args) {
+    // 只读：把包内环境与当前环境比对，产出 added/overwritten/skipped。
+    var exported = migrationState.package
+      ? migrationState.package.env
+      : {};
+    var current = migrationEnv();
+    var diff = { added: [], overwritten: [], skipped: [] };
+    Object.keys(exported).forEach(function (key) {
+      if (!Object.prototype.hasOwnProperty.call(current, key)) {
+        diff.added.push(key);
+      } else if (JSON.stringify(current[key]) !== JSON.stringify(exported[key])) {
+        diff.overwritten.push(key);
+      } else {
+        diff.skipped.push(key);
+      }
+    });
+    return diff;
+  }
+  if (cmd === "import_migration_package" && args) {
+    // 落盘：先拍迁移快照（MIG-3 事务快照语义），再用包内环境覆盖当前环境。
+    var snapName = "migration-" + migrationStamp();
+    migrationState.snapshots.push({
+      name: snapName,
+      createdAt: new Date().toISOString(),
+      reason: "before-import",
+      env: JSON.parse(JSON.stringify(migrationEnv())),
+    });
+    migrationState.env = migrationState.package
+      ? JSON.parse(JSON.stringify(migrationState.package.env))
+      : migrationEnv();
+    window.__biaoyue_migration_env__ = migrationState.env;
+    return { added: [], overwritten: [], skipped: [], warnings: [] };
+  }
+  if (cmd === "list_migration_snapshots") {
+    var infos = migrationState.snapshots.map(function (s) {
+      return { name: s.name, createdAt: s.createdAt, reason: s.reason };
+    });
+    window.__biaoyue_migration_snapshots__ = infos;
+    return infos;
+  }
+  if (cmd === "restore_migration_snapshot" && args && args.name) {
+    var hit = null;
+    for (var i = 0; i < migrationState.snapshots.length; i++) {
+      if (migrationState.snapshots[i].name === args.name) {
+        hit = migrationState.snapshots[i];
+        break;
+      }
+    }
+    if (!hit) throw new Error("迁移快照不存在: " + args.name);
+    migrationState.snapshots.push({
+      name: "migration-" + migrationStamp(),
+      createdAt: new Date().toISOString(),
+      reason: "pre-restore",
+      env: JSON.parse(JSON.stringify(migrationEnv())),
+    });
+    migrationState.env = JSON.parse(JSON.stringify(hit.env));
+    window.__biaoyue_migration_env__ = migrationState.env;
     return null;
   }
   if (cmd === "list_config_snapshots")

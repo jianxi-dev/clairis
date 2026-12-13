@@ -86,6 +86,12 @@ interface MigrationDiff {
   skipped: string[];
 }
 
+interface MigrationSnapshotInfo {
+  name: string;
+  createdAt: string;
+  reason: string | null;
+}
+
 interface ExtensionPackage {
   id: string;
   name: string;
@@ -135,6 +141,15 @@ function contributionSummary(pkg: ExtensionPackage): string {
 
 function notifyExtensionsChanged(): void {
   if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("extensions-changed"));
+}
+
+// 迁移导入 / 回退落盘后：配置（user/settings.json）、数据面（user/*.json 覆盖）
+// 与扩展（extensions/）都可能变，三者各自走既有事件通道热应用，无需重启。
+function notifyMigrationApplied(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("config-changed"));
+  window.dispatchEvent(new CustomEvent("surfaces-changed"));
   window.dispatchEvent(new CustomEvent("extensions-changed"));
 }
 
@@ -962,6 +977,16 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const [migrationBusy, setMigrationBusy] = useState(false);
   const [migrationNotice, setMigrationNotice] = useState("");
 
+  const [migrationSnapshots, setMigrationSnapshots] = useState<
+    MigrationSnapshotInfo[]
+  >([]);
+  const [migrationSnapshotsLoading, setMigrationSnapshotsLoading] =
+    useState(false);
+  const [pendingMigrationRestore, setPendingMigrationRestore] = useState<
+    string | null
+  >(null);
+  const [migrationRestoreNotice, setMigrationRestoreNotice] = useState("");
+
   const [systemDark, setSystemDark] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -1040,6 +1065,25 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       })
       .finally(() => {
         if (!cancelled) setSnapshotsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, tauriEnv]);
+
+  // 迁移快照（MIG-3，`migration-*` 命名空间）与既有 `settings-*.json` 分列加载。
+  useEffect(() => {
+    if (active !== "data" || !tauriEnv) return;
+    let cancelled = false;
+    invoke<MigrationSnapshotInfo[]>("list_migration_snapshots")
+      .then((list) => {
+        if (!cancelled) setMigrationSnapshots([...list].reverse());
+      })
+      .catch(() => {
+        if (!cancelled) setMigrationSnapshots([]);
+      })
+      .finally(() => {
+        if (!cancelled) setMigrationSnapshotsLoading(false);
       });
     return () => {
       cancelled = true;
@@ -1645,13 +1689,60 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       setMigrationPath(null);
       setMigrationDiff(null);
       setMigrationNotice("已导入环境。");
-      reloadAppConfig();
-      notifyExtensionsChanged();
+      notifyMigrationApplied();
+      await refreshMigrationSnapshots();
     } catch {
       setMigrationNotice("导入失败，请重试。");
     } finally {
       setMigrationBusy(false);
     }
+  };
+
+  const exportMigration = async () => {
+    if (!tauriEnv) return;
+    setMigrationBusy(true);
+    try {
+      const out = await invoke<string>("export_migration_package");
+      setMigrationNotice(`已导出环境：${out}`);
+    } catch {
+      setMigrationNotice("导出失败，请重试。");
+    } finally {
+      setMigrationBusy(false);
+    }
+  };
+
+  const refreshMigrationSnapshots = async () => {
+    if (!tauriEnv) return;
+    try {
+      const list = await invoke<MigrationSnapshotInfo[]>(
+        "list_migration_snapshots",
+      );
+      setMigrationSnapshots([...list].reverse());
+    } catch {
+      setMigrationSnapshots([]);
+    }
+  };
+
+  const confirmMigrationRestore = async () => {
+    const name = pendingMigrationRestore;
+    if (!name) return;
+    setPendingMigrationRestore(null);
+    setMigrationBusy(true);
+    try {
+      await invoke("restore_migration_snapshot", { name });
+      setMigrationRestoreNotice("已恢复到所选迁移快照。");
+      notifyMigrationApplied();
+      await refreshMigrationSnapshots();
+    } catch {
+      setMigrationRestoreNotice("恢复失败，请重试。");
+    } finally {
+      setMigrationBusy(false);
+    }
+  };
+
+  const cancelMigrationRestore = () => {
+    setPendingMigrationRestore(null);
+    setMigrationRestoreNotice("");
   };
 
   return (
@@ -3214,10 +3305,19 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                 高级
               </h2>
               <p className="mb-3 text-xs text-[var(--app-text-3)]">
-                导入环境迁移包：先预览新增 / 覆盖 /
+                导出把用户环境打成单个迁移包；导入先预览新增 / 覆盖 /
                 跳过，确认后才落盘；同名扩展会先备份。
               </p>
               <div className="mb-4 flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="migration-export"
+                  onClick={() => void exportMigration()}
+                  disabled={!tauriEnv || migrationBusy}
+                  className="rounded border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  导出环境…
+                </button>
                 <button
                   type="button"
                   data-testid="migration-import-pick"
@@ -3384,6 +3484,94 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
               {restoreNotice && (
                 <p className="mt-2 text-xs text-[var(--app-accent)]">
                   {restoreNotice}
+                </p>
+              )}
+              <h2 className="mb-1 mt-6 text-sm font-medium text-[var(--app-text-strong)]">
+                迁移快照
+              </h2>
+              <p className="mb-2 text-xs text-[var(--app-text-3)]">
+                导入 / 回退前的全环境事务快照（user、extensions、snippets、
+                templates、theme），与上方配置快照分列；恢复前会再拍一份。
+              </p>
+              {migrationSnapshotsLoading ? (
+                <p className="text-sm text-[var(--app-text-3)]">读取中…</p>
+              ) : migrationSnapshots.length === 0 ? (
+                <p
+                  className="text-sm text-[var(--app-text-3)]"
+                  data-testid="migration-snapshot-empty"
+                >
+                  暂无迁移快照
+                </p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {migrationSnapshots.map((snap) => (
+                    <li
+                      key={snap.name}
+                      data-testid="migration-snapshot-item"
+                      data-snapshot-name={snap.name}
+                    >
+                      <div className="flex items-center justify-between gap-2 rounded border border-[var(--app-border)] px-3 py-2">
+                        <span className="min-w-0">
+                          <span
+                            className="block truncate text-sm text-[var(--app-text)]"
+                            title={snap.name}
+                          >
+                            {snap.name}
+                          </span>
+                          <span className="block text-xs text-[var(--app-text-3)]">
+                            {snap.createdAt}
+                            {snap.reason ? ` · ${snap.reason}` : ""}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="migration-snapshot-restore"
+                          onClick={() => {
+                            setPendingMigrationRestore(snap.name);
+                            setMigrationRestoreNotice("");
+                          }}
+                          className="shrink-0 rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                        >
+                          恢复到该快照
+                        </button>
+                      </div>
+                      {pendingMigrationRestore === snap.name && (
+                        <div
+                          data-testid="migration-snapshot-confirm"
+                          className="mt-1 flex items-center gap-2 rounded border border-[var(--app-accent)] bg-[var(--app-accent-soft)] px-3 py-2"
+                        >
+                          <span className="text-xs text-[var(--app-text)]">
+                            确认恢复到此快照？当前环境会先自动留存。
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="migration-snapshot-confirm-ok"
+                            onClick={() => void confirmMigrationRestore()}
+                            disabled={migrationBusy}
+                            className="rounded border border-[var(--app-accent)] px-2 py-1 text-xs text-[var(--app-accent)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            确认恢复
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="migration-snapshot-cancel"
+                            onClick={cancelMigrationRestore}
+                            className="rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {migrationRestoreNotice && (
+                <p
+                  className="mt-2 text-xs text-[var(--app-accent)]"
+                  data-testid="migration-snapshot-notice"
+                >
+                  {migrationRestoreNotice}
                 </p>
               )}
             </section>
