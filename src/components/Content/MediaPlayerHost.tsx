@@ -7,6 +7,12 @@ import {
 } from "./mediaPlayerState";
 import { useEditorStore } from "../../stores/editorStore";
 import VideoPlayer from "./VideoPlayer";
+import { EditorView } from "@codemirror/view";
+import {
+  buildResizeHandles,
+  RESIZE_HANDLE_TITLE,
+} from "../../editors/decorations/resizeHandles";
+import { applyImageSize, clampWidth } from "../../editors/decorations/image";
 
 interface Rect {
   left: number;
@@ -104,6 +110,7 @@ export default function MediaPlayerHost() {
           key={mediaKey(source)}
           source={source}
           visible={state.visibility[mediaKey(source)] === true}
+          handleVisible={state.handleVisible[mediaKey(source)] === true}
         />
       ))}
     </>
@@ -114,9 +121,11 @@ export default function MediaPlayerHost() {
 function PaneMediaPlayer({
   source,
   visible,
+  handleVisible,
 }: {
   source: MediaSource;
   visible: boolean;
+  handleVisible: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mediaDark = useEditorStore(
@@ -257,6 +266,106 @@ function PaneMediaPlayer({
           mediaPlayer.setCurrentTime(mediaKey(source), time)
         }
       />
+      {handleVisible && slotKey ? (
+        <MediaResizeHandleLayer paneId={paneId} slotKey={slotKey} />
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * 编辑态视频块的缩放手柄层（#2456）。
+ *
+ * 画在覆盖层内（`[data-media-pane]` 内，z-index 40 之上），避免被播放器画面
+ * 压住——这是「把手在真机上不可见」的根因。几何与图片 / 预览态共用
+ * `buildResizeHandles`（同一份 8 向定义）。
+ *
+ * 拖拽只改宽度（与编辑态 `MediaWidget.beginResize` 同口径）：预览改槽宽，
+ * 松手写回 `{width=…}`。写回经 `applyImageSize` 派发到该占位所属的视图。
+ */
+function MediaResizeHandleLayer({
+  paneId,
+  slotKey,
+}: {
+  paneId: string | null;
+  slotKey: string;
+}) {
+  const layerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    const handles = buildResizeHandles();
+    for (const { el } of handles) layer.appendChild(el);
+
+    const readSlot = (): HTMLElement | null =>
+      document.querySelector<HTMLElement>(
+        `[data-media-slot="${CSS.escape(paneId ?? "")}"][data-media-from="${CSS.escape(slotKey)}"]`,
+      );
+
+    const onMouseDown = (event: MouseEvent): void => {
+      if (event.button !== 0) return;
+      const handleEl = (event.target as Element | null)?.closest(
+        "[data-handle]",
+      ) as HTMLElement | null;
+      if (!handleEl) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const spec = handles.find((h) => h.el === handleEl)?.spec;
+      if (!spec) return;
+      const slot = readSlot();
+      if (!slot) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startW = slot.getBoundingClientRect().width;
+      const startH = slot.getBoundingClientRect().height;
+      if (startW <= 0) return;
+      const ratio = startH > 0 ? startW / startH : 16 / 9;
+      const widthAt = (dx: number, dy: number): number =>
+        spec.width
+          ? clampWidth(startW + spec.signX * dx)
+          : clampWidth(startH > 0 ? (startH + spec.signY * dy) * ratio : startW);
+      const originalWidth = slot.style.width;
+
+      const onMove = (move: MouseEvent): void => {
+        const width = widthAt(move.clientX - startX, move.clientY - startY);
+        slot.style.width = `${Math.round(width)}px`;
+      };
+      const onUp = (up: MouseEvent): void => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        const dx = up.clientX - startX;
+        const dy = up.clientY - startY;
+        slot.style.width = originalWidth;
+        if (Math.hypot(dx, dy) < 3) return;
+        const width = widthAt(dx, dy);
+        const view = EditorView.findFromDOM(slot);
+        if (!view) return;
+        const liveFrom = Number(slot.dataset.mediaFrom);
+        applyImageSize(
+          view,
+          Number.isFinite(liveFrom) ? liveFrom : 0,
+          Math.round(width),
+          null,
+        );
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    };
+
+    layer.addEventListener("mousedown", onMouseDown);
+    return () => {
+      layer.removeEventListener("mousedown", onMouseDown);
+      layer.replaceChildren();
+    };
+  }, [paneId, slotKey]);
+
+  return (
+    <div
+      ref={layerRef}
+      className="cm-media-resize-layer"
+      data-media-resize-layer={slotKey}
+      aria-label={RESIZE_HANDLE_TITLE}
+    />
   );
 }

@@ -369,16 +369,21 @@ test("编辑态视频块：2/3 宽居中、可播放、拖把手调宽、块手�
     })
     .toBeGreaterThanOrEqual(1);
 
-  // 点击容器选中 → 8 个缩放把手。
+  // 点击容器选中 → 8 个缩放把手。把手画在播放器覆盖层内（z-index 40 之上），
+  // 不在 widget 里（#2456：留在 widget 会被画面压住）。
   await container.click();
-  const handles = container.locator(".cm-image-handle");
+  const handles = page.locator(
+    '[data-media-pane] .cm-media-resize-layer .cm-image-handle',
+  );
   await expect(handles).toHaveCount(8);
 
   // 拖 e 把手改宽。
   const widthBefore = await container.evaluate(
     (el) => el.getBoundingClientRect().width,
   );
-  const eHandle = container.locator('.cm-image-handle[data-handle="e"]');
+  const eHandle = page.locator(
+    '[data-media-pane] .cm-media-resize-layer .cm-image-handle[data-handle="e"]',
+  );
   const handleBox = await eHandle.boundingBox();
   expect(handleBox).not.toBeNull();
   await page.mouse.move(
@@ -406,7 +411,7 @@ test("编辑态视频块：2/3 宽居中、可播放、拖把手调宽、块手�
     lineBox.x + lineBox.width - 10,
     lineBox.y + lineBox.height / 2,
   );
-  await expect(container.locator(".cm-image-handle")).toHaveCount(0);
+  await expect(handles).toHaveCount(0);
 
   // 块手柄图标为 VideoOutlined + 六点拖拽（A-8.1）。
   const contentBox = await page.evaluate(() => {

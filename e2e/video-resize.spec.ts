@@ -91,7 +91,10 @@ async function dragEditHandle(page: Page, dx: number): Promise<void> {
   const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
   await expect(widget).toHaveCount(1);
   await widget.click();
-  const handle = widget.locator('.cm-image-handle[data-handle="e"]');
+  // 把手画在播放器覆盖层内（z-index 40 之上），不在 widget 里（#2456）。
+  const handle = page.locator(
+    '[data-media-pane] .cm-media-resize-layer .cm-image-handle[data-handle="e"]',
+  );
   await expect(handle).toHaveCount(1);
   const box = (await handle.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -114,6 +117,41 @@ async function dragPreviewHandle(page: Page, dx: number): Promise<void> {
   });
   await page.mouse.up();
 }
+
+test("[#2456] 编辑态手柄画在覆盖层之上（可见可命中）", async ({ page }) => {
+  await boot(page);
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n", "edit", "edit-visible");
+
+  const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
+  await expect(widget).toHaveCount(1);
+  await widget.click();
+
+  const layer = page.locator("[data-media-pane] .cm-media-resize-layer");
+  await expect(layer).toHaveCount(1);
+  await expect(layer.locator(".cm-image-handle")).toHaveCount(8);
+
+  // 覆盖层 z-index 40 画在正文流之上；把手层 41 压住它，elementFromPoint 命中把手。
+  const probe = await page.evaluate(() => {
+    const overlay = document.querySelector("[data-media-pane]") as HTMLElement;
+    const e = document.querySelector(
+      '.cm-media-resize-layer .cm-image-handle[data-handle="e"]',
+    ) as HTMLElement;
+    const r = e.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return {
+      overlayZ: Number(getComputedStyle(overlay).zIndex),
+      layerZ: Number(getComputedStyle(e.parentElement!).zIndex),
+      hitIsHandle: !!hit?.closest(".cm-image-handle"),
+    };
+  });
+  expect(probe.overlayZ).toBe(40);
+  expect(probe.layerZ).toBeGreaterThan(probe.overlayZ);
+  expect(probe.hitIsHandle).toBe(true);
+  await page.screenshot({
+    path: `${OUT}/edit-selected-handles.png`,
+    fullPage: true,
+  });
+});
 
 test("[#2456] 编辑态拖拽视频宽度手柄写回 {width=…}，一步撤销回原状", async ({
   page,
@@ -139,6 +177,33 @@ test("[#2456] 编辑态拖拽视频宽度手柄写回 {width=…}，一步撤销
   await expect.poll(() => content(page)).not.toContain("{width=");
   await page.keyboard.press("Meta+Shift+z");
   await expect.poll(() => content(page)).toContain("{width=");
+});
+
+test("[#2456] 取消选中后把手消失，播放控件仍可点", async ({ page }) => {
+  await boot(page);
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n\n正文\n", "edit", "edit-deselect");
+
+  const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
+  await widget.click();
+  const layer = page.locator("[data-media-pane] .cm-media-resize-layer");
+  await expect(layer).toHaveCount(1);
+
+  // 点正文空白取消选中 → 把手层消失。
+  await page.mouse.click(600, 700);
+  await expect(layer).toHaveCount(0);
+
+  // 播放控件仍可点（把手层不拦截画面；控制条在覆盖层内）。
+  const play = page.locator(
+    "[data-media-pane] .art-control-playAndPause",
+  );
+  await expect(play).toHaveCount(1);
+  const box = await play.boundingBox();
+  expect(box).not.toBeNull();
+  await play.click();
+  await page.screenshot({
+    path: `${OUT}/edit-deselected.png`,
+    fullPage: true,
+  });
 });
 
 test("[#2456] 预览态拖拽同一视频写回 {width=…}，重开文档宽度保持", async ({
