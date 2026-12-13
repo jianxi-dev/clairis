@@ -87,6 +87,7 @@ interface ExtensionPackage {
   description: string;
   source: "builtin" | "ai" | "user";
   verifiedSource: "builtin" | "ai" | "user";
+  execution: string;
   kind: "config" | "registry" | "skill";
   permissions: string[];
   minAppVersion: string;
