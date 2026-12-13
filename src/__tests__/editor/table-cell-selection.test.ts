@@ -21,6 +21,11 @@ import {
   getCellSelection,
   setCellSelection,
 } from "../../editors/decorations/cell-selection";
+import {
+  liveTableWidget,
+  parseClipboardTsv,
+  toClipboardTsv,
+} from "../../editors/decorations/table";
 
 const DOC = [
   "Intro paragraph.",
@@ -348,4 +353,149 @@ describe("表格多行多列选区（#2367）", () => {
     if (!del) throw new Error("delete entry not mounted");
     del.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   }
+});
+
+/**
+ * 票 #2367 批量操作：TSV 解析 / 序列化往返，与选区批量复制 / 粘贴 / 清空。
+ */
+describe("表格选区批量操作（#2367）", () => {
+  let parent: HTMLElement;
+  let view: EditorView;
+
+  beforeEach(() => {
+    installPolyfills();
+    resetDecorationGuards();
+    parent = document.createElement("div");
+    document.body.appendChild(parent);
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: [
+          "前段。",
+          "",
+          "| A | B | C |",
+          "| --- | --- | --- |",
+          "| 1 | 2 | 3 |",
+          "| 4 | 5 | 6 |",
+          "| 7 | 8 | 9 |",
+          "",
+          "后段。",
+        ].join("\n"),
+        extensions: [markdown(), editorDecorations()],
+      }),
+    });
+    view.requestMeasure();
+  });
+
+  afterEach(() => {
+    view.destroy();
+    parent.remove();
+    resetDecorationGuards();
+  });
+
+  function cell(row: number, col: number): HTMLElement {
+    const el = view.dom.querySelector<HTMLElement>(
+      `.cm-table [data-row="${row}"][data-col="${col}"]`,
+    );
+    if (!el) throw new Error(`cell ${row}:${col} not found`);
+    return el;
+  }
+
+  function mousedown(el: HTMLElement, shiftKey = false): void {
+    el.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        shiftKey,
+      }),
+    );
+  }
+
+  function docMouseup(): void {
+    document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  }
+
+  function selectRange(r0: number, c0: number, r1: number, c1: number): void {
+    mousedown(cell(r0, c0));
+    docMouseup();
+    mousedown(cell(r1, c1), true);
+  }
+
+  function widget(): {
+    copySelectionFor: (v: EditorView) => boolean;
+    cutSelectionFor: (v: EditorView) => boolean;
+    clearSelectionFor: (v: EditorView) => boolean;
+    pasteTextIntoSelectionFor: (v: EditorView, text: string) => boolean;
+    selectionGridFor: (v: EditorView) => string[][] | null;
+  } {
+    const w = liveTableWidget(view);
+    if (!w) throw new Error("table widget not registered");
+    return w;
+  }
+
+  it("TSV 往返：网格序列化后解析回同形", () => {
+    const grid = [
+      ["a", "b"],
+      ["c", "d"],
+    ];
+    expect(parseClipboardTsv(toClipboardTsv(grid))).toEqual(grid);
+  });
+
+  it("TSV 解析：含引号 / 制表符 / 换行的字段原样还原", () => {
+    const text = '"a\tb"\t"c\nd"\n"say ""hi"""';
+    expect(parseClipboardTsv(text)).toEqual([
+      ["a\tb", "c\nd"],
+      ['say "hi"'],
+    ]);
+  });
+
+  it("TSV 解析：无制表符的多行文本视为单值", () => {
+    expect(parseClipboardTsv("hello\nworld\n")).toEqual([["hello\nworld"]]);
+  });
+
+  it("复制：选区网格读出为 TSV", () => {
+    selectRange(0, 0, 1, 1);
+    const grid = widget().selectionGridFor(view);
+    expect(grid).toEqual([
+      ["1", "2"],
+      ["4", "5"],
+    ]);
+    expect(toClipboardTsv(grid!)).toBe("1\t2\n4\t5");
+  });
+
+  it("粘贴：单值填满多格选区", () => {
+    selectRange(0, 0, 1, 1);
+    const ok = widget().pasteTextIntoSelectionFor(view, "X");
+    expect(ok).toBe(true);
+    const after = view.state.doc.toString();
+    expect(after).toContain("| X | X | 3 |");
+    expect(after).toContain("| X | X | 6 |");
+    expect(after).toContain("| A | B | C |");
+    expect(after).toContain("| 7 | 8 | 9 |");
+  });
+
+  it("粘贴：网格从选区左上角写入", () => {
+    selectRange(1, 1, 2, 2);
+    const ok = widget().pasteTextIntoSelectionFor(view, "a\tb\nc\td");
+    expect(ok).toBe(true);
+    const after = view.state.doc.toString();
+    expect(after).toContain("| 4 | a | b |");
+    expect(after).toContain("| 7 | c | d |");
+    expect(after).toContain("| 1 | 2 | 3 |");
+    expect(after).toContain("| A | B | C |");
+  });
+
+  it("清空：部分选区单元格清空，其余字节不变", () => {
+    const before = view.state.doc.toString();
+    selectRange(0, 0, 1, 1);
+    const ok = widget().clearSelectionFor(view);
+    expect(ok).toBe(true);
+    const after = view.state.doc.toString();
+    expect(after).toContain("|  |  | 3 |");
+    expect(after).toContain("|  |  | 6 |");
+    expect(after).toContain("| 7 | 8 | 9 |");
+    expect(after).toContain("前段。");
+    expect(after).toContain("后段。");
+    expect(before).not.toBe(after);
+  });
 });

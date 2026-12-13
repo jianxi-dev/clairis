@@ -66,6 +66,13 @@ async function selectedCells(page: Page): Promise<Locator[]> {
   return page.locator(".cm-table .cm-table-cell-selected").all();
 }
 
+async function focusEditor(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    document.querySelector(".cm-content")?.focus();
+  });
+  await page.waitForTimeout(100);
+}
+
 test("shift 区间：两格为对角，高亮格数 = 矩形面积", async ({ page }) => {
   await openTableDoc(page, DOC);
   const table = page.locator("table.cm-table").first();
@@ -137,6 +144,160 @@ test("整行选区删除：目标行消失，其余字节不变", async ({ page 
   expect(after).toContain("前段。");
   expect(after).toContain("后段。");
   expect(before).not.toBe(after);
+});
+
+test("选区复制：剪贴板为单元格 TSV，选区保留", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openTableDoc(page, DOC);
+  await expect(page.locator("table.cm-table").first()).toBeVisible();
+
+  const a = cell(page, 0, 0);
+  const b = cell(page, 1, 1);
+  await a.click();
+  await page.keyboard.down("Shift");
+  await b.click();
+  await page.keyboard.up("Shift");
+  await page.waitForTimeout(300);
+
+  await focusEditor(page);
+  await page.keyboard.press("Control+C");
+  await page.waitForTimeout(200);
+
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clip).toBe("1\t2\n4\t5");
+  // 复制后选区仍在。
+  expect(await selectedCells(page)).toHaveLength(4);
+});
+
+test("单值粘贴：填满多格选区", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openTableDoc(page, DOC);
+  await expect(page.locator("table.cm-table").first()).toBeVisible();
+
+  const a = cell(page, 0, 0);
+  const b = cell(page, 1, 1);
+  await a.click();
+  await page.keyboard.down("Shift");
+  await b.click();
+  await page.keyboard.up("Shift");
+  await page.waitForTimeout(300);
+
+  // 直接把文本放进剪贴板（绕过单元格复制路径），模拟从外部粘贴单值。
+  await page.evaluate(() => navigator.clipboard.writeText("Z"));
+  await page.waitForTimeout(100);
+  await focusEditor(page);
+  await page.keyboard.press("Control+V");
+  await page.waitForTimeout(300);
+
+  const after = await readSource(page);
+  expect(after).toContain("| Z | Z | 3 |");
+  expect(after).toContain("| Z | Z | 6 |");
+  expect(after).toContain("| A | B | C |");
+  expect(after).toContain("| 7 | 8 | 9 |");
+});
+
+test("网格粘贴：从选区左上角写入，表格按需扩列", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openTableDoc(page, DOC);
+  await expect(page.locator("table.cm-table").first()).toBeVisible();
+
+  const a = cell(page, 1, 1);
+  const b = cell(page, 2, 2);
+  await a.click();
+  await page.keyboard.down("Shift");
+  await b.click();
+  await page.keyboard.up("Shift");
+  await page.waitForTimeout(300);
+
+  await page.evaluate(() => navigator.clipboard.writeText("a\tb\nc\td"));
+  await page.waitForTimeout(100);
+  await focusEditor(page);
+  await page.keyboard.press("Control+V");
+  await page.waitForTimeout(300);
+
+  const after = await readSource(page);
+  expect(after).toContain("| 4 | a | b |");
+  expect(after).toContain("| 7 | c | d |");
+  expect(after).toContain("| 1 | 2 | 3 |");
+  expect(after).toContain("| A | B | C |");
+});
+
+test("剪切：复制并清空选区单元格", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openTableDoc(page, DOC);
+  await expect(page.locator("table.cm-table").first()).toBeVisible();
+
+  const a = cell(page, 0, 0);
+  const b = cell(page, 1, 1);
+  await a.click();
+  await page.keyboard.down("Shift");
+  await b.click();
+  await page.keyboard.up("Shift");
+  await page.waitForTimeout(300);
+
+  await focusEditor(page);
+  await page.keyboard.press("Control+X");
+  await page.waitForTimeout(300);
+
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clip).toBe("1\t2\n4\t5");
+  const after = await readSource(page);
+  expect(after).toContain("|  |  | 3 |");
+  expect(after).toContain("|  |  | 6 |");
+  expect(after).toContain("| 7 | 8 | 9 |");
+});
+
+test("删除键：清空选区单元格，其余字节不变", async ({ page }) => {
+  await openTableDoc(page, DOC);
+  await expect(page.locator("table.cm-table").first()).toBeVisible();
+
+  const before = await readSource(page);
+  const a = cell(page, 0, 0);
+  const b = cell(page, 1, 1);
+  await a.click();
+  await page.keyboard.down("Shift");
+  await b.click();
+  await page.keyboard.up("Shift");
+  await page.waitForTimeout(300);
+
+  await focusEditor(page);
+  await page.keyboard.press("Delete");
+  await page.waitForTimeout(300);
+
+  const after = await readSource(page);
+  expect(after).toContain("|  |  | 3 |");
+  expect(after).toContain("|  |  | 6 |");
+  expect(after).toContain("| 7 | 8 | 9 |");
+  expect(after).toContain("前段。");
+  expect(after).toContain("后段。");
+  expect(before).not.toBe(after);
+});
+
+test("撤销：批量粘贴一次撤销还原", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openTableDoc(page, DOC);
+  await expect(page.locator("table.cm-table").first()).toBeVisible();
+
+  const before = await readSource(page);
+  const a = cell(page, 0, 0);
+  const b = cell(page, 1, 1);
+  await a.click();
+  await page.keyboard.down("Shift");
+  await b.click();
+  await page.keyboard.up("Shift");
+  await page.waitForTimeout(300);
+
+  await page.evaluate(() => navigator.clipboard.writeText("Q"));
+  await page.waitForTimeout(100);
+  await focusEditor(page);
+  await page.keyboard.press("Control+V");
+  await page.waitForTimeout(300);
+  expect(await readSource(page)).toContain("| Q | Q | 3 |");
+
+  await focusEditor(page);
+  await page.keyboard.press("Control+Z");
+  await page.waitForTimeout(300);
+  expect(await readSource(page)).toBe(before);
 });
 
 test("整列选区删除：目标列消失，其余字节不变", async ({ page }) => {
