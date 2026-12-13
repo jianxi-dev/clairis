@@ -2871,6 +2871,20 @@ html[data-tab-drag="true"] body * {
   box-shadow: inset 0 2px 0 var(--app-accent);
 }
 
+/* 整行 / 整列选区（#2367 quiet 式）：与单元格矩形区分——整行加左指示条，
+   整列加上指示条，背景比矩形更淡，避免与「单元格范围”混淆。 */
+.cm-table td.cm-table-row-selected,
+.cm-table th.cm-table-row-selected {
+  background: color-mix(in srgb, var(--app-accent) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--app-accent);
+}
+
+.cm-table td.cm-table-col-selected,
+.cm-table th.cm-table-col-selected {
+  background: color-mix(in srgb, var(--app-accent) 14%, transparent);
+  box-shadow: inset 0 3px 0 var(--app-accent);
+}
+
 /* 单元格内下划线与文字留出空隙（与正文编辑端一致，#2366 同步下移）。 */
 .cm-table-cell-text u,
 .cm-table-cell-input u {

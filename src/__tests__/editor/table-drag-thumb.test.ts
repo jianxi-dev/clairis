@@ -118,12 +118,31 @@ describe("bar drag thumbnail overlay (#2289)", () => {
     );
   }
 
+  /**
+   * 先单击选中某列（#2367 后，未选中条上拖动 = 扩选，选中条上拖动 = 移动）。
+   * 移动缩略图用例必须先选中，否则起手是扩选模式，不创建缩略图。
+   */
+  function selectColumnFirst(index: number): void {
+    const bar = colBar(index);
+    bar.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 100,
+        clientY: 50,
+        pointerId: 1,
+      }),
+    );
+    pointer("pointerup", 100, 50);
+  }
+
   function nextFrame(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 40));
   }
 
   it("激活时创建、移动时跟随、松手后移除", async () => {
     await nextFrame();
+    selectColumnFirst(0);
     const bar = colBar(0);
     bar.dispatchEvent(
       new PointerEvent("pointerdown", {
@@ -154,6 +173,7 @@ describe("bar drag thumbnail overlay (#2289)", () => {
 
   it("未过阈值不创建缩略图", async () => {
     await nextFrame();
+    selectColumnFirst(0);
     const bar = colBar(0);
     bar.dispatchEvent(
       new PointerEvent("pointerdown", {
@@ -171,6 +191,7 @@ describe("bar drag thumbnail overlay (#2289)", () => {
 
   it("Escape 取消时也移除缩略图", async () => {
     await nextFrame();
+    selectColumnFirst(0);
     const bar = colBar(0);
     bar.dispatchEvent(
       new PointerEvent("pointerdown", {

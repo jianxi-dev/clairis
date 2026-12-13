@@ -20,6 +20,7 @@ import {
   cellSelectionCount,
   getCellSelection,
   setCellSelection,
+  type CellSelection,
 } from "../../editors/decorations/cell-selection";
 import {
   liveTableWidget,
@@ -497,5 +498,103 @@ describe("表格选区批量操作（#2367）", () => {
     expect(after).toContain("前段。");
     expect(after).toContain("后段。");
     expect(before).not.toBe(after);
+  });
+});
+
+describe("剪贴板 TSV 解析 / 序列化（#2367 quiet 式）", () => {
+  it("普通网格：制表符分列、换行分 row", () => {
+    expect(parseClipboardTsv("a\tb\nc\td")).toEqual([
+      ["a", "b"],
+      ["c", "d"],
+    ]);
+  });
+
+  it("引号字段：内嵌制表符 / 换行 / 双引号还原", () => {
+    expect(parseClipboardTsv('"a\tb"\t"c\nd"\t"say ""hi"""')).toEqual([
+      ["a\tb", "c\nd", 'say "hi"'],
+    ]);
+  });
+
+  it("尾换行产生的多余空行被丢弃", () => {
+    expect(parseClipboardTsv("a\tb\n")).toEqual([["a", "b"]]);
+    expect(parseClipboardTsv("a\tb\n\n\n")).toEqual([["a", "b"]]);
+  });
+
+  it("行尾空字段保留（列数由制表符决定）", () => {
+    expect(parseClipboardTsv("a\t\n\tb")).toEqual([
+      ["a", ""],
+      ["", "b"],
+    ]);
+  });
+
+  it("CRLF 归一", () => {
+    expect(parseClipboardTsv("a\tb\r\nc\td\r\n")).toEqual([
+      ["a", "b"],
+      ["c", "d"],
+    ]);
+  });
+
+  it("序列化往返：含制表符 / 换行 / 引号的字段加引号转义", () => {
+    const grid = [
+      ["a\tb", 'say "hi"'],
+      ["c\nd", "plain"],
+    ];
+    expect(parseClipboardTsv(toClipboardTsv(grid))).toEqual(grid);
+  });
+
+  it("单值 = 1×1 网格", () => {
+    expect(parseClipboardTsv("x")).toEqual([["x"]]);
+  });
+});
+
+describe("整行 / 整列选区模型（#2367）", () => {
+  it("kind=rows 的矩形跨所有列，行区间为 anchor..head", () => {
+    const selection: CellSelection = {
+      tableIndex: 0,
+      anchorRow: 1,
+      anchorCol: 0,
+      headRow: 2,
+      headCol: 99,
+      kind: "rows",
+    };
+    expect(cellRect(selection)).toEqual({
+      minRow: 1,
+      maxRow: 2,
+      minCol: 0,
+      maxCol: 99,
+    });
+  });
+
+  it("kind=cols 的矩形跨表头到末行，列区间为 anchor..head", () => {
+    const selection: CellSelection = {
+      tableIndex: 0,
+      anchorRow: -1,
+      anchorCol: 1,
+      headRow: 99,
+      headCol: 2,
+      kind: "cols",
+    };
+    expect(cellRect(selection)).toEqual({
+      minRow: -1,
+      maxRow: 99,
+      minCol: 1,
+      maxCol: 2,
+    });
+  });
+
+  it("缺省 kind 退化为普通矩形（向后兼容）", () => {
+    const selection: CellSelection = {
+      tableIndex: 0,
+      anchorRow: 0,
+      anchorCol: 0,
+      headRow: 1,
+      headCol: 1,
+    };
+    expect(cellRect(selection)).toEqual({
+      minRow: 0,
+      maxRow: 1,
+      minCol: 0,
+      maxCol: 1,
+    });
   });
 });
