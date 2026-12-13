@@ -49,18 +49,31 @@ static TEST_INBOX_BASE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync
 
 #[cfg(test)]
 fn set_test_inbox_base(dir: std::path::PathBuf) {
-    *TEST_INBOX_BASE.lock().unwrap() = Some(dir);
+    if let Ok(mut guard) = TEST_INBOX_BASE.lock() {
+        *guard = Some(dir);
+    }
 }
 
-fn inbox_base_dir() -> Result<std::path::PathBuf, AppError> {
+/// 跨模块测试（迁移包导出）注入收件箱根，避免污染真实 `~/documents/inbox/`。
+#[cfg(test)]
+pub(crate) fn set_test_inbox_base_for_test(dir: std::path::PathBuf) {
+    set_test_inbox_base(dir);
+}
+
+/// 收件箱根目录（`~/documents/inbox/`）。迁移包导出按同一只读路径纳入
+/// （design D7）：不在 `<config_base>` 内，`archive/` 子目录一并导出。
+/// 返回的目录保证存在（不存在则创建），调用方只读不写。
+pub(crate) fn inbox_base_dir() -> Result<std::path::PathBuf, AppError> {
     #[cfg(test)]
     {
-        if let Some(dir) = TEST_INBOX_BASE.lock().unwrap().clone() {
-            fs::create_dir_all(&dir).map_err(|e| AppError::Io {
-                context: "create test inbox dir".into(),
-                source: e,
-            })?;
-            return Ok(dir);
+        if let Ok(guard) = TEST_INBOX_BASE.lock() {
+            if let Some(dir) = guard.clone() {
+                fs::create_dir_all(&dir).map_err(|e| AppError::Io {
+                    context: "create test inbox dir".into(),
+                    source: e,
+                })?;
+                return Ok(dir);
+            }
         }
     }
     let home = dirs::home_dir().ok_or(AppError::Io {

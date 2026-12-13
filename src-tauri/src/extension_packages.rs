@@ -38,6 +38,11 @@ const MAX_ZIP_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// 单个条目解压后字节数上限。
 const MAX_ZIP_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// 迁移包 `manifest.json` 的首版 schema。
+const MIGRATION_MANIFEST_SCHEMA_VERSION: u32 = 1;
+/// 迁移包文件名时间戳（RFC3339 安全形式：冒号 → `-`）。
+const MIGRATION_STAMP_FORMAT: &str = "%Y-%m-%dT%H-%M-%SZ";
+
 /// 内置包 id：静态、常驻启用、不可卸载 / 导出。
 const BUILTIN_READING: &str = "builtin-reading";
 const BUILTIN_OUTLINE: &str = "builtin-outline";
@@ -1611,32 +1616,96 @@ fn add_dir_entries<W: Write + std::io::Seek>(
     base: &Path,
     dir: &Path,
     options: zip::write::SimpleFileOptions,
+    prefix: &str,
+    entries: &mut ZipEntryCounter,
 ) -> Result<(), AppError> {
-    let entries = std::fs::read_dir(dir).map_err(|e| io(&format!("read {}", dir.display()), e))?;
-    for entry in entries {
+    let read = std::fs::read_dir(dir).map_err(|e| io(&format!("read {}", dir.display()), e))?;
+    for entry in read {
         let entry = entry.map_err(|e| io("read dir entry", e))?;
         let path = entry.path();
-        let rel = path
-            .strip_prefix(base)
-            .map_err(|e| validation("zip", e.to_string()))?;
-        let name = rel.to_string_lossy().replace('\\', "/");
         if path.file_name().and_then(|n| n.to_str()) == Some(VERIFIED_SOURCE_MARKER) {
             continue;
         }
+        let rel = path
+            .strip_prefix(base)
+            .map_err(|e| validation("zip", e.to_string()))?;
+        let name = format!("{}{}", prefix, rel.to_string_lossy().replace('\\', "/"));
         if path.is_dir() {
+            entries.check_dir()?;
             zip.add_directory(format!("{name}/"), options)
                 .map_err(|e| zip_err("zip directory", e))?;
-            add_dir_entries(zip, base, &path, options)?;
+            add_dir_entries(zip, base, &path, options, prefix, entries)?;
         } else {
-            zip.start_file(name, options)
-                .map_err(|e| zip_err("zip file", e))?;
             let data =
                 std::fs::read(&path).map_err(|e| io(&format!("read {}", path.display()), e))?;
+            entries.check_file(&name, data.len() as u64)?;
+            zip.start_file(name, options)
+                .map_err(|e| zip_err("zip file", e))?;
             zip.write_all(&data)
                 .map_err(|e| io(&format!("write zip entry {}", path.display()), e))?;
         }
     }
     Ok(())
+}
+
+/// 打包期资源计数：条目数 / 单文件 / 总字节三条上限与解压侧
+/// （`extract_zip`）共用同一组常量，超限即整体失败。
+struct ZipEntryCounter {
+    count: usize,
+    total_bytes: u64,
+}
+
+impl ZipEntryCounter {
+    fn new() -> Self {
+        Self {
+            count: 0,
+            total_bytes: 0,
+        }
+    }
+
+    fn check_dir(&mut self) -> Result<(), AppError> {
+        self.count += 1;
+        if self.count > MAX_ZIP_ENTRIES {
+            return Err(validation(
+                "zip",
+                format!(
+                    "迁移包条目数 {} 超过上限 {MAX_ZIP_ENTRIES}，导出已取消",
+                    self.count
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_file(&mut self, name: &str, len: u64) -> Result<(), AppError> {
+        self.count += 1;
+        if self.count > MAX_ZIP_ENTRIES {
+            return Err(validation(
+                "zip",
+                format!(
+                    "迁移包条目数 {} 超过上限 {MAX_ZIP_ENTRIES}，导出已取消",
+                    self.count
+                ),
+            ));
+        }
+        if len > MAX_ZIP_FILE_BYTES {
+            return Err(validation(
+                "zip",
+                format!(
+                    "迁移包条目 {name} 大小 {len} 超过单文件上限 {MAX_ZIP_FILE_BYTES}，导出已取消",
+                ),
+            ));
+        }
+        let new_total = self.total_bytes.saturating_add(len);
+        if new_total > MAX_ZIP_TOTAL_BYTES {
+            return Err(validation(
+                "zip",
+                format!("迁移包总字节 {new_total} 超过上限 {MAX_ZIP_TOTAL_BYTES}，导出已取消",),
+            ));
+        }
+        self.total_bytes = new_total;
+        Ok(())
+    }
 }
 
 fn zip_dir(src: &Path, out: &Path) -> Result<(), AppError> {
@@ -1645,7 +1714,8 @@ fn zip_dir(src: &Path, out: &Path) -> Result<(), AppError> {
     let mut zip = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
-    add_dir_entries(&mut zip, src, src, options)?;
+    let mut entries = ZipEntryCounter::new();
+    add_dir_entries(&mut zip, src, src, options, "", &mut entries)?;
     zip.finish().map_err(|e| zip_err("finish zip", e))?;
     Ok(())
 }
@@ -1662,6 +1732,100 @@ pub fn package_extension_package_at(base: &Path, id: &str) -> Result<String, App
     let out = exports.join(format!("{id}-{stamp}.zip"));
     zip_dir(&dir, &out)?;
     Ok(out.to_string_lossy().into_owned())
+}
+
+/// 迁移包内容根：`user/settings.json` 与 `extensions/` 等都在 `<config_base>` 下。
+fn migration_config_roots(base: &Path) -> Vec<(String, PathBuf)> {
+    vec![
+        ("user/".into(), base.join("user")),
+        ("extensions/".into(), extensions_dir_base(base)),
+        ("snippets/".into(), base.join("snippets")),
+        ("templates/".into(), base.join("templates")),
+        (
+            "skills/biaoyue/".into(),
+            base.join("skills").join("biaoyue"),
+        ),
+    ]
+}
+
+/// 单文件条目：`theme.toml` 与收件箱根（`~/documents/inbox/`，不在 config_base 内）。
+fn migration_file_roots(base: &Path) -> Vec<(String, PathBuf)> {
+    let mut roots = vec![("theme.toml".into(), base.join("theme.toml"))];
+    if let Ok(inbox) = crate::commands::capture::inbox_base_dir() {
+        roots.push(("inbox/".into(), inbox));
+    }
+    roots
+}
+
+/// 导出迁移包到 `<config_base>/exports/migration-<RFC3339>.zip`。
+///
+/// 内容固定为：`user/settings.json`、`extensions/`（不含 `.verified-source`
+/// sidecar）、`snippets/`、`templates/`、`theme.toml`、
+/// `skills/biaoyue/SKILL.local.md`、快速捕获收件箱 `inbox/`（含 `archive/`）；
+/// 包内附 `manifest.json`（`schemaVersion` + 宿主版本 + 导出时间）。排除用户
+/// 文档、`state/state.json`、API key、`exports/` 自身、`snapshots/`、`defaults/`。
+/// 条目 / 体积超限整体失败并删除已写出的部分 zip。
+pub fn export_migration_package_at(base: &Path, host_version: &str) -> Result<String, AppError> {
+    let exports = exports_dir_base(base);
+    std::fs::create_dir_all(&exports)
+        .map_err(|e| io(&format!("create {}", exports.display()), e))?;
+    let stamp = chrono::Utc::now().format(MIGRATION_STAMP_FORMAT);
+    let out = exports.join(format!("migration-{stamp}.zip"));
+
+    let result = write_migration_zip(base, host_version, &out);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&out);
+    }
+    result?;
+    Ok(out.to_string_lossy().into_owned())
+}
+
+fn write_migration_zip(base: &Path, host_version: &str, out: &Path) -> Result<(), AppError> {
+    let file =
+        std::fs::File::create(out).map_err(|e| io(&format!("create {}", out.display()), e))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut entries = ZipEntryCounter::new();
+
+    for (prefix, root) in migration_config_roots(base) {
+        if root.is_dir() {
+            add_dir_entries(&mut zip, &root, &root, options, &prefix, &mut entries)?;
+        }
+    }
+    for (name, path) in migration_file_roots(base) {
+        if path.is_dir() {
+            add_dir_entries(&mut zip, &path, &path, options, &name, &mut entries)?;
+        } else if !path.is_file() {
+            continue;
+        } else {
+            let data =
+                std::fs::read(&path).map_err(|e| io(&format!("read {}", path.display()), e))?;
+            entries.check_file(&name, data.len() as u64)?;
+            zip.start_file(&name, options)
+                .map_err(|e| zip_err("zip file", e))?;
+            zip.write_all(&data)
+                .map_err(|e| io(&format!("write zip entry {}", path.display()), e))?;
+        }
+    }
+
+    let manifest = serde_json::json!({
+        "schemaVersion": MIGRATION_MANIFEST_SCHEMA_VERSION,
+        "hostVersion": host_version,
+        "exportedAt": chrono::Utc::now().to_rfc3339(),
+    });
+    let data = serde_json::to_vec_pretty(&manifest).map_err(|e| AppError::Serialization {
+        context: "migration manifest".into(),
+        source: e,
+    })?;
+    entries.check_file(MANIFEST_FILE, data.len() as u64)?;
+    zip.start_file(MANIFEST_FILE, options)
+        .map_err(|e| zip_err("zip file", e))?;
+    zip.write_all(&data)
+        .map_err(|e| io("write migration manifest", e))?;
+
+    zip.finish().map_err(|e| zip_err("finish zip", e))?;
+    Ok(())
 }
 
 fn slugify(prompt: &str) -> String {
@@ -1897,6 +2061,43 @@ pub async fn package_extension_package(app: AppHandle, id: String) -> Result<Str
             context: "package extension package task join".into(),
             source: std::io::Error::other(e.to_string()),
         })?
+}
+
+/// 导出环境迁移包：宿主版本由命令层注入，前端不传路径。
+#[tauri::command]
+pub async fn export_migration_package(app: AppHandle) -> Result<String, AppError> {
+    let base = config_base(&app);
+    let host_version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || export_migration_package_at(&base, &host_version))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "export migration package task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 迁移导入的路径选取（O5 边界）：前端只传种类，路径由 Rust 侧对话框产生。
+#[tauri::command]
+pub async fn pick_migration_source(
+    app: AppHandle,
+    kind: String,
+) -> Result<Option<String>, AppError> {
+    let picked = match kind.as_str() {
+        "zip" => app
+            .dialog()
+            .file()
+            .add_filter("迁移包", &["zip"])
+            .blocking_pick_file(),
+        other => {
+            return Err(validation(
+                "pick_migration_source",
+                format!("未知的选取类型：{other}"),
+            ));
+        }
+    };
+    Ok(picked
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]
@@ -4035,5 +4236,204 @@ mod tests {
         let base = dir.path().to_path_buf();
         let map = extensions_fingerprint_map(&base);
         assert!(map.is_empty(), "extensions/ 不存在时应返回空 map");
+    }
+
+    // ── 迁移包导出（MIG-1）─────────────────────────────────────
+
+    /// 收件箱根是进程级测试注入，串行化避免并行测试互相覆盖。
+    static MIGRATION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn zip_names(path: &Path) -> Vec<String> {
+        let archive = std::fs::File::open(path).unwrap();
+        let mut zip = zip::ZipArchive::new(archive).unwrap();
+        (0..zip.len())
+            .map(|i| zip.by_index(i).unwrap().name().to_string())
+            .collect()
+    }
+
+    fn setup_migration_base(tag: &str) -> PathBuf {
+        let dir = temp_base(tag);
+        let base = dir.path().to_path_buf();
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        std::fs::write(base.join("user/settings.json"), r#"{"theme":"dark"}"#).unwrap();
+        write_package(&base, "user-one", "user", "用户扩展一");
+        std::fs::create_dir_all(base.join("snippets")).unwrap();
+        std::fs::write(
+            base.join("snippets/weekly.md"),
+            "---\nid: weekly\n---\n正文",
+        )
+        .unwrap();
+        std::fs::create_dir_all(base.join("templates")).unwrap();
+        std::fs::write(base.join("templates/note.md"), "# 模板").unwrap();
+        std::fs::write(base.join("theme.toml"), "[tokens]\naccent = \"#c2410c\"").unwrap();
+        std::fs::create_dir_all(base.join("skills/biaoyue")).unwrap();
+        std::fs::write(base.join("skills/biaoyue/SKILL.local.md"), "# 本地备注").unwrap();
+        // 排除项：state / defaults / exports / 用户文档
+        std::fs::create_dir_all(base.join("state")).unwrap();
+        std::fs::write(base.join("state/state.json"), "{}").unwrap();
+        std::fs::create_dir_all(base.join("defaults")).unwrap();
+        std::fs::write(base.join("defaults/settings.json"), "{}").unwrap();
+        std::fs::create_dir_all(base.join("documents")).unwrap();
+        std::fs::write(base.join("documents/note.md"), "# 用户文档").unwrap();
+        dir.keep()
+    }
+
+    fn setup_inbox(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "biaoyue_test_migration_inbox_{}_{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("archive")).unwrap();
+        std::fs::write(dir.join("inbox-2026-08-01.md"), "# 当日").unwrap();
+        std::fs::write(dir.join("archive/inbox-2026-07-01.md"), "# 归档").unwrap();
+        dir
+    }
+
+    fn inject_inbox(dir: &Path) {
+        crate::commands::capture::set_test_inbox_base_for_test(dir.to_path_buf());
+    }
+
+    #[test]
+    fn 导出迁移包含全部环境条目且排除排除项() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = setup_migration_base("export_full");
+        let inbox = setup_inbox("export_full");
+        inject_inbox(&inbox);
+
+        let zip_path = export_migration_package_at(&base, "0.4.0").unwrap();
+        let path = Path::new(&zip_path);
+        assert!(path.is_file(), "迁移包应落盘：{zip_path}");
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("migration-"),
+            "文件名应以 migration- 开头：{zip_path}"
+        );
+
+        let names = zip_names(path);
+        assert!(
+            names.contains(&"user/settings.json".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            names
+                .iter()
+                .any(|n| n.starts_with("extensions/user-one/") && n.ends_with("manifest.json")),
+            "{names:?}"
+        );
+        assert!(
+            names.contains(&"snippets/weekly.md".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            names.contains(&"templates/note.md".to_string()),
+            "{names:?}"
+        );
+        assert!(names.contains(&"theme.toml".to_string()), "{names:?}");
+        assert!(
+            names.contains(&"skills/biaoyue/SKILL.local.md".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            names.contains(&"inbox/inbox-2026-08-01.md".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            names.contains(&"inbox/archive/inbox-2026-07-01.md".to_string()),
+            "{names:?}"
+        );
+        assert!(names.contains(&MANIFEST_FILE.to_string()), "{names:?}");
+
+        // sidecar 不入包
+        assert!(
+            !names.iter().any(|n| n.contains(VERIFIED_SOURCE_MARKER)),
+            "不得含 sidecar：{names:?}"
+        );
+        // 排除项
+        for excluded in [
+            "state/state.json",
+            "defaults/settings.json",
+            "documents/note.md",
+        ] {
+            assert!(
+                !names.iter().any(|n| n.starts_with(excluded)),
+                "不得含 {excluded}：{names:?}"
+            );
+        }
+        assert!(
+            !names.iter().any(|n| n.starts_with("exports/")),
+            "不得含 exports/ 自身：{names:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(inbox);
+    }
+
+    #[test]
+    fn 迁移包manifest声明schema版本宿主版本与导出时间() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = setup_migration_base("export_manifest");
+        let inbox = setup_inbox("export_manifest");
+        inject_inbox(&inbox);
+
+        let zip_path = export_migration_package_at(&base, "9.9.9").unwrap();
+        let archive = std::fs::File::open(&zip_path).unwrap();
+        let mut zip = zip::ZipArchive::new(archive).unwrap();
+        let mut manifest = String::new();
+        use std::io::Read as _;
+        zip.by_name(MANIFEST_FILE)
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(value["schemaVersion"], 1, "{manifest}");
+        assert_eq!(value["hostVersion"], "9.9.9", "{manifest}");
+        assert!(
+            value["exportedAt"].as_str().unwrap().contains('T'),
+            "导出时间应为 RFC3339：{manifest}"
+        );
+    }
+
+    #[test]
+    fn 导出超限整体失败且不留部分zip() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = setup_migration_base("export_over_limit");
+        let inbox = setup_inbox("export_over_limit");
+        inject_inbox(&inbox);
+        // 造一个超过单文件上限的文件
+        std::fs::write(
+            base.join("templates/huge.bin"),
+            vec![0u8; (MAX_ZIP_FILE_BYTES + 1) as usize],
+        )
+        .unwrap();
+
+        let err = export_migration_package_at(&base, "0.4.0").expect_err("超过单文件上限应失败");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+
+        let exports = exports_dir_base(&base);
+        let leftovers = std::fs::read_dir(&exports).map(|r| r.count()).unwrap_or(0);
+        assert_eq!(leftovers, 0, "超限失败不得留下部分 zip");
+    }
+
+    #[test]
+    fn 导出跳过不存在的数据目录() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let dir = temp_base("export_minimal");
+        let base = dir.path().to_path_buf();
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        std::fs::write(base.join("user/settings.json"), "{}").unwrap();
+        let inbox = setup_inbox("export_minimal");
+        inject_inbox(&inbox);
+
+        let zip_path = export_migration_package_at(&base, "0.4.0")
+            .expect("缺 snippets / templates / theme 时仍应导出");
+        let names = zip_names(Path::new(&zip_path));
+        assert!(
+            names.contains(&"user/settings.json".to_string()),
+            "{names:?}"
+        );
+        assert!(names.contains(&MANIFEST_FILE.to_string()), "{names:?}");
     }
 }
