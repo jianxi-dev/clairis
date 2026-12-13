@@ -41,6 +41,7 @@ import { isTauriEnv } from "../../utils/tauri";
 import { mediaHotkeyBindings } from "../../lib/keybindings/mediaHotkeys";
 import { getSurfaceItems } from "../../lib/dataSurfaces/store";
 import type { KeybindingSpec } from "../../lib/dataSurfaces/loader";
+import { MEDIA_FULLSCREEN_EXIT_EVENT } from "./mediaPlayerState";
 
 /**
  * 媒体预览播放器（ArtPlayer 封装）
@@ -422,6 +423,7 @@ export default function VideoPlayer({
   frameRef.current = frame;
   const applyFrameRef = useRef<(next: Partial<typeof frame>) => void>(() => {});
   const refitForRotationRef = useRef<(rotated: boolean) => void>(() => {});
+  const scheduleFitRef = useRef<() => void>(() => {});
   const lastFitRotationRef = useRef(0);
   const currentIndexRef = useRef(-1);
   const currentEntryRef = useRef<MediaEntry | null>(null);
@@ -1533,7 +1535,15 @@ export default function VideoPlayer({
       } else {
         syncWindowFullscreen(state);
       }
-      if (!state) setWidthModeState("default");
+      if (!state) {
+        setWidthModeState("default");
+        // 退出网页全屏：$player 已插回原容器，但宿主 rect 与 autoSize 可能
+        // 仍停在全屏态（WKWebView 下 window resize 未必触发）。派发事件让
+        // 宿主重读 slot / 内容区，并在 DOM 还原后各跑一次 refit（#2466）。
+        window.dispatchEvent(new Event(MEDIA_FULLSCREEN_EXIT_EVENT));
+        scheduleFitRef.current();
+        window.setTimeout(scheduleFitRef.current, 50);
+      }
     });
     // 浏览器原生全屏事件兜底（ArtPlayer 内部 webkit 全屏路径）
     const onNativeFullscreen = () => {
@@ -1933,6 +1943,7 @@ export default function VideoPlayer({
         applyCompact();
       });
     };
+    scheduleFitRef.current = scheduleFit;
     const fitObserver = new ResizeObserver(scheduleFit);
     fitObserver.observe(container);
     // 真机 WKWebView 下分栏拖拽可能不触发容器 ResizeObserver（#1942）：

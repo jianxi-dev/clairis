@@ -16,10 +16,11 @@ describe("host 全尺寸层切换", () => {
     );
     const { container } = render(<MediaPlayerHost />);
     const full = container.firstElementChild as HTMLElement;
-    expect(full.style.transform).toBe("translate3d(0px, 0px, 0)");
+    expect(full.style.left).toBe("0px");
+    expect(full.style.top).toBe("0px");
     expect(container.textContent).not.toContain("回到播放");
     act(() => mediaPlayer.minimize());
-    expect(full.style.transform).toBe("translate3d(-99999px, 0px, 0)");
+    expect(full.style.left).toBe("-99999px");
     // 无迷你条（回到播放按钮不存在）
     expect(container.textContent).not.toContain("回到播放");
     expect(container.querySelector(".art-video-player")).not.toBeNull();
@@ -30,7 +31,8 @@ describe("host 全尺寸层切换", () => {
         fileKind: "video",
       }),
     );
-    expect(full.style.transform).toBe("translate3d(0px, 0px, 0)");
+    expect(full.style.left).toBe("0px");
+    expect(full.style.top).toBe("0px");
     expect(container.textContent).not.toContain("回到播放");
   });
 });

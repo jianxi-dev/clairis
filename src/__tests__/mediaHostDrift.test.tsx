@@ -26,7 +26,13 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function rectOf(el: HTMLElement, left: number, top: number, w: number, h: number): void {
+function rectOf(
+  el: HTMLElement,
+  left: number,
+  top: number,
+  w: number,
+  h: number,
+): void {
   el.getBoundingClientRect = () =>
     ({
       left,
@@ -76,7 +82,8 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
     const host = container.querySelector<HTMLElement>("[data-media-pane]")!;
     expect(host).not.toBeNull();
     await waitFor(() => {
-      expect(host.style.transform).toBe("translate3d(24px, 24px, 0)");
+      expect(host.style.left).toBe("24px");
+      expect(host.style.top).toBe("24px");
     });
 
     // 模拟内容区滚动：占位随滚动上移 120px，覆盖层须跟着上移。
@@ -88,7 +95,8 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
       scroller.dispatchEvent(new Event("scroll", { bubbles: false }));
     });
     await waitFor(() => {
-      expect(host.style.transform).toBe("translate3d(24px, -96px, 0)");
+      expect(host.style.left).toBe("24px");
+      expect(host.style.top).toBe("-96px");
     });
   });
 
@@ -106,10 +114,11 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
     const { container } = render(<MediaPlayerHost />);
     const host = container.querySelector<HTMLElement>("[data-media-pane]")!;
     await waitFor(() => {
-      expect(host.style.transform).toBe("translate3d(24px, 24px, 0)");
+      expect(host.style.left).toBe("24px");
+      expect(host.style.top).toBe("24px");
     });
 
-    // 亚像素位移（0.3px）→ 视为等价，不触发重渲染；transform 不变。
+    // 亚像素位移（0.3px）→ 视为等价，不触发重渲染；left/top 不变。
     rectOf(slot, 24.3, 24.3, 320, 180);
     const scroller = document.createElement("div");
     scroller.className = "content-scroll";
@@ -119,7 +128,8 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
     });
     // 等待一帧让 rAF 有机会跑；阈值命中则不更新。
     await new Promise((r) => setTimeout(r, 30));
-    expect(host.style.transform).toBe("translate3d(24px, 24px, 0)");
+    expect(host.style.left).toBe("24px");
+    expect(host.style.top).toBe("24px");
 
     // 超过阈值（1px）→ 写回。
     rectOf(slot, 25, 25, 320, 180);
@@ -127,7 +137,8 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
       scroller.dispatchEvent(new Event("scroll", { bubbles: false }));
     });
     await waitFor(() => {
-      expect(host.style.transform).toBe("translate3d(25px, 25px, 0)");
+      expect(host.style.left).toBe("25px");
+      expect(host.style.top).toBe("25px");
     });
   });
 
@@ -147,11 +158,12 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
     const { container } = render(<MediaPlayerHost />);
     const host = container.querySelector<HTMLElement>("[data-media-pane]")!;
     // 首帧 update 读到 0 → offscreen。
-    expect(host.style.transform).toBe("translate3d(-99999px, 0px, 0)");
+    expect(host.style.left).toBe("-99999px");
     // 布局落定后恢复尺寸，rAF 兜底应把它拉回视口。
     rectOf(slot, 24, 24, 320, 180);
     await waitFor(() => {
-      expect(host.style.transform).toBe("translate3d(24px, 24px, 0)");
+      expect(host.style.left).toBe("24px");
+      expect(host.style.top).toBe("24px");
     });
   });
 });

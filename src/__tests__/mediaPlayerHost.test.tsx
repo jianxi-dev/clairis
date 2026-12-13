@@ -57,7 +57,8 @@ describe("MediaPlayerHost 媒体播放器宿主（无迷你条）", () => {
       });
     });
     const full = container.firstElementChild as HTMLElement;
-    expect(full.style.transform).toBe("translate3d(0px, 0px, 0)");
+    expect(full.style.left).toBe("0px");
+    expect(full.style.top).toBe("0px");
   });
 
   it("stop（关闭媒体 tab）→ 播放器卸载", () => {

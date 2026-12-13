@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   mediaKey,
   mediaPlayer,
+  MEDIA_FULLSCREEN_EXIT_EVENT,
   type MediaPlayerState,
   type MediaSource,
 } from "./mediaPlayerState";
@@ -203,6 +204,11 @@ function PaneMediaPlayer({
       capture: true,
       passive: true,
     });
+    // 全屏退出重测（#2466）：网页全屏把 $player 移入 body，退出经 ArtPlayer
+    // 还原 cssText 并插回原容器；宿主 rect 在此期间可能已过期，而 window
+    // resize 在 WKWebView 下未必触发。显式事件让宿主重读 slot / 内容区，
+    // 并（经 VideoPlayer 订阅）触发一次 autoSize，使画面回到占位。
+    window.addEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
     if (typeof ResizeObserver === "undefined" || !target) {
       window.addEventListener("resize", schedule);
       return () => {
@@ -210,6 +216,7 @@ function PaneMediaPlayer({
         if (probeRaf) cancelAnimationFrame(probeRaf);
         window.removeEventListener("scroll", schedule, { capture: true });
         window.removeEventListener("resize", schedule);
+        window.removeEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
       };
     }
     const ro = new ResizeObserver(schedule);
@@ -221,23 +228,16 @@ function PaneMediaPlayer({
       ro.disconnect();
       window.removeEventListener("scroll", schedule, { capture: true });
       window.removeEventListener("resize", schedule);
+      window.removeEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
     };
   }, [paneId, embedded, slotKey]);
 
   const offscreen = !visible || (paneId !== null && (!probed || rect === null));
 
-  // 定位走 transform 而非 top/left（#2465）：写 top/left 会触发布局，与
-  // WKWebView 滚动锚定（scroll anchoring）在滚动帧内互相拉扯，形成上下颤抖。
-  // translate3d 走合成层，不触发布局；left/top 恒为 0 作基准。
-  const x = offscreen ? -99999 : rect ? rect.left : 0;
-  const y = rect ? rect.top : 0;
   const style: CSSProperties = {
     position: "absolute",
-    left: 0,
-    top: 0,
-    transform: `translate3d(${x}px, ${y}px, 0)`,
-    willChange: "transform",
-    backfaceVisibility: "hidden",
+    left: offscreen ? -99999 : rect ? rect.left : 0,
+    top: rect ? rect.top : 0,
     width: rect ? rect.width : "100%",
     height: rect ? rect.height : "100%",
     zIndex: 40,
