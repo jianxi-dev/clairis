@@ -22,6 +22,6 @@
 
 ## 3. 收口（不拆票）
 
-- [x] 3.1 分票门禁全绿（cargo/vitest/tsc/eslint/e2e）+ 整仓 verify 存量归属沿用豁免记录
+- 3.1 分票门禁全绿（cargo/vitest/tsc/eslint/e2e）+ 整仓 verify 存量归属沿用豁免记录
 - 3.2 真机验收：初始页/设置面板/主页直达（用户回贴）
 - 3.3 `/opsx-archive` 归档 + requirements-status.md BR-21/22 回填
