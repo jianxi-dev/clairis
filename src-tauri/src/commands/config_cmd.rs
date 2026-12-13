@@ -35,6 +35,29 @@ pub async fn restore_config_snapshot(app: AppHandle, name: String) -> Result<App
     config::restore_config_snapshot(&app, &name).await
 }
 
+/// 事务级全环境迁移快照（MIG-3）：`user/`、`extensions/`、`theme.toml`、
+/// `snippets/`、`templates/` 全量复制进 `snapshots/migration-<RFC3339>[-<reason>]/`。
+#[tauri::command]
+pub async fn create_migration_snapshot(
+    app: AppHandle,
+    reason: Option<String>,
+) -> Result<String, AppError> {
+    config::create_migration_snapshot(&app, reason).await
+}
+
+/// 一键回退到指定迁移快照；回退前再拍一份 `reason=pre-restore` 快照。
+#[tauri::command]
+pub async fn restore_migration_snapshot(app: AppHandle, name: String) -> Result<(), AppError> {
+    config::restore_migration_snapshot(&app, name).await
+}
+
+#[tauri::command]
+pub async fn list_migration_snapshots(
+    app: AppHandle,
+) -> Result<Vec<config::MigrationSnapshotInfo>, AppError> {
+    config::list_migration_snapshots(&app).await
+}
+
 /// 回滚某个数据面的用户覆盖（`user/<id>.json`）；只动用户覆盖层，不写默认文件。
 /// `name` 省略时回滚该面最新快照。
 #[tauri::command]
