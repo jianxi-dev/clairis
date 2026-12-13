@@ -240,38 +240,12 @@ pub fn browser_open(
     Ok(())
 }
 
-/// 链接路由劫持脚本（每次主框架加载前注入）：把 target=_blank / window.open
-/// 的新窗口意图在页面层转成当前页导航。背景：WebKit 的 popup 流程中，
-/// on_new_window Deny 会连带取消同 URL 的导航（navigate / eval location.href /
-/// setTimeout 延迟跳转实测全被吞，真机取证 #2491）——在页面层劫持后 popup
-/// 流程根本不发起，decidePolicy 走正常 allow 路径。已知折衷：依赖
-/// window.open 返回 window 对象做 postMessage 的 OAuth 弹窗类流程会被破坏，
-/// 遇到再按站点处理（orca 同款思路同款折衷）。
-/// BR-16 策略化 + 晨测取证（双开缺陷）：页面级只劫持 window.open JS 调用；
-/// **target=_blank 锚点不再页面级拦截**——preventDefault 拦不住 WebKit 的
-/// popup 策略，页面级路由与 on_new_window 双通道齐发导致一击双开。锚点
-/// 统一走 on_new_window 单通道按策略分流；桥缺失时 window.open 兜底回退
-/// location.href（旧路径）。
-const LINK_ROUTING_JS: &str = r#"(function(){
-  if (window.__biaoyueLinkRouting) return;
-  window.__biaoyueLinkRouting = true;
-  function route(url) {
-    if (window.__biaoyueBridge) {
-      window.__biaoyueBridge.post('linkroute', { url: url });
-    } else {
-      window.location.href = url;
-    }
-  }
-  var origOpen = window.open;
-  window.open = function(url) {
-    if (typeof url === 'string' && url.indexOf('http') === 0) {
-      route(url);
-      return null;
-    }
-    return origOpen.apply(this, arguments);
-  };
-})();
-"#;
+/// BR-16 单通道化（晨测四轮终局）：LINK_ROUTING_JS 已整体移除——页面级
+/// window.open 劫持与原生 popup 双通道齐发是一击双开的根源（统计参数导致
+/// 两次 URL 不同，去重键也拦不住）；所有新窗口请求（target=_blank 与
+/// window.open）统一由 on_new_window 单通道按策略分流，page:blank/blob
+/// Deny、外部协议走确认条。OAuth 依赖 window.open 返回句柄的场景一并失效
+/// （orca 同款折衷）。
 
 /// JS 注入桥（browser-batch4 design D1）：guest→宿主单向消息通道。
 /// tauri 2.11.3 未透传 on_ipc/with_ipc_handler（源码核实），导航通道为
@@ -326,10 +300,24 @@ fn decode_bridge_payload(url: &url::Url) -> Option<BridgeMessage> {
     Some(BridgeMessage { kind, payload })
 }
 
-/// linkroute 双发去重（BR-16 晨测三轮）：同页签同 URL 1.5s 内重复路由视为
-/// WebKit popup 策略双发，丢弃第二次。
+/// linkroute 双发去重（BR-16 晨测三轮/四轮）：同页签同目标 1.5s 内重复路由
+/// 视为 WebKit popup 策略双发，丢弃第二次。键 = scheme://host+path（剥
+/// query/fragment——站点统计参数会导致两次 URL 不同而绕过精确匹配）。
+fn linkroute_key(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(u) => format!(
+            "{}://{}{}",
+            u.scheme(),
+            u.host_str().unwrap_or(""),
+            u.path()
+        ),
+        Err(_) => url.to_string(),
+    }
+}
+
 fn linkroute_should_emit(prev: Option<&(String, u64)>, url: &str, now: u64) -> bool {
-    !matches!(prev, Some((u, t)) if u == url && now.saturating_sub(*t) < 1500)
+    let key = linkroute_key(url);
+    !matches!(prev, Some((u, t)) if *u == key && now.saturating_sub(*t) < 1500)
 }
 
 static LAST_LINKROUTE: std::sync::OnceLock<
@@ -347,9 +335,10 @@ fn note_linkroute(tab_id: &str, url: &str) -> bool {
     let entry = map
         .entry(tab_id.to_string())
         .or_insert_with(|| (String::new(), 0));
+    let key = linkroute_key(url);
     let ok = linkroute_should_emit(Some(entry), url, now);
     if ok {
-        *entry = (url.to_string(), now);
+        *entry = (key, now);
     }
     ok
 }
@@ -757,7 +746,6 @@ fn make_builder(
         // WebKit 下载已被取消，Finished 不会到来；#[non_exhaustive] 兜底放行。
         _ => true,
     })
-    .initialization_script(LINK_ROUTING_JS)
     .initialization_script(BRIDGE_JS)
     .initialization_script(FIND_JS);
 
@@ -854,11 +842,14 @@ const FIND_JS: &str = r#"(function(){
           var idx = lower.indexOf(needle);
           while (idx !== -1) { hits.push(idx); idx = lower.indexOf(needle, idx + needle.length); }
           total += hits.length;
-          // 从后往前包裹，前段偏移保持有效；unshift 保持文档序
+          // 节点内从后往前包裹（前段偏移保持有效），节点间按文档序拼接
+          //（晨测四轮：unshift 跨节点反序会让首个匹配落在页尾）。
+          var local = [];
           for (var h = hits.length - 1; h >= 0 && wrapped < CAP; h--) {
             var m = wrap(nodes[i], hits[h], hits[h] + needle.length, 'biaoyue-find');
-            if (m) { state.marks.unshift(m); wrapped++; }
+            if (m) { local.unshift(m); wrapped++; }
           }
+          state.marks = state.marks.concat(local);
         }
         state.total = total;
         state.current = -1;
@@ -1651,13 +1642,16 @@ mod tests {
     // ── 链接路由策略（BR-16）─────────────────────────────────────
 
     #[test]
-    fn linkroute_dedupe_window() {
-        let prev = ("https://a.com".to_string(), 1000u64);
-        // 1.5s 窗口内同 URL 去重；窗口外、不同 URL、无前值均放行
-        assert!(!linkroute_should_emit(Some(&prev), "https://a.com", 2000));
-        assert!(linkroute_should_emit(Some(&prev), "https://a.com", 2600));
-        assert!(linkroute_should_emit(Some(&prev), "https://b.com", 1200));
-        assert!(linkroute_should_emit(None, "https://a.com", 1000));
+    fn linkroute_dedupe_window_and_key() {
+        // 键剥 query/fragment：统计参数变体同键去重
+        assert_eq!(linkroute_key("https://a.com/x?from=ad&vd=1"), "https://a.com/x");
+        assert_eq!(linkroute_key("https://a.com/x#frag"), "https://a.com/x");
+        let prev = ("https://a.com/x".to_string(), 1000u64);
+        // 1.5s 窗口内同键去重；窗口外、不同键、无前值均放行
+        assert!(!linkroute_should_emit(Some(&prev), "https://a.com/x?vd=2", 2000));
+        assert!(linkroute_should_emit(Some(&prev), "https://a.com/x?vd=2", 2600));
+        assert!(linkroute_should_emit(Some(&prev), "https://b.com/x", 1200));
+        assert!(linkroute_should_emit(None, "https://a.com/x", 1000));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 ## D1 link routing 策略化（BR-16）
 
 - **config 字段**：`browserLinkRouting.policy: "current-tab" | "new-tab"`，默认 `"new-tab"`。缺省/非法回落默认（validate_config）。
-- **双通道（2026-12-13 晨测修订：单通道化）**：晨测发现 target=_blank 点击的页面级路由与 on_new_window 原生 popup 齐发导致一击双开（preventDefault 拦不住 WebKit popup 策略）——页面级只劫持 window.open JS 调用，**target=_blank 锚点统一走 on_new_window 单通道**按策略分流。原双通道描述：
+- **双通道（2026-12-13 晨测四轮终局：页面级劫持整体移除）**：LINK_ROUTING_JS 注入已删——window.open 劫持与原生 popup 双通道齐发是双开根源（统计参数致两次 URL 不同，去重键也拦不住）；所有新窗口请求统一走 on_new_window 单通道；Rust 侧保留 1.5s 去重兜底（键=scheme://host+path，剥 query/fragment）。原修订记录：晨测发现 target=_blank 点击的页面级路由与 on_new_window 原生 popup 齐发导致一击双开（preventDefault 拦不住 WebKit popup 策略）——页面级只劫持 window.open JS 调用，**target=_blank 锚点统一走 on_new_window 单通道**按策略分流。原双通道描述：
   - guest 侧（页面级）：LINK_ROUTING_JS 改造——拦截 window.open 与 target=_blank 点击后**不再直接 location.href**，改为 `__biaoyueBridge.post('linkroute', { url })`；Rust on_navigation 消费 'linkroute'：策略 current-tab → eval 当前页导航（沿用 on_new_window 的延迟跳转经验）；策略 new-tab → emit `browser://linkroute` 给前端 → 前端 `newBrowserTab(url)`。
   - 原生 popup：on_new_window 分流同策略——current-tab 保持现有延迟跳转；new-tab 直接 emit 同事件新开页签（about:/blob: 纯 Deny 语义不变）。
 - **环防护**：策略②新页签打开后新页签同样装注入脚本——链接自身 target=_blank 再点会再开新页签，符合浏览器直觉，无环。
