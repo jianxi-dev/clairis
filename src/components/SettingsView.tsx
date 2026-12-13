@@ -45,9 +45,15 @@ import {
   getReaderPresets,
   getSurfaceItems,
   getSurfacesVersion,
+  getUnderlineStyles,
   subscribeSurfaces,
 } from "../lib/dataSurfaces/store";
-import type { ReaderPresetSpec } from "../lib/dataSurfaces/loader";
+import type {
+  ReaderPresetSpec,
+  UnderlineStyleSpec,
+} from "../lib/dataSurfaces/loader";
+import { underlinePatchText } from "../editors/orchestration/floating-toolbar";
+import { getActiveEditorView } from "../editors/editorRef";
 import type { ToolbarSlotItem } from "../editors/orchestration/slots";
 import { ROULETTE_HOTKEY_DEFAULT } from "../editors/orchestration/roulette";
 import {
@@ -91,6 +97,16 @@ interface MigrationSnapshotInfo {
   createdAt: string;
   reason: string | null;
 }
+
+/** profile 列表项（与 Rust `surfaces::ProfileInfo` 对账，camelCase）。 */
+interface ProfileInfo {
+  id: string;
+  label: string;
+  surfaces: string[];
+}
+
+/** `default` = 无 profile（默认面原样生效），与 Rust `DEFAULT_PROFILE_ID` 对账。 */
+const DEFAULT_PROFILE_ID = "default";
 
 interface ExtensionPackage {
   id: string;
@@ -987,6 +1003,12 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   >(null);
   const [migrationRestoreNotice, setMigrationRestoreNotice] = useState("");
 
+  const [profiles, setProfiles] = useState<ProfileInfo[]>([]);
+  const [activeProfileId, setActiveProfileId] =
+    useState<string>(DEFAULT_PROFILE_ID);
+  const [profileNotice, setProfileNotice] = useState("");
+  const [underlineNotice, setUnderlineNotice] = useState("");
+
   const [systemDark, setSystemDark] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -1052,6 +1074,34 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       cancelled = true;
     };
   }, [active, tauriEnv]);
+
+  // profile 选择器：启动即载一次列表与当前 activeProfileId（设置页常驻，切区不丢）。
+  useEffect(() => {
+    if (!tauriEnv) return;
+    let cancelled = false;
+    invoke<ProfileInfo[]>("list_profiles")
+      .then((list) => {
+        if (cancelled) return;
+        setProfiles(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (!cancelled) setProfiles([]);
+      });
+    invoke<{ activeProfileId?: string | null }>("load_config")
+      .then((raw) => {
+        if (cancelled) return;
+        const id = raw?.activeProfileId;
+        setActiveProfileId(
+          typeof id === "string" && id.trim() !== "" ? id : DEFAULT_PROFILE_ID,
+        );
+      })
+      .catch(() => {
+        /* 读取失败保留 default */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tauriEnv]);
 
   useEffect(() => {
     if (active !== "data" || !tauriEnv) return;
@@ -1527,6 +1577,11 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [surfacesVersion],
   );
+  const underlinePresets = useMemo(
+    () => getUnderlineStyles(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [surfacesVersion],
+  );
 
   const choosePaneScale = (scale: string) => {
     setConfig({ paneScale: scale as "small" | "medium" | "large" | "xlarge" });
@@ -1743,6 +1798,62 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const cancelMigrationRestore = () => {
     setPendingMigrationRestore(null);
     setMigrationRestoreNotice("");
+  };
+
+  const switchProfile = async (id: string) => {
+    if (id === activeProfileId) return;
+    const label = profiles.find((p) => p.id === id)?.label || id;
+    try {
+      await invoke("set_active_profile", { id });
+      setActiveProfileId(id);
+      setProfileNotice(
+        id === DEFAULT_PROFILE_ID ? "已切回默认。" : `已切换到「${label}」。`,
+      );
+      window.dispatchEvent(new CustomEvent("config-changed"));
+      window.dispatchEvent(new CustomEvent("surfaces-changed"));
+    } catch {
+      setProfileNotice("切换失败，请重试。");
+    }
+  };
+
+  const applyUnderlinePreset = (preset: UnderlineStyleSpec) => {
+    const view = getActiveEditorView();
+    if (!view) {
+      setUnderlineNotice("当前没有可用的编辑器。");
+      return;
+    }
+    const sel = view.state.selection.main;
+    if (sel.from >= sel.to) {
+      setUnderlineNotice("请先选中要加下划线的文字。");
+      return;
+    }
+    const text = view.state.doc.toString();
+    const next = underlinePatchText(text, sel.from, sel.to, {
+      style: preset.style,
+      color: preset.color || undefined,
+    });
+    if (next === text) {
+      setUnderlineNotice("选区已应用该预设。");
+      return;
+    }
+    let prefix = 0;
+    const maxPrefix = Math.min(text.length, next.length);
+    while (prefix < maxPrefix && text[prefix] === next[prefix]) prefix += 1;
+    let suffix = 0;
+    while (
+      suffix < maxPrefix - prefix &&
+      text[text.length - 1 - suffix] === next[next.length - 1 - suffix]
+    ) {
+      suffix += 1;
+    }
+    view.dispatch({
+      changes: {
+        from: prefix,
+        to: text.length - suffix,
+        insert: next.slice(prefix, next.length - suffix),
+      },
+    });
+    setUnderlineNotice(`已应用「${preset.label}」。`);
   };
 
   return (
@@ -2299,6 +2410,86 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                     </li>
                   ))}
                 </ul>
+              </section>
+
+              <section data-testid="settings-profile">
+                <h2 className="mb-1 text-sm font-medium text-[var(--app-text-strong)]">
+                  profile
+                </h2>
+                <p className="mb-2 text-xs text-[var(--app-text-3)]">
+                  整套数据面配置的命名快照；切换即把该 profile
+                  的局部覆盖并入有效集合。
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    {
+                      id: DEFAULT_PROFILE_ID,
+                      label: "默认",
+                    },
+                    ...profiles.map((p) => ({
+                      id: p.id,
+                      label: p.label || p.id,
+                    })),
+                  ].map((option) => {
+                    const selected = activeProfileId === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        data-testid="profile-select"
+                        data-profile-id={option.id}
+                        aria-pressed={selected}
+                        onClick={() => void switchProfile(option.id)}
+                        className={`rounded border px-3 py-1.5 text-sm ${
+                          selected
+                            ? "border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]"
+                            : "border-[var(--app-border)] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {profileNotice && (
+                  <p
+                    className="mt-2 text-xs text-[var(--app-accent)]"
+                    data-testid="profile-notice"
+                  >
+                    {profileNotice}
+                  </p>
+                )}
+              </section>
+
+              <section data-testid="settings-underline-presets">
+                <h2 className="mb-1 text-sm font-medium text-[var(--app-text-strong)]">
+                  下划线预设
+                </h2>
+                <p className="mb-2 text-xs text-[var(--app-text-3)]">
+                  选中文字后点选预设，把线型与线色应用到当前选区。
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {underlinePresets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-testid="underline-preset"
+                      data-preset-id={preset.id}
+                      onClick={() => applyUnderlinePreset(preset)}
+                      className="rounded border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                {underlineNotice && (
+                  <p
+                    className="mt-2 text-xs text-[var(--app-accent)]"
+                    data-testid="underline-notice"
+                  >
+                    {underlineNotice}
+                  </p>
+                )}
               </section>
 
               <section data-testid="settings-doc-property">
