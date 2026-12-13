@@ -30,6 +30,7 @@ import { colorOfType, fileTypeOf, iconOfType } from "../../lib/fileType";
 import { formatFileSize } from "../../lib/fileSize";
 import { isTauriEnv } from "../../utils/tauri";
 import { ICONS } from "../../ui/icons";
+import { mediaPlayer } from "../../components/Content/mediaPlayerState";
 import {
   getSelectedImageFrom,
   IMAGE_RESIZE_HANDLES,
@@ -1246,21 +1247,20 @@ class ImageWidget extends WidgetType {
 let selectedMediaFrom: number | null = null;
 
 /**
- * 媒体 widget 的选中态：描边 + 8 个缩放把手（与图片共用 `IMAGE_RESIZE_HANDLES`）。
- * 不复用图片工具条的选中态：那会连带弹出图片工具条，视频不需要。
+ * 媒体 widget 的选中态：只画描边。
+ *
+ * 缩放把手不画在这里——播放器覆盖层（`[data-media-pane]`，z-index 40）盖在
+ * 正文流之上，把手留在 widget 里会被画面压住（#2456 真机不可见）。改画进
+ * 覆盖层：`mediaPlayer.setHandleVisible` 通知 `MediaPlayerHost` 在覆盖层内
+ * 渲染把手层（几何见 `resizeHandles.ts`）。
  */
 function markMediaWidgetSelected(el: HTMLElement, isSelected: boolean): void {
   el.dataset.selected = isSelected ? "true" : "false";
-  el.querySelectorAll(".cm-image-handle").forEach((handle) => handle.remove());
-  if (!isSelected) return;
-  for (const { handle, cursor } of IMAGE_RESIZE_HANDLES) {
-    const span = document.createElement("span");
-    span.className = "cm-image-handle";
-    span.dataset.handle = handle;
-    span.style.cursor = cursor;
-    span.title = "拖动调整视频大小";
-    el.appendChild(span);
-  }
+  const elFrom =
+    el.dataset.mediaFrom !== undefined ? Number(el.dataset.mediaFrom) : null;
+  const pane = el.getAttribute(MEDIA_SLOT_ATTR);
+  if (elFrom === null || !pane) return;
+  mediaPlayer.setHandleVisible(`${pane}@${elFrom}`, isSelected);
 }
 
 /** 视频容器（文件卡片不可缩放，不参与选中）。 */
@@ -1483,18 +1483,6 @@ class MediaWidget extends WidgetType {
       selectMedia(this._from);
     });
 
-    container.addEventListener("mousedown", (event) => {
-      const target = event.target;
-      const handle =
-        target instanceof Element
-          ? (target.closest("[data-handle]") as HTMLElement | null)
-          : null;
-      if (!handle) return;
-      event.preventDefault();
-      event.stopPropagation();
-      this.beginResize(event, handle, container);
-    });
-
     return container;
   }
 
@@ -1554,59 +1542,6 @@ class MediaWidget extends WidgetType {
       .catch(() => {
         if (size.isConnected) size.textContent = "";
       });
-  }
-
-  /** 拖拽只改宽度：高度由视频比例自动跟随，写回同一 `{width=…}` 属性语法。 */
-  private beginResize(
-    event: MouseEvent,
-    handleEl: HTMLElement,
-    container: HTMLElement,
-  ): void {
-    const spec = IMAGE_RESIZE_HANDLES.find(
-      (candidate) => candidate.handle === handleEl.dataset.handle,
-    );
-    if (!spec) return;
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const startW = container.getBoundingClientRect().width;
-    const startH = container.getBoundingClientRect().height;
-    if (startW <= 0) return;
-    // 上下边把手没有水平位移语义，按纵向位移换算宽度，保持只改宽度。
-    const ratio = startH > 0 ? startW / startH : 16 / 9;
-    const widthAt = (dx: number, dy: number): number =>
-      spec.width
-        ? clampWidth(startW + spec.signX * dx)
-        : clampWidth(startH > 0 ? (startH + spec.signY * dy) * ratio : startW);
-    const originalWidth = container.style.width;
-
-    const onMove = (move: MouseEvent): void => {
-      const width = widthAt(move.clientX - startX, move.clientY - startY);
-      container.style.width = `${Math.round(width)}px`;
-    };
-
-    const onUp = (up: MouseEvent): void => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      const dx = up.clientX - startX;
-      const dy = up.clientY - startY;
-      container.style.width = originalWidth;
-      // 小于 3px 视为点击而非拖拽，不写文档。
-      if (Math.hypot(dx, dy) < 3) return;
-      const width = widthAt(dx, dy);
-      const view = EditorView.findFromDOM(container);
-      if (!view) return;
-      // 同图片：写回位置用 DOM 上的实时偏移，避免复用 DOM 时写到旧位置（#1456）。
-      const liveFrom = Number(container.dataset.mediaFrom);
-      applyImageSize(
-        view,
-        Number.isFinite(liveFrom) ? liveFrom : this._from,
-        Math.round(width),
-        null,
-      );
-    };
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
   }
 
   /**

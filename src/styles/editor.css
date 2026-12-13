@@ -1453,6 +1453,20 @@ body {
   outline-offset: 2px;
 }
 
+/* 编辑态视频块的缩放把手层（#2456）：画在覆盖层内（z-index 40 之上），
+ * 覆盖层根 pointer-events:none，故本层自带 auto；不拦截画面，只有 8 个
+ * 10×10 把手自身是热区。几何与图片共用 `.cm-image-handle`（内联写入）。 */
+.cm-media-resize-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 41;
+  pointer-events: auto;
+}
+
+.cm-media-resize-layer .cm-image-handle {
+  pointer-events: auto;
+}
+
 /* 视频对齐（D13）：与图片一致，行级 text-align 落位。 */
 .cm-editor .cm-line:has(> .cm-media-widget[data-align="center"]) {
   text-align: center;

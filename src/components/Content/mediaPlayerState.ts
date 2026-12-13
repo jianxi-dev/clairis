@@ -42,6 +42,14 @@ export interface MediaPlayerState {
    * 悬浮小窗据此在当前位置续播（#1837：不再只取首帧）。
    */
   currentTime: number;
+  /**
+   * 编辑态视频块的缩放手柄是否可见（#2456）。
+   *
+   * 键 = `mediaKey(source)`。把手画在覆盖层内（`MediaPlayerHost`），不在
+   * widget 里——覆盖层 z-index 40 盖住正文流，留在 widget 会被画面压住。
+   * 由 `image.ts` 的选中态写入，宿主订阅后重渲染。
+   */
+  handleVisible: Record<string, boolean>;
 }
 
 export function mediaKey(source: MediaSource): string {
@@ -51,6 +59,7 @@ export function mediaKey(source: MediaSource): string {
 
 let sources: MediaSource[] = [];
 let visible: Record<string, boolean> = {};
+let handleVisible: Record<string, boolean> = {};
 let lastKey: string | null = null;
 let currentTime = 0;
 const listeners = new Set<() => void>();
@@ -96,6 +105,10 @@ export const mediaPlayer = {
     const nextVisible = { ...visible };
     delete nextVisible[key];
     visible = nextVisible;
+    if (handleVisible[key]) {
+      handleVisible = { ...handleVisible };
+      delete handleVisible[key];
+    }
     if (lastKey === key) {
       lastKey = sources.length ? mediaKey(sources[sources.length - 1]) : null;
       currentTime = 0;
@@ -104,15 +117,16 @@ export const mediaPlayer = {
   },
   /** 关闭媒体：传路径只停匹配文件；不传则清空全部 */
   stop(filePath?: string) {
-    if (filePath === undefined) {
-      if (sources.length === 0) return;
-      sources = [];
-      visible = {};
-      lastKey = null;
-      currentTime = 0;
-      emit();
-      return;
-    }
+      if (filePath === undefined) {
+        if (sources.length === 0) return;
+        sources = [];
+        visible = {};
+        handleVisible = {};
+        lastKey = null;
+        currentTime = 0;
+        emit();
+        return;
+      }
     const next = sources.filter((s) => s.filePath !== filePath);
     if (next.length === sources.length) return;
     const nextVisible = { ...visible };
@@ -125,6 +139,16 @@ export const mediaPlayer = {
       lastKey = sources.length ? mediaKey(sources[sources.length - 1]) : null;
       currentTime = 0;
     }
+    emit();
+  },
+  /**
+   * 编辑态视频块缩放手柄显隐（#2456）。
+   *
+   * 只改目标键，不动其它源；`emit` 让 `MediaPlayerHost` 重渲染把手层。
+   */
+  setHandleVisible(key: string, next: boolean) {
+    if (handleVisible[key] === next) return;
+    handleVisible = { ...handleVisible, [key]: next };
     emit();
   },
   /** 记录某源播放位置（秒）：供悬浮小窗在当前位置续播（#1837） */
@@ -145,6 +169,7 @@ export const mediaPlayer = {
       source,
       visible: lastKey ? visible[lastKey] === true : false,
       currentTime,
+      handleVisible,
     };
   },
   subscribe(fn: () => void): () => void {
