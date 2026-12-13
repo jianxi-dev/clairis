@@ -163,6 +163,11 @@ pub struct AppConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub active_profile_id: Option<String>,
+    /// 当前激活的主题包 id（theme-activation-model §3.1）：`null` / 空串 =
+    /// 未选择任何主题包，回落内置基底主题。未知 id 由主题合成层回落基底 + 告警，
+    /// 不在此报错（`validate_config` 只挡空白串）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_theme_id: Option<String>,
 }
 
 fn default_active_profile_id() -> Option<String> {
@@ -364,6 +369,7 @@ impl Default for AppConfig {
             outline_max_h: None,
             search_float_w: None,
             active_profile_id: default_active_profile_id(),
+            active_theme_id: None,
             sidebar_left_visible: Some(true),
             sidebar_right_visible: Some(false),
             sidebar_left_width: Some(220.0),
@@ -1025,6 +1031,14 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
             });
         }
     }
+    if let Some(id) = &config.active_theme_id {
+        if id.trim().is_empty() {
+            return Err(AppError::Validation {
+                context: "activeThemeId".into(),
+                message: "不能为空白".into(),
+            });
+        }
+    }
     if let Some(items) = &config.html_toolbar_items {
         if items.is_empty() || items.len() > HTML_TOOLBAR_ALLOWED_IDS.len() {
             return Err(AppError::Validation {
@@ -1482,7 +1496,8 @@ fn nested_defaults() -> Value {
         "outlineW": null,
         "outlineMaxH": null,
         "searchFloatW": null,
-        "activeProfileId": null
+        "activeProfileId": null,
+        "activeThemeId": null
     })
 }
 
@@ -1999,6 +2014,27 @@ mod tests {
 
         let after = read_user(base);
         let err = apply_patch_at(base, &serde_json::json!({"activeProfileId": "   "})).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert_eq!(read_user(base), after, "非法值不得落盘");
+    }
+
+    #[test]
+    fn active_theme_id缺省为none且可补丁切换() {
+        let dir = temp_base("active_theme");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        let config = load_config_at(base).unwrap();
+        assert_eq!(config.active_theme_id, None);
+
+        let patched =
+            apply_patch_at(base, &serde_json::json!({"activeThemeId": "theme-a"})).unwrap();
+        assert_eq!(patched.active_theme_id.as_deref(), Some("theme-a"));
+        let user: Value = serde_json::from_str(&read_user(base)).unwrap();
+        assert_eq!(user["activeThemeId"], serde_json::json!("theme-a"));
+
+        let after = read_user(base);
+        let err = apply_patch_at(base, &serde_json::json!({"activeThemeId": "   "})).unwrap_err();
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert_eq!(read_user(base), after, "非法值不得落盘");
     }
