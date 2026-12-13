@@ -769,10 +769,17 @@ export function writeImageTitle(
 }
 
 /**
- * 按把手语义算目标尺寸。角把手用两轴中位移比例较大的一轴定缩放，另一轴按
- * 原始宽高比推导；高度触界时从高度反推宽度，尽量保持比例。
+ * 按把手语义算目标尺寸（纯函数，供单测与 widget 拖拽共用）。
+ *
+ * `ratio` 必须是**可见内容**的宽高比：无裁剪图取原图 naturalW/naturalH；
+ * 裁剪图取裁剪矩形 `w/h`（可见区），否则拖角按原图比例推高度 → 「扩到原图高」
+ * （#2546）。
+ *
+ * 角把手以两轴中位移比例较大的一轴定缩放，另一轴按 ratio 推导；高度触界时
+ * 从高度反推宽度。宽度为主控：先按宽度算高度，仅当高度触 [MIN,MAX] 才反推
+ * 宽度——避免「起点高度已触界 → 反推宽度塌缩」导致拖大拖不动（#2546）。
  */
-function computeResize(
+export function computeResize(
   spec: ImageHandleSpec,
   startW: number,
   startH: number,
@@ -780,12 +787,13 @@ function computeResize(
   dx: number,
   dy: number,
 ): { width: number; height: number } {
+  if (!(ratio > 0)) ratio = startW > 0 && startH > 0 ? startW / startH : 1;
   if (spec.width && spec.height) {
     const scaleX = (startW + spec.signX * dx) / startW;
     const scaleY = (startH + spec.signY * dy) / startH;
     const scale = Math.max(scaleX, scaleY);
     let width = clampWidth(startW * scale);
-    const height = clampHeight(width / ratio);
+    let height = clampHeight(width / ratio);
     if (height === MIN_IMAGE_HEIGHT || height === MAX_IMAGE_HEIGHT) {
       width = clampWidth(height * ratio);
     }
@@ -952,7 +960,10 @@ class ImageWidget extends WidgetType {
     container.dataset.align = align;
     container.style.display = "inline-block";
     container.style.position = "relative";
-    container.style.maxWidth = "100%";
+    // 有显式 {width} 时允许图片超出正文列（用户显式要求，可拖到 MAX）；
+    // 无 width 时仍由行宽兜住（#2546：默认不超正文列）。
+    container.style.maxWidth =
+      this._width !== null ? `${MAX_IMAGE_WIDTH}px` : "100%";
     container.style.verticalAlign = "middle";
     // 圆角裁在 <img> 自己的像素上（clip-path），容器不设圆角：容器
     // overflow:hidden + border-radius 会把子元素裁在深色画布上，产生深色
@@ -965,7 +976,8 @@ class ImageWidget extends WidgetType {
       const img = document.createElement("img");
       img.src = this._src;
       img.alt = this._alt;
-      img.style.maxWidth = "100%";
+      img.style.maxWidth =
+        this._width !== null ? `${MAX_IMAGE_WIDTH}px` : "100%";
       img.style.display = "block";
       let mounted: HTMLElement = img;
       // 圆角承载元素：默认 img；无 width 裁剪路径下 img 被 transform: scale
@@ -1178,13 +1190,17 @@ class ImageWidget extends WidgetType {
     if ((spec.width && startW <= 0) || (spec.height && startH <= 0)) return;
     const naturalW = img.naturalWidth;
     const naturalH = img.naturalHeight;
-    // 图片未加载完时 naturalWidth/Height 为 0，退回渲染尺寸求比例。
+    // 可见内容比例：裁剪图取裁剪矩形 w/h（可见区），无裁剪图取原图自然比。
+    // 远程图未解码时 natural 为 0，退回可见盒比例（无裁剪图即自然比）。
+    const cropForRatio = this._crop;
     const ratio =
-      naturalW > 0 && naturalH > 0
-        ? naturalW / naturalH
-        : startW > 0 && startH > 0
-          ? startW / startH
-          : 1;
+      cropForRatio && cropForRatio[2] > 0 && cropForRatio[3] > 0
+        ? cropForRatio[2] / cropForRatio[3]
+        : naturalW > 0 && naturalH > 0
+          ? naturalW / naturalH
+          : startW > 0 && startH > 0
+            ? startW / startH
+            : 1;
     // 预览偏移加在 container 外边距上：margin box 尺寸不变，右/下边缘钉住，
     // 文档流不位移；松手即弃，绝不写进属性块。
     const startMarginLeft =
@@ -1193,6 +1209,8 @@ class ImageWidget extends WidgetType {
       parseFloat(window.getComputedStyle(container).marginTop) || 0;
     const originalWidth = img.style.width;
     const originalHeight = img.style.height;
+    const originalImgMaxWidth = img.style.maxWidth;
+    const originalContainerMaxWidth = container.style.maxWidth;
     const originalMarginLeft = container.style.marginLeft;
     const originalMarginTop = container.style.marginTop;
     // 裁剪显示的图片：layout 尺寸是「裁剪矩形自然像素」，可见尺寸由外盒 +
@@ -1209,14 +1227,23 @@ class ImageWidget extends WidgetType {
     const originalWinH = cropWin?.style.height ?? "";
     const originalTransform = img.style.transform;
 
+    // 拖大超过正文列时，img / 容器的 max-width:100% 会把预览夹住 → 视觉「调不动」
+    // （#2546）。预览期间放开到 MAX，松手由 resetPreview 还原。
+    const releaseMaxWidth = (): void => {
+      img.style.maxWidth = `${MAX_IMAGE_WIDTH}px`;
+      container.style.maxWidth = `${MAX_IMAGE_WIDTH}px`;
+    };
+
     const resetPreview = (): void => {
       img.style.width = originalWidth;
       img.style.height = originalHeight;
+      img.style.maxWidth = originalImgMaxWidth;
       img.style.transform = originalTransform;
       if (cropWin) {
         cropWin.style.width = originalWinW;
         cropWin.style.height = originalWinH;
       }
+      container.style.maxWidth = originalContainerMaxWidth;
       container.style.marginLeft = originalMarginLeft;
       container.style.marginTop = originalMarginTop;
     };
@@ -1247,6 +1274,7 @@ class ImageWidget extends WidgetType {
         }
         return;
       }
+      releaseMaxWidth();
       if (spec.width) {
         img.style.width = `${Math.round(width)}px`;
         if (spec.offsetX) {

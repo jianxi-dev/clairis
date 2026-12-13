@@ -1186,6 +1186,13 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   box-shadow: 0 1px 3px rgba(31, 26, 20, 0.08);
 }
 
+/* 无显式 {width} 的远程图默认不超正文列（#2546）：figure.wide 是
+   --type-measure-wide，图片 max-width:100% 会铺满宽通道（比正文列宽）。
+   有显式 width 时内联 width 覆盖，不受此约束。 */
+.preview-content .preview-remote-auto {
+  max-width: min(100%, var(--type-measure));
+}
+
 /* 远程图片 / 音视频加载失败兜底（#2543）：显式卡片 + 可点开的系统打开链接 */
 .preview-content .preview-media-fallback {
   display: inline-flex;
