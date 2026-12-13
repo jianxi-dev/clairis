@@ -25,6 +25,7 @@ import {
   findFencedRanges,
   isInsideRange,
   type ImageAttributes,
+  type ImageReference,
 } from "../editors/decorations/image";
 import {
   calloutCssVars,
@@ -672,6 +673,27 @@ function imageAttributesCarrier(attrs: ImageAttributes): string {
 }
 
 /**
+ * 无尖括号且路径含空格的引用需要补尖括号：marked 的链接正则不认这种 href，
+ * 整段会退化成正文。尖括号引用与无空格引用原样交给 marked。
+ */
+function needsAngleBrackets(ref: ImageReference): boolean {
+  if (ref.angleWrapped) return false;
+  return /[\s()]/.test(ref.path);
+}
+
+/** 把引用原文里的路径段换成 `<path>`，保留 alt / title / 属性块。 */
+function withAngleBrackets(raw: string, ref: ImageReference): string {
+  const offset = ref.pathStart - ref.start;
+  return (
+    raw.slice(0, offset) +
+    "<" +
+    ref.path +
+    ">" +
+    raw.slice(offset + (ref.pathEnd - ref.pathStart))
+  );
+}
+
+/**
  * 把图片属性块（以及旧宽度注释）换成隐藏的 data span。括号感知：路径里的
  * `(1)` 不会被误判成引用结尾；代码块里的引用保持原样。
  */
@@ -696,7 +718,11 @@ function preprocessImageAttributes(content: string): string {
       pos = ref.end;
       continue;
     }
-    result += content.slice(pos, ref.end);
+    // 无尖括号但路径含空格的引用（Obsidian 容忍，CommonMark 不认）会让 marked
+    // 放弃解析、整段退化成正文。这里补一层尖括号再交给 marked。
+    result += needsAngleBrackets(ref)
+      ? withAngleBrackets(content.slice(pos, ref.end), ref)
+      : content.slice(pos, ref.end);
     const attrs =
       ref.attrText !== null
         ? parseImageAttributes(ref.attrText)
