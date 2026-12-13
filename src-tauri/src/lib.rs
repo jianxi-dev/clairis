@@ -17,6 +17,7 @@ use commands::browser_cmd::{
     browser_hide, browser_navigate, browser_open, browser_open_external, browser_reload,
     browser_set_bounds, browser_show,
 };
+use commands::browser_probe::{browser_probe_popups, browser_probe_sink};
 use commands::browser_history::{
     browser_history_clear, browser_history_list, browser_history_remove,
 };
@@ -556,6 +557,8 @@ pub fn run() {
             browser_hide,
             browser_show,
             browser_close,
+            browser_probe_sink,
+            browser_probe_popups,
             browser_clear_site_data,
                     browser_history_list,
             browser_history_remove,

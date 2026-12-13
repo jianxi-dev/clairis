@@ -128,6 +128,11 @@ fn registry() -> &'static Registry {
     REG.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 按 tabId 取子 webview 句柄（browser_probe 下沉命令用）。
+pub fn webview_of(tab_id: &str) -> Option<Webview<Wry>> {
+    registry().lock().unwrap().get(tab_id).map(|s| s.webview.clone())
+}
+
 /// 仅允许 http/https；拒绝 file/javascript/data 等协议。
 pub fn validate_url(raw: &str) -> Result<url::Url, AppError> {
     let parsed = url::Url::parse(raw).map_err(|e| AppError::Validation {
@@ -1188,6 +1193,7 @@ pub fn browser_reload(tab_id: String) -> Result<(), AppError> {
 /// 更新子 webview 的 bounds（相对主窗口逻辑像素）。
 #[tauri::command]
 pub fn browser_set_bounds(
+    app: AppHandle,
     tab_id: String,
     x: f64,
     y: f64,
@@ -1207,21 +1213,39 @@ pub fn browser_set_bounds(
     state.webview.set_bounds(rect).map_err(|e| AppError::Validation {
         context: "browser_set_bounds".into(),
         message: format!("设置边界失败：{e}"),
-    })
+    })?;
+    // 自动下沉（方案 A 转正）：bounds 同步成功 = 子 webview 已存在，此时
+    // 下沉时序天然正确。仅可见页签下沉——隐藏页签（非激活 pane）set_bounds
+    // 也会触发（resize 跟随），下沉会让主窗口透明悬空。
+    let visible = state.hidden_at.is_none();
+    let child = state.webview.clone();
+    drop(reg);
+    // 挖除区登记（hitTest 按 bounds 判断指针穿透）
+    crate::commands::browser_probe::record_cutout(&tab_id, Some((x, y, width, height)));
+    let _ = crate::commands::browser_probe::sink_core(&app, &tab_id, child, Some(visible));
+    Ok(())
 }
 
 #[tauri::command]
-pub fn browser_hide(tab_id: String) -> Result<(), AppError> {
-    let mut reg = registry().lock().unwrap();
-    if let Some(state) = reg.get_mut(&tab_id) {
-        // 休眠计时起点（BR-12）：只在从可见转隐藏时置位，重复 hide 不重置。
-        if state.hidden_at.is_none() {
-            state.hidden_at = Some(std::time::Instant::now());
+pub fn browser_hide(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+    let child = {
+        let mut reg = registry().lock().unwrap();
+        if let Some(state) = reg.get_mut(&tab_id) {
+            // 休眠计时起点（BR-12）：只在从可见转隐藏时置位，重复 hide 不重置。
+            if state.hidden_at.is_none() {
+                state.hidden_at = Some(std::time::Instant::now());
+            }
+            state.webview.hide().map_err(|e| AppError::Validation {
+                context: "browser_hide".into(),
+                message: format!("隐藏失败：{e}"),
+            })?;
         }
-        state.webview.hide().map_err(|e| AppError::Validation {
-            context: "browser_hide".into(),
-            message: format!("隐藏失败：{e}"),
-        })?;
+        reg.get(&tab_id).map(|s| s.webview.clone())
+    };
+    // 下沉随页签隐藏关闭（Rust 侧恢复 NSWindow 不透明——切走浏览器页签时
+    // 只清前端 class 会留下永久透明窗口，真机取证）。
+    if let Some(child) = child {
+        let _ = crate::commands::browser_probe::sink_core(&app, &tab_id, child, Some(false));
     }
     Ok(())
 }
@@ -1263,6 +1287,8 @@ pub fn browser_show(app: AppHandle, tab_id: String) -> Result<(), AppError> {
                     state.suspended = false;
                 }
             }
+            // 下沉由前端 showBrowser 按真实激活态驱动（browser_probe_sink），
+            // 此处不判断激活性——suppress/restore 也会 show 非激活页签。
             return Ok(());
         }
         let was_suspended = state.suspended;
@@ -1285,15 +1311,21 @@ pub fn browser_show(app: AppHandle, tab_id: String) -> Result<(), AppError> {
             message: format!("显示失败：{e}"),
         })?;
     }
+    // 下沉由前端 showBrowser 按真实激活态驱动（browser_probe_sink）：
+    // suppress/restore 会对非激活页签调 show，Rust 侧无差别下沉会留脏态。
     Ok(())
 }
 
 /// 关闭页签时销毁子 webview。
 #[tauri::command]
-pub fn browser_close(tab_id: String) -> Result<(), AppError> {
+pub fn browser_close(app: AppHandle, tab_id: String) -> Result<(), AppError> {
     #[cfg(debug_assertions)]
     eprintln!("[browser] close command tab={tab_id}");
     if let Some(state) = registry().lock().unwrap().remove(&tab_id) {
+        // 先恢复层级/不透明再销毁：带沉态销毁会留下透明窗口与失效挖除区。
+        crate::commands::browser_probe::record_cutout(&tab_id, None);
+        let _ =
+            crate::commands::browser_probe::sink_core(&app, &tab_id, state.webview.clone(), Some(false));
         state.webview.close().map_err(|e| AppError::Validation {
             context: "browser_close".into(),
             message: format!("关闭失败：{e}"),
@@ -1820,3 +1852,7 @@ mod tests {
         assert_eq!(nav.cur, "https://a.com");
     }
 }
+
+
+// sink lifecycle restart probe 2 (temp)
+

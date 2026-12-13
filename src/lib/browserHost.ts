@@ -14,6 +14,47 @@ import { isTauriEnv } from "../utils/tauri";
 /** 已创建的 webview（按 tabId）。避免重开丢历史。 */
 const opened = new Set<string>();
 
+/** 处于激活展示态的浏览器视图（多窗格计数，0 时移除透明样式）。 */
+const sinkStyleTabs = new Set<string>();
+
+/** 诊断开关：跳过前端透明样式（下沉链路二分用，VITE_BIAOYUE_NO_TRANSPARENT=1）。 */
+const noTransparent =
+  import.meta.env.VITE_BIAOYUE_NO_TRANSPARENT === "1";
+
+/** 抑制子 webview 期间（suppressBrowserWebviews）透明样式必须暂时关闭：
+ *  webview 全部隐藏后 DOM 透明会直接透出桌面。 */
+let sinkSuppressed = false;
+
+function applySinkClass(): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.classList.toggle(
+    "sink-probe",
+    !noTransparent && !sinkSuppressed && sinkStyleTabs.size > 0,
+  );
+}
+
+/**
+ * 维护 html.sink-probe 透明样式（下沉链路 DOM 侧一环）。Rust 侧的层级
+ * 反转/窗口透明由 showBrowser（真实激活）/browser_hide/browser_set_bounds
+ * 触发，此处只跟随激活态同步样式，避免隐藏 pane 的 resize 误开透明。
+ */
+export function setSinkStyle(tabId: string, on: boolean): void {
+  if (on) sinkStyleTabs.add(tabId);
+  else sinkStyleTabs.delete(tabId);
+  applySinkClass();
+}
+
+/**
+ * 弹层豁免登记（下沉 hitTest）：任一弹层打开时指针穿透整体失效，
+ * 主 webview 接管指针保证弹层可交互；关闭后网页恢复直连。
+ * source 由调用方自取（如 "tab-info" / "addr-suggest"），卸载时必须传
+ * active=false 释放。
+ */
+export function setSinkPopupExempt(source: string, active: boolean): void {
+  if (!isTauriEnv()) return;
+  void invoke("browser_probe_popups", { source, active }).catch(() => undefined);
+}
+
 export interface BrowserBounds {
   x: number;
   y: number;
@@ -76,10 +117,24 @@ export async function hideBrowser(tabId: string): Promise<void> {
   }
 }
 
-export async function showBrowser(tabId: string): Promise<void> {
+/**
+ * 显示子 webview。sinkOn=真实激活（BrowserView active 分支）；suppress/
+ * restore 恢复非激活页签时传 false——非激活页签不下沉，避免 sunk 集合
+ * 积累隐藏页签造成窗口透明脏态。
+ */
+export async function showBrowser(
+  tabId: string,
+  sinkOn = true,
+): Promise<void> {
   if (!isTauriEnv() || !opened.has(tabId)) return;
   try {
     await invoke("browser_show", { tabId });
+    if (sinkOn) {
+      // 下沉（方案 A）：激活页签的网页反转到 DOM 之下，弹层可覆盖。
+      await invoke("browser_probe_sink", { tabId, enable: true }).catch(
+        () => undefined,
+      );
+    }
   } catch {
     // ignore
   }
@@ -271,6 +326,9 @@ export function suppressBrowserWebviews(): void {
   for (const tabId of opened) {
     void invoke("browser_hide", { tabId }).catch(() => {});
   }
+  // webview 全部隐藏后，DOM 透明区域会直接透出桌面——暂时关掉下沉透明。
+  sinkSuppressed = true;
+  applySinkClass();
 }
 
 /** DOM 浮层关闭：恢复显示（计数归零才真正恢复）。 */
@@ -280,6 +338,17 @@ export function restoreBrowserWebviews(): void {
   if (suppressCount > 0) return;
   for (const tabId of opened) {
     void invoke("browser_show", { tabId }).catch(() => {});
+  }
+  // 恢复激活页签的下沉态：browser_show 只还原顶层，show 前处于沉态的
+  // 激活页签需要重新反转（非激活页签不下沉，见 showBrowser sinkOn）。
+  sinkSuppressed = false;
+  applySinkClass();
+  for (const tabId of sinkStyleTabs) {
+    if (opened.has(tabId)) {
+      void invoke("browser_probe_sink", { tabId, enable: true }).catch(
+        () => {},
+      );
+    }
   }
 }
 

@@ -3670,7 +3670,11 @@ export default function DocPropertyBar({
     Record<string, Record<string, FrontmatterType>>
   >({});
   const [loadedTypeKey, setLoadedTypeKey] = useState<string | null>(null);
-  if (typeKey && loadedTypeKey !== typeKey) {
+  // 原为渲染阶段直接 setState（React 反模式：嵌套更新超限 -> Maximum
+  // update depth，真机取证 componentStack 指向本组件；下沉链路放大触发）。
+  // 改为 effect 驱动。
+  useEffect(() => {
+    if (!typeKey || loadedTypeKey === typeKey) return;
     setLoadedTypeKey(typeKey);
     setOverrideMap((prev) => {
       if (prev[typeKey]) return prev;
@@ -3678,7 +3682,7 @@ export default function DocPropertyBar({
       if (Object.keys(stored).length === 0) return prev;
       return { ...prev, [typeKey]: stored };
     });
-  }
+  }, [typeKey, loadedTypeKey]);
   useEffect(() => {
     for (const [id, types] of Object.entries(overrideMap)) {
       if (id) writeDocFieldTypes(id, types);

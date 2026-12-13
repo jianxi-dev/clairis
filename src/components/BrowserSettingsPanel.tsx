@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { isWebUrlPath } from "../lib/browserHost";
+import { setSinkPopupExempt } from "../lib/browserHost";
 import Icon from "./Icon";
 
 interface BrowserSettingsPanelProps {
@@ -23,6 +24,13 @@ export default function BrowserSettingsPanel({
   const [value, setValue] = useState(home);
   const [hint, setHint] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // 下沉弹层豁免：模态打开期间停用 hitTest 挖除，保证面板可点击
+  // （面板自带抑制子 webview，双保险覆盖两种层级形态）。
+  useEffect(() => {
+    setSinkPopupExempt("browser-settings", true);
+    return () => setSinkPopupExempt("browser-settings", false);
+  }, []);
 
   useEffect(() => {
     inputRef.current?.focus();

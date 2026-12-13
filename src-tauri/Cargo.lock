@@ -122,6 +122,7 @@ dependencies = [
  "block2",
  "chrono",
  "cocoa",
+ "core-graphics 0.24.0",
  "dirs 5.0.1",
  "futures-util",
  "http",

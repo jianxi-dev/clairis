@@ -40,6 +40,8 @@ import {
   parseAddress,
   searchUrl,
   showBrowser,
+  setSinkPopupExempt,
+  setSinkStyle,
   suppressBrowserWebviews,
   restoreBrowserWebviews,
   syncBounds,
@@ -379,12 +381,18 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     if (active) {
       void ensureBrowser(tabId, url, boundsFromRect(el.getBoundingClientRect()))
         .then(() => {
-          if (desired.get(tabId)) void showBrowser(tabId);
-          else void hideBrowser(tabId);
+          if (desired.get(tabId)) {
+            void showBrowser(tabId);
+            // 下沉透明样式跟随展示态（Rust 侧层级反转由 browser_show 触发）
+            setSinkStyle(tabId, true);
+          } else {
+            void hideBrowser(tabId);
+          }
         })
         .catch((e) => console.error("[browser] open failed", e));
     } else {
       void hideBrowser(tabId);
+      setSinkStyle(tabId, false);
     }
     return () => {
       // desiredRef 存的是与首次渲染同一实例的 Map；清理时读它取的是最新
@@ -392,6 +400,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       // eslint-disable-next-line react-hooks/exhaustive-deps
       const cleanupDesired = desiredRef.current;
       cleanupDesired.delete(tabId);
+      setSinkStyle(tabId, false);
       void hideBrowser(tabId);
     };
   }, [tabId, active]); // url 故意不进依赖：导航走 browser_navigate，不重建 webview
@@ -538,6 +547,16 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     wasFindOpenRef.current = findOpen;
     if (was && !findOpen) void browserFind(tabId, "clear");
   }, [findOpen, tabId]);
+
+  // 下沉弹层豁免：任一 DOM 弹层（地址栏建议/查找条/外部 scheme 确认）打开
+  // 时整体停用 hitTest 挖除，主 webview 接管指针保证弹层可点击；关闭后
+  // 网页恢复直连。source 卸载时释放（false 幂等）。
+  useEffect(() => {
+    const anyOpen =
+      showSuggestions || findOpen || externalConfirm !== null;
+    setSinkPopupExempt(`browserview-${tabId}`, anyOpen);
+    return () => setSinkPopupExempt(`browserview-${tabId}`, false);
+  }, [tabId, showSuggestions, findOpen, externalConfirm]);
   // 兜底：查找条开着时切走/卸载（组件树销毁不跑上面的 effect）也清高亮。
   useEffect(
     () => () => {
@@ -822,3 +841,5 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     </div>
   );
 }
+
+

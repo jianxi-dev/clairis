@@ -19,6 +19,15 @@
       margin: 0;
       padding: 0;
     }
+    /* 下沉（方案 A）：浏览器子 webview 反转到主 webview 之下时，DOM 层
+       透明让下层网页透出；UI 元素自带背景（app-chrome/侧栏/工具栏）不受
+       影响。class 由 BrowserView 按激活态维护（多窗格计数在 browserHost）。 */
+    html.sink-probe, html.sink-probe body {
+      background: transparent !important;
+    }
+    html.sink-probe .app-root {
+      background: transparent !important;
+    }
   </style>
   <script>
     // overlay 悬浮窗走 index.html?window=overlay；主窗口不加 class，保留主题底色。
