@@ -74,6 +74,14 @@ pub struct ExtensionManifest {
     /// `contributes` 推导（见 `derive_execution`），投影到 `ExtensionPackage.execution`。
     #[serde(default)]
     pub execution: Option<String>,
+    /// 预留空槽（E2 / 设计 D8）：锁住命名空间，字段可出现但必须为空数组。
+    /// `schemaVersion >= 3` 时正式解析；非空拒收。旧版本（1/2）携带时按未知
+    /// 字段告警并忽略。
+    #[serde(default)]
+    pub skills: Vec<serde_json::Value>,
+    /// 预留空槽（E2 / 设计 D8），语义同 `skills`。
+    #[serde(default)]
+    pub commands: Vec<serde_json::Value>,
 }
 
 fn default_schema_version() -> u32 {
@@ -291,14 +299,28 @@ fn manifest_issues(manifest: &ExtensionManifest) -> Vec<ManifestIssue> {
             format!("kind {:?} 不属于 config|registry|skill", manifest.kind),
         ));
     }
-    if !matches!(manifest.schema_version, 1 | 2) {
+    if !matches!(manifest.schema_version, 1 | 2 | 3) {
         issues.push(manifest_error(
             "schemaVersion",
             format!(
-                "schemaVersion {:?} 不受支持（只接受 1|2）",
+                "schemaVersion {:?} 不受支持（只接受 1|2|3）",
                 manifest.schema_version
             ),
         ));
+    }
+    // E2 预留空槽：v>=3 正式解析，非空拒收（锁住命名空间）。
+    if manifest.schema_version >= 3 {
+        for (path, list) in [
+            ("skills", &manifest.skills),
+            ("commands", &manifest.commands),
+        ] {
+            if !list.is_empty() {
+                issues.push(manifest_error(
+                    path,
+                    format!("{path} 是预留空槽，必须为空数组"),
+                ));
+            }
+        }
     }
     if min_version_too_high(&manifest.min_app_version) {
         issues.push(manifest_error(
@@ -484,12 +506,14 @@ pub fn manifest_json_schema() -> serde_json::Value {
             "version": {"type": "string"},
             "description": {"type": "string"},
             "source": {"type": "string", "enum": ["builtin", "ai", "user"]},
-            "schemaVersion": {"type": "integer", "enum": [1, 2], "default": 1},
+            "schemaVersion": {"type": "integer", "enum": [1, 2, 3], "default": 1},
             "kind": {"type": "string", "enum": ["config", "registry", "skill"], "default": "skill"},
             "contributes": {"type": "object"},
             "permissions": {"type": "array", "items": {"type": "string"}},
             "minAppVersion": {"type": "string", "default": ""},
-            "execution": {"type": ["string", "null"]}
+            "execution": {"type": ["string", "null"]},
+            "skills": {"type": "array", "items": {"type": "object"}},
+            "commands": {"type": "array", "items": {"type": "object"}}
         }
     })
 }
@@ -993,21 +1017,50 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
 // ── 读取单个包目录 ───────────────────────────────────────────
 
 /// 读取 `dir/manifest.json` 与 `dir/SKILL.md`。任一缺失或非法都报错。
-fn read_package_dir(dir: &Path) -> Result<(ExtensionManifest, String), AppError> {
+///
+/// E2 未知字段（设计 D8）：`schemaVersion < 3` 的包若携带 `execution` / `skills` /
+/// `commands` 键，按未知字段处理——聚合一条告警并忽略其值（`execution` 置 None、
+/// `skills`/`commands` 清空），不拒绝整包。v>=3 正常使用这些字段。检测读原始
+/// JSON 键（serde 缺省会填上默认值，无法区分「没写」与「写了」）。
+fn read_package_dir(dir: &Path) -> Result<(ExtensionManifest, String, Vec<String>), AppError> {
     let manifest_path = dir.join(MANIFEST_FILE);
     let raw = std::fs::read_to_string(&manifest_path)
         .map_err(|e| io(&format!("read {}", manifest_path.display()), e))?;
-    let manifest: ExtensionManifest =
+    let mut manifest: ExtensionManifest =
         serde_json::from_str(&raw).map_err(|e| AppError::Serialization {
             context: format!("parse {}", manifest_path.display()),
             source: e,
         })?;
 
+    let mut warnings = Vec::new();
+    if manifest.schema_version < 3 {
+        let value: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| AppError::Serialization {
+                context: format!("parse {}", manifest_path.display()),
+                source: e,
+            })?;
+        let obj = value.as_object();
+        let unknown = ["execution", "skills", "commands"]
+            .into_iter()
+            .filter(|key| obj.map(|o| o.contains_key(*key)).unwrap_or(false))
+            .collect::<Vec<_>>();
+        if !unknown.is_empty() {
+            manifest.execution = None;
+            manifest.skills.clear();
+            manifest.commands.clear();
+            warnings.push(format!(
+                "包 {} schemaVersion<3，未知字段 {} 已忽略",
+                manifest.id,
+                unknown.join("、")
+            ));
+        }
+    }
+
     let skill_path = dir.join(SKILL_FILE);
     let skill = std::fs::read_to_string(&skill_path)
         .map_err(|e| io(&format!("read {}", skill_path.display()), e))?;
 
-    Ok((manifest, skill))
+    Ok((manifest, skill, warnings))
 }
 
 fn package_enabled(dir: &Path, settings: &HashMap<String, ExtensionState>) -> bool {
@@ -1043,8 +1096,10 @@ fn to_package(
     dir: &Path,
     skill: String,
     settings: &HashMap<String, ExtensionState>,
+    mut warnings: Vec<String>,
 ) -> ExtensionPackage {
-    let (_, warnings) = accept_contributions(&manifest);
+    let (_, mut package_warnings) = accept_contributions(&manifest);
+    warnings.append(&mut package_warnings);
     let contributes = manifest.contributes.clone();
     let verified_source = verified_source_for(dir, &manifest.id);
     ExtensionPackage {
@@ -1198,7 +1253,7 @@ pub fn list_extension_packages_at(base: &Path) -> Result<Vec<ExtensionPackage>, 
             continue;
         }
         match read_package_dir(&path) {
-            Ok((manifest, skill)) => {
+            Ok((manifest, skill, warnings)) => {
                 if manifest.id != id {
                     warn!(
                         dir = %id,
@@ -1207,7 +1262,7 @@ pub fn list_extension_packages_at(base: &Path) -> Result<Vec<ExtensionPackage>, 
                     );
                     continue;
                 }
-                user_packages.push(to_package(manifest, &path, skill, &settings));
+                user_packages.push(to_package(manifest, &path, skill, &settings, warnings));
             }
             Err(e) => {
                 warn!(dir = %id, error = %e, "扩展包无法解析，已跳过");
@@ -1223,6 +1278,8 @@ struct ResolvedSource {
     manifest: ExtensionManifest,
     skill: String,
     dir: PathBuf,
+    /// E2 旧版本包未知字段告警（`read_package_dir` 产出）。
+    warnings: Vec<String>,
     /// 必须活到复制完成，否则 zip 解压目录会被提前删除。
     _temp: Option<tempfile::TempDir>,
 }
@@ -1232,12 +1289,13 @@ fn resolve_import_source(path: &str) -> Result<ResolvedSource, AppError> {
     let meta = std::fs::metadata(&src).map_err(|e| io(&format!("import source {path}"), e))?;
 
     if meta.is_dir() {
-        let (manifest, skill) = read_package_dir(&src)?;
+        let (manifest, skill, warnings) = read_package_dir(&src)?;
         validate_manifest(&manifest)?;
         return Ok(ResolvedSource {
             manifest,
             skill,
             dir: src,
+            warnings,
             _temp: None,
         });
     }
@@ -1264,12 +1322,13 @@ fn resolve_import_source(path: &str) -> Result<ResolvedSource, AppError> {
                 format!("zip 内缺少 {MANIFEST_FILE} 与 {SKILL_FILE}：{path}"),
             )
         })?;
-        let (manifest, skill) = read_package_dir(&root)?;
+        let (manifest, skill, warnings) = read_package_dir(&root)?;
         validate_manifest(&manifest)?;
         return Ok(ResolvedSource {
             manifest,
             skill,
             dir: root,
+            warnings,
             _temp: Some(temp),
         });
     }
@@ -1317,6 +1376,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         manifest,
         skill,
         dir,
+        mut warnings,
         _temp,
     } = resolve_import_source(path)?;
 
@@ -1364,7 +1424,8 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
     write_verified_source(&target, "user")?;
     drop(_temp);
 
-    let (_, warnings) = accept_contributions(&manifest);
+    let (_, mut package_warnings) = accept_contributions(&manifest);
+    warnings.append(&mut package_warnings);
     let contributes = manifest.contributes.clone();
     let settings = crate::config::load_config_at(base)
         .map(|config| config.extensions)
@@ -1687,6 +1748,8 @@ pub fn generate_extension_package_at(
         permissions: Vec::new(),
         min_app_version: String::new(),
         execution: None,
+        skills: Vec::new(),
+        commands: Vec::new(),
     };
 
     let dir = extensions_dir_base(base).join(&id);
@@ -1731,7 +1794,7 @@ pub fn read_extension_skill_at(base: &Path, id: &str) -> Result<String, AppError
         return Ok(package.skill);
     }
     let dir = package_dir_at(base, id)?;
-    let (_, skill) = read_package_dir(&dir)?;
+    let (_, skill, _) = read_package_dir(&dir)?;
     Ok(skill)
 }
 
@@ -2898,6 +2961,8 @@ mod tests {
             permissions: vec![],
             min_app_version: String::new(),
             execution: None,
+            skills: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -2939,7 +3004,7 @@ mod tests {
 
     #[test]
     fn validate_manifest_rejects_unsupported_schema_version() {
-        let manifest = v2_manifest("skill", 3);
+        let manifest = v2_manifest("skill", 4);
         let err = validate_manifest(&manifest).expect_err("不支持的 schemaVersion 应被拒绝");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
     }
@@ -3162,6 +3227,8 @@ mod tests {
             permissions: permissions.iter().map(|s| s.to_string()).collect(),
             min_app_version: String::new(),
             execution: None,
+            skills: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -3275,6 +3342,7 @@ mod tests {
             Path::new("/nonexistent"),
             String::new(),
             &HashMap::new(),
+            Vec::new(),
         );
         assert_eq!(package.execution, "declarative");
 
@@ -3285,6 +3353,7 @@ mod tests {
             Path::new("/nonexistent"),
             String::new(),
             &HashMap::new(),
+            Vec::new(),
         );
         assert_eq!(package.execution, "declarative");
     }
@@ -3294,6 +3363,208 @@ mod tests {
         assert!(builtin_packages()
             .iter()
             .all(|p| p.execution == "declarative"));
+    }
+
+    // ── E2 预留空槽与未知字段告警（#2562 / 设计 D8）──────────────
+
+    fn write_manifest_package(base: &Path, id: &str, manifest: serde_json::Value) -> PathBuf {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(SKILL_FILE), "# 包\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn v3_预留空槽非空被拒收() {
+        let mut manifest = v2_manifest("skill", 3);
+        manifest.skills = vec![serde_json::json!({"name": "x"})];
+        let err = validate_manifest(&manifest).expect_err("v3 skills 非空应被拒收");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+
+        let mut manifest = v2_manifest("skill", 3);
+        manifest.commands = vec![serde_json::json!({"id": "y"})];
+        let err = validate_manifest(&manifest).expect_err("v3 commands 非空应被拒收");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn v3_预留空槽空数组合法() {
+        let mut manifest = v2_manifest("skill", 3);
+        manifest.skills = Vec::new();
+        manifest.commands = Vec::new();
+        validate_manifest(&manifest).expect("v3 空数组合法");
+    }
+
+    #[test]
+    fn v3_正式解析新字段() {
+        let manifest: ExtensionManifest = serde_json::from_str(
+            r#"{"id":"v3-ext","name":"v3 扩展","version":"3.0.0","description":"d","source":"user","schemaVersion":3,"execution":"declarative","skills":[],"commands":[]}"#,
+        )
+        .expect("v3 manifest 应可解析");
+        assert_eq!(manifest.schema_version, 3);
+        assert_eq!(manifest.execution.as_deref(), Some("declarative"));
+        assert!(manifest.skills.is_empty());
+        assert!(manifest.commands.is_empty());
+        validate_manifest(&manifest).expect("v3 空槽应通过校验");
+    }
+
+    #[test]
+    fn 旧包携带execution_告警忽略不拒绝() {
+        let dir = temp_base("legacy-exec");
+        let base = dir.path().to_path_buf();
+        let pkg = write_manifest_package(
+            &base,
+            "legacy-ext",
+            serde_json::json!({
+                "id": "legacy-ext",
+                "name": "旧包",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 1,
+                "execution": "code"
+            }),
+        );
+
+        let (manifest, _, warnings) = read_package_dir(&pkg).expect("旧包应可读");
+        assert!(manifest.execution.is_none(), "旧版本 execution 应被忽略");
+        assert_eq!(warnings.len(), 1, "应有一条未知字段告警：{warnings:?}");
+        assert!(warnings[0].contains("legacy-ext"), "got {warnings:?}");
+        assert!(warnings[0].contains("execution"), "got {warnings:?}");
+        assert!(warnings[0].contains("schemaVersion<3"), "got {warnings:?}");
+
+        // 列表路径：包正常列出，告警进入 warnings。
+        let packages = list_extension_packages_at(&base).unwrap();
+        let pkg = packages.iter().find(|p| p.id == "legacy-ext").unwrap();
+        assert!(pkg.warnings.iter().any(|w| w.contains("execution")));
+        // 宿主推导的 execution 仍生效（declarative）。
+        assert_eq!(pkg.execution, "declarative");
+    }
+
+    #[test]
+    fn 旧包携带skills与commands_告警忽略不拒绝() {
+        let dir = temp_base("legacy-slots");
+        let base = dir.path().to_path_buf();
+        let pkg = write_manifest_package(
+            &base,
+            "legacy-slots",
+            serde_json::json!({
+                "id": "legacy-slots",
+                "name": "旧槽包",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 2,
+                "skills": [{"name": "x"}],
+                "commands": [{"id": "y"}]
+            }),
+        );
+
+        let (manifest, _, warnings) = read_package_dir(&pkg).expect("旧包应可读");
+        assert!(manifest.skills.is_empty(), "旧版本 skills 应被清空");
+        assert!(manifest.commands.is_empty(), "旧版本 commands 应被清空");
+        assert_eq!(warnings.len(), 1, "聚合成一条告警：{warnings:?}");
+        assert!(warnings[0].contains("skills"), "got {warnings:?}");
+        assert!(warnings[0].contains("commands"), "got {warnings:?}");
+    }
+
+    #[test]
+    fn 旧包无新字段_无告警() {
+        let dir = temp_base("legacy-clean");
+        let base = dir.path().to_path_buf();
+        let pkg = write_manifest_package(
+            &base,
+            "legacy-clean",
+            serde_json::json!({
+                "id": "legacy-clean",
+                "name": "干净旧包",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 1
+            }),
+        );
+        let (_, _, warnings) = read_package_dir(&pkg).expect("旧包应可读");
+        assert!(warnings.is_empty(), "无新字段不应有告警：{warnings:?}");
+    }
+
+    #[test]
+    fn v3_包带execution正常解析不被当未知字段() {
+        let dir = temp_base("v3-exec");
+        let base = dir.path().to_path_buf();
+        let pkg = write_manifest_package(
+            &base,
+            "v3-ext",
+            serde_json::json!({
+                "id": "v3-ext",
+                "name": "v3 包",
+                "version": "3.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 3,
+                "execution": "declarative",
+                "skills": [],
+                "commands": []
+            }),
+        );
+        let (manifest, _, warnings) = read_package_dir(&pkg).expect("v3 包应可读");
+        assert_eq!(manifest.execution.as_deref(), Some("declarative"));
+        assert!(warnings.is_empty(), "v3 不应产生未知字段告警：{warnings:?}");
+    }
+
+    #[test]
+    fn 预留空槽非空_validate路径拒收() {
+        let dir = temp_base("v3-nonempty");
+        let base = dir.path().to_path_buf();
+        let pkg = write_manifest_package(
+            &base,
+            "v3-bad",
+            serde_json::json!({
+                "id": "v3-bad",
+                "name": "非空槽包",
+                "version": "3.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 3,
+                "skills": [{"name": "x"}]
+            }),
+        );
+        let result = validate_extension_package_at(pkg.to_str().unwrap()).unwrap();
+        assert!(!result.ok, "v3 非空 skills 应被拒收");
+        let paths: Vec<&str> = result.errors.iter().map(|e| e.path.as_str()).collect();
+        assert!(paths.contains(&"skills"), "got {paths:?}");
+        assert!(
+            result.errors.iter().any(|e| e.message.contains("预留空槽")),
+            "got {:?}",
+            result.errors
+        );
+    }
+
+    #[test]
+    fn 预留空槽非空_导入路径拒收() {
+        let dir = temp_base("v3-nonempty-import");
+        let base = dir.path().to_path_buf();
+        let pkg = write_manifest_package(
+            &base,
+            "v3-bad",
+            serde_json::json!({
+                "id": "v3-bad",
+                "name": "非空槽包",
+                "version": "3.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 3,
+                "commands": [{"id": "y"}]
+            }),
+        );
+        let err = import_extension_package_at(&base, pkg.to_str().unwrap())
+            .expect_err("v3 非空 commands 导入应被拒收");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
     }
 
     #[test]
@@ -3575,7 +3846,7 @@ mod tests {
                 "version": "1.0.0",
                 "description": "d",
                 "source": "user",
-                "schemaVersion": 3,
+                "schemaVersion": 4,
                 "kind": "plugin",
                 "contributes": {"menus": [{"id": "m", "group": "nope", "label": "l", "icon": "i", "action": "nope"}]},
                 "permissions": [],
