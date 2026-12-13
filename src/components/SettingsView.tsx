@@ -80,6 +80,12 @@ interface SettingsViewProps {
   onClose: () => void;
 }
 
+interface MigrationDiff {
+  added: string[];
+  overwritten: string[];
+  skipped: string[];
+}
+
 interface ExtensionPackage {
   id: string;
   name: string;
@@ -949,6 +955,13 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const [pendingRestore, setPendingRestore] = useState<string | null>(null);
   const [restoreNotice, setRestoreNotice] = useState("");
 
+  const [migrationPath, setMigrationPath] = useState<string | null>(null);
+  const [migrationDiff, setMigrationDiff] = useState<MigrationDiff | null>(
+    null,
+  );
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [migrationNotice, setMigrationNotice] = useState("");
+
   const [systemDark, setSystemDark] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -1589,6 +1602,56 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const cancelRestore = () => {
     setPendingRestore(null);
     setRestoreNotice("");
+  };
+
+  const chooseMigrationImport = async () => {
+    if (!tauriEnv) return;
+    try {
+      const picked = await invoke<string | null>("pick_migration_source", {
+        kind: "迁移导入",
+      });
+      if (!picked) return;
+      setMigrationPath(picked);
+      setMigrationDiff(null);
+      setMigrationNotice("");
+      setMigrationBusy(true);
+      try {
+        const diff = await invoke<MigrationDiff>("preview_migration_import", {
+          path: picked,
+        });
+        setMigrationDiff(diff);
+      } catch {
+        setMigrationNotice("预览失败，请重试。");
+      } finally {
+        setMigrationBusy(false);
+      }
+    } catch {
+      setMigrationNotice("预览失败，请重试。");
+    }
+  };
+
+  const cancelMigrationImport = () => {
+    setMigrationPath(null);
+    setMigrationDiff(null);
+    setMigrationNotice("");
+  };
+
+  const confirmMigrationImport = async () => {
+    if (!migrationPath) return;
+    const path = migrationPath;
+    setMigrationBusy(true);
+    try {
+      await invoke("import_migration_package", { path });
+      setMigrationPath(null);
+      setMigrationDiff(null);
+      setMigrationNotice("已导入环境。");
+      reloadAppConfig();
+      notifyExtensionsChanged();
+    } catch {
+      setMigrationNotice("导入失败，请重试。");
+    } finally {
+      setMigrationBusy(false);
+    }
   };
 
   return (
@@ -3147,6 +3210,108 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
 
           {active === "data" && (
             <section>
+              <h2 className="mb-1 text-sm font-medium text-[var(--app-text-strong)]">
+                高级
+              </h2>
+              <p className="mb-3 text-xs text-[var(--app-text-3)]">
+                导入环境迁移包：先预览新增 / 覆盖 /
+                跳过，确认后才落盘；同名扩展会先备份。
+              </p>
+              <div className="mb-4 flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="migration-import-pick"
+                  onClick={() => void chooseMigrationImport()}
+                  disabled={!tauriEnv || migrationBusy}
+                  className="rounded border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  导入环境…
+                </button>
+                {migrationBusy && (
+                  <span className="text-xs text-[var(--app-text-3)]">
+                    读取中…
+                  </span>
+                )}
+              </div>
+              {migrationDiff && (
+                <div
+                  data-testid="migration-diff"
+                  className="mb-3 rounded border border-[var(--app-border)] px-3 py-2"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-sm text-[var(--app-text-strong)]">
+                      导入预览
+                    </span>
+                    <span className="text-xs text-[var(--app-text-3)]">
+                      {migrationPath}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {(
+                      [
+                        ["added", "新增"],
+                        ["overwritten", "覆盖"],
+                        ["skipped", "跳过"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <div key={key}>
+                        <span className="text-xs text-[var(--app-text-3)]">
+                          {label}
+                        </span>
+                        {migrationDiff[key].length === 0 ? (
+                          <span
+                            className="ml-2 text-xs text-[var(--app-text-3)]"
+                            data-testid={`migration-diff-${key}-empty`}
+                          >
+                            无
+                          </span>
+                        ) : (
+                          <ul
+                            className="mt-0.5 space-y-0.5"
+                            data-testid={`migration-diff-${key}`}
+                          >
+                            {migrationDiff[key].map((entry) => (
+                              <li
+                                key={entry}
+                                className="text-xs text-[var(--app-text-2)]"
+                              >
+                                {entry}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="migration-import-confirm"
+                      onClick={() => void confirmMigrationImport()}
+                      disabled={migrationBusy}
+                      className="rounded border border-[var(--app-accent)] px-3 py-1.5 text-sm text-[var(--app-accent)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      确认导入
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="migration-import-cancel"
+                      onClick={cancelMigrationImport}
+                      className="rounded border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
+              {migrationNotice && (
+                <p
+                  className="mb-4 text-xs text-[var(--app-accent)]"
+                  data-testid="migration-import-notice"
+                >
+                  {migrationNotice}
+                </p>
+              )}
               <h2 className="mb-1 text-sm font-medium text-[var(--app-text-strong)]">
                 配置快照
               </h2>

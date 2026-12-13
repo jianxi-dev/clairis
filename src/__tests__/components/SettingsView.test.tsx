@@ -362,4 +362,59 @@ describe("SettingsView", () => {
       expect(planned.textContent).toContain("规划中");
     }
   });
+
+  it("数据与备份：导入环境先预览 diff，取消零写入，确认才调 import", async () => {
+    const diff = {
+      added: ["extensions/fresh-ext", "snippets"],
+      overwritten: ["extensions/existing-ext", "user/settings.json"],
+      skipped: ["extensions/future-ext"],
+    };
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "pick_migration_source") return "/tmp/migration.zip";
+      if (cmd === "preview_migration_import") return diff;
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+
+    expect(screen.getByTestId("migration-import-pick")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("migration-import-pick"));
+
+    const card = await screen.findByTestId("migration-diff");
+    expect(card.textContent).toContain("extensions/fresh-ext");
+    expect(card.textContent).toContain("extensions/existing-ext");
+    expect(card.textContent).toContain("extensions/future-ext");
+    expect(screen.getByTestId("migration-diff-added").textContent).toContain(
+      "fresh-ext",
+    );
+    expect(
+      screen.getByTestId("migration-diff-overwritten").textContent,
+    ).toContain("existing-ext");
+    expect(screen.getByTestId("migration-diff-skipped").textContent).toContain(
+      "future-ext",
+    );
+    expect(invokeMock).toHaveBeenCalledWith("preview_migration_import", {
+      path: "/tmp/migration.zip",
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "import_migration_package",
+      expect.anything(),
+    );
+
+    fireEvent.click(screen.getByTestId("migration-import-cancel"));
+    expect(screen.queryByTestId("migration-diff")).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "import_migration_package",
+      expect.anything(),
+    );
+
+    fireEvent.click(screen.getByTestId("migration-import-pick"));
+    await screen.findByTestId("migration-diff");
+    fireEvent.click(screen.getByTestId("migration-import-confirm"));
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("import_migration_package", {
+        path: "/tmp/migration.zip",
+      });
+    });
+  });
 });
