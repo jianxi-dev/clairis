@@ -41,3 +41,12 @@
 - **关闭时窗口抖动**：close 路径原先先走 sink_core(false) 把子 webview 重挂回顶层再销毁——重挂产生一帧可见闪动（用户描述为右下→左上抖动）。修复：新增 `sink_teardown`（只清挖除区/沉态簿记 + 最后一个沉态页签时恢复不透明，不触碰子视图）；顺带补 restore 时窗口背景色恢复 windowBackgroundColor（clearColor 残留会在不透明后 resize 暴露区漏异常底色）。
 
 验证：cargo/tsc 绿；vitest 409 相关用例过。真机待用户复核：关视频页声音停止、关闭无抖动。注：GUI 自动化驱动验证因用户实例抢占前台而中止（合成按键可能误入用户实例地址栏，已停止自动化）。
+
+## 晨验修复三轮（2026-12-14 07:20，用户反馈两症状）
+
+浏览器页签里状态栏与快捷键失效：
+
+- **状态栏图标/主题菜单点不动**：状态栏（悬浮形态）与主题/宽度 portal 菜单悬浮于内容区**之上**，其覆盖区在 hitTest 挖除范围内——DOM 浮层显示在网页之上但点击全被穿透进下层网页。现有弹层豁免是全局失效式（任一弹层开→挖除整体停用），常驻浮层用它会令网页整体不可点。新增**区域豁免**：`browser_probe_exempt(source, rect)` 登记浮层 rect，rect 内指针不挖除、主 webview 接管，网页其余部分保持直连。已接：状态栏根（常驻）/主题菜单（开时）/宽度面板（开时）/QuickOpen（全局豁免式，开时）。前端 `useSinkExemptRect` hook（挂载测量 + resize/ResizeObserver 重测 + 卸载注销）。
+- **浏览器页里 ⌘P/⌘O 无反应**：焦点在子 webview，宿主收不到 keydown；guest 只桥接了 ⌘F。扩展 guest capture 拦截（f/p/o → hotkey 桥），宿主 BrowserView 收到后合成同键位 KeyboardEvent 派回 window，走既有 matchAppBinding 分发（ctrl 由 appDispatch 归一 ⌘），不复制命令语义。
+
+验证：cargo/tsc 绿；vitest 29 相关用例过。真机待用户复核：状态栏点击、主题/宽度菜单项、浏览器页里 ⌘P/⌘O。

@@ -55,6 +55,39 @@ export function setSinkPopupExempt(source: string, active: boolean): void {
   void invoke("browser_probe_popups", { source, active }).catch(() => undefined);
 }
 
+/**
+ * 区域豁免登记（下沉 hitTest）：悬浮于内容区之上的 DOM 浮层（状态栏/
+ * 主题菜单/宽度面板等常驻或临时浮层）注册自身 rect，rect 内指针不挖除、
+ * 主 webview 接管。与弹层豁免（全局失效式）不同，区域豁免只覆盖浮层
+ * 自身区域，网页其余部分保持直连。
+ */
+export function setSinkExemptRect(
+  source: string,
+  active: boolean,
+  rect?: DOMRect | null,
+): void {
+  if (!isTauriEnv()) return;
+  if (!active || !rect) {
+    void invoke("browser_probe_exempt", {
+      source,
+      active: false,
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+    }).catch(() => undefined);
+    return;
+  }
+  void invoke("browser_probe_exempt", {
+    source,
+    active: true,
+    x: rect.left,
+    y: rect.top,
+    width: rect.width,
+    height: rect.height,
+  }).catch(() => undefined);
+}
+
 export interface BrowserBounds {
   x: number;
   y: number;

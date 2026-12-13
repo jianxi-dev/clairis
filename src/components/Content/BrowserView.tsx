@@ -308,11 +308,19 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
 
   // guest ⌘F（BR-14 晨测三轮）：焦点在原生子 webview 内时主界面收不到按键，
   // guest 层拦截后经桥上报 → 打开查找条。
+  // ⌘P/⌘O（晨测七轮）：同理转发——合成同键位 KeyboardEvent 派回 window，
+  // 走 App 既有 keydown 分发（matchAppBinding 读 ctrlKey，ctrl 由
+  // appDispatch 归一 ⌘），不复制命令语义。
   useEffect(() => {
     const off = onBridgeMessage("hotkey", (msg) => {
       const payload = msg.payload as { key?: string };
       if (payload?.key === "find") {
         useBrowserFindStore.getState().open(tabId);
+      } else if (payload?.key === "quick-open" || payload?.key === "file-open") {
+        const key = payload.key === "quick-open" ? "p" : "o";
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true }),
+        );
       }
     });
     return off;

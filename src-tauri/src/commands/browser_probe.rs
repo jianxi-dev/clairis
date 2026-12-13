@@ -55,6 +55,15 @@ fn popup_sources() -> &'static Mutex<HashMap<String, bool>> {
     REG.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 区域豁免登记表：source → rect（视口逻辑坐标）。悬浮于内容区之上的
+/// 常驻 DOM 浮层（状态栏/主题菜单/宽度面板等）覆盖区的指针不挖除，
+/// 主 webview 接管——全局失效式豁免（popup_sources）会让网页在浮层
+/// 打开期间整体不可点，不适合常驻浮层（晨测：状态栏图标/菜单项点不动）。
+fn exempt_rects() -> &'static Mutex<HashMap<String, CutoutRect>> {
+    static REG: OnceLock<Mutex<HashMap<String, CutoutRect>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// 主 webview NSView 指针（swizzle 里按指针识别主 webview）。
 fn main_wk_ptr() -> &'static Mutex<usize> {
     static REG: OnceLock<Mutex<usize>> = OnceLock::new();
@@ -86,6 +95,13 @@ fn in_cutout(point: (f64, f64)) -> bool {
 /// 弹层豁免：任一弹层打开返回 true。
 fn any_popup_open() -> bool {
     popup_sources().lock().unwrap().values().any(|v| *v)
+}
+
+/// 区域豁免：point 落在任一登记 rect 内返回 true（该点不挖除）。
+fn in_exempt_rect(point: (f64, f64)) -> bool {
+    exempt_rects().lock().unwrap().values().any(|(x, y, w, h)| {
+        point.0 >= *x && point.0 <= x + w && point.1 >= *y && point.1 <= y + h
+    })
 }
 
 /// 一次性 swizzle：WKWebView 的 hitTest: 换为探针版。原实现挂到
@@ -131,7 +147,9 @@ unsafe fn swizzle_once() {
                 } else {
                     bounds.size.height - local.y
                 };
-                if in_cutout((local.x, y)) {
+                // 区域豁免优先于挖除：状态栏/主题菜单等 DOM 浮层覆盖区的
+                // 指针留给主 webview（晨测：菜单项点不动）。
+                if in_cutout((local.x, y)) && !in_exempt_rect((local.x, y)) {
                     return nil;
                 }
             }
@@ -456,6 +474,35 @@ pub fn browser_probe_sink(
         message: "浏览器页签不存在".into(),
     })?;
     sink_core(&app, &tab_id, child_webview, enable)
+}
+
+/// 区域豁免登记：浮层 rect（视口逻辑坐标）注册/注销。rect 内的指针不
+/// 挖除，主 webview 接管——常驻浮层（状态栏）与临时菜单（主题/宽度面板）
+/// 各用独立 source，浮层 rect 变化时重复调用覆盖。
+#[tauri::command]
+pub fn browser_probe_exempt(
+    source: String,
+    active: bool,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), AppError> {
+    let mut map = exempt_rects().lock().unwrap();
+    if active {
+        map.insert(source.clone(), (x, y, width, height));
+    } else {
+        map.remove(&source);
+    }
+    #[cfg(debug_assertions)]
+    eprintln!(
+        "[sink] exempt rect {:?} -> {} ({:?}) (rects: {:?})",
+        source,
+        active,
+        (x, y, width, height),
+        map.keys()
+    );
+    Ok(())
 }
 
 /// 弹层豁免登记：source 打开/关闭。任一弹层打开时 hitTest 挖除整体失效，

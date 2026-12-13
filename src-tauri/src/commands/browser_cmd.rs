@@ -925,16 +925,21 @@ const FIND_JS: &str = r#"(function(){
       }
     }
   }
-  // 焦点在原生子 webview 内时，⌘F 到不了主界面（晨测三轮 #3：部分页面
-  // 无法唤起查找条）——guest 层 capture 拦截后经桥上报。
+  // 焦点在原生子 webview 内时，宿主级快捷键到不了主界面——guest 层
+  // capture 拦截后经桥上报（⌘F 晨测三轮 #3；⌘P/⌘O 晨测七轮：浏览器页
+  // 里快速打开/打开文件无反应）。键值与宿主 matchAppBinding 对齐，宿主
+  // 端合成同键位 KeyboardEvent 走既有分发（ctrl 由 appDispatch 归一 ⌘）。
   document.addEventListener('keydown', function (e) {
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey &&
-        (e.key === 'f' || e.key === 'F') && !e.isComposing) {
-      e.preventDefault();
-      if (window.__biaoyueBridge) {
-        window.__biaoyueBridge.post('hotkey', { key: 'find' });
-      }
-    }
+    if (e.isComposing || e.shiftKey || e.altKey || !window.__biaoyueBridge) return;
+    var k = e.key ? e.key.toLowerCase() : '';
+    if (!(e.metaKey || e.ctrlKey)) return;
+    var hotkey = k === 'f' ? 'find'
+               : k === 'p' ? 'quick-open'
+               : k === 'o' ? 'file-open'
+               : null;
+    if (!hotkey) return;
+    e.preventDefault();
+    window.__biaoyueBridge.post('hotkey', { key: hotkey });
   }, true);
 
   window.__biaoyueFind = { run: run };

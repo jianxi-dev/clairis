@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../stores/index";
 import { invoke } from "@tauri-apps/api/core";
-import { closeBrowser } from "../lib/browserHost";
+import { closeBrowser, setSinkPopupExempt } from "../lib/browserHost";
 import { notifyApp } from "../lib/appNotice";
 import { fileTypeOf, iconOfType, colorOfType } from "../lib/fileType";
 import { buildQuickItems, type QuickItem } from "../lib/quickOpen";
@@ -90,6 +90,12 @@ export default function QuickOpen({
   onOpenHistory,
 }: QuickOpenProps) {
   const tabs = useStore((s) => s.tabs);
+  // 下沉弹层豁免：QuickOpen 面板悬浮于内容区之上，打开期间停用 hitTest
+  // 挖除（全局失效式），否则面板在浏览器页签里点不动（晨测同因）。
+  useEffect(() => {
+    setSinkPopupExempt("quick-open", open);
+    return () => setSinkPopupExempt("quick-open", false);
+  }, [open]);
   // BR-19：清站点数据命令两步确认态。
   const [confirming, setConfirming] = useState(false);
   const recentFiles = useStore((s) => s.recentFiles);
