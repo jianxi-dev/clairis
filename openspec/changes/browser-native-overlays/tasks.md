@@ -50,3 +50,13 @@
 - **浏览器页里 ⌘P/⌘O 无反应**：焦点在子 webview，宿主收不到 keydown；guest 只桥接了 ⌘F。扩展 guest capture 拦截（f/p/o → hotkey 桥），宿主 BrowserView 收到后合成同键位 KeyboardEvent 派回 window，走既有 matchAppBinding 分发（ctrl 由 appDispatch 归一 ⌘），不复制命令语义。
 
 验证：cargo/tsc 绿；vitest 29 相关用例过。真机待用户复核：状态栏点击、主题/宽度菜单项、浏览器页里 ⌘P/⌘O。
+
+## 音频修复二次修正（2026-12-14 07:26，AV 探针实证）
+
+用户复核：关视频页声音仍不消失。Rust 生命周期探针（BIAOYUE_AV_PROBE=1：t+10s 自动开本地视频页 + ping 探针，t+25s 走真实 browser_close）实证：
+
+- **loadHTMLString 无效**：它是异步加载，随后的 close/teardown 取消在途加载，wry retain 泄漏的原页面继续持有定时器/媒体（close 后 ping 持续 = 页面仍活）。
+- **升级 `_close`（WKWebView SPI）**：同步拆除当前页面与 WebContent 连接——close 后 ping 立即停止、31s 无复发、实例无崩溃（_close 与 window.close 同语义，app 已启用 macOSPrivateApi）。保留 loadHTMLString 作公开 API 兜底。
+- 探针已移除（临时代码）。
+
+待用户真机复核：关视频页声音立即停止。

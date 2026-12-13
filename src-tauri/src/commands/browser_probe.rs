@@ -436,10 +436,14 @@ pub fn sink_teardown(app: &AppHandle<Wry>, tab_id: &str) -> Result<(), AppError>
     Ok(())
 }
 
-/// 关闭前卸载页面停掉媒体（公开 API loadHTMLString）。wry 的
-/// `Drop for InnerWebView`（wkwebview/mod.rs）在 removeFromSuperview 后故意
-/// retain——WKWebView 永不释放，直接 close 页面仍存活继续出声
-/// （晨测实证：关闭正在播放的视频页声音不消失）。换成空文档即停。
+/// 关闭前拆除页面停掉媒体。两道保险：
+/// ① 公开 API `loadHTMLString:""` 换空文档——但它是异步加载，随后的
+///    close/teardown 会取消在途加载，原页面被泄漏对象继续持有
+///    （AV 探针实证：close 后 ping 仍持续）；
+/// ② SPI `_close`（WKWebView Private.h，同 window.close 语义）同步拆除
+///    当前页面与 WebContent 连接——泄漏的 WKWebView 对象里只剩死页，
+///    定时器/媒体全停。wry `Drop for InnerWebView` 对 WKWebView 故意
+///    retain 永不释放，光 close 停不了媒体（晨测：关视频页声音不消失）。
 pub fn stop_page_media(webview: &Webview<Wry>) -> Result<(), AppError> {
     let (tx, rx) = std::sync::mpsc::channel::<usize>();
     webview
@@ -451,7 +455,10 @@ pub fn stop_page_media(webview: &Webview<Wry>) -> Result<(), AppError> {
                     stringWithUTF8String: c"".as_ptr() as *const std::os::raw::c_char
                 ];
                 let _: () = objc::msg_send![wk, loadHTMLString: empty baseURL: nil];
+                let _: () = objc::msg_send![wk, _close];
                 let _ = tx.send(1);
+                #[cfg(debug_assertions)]
+                eprintln!("[sink] page unload (_close) dispatched");
             }
         })
         .map_err(|e| AppError::Validation {
