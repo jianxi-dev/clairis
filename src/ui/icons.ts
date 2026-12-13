@@ -131,6 +131,7 @@ export type IconName =
   | "arrowDown"
   | "scissors"
   | "brush"
+  | "formatPainter"
   | "eraser"
   | "highlighter"
   | "alignLeft"
@@ -694,8 +695,13 @@ export const ICONS: Record<IconName, IconDef> = {
     s: "M6 9a3 3 0 1 0 0-6 3 3 0 1 0 0 6z M8.12 8.12 12 12 M20 4 8.12 15.88 M6 21a3 3 0 1 0 0-6 3 3 0 1 0 0 6z M14.8 14.8 20 20",
   },
   brush: {
-    label: "格式刷",
+    label: "清除格式刷",
     s: "M15.5 4.5 10 10l4 4 5.5-5.5a2.8 2.8 0 0 0-4-4z M10 10c-2 0-3.4 1.4-3.4 3.4 0 1.6-1 2.4-2.6 3 2.6 1.6 6.6 1.4 8-1.4",
+  },
+  /** 格式刷（大家熟悉的样式）：斜放的刷柄 + 刷头，与 brush 的横构区分。 */
+  formatPainter: {
+    label: "格式刷",
+    s: "M18.4 3.6a2 2 0 0 0-2.8 0L9 10.2l2.8 2.8 6.6-6.6a2 2 0 0 0 0-2.8z M8 11.4l2.8 2.8-1.2 1.2a2.4 2.4 0 0 1-3.4 0l-1.6-1.6a2.4 2.4 0 0 1 0-3.4z M4 18.4h12.8",
   },
   /** 「清除格式」：圆角平行四边形擦身 + 一条扫过的线（与 brush 构图不同，不复用 path）。 */
   eraser: {

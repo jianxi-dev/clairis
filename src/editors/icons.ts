@@ -507,6 +507,13 @@ const ICON_REGISTRY: Record<string, IconDef> = {
   // Font colour — a bold "A" the selection toolbar tints per swatch (W5 / #328).
   FormatColorTextOutlined: { kind: "text", label: "A", weight: 700 },
 
+  // 格式刷（大家熟悉的样式）：斜放刷柄 + 刷头，与 ui/icons 的 formatPainter 同源。
+  FormatPainterOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.formatPainter.s ?? ""],
+  },
+
   // 调色板 —— 标注块 / 纯高亮块工具条共用的颜色入口图标（#1658）。
   PaletteOutlined: {
     kind: "paths",

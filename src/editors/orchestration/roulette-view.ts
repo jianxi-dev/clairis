@@ -312,7 +312,7 @@ export function createRoulette(
       hub.setAttribute("aria-label", "返回");
       return;
     }
-    hub.innerHTML = iconSvg("brush", 18);
+    hub.innerHTML = iconSvg("formatPainter", 18);
     if (count > 0) {
       const badge = el("span", "sr-hub-count");
       badge.textContent = String(count);
@@ -1003,7 +1003,7 @@ function sectorIcon(id: SectorId): IconName {
     case "history":
       return "undo";
     case "clear":
-      return "brush";
+      return "formatPainter";
     case "format":
       return "bold";
     case "color":
