@@ -300,6 +300,14 @@ export function createCapsuleToolbar(
     return btn;
   };
 
+  const placeCarets = () => {
+    for (const btn of root.querySelectorAll<HTMLButtonElement>(
+      ".capsule-btn.has-panel",
+    )) {
+      placeCaret(btn);
+    }
+  };
+
   const paintRows = () => {
     topRow.replaceChildren();
     bottomRow.replaceChildren();
@@ -311,13 +319,12 @@ export function createCapsuleToolbar(
       if (item.row === "bottom") bottomRow.appendChild(buttonOf(item));
       else topRow.appendChild(buttonOf(item));
     }
-    requestAnimationFrame(() => {
-      for (const btn of root.querySelectorAll<HTMLButtonElement>(
-        ".capsule-btn.has-panel",
-      )) {
-        placeCaret(btn);
-      }
-    });
+    // 首帧即定位：按钮已入 DOM，getBoundingClientRect 此刻已可读，无需等下一帧。
+    // 只在 rAF 里定位会让「工具条一可见就被测量」的调用方（如 e2e/外部探测）
+    // 读到尚未写入的 caret.style.left（#2364 的 5px 抖动根因）。rAF 重试一次，
+    // 兜住首帧同步布局后图标尺寸仍变（字体/替换图标加载）的极小概率。
+    placeCarets();
+    requestAnimationFrame(placeCarets);
   };
 
   const paintPalette = () => {
