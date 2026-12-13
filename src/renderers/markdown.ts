@@ -690,7 +690,7 @@ export function renderMarkdown(
       raw = raw.split(placeholder).join(html);
     }
     const clean = DOMPurify.sanitize(raw, SANITIZE_CONFIG);
-    return postProcess(clean);
+    return postProcess(tagUnderlineStyles(clean));
   } finally {
     // 抛错也要收口模块状态，否则下一次渲染会读到上一次的媒体解析器/emoji 快照。
     activeResolveMedia = null;
@@ -886,6 +886,7 @@ function postProcess(html: string): string {
   convertCallouts(doc);
   applyImageAttributes(doc);
   prepareDarkColors(doc);
+  propagateUnderlineColor(doc);
   fillMath(doc);
   hydrateEmbedIframes(doc);
   doc.querySelectorAll("a").forEach((a) => {
@@ -1141,6 +1142,55 @@ let darkVars = new Map<string, string>();
 /** 取走本次渲染产出的深色变量表（--dc-N → 深色值） */
 export function takeDarkVars(): Record<string, string> {
   return Object.fromEntries(darkVars);
+}
+
+const UNDERLINE_STYLE_VALUES = [
+  "solid",
+  "dashed",
+  "dotted",
+  "double",
+  "wavy",
+  "hollow-dot",
+  "filled-dot",
+  "sketch-pencil",
+  "sketch-marker",
+];
+
+/**
+ * 把 `<u>` 的 `text-decoration-style` 值转成 class（`u-underline-<value>`）。
+ *
+ * 为什么需要：`hollow-dot` / `sketch-*` 不是合法 CSS 值，DOMParser 解析 style
+ * 时会把它丢掉（`el.style.getPropertyValue` 返回空），于是 `u[style*="hollow-dot"]`
+ * 选择器失配、自绘线不渲染。class 走属性白名单，稳定保留线型信息。
+ * 原生值（solid/dashed/…）也一并转 class，让预览与编辑端 `.cm-underline-*`
+ * 同构；CSS 侧只对自绘四型挂特殊配方。
+ */
+function tagUnderlineStyles(html: string): string {
+  return html.replace(/<u\b([^>]*)>/gi, (whole, attrs: string) => {
+    const m = /text-decoration-style:\s*([\w-]+)/.exec(attrs);
+    if (!m || !UNDERLINE_STYLE_VALUES.includes(m[1])) return whole;
+    if (/\bclass\s*=/.test(attrs)) return whole;
+    return `<u class="u-underline-${m[1]}"${attrs}>`;
+  });
+}
+
+/**
+ * 预览态自绘下划线（圆点 / 手绘）从 `--u-color` 取色，而 `--u-color` 不在
+ * sanitizer 白名单里（DOMPurify 放行整条 style，但旧文档 / 外部粘贴的 `<u>`
+ * 可能只写 `text-decoration-color`）。这里补一趟：`<u>` 带 `text-decoration-color`
+ * 而无 `--u-color` 时，把同一个色值写进 `--u-color`，使自绘线跟随所选线色
+ * （#2464 第二轮）。DOM 会把 #hex 归一成 rgb()，两种都认。
+ */
+function propagateUnderlineColor(doc: Document): void {
+  doc.querySelectorAll("u").forEach((el) => {
+    const style = (el as HTMLElement).style;
+    if (style.getPropertyValue("--u-color")) return;
+    const color = style.getPropertyValue("text-decoration-color").trim();
+    // DOM 会把 #hex 归一成 rgb(r, g, b)，故 hex 与 rgb() 都认。
+    if (/^#[0-9a-fA-F]{3,8}$/.test(color) || /^rgb\(\d+,\s*\d+,\s*\d+\)$/.test(color)) {
+      style.setProperty("--u-color", color);
+    }
+  });
 }
 
 function prepareDarkColors(doc: Document): void {

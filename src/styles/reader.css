@@ -159,60 +159,65 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   text-underline-offset: 0.3em;
 }
 
-/* 自绘线型（#2366）：预览态 <u> 带内联 text-decoration-style，与编辑端同配方。
-   线色取 --u-color（#2461）：内联 style 里的 --u-color 由面板写入并透传。
-   文字安全（#2464 回归）：圆点型用 radial-gradient（只画线、不遮字）；手绘型
-   画在 ::after 伪元素上（mask 只遮伪元素，不遮文字元素）。 */
-.preview-content u[style*="hollow-dot"],
-.preview-content u[style*="filled-dot"],
-.preview-content u[style*="sketch-pencil"],
-.preview-content u[style*="sketch-marker"] {
+/* 自绘线型（#2366）：预览态 `<u>` 的线型由 renderers/markdown.ts 的
+    tagUnderlineStyles 写成 class `u-underline-<value>`（inline 的
+    text-decoration-style 会被 DOMParser 丢弃，不能作选择器）。
+    线色取 --u-color（#2461）：内联 style 里的 --u-color 由面板写入并透传，
+    旧文档只写 text-decoration-color 时由 propagateUnderlineColor 补出。
+    文字安全（#2464 回归）：圆点型用 radial-gradient（只画线、不遮字）；手绘型
+    画在 ::after 伪元素上（mask 只遮伪元素，不遮文字元素）。
+    纵向基准（#2464 第二轮）：与编辑端一致，线**顶**对齐基线下方 0.3em，
+    粗的手绘线向下延伸。 */
+.preview-content u.u-underline-hollow-dot,
+.preview-content u.u-underline-filled-dot,
+.preview-content u.u-underline-sketch-pencil,
+.preview-content u.u-underline-sketch-marker {
   text-decoration: none;
-  padding-bottom: 0.15em;
+  padding-bottom: 0.3em;
 }
 
-.preview-content u[style*="hollow-dot"],
-.preview-content u[style*="filled-dot"] {
+.preview-content u.u-underline-hollow-dot,
+.preview-content u.u-underline-filled-dot {
   background-image: radial-gradient(
     circle at center,
-    transparent 0.14em,
-    var(--u-color, currentColor) 0.15em,
-    var(--u-color, currentColor) 0.2em,
-    transparent 0.21em
+    transparent 0.11em,
+    var(--u-color, currentColor) 0.115em,
+    var(--u-color, currentColor) 0.16em,
+    transparent 0.165em
   );
   background-repeat: repeat-x;
-  background-position: 0 calc(100% + 0.08em);
-  background-size: 1em 0.6em;
+  background-position: 0 0;
+  background-size: 1em 0.4em;
 }
 
-.preview-content u[style*="filled-dot"] {
+.preview-content u.u-underline-filled-dot {
   background-image: radial-gradient(
     circle at center,
-    var(--u-color, currentColor) 0.19em,
-    var(--u-color, currentColor) 0.2em,
-    transparent 0.21em
+    var(--u-color, currentColor) 0.155em,
+    var(--u-color, currentColor) 0.16em,
+    transparent 0.165em
   );
 }
 
-.preview-content u[style*="sketch-pencil"],
-.preview-content u[style*="sketch-marker"] {
+.preview-content u.u-underline-sketch-pencil,
+.preview-content u.u-underline-sketch-marker {
   position: relative;
 }
 
-.preview-content u[style*="sketch-pencil"]::after,
-.preview-content u[style*="sketch-marker"]::after {
+.preview-content u.u-underline-sketch-pencil::after,
+.preview-content u.u-underline-sketch-marker::after {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(100% - 0.315em);
+  top: calc(100% - 0.3em);
   height: 0.4em;
   background-color: var(--u-color, currentColor);
   background-repeat: repeat-x;
   pointer-events: none;
 }
 
-.preview-content u[style*="sketch-pencil"]::after {
+.preview-content u.u-underline-sketch-pencil::after {
   -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
   -webkit-mask-repeat: repeat-x;
@@ -223,8 +228,8 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   mask-position: 0 0;
 }
 
-.preview-content u[style*="sketch-marker"]::after {
-  top: calc(100% - 0.43em);
+.preview-content u.u-underline-sketch-marker::after {
+  top: calc(100% - 0.3em);
   height: 0.5em;
   -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");

@@ -380,9 +380,12 @@ export function createCapsuleToolbar(
               "is-active",
               sample.value === state.style,
             );
-            sample.el.style.textDecorationColor = state.color ?? "currentColor";
-            // 自绘线型样例从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
-            if (state.color) sample.el.style.setProperty("--u-color", state.color);
+            // 样例线取色：原生线走 text-decoration-color（border-top-color 跟随
+            // currentColor），自绘/波浪线走 --u-color。两者都写在按钮上，
+            // 线元素继承。
+            sample.el.style.color = state.color ?? "";
+            if (state.color)
+              sample.el.style.setProperty("--u-color", state.color);
             else sample.el.style.removeProperty("--u-color");
           }
         };
@@ -415,21 +418,29 @@ export function createCapsuleToolbar(
         styleHead.textContent = "线型";
         panel.appendChild(styleHead);
         // 两排（#2452）：第一排 4 基础线型，第二排 4 新增线型。
-        const UNDERLINE_STYLE_ROWS = [UNDERLINE_STYLES.slice(0, 4), UNDERLINE_STYLES.slice(4)];
+        const UNDERLINE_STYLE_ROWS = [
+          UNDERLINE_STYLES.slice(0, 4),
+          UNDERLINE_STYLES.slice(4),
+        ];
         for (const rowStyles of UNDERLINE_STYLE_ROWS) {
           const styleRow = node("div", "capsule-panel-row");
           for (const style of rowStyles) {
             const sample = node("button", "capsule-panel-sample");
             sample.type = "button";
-            sample.textContent = "文字";
             sample.title = style.label;
             sample.setAttribute("aria-label", `下划线${style.label}`);
+            // 样例只画一条固定宽度的线（无文字），8 种线型都落在这条线上。
+            const line = node("span", "capsule-panel-sample-line");
             if (UNDERLINE_CUSTOM_STYLES.has(style.value)) {
-              sample.classList.add(`capsule-underline-${style.value}`);
+              line.classList.add(`capsule-underline-${style.value}`);
+            } else if (style.value === "wavy") {
+              // 波浪走 mask/gradient（原生 wavy 无法用 border 画），
+              // 与正文自绘型同思路：实底 + SVG mask，取 --u-color。
+              line.classList.add("capsule-underline-wavy");
             } else {
-              sample.style.textDecorationLine = "underline";
-              sample.style.textDecorationStyle = style.value;
+              line.style.borderTopStyle = style.value;
             }
+            sample.appendChild(line);
             sample.addEventListener("pointerdown", (e) => e.preventDefault());
             sample.addEventListener("click", (e) => {
               e.preventDefault();
