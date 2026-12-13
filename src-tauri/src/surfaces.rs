@@ -1434,6 +1434,149 @@ pub fn refresh_stale_defaults(base: &Path) -> usize {
     refreshed
 }
 
+// ── user/menus.json 一次性迁移（#2369）────────────────────────────
+// menus 面按 `ByGroup` 合并，用户覆盖数组定义有效集合，未列出的默认项不补回；
+// 旧覆盖缺 `tab-move-submenu` / `tab-copy-file`，故新菜单项永远不出现。
+
+/// 迁移标记：存在即视为已迁移，不再运行（用户后续删项不被回补）。
+const MENUS_MIGRATION_MARKER: &str = ".menus-migration-v1";
+
+/// 旧版 `tab-context` 里被四向子菜单取代的两个顶层分栏项（仅迁移期删除）。
+const MENUS_MIGRATION_REMOVED_IDS: &[&str] = &["tab-split-right", "tab-split-down"];
+
+fn menus_migration_marker(base: &Path) -> PathBuf {
+    base.join("user").join(MENUS_MIGRATION_MARKER)
+}
+
+/// 内嵌默认里按 id 取项（迁移的唯一新项定义来源，不另抄 label/icon）。
+fn embedded_menu_item_by_id(id: &str) -> Option<Value> {
+    embedded_defaults_json(find_surface("menus")?)
+        .into_iter()
+        .find(|item| item.get("id").and_then(|v| v.as_str()) == Some(id))
+}
+
+/// 迁移 `user/menus.json`：补齐 `tab-move-submenu`（父项 + 四向子项）与
+/// `tab-copy-file`，并在插入子菜单时移除被取代的 `tab-split-right` /
+/// `tab-split-down`。返回 `Some(true)` 表示已迁移并写回。
+/// 文件缺失 / 坏 JSON / 无 `items` / 标记已存在 → 不动、不崩溃。
+pub fn migrate_menus_user_override(base: &Path) -> Option<bool> {
+    let spec = find_surface("menus")?;
+    if menus_migration_marker(base).exists() {
+        return Some(false);
+    }
+    let path = user_override_path(base, spec);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(_) => {
+            let _ = std::fs::create_dir_all(path.parent()?);
+            let _ = std::fs::write(menus_migration_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let mut value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = std::fs::write(menus_migration_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let Some(items) = value.get_mut("items").and_then(|v| v.as_array_mut()) else {
+        let _ = std::fs::write(menus_migration_marker(base), "1");
+        return Some(false);
+    };
+
+    let present: std::collections::HashSet<&str> = items
+        .iter()
+        .filter_map(|item| item.get("id").and_then(|v| v.as_str()))
+        .collect();
+    let submenu_present = present.contains("tab-move-submenu");
+    let copy_file_present = present.contains("tab-copy-file");
+    if submenu_present && copy_file_present {
+        let _ = std::fs::write(menus_migration_marker(base), "1");
+        return Some(false);
+    }
+
+    let submenu_item = embedded_menu_item_by_id("tab-move-submenu");
+    let copy_file_item = embedded_menu_item_by_id("tab-copy-file");
+    let submenu_group: Vec<Value> = [
+        "tab-move-left",
+        "tab-move-right",
+        "tab-move-up",
+        "tab-move-down",
+    ]
+    .iter()
+    .filter_map(|id| embedded_menu_item_by_id(id))
+    .collect();
+
+    let mut removed_split = false;
+    if !submenu_present {
+        if let Some(item) = submenu_item {
+            let at = items
+                .iter()
+                .position(|i| i.get("id").and_then(|v| v.as_str()) == Some("tab-preview"))
+                .map(|index| index + 1)
+                .unwrap_or(items.len());
+            items.insert(at, item);
+            items.retain(|i| {
+                let id = i.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let drop = MENUS_MIGRATION_REMOVED_IDS.contains(&id);
+                if drop {
+                    removed_split = true;
+                }
+                !drop
+            });
+        }
+    }
+
+    if !copy_file_present {
+        if let Some(item) = copy_file_item {
+            let at = items
+                .iter()
+                .position(|i| i.get("id").and_then(|v| v.as_str()) == Some("tab-copy-path"))
+                .map(|index| index + 1)
+                .unwrap_or(items.len());
+            items.insert(at, item);
+        }
+    }
+
+    if !submenu_group.is_empty() {
+        let existing: std::collections::HashSet<String> = items
+            .iter()
+            .filter(|i| i.get("group").and_then(|v| v.as_str()) == Some("tab-move-submenu"))
+            .filter_map(|i| i.get("id").and_then(|v| v.as_str()).map(str::to_string))
+            .collect();
+        for item in submenu_group {
+            let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if !existing.contains(id) {
+                items.push(item);
+            }
+        }
+    }
+
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return Some(false);
+        }
+    }
+    let _ = std::fs::copy(
+        &path,
+        path.with_extension(format!(
+            "json.bak-{}",
+            chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S-%6fZ")
+        )),
+    );
+    let data = serde_json::to_vec_pretty(&value).unwrap_or_default();
+    if atomic_write(&path, &data).is_err() {
+        return Some(false);
+    }
+    let _ = std::fs::write(menus_migration_marker(base), "1");
+    info!(
+        removed_split = removed_split,
+        "user/menus.json 已迁移补齐页签迁移/复制文件（#2369）"
+    );
+    Some(true)
+}
+
 /// 同目录临时文件 → fsync → rename（与 config.rs 的 atomic_write 同语义）。
 fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let dir = path
@@ -3945,6 +4088,216 @@ mod tests {
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(loaded.items, defaults);
         assert_eq!(loaded.warnings, Vec::<String>::new());
+    }
+
+    // ── #2369：旧 user/menus.json 一次性迁移 ──────────────────────
+
+    fn legacy_menus_override() -> Value {
+        json!({
+            "schemaVersion": 1,
+            "items": [
+                { "id": "tab-preview", "group": "tab-context", "order": 1, "label": "悬浮小窗", "icon": "pip", "action": "previewTab", "enabled": true },
+                { "id": "tab-split-right", "group": "tab-context", "order": 2, "label": "向右分栏", "icon": "splitRight", "action": "splitRight", "enabled": true },
+                { "id": "tab-split-down", "group": "tab-context", "order": 3, "label": "向下分栏", "icon": "splitDown", "action": "splitDown", "enabled": true },
+                { "id": "tab-copy-path", "group": "tab-context", "order": 4, "label": "复制路径", "icon": "copyPath", "action": "copyPath", "enabled": true },
+                { "id": "tab-close", "group": "tab-context", "order": 5, "label": "关闭", "icon": "close", "action": "closeTab", "enabled": true },
+                { "id": "pane-new-file", "group": "pane-header", "order": 1, "label": "新建文件", "icon": "file", "action": "new-file", "enabled": true },
+                { "id": "my-custom", "group": "pane-header", "order": 2, "label": "我的自定义", "icon": "file", "action": "new-file", "enabled": true }
+            ]
+        })
+    }
+
+    fn read_menus_user(base: &Path) -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(base.join("user").join("menus.json")).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn menus迁移_补齐六项并删两个旧分栏且保留自定义改名() {
+        let dir = temp_base("menus_migrate_basic");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            &serde_json::to_string(&legacy_menus_override()).unwrap(),
+        );
+
+        assert_eq!(migrate_menus_user_override(base), Some(true));
+
+        let value = read_menus_user(base);
+        let items = value.get("items").and_then(|v| v.as_array()).unwrap();
+        let ids: Vec<&str> = items
+            .iter()
+            .filter_map(|i| i.get("id").and_then(|v| v.as_str()))
+            .collect();
+        for id in [
+            "tab-move-submenu",
+            "tab-copy-file",
+            "tab-move-left",
+            "tab-move-right",
+            "tab-move-up",
+            "tab-move-down",
+        ] {
+            assert!(ids.contains(&id), "缺少迁移项 {id}: {ids:?}");
+        }
+        assert!(!ids.contains(&"tab-split-right"));
+        assert!(!ids.contains(&"tab-split-down"));
+        assert!(ids.contains(&"my-custom"));
+        let custom = items.iter().find(|i| i["id"] == "my-custom").unwrap();
+        assert_eq!(custom["label"], "我的自定义");
+
+        let pos = |id: &str| ids.iter().position(|x| *x == id).unwrap();
+        assert_eq!(pos("tab-move-submenu"), pos("tab-preview") + 1);
+        assert_eq!(pos("tab-copy-file"), pos("tab-copy-path") + 1);
+        assert_eq!(
+            ids.iter()
+                .filter(|g| items.iter().find(|i| i["id"] == **g).unwrap()["group"]
+                    == "tab-move-submenu")
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![
+                "tab-move-left",
+                "tab-move-right",
+                "tab-move-up",
+                "tab-move-down"
+            ]
+        );
+        let submenu = items
+            .iter()
+            .find(|i| i["id"] == "tab-move-submenu")
+            .unwrap();
+        assert_eq!(submenu["label"], "页签迁移");
+        assert_eq!(submenu["action"], "moveTabSubmenu");
+        assert_eq!(submenu["icon"], "moveTo");
+        assert_eq!(submenu["group"], "tab-context");
+
+        let bak = std::fs::read_dir(base.join("user"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| n.starts_with("menus.json.bak-"))
+            .expect("迁移前备份必须存在");
+        let before: Value =
+            serde_json::from_str(&std::fs::read_to_string(base.join("user").join(bak)).unwrap())
+                .unwrap();
+        assert_eq!(before, legacy_menus_override());
+    }
+
+    #[test]
+    fn menus迁移_二次运行是noop且标记存在() {
+        let dir = temp_base("menus_migrate_idempotent");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            &serde_json::to_string(&legacy_menus_override()).unwrap(),
+        );
+        assert_eq!(migrate_menus_user_override(base), Some(true));
+        let after_first = std::fs::read_to_string(base.join("user").join("menus.json")).unwrap();
+
+        assert_eq!(migrate_menus_user_override(base), Some(false));
+        let after_second = std::fs::read_to_string(base.join("user").join("menus.json")).unwrap();
+        assert_eq!(after_first, after_second, "二次运行不得改写文件");
+        assert!(base.join("user").join(".menus-migration-v1").exists());
+    }
+
+    #[test]
+    fn menus迁移_标记后用户删项不被回补() {
+        let dir = temp_base("menus_migrate_no_readd");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            &serde_json::to_string(&legacy_menus_override()).unwrap(),
+        );
+        migrate_menus_user_override(base);
+
+        let mut value = read_menus_user(base);
+        value["items"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|i| i["id"] != "tab-move-submenu");
+        std::fs::write(
+            base.join("user").join("menus.json"),
+            serde_json::to_string_pretty(&value).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(migrate_menus_user_override(base), Some(false));
+        let value = read_menus_user(base);
+        let ids: Vec<&str> = value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i.get("id").and_then(|v| v.as_str()))
+            .collect();
+        assert!(!ids.contains(&"tab-move-submenu"), "标记后不得回补已删项");
+    }
+
+    #[test]
+    fn menus迁移_新装无覆盖文件只写标记() {
+        let dir = temp_base("menus_migrate_fresh");
+        let base = dir.path();
+        assert_eq!(migrate_menus_user_override(base), Some(false));
+        assert!(base.join("user").join(".menus-migration-v1").exists());
+        assert!(!base.join("user").join("menus.json").exists());
+    }
+
+    #[test]
+    fn menus迁移_坏JSON不动文件只写标记() {
+        let dir = temp_base("menus_migrate_badjson");
+        let base = dir.path();
+        write_menus_user(base, "not-json");
+        assert_eq!(migrate_menus_user_override(base), Some(false));
+        assert_eq!(
+            std::fs::read_to_string(base.join("user").join("menus.json")).unwrap(),
+            "not-json",
+            "坏 JSON 不得被改写"
+        );
+        assert!(base.join("user").join(".menus-migration-v1").exists());
+    }
+
+    #[test]
+    fn menus迁移_无tab上下文只补复制文件不动其他() {
+        let dir = temp_base("menus_migrate_no_tabctx");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            r#"{"items":[{"id":"pane-new-file","group":"pane-header","order":1,"label":"新建文件","icon":"file","action":"new-file","enabled":true}]}"#,
+        );
+        assert_eq!(migrate_menus_user_override(base), Some(true));
+        let value = read_menus_user(base);
+        let ids: Vec<&str> = value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i.get("id").and_then(|v| v.as_str()))
+            .collect();
+        assert!(ids.contains(&"tab-move-submenu"));
+        assert!(ids.contains(&"tab-copy-file"));
+        assert!(ids.contains(&"pane-new-file"));
+    }
+
+    #[test]
+    fn menus迁移_已有子菜单与复制文件只补标记() {
+        let dir = temp_base("menus_migrate_already");
+        let base = dir.path();
+        let mut value = legacy_menus_override();
+        value["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"tab-move-submenu","group":"tab-context","order":6,"label":"页签迁移","icon":"moveTo","action":"moveTabSubmenu","enabled":true}));
+        value["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"tab-copy-file","group":"tab-context","order":7,"label":"复制文件","icon":"copyFile","action":"copyFile","enabled":true}));
+        let raw = serde_json::to_string(&value).unwrap();
+        write_menus_user(base, &raw);
+        assert_eq!(migrate_menus_user_override(base), Some(false));
+        assert_eq!(
+            std::fs::read_to_string(base.join("user").join("menus.json")).unwrap(),
+            raw,
+            "已含两项时不得改写（旧分栏项也保留）"
+        );
     }
 
     #[test]
