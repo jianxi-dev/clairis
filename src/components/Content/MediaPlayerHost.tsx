@@ -111,7 +111,10 @@ export default function MediaPlayerHost() {
           key={mediaKey(source)}
           source={source}
           visible={state.visibility[mediaKey(source)] === true}
-          handleVisible={state.handleVisible[mediaKey(source)] === true}
+          handleVisible={
+            state.handleVisible[mediaKey(source)] === true ||
+            state.hovered[mediaKey(source)] === true
+          }
         />
       ))}
     </>
