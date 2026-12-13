@@ -236,7 +236,9 @@ marked.use({
         // 远程图片（无扩展名 / 未知扩展名的 http(s)）：出 <img>，加载失败由
         // wireMediaFallbacks 换成可点开的回退卡。本地附件仍走文件卡。
         if (isRemoteImageRef(href, kind)) {
-          return `<figure class="wide"><img class="preview-remote-image" src="${src}" alt="${alt}" />${caption}</figure>`;
+          // preview-remote-auto：无显式 {width} 的远程图默认不超正文列（--type-measure），
+          // 见 reader.css 的 .preview-remote-auto。
+          return `<figure class="wide"><img class="preview-remote-image preview-remote-auto" src="${src}" alt="${alt}" />${caption}</figure>`;
         }
         // zip 等本地附件：图标 + 文件名 + 打开链接，不出 <img>。
         const name = alt || baseNameOfHref(href);

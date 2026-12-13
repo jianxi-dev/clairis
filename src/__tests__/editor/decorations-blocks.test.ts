@@ -28,8 +28,12 @@ import {
   serializeImageAttributes,
   writeImageAttributes,
   applyMediaWidthToText,
+  computeResize,
+  MAX_IMAGE_WIDTH,
+  MIN_IMAGE_WIDTH,
   type ImageResolver,
 } from "../../editors/decorations/image";
+import { IMAGE_RESIZE_HANDLES } from "../../editors/decorations/imageToolbar";
 import {
   embedDescriptionOf,
   migrateLegacyEmbedState,
@@ -928,6 +932,71 @@ describe("block decorations", () => {
         expect(view.state.doc.toString()).toBe(c.doc);
       });
     }
+  });
+
+  // --- 缩放几何（#2546） ---------------------------------------------------
+
+  describe("computeResize 等比缩放", () => {
+    const specOf = (handle: string) =>
+      IMAGE_RESIZE_HANDLES.find((candidate) => candidate.handle === handle)!;
+
+    it("角把手按给定比例等比缩放（无裁剪图用原图比例）", () => {
+      const se = specOf("se");
+      // 原图 2000×1400（ratio 10/7），拖大 → 两轴同比例。
+      const grown = computeResize(se, 200, 140, 2000 / 1400, 100, 100);
+      expect(grown.width).toBeGreaterThan(200);
+      expect(grown.height).toBeGreaterThan(140);
+      expect(grown.width / grown.height).toBeCloseTo(2000 / 1400, 5);
+    });
+
+    it("裁剪图用裁剪矩形比例，不用原图比例", () => {
+      const se = specOf("se");
+      // 原图 2000×1400，裁剪可见区 400×400（ratio 1）。
+      // 若误用原图比例，高度会按 10/7 推导 → 扩到原图高（#2546）。
+      const cropped = computeResize(se, 200, 200, 400 / 400, 100, 100);
+      expect(cropped.width).toBeGreaterThan(200);
+      expect(cropped.height).toBeGreaterThan(200);
+      expect(cropped.width / cropped.height).toBeCloseTo(1, 5);
+    });
+
+    it("向内拖减小，向外拖增大（e 把手）", () => {
+      const e = specOf("e");
+      const grown = computeResize(e, 200, 140, 10 / 7, 80, 0);
+      const shrunk = computeResize(e, 200, 140, 10 / 7, -80, 0);
+      expect(grown.width).toBeGreaterThan(200);
+      expect(shrunk.width).toBeLessThan(200);
+      expect(shrunk.width).toBeGreaterThanOrEqual(MIN_IMAGE_WIDTH);
+    });
+
+    it("宽度触界时从高度反推，比例不丢", () => {
+      const se = specOf("se");
+      const maxed = computeResize(se, 200, 140, 10 / 7, 5000, 5000);
+      expect(maxed.width).toBeLessThanOrEqual(MAX_IMAGE_WIDTH);
+      expect(maxed.width / maxed.height).toBeCloseTo(10 / 7, 5);
+    });
+
+    it("高度触界时从高度反推宽度，比例保持不塌缩", () => {
+      const se = specOf("se");
+      // 起点 1000×500（ratio 2），拖大到高度触 MAX：宽度反推为 MAX*2 → 夹到 MAX。
+      const next = computeResize(se, 1000, 500, 2, 5000, 5000);
+      expect(next.height).toBeLessThanOrEqual(MAX_IMAGE_WIDTH);
+      expect(next.width).toBeLessThanOrEqual(MAX_IMAGE_WIDTH);
+      expect(next.width / next.height).toBeCloseTo(2, 5);
+    });
+
+    it("起点未触界时拖大可一直放大（默认宽度受约束后的高度起点）", () => {
+      const se = specOf("se");
+      // 正文列宽 1080、ratio 10/7 → 起点 1080×756，拖大不触界，宽度可增。
+      const next = computeResize(se, 1080, 756, 10 / 7, 200, 200);
+      expect(next.width).toBeGreaterThan(1080);
+      expect(next.width / next.height).toBeCloseTo(10 / 7, 5);
+    });
+
+    it("ratio 非正时退回可见盒比例", () => {
+      const se = specOf("se");
+      const next = computeResize(se, 200, 100, 0, 50, 50);
+      expect(next.width / next.height).toBeCloseTo(2, 5);
+    });
   });
 
   // --- 文档值不变量 -------------------------------------------------------
