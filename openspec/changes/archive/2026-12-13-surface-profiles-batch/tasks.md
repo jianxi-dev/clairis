@@ -5,7 +5,7 @@
 > 触及设置页、数据面注册表、profile 包 / 联合快照落点，数据面落点见 design.md「## 数据面」；票级第 8 字段按落点声明。
 
 ## 1. 批量换装底座
-- [ ] 1 批量换装底座
+- [x] 1 批量换装底座
 
   - 1.1 多面导出包 `export_profile_package`：把当前全部已登记数据面（`SURFACES`）的用户覆盖导出为 `exports/profile-<RFC3339>.zip`，包内附 `manifest.json`（`schemaVersion: 1` + 宿主版本 + 面清单）。复用 `zip_dir` / `add_dir_entries` 纪律；条目 / 体积超限整体失败并聚合告警，不产生部分文件。
   - 模块：`src-tauri/src/surfaces.rs`（或新增 `profiles.rs`，实现时核实挂载点）、`src-tauri/src/extension_packages.rs`
@@ -23,7 +23,7 @@
   - **数据面**: 回滚
 
 ## 2. presentation profile（命名第一阶段）
-- [ ] 2 presentation profile（命名第一阶段）
+- [x] 2 presentation profile（命名第一阶段）
 
   - 2.1 `activeProfileId` 选择层与 profile 存储：`user/settings.json` 新增 `activeProfileId`（缺省 `default`）；profile 存 `profiles/<id>.json`（`{id, label, overrides: {<面 id>: <局部覆盖项>}}`）。切换 profile 时把其局部覆盖层按各面既有 `merge` 策略并入有效集合；`default` 表示无 profile（默认面原样生效）。
   - 模块：`src-tauri/src/surfaces.rs`、`src-tauri/src/config.rs`
@@ -36,7 +36,7 @@
   - **数据面**: 桥接
 
 ## 3. underline-styles 数据面
-- [ ] 3 underline-styles 数据面
+- [x] 3 underline-styles 数据面
 
   - 3.1 面登记与校验器：`surfaces.rs` 新增 `SurfaceShape::UnderlineStyle`（`as_str` = `"underline-style"`）与 `SurfaceSpec { id: "underline-styles", default_file: "underline-styles.json", shape: UnderlineStyle, merge: ById, ... }`；新增 `resources/underline-styles.default.json`（默认 8 种线型各一条预设）；手写 `validate_underline_style`（`style` ∈ 既有受控值域、`color` 为 `#hex` 3–8 位、缺 `id` / `label` 拒绝）。同步 `embedded_json` / `user_override_path` / `parse_default_json` / `embedded_defaults` / `load_embedded_surface` 的 match。
   - 模块：`src-tauri/src/surfaces.rs`
@@ -54,7 +54,7 @@
   - **数据面**: 规格
 
 ## 4. 设置页最小项
-- [ ] 4 设置页最小项
+- [x] 4 设置页最小项
 
   - 4.1 profile 选择器：设置页现有分类下新增 profile 选择器（列出 `default` + 已导入 profile），选中即切换 `activeProfileId` 并触发 `config-changed` / `surfaces-changed`；不做浮窗完整重排（D8 延后）。
   - 模块：`src/components/SettingsView.tsx`
