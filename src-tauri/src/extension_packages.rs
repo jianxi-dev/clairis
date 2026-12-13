@@ -566,6 +566,72 @@ fn has_scope(permissions: &[String], scope: &str) -> bool {
     permissions.iter().any(|p| p == scope)
 }
 
+/// 单个 SKILL.md 注入 agent 上下文的最大字符数（EXT-V2-2）。超长按字符边界
+/// 截断并追加「…（已截断）」，不整包拒绝；一轮聚合一条告警。
+const MAX_SKILL_CONTEXT_CHARS: usize = 8000;
+
+/// SKILL 注入门（EXT-V2-2 / 设计 D3）：默认关闭——只有 `kind == "skill"` 或包
+/// 显式声明 `skill:inject` scope 的**启用**非内置包才注入。返回 `(是否注入, 原因)`，
+/// 注入门与设置页注入清单共用此判定，避免两处漂移。
+fn inject_decision(package: &ExtensionPackage) -> (bool, &'static str) {
+    if package.verified_source == "builtin" {
+        return (false, "内置不注入");
+    }
+    if !package.enabled {
+        return (false, "已停用");
+    }
+    if package.kind == "skill" || has_scope(&package.permissions, "skill:inject") {
+        return (true, "已注入");
+    }
+    (false, "非 skill 且未声明 skill:inject")
+}
+
+/// 超长 SKILL 截断到 `MAX_SKILL_CONTEXT_CHARS`（按字符边界，避免切断多字节），
+/// 并追加截断标记。返回 `(截断后文本, 是否发生截断)`。
+fn truncate_skill(skill: &str) -> (String, bool) {
+    if skill.chars().count() <= MAX_SKILL_CONTEXT_CHARS {
+        return (skill.to_string(), false);
+    }
+    let mut out: String = skill.chars().take(MAX_SKILL_CONTEXT_CHARS).collect();
+    out.push_str("…（已截断）");
+    (out, true)
+}
+
+/// 设置页「将注入哪些 SKILL」清单的一行（EXT-V2-2）。
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillInjectionStatus {
+    pub id: String,
+    pub name: String,
+    /// SKILL.md 原始字符数（截断前）。
+    pub skill_len: usize,
+    pub injected: bool,
+    /// 「已注入」/「非 skill 且未声明 skill:inject」/「已停用」/「内置不注入」/「超长已截断」。
+    pub reason: String,
+}
+
+/// 逐包列出注入状态，供设置页渲染。与 `enabled_skill_context_at` 共用
+/// `inject_decision`，保证清单与真实注入一致。
+pub fn skill_injection_summary_at(base: &Path) -> Result<Vec<SkillInjectionStatus>, AppError> {
+    let mut rows = Vec::new();
+    for package in list_extension_packages_at(base)? {
+        let (injected, reason) = inject_decision(&package);
+        let reason = if injected && package.skill.chars().count() > MAX_SKILL_CONTEXT_CHARS {
+            "超长已截断".to_string()
+        } else {
+            reason.to_string()
+        };
+        rows.push(SkillInjectionStatus {
+            id: package.id,
+            name: package.name,
+            skill_len: package.skill.chars().count(),
+            injected,
+            reason,
+        });
+    }
+    Ok(rows)
+}
+
 /// 宿主应用版本（与 `tauri.conf.json` 的 version 一致）。
 const HOST_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -1646,14 +1712,25 @@ pub fn read_extension_skill_at(base: &Path, id: &str) -> Result<String, AppError
 }
 
 /// 汇总当前启用中的用户 / AI 扩展，拼成一段给 AI agent 的背景知识。
-/// 内置扩展（`verifiedSource == "builtin"`）不注入；停用的扩展不注入；无扩展时返回空串。
+/// 内置扩展（`verifiedSource == "builtin"`）不注入；停用的扩展不注入；
+/// `kind != skill` 且未声明 `skill:inject` 的包不注入（EXT-V2-2）；
+/// 超上限的 SKILL 截断并聚合一条告警。无注入内容时返回空串。
 pub fn enabled_skill_context_at(base: &Path) -> Result<String, AppError> {
     let mut sections = Vec::new();
+    let mut truncated = 0usize;
     for package in list_extension_packages_at(base)? {
-        if !package.enabled || package.verified_source == "builtin" {
+        let (injected, _) = inject_decision(&package);
+        if !injected {
             continue;
         }
-        sections.push(format!("## 扩展：{}\n\n{}", package.name, package.skill));
+        let (skill, was_truncated) = truncate_skill(&package.skill);
+        if was_truncated {
+            truncated += 1;
+        }
+        sections.push(format!("## 扩展：{}\n\n{skill}", package.name));
+    }
+    if truncated > 0 {
+        warn!("{truncated} 个 SKILL 超长被截断");
     }
     Ok(sections.join("\n\n---\n\n"))
 }
@@ -1665,6 +1742,19 @@ pub async fn list_extension_packages(app: AppHandle) -> Result<Vec<ExtensionPack
         .await
         .map_err(|e| AppError::Io {
             context: "list extension packages task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+#[tauri::command]
+pub async fn skill_injection_summary(
+    app: AppHandle,
+) -> Result<Vec<SkillInjectionStatus>, AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || skill_injection_summary_at(&base))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "skill injection summary task join".into(),
             source: std::io::Error::other(e.to_string()),
         })?
 }
@@ -2587,6 +2677,180 @@ mod tests {
         let dir = temp_base("skill-context-empty");
         let base = dir.path().to_path_buf();
         assert_eq!(enabled_skill_context_at(&base).unwrap(), "");
+    }
+
+    fn write_inject_package(
+        base: &Path,
+        id: &str,
+        kind: &str,
+        permissions: &[&str],
+        skill: &str,
+    ) -> PathBuf {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": format!("{id} 包"),
+            "version": "1.0.0",
+            "description": "d",
+            "source": "user",
+            "schemaVersion": 2,
+            "kind": kind,
+            "contributes": {},
+            "permissions": permissions,
+            "minAppVersion": "",
+        });
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(SKILL_FILE), skill).unwrap();
+        std::fs::write(dir.join(VERIFIED_SOURCE_MARKER), "user").unwrap();
+        dir
+    }
+
+    #[test]
+    fn 非_skill_包未声明_scope_默认不注入() {
+        let dir = temp_base("inject-gate-closed");
+        let base = dir.path().to_path_buf();
+        write_inject_package(&base, "cfg-plain", "config", &[], "# 配置包\n");
+
+        let context = enabled_skill_context_at(&base).unwrap();
+        assert!(
+            !context.contains("配置包"),
+            "未声明 skill:inject 不应注入：{context}"
+        );
+        assert_eq!(context, "");
+    }
+
+    #[test]
+    fn 声明_skill_inject_scope_后注入() {
+        let dir = temp_base("inject-gate-scope");
+        let base = dir.path().to_path_buf();
+        write_inject_package(
+            &base,
+            "cfg-scoped",
+            "config",
+            &["skill:inject"],
+            "# 声明注入的配置包\n",
+        );
+
+        let context = enabled_skill_context_at(&base).unwrap();
+        assert!(
+            context.contains("声明注入的配置包"),
+            "声明 scope 后应注入：{context}"
+        );
+    }
+
+    #[test]
+    fn kind_skill_包直接注入() {
+        let dir = temp_base("inject-gate-kind");
+        let base = dir.path().to_path_buf();
+        write_inject_package(&base, "skill-pkg", "skill", &[], "# 技能包\n");
+
+        let context = enabled_skill_context_at(&base).unwrap();
+        assert!(context.contains("技能包"), "kind=skill 应注入：{context}");
+    }
+
+    #[test]
+    fn 停用与内置包不注入() {
+        let dir = temp_base("inject-gate-off-builtin");
+        let base = dir.path().to_path_buf();
+        write_inject_package(&base, "skill-off", "skill", &[], "# 停用技能包\n");
+        set_extension_package_enabled_at(&base, "skill-off", false).unwrap();
+
+        let context = enabled_skill_context_at(&base).unwrap();
+        assert!(!context.contains("停用技能包"), "停用包不应注入：{context}");
+        assert!(
+            !context.contains(BUILTIN_READING) && !context.contains("内置阅读"),
+            "内置包不应注入：{context}"
+        );
+    }
+
+    #[test]
+    fn 超长_SKILL_截断到上限() {
+        let dir = temp_base("inject-truncate");
+        let base = dir.path().to_path_buf();
+        let long = "字".repeat(MAX_SKILL_CONTEXT_CHARS + 500);
+        write_inject_package(&base, "skill-long", "skill", &[], &long);
+
+        let context = enabled_skill_context_at(&base).unwrap();
+        let body = context
+            .split_once("\n\n")
+            .map(|(_, rest)| rest)
+            .unwrap_or(&context);
+        assert_eq!(
+            body.chars().count(),
+            MAX_SKILL_CONTEXT_CHARS + "…（已截断）".chars().count()
+        );
+        assert!(
+            body.ends_with("…（已截断）"),
+            "应带截断标记：{}",
+            &body[body.len() - 20..]
+        );
+    }
+
+    #[test]
+    fn 注入清单逐包给出状态与原因() {
+        let dir = temp_base("inject-summary");
+        let base = dir.path().to_path_buf();
+        write_inject_package(&base, "cfg-plain", "config", &[], "# 配置包\n");
+        write_inject_package(
+            &base,
+            "cfg-scoped",
+            "config",
+            &["skill:inject"],
+            "# 声明包\n",
+        );
+        write_inject_package(&base, "skill-pkg", "skill", &[], "# 技能包\n");
+        write_inject_package(&base, "skill-off", "skill", &[], "# 停用包\n");
+        set_extension_package_enabled_at(&base, "skill-off", false).unwrap();
+
+        let rows = skill_injection_summary_at(&base).unwrap();
+        let row = |id: &str| rows.iter().find(|r| r.id == id).expect("应有该包");
+
+        assert_eq!(row("cfg-plain").injected, false);
+        assert_eq!(row("cfg-plain").reason, "非 skill 且未声明 skill:inject");
+        assert_eq!(row("cfg-scoped").injected, true);
+        assert_eq!(row("cfg-scoped").reason, "已注入");
+        assert_eq!(row("skill-pkg").injected, true);
+        assert_eq!(row("skill-pkg").reason, "已注入");
+        assert_eq!(row("skill-off").injected, false);
+        assert_eq!(row("skill-off").reason, "已停用");
+        assert_eq!(row(BUILTIN_READING).injected, false);
+        assert_eq!(row(BUILTIN_READING).reason, "内置不注入");
+        assert_eq!(row("skill-pkg").skill_len, "# 技能包\n".chars().count());
+    }
+
+    #[test]
+    fn 注入清单对超长包标注截断原因() {
+        let dir = temp_base("inject-summary-truncate");
+        let base = dir.path().to_path_buf();
+        let long = "字".repeat(MAX_SKILL_CONTEXT_CHARS + 1);
+        write_inject_package(&base, "skill-long", "skill", &[], &long);
+
+        let rows = skill_injection_summary_at(&base).unwrap();
+        let row = rows.iter().find(|r| r.id == "skill-long").unwrap();
+        assert_eq!(row.injected, true);
+        assert_eq!(row.reason, "超长已截断");
+        assert_eq!(row.skill_len, MAX_SKILL_CONTEXT_CHARS + 1);
+    }
+
+    #[test]
+    fn 注入清单序列化为camel_case() {
+        let json = serde_json::to_value(SkillInjectionStatus {
+            id: "x".into(),
+            name: "X".into(),
+            skill_len: 3,
+            injected: true,
+            reason: "已注入".into(),
+        })
+        .unwrap();
+        assert_eq!(json["skillLen"], 3);
+        assert_eq!(json["injected"], true);
+        assert_eq!(json["reason"], "已注入");
+        assert!(json.get("skill_len").is_none(), "不应出现 snake_case");
     }
 
     #[test]
