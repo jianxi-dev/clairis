@@ -21,3 +21,13 @@
 - **验证（2026-12-14 01:14-01:20）**：cargo check/tsc/vitest 3189 过（1 失败为 docsGovernanceGate 存量）/eslint 0 error；`npm run tauri dev` 真机日志：会话恢复→下沉成功、StrictMode 双跑幂等短路、临时生命周期探针完整驱动「恢复→再下沉」往返无崩溃。**锁屏导致截图/orca 不可用**：网页透出、弹层显示与可交互性、切页签 opaque 恢复的像素级确认待用户晨验。
 - 诊断开关：`BIAOYUE_NO_SWIZZLE=1`（跳过 hitTest 挖除）、`VITE_BIAOYUE_NO_TRANSPARENT=1`（跳过前端透明链）。
 
+
+## 晨验修复（2026-12-14 06:40，用户反馈两症状）
+
+用户晨验反馈：①主窗口透明漏桌面；②地址栏点不动、无法输入。截图取证 + 日志定位，三个根因全为移植代码缺陷：
+
+- **hitTest y 轴镜像（地址栏死因）**：AppKit `hitTest:` 的 point 在 superview 坐标系（左下原点），挖除区 rect 是视口左上原点坐标——直接比对把挖除区镜像到窗口顶部，地址栏点击穿透到下层死掉、网页区域反而不挖。修复：`convertPoint:fromView:` 转本地坐标 + 按 `isFlipped` 归一到左上原点（备份分支同款错误，当时只验了视觉未验点击）。
+- **内容区黑**：BrowserView 根 div 自带 `bg-[var(--app-bg)]`(#131316) 盖住沉底子 webview。修复：加 `browser-root` 类，下沉时 CSS 放开为 transparent。
+- **chrome 区漏桌面**：页签条/工具栏/侧栏表面自身无背景，底色原本全靠 `.app-root` 透下来；`.app-root` 透明后必须自绘。修复：`html.sink-probe` 下给 `.app-chrome`/`.rail-root` 补 `var(--app-bg)` 底色，`.tab-strip` 有 inline `background: transparent` 需 `!important` 盖过。
+
+**像素级验证（解锁屏后）**：窗口截图证实网页透出、页签条/侧栏/工具栏不透明；合成点击命中地址栏文本框、键入生效、建议下拉 opaque 盖在网页之上；弹层豁免日志随建议开合翻转。cargo/tsc/vitest 3189 过（1 失败为 docsGovernanceGate 存量）。

@@ -20,12 +20,27 @@
       padding: 0;
     }
     /* 下沉（方案 A）：浏览器子 webview 反转到主 webview 之下时，DOM 层
-       透明让下层网页透出；UI 元素自带背景（app-chrome/侧栏/工具栏）不受
-       影响。class 由 BrowserView 按激活态维护（多窗格计数在 browserHost）。 */
+       沿占位区祖先链（html/body/.app-root/.browser-root）透明让下层网页
+       透出。class 由 BrowserView 按激活态维护（多窗格计数在 browserHost）。
+       晨测实证：chrome 表面（页签条/工具栏/侧栏/状态栏）自身无背景，底色
+       原本全靠 .app-root 透下来——.app-root 透明后必须让这些表面自绘，
+       否则透出桌面；.browser-root 的 bg 会盖住占位区，下沉时必须放开。 */
     html.sink-probe, html.sink-probe body {
       background: transparent !important;
     }
     html.sink-probe .app-root {
+      background: transparent !important;
+    }
+    html.sink-probe .app-chrome,
+    html.sink-probe .rail-root {
+      background: var(--app-bg, #131316);
+    }
+    /* 单窗格模式页签条不带 app-chrome 包裹，且 strip 有 inline
+       background: transparent——须 !important 才能盖过内联样式。 */
+    html.sink-probe .tab-strip {
+      background: var(--app-bg, #131316) !important;
+    }
+    html.sink-probe .browser-root {
       background: transparent !important;
     }
   </style>

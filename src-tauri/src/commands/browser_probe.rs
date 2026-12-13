@@ -103,15 +103,37 @@ unsafe fn swizzle_once() {
         point: core_graphics::geometry::CGPoint,
     ) -> *mut Object {
         unsafe {
+            use core_graphics::geometry::CGPoint;
+            use core_graphics::geometry::CGRect;
+
             // 仅主 webview 挖除（按指针识别）；子 webview 自身不受影响。
             let marked = *main_wk_ptr().lock().unwrap();
             let is_main = marked != 0 && (this as usize) == marked;
             if is_main
                 && !sunk_tabs().lock().unwrap().is_empty()
                 && !any_popup_open()
-                && in_cutout((point.x, point.y))
             {
-                return nil;
+                // hitTest: 的 point 在 superview 坐标系（左下原点）；挖除区
+                // rect 是视口左上原点坐标（getBoundingClientRect，与
+                // browser_set_bounds 同参照系）。先转本地坐标再归一到左上
+                // 原点——晨测实证：直接比 point 会把挖除区 y 轴镜像到窗口
+                // 顶部，地址栏点击穿透死掉、网页反而不挖。
+                let superview: id = objc::msg_send![this, superview];
+                let local: CGPoint = if superview != nil {
+                    objc::msg_send![this, convertPoint: point fromView: superview]
+                } else {
+                    point
+                };
+                let bounds: CGRect = objc::msg_send![this, bounds];
+                let flipped: bool = objc::msg_send![this, isFlipped];
+                let y = if flipped {
+                    local.y
+                } else {
+                    bounds.size.height - local.y
+                };
+                if in_cutout((local.x, y)) {
+                    return nil;
+                }
             }
             let result: *mut Object =
                 objc::msg_send![this, bry_probeHitTest: point];

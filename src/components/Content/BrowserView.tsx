@@ -570,7 +570,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const httpWarn = isPublicHttpUrl(state?.url ?? address);
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden bg-[var(--app-bg)]">
+    <div className="browser-root flex flex-col h-full w-full overflow-hidden bg-[var(--app-bg)]">
       <div
         data-testid="browser-toolbar"
         className="app-chrome shrink-0 flex items-center gap-1 h-9 px-2 border-b border-[var(--app-border)]"

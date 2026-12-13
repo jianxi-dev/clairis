@@ -1853,6 +1853,3 @@ mod tests {
     }
 }
 
-
-// sink lifecycle restart probe 2 (temp)
-
