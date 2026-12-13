@@ -415,7 +415,7 @@ fn defaults_path(base: &Path) -> PathBuf {
     base.join("defaults").join(DEFAULTS_FILE)
 }
 
-fn user_path(base: &Path) -> PathBuf {
+pub(crate) fn user_path(base: &Path) -> PathBuf {
     base.join("user").join(USER_FILE)
 }
 
@@ -1558,6 +1558,42 @@ pub(crate) fn clear_user_keys_at(base: &Path, keys: &[&str]) -> Result<(), AppEr
     atomic_write(&user_path(base), &data)?;
     prune_snapshots(base)?;
     Ok(())
+}
+
+/// 迁移导入的 settings 落盘（MIG-2）：把迁移包里的 `user/settings.json` 原始
+/// JSON 走既有校验门写入 user 层——未知键（不在补丁白名单内）被拒并聚合告警，
+/// 已知键正常落盘；随后经 `save_config_at`（`validate_config` + `snapshot_user` +
+/// `atomic_write`）落盘，不绕过任何一道门。旧 → 新缺省字段由 defaults 深合并
+/// 补齐（`load_config_at` 语义），新 → 旧未知字段由本函数拒绝。
+///
+/// 返回 `(告警, 是否落盘)`：`imported=false` 表示没有任何已知字段（或原始值非
+/// 对象），此时不写盘。
+pub fn import_settings_value_at(base: &Path, raw: &Value) -> Result<(Vec<String>, bool), AppError> {
+    let Value::Object(map) = raw else {
+        return Ok((Vec::new(), false));
+    };
+    let mut warnings = Vec::new();
+    let mut known = serde_json::Map::new();
+    for (key, value) in map {
+        if STATE_ONLY_KEYS.contains(&key.as_str()) {
+            warnings.push(format!(
+                "settings 字段 {key} 是派生状态，由应用维护，导入已跳过"
+            ));
+            continue;
+        }
+        if !known_config_keys().contains_key(key) {
+            warnings.push(format!("settings 含未知字段 {key}，已被校验门拒绝"));
+            continue;
+        }
+        known.insert(key.clone(), value.clone());
+    }
+    if known.is_empty() {
+        return Ok((warnings, false));
+    }
+    let config: AppConfig = serde_json::from_value(Value::Object(known))
+        .map_err(|e| json_err("migration settings", e))?;
+    save_config_at(base, &config)?;
+    Ok((warnings, true))
 }
 
 pub fn apply_patch_at(base: &Path, patch: &Value) -> Result<AppConfig, AppError> {

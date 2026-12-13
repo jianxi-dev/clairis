@@ -27,8 +27,8 @@ use commands::search::search_documents;
 use commands::translate::{stop_translation, translate_text};
 use extension_packages::{
     export_migration_package, generate_extension_package, import_extension_package,
-    list_extension_packages, package_extension_package, pick_extension_source,
-    pick_migration_source, read_extension_skill, remove_extension_package,
+    import_migration_package, list_extension_packages, package_extension_package,
+    pick_extension_source, pick_migration_source, read_extension_skill, remove_extension_package,
     set_extension_package_enabled, skill_injection_summary, validate_extension_package,
 };
 
@@ -366,6 +366,7 @@ pub fn run() {
             remove_extension_package,
             package_extension_package,
             export_migration_package,
+            import_migration_package,
             pick_extension_source,
             pick_migration_source,
             generate_extension_package,

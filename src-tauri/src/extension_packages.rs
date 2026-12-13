@@ -40,6 +40,9 @@ const MAX_ZIP_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// 迁移包 `manifest.json` 的首版 schema。
 const MIGRATION_MANIFEST_SCHEMA_VERSION: u32 = 1;
+/// 宿主支持的扩展包 manifest 最高 schemaVersion（与 `manifest_issues` 的
+/// `1 | 2 | 3` 白名单一致）。
+const MAX_EXTENSION_SCHEMA_VERSION: u32 = 3;
 /// 迁移包文件名时间戳（RFC3339 安全形式：冒号 → `-`）。
 const MIGRATION_STAMP_FORMAT: &str = "%Y-%m-%dT%H-%M-%SZ";
 
@@ -1828,6 +1831,311 @@ fn write_migration_zip(base: &Path, host_version: &str, out: &Path) -> Result<()
     Ok(())
 }
 
+/// 迁移包 `manifest.json`（MIG-2 导入侧只读 `schemaVersion` / `hostVersion`）。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationManifest {
+    #[serde(default = "default_migration_schema_version")]
+    schema_version: u32,
+    #[serde(default)]
+    host_version: String,
+}
+
+fn default_migration_schema_version() -> u32 {
+    MIGRATION_MANIFEST_SCHEMA_VERSION
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReport {
+    pub added: Vec<String>,
+    pub overwritten: Vec<String>,
+    pub skipped: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+impl ImportReport {
+    fn new() -> Self {
+        Self {
+            added: Vec::new(),
+            overwritten: Vec::new(),
+            skipped: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+}
+
+/// 迁移导入的内容根：`(包内前缀, base 下目标目录)`。缺失目录按需在复制时创建。
+fn migration_import_dir_roots(base: &Path) -> Vec<(&'static str, PathBuf)> {
+    vec![
+        ("snippets/", base.join("snippets")),
+        ("templates/", base.join("templates")),
+        ("skills/biaoyue/", base.join("skills").join("biaoyue")),
+    ]
+}
+
+/// 复制单个普通文件到目标（缺失父目录创建，原子写）。
+fn copy_file_into(src: &Path, dst: &Path) -> Result<(), AppError> {
+    let data = std::fs::read(src).map_err(|e| io(&format!("read {}", src.display()), e))?;
+    crate::config::atomic_write(dst, &data)
+}
+
+/// 把迁移包 `extensions/<id>/` 逐包导入（复用 `import_extension_package_at`
+/// 的 manifest 校验 / 替换纪律）。返回 `(added, overwritten, skipped, warnings)`。
+/// 高 schemaVersion 包「跳过贡献但保留包」——本函数只负责把包原样落到
+/// `extensions/<id>/`（保留），不注册贡献（贡献注册在 `accept_contributions`
+/// 侧按 schemaVersion 门控），并聚合告警。
+fn import_migration_extensions(
+    base: &Path,
+    src_root: &Path,
+    report: &mut ImportReport,
+) -> Result<(), AppError> {
+    let extensions = src_root.join("extensions");
+    if !extensions.is_dir() {
+        return Ok(());
+    }
+    let mut ids: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(&extensions)
+        .map_err(|e| io(&format!("read {}", extensions.display()), e))?
+    {
+        let entry = entry.map_err(|e| io("read extensions entry", e))?;
+        let file_type = entry.file_type().map_err(|e| io("read file type", e))?;
+        if !file_type.is_dir() {
+            continue;
+        }
+        ids.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    ids.sort();
+    for id in ids {
+        let src_dir = extensions.join(&id);
+        let manifest_path = src_dir.join(MANIFEST_FILE);
+        let raw = match std::fs::read_to_string(&manifest_path) {
+            Ok(raw) => raw,
+            Err(e) => {
+                report
+                    .warnings
+                    .push(format!("扩展 {id} 缺少 manifest.json，已跳过：{e}"));
+                report.skipped.push(format!("extensions/{id}"));
+                continue;
+            }
+        };
+        let manifest: ExtensionManifest = match serde_json::from_str(&raw) {
+            Ok(m) => m,
+            Err(e) => {
+                report
+                    .warnings
+                    .push(format!("扩展 {id} manifest 解析失败，已跳过：{e}"));
+                report.skipped.push(format!("extensions/{id}"));
+                continue;
+            }
+        };
+        let target = extensions_dir_base(base).join(&id);
+        let existed = target.exists();
+        // 高 schemaVersion：保留包（原样落盘）但跳过贡献并告警。
+        if manifest.schema_version > MAX_EXTENSION_SCHEMA_VERSION {
+            copy_dir(&src_dir, &target)?;
+            write_verified_source(&target, "user")?;
+            report.warnings.push(format!(
+                "扩展 {id} schemaVersion {} 高于宿主支持 {MAX_EXTENSION_SCHEMA_VERSION}，已跳过贡献但保留包",
+                manifest.schema_version
+            ));
+            report.skipped.push(format!("extensions/{id}"));
+            continue;
+        }
+        // 常规包：走既有导入（含 manifest 校验 / 替换 / sidecar）。
+        match import_extension_package_at(base, src_dir.to_str().unwrap_or_default()) {
+            Ok(package) => {
+                if existed {
+                    report
+                        .overwritten
+                        .push(format!("extensions/{}", package.id));
+                } else {
+                    report.added.push(format!("extensions/{}", package.id));
+                }
+                report.warnings.extend(package.warnings);
+            }
+            Err(e) => {
+                report
+                    .warnings
+                    .push(format!("扩展 {id} 导入失败，已跳过：{e}"));
+                report.skipped.push(format!("extensions/{id}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 导入迁移包（MIG-2）：解压到临时目录 → 读迁移包 manifest 做版本策略 →
+/// settings 走 `save_config` 校验门 → 扩展逐包导入 → 其余条目复制到对应 base
+/// 位置。**零执行铁律**：任何文件都只当普通数据读写，绝不作为脚本运行。
+///
+/// 版本策略：迁移包 `schemaVersion` 高于宿主支持时「跳过贡献但保留包」——
+/// 本函数仍把包内条目原样落盘（保留），但不注册任何贡献，并聚合一条告警；
+/// 不整包拒收。宿主版本（`hostVersion`）仅作诊断，不作硬门（design D6）。
+pub fn import_migration_package_at(base: &Path, zip_path: &Path) -> Result<ImportReport, AppError> {
+    let meta = std::fs::metadata(zip_path)
+        .map_err(|e| io(&format!("import source {}", zip_path.display()), e))?;
+    if !meta.is_file() {
+        return Err(validation(
+            "import",
+            format!("迁移包不存在或不可读：{}", zip_path.display()),
+        ));
+    }
+    let is_zip = zip_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("zip"))
+        .unwrap_or(false);
+    if !is_zip {
+        return Err(validation(
+            "import",
+            format!("不支持的迁移包类型：{}", zip_path.display()),
+        ));
+    }
+
+    let temp = tempfile::tempdir().map_err(|e| io("create temp dir", e))?;
+    let temp_path = temp.path().to_path_buf();
+    if let Err(e) = extract_zip(zip_path, &temp_path) {
+        return Err(e);
+    }
+
+    let mut report = ImportReport::new();
+
+    // 迁移包 manifest：缺失按 schemaVersion=1 处理（向前兼容），解析失败整包拒收。
+    let manifest_path = temp_path.join(MANIFEST_FILE);
+    let manifest: MigrationManifest = match std::fs::read_to_string(&manifest_path) {
+        Ok(raw) => serde_json::from_str(&raw).map_err(|e| AppError::Serialization {
+            context: format!("parse {}", manifest_path.display()),
+            source: e,
+        })?,
+        Err(_) => MigrationManifest {
+            schema_version: MIGRATION_MANIFEST_SCHEMA_VERSION,
+            host_version: String::new(),
+        },
+    };
+    if manifest.schema_version > MIGRATION_MANIFEST_SCHEMA_VERSION {
+        let host = if manifest.host_version.is_empty() {
+            "未知".to_string()
+        } else {
+            manifest.host_version.clone()
+        };
+        report.warnings.push(format!(
+            "迁移包 schemaVersion {}（导出自宿主 {host}）高于宿主支持 {MIGRATION_MANIFEST_SCHEMA_VERSION}，已跳过贡献但保留包",
+            manifest.schema_version
+        ));
+        // 保留包：原样落盘全部条目，不注册贡献。
+        preserve_migration_package(base, &temp_path, &mut report)?;
+        return Ok(report);
+    }
+
+    // settings：走既有校验门（未知字段拒绝并告警，已知字段落盘）。
+    let settings_path = temp_path.join("user").join("settings.json");
+    if settings_path.is_file() {
+        let raw = std::fs::read_to_string(&settings_path)
+            .map_err(|e| io(&format!("read {}", settings_path.display()), e))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| AppError::Serialization {
+                context: format!("parse {}", settings_path.display()),
+                source: e,
+            })?;
+        let (warnings, imported) = crate::config::import_settings_value_at(base, &value)?;
+        report.warnings.extend(warnings);
+        let target = crate::config::user_path(base);
+        if imported {
+            if target.exists() {
+                report.overwritten.push("user/settings.json".into());
+            } else {
+                report.added.push("user/settings.json".into());
+            }
+        } else {
+            report.skipped.push("user/settings.json".into());
+        }
+    }
+
+    import_migration_extensions(base, &temp_path, &mut report)?;
+
+    for (prefix, dst) in migration_import_dir_roots(base) {
+        let src = temp_path.join(prefix.trim_end_matches('/'));
+        if src.is_dir() {
+            copy_dir(&src, &dst)?;
+            report.added.push(prefix.trim_end_matches('/').to_string());
+        }
+    }
+
+    let theme_src = temp_path.join("theme.toml");
+    if theme_src.is_file() {
+        let dst = base.join("theme.toml");
+        let existed = dst.exists();
+        copy_file_into(&theme_src, &dst)?;
+        if existed {
+            report.overwritten.push("theme.toml".into());
+        } else {
+            report.added.push("theme.toml".into());
+        }
+    }
+
+    if let Ok(inbox) = crate::commands::capture::inbox_base_dir() {
+        let src = temp_path.join("inbox");
+        if src.is_dir() {
+            copy_dir(&src, &inbox)?;
+            report.added.push("inbox".into());
+        }
+    }
+
+    Ok(report)
+}
+
+/// 高版本迁移包的「保留」路径：包内条目落盘保留，但不注册任何贡献。
+/// settings 仍走校验门（未知字段拒绝并告警，已知字段落盘），不绕过。
+fn preserve_migration_package(
+    base: &Path,
+    src_root: &Path,
+    report: &mut ImportReport,
+) -> Result<(), AppError> {
+    let settings = src_root.join("user").join("settings.json");
+    if settings.is_file() {
+        let raw = std::fs::read_to_string(&settings)
+            .map_err(|e| io(&format!("read {}", settings.display()), e))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| AppError::Serialization {
+                context: format!("parse {}", settings.display()),
+                source: e,
+            })?;
+        let (warnings, imported) = crate::config::import_settings_value_at(base, &value)?;
+        report.warnings.extend(warnings);
+        if imported {
+            report.added.push("user/settings.json".into());
+        } else {
+            report.skipped.push("user/settings.json".into());
+        }
+    }
+    let extensions = src_root.join("extensions");
+    if extensions.is_dir() {
+        copy_dir(&extensions, &extensions_dir_base(base))?;
+        report.added.push("extensions".into());
+    }
+    for (prefix, dst) in migration_import_dir_roots(base) {
+        let src = src_root.join(prefix.trim_end_matches('/'));
+        if src.is_dir() {
+            copy_dir(&src, &dst)?;
+            report.added.push(prefix.trim_end_matches('/').to_string());
+        }
+    }
+    let theme = src_root.join("theme.toml");
+    if theme.is_file() {
+        copy_file_into(&theme, &base.join("theme.toml"))?;
+        report.added.push("theme.toml".into());
+    }
+    if let Ok(inbox) = crate::commands::capture::inbox_base_dir() {
+        let src = src_root.join("inbox");
+        if src.is_dir() {
+            copy_dir(&src, &inbox)?;
+            report.added.push("inbox".into());
+        }
+    }
+    Ok(())
+}
+
 fn slugify(prompt: &str) -> String {
     let mut slug = String::new();
     let mut pending_dash = false;
@@ -2083,7 +2391,7 @@ pub async fn pick_migration_source(
     kind: String,
 ) -> Result<Option<String>, AppError> {
     let picked = match kind.as_str() {
-        "zip" => app
+        "迁移导入" | "zip" => app
             .dialog()
             .file()
             .add_filter("迁移包", &["zip"])
@@ -2098,6 +2406,24 @@ pub async fn pick_migration_source(
     Ok(picked
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned()))
+}
+
+/// 导入环境迁移包（MIG-2）：路径由调用方（`pick_migration_source` 产生）传入，
+/// 核心逻辑在 `import_migration_package_at`（可单测）。
+#[tauri::command]
+pub async fn import_migration_package(
+    app: AppHandle,
+    path: String,
+) -> Result<ImportReport, AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        import_migration_package_at(&base, Path::new(&path))
+    })
+    .await
+    .map_err(|e| AppError::Io {
+        context: "import migration package task join".into(),
+        source: std::io::Error::other(e.to_string()),
+    })?
 }
 
 #[tauri::command]
@@ -4435,5 +4761,245 @@ mod tests {
             "{names:?}"
         );
         assert!(names.contains(&MANIFEST_FILE.to_string()), "{names:?}");
+    }
+
+    // ── 迁移包导入（MIG-2）─────────────────────────────────────
+
+    fn write_migration_zip_at(path: &Path, manifest: &serde_json::Value, files: &[(&str, &[u8])]) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in files {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        let manifest_data = serde_json::to_vec_pretty(manifest).unwrap();
+        zip.start_file(MANIFEST_FILE, options).unwrap();
+        zip.write_all(&manifest_data).unwrap();
+        zip.finish().unwrap();
+    }
+
+    fn import_source_base(tag: &str) -> PathBuf {
+        let dir = temp_base(tag);
+        let base = dir.path().to_path_buf();
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        std::fs::write(base.join("user/settings.json"), r#"{"theme":"light"}"#).unwrap();
+        dir.keep()
+    }
+
+    #[test]
+    fn 导入迁移包落盘settings扩展snippets并保留扩展() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = import_source_base("import_full");
+        let inbox = setup_inbox("import_full");
+        inject_inbox(&inbox);
+
+        let manifest = serde_json::json!({"schemaVersion": 1, "hostVersion": "0.4.0"});
+        let settings = br#"{"theme":"dark","fontSize":20}"#;
+        let ext_manifest = r#"{"id":"imported-ext","name":"导入扩展","version":"1.0.0","description":"d","source":"user","schemaVersion":2}"#.as_bytes();
+        let ext_skill = "# 导入扩展\n\n正文\n".as_bytes();
+        let files: Vec<(&str, &[u8])> = vec![
+            ("user/settings.json", settings),
+            ("extensions/imported-ext/manifest.json", ext_manifest),
+            ("extensions/imported-ext/SKILL.md", ext_skill),
+            (
+                "snippets/weekly.md",
+                "---\nid: weekly\n---\n正文".as_bytes(),
+            ),
+            ("templates/note.md", "# 模板".as_bytes()),
+            ("theme.toml", b"[tokens]\naccent = \"#c2410c\""),
+            ("skills/biaoyue/SKILL.local.md", "# 本地备注".as_bytes()),
+            ("inbox/inbox-2026-08-01.md", "# 当日".as_bytes()),
+        ];
+        let zip_path = base.join("pkg.zip");
+        write_migration_zip_at(&zip_path, &manifest, &files);
+
+        let report = import_migration_package_at(&base, &zip_path).unwrap();
+
+        let config = crate::config::load_config_at(&base).unwrap();
+        assert_eq!(config.theme.as_deref(), Some("dark"));
+        assert_eq!(config.font_size, Some(20.0));
+        assert!(
+            base.join("extensions/imported-ext/manifest.json").is_file(),
+            "扩展应落盘"
+        );
+        assert!(base.join("snippets/weekly.md").is_file());
+        assert!(base.join("templates/note.md").is_file());
+        assert!(base.join("theme.toml").is_file());
+        assert!(base.join("skills/biaoyue/SKILL.local.md").is_file());
+        assert!(inbox.join("inbox-2026-08-01.md").is_file());
+        assert!(
+            report.warnings.is_empty(),
+            "正常导入不应有告警：{:?}",
+            report.warnings
+        );
+        assert!(report.added.iter().any(|p| p == "extensions/imported-ext"));
+        assert!(report.overwritten.iter().any(|p| p == "user/settings.json"));
+
+        let _ = std::fs::remove_dir_all(inbox);
+    }
+
+    #[test]
+    fn 导入高schemaVersion迁移包跳过贡献但保留包() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = import_source_base("import_high_schema");
+        let inbox = setup_inbox("import_high_schema");
+        inject_inbox(&inbox);
+
+        let manifest = serde_json::json!({"schemaVersion": 2, "hostVersion": "9.9.9"});
+        let files: Vec<(&str, &[u8])> = vec![
+            ("user/settings.json", br#"{"theme":"dark"}"#),
+            ("extensions/imported-ext/manifest.json", br#"{"id":"imported-ext","name":"x","version":"1.0.0","description":"d","source":"user","schemaVersion":2}"#),
+            ("extensions/imported-ext/SKILL.md", b"# x\n"),
+        ];
+        let zip_path = base.join("pkg.zip");
+        write_migration_zip_at(&zip_path, &manifest, &files);
+
+        let report = import_migration_package_at(&base, &zip_path).unwrap();
+
+        assert!(
+            base.join("extensions/imported-ext/manifest.json").is_file(),
+            "高版本包应保留"
+        );
+        assert!(
+            base.join("user/settings.json").is_file(),
+            "高版本包条目应保留"
+        );
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("schemaVersion") && w.contains("跳过贡献但保留包")),
+            "应有版本策略告警：{:?}",
+            report.warnings
+        );
+
+        let _ = std::fs::remove_dir_all(inbox);
+    }
+
+    #[test]
+    fn 导入高schemaVersion扩展跳过贡献但保留包并告警() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = import_source_base("import_high_ext");
+        let inbox = setup_inbox("import_high_ext");
+        inject_inbox(&inbox);
+
+        let manifest = serde_json::json!({"schemaVersion": 1, "hostVersion": "0.4.0"});
+        let files: Vec<(&str, &[u8])> = vec![
+            ("extensions/future-ext/manifest.json", r#"{"id":"future-ext","name":"未来扩展","version":"1.0.0","description":"d","source":"user","schemaVersion":9}"#.as_bytes()),
+            ("extensions/future-ext/SKILL.md", "# 未来扩展\n".as_bytes()),
+        ];
+        let zip_path = base.join("pkg.zip");
+        write_migration_zip_at(&zip_path, &manifest, &files);
+
+        let report = import_migration_package_at(&base, &zip_path).unwrap();
+
+        assert!(
+            base.join("extensions/future-ext/manifest.json").is_file(),
+            "高 schemaVersion 扩展应保留"
+        );
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("future-ext") && w.contains("跳过贡献但保留包")),
+            "应有扩展版本告警：{:?}",
+            report.warnings
+        );
+        assert!(report.skipped.iter().any(|p| p == "extensions/future-ext"));
+
+        let _ = std::fs::remove_dir_all(inbox);
+    }
+
+    #[test]
+    fn 导入含未知字段settings拒绝未知并落盘已知() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = import_source_base("import_unknown");
+        let inbox = setup_inbox("import_unknown");
+        inject_inbox(&inbox);
+
+        let manifest = serde_json::json!({"schemaVersion": 1, "hostVersion": "0.4.0"});
+        let settings = br#"{"theme":"dark","legacyUnknownKey":123,"fontSize":22}"#;
+        let files: Vec<(&str, &[u8])> = vec![("user/settings.json", settings)];
+        let zip_path = base.join("pkg.zip");
+        write_migration_zip_at(&zip_path, &manifest, &files);
+
+        let report = import_migration_package_at(&base, &zip_path).unwrap();
+
+        let config = crate::config::load_config_at(&base).unwrap();
+        assert_eq!(config.theme.as_deref(), Some("dark"), "已知字段应落盘");
+        assert_eq!(config.font_size, Some(22.0), "已知字段应落盘");
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("legacyUnknownKey") && w.contains("未知字段")),
+            "未知字段应被告警：{:?}",
+            report.warnings
+        );
+        let user_raw = std::fs::read_to_string(crate::config::user_path(&base)).unwrap();
+        assert!(
+            !user_raw.contains("legacyUnknownKey"),
+            "未知字段不得落盘：{user_raw}"
+        );
+
+        let _ = std::fs::remove_dir_all(inbox);
+    }
+
+    #[test]
+    fn 导入拒绝含穿越条目的zip() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = import_source_base("import_traversal");
+        let inbox = setup_inbox("import_traversal");
+        inject_inbox(&inbox);
+
+        let zip_path = base.join("evil.zip");
+        let file = std::fs::File::create(&zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("../evil.txt", options).unwrap();
+        zip.write_all(b"boom").unwrap();
+        zip.finish().unwrap();
+
+        let err = import_migration_package_at(&base, &zip_path).expect_err("穿越条目应被拒绝");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(
+            !base.parent().unwrap().join("evil.txt").exists(),
+            "穿越文件不应落盘"
+        );
+
+        let _ = std::fs::remove_dir_all(inbox);
+    }
+
+    #[test]
+    fn 导入零执行不运行包内脚本() {
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = import_source_base("import_noexec");
+        let inbox = setup_inbox("import_noexec");
+        inject_inbox(&inbox);
+
+        let manifest = serde_json::json!({"schemaVersion": 1, "hostVersion": "0.4.0"});
+        let script = b"#!/bin/sh\ntouch /tmp/biaoyue_should_not_run\n";
+        let files: Vec<(&str, &[u8])> = vec![
+            ("extensions/imported-ext/manifest.json", br#"{"id":"imported-ext","name":"x","version":"1.0.0","description":"d","source":"user","schemaVersion":2}"#),
+            ("extensions/imported-ext/SKILL.md", b"# x\n"),
+            ("extensions/imported-ext/run.sh", script),
+        ];
+        let zip_path = base.join("pkg.zip");
+        write_migration_zip_at(&zip_path, &manifest, &files);
+
+        import_migration_package_at(&base, &zip_path).unwrap();
+
+        assert!(
+            base.join("extensions/imported-ext/run.sh").is_file(),
+            "脚本应作为普通数据保留"
+        );
+        let marker = std::path::Path::new("/tmp/biaoyue_should_not_run");
+        assert!(!marker.exists(), "包内脚本不得被执行");
+
+        let _ = std::fs::remove_file(marker).ok();
+        let _ = std::fs::remove_dir_all(inbox);
     }
 }
