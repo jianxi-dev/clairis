@@ -1456,7 +1456,7 @@ fn nested_defaults() -> Value {
 
 /// 补丁写边界已知键集：从 `AppConfig::default()` 序列化结果派生，对象值递归收集，
 /// 新增字段自动纳入（design §D1）。顶层额外排除 state 专属键。
-fn known_config_keys() -> &'static serde_json::Map<String, Value> {
+pub(crate) fn known_config_keys() -> &'static serde_json::Map<String, Value> {
     static KEYS: std::sync::OnceLock<serde_json::Map<String, Value>> = std::sync::OnceLock::new();
     KEYS.get_or_init(|| {
         let mut value = serde_json::to_value(AppConfig::default()).expect("序列化默认配置");
