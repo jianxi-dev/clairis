@@ -16,7 +16,6 @@ const RED_RGB = "rgb(240, 0, 14)";
 const BLUE = "#4c88ff";
 const BLUE_RGB = "rgb(76, 136, 255)";
 const CUSTOM = ["hollow-dot", "filled-dot", "sketch-pencil", "sketch-marker"];
-const NATIVE = ["solid", "dashed", "dotted", "wavy"];
 
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -49,8 +48,82 @@ async function openUnderlinePanel(page: Page) {
 }
 
 async function applyColor(page: Page, panel: Locator, swatch: string) {
-  await panel.locator(`.capsule-swatch[data-swatch="${swatch}"]`).first().click();
+  await panel
+    .locator(`.capsule-swatch[data-swatch="${swatch}"]`)
+    .first()
+    .click();
   await page.waitForTimeout(150);
+}
+
+/** 独立未选中 span 的原生下划线可见线顶相对文字底的 gap（px）。 */
+async function measureNativeUnderlineGap(page: Page): Promise<number | null> {
+  await page.evaluate((color) => {
+    document.getElementById("probe-native-host")?.remove();
+    const host = document.createElement("div");
+    host.id = "probe-native-host";
+    host.style.cssText = "position:fixed;left:0;top:0;z-index:999999;background:#fff;";
+    const s = document.createElement("span");
+    s.id = "probe-native";
+    s.textContent = "文字内容测试。";
+    const cs = getComputedStyle(document.querySelector(".cm-line")!);
+    s.style.cssText = `font:${cs.font};text-decoration:underline;text-decoration-color:${color};text-underline-offset:0.3em;`;
+    host.appendChild(s);
+    document.body.appendChild(host);
+  }, RED);
+  await page.waitForTimeout(150);
+  const el = page.locator("#probe-native");
+  const top = await visibleLineTop(page, el);
+  const textBottom = await el.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().bottom;
+  });
+  await page.evaluate(() => document.getElementById("probe-native-host")?.remove());
+  return top === null ? null : top - textBottom;
+}
+
+/**
+ * 截取元素包围盒下方区域，像素扫描第一条红色（所选线色）行，返回其绝对 y。
+ * 原生 solid 与自绘型都靠这个可见线顶对比，避免「元素盒顶 = 文字顶」的误判。
+ */
+async function visibleLineTop(page: Page, el: Locator): Promise<number | null> {
+  const box = await el.boundingBox();
+  if (!box) return null;
+  const shot = await page.screenshot({
+    clip: {
+      x: box.x - 2,
+      y: box.y - 2,
+      width: box.width + 4,
+      height: box.height + 12,
+    },
+  });
+  return page
+    .evaluate(
+      async ({ b64 }) => {
+        const img = new Image();
+        const bmp = await new Promise<ImageBitmap>((res) => {
+          img.onload = () => res(img);
+          img.src = "data:image/png;base64," + b64;
+        });
+        const cv = document.createElement("canvas");
+        cv.width = bmp.width;
+        cv.height = bmp.height;
+        const ctx = cv.getContext("2d")!;
+        ctx.drawImage(bmp, 0, 0);
+        const data = ctx.getImageData(0, 0, cv.width, cv.height).data;
+        for (let y = 0; y < cv.height; y++) {
+          for (let x = 0; x < cv.width; x++) {
+            const i = (y * cv.width + x) * 4;
+            if (data[i] > 150 && data[i + 1] < 100 && data[i + 2] < 100) {
+              return y;
+            }
+          }
+        }
+        return null;
+      },
+      { b64: shot.toString("base64") },
+    )
+    .then((row) => (row === null ? null : box.y - 2 + row));
 }
 
 test("圆点外径缩小且空心/实心等径（#2464）", async ({ page }) => {
@@ -82,37 +155,39 @@ test("圆点外径缩小且空心/实心等径（#2464）", async ({ page }) => 
   }
 });
 
-test("八种线型线顶对齐同一偏移（#2464）", async ({ page }) => {
+test("自绘线顶对齐原生线顶且落在文字下方（#2464 第三轮）", async ({ page }) => {
   await boot(page);
   await openDoc(page, "# 标题\n\n文字内容测试。");
   const panel = await openUnderlinePanel(page);
-  const tops: Array<{ style: string; topEm: number }> = [];
-  for (const style of [...NATIVE, ...CUSTOM]) {
+  await applyColor(page, panel, RED);
+
+  // 原生线顶基准：独立未选中 span（选中态下 text-decoration 用文字色渲染，
+  // 像素扫描取不到线色），字体与 .cm-line 一致。取相对文字底的 gap。
+  const nativeGap = await measureNativeUnderlineGap(page);
+  expect(nativeGap).not.toBeNull();
+
+  const gaps: Array<{ style: string; gap: number | null }> = [];
+  for (const style of CUSTOM) {
     await panel
       .locator(`.capsule-panel-sample[aria-label="下划线${label(style)}"]`)
       .click();
-    await page.waitForTimeout(200);
-    const el =
-      CUSTOM.includes(style)
-        ? page.locator(`.cm-underline-${style}`)
-        : page.locator(".cm-underline").first();
+    await page.waitForTimeout(250);
+    const el = page.locator(`.cm-underline-${style}`);
     await expect(el).toHaveCount(1, { timeout: 3000 });
-    const topEm = await el.evaluate((node) => {
-      const c = getComputedStyle(node);
-      const em = parseFloat(c.fontSize);
-      const line = node.getBoundingClientRect();
+    const top = await visibleLineTop(page, el);
+    const textBottom = await el.evaluate((node) => {
       const range = document.createRange();
       range.selectNodeContents(node);
-      const text = range.getBoundingClientRect();
-      return (line.top - text.bottom) / em;
+      return range.getBoundingClientRect().bottom;
     });
-    tops.push({ style, topEm });
+    gaps.push({ style, gap: top === null ? null : top - textBottom });
   }
-  // 原生 solid 的 text-underline-offset=0.3em 是线顶基准；自绘型线顶应落在
-  // 同一位置（1px 内）。
-  const solid = tops.find((t) => t.style === "solid")!;
-  for (const t of tops) {
-    expect(Math.abs(t.topEm - solid.topEm)).toBeLessThan(0.05);
+
+  // 自绘线可见线顶与原生线顶相差 ≤1px，且都落在文字下方（gap > 0）。
+  for (const g of gaps) {
+    expect(g.gap).not.toBeNull();
+    expect(Math.abs(g.gap! - nativeGap!)).toBeLessThanOrEqual(1);
+    expect(g.gap!).toBeGreaterThan(0);
   }
   await page.screenshot({ path: `${ARTIFACT_DIR}/alignment.png` });
 });

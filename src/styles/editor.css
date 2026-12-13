@@ -409,11 +409,14 @@ body {
    只画线、不遮字。手绘型不能把 mask 放在文字元素上——mask 会连同文字一起
    遮住（实测文字被裁成实心块/不可见）。改画在 ::after 伪元素：实底
    background-color + SVG mask，只遮伪元素自己，文字元素保持干净。
-   纵向基准（#2464 第二轮）：原生 .cm-underline 的 text-underline-offset: 0.3em
-   是「线顶」到文字基线的距离。自绘型统一把线**顶**对齐这个基准、向下延伸：
-   垫 padding-bottom: 0.3em（不动行盒高度），圆点/伪元素顶边落在内容盒底
-   （= 元素盒底 - 0.3em padding），于是线顶 = 基线下方 0.3em，与原生线顶齐平；
-   粗的手绘线从此向下长，不再上爬贴字。 */
+   纵向基准（#2464 第三轮）：原生 .cm-underline 的 text-underline-offset: 0.3em
+   把**线顶**放在基线下方 0.3em。自绘型必须把线**顶**放在同一 y，而不是内容盒
+   顶（内容盒顶 = 文字顶，圆点会压字）。基线 = 内容盒顶 + 字体 ascent；正文
+   ascent 16px / descent 4px（17px 字号，fontBoundingBox），故线顶 = 内容盒底
+   下方 (0.3em − 0.235em) = 0.065em。圆点用 background-position 的 100%（= 填
+   充盒高 − 图块高）再加 0.106em；手绘 ::after 用 top: calc(100% − 0.353em)。
+   两个常数已按实测可见线顶校准（圆点 mask 上边距 0.68px、手绘 SVG 上边距约
+   2px），使可见线顶与原生线顶相差 ≤1px。 */
 .cm-underline-hollow-dot,
 .cm-underline-filled-dot,
 .cm-underline-sketch-pencil,
@@ -426,7 +429,8 @@ body {
    空心环外半径 0.16em、环宽 0.05em（内半径 0.11em）；实心圆半径 0.16em——
    两者外直径同为 0.32em（比上一轮 0.4em 小一圈），视觉等径。背景盒 1em × 0.4em，
    圆在盒内居中，repeat-x 后每字 1 圆点；盒高 0.4em 给圆上下各留 0.04em 边距。
-   圆顶对齐内容盒顶（background-position: 0 0），即基线下方 0.3em 处。 */
+   图块顶边对齐原生线顶（基线下方 0.3em）：background-position-y 取 100%
+   （= 填充盒高 − 图块高）再 +0.106em。 */
 .cm-underline-hollow-dot,
 .cm-underline-filled-dot {
   background-image: radial-gradient(
@@ -437,7 +441,7 @@ body {
     transparent 0.165em
   );
   background-repeat: repeat-x;
-  background-position: 0 0;
+  background-position: 0 calc(100% + 0.106em);
   background-size: 1em 0.4em;
 }
 
@@ -453,8 +457,8 @@ body {
 /* 手绘型（铅笔/马克笔）：画在 ::after 伪元素上，文字元素不参与 mask。
    ::after 实底 background-color 取 --u-color，SVG mask 只遮伪元素自身的笔触；
    content 为空、绝对定位在文字下方，不占布局、不影响行盒。
-   伪元素高 = mask 盒高（0.4em / 0.5em），顶边落在内容盒底（= 元素盒底 - 0.3em
-   padding），使线顶与圆点型一致（基线下方 0.3em，#2464 第二轮顶边对齐）。 */
+   伪元素高 = mask 盒高（0.4em / 0.5em），顶边对齐原生线顶：top = 填充盒高 −
+   0.353em（含 SVG 上边距补偿，使可见笔触顶与原生线顶相差 ≤1px）。 */
 .cm-underline-sketch-pencil,
 .cm-underline-sketch-marker {
   position: relative;
@@ -466,7 +470,7 @@ body {
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(100% - 0.3em);
+  top: calc(100% - 0.353em);
   height: 0.4em;
   background-color: var(--u-color, currentColor);
   background-repeat: repeat-x;
@@ -485,7 +489,7 @@ body {
 }
 
 .cm-underline-sketch-marker::after {
-  top: calc(100% - 0.3em);
+  top: calc(100% - 0.353em);
   height: 0.5em;
   -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
