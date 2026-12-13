@@ -8,6 +8,7 @@
 import { iconSvg, type IconName } from "../../ui/icons";
 import { renderIcon } from "../icons";
 import { createColorRow, type ColorSwatch } from "./color-palette";
+import { getUnderlineStyles } from "../../lib/dataSurfaces/store";
 
 export interface CapsuleItem {
   id: string;
@@ -468,21 +469,20 @@ export function createCapsuleToolbar(
         const styleHead = node("div", "capsule-panel-label");
         styleHead.textContent = "线型";
         panel.appendChild(styleHead);
-        // 两排（#2452）：第一排 4 基础线型，第二排 4 新增线型。
-        const UNDERLINE_STYLE_ROWS = [
-          UNDERLINE_STYLES.slice(0, 4),
-          UNDERLINE_STYLES.slice(4),
-        ];
+        // 两排（#2452）：按面预设每排 4 项切分；不足 8 项时按实际项数渲染。
+        const styles = underlineStyles();
+        const UNDERLINE_STYLE_ROWS = [styles.slice(0, 4), styles.slice(4)];
         for (const rowStyles of UNDERLINE_STYLE_ROWS) {
+          if (rowStyles.length === 0) continue;
           const styleRow = node("div", "capsule-panel-row");
           for (const style of rowStyles) {
             const sample = node("button", "capsule-panel-sample");
             sample.type = "button";
             sample.title = style.label;
             sample.setAttribute("aria-label", `下划线${style.label}`);
-            // 样例只画一条固定宽度的线（无文字），8 种线型都落在这条线上。
+            // 样例只画一条固定宽度的线（无文字），线型都落在这条线上。
             const line = node("span", "capsule-panel-sample-line");
-            if (UNDERLINE_CUSTOM_STYLES.has(style.value)) {
+            if (isCustomUnderlineStyle(style.value)) {
               line.classList.add(`capsule-underline-${style.value}`);
             } else if (style.value === "wavy") {
               // 波浪走 mask/gradient（原生 wavy 无法用 border 画），
@@ -731,9 +731,21 @@ const NATIVE_UNDERLINE_STYLES = new Set([
   "wavy",
 ]);
 
-// value 同时是写回源码的 text-decoration-style 值与 CSS 类名后缀
-// （cm-underline-<value> / capsule-underline-<value>）；非原生值走 background-image 自绘。
-const UNDERLINE_STYLES: Array<{ value: string; label: string }> = [
+/** 合法下划线线型值域（与 Rust `UNDERLINE_STYLES` 对账）。 */
+export const UNDERLINE_STYLE_VALUES = [
+  "solid",
+  "dashed",
+  "dotted",
+  "wavy",
+  "double",
+  "hollow-dot",
+  "filled-dot",
+  "sketch-pencil",
+  "sketch-marker",
+] as const;
+
+// 面未加载时的兜底预设（与 underline-styles.default.json 同源；面加载后按面数据渲染）。
+const FALLBACK_UNDERLINE_STYLES: Array<{ value: string; label: string }> = [
   { value: "solid", label: "实线" },
   { value: "dashed", label: "虚线" },
   { value: "dotted", label: "点线" },
@@ -744,8 +756,14 @@ const UNDERLINE_STYLES: Array<{ value: string; label: string }> = [
   { value: "sketch-marker", label: "手绘马克笔" },
 ];
 
-const UNDERLINE_CUSTOM_STYLES = new Set(
-  UNDERLINE_STYLES.filter((s) => !NATIVE_UNDERLINE_STYLES.has(s.value)).map(
-    (s) => s.value,
-  ),
-);
+/** 下划线预设：读 underline-styles 面有效集合（DS-19），未加载回落兜底常量。 */
+function underlineStyles(): Array<{ value: string; label: string }> {
+  const items = getUnderlineStyles();
+  if (items.length === 0) return FALLBACK_UNDERLINE_STYLES;
+  return items.map((item) => ({ value: item.style, label: item.label }));
+}
+
+/** 非原生线型（无 text-decoration-style 实现）走 CSS 自绘。 */
+function isCustomUnderlineStyle(value: string): boolean {
+  return !NATIVE_UNDERLINE_STYLES.has(value);
+}

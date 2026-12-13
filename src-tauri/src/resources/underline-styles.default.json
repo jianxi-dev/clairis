@@ -1,0 +1,13 @@
+{
+  "id": "underline-styles",
+  "items": [
+    { "id": "solid", "label": "实线", "style": "solid", "color": "" },
+    { "id": "dashed", "label": "虚线", "style": "dashed", "color": "" },
+    { "id": "dotted", "label": "点线", "style": "dotted", "color": "" },
+    { "id": "wavy", "label": "波浪", "style": "wavy", "color": "" },
+    { "id": "hollow-dot", "label": "空圆心", "style": "hollow-dot", "color": "" },
+    { "id": "filled-dot", "label": "实圆心", "style": "filled-dot", "color": "" },
+    { "id": "sketch-pencil", "label": "手绘铅笔", "style": "sketch-pencil", "color": "" },
+    { "id": "sketch-marker", "label": "手绘马克笔", "style": "sketch-marker", "color": "" }
+  ]
+}

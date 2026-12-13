@@ -103,6 +103,7 @@ export const SUPPORTED_SURFACES = [
   "pane-modes",
   "keybindings",
   "new-doc",
+  "underline-styles",
 ] as const;
 
 /** 菜单六处消费端分组（与 Rust `MENU_GROUPS` 对账）。 */
@@ -137,6 +138,49 @@ export function toNewDocSpec(raw: unknown): NewDocSpec | null {
     initialContent:
       typeof raw.initialContent === "string" ? raw.initialContent : "",
   };
+}
+
+/** 下划线合法线型（与 Rust `UNDERLINE_STYLES` 对账）。 */
+const UNDERLINE_STYLES = [
+  "solid",
+  "dashed",
+  "dotted",
+  "wavy",
+  "double",
+  "hollow-dot",
+  "filled-dot",
+  "sketch-pencil",
+  "sketch-marker",
+] as const;
+
+/** 下划线预设项（DS-19 / D5）：`style` 取受控线型值域，`color` 为 `#hex` 或空串。 */
+export interface UnderlineStyleSpec {
+  id: string;
+  label: string;
+  style: string;
+  color: string;
+}
+
+/** `#hex` 3–8 位（与 `cell-text.ts` 的 `U_STYLE_PART_RE` 同域）。 */
+function isHexColor(value: string): boolean {
+  return /^#[0-9a-fA-F]{3,8}$/.test(value);
+}
+
+/** 宽松解析单个下划线预设；缺 id / label、未知 style、非法 color 返回 null（DS-19）。 */
+export function toUnderlineStyle(raw: unknown): UnderlineStyleSpec | null {
+  if (!isRecord(raw)) return null;
+  const { id, label, style } = raw;
+  if (typeof id !== "string" || id === "") return null;
+  if (typeof label !== "string" || label === "") return null;
+  if (
+    typeof style !== "string" ||
+    !(UNDERLINE_STYLES as readonly string[]).includes(style)
+  ) {
+    return null;
+  }
+  const color = typeof raw.color === "string" ? raw.color : "";
+  if (color !== "" && !isHexColor(color)) return null;
+  return { id, label, style, color };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -463,6 +507,14 @@ function parseItems(id: string, rawItems: unknown[]): unknown[] {
     const out: NewDocSpec[] = [];
     for (const entry of rawItems) {
       const item = toNewDocSpec(entry);
+      if (item !== null) out.push(item);
+    }
+    return out;
+  }
+  if (id === "underline-styles") {
+    const out: UnderlineStyleSpec[] = [];
+    for (const entry of rawItems) {
+      const item = toUnderlineStyle(entry);
       if (item !== null) out.push(item);
     }
     return out;

@@ -273,6 +273,24 @@ function newDocItems() {
   return Array.isArray(override) ? cloneJson(override) : cloneJson(DEFAULT_NEW_DOC);
 }
 
+var DEFAULT_UNDERLINE_STYLES = [
+  { id: "solid", label: "实线", style: "solid", color: "" },
+  { id: "dashed", label: "虚线", style: "dashed", color: "" },
+  { id: "dotted", label: "点线", style: "dotted", color: "" },
+  { id: "wavy", label: "波浪", style: "wavy", color: "" },
+  { id: "hollow-dot", label: "空圆心", style: "hollow-dot", color: "" },
+  { id: "filled-dot", label: "实圆心", style: "filled-dot", color: "" },
+  { id: "sketch-pencil", label: "手绘铅笔", style: "sketch-pencil", color: "" },
+  { id: "sketch-marker", label: "手绘马克笔", style: "sketch-marker", color: "" },
+];
+
+function underlineStyleItems() {
+  var override = window.__biaoyue_underline_styles__;
+  return Array.isArray(override)
+    ? cloneJson(override)
+    : cloneJson(DEFAULT_UNDERLINE_STYLES);
+}
+
 function surfaceItems() {
   var override = window.__biaoyue_surface_items__;
   return Array.isArray(override)
@@ -1253,6 +1271,7 @@ function mockInvoke(cmd, args) {
       { id: "pane-modes", items: paneModes(), warnings: [] },
       { id: "keybindings", items: keybindingItems(), warnings: [] },
       { id: "new-doc", items: newDocItems(), warnings: [] },
+      { id: "underline-styles", items: underlineStyleItems(), warnings: [] },
     ];
   }
   if (cmd === "list_extensions") {
