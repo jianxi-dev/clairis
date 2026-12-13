@@ -13,8 +13,17 @@
  *
  * 选区是矩形：`anchor` 是指针按下处，`head` 是它当前所在的单元格。行用 `-1`
  * 表示表头行，与 `table.ts` 的 `CellSpan` 约定一致。
+ *
+ * `kind`（#2367 quiet 式行/列多选）：`range` 是单元格矩形（默认，向后兼容）；
+ * `rows` / `cols` 表示整行 / 整列选区——anchor/head 只给行（列）区间，
+ * 矩形由 `cellRect` 按整行 / 整列展开（`rows` 跨所有列、`cols` 跨表头到末行）。
+ * 这样高亮、删除、复制都复用同一套矩形消费者，而「选的是整行还是整列」
+ * 由 `kind` 区分（决定删除整行 / 整列、复制整行 / 整列）。
  */
 import type { EditorView } from "@codemirror/view";
+
+/** 选区形状：单元格矩形 / 整行 / 整列。 */
+export type CellSelectionKind = "range" | "rows" | "cols";
 
 /** 矩形单元格选区的 anchor + head。 */
 export interface CellSelection {
@@ -29,6 +38,8 @@ export interface CellSelection {
    * 的普通点击（#455）时为 true。
    */
   readonly explicit?: boolean;
+  /** 选区形状；缺省 `range`（向后兼容既有调用方）。 */
+  readonly kind?: CellSelectionKind;
 }
 
 /** 选区的归一化包围矩形（各边都含端点）。 */
@@ -48,7 +59,8 @@ function sameSelection(a: CellSelection, b: CellSelection): boolean {
     a.anchorRow === b.anchorRow &&
     a.anchorCol === b.anchorCol &&
     a.headRow === b.headRow &&
-    a.headCol === b.headCol
+    a.headCol === b.headCol &&
+    (a.kind ?? "range") === (b.kind ?? "range")
   );
 }
 

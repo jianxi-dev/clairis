@@ -422,7 +422,10 @@ test("R-8 拖列条移动整列：列序 / widths / 对齐同步，一步 undo�
   expect(headerBefore).toEqual(["A", "B", "C"]);
 
   // 拖列条 0 到「第 2 列之后」的边界（即整列 0 → 2）。
+  // #2367 后未选中条上拖动 = 扩选；移动须先单击选中该列，再拖（quiet 同构）。
   const bar = page.locator('.cm-table-col-bar[data-col="0"]');
+  await bar.click();
+  await page.waitForTimeout(150);
   const barBox = (await bar.boundingBox())!;
   const target = await page.evaluate(
     () =>
@@ -524,6 +527,9 @@ test("#2181 拖列条全程 grabbing：指针移到单元格上也不变文字�
   await wrap.hover();
 
   const bar = page.locator('.cm-table-col-bar[data-col="0"]');
+  // #2367 后未选中条上拖动 = 扩选； grabbing 移动须先选中该列。
+  await bar.click();
+  await page.waitForTimeout(150);
   const barBox = (await bar.boundingBox())!;
   const cell = page.locator('td[data-row="0"][data-col="1"]');
   const cellBox = (await cell.boundingBox())!;
@@ -563,6 +569,9 @@ test("#2227 拖列条各取消路径不残留插入线：Escape / 窗口失焦 /
   await wrap.hover();
 
   const bar = page.locator('.cm-table-col-bar[data-col="0"]');
+  // #2367 后未选中条上拖动 = 扩选；移动取消路径须先选中该列。
+  await bar.click();
+  await page.waitForTimeout(150);
   const barBox = (await bar.boundingBox())!;
   const startDrag = async (): Promise<void> => {
     await page.mouse.move(
@@ -645,6 +654,9 @@ test("R-8 拖行条移动整行，一步 undo；零滚动条（#2149）", async 
 
   const before = await readSource(page);
   const bar = page.locator('.cm-table-row-bar[data-row="0"]');
+  // #2367 后未选中条上拖动 = 扩选；移动须先单击选中该行，再拖（quiet 同构）。
+  await bar.click();
+  await page.waitForTimeout(150);
   const barBox = (await bar.boundingBox())!;
   const target = await page.evaluate(() => {
     const rows = document.querySelectorAll("table.cm-table tbody tr");

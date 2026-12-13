@@ -64,6 +64,7 @@ import {
   setCellSelection,
   subscribeCellSelection,
   type CellSelection,
+  type CellSelectionKind,
 } from "./cell-selection";
 
 const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
@@ -722,6 +723,7 @@ export function buildBarDragThumbText(
   return row.join(" · ");
 }
 
+
 /** 把各列权重分配到 100%，带最小占比并保证整数和为 100。 */
 export function distributeColumnWidths(weights: number[]): number[] {
   const count = weights.length;
@@ -858,6 +860,19 @@ interface BarDragState {
   line: HTMLElement | null;
   thumb: HTMLElement | null;
   readonly wrap: HTMLElement;
+  /**
+   * 本次拖拽是「扩选」还是「移动」（#2367 quiet 式）。
+   * - `select`：从尚未选中的条起手，沿条拖动扩展整行 / 整列选区（quiet
+   *   `Drag::Bars`）。松手落定为选区。
+   * - `move`：从已选中的条起手，沿条移动整行 / 整列（既有行为，R-8）。
+   * 起手时按「该条是否已在同型选区内」判定，与 quiet `bar_down` 同构。
+   */
+  readonly mode: "select" | "move";
+  /** 扩选模式下的锚点（起手的行 / 列），head 随指针移动。 */
+  readonly anchor: number;
+  /** 起手时的修饰键（#2367 quiet 式 Shift 扩选 / ⌘ 加减）。 */
+  readonly shiftKey: boolean;
+  readonly platformKey: boolean;
 }
 
 const activeBarDrags = new Map<EditorView, BarDragState>();
@@ -884,6 +899,29 @@ function abortBarDrag(view: EditorView): boolean {
   activeBarDrags.delete(view);
   clearBarDragArtifacts(drag);
   return true;
+}
+
+/**
+ * 某行 / 列是否落在选区的行 / 列区间内（#2367）。用于判定「在已选中的条上
+ * 起手 = 移动，未选中的条上起手 = 扩选」，与 quiet `bar_down` 同构。
+ */
+function barIndexInRange(
+  selection: CellSelection,
+  kind: "col" | "row",
+  index: number,
+): boolean {
+  const rect = cellRect(selection);
+  if (kind === "col") return index >= rect.minCol && index <= rect.maxCol;
+  return index >= rect.minRow && index <= rect.maxRow;
+}
+
+/** `[from, to]` 闭区间展开成升序索引数组（from/to 任意先后）。 */
+function rangeIndices(from: number, to: number): number[] {
+  const lo = Math.min(from, to);
+  const hi = Math.max(from, to);
+  const out: number[] = [];
+  for (let i = lo; i <= hi; i += 1) out.push(i);
+  return out;
 }
 
 /**
@@ -1060,6 +1098,12 @@ export function paintCellSelection(view: EditorView): void {
         selection.tableIndex === tableIndex &&
         isCellInSelection(selection, row, col);
       cell.classList.toggle("cm-table-cell-selected", selected);
+      // 整行 / 整列选区用不同类（#2367）：视觉上与单元格矩形区分。
+      const kind = selection?.tableIndex === tableIndex
+        ? (selection.kind ?? "range")
+        : "range";
+      cell.classList.toggle("cm-table-row-selected", selected && kind === "rows");
+      cell.classList.toggle("cm-table-col-selected", selected && kind === "cols");
     });
     const rowCount = table.tBodies[0]?.rows.length ?? 0;
     const colCount = table.tHead?.rows[0]?.cells.length ?? 0;
@@ -2144,6 +2188,7 @@ function installTableClipboard(view: EditorView): void {
   view.dom.addEventListener("paste", handlePaste, true);
 }
 
+
 export class TableWidget extends WidgetType {
   header: string[];
   rows: string[][];
@@ -2384,47 +2429,127 @@ export class TableWidget extends WidgetType {
 
   /** 整列选区：anchor = 表头行（-1），head = 末行，同列。 */
   selectColumnFor(view: EditorView, col: number): void {
-    flushDirtyTables(view);
-    const block = this.currentBlock(view);
-    if (!block) return;
-    const lastRow = block.rows.length - 1;
-    setCellSelection(view, {
-      tableIndex: this.tableIndex,
-      anchorRow: -1,
-      anchorCol: col,
-      headRow: lastRow,
-      headCol: col,
-      explicit: true,
-    });
-    this.refreshOverlay(view);
-    view.focus();
+    this.selectColsRangeFor(view, col, col);
   }
 
   /** 整行选区：anchor = 首列，head = 末列，同行。 */
   selectRowFor(view: EditorView, row: number): void {
+    this.selectRowsRangeFor(view, row, row);
+  }
+
+  /**
+   * 整行区间选区（#2367 quiet 式）：行 `from..to` 跨所有列。
+   * `kind: "rows"` 让消费者知道这是整行选区（复制整行 / 删除整行）。
+   */
+  selectRowsRangeFor(view: EditorView, from: number, to: number): void {
     flushDirtyTables(view);
     const block = this.currentBlock(view);
     if (!block) return;
     const lastCol = block.header.length - 1;
+    const min = Math.min(from, to);
+    const max = Math.max(from, to);
     setCellSelection(view, {
       tableIndex: this.tableIndex,
-      anchorRow: row,
+      anchorRow: min,
       anchorCol: 0,
-      headRow: row,
+      headRow: max,
       headCol: lastCol,
       explicit: true,
+      kind: "rows",
     });
     this.refreshOverlay(view);
     view.focus();
   }
 
-  /** 删除当前整列 / 整行选区；最后一列受保护。 */
+  /**
+   * 整列区间选区（#2367 quiet 式）：列 `from..to` 跨表头到末行。
+   * `kind: "cols"` 让消费者知道这是整列选区（复制整列 / 删除整列）。
+   */
+  selectColsRangeFor(view: EditorView, from: number, to: number): void {
+    flushDirtyTables(view);
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const lastRow = block.rows.length - 1;
+    const min = Math.min(from, to);
+    const max = Math.max(from, to);
+    setCellSelection(view, {
+      tableIndex: this.tableIndex,
+      anchorRow: -1,
+      anchorCol: min,
+      headRow: lastRow,
+      headCol: max,
+      explicit: true,
+      kind: "cols",
+    });
+    this.refreshOverlay(view);
+    view.focus();
+  }
+
+  /**
+   * 拖拽中的整行 / 整列选区更新（#2367）：只改选区状态，不刷 overlay——
+   * 高亮由 `paintCellSelection` 订阅即时切换，胶囊等松手再挂（避免拖拽中
+   * 每帧重建工具条）。松手路径随后调 `refreshOverlay`。
+   */
+  private setBarSelection(
+    view: EditorView,
+    kind: "col" | "row",
+    anchor: number,
+    head: number,
+  ): void {
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const min = Math.min(anchor, head);
+    const max = Math.max(anchor, head);
+    if (kind === "col") {
+      setCellSelection(view, {
+        tableIndex: this.tableIndex,
+        anchorRow: -1,
+        anchorCol: min,
+        headRow: block.rows.length - 1,
+        headCol: max,
+        explicit: true,
+        kind: "cols",
+      });
+    } else {
+      setCellSelection(view, {
+        tableIndex: this.tableIndex,
+        anchorRow: min,
+        anchorCol: 0,
+        headRow: max,
+        headCol: block.header.length - 1,
+        explicit: true,
+        kind: "rows",
+      });
+    }
+  }
+
+  /** 删除当前整列 / 整行选区（含多行 / 多列区间）；最后一列受保护。 */
   deleteSelectionFor(view: EditorView): void {
     const selection = getCellSelection(view);
     if (!selection || selection.tableIndex !== this.tableIndex) return;
     const rect = cellRect(selection);
     const block = this.currentBlock(view);
     if (!block) return;
+    const kind = selection.kind ?? "range";
+    if (kind === "cols") {
+      if (block.header.length <= 1) return;
+      const cols = rangeIndices(rect.minCol, rect.maxCol).filter(
+        (c) => c >= 0 && c < block.header.length,
+      );
+      if (cols.length === 0) return;
+      for (const c of [...cols].sort((a, b) => b - a)) {
+        this.deleteColumn(view, c);
+      }
+      return;
+    }
+    if (kind === "rows") {
+      const rows = rangeIndices(rect.minRow, rect.maxRow).filter(
+        (r) => r >= 0 && r < block.rows.length,
+      );
+      if (rows.length === 0) return;
+      for (const r of [...rows].sort((a, b) => b - a)) this.deleteRow(view, r);
+      return;
+    }
     if (rect.minRow === -1 && rect.maxRow === block.rows.length - 1) {
       if (block.header.length <= 1) return;
       this.deleteColumn(view, rect.minCol);
@@ -2440,21 +2565,43 @@ export class TableWidget extends WidgetType {
   }
 
   /**
-   * 选区单元格读成网格（#2367）：行 = 表头(-1) 与正文行，列按 `minCol..maxCol`。
-   * 与 `selectedCellsText` 同构，但返回二维数组供复制 / 粘贴规划复用。
+   * 选区单元格读成网格（#2367）：整行选区取这些行的所有列；整列选区取这些
+   * 列的所有行（含表头）；矩形取矩形。供复制 / 粘贴规划复用。
    */
   selectionGridFor(view: EditorView): string[][] | null {
     const selection = getCellSelection(view);
     if (!selection || selection.tableIndex !== this.tableIndex) return null;
     const block = this.currentBlock(view);
     if (!block) return null;
+    const kind = selection.kind ?? "range";
     const rect = cellRect(selection);
+    const raw = (r: number, c: number): string =>
+      r === -1
+        ? (block.header[c] ?? "")
+        : (block.rows[r]?.[c] ?? "");
+    if (kind === "rows") {
+      const rows = rangeIndices(rect.minRow, rect.maxRow).filter(
+        (r) => r >= 0 && r < block.rows.length,
+      );
+      return rows.map((r) =>
+        rangeIndices(0, block.header.length - 1).map((c) => raw(r, c)),
+      );
+    }
+    if (kind === "cols") {
+      const cols = rangeIndices(rect.minCol, rect.maxCol).filter(
+        (c) => c >= 0 && c < block.header.length,
+      );
+      const out: string[][] = [];
+      for (let r = -1; r < block.rows.length; r += 1) {
+        out.push(cols.map((c) => raw(r, c)));
+      }
+      return out;
+    }
     const grid: string[][] = [];
-    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+    for (let r = Math.max(0, rect.minRow); r <= rect.maxRow; r += 1) {
       const row: string[] = [];
       for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
-        const raw = r === -1 ? (block.header[c] ?? "") : (block.rows[r]?.[c] ?? "");
-        row.push(stripCellBackground(raw));
+        row.push(stripCellBackground(raw(r, c)));
       }
       grid.push(row);
     }
@@ -2487,10 +2634,13 @@ export class TableWidget extends WidgetType {
     const block = this.currentBlock(view);
     if (!block) return false;
     const rect = cellRect(selection);
+    const kind = selection.kind ?? "range";
     const isFullColumn =
-      rect.minRow === -1 && rect.maxRow === block.rows.length - 1;
+      kind === "cols" ||
+      (rect.minRow === -1 && rect.maxRow === block.rows.length - 1);
     const isFullRow =
-      rect.minCol === 0 && rect.maxCol === block.header.length - 1;
+      kind === "rows" ||
+      (rect.minCol === 0 && rect.maxCol === block.header.length - 1);
     if (isFullColumn || isFullRow) {
       this.deleteSelectionFor(view);
       return true;
@@ -2520,7 +2670,7 @@ export class TableWidget extends WidgetType {
    * 把给定 TSV 文本写进选区（#2367）。
    *
    * 单值 + 多格选区 → 全部填满；网格 → 从选区左上角写入，行 / 列不足时按 quiet
-   * 语义追加。返回是否真的写入了。
+   * 语义追加。整行 / 整列选区按整行 / 整列的目标形状写入。返回是否真的写入了。
    */
   pasteTextIntoSelectionFor(view: EditorView, text: string): boolean {
     const grid = parseClipboardTsv(text);
@@ -2557,7 +2707,7 @@ export class TableWidget extends WidgetType {
       const targetRow = rect.minRow + dr;
       for (let dc = 0; dc < plan[dr]!.length; dc += 1) {
         const targetCol = rect.minCol + dc;
-        const value = plan[dr]![dc]!;
+        const value = sanitizeCellText(plan[dr]![dc]!);
         if (targetRow === -1) header[targetCol] = value;
         else if (rows[targetRow]) rows[targetRow]![targetCol] = value;
       }
@@ -2992,6 +3142,17 @@ export class TableWidget extends WidgetType {
     const count = kind === "col" ? block.header.length : block.rows.length;
     if (from < 0 || from >= count) return;
 
+    // quiet 式判定（#2367）：该条已在同型整行 / 整列选区内 → 本次拖动是「移动」
+    // （既有 R-8 行为）；否则是「扩选」——起手选中该条，沿条拖动扩展选区。
+    const existing = getCellSelection(view);
+    const selectionKind = kind === "col" ? "cols" : "rows";
+    const alreadySelected =
+      existing !== null &&
+      existing.tableIndex === this.tableIndex &&
+      (existing.kind ?? "range") === selectionKind &&
+      barIndexInRange(existing, kind, from);
+    const mode: "select" | "move" = alreadySelected ? "move" : "select";
+
     const tableRect = table.getBoundingClientRect();
     const boundaries: number[] = [];
     if (kind === "col") {
@@ -3042,6 +3203,10 @@ export class TableWidget extends WidgetType {
       line: null,
       thumb: null,
       wrap,
+      mode,
+      anchor: from,
+      shiftKey: event.shiftKey,
+      platformKey: event.metaKey || event.ctrlKey,
     };
 
     const placeLine = (target: number): void => {
@@ -3114,18 +3279,28 @@ export class TableWidget extends WidgetType {
       const dy = moveEvent.clientY - state.startY;
       const travelled = kind === "col" ? Math.abs(dx) : Math.abs(dy);
       if (!state.active && travelled < BAR_DRAG_THRESHOLD) return;
+      const pointer = kind === "col" ? moveEvent.clientX : moveEvent.clientY;
+      const head = insertionIndexAt(pointer, boundaries);
       if (!state.active) {
         state.active = true;
-        state.line = line;
-        state.thumb = makeThumb();
-        wrap.appendChild(line);
-        wrap.classList.add(BAR_DRAG_CLASS[kind]);
-        wrap.dataset.barDragging = "1";
-        document.body.classList.add("cm-table-bar-dragging");
-        line.style.opacity = "1";
+        if (state.mode === "select") {
+          // 扩选起手即落定锚点行 / 列，随后 head 跟指针（quiet Drag::Bars）。
+          this.setBarSelection(view, kind, state.anchor, state.anchor);
+        } else {
+          state.line = line;
+          state.thumb = makeThumb();
+          wrap.appendChild(line);
+          wrap.classList.add(BAR_DRAG_CLASS[kind]);
+          wrap.dataset.barDragging = "1";
+          document.body.classList.add("cm-table-bar-dragging");
+          line.style.opacity = "1";
+        }
       }
-      const pointer = kind === "col" ? moveEvent.clientX : moveEvent.clientY;
-      state.target = insertionIndexAt(pointer, boundaries);
+      state.target = head;
+      if (state.mode === "select") {
+        this.setBarSelection(view, kind, state.anchor, head);
+        return;
+      }
       placeLine(state.target);
       placeThumb(moveEvent);
       if (state.thumb) state.thumb.style.opacity = "1";
@@ -3145,11 +3320,52 @@ export class TableWidget extends WidgetType {
       detach();
       const wasActive = state.active;
       const target = state.target;
+      const mode = state.mode;
       activeBarDrags.delete(view);
       clearLine();
+
+      // 单击（未拖动）带修饰键：Shift 从现有同型选区锚点扩选；⌘/Ctrl 加 / 减。
+      // 这条路径先于 mode 分支——无论起手是选中还是未选中，Shift/⌘ 都按「修改
+      // 现有选区」处理（quiet bar_down 的 shift 语义）。
+      if (!wasActive && (state.shiftKey || state.platformKey)) {
+        const existing = getCellSelection(view);
+        const sameKind =
+          existing !== null &&
+          existing.tableIndex === this.tableIndex &&
+          (existing.kind ?? "range") === (kind === "col" ? "cols" : "rows");
+        if (sameKind) {
+          const anchor =
+            kind === "col" ? existing!.anchorCol : existing!.anchorRow;
+          if (state.platformKey && !state.shiftKey) {
+            const inRange = barIndexInRange(existing!, kind, from);
+            if (inRange) {
+              // ⌘ 在选区内：收窄成只有该条（quiet 的「选中段单击」）。
+              this.setBarSelection(view, kind, from, from);
+            } else {
+              this.setBarSelection(view, kind, anchor, from);
+            }
+          } else {
+            this.setBarSelection(view, kind, anchor, from);
+          }
+          this.refreshOverlay(view);
+          view.focus();
+          return;
+        }
+      }
+
+      if (mode === "select") {
+        // 扩选：未过阈值 = 单击选中该条；过阈值 = 落定 anchor..target 整行 / 整列。
+        const head = wasActive ? target : from;
+        this.setBarSelection(view, kind, state.anchor, head);
+        this.refreshOverlay(view);
+        view.focus();
+        return;
+      }
       if (!wasActive) {
         if (kind === "col") this.selectColumnFor(view, from);
         else this.selectRowFor(view, from);
+        this.refreshOverlay(view);
+        view.focus();
         return;
       }
       if (kind === "col") this.commitColumnMove(view, from, target);
@@ -3422,6 +3638,9 @@ export class TableWidget extends WidgetType {
       isCellInSelection(selection, row, col)
     ) {
       el.classList.add("cm-table-cell-selected");
+      const kind = selection.kind ?? "range";
+      if (kind === "rows") el.classList.add("cm-table-row-selected");
+      if (kind === "cols") el.classList.add("cm-table-col-selected");
     }
 
     // 表头单元格不渲染手柄（#739）：手柄是内容菜单入口，表头没有可转换的内容块。
@@ -3959,20 +4178,24 @@ export class TableWidget extends WidgetType {
       !(this.view && activeColumnResizes.has(this.view))
     ) {
       const rect = cellRect(selection);
+      const kind = selection.kind ?? "range";
       const isColumn =
-        rect.minRow === -1 &&
-        rect.maxRow === this.rows.length - 1 &&
-        rect.minCol === rect.maxCol;
+        kind === "cols" ||
+        (rect.minRow === -1 &&
+          rect.maxRow === this.rows.length - 1 &&
+          rect.minCol === rect.maxCol);
       const isRow =
-        rect.minCol === 0 &&
-        rect.maxCol === this.header.length - 1 &&
-        rect.minRow === rect.maxRow;
+        kind === "rows" ||
+        (rect.minCol === 0 &&
+          rect.maxCol === this.header.length - 1 &&
+          rect.minRow === rect.maxRow);
       const anchor = this.cellSelectionAnchor(rect, originX, originY);
       this.mountCellCapsule(
         owner,
         rect,
         {
           delete: (isColumn && this.header.length > 1) || isRow,
+          kind,
         },
         anchor,
       );
@@ -4024,10 +4247,10 @@ export class TableWidget extends WidgetType {
   private mountCellCapsule(
     view: EditorView,
     rect: { minRow: number; maxRow: number; minCol: number; maxCol: number },
-    options: { delete: boolean },
+    options: { delete: boolean; kind: CellSelectionKind },
     anchor: { x: number; y: number },
   ): void {
-    const signature = `${rect.minRow},${rect.maxRow},${rect.minCol},${rect.maxCol}/${options.delete}`;
+    const signature = `${rect.minRow},${rect.maxRow},${rect.minCol},${rect.maxCol}/${options.delete}/${options.kind}`;
     if (cellCapsuleView === view && cellCapsuleSignature === signature) return;
     this.closeCellSelectionCapsule();
     cellCapsuleView = view;
@@ -4104,17 +4327,13 @@ export class TableWidget extends WidgetType {
         id: "history-copy",
         label: "复制",
         icon: "copy",
-        run: () => {
-          void this.copySelectionFor(view);
-        },
+        run: () => this.copySelectionFor(view),
       },
       {
         id: "history-cut",
         label: "剪切",
         icon: "cut",
-        run: () => {
-          void this.cutSelectionFor(view);
-        },
+        run: () => this.cutSelectionFor(view),
       },
       {
         id: "history-paste",
@@ -4325,6 +4544,18 @@ export class TableWidget extends WidgetType {
           selection.tableIndex === this.tableIndex &&
           isCellInSelection(selection, cell.row, cell.col);
         cellEl.classList.toggle("cm-table-cell-selected", selected);
+        const kind =
+          selection && selection.tableIndex === this.tableIndex
+            ? (selection.kind ?? "range")
+            : "range";
+        cellEl.classList.toggle(
+          "cm-table-row-selected",
+          selected && kind === "rows",
+        );
+        cellEl.classList.toggle(
+          "cm-table-col-selected",
+          selected && kind === "cols",
+        );
       }
     }
 
