@@ -397,6 +397,20 @@ const LEGACY_FILE: &str = "app_config.json";
 const SNAPSHOT_PREFIX: &str = "settings-";
 const SNAPSHOT_LIMIT: usize = 10;
 
+// ── 迁移快照（MIG-3，事务级全环境快照）────────────────────────
+/// 迁移快照命名空间前缀：`snapshots/migration-<RFC3339>[-<reason>]/`。
+/// 与既有单文件 `settings-*.json` 分列，且不被自动 prune。
+const MIGRATION_SNAPSHOT_PREFIX: &str = "migration-";
+const MIGRATION_SNAPSHOT_MANIFEST: &str = "manifest.json";
+const MIGRATION_SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+/// 迁移快照 `reason` 允许的字符（防路径穿越与空格）。
+fn is_safe_migration_reason(reason: &str) -> bool {
+    !reason.is_empty()
+        && reason
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 fn defaults_path(base: &Path) -> PathBuf {
     base.join("defaults").join(DEFAULTS_FILE)
 }
@@ -1068,6 +1082,282 @@ pub fn list_snapshots(base: &Path) -> Result<Vec<String>, AppError> {
     Ok(names)
 }
 
+// ── 迁移快照（MIG-3）──────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationSnapshotManifest {
+    schema_version: u32,
+    created_at: String,
+    reason: Option<String>,
+    entries: Vec<MigrationSnapshotEntry>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationSnapshotEntry {
+    path: String,
+    bytes: u64,
+}
+
+/// 迁移快照名只接受 `migration-` 前缀与安全字符，拒绝路径穿越。
+fn is_safe_migration_snapshot_name(name: &str) -> bool {
+    name.starts_with(MIGRATION_SNAPSHOT_PREFIX)
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// 迁移快照名（目录名）：`migration-<RFC3339>`，reason 非空追加 `-<reason>`。
+fn migration_snapshot_name(reason: Option<&str>) -> String {
+    let stamp = chrono::Utc::now()
+        .format("%Y-%m-%dT%H-%M-%S-%6fZ")
+        .to_string();
+    match reason {
+        Some(r) if !r.is_empty() => format!("{MIGRATION_SNAPSHOT_PREFIX}{stamp}-{r}"),
+        _ => format!("{MIGRATION_SNAPSHOT_PREFIX}{stamp}"),
+    }
+}
+
+/// 迁移快照覆盖范围：`(快照内相对路径, 源路径)`。目录递归复制，文件单拷贝。
+fn migration_snapshot_roots(base: &Path) -> Vec<(String, PathBuf)> {
+    vec![
+        ("user/".into(), base.join("user")),
+        ("extensions/".into(), base.join("extensions")),
+        ("snippets/".into(), base.join("snippets")),
+        ("templates/".into(), base.join("templates")),
+        ("theme.toml".into(), base.join("theme.toml")),
+    ]
+}
+
+/// 递归复制目录进快照，拒绝符号链接；返回 `(相对路径, 字节数)` 清单。
+fn copy_dir_into_snapshot(
+    src: &Path,
+    dst: &Path,
+    rel_prefix: &str,
+    entries: &mut Vec<MigrationSnapshotEntry>,
+) -> Result<(), AppError> {
+    std::fs::create_dir_all(dst).map_err(|e| io_err("create snapshot dir", e))?;
+    for entry in std::fs::read_dir(src).map_err(|e| io_err("read snapshot source", e))? {
+        let entry = entry.map_err(|e| io_err("read snapshot source entry", e))?;
+        let file_type = entry.file_type().map_err(|e| io_err("read file type", e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let target = dst.join(&name);
+        let rel = format!("{rel_prefix}{name}");
+        if file_type.is_dir() {
+            copy_dir_into_snapshot(&entry.path(), &target, &format!("{rel}/"), entries)?;
+        } else if file_type.is_file() {
+            let data = std::fs::read(entry.path()).map_err(|e| io_err("read snapshot file", e))?;
+            atomic_write(&target, &data)?;
+            entries.push(MigrationSnapshotEntry {
+                path: rel,
+                bytes: data.len() as u64,
+            });
+        } else {
+            return Err(AppError::Validation {
+                context: "migration snapshot".into(),
+                message: format!("快照源含符号链接，已拒绝：{}", entry.path().display()),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// 事务级全环境快照：把 `user/`、`extensions/`、`theme.toml`、`snippets/`、
+/// `templates/` 全量复制进 `snapshots/migration-<RFC3339>[-<reason>]/`，最后写
+/// `manifest.json` 作为提交点。复制或写 manifest 任一步失败即删除该命名空间，
+/// 不留部分快照（此时用户文件未被改动）。
+pub fn create_migration_snapshot_at(base: &Path, reason: Option<&str>) -> Result<String, AppError> {
+    if let Some(r) = reason {
+        if !is_safe_migration_reason(r) {
+            return Err(AppError::Validation {
+                context: "migration snapshot".into(),
+                message: format!("非法的迁移快照 reason：{r}"),
+            });
+        }
+    }
+    let name = migration_snapshot_name(reason);
+    let dir = snapshots_dir(base).join(&name);
+    if dir.exists() {
+        return Err(AppError::Validation {
+            context: "migration snapshot".into(),
+            message: format!("迁移快照目录已存在，拒绝覆盖：{name}"),
+        });
+    }
+
+    let result = (|| -> Result<(), AppError> {
+        std::fs::create_dir_all(&dir).map_err(|e| io_err("create snapshot dir", e))?;
+        let mut entries = Vec::new();
+        for (rel_prefix, root) in migration_snapshot_roots(base) {
+            if root.is_dir() {
+                let dst = dir.join(rel_prefix.trim_end_matches('/'));
+                copy_dir_into_snapshot(&root, &dst, &rel_prefix, &mut entries)?;
+            } else if root.is_file() {
+                let data = std::fs::read(&root).map_err(|e| io_err("read snapshot file", e))?;
+                atomic_write(&dir.join(&rel_prefix), &data)?;
+                entries.push(MigrationSnapshotEntry {
+                    path: rel_prefix,
+                    bytes: data.len() as u64,
+                });
+            }
+        }
+        let manifest = MigrationSnapshotManifest {
+            schema_version: MIGRATION_SNAPSHOT_SCHEMA_VERSION,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            reason: reason.map(str::to_string),
+            entries,
+        };
+        let data = serde_json::to_vec_pretty(&manifest).map_err(|e| AppError::Serialization {
+            context: "migration snapshot manifest".into(),
+            source: e,
+        })?;
+        atomic_write(&dir.join(MIGRATION_SNAPSHOT_MANIFEST), &data)
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    result?;
+    Ok(name)
+}
+
+/// 迁移快照列表（`{name, createdAt, reason}`），按时间升序（最旧在前）。
+/// 只列出含合法 `manifest.json` 的 `migration-*` 目录。
+pub fn list_migration_snapshots_at(base: &Path) -> Result<Vec<MigrationSnapshotInfo>, AppError> {
+    let dir = snapshots_dir(base);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io_err("list migration snapshots", e)),
+    };
+    let mut infos = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| io_err("list migration snapshots", e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_safe_migration_snapshot_name(&name) || !entry.path().is_dir() {
+            continue;
+        }
+        let manifest_path = entry.path().join(MIGRATION_SNAPSHOT_MANIFEST);
+        let Ok(data) = std::fs::read(&manifest_path) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_slice::<MigrationSnapshotManifest>(&data) else {
+            continue;
+        };
+        infos.push(MigrationSnapshotInfo {
+            name,
+            created_at: manifest.created_at,
+            reason: manifest.reason,
+        });
+    }
+    infos.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(infos)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationSnapshotInfo {
+    pub name: String,
+    pub created_at: String,
+    pub reason: Option<String>,
+}
+
+/// 校验 manifest 条目路径安全（拒绝绝对路径 / `..` 穿越）且与磁盘一致。
+fn validate_migration_entries(
+    dir: &Path,
+    manifest: &MigrationSnapshotManifest,
+) -> Result<Vec<(PathBuf, Vec<u8>)>, AppError> {
+    let mut restored = Vec::new();
+    for entry in &manifest.entries {
+        let rel = Path::new(&entry.path);
+        if rel.is_absolute() {
+            return Err(AppError::Validation {
+                context: "migration snapshot".into(),
+                message: format!("快照条目为绝对路径，已拒绝：{}", entry.path),
+            });
+        }
+        let mut out = dir.to_path_buf();
+        for comp in rel.components() {
+            match comp {
+                std::path::Component::Normal(part) => out.push(part),
+                std::path::Component::CurDir => {}
+                _ => {
+                    return Err(AppError::Validation {
+                        context: "migration snapshot".into(),
+                        message: format!("快照条目含非法路径，已拒绝：{}", entry.path),
+                    });
+                }
+            }
+        }
+        if !out.starts_with(dir) {
+            return Err(AppError::Validation {
+                context: "migration snapshot".into(),
+                message: format!("快照条目越界，已拒绝：{}", entry.path),
+            });
+        }
+        let data = match std::fs::read(&out) {
+            Ok(d) => d,
+            Err(_) => {
+                return Err(AppError::Validation {
+                    context: "migration snapshot".into(),
+                    message: format!("快照条目缺失或与清单不符：{}", entry.path),
+                });
+            }
+        };
+        if data.len() as u64 != entry.bytes {
+            return Err(AppError::Validation {
+                context: "migration snapshot".into(),
+                message: format!("快照条目字节数不符：{}", entry.path),
+            });
+        }
+        restored.push((out, data));
+    }
+    Ok(restored)
+}
+
+/// 一键回退：校验目标快照 `manifest.json` 完整后，先拍 `reason=pre-restore`
+/// 迁移快照，再逆序逐文件 `atomic_write` 回退（先 `extensions/`，再 `user/`，
+/// 再 `theme.toml`/`snippets/`/`templates/`）。快照包含的路径被恢复，其余不删。
+pub fn restore_migration_snapshot_at(base: &Path, name: &str) -> Result<(), AppError> {
+    if !is_safe_migration_snapshot_name(name) {
+        return Err(AppError::Validation {
+            context: "migration snapshot".into(),
+            message: format!("非法的迁移快照名 {name}"),
+        });
+    }
+    let dir = snapshots_dir(base).join(name);
+    let data =
+        std::fs::read(dir.join(MIGRATION_SNAPSHOT_MANIFEST)).map_err(|e| AppError::Validation {
+            context: "migration snapshot".into(),
+            message: format!("迁移快照 {name} 缺少 manifest.json：{e}"),
+        })?;
+    let manifest: MigrationSnapshotManifest =
+        serde_json::from_slice(&data).map_err(|e| AppError::Serialization {
+            context: "migration snapshot manifest".into(),
+            source: e,
+        })?;
+    if manifest.schema_version != MIGRATION_SNAPSHOT_SCHEMA_VERSION {
+        return Err(AppError::Validation {
+            context: "migration snapshot".into(),
+            message: format!(
+                "迁移快照 schemaVersion {} 不受支持",
+                manifest.schema_version
+            ),
+        });
+    }
+    let restored = validate_migration_entries(&dir, &manifest)?;
+
+    create_migration_snapshot_at(base, Some("pre-restore"))?;
+
+    // 逆序回退：manifest 按 user → extensions → snippets → templates → theme 收集，
+    // 逆序即先 extensions/ 再 user/ 再其余单文件。
+    for (path, data) in restored.iter().rev() {
+        let target = base.join(path.strip_prefix(&dir).expect("条目已校验在 dir 内"));
+        atomic_write(&target, data)?;
+    }
+    Ok(())
+}
+
 /// 恢复前先给当前状态拍一份快照，因此「恢复」本身也可再回滚。
 pub fn restore_snapshot(base: &Path, name: &str) -> Result<AppConfig, AppError> {
     if !is_safe_snapshot_name(name) {
@@ -1456,6 +1746,27 @@ pub async fn list_config_snapshots(app: &AppHandle) -> Result<Vec<String>, AppEr
 
 pub async fn restore_config_snapshot(app: &AppHandle, name: &str) -> Result<AppConfig, AppError> {
     restore_snapshot(&config_base(app), name)
+}
+
+/// 事务级全环境迁移快照（MIG-3）：供 M5 UI 与导入前调用。
+pub async fn create_migration_snapshot(
+    app: &AppHandle,
+    reason: Option<String>,
+) -> Result<String, AppError> {
+    let base = config_base(app);
+    create_migration_snapshot_at(&base, reason.as_deref())
+}
+
+pub async fn restore_migration_snapshot(app: &AppHandle, name: String) -> Result<(), AppError> {
+    let base = config_base(app);
+    restore_migration_snapshot_at(&base, &name)
+}
+
+pub async fn list_migration_snapshots(
+    app: &AppHandle,
+) -> Result<Vec<MigrationSnapshotInfo>, AppError> {
+    let base = config_base(app);
+    list_migration_snapshots_at(&base)
 }
 
 /// 回滚某个数据面的用户覆盖：把该面最新（或指定）快照的字节经原子写覆盖
@@ -3076,7 +3387,10 @@ mod tests {
         assert!(validate_config(&config).is_ok());
         save_config_at(base, &config).unwrap();
         let user = read_user(base);
-        assert!(user.contains("\"outlineW\": 320"), "user 层应含 outlineW: {user}");
+        assert!(
+            user.contains("\"outlineW\": 320"),
+            "user 层应含 outlineW: {user}"
+        );
         assert!(
             user.contains("\"outlineMaxH\": 600"),
             "user 层应含 outlineMaxH: {user}"
@@ -3180,6 +3494,170 @@ mod tests {
         let err = apply_patch_at(base, &serde_json::json!({"searchFloatW": 200})).unwrap_err();
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert_eq!(read_user(base), after);
+    }
+
+    fn write_file_at(base: &Path, rel: &str, content: &[u8]) {
+        let path = base.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, content).unwrap();
+    }
+
+    fn read_file_at(base: &Path, rel: &str) -> Vec<u8> {
+        std::fs::read(base.join(rel)).unwrap()
+    }
+
+    #[test]
+    fn migration_snapshot_covers_all_roots_and_manifest_matches_disk() {
+        let dir = temp_base("mig_snap_create");
+        let base = dir.path();
+        write_file_at(base, "user/settings.json", br#"{"theme":"dark"}"#);
+        write_file_at(base, "extensions/pkg-a/SKILL.md", b"skill a");
+        write_file_at(base, "extensions/pkg-a/manifest.json", b"{}");
+        write_file_at(base, "snippets/weekly.md", b"snippet");
+        write_file_at(base, "templates/diary.md", b"template");
+        write_file_at(base, "theme.toml", b"[tokens]\n");
+
+        let name = create_migration_snapshot_at(base, Some("before-import")).unwrap();
+        assert!(name.starts_with("migration-"));
+        assert!(name.ends_with("-before-import"));
+
+        let snap = snapshots_dir(base).join(&name);
+        let manifest: MigrationSnapshotManifest =
+            serde_json::from_slice(&std::fs::read(snap.join(MIGRATION_SNAPSHOT_MANIFEST)).unwrap())
+                .unwrap();
+        assert_eq!(manifest.schema_version, 1);
+        assert_eq!(manifest.reason.as_deref(), Some("before-import"));
+        assert!(!manifest.created_at.is_empty());
+
+        let mut paths: Vec<String> = manifest.entries.iter().map(|e| e.path.clone()).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec![
+                "extensions/pkg-a/SKILL.md".to_string(),
+                "extensions/pkg-a/manifest.json".to_string(),
+                "snippets/weekly.md".to_string(),
+                "templates/diary.md".to_string(),
+                "theme.toml".to_string(),
+                "user/settings.json".to_string(),
+            ]
+        );
+        for entry in &manifest.entries {
+            let disk = std::fs::read(snap.join(&entry.path)).unwrap();
+            assert_eq!(disk.len() as u64, entry.bytes, "{}", entry.path);
+        }
+    }
+
+    #[test]
+    fn migration_snapshot_failure_removes_namespace_and_keeps_user_files() {
+        let dir = temp_base("mig_snap_fail");
+        let base = dir.path();
+        write_file_at(base, "user/settings.json", br#"{"theme":"dark"}"#);
+        // 符号链接触发复制拒绝
+        write_file_at(base, "extensions/real.md", b"x");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            base.join("extensions/real.md"),
+            base.join("extensions/link.md"),
+        )
+        .unwrap();
+
+        let before = read_file_at(base, "user/settings.json");
+        let err = create_migration_snapshot_at(base, None).unwrap_err();
+        assert!(
+            matches!(err, AppError::Validation { .. }),
+            "符号链接应被拒：{err:?}"
+        );
+
+        let leftovers: Vec<_> = std::fs::read_dir(snapshots_dir(base))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(leftovers.is_empty(), "失败后命名空间未清理：{leftovers:?}");
+        assert_eq!(read_file_at(base, "user/settings.json"), before);
+    }
+
+    #[test]
+    fn migration_restore_is_byte_identical_and_snapshots_pre_restore() {
+        let dir = temp_base("mig_restore");
+        let base = dir.path();
+        write_file_at(base, "user/settings.json", br#"{"theme":"dark"}"#);
+        write_file_at(base, "extensions/pkg-a/SKILL.md", b"skill a");
+
+        let name = create_migration_snapshot_at(base, None).unwrap();
+
+        write_file_at(base, "user/settings.json", br#"{"theme":"light"}"#);
+        write_file_at(base, "extensions/pkg-a/SKILL.md", b"skill a v2");
+        write_file_at(base, "extensions/pkg-b/SKILL.md", b"new pkg");
+
+        restore_migration_snapshot_at(base, &name).unwrap();
+
+        assert_eq!(
+            read_file_at(base, "user/settings.json"),
+            br#"{"theme":"dark"}"#
+        );
+        assert_eq!(read_file_at(base, "extensions/pkg-a/SKILL.md"), b"skill a");
+        // 快照未含的后续新建文件不删
+        assert_eq!(read_file_at(base, "extensions/pkg-b/SKILL.md"), b"new pkg");
+
+        let infos = list_migration_snapshots_at(base).unwrap();
+        let pre = infos
+            .iter()
+            .find(|i| i.reason.as_deref() == Some("pre-restore"))
+            .expect("回退前应生成 pre-restore 快照");
+        assert!(pre.name.starts_with("migration-"));
+    }
+
+    #[test]
+    fn migration_restore_rejects_incomplete_snapshot() {
+        let dir = temp_base("mig_incomplete");
+        let base = dir.path();
+        write_file_at(base, "user/settings.json", br#"{"theme":"dark"}"#);
+        let name = create_migration_snapshot_at(base, None).unwrap();
+        let snap = snapshots_dir(base).join(&name);
+
+        // 删掉一个条目 → 与清单不符
+        std::fs::remove_file(snap.join("user/settings.json")).unwrap();
+        let err = restore_migration_snapshot_at(base, &name).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+
+        // 缺 manifest → 拒
+        std::fs::remove_file(snap.join(MIGRATION_SNAPSHOT_MANIFEST)).unwrap();
+        let err = restore_migration_snapshot_at(base, &name).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn migration_restore_rejects_path_traversal_name() {
+        let dir = temp_base("mig_traversal");
+        let base = dir.path();
+        for name in ["../x", "migration-../x", "settings-a.json", "migration-a b"] {
+            let err = restore_migration_snapshot_at(base, name).unwrap_err();
+            assert!(
+                matches!(err, AppError::Validation { .. }),
+                "{name} → {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn migration_snapshot_not_pruned_by_config_saves() {
+        let dir = temp_base("mig_noprune");
+        let base = dir.path();
+        let name = create_migration_snapshot_at(base, None).unwrap();
+
+        let mut config = AppConfig::default();
+        for i in 0..12 {
+            config.font_size = Some(10.0 + i as f64);
+            save_config_at(base, &config).unwrap();
+        }
+
+        assert!(
+            snapshots_dir(base).join(&name).exists(),
+            "迁移快照不应被配置保存的 prune 影响"
+        );
+        assert!(list_migration_snapshots_at(base).unwrap().len() == 1);
     }
 
     #[test]
