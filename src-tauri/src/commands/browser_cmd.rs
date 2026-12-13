@@ -191,6 +191,35 @@ fn emit_state_for(app: &AppHandle, tab_id: &str, url: String, title: String, loa
 }
 
 /// 新建子 webview 并挂到主窗口。position/size 为相对窗口的逻辑像素。
+/// macOS：启用 HTML5 元素全屏（WKPreferences.elementFullscreenEnabled）。
+/// WKWebView 默认该开关关闭——页面 requestFullscreen/播放器全屏按钮静默
+/// 无反应（晨测五轮 #1，news.qq.com 取证）。wry 不暴露此配置，经
+/// with_webview 管线用 objc 补设；respondsToSelector 防老系统缺选择器。
+#[cfg(target_os = "macos")]
+fn enable_element_fullscreen(webview: &Webview<Wry>) {
+    let _ = webview.with_webview(move |platform| unsafe {
+        use objc::runtime::{BOOL, Object, YES};
+        use objc::{class, msg_send, sel, sel_impl};
+        let wk = platform.inner() as *mut Object;
+        if wk.is_null() {
+            return;
+        }
+        let config: *mut Object = msg_send![wk, configuration];
+        if config.is_null() {
+            return;
+        }
+        let prefs: *mut Object = msg_send![config, preferences];
+        if prefs.is_null() {
+            return;
+        }
+        let resp: BOOL =
+            msg_send![prefs, respondsToSelector: sel!(setElementFullscreenEnabled:)];
+        if resp == YES {
+            let _: () = msg_send![prefs, setElementFullscreenEnabled: YES];
+        }
+    });
+}
+
 #[tauri::command]
 pub fn browser_open(
     app: AppHandle,
@@ -225,6 +254,8 @@ pub fn browser_open(
             message: format!("创建子 webview 失败：{e}"),
         })?;
 
+    #[cfg(target_os = "macos")]
+    enable_element_fullscreen(&webview);
     registry().lock().unwrap().insert(
         tab_id.clone(),
         BrowserTabState {
