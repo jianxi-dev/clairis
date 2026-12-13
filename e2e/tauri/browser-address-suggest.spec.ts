@@ -126,3 +126,16 @@ test("地址显示：非聚焦隐藏 https://，聚焦恢复完整；公网 http
   await expect(address).toHaveValue("http://example.com/page");
   await expect(address).toHaveClass(/app-danger/);
 });
+
+test("裸词补全：输入域名前缀出幽灵文字（晨测反馈 #4）", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  const address = page.getByTestId("browser-address");
+  await address.click();
+  await address.fill("example.co");
+  await expect(page.getByTestId("browser-address-completion")).toBeVisible();
+  await address.press("Tab");
+  await expect(page.getByTestId("browser-address")).toHaveValue(
+    "https://example.com/b",
+  );
+});

@@ -247,9 +247,11 @@ pub fn browser_open(
 /// 流程根本不发起，decidePolicy 走正常 allow 路径。已知折衷：依赖
 /// window.open 返回 window 对象做 postMessage 的 OAuth 弹窗类流程会被破坏，
 /// 遇到再按站点处理（orca 同款思路同款折衷）。
-/// BR-16 策略化：页面层劫持后不再直接 location.href，改经注入桥
-/// 'linkroute' 上报，由 Rust 按策略分流（current-tab 延迟跳转 / new-tab
-/// emit 前端新开页签）；桥缺失时兜底回退 location.href（旧路径）。
+/// BR-16 策略化 + 晨测取证（双开缺陷）：页面级只劫持 window.open JS 调用；
+/// **target=_blank 锚点不再页面级拦截**——preventDefault 拦不住 WebKit 的
+/// popup 策略，页面级路由与 on_new_window 双通道齐发导致一击双开。锚点
+/// 统一走 on_new_window 单通道按策略分流；桥缺失时 window.open 兜底回退
+/// location.href（旧路径）。
 const LINK_ROUTING_JS: &str = r#"(function(){
   if (window.__biaoyueLinkRouting) return;
   window.__biaoyueLinkRouting = true;
@@ -268,15 +270,6 @@ const LINK_ROUTING_JS: &str = r#"(function(){
     }
     return origOpen.apply(this, arguments);
   };
-  document.addEventListener('click', function(e) {
-    var el = e.target;
-    while (el && el.tagName !== 'A') { el = el.parentElement; }
-    if (el && el.getAttribute('target') === '_blank' && el.href &&
-        el.href.indexOf('http') === 0) {
-      e.preventDefault();
-      route(el.href);
-    }
-  }, true);
 })();
 "#;
 
@@ -795,6 +788,19 @@ const FIND_JS: &str = r#"(function(){
   var ACTIVE = 'biaoyue-find-active';
   var state = { query: '', ranges: [], total: 0, current: -1 };
 
+  // ::highlight 样式必须在 guest 文档内定义——宿主 CSS 管不到子 webview
+  // （晨测取证：批四首版高亮不显示的根因）。颜色与宿主 token 同值硬编码。
+  function ensureStyle() {
+    if (document.getElementById('biaoyue-find-style')) return;
+    var st = document.createElement('style');
+    st.id = 'biaoyue-find-style';
+    st.textContent =
+      '::highlight(biaoyue-find){background-color:rgba(99,102,241,0.30);color:inherit}' +
+      '::highlight(biaoyue-find-active){background-color:#5c5fee;color:#ffffff}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+  ensureStyle();
+
   function post() {
     if (window.__biaoyueBridge) {
       window.__biaoyueBridge.post('find', {
@@ -875,25 +881,30 @@ const FIND_JS: &str = r#"(function(){
 
   window.__biaoyueFind = {
     run: function (action, arg) {
-      if (action === 'find') {
-        clearAll();
-        state.query = String(arg == null ? '' : arg);
-        if (state.query) {
-          state.ranges = collect(state.query);
-          state.total = state.ranges.length;
-        }
-        applyHighlights();
-      } else if (action === 'goto') {
-        var n = Number(arg) - 1;
-        if (state.total > 0 && n >= 0 && n < state.ranges.length && n !== state.current) {
-          state.current = n;
+      // try/finally：guest 侧异常也不吞结果回传（晨测取证纪律）。
+      try {
+        if (action === 'find') {
+          ensureStyle();
+          clearAll();
+          state.query = String(arg == null ? '' : arg);
+          if (state.query) {
+            state.ranges = collect(state.query);
+            state.total = state.ranges.length;
+          }
           applyHighlights();
-          scrollToRange(state.ranges[n]);
+        } else if (action === 'goto') {
+          var n = Number(arg) - 1;
+          if (state.total > 0 && n >= 0 && n < state.ranges.length && n !== state.current) {
+            state.current = n;
+            applyHighlights();
+            scrollToRange(state.ranges[n]);
+          }
+        } else if (action === 'clear') {
+          clearAll();
         }
-      } else if (action === 'clear') {
-        clearAll();
+      } finally {
+        post();
       }
-      post();
     }
   };
 })();

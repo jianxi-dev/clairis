@@ -38,8 +38,10 @@ import {
   navigateBrowser,
   onBridgeMessage,
   parseAddress,
+  restoreBrowserWebviews,
   searchUrl,
   showBrowser,
+  suppressBrowserWebviews,
   syncBounds,
   type BridgeMessage,
   type BrowserFindResult,
@@ -117,6 +119,15 @@ function BrowserFindBar({
     }, 200);
   };
 
+  const gotoMatch = (next: number) => {
+    if (total <= 0) return;
+    setCurrent(next);
+    void browserFind(tabId, "goto", String(next));
+  };
+  // 环形步进（1 起始）：dir=1 向后、-1 向前。
+  const step = (dir: number) =>
+    gotoMatch((((current - 1 + dir) % total) + total) % total + 1);
+
   const onFindKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -124,11 +135,7 @@ function BrowserFindBar({
       onClose();
     } else if (e.key === "Enter" && total > 0) {
       e.preventDefault();
-      // Enter 向后循环、Shift+Enter 向前（1 起始，环形）。
-      const dir = e.shiftKey ? -1 : 1;
-      const next = (((current - 1 + dir) % total) + total) % total + 1;
-      setCurrent(next);
-      void browserFind(tabId, "goto", String(next));
+      step(e.shiftKey ? -1 : 1);
     }
   };
 
@@ -147,6 +154,28 @@ function BrowserFindBar({
         placeholder="页内查找"
         className="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-[var(--app-text)]"
       />
+      <button
+        type="button"
+        data-testid="browser-find-prev"
+        title="上一个（Shift+Enter）"
+        aria-label="上一个匹配"
+        disabled={total <= 0}
+        onClick={() => step(-1)}
+        className="shrink-0 p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] disabled:opacity-40 disabled:pointer-events-none"
+      >
+        <Icon name="chevronUp" size={14} />
+      </button>
+      <button
+        type="button"
+        data-testid="browser-find-next"
+        title="下一个（Enter）"
+        aria-label="下一个匹配"
+        disabled={total <= 0}
+        onClick={() => step(1)}
+        className="shrink-0 p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] disabled:opacity-40 disabled:pointer-events-none"
+      >
+        <Icon name="chevronDown" size={14} />
+      </button>
       <span
         data-testid="browser-find-count"
         className="shrink-0 text-[12px] text-[var(--app-text-3)]"
@@ -179,6 +208,16 @@ interface StatePayload {
 interface ExternalPayload {
   tabId: string;
   url: string;
+}
+
+// BR-11 会话记忆：用户确认过的外部 host 本次会话直接放行，不再重复询问。
+const acceptedExternalHosts = new Set<string>();
+function externalHostOf(url: string): string {
+  try {
+    return new URL(url).host.toLowerCase();
+  } catch {
+    return url;
+  }
 }
 
 export default function BrowserView({ tabId, active }: BrowserViewProps) {
@@ -229,6 +268,13 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     void listen("browser://external", (event) => {
       const payload = event.payload as ExternalPayload;
       if (payload.tabId !== tabId) return;
+      // 已接受的 host：直接走系统打开，不再弹确认条。
+      if (acceptedExternalHosts.has(externalHostOf(payload.url))) {
+        void invoke("browser_open_external", { url: payload.url }).catch((e) =>
+          console.error("[browser] open external failed", e),
+        );
+        return;
+      }
       setExternalConfirm((current) =>
         current === payload.url ? current : payload.url,
       );
@@ -454,6 +500,9 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
 
   useEffect(() => {
     if (!contextMenu) return;
+    // BR-15：菜单渲染在主 webview DOM，会被浮在上层的原生子 webview 盖住
+    //（晨测取证「无菜单弹出」根因）——复用批三抑制机制（计数式，嵌套安全）。
+    suppressBrowserWebviews();
     const onOutside = (e: MouseEvent) => {
       const el = contextMenuRef.current;
       if (el && e.target instanceof Node && el.contains(e.target)) return;
@@ -467,6 +516,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     return () => {
       document.removeEventListener("mousedown", onOutside);
       document.removeEventListener("keydown", onEsc);
+      restoreBrowserWebviews();
     };
   }, [contextMenu]);
 
@@ -713,6 +763,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
             type="button"
             data-testid="browser-external-open"
             onClick={() => {
+              acceptedExternalHosts.add(externalHostOf(externalConfirm));
               void invoke("browser_open_external", { url: externalConfirm });
               setExternalConfirm(null);
             }}

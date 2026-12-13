@@ -183,3 +183,50 @@ test("清空输入下发 clear，计数复位", async ({ page }) => {
     .toEqual({ action: "clear", arg: null, tabId: expect.any(String) });
   await expect(page.getByTestId("browser-find-count")).toHaveText("0/0");
 });
+
+test("查找条上一个/下一个按钮（晨测反馈 #2）", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  const tabId = await page.evaluate(() =>
+    (window as unknown as {
+      __biaoyue_store__: { getState: () => { activeTabId: string } };
+    }).__biaoyue_store__.getState().activeTabId,
+  );
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+f" : "Control+f");
+  await page.getByTestId("browser-find-input").fill("例");
+  await page.evaluate(([id]) => {
+    (
+      window as unknown as {
+        __mock_emit__: (event: string, payload: unknown) => void;
+      }
+    ).__mock_emit__("browser://bridge", {
+      tabId: id,
+      type: "find",
+      payload: { action: "result", total: 3, current: 1 },
+    });
+  }, [tabId]);
+  await expect(page.getByTestId("browser-find-count")).toHaveText("1/3");
+  // 「下一个」按钮：+1
+  await page.getByTestId("browser-find-next").click();
+  await expect(page.getByTestId("browser-find-count")).toHaveText("2/3");
+  await expect
+    .poll(async () => {
+      const found = (await calls(page)).filter((c) => c.cmd === "browser_find");
+      return found[found.length - 1]?.args;
+    })
+    .toEqual({ action: "goto", arg: "2", tabId: expect.any(String) });
+  // 「上一个」按钮：-1
+  await page.evaluate(([id]) => {
+    (
+      window as unknown as {
+        __mock_emit__: (event: string, payload: unknown) => void;
+      }
+    ).__mock_emit__("browser://bridge", {
+      tabId: id,
+      type: "find",
+      payload: { action: "result", total: 3, current: 2 },
+    });
+  }, [tabId]);
+  await page.getByTestId("browser-find-prev").click();
+  await expect(page.getByTestId("browser-find-count")).toHaveText("1/3");
+});

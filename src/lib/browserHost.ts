@@ -176,8 +176,10 @@ export async function browserFind(
 }
 
 /**
- * 地址栏行内补全（BR-17，纯函数）：取全局历史中第一个以输入为大小写不敏感
- * 前缀的 URL 作候选；输入与候选全等（补全长 = 0）或无匹配时返回 null。
+ * 地址栏行内补全（BR-17，纯函数）：取全局历史中第一个匹配输入的 URL 作候选。
+ * 两类匹配：① 含 scheme 或点的输入 → 完整 URL 前缀匹配；② 裸词（无 scheme
+ * 无点，如 `git`）→ host 前缀匹配（补全到完整 URL）。输入与候选全等（补全
+ * 长 = 0）或无匹配时返回 null。
  */
 export function inlineCompletion(
   input: string,
@@ -185,13 +187,21 @@ export function inlineCompletion(
 ): string | null {
   const needle = input.trim().toLowerCase();
   if (!needle) return null;
+  const looksUrl = /^[a-z][a-z0-9+.-]*:\/\//.test(needle) || needle.includes(".");
+  // 两轮匹配：① URL 前缀（含 scheme/点的输入）；② 无命中再按 host 前缀
+  // 回落——覆盖部分域名（如 `example.co`）与裸词（如 `git`）。
+  let hostMatch: string | null = null;
   for (const entry of entries) {
     const url = entry.url.toLowerCase();
+    const bare = url.replace(/^https?:\/\//, "");
     if (url.startsWith(needle) && url !== needle) {
       return entry.url;
     }
+    if (!hostMatch && bare.startsWith(needle) && bare !== needle) {
+      hostMatch = entry.url;
+    }
   }
-  return null;
+  return hostMatch;
 }
 
 /** URL 归一化（切页签比对用）：去尾部斜杠、小写、去前导空白。 */

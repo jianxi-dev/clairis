@@ -254,3 +254,43 @@ test("下载完成事件 → 应用提示（BR-13）", async ({ page }) => {
   await expect(page.getByTestId("app-notice")).toContainText("下载完成");
   await expect(page.getByTestId("app-notice")).toContainText("setup.zip");
 });
+
+test("外部 scheme 会话记忆：确认过一次后同 host 直接放行（晨测反馈 #1）", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  const tabId = await page.evaluate(() =>
+    (window as unknown as {
+      __biaoyue_store__: { getState: () => { activeTabId: string } };
+    }).__biaoyue_store__.getState().activeTabId,
+  );
+  // 新签挂载自动聚焦地址栏，建议层（切换到已开页签行）会盖住确认条——先失焦。
+  await page.getByTestId("browser-address").blur();
+  const emitExternal = (url: string) =>
+    page.evaluate(([id, u]) => {
+      (
+        window as unknown as {
+          __mock_emit__: (event: string, payload: unknown) => void;
+        }
+      ).__mock_emit__("browser://external", { tabId: id, url: u });
+    }, [tabId, url]);
+
+  // 第一次：弹确认条，点「打开」记录 host
+  await emitExternal("mailto:someone@example.com");
+  await expect(page.getByTestId("browser-external-confirm")).toBeVisible();
+  await page.getByTestId("browser-external-open").click();
+  await expect(page.getByTestId("browser-external-confirm")).not.toBeVisible();
+  const first = (await calls(page)).filter(
+    (c) => c.cmd === "browser_open_external",
+  ).length;
+  expect(first).toBe(1);
+
+  // 第二次同 host：不再弹确认条，直接放行
+  await emitExternal("mailto:other@example.com");
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId("browser-external-confirm")).toHaveCount(0);
+  await expect
+    .poll(async () =>
+      (await calls(page)).filter((c) => c.cmd === "browser_open_external").length,
+    )
+    .toBe(2);
+});

@@ -9,8 +9,8 @@
           "id": "A-1.1",
           "claim": "策略②新页签打开",
           "kind": "state-machine",
-          "assert": "策略 new-tab 下 window.open/target=_blank 触发后页签数 +1 且新页签 URL = 目标 URL，原页签 URL 不变",
-          "source": "决策#D1（探索稿批五：策略②为默认）"
+          "assert": "策略 new-tab 下 window.open/target=_blank 触发后页签数恰好 +1（不双开）且新页签 URL = 目标 URL，原页签 URL 不变",
+          "source": "决策#D1（单通道化修订，2026-12-13 晨测）"
         },
         {
           "id": "A-1.2",
@@ -43,8 +43,8 @@
           "id": "A-2.1",
           "claim": "行内补全显示",
           "kind": "exact",
-          "assert": "输入为某历史 URL 前缀时幽灵文字显示候选后缀；输入与候选全等时后缀长度 = 0（不显示）",
-          "source": "决策#D2（inlineCompletion 纯函数）"
+          "assert": "输入为某历史 URL 前缀（或裸词命中 host 前缀）时幽灵文字显示候选后缀；输入与候选全等时后缀长度 = 0（不显示）",
+          "source": "决策#D2（inlineCompletion 纯函数，2026-12-13 裸词修订）"
         },
         {
           "id": "A-2.2",

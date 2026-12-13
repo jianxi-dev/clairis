@@ -5,7 +5,7 @@
 ## D1 link routing 策略化（BR-16）
 
 - **config 字段**：`browserLinkRouting.policy: "current-tab" | "new-tab"`，默认 `"new-tab"`。缺省/非法回落默认（validate_config）。
-- **双通道**：
+- **双通道（2026-12-13 晨测修订：单通道化）**：晨测发现 target=_blank 点击的页面级路由与 on_new_window 原生 popup 齐发导致一击双开（preventDefault 拦不住 WebKit popup 策略）——页面级只劫持 window.open JS 调用，**target=_blank 锚点统一走 on_new_window 单通道**按策略分流。原双通道描述：
   - guest 侧（页面级）：LINK_ROUTING_JS 改造——拦截 window.open 与 target=_blank 点击后**不再直接 location.href**，改为 `__biaoyueBridge.post('linkroute', { url })`；Rust on_navigation 消费 'linkroute'：策略 current-tab → eval 当前页导航（沿用 on_new_window 的延迟跳转经验）；策略 new-tab → emit `browser://linkroute` 给前端 → 前端 `newBrowserTab(url)`。
   - 原生 popup：on_new_window 分流同策略——current-tab 保持现有延迟跳转；new-tab 直接 emit 同事件新开页签（about:/blob: 纯 Deny 语义不变）。
 - **环防护**：策略②新页签打开后新页签同样装注入脚本——链接自身 target=_blank 再点会再开新页签，符合浏览器直觉，无环。
@@ -13,7 +13,7 @@
 
 ## D2 地址栏输入建议（BR-17 前半）
 
-- **行内补全**：纯函数 `inlineCompletion(input, history)`——取全局历史中第一个以输入为**前缀**（大小写不敏感）的 URL 作为候选；候选与输入相同（全等）则无补全。幽灵文字用绝对定位 span 叠加在 input 后渲染（透明文字仅外露后缀）；Tab 选中候选回填。历史数据沿用地址栏聚焦时已拉的 BR-8 列表（不新增 IPC）。
+- **行内补全**：纯函数 `inlineCompletion(input, history)`——两类匹配：① 含 scheme/点的输入 → 完整 URL 前缀匹配；② 裸词（无 scheme 无点，晨测反馈「只输域名无法补全」）→ host 前缀匹配补全到完整 URL。候选与输入相同（全等）则无补全。幽灵文字用绝对定位 span 叠加在 input 后渲染（透明文字仅外露后缀）；Tab 选中候选回填。历史数据沿用地址栏聚焦时已拉的 BR-8 列表（不新增 IPC）。
 - **已开页签提示**：纯函数 `matchingOpenTab(input, tabs)`——输入归一化（去尾部斜杠、小写 host）后与已开 browser 页签 URL 比对全等；命中时建议区首行渲染「切换到已开页签：<标题>」，选中走 `focusTab(tabId)` 既有动作，不新建页签、不导航。
 - 两类建议共存：切页签行优先于默认动作行（行 0 语义不变：Enter 默认动作）。
 

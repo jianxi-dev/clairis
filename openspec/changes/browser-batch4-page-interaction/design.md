@@ -19,9 +19,11 @@
 - **guest 侧高亮**（2026-12-13 修订：mark.js 包裹 → **CSS Custom Highlight API**）：TreeWalker 扫文本节点建 Range，`CSS.highlights` 注册 `biaoyue-find`（批量层）与 `biaoyue-find-active`（当前项层）。**零 DOM 变更**——「不修改页面内容语义」从 unwrap 恢复降级为构造性满足，消除包裹/拆分文本节点的 stale 引用问题；WKWebView Safari 17.2+ 支持（真机确认项），不支持 API 的引擎只计数无高亮。原 mark.js 方案降为备选记录。
 - **虚拟化**：批量层上限 **500 个 Range**（匹配数 >500 时超出部分只计数不渲染）；当前项走 active 层**恒渲染**，跳转在全部匹配上可用（含 >500 区间）。
 - **滚动**：当前项 Range 出视口时经 startContainer 父元素 `scrollIntoView({block:'center'})`（容器级滚动，长段落内精确滚动真机打磨）。
+- **跳转按钮（2026-12-13 晨测反馈）**：查找条增「上一个/下一个」按钮（chevronUp/Down，无匹配置灰），与 Enter/Shift+Enter 同一 goto 通道。
 - **回传**：计数/当前位置经桥 `find` 类型回传（`{total, current}`），查找条显示「当前/总数」。
 - **跳转**：Enter/Shift+Enter → 桥下发 `{action:'goto', index}` → guest scrollTo + active 高亮样式。
 - **清除**：Esc/关闭 → `{action:'clear'}` → `CSS.highlights.delete` 两层注册；页面语义不动（API 本身零 DOM 变更）。
+- **样式注入（2026-12-13 晨测修订）**：`::highlight()` 规则必须在 guest 文档内定义——宿主 CSS 管不到子 webview（晨测「高亮不显示」根因）；FIND_JS 注入 `<style id="biaoyue-find-style">`（颜色与宿主 token 同值硬编码）。`run()` 改 try/finally 保证结果回传。
 - iframe 内匹配本批不支持（跨源 iframe 注入桥脚本不达——WKWebView initialization_script 默认主 frame；记 Out of Scope 真机说明）。
 
 ## D3 右键菜单（BR-15）

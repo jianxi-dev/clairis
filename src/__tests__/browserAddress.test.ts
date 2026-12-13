@@ -26,6 +26,12 @@ describe("inlineCompletion", () => {
       "https://example.com/docs",
     );
   });
+  it("裸词按 host 前缀匹配（晨测反馈 #4）", () => {
+    expect(inlineCompletion("git", history)).toBe("https://github.com/aaa/bbb");
+    expect(inlineCompletion("EXAMPLE", history)).toBe("https://example.com/docs");
+    // host 全等也补全到完整 URL（URL 前缀全等仍不补全）
+    expect(inlineCompletion("example.com", history)).toBe("https://example.com/docs");
+  });
   it("全等（补全长 0）与无匹配返回 null；空输入返回 null", () => {
     expect(inlineCompletion("https://github.com/aaa/bbb", history)).toBeNull();
     expect(inlineCompletion("不存在的前缀xyz", history)).toBeNull();
