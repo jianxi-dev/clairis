@@ -134,6 +134,7 @@ function App() {
   // 多 pane 的 BrowserView 各挂监听会重复建签）。
   useEffect(() => {
     if (!isTauriEnv()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen("browser://linkroute", (event) => {
       const payload = event.payload as { tabId?: string; url?: string };
@@ -141,9 +142,18 @@ function App() {
         useStore.getState().newBrowserTab(payload.url);
       }
     }).then((fn) => {
+      // StrictMode 双挂载：清理先于 resolve 时迟到反注册，防监听器泄漏
+      //（晨测五轮：泄漏监听使 linkroute 建签两次）。
+      if (disposed) {
+        fn();
+        return;
+      }
       unlisten = fn;
     });
-    return () => unlisten?.();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
   const theme = useEditorStore((s) => s.config.theme ?? "system");
   const paneMode = useEditorStore((s) => s.config.paneMode ?? "standard");

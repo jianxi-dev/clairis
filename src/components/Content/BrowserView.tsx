@@ -233,6 +233,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   // 回灌 browser://state 事件 → store + 地址栏。
   useEffect(() => {
     if (!isTauriEnv()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen("browser://state", (event) => {
       const payload = event.payload as StatePayload;
@@ -246,9 +247,18 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       });
       if (payload.url) setAddress(payload.url);
     }).then((fn) => {
+      // StrictMode 双挂载：清理先于 resolve 时迟到反注册，防监听器泄漏
+      //（晨测五轮：泄漏监听曾使 linkroute 建签两次）。
+      if (disposed) {
+        fn();
+        return;
+      }
       unlisten = fn;
     });
-    return () => unlisten?.();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, [tabId, updateBrowserState]);
 
   // 外部 scheme 确认（BR-11）：Rust 取消导航并广播，本页签弹出确认条；
@@ -256,6 +266,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const [externalConfirm, setExternalConfirm] = useState<string | null>(null);
   useEffect(() => {
     if (!isTauriEnv()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen("browser://external", (event) => {
       const payload = event.payload as ExternalPayload;
@@ -271,9 +282,18 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         current === payload.url ? current : payload.url,
       );
     }).then((fn) => {
+      // StrictMode 双挂载：清理先于 resolve 时迟到反注册，防监听器泄漏
+      //（晨测五轮：泄漏监听曾使 linkroute 建签两次）。
+      if (disposed) {
+        fn();
+        return;
+      }
       unlisten = fn;
     });
-    return () => unlisten?.();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, [tabId]);
 
   // guest ⌘F（BR-14 晨测三轮）：焦点在原生子 webview 内时主界面收不到按键，
@@ -292,6 +312,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   // 消费方（页内查找/右键菜单）经 onBridgeMessage 订阅，未消费类型静默忽略。
   useEffect(() => {
     if (!isTauriEnv()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen("browser://bridge", (event) => {
       const payload = event.payload as BridgeMessage;
@@ -307,9 +328,18 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       }
       dispatchBridgeMessage(payload);
     }).then((fn) => {
+      // StrictMode 双挂载：清理先于 resolve 时迟到反注册，防监听器泄漏
+      //（晨测五轮：泄漏监听曾使 linkroute 建签两次）。
+      if (disposed) {
+        fn();
+        return;
+      }
       unlisten = fn;
     });
-    return () => unlisten?.();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, [tabId]);
 
   // 计算占位区 bounds；rAF 节流避免分屏拖动时逐事件打满 IPC。
