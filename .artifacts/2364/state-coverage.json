@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "closed-caret-right-of-icon",
+      "screenshot": ".artifacts/2364/01-closed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-13T11:54:59Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "open-caret-flips-up",
+      "screenshot": ".artifacts/2364/02-open.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-13T11:54:59Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "closed-near-bottom",
+      "screenshot": ".artifacts/2364/03-closed-near-bottom.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-13T11:54:59Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "open-flipped-above",
+      "screenshot": ".artifacts/2364/04-open-flipped-above.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-13T11:54:59Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

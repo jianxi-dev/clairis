@@ -140,6 +140,30 @@ test("三角在图标右缘、中线对齐图标中线；开合切换 ▼/▲", 
   await expect(capsule).toBeVisible({ timeout: 3000 });
   const btn = capsule.locator('.capsule-btn[data-action="align"]');
 
+  // 三角由 JS 按图标矩形写入内联 left/top。产品侧首帧同步定位，但根节点此刻
+  // 可能尚未布局（读到 0 矩形 → 退化值），rAF 会纠正；等连续两帧几何一致再量，
+  // 避免读到纠正前的过渡值（#2364 的 5px 抖动）。
+  await page.waitForFunction(() => {
+    const btn = document.querySelector(
+      '.capsule-btn[data-action="align"]',
+    ) as HTMLElement | null;
+    const ico = document.querySelector(
+      '.capsule-btn[data-action="align"] .capsule-btn-icon',
+    ) as HTMLElement | null;
+    const caret = document.querySelector(
+      '.capsule-btn[data-action="align"] .capsule-caret',
+    ) as HTMLElement | null;
+    if (!btn || !ico || !caret) return false;
+    const cr = caret.getBoundingClientRect();
+    const ir = ico.getBoundingClientRect();
+    const w = (window as unknown as Record<string, number>).__caretProbe ?? 0;
+    const key = `${cr.right.toFixed(2)}|${(cr.top + cr.height / 2).toFixed(2)}|${ir.right.toFixed(2)}|${(ir.top + ir.height / 2).toFixed(2)}`;
+    const prev = (window as unknown as Record<string, string>).__caretPrev;
+    (window as unknown as Record<string, string>).__caretPrev = key;
+    (window as unknown as Record<string, number>).__caretProbe = prev === key ? w + 1 : 1;
+    return prev === key && w + 1 >= 2;
+  });
+
   const closed = await page.evaluate(() => {
     const b = (
       document.querySelector(
@@ -180,10 +204,37 @@ test("三角在图标右缘、中线对齐图标中线；开合切换 ▼/▲", 
   const panel = page.locator('[data-testid="capsule-align-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
   await page.waitForFunction(() => {
-    const el = document.querySelector(
+    const p = document.querySelector(
       '[data-testid="capsule-align-panel"]',
     ) as HTMLElement | null;
-    return !!el && el.style.left !== "" && el.style.top !== "";
+    const c = document.querySelector(
+      '.capsule-btn[data-action="align"] .capsule-caret',
+    ) as HTMLElement | null;
+    return (
+      !!p &&
+      p.style.left !== "" &&
+      p.style.top !== "" &&
+      !!c &&
+      c.style.left !== "" &&
+      c.style.top !== ""
+    );
+  });
+  await page.waitForFunction(() => {
+    const ico = document.querySelector(
+      '.capsule-btn[data-action="align"] .capsule-btn-icon',
+    ) as HTMLElement | null;
+    const caret = document.querySelector(
+      '.capsule-btn[data-action="align"] .capsule-caret',
+    ) as HTMLElement | null;
+    if (!ico || !caret) return false;
+    const cr = caret.getBoundingClientRect();
+    const ir = ico.getBoundingClientRect();
+    const w = (window as unknown as Record<string, number>).__caretProbe2 ?? 0;
+    const key = `${cr.right.toFixed(2)}|${(cr.top + cr.height / 2).toFixed(2)}|${ir.right.toFixed(2)}|${(ir.top + ir.height / 2).toFixed(2)}`;
+    const prev = (window as unknown as Record<string, string>).__caretPrev2;
+    (window as unknown as Record<string, string>).__caretPrev2 = key;
+    (window as unknown as Record<string, number>).__caretProbe2 = prev === key ? w + 1 : 1;
+    return prev === key && w + 1 >= 2;
   });
   const open = await page.evaluate(() => {
     const ico = (
