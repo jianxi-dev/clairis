@@ -126,7 +126,7 @@ test("点属性面板空白（非控件）工具条消失且正文不聚焦", as
   await expect(page.locator(CAPSULE)).toHaveCount(0);
 });
 
-test("二级菜单三角与父图标水平居中（≤2px）；面板与按钮垂直居中", async ({
+test("二级菜单三角在图标右缘、面板在按钮下方居中（#2364）", async ({
   page,
 }) => {
   await boot(page);
@@ -135,10 +135,15 @@ test("二级菜单三角与父图标水平居中（≤2px）；面板与按钮�
   await expect(capsule).toBeVisible({ timeout: 3000 });
   const btn = capsule.locator('.capsule-btn[data-action="align"]');
   await btn.hover();
-  await page.waitForTimeout(300);
   const panel = page.locator('[data-testid="capsule-align-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
-  await record(page, "triangle-centered");
+  await page.waitForFunction(() => {
+    const el = document.querySelector(
+      '[data-testid="capsule-align-panel"]',
+    ) as HTMLElement | null;
+    return !!el && el.style.left !== "" && el.style.top !== "";
+  });
+  await record(page, "triangle-right-edge");
 
   const m = await page.evaluate(() => {
     const b = (
@@ -146,33 +151,34 @@ test("二级菜单三角与父图标水平居中（≤2px）；面板与按钮�
         '.capsule-btn[data-action="align"]',
       ) as HTMLElement
     ).getBoundingClientRect();
-    const svg = (
+    const ico = (
       document.querySelector(
-        '.capsule-btn[data-action="align"] svg',
+        '.capsule-btn[data-action="align"] .capsule-btn-icon',
       ) as HTMLElement
     ).getBoundingClientRect();
-    const cs = getComputedStyle(
+    const caret = (
       document.querySelector(
-        '.capsule-btn[data-action="align"]',
-      ) as HTMLElement,
-      "::after",
-    );
-    const w = parseFloat(cs.width);
-    const left = parseFloat(cs.left);
-    const triangleC = b.left + left + w / 2;
+        '.capsule-btn[data-action="align"] .capsule-caret',
+      ) as HTMLElement
+    ).getBoundingClientRect();
     const p = (
       document.querySelector(
         '[data-testid="capsule-align-panel"]',
       ) as HTMLElement
     ).getBoundingClientRect();
     return {
-      diffIcon: Math.abs(triangleC - (svg.left + svg.width / 2)),
-      diffBtn: Math.abs(triangleC - (b.left + b.width / 2)),
-      panelVC: p.top + p.height / 2,
-      btnVC: b.top + b.height / 2,
+      caretRight: caret.right,
+      iconRight: ico.right,
+      caretCY: caret.top + caret.height / 2,
+      iconCY: ico.top + ico.height / 2,
+      panelC: p.left + p.width / 2,
+      btnC: b.left + b.width / 2,
+      panelTop: p.top,
+      btnBottom: b.bottom,
     };
   });
-  expect(m.diffIcon).toBeLessThanOrEqual(2);
-  expect(m.diffBtn).toBeLessThanOrEqual(2);
-  expect(Math.abs(m.panelVC - m.btnVC)).toBeLessThanOrEqual(2);
+  expect(Math.abs(m.caretRight - m.iconRight)).toBeLessThanOrEqual(3);
+  expect(Math.abs(m.caretCY - m.iconCY)).toBeLessThanOrEqual(1);
+  expect(Math.abs(m.panelC - m.btnC)).toBeLessThanOrEqual(1);
+  expect(m.panelTop).toBeGreaterThanOrEqual(m.btnBottom);
 });

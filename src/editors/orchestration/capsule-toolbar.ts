@@ -159,6 +159,14 @@ function colorGlyphEl(
   return wrap;
 }
 
+/** 二级面板小三角（#2364）：竖向 caret，贴图标右缘、中线对齐图标中线。 */
+function caretEl(): HTMLElement {
+  const el = document.createElement("span");
+  el.className = "capsule-caret";
+  el.setAttribute("aria-hidden", "true");
+  return el;
+}
+
 /** 色类 → 实色（与 `color-palette.ts` 色板同源，用于字形取色）。 */
 
 export function createCapsuleToolbar(
@@ -191,34 +199,48 @@ export function createCapsuleToolbar(
   } | null = null;
 
   const closePanel = () => {
+    openPanel?.btn.classList.remove("is-panel-open");
     openPanel?.el.remove();
     openPanel = null;
     root.classList.remove("is-palette");
     if (activePanelCloser === closePanel) activePanelCloser = null;
   };
 
-  /** 面板锚定：按钮矩形相对胶囊根，夹在视口内（面板垂直中心 = 按钮中心）。 */
+  // 面板位置（#2364）：顶边 = 按钮下缘 + 4px；左边 = 按钮中心 - 面板半宽。
+  // 下方放不下且上方放得下时，底边 = 按钮上缘 - 4px。左右溢出视口时平移夹住。
   const placePanel = (panel: HTMLElement, btn: HTMLButtonElement): void => {
     const rootRect = root.getBoundingClientRect();
     const btnRect = btn.getBoundingClientRect();
     const width = panel.offsetWidth || 0;
     const height = panel.offsetHeight || 0;
-    let left = btnRect.left - rootRect.left;
-    // 垂直居中（#2364）：面板中心 = 按钮中心。面板比按钮高时居中会越出按钮上下
-    // 缘，此时贴按钮下缘 / 上缘展开，避免盖住相邻行。
-    let top = btnRect.top + btnRect.height / 2 - height / 2 - rootRect.top;
-    if (
-      top + height > window.innerHeight - GAP &&
-      btnRect.top - rootRect.top - height - GAP > 0
-    ) {
-      top = btnRect.top - rootRect.top - height - 4;
-    }
+    let left = btnRect.left - rootRect.left + btnRect.width / 2 - width / 2;
     left = Math.min(
       Math.max(left, GAP - rootRect.left),
       window.innerWidth - width - GAP - rootRect.left,
     );
+    const belowTop = btnRect.bottom - rootRect.top + 4;
+    let top = belowTop;
+    if (btnRect.bottom + 4 + height > window.innerHeight - GAP) {
+      const aboveTop = btnRect.top - rootRect.top - height - 4;
+      if (btnRect.top - height - 4 > GAP) top = aboveTop;
+    }
     panel.style.left = `${left}px`;
     panel.style.top = `${top}px`;
+  };
+
+  // 三角位置（#2364）：右缘 = 图标右缘 + 1px，顶边 = 图标中线 - 三角半高。
+  const placeCaret = (btn: HTMLButtonElement): void => {
+    const icon = btn.querySelector<HTMLElement>(".capsule-btn-icon");
+    const caret = btn.querySelector<HTMLElement>(".capsule-caret");
+    if (!icon || !caret) return;
+    const iconRect = icon.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const width = caret.offsetWidth || 0;
+    const height = caret.offsetHeight || 0;
+    const left = iconRect.right - btnRect.left + 1 - width;
+    const top = iconRect.top + iconRect.height / 2 - btnRect.top - height / 2;
+    caret.style.left = `${left}px`;
+    caret.style.top = `${top}px`;
   };
 
   const openPanelOf = (
@@ -239,9 +261,23 @@ export function createCapsuleToolbar(
     openPanel = { kind, el: panel, btn };
     activePanelCloser = closePanel;
     root.classList.add("is-palette");
+    btn.classList.add("is-panel-open");
     requestAnimationFrame(() => {
-      if (openPanel?.el === panel) placePanel(panel, btn);
+      if (openPanel?.el === panel) {
+        placePanel(panel, btn);
+        placeCaret(btn);
+      }
     });
+  };
+
+  const iconElOf = (item: CapsuleItem): HTMLElement => {
+    if (item.id === "capsule-font") {
+      return colorGlyphEl(palette.current?.() ?? {}, palette);
+    }
+    const name = item.dynamicIcon ? item.dynamicIcon() : item.icon;
+    const wrap = node("span", "capsule-btn-icon");
+    wrap.innerHTML = iconSvg(name, 16);
+    return wrap;
   };
 
   const buttonOf = (item: CapsuleItem): HTMLButtonElement => {
@@ -251,19 +287,16 @@ export function createCapsuleToolbar(
     btn.title = item.label;
     btn.setAttribute("aria-label", item.label);
     if (item.active) btn.classList.add("is-active");
-    if (item.id === "capsule-font") {
-      btn.appendChild(colorGlyphEl(palette.current?.() ?? {}, palette));
-    } else {
-      const name = item.dynamicIcon ? item.dynamicIcon() : item.icon;
-      btn.innerHTML = iconSvg(name, 16);
-    }
+    const hasPanel = openFnFor(item.id) !== null;
+    if (hasPanel) btn.classList.add("has-panel");
+    btn.appendChild(iconElOf(item));
+    if (hasPanel) btn.appendChild(caretEl());
     btn.addEventListener("pointerdown", (e) => e.preventDefault());
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       item.run();
     });
-    if (openFnFor(item.id)) btn.classList.add("has-panel");
     return btn;
   };
 
@@ -278,6 +311,13 @@ export function createCapsuleToolbar(
       if (item.row === "bottom") bottomRow.appendChild(buttonOf(item));
       else topRow.appendChild(buttonOf(item));
     }
+    requestAnimationFrame(() => {
+      for (const btn of root.querySelectorAll<HTMLButtonElement>(
+        ".capsule-btn.has-panel",
+      )) {
+        placeCaret(btn);
+      }
+    });
   };
 
   const paintPalette = () => {

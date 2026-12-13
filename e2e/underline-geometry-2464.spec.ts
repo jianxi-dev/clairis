@@ -28,11 +28,19 @@ async function boot(page: Page): Promise<void> {
   });
 }
 
+let docSeq = 0;
+
 async function openDoc(page: Page, markdown: string): Promise<void> {
-  await page.evaluate((md) => {
-    window.__biaoyue_openFile__("/tmp/u2464.md", md, "u2464.md");
-    window.__biaoyue_store__.getState().setEditorMode("edit");
-  }, markdown);
+  // 唯一路径：同路径重开不触发工具条销毁，旧面板会残留挡住点击（#2364 后面板
+  // 水平居中于按钮，覆盖范围比垂直居中时更宽）。
+  const path = `/tmp/u2464-${docSeq++}.md`;
+  await page.evaluate(
+    ([md, p]) => {
+      window.__biaoyue_openFile__(p, md, p.split("/").pop()!);
+      window.__biaoyue_store__.getState().setEditorMode("edit");
+    },
+    [markdown, path],
+  );
   await page.waitForTimeout(350);
 }
 

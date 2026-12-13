@@ -94,7 +94,7 @@ test("块菜单二级面板与触发行垂直居中；chevron 与图标水平居
   expect(Math.abs(m.chevC - m.icoC)).toBeLessThanOrEqual(2);
 });
 
-test("胶囊二级面板与按钮垂直居中", async ({ page }) => {
+test("胶囊二级面板在按钮下方且水平中心 = 按钮中心", async ({ page }) => {
   await boot(page, "# 标题\n\n正文。", "capsule");
   await page.locator(".cm-line").nth(1).click({ clickCount: 3 });
   const capsule = page.locator('[data-testid="selection-capsule"]');
@@ -103,6 +103,12 @@ test("胶囊二级面板与按钮垂直居中", async ({ page }) => {
   await btn.hover();
   const panel = page.locator('[data-testid="capsule-align-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector(
+      '[data-testid="capsule-align-panel"]',
+    ) as HTMLElement | null;
+    return !!el && el.style.left !== "" && el.style.top !== "";
+  });
   const m = await page.evaluate(() => {
     const b = (
       document.querySelector(
@@ -114,7 +120,155 @@ test("胶囊二级面板与按钮垂直居中", async ({ page }) => {
         '[data-testid="capsule-align-panel"]',
       ) as HTMLElement
     ).getBoundingClientRect();
-    return { bC: b.top + b.height / 2, pC: p.top + p.height / 2 };
+    return {
+      bC: b.left + b.width / 2,
+      pC: p.left + p.width / 2,
+      bBottom: b.bottom,
+      pTop: p.top,
+    };
   });
-  expect(Math.abs(m.pC - m.bC)).toBeLessThanOrEqual(2);
+  expect(Math.abs(m.pC - m.bC)).toBeLessThanOrEqual(1);
+  expect(m.pTop).toBeGreaterThanOrEqual(m.bBottom);
+});
+
+test("三角在图标右缘、中线对齐图标中线；开合切换 ▼/▲", async ({
+  page,
+}) => {
+  await boot(page, "# 标题\n\n正文。", "capsule");
+  await page.locator(".cm-line").nth(1).click({ clickCount: 3 });
+  const capsule = page.locator('[data-testid="selection-capsule"]');
+  await expect(capsule).toBeVisible({ timeout: 3000 });
+  const btn = capsule.locator('.capsule-btn[data-action="align"]');
+
+  const closed = await page.evaluate(() => {
+    const b = (
+      document.querySelector(
+        '.capsule-btn[data-action="align"]',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    const ico = (
+      document.querySelector(
+        '.capsule-btn[data-action="align"] .capsule-btn-icon',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    const caret = (
+      document.querySelector(
+        '.capsule-btn[data-action="align"] .capsule-caret',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    const cs = getComputedStyle(
+      document.querySelector(
+        '.capsule-btn[data-action="align"] .capsule-caret',
+      ) as HTMLElement,
+    );
+    return {
+      caretRight: caret.right,
+      iconRight: ico.right,
+      caretCY: caret.top + caret.height / 2,
+      iconCY: ico.top + ico.height / 2,
+      borderBottom: cs.borderBottomWidth,
+      borderTop: cs.borderTopWidth,
+      btnLeft: b.left,
+    };
+  });
+  expect(Math.abs(closed.caretRight - closed.iconRight)).toBeLessThanOrEqual(3);
+  expect(Math.abs(closed.caretCY - closed.iconCY)).toBeLessThanOrEqual(1);
+  expect(parseFloat(closed.borderBottom)).toBeGreaterThan(0);
+  expect(parseFloat(closed.borderTop)).toBe(0);
+
+  await btn.hover();
+  const panel = page.locator('[data-testid="capsule-align-panel"]');
+  await expect(panel).toBeVisible({ timeout: 3000 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector(
+      '[data-testid="capsule-align-panel"]',
+    ) as HTMLElement | null;
+    return !!el && el.style.left !== "" && el.style.top !== "";
+  });
+  const open = await page.evaluate(() => {
+    const ico = (
+      document.querySelector(
+        '.capsule-btn[data-action="align"] .capsule-btn-icon',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    const caret = (
+      document.querySelector(
+        '.capsule-btn[data-action="align"] .capsule-caret',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    const cs = getComputedStyle(
+      document.querySelector(
+        '.capsule-btn[data-action="align"] .capsule-caret',
+      ) as HTMLElement,
+    );
+    return {
+      caretRight: caret.right,
+      iconRight: ico.right,
+      caretCY: caret.top + caret.height / 2,
+      iconCY: ico.top + ico.height / 2,
+      borderBottom: cs.borderBottomWidth,
+      borderTop: cs.borderTopWidth,
+    };
+  });
+  expect(Math.abs(open.caretRight - open.iconRight)).toBeLessThanOrEqual(3);
+  expect(Math.abs(open.caretCY - open.iconCY)).toBeLessThanOrEqual(1);
+  expect(parseFloat(open.borderTop)).toBeGreaterThan(0);
+  expect(parseFloat(open.borderBottom)).toBe(0);
+});
+
+test("近底部触发时面板翻到按钮上方，三角仍在图标", async ({ page }) => {
+  const longDoc = [
+    "# 标题",
+    "",
+    ...Array.from({ length: 80 }, (_, i) => `第 ${i} 行正文`),
+    "",
+  ].join("\n");
+  await boot(page, longDoc, "capsule");
+  await page.locator(".cm-line").nth(78).click({ clickCount: 3 });
+  const capsule = page.locator('[data-testid="selection-capsule"]');
+  await expect(capsule).toBeVisible({ timeout: 3000 });
+  const btn = capsule.locator('.capsule-btn[data-action="align"]');
+  await btn.hover();
+  const panel = page.locator('[data-testid="capsule-align-panel"]');
+  await expect(panel).toBeVisible({ timeout: 3000 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector(
+      '[data-testid="capsule-align-panel"]',
+    ) as HTMLElement | null;
+    return !!el && el.style.left !== "" && el.style.top !== "";
+  });
+  const m = await page.evaluate(() => {
+    const b = (
+      document.querySelector(
+        '.capsule-btn[data-action="align"]',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    const p = (
+      document.querySelector(
+        '[data-testid="capsule-align-panel"]',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    const caret = (
+      document.querySelector(
+        '.capsule-btn[data-action="align"] .capsule-caret',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    const ico = (
+      document.querySelector(
+        '.capsule-btn[data-action="align"] .capsule-btn-icon',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    return {
+      bTop: b.top,
+      pTop: p.top,
+      pBottom: p.bottom,
+      caretRight: caret.right,
+      iconRight: ico.right,
+      caretCY: caret.top + caret.height / 2,
+      iconCY: ico.top + ico.height / 2,
+    };
+  });
+  expect(m.pBottom).toBeLessThanOrEqual(m.bTop);
+  expect(Math.abs(m.caretRight - m.iconRight)).toBeLessThanOrEqual(3);
+  expect(Math.abs(m.caretCY - m.iconCY)).toBeLessThanOrEqual(1);
 });
