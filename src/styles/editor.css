@@ -2884,28 +2884,110 @@ html[data-tab-drag="true"] body * {
   background: var(--app-accent-soft);
 }
 
-.cm-table th.cm-table-cell-selected {
-  box-shadow: inset 0 2px 0 var(--app-accent);
-}
-
-/* 整行 / 整列选区（#2367 quiet 式）：与单元格矩形区分——整行加左指示条，
-   整列加上指示条，背景比矩形更淡，避免与「单元格范围”混淆。 */
+/* 整行 / 整列选区（#2367 quiet 式）：只用一层比矩形更淡的底色，不再给每个单元格
+   加 inset 边条——多选时每格一条深边会连成「所有边框都变深色」（第三轮反馈）。
+   选区的边界由表格外框 + 行列条承载。 */
 .cm-table td.cm-table-row-selected,
-.cm-table th.cm-table-row-selected {
-  background: color-mix(in srgb, var(--app-accent) 14%, transparent);
-  box-shadow: inset 3px 0 0 var(--app-accent);
-}
-
+.cm-table th.cm-table-row-selected,
 .cm-table td.cm-table-col-selected,
 .cm-table th.cm-table-col-selected {
   background: color-mix(in srgb, var(--app-accent) 14%, transparent);
-  box-shadow: inset 0 3px 0 var(--app-accent);
 }
 
 /* 单元格内下划线与文字留出空隙（与正文编辑端一致，#2366 同步下移）。 */
 .cm-table-cell-text u,
 .cm-table-cell-input u {
   text-underline-offset: 0.3em;
+}
+
+/* 单元格自绘线型（空圆心/实圆心/手绘铅笔/手绘马克笔）：与正文 .cm-underline-*
+   同配方——关掉原生 text-decoration，改画背景/::after。缺这条时浏览器按 <u>
+   默认实线再画一条，单元格里出现「额外一条白/直线」（第三轮反馈）。 */
+.cm-table-cell-text u.cm-underline-hollow-dot,
+.cm-table-cell-text u.cm-underline-filled-dot,
+.cm-table-cell-text u.cm-underline-sketch-pencil,
+.cm-table-cell-text u.cm-underline-sketch-marker,
+.cm-table-cell-input u.cm-underline-hollow-dot,
+.cm-table-cell-input u.cm-underline-filled-dot,
+.cm-table-cell-input u.cm-underline-sketch-pencil,
+.cm-table-cell-input u.cm-underline-sketch-marker {
+  text-decoration: none;
+  padding-bottom: 0.3em;
+}
+
+.cm-table-cell-text u.cm-underline-hollow-dot,
+.cm-table-cell-text u.cm-underline-filled-dot,
+.cm-table-cell-input u.cm-underline-hollow-dot,
+.cm-table-cell-input u.cm-underline-filled-dot {
+  padding-bottom: 0.34em;
+  background-image: radial-gradient(
+    circle at center,
+    transparent 0.085em,
+    var(--u-color, currentColor) 0.09em,
+    var(--u-color, currentColor) 0.13em,
+    transparent 0.135em
+  );
+  background-repeat: repeat-x;
+  background-position: 0 calc(100% + 0.049em);
+  background-size: 1em 0.4em;
+}
+
+.cm-table-cell-text u.cm-underline-filled-dot,
+.cm-table-cell-input u.cm-underline-filled-dot {
+  background-image: radial-gradient(
+    circle at center,
+    var(--u-color, currentColor) 0.125em,
+    var(--u-color, currentColor) 0.13em,
+    transparent 0.135em
+  );
+}
+
+.cm-table-cell-text u.cm-underline-sketch-pencil,
+.cm-table-cell-text u.cm-underline-sketch-marker,
+.cm-table-cell-input u.cm-underline-sketch-pencil,
+.cm-table-cell-input u.cm-underline-sketch-marker {
+  position: relative;
+}
+
+.cm-table-cell-text u.cm-underline-sketch-pencil::after,
+.cm-table-cell-text u.cm-underline-sketch-marker::after,
+.cm-table-cell-input u.cm-underline-sketch-pencil::after,
+.cm-table-cell-input u.cm-underline-sketch-marker::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% - 0.353em);
+  height: 0.4em;
+  background-color: var(--u-color, currentColor);
+  background-repeat: repeat-x;
+  pointer-events: none;
+}
+
+.cm-table-cell-text u.cm-underline-sketch-pencil::after,
+.cm-table-cell-input u.cm-underline-sketch-pencil::after {
+  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-size: 1.2em 0.4em;
+  mask-size: 1.2em 0.4em;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
+}
+
+.cm-table-cell-text u.cm-underline-sketch-marker::after,
+.cm-table-cell-input u.cm-underline-sketch-marker::after {
+  top: calc(100% - 0.353em);
+  height: 0.5em;
+  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-size: 1.2em 0.5em;
+  mask-size: 1.2em 0.5em;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
 }
 
 .cm-table-cell-bg-red {
@@ -5680,7 +5762,9 @@ body.cm-table-bar-dragging * {
   border-top: none;
 }
 
-/* 圆点样例：radial-gradient 直接画圆（无 mask、无实底），与正文同径 0.26em。 */
+/* 圆点样例：radial-gradient 直接画圆（无 mask、无实底），与正文同径 0.26em。
+    线在按钮内垂直居中：按钮 flex 居中，线元素 height = 图块高（0.4em），
+    圆在图块内居中 → 整条线在按钮内居中。 */
 .capsule-panel-sample-line.capsule-underline-hollow-dot,
 .capsule-panel-sample-line.capsule-underline-filled-dot {
   height: 0.4em;
@@ -5692,7 +5776,7 @@ body.cm-table-bar-dragging * {
     transparent 0.135em
   );
   background-repeat: repeat-x;
-  background-position: 0 0;
+  background-position: center;
   background-size: 1em 0.4em;
 }
 
@@ -5705,7 +5789,8 @@ body.cm-table-bar-dragging * {
   );
 }
 
-/* 手绘样例：画在 ::after 伪元素上，只遮伪元素自身。 */
+/* 手绘样例：画在 ::after 伪元素上，只遮伪元素自身。线元素高度 = 伪元素高度，
+   按钮 flex 居中 → 笔触在按钮内垂直居中。 */
 .capsule-panel-sample-line.capsule-underline-sketch-pencil,
 .capsule-panel-sample-line.capsule-underline-sketch-marker {
   position: relative;

@@ -228,16 +228,20 @@ export function createCapsuleToolbar(
     panel.style.top = `${top}px`;
   };
 
-  // 三角位置（#2364）：右缘 = 图标右缘 + 1px，顶边 = 图标中线 - 三角半高。
+  // 三角位置（#2364 / 第三轮）：右缘 = 图标右缘 + 2px（与图标留缝，不再贴死），
+  // 顶边 = 图标中线 - 三角半高。颜色按钮的字形是 .capsule-color-glyph（16px 槽），
+  // 与 .capsule-btn-icon 同尺寸，同一摆位即居中。
   const placeCaret = (btn: HTMLButtonElement): void => {
-    const icon = btn.querySelector<HTMLElement>(".capsule-btn-icon");
+    const icon =
+      btn.querySelector<HTMLElement>(".capsule-btn-icon") ??
+      btn.querySelector<HTMLElement>(".capsule-color-glyph");
     const caret = btn.querySelector<HTMLElement>(".capsule-caret");
     if (!icon || !caret) return;
     const iconRect = icon.getBoundingClientRect();
     const btnRect = btn.getBoundingClientRect();
     const width = caret.offsetWidth || 0;
     const height = caret.offsetHeight || 0;
-    const left = iconRect.right - btnRect.left + 1 - width;
+    const left = iconRect.right - btnRect.left + 2 - width;
     const top = iconRect.top + iconRect.height / 2 - btnRect.top - height / 2;
     caret.style.left = `${left}px`;
     caret.style.top = `${top}px`;
@@ -653,11 +657,15 @@ export function createCapsuleToolbar(
   };
 
   for (const item of [...primary, ...secondary]) {
-    const open = openFnFor(item.id);
-    if (!open) continue;
     const btn = findButton(item.id);
     if (!btn) continue;
+    const open = openFnFor(item.id);
     btn.addEventListener("pointerenter", () => {
+      if (!open) {
+        // 悬停无面板按钮：关掉已开面板（用户滑入其他按钮即收起）。
+        if (openPanel) closePanel();
+        return;
+      }
       // 已开面板正是该按钮打开的：不重复调度，否则 90ms 后 openPanelOf 的
       // 同 kind 分支会把面板关掉（#2380：按钮间滑动时旧面板被 toggle 消失）。
       if (openPanel?.btn === btn) return;

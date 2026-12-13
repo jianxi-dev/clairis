@@ -624,6 +624,17 @@ export function floatingToolbar(allowCapsule = false) {
     const viewIsFocused = (): boolean =>
       view.hasFocus || view.dom.contains(document.activeElement);
 
+    /**
+     * 指针 / 焦点在表格单元格编辑层（`.cm-table-cell-input`）内：正文工具条
+     * 不得出现——单元格自带胶囊（`createCapsuleToolbar`），两层同屏是回归。
+     * 单元格编辑层是 contenteditable，`view.dom.contains(activeElement)` 会为真，
+     * 故必须显式排除。
+     */
+    const inCellEditor = (): boolean =>
+      !!view.dom.querySelector(":scope .cm-table-cell-input") &&
+      (view.dom.contains(document.activeElement) ||
+        !!document.activeElement?.closest?.(".cm-table-cell-input"));
+
     const canShowCapsule = (): boolean => {
       const tab = activeTab();
       return isLiveTextSurface(tab?.fileKind, tab?.editorMode);
@@ -1364,6 +1375,7 @@ export function floatingToolbar(allowCapsule = false) {
           return;
         }
         if (!canShowCapsule() || !viewIsFocused()) return;
+        if (inCellEditor()) return;
         const { from, to } = view.state.selection.main;
         if (from === to) return;
         show();
@@ -1478,6 +1490,18 @@ export function floatingToolbar(allowCapsule = false) {
         if (t.closest(`.${DPB_EMBED_CLASS}`) && !t.closest(PANEL_CONTROL_SELECTOR)) {
           return;
         }
+        // 属性面板固定宿主 / 面板根（无 frontmatter 时属性块在内容区上方，
+        // 不在 .cm-dpb-embed 内）：点击空白同样不得重弹正文工具条（#2459）。
+        if (
+          t.closest('.dpb-panel, [data-testid="doc-property-host"]') &&
+          !t.closest(PANEL_CONTROL_SELECTOR)
+        ) {
+          return;
+        }
+        // 表格单元格（含编辑层）：正文工具条不得出现，单元格胶囊是唯一工具条。
+        if (t.closest(".cm-table-cell-input, .cm-table-cell-text, td[data-row], th[data-row]")) {
+          return;
+        }
       }
       const { from, to } = view.state.selection.main;
       if (to > from) scheduleShow();
@@ -1538,13 +1562,35 @@ export function floatingToolbar(allowCapsule = false) {
       }
     };
 
+    // 固定宿主（无 frontmatter 时属性块在内容区上方）与嵌入宿主同语义：
+    // 点击面板空白 / 宿主留白同样收起正文工具条、清旧选区并失焦（#2459）。
+    const onFixedHostPress = (e: PointerEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || typeof t.closest !== "function") return;
+      if (!t.closest('.dpb-panel, [data-testid="doc-property-host"]')) return;
+      if (t.closest(PANEL_CONTROL_SELECTOR)) return;
+      hide();
+      const { from, to } = view.state.selection.main;
+      if (from !== to) {
+        view.dispatch({ selection: { anchor: from } });
+      }
+      if (view.hasFocus) {
+        view.contentDOM.blur();
+      }
+    };
+
     // 属性面板录入框（input / textarea / select）获得焦点：正文选区已失效，
     // 工具条必须立即消失，且不能因后续 selection/pointerup 重新弹出（#2459）。
     // 只匹配面板内输入类控件：编辑器自身与工具条自身控件不受影响。
     const onEmbedInputFocus = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
       if (!t || typeof t.closest !== "function") return;
-      if (!t.closest(`.${DPB_EMBED_CLASS}`)) return;
+      if (
+        !t.closest(
+          `.${DPB_EMBED_CLASS}, .dpb-panel, [data-testid="doc-property-host"]`,
+        )
+      )
+        return;
       if (!t.closest("input, textarea, select")) return;
       hide();
       // 焦点离开正文后 CM6 仍保留旧选区（window 级 blur 不总会触发 view.dom
@@ -1561,6 +1607,7 @@ export function floatingToolbar(allowCapsule = false) {
 
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("pointerdown", onEmbedHostPress, true);
+    document.addEventListener("pointerdown", onFixedHostPress, true);
     document.addEventListener("focusin", onEmbedInputFocus, true);
     document.addEventListener("pointermove", onPointerMove, true);
     document.addEventListener("pointerup", onPointerUp, true);
@@ -1600,7 +1647,7 @@ export function floatingToolbar(allowCapsule = false) {
             }, 120);
           }
           if (!pointerDown && canShowCapsule() && viewIsFocused()) {
-            scheduleShow();
+            if (!inCellEditor()) scheduleShow();
           }
         } else if (handle || capsule) {
           if (
@@ -1615,6 +1662,7 @@ export function floatingToolbar(allowCapsule = false) {
       destroy(): void {
         document.removeEventListener("pointerdown", onPointerDown, true);
         document.removeEventListener("pointerdown", onEmbedHostPress, true);
+        document.removeEventListener("pointerdown", onFixedHostPress, true);
         document.removeEventListener("focusin", onEmbedInputFocus, true);
         document.removeEventListener("pointermove", onPointerMove, true);
         document.removeEventListener("pointerup", onPointerUp, true);

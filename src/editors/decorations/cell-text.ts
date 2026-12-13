@@ -125,6 +125,28 @@ export function parseCellMath(text: string): string | null {
 export const U_STYLE_PART_RE =
   /^(?:text-decoration-style:(?:dashed|dotted|solid|double|wavy|hollow-dot|filled-dot|sketch-pencil|sketch-marker)|text-decoration-color:#[0-9a-fA-F]{3,8}|--u-color:#[0-9a-fA-F]{3,8})$/;
 
+const UNDERLINE_NATIVE_STYLES = new Set([
+  "solid",
+  "dashed",
+  "dotted",
+  "double",
+  "wavy",
+]);
+
+/** 自绘线型：无原生 text-decoration-style，靠 background/::after 画线（与正文同域）。 */
+const UNDERLINE_CUSTOM_STYLES = new Set(
+  ["hollow-dot", "filled-dot", "sketch-pencil", "sketch-marker"].filter(
+    (value) => !UNDERLINE_NATIVE_STYLES.has(value),
+  ),
+);
+
+/** 给 `<u style="…">` 开标签补 cm-underline-* 类（仅自绘线型）；原生线型原样。 */
+function withUnderlineClass(openTag: string): string {
+  const style = /text-decoration-style:\s*([\w-]+)/.exec(openTag)?.[1];
+  if (!style || !UNDERLINE_CUSTOM_STYLES.has(style)) return openTag;
+  return openTag.replace(/^<u\b/, `<u class="cm-underline-${style}"`);
+}
+
 /** 放行标签的开标签：`<u>`、`<u style="text-decoration-*">`（下划线样式面板）、8 色 `mdb-color-*` span。 */
 const ALLOWED_OPEN_RE = new RegExp(
   `^<(u(?:\\s+style="(?:${U_STYLE_PART_RE.source.slice(1, -1)})(?:;${U_STYLE_PART_RE.source.slice(1, -1)})*")?|span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)")>`,
@@ -393,7 +415,12 @@ export function renderCellText(
       const bodyStart = open[0].length;
       const bodyEnd = raw.length - close.length;
       const body = raw.slice(bodyStart, bodyEnd);
-      return `${open[0]}${renderCellText(body, undefined, {
+      // 自绘线型要补 cm-underline-* 类：单元格内没有正文 boldItalic 装饰，
+      // 类必须在这里加，否则浏览器按 <u> 默认实线再画一条（额外白线）。
+      const openTag = open[1].startsWith("u")
+        ? withUnderlineClass(open[0])
+        : open[0];
+      return `${openTag}${renderCellText(body, undefined, {
         skipHitReemit: true,
       })}${close}`;
     },

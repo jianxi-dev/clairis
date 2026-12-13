@@ -11,7 +11,7 @@
     {
       "id": "painter",
       "label": "格式刷",
-      "icon": "brush",
+      "icon": "formatPainter",
       "order": 2,
       "row": "top"
     },
