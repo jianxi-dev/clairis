@@ -508,6 +508,13 @@ async function hydratePreviewEmbeds(
 const PREVIEW_MEDIA_DRAG_THRESHOLD = 3;
 
 /**
+ * 占位卸载时的清理（移除 document pointermove 监听与手柄节点）。
+ * key = `.preview-media-slot` 元素；hydrate 对同一占位只挂一次（resizeHandle
+ * 标记），切文档 / 重渲染时由 React 卸载触发。
+ */
+const slotCleanups = new WeakMap<HTMLElement, () => void>();
+
+/**
  * 预览态内嵌视频拖拽改宽（#2456）。
  *
  * 预览态是只读渲染，没有 EditorView——写回经 `onWrite(from, width)` 交回宿主
@@ -535,10 +542,33 @@ function makePreviewMediaResizeHandler(
     handle.title = "拖动调整视频大小";
     slot.appendChild(handle);
 
+    // 悬停显隐（#2456）：预览态覆盖层全交互并完全遮住 slot，slot 收不到
+    // pointer 事件（与 #2453 控制条显隐同一处境）。用 document pointermove +
+    // slot rect 判定，而非挂在 slot / 覆盖层上。
+    const onMove = (e: PointerEvent): void => {
+      const r = slot.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return;
+      const inside =
+        e.clientX >= r.left &&
+        e.clientX <= r.right &&
+        e.clientY >= r.top &&
+        e.clientY <= r.bottom;
+      if (inside) handle.classList.add("is-visible");
+      else if (!handle.classList.contains("is-dragging")) {
+        handle.classList.remove("is-visible");
+      }
+    };
+    document.addEventListener("pointermove", onMove, { passive: true });
+    slotCleanups.set(slot, () => {
+      document.removeEventListener("pointermove", onMove);
+      handle.remove();
+    });
+
     handle.addEventListener("mousedown", (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
       event.stopPropagation();
+      handle.classList.add("is-dragging", "is-visible");
       const startX = event.clientX;
       const startY = event.clientY;
       const startW = slot.getBoundingClientRect().width;
@@ -554,6 +584,7 @@ function makePreviewMediaResizeHandler(
       const onUp = (up: MouseEvent): void => {
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        handle.classList.remove("is-dragging");
         slot.style.width = originalWidth;
         const dx = up.clientX - startX;
         const dy = up.clientY - startY;

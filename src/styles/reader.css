@@ -1208,7 +1208,8 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   position: relative;
 }
 
-/* #2456：预览态内嵌视频宽度拖拽手柄（写回 {width=…}，与编辑态同语法）。 */
+/* #2456：预览态内嵌视频宽度拖拽手柄（写回 {width=…}，与编辑态同语法）。
+ * 悬停显隐：默认 opacity 0，`.is-visible`（pointerenter / 拖拽中）才显示。 */
 .preview-content .preview-media-resize-handle {
   position: absolute;
   top: 50%;
@@ -1222,6 +1223,12 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   box-shadow: 0 0 0 1px var(--app-surface);
   cursor: ew-resize;
   z-index: 41;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.preview-content .preview-media-resize-handle.is-visible {
+  opacity: 1;
 }
 
 .preview-content audio {
