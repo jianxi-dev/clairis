@@ -24,7 +24,7 @@ async function openSettings(page: Page): Promise<void> {
   await page.keyboard.press("Meta+,");
   await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
   await page.locator('[data-settings-nav="extensions"]').click();
-  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(2);
+  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(3);
 }
 
 async function setDark(page: Page, dark: boolean): Promise<void> {
@@ -33,18 +33,28 @@ async function setDark(page: Page, dark: boolean): Promise<void> {
   }, dark);
 }
 
-test("设置页 3 个扩展按钮由 Button 基件渲染，禁用语义保留", async ({ page }) => {
+test("设置页 3 个扩展按钮由 Button 基件渲染，禁用语义保留", async ({
+  page,
+}) => {
   await boot(page);
   await openSettings(page);
 
-  for (const id of ["extension-open", "extension-export", "extension-preview"]) {
+  for (const id of [
+    "extension-open",
+    "extension-export",
+    "extension-preview",
+  ]) {
     const btn = page.locator(`[data-testid="${id}"]`).first();
     await expect(btn).toBeVisible();
     await expect(btn).toHaveClass(/bp-btn/);
     await expect(btn).toHaveClass(/bp-btn--secondary/);
   }
-  await expect(page.locator('[data-testid="extension-open"]').first()).toBeDisabled();
-  await expect(page.locator('[data-testid="extension-export"]').first()).toBeDisabled();
+  await expect(
+    page.locator('[data-testid="extension-open"]').first(),
+  ).toBeDisabled();
+  await expect(
+    page.locator('[data-testid="extension-export"]').first(),
+  ).toBeDisabled();
 
   await page.screenshot({ path: `${ARTIFACTS}/01-settings-light.png` });
   await setDark(page, true);
@@ -52,7 +62,9 @@ test("设置页 3 个扩展按钮由 Button 基件渲染，禁用语义保留", 
   await setDark(page, false);
 });
 
-test("阅读轨动作按钮由 IconButton(chrome) 渲染，命中区 ≥24", async ({ page }) => {
+test("阅读轨动作按钮由 IconButton(chrome) 渲染，命中区 ≥24", async ({
+  page,
+}) => {
   await boot(page);
   await page.evaluate(() => {
     const w = window as unknown as Record<string, any>;

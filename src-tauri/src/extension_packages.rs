@@ -58,6 +58,7 @@ const PROFILE_SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 /// 内置包 id：静态、常驻启用、不可卸载 / 导出。
 const BUILTIN_READING: &str = "builtin-reading";
 const BUILTIN_OUTLINE: &str = "builtin-outline";
+const BUILTIN_THEME: &str = "builtin-theme";
 
 const BUILTIN_READING_SKILL: &str = "# 内置阅读\n\n\
 标月内置的阅读辅助能力：阅读进度、目录导航与排版相关的基础支持。\n\n\
@@ -78,7 +79,7 @@ pub struct ExtensionManifest {
     pub source: String,
     #[serde(default = "default_schema_version")]
     pub schema_version: u32,
-    /// "config" | "registry" | "skill"
+    /// "config" | "registry" | "skill" | "theme"
     #[serde(default = "default_kind")]
     pub kind: String,
     #[serde(default = "default_contributes")]
@@ -137,7 +138,7 @@ pub struct ExtensionPackage {
     /// 宿主从 `contributes` 推导的执行模型："declarative"（纯声明档）。
     /// 推导规则见 `derive_execution`；未来出现代码档时在此扩展。
     pub execution: String,
-    /// "config" | "registry" | "skill"
+    /// "config" | "registry" | "skill" | "theme"
     pub kind: String,
     pub permissions: Vec<String>,
     /// `manifest.minAppVersion` 原样投影；空串表示无版本约束。
@@ -225,7 +226,7 @@ fn is_valid_id(value: &str) -> bool {
 }
 
 fn is_builtin(id: &str) -> bool {
-    matches!(id, BUILTIN_READING | BUILTIN_OUTLINE)
+    matches!(id, BUILTIN_READING | BUILTIN_OUTLINE | BUILTIN_THEME)
 }
 
 /// 读取包目录的 sidecar 信任标签：缺失返回 `None`。
@@ -310,10 +311,16 @@ fn manifest_issues(manifest: &ExtensionManifest) -> Vec<ManifestIssue> {
             format!("source {:?} 不属于 builtin|ai|user", manifest.source),
         ));
     }
-    if !matches!(manifest.kind.as_str(), "config" | "registry" | "skill") {
+    if !matches!(
+        manifest.kind.as_str(),
+        "config" | "registry" | "skill" | "theme"
+    ) {
         issues.push(manifest_error(
             "kind",
-            format!("kind {:?} 不属于 config|registry|skill", manifest.kind),
+            format!(
+                "kind {:?} 不属于 config|registry|skill|theme",
+                manifest.kind
+            ),
         ));
     }
     if !matches!(manifest.schema_version, 1 | 2 | 3) {
@@ -524,7 +531,7 @@ pub fn manifest_json_schema() -> serde_json::Value {
             "description": {"type": "string"},
             "source": {"type": "string", "enum": ["builtin", "ai", "user"]},
             "schemaVersion": {"type": "integer", "enum": [1, 2, 3], "default": 1},
-            "kind": {"type": "string", "enum": ["config", "registry", "skill"], "default": "skill"},
+            "kind": {"type": "string", "enum": ["config", "registry", "skill", "theme"], "default": "skill"},
             "contributes": {"type": "object"},
             "permissions": {"type": "array", "items": {"type": "string"}},
             "minAppVersion": {"type": "string", "default": ""},
@@ -1176,7 +1183,31 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             dir: None,
             skill: BUILTIN_OUTLINE_SKILL.into(),
         },
+        ExtensionPackage {
+            id: BUILTIN_THEME.into(),
+            name: "内置主题".into(),
+            version: "0.1.0".into(),
+            description: "标月内置的基底主题（默认 --app-* 色板），作为主题基底与兜底。".into(),
+            source: "builtin".into(),
+            verified_source: "builtin".into(),
+            execution: derive_execution(&builtin_theme_contributes()).to_string(),
+            kind: "theme".into(),
+            permissions: Vec::new(),
+            min_app_version: String::new(),
+            contributes: builtin_theme_contributes(),
+            warnings: Vec::new(),
+            enabled: true,
+            dir: None,
+            skill: String::new(),
+        },
     ]
+}
+
+/// builtin 主题包的 `contributes.theme`：`--app-*` 全名 → 默认值（单一来源
+/// `extensions::default_theme_tokens`，与 `tokens.css` 的 `:root` 逐值对应）。
+fn builtin_theme_contributes() -> serde_json::Value {
+    let theme = crate::extensions::default_theme_tokens();
+    serde_json::json!({ "theme": theme })
 }
 
 fn builtin_by_id(id: &str) -> Option<ExtensionPackage> {
@@ -3571,7 +3602,7 @@ mod tests {
         let dir = temp_base("empty");
         let base = dir.path().to_path_buf();
         let packages = list_extension_packages_at(&base).unwrap();
-        assert_eq!(packages.len(), 2);
+        assert_eq!(packages.len(), 3);
         assert!(packages.iter().all(|p| p.source == "builtin"));
     }
 
@@ -3638,7 +3669,7 @@ mod tests {
         write_package(&base, BUILTIN_READING, "user", "影子扩展");
 
         let packages = list_extension_packages_at(&base).unwrap();
-        assert_eq!(packages.len(), 2, "内置 id 的用户目录应被跳过");
+        assert_eq!(packages.len(), 3, "内置 id 的用户目录应被跳过");
         assert_eq!(
             packages.iter().filter(|p| p.id == BUILTIN_READING).count(),
             1
@@ -4547,6 +4578,113 @@ mod tests {
         let manifest = v2_manifest("skill", 4);
         let err = validate_manifest(&manifest).expect_err("不支持的 schemaVersion 应被拒绝");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    // ── kind=theme 与 builtin 主题包（theme-pack-batch T1）─────────
+
+    #[test]
+    fn validate_manifest_accepts_theme_kind() {
+        let manifest = v2_manifest("theme", 2);
+        validate_manifest(&manifest).expect("kind=theme 应通过校验");
+    }
+
+    #[test]
+    fn builtin_theme_package_is_theme_kind_with_default_tokens() {
+        let packages = builtin_packages();
+        let theme = packages
+            .iter()
+            .find(|p| p.id == BUILTIN_THEME)
+            .expect("应有 builtin-theme");
+        assert_eq!(theme.kind, "theme");
+        assert_eq!(theme.source, "builtin");
+        assert_eq!(theme.verified_source, "builtin");
+        assert!(theme.enabled);
+        assert!(theme.dir.is_none());
+        assert_eq!(
+            theme.contributes["theme"]["--app-accent"].as_str(),
+            Some("#6366f1")
+        );
+        assert_eq!(
+            theme.contributes["theme"]["--app-bg"].as_str(),
+            Some("#f7f7f6")
+        );
+        assert_eq!(
+            theme.contributes["theme"]["--app-radius"].as_str(),
+            Some("6px")
+        );
+        assert_eq!(
+            theme.contributes["theme"].as_object().map(|m| m.len()),
+            Some(crate::extensions::DECLARED_TOKENS.len()),
+            "builtin 主题包应覆盖全部已声明 token"
+        );
+    }
+
+    #[test]
+    fn theme_package_does_not_inject_skill() {
+        let package = ExtensionPackage {
+            id: "user-theme".into(),
+            name: "用户主题".into(),
+            version: "1.0.0".into(),
+            description: "d".into(),
+            source: "user".into(),
+            verified_source: "user".into(),
+            execution: "declarative".into(),
+            kind: "theme".into(),
+            permissions: vec!["theme:write".into()],
+            min_app_version: String::new(),
+            contributes: serde_json::json!({"theme": {"--app-bg": "#101010"}}),
+            warnings: Vec::new(),
+            enabled: true,
+            dir: Some("/tmp/user-theme".into()),
+            skill: "# 主题包\n\n不该被注入\n".into(),
+        };
+        let (injected, reason) = inject_decision(&package);
+        assert!(!injected, "kind=theme 不应注入 SKILL");
+        assert_eq!(reason, "非 skill 且未声明 skill:inject");
+    }
+
+    #[test]
+    fn theme_package_contributions_pass_through_normalize_and_value_validation() {
+        let manifest = ExtensionManifest {
+            id: "user-theme".into(),
+            name: "用户主题".into(),
+            version: "1.0.0".into(),
+            description: "d".into(),
+            source: "user".into(),
+            schema_version: 2,
+            kind: "theme".into(),
+            contributes: serde_json::json!({
+                "theme": {
+                    "--app-bg": "#101010",
+                    "accent": "#c2410c",
+                    "radius": "8px",
+                    "shadow": "0 1px 2px rgba(0,0,0,.2)"
+                }
+            }),
+            permissions: vec!["theme:write".into()],
+            min_app_version: String::new(),
+            execution: None,
+            skills: Vec::new(),
+            commands: Vec::new(),
+        };
+        validate_manifest(&manifest).expect("合法 theme 包应通过校验");
+        let (accepted, warnings) = accept_contributions(&manifest);
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(
+            accepted.theme.get("--app-bg").map(String::as_str),
+            Some("#101010")
+        );
+        assert_eq!(
+            accepted.theme.get("--app-accent").map(String::as_str),
+            Some("#c2410c"),
+            "accent 应规范化为 --app-accent"
+        );
+        assert_eq!(
+            accepted.theme.get("--app-radius").map(String::as_str),
+            Some("8px"),
+            "radius 走长度形状，不被颜色校验误拒"
+        );
+        assert!(accepted.theme.contains_key("--app-shadow"));
     }
 
     // ── minAppVersion 版本门（#1803）────────────────────────────

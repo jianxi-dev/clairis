@@ -69,7 +69,7 @@ async function openSettings(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
 }
 
-async function openExtensions(page: Page, expected = 2): Promise<void> {
+async function openExtensions(page: Page, expected = 3): Promise<void> {
   await page.locator('[data-settings-nav="extensions"]').click();
   await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(
     expected,
@@ -125,17 +125,17 @@ test("扩展管理：内置列表、导入、开关、卸载、导出、预览",
   await openExtensions(page);
 
   const rows = page.locator('[data-testid="extension-row"]');
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
   const badges = page.locator('[data-testid="extension-source"]');
-  await expect(badges).toHaveCount(2);
+  await expect(badges).toHaveCount(3);
   for (const badge of await badges.all()) {
     await expect(badge).toContainText("内置");
   }
   const kindBadges = page.locator('[data-testid="extension-kind"]');
-  await expect(kindBadges).toHaveCount(2);
-  for (const badge of await kindBadges.all()) {
-    await expect(badge).toHaveText("skill");
-  }
+  await expect(kindBadges).toHaveCount(3);
+  const kindText = await kindBadges.allTextContents();
+  expect(kindText.filter((text) => text === "skill")).toHaveLength(2);
+  expect(kindText.filter((text) => text === "theme")).toHaveLength(1);
   await expect(
     page.locator('[data-testid="extension-permission"]'),
   ).toHaveCount(0);
@@ -148,7 +148,7 @@ test("扩展管理：内置列表、导入、开关、卸载、导出、预览",
   await record(page, "01-builtins");
 
   await page.locator('[data-testid="extensions-import-folder"]').click();
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(4);
   const userRow = page.locator(
     '[data-testid="extension-row"][data-extension-id="demo"]',
   );
@@ -199,14 +199,14 @@ test("扩展管理：内置列表、导入、开关、卸载、导出、预览",
     userRow.locator('[data-testid="extension-remove-summary"]'),
   ).toContainText("确认卸载");
   await userRow.locator('[data-testid="extension-remove-confirm-ok"]').click();
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
   await expect(
     page.locator('[data-testid="extension-row"][data-extension-id="demo"]'),
   ).toHaveCount(0);
   await record(page, "06-removed");
 
   await page.locator('[data-testid="extensions-import-folder"]').click();
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(4);
   await expect(
     page.locator('[data-testid="extension-row"][data-extension-id="demo"]'),
   ).toBeVisible();
@@ -266,7 +266,7 @@ test("扩展徽章：声明 source=builtin 的用户包不得显示内置徽章"
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
   await openSettings(page);
-  await openExtensions(page, 3);
+  await openExtensions(page, 4);
 
   const row = page.locator(
     '[data-testid="extension-row"][data-extension-id="claimed-builtin"]',
@@ -302,7 +302,7 @@ test("扩展 AI 生成：生成中→新卡默认启用；取消不产卡", asyn
   await expect(
     page.locator('[data-testid="ai-extension-generating"]'),
   ).toHaveCount(0);
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(4);
   const aiRow = page.locator('[data-testid="extension-row"]', {
     has: page.locator('[data-testid="extension-source"]', {
       hasText: "AI 生成",
@@ -329,7 +329,7 @@ test("扩展 AI 生成：生成中→新卡默认启用；取消不产卡", asyn
   await expect(
     page.locator('[data-testid="ai-extension-generating"]'),
   ).toHaveCount(0);
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(4);
   // 取消后后端也不得残留半生成包
   await expect
     .poll(() =>
@@ -389,7 +389,7 @@ test("扩展 v2：列表显示 kind 与权限 scope，重开设置不残留", as
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
   await openSettings(page);
-  await openExtensions(page, 3);
+  await openExtensions(page, 4);
   await expect(row.locator('[data-testid="extension-kind"]')).toHaveText(
     "registry",
   );
@@ -446,7 +446,7 @@ test("扩展贡献：菜单、主题与片段在导入后立即投影", async ({
 
   const rows = page.locator('[data-testid="extension-row"]');
   await page.locator('[data-testid="extensions-import-folder"]').click();
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(4);
   const row = page.locator(
     '[data-testid="extension-row"][data-extension-id="contrib-all"]',
   );
@@ -683,7 +683,7 @@ test("扩展启用态：停用后菜单/主题/片段同时消失，再启用恢
       ],
     },
   });
-  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(3);
+  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(4);
 
   await expect
     .poll(() => themeTokenText(page), { timeout: 5000 })
@@ -708,7 +708,7 @@ test("扩展启用态：停用后菜单/主题/片段同时消失，再启用恢
 
   await page.keyboard.press("Meta+,");
   await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
-  await openExtensions(page, 3);
+  await openExtensions(page, 4);
   const row = page.locator(
     '[data-testid="extension-row"][data-extension-id="toggle-contrib"]',
   );
@@ -737,7 +737,7 @@ test("扩展启用态：停用后菜单/主题/片段同时消失，再启用恢
 
   await page.keyboard.press("Meta+,");
   await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
-  await openExtensions(page, 3);
+  await openExtensions(page, 4);
   await row.locator('[data-testid="extension-toggle"]').click();
   await expect.poll(() => mockEnabled(page, "toggle-contrib")).toBe(true);
   await page.keyboard.press("Escape");
@@ -795,7 +795,7 @@ test("扩展启用态：重启保持；旧 .disabled 标记 settings 优先且�
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
   await openSettings(page);
-  await openExtensions(page, 3);
+  await openExtensions(page, 4);
   await expect(row.locator('[data-testid="extension-toggle"]')).toBeChecked();
   await expect.poll(() => extensionMarker(page, "legacy-marker")).toBe(true);
   await record(page, "25-settings-beats-legacy-marker");
@@ -809,7 +809,7 @@ test("扩展启用态：重启保持；旧 .disabled 标记 settings 优先且�
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
   await openSettings(page);
-  await openExtensions(page, 3);
+  await openExtensions(page, 4);
   await expect(
     row.locator('[data-testid="extension-toggle"]'),
   ).not.toBeChecked();
@@ -830,7 +830,7 @@ test("patch_config 写 extensions.<id>.enabled 关闭开关且无未知键报错
     permissions: [],
     contributes: {},
   });
-  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(3);
+  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(4);
 
   await invokeMock(page, "patch_config", {
     patch: { extensions: { "patch-target": { enabled: false } } },
@@ -838,7 +838,7 @@ test("patch_config 写 extensions.<id>.enabled 关闭开关且无未知键报错
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
   await openSettings(page);
-  await openExtensions(page, 3);
+  await openExtensions(page, 4);
 
   const row = page.locator(
     '[data-testid="extension-row"][data-extension-id="patch-target"]',
@@ -913,7 +913,7 @@ test("扩展 minAppVersion：过高跳过全部贡献并告警，改回相等后
     },
   });
 
-  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(4);
+  await expect(page.locator('[data-testid="extension-row"]')).toHaveCount(5);
   const highRow = page.locator(
     '[data-testid="extension-row"][data-extension-id="min-high"]',
   );
@@ -964,7 +964,7 @@ test("扩展 minAppVersion：过高跳过全部贡献并告警，改回相等后
 
   await page.keyboard.press("Meta+,");
   await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
-  await openExtensions(page, 4);
+  await openExtensions(page, 5);
   await importContributionPackage(page, "min-high", {
     kind: "config",
     permissions: scopes,
