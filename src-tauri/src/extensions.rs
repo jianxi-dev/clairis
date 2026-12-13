@@ -67,7 +67,7 @@ fn is_valid_id(value: &str) -> bool {
 
 /// `src/styles/tokens.css` 已声明的 token 名（不含 `--app-` 前缀）。
 /// 新增内置 token 时同步此处；未声明的键一律忽略。
-const DECLARED_TOKENS: &[&str] = &[
+pub(crate) const DECLARED_TOKENS: &[&str] = &[
     "accent",
     "accent-soft",
     "bg",
@@ -249,6 +249,34 @@ pub(crate) fn is_valid_token_value(name: &str, value: &str) -> bool {
         "shadow" => is_valid_shadow(value),
         _ => is_valid_color(value),
     }
+}
+
+/// 内置基底主题的默认 token 值（`src/styles/tokens.css` 的 `:root` 层，逐值对应）。
+/// 这是 builtin 主题包 `contributes.theme` 的唯一来源：主题包只声明值，不复制
+/// `tokens.css`；改配色只改 `tokens.css`，此处同步。键为 `--app-*` 全名。
+pub(crate) fn default_theme_tokens() -> BTreeMap<String, String> {
+    let pairs: &[(&str, &str)] = &[
+        ("accent", "#6366f1"),
+        ("accent-soft", "rgba(99, 102, 241, 0.1)"),
+        ("bg", "#f7f7f6"),
+        ("surface", "#fbfaf8"),
+        ("sunken", "#f4f2ec"),
+        ("text", "#24262b"),
+        ("text-strong", "#16181c"),
+        ("text-2", "#55595f"),
+        ("text-3", "#8b8f96"),
+        ("border", "#e7e3db"),
+        ("border-strong", "#d8d3c8"),
+        ("radius", "6px"),
+        (
+            "shadow",
+            "0 1px 2px rgba(31, 26, 20, 0.05), 0 8px 24px rgba(31, 26, 20, 0.05)",
+        ),
+    ];
+    pairs
+        .iter()
+        .map(|(name, value)| (format!("--app-{name}"), value.to_string()))
+        .collect()
 }
 
 /// 解析单个 snippet 文件。成功返回 `Some`，失败（缺 id / 非法 frontmatter /

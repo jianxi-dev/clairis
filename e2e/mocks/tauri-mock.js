@@ -375,6 +375,39 @@ var extensionPackages = [
     dir: null,
     skill: "# 大纲导航\n\n内置扩展：提供文档大纲导航。",
   },
+  {
+    id: "builtin-theme",
+    name: "内置主题",
+    version: "0.1.0",
+    description: "标月内置的基底主题（默认 --app-* 色板），作为主题基底与兜底。",
+    source: "builtin",
+    verifiedSource: "builtin",
+    kind: "theme",
+    permissions: [],
+    minAppVersion: "",
+    contributes: {
+      theme: {
+        "--app-accent": "#6366f1",
+        "--app-accent-soft": "rgba(99, 102, 241, 0.1)",
+        "--app-bg": "#f7f7f6",
+        "--app-surface": "#fbfaf8",
+        "--app-sunken": "#f4f2ec",
+        "--app-text": "#24262b",
+        "--app-text-strong": "#16181c",
+        "--app-text-2": "#55595f",
+        "--app-text-3": "#8b8f96",
+        "--app-border": "#e7e3db",
+        "--app-border-strong": "#d8d3c8",
+        "--app-radius": "6px",
+        "--app-shadow":
+          "0 1px 2px rgba(31, 26, 20, 0.05), 0 8px 24px rgba(31, 26, 20, 0.05)",
+      },
+    },
+    warnings: [],
+    enabled: true,
+    dir: null,
+    skill: "",
+  },
 ];
 window.__biaoyue_extension_packages__ = extensionPackages;
 
