@@ -190,3 +190,128 @@ browser 页签进入隐藏态（切换走 / 全屏遮挡）时应用 SHALL 记�
 
 - **WHEN** 下载过程失败
 - **THEN** 应用 SHALL 给出失败提示，当前页保持不变
+
+### Requirement: BR-14 页内查找
+
+browser 页签激活时按 ⌘F SHALL 打开页内查找条（而非编辑器搜索浮窗）；编辑器页签 ⌘F 行为不变。用户输入关键词后，应用 SHALL 通过注入桥把关键词下发到子 webview，页内匹配 SHALL 被高亮显示并给出匹配计数；Enter / Shift+Enter SHALL 在匹配间向后/向前跳转并滚动到当前匹配；Esc 或关闭查找条 SHALL 清除全部高亮。大文档场景 SHALL 限制同时渲染的高亮节点数以保证可用性（具体上限见 design）。查找 SHALL 不修改页面内容语义（仅叠加展示层标记）且不影响页签导航状态。
+
+#### Scenario: browser 页签内 ⌘F 打开查找
+
+- **WHEN** 用户在 browser 页签按 ⌘F
+- **THEN** 页内查找条 SHALL 出现，编辑器搜索浮窗 SHALL 不弹出
+
+#### Scenario: 高亮与计数
+
+- **WHEN** 用户在查找条输入关键词
+- **THEN** 页内所有匹配 SHALL 被高亮，查找条 SHALL 显示「当前/总数」计数
+
+#### Scenario: 逐个跳转
+
+- **WHEN** 用户按 Enter（或 Shift+Enter）
+- **THEN** 当前匹配 SHALL 向后（或向前）切换，页面 SHALL 滚动到该匹配处，计数 SHALL 同步更新
+
+#### Scenario: 关闭清除
+
+- **WHEN** 用户按 Esc 或关闭查找条
+- **THEN** 页内高亮 SHALL 全部清除，页面恢复原状
+
+### Requirement: BR-15 右键菜单
+
+用户在子 webview 页面内右键时，应用 SHALL 阻止系统默认菜单并以自绘菜单替代；菜单按右键目标展示动作集：链接目标（新页签打开、复制链接地址）、图片（复制图片地址）、选中文本（复制选区）、无目标（后退、前进、刷新）。点击动作 SHALL 通过 eval 通道回传 guest 执行或在应用内执行（新页签打开走 `newBrowserTab`）；执行后菜单 SHALL 关闭且页面状态不被破坏。右键目标元数据 SHALL 由注入桥采集（`contextmenu` 事件 + linkUrl/imgSrc/选区文本）。
+
+#### Scenario: 右键链接
+
+- **WHEN** 用户在页面链接上右键
+- **THEN** 自绘菜单 SHALL 出现并提供「新页签打开」「复制链接地址」，系统默认菜单 SHALL 不出现
+
+#### Scenario: 新页签打开
+
+- **WHEN** 用户点击「新页签打开」
+- **THEN** 应用 SHALL 新建一个浏览器页签并加载该链接，原页签状态不变
+
+#### Scenario: 复制图片地址
+
+- **WHEN** 用户在图片上右键并点击「复制图片地址」
+- **THEN** 图片 src SHALL 写入剪贴板
+
+#### Scenario: 无目标右键
+
+- **WHEN** 用户在页面空白处右键
+- **THEN** 自绘菜单 SHALL 出现并提供「后退」「前进」「刷新」，动作按当前栈态可用性置灰
+
+### Requirement: BR-16 链接路由策略
+
+子 webview 内 target=_blank 链接与 window.open 的导航请求 SHALL 按 `browserLinkRouting.policy` 路由：策略为 new-tab（默认）SHALL 新建浏览器页签加载目标 URL 并保持当前页签不变；策略为 current-tab SHALL 保持现状（当前页签内导航）。策略 SHALL 为可配置项并给出默认值；非法值 SHALL 被校验拒绝并回落默认。原生 popup 请求（on_new_window）与页面级拦截 SHALL 采用同一策略。
+
+#### Scenario: 默认策略新页签打开
+
+- **WHEN** 策略为 new-tab 且用户点击 target=_blank 链接
+- **THEN** 应用 SHALL 新建浏览器页签加载该链接，当前页签 URL 不变
+
+#### Scenario: 策略回退当前页签
+
+- **WHEN** 策略为 current-tab 且用户点击 target=_blank 链接
+- **THEN** 当前页签 SHALL 直接导航到该链接（现状行为）
+
+#### Scenario: 策略可配置
+
+- **WHEN** 用户在配置文件中把 policy 设为 current-tab
+- **THEN** 路由 SHALL 即按 current-tab 生效，非法值 SHALL 被校验拒绝并回落 new-tab
+
+### Requirement: BR-17 地址栏输入建议与地址显示
+
+地址栏输入时 SHALL 基于全局访问历史（BR-8）对输入做行内补全：补全候选以幽灵文字显示在输入后，Tab 键 SHALL 接受补全；无候选时不显示。输入内容命中已打开的浏览器页签 URL 时，地址栏建议区 SHALL 出现「切换到已开页签」行（含页签标题），选中 SHALL 聚焦该页签且不新建页签。地址栏 SHALL 按显示策略呈现：非聚焦时隐藏 `https://` 前缀、聚焦时显示完整 URL；公网 http 站点 SHALL 保留 `http://` scheme 并以警示样式显示（无论聚焦与否）。
+
+#### Scenario: 行内补全与 Tab 接受
+
+- **WHEN** 用户输入的历史 URL 存在唯一前缀匹配（如输入 `git` 命中 `github.com/...`）
+- **THEN** 输入框 SHALL 以幽灵文字显示补全后缀，按 Tab 后输入值 SHALL 变为完整候选
+
+#### Scenario: 命中已开页签提示切换
+
+- **WHEN** 用户输入的 URL 与某个已打开的浏览器页签一致（忽略尾部斜杠）
+- **THEN** 建议区 SHALL 出现「切换到已开页签」行，选中后 SHALL 聚焦该页签且不新建页签
+
+#### Scenario: 地址显示策略
+
+- **WHEN** 地址栏非聚焦且当前 URL 为 https
+- **THEN** 地址栏 SHALL 显示去掉 `https://` 前缀的 URL；聚焦时 SHALL 显示完整 URL
+
+#### Scenario: 公网 http 警示
+
+- **WHEN** 当前 URL 为公网 http 站点
+- **THEN** 地址栏 SHALL 保留 `http://` scheme 并以警示样式显示
+
+### Requirement: BR-18 站点图标
+
+应用 SHALL 为 http(s) 站点拉取站点图标（`<host>/favicon.ico`，Rust 侧直取，5 秒超时 / 1MB 大小上限）并落盘缓存（缓存键为小写化 host）；页签条 browser 页签、全局历史对话框条目、地址栏建议行 SHALL 显示站点图标，拉取失败或无缓存 SHALL 回落 globe 占位图标。站点图标 SHALL 不阻塞导航与页签操作（异步加载，后到后绘）。缓存 SHALL 不被实现流程篡改（写前先查缓存，命中不发起网络请求）。
+
+#### Scenario: 页签显示站点图标
+
+- **WHEN** 某 browser 页签的站点图标拉取成功
+- **THEN** 页签条该页签 SHALL 显示站点图标而非 globe 占位
+
+#### Scenario: 历史与地址栏建议消费
+
+- **WHEN** 全局历史对话框或地址栏建议行展示 http(s) 条目且图标可用
+- **THEN** 对应条目 SHALL 显示站点图标；不可用时 SHALL 显示 globe 占位
+
+#### Scenario: 失败回落
+
+- **WHEN** 站点图标拉取失败（超时/超限/非图响应）
+- **THEN** 相关位置 SHALL 回落 globe 占位，且 SHALL 不重复发起拉取（前端会话内缓存失败态）
+
+### Requirement: BR-19 清站点数据入口
+
+QuickOpen SHALL 提供「清空浏览器站点数据」命令；选中后 SHALL 进入确认态（命令行提示再按 Enter 执行、Esc 取消），二次确认后才 SHALL 执行既有清数据动作并按当前 URL 重建浏览器页签。入口 SHALL 为固定命令面（不开放配置）；dev 魔法词入口 SHALL 保留不变。
+
+#### Scenario: 两步确认执行
+
+- **WHEN** 用户在 QuickOpen 选中「清空浏览器站点数据」并按 Enter，再按 Enter 确认
+- **THEN** 应用 SHALL 清空浏览器站点数据并重建浏览器页签（页签保留、内容重载）
+
+#### Scenario: 取消
+
+- **WHEN** 确认态下用户按 Esc
+- **THEN** SHALL 取消且不执行任何清空动作
+

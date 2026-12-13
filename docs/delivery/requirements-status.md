@@ -356,6 +356,13 @@ openspec status --change <name>   # 单个变更工件完成度
 | BR-11 | 外部 scheme 确认路由（mailto:/tel: 走系统应用） | ✅ | 同上；`browser://external` 确认条；about:/blob: 静默处理 |
 | BR-12 | 页签休眠两级降级（隐藏超阈值暂停媒体/动画；更长阈值销毁重建） | ✅ | change `browser-batch3-resources`（归档 2026-12-12）；阈值 `browserSleep` 可配（校验正整数 + A<B）；Rust 404 单测；休眠真机复核记 follow-up |
 | BR-13 | 下载落盘系统下载目录 + 开始/完成提示（302 重定向支持） | ✅ | 同上；wry 下载 delegate 无重定向处理，改 reqwest 自实现（#2493）；保存位置对话框列后续增强 |
+| BR-14 | 页内查找（⌘F 分流 + mark 高亮 + 上一个/下一个 + 大文档虚拟化） | ✅ | change `browser-batch4-page-interaction`（归档 2026-12-13，#2498）；Custom Highlight API 真机不可见，改 mark 包裹引擎（内联样式）；注入桥 'find' 回传；⌘F 三路：主界面 / guest 注入拦截（子 webview 焦点）经桥 'hotkey' |
+| BR-15 | 右键菜单（系统原生承载：拷贝链接/图片地址、新窗口打开→策略路由进新页签） | ✅ | 同上（#2501）；晨测裁定弃自绘——自绘菜单被原生子 webview 恒遮挡，原生菜单全场景覆盖；CONTEXT_JS 已移除 |
+| BR-16 | 链接路由策略（target=_blank/window.open 默认新页签，current-tab 可配） | ✅ | change `browser-batch5-navigation`（归档 2026-12-13，#2502）；`browserLinkRouting.policy` 可配；单通道=on_new_window（页面级劫持与 popup 双发是双开根源）；Rust 1.5s 去重兜底 |
+| BR-17 | 地址栏输入建议与地址显示（行内补全含裸词/www 剥离 + 切页签提示 + 非聚焦隐 https 前缀 + 公网 http 警示） | ✅ | 同上（#2504/#2505）；补全含「候选行」兜底路径 |
+| BR-18 | 站点图标（favicon 拉取落盘缓存 + 页签/历史/地址栏三处消费，失败回落 globe） | ✅ | change `browser-batch6-polish`（归档 2026-12-13，#2506）；Rust browser_favicon（缓存命中不联网/魔数 MIME/1MB 上限） |
+| BR-19 | 清站点数据入口（QuickOpen 两步确认 + 页签销毁重建 + 结果提示；dev 魔法词保留） | ✅ | 同上（#2509） |
+| BR-20 | 子 webview 网页元素全屏（requestFullscreen 支持） | ✅ | change `browser-batch4-page-interaction` 交付后晨测补（#2502 六轮）；WKWebView 默认禁 HTML5 全屏 API——with_webview objc 补设 elementFullscreenEnabled（仅 macOS） |
 
 ---
 
