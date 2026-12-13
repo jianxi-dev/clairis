@@ -275,7 +275,7 @@ pub fn tool_schemas() -> Vec<Value> {
                     "properties": {
                         "id": {
                             "type": "string",
-                            "description": "数据面 id，当前已登记: html-toolbar, menus, icons, capsules, reader-presets, care-scale, pane-modes, keybindings"
+                            "description": format!("数据面 id，当前已登记: {}", registered_surface_ids())
                         },
                         "name": {
                             "type": "string",
@@ -297,7 +297,7 @@ pub fn tool_schemas() -> Vec<Value> {
                     "properties": {
                         "id": {
                             "type": "string",
-                            "description": "数据面 id，当前已登记: html-toolbar, menus, icons, capsules, reader-presets, care-scale, pane-modes, keybindings"
+                            "description": format!("数据面 id，当前已登记: {}", registered_surface_ids())
                         }
                     },
                     "required": ["id"],
@@ -326,13 +326,13 @@ pub fn tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "patch_data_surface",
-                "description": "改写已登记数据面的用户覆盖集合。id 必须是已登记数据面（当前已登记: html-toolbar, menus, icons, capsules, reader-presets, care-scale, pane-modes, keybindings）。list 型面（html-toolbar / menus / capsules）patch 为 {\"items\":[\"id\",...]} 整体替换；对象数组型面（menus / capsules / reader-presets / care-scale / pane-modes / keybindings）patch 为 {\"items\":[{...}]}，每项按 id 与默认项深合并（允许只写 {id,label} 这类部分项）；map 型面（icons）patch 为 {\"items\":{\"概念键\":{...}}} 逐键深合并，接受默认集合外的新概念键。reader-presets / care-scale / pane-modes / keybindings 按 id 并入现有有效集合（只改一条不清空其余）。写入走校验+快照+原子写，只作用于 user 覆盖层，不改默认源文件。",
+                "description": format!("改写已登记数据面的用户覆盖集合。id 必须是已登记数据面（当前已登记: {}）。list 型面（html-toolbar / menus / capsules）patch 为 {{\"items\":[\"id\",...]}} 整体替换；对象数组型面（menus / capsules / reader-presets / care-scale / pane-modes / keybindings）patch 为 {{\"items\":[{{...}}]}}，每项按 id 与默认项深合并（允许只写 {{id,label}} 这类部分项）；map 型面（icons）patch 为 {{\"items\":{{\"概念键\":{{...}}}}}} 逐键深合并，接受默认集合外的新概念键。reader-presets / care-scale / pane-modes / keybindings 按 id 并入现有有效集合（只改一条不清空其余）。写入走校验+快照+原子写，只作用于 user 覆盖层，不改默认源文件。", registered_surface_ids()),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "id": {
                             "type": "string",
-                            "description": "数据面 id，当前已登记: html-toolbar, menus, icons, capsules, reader-presets, care-scale, pane-modes, keybindings"
+                            "description": format!("数据面 id，当前已登记: {}", registered_surface_ids())
                         },
                         "patch": {
                             "type": "object",
@@ -2971,6 +2971,48 @@ mod tests {
         assert_eq!(call["type"], "function");
         assert_eq!(call["function"]["name"], "read_config");
         assert_eq!(call["function"]["arguments"], "{\"a\":1}");
+    }
+
+    #[test]
+    fn tool_descriptions_cover_every_registered_surface() {
+        // 「当前已登记:」清单必须与 SURFACES 登记表逐项对账。
+        let ids = registered_surface_ids();
+        let schemas = tool_schemas();
+        let mut listings = Vec::new();
+        for schema in &schemas {
+            let mut texts = Vec::new();
+            if let Some(text) = schema["function"]["description"].as_str() {
+                texts.push(text);
+            }
+            if let Some(params) = schema["function"]["parameters"]["properties"].as_object() {
+                for param in params.values() {
+                    if let Some(text) = param["description"].as_str() {
+                        texts.push(text);
+                    }
+                }
+            }
+            for text in texts {
+                if let Some(list) = text.split("当前已登记: ").nth(1) {
+                    let list = list.split('）').next().unwrap_or(list);
+                    let list = list.split('。').next().unwrap_or(list);
+                    listings.push(list.trim().to_string());
+                }
+            }
+        }
+        assert!(
+            !listings.is_empty(),
+            "工具描述里找不到任何「当前已登记:」清单"
+        );
+        for spec in crate::surfaces::SURFACES {
+            assert!(
+                listings
+                    .iter()
+                    .all(|list| list.split(", ").any(|id| id == spec.id)),
+                "某个「当前已登记:」清单缺少已登记面 id `{}`；清单: {listings:?}；SURFACES: {}",
+                spec.id,
+                ids
+            );
+        }
     }
 
     #[test]
