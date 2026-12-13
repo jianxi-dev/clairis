@@ -423,8 +423,17 @@ fn state_path(base: &Path) -> PathBuf {
     base.join("state").join(STATE_FILE)
 }
 
-fn snapshots_dir(base: &Path) -> PathBuf {
+pub(crate) fn snapshots_dir(base: &Path) -> PathBuf {
     base.join("snapshots")
+}
+
+/// 快照目录名安全字符白名单（供联合快照 / 迁移快照复用）：只接受字母数字与
+/// `.` `_` `-`，拒绝路径穿越与其他分隔符。
+pub(crate) fn is_safe_snapshot_dir_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 /// 旧版单文件配置（分层改造前的 `app_config.json`）。
@@ -434,14 +443,14 @@ fn legacy_path(base: &Path) -> PathBuf {
 
 // ── 原子写（design §D2）───────────────────────────────────────
 
-fn io_err(context: &str, source: std::io::Error) -> AppError {
+pub(crate) fn io_err(context: &str, source: std::io::Error) -> AppError {
     AppError::Io {
         context: context.into(),
         source,
     }
 }
 
-fn json_err(context: &str, source: serde_json::Error) -> AppError {
+pub(crate) fn json_err(context: &str, source: serde_json::Error) -> AppError {
     AppError::Serialization {
         context: context.into(),
         source,
@@ -483,7 +492,7 @@ pub(crate) fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
 
 // ── 合并（design §D2）────────────────────────────────────────
 
-fn merge_json(defaults: &Value, user: &Value) -> Value {
+pub(crate) fn merge_json(defaults: &Value, user: &Value) -> Value {
     match (defaults, user) {
         (Value::Object(base), Value::Object(over)) => {
             let mut merged = base.clone();
@@ -512,7 +521,7 @@ fn read_json(path: &Path) -> Result<Option<Value>, AppError> {
 }
 
 /// 损坏的文件改名留档后按缺失处理，避免一次手滑就让应用起不来。
-fn read_json_or_quarantine(path: &Path) -> Option<Value> {
+pub(crate) fn read_json_or_quarantine(path: &Path) -> Option<Value> {
     match read_json(path) {
         Ok(value) => value,
         Err(e) => {
@@ -1086,7 +1095,7 @@ pub fn list_snapshots(base: &Path) -> Result<Vec<String>, AppError> {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MigrationSnapshotManifest {
+pub(crate) struct MigrationSnapshotManifest {
     schema_version: u32,
     created_at: String,
     reason: Option<String>,
@@ -1095,7 +1104,7 @@ struct MigrationSnapshotManifest {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MigrationSnapshotEntry {
+pub(crate) struct MigrationSnapshotEntry {
     path: String,
     bytes: u64,
 }
@@ -1131,7 +1140,7 @@ fn migration_snapshot_roots(base: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// 递归复制目录进快照，拒绝符号链接；返回 `(相对路径, 字节数)` 清单。
-fn copy_dir_into_snapshot(
+pub(crate) fn copy_dir_into_snapshot(
     src: &Path,
     dst: &Path,
     rel_prefix: &str,
@@ -1263,7 +1272,7 @@ pub struct MigrationSnapshotInfo {
 }
 
 /// 校验 manifest 条目路径安全（拒绝绝对路径 / `..` 穿越）且与磁盘一致。
-fn validate_migration_entries(
+pub(crate) fn validate_migration_entries(
     dir: &Path,
     manifest: &MigrationSnapshotManifest,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, AppError> {
@@ -1596,7 +1605,7 @@ pub fn import_settings_value_at(base: &Path, raw: &Value) -> Result<(Vec<String>
     Ok((warnings, true))
 }
 
-pub fn apply_patch_at(base: &Path, patch: &Value) -> Result<AppConfig, AppError> {
+pub(crate) fn apply_patch_at(base: &Path, patch: &Value) -> Result<AppConfig, AppError> {
     if !patch.is_object() {
         return Err(AppError::Validation {
             context: "patch".into(),

@@ -36,6 +36,7 @@ use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 
 use crate::config::config_base;
+use crate::errors::AppError;
 
 /// 面项形状。`menu` 由 T2 追加，`icon` 由 T3 追加，`capsule` 由 T4 追加，
 /// `care-scale` 由 pane-tuning-values-v1 / 1.1 追加，`pane-modes` 由 1.2 追加，
@@ -428,8 +429,9 @@ fn surface_file_path(base: &Path, spec: &SurfaceSpec) -> PathBuf {
 }
 
 /// 用户覆盖文件：新面各自独立 `user/<id>.json`（D4），不再塞 `settings.json`。
-/// `pub(crate)` 供 `ai_agent` 写边界复用同一路径解析（不硬编码文件名）。
-pub(crate) fn user_override_path(base: &Path, spec: &SurfaceSpec) -> PathBuf {
+/// `pub` 供 `ai_agent` 写边界与 profile 包（导出 / 应用）复用同一路径解析
+/// （不硬编码文件名）。
+pub fn user_override_path(base: &Path, spec: &SurfaceSpec) -> PathBuf {
     match spec.shape {
         // html-toolbar 沿用既有 settings 字段（D9 兼容，既有设置页行为不变）。
         SurfaceShape::Toolbar => base.join("user").join("settings.json"),
@@ -1685,6 +1687,110 @@ pub(crate) fn merge_public(base: &Value, over: &Value) -> Value {
     deep_merge(base, over)
 }
 
+/// 判断某面是否存在有效用户覆盖（profile 包导出 / diff 用）：文件缺失、
+/// 损坏、`items` 缺失都算「无覆盖」——与 `user_override` 的读语义一致。
+pub(crate) fn has_surface_override(spec: &SurfaceSpec, base: &Path) -> bool {
+    user_override(spec, base).is_some()
+}
+
+/// 安装某面的用户覆盖（profile 包应用 / 联合快照回滚共用）：把 `payload`
+/// 原子写进该面的覆盖文件，只动用户覆盖层。`payload` 为 `None` 表示删除
+/// 覆盖（恢复默认）。写前经 `validate_surface_override` 校验，非法即拒绝。
+pub(crate) fn install_surface_override(
+    spec: &SurfaceSpec,
+    base: &Path,
+    payload: Option<&Value>,
+) -> Result<(), AppError> {
+    let path = user_override_path(base, spec);
+    let Some(payload) = payload else {
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| AppError::Io {
+                context: "install_surface_override".into(),
+                source: e,
+            })?;
+        }
+        return Ok(());
+    };
+    validate_surface_override(spec, payload)?;
+    let stored = match spec.shape {
+        // html-toolbar 的覆盖在 user/settings.json 的 htmlToolbarItems 字段
+        // （D9 兼容）：只取 items 数组写进该字段，保留 settings 其余键。
+        SurfaceShape::Toolbar => {
+            let items = payload
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let current = crate::config::read_json_or_quarantine(&path).unwrap_or(Value::Null);
+            let mut obj = match current {
+                Value::Object(map) => map,
+                _ => serde_json::Map::new(),
+            };
+            obj.insert("htmlToolbarItems".into(), Value::Array(items));
+            Value::Object(obj)
+        }
+        _ => payload.clone(),
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| AppError::Io {
+            context: "install_surface_override".into(),
+            source: e,
+        })?;
+    }
+    let data = serde_json::to_vec_pretty(&stored).map_err(|e| AppError::Serialization {
+        context: "install_surface_override".into(),
+        source: e,
+    })?;
+    crate::config::atomic_write(&path, &data)
+}
+
+/// 校验待安装的面覆盖：`schemaVersion` 不得高于宿主支持；`items` 形状与该面
+/// 读语义一致（html-toolbar 为 id 字符串数组；icons 为概念键对象；其余为对象
+/// 数组）。非法即拒绝，不落盘。
+fn validate_surface_override(spec: &SurfaceSpec, payload: &Value) -> Result<(), AppError> {
+    if override_schema_version_value(payload) > SUPPORTED_SURFACE_SCHEMA {
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!(
+                "数据面 {} 覆盖 schemaVersion {} 高于宿主支持 {}",
+                spec.id,
+                override_schema_version_value(payload),
+                SUPPORTED_SURFACE_SCHEMA
+            ),
+        });
+    }
+    if !surface_override_shape_ok(spec, payload) {
+        return Err(AppError::Validation {
+            context: "profile".into(),
+            message: format!("数据面 {} 覆盖 items 形状不符", spec.id),
+        });
+    }
+    Ok(())
+}
+
+/// 覆盖 JSON 自报的 `schemaVersion`（缺省即宿主支持版本）。
+pub(crate) fn override_schema_version_value(payload: &Value) -> u32 {
+    payload
+        .get("schemaVersion")
+        .and_then(Value::as_u64)
+        .map(|version| u32::try_from(version).unwrap_or(u32::MAX))
+        .unwrap_or(SUPPORTED_SURFACE_SCHEMA)
+}
+
+/// `items` 形状是否与该面读语义一致（html-toolbar 为 id 字符串数组；icons 为
+/// 概念键对象；其余为对象数组）。
+pub(crate) fn surface_override_shape_ok(spec: &SurfaceSpec, payload: &Value) -> bool {
+    let items = payload.get("items");
+    match spec.shape {
+        SurfaceShape::Toolbar => items
+            .and_then(Value::as_array)
+            .map(|list| list.iter().all(Value::is_string))
+            .unwrap_or(false),
+        SurfaceShape::Icon => items.and_then(Value::as_object).is_some(),
+        _ => items.and_then(Value::as_array).is_some(),
+    }
+}
+
 /// 深合并（对象递归，数组/标量整体替换）——与 `config::merge_json` 同语义。
 fn deep_merge(base: &Value, over: &Value) -> Value {
     match (base, over) {
@@ -2573,7 +2679,7 @@ pub fn load_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
     load_embedded_surface(spec, base)
 }
 
-fn override_schema_version(spec: &SurfaceSpec, base: &Path) -> u32 {
+pub(crate) fn override_schema_version(spec: &SurfaceSpec, base: &Path) -> u32 {
     let path = user_override_path(base, spec);
     if let Ok(meta) = std::fs::metadata(&path) {
         if meta.len() > SURFACE_OVERRIDE_MAX_BYTES {
