@@ -40,6 +40,8 @@ import {
   parseAddress,
   searchUrl,
   showBrowser,
+  suppressBrowserWebviews,
+  restoreBrowserWebviews,
   syncBounds,
   type BridgeMessage,
   type BrowserFindResult,
@@ -47,6 +49,10 @@ import {
 } from "../../lib/browserHost";
 import { isTauriEnv } from "../../utils/tauri";
 import { useBrowserFindStore } from "../../stores/browserFind";
+import { useBrowserSettingsStore } from "../../stores/browserSettings";
+import { useEditorStore } from "../../stores/editorStore";
+import { useConfig } from "../../hooks/useConfig";
+import BrowserSettingsPanel from "../BrowserSettingsPanel";
 import Icon from "../Icon";
 import FaviconImg from "../FaviconImg";
 import BrowserStartPage from "../BrowserStartPage";
@@ -441,6 +447,28 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       .then((list) => setHistory([...list].reverse()))
       .catch((e) => console.error("[browser] history load failed", e));
   }, []);
+  // BR-22 浏览器设置面板（双入口：工具栏齿轮 / QuickOpen，均落 browserSettings store）。
+  const settingsOpen = useBrowserSettingsStore((s) => s.openTabId === tabId);
+  const closeSettings = useBrowserSettingsStore((s) => s.close);
+  const { scheduleSave } = useConfig();
+  // 显性模态：面板打开期间抑制子 webview（页面暂隐），关闭恢复。
+  useEffect(() => {
+    if (!settingsOpen) return;
+    suppressBrowserWebviews();
+    return () => restoreBrowserWebviews();
+  }, [settingsOpen]);
+
+  const saveBrowserHome = useCallback(
+    (home: string) => {
+      useEditorStore.setState((st) => ({
+        config: { ...st.config, browserHome: home === "" ? null : home },
+      }));
+      scheduleSave();
+      closeSettings();
+    },
+    [scheduleSave, closeSettings],
+  );
+
   // BR-21 初始页：空 path 页签拉历史供常用站点区（address 聚焦也会拉）。
   useEffect(() => {
     if (tab?.path === "") loadHistory();
@@ -559,6 +587,17 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
         >
           <Icon name="refresh" size={18} />
+        </button>
+        {/* BR-22：浏览器设置入口（面板见 BrowserSettingsPanel） */}
+        <button
+          type="button"
+          data-testid="browser-settings-btn"
+          title="浏览器设置"
+          aria-label="浏览器设置"
+          onClick={() => useBrowserSettingsStore.getState().open(tabId)}
+          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+        >
+          <Icon name="settings" size={18} />
         </button>
         <form onSubmit={onNavigate} className="flex-1 min-w-0 ml-1 relative">
           <div className="relative flex items-center gap-1 px-2 h-6 rounded-md border border-[var(--app-border)] bg-[var(--app-sunken)]">
@@ -766,12 +805,17 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                   new DOMRect(0, 0, 800, 600)),
               ).catch((err) => console.error("[browser] open failed", err));
             }}
-            onOpenSettings={() => {
-              // 设置面板由票 2.1 接线；本票占位。
-            }}
+            onOpenSettings={() => useBrowserSettingsStore.getState().open(tabId)}
           />
         )}
       </div>
+      {settingsOpen && (
+        <BrowserSettingsPanel
+          home={useEditorStore.getState().config.browserHome ?? ""}
+          onSave={saveBrowserHome}
+          onClose={closeSettings}
+        />
+      )}
     </div>
   );
 }

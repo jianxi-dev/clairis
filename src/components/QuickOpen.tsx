@@ -31,6 +31,7 @@ export interface QuickOpenProps {
   onOpenGrid: () => void;
   onOpenSettings: () => void;
   onOpenBrowser?: () => void;
+  onOpenBrowserSettings?: () => void;
   onOpenHistory?: () => void;
 }
 
@@ -85,6 +86,7 @@ export default function QuickOpen({
   onOpenGrid,
   onOpenSettings,
   onOpenBrowser,
+  onOpenBrowserSettings,
   onOpenHistory,
 }: QuickOpenProps) {
   const tabs = useStore((s) => s.tabs);
@@ -119,21 +121,28 @@ export default function QuickOpen({
         run: () => onOpenBrowser?.(),
       },
       {
+        key: "cmd:browser-clear-data",
+        label: "清空浏览器站点数据…",
+        hint: "",
+        icon: "refresh" as IconName,
+        run: () => {},
+      },
+      {
+        key: "cmd:browser-settings",
+        label: "浏览器设置",
+        hint: "",
+        icon: "settings" as IconName,
+        run: () => onOpenBrowserSettings?.(),
+      },
+      {
         key: "cmd:history",
         label: "全局历史",
         hint: "⌘Y",
         icon: "clock" as IconName,
         run: () => onOpenHistory?.(),
       },
-      {
-        key: CLEAR_DATA_KEY,
-        label: "清空浏览器站点数据…",
-        hint: "",
-        icon: "refresh" as IconName,
-        run: () => {},
-      },
     ],
-    [onOpenGrid, onOpenSettings, onOpenBrowser, onOpenHistory],
+    [onOpenGrid, onOpenSettings, onOpenBrowser, onOpenHistory, onOpenBrowserSettings],
   );
 
   const items = useMemo(

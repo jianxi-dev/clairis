@@ -12,6 +12,7 @@ import { useCaptureOverlayStore } from "./stores/captureOverlay";
 import { useDocPropertyPanelStore } from "./stores/docPropertyPanel";
 import { useSearchFloatStore } from "./stores/searchFloat";
 import { isTauriEnv } from "./utils/tauri";
+import { useBrowserSettingsStore } from "./stores/browserSettings";
 import { useBrowserFindStore } from "./stores/browserFind";
 import StatusBar from "./components/StatusBar";
 import TooltipLayer from "./components/TooltipLayer";
@@ -645,6 +646,14 @@ function App() {
 
   // 快速打开回调保持引用稳定，避免 QuickOpen 的键盘 effect 每帧重订阅。
   const handleQuickOpenClose = useCallback(() => setQuickOpenOpen(false), []);
+  // BR-22：QuickOpen「浏览器设置」→ 打开 active browser 页签的设置面板。
+  const handleQuickOpenBrowserSettings = useCallback(() => {
+    const st = useStore.getState();
+    const tab = st.activeTabId ? st.tabs[st.activeTabId] : undefined;
+    if (tab?.fileKind === "browser" && st.activeTabId) {
+      useBrowserSettingsStore.getState().open(st.activeTabId);
+    }
+  }, []);
   const handleQuickOpenTab = useCallback((tabId: string) => {
     useStore.getState().switchTab(tabId);
     useStore.getState().setScene("workspace");
@@ -1571,6 +1580,7 @@ function App() {
         onOpenPath={handleQuickOpenPath}
         onOpenGrid={handleQuickOpenGrid}
         onOpenSettings={handleQuickOpenSettings}
+        onOpenBrowserSettings={handleQuickOpenBrowserSettings}
         onOpenBrowser={handleQuickOpenBrowser}
         onOpenHistory={handleQuickOpenHistory}
       />
