@@ -25,6 +25,9 @@ use crate::errors::AppError;
 const MANIFEST_FILE: &str = "manifest.json";
 const SKILL_FILE: &str = "SKILL.md";
 const DISABLED_MARKER: &str = ".disabled";
+/// 宿主盖章的信任标签 sidecar：内容为 `user` / `ai`。不写进 manifest，也不随导出
+/// 带走（导出排除该文件），再导入时由宿主重新盖章为 `user`。
+const VERIFIED_SOURCE_MARKER: &str = ".verified-source";
 
 // ── zip 解压资源上限（防 zip bomb）─────────────────────────────
 /// 单个 zip 最多条目数。
@@ -87,7 +90,10 @@ pub struct ExtensionPackage {
     pub name: String,
     pub version: String,
     pub description: String,
+    /// 声明元数据，仅校验属于 `builtin|ai|user`；信任判断用 `verifiedSource`。
     pub source: String,
+    /// 宿主计算的信任标签："builtin" | "ai" | "user"。
+    pub verified_source: String,
     /// "config" | "registry" | "skill"
     pub kind: String,
     pub permissions: Vec<String>,
@@ -173,6 +179,35 @@ fn is_valid_id(value: &str) -> bool {
 
 fn is_builtin(id: &str) -> bool {
     matches!(id, BUILTIN_READING | BUILTIN_OUTLINE)
+}
+
+/// 读取包目录的 sidecar 信任标签：缺失返回 `None`。
+fn read_verified_source(dir: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(dir.join(VERIFIED_SOURCE_MARKER)).ok()?;
+    let value = raw.trim();
+    match value {
+        "user" | "ai" => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+/// 写入包目录的 sidecar 信任标签。
+fn write_verified_source(dir: &Path, value: &str) -> Result<(), AppError> {
+    std::fs::write(dir.join(VERIFIED_SOURCE_MARKER), value).map_err(|e| {
+        io(
+            &format!("write {}", dir.join(VERIFIED_SOURCE_MARKER).display()),
+            e,
+        )
+    })
+}
+
+/// 推导包的信任标签：内置包 = `builtin`；有 sidecar 读 sidecar；无 sidecar 的非内置
+/// 包默认 `user`（导入即盖 user）。
+fn verified_source_for(dir: &Path, id: &str) -> String {
+    if is_builtin(id) {
+        return "builtin".into();
+    }
+    read_verified_source(dir).unwrap_or_else(|| "user".into())
 }
 
 fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), AppError> {
@@ -505,7 +540,7 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
     };
 
     for package in packages {
-        if package.source == "builtin" || !package.enabled {
+        if package.verified_source == "builtin" || !package.enabled {
             continue;
         }
         if min_version_too_high(&package.min_app_version) {
@@ -609,12 +644,14 @@ fn to_package(
 ) -> ExtensionPackage {
     let (_, warnings) = accept_contributions(&manifest);
     let contributes = manifest.contributes.clone();
+    let verified_source = verified_source_for(dir, &manifest.id);
     ExtensionPackage {
         id: manifest.id,
         name: manifest.name,
         version: manifest.version,
         description: manifest.description,
         source: manifest.source,
+        verified_source,
         kind: manifest.kind,
         permissions: manifest.permissions,
         min_app_version: manifest.min_app_version,
@@ -636,6 +673,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             version: "0.1.0".into(),
             description: "标月内置的阅读辅助能力（进度、目录、排版）。".into(),
             source: "builtin".into(),
+            verified_source: "builtin".into(),
             kind: "skill".into(),
             permissions: Vec::new(),
             min_app_version: String::new(),
@@ -651,6 +689,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             version: "0.1.0".into(),
             description: "标月内置的大纲辅助能力（标题解析、大纲生成）。".into(),
             source: "builtin".into(),
+            verified_source: "builtin".into(),
             kind: "skill".into(),
             permissions: Vec::new(),
             min_app_version: String::new(),
@@ -827,6 +866,15 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
             format!("内置扩展 id {} 不可导入", manifest.id),
         ));
     }
+    if manifest.source == "builtin" {
+        return Err(validation(
+            "import",
+            format!(
+                "包 {} 声明 source 为 builtin，内置身份不可由用户包自报，已拒收",
+                manifest.id
+            ),
+        ));
+    }
 
     let extensions = extensions_dir_base(base);
     std::fs::create_dir_all(&extensions)
@@ -853,6 +901,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
             e,
         )
     })?;
+    write_verified_source(&target, "user")?;
     drop(_temp);
 
     let (_, warnings) = accept_contributions(&manifest);
@@ -866,6 +915,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         version: manifest.version,
         description: manifest.description,
         source: manifest.source,
+        verified_source: "user".into(),
         kind: manifest.kind,
         permissions: manifest.permissions,
         min_app_version: manifest.min_app_version,
@@ -1028,6 +1078,9 @@ fn add_dir_entries<W: Write + std::io::Seek>(
             .strip_prefix(base)
             .map_err(|e| validation("zip", e.to_string()))?;
         let name = rel.to_string_lossy().replace('\\', "/");
+        if path.file_name().and_then(|n| n.to_str()) == Some(VERIFIED_SOURCE_MARKER) {
+            continue;
+        }
         if path.is_dir() {
             zip.add_directory(format!("{name}/"), options)
                 .map_err(|e| zip_err("zip directory", e))?;
@@ -1169,6 +1222,7 @@ pub fn generate_extension_package_at(
         .map_err(|e| io(&format!("write {}", dir.join(MANIFEST_FILE).display()), e))?;
     std::fs::write(dir.join(SKILL_FILE), &skill)
         .map_err(|e| io(&format!("write {}", dir.join(SKILL_FILE).display()), e))?;
+    write_verified_source(&dir, "ai")?;
 
     Ok(ExtensionPackage {
         id,
@@ -1176,6 +1230,7 @@ pub fn generate_extension_package_at(
         version: "0.1.0".into(),
         description: prompt,
         source: "ai".into(),
+        verified_source: "ai".into(),
         kind: "skill".into(),
         permissions: Vec::new(),
         min_app_version: String::new(),
@@ -1197,11 +1252,11 @@ pub fn read_extension_skill_at(base: &Path, id: &str) -> Result<String, AppError
 }
 
 /// 汇总当前启用中的用户 / AI 扩展，拼成一段给 AI agent 的背景知识。
-/// 内置扩展（`source == "builtin"`）不注入；停用的扩展不注入；无扩展时返回空串。
+/// 内置扩展（`verifiedSource == "builtin"`）不注入；停用的扩展不注入；无扩展时返回空串。
 pub fn enabled_skill_context_at(base: &Path) -> Result<String, AppError> {
     let mut sections = Vec::new();
     for package in list_extension_packages_at(base)? {
-        if !package.enabled || package.source == "builtin" {
+        if !package.enabled || package.verified_source == "builtin" {
             continue;
         }
         sections.push(format!("## 扩展：{}\n\n{}", package.name, package.skill));
@@ -1349,6 +1404,9 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join(SKILL_FILE), format!("# {name}\n\n正文\n")).unwrap();
+        if source != "builtin" {
+            std::fs::write(dir.join(VERIFIED_SOURCE_MARKER), source).unwrap();
+        }
         dir
     }
 
@@ -1370,6 +1428,7 @@ mod tests {
 
         let builtin = &packages[0];
         assert_eq!(builtin.source, "builtin");
+        assert_eq!(builtin.verified_source, "builtin");
         assert!(builtin.enabled);
         assert!(builtin.dir.is_none());
 
@@ -1377,6 +1436,10 @@ mod tests {
         assert!(user.enabled);
         assert!(user.dir.as_deref().unwrap().ends_with("user-one"));
         assert_eq!(user.skill, "# 用户扩展一\n\n正文\n");
+        assert_eq!(
+            user.verified_source, "user",
+            "无 sidecar 的非内置包默认 user"
+        );
 
         let ai = packages.iter().find(|p| p.id == "ai-two").unwrap();
         assert!(!ai.enabled, ".disabled 标记应反映为停用");
@@ -1410,6 +1473,7 @@ mod tests {
         assert_eq!(package.name, "我的扩展");
         assert_eq!(package.version, "0.1.0");
         assert_eq!(package.source, "user");
+        assert_eq!(package.verified_source, "user", "导入包应盖 user 章");
         assert!(package.enabled);
         assert_eq!(package.skill, "# 我的扩展\n\n技能正文\n");
 
@@ -1417,6 +1481,33 @@ mod tests {
         assert!(installed.join(MANIFEST_FILE).exists());
         assert!(installed.join(SKILL_FILE).exists());
         assert!(!installed.join(DISABLED_MARKER).exists());
+        assert_eq!(
+            std::fs::read_to_string(installed.join(VERIFIED_SOURCE_MARKER)).unwrap(),
+            "user",
+            "sidecar 应写入 user"
+        );
+    }
+
+    #[test]
+    fn import_rejects_user_package_claiming_builtin_source() {
+        let dir = temp_base("import-builtin-source");
+        let base = dir.path().to_path_buf();
+        let src = base.join("incoming-builtin-claim");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join(MANIFEST_FILE),
+            r#"{"id":"fake-builtin","name":"伪装内置","version":"0.1.0","description":"d","source":"builtin"}"#,
+        )
+        .unwrap();
+        std::fs::write(src.join(SKILL_FILE), "# x\n").unwrap();
+
+        let err = import_extension_package_at(&base, src.to_str().unwrap())
+            .expect_err("自报 builtin 的用户包应被拒收");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(
+            !base.join("extensions/fake-builtin").exists(),
+            "拒收后不得留下包目录"
+        );
     }
 
     #[test]
@@ -1743,6 +1834,49 @@ mod tests {
     }
 
     #[test]
+    fn export_omits_sidecar_and_reimport_restamps_user() {
+        let dir = temp_base("sidecar-roundtrip");
+        let base = dir.path().to_path_buf();
+        let generated = generate_extension_package_at(&base, "导出回环提示词").unwrap();
+        assert_eq!(generated.verified_source, "ai");
+        let id = generated.id.clone();
+
+        let zip_path = package_extension_package_at(&base, &id).unwrap();
+        let archive = std::fs::File::open(&zip_path).unwrap();
+        let mut zip = zip::ZipArchive::new(archive).unwrap();
+        for index in 0..zip.len() {
+            let entry = zip.by_index(index).unwrap();
+            assert!(
+                !entry.name().contains(VERIFIED_SOURCE_MARKER),
+                "导出不得包含 sidecar：{}",
+                entry.name()
+            );
+        }
+        drop(zip);
+
+        let reinstalled = import_extension_package_at(&base, &zip_path).unwrap();
+        assert_eq!(reinstalled.id, id);
+        assert_eq!(reinstalled.name, generated.name);
+        assert_eq!(reinstalled.version, generated.version);
+        assert_eq!(reinstalled.description, generated.description);
+        assert_eq!(reinstalled.skill, generated.skill);
+        assert_eq!(reinstalled.source, "ai", "声明元数据原样保留");
+        assert_eq!(
+            reinstalled.verified_source, "user",
+            "再导入后徽章重新盖章为 user"
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                base.join("extensions")
+                    .join(&id)
+                    .join(VERIFIED_SOURCE_MARKER)
+            )
+            .unwrap(),
+            "user"
+        );
+    }
+
+    #[test]
     fn export_preserves_disabled_state_through_round_trip() {
         let dir = temp_base("rt-disabled");
         let base = dir.path().to_path_buf();
@@ -1764,6 +1898,7 @@ mod tests {
         assert!(package.id.starts_with("ai-"), "got {}", package.id);
         assert!(is_valid_id(&package.id));
         assert_eq!(package.source, "ai");
+        assert_eq!(package.verified_source, "ai", "AI 生成包应盖 ai 章");
         assert!(package.enabled);
         assert!(package.dir.is_some());
         assert!(
@@ -1777,6 +1912,11 @@ mod tests {
         assert!(dir.join(MANIFEST_FILE).exists());
         assert!(dir.join(SKILL_FILE).exists());
         assert!(!dir.join(DISABLED_MARKER).exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join(VERIFIED_SOURCE_MARKER)).unwrap(),
+            "ai",
+            "sidecar 应写入 ai"
+        );
 
         // 确定性：同一提示词得到同一 id
         let again = generate_extension_package_at(&base, "帮我每周总结阅读笔记").unwrap();
@@ -1925,6 +2065,24 @@ mod tests {
         set_extension_package_enabled_at(&base, "ctx-off", true).unwrap();
         let after = enabled_skill_context_at(&base).unwrap();
         assert!(after.contains("停用扩展"), "重新启用后应注入：{after}");
+    }
+
+    #[test]
+    fn enabled_skill_context_ignores_declared_source_and_reads_verified_source() {
+        let dir = temp_base("skill-context-verified");
+        let base = dir.path().to_path_buf();
+        // 声明 source=builtin 但无 sidecar → 宿主按 verifiedSource 推导为 user，仍注入。
+        write_package(&base, "declared-builtin", "builtin", "声明内置实为导入");
+        // 声明 source=user 且 sidecar=ai → 按 ai 注入（不被声明 source 影响）。
+        write_package(&base, "ai-stamped", "user", "盖章 AI");
+
+        let context = enabled_skill_context_at(&base).unwrap();
+
+        assert!(
+            context.contains("声明内置实为导入"),
+            "声明 source=builtin 不应被当作内置跳过：{context}"
+        );
+        assert!(context.contains("盖章 AI"), "sidecar=ai 应注入：{context}");
     }
 
     #[test]
@@ -2470,6 +2628,35 @@ mod tests {
         assert!(accepted.toolbar.is_empty());
         assert_eq!(warnings.len(), 1, "got {warnings:?}");
         assert!(warnings[0].contains("pkg-bad") && warnings[0].contains("toolbar:add"));
+    }
+
+    #[test]
+    fn enabled_contributions_reads_verified_source_not_declared_source() {
+        let dir = temp_base("contrib-verified");
+        let base = dir.path().to_path_buf();
+        // 声明 source=user 但 sidecar=ai → 按 ai 投影（不被声明 source 影响）。
+        write_contribution_package(
+            &base,
+            "ai-stamped",
+            serde_json::json!({"menus": [{
+                "id": "ai-stamped-menu",
+                "group": "pane-header",
+                "label": "盖章 AI 菜单",
+                "icon": "sparkle",
+                "action": "toggle-preview"
+            }]}),
+            &["menus:add"],
+            false,
+        );
+        write_verified_source(&base.join("extensions/ai-stamped"), "ai").unwrap();
+
+        let (accepted, _) = enabled_contributions(&base);
+
+        assert_eq!(accepted.menus.len(), 1);
+        assert_eq!(
+            accepted.menus[0]["id"],
+            serde_json::json!("ai-stamped-menu")
+        );
     }
 
     #[test]
