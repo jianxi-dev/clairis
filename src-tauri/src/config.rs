@@ -154,6 +154,19 @@ pub struct AppConfig {
     /// 缺省 None 的语义 = 300（现状 CSS `min(300px, …)` 的 300）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_float_w: Option<f64>,
+    /// presentation profile 选择层（surface-profiles-batch / SP-2）：当前生效的
+    /// profile id。缺省 `"default"` = 无 profile，默认面原样生效。非 `default` 时
+    /// 该 profile 的局部覆盖层按各面既有 `merge` 策略并入有效集合。
+    /// `default` + `skip_serializing_if` 让老配置仍能读、新配置不多出空字段。
+    #[serde(
+        default = "default_active_profile_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub active_profile_id: Option<String>,
+}
+
+fn default_active_profile_id() -> Option<String> {
+    Some("default".into())
 }
 
 /// 扩展包启用态（extension-package-v2 D5）：settings 优先于旧 `.disabled` 标记。
@@ -350,6 +363,7 @@ impl Default for AppConfig {
             outline_w: None,
             outline_max_h: None,
             search_float_w: None,
+            active_profile_id: default_active_profile_id(),
             sidebar_left_visible: Some(true),
             sidebar_right_visible: Some(false),
             sidebar_left_width: Some(220.0),
@@ -1003,6 +1017,14 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
             )?;
         }
     }
+    if let Some(id) = &config.active_profile_id {
+        if id.trim().is_empty() {
+            return Err(AppError::Validation {
+                context: "activeProfileId".into(),
+                message: "不能为空白".into(),
+            });
+        }
+    }
     if let Some(items) = &config.html_toolbar_items {
         if items.is_empty() || items.len() > HTML_TOOLBAR_ALLOWED_IDS.len() {
             return Err(AppError::Validation {
@@ -1459,7 +1481,8 @@ fn nested_defaults() -> Value {
         "mediaTheme": null,
         "outlineW": null,
         "outlineMaxH": null,
-        "searchFloatW": null
+        "searchFloatW": null,
+        "activeProfileId": null
     })
 }
 
@@ -1957,6 +1980,27 @@ mod tests {
 
     fn read_user(base: &Path) -> String {
         std::fs::read_to_string(user_path(base)).unwrap()
+    }
+
+    #[test]
+    fn active_profile_id缺省为default且可补丁切换() {
+        let dir = temp_base("active_profile");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        let config = load_config_at(base).unwrap();
+        assert_eq!(config.active_profile_id.as_deref(), Some("default"));
+
+        let patched =
+            apply_patch_at(base, &serde_json::json!({"activeProfileId": "work"})).unwrap();
+        assert_eq!(patched.active_profile_id.as_deref(), Some("work"));
+        let user: Value = serde_json::from_str(&read_user(base)).unwrap();
+        assert_eq!(user["activeProfileId"], serde_json::json!("work"));
+
+        let after = read_user(base);
+        let err = apply_patch_at(base, &serde_json::json!({"activeProfileId": "   "})).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert_eq!(read_user(base), after, "非法值不得落盘");
     }
 
     #[test]

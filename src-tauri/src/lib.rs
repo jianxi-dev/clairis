@@ -26,12 +26,13 @@ use commands::recent::list_recent_documents;
 use commands::search::search_documents;
 use commands::translate::{stop_translation, translate_text};
 use extension_packages::{
-    apply_profile, export_migration_package, export_profile_package, generate_extension_package,
-    import_extension_package, import_migration_package, list_extension_packages,
-    list_profile_snapshots, package_extension_package, pick_extension_source,
-    pick_migration_source, preview_migration_import, preview_profile_import, read_extension_skill,
-    remove_extension_package, restore_profile_snapshot, set_extension_package_enabled,
-    skill_injection_summary, validate_extension_package,
+    apply_profile, delete_profile, export_migration_package, export_profile_package,
+    generate_extension_package, import_extension_package, import_migration_package,
+    import_profile_package, list_extension_packages, list_profile_snapshots, list_profiles,
+    package_extension_package, pick_extension_source, pick_migration_source,
+    preview_migration_import, preview_profile_import, read_extension_skill,
+    remove_extension_package, restore_profile_snapshot, set_active_profile,
+    set_extension_package_enabled, skill_injection_summary, validate_extension_package,
 };
 
 /// Register a media path for the media:// preview protocol (called by the frontend).
@@ -373,8 +374,12 @@ pub fn run() {
             export_profile_package,
             preview_profile_import,
             apply_profile,
+            import_profile_package,
             restore_profile_snapshot,
             list_profile_snapshots,
+            list_profiles,
+            set_active_profile,
+            delete_profile,
             pick_extension_source,
             pick_migration_source,
             generate_extension_package,
