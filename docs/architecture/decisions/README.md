@@ -17,7 +17,7 @@
 - 旧决定发生改变时，**只新增一条 superseding ADR**，不改写旧 ADR 正文。
 - 新增文档须带 frontmatter（`title` / `type: adr` / `status` / `last_updated`），规范见 `../../GOVERNANCE.md`。
 
-## 当前 ADR 索引（0001–0012）
+## 当前 ADR 索引（0001–0013）
 
 | # | 决策 | 状态 |
 |---|---|---|
@@ -33,6 +33,7 @@
 | 0010 | HTML 可视化编辑以 content 为唯一真相 | accepted |
 | 0011 | 场景化外壳与 Pane 递归树取代旧扁平分屏 | accepted |
 | 0012 | 编辑器撤销历史边界三原则 | accepted |
+| 0013 | 插件沙箱独立信任域与 JSON 声明式动作配方 | accepted |
 
 ## 权威级别
 
