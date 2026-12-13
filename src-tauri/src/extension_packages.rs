@@ -922,6 +922,9 @@ fn accept_parts(
                             "{package_id}: theme 贡献有 {rejected} 项被拒（{first}）"
                         ));
                     }
+                    // 对比度机检（TP-3 / 设计 D4）：对包声明的整套 token 跑，
+                    // 不达标前景回退默认 + 聚合告警（不整包拒绝）。
+                    warnings.extend(crate::extensions::enforce_contrast(&mut accepted.theme));
                 }
             }
             Some(_) => {}
@@ -4732,6 +4735,68 @@ mod tests {
             "radius 走长度形状，不被颜色校验误拒"
         );
         assert!(accepted.theme.contains_key("--app-shadow"));
+    }
+
+    #[test]
+    fn theme_package_low_contrast_token_falls_back_with_aggregated_warning() {
+        let manifest = ExtensionManifest {
+            id: "user-theme".into(),
+            name: "用户主题".into(),
+            version: "1.0.0".into(),
+            description: "d".into(),
+            source: "user".into(),
+            schema_version: 2,
+            kind: "theme".into(),
+            contributes: serde_json::json!({
+                "theme": {"--app-bg": "#ffffff", "--app-text-2": "#c8c8c8"}
+            }),
+            permissions: vec!["theme:write".into()],
+            min_app_version: String::new(),
+            execution: None,
+            skills: Vec::new(),
+            commands: Vec::new(),
+        };
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert_eq!(
+            accepted.theme.get("--app-text-2").map(String::as_str),
+            Some("#55595f"),
+            "低对比前景应回退内置默认"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("对比度") && w.contains("--app-text-2")),
+            "got {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn theme_package_wcag_compliant_tokens_pass_without_warning() {
+        let manifest = ExtensionManifest {
+            id: "user-theme".into(),
+            name: "用户主题".into(),
+            version: "1.0.0".into(),
+            description: "d".into(),
+            source: "user".into(),
+            schema_version: 2,
+            kind: "theme".into(),
+            contributes: serde_json::json!({
+                "theme": {"--app-bg": "#ffffff", "--app-text-2": "#55595f"}
+            }),
+            permissions: vec!["theme:write".into()],
+            min_app_version: String::new(),
+            execution: None,
+            skills: Vec::new(),
+            commands: Vec::new(),
+        };
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(
+            accepted.theme.get("--app-text-2").map(String::as_str),
+            Some("#55595f")
+        );
     }
 
     // ── minAppVersion 版本门（#1803）────────────────────────────
