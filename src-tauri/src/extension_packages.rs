@@ -167,6 +167,10 @@ fn exports_dir_base(base: &Path) -> PathBuf {
     base.join("exports")
 }
 
+fn snapshots_dir_base(base: &Path) -> PathBuf {
+    base.join("snapshots")
+}
+
 // ── 校验 ─────────────────────────────────────────────────────
 
 /// `id` 必须匹配 `[a-z0-9-]+`。
@@ -1368,11 +1372,31 @@ pub fn set_extension_package_enabled_at(
     Ok(())
 }
 
+pub fn backup_extension_package_at(base: &Path, id: &str) -> Result<PathBuf, AppError> {
+    if is_builtin(id) {
+        return Err(validation("extensionPackage", "内置扩展不可备份"));
+    }
+    let dir = package_dir_at(base, id)?;
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.3f");
+    let backup = snapshots_dir_base(base)
+        .join("extensions")
+        .join(format!("{id}-{stamp}"));
+    if backup.exists() {
+        return Err(validation(
+            "extensionPackage",
+            format!("备份目录已存在，拒绝覆盖：{}", backup.display()),
+        ));
+    }
+    copy_dir(&dir, &backup)?;
+    Ok(backup)
+}
+
 pub fn remove_extension_package_at(base: &Path, id: &str) -> Result<(), AppError> {
     if is_builtin(id) {
         return Err(validation("extensionPackage", "内置扩展不可卸载"));
     }
     let dir = package_dir_at(base, id)?;
+    backup_extension_package_at(base, id)?;
     std::fs::remove_dir_all(&dir).map_err(|e| io(&format!("remove {}", dir.display()), e))?;
     Ok(())
 }
@@ -1522,6 +1546,7 @@ pub fn generate_extension_package_at(
 
     let dir = extensions_dir_base(base).join(&id);
     if dir.exists() {
+        backup_extension_package_at(base, &id)?;
         std::fs::remove_dir_all(&dir)
             .map_err(|e| io(&format!("remove old package {}", dir.display()), e))?;
     }
@@ -2133,6 +2158,99 @@ mod tests {
 
         remove_extension_package_at(&base, "gone").unwrap();
         assert!(!base.join("extensions/gone").exists());
+    }
+
+    #[test]
+    fn remove_backs_up_package_before_deleting() {
+        let dir = temp_base("remove-backup");
+        let base = dir.path().to_path_buf();
+        write_package(&base, "gone", "user", "待删扩展");
+
+        remove_extension_package_at(&base, "gone").unwrap();
+
+        let backups = base.join("snapshots").join("extensions");
+        let entries: Vec<PathBuf> = std::fs::read_dir(&backups)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        assert_eq!(entries.len(), 1, "应产生一份备份：{entries:?}");
+        let backup = &entries[0];
+        let name = backup.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("gone-"), "备份名应以 id- 开头：{name}");
+        assert!(backup.join(MANIFEST_FILE).exists());
+        assert!(backup.join(SKILL_FILE).exists());
+        assert_eq!(
+            std::fs::read_to_string(backup.join(SKILL_FILE)).unwrap(),
+            "# 待删扩展\n\n正文\n",
+            "备份应含原 SKILL 内容"
+        );
+        assert!(backup.join(VERIFIED_SOURCE_MARKER).exists());
+        assert!(!base.join("extensions/gone").exists());
+    }
+
+    #[test]
+    fn backup_can_be_copied_back_to_restore_package() {
+        let dir = temp_base("restore");
+        let base = dir.path().to_path_buf();
+        write_package(&base, "gone", "user", "待删扩展");
+
+        let backup = backup_extension_package_at(&base, "gone").unwrap();
+        std::fs::remove_dir_all(base.join("extensions/gone")).unwrap();
+        assert!(copy_dir(&backup, &base.join("extensions/gone")).is_ok());
+
+        let packages = list_extension_packages_at(&base).unwrap();
+        let restored = packages.iter().find(|p| p.id == "gone").unwrap();
+        assert_eq!(restored.name, "待删扩展");
+        assert_eq!(restored.skill, "# 待删扩展\n\n正文\n");
+    }
+
+    #[test]
+    fn generate_backs_up_existing_package_before_overwrite() {
+        let dir = temp_base("generate-backup");
+        let base = dir.path().to_path_buf();
+        let prompt = "帮我每周总结阅读笔记";
+        let first = generate_extension_package_at(&base, prompt).unwrap();
+        assert!(base.join("extensions").join(&first.id).is_dir());
+
+        let second = generate_extension_package_at(&base, prompt).unwrap();
+        assert_eq!(first.id, second.id);
+
+        let backups = base.join("snapshots").join("extensions");
+        let count = std::fs::read_dir(&backups)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().is_dir())
+            .count();
+        assert_eq!(count, 1, "同 id 覆盖前应产生一份备份");
+        let backup = std::fs::read_dir(&backups)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.is_dir())
+            .unwrap();
+        assert!(backup.join(MANIFEST_FILE).exists());
+        assert!(backup.join(SKILL_FILE).exists());
+    }
+
+    #[test]
+    fn backup_failure_aborts_and_keeps_old_package() {
+        let dir = temp_base("backup-fail");
+        let base = dir.path().to_path_buf();
+        write_package(&base, "keep", "user", "保留扩展");
+
+        let blocker = base.join("snapshots");
+        std::fs::create_dir_all(&blocker).unwrap();
+        std::fs::write(blocker.join("extensions"), b"not a dir").unwrap();
+
+        let err = remove_extension_package_at(&base, "keep").expect_err("备份目录不可写时应中止");
+        assert!(matches!(err, AppError::Io { .. }), "应为 IO 错误：{err:?}");
+        assert!(
+            base.join("extensions/keep").is_dir(),
+            "备份失败时旧包必须保持原状"
+        );
+        assert!(base.join("extensions/keep").join(MANIFEST_FILE).exists());
     }
 
     #[test]
