@@ -6,8 +6,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 /**
  * #2465 嵌入视频覆盖层滚动抖动。
  *
- * 覆盖层定位从 top/left 改为 transform: translate3d（#2465），避免写
- * top/left 触发布局、与 WKWebView 滚动锚定在滚动帧内互相拉扯。
+ * #2511 曾把覆盖层定位改为 transform: translate3d + will-change，真机反馈
+ * 抖动反而更严重（合成层与 WKWebView 滚动锚定仍互相拉扯）。本轮回退为
+ * top/left，保留 0.5px 阈值去重；位置同步契约不变。
  *
  * 契约（headless 可观测部分）：
  * - 长文档内嵌视频，滚动全程覆盖层 rect 与占位 rect 的 |Δleft|、|Δtop| ≤ 1px；
@@ -16,7 +17,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
  * - 三个滚动位置（顶/中/底）截图 + state-coverage.json。
  *
  * 注意：headless Chromium 不复现 WKWebView 的滚动锚定抖动；本用例是防退化
- * 守卫（位置同步 + transform 写路径），真机确认仍必要。
+ * 守卫（位置同步 + top/left 写路径），真机确认仍必要。
  */
 
 const OUT = ".artifacts/2465";
@@ -118,7 +119,7 @@ interface Sample {
   slotPresent: boolean;
 }
 
-/** 下一帧读宿主与占位的 rect（getBoundingClientRect 含 transform）。 */
+/** 下一帧读宿主与占位的 rect。 */
 async function sample(
   page: Page,
   slotSelector: string,
@@ -324,7 +325,7 @@ test("[#2465] 连续滚动逐帧采样：所有占位帧 |Δ|≤1px（编辑态 
       if (host && slot) {
         const h = host.getBoundingClientRect();
         const s = slot.getBoundingClientRect();
-        const off = host.style.transform.includes("-99999");
+        const off = host.style.left === "-99999px";
         w.__jitter.push({
           d: Math.max(Math.abs(h.left - s.left), Math.abs(h.top - s.top)),
           off,

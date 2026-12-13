@@ -57,6 +57,10 @@ export function mediaKey(source: MediaSource): string {
   return source.slotKey ? `${pane}@${source.slotKey}` : pane;
 }
 
+/** 网页全屏退出事件：VideoPlayer 在 `fullscreenWeb` 转 false 时派发，
+ * MediaPlayerHost 订阅以重读 slot / 内容区 rect 并 refit（#2466）。 */
+export const MEDIA_FULLSCREEN_EXIT_EVENT = "media:fullscreen-exit";
+
 let sources: MediaSource[] = [];
 let visible: Record<string, boolean> = {};
 let handleVisible: Record<string, boolean> = {};
