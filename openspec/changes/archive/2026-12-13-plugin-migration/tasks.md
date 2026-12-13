@@ -5,7 +5,7 @@
 > 触及设置页「高级」入口与迁移包 / 迁移快照落点，数据面落点见 design.md「## 数据面」；票级第 8 字段按落点声明。
 
 ## 1. 导出迁移包（M1）
-- [ ] 1 导出迁移包（M1）
+- [x] 1 导出迁移包（M1）
 
   - 1.1 迁移包导出 `export_migration_package`：把 `user/settings.json`、`extensions/`（不含 `.verified-source`）、`snippets/`、`templates/`、`theme.toml`、`skills/biaoyue/SKILL.local.md`、`~/documents/inbox/`（含 `archive/`）打成 `exports/migration-<RFC3339>.zip`，包内附迁移包 `manifest.json`（`schemaVersion: 1` + 宿主版本）。复用 `zip_dir` / `add_dir_entries` 纪律；条目 / 体积超限整体失败并聚合告警，不产生部分文件。
   - 模块：`src-tauri/src/extension_packages.rs`（或新增 `migration.rs`，实现时核实挂载点）
@@ -18,7 +18,7 @@
   - **数据面**: 桥接
 
 ## 2. 导入安全边界与版本策略（M2）
-- [ ] 2 导入安全边界与版本策略（M2）
+- [x] 2 导入安全边界与版本策略（M2）
 
   - 2.1 导入解压与零执行边界：新增迁移导入命令，前端 invoke 只传「迁移导入」种类，路径由 Rust 侧对话框产生（O5）；解压复用 `extract_zip`（拒绝对路径 / `..` / symlink、条目 / 体积上限），不恢复任何可执行内容。
   - 模块：`src-tauri/src/extension_packages.rs`
@@ -31,7 +31,7 @@
   - **数据面**: 校验
 
 ## 3. 事务级全环境快照（M3）
-- [ ] 3 事务级全环境快照（M3）
+- [x] 3 事务级全环境快照（M3）
 
   - 3.1 迁移快照创建：导入应用阶段前，对 `user/`、`extensions/`、`theme.toml`、`snippets/`、`templates/` 全量复制进 `snapshots/migration-<RFC3339>/`，`manifest.json`（条目清单 + 字节数）最后写入作提交点；快照阶段失败即删命名空间、迁移不开始。复用 `atomic_write` 与 `is_safe_snapshot_name` 式路径安全。
   - 模块：`src-tauri/src/config.rs`
@@ -44,7 +44,7 @@
   - **数据面**: 回滚
 
 ## 4. 冲突 diff 与同名包替换（M4）
-- [ ] 4 冲突 diff 与同名包替换（M4）
+- [x] 4 冲突 diff 与同名包替换（M4）
 
   - 4.1 冲突 diff 摘要与确认：导入前扫描包内条目与当前环境，产出「新增 / 覆盖 / 跳过」摘要，设置页展示并等用户确认后才落盘；取消则不产生任何写入。
   - 模块：`src-tauri/src/extension_packages.rs`、`src/components/SettingsView.tsx`
@@ -57,7 +57,7 @@
   - **数据面**: 回滚
 
 ## 5. 设置页入口与可逆（M5）
-- [ ] 5 设置页入口与可逆（M5）
+- [x] 5 设置页入口与可逆（M5）
 
   - 5.1 「高级」分区入口：设置页「高级」分区新增「导出环境」「导入环境」两个动作 + 确认卡；迁移快照与既有 `settings-*.json` 快照分列（按 `migration-` 前缀识别），一键恢复走 M3 回退。
   - 模块：`src/components/SettingsView.tsx`
