@@ -251,6 +251,153 @@ pub(crate) fn is_valid_token_value(name: &str, value: &str) -> bool {
     }
 }
 
+/// sRGB 通道分量（0..=1），已按 alpha 对纯白底做 source-over 合成。
+struct Srgb {
+    r: f64,
+    g: f64,
+    b: f64,
+}
+
+/// 解析单一颜色字面量为 sRGB。支持 `#rgb` / `#rrggbb` 与 `rgb()` / `rgba()`
+/// （通道可为 0-255 数字或百分比）。`hsl()` / 具名色等返回 `None`——对比度
+/// 机检对无法解析的颜色跳过，不误伤（`is_valid_color` 仍放行其形状）。
+fn parse_srgb(value: &str) -> Option<Srgb> {
+    let value = value.trim();
+    if let Some(hex) = value.strip_prefix('#') {
+        let (r, g, b) = match hex.len() {
+            3 => {
+                let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).ok()?;
+                let g = u8::from_str_radix(&hex[1..2].repeat(2), 16).ok()?;
+                let b = u8::from_str_radix(&hex[2..3].repeat(2), 16).ok()?;
+                (r, g, b)
+            }
+            6 => {
+                let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+                let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+                let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                (r, g, b)
+            }
+            _ => return None,
+        };
+        return Some(Srgb {
+            r: f64::from(r) / 255.0,
+            g: f64::from(g) / 255.0,
+            b: f64::from(b) / 255.0,
+        });
+    }
+    let lower = value.to_ascii_lowercase();
+    let inner = lower
+        .strip_prefix("rgba(")
+        .or_else(|| lower.strip_prefix("rgb("))?
+        .strip_suffix(')')?;
+    let parts: Vec<&str> = inner
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|part| !part.trim().is_empty())
+        .collect();
+    if parts.len() != 3 && parts.len() != 4 {
+        return None;
+    }
+    let channel = |part: &str| -> Option<f64> {
+        let part = part.trim();
+        if let Some(percent) = part.strip_suffix('%') {
+            let value: f64 = percent.trim().parse().ok()?;
+            return Some((value / 100.0 * 255.0).clamp(0.0, 255.0) / 255.0);
+        }
+        let value: f64 = part.parse().ok()?;
+        Some(value.clamp(0.0, 255.0) / 255.0)
+    };
+    let alpha = if parts.len() == 4 {
+        let raw = parts[3].trim();
+        let value: f64 = if let Some(percent) = raw.strip_suffix('%') {
+            percent.trim().parse::<f64>().ok()? / 100.0
+        } else {
+            raw.parse().ok()?
+        };
+        value.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let mut color = Srgb {
+        r: channel(parts[0])?,
+        g: channel(parts[1])?,
+        b: channel(parts[2])?,
+    };
+    if alpha < 1.0 {
+        // 与 `scripts/check-tokens.mjs` 的 luminance 一致：对纯白底合成。
+        color.r = color.r * alpha;
+        color.g = color.g * alpha;
+        color.b = color.b * alpha;
+    }
+    Some(color)
+}
+
+/// WCAG 2.x 相对亮度（sRGB → 线性 → 加权和）。
+fn relative_luminance(color: &Srgb) -> f64 {
+    let linear = |value: f64| {
+        if value <= 0.03928 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+/// WCAG 对比度比值 `(L1 + 0.05) / (L2 + 0.05)`，取值 1..=21。
+/// 无法解析的颜色（`hsl()` / 具名色等）返回 `None`，调用方跳过该项。
+pub(crate) fn contrast_ratio(fg: &str, bg: &str) -> Option<f64> {
+    let fg = parse_srgb(fg)?;
+    let bg = parse_srgb(bg)?;
+    let l1 = relative_luminance(&fg);
+    let l2 = relative_luminance(&bg);
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    Some((hi + 0.05) / (lo + 0.05))
+}
+
+/// 语义色对与 WCAG 下限，**阈值唯一来源 `docs/design/system/spec.md` §7.8**
+/// （正文 4.5 / 大字 3 / 增强 7 三档）；此处只引条款号，不复制数值语义。
+/// 每条 = (前景 token, 背景 token, 下限)；背景缺省 `--app-bg`。
+const CONTRAST_PAIRS: &[(&str, Option<&str>, f64)] = &[
+    ("--app-text-strong", None, 7.0), // ink-1 增强
+    ("--app-text-2", None, 4.5),      // 正文
+    ("--app-text-3", None, 3.0),      // 次要 / 大字
+    ("--app-text", Some("--app-surface"), 4.5),
+    ("--app-text", Some("--app-sunken"), 4.5),
+];
+
+/// 对最终生效 token 集跑对比度机检（TP-3 / 设计 D4）。
+///
+/// 对每条语义色对：前景 / 背景任一无法解析（`hsl()` / 具名色）→ 跳过（不误伤）；
+/// 比值低于 §7.8 下限 → 把**前景 token** 回退到 `default_theme_tokens()` 对应值，
+/// 并聚合一条告警。不整包拒绝；`radius` / `shadow` 等非颜色 token 不参与。
+pub(crate) fn enforce_contrast(tokens: &mut BTreeMap<String, String>) -> Vec<String> {
+    let defaults = default_theme_tokens();
+    let mut fallback = Vec::new();
+    for (fg, bg, threshold) in CONTRAST_PAIRS {
+        let bg_key = bg.unwrap_or("--app-bg");
+        let (Some(fg_value), Some(bg_value)) = (tokens.get(*fg), tokens.get(bg_key)) else {
+            continue;
+        };
+        let Some(ratio) = contrast_ratio(fg_value, bg_value) else {
+            continue;
+        };
+        if ratio >= *threshold {
+            continue;
+        }
+        if let Some(default) = defaults.get(*fg) {
+            fallback.push(format!(
+                "{fg} 对比度 {ratio:.2} 低于 §7.8 下限 {threshold}（on {bg_key}），已回退默认值"
+            ));
+            tokens.insert((*fg).to_string(), default.clone());
+        }
+    }
+    let mut warnings = Vec::new();
+    if !fallback.is_empty() {
+        warnings.push(format!("对比度机检：{}", fallback.join("；")));
+    }
+    warnings
+}
+
 /// 内置基底主题的默认 token 值（`src/styles/tokens.css` 的 `:root` 层，逐值对应）。
 /// 这是 builtin 主题包 `contributes.theme` 的唯一来源：主题包只声明值，不复制
 /// `tokens.css`；改配色只改 `tokens.css`，此处同步。键为 `--app-*` 全名。
@@ -566,6 +713,12 @@ pub fn scan_extensions_with_theme(
     for (key, value) in base {
         theme.tokens.entry(key).or_insert(value);
     }
+
+    // 对比度机检（TP-3 / 设计 D4）：对「激活包 + theme.toml」最终 token 集跑，
+    // 不达标前景回退默认 + 聚合告警。放在 theme.toml 覆盖之后，校验最终生效值。
+    let before = theme.warnings.len();
+    theme.warnings.extend(enforce_contrast(&mut theme.tokens));
+    warnings.extend(theme.warnings.drain(before..));
 
     let (contributions, package_warnings) =
         crate::extension_packages::enabled_contributions(config_dir);
@@ -1290,5 +1443,131 @@ mod tests {
             Some("#c2410c")
         );
         assert_eq!(tokens.get("--app-bg").map(String::as_str), Some("#f7f7f6"));
+    }
+
+    // ── 对比度机检（theme-pack-batch T3 / spec §7.8）──────────────
+
+    #[test]
+    fn contrast_ratio_matches_wcag_reference_values() {
+        // WCAG 2.x 参考值：黑白 21，同色 1。
+        assert!((contrast_ratio("#000000", "#ffffff").unwrap() - 21.0).abs() < 1e-9);
+        assert!((contrast_ratio("#ffffff", "#ffffff").unwrap() - 1.0).abs() < 1e-9);
+        // #777777 on #ffffff ≈ 4.48（低于正文 4.5）。
+        let ratio = contrast_ratio("#777777", "#ffffff").unwrap();
+        assert!((ratio - 4.478).abs() < 0.01, "got {ratio}");
+        // 对称：前后景互换结果一致。
+        let a = contrast_ratio("#24262b", "#f7f7f6").unwrap();
+        let b = contrast_ratio("#f7f7f6", "#24262b").unwrap();
+        assert!((a - b).abs() < 1e-9);
+    }
+
+    #[test]
+    fn contrast_ratio_parses_hex_and_rgb_forms() {
+        // 3 位 hex 与 6 位 hex 等价。
+        let short = contrast_ratio("#fff", "#000000").unwrap();
+        let long = contrast_ratio("#ffffff", "#000").unwrap();
+        assert!((short - long).abs() < 1e-9);
+        // rgb() / rgba() 与 hex 等价。
+        let hex = contrast_ratio("#ffffff", "#000000").unwrap();
+        let rgb = contrast_ratio("rgb(255, 255, 255)", "rgb(0, 0, 0)").unwrap();
+        let rgba = contrast_ratio("rgba(255,255,255,1)", "#000000").unwrap();
+        assert!((hex - rgb).abs() < 1e-9);
+        assert!((hex - rgba).abs() < 1e-9);
+        // 百分比通道。
+        let percent = contrast_ratio("rgb(100%, 100%, 100%)", "#000000").unwrap();
+        assert!((hex - percent).abs() < 1e-9);
+    }
+
+    #[test]
+    fn contrast_ratio_returns_none_for_unparseable_colors() {
+        assert!(contrast_ratio("hsl(0, 0%, 50%)", "#ffffff").is_none());
+        assert!(contrast_ratio("red", "#ffffff").is_none());
+        assert!(contrast_ratio("var(--app-bg)", "#ffffff").is_none());
+        assert!(contrast_ratio("#ggg", "#ffffff").is_none());
+        assert!(contrast_ratio("#12345", "#ffffff").is_none());
+    }
+
+    #[test]
+    fn enforce_contrast_falls_back_low_contrast_foreground_and_aggregates_one_warning() {
+        let mut tokens = default_theme_tokens();
+        // 深灰字 on 浅底：对比度远低于 §7.8 下限。
+        tokens.insert("--app-text-2".into(), "#c8c8c8".into());
+
+        let warnings = enforce_contrast(&mut tokens);
+
+        assert_eq!(
+            tokens.get("--app-text-2").map(String::as_str),
+            Some("#55595f"),
+            "不达标前景应回退内置默认值"
+        );
+        assert_eq!(warnings.len(), 1, "应聚合为一条告警：{warnings:?}");
+        assert!(
+            warnings[0].contains("--app-text-2") && warnings[0].contains("对比度"),
+            "got {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn enforce_contrast_passes_wcag_compliant_tokens_without_warning() {
+        let mut tokens = default_theme_tokens();
+        // 内置基底本身满足 §7.8（见 scripts/check-tokens.mjs C 项）。
+        let warnings = enforce_contrast(&mut tokens);
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(
+            tokens.get("--app-text-strong").map(String::as_str),
+            Some("#16181c")
+        );
+    }
+
+    #[test]
+    fn enforce_contrast_skips_unparseable_colors_without_error() {
+        let mut tokens = default_theme_tokens();
+        // 具名色合法但不可解析 → 跳过该项，不报错、不回退。
+        tokens.insert("--app-text-2".into(), "red".into());
+        let warnings = enforce_contrast(&mut tokens);
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(tokens.get("--app-text-2").map(String::as_str), Some("red"));
+    }
+
+    #[test]
+    fn enforce_contrast_does_not_touch_radius_or_shadow() {
+        let mut tokens = default_theme_tokens();
+        tokens.insert("--app-radius".into(), "0px".into());
+        tokens.insert("--app-shadow".into(), "none".into());
+        let warnings = enforce_contrast(&mut tokens);
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(tokens.get("--app-radius").map(String::as_str), Some("0px"));
+        assert_eq!(tokens.get("--app-shadow").map(String::as_str), Some("none"));
+    }
+
+    #[test]
+    fn low_contrast_active_theme_falls_back_with_aggregated_warning() {
+        let dir = temp_dir("theme_contrast");
+        let base = dir.path();
+        write_theme_package(
+            base,
+            "theme-low",
+            serde_json::json!({"bg": "#ffffff", "text-2": "#c8c8c8"}),
+        );
+
+        let snapshot = scan_extensions_with_theme(base, Some("theme-low"));
+
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-text-2")
+                .map(String::as_str),
+            Some("#55595f"),
+            "低对比前景应回退默认"
+        );
+        assert!(
+            snapshot
+                .warnings
+                .iter()
+                .any(|w| w.contains("对比度") && w.contains("--app-text-2")),
+            "got {:?}",
+            snapshot.warnings
+        );
     }
 }
