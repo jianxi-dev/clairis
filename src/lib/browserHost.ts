@@ -332,6 +332,39 @@ export function searchUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query)}`;
 }
 
+/**
+ * 常用站点（BR-21 初始页，纯函数）：按 url 去重（保留最近 visitedAt），
+ * 按最近访问排序取前 limit 个。
+ */
+export function historyTopSites(
+  entries: readonly BrowserHistoryEntry[],
+  limit = 8,
+): BrowserHistoryEntry[] {
+  const byUrl = new Map<string, BrowserHistoryEntry>();
+  for (const entry of entries) {
+    const existing = byUrl.get(entry.url);
+    if (!existing || entry.visitedAt > existing.visitedAt) {
+      byUrl.set(entry.url, entry);
+    }
+  }
+  return [...byUrl.values()]
+    .sort((a, b) => (a.visitedAt < b.visitedAt ? 1 : -1))
+    .slice(0, limit);
+}
+
+/** 初始页/空 path 页签的导航入口：未创建 webview 时 ensure，否则导航。 */
+export async function openOrNavigate(
+  tabId: string,
+  url: string,
+  bounds: BrowserBounds,
+): Promise<void> {
+  if (opened.has(tabId)) {
+    await navigateBrowser(tabId, url);
+  } else {
+    await ensureBrowser(tabId, url, bounds);
+  }
+}
+
 /** 判断路径是否为 http(s) URL（会话恢复分支：浏览器页签按 URL 重建）。 */
 export function isWebUrlPath(path: string): boolean {
   return /^https?:\/\//i.test(path);

@@ -9,17 +9,19 @@ describe("browser tab store", () => {
     useStore.getState().reset();
   });
 
-  it("newBrowserTab 默认加载起始页并激活 browser 页签", () => {
+  it("newBrowserTab 默认显示初始页（BR-21：不载地址）并激活 browser 页签", () => {
     const id = useStore.getState().newBrowserTab();
     const state = useStore.getState();
     const tab = state.tabs[id];
     expect(tab).toBeDefined();
     expect(tab.fileKind).toBe("browser");
-    expect(tab.path).toBe(DEFAULT_BROWSER_URL);
+    // BR-21：未配置 browserHome 时 path 为空（初始页态，首次导航才建子 webview）
+    expect(tab.path).toBe("");
+    expect(tab.title).toBe("新标签页");
     expect(tab.content).toBe("");
     expect(tab.editorMode).toBe("preview");
-    expect(tab.browserState?.url).toBe(DEFAULT_BROWSER_URL);
-    expect(tab.browserState?.loading).toBe(true);
+    expect(tab.browserState?.url).toBe("");
+    expect(tab.browserState?.loading).toBe(false);
     expect(state.activeTabId).toBe(id);
   });
 

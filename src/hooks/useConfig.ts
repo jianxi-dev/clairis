@@ -108,6 +108,7 @@ interface RustAppConfig {
   railPinHidden?: boolean | null;
   searchHoverPreview?: boolean | null;
   docPropertyVariant?: string | null;
+  browserHome?: string | null;
   propertyBar?: {
     displayStyle?: string | null;
     displayDefault?: {
@@ -537,6 +538,11 @@ async function restorePaneLayout(
       store.newBrowserTab(path, parsed.titles?.[path]);
       continue;
     }
+    if (path === "") {
+      // BR-21 初始页页签：空 path 序列化还原为初始页（不载地址）。
+      store.newBrowserTab();
+      continue;
+    }
     store.openFileSkeleton(path);
     skeletonPaths.push(path);
   }
@@ -786,6 +792,7 @@ export function applyRustConfig(raw: RustAppConfig): void {
     outlineW: normalizeOutlineW(raw.outlineW),
     outlineMaxH: normalizeOutlineMaxH(raw.outlineMaxH),
     searchFloatW: normalizeSearchFloatW(raw.searchFloatW),
+    browserHome: raw.browserHome ?? null,
     aiConfirmDensity:
       (raw.aiConfirmDensity as AppConfig["aiConfirmDensity"]) ??
       "session-silent",

@@ -162,6 +162,10 @@ pub struct AppConfig {
     /// 缺省 None = new-tab（新页签打开，browser_cmd 消费端回落）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_link_routing: Option<BrowserLinkRoutingSettings>,
+    /// 浏览器默认主页（browser-batch7-startpage BR-21）。
+    /// 缺省 None = 新建页签显示应用初始页；设为合法 URL 则新建直达。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_home: Option<String>,
 }
 
 /// 浏览器页签休眠阈值。字段均可选，消费端对 None 回落默认值。
@@ -338,6 +342,7 @@ impl Default for AppConfig {
         Self {
             browser_sleep: None,
             browser_link_routing: None,
+            browser_home: None,
             font_size: Some(17.0),
             heading_colors: None,
             reader_font_size: Some(17.0),
@@ -813,6 +818,22 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
                 message: format!(
                     "休眠暂停阈值（{suspend} 分）须早于销毁阈值（{destroy} 时）"
                 ),
+            });
+        }
+    }
+    // browserHome（BR-21）：None/空 = 初始页；非空必须是合法 http(s) URL。
+    if let Some(home) = &config.browser_home {
+        let trimmed = home.trim();
+        if !trimmed.is_empty()
+            && (url::Url::parse(trimmed).is_err()
+                || !matches!(
+                    url::Url::parse(trimmed).map(|u| u.scheme().to_string()),
+                    Ok(ref sc) if sc == "http" || sc == "https"
+                ))
+        {
+            return Err(AppError::Validation {
+                context: "browserHome".into(),
+                message: format!("默认主页须为合法 http(s) URL，得到 {trimmed}"),
             });
         }
     }
@@ -1867,6 +1888,18 @@ mod tests {
         config.browser_link_routing = Some(BrowserLinkRoutingSettings { policy: None });
         assert!(validate_config(&config).is_ok());
         config.browser_link_routing = None;
+
+        // browserHome（BR-21）：None/空 = 初始页；合法 URL 过；非法/非 http 拒。
+        assert!(validate_config(&config).is_ok());
+        config.browser_home = Some("".into());
+        assert!(validate_config(&config).is_ok());
+        config.browser_home = Some("https://home.example.com".into());
+        assert!(validate_config(&config).is_ok());
+        config.browser_home = Some("不是网址".into());
+        assert!(validate_config(&config).is_err());
+        config.browser_home = Some("ftp://home.example.com".into());
+        assert!(validate_config(&config).is_err());
+        config.browser_home = None;
 
         for skin in ["paper", "indigo", "moss", "clay", "plain"] {
             config.reader_skin = Some(skin.into());

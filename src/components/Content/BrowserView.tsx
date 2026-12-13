@@ -24,6 +24,7 @@ import { useStore, DEFAULT_BROWSER_URL } from "../../stores";
 import {
   boundsFromRect,
   browserFind,
+  openOrNavigate,
   browserHistory,
   closeBrowser,
   dispatchBridgeMessage,
@@ -48,6 +49,7 @@ import { isTauriEnv } from "../../utils/tauri";
 import { useBrowserFindStore } from "../../stores/browserFind";
 import Icon from "../Icon";
 import FaviconImg from "../FaviconImg";
+import BrowserStartPage from "../BrowserStartPage";
 
 interface BrowserViewProps {
   tabId: string;
@@ -439,11 +441,19 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       .then((list) => setHistory([...list].reverse()))
       .catch((e) => console.error("[browser] history load failed", e));
   }, []);
+  // BR-21 初始页：空 path 页签拉历史供常用站点区（address 聚焦也会拉）。
+  useEffect(() => {
+    if (tab?.path === "") loadHistory();
+  }, [tab?.path, loadHistory]);
+
   const pickSuggestion = useCallback(
     (entry: BrowserHistoryEntry) => {
-      void navigateBrowser(tabId, entry.url).catch((err) =>
-        console.error("[browser] navigate failed", err),
-      );
+      void openOrNavigate(
+        tabId,
+        entry.url,
+        boundsFromRect(placeholderRef.current?.getBoundingClientRect() ??
+          new DOMRect(0, 0, 800, 600)),
+      ).catch((err) => console.error("[browser] navigate failed", err));
       setSugIndex(null);
       setHistoryDismissed(true);
       addressInputRef.current?.blur();
@@ -478,9 +488,12 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       if (!url.trim()) return;
       // 建议选中时 Enter 取选中项而非默认动作（行 0 语义，见 suggestions 提示行）
       const picked = sugIndex !== null ? suggestions[sugIndex] : undefined;
-      void navigateBrowser(tabId, picked?.url ?? url).catch((err) =>
-        console.error("[browser] navigate failed", err),
-      );
+      void openOrNavigate(
+        tabId,
+        picked?.url ?? url,
+        boundsFromRect(placeholderRef.current?.getBoundingClientRect() ??
+          new DOMRect(0, 0, 800, 600)),
+      ).catch((err) => console.error("[browser] navigate failed", err));
       setSugIndex(null);
       setHistoryDismissed(true);
     },
@@ -739,7 +752,26 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         ref={placeholderRef}
         data-testid="browser-placeholder"
         className="relative flex-1 min-h-0 w-full"
-      />
+      >
+        {/* BR-21：空 path = 初始页态（无子 webview）；有 URL 时占位区留给子 webview */}
+        {tab?.path === "" && (
+          <BrowserStartPage
+            history={history}
+            onNavigate={(url) => {
+              setAddress(url);
+              void openOrNavigate(
+                tabId,
+                url,
+                boundsFromRect(placeholderRef.current?.getBoundingClientRect() ??
+                  new DOMRect(0, 0, 800, 600)),
+              ).catch((err) => console.error("[browser] open failed", err));
+            }}
+            onOpenSettings={() => {
+              // 设置面板由票 2.1 接线；本票占位。
+            }}
+          />
+        )}
+      </div>
     </div>
   );
 }

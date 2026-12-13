@@ -180,6 +180,8 @@ export interface AppConfig {
   browserLinkRouting?: {
     policy?: "current-tab" | "new-tab" | null;
   } | null;
+  /** 浏览器默认主页（browser-batch7-startpage BR-21）；空/缺省 = 初始页 */
+  browserHome?: string | null;
 }
 
 export type Theme = "system" | "light" | "dark" | "warm";

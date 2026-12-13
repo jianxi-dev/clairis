@@ -1084,16 +1084,26 @@ export const useStore = create<AppStore>((set, get) => ({
       );
   },
 
-  newBrowserTab: (url = DEFAULT_BROWSER_URL, title?: string) => {
+  newBrowserTab: (url?: string, title?: string) => {
     const state = get();
     const id = generateId();
+    // BR-21 初始页（browser-batch7）：调用方未指定 URL 时读 browserHome——
+    // 有配置直达主页，无配置建 path 为空的初始页页签（不创建子 webview，
+    // BrowserView 渲染 BrowserStartPage，首次导航时才 ensure）。
+    const home = useEditorStore.getState().config.browserHome?.trim() ?? "";
+    const target = url ?? (home !== "" ? home : "");
     // 初始标题：恢复回填的历史标题 > URL 域名（重启恢复的非激活页签在
-    // 子 webview 加载出 title 事件前不再显示笼统的「浏览器」）。
-    const initialTitle = title?.trim() ? title.trim() : browserTabTitle(url);
+    // 子 webview 加载出 title 事件前不再显示笼统的「浏览器」）；初始页为
+    // 「新标签页」。
+    const initialTitle = title?.trim()
+      ? title.trim()
+      : target !== ""
+        ? browserTabTitle(target)
+        : "新标签页";
     const tab: Tab = {
       id,
       title: initialTitle,
-      path: url,
+      path: target,
       fileKind: "browser",
       content: "",
       dirty: false,
@@ -1103,9 +1113,9 @@ export const useStore = create<AppStore>((set, get) => ({
       contentRevision: 0,
       lastWriter: "external",
       browserState: {
-        url,
+        url: target,
         title: initialTitle,
-        loading: true,
+        loading: target !== "",
         canGoBack: false,
         canGoForward: false,
       },
