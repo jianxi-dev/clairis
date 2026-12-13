@@ -12,6 +12,7 @@ import {
   renderMarkdown,
   renderMermaid,
   takeDarkVars,
+  wireMediaFallbacks,
   wireVideoFirstFrames,
 } from "../../renderers";
 import {
@@ -36,9 +37,7 @@ import {
 } from "../../lib/capabilities";
 import HtmlPreview from "./HtmlPreview";
 import PdfViewer from "./PdfViewer";
-import {
-  MediaPreviewRegistrar,
-} from "./previewMedia";
+import { MediaPreviewRegistrar } from "./previewMedia";
 import { hydratePreviewMediaSlots } from "./mediaSlotHydrate";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores";
@@ -668,6 +667,7 @@ function ZoomablePreview({
     void renderMermaid(el);
     decoratePreviewHeadings(el);
     wireVideoFirstFrames(el);
+    wireMediaFallbacks(el);
     void hydratePreviewEmbeds(el, filePath ?? null);
     if (onMediaResize) {
       hydratePreviewMediaSlots(

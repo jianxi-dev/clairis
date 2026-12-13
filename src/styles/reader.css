@@ -1183,6 +1183,27 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   box-shadow: 0 1px 3px rgba(31, 26, 20, 0.08);
 }
 
+/* 远程图片 / 音视频加载失败兜底（#2543）：显式卡片 + 可点开的系统打开链接 */
+.preview-content .preview-media-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 0.25em 0.5em;
+  border-radius: var(--reader-radius);
+  background: var(--reader-sunken);
+  color: var(--app-text-2);
+  font-style: italic;
+  word-break: break-all;
+}
+
+.preview-content .preview-media-fallback-open {
+  color: var(--reader-accent);
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
 /* 视频/音频：`![](clip.mp4)` 渲染成播放器。视频默认 2/3 内容区宽（B9，与编辑态
  * `.cm-media-widget[data-media-kind="video"]` 同档），居中；音频仍撑满。 */
 .preview-content video {

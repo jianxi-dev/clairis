@@ -22,8 +22,35 @@ export const VIDEO_EXT = new Set([
   "m4v",
   "mkv",
   "avi",
+  "wmv",
+  "asf",
+  "flv",
+  "f4v",
+  "mpeg",
+  "mpg",
+  "3gp",
+  "3g2",
+  "qt",
+  "amv",
+  "gifv",
 ]);
-export const AUDIO_EXT = new Set(["mp3", "m4a", "wav", "flac", "ogg", "aac"]);
+export const AUDIO_EXT = new Set([
+  "mp3",
+  "m4a",
+  "wav",
+  "flac",
+  "ogg",
+  "aac",
+  "opus",
+  "wma",
+  "oga",
+  "m4b",
+  "mpga",
+  "weba",
+  "mid",
+  "midi",
+  "adts",
+]);
 export const IMAGE_EXT = new Set([
   "png",
   "jpg",
@@ -36,6 +63,9 @@ export const IMAGE_EXT = new Set([
   "avif",
   "heif",
   "heic",
+  "tif",
+  "tiff",
+  "apng",
 ]);
 
 /** 带协议、协议相对、锚点、data URL：都不是文档内相对路径。 */

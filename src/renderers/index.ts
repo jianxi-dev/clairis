@@ -2,7 +2,12 @@ import type { FileKind } from "../types";
 import { renderMarkdown } from "./markdown";
 import { renderText } from "./text";
 
-export { renderMarkdown, takeDarkVars, wireVideoFirstFrames } from "./markdown";
+export {
+  renderMarkdown,
+  takeDarkVars,
+  wireMediaFallbacks,
+  wireVideoFirstFrames,
+} from "./markdown";
 export { rewriteHtmlPaths, buildAssetUrl } from "./html";
 export { renderText, renderTextPreview } from "./text";
 export { renderMermaid } from "./mermaid";

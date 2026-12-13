@@ -21,11 +21,7 @@ import {
   stripAngleWrappers,
   VIDEO_EXT,
 } from "../../lib/mediaUrl";
-import {
-  MEDIA_FROM_ATTR,
-  MEDIA_SLOT_ATTR,
-  MEDIA_SRC_ATTR,
-} from "./mediaSlot";
+import { MEDIA_FROM_ATTR, MEDIA_SLOT_ATTR, MEDIA_SRC_ATTR } from "./mediaSlot";
 import { colorOfType, fileTypeOf, iconOfType } from "../../lib/fileType";
 import { formatFileSize } from "../../lib/fileSize";
 import { isTauriEnv } from "../../utils/tauri";
@@ -73,7 +69,15 @@ export type MediaKind = "image" | "video" | "audio" | "file";
 
 /** 去掉 query/hash 后的小写扩展名；没有扩展名时返回空串。 */
 function extensionOf(path: string): string {
-  const clean = path.split(/[?#]/)[0];
+  let clean = path.split(/[?#]/)[0];
+  // http(s) URL 的主机名含点（`cdn.feishu.cn`），直接 lastIndexOf 会把主机名
+  // 当扩展名 → 无扩展名的远程图片被误判成 file（#2543）。只取路径段。
+  const scheme = clean.match(/^[a-z][a-z0-9+.-]*:\/\//i);
+  if (scheme) {
+    const rest = clean.slice(scheme[0].length);
+    const slash = rest.indexOf("/");
+    clean = slash >= 0 ? rest.slice(slash + 1) : "";
+  }
   const dot = clean.lastIndexOf(".");
   return dot >= 0 ? clean.slice(dot + 1).toLowerCase() : "";
 }
@@ -122,6 +126,46 @@ export function appendUnresolvedPlaceholder(
   label.textContent = `[${MEDIA_KIND_LABEL[kind]}: ${path}]`;
   placeholder.appendChild(label);
   container.appendChild(placeholder);
+}
+
+/**
+ * 加载失败兜底：媒体元素 error → 换成可点开的占位卡（#2543）。
+ * 与 `appendUnresolvedPlaceholder` 同族，但带「用系统应用打开」链接，
+ * 避免裂图 / 黑屏后用户无路可走。
+ */
+export function appendMediaLoadFallback(
+  container: HTMLElement,
+  kind: "image" | "video" | "audio",
+  src: string,
+): void {
+  const placeholder = document.createElement("span");
+  placeholder.className = "cm-media-placeholder cm-media-fallback";
+  placeholder.dataset.testid = "media-load-fallback";
+  placeholder.dataset.mediaKind = kind;
+  const label = document.createElement("span");
+  label.textContent = `此格式 / 编码无法内嵌显示`;
+  const open = document.createElement("a");
+  open.className = "cm-media-fallback-open";
+  open.href = src;
+  open.target = "_blank";
+  open.rel = "noopener";
+  open.textContent = "用系统应用打开";
+  placeholder.appendChild(label);
+  placeholder.appendChild(open);
+  container.replaceChildren(placeholder);
+}
+
+/** 给编辑态媒体元素挂 error 兜底（图片 / 音频；视频块由播放器引擎自理）。 */
+function attachMediaLoadFallback(
+  el: HTMLImageElement | HTMLAudioElement,
+  container: HTMLElement,
+  kind: "image" | "video" | "audio",
+  src: string,
+): void {
+  el.addEventListener("error", () => {
+    if (el.dataset.fallbackWired !== "1") return;
+    appendMediaLoadFallback(container, kind, src);
+  });
 }
 
 // --- 宽度持久化（#498） -------------------------------------------------------
@@ -616,7 +660,11 @@ function escapeImageTitle(value: string): string {
  * 文档因 widget 重建高度变化而上下跳。逐个 pin 到各自写前位置。 */
 export function pinViewScrollers(view: EditorView, action: () => void): void {
   const scrollers: HTMLElement[] = [];
-  for (let node: Element | null = view.scrollDOM; node; node = node.parentElement) {
+  for (
+    let node: Element | null = view.scrollDOM;
+    node;
+    node = node.parentElement
+  ) {
     if (node.classList.contains("cm-scroller")) {
       scrollers.push(node as HTMLElement);
     }
@@ -642,7 +690,8 @@ function pinScrollDuringWrite(scroller: HTMLElement, before: number): void {
   // 的闪跳；rAF 链只兜后续布局补偿。
   const onScroll = (): void => {
     if (stopped || !scroller.isConnected) return;
-    if (Math.abs(scroller.scrollTop - before) >= 0.5) scroller.scrollTop = before;
+    if (Math.abs(scroller.scrollTop - before) >= 0.5)
+      scroller.scrollTop = before;
   };
   const detach = (): void => {
     scroller.removeEventListener("wheel", stop);
@@ -1046,6 +1095,10 @@ class ImageWidget extends WidgetType {
         roundHost.style.clipPath = CLIP_ROUNDED;
       }
       container.appendChild(mounted);
+      if (this._src) {
+        img.dataset.fallbackWired = "1";
+        attachMediaLoadFallback(img, container, "image", this._src);
+      }
     } else {
       appendUnresolvedPlaceholder(container, "image", this._path);
     }
@@ -1314,7 +1367,8 @@ function clearMediaSelection(): void {
     const elFrom =
       el.dataset.mediaFrom !== undefined ? Number(el.dataset.mediaFrom) : null;
     const pane = el.getAttribute(MEDIA_SLOT_ATTR);
-    if (elFrom !== null && pane) mediaPlayer.setHandleHovered(`${pane}@${elFrom}`, false);
+    if (elFrom !== null && pane)
+      mediaPlayer.setHandleHovered(`${pane}@${elFrom}`, false);
   });
 }
 
@@ -1491,6 +1545,8 @@ class MediaWidget extends WidgetType {
       media.setAttribute("src", this._src);
       media.style.width = "100%";
       media.style.display = "block";
+      media.dataset.fallbackWired = "1";
+      attachMediaLoadFallback(media, container, "audio", this._src);
       container.appendChild(media);
       container.style.width = "100%";
     } else {

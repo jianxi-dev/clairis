@@ -3,6 +3,7 @@ import DOMPurify from "dompurify";
 import {
   isExternalHref,
   mediaKindOf,
+  stripAngleWrappers,
   type MediaKind,
 } from "../lib/mediaUrl";
 import { FRONTMATTER_RE } from "../lib/frontmatter";
@@ -232,6 +233,11 @@ marked.use({
         return `<figure class="wide"><div class="preview-embed-iframe" data-embed-src="${escapeHtml(url)}" data-embed-title="${alt}"></div>${caption}</figure>`;
       }
       if (kind === "file") {
+        // 远程图片（无扩展名 / 未知扩展名的 http(s)）：出 <img>，加载失败由
+        // wireMediaFallbacks 换成可点开的回退卡。本地附件仍走文件卡。
+        if (isRemoteImageRef(href, kind)) {
+          return `<figure class="wide"><img class="preview-remote-image" src="${src}" alt="${alt}" />${caption}</figure>`;
+        }
         // zip 等本地附件：图标 + 文件名 + 打开链接，不出 <img>。
         const name = alt || baseNameOfHref(href);
         const type = fileTypeOf(href);
@@ -269,6 +275,60 @@ export function wireVideoFirstFrames(root: ParentNode): void {
     };
     video.addEventListener("loadedmetadata", seek);
     if (video.readyState >= 1) seek();
+  });
+}
+
+/** 加载失败回退卡：图标 + 说明 + 可点开的链接（不裂图、不黑屏）。 */
+function appendMediaFallback(host: HTMLElement, src: string): void {
+  const card = document.createElement("div");
+  card.className = "preview-media-fallback";
+  const label = document.createElement("span");
+  label.className = "preview-media-fallback-label";
+  label.textContent = "此格式 / 编码无法内嵌显示";
+  const open = document.createElement("a");
+  open.className = "preview-media-fallback-open";
+  open.href = src;
+  open.target = "_blank";
+  open.rel = "noopener";
+  open.textContent = "用系统应用打开";
+  card.appendChild(label);
+  card.appendChild(open);
+  host.replaceChildren(card);
+}
+
+/**
+ * 挂载后处理：远程图片 / 音频 / 视频加载失败时换成可点开的回退卡（#2543）。
+ * 预览态与编辑态共用——两处都调它，避免裂图 / 黑屏。
+ */
+export function wireMediaFallbacks(root: ParentNode): void {
+  root
+    .querySelectorAll<HTMLImageElement>("img.preview-remote-image")
+    .forEach((img) => {
+      if (img.dataset.fallbackWired === "1") return;
+      img.dataset.fallbackWired = "1";
+      img.addEventListener("error", () => {
+        const host = img.parentElement;
+        if (!host) return;
+        appendMediaFallback(host, img.getAttribute("src") ?? "");
+      });
+    });
+  root.querySelectorAll<HTMLAudioElement>("audio").forEach((audio) => {
+    if (audio.dataset.fallbackWired === "1") return;
+    audio.dataset.fallbackWired = "1";
+    audio.addEventListener("error", () => {
+      const host = audio.parentElement;
+      if (!host) return;
+      appendMediaFallback(host, audio.getAttribute("src") ?? "");
+    });
+  });
+  root.querySelectorAll<HTMLVideoElement>("video").forEach((video) => {
+    if (video.dataset.fallbackWired === "1") return;
+    video.dataset.fallbackWired = "1";
+    video.addEventListener("error", () => {
+      const host = video.parentElement;
+      if (!host) return;
+      appendMediaFallback(host, video.getAttribute("src") ?? "");
+    });
   });
 }
 
@@ -857,6 +917,18 @@ function baseNameOfHref(href: string): string {
   return slash >= 0 ? clean.slice(slash + 1) : clean;
 }
 
+const HTTP_URL_RE = /^https?:\/\//i;
+
+/**
+ * 远程图片引用：外部 http(s) 且不是明确的 video/audio/pdf/md/html（`classifyFileEmbed`
+ * 已把这些类型分流走，落到这里的 `kind` 恒为 `file`）。飞书等 CDN 常给无扩展名
+ * 带 query 的图片 URL，旧实现当网页 iframe → 放大裁切（#2543）。这里出 `<img>`，
+ * 加 `preview-remote-image` 类供 hydrate 挂 error 回退。
+ */
+function isRemoteImageRef(href: string, kind: MediaKind): boolean {
+  return kind === "file" && HTTP_URL_RE.test(stripAngleWrappers(href));
+}
+
 /**
  * 把 iframe 占位 div 换成真 iframe（sanitize 之后，故不进 DOMPurify 白名单）。
  * sandbox 与 fileEmbed 的 iframe 同口径：脚本 / 同源 / 弹窗。
@@ -1187,7 +1259,10 @@ function propagateUnderlineColor(doc: Document): void {
     if (style.getPropertyValue("--u-color")) return;
     const color = style.getPropertyValue("text-decoration-color").trim();
     // DOM 会把 #hex 归一成 rgb(r, g, b)，故 hex 与 rgb() 都认。
-    if (/^#[0-9a-fA-F]{3,8}$/.test(color) || /^rgb\(\d+,\s*\d+,\s*\d+\)$/.test(color)) {
+    if (
+      /^#[0-9a-fA-F]{3,8}$/.test(color) ||
+      /^rgb\(\d+,\s*\d+,\s*\d+\)$/.test(color)
+    ) {
       style.setProperty("--u-color", color);
     }
   });

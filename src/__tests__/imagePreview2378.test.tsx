@@ -11,7 +11,7 @@
 // 预览态须收敛到同一口径：解析不出就出显式占位，绝不输出裸相对 src。
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, cleanup, act } from "@testing-library/react";
-import { renderMarkdown } from "../renderers/markdown";
+import { renderMarkdown, wireMediaFallbacks } from "../renderers/markdown";
 import { resolveDocMediaHref } from "../lib/mediaUrl";
 import FloatingPreview from "../components/Preview/FloatingPreview";
 import { useStore } from "../stores";
@@ -70,6 +70,37 @@ describe("#2378 预览态图片解析失败不再输出裸相对 src", () => {
   });
 });
 
+describe("#2543 远程/无扩展名图片渲染为 img 而非 iframe", () => {
+  it("无扩展名带 query 的 http URL 出 <img>，不进 preview-embed-iframe", () => {
+    const html = renderMarkdown(
+      "![图](https://cdn.feishu.cn/x?code=abc&token=xyz)",
+    );
+    expect(html).toContain("<img");
+    expect(html).toContain("preview-remote-image");
+    expect(html).toContain("https://cdn.feishu.cn/x?code=abc&amp;token=xyz");
+    expect(html).not.toContain("preview-embed-iframe");
+    expect(html).not.toContain("preview-embed-attachment");
+  });
+
+  it("带图片扩展名的远程 URL 仍出 <img>", () => {
+    const html = renderMarkdown("![图](https://a.com/x.png)");
+    expect(html).toContain("<img");
+    expect(html).not.toContain("preview-embed-iframe");
+  });
+
+  it("远程 .pdf 仍走 iframe 内嵌（不回归）", () => {
+    const html = renderMarkdown("![doc](https://a.com/doc.pdf)");
+    expect(html).toContain("preview-embed-iframe");
+    expect(html).not.toContain("<img");
+  });
+
+  it("本地无扩展名附件仍走文件卡（不回归）", () => {
+    const html = renderMarkdown("![附件](assets/archive)");
+    expect(html).toContain("preview-embed-attachment");
+    expect(html).not.toContain("<img");
+  });
+});
+
 describe("#2378 resolveDocMediaHref 契约", () => {
   beforeEach(() => {
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
@@ -122,6 +153,44 @@ describe("#2378 FloatingPreview 图片走真实 img", () => {
       document.querySelector('[data-testid="preview-media-placeholder"]'),
     ).not.toBeNull();
     expect(document.querySelector("img")).toBeNull();
+  });
+});
+
+describe("#2543 媒体加载失败兜底", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("远程图片 error → 换成可点开的回退卡", () => {
+    const host = document.createElement("div");
+    const img = document.createElement("img");
+    img.className = "preview-remote-image";
+    img.setAttribute("src", "https://cdn.feishu.cn/x?code=abc");
+    host.appendChild(img);
+    document.body.appendChild(host);
+
+    wireMediaFallbacks(host);
+    img.dispatchEvent(new Event("error"));
+
+    const card = host.querySelector(".preview-media-fallback");
+    expect(card).not.toBeNull();
+    expect(host.querySelector("img")).toBeNull();
+    const open = host.querySelector(".preview-media-fallback-open");
+    expect(open?.getAttribute("href")).toBe("https://cdn.feishu.cn/x?code=abc");
+  });
+
+  it("音频 error → 换成回退卡", () => {
+    const host = document.createElement("div");
+    const audio = document.createElement("audio");
+    audio.setAttribute("src", "https://a.com/c.ogg");
+    host.appendChild(audio);
+    document.body.appendChild(host);
+
+    wireMediaFallbacks(host);
+    audio.dispatchEvent(new Event("error"));
+
+    expect(host.querySelector(".preview-media-fallback")).not.toBeNull();
+    expect(host.querySelector("audio")).toBeNull();
   });
 });
 
