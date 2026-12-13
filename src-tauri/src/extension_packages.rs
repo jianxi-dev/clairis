@@ -45,6 +45,15 @@ const MIGRATION_MANIFEST_SCHEMA_VERSION: u32 = 1;
 const MAX_EXTENSION_SCHEMA_VERSION: u32 = 3;
 /// 迁移包文件名时间戳（RFC3339 安全形式：冒号 → `-`）。
 const MIGRATION_STAMP_FORMAT: &str = "%Y-%m-%dT%H-%M-%SZ";
+/// profile 包文件名时间戳（RFC3339 安全形式：冒号与微秒分隔符 → `-`）。
+const PROFILE_STAMP_FORMAT: &str = "%Y-%m-%dT%H-%M-%S-%6fZ";
+/// profile 包 `manifest.json` 首版 schema。
+const PROFILE_MANIFEST_SCHEMA_VERSION: u32 = 1;
+/// profile 联合快照前缀（独立命名空间，与 settings-/surfaces/migration- 不冲突）。
+pub(crate) const PROFILE_SNAPSHOT_PREFIX: &str = "profile-";
+/// profile 联合快照 manifest 文件名（最后写入作提交点）。
+pub(crate) const PROFILE_SNAPSHOT_MANIFEST: &str = "manifest.json";
+const PROFILE_SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 
 /// 内置包 id：静态、常驻启用、不可卸载 / 导出。
 const BUILTIN_READING: &str = "builtin-reading";
@@ -1479,7 +1488,7 @@ fn safe_join(base: &Path, entry_name: &str) -> Option<PathBuf> {
 
 /// 解压 zip 到 dest。拒绝绝对路径、`..` 穿越与符号链接条目；
 /// 并强制条目数 / 单文件 / 总字节数上限，防 zip bomb。
-fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), AppError> {
+pub(crate) fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), AppError> {
     let file = std::fs::File::open(zip_path)
         .map_err(|e| io(&format!("open {}", zip_path.display()), e))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| zip_err("open zip", e))?;
@@ -1614,7 +1623,7 @@ pub fn remove_extension_package_at(base: &Path, id: &str) -> Result<(), AppError
     Ok(())
 }
 
-fn add_dir_entries<W: Write + std::io::Seek>(
+pub(crate) fn add_dir_entries<W: Write + std::io::Seek>(
     zip: &mut zip::ZipWriter<W>,
     base: &Path,
     dir: &Path,
@@ -1653,20 +1662,20 @@ fn add_dir_entries<W: Write + std::io::Seek>(
 
 /// 打包期资源计数：条目数 / 单文件 / 总字节三条上限与解压侧
 /// （`extract_zip`）共用同一组常量，超限即整体失败。
-struct ZipEntryCounter {
+pub(crate) struct ZipEntryCounter {
     count: usize,
     total_bytes: u64,
 }
 
 impl ZipEntryCounter {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             count: 0,
             total_bytes: 0,
         }
     }
 
-    fn check_dir(&mut self) -> Result<(), AppError> {
+    pub(crate) fn check_dir(&mut self) -> Result<(), AppError> {
         self.count += 1;
         if self.count > MAX_ZIP_ENTRIES {
             return Err(validation(
@@ -1680,7 +1689,7 @@ impl ZipEntryCounter {
         Ok(())
     }
 
-    fn check_file(&mut self, name: &str, len: u64) -> Result<(), AppError> {
+    pub(crate) fn check_file(&mut self, name: &str, len: u64) -> Result<(), AppError> {
         self.count += 1;
         if self.count > MAX_ZIP_ENTRIES {
             return Err(validation(
@@ -1711,7 +1720,7 @@ impl ZipEntryCounter {
     }
 }
 
-fn zip_dir(src: &Path, out: &Path) -> Result<(), AppError> {
+pub(crate) fn zip_dir(src: &Path, out: &Path) -> Result<(), AppError> {
     let file =
         std::fs::File::create(out).map_err(|e| io(&format!("create {}", out.display()), e))?;
     let mut zip = zip::ZipWriter::new(file);
@@ -1781,6 +1790,520 @@ pub fn export_migration_package_at(base: &Path, host_version: &str) -> Result<St
     }
     result?;
     Ok(out.to_string_lossy().into_owned())
+}
+
+// ── profile 包（批量换装底座，SP-1）─────────────────────────────
+//
+// 与迁移包（M1/M2）同构但只导数据面用户覆盖：包内 `surfaces/<id>.json`
+// （html-toolbar 沿用 `user/settings.json` 的 `htmlToolbarItems` 字段语义，
+// 包内落 `surfaces/html-toolbar.json`）+ `manifest.json`。联合快照复用
+// config 的事务快照纪律（manifest 作提交点、失败即删命名空间）。
+
+/// profile 包 manifest：`schemaVersion` + 宿主版本 + 导出时间 + 面清单。
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileManifest {
+    schema_version: u32,
+    #[serde(default)]
+    host_version: String,
+    #[serde(default)]
+    exported_at: String,
+    #[serde(default)]
+    surfaces: Vec<ProfileManifestSurface>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileManifestSurface {
+    id: String,
+    path: String,
+}
+
+/// 跨面 diff 摘要：逐面「新增 / 覆盖 / 跳过」的项名（面 id 或 `面 id: 条目 id`）。
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileDiff {
+    pub added: Vec<String>,
+    pub overwritten: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+impl ProfileDiff {
+    fn new() -> Self {
+        Self {
+            added: Vec::new(),
+            overwritten: Vec::new(),
+            skipped: Vec::new(),
+        }
+    }
+}
+
+/// 联合快照信息（`{name, createdAt, reason}`），与迁移快照同形。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileSnapshotInfo {
+    pub name: String,
+    pub created_at: String,
+    pub reason: Option<String>,
+}
+
+/// profile 联合快照 manifest：条目路径 + 字节数（复用 config 的条目清单语义）。
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileSnapshotManifest {
+    schema_version: u32,
+    created_at: String,
+    reason: Option<String>,
+    entries: Vec<ProfileSnapshotEntry>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileSnapshotEntry {
+    path: String,
+    bytes: u64,
+}
+
+/// profile 包内某面的覆盖文件在包内的相对路径：`surfaces/<id>.json`。
+fn profile_entry_name(spec: &crate::surfaces::SurfaceSpec) -> String {
+    format!("surfaces/{}.json", spec.id)
+}
+
+/// 读取包内某面的覆盖 JSON（`surfaces/<id>.json`）；缺失返回 `None`。
+fn read_profile_surface_entry(
+    src: &Path,
+    spec: &crate::surfaces::SurfaceSpec,
+) -> Result<Option<serde_json::Value>, AppError> {
+    read_json_file(&src.join(profile_entry_name(spec)))
+}
+
+fn read_json_file(path: &Path) -> Result<Option<serde_json::Value>, AppError> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw =
+        std::fs::read_to_string(path).map_err(|e| io(&format!("read {}", path.display()), e))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| AppError::Serialization {
+            context: format!("parse {}", path.display()),
+            source: e,
+        })?;
+    Ok(Some(value))
+}
+
+/// 导出 profile 包到 `<config_base>/exports/profile-<RFC3339>.zip`。
+///
+/// 只导**用户覆盖层**：遍历 `SURFACES`，对存在有效覆盖的面把其覆盖 JSON 写到
+/// 包内 `surfaces/<id>.json`；空面跳过。包内附 `manifest.json`（schemaVersion
+/// + 宿主版本 + 导出时间 + 面清单）。复用 `zip_dir` / `add_dir_entries` 的条目 /
+/// 体积上限纪律，超限整体失败并删除已写出的部分 zip。
+pub fn export_profile_package_at(base: &Path, host_version: &str) -> Result<String, AppError> {
+    let exports = exports_dir_base(base);
+    std::fs::create_dir_all(&exports)
+        .map_err(|e| io(&format!("create {}", exports.display()), e))?;
+    let stamp = chrono::Utc::now().format(PROFILE_STAMP_FORMAT);
+    let out = exports.join(format!("profile-{stamp}.zip"));
+
+    let result = write_profile_zip(base, host_version, &out);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&out);
+    }
+    result?;
+    Ok(out.to_string_lossy().into_owned())
+}
+
+fn write_profile_zip(base: &Path, host_version: &str, out: &Path) -> Result<(), AppError> {
+    let file =
+        std::fs::File::create(out).map_err(|e| io(&format!("create {}", out.display()), e))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut entries = ZipEntryCounter::new();
+
+    let mut manifest_surfaces: Vec<ProfileManifestSurface> = Vec::new();
+    for spec in crate::surfaces::SURFACES {
+        if !crate::surfaces::has_surface_override(spec, base) {
+            continue;
+        }
+        let payload = read_surface_override_value(spec, base)?;
+        let Some(payload) = payload else {
+            continue;
+        };
+        let name = profile_entry_name(spec);
+        let data = serde_json::to_vec_pretty(&payload).map_err(|e| AppError::Serialization {
+            context: format!("serialize {}", spec.id),
+            source: e,
+        })?;
+        entries.check_file(&name, data.len() as u64)?;
+        zip.start_file(&name, options)
+            .map_err(|e| zip_err("zip file", e))?;
+        zip.write_all(&data)
+            .map_err(|e| io(&format!("write zip entry {name}"), e))?;
+        manifest_surfaces.push(ProfileManifestSurface {
+            id: spec.id.to_string(),
+            path: name,
+        });
+    }
+
+    let manifest = ProfileManifest {
+        schema_version: PROFILE_MANIFEST_SCHEMA_VERSION,
+        host_version: host_version.to_string(),
+        exported_at: chrono::Utc::now().to_rfc3339(),
+        surfaces: manifest_surfaces,
+    };
+    let data = serde_json::to_vec_pretty(&manifest).map_err(|e| AppError::Serialization {
+        context: "profile manifest".into(),
+        source: e,
+    })?;
+    entries.check_file(MANIFEST_FILE, data.len() as u64)?;
+    zip.start_file(MANIFEST_FILE, options)
+        .map_err(|e| zip_err("zip file", e))?;
+    zip.write_all(&data)
+        .map_err(|e| io("write profile manifest", e))?;
+
+    zip.finish().map_err(|e| zip_err("finish zip", e))?;
+    Ok(())
+}
+
+/// 读某面用户覆盖的原始 JSON（不做形状校验）；无覆盖返回 `None`。
+fn read_surface_override_value(
+    spec: &crate::surfaces::SurfaceSpec,
+    base: &Path,
+) -> Result<Option<serde_json::Value>, AppError> {
+    read_json_file(&crate::surfaces::user_override_path(base, spec))
+}
+
+/// 校验并读取 profile 包（复用迁移包的解压纪律）：返回 `(temp, manifest)`。
+/// 调用方负责让 `temp` 活到扫描 / 应用结束。
+fn open_profile_package(zip_path: &Path) -> Result<(tempfile::TempDir, ProfileManifest), AppError> {
+    let meta = std::fs::metadata(zip_path)
+        .map_err(|e| io(&format!("import source {}", zip_path.display()), e))?;
+    if !meta.is_file() {
+        return Err(validation(
+            "import",
+            format!("profile 包不存在或不可读：{}", zip_path.display()),
+        ));
+    }
+    let is_zip = zip_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("zip"))
+        .unwrap_or(false);
+    if !is_zip {
+        return Err(validation(
+            "import",
+            format!("不支持的 profile 包类型：{}", zip_path.display()),
+        ));
+    }
+
+    let temp = tempfile::tempdir().map_err(|e| io("create temp dir", e))?;
+    let temp_path = temp.path().to_path_buf();
+    extract_zip(zip_path, &temp_path)?;
+
+    let manifest_path = temp_path.join(MANIFEST_FILE);
+    let manifest: ProfileManifest = match std::fs::read_to_string(&manifest_path) {
+        Ok(raw) => serde_json::from_str(&raw).map_err(|e| AppError::Serialization {
+            context: format!("parse {}", manifest_path.display()),
+            source: e,
+        })?,
+        Err(_) => {
+            return Err(validation(
+                "import",
+                format!("profile 包缺少 {}", MANIFEST_FILE),
+            ));
+        }
+    };
+    if manifest.schema_version > PROFILE_MANIFEST_SCHEMA_VERSION {
+        return Err(validation(
+            "import",
+            format!(
+                "profile 包 schemaVersion {} 高于宿主支持 {}",
+                manifest.schema_version, PROFILE_MANIFEST_SCHEMA_VERSION
+            ),
+        ));
+    }
+    Ok((temp, manifest))
+}
+
+/// 跨面 diff（只读不落盘）：包内面覆盖 vs 当前环境，逐面产出「新增 / 覆盖 /
+/// 跳过」摘要。分类与 `apply_profile_at` 的落盘结果一一对应：
+/// - `added`：当前无该面覆盖（应用将新建）；
+/// - `overwritten`：当前已有该面覆盖（应用将覆盖）；
+/// - `skipped`：包内该面覆盖非法（schemaVersion 过高 / 形状不符）。
+pub fn preview_profile_diff_at(base: &Path, zip: &Path) -> Result<ProfileDiff, AppError> {
+    let (temp, _manifest) = open_profile_package(zip)?;
+    let src = temp.path();
+    let mut diff = ProfileDiff::new();
+
+    for spec in crate::surfaces::SURFACES {
+        let Some(payload) = read_profile_surface_entry(src, spec)? else {
+            continue;
+        };
+        let entry = profile_entry_name(spec);
+        if crate::surfaces::override_schema_version_value(&payload)
+            > crate::surfaces::SUPPORTED_SURFACE_SCHEMA
+        {
+            diff.skipped.push(entry);
+            continue;
+        }
+        if !crate::surfaces::surface_override_shape_ok(spec, &payload) {
+            diff.skipped.push(entry);
+            continue;
+        }
+        if crate::surfaces::has_surface_override(spec, base) {
+            diff.overwritten.push(entry);
+        } else {
+            diff.added.push(entry);
+        }
+    }
+    Ok(diff)
+}
+
+/// 原子应用 profile 包：先拍联合快照（全部数据面用户覆盖），再逐面写；任一面
+/// 失败即用联合快照整体回滚，返回错误（无多文件半写）。
+pub fn apply_profile_at(base: &Path, zip: &Path) -> Result<(), AppError> {
+    let (temp, _manifest) = open_profile_package(zip)?;
+    let src = temp.path();
+
+    let mut planned: Vec<(&crate::surfaces::SurfaceSpec, Option<serde_json::Value>)> = Vec::new();
+    for spec in crate::surfaces::SURFACES {
+        let payload = read_profile_surface_entry(src, spec)?;
+        let Some(payload) = payload else {
+            continue;
+        };
+        if crate::surfaces::override_schema_version_value(&payload)
+            > crate::surfaces::SUPPORTED_SURFACE_SCHEMA
+            || !crate::surfaces::surface_override_shape_ok(spec, &payload)
+        {
+            return Err(validation(
+                "profile",
+                format!("数据面 {} 覆盖非法，应用已中止", spec.id),
+            ));
+        }
+        planned.push((spec, Some(payload)));
+    }
+
+    let snapshot = create_profile_snapshot_at(base, Some("pre-apply"))?;
+
+    for (spec, payload) in &planned {
+        if let Err(e) = crate::surfaces::install_surface_override(spec, base, payload.as_ref()) {
+            let _ = restore_profile_snapshot_at(base, &snapshot);
+            return Err(AppError::Validation {
+                context: "profile".into(),
+                message: format!(
+                    "数据面 {} 应用失败，已回滚到联合快照 {snapshot}：{e}",
+                    spec.id
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// 拍联合快照：把全部数据面用户覆盖复制进 `snapshots/profile-<RFC3339>/`，
+/// 最后写 `manifest.json` 作提交点。失败即删除该命名空间（用户文件未被改动）。
+pub fn create_profile_snapshot_at(base: &Path, reason: Option<&str>) -> Result<String, AppError> {
+    if let Some(r) = reason {
+        if !is_safe_profile_reason(r) {
+            return Err(AppError::Validation {
+                context: "profile snapshot".into(),
+                message: format!("非法的 profile 快照 reason：{r}"),
+            });
+        }
+    }
+    let name = profile_snapshot_name(reason);
+    let dir = crate::config::snapshots_dir(base).join(&name);
+    if dir.exists() {
+        return Err(AppError::Validation {
+            context: "profile snapshot".into(),
+            message: format!("profile 快照目录已存在，拒绝覆盖：{name}"),
+        });
+    }
+
+    let result = (|| -> Result<(), AppError> {
+        std::fs::create_dir_all(&dir).map_err(|e| io("create snapshot dir", e))?;
+        let mut entries: Vec<ProfileSnapshotEntry> = Vec::new();
+        for spec in crate::surfaces::SURFACES {
+            let src = crate::surfaces::user_override_path(base, spec);
+            if !src.is_file() {
+                continue;
+            }
+            // 快照内路径记录为「相对 config_base 的目标路径」（user/<id>.json
+            // 或 user/settings.json），回退时直接 atomic_write 回该路径。
+            let rel = src
+                .strip_prefix(base)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| format!("user/{}.json", spec.id));
+            let data = std::fs::read(&src).map_err(|e| io("read snapshot file", e))?;
+            crate::config::atomic_write(&dir.join(&rel), &data)?;
+            entries.push(ProfileSnapshotEntry {
+                path: rel,
+                bytes: data.len() as u64,
+            });
+        }
+        let manifest = ProfileSnapshotManifest {
+            schema_version: PROFILE_SNAPSHOT_SCHEMA_VERSION,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            reason: reason.map(str::to_string),
+            entries,
+        };
+        let data = serde_json::to_vec_pretty(&manifest).map_err(|e| AppError::Serialization {
+            context: "profile snapshot manifest".into(),
+            source: e,
+        })?;
+        crate::config::atomic_write(&dir.join(PROFILE_SNAPSHOT_MANIFEST), &data)
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    result?;
+    Ok(name)
+}
+
+/// 联合快照列表（`{name, createdAt, reason}`），按时间升序（最旧在前）。
+/// 只列出含合法 `manifest.json` 的 `profile-*` 目录。
+pub fn list_profile_snapshots_at(base: &Path) -> Result<Vec<ProfileSnapshotInfo>, AppError> {
+    let dir = crate::config::snapshots_dir(base);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io("list profile snapshots", e)),
+    };
+    let mut infos = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| io("list profile snapshots", e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_safe_profile_snapshot_name(&name) || !entry.path().is_dir() {
+            continue;
+        }
+        let manifest_path = entry.path().join(PROFILE_SNAPSHOT_MANIFEST);
+        let Ok(data) = std::fs::read(&manifest_path) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_slice::<ProfileSnapshotManifest>(&data) else {
+            continue;
+        };
+        infos.push(ProfileSnapshotInfo {
+            name,
+            created_at: manifest.created_at,
+            reason: manifest.reason,
+        });
+    }
+    infos.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(infos)
+}
+
+/// 整套回退：校验目标联合快照 manifest 完整后，先拍 `reason=pre-restore`
+/// 联合快照，再逆序逐文件 `atomic_write` 回退。快照包含的路径被恢复，其余不删。
+pub fn restore_profile_snapshot_at(base: &Path, name: &str) -> Result<(), AppError> {
+    if !is_safe_profile_snapshot_name(name) {
+        return Err(AppError::Validation {
+            context: "profile snapshot".into(),
+            message: format!("非法的 profile 快照名 {name}"),
+        });
+    }
+    let dir = crate::config::snapshots_dir(base).join(name);
+    let data =
+        std::fs::read(dir.join(PROFILE_SNAPSHOT_MANIFEST)).map_err(|e| AppError::Validation {
+            context: "profile snapshot".into(),
+            message: format!("profile 快照 {name} 缺少 manifest.json：{e}"),
+        })?;
+    let manifest: ProfileSnapshotManifest =
+        serde_json::from_slice(&data).map_err(|e| AppError::Serialization {
+            context: "profile snapshot manifest".into(),
+            source: e,
+        })?;
+    if manifest.schema_version != PROFILE_SNAPSHOT_SCHEMA_VERSION {
+        return Err(AppError::Validation {
+            context: "profile snapshot".into(),
+            message: format!(
+                "profile 快照 schemaVersion {} 不受支持",
+                manifest.schema_version
+            ),
+        });
+    }
+    let restored = validate_profile_entries(&dir, &manifest)?;
+
+    create_profile_snapshot_at(base, Some("pre-restore"))?;
+
+    for (path, data) in restored.iter().rev() {
+        let target = base.join(path.strip_prefix(&dir).expect("条目已校验在 dir 内"));
+        crate::config::atomic_write(&target, data)?;
+    }
+    Ok(())
+}
+
+/// 校验联合快照条目路径安全（拒绝绝对路径 / `..` 穿越）且与磁盘一致。
+fn validate_profile_entries(
+    dir: &Path,
+    manifest: &ProfileSnapshotManifest,
+) -> Result<Vec<(PathBuf, Vec<u8>)>, AppError> {
+    let mut restored = Vec::new();
+    for entry in &manifest.entries {
+        let rel = std::path::Path::new(&entry.path);
+        if rel.is_absolute() {
+            return Err(AppError::Validation {
+                context: "profile snapshot".into(),
+                message: format!("快照条目为绝对路径，已拒绝：{}", entry.path),
+            });
+        }
+        let mut out = dir.to_path_buf();
+        for comp in rel.components() {
+            match comp {
+                std::path::Component::Normal(part) => out.push(part),
+                std::path::Component::CurDir => {}
+                _ => {
+                    return Err(AppError::Validation {
+                        context: "profile snapshot".into(),
+                        message: format!("快照条目含非法路径，已拒绝：{}", entry.path),
+                    });
+                }
+            }
+        }
+        if !out.starts_with(dir) {
+            return Err(AppError::Validation {
+                context: "profile snapshot".into(),
+                message: format!("快照条目越界，已拒绝：{}", entry.path),
+            });
+        }
+        let data = match std::fs::read(&out) {
+            Ok(d) => d,
+            Err(_) => {
+                return Err(AppError::Validation {
+                    context: "profile snapshot".into(),
+                    message: format!("快照条目缺失或与清单不符：{}", entry.path),
+                });
+            }
+        };
+        if data.len() as u64 != entry.bytes {
+            return Err(AppError::Validation {
+                context: "profile snapshot".into(),
+                message: format!("快照条目字节数不符：{}", entry.path),
+            });
+        }
+        restored.push((out, data));
+    }
+    Ok(restored)
+}
+
+fn is_safe_profile_snapshot_name(name: &str) -> bool {
+    name.starts_with(PROFILE_SNAPSHOT_PREFIX) && crate::config::is_safe_snapshot_dir_name(name)
+}
+
+fn is_safe_profile_reason(reason: &str) -> bool {
+    !reason.is_empty()
+        && reason
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn profile_snapshot_name(reason: Option<&str>) -> String {
+    let stamp = chrono::Utc::now().format(PROFILE_STAMP_FORMAT);
+    match reason {
+        Some(r) if !r.is_empty() => format!("{PROFILE_SNAPSHOT_PREFIX}{stamp}-{r}"),
+        _ => format!("{PROFILE_SNAPSHOT_PREFIX}{stamp}"),
+    }
 }
 
 fn write_migration_zip(base: &Path, host_version: &str, out: &Path) -> Result<(), AppError> {
@@ -2655,6 +3178,67 @@ pub async fn validate_extension_package(path: String) -> Result<ManifestValidati
         .await
         .map_err(|e| AppError::Io {
             context: "validate extension package task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 导出 profile 包（批量换装底座）：宿主版本由命令层注入，前端不传路径。
+#[tauri::command]
+pub async fn export_profile_package(app: AppHandle) -> Result<String, AppError> {
+    let base = config_base(&app);
+    let host_version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || export_profile_package_at(&base, &host_version))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "export profile package task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 预览 profile 包 diff（只读不落盘）。
+#[tauri::command]
+pub async fn preview_profile_import(app: AppHandle, path: String) -> Result<ProfileDiff, AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || preview_profile_diff_at(&base, Path::new(&path)))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "preview profile import task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 原子应用 profile 包（先联合快照，再逐面写，失败整套回滚）。
+#[tauri::command]
+pub async fn apply_profile(app: AppHandle, path: String) -> Result<(), AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || apply_profile_at(&base, Path::new(&path)))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "apply profile task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 整套回退到指定联合快照（回退前先拍 `reason=pre-restore`）。
+#[tauri::command]
+pub async fn restore_profile_snapshot(app: AppHandle, name: String) -> Result<(), AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || restore_profile_snapshot_at(&base, &name))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "restore profile snapshot task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 联合快照列表（按时间升序）。
+#[tauri::command]
+pub async fn list_profile_snapshots(app: AppHandle) -> Result<Vec<ProfileSnapshotInfo>, AppError> {
+    let base = config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || list_profile_snapshots_at(&base))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "list profile snapshots task join".into(),
             source: std::io::Error::other(e.to_string()),
         })?
 }
@@ -4915,6 +5499,325 @@ mod tests {
         let exports = exports_dir_base(&base);
         let leftovers = std::fs::read_dir(&exports).map(|r| r.count()).unwrap_or(0);
         assert_eq!(leftovers, 0, "超限失败不得留下部分 zip");
+    }
+
+    // ── profile 包（SP-1 批量换装底座）─────────────────────────
+
+    fn write_surface_override(base: &Path, id: &str, json: &str) {
+        let path = base.join("user").join(format!("{id}.json"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json).unwrap();
+    }
+
+    fn write_toolbar_settings(base: &Path, ids: &[&str]) {
+        let path = base.join("user").join("settings.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let value = serde_json::json!({ "htmlToolbarItems": ids });
+        std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+    }
+
+    fn profile_zip_names(path: &Path) -> Vec<String> {
+        zip_names(path)
+    }
+
+    #[test]
+    fn profile导出包含全部有覆盖的面且排除非面项() {
+        let dir = temp_base("profile_export_full");
+        let base = dir.path().to_path_buf();
+        write_toolbar_settings(&base, &["format-bold", "format-italic"]);
+        write_surface_override(
+            &base,
+            "menus",
+            r#"{"id":"menus","items":[{"id":"pane-source","label":"查看源码"}]}"#,
+        );
+        write_surface_override(
+            &base,
+            "icons",
+            r#"{"id":"icons","items":{"close":{"label":"关窗","s":"M1 1"}}}"#,
+        );
+
+        let zip_path = export_profile_package_at(&base, "0.4.0").unwrap();
+        let path = Path::new(&zip_path);
+        assert!(path.is_file(), "profile 包应落盘：{zip_path}");
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("profile-"),
+            "文件名应以 profile- 开头：{zip_path}"
+        );
+
+        let names = profile_zip_names(path);
+        assert!(
+            names.contains(&"surfaces/html-toolbar.json".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            names.contains(&"surfaces/menus.json".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            names.contains(&"surfaces/icons.json".to_string()),
+            "{names:?}"
+        );
+        assert!(names.contains(&MANIFEST_FILE.to_string()), "{names:?}");
+        // 只导用户覆盖层，不含非面项
+        for excluded in [
+            "user/settings.json",
+            "extensions/",
+            "snippets/",
+            "templates/",
+            "theme.toml",
+            "state/state.json",
+        ] {
+            assert!(
+                !names.iter().any(|n| n.starts_with(excluded)),
+                "不得含 {excluded}：{names:?}"
+            );
+        }
+
+        let archive = std::fs::File::open(path).unwrap();
+        let mut zip = zip::ZipArchive::new(archive).unwrap();
+        let mut manifest = String::new();
+        use std::io::Read as _;
+        zip.by_name(MANIFEST_FILE)
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(value["schemaVersion"], 1, "{manifest}");
+        assert_eq!(value["hostVersion"], "0.4.0", "{manifest}");
+        let surfaces = value["surfaces"].as_array().unwrap();
+        assert_eq!(surfaces.len(), 3, "{manifest}");
+    }
+
+    #[test]
+    fn profile导出空面跳过且无覆盖时仅含manifest() {
+        let dir = temp_base("profile_export_empty");
+        let base = dir.path().to_path_buf();
+
+        let zip_path = export_profile_package_at(&base, "0.4.0").unwrap();
+        let names = profile_zip_names(Path::new(&zip_path));
+        assert_eq!(names, vec![MANIFEST_FILE.to_string()], "{names:?}");
+    }
+
+    #[test]
+    fn profile_diff三分类() {
+        let dir = temp_base("profile_diff");
+        let base = dir.path().to_path_buf();
+        // 当前环境：menus 已有覆盖（将被覆盖），icons 无覆盖（将新增）
+        write_surface_override(
+            &base,
+            "menus",
+            r#"{"id":"menus","items":[{"id":"pane-source","label":"旧"}]}"#,
+        );
+
+        let zip_path = base.join("pkg.zip");
+        write_migration_zip_at(
+            &zip_path,
+            &serde_json::json!({"schemaVersion": 1, "hostVersion": "0.4.0", "surfaces": []}),
+            &[
+                (
+                    "surfaces/menus.json",
+                    r#"{"id":"menus","items":[{"id":"pane-source","label":"新"}]}"#.as_bytes(),
+                ),
+                (
+                    "surfaces/icons.json",
+                    r#"{"id":"icons","items":{"close":{"label":"关窗","s":"M1 1"}}}"#.as_bytes(),
+                ),
+                (
+                    "surfaces/capsules.json",
+                    r#"{"id":"capsules","schemaVersion":99,"items":[]}"#.as_bytes(),
+                ),
+            ],
+        );
+
+        let diff = preview_profile_diff_at(&base, &zip_path).unwrap();
+        assert_eq!(
+            diff.overwritten,
+            vec!["surfaces/menus.json".to_string()],
+            "{diff:?}"
+        );
+        assert_eq!(
+            diff.added,
+            vec!["surfaces/icons.json".to_string()],
+            "{diff:?}"
+        );
+        assert_eq!(
+            diff.skipped,
+            vec!["surfaces/capsules.json".to_string()],
+            "{diff:?}"
+        );
+    }
+
+    #[test]
+    fn profile应用成功全部生效且产生联合快照() {
+        let dir = temp_base("profile_apply");
+        let base = dir.path().to_path_buf();
+        write_toolbar_settings(&base, &["format-bold"]);
+        write_surface_override(
+            &base,
+            "menus",
+            r#"{"id":"menus","items":[{"id":"pane-source","label":"旧"}]}"#,
+        );
+
+        let zip_path = base.join("pkg.zip");
+        write_migration_zip_at(
+            &zip_path,
+            &serde_json::json!({"schemaVersion": 1, "hostVersion": "0.4.0", "surfaces": []}),
+            &[
+                (
+                    "surfaces/html-toolbar.json",
+                    r#"{"items":["format-italic","format-bold"]}"#.as_bytes(),
+                ),
+                (
+                    "surfaces/menus.json",
+                    r#"{"id":"menus","items":[{"id":"pane-source","label":"新"}]}"#.as_bytes(),
+                ),
+            ],
+        );
+
+        apply_profile_at(&base, &zip_path).unwrap();
+
+        let toolbar = crate::surfaces::load_surface(
+            crate::surfaces::find_surface("html-toolbar").unwrap(),
+            &base,
+        );
+        let ids: Vec<&str> = toolbar
+            .items
+            .iter()
+            .filter_map(|v| v.get("id")?.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["format-italic", "format-bold"],
+            "工具条覆盖应生效"
+        );
+
+        let menus =
+            crate::surfaces::load_surface(crate::surfaces::find_surface("menus").unwrap(), &base);
+        let label = menus
+            .items
+            .iter()
+            .find(|v| v.get("id").and_then(|v| v.as_str()) == Some("pane-source"))
+            .and_then(|v| v.get("label"))
+            .and_then(|v| v.as_str())
+            .unwrap();
+        assert_eq!(label, "新", "菜单覆盖应生效");
+
+        let snapshots = list_profile_snapshots_at(&base).unwrap();
+        assert_eq!(
+            snapshots.len(),
+            1,
+            "应用前应产生一份联合快照：{snapshots:?}"
+        );
+        assert_eq!(snapshots[0].reason.as_deref(), Some("pre-apply"));
+    }
+
+    #[test]
+    fn profile应用中途失败整体回滚无半写() {
+        let dir = temp_base("profile_rollback");
+        let base = dir.path().to_path_buf();
+        write_toolbar_settings(&base, &["format-bold"]);
+        write_surface_override(
+            &base,
+            "menus",
+            r#"{"id":"menus","items":[{"id":"pane-source","label":"旧"}]}"#,
+        );
+        let before_toolbar = std::fs::read_to_string(base.join("user/settings.json")).unwrap();
+        let before_menus = std::fs::read_to_string(base.join("user/menus.json")).unwrap();
+
+        // 包内 html-toolbar 合法（先写），menus 非法（后失败）→ 应回滚 html-toolbar
+        let zip_path = base.join("pkg.zip");
+        write_migration_zip_at(
+            &zip_path,
+            &serde_json::json!({"schemaVersion": 1, "hostVersion": "0.4.0", "surfaces": []}),
+            &[
+                (
+                    "surfaces/html-toolbar.json",
+                    r#"{"htmlToolbarItems":["format-italic"]}"#.as_bytes(),
+                ),
+                (
+                    "surfaces/menus.json",
+                    r#"{"id":"menus","schemaVersion":99,"items":[]}"#.as_bytes(),
+                ),
+            ],
+        );
+
+        let err = apply_profile_at(&base, &zip_path).expect_err("非法面应中止应用");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+
+        assert_eq!(
+            std::fs::read_to_string(base.join("user/settings.json")).unwrap(),
+            before_toolbar,
+            "回滚后工具条覆盖应逐字节不变"
+        );
+        assert_eq!(
+            std::fs::read_to_string(base.join("user/menus.json")).unwrap(),
+            before_menus,
+            "回滚后菜单覆盖应逐字节不变"
+        );
+    }
+
+    #[test]
+    fn profile联合快照可整套回退且回退前拍pre_restore() {
+        let dir = temp_base("profile_restore");
+        let base = dir.path().to_path_buf();
+        write_toolbar_settings(&base, &["format-bold"]);
+        write_surface_override(
+            &base,
+            "menus",
+            r#"{"id":"menus","items":[{"id":"pane-source","label":"旧"}]}"#,
+        );
+
+        let snapshot = create_profile_snapshot_at(&base, Some("manual")).unwrap();
+        let before_toolbar = std::fs::read_to_string(base.join("user/settings.json")).unwrap();
+        let before_menus = std::fs::read_to_string(base.join("user/menus.json")).unwrap();
+
+        write_toolbar_settings(&base, &["format-italic"]);
+        write_surface_override(
+            &base,
+            "menus",
+            r#"{"id":"menus","items":[{"id":"pane-source","label":"新"}]}"#,
+        );
+
+        restore_profile_snapshot_at(&base, &snapshot).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(base.join("user/settings.json")).unwrap(),
+            before_toolbar,
+            "回退后工具条覆盖应逐字节一致"
+        );
+        assert_eq!(
+            std::fs::read_to_string(base.join("user/menus.json")).unwrap(),
+            before_menus,
+            "回退后菜单覆盖应逐字节一致"
+        );
+
+        let snapshots = list_profile_snapshots_at(&base).unwrap();
+        assert!(
+            snapshots
+                .iter()
+                .any(|s| s.reason.as_deref() == Some("pre-restore")),
+            "回退前应产生 pre-restore 快照：{snapshots:?}"
+        );
+    }
+
+    #[test]
+    fn profile不完整快照被拒() {
+        let dir = temp_base("profile_incomplete");
+        let base = dir.path().to_path_buf();
+        let name = profile_snapshot_name(Some("broken"));
+        let snap_dir = crate::config::snapshots_dir(&base).join(&name);
+        std::fs::create_dir_all(&snap_dir).unwrap();
+        std::fs::write(
+            snap_dir.join(PROFILE_SNAPSHOT_MANIFEST),
+            r#"{"schemaVersion":1,"createdAt":"2026-01-01T00:00:00Z","reason":"broken","entries":[{"path":"surfaces/menus.json","bytes":999}]}"#,
+        )
+        .unwrap();
+
+        let err = restore_profile_snapshot_at(&base, &name).expect_err("缺条目应拒绝");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
     }
 
     #[test]

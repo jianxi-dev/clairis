@@ -26,11 +26,12 @@ use commands::recent::list_recent_documents;
 use commands::search::search_documents;
 use commands::translate::{stop_translation, translate_text};
 use extension_packages::{
-    export_migration_package, generate_extension_package, import_extension_package,
-    import_migration_package, list_extension_packages, package_extension_package,
-    pick_extension_source, pick_migration_source, preview_migration_import, read_extension_skill,
-    remove_extension_package, set_extension_package_enabled, skill_injection_summary,
-    validate_extension_package,
+    apply_profile, export_migration_package, export_profile_package, generate_extension_package,
+    import_extension_package, import_migration_package, list_extension_packages,
+    list_profile_snapshots, package_extension_package, pick_extension_source,
+    pick_migration_source, preview_migration_import, preview_profile_import, read_extension_skill,
+    remove_extension_package, restore_profile_snapshot, set_extension_package_enabled,
+    skill_injection_summary, validate_extension_package,
 };
 
 /// Register a media path for the media:// preview protocol (called by the frontend).
@@ -369,6 +370,11 @@ pub fn run() {
             export_migration_package,
             import_migration_package,
             preview_migration_import,
+            export_profile_package,
+            preview_profile_import,
+            apply_profile,
+            restore_profile_snapshot,
+            list_profile_snapshots,
             pick_extension_source,
             pick_migration_source,
             generate_extension_package,
