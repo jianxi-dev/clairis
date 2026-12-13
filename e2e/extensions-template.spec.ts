@@ -116,9 +116,9 @@ test("选空白文档走默认新建", async ({ page }) => {
   await expect(picker).toHaveCount(0);
   const tab = await readActiveTab(page);
   expect(tab.title).toBe("未命名");
-  // P-7：新建文档默认仅标题占位 + 自动托管的创建/修改日期，正文为空。
+  // P-7：新建文档默认仅自动托管的创建/修改日期，正文为空；属性块后留空行。
   expect(tab.content).toMatch(
-    /^---\ntitle: ""\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n$/,
+    /^---\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n\n$/,
   );
 });
 
@@ -134,9 +134,9 @@ test("无模板时不出现选择器，新建直接空白页", async ({ page }) 
   await expect(page.locator('[data-testid="template-picker"]')).toHaveCount(0);
   const tab = await readActiveTab(page);
   expect(tab.title).toBe("未命名");
-  // P-7：新建文档默认仅标题占位 + 自动托管的创建/修改日期，正文为空。
+  // P-7：新建文档默认仅自动托管的创建/修改日期，正文为空；属性块后留空行。
   expect(tab.content).toMatch(
-    /^---\ntitle: ""\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n$/,
+    /^---\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n\n$/,
   );
 });
 

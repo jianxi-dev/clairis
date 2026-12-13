@@ -336,8 +336,6 @@ interface RenameLabelProps {
   /** 有值即把本名称单元格登记为可选中节点（#1128）。 */
   selectId?: FrontmatterRowId | null;
   selected?: boolean;
-  /** 录入内容变化时通知父组件：标签列轨道需按输入框宽度重测（#2446）。 */
-  onDraftChange?: (len: number) => void;
 }
 
 /** 字段名就地改名（P-6）：编辑态单击变输入，Enter / 失焦提交，托管键锁定。 */
@@ -350,7 +348,6 @@ function RenameLabel({
   onAutoFocusHandled,
   selectId = null,
   selected = false,
-  onDraftChange,
 }: RenameLabelProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -381,8 +378,7 @@ function RenameLabel({
     setDraft(field.key);
     setError(null);
     setEditing(true);
-    onDraftChange?.(field.key.length);
-  }, [renameable, field.key, onDraftChange]);
+  }, [renameable, field.key]);
 
   useEffect(() => {
     if (autoFocusKey !== field.key) return;
@@ -395,7 +391,6 @@ function RenameLabel({
     doneRef.current = true;
     const next = draft.trim();
     setEditing(false);
-    onDraftChange?.(0);
     if (next === field.key) {
       setError(null);
       return;
@@ -425,10 +420,7 @@ function RenameLabel({
             data-testid="dpb-rename-input"
             value={draft}
             autoFocus
-            onChange={(e) => {
-              setDraft(e.target.value);
-              onDraftChange?.(e.target.value.length);
-            }}
+            onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -452,7 +444,6 @@ function RenameLabel({
             onClick={() => {
               setDraft("");
               setError(null);
-              onDraftChange?.(0);
               inputRef.current?.focus();
             }}
           >
@@ -3547,8 +3538,6 @@ export default function DocPropertyBar({
   const [pendingRenameKey, setPendingRenameKeyState] = useState<string | null>(
     () => pendingRenameByDoc.get(docKey) ?? null,
   );
-  // 录入内容长度版本号：驱动标签列轨道按输入框宽度重测（#2446）。
-  const [renameDraftLen, setRenameDraftLen] = useState(0);
   const setPendingRenameKey = useCallback(
     (key: string | null) => {
       pendingRenameByDoc.set(docKey, key);
@@ -4033,26 +4022,11 @@ export default function DocPropertyBar({
           el.style.width = prev;
           if (natural > max) max = natural;
         });
-      // 录入态输入框 10em 起宽（上限 16em）比标签文本宽，轨道须容纳它，
-      // 否则清除钮的 right 参照整列而非输入框（#2446）。em 基准取输入框自身
-      // 字号（继承 .dpb-b-row 的 --dpb-field-font-size，小于 body），否则轨道
-      // 会比输入框宽出一个字号差，清除钮仍溢出。
-      // 仅录入态纳入输入框：非录入态标签列回 8em 基准（#2476）。
-      const editingInput = body.querySelector<HTMLElement>(
-        '[data-testid="dpb-rename-input"]',
-      );
-      const inputFont = editingInput
-        ? parseFloat(getComputedStyle(editingInput).fontSize)
-        : parseFloat(getComputedStyle(body).fontSize);
+      // 录入框宽度由 .dpb-rename 的 100% 跟随轨道（见 doc-property.css），
+      // 不参与轨道测量：编辑态轨道与展示态同为 8em 基准 / 最长名，值列不跳。
+      // 清除钮绝对定位在录入框内右侧，故轨道无需为它让位（#2446 / #2476）。
       const base = parseFloat(getComputedStyle(body).fontSize) * 8;
-      const inputMin = inputFont * 10;
-      const cap = inputFont * 16;
-      const editingWidth = editingInput
-        ? editingInput.getBoundingClientRect().width
-        : 0;
-      const target = editingInput
-        ? Math.min(Math.max(max, inputMin, editingWidth), cap)
-        : max;
+      const target = max;
       if (target > base) {
         body.style.setProperty("--dpb-label-col", `${target}px`);
       } else {
@@ -4063,7 +4037,7 @@ export default function DocPropertyBar({
     const observer = new ResizeObserver(measure);
     observer.observe(body);
     return () => observer.disconnect();
-  }, [variant, collapsed, fields, renameDraftLen, pendingRenameKey]);
+  }, [variant, collapsed, fields, pendingRenameKey]);
 
   const titleIdx = titleField ? fields.indexOf(titleField) : -1;
   const tagsIdx = tagsField ? fields.indexOf(tagsField) : -1;
@@ -4122,11 +4096,6 @@ export default function DocPropertyBar({
       if (pendingRenameByDoc.get(docKey) === key) setPendingRenameKey(null);
     },
     [docKey, setPendingRenameKey],
-  );
-
-  const handleRenameDraftChange = useCallback(
-    (len: number) => setRenameDraftLen(len),
-    [],
   );
 
   /** 控件区插入：空态先建 frontmatter 块；指定类型空字段单事务写回，一次可撤销。 */
@@ -4834,7 +4803,6 @@ export default function DocPropertyBar({
                     onSubmit={handleRename}
                     autoFocusKey={pendingRenameKey}
                     onAutoFocusHandled={handleAutoFocusHandled}
-                    onDraftChange={handleRenameDraftChange}
                   />
                   <span className="dpb-b-value">
                     {field === tagsField ? (
@@ -4998,7 +4966,6 @@ export default function DocPropertyBar({
                     onSubmit={handleRename}
                     autoFocusKey={pendingRenameKey}
                     onAutoFocusHandled={handleAutoFocusHandled}
-                    onDraftChange={handleRenameDraftChange}
                   />
                   <FieldValue
                     field={field}
@@ -5059,7 +5026,6 @@ export default function DocPropertyBar({
                   onSubmit={handleRename}
                   autoFocusKey={pendingRenameKey}
                   onAutoFocusHandled={handleAutoFocusHandled}
-                  onDraftChange={handleRenameDraftChange}
                 />
                 <TagsCell
                   field={tagsField}

@@ -66,7 +66,7 @@ test("默认：只写最小 frontmatter，不写正文", async ({ page }) => {
   const tab = await activeTab(page);
   expect(tab?.title).toBe("未命名");
   expect(tab?.content).toMatch(
-    /^---\ntitle: ""\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n$/,
+    /^---\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n\n$/,
   );
   expect(tab?.content).not.toContain("#");
   await shot(page, "01-default-minimal");
@@ -80,7 +80,10 @@ test("文件名模式：标题与 frontmatter 同步变化", async ({ page }) =>
   await pressNew(page);
   const tab = await activeTab(page);
   expect(tab?.title).toMatch(/^笔记-\d{4}-\d{2}-\d{2}$/);
-  expect(tab?.content).toContain(`title: "${tab?.title}"`);
+  // #2302：新建不写 title；仅自动托管的创建/修改日期，属性块后留空行。
+  expect(tab?.content).toMatch(
+    /^---\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n\n$/,
+  );
   await shot(page, "02-pattern-title");
   await shot(page, "04-pattern-frontmatter");
 });
