@@ -294,6 +294,7 @@ var extensionPackages = [
     version: "1.0.0",
     description: "内置阅读扩展",
     source: "builtin",
+    verifiedSource: "builtin",
     kind: "skill",
     permissions: [],
     minAppVersion: "",
@@ -309,6 +310,7 @@ var extensionPackages = [
     version: "1.0.0",
     description: "内置大纲扩展",
     source: "builtin",
+    verifiedSource: "builtin",
     kind: "skill",
     permissions: [],
     minAppVersion: "",
@@ -392,7 +394,7 @@ function applyExtensionEnabled() {
   for (var i = 0; i < extensionPackages.length; i++) {
     var pkg = extensionPackages[i];
     pkg.enabled =
-      pkg.source === "builtin" ? true : extensionEnabledFor(pkg.id);
+      pkg.verifiedSource === "builtin" ? true : extensionEnabledFor(pkg.id);
   }
 }
 
@@ -404,7 +406,7 @@ function persistExtensionPackages() {
   writeMockJson(
     EXT_PACKAGES_KEY,
     extensionPackages.filter(function (pkg) {
-      return pkg.source !== "builtin";
+      return pkg.verifiedSource !== "builtin";
     }),
   );
 }
@@ -422,7 +424,7 @@ function setExtensionEnabled(id, enabled) {
 var persistedPackages = readMockJson(EXT_PACKAGES_KEY, null);
 if (Array.isArray(persistedPackages)) {
   persistedPackages.forEach(function (pkg) {
-    if (!pkg || pkg.source === "builtin") return;
+    if (!pkg || pkg.verifiedSource === "builtin") return;
     if (!findExtensionPackage(pkg.id)) extensionPackages.push(pkg);
   });
 }
@@ -1100,7 +1102,7 @@ function mockInvoke(cmd, args) {
     var menus = menuItems();
     for (var pi = 0; pi < extensionPackages.length; pi++) {
       var pkg = extensionPackages[pi];
-      if (pkg.source === "builtin" || !pkg.enabled) continue;
+      if (pkg.verifiedSource === "builtin" || !pkg.enabled) continue;
       var audit = mockPackageContributions(pkg);
       audit.menus.forEach(function (item) {
         if (
@@ -1153,7 +1155,7 @@ function mockInvoke(cmd, args) {
     var warnings = ext && Array.isArray(ext.warnings) ? ext.warnings.slice() : [];
     for (var ei = 0; ei < extensionPackages.length; ei++) {
       var extPkg = extensionPackages[ei];
-      if (extPkg.source === "builtin" || !extPkg.enabled) continue;
+      if (extPkg.verifiedSource === "builtin" || !extPkg.enabled) continue;
       var extAudit = mockPackageContributions(extPkg);
       extAudit.snippets.forEach(function (snippet) {
         if (
@@ -1299,21 +1301,25 @@ function mockInvoke(cmd, args) {
     if (markerFlags[base]) {
       window.__biaoyue_extension_files__[base] = { disabledMarker: true };
     }
-    var imported = {
-      id: base,
-      name: base,
-      version: "1.0.0",
-      description: "从 " + args.path + " 导入",
-      source: "user",
-      kind: meta.kind || "skill",
-      permissions: permissions,
-      minAppVersion: minAppVersion,
-      contributes: contributes,
-      warnings: warnings,
-      enabled: extensionEnabledFor(base),
-      dir: args.path,
-      skill: "# " + base + "\n\n用户导入的扩展。",
-    };
+    var override = (window.__biaoyue_override_extension_packages__ || {})[base];
+    var imported = override
+      ? cloneJson(override)
+      : {
+          id: base,
+          name: base,
+          version: "1.0.0",
+          description: "从 " + args.path + " 导入",
+          source: "user",
+          verifiedSource: "user",
+          kind: meta.kind || "skill",
+          permissions: permissions,
+          minAppVersion: minAppVersion,
+          contributes: contributes,
+          warnings: warnings,
+          enabled: extensionEnabledFor(base),
+          dir: args.path,
+          skill: "# " + base + "\n\n用户导入的扩展。",
+        };
     if (existing) {
       extensionPackages[extensionPackages.indexOf(existing)] = imported;
     } else {
@@ -1362,6 +1368,7 @@ function mockInvoke(cmd, args) {
           version: "1.0.0",
           description: "AI 生成的扩展",
           source: "ai",
+          verifiedSource: "ai",
           kind: "skill",
           permissions: [],
           minAppVersion: "",

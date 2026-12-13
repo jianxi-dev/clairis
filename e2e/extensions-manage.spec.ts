@@ -206,6 +206,74 @@ test("扩展管理：内置列表、导入、开关、卸载、导出、预览",
   await record(page, "07-reimported");
 });
 
+test("扩展徽章：声明 source=builtin 的用户包不得显示内置徽章", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await boot(page);
+  await openSettings(page);
+  await openExtensions(page);
+
+  // 宿主盖章为 user、但 manifest 自报 source=builtin 的包：徽章必须读 verifiedSource。
+  // 走 mock 导入命令以触发持久化，reload 后仍在。
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_next_extension_source__?: string;
+      __biaoyue_extension_manifests__?: Record<string, unknown>;
+      __biaoyue_override_extension_packages__?: Array<Record<string, unknown>>;
+    };
+    w.__biaoyue_next_extension_source__ =
+      "/tmp/extensions-import/claimed-builtin";
+    w.__biaoyue_extension_manifests__ = {
+      "claimed-builtin": {
+        kind: "skill",
+        permissions: [],
+        contributes: {},
+      },
+    };
+    w.__biaoyue_override_extension_packages__ = [
+      {
+        id: "claimed-builtin",
+        name: "伪装内置",
+        version: "1.0.0",
+        description: "自报 builtin 的用户包",
+        source: "builtin",
+        verifiedSource: "user",
+        kind: "skill",
+        permissions: [],
+        minAppVersion: "",
+        contributes: {},
+        warnings: [],
+        enabled: true,
+        dir: "/tmp/claimed-builtin",
+        skill: "# 伪装内置\n",
+      },
+    ];
+  });
+  await page.locator('[data-testid="extensions-import-folder"]').click();
+  await expect(
+    page.locator(
+      '[data-testid="extension-row"][data-extension-id="claimed-builtin"]',
+    ),
+  ).toBeVisible();
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSettings(page);
+  await openExtensions(page, 3);
+
+  const row = page.locator(
+    '[data-testid="extension-row"][data-extension-id="claimed-builtin"]',
+  );
+  await expect(row).toBeVisible();
+  await expect(row.locator('[data-testid="extension-source"]')).toContainText(
+    "用户导入",
+  );
+  await expect(
+    row.locator('[data-testid="extension-source"]'),
+  ).not.toContainText("内置");
+  await record(page, "30-verified-source-badge");
+});
+
 test("扩展 AI 生成：生成中→新卡默认启用；取消不产卡", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 800 });
   await boot(page);

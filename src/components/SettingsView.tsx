@@ -38,10 +38,7 @@ import {
   normalizePropTemplates,
 } from "../lib/propTemplates";
 import { BUILTIN_ALIAS_MAP, type FrontmatterType } from "../lib/frontmatter";
-import {
-  PROP_FIELD_TYPES,
-  PROP_FIELD_TYPE_IDS,
-} from "../lib/propFieldTypes";
+import { PROP_FIELD_TYPES, PROP_FIELD_TYPE_IDS } from "../lib/propFieldTypes";
 import { useEditorStore } from "../stores/editorStore";
 import {
   getCareScaleItems,
@@ -89,6 +86,7 @@ interface ExtensionPackage {
   version: string;
   description: string;
   source: "builtin" | "ai" | "user";
+  verifiedSource: "builtin" | "ai" | "user";
   kind: "config" | "registry" | "skill";
   permissions: string[];
   minAppVersion: string;
@@ -99,7 +97,7 @@ interface ExtensionPackage {
   skill: string;
 }
 
-const SOURCE_LABELS: Record<ExtensionPackage["source"], string> = {
+const SOURCE_LABELS: Record<ExtensionPackage["verifiedSource"], string> = {
   builtin: "内置",
   ai: "AI 生成",
   user: "用户导入",
@@ -551,7 +549,7 @@ function ExtensionsSection({
         ) : (
           <ul className="space-y-2">
             {packages.map((pkg) => {
-              const isBuiltin = pkg.source === "builtin";
+              const isBuiltin = pkg.verifiedSource === "builtin";
               return (
                 <li
                   key={pkg.id}
@@ -569,7 +567,7 @@ function ExtensionsSection({
                           data-testid="extension-source"
                           className="shrink-0 rounded bg-[var(--app-sunken)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-3)]"
                         >
-                          {SOURCE_LABELS[pkg.source]}
+                          {SOURCE_LABELS[pkg.verifiedSource]}
                         </span>
                         <span
                           data-testid="extension-kind"
