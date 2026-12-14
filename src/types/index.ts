@@ -20,7 +20,9 @@ export type FileKind =
   | "docx"
   | "xlsx"
   | "pptx"
-  | "xmind";
+  | "xmind"
+  | "excalidraw"
+  | "drawio";
 
 export type TranslationProvider = "ollama" | "openai";
 

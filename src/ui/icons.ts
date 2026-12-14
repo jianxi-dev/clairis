@@ -17,6 +17,9 @@ export type IconName =
   | "image"
   | "code"
   | "audio"
+  | "xmind"
+  | "excalidraw"
+  | "drawio"
   | "folder"
   | "moveTo"
   | "clock"
@@ -223,6 +226,18 @@ export const ICONS: Record<IconName, IconDef> = {
     label: "音频",
     s: "M10 18V7l7-2v11 M10 18a2 2 0 11-4 0 2 2 0 014 0z M17 16a2 2 0 11-4 0 2 2 0 014 0z",
   },
+  xmind: {
+    label: "思维导图",
+    s: "M12 12m-2.5 0a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0 M12 9.5V5.5 M12 5.5l-3 2.5 M12 5.5l3 2.5 M9.5 13.5l-4 3 M14.5 13.5l4 3 M5.5 19.5h3.5 M15 19.5h3.5",
+  },
+  excalidraw: {
+    label: "白板",
+    s: "M4 20l3.5-9.5 4 4.5L20 6 M14 15h6",
+  },
+  drawio: {
+    label: "流程图",
+    s: "M4 6.5h5v4H4z M15 13.5h5v4h-5z M9 8.5h3.5a2 2 0 012 2v1 M17.5 13.5H14a2 2 0 01-2-2v-1",
+  },
   folder: {
     label: "文件夹",
     s: "M3.5 7h6l2 2h9v10h-17z",
@@ -379,10 +394,7 @@ export const ICONS: Record<IconName, IconDef> = {
   /** 「向上分栏」：新格在上（虚线格），原格在下。 */
   splitUp: {
     label: "向上分栏",
-    parts: [
-      { s: "M5 4h14v6.5H5z", dash: "2 2" },
-      { s: "M5 13.5h14v6.5H5z" },
-    ],
+    parts: [{ s: "M5 4h14v6.5H5z", dash: "2 2" }, { s: "M5 13.5h14v6.5H5z" }],
   },
   refresh: {
     label: "刷新",

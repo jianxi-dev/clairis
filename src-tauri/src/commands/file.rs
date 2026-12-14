@@ -25,9 +25,37 @@ const SOURCE_READ_ONLY_LIMIT: u64 = 2 * 1024 * 1024; // 2MB
 const SOURCE_MODE_LIMIT: u64 = 500 * 1024; // 500KB
 
 const DOC_EXTENSIONS: &[&str] = &[
-    "md", "markdown", "mdown", "mdwn", "html", "htm", "txt", "log", "css", "py", "pyw", "json",
-    "jsonc", "js", "mjs", "cjs", "jsx", "ts", "tsx", "yaml", "yml", "csv", "sh", "bash", "zsh",
-    "fish", "ps1", "docx",
+    "md",
+    "markdown",
+    "mdown",
+    "mdwn",
+    "html",
+    "htm",
+    "txt",
+    "log",
+    "css",
+    "py",
+    "pyw",
+    "json",
+    "jsonc",
+    "js",
+    "mjs",
+    "cjs",
+    "jsx",
+    "ts",
+    "tsx",
+    "yaml",
+    "yml",
+    "csv",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "ps1",
+    "docx",
+    "xmind",
+    "excalidraw",
+    "drawio",
 ];
 
 const IMAGE_EXTENSIONS: &[&str] = &[
@@ -41,7 +69,7 @@ const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "webm", "m4v", "mkv", "avi"];
 const BINARY_EXTENSIONS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "avif", "heif", "heic", "mp4",
     "mov", "webm", "m4v", "mkv", "avi", "mp3", "m4a", "wav", "flac", "ogg", "aac", "docx", "xlsx",
-    "pptx",
+    "pptx", "xmind",
 ];
 
 fn extension_of(path: &Path) -> Option<String> {
@@ -648,6 +676,8 @@ mod tests {
             ("a.XLSX", true),
             ("a.pptx", true),
             ("a.PPTX", true),
+            ("a.xmind", true),
+            ("a.XMIND", true),
             ("a", false),
             ("a.foo", false),
         ];
@@ -687,11 +717,10 @@ mod tests {
 
     #[test]
     fn doc_extensions_are_not_binary() {
-        // docx / xlsx / pptx 是二进制（ZIP 包），走 BINARY_EXTENSIONS 分支：打开时
-        // 不 read_to_string，交由前端各只读 viewer 调 read_*_document 解析。其余文档
-        // 扩展名是文本。
+        // docx / xlsx / pptx / xmind 是 ZIP 二进制，走 BINARY_EXTENSIONS 分支；
+        // excalidraw / drawio 是文本（JSON / XML），留在 DOC_EXTENSIONS 走 read_to_string。
         for ext in DOC_EXTENSIONS {
-            if *ext == "docx" {
+            if *ext == "docx" || *ext == "xmind" {
                 continue;
             }
             let name = format!("file.{ext}");
@@ -701,6 +730,20 @@ mod tests {
         assert!(is_binary_extension(Path::new("file.docx")));
         assert!(is_binary_extension(Path::new("file.xlsx")));
         assert!(is_binary_extension(Path::new("file.pptx")));
+        assert!(is_binary_extension(Path::new("file.xmind")));
+    }
+
+    #[test]
+    fn diagram_text_extensions_are_documents() {
+        // excalidraw / drawio 是文本，必须留在 DOC_EXTENSIONS 且不得进 BINARY_EXTENSIONS。
+        for ext in ["xmind", "excalidraw", "drawio"] {
+            assert!(
+                is_supported_document(Path::new(&format!("file.{ext}"))),
+                "{ext} 必须是支持的文档扩展名"
+            );
+        }
+        assert!(!is_binary_extension(Path::new("file.excalidraw")));
+        assert!(!is_binary_extension(Path::new("file.drawio")));
     }
 
     #[cfg(target_os = "macos")]

@@ -108,6 +108,8 @@ import DocxViewer from "./DocxViewer";
 import XlsxViewer from "./XlsxViewer";
 import PptxViewer from "./PptxViewer";
 import XmindViewer from "./XmindViewer";
+import ExcalidrawViewer from "./ExcalidrawViewer";
+import DrawioViewer from "./DrawioViewer";
 import DocPropertyBar from "./DocPropertyBar";
 import SearchReplacePanel from "./SearchReplacePanel";
 import OutlineMenu from "./OutlineMenu";
@@ -1447,12 +1449,20 @@ function ContentArea({
         {tab?.fileKind === "xmind" && tab && (
           <XmindViewer filePath={tab.path} />
         )}
+        {tab?.fileKind === "excalidraw" && tab && (
+          <ExcalidrawViewer filePath={tab.path} />
+        )}
+        {tab?.fileKind === "drawio" && tab && (
+          <DrawioViewer filePath={tab.path} />
+        )}
         {editorMode === "preview" &&
           tab &&
           tab.fileKind !== "docx" &&
           tab.fileKind !== "xlsx" &&
           tab.fileKind !== "pptx" &&
-          tab.fileKind !== "xmind" && (
+          tab.fileKind !== "xmind" &&
+          tab.fileKind !== "excalidraw" &&
+          tab.fileKind !== "drawio" && (
             <PreviewView
               content={tab.content}
               fileKind={tab.fileKind}

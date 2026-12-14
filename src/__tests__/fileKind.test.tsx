@@ -60,6 +60,13 @@ describe("detectFileKind（经 openFile 验证）", () => {
     expect(kindOf("/a.XMIND")).toBe("xmind");
   });
 
+  it("excalidraw / drawio 归类（大小写不敏感）", () => {
+    expect(kindOf("/a.excalidraw")).toBe("excalidraw");
+    expect(kindOf("/a.EXCALIDRAW")).toBe("excalidraw");
+    expect(kindOf("/a.drawio")).toBe("drawio");
+    expect(kindOf("/a.DRAWIO")).toBe("drawio");
+  });
+
   it("未知与无扩展名归 text", () => {
     expect(kindOf("/a.txt")).toBe("text");
     expect(kindOf("/a.unknown")).toBe("text");
@@ -133,6 +140,13 @@ describe("isMediaKind", () => {
   it("xmind 不是媒体类，但属只读预览类", () => {
     expect(isMediaKind("xmind")).toBe(false);
     expect(isReadonlyPreviewKind("xmind")).toBe(true);
+  });
+
+  it("excalidraw / drawio 不是媒体类，但属只读预览类", () => {
+    expect(isMediaKind("excalidraw")).toBe(false);
+    expect(isMediaKind("drawio")).toBe(false);
+    expect(isReadonlyPreviewKind("excalidraw")).toBe(true);
+    expect(isReadonlyPreviewKind("drawio")).toBe(true);
   });
 });
 
