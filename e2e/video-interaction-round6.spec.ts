@@ -125,6 +125,25 @@ test("[round6] 连续滚动逐帧：覆盖层与占位 |Δ| ≤ 1px（编辑态�
   });
 
   const scroller = page.locator(".cm-scroller");
+  const max = await scroller.evaluate(
+    (el) => el.scrollHeight - el.clientHeight,
+  );
+  // 预热：滚过行程让占位进出 DOM，最后停在中段（占位在 DOM 内）。
+  await scroller.evaluate((el, m) => {
+    const frames = 40;
+    let i = 0;
+    const step = () => {
+      i += 1;
+      const t = i / frames;
+      const phase = t < 0.5 ? t * 2 : (1 - t) * 2;
+      el.scrollTop = Math.round(phase * m);
+      if (i < frames) requestAnimationFrame(step);
+      else el.scrollTop = Math.round(m * 0.5);
+    };
+    requestAnimationFrame(step);
+  }, max);
+  await page.waitForTimeout(500);
+
   const box = (await scroller.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   for (let i = 0; i < 12; i++) {
@@ -138,10 +157,15 @@ test("[round6] 连续滚动逐帧：覆盖层与占位 |Δ| ≤ 1px（编辑态�
     cancelAnimationFrame(w.__jitterRaf as number);
     return w.__jitter as { d: number }[];
   });
-  const max = jitter.length ? Math.max(...jitter.map((s) => s.d)) : 0;
+  const maxDelta = jitter.length
+    ? Math.max(...jitter.map((s) => s.d))
+    : 0;
   console.log(
     "[round6 scroll]",
-    JSON.stringify({ frames: jitter.length, max: Number(max.toFixed(2)) }),
+    JSON.stringify({
+      frames: jitter.length,
+      max: Number(maxDelta.toFixed(2)),
+    }),
   );
   expect(jitter.length).toBeGreaterThan(10);
   for (const s of jitter) {

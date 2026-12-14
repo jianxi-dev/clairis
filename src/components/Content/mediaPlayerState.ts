@@ -47,14 +47,10 @@ export interface MediaPlayerState {
    *
    * 键 = `mediaKey(source)`。把手画在覆盖层内（`MediaPlayerHost`），不在
    * widget 里——覆盖层 z-index 40 盖住正文流，留在 widget 会被画面压住。
-   * 由 `image.ts` 的选中态写入，宿主订阅后重渲染。
-   *
-   * 显隐 = 选中 || 悬停（#2456 真机反馈：只有点击后才出把手，用户找不到
-   * 热区）。悬停态单独存 `hovered`，宿主读 `selected || hovered`。
+   * 由 `image.ts` 的选中态写入，宿主订阅后重渲染。仅选中态驱动（round-7：
+   * 悬停不再出把手，避免画面右侧悬浮即选中）。
    */
   handleVisible: Record<string, boolean>;
-  /** 悬停中的媒体键（#2456）；与选中合并驱动把手显隐。 */
-  hovered: Record<string, boolean>;
 }
 
 export function mediaKey(source: MediaSource): string {
@@ -69,7 +65,6 @@ export const MEDIA_FULLSCREEN_EXIT_EVENT = "media:fullscreen-exit";
 let sources: MediaSource[] = [];
 let visible: Record<string, boolean> = {};
 let handleVisible: Record<string, boolean> = {};
-let hovered: Record<string, boolean> = {};
 let lastKey: string | null = null;
 let currentTime = 0;
 const listeners = new Set<() => void>();
@@ -119,10 +114,6 @@ export const mediaPlayer = {
       handleVisible = { ...handleVisible };
       delete handleVisible[key];
     }
-    if (hovered[key]) {
-      hovered = { ...hovered };
-      delete hovered[key];
-    }
     if (lastKey === key) {
       lastKey = sources.length ? mediaKey(sources[sources.length - 1]) : null;
       currentTime = 0;
@@ -136,7 +127,6 @@ export const mediaPlayer = {
       sources = [];
       visible = {};
       handleVisible = {};
-      hovered = {};
       lastKey = null;
         currentTime = 0;
         emit();
@@ -166,15 +156,6 @@ export const mediaPlayer = {
     handleVisible = { ...handleVisible, [key]: next };
     emit();
   },
-  /**
-   * 悬停态（#2456）：指针滑入 / 移出媒体占位时写入。与选中合并驱动把手显隐，
-   * 移出只在未选中时隐藏（选中由 `setHandleVisible` 保持）。
-   */
-  setHandleHovered(key: string, next: boolean) {
-    if (hovered[key] === next) return;
-    hovered = { ...hovered, [key]: next };
-    emit();
-  },
   /** 记录某源播放位置（秒）：供悬浮小窗在当前位置续播（#1837） */
   setCurrentTime(key: string, time: number) {
     if (!Number.isFinite(time) || time < 0) return;
@@ -194,7 +175,6 @@ export const mediaPlayer = {
       visible: lastKey ? visible[lastKey] === true : false,
       currentTime,
       handleVisible,
-      hovered,
     };
   },
   subscribe(fn: () => void): () => void {

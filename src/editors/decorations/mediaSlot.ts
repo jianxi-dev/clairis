@@ -65,22 +65,7 @@ export function renderContainerMediaSlot(init: {
     box.style.width = `${init.width}px`;
     box.dataset.width = String(init.width);
   }
-  attachContainerMediaHover(box);
   return box;
-}
-
-function attachContainerMediaHover(box: HTMLElement): void {
-  const pane = box.getAttribute(MEDIA_SLOT_ATTR);
-  const from = box.getAttribute(MEDIA_FROM_ATTR);
-  if (!pane || from === null) return;
-  const key = `${pane}@${from}`;
-  box.addEventListener("pointerenter", () => {
-    mediaPlayer.setHandleHovered(key, true);
-  });
-  box.addEventListener("pointerleave", () => {
-    if (box.dataset.selected === "true") return;
-    mediaPlayer.setHandleHovered(key, false);
-  });
 }
 
 /**
