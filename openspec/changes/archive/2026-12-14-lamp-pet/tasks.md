@@ -13,7 +13,7 @@
 > 5. `[change=lamp-pet/5] 节日联动（读 festival 命中切节日状态）` — 依赖：1、2 — 数据面：桥接,消费
 
 ## 1. 状态机 + 配置字段与成长值（地基）
-- [ ] 1 状态机 + 配置字段与成长值（地基）
+- [x] 1 状态机 + 配置字段与成长值（地基）
   - **Blocked by**: 无（地基）
 
   - 1.1 状态机（7 状态 + 推导优先级 + 触发）：新增 `src-tauri/src/lamp.rs`，定义 `LampState` 枚举（`reading` / `ai` / `writing` / `media` / `web` / `festival` / `idle`）与 `resolve_lamp_state`——按优先级（交互 > 活动推导 > 节日命中 > 闲置）裁决当前状态；活动推导读当前活动类型（打开文档 / AI / 播放媒体 / 网页加载 / 新建笔记）；活动检测失败保持上一状态。纯函数内核可测。
@@ -27,7 +27,7 @@
   - **数据面**: 存储,校验
 
 ## 2. 素材 / 内容消费端（asset / content 灯宠投影）
-- [ ] 2 素材 / 内容消费端（asset / content 灯宠投影）
+- [x] 2 素材 / 内容消费端（asset / content 灯宠投影）
   - **Blocked by**: 1（状态机提供状态→素材 / 台词映射的宿主行为）
 
   - 2.1 灯宠素材投影：`extensions.rs` 的 `ExtensionsSnapshot` 增灯宠素材投影（asset 包中标记为灯宠用途的素材项）；`lamp.rs` 按状态选素材 id（状态→素材映射），缺失回落内置默认 + 告警。
@@ -41,7 +41,7 @@
   - **数据面**: 桥接
 
 ## 3. 灯宠渲染与交互（浮层 + 点击台词 + 长按 AI + 灯谜）
-- [ ] 3 灯宠渲染与交互（浮层 + 点击台词 + 长按 AI + 灯谜）
+- [x] 3 灯宠渲染与交互（浮层 + 点击台词 + 长按 AI + 灯谜）
   - **Blocked by**: 1, 2（状态机 + 素材 / 内容消费端）
 
   - 3.1 灯宠浮层渲染：新增 `src/components/LampPet.tsx`，读当前状态渲染对应素材 + 光晕；小浮层（非模态、不抢焦点）；动画沿用 effect 层纪律（低强度呼吸光、可关闭，频率上限为宿主常量）。
@@ -55,7 +55,7 @@
   - **数据面**: 消费
 
 ## 4. 设置页灯宠分区 + 成长值积累
-- [ ] 4 设置页灯宠分区 + 成长值积累
+- [x] 4 设置页灯宠分区 + 成长值积累
   - **Blocked by**: 1（配置字段）
 
   - 4.1 设置页灯宠分区：`SettingsView.tsx` 新增「灯宠」分区（开关 / 动画 / 音效 / 皮肤选择），写 `lampPetEnabled` / `lampPetMotionEnabled` / `lampPetSoundEnabled` / `lampPetSkinId` 即生效；`useConfig.ts` 桥接四字段。
@@ -69,7 +69,7 @@
   - **数据面**: 存储
 
 ## 5. 节日联动（读 festival 命中切节日状态）
-- [ ] 5 节日联动（读 festival 命中切节日状态）
+- [x] 5 节日联动（读 festival 命中切节日状态）
   - **Blocked by**: 1, 2（状态机 + 素材消费端）
 
   - 5.1 节日命中切节日状态：`lamp.rs` 读 `today_festival_hits`（既有 `festival` 模块）命中结果，命中时切 `festival` 状态并选对应节日素材；不写 `activeThemeId`、不调 `resolve_festival_theme_id`；节日失效回到活动推导状态。
