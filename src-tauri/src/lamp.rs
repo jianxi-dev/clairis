@@ -192,6 +192,123 @@ pub fn lamp_pet_enabled(config: &AppConfig) -> bool {
     config.lamp_pet_enabled != Some(false)
 }
 
+/// 内置默认素材 id（设计 D3：素盏灵灯 + 内置光晕参数）。
+pub const DEFAULT_LAMP_ASSET_ID: &str = "builtin-lamp";
+
+/// 状态→素材 id 的内置映射（设计 D3，宿主行为单一真相源）。
+pub fn default_asset_id(state: LampState) -> &'static str {
+    match state {
+        LampState::Reading => "lamp-reading",
+        LampState::Ai => "lamp-ai",
+        LampState::Writing => "lamp-writing",
+        LampState::Media => "lamp-media",
+        LampState::Web => "lamp-web",
+        LampState::Festival => "lamp-festival",
+        LampState::Idle => "lamp-idle",
+    }
+}
+
+/// 内置默认台词（设计 D4：素材文档的 7 状态台词表直接入库为内置 content）。
+pub fn default_lines(state: LampState) -> &'static [&'static str] {
+    match state {
+        LampState::Reading => &["青灯伴卷，静阅时光"],
+        LampState::Ai => &["一灯启思，为你寻光"],
+        LampState::Writing => &["灯前落笔，静待灵感"],
+        LampState::Media => &["灯火相伴，且听且看"],
+        LampState::Web => &["循光而往，遍览知闻"],
+        LampState::Festival => &["灯火良宵，共赴佳期"],
+        LampState::Idle => &["灯息暂歇，静待唤我"],
+    }
+}
+
+/// 灯宠素材解析结果：选中的素材 id + 聚合告警（缺失回落时非空）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LampAssetResolution {
+    pub asset_id: String,
+    pub warnings: Vec<String>,
+}
+
+/// 按状态选素材 id（状态→素材映射是宿主行为，设计 D3）。
+///
+/// 优先取 `lampPetSkinId` 指定的皮肤素材（若已安装且存在）；否则取内置映射
+/// `default_asset_id(state)`。素材 id 在已安装素材表中不存在时回落内置默认
+/// 并聚合一条告警——不崩溃、不空白。
+pub fn resolve_lamp_asset(
+    state: LampState,
+    skin_id: Option<&str>,
+    installed_ids: &[String],
+) -> LampAssetResolution {
+    let mut warnings = Vec::new();
+    let mut wanted = Vec::new();
+    if let Some(skin) = skin_id.filter(|s| !s.trim().is_empty()) {
+        wanted.push(skin.to_string());
+    }
+    wanted.push(default_asset_id(state).to_string());
+
+    for id in &wanted {
+        if installed_ids.iter().any(|installed| installed == id) {
+            return LampAssetResolution {
+                asset_id: id.clone(),
+                warnings,
+            };
+        }
+    }
+
+    let fallback = DEFAULT_LAMP_ASSET_ID.to_string();
+    warnings.push(format!(
+        "灯宠素材 {} 均未安装（状态 {}），已回落内置默认 {fallback}",
+        wanted.join(" / "),
+        state.as_str()
+    ));
+    LampAssetResolution {
+        asset_id: fallback,
+        warnings,
+    }
+}
+
+/// 灯宠台词池：按状态取台词（状态→台词池映射是宿主行为，设计 D4）。
+/// 池为空时回落内置默认并聚合一条告警。
+pub fn lamp_lines_for_state(state: LampState, pool: &[String]) -> (Vec<String>, Vec<String>) {
+    if !pool.is_empty() {
+        return (pool.to_vec(), Vec::new());
+    }
+    (
+        default_lines(state).iter().map(|s| s.to_string()).collect(),
+        vec![format!(
+            "灯宠状态 {} 的台词池为空，已回落内置默认台词",
+            state.as_str()
+        )],
+    )
+}
+
+/// 从台词池随机取一句（点击灯宠，设计 D4）。
+///
+/// 用调用方给的 `seed` 做确定性选择（`seed` 由交互事件递增 / 时间戳派生），
+/// 保证可测且不引第三方随机依赖。池空返回 `None`（调用方走回落）。
+pub fn pick_line(pool: &[String], seed: u64) -> Option<String> {
+    if pool.is_empty() {
+        return None;
+    }
+    let idx = (seed as usize) % pool.len();
+    pool.get(idx).cloned()
+}
+
+/// 供灯宠消费端复用的灯谜入口：直接转调 `festival` 模块（计分是宿主行为，
+/// 不进 content 包）。灯宠不持有灯谜逻辑，只持有「复用 festival」这一桥。
+pub fn riddle_next(base: &Path, index: u32) -> Result<crate::festival::RiddleQuestion, AppError> {
+    crate::festival::riddle_next_at(base, index)
+}
+
+/// 灯谜判分（复用 `festival`）。
+pub fn riddle_judge(
+    base: &Path,
+    index: u32,
+    answer: &str,
+    prior_score: u32,
+) -> Result<crate::festival::RiddleJudgeResult, AppError> {
+    crate::festival::riddle_judge_at(base, index, answer, prior_score)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,6 +437,90 @@ mod tests {
         std::fs::create_dir_all(base.join("state")).unwrap();
         std::fs::create_dir(base.join("state").join("state.json")).unwrap();
         assert!(!accumulate_growth(base, 1), "写失败应返回 false（降级）");
+    }
+
+    #[test]
+    fn 状态映射内置素材id唯一且全覆盖() {
+        let mut seen = std::collections::HashSet::new();
+        for state in LampState::ALL {
+            let id = default_asset_id(state);
+            assert!(seen.insert(id), "状态素材 id 重复: {id}");
+        }
+        assert_eq!(seen.len(), 7);
+        assert_eq!(default_asset_id(LampState::Reading), "lamp-reading");
+        assert_eq!(default_asset_id(LampState::Idle), "lamp-idle");
+    }
+
+    #[test]
+    fn 素材解析优先皮肤且命中已安装() {
+        let installed = vec!["skin-a".to_string(), "lamp-reading".to_string()];
+        let got = resolve_lamp_asset(LampState::Reading, Some("skin-a"), &installed);
+        assert_eq!(got.asset_id, "skin-a", "已安装皮肤应优先");
+        assert!(got.warnings.is_empty(), "命中不得告警");
+    }
+
+    #[test]
+    fn 素材解析皮肤缺失回落状态映射() {
+        let installed = vec!["lamp-reading".to_string()];
+        let got = resolve_lamp_asset(LampState::Reading, Some("missing-skin"), &installed);
+        assert_eq!(got.asset_id, "lamp-reading", "皮肤缺失应回落状态映射");
+        assert!(got.warnings.is_empty(), "回落到已安装映射不算缺失");
+    }
+
+    #[test]
+    fn 素材解析全缺失回落内置默认并聚合告警() {
+        let installed: Vec<String> = Vec::new();
+        let got = resolve_lamp_asset(LampState::Ai, Some("nope"), &installed);
+        assert_eq!(got.asset_id, DEFAULT_LAMP_ASSET_ID);
+        assert_eq!(got.warnings.len(), 1, "应聚合一条告警");
+        assert!(got.warnings[0].contains("nope"), "告警应点名缺失 id");
+    }
+
+    #[test]
+    fn 台词池非空直用() {
+        let pool = vec!["甲".to_string(), "乙".to_string()];
+        let (lines, warnings) = lamp_lines_for_state(LampState::Writing, &pool);
+        assert_eq!(lines, pool);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn 台词池为空回落内置并聚合告警() {
+        let (lines, warnings) = lamp_lines_for_state(LampState::Festival, &[]);
+        assert_eq!(lines, vec!["灯火良宵，共赴佳期".to_string()]);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn 点击按种子确定性取台词() {
+        let pool = vec!["甲".to_string(), "乙".to_string(), "丙".to_string()];
+        assert_eq!(pick_line(&pool, 0).as_deref(), Some("甲"));
+        assert_eq!(pick_line(&pool, 1).as_deref(), Some("乙"));
+        assert_eq!(pick_line(&pool, 3).as_deref(), Some("甲"), "取模轮转");
+        assert_eq!(pick_line(&[], 0), None, "空池返回 None");
+    }
+
+    #[test]
+    fn 灯谜复用festival出题与判分() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::create_dir_all(base.join("extensions/lamp-riddles")).unwrap();
+        std::fs::write(
+            base.join("extensions/lamp-riddles/manifest.json"),
+            r#"{"id":"lamp-riddles","name":"灯谜","version":"1.0.0","description":"d",
+                "source":"user","kind":"content",
+                "contributes":{"content":[{"id":"r1","type":"riddle",
+                    "payload":{"question":"？","answer":"月"}}]},
+                "permissions":["content:read"]}"#,
+        )
+        .unwrap();
+        std::fs::write(base.join("extensions/lamp-riddles/SKILL.md"), "# 灯谜\n").unwrap();
+
+        let q = riddle_next(base, 0).expect("应出题");
+        assert_eq!(q.id, "r1");
+        let judged = riddle_judge(base, 0, "月", 0).expect("应判分");
+        assert!(judged.correct);
+        assert_eq!(judged.score, 1);
     }
 
     #[test]

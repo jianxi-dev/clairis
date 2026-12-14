@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Snippet {
@@ -30,6 +30,35 @@ pub struct ThemeTokens {
     pub warnings: Vec<String>,
 }
 
+/// 灯宠素材投影项（lamp-pet 票2 / 设计 D3）：asset 包中标记为灯宠用途的素材。
+///
+/// 只投影**已通过 asset 门**的素材项（本地 / 限尺寸 / 无外链 / 无脚本），
+/// 并附上宿主解释用的 `state`（该素材服务哪个灯宠状态）。原始 `path` 保留，
+/// 供渲染层拼 `asset://` 加载。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LampPetAsset {
+    pub id: String,
+    pub path: String,
+    pub kind: String,
+    /// 宿主解释：该素材服务的灯宠状态（`reading` / `ai` / …）。
+    pub state: String,
+}
+
+/// 灯宠内容投影项（lamp-pet 票2 / 设计 D4）：content 包中标记为灯宠用途的
+/// 台词 / 典故 / 诗词 / 灯谜。原始 `payload` 保留，展示净化仍由前端既有管线承担。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LampPetContent {
+    pub id: String,
+    /// `line` / `allusion` / `poem` / `riddle`（`couplet` 不进灯宠消费端）。
+    #[serde(rename = "type")]
+    pub type_: String,
+    pub payload: serde_json::Value,
+    /// 宿主解释：该内容服务的灯宠状态。
+    pub state: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct ExtensionsSnapshot {
     pub snippets: Vec<Snippet>,
@@ -37,6 +66,11 @@ pub struct ExtensionsSnapshot {
     pub theme: ThemeTokens,
     /// 宿主按原语表解释的合法效果项（`kind=effect` 包的 `contributes.effects`）。
     pub effects: Vec<serde_json::Value>,
+    /// 灯宠素材投影（asset 包中 `purpose=lamp-pet` 的素材项）。
+    pub lamp_pet_assets: Vec<LampPetAsset>,
+    /// 灯宠内容投影（content 包中 `purpose=lamp-pet` 的 `line` / `allusion` /
+    /// `poem` / `riddle` 项）。
+    pub lamp_pet_content: Vec<LampPetContent>,
     pub warnings: Vec<String>,
 }
 
@@ -453,6 +487,98 @@ pub(crate) fn accept_content_entries(
         )]
     };
     (accepted, warnings)
+}
+
+// ── 灯宠消费端投影（lamp-pet 票2 / 设计 D3+D4）────────────────────
+//
+// asset / content 包用可选 `purpose: "lamp-pet"` + `state: <灯宠状态>` 标记
+// 灯宠用途；未标记的条目不进灯宠消费端（仍走既有 asset / content 门）。
+// 状态→素材 / 台词的映射是宿主行为（`lamp` 模块），包只承载数据。
+
+/// 灯宠内容投影允许的 type 闭集（`couplet` 不进灯宠消费端）。
+const LAMP_PET_CONTENT_TYPES: &[&str] = &["line", "allusion", "poem", "riddle"];
+
+/// 解析灯宠用途标记：`purpose != "lamp-pet"` 返回 `None`（普通条目，不投影）；
+/// `purpose == "lamp-pet"` 时返回其 `state`，`state` 缺失 / 空白返回 `Some("")`
+/// （标记非法，由投影方聚合告警）。
+pub(crate) fn lamp_pet_state(entry: &serde_json::Value) -> Option<&str> {
+    let obj = entry.as_object()?;
+    if obj.get("purpose").and_then(|v| v.as_str()) != Some("lamp-pet") {
+        return None;
+    }
+    Some(obj.get("state").and_then(|v| v.as_str()).unwrap_or(""))
+}
+
+/// 从已校验的素材项投影灯宠素材（`purpose=lamp-pet` 者）。
+/// 未标记的条目跳过；标记但缺合法 `state` 的条目不进投影（聚合一条告警）。
+pub(crate) fn project_lamp_pet_assets(
+    entries: &[serde_json::Value],
+) -> (Vec<LampPetAsset>, Vec<String>) {
+    let mut assets = Vec::new();
+    let mut warnings = Vec::new();
+    for entry in entries {
+        let id = entry.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(state) = lamp_pet_state(entry) else {
+            continue;
+        };
+        if state.trim().is_empty() {
+            warnings.push(format!("灯宠素材 {id} 缺少非空 state，已跳过"));
+            continue;
+        }
+        let (Some(path), Some(kind)) = (
+            entry.get("path").and_then(|v| v.as_str()),
+            entry.get("kind").and_then(|v| v.as_str()),
+        ) else {
+            warnings.push(format!("灯宠素材 {id} 缺少 path / kind，已跳过"));
+            continue;
+        };
+        assets.push(LampPetAsset {
+            id: id.to_string(),
+            path: path.to_string(),
+            kind: kind.to_string(),
+            state: state.to_string(),
+        });
+    }
+    (assets, warnings)
+}
+
+/// 从已校验的内容项投影灯宠内容（`purpose=lamp-pet` 且 type 属灯宠闭集者）。
+/// `couplet` 不进灯宠消费端；标记但 type 越界 / 缺 payload 的条目不进投影
+/// （聚合一条告警）。
+pub(crate) fn project_lamp_pet_content(
+    entries: &[serde_json::Value],
+) -> (Vec<LampPetContent>, Vec<String>) {
+    let mut content = Vec::new();
+    let mut warnings = Vec::new();
+    for entry in entries {
+        let id = entry.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(state) = lamp_pet_state(entry) else {
+            continue;
+        };
+        if state.trim().is_empty() {
+            warnings.push(format!("灯宠内容 {id} 缺少非空 state，已跳过"));
+            continue;
+        }
+        let type_ = entry.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if !LAMP_PET_CONTENT_TYPES.contains(&type_) {
+            warnings.push(format!(
+                "灯宠内容 {id} 的 type {type_:?} 不属于灯宠闭集 {:?}",
+                LAMP_PET_CONTENT_TYPES
+            ));
+            continue;
+        }
+        let Some(payload) = entry.get("payload").and_then(|v| v.as_object()) else {
+            warnings.push(format!("灯宠内容 {id} 缺少 payload 对象，已跳过"));
+            continue;
+        };
+        content.push(LampPetContent {
+            id: id.to_string(),
+            type_: type_.to_string(),
+            payload: serde_json::Value::Object(payload.clone()),
+            state: state.to_string(),
+        });
+    }
+    (content, warnings)
 }
 
 /// frontmatter 值：标量或字符串列表。
@@ -1151,6 +1277,10 @@ pub fn scan_extensions_with_theme(
         crate::extension_packages::enabled_contributions(config_dir);
     let (effects, effect_warnings) = accept_effect_entries(&contributions.effects);
     warnings.extend(effect_warnings);
+    let (lamp_pet_assets, asset_warnings) = project_lamp_pet_assets(&contributions.assets);
+    warnings.extend(asset_warnings);
+    let (lamp_pet_content, content_warnings) = project_lamp_pet_content(&contributions.content);
+    warnings.extend(content_warnings);
     for snippet in contributions.snippets {
         if snippets.iter().any(|existing| existing.id == snippet.id) {
             continue;
@@ -1171,6 +1301,8 @@ pub fn scan_extensions_with_theme(
         templates,
         theme,
         effects,
+        lamp_pet_assets,
+        lamp_pet_content,
         warnings,
     }
 }
@@ -2395,5 +2527,182 @@ mod tests {
             warnings[0].contains("2 项被拒") && warnings[0].contains("bad-type"),
             "got {warnings:?}"
         );
+    }
+
+    // ── 灯宠消费端投影（lamp-pet 票2 / 设计 D3+D4）────────────────────
+
+    fn write_lamp_asset_package(
+        base: &Path,
+        id: &str,
+        assets: serde_json::Value,
+        files: &[(&str, &[u8])],
+    ) -> PathBuf {
+        let src = base.join("incoming").join(id);
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("manifest.json"),
+            serde_json::json!({
+                "id": id,
+                "name": format!("{id} 素材包"),
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "kind": "asset",
+                "contributes": {"assets": assets},
+                "permissions": ["asset:read"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(src.join("SKILL.md"), "# 素材包\n").unwrap();
+        for (rel, data) in files {
+            let path = src.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        }
+        src
+    }
+
+    fn write_lamp_content_package(base: &Path, id: &str, content: serde_json::Value) -> PathBuf {
+        let src = base.join("incoming").join(id);
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("manifest.json"),
+            serde_json::json!({
+                "id": id,
+                "name": format!("{id} 内容包"),
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "kind": "content",
+                "contributes": {"content": content},
+                "permissions": ["content:read"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(src.join("SKILL.md"), "# 内容包\n").unwrap();
+        src
+    }
+
+    #[test]
+    fn 灯宠素材按purpose投影进快照() {
+        let dir = temp_dir("lamp_asset");
+        let base = dir.path();
+        write_lamp_asset_package(
+            base,
+            "lamp-skin",
+            serde_json::json!([
+                {"id": "lamp-reading", "path": "assets/read.png", "kind": "image",
+                 "purpose": "lamp-pet", "state": "reading"},
+                {"id": "bg", "path": "assets/bg.png", "kind": "image"}
+            ]),
+            &[
+                ("assets/read.png", b"png".as_slice()),
+                ("assets/bg.png", b"png".as_slice()),
+            ],
+        );
+        crate::extension_packages::import_extension_package_at(
+            base,
+            base.join("incoming/lamp-skin").to_str().unwrap(),
+        )
+        .unwrap();
+
+        let snapshot = scan_extensions(base);
+
+        assert_eq!(snapshot.lamp_pet_assets.len(), 1, "未标记项不进投影");
+        let asset = &snapshot.lamp_pet_assets[0];
+        assert_eq!(asset.id, "lamp-reading");
+        assert_eq!(asset.state, "reading");
+        assert_eq!(asset.path, "assets/read.png");
+        assert!(
+            snapshot.warnings.iter().all(|w| !w.contains("灯宠")),
+            "合法标记不得告警：{:?}",
+            snapshot.warnings
+        );
+    }
+
+    #[test]
+    fn 灯宠素材标记缺state不进投影且聚合告警() {
+        let entries = vec![serde_json::json!({
+            "id": "lamp-x", "path": "assets/x.png", "kind": "image",
+            "purpose": "lamp-pet"
+        })];
+        let (assets, warnings) = project_lamp_pet_assets(&entries);
+        assert!(assets.is_empty());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("lamp-x"));
+    }
+
+    #[test]
+    fn 灯宠内容投影闭集且未标记不进() {
+        let entries = vec![
+            serde_json::json!({"id": "ln", "type": "line",
+                               "payload": {"text": "青灯伴卷"},
+                               "purpose": "lamp-pet", "state": "reading"}),
+            serde_json::json!({"id": "cp", "type": "couplet",
+                               "payload": {"text": "对联"},
+                               "purpose": "lamp-pet", "state": "festival"}),
+            serde_json::json!({"id": "plain", "type": "line",
+                               "payload": {"text": "无标记"}}),
+        ];
+        let (content, warnings) = project_lamp_pet_content(&entries);
+        assert_eq!(content.len(), 1, "couplet 与未标记项不进投影");
+        assert_eq!(content[0].id, "ln");
+        assert_eq!(content[0].type_, "line");
+        assert_eq!(warnings.len(), 1, "couplet 越界应聚合告警");
+        assert!(warnings[0].contains("couplet"));
+    }
+
+    #[test]
+    fn 灯宠内容进快照并可按状态取台词池() {
+        let dir = temp_dir("lamp_content");
+        let base = dir.path();
+        write_lamp_content_package(
+            base,
+            "lamp-lines",
+            serde_json::json!([
+                {"id": "ln-read", "type": "line", "payload": {"text": "甲"},
+                 "purpose": "lamp-pet", "state": "reading"},
+                {"id": "ln-read-2", "type": "line", "payload": {"text": "乙"},
+                 "purpose": "lamp-pet", "state": "reading"},
+                {"id": "ln-ai", "type": "line", "payload": {"text": "丙"},
+                 "purpose": "lamp-pet", "state": "ai"}
+            ]),
+        );
+        crate::extension_packages::import_extension_package_at(
+            base,
+            base.join("incoming/lamp-lines").to_str().unwrap(),
+        )
+        .unwrap();
+
+        let snapshot = scan_extensions(base);
+
+        assert_eq!(snapshot.lamp_pet_content.len(), 3);
+        let reading: Vec<String> = snapshot
+            .lamp_pet_content
+            .iter()
+            .filter(|c| c.state == "reading")
+            .filter_map(|c| c.payload.get("text")?.as_str().map(str::to_string))
+            .collect();
+        assert_eq!(reading, vec!["甲".to_string(), "乙".to_string()]);
+    }
+
+    #[test]
+    fn 灯宠素材缺失回落由lamp模块聚合告警() {
+        let dir = temp_dir("lamp_missing");
+        let base = dir.path();
+        let snapshot = scan_extensions(base);
+        assert!(snapshot.lamp_pet_assets.is_empty());
+
+        let installed: Vec<String> = snapshot
+            .lamp_pet_assets
+            .iter()
+            .map(|a| a.id.clone())
+            .collect();
+        let got =
+            crate::lamp::resolve_lamp_asset(crate::lamp::LampState::Reading, None, &installed);
+        assert_eq!(got.asset_id, crate::lamp::DEFAULT_LAMP_ASSET_ID);
+        assert_eq!(got.warnings.len(), 1, "缺失应聚合一条告警");
     }
 }
