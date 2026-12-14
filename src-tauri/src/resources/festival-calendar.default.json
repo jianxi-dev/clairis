@@ -1,0 +1,50 @@
+{
+  "id": "festival-calendar",
+  "items": [
+    {
+      "id": "spring-festival",
+      "label": "春节",
+      "calendar": "lunar",
+      "month": 1,
+      "day": 1,
+      "themeId": "festival-spring",
+      "activity": "couplet"
+    },
+    {
+      "id": "lantern-festival",
+      "label": "元宵节",
+      "calendar": "lunar",
+      "month": 1,
+      "day": 15,
+      "themeId": "festival-lantern",
+      "activity": "lantern"
+    },
+    {
+      "id": "dragon-boat",
+      "label": "端午节",
+      "calendar": "lunar",
+      "month": 5,
+      "day": 5,
+      "themeId": "festival-dragon-boat",
+      "activity": "riddle"
+    },
+    {
+      "id": "mid-autumn",
+      "label": "中秋节",
+      "calendar": "lunar",
+      "month": 8,
+      "day": 15,
+      "themeId": "festival-mid-autumn",
+      "activity": "riddle"
+    },
+    {
+      "id": "new-year-solar",
+      "label": "元旦",
+      "calendar": "solar",
+      "month": 1,
+      "day": 1,
+      "themeId": "festival-new-year",
+      "activity": "couplet"
+    }
+  ]
+}

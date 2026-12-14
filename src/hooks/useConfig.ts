@@ -79,6 +79,8 @@ interface RustAppConfig {
   outlineW?: number | null;
   outlineMaxH?: number | null;
   searchFloatW?: number | null;
+  festivalThemeEnabled?: boolean | null;
+  festivalManualThemeId?: string | null;
   aiConfirmDensity: string | null;
   iconLabel: string | null;
   sidebarLeftVisible: boolean | null;
@@ -435,6 +437,8 @@ export async function saveAppConfig(): Promise<void> {
     outlineW: es.config.outlineW ?? null,
     outlineMaxH: es.config.outlineMaxH ?? null,
     searchFloatW: es.config.searchFloatW ?? null,
+    festivalThemeEnabled: es.config.festivalThemeEnabled ?? null,
+    festivalManualThemeId: es.config.festivalManualThemeId ?? null,
     aiConfirmDensity: es.config.aiConfirmDensity ?? null,
     iconLabel: es.config.iconLabel ?? null,
     sidebarLeftVisible: es.config.sidebarLeftVisible ?? null,
@@ -778,6 +782,8 @@ export function applyRustConfig(raw: RustAppConfig): void {
     outlineW: normalizeOutlineW(raw.outlineW),
     outlineMaxH: normalizeOutlineMaxH(raw.outlineMaxH),
     searchFloatW: normalizeSearchFloatW(raw.searchFloatW),
+    festivalThemeEnabled: raw.festivalThemeEnabled ?? null,
+    festivalManualThemeId: raw.festivalManualThemeId ?? null,
     aiConfirmDensity:
       (raw.aiConfirmDensity as AppConfig["aiConfirmDensity"]) ??
       "session-silent",

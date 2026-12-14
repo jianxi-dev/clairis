@@ -326,7 +326,7 @@ pub fn tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "patch_data_surface",
-                "description": format!("改写已登记数据面的用户覆盖集合。id 必须是已登记数据面（当前已登记: {}）。list 型面（html-toolbar / menus / capsules）patch 为 {{\"items\":[\"id\",...]}} 整体替换；对象数组型面（menus / capsules / reader-presets / care-scale / pane-modes / keybindings）patch 为 {{\"items\":[{{...}}]}}，每项按 id 与默认项深合并（允许只写 {{id,label}} 这类部分项）；map 型面（icons）patch 为 {{\"items\":{{\"概念键\":{{...}}}}}} 逐键深合并，接受默认集合外的新概念键。reader-presets / care-scale / pane-modes / keybindings 按 id 并入现有有效集合（只改一条不清空其余）。写入走校验+快照+原子写，只作用于 user 覆盖层，不改默认源文件。", registered_surface_ids()),
+                "description": format!("改写已登记数据面的用户覆盖集合。id 必须是已登记数据面（当前已登记: {}）。list 型面（html-toolbar / menus / capsules）patch 为 {{\"items\":[\"id\",...]}} 整体替换；对象数组型面（menus / capsules / reader-presets / care-scale / pane-modes / keybindings / festival-calendar）patch 为 {{\"items\":[{{...}}]}}，每项按 id 与默认项深合并（允许只写 {{id,label}} 这类部分项）；map 型面（icons）patch 为 {{\"items\":{{\"概念键\":{{...}}}}}} 逐键深合并，接受默认集合外的新概念键。reader-presets / care-scale / pane-modes / keybindings / festival-calendar 按 id 并入现有有效集合（只改一条不清空其余）。festival-calendar 项形状为 {{id,label,calendar:\"solar\"|\"lunar\",month,day,themeId,activity?:\"lantern\"|\"couplet\"|\"riddle\"}}。写入走校验+快照+原子写，只作用于 user 覆盖层，不改默认源文件。", registered_surface_ids()),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -502,6 +502,9 @@ fn write_list_override(
             crate::surfaces::SurfaceShape::UnderlineStyle => {
                 crate::surfaces::validate_underline_style(&merged).is_some()
             }
+            crate::surfaces::SurfaceShape::FestivalRule => {
+                crate::surfaces::validate_festival_rule(&merged).is_some()
+            }
             crate::surfaces::SurfaceShape::Toolbar => {
                 crate::surfaces::validate_toolbar_item(&merged).is_some()
             }
@@ -513,8 +516,9 @@ fn write_list_override(
                 || spec.shape == crate::surfaces::SurfaceShape::CareScale
                 || spec.shape == crate::surfaces::SurfaceShape::PaneMode
                 || spec.shape == crate::surfaces::SurfaceShape::UnderlineStyle
+                || spec.shape == crate::surfaces::SurfaceShape::FestivalRule
             {
-                // 阅读预设 / 关爱缩放 / 窗格模式允许新 id（自定义档），但必须自带完整字段，否则 invalid。
+                // 阅读预设 / 关爱缩放 / 窗格模式 / 节日规则允许新 id（自定义档），但必须自带完整字段，否则 invalid。
                 invalid.push(id);
             } else if !unknown.contains(&id) {
                 unknown.push(id);
@@ -527,6 +531,7 @@ fn write_list_override(
         || spec.shape == crate::surfaces::SurfaceShape::CareScale
         || spec.shape == crate::surfaces::SurfaceShape::PaneMode
         || spec.shape == crate::surfaces::SurfaceShape::UnderlineStyle
+        || spec.shape == crate::surfaces::SurfaceShape::FestivalRule
     {
         let mut merged_list = preset_baseline;
         for item in normalized {
@@ -1325,13 +1330,13 @@ mod tests {
     }
 
     #[test]
-    fn list_data_surfaces_返回十面与全部元数据字段() {
+    fn list_data_surfaces_返回十一面与全部元数据字段() {
         let dir = temp_base("list_surfaces");
         let raw = dispatch_tool(dir.path(), "list_data_surfaces", &json!({})).unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
         let arr = parsed["result"].as_array().expect("result 应为数组");
-        assert_eq!(arr.len(), 10);
+        assert_eq!(arr.len(), 11);
         for item in arr {
             for key in [
                 "id",
@@ -1840,6 +1845,80 @@ mod tests {
             .find(|i| i["id"] == json!("wavy"))
             .unwrap();
         assert_eq!(wavy["label"], json!("水波"), "回滚应恢复写入前的覆盖值");
+    }
+
+    #[test]
+    fn patch_data_surface_festival_calendar_按id并入且可回滚() {
+        let dir = temp_base("patch_festival");
+        let base = dir.path();
+        let raw = dispatch_tool(
+            base,
+            "patch_data_surface",
+            &json!({ "id": "festival-calendar", "patch": { "items": [ {"id":"lantern-festival","label":"元宵"} ] } }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        let effective = parsed["result"]["effective"].as_array().unwrap();
+        assert_eq!(effective.len(), 5, "按 id 并入，未列出项保留");
+        let lantern = effective
+            .iter()
+            .find(|i| i["id"] == json!("lantern-festival"))
+            .unwrap();
+        assert_eq!(lantern["label"], json!("元宵"));
+        assert_eq!(lantern["calendar"], json!("lunar"), "未覆盖字段保持默认");
+
+        // 再写一次（此次写前覆盖已存在，会拍下「改名后」状态的快照）。
+        dispatch_tool(
+            base,
+            "patch_data_surface",
+            &json!({ "id": "festival-calendar", "patch": { "items": [ {"id":"new-year-solar","label":"元旦"} ] } }),
+        )
+        .unwrap();
+
+        let back = dispatch_tool(
+            base,
+            "restore_surface_snapshot",
+            &json!({ "id": "festival-calendar" }),
+        )
+        .unwrap();
+        let back_parsed: Value = serde_json::from_str(&back).unwrap();
+        assert_eq!(back_parsed["ok"], json!(true), "got {back}");
+        let read_back: Value = serde_json::from_str(
+            &dispatch_tool(
+                base,
+                "read_data_surface",
+                &json!({ "id": "festival-calendar" }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let lantern = read_back["result"]["effective"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == json!("lantern-festival"))
+            .unwrap();
+        assert_eq!(
+            lantern["label"],
+            json!("元宵"),
+            "回滚应恢复写前的覆盖值（改名后状态）"
+        );
+    }
+
+    #[test]
+    fn patch_data_surface_festival_calendar_非法calendar拒绝且零写入() {
+        let dir = temp_base("patch_festival_bad");
+        let base = dir.path();
+        let raw = dispatch_tool(
+            base,
+            "patch_data_surface",
+            &json!({ "id": "festival-calendar", "patch": { "items": [ {"id":"x","label":"X","calendar":"gregorian","month":1,"day":1,"themeId":"t"} ] } }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "未知 calendar 应拒绝: {raw}");
+        assert!(!base.join("user").join("festival-calendar.json").exists());
     }
 
     // ── #1611：paneMode / paneScale 的 AI 通路锁定（patch_config）──────

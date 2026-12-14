@@ -55,6 +55,7 @@ pub enum SurfaceShape {
     Keybinding,
     NewDoc,
     UnderlineStyle,
+    FestivalRule,
 }
 
 /// 面合并策略（声明层；`load_surface` 仍按 `shape` 分派）。
@@ -256,6 +257,16 @@ pub static SURFACES: &[SurfaceSpec] = &[
         default_source: DefaultSource::Embedded,
         snapshot: SnapshotPolicy::Enabled,
     },
+    SurfaceSpec {
+        id: "festival-calendar",
+        default_file: "festival-calendar.json",
+        shape: SurfaceShape::FestivalRule,
+        merge: MergeStrategy::ById,
+        unknown_policy: UnknownPolicy::Filter,
+        reload: ReloadPolicy::Watcher,
+        default_source: DefaultSource::Embedded,
+        snapshot: SnapshotPolicy::Enabled,
+    },
 ];
 
 pub fn find_surface(id: &str) -> Option<&'static SurfaceSpec> {
@@ -275,6 +286,7 @@ impl SurfaceShape {
             SurfaceShape::Keybinding => "keybinding",
             SurfaceShape::NewDoc => "new-doc",
             SurfaceShape::UnderlineStyle => "underline-style",
+            SurfaceShape::FestivalRule => "festival-rule",
         }
     }
 }
@@ -436,6 +448,9 @@ fn embedded_json(spec: &SurfaceSpec) -> &'static str {
         SurfaceShape::UnderlineStyle => {
             include_str!("resources/underline-styles.default.json")
         }
+        SurfaceShape::FestivalRule => {
+            include_str!("resources/festival-calendar.default.json")
+        }
     }
 }
 
@@ -461,6 +476,7 @@ pub fn user_override_path(base: &Path, spec: &SurfaceSpec) -> PathBuf {
         SurfaceShape::Keybinding => base.join("user").join("keybindings.json"),
         SurfaceShape::NewDoc => base.join("user").join("new-doc.json"),
         SurfaceShape::UnderlineStyle => base.join("user").join("underline-styles.json"),
+        SurfaceShape::FestivalRule => base.join("user").join("festival-calendar.json"),
     }
 }
 
@@ -990,6 +1006,69 @@ pub fn validate_underline_style(entry: &Value) -> Option<UnderlineStyleSpec> {
     })
 }
 
+/// 节日历法闭集：`solar`（公历）/ `lunar`（农历）。
+pub const FESTIVAL_CALENDARS: &[&str] = &["solar", "lunar"];
+
+/// 节日活动闭集（设计 D3）：`lantern`（灯谜）/ `couplet`（对联）/ `riddle`（灯谜答题）。
+pub const FESTIVAL_ACTIVITIES: &[&str] = &["lantern", "couplet", "riddle"];
+
+/// 节日规则项（设计 D3 / D5）：`{id, label, calendar, month, day, themeId, activity?}`。
+/// `themeId` 必须指向已安装主题包（未知 id 过滤并告警）；`activity` 缺省 = 无活动。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FestivalRuleSpec {
+    pub id: String,
+    pub label: String,
+    pub calendar: String,
+    pub month: u32,
+    pub day: u32,
+    pub theme_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+}
+
+/// 校验单个节日规则：缺字段 / 类型错 / 未知 calendar / 未知 activity → None。
+/// `themeId` 是否指向已安装主题包由调用方（`parse_default_json` 的宿主上下文）
+/// 判定——本函数只做形状与闭集校验，不查文件系统（纯函数，可单测）。
+/// `pub` 供 `ai_agent` 写边界复用同一校验。
+pub fn validate_festival_rule(entry: &Value) -> Option<FestivalRuleSpec> {
+    let obj = entry.as_object()?;
+    let id = obj.get("id")?.as_str()?;
+    let label = obj.get("label")?.as_str()?;
+    let calendar = obj.get("calendar")?.as_str()?;
+    let theme_id = obj.get("themeId")?.as_str()?;
+    if id.is_empty()
+        || label.is_empty()
+        || !FESTIVAL_CALENDARS.contains(&calendar)
+        || theme_id.is_empty()
+    {
+        return None;
+    }
+    let month = obj.get("month")?.as_u64()? as u32;
+    let day = obj.get("day")?.as_u64()? as u32;
+    if month == 0 || month > 12 || day == 0 || day > 31 {
+        return None;
+    }
+    let activity = match obj.get("activity") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) => {
+            if raw.is_empty() || !FESTIVAL_ACTIVITIES.contains(&raw.as_str()) {
+                return None;
+            }
+            Some(raw.clone())
+        }
+        Some(_) => return None,
+    };
+    Some(FestivalRuleSpec {
+        id: id.to_string(),
+        label: label.to_string(),
+        calendar: calendar.to_string(),
+        month,
+        day,
+        theme_id: theme_id.to_string(),
+        activity,
+    })
+}
+
 /// 键位项（DS-12）：`keys` 是 `{global?, local?}` 对象（global 必填），
 /// `command` 引用命令目录，`kind` 区分 `chord`（默认）与 `hold`。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1299,6 +1378,7 @@ fn parse_default_json(spec: &SurfaceSpec, raw: &str) -> (Vec<Value>, Vec<String>
             SurfaceShape::PaneMode => validate_pane_mode(entry).is_some(),
             SurfaceShape::NewDoc => validate_new_doc(entry).is_some(),
             SurfaceShape::UnderlineStyle => validate_underline_style(entry).is_some(),
+            SurfaceShape::FestivalRule => validate_festival_rule(entry).is_some(),
             SurfaceShape::Keybinding => {
                 if validate_keybinding_item(entry).is_none() {
                     false
@@ -1376,7 +1456,8 @@ pub fn embedded_defaults(spec: &SurfaceSpec) -> Vec<SurfaceItem> {
         | SurfaceShape::PaneMode
         | SurfaceShape::Keybinding
         | SurfaceShape::NewDoc
-        | SurfaceShape::UnderlineStyle => Vec::new(),
+        | SurfaceShape::UnderlineStyle
+        | SurfaceShape::FestivalRule => Vec::new(),
     }
 }
 
@@ -1735,7 +1816,8 @@ fn user_override(spec: &SurfaceSpec, base: &Path) -> Option<Override> {
         | SurfaceShape::PaneMode
         | SurfaceShape::Keybinding
         | SurfaceShape::NewDoc
-        | SurfaceShape::UnderlineStyle => {
+        | SurfaceShape::UnderlineStyle
+        | SurfaceShape::FestivalRule => {
             let value = read_override_file(spec, base)?;
             let items = value.get("items")?.as_array()?;
             Some(Override::Items(items.clone()))
@@ -2181,6 +2263,7 @@ fn validate_object_list_item(spec: &SurfaceSpec, merged: &mut Value) -> bool {
         SurfaceShape::Keybinding => validate_keybinding_item(merged).is_some(),
         SurfaceShape::NewDoc => validate_new_doc(merged).is_some(),
         SurfaceShape::UnderlineStyle => validate_underline_style(merged).is_some(),
+        SurfaceShape::FestivalRule => validate_festival_rule(merged).is_some(),
         _ => false,
     }
 }
@@ -4846,9 +4929,9 @@ mod tests {
     }
 
     #[test]
-    fn 数据面元数据_十面字段齐全() {
+    fn 数据面元数据_十一面字段齐全() {
         let metas = surface_metas();
-        assert_eq!(metas.len(), 10);
+        assert_eq!(metas.len(), 11);
         for meta in metas {
             assert!(!meta.id.is_empty());
             assert!(meta.path.ends_with(".json"));
@@ -4876,7 +4959,8 @@ mod tests {
             | SurfaceShape::CareScale
             | SurfaceShape::PaneMode
             | SurfaceShape::Keybinding
-            | SurfaceShape::UnderlineStyle => "by-id",
+            | SurfaceShape::UnderlineStyle
+            | SurfaceShape::FestivalRule => "by-id",
         }
     }
 
@@ -5822,8 +5906,8 @@ mod tests {
         );
         assert_eq!(
             ids.len(),
-            10,
-            "T4 + 阅读预设 + 关爱缩放 + 窗格模式 + 键位 + 新建默认 + 下划线预设后应登记十面"
+            11,
+            "T4 + 阅读预设 + 关爱缩放 + 窗格模式 + 键位 + 新建默认 + 下划线预设 + 节日历法后应登记十一面"
         );
     }
 
@@ -6507,8 +6591,8 @@ mod tests {
     }
 
     #[test]
-    fn 注册表_现有十面均非dir默认源() {
-        assert_eq!(SURFACES.len(), 10);
+    fn 注册表_现有十一面均非dir默认源() {
+        assert_eq!(SURFACES.len(), 11);
         for spec in SURFACES {
             assert_ne!(
                 spec.default_source,
@@ -6673,8 +6757,8 @@ mod tests {
     }
 
     #[test]
-    fn 注册表_现有十面均非package默认源() {
-        assert_eq!(SURFACES.len(), 10);
+    fn 注册表_现有十一面均非package默认源() {
+        assert_eq!(SURFACES.len(), 11);
         for spec in SURFACES {
             assert_ne!(
                 spec.default_source,
@@ -6897,7 +6981,7 @@ mod tests {
         assert_eq!(spec.shape, SurfaceShape::UnderlineStyle);
         assert_eq!(spec.shape.as_str(), "underline-style");
         assert_eq!(spec.merge, MergeStrategy::ById);
-        assert_eq!(SURFACES.len(), 10, "新增下划线面后应登记十面");
+        assert_eq!(SURFACES.len(), 11, "新增下划线面后应登记十一面");
     }
 
     #[test]
@@ -7139,6 +7223,230 @@ mod tests {
         let base = dir.path();
         let path = user_override_path(base, underline_spec());
         assert_eq!(path, base.join("user").join("underline-styles.json"));
+        assert_ne!(path, user_override_path(base, toolbar_spec()));
+    }
+
+    // ── festival-calendar（content-pack-festival-themes / D5）────────
+
+    fn festival_spec() -> &'static SurfaceSpec {
+        find_surface("festival-calendar").expect("festival-calendar 必登记")
+    }
+
+    fn write_festival_user(base: &Path, json: &str) {
+        let path = base.join("user").join("festival-calendar.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json).unwrap();
+    }
+
+    #[test]
+    fn festival_calendar_登记为十一面之一且形状映射正确() {
+        let spec = festival_spec();
+        assert_eq!(spec.id, "festival-calendar");
+        assert_eq!(spec.default_file, "festival-calendar.json");
+        assert_eq!(spec.shape, SurfaceShape::FestivalRule);
+        assert_eq!(spec.shape.as_str(), "festival-rule");
+        assert_eq!(spec.merge, MergeStrategy::ById);
+        assert_eq!(spec.default_source, DefaultSource::Embedded);
+        assert_eq!(spec.snapshot, SnapshotPolicy::Enabled);
+        assert_eq!(SURFACES.len(), 11, "新增节日历法面后应登记十一面");
+    }
+
+    #[test]
+    fn festival_calendar_默认五条规则逐值() {
+        let items = embedded_defaults_json(festival_spec());
+        assert_eq!(items.len(), 5, "默认集合 = 5 条节日规则（回归红线）");
+        let ids: Vec<&str> = items.iter().filter_map(|i| i.get("id")?.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "spring-festival",
+                "lantern-festival",
+                "dragon-boat",
+                "mid-autumn",
+                "new-year-solar",
+            ]
+        );
+        for item in &items {
+            assert!(FESTIVAL_CALENDARS
+                .contains(&item.get("calendar").and_then(|v| v.as_str()).unwrap_or("")));
+            assert!(item.get("themeId").and_then(|v| v.as_str()).is_some());
+        }
+    }
+
+    #[test]
+    fn festival_calendar_校验器_合法项通过() {
+        let spec = validate_festival_rule(&json!({
+            "id": "my-festival", "label": "我的节",
+            "calendar": "solar", "month": 2, "day": 14,
+            "themeId": "theme-a", "activity": "lantern"
+        }))
+        .expect("合法项应通过");
+        assert_eq!(spec.id, "my-festival");
+        assert_eq!(spec.calendar, "solar");
+        assert_eq!(spec.month, 2);
+        assert_eq!(spec.day, 14);
+        assert_eq!(spec.theme_id, "theme-a");
+        assert_eq!(spec.activity.as_deref(), Some("lantern"));
+    }
+
+    #[test]
+    fn festival_calendar_校验器_缺省activity回落None() {
+        let spec = validate_festival_rule(&json!({
+            "id": "x", "label": "X", "calendar": "lunar",
+            "month": 1, "day": 1, "themeId": "t"
+        }))
+        .expect("缺省 activity 应通过");
+        assert_eq!(spec.activity, None);
+    }
+
+    #[test]
+    fn festival_calendar_校验器_未知calendar被拒() {
+        for calendar in ["gregorian", "SOLAR", "", "lunar "] {
+            assert!(
+                validate_festival_rule(&json!({
+                    "id": "x", "label": "X", "calendar": calendar,
+                    "month": 1, "day": 1, "themeId": "t"
+                }))
+                .is_none(),
+                "未知 calendar {calendar} 应被拒"
+            );
+        }
+    }
+
+    #[test]
+    fn festival_calendar_校验器_未知activity被拒() {
+        for activity in ["firework", "RIDDLE", "", "lantern "] {
+            assert!(
+                validate_festival_rule(&json!({
+                    "id": "x", "label": "X", "calendar": "solar",
+                    "month": 1, "day": 1, "themeId": "t", "activity": activity
+                }))
+                .is_none(),
+                "未知 activity {activity} 应被拒"
+            );
+        }
+    }
+
+    #[test]
+    fn festival_calendar_校验器_缺字段与越界被拒() {
+        assert!(validate_festival_rule(&json!({
+            "label": "X", "calendar": "solar", "month": 1, "day": 1, "themeId": "t"
+        }))
+        .is_none());
+        assert!(validate_festival_rule(&json!({
+            "id": "x", "calendar": "solar", "month": 1, "day": 1, "themeId": "t"
+        }))
+        .is_none());
+        assert!(validate_festival_rule(&json!({
+            "id": "x", "label": "X", "month": 1, "day": 1, "themeId": "t"
+        }))
+        .is_none());
+        assert!(validate_festival_rule(&json!({
+            "id": "x", "label": "X", "calendar": "solar", "month": 1, "day": 1
+        }))
+        .is_none());
+        assert!(validate_festival_rule(&json!({
+            "id": "x", "label": "X", "calendar": "solar", "month": 0, "day": 1, "themeId": "t"
+        }))
+        .is_none());
+        assert!(validate_festival_rule(&json!({
+            "id": "x", "label": "X", "calendar": "solar", "month": 13, "day": 1, "themeId": "t"
+        }))
+        .is_none());
+        assert!(validate_festival_rule(&json!({
+            "id": "x", "label": "X", "calendar": "solar", "month": 1, "day": 0, "themeId": "t"
+        }))
+        .is_none());
+        assert!(validate_festival_rule(&json!({
+            "id": "x", "label": "X", "calendar": "solar", "month": 1, "day": 32, "themeId": "t"
+        }))
+        .is_none());
+        assert!(validate_festival_rule(&json!([])).is_none());
+    }
+
+    #[test]
+    fn festival_calendar_用户覆盖_改名与新增自定义id按id并入() {
+        let dir = temp_base("festival_override");
+        let base = dir.path();
+        write_festival_user(
+            base,
+            r##"{"items":[
+                {"id":"lantern-festival","label":"元宵"},
+                {"id":"my-festival","label":"我的节","calendar":"solar","month":2,"day":14,"themeId":"theme-a","activity":"couplet"}
+            ]}"##,
+        );
+        let loaded = load_surface(festival_spec(), base);
+        assert_eq!(loaded.items.len(), 6, "5 默认 + 1 新增");
+        let lantern = loaded
+            .items
+            .iter()
+            .find(|i| i["id"] == json!("lantern-festival"))
+            .expect("lantern-festival 必在有效集合");
+        assert_eq!(lantern["label"], json!("元宵"), "改名生效");
+        assert_eq!(lantern["calendar"], json!("lunar"), "未覆盖字段保持默认");
+        let custom = loaded
+            .items
+            .iter()
+            .find(|i| i["id"] == json!("my-festival"))
+            .expect("新 id 追加在末尾");
+        assert_eq!(custom["themeId"], json!("theme-a"));
+        assert_eq!(custom["activity"], json!("couplet"));
+        assert_eq!(loaded.warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn festival_calendar_非法规则被过滤并聚合告警() {
+        let dir = temp_base("festival_invalid");
+        let base = dir.path();
+        write_festival_user(
+            base,
+            r#"{"items":[
+                {"id":"lantern-festival","label":"元宵"},
+                {"id":"bad-calendar","label":"坏","calendar":"gregorian","month":1,"day":1,"themeId":"t"},
+                {"id":"bad-activity","label":"坏","calendar":"solar","month":1,"day":1,"themeId":"t","activity":"firework"},
+                {"label":"缺 id","calendar":"solar","month":1,"day":1,"themeId":"t"}
+            ]}"#,
+        );
+        let loaded = load_surface(festival_spec(), base);
+        assert_eq!(loaded.items.len(), 5, "三条非法被过滤，默认 5 条保留");
+        let all = loaded.warnings.join("; ");
+        for id in ["bad-calendar", "bad-activity"] {
+            assert!(all.contains(id), "告警须含被过滤项 id {id}: {all}");
+        }
+        assert!(all.contains("(缺 id)"), "告警须含缺 id 项: {all}");
+    }
+
+    #[test]
+    fn festival_calendar_空覆盖回落默认() {
+        let dir = temp_base("festival_empty");
+        let base = dir.path();
+        let defaults = materialize(festival_spec(), base);
+        write_festival_user(base, r#"{"items":[]}"#);
+        let loaded = load_surface(festival_spec(), base);
+        assert_eq!(loaded.items, defaults);
+        assert_eq!(loaded.items.len(), 5);
+    }
+
+    #[test]
+    fn festival_calendar_物化_首次写文件且与内嵌逐值一致() {
+        let dir = temp_base("festival_materialize");
+        let base = dir.path();
+        let items = materialize(festival_spec(), base);
+        assert_eq!(items.len(), 5);
+        let path = surface_file_path(base, festival_spec());
+        assert!(path.exists());
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let (parsed, warnings) = parse_default_json(festival_spec(), &raw);
+        assert!(warnings.is_empty());
+        assert_eq!(parsed, items);
+    }
+
+    #[test]
+    fn festival_calendar_用户覆盖路径独立于settings() {
+        let dir = temp_base("festival_path");
+        let base = dir.path();
+        let path = user_override_path(base, festival_spec());
+        assert_eq!(path, base.join("user").join("festival-calendar.json"));
         assert_ne!(path, user_override_path(base, toolbar_spec()));
     }
 }
