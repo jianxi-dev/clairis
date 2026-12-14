@@ -5,7 +5,7 @@
 > 触及文件类型图标 / 类型色，数据面落点见 design.md「## 数据面」；票级第 8 字段按落点声明。
 
 ## 1. 检测 + 受限解包 + 资源配额
-- [ ] 1 检测 + 受限解包 + 资源配额
+- [x] 1 检测 + 受限解包 + 资源配额
 
   - 1.1 docx 检测：新增 `src-tauri/src/docx_reader.rs`，实现 `detect_docx(path)`——扩展名 `.docx`（大小写不敏感）+ ZIP magic（`PK\x03\x04` / `PK\x05\x06`）+ 含 `word/document.xml` 条目，三条件全中才判 docx；扩展名命中但 magic / 结构不符返回可读错误。
   - 模块：`src-tauri/src/docx_reader.rs`
@@ -18,7 +18,7 @@
   - **数据面**: 校验
 
 ## 2. `word/document.xml` 解析为受控文档节点
-- [ ] 2 `word/document.xml` 解析为受控文档节点
+- [x] 2 `word/document.xml` 解析为受控文档节点
 
   - 2.1 受控节点集解析：`docx_reader.rs` 实现 `parse_document_xml`，把 `word/document.xml` 解析为受控节点闭集（`paragraph` / `heading` / `run`（文本 + 粗体 / 斜体 / 下划线 / 删除线 / 行内代码标记）/ `table`（行 × 单元格）/ `list`（编号层级））；不转 Markdown、不进 CM6。
   - 模块：`src-tauri/src/docx_reader.rs`
@@ -31,7 +31,7 @@
   - **数据面**: 校验
 
 ## 3. 只读 viewer 渲染
-- [ ] 3 只读 viewer 渲染
+- [x] 3 只读 viewer 渲染
 
   - 3.1 只读 view 模式接线：`src/types/index.ts` 的 `FileKind` 增加 `docx`；`src/stores/index.ts` 的 `detectFileKind` 按扩展名归类 docx，`isMediaKind` 口径把 docx 视为只读预览类（禁止切编辑 / 源码、禁止保存 / 自动保存回写）；`src/components/Content/PreviewView.tsx` 增加 docx 只读分支。
   - 模块：`src/types/index.ts`、`src/stores/index.ts`、`src/components/Content/PreviewView.tsx`
@@ -44,7 +44,7 @@
   - **数据面**: 消费
 
 ## 4. 打开入口 + 错误处理 + e2e
-- [ ] 4 打开入口 + 错误处理 + e2e
+- [x] 4 打开入口 + 错误处理 + e2e
 
   - 4.1 打开入口登记：`src-tauri/src/commands/file.rs` 的 `DOC_EXTENSIONS` 与 `BINARY_EXTENSIONS` 登记 `docx`；打开对话框「文档」filter 可选中 `.docx`；拖入按 C-2 校验可打开；打开命令对 docx 走解析路径而非 `read_to_string`。
   - 模块：`src-tauri/src/commands/file.rs`、`src-tauri/src/lib.rs`
