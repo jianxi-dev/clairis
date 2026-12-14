@@ -11,6 +11,7 @@ mod media_protocol;
 mod surfaces;
 mod types;
 mod validation;
+mod xlsx_viewer;
 
 use commands::ai_agent_cmd::run_agent_turn;
 use commands::config_cmd::{
