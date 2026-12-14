@@ -5,7 +5,7 @@
 > 触及配置字段、主题 token、设置页，数据面落点见 design.md「## 数据面」；票级第 8 字段按落点声明。
 
 ## 1. 主题包模型 + builtin 收编
-- [ ] 1 主题包模型 + builtin 收编
+- [x] 1 主题包模型 + builtin 收编
 
   - 1.1 `kind=theme` 入闭集与 builtin 主题包：`extension_packages.rs` 的 `kind` 校验闭集由 `{config, registry, skill}` 扩为 `{config, registry, skill, theme}`（JSON Schema + `derive_execution` 同步）；`builtin_packages()` 追加 `builtin-theme`（`kind=theme`，`contributes.theme` = 现有默认 token 集），作为基底与兜底。
   - 模块：`src-tauri/src/extension_packages.rs`
@@ -18,7 +18,7 @@
   - **数据面**: 校验
 
 ## 2. activeThemeId 选择层 + 省略即派生
-- [ ] 2 activeThemeId 选择层 + 省略即派生
+- [x] 2 activeThemeId 选择层 + 省略即派生
 
   - 2.1 `activeThemeId` 字段与三层合并：`config.rs` 新增 `activeThemeId: Option<String>`（`skip_serializing_if = "Option::is_none"`）+ `nested_defaults()` 登记；合并顺序 = 内置基底 → 激活主题包（整套）→ `theme.toml`；未激活包不进生效集合。
   - 模块：`src-tauri/src/config.rs`、`src-tauri/src/extensions.rs`
@@ -36,7 +36,7 @@
   - **数据面**: 校验
 
 ## 3. 对比度与合法性机检
-- [ ] 3 对比度与合法性机检
+- [x] 3 对比度与合法性机检
 
   - 3.1 机检时机与判据：导入 / AI 生成 / 激活切换时，对「激活包 + `theme.toml`」最终 token 集合跑机检：单色值（复用 `is_valid_color`）、禁函数式值（`url(` / `expression(` / `var(`）、前景背景对比（阈值引 `docs/design/system/spec.md` §7.8，不复制数值）。
   - 模块：`src-tauri/src/extensions.rs`、`src/lib/extensions/theme-tokens.ts`
@@ -44,7 +44,7 @@
   - **数据面**: 校验
 
 ## 4. P1-8 冲突合并规则（前移）
-- [ ] 4 P1-8 冲突合并规则（前移）
+- [x] 4 P1-8 冲突合并规则（前移）
 
   - 4.1 `priority` 字段与裁决：manifest 可选 `priority`（整数，缺省 0）；同 key 冲突时 `priority` 高者胜，包 id 顺序不再隐式决定胜负；未声明 `priority` 时若显式 `conflicts` 命中则按其裁决，否则回落内置基底 + 告警。
   - 模块：`src-tauri/src/extension_packages.rs`、`src-tauri/src/extensions.rs`
@@ -57,7 +57,7 @@
   - **数据面**: 桥接
 
 ## 5. 设置页外观入口
-- [ ] 5 设置页外观入口
+- [x] 5 设置页外观入口
 
   - 5.1 主题列表与一键切换：设置页「外观」分区新增主题列表（内置 / 已安装 / 导入）+ 一键切换（写 `activeThemeId` → 触发 `config-changed` / `extensions-changed`）；不做市场 / 常驻 UI。
   - 模块：`src/components/SettingsView.tsx`
@@ -70,7 +70,7 @@
   - **数据面**: 桥接
 
 ## 6. theme.toml 关系对账
-- [ ] 6 theme.toml 关系对账
+- [x] 6 theme.toml 关系对账
 
   - 6.1 「基底 + 覆盖」对账：确认 `theme.toml` 保持最高优先覆盖层（白名单 + AI 直写 + 扫描生效），与主题包不迁移不废弃不双写；`theme`（明暗模式）字段语义不动。
   - 模块：`src-tauri/src/extensions.rs`、`src-tauri/src/config.rs`

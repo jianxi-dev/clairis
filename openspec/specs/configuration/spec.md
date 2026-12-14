@@ -2,9 +2,7 @@
 
 ## Purpose
 TBD - created by archiving change text-config-layer. Update Purpose after archive.
-
 ## Requirements
-
 ### Requirement: CF-1 配置三层与合并
 
 配置 SHALL 分为三层：`defaults/settings.json`（只读默认）、`user/settings.json`（用户与 AI 可写）、`state/state.json`（派生状态）。应用加载的**有效配置** SHALL 为 defaults 与 user 的深合并（user 同名键覆盖 defaults），`recentFiles` 与 `scrollPositions` SHALL 只来自 state 层。对外暴露的 `AppConfig` JSON 结构 SHALL 保持不变。
@@ -115,7 +113,6 @@ TBD - created by archiving change text-config-layer. Update Purpose after archiv
 **候选名自身字形**：候选列表每一项 SHALL 以该字体自身的字形渲染其名称（计算 `font-family` 等于该字体原始族名，SHALL NOT 为 `inherit`）；标题与正文字体选择器都适用。
 
 **显示值与搜索词分离**：输入框显示值 SHALL 为当前已选字体的本地化名（未配置时显示「默认」占位）；搜索词 SHALL 为独立状态，仅在用户输入时更新。点击输入框展开候选 SHALL 显示**全量**候选（此时搜索词为空，SHALL NOT 用已选字体名当过滤词）；输入字符 SHALL 按搜索词过滤；删除字符到空 SHALL 恢复全量候选。
-
 
 **显示契约（待裁决，见 #2345）**：未配置级别输入框的显示语义存在两条相反实现——#959 主张「显示当前生效字体（含默认栈）」，#1204（#1177）主张「显示『默认』占位、区分显式配置与默认栈」。当前 main 与主规格采用 #1204 语义；#959 的「预设不含国家专有字体」已由 #1143 改为本机 `NSFontManager` 枚举（不再有硬编码预设常量）。裁决后同步本条与设置面板实现。
 
@@ -293,3 +290,32 @@ TBD - created by archiving change text-config-layer. Update Purpose after archiv
 
 - **WHEN** 修改 `mediaTheme` 后从写前快照恢复
 - **THEN** 有效 `mediaTheme` SHALL 回到修改前的值
+
+### Requirement: CF-9 activeThemeId 配置字段
+
+`AppConfig` SHALL 新增顶层字段 `activeThemeId`（`Option<String>`，缺省 `None`）。`None` / 空串 SHALL 表示「未选择任何主题包」，回落到内置基底主题。`activeThemeId` 指向未知或未启用主题包时，校验 SHALL 拒绝并回落，不阻塞启动。
+
+若 `activeThemeId` 声明为 `skip_serializing_if = "Option::is_none"`，SHALL 同步登记进 `nested_defaults()`，使 `patch_config` 不把它误判为未知键。`patch_config` 写 `activeThemeId` SHALL 成功；写入值 SHALL 为非空字符串。`activeThemeId` SHALL 持久化，重启后保持。
+
+`activeThemeId` 与既有 `theme`（明暗模式）字段 SHALL 解耦：`theme` 继续管 `:root` / `.dark` / `.warm` 的明暗与色温，`activeThemeId` 管 `--app-*` token 基底。
+
+#### Scenario: 缺省回落内置基底
+
+- **WHEN** `user/settings.json` 无 `activeThemeId` 或为空串
+- **THEN** 有效配置 SHALL 视为未选择主题包，生效 token 回落内置基底主题
+
+#### Scenario: 补丁写 activeThemeId
+
+- **WHEN** 通过 `patch_config` 写 `{"activeThemeId": "<id>"}`
+- **THEN** 写入 SHALL 成功且不报未知配置键，重启后该值 SHALL 保持
+
+#### Scenario: 未知 id 校验拒绝
+
+- **WHEN** 提交 `activeThemeId` 为未安装 / 未启用主题包 id
+- **THEN** 校验 SHALL 返回错误且不落盘，生效 token SHALL 回落内置基底
+
+#### Scenario: 与 theme 字段解耦
+
+- **WHEN** `theme` 为 `dark` 且 `activeThemeId` 为某主题包
+- **THEN** 明暗模式与 token 基底 SHALL 各自独立生效，互不覆盖
+
