@@ -27,7 +27,7 @@ const SOURCE_MODE_LIMIT: u64 = 500 * 1024; // 500KB
 const DOC_EXTENSIONS: &[&str] = &[
     "md", "markdown", "mdown", "mdwn", "html", "htm", "txt", "log", "css", "py", "pyw", "json",
     "jsonc", "js", "mjs", "cjs", "jsx", "ts", "tsx", "yaml", "yml", "csv", "sh", "bash", "zsh",
-    "fish", "ps1",
+    "fish", "ps1", "docx",
 ];
 
 const IMAGE_EXTENSIONS: &[&str] = &[
@@ -40,7 +40,7 @@ const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "webm", "m4v", "mkv", "avi"];
 
 const BINARY_EXTENSIONS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "avif", "heif", "heic", "mp4",
-    "mov", "webm", "m4v", "mkv", "avi", "mp3", "m4a", "wav", "flac", "ogg", "aac",
+    "mov", "webm", "m4v", "mkv", "avi", "mp3", "m4a", "wav", "flac", "ogg", "aac", "docx",
 ];
 
 fn extension_of(path: &Path) -> Option<String> {
@@ -682,11 +682,17 @@ mod tests {
 
     #[test]
     fn doc_extensions_are_not_binary() {
+        // docx 是二进制（ZIP 包），走 BINARY_EXTENSIONS 分支：打开时不 read_to_string，
+        // 交由前端 DocxViewer 调 read_docx_document 解析。其余文档扩展名是文本。
         for ext in DOC_EXTENSIONS {
+            if *ext == "docx" {
+                continue;
+            }
             let name = format!("file.{ext}");
             let p = Path::new(&name);
             assert!(!is_binary_extension(p), "doc ext {ext} must not be binary");
         }
+        assert!(is_binary_extension(Path::new("file.docx")));
     }
 
     #[cfg(target_os = "macos")]

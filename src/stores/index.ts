@@ -248,6 +248,7 @@ const MEDIA_EXTENSIONS: Record<string, FileKind> = {
   heif: "image",
   heic: "image",
   pdf: "pdf",
+  docx: "docx",
 };
 
 const CODE_KINDS: FileKind[] = [
@@ -270,6 +271,14 @@ export function isMediaKind(kind: FileKind): boolean {
   return (
     kind === "image" || kind === "video" || kind === "audio" || kind === "pdf"
   );
+}
+
+/**
+ * 只读预览类（format-readonly-docx）：docx 与媒体类同构——恒预览、
+ * 禁止切编辑 / 源码、禁止保存 / 自动保存回写，单独走只读 viewer 分支。
+ */
+export function isReadonlyPreviewKind(kind: FileKind): boolean {
+  return isMediaKind(kind) || kind === "docx";
 }
 
 function extractFileName(path: string): string {
@@ -371,7 +380,11 @@ interface AppStore {
    */
   openFileSkeleton: (path: string) => string;
   newTab: () => void;
-  newTabWith: (title: string, content: string, frontmatterTitle?: string) => void;
+  newTabWith: (
+    title: string,
+    content: string,
+    frontmatterTitle?: string,
+  ) => void;
   switchTab: (id: string) => void;
   closeTab: (id: string) => void;
   /**
@@ -1260,12 +1273,7 @@ export const useStore = create<AppStore>((set, get) => ({
     const source = leafOfTab(state.paneRoot, tabId);
     if (!source) return;
     const newLeaf = createLeaf(generatePaneId());
-    const split = splitLeafSide(
-      state.paneRoot,
-      source.id,
-      side,
-      newLeaf,
-    );
+    const split = splitLeafSide(state.paneRoot, source.id, side, newLeaf);
     if (split === state.paneRoot) return;
     const paneRoot = addTab(
       removeTab(split, source.id, tabId),

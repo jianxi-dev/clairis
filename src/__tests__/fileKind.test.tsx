@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, waitFor, fireEvent } from "@testing-library/react";
-import { useStore, isMediaKind } from "../stores/index";
+import { useStore, isMediaKind, isReadonlyPreviewKind } from "../stores/index";
 import PreviewView from "../components/Content/PreviewView";
 import { mediaPlayer } from "../components/Content/mediaPlayerState";
 
@@ -48,6 +48,11 @@ describe("detectFileKind（经 openFile 验证）", () => {
     expect(kindOf("/a.heif")).toBe("image");
     expect(kindOf("/a.heic")).toBe("image");
     expect(kindOf("/a.sh")).toBe("text");
+  });
+
+  it("docx 归类（大小写不敏感）", () => {
+    expect(kindOf("/a.docx")).toBe("docx");
+    expect(kindOf("/a.DOCX")).toBe("docx");
   });
 
   it("未知与无扩展名归 text", () => {
@@ -111,6 +116,13 @@ describe("isMediaKind", () => {
     expect(isMediaKind("css")).toBe(false);
     expect(isMediaKind("python")).toBe(false);
     expect(isMediaKind("text")).toBe(false);
+  });
+
+  it("docx 不是媒体类，但属只读预览类", () => {
+    expect(isMediaKind("docx")).toBe(false);
+    expect(isReadonlyPreviewKind("docx")).toBe(true);
+    expect(isReadonlyPreviewKind("pdf")).toBe(true);
+    expect(isReadonlyPreviewKind("markdown")).toBe(false);
   });
 });
 

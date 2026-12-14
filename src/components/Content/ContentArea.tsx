@@ -24,7 +24,7 @@ import { javascript } from "@codemirror/lang-javascript";
 import { yaml } from "@codemirror/lang-yaml";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../stores/index";
-import { isMediaKind } from "../../stores/index";
+import { isReadonlyPreviewKind } from "../../stores/index";
 import { useEditorStore } from "../../stores/editorStore";
 import {
   baseEditorExtensions,
@@ -104,6 +104,7 @@ import { buildAssetUrl } from "../../renderers";
 import { renderAllStatic } from "../../renderers/diagram/engine";
 import { createPortal } from "react-dom";
 import PreviewView from "./PreviewView";
+import DocxViewer from "./DocxViewer";
 import DocPropertyBar from "./DocPropertyBar";
 import SearchReplacePanel from "./SearchReplacePanel";
 import OutlineMenu from "./OutlineMenu";
@@ -603,7 +604,7 @@ function ContentArea({
 
   // tabOverride for split panels, otherwise use activeTab
   const tab = tabOverride !== undefined ? tabOverride : activeTab;
-  const editorMode = isMediaKind(tab?.fileKind ?? "text")
+  const editorMode = isReadonlyPreviewKind(tab?.fileKind ?? "text")
     ? "preview"
     : modeOverride || (activeTab?.editorMode ?? "preview");
 
@@ -1398,7 +1399,8 @@ function ContentArea({
             }}
           />
         )}
-        {editorMode === "preview" && tab && (
+        {tab?.fileKind === "docx" && tab && <DocxViewer filePath={tab.path} />}
+        {editorMode === "preview" && tab && tab.fileKind !== "docx" && (
           <PreviewView
             content={tab.content}
             fileKind={tab.fileKind}

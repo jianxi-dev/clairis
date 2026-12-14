@@ -12,7 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { useStore, isMediaKind } from "../../stores";
+import { useStore, isReadonlyPreviewKind } from "../../stores";
 import { getPanelScrollEl } from "../../editors/editorRef";
 import { saveAppConfig } from "../../hooks/useConfig";
 import {
@@ -333,7 +333,7 @@ function PaneHeader({
     if (allTabs[id]) leafTabs[id] = allTabs[id];
   }
   const activeTab = activeTabId ? allTabs[activeTabId] : null;
-  const isMedia = activeTab ? isMediaKind(activeTab.fileKind) : false;
+  const isMedia = activeTab ? isReadonlyPreviewKind(activeTab.fileKind) : false;
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(
@@ -430,7 +430,10 @@ function PaneHeader({
     const rightBound = Math.min(vw, paneRight);
     // 水平：中心对齐按钮，越界则夹进 [margin, rightBound - margin - menuW]
     const centre = btn.left + btn.width / 2 - menuW / 2;
-    const left = Math.max(margin, Math.min(centre, rightBound - margin - menuW));
+    const left = Math.max(
+      margin,
+      Math.min(centre, rightBound - margin - menuW),
+    );
     // 垂直：默认按钮下方 4px，下方放不下则翻到按钮上方 4px
     let top = box.height + 4;
     if (box.bottom + 4 + menuH > vh - margin) top = -menuH - 4;
