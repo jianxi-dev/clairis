@@ -48,3 +48,7 @@ keyring = { version = "3", features = ["windows-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service"] }
+
+[dev-dependencies]
+# 票 3 原型验证测试用 tauri::test（mock runtime），不引新 crate。
+tauri = { version = "2", features = ["test"] }
