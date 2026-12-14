@@ -1,0 +1,32 @@
+# 插件沙箱原型最小权限面（ADR 0013 §2 / design D4）。
+# 这些是 app 级权限（__app__ 命名空间，capability 里无前缀引用），
+# 只声明「可申请 + 可授予」的语义面；默认全拒由 SandboxPermissionRegistry 执行。
+# keyring / 原始 IPC / 任意 FS / shell 永不在此文件出现——无授予路径。
+
+[[permission]]
+identifier = "document-read-selection"
+description = "读取当前选区（原型声明，授予才可用）"
+
+[[permission]]
+identifier = "document-propose-edit"
+description = "产出建议补丁，不直接落盘（原型声明，授予才可用）"
+
+[[permission]]
+identifier = "file-read-grant"
+description = "按 grant 访问文件，仅精确路径（原型声明，授予才可用）"
+
+[[permission]]
+identifier = "network-fetch"
+description = "仅精确 origin 的网络请求（原型声明，授予才可用）"
+
+[[permission]]
+identifier = "clipboard-write"
+description = "写剪贴板（原型声明，授予才可用）"
+
+[[permission]]
+identifier = "document-placeholder-todo-1"
+description = "待补（优先级 12 真实样本补，本原型显式占位）"
+
+[[permission]]
+identifier = "document-placeholder-todo-2"
+description = "待补（优先级 12 真实样本补，本原型显式占位）"

@@ -16,6 +16,14 @@
 //!
 //! 回滚：开关关闭即不创建独立 webview、主窗口行为不变；
 //! `capabilities/plugin-sandbox.json` 可整体删除，无残留引用。
+//!
+//! 最小权限面（票 2）：[`SandboxPermission`] 注册表实现「按需授予 + 默认全拒」——
+//! 七项示例子集（5 项实 + 2 项占位标「待补」）逐项授予，未授予即拒；
+//! `keyring` / 原始 IPC / 任意 FS / `shell` **永不开放**，连授予入口都不存在
+//! （[`SandboxPermission::grantable`] 对这四项恒为 `false`）。
+//! `file.*.grant` 只精确到路径、`network-fetch` 只精确到 origin。
+
+use std::collections::BTreeMap;
 
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl};
@@ -144,6 +152,94 @@ pub fn sync_sandbox_window(app: &AppHandle) -> Result<(), AppError> {
         destroy_sandbox_window(app)?;
     }
     Ok(())
+}
+
+/// 七项最小权限面（ADR 0013 §2）：5 项示例 + 2 项占位（待真实样本补）。
+/// 顺序即 [`SandboxPermission::ALL`] 的声明顺序，与 capability JSON 的
+/// `permissions` 顺序一致（测试断言两者对齐）。
+pub const PERMISSION_SURFACE: [&str; 7] = [
+    "document-read-selection",
+    "document-propose-edit",
+    "file-read-grant",
+    "network-fetch",
+    "clipboard-write",
+    "document-placeholder-todo-1",
+    "document-placeholder-todo-2",
+];
+
+/// 永不开放清单（ADR 0013 §2）：连授予入口都不存在。
+pub const NEVER_OPEN: [&str; 4] = ["keyring", "raw-ipc", "fs-arbitrary", "shell"];
+
+/// 占位权限（待优先级 12 真实样本补）：显式标「待补」，不静默省略。
+pub const PLACEHOLDER_PERMISSIONS: [&str; 2] =
+    ["document-placeholder-todo-1", "document-placeholder-todo-2"];
+
+/// 必须携带精确范围的权限：`file-read-grant` 的路径、`network-fetch` 的 origin。
+/// 缺范围即拒（不允许「授予但无边界」的中间态）。
+pub const SCOPED_PERMISSIONS: [&str; 2] = ["file-read-grant", "network-fetch"];
+
+/// 一项已授予的权限：权限名 + 其精确范围（`file.*.grant` 的路径 / `network-fetch` 的 origin）。
+/// 范围缺失（`None`）表示该权限无范围约束（如 `clipboard-write`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grant {
+    pub permission: &'static str,
+    pub scope: Option<String>,
+}
+
+/// 原型权限注册表：按需授予 + 默认全拒。
+/// 未出现在 `grants` 里的权限一律拒绝（deny-by-default）。
+#[derive(Debug, Clone, Default)]
+pub struct SandboxPermissionRegistry {
+    grants: BTreeMap<&'static str, Option<String>>,
+}
+
+impl SandboxPermissionRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 该权限是否存在授予入口。永不开放四项恒为 `false`（无入口）；
+    /// 未知权限亦为 `false`（不在七项面内即不可授予）。
+    pub fn grantable(permission: &str) -> bool {
+        if NEVER_OPEN.contains(&permission) {
+            return false;
+        }
+        PERMISSION_SURFACE.contains(&permission)
+    }
+
+    /// 尝试授予一项权限。返回 `false` = 硬拒（无授予入口，或范围型权限缺范围）。
+    pub fn grant(&mut self, permission: &'static str, scope: Option<String>) -> bool {
+        if !Self::grantable(permission) {
+            return false;
+        }
+        if SCOPED_PERMISSIONS.contains(&permission) && scope.is_none() {
+            return false;
+        }
+        self.grants.insert(permission, scope);
+        true
+    }
+
+    /// 该权限是否已授予（默认全拒：未授予即 `false`）。
+    pub fn is_granted(&self, permission: &str) -> bool {
+        self.grants.contains_key(permission)
+    }
+
+    /// 已授予权限的精确范围（`file.*.grant` 路径 / `network-fetch` origin）。
+    pub fn scope_of(&self, permission: &str) -> Option<&str> {
+        self.grants.get(permission).and_then(|s| s.as_deref())
+    }
+
+    /// 校验一次能力调用：权限未授予即拒；范围型权限的目标必须精确匹配。
+    /// `target` 为 `file-read-grant` 的路径或 `network-fetch` 的 origin。
+    pub fn authorize(&self, permission: &str, target: Option<&str>) -> bool {
+        if SCOPED_PERMISSIONS.contains(&permission) {
+            return match (self.scope_of(permission), target) {
+                (Some(scope), Some(t)) => scope == t,
+                _ => false,
+            };
+        }
+        self.is_granted(permission)
+    }
 }
 
 #[cfg(test)]
@@ -277,5 +373,133 @@ mod tests {
                 "独立 capability 不得含永不开放项: {forbidden}"
             );
         }
+    }
+
+    #[test]
+    fn 最小权限面为七项示例子集_含两项待补占位() {
+        let cap = include_str!("../capabilities/plugin-sandbox.json");
+        let value: serde_json::Value = serde_json::from_str(cap).unwrap();
+        let permissions: Vec<&str> = value["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+
+        // 七项权限面（5 实 + 2 占位）逐项在 capability 里声明。
+        for perm in PERMISSION_SURFACE {
+            assert!(permissions.contains(&perm), "七项权限面缺项: {perm}");
+        }
+        // 占位显式标「待补」（不以静默省略代替）。
+        for placeholder in PLACEHOLDER_PERMISSIONS {
+            assert!(permissions.contains(&placeholder));
+        }
+        // capability 权限面 = 窗口最小控制（core:*）+ 七项，不多不少。
+        let surface_count = permissions
+            .iter()
+            .filter(|p| PERMISSION_SURFACE.contains(p))
+            .count();
+        assert_eq!(surface_count, 7, "权限面恰好七项");
+        assert_eq!(
+            permissions.len(),
+            surface_count + 7,
+            "其余为独立窗口最小控制（core:default + 6 项 core:window）"
+        );
+    }
+
+    #[test]
+    fn 未授予能力默认拒_授予后才可用() {
+        let mut registry = SandboxPermissionRegistry::new();
+        assert!(
+            !registry.is_granted("document-read-selection"),
+            "默认全拒：未授予即不可用"
+        );
+        assert!(!registry.authorize("document-read-selection", None));
+
+        assert!(registry.grant("document-read-selection", None));
+        assert!(registry.is_granted("document-read-selection"));
+        assert!(registry.authorize("document-read-selection", None));
+    }
+
+    #[test]
+    fn 永不开放四项无授予入口_硬拒() {
+        let mut registry = SandboxPermissionRegistry::new();
+        for forbidden in NEVER_OPEN {
+            assert!(
+                !SandboxPermissionRegistry::grantable(forbidden),
+                "永不开放项不得有授予入口: {forbidden}"
+            );
+            assert!(
+                !registry.grant(forbidden, None),
+                "永不开放项授予必须硬拒: {forbidden}"
+            );
+            assert!(!registry.is_granted(forbidden));
+            assert!(!registry.authorize(forbidden, None));
+        }
+        // 面外未知权限同样无入口。
+        assert!(!SandboxPermissionRegistry::grantable("document-delete"));
+        assert!(!registry.grant("document-delete", None));
+    }
+
+    #[test]
+    fn file_grant_仅精确路径_network_fetch_仅精确_origin() {
+        let mut registry = SandboxPermissionRegistry::new();
+        assert!(registry.grant("file-read-grant", Some("/docs/a.md".into())));
+        assert!(registry.authorize("file-read-grant", Some("/docs/a.md")));
+        assert!(
+            !registry.authorize("file-read-grant", Some("/docs/b.md")),
+            "不得扩大到未授予路径"
+        );
+        assert!(
+            !registry.authorize("file-read-grant", None),
+            "有范围约束的权限缺目标即拒"
+        );
+
+        assert!(registry.grant("network-fetch", Some("https://api.example.com".into())));
+        assert!(registry.authorize("network-fetch", Some("https://api.example.com")));
+        assert!(
+            !registry.authorize("network-fetch", Some("https://evil.example.com")),
+            "不得扩大到未授予 origin"
+        );
+    }
+
+    #[test]
+    fn 范围型权限缺范围时授予被硬拒() {
+        let mut registry = SandboxPermissionRegistry::new();
+        assert!(
+            !registry.grant("file-read-grant", None),
+            "file-read-grant 无精确路径不得授予"
+        );
+        assert!(!registry.grant("network-fetch", None));
+        assert!(!registry.is_granted("file-read-grant"));
+        assert!(!registry.is_granted("network-fetch"));
+    }
+
+    #[test]
+    fn capability_权限面与注册表声明顺序对齐且_default_不变() {
+        let cap = include_str!("../capabilities/plugin-sandbox.json");
+        let value: serde_json::Value = serde_json::from_str(cap).unwrap();
+        let permissions: Vec<&str> = value["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        let surface_in_cap: Vec<&str> = permissions
+            .iter()
+            .copied()
+            .filter(|p| PERMISSION_SURFACE.contains(p))
+            .collect();
+        assert_eq!(surface_in_cap, PERMISSION_SURFACE.to_vec());
+
+        let default = include_str!("../capabilities/default.json");
+        let default_value: serde_json::Value = serde_json::from_str(default).unwrap();
+        let windows: Vec<&str> = default_value["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(windows, vec!["main", "overlay"], "default.json 不变");
     }
 }
