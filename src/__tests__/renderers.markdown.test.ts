@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderMarkdown } from "../renderers/markdown";
+import { renderMarkdown, renderContentText } from "../renderers/markdown";
 
 describe("renderMarkdown — GFM 任务列表 & sanitize", () => {
   it("任务列表已完成项渲染为 checked checkbox", () => {
@@ -84,5 +84,64 @@ describe("renderMarkdown — callout 三色属性", () => {
     const html = renderMarkdown("> [!NOTE] 标题\n> 正文");
     expect(html).not.toContain("data-callout-custom-emoji");
     expect(html).not.toContain("callout-title-emoji");
+  });
+});
+
+describe("renderContentText — content 层净化展示（设计 D6）", () => {
+  it("剥离 script 标签，脚本不执行", () => {
+    const { html, warnings } = renderContentText(
+      "正文<script>alert(1)</script>结尾",
+    );
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("alert(1)");
+    expect(html).toContain("正文");
+    expect(html).toContain("结尾");
+    expect(warnings).toEqual([]);
+  });
+
+  it("剥离事件属性，不渲染任意 HTML 行为", () => {
+    const { html } = renderContentText('<div onclick="alert(1)">红字</div>');
+    expect(html).not.toContain("onclick");
+    expect(html).toContain("红字");
+  });
+
+  it("外链图片 src 被剥离并告警，不加载外链", () => {
+    const { html, warnings } = renderContentText(
+      "![图](https://evil.test/x.png)",
+    );
+    expect(html).not.toContain("https://evil.test");
+    expect(html).not.toContain("<img");
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain("外链");
+  });
+
+  it("缺失 src 的图片被剥离并告警", () => {
+    const { html, warnings } = renderContentText('<img alt="无源图">');
+    expect(html).not.toContain("<img");
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain("缺少本地 src");
+  });
+
+  it("外链链接 href 被剥离并告警，保留链接文本", () => {
+    const { html, warnings } = renderContentText("[点我](https://evil.test)");
+    expect(html).not.toContain("https://evil.test");
+    expect(html).not.toContain("href");
+    expect(html).toContain("点我");
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain("外链");
+  });
+
+  it("本地图片与本地链接保留，不误伤", () => {
+    const { html, warnings } = renderContentText(
+      "![本地图](assets/pic.png) [本地文档](notes.md)",
+    );
+    expect(html).toContain("assets/pic.png");
+    expect(html).toContain("notes.md");
+    expect(warnings).toEqual([]);
+  });
+
+  it("合法 riddle 题目文本正常展示", () => {
+    const { html } = renderContentText("一轮圆圆挂天边（打一天体）");
+    expect(html).toContain("一轮圆圆挂天边");
   });
 });

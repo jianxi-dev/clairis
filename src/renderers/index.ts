@@ -4,6 +4,7 @@ import { renderText } from "./text";
 
 export {
   renderMarkdown,
+  renderContentText,
   takeDarkVars,
   wireMediaFallbacks,
   wireVideoFirstFrames,

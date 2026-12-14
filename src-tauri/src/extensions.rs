@@ -302,6 +302,159 @@ pub(crate) fn accept_asset_entries(
     (accepted, warnings)
 }
 
+// ── 内容层（content-pack-festival-themes 票4 / 设计 D1+D6 content 层）────────
+//
+// content 包只承载**纯数据**：`{id, type, payload}`，`type` 属闭集，`payload`
+// 是结构化字段（不含任意 HTML / 脚本 / 计分逻辑）。展示净化由前端既有阅读
+// 管线（marked → DOMPurify）承担，宿主只校验形状与文本净化（剥离标签后非空）。
+// 灯谜计分是宿主行为（`festival` 模块），**不进 content**。
+
+/// 内容 type 闭集：`riddle`（灯谜）/ `allusion`（典故卡）/ `poem`（诗词）/
+/// `line`（台词）/ `couplet`（对联）。
+pub(crate) const CONTENT_TYPES: &[&str] = &["riddle", "allusion", "poem", "line", "couplet"];
+
+/// 各 type 的 payload 必填字段（结构化，非任意 HTML）：
+/// - `riddle` = `{question, answer, hint?}`；
+/// - 其余 = `{text}`（`line` / `couplet` 允许 `title?`）。
+fn content_required_fields(type_: &str) -> &'static [&'static str] {
+    match type_ {
+        "riddle" => &["question", "answer"],
+        "line" | "couplet" => &["text"],
+        "allusion" | "poem" => &["text"],
+        _ => &[],
+    }
+}
+
+/// 剥离字符串里的 HTML 标签与 Markdown 标记，用于「净化后是否仍有可见文本」判定。
+/// 只做粗剥离（标签 / 行内代码 / 强调 / 链接语法），不替代前端 DOMPurify——
+/// 前端才是展示净化的唯一执行点；此处仅保证 content 数据本身不是纯标签壳。
+fn strip_markup(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut in_tag = false;
+    for ch in value.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace('`', "")
+        .replace('*', "")
+        .replace('_', "")
+        .replace('[', "")
+        .replace(']', "")
+        .trim()
+        .to_string()
+}
+
+/// 单个内容项 `{id, type, payload}` 的形状与净化校验。
+///
+/// 返回 `Ok(())` 表示合法；`Err(reason)` 表示拒收原因（调用方聚合成一条告警）。
+/// 规则：
+/// - 形状：必须是对象，含非空字符串 `id`（`[a-z0-9-]+`）、非空字符串 `type`、
+///   对象 `payload`；
+/// - `type` 属 `CONTENT_TYPES` 闭集；
+/// - `payload` 必填字段按 type 分派，均为非空字符串（剥离标签 / Markdown 标记后
+///   仍非空——纯标签壳拒收）；
+/// - `riddle` 的 `hint` 若存在必须是非空字符串；
+/// - 不接受 `html` / `script` / `style` / `url` / `http` / `//` 字段（防任意
+///   HTML / 脚本 / 外链透传）。
+pub(crate) fn validate_content_entry(entry: &serde_json::Value) -> Result<(), String> {
+    let obj = entry
+        .as_object()
+        .ok_or_else(|| "内容项必须是对象".to_string())?;
+
+    let id = obj
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|s| is_valid_id(s))
+        .ok_or_else(|| "缺少合法 id（应为 [a-z0-9-]+）".to_string())?;
+
+    for field in ["html", "script", "style", "url", "http"] {
+        if obj.contains_key(field) {
+            return Err(format!(
+                "内容 {id} 含禁入字段 {field}（不接受任意 HTML / 脚本 / 外链）"
+            ));
+        }
+    }
+
+    let type_ = obj
+        .get("type")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("内容 {id} 缺少 type"))?;
+    if !CONTENT_TYPES.contains(&type_) {
+        return Err(format!(
+            "内容 {id} 的 type {type_:?} 不属于闭集 {:?}",
+            CONTENT_TYPES
+        ));
+    }
+
+    let payload = obj
+        .get("payload")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| format!("内容 {id} 缺少 payload 对象"))?;
+
+    for field in ["html", "script", "style", "url", "http"] {
+        if payload.contains_key(field) {
+            return Err(format!(
+                "内容 {id} 的 payload 含禁入字段 {field}（不接受任意 HTML / 脚本 / 外链）"
+            ));
+        }
+    }
+
+    for field in content_required_fields(type_) {
+        let value = payload
+            .get(*field)
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("内容 {id} 的 payload 缺少 {field} 字段"))?;
+        if strip_markup(value).is_empty() {
+            return Err(format!(
+                "内容 {id} 的 payload.{field} 净化后无可见文本（不接受纯标签 / 空壳）"
+            ));
+        }
+    }
+
+    if type_ == "riddle" {
+        if let Some(hint) = payload.get("hint") {
+            let hint = hint
+                .as_str()
+                .ok_or_else(|| format!("内容 {id} 的 hint 必须是字符串"))?;
+            if strip_markup(hint).is_empty() {
+                return Err(format!("内容 {id} 的 hint 净化后无可见文本"));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// 扫描并校验一组内容项：合法项原样进 `content`，拒收项聚合成一条告警。
+/// 供 `extension_packages` 的 `accept_parts` 与 `accept_contributions` 共用。
+pub(crate) fn accept_content_entries(
+    entries: &[serde_json::Value],
+) -> (Vec<serde_json::Value>, Vec<String>) {
+    let mut accepted = Vec::new();
+    let mut rejected = Vec::new();
+    for entry in entries {
+        match validate_content_entry(entry) {
+            Ok(()) => accepted.push(entry.clone()),
+            Err(reason) => rejected.push(reason),
+        }
+    }
+    let warnings = if rejected.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "content 贡献有 {} 项被拒（{}）",
+            rejected.len(),
+            rejected.join("；")
+        )]
+    };
+    (accepted, warnings)
+}
+
 /// frontmatter 值：标量或字符串列表。
 enum FrontValue {
     Scalar(String),
@@ -2136,6 +2289,111 @@ mod tests {
             snapshot.warnings.iter().any(|w| w.contains("effect:apply")),
             "got {:?}",
             snapshot.warnings
+        );
+    }
+
+    // ── 内容层机检（content-pack-festival-themes 票4 / 设计 D1+D6）──────
+
+    #[test]
+    fn content_entry_accepts_valid_riddle() {
+        let entry = serde_json::json!({
+            "id": "pkg-riddle", "type": "riddle",
+            "payload": {"question": "一轮圆圆挂天边", "answer": "月亮", "hint": "夜间可见"}
+        });
+        assert!(validate_content_entry(&entry).is_ok());
+    }
+
+    #[test]
+    fn content_entry_accepts_all_closed_types() {
+        for type_ in ["riddle", "allusion", "poem", "line", "couplet"] {
+            let payload = if type_ == "riddle" {
+                serde_json::json!({"question": "？", "answer": "月"})
+            } else {
+                serde_json::json!({"text": "正文"})
+            };
+            let entry = serde_json::json!({"id": "pkg-x", "type": type_, "payload": payload});
+            assert!(validate_content_entry(&entry).is_ok(), "{type_} 应放行");
+        }
+    }
+
+    #[test]
+    fn content_entry_rejects_unknown_type() {
+        let entry = serde_json::json!({
+            "id": "pkg-x", "type": "widget", "payload": {"text": "正文"}
+        });
+        let err = validate_content_entry(&entry).expect_err("未知 type 应被拒收");
+        assert!(err.contains("widget") && err.contains("闭集"), "got {err}");
+    }
+
+    #[test]
+    fn content_entry_rejects_missing_riddle_answer() {
+        let entry = serde_json::json!({
+            "id": "pkg-x", "type": "riddle", "payload": {"question": "？"}
+        });
+        let err = validate_content_entry(&entry).expect_err("缺 answer 应被拒收");
+        assert!(err.contains("answer"), "got {err}");
+    }
+
+    #[test]
+    fn content_entry_rejects_tag_only_shell() {
+        let entry = serde_json::json!({
+            "id": "pkg-x", "type": "poem", "payload": {"text": "<b></b>"}
+        });
+        let err = validate_content_entry(&entry).expect_err("纯标签壳应被拒收");
+        assert!(err.contains("净化后无可见文本"), "got {err}");
+    }
+
+    #[test]
+    fn content_entry_accepts_script_text_for_renderer_sanitization() {
+        // 宿主只校验形状与「净化后仍有可见文本」；<script> 文本本身有可见内容，
+        // 展示净化（剥离脚本）由前端 renderContentText 承担，不在宿主拒收。
+        let entry = serde_json::json!({
+            "id": "pkg-x", "type": "poem", "payload": {"text": "<script>alert(1)</script>"}
+        });
+        assert!(validate_content_entry(&entry).is_ok());
+    }
+
+    #[test]
+    fn content_entry_rejects_forbidden_fields() {
+        for field in ["html", "script", "style", "url", "http"] {
+            let entry = serde_json::json!({
+                "id": "pkg-x", "type": "poem",
+                "payload": {"text": "正文"}, field: "body{color:red}"
+            });
+            let err = validate_content_entry(&entry).expect_err(field);
+            assert!(err.contains(field), "got {err}");
+        }
+    }
+
+    #[test]
+    fn content_entry_rejects_forbidden_payload_fields() {
+        let entry = serde_json::json!({
+            "id": "pkg-x", "type": "poem",
+            "payload": {"text": "正文", "html": "<b>x</b>"}
+        });
+        let err = validate_content_entry(&entry).expect_err("payload 含 html 应被拒收");
+        assert!(err.contains("html"), "got {err}");
+    }
+
+    #[test]
+    fn accept_content_entries_rejects_bad_and_keeps_good_aggregating_one_warning() {
+        let entries = vec![
+            serde_json::json!({"id": "ok-riddle", "type": "riddle",
+                               "payload": {"question": "？", "answer": "月"}}),
+            serde_json::json!({"id": "bad-type", "type": "widget",
+                               "payload": {"text": "正文"}}),
+            serde_json::json!({"id": "bad-shell", "type": "poem",
+                               "payload": {"text": "<b></b>"}}),
+        ];
+
+        let (accepted, warnings) = accept_content_entries(&entries);
+
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0]["id"], serde_json::json!("ok-riddle"));
+        assert_eq!(warnings.len(), 1, "拒收项聚合成一条：{warnings:?}");
+        assert!(
+            warnings[0].contains("2 项被拒") && warnings[0].contains("bad-type"),
+            "got {warnings:?}"
         );
     }
 }

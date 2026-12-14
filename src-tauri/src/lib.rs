@@ -8,6 +8,7 @@ mod errors;
 mod excalidraw_viewer;
 mod extension_packages;
 mod extensions;
+mod festival;
 mod fonts;
 mod media_protocol;
 mod pptx_viewer;
@@ -423,6 +424,8 @@ pub fn run() {
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,
             drawio_viewer::read_drawio_document,
+            festival::festival_riddle_next,
+            festival::festival_riddle_judge,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
