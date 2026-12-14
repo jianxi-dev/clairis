@@ -12,9 +12,137 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
+use tauri_plugin_dialog::DialogExt;
 
 use crate::errors::AppError;
-use crate::extensions::{is_valid_color, is_valid_id, normalize_token_key};
+use crate::extension_packages::{
+    backup_extension_package_at, validate_manifest, write_verified_source, ExtensionManifest,
+    ExtensionPackage, MANIFEST_FILE, SKILL_FILE,
+};
+use crate::extensions::{enforce_contrast, is_valid_color, is_valid_id, normalize_token_key};
+
+// ── 预览 / 落盘（task2）──────────────────────────────────────
+//
+// 预览只读解析（`parse_competitor_theme`），不落盘；确认才由
+// `import_competitor_theme_at` 写成 `kind=theme` 的标月主题包。
+
+/// 预览产物：草稿 + 落盘目标 id，供前端展示「将写入 extensions/<id>/」。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompetitorThemePreview {
+    pub id: String,
+    pub name: String,
+    /// 竞品格式标签（Obsidian / Typora / VSCode）。
+    pub format: String,
+    /// 映射到的 `--app-*` token → 值。
+    pub mapped: BTreeMap<String, String>,
+    /// 无法映射 / 被丢弃的竞品项。
+    pub unmapped: Vec<String>,
+    /// 聚合告警（丢弃原因 / 格式识别 / 对比度回退）。
+    pub warnings: Vec<String>,
+}
+
+/// 只读预览：解析竞品主题为草稿，返回将落盘的 id 与映射结果。
+pub fn preview_competitor_theme(path: &Path) -> Result<CompetitorThemePreview, AppError> {
+    let raw = std::fs::read_to_string(path).map_err(|e| AppError::Io {
+        context: format!("读取竞品主题 {}", path.display()),
+        source: e,
+    })?;
+    let format = detect_format(path, &raw)?;
+    let draft = parse_competitor_theme(path)?;
+    Ok(CompetitorThemePreview {
+        id: draft.id,
+        name: draft.name,
+        format: format.label().into(),
+        mapped: draft.tokens,
+        unmapped: draft.unmapped,
+        warnings: draft.warnings,
+    })
+}
+
+/// 把草稿写成 `kind=theme` 的标月主题包，落 `<base>/extensions/<id>/`。
+///
+/// - manifest：`id/name` 取自草稿，`kind=theme`，`contributes.theme` = 映射 token，
+///   `permissions=["theme:write"]`（theme 贡献的放行 scope），`source=user`。
+/// - 同名包先 `backup_extension_package_at`（备份失败即中止，不覆盖）。
+/// - 写 `manifest.json` + `SKILL.md`（主题包也带 SKILL 正文，满足包布局）+ sidecar。
+/// - 对比度机检复用 `enforce_contrast`：不达标前景回退默认 + 告警，不整包拒绝。
+pub fn import_competitor_theme_at(base: &Path, path: &Path) -> Result<ExtensionPackage, AppError> {
+    let draft = parse_competitor_theme(path)?;
+
+    let mut tokens = draft.tokens.clone();
+    let mut warnings = draft.warnings.clone();
+    warnings.extend(enforce_contrast(&mut tokens));
+
+    let manifest = ExtensionManifest {
+        id: draft.id.clone(),
+        name: draft.name.clone(),
+        version: "1.0.0".into(),
+        description: format!("由竞品主题导入：{}", draft.name),
+        source: "user".into(),
+        schema_version: 2,
+        kind: "theme".into(),
+        contributes: serde_json::json!({ "theme": tokens }),
+        permissions: vec!["theme:write".into()],
+        min_app_version: String::new(),
+        execution: None,
+        skills: Vec::new(),
+        commands: Vec::new(),
+        priority: 0,
+    };
+    validate_manifest(&manifest)?;
+
+    let dir = crate::extension_packages::extensions_dir_base(base).join(&draft.id);
+    if dir.exists() {
+        backup_extension_package_at(base, &draft.id)?;
+        std::fs::remove_dir_all(&dir).map_err(|e| AppError::Io {
+            context: format!("remove old package {}", dir.display()),
+            source: e,
+        })?;
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::Io {
+        context: format!("create {}", dir.display()),
+        source: e,
+    })?;
+
+    let manifest_json =
+        serde_json::to_string_pretty(&manifest).map_err(|e| AppError::Serialization {
+            context: "competitor theme manifest".into(),
+            source: e,
+        })?;
+    std::fs::write(dir.join(MANIFEST_FILE), manifest_json).map_err(|e| AppError::Io {
+        context: format!("write {}", dir.join(MANIFEST_FILE).display()),
+        source: e,
+    })?;
+    std::fs::write(
+        dir.join(SKILL_FILE),
+        format!("# {}\n\n由竞品主题导入的主题包。\n", draft.name),
+    )
+    .map_err(|e| AppError::Io {
+        context: format!("write {}", dir.join(SKILL_FILE).display()),
+        source: e,
+    })?;
+    write_verified_source(&dir, "user")?;
+
+    Ok(ExtensionPackage {
+        id: manifest.id,
+        name: manifest.name,
+        version: manifest.version,
+        description: manifest.description,
+        source: manifest.source,
+        verified_source: "user".into(),
+        execution: crate::extension_packages::derive_execution(&manifest.contributes).to_string(),
+        kind: manifest.kind,
+        permissions: manifest.permissions,
+        min_app_version: manifest.min_app_version,
+        contributes: manifest.contributes,
+        warnings,
+        enabled: true,
+        dir: Some(dir.to_string_lossy().into_owned()),
+        skill: String::new(),
+        priority: manifest.priority,
+    })
+}
 
 /// 解析产物：标月主题草稿（后续 task2 落盘为 `kind=theme` 包）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -660,6 +788,54 @@ fn parse_vscode(raw: &str, tokens: &mut BTreeMap<String, String>, unmapped: &mut
     }
 }
 
+// ── Tauri 命令（薄壳）─────────────────────────────────────────
+
+/// 预览竞品主题：只读解析，不落盘。路径由 `pick_competitor_theme_source` 产生。
+#[tauri::command]
+pub async fn preview_competitor_theme_cmd(
+    _app: tauri::AppHandle,
+    path: String,
+) -> Result<CompetitorThemePreview, AppError> {
+    tauri::async_runtime::spawn_blocking(move || preview_competitor_theme(Path::new(&path)))
+        .await
+        .map_err(|e| AppError::Io {
+            context: "preview competitor theme task join".into(),
+            source: std::io::Error::other(e.to_string()),
+        })?
+}
+
+/// 确认落盘：把竞品主题写成 `kind=theme` 的标月主题包。
+#[tauri::command]
+pub async fn import_competitor_theme(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<ExtensionPackage, AppError> {
+    let base = crate::config::config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        import_competitor_theme_at(&base, Path::new(&path))
+    })
+    .await
+    .map_err(|e| AppError::Io {
+        context: "import competitor theme task join".into(),
+        source: std::io::Error::other(e.to_string()),
+    })?
+}
+
+/// 前端只传种类，路径由 Rust 侧对话框产生（O5：前端不接触绝对路径）。
+#[tauri::command]
+pub async fn pick_competitor_theme_source(
+    app: tauri::AppHandle,
+) -> Result<Option<String>, AppError> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("竞品主题", &["css", "json"])
+        .blocking_pick_file();
+    Ok(picked
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
 // ── 测试 ─────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -955,5 +1131,148 @@ mod tests {
             "got {:?}",
             draft.tokens
         );
+    }
+
+    // ── task2：预览 / 落盘 ──────────────────────────────────────
+
+    fn obsidian_source(dir: &Path) -> std::path::PathBuf {
+        write_file(
+            dir,
+            "obsidian.theme.css",
+            ":root {\n  --background-primary: #1e1e1e;\n  --background-secondary: #2d2d2d;\n  --text-normal: #dcddde;\n  --text-muted: #999999;\n  --interactive-accent: #7f6df2;\n  --background-modifier-border: #3a3a3a;\n  --some-custom-var: #abcdef;\n}\n",
+        )
+    }
+
+    #[test]
+    fn preview_reports_mapped_unmapped_and_format_without_writing() {
+        let src = temp_dir("preview_src");
+        let path = obsidian_source(src.path());
+        let base = temp_dir("preview_base");
+
+        let preview = preview_competitor_theme(&path).unwrap();
+
+        assert_eq!(preview.id, "theme-obsidian-obsidian-theme");
+        assert_eq!(preview.format, "Obsidian");
+        assert_eq!(
+            preview.mapped.get("--app-bg").map(String::as_str),
+            Some("#1e1e1e")
+        );
+        assert_eq!(
+            preview.mapped.get("--app-accent").map(String::as_str),
+            Some("#7f6df2")
+        );
+        assert!(
+            preview
+                .unmapped
+                .iter()
+                .any(|u| u.contains("some-custom-var")),
+            "got {:?}",
+            preview.unmapped
+        );
+        assert!(!base.path().join("extensions").exists(), "预览不得落盘");
+    }
+
+    #[test]
+    fn import_writes_kind_theme_package_with_mapped_tokens() {
+        let src = temp_dir("import_src");
+        let path = obsidian_source(src.path());
+        let base = temp_dir("import_base");
+
+        let package = import_competitor_theme_at(base.path(), &path).unwrap();
+
+        assert_eq!(package.id, "theme-obsidian-obsidian-theme");
+        assert_eq!(package.kind, "theme");
+        assert_eq!(package.verified_source, "user");
+        let dir = base.path().join("extensions").join(&package.id);
+        let raw = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap();
+        let manifest: ExtensionManifest = serde_json::from_str(&raw).unwrap();
+        assert_eq!(manifest.kind, "theme");
+        let theme = manifest
+            .contributes
+            .get("theme")
+            .and_then(|v| v.as_object())
+            .expect("contributes.theme 应为对象");
+        assert_eq!(
+            theme.get("--app-bg").and_then(|v| v.as_str()),
+            Some("#1e1e1e")
+        );
+        assert_eq!(
+            theme.get("--app-accent").and_then(|v| v.as_str()),
+            Some("#7f6df2")
+        );
+        assert!(dir.join(SKILL_FILE).is_file());
+        assert_eq!(
+            std::fs::read_to_string(dir.join(".verified-source")).unwrap(),
+            "user"
+        );
+    }
+
+    #[test]
+    fn import_backs_up_existing_package_before_replace() {
+        let src = temp_dir("backup_src");
+        let path = obsidian_source(src.path());
+        let base = temp_dir("backup_base");
+        let id = "theme-obsidian-obsidian-theme";
+
+        let first = import_competitor_theme_at(base.path(), &path).unwrap();
+        assert!(base.path().join("extensions").join(id).is_dir());
+
+        let second = import_competitor_theme_at(base.path(), &path).unwrap();
+        assert_eq!(second.id, first.id);
+
+        let backups = base.path().join("snapshots").join("extensions");
+        let entries: Vec<_> = std::fs::read_dir(&backups)
+            .expect("备份目录应存在")
+            .flatten()
+            .collect();
+        assert_eq!(entries.len(), 1, "同名导入应恰好产生一份备份");
+        assert!(
+            entries[0].file_name().to_string_lossy().starts_with(id),
+            "备份名应以包 id 开头：{:?}",
+            entries[0].file_name()
+        );
+    }
+
+    #[test]
+    fn import_falls_back_low_contrast_foreground_with_warning() {
+        let src = temp_dir("contrast_src");
+        let path = write_file(
+            src.path(),
+            "obsidian.theme.css",
+            ":root {\n  --background-primary: #ffffff;\n  --text-muted: #c8c8c8;\n  --interactive-accent: #7f6df2;\n}\n",
+        );
+        let base = temp_dir("contrast_base");
+
+        let package = import_competitor_theme_at(base.path(), &path).unwrap();
+
+        assert!(
+            package
+                .warnings
+                .iter()
+                .any(|w| w.contains("对比度") && w.contains("--app-text-2")),
+            "got {:?}",
+            package.warnings
+        );
+        let dir = base.path().join("extensions").join(&package.id);
+        let raw = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap();
+        let manifest: ExtensionManifest = serde_json::from_str(&raw).unwrap();
+        let theme = manifest.contributes.get("theme").unwrap();
+        assert_eq!(
+            theme.get("--app-text-2").and_then(|v| v.as_str()),
+            Some("#55595f"),
+            "不达标前景应回退默认值"
+        );
+    }
+
+    #[test]
+    fn cancel_writes_nothing() {
+        let src = temp_dir("cancel_src");
+        let path = obsidian_source(src.path());
+        let base = temp_dir("cancel_base");
+
+        let _ = preview_competitor_theme(&path).unwrap();
+
+        assert!(!base.path().join("extensions").exists());
+        assert!(!base.path().join("snapshots").exists());
     }
 }
