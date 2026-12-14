@@ -831,4 +831,113 @@ describe("SettingsView", () => {
       );
     });
   });
+
+  it("外观区：导入竞品主题先预览 diff，取消不调 import，确认才调 import_and_activate", async () => {
+    const events: string[] = [];
+    const handler = (e: Event) => events.push(e.type);
+    window.addEventListener("config-changed", handler);
+    window.addEventListener("surfaces-changed", handler);
+    window.addEventListener("extensions-changed", handler);
+    const preview = {
+      id: "theme-obsidian-obsidian-theme",
+      name: "obsidian-theme",
+      format: "Obsidian",
+      mapped: { "--app-bg": "#1e1e1e", "--app-accent": "#7f6df2" },
+      unmapped: ["--some-custom-var"],
+      warnings: [],
+    };
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages") {
+        return [
+          {
+            ...DEMO_PACKAGE,
+            id: "builtin-theme",
+            name: "内置主题",
+            kind: "theme",
+            verifiedSource: "builtin",
+          },
+        ];
+      }
+      if (cmd === "load_config") return { activeThemeId: null };
+      if (cmd === "pick_competitor_theme_source")
+        return "/tmp/obsidian.theme.css";
+      if (cmd === "preview_competitor_theme_cmd") return preview;
+      if (cmd === "import_competitor_theme_and_activate") {
+        return {
+          package: {
+            ...DEMO_PACKAGE,
+            id: preview.id,
+            name: preview.name,
+            kind: "theme",
+            verifiedSource: "user",
+          },
+          tokens: preview.mapped,
+          warnings: [],
+        };
+      }
+      return null;
+    });
+
+    try {
+      render(<SettingsView onClose={() => {}} />);
+
+      fireEvent.click(screen.getByTestId("competitor-import-pick-obsidian"));
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith(
+          "pick_competitor_theme_source",
+          { kind: "obsidian" },
+        );
+      });
+
+      const card = await screen.findByTestId("competitor-import-preview");
+      expect(card.textContent).toContain("obsidian-theme");
+      expect(card.textContent).toContain("theme-obsidian-obsidian-theme");
+      expect(
+        screen.getByTestId("competitor-import-mapped").textContent,
+      ).toContain("--app-bg");
+      expect(
+        screen.getByTestId("competitor-import-mapped").textContent,
+      ).toContain("#1e1e1e");
+      expect(
+        screen.getByTestId("competitor-import-unmapped").textContent,
+      ).toContain("--some-custom-var");
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "import_competitor_theme_and_activate",
+        expect.anything(),
+      );
+
+      fireEvent.click(screen.getByTestId("competitor-import-cancel"));
+      expect(screen.queryByTestId("competitor-import-preview")).toBeNull();
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "import_competitor_theme_and_activate",
+        expect.anything(),
+      );
+
+      fireEvent.click(screen.getByTestId("competitor-import-pick-obsidian"));
+      await screen.findByTestId("competitor-import-preview");
+      fireEvent.click(screen.getByTestId("competitor-import-confirm"));
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith(
+          "import_competitor_theme_and_activate",
+          { path: "/tmp/obsidian.theme.css" },
+        );
+      });
+      await vi.waitFor(() => {
+        expect(screen.getByTestId("theme-pack-notice").textContent).toContain(
+          "已导入并激活",
+        );
+      });
+      for (const type of [
+        "config-changed",
+        "surfaces-changed",
+        "extensions-changed",
+      ]) {
+        expect(events).toContain(type);
+      }
+    } finally {
+      window.removeEventListener("config-changed", handler);
+      window.removeEventListener("surfaces-changed", handler);
+      window.removeEventListener("extensions-changed", handler);
+    }
+  });
 });
