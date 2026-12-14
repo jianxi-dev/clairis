@@ -188,7 +188,7 @@ test("#2446 清除后键入新名再清除，宽度仍保持轨道宽不缩窄",
 
 test("#2446 新增字段：清除后宽度不缩窄", async ({ page }) => {
   const a = panel(page);
-  await a.locator('[data-testid="dpb-more"]').click();
+  await a.locator('[data-testid="dpb-more"]').hover();
   await page.locator('[data-testid="dpb-menu-add-field"]').click();
   await page
     .locator('[data-testid="dpb-palette-item"][data-type="text"]')

@@ -100,7 +100,7 @@ test("胶囊二级面板在按钮下方且水平中心 = 按钮中心", async ({
   const capsule = page.locator('[data-testid="selection-capsule"]');
   await expect(capsule).toBeVisible({ timeout: 3000 });
   const btn = capsule.locator('.capsule-btn[data-action="align"]');
-  await btn.click();
+  await btn.hover();
   const panel = page.locator('[data-testid="capsule-align-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
   await page.waitForFunction(() => {
@@ -200,7 +200,7 @@ test("三角在图标右缘、中线对齐图标中线；开合切换 ▼/▲", 
   expect(parseFloat(closed.borderBottom)).toBeGreaterThan(0);
   expect(parseFloat(closed.borderTop)).toBe(0);
 
-  await btn.click();
+  await btn.hover();
   const panel = page.locator('[data-testid="capsule-align-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
   await page.waitForFunction(() => {
@@ -279,7 +279,7 @@ test("近底部触发时面板翻到按钮上方，三角仍在图标", async ({
   const capsule = page.locator('[data-testid="selection-capsule"]');
   await expect(capsule).toBeVisible({ timeout: 3000 });
   const btn = capsule.locator('.capsule-btn[data-action="align"]');
-  await btn.click();
+  await btn.hover();
   const panel = page.locator('[data-testid="capsule-align-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
   await page.waitForFunction(() => {

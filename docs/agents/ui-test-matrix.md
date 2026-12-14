@@ -98,17 +98,19 @@
 
 | 状态 | 期望 | 覆盖 | 票 |
 |---|---|---|---|
-| 悬停触发器 | 面板出现 | ✅ `status-bar-visibility.spec.ts` | — |
-| 跨间隙（停顿 ≥200ms） | 面板保持可见 | ✅ `status-bar-visibility.spec.ts` | — |
-| 面板内停留 ≥500ms | 面板保持可见 | ✅ `status-bar-visibility.spec.ts` | — |
+| 悬停触发器（dwell 90ms） | 面板出现；飞过（<90ms）不开 | ✅ `status-bar-visibility.spec.ts` / `doc-property-feedback-r3.spec.ts` / `capsuleToolbarSubmenu2380.test.ts` | — |
+| 跨间隙（停顿 ≥200ms） | 面板保持可见 | ✅ `status-bar-visibility.spec.ts` / `doc-property-feedback-r3.spec.ts`（缓慢横越） | — |
+| 面板内停留 ≥500ms | 面板保持可见 | ✅ `status-bar-visibility.spec.ts` / `doc-property-feedback-r3.spec.ts` | — |
 | 面板内点选 | 设定并关闭 | ✅ `status-bar-visibility.spec.ts` | — |
-| 外部点击 | 关闭、无残留节点 | ✅ `status-bar-visibility.spec.ts` | — |
-| `Esc` | 关闭、无残留节点 | ✅ `status-bar-visibility.spec.ts` | — |
-| 滚动 / 尺寸变化 | 关闭 | 🟡 代码已接监听；e2e 未构造滚动容器，人工验证一次 | 1.1 |
+| 外部点击 | 关闭、无残留节点 | ✅ `status-bar-visibility.spec.ts` / `doc-property-feedback-r3.spec.ts`（三条关闭路径） | — |
+| `Esc` | 关闭、无残留节点 | ✅ `status-bar-visibility.spec.ts` / `doc-property-feedback-r3.spec.ts` | — |
+| 滚动 / 尺寸变化 | 关闭 | ✅ `doc-property-feedback-r3.spec.ts`（滚动路径）；resize 代码已接监听 | — |
 | 父级卸载（隐藏态状态栏） | 面板不随父级消失 | ✅ `status-bar-visibility.spec.ts` | — |
 | 卸载清理 | 定时器与监听器清除 | 🟡 无 e2e；靠 `useEffect` 返回清理函数，人工复核 | 1.1 |
-| 可访问性 | `aria-haspopup` / `aria-expanded` / `role="menu"` / `menuitemradio` + `aria-checked` | ✅ `status-bar-visibility.spec.ts` | — |
-| 点击语义 | 单击触发器按固定次序循环，面板保持并高亮新项 | ✅ `status-bar-visibility.spec.ts` | — |
+| 可访问性 | `aria-haspopup` / `aria-expanded` / `role="menu"` / `menuitemradio` + `aria-checked` | ✅ `status-bar-visibility.spec.ts` / `capsuleToolbarSubmenu2380.test.ts` / `doc-property-feedback-r3.spec.ts` | — |
+| 点击语义 | 单击触发器作回退 toggle，面板保持 | ✅ `capsuleToolbarSubmenu2380.test.ts` / `status-bar-visibility.spec.ts` | — |
+| 胶囊面板（颜色 / 对齐 / 下划线 / AI / 转换） | dwell 打开、并集宽限关闭、桥接无死区 | ✅ `capsuleToolbarSubmenu2380.test.ts` / `submenu-centering.spec.ts` / `toolbar-care-scale.spec.ts` | — |
+| 文档属性「更多 / 从模版复制」 | dwell 打开、兄弟行 retarget、二级 `avoid` 不重叠 | ✅ `doc-property-feedback-r3.spec.ts` / `doc-property-more-menu.spec.ts` | — |
 
 ## 怎么用
 

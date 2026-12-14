@@ -3181,15 +3181,8 @@ function MoreMenu({
   const { pos: menuPos, ref: menuRef } = useAnchoredPosition(
     open ? anchor : null,
   );
-  /**
-   * 指针离开「触发钮 ∪ 菜单面板」并集后的宽限关闭计时。
-   * 触发钮与面板之间有一段间隙，指针从触发钮移进面板会先离开触发钮——立即
-   * 关闭会让面板在指针到达前消失；留 120ms 宽限，进入面板即取消（#2553）。
-   * 菜单只由点击打开（第五轮 click-to-open 契约）；兄弟行 hover 复用同一计时，
-   * 移到普通行 = 离开本菜单，宽限后关闭；移到带二级的行时该行自身 openSub 会
-   * 取消计时，故不误关。
-   */
   const closeTimer = useRef<number | null>(null);
+  const openTimer = useRef<number | null>(null);
   const cancelClose = useCallback(() => {
     if (closeTimer.current !== null) {
       window.clearTimeout(closeTimer.current);
@@ -3203,11 +3196,15 @@ function MoreMenu({
       setOpen(false);
     }, 120);
   }, [cancelClose]);
+  const cancelOpen = useCallback(() => {
+    if (openTimer.current !== null) {
+      window.clearTimeout(openTimer.current);
+      openTimer.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    // 外部点击关闭用 click 而非 mousedown：mousedown 阶段菜单项的 click 还没派发，
-    // 此时卸载 portal 会让「点菜单项」丢失（子菜单项尤甚）。click 阶段菜单项已处理完。
     const onOutside = (e: MouseEvent) => {
       const t = e.target as Node;
       if (btnRef.current?.contains(t)) return;
@@ -3220,18 +3217,35 @@ function MoreMenu({
         setOpen(false);
       }
     };
+    const onResize = () => setOpen(false);
+    const onScroll = (e: Event) => {
+      const t = e.target as Node;
+      if (t && menuRef.current?.contains(t)) return;
+      setOpen(false);
+    };
     document.addEventListener("click", onOutside);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("click", onOutside);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open, menuRef]);
 
-  useEffect(() => cancelClose, [cancelClose]);
+  useEffect(
+    () => () => {
+      cancelClose();
+      cancelOpen();
+    },
+    [cancelClose, cancelOpen],
+  );
 
   const openMenu = () => {
     cancelClose();
+    cancelOpen();
     const r = btnRef.current?.getBoundingClientRect();
     if (r) {
       setAnchor({
@@ -3253,6 +3267,30 @@ function MoreMenu({
         aria-label="更多"
         aria-haspopup="menu"
         aria-expanded={open}
+        onPointerEnter={() => {
+          if (open) {
+            cancelClose();
+            return;
+          }
+          cancelOpen();
+          openTimer.current = window.setTimeout(() => {
+            openTimer.current = null;
+            openMenu();
+          }, 90);
+        }}
+        onPointerLeave={(e) => {
+          const to = e.relatedTarget as Node | null;
+          if (to && btnRef.current?.contains(to)) return;
+          cancelOpen();
+          if (!open) return;
+          if (to && menuRef.current?.contains(to)) return;
+          scheduleClose();
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          e.preventDefault();
+          openMenu();
+        }}
         onClick={openMenu}
       >
         <Icon name="more" size={14} />
@@ -3269,6 +3307,22 @@ function MoreMenu({
             style={{ left: (menuPos ?? anchor).x, top: (menuPos ?? anchor).y }}
             onPointerEnter={cancelClose}
             onPointerLeave={scheduleClose}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              e.preventDefault();
+              const rows = Array.from(
+                menuRef.current?.querySelectorAll<HTMLElement>(
+                  '[role="menuitem"]',
+                ) ?? [],
+              );
+              if (rows.length === 0) return;
+              const i = rows.indexOf(document.activeElement as HTMLElement);
+              const next =
+                e.key === "ArrowDown"
+                  ? (i + 1) % rows.length
+                  : (i - 1 + rows.length) % rows.length;
+              rows[next]?.focus();
+            }}
           >
             <button
               type="button"
@@ -3357,11 +3411,8 @@ function TemplateSubmenu({
     open ? anchor : null,
     { avoid: () => parentMenuRef.current },
   );
-  /**
-   * 二级面板的宽限关闭：指针从父项移进二级面板要跨过间隙，立即关闭会让
-   * 二级在指针到达前消失。与父菜单共用一套 120ms 宽限语义（#2553）。
-   */
   const closeTimer = useRef<number | null>(null);
+  const openTimer = useRef<number | null>(null);
   const cancelClose = useCallback(() => {
     if (closeTimer.current !== null) {
       window.clearTimeout(closeTimer.current);
@@ -3375,6 +3426,12 @@ function TemplateSubmenu({
       setOpen(false);
     }, 120);
   }, [cancelClose]);
+  const cancelOpen = useCallback(() => {
+    if (openTimer.current !== null) {
+      window.clearTimeout(openTimer.current);
+      openTimer.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -3391,18 +3448,35 @@ function TemplateSubmenu({
         onClose();
       }
     };
+    const onResize = () => setOpen(false);
+    const onScroll = (e: Event) => {
+      const t = e.target as Node;
+      if (t && menuRef.current?.contains(t)) return;
+      setOpen(false);
+    };
     document.addEventListener("click", onOutside);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("click", onOutside);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open, menuRef, onClose]);
 
-  useEffect(() => cancelClose, [cancelClose]);
+  useEffect(
+    () => () => {
+      cancelClose();
+      cancelOpen();
+    },
+    [cancelClose, cancelOpen],
+  );
 
   const openSub = () => {
     cancelClose();
+    cancelOpen();
     const r = btnRef.current?.getBoundingClientRect();
     if (r) {
       setAnchor({
@@ -3423,6 +3497,25 @@ function TemplateSubmenu({
         data-testid="dpb-menu-from-template"
         aria-haspopup="menu"
         aria-expanded={open}
+        onPointerEnter={() => {
+          if (open) {
+            cancelClose();
+            return;
+          }
+          cancelOpen();
+          openTimer.current = window.setTimeout(() => {
+            openTimer.current = null;
+            openSub();
+          }, 90);
+        }}
+        onPointerLeave={(e) => {
+          const to = e.relatedTarget as Node | null;
+          if (to && btnRef.current?.contains(to)) return;
+          cancelOpen();
+          if (!open) return;
+          if (to && menuRef.current?.contains(to)) return;
+          scheduleClose();
+        }}
         onClick={openSub}
       >
         <span className="dpb-menu-ico">

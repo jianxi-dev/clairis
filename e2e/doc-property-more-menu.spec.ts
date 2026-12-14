@@ -68,12 +68,12 @@ test.beforeEach(async ({ page }) => {
   await setMode(page, "edit");
 });
 
-test("「…」点击展开二级菜单，四项顺序固定", async ({ page }) => {
+test("「…」悬停展开二级菜单，四项顺序固定", async ({ page }) => {
   const more = panel(page).locator('[data-testid="dpb-more"]');
   await expect(more).toBeVisible();
   await expect(page.locator('[data-testid="dpb-more-menu"]')).toHaveCount(0);
 
-  await more.click();
+  await more.hover();
   const menu = page.locator('[data-testid="dpb-more-menu"]');
   await expect(menu).toBeVisible();
 
@@ -120,7 +120,7 @@ test("菜单「全选」选中 title 与全部字段，重复点击仍全选（�
   const b = panel(page);
   await expect(b.locator('[data-testid="dpb-select-all"]')).toHaveCount(0);
 
-  await b.locator('[data-testid="dpb-more"]').click();
+  await b.locator('[data-testid="dpb-more"]').hover();
   await page.locator('[data-testid="dpb-menu-select-all"]').click();
 
   await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
@@ -130,7 +130,7 @@ test("菜单「全选」选中 title 与全部字段，重复点击仍全选（�
     "已选 3 项",
   );
 
-  await b.locator('[data-testid="dpb-more"]').click();
+  await b.locator('[data-testid="dpb-more"]').hover();
   await page.locator('[data-testid="dpb-menu-select-all"]').click();
   await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
   await expect(b.locator('[data-key="note"].dpb-row-selected')).toHaveCount(1);
@@ -140,7 +140,7 @@ test("菜单「全选」选中 title 与全部字段，重复点击仍全选（�
 });
 
 test("菜单项「添加字段」打开字段选择区", async ({ page }) => {
-  await panel(page).locator('[data-testid="dpb-more"]').click();
+  await panel(page).locator('[data-testid="dpb-more"]').hover();
   await page.locator('[data-testid="dpb-menu-add-field"]').click();
 
   await expect(
@@ -149,9 +149,9 @@ test("菜单项「添加字段」打开字段选择区", async ({ page }) => {
   await expect(page.locator('[data-testid="dpb-more-menu"]')).toHaveCount(0);
 });
 
-test("点击「从模版复制」展开模板子菜单，点击后套用", async ({ page }) => {
-  await panel(page).locator('[data-testid="dpb-more"]').click();
-  await page.locator('[data-testid="dpb-menu-from-template"]').click();
+test("悬停「从模版复制」展开模板子菜单，点击后套用", async ({ page }) => {
+  await panel(page).locator('[data-testid="dpb-more"]').hover();
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
 
   const submenu = page.locator('[data-testid="dpb-template-menu"]');
   await expect(submenu).toBeVisible();
@@ -180,7 +180,7 @@ test("「从文件复制」把所选文件属性合并进当前文档", async ({
     `---\ntitle: 当前文档\nnote: 新备注\nauthor: 张三\n---\n\n# 正文\n`,
   );
 
-  await panel(page).locator('[data-testid="dpb-more"]').click();
+  await panel(page).locator('[data-testid="dpb-more"]').hover();
   await page.locator('[data-testid="dpb-menu-copy-from-file"]').click();
 
   const content = await docContent(page);
@@ -190,7 +190,7 @@ test("「从文件复制」把所选文件属性合并进当前文档", async ({
 });
 
 test("外部点击关闭菜单", async ({ page }) => {
-  await panel(page).locator('[data-testid="dpb-more"]').click();
+  await panel(page).locator('[data-testid="dpb-more"]').hover();
   await expect(page.locator('[data-testid="dpb-more-menu"]')).toBeVisible();
 
   await page.mouse.click(4, 4);

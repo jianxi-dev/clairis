@@ -363,6 +363,23 @@ function createCalloutBar(
 
   let popup: HTMLElement | null = null;
   let openedAt = 0;
+  let hoverOpenTimer = 0;
+  let closeTimer = 0;
+  const clearHoverOpen = (): void => {
+    window.clearTimeout(hoverOpenTimer);
+    hoverOpenTimer = 0;
+  };
+  const clearClose = (): void => {
+    window.clearTimeout(closeTimer);
+    closeTimer = 0;
+  };
+  const scheduleClose = (): void => {
+    clearClose();
+    closeTimer = window.setTimeout(() => {
+      closeTimer = 0;
+      closePopup();
+    }, 120);
+  };
   const onPopupOutsideDown = (e: PointerEvent): void => {
     if (!popup) return;
     const t = e.target;
@@ -374,11 +391,16 @@ function createCalloutBar(
     if (e.key === "Escape") closePopup();
   };
   const closePopup = (): void => {
+    clearHoverOpen();
+    clearClose();
     popup?.remove();
     popup = null;
+    colorButton.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", onPopupOutsideDown, true);
     document.removeEventListener("keydown", onPopupKey, true);
+    window.removeEventListener("resize", onPopupResize);
   };
+  const onPopupResize = (): void => closePopup();
 
   const colorButton = document.createElement("button");
   colorButton.type = "button";
@@ -439,12 +461,25 @@ function createCalloutBar(
       Math.min(preferredLeft, window.innerWidth - width - 8),
     )}px`;
     wrap.style.top = `${btnRect.bottom + 6}px`;
+    wrap.setAttribute("role", "menu");
+    wrap.setAttribute("aria-label", "颜色");
+    wrap.addEventListener("pointerenter", clearClose);
+    wrap.addEventListener("pointerleave", (e) => {
+      const to = e.relatedTarget;
+      if (to instanceof Node && wrap.contains(to)) return;
+      if (to instanceof Node && colorButton.contains(to)) return;
+      scheduleClose();
+    });
     popup = wrap;
     openedAt = Date.now();
+    colorButton.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", onPopupOutsideDown, true);
     document.addEventListener("keydown", onPopupKey, true);
+    window.addEventListener("resize", onPopupResize);
   };
 
+  colorButton.setAttribute("aria-haspopup", "menu");
+  colorButton.setAttribute("aria-expanded", "false");
   colorButton.addEventListener("mousedown", (event) => {
     // 保持正文焦点：点击工具条不应让卡片内编辑器 blur 触发 flush 重建，
     // 否则这次 click 会落在被销毁的按钮上（#1437）。
@@ -454,6 +489,7 @@ function createCalloutBar(
   colorButton.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    clearHoverOpen();
     if (!popup) {
       openColorPopup();
       return;
@@ -462,10 +498,27 @@ function createCalloutBar(
     closePopup();
   });
   colorButton.addEventListener("pointerenter", () => {
-    if (!popup) openColorPopup();
+    if (popup) {
+      clearClose();
+      return;
+    }
+    clearHoverOpen();
+    hoverOpenTimer = window.setTimeout(() => {
+      hoverOpenTimer = 0;
+      if (!popup) openColorPopup();
+    }, 90);
+  });
+  colorButton.addEventListener("pointerleave", (e) => {
+    const to = e.relatedTarget;
+    if (to instanceof Node && colorButton.contains(to)) return;
+    clearHoverOpen();
+    if (!popup) return;
+    if (to instanceof Node && popup.contains(to)) return;
+    scheduleClose();
   });
 
   const destroy = (): void => {
+    closePopup();
     document.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("scroll", onScroll, true);
     element.remove();

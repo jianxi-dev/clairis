@@ -88,6 +88,14 @@ let activePanelCloser: (() => void) | null = null;
 /** 面板类型：决定点击按钮时打开哪一块浮层。 */
 type PanelKind = "color" | "align" | "underline" | "ai" | "convert";
 
+const PANEL_LABELS: Record<PanelKind, string> = {
+  color: "颜色",
+  align: "对齐",
+  underline: "下划线",
+  ai: "AI",
+  convert: "转换",
+};
+
 function node<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className: string,
@@ -199,8 +207,48 @@ export function createCapsuleToolbar(
     btn: HTMLButtonElement;
   } | null = null;
 
+  /**
+   * 悬停生命周期（`docs/design/approved/popup-lifecycle/spec.md` R1–R6）。
+   *
+   * - HOVER_OPEN_MS：指针在带面板按钮上停留这么久才开（dwell-open，不是飞过即开）。
+   * - CLOSE_GRACE_MS：离开「触发钮 ∪ 面板」并集后的宽限；进入任一侧即取消。
+   * - 点击仍作回退（同一按钮再点关闭，另一按钮切换），但点击不执行主操作——
+   *   带面板的按钮主操作就是开面板，悬停已经开了，点击只作 toggle。
+   */
+  const HOVER_OPEN_MS = 90;
+  const CLOSE_GRACE_MS = 120;
+
+  let openTimer = 0;
+  let closeTimer = 0;
+
+  const clearOpenTimer = () => {
+    window.clearTimeout(openTimer);
+    openTimer = 0;
+  };
+  const clearCloseTimer = () => {
+    window.clearTimeout(closeTimer);
+    closeTimer = 0;
+  };
+
+  /** R1：进入面板（或桥接区）即取消已排期的关闭。 */
+  const cancelClose = () => {
+    clearCloseTimer();
+  };
+
+  /** R1：离开触发∪面板并集后才重新排期关闭。 */
+  const scheduleClose = () => {
+    clearCloseTimer();
+    closeTimer = window.setTimeout(() => {
+      closeTimer = 0;
+      closePanel();
+    }, CLOSE_GRACE_MS);
+  };
+
   const closePanel = () => {
+    clearOpenTimer();
+    clearCloseTimer();
     openPanel?.btn.classList.remove("is-panel-open");
+    openPanel?.btn.setAttribute("aria-expanded", "false");
     openPanel?.el.remove();
     openPanel = null;
     root.classList.remove("is-palette");
@@ -248,11 +296,53 @@ export function createCapsuleToolbar(
     caret.style.top = `${top}px`;
   };
 
+  const attachPanelLifecycle = (
+    panel: HTMLElement,
+    label: string,
+    items: () => HTMLElement[],
+  ): void => {
+    panel.setAttribute("role", "menu");
+    panel.setAttribute("aria-label", label);
+    panel.addEventListener("pointerenter", cancelClose);
+    panel.addEventListener("pointerleave", (e) => {
+      const to = e.relatedTarget;
+      if (to instanceof Node && panel.contains(to)) return;
+      if (openPanel && to instanceof Node && openPanel.btn.contains(to)) return;
+      scheduleClose();
+    });
+    panel.addEventListener("keydown", (e) => {
+      const list = items();
+      if (list.length === 0) return;
+      const current = list.indexOf(document.activeElement as HTMLElement);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        const next =
+          e.key === "ArrowDown"
+            ? (current + 1) % list.length
+            : (current - 1 + list.length) % list.length;
+        list[next]?.focus();
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closePanel();
+        openPanel?.btn.focus();
+        return;
+      }
+      if (e.key === "Tab") {
+        closePanel();
+      }
+    });
+  };
+
   const openPanelOf = (
     kind: PanelKind,
     build: () => HTMLElement,
     btn: HTMLButtonElement,
   ) => {
+    clearOpenTimer();
     if (openPanel?.kind === kind) {
       closePanel();
       return;
@@ -262,11 +352,19 @@ export function createCapsuleToolbar(
       activePanelCloser();
     }
     const panel = build();
+    attachPanelLifecycle(panel, PANEL_LABELS[kind], () =>
+      Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          ".capsule-panel-option, .capsule-swatch, .capsule-panel-sample",
+        ),
+      ),
+    );
     root.appendChild(panel);
     openPanel = { kind, el: panel, btn };
     activePanelCloser = closePanel;
     root.classList.add("is-palette");
     btn.classList.add("is-panel-open");
+    btn.setAttribute("aria-expanded", "true");
     requestAnimationFrame(() => {
       if (openPanel?.el === panel) {
         placePanel(panel, btn);
@@ -292,15 +390,71 @@ export function createCapsuleToolbar(
     btn.title = item.label;
     btn.setAttribute("aria-label", item.label);
     if (item.active) btn.classList.add("is-active");
-    const hasPanel = openFnFor(item.id) !== null;
-    if (hasPanel) btn.classList.add("has-panel");
+    const open = openFnFor(item.id);
+    const hasPanel = open !== null;
+    if (hasPanel) {
+      btn.classList.add("has-panel");
+      btn.setAttribute("aria-haspopup", "menu");
+      btn.setAttribute("aria-expanded", "false");
+    }
     btn.appendChild(iconElOf(item));
     if (hasPanel) btn.appendChild(caretEl());
     btn.addEventListener("pointerdown", (e) => e.preventDefault());
+    if (!hasPanel) {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        item.run();
+      });
+      btn.addEventListener("pointerenter", () => {
+        if (openPanel) closePanel();
+      });
+      return btn;
+    }
+    btn.addEventListener("pointerenter", () => {
+      if (openPanel?.btn === btn) return;
+      clearOpenTimer();
+      clearCloseTimer();
+      openTimer = window.setTimeout(() => {
+        openTimer = 0;
+        if (openPanel?.btn === btn) return;
+        closePanel();
+        open!();
+      }, HOVER_OPEN_MS);
+    });
+    btn.addEventListener("pointerleave", (e) => {
+      const to = e.relatedTarget;
+      if (to instanceof Node && btn.contains(to)) return;
+      clearOpenTimer();
+      if (openPanel?.btn !== btn) return;
+      if (to instanceof Node && openPanel.el.contains(to)) return;
+      scheduleClose();
+    });
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      clearOpenTimer();
+      clearCloseTimer();
+      closePanel();
+      open!();
+      requestAnimationFrame(() => {
+        const first = openPanel?.el.querySelector<HTMLElement>(
+          ".capsule-panel-option, .capsule-swatch, .capsule-panel-sample",
+        );
+        first?.focus();
+      });
+    });
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      item.run();
+      clearOpenTimer();
+      if (openPanel?.btn === btn) {
+        closePanel();
+        return;
+      }
+      clearCloseTimer();
+      closePanel();
+      open!();
     });
     return btn;
   };
@@ -391,7 +545,10 @@ export function createCapsuleToolbar(
           text.textContent = option.label;
           btn.appendChild(text);
           btn.dataset.testid = `capsule-align-${option.value}`;
-          if (align.current === option.value) btn.classList.add("is-active");
+          btn.setAttribute("role", "menuitemradio");
+          const checked = align.current === option.value;
+          btn.setAttribute("aria-checked", checked ? "true" : "false");
+          if (checked) btn.classList.add("is-active");
           btn.addEventListener("pointerdown", (e) => e.preventDefault());
           btn.addEventListener("click", (e) => {
             e.preventDefault();
@@ -422,16 +579,14 @@ export function createCapsuleToolbar(
         const repaint = () => {
           const state = readCurrent();
           for (const dot of swatches) {
-            dot.classList.toggle(
-              "is-active",
-              (dot.dataset.swatch ?? "") === (state.color ?? ""),
-            );
+            const on = (dot.dataset.swatch ?? "") === (state.color ?? "");
+            dot.classList.toggle("is-active", on);
+            dot.setAttribute("aria-checked", on ? "true" : "false");
           }
           for (const sample of samples) {
-            sample.el.classList.toggle(
-              "is-active",
-              sample.value === state.style,
-            );
+            const on = sample.value === state.style;
+            sample.el.classList.toggle("is-active", on);
+            sample.el.setAttribute("aria-checked", on ? "true" : "false");
             // 样例线取色：原生线走 text-decoration-color（border-top-color 跟随
             // currentColor），自绘/波浪线走 --u-color。两者都写在按钮上，
             // 线元素继承。
@@ -452,6 +607,8 @@ export function createCapsuleToolbar(
           dot.title = color.label;
           dot.dataset.swatch = color.swatch;
           dot.setAttribute("aria-label", `下划线${color.label}`);
+          dot.setAttribute("role", "menuitemradio");
+          dot.setAttribute("aria-checked", "false");
           if (color.swatch) dot.style.background = color.swatch;
           else dot.classList.add("is-default");
           dot.addEventListener("pointerdown", (e) => e.preventDefault());
@@ -480,6 +637,8 @@ export function createCapsuleToolbar(
             sample.type = "button";
             sample.title = style.label;
             sample.setAttribute("aria-label", `下划线${style.label}`);
+            sample.setAttribute("role", "menuitemradio");
+            sample.setAttribute("aria-checked", "false");
             // 样例只画一条固定宽度的线（无文字），线型都落在这条线上。
             const line = node("span", "capsule-panel-sample-line");
             if (isCustomUnderlineStyle(style.value)) {
@@ -542,6 +701,7 @@ export function createCapsuleToolbar(
           text.textContent = option.label;
           btn.appendChild(text);
           btn.dataset.testid = `capsule-ai-${option.id}`;
+          btn.setAttribute("role", "menuitem");
           btn.addEventListener("pointerdown", (e) => e.preventDefault());
           btn.addEventListener("click", (e) => {
             e.preventDefault();
@@ -573,6 +733,7 @@ export function createCapsuleToolbar(
           text.textContent = option.label;
           btn.appendChild(text);
           btn.dataset.testid = `capsule-convert-${option.id}`;
+          btn.setAttribute("role", "menuitem");
           btn.addEventListener("pointerdown", (e) => e.preventDefault());
           btn.addEventListener("click", (e) => {
             e.preventDefault();
@@ -631,16 +792,12 @@ export function createCapsuleToolbar(
     close();
   };
 
+  const onResize = () => close();
   document.addEventListener("pointerdown", onOutside, true);
   document.addEventListener("keydown", onKey, true);
   window.addEventListener("scroll", onScroll, true);
+  window.addEventListener("resize", onResize);
 
-  /**
-   * click-to-open 契约（第五轮）：面板只由点击打开 / 切换，hover 仅高亮。
-   * 面板一旦打开即保持，直到外部 pointerdown / Esc / 选中某项才关——
-   * 指针移出工具条+面板并集不再自动关闭（2026-12-08 用户推翻原「离开即关」）。
-   * 点击按钮仍作回退（按钮 run 里 `openPanelOf` 同面板再点关闭）。
-   */
   function openFnFor(id: string): (() => void) | null {
     if (id === "capsule-font" || id === "capsule-bg") return paintPalette;
     if (id === "align") return align ? paintAlignPanel : null;
@@ -658,9 +815,12 @@ export function createCapsuleToolbar(
   }
 
   function cleanup(): void {
+    clearOpenTimer();
+    clearCloseTimer();
     document.removeEventListener("pointerdown", onOutside, true);
     document.removeEventListener("keydown", onKey, true);
     window.removeEventListener("scroll", onScroll, true);
+    window.removeEventListener("resize", onResize);
   }
 
   const place = (x: number, y: number) => {
