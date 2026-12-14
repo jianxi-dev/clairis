@@ -321,10 +321,10 @@ async function setVariant(page: Page, variant: "A" | "B"): Promise<void> {
 }
 
 async function revealFixedHostPanel(page: Page): Promise<void> {
-  const zone = page.locator('[data-testid="dpb-reveal-zone"]');
-  if ((await zone.count()) > 0) {
-    const box = (await zone.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // 第七轮：无 frontmatter 文档默认折叠，点倒三角展开面板。
+  const tri = page.locator(".dpb-panel [data-testid='dpb-fold-triangle']");
+  if ((await tri.count()) > 0) {
+    await tri.first().click();
     await page.waitForTimeout(200);
   }
 }

@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useStore } from "../stores/index";
+import { useDocPropertyPanelStore } from "../stores/docPropertyPanel";
+import { useEditorStore } from "../stores/editorStore";
 import { parseFrontmatter } from "../lib/frontmatter";
 
 describe("multi-tab store", () => {
@@ -364,5 +366,40 @@ describe("新建默认与标题联动（P-7）", () => {
     useStore.getState().setTabTitle(id, "新页签名");
     expect(useStore.getState().tabs[id].title).toBe("新页签名");
     expect(useStore.getState().tabs[id].content).toBe(before);
+  });
+});
+
+describe("新建文档属性面板默认显隐（#2617 / 第七轮回滚）", () => {
+  beforeEach(() => {
+    useStore.getState().reset();
+    useDocPropertyPanelStore.setState({
+      hidden: false,
+      collapsed: false,
+      fullyHidden: false,
+    });
+    useEditorStore.getState().setConfig({
+      propertyBar: {
+        displayStyle: "list",
+        displayDefault: { preview: "show", edit: "show" },
+        newDocVisible: false,
+      },
+    });
+  });
+
+  it("newDocVisible=false：新建后面板隐藏", () => {
+    useStore.getState().newTab();
+    expect(useDocPropertyPanelStore.getState().hidden).toBe(true);
+  });
+
+  it("newDocVisible=true：新建后面板显示", () => {
+    useEditorStore.getState().setConfig({
+      propertyBar: {
+        displayStyle: "list",
+        displayDefault: { preview: "show", edit: "show" },
+        newDocVisible: true,
+      },
+    });
+    useStore.getState().newTab();
+    expect(useDocPropertyPanelStore.getState().hidden).toBe(false);
   });
 });

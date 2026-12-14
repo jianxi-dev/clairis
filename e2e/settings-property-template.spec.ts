@@ -66,8 +66,11 @@ async function newDoc(page: Page): Promise<void> {
 }
 
 async function applyTemplate(page: Page, name: string): Promise<void> {
-  // 新建文档默认隐藏面板（#2617 / 第五轮）：先点右缘恢复条再开菜单。
-  await page.locator('[data-testid="dpb-reopen"]').click();
+  // 第七轮：新文档默认折叠；若已展开（手动标记跨文档保留）则不再折叠。
+  const tri = page.locator('[data-testid="dpb-fold-triangle"]');
+  if ((await tri.getAttribute("aria-expanded")) === "false") {
+    await tri.click();
+  }
   await page.locator('[data-testid="dpb-more"]').hover();
   await page.locator('[data-testid="dpb-menu-from-template"]').hover();
   await page.locator(`[data-name="${name}"]`).click();
@@ -163,9 +166,10 @@ test("内置模板字段类型可编辑并恢复默认（#1023）", async ({ pag
   await applyTemplate(page, "会议记录");
   await expect(
     dateRow.locator('[data-testid="dpb-type"] .dpb-ico-svg'),
-  ).toHaveCount(0);
-  await expect(dateRow.locator('[data-testid="dpb-type"] .dpb-ico')).toHaveText(
-    "Aa",
+  ).toHaveCount(1);
+  await expect(dateRow.locator('[data-testid="dpb-type"]')).toHaveAttribute(
+    "title",
+    /文本/,
   );
   await dpbRecord(page, "1023", "04-template-applied-builtin");
 });
@@ -230,8 +234,8 @@ test("套用编辑后的内置「通用」保留模板字段类型且撤销不�
     /日期/,
   );
   await expect(
-    statusRow.locator('[data-testid="dpb-type"] .dpb-ico'),
-  ).toHaveText("123");
+    statusRow.locator('[data-testid="dpb-type"] .dpb-ico-svg'),
+  ).toHaveCount(1);
   await expect(statusRow.locator('[data-testid="dpb-type"]')).toHaveAttribute(
     "title",
     /数字/,
@@ -251,8 +255,8 @@ test("套用编辑后的内置「通用」保留模板字段类型且撤销不�
     catRow.locator('[data-testid="dpb-type"] .dpb-ico-svg'),
   ).toHaveCount(1);
   await expect(
-    statusRow.locator('[data-testid="dpb-type"] .dpb-ico'),
-  ).toHaveText("123");
+    statusRow.locator('[data-testid="dpb-type"] .dpb-ico-svg'),
+  ).toHaveCount(1);
 
   // 既有值不被覆盖：已有 category / status 的文档套用后值原样。
   await openDoc(
