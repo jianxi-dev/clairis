@@ -1,5 +1,6 @@
 mod ai_agent;
 mod commands;
+mod competitor_theme;
 mod config;
 mod errors;
 mod extension_packages;

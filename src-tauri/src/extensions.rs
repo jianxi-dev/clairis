@@ -58,7 +58,7 @@ fn unquote(value: &str) -> String {
 }
 
 /// `id` 必须匹配 `[a-z0-9-]+`。
-fn is_valid_id(value: &str) -> bool {
+pub(crate) fn is_valid_id(value: &str) -> bool {
     !value.is_empty()
         && value
             .chars()
