@@ -1801,3 +1801,59 @@ html.dark[data-skin="clay"] .cm-editor-container {
   --tone-accent: #d99a6c;
   --tone-code: #e59a9f;
 }
+
+/* ── Markdown 演示（markdown-presentation 任务 2）─────────────────
+ * 只读全屏层：铺满视口、水平垂直居中、正文大字；复用 .preview-content 阅读排版
+ * （callout / 图片 / 表格 / 代码 / 公式 / 链接 / 深色变量），不挂 CM6。
+ * 唯一 chrome 是右下角页码指示（design D3）。 */
+.presentation-view {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--app-bg);
+}
+
+.presentation-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 4vh 4vw 8vh;
+}
+
+/* 与 .preview-content 同排版：这里复用其类，另加演示态字号 / 宽度。 */
+.presentation-content {
+  --type-font-size: clamp(1.25rem, 3.2vw, 2.5rem);
+  --type-measure: min(68.75rem, 88vw);
+  --type-measure-wide: min(80rem, 92vw);
+  margin: auto;
+}
+
+/* 页码指示：右下角轻量 chrome，不参与正文排版。 */
+.presentation-page-indicator {
+  position: absolute;
+  right: 1.25rem;
+  bottom: 1rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: var(--radius-4);
+  background: var(--reader-sunken, var(--app-sunken));
+  color: var(--reader-ink-3, var(--app-text-3));
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
+}
+
+.presentation-empty {
+  color: var(--reader-ink-3, var(--app-text-3));
+  font-size: 1.1em;
+  text-align: center;
+  padding: 2em 1em;
+}
