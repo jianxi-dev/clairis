@@ -3,6 +3,7 @@ import {
   cellDisplayText,
   contentColumnWidths,
   createTableDecorations,
+  createTableWidthsCommentDecorations,
   distributeColumnWidths,
   measureCellWidth,
   minRowsColumnWidths,
@@ -70,6 +71,45 @@ describe("createTableDecorations with a widths comment", () => {
   it("does not treat the comment as a table without a following table", () => {
     const decos = createTableDecorations(`${COMMENT}\n正文`);
     expect(decos).toHaveLength(0);
+  });
+});
+
+describe("createTableWidthsCommentDecorations（孤立注释隐藏）", () => {
+  it("隐藏与表格隔空行的孤立注释行", () => {
+    const doc = [
+      "前言",
+      "",
+      "<!-- table-widths: 12,54,18,16 -->",
+      "",
+      "<!-- table-widths: 14,12,61,13 -->",
+      "| 状态 | 模块 | 已实现内容 | 依据 |",
+      "| --- | --- | --- | --- |",
+      "| 已搭 | 安全组织 | 内容 | [1] |",
+    ].join("\n");
+    const decos = createTableWidthsCommentDecorations(doc);
+    const hidden = decos.map((d) => doc.slice(d.from, d.to));
+    expect(hidden).toContain("<!-- table-widths: 12,54,18,16 -->");
+    // 紧邻表头的注释已被表格替换区间覆盖，不重复隐藏。
+    expect(hidden).not.toContain("<!-- table-widths: 14,12,61,13 -->");
+  });
+
+  it("注释与表格之间无空行时已被表格区间覆盖，不重复隐藏", () => {
+    const doc = ["前言", "", COMMENT, "| A | B | C |", "| --- | --- | --- |", "| 1 | 2 | 3 |"].join(
+      "\n",
+    );
+    expect(createTableWidthsCommentDecorations(doc)).toHaveLength(0);
+  });
+
+  it("围栏代码块内的同名注释不隐藏", () => {
+    const doc = ["```", COMMENT, "```", "", "正文"].join("\n");
+    expect(createTableWidthsCommentDecorations(doc)).toHaveLength(0);
+  });
+
+  it("带尾随空白的注释行同样隐藏", () => {
+    const doc = ["前言", "", `${COMMENT}   `, "", "正文"].join("\n");
+    const decos = createTableWidthsCommentDecorations(doc);
+    expect(decos).toHaveLength(1);
+    expect(doc.slice(decos[0]!.from, decos[0]!.to)).toBe(`${COMMENT}   `);
   });
 });
 

@@ -147,6 +147,125 @@ function withUnderlineClass(openTag: string): string {
   return openTag.replace(/^<u\b/, `<u class="cm-underline-${style}"`);
 }
 
+/**
+ * 合并两层 `<u>` 的属性：外层优先（同名属性保留外层值），内层独有属性补入。
+ * `class` 去重拼接，`style` 按 `属性名` 去重（外层胜出）。
+ */
+function mergeUnderlineAttrs(outer: string, inner: string): string {
+  const parse = (raw: string): { cls: string[]; style: string[] } => {
+    const cls = /class="([^"]*)"/.exec(raw)?.[1] ?? "";
+    const style = /style="([^"]*)"/.exec(raw)?.[1] ?? "";
+    return {
+      cls: cls.split(/\s+/).filter(Boolean),
+      style: style
+        .split(";")
+        .map((part) => part.trim())
+        .filter(Boolean),
+    };
+  };
+  const a = parse(outer);
+  const b = parse(inner);
+  const style = [...a.style];
+  for (const part of b.style) {
+    const name = part.split(":")[0]!.trim().toLowerCase();
+    if (!style.some((p) => p.split(":")[0]!.trim().toLowerCase() === name)) {
+      style.push(part);
+    }
+  }
+  const cls = [...a.cls];
+  for (const c of b.cls) if (!cls.includes(c)) cls.push(c);
+  let out = "";
+  if (cls.length > 0) out += ` class="${cls.join(" ")}"`;
+  if (style.length > 0) out += ` style="${style.join(";")}"`;
+  return out;
+}
+
+/**
+ * 折叠嵌套 `<u>`：内层 style 并入外层后剥掉内层壳，一种线型只画一条线。
+ *
+ * 用户文档里历史写入的 `<u style="A"><u style="B">…</u></u>` 会画两条线
+ * （外层一条、内层一条）。显示态在此折叠成单条——不改写用户源码，只让
+ * 渲染结果与「单层下划线」一致（序列化侧 `cellDomToMarkdown` 已有同样的
+ * 折叠，两条路径同口径）。
+ *
+ * 任意深度：栈匹配开闭标签，弹出内层时把它的属性并入当前外层；被折叠的
+ * 内层开 / 闭标签标记删除。折叠后按合并样式重算 `cm-underline-*` 类。
+ */
+function collapseNestedUnderlines(html: string): string {
+  type Tok =
+    | { kind: "text"; value: string; deleted: boolean }
+    | { kind: "open"; attrs: string; deleted: boolean }
+    | { kind: "close"; deleted: boolean };
+  const toks: Tok[] = [];
+  const re = /<u\b[^>]*>|<\/u>/gi;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    if (m.index > last) {
+      toks.push({ kind: "text", value: html.slice(last, m.index), deleted: false });
+    }
+    if (m[0]![1] === "/") {
+      toks.push({ kind: "close", deleted: false });
+    } else {
+      toks.push({
+        kind: "open",
+        attrs: m[0]!.slice(2, -1).trim(),
+        deleted: false,
+      });
+    }
+    last = m.index + m[0]!.length;
+  }
+  if (last < html.length) {
+    toks.push({ kind: "text", value: html.slice(last), deleted: false });
+  }
+
+  const stack: number[] = [];
+  for (let i = 0; i < toks.length; i += 1) {
+    const t = toks[i]!;
+    if (t.kind === "open") {
+      stack.push(i);
+    } else if (t.kind === "close") {
+      const top = stack.pop();
+      if (top === undefined) continue;
+      if (stack.length === 0) continue;
+      const outerIdx = stack[stack.length - 1]!;
+      const outer = toks[outerIdx] as {
+        kind: "open";
+        attrs: string;
+        deleted: boolean;
+      };
+      const inner = toks[top] as {
+        kind: "open";
+        attrs: string;
+        deleted: boolean;
+      };
+      outer.attrs = mergeUnderlineAttrs(outer.attrs, inner.attrs);
+      inner.deleted = true;
+      t.deleted = true;
+    }
+  }
+
+  const folded = toks
+    .filter((t) => !t.deleted)
+    .map((t) => {
+      if (t.kind === "text") return t.value;
+      if (t.kind === "open") return `<u${t.attrs ? ` ${t.attrs}` : ""}>`;
+      return "</u>";
+    })
+    .join("");
+
+  // 折叠改变了外层样式，重算自绘线型类（内层可能带 class，外层样式可能变）。
+  return folded.replace(/<u\b([^>]*)>/gi, (whole, attrs: string) => {
+    const style = /text-decoration-style:\s*([\w-]+)/.exec(attrs)?.[1];
+    const withoutClass = attrs.replace(/\s*class="[^"]*"/g, "").trim();
+    if (!style || !UNDERLINE_CUSTOM_STYLES.has(style)) {
+      return `<u${withoutClass ? ` ${withoutClass}` : ""}>`;
+    }
+    const rest = withoutClass ? ` ${withoutClass}` : "";
+    return `<u class="cm-underline-${style}"${rest}>`;
+  });
+}
+
 /** 放行标签的开标签：`<u>`、`<u style="text-decoration-*">`（下划线样式面板）、8 色 `mdb-color-*` span。 */
 const ALLOWED_OPEN_RE = new RegExp(
   `^<(u(?:\\s+style="(?:${U_STYLE_PART_RE.source.slice(1, -1)})(?:;${U_STYLE_PART_RE.source.slice(1, -1)})*")?|span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)")>`,
@@ -447,8 +566,9 @@ export function renderCellText(
 
   // 第 7 步：命中占位符**最后**换回标记（与正文 `cm-search-hit` 同一类、同一
   // token 对）。此时标签与公式都已就位，命中区间不会因槽位长短而错位。
-  if (skipHitReemit) return withMath;
-  return withMath.replace(
+  const collapsed = collapseNestedUnderlines(withMath);
+  if (skipHitReemit) return collapsed;
+  return collapsed.replace(
     new RegExp(`${HIT_SLOT}(\\d+)${HIT_SLOT}`, "g"),
     (_match, index: string) => {
       const raw = hitSlots[Number(index)] ?? "";
