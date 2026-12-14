@@ -398,3 +398,13 @@ openspec status --change <name>   # 单个变更工件完成度
 - 编辑/阅读/文件域（`video-embed-artplayer`，#2253）：4/4 票合并（PR #2263 编辑态视频块 / #2264 非 Tauri poster / #2262 悬浮窗 hydrate / #2265 容器内嵌 / #2266 全量验证），+1 requirement（editing 编辑态媒体播放）+ 4 条修订（E-8 媒体引擎同貌、reading 嵌入视频显示与播放 + A-13 内嵌 MD 视频 hydrate、file-management C-6 embedded 统一含编辑态 + 在线 URL 约束）；真机手点待用户；已归档 `openspec/changes/archive/2026-12-08-video-embed-artplayer`
 - 编辑域（`quote-nested-blocks`，#2270）：4/4 票合并（PR #2275 引用容器 widget / #2276 嵌套标注 / #2277 分栏围栏 / #2278 全量验证，2.1 收口 #2311），E-8 引用块内容编辑条款（引用内代码块 / 表格 / 嵌套标注 / 分栏渲染为与正文同貌的块级结构，复用 `renderBlockDom`）+ 媒体引擎同貌补引用块容器；真机手点待用户（WKWebView 下引用块内代码块/表格/嵌套标注/分栏编辑与滚动）；已归档 `openspec/changes/archive/2026-12-08-quote-nested-blocks`
 - 编辑表面第二十批（`editor-surface-batch20`，#897）：28/29 票已合并（PR #928–#971 及后续覆盖 #1083/#1210/#1238/#1050/#1145/#962），主规格 7 域同步（application-shell 页签空白拖动 + 全屏场景并集、configuration 标题字体显示契约待裁决、editing E-22 提示胶囊/工具条归属/E-26 读数/行号、export EX-7 打印完整性、file-management 导出单页守卫 + C-6 场景并集、navigation 导出并集/⌘⇧X、reading 卡片首帧/A-19 圆角/嵌入视频宽度档）；**6.1 标题字体显示契约**因 #959 与 #1177 相反实现转裁决票 #2345（未勾选、未实现）；已归档 `openspec/changes/archive/2026-12-09-editor-surface-batch20`
+- 夜间批次（`plugin-management-and-migration-plan-handover` 优先级 1–9，2026-12-14）：9 个独立 change 全票归档，主规格 reading/editing/data-surfaces/extensions/configuration 同步，`openspec validate --all` 27 passed——
+  - `plugin-management-honesty`（8/8 票，#2569–#2576）：插件能力诚实化/导入/启停/配置
+  - `plugin-migration`（5/5 票，#2585–#2589）：插件迁移向导
+  - `surface-profiles-batch`（4/4 票，#2597–#2600）：surface profiles
+  - `theme-pack-batch`（6/6 票，#2610–#2615）：主题包
+  - `theme-import`（4/4 票，#2623/#2624/#2626/#2627）：主题导入
+  - `format-readonly-docx`（4/4 票，#2636–#2640）：docx 只读
+  - `format-readonly-xlsx-pptx`（4/4 票，#2650–#2653）：xlsx/pptx 只读
+  - `format-readonly-diagrams`（5/5 票，#2663–#2668）：diagrams 只读
+  - `markdown-presentation`（4/4 票，#2677/#2678/#2680/#2682）：Markdown 演示（分页/全屏/键盘/入口）
