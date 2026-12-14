@@ -5,7 +5,7 @@
 > 数据面：无（见 design.md「## 数据面」说明）；票级第 8 字段标 `无`。
 
 ## 1. 分页规则 + 演示数据模型
-- [ ] 1 分页规则 + 演示数据模型
+- [x] 1 分页规则 + 演示数据模型
 
   - 1.1 分页规则纯函数：新增 `src/renderers/markdownSlides.ts`，导出 `splitMarkdownSlides(source: string): MarkdownSlide[]`——`---`（thematic break，含 `***` / `___` 等价形态）为主分页符；无 `---` 时按 ATX 标题（`#` / `##`）分节回退；切片对剥离 frontmatter 后的正文进行；代码块 / 围栏内的 `#` 与 `---` 不作分页符。
   - 模块：`src/renderers/markdownSlides.ts`
@@ -18,7 +18,7 @@
   - **数据面**: 无
 
 ## 2. 全屏演示视图（复用渲染管线）
-- [ ] 2 全屏演示视图（复用渲染管线）
+- [x] 2 全屏演示视图（复用渲染管线）
 
   - 2.1 只读全屏演示视图：新增 `src/components/Content/PresentationView.tsx`，逐页渲染当前幻灯片 `html`，铺满视口、水平垂直居中、按视口等比缩放（保持宽高比）；不挂载 EditorView、不渲染页签条 / 侧栏 / 属性面板 / 工具条；右下角轻量页码指示 `n / N`。
   - 模块：`src/components/Content/PresentationView.tsx`
@@ -31,7 +31,7 @@
   - **数据面**: 无
 
 ## 3. 键盘翻页 + 退出 + 演讲者视图
-- [ ] 3 键盘翻页 + 退出 + 演讲者视图
+- [x] 3 键盘翻页 + 退出 + 演讲者视图
 
   - 3.1 键盘翻页与退出：演示态内 `→` / `空格` / `PageDown` 下一页，`←` / `PageUp` 上一页，`Home` / `End` 跳首尾，到头 / 尾停住不循环；`Esc` 退出演示回到进入前视图（保留原页签、原模式、原滚动位置）；键位仅演示态生效，不注册进全局 `keybindings` 数据面。
   - 模块：`src/components/Content/PresentationView.tsx`、`src/components/Content/ContentArea.tsx`
@@ -44,7 +44,7 @@
   - **数据面**: 无
 
 ## 4. 入口 + 只读约束 + e2e
-- [ ] 4 入口 + 只读约束 + e2e
+- [x] 4 入口 + 只读约束 + e2e
 
   - 4.1 入口与只读约束：当前 Markdown 页签格头 ⋯ 菜单新增「演示」项 + 局部快捷键（仅 Markdown 页签可用，非 Markdown 页签不出现）；空文档 / 无可演示内容不可进入（入口禁用或进入即退出并提示「无内容可演示」）；进入演示不改变文档字节、不触发保存 / 自动保存、不改变页签 `editorMode`。
   - 模块：`src/components/Content/ContentArea.tsx`、`src/stores/editorStore.ts`、`src/stores/index.ts`
