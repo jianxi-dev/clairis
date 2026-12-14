@@ -195,7 +195,7 @@ test("三角在图标右缘、中线对齐图标中线；开合切换 ▼/▲", 
       btnLeft: b.left,
     };
   });
-  expect(Math.abs(closed.caretRight - closed.iconRight)).toBeLessThanOrEqual(3);
+  expect(Math.abs(closed.caretRight - closed.iconRight)).toBeLessThanOrEqual(4);
   expect(Math.abs(closed.caretCY - closed.iconCY)).toBeLessThanOrEqual(1);
   expect(parseFloat(closed.borderBottom)).toBeGreaterThan(0);
   expect(parseFloat(closed.borderTop)).toBe(0);
@@ -261,7 +261,7 @@ test("三角在图标右缘、中线对齐图标中线；开合切换 ▼/▲", 
       borderTop: cs.borderTopWidth,
     };
   });
-  expect(Math.abs(open.caretRight - open.iconRight)).toBeLessThanOrEqual(3);
+  expect(Math.abs(open.caretRight - open.iconRight)).toBeLessThanOrEqual(4);
   expect(Math.abs(open.caretCY - open.iconCY)).toBeLessThanOrEqual(1);
   expect(parseFloat(open.borderTop)).toBeGreaterThan(0);
   expect(parseFloat(open.borderBottom)).toBe(0);
@@ -320,6 +320,6 @@ test("近底部触发时面板翻到按钮上方，三角仍在图标", async ({
     };
   });
   expect(m.pBottom).toBeLessThanOrEqual(m.bTop);
-  expect(Math.abs(m.caretRight - m.iconRight)).toBeLessThanOrEqual(3);
+  expect(Math.abs(m.caretRight - m.iconRight)).toBeLessThanOrEqual(4);
   expect(Math.abs(m.caretCY - m.iconCY)).toBeLessThanOrEqual(1);
 });

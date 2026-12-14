@@ -40,6 +40,12 @@ export interface CellSelection {
   readonly explicit?: boolean;
   /** 选区形状；缺省 `range`（向后兼容既有调用方）。 */
   readonly kind?: CellSelectionKind;
+  /**
+   * 这条选区是「按住条拖出来的」而非用户单击 / Shift 点出来的（第四轮反馈）。
+   * 行列条的「扩选 vs 移动」判定要排除它：否则上一条拖拽留下的整行 / 整列
+   * 选区会让下一次拖拽被判成移动，用户看到「拖了没反应」（实为静默重排）。
+   */
+  readonly fromBarDrag?: boolean;
 }
 
 /** 选区的归一化包围矩形（各边都含端点）。 */

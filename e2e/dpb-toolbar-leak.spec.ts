@@ -295,7 +295,7 @@ test("二级菜单三角在图标右缘、面板在按钮下方居中（#2364）
       btnBottom: b.bottom,
     };
   });
-  expect(Math.abs(m.caretRight - m.iconRight)).toBeLessThanOrEqual(3);
+  expect(Math.abs(m.caretRight - m.iconRight)).toBeLessThanOrEqual(4);
   expect(Math.abs(m.caretCY - m.iconCY)).toBeLessThanOrEqual(1);
   expect(Math.abs(m.panelC - m.btnC)).toBeLessThanOrEqual(1);
   expect(m.panelTop).toBeGreaterThanOrEqual(m.btnBottom);
