@@ -347,6 +347,44 @@ describe("renderCellText 工具条补全 marks", () => {
     }
   });
 
+  it("自绘线型的 <u> 渲染补 cm-underline-* 类（否则原生线再画一条）", () => {
+    for (const value of [
+      "hollow-dot",
+      "filled-dot",
+      "sketch-pencil",
+      "sketch-marker",
+    ]) {
+      expect(renderCellText(`<u style="text-decoration-style:${value}">hi</u>`))
+        .toBe(`<u class="cm-underline-${value}" style="text-decoration-style:${value}">hi</u>`);
+    }
+  });
+
+  it("原生线型不补 cm-underline-* 类（保留原生渲染）", () => {
+    for (const value of ["solid", "dashed", "dotted", "wavy"]) {
+      expect(renderCellText(`<u style="text-decoration-style:${value}">hi</u>`))
+        .toBe(`<u style="text-decoration-style:${value}">hi</u>`);
+    }
+  });
+
+  it("嵌套 <u> 往返折叠成单层（每层各画一条线 = 多一条线）", () => {
+    const nested =
+      '<u style="text-decoration-style:hollow-dot"><u style="text-decoration-style:hollow-dot">hi</u></u>';
+    const out = roundTrip(nested);
+    expect(out).not.toContain("<u><u");
+    expect(out).not.toContain("</u></u>");
+    expect(out).toBe(
+      '<u style="text-decoration-style:hollow-dot">hi</u>',
+    );
+  });
+
+  it("三层嵌套 <u> 同样折叠成单层", () => {
+    const nested =
+      '<u style="text-decoration-style:hollow-dot"><u style="text-decoration-style:hollow-dot"><u style="text-decoration-style:hollow-dot">hi</u></u></u>';
+    expect(roundTrip(nested)).toBe(
+      '<u style="text-decoration-style:hollow-dot">hi</u>',
+    );
+  });
+
   it("非受控 style 的 <u> 不作为格式存活（字面转义往返）", () => {
     expect(renderCellText('<u style="color:red">hi</u>')).not.toMatch(/^<u /);
     expect(roundTrip('<u style="color:red">hi</u>')).toBe(

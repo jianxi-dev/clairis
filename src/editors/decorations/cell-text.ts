@@ -519,7 +519,9 @@ export function cellDomToMarkdown(root: HTMLElement): string {
         .map((part) => part.trim())
         .filter((part) => U_STYLE_PART_RE.test(part));
       const attrs = parts.length > 0 ? ` style="${parts.join(";")}"` : "";
-      return `<u${attrs}>${inner()}</u>`;
+      // 嵌套 `<u>` 折叠成单层：每层各画一条自绘线，序列化再渲染就多一条线。
+      const body = inner().replace(/<\/?u\b[^>]*>/g, "");
+      return `<u${attrs}>${body}</u>`;
     }
     if (tag === "code") {
       const math = el.querySelector<HTMLElement>(".mdb-math");
