@@ -41,7 +41,7 @@ async function openUnderlinePanel(page: Page) {
   await page.locator(".cm-line").nth(2).click({ clickCount: 3 });
   const capsule = page.locator('[data-testid="selection-capsule"]');
   await expect(capsule).toBeVisible({ timeout: 3000 });
-  await capsule.locator('.capsule-btn[data-action="format-underline"]').hover();
+  await capsule.locator('.capsule-btn[data-action="format-underline"]').click();
   const panel = page.locator('[data-testid="capsule-underline-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
   return panel;
@@ -221,7 +221,7 @@ test("8 线型纵向基准统一 0.3em（#2462）", async ({ page }) => {
     await page.locator(".cm-line").nth(2).click({ clickCount: 3 });
     const capsule = page.locator('[data-testid="selection-capsule"]');
     await expect(capsule).toBeVisible({ timeout: 3000 });
-    await capsule.locator('.capsule-btn[data-action="format-underline"]').hover();
+    await capsule.locator('.capsule-btn[data-action="format-underline"]').click();
     const panel = page.locator('[data-testid="capsule-underline-panel"]');
     await expect(panel).toBeVisible({ timeout: 3000 });
     await panel
@@ -256,7 +256,7 @@ test("切换线型不改变行盒高度（#2462）", async ({ page }) => {
     await page.locator(".cm-line").nth(2).click({ clickCount: 3 });
     const capsule = page.locator('[data-testid="selection-capsule"]');
     await expect(capsule).toBeVisible({ timeout: 3000 });
-    await capsule.locator('.capsule-btn[data-action="format-underline"]').hover();
+    await capsule.locator('.capsule-btn[data-action="format-underline"]').click();
     const panel = page.locator('[data-testid="capsule-underline-panel"]');
     await expect(panel).toBeVisible({ timeout: 3000 });
     await panel
