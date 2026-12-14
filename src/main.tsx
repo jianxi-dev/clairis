@@ -10,6 +10,7 @@ import "./styles/primitives.css";
 import "./styles/reader.css";
 import "./styles/player.css";
 import "./styles/print.css";
+import "./styles/lamp-pet.css";
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {

@@ -14,6 +14,24 @@ export interface ExtensionBundle {
   templates: Template[];
   themeTokens: Record<string, string>;
   warnings: string[];
+  lampPetAssets: LampPetAsset[];
+  lampPetContent: LampPetContent[];
+}
+
+/** 灯宠素材投影项（`ExtensionsSnapshot.lampPetAssets` 元素）。 */
+export interface LampPetAsset {
+  id: string;
+  path: string;
+  kind: string;
+  state: string;
+}
+
+/** 灯宠内容投影项（`ExtensionsSnapshot.lampPetContent` 元素）。 */
+export interface LampPetContent {
+  id: string;
+  type: string;
+  payload: Record<string, unknown>;
+  state: string;
 }
 
 /** 一次 `list_extensions` 调用解析出的三类扩展数据（snippets 供斜杠菜单）。 */
@@ -72,12 +90,69 @@ function extractWarnings(result: unknown): string[] {
   return warnings.filter((w): w is string => typeof w === "string");
 }
 
+/** 宽松解析灯宠素材项；缺 `id` / `path` / `kind` / `state` 或类型不对返回 null。 */
+function toLampPetAsset(raw: unknown): LampPetAsset | null {
+  if (!isRecord(raw)) return null;
+  const { id, path, kind, state } = raw;
+  if (typeof id !== "string" || id === "") return null;
+  if (typeof path !== "string" || path === "") return null;
+  if (typeof kind !== "string" || kind === "") return null;
+  if (typeof state !== "string" || state === "") return null;
+  return { id, path, kind, state };
+}
+
+/** 宽松解析灯宠内容项；`payload` 必须是对象，其余字段类型不对返回 null。 */
+function toLampPetContent(raw: unknown): LampPetContent | null {
+  if (!isRecord(raw)) return null;
+  const { id, payload, state } = raw;
+  const type = raw.type;
+  if (typeof id !== "string" || id === "") return null;
+  if (typeof type !== "string" || type === "") return null;
+  if (!isRecord(payload)) return null;
+  if (typeof state !== "string" || state === "") return null;
+  return { id, type, payload, state };
+}
+
+function extractLampPetAssets(result: unknown): LampPetAsset[] {
+  if (!isRecord(result)) return [];
+  const assets = result.lampPetAssets;
+  if (!Array.isArray(assets)) return [];
+  const out: LampPetAsset[] = [];
+  for (const entry of assets) {
+    const asset = toLampPetAsset(entry);
+    if (asset !== null) out.push(asset);
+  }
+  return out;
+}
+
+function extractLampPetContent(result: unknown): LampPetContent[] {
+  if (!isRecord(result)) return [];
+  const content = result.lampPetContent;
+  if (!Array.isArray(content)) return [];
+  const out: LampPetContent[] = [];
+  for (const entry of content) {
+    const item = toLampPetContent(entry);
+    if (item !== null) out.push(item);
+  }
+  return out;
+}
+
+const EMPTY_BUNDLE: ExtensionBundle = {
+  templates: [],
+  themeTokens: {},
+  warnings: [],
+  lampPetAssets: [],
+  lampPetContent: [],
+};
+
 /** 把 `list_extensions` 返回值映射成 bundle；形状不对的字段各自降级。 */
 function toBundle(result: unknown): ExtensionBundle {
   return {
     templates: extractTemplates(result),
     themeTokens: extractTokens(result),
     warnings: extractWarnings(result),
+    lampPetAssets: extractLampPetAssets(result),
+    lampPetContent: extractLampPetContent(result),
   };
 }
 
@@ -92,7 +167,7 @@ export async function loadExtensionBundle(
     const result = await invokeFn("list_extensions");
     return toBundle(result);
   } catch {
-    return { templates: [], themeTokens: {}, warnings: [] };
+    return EMPTY_BUNDLE;
   }
 }
 

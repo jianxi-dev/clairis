@@ -180,6 +180,14 @@ export interface AppConfig {
   festivalThemeEnabled?: boolean | null;
   /** 节日主题手动覆盖（D4）；缺省 = 无覆盖，优先于节日自动与当前主题 */
   festivalManualThemeId?: string | null;
+  /** 灯宠显示开关（lamp-pet / D6）；缺省 = 开（向后兼容） */
+  lampPetEnabled?: boolean | null;
+  /** 灯宠动画开关（lamp-pet / D6）；缺省 = 开 */
+  lampPetMotionEnabled?: boolean | null;
+  /** 灯宠音效开关（lamp-pet / D6）；缺省 = 关（音效素材未交付） */
+  lampPetSoundEnabled?: boolean | null;
+  /** 灯宠皮肤 id（lamp-pet / D6）；缺省 = 内置素盏 */
+  lampPetSkinId?: string | null;
 }
 
 export type Theme = "system" | "light" | "dark" | "warm";
