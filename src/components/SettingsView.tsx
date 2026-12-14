@@ -2919,7 +2919,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                   </div>
                   <div>
                     <p className="mb-1 text-xs text-[var(--app-text-3)]">
-                      新建文档默认
+                      已存文档默认（新建文档始终隐藏）
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {PROPERTY_BAR_NEW_DOC_OPTIONS.map((option) => {

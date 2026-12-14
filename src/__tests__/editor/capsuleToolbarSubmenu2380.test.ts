@@ -1,11 +1,10 @@
 /**
  * #2380 回归：胶囊工具条二级面板互斥。
  *
- * 现象：展开一个二级面板后，悬停滑到同一工具条的另一个带面板按钮时，
- * 旧面板不收起（或多个面板同时挂着）。期望：切换瞬间旧面板立即收起，
- * 任意时刻同一 root 内只挂一个面板。
+ * 现象：展开一个二级面板后，滑到同一工具条的另一个带面板按钮时，旧面板不收起
+ * （或多个面板同时挂着）。期望：任意时刻同一 root 内只挂一个面板。
  *
- * 用注入的定时器推进 90ms 悬停延迟，断言「切换瞬间」（未推进定时器）的状态。
+ * click-to-open 契约（第五轮）：面板只由点击打开 / 切换，hover 仅高亮。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -18,6 +17,10 @@ function item(id: string, overrides: Partial<CapsuleItem> = {}): CapsuleItem {
   return { id, label: id, icon: "bold", run: () => {}, ...overrides };
 }
 
+function click(btn: Element): void {
+  btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+}
+
 function hover(btn: Element): void {
   btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
 }
@@ -26,7 +29,7 @@ function panelOf(root: HTMLElement, testid: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
 }
 
-describe("#2380 胶囊二级面板互斥", () => {
+describe("#2380 胶囊二级面板互斥（click-to-open）", () => {
   let parent: HTMLElement;
 
   beforeEach(() => {
@@ -59,7 +62,20 @@ describe("#2380 胶囊二级面板互斥", () => {
     return handle;
   }
 
-  it("悬停 A 展开后，悬停 B 的瞬间 A 面板立即收起（不留到 B 的 90ms 之后）", () => {
+  it("悬停不再打开面板：pointerenter 后任意时长面板都不出现", () => {
+    vi.useFakeTimers();
+    const { element, destroy } = mount();
+    const alignBtn = element.querySelector<HTMLButtonElement>(
+      '.capsule-btn[data-action="align"]',
+    )!;
+
+    hover(alignBtn);
+    vi.advanceTimersByTime(500);
+    expect(panelOf(element, "capsule-align-panel")).toBeNull();
+    destroy();
+  });
+
+  it("点击 A 展开后，点击 B 的瞬间 A 面板立即收起", () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const alignBtn = element.querySelector<HTMLButtonElement>(
@@ -69,41 +85,31 @@ describe("#2380 胶囊二级面板互斥", () => {
       '.capsule-btn[data-action="ai-polish"]',
     )!;
 
-    hover(alignBtn);
-    vi.advanceTimersByTime(90);
+    click(alignBtn);
     expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
 
-    // 关键断言：pointerenter B 之后、推进定时器之前，A 面板必须已经不在 DOM。
-    hover(aiBtn);
+    click(aiBtn);
     expect(panelOf(element, "capsule-align-panel")).toBeNull();
-
-    // B 的面板仍走 90ms 延迟展开。
-    vi.advanceTimersByTime(90);
     expect(panelOf(element, "capsule-ai-panel")).not.toBeNull();
     destroy();
   });
 
-  it("同一按钮重复悬停不闪：面板保持，不关也不重开", () => {
+  it("同一按钮重复点击作回退：面板关掉", () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const alignBtn = element.querySelector<HTMLButtonElement>(
       '.capsule-btn[data-action="align"]',
     )!;
 
-    hover(alignBtn);
-    vi.advanceTimersByTime(90);
-    const first = panelOf(element, "capsule-align-panel");
-    expect(first).not.toBeNull();
+    click(alignBtn);
+    expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
 
-    hover(alignBtn);
-    vi.advanceTimersByTime(90);
-    const second = panelOf(element, "capsule-align-panel");
-    expect(second).not.toBeNull();
-    expect(second).toBe(first);
+    click(alignBtn);
+    expect(panelOf(element, "capsule-align-panel")).toBeNull();
     destroy();
   });
 
-  it("点开 A 面板后悬停 B：A 面板在悬停瞬间收起", () => {
+  it("A 面板开着时悬停 B：A 面板保持（hover 仅高亮，不切换）", () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const alignBtn = element.querySelector<HTMLButtonElement>(
@@ -113,14 +119,13 @@ describe("#2380 胶囊二级面板互斥", () => {
       '.capsule-btn[data-action="ai-polish"]',
     )!;
 
-    // 点击路径打开 A（openPanelOf 同步开）。
-    alignBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    click(alignBtn);
     expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
 
     hover(aiBtn);
-    expect(panelOf(element, "capsule-align-panel")).toBeNull();
-    vi.advanceTimersByTime(90);
-    expect(panelOf(element, "capsule-ai-panel")).not.toBeNull();
+    vi.advanceTimersByTime(500);
+    expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
+    expect(panelOf(element, "capsule-ai-panel")).toBeNull();
     destroy();
   });
 
@@ -131,8 +136,7 @@ describe("#2380 胶囊二级面板互斥", () => {
       '.capsule-btn[data-action="align"]',
     )!;
 
-    hover(alignBtn);
-    vi.advanceTimersByTime(90);
+    click(alignBtn);
     expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
 
     hover(alignBtn);
@@ -147,7 +151,7 @@ describe("#2380 胶囊二级面板互斥", () => {
     destroy();
   });
 
-  it("两条独立工具条实例：B 悬停展开时 A 的面板立即收起（跨实例同挂互斥）", () => {
+  it("两条独立工具条实例：点击 B 展开时 A 的面板立即收起（跨实例同挂互斥）", () => {
     vi.useFakeTimers();
     const a = mount();
     const b = mount();
@@ -158,12 +162,10 @@ describe("#2380 胶囊二级面板互斥", () => {
       '.capsule-btn[data-action="ai-polish"]',
     )!;
 
-    hover(aAlign);
-    vi.advanceTimersByTime(90);
+    click(aAlign);
     expect(panelOf(a.element, "capsule-align-panel")).not.toBeNull();
 
-    hover(bAi);
-    vi.advanceTimersByTime(90);
+    click(bAi);
     expect(panelOf(a.element, "capsule-align-panel")).toBeNull();
     expect(panelOf(b.element, "capsule-ai-panel")).not.toBeNull();
     a.destroy();
@@ -176,8 +178,7 @@ describe("#2380 胶囊二级面板互斥", () => {
     const alignBtn = element.querySelector<HTMLButtonElement>(
       '.capsule-btn[data-action="align"]',
     )!;
-    hover(alignBtn);
-    vi.advanceTimersByTime(90);
+    click(alignBtn);
     expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
 
     document.dispatchEvent(

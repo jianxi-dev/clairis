@@ -207,7 +207,7 @@ describe("#2364 胶囊面板与按钮垂直居中", () => {
     return handle;
   }
 
-  it("面板顶边 = 按钮下缘 + 4px，左边 = 按钮中心 - 面板半宽", () => {
+  it("面板顶边 = 按钮下缘 + 4px，左边 = 按钮中心 - 面板半宽", async () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const btn = element.querySelector<HTMLButtonElement>(
@@ -217,8 +217,8 @@ describe("#2364 胶囊面板与按钮垂直居中", () => {
     stubRect(element, rect({ left: 0, top: 0, width: 200, height: 60 }));
     stubPrototypeOffset(120, 160);
     try {
-      btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-      vi.advanceTimersByTime(200);
+      btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(20);
       const panel = element.querySelector<HTMLElement>(
         '[data-testid="capsule-align-panel"]',
       )!;
@@ -232,7 +232,7 @@ describe("#2364 胶囊面板与按钮垂直居中", () => {
     destroy();
   });
 
-  it("下方空间不足时翻到按钮上方", () => {
+  it("下方空间不足时翻到按钮上方", async () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const btn = element.querySelector<HTMLButtonElement>(
@@ -242,8 +242,8 @@ describe("#2364 胶囊面板与按钮垂直居中", () => {
     stubRect(element, rect({ left: 0, top: 0, width: 200, height: 60 }));
     stubPrototypeOffset(120, 160);
     try {
-      btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-      vi.advanceTimersByTime(200);
+      btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(20);
       const panel = element.querySelector<HTMLElement>(
         '[data-testid="capsule-align-panel"]',
       )!;
@@ -255,7 +255,7 @@ describe("#2364 胶囊面板与按钮垂直居中", () => {
     destroy();
   });
 
-  it("三角右缘贴图标右缘 + 4px、中线对齐图标中线", () => {
+  it("三角右缘贴图标右缘 + 4px、中线对齐图标中线", async () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const btn = element.querySelector<HTMLButtonElement>(
@@ -276,8 +276,8 @@ describe("#2364 胶囊面板与按钮垂直居中", () => {
       get: () => 6,
     });
     try {
-      btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-      vi.advanceTimersByTime(200);
+      btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(20);
       // 相对按钮：图标右缘 72 - 按钮左 50 = 22；left = 22 + 4 - 6 = 20。
       // top = 图标中线 213 - 按钮顶 200 - 3 = 10。
       expect(caret.style.left).toBe("20px");

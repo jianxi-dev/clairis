@@ -261,7 +261,7 @@ describe("模板字段类型跨会话保持（#1034）", () => {
         docId={PERSIST_DOC}
       />,
     );
-    fireEvent.pointerEnter(
+    fireEvent.click(
       first.container.querySelector('[data-testid="dpb-more"]')!,
     );
     fireEvent.click(
@@ -1942,7 +1942,7 @@ function mountPicker(doc = PICKER_DOC, mode: "edit" | "preview" = "edit") {
 }
 
 function openPicker(container: HTMLElement): HTMLElement {
-  fireEvent.pointerEnter(container.querySelector('[data-testid="dpb-more"]')!);
+  fireEvent.click(container.querySelector('[data-testid="dpb-more"]')!);
   fireEvent.click(
     document.querySelector('[data-testid="dpb-menu-add-field"]')!,
   );
@@ -2099,7 +2099,7 @@ function mountMore(doc = MORE_DOC, mode: "edit" | "preview" = "edit") {
 }
 
 function openMore(container: HTMLElement): HTMLElement {
-  fireEvent.pointerEnter(container.querySelector('[data-testid="dpb-more"]')!);
+  fireEvent.click(container.querySelector('[data-testid="dpb-more"]')!);
   return document.querySelector('[data-testid="dpb-more-menu"]')!;
 }
 
@@ -2149,7 +2149,7 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
     fireEvent.click(selectAll);
     expect(container.querySelector(".dpb-row-selected")).not.toBeNull();
 
-    fireEvent.pointerEnter(container.querySelector('[data-testid="dpb-more"]')!);
+    fireEvent.click(container.querySelector('[data-testid="dpb-more"]')!);
     const menu2 = document.querySelector('[data-testid="dpb-more-menu"]')!;
     fireEvent.click(
       menu2.querySelector('[data-testid="dpb-menu-select-all"]')!,
@@ -2168,7 +2168,7 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
     fireEvent.click(document.body);
     expect(container.querySelector(".dpb-row-selected")).toBeNull();
 
-    fireEvent.pointerEnter(container.querySelector('[data-testid="dpb-more"]')!);
+    fireEvent.click(container.querySelector('[data-testid="dpb-more"]')!);
     const menu2 = document.querySelector('[data-testid="dpb-more-menu"]')!;
     fireEvent.click(
       menu2.querySelector('[data-testid="dpb-menu-select-all"]')!,
