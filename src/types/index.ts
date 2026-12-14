@@ -18,7 +18,8 @@ export type FileKind =
   | "audio"
   | "pdf"
   | "docx"
-  | "xlsx";
+  | "xlsx"
+  | "pptx";
 
 export type TranslationProvider = "ollama" | "openai";
 

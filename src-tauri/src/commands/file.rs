@@ -40,7 +40,8 @@ const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "webm", "m4v", "mkv", "avi"];
 
 const BINARY_EXTENSIONS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "avif", "heif", "heic", "mp4",
-    "mov", "webm", "m4v", "mkv", "avi", "mp3", "m4a", "wav", "flac", "ogg", "aac", "docx",
+    "mov", "webm", "m4v", "mkv", "avi", "mp3", "m4a", "wav", "flac", "ogg", "aac", "docx", "xlsx",
+    "pptx",
 ];
 
 fn extension_of(path: &Path) -> Option<String> {
@@ -643,6 +644,10 @@ mod tests {
             ("a.mp4", true),
             ("a.MOV", true),
             ("a.mp3", true),
+            ("a.xlsx", true),
+            ("a.XLSX", true),
+            ("a.pptx", true),
+            ("a.PPTX", true),
             ("a", false),
             ("a.foo", false),
         ];
@@ -682,8 +687,9 @@ mod tests {
 
     #[test]
     fn doc_extensions_are_not_binary() {
-        // docx 是二进制（ZIP 包），走 BINARY_EXTENSIONS 分支：打开时不 read_to_string，
-        // 交由前端 DocxViewer 调 read_docx_document 解析。其余文档扩展名是文本。
+        // docx / xlsx / pptx 是二进制（ZIP 包），走 BINARY_EXTENSIONS 分支：打开时
+        // 不 read_to_string，交由前端各只读 viewer 调 read_*_document 解析。其余文档
+        // 扩展名是文本。
         for ext in DOC_EXTENSIONS {
             if *ext == "docx" {
                 continue;
@@ -693,6 +699,8 @@ mod tests {
             assert!(!is_binary_extension(p), "doc ext {ext} must not be binary");
         }
         assert!(is_binary_extension(Path::new("file.docx")));
+        assert!(is_binary_extension(Path::new("file.xlsx")));
+        assert!(is_binary_extension(Path::new("file.pptx")));
     }
 
     #[cfg(target_os = "macos")]

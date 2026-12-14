@@ -1135,6 +1135,49 @@ function mockInvoke(cmd, args) {
       },
     ];
   }
+  if (cmd === "read_xlsx_document" && args && args.path) {
+    // xlsx 只读查看 mock：正常 xlsx 返回固定受控表格节点；损坏路径
+    // （__biaoyue_xlsx_fail__）拒绝为可读错误。节点形状与 Rust XlsxSheet camelCase 对齐。
+    var failXlsx = window.__biaoyue_xlsx_fail__;
+    if (Array.isArray(failXlsx) && failXlsx.indexOf(args.path) >= 0) {
+      return Promise.reject("不是有效的 Excel 表格（缺少 xl/workbook.xml）");
+    }
+    var overrideXlsx = window.__biaoyue_xlsx_sheets__;
+    if (Array.isArray(overrideXlsx)) return cloneJson(overrideXlsx);
+    return [
+      {
+        name: "Sheet1",
+        rows: [
+          {
+            cells: [
+              { reference: "A1", value: "姓名", kind: "text" },
+              { reference: "B1", value: "分数", kind: "text" },
+            ],
+          },
+          {
+            cells: [
+              { reference: "A2", value: "张三", kind: "text" },
+              { reference: "B2", value: "95", kind: "number" },
+            ],
+          },
+        ],
+      },
+    ];
+  }
+  if (cmd === "read_pptx_document" && args && args.path) {
+    // pptx 只读查看 mock：正常 pptx 返回固定受控幻灯片节点；损坏路径
+    // （__biaoyue_pptx_fail__）拒绝为可读错误。节点形状与 Rust PptxSlide camelCase 对齐。
+    var failPptx = window.__biaoyue_pptx_fail__;
+    if (Array.isArray(failPptx) && failPptx.indexOf(args.path) >= 0) {
+      return Promise.reject("不是有效的 PPT 演示（缺少 ppt/presentation.xml）");
+    }
+    var overridePptx = window.__biaoyue_pptx_slides__;
+    if (Array.isArray(overridePptx)) return cloneJson(overridePptx);
+    return [
+      { title: "第一页标题", blocks: ["正文甲", "正文乙"] },
+      { title: "第二页标题", blocks: ["次页正文"] },
+    ];
+  }
   if (cmd === "open_file_direct" && args && args.path) {
     var failPaths = window.__biaoyue_fail_open_paths__;
     if (Array.isArray(failPaths) && failPaths.indexOf(args.path) >= 0) {
