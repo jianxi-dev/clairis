@@ -17,7 +17,7 @@ describe("文档属性面板配置归一化", () => {
     expect(config).toEqual({
       displayStyle: "list",
       displayDefault: { preview: "show", edit: "show" },
-      newDocVisible: false,
+      newDocVisible: true,
     });
     expect(warnings).toEqual([]);
   });
@@ -58,7 +58,7 @@ describe("文档属性面板配置归一化", () => {
       displayDefault: { preview: "show", edit: "show" },
       newDocVisible: "yes" as unknown as boolean,
     });
-    expect(config.newDocVisible).toBe(false);
+    expect(config.newDocVisible).toBe(true);
   });
 });
 

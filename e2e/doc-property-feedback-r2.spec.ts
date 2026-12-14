@@ -94,11 +94,11 @@ test("新建 md：属性块后留空行，正文首行是独立块", async ({ pa
   });
   expect(tab?.content).toMatch(/^---\ncreated: \d{4}-\d{2}-\d{2}\nupdated: \d{4}-\d{2}-\d{2}\n---\n\n$/);
 
-  // 编辑态：#2617 起新文档属性面板默认隐藏，frontmatter 源码可见（无 replace
-  // widget）。属性块与正文首行仍是两个独立块——正文首行存在且不与属性块同块。
+  // 编辑态：第七轮起新文档属性面板默认折叠（嵌入正文流），frontmatter 源码隐藏。
+  // 属性块与正文首行仍是两个独立块——正文首行存在且不与属性块宿主同块。
   await setMode(page, "edit");
   const embed = page.locator(".cm-content > .cm-dpb-embed");
-  await expect(embed).toHaveCount(0);
+  await expect(embed).toHaveCount(1);
   const bodyLine = page.locator(".cm-content > .cm-line").first();
   await expect(bodyLine).toHaveCount(1);
   // 正文首行是独立块，不被属性块宿主包含。

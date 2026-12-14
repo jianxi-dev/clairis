@@ -7,8 +7,9 @@ import type {
 export const DEFAULT_PROPERTY_BAR: PropertyBarConfig = {
   displayStyle: "list",
   displayDefault: { preview: "show", edit: "show" },
-  // 新建文档默认隐藏（#2617）：新文档只有托管日期，面板无信息量且遮住正文首行。
-  newDocVisible: false,
+  // 新建文档默认显示（第七轮回滚 #2670）：新文档只有托管日期，面板默认折叠
+  // （见 DocPropertyBar 仅日期逻辑），不强制隐藏；显式设为隐藏时以其为准。
+  newDocVisible: true,
 };
 
 const DISPLAY_STYLES: readonly PropertyBarDisplayStyle[] = ["list", "dual"];

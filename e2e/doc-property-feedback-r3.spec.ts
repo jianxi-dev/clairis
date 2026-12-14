@@ -82,9 +82,10 @@ test("新建文档：光标落在属性块下方正文起点，可直接输入",
   await page.keyboard.press("Meta+n");
   await page.waitForTimeout(500);
   await setMode(page, "edit");
-  // #2617：新文档属性面板默认隐藏，frontmatter 源码可见（无嵌入 widget）。
-  await expect(page.locator(".cm-content > .cm-dpb-embed")).toHaveCount(0);
-  await expect(page.locator('[data-testid="dpb-reopen"]')).toBeVisible();
+  // 第七轮：新文档默认折叠（仅托管日期），属性面板嵌入正文流，frontmatter 源码隐藏。
+  await expect(page.locator(".cm-content > .cm-dpb-embed")).toHaveCount(1);
+  const tri = page.locator(".cm-dpb-embed [data-testid='dpb-fold-triangle']");
+  await expect(tri).toHaveAttribute("aria-expanded", "false");
 
   // 选区锚点 = frontmatter 闭合后的正文起点（bodyStart）。
   const bodyStart = await page.evaluate(() => {
@@ -360,19 +361,22 @@ test("更多菜单：三条关闭路径（外部点击 / Esc / 滚动）", async
   await expect(menu).toHaveCount(0);
 });
 
-test("新建文档：属性面板默认隐藏，光标仍落正文起点可直接输入", async ({
+test("新建文档：属性面板默认折叠，光标仍落正文起点可直接输入", async ({
   page,
 }) => {
   await page.keyboard.press("Meta+n");
   await page.waitForTimeout(500);
   await setMode(page, "edit");
 
-  // 面板默认隐藏：无面板节点，只留右缘恢复条。
-  await expect(panel(page)).toHaveCount(0);
-  const reopen = page.locator('[data-testid="dpb-reopen"]');
-  await expect(reopen).toBeVisible();
+  // 第七轮：新文档仅托管日期 → 默认折叠（标题行 + 倒三角），面板嵌入正文流。
+  const embed = page.locator(".cm-content > .cm-dpb-embed");
+  await expect(embed).toHaveCount(1);
+  await expect(panel(page)).toHaveCount(1);
+  const tri = panel(page).locator('[data-testid="dpb-fold-triangle"]');
+  await expect(tri).toHaveAttribute("aria-expanded", "false");
+  await expect(panel(page).locator(".dpb-b-body")).toHaveCount(0);
 
-  // 光标落在正文起点（面板隐藏后正文首行就是 bodyStart）。
+  // 光标落在正文起点（折叠面板下方首行）。
   const anchor = await page.evaluate(() => {
     const view = (
       window as unknown as {
@@ -423,11 +427,11 @@ test("新建文档：属性面板默认隐藏，光标仍落正文起点可直�
       });
     }, { timeout: 3000 })
     .toContain("正文首字");
-  await page.screenshot({ path: shot(page, "06-new-doc-hidden-caret") });
+  await page.screenshot({ path: shot(page, "06-new-doc-collapsed-caret") });
 
-  // 点击恢复条：面板出现，光标仍在正文（不抢焦点）。
-  await reopen.click();
-  await expect(panel(page)).toBeVisible();
+  // 展开面板：光标仍在正文（不抢焦点）。
+  await tri.click();
+  await expect(panel(page).locator(".dpb-b-body")).toHaveCount(1);
   const afterAnchor = await page.evaluate(() => {
     const view = (
       window as unknown as {
@@ -440,15 +444,14 @@ test("新建文档：属性面板默认隐藏，光标仍落正文起点可直�
     ).__biaoyue_editor_ref__.getActiveEditorView();
     return view.state.selection.main.anchor;
   });
-  // 光标未被恢复动作移动（仍停在正文内的插入点）。
   expect(afterAnchor).toBeGreaterThanOrEqual(expected);
-  await page.screenshot({ path: shot(page, "07-new-doc-reopened") });
+  await page.screenshot({ path: shot(page, "07-new-doc-expanded") });
 });
 
-test("新建文档：已存设置 newDocVisible=true 也依旧隐藏（第五轮）", async ({
+test("新建文档：newDocVisible=true 时面板显示（第七轮回滚 #2670）", async ({
   page,
 }) => {
-  // 预置用户设置：新建文档默认显示（旧行为会以此打开面板）。
+  // 预置用户设置：新建文档默认显示。
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -467,8 +470,9 @@ test("新建文档：已存设置 newDocVisible=true 也依旧隐藏（第五轮
   await page.waitForTimeout(500);
   await setMode(page, "edit");
 
-  await expect(panel(page)).toHaveCount(0);
-  await expect(page.locator('[data-testid="dpb-reopen"]')).toBeVisible();
+  // 面板显示且嵌入正文流。
+  await expect(panel(page)).toHaveCount(1);
+  await expect(page.locator(".cm-content > .cm-dpb-embed")).toHaveCount(1);
 
   // 光标仍落正文起点。
   const anchor = await page.evaluate(() => {
@@ -499,21 +503,4 @@ test("新建文档：已存设置 newDocVisible=true 也依旧隐藏（第五轮
   });
   const closeIdx = doc.indexOf("\n---\n");
   expect(anchor).toBe(closeIdx + "\n---\n".length);
-
-  // 恢复条可恢复，且不抢光标。
-  await page.locator('[data-testid="dpb-reopen"]').click();
-  await expect(panel(page)).toBeVisible();
-  const afterAnchor = await page.evaluate(() => {
-    const view = (
-      window as unknown as {
-        __biaoyue_editor_ref__: {
-          getActiveEditorView: () => {
-            state: { selection: { main: { anchor: number } } };
-          };
-        };
-      }
-    ).__biaoyue_editor_ref__.getActiveEditorView();
-    return view.state.selection.main.anchor;
-  });
-  expect(afterAnchor).toBeGreaterThanOrEqual(closeIdx + "\n---\n".length);
 });

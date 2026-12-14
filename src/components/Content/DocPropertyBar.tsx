@@ -111,6 +111,13 @@ let lastNewDocDefault: { key: string; visible: boolean } = {
   visible: false,
 };
 /**
+ * 默认显隐判定最近一次作用的 docKey（#2450 / 第七轮）。
+ *
+ * 提升到模块作用域：面板会因宿主切换（固定宿主 ↔ 正文流 widget）重挂载，
+ * 组件内 ref 会归位导致重判，覆盖用户当次展开 / 折叠。按 docKey 隔离。
+ */
+let lastDefaultDocKey = "";
+/**
  * 完全隐藏态的 hover 显现标记（#2450 / #2617）。
  *
  * 提升到模块作用域：面板会因宿主切换（固定宿主 ↔ 正文流 widget）重挂载，
@@ -3644,7 +3651,7 @@ function TitleValue({ field, editable, onCommit }: TitleValueProps) {
 interface DocPropertyBarProps {
   content: string;
   mode: EditorMode;
-  /** 新建（未落盘）文档：一律默认隐藏（见 newTabWith 与下方 effect）。 */
+  /** 新建（未落盘）文档：默认显隐走全局 newDocVisible。 */
   isNewDoc?: boolean;
   /** 文档标识：切换文档时隔离用户判定的类型。 */
   docKey?: string;
@@ -3770,8 +3777,9 @@ export default function DocPropertyBar({
   // 进入预览 / 编辑模式时应用配置默认档；从源码态切回保留用户状态（P-1）。
   // 面板会因宿主切换（固定宿主 ↔ 正文流 widget）重挂载，模式记忆必须跨重挂载，
   // 故提升到模块作用域（#1157）。
-  // 新建文档（#2617 / 第五轮）：模式默认档不得把新文档打开——新文档一律隐藏，
-  // 否则恢复条永远不出现。
+  // 新建文档（#2617）：模式默认档不得覆盖 newDocVisible——新文档默认显隐是
+  // 全局设置（缺省可见，仅托管日期时折叠），若被「编辑默认：显示」立刻展开，
+  // 折叠态就永远不出现。
   useEffect(() => {
     if (mode !== "preview" && mode !== "edit") return;
     const defaultsKey = `${previewDefault}/${editDefault}`;
@@ -3792,16 +3800,20 @@ export default function DocPropertyBar({
     isNewDoc,
   ]);
 
-  // 新建文档一律隐藏（#2617 / 第五轮）：不再读 newDocVisible。跨宿主重挂载只认首次，
-  // 避免用户手动恢复（右缘恢复条）后被默认值重新隐藏。
+  // 新建文档默认显隐（newDocVisible）；跨宿主重挂载只认首次，避免恢复被重置。
+  // 缺省 true：新文档只有托管日期，面板默认可见（折叠态由仅日期逻辑决定）；
+  // 显式设为隐藏时以其为准。
   useEffect(() => {
     if (!isNewDoc) return;
+    const visible = propertyBar?.newDocVisible ?? true;
     const known = lastNewDocDefault;
-    lastNewDocDefault = { key: docKey, visible: false };
+    lastNewDocDefault = { key: docKey, visible };
+    // 新文档首次挂载：store 创建文档时已按 newDocVisible 设定显隐，保留当前态
+    // （隐藏态无宿主，首次挂载可能发生在用户手动恢复之后，不能再按默认值覆盖）。
     if (known.key !== docKey) return;
-    if (!known.visible) return;
-    setHidden(true);
-  }, [isNewDoc, setHidden, docKey]);
+    if (known.visible === visible) return;
+    setHidden(!visible);
+  }, [isNewDoc, propertyBar?.newDocVisible, setHidden, docKey]);
 
   // 窄窗（<720px）自动胶囊：只覆盖「用户从未手动选择」的形态，且不写偏好。
   useEffect(() => {
@@ -4120,36 +4132,43 @@ export default function DocPropertyBar({
     [allFields],
   );
   // 可编辑用户字段数：默认显隐判定只看这个计数——为 0（仅托管日期或无字段）
-  // 时默认完全隐藏，≥1 时默认展开。
+  // 时默认折叠，≥1 时默认展开。
   const userFieldCount = fields.length;
 
-  // 默认显隐策略（#2450，取代 #2360 的折叠标题行口径）：无用户字段（仅托管
-  // 日期 / 无字段）默认完全隐藏——不渲染折叠标题行、不渲染任何面板节点，鼠标
-  // 滑入面板区域才显示；有用户字段默认展开。仅在没有手动标记时生效；用户手动
-  // 展开 / 折叠后写标记，模式切换与面板宿主重挂载都不覆盖（标记跨重挂载保留）。
-  // 切文档（docKey 变）按新文档字段数重新判定。
+  // 默认显隐策略（#2450 / 第七轮反馈）：无用户字段（仅托管日期 / 无字段）默认
+  // 折叠——渲染折叠标题行（倒三角可展开），不渲染字段体；有用户字段默认展开。
+  // 仅在没有手动标记时生效；用户手动展开 / 折叠后写标记，模式切换与面板宿主
+  // 重挂载都不覆盖（标记跨重挂载保留）。切文档（docKey 变）按新文档字段数重新判定。
   useEffect(() => {
+    // 切文档（docKey 变）按新文档字段数重新判定；同文档内容变化不重判。
+    if (lastDefaultDocKey !== docKey) {
+      lastDefaultDocKey = docKey;
+      if (userFieldCount > 0) {
+        setFullyHidden(false);
+        setCollapsed(false);
+      } else if (hasManualCollapsedChoice()) {
+        setFullyHidden(false);
+      } else {
+        setFullyHidden(false);
+        setCollapsed(true);
+      }
+      return;
+    }
+    // 同文档：字段数从 0 → ≥1（用户添加了字段）才退出折叠；手动折叠标记优先，
+    // 默认判定不得覆盖用户选择（#2360）。
     if (userFieldCount > 0) {
       setFullyHidden(false);
       return;
     }
-    // 手动展开 / 折叠标记存在时面板保持可见，仅按标记决定展开 / 折叠。
     if (hasManualCollapsedChoice()) {
       setFullyHidden(false);
       return;
     }
-    // 新建文档（#2617）：仅托管日期 → 走 hidden（右缘恢复条），不进 fullyHidden
-    // 的 hover 哨兵——新文档要的是「默认隐藏 + 明确恢复入口」，不是悬停显现。
-    if (isNewDoc) {
+    if (!fullyHidden || !collapsed) {
       setFullyHidden(false);
-      return;
+      setCollapsed(true);
     }
-    // 完全隐藏态与折叠态互斥：隐藏时面板要么不可见要么完整展开。
-    if (!fullyHidden) {
-      setFullyHidden(true);
-      setCollapsed(false);
-    }
-  }, [userFieldCount, docKey, fullyHidden, setCollapsed, setFullyHidden, isNewDoc]);
+  }, [userFieldCount, docKey, fullyHidden, collapsed, setCollapsed, setFullyHidden]);
   // 手动展开 / 折叠写入标记后立即退出完全隐藏态：effect 要等下一次渲染才看到
   // 标记，期间面板仍被哨兵取代（#2450 手动选择不被默认覆盖）。
   const handleFoldToggle = useCallback(() => {

@@ -1082,9 +1082,14 @@ export const useStore = create<AppStore>((set, get) => ({
       paneRoot,
       scene: "workspace",
     });
-    // 新建文档一律隐藏（#2617 / 第五轮）：新文档只有托管日期，面板遮住正文首行。
-    // 用户明确要求不再读 `newDocVisible`——该设置只决定已存文档的默认显隐。
-    useDocPropertyPanelStore.getState().setHidden(true);
+    // 新建文档默认显隐（第七轮回滚 #2670）：新文档只有托管日期，面板默认显示
+    // （由 DocPropertyBar 仅日期逻辑折叠）。`newDocVisible` 显式设为隐藏时以其
+    // 为准；恢复入口 = ⌘⇧Y 与页签信息窗的「显示字段」。
+    useDocPropertyPanelStore
+      .getState()
+      .setHidden(
+        !(useEditorStore.getState().config.propertyBar?.newDocVisible ?? true),
+      );
   },
 
   toggleLeftSidebar: () =>
