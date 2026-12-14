@@ -215,6 +215,39 @@ describe("renderMarkdown 图片语法引用的视频（#2282）", () => {
     expect(html).not.toContain("![");
     expect(html).not.toContain("width=863");
   });
+
+  it("引用前一段有内联 <u> 标签时不把路径切进标签属性（#2566 回归）", () => {
+    const name =
+      "【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk - 001 - 【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk.mp4";
+    const doc = `先把这份稿子拆<u style="text-decoration-style:sketch-pencil">成一张分层全</u>景图，<u style="text-decoration-style:filled-dot;text-decoration-color:#f2962c">再给结构化整理。时</u>间菲利
+
+![${name}](assets/${name}){width=863}
+`;
+    const html = renderMarkdown(doc, {
+      resolveMedia: (href) => `media://localhost/${encodeURIComponent(href).replace(/%2F/g, "/")}`,
+    });
+    expect(html).toContain("preview-media-slot");
+    expect(html).toContain('data-media-src="media://localhost/');
+    expect(html).not.toContain("t<assets");
+    expect(html).not.toContain("![");
+    expect(html).toContain('class="u-underline-sketch-pencil"');
+    expect(html).toContain('class="u-underline-filled-dot"');
+    expect((html.match(/<u[ >]/g) || []).length).toBe(2);
+  });
+
+  it("尖括号包裹与无空格裸路径引用保持原样（不回归）", () => {
+    const angle = renderMarkdown("![clip](<assets/my clip.mp4>)", {
+      resolveMedia: (href) => `media://localhost/${href}`,
+    });
+    expect(angle).toContain("preview-media-slot");
+    expect(angle).not.toContain("&lt;assets");
+
+    const bare = renderMarkdown("![clip](assets/clip.mp4)", {
+      resolveMedia: (href) => `media://localhost/${href}`,
+    });
+    expect(bare).toContain("preview-media-slot");
+    expect(bare).not.toContain("&lt;assets");
+  });
 });
 
 describe("renderMarkdown 安全", () => {
