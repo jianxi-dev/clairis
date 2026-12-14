@@ -16,8 +16,8 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::errors::AppError;
 use crate::extension_packages::{
-    backup_extension_package_at, validate_manifest, write_verified_source, ExtensionManifest,
-    ExtensionPackage, MANIFEST_FILE, SKILL_FILE,
+    active_theme_tokens_at, backup_extension_package_at, set_active_theme_at, validate_manifest,
+    write_verified_source, ExtensionManifest, ExtensionPackage, MANIFEST_FILE, SKILL_FILE,
 };
 use crate::extensions::{enforce_contrast, is_valid_color, is_valid_id, normalize_token_key};
 
@@ -39,6 +39,15 @@ pub struct CompetitorThemePreview {
     /// 无法映射 / 被丢弃的竞品项。
     pub unmapped: Vec<String>,
     /// 聚合告警（丢弃原因 / 格式识别 / 对比度回退）。
+    pub warnings: Vec<String>,
+}
+
+/// 导入并激活的返回：包 + 该 id 下的有效 token + 回落告警（非空 = 未生效）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompetitorThemeActivation {
+    pub package: ExtensionPackage,
+    pub tokens: BTreeMap<String, String>,
     pub warnings: Vec<String>,
 }
 
@@ -142,6 +151,25 @@ pub fn import_competitor_theme_at(base: &Path, path: &Path) -> Result<ExtensionP
         skill: String::new(),
         priority: manifest.priority,
     })
+}
+
+/// 导入后激活（task3 / 设计 D6）：把竞品主题落成 `kind=theme` 包后，
+/// 用既有 `set_active_theme_at` 写 `activeThemeId`，并回读有效 token 自证接线。
+///
+/// 两步语义（导入 + 激活）合为一次调用，供「导入即激活」的调用方使用；
+/// 只做接线，不新增机检——对比度回退由导入期的 `enforce_contrast` 与
+/// 激活期的既有三层合并 / 机检承担。返回 `(包, 有效 token, 回落告警)`：
+/// 告警非空即该 id 未真正生效（未知 / 未启用 / 非主题包 / 版本门），
+/// 调用方据此提示用户，不静默。
+pub fn import_competitor_theme_and_activate_at(
+    base: &Path,
+    path: &Path,
+) -> Result<(ExtensionPackage, BTreeMap<String, String>, Vec<String>), AppError> {
+    let package = import_competitor_theme_at(base, path)?;
+    let id = package.id.clone();
+    set_active_theme_at(base, Some(&id))?;
+    let (tokens, warnings) = active_theme_tokens_at(base, Some(&id));
+    Ok((package, tokens, warnings))
 }
 
 /// 解析产物：标月主题草稿（后续 task2 落盘为 `kind=theme` 包）。
@@ -821,6 +849,29 @@ pub async fn import_competitor_theme(
     })?
 }
 
+/// 导入并激活：落盘后写 `activeThemeId`，返回包 + 有效 token + 回落告警。
+#[tauri::command]
+pub async fn import_competitor_theme_and_activate(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<CompetitorThemeActivation, AppError> {
+    let base = crate::config::config_base(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let (package, tokens, warnings) =
+            import_competitor_theme_and_activate_at(&base, Path::new(&path))?;
+        Ok(CompetitorThemeActivation {
+            package,
+            tokens,
+            warnings,
+        })
+    })
+    .await
+    .map_err(|e| AppError::Io {
+        context: "import competitor theme and activate task join".into(),
+        source: std::io::Error::other(e.to_string()),
+    })?
+}
+
 /// 前端只传种类，路径由 Rust 侧对话框产生（O5：前端不接触绝对路径）。
 #[tauri::command]
 pub async fn pick_competitor_theme_source(
@@ -1262,6 +1313,140 @@ mod tests {
             Some("#55595f"),
             "不达标前景应回退默认值"
         );
+    }
+
+    // ── task3：导入后激活 + 机检继承（端到端接线）──────────────
+
+    #[test]
+    fn imported_theme_is_listed_and_activates_to_its_tokens() {
+        let src = temp_dir("activate_src");
+        let path = obsidian_source(src.path());
+        let base = temp_dir("activate_base");
+
+        let package = import_competitor_theme_at(base.path(), &path).unwrap();
+        let listed = crate::extension_packages::list_extension_packages_at(base.path()).unwrap();
+        let row = listed
+            .iter()
+            .find(|p| p.id == package.id)
+            .expect("应进主题列表");
+        assert_eq!(row.kind, "theme");
+        assert!(row.enabled, "导入产物默认启用");
+
+        let (tokens, warnings) =
+            crate::extension_packages::active_theme_tokens_at(base.path(), Some(&package.id));
+        assert!(warnings.is_empty(), "合法 id 激活不应回落：{warnings:?}");
+        assert_eq!(tokens.get("--app-bg").map(String::as_str), Some("#1e1e1e"));
+        assert_eq!(
+            tokens.get("--app-accent").map(String::as_str),
+            Some("#7f6df2")
+        );
+    }
+
+    #[test]
+    fn import_does_not_change_active_theme_id() {
+        let src = temp_dir("no_activate_src");
+        let path = obsidian_source(src.path());
+        let base = temp_dir("no_activate_base");
+        std::fs::create_dir_all(base.path().join("user")).unwrap();
+        std::fs::write(
+            base.path().join("user").join("settings.json"),
+            r#"{"activeThemeId":"theme-keep"}"#,
+        )
+        .unwrap();
+
+        let _ = import_competitor_theme_at(base.path(), &path).unwrap();
+
+        let config = crate::config::load_config_at(base.path()).unwrap();
+        assert_eq!(
+            config.active_theme_id.as_deref(),
+            Some("theme-keep"),
+            "导入本身不得改 activeThemeId"
+        );
+    }
+
+    #[test]
+    fn low_contrast_import_falls_back_and_activation_uses_fallback() {
+        let src = temp_dir("activate_contrast_src");
+        let path = write_file(
+            src.path(),
+            "obsidian.theme.css",
+            ":root {\n  --background-primary: #ffffff;\n  --text-muted: #c8c8c8;\n  --interactive-accent: #7f6df2;\n}\n",
+        );
+        let base = temp_dir("activate_contrast_base");
+
+        let package = import_competitor_theme_at(base.path(), &path).unwrap();
+        assert!(
+            package
+                .warnings
+                .iter()
+                .any(|w| w.contains("对比度") && w.contains("--app-text-2")),
+            "导入期应已回退并告警：{:?}",
+            package.warnings
+        );
+
+        let (tokens, warnings) =
+            crate::extension_packages::active_theme_tokens_at(base.path(), Some(&package.id));
+        assert!(warnings.is_empty(), "激活不应回落：{warnings:?}");
+        assert_eq!(
+            tokens.get("--app-text-2").map(String::as_str),
+            Some("#55595f"),
+            "激活态有效 token 必须是回退后的达标值"
+        );
+        assert_eq!(
+            crate::extensions::contrast_ratio(
+                tokens.get("--app-text-2").map(String::as_str).unwrap(),
+                tokens.get("--app-bg").map(String::as_str).unwrap(),
+            )
+            .unwrap()
+                >= 4.5,
+            true,
+            "回退后对比度应达 §7.8 正文下限"
+        );
+    }
+
+    #[test]
+    fn unknown_or_disabled_id_falls_back_to_builtin_base() {
+        let base = temp_dir("activate_fallback_base");
+
+        let (tokens, warnings) =
+            crate::extension_packages::active_theme_tokens_at(base.path(), Some("no-such"));
+        assert!(tokens.is_empty(), "未知 id 应无 token：{tokens:?}");
+        assert!(
+            warnings.iter().any(|w| w.contains("未知")),
+            "got {warnings:?}"
+        );
+
+        let src = temp_dir("disable_src");
+        let path = obsidian_source(src.path());
+        let package = import_competitor_theme_at(base.path(), &path).unwrap();
+        crate::extension_packages::set_extension_package_enabled_at(
+            base.path(),
+            &package.id,
+            false,
+        )
+        .unwrap();
+        let (tokens, warnings) =
+            crate::extension_packages::active_theme_tokens_at(base.path(), Some(&package.id));
+        assert!(tokens.is_empty(), "未启用包不得贡献 token");
+        assert!(
+            warnings.iter().any(|w| w.contains("未启用")),
+            "got {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn import_and_activate_writes_active_theme_id_and_reports_effective_tokens() {
+        let src = temp_dir("and_activate_src");
+        let path = obsidian_source(src.path());
+        let base = temp_dir("and_activate_base");
+
+        let (package, tokens, warnings) =
+            import_competitor_theme_and_activate_at(base.path(), &path).unwrap();
+
+        assert!(warnings.is_empty(), "刚导入的包应生效：{warnings:?}");
+        assert_eq!(tokens.get("--app-bg").map(String::as_str), Some("#1e1e1e"));
+        let config = crate::config::load_config_at(base.path()).unwrap();
+        assert_eq!(config.active_theme_id.as_deref(), Some(package.id.as_str()));
     }
 
     #[test]
