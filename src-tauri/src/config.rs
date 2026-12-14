@@ -177,6 +177,23 @@ pub struct AppConfig {
     /// 不在此报错（与 `activeThemeId` 同构）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub festival_manual_theme_id: Option<String>,
+    /// 灯宠显示开关（lamp-pet / D6）：缺省 `None` = 开（向后兼容）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp_pet_enabled: Option<bool>,
+    /// 灯宠动画开关（lamp-pet / D6）：缺省 `None` = 开。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp_pet_motion_enabled: Option<bool>,
+    /// 灯宠音效开关（lamp-pet / D6）：缺省 `None` = 关（音效素材未交付）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp_pet_sound_enabled: Option<bool>,
+    /// 灯宠皮肤 id（lamp-pet / D6）：缺省 `None` = 内置素盏。未知 id 由素材
+    /// 选择回落内置 + 告警，不在此报错（与 `activeThemeId` 同构）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp_pet_skin_id: Option<String>,
+    /// 灯宠成长值（lamp-pet / D6）：派生状态，落 state 层，不进 user 层、
+    /// 不归 patch 管（与 recentFiles 同构）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp_pet_growth: Option<u32>,
 }
 
 fn default_active_profile_id() -> Option<String> {
@@ -381,6 +398,11 @@ impl Default for AppConfig {
             active_theme_id: None,
             festival_theme_enabled: None,
             festival_manual_theme_id: None,
+            lamp_pet_enabled: None,
+            lamp_pet_motion_enabled: None,
+            lamp_pet_sound_enabled: None,
+            lamp_pet_skin_id: None,
+            lamp_pet_growth: None,
             sidebar_left_visible: Some(true),
             sidebar_right_visible: Some(false),
             sidebar_left_width: Some(220.0),
@@ -581,6 +603,7 @@ fn settings_value(config: &AppConfig) -> Result<Value, AppError> {
         map.remove("scrollPositions");
         map.remove("embedScrollPositions");
         map.remove("mediaPlaylists");
+        map.remove("lampPetGrowth");
     }
     Ok(value)
 }
@@ -596,11 +619,14 @@ fn state_value(config: &AppConfig) -> Result<Value, AppError> {
             .map_err(|e| json_err("embedScrollPositions", e))?;
     let media_playlists = serde_json::to_value(config.media_playlists.clone().unwrap_or_default())
         .map_err(|e| json_err("mediaPlaylists", e))?;
+    let lamp_pet_growth = serde_json::to_value(config.lamp_pet_growth.unwrap_or_default())
+        .map_err(|e| json_err("lampPetGrowth", e))?;
     Ok(serde_json::json!({
         "recentFiles": recent_files,
         "scrollPositions": scroll_positions,
         "embedScrollPositions": embed_scroll_positions,
         "mediaPlaylists": media_playlists,
+        "lampPetGrowth": lamp_pet_growth,
     }))
 }
 
@@ -616,6 +642,7 @@ fn effective_config(
             "scrollPositions",
             "embedScrollPositions",
             "mediaPlaylists",
+            "lampPetGrowth",
         ] {
             if let Some(value) = state.get(key) {
                 map.insert(key.to_string(), value.clone());
@@ -1054,6 +1081,17 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
         if id.trim().is_empty() {
             return Err(AppError::Validation {
                 context: "festivalManualThemeId".into(),
+                message: "不能为空白".into(),
+            });
+        }
+    }
+    // 灯宠皮肤 id：非空白即可；未知 id 由素材选择回落内置 + 告警，不在此报错
+    // （与 activeThemeId / festivalManualThemeId 同构，设计 D6）。三个开关为
+    // Option<bool>，类型已由反序列化把关，无需额外校验。
+    if let Some(id) = &config.lamp_pet_skin_id {
+        if id.trim().is_empty() {
+            return Err(AppError::Validation {
+                context: "lampPetSkinId".into(),
                 message: "不能为空白".into(),
             });
         }
@@ -1518,7 +1556,11 @@ fn nested_defaults() -> Value {
         "activeProfileId": null,
         "activeThemeId": null,
         "festivalThemeEnabled": null,
-        "festivalManualThemeId": null
+        "festivalManualThemeId": null,
+        "lampPetEnabled": null,
+        "lampPetMotionEnabled": null,
+        "lampPetSoundEnabled": null,
+        "lampPetSkinId": null
     })
 }
 
@@ -1556,6 +1598,7 @@ const STATE_ONLY_KEYS: &[&str] = &[
     "scrollPositions",
     "embedScrollPositions",
     "mediaPlaylists",
+    "lampPetGrowth",
 ];
 
 /// 补丁写边界校验（design §D1）：补丁键必须落在已知键集的对应层级内，
@@ -3874,5 +3917,90 @@ mod tests {
         let restored = restore_snapshot(base, &before).unwrap();
         assert_eq!(restored.festival_theme_enabled, Some(true));
         assert_eq!(restored.festival_manual_theme_id, None);
+    }
+
+    #[test]
+    fn lamp_pet_fields_default_none_and_patchable() {
+        let dir = temp_base("lamp_config");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        let config = load_config_at(base).unwrap();
+        assert_eq!(config.lamp_pet_enabled, None, "缺省 = 开（向后兼容）");
+        assert_eq!(config.lamp_pet_motion_enabled, None, "缺省 = 开");
+        assert_eq!(config.lamp_pet_sound_enabled, None, "缺省 = 关");
+        assert_eq!(config.lamp_pet_skin_id, None, "缺省 = 内置素盏");
+
+        let patched = apply_patch_at(
+            base,
+            &serde_json::json!({
+                "lampPetEnabled": false,
+                "lampPetMotionEnabled": false,
+                "lampPetSoundEnabled": true,
+                "lampPetSkinId": "skin-a"
+            }),
+        )
+        .expect("合法键应被补丁边界接受");
+        assert_eq!(patched.lamp_pet_enabled, Some(false));
+        assert_eq!(patched.lamp_pet_motion_enabled, Some(false));
+        assert_eq!(patched.lamp_pet_sound_enabled, Some(true));
+        assert_eq!(patched.lamp_pet_skin_id.as_deref(), Some("skin-a"));
+
+        let user: Value = serde_json::from_str(&read_user(base)).unwrap();
+        assert_eq!(user["lampPetEnabled"], serde_json::json!(false));
+        assert_eq!(user["lampPetSkinId"], serde_json::json!("skin-a"));
+
+        // 重启保持：重新加载仍读到补丁值。
+        let reloaded = load_config_at(base).unwrap();
+        assert_eq!(reloaded.lamp_pet_enabled, Some(false));
+        assert_eq!(reloaded.lamp_pet_skin_id.as_deref(), Some("skin-a"));
+
+        // 未知 skinId 通过（不报错），空白被拒。
+        let unknown = apply_patch_at(base, &serde_json::json!({"lampPetSkinId": "unknown-skin"}));
+        assert!(unknown.is_ok(), "未知 skinId 应通过: {unknown:?}");
+        let after = read_user(base);
+        let err = apply_patch_at(base, &serde_json::json!({"lampPetSkinId": "   "})).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert_eq!(read_user(base), after, "非法值不得落盘");
+    }
+
+    #[test]
+    fn lamp_pet_growth_stays_out_of_user_layer_and_is_state_only() {
+        let dir = temp_base("lamp_growth");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        let mut config = AppConfig::default();
+        config.lamp_pet_growth = Some(42);
+        save_config_at(base, &config).unwrap();
+
+        let user = read_user(base);
+        assert!(
+            !user.contains("lampPetGrowth"),
+            "成长值不得进 user 层: {user}"
+        );
+        let state = read_state(base);
+        assert!(
+            state.contains("lampPetGrowth"),
+            "成长值应落 state 层: {state}"
+        );
+        assert_eq!(load_config_at(base).unwrap().lamp_pet_growth, Some(42));
+
+        // 补丁边界拒绝成长值（派生状态不归 patch 管）。
+        let err = apply_patch_at(base, &serde_json::json!({"lampPetGrowth": 10})).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let message = format!("{err:?}");
+        assert!(message.contains("派生状态"), "应给出专属报错: {message}");
+    }
+
+    #[test]
+    fn lamp_pet_growth_write_failure_does_not_block_startup() {
+        let dir = temp_base("lamp_growth_fail");
+        let base = dir.path();
+        // state 路径被目录占用 → 写失败；load_config_at 仍应成功（降级）。
+        std::fs::create_dir_all(base.join("state")).unwrap();
+        std::fs::create_dir(base.join("state").join("state.json")).unwrap();
+        let config = load_config_at(base);
+        assert!(config.is_ok(), "成长值写失败不得阻塞启动: {config:?}");
     }
 }

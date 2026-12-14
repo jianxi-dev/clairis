@@ -10,6 +10,7 @@ mod extension_packages;
 mod extensions;
 mod festival;
 mod fonts;
+mod lamp;
 mod media_protocol;
 mod pptx_viewer;
 mod surfaces;
