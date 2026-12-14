@@ -22,11 +22,11 @@ const DOCUMENT_ENTRY: &str = "word/document.xml";
 // 与 `extension_packages::extract_zip` 的三条配额同值；本模块只按名读取单个
 // 条目、不整包解压，故条目数上限在此仅作整体体积的粗筛。
 /// 单个 zip 最多条目数。
-const MAX_ZIP_ENTRIES: usize = 2000;
+pub(crate) const MAX_ZIP_ENTRIES: usize = 2000;
 /// 解压后总字节数上限（所有文件之和）。
-const MAX_ZIP_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_ZIP_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// 单个条目解压后字节数上限。
-const MAX_ZIP_FILE_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_ZIP_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 // ── 错误辅助 ─────────────────────────────────────────────────
 
@@ -50,7 +50,7 @@ fn zip_err(context: &str, source: zip::result::ZipError) -> AppError {
 
 /// 校验 zip 条目名：拒绝绝对路径、`..` 穿越与任何非普通路径分量。
 /// 与 `extension_packages::safe_join` 同口径（本模块只按名读取，不落盘）。
-fn is_safe_entry_name(name: &str) -> bool {
+pub(crate) fn is_safe_entry_name(name: &str) -> bool {
     let rel = Path::new(name);
     if rel.is_absolute() {
         return false;
@@ -60,7 +60,7 @@ fn is_safe_entry_name(name: &str) -> bool {
 }
 
 /// 读取文件头 4 字节，判断是否为 ZIP（`PK\x03\x04` 本地文件头 / `PK\x05\x06` 空档）。
-fn has_zip_magic(path: &Path) -> Result<bool, AppError> {
+pub(crate) fn has_zip_magic(path: &Path) -> Result<bool, AppError> {
     let mut file =
         std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
     let mut head = [0u8; 4];
