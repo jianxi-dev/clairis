@@ -79,7 +79,7 @@ pub struct ExtensionManifest {
     pub source: String,
     #[serde(default = "default_schema_version")]
     pub schema_version: u32,
-    /// "config" | "registry" | "skill" | "theme"
+    /// "config" | "registry" | "skill" | "theme" | "effect" | "asset" | "content"
     #[serde(default = "default_kind")]
     pub kind: String,
     #[serde(default = "default_contributes")]
@@ -121,8 +121,9 @@ fn default_contributes() -> serde_json::Value {
 
 /// 从 `contributes` 推导包的执行模型（EXT-V2-1 / 设计 D7）。
 ///
-/// 现有四类贡献（`menus` / `toolbar` / `theme` / `snippets`）任一非空，或
-/// `contributes` 为空对象，都推导为 `"declarative"`（纯声明档）。
+/// 现有七类贡献（`menus` / `toolbar` / `theme` / `snippets` / `effects` /
+/// `assets` / `content`）任一非空，或 `contributes` 为空对象，都推导为
+/// `"declarative"`（纯声明档）。
 ///
 /// 扩展点：未来出现代码档（可执行代码 / 命令）时，在此按新贡献类型返回 `"code"`。
 pub(crate) fn derive_execution(_contributes: &serde_json::Value) -> &'static str {
@@ -143,7 +144,7 @@ pub struct ExtensionPackage {
     /// 宿主从 `contributes` 推导的执行模型："declarative"（纯声明档）。
     /// 推导规则见 `derive_execution`；未来出现代码档时在此扩展。
     pub execution: String,
-    /// "config" | "registry" | "skill" | "theme"
+    /// "config" | "registry" | "skill" | "theme" | "effect" | "asset" | "content"
     pub kind: String,
     pub permissions: Vec<String>,
     /// `manifest.minAppVersion` 原样投影；空串表示无版本约束。
@@ -165,11 +166,15 @@ pub struct ExtensionPackage {
 /// {"menus":[{"id":"pkg-menu","group":"pane-header","label":"包命令","icon":"sparkle","action":"toggle-preview","order":900}],
 ///  "toolbar":["format-bold"],
 ///  "theme":{"accent":"#c2410c"},
-///  "snippets":[{"id":"pkg-snippet","label":"包片段","keywords":["pkg"],"body":"# hi"}]}
+///  "snippets":[{"id":"pkg-snippet","label":"包片段","keywords":["pkg"],"body":"# hi"}],
+///  "effects":[{"id":"pkg-glow","primitive":"glow","params":{"color":"#c2410c"}}],
+///  "assets":[{"id":"pkg-bg","path":"assets/bg.png","kind":"image"}],
+///  "content":[{"id":"pkg-riddle","type":"riddle","payload":{"question":"？","answer":"月"}}]}
 /// ```
 ///
 /// 菜单 `enabled` 缺省 `true`、`order` 缺省 `900`；每类贡献需对应权限 scope
-/// （`menus:add` / `toolbar:add` / `theme:write` / `snippets:add`）。
+/// （`menus:add` / `toolbar:add` / `theme:write` / `snippets:add` /
+/// `effect:apply` / `asset:read` / `content:read`）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptedContributions {
@@ -177,6 +182,9 @@ pub struct AcceptedContributions {
     pub toolbar: Vec<String>,
     pub theme: BTreeMap<String, String>,
     pub snippets: Vec<PackageSnippet>,
+    pub effects: Vec<serde_json::Value>,
+    pub assets: Vec<serde_json::Value>,
+    pub content: Vec<serde_json::Value>,
 }
 
 /// 合并态的优先级旁表：key / snippet id → 贡献来源包的 `priority`。
@@ -328,12 +336,12 @@ fn manifest_issues(manifest: &ExtensionManifest) -> Vec<ManifestIssue> {
     }
     if !matches!(
         manifest.kind.as_str(),
-        "config" | "registry" | "skill" | "theme"
+        "config" | "registry" | "skill" | "theme" | "effect" | "asset" | "content"
     ) {
         issues.push(manifest_error(
             "kind",
             format!(
-                "kind {:?} 不属于 config|registry|skill|theme",
+                "kind {:?} 不属于 config|registry|skill|theme|effect|asset|content",
                 manifest.kind
             ),
         ));
@@ -512,6 +520,29 @@ fn contributes_issues(
         }
     }
 
+    for (key, scope) in [
+        ("effects", "effect:apply"),
+        ("assets", "asset:read"),
+        ("content", "content:read"),
+    ] {
+        if let Some(value) = obj.get(key) {
+            match value.as_array() {
+                Some(_) => {
+                    if !has_scope(permissions, scope) {
+                        issues.push(manifest_error(
+                            "permissions",
+                            format!("{key} 贡献缺少 {scope} 权限"),
+                        ));
+                    }
+                }
+                None => issues.push(manifest_error(
+                    &format!("contributes.{key}"),
+                    format!("{key} 必须是数组"),
+                )),
+            }
+        }
+    }
+
     issues
 }
 
@@ -546,7 +577,7 @@ pub fn manifest_json_schema() -> serde_json::Value {
             "description": {"type": "string"},
             "source": {"type": "string", "enum": ["builtin", "ai", "user"]},
             "schemaVersion": {"type": "integer", "enum": [1, 2, 3], "default": 1},
-            "kind": {"type": "string", "enum": ["config", "registry", "skill", "theme"], "default": "skill"},
+            "kind": {"type": "string", "enum": ["config", "registry", "skill", "theme", "effect", "asset", "content"], "default": "skill"},
             "contributes": {"type": "object"},
             "permissions": {"type": "array", "items": {"type": "string"}},
             "minAppVersion": {"type": "string", "default": ""},
@@ -981,7 +1012,41 @@ fn accept_parts(
         }
     }
 
+    for (key, scope) in [
+        ("effects", "effect:apply"),
+        ("assets", "asset:read"),
+        ("content", "content:read"),
+    ] {
+        if let Some(value) = obj.get(key) {
+            match value.as_array() {
+                Some(list) if !list.is_empty() => {
+                    if !has_scope(permissions, scope) {
+                        warnings.push(format!(
+                            "{package_id}: 缺少 {scope} 权限，已跳过 {key} 贡献"
+                        ));
+                    } else {
+                        accepted_push_all(&mut accepted, key, list);
+                    }
+                }
+                Some(_) => {}
+                None => warnings.push(format!("{package_id}: {key} 必须是数组")),
+            }
+        }
+    }
+
     (accepted, warnings)
+}
+
+/// 三类新贡献（effects / assets / content）逐项透传进 `AcceptedContributions`。
+/// 条目级形状校验归各层（effect 原语表 / asset 清单 / content 净化），此处只按
+/// scope 放行，保持与 `menus` 同构的「接受即透传」语义。
+fn accepted_push_all(accepted: &mut AcceptedContributions, key: &str, list: &[serde_json::Value]) {
+    match key {
+        "effects" => accepted.effects.extend(list.iter().cloned()),
+        "assets" => accepted.assets.extend(list.iter().cloned()),
+        "content" => accepted.content.extend(list.iter().cloned()),
+        _ => {}
+    }
 }
 
 /// 校验 manifest 的 `contributes`：按权限 scope 放行四类贡献，逐项校验并聚合告警。
@@ -5476,6 +5541,170 @@ mod tests {
         assert_eq!(accepted.snippets[0].label, "包片段");
         assert_eq!(accepted.snippets[0].keywords, vec!["pkg".to_string()]);
         assert_eq!(accepted.snippets[0].body, "# hi");
+    }
+
+    #[test]
+    fn accept_contributions_accepts_three_new_categories_with_scopes() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "effects": [{"id": "pkg-glow", "primitive": "glow",
+                             "params": {"color": "#c2410c"}}],
+                "assets": [{"id": "pkg-bg", "path": "assets/bg.png", "kind": "image"}],
+                "content": [{"id": "pkg-riddle", "type": "riddle",
+                             "payload": {"question": "？", "answer": "月"}}]
+            }),
+            &["effect:apply", "asset:read", "content:read"],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(accepted.effects.len(), 1);
+        assert_eq!(accepted.effects[0]["id"], serde_json::json!("pkg-glow"));
+        assert_eq!(accepted.effects[0]["primitive"], serde_json::json!("glow"));
+        assert_eq!(accepted.assets.len(), 1);
+        assert_eq!(
+            accepted.assets[0]["path"],
+            serde_json::json!("assets/bg.png")
+        );
+        assert_eq!(accepted.content.len(), 1);
+        assert_eq!(accepted.content[0]["type"], serde_json::json!("riddle"));
+    }
+
+    #[test]
+    fn accept_contributions_missing_scope_skips_new_category_with_one_warning() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "effects": [{"id": "pkg-glow", "primitive": "glow", "params": {}}]
+            }),
+            &[],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert!(accepted.effects.is_empty());
+        assert_eq!(warnings.len(), 1, "每个非空类别一条告警：{warnings:?}");
+        assert!(warnings[0].contains("pkg-demo"), "got {warnings:?}");
+        assert!(warnings[0].contains("effect:apply"), "got {warnings:?}");
+        assert!(warnings[0].contains("effects"), "got {warnings:?}");
+    }
+
+    #[test]
+    fn manifest_issues_reports_missing_scope_for_new_categories() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "effects": [{"id": "pkg-glow", "primitive": "glow", "params": {}}]
+            }),
+            &[],
+        );
+
+        let issues = manifest_issues(&manifest);
+
+        assert!(issues
+            .iter()
+            .any(|i| i.path == "permissions" && i.message.contains("effect:apply")));
+    }
+
+    #[test]
+    fn manifest_issues_rejects_non_array_new_categories() {
+        let manifest = manifest_with(
+            serde_json::json!({"assets": {"id": "pkg-bg"}}),
+            &["asset:read"],
+        );
+
+        let issues = manifest_issues(&manifest);
+
+        assert!(issues
+            .iter()
+            .any(|i| i.path == "contributes.assets" && i.message.contains("必须是数组")));
+    }
+
+    #[test]
+    fn kind_effect_package_imports_and_lists() {
+        let dir = temp_base("kind-effect");
+        let base = dir.path().to_path_buf();
+        let src = base.join("incoming");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join(MANIFEST_FILE),
+            serde_json::json!({
+                "id": "festival-glow",
+                "name": "节日光晕",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "kind": "effect",
+                "contributes": {"effects": [
+                    {"id": "pkg-glow", "primitive": "glow", "params": {"color": "#c2410c"}}
+                ]},
+                "permissions": ["effect:apply"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(src.join(SKILL_FILE), "# 节日光晕\n").unwrap();
+
+        let package = import_extension_package_at(&base, src.to_str().unwrap()).unwrap();
+
+        assert_eq!(package.kind, "effect");
+        assert!(package.warnings.is_empty(), "got {:?}", package.warnings);
+
+        let packages = list_extension_packages_at(&base).unwrap();
+        assert!(packages.iter().any(|p| p.id == "festival-glow"));
+    }
+
+    #[test]
+    fn kind_widget_package_is_rejected_with_closed_set_message() {
+        let manifest = v2_manifest("widget", 2);
+        let err = validate_manifest(&manifest).expect_err("未知 kind 应被拒绝");
+        match err {
+            AppError::Validation { message, .. } => {
+                assert!(message.contains("widget"), "got {message}");
+                assert!(message.contains("effect|asset|content"), "got {message}");
+            }
+            other => panic!("应为 Validation， got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn manifest_json_schema_kind_enum_has_seven_kinds() {
+        let schema = manifest_json_schema();
+        let values: Vec<&str> = schema
+            .get("properties")
+            .and_then(|p| p.get("kind"))
+            .and_then(|k| k.get("enum"))
+            .and_then(|e| e.as_array())
+            .expect("kind enum 应存在")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(
+            values,
+            vec!["config", "registry", "skill", "theme", "effect", "asset", "content"],
+            "kind enum 应为七类闭集"
+        );
+    }
+
+    #[test]
+    fn old_theme_package_behavior_unchanged_with_new_kinds() {
+        let dir = temp_base("kind-theme-unchanged");
+        let base = dir.path().to_path_buf();
+        write_theme_package(&base, "user-theme", "用户主题");
+
+        let packages = list_extension_packages_at(&base).unwrap();
+        let theme = packages.iter().find(|p| p.id == "user-theme").unwrap();
+
+        assert_eq!(theme.kind, "theme");
+        assert!(theme.enabled);
+        assert!(theme.warnings.is_empty(), "got {:?}", theme.warnings);
+
+        let (tokens, warnings) = active_theme_tokens_at(&base, Some("user-theme"));
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(tokens.get("--app-bg").map(String::as_str), Some("#101010"));
+        assert_eq!(
+            tokens.get("--app-text").map(String::as_str),
+            Some("#f0f0f0")
+        );
     }
 
     // ── execution 推导（EXT-V2-1 / 设计 D7）─────────────────────
