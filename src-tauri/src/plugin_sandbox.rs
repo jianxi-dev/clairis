@@ -106,6 +106,14 @@ pub fn initialization_script() -> String {
 /// 返回窗口句柄；创建失败映射为 [`AppError::Io`]（与 overlay 同语义，但用
 /// 返回错误而非 panic，便于测试与调用方处理）。
 pub fn create_sandbox_window(app: &AppHandle) -> Result<tauri::WebviewWindow, AppError> {
+    build_sandbox_window(app)
+}
+
+/// 与 [`create_sandbox_window`] 同构的泛型实现，使 mock runtime 测试也能验证
+/// 「独立 webview 可创建且标签正确」，生产路径仍走 [`create_sandbox_window`]。
+fn build_sandbox_window<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Result<tauri::WebviewWindow<R>, AppError> {
     let spec = sandbox_window_spec();
     WebviewWindowBuilder::new(app, spec.label, WebviewUrl::App(spec.url.into()))
         .title(spec.title)
@@ -501,5 +509,124 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect();
         assert_eq!(windows, vec!["main", "overlay"], "default.json 不变");
+    }
+
+    fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
+        tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("build mock app")
+    }
+
+    #[test]
+    fn 票3_谁在哪跑_独立_webview_不共享主窗口_capability() {
+        let app = mock_app();
+        let window = build_sandbox_window(app.handle()).expect("独立 webview 应可创建");
+        assert_eq!(window.label(), SANDBOX_WINDOW_LABEL);
+        assert_ne!(window.label(), "main");
+        assert_ne!(window.label(), "overlay");
+
+        let default: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let windows: Vec<&str> = default["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(windows, vec!["main", "overlay"]);
+        assert!(!windows.contains(&window.label()));
+
+        let cap: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/plugin-sandbox.json")).unwrap();
+        assert_eq!(
+            cap["windows"].as_array().unwrap(),
+            &vec![serde_json::json!("plugin-sandbox")]
+        );
+    }
+
+    #[test]
+    fn 票3_csp_生效_外链与_eval_被拒() {
+        let script_src = SANDBOX_CSP
+            .split(';')
+            .map(str::trim)
+            .find(|d| d.starts_with("script-src"))
+            .expect("CSP 含 script-src");
+        assert_eq!(script_src, "script-src 'self'");
+        for forbidden in ["unsafe-eval", "unsafe-inline", "http:", "https:", "*"] {
+            assert!(
+                !script_src.contains(forbidden),
+                "script-src 不得含 {forbidden}: {script_src}"
+            );
+        }
+        assert!(SANDBOX_CSP.contains("object-src 'none'"));
+        assert!(SANDBOX_CSP.contains("base-uri 'none'"));
+        assert!(SANDBOX_CSP.contains("default-src 'self'"));
+
+        let script = initialization_script();
+        assert!(script.contains("Content-Security-Policy"));
+        assert!(script.contains(SANDBOX_CSP));
+
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert!(conf["app"]["security"]["csp"].is_null());
+    }
+
+    #[test]
+    fn 票3_权限默认拒_未授予即不可用() {
+        let mut registry = SandboxPermissionRegistry::new();
+        for perm in PERMISSION_SURFACE {
+            assert!(
+                !registry.is_granted(perm),
+                "默认全拒：{perm} 未授予即不可用"
+            );
+            assert!(!registry.authorize(perm, None), "{perm} 未授予即拒");
+        }
+        assert!(registry.grant("document-read-selection", None));
+        assert!(registry.authorize("document-read-selection", None));
+        assert!(!registry.grant("file-read-grant", None));
+        assert!(!registry.grant("network-fetch", None));
+        assert!(!registry.is_granted("file-read-grant"));
+        assert!(!registry.is_granted("network-fetch"));
+    }
+
+    #[test]
+    fn 票3_永不开放四项不可达_无授予入口() {
+        let mut registry = SandboxPermissionRegistry::new();
+        for forbidden in NEVER_OPEN {
+            assert!(
+                !SandboxPermissionRegistry::grantable(forbidden),
+                "{forbidden} 不得有授予入口"
+            );
+            assert!(!registry.grant(forbidden, None), "{forbidden} 授予硬拒");
+            assert!(!registry.is_granted(forbidden));
+            assert!(!registry.authorize(forbidden, None));
+        }
+
+        let cap: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/plugin-sandbox.json")).unwrap();
+        let cap_permissions: Vec<&str> = cap["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        let permissions_toml: toml::Value =
+            toml::from_str(include_str!("../permissions/plugin-sandbox.toml")).unwrap();
+        let permission_ids: Vec<&str> = permissions_toml["permission"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["identifier"].as_str())
+            .collect();
+        for forbidden in NEVER_OPEN {
+            assert!(
+                !cap_permissions.contains(&forbidden),
+                "capability 权限项不得含永不开放项: {forbidden}"
+            );
+            assert!(
+                !permission_ids.contains(&forbidden),
+                "permissions 清单不得含永不开放项: {forbidden}"
+            );
+        }
     }
 }
