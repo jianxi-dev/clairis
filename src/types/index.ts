@@ -16,7 +16,8 @@ export type FileKind =
   | "image"
   | "video"
   | "audio"
-  | "pdf";
+  | "pdf"
+  | "docx";
 
 export type TranslationProvider = "ollama" | "openai";
 

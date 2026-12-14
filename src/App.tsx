@@ -5,7 +5,7 @@ import { useStore } from "./stores/index";
 import { defaultSaveName } from "./lib/pathName";
 import { getFileInfo } from "./lib/fileInfo";
 import { withManagedDatesForSave } from "./lib/managedDatesOnSave";
-import { isMediaKind } from "./stores/index";
+import { isReadonlyPreviewKind } from "./stores/index";
 import { useEditorStore } from "./stores/editorStore";
 import { useCaptureOverlayStore } from "./stores/captureOverlay";
 import { useDocPropertyPanelStore } from "./stores/docPropertyPanel";
@@ -343,7 +343,7 @@ function App() {
 
   const handleSaveFile = useCallback(async () => {
     if (!isTauri || !activeTab) return;
-    if (isMediaKind(activeTab.fileKind)) return;
+    if (isReadonlyPreviewKind(activeTab.fileKind)) return;
     const tabId = activeTab.id;
     // 保存一律先 flush：节流窗口内 store 快照滞后于 live 视图，直接读会存到旧文。
     flushTabContent(tabId);
@@ -524,7 +524,7 @@ function App() {
 
   useEffect(() => {
     if (!activeTab?.dirty || !activeTab?.path) return;
-    if (isMediaKind(activeTab.fileKind)) return;
+    if (isReadonlyPreviewKind(activeTab.fileKind)) return;
     const tabId = activeTab.id;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
 

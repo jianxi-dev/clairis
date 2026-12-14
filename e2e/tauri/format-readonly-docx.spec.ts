@@ -1,0 +1,93 @@
+import { test, expect } from "@playwright/test";
+
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+
+async function openFile(
+  page: import("@playwright/test").Page,
+  path: string,
+  content: string,
+) {
+  await page.evaluate(
+    ([p, c]) => {
+      const w = window as unknown as Record<string, unknown>;
+      (
+        w as {
+          __biaoyue_openFile__?: (
+            path: string,
+            content: string,
+            title: string,
+          ) => void;
+        }
+      ).__biaoyue_openFile__?.(p, c, p.split("/").pop() ?? p);
+    },
+    [path, content],
+  );
+  await page.waitForTimeout(300);
+}
+
+test("打开 .docx 路由到只读 viewer（标题 / 段落 / 表格可见，不进 CM6）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/report.docx", "");
+
+  const viewer = page.getByTestId("docx-viewer");
+  await expect(viewer).toHaveCount(1);
+  await expect(viewer.locator("h1")).toHaveText("Docx 标题");
+  await expect(viewer.locator("p strong")).toHaveText("粗体");
+  await expect(viewer.locator("td")).toHaveCount(2);
+
+  // 只读：CM6 容器隐藏且未装载内容、无 contenteditable / 文本输入控件
+  const cm = page.locator(".cm-editor");
+  await expect(cm).toHaveCount(1);
+  await expect(cm).toBeHidden();
+  await expect(cm.locator(".cm-content")).toHaveText("");
+  await expect(page.locator("textarea")).toHaveCount(0);
+
+  // 页签无编辑 / 源码切换入口（模式按钮隐藏，与媒体类同构）
+  await expect(page.getByTestId("pane-mode")).toHaveCount(0);
+});
+
+test("损坏 .docx 显示可读错误态（不崩、不显示二进制）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_docx_fail__ = ["/Users/test/broken.docx"];`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/broken.docx", "");
+
+  const viewer = page.getByTestId("docx-viewer");
+  await expect(viewer).toHaveCount(1);
+  await expect(viewer).toContainText("不是有效的 Word 文档");
+  const cm = page.locator(".cm-editor");
+  await expect(cm).toHaveCount(1);
+  await expect(cm).toBeHidden();
+});
+
+test("docx 页签不可保存（Cmd+S 不写盘、字节不变）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/report.docx", "");
+  await expect(page.getByTestId("docx-viewer")).toHaveCount(1);
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__saved_files__ = {};
+    w.__save_calls__ = [];
+  });
+  await page.keyboard.press("Meta+s");
+  await page.waitForTimeout(400);
+
+  const saved = await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    return (w.__save_calls__ as unknown[])?.length ?? 0;
+  });
+  expect(saved).toBe(0);
+});

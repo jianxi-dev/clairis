@@ -1095,6 +1095,46 @@ function mockInvoke(cmd, args) {
     }
     return "AAECAwQ=";
   }
+  if (cmd === "read_docx_document" && args && args.path) {
+    // docx 只读查看 mock：正常 docx 返回固定受控节点；损坏路径（__biaoyue_docx_fail__）
+    // 拒绝为可读错误。节点形状与 Rust DocBlock 的 camelCase serde 对齐。
+    var failDocx = window.__biaoyue_docx_fail__;
+    if (Array.isArray(failDocx) && failDocx.indexOf(args.path) >= 0) {
+      return Promise.reject("不是有效的 Word 文档（缺少 word/document.xml）");
+    }
+    var override = window.__biaoyue_docx_blocks__;
+    if (Array.isArray(override)) return cloneJson(override);
+    return [
+      {
+        heading: {
+          level: 1,
+          runs: [{ text: "Docx 标题", bold: false, italic: false }],
+        },
+      },
+      {
+        paragraph: {
+          align: null,
+          runs: [
+            { text: "第一段正文，含 ", bold: false, italic: false },
+            { text: "粗体", bold: true, italic: false },
+            { text: " 与 ", bold: false, italic: false },
+            { text: "斜体", bold: false, italic: true },
+            { text: "。", bold: false, italic: false },
+          ],
+        },
+      },
+      {
+        table: {
+          rows: [
+            [
+              [{ paragraph: { align: null, runs: [{ text: "A1", bold: false, italic: false }] } }],
+              [{ paragraph: { align: null, runs: [{ text: "B1", bold: false, italic: false }] } }],
+            ],
+          ],
+        },
+      },
+    ];
+  }
   if (cmd === "open_file_direct" && args && args.path) {
     var failPaths = window.__biaoyue_fail_open_paths__;
     if (Array.isArray(failPaths) && failPaths.indexOf(args.path) >= 0) {
