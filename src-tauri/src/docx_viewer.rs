@@ -8,7 +8,10 @@
 //! symlink 条目，条目数 / 单文件 / 总字节三条上限防 zip bomb。
 
 use std::io::Read;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+
+use serde::Serialize;
+use tauri::AppHandle;
 
 use crate::errors::AppError;
 
@@ -185,7 +188,8 @@ pub fn extract_docx_document_xml(path: &Path) -> Result<String, AppError> {
 // 不经 Markdown 中间表示、不进 CM6、零执行（只读文本）。
 
 /// 文本 run：一段带格式标记的纯文本。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DocRun {
     pub text: String,
     pub bold: bool,
@@ -203,7 +207,8 @@ impl DocRun {
 }
 
 /// 受控文档块：段落 / 标题 / 表格 / 列表的封闭闭集。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum DocBlock {
     Paragraph {
         align: Option<String>,
@@ -303,6 +308,23 @@ pub fn parse_document_xml(xml: &str) -> Result<Vec<DocBlock>, AppError> {
 pub fn read_docx_blocks(path: &Path) -> Result<Vec<DocBlock>, AppError> {
     let xml = extract_docx_document_xml(path)?;
     parse_document_xml(&xml)
+}
+
+/// 只读查看入口（format-readonly-docx task3）：从 docx 路径受限解包并解析为
+/// 受控文档节点，序列化为 camelCase JSON 供前端只读渲染。
+///
+/// 薄壳：解包 / 解析全在同步函数内完成（zip 读取 + quick-xml 解析均为阻塞
+/// IO），用 `spawn_blocking` 移出异步运行时线程。零执行、只读文本。
+#[tauri::command]
+pub async fn read_docx_document(app: AppHandle, path: String) -> Result<Vec<DocBlock>, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || read_docx_blocks(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "docx".into(),
+            message: format!("docx 解析任务失败：{e}"),
+        })?
 }
 
 fn parse_body(xml: &str, state: &mut ParseState) -> Result<Vec<DocBlock>, AppError> {
@@ -956,6 +978,36 @@ mod tests {
             }
             other => panic!("应为段落，got {other:?}"),
         }
+    }
+
+    #[test]
+    fn doc_block_serializes_to_camel_case_tagged_shape() {
+        let blocks = vec![
+            DocBlock::Heading {
+                level: 2,
+                runs: vec![DocRun {
+                    text: "标题".into(),
+                    bold: true,
+                    italic: false,
+                }],
+            },
+            DocBlock::Paragraph {
+                align: Some("center".into()),
+                runs: vec![DocRun {
+                    text: "正文".into(),
+                    bold: false,
+                    italic: true,
+                }],
+            },
+        ];
+        let json = serde_json::to_string(&blocks).expect("应可序列化");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v[0]["heading"]["level"], 2);
+        assert_eq!(v[0]["heading"]["runs"][0]["text"], "标题");
+        assert_eq!(v[0]["heading"]["runs"][0]["bold"], true);
+        assert_eq!(v[1]["paragraph"]["align"], "center");
+        assert_eq!(v[1]["paragraph"]["runs"][0]["italic"], true);
+        assert!(!json.contains("ordered_at"));
     }
 
     #[test]
