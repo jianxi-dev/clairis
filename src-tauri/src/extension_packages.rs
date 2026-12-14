@@ -1012,11 +1012,28 @@ fn accept_parts(
         }
     }
 
-    for (key, scope) in [
-        ("effects", "effect:apply"),
-        ("assets", "asset:read"),
-        ("content", "content:read"),
-    ] {
+    if let Some(value) = obj.get("effects") {
+        match value.as_array() {
+            Some(list) if !list.is_empty() => {
+                if !has_scope(permissions, "effect:apply") {
+                    warnings.push(format!(
+                        "{package_id}: 缺少 effect:apply 权限，已跳过 effects 贡献"
+                    ));
+                } else {
+                    let (accepted_effects, effect_warnings) =
+                        crate::extensions::accept_effect_entries(list);
+                    accepted.effects = accepted_effects;
+                    for warning in effect_warnings {
+                        warnings.push(format!("{package_id}: {warning}"));
+                    }
+                }
+            }
+            Some(_) => {}
+            None => warnings.push(format!("{package_id}: effects 必须是数组")),
+        }
+    }
+
+    for (key, scope) in [("assets", "asset:read"), ("content", "content:read")] {
         if let Some(value) = obj.get(key) {
             match value.as_array() {
                 Some(list) if !list.is_empty() => {
@@ -1035,6 +1052,10 @@ fn accept_parts(
     }
 
     (accepted, warnings)
+}
+
+fn effect_id(entry: &serde_json::Value) -> Option<&str> {
+    entry.get("id").and_then(|v| v.as_str())
 }
 
 /// 三类新贡献（effects / assets / content）逐项透传进 `AcceptedContributions`。
@@ -1131,6 +1152,33 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
                 &package.id,
                 &mut warnings,
             );
+        }
+        for entry in accepted.effects {
+            if !merged
+                .effects
+                .iter()
+                .any(|existing| effect_id(existing) == effect_id(&entry))
+            {
+                merged.effects.push(entry);
+            }
+        }
+        for entry in accepted.assets {
+            if !merged
+                .assets
+                .iter()
+                .any(|existing| existing.get("id") == entry.get("id"))
+            {
+                merged.assets.push(entry);
+            }
+        }
+        for entry in accepted.content {
+            if !merged
+                .content
+                .iter()
+                .any(|existing| existing.get("id") == entry.get("id"))
+            {
+                merged.content.push(entry);
+            }
         }
         for warning in package_warnings {
             if warning.starts_with(&package.id) {
@@ -5651,6 +5699,98 @@ mod tests {
 
         let packages = list_extension_packages_at(&base).unwrap();
         assert!(packages.iter().any(|p| p.id == "festival-glow"));
+    }
+
+    #[test]
+    fn effect_package_effects_reach_enabled_contributions_and_survive_uninstall() {
+        let dir = temp_base("effect-lifecycle");
+        let base = dir.path().to_path_buf();
+        let src = base.join("incoming");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join(MANIFEST_FILE),
+            serde_json::json!({
+                "id": "festival-glow",
+                "name": "节日光晕",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "kind": "effect",
+                "contributes": {"effects": [
+                    {"id": "pkg-glow", "primitive": "glow", "params": {"color": "#c2410c"}}
+                ]},
+                "permissions": ["effect:apply"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(src.join(SKILL_FILE), "# 节日光晕\n").unwrap();
+
+        import_extension_package_at(&base, src.to_str().unwrap()).unwrap();
+
+        let (merged, warnings) = enabled_contributions(&base);
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(merged.effects.len(), 1, "效果应进入宿主解释集合");
+        assert_eq!(merged.effects[0]["id"], serde_json::json!("pkg-glow"));
+        assert_eq!(merged.effects[0]["primitive"], serde_json::json!("glow"));
+
+        remove_extension_package_at(&base, "festival-glow").unwrap();
+
+        let (after, _) = enabled_contributions(&base);
+        assert!(
+            after.effects.is_empty(),
+            "卸载后效果应消失（热应用由 extensions-changed 驱动）"
+        );
+    }
+
+    #[test]
+    fn effect_package_rejects_css_entry_with_aggregated_warning() {
+        let dir = temp_base("effect-css-reject");
+        let base = dir.path().to_path_buf();
+        let src = base.join("incoming");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join(MANIFEST_FILE),
+            serde_json::json!({
+                "id": "festival-glow",
+                "name": "节日光晕",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "kind": "effect",
+                "contributes": {"effects": [
+                    {"id": "ok-glow", "primitive": "glow", "params": {"color": "#c2410c"}},
+                    {"id": "bad-css", "primitive": "glow", "params": {},
+                     "css": "body{color:red}"}
+                ]},
+                "permissions": ["effect:apply"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(src.join(SKILL_FILE), "# 节日光晕\n").unwrap();
+
+        let package = import_extension_package_at(&base, src.to_str().unwrap()).unwrap();
+
+        assert_eq!(
+            package.warnings.len(),
+            1,
+            "拒收聚合成一条：{:?}",
+            package.warnings
+        );
+        assert!(
+            package.warnings[0].contains("bad-css") && package.warnings[0].contains("css"),
+            "got {:?}",
+            package.warnings
+        );
+
+        let (merged, _) = enabled_contributions(&base);
+        assert_eq!(merged.effects.len(), 1, "合法项仍生效");
+        assert_eq!(merged.effects[0]["id"], serde_json::json!("ok-glow"));
+        assert!(
+            !merged.effects.iter().any(|e| e.get("css").is_some()),
+            "不得透传任意 CSS"
+        );
     }
 
     #[test]
