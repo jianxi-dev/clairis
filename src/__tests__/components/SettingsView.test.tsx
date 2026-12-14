@@ -70,8 +70,10 @@ const UNDERLINE_STYLES: SurfacePayload = {
   warnings: [],
 };
 
+const saveAppConfigMock = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+
 vi.mock("../../hooks/useConfig", () => ({
-  saveAppConfig: () => Promise.resolve(),
+  saveAppConfig: saveAppConfigMock,
   reloadAppConfig: vi.fn(),
   applyTheme: vi.fn(),
   applyReaderSkin: (skin: string) => {
@@ -94,6 +96,7 @@ const NAV_LABELS = [
   "悬浮预览",
   "AI 服务",
   "扩展",
+  "灯宠",
   "快捷键",
   "数据与备份",
   "关于",
@@ -108,6 +111,7 @@ beforeEach(() => {
   document.documentElement.classList.remove("dark", "warm");
   invokeMock.mockReset();
   invokeMock.mockResolvedValue(null);
+  saveAppConfigMock.mockClear();
 });
 
 afterEach(() => {
@@ -122,12 +126,12 @@ afterEach(() => {
 });
 
 describe("SettingsView", () => {
-  it("渲染设置场景：11 个分区且顺序严格相等", () => {
+  it("渲染设置场景：12 个分区且顺序严格相等", () => {
     render(<SettingsView onClose={() => {}} />);
 
     expect(screen.getByTestId("settings-scene")).toBeTruthy();
     const items = screen.getAllByTestId("settings-nav-item");
-    expect(items).toHaveLength(11);
+    expect(items).toHaveLength(12);
     expect(items.map((item) => item.textContent)).toEqual(NAV_LABELS);
   });
 
@@ -398,7 +402,7 @@ describe("SettingsView", () => {
       return null;
     });
     render(<SettingsView onClose={() => {}} />);
-    fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[10]);
 
     expect(screen.getByTestId("migration-import-pick")).toBeTruthy();
     fireEvent.click(screen.getByTestId("migration-import-pick"));
@@ -448,7 +452,7 @@ describe("SettingsView", () => {
       return null;
     });
     render(<SettingsView onClose={() => {}} />);
-    fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[10]);
 
     fireEvent.click(screen.getByTestId("migration-export"));
     const exportNotice = await screen.findByTestId("migration-import-notice");
@@ -479,7 +483,7 @@ describe("SettingsView", () => {
       return null;
     });
     render(<SettingsView onClose={() => {}} />);
-    fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[10]);
 
     // 迁移快照独立成列，含 name / createdAt / reason。
     const rows = await screen.findAllByTestId("migration-snapshot-item");
@@ -519,7 +523,7 @@ describe("SettingsView", () => {
       return null;
     });
     render(<SettingsView onClose={() => {}} />);
-    fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[10]);
 
     const row = await screen.findByTestId("migration-snapshot-item");
     fireEvent.click(
@@ -551,7 +555,7 @@ describe("SettingsView", () => {
 
     try {
       render(<SettingsView onClose={() => {}} />);
-      fireEvent.click(screen.getAllByTestId("settings-nav-item")[9]);
+      fireEvent.click(screen.getAllByTestId("settings-nav-item")[10]);
 
       fireEvent.click(screen.getByTestId("migration-import-pick"));
       await screen.findByTestId("migration-diff");
@@ -939,5 +943,59 @@ describe("SettingsView", () => {
       window.removeEventListener("surfaces-changed", handler);
       window.removeEventListener("extensions-changed", handler);
     }
+  });
+
+  it("灯宠区：四控件就位，缺省语义为开/开/关/内置素盏", () => {
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[8]);
+
+    expect(screen.getByTestId("settings-lamp")).toBeTruthy();
+    const enabled = screen.getByTestId("lamp-pet-enabled") as HTMLInputElement;
+    const motion = screen.getByTestId("lamp-pet-motion") as HTMLInputElement;
+    const sound = screen.getByTestId("lamp-pet-sound") as HTMLInputElement;
+    expect(enabled.checked).toBe(true);
+    expect(motion.checked).toBe(true);
+    expect(sound.checked).toBe(false);
+    expect(screen.getByTestId("lamp-skin-null")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("灯宠区：开关写入四字段并落盘", () => {
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[8]);
+
+    fireEvent.click(screen.getByTestId("lamp-pet-enabled"));
+    expect(useEditorStore.getState().config.lampPetEnabled).toBe(false);
+
+    fireEvent.click(screen.getByTestId("lamp-pet-motion"));
+    expect(useEditorStore.getState().config.lampPetMotionEnabled).toBe(false);
+
+    fireEvent.click(screen.getByTestId("lamp-pet-sound"));
+    expect(useEditorStore.getState().config.lampPetSoundEnabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId("lamp-skin-skin-ai"));
+    expect(useEditorStore.getState().config.lampPetSkinId).toBe("skin-ai");
+    expect(screen.getByTestId("lamp-skin-skin-ai")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("lamp-skin-null")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("灯宠区：写入经 saveAppConfig 落盘", async () => {
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[8]);
+
+    fireEvent.click(screen.getByTestId("lamp-pet-enabled"));
+    fireEvent.click(screen.getByTestId("lamp-skin-skin-web"));
+
+    await vi.waitFor(() => expect(saveAppConfigMock).toHaveBeenCalled());
+    expect(useEditorStore.getState().config.lampPetEnabled).toBe(false);
+    expect(useEditorStore.getState().config.lampPetSkinId).toBe("skin-web");
   });
 });

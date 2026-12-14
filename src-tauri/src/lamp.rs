@@ -177,9 +177,44 @@ pub fn write_growth(base: &Path, growth: u32) -> Result<(), AppError> {
 
 /// 积累成长值（读 → 加 → 写），写失败降级为不积累（返回 `false`，不阻塞启动）。
 pub fn accumulate_growth(base: &Path, delta: u32) -> bool {
+    if delta == 0 {
+        return true;
+    }
     let current = read_growth(base);
     let next = current.saturating_add(delta).min(LAMP_GROWTH_MAX);
     write_growth(base, next).is_ok()
+}
+
+/// 单次活动的成长值增量（设计 D6「阅读 / 写作 / AI / 浏览积累」）。
+/// 单位是「次」而非时长：宿主按活动事件触发，不持有计时器。
+pub const GROWTH_DELTA_READING: u32 = 2;
+pub const GROWTH_DELTA_WRITING: u32 = 3;
+pub const GROWTH_DELTA_AI: u32 = 2;
+pub const GROWTH_DELTA_WEB: u32 = 1;
+
+/// 活动→成长值增量。媒体 / 节日 / 休眠不积累（设计 D6 只列四类活动）。
+pub fn growth_delta(activity: ActivityType) -> u32 {
+    match activity {
+        ActivityType::Reading => GROWTH_DELTA_READING,
+        ActivityType::Writing => GROWTH_DELTA_WRITING,
+        ActivityType::Ai => GROWTH_DELTA_AI,
+        ActivityType::Web => GROWTH_DELTA_WEB,
+        ActivityType::Media => 0,
+    }
+}
+
+/// 记录一次活动并积累成长值（写 state 层；失败降级为不积累，返回 `false`）。
+///
+/// 灯宠开关关闭时**不积累**（`enabled` 由宿主从 `lamp_pet_enabled` 传入）——
+/// 关闭的灯宠不该继续涨成长值。`activity` 为 `None`（活动检测失败）不积累。
+pub fn record_lamp_activity(base: &Path, activity: Option<ActivityType>, enabled: bool) -> bool {
+    if !enabled {
+        return false;
+    }
+    let Some(activity) = activity else {
+        return false;
+    };
+    accumulate_growth(base, growth_delta(activity))
 }
 
 /// state 层路径（与 config 的 `state/state.json` 同构）。
@@ -521,6 +556,60 @@ mod tests {
         let judged = riddle_judge(base, 0, "月", 0).expect("应判分");
         assert!(judged.correct);
         assert_eq!(judged.score, 1);
+    }
+
+    #[test]
+    fn 四类活动按增量积累成长值() {
+        let cases = [
+            (ActivityType::Reading, GROWTH_DELTA_READING),
+            (ActivityType::Writing, GROWTH_DELTA_WRITING),
+            (ActivityType::Ai, GROWTH_DELTA_AI),
+            (ActivityType::Web, GROWTH_DELTA_WEB),
+        ];
+        for (activity, delta) in cases {
+            assert!(delta > 0, "{activity:?} 应积累");
+            let dir = tempfile::tempdir().unwrap();
+            assert!(record_lamp_activity(dir.path(), Some(activity), true));
+            assert_eq!(read_growth(dir.path()), delta, "{activity:?}");
+        }
+    }
+
+    #[test]
+    fn 影音活动不积累成长值() {
+        let dir = tempfile::tempdir().unwrap();
+        record_lamp_activity(dir.path(), Some(ActivityType::Media), true);
+        assert_eq!(read_growth(dir.path()), 0, "影音不积累");
+    }
+
+    #[test]
+    fn 灯宠关闭时不积累() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!record_lamp_activity(
+            dir.path(),
+            Some(ActivityType::Reading),
+            false
+        ));
+        assert_eq!(read_growth(dir.path()), 0, "关闭的灯宠不该涨成长值");
+    }
+
+    #[test]
+    fn 活动检测失败不积累() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!record_lamp_activity(dir.path(), None, true));
+        assert_eq!(read_growth(dir.path()), 0);
+    }
+
+    #[test]
+    fn 成长值积累到上限后不再增长() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        assert!(write_growth(base, LAMP_GROWTH_MAX).is_ok());
+        assert!(record_lamp_activity(
+            base,
+            Some(ActivityType::Writing),
+            true
+        ));
+        assert_eq!(read_growth(base), LAMP_GROWTH_MAX, "上限后不得再涨");
     }
 
     #[test]

@@ -4003,4 +4003,33 @@ mod tests {
         let config = load_config_at(base);
         assert!(config.is_ok(), "成长值写失败不得阻塞启动: {config:?}");
     }
+
+    #[test]
+    fn lamp_pet_fields_restore_snapshot_rolls_back() {
+        let dir = temp_base("lamp_restore");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        apply_patch_at(base, &serde_json::json!({"lampPetEnabled": true})).unwrap();
+        apply_patch_at(
+            base,
+            &serde_json::json!({
+                "lampPetEnabled": false,
+                "lampPetMotionEnabled": false,
+                "lampPetSoundEnabled": true,
+                "lampPetSkinId": "skin-b"
+            }),
+        )
+        .unwrap();
+        assert_eq!(load_config_at(base).unwrap().lamp_pet_enabled, Some(false));
+
+        // 最新快照保存的是第二次写入前的状态（lampPetEnabled=true、其余缺省）。
+        let snapshots = list_snapshots(base).unwrap();
+        let before = snapshots.last().unwrap().clone();
+        let restored = restore_snapshot(base, &before).unwrap();
+        assert_eq!(restored.lamp_pet_enabled, Some(true));
+        assert_eq!(restored.lamp_pet_motion_enabled, None);
+        assert_eq!(restored.lamp_pet_sound_enabled, None);
+        assert_eq!(restored.lamp_pet_skin_id, None);
+    }
 }

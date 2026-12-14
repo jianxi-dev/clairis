@@ -209,6 +209,7 @@ const SECTIONS = [
   { id: "preview", label: "悬浮预览" },
   { id: "ai", label: "AI 服务" },
   { id: "extensions", label: "扩展" },
+  { id: "lamp", label: "灯宠" },
   { id: "shortcuts", label: "快捷键" },
   { id: "data", label: "数据与备份" },
   { id: "about", label: "关于" },
@@ -324,6 +325,16 @@ const SEARCH_PANEL_POS_OPTIONS = [
   { value: "left", label: "左侧" },
   { value: "center", label: "居中" },
   { value: "right", label: "右侧" },
+] as const;
+
+const LAMP_SKIN_OPTIONS = [
+  { value: null, label: "内置素盏" },
+  { value: "skin-reading", label: "青灯" },
+  { value: "skin-ai", label: "灵灯" },
+  { value: "skin-writing", label: "烛火" },
+  { value: "skin-media", label: "暖光" },
+  { value: "skin-web", label: "微光" },
+  { value: "skin-festival", label: "花灯" },
 ] as const;
 
 /** 模板字段可选类型 = 注册表 14 项（与面板一致，不含 unknown 收编态）。 */
@@ -976,6 +987,16 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const openaiModel = useEditorStore((s) => s.config.openaiModel ?? "");
   const setConfig = useEditorStore((s) => s.setConfig);
   const setFontSize = useEditorStore((s) => s.setFontSize);
+  const lampPetEnabled = useEditorStore(
+    (s) => s.config.lampPetEnabled !== false,
+  );
+  const lampPetMotion = useEditorStore(
+    (s) => s.config.lampPetMotionEnabled !== false,
+  );
+  const lampPetSound = useEditorStore(
+    (s) => s.config.lampPetSoundEnabled === true,
+  );
+  const lampPetSkinId = useEditorStore((s) => s.config.lampPetSkinId ?? null);
   const headingFonts = useEditorStore((s) => s.config.headingFonts);
   const headingFontMap = useMemo(() => headingFonts ?? {}, [headingFonts]);
   const bodyFont = useEditorStore((s) => s.config.bodyFont ?? null);
@@ -4216,6 +4237,112 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
               dropActive={dropActive}
               setDropActive={setDropActive}
             />
+          )}
+
+          {active === "lamp" && (
+            <div className="space-y-6" data-testid="settings-lamp">
+              <section>
+                <h2 className="mb-1 text-sm font-medium text-[var(--app-text-strong)]">
+                  灯宠
+                </h2>
+                <p className="mb-3 text-xs text-[var(--app-text-3)]">
+                  常驻小浮层，随阅读 / 写作 / AI / 浏览积累成长值。
+                </p>
+                <label className="flex cursor-pointer items-start gap-2">
+                  <input
+                    type="checkbox"
+                    data-testid="lamp-pet-enabled"
+                    checked={lampPetEnabled}
+                    onChange={(e) => {
+                      setConfig({ lampPetEnabled: e.target.checked });
+                      void saveAppConfig();
+                    }}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block text-sm text-[var(--app-text)]">
+                      显示灯宠
+                    </span>
+                    <span className="block text-xs text-[var(--app-text-3)]">
+                      关闭后界面不出现灯宠浮层，也不积累成长值
+                    </span>
+                  </span>
+                </label>
+                <label className="mt-2 flex cursor-pointer items-start gap-2">
+                  <input
+                    type="checkbox"
+                    data-testid="lamp-pet-motion"
+                    checked={lampPetMotion}
+                    onChange={(e) => {
+                      setConfig({ lampPetMotionEnabled: e.target.checked });
+                      void saveAppConfig();
+                    }}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block text-sm text-[var(--app-text)]">
+                      灯宠动画
+                    </span>
+                    <span className="block text-xs text-[var(--app-text-3)]">
+                      关闭后静态显示，素材仍可见
+                    </span>
+                  </span>
+                </label>
+                <label className="mt-2 flex cursor-pointer items-start gap-2">
+                  <input
+                    type="checkbox"
+                    data-testid="lamp-pet-sound"
+                    checked={lampPetSound}
+                    onChange={(e) => {
+                      setConfig({ lampPetSoundEnabled: e.target.checked });
+                      void saveAppConfig();
+                    }}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block text-sm text-[var(--app-text)]">
+                      灯宠音效
+                    </span>
+                    <span className="block text-xs text-[var(--app-text-3)]">
+                      默认关闭；音效素材随扩展包提供
+                    </span>
+                  </span>
+                </label>
+              </section>
+
+              <section>
+                <h2 className="mb-2 text-sm font-medium text-[var(--app-text-strong)]">
+                  皮肤
+                </h2>
+                <div className="flex flex-wrap gap-2">
+                  {LAMP_SKIN_OPTIONS.map((option) => {
+                    const selected = lampPetSkinId === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        data-testid={`lamp-skin-${option.value}`}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setConfig({ lampPetSkinId: option.value });
+                          void saveAppConfig();
+                        }}
+                        className={`rounded border px-3 py-1.5 text-sm ${
+                          selected
+                            ? "border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]"
+                            : "border-[var(--app-border)] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-xs text-[var(--app-text-3)]">
+                  更多皮肤随 asset 扩展包安装后在此出现。
+                </p>
+              </section>
+            </div>
           )}
 
           {active === "preview" && (
