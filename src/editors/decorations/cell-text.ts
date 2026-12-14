@@ -157,20 +157,28 @@ export interface CellUnderlineState {
   color?: string;
 }
 
+/** 从任意 `<u …>` 开标签属性里抽线型 / 线色（嵌套与部分包裹都靠它）。 */
+function underlineStyleFromAttrs(attrs: string): CellUnderlineState {
+  return {
+    style: /text-decoration-style:\s*([\w-]+)/.exec(attrs)?.[1],
+    color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(attrs)?.[1],
+  };
+}
+
 /**
- * 读单元格**内层文本**最外层 `<u>` 的线型 / 线色。
+ * 读单元格**内层文本**的下划线线型 / 线色（面板选中态用）。
  *
- * 只认最外层 `<u>`：选区胶囊对整格文本操作，内层嵌套 `<u>` 由显示 / 序列化
- * 两侧折叠，这里读到的即用户看到的那条线。无 `<u>` 返回空对象。
+ * 先看最外层 `<u>`（整格都是下划线的常见形状）；读不到再退回**任意深度**
+ * 的第一个 `<u>`——用户文档里 `<u style="…"><br><br> 5 项内</u><br>容` 这类
+ * 「部分文本 + `<br>`」的格子，外层不是 `<u>` 而是裸文本，只有内层 `<u>`，
+ * 只认外层会读成「无下划线」，面板于是不显示任何选中态（第七轮反馈②）。
  */
 export function readCellUnderlineStyle(inner: string): CellUnderlineState {
-  const match = CELL_U_RE.exec(inner);
-  if (!match) return {};
-  const styleAttr = match[1] ?? "";
-  return {
-    style: /text-decoration-style:\s*([\w-]+)/.exec(styleAttr)?.[1],
-    color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(styleAttr)?.[1],
-  };
+  const outer = CELL_U_RE.exec(inner);
+  if (outer) return underlineStyleFromAttrs(outer[1] ?? "");
+  const anyU = /<u\b([^>]*)>/.exec(inner);
+  if (!anyU) return {};
+  return underlineStyleFromAttrs(anyU[1] ?? "");
 }
 
 /**
@@ -217,7 +225,42 @@ export function applyCellUnderlineStyle(
     }
     const body = match[2];
     if (parts.length === 0) return body;
-    return `<u style="${parts.join(";")}">${body}</u>`;
+    const openTag = withUnderlineClass(`<u style="${parts.join(";")}">`);
+    return `${openTag}${body}</u>`;
+  }
+  // 部分文本带 <u>（如 `<u style="…"><br><br> 5 项内</u><br>容`）：把 patch 合并到
+  // **每一个** `<u>` 上，否则显示 / 序列化折叠嵌套时会以内层为准，刚设的线型 /
+  // 线色被丢掉（第七轮反馈②）。合并后仍保留嵌套结构，由折叠逻辑统一成一条线。
+  if (/<u\b/i.test(inner)) {
+    return inner.replace(/<u\b([^>]*)>/gi, (openTag, attrs: string) => {
+      const parts = (attrs ?? "")
+        .replace(/^\s*style="/, "")
+        .replace(/"$/, "")
+        .split(";")
+        .map((part) => part.trim())
+        .filter((part) => U_STYLE_PART_RE.test(part));
+      if (patch.style) {
+        const kept = parts.filter(
+          (part) => !part.startsWith("text-decoration-style:"),
+        );
+        kept.push(`text-decoration-style:${patch.style}`);
+        parts.length = 0;
+        parts.push(...kept);
+      }
+      if (patch.color) {
+        const kept = parts.filter(
+          (part) => !part.startsWith("text-decoration-color:"),
+        );
+        kept.push(`text-decoration-color:${patch.color}`);
+        kept.push(`--u-color:${patch.color}`);
+        parts.length = 0;
+        parts.push(...kept);
+      }
+      if (parts.length === 0) return openTag;
+      const cls = /class="([^"]*)"/.exec(attrs)?.[1] ?? "";
+      const classAttr = cls ? ` class="${cls}"` : "";
+      return `<u${classAttr} style="${parts.join(";")}">`;
+    });
   }
   const parts: string[] = [];
   if (patch.style) parts.push(`text-decoration-style:${patch.style}`);
