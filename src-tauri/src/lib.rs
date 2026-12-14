@@ -13,6 +13,7 @@ mod surfaces;
 mod types;
 mod validation;
 mod xlsx_viewer;
+mod xmind_viewer;
 
 use commands::ai_agent_cmd::run_agent_turn;
 use commands::config_cmd::{
@@ -417,6 +418,7 @@ pub fn run() {
             docx_viewer::read_docx_document,
             xlsx_viewer::read_xlsx_document,
             pptx_viewer::read_pptx_document,
+            xmind_viewer::read_xmind_document,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
