@@ -363,3 +363,22 @@ QuickOpen SHALL 提供「清空浏览器站点数据」命令；选中后 SHALL 
 - **WHEN** 用户输入非 URL 文本并保存
 - **THEN** 面板 SHALL 提示无效且不写入 config
 
+
+### Requirement: BR-26 浏览器弹层层级下沉（方案 A）
+
+浏览器页签激活时 SHALL 启用层级下沉：子 webview 反转到主 webview 之下（NSWindowBelow 重挂载，不产生无窗中间态），主窗口透明化（opaque=false + clearColor + 主 webview drawsBackground 关 + DOM 沿占位区祖先链透明），使 DOM 层弹层——页签信息窗、地址栏建议、页内查找条、外部 scheme 确认条、状态栏/主题菜单/宽度面板/QuickOpen 等悬浮浮层——SHALL 显示在网页之上且可交互。指针路由 SHALL 由 hitTest 挖除承载（挖除区=占位区 rect，坐标系须做 superview→视口转换），配两级豁免：全局失效式（临时弹层打开期间挖除整体停用）与区域豁免（常驻/portal 浮层登记自身 rect，rect 内不挖除）。切走页签或关闭全部下沉页签 SHALL 恢复窗口不透明与标准背景色；关闭页签 SHALL 先以 WKWebView SPI `_close` 拆除页面（wry Drop 对 WKWebView 故意 retain 永不释放，仅 removeFromSuperview 停不了媒体）再销毁。诊断开关：`BIAOYUE_NO_SWIZZLE=1`（跳过挖除）、`VITE_BIAOYUE_NO_TRANSPARENT=1`（跳过前端透明链）。
+
+#### Scenario: 弹层显示在网页之上且可交互
+
+- **WHEN** 浏览器页签激活（网页下沉）且用户打开任一已接弹层（信息窗/地址栏建议/查找条/状态栏菜单等）
+- **THEN** 弹层 SHALL 完整显示在网页之上且点击/输入可交互，网页其余区域保持直连可点
+
+#### Scenario: 切页签恢复不透明
+
+- **WHEN** 用户从浏览器页签切到文档页签
+- **THEN** 窗口 SHALL 恢复不透明与标准背景色，文档页签显示正常无透明残留
+
+#### Scenario: 关闭播放中的媒体页签
+
+- **WHEN** 用户关闭正在播放音频/视频的浏览器页签
+- **THEN** 页面 SHALL 被同步拆除，声音 SHALL 立即停止，且窗口无层级闪动

@@ -365,6 +365,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | BR-20 | 子 webview 网页元素全屏（requestFullscreen 支持） | ✅ | change `browser-batch4-page-interaction` 交付后晨测补（#2502 六轮）；WKWebView 默认禁 HTML5 全屏 API——with_webview objc 补设 elementFullscreenEnabled（仅 macOS） |
 | BR-21 | 初始页（搜索框 + 常用站点 + 设置入口；不载默认地址） | ✅ | change `browser-batch7-startpage`（归档 2026-12-13，#2563）；空 path 语义（首次导航才建子 webview）；browserHome 可配直达 |
 | BR-22 | 浏览器设置（双入口模态面板 + 默认主页写回即时生效） | ✅ | 同上（#2565）；suppressBrowserWebviews 显性模态 |
+| BR-26 | 浏览器弹层层级下沉（网页透出 + DOM 弹层在网页之上可交互；方案 A） | ✅ | change `browser-native-overlays`（归档 2026-12-14，重启自 backup/pre-sink-rollback）；hitTest 挖除（superview→视口坐标转换）+ 全局/区域两级豁免（useSinkExemptRect）；restore 单次 addSubview 重挂载（removeFromSuperview 无窗中间态崩溃）；关页签先 `_close` 拆页面停媒体（wry Drop 故意 retain WKWebView）；真机晨验四轮修复沉淀见 tasks.md 归档 |
 
 ---
 
