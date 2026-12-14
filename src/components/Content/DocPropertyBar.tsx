@@ -108,7 +108,18 @@ let lastAppliedMode: EditorMode | null = null;
 let lastAppliedDefaultsKey = "";
 let lastNewDocDefault: { key: string; visible: boolean } = {
   key: "",
-  visible: true,
+  visible: false,
+};
+/**
+ * 完全隐藏态的 hover 显现标记（#2450 / #2617）。
+ *
+ * 提升到模块作用域：面板会因宿主切换（固定宿主 ↔ 正文流 widget）重挂载，
+ * 组件内 useState 会归位，导致「页签右键 → 添加字段」刚开板又被哨兵打回。
+ * 按 docKey 隔离，切文档不串。
+ */
+let lastHoverRevealed: { docKey: string; value: boolean } = {
+  docKey: "",
+  value: false,
 };
 /** 新字段就地改名焦点：跨宿主重挂载（固定宿主 ↔ 正文流 widget）保留。 */
 const pendingRenameByDoc = new Map<string, string | null>();
@@ -3174,6 +3185,8 @@ function MoreMenu({
    * 指针离开「触发钮 ∪ 菜单面板」并集后的宽限关闭计时。
    * 触发钮与面板之间有一段间隙，指针从触发钮移进面板会先离开触发钮——立即
    * 关闭会让面板在指针到达前消失；留 120ms 宽限，进入面板即取消（#2553）。
+   * 兄弟行 hover 复用同一计时（#2617）：移到普通行 = 离开本菜单，宽限后关闭；
+   * 移到带二级的行时该行自身 openSub 会取消计时，故不误关。
    */
   const closeTimer = useRef<number | null>(null);
   const cancelClose = useCallback(() => {
@@ -3262,6 +3275,7 @@ function MoreMenu({
               role="menuitem"
               className="dpb-menu-row"
               data-testid="dpb-menu-add-field"
+              onPointerEnter={scheduleClose}
               onClick={() => {
                 setOpen(false);
                 onAddField();
@@ -3278,6 +3292,7 @@ function MoreMenu({
                 role="menuitem"
                 className="dpb-menu-row"
                 data-testid="dpb-menu-copy-from-file"
+                onPointerEnter={scheduleClose}
                 onClick={() => {
                   setOpen(false);
                   onCopyFromFile();
@@ -3303,6 +3318,7 @@ function MoreMenu({
               role="menuitem"
               className="dpb-menu-row"
               data-testid="dpb-menu-select-all"
+              onPointerEnter={scheduleClose}
               onClick={() => {
                 setOpen(false);
                 onSelectAll();
@@ -3662,6 +3678,8 @@ export default function DocPropertyBar({
   // 进入预览 / 编辑模式时应用配置默认档；从源码态切回保留用户状态（P-1）。
   // 面板会因宿主切换（固定宿主 ↔ 正文流 widget）重挂载，模式记忆必须跨重挂载，
   // 故提升到模块作用域（#1157）。
+  // 新建文档（#2617）：模式默认档不得覆盖 newDocVisible——新文档默认隐藏是
+  // 全局设置，若被「编辑默认：显示」立刻打开，恢复条就永远不出现。
   useEffect(() => {
     if (mode !== "preview" && mode !== "edit") return;
     const defaultsKey = `${previewDefault}/${editDefault}`;
@@ -3671,13 +3689,22 @@ export default function DocPropertyBar({
     lastAppliedMode = mode;
     if (prev !== null && prev !== "preview" && prev !== "edit") return;
     if (prev === mode && !defaultsChanged) return;
+    if (isNewDoc) return;
     applyModeDefault(mode, propertyBar);
-  }, [mode, previewDefault, editDefault, propertyBar, applyModeDefault]);
+  }, [
+    mode,
+    previewDefault,
+    editDefault,
+    propertyBar,
+    applyModeDefault,
+    isNewDoc,
+  ]);
 
   // 新建文档默认显隐（newDocVisible）；跨宿主重挂载只认首次，避免恢复被重置。
+  // 缺省 false：新文档只有托管日期，默认隐藏（#2617），显式设为显示时以其为准。
   useEffect(() => {
     if (!isNewDoc) return;
-    const visible = propertyBar?.newDocVisible ?? true;
+    const visible = propertyBar?.newDocVisible ?? false;
     const known = lastNewDocDefault;
     lastNewDocDefault = { key: docKey, visible };
     // 新文档首次挂载：store 创建文档时已按 newDocVisible 设定显隐，保留当前态
@@ -3697,7 +3724,19 @@ export default function DocPropertyBar({
     return () => mq.removeEventListener("change", apply);
   }, []);
 
-  const [hoverRevealed, setHoverRevealed] = useState(false);
+  const [hoverRevealedState, setHoverRevealedState] = useState(false);
+  const hoverRevealed = fullyHidden
+    ? lastHoverRevealed.docKey === docKey
+      ? lastHoverRevealed.value
+      : hoverRevealedState
+    : false;
+  const setHoverRevealed = useCallback(
+    (v: boolean) => {
+      lastHoverRevealed = { docKey, value: v };
+      setHoverRevealedState(v);
+    },
+    [docKey],
+  );
 
   const handleCommitField = useCallback(
     (key: string, value: unknown) => {
@@ -4010,12 +4049,18 @@ export default function DocPropertyBar({
       setFullyHidden(false);
       return;
     }
+    // 新建文档（#2617）：仅托管日期 → 走 hidden（右缘恢复条），不进 fullyHidden
+    // 的 hover 哨兵——新文档要的是「默认隐藏 + 明确恢复入口」，不是悬停显现。
+    if (isNewDoc) {
+      setFullyHidden(false);
+      return;
+    }
     // 完全隐藏态与折叠态互斥：隐藏时面板要么不可见要么完整展开。
     if (!fullyHidden) {
       setFullyHidden(true);
       setCollapsed(false);
     }
-  }, [userFieldCount, docKey, fullyHidden, setCollapsed, setFullyHidden]);
+  }, [userFieldCount, docKey, fullyHidden, setCollapsed, setFullyHidden, isNewDoc]);
   // 手动展开 / 折叠写入标记后立即退出完全隐藏态：effect 要等下一次渲染才看到
   // 标记，期间面板仍被哨兵取代（#2450 手动选择不被默认覆盖）。
   const handleFoldToggle = useCallback(() => {
@@ -4697,7 +4742,22 @@ export default function DocPropertyBar({
       document.body,
     );
 
-  if (hidden) return null;
+  // 隐藏态（⌘⇧Y / 新建默认）：面板不渲染，只留右缘一条竖向恢复条。
+  // 点击恢复面板；不聚焦正文（恢复入口不该抢走光标，#2617）。
+  if (hidden) {
+    return (
+      <button
+        type="button"
+        className="dpb-reopen"
+        data-testid="dpb-reopen"
+        aria-label="显示文档属性"
+        title="显示文档属性（⌘⇧Y）"
+        onClick={() => setHidden(false)}
+      >
+        <Icon name="chevronLeft" size={12} />
+      </button>
+    );
+  }
 
   // #2450：完全隐藏态默认不渲染面板，只留一条与面板同位的透明 hover 哨兵；
   // 鼠标滑入哨兵显示面板，移出恢复隐藏。哨兵与面板同宽同高占位，故显示前后

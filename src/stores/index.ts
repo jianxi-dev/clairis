@@ -1054,11 +1054,13 @@ export const useStore = create<AppStore>((set, get) => ({
       paneRoot,
       scene: "workspace",
     });
-    // 新建文档默认显隐（doc-property-panel P-2）：全局设置，仅作用于新建。
+    // 新建文档默认隐藏（#2617）：新文档只有托管日期，面板无信息量且遮住正文
+    // 首行、光标不可见。`newDocVisible` 设为显示时以其为准（显式设置不被静默
+    // 覆盖）；恢复入口 = ⌘⇧Y 与页签信息窗的「显示字段」。
     useDocPropertyPanelStore
       .getState()
       .setHidden(
-        !(useEditorStore.getState().config.propertyBar?.newDocVisible ?? true),
+        !(useEditorStore.getState().config.propertyBar?.newDocVisible ?? false),
       );
   },
 

@@ -625,6 +625,32 @@
   cursor: default;
 }
 
+/* 隐藏态恢复条（#2617）：面板隐藏时贴在正文右缘的竖向把手，点击恢复面板。
+   固定定位在宿主右上角外侧，不占布局、不挤压正文；命中区 24px（WCAG 2.5.8）。 */
+.dpb-reopen {
+  position: absolute;
+  top: var(--space-8);
+  right: var(--space-8);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--app-border);
+  border-radius: var(--radius-4);
+  background: var(--app-surface);
+  color: var(--app-text-3);
+  cursor: pointer;
+}
+
+.dpb-reopen:hover {
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+  border-color: var(--app-border-strong);
+}
+
 .dpb-panel.dpb-collapsed:hover,
 .dpb-panel.dpb-collapsed:focus-within {
   opacity: 1;

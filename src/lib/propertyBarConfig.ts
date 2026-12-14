@@ -7,7 +7,8 @@ import type {
 export const DEFAULT_PROPERTY_BAR: PropertyBarConfig = {
   displayStyle: "list",
   displayDefault: { preview: "show", edit: "show" },
-  newDocVisible: true,
+  // 新建文档默认隐藏（#2617）：新文档只有托管日期，面板无信息量且遮住正文首行。
+  newDocVisible: false,
 };
 
 const DISPLAY_STYLES: readonly PropertyBarDisplayStyle[] = ["list", "dual"];
