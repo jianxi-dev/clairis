@@ -66,6 +66,7 @@ import { createMathDecorations } from "./math";
 import { mathEditor } from "../orchestration/math-editor";
 import {
   createTableDecorations,
+  createTableWidthsCommentDecorations,
   scheduleTableFlush,
   tableCellSelectionPainter,
 } from "./table";
@@ -342,6 +343,7 @@ function buildDecorationSet(
       ? []
       : (columnsRanges ?? createColumnsDecorations(docText, options))),
     ...createStructuralTagDecorations(docText),
+    ...createTableWidthsCommentDecorations(docText),
     ...createAlignFenceDecorations(docText),
     ...createFoldDecorations(state, state.field(foldState)),
   ];

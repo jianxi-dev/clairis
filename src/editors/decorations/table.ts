@@ -55,6 +55,7 @@ import {
   U_STYLE_PART_RE,
 } from "./cell-text";
 import { renderBlockDomWithHits } from "./block-dom";
+import { fencedCodeRanges } from "./code";
 import type { EditorDecorationsOptions } from "./index";
 import {
   cellRect,
@@ -999,6 +1000,38 @@ const tableClipboardWired = new WeakSet<EditorView>();
  */
 const liveTableWidgets = new WeakMap<EditorView, TableWidget>();
 
+/**
+ * 某视图当前渲染的**全部**表格 widget。document 捕获委托要按指针位置命中
+ * 正确的那张表——只存「最后渲染的一张」时，多表格文档里点击非最后一张的
+ * 条带会查错 widget（`barHitAt` 落在另一张表的几何上，返回 null），拖拽
+ * 无反应（第四轮反馈「一次能选中，下一次无法选中」的剩余 race）。
+ */
+const liveTableWidgetsAll = new WeakMap<EditorView, Set<TableWidget>>();
+
+function registerLiveTableWidget(view: EditorView, widget: TableWidget): void {
+  liveTableWidgets.set(view, widget);
+  let set = liveTableWidgetsAll.get(view);
+  if (!set) {
+    set = new Set<TableWidget>();
+    liveTableWidgetsAll.set(view, set);
+  }
+  set.add(widget);
+}
+
+function unregisterLiveTableWidget(view: EditorView, widget: TableWidget): void {
+  const set = liveTableWidgetsAll.get(view);
+  if (!set) return;
+  set.delete(widget);
+  if (set.size === 0) liveTableWidgetsAll.delete(view);
+  // 「最后渲染」语义：被删的正是当前记录的那张时，用集合里剩下的任意一张顶上，
+  // 避免 `liveTableWidget(view)` 返回已销毁实例。
+  if (liveTableWidgets.get(view) === widget) {
+    const next = set.values().next().value as TableWidget | undefined;
+    if (next) liveTableWidgets.set(view, next);
+    else liveTableWidgets.delete(view);
+  }
+}
+
 /** 某视图当前渲染的表格 widget（测试 / 调试用）。 */
 export function liveTableWidget(view: EditorView): TableWidget | null {
   return liveTableWidgets.get(view) ?? null;
@@ -1378,7 +1411,7 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   const runCmd = (cmd: string) => () => {
-    editor.focus();
+    editor.focus({ preventScroll: true });
     // styleWithCSS=false：让 bold/italic/strikeThrough 产出语义标签（<b>/<i>/
     // <s>），序列化才能稳定映射回 markdown；默认 true 会产出
     // `<span style="font-weight:bold">`，旧序列化会把它丢掉（#21）。
@@ -1590,7 +1623,7 @@ function openCellEditor(
   if (!(host instanceof HTMLElement)) return;
   const existing = host.querySelector<HTMLElement>(".cm-table-cell-input");
   if (existing) {
-    existing.focus();
+    existing.focus({ preventScroll: true });
     return;
   }
   // 编辑时保留单元格背景：背景 span 由 host 的 `data-cell-bg` 承担，编辑层只
@@ -1619,7 +1652,10 @@ function openCellEditor(
   // 清理路径保留，兼容可能残留的历史 DOM。
   closeCellSelectionCapsule();
   host.closest(".cm-table-wrap")?.querySelector(".cm-table-toolbar")?.remove();
-  editor.focus();
+  // preventScroll：浏览器默认把焦点元素滚进视口，单元格编辑层在表格里，
+  // 点击另一格时这次「reveal」会让整篇文档跳位（第四轮反馈④）。编辑层
+  // 本就在指针下、必然可见，无需滚动。
+  editor.focus({ preventScroll: true });
   placeCaretAt(editor, initial.length);
 
   let composing = false;
@@ -1712,7 +1748,7 @@ function openCellEditor(
     replaceTextRange(editor, from, Math.max(caretOffset(), from), sanitized);
     closeContext();
     stage();
-    editor.focus();
+    editor.focus({ preventScroll: true });
   };
   const openContext = (): void => {
     const widget = liveTableWidgets.get(view);
@@ -1805,7 +1841,7 @@ function openCellEditor(
       // Shift+Enter：单元格内手动换行（#2215）。GFM 单元格不能含真换行，
       // 用行内 `<br>`（合法），序列化保留、显示/预览渲染为换行；Enter 仍提交。
       if (event.shiftKey) {
-        editor.focus();
+        editor.focus({ preventScroll: true });
         document.execCommand("insertHTML", false, "<br>\u200b");
         stage();
         return;
@@ -2122,23 +2158,28 @@ function installTablePointer(view: EditorView): void {
   document.addEventListener(
     "pointerdown",
     (event) => {
-      const widget = liveTableWidgets.get(view);
-      if (!widget) return;
       if (event.button !== 0) return;
-      const hit = widget.barHitAt(event.clientX, event.clientY);
-      if (!hit) return;
-      const target = event.target as HTMLElement | null;
-      if (
-        target instanceof HTMLElement &&
-        (target.matches?.(".cm-table-col-bar") ||
-          target.matches?.(".cm-table-row-bar"))
-      ) {
+      // 遍历本视图的全部表格 widget：指针落在哪张表的条带上就用哪张，
+      // 不能只查「最后渲染的一张」（多表格文档会查错表 → 拖拽无反应）。
+      const widgets = liveTableWidgetsAll.get(view);
+      if (!widgets || widgets.size === 0) return;
+      for (const widget of widgets) {
+        const hit = widget.barHitAt(event.clientX, event.clientY);
+        if (!hit) continue;
+        const target = event.target as HTMLElement | null;
+        if (
+          target instanceof HTMLElement &&
+          (target.matches?.(".cm-table-col-bar") ||
+            target.matches?.(".cm-table-row-bar"))
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (hit.kind === "col") widget.startColumnDrag(view, hit.index, event);
+        else widget.startRowDrag(view, hit.index, event);
         return;
       }
-      event.preventDefault();
-      event.stopPropagation();
-      if (hit.kind === "col") widget.startColumnDrag(view, hit.index, event);
-      else widget.startRowDrag(view, hit.index, event);
     },
     true,
   );
@@ -3700,7 +3741,7 @@ export class TableWidget extends WidgetType {
     this.boundariesEl = boundaries;
 
     if (view) {
-      liveTableWidgets.set(view, this);
+      registerLiveTableWidget(view, this);
       installTablePointer(view);
       this.wireExternalFlush(view);
       // 圆点显隐与线显隐解耦（#740）：圆点在 wrap 内全显，最近的 2px 线作插入
@@ -4725,6 +4766,7 @@ export class TableWidget extends WidgetType {
       abortBarDrag(this.view!);
     }
     if (!this.view) return;
+    unregisterLiveTableWidget(this.view, this);
     // widget 正在消失（表格被删，或视图拆除）。flush 任何暂存单元格，让编辑
     // 永不因重建而丢失（#433）。
     scheduleTableFlush(this.view);
@@ -4776,6 +4818,42 @@ export function createTableDecorations(
 /** 供预览态复用：按文档顺序返回每张表的列宽（注释优先，缺失回退内容估算）。 */
 export function tableWidthsFromMarkdown(text: string): number[][] {
   return findTables(text).map((table) => table.widths);
+}
+
+/**
+ * 隐藏独占一行的列宽注释（`<!-- table-widths: … -->`）。
+ *
+ * 紧邻表头的注释已被表格 widget 的替换区间覆盖（`findTables` 把 `from` 上移
+ * 到注释行），这里只补**孤立**的那些——它们不与任何表格相邻（中间隔了空行），
+ * 过去在编辑态渲染成一行可见源码（第四轮反馈「表格宽度源码显示」）。预览侧
+ * DOMPurify 本就会剥掉注释，两态因此同貌。
+ *
+ * 围栏代码块内的同名行是代码内容，跳过。
+ */
+export function createTableWidthsCommentDecorations(
+  docText: string,
+): Range<Decoration>[] {
+  const tables = findTables(docText);
+  const inTable = (pos: number): boolean =>
+    tables.some((table) => pos >= table.from && pos < table.to);
+  const ranges: Range<Decoration>[] = [];
+  const fences = fencedCodeRanges(docText);
+  const inFence = (pos: number): boolean =>
+    fences.some((range) => pos >= range.from && pos <= range.to);
+
+  let offset = 0;
+  for (const line of docText.split("\n")) {
+    if (
+      line.trim() !== "" &&
+      !inFence(offset) &&
+      !inTable(offset) &&
+      TABLE_WIDTHS_RE.test(line.trim())
+    ) {
+      ranges.push(Decoration.replace({}).range(offset, offset + line.length));
+    }
+    offset += line.length + 1;
+  }
+  return ranges;
 }
 
 /**

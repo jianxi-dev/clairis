@@ -385,6 +385,35 @@ describe("renderCellText 工具条补全 marks", () => {
     );
   });
 
+  it("显示态折叠嵌套 <u>：外层线型 + 内层颜色合并成单条", () => {
+    const nested =
+      '<u style="text-decoration-style:wavy"><u style="text-decoration-color:#20b2aa;--u-color:#20b2aa">事故/会议/</u></u>';
+    const out = renderCellText(nested);
+    expect(out).not.toContain("<u><u");
+    expect(out).not.toContain("</u></u>");
+    expect(out).toContain("text-decoration-style:wavy");
+    expect(out).toContain("text-decoration-color:#20b2aa");
+    expect(out).toContain("--u-color:#20b2aa");
+    expect(out).toContain("事故/会议/");
+    expect(out.match(/<u\b/g)).toHaveLength(1);
+  });
+
+  it("显示态折叠保留内层自绘线型的 cm-underline-* 类", () => {
+    const nested =
+      '<u style="text-decoration-style:filled-dot"><u style="text-decoration-color:#419e34;--u-color:#419e34">表→正文从</u></u>';
+    const out = renderCellText(nested);
+    expect(out).toContain("cm-underline-filled-dot");
+    expect(out.match(/<u\b/g)).toHaveLength(1);
+  });
+
+  it("显示态折叠三层嵌套 <u>", () => {
+    const nested =
+      '<u style="text-decoration-style:hollow-dot"><u style="text-decoration-style:hollow-dot"><u style="text-decoration-style:hollow-dot">hi</u></u></u>';
+    const out = renderCellText(nested);
+    expect(out.match(/<u\b/g)).toHaveLength(1);
+    expect(out).toContain("cm-underline-hollow-dot");
+  });
+
   it("非受控 style 的 <u> 不作为格式存活（字面转义往返）", () => {
     expect(renderCellText('<u style="color:red">hi</u>')).not.toMatch(/^<u /);
     expect(roundTrip('<u style="color:red">hi</u>')).toBe(
@@ -1062,9 +1091,12 @@ describe("单元格下划线归一（normalizeUnderline 选区作用域）", () 
   it("嵌套 <u><u>x</u></u> 覆盖选区归一成单条 <u>", async () => {
     makeView("<u><u>x</u></u>");
     const editor = await openHeaderEditor();
-    const outer = editor.querySelector("u")!;
-    const innerText = outer.querySelector("u")!.firstChild!;
-    selectRange(innerText, 0, innerText, innerText.textContent!.length);
+    // 显示 / 编辑层渲染已折叠嵌套 <u>（renderCellText 统一处理），
+    // 编辑层起手就是单条 <u>。
+    const u = editor.querySelector("u")!;
+    expect(editor.querySelectorAll("u")).toHaveLength(1);
+    const textNode = u.firstChild!;
+    selectRange(textNode, 0, textNode, textNode.textContent!.length);
 
     await applyUnderlineStyle("下划线虚线");
 
