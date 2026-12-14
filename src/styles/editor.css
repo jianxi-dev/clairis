@@ -2912,6 +2912,7 @@ html[data-tab-drag="true"] body * {
 .cm-table-cell-input u.cm-underline-sketch-pencil,
 .cm-table-cell-input u.cm-underline-sketch-marker {
   text-decoration: none;
+  text-decoration-thickness: 0;
   padding-bottom: 0.3em;
 }
 

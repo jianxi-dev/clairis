@@ -1309,6 +1309,14 @@ function normalizeUnderline(range: globalThis.Range): void {
   const fromEnd = chain(endEl);
 
   const candidates = new Set<HTMLElement>([...fromStart, ...fromEnd]);
+  // 全选时起点 / 终点在编辑器根，祖先链为空，range 内部的嵌套 `<u>` 会漏网
+  // （每层各画一条自绘线）。公共祖先子树里、被 range 命中的 `<u>` 一并纳入。
+  const rootEl = boundary(range.commonAncestorContainer);
+  if (rootEl) {
+    for (const u of rootEl.querySelectorAll<HTMLElement>("u")) {
+      if (range.intersectsNode(u)) candidates.add(u);
+    }
+  }
 
   const ordered = [...candidates].sort((a, b) => {
     const rel = a.compareDocumentPosition(b);
