@@ -116,7 +116,8 @@ interface ExtensionPackage {
   source: "builtin" | "ai" | "user";
   verifiedSource: "builtin" | "ai" | "user";
   execution: string;
-  kind: "config" | "registry" | "skill" | "theme";
+  kind:
+    "config" | "registry" | "skill" | "theme" | "effect" | "asset" | "content";
   permissions: string[];
   minAppVersion: string;
   contributes: Record<string, unknown>;
