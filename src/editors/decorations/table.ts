@@ -1342,6 +1342,52 @@ function syncUnderlineClass(u: HTMLElement): void {
   }
 }
 
+/**
+ * 用 `makeU()` 包裹 `range` 的选中内容，作为 `surroundContents` 的兜底。
+ *
+ * `surroundContents` 要求选区是「单个元素的完整内容」，跨节点 / 部分节点的选区
+ * （多行 `<br>`、跨 `<u>` 边界）会抛错。这里改为 `extractContents` 一次取出全部
+ * 选中内容（它总是成功），把取出的顶层节点按「是否已被 `<u>` 包裹」分成连续
+ * 片段：已包裹的片段原样保留，未包裹的片段各自裹一层 `<u>`。片段按原顺序插回
+ * 选区起点，段间未被选中的节点不受影响。
+ */
+function wrapRangeSegments(
+  range: globalThis.Range,
+  makeU: () => HTMLElement,
+): void {
+  const host = range.commonAncestorContainer;
+  const hostEl =
+    host instanceof HTMLElement ? host : (host.parentElement ?? null);
+  if (!hostEl) return;
+  const taken = range.extractContents();
+  const insertBefore = range.startContainer;
+  const parent = insertBefore.parentNode;
+  if (!parent) {
+    hostEl.appendChild(taken);
+    return;
+  }
+  let segment: HTMLElement | null = null;
+  const flush = (): void => {
+    if (segment) {
+      parent.insertBefore(segment, insertBefore);
+      segment = null;
+    }
+  };
+  for (const node of [...taken.childNodes]) {
+    const el =
+      node instanceof HTMLElement ? node : (node.parentElement ?? null);
+    const wrapped = el?.closest("u") != null;
+    if (wrapped) {
+      flush();
+      parent.insertBefore(node, insertBefore);
+      continue;
+    }
+    if (!segment) segment = makeU();
+    segment.appendChild(node);
+  }
+  flush();
+}
+
 function normalizeUnderline(range: globalThis.Range): void {
   const boundary = (node: Node): HTMLElement | null =>
     node instanceof HTMLElement ? node : (node.parentElement ?? null);
@@ -1455,7 +1501,17 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
       range.startContainer instanceof HTMLElement
         ? range.startContainer
         : range.startContainer.parentElement;
-    const u = startEl?.closest("u");
+    // 选区起点可能在 `<u>` 内（closest 向上找到），也可能在 `<u>` 外但选区
+    // 覆盖它（全选时起点是编辑层根 DIV，closest 向上找不到子节点 `<u>`）。
+    // 两种都要命中，否则第二次 patch 会走 surroundContents 再包一层，折叠后
+    // 内层的线型 / 线色被外层覆盖（第七轮反馈②）。
+    const u =
+      startEl?.closest("u") ??
+      (startEl
+        ? Array.from(startEl.querySelectorAll("u")).find((node) =>
+            range.intersectsNode(node),
+          )
+        : undefined);
     if (u) {
       if (patch === "restore") {
         // 恢复默认 = 去掉下划线：把 <u> 的子节点移到原位再删壳（#19）。
@@ -1494,7 +1550,6 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
         syncUnderlineClass(u);
       }
     } else if (patch !== "restore") {
-      const wrapU = document.createElement("u");
       const parts: string[] = [];
       if (patch.style) parts.push(`text-decoration-style:${patch.style}`);
       if (patch.color) {
@@ -1502,12 +1557,20 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
         // 自绘线型从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
         parts.push(`--u-color:${patch.color}`);
       }
-      if (parts.length > 0) wrapU.setAttribute("style", parts.join(";"));
-      syncUnderlineClass(wrapU);
+      const makeU = (): HTMLElement => {
+        const el = document.createElement("u");
+        if (parts.length > 0) el.setAttribute("style", parts.join(";"));
+        syncUnderlineClass(el);
+        return el;
+      };
       try {
-        range.surroundContents(wrapU);
+        range.surroundContents(makeU());
       } catch {
-        return;
+        // surroundContents 只在选区恰好是「单个元素的完整内容」时成功；跨节点 /
+        // 部分节点的选区（多行 `<br>`、跨 `<u>` 边界）会抛错。逐段包裹：把选区
+        // 切成连续的「可包裹片段」，每段各自 surround，段间保留原节点——不静默
+        // 放弃（第七轮反馈②）。
+        wrapRangeSegments(range, makeU);
       }
     }
     normalizeUnderline(range);
@@ -2246,6 +2309,13 @@ function installTableClipboard(view: EditorView): void {
     "keydown",
     (event) => {
       if (!getCellSelection(view)) return;
+      // 单元格编辑层（contenteditable）内的按键一律交给单元格自己：即使视图上
+      // 还挂着点击时留下的单格选区，Delete / Backspace 也必须删字符而不是清空
+      // 整格（第七轮反馈①）。复制 / 剪切 / 粘贴同理——编辑层有自己的原生语义。
+      // 只认 `.cm-table-cell-input`：CM6 的 `.cm-content` 本身也是
+      // contenteditable，用 isContentEditable 会把表格选区上的批量删除一起放过。
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.(".cm-table-cell-input")) return;
       const widget = liveTableWidgets.get(view);
       if (!widget) return;
 

@@ -196,3 +196,187 @@ test("重复应用线型不产生嵌套 <u>（每层各画一条 = 多一条线�
     path: `${ARTIFACT_DIR}/reapply-no-nesting.png`,
   });
 });
+
+// ── 第七轮反馈：多行单元格删除 + 嵌套 <u> 线型 / 线色写回 ──────────────────
+
+/** 用户文档里的真实形状：`<u>` 只包了部分文本，内部还有两个 `<br>`。 */
+const MULTILINE_DOC = [
+  "| 列A | 列B | 列C |",
+  "| --- | --- | --- |",
+  '| 甲 | 乙 | <u style="text-decoration-color:#f2962c"><br><br> 5 项内</u><br>容 |',
+  "| 丙 | 丁 | 戊 |",
+].join("\n");
+
+async function openUnderlinePanel(page: Page, capsule: Locator) {
+  const panel = page.locator('[data-testid="capsule-underline-panel"]');
+  if (!(await panel.isVisible())) {
+    await capsule
+      .locator('.capsule-btn[data-action="format-underline"]')
+      .hover();
+    await expect(panel).toBeVisible({ timeout: 3000 });
+    await page.waitForTimeout(250);
+  }
+  return panel;
+}
+
+async function panelActive(panel: Locator) {
+  return panel.evaluate((node) => ({
+    swatches: Array.from(node.querySelectorAll(".capsule-swatch.is-active")).map(
+      (n) => n.getAttribute("data-swatch"),
+    ),
+    styles: Array.from(node.querySelectorAll(".capsule-panel-sample.is-active")).map(
+      (n) => n.getAttribute("aria-label"),
+    ),
+  }));
+}
+
+test("多行单元格：Backspace / Delete 只删字符，不清空整格", async ({ page }) => {
+  await boot(page);
+  await openDoc(page, MULTILINE_DOC);
+
+  // 先拖选 2×2，制造显式选区（回归：选区存在时编辑层按键不得被选区删除接管）。
+  const a = cell(page, 0, 0);
+  const b = cell(page, 1, 1);
+  const boxA = (await a.boundingBox())!;
+  const boxB = (await b.boundingBox())!;
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(boxB.x + boxB.width / 2, boxB.y + boxB.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+
+  await cell(page, 0, 2).click();
+  await page.waitForTimeout(500);
+  const input = page.locator(".cm-table-cell-input");
+  await expect(input).toHaveCount(1);
+
+  await page.evaluate(() => {
+    const editor = document.querySelector(".cm-table-cell-input");
+    const range = document.createRange();
+    range.selectNodeContents(editor as Node);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  });
+
+  await page.keyboard.press("Backspace");
+  await page.waitForTimeout(300);
+
+  const afterBackspace = await input.innerHTML();
+  expect(afterBackspace).not.toBe("");
+  expect(afterBackspace).not.toContain("5 项内</u><br>容");
+
+  await page.keyboard.press("Delete");
+  await page.waitForTimeout(300);
+  expect(await input.count()).toBe(1);
+  expect(await input.innerHTML()).not.toBe("");
+});
+
+test("选区胶囊：嵌套 / 部分 <u> 的线型 + 线色写回并折叠成单条", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDoc(page, MULTILINE_DOC);
+
+  const wrap = page.locator(".cm-table-wrap").first();
+  await wrap.hover();
+  await page.locator('.cm-table-col-bar[data-col="2"]').click();
+  await page.waitForTimeout(400);
+
+  const capsule = page.locator('[data-testid="selection-capsule"]');
+  await expect(capsule).toHaveCount(1);
+  const panel = await openUnderlinePanel(page, capsule);
+
+  // 初始 active 读出内层 <u> 的 #f2962c（外层不是 <u>，只有 fallback 能读到）。
+  expect(await panelActive(panel)).toEqual({ swatches: ["#f2962c"], styles: [] });
+
+  await panel.locator('.capsule-panel-sample[aria-label="下划线虚线"]').click();
+  await page.waitForTimeout(250);
+  await panel.locator('.capsule-swatch[data-swatch="#419e34"]').click();
+  await page.waitForTimeout(400);
+
+  const source = await readSource(page);
+  expect(source).toContain("text-decoration-style:dashed");
+  expect(source).toContain("text-decoration-color:#419e34");
+
+  // 显示层：折叠成单条 <u>，线型 / 线色都是新值。
+  const display = await page.evaluate(() => {
+    const body = document.querySelector(
+      'td[data-row="0"][data-col="2"] .cm-table-cell-text',
+    ) as HTMLElement;
+    const u = body.querySelector("u");
+    return {
+      uCount: body.querySelectorAll("u").length,
+      nested: body.querySelectorAll("u u").length,
+      style: u?.getAttribute("style") ?? null,
+      line: u ? getComputedStyle(u).textDecorationLine : null,
+      color: u ? getComputedStyle(u).textDecorationColor : null,
+    };
+  });
+  expect(display.uCount).toBe(1);
+  expect(display.nested).toBe(0);
+  expect(display.style).toContain("dashed");
+  expect(display.style).toContain("#419e34");
+  expect(display.line).toBe("underline");
+  expect(display.color).toBe("rgb(65, 158, 52)");
+
+  // 编辑层同步（关掉面板避免遮挡指针）。
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  await cell(page, 0, 2).click();
+  await page.waitForTimeout(500);
+  const editing = await page.locator(".cm-table-cell-input").innerHTML();
+  expect(editing).toContain("dashed");
+  expect(editing).toContain("#419e34");
+});
+
+test("编辑态胶囊：全选多行嵌套内容应用线型 + 线色并 blur 提交", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDoc(page, MULTILINE_DOC);
+
+  await cell(page, 0, 2).click();
+  await page.waitForTimeout(500);
+  const input = page.locator(".cm-table-cell-input");
+  await expect(input).toHaveCount(1);
+
+  await page.evaluate(() => {
+    const editor = document.querySelector(".cm-table-cell-input");
+    const range = document.createRange();
+    range.selectNodeContents(editor as Node);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  });
+  await page.waitForTimeout(300);
+
+  const capsule = page.locator('[data-testid="selection-capsule"]');
+  await expect(capsule).toHaveCount(1);
+  const panel = await openUnderlinePanel(page, capsule);
+
+  await panel.locator('.capsule-panel-sample[aria-label="下划线虚线"]').click();
+  await page.waitForTimeout(250);
+  await panel.locator('.capsule-swatch[data-swatch="#419e34"]').click();
+  await page.waitForTimeout(300);
+
+  const html = await input.innerHTML();
+  expect(html).toContain("dashed");
+  expect(html).toContain("#419e34");
+  // 不产生嵌套 <u>（每层各画一条 = 多一条线）。
+  expect(await page.locator(".cm-table-cell-input u u")).toHaveCount(0);
+
+  await page.evaluate(() => {
+    (document.querySelector(".cm-table-cell-input") as HTMLElement | null)?.blur();
+  });
+  await page.waitForTimeout(500);
+
+  const source = await readSource(page);
+  expect(source).toContain(
+    '<u style="text-decoration-style:dashed;text-decoration-color:#419e34;--u-color:#419e34">',
+  );
+  expect(source).not.toContain("<u><u");
+});
