@@ -5,7 +5,7 @@
 > 触及文件类型图标 / 类型色，数据面落点见 design.md「## 数据面」；票级第 8 字段按落点声明。
 
 ## 1. xmind 检测 + 受限解包 + 受控大纲节点
-- [ ] 1 xmind 检测 + 受限解包 + 受控大纲节点
+- [x] 1 xmind 检测 + 受限解包 + 受控大纲节点
 
   - 1.1 xmind 检测 + 受限解包：新增 `src-tauri/src/xmind_viewer.rs`，实现 `detect_xmind(path)`——扩展名 `.xmind`（大小写不敏感）+ ZIP magic（`PK\x03\x04` / `PK\x05\x06`）+ 含 `content.json` 或 `content.xml` 条目，三条件全中才判 xmind；复用 `docx_viewer.rs` 的 `is_safe_entry_name` 路径安全与 `MAX_ZIP_ENTRIES` / `MAX_ZIP_FILE_BYTES` / `MAX_ZIP_TOTAL_BYTES` 三条配额，只按名读取 `content.json`（缺省回退 `content.xml`）。
   - 模块：`src-tauri/src/xmind_viewer.rs`
@@ -23,7 +23,7 @@
   - **数据面**: 校验
 
 ## 2. xmind 只读 viewer
-- [ ] 2 xmind 只读 viewer
+- [x] 2 xmind 只读 viewer
 
   - 2.1 只读 view 模式接线：`src/types/index.ts` 的 `FileKind` 增加 `xmind`；`src/stores/index.ts` 的 `detectFileKind` 按扩展名归类 xmind，`isReadonlyPreviewKind` 口径把 xmind 视为只读预览类（禁止切编辑 / 源码、禁止保存 / 自动保存回写）；`src/components/Content/ContentArea.tsx` 增加 xmind 只读分支；新增 `src/components/Content/XmindViewer.tsx` 渲染受控大纲节点为只读大纲 / 树视图；`src-tauri/src/lib.rs` 注册 `read_xmind_document` 命令。
   - 模块：`src/types/index.ts`、`src/stores/index.ts`、`src/components/Content/ContentArea.tsx`、`src/components/Content/XmindViewer.tsx`、`src-tauri/src/lib.rs`
@@ -36,7 +36,7 @@
   - **数据面**: 消费
 
 ## 3. excalidraw 检测 + 解析 + 静态渲染
-- [ ] 3 excalidraw 检测 + 解析 + 静态渲染
+- [x] 3 excalidraw 检测 + 解析 + 静态渲染
 
   - 3.1 excalidraw 检测 + 读文本：新增 `src-tauri/src/excalidraw_viewer.rs`，实现 `detect_excalidraw(path)`——扩展名 `.excalidraw`（大小写不敏感）+ 内容为 JSON（含 `type: "excalidraw"` 与 `elements` 数组）；直接读文本，受单文件大小上限（`MAX_DIAGRAM_TEXT_BYTES`）约束，超限整体失败 + 聚合告警。
   - 模块：`src-tauri/src/excalidraw_viewer.rs`
@@ -54,7 +54,7 @@
   - **数据面**: 消费
 
 ## 4. drawio 检测 + 解析 + 渲染
-- [ ] 4 drawio 检测 + 解析 + 渲染
+- [x] 4 drawio 检测 + 解析 + 渲染
 
   - 4.1 drawio 检测 + 读文本：新增 `src-tauri/src/drawio_viewer.rs`，实现 `detect_drawio(path)`——扩展名 `.drawio`（大小写不敏感）+ 内容为 XML（含 `<mxGraphModel>` 或 `<mxfile>` 根）；直接读文本，受单文件大小上限（`MAX_DIAGRAM_TEXT_BYTES`）约束，超限整体失败 + 聚合告警。
   - 模块：`src-tauri/src/drawio_viewer.rs`
@@ -72,7 +72,7 @@
   - **数据面**: 消费
 
 ## 5. 打开入口路由三格式 + 错误 + e2e
-- [ ] 5 打开入口路由三格式 + 错误 + e2e
+- [x] 5 打开入口路由三格式 + 错误 + e2e
 
   - 5.1 打开入口登记 + 错误处理 + e2e：`src-tauri/src/commands/file.rs` 的 `DOC_EXTENSIONS` 与 `BINARY_EXTENSIONS` 登记 `xmind` / `excalidraw` / `drawio`；打开对话框「文档」filter 可选中；拖入按 C-2 校验可打开；打开命令对三格式走解析路径而非 `read_to_string`；打开失败（损坏 / 非目标 / 超限 / 缺结构）显示可读错误态；新增 e2e 覆盖「打开三格式 → 只读视图可见」「损坏三格式 → 错误态」「三格式页签不可编辑 / 不可保存」。
   - 模块：`src-tauri/src/commands/file.rs`、`src/components/Content/ContentArea.tsx`、`e2e/tauri/format-readonly-diagrams.spec.ts`
