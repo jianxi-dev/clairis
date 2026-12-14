@@ -41,11 +41,12 @@ async function openDoc(page: Page, markdown: string): Promise<void> {
 }
 
 async function openUnderlinePanel(page: Page) {
+  await page.keyboard.press("Escape");
   const line = page.locator(".cm-line").nth(2);
   await line.click({ clickCount: 3 });
   const capsule = page.locator('[data-testid="selection-capsule"]');
   await expect(capsule).toBeVisible({ timeout: 3000 });
-  await capsule.locator('.capsule-btn[data-action="format-underline"]').hover();
+  await capsule.locator('.capsule-btn[data-action="format-underline"]').click();
   const panel = page.locator('[data-testid="capsule-underline-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
   return panel;
