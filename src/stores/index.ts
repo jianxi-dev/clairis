@@ -251,6 +251,7 @@ const MEDIA_EXTENSIONS: Record<string, FileKind> = {
   docx: "docx",
   xlsx: "xlsx",
   pptx: "pptx",
+  xmind: "xmind",
 };
 
 const CODE_KINDS: FileKind[] = [
@@ -276,13 +277,17 @@ export function isMediaKind(kind: FileKind): boolean {
 }
 
 /**
- * 只读预览类（format-readonly-docx / format-readonly-xlsx-pptx）：docx / xlsx /
- * pptx 与媒体类同构——恒预览、禁止切编辑 / 源码、禁止保存 / 自动保存回写，
- * 单独走只读 viewer 分支。
+ * 只读预览类（format-readonly-docx / format-readonly-xlsx-pptx /
+ * format-readonly-diagrams）：docx / xlsx / pptx / xmind 与媒体类同构——恒预览、
+ * 禁止切编辑 / 源码、禁止保存 / 自动保存回写，单独走只读 viewer 分支。
  */
 export function isReadonlyPreviewKind(kind: FileKind): boolean {
   return (
-    isMediaKind(kind) || kind === "docx" || kind === "xlsx" || kind === "pptx"
+    isMediaKind(kind) ||
+    kind === "docx" ||
+    kind === "xlsx" ||
+    kind === "pptx" ||
+    kind === "xmind"
   );
 }
 

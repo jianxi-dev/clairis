@@ -107,6 +107,7 @@ import PreviewView from "./PreviewView";
 import DocxViewer from "./DocxViewer";
 import XlsxViewer from "./XlsxViewer";
 import PptxViewer from "./PptxViewer";
+import XmindViewer from "./XmindViewer";
 import DocPropertyBar from "./DocPropertyBar";
 import SearchReplacePanel from "./SearchReplacePanel";
 import OutlineMenu from "./OutlineMenu";
@@ -1443,11 +1444,15 @@ function ContentArea({
         {tab?.fileKind === "docx" && tab && <DocxViewer filePath={tab.path} />}
         {tab?.fileKind === "xlsx" && tab && <XlsxViewer filePath={tab.path} />}
         {tab?.fileKind === "pptx" && tab && <PptxViewer filePath={tab.path} />}
+        {tab?.fileKind === "xmind" && tab && (
+          <XmindViewer filePath={tab.path} />
+        )}
         {editorMode === "preview" &&
           tab &&
           tab.fileKind !== "docx" &&
           tab.fileKind !== "xlsx" &&
-          tab.fileKind !== "pptx" && (
+          tab.fileKind !== "pptx" &&
+          tab.fileKind !== "xmind" && (
             <PreviewView
               content={tab.content}
               fileKind={tab.fileKind}
