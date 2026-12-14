@@ -61,6 +61,7 @@ import {
 import type { IconName } from "../../ui/icons";
 import { getCapsuleItems } from "../../lib/dataSurfaces/store";
 import { DPB_EMBED_CLASS } from "../decorations/docPropertyEmbed";
+import { getCellSelection } from "../decorations/cell-selection";
 import { PANEL_CONTROL_SELECTOR } from "../../components/Content/docPropertyControls";
 import { BACKGROUND_COLORS, FONT_COLORS, mapHueToType } from "./color-palette";
 import {
@@ -625,15 +626,21 @@ export function floatingToolbar(allowCapsule = false) {
       view.hasFocus || view.dom.contains(document.activeElement);
 
     /**
-     * 指针 / 焦点在表格单元格编辑层（`.cm-table-cell-input`）内：正文工具条
-     * 不得出现——单元格自带胶囊（`createCapsuleToolbar`），两层同屏是回归。
+     * 指针 / 焦点在表格单元格语境：正文工具条不得出现——单元格 / 行 / 列选区
+     * 自带表格胶囊（`createCapsuleToolbar`），两层同屏是回归。两种情形：
+     *  1. 单元格编辑层（`.cm-table-cell-input`）存在且指针 / 焦点在其内；
+     *  2. 视图级单元格选区存在（`getCellSelection`）——整行 / 整列经表头 / 行条 /
+     *     列条选中时没有编辑层，旧守卫漏掉，正文胶囊会压在表格上方（#2459 同批）。
      * 单元格编辑层是 contenteditable，`view.dom.contains(activeElement)` 会为真，
      * 故必须显式排除。
      */
-    const inCellEditor = (): boolean =>
-      !!view.dom.querySelector(":scope .cm-table-cell-input") &&
-      (view.dom.contains(document.activeElement) ||
-        !!document.activeElement?.closest?.(".cm-table-cell-input"));
+    const inCellEditor = (): boolean => {
+      const editingCell =
+        !!view.dom.querySelector(":scope .cm-table-cell-input") &&
+        (view.dom.contains(document.activeElement) ||
+          !!document.activeElement?.closest?.(".cm-table-cell-input"));
+      return editingCell || getCellSelection(view) !== null;
+    };
 
     const canShowCapsule = (): boolean => {
       const tab = activeTab();
@@ -1206,7 +1213,7 @@ export function floatingToolbar(allowCapsule = false) {
       const primary: CapsuleItem[] = getCapsuleItems().map((item) => ({
         id: item.id,
         label: item.label,
-        icon: item.icon,
+        icon: item.id === "painter" ? "formatPainter" : (item.icon as IconName),
         run: runOf(item.id),
         row: item.row,
         active: active[item.id] === true,
@@ -1487,11 +1494,17 @@ export function floatingToolbar(allowCapsule = false) {
       // 重新弹出（#2459）。宿主留白不重弹。
       const t = e.target as HTMLElement | null;
       if (t && typeof t.closest === "function") {
-        if (t.closest(`.${DPB_EMBED_CLASS}`) && !t.closest(PANEL_CONTROL_SELECTOR)) {
+        if (
+          t.closest(`.${DPB_EMBED_CLASS}`) &&
+          !t.closest(PANEL_CONTROL_SELECTOR)
+        ) {
           return;
         }
         // 属性面板固定宿主 / 面板根（无 frontmatter 时属性块在内容区上方，
         // 不在 .cm-dpb-embed 内）：点击空白同样不得重弹正文工具条（#2459）。
+        // 浮层菜单（.dpb-menu）portaled 到 body，同样不重弹。
+        const inDpbMenu = !!t.closest(".dpb-menu");
+        if (inDpbMenu) return;
         if (
           t.closest('.dpb-panel, [data-testid="doc-property-host"]') &&
           !t.closest(PANEL_CONTROL_SELECTOR)
@@ -1499,9 +1512,15 @@ export function floatingToolbar(allowCapsule = false) {
           return;
         }
         // 表格单元格（含编辑层）：正文工具条不得出现，单元格胶囊是唯一工具条。
-        if (t.closest(".cm-table-cell-input, .cm-table-cell-text, td[data-row], th[data-row]")) {
+        if (
+          t.closest(
+            ".cm-table-cell-input, .cm-table-cell-text, td[data-row], th[data-row]",
+          )
+        ) {
           return;
         }
+        // 整行 / 整列选区（无编辑层、无单元格 DOM 命中）：同样只留表格胶囊。
+        if (getCellSelection(view) !== null) return;
       }
       const { from, to } = view.state.selection.main;
       if (to > from) scheduleShow();
@@ -1550,8 +1569,9 @@ export function floatingToolbar(allowCapsule = false) {
     const onEmbedHostPress = (e: PointerEvent) => {
       const t = e.target as HTMLElement | null;
       if (!t || typeof t.closest !== "function") return;
-      if (!t.closest(`.${DPB_EMBED_CLASS}`)) return;
-      if (t.closest(PANEL_CONTROL_SELECTOR)) return;
+      const inMenu = !!t.closest(".dpb-menu");
+      if (!inMenu && !t.closest(`.${DPB_EMBED_CLASS}`)) return;
+      if (!inMenu && t.closest(PANEL_CONTROL_SELECTOR)) return;
       hide();
       const { from, to } = view.state.selection.main;
       if (from !== to) {
@@ -1564,11 +1584,21 @@ export function floatingToolbar(allowCapsule = false) {
 
     // 固定宿主（无 frontmatter 时属性块在内容区上方）与嵌入宿主同语义：
     // 点击面板空白 / 宿主留白同样收起正文工具条、清旧选区并失焦（#2459）。
+    // `.dpb-menu` 是 createPortal 到 body 的浮层（日期轮 / 标签 / 类型菜单），
+    // 不在 `.dpb-panel` 或宿主内，旧选择器漏掉 → 点菜单空白仍会重弹正文工具条。
     const onFixedHostPress = (e: PointerEvent) => {
       const t = e.target as HTMLElement | null;
       if (!t || typeof t.closest !== "function") return;
-      if (!t.closest('.dpb-panel, [data-testid="doc-property-host"]')) return;
-      if (t.closest(PANEL_CONTROL_SELECTOR)) return;
+      const inMenu = !!t.closest(".dpb-menu");
+      if (
+        !inMenu &&
+        !t.closest('.dpb-panel, [data-testid="doc-property-host"]')
+      ) {
+        return;
+      }
+      // 浮层菜单（.dpb-menu）整体视为「非控件」：点菜单空白 / 行都收起正文
+      // 工具条。面板内真正的控件（输入 / 按钮 / 值区 / 行…）不收起。
+      if (!inMenu && t.closest(PANEL_CONTROL_SELECTOR)) return;
       hide();
       const { from, to } = view.state.selection.main;
       if (from !== to) {
@@ -1587,7 +1617,7 @@ export function floatingToolbar(allowCapsule = false) {
       if (!t || typeof t.closest !== "function") return;
       if (
         !t.closest(
-          `.${DPB_EMBED_CLASS}, .dpb-panel, [data-testid="doc-property-host"]`,
+          `.${DPB_EMBED_CLASS}, .dpb-panel, [data-testid="doc-property-host"], .dpb-menu`,
         )
       )
         return;
