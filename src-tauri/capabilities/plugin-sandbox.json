@@ -1,0 +1,14 @@
+{
+  "identifier": "plugin-sandbox",
+  "description": "插件沙箱无 IO 原型（可丢弃、非生产）：只覆盖独立 webview 窗口 plugin-sandbox，不共享主窗口 capability 面。删除本文件即回滚。",
+  "windows": ["plugin-sandbox"],
+  "permissions": [
+    "core:default",
+    "core:window:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-is-visible",
+    "core:window:allow-start-dragging"
+  ]
+}
