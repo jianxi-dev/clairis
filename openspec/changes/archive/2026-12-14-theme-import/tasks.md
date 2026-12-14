@@ -5,7 +5,7 @@
 > 触及主题包落点、token 映射与激活，数据面落点见 design.md「## 数据面」；票级第 8 字段按落点声明。
 
 ## 1. 三种竞品格式解析器 → 标月主题包
-- [ ] 1 三种竞品格式解析器 → 标月主题包
+- [x] 1 三种竞品格式解析器 → 标月主题包
 
   - 1.1 语义映射表 + Obsidian 解析器：新增 `src-tauri/src/competitor_theme.rs`，集中三张语义映射表（Obsidian / Typora / VSCode），把竞品颜色角色映射到 13 个 `--app-*` token 的子集；Obsidian 解析器读 CSS 变量片段（`--background-primary` / `--text-normal` / `--interactive-accent` 等）。
   - 模块：`src-tauri/src/competitor_theme.rs`
@@ -23,7 +23,7 @@
   - **数据面**: 校验
 
 ## 2. 预览 diff + 确认落盘
-- [ ] 2 预览 diff + 确认落盘
+- [x] 2 预览 diff + 确认落盘
 
   - 2.1 只读预览：新增 `preview_competitor_theme_import_at`，产出映射 diff（`mapped`：竞品项 → 标月 token + 值；`discarded`：无法映射 / 形状非法被丢弃项 + 原因；`conflict`：目标 `extensions/<id>/` 已存在，将按 MIG-4 替换 + 旧版备份）。**只读不落盘**。
   - 模块：`src-tauri/src/extension_packages.rs`
@@ -41,7 +41,7 @@
   - **数据面**: 校验
 
 ## 3. 导入后激活 + 机检继承
-- [ ] 3 导入后激活 + 机检继承
+- [x] 3 导入后激活 + 机检继承
 
   - 3.1 导入产物即标准主题包：落盘后包出现在设置页主题列表（`kind=theme`），可被既有 `set_active_theme` 一键激活；本 change 不自动激活（激活是独立用户动作）。
   - 模块：`src-tauri/src/extension_packages.rs`、`src/components/SettingsView.tsx`
@@ -54,7 +54,7 @@
   - **数据面**: 消费
 
 ## 4. IPC 边界 + 设置页入口
-- [ ] 4 IPC 边界 + 设置页入口
+- [x] 4 IPC 边界 + 设置页入口
 
   - 4.1 IPC 命令与 O5 边界：新增 `pick_competitor_theme_source`（前端只传种类 `obsidian` / `typora` / `vscode`，路径由 Rust 侧对话框产生）、`preview_competitor_theme_import`、`import_competitor_theme`；渲染进程不能传路径；命令注册进 `lib.rs`。
   - 模块：`src-tauri/src/extension_packages.rs`、`src-tauri/src/lib.rs`
