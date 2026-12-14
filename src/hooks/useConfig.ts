@@ -81,6 +81,10 @@ interface RustAppConfig {
   searchFloatW?: number | null;
   festivalThemeEnabled?: boolean | null;
   festivalManualThemeId?: string | null;
+  lampPetEnabled?: boolean | null;
+  lampPetMotionEnabled?: boolean | null;
+  lampPetSoundEnabled?: boolean | null;
+  lampPetSkinId?: string | null;
   aiConfirmDensity: string | null;
   iconLabel: string | null;
   sidebarLeftVisible: boolean | null;
@@ -439,6 +443,10 @@ export async function saveAppConfig(): Promise<void> {
     searchFloatW: es.config.searchFloatW ?? null,
     festivalThemeEnabled: es.config.festivalThemeEnabled ?? null,
     festivalManualThemeId: es.config.festivalManualThemeId ?? null,
+    lampPetEnabled: es.config.lampPetEnabled ?? null,
+    lampPetMotionEnabled: es.config.lampPetMotionEnabled ?? null,
+    lampPetSoundEnabled: es.config.lampPetSoundEnabled ?? null,
+    lampPetSkinId: es.config.lampPetSkinId ?? null,
     aiConfirmDensity: es.config.aiConfirmDensity ?? null,
     iconLabel: es.config.iconLabel ?? null,
     sidebarLeftVisible: es.config.sidebarLeftVisible ?? null,
@@ -784,6 +792,10 @@ export function applyRustConfig(raw: RustAppConfig): void {
     searchFloatW: normalizeSearchFloatW(raw.searchFloatW),
     festivalThemeEnabled: raw.festivalThemeEnabled ?? null,
     festivalManualThemeId: raw.festivalManualThemeId ?? null,
+    lampPetEnabled: raw.lampPetEnabled ?? null,
+    lampPetMotionEnabled: raw.lampPetMotionEnabled ?? null,
+    lampPetSoundEnabled: raw.lampPetSoundEnabled ?? null,
+    lampPetSkinId: raw.lampPetSkinId ?? null,
     aiConfirmDensity:
       (raw.aiConfirmDensity as AppConfig["aiConfirmDensity"]) ??
       "session-silent",
@@ -977,6 +989,10 @@ export function useConfig() {
         langPair: { source: "en", target: "zh-CN" },
         theme: "system",
         mediaTheme: "dark",
+        lampPetEnabled: null,
+        lampPetMotionEnabled: null,
+        lampPetSoundEnabled: null,
+        lampPetSkinId: null,
         outlineW: null,
         outlineMaxH: null,
         searchFloatW: null,

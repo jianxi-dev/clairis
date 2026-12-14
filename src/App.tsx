@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useStore } from "./stores/index";
@@ -54,6 +60,9 @@ import { paginateSlides } from "./lib/presentation/paginate";
 import { canPresent, resolvePresentationMedia } from "./lib/presentation/entry";
 import { loadExtensionBundle } from "./lib/extensions/bundle";
 import type { ExtensionBundle } from "./lib/extensions/bundle";
+import LampPet from "./components/LampPet";
+import { deriveLampState } from "./lib/lampPet";
+import { mediaPlayer } from "./components/Content/mediaPlayerState";
 import { loadSurfaces } from "./lib/dataSurfaces/loader";
 import {
   getNewDocSpec,
@@ -105,6 +114,12 @@ function App() {
   const activeTab = activeTabId ? tabs[activeTabId] : null;
   const readingMode = useStore((s) => s.readingMode);
   const [templates, setTemplates] = useState<Template[]>([]);
+  const [lampPetAssets, setLampPetAssets] = useState<
+    ExtensionBundle["lampPetAssets"]
+  >([]);
+  const [lampPetContent, setLampPetContent] = useState<
+    ExtensionBundle["lampPetContent"]
+  >([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
@@ -123,6 +138,18 @@ function App() {
   const theme = useEditorStore((s) => s.config.theme ?? "system");
   const paneMode = useEditorStore((s) => s.config.paneMode ?? "standard");
   const scene = useStore((s) => s.scene);
+  const lampPetEnabled = useEditorStore(
+    (s) => s.config.lampPetEnabled !== false,
+  );
+  const lampPetMotionEnabled = useEditorStore(
+    (s) => s.config.lampPetMotionEnabled !== false,
+  );
+  const lampPetSkinId = useEditorStore((s) => s.config.lampPetSkinId ?? null);
+  const aiOpen = useAiEntryStore((s) => s.overlayOpen || s.bubbleOpen);
+  const mediaVisible = useSyncExternalStore(
+    (cb) => mediaPlayer.subscribe(cb),
+    () => mediaPlayer.getState().visible,
+  );
   const [statusBarHidden, setStatusBarHidden] = useState(true);
   const [statusBarPeek, setStatusBarPeek] = useState(false);
   const [statusBarPopupOpen, setStatusBarPopupOpen] = useState(false);
@@ -406,12 +433,14 @@ function App() {
     useStore.getState().newTab();
   }, [templates]);
 
-  // 启动时读一次扩展 bundle：模板供新建页选择，theme token 覆盖内置变量。
-  // 加载失败静默（空 bundle → 无模板选择器、无 token 覆盖）。
+  // 启动时读一次扩展 bundle：模板供新建页选择，theme token 覆盖内置变量，
+  // 灯宠素材 / 台词投影供浮层消费。加载失败静默（空 bundle）。
   useEffect(() => {
     void loadExtensionBundle(invoke).then((bundle: ExtensionBundle) => {
       setTemplates(bundle.templates);
       applyThemeTokens(bundle.themeTokens);
+      setLampPetAssets(bundle.lampPetAssets);
+      setLampPetContent(bundle.lampPetContent);
     });
   }, []);
 
@@ -420,6 +449,8 @@ function App() {
       void loadExtensionBundle(invoke).then((bundle: ExtensionBundle) => {
         setTemplates(bundle.templates);
         applyThemeTokens(bundle.themeTokens);
+        setLampPetAssets(bundle.lampPetAssets);
+        setLampPetContent(bundle.lampPetContent);
       });
       void loadSurfaces(invoke)
         .then((list) => setSurfaces(list))
@@ -1390,6 +1421,19 @@ function App() {
         />
       )}
       <CaptureOverlay />
+      <LampPet
+        state={deriveLampState({
+          aiOpen,
+          mediaVisible,
+          fileKind: activeTab?.fileKind ?? null,
+          editorMode: activeTab?.editorMode ?? null,
+        })}
+        assets={lampPetAssets}
+        content={lampPetContent}
+        enabled={lampPetEnabled}
+        motionEnabled={lampPetMotionEnabled}
+        skinId={lampPetSkinId}
+      />
       <SelectionPill />
       <CommandOverlay />
       <UndoBar />
