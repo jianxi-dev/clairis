@@ -1178,6 +1178,31 @@ function mockInvoke(cmd, args) {
       { title: "第二页标题", blocks: ["次页正文"] },
     ];
   }
+  if (cmd === "read_xmind_document" && args && args.path) {
+    // xmind 只读查看 mock：正常 xmind 返回固定受控大纲节点（sheet rootTopic 树）；
+    // 损坏路径（__biaoyue_xmind_fail__）拒绝为可读错误。节点形状与 Rust
+    // OutlineTopic camelCase 对齐。
+    var failXmind = window.__biaoyue_xmind_fail__;
+    if (Array.isArray(failXmind) && failXmind.indexOf(args.path) >= 0) {
+      return Promise.reject(
+        "不是有效的 XMind 思维导图（缺少 content.json / content.xml）",
+      );
+    }
+    var overrideXmind = window.__biaoyue_xmind_topics__;
+    if (Array.isArray(overrideXmind)) return cloneJson(overrideXmind);
+    return [
+      {
+        title: "根标题",
+        children: [
+          {
+            title: "子主题一",
+            children: [{ title: "孙主题", children: [] }],
+          },
+          { title: "子主题二", children: [] },
+        ],
+      },
+    ];
+  }
   if (cmd === "open_file_direct" && args && args.path) {
     var failPaths = window.__biaoyue_fail_open_paths__;
     if (Array.isArray(failPaths) && failPaths.indexOf(args.path) >= 0) {

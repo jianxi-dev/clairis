@@ -19,7 +19,8 @@ export type FileKind =
   | "pdf"
   | "docx"
   | "xlsx"
-  | "pptx";
+  | "pptx"
+  | "xmind";
 
 export type TranslationProvider = "ollama" | "openai";
 

@@ -55,6 +55,11 @@ describe("detectFileKind（经 openFile 验证）", () => {
     expect(kindOf("/a.DOCX")).toBe("docx");
   });
 
+  it("xmind 归类（大小写不敏感）", () => {
+    expect(kindOf("/a.xmind")).toBe("xmind");
+    expect(kindOf("/a.XMIND")).toBe("xmind");
+  });
+
   it("未知与无扩展名归 text", () => {
     expect(kindOf("/a.txt")).toBe("text");
     expect(kindOf("/a.unknown")).toBe("text");
@@ -123,6 +128,11 @@ describe("isMediaKind", () => {
     expect(isReadonlyPreviewKind("docx")).toBe(true);
     expect(isReadonlyPreviewKind("pdf")).toBe(true);
     expect(isReadonlyPreviewKind("markdown")).toBe(false);
+  });
+
+  it("xmind 不是媒体类，但属只读预览类", () => {
+    expect(isMediaKind("xmind")).toBe(false);
+    expect(isReadonlyPreviewKind("xmind")).toBe(true);
   });
 });
 
