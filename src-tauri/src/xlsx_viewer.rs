@@ -9,9 +9,10 @@
 //! 单文件 / 总字节三条上限防 zip bomb。
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use tauri::AppHandle;
 
 use crate::docx_viewer::{
     has_zip_magic, is_safe_entry_name, MAX_ZIP_ENTRIES, MAX_ZIP_FILE_BYTES, MAX_ZIP_TOTAL_BYTES,
@@ -725,6 +726,23 @@ pub fn parse_xlsx_document(path: &Path) -> Result<Vec<XlsxSheet>, AppError> {
         );
     }
     Ok(sheets)
+}
+
+/// 只读查看入口（format-readonly-xlsx-pptx task2）：从 xlsx 路径受限解包并
+/// 解析为受控表格节点，序列化为 camelCase JSON 供前端只读渲染。
+///
+/// 薄壳：解包 / 解析全在同步函数内完成（zip 读取 + quick-xml 解析均为阻塞
+/// IO），用 `spawn_blocking` 移出异步运行时线程。零执行、只读文本。
+#[tauri::command]
+pub async fn read_xlsx_document(app: AppHandle, path: String) -> Result<Vec<XlsxSheet>, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || parse_xlsx_document(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "xlsx".into(),
+            message: format!("xlsx 解析任务失败：{e}"),
+        })?
 }
 
 #[cfg(test)]
