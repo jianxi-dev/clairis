@@ -12,7 +12,7 @@
 > 3. `[change=plugin-sandbox-prototype/3] 原型验证报告 / 测试（隔离 / CSP / 默认拒 / 永不开放不可达）` — 依赖：1、2 — 数据面：消费
 
 ## 1. 独立 webview 脚手架 + 严格 CSP（无 IO 原型地基）
-- [ ] 1 独立 webview 脚手架 + 严格 CSP（无 IO 原型地基）
+- [x] 1 独立 webview 脚手架 + 严格 CSP（无 IO 原型地基）
   - **Blocked by**: 无（地基）
 
   - 1.1 独立 webview 脚手架：`src-tauri/src/` 新增可切换、默认关闭的独立 webview 创建路径（窗口标识 `plugin-sandbox`），复用既有 `WebviewWindowBuilder` 模式（参考 `lib.rs` 的 `overlay` 创建）；**不加入** `src-tauri/capabilities/default.json` 的 `windows`；不共享主窗口 IPC 面。
@@ -31,7 +31,7 @@
   - **数据面**: 回滚
 
 ## 2. 最小权限面 capability + deny-by-default + 永不开放项拒绝
-- [ ] 2 最小权限面 capability + deny-by-default + 永不开放项拒绝
+- [x] 2 最小权限面 capability + deny-by-default + 永不开放项拒绝
   - **Blocked by**: 1（独立 webview 提供权限面落点）
 
   - 2.1 最小权限面 capability：新增 `src-tauri/capabilities/plugin-sandbox.json`，`windows: ["plugin-sandbox"]`，权限为七项示例子集（`document.read.selection` / `document.proposeEdit` / `file.*.grant` / `network.fetch`（精确 origin）/ `clipboard.write` + 2 项占位标「待补」）；**不写入** `default.json`。
@@ -45,7 +45,7 @@
   - **数据面**: 校验
 
 ## 3. 原型验证报告 / 测试（隔离 / CSP / 默认拒 / 永不开放不可达）
-- [ ] 3 原型验证报告 / 测试（隔离 / CSP / 默认拒 / 永不开放不可达）
+- [x] 3 原型验证报告 / 测试（隔离 / CSP / 默认拒 / 永不开放不可达）
   - **Blocked by**: 1, 2（独立 webview + 权限面）
 
   - 3.1 隔离 / CSP / 默认拒 / 永不开放验证测试：新增原型验证测试，覆盖「谁在哪跑（独立 webview 不共享主窗口 capability）/ CSP 生效（外链、eval 被拒）/ 权限默认拒 / 永不开放项不可达」；证据落 `.artifacts/<票号>/` 或 change 内报告。
