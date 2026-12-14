@@ -408,3 +408,4 @@ openspec status --change <name>   # 单个变更工件完成度
   - `format-readonly-xlsx-pptx`（4/4 票，#2650–#2653）：xlsx/pptx 只读
   - `format-readonly-diagrams`（5/5 票，#2663–#2668）：diagrams 只读
   - `markdown-presentation`（4/4 票，#2677/#2678/#2680/#2682）：Markdown 演示（分页/全屏/键盘/入口）
+- 内容包 + 节日主题（`content-pack-festival-themes`，优先级 10，←p4 主题包）：5/5 票合并（PR #2686 manifest kind 七类+effects/assets/content contributes / #2687 effect 层原语+机检禁任意CSS / #2689 asset 层类型门+体积三上限 / #2691 content 层净化展示+灯谜计分宿主化 / #2692 festival-calendar 数据面六处同步+农历版本化表+主题策略+设置页）；灯畔四层（token/effect/asset/content），节日主题=独立主题策略（非第五层），农历宿主代码/版本化表，灯谜=content、计分=宿主；data-surfaces +1 / extensions +6 主规格；已归档 `openspec/changes/archive/2026-12-14-content-pack-festival-themes`
