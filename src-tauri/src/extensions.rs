@@ -614,6 +614,11 @@ pub(crate) fn scan_templates(dir: &Path, warnings: &mut Vec<String>) -> Vec<Temp
 }
 
 /// 读取 `<dir>/theme.toml` 的 `[tokens]` 表，白名单校验键与值。
+///
+/// theme-pack-batch T6 / 设计 D7：`theme.toml` 是**最高优先级覆盖层**，只承载
+/// token 值（`[tokens]` 表）——不承载主题包文件、不设置 `activeThemeId`、不复制
+/// 激活包内容。与主题包是「基底 + 覆盖」关系：不迁移、不废弃、不双写。
+/// `theme`（明暗模式）字段不在此解析，语义不动。
 fn scan_theme(dir: &Path) -> ThemeTokens {
     let path = dir.join("theme.toml");
     let data = match std::fs::read_to_string(&path) {
@@ -692,6 +697,11 @@ pub fn scan_extensions(config_dir: &Path) -> ExtensionsSnapshot {
 
 /// 主题合成（theme-activation-model §3.2）：自下而上三层，后者覆盖前者——
 /// 内置基底 ← 激活主题包 ← `theme.toml`。非主题贡献（snippets）沿用启用包聚合。
+///
+/// theme-pack-batch T6 / 设计 D7：`theme.toml` 保持**最高优先级覆盖层**，
+/// 只覆盖 token 值；不迁移、不废弃、不双写（不承载主题包文件、不改写
+/// `activeThemeId`）。`activeThemeId` 是 `user/settings.json` 的独立字段，
+/// 与 `theme.toml` 分属两文件，互不写对方。
 pub fn scan_extensions_with_theme(
     config_dir: &Path,
     active_theme_id: Option<&str>,
@@ -1568,6 +1578,113 @@ mod tests {
                 .any(|w| w.contains("对比度") && w.contains("--app-text-2")),
             "got {:?}",
             snapshot.warnings
+        );
+    }
+
+    // ── theme.toml 关系对账（theme-pack-batch T6 / 设计 D7 / spec TP-6）──────
+
+    #[test]
+    fn theme_toml_wins_over_active_theme_package_token() {
+        // 对账 1：theme.toml 是最高优先级覆盖层，同名 token 盖过激活主题包。
+        let dir = temp_dir("t6_toml_wins");
+        let base = dir.path();
+        write_theme_package(
+            base,
+            "theme-a",
+            serde_json::json!({"accent": "#c2410c", "bg": "#ffffff"}),
+        );
+        write_file(base, "theme.toml", "[tokens]\naccent = \"#111111\"\n");
+
+        let snapshot = scan_extensions_with_theme(base, Some("theme-a"));
+
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#111111"),
+            "theme.toml 同名 token 必须盖过激活包"
+        );
+        // 激活包未被子写：包未声明的 bg 仍来自包值，未被 theme.toml 改写。
+        assert_eq!(
+            snapshot.theme.tokens.get("--app-bg").map(String::as_str),
+            Some("#ffffff")
+        );
+    }
+
+    #[test]
+    fn theme_toml_carries_only_tokens_not_packages_or_active_theme_id() {
+        // 对账 2：theme.toml 只承载 token 值——不承载主题包文件、不设置
+        // activeThemeId。即便文件里写了 activeThemeId，也不被解析生效。
+        let dir = temp_dir("t6_toml_scope");
+        let base = dir.path();
+        write_theme_package(base, "theme-a", serde_json::json!({"accent": "#c2410c"}));
+        write_theme_package(base, "theme-b", serde_json::json!({"accent": "#0f766e"}));
+        write_file(
+            base,
+            "theme.toml",
+            "[tokens]\naccent = \"#111111\"\nactiveThemeId = \"theme-b\"\n",
+        );
+
+        // 不传 active_theme_id（等价于 config 未设）：theme.toml 里的
+        // activeThemeId 不得被解析成激活选择，theme-b 不得生效。
+        let snapshot = scan_extensions_with_theme(base, None);
+
+        assert_eq!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#111111"),
+            "theme.toml 的 token 覆盖仍生效"
+        );
+        assert_ne!(
+            snapshot
+                .theme
+                .tokens
+                .get("--app-accent")
+                .map(String::as_str),
+            Some("#0f766e"),
+            "theme.toml 内的 activeThemeId 不得激活 theme-b"
+        );
+        // theme.toml 不承载主题包文件：只有 theme.toml 时，extensions/ 下包
+        // 的 token 不进生效集合（未激活）。
+        assert!(
+            !snapshot.theme.tokens.values().any(|v| v == "#c2410c"),
+            "theme.toml 不得复制激活包内容"
+        );
+    }
+
+    #[test]
+    fn active_theme_id_and_theme_toml_do_not_double_write() {
+        // 对账 3：不双写——设置 activeThemeId（config）不改写 theme.toml 文件；
+        // 写 theme.toml 不改 activeThemeId。两处独立。
+        let dir = temp_dir("t6_no_double_write");
+        let base = dir.path();
+        write_theme_package(base, "theme-a", serde_json::json!({"accent": "#c2410c"}));
+        let toml_path = base.join("theme.toml");
+        let toml_before = std::fs::read_to_string(&toml_path).unwrap_or_default();
+
+        // 写 activeThemeId → 只动 user/settings.json，theme.toml 字节不变。
+        let patched =
+            crate::config::apply_patch_at(base, &serde_json::json!({"activeThemeId": "theme-a"}))
+                .unwrap();
+        assert_eq!(patched.active_theme_id.as_deref(), Some("theme-a"));
+        assert_eq!(
+            std::fs::read_to_string(&toml_path).unwrap_or_default(),
+            toml_before,
+            "写 activeThemeId 不得改写 theme.toml"
+        );
+
+        // 写 theme.toml → activeThemeId 保持不变（不被 theme.toml 反向设置）。
+        std::fs::write(&toml_path, "[tokens]\naccent = \"#111111\"\n").unwrap();
+        let config = crate::config::load_config_at(base).unwrap();
+        assert_eq!(
+            config.active_theme_id.as_deref(),
+            Some("theme-a"),
+            "写 theme.toml 不得改 activeThemeId"
         );
     }
 }
