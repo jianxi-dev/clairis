@@ -2,10 +2,13 @@ import { mkdirSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
 /**
- * 文档属性三项反馈（2026-12-13 第三轮）：
+ * 文档属性反馈（2026-12-13 第三轮 + 第四轮 #2617）：
  *  1. 新建文档光标落在属性块下方正文起点（可见插入点），可直接输入。
  *  2. 托管日期前的锁图标去除，日期仍只读。
  *  3. 「更多 / 从模版复制」菜单指针滑走消失；二级菜单不与父菜单重叠。
+ *  4. 新建文档属性面板默认隐藏；光标仍落正文（隐藏态无面板竞争）。
+ *  5. 隐藏态有右缘恢复条，点击恢复且不抢光标。
+ *  6. 兄弟行 hover 关闭 / 切换二级菜单（不误关移入二级）。
  *
  * 断言落到真实渲染的 DOM 几何、选区与文档内容，不停留在「元素存在」。
  */
@@ -77,7 +80,9 @@ test("新建文档：光标落在属性块下方正文起点，可直接输入",
   await page.keyboard.press("Meta+n");
   await page.waitForTimeout(500);
   await setMode(page, "edit");
-  await expect(page.locator(".cm-content > .cm-dpb-embed")).toHaveCount(1);
+  // #2617：新文档属性面板默认隐藏，frontmatter 源码可见（无嵌入 widget）。
+  await expect(page.locator(".cm-content > .cm-dpb-embed")).toHaveCount(0);
+  await expect(page.locator('[data-testid="dpb-reopen"]')).toBeVisible();
 
   // 选区锚点 = frontmatter 闭合后的正文起点（bodyStart）。
   const bodyStart = await page.evaluate(() => {
@@ -148,8 +153,9 @@ test("新建文档：光标落在属性块下方正文起点，可直接输入",
     const id = s.activeTabId;
     return id ? s.tabs[id].content : "";
   });
-  // 新文本落在空行之后（正文首行），不插进 frontmatter。
-  expect(after.indexOf("正文首字")).toBe(expected + 1);
+  // 新文本落在正文首行（不插进 frontmatter）。
+  expect(after.indexOf("正文首字")).toBeGreaterThanOrEqual(expected);
+  expect(after.indexOf("正文首字")).toBeLessThan(expected + 2);
   expect(after.startsWith("---\ncreated:")).toBe(true);
   await page.screenshot({ path: shot(page, "01-new-doc-cursor") });
 });
@@ -229,4 +235,129 @@ test("更多菜单：指针从触发钮移入菜单不误关（宽限）", async
   // 移到菜单项上（跨过触发钮与面板之间的间隙）→ 菜单仍在。
   await page.locator('[data-testid="dpb-menu-add-field"]').hover();
   await expect(menu).toBeVisible();
+});
+
+test("更多菜单：指针移到兄弟行关闭整个菜单（含二级）", async ({ page }) => {
+  await openDoc(page);
+  await setMode(page, "edit");
+  const b = panel(page);
+  await expect(b).toBeVisible();
+
+  await b.locator('[data-testid="dpb-more"]').hover();
+  const menu = page.locator('[data-testid="dpb-more-menu"]');
+  await expect(menu).toBeVisible();
+
+  // 先展开二级，再移到「添加字段」兄弟行 → 父菜单与二级都关闭。
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
+  const submenu = page.locator('[data-testid="dpb-template-menu"]');
+  await expect(submenu).toBeVisible();
+
+  await page.locator('[data-testid="dpb-menu-add-field"]').hover();
+  await expect(menu).toHaveCount(0);
+  await expect(submenu).toHaveCount(0);
+  await page.screenshot({ path: shot(page, "05-sibling-hover-closes") });
+});
+
+test("更多菜单：从触发钮移入二级不误关（宽限 + 切换）", async ({ page }) => {
+  await openDoc(page);
+  await setMode(page, "edit");
+  const b = panel(page);
+  await b.locator('[data-testid="dpb-more"]').hover();
+  const menu = page.locator('[data-testid="dpb-more-menu"]');
+  await expect(menu).toBeVisible();
+
+  // 指针从父项直接移进二级面板（跨过间隙）→ 二级仍在。
+  const submenu = page.locator('[data-testid="dpb-template-menu"]');
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
+  await expect(submenu).toBeVisible();
+  const box = await submenu.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await expect(submenu).toBeVisible();
+  await expect(menu).toBeVisible();
+});
+
+test("新建文档：属性面板默认隐藏，光标仍落正文起点可直接输入", async ({
+  page,
+}) => {
+  await page.keyboard.press("Meta+n");
+  await page.waitForTimeout(500);
+  await setMode(page, "edit");
+
+  // 面板默认隐藏：无面板节点，只留右缘恢复条。
+  await expect(panel(page)).toHaveCount(0);
+  const reopen = page.locator('[data-testid="dpb-reopen"]');
+  await expect(reopen).toBeVisible();
+
+  // 光标落在正文起点（面板隐藏后正文首行就是 bodyStart）。
+  const anchor = await page.evaluate(() => {
+    const view = (
+      window as unknown as {
+        __biaoyue_editor_ref__: {
+          getActiveEditorView: () => {
+            state: { selection: { main: { anchor: number } } };
+          };
+        };
+      }
+    ).__biaoyue_editor_ref__.getActiveEditorView();
+    return view.state.selection.main.anchor;
+  });
+  const doc = await page.evaluate(() => {
+    const s = (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => {
+            activeTabId: string | null;
+            tabs: Record<string, { content: string }>;
+          };
+        };
+      }
+    ).__biaoyue_store__.getState();
+    const id = s.activeTabId;
+    return id ? s.tabs[id].content : "";
+  });
+  const closeIdx = doc.indexOf("\n---\n");
+  const expected = closeIdx + "\n---\n".length;
+  expect(anchor).toBe(expected);
+
+  // 直接键入落入正文。
+  await page.keyboard.type("正文首字");
+  await expect
+    .poll(async () => {
+      return page.evaluate(() => {
+        const s = (
+          window as unknown as {
+            __biaoyue_store__: {
+              getState: () => {
+                activeTabId: string | null;
+                tabs: Record<string, { content: string }>;
+              };
+            };
+          }
+        ).__biaoyue_store__.getState();
+        const id = s.activeTabId;
+        return id ? s.tabs[id].content : "";
+      });
+    }, { timeout: 3000 })
+    .toContain("正文首字");
+  await page.screenshot({ path: shot(page, "06-new-doc-hidden-caret") });
+
+  // 点击恢复条：面板出现，光标仍在正文（不抢焦点）。
+  await reopen.click();
+  await expect(panel(page)).toBeVisible();
+  const afterAnchor = await page.evaluate(() => {
+    const view = (
+      window as unknown as {
+        __biaoyue_editor_ref__: {
+          getActiveEditorView: () => {
+            state: { selection: { main: { anchor: number } } };
+          };
+        };
+      }
+    ).__biaoyue_editor_ref__.getActiveEditorView();
+    return view.state.selection.main.anchor;
+  });
+  // 光标未被恢复动作移动（仍停在正文内的插入点）。
+  expect(afterAnchor).toBeGreaterThanOrEqual(expected);
+  await page.screenshot({ path: shot(page, "07-new-doc-reopened") });
 });

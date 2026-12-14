@@ -1235,6 +1235,13 @@ function ContentArea({
    * 默认光标停在文首（frontmatter 块起点），属性块下方看不到光标，用户以为
    * 「没定位」。这里在内容同步后把选区设到 `bodyStart`（frontmatter 闭合后
    * 第一行），聚焦并把光标滚进视口（#2553）。
+   *
+   * 竞态修复（#2617）：旧实现把「已聚焦」标记写在 rAF 之前，而 effect 依赖
+   * `tab?.content`——属性面板 / 日期写回 frontmatter 时 content 变化触发重跑，
+   * cleanup 取消掉那个还没执行的 rAF，标记却已置位，光标永远不会落到正文。
+   * 现在：标记只在 rAF **内**（真正 dispatch 之后）置位；依赖收窄为
+   * `contentRevision`（内容同步的离散信号），不再被同修订号的写回重跑；
+   * 并在每帧前校验视图归属与块定位，避免过期帧把光标投到别的文档。
    */
   useEffect(() => {
     const view = viewRef.current;
@@ -1242,18 +1249,27 @@ function ContentArea({
     if (tab.path) return;
     if (markdownKind !== true) return;
     if (newDocFocusedRef.current === tab.id) return;
-    const block = findFrontmatterBlock(tab.content);
-    if (!block) return;
-    newDocFocusedRef.current = tab.id;
+    const tabId = tab.id;
     const frame = requestAnimationFrame(() => {
+      // 帧执行时视图可能已被切走 / 复用：归属不符则放弃，交给新页签的 effect。
+      if (getEditorView(panelId) !== view) return;
+      if (newDocFocusedRef.current === tabId) return;
+      const current = useStore.getState().tabs[tabId];
+      if (!current || current.path) return;
+      const block = findFrontmatterBlock(current.content);
+      if (!block) return;
       view.dispatch({
         selection: { anchor: block.bodyStart },
         scrollIntoView: true,
       });
       view.focus();
+      newDocFocusedRef.current = tabId;
     });
     return () => cancelAnimationFrame(frame);
-  }, [tab?.id, tab?.path, tab?.content, cmVisible, markdownKind, tab]);
+    // 依赖取离散的 contentRevision（内容同步信号）而非整个 tab 对象：tab 每次
+    // 渲染都是新引用，带上会让 effect 在无关变化（选区 / 滚动）上重跑，rAF 被
+    // 反复取消，反而放大竞态。
+  }, [tab?.id, tab?.path, tab?.contentRevision, cmVisible, markdownKind, panelId]);
 
   /**
    * 从预览切回编辑时强制重测视口。
@@ -1333,15 +1349,22 @@ function ContentArea({
     previewHasContent &&
     !propPanelHidden;
   // 固定宿主：嵌入态与预览内容流块都不渲染它；源码态仍挂载（display:none），
-  // 与既有「源码态面板 display:none」断言一致。隐藏态无任何宿主（D5）。
-  // 固定宿主只服务「编辑态 + 无 frontmatter」；源码态仍挂载但 display:none，
-  // 预览态一律走 PreviewView 的 leading（含空态判定后不渲染）。
+  // 与既有「源码态面板 display:none」断言一致。固定宿主只服务「编辑态 +
+  // 无 frontmatter」；源码态仍挂载但 display:none，预览态一律走 PreviewView
+  // 的 leading（含空态判定后不渲染）。
   const showFixedPropertyHost =
     markdownKind &&
     editorMode !== "preview" &&
     !embedActive &&
     !showPreviewPropertyBlock &&
     !propPanelHidden;
+  // 隐藏态宿主（#2617）：面板隐藏时固定宿主与嵌入宿主都不存在，恢复条无处可挂。
+  // 这里补一个轻宿主专门承载恢复条，位置与固定宿主同位（正文上方右侧）。
+  const showHiddenReopenHost =
+    markdownKind &&
+    editorMode !== "preview" &&
+    propPanelHidden &&
+    !embedActive;
 
   return (
     <div
@@ -1357,6 +1380,18 @@ function ContentArea({
       className="dark:bg-gray-800"
     >
       {markdownKind && showFixedPropertyHost && (
+        <div
+          data-testid="doc-property-host"
+          style={{
+            flex: "0 0 auto",
+            padding: "12px 16px",
+            display: editorMode === "source" ? "none" : "block",
+          }}
+        >
+          {renderPropertyBar()}
+        </div>
+      )}
+      {markdownKind && showHiddenReopenHost && (
         <div
           data-testid="doc-property-host"
           style={{

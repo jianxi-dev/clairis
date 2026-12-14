@@ -872,6 +872,12 @@ test("O7 无 frontmatter：不渲染空态，页签右键「添加字段」打�
     "/Users/test/o7-no-frontmatter.md",
   );
   await expect(page.locator('[data-testid="dpb-empty"]')).toHaveCount(0);
+  // 无 frontmatter 的已落盘文档默认完全隐藏（hover 哨兵）。哨兵显现是临时的
+  // （指针移开即隐），故先手动展开写标记让面板常显，再走页签右键。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
+  const tri = panel(page, "B").locator('[data-testid="dpb-fold-triangle"]');
+  await tri.click();
+  await tri.click();
   await expect(panel(page, "B")).toBeVisible();
   await setMode(page, "edit");
 
@@ -4525,11 +4531,18 @@ test("#2302 新建文档：不自动写 title，仅创建/修改日期，页签�
   page,
 }) => {
   await newDoc(page);
+  // #2617：新文档属性面板默认隐藏（右缘恢复条），先恢复再验证内容。
+  await expect(panel(page, "B")).toHaveCount(0);
+  await page.locator('[data-testid="dpb-reopen"]').click();
   const a = panel(page, "B");
+  await expect(a).toBeVisible();
   await expect(a.locator('[data-key="title"]')).toHaveCount(0);
   await expect(a.locator('[data-testid="dpb-row"]')).toHaveCount(0);
-  // #2360：仅托管日期默认折叠，先手动展开再验证日期渲染。
-  await a.locator('[data-testid="dpb-fold-triangle"]').click();
+  // 恢复后默认展开（aria-expanded=true），先折叠再展开以验证日期渲染。
+  const tri = a.locator('[data-testid="dpb-fold-triangle"]');
+  await expect(tri).toHaveAttribute("aria-expanded", "true");
+  await tri.click();
+  await tri.click();
   const dates = a.locator('[data-testid="dpb-managed-dates"]');
   await expect(dates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
     2,
@@ -4872,7 +4885,10 @@ test("模板菜单：通用 / 会议记录 / 需求 三项，A/B 两态可用", 
   page,
 }) => {
   await newDoc(page);
+  // #2617：新文档属性面板默认隐藏，先恢复再操作。
+  await page.locator('[data-testid="dpb-reopen"]').click();
   const a = panel(page, "B");
+  await expect(a).toBeVisible();
   await a.locator('[data-testid="dpb-more"]').hover();
   await page.locator('[data-testid="dpb-menu-from-template"]').hover();
   const menu = page.locator('[data-testid="dpb-template-menu"]');
@@ -5034,7 +5050,10 @@ test("无 frontmatter：添加字段自动创建 frontmatter 块并出现可改�
   await setMode(page, "edit");
   await expect(page.locator('[data-testid="dpb-empty"]')).toHaveCount(0);
 
+  // 无 frontmatter 的已落盘文档默认完全隐藏（hover 哨兵），先恢复再开调色板。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
   const a = panel(page, "B");
+  await expect(a).toBeVisible();
   await openPalette(page, "B");
   await page
     .locator('[data-testid="dpb-palette-item"][data-type="text"]')
@@ -5153,6 +5172,8 @@ test("预览态只读：空态与有 frontmatter 都不出现添加入口", asyn
   await openDoc(page, "# 只有正文\n", "/Users/test/add-field-preview-empty.md");
   await expect(page.locator('[data-testid="dpb-more"]')).toHaveCount(0);
   await expect(page.locator('[data-testid="dpb-empty"]')).toHaveCount(0);
+  // 无 frontmatter 的已落盘文档默认完全隐藏（hover 哨兵），先恢复再断言。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
   await expect(panel(page, "B")).toBeVisible();
   await dpbRecord(page, "1018", "05-preview-no-entry");
 });
@@ -7800,6 +7821,9 @@ test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter �
   await dpbRecord(page, "2194", "04-no-frontmatter-preview");
 
   await setMode(page, "edit");
+  // 无 frontmatter 的已落盘文档默认完全隐藏（hover 哨兵），先恢复再开调色板。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
+  await expect(panel(page, "B")).toBeVisible();
   await openPalette(page, "B");
   await expect(
     page.locator('[data-testid="dpb-field-palette"] [data-testid="dpb-palette-item"]'),

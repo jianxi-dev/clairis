@@ -3091,3 +3091,42 @@ describe("DocPropertyBar 默认显隐策略（#2450，取代 #2360 折叠标题�
     );
   });
 });
+
+describe("DocPropertyBar 隐藏态恢复入口（#2617）", () => {
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+  });
+
+  it("隐藏态不渲染面板，只渲染右缘恢复条", () => {
+    useDocPropertyPanelStore.getState().setHidden(true);
+    const { container } = render(
+      <DocPropertyBar content={DOC} mode="edit" docKey="tab-r4-reopen" />,
+    );
+    expect(container.querySelector(".dpb-panel")).toBeNull();
+    const reopen = container.querySelector<HTMLButtonElement>(
+      '[data-testid="dpb-reopen"]',
+    );
+    expect(reopen).not.toBeNull();
+    expect(reopen!.getAttribute("aria-label")).toBe("显示文档属性");
+  });
+
+  it("点击恢复条显示面板，且不聚焦正文（不抢光标）", async () => {
+    useDocPropertyPanelStore.getState().setHidden(true);
+    const { container } = render(
+      <DocPropertyBar content={DOC} mode="edit" docKey="tab-r4-reopen2" />,
+    );
+    const reopen = container.querySelector<HTMLButtonElement>(
+      '[data-testid="dpb-reopen"]',
+    )!;
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
+    fireEvent.click(reopen);
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().hidden).toBe(false),
+    );
+    expect(container.querySelector(".dpb-panel")).not.toBeNull();
+    // 恢复入口只切显隐，不调用 focus（光标留在正文）。
+    expect(focusSpy).not.toHaveBeenCalled();
+    focusSpy.mockRestore();
+  });
+});
