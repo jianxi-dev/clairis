@@ -1,9 +1,16 @@
 /* 播放器控制条：控件变多后收紧尺寸；进度条高度不受影响。
-   双写类名是为了盖过 ArtPlayer 运行时注入的同名变量（注入样式在 cascade 里更靠后）。 */
+    双写类名是为了盖过 ArtPlayer 运行时注入的同名变量（注入样式在 cascade 里更靠后）。 */
 .art-video-player.art-video-player {
   --art-control-height: 38px;
   --art-control-icon-size: 24px;
   --art-padding: 12px;
+}
+
+/* 画面圆角：$player 是 autoSize 后的实际画面盒（可能铺满宿主），四角裁在
+   画面像素上；与宿主 [data-media-pane] / 预览态 .preview-media-slot 同 token。 */
+.art-video-player.art-video-player {
+  border-radius: var(--media-radius);
+  overflow: hidden;
 }
 
 /* 主题色映射（#1946）：Artplayer chrome 默认黑底白字（--art-background-color:#000 /

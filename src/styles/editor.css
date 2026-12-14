@@ -4688,7 +4688,9 @@ body.cm-table-bar-dragging * {
   position: absolute;
   top: 66px;
   right: var(--space-4);
-  z-index: 30;
+  /* 高于媒体覆盖层宿主（40）与编辑态把手层（41）：内嵌视频激活时大纲
+     面板 / 按钮须可见可点，不被画面压住。 */
+  z-index: 60;
 }
 
 .biaoyue-outline-button {

@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   mediaKey,
   mediaPlayer,
@@ -111,10 +117,7 @@ export default function MediaPlayerHost() {
           key={mediaKey(source)}
           source={source}
           visible={state.visibility[mediaKey(source)] === true}
-          handleVisible={
-            state.handleVisible[mediaKey(source)] === true ||
-            state.hovered[mediaKey(source)] === true
-          }
+          handleVisible={state.handleVisible[mediaKey(source)] === true}
         />
       ))}
     </>
@@ -144,17 +147,73 @@ function PaneMediaPlayer({
   } | null>(null);
   const probed = paneRect?.paneId === paneId;
   const rect = probed ? paneRect.rect : null;
-  // 上一次写回的 rect（含 paneId）：0.5px 阈值去重，避免滚动帧内重复
-  // setPaneRect 触发 React 重渲染（#2465）。
-  const lastRectRef = useRef<{
+  const offscreen = !visible || (paneId !== null && (!probed || rect === null));
+  /**
+   * 最近一次实测 rect（含 paneId）：滚动路径同步写 DOM 时更新。
+   *
+   * 滚动事件与绘制同帧，同步分支直接写 DOM 纠正本帧，但 React state 要等
+   * rAF 后的提交才更新（#2465）。这期间任何重渲染（媒体 timeupdate、hover
+   * 状态、popover 开关…）都会用**旧 state** 重写 style，把刚纠正的 top 覆盖
+   * 回去 → 真机「视频上下跳」。故同步路径同时更新 ref 与 state：ref 供绘制前
+   * 的 layout effect 读最新值回填 DOM，state 维持重渲染语义。
+   */
+  const liveRectRef = useRef<{
     paneId: string;
     rect: Rect | null;
   } | null>(null);
 
+  // 绘制前把最新实测 rect 回填 DOM：滚动同步分支已写过的帧不被随后到达的
+  // 过期 state 提交覆盖。隐藏态（visible=false / 屏外）不得回填——否则
+  // style 已置 left:-99999 又被 live rect 拉回，视频会停在错误的格上。
+  useLayoutEffect(() => {
+    if (!visible || offscreen) return;
+    const host = hostRef.current;
+    if (!host) return;
+    const live = liveRectRef.current;
+    const next = live && live.paneId === paneId ? live.rect : null;
+    if (!next) return;
+    host.style.left = `${next.left}px`;
+    host.style.top = `${next.top}px`;
+    host.style.width = `${next.width}px`;
+    host.style.height = `${next.height}px`;
+  });
+
+  // 首帧 / 占位延迟挂载：slot 在宿主首次布局后才进 DOM（CM6 虚拟化），
+  // 此时既无 scroll 事件也无 ResizeObserver 触发，覆盖层会停在旧 rect。
+  // 绘制后补一帧实测，把覆盖层对到占位。
+  useLayoutEffect(() => {
+    if (!paneId || probed) return;
+    const raf = requestAnimationFrame(() => {
+      const host = hostRef.current;
+      if (!host) return;
+      const next = embedded
+        ? readSlotRect(host, paneId, slotKey)
+        : readPaneRect(host, paneId);
+      if (next) liveRectRef.current = { paneId, rect: next };
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [paneId, embedded, slotKey, probed]);
+
+  // 回顶 / 占位重挂：slot 重新进 DOM 时同样无 scroll 事件，主动补一次实测。
+  const slotPresent = probed && rect !== null;
+  useLayoutEffect(() => {
+    if (!paneId || !slotPresent) return;
+    const host = hostRef.current;
+    if (!host) return;
+    const next = embedded
+      ? readSlotRect(host, paneId, slotKey)
+      : readPaneRect(host, paneId);
+    if (!next) return;
+    const prev = liveRectRef.current;
+    if (prev && prev.paneId === paneId && rectsEqual(prev.rect, next)) return;
+    liveRectRef.current = { paneId, rect: next };
+    setPaneRect({ paneId, rect: next });
+  }, [paneId, embedded, slotKey, slotPresent]);
+
   useEffect(() => {
     if (!paneId) {
       setPaneRect(null);
-      lastRectRef.current = null;
+      liveRectRef.current = null;
       return;
     }
     const host = hostRef.current;
@@ -171,20 +230,23 @@ function PaneMediaPlayer({
      * 非滚动路径仍走 state，保持既有去重与重渲染语义。
      */
     const apply = (next: Rect | null, sync: boolean): void => {
-      const prev = lastRectRef.current;
+      const prev = liveRectRef.current;
       if (prev && prev.paneId === paneId && rectsEqual(prev.rect, next)) {
         return;
       }
-      lastRectRef.current = { paneId, rect: next };
+      liveRectRef.current = { paneId, rect: next };
       if (sync) {
         if (!next) {
           host.style.left = "-99999px";
-          return;
+        } else {
+          host.style.left = `${next.left}px`;
+          host.style.top = `${next.top}px`;
+          host.style.width = `${next.width}px`;
+          host.style.height = `${next.height}px`;
         }
-        host.style.left = `${next.left}px`;
-        host.style.top = `${next.top}px`;
-        host.style.width = `${next.width}px`;
-        host.style.height = `${next.height}px`;
+        // 同步路径也提交 state：既有去重（rectsEqual）已挡住亚像素抖动，
+        // 提交让重渲染语义完整（可见性 / 把手层依赖 paneRect）。
+        setPaneRect({ paneId, rect: next });
         return;
       }
       setPaneRect({ paneId, rect: next });
@@ -268,8 +330,6 @@ function PaneMediaPlayer({
     };
   }, [paneId, embedded, slotKey]);
 
-  const offscreen = !visible || (paneId !== null && (!probed || rect === null));
-
   const style: CSSProperties = {
     position: "absolute",
     left: offscreen ? -99999 : rect ? rect.left : 0,
@@ -278,6 +338,11 @@ function PaneMediaPlayer({
     height: rect ? rect.height : "100%",
     zIndex: 40,
     background: "var(--app-bg, #fff)",
+    // 画面圆角：与预览态 .preview-media-slot / 图片同一 token，四角裁在
+    // 播放器画面与宿主背景上。overflow:hidden 裁外探 5px 的缩放手把，
+    // 但把手层用 fixed 定位（见 MediaResizeHandleLayer）脱离裁切。
+    borderRadius: "var(--media-radius)",
+    overflow: "hidden",
     // 编辑态（带块级 slotKey）：覆盖层根不 intercept，占位才能被选中 / 缩放手柄
     // （#2254）；交互由播放器内部控件承担。预览态与独立页签保持全交互。
     pointerEvents: slotKey ? "none" : visible ? "auto" : "none",
@@ -302,7 +367,7 @@ function PaneMediaPlayer({
           mediaPlayer.setCurrentTime(mediaKey(source), time)
         }
       />
-      {handleVisible && slotKey ? (
+      {handleVisible && slotKey && !offscreen ? (
         <MediaResizeHandleLayer paneId={paneId} slotKey={slotKey} />
       ) : null}
     </div>
@@ -338,6 +403,29 @@ function MediaResizeHandleLayer({
       document.querySelector<HTMLElement>(
         `[data-media-slot="${CSS.escape(paneId ?? "")}"][data-media-from="${CSS.escape(slotKey)}"]`,
       );
+
+    // 把手层 fixed 定位：宿主 [data-media-pane] 的 overflow:hidden 会裁掉
+    // 外探 5px 的 e/w/s 把手（中心落在宿主外即不可命中）。fixed 脱离裁切，
+    // 每帧按 slot 视口 rect 重定位，跟随滚动。
+    layer.style.position = "fixed";
+    layer.style.zIndex = "41";
+    layer.style.pointerEvents = "none";
+    const sync = (): void => {
+      const slot = readSlot();
+      if (!slot) return;
+      const r = slot.getBoundingClientRect();
+      layer.style.left = `${r.left}px`;
+      layer.style.top = `${r.top}px`;
+      layer.style.width = `${r.width}px`;
+      layer.style.height = `${r.height}px`;
+    };
+    sync();
+    let raf = 0;
+    const loop = (): void => {
+      sync();
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
 
     const onMouseDown = (event: MouseEvent): void => {
       if (event.button !== 0) return;
@@ -391,6 +479,7 @@ function MediaResizeHandleLayer({
 
     layer.addEventListener("mousedown", onMouseDown);
     return () => {
+      cancelAnimationFrame(raf);
       layer.removeEventListener("mousedown", onMouseDown);
       layer.replaceChildren();
     };

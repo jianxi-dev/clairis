@@ -259,33 +259,38 @@ test("[#2456] 预览态拖拽同一视频写回 {width=…}，重开文档宽度
   });
 });
 
-test("[#2456] 编辑态悬停即显示把手，移出隐藏（选中保持）", async ({
+test("[#2456] 编辑态悬停不出把手，点击选中才出（选中保持）", async ({
   page,
 }) => {
   await boot(page);
   await openDoc(page, "![clip](<assets/clip.mp4>)\n\n正文\n", "edit", "hover");
 
   const layer = page.locator("[data-media-pane] .cm-media-resize-layer");
-  // 未悬停：无把手层（#2456 真机反馈的根因即「必须点击才出」）。
+  // 未悬停：无把手层。
   await expect(layer).toHaveCount(0);
 
-  // 悬停：无需点击即出 8 个把手。
+  // 悬停（尤其画面右侧，真机曾出现「悬浮即选中」）：仍不出把手。
   await hoverEditWidget(page);
-  await expect(layer).toHaveCount(1);
-  await expect(layer.locator(".cm-image-handle")).toHaveCount(8);
+  await expect(layer).toHaveCount(0);
+  const widgetBox = (await page.locator('.cm-media-widget[data-media-kind="video"]').boundingBox())!;
+  await page.mouse.move(widgetBox.x + widgetBox.width - 6, widgetBox.y + widgetBox.height / 2, {
+    steps: 4,
+  });
+  await expect(layer).toHaveCount(0);
+  await expect(page.locator('.cm-media-widget[data-media-kind="video"]')).toHaveAttribute(
+    "data-selected",
+    "false",
+  );
   await page.screenshot({
-    path: `${OUT}/edit-hover-handles.png`,
+    path: `${OUT}/edit-hover-no-handles.png`,
     fullPage: true,
   });
 
-  // 移出：未选中 → 把手层消失。
-  await page.mouse.move(80, 80);
-  await expect(layer).toHaveCount(0);
-
-  // 点击选中后移出：选中态保持可见。
+  // 点击选中：出 8 个把手；移出后选中态保持可见。
   const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
   await widget.click();
   await expect(layer).toHaveCount(1);
+  await expect(layer.locator(".cm-image-handle")).toHaveCount(8);
   await page.mouse.move(80, 80);
   await expect(layer).toHaveCount(1);
   await page.screenshot({
@@ -386,8 +391,8 @@ test.afterAll(() => {
       {
         states: [
           {
-            state: "edit-hover-handles",
-            screenshot: "edit-hover-handles.png",
+            state: "edit-hover-no-handles",
+            screenshot: "edit-hover-no-handles.png",
             assertion: "passed",
           },
           {

@@ -1,0 +1,385 @@
+import { test, expect, type Page } from "@playwright/test";
+import { readFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
+
+/**
+ * round-7 视频修复回归。
+ *
+ * 1. 编辑态悬停不出把手（尤其画面右侧），点击选中才出 8 把手；
+ * 2. 滚动中 React 重渲染（timeupdate / hover）不回写过期 rect：
+ *    覆盖层与占位 |Δ| ≤ 1px 全程成立；
+ * 3. 覆盖层宿主与画面盒圆角 = --media-radius（编辑态 / 预览态）；
+ * 4. 大纲浮层层级高于媒体覆盖层（z-index 60 > 40）；
+ * 5. 快捷键浮层按按钮上方可用高度自适应：不溢出播放器底、末行可完整读到。
+ */
+
+const OUT = ".artifacts/round7-video";
+mkdirSync(OUT, { recursive: true });
+
+const TINY_MP4 = readFileSync(
+  path.resolve(process.cwd(), "e2e/fixtures/tiny.mp4"),
+).toString("base64");
+
+async function installRealVideo(page: Page): Promise<void> {
+  await page.addInitScript((b64) => {
+    const DATA = `data:video/mp4;base64,${b64}`;
+    const proto = HTMLMediaElement.prototype as unknown as Record<
+      string,
+      unknown
+    >;
+    const desc = Object.getOwnPropertyDescriptor(proto, "src");
+    if (!desc?.get || !desc.set) return;
+    Object.defineProperty(proto, "src", {
+      configurable: true,
+      get: desc.get,
+      set(this: HTMLMediaElement, value: string) {
+        const next =
+          typeof value === "string" &&
+          (value.startsWith("media://") || value.startsWith("asset:"))
+            ? DATA
+            : value;
+        desc.set?.call(this, next);
+      },
+    });
+    const origSet = proto.setAttribute as (
+      this: Element,
+      name: string,
+      value: string,
+    ) => void;
+    proto.setAttribute = function (name: string, value: string) {
+      if (
+        name === "src" &&
+        typeof value === "string" &&
+        (value.startsWith("media://") || value.startsWith("asset:"))
+      ) {
+        value = DATA;
+      }
+      origSet.call(this, name, value);
+    } as typeof proto.setAttribute;
+  }, TINY_MP4);
+}
+
+async function boot(page: Page): Promise<void> {
+  await installRealVideo(page);
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+}
+
+async function openDoc(
+  page: Page,
+  content: string,
+  mode: "edit" | "preview",
+  name: string,
+): Promise<void> {
+  await page.evaluate(
+    ({ content, mode, name }) => {
+      const w = window as unknown as Record<string, any>;
+      w.__biaoyue_openFile__(`/tmp/round7/${name}.md`, content, `${name}.md`);
+      w.__biaoyue_store__.getState().setEditorMode(mode);
+    },
+    { content, mode, name },
+  );
+  await page
+    .locator(mode === "preview" ? ".preview-content" : ".cm-content")
+    .waitFor({ timeout: 10000 });
+  await page
+    .locator("[data-media-pane] .art-video-player")
+    .first()
+    .waitFor({ timeout: 10000 });
+}
+
+test("[round7] 编辑态悬停无把手，点击选中出 8 把手", async ({ page }) => {
+  await boot(page);
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n\n正文\n", "edit", "hover");
+
+  // 未选中：无 8 向把手（悬停层只在选中态挂载）。
+  const handles = page.locator(".cm-media-resize-layer .cm-image-handle");
+  await expect(handles).toHaveCount(0);
+
+  const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
+  const box = (await widget.boundingBox())!;
+  // 画面中心与右侧（真机反馈「右侧悬浮即选中」）都不出把手。
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, {
+    steps: 4,
+  });
+  await expect(handles).toHaveCount(0);
+  await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2, {
+    steps: 4,
+  });
+  await expect(handles).toHaveCount(0);
+  await expect(widget).toHaveAttribute("data-selected", "false");
+  await page.screenshot({ path: path.join(OUT, "hover-no-handles.png") });
+
+  // 点击选中：出 8 把手，且 e 把手可命中（fixed 层不被圆角裁切）。
+  await widget.click();
+  const layer = page.locator(".cm-media-resize-layer");
+  await expect(layer).toHaveCount(1);
+  await expect(handles).toHaveCount(8);
+  const e = layer.locator('[data-handle="e"]');
+  const eb = (await e.boundingBox())!;
+  const hit = await page.evaluate(
+    ({ x, y }) => {
+      const el = document.elementFromPoint(x, y) as HTMLElement | null;
+      return el?.closest(".cm-image-handle")?.getAttribute("data-handle") ?? null;
+    },
+    { x: eb.x + eb.width / 2, y: eb.y + eb.height / 2 },
+  );
+  expect(hit).toBe("e");
+  await page.screenshot({ path: path.join(OUT, "edit-selected.png") });
+});
+
+test("[round7] 隐藏源后覆盖层保持屏外、把手层卸载；切回恢复", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n\n正文\n", "edit", "hide");
+
+  const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
+  const host = page.locator("[data-media-pane]");
+  await widget.click();
+  await expect(page.locator(".cm-media-resize-layer")).toHaveCount(1);
+  await expect(host).not.toHaveCSS("left", "-99999px");
+
+  // 切走该格的媒体 tab（minimize）：源隐藏，覆盖层须保持屏外，把手层卸载。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    const state = w.__biaoyue_store__.getState();
+    const tab = Object.values(state.tabs).find(
+      (t: any) => t.path === "/tmp/round7/hide.md",
+    ) as any;
+    if (tab) state.closeTab(tab.id);
+  });
+  await expect(host).toHaveCSS("left", "-99999px");
+  await expect(page.locator(".cm-media-resize-layer")).toHaveCount(0);
+  await page.screenshot({ path: path.join(OUT, "hidden-offscreen.png") });
+
+  // 切回（重新打开同一文档）：选中态与把手层恢复。
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n\n正文\n", "edit", "hide");
+  await expect(host).not.toHaveCSS("left", "-99999px");
+  await widget.click();
+  await expect(page.locator(".cm-media-resize-layer")).toHaveCount(1);
+  await expect(page.locator(".cm-media-resize-layer .cm-image-handle")).toHaveCount(
+    8,
+  );
+});
+
+test("[round7] 滚动中重渲染不回写过期 rect（|Δ|≤1px）", async ({ page }) => {
+  await boot(page);
+  const before = Array.from(
+    { length: 40 },
+    (_, i) => `前面段落 ${i + 1}：撑开滚动行程的正文。`,
+  ).join("\n\n");
+  const after = Array.from(
+    { length: 40 },
+    (_, i) => `后面段落 ${i + 1}：撑开滚动行程的正文。`,
+  ).join("\n\n");
+  await openDoc(page, `${before}\n\n![clip](<assets/clip.mp4>)\n\n${after}`, "edit", "scroll");
+
+  // 每帧记录 host / slot rect，并触发 React 重渲染（媒体 timeupdate 常态发生）。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__r7 = [] as { d: number; off: boolean; slotW: number }[];
+    const tick = () => {
+      const host = document.querySelector<HTMLElement>("[data-media-pane]");
+      const slot = document.querySelector<HTMLElement>(
+        '.cm-media-widget[data-media-kind="video"]',
+      );
+      if (host && slot) {
+        const h = host.getBoundingClientRect();
+        const s = slot.getBoundingClientRect();
+        const off = host.style.left === "-99999px";
+        if (s.width > 0 && h.width > 0) {
+          w.__r7.push({
+            d: Math.max(Math.abs(h.left - s.left), Math.abs(h.top - s.top)),
+            off,
+            slotW: s.width,
+          });
+        }
+      }
+      w.__r7Raf = requestAnimationFrame(tick);
+    };
+    w.__r7Raf = requestAnimationFrame(tick);
+  });
+
+  // 先滚到中段让占位进 DOM（CM6 虚拟化），再回顶；随后连续滚动扫过行程。
+  const scroller = page.locator(".cm-scroller");
+  const max = await scroller.evaluate(
+    (el) => el.scrollHeight - el.clientHeight,
+  );
+  // 预热：滚过行程让占位进出 DOM，最后停在中段（占位在 DOM 内）。
+  await scroller.evaluate((el, m) => {
+    const frames = 40;
+    let i = 0;
+    const step = () => {
+      i += 1;
+      const t = i / frames;
+      const phase = t < 0.5 ? t * 2 : (1 - t) * 2;
+      el.scrollTop = Math.round(phase * m);
+      if (i < frames) requestAnimationFrame(step);
+      else el.scrollTop = Math.round(m * 0.5);
+    };
+    requestAnimationFrame(step);
+  }, max);
+  await page.waitForTimeout(500);
+
+  const box = (await scroller.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 14; i++) {
+    await page.mouse.wheel(0, 160);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(400);
+
+  const samples = await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    cancelAnimationFrame(w.__r7Raf as number);
+    return w.__r7 as { d: number; off: boolean; slotW: number }[];
+  });
+  // 占位被 CM6 虚拟化回收（slotW=0）或覆盖层在屏外（off）的帧无从比对，跳过。
+  const tracked = samples.filter((s) => !s.off && s.slotW > 0);
+  const maxDelta = tracked.length
+    ? Math.max(...tracked.map((s) => s.d))
+    : 0;
+  console.log(
+    "[round7 scroll]",
+    JSON.stringify({
+      frames: samples.length,
+      tracked: tracked.length,
+      max: Number(maxDelta.toFixed(2)),
+    }),
+  );
+  expect(tracked.length).toBeGreaterThan(10);
+  for (const s of tracked) {
+    expect(s.d).toBeLessThanOrEqual(1);
+  }
+});
+
+test("[round7] 覆盖层宿主与画面盒圆角 = --media-radius", async ({ page }) => {
+  await boot(page);
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n", "edit", "radius");
+
+  const info = await page.evaluate(() => {
+    const host = document.querySelector<HTMLElement>("[data-media-pane]")!;
+    const player = host.querySelector<HTMLElement>(".art-video-player")!;
+    const token = getComputedStyle(document.documentElement)
+      .getPropertyValue("--media-radius")
+      .trim();
+    return {
+      token,
+      hostRadius: getComputedStyle(host).borderRadius,
+      hostOverflow: getComputedStyle(host).overflow,
+      playerRadius: getComputedStyle(player).borderRadius,
+    };
+  });
+  expect(info.token).toBe("6px");
+  expect(info.hostRadius).toBe(info.token);
+  expect(info.playerRadius).toBe(info.token);
+  expect(info.hostOverflow).toBe("hidden");
+  await page.screenshot({ path: path.join(OUT, "radius-edit.png") });
+
+  // 预览态同一 token。
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n", "preview", "radius-prev");
+  const prev = await page.evaluate(() => {
+    const host = document.querySelector<HTMLElement>("[data-media-pane]")!;
+    const player = host.querySelector<HTMLElement>(".art-video-player")!;
+    return {
+      hostRadius: getComputedStyle(host).borderRadius,
+      playerRadius: getComputedStyle(player).borderRadius,
+    };
+  });
+  expect(prev.hostRadius).toBe("6px");
+  expect(prev.playerRadius).toBe("6px");
+});
+
+test("[round7] 大纲面板层级高于媒体覆盖层", async ({ page }) => {
+  await boot(page);
+  await openDoc(page, "# 标题一\n\n![clip](<assets/clip.mp4>)\n\n## 标题二\n", "edit", "outline");
+
+  const z = await page.evaluate(() => {
+    const outline = document.querySelector<HTMLElement>(".biaoyue-outline");
+    const host = document.querySelector<HTMLElement>("[data-media-pane]");
+    return {
+      outline: outline ? Number(getComputedStyle(outline).zIndex) : null,
+      host: host ? Number(getComputedStyle(host).zIndex) : null,
+    };
+  });
+  expect(z.outline).toBe(60);
+  expect(z.host).toBe(40);
+  expect(z.outline!).toBeGreaterThan(z.host!);
+
+  // 展开面板：按钮与面板在视频之上可点。
+  await page.locator('[data-testid="outline-btn"]').hover();
+  await expect(page.locator('[data-testid="outline-menu"]')).toBeVisible();
+  const btn = page.locator('[data-testid="outline-btn"]');
+  const bb = (await btn.boundingBox())!;
+  const hit = await page.evaluate(
+    ({ x, y }) => {
+      const el = document.elementFromPoint(x, y) as HTMLElement | null;
+      return el?.closest('[data-testid="outline-btn"]') ? "outline-btn" : el?.tagName ?? null;
+    },
+    { x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 },
+  );
+  expect(hit).toBe("outline-btn");
+  await page.screenshot({ path: path.join(OUT, "outline-above-video.png") });
+});
+
+test("[round7] 快捷键浮层按可用高度自适应，不溢出播放器底", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n", "edit", "hints");
+
+  const player = page.locator("[data-media-pane] .art-video-player");
+  const pb = (await player.boundingBox())!;
+  // 滑入显示控制条，再点快捷键按钮。
+  await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height - 20, {
+    steps: 3,
+  });
+  const btn = page.locator("[data-media-pane] .art-control[data-name='hints']");
+  await btn.waitFor({ timeout: 3000 });
+  const bb = (await btn.boundingBox())!;
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2, {
+    steps: 3,
+  });
+
+  const panel = page.getByTestId("hints-panel");
+  await expect(panel).toHaveCount(1);
+  const geo = await page.evaluate(() => {
+    const host = document.querySelector<HTMLElement>("[data-media-pane]")!;
+    const panelEl = document.querySelector<HTMLElement>("[data-testid='hints-panel']")!;
+    const hostR = host.getBoundingClientRect();
+    const pR = panelEl.getBoundingClientRect();
+    return {
+      host: { t: hostR.top, b: hostR.bottom },
+      panel: { t: pR.top, b: pR.bottom, h: pR.height },
+      scrollH: panelEl.scrollHeight,
+      clientH: panelEl.clientHeight,
+      maxHeight: getComputedStyle(panelEl).maxHeight,
+    };
+  });
+  // 面板底不越过播放器底，顶不越过播放器顶。
+  expect(geo.panel.b).toBeLessThanOrEqual(geo.host.b + 0.5);
+  expect(geo.panel.t).toBeGreaterThanOrEqual(geo.host.t - 0.5);
+  // 内容高于可视区时可滚动（末行可滚到，不被裁）。
+  expect(geo.scrollH).toBeGreaterThan(geo.clientH);
+  // 滚动到末行：最后一行完整落在面板内（不被裁半行）。
+  await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>("[data-testid='hints-panel']")!;
+    el.scrollTop = el.scrollHeight;
+  });
+  const last = await page.evaluate(() => {
+    const panel = document.querySelector<HTMLElement>("[data-testid='hints-panel']")!;
+    const rows = Array.from(panel.querySelectorAll("span")).filter(
+      (s) => s.textContent === "双击",
+    );
+    const el = rows[0];
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const p = panel.getBoundingClientRect();
+    return { rowB: r.bottom, panelB: p.bottom, fullyVisible: r.bottom <= p.bottom + 0.5 };
+  });
+  expect(last).not.toBeNull();
+  expect(last!.fullyVisible).toBe(true);
+  await page.screenshot({ path: path.join(OUT, "hints-fit.png") });
+});

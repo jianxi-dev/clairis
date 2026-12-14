@@ -1399,33 +1399,6 @@ function markMediaWidgetSelected(el: HTMLElement, isSelected: boolean): void {
 /** 视频容器（文件卡片不可缩放，不参与选中）。 */
 const SELECTABLE_MEDIA = '.cm-media-widget[data-media-kind="video"]';
 
-/** 该偏移的视频块是否处于选中态（#2456：悬停移出时据此保持把手）。 */
-export function isMediaSelected(from: number): boolean {
-  return selectedMediaFrom === from;
-}
-
-/**
- * 悬停显隐（#2456）：指针滑入占位即显示把手，移出隐藏——但选中态保持。
- *
- * 编辑态覆盖层根 `pointer-events:none`，画面区命中的是占位自身，故监听挂在
- * 占位上；`pointerenter` 不冒泡，逐块挂即可。`paneId@from` 与选中态同键。
- */
-function attachMediaHover(el: HTMLElement): void {
-  const elFrom =
-    el.dataset.mediaFrom !== undefined ? Number(el.dataset.mediaFrom) : null;
-  const pane = el.getAttribute(MEDIA_SLOT_ATTR);
-  if (elFrom === null || !pane) return;
-  const key = `${pane}@${elFrom}`;
-  el.addEventListener("pointerenter", () => {
-    mediaPlayer.setHandleHovered(key, true);
-  });
-  el.addEventListener("pointerleave", () => {
-    // 选中优先：移出后仍选中则保持可见，避免拖拽中指针短暂出块把手消失。
-    if (isMediaSelected(elFrom)) return;
-    mediaPlayer.setHandleHovered(key, false);
-  });
-}
-
 function selectMedia(from: number): void {
   selectedMediaFrom = from;
   document.querySelectorAll<HTMLElement>(SELECTABLE_MEDIA).forEach((el) => {
@@ -1442,13 +1415,6 @@ function clearMediaSelection(): void {
   selectedMediaFrom = null;
   document.querySelectorAll<HTMLElement>(SELECTABLE_MEDIA).forEach((el) => {
     markMediaWidgetSelected(el, false);
-    // pointerleave 先于 click 触发（此时 selected 仍为真，会跳过 hover 清除），
-    // 故此处补清悬停态，否则把手层残留（#2456）。
-    const elFrom =
-      el.dataset.mediaFrom !== undefined ? Number(el.dataset.mediaFrom) : null;
-    const pane = el.getAttribute(MEDIA_SLOT_ATTR);
-    if (elFrom !== null && pane)
-      mediaPlayer.setHandleHovered(`${pane}@${elFrom}`, false);
   });
 }
 
@@ -1651,7 +1617,6 @@ class MediaWidget extends WidgetType {
     if (!isVideo) return container;
 
     markMediaWidgetSelected(container, selectedMediaFrom === this._from);
-    attachMediaHover(container);
 
     container.addEventListener("click", () => {
       selectMedia(this._from);
