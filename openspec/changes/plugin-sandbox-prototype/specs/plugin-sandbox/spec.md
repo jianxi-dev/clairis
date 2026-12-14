@@ -28,6 +28,25 @@
 - **WHEN** 原型启用或关闭
 - **THEN** 主窗口 CSP 与 asset protocol 配置 SHALL 保持不变
 
+#### Scenario: 原型 CSP 的承载方式
+
+- **WHEN** Tauri 2 应用级 CSP（`tauri.conf.json` 的 `app.security.csp`）无法按窗口区分
+- **THEN** 原型 SHALL 用独立 webview 的 `initialization_script` 注入严格 CSP 的 `<meta http-equiv="Content-Security-Policy">` 承载，且 SHALL NOT 改动 `tauri.conf.json` 的应用级 CSP（主窗口 CSP 收紧属 #2524）
+
+### Requirement: 原型开关与回滚
+
+原型 SHALL 由配置开关 `pluginSandboxEnabled` 控制，缺省关闭。开关关闭时系统 SHALL NOT 创建独立 webview，主窗口 capability SHALL 不变；`src-tauri/capabilities/plugin-sandbox.json` SHALL 可整体删除且删除后 SHALL NOT 残留任何引用。
+
+#### Scenario: 开关默认关闭
+
+- **WHEN** 配置中 `pluginSandboxEnabled` 缺省或为 `false`
+- **THEN** 系统 SHALL NOT 创建标识为 `plugin-sandbox` 的窗口，主窗口行为 SHALL 与原型落地前一致
+
+#### Scenario: 删除 capability 文件无残留
+
+- **WHEN** 删除 `src-tauri/capabilities/plugin-sandbox.json`
+- **THEN** 代码与配置中 SHALL NOT 存在指向该文件的引用，主窗口 capability 与既有测试 SHALL 不回归
+
 ### Requirement: 最小权限面与 deny-by-default
 
 原型 SHALL 定义插件最小权限面（七项示例）：`document.read.selection` / `document.proposeEdit` / `file.*.grant` / `network.fetch`（精确 origin）/ `clipboard.write` + 2 项占位（待真实样本补，本原型显式标「待补」）。权限 SHALL 按需授予、**默认全拒**：未授予时对应能力 SHALL 不可用。`file.*.grant` SHALL 仅精确路径，`network.fetch` SHALL 仅精确 origin。

@@ -12,6 +12,7 @@ mod festival;
 mod fonts;
 mod lamp;
 mod media_protocol;
+mod plugin_sandbox;
 mod pptx_viewer;
 mod surfaces;
 mod types;
@@ -282,6 +283,12 @@ pub fn run() {
                         }
                     }
                 })?;
+
+            // 插件沙箱原型（plugin-sandbox-prototype / 票 1）：默认关闭，开关开才创建
+            // 独立 webview；开关关即销毁，主窗口路径不受影响。原型非生产。
+            if let Err(e) = plugin_sandbox::sync_sandbox_window(app.handle()) {
+                tracing::warn!(error = %e, "插件沙箱原型窗口同步失败（默认关闭，不影响主窗口）");
+            }
 
             // 预览缩放快捷键 Cmd+= / Cmd+- / Cmd+0：
             // 用 global_shortcut 在系统层监听（WKWebView 聚焦时不触发菜单 key equivalent），

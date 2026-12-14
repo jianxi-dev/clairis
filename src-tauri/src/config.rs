@@ -180,6 +180,10 @@ pub struct AppConfig {
     /// 灯宠显示开关（lamp-pet / D6）：缺省 `None` = 开（向后兼容）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lamp_pet_enabled: Option<bool>,
+    /// 插件沙箱原型开关（plugin-sandbox-prototype / 票 1）：缺省 `None` = 关
+    /// （原型非生产，默认关闭、可切换；开才创建独立 webview）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_sandbox_enabled: Option<bool>,
     /// 灯宠动画开关（lamp-pet / D6）：缺省 `None` = 开。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lamp_pet_motion_enabled: Option<bool>,
@@ -399,6 +403,7 @@ impl Default for AppConfig {
             festival_theme_enabled: None,
             festival_manual_theme_id: None,
             lamp_pet_enabled: None,
+            plugin_sandbox_enabled: None,
             lamp_pet_motion_enabled: None,
             lamp_pet_sound_enabled: None,
             lamp_pet_skin_id: None,
@@ -1558,6 +1563,7 @@ fn nested_defaults() -> Value {
         "festivalThemeEnabled": null,
         "festivalManualThemeId": null,
         "lampPetEnabled": null,
+        "pluginSandboxEnabled": null,
         "lampPetMotionEnabled": null,
         "lampPetSoundEnabled": null,
         "lampPetSkinId": null
@@ -3962,6 +3968,36 @@ mod tests {
         let err = apply_patch_at(base, &serde_json::json!({"lampPetSkinId": "   "})).unwrap_err();
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert_eq!(read_user(base), after, "非法值不得落盘");
+    }
+
+    #[test]
+    fn plugin_sandbox_switch_defaults_off_and_patchable() {
+        let dir = temp_base("plugin_sandbox_config");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        let config = load_config_at(base).unwrap();
+        assert_eq!(
+            config.plugin_sandbox_enabled, None,
+            "缺省 = 关（原型非生产）"
+        );
+        assert!(!crate::plugin_sandbox::sandbox_enabled(&config));
+
+        let patched = apply_patch_at(base, &serde_json::json!({"pluginSandboxEnabled": true}))
+            .expect("开关键应被补丁边界接受");
+        assert_eq!(patched.plugin_sandbox_enabled, Some(true));
+        assert!(crate::plugin_sandbox::sandbox_enabled(&patched));
+
+        let user: Value = serde_json::from_str(&read_user(base)).unwrap();
+        assert_eq!(user["pluginSandboxEnabled"], serde_json::json!(true));
+
+        let reloaded = load_config_at(base).unwrap();
+        assert_eq!(reloaded.plugin_sandbox_enabled, Some(true), "重启保持");
+
+        clear_user_keys_at(base, &["pluginSandboxEnabled"]).unwrap();
+        let cleared = load_config_at(base).unwrap();
+        assert_eq!(cleared.plugin_sandbox_enabled, None);
+        assert!(!crate::plugin_sandbox::sandbox_enabled(&cleared));
     }
 
     #[test]

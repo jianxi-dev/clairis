@@ -111,6 +111,6 @@
 
 ## Open Questions
 
-- 独立 webview 窗口标识（`plugin-sandbox` / `sandbox` / 其他）实现时定；本设计只约束「不加入主窗口 capability」。
-- Tauri 2 应用级 CSP 能否按窗口区分（若不能，原型 CSP 的承载方式）实现时定；本设计只约束「严格 CSP 只作用于独立 webview，主窗口 CSP 不动」。
+- ~~独立 webview 窗口标识（`plugin-sandbox` / `sandbox` / 其他）实现时定~~ → **已定（票 1）**：`plugin-sandbox`（`src-tauri/src/plugin_sandbox.rs` 的 `SANDBOX_WINDOW_LABEL`）；`capabilities/plugin-sandbox.json` 的 `windows` 只含该标识，`default.json` 仍为 `["main", "overlay"]`。
+- ~~Tauri 2 应用级 CSP 能否按窗口区分（若不能，原型 CSP 的承载方式）实现时定~~ → **已定（票 1）**：Tauri 2 的 CSP 在 `tauri.conf.json` 是应用级，**无法按窗口区分**。原型改用独立 webview 的 `initialization_script` 注入 `<meta http-equiv="Content-Security-Policy">` 承载（`plugin_sandbox::initialization_script` / `csp_meta_tag`），`tauri.conf.json` 的 `app.security.csp` 保持 `null`（主窗口逐字节不变，#2524 范围不动）。**遗留**：`meta` 型 CSP 只对文档加载后的脚本生效，不覆盖 `initialization_script` 自身；若后续要更强的原型隔离，需评估独立 webview 的 `data_directory` / 自定义协议承载，属票 2/3 或后续 change。
 - 最小权限面 2 项占位待优先级 12 真实样本补；本设计只约束「显式标待补」。
