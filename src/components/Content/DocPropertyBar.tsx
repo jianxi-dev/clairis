@@ -3777,8 +3777,9 @@ export default function DocPropertyBar({
   // 进入预览 / 编辑模式时应用配置默认档；从源码态切回保留用户状态（P-1）。
   // 面板会因宿主切换（固定宿主 ↔ 正文流 widget）重挂载，模式记忆必须跨重挂载，
   // 故提升到模块作用域（#1157）。
-  // 新建文档（#2617）：模式默认档不得覆盖 newDocVisible——新文档默认隐藏是
-  // 全局设置，若被「编辑默认：显示」立刻打开，恢复条就永远不出现。
+  // 新建文档（#2617）：模式默认档不得覆盖 newDocVisible——新文档默认显隐是
+  // 全局设置（缺省可见，仅托管日期时折叠），若被「编辑默认：显示」立刻展开，
+  // 折叠态就永远不出现。
   useEffect(() => {
     if (mode !== "preview" && mode !== "edit") return;
     const defaultsKey = `${previewDefault}/${editDefault}`;

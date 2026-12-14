@@ -2920,7 +2920,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                   文档属性
                 </h2>
                 <p className="mb-3 text-xs text-[var(--app-text-3)]">
-                  属性面板的默认显隐；新建文档默认隐藏（仅托管日期）。
+                  属性面板的默认显隐；新建文档默认折叠（仅托管日期）。
                 </p>
                 <div className="space-y-3">
                   <div>
