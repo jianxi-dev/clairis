@@ -30,10 +30,12 @@ import {
   toggleMark,
 } from "../../editors/decorations/table";
 import {
+  applyCellUnderlineStyle,
   cellDomToMarkdown,
   parseCellBackground,
   parseCellColor,
   parseCellMath,
+  readCellUnderlineStyle,
   stripCellBackground,
   stripCellColor,
 } from "../../editors/decorations/cell-text";
@@ -630,6 +632,91 @@ describe("toggleMark", () => {
     expect(toggleMark("**hi**", "**", "**")).toBe("hi");
     expect(toggleMark("hi", "`", "`")).toBe("`hi`");
     expect(toggleMark("`hi`", "`", "`")).toBe("hi");
+  });
+});
+
+describe("readCellUnderlineStyle", () => {
+  it("无 <u> 返回空对象", () => {
+    expect(readCellUnderlineStyle("hi")).toEqual({});
+  });
+
+  it("读最外层 <u> 的线型与线色", () => {
+    expect(
+      readCellUnderlineStyle(
+        '<u style="text-decoration-style:hollow-dot;text-decoration-color:#419e34;--u-color:#419e34">hi</u>',
+      ),
+    ).toEqual({ style: "hollow-dot", color: "#419e34" });
+  });
+
+  it("只读最外层：内层嵌套 <u> 不参与", () => {
+    expect(
+      readCellUnderlineStyle(
+        '<u style="text-decoration-style:dashed">a<u style="text-decoration-style:wavy">b</u></u>',
+      ),
+    ).toEqual({ style: "dashed" });
+  });
+});
+
+describe("applyCellUnderlineStyle", () => {
+  it("无 <u>：整段包一层并补自绘线型类", () => {
+    expect(
+      applyCellUnderlineStyle("hi", {
+        style: "filled-dot",
+        color: "#f2962c",
+      }),
+    ).toBe(
+      '<u class="cm-underline-filled-dot" style="text-decoration-style:filled-dot;text-decoration-color:#f2962c;--u-color:#f2962c">hi</u>',
+    );
+  });
+
+  it("已有 <u>：改线型只留一条，颜色同时写 --u-color", () => {
+    expect(
+      applyCellUnderlineStyle(
+        '<u style="text-decoration-style:solid;text-decoration-color:#419e34">hi</u>',
+        { style: "wavy", color: "#20b2aa" },
+      ),
+    ).toBe(
+      '<u style="text-decoration-style:wavy;text-decoration-color:#20b2aa;--u-color:#20b2aa">hi</u>',
+    );
+  });
+
+  it("已有 <u>：只改线型时保留原颜色", () => {
+    expect(
+      applyCellUnderlineStyle(
+        '<u style="text-decoration-style:solid;text-decoration-color:#419e34;--u-color:#419e34">hi</u>',
+        { style: "dashed" },
+      ),
+    ).toBe(
+      '<u style="text-decoration-color:#419e34;--u-color:#419e34;text-decoration-style:dashed">hi</u>',
+    );
+  });
+
+  it("restore 剥掉最外层 <u> 壳，保留内部文本", () => {
+    expect(
+      applyCellUnderlineStyle(
+        '<u style="text-decoration-style:dashed">a**b**</u>',
+        "restore",
+      ),
+    ).toBe("a**b**");
+    expect(applyCellUnderlineStyle("hi", "restore")).toBe("hi");
+  });
+
+  it("不制造嵌套 <u>", () => {
+    const out = applyCellUnderlineStyle("<u>hi</u>", { style: "dotted" });
+    expect(out).not.toContain("<u><u");
+    expect(out.match(/<u\b/g)).toHaveLength(1);
+  });
+
+  it("往返：写回后再读出同线型 / 线色", () => {
+    const written = applyCellUnderlineStyle("hi", {
+      style: "sketch-pencil",
+      color: "#f2962c",
+    });
+    expect(readCellUnderlineStyle(written)).toEqual({
+      style: "sketch-pencil",
+      color: "#f2962c",
+    });
+    expect(roundTrip(written)).toBe(written);
   });
 });
 
@@ -1361,5 +1448,114 @@ describe("表格选区胶囊（#2146）", () => {
     expect(next).toContain("| A |");
     expect(next).not.toContain("**");
     expect(next).toContain("[甲](https://x)");
+  });
+
+  it("选区胶囊下划线：打开面板显示当前线型 / 线色", async () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: [
+          '| <u style="text-decoration-style:hollow-dot;text-decoration-color:#419e34;--u-color:#419e34">A</u> | B |',
+          "| --- | --- |",
+          "| 甲 | 乙 |",
+        ].join("\n"),
+        extensions: [markdown(), editorDecorations()],
+      }),
+    });
+    view.requestMeasure();
+    await nextFrame();
+    await selectColumn(0);
+
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    capsule!
+      .querySelector<HTMLButtonElement>(
+        '.capsule-btn[data-action="format-underline"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+
+    const panel = capsule!.querySelector(
+      '[data-testid="capsule-underline-panel"]',
+    );
+    if (!panel) throw new Error("underline panel not open");
+    const activeStyle = panel.querySelector<HTMLElement>(
+      ".capsule-panel-sample.is-active",
+    );
+    expect(activeStyle?.getAttribute("aria-label")).toBe("下划线空圆心");
+    const activeColor = panel.querySelector<HTMLElement>(
+      ".capsule-swatch.is-active",
+    );
+    expect(activeColor?.dataset.swatch).toBe("#419e34");
+  });
+
+  it("选区胶囊下划线：点线型写回整列单元格", async () => {
+    makeView();
+    await nextFrame();
+    await selectColumn(0);
+
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    capsule!
+      .querySelector<HTMLButtonElement>(
+        '.capsule-btn[data-action="format-underline"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+    capsule
+      ?.querySelector<HTMLElement>('[data-testid="capsule-underline-panel"]')
+      ?.querySelector<HTMLButtonElement>(
+        '.capsule-panel-sample[aria-label="下划线虚线"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+
+    const doc = view.state.doc.toString();
+    expect(doc).toContain(
+      '| <u style="text-decoration-style:dashed">A</u> |',
+    );
+    expect(doc).toContain(
+      '| <u style="text-decoration-style:dashed">甲</u> |',
+    );
+  });
+
+  it("选区胶囊下划线：恢复默认剥掉 <u> 壳", async () => {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: [
+          '| <u style="text-decoration-style:dashed">A</u> | B |',
+          "| --- | --- |",
+          "| 甲 | 乙 |",
+        ].join("\n"),
+        extensions: [markdown(), editorDecorations()],
+      }),
+    });
+    view.requestMeasure();
+    await nextFrame();
+    await selectColumn(0);
+
+    const capsule = document.querySelector<HTMLElement>(
+      '[data-testid="selection-capsule"]',
+    );
+    capsule!
+      .querySelector<HTMLButtonElement>(
+        '.capsule-btn[data-action="format-underline"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+    capsule
+      ?.querySelector<HTMLElement>('[data-testid="capsule-underline-panel"]')
+      ?.querySelector<HTMLButtonElement>(
+        '[data-testid="capsule-underline-restore"]',
+      )!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextFrame();
+
+    const doc = view.state.doc.toString();
+    expect(doc).toContain("| A |");
+    expect(doc).not.toContain("<u");
   });
 });
