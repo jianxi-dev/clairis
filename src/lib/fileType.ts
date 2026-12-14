@@ -8,7 +8,17 @@
 import type { IconName } from "../ui/icons";
 
 export type FileTypeKind =
-  "markdown" | "html" | "text" | "pdf" | "video" | "image" | "code" | "audio";
+  | "markdown"
+  | "html"
+  | "text"
+  | "pdf"
+  | "video"
+  | "image"
+  | "code"
+  | "audio"
+  | "xmind"
+  | "excalidraw"
+  | "drawio";
 
 /** 规格 §10 的 8 类色值，与 tokens.css 必须一致（有 e2e 断言兜底）。 */
 export const TYPE_COLORS: Record<FileTypeKind, string> = {
@@ -20,6 +30,9 @@ export const TYPE_COLORS: Record<FileTypeKind, string> = {
   image: "#10b981",
   code: "#06b6d4",
   audio: "#ec4899",
+  xmind: "#0f766e",
+  excalidraw: "#0369a1",
+  drawio: "#6d28d9",
 };
 
 const EXT: Record<string, FileTypeKind> = {
@@ -61,6 +74,9 @@ const EXT: Record<string, FileTypeKind> = {
   m4a: "audio",
   flac: "audio",
   ogg: "audio",
+  xmind: "xmind",
+  excalidraw: "excalidraw",
+  drawio: "drawio",
 };
 
 /** 取文件类型；认不出的按文本处理（图标与颜色都不至于缺） */

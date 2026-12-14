@@ -18,6 +18,9 @@
   --type-image: #10b981;
   --type-code: #06b6d4;
   --type-audio: #ec4899;
+  --type-xmind: #0f766e;
+  --type-excalidraw: #0369a1;
+  --type-drawio: #6d28d9;
   --app-accent: #6366f1;
   --app-accent-soft: rgba(99, 102, 241, 0.1);
   /* --app-accent 保持品牌交互信号（focus ring / 选中指示），不因对比度改动；

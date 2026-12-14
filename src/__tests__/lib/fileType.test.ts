@@ -15,6 +15,9 @@ describe("文件类型 → 图标 / 类型色（layout-portal 1.1）", () => {
     expect(fileTypeOf("x.sh")).toBe("code");
     expect(fileTypeOf("x.heif")).toBe("image");
     expect(fileTypeOf("x.heic")).toBe("image");
+    expect(fileTypeOf("x.xmind")).toBe("xmind");
+    expect(fileTypeOf("x.excalidraw")).toBe("excalidraw");
+    expect(fileTypeOf("x.drawio")).toBe("drawio");
   });
 
   it("大小写不敏感，认不出的按文本", () => {
@@ -33,6 +36,9 @@ describe("文件类型 → 图标 / 类型色（layout-portal 1.1）", () => {
       image: "#10b981",
       code: "#06b6d4",
       audio: "#ec4899",
+      xmind: "#0f766e",
+      excalidraw: "#0369a1",
+      drawio: "#6d28d9",
     });
   });
 

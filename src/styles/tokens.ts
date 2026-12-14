@@ -63,12 +63,15 @@ export const TOKEN_NAMES = [
   "tip-shell-radius",
   "type-audio",
   "type-code",
+  "type-drawio",
+  "type-excalidraw",
   "type-html",
   "type-image",
   "type-markdown",
   "type-pdf",
   "type-text",
   "type-video",
+  "type-xmind",
 ] as const;
 
 export type TokenName = (typeof TOKEN_NAMES)[number];

@@ -96,9 +96,9 @@ describe("nextRailState —— 三态状态机", () => {
 });
 
 describe("fileTypeChips —— 分类 chips", () => {
-  it("恒为 9 个：全部 + 8 类", () => {
+  it("恒为 12 个：全部 + 11 类", () => {
     const chips = fileTypeChips(SAMPLE);
-    expect(chips).toHaveLength(9);
+    expect(chips).toHaveLength(12);
     expect(chips[0]).toEqual({ kind: "all", label: "全部", count: 7 });
     expect(chips.map((c) => c.kind)).toEqual([
       "all",
@@ -110,6 +110,9 @@ describe("fileTypeChips —— 分类 chips", () => {
       "image",
       "code",
       "audio",
+      "xmind",
+      "excalidraw",
+      "drawio",
     ]);
   });
 
@@ -126,9 +129,9 @@ describe("fileTypeChips —— 分类 chips", () => {
     expect(byKind.get("audio")).toBe(0);
   });
 
-  it("空列表也有 9 个 chip，全部计数为 0", () => {
+  it("空列表也有 12 个 chip，全部计数为 0", () => {
     const chips = fileTypeChips([]);
-    expect(chips).toHaveLength(9);
+    expect(chips).toHaveLength(12);
     expect(chips.every((c) => c.count === 0)).toBe(true);
   });
 });
