@@ -2,8 +2,8 @@
  * packages/editor/src/decorations/code.ts）。
  *
  * 行内代码：
- * - 非活跃块：反引号隐藏，只留底色。
- * - 活跃块：底色 + 低透明度的反引号。
+ * - 反引号一律替换掉（编辑态两侧不出现可见标记/小点），只留底色；
+ * - 活跃块额外给正文补 `.cm-block-active`，光标进出有反馈。
  *
  * 围栏代码块：
  * - 开栏行的语言名渲染成 widget。
@@ -17,7 +17,6 @@ import { Decoration, WidgetType } from "@codemirror/view";
 export const inlineCodeRegex = /(`+)(.+?)\1/g;
 
 export const INLINE_CODE_CLASS = "cm-inline-code";
-export const CODE_MARKER_ACTIVE_CLASS = "cm-code-marker-active";
 export const FENCED_CODE_CLASS = "cm-fenced-code";
 // 围栏标记行单独收高，否则非活跃块的上/下围栏各占一整行，卡片内多出空行。
 export const FENCED_CODE_FENCE_START_CLASS = "cm-fenced-fence-start";
@@ -205,24 +204,15 @@ export function createCodeDecorations(
     const isActive = activeFrom >= 0 && from >= activeFrom && to <= activeTo;
 
     if (isActive) {
-      // 活跃：低透明度反引号 + 带样式的正文
-      decorations.push(
-        Decoration.mark({ class: CODE_MARKER_ACTIVE_CLASS }).range(
-          from,
-          from + backtickLen,
-        ),
-      );
+      // 活跃：反引号同样替换掉（用户要求编辑态两侧不出现可见标记/小点），
+      // 只给正文补活跃态样式；源码不变，光标仍可进入并编辑反引号。
+      decorations.push(Decoration.replace({}).range(from, from + backtickLen));
       decorations.push(
         Decoration.mark({
           class: `${INLINE_CODE_CLASS} ${BLOCK_ACTIVE_CLASS}`,
         }).range(from + backtickLen, to - backtickLen),
       );
-      decorations.push(
-        Decoration.mark({ class: CODE_MARKER_ACTIVE_CLASS }).range(
-          to - backtickLen,
-          to,
-        ),
-      );
+      decorations.push(Decoration.replace({}).range(to - backtickLen, to));
     } else {
       // 非活跃：隐藏反引号，只留样式
       decorations.push(Decoration.replace({}).range(from, from + backtickLen));

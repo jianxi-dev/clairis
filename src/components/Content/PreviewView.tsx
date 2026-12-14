@@ -20,6 +20,7 @@ import {
   MAX_PREVIEW_HIGHLIGHT_CHARS,
 } from "../../renderers/highlight";
 import {
+  isExternalHref,
   resolveDocMediaHref,
   resolveRelativeToDoc,
   mediaUrlToPath,
@@ -488,14 +489,24 @@ async function hydratePreviewEmbeds(
   for (const host of hosts) {
     const embedPath = host.dataset.embedPath;
     if (!embedPath) continue;
+    // 本地相对引用（`![x](assets/note.md)`）必须落到文档目录再读：渲染器只把
+    // 原始 href 写进 data-embed-path，直接 invoke 会拿相对路径找文件 → 读不到 →
+    // 「无法读取内嵌 Markdown」。绝对路径与外部 URL 保持原样（外部 URL 的 .md
+    // 由渲染器出 iframe，不进这里）。
+    const localPath = isExternalHref(embedPath) ? null : embedPath;
+    const absolute = localPath
+      ? resolveRelativeToDoc(localPath, docPath ?? "")
+      : null;
+    const readPath = absolute ?? embedPath;
     try {
       const res = await invoke<{ content: string; path: string }>(
         "open_file_direct",
-        { path: embedPath },
+        { path: readPath },
       );
       if (!host.isConnected) return;
       host.innerHTML = renderMarkdown(res.content, {
-        resolveMedia: (href) => resolveDocMediaHref(href, res.path ?? docPath),
+        resolveMedia: (href) =>
+          resolveDocMediaHref(href, res.path ?? absolute ?? docPath),
       });
     } catch {
       if (host.isConnected) host.textContent = "无法读取内嵌 Markdown";

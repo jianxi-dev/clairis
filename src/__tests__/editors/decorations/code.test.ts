@@ -3,7 +3,6 @@ import {
   inlineCodeRegex,
   INLINE_CODE_CLASS,
   createCodeDecorations,
-  CODE_MARKER_ACTIVE_CLASS,
   FENCED_CODE_CLASS,
   BLOCK_ACTIVE_CLASS,
   BLOCK_INACTIVE_CLASS,
@@ -85,12 +84,13 @@ describe("code decoration", () => {
       expect(result[2].value.spec.class).toBeUndefined();
     });
 
-    it("reveals faint backticks and marks the content active", () => {
+    it("hides backticks in the active state too（编辑态两侧无可见标记）", () => {
       const result = createCodeDecorations("Use `code` here", 4, 11);
-      expect(result[0].value.spec.class).toBe(CODE_MARKER_ACTIVE_CLASS);
+      expect(result[0].value.spec.class).toBeUndefined();
+      expect(result[0].value.spec.widget).toBeUndefined();
       expect(result[1].value.spec.class).toContain(INLINE_CODE_CLASS);
       expect(result[1].value.spec.class).toContain(BLOCK_ACTIVE_CLASS);
-      expect(result[2].value.spec.class).toBe(CODE_MARKER_ACTIVE_CLASS);
+      expect(result[2].value.spec.class).toBeUndefined();
     });
   });
 

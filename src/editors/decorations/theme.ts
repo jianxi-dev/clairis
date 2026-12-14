@@ -23,8 +23,8 @@ export const editorDecorationsTheme: Extension = EditorView.baseTheme({
     lineHeight: "1.7em",
     transition: "opacity 100ms ease-out",
   },
-  // 结构标记（标题 `#`、有序列表序号、引用 `>`、行内代码反引号）淡入淡出。
-  ".cm-content .cm-heading-marker, .cm-content .cm-list-marker, .cm-content .cm-quote-marker-active, .cm-content .cm-code-marker-active":
+  // 结构标记（标题 `#`、有序列表序号、引用 `>`）淡入淡出。
+  ".cm-content .cm-heading-marker, .cm-content .cm-list-marker, .cm-content .cm-quote-marker-active":
     {
       transition: "opacity 120ms ease-out",
     },

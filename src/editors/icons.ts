@@ -507,7 +507,7 @@ const ICON_REGISTRY: Record<string, IconDef> = {
   // Font colour — a bold "A" the selection toolbar tints per swatch (W5 / #328).
   FormatColorTextOutlined: { kind: "text", label: "A", weight: 700 },
 
-  // 格式刷：Word/WPS 滚筒 + 斜手柄，与 ui/icons 的 formatPainter 同源。
+  // 格式刷：直立宽扁刷（顶部环柄 + 水平刷带 + 底部小尾），与 ui/icons 的 formatPainter 同源。
   FormatPainterOutlined: {
     kind: "paths",
     stroke: true,
