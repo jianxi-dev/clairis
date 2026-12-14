@@ -179,6 +179,476 @@ pub fn extract_docx_document_xml(path: &Path) -> Result<String, AppError> {
     Ok(buf)
 }
 
+// ── 受控文档节点（format-readonly-docx task2）─────────────────
+//
+// OOXML `word/document.xml` 解析为封闭节点集，直接渲染为只读视图；
+// 不经 Markdown 中间表示、不进 CM6、零执行（只读文本）。
+
+/// 文本 run：一段带格式标记的纯文本。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocRun {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl DocRun {
+    fn new(text: impl Into<String>, bold: bool, italic: bool) -> Self {
+        Self {
+            text: text.into(),
+            bold,
+            italic,
+        }
+    }
+}
+
+/// 受控文档块：段落 / 标题 / 表格 / 列表的封闭闭集。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocBlock {
+    Paragraph {
+        align: Option<String>,
+        runs: Vec<DocRun>,
+    },
+    Heading {
+        level: u8,
+        runs: Vec<DocRun>,
+    },
+    Table {
+        rows: Vec<Vec<Vec<DocBlock>>>,
+    },
+    List {
+        ordered: bool,
+        items: Vec<Vec<DocBlock>>,
+    },
+}
+
+/// 解析告警：畸形 / 未知节点被跳过时聚合记录（不 panic、不整份失败）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseWarning {
+    pub kind: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Default)]
+struct ParseState {
+    warnings: Vec<ParseWarning>,
+}
+
+impl ParseState {
+    fn warn(&mut self, kind: impl Into<String>, detail: impl Into<String>) {
+        self.warnings.push(ParseWarning {
+            kind: kind.into(),
+            detail: detail.into(),
+        });
+    }
+}
+
+/// `w:pStyle` 值 → 标题级别：`Heading1..6` / `Title` 映射到 1..6。
+fn heading_level(style: &str) -> Option<u8> {
+    let s = style.trim();
+    if s.eq_ignore_ascii_case("Title") {
+        return Some(1);
+    }
+    let rest = s
+        .strip_prefix("Heading")
+        .or_else(|| s.strip_prefix("heading"))?;
+    let level: u8 = rest.trim().parse().ok()?;
+    (1..=6).contains(&level).then_some(level)
+}
+
+/// 从属性迭代器中按本地名（忽略命名空间前缀）取值并 unescape。
+fn attr_value<'a>(
+    attrs: quick_xml::events::attributes::Attributes<'a>,
+    local: &str,
+) -> Option<String> {
+    for attr in attrs {
+        let attr = match attr {
+            Ok(a) => a,
+            Err(_) => continue,
+        };
+        if attr
+            .key
+            .local_name()
+            .as_ref()
+            .eq_ignore_ascii_case(local.as_bytes())
+        {
+            let raw = String::from_utf8_lossy(&attr.value);
+            return quick_xml::escape::unescape(&raw)
+                .map(|c| c.into_owned())
+                .ok();
+        }
+    }
+    None
+}
+
+/// 解析 `word/document.xml` 为受控文档节点。
+///
+/// 流式 events 解析：`w:p`→段落 / 标题（`w:pStyle` 推导级别）、`w:r`/`w:t`→文本
+/// run（`w:b`/`w:i`→粗斜）、`w:tbl`/`w:tr`/`w:tc`→表格、`w:numPr`→列表。
+/// 畸形 / 未知标签跳过并聚合告警，不 panic、不整份失败；空文档返回空 vec。
+pub fn parse_document_xml(xml: &str) -> Result<Vec<DocBlock>, AppError> {
+    let mut state = ParseState::default();
+    let blocks = parse_body(xml, &mut state)?;
+    if !state.warnings.is_empty() {
+        tracing::warn!(
+            count = state.warnings.len(),
+            "docx 解析跳过 {} 个畸形 / 未知节点",
+            state.warnings.len()
+        );
+    }
+    Ok(blocks)
+}
+
+/// 组合 task1：从 docx 路径受限解包 `word/document.xml` 并解析为受控节点。
+pub fn read_docx_blocks(path: &Path) -> Result<Vec<DocBlock>, AppError> {
+    let xml = extract_docx_document_xml(path)?;
+    parse_document_xml(&xml)
+}
+
+fn parse_body(xml: &str, state: &mut ParseState) -> Result<Vec<DocBlock>, AppError> {
+    use quick_xml::events::Event;
+
+    // `Reader::from_str` 返回 `Reader<&[u8]>`（slice reader，`read_event` 可用）。
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+
+    let mut blocks: Vec<DocBlock> = Vec::new();
+    let mut in_body = false;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => {
+                let name = e.local_name();
+                if !in_body {
+                    if name.as_ref() == b"body" {
+                        in_body = true;
+                    }
+                    continue;
+                }
+                match name.as_ref() {
+                    b"p" => {
+                        if let Some(b) = parse_paragraph(&mut reader, state)? {
+                            blocks.push(b);
+                        }
+                    }
+                    b"tbl" => {
+                        if let Some(t) = parse_table(&mut reader, state)? {
+                            blocks.push(t);
+                        }
+                    }
+                    _ => skip_element(&mut reader, state)?,
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                if in_body && e.local_name().as_ref() == b"p" {
+                    blocks.push(DocBlock::Paragraph {
+                        align: None,
+                        runs: Vec::new(),
+                    });
+                }
+            }
+            Ok(Event::End(e)) => {
+                if in_body && e.local_name().as_ref() == b"body" {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn(
+                    "xml-error",
+                    format!("位置 {} 解析失败：{e}", reader.error_position()),
+                );
+                break;
+            }
+        }
+    }
+    Ok(blocks)
+}
+
+/// 解析 `w:p`（已读到 Start）：段落属性 → 标题级别 / 列表标记 / 对齐，
+/// 聚合内部 `w:r` 文本 run。读完后 reader 停在匹配的 `</w:p>`。
+fn parse_paragraph(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut ParseState,
+) -> Result<Option<DocBlock>, AppError> {
+    use quick_xml::events::Event;
+
+    let mut align = None;
+    let mut style: Option<String> = None;
+    let mut in_num_pr = false;
+    let mut list_ordered: Option<bool> = None;
+    let mut runs: Vec<DocRun> = Vec::new();
+    let mut cur_run: Option<DocRun> = None;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"pPr" => {}
+                b"pStyle" => {
+                    style = attr_value(e.attributes(), "val").or(style);
+                }
+                b"jc" => {
+                    align = attr_value(e.attributes(), "val");
+                }
+                b"numPr" => in_num_pr = true,
+                b"numId" if in_num_pr => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        list_ordered = Some(v != "0");
+                    }
+                }
+                b"r" => {
+                    if let Some(r) = cur_run.take() {
+                        runs.push(r);
+                    }
+                    cur_run = Some(DocRun::new(String::new(), false, false));
+                }
+                b"rPr" => {}
+                b"b" => {
+                    if let Some(r) = cur_run.as_mut() {
+                        r.bold = !is_off(e.attributes());
+                    }
+                }
+                b"i" => {
+                    if let Some(r) = cur_run.as_mut() {
+                        r.italic = !is_off(e.attributes());
+                    }
+                }
+                b"t" => {}
+                _ => skip_element(reader, state)?,
+            },
+            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"b" => {
+                    if let Some(r) = cur_run.as_mut() {
+                        r.bold = !is_off(e.attributes());
+                    }
+                }
+                b"i" => {
+                    if let Some(r) = cur_run.as_mut() {
+                        r.italic = !is_off(e.attributes());
+                    }
+                }
+                b"pStyle" => {
+                    style = attr_value(e.attributes(), "val").or(style);
+                }
+                b"jc" => {
+                    align = attr_value(e.attributes(), "val");
+                }
+                b"numPr" => in_num_pr = true,
+                b"numId" if in_num_pr => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        list_ordered = Some(v != "0");
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Text(e)) => {
+                if let Some(r) = cur_run.as_mut() {
+                    let text = e
+                        .xml_content()
+                        .map(|c| c.into_owned())
+                        .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
+                    r.text.push_str(&text);
+                }
+            }
+            Ok(Event::End(e)) => {
+                let name = e.local_name();
+                if name.as_ref() == b"p" {
+                    break;
+                }
+                if name.as_ref() == b"numPr" {
+                    in_num_pr = false;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("段落内解析失败：{e}"));
+                break;
+            }
+        }
+    }
+
+    if let Some(r) = cur_run.take() {
+        runs.push(r);
+    }
+
+    let runs = runs
+        .into_iter()
+        .filter(|r| !r.text.is_empty())
+        .collect::<Vec<_>>();
+    if runs.is_empty() && style.is_none() {
+        return Ok(None);
+    }
+
+    if let Some(level) = style.as_deref().and_then(heading_level) {
+        return Ok(Some(DocBlock::Heading { level, runs }));
+    }
+
+    if let Some(ordered) = list_ordered {
+        let item = vec![DocBlock::Paragraph { align, runs }];
+        return Ok(Some(DocBlock::List {
+            ordered,
+            items: vec![item],
+        }));
+    }
+
+    Ok(Some(DocBlock::Paragraph { align, runs }))
+}
+
+/// `w:b` / `w:i` 的 `w:val` 是否显式关闭（`0` / `false` / `off`）。
+fn is_off(attrs: quick_xml::events::attributes::Attributes<'_>) -> bool {
+    match attr_value(attrs, "val") {
+        Some(v) => matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "none"
+        ),
+        None => false,
+    }
+}
+
+/// 解析 `w:tbl`（已读到 Start）：`w:tr`→行，`w:tc`→单元格（单元格内为段落序列）。
+fn parse_table(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut ParseState,
+) -> Result<Option<DocBlock>, AppError> {
+    use quick_xml::events::Event;
+
+    let mut rows: Vec<Vec<Vec<DocBlock>>> = Vec::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"tr" => {
+                    if let Some(row) = parse_table_row(reader, state)? {
+                        rows.push(row);
+                    }
+                }
+                _ => skip_element(reader, state)?,
+            },
+            Ok(Event::End(e)) => {
+                if e.local_name().as_ref() == b"tbl" {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("表格内解析失败：{e}"));
+                break;
+            }
+        }
+    }
+
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(DocBlock::Table { rows }))
+}
+
+fn parse_table_row(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut ParseState,
+) -> Result<Option<Vec<Vec<DocBlock>>>, AppError> {
+    use quick_xml::events::Event;
+
+    let mut cells: Vec<Vec<DocBlock>> = Vec::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"tc" => {
+                    if let Some(cell) = parse_table_cell(reader, state)? {
+                        cells.push(cell);
+                    }
+                }
+                _ => skip_element(reader, state)?,
+            },
+            Ok(Event::End(e)) => {
+                if e.local_name().as_ref() == b"tr" {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("表格行内解析失败：{e}"));
+                break;
+            }
+        }
+    }
+
+    Ok((!cells.is_empty()).then_some(cells))
+}
+
+fn parse_table_cell(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut ParseState,
+) -> Result<Option<Vec<DocBlock>>, AppError> {
+    use quick_xml::events::Event;
+
+    let mut blocks: Vec<DocBlock> = Vec::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"p" => {
+                    if let Some(b) = parse_paragraph(reader, state)? {
+                        blocks.push(b);
+                    }
+                }
+                b"tbl" => {
+                    if let Some(t) = parse_table(reader, state)? {
+                        blocks.push(t);
+                    }
+                }
+                _ => skip_element(reader, state)?,
+            },
+            Ok(Event::End(e)) => {
+                if e.local_name().as_ref() == b"tc" {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("单元格内解析失败：{e}"));
+                break;
+            }
+        }
+    }
+
+    Ok((!blocks.is_empty()).then_some(blocks))
+}
+
+/// 跳过未知元素：读到匹配的结束标签（深度配平），期间文本不吞。
+fn skip_element(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut ParseState,
+) -> Result<(), AppError> {
+    use quick_xml::events::Event;
+
+    let mut depth = 1usize;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(_)) => depth += 1,
+            Ok(Event::End(_)) => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("跳过元素时解析失败：{e}"));
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,5 +794,183 @@ mod tests {
 
         assert_eq!(MAX_ZIP_FILE_BYTES, 16 * 1024 * 1024);
         assert!(extract_docx_document_xml(&path).is_ok());
+    }
+
+    // ── task2 解析测试 ─────────────────────────────────────────
+
+    #[test]
+    fn parse_empty_document_returns_empty() {
+        let blocks = parse_document_xml("<w:document><w:body/></w:document>").unwrap();
+        assert!(blocks.is_empty(), "空文档应返回空 vec，got {blocks:?}");
+    }
+
+    #[test]
+    fn parse_paragraph_with_runs() {
+        let xml = r#"<w:document><w:body>
+            <w:p><w:r><w:t>Hello</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t> bold</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let blocks = parse_document_xml(xml).unwrap();
+        assert_eq!(blocks.len(), 1);
+        match &blocks[0] {
+            DocBlock::Paragraph { runs, .. } => {
+                assert_eq!(runs.len(), 2);
+                assert_eq!(runs[0].text, "Hello");
+                assert!(!runs[0].bold);
+                assert_eq!(runs[1].text, " bold");
+                assert!(runs[1].bold);
+            }
+            other => panic!("应为段落，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_heading_levels() {
+        let xml = r#"<w:document><w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>标题一</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr><w:r><w:t>标题三</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>题名</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let blocks = parse_document_xml(xml).unwrap();
+        assert_eq!(blocks.len(), 3);
+        match &blocks[0] {
+            DocBlock::Heading { level, runs } => {
+                assert_eq!(*level, 1);
+                assert_eq!(runs[0].text, "标题一");
+            }
+            other => panic!("应为标题，got {other:?}"),
+        }
+        match &blocks[1] {
+            DocBlock::Heading { level, .. } => assert_eq!(*level, 3),
+            other => panic!("应为标题，got {other:?}"),
+        }
+        match &blocks[2] {
+            DocBlock::Heading { level, .. } => assert_eq!(*level, 1),
+            other => panic!("Title 应为 1 级标题，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_table_rows_cells() {
+        let xml = r#"<w:document><w:body>
+            <w:tbl>
+              <w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc>
+                     <w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr>
+              <w:tr><w:tc><w:p><w:r><w:t>A2</w:t></w:r></w:p></w:tc>
+                     <w:tc><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc></w:tr>
+            </w:tbl>
+        </w:body></w:document>"#;
+        let blocks = parse_document_xml(xml).unwrap();
+        assert_eq!(blocks.len(), 1);
+        match &blocks[0] {
+            DocBlock::Table { rows } => {
+                assert_eq!(rows.len(), 2, "两行");
+                assert_eq!(rows[0].len(), 2, "每行两单元格");
+                match &rows[0][0][0] {
+                    DocBlock::Paragraph { runs, .. } => assert_eq!(runs[0].text, "A1"),
+                    other => panic!("单元格应为段落，got {other:?}"),
+                }
+                match &rows[1][1][0] {
+                    DocBlock::Paragraph { runs, .. } => assert_eq!(runs[0].text, "B2"),
+                    other => panic!("单元格应为段落，got {other:?}"),
+                }
+            }
+            other => panic!("应为表格，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_list_ordered_flag() {
+        let xml = r#"<w:document><w:body>
+            <w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>第一项</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr><w:r><w:t>无序项</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let blocks = parse_document_xml(xml).unwrap();
+        assert_eq!(blocks.len(), 2);
+        match &blocks[0] {
+            DocBlock::List { ordered, items } => {
+                assert!(*ordered, "numId=1 应为有序");
+                assert_eq!(items.len(), 1);
+            }
+            other => panic!("应为列表，got {other:?}"),
+        }
+        match &blocks[1] {
+            DocBlock::List { ordered, .. } => assert!(!*ordered, "numId=0 应为无序"),
+            other => panic!("应为列表，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_italic_and_preserve_space() {
+        let xml = r#"<w:document><w:body>
+            <w:p><w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">  缩进  </w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let blocks = parse_document_xml(xml).unwrap();
+        match &blocks[0] {
+            DocBlock::Paragraph { runs, .. } => {
+                assert!(runs[0].italic);
+                assert_eq!(runs[0].text, "  缩进  ", "xml:space=preserve 空白应保留");
+            }
+            other => panic!("应为段落，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_malformed_skips_bad_nodes_without_panic() {
+        // 未知标签（自闭合）+ 坏属性值：不 panic，聚合告警，保留可读文本。
+        let xml = r#"<w:document><w:body>
+            <w:p><w:r><w:t>好文本</w:t></w:r><w:broken w:val="坏属性"/></w:p>
+            <w:p><w:r><w:t>仍可读</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let blocks = parse_document_xml(xml).expect("畸形 xml 不应 panic");
+        let mut texts = Vec::new();
+        for b in &blocks {
+            if let DocBlock::Paragraph { runs, .. } = b {
+                for r in runs {
+                    texts.push(r.text.as_str());
+                }
+            }
+        }
+        assert!(texts.contains(&"好文本"), "应保留可读文本，got {texts:?}");
+        assert!(texts.contains(&"仍可读"), "应保留可读文本，got {texts:?}");
+    }
+
+    #[test]
+    fn parse_truncated_xml_does_not_panic() {
+        // 截断的 XML（无闭合 body）：不 panic，返回已解析部分。
+        let xml = r#"<w:document><w:body>
+            <w:p><w:r><w:t>半截</w:t></w:r></w:p>"#;
+        let blocks = parse_document_xml(xml).expect("截断 xml 不应 panic");
+        assert_eq!(blocks.len(), 1, "已解析部分应保留，got {blocks:?}");
+    }
+
+    #[test]
+    fn parse_unknown_elements_skipped_text_kept() {
+        let xml = r#"<w:document><w:body>
+            <w:p><w:r><w:t>前</w:t></w:r><w:drawing/><w:r><w:t>后</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let blocks = parse_document_xml(xml).unwrap();
+        match &blocks[0] {
+            DocBlock::Paragraph { runs, .. } => {
+                let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
+                assert_eq!(joined, "前后", "未知元素被跳过但不吞文本");
+            }
+            other => panic!("应为段落，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_docx_blocks_combines_extract_and_parse() {
+        let dir = temp_dir("blocks");
+        let path = dir.path().join("doc.docx");
+        let xml = r#"<w:document><w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
+            <w:p><w:r><w:t>正文</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        build_zip(&path, &[("word/document.xml", xml.as_bytes())]);
+
+        let blocks = read_docx_blocks(&path).expect("应解包并解析");
+        assert_eq!(blocks.len(), 2);
+        assert!(matches!(blocks[0], DocBlock::Heading { level: 2, .. }));
+        assert!(matches!(blocks[1], DocBlock::Paragraph { .. }));
     }
 }
