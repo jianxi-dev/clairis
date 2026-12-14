@@ -416,6 +416,7 @@ pub fn run() {
             run_agent_turn,
             docx_viewer::read_docx_document,
             xlsx_viewer::read_xlsx_document,
+            pptx_viewer::read_pptx_document,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

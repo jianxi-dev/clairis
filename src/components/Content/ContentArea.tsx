@@ -105,6 +105,8 @@ import { renderAllStatic } from "../../renderers/diagram/engine";
 import { createPortal } from "react-dom";
 import PreviewView from "./PreviewView";
 import DocxViewer from "./DocxViewer";
+import XlsxViewer from "./XlsxViewer";
+import PptxViewer from "./PptxViewer";
 import DocPropertyBar from "./DocPropertyBar";
 import SearchReplacePanel from "./SearchReplacePanel";
 import OutlineMenu from "./OutlineMenu";
@@ -1269,7 +1271,14 @@ function ContentArea({
     // 依赖取离散的 contentRevision（内容同步信号）而非整个 tab 对象：tab 每次
     // 渲染都是新引用，带上会让 effect 在无关变化（选区 / 滚动）上重跑，rAF 被
     // 反复取消，反而放大竞态。
-  }, [tab?.id, tab?.path, tab?.contentRevision, cmVisible, markdownKind, panelId]);
+  }, [
+    tab?.id,
+    tab?.path,
+    tab?.contentRevision,
+    cmVisible,
+    markdownKind,
+    panelId,
+  ]);
 
   /**
    * 从预览切回编辑时强制重测视口。
@@ -1361,10 +1370,7 @@ function ContentArea({
   // 隐藏态宿主（#2617）：面板隐藏时固定宿主与嵌入宿主都不存在，恢复条无处可挂。
   // 这里补一个轻宿主专门承载恢复条，位置与固定宿主同位（正文上方右侧）。
   const showHiddenReopenHost =
-    markdownKind &&
-    editorMode !== "preview" &&
-    propPanelHidden &&
-    !embedActive;
+    markdownKind && editorMode !== "preview" && propPanelHidden && !embedActive;
 
   return (
     <div
@@ -1435,35 +1441,45 @@ function ContentArea({
           />
         )}
         {tab?.fileKind === "docx" && tab && <DocxViewer filePath={tab.path} />}
-        {editorMode === "preview" && tab && tab.fileKind !== "docx" && (
-          <PreviewView
-            content={tab.content}
-            fileKind={tab.fileKind}
-            filePath={tab.path}
-            onMediaResize={(from, width) => {
-              // 预览态编辑器视图是空的（未预热），写回走文本路径：先 flush
-              // 节流快照，再用与编辑态同一套解析 / 序列化求目标全文，经 store
-              // 落文档（切回编辑态时内容同步会把它灌进 CM6）。
-              if (!tab.id) return;
-              flushTabContent(tab.id);
-              const base =
-                useStore.getState().tabs[tab.id]?.content ?? tab.content;
-              const next = applyMediaWidthToText(base, from, Math.round(width));
-              if (next === null || next === base) return;
-              useStore.getState().updateTabContent(tab.id, next, "external");
-            }}
-            leading={
-              showPreviewPropertyBlock ? (
-                <div
-                  className="doc-property-embed-preview"
-                  data-testid="doc-property-host"
-                >
-                  {renderPropertyBar()}
-                </div>
-              ) : null
-            }
-          />
-        )}
+        {tab?.fileKind === "xlsx" && tab && <XlsxViewer filePath={tab.path} />}
+        {tab?.fileKind === "pptx" && tab && <PptxViewer filePath={tab.path} />}
+        {editorMode === "preview" &&
+          tab &&
+          tab.fileKind !== "docx" &&
+          tab.fileKind !== "xlsx" &&
+          tab.fileKind !== "pptx" && (
+            <PreviewView
+              content={tab.content}
+              fileKind={tab.fileKind}
+              filePath={tab.path}
+              onMediaResize={(from, width) => {
+                // 预览态编辑器视图是空的（未预热），写回走文本路径：先 flush
+                // 节流快照，再用与编辑态同一套解析 / 序列化求目标全文，经 store
+                // 落文档（切回编辑态时内容同步会把它灌进 CM6）。
+                if (!tab.id) return;
+                flushTabContent(tab.id);
+                const base =
+                  useStore.getState().tabs[tab.id]?.content ?? tab.content;
+                const next = applyMediaWidthToText(
+                  base,
+                  from,
+                  Math.round(width),
+                );
+                if (next === null || next === base) return;
+                useStore.getState().updateTabContent(tab.id, next, "external");
+              }}
+              leading={
+                showPreviewPropertyBlock ? (
+                  <div
+                    className="doc-property-embed-preview"
+                    data-testid="doc-property-host"
+                  >
+                    {renderPropertyBar()}
+                  </div>
+                ) : null
+              }
+            />
+          )}
         {editorMode === "preview" && tab && !readingMode && (
           <ReadingProgressInk scrollEl={scrollContainer} />
         )}
