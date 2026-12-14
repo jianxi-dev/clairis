@@ -1470,6 +1470,18 @@ body {
   color-scheme: dark;
 }
 
+/* 命中盒铺满整行（round-6）：视频块是 inline-block，只覆盖声明宽度；块右缘
+ * 之外、块行盒之内的点击落进 .cm-line，拖选会选中视频下方文字。伪元素向
+ * 左右各延伸半行，把整条行盒变成块的热区（点击仍冒泡到 widget）。
+ * 覆盖层（z-index 40）在其上，控制条照常接收点击；未挂播放器时伪元素是
+ * 唯一热区，块自身的底色/圆角不受影响。 */
+.cm-editor .cm-media-widget[data-media-kind="video"]::before {
+  content: "";
+  position: absolute;
+  inset: 0 -50vw;
+  pointer-events: auto;
+}
+
 .cm-media-widget[data-selected="true"] {
   outline: 2px solid var(--app-accent);
   outline-offset: 2px;

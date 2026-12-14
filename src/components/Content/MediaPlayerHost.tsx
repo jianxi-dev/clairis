@@ -161,19 +161,42 @@ function PaneMediaPlayer({
     if (!host) return;
     let raf = 0;
     let probeRaf = 0;
-    const update = () => {
-      raf = 0;
-      const next = embedded
-        ? readSlotRect(host, paneId, slotKey)
-        : readPaneRect(host, paneId);
+    /**
+     * 写回 rect。
+     *
+     * `sync` 用于滚动路径：滚动事件与浏览器绘制同帧，若只走 rAF，本帧仍画
+     * 旧 top（rAF 在绘制后跑）→ 覆盖层相对占位漂移**一个滚动步长**（真机
+     * round-6 反馈的「视频上下跳」；headless 逐帧实测 Δtop 达 120px）。
+     * 同步分支直接写 DOM（不经 React state），把这一帧的绘制纠正回来；
+     * 非滚动路径仍走 state，保持既有去重与重渲染语义。
+     */
+    const apply = (next: Rect | null, sync: boolean): void => {
       const prev = lastRectRef.current;
       if (prev && prev.paneId === paneId && rectsEqual(prev.rect, next)) {
         return;
       }
       lastRectRef.current = { paneId, rect: next };
+      if (sync) {
+        if (!next) {
+          host.style.left = "-99999px";
+          return;
+        }
+        host.style.left = `${next.left}px`;
+        host.style.top = `${next.top}px`;
+        host.style.width = `${next.width}px`;
+        host.style.height = `${next.height}px`;
+        return;
+      }
       setPaneRect({ paneId, rect: next });
     };
-    const schedule = () => {
+    const update = (): void => {
+      raf = 0;
+      apply(
+        embedded ? readSlotRect(host, paneId, slotKey) : readPaneRect(host, paneId),
+        false,
+      );
+    };
+    const schedule = (): void => {
       if (raf) return;
       raf = requestAnimationFrame(update);
     };
@@ -202,8 +225,18 @@ function PaneMediaPlayer({
     const target = slot ?? content;
     // 滚动重算（#2373）：readXxxRect 用视口相对坐标，滚动时占位在动、覆盖层
     // 不动 → 漂移。scroll 不冒泡，但捕获阶段能吃到内滚容器（.preview-content /
-    // .cm-scroller / .content-scroll），rAF 节流合并连续滚动。
-    window.addEventListener("scroll", schedule, {
+    // .cm-scroller / .content-scroll）。
+    //
+    // 滚动路径同步写回（round-6）：rAF 在绘制后跑，本帧仍画旧 top，覆盖层
+    // 相对占位漂移一个滚动步长。捕获阶段直接改 DOM，纠正本帧绘制。
+    const onScroll = (): void => {
+      apply(
+        embedded ? readSlotRect(host, paneId, slotKey) : readPaneRect(host, paneId),
+        true,
+      );
+      schedule();
+    };
+    window.addEventListener("scroll", onScroll, {
       capture: true,
       passive: true,
     });
@@ -217,11 +250,11 @@ function PaneMediaPlayer({
       return () => {
         if (raf) cancelAnimationFrame(raf);
         if (probeRaf) cancelAnimationFrame(probeRaf);
-        window.removeEventListener("scroll", schedule, { capture: true });
+        window.removeEventListener("scroll", onScroll, { capture: true });
         window.removeEventListener("resize", schedule);
         window.removeEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
       };
-    }
+    };
     const ro = new ResizeObserver(schedule);
     ro.observe(target);
     window.addEventListener("resize", schedule);
@@ -229,7 +262,7 @@ function PaneMediaPlayer({
       if (raf) cancelAnimationFrame(raf);
       if (probeRaf) cancelAnimationFrame(probeRaf);
       ro.disconnect();
-      window.removeEventListener("scroll", schedule, { capture: true });
+      window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", schedule);
       window.removeEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
     };

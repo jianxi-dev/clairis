@@ -1455,7 +1455,11 @@ function clearMediaSelection(): void {
 if (typeof document !== "undefined") {
   document.addEventListener("click", (event) => {
     const target = event.target as Node | null;
-    if (target instanceof Element && target.closest(".cm-media-widget")) return;
+    if (!(target instanceof Element)) return;
+    if (target.closest(".cm-media-widget")) return;
+    // 把手画在覆盖层（`[data-media-pane]`）里，不在 widget 内；点把手若落到
+    // 这里会被当成「点外面」清掉选中，表现为「点一下视频就取消选中」。
+    if (target.closest("[data-media-pane]")) return;
     clearMediaSelection();
   });
 }
