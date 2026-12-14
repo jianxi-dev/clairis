@@ -1010,6 +1010,10 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const [profileNotice, setProfileNotice] = useState("");
   const [underlineNotice, setUnderlineNotice] = useState("");
 
+  const [themePackages, setThemePackages] = useState<ExtensionPackage[]>([]);
+  const [activeThemeId, setActiveThemeId] = useState<string | null>(null);
+  const [themeNotice, setThemeNotice] = useState("");
+
   const [systemDark, setSystemDark] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -1098,6 +1102,34 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       })
       .catch(() => {
         /* 读取失败保留 default */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tauriEnv]);
+
+  // 主题包列表 + 当前 activeThemeId：设置页常驻加载一次，切换后本地更新。
+  useEffect(() => {
+    if (!tauriEnv) return;
+    let cancelled = false;
+    invoke<ExtensionPackage[]>("list_extension_packages")
+      .then((list) => {
+        if (cancelled) return;
+        setThemePackages(
+          (Array.isArray(list) ? list : []).filter((p) => p.kind === "theme"),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setThemePackages([]);
+      });
+    invoke<{ activeThemeId?: string | null }>("load_config")
+      .then((raw) => {
+        if (cancelled) return;
+        const id = raw?.activeThemeId;
+        setActiveThemeId(typeof id === "string" && id.trim() ? id : null);
+      })
+      .catch(() => {
+        /* 读取失败保留 null（内置基底） */
       });
     return () => {
       cancelled = true;
@@ -1817,6 +1849,45 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     }
   };
 
+  const switchTheme = async (id: string | null) => {
+    if (id === activeThemeId) return;
+    const label =
+      id == null
+        ? "内置主题"
+        : themePackages.find((p) => p.id === id)?.name || id;
+    try {
+      await invoke("set_active_theme", { id });
+      setActiveThemeId(id);
+      setThemeNotice(
+        id == null ? "已切回内置主题。" : `已切换到「${label}」。`,
+      );
+      window.dispatchEvent(new CustomEvent("config-changed"));
+      window.dispatchEvent(new CustomEvent("surfaces-changed"));
+      window.dispatchEvent(new CustomEvent("extensions-changed"));
+    } catch {
+      setThemeNotice("切换失败，请重试。");
+    }
+  };
+
+  const importThemeFrom = async (kind: "folder" | "zip") => {
+    if (!tauriEnv) return;
+    try {
+      const picked = await invoke<string | null>("pick_extension_source", {
+        kind,
+      });
+      if (!picked) return;
+      await invoke("import_extension_package", { path: picked });
+      const list = await invoke<ExtensionPackage[]>("list_extension_packages");
+      setThemePackages(
+        (Array.isArray(list) ? list : []).filter((p) => p.kind === "theme"),
+      );
+      setThemeNotice(`已导入主题包：${picked}`);
+      window.dispatchEvent(new CustomEvent("extensions-changed"));
+    } catch {
+      setThemeNotice("导入失败，请重试。");
+    }
+  };
+
   const applyUnderlinePreset = (preset: UnderlineStyleSpec) => {
     const view = getActiveEditorView();
     if (!view) {
@@ -1975,6 +2046,105 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                     </span>
                   </span>
                 </label>
+              </section>
+
+              <section data-testid="settings-theme-packs">
+                <h2 className="mb-1 text-sm font-medium text-[var(--app-text-strong)]">
+                  主题包
+                </h2>
+                <p className="mb-3 text-xs text-[var(--app-text-3)]">
+                  一键切换整套 --app-* 色板；内置主题为基底与兜底。
+                </p>
+                {themePackages.length === 0 ? (
+                  <p
+                    className="text-sm text-[var(--app-text-3)]"
+                    data-testid="theme-pack-empty"
+                  >
+                    暂无主题包
+                  </p>
+                ) : (
+                  <ul className="space-y-2" data-testid="theme-pack-list">
+                    {themePackages.map((pkg) => {
+                      // activeThemeId 缺省（null）= 内置基底，builtin 行即当前。
+                      const selected =
+                        pkg.verifiedSource === "builtin" &&
+                        activeThemeId === null
+                          ? true
+                          : activeThemeId === pkg.id;
+                      return (
+                        <li
+                          key={pkg.id}
+                          data-testid="theme-pack-row"
+                          data-theme-id={pkg.id}
+                          data-active={selected ? "true" : "false"}
+                          className="flex items-center gap-3 rounded border border-[var(--app-border)] px-3 py-2"
+                        >
+                          <button
+                            type="button"
+                            data-testid="theme-pack-select"
+                            data-theme-id={pkg.id}
+                            aria-pressed={selected}
+                            onClick={() => void switchTheme(pkg.id)}
+                            className={`min-w-0 flex-1 rounded border px-3 py-1.5 text-left text-sm ${
+                              selected
+                                ? "border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]"
+                                : "border-[var(--app-border)] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                            }`}
+                          >
+                            <span className="truncate">{pkg.name}</span>
+                            <span className="ml-2 text-[10px] text-[var(--app-text-3)]">
+                              {SOURCE_LABELS[pkg.verifiedSource]}
+                            </span>
+                            {selected && (
+                              <span
+                                data-testid="theme-pack-active-mark"
+                                className="ml-2 text-[10px]"
+                              >
+                                当前
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    data-testid="theme-pack-import-folder"
+                    onClick={() => void importThemeFrom("folder")}
+                    className="rounded border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                  >
+                    从文件夹导入主题
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="theme-pack-import-zip"
+                    onClick={() => void importThemeFrom("zip")}
+                    className="rounded border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                  >
+                    从 .zip 导入主题
+                  </button>
+                  {activeThemeId !== null && (
+                    <button
+                      type="button"
+                      data-testid="theme-pack-reset-builtin"
+                      onClick={() => void switchTheme(null)}
+                      className="rounded border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                    >
+                      切回内置主题
+                    </button>
+                  )}
+                </div>
+                {themeNotice && (
+                  <p
+                    className="mt-2 text-xs text-[var(--app-accent)]"
+                    data-testid="theme-pack-notice"
+                  >
+                    {themeNotice}
+                  </p>
+                )}
               </section>
 
               <section>

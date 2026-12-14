@@ -31,7 +31,7 @@ use extension_packages::{
     import_profile_package, list_extension_packages, list_profile_snapshots, list_profiles,
     package_extension_package, pick_extension_source, pick_migration_source,
     preview_migration_import, preview_profile_import, read_extension_skill,
-    remove_extension_package, restore_profile_snapshot, set_active_profile,
+    remove_extension_package, restore_profile_snapshot, set_active_profile, set_active_theme,
     set_extension_package_enabled, skill_injection_summary, validate_extension_package,
 };
 
@@ -379,6 +379,7 @@ pub fn run() {
             list_profile_snapshots,
             list_profiles,
             set_active_profile,
+            set_active_theme,
             delete_profile,
             pick_extension_source,
             pick_migration_source,

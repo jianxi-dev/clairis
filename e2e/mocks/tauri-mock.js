@@ -408,6 +408,37 @@ var extensionPackages = [
     dir: null,
     skill: "",
   },
+  {
+    id: "user-theme-dark",
+    name: "暗夜主题",
+    version: "1.0.0",
+    description: "用户导入的暗色主题包。",
+    source: "user",
+    verifiedSource: "user",
+    kind: "theme",
+    permissions: ["theme:write"],
+    minAppVersion: "",
+    contributes: {
+      theme: {
+        "--app-bg": "#101010",
+        "--app-surface": "#181818",
+        "--app-sunken": "#0a0a0a",
+        "--app-text": "#f0f0f0",
+        "--app-text-strong": "#ffffff",
+        "--app-text-2": "#b0b0b0",
+        "--app-text-3": "#808080",
+        "--app-border": "#2a2a2a",
+        "--app-border-strong": "#3a3a3a",
+        "--app-accent": "#7c8cff",
+        "--app-accent-soft": "rgba(124, 140, 255, 0.12)",
+      },
+    },
+    warnings: [],
+    enabled: true,
+    dir: "/tmp/extensions/user-theme-dark",
+    skill: "",
+    priority: 0,
+  },
 ];
 window.__biaoyue_extension_packages__ = extensionPackages;
 
@@ -1131,6 +1162,10 @@ function mockInvoke(cmd, args) {
     // spec 存盘的档位串味到下一支。
     cfg.paneMode = window.__biaoyue_pane_mode__ || "standard";
     cfg.paneScale = window.__biaoyue_pane_scale__ || "medium";
+    // activeThemeId 由 set_active_theme 维护（缺省 null = 内置基底）。
+    if (window.__biaoyue_active_theme__ !== undefined) {
+      cfg.activeThemeId = window.__biaoyue_active_theme__;
+    }
     return cfg;
   }
   if (cmd === "save_config" && args && args.config) {
@@ -1307,6 +1342,16 @@ function mockInvoke(cmd, args) {
       { id: "underline-styles", items: underlineStyleItems(), warnings: [] },
     ];
   }
+  if (cmd === "set_active_theme" && args) {
+    // 主题包单源激活：写 activeThemeId，token 合成走 list_extensions。
+    // 与后端同语义：未知 id 不报错（回落内置基底 + 告警），由 list_extensions 体现。
+    window.__biaoyue_active_theme__ =
+      typeof args.id === "string" && args.id.trim() ? args.id.trim() : null;
+    var cfg = aiState.config || {};
+    cfg.activeThemeId = window.__biaoyue_active_theme__;
+    aiState.config = cfg;
+    return cloneJson(cfg);
+  }
   if (cmd === "list_extensions") {
     var ext = window.__biaoyue_extensions__;
     var snippets = ext && Array.isArray(ext.snippets) ? cloneJson(ext.snippets) : [];
@@ -1319,9 +1364,31 @@ function mockInvoke(cmd, args) {
         ? ext.theme.warnings.slice()
         : [];
     var warnings = ext && Array.isArray(ext.warnings) ? ext.warnings.slice() : [];
+    // 基底：内置主题包 token（与后端 default_theme_tokens 同值）。
+    var activeId = window.__biaoyue_active_theme__;
+    var activePkg = activeId ? findExtensionPackage(activeId) : null;
+    if (activeId && !activePkg) {
+      warnings.push("activeThemeId " + activeId + " 未知，已回落内置基底主题");
+    }
+    var baseTokens = null;
+    if (activePkg && activePkg.kind === "theme" && activePkg.enabled) {
+      baseTokens = mockPackageContributions(activePkg).theme;
+    } else {
+      if (activePkg && activePkg.kind !== "theme") {
+        warnings.push(
+          "包 " + activeId + " 不是主题包（kind=" + activePkg.kind + "），已回落内置基底主题",
+        );
+      }
+      var builtin = findExtensionPackage("builtin-theme");
+      baseTokens = builtin ? mockPackageContributions(builtin).theme : {};
+    }
+    Object.keys(baseTokens).forEach(function (key) {
+      if (!(key in tokens)) tokens[key] = baseTokens[key];
+    });
     for (var ei = 0; ei < extensionPackages.length; ei++) {
       var extPkg = extensionPackages[ei];
       if (extPkg.verifiedSource === "builtin" || !extPkg.enabled) continue;
+      if (extPkg.kind === "theme") continue;
       var extAudit = mockPackageContributions(extPkg);
       extAudit.snippets.forEach(function (snippet) {
         if (
