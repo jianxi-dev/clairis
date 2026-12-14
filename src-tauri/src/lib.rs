@@ -4,6 +4,7 @@ mod competitor_theme;
 mod config;
 mod docx_viewer;
 mod errors;
+mod excalidraw_viewer;
 mod extension_packages;
 mod extensions;
 mod fonts;
@@ -419,6 +420,7 @@ pub fn run() {
             xlsx_viewer::read_xlsx_document,
             pptx_viewer::read_pptx_document,
             xmind_viewer::read_xmind_document,
+            excalidraw_viewer::read_excalidraw_document,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

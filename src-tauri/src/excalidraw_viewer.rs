@@ -1,0 +1,530 @@
+//! excalidraw 只读查看（format-readonly-diagrams task3）：检测 + 读文本 + 受控静态场景节点。
+//!
+//! 只读、零执行：excalidraw 是**文本 JSON**（不是 zip），直接读文本，受单文件大小
+//! 上限约束；不执行其中任何指令、不解析为 HTML / 不注入 DOM、不发起网络请求。
+//!
+//! 检测按「扩展名 `.excalidraw`（大小写不敏感）+ 内容为 JSON（含 `type:
+//! "excalidraw"` 与 `elements` 数组）」判定；扩展名命中但内容不符 → 可读错误
+//! （「不是有效的 Excalidraw 画布」），扩展名与内容冲突时以内容为准。
+//!
+//! 解析为受控节点闭集（`scene.elements[]`：`type` + `x` / `y` / `width` /
+//! `height` + `text` + `points` + 描边 / 填充色最小集）；未知元素类型跳过并聚合
+//! 告警，不 panic、不整份失败、不吞文本。
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use tauri::AppHandle;
+
+use crate::errors::AppError;
+
+/// excalidraw 单文件大小上限（2MB，与 `SOURCE_READ_ONLY_LIMIT` 同量级）。
+/// 超限整体失败并聚合告警，不产生半开页签。
+pub(crate) const MAX_DIAGRAM_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+
+// ── 错误辅助 ─────────────────────────────────────────────────
+
+fn io(context: &str, source: std::io::Error) -> AppError {
+    AppError::Io {
+        context: context.into(),
+        source,
+    }
+}
+
+fn validation(context: &str, message: impl Into<String>) -> AppError {
+    AppError::Validation {
+        context: context.into(),
+        message: message.into(),
+    }
+}
+
+/// 受控元素类型闭集（对外节点；未知类型跳过并聚合告警）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RawKind {
+    Rectangle,
+    Ellipse,
+    Diamond,
+    Text,
+    Arrow,
+    Line,
+    Freedraw,
+}
+
+impl RawKind {
+    /// 从 excalidraw 元素的 `type` 字段识别受控类型；未知返回 None。
+    fn from_type(t: &str) -> Option<Self> {
+        match t {
+            "rectangle" => Some(Self::Rectangle),
+            "ellipse" => Some(Self::Ellipse),
+            "diamond" => Some(Self::Diamond),
+            "text" => Some(Self::Text),
+            "arrow" => Some(Self::Arrow),
+            "line" => Some(Self::Line),
+            "freedraw" => Some(Self::Freedraw),
+            _ => None,
+        }
+    }
+
+    /// 对外受控类型名（小写，前端按名渲染 SVG）。
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Rectangle => "rectangle",
+            Self::Ellipse => "ellipse",
+            Self::Diamond => "diamond",
+            Self::Text => "text",
+            Self::Arrow => "arrow",
+            Self::Line => "line",
+            Self::Freedraw => "freedraw",
+        }
+    }
+}
+
+/// 受控静态场景：元素闭集。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcalidrawScene {
+    pub elements: Vec<ExcalidrawElement>,
+}
+
+/// 受控静态场景元素：几何 / 颜色 / 文本最小集（字段缺失容错为默认值）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcalidrawElement {
+    /// 受控类型：rectangle / ellipse / diamond / text / arrow / line / freedraw。
+    pub kind: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub angle: f64,
+    pub stroke_color: String,
+    pub background_color: String,
+    /// 文本元素的文字内容（其余类型为 None）。
+    pub text: Option<String>,
+    /// 文本字号（其余类型为 None）。
+    pub font_size: Option<f64>,
+    /// 连线 / 自由笔的相对点集（其余类型为空）。
+    pub points: Vec<(f64, f64)>,
+}
+
+impl ExcalidrawElement {
+    fn new(kind: RawKind) -> Self {
+        Self {
+            kind: kind.as_str().to_string(),
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            angle: 0.0,
+            stroke_color: String::new(),
+            background_color: String::new(),
+            text: None,
+            font_size: None,
+            points: Vec::new(),
+        }
+    }
+}
+
+/// 解析告警：未知 / 畸形元素被跳过时聚合记录（不 panic、不整份失败）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExcalidrawParseWarning {
+    pub kind: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Default)]
+struct ExcalidrawParseState {
+    warnings: Vec<ExcalidrawParseWarning>,
+}
+
+impl ExcalidrawParseState {
+    fn warn(&mut self, kind: impl Into<String>, detail: impl Into<String>) {
+        self.warnings.push(ExcalidrawParseWarning {
+            kind: kind.into(),
+            detail: detail.into(),
+        });
+    }
+}
+
+/// 从 JSON 值取 f64（数字或数字字符串），缺失 / 非法 → 默认值。
+fn num(value: Option<&serde_json::Value>, default: f64) -> f64 {
+    value
+        .and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+        .unwrap_or(default)
+}
+
+/// 从 JSON 值取字符串，缺失 → 默认串。
+fn str_field(value: Option<&serde_json::Value>, default: &str) -> String {
+    value
+        .and_then(|v| v.as_str())
+        .unwrap_or(default)
+        .to_string()
+}
+
+/// 解析 `points` 数组为相对点集（`[x,y]` 二元组）；畸形点跳过。
+fn parse_points(value: Option<&serde_json::Value>) -> Vec<(f64, f64)> {
+    let arr = match value.and_then(|v| v.as_array()) {
+        Some(a) => a,
+        None => return Vec::new(),
+    };
+    arr.iter()
+        .filter_map(|pair| {
+            let x = pair.get(0)?.as_f64()?;
+            let y = pair.get(1)?.as_f64()?;
+            Some((x, y))
+        })
+        .collect()
+}
+
+/// 检测路径是否为 excalidraw：扩展名 `.excalidraw`（大小写不敏感）+ 内容为
+/// JSON（含 `type: "excalidraw"` 与 `elements` 数组），三条件全中才判 excalidraw。
+///
+/// 扩展名命中但内容不符 → 可读错误（不 panic）；扩展名与内容冲突时以内容为准
+/// （防改名伪装）。超限整体失败并聚合告警。
+pub fn detect_excalidraw(path: &Path) -> Result<(), AppError> {
+    let ext_ok = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("excalidraw"))
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err(validation(
+            "excalidraw",
+            "不是有效的 Excalidraw 画布（扩展名须为 .excalidraw）",
+        ));
+    }
+
+    let text = read_text_limited(path)?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| validation("excalidraw", format!("不是有效的 Excalidraw 画布：{e}")))?;
+
+    let type_ok = value
+        .get("type")
+        .and_then(|v| v.as_str())
+        .map(|t| t.eq_ignore_ascii_case("excalidraw"))
+        .unwrap_or(false);
+    let elements_ok = value.get("elements").map(|v| v.is_array()).unwrap_or(false);
+    if !type_ok || !elements_ok {
+        return Err(validation(
+            "excalidraw",
+            "不是有效的 Excalidraw 画布（缺少 type \"excalidraw\" 或 elements 数组）",
+        ));
+    }
+    Ok(())
+}
+
+/// 受限读文本：单文件大小上限内整体读取，超限整体失败（不产生部分结果）。
+fn read_text_limited(path: &Path) -> Result<String, AppError> {
+    let mut file =
+        std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
+    let mut buf = String::new();
+    // 按上限 + 1 读取，超出即拒（防超大文本）。
+    file.by_ref()
+        .take(MAX_DIAGRAM_TEXT_BYTES + 1)
+        .read_to_string(&mut buf)
+        .map_err(|e| io(&format!("读取 {}", path.display()), e))?;
+    if buf.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+        return Err(validation(
+            "excalidraw",
+            format!(
+                "Excalidraw 画布文本 {} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}",
+                buf.len()
+            ),
+        ));
+    }
+    Ok(buf)
+}
+
+/// 解析 excalidraw 文本为受控静态场景节点（元素闭集）。
+///
+/// 未知元素类型跳过并聚合告警；字段缺失容错为默认值（不 panic）；病态 JSON /
+/// 缺 `elements` → 可读错误。
+pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
+    let value: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| validation("excalidraw", format!("不是有效的 Excalidraw 画布：{e}")))?;
+
+    let elements = value
+        .get("elements")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            validation(
+                "excalidraw",
+                "不是有效的 Excalidraw 画布（缺少 elements 数组）",
+            )
+        })?;
+
+    let mut state = ExcalidrawParseState::default();
+    let mut parsed = Vec::new();
+    for (index, raw) in elements.iter().enumerate() {
+        let raw_type = raw.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let kind = match RawKind::from_type(raw_type) {
+            Some(k) => k,
+            None => {
+                state.warn(
+                    "unknown-element",
+                    format!("第 {index} 个元素类型未知，已跳过：{raw_type}"),
+                );
+                continue;
+            }
+        };
+        let mut el = ExcalidrawElement::new(kind);
+        el.x = num(raw.get("x"), 0.0);
+        el.y = num(raw.get("y"), 0.0);
+        el.width = num(raw.get("width"), 0.0);
+        el.height = num(raw.get("height"), 0.0);
+        el.angle = num(raw.get("angle"), 0.0);
+        el.stroke_color = str_field(raw.get("strokeColor"), "");
+        el.background_color = str_field(raw.get("backgroundColor"), "");
+        el.points = parse_points(raw.get("points"));
+        if kind == RawKind::Text {
+            el.text = Some(str_field(raw.get("text"), ""));
+            el.font_size = raw.get("fontSize").and_then(|v| {
+                v.as_f64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            });
+        }
+        parsed.push(el);
+    }
+
+    if !state.warnings.is_empty() {
+        tracing::warn!(
+            count = state.warnings.len(),
+            "excalidraw 解析跳过 {} 个未知 / 畸形元素",
+            state.warnings.len()
+        );
+    }
+    Ok(ExcalidrawScene { elements: parsed })
+}
+
+/// 组合 task3：从 excalidraw 路径受限读文本并解析为受控静态场景节点。
+pub fn parse_excalidraw_document(path: &Path) -> Result<ExcalidrawScene, AppError> {
+    let text = read_text_limited(path)?;
+    parse_excalidraw_scene(&text)
+}
+
+/// 只读查看入口（format-readonly-diagrams task3）：从 excalidraw 路径受限读文本
+/// 并解析为受控静态场景节点，序列化为 camelCase JSON 供前端只读 SVG 渲染。
+///
+/// 薄壳：读取 / 解析全在同步函数内完成（文件读取 + JSON 解析均为阻塞 IO），
+/// 用 `spawn_blocking` 移出异步运行时线程。零执行、只读文本。
+#[tauri::command]
+pub async fn read_excalidraw_document(
+    app: AppHandle,
+    path: String,
+) -> Result<ExcalidrawScene, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || parse_excalidraw_document(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "excalidraw".into(),
+            message: format!("excalidraw 解析任务失败：{e}"),
+        })?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(&format!("biaoyue_excalidraw_{tag}_"))
+            .tempdir()
+            .expect("create temp dir")
+    }
+
+    /// 最小可用 excalidraw：含 rectangle / ellipse / text / arrow / line / freedraw。
+    const SCENE_JSON: &str = r##"{
+      "type": "excalidraw",
+      "version": 2,
+      "elements": [
+        { "type": "rectangle", "x": 10, "y": 20, "width": 100, "height": 50,
+          "angle": 0, "strokeColor": "#1e1e1e", "backgroundColor": "transparent" },
+        { "type": "ellipse", "x": 200, "y": 30, "width": 80, "height": 80,
+          "strokeColor": "#1971c2", "backgroundColor": "#a5d8ff" },
+        { "type": "diamond", "x": 320, "y": 40, "width": 60, "height": 60 },
+        { "type": "text", "x": 10, "y": 90, "width": 60, "height": 20,
+          "text": "你好，标月", "fontSize": 20 },
+        { "type": "arrow", "x": 50, "y": 50, "width": 100, "height": 0,
+          "points": [[0, 0], [100, 0]] },
+        { "type": "line", "x": 0, "y": 0, "width": 40, "height": 40,
+          "points": [[0, 0], [40, 40]] },
+        { "type": "freedraw", "x": 5, "y": 5, "width": 30, "height": 10,
+          "points": [[0, 0], [10, 5], [30, 10]] }
+      ]
+    }"##;
+
+    fn write_scene(tag: &str, content: &str) -> std::path::PathBuf {
+        let dir = temp_dir(tag);
+        let path = dir.path().join("sample.excalidraw");
+        std::fs::write(&path, content).unwrap();
+        // 泄漏 TempDir：让临时目录活到测试结束（路径需长期有效）。
+        std::mem::forget(dir);
+        path
+    }
+
+    // ── 检测 ─────────────────────────────────────────
+
+    #[test]
+    fn detect_accepts_valid_excalidraw() {
+        let path = write_scene("detect-ok", SCENE_JSON);
+        assert!(detect_excalidraw(&path).is_ok());
+    }
+
+    #[test]
+    fn detect_rejects_non_excalidraw_json() {
+        // 改名成 .excalidraw 的普通 JSON：缺 type / elements → 可读错误。
+        let path = write_scene("detect-nonjson", r#"{"hello":"world"}"#);
+        let err = detect_excalidraw(&path).expect_err("缺结构应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("Excalidraw"), "got {err}");
+    }
+
+    #[test]
+    fn detect_rejects_wrong_extension() {
+        let dir = temp_dir("detect-ext");
+        let path = dir.path().join("sample.json");
+        std::fs::write(&path, SCENE_JSON).unwrap();
+        let err = detect_excalidraw(&path).expect_err("扩展名不符应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("excalidraw"), "got {err}");
+    }
+
+    #[test]
+    fn detect_rejects_malformed_json() {
+        let path = write_scene("detect-bad", "{ not json");
+        let err = detect_excalidraw(&path).expect_err("病态 JSON 应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("Excalidraw"), "got {err}");
+    }
+
+    #[test]
+    fn detect_rejects_oversize_text() {
+        let dir = temp_dir("detect-big");
+        let path = dir.path().join("big.excalidraw");
+        // 构造超过上限的 JSON：补一个超大 elements 数组。
+        let pad = "x".repeat(MAX_DIAGRAM_TEXT_BYTES as usize);
+        let content =
+            format!(r#"{{"type":"excalidraw","elements":[{{"type":"text","text":"{pad}"}}]}}"#);
+        std::fs::write(&path, content).unwrap();
+        let err = detect_excalidraw(&path).expect_err("超限应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("超过上限"), "got {err}");
+    }
+
+    // ── 解析 ─────────────────────────────────────────
+
+    #[test]
+    fn parse_builds_controlled_element_set() {
+        let scene = parse_excalidraw_scene(SCENE_JSON).expect("应解析");
+        assert_eq!(scene.elements.len(), 7, "七种受控元素");
+
+        let rect = &scene.elements[0];
+        assert_eq!(rect.kind, "rectangle");
+        assert_eq!(rect.x, 10.0);
+        assert_eq!(rect.y, 20.0);
+        assert_eq!(rect.width, 100.0);
+        assert_eq!(rect.height, 50.0);
+        assert_eq!(rect.stroke_color, "#1e1e1e");
+        assert_eq!(rect.background_color, "transparent");
+        assert!(rect.text.is_none());
+
+        let ellipse = &scene.elements[1];
+        assert_eq!(ellipse.kind, "ellipse");
+        assert_eq!(ellipse.background_color, "#a5d8ff");
+
+        let text = &scene.elements[3];
+        assert_eq!(text.kind, "text");
+        assert_eq!(text.text.as_deref(), Some("你好，标月"));
+        assert_eq!(text.font_size, Some(20.0));
+
+        let arrow = &scene.elements[4];
+        assert_eq!(arrow.kind, "arrow");
+        assert_eq!(arrow.points, vec![(0.0, 0.0), (100.0, 0.0)]);
+
+        let freedraw = &scene.elements[6];
+        assert_eq!(freedraw.kind, "freedraw");
+        assert_eq!(freedraw.points.len(), 3);
+    }
+
+    #[test]
+    fn parse_missing_fields_default() {
+        // 缺字段容错为默认值，不 panic。
+        let json = r#"{"type":"excalidraw","elements":[
+            {"type":"rectangle"},
+            {"type":"text"}]}"#;
+        let scene = parse_excalidraw_scene(json).expect("缺字段不应 panic");
+        assert_eq!(scene.elements.len(), 2);
+        let rect = &scene.elements[0];
+        assert_eq!(rect.x, 0.0);
+        assert_eq!(rect.width, 0.0);
+        assert_eq!(rect.stroke_color, "");
+        assert_eq!(rect.points, Vec::new());
+        let text = &scene.elements[1];
+        assert_eq!(text.text.as_deref(), Some(""));
+        assert_eq!(text.font_size, None);
+    }
+
+    #[test]
+    fn parse_unknown_element_skipped_not_panic() {
+        let json = r#"{"type":"excalidraw","elements":[
+            {"type":"rectangle","x":1},
+            {"type":"iframe","x":2},
+            {"type":"text","text":"保留"}]}"#;
+        let scene = parse_excalidraw_scene(json).expect("未知类型不 panic");
+        assert_eq!(scene.elements.len(), 2, "未知元素被跳过");
+        assert_eq!(scene.elements[1].text.as_deref(), Some("保留"), "不吞文本");
+    }
+
+    #[test]
+    fn parse_malformed_json_is_readable_error() {
+        let err = parse_excalidraw_scene("{ not json").expect_err("病态 JSON 应报错");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("Excalidraw"), "got {err}");
+    }
+
+    #[test]
+    fn parse_missing_elements_is_rejected() {
+        let err = parse_excalidraw_scene(r#"{"type":"excalidraw"}"#).expect_err("缺 elements 应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn parse_document_combines_read_and_parse() {
+        let path = write_scene("parse-doc", SCENE_JSON);
+        let scene = parse_excalidraw_document(&path).expect("应读取并解析");
+        assert_eq!(scene.elements.len(), 7);
+        assert_eq!(scene.elements[0].kind, "rectangle");
+    }
+
+    #[test]
+    fn scene_serializes_to_camel_case() {
+        let scene = ExcalidrawScene {
+            elements: vec![ExcalidrawElement {
+                kind: "rectangle".into(),
+                x: 1.0,
+                y: 2.0,
+                width: 3.0,
+                height: 4.0,
+                angle: 0.0,
+                stroke_color: "#000".into(),
+                background_color: "transparent".into(),
+                text: None,
+                font_size: None,
+                points: vec![(0.0, 0.0), (1.0, 1.0)],
+            }],
+        };
+        let json = serde_json::to_string(&scene).expect("应可序列化");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["elements"][0]["kind"], "rectangle");
+        assert_eq!(v["elements"][0]["strokeColor"], "#000");
+        assert_eq!(v["elements"][0]["backgroundColor"], "transparent");
+        assert_eq!(v["elements"][0]["points"][0][0], 0.0);
+        assert!(v["elements"][0]["text"].is_null());
+        assert!(!json.contains("ExcalidrawElement"));
+    }
+}
