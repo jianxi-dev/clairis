@@ -75,7 +75,7 @@ function sceneOf(page: Page): Promise<string> {
   );
 }
 
-test("⌘, 打开设置场景：11 个分区、切换高亮、Esc 返回原场景", async ({
+test("⌘, 打开设置场景：12 个分区、切换高亮、Esc 返回原场景", async ({
   page,
 }) => {
   await boot(page);
@@ -95,7 +95,7 @@ test("⌘, 打开设置场景：11 个分区、切换高亮、Esc 返回原场�
   await openSettings(page);
 
   const items = page.locator('[data-testid="settings-nav-item"]');
-  await expect(items).toHaveCount(11);
+  await expect(items).toHaveCount(12);
   expect(await items.allInnerTexts()).toEqual([
     "外观",
     "编辑器",
@@ -105,6 +105,7 @@ test("⌘, 打开设置场景：11 个分区、切换高亮、Esc 返回原场�
     "悬浮预览",
     "AI 服务",
     "扩展",
+    "灯宠",
     "快捷键",
     "数据与备份",
     "关于",

@@ -427,6 +427,8 @@ pub fn run() {
             drawio_viewer::read_drawio_document,
             festival::festival_riddle_next,
             festival::festival_riddle_judge,
+            commands::lamp_cmd::lamp_growth,
+            commands::lamp_cmd::lamp_record_activity,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
