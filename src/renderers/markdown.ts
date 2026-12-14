@@ -687,7 +687,11 @@ function needsAngleBrackets(ref: ImageReference): boolean {
  * `ref.start`（引用前面还有正文/内联 HTML），所以偏移必须相对 `pos` 计算，
  * 否则会切进引用之前的内联标签里。
  */
-function withAngleBrackets(raw: string, ref: ImageReference, pos: number): string {
+function withAngleBrackets(
+  raw: string,
+  ref: ImageReference,
+  pos: number,
+): string {
   const offset = ref.pathStart - pos;
   return (
     raw.slice(0, offset) +
@@ -790,6 +794,39 @@ export function renderMarkdown(
     activeCalloutEmoji = [];
     activeVideoAttrs.clear();
   }
+}
+
+export interface RenderContentResult {
+  html: string;
+  warnings: string[];
+}
+
+/**
+ * content 层净化展示（设计 D6）：content 的 `payload` 文本一律经既有阅读管线
+ * （marked → DOMPurify）渲染，**不渲染任意 HTML / 不执行脚本 / 不加载外链**。
+ * 与 `renderMarkdown` 的区别只多一道 content 专用门：`img` / `a` 的 src / href
+ * 缺失或为外链（http/https/协议相对）即剥离该属性并聚合告警——content 是纯数据，
+ * 不允许借图片 / 链接加载外部资源。
+ */
+export function renderContentText(content: string): RenderContentResult {
+  const warnings: string[] = [];
+  const html = renderMarkdown(content);
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("img").forEach((img) => {
+    const src = img.getAttribute("src");
+    if (!src || isExternalHref(src)) {
+      img.remove();
+      warnings.push("content 图片缺少本地 src 或为外链，已忽略");
+    }
+  });
+  doc.querySelectorAll("a").forEach((a) => {
+    const href = a.getAttribute("href");
+    if (!href || isExternalHref(href)) {
+      a.removeAttribute("href");
+      warnings.push("content 链接缺少本地 href 或为外链，已忽略");
+    }
+  });
+  return { html: doc.body.innerHTML, warnings };
 }
 
 /**

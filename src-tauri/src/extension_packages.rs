@@ -535,12 +535,22 @@ fn contributes_issues(
     ] {
         if let Some(value) = obj.get(key) {
             match value.as_array() {
-                Some(_) => {
+                Some(list) => {
                     if !has_scope(permissions, scope) {
                         issues.push(manifest_error(
                             "permissions",
                             format!("{key} 贡献缺少 {scope} 权限"),
                         ));
+                    }
+                    if key == "content" {
+                        for (index, entry) in list.iter().enumerate() {
+                            if let Err(reason) = crate::extensions::validate_content_entry(entry) {
+                                issues.push(manifest_error(
+                                    &format!("contributes.content[{index}]"),
+                                    reason,
+                                ));
+                            }
+                        }
                     }
                 }
                 None => issues.push(manifest_error(
@@ -1057,7 +1067,12 @@ fn accept_parts(
                             warnings.push(format!("{package_id}: {warning}"));
                         }
                     } else {
-                        accepted_push_all(&mut accepted, key, list);
+                        let (accepted_content, content_warnings) =
+                            crate::extensions::accept_content_entries(list);
+                        accepted.content = accepted_content;
+                        for warning in content_warnings {
+                            warnings.push(format!("{package_id}: {warning}"));
+                        }
                     }
                 }
                 Some(_) => {}
@@ -1071,18 +1086,6 @@ fn accept_parts(
 
 fn effect_id(entry: &serde_json::Value) -> Option<&str> {
     entry.get("id").and_then(|v| v.as_str())
-}
-
-/// 三类新贡献（effects / assets / content）逐项透传进 `AcceptedContributions`。
-/// 条目级形状校验归各层（effect 原语表 / asset 清单 / content 净化），此处只按
-/// scope 放行，保持与 `menus` 同构的「接受即透传」语义。
-fn accepted_push_all(accepted: &mut AcceptedContributions, key: &str, list: &[serde_json::Value]) {
-    match key {
-        "effects" => accepted.effects.extend(list.iter().cloned()),
-        "assets" => accepted.assets.extend(list.iter().cloned()),
-        "content" => accepted.content.extend(list.iter().cloned()),
-        _ => {}
-    }
 }
 
 /// 校验 manifest 的 `contributes`：按权限 scope 放行四类贡献，逐项校验并聚合告警。
@@ -5715,6 +5718,31 @@ mod tests {
         );
         assert_eq!(accepted.content.len(), 1);
         assert_eq!(accepted.content[0]["type"], serde_json::json!("riddle"));
+    }
+
+    #[test]
+    fn accept_contributions_rejects_invalid_content_entry_with_warning() {
+        let manifest = manifest_with(
+            serde_json::json!({
+                "content": [
+                    {"id": "ok-riddle", "type": "riddle",
+                     "payload": {"question": "？", "answer": "月"}},
+                    {"id": "bad-type", "type": "widget", "payload": {"text": "正文"}},
+                    {"id": "bad-shell", "type": "poem", "payload": {"text": "<b></b>"}}
+                ]
+            }),
+            &["content:read"],
+        );
+
+        let (accepted, warnings) = accept_contributions(&manifest);
+
+        assert_eq!(accepted.content.len(), 1);
+        assert_eq!(accepted.content[0]["id"], serde_json::json!("ok-riddle"));
+        assert_eq!(warnings.len(), 1, "拒收聚合成一条：{warnings:?}");
+        assert!(
+            warnings[0].contains("2 项被拒") && warnings[0].contains("bad-type"),
+            "got {warnings:?}"
+        );
     }
 
     #[test]
