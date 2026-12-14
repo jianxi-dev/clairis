@@ -200,6 +200,12 @@
       "scope": "pane"
     },
     {
+      "id": "presentation",
+      "label": "演示",
+      "icon": "play",
+      "scope": "pane"
+    },
+    {
       "id": "print",
       "label": "打印",
       "icon": "print",

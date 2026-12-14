@@ -15,6 +15,7 @@ export type PaneMenuAction =
   | "splitDown"
   | "source"
   | "locate"
+  | "presentation"
   | "copyPath"
   | "undockAi"
   | "closePane";

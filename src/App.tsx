@@ -49,6 +49,9 @@ import { RAIL_KIND_ORDER } from "./lib/railView";
 import type { RailState } from "./lib/railView";
 import { log } from "./utils/log";
 import { popOverlay, pushOverlay } from "./lib/overlayGate";
+import Presentation from "./components/Content/Presentation";
+import { paginateSlides } from "./lib/presentation/paginate";
+import { canPresent, resolvePresentationMedia } from "./lib/presentation/entry";
 import { loadExtensionBundle } from "./lib/extensions/bundle";
 import type { ExtensionBundle } from "./lib/extensions/bundle";
 import { loadSurfaces } from "./lib/dataSurfaces/loader";
@@ -106,6 +109,9 @@ function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [quickOpenQuery, setQuickOpenQuery] = useState("");
+  const [presentationSlides, setPresentationSlides] = useState<ReturnType<
+    typeof paginateSlides
+  > | null>(null);
   const settingsReturnRef = useRef<Scene>("workspace");
 
   // Init config loading + theme on mount
@@ -553,6 +559,33 @@ function App() {
     activeTab?.id,
   ]);
 
+  // 演示只读：进入的是当前页签内容的分页快照，不改文档字节 / dirty / editorMode。
+  const enterPresentation = useCallback(() => {
+    const tab = useStore.getState().activeTabId
+      ? useStore.getState().tabs[useStore.getState().activeTabId!]
+      : null;
+    if (!tab || tab.fileKind !== "markdown") return;
+    if (!canPresent(tab.content)) return;
+    if (useStore.getState().scene !== "workspace") return;
+    setPresentationSlides(paginateSlides(tab.content));
+    pushOverlay();
+  }, []);
+
+  const closePresentation = useCallback(() => {
+    setPresentationSlides((slides) => {
+      if (slides === null) return slides;
+      popOverlay();
+      return null;
+    });
+  }, []);
+
+  // PaneTreeView 不持有 App 回调，格头菜单「演示」经 window 事件进入。
+  useEffect(() => {
+    const onEnter = () => enterPresentation();
+    window.addEventListener("presentation-enter", onEnter);
+    return () => window.removeEventListener("presentation-enter", onEnter);
+  }, [enterPresentation]);
+
   // ── Keyboard shortcuts ───────────────────────────────────────
 
   // 缩放统一入口：Cmd/Ctrl+=/-/0 由键盘（Ctrl）或原生菜单（Cmd，macOS 菜单拦截）驱动，
@@ -909,6 +942,11 @@ function App() {
           store.setReadingMode(!store.readingMode);
           return;
 
+        case "presentation":
+          e.preventDefault();
+          enterPresentation();
+          return;
+
         case "toggle-pin-file":
           e.preventDefault();
           {
@@ -1052,6 +1090,7 @@ function App() {
     paneMode,
     revealHardcore,
     hideHardcore,
+    enterPresentation,
   ]);
 
   // ── Drag-and-drop (Tauri v2 native event) ────────────────────
@@ -1409,6 +1448,13 @@ function App() {
         onOpenGrid={handleQuickOpenGrid}
         onOpenSettings={handleQuickOpenSettings}
       />
+      {presentationSlides && (
+        <Presentation
+          slides={presentationSlides}
+          onClose={closePresentation}
+          resolveMedia={resolvePresentationMedia(activeTab?.path ?? null)}
+        />
+      )}
     </div>
   );
 }
