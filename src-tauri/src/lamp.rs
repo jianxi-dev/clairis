@@ -87,45 +87,44 @@ impl ActivityType {
 }
 
 /// 状态推导输入（纯函数内核的可测边界）。
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct LampStateInput {
     /// 用户显式交互（点击 / 长按 / 灯谜答对）直接指定的状态；最高优先级。
     pub interaction: Option<LampState>,
     /// 当前活动类型；`None` = 活动检测失败，保持上一状态。
     pub activity: Option<ActivityType>,
-    /// 节日是否命中（`today_festival_hits` 非空）。
-    pub festival_hit: bool,
+    /// 今日节日命中（`today_festival_hits` 非空，设计 D7）；命中即切节日状态。
+    pub festival_hit: Option<FestivalHit>,
     /// 是否闲置超时。
     pub idle: bool,
 }
 
-/// 按优先级裁决灯宠状态：交互 > 活动推导 > 节日命中 > 闲置。
+/// 按优先级裁决灯宠状态：交互 > 节日命中 > 活动推导 > 闲置（设计 D2 / D7）。
 ///
 /// - 交互存在 → 直接采用（用户显式动作最高优先）。
+/// - 节日命中 → `festival`（节日是活动推导的输入，命中即优先于活动）。
 /// - 活动可推导 → 采用活动状态。
-/// - 活动检测失败（`None`）→ **保持上一状态**（不因检测失败乱切）。
-/// - 节日命中 → `festival`。
-/// - 闲置超时 → `idle`。
-/// - 兜底：无上一状态时回落 `idle`（首次启动无活动）。
+/// - 活动检测失败（`None`）→ 保持上一状态（不因检测失败乱切）。
+/// - 闲置超时 → `idle`；兜底无上一状态时回落 `idle`。
+///
+/// 节日失效（命中变 `None`）即落回活动推导状态——状态是派生态、不持久，
+/// 每次按当前命中重算（设计 D2「状态不落 user 层」）。
 pub fn resolve_lamp_state(previous: Option<LampState>, input: &LampStateInput) -> LampState {
     if let Some(state) = input.interaction {
         return state;
+    }
+    if input.festival_hit.is_some() {
+        return LampState::Festival;
     }
     if let Some(activity) = input.activity {
         return activity.to_state();
     }
     if let Some(previous) = previous {
-        // 活动检测失败：保持上一状态，节日 / 闲置不覆盖（它们只在无活动时生效）。
-        if input.festival_hit {
-            return LampState::Festival;
-        }
+        // 活动检测失败：保持上一状态，闲置不覆盖（它只在无活动时生效）。
         if input.idle {
             return LampState::Idle;
         }
         return previous;
-    }
-    if input.festival_hit {
-        return LampState::Festival;
     }
     if input.idle {
         return LampState::Idle;
@@ -133,8 +132,71 @@ pub fn resolve_lamp_state(previous: Option<LampState>, input: &LampStateInput) -
     LampState::Idle
 }
 
+/// 节日命中（灯宠消费端视图，设计 D7）：只取灯宠需要的字段，不引 `festival`
+/// 模块类型进状态机内核（`festival` 命中由宿主读出后转成此结构）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FestivalHit {
+    pub id: String,
+    pub label: String,
+    /// 节日主题 id（`themeId`）：仅作素材选择的候选键，**不写 `activeThemeId`**。
+    pub theme_id: String,
+}
+
+impl From<&crate::festival::FestivalHit> for FestivalHit {
+    fn from(hit: &crate::festival::FestivalHit) -> Self {
+        Self {
+            id: hit.id.clone(),
+            label: hit.label.clone(),
+            theme_id: hit.theme_id.clone(),
+        }
+    }
+}
+
 /// 成长值上限（设计 D6：上限与持久策略实现时定；先给保守上限）。
 pub const LAMP_GROWTH_MAX: u32 = 100_000;
+
+/// 今日公历月日（本地时区）。
+fn today_solar() -> (u32, u32) {
+    use chrono::Datelike;
+    let now = chrono::Local::now();
+    (now.month(), now.day())
+}
+
+/// 灯宠节日联动（设计 D7）：读 `today_festival_hits` 命中结果，命中即切
+/// `festival` 状态并选节日素材；不写 `activeThemeId`、不调
+/// `resolve_festival_theme_id`。节日失效（命中变空）回到活动推导状态。
+///
+/// 返回 `(推导状态, 素材解析结果, 告警)`；告警含节日规则 / 素材缺失的聚合提示。
+pub fn resolve_lamp_festival(
+    base: &Path,
+    previous: Option<LampState>,
+    input: &LampStateInput,
+    today: (u32, u32),
+    skin_id: Option<&str>,
+    installed_ids: &[String],
+) -> (LampState, LampAssetResolution, Vec<String>) {
+    let (hits, mut warnings) = crate::festival::today_festival_hits(base, today);
+    let hit = hits.first().map(FestivalHit::from);
+    let with_hit = LampStateInput {
+        festival_hit: hit,
+        ..*input
+    };
+    let state = resolve_lamp_state(previous, &with_hit);
+    let mut resolution = resolve_lamp_asset(state, skin_id, installed_ids);
+    warnings.append(&mut resolution.warnings);
+    (state, resolution, warnings)
+}
+
+/// 宿主入口：按当前日期与活动推导灯宠状态（含节日联动）。
+pub fn resolve_lamp_state_for_host(
+    base: &Path,
+    previous: Option<LampState>,
+    input: &LampStateInput,
+    skin_id: Option<&str>,
+    installed_ids: &[String],
+) -> (LampState, LampAssetResolution, Vec<String>) {
+    resolve_lamp_festival(base, previous, input, today_solar(), skin_id, installed_ids)
+}
 
 /// 读 state 层成长值（缺失 / 损坏 → 0，不阻塞启动）。
 pub fn read_growth(base: &Path) -> u32 {
@@ -374,7 +436,11 @@ mod tests {
             &LampStateInput {
                 interaction: Some(LampState::Festival),
                 activity: Some(ActivityType::Reading),
-                festival_hit: true,
+                festival_hit: Some(FestivalHit {
+                    id: "lantern-festival".into(),
+                    label: "元宵节".into(),
+                    theme_id: "festival-lantern".into(),
+                }),
                 idle: true,
             },
         );
@@ -382,17 +448,48 @@ mod tests {
     }
 
     #[test]
-    fn 节日命中切festival且优先于闲置() {
+    fn 节日命中切festival且优先于活动与闲置() {
         let got = resolve_lamp_state(
             Some(LampState::Reading),
             &LampStateInput {
                 interaction: None,
-                activity: None,
-                festival_hit: true,
+                activity: Some(ActivityType::Reading),
+                festival_hit: Some(FestivalHit {
+                    id: "lantern-festival".into(),
+                    label: "元宵节".into(),
+                    theme_id: "festival-lantern".into(),
+                }),
                 idle: true,
             },
         );
-        assert_eq!(got, LampState::Festival);
+        assert_eq!(got, LampState::Festival, "节日命中优先于活动推导与闲置");
+    }
+
+    #[test]
+    fn 节日失效回落活动推导状态() {
+        let hit = Some(FestivalHit {
+            id: "lantern-festival".into(),
+            label: "元宵节".into(),
+            theme_id: "festival-lantern".into(),
+        });
+        let with_hit = resolve_lamp_state(
+            Some(LampState::Idle),
+            &LampStateInput {
+                activity: Some(ActivityType::Writing),
+                festival_hit: hit.clone(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(with_hit, LampState::Festival, "命中时切节日");
+        let without_hit = resolve_lamp_state(
+            Some(LampState::Idle),
+            &LampStateInput {
+                activity: Some(ActivityType::Writing),
+                festival_hit: None,
+                ..Default::default()
+            },
+        );
+        assert_eq!(without_hit, LampState::Writing, "失效后回活动推导");
     }
 
     #[test]
@@ -402,7 +499,7 @@ mod tests {
             &LampStateInput {
                 interaction: None,
                 activity: None,
-                festival_hit: false,
+                festival_hit: None,
                 idle: true,
             },
         );
@@ -537,5 +634,167 @@ mod tests {
         let raw = std::fs::read_to_string(base.join("state").join("state.json")).unwrap();
         assert!(raw.contains("recentFiles"), "不得冲掉其他 state 键: {raw}");
         assert!(raw.contains("lampPetGrowth"));
+    }
+
+    fn 节日命中(id: &str) -> FestivalHit {
+        FestivalHit {
+            id: id.into(),
+            label: "元宵节".into(),
+            theme_id: "festival-lantern".into(),
+        }
+    }
+
+    #[test]
+    fn 节日命中切festival并选节日素材且不改active_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        // 2 月 24 日命中元宵（公历映射）；写用户覆盖以隔离宿主默认差异。
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        std::fs::write(
+            base.join("user").join("festival-calendar.json"),
+            r#"{"items":[{"id":"lantern-festival","label":"元宵节","calendar":"solar",
+                "month":2,"day":24,"themeId":"festival-lantern","activity":"lantern"}]}"#,
+        )
+        .unwrap();
+        // activeThemeId 预置为 user-theme，验证灯宠路径不写它。
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        std::fs::write(
+            base.join("user").join("settings.json"),
+            r#"{"activeThemeId":"user-theme"}"#,
+        )
+        .unwrap();
+
+        let installed = vec!["lamp-festival".to_string(), "lamp-reading".to_string()];
+        let input = LampStateInput::default();
+        let (state, resolution, warnings) = resolve_lamp_festival(
+            base,
+            Some(LampState::Reading),
+            &input,
+            (2, 24),
+            None,
+            &installed,
+        );
+
+        assert_eq!(state, LampState::Festival, "命中即切节日");
+        assert_eq!(resolution.asset_id, "lamp-festival", "选节日素材");
+        assert!(warnings.is_empty(), "命中且素材齐备不应告警：{warnings:?}");
+
+        let config = crate::config::load_config_at(base).unwrap();
+        assert_eq!(
+            config.active_theme_id.as_deref(),
+            Some("user-theme"),
+            "灯宠不得改 activeThemeId"
+        );
+    }
+
+    #[test]
+    fn 节日失效回落活动推导且不改active_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        std::fs::write(
+            base.join("user").join("festival-calendar.json"),
+            r#"{"items":[{"id":"lantern-festival","label":"元宵节","calendar":"solar",
+                "month":2,"day":24,"themeId":"festival-lantern","activity":"lantern"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            base.join("user").join("settings.json"),
+            r#"{"activeThemeId":"user-theme"}"#,
+        )
+        .unwrap();
+
+        let installed = vec!["lamp-reading".to_string()];
+        let input = LampStateInput {
+            activity: Some(ActivityType::Reading),
+            ..Default::default()
+        };
+        // 非节日日期（1 月 2 日）→ 失效，回活动推导。
+        let (state, resolution, _) = resolve_lamp_festival(
+            base,
+            Some(LampState::Festival),
+            &input,
+            (1, 2),
+            None,
+            &installed,
+        );
+
+        assert_eq!(state, LampState::Reading, "失效后回活动推导");
+        assert_eq!(resolution.asset_id, "lamp-reading", "回活动素材");
+        let config = crate::config::load_config_at(base).unwrap();
+        assert_eq!(config.active_theme_id.as_deref(), Some("user-theme"));
+    }
+
+    #[test]
+    fn 节日命中优先于活动推导() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        std::fs::write(
+            base.join("user").join("festival-calendar.json"),
+            r#"{"items":[{"id":"lantern-festival","label":"元宵节","calendar":"solar",
+                "month":2,"day":24,"themeId":"festival-lantern","activity":"lantern"}]}"#,
+        )
+        .unwrap();
+        let installed = vec!["lamp-festival".to_string()];
+        let input = LampStateInput {
+            activity: Some(ActivityType::Writing),
+            ..Default::default()
+        };
+        let (state, resolution, _) = resolve_lamp_festival(
+            base,
+            Some(LampState::Idle),
+            &input,
+            (2, 24),
+            None,
+            &installed,
+        );
+        assert_eq!(state, LampState::Festival, "命中优先于活动推导");
+        assert_eq!(resolution.asset_id, "lamp-festival");
+    }
+
+    #[test]
+    fn 节日素材缺失回落内置默认并聚合告警() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        std::fs::write(
+            base.join("user").join("festival-calendar.json"),
+            r#"{"items":[{"id":"lantern-festival","label":"元宵节","calendar":"solar",
+                "month":2,"day":24,"themeId":"festival-lantern","activity":"lantern"}]}"#,
+        )
+        .unwrap();
+        let installed: Vec<String> = Vec::new();
+        let (state, resolution, warnings) = resolve_lamp_festival(
+            base,
+            Some(LampState::Reading),
+            &LampStateInput::default(),
+            (2, 24),
+            None,
+            &installed,
+        );
+        assert_eq!(state, LampState::Festival);
+        assert_eq!(
+            resolution.asset_id, DEFAULT_LAMP_ASSET_ID,
+            "缺失回落内置默认"
+        );
+        assert_eq!(warnings.len(), 1, "聚合一条告警");
+    }
+
+    #[test]
+    fn 节日命中结构可转调自festival命中() {
+        let hit = crate::festival::FestivalHit {
+            id: "lantern-festival".into(),
+            label: "元宵节".into(),
+            calendar: "solar".into(),
+            month: 2,
+            day: 24,
+            theme_id: "festival-lantern".into(),
+            activity: Some("lantern".into()),
+        };
+        let converted = FestivalHit::from(&hit);
+        assert_eq!(converted.id, "lantern-festival");
+        assert_eq!(converted.theme_id, "festival-lantern");
+        assert_eq!(converted, 节日命中("lantern-festival"));
     }
 }
