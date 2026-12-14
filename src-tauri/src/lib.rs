@@ -412,6 +412,7 @@ pub fn run() {
             commands::capture::show_overlay_window,
             commands::capture::hide_overlay_window,
             run_agent_turn,
+            docx_viewer::read_docx_document,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
