@@ -34,6 +34,8 @@ http = "1"
 percent-encoding = "2"
 zip = "2"
 unicode-normalization = "0.1.26"
+# OOXML 是 XML；quick-xml 轻量、无重依赖，流式 events API 解析 word/document.xml。
+quick-xml = "0.39"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
