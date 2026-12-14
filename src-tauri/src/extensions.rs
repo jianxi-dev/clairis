@@ -35,7 +35,151 @@ pub struct ExtensionsSnapshot {
     pub snippets: Vec<Snippet>,
     pub templates: Vec<Template>,
     pub theme: ThemeTokens,
+    /// 宿主按原语表解释的合法效果项（`kind=effect` 包的 `contributes.effects`）。
+    pub effects: Vec<serde_json::Value>,
     pub warnings: Vec<String>,
+}
+
+// ── 效果原语（content-pack-festival-themes 票2 / 设计 D1 effect 层）────────
+//
+// 效果包只承载**宿主定义的原语 + 参数**，绝不透传任意 CSS。原语表是宿主闭集，
+// 新增原语在此登记；`params` 的键与值域由各原语的 `validate_effect_params` 分派。
+// 动效频率上限为宿主常量（单一真相源），文档不复制数值。
+
+/// 效果原语闭集：初始 `glow`（光晕）/ `decoration`（装饰）/ `motion`（动效）。
+pub(crate) const EFFECT_PRIMITIVES: &[&str] = &["glow", "decoration", "motion"];
+
+/// `motion` 原语 `frequency` 的宿主上限（Hz）。超过即拒收该项。
+pub(crate) const MAX_MOTION_FREQUENCY: f64 = 5.0;
+
+/// 效果项拒收字段：出现任一即整项拒收（防任意 CSS / 选择器 / HTML 透传）。
+const FORBIDDEN_EFFECT_FIELDS: &[&str] = &["css", "style", "selector", "html"];
+
+/// 单条效果项 `{id, primitive, params}` 的形状与参数校验。
+///
+/// 返回 `Ok(())` 表示合法；`Err(reason)` 表示拒收原因（调用方聚合成一条告警）。
+/// 规则：
+/// - 形状：必须是对象，含非空字符串 `id`（`[a-z0-9-]+`）、`primitive`、对象 `params`；
+/// - `primitive` 属 `EFFECT_PRIMITIVES` 闭集；
+/// - `css` / `style` / `selector` / `html` 任一字段出现即拒收；
+/// - `params` 所有键值对过 `has_forbidden_prefix`（拒 `url(` / `expression(` / `var(`）；
+/// - 按原语分派：颜色值走 `is_valid_color`；`motion.frequency` 不超
+///   `MAX_MOTION_FREQUENCY`；`motion.disableable` 必须为 `true`。
+pub(crate) fn validate_effect_entry(entry: &serde_json::Value) -> Result<(), String> {
+    let obj = entry
+        .as_object()
+        .ok_or_else(|| "效果项必须是对象".to_string())?;
+
+    let id = obj
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|s| is_valid_id(s))
+        .ok_or_else(|| "缺少合法 id（应为 [a-z0-9-]+）".to_string())?;
+
+    for field in FORBIDDEN_EFFECT_FIELDS {
+        if obj.contains_key(*field) {
+            return Err(format!(
+                "效果 {id} 含禁入字段 {field}（不接受任意 CSS / 选择器 / HTML）"
+            ));
+        }
+    }
+
+    let primitive = obj
+        .get("primitive")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| format!("效果 {id} 缺少 primitive"))?;
+    if !EFFECT_PRIMITIVES.contains(&primitive) {
+        return Err(format!(
+            "效果 {id} 的原语 {primitive:?} 不属于闭集 {:?}",
+            EFFECT_PRIMITIVES
+        ));
+    }
+
+    let params = obj
+        .get("params")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| format!("效果 {id} 缺少 params 对象"))?;
+
+    for (key, value) in params {
+        if has_forbidden_prefix(key) {
+            return Err(format!("效果 {id} 的参数键 {key:?} 含危险前缀"));
+        }
+        if let Some(text) = value.as_str() {
+            if has_forbidden_prefix(text) {
+                return Err(format!("效果 {id} 的参数 {key:?} 含危险前缀"));
+            }
+        }
+    }
+
+    validate_effect_params(id, primitive, params)
+}
+
+/// 按原语分派参数值域。颜色类参数走 `is_valid_color`；`motion` 有频率上限与
+/// 强制可关闭。未知参数键不拒收（闭集可扩展），但已知道键按原语校验。
+fn validate_effect_params(
+    id: &str,
+    primitive: &str,
+    params: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    // 所有原语共有的颜色参数键：值必须走颜色白名单。
+    for color_key in ["color", "background", "border-color"] {
+        if let Some(value) = params.get(color_key) {
+            let text = value
+                .as_str()
+                .ok_or_else(|| format!("效果 {id} 的 {color_key} 必须是字符串"))?;
+            if !is_valid_color(text) {
+                return Err(format!("效果 {id} 的 {color_key} 值形状非法"));
+            }
+        }
+    }
+
+    match primitive {
+        "motion" => {
+            if let Some(value) = params.get("frequency") {
+                let frequency = value
+                    .as_f64()
+                    .ok_or_else(|| format!("效果 {id} 的 frequency 必须是数字"))?;
+                if !frequency.is_finite() || frequency <= 0.0 || frequency > MAX_MOTION_FREQUENCY {
+                    return Err(format!(
+                        "效果 {id} 的 frequency {frequency} 越界（0 < f ≤ {MAX_MOTION_FREQUENCY}）"
+                    ));
+                }
+            }
+            match params.get("disableable") {
+                Some(serde_json::Value::Bool(true)) => {}
+                Some(_) => return Err(format!("效果 {id} 的 disableable 必须为 true")),
+                None => return Err(format!("效果 {id} 缺少 disableable: true")),
+            }
+        }
+        "glow" | "decoration" => {}
+        _ => unreachable!("原语闭集已在 validate_effect_entry 校验"),
+    }
+    Ok(())
+}
+
+/// 扫描并校验一组效果项：合法项原样进 `effects`，拒收项聚合成一条告警。
+/// 供 `extension_packages` 的 `accept_parts` 与 `scan_extensions` 共用。
+pub(crate) fn accept_effect_entries(
+    entries: &[serde_json::Value],
+) -> (Vec<serde_json::Value>, Vec<String>) {
+    let mut accepted = Vec::new();
+    let mut rejected = Vec::new();
+    for entry in entries {
+        match validate_effect_entry(entry) {
+            Ok(()) => accepted.push(entry.clone()),
+            Err(reason) => rejected.push(reason),
+        }
+    }
+    let warnings = if rejected.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "effects 贡献有 {} 项被拒（{}）",
+            rejected.len(),
+            rejected.join("；")
+        )]
+    };
+    (accepted, warnings)
 }
 
 /// frontmatter 值：标量或字符串列表。
@@ -732,6 +876,8 @@ pub fn scan_extensions_with_theme(
 
     let (contributions, package_warnings) =
         crate::extension_packages::enabled_contributions(config_dir);
+    let (effects, effect_warnings) = accept_effect_entries(&contributions.effects);
+    warnings.extend(effect_warnings);
     for snippet in contributions.snippets {
         if snippets.iter().any(|existing| existing.id == snippet.id) {
             continue;
@@ -751,6 +897,7 @@ pub fn scan_extensions_with_theme(
         snippets,
         templates,
         theme,
+        effects,
         warnings,
     }
 }
@@ -1172,6 +1319,16 @@ mod tests {
         contributes: serde_json::Value,
         permissions: &[&str],
     ) {
+        write_extension_package_with_kind(base, id, "config", contributes, permissions);
+    }
+
+    fn write_extension_package_with_kind(
+        base: &Path,
+        id: &str,
+        kind: &str,
+        contributes: serde_json::Value,
+        permissions: &[&str],
+    ) {
         write_file(
             base,
             &format!("extensions/{id}/manifest.json"),
@@ -1182,7 +1339,7 @@ mod tests {
                 "description": "d",
                 "source": "user",
                 "schemaVersion": 2,
-                "kind": "config",
+                "kind": kind,
                 "contributes": contributes,
                 "permissions": permissions,
             })
@@ -1685,6 +1842,180 @@ mod tests {
             config.active_theme_id.as_deref(),
             Some("theme-a"),
             "写 theme.toml 不得改 activeThemeId"
+        );
+    }
+
+    // ── 效果原语机检（content-pack-festival-themes 票2 / 设计 D1 effect 层）──
+
+    #[test]
+    fn effect_entry_accepts_glow_with_valid_color() {
+        let entry = serde_json::json!({
+            "id": "pkg-glow", "primitive": "glow", "params": {"color": "#c2410c"}
+        });
+        assert!(validate_effect_entry(&entry).is_ok());
+    }
+
+    #[test]
+    fn effect_entry_rejects_forbidden_css_fields() {
+        for field in ["css", "style", "selector", "html"] {
+            let entry = serde_json::json!({
+                "id": "pkg-glow", "primitive": "glow",
+                "params": {"color": "#c2410c"}, field: "body{color:red}"
+            });
+            let err = validate_effect_entry(&entry).expect_err(field);
+            assert!(err.contains(field), "got {err}");
+        }
+    }
+
+    #[test]
+    fn effect_entry_rejects_forbidden_value_prefixes() {
+        for bad in ["url(http://x)", "expression(alert(1))", "var(--x)"] {
+            let entry = serde_json::json!({
+                "id": "pkg-glow", "primitive": "glow", "params": {"color": bad}
+            });
+            assert!(validate_effect_entry(&entry).is_err(), "{bad} 应被拒收");
+        }
+    }
+
+    #[test]
+    fn effect_entry_rejects_unknown_primitive() {
+        let entry = serde_json::json!({
+            "id": "pkg-x", "primitive": "shader", "params": {}
+        });
+        let err = validate_effect_entry(&entry).expect_err("未知原语应被拒收");
+        assert!(err.contains("shader") && err.contains("闭集"), "got {err}");
+    }
+
+    #[test]
+    fn effect_entry_rejects_invalid_color_value() {
+        let entry = serde_json::json!({
+            "id": "pkg-glow", "primitive": "glow", "params": {"color": "not-a-color"}
+        });
+        assert!(validate_effect_entry(&entry).is_err());
+    }
+
+    #[test]
+    fn motion_entry_requires_disableable_true() {
+        let missing = serde_json::json!({
+            "id": "pkg-motion", "primitive": "motion", "params": {"frequency": 2.0}
+        });
+        let err = validate_effect_entry(&missing).expect_err("缺 disableable 应被拒收");
+        assert!(err.contains("disableable"), "got {err}");
+
+        let false_value = serde_json::json!({
+            "id": "pkg-motion", "primitive": "motion",
+            "params": {"frequency": 2.0, "disableable": false}
+        });
+        let err = validate_effect_entry(&false_value).expect_err("disableable=false 应被拒收");
+        assert!(err.contains("disableable"), "got {err}");
+    }
+
+    #[test]
+    fn motion_entry_rejects_frequency_over_host_cap() {
+        let over = serde_json::json!({
+            "id": "pkg-motion", "primitive": "motion",
+            "params": {"frequency": MAX_MOTION_FREQUENCY + 1.0, "disableable": true}
+        });
+        let err = validate_effect_entry(&over).expect_err("频率越界应被拒收");
+        assert!(
+            err.contains("frequency") && err.contains("越界"),
+            "got {err}"
+        );
+
+        let boundary = serde_json::json!({
+            "id": "pkg-motion", "primitive": "motion",
+            "params": {"frequency": MAX_MOTION_FREQUENCY, "disableable": true}
+        });
+        assert!(validate_effect_entry(&boundary).is_ok(), "上限值应放行");
+    }
+
+    #[test]
+    fn accept_effect_entries_rejects_bad_and_keeps_good_aggregating_one_warning() {
+        let entries = vec![
+            serde_json::json!({"id": "ok-glow", "primitive": "glow",
+                               "params": {"color": "#c2410c"}}),
+            serde_json::json!({"id": "bad-css", "primitive": "glow",
+                               "params": {}, "css": "body{color:red}"}),
+            serde_json::json!({"id": "bad-motion", "primitive": "motion",
+                               "params": {"frequency": 99.0, "disableable": true}}),
+        ];
+
+        let (accepted, warnings) = accept_effect_entries(&entries);
+
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0]["id"], serde_json::json!("ok-glow"));
+        assert_eq!(warnings.len(), 1, "拒收项聚合成一条：{warnings:?}");
+        assert!(
+            warnings[0].contains("2 项被拒") && warnings[0].contains("bad-css"),
+            "got {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn effect_package_effects_flow_into_snapshot_without_css_passthrough() {
+        let dir = temp_dir("effect_snapshot");
+        let base = dir.path();
+        write_extension_package_with_kind(
+            base,
+            "festival-glow",
+            "effect",
+            serde_json::json!({
+                "effects": [
+                    {"id": "ok-glow", "primitive": "glow", "params": {"color": "#c2410c"}},
+                    {"id": "bad-css", "primitive": "glow", "params": {},
+                     "css": "body{color:red}"}
+                ]
+            }),
+            &["effect:apply"],
+        );
+
+        let snapshot = scan_extensions(base);
+
+        assert_eq!(
+            snapshot.effects.len(),
+            1,
+            "合法项进 effects：{:?}",
+            snapshot.effects
+        );
+        assert_eq!(snapshot.effects[0]["id"], serde_json::json!("ok-glow"));
+        assert!(
+            !snapshot.effects.iter().any(|e| e.get("css").is_some()),
+            "不得透传任意 CSS"
+        );
+        assert_eq!(
+            snapshot.warnings.len(),
+            1,
+            "拒收聚合成一条：{:?}",
+            snapshot.warnings
+        );
+        assert!(
+            snapshot.warnings[0].contains("bad-css"),
+            "got {:?}",
+            snapshot.warnings
+        );
+    }
+
+    #[test]
+    fn effect_package_without_scope_is_skipped_with_warning() {
+        let dir = temp_dir("effect_no_scope");
+        let base = dir.path();
+        write_extension_package_with_kind(
+            base,
+            "festival-glow",
+            "effect",
+            serde_json::json!({
+                "effects": [{"id": "ok-glow", "primitive": "glow", "params": {"color": "#c2410c"}}]
+            }),
+            &[],
+        );
+
+        let snapshot = scan_extensions(base);
+
+        assert!(snapshot.effects.is_empty());
+        assert!(
+            snapshot.warnings.iter().any(|w| w.contains("effect:apply")),
+            "got {:?}",
+            snapshot.warnings
         );
     }
 }
