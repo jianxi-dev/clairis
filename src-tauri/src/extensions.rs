@@ -182,6 +182,126 @@ pub(crate) fn accept_effect_entries(
     (accepted, warnings)
 }
 
+// ── 素材层（content-pack-festival-themes 票3 / 设计 D1 asset 层）────────
+//
+// 素材包只承载**本地文件清单**，宿主按 `kind` 读取；无外链、无脚本。
+// `kind` 是宿主闭集，扩展名按 kind 白名单；条目形状与体积门（条目数 / 单文件 /
+// 总尺寸）由 `extension_packages` 在安装期执行，越界整体拒绝。
+
+/// 素材 kind 闭集：`image` / `font` / `audio` / `texture`。
+pub(crate) const ASSET_KINDS: &[&str] = &["image", "font", "audio", "texture"];
+
+/// 各 kind 的扩展名白名单（小写比较；无扩展名一律拒收）。
+pub(crate) fn asset_extensions(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "image" => &[
+            "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico",
+        ],
+        "font" => &["ttf", "otf", "woff", "woff2"],
+        "audio" => &["mp3", "wav", "ogg", "flac", "m4a", "aac"],
+        "texture" => &["png", "jpg", "jpeg", "webp", "ktx2"],
+        _ => &[],
+    }
+}
+
+/// 素材项拒收字段：出现任一即整项拒收（防外链 / 脚本透传）。
+const FORBIDDEN_ASSET_FIELDS: &[&str] = &["url", "http", "//"];
+
+/// 素材项禁入扩展名：脚本 / 标记语言一律拒收（与白名单无关的第二道门）。
+const FORBIDDEN_ASSET_EXTENSIONS: &[&str] = &["js", "mjs", "wasm", "html"];
+
+/// 单个素材项 `{id, path, kind}` 的形状与类型校验。
+///
+/// 返回 `Ok(())` 表示合法；`Err(reason)` 表示拒收原因（调用方聚合成一条告警）。
+/// 规则：
+/// - 形状：必须是对象，含非空字符串 `id`（`[a-z0-9-]+`）、非空字符串 `path`、
+///   非空字符串 `kind`；
+/// - `kind` 属 `ASSET_KINDS` 闭集；
+/// - `url` / `http` / `//` 任一字段出现即拒收；
+/// - `path` 的扩展名按 `kind` 白名单校验，且 `.js` / `.mjs` / `.wasm` / `.html`
+///   一律拒收（无扩展名同样拒收）。
+pub(crate) fn validate_asset_entry(entry: &serde_json::Value) -> Result<(), String> {
+    let obj = entry
+        .as_object()
+        .ok_or_else(|| "素材项必须是对象".to_string())?;
+
+    let id = obj
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|s| is_valid_id(s))
+        .ok_or_else(|| "缺少合法 id（应为 [a-z0-9-]+）".to_string())?;
+
+    for field in FORBIDDEN_ASSET_FIELDS {
+        if obj.contains_key(*field) {
+            return Err(format!("素材 {id} 含禁入字段 {field}（不接受外链）"));
+        }
+    }
+
+    let path = obj
+        .get("path")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| format!("素材 {id} 缺少非空 path"))?;
+
+    let kind = obj
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("素材 {id} 缺少 kind"))?;
+    if !ASSET_KINDS.contains(&kind) {
+        return Err(format!(
+            "素材 {id} 的 kind {kind:?} 不属于闭集 {:?}",
+            ASSET_KINDS
+        ));
+    }
+
+    let extension = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    let Some(extension) = extension else {
+        return Err(format!("素材 {id} 的 path {path:?} 无扩展名"));
+    };
+    if FORBIDDEN_ASSET_EXTENSIONS.contains(&extension.as_str()) {
+        return Err(format!(
+            "素材 {id} 的扩展名 .{extension} 属于禁入脚本 / 标记语言"
+        ));
+    }
+    if !asset_extensions(kind).contains(&extension.as_str()) {
+        return Err(format!(
+            "素材 {id} 的扩展名 .{extension} 不在 kind {kind} 的白名单 {:?} 内",
+            asset_extensions(kind)
+        ));
+    }
+
+    Ok(())
+}
+
+/// 扫描并校验一组素材项：合法项原样返回，拒收项聚合成一条告警。
+/// 供 `extension_packages` 的安装门与 `accept_parts` 共用。
+pub(crate) fn accept_asset_entries(
+    entries: &[serde_json::Value],
+) -> (Vec<serde_json::Value>, Vec<String>) {
+    let mut accepted = Vec::new();
+    let mut rejected = Vec::new();
+    for entry in entries {
+        match validate_asset_entry(entry) {
+            Ok(()) => accepted.push(entry.clone()),
+            Err(reason) => rejected.push(reason),
+        }
+    }
+    let warnings = if rejected.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "assets 贡献有 {} 项被拒（{}）",
+            rejected.len(),
+            rejected.join("；")
+        )]
+    };
+    (accepted, warnings)
+}
+
 /// frontmatter 值：标量或字符串列表。
 enum FrontValue {
     Scalar(String),
