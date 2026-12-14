@@ -5,7 +5,7 @@
 > 触及文件类型图标 / 类型色，数据面落点见 design.md「## 数据面」；票级第 8 字段按落点声明。
 
 ## 1. xlsx 检测 + 受限解包 + 受控表格节点
-- [ ] 1 xlsx 检测 + 受限解包 + 受控表格节点
+- [x] 1 xlsx 检测 + 受限解包 + 受控表格节点
 
   - 1.1 xlsx 检测 + 受限解包：新增 `src-tauri/src/xlsx_viewer.rs`，实现 `detect_xlsx(path)`——扩展名 `.xlsx`（大小写不敏感）+ ZIP magic（`PK\x03\x04` / `PK\x05\x06`）+ 含 `xl/workbook.xml` 条目，三条件全中才判 xlsx；复用 `docx_viewer.rs` 的 `is_safe_entry_name` 路径安全与 `MAX_ZIP_ENTRIES` / `MAX_ZIP_FILE_BYTES` / `MAX_ZIP_TOTAL_BYTES` 三条配额，只按名读取 `xl/workbook.xml` / `xl/_rels/workbook.xml.rels` / `xl/sharedStrings.xml` / `xl/worksheets/sheetN.xml`。
   - 模块：`src-tauri/src/xlsx_viewer.rs`
@@ -23,7 +23,7 @@
   - **数据面**: 校验
 
 ## 2. xlsx 只读 viewer
-- [ ] 2 xlsx 只读 viewer
+- [x] 2 xlsx 只读 viewer
 
   - 2.1 只读 view 模式接线：`src/types/index.ts` 的 `FileKind` 增加 `xlsx`；`src/stores/index.ts` 的 `detectFileKind` 按扩展名归类 xlsx，`isMediaKind` 口径把 xlsx 视为只读预览类（禁止切编辑 / 源码、禁止保存 / 自动保存回写）；`src/components/Content/PreviewView.tsx` 增加 xlsx 只读分支；`src-tauri/src/lib.rs` 注册 `read_xlsx_document` 命令。
   - 模块：`src/types/index.ts`、`src/stores/index.ts`、`src/components/Content/PreviewView.tsx`、`src-tauri/src/lib.rs`
@@ -36,7 +36,7 @@
   - **数据面**: 消费
 
 ## 3. pptx 检测 + 受限解包 + 受控幻灯片节点
-- [ ] 3 pptx 检测 + 受限解包 + 受控幻灯片节点
+- [x] 3 pptx 检测 + 受限解包 + 受控幻灯片节点
 
   - 3.1 pptx 检测 + 受限解包：新增 `src-tauri/src/pptx_viewer.rs`，实现 `detect_pptx(path)`——扩展名 `.pptx`（大小写不敏感）+ ZIP magic（`PK\x03\x04` / `PK\x05\x06`）+ 含 `ppt/presentation.xml` 条目，三条件全中才判 pptx；复用 `docx_viewer.rs` 的路径安全与三条配额，只按名读取 `ppt/presentation.xml` / `ppt/_rels/presentation.xml.rels` / `ppt/slides/slideN.xml`。
   - 模块：`src-tauri/src/pptx_viewer.rs`
@@ -54,7 +54,7 @@
   - **数据面**: 校验
 
 ## 4. pptx 只读 viewer + 打开入口 + e2e
-- [ ] 4 pptx 只读 viewer + 打开入口 + e2e
+- [x] 4 pptx 只读 viewer + 打开入口 + e2e
 
   - 4.1 只读 view 模式接线：`src/types/index.ts` 的 `FileKind` 增加 `pptx`；`src/stores/index.ts` 的 `detectFileKind` 按扩展名归类 pptx，`isMediaKind` 口径把 pptx 视为只读预览类（禁止切编辑 / 源码、禁止保存 / 自动保存回写）；`src/components/Content/PreviewView.tsx` 增加 pptx 只读分支；`src-tauri/src/lib.rs` 注册 `read_pptx_document` 命令；`src/lib/fileType.ts` / `src/ui/icons.ts` / `src-tauri/src/resources/icons.default.json` 登记 pptx 图标与类型色（DS-6 两源逐键一致）。
   - 模块：`src/types/index.ts`、`src/stores/index.ts`、`src/components/Content/PreviewView.tsx`、`src-tauri/src/lib.rs`、`src/lib/fileType.ts`、`src/ui/icons.ts`、`src-tauri/src/resources/icons.default.json`
