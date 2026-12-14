@@ -1,8 +1,12 @@
 {
   "identifier": "default",
   "description": "Capability for all windows",
-  "windows": ["main", "overlay"],
+  "windows": [
+    "main",
+    "overlay"
+  ],
   "permissions": [
+    "app-commands",
     "core:default",
     "dialog:default",
     "dialog:allow-open",
