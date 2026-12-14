@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "entries": [
+    { "lunarMonth": 1, "lunarDay": 1, "solarMonth": 2, "solarDay": 10 },
+    { "lunarMonth": 1, "lunarDay": 15, "solarMonth": 2, "solarDay": 24 },
+    { "lunarMonth": 5, "lunarDay": 5, "solarMonth": 6, "solarDay": 31 },
+    { "lunarMonth": 8, "lunarDay": 15, "solarMonth": 9, "solarDay": 25 }
+  ]
+}

@@ -1043,6 +1043,9 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const [themePackages, setThemePackages] = useState<ExtensionPackage[]>([]);
   const [activeThemeId, setActiveThemeId] = useState<string | null>(null);
   const [themeNotice, setThemeNotice] = useState("");
+  const [festivalThemeEnabled, setFestivalThemeEnabled] = useState(true);
+  const [festivalManualThemeId, setFestivalManualThemeId] =
+    useState<string>("");
   const [competitorPreview, setCompetitorPreview] =
     useState<CompetitorThemePreview | null>(null);
   const competitorSourceRef = useRef<string | null>(null);
@@ -1165,6 +1168,19 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       })
       .catch(() => {
         /* 读取失败保留 null（内置基底） */
+      });
+    invoke<{
+      festivalThemeEnabled?: boolean | null;
+      festivalManualThemeId?: string | null;
+    }>("load_config")
+      .then((raw) => {
+        if (cancelled) return;
+        setFestivalThemeEnabled(raw?.festivalThemeEnabled !== false);
+        const manual = raw?.festivalManualThemeId;
+        setFestivalManualThemeId(typeof manual === "string" ? manual : "");
+      })
+      .catch(() => {
+        /* 读取失败保留缺省 */
       });
     return () => {
       cancelled = true;
@@ -1904,6 +1920,18 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     }
   };
 
+  const toggleFestivalTheme = (next: boolean) => {
+    setFestivalThemeEnabled(next);
+    setConfig({ festivalThemeEnabled: next });
+    void saveAppConfig();
+  };
+
+  const setFestivalManual = (id: string) => {
+    setFestivalManualThemeId(id);
+    setConfig({ festivalManualThemeId: id === "" ? null : id });
+    void saveAppConfig();
+  };
+
   const importThemeFrom = async (kind: "folder" | "zip") => {
     if (!tauriEnv) return;
     try {
@@ -2326,6 +2354,49 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                     {themeNotice}
                   </p>
                 )}
+                <div
+                  className="mt-4 border-t border-[var(--app-border)] pt-4"
+                  data-testid="settings-festival-theme"
+                >
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input
+                      type="checkbox"
+                      data-testid="festival-theme-enabled"
+                      checked={festivalThemeEnabled}
+                      onChange={(e) => toggleFestivalTheme(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="block text-sm text-[var(--app-text)]">
+                        节日自动切换主题
+                      </span>
+                      <span className="block text-xs text-[var(--app-text-3)]">
+                        开启后，节日当天自动切换到对应主题包
+                      </span>
+                    </span>
+                  </label>
+                  <label className="mt-3 block">
+                    <span className="mb-1 block text-sm text-[var(--app-text)]">
+                      手动覆盖主题
+                    </span>
+                    <select
+                      data-testid="festival-manual-theme"
+                      value={festivalManualThemeId}
+                      onChange={(e) => setFestivalManual(e.target.value)}
+                      className="w-full rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1.5 text-sm text-[var(--app-text)]"
+                    >
+                      <option value="">不覆盖（跟随节日 / 当前主题）</option>
+                      {themePackages.map((pkg) => (
+                        <option key={pkg.id} value={pkg.id}>
+                          {pkg.name}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="mt-1 block text-xs text-[var(--app-text-3)]">
+                      手动覆盖优先于节日自动与当前主题
+                    </span>
+                  </label>
+                </div>
               </section>
 
               <section>

@@ -176,6 +176,10 @@ export interface AppConfig {
   outlineMaxH?: number | null;
   /** 搜索浮窗宽度（editor-surface-batch28 / C.1，px，280–900）；缺省回落 300 */
   searchFloatW?: number | null;
+  /** 节日主题自动切换开关（content-pack-festival-themes / D4）；缺省 = 开 */
+  festivalThemeEnabled?: boolean | null;
+  /** 节日主题手动覆盖（D4）；缺省 = 无覆盖，优先于节日自动与当前主题 */
+  festivalManualThemeId?: string | null;
 }
 
 export type Theme = "system" | "light" | "dark" | "warm";

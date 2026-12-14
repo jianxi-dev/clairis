@@ -168,6 +168,15 @@ pub struct AppConfig {
     /// 不在此报错（`validate_config` 只挡空白串）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_theme_id: Option<String>,
+    /// 节日主题自动切换开关（content-pack-festival-themes / D4）：缺省 `None` = 开
+    /// （向后兼容）。`Some(false)` = 关闭，节日自动停用，以 `activeThemeId` 为准。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub festival_theme_enabled: Option<bool>,
+    /// 节日主题手动覆盖（D4）：缺省 `None` = 无覆盖。非空时优先于节日自动与
+    /// `activeThemeId`（用户显式钉住主题）。未知 id 由主题合成层回落 + 告警，
+    /// 不在此报错（与 `activeThemeId` 同构）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub festival_manual_theme_id: Option<String>,
 }
 
 fn default_active_profile_id() -> Option<String> {
@@ -370,6 +379,8 @@ impl Default for AppConfig {
             search_float_w: None,
             active_profile_id: default_active_profile_id(),
             active_theme_id: None,
+            festival_theme_enabled: None,
+            festival_manual_theme_id: None,
             sidebar_left_visible: Some(true),
             sidebar_right_visible: Some(false),
             sidebar_left_width: Some(220.0),
@@ -1039,6 +1050,14 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
             });
         }
     }
+    if let Some(id) = &config.festival_manual_theme_id {
+        if id.trim().is_empty() {
+            return Err(AppError::Validation {
+                context: "festivalManualThemeId".into(),
+                message: "不能为空白".into(),
+            });
+        }
+    }
     if let Some(items) = &config.html_toolbar_items {
         if items.is_empty() || items.len() > HTML_TOOLBAR_ALLOWED_IDS.len() {
             return Err(AppError::Validation {
@@ -1497,7 +1516,9 @@ fn nested_defaults() -> Value {
         "outlineMaxH": null,
         "searchFloatW": null,
         "activeProfileId": null,
-        "activeThemeId": null
+        "activeThemeId": null,
+        "festivalThemeEnabled": null,
+        "festivalManualThemeId": null
     })
 }
 
@@ -3798,5 +3819,60 @@ mod tests {
                 .is_none(),
             "keyring 退回了 mock 内存存储：请在 src-tauri/Cargo.toml 为目标平台启用凭据库 feature"
         );
+    }
+
+    #[test]
+    fn festival_theme_fields_default_none_and_patchable() {
+        let dir = temp_base("festival_config");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        let config = load_config_at(base).unwrap();
+        assert_eq!(config.festival_theme_enabled, None, "缺省 = 开（向后兼容）");
+        assert_eq!(config.festival_manual_theme_id, None);
+
+        let patched = apply_patch_at(
+            base,
+            &serde_json::json!({"festivalThemeEnabled": false, "festivalManualThemeId": "theme-a"}),
+        )
+        .expect("合法键应被补丁边界接受");
+        assert_eq!(patched.festival_theme_enabled, Some(false));
+        assert_eq!(patched.festival_manual_theme_id.as_deref(), Some("theme-a"));
+
+        let user: Value = serde_json::from_str(&read_user(base)).unwrap();
+        assert_eq!(user["festivalThemeEnabled"], serde_json::json!(false));
+        assert_eq!(user["festivalManualThemeId"], serde_json::json!("theme-a"));
+
+        let after = read_user(base);
+        let err =
+            apply_patch_at(base, &serde_json::json!({"festivalManualThemeId": "   "})).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert_eq!(read_user(base), after, "非法值不得落盘");
+    }
+
+    #[test]
+    fn festival_theme_fields_restore_snapshot_rolls_back() {
+        let dir = temp_base("festival_restore");
+        let base = dir.path();
+        write_user(base, r#"{"theme":"light"}"#);
+
+        apply_patch_at(base, &serde_json::json!({"festivalThemeEnabled": true})).unwrap();
+
+        apply_patch_at(
+            base,
+            &serde_json::json!({"festivalThemeEnabled": false, "festivalManualThemeId": "theme-b"}),
+        )
+        .unwrap();
+        assert_eq!(
+            load_config_at(base).unwrap().festival_theme_enabled,
+            Some(false)
+        );
+
+        // 最新快照保存的是第二次写入前的状态（festivalThemeEnabled=true、无手动覆盖）。
+        let snapshots = list_snapshots(base).unwrap();
+        let before = snapshots.last().unwrap().clone();
+        let restored = restore_snapshot(base, &before).unwrap();
+        assert_eq!(restored.festival_theme_enabled, Some(true));
+        assert_eq!(restored.festival_manual_theme_id, None);
     }
 }

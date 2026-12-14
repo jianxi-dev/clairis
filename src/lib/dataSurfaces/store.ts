@@ -16,12 +16,14 @@ import type {
   ReaderPresetSpec,
   CareScaleSpec,
   PaneModeSpec,
+  FestivalRuleSpec,
 } from "./loader";
 import { useSyncExternalStore } from "react";
 import { log } from "../../utils/log";
 import {
   normalizeSurface,
   toCapsuleItem,
+  toFestivalRule,
   toIconSpec,
   toMenuItem,
   toNewDocSpec,
@@ -36,6 +38,7 @@ export type {
   CareScaleSpec,
   PaneModeSpec,
   UnderlineStyleSpec,
+  FestivalRuleSpec,
 } from "./loader";
 
 /** 面 id → 最近一次归一化结果。 */
@@ -188,6 +191,17 @@ export function getCapsuleItems(): CapsuleItemSpec[] {
 /** 取下划线预设面有效项（保持面数据的数组顺序）。未加载过返回空数组。 */
 export function getUnderlineStyles(): UnderlineStyleSpec[] {
   return getSurfaceItems<UnderlineStyleSpec>("underline-styles");
+}
+
+/** 取节日历法规则面有效项（保持面数据的数组顺序）。未加载过返回空数组。 */
+export function getFestivalRules(): FestivalRuleSpec[] {
+  const items = surfaces.get("festival-calendar")?.items ?? [];
+  const out: FestivalRuleSpec[] = [];
+  for (const entry of items) {
+    const item = toFestivalRule(entry);
+    if (item !== null) out.push(item);
+  }
+  return out;
 }
 
 /**

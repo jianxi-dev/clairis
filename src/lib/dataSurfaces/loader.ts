@@ -104,6 +104,7 @@ export const SUPPORTED_SURFACES = [
   "keybindings",
   "new-doc",
   "underline-styles",
+  "festival-calendar",
 ] as const;
 
 /** 菜单六处消费端分组（与 Rust `MENU_GROUPS` 对账）。 */
@@ -152,6 +153,73 @@ const UNDERLINE_STYLES = [
   "sketch-pencil",
   "sketch-marker",
 ] as const;
+
+/** 节日历法闭集（与 Rust `FESTIVAL_CALENDARS` 对账）。 */
+const FESTIVAL_CALENDARS = ["solar", "lunar"] as const;
+
+/** 节日活动闭集（与 Rust `FESTIVAL_ACTIVITIES` 对账）。 */
+const FESTIVAL_ACTIVITIES = ["lantern", "couplet", "riddle"] as const;
+
+/** 节日规则项（设计 D3 / D5）：`themeId` 指向已安装主题包，`activity` 缺省无活动。 */
+export interface FestivalRuleSpec {
+  id: string;
+  label: string;
+  calendar: string;
+  month: number;
+  day: number;
+  themeId: string;
+  activity?: string;
+}
+
+/** 宽松解析单个节日规则；缺字段、类型错、未知 calendar / activity 返回 null。 */
+export function toFestivalRule(raw: unknown): FestivalRuleSpec | null {
+  if (!isRecord(raw)) return null;
+  const { id, label, calendar, month, day, themeId } = raw;
+  if (typeof id !== "string" || id === "") return null;
+  if (typeof label !== "string" || label === "") return null;
+  if (
+    typeof calendar !== "string" ||
+    !(FESTIVAL_CALENDARS as readonly string[]).includes(calendar)
+  ) {
+    return null;
+  }
+  if (
+    typeof month !== "number" ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12
+  ) {
+    return null;
+  }
+  if (
+    typeof day !== "number" ||
+    !Number.isInteger(day) ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null;
+  }
+  if (typeof themeId !== "string" || themeId === "") return null;
+  const activity =
+    typeof raw.activity === "string" && raw.activity !== ""
+      ? raw.activity
+      : undefined;
+  if (
+    activity !== undefined &&
+    !(FESTIVAL_ACTIVITIES as readonly string[]).includes(activity)
+  ) {
+    return null;
+  }
+  return {
+    id,
+    label,
+    calendar,
+    month,
+    day,
+    themeId,
+    ...(activity !== undefined ? { activity } : {}),
+  };
+}
 
 /** 下划线预设项（DS-19 / D5）：`style` 取受控线型值域，`color` 为 `#hex` 或空串。 */
 export interface UnderlineStyleSpec {
@@ -515,6 +583,14 @@ function parseItems(id: string, rawItems: unknown[]): unknown[] {
     const out: UnderlineStyleSpec[] = [];
     for (const entry of rawItems) {
       const item = toUnderlineStyle(entry);
+      if (item !== null) out.push(item);
+    }
+    return out;
+  }
+  if (id === "festival-calendar") {
+    const out: FestivalRuleSpec[] = [];
+    for (const entry of rawItems) {
+      const item = toFestivalRule(entry);
       if (item !== null) out.push(item);
     }
     return out;
