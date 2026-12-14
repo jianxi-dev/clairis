@@ -147,6 +147,89 @@ function withUnderlineClass(openTag: string): string {
   return openTag.replace(/^<u\b/, `<u class="cm-underline-${style}"`);
 }
 
+/** 单元格文本最外层 `<u>` 的精确形状（class 在前、仅受控 style，或全无属性）。 */
+const CELL_U_RE =
+  /^<u((?:\s+class="[^"]*")?(?:\s+style="[^"]*")?)>([\s\S]*)<\/u>$/;
+
+/** 选区单元格下划线的当前态（面板选中态用）。 */
+export interface CellUnderlineState {
+  style?: string;
+  color?: string;
+}
+
+/**
+ * 读单元格**内层文本**最外层 `<u>` 的线型 / 线色。
+ *
+ * 只认最外层 `<u>`：选区胶囊对整格文本操作，内层嵌套 `<u>` 由显示 / 序列化
+ * 两侧折叠，这里读到的即用户看到的那条线。无 `<u>` 返回空对象。
+ */
+export function readCellUnderlineStyle(inner: string): CellUnderlineState {
+  const match = CELL_U_RE.exec(inner);
+  if (!match) return {};
+  const styleAttr = match[1] ?? "";
+  return {
+    style: /text-decoration-style:\s*([\w-]+)/.exec(styleAttr)?.[1],
+    color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(styleAttr)?.[1],
+  };
+}
+
+/**
+ * 对单元格**内层文本**应用下划线线型 / 线色（选区胶囊写回用）。
+ *
+ * - `restore`：剥掉最外层 `<u>` 壳，保留内部文本（含内层标记）。
+ * - 已有 `<u>`：按 `U_STYLE_PART_RE` 过滤既有属性后整体重写 style，线型 / 线色
+ *   各自只留一条；`color` 同时写 `--u-color`（自绘线型取色，#2461）。
+ * - 无 `<u>`：整段包一层 `<u>`（不制造嵌套），补 `cm-underline-*` 类。
+ *
+ * 返回的仍是**内层文本**——背景 span 由调用方（`parseCellBackground`）包回。
+ */
+export function applyCellUnderlineStyle(
+  inner: string,
+  patch: { style?: string; color?: string } | "restore",
+): string {
+  const match = CELL_U_RE.exec(inner);
+  if (patch === "restore") {
+    return match ? match[2] : inner;
+  }
+  if (match) {
+    const parts = (match[1] ?? "")
+      .replace(/^\s*style="/, "")
+      .replace(/"$/, "")
+      .split(";")
+      .map((part) => part.trim())
+      .filter((part) => U_STYLE_PART_RE.test(part));
+    if (patch.style) {
+      const kept = parts.filter(
+        (part) => !part.startsWith("text-decoration-style:"),
+      );
+      kept.push(`text-decoration-style:${patch.style}`);
+      parts.length = 0;
+      parts.push(...kept);
+    }
+    if (patch.color) {
+      const kept = parts.filter(
+        (part) => !part.startsWith("text-decoration-color:"),
+      );
+      kept.push(`text-decoration-color:${patch.color}`);
+      kept.push(`--u-color:${patch.color}`);
+      parts.length = 0;
+      parts.push(...kept);
+    }
+    const body = match[2];
+    if (parts.length === 0) return body;
+    return `<u style="${parts.join(";")}">${body}</u>`;
+  }
+  const parts: string[] = [];
+  if (patch.style) parts.push(`text-decoration-style:${patch.style}`);
+  if (patch.color) {
+    parts.push(`text-decoration-color:${patch.color}`);
+    parts.push(`--u-color:${patch.color}`);
+  }
+  if (parts.length === 0) return inner;
+  const openTag = withUnderlineClass(`<u style="${parts.join(";")}">`);
+  return `${openTag}${inner}</u>`;
+}
+
 /**
  * 合并两层 `<u>` 的属性：外层优先（同名属性保留外层值），内层独有属性补入。
  * `class` 去重拼接，`style` 按 `属性名` 去重（外层胜出）。

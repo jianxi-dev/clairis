@@ -45,9 +45,11 @@ import {
 } from "../orchestration/capsule-toolbar";
 import { stripInlineMarks } from "../orchestration/toolbar-shared";
 import {
+  applyCellUnderlineStyle,
   cellDomToMarkdown,
   parseCellBackground,
   parseCellColor,
+  readCellUnderlineStyle,
   renderCellText,
   sanitizeCellText,
   stripCellBackground,
@@ -2940,6 +2942,49 @@ export class TableWidget extends WidgetType {
   }
 
   /**
+   * 对选区单元格应用下划线线型 / 线色（选区胶囊面板写回）。
+   *
+   * 与 `applyInlineMark` 的 toggle 语义不同：面板的 patch 是**设定**而非切换——
+   * 逐格把内层文本交给 `applyCellUnderlineStyle`（已有 `<u>` 改 style，无则整段
+   * 包一层），背景 span 保留在外。`restore` 剥掉最外层 `<u>` 壳。
+   */
+  private applyCellUnderlineToSelection(
+    view: EditorView,
+    patch: { style?: string; color?: string } | "restore",
+  ): void {
+    const selection = getCellSelection(view);
+    if (!selection) return;
+    const block = this.currentBlock(view);
+    if (!block) return;
+    const rect = cellRect(selection);
+    const apply = (text: string): string => {
+      const background = parseCellBackground(text);
+      const inner = background ? background.inner : text;
+      const next = applyCellUnderlineStyle(inner, patch);
+      return background
+        ? `<span class="${background.colorClass}">${next}</span>`
+        : next;
+    };
+    const header = [...block.header];
+    const rows = block.rows.map((row) => [...row]);
+    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+        if (r === -1) header[c] = apply(header[c] ?? "");
+        else if (rows[r]) rows[r][c] = apply(rows[r][c] ?? "");
+      }
+    }
+    this.applyTableRewrite(
+      view,
+      block,
+      header,
+      rows,
+      rect,
+      block.widths,
+      block.aligns,
+    );
+  }
+
+  /**
    * 给选区单元格的整段文本包链接 `[text](url)`（#2146）。
    *
    * 已整体是 `[…](…)` 时剥壳还原纯文本（再点一次 = 取消链接）；否则把内层文本
@@ -4574,19 +4619,21 @@ export class TableWidget extends WidgetType {
       },
       {
         run: (patch) => {
-          if (patch === "restore") {
-            this.applyInlineMark(view, { open: "<u>", close: "</u>" });
-            return;
-          }
-          const style = patch.style ?? "solid";
-          const color = patch.color ?? "";
-          const colorParts = color
-            ? `text-decoration-color:${color};--u-color:${color};`
-            : "";
-          const open = `<u style="${colorParts}text-decoration-style:${style}">`;
-          this.applyInlineMark(view, { open, close: "</u>" });
+          this.applyCellUnderlineToSelection(view, patch);
         },
-        current: () => ({}),
+        current: () => {
+          const block = this.currentBlock(view);
+          if (!block) return {};
+          for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
+            for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
+              const raw =
+                r === -1 ? (block.header[c] ?? "") : (block.rows[r]?.[c] ?? "");
+              const state = readCellUnderlineStyle(stripCellBackground(raw));
+              if (state.style || state.color) return state;
+            }
+          }
+          return {};
+        },
       },
     );
     cellSelectionCapsule = handle;
