@@ -20,7 +20,7 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
 use tracing::{info, warn};
 
-use crate::config::{config_base, ExtensionState};
+use crate::config::{config_base, AppConfig, ExtensionState};
 use crate::errors::AppError;
 
 const MANIFEST_FILE: &str = "manifest.json";
@@ -3381,6 +3381,52 @@ pub async fn list_extension_packages(app: AppHandle) -> Result<Vec<ExtensionPack
         })?
 }
 
+/// 切换激活主题包（theme-activation-model §4.2 / 设计 D6）：写 `activeThemeId`
+/// → 复用 `save_config_at`（`validate_config` + `snapshot_user` + 原子写）。
+/// `None` / 空串 = 切回内置基底（`activeThemeId = None`）。未知 id 不报错——按
+/// task2 语义由主题合成层回落内置基底 + 告警（`active_theme_tokens_at`），
+/// 此处只落盘选择，不阻塞切换。返回切换后的有效配置。
+pub fn set_active_theme_at(base: &Path, id: Option<&str>) -> Result<AppConfig, AppError> {
+    let next = match id {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                if !is_valid_id(trimmed) {
+                    return Err(validation(
+                        "activeThemeId",
+                        format!("非法的主题包 id：{trimmed}"),
+                    ));
+                }
+                Some(trimmed.to_string())
+            }
+        }
+        None => None,
+    };
+    let mut config = crate::config::load_config_at(base)?;
+    config.active_theme_id = next;
+    crate::config::save_config_at(base, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub async fn set_active_theme(app: AppHandle, id: Option<String>) -> Result<AppConfig, AppError> {
+    let base = config_base(&app);
+    let config =
+        tauri::async_runtime::spawn_blocking(move || set_active_theme_at(&base, id.as_deref()))
+            .await
+            .map_err(|e| AppError::Io {
+                context: "set active theme task join".into(),
+                source: std::io::Error::other(e.to_string()),
+            })??;
+    // 主题 token 走 `list_extensions`（extensions-changed → 前端重载 bundle），
+    // 配置字段本身走 config-changed（前端重载配置）。两者都发，热应用无重启。
+    let _ = app.emit("config-changed", ());
+    let _ = app.emit("extensions-changed", ());
+    Ok(config)
+}
+
 #[tauri::command]
 pub async fn skill_injection_summary(
     app: AppHandle,
@@ -3703,6 +3749,35 @@ mod tests {
             .prefix(&format!("biaoyue_extpkg_{tag}_"))
             .tempdir()
             .expect("create temp dir")
+    }
+
+    fn write_user(base: &Path, json: &str) {
+        let path = crate::config::user_path(base);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json).unwrap();
+    }
+
+    fn write_theme_package(base: &Path, id: &str, name: &str) -> PathBuf {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": name,
+            "version": "1.0.0",
+            "description": format!("{name} 的描述"),
+            "source": "user",
+            "kind": "theme",
+            "contributes": { "theme": { "--app-bg": "#101010", "--app-text": "#f0f0f0" } },
+            "permissions": ["theme:write"],
+        });
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(SKILL_FILE), format!("# {name}\n\n正文\n")).unwrap();
+        std::fs::write(dir.join(VERIFIED_SOURCE_MARKER), "user").unwrap();
+        dir
     }
 
     fn write_package(base: &Path, id: &str, source: &str, name: &str) -> PathBuf {
@@ -7232,5 +7307,72 @@ mod tests {
             .unwrap();
         let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
         assert_eq!(value["profiles"][0]["id"], "work", "{manifest}");
+    }
+
+    // ── set_active_theme（theme-pack-batch T5）─────────────────────
+
+    #[test]
+    fn set_active_theme_writes_active_theme_id_and_returns_config() {
+        let dir = temp_base("set_active_theme");
+        let base = dir.path().to_path_buf();
+        write_user(&base, r#"{"theme":"light"}"#);
+        write_theme_package(&base, "user-theme", "用户主题");
+
+        let config = set_active_theme_at(&base, Some("user-theme")).unwrap();
+        assert_eq!(config.active_theme_id.as_deref(), Some("user-theme"));
+
+        let user_raw = std::fs::read_to_string(crate::config::user_path(&base)).unwrap();
+        let user: serde_json::Value = serde_json::from_str(&user_raw).unwrap();
+        assert_eq!(user["activeThemeId"], serde_json::json!("user-theme"));
+
+        let reloaded = crate::config::load_config_at(&base).unwrap();
+        assert_eq!(reloaded.active_theme_id.as_deref(), Some("user-theme"));
+    }
+
+    #[test]
+    fn set_active_theme_none_clears_to_builtin_base() {
+        let dir = temp_base("set_active_theme_none");
+        let base = dir.path().to_path_buf();
+        write_user(&base, r#"{"activeThemeId":"user-theme"}"#);
+
+        let config = set_active_theme_at(&base, None).unwrap();
+        assert_eq!(config.active_theme_id, None);
+
+        let user_raw = std::fs::read_to_string(crate::config::user_path(&base)).unwrap();
+        let user: serde_json::Value = serde_json::from_str(&user_raw).unwrap();
+        assert!(user.get("activeThemeId").is_none(), "{user_raw}");
+    }
+
+    #[test]
+    fn set_active_theme_blank_string_clears_to_builtin_base() {
+        let dir = temp_base("set_active_theme_blank");
+        let base = dir.path().to_path_buf();
+        write_user(&base, r#"{"activeThemeId":"user-theme"}"#);
+
+        let config = set_active_theme_at(&base, Some("   ")).unwrap();
+        assert_eq!(config.active_theme_id, None);
+    }
+
+    #[test]
+    fn set_active_theme_unknown_id_is_accepted_and_persisted() {
+        let dir = temp_base("set_active_theme_unknown");
+        let base = dir.path().to_path_buf();
+        write_user(&base, r#"{"theme":"light"}"#);
+
+        let config = set_active_theme_at(&base, Some("missing-theme")).unwrap();
+        assert_eq!(config.active_theme_id.as_deref(), Some("missing-theme"));
+    }
+
+    #[test]
+    fn set_active_theme_rejects_illegal_id_and_keeps_previous() {
+        let dir = temp_base("set_active_theme_illegal");
+        let base = dir.path().to_path_buf();
+        write_user(&base, r#"{"activeThemeId":"user-theme"}"#);
+
+        let err = set_active_theme_at(&base, Some("Bad_Id")).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+
+        let after = std::fs::read_to_string(crate::config::user_path(&base)).unwrap();
+        assert_eq!(after, r#"{"activeThemeId":"user-theme"}"#, "非法值不得落盘");
     }
 }

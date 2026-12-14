@@ -686,4 +686,149 @@ describe("SettingsView", () => {
       editorViewFake.current = null;
     }
   });
+
+  it("外观区：主题包列表含 builtin 与已安装主题，点选调 set_active_theme 并派发三事件", async () => {
+    const events: string[] = [];
+    const handler = (e: Event) => events.push(e.type);
+    window.addEventListener("config-changed", handler);
+    window.addEventListener("surfaces-changed", handler);
+    window.addEventListener("extensions-changed", handler);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages") {
+        return [
+          DEMO_PACKAGE,
+          {
+            ...DEMO_PACKAGE,
+            id: "builtin-theme",
+            name: "内置主题",
+            kind: "theme",
+            verifiedSource: "builtin",
+          },
+          {
+            ...DEMO_PACKAGE,
+            id: "user-theme",
+            name: "用户主题",
+            kind: "theme",
+            verifiedSource: "user",
+          },
+          { ...DEMO_PACKAGE, id: "cfg-plain", name: "配置包", kind: "config" },
+        ];
+      }
+      if (cmd === "load_config") return { activeThemeId: null };
+      return null;
+    });
+
+    try {
+      render(<SettingsView onClose={() => {}} />);
+
+      const rows = await screen.findAllByTestId("theme-pack-row");
+      expect(rows.map((el) => el.getAttribute("data-theme-id"))).toEqual([
+        "builtin-theme",
+        "user-theme",
+      ]);
+      await vi.waitFor(() => {
+        expect(rows[0].getAttribute("data-active")).toBe("true");
+      });
+      expect(rows[0].textContent).toContain("内置主题");
+      expect(
+        rows[0].querySelector('[data-testid="theme-pack-active-mark"]'),
+      ).toBeTruthy();
+
+      fireEvent.click(
+        rows[1].querySelector('[data-testid="theme-pack-select"]')!,
+      );
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("set_active_theme", {
+          id: "user-theme",
+        });
+      });
+      expect(events).toContain("config-changed");
+      expect(events).toContain("surfaces-changed");
+      expect(events).toContain("extensions-changed");
+      await vi.waitFor(() => {
+        expect(screen.getByTestId("theme-pack-notice").textContent).toContain(
+          "用户主题",
+        );
+      });
+    } finally {
+      window.removeEventListener("config-changed", handler);
+      window.removeEventListener("surfaces-changed", handler);
+      window.removeEventListener("extensions-changed", handler);
+    }
+  });
+
+  it("外观区：切回内置主题以 null 调用 set_active_theme", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages") {
+        return [
+          {
+            ...DEMO_PACKAGE,
+            id: "builtin-theme",
+            name: "内置主题",
+            kind: "theme",
+            verifiedSource: "builtin",
+          },
+          {
+            ...DEMO_PACKAGE,
+            id: "user-theme",
+            name: "用户主题",
+            kind: "theme",
+            verifiedSource: "user",
+          },
+        ];
+      }
+      if (cmd === "load_config") return { activeThemeId: "user-theme" };
+      return null;
+    });
+
+    render(<SettingsView onClose={() => {}} />);
+
+    const reset = await screen.findByTestId("theme-pack-reset-builtin");
+    fireEvent.click(reset);
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("set_active_theme", {
+        id: null,
+      });
+    });
+  });
+
+  it("外观区：从文件夹导入主题调 pick + import 并刷新列表", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages") {
+        return [
+          {
+            ...DEMO_PACKAGE,
+            id: "builtin-theme",
+            name: "内置主题",
+            kind: "theme",
+            verifiedSource: "builtin",
+          },
+        ];
+      }
+      if (cmd === "load_config") return { activeThemeId: null };
+      if (cmd === "pick_extension_source") return "/tmp/my-theme";
+      if (cmd === "import_extension_package") return { id: "my-theme" };
+      return null;
+    });
+
+    render(<SettingsView onClose={() => {}} />);
+
+    const btn = await screen.findByTestId("theme-pack-import-folder");
+    fireEvent.click(btn);
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("pick_extension_source", {
+        kind: "folder",
+      });
+    });
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("import_extension_package", {
+        path: "/tmp/my-theme",
+      });
+    });
+    await vi.waitFor(() => {
+      expect(screen.getByTestId("theme-pack-notice").textContent).toContain(
+        "已导入主题包",
+      );
+    });
+  });
 });
