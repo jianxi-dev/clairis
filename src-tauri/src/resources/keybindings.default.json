@@ -306,6 +306,19 @@
       "remappable": true
     },
     {
+      "id": "mode-presentation",
+      "keys": {
+        "global": "F5"
+      },
+      "command": "presentation",
+      "kind": "chord",
+      "family": "mode",
+      "label": "进入演示",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
       "id": "file-open",
       "keys": {
         "global": "⌘O"

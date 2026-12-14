@@ -3518,8 +3518,8 @@ mod tests {
     #[test]
     fn menus_内嵌默认_七组齐全且项数与现值一致() {
         let items = embedded_defaults_json(menus_spec());
-        // 6 + 1 + 6 + 12 + 4 + 4 + 6 = 39（回归红线：默认集合项数契约）
-        assert_eq!(items.len(), 39);
+        // 7 + 1 + 6 + 12 + 4 + 4 + 6 = 40（回归红线：默认集合项数契约）
+        assert_eq!(items.len(), 40);
         let mut groups: Vec<&str> = items
             .iter()
             .filter_map(|i| i.get("group")?.as_str())
@@ -3541,20 +3541,28 @@ mod tests {
     }
 
     #[test]
-    fn menus_格头组_恰好6项且顺序文案图标与现值一致() {
+    fn menus_格头组_恰好7项且顺序文案图标与现值一致() {
         let items = embedded_defaults_json(menus_spec());
         let pane: Vec<&Value> = items
             .iter()
             .filter(|i| i.get("group").and_then(|v| v.as_str()) == Some("pane-header"))
             .collect();
-        assert_eq!(pane.len(), 6);
+        assert_eq!(pane.len(), 7);
         let labels: Vec<&str> = pane
             .iter()
             .filter_map(|i| i.get("label")?.as_str())
             .collect();
         assert_eq!(
             labels,
-            vec!["新建文件", "分享", "右分", "下分", "源码模式", "定位"]
+            vec![
+                "新建文件",
+                "分享",
+                "右分",
+                "下分",
+                "源码模式",
+                "定位",
+                "演示"
+            ]
         );
         let icons: Vec<&str> = pane
             .iter()
@@ -3562,7 +3570,15 @@ mod tests {
             .collect();
         assert_eq!(
             icons,
-            vec!["file", "share", "splitRight", "splitDown", "code", "locate"]
+            vec![
+                "file",
+                "share",
+                "splitRight",
+                "splitDown",
+                "code",
+                "locate",
+                "play"
+            ]
         );
         let actions: Vec<&str> = pane
             .iter()
@@ -3576,7 +3592,8 @@ mod tests {
                 "splitRight",
                 "splitDown",
                 "source",
-                "locate"
+                "locate",
+                "presentation"
             ]
         );
     }
@@ -3723,7 +3740,7 @@ mod tests {
         let dir = temp_base("menus_materialize");
         let base = dir.path();
         let items = materialize(menus_spec(), base);
-        assert_eq!(items.len(), 39);
+        assert_eq!(items.len(), 40);
         let path = surface_file_path(base, menus_spec());
         assert!(path.exists());
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -4122,7 +4139,7 @@ mod tests {
         let filler = "x".repeat(SURFACE_OVERRIDE_MAX_BYTES as usize + 1024);
         write_menus_user(base, &format!(r#"{{"items":[],"filler":"{filler}"}}"#));
         let loaded = load_surface(menus_spec(), base);
-        assert_eq!(loaded.items.len(), 39, "超限覆盖应被忽略，回落默认 39 项");
+        assert_eq!(loaded.items.len(), 40, "超限覆盖应被忽略，回落默认 40 项");
     }
 
     fn rp_spec() -> &'static SurfaceSpec {
@@ -4793,7 +4810,7 @@ mod tests {
         write_menus_user(base, r#"{"items":[]}"#);
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(loaded.items, defaults);
-        assert_eq!(loaded.items.len(), 39);
+        assert_eq!(loaded.items.len(), 40);
     }
 
     #[test]
@@ -4809,8 +4826,8 @@ mod tests {
         value["items"][1].as_object_mut().unwrap().remove("label");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
         let loaded = load_surface(menus_spec(), base);
-        // 两项被过滤，其余 37 项保留
-        assert_eq!(loaded.items.len(), 37);
+        // 两项被过滤，其余 38 项保留
+        assert_eq!(loaded.items.len(), 38);
         assert_eq!(loaded.warnings.len(), 1);
         assert!(loaded.warnings[0].contains("pane-new-file"));
         assert!(loaded.warnings[0].contains("pane-share"));
@@ -4825,7 +4842,7 @@ mod tests {
         std::fs::write(&path, "not-json").unwrap();
         let items = materialize(menus_spec(), base);
         assert_eq!(items, embedded_defaults_json(menus_spec()));
-        assert_eq!(items.len(), 39);
+        assert_eq!(items.len(), 40);
     }
 
     #[test]
@@ -6044,7 +6061,7 @@ mod tests {
     #[test]
     fn keybindings_内嵌默认_条数与SHORTCUTS一致且全部可解析() {
         let items = embedded_defaults_json(keybindings_spec());
-        assert_eq!(items.len(), 63, "默认键位与 SHORTCUTS 逐条一致");
+        assert_eq!(items.len(), 64, "默认键位与 SHORTCUTS 逐条一致");
         for entry in &items {
             assert!(
                 validate_keybinding_item(entry).is_some(),
@@ -6154,7 +6171,7 @@ mod tests {
             r#"{"items":[{"id":"global-quick-open","label":"测试打开"}]}"#,
         );
         let loaded = load_surface(keybindings_spec(), base);
-        assert_eq!(loaded.items.len(), 63, "未列出的默认项必须保留");
+        assert_eq!(loaded.items.len(), 64, "未列出的默认项必须保留");
         let find = |id: &str| {
             loaded
                 .items
@@ -6192,7 +6209,7 @@ mod tests {
         materialize(keybindings_spec(), base);
         write_keybindings_user(base, r#"{"items":[{"id":"nope","label":"未知"}]}"#);
         let loaded = load_surface(keybindings_spec(), base);
-        assert_eq!(loaded.items.len(), 63);
+        assert_eq!(loaded.items.len(), 64);
         assert!(
             loaded
                 .warnings

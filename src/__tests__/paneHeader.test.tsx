@@ -61,7 +61,7 @@ describe("格头 ⋯ 菜单（数据面默认源对账）", () => {
       .filter((i): i is MenuItem => i !== null && i.group === "pane-header")
       .sort((a, b) => a.order - b.order);
 
-  it("恰好 6 项且顺序与名称严格相等", () => {
+  it("恰好 7 项且顺序与名称严格相等", () => {
     expect(paneItems().map((i) => i.label)).toEqual([
       "新建文件",
       "分享",
@@ -69,6 +69,7 @@ describe("格头 ⋯ 菜单（数据面默认源对账）", () => {
       "下分",
       "源码模式",
       "定位",
+      "演示",
     ]);
   });
 

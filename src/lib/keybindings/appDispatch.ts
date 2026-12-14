@@ -43,6 +43,7 @@ export const APP_FALLBACK_COMMANDS: Record<string, string> = {
   "type-filter-all": "filter-type",
   "mode-cycle": "cycle-editor-mode",
   "mode-pdf-toolbar-pin": "toggle-pdf-toolbar",
+  "mode-presentation": "presentation",
   "file-open": "open-file",
   "file-save": "save-file",
   "file-new": "new-file",

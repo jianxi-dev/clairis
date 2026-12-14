@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
 
-const APP_URL = process.env.MENUS_APP_URL ?? `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+const APP_URL =
+  process.env.MENUS_APP_URL ??
+  `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = resolve(process.cwd(), ".artifacts/1499");
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -68,13 +70,13 @@ function disabledItems() {
 }
 
 test.describe("菜单面（六处接线）", () => {
-  test("默认格头菜单恰好 6 项且顺序文案与现值一致（打开态）", async ({
+  test("默认格头菜单恰好 7 项且顺序文案与现值一致（打开态）", async ({
     page,
   }) => {
     await boot(page);
     const menu = await openPaneMenu(page);
     const items = menu.locator("[data-menu-item]");
-    await expect(items).toHaveCount(6);
+    await expect(items).toHaveCount(7);
     const labels = (await items.allInnerTexts()).map((t) => t.trim());
     expect(labels).toEqual([
       "新建文件",
@@ -83,6 +85,7 @@ test.describe("菜单面（六处接线）", () => {
       "下分",
       "源码模式",
       "定位",
+      "演示",
     ]);
     mkdirSync(ART, { recursive: true });
     await page.screenshot({ path: `${ART}/01-default-open.png` });

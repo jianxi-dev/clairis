@@ -156,6 +156,7 @@ var DEFAULT_MENU_ITEMS = [
   { id: "pane-split-down", group: "pane-header", order: 4, label: "下分", icon: "splitDown", action: "splitDown", enabled: true },
   { id: "pane-source", group: "pane-header", order: 5, label: "源码模式", icon: "code", action: "source", enabled: true },
   { id: "pane-locate", group: "pane-header", order: 6, label: "定位", icon: "locate", action: "locate", enabled: true },
+  { id: "pane-presentation", group: "pane-header", order: 7, label: "演示", icon: "play", action: "presentation", enabled: true },
   { id: "ai-undock", group: "ai-pane", order: 1, label: "脱离为小窗", icon: "export", action: "undockAi", enabled: true },
   { id: "export-docx", group: "export-submenu", order: 1, label: "Word", icon: "exportWord", action: "exportDocx", enabled: true },
   { id: "export-mdpkg", group: "export-submenu", order: 2, label: ".mdpkg", icon: "exportMdpkg", action: "exportMdpkg", enabled: true },

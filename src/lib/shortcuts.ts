@@ -256,6 +256,13 @@ export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
     family: "mode",
     implemented: true,
   },
+  {
+    id: "mode-presentation",
+    keys: "F5",
+    label: "进入演示",
+    family: "mode",
+    implemented: true,
+  },
 
   // ── 文件（6）──────────────────────────────────────────────
   {

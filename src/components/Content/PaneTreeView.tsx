@@ -530,6 +530,9 @@ function PaneHeader({
           );
           return;
         }
+        case "presentation":
+          window.dispatchEvent(new CustomEvent("presentation-enter"));
+          return;
       }
     },
     [activeTabId, leafId, setMode, showNotice, editorMode],
@@ -654,42 +657,48 @@ function PaneHeader({
                   color: "var(--app-text-2)",
                 }}
               >
-                {getMenuItems("pane-header").map((item: MenuItem) => {
-                  const sourcePressed =
-                    item.action === "source" && editorMode === "source";
-                  const needsPath = item.action === "locate";
-                  const pathMissing = needsPath && !activeTab?.path;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="menuitem"
-                      data-menu-item={item.action}
-                      aria-pressed={
-                        item.action === "source" ? sourcePressed : undefined
-                      }
-                      disabled={pathMissing}
-                      title={
-                        pathMissing
-                          ? "此页签尚未保存，无路径可定位"
-                          : item.label
-                      }
-                      onClick={() => runMenu(item.action as PaneMenuAction)}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      <Icon name={item.icon} size={18} />
-                      <span>{item.label}</span>
-                      {sourcePressed && (
-                        <span
-                          className="ml-auto"
-                          data-testid="pane-menu-source-check"
-                        >
-                          <Icon name="check" size={14} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+                {getMenuItems("pane-header")
+                  .filter(
+                    (item) =>
+                      item.action !== "presentation" ||
+                      activeTab?.fileKind === "markdown",
+                  )
+                  .map((item: MenuItem) => {
+                    const sourcePressed =
+                      item.action === "source" && editorMode === "source";
+                    const needsPath = item.action === "locate";
+                    const pathMissing = needsPath && !activeTab?.path;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        data-menu-item={item.action}
+                        aria-pressed={
+                          item.action === "source" ? sourcePressed : undefined
+                        }
+                        disabled={pathMissing}
+                        title={
+                          pathMissing
+                            ? "此页签尚未保存，无路径可定位"
+                            : item.label
+                        }
+                        onClick={() => runMenu(item.action as PaneMenuAction)}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Icon name={item.icon} size={18} />
+                        <span>{item.label}</span>
+                        {sourcePressed && (
+                          <span
+                            className="ml-auto"
+                            data-testid="pane-menu-source-check"
+                          >
+                            <Icon name="check" size={14} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
               </div>
             )}
           </div>

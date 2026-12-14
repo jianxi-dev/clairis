@@ -41,7 +41,7 @@ function loadDefaults(): RawKeybinding[] {
   return (JSON.parse(raw) as { items: RawKeybinding[] }).items;
 }
 
-/** 默认面（63 条）归一化后的键位项。 */
+/** 默认面（64 条）归一化后的键位项。 */
 function defaultSpecs(): KeybindingSpec[] {
   return loadDefaults()
     .map((raw) => toKeybindingSpec(raw))
@@ -90,15 +90,16 @@ describe("回落集构建", () => {
 });
 
 describe("buildAppBindingMap", () => {
-  it("63 条默认 JSON 构建成功、无告警，含三条锚点映射", () => {
+  it("64 条默认 JSON 构建成功、无告警，含三条锚点映射", () => {
     const items = defaultSpecs();
-    expect(items).toHaveLength(63);
+    expect(items).toHaveLength(64);
     const { map, warnings } = buildAppBindingMap(items);
     expect(warnings).toEqual([]);
     expect(map).not.toBeNull();
     expect(map!.get("⌘P")?.id).toBe("global-quick-open");
     expect(map!.get("⌘⇧Y")?.id).toBe("global-doc-property-toggle");
     expect(map!.get("⌘K")?.id).toBe("global-ai-overlay");
+    expect(map!.get("F5")?.id).toBe("mode-presentation");
   });
 
   it("冲突被拒：map 为 null，告警含双方 id 与 chord", () => {
@@ -191,7 +192,7 @@ describe("matchAppBinding", () => {
   it("未命中返回 null", () => {
     expect(
       matchAppBinding({
-        key: "F5",
+        key: "F6",
         metaKey: false,
         altKey: false,
         ctrlKey: false,
@@ -202,7 +203,7 @@ describe("matchAppBinding", () => {
 });
 
 describe("APP_FALLBACK_COMMANDS 与 JSON 对齐", () => {
-  it("覆盖 FALLBACK_SHORTCUTS 全部 id，且与 63 条 JSON 的 id→command 逐条一致", () => {
+  it("覆盖 FALLBACK_SHORTCUTS 全部 id，且与 64 条 JSON 的 id→command 逐条一致", () => {
     const defaults = loadDefaults();
     expect(defaults).toHaveLength(FALLBACK_SHORTCUTS.length);
     for (const shortcut of FALLBACK_SHORTCUTS) {
