@@ -113,7 +113,7 @@ Biaoyue 面向中文用户，维护者母语为中文。以下为**硬约定**�
 6. **事件冒泡/默认行为** — 修改键盘快捷键时，确认是否覆盖了元素默认行为（如 textarea Enter 换行）。避免把不该拦截的键拦截了。
 7. **拖拽阈值** — 拖拽和点击共用 mousedown/mouseup 时，必须设 3-5px 阈值区分意图，防止微小移动误触发拖拽。
 8. **修复后自测** — 修完一个 bug 后，手动测试**该 bug 的完整复现路径**，而不是只看编译通过。
-9. **浮层 / 二级菜单** — 所有浮层与二级菜单必须：**打开 / 切换只认 click，hover 仅高亮**；打开后离开触发∪面板并集按宽限关闭（≤150ms）；Escape / 点外关闭；子菜单用 `avoid` 定位不与父菜单重叠；必须有 e2e 防退化。可复用契约见 `docs/agents/menu-hover-contract.md`。
+9. **浮层 / 二级菜单** — 所有浮层与二级菜单必须按 `docs/design/approved/popup-lifecycle/spec.md` 的 **R1–R6** 实现：**悬停 dwell 打开**（90ms，飞过不开）、点击作回退 toggle；离开触发∪面板并集按宽限关闭（≤150ms）；间隙用透明内边距桥接（不留空白死区）；外部点击 / Esc / 滚动 / resize 都关闭；卸载清 timer 与监听器；`aria-haspopup` / `aria-expanded` / `role=menu` / `menuitemradio` + 当前值 + 键盘通路（ArrowDown/Up 打开、Esc 归还焦点）。可复用契约见 `docs/agents/menu-hover-contract.md`。
 
 ## 设计
 

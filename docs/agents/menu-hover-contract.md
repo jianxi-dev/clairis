@@ -1,84 +1,107 @@
-# 菜单 click-to-open 契约（浮层 / 二级菜单 / 胶囊面板）
+# 菜单悬停生命周期契约（浮层 / 二级菜单 / 胶囊面板）
 
-> 最后更新：2026-12-14（第五轮反馈）
+> 最后更新：2026-12-14（第六轮反馈）
 > 适用：所有 `role="menu"` 浮层、带二级面板的菜单行、胶囊工具条面板。
-> 当前实现见 `src/components/Content/DocPropertyBar.tsx` 的 `MoreMenu` / `TemplateSubmenu` 与 `src/editors/orchestration/capsule-toolbar.ts`。
-> 由来：2026-12-13 第三轮反馈「鼠标往下滑，会被下面的按钮触发显示的菜单消失或出现新的菜单，工具条也是此类问题」——hover 打开在指针滑过按钮 / 行时反复开合，体验混乱。故把规则固化为 **click-to-open** 契约，新增菜单一律照此实现并配 e2e。
+> 规则来源：`docs/design/approved/popup-lifecycle/spec.md`（R1–R6），本文件是其在本仓的实现契约。
+> 当前实现见 `src/components/Content/DocPropertyBar.tsx` 的 `MoreMenu` / `TemplateSubmenu`、`src/editors/orchestration/capsule-toolbar.ts`、`src/editors/orchestration/floating-toolbar.ts` 的 callout 颜色面板。
+> 由来：第五轮曾把契约误读为 click-to-open（悬停仅高亮），用户第六轮指出二级菜单要点击/双击才出——那是回归。第三轮「鼠标往下滑，会被下面的按钮触发显示的菜单消失或出现新的菜单」的根因是 **hover 打开没有 retarget / 宽限**，不是 hover 本身。故恢复 hover 打开，并按 popup-lifecycle 六条规则实现。
 
-## 六条硬规则
+## 六条规则（实现契约）
 
-1. **打开 / 切换只认 click**：指针悬停（`pointerenter` / `pointerover` / hover）**不得**打开或切换面板，只做高亮。点击触发钮打开面板；再次点击同一按钮作回退关闭；点击另一带面板的按钮切换到它的面板。
-2. **打开后离开触发∪面板并集按宽限关闭**：面板打开期间，指针离开「触发钮 ∪ 面板」并集后启动宽限计时（本仓取 120ms，上限 150ms），进入任一侧即取消。这条只约束「已打开的面板」，不约束「打开动作」。
-3. **Escape / 点外关闭**：`Escape` 关闭当前层（二级先关自身并冒泡到父级关闭）；点击面板与触发钮之外的任意位置关闭。外部点击用 `click` 而非 `mousedown`——`mousedown` 阶段菜单项的 `click` 还没派发，此时卸载 portal 会让「点菜单项」丢失。
-4. **子菜单不与父菜单重叠**：二级定位走 `useAnchoredPosition` 的 `avoid` 选项传入父菜单元素（`avoid: () => parentMenuRef.current`），落点矩形与父菜单相交时先推到其右缘外，仍越界则翻到左缘外。
-5. **面板打开即保持，直到外部 pointerdown / Esc / 选中某项才关**：指针移出工具条 + 面板并集不再自动关闭（2026-12-08 用户推翻原「离开即关」）。
-6. **必须有 e2e 防退化**：新增 / 改动菜单必须配真实浏览器用例，断言落到 DOM 几何与可见性（矩形不重叠、hover 不打开、click 后计数变化），不停留在「元素存在」。
+- **R1 进入即取消**：指针进入面板（或桥接区）取消已排期的关闭；关闭只在离开「触发钮 ∪ 面板」并集后重新排期。实现：`cancelClose()` 清空 timer 置 null，`scheduleClose()` 先 `cancelClose()` 再排期；面板 `pointerenter` 绑 `cancelClose`，`pointerleave` 用 `relatedTarget` 判定是否真的离开并集。
+- **R2 间隙归零**：触发器与面板之间的视觉间隙由面板自身的透明内边距承担，不留空白死区。实现：`.capsule-panel` 顶部内边距 16px（可见盒子在内边距之内）、`.dpb-menu` 顶部 10px、`.cm-callout-color-pop` 顶部 14px。
+- **R3 关闭冗余**：外部 `pointerdown`（对触发器与面板分别 `contains()` 守卫）、`Esc`、页面滚动、窗口尺寸变化都关闭。实现：`document` 捕获 `pointerdown` + `keydown`，`window` 捕获 `scroll`（capture）+ `resize`。
+- **R4 卸载清理**：组件卸载清 timer 与全部监听器。实现：`useEffect` 返回清理函数 / `cleanup()` 统一移除。
+- **R5 父级卸载安全**：浮层不得随父容器一起消失。状态栏主题 / 宽度面板已有 `popupOpenRef` 上报（见 `src/components/StatusBar.tsx`）；胶囊与文档属性菜单 portal 到 `document.body`，天然不受父级卸载影响。
+- **R6 可访问性**：触发器 `aria-haspopup="menu"` + `aria-expanded`（反映真实状态）；面板 `role="menu"` + `aria-label`；选项 `role="menuitemradio"`（当前值用 `aria-checked`）或 `menuitem`。键盘：`ArrowDown` / `ArrowUp` 打开并把焦点移到首项，面板内方向键移动，`Esc` 关闭并归还焦点到触发器（`stopPropagation`，不触发全局 Esc），`Tab` 关闭。
+
+## 打开语义（dwell-open，非飞过即开）
+
+- **悬停打开有 90ms dwell**：指针在触发器上停留 ≥90ms 才开；飞过（<90ms）不开。这是第三轮「滑过按钮就开合」的解药——滑过不停留就不开。
+- **点击仍作回退**：点击同一按钮 = 关闭（toggle）；点击另一带面板按钮 = 切换到它的面板。点击不执行「主操作」，因为带面板按钮的主操作就是开面板。
+- **兄弟行 retarget**：菜单打开后，指针移到普通兄弟行 = 离开本菜单，宽限后关闭；移到带二级的行 = 该行自身 90ms dwell 后开二级（父菜单保持）。不重开、不残留陈旧二级。
 
 ## 可复用实现模式
 
 ```tsx
-// 1) 并集宽限：离开触发钮 ∪ 面板 → 计时关闭；进入任一侧取消。
+// 1) 打开 dwell + 并集宽限：两个独立 timer，进入任一侧取消。
+const openTimer = useRef<number | null>(null);
 const closeTimer = useRef<number | null>(null);
-const cancelClose = useCallback(() => {
-  if (closeTimer.current !== null) {
-    window.clearTimeout(closeTimer.current);
-    closeTimer.current = null;
-  }
-}, []);
-const scheduleClose = useCallback(() => {
+const cancelOpen = () => { if (openTimer.current) { clearTimeout(openTimer.current); openTimer.current = null; } };
+const cancelClose = () => { if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; } };
+const scheduleClose = () => {
   cancelClose();
-  closeTimer.current = window.setTimeout(() => {
-    closeTimer.current = null;
-    setOpen(false);
-  }, 120); // ≤150ms
-}, [cancelClose]);
+  closeTimer.current = window.setTimeout(() => { closeTimer.current = null; setOpen(false); }, 120);
+};
 
-// 2) 触发钮：只挂 onClick，不挂 onPointerEnter。
-<button onClick={openMenu}>更多</button>
+// 2) 触发钮：pointerenter 排 dwell，pointerleave 取消 dwell / 排宽限。
+<button
+  aria-haspopup="menu" aria-expanded={open}
+  onPointerEnter={() => { cancelOpen(); openTimer.current = setTimeout(openMenu, 90); }}
+  onPointerLeave={(e) => {
+    if (e.relatedTarget && btnRef.current?.contains(e.relatedTarget as Node)) return;
+    cancelOpen();
+    if (!open) return;
+    if (e.relatedTarget && menuRef.current?.contains(e.relatedTarget as Node)) return;
+    scheduleClose();
+  }}
+  onClick={openMenu}
+/>
 
-// 3) 兄弟行：普通行调度关闭；带二级的行点击打开自身（取消计时）。
-<button onPointerEnter={scheduleClose} onClick={...}>普通行</button>
-<button onClick={openSub}>带二级的行</button>
+// 3) 面板：进入取消、离开排期。
+<span ref={menuRef} role="menu" onPointerEnter={cancelClose} onPointerLeave={scheduleClose}>
 
-// 4) 面板：进入取消、离开调度。
-<span ref={menuRef} onPointerEnter={cancelClose} onPointerLeave={scheduleClose}>
-
-// 5) 二级定位避让父菜单。
+// 4) 二级定位避让父菜单。
 const { pos, ref } = useAnchoredPosition(open ? anchor : null, {
   avoid: () => parentMenuRef.current,
 });
 ```
 
 ```ts
-// 胶囊工具条（原生 DOM）：按钮 click → run → openPanelOf；不挂 pointerenter 打开。
-btn.addEventListener("click", (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  item.run(); // item.run = paintXxxPanel → openPanelOf(kind, build, btn)
+// 胶囊工具条（原生 DOM）：按钮 pointerenter → 90ms dwell → openPanelOf；
+// 面板 pointerenter → cancelClose，pointerleave → 并集判定后 scheduleClose。
+btn.addEventListener("pointerenter", () => {
+  clearOpenTimer();
+  openTimer = window.setTimeout(() => { clearOpenTimer(); closePanel(); open(); }, 90);
+});
+btn.addEventListener("pointerleave", (e) => {
+  clearOpenTimer();
+  if (openPanel?.btn !== btn) return;
+  if (e.relatedTarget instanceof Node && openPanel.el.contains(e.relatedTarget)) return;
+  scheduleClose();
+});
+panel.addEventListener("pointerenter", cancelClose);
+panel.addEventListener("pointerleave", (e) => {
+  if (e.relatedTarget instanceof Node && openPanel?.btn.contains(e.relatedTarget)) return;
+  scheduleClose();
 });
 ```
 
 ## 执行要点
 
-- **宽限是「并集」语义**：触发钮与面板之间的间隙不算离开，否则指针穿过间隙时面板会闪灭。
-- **兄弟行关闭复用同一计时**：不要为兄弟行单开一套延迟，否则两条计时互相打架（先开的先关，后开的被取消）。
-- **Escape 分层**：二级面板的 Escape 先关自己，并调用父级 `onClose`，避免「按一次 Esc 只关二级、父菜单还开着」。
-- **外部点击监听挂 document**，且用 `click`；面板 / 触发钮的 `contains` 判定要排除，否则点触发钮会立即关掉刚打开的菜单。
-- **hover 只做高亮**：CSS :hover 改背景 / 颜色可以，但不得触发任何打开 / 切换逻辑。
+- **dwell 与宽限是两个 timer**：dwell 排开、宽限排关，互不复用；进入任一侧取消两者中相关的一个。
+- **并集判定用 `relatedTarget`**：`pointerleave` 的 `relatedTarget` 落在触发钮或面板内 = 没离开并集，不排期。比 keep-open 标记更直接。
+- **兄弟行关闭复用同一宽限**：普通行 `onPointerEnter={scheduleClose}`；带二级的行自身 dwell 打开会 `cancelClose`，故不误关。
+- **Esc 分层**：二级面板 Esc 先关自己并 `onClose` 冒泡到父级；`stopPropagation` 避免触发全局 Esc（退出沉浸 / 清搜索 / 关全屏）。
+- **外部点击监听挂 document**，面板 / 触发钮的 `contains` 判定要排除。
+- **桥接用内边距，不用 `::before`**：`::before` 会拦截面板内点击，透明内边距才能既桥接又不挡事件。
 
 ## 强制 e2e（防退化）
 
 - `e2e/doc-property-feedback-r3.spec.ts`
-  - 「更多菜单：悬停不打开，点击才打开（click-to-open）」——hover 后菜单计数 0，click 后可见。
-  - 「更多菜单：点击「从模版复制」才展开二级（悬停不展开）」——hover 二级不出现，click 后出现。
   - 「更多菜单：指针滑走消失；二级菜单不与父菜单重叠」——矩形不相交 + 滑出后父与二级都消失。
-  - 「更多菜单：点击打开后指针移入菜单不误关（宽限）」——跨过间隙后菜单仍在。
+  - 「更多菜单：悬停打开后指针移入菜单不误关（宽限）」——跨过间隙后菜单仍在。
+  - 「更多菜单：悬停『从模版复制』展开二级」——hover 后二级出现。
+  - 「更多菜单：悬停触发钮 dwell 后打开（R6 键盘同通路）」——`aria-expanded` / `role=menu` / Esc。
   - 「更多菜单：指针移到兄弟行关闭整个菜单（含二级）」——兄弟行 hover 后父与二级都关闭。
-- `e2e/doc-property-more-menu.spec.ts`：所有打开路径走 `click`。
-- `e2e/submenu-centering.spec.ts` / `e2e/dpb-toolbar-leak.spec.ts`：胶囊面板打开走 `btn.click()`。
+  - 「更多菜单：缓慢横越（间隙停顿 ≥200ms）后面板仍可见」——分步移动 + 停顿。
+  - 「更多菜单：三条关闭路径（外部点击 / Esc / 滚动）」。
+- `e2e/doc-property-more-menu.spec.ts`：所有打开路径走 `hover`。
+- `e2e/submenu-centering.spec.ts` / `e2e/dpb-toolbar-leak.spec.ts`：胶囊面板打开走 `btn.hover()`。
+- `e2e/underline-*.spec.ts` / `e2e/table-cell-underline.spec.ts` / `e2e/toolbar-care-scale.spec.ts`：胶囊面板打开走 `hover()`。
 - 新增菜单时在同文件追加用例，或新建 spec 并在本文登记。
 
 ## 已知边界
 
-- 宽限取值 120ms（`MoreMenu` / `TemplateSubmenu` 共用），契约上限 150ms；调整需同步两处并跑上述 e2e。
-- 契约只管 click / hover / Escape / 点外与避让；键盘导航（↑↓ 换选、Enter 选用）与 `aria-expanded` 状态语义按具体菜单另配用例。
+- 宽限取值 120ms（`MoreMenu` / `TemplateSubmenu` / 胶囊 / callout 共用），契约上限 150ms；dwell 90ms。调整需同步各处并跑上述 e2e。
+- 契约只管 hover / 点击 / Escape / 点外 / 滚动 /  resize 与避让；键盘导航（↑↓ 换选、Enter 选用）按具体菜单另配用例。

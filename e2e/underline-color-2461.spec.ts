@@ -46,7 +46,7 @@ async function openUnderlinePanel(page: Page) {
   await line.click({ clickCount: 3 });
   const capsule = page.locator('[data-testid="selection-capsule"]');
   await expect(capsule).toBeVisible({ timeout: 3000 });
-  await capsule.locator('.capsule-btn[data-action="format-underline"]').click();
+  await capsule.locator('.capsule-btn[data-action="format-underline"]').hover();
   const panel = page.locator('[data-testid="capsule-underline-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
   return panel;

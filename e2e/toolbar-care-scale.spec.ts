@@ -130,7 +130,7 @@ test("#2363 选区胶囊工具条（含二级面板）随关爱档缩放", async
   await openCapsule(page);
 
   // 先展开颜色二级面板，让 .capsule-panel 进入 DOM。
-  await page.locator('[data-action="capsule-font"]').click();
+  await page.locator('[data-action="capsule-font"]').hover();
   const panel = page.locator('[data-testid="capsule-color-panel"]');
   await expect(panel).toBeVisible({ timeout: 3000 });
 

@@ -156,7 +156,7 @@ test("重复应用线型不产生嵌套 <u>（每层各画一条 = 多一条线�
     const capsule = page.locator('[data-testid="selection-capsule"]');
     const panel = page.locator('[data-testid="capsule-underline-panel"]');
     if (!(await panel.isVisible())) {
-      await capsule.locator('.capsule-btn[data-action="format-underline"]').click();
+      await capsule.locator('.capsule-btn[data-action="format-underline"]').hover();
       await expect(panel).toBeVisible({ timeout: 3000 });
       await page.waitForTimeout(250);
     }

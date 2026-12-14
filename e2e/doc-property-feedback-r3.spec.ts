@@ -5,11 +5,12 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
  * 文档属性反馈（2026-12-13 第三轮 + 第四轮 #2617）：
  *  1. 新建文档光标落在属性块下方正文起点（可见插入点），可直接输入。
  *  2. 托管日期前的锁图标去除，日期仍只读。
- *  3. 「更多 / 从模版复制」菜单点击打开、指针滑走消失；二级菜单不与父菜单重叠。
+ *  3. 「更多 / 从模版复制」菜单悬停打开、指针滑走消失；二级菜单不与父菜单重叠。
  *  4. 新建文档属性面板默认隐藏；光标仍落正文（隐藏态无面板竞争）。
  *  5. 隐藏态有右缘恢复条，点击恢复且不抢光标。
  *  6. 兄弟行 hover 关闭 / 切换二级菜单（不误关移入二级）。
- *  click-to-open 契约（第五轮）：菜单只由点击打开，hover 仅高亮。
+ *  悬停生命周期（popup-lifecycle R1–R6）：dwell 打开、并集宽限关闭、外部点击 /
+ *  Esc / 滚动关闭、ARIA 与键盘通路。
  *
  * 断言落到真实渲染的 DOM 几何、选区与文档内容，不停留在「元素存在」。
  */
@@ -188,12 +189,11 @@ test("更多菜单：指针滑走消失；二级菜单不与父菜单重叠", as
   await expect(b).toBeVisible();
 
   const more = b.locator('[data-testid="dpb-more"]');
-  await more.click();
+  await more.hover();
   const menu = page.locator('[data-testid="dpb-more-menu"]');
   await expect(menu).toBeVisible();
 
-  // 点击「从模版复制」展开二级。
-  await page.locator('[data-testid="dpb-menu-from-template"]').click();
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
   const submenu = page.locator('[data-testid="dpb-template-menu"]');
   await expect(submenu).toBeVisible();
 
@@ -224,36 +224,33 @@ test("更多菜单：指针滑走消失；二级菜单不与父菜单重叠", as
   await page.screenshot({ path: shot(page, "04-menu-dismissed") });
 });
 
-test("更多菜单：点击打开后指针移入菜单不误关（宽限）", async ({ page }) => {
+test("更多菜单：悬停打开后指针移入菜单不误关（宽限）", async ({ page }) => {
   await openDoc(page);
   await setMode(page, "edit");
   const b = panel(page);
   const more = b.locator('[data-testid="dpb-more"]');
-  await more.click();
+  await more.hover();
   const menu = page.locator('[data-testid="dpb-more-menu"]');
   await expect(menu).toBeVisible();
 
-  // 移到菜单项上（跨过触发钮与面板之间的间隙）→ 菜单仍在。
   await page.locator('[data-testid="dpb-menu-add-field"]').hover();
   await expect(menu).toBeVisible();
 });
 
-test("更多菜单：点击「从模版复制」才展开二级（悬停不展开）", async ({
-  page,
-}) => {
+test("更多菜单：悬停「从模版复制」展开二级", async ({ page }) => {
   await openDoc(page);
   await setMode(page, "edit");
   const b = panel(page);
   const submenu = page.locator('[data-testid="dpb-template-menu"]');
 
-  await b.locator('[data-testid="dpb-more"]').click();
+  await b.locator('[data-testid="dpb-more"]').hover();
   await page.locator('[data-testid="dpb-menu-from-template"]').hover();
-  await expect(submenu).toHaveCount(0);
-  await page.locator('[data-testid="dpb-menu-from-template"]').click();
   await expect(submenu).toBeVisible();
 });
 
-test("更多菜单：悬停不打开，点击才打开（click-to-open）", async ({ page }) => {
+test("更多菜单：悬停触发钮 dwell 后打开（R6 键盘同通路）", async ({
+  page,
+}) => {
   await openDoc(page);
   await setMode(page, "edit");
   const b = panel(page);
@@ -261,9 +258,12 @@ test("更多菜单：悬停不打开，点击才打开（click-to-open）", asyn
   const menu = page.locator('[data-testid="dpb-more-menu"]');
 
   await more.hover();
-  await expect(menu).toHaveCount(0);
-  await more.click();
   await expect(menu).toBeVisible();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(menu).toHaveAttribute("role", "menu");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
 });
 
 test("更多菜单：指针移到兄弟行关闭整个菜单（含二级）", async ({ page }) => {
@@ -272,12 +272,11 @@ test("更多菜单：指针移到兄弟行关闭整个菜单（含二级）", as
   const b = panel(page);
   await expect(b).toBeVisible();
 
-  await b.locator('[data-testid="dpb-more"]').click();
+  await b.locator('[data-testid="dpb-more"]').hover();
   const menu = page.locator('[data-testid="dpb-more-menu"]');
   await expect(menu).toBeVisible();
 
-  // 先展开二级，再移到「添加字段」兄弟行 → 父菜单与二级都关闭。
-  await page.locator('[data-testid="dpb-menu-from-template"]').click();
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
   const submenu = page.locator('[data-testid="dpb-template-menu"]');
   await expect(submenu).toBeVisible();
 
@@ -287,22 +286,78 @@ test("更多菜单：指针移到兄弟行关闭整个菜单（含二级）", as
   await page.screenshot({ path: shot(page, "05-sibling-hover-closes") });
 });
 
-test("更多菜单：点击展开二级后指针移入二级不误关（宽限）", async ({ page }) => {
+test("更多菜单：悬停展开二级后指针移入二级不误关（宽限）", async ({
+  page,
+}) => {
   await openDoc(page);
   await setMode(page, "edit");
   const b = panel(page);
-  await b.locator('[data-testid="dpb-more"]').click();
+  await b.locator('[data-testid="dpb-more"]').hover();
   const menu = page.locator('[data-testid="dpb-more-menu"]');
   await expect(menu).toBeVisible();
 
   const submenu = page.locator('[data-testid="dpb-template-menu"]');
-  await page.locator('[data-testid="dpb-menu-from-template"]').click();
+  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
   await expect(submenu).toBeVisible();
   const box = await submenu.boundingBox();
   expect(box).not.toBeNull();
-  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2, {
+    steps: 4,
+  });
   await expect(submenu).toBeVisible();
   await expect(menu).toBeVisible();
+});
+
+test("更多菜单：缓慢横越（间隙停顿 ≥200ms）后面板仍可见", async ({
+  page,
+}) => {
+  await openDoc(page);
+  await setMode(page, "edit");
+  const b = panel(page);
+  const more = b.locator('[data-testid="dpb-more"]');
+  const menu = page.locator('[data-testid="dpb-more-menu"]');
+  const row = page.locator('[data-testid="dpb-menu-add-field"]');
+
+  await more.hover();
+  await expect(menu).toBeVisible();
+  const mb = (await menu.boundingBox())!;
+  const rb = (await row.boundingBox())!;
+  const x = mb.x + mb.width / 2;
+  await page.mouse.move(x, mb.y + 2);
+  await page.mouse.move(x, (mb.y + rb.y) / 2, { steps: 4 });
+  await page.waitForTimeout(250);
+  await page.mouse.move(x, rb.y + rb.height / 2, { steps: 4 });
+  await expect(menu).toBeVisible();
+});
+
+test("更多菜单：三条关闭路径（外部点击 / Esc / 滚动）", async ({ page }) => {
+  await openDoc(page);
+  await setMode(page, "edit");
+  const b = panel(page);
+  const menu = page.locator('[data-testid="dpb-more-menu"]');
+
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await expect(menu).toBeVisible();
+  await page.mouse.click(4, 4);
+  await expect(menu).toHaveCount(0);
+
+  await page.mouse.move(4, 4);
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  await page.mouse.move(4, 4);
+  await b.locator('[data-testid="dpb-more"]').hover();
+  await expect(menu).toBeVisible();
+  await page.evaluate(() => {
+    const sc = document.querySelector(".cm-scroller");
+    if (sc) {
+      sc.scrollTop = 40;
+      sc.dispatchEvent(new Event("scroll", { bubbles: false }));
+    }
+  });
+  await expect(menu).toHaveCount(0);
 });
 
 test("新建文档：属性面板默认隐藏，光标仍落正文起点可直接输入", async ({

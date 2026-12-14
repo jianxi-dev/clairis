@@ -256,31 +256,25 @@ describe("胶囊选区工具条（第四轮）", () => {
     handle.destroy();
   });
 
-  it("指针离开工具条与面板后仍保持展开（不再自动关闭）", () => {
+  it("离开触发∪面板并集后宽限关闭（R1）", () => {
     vi.useFakeTimers();
     const { handle } = mount();
     const alignBtn = handle.element.querySelector(
       '.capsule-btn[data-action="align"]',
     )!;
-    alignBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    vi.advanceTimersByTime(0);
-    const panel = handle.element.querySelector(
-      '[data-testid="capsule-align-panel"]',
-    );
-    expect(panel).not.toBeNull();
-
-    // 离开按钮、离开整个工具条、在面板外移动指针：面板都应留着。
-    alignBtn.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
-    handle.element.dispatchEvent(
-      new PointerEvent("pointerleave", { bubbles: true }),
-    );
-    document.body.dispatchEvent(
-      new PointerEvent("pointermove", { bubbles: true }),
-    );
-    vi.advanceTimersByTime(500);
+    alignBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+    vi.advanceTimersByTime(100);
     expect(
       handle.element.querySelector('[data-testid="capsule-align-panel"]'),
     ).not.toBeNull();
+
+    alignBtn.dispatchEvent(
+      new PointerEvent("pointerleave", { bubbles: true, relatedTarget: null }),
+    );
+    vi.advanceTimersByTime(130);
+    expect(
+      handle.element.querySelector('[data-testid="capsule-align-panel"]'),
+    ).toBeNull();
     handle.destroy();
   });
 

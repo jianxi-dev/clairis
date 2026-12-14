@@ -4,7 +4,8 @@
  * 现象：展开一个二级面板后，滑到同一工具条的另一个带面板按钮时，旧面板不收起
  * （或多个面板同时挂着）。期望：任意时刻同一 root 内只挂一个面板。
  *
- * click-to-open 契约（第五轮）：面板只由点击打开 / 切换，hover 仅高亮。
+ * 悬停生命周期（popup-lifecycle R1–R6）：带面板按钮 dwell 90ms 打开；离开
+ * 触发∪面板并集宽限 120ms 关闭；点击作回退 toggle。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -21,15 +22,24 @@ function click(btn: Element): void {
   btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 }
 
-function hover(btn: Element): void {
+function enter(btn: Element): void {
   btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+}
+
+function leave(btn: Element, to?: Element | null): void {
+  btn.dispatchEvent(
+    new PointerEvent("pointerleave", {
+      bubbles: true,
+      relatedTarget: to ?? null,
+    }),
+  );
 }
 
 function panelOf(root: HTMLElement, testid: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
 }
 
-describe("#2380 胶囊二级面板互斥（click-to-open）", () => {
+describe("#2380 胶囊二级面板互斥（悬停生命周期）", () => {
   let parent: HTMLElement;
 
   beforeEach(() => {
@@ -62,20 +72,22 @@ describe("#2380 胶囊二级面板互斥（click-to-open）", () => {
     return handle;
   }
 
-  it("悬停不再打开面板：pointerenter 后任意时长面板都不出现", () => {
+  it("悬停不足 90ms 不开面板（dwell-open，非飞过即开）", () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const alignBtn = element.querySelector<HTMLButtonElement>(
       '.capsule-btn[data-action="align"]',
     )!;
 
-    hover(alignBtn);
-    vi.advanceTimersByTime(500);
+    enter(alignBtn);
+    vi.advanceTimersByTime(50);
     expect(panelOf(element, "capsule-align-panel")).toBeNull();
+    vi.advanceTimersByTime(60);
+    expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
     destroy();
   });
 
-  it("点击 A 展开后，点击 B 的瞬间 A 面板立即收起", () => {
+  it("悬停 A 展开后，悬停 B 的瞬间 A 面板立即收起", () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const alignBtn = element.querySelector<HTMLButtonElement>(
@@ -85,10 +97,12 @@ describe("#2380 胶囊二级面板互斥（click-to-open）", () => {
       '.capsule-btn[data-action="ai-polish"]',
     )!;
 
-    click(alignBtn);
+    enter(alignBtn);
+    vi.advanceTimersByTime(100);
     expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
 
-    click(aiBtn);
+    enter(aiBtn);
+    vi.advanceTimersByTime(100);
     expect(panelOf(element, "capsule-align-panel")).toBeNull();
     expect(panelOf(element, "capsule-ai-panel")).not.toBeNull();
     destroy();
@@ -109,7 +123,7 @@ describe("#2380 胶囊二级面板互斥（click-to-open）", () => {
     destroy();
   });
 
-  it("A 面板开着时悬停 B：A 面板保持（hover 仅高亮，不切换）", () => {
+  it("A 面板开着时悬停 B：A 面板保持到 B 的 dwell 结束才切换", () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const alignBtn = element.querySelector<HTMLButtonElement>(
@@ -119,39 +133,54 @@ describe("#2380 胶囊二级面板互斥（click-to-open）", () => {
       '.capsule-btn[data-action="ai-polish"]',
     )!;
 
-    click(alignBtn);
+    enter(alignBtn);
+    vi.advanceTimersByTime(100);
     expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
 
-    hover(aiBtn);
-    vi.advanceTimersByTime(500);
+    enter(aiBtn);
+    vi.advanceTimersByTime(50);
     expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
     expect(panelOf(element, "capsule-ai-panel")).toBeNull();
+    vi.advanceTimersByTime(60);
+    expect(panelOf(element, "capsule-align-panel")).toBeNull();
+    expect(panelOf(element, "capsule-ai-panel")).not.toBeNull();
     destroy();
   });
 
-  it("A 面板开着时悬停 A 再离开：面板保持（离开不自动关）", () => {
+  it("A 面板开着时悬停 A 再离开到面板：宽限内面板保持（R1）", () => {
     vi.useFakeTimers();
     const { element, destroy } = mount();
     const alignBtn = element.querySelector<HTMLButtonElement>(
       '.capsule-btn[data-action="align"]',
     )!;
 
-    click(alignBtn);
-    expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
-
-    hover(alignBtn);
-    alignBtn.dispatchEvent(
-      new PointerEvent("pointerleave", { bubbles: true }),
-    );
-    element.dispatchEvent(
-      new PointerEvent("pointerleave", { bubbles: true }),
-    );
-    vi.advanceTimersByTime(500);
+    enter(alignBtn);
+    vi.advanceTimersByTime(100);
+    const panel = panelOf(element, "capsule-align-panel")!;
+    leave(alignBtn, panel);
+    vi.advanceTimersByTime(50);
     expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
     destroy();
   });
 
-  it("两条独立工具条实例：点击 B 展开时 A 的面板立即收起（跨实例同挂互斥）", () => {
+  it("离开触发∪面板并集后宽限关闭（R1）", () => {
+    vi.useFakeTimers();
+    const { element, destroy } = mount();
+    const alignBtn = element.querySelector<HTMLButtonElement>(
+      '.capsule-btn[data-action="align"]',
+    )!;
+
+    enter(alignBtn);
+    vi.advanceTimersByTime(100);
+    expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
+
+    leave(alignBtn, null);
+    vi.advanceTimersByTime(130);
+    expect(panelOf(element, "capsule-align-panel")).toBeNull();
+    destroy();
+  });
+
+  it("两条独立工具条实例：悬停 B 展开时 A 的面板立即收起（跨实例同挂互斥）", () => {
     vi.useFakeTimers();
     const a = mount();
     const b = mount();
@@ -162,10 +191,12 @@ describe("#2380 胶囊二级面板互斥（click-to-open）", () => {
       '.capsule-btn[data-action="ai-polish"]',
     )!;
 
-    click(aAlign);
+    enter(aAlign);
+    vi.advanceTimersByTime(100);
     expect(panelOf(a.element, "capsule-align-panel")).not.toBeNull();
 
-    click(bAi);
+    enter(bAi);
+    vi.advanceTimersByTime(100);
     expect(panelOf(a.element, "capsule-align-panel")).toBeNull();
     expect(panelOf(b.element, "capsule-ai-panel")).not.toBeNull();
     a.destroy();
@@ -178,13 +209,35 @@ describe("#2380 胶囊二级面板互斥（click-to-open）", () => {
     const alignBtn = element.querySelector<HTMLButtonElement>(
       '.capsule-btn[data-action="align"]',
     )!;
-    click(alignBtn);
+    enter(alignBtn);
+    vi.advanceTimersByTime(100);
     expect(panelOf(element, "capsule-align-panel")).not.toBeNull();
 
     document.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
     expect(element.isConnected).toBe(false);
+    destroy();
+  });
+
+  it("aria-haspopup / aria-expanded 反映真实展开状态（R6）", () => {
+    vi.useFakeTimers();
+    const { element, destroy } = mount();
+    const alignBtn = element.querySelector<HTMLButtonElement>(
+      '.capsule-btn[data-action="align"]',
+    )!;
+    expect(alignBtn.getAttribute("aria-haspopup")).toBe("menu");
+    expect(alignBtn.getAttribute("aria-expanded")).toBe("false");
+
+    enter(alignBtn);
+    vi.advanceTimersByTime(100);
+    expect(alignBtn.getAttribute("aria-expanded")).toBe("true");
+    const panel = panelOf(element, "capsule-align-panel")!;
+    expect(panel.getAttribute("role")).toBe("menu");
+    expect(
+      panel.querySelector('.capsule-panel-option[data-testid="capsule-align-left"]')
+        ?.getAttribute("role"),
+    ).toBe("menuitemradio");
     destroy();
   });
 });
