@@ -27,7 +27,8 @@ use commands::recent::list_recent_documents;
 use commands::search::search_documents;
 use commands::translate::{stop_translation, translate_text};
 use competitor_theme::{
-    import_competitor_theme, pick_competitor_theme_source, preview_competitor_theme_cmd,
+    import_competitor_theme, import_competitor_theme_and_activate, pick_competitor_theme_source,
+    preview_competitor_theme_cmd,
 };
 use extension_packages::{
     apply_profile, delete_profile, export_migration_package, export_profile_package,
@@ -389,6 +390,7 @@ pub fn run() {
             pick_migration_source,
             preview_competitor_theme_cmd,
             import_competitor_theme,
+            import_competitor_theme_and_activate,
             pick_competitor_theme_source,
             generate_extension_package,
             read_extension_skill,
