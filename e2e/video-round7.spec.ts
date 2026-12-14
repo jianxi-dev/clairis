@@ -129,6 +129,41 @@ test("[round7] 编辑态悬停无把手，点击选中出 8 把手", async ({ pa
   await page.screenshot({ path: path.join(OUT, "edit-selected.png") });
 });
 
+test("[round7] 隐藏源后覆盖层保持屏外、把手层卸载；切回恢复", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n\n正文\n", "edit", "hide");
+
+  const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
+  const host = page.locator("[data-media-pane]");
+  await widget.click();
+  await expect(page.locator(".cm-media-resize-layer")).toHaveCount(1);
+  await expect(host).not.toHaveCSS("left", "-99999px");
+
+  // 切走该格的媒体 tab（minimize）：源隐藏，覆盖层须保持屏外，把手层卸载。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    const state = w.__biaoyue_store__.getState();
+    const tab = Object.values(state.tabs).find(
+      (t: any) => t.path === "/tmp/round7/hide.md",
+    ) as any;
+    if (tab) state.closeTab(tab.id);
+  });
+  await expect(host).toHaveCSS("left", "-99999px");
+  await expect(page.locator(".cm-media-resize-layer")).toHaveCount(0);
+  await page.screenshot({ path: path.join(OUT, "hidden-offscreen.png") });
+
+  // 切回（重新打开同一文档）：选中态与把手层恢复。
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n\n正文\n", "edit", "hide");
+  await expect(host).not.toHaveCSS("left", "-99999px");
+  await widget.click();
+  await expect(page.locator(".cm-media-resize-layer")).toHaveCount(1);
+  await expect(page.locator(".cm-media-resize-layer .cm-image-handle")).toHaveCount(
+    8,
+  );
+});
+
 test("[round7] 滚动中重渲染不回写过期 rect（|Δ|≤1px）", async ({ page }) => {
   await boot(page);
   const before = Array.from(

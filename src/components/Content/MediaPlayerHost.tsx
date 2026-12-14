@@ -163,9 +163,10 @@ function PaneMediaPlayer({
   } | null>(null);
 
   // 绘制前把最新实测 rect 回填 DOM：滚动同步分支已写过的帧不被随后到达的
-  // 过期 state 提交覆盖。仅在有实测 rect 时写（无 rect 时保持 style 的
-  // offscreen 判定，避免渲染期读 ref 与竞态）。
+  // 过期 state 提交覆盖。隐藏态（visible=false / 屏外）不得回填——否则
+  // style 已置 left:-99999 又被 live rect 拉回，视频会停在错误的格上。
   useLayoutEffect(() => {
+    if (!visible || offscreen) return;
     const host = hostRef.current;
     if (!host) return;
     const live = liveRectRef.current;
@@ -366,7 +367,7 @@ function PaneMediaPlayer({
           mediaPlayer.setCurrentTime(mediaKey(source), time)
         }
       />
-      {handleVisible && slotKey ? (
+      {handleVisible && slotKey && !offscreen ? (
         <MediaResizeHandleLayer paneId={paneId} slotKey={slotKey} />
       ) : null}
     </div>
