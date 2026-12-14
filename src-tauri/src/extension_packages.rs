@@ -38,6 +38,14 @@ const MAX_ZIP_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// 单个条目解压后字节数上限。
 const MAX_ZIP_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
+// ── 素材包体积门（content-pack-festival-themes 票3 / 设计 D1 asset 层）────────
+/// `kind=asset` 包最多声明的素材条目数。
+const MAX_ASSET_ENTRIES: usize = 200;
+/// `kind=asset` 包单个素材文件字节上限。
+const MAX_ASSET_FILE_BYTES: u64 = 8 * 1024 * 1024;
+/// `kind=asset` 包全部素材字节总和上限。
+const MAX_ASSET_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+
 /// 迁移包 `manifest.json` 的首版 schema。
 const MIGRATION_MANIFEST_SCHEMA_VERSION: u32 = 1;
 /// 宿主支持的扩展包 manifest 最高 schemaVersion（与 `manifest_issues` 的
@@ -1041,6 +1049,13 @@ fn accept_parts(
                         warnings.push(format!(
                             "{package_id}: 缺少 {scope} 权限，已跳过 {key} 贡献"
                         ));
+                    } else if key == "assets" {
+                        let (accepted_assets, asset_warnings) =
+                            crate::extensions::accept_asset_entries(list);
+                        accepted.assets = accepted_assets;
+                        for warning in asset_warnings {
+                            warnings.push(format!("{package_id}: {warning}"));
+                        }
                     } else {
                         accepted_push_all(&mut accepted, key, list);
                     }
@@ -1719,6 +1734,18 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         ));
     }
 
+    if manifest.kind == "asset" {
+        if let Err(reason) = validate_asset_package(&manifest, &dir) {
+            if dir != Path::new(path) {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+            return Err(validation(
+                "import",
+                format!("包 {}：{}", manifest.id, reason),
+            ));
+        }
+    }
+
     let extensions = extensions_dir_base(base);
     std::fs::create_dir_all(&extensions)
         .map_err(|e| io(&format!("create {}", extensions.display()), e))?;
@@ -1866,6 +1893,77 @@ pub(crate) fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), AppError> 
         total_bytes += copied;
     }
     Ok(())
+}
+
+/// 素材包体积 / 类型门（设计 D1 asset 层）：`kind=asset` 包安装前校验。
+///
+/// 三上限——条目数 / 单文件 / 总尺寸——任一越界即整体拒绝并聚合告警；素材项的
+/// 形状 / kind / 扩展名白名单由 `validate_asset_entry` 逐项校验，任一拒收同样
+/// 整体拒绝（不产生半装包）。
+fn validate_asset_package(manifest: &ExtensionManifest, dir: &Path) -> Result<(), String> {
+    let Some(list) = manifest
+        .contributes
+        .get("assets")
+        .and_then(|value| value.as_array())
+        .filter(|list| !list.is_empty())
+    else {
+        return Ok(());
+    };
+
+    let mut rejected = Vec::new();
+    let mut total: u64 = 0;
+    for entry in list {
+        let id = entry
+            .get("id")
+            .and_then(|value| value.as_str())
+            .unwrap_or("(缺 id)");
+        if let Err(reason) = crate::extensions::validate_asset_entry(entry) {
+            rejected.push(reason);
+            continue;
+        }
+        let path = entry
+            .get("path")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        let file = dir.join(path);
+        let len = match std::fs::metadata(&file) {
+            Ok(meta) if meta.is_file() => meta.len(),
+            Ok(_) => {
+                rejected.push(format!("素材 {id} 的 path {path:?} 不是文件"));
+                continue;
+            }
+            Err(_) => {
+                rejected.push(format!("素材 {id} 的 path {path:?} 在包内不存在"));
+                continue;
+            }
+        };
+        if len > MAX_ASSET_FILE_BYTES {
+            rejected.push(format!(
+                "素材 {id} 单文件 {len} 字节超过上限 {MAX_ASSET_FILE_BYTES}"
+            ));
+            continue;
+        }
+        total = total.saturating_add(len);
+        if total > MAX_ASSET_TOTAL_BYTES {
+            rejected.push(format!(
+                "素材总字节 {total} 超过上限 {MAX_ASSET_TOTAL_BYTES}"
+            ));
+            break;
+        }
+    }
+
+    if list.len() > MAX_ASSET_ENTRIES {
+        rejected.push(format!(
+            "素材条目数 {} 超过上限 {MAX_ASSET_ENTRIES}",
+            list.len()
+        ));
+    }
+
+    if rejected.is_empty() {
+        Ok(())
+    } else {
+        Err(rejected.join("；"))
+    }
 }
 
 fn package_dir_at(base: &Path, id: &str) -> Result<PathBuf, AppError> {
@@ -7743,5 +7841,310 @@ mod tests {
 
         let after = std::fs::read_to_string(crate::config::user_path(&base)).unwrap();
         assert_eq!(after, r#"{"activeThemeId":"user-theme"}"#, "非法值不得落盘");
+    }
+
+    // ── asset 层（content-pack-festival-themes 票3 / 设计 D1）────────────
+
+    fn write_asset_package(
+        base: &Path,
+        id: &str,
+        assets: serde_json::Value,
+        files: &[(&str, &[u8])],
+    ) -> PathBuf {
+        let src = base.join("incoming").join(id);
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join(MANIFEST_FILE),
+            serde_json::json!({
+                "id": id,
+                "name": format!("{id} 素材包"),
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "kind": "asset",
+                "contributes": {"assets": assets},
+                "permissions": ["asset:read"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(src.join(SKILL_FILE), "# 素材包\n").unwrap();
+        for (rel, data) in files {
+            let path = src.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        }
+        src
+    }
+
+    #[test]
+    fn asset_entry_kind_closed_set_and_extension_whitelist() {
+        let image = serde_json::json!({"id": "bg", "path": "assets/bg.png", "kind": "image"});
+        assert!(crate::extensions::validate_asset_entry(&image).is_ok());
+
+        for (kind, ok_ext, bad_ext) in [
+            ("font", "ttf", "png"),
+            ("audio", "mp3", "ttf"),
+            ("texture", "ktx2", "mp3"),
+        ] {
+            assert!(
+                crate::extensions::validate_asset_entry(&serde_json::json!({
+                    "id": "a", "path": format!("assets/a.{ok_ext}"), "kind": kind
+                }))
+                .is_ok(),
+                "{kind} 应接受 .{ok_ext}"
+            );
+            let err = crate::extensions::validate_asset_entry(&serde_json::json!({
+                "id": "a", "path": format!("assets/a.{bad_ext}"), "kind": kind
+            }))
+            .expect_err("跨 kind 扩展名应被拒");
+            assert!(err.contains(kind), "got {err}");
+        }
+
+        let unknown = crate::extensions::validate_asset_entry(&serde_json::json!({
+            "id": "a", "path": "assets/a.png", "kind": "video"
+        }))
+        .expect_err("未知 kind 应被拒");
+        assert!(unknown.contains("video"), "got {unknown}");
+
+        let missing = crate::extensions::validate_asset_entry(&serde_json::json!({
+            "id": "a", "path": "assets/a.png"
+        }))
+        .expect_err("缺 kind 应被拒");
+        assert!(missing.contains("kind"), "got {missing}");
+    }
+
+    #[test]
+    fn asset_entry_rejects_external_and_script_fields() {
+        for field in ["url", "http", "//"] {
+            let err = crate::extensions::validate_asset_entry(&serde_json::json!({
+                "id": "a", "path": "assets/a.png", "kind": "image", field: "https://x"
+            }))
+            .expect_err("外链字段应被拒");
+            assert!(err.contains(field), "got {err}");
+        }
+        for ext in ["js", "mjs", "wasm", "html"] {
+            let err = crate::extensions::validate_asset_entry(&serde_json::json!({
+                "id": "a", "path": format!("assets/a.{ext}"), "kind": "image"
+            }))
+            .expect_err(".js/.mjs/.wasm/.html 应被拒");
+            assert!(err.contains(ext), "got {err}");
+        }
+        let no_ext = crate::extensions::validate_asset_entry(&serde_json::json!({
+            "id": "a", "path": "assets/a", "kind": "image"
+        }))
+        .expect_err("无扩展名应被拒");
+        assert!(no_ext.contains("扩展名"), "got {no_ext}");
+    }
+
+    #[test]
+    fn asset_package_imports_and_lists_by_kind() {
+        let dir = temp_base("asset-import");
+        let base = dir.path().to_path_buf();
+        let src = write_asset_package(
+            &base,
+            "festival-art",
+            serde_json::json!([
+                {"id": "bg", "path": "assets/bg.png", "kind": "image"},
+                {"id": "lantern-font", "path": "assets/lantern.ttf", "kind": "font"}
+            ]),
+            &[
+                ("assets/bg.png", b"png".as_slice()),
+                ("assets/lantern.ttf", b"ttf".as_slice()),
+            ],
+        );
+
+        let package = import_extension_package_at(&base, src.to_str().unwrap()).unwrap();
+        assert_eq!(package.kind, "asset");
+        assert!(package.warnings.is_empty(), "got {:?}", package.warnings);
+
+        let (merged, warnings) = enabled_contributions(&base);
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(merged.assets.len(), 2, "素材应进入宿主解释集合");
+        let image = merged
+            .assets
+            .iter()
+            .find(|entry| entry["kind"] == serde_json::json!("image"))
+            .expect("image 素材应在");
+        assert_eq!(image["path"], serde_json::json!("assets/bg.png"));
+        assert!(merged
+            .assets
+            .iter()
+            .any(|entry| entry["kind"] == serde_json::json!("font")));
+    }
+
+    #[test]
+    fn asset_package_rejects_bad_entry_with_aggregated_warning() {
+        let dir = temp_base("asset-bad-entry");
+        let base = dir.path().to_path_buf();
+        let src = write_asset_package(
+            &base,
+            "festival-art",
+            serde_json::json!([
+                {"id": "ok", "path": "assets/ok.png", "kind": "image"},
+                {"id": "bad-js", "path": "assets/x.js", "kind": "image"},
+                {"id": "bad-url", "path": "assets/y.png", "kind": "image",
+                 "url": "https://x"}
+            ]),
+            &[("assets/ok.png", b"png".as_slice())],
+        );
+
+        let err = import_extension_package_at(&base, src.to_str().unwrap())
+            .expect_err("含禁入项的素材包应整体拒绝");
+        let context = format!("{err:?}");
+        assert!(matches!(err, AppError::Validation { .. }), "got {context}");
+        assert!(
+            context.contains("bad-js") && context.contains("js"),
+            "got {context}"
+        );
+        assert!(
+            context.contains("bad-url") && context.contains("url"),
+            "got {context}"
+        );
+        assert!(
+            !base.join("extensions").join("festival-art").exists(),
+            "拒绝后不得留下半装包"
+        );
+    }
+
+    #[test]
+    fn asset_package_over_entry_limit_is_rejected_without_residue() {
+        let dir = temp_base("asset-too-many");
+        let base = dir.path().to_path_buf();
+        let assets: Vec<serde_json::Value> = (0..(MAX_ASSET_ENTRIES + 1))
+            .map(|i| {
+                serde_json::json!({"id": format!("a{i}"), "path": format!("assets/a{i}.png"),
+                                   "kind": "image"})
+            })
+            .collect();
+        let src = write_asset_package(&base, "festival-art", serde_json::Value::Array(assets), &[]);
+
+        let err = import_extension_package_at(&base, src.to_str().unwrap())
+            .expect_err("超过条目上限应整体拒绝");
+        let context = format!("{err:?}");
+        assert!(context.contains("条目数"), "got {context}");
+        assert!(
+            !base.join("extensions").join("festival-art").exists(),
+            "越界后不得留下残留目录"
+        );
+        let extensions = base.join("extensions");
+        let residue = std::fs::read_dir(&extensions)
+            .map(|read| {
+                read.flatten()
+                    .filter(|e| e.file_name().to_string_lossy().starts_with(".tmp-"))
+                    .count()
+            })
+            .unwrap_or(0);
+        assert_eq!(residue, 0, "不得留下 .tmp- 暂存目录");
+    }
+
+    #[test]
+    fn asset_package_over_file_limit_is_rejected_without_residue() {
+        let dir = temp_base("asset-huge-file");
+        let base = dir.path().to_path_buf();
+        let src = write_asset_package(
+            &base,
+            "festival-art",
+            serde_json::json!([{"id": "bg", "path": "assets/bg.png", "kind": "image"}]),
+            &[(
+                "assets/bg.png",
+                vec![0u8; (MAX_ASSET_FILE_BYTES + 1) as usize].as_slice(),
+            )],
+        );
+
+        let err = import_extension_package_at(&base, src.to_str().unwrap())
+            .expect_err("超过单文件上限应整体拒绝");
+        let context = format!("{err:?}");
+        assert!(context.contains("单文件"), "got {context}");
+        assert!(
+            !base.join("extensions").join("festival-art").exists(),
+            "越界后不得留下残留目录"
+        );
+    }
+
+    #[test]
+    fn asset_package_over_total_limit_is_rejected_without_residue() {
+        let dir = temp_base("asset-huge-total");
+        let base = dir.path().to_path_buf();
+        let per = MAX_ASSET_FILE_BYTES / 2 + 1;
+        let count = MAX_ASSET_TOTAL_BYTES / per + 1;
+        let assets: Vec<serde_json::Value> = (0..count)
+            .map(|i| {
+                serde_json::json!({"id": format!("a{i}"), "path": format!("assets/a{i}.png"),
+                                   "kind": "image"})
+            })
+            .collect();
+        let files: Vec<(String, Vec<u8>)> = (0..count)
+            .map(|i| (format!("assets/a{i}.png"), vec![0u8; per as usize]))
+            .collect();
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(rel, data)| (rel.as_str(), data.as_slice()))
+            .collect();
+        let src = write_asset_package(
+            &base,
+            "festival-art",
+            serde_json::Value::Array(assets),
+            &refs,
+        );
+
+        let err = import_extension_package_at(&base, src.to_str().unwrap())
+            .expect_err("超过总尺寸上限应整体拒绝");
+        let context = format!("{err:?}");
+        assert!(context.contains("总字节"), "got {context}");
+        assert!(
+            !base.join("extensions").join("festival-art").exists(),
+            "越界后不得留下残留目录"
+        );
+    }
+
+    #[test]
+    fn asset_package_rejects_missing_file_entry() {
+        let dir = temp_base("asset-missing-file");
+        let base = dir.path().to_path_buf();
+        let src = write_asset_package(
+            &base,
+            "festival-art",
+            serde_json::json!([{"id": "bg", "path": "assets/bg.png", "kind": "image"}]),
+            &[],
+        );
+
+        let err = import_extension_package_at(&base, src.to_str().unwrap())
+            .expect_err("清单指向不存在的文件应整体拒绝");
+        let context = format!("{err:?}");
+        assert!(context.contains("不存在"), "got {context}");
+    }
+
+    #[test]
+    fn non_asset_package_skips_asset_volume_gate() {
+        let dir = temp_base("asset-gate-scope");
+        let base = dir.path().to_path_buf();
+        let src = base.join("incoming").join("theme-pack");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join(MANIFEST_FILE),
+            serde_json::json!({
+                "id": "theme-pack",
+                "name": "主题包",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "kind": "theme",
+                "contributes": {"theme": {"--app-bg": "#101010"}},
+                "permissions": ["theme:write"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(src.join(SKILL_FILE), "# 主题包\n").unwrap();
+        std::fs::write(
+            src.join("big.bin"),
+            vec![0u8; (MAX_ASSET_FILE_BYTES + 1) as usize],
+        )
+        .unwrap();
+
+        let package = import_extension_package_at(&base, src.to_str().unwrap())
+            .expect("非素材包不受素材体积门约束");
+        assert_eq!(package.kind, "theme");
     }
 }
