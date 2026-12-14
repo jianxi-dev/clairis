@@ -8,6 +8,7 @@ mod extension_packages;
 mod extensions;
 mod fonts;
 mod media_protocol;
+mod pptx_viewer;
 mod surfaces;
 mod types;
 mod validation;
