@@ -594,3 +594,121 @@ test("Delete 清空单元格矩形选区（不删行）", async ({ page }) => {
   expect(after).toContain("| 7 | 8 | 9 |");
   await expect(table.locator("tbody tr")).toHaveCount(3);
 });
+
+// ── 第四轮反馈：行 / 列条按住拖扩选偶发无反应（静默重排）回归探针 ──────────
+//
+// 重复 press-drag-release 循环（含 hover 前置态，每次从起手条中心按下、拖到
+// 目标条中心）：每次都必须落定为「起手条..目标条」的整行 / 整列选区，且文档
+// 字节不变。零「无反应」与零「静默重排」是判据。
+
+async function selectedCoords(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    document
+      .querySelectorAll<HTMLTableCellElement>(
+        ".cm-table th[data-row], .cm-table td[data-row]",
+      )
+      .forEach((cell) => {
+        if (cell.classList.contains("cm-table-cell-selected")) {
+          out.push(`${cell.dataset.row},${cell.dataset.col}`);
+        }
+      });
+    return out.sort();
+  });
+}
+
+test("列条 20 次 press-drag-release：每次落定起手列..目标列区间，字节不变", async ({
+  page,
+}) => {
+  await openTableDoc(page, DOC);
+  const wrap = page.locator(".cm-table-wrap").first();
+  await wrap.hover();
+  const before = await readSource(page);
+
+  const bars = page.locator(".cm-table-col-bar");
+  await expect(bars).toHaveCount(3);
+
+  let noResponse = 0;
+  let reorder = 0;
+  for (let i = 0; i < 20; i += 1) {
+    const from = i % 3;
+    const to = (from + 2) % 3;
+    const barFrom = page.locator(`.cm-table-col-bar[data-col="${from}"]`);
+    const barTo = page.locator(`.cm-table-col-bar[data-col="${to}"]`);
+    const boxFrom = (await barFrom.boundingBox())!;
+    const boxTo = (await barTo.boundingBox())!;
+    await page.mouse.move(
+      boxFrom.x + boxFrom.width / 2,
+      boxFrom.y + boxFrom.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      boxTo.x + boxTo.width / 2,
+      boxTo.y + boxTo.height / 2,
+      { steps: 6 },
+    );
+    await page.mouse.up();
+    await page.waitForTimeout(60);
+
+    const lo = Math.min(from, to);
+    const hi = Math.max(from, to);
+    const expected: string[] = [];
+    for (let c = lo; c <= hi; c += 1) {
+      expected.push(`-1,${c}`, `0,${c}`, `1,${c}`, `2,${c}`);
+    }
+    const got = await selectedCoords(page);
+    if (got.length === 0) noResponse += 1;
+    if (got.join("|") !== [...expected].sort().join("|")) reorder += 1;
+  }
+  expect(noResponse).toBe(0);
+  expect(reorder).toBe(0);
+  expect(await readSource(page)).toBe(before);
+});
+
+test("行条 20 次 press-drag-release：每次落定起手行..目标行区间，字节不变", async ({
+  page,
+}) => {
+  await openTableDoc(page, DOC);
+  const wrap = page.locator(".cm-table-wrap").first();
+  await wrap.hover();
+  const before = await readSource(page);
+
+  const bars = page.locator(".cm-table-row-bar");
+  await expect(bars).toHaveCount(3);
+
+  let noResponse = 0;
+  let reorder = 0;
+  for (let i = 0; i < 20; i += 1) {
+    const from = i % 3;
+    const to = (from + 2) % 3;
+    const barFrom = page.locator(`.cm-table-row-bar[data-row="${from}"]`);
+    const barTo = page.locator(`.cm-table-row-bar[data-row="${to}"]`);
+    const boxFrom = (await barFrom.boundingBox())!;
+    const boxTo = (await barTo.boundingBox())!;
+    await page.mouse.move(
+      boxFrom.x + boxFrom.width / 2,
+      boxFrom.y + boxFrom.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      boxTo.x + boxTo.width / 2,
+      boxTo.y + boxTo.height / 2,
+      { steps: 6 },
+    );
+    await page.mouse.up();
+    await page.waitForTimeout(60);
+
+    const lo = Math.min(from, to);
+    const hi = Math.max(from, to);
+    const expected: string[] = [];
+    for (let r = lo; r <= hi; r += 1) {
+      expected.push(`${r},0`, `${r},1`, `${r},2`);
+    }
+    const got = await selectedCoords(page);
+    if (got.length === 0) noResponse += 1;
+    if (got.join("|") !== [...expected].sort().join("|")) reorder += 1;
+  }
+  expect(noResponse).toBe(0);
+  expect(reorder).toBe(0);
+  expect(await readSource(page)).toBe(before);
+});

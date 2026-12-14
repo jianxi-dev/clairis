@@ -242,7 +242,7 @@ export function createCapsuleToolbar(
     const btnRect = btn.getBoundingClientRect();
     const width = caret.offsetWidth || 0;
     const height = caret.offsetHeight || 0;
-    const left = iconRect.right - btnRect.left + 2 - width;
+    const left = iconRect.right - btnRect.left + 4 - width;
     const top = iconRect.top + iconRect.height / 2 - btnRect.top - height / 2;
     caret.style.left = `${left}px`;
     caret.style.top = `${top}px`;

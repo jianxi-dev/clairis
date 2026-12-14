@@ -945,6 +945,24 @@ function insertionIndexAt(
   return best;
 }
 
+/**
+ * 按指针位置求「指针落在哪根条」：条 i 覆盖 `[boundaries[i], boundaries[i+1])`，
+ * 共 count 根。扩选模式的 head 用它而不是插入位——条带中心常落在两条边界正中，
+ * 插入位会因平局偏一格（第四轮反馈的拖拽错位）。
+ */
+function barIndexAt(
+  pointer: number,
+  boundaries: readonly number[],
+  count: number,
+): number {
+  for (let i = 0; i < count; i += 1) {
+    const left = boundaries[i]!;
+    const right = boundaries[i + 1] ?? left;
+    if (pointer < right) return i;
+  }
+  return count - 1;
+}
+
 /** 拖拽中给 wrap 打的标记，供 CSS 显示抓取态。 */
 const BAR_DRAG_CLASS = {
   col: "cm-table-col-bar-dragging",
@@ -2096,6 +2114,35 @@ function installTablePointer(view: EditorView): void {
     true,
   );
 
+  // 行列条：document 捕获阶段按几何兜底。选区胶囊是 fixed 浮层（z-index 3000，
+  // 挂在 body 下而非 view.dom 内），会盖住表格左缘 / 上缘的条带——指针落在条带
+  // 上实际命中胶囊图标，条自身的 pointerdown 收不到，拖拽无反应（第四轮反馈）。
+  // 绑 document 才收得到胶囊上的事件（view.dom 是 .cm-content，胶囊是它的兄弟）。
+  // 条自身监听仍是主路径，这里只在「命中区含指针但事件没落在条上」时补一次。
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      const widget = liveTableWidgets.get(view);
+      if (!widget) return;
+      if (event.button !== 0) return;
+      const hit = widget.barHitAt(event.clientX, event.clientY);
+      if (!hit) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target instanceof HTMLElement &&
+        (target.matches?.(".cm-table-col-bar") ||
+          target.matches?.(".cm-table-row-bar"))
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (hit.kind === "col") widget.startColumnDrag(view, hit.index, event);
+      else widget.startRowDrag(view, hit.index, event);
+    },
+    true,
+  );
+
   // 普通单元格点击：冒泡阶段，与旧的逐节点监听同相位。提前到捕获阶段会拦住
   // CM6 自己的 mousedown（它据此重建 widget），改变单元格 DOM 的重建时序，
   // 让「下一帧开编辑器」落到旧节点上。
@@ -2251,6 +2298,43 @@ export class TableWidget extends WidgetType {
   private wrapEl: HTMLElement | null = null;
   private tableEl: HTMLTableElement | null = null;
   private boundariesEl: HTMLElement | null = null;
+  /**
+   * 指针是否落在某根行列条上（按实时 DOM 几何判定，不用缓存矩形——滚动 /
+   * resize 后缓存会过期）。供 `installTablePointer` 的 document 捕获委托用：
+   * 选区胶囊是 fixed 浮层，会盖住表格左缘 / 上缘的条带，指针落在条带上实际
+   * 命中胶囊图标，条自身的 pointerdown 收不到，拖拽无反应（第四轮反馈）。
+   */
+  barHitAt(
+    clientX: number,
+    clientY: number,
+  ): { kind: "col" | "row"; index: number } | null {
+    const wrap = this.wrapEl?.isConnected
+      ? this.wrapEl
+      : this.view?.dom.querySelector<HTMLElement>(
+          `.cm-table-wrap[data-table-index="${this.tableIndex}"]`,
+        );
+    if (!wrap) return null;
+    const bars = wrap.querySelectorAll<HTMLElement>(
+      ".cm-table-col-bar, .cm-table-row-bar",
+    );
+    for (const bar of bars) {
+      const rect = bar.getBoundingClientRect();
+      if (
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      ) {
+        const kind = bar.classList.contains("cm-table-col-bar")
+          ? "col"
+          : "row";
+        const raw = bar.dataset.col ?? bar.dataset.row ?? "";
+        const index = Number(raw);
+        if (Number.isInteger(index)) return { kind, index };
+      }
+    }
+    return null;
+  }
 
   constructor(
     block: TableBlock,
@@ -2553,6 +2637,7 @@ export class TableWidget extends WidgetType {
         headCol: max,
         explicit: true,
         kind: "cols",
+        fromBarDrag: true,
       });
     } else {
       setCellSelection(view, {
@@ -2563,6 +2648,7 @@ export class TableWidget extends WidgetType {
         headCol: block.header.length - 1,
         explicit: true,
         kind: "rows",
+        fromBarDrag: true,
       });
     }
   }
@@ -3188,10 +3274,15 @@ export class TableWidget extends WidgetType {
 
     // quiet 式判定（#2367）：该条已在同型整行 / 整列选区内 → 本次拖动是「移动」
     // （既有 R-8 行为）；否则是「扩选」——起手选中该条，沿条拖动扩展选区。
+    //
+    // `fromBarDrag` 排除上一条拖拽留下的整行 / 整列选区：它是扩选的结果，不是
+    // 用户单击 / Shift 点出来的「已选中」状态。不排除的话，连续第二次拖拽会被
+    // 判成移动 → 用户看到「拖了没反应」（实为静默重排，第四轮反馈）。
     const existing = getCellSelection(view);
     const selectionKind = kind === "col" ? "cols" : "rows";
     const alreadySelected =
       existing !== null &&
+      !existing.fromBarDrag &&
       existing.tableIndex === this.tableIndex &&
       (existing.kind ?? "range") === selectionKind &&
       barIndexInRange(existing, kind, from);
@@ -3324,7 +3415,6 @@ export class TableWidget extends WidgetType {
       const travelled = kind === "col" ? Math.abs(dx) : Math.abs(dy);
       if (!state.active && travelled < BAR_DRAG_THRESHOLD) return;
       const pointer = kind === "col" ? moveEvent.clientX : moveEvent.clientY;
-      const head = insertionIndexAt(pointer, boundaries);
       if (!state.active) {
         state.active = true;
         if (state.mode === "select") {
@@ -3340,11 +3430,12 @@ export class TableWidget extends WidgetType {
           line.style.opacity = "1";
         }
       }
-      state.target = head;
       if (state.mode === "select") {
-        this.setBarSelection(view, kind, state.anchor, head);
+        state.target = barIndexAt(pointer, boundaries, count);
+        this.setBarSelection(view, kind, state.anchor, state.target);
         return;
       }
+      state.target = insertionIndexAt(pointer, boundaries);
       placeLine(state.target);
       placeThumb(moveEvent);
       if (state.thumb) state.thumb.style.opacity = "1";
@@ -3398,9 +3489,17 @@ export class TableWidget extends WidgetType {
       }
 
       if (mode === "select") {
-        // 扩选：未过阈值 = 单击选中该条；过阈值 = 落定 anchor..target 整行 / 整列。
-        const head = wasActive ? target : from;
-        this.setBarSelection(view, kind, state.anchor, head);
+        // 扩选：过阈值 = 落定 anchor..target 整行 / 整列（fromBarDrag 标记，
+        // 让下一次拖拽不被误判成移动）；未过阈值 = 单击选中该条（走
+        // selectColumnFor / selectRowFor，不带 fromBarDrag——否则 R-8 的
+        // 「先单击选中该条，再拖」永远判不出移动）。
+        if (wasActive) {
+          this.setBarSelection(view, kind, state.anchor, target);
+        } else if (kind === "col") {
+          this.selectColumnFor(view, from);
+        } else {
+          this.selectRowFor(view, from);
+        }
         this.refreshOverlay(view);
         view.focus();
         return;
