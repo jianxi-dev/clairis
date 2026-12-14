@@ -286,7 +286,7 @@ describe("editorDecorations", () => {
       );
     });
 
-    it("reveals faint backticks when the cursor enters the code range", () => {
+    it("hides backticks when the cursor enters the code range", () => {
       view = createEditor("Use `code` here");
       placeCursor(5);
 
@@ -294,7 +294,10 @@ describe("editorDecorations", () => {
         view.dom.querySelector(".cm-inline-code.cm-block-active"),
       ).not.toBeNull();
       expect(view.dom.querySelectorAll(".cm-code-marker-active")).toHaveLength(
-        2,
+        0,
+      );
+      expect(view.dom.querySelector(".cm-content")?.textContent).not.toContain(
+        "`",
       );
     });
 

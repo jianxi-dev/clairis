@@ -1016,13 +1016,7 @@ body {
   color: var(--tone-code, #e59ac0);
 }
 
-/* 活跃块：低透明度显示反引号 */
-.cm-code-marker-active {
-  color: var(--app-text-3);
-  opacity: 0.4;
-  font-family: var(--type-font-mono);
-  font-size: 0.85em;
-}
+/* 行内代码 */
 
 /* 围栏代码块：整段是一张圆角卡片（与 reader.css 的 .code-block 同形） */
 .cm-line.cm-fenced-code {

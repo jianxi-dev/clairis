@@ -59,8 +59,20 @@ describe("IconDef 双字段契约", () => {
     }
   });
 
-  it("字幕与快捷键说明的 path 字符串不同", () => {
-    expect(ICONS.subtitle.s).not.toBe(ICONS.keyboardHints.s);
+  it("格式刷为直立宽扁刷剪影（顶部环柄 + 水平刷带 + 底部小尾）", () => {
+    const s = ICONS.formatPainter.s ?? "";
+    // 顶部环柄：x 9.5..14.5、y 3.2..6.5 的闭合圆角矩形。
+    expect(s).toContain("M9.5 3.2h5");
+    expect(s).toContain("V4.4a1.2 1.2 0 0 1 1.2-1.2z");
+    // 刷体：x 2.6..21.4 的宽矩形，横带线把它分成上下两格。
+    expect(s).toContain("M4 10.4h16");
+    expect(s).toContain("M4 14.2h16");
+    // 底部小尾：右下凸出的小矩形。
+    expect(s).toContain("M13.6 18.4h2.6");
+  });
+
+  it("格式刷与清除格式（eraser）不是同一套图形", () => {
+    expect(ICONS.formatPainter.s).not.toBe(ICONS.eraser.s);
   });
 
   it("随机播放为经典 shuffle 形：交叉曲线 + 两个实心三角箭头", () => {
