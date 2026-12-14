@@ -160,7 +160,7 @@ describe("胶囊选区工具条（第四轮）", () => {
     handle.destroy();
   });
 
-  it("悬停另一按钮关闭已开面板", () => {
+  it("点击另一按钮切换面板（旧面板立即收起）", () => {
     vi.useFakeTimers();
     const { handle } = mount();
     const alignBtn = handle.element.querySelector(
@@ -169,13 +169,13 @@ describe("胶囊选区工具条（第四轮）", () => {
     const aiBtn = handle.element.querySelector(
       '.capsule-btn[data-action="ai-polish"]',
     )!;
-    alignBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    alignBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     expect(
       handle.element.querySelector('[data-testid="capsule-align-panel"]'),
     ).not.toBeNull();
-    aiBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    aiBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     expect(
       handle.element.querySelector('[data-testid="capsule-align-panel"]'),
     ).toBeNull();
@@ -191,10 +191,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const convertBtn = handle.element.querySelector(
       '.capsule-btn[data-action="convert"]',
     )!;
-    convertBtn.dispatchEvent(
-      new PointerEvent("pointerenter", { bubbles: true }),
-    );
-    vi.advanceTimersByTime(200);
+    convertBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     const panel = handle.element.querySelector(
       '[data-testid="capsule-convert-panel"]',
     )!;
@@ -211,8 +209,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const alignBtn = handle.element.querySelector(
       '.capsule-btn[data-action="align"]',
     )!;
-    alignBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    alignBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     const panel = handle.element.querySelector(
       '[data-testid="capsule-align-panel"]',
     );
@@ -243,8 +241,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const alignBtn = handle.element.querySelector(
       '.capsule-btn[data-action="align"]',
     )!;
-    alignBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    alignBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     const justify = handle.element.querySelector(
       '[data-testid="capsule-align-justify"] svg',
     );
@@ -264,8 +262,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const alignBtn = handle.element.querySelector(
       '.capsule-btn[data-action="align"]',
     )!;
-    alignBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    alignBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     const panel = handle.element.querySelector(
       '[data-testid="capsule-align-panel"]',
     );
@@ -292,8 +290,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const alignBtn = handle.element.querySelector(
       '.capsule-btn[data-action="align"]',
     )!;
-    alignBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    alignBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     expect(
       handle.element.querySelector('[data-testid="capsule-align-panel"]'),
     ).not.toBeNull();
@@ -312,8 +310,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const alignBtn = handle.element.querySelector(
       '.capsule-btn[data-action="align"]',
     )!;
-    alignBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    alignBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     expect(
       handle.element.querySelector('[data-testid="capsule-align-panel"]'),
     ).not.toBeNull();
@@ -331,8 +329,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const alignBtn = handle.element.querySelector(
       '.capsule-btn[data-action="align"]',
     )!;
-    alignBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    alignBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     const indent = handle.element.querySelector(
       '[data-testid="capsule-align-indent"]',
     )!;
@@ -347,8 +345,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const aiBtn = handle.element.querySelector(
       '.capsule-btn[data-action="ai-polish"]',
     )!;
-    aiBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    aiBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     const panel = handle.element.querySelector(
       '[data-testid="capsule-ai-panel"]',
     );
@@ -398,10 +396,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const convertBtn = handle.element.querySelector(
       '.capsule-btn[data-action="convert"]',
     )!;
-    convertBtn.dispatchEvent(
-      new PointerEvent("pointerenter", { bubbles: true }),
-    );
-    vi.advanceTimersByTime(200);
+    convertBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     const panel = handle.element.querySelector(
       '[data-testid="capsule-convert-panel"]',
     );
@@ -421,10 +417,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const convertBtn = handle.element.querySelector(
       '.capsule-btn[data-action="convert"]',
     )!;
-    convertBtn.dispatchEvent(
-      new PointerEvent("pointerenter", { bubbles: true }),
-    );
-    vi.advanceTimersByTime(200);
+    convertBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     const target = handle.element.querySelector(
       '[data-testid="capsule-convert-convert-table"]',
     )!;
@@ -439,10 +433,8 @@ describe("胶囊选区工具条（第四轮）", () => {
     const convertBtn = handle.element.querySelector(
       '.capsule-btn[data-action="convert"]',
     )!;
-    convertBtn.dispatchEvent(
-      new PointerEvent("pointerenter", { bubbles: true }),
-    );
-    vi.advanceTimersByTime(200);
+    convertBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     const target = handle.element.querySelector(
       '[data-testid="capsule-convert-convert-code"]',
     )!;
@@ -490,8 +482,8 @@ describe("下划线线型八项（#2366）", () => {
     const btn = handle.element.querySelector(
       '.capsule-btn[data-action="format-underline"]',
     )!;
-    btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-    vi.advanceTimersByTime(200);
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    vi.advanceTimersByTime(0);
     return handle.element.querySelector(
       '[data-testid="capsule-underline-panel"]',
     )!;

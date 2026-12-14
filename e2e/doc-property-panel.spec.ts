@@ -167,11 +167,11 @@ async function setMode(page: Page, mode: "preview" | "edit" | "source") {
 }
 
 /**
- * 走「更多」→「从模版复制」选模板（真实 hover / click 链，与用户操作一致）。
+ * 走「更多」→「从模版复制」选模板（click-to-open 链，与用户操作一致）。
  */
 async function applyTemplate(page: Page, name: string): Promise<void> {
-  await page.locator('[data-testid="dpb-more"]').hover();
-  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
+  await page.locator('[data-testid="dpb-more"]').click();
+  await page.locator('[data-testid="dpb-menu-from-template"]').click();
   await page.locator(`[data-name="${name}"]`).click();
 }
 
@@ -207,7 +207,7 @@ function panel(page: Page, variant: "A" | "B") {
 }
 
 async function openPalette(page: Page, variant: "A" | "B"): Promise<void> {
-  await panel(page, variant).locator('[data-testid="dpb-more"]').hover();
+  await panel(page, variant).locator('[data-testid="dpb-more"]').click();
   await page.locator('[data-testid="dpb-menu-add-field"]').click();
 }
 
@@ -3683,7 +3683,7 @@ test("#2406 全选移入「更多」菜单：含 title 与标签行，只做全�
   const b = panel(page, "B");
   await expect(b.locator('[data-testid="dpb-select-all"]')).toHaveCount(0);
 
-  await b.locator('[data-testid="dpb-more"]').hover();
+  await b.locator('[data-testid="dpb-more"]').click();
   await page.locator('[data-testid="dpb-menu-select-all"]').click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 4 项",
@@ -3697,7 +3697,7 @@ test("#2406 全选移入「更多」菜单：含 title 与标签行，只做全�
     1,
   );
 
-  await b.locator('[data-testid="dpb-more"]').hover();
+  await b.locator('[data-testid="dpb-more"]').click();
   await page.locator('[data-testid="dpb-menu-select-all"]').click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 4 项",
@@ -3719,7 +3719,7 @@ test("#2406 全选单动作：重复点击保持全选，含 title，无反选",
 
   await expect(b.locator('[data-testid="dpb-ops"]')).toHaveCount(0);
 
-  await b.locator('[data-testid="dpb-more"]').hover();
+  await b.locator('[data-testid="dpb-more"]').click();
   await selectAll().click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 5 项",
@@ -3733,7 +3733,7 @@ test("#2406 全选单动作：重复点击保持全选，含 title，无反选",
   );
   await dpbRecord(page, "1042", "01-selected-all");
 
-  await b.locator('[data-testid="dpb-more"]').hover();
+  await b.locator('[data-testid="dpb-more"]').click();
   await selectAll().click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 5 项",
@@ -3746,13 +3746,13 @@ test("#2406 全选单动作：重复点击保持全选，含 title，无反选",
   await expect(b.locator(".dpb-row-selected")).toHaveCount(0);
   await dpbRecord(page, "1042", "03-cleared-after-outside-click");
 
-  await b.locator('[data-testid="dpb-more"]').hover();
+  await b.locator('[data-testid="dpb-more"]').click();
   await selectAll().click();
   await b.locator('[data-key="score"] [data-testid="dpb-row-handle"]').click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 4 项",
   );
-  await b.locator('[data-testid="dpb-more"]').hover();
+  await b.locator('[data-testid="dpb-more"]').click();
   await selectAll().click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 5 项",
@@ -3879,7 +3879,7 @@ test("#1128 选择模型：0 选中 / 单选 / 标签参与 / 全选含 title �
   expect(await effectiveBg(page, '[data-key="tags"] .dpb-tag')).not.toBe(soft);
   await dpbRecord(page, "1162", "02-b-value-through");
 
-  await b.locator('[data-testid="dpb-more"]').hover();
+  await b.locator('[data-testid="dpb-more"]').click();
   await selectAll().click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 4 项",
@@ -3901,7 +3901,7 @@ test("#1128 选择模型：0 选中 / 单选 / 标签参与 / 全选含 title �
     "已选 3 项",
   );
 
-  await b.locator('[data-testid="dpb-more"]').hover();
+  await b.locator('[data-testid="dpb-more"]').click();
   await selectAll().click();
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 4 项",
@@ -4033,7 +4033,7 @@ test("#2412 全选删除含标题位：title 一并删除", async ({ page }) => 
   await setMode(page, "edit");
   const b = panel(page, "B");
 
-  await b.locator('[data-testid="dpb-more"]').hover();
+  await b.locator('[data-testid="dpb-more"]').click();
   await page.locator('[data-testid="dpb-menu-select-all"]').click();
   await b.locator('[data-testid="dpb-ops-del"]').click();
   // #2412：title 不再排除，全选删除后标题位一并消失。
@@ -4889,8 +4889,8 @@ test("模板菜单：通用 / 会议记录 / 需求 三项，A/B 两态可用", 
   await page.locator('[data-testid="dpb-reopen"]').click();
   const a = panel(page, "B");
   await expect(a).toBeVisible();
-  await a.locator('[data-testid="dpb-more"]').hover();
-  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
+  await a.locator('[data-testid="dpb-more"]').click();
+  await page.locator('[data-testid="dpb-menu-from-template"]').click();
   const menu = page.locator('[data-testid="dpb-template-menu"]');
   await expect(menu).toBeVisible();
   await expect(menu.locator('[data-testid="dpb-template-option"]')).toHaveCount(
@@ -4903,8 +4903,8 @@ test("模板菜单：通用 / 会议记录 / 需求 三项，A/B 两态可用", 
   await expect(menu).toHaveCount(0);
 
   await setVariant(page, "B");
-  await panel(page, "B").locator('[data-testid="dpb-more"]').hover();
-  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
+  await panel(page, "B").locator('[data-testid="dpb-more"]').click();
+  await page.locator('[data-testid="dpb-menu-from-template"]').click();
   await expect(page.locator('[data-testid="dpb-template-menu"]')).toBeVisible();
 });
 

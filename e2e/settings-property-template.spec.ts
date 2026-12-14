@@ -66,8 +66,10 @@ async function newDoc(page: Page): Promise<void> {
 }
 
 async function applyTemplate(page: Page, name: string): Promise<void> {
-  await page.locator('[data-testid="dpb-more"]').hover();
-  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
+  // 新建文档默认隐藏面板（#2617 / 第五轮）：先点右缘恢复条再开菜单。
+  await page.locator('[data-testid="dpb-reopen"]').click();
+  await page.locator('[data-testid="dpb-more"]').click();
+  await page.locator('[data-testid="dpb-menu-from-template"]').click();
   await page.locator(`[data-name="${name}"]`).click();
 }
 

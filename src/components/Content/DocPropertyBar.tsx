@@ -3185,8 +3185,9 @@ function MoreMenu({
    * 指针离开「触发钮 ∪ 菜单面板」并集后的宽限关闭计时。
    * 触发钮与面板之间有一段间隙，指针从触发钮移进面板会先离开触发钮——立即
    * 关闭会让面板在指针到达前消失；留 120ms 宽限，进入面板即取消（#2553）。
-   * 兄弟行 hover 复用同一计时（#2617）：移到普通行 = 离开本菜单，宽限后关闭；
-   * 移到带二级的行时该行自身 openSub 会取消计时，故不误关。
+   * 菜单只由点击打开（第五轮 click-to-open 契约）；兄弟行 hover 复用同一计时，
+   * 移到普通行 = 离开本菜单，宽限后关闭；移到带二级的行时该行自身 openSub 会
+   * 取消计时，故不误关。
    */
   const closeTimer = useRef<number | null>(null);
   const cancelClose = useCallback(() => {
@@ -3252,7 +3253,6 @@ function MoreMenu({
         aria-label="更多"
         aria-haspopup="menu"
         aria-expanded={open}
-        onPointerEnter={openMenu}
         onClick={openMenu}
       >
         <Icon name="more" size={14} />
@@ -3423,7 +3423,6 @@ function TemplateSubmenu({
         data-testid="dpb-menu-from-template"
         aria-haspopup="menu"
         aria-expanded={open}
-        onPointerEnter={openSub}
         onClick={openSub}
       >
         <span className="dpb-menu-ico">
@@ -3552,7 +3551,7 @@ function TitleValue({ field, editable, onCommit }: TitleValueProps) {
 interface DocPropertyBarProps {
   content: string;
   mode: EditorMode;
-  /** 新建（未落盘）文档：默认显隐走全局 newDocVisible。 */
+  /** 新建（未落盘）文档：一律默认隐藏（见 newTabWith 与下方 effect）。 */
   isNewDoc?: boolean;
   /** 文档标识：切换文档时隔离用户判定的类型。 */
   docKey?: string;
@@ -3678,8 +3677,8 @@ export default function DocPropertyBar({
   // 进入预览 / 编辑模式时应用配置默认档；从源码态切回保留用户状态（P-1）。
   // 面板会因宿主切换（固定宿主 ↔ 正文流 widget）重挂载，模式记忆必须跨重挂载，
   // 故提升到模块作用域（#1157）。
-  // 新建文档（#2617）：模式默认档不得覆盖 newDocVisible——新文档默认隐藏是
-  // 全局设置，若被「编辑默认：显示」立刻打开，恢复条就永远不出现。
+  // 新建文档（#2617 / 第五轮）：模式默认档不得把新文档打开——新文档一律隐藏，
+  // 否则恢复条永远不出现。
   useEffect(() => {
     if (mode !== "preview" && mode !== "edit") return;
     const defaultsKey = `${previewDefault}/${editDefault}`;
@@ -3700,19 +3699,16 @@ export default function DocPropertyBar({
     isNewDoc,
   ]);
 
-  // 新建文档默认显隐（newDocVisible）；跨宿主重挂载只认首次，避免恢复被重置。
-  // 缺省 false：新文档只有托管日期，默认隐藏（#2617），显式设为显示时以其为准。
+  // 新建文档一律隐藏（#2617 / 第五轮）：不再读 newDocVisible。跨宿主重挂载只认首次，
+  // 避免用户手动恢复（右缘恢复条）后被默认值重新隐藏。
   useEffect(() => {
     if (!isNewDoc) return;
-    const visible = propertyBar?.newDocVisible ?? false;
     const known = lastNewDocDefault;
-    lastNewDocDefault = { key: docKey, visible };
-    // 新文档首次挂载：store 创建文档时已按 newDocVisible 设定显隐，保留当前态
-    // （隐藏态无宿主，首次挂载可能发生在用户手动恢复之后，不能再按默认值覆盖）。
+    lastNewDocDefault = { key: docKey, visible: false };
     if (known.key !== docKey) return;
-    if (known.visible === visible) return;
-    setHidden(!visible);
-  }, [isNewDoc, propertyBar?.newDocVisible, setHidden, docKey]);
+    if (!known.visible) return;
+    setHidden(true);
+  }, [isNewDoc, setHidden, docKey]);
 
   // 窄窗（<720px）自动胶囊：只覆盖「用户从未手动选择」的形态，且不写偏好。
   useEffect(() => {

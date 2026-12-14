@@ -1472,9 +1472,31 @@ export function floatingToolbar(allowCapsule = false) {
       }
     };
     const onPointerMove = (e: PointerEvent) => {
-      if (!pointerDown || insideWheel(e.target)) return;
+      if (insideWheel(e.target)) return;
+      // 指针滑进属性面板区域：取消待重弹的正文工具条（#2459）。否则按下正文后
+      // 拖到面板上释放，pointerup 的旧选区会触发 scheduleShow 重弹。
+      if (inPropertyPanelSurface(e.target)) {
+        window.clearTimeout(showTimer);
+        if (!pointerDown) return;
+      }
+      if (!pointerDown) return;
       pointer = { x: e.clientX, y: e.clientY };
     };
+    /**
+     * 属性面板（含宿主留白 / 浮层菜单 / 面板空白）判定：指针落在这些区域时
+     * 正文工具条不得重弹（#2459）。抽成一处供 pointerdown / pointerup /
+     * pointermove 复用，避免三条路径各写一套漏掉某条（第五轮根因修复）。
+     */
+    const inPropertyPanelSurface = (target: EventTarget | null): boolean => {
+      const t = target as HTMLElement | null;
+      if (!t || typeof t.closest !== "function") return false;
+      if (t.closest(".dpb-menu")) return true;
+      if (t.closest(PANEL_CONTROL_SELECTOR)) return false;
+      return !!t.closest(
+        `.${DPB_EMBED_CLASS}, .dpb-panel, [data-testid="doc-property-host"]`,
+      );
+    };
+
     const onPointerUp = (e: PointerEvent) => {
       if (insideWheel(e.target)) {
         pointerDown = false;
@@ -1494,23 +1516,7 @@ export function floatingToolbar(allowCapsule = false) {
       // 重新弹出（#2459）。宿主留白不重弹。
       const t = e.target as HTMLElement | null;
       if (t && typeof t.closest === "function") {
-        if (
-          t.closest(`.${DPB_EMBED_CLASS}`) &&
-          !t.closest(PANEL_CONTROL_SELECTOR)
-        ) {
-          return;
-        }
-        // 属性面板固定宿主 / 面板根（无 frontmatter 时属性块在内容区上方，
-        // 不在 .cm-dpb-embed 内）：点击空白同样不得重弹正文工具条（#2459）。
-        // 浮层菜单（.dpb-menu）portaled 到 body，同样不重弹。
-        const inDpbMenu = !!t.closest(".dpb-menu");
-        if (inDpbMenu) return;
-        if (
-          t.closest('.dpb-panel, [data-testid="doc-property-host"]') &&
-          !t.closest(PANEL_CONTROL_SELECTOR)
-        ) {
-          return;
-        }
+        if (inPropertyPanelSurface(t)) return;
         // 表格单元格（含编辑层）：正文工具条不得出现，单元格胶囊是唯一工具条。
         if (
           t.closest(
@@ -1569,9 +1575,7 @@ export function floatingToolbar(allowCapsule = false) {
     const onEmbedHostPress = (e: PointerEvent) => {
       const t = e.target as HTMLElement | null;
       if (!t || typeof t.closest !== "function") return;
-      const inMenu = !!t.closest(".dpb-menu");
-      if (!inMenu && !t.closest(`.${DPB_EMBED_CLASS}`)) return;
-      if (!inMenu && t.closest(PANEL_CONTROL_SELECTOR)) return;
+      if (!inPropertyPanelSurface(t)) return;
       hide();
       const { from, to } = view.state.selection.main;
       if (from !== to) {
@@ -1584,21 +1588,10 @@ export function floatingToolbar(allowCapsule = false) {
 
     // 固定宿主（无 frontmatter 时属性块在内容区上方）与嵌入宿主同语义：
     // 点击面板空白 / 宿主留白同样收起正文工具条、清旧选区并失焦（#2459）。
-    // `.dpb-menu` 是 createPortal 到 body 的浮层（日期轮 / 标签 / 类型菜单），
-    // 不在 `.dpb-panel` 或宿主内，旧选择器漏掉 → 点菜单空白仍会重弹正文工具条。
     const onFixedHostPress = (e: PointerEvent) => {
       const t = e.target as HTMLElement | null;
       if (!t || typeof t.closest !== "function") return;
-      const inMenu = !!t.closest(".dpb-menu");
-      if (
-        !inMenu &&
-        !t.closest('.dpb-panel, [data-testid="doc-property-host"]')
-      ) {
-        return;
-      }
-      // 浮层菜单（.dpb-menu）整体视为「非控件」：点菜单空白 / 行都收起正文
-      // 工具条。面板内真正的控件（输入 / 按钮 / 值区 / 行…）不收起。
-      if (!inMenu && t.closest(PANEL_CONTROL_SELECTOR)) return;
+      if (!inPropertyPanelSurface(t)) return;
       hide();
       const { from, to } = view.state.selection.main;
       if (from !== to) {

@@ -636,44 +636,11 @@ export function createCapsuleToolbar(
   window.addEventListener("scroll", onScroll, true);
 
   /**
-   * 悬停展开（#5）：指针进入带面板的按钮即开面板。
+   * click-to-open 契约（第五轮）：面板只由点击打开 / 切换，hover 仅高亮。
    * 面板一旦打开即保持，直到外部 pointerdown / Esc / 选中某项才关——
    * 指针移出工具条+面板并集不再自动关闭（2026-12-08 用户推翻原「离开即关」）。
    * 点击按钮仍作回退（按钮 run 里 `openPanelOf` 同面板再点关闭）。
    */
-  const HOVER_OPEN_MS = 90;
-  let openTimer = 0;
-
-  const clearTimers = () => {
-    window.clearTimeout(openTimer);
-    openTimer = 0;
-  };
-
-  const scheduleOpen = (open: () => void) => {
-    window.clearTimeout(openTimer);
-    openTimer = window.setTimeout(() => {
-      open();
-    }, HOVER_OPEN_MS);
-  };
-
-  for (const item of [...primary, ...secondary]) {
-    const btn = findButton(item.id);
-    if (!btn) continue;
-    const open = openFnFor(item.id);
-    btn.addEventListener("pointerenter", () => {
-      if (!open) {
-        // 悬停无面板按钮：关掉已开面板（用户滑入其他按钮即收起）。
-        if (openPanel) closePanel();
-        return;
-      }
-      // 已开面板正是该按钮打开的：不重复调度，否则 90ms 后 openPanelOf 的
-      // 同 kind 分支会把面板关掉（#2380：按钮间滑动时旧面板被 toggle 消失）。
-      if (openPanel?.btn === btn) return;
-      closePanel();
-      scheduleOpen(open);
-    });
-  }
-
   function openFnFor(id: string): (() => void) | null {
     if (id === "capsule-font" || id === "capsule-bg") return paintPalette;
     if (id === "align") return align ? paintAlignPanel : null;
@@ -691,7 +658,6 @@ export function createCapsuleToolbar(
   }
 
   function cleanup(): void {
-    clearTimers();
     document.removeEventListener("pointerdown", onOutside, true);
     document.removeEventListener("keydown", onKey, true);
     window.removeEventListener("scroll", onScroll, true);
