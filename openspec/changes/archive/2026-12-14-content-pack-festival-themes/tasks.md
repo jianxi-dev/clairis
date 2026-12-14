@@ -13,7 +13,7 @@
 > 5. `[change=content-pack-festival-themes/5] festival-calendar 面 + 主题策略 + 设置页` — 依赖：1、4 — 数据面：存储,校验,消费,回滚
 
 ## 1. manifest schema 扩展（kind 七类 + 三类 contributes + scope）
-- [ ] 1 manifest schema 扩展（kind 七类 + 三类 contributes + scope）
+- [x] 1 manifest schema 扩展（kind 七类 + 三类 contributes + scope）
   - **Blocked by**: 无（地基）
 
   - 1.1 `kind` 闭集扩七类 + 三类贡献校验：`extension_packages.rs` 的 `manifest_issues` 与 `manifest_json_schema` 的 `kind` enum 由 `{config, registry, skill, theme}` 扩为 `{config, registry, skill, theme, effect, asset, content}`；`contributes_issues` 与 `accept_parts` 增 `effects` / `assets` / `content` 三段（各需 scope `effect:apply` / `asset:read` / `content:read`），`AcceptedContributions` 增三字段；`derive_execution` 对三类新贡献仍推导 `"declarative"`；未知 kind 仍拒收。
@@ -22,7 +22,7 @@
   - **数据面**: 规格,校验
 
 ## 2. effect 层（效果原语 + 参数机检，禁任意 CSS）
-- [ ] 2 effect 层（效果原语 + 参数机检，禁任意 CSS）
+- [x] 2 effect 层（效果原语 + 参数机检，禁任意 CSS）
   - **Blocked by**: 1（manifest kind 闭集与 contributes 校验）
 
   - 2.1 效果原语表与参数校验：`extensions.rs` 新增效果原语闭集（初始 `glow` / `decoration` / `motion`）与 `validate_effect_entry`——`{id, primitive, params}` 形状、`primitive` 属闭集、`params` 键值按原语分派（颜色走 `is_valid_color`、`motion.frequency` 不超宿主常量上限、`motion.disableable` 必须 `true`）；`css` / `style` / `selector` / `html` 字段出现即拒收；所有值过 `has_forbidden_prefix`（拒 `url(` / `expression(` / `var(`）。
@@ -36,7 +36,7 @@
   - **数据面**: 桥接
 
 ## 3. asset 层（本地素材 + 体积 / 类型门）
-- [ ] 3 asset 层（本地素材 + 体积 / 类型门）
+- [x] 3 asset 层（本地素材 + 体积 / 类型门）
   - **Blocked by**: 1（manifest kind 闭集与 contributes 校验）
 
   - 3.1 素材清单校验与体积门：`extensions.rs` 新增 `validate_asset_entry`——`{id, path, kind}` 形状、`kind` 属闭集 `image` / `font` / `audio` / `texture`、扩展名白名单；不接受 `url` / `http` / `//` 字段；`.js` / `.mjs` / `.wasm` / `.html` 拒收。`import_extension_package_at` 对 `kind=asset` 包校验条目数 / 单文件 / 总尺寸三上限，越界**整体拒绝**并聚合告警。
@@ -45,7 +45,7 @@
   - **数据面**: 校验
 
 ## 4. content 层（纯数据 + 净化展示，灯谜计分宿主化）
-- [ ] 4 content 层（纯数据 + 净化展示，灯谜计分宿主化）
+- [x] 4 content 层（纯数据 + 净化展示，灯谜计分宿主化）
   - **Blocked by**: 1（manifest kind 闭集与 contributes 校验）
 
   - 4.1 content 项校验与净化展示：`extensions.rs` 新增 `validate_content_entry`——`{id, type, payload}` 形状、`type` 属闭集 `riddle` / `allusion` / `poem` / `line` / `couplet`、`payload` 为结构化字段（`riddle` = `{question, answer, hint?}`）；展示走既有阅读管线（marked → DOMPurify），不渲染任意 HTML / 不执行脚本 / 不加载外链（`img` / `a` 的 src / href 缺失即忽略并告警）。
@@ -59,7 +59,7 @@
   - **数据面**: 桥接
 
 ## 5. festival-calendar 面 + 主题策略 + 设置页
-- [ ] 5 festival-calendar 面 + 主题策略 + 设置页
+- [x] 5 festival-calendar 面 + 主题策略 + 设置页
   - **Blocked by**: 1, 4（5.3 依赖 4.2 的 `festival` 模块；与 2、3 可并行）
 
   - 5.1 `festival-calendar` 面六处同步：`surfaces.rs` 新增 `SurfaceShape::FestivalRule`（`as_str` 映射 `"festival-rule"`）+ `SURFACES` 登记 `festival-calendar`（`SurfaceSpec` 全字段：`default_file: "festival-calendar.json"` / `merge: MergeStrategy::ById` / `default_source: DefaultSource::Embedded` / `snapshot: SnapshotPolicy::Enabled`）+ `validate_festival_rule`（`calendar` ∈ `solar` / `lunar`、`themeId` 指向已安装主题包、`activity` ∈ `lantern` / `couplet` / `riddle`）+ 补齐 `embedded_json` / `parse_default_json` / `user_override_path` 三处 match 分支 + `resources/festival-calendar.default.json` 默认文件；`loader.ts` 的 `SUPPORTED_SURFACES` 与 `store.ts` 的 `getFestivalRules` 接线；`ai_agent.rs` 工具描述补新面与对象数组型 patch 形状说明；`dataSurfacesParity` 对账测试覆盖。
