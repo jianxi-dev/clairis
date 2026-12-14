@@ -681,3 +681,89 @@ test("无尖括号但含空格的中文 / 破折号文件名：视频仍渲染�
     })
     .toBeGreaterThanOrEqual(2);
 });
+
+test("引用前一段有内联 <u> 标签：路径不被切进标签属性，视频仍可播（#2566 回归）", async ({
+  page,
+}) => {
+  const name =
+    "【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk - 001 - 【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk.mp4";
+  const doc = `先把这份稿子拆<u style="text-decoration-style:sketch-pencil">成一张分层全</u>景图，<u style="text-decoration-style:filled-dot;text-decoration-color:#f2962c">再给结构化整理。时</u>间菲利
+
+![${name}](assets/${name}){width=863}
+`;
+  await page.addInitScript((b64) => {
+    const DATA = `data:video/mp4;base64,${b64}`;
+    const proto = HTMLMediaElement.prototype as unknown as Record<
+      string,
+      unknown
+    >;
+    const desc = Object.getOwnPropertyDescriptor(proto, "src");
+    if (!desc?.get || !desc.set) return;
+    Object.defineProperty(proto, "src", {
+      configurable: true,
+      get: desc.get,
+      set(this: HTMLMediaElement, value: string) {
+        const next =
+          typeof value === "string" &&
+          (value.startsWith("media://") || value.startsWith("asset:"))
+            ? DATA
+            : value;
+        desc.set?.call(this, next);
+      },
+    });
+    const origSet = proto.setAttribute as (
+      this: Element,
+      name: string,
+      value: string,
+    ) => void;
+    proto.setAttribute = function (name: string, value: string) {
+      if (
+        name === "src" &&
+        typeof value === "string" &&
+        (value.startsWith("media://") || value.startsWith("asset:"))
+      ) {
+        value = DATA;
+      }
+      origSet.call(this, name, value);
+    } as typeof proto.setAttribute;
+  }, TINY_MP4);
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(
+    (d) => {
+      const win = window as unknown as Record<string, any>;
+      win.__biaoyue_openFile__("/tmp/mreg/doc.md", d, "doc.md");
+      win.__biaoyue_store__.getState().setEditorMode("preview");
+    },
+    doc,
+  );
+  await page.locator(".preview-content").waitFor({ timeout: 10000 });
+
+  // 路径没被切进 <u> 属性：不出现 "t<assets" 这种半截标签，也没有残留的 ![
+  const html = await page.locator(".preview-content").innerHTML();
+  expect(html).not.toContain("t<assets");
+  expect(html).not.toContain("![");
+
+  const slot = page.locator(".preview-content [data-media-src]").first();
+  await expect(slot).toHaveCount(1);
+  const src = await slot.getAttribute("data-media-src");
+  expect(src?.startsWith("media://")).toBe(true);
+
+  // 两个 <u> 都保留，且各自带上线型 class（filled-dot 的 style 会被 DOMPurify 丢掉，
+  // 线型信息由 class 承载）。
+  await expect(
+    page.locator('.preview-content u.u-underline-sketch-pencil'),
+  ).toHaveCount(1);
+  await expect(
+    page.locator('.preview-content u.u-underline-filled-dot'),
+  ).toHaveCount(1);
+
+  const video = page.locator("[data-media-pane] .art-video-player video").first();
+  await expect(video).toHaveCount(1);
+  await expect
+    .poll(async () => video.evaluate((el) => (el as HTMLVideoElement).readyState), {
+      timeout: 8000,
+    })
+    .toBeGreaterThanOrEqual(2);
+});

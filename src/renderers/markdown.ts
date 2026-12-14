@@ -681,9 +681,14 @@ function needsAngleBrackets(ref: ImageReference): boolean {
   return /[\s()]/.test(ref.path);
 }
 
-/** 把引用原文里的路径段换成 `<path>`，保留 alt / title / 属性块。 */
-function withAngleBrackets(raw: string, ref: ImageReference): string {
-  const offset = ref.pathStart - ref.start;
+/**
+ * 把引用原文里的路径段换成 `<path>`，保留 alt / title / 属性块。
+ * `raw` 是 `content.slice(pos, ref.end)`，`pos` 是本次搜索起点，可能早于
+ * `ref.start`（引用前面还有正文/内联 HTML），所以偏移必须相对 `pos` 计算，
+ * 否则会切进引用之前的内联标签里。
+ */
+function withAngleBrackets(raw: string, ref: ImageReference, pos: number): string {
+  const offset = ref.pathStart - pos;
   return (
     raw.slice(0, offset) +
     "<" +
@@ -721,7 +726,7 @@ function preprocessImageAttributes(content: string): string {
     // 无尖括号但路径含空格的引用（Obsidian 容忍，CommonMark 不认）会让 marked
     // 放弃解析、整段退化成正文。这里补一层尖括号再交给 marked。
     result += needsAngleBrackets(ref)
-      ? withAngleBrackets(content.slice(pos, ref.end), ref)
+      ? withAngleBrackets(content.slice(pos, ref.end), ref, pos)
       : content.slice(pos, ref.end);
     const attrs =
       ref.attrText !== null
