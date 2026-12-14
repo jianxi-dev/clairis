@@ -135,6 +135,35 @@ interface SkillInjectionStatus {
   reason: string;
 }
 
+/** 竞品主题预览（与 Rust `CompetitorThemePreview` 对账，camelCase）。 */
+interface CompetitorThemePreview {
+  id: string;
+  name: string;
+  format: string;
+  mapped: Record<string, string>;
+  unmapped: string[];
+  warnings: string[];
+}
+
+/** 竞品主题导入即激活的返回（与 Rust `CompetitorThemeActivation` 对账）。 */
+interface CompetitorThemeActivation {
+  package: ExtensionPackage;
+  tokens: Record<string, string>;
+  warnings: string[];
+}
+
+/** 竞品格式种类：决定 Rust 侧文件对话框过滤器（O5：前端只传种类，不传路径）。 */
+type CompetitorThemeKind = "obsidian" | "typora" | "vscode";
+
+const COMPETITOR_THEME_KINDS: {
+  value: CompetitorThemeKind;
+  label: string;
+}[] = [
+  { value: "obsidian", label: "Obsidian" },
+  { value: "typora", label: "Typora" },
+  { value: "vscode", label: "VSCode" },
+];
+
 const SOURCE_LABELS: Record<ExtensionPackage["verifiedSource"], string> = {
   builtin: "内置",
   ai: "AI 生成",
@@ -1013,6 +1042,11 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const [themePackages, setThemePackages] = useState<ExtensionPackage[]>([]);
   const [activeThemeId, setActiveThemeId] = useState<string | null>(null);
   const [themeNotice, setThemeNotice] = useState("");
+  const [competitorPreview, setCompetitorPreview] =
+    useState<CompetitorThemePreview | null>(null);
+  const competitorSourceRef = useRef<string | null>(null);
+  const [competitorPickBusy, setCompetitorPickBusy] = useState(false);
+  const [competitorImportBusy, setCompetitorImportBusy] = useState(false);
 
   const [systemDark, setSystemDark] = useState(
     () =>
@@ -1888,6 +1922,65 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     }
   };
 
+  const pickCompetitorTheme = async (kind: CompetitorThemeKind) => {
+    if (!tauriEnv) return;
+    setCompetitorPickBusy(true);
+    try {
+      const picked = await invoke<string | null>(
+        "pick_competitor_theme_source",
+        { kind },
+      );
+      if (!picked) return;
+      competitorSourceRef.current = picked;
+      const preview = await invoke<CompetitorThemePreview>(
+        "preview_competitor_theme_cmd",
+        { path: picked },
+      );
+      setCompetitorPreview(preview);
+    } catch {
+      setThemeNotice("无法预览所选主题，请重试。");
+    } finally {
+      setCompetitorPickBusy(false);
+    }
+  };
+
+  const cancelCompetitorImport = () => {
+    competitorSourceRef.current = null;
+    setCompetitorPreview(null);
+  };
+
+  const confirmCompetitorImport = async () => {
+    const preview = competitorPreview;
+    const source = competitorSourceRef.current;
+    if (!preview || !source) return;
+    setCompetitorImportBusy(true);
+    try {
+      const activation = await invoke<CompetitorThemeActivation>(
+        "import_competitor_theme_and_activate",
+        { path: source },
+      );
+      competitorSourceRef.current = null;
+      setCompetitorPreview(null);
+      setActiveThemeId(activation.package.id);
+      const list = await invoke<ExtensionPackage[]>("list_extension_packages");
+      setThemePackages(
+        (Array.isArray(list) ? list : []).filter((p) => p.kind === "theme"),
+      );
+      setThemeNotice(
+        activation.warnings.length > 0
+          ? `已导入并激活「${activation.package.name}」，部分 token 回退默认。`
+          : `已导入并激活「${activation.package.name}」。`,
+      );
+      window.dispatchEvent(new CustomEvent("config-changed"));
+      window.dispatchEvent(new CustomEvent("surfaces-changed"));
+      window.dispatchEvent(new CustomEvent("extensions-changed"));
+    } catch {
+      setThemeNotice("导入失败，请重试。");
+    } finally {
+      setCompetitorImportBusy(false);
+    }
+  };
+
   const applyUnderlinePreset = (preset: UnderlineStyleSpec) => {
     const view = getActiveEditorView();
     if (!view) {
@@ -2137,6 +2230,93 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                     </button>
                   )}
                 </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-[var(--app-text-3)]">
+                    导入竞品主题：
+                  </span>
+                  {COMPETITOR_THEME_KINDS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      data-testid={`competitor-import-pick-${option.value}`}
+                      disabled={competitorPickBusy}
+                      onClick={() => void pickCompetitorTheme(option.value)}
+                      className="rounded border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:opacity-50"
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                {competitorPreview && (
+                  <div
+                    data-testid="competitor-import-preview"
+                    className="mt-3 rounded border border-[var(--app-border)] px-3 py-2"
+                  >
+                    <p className="text-sm text-[var(--app-text-strong)]">
+                      {competitorPreview.name}
+                      <span className="ml-2 text-xs text-[var(--app-text-3)]">
+                        {competitorPreview.format}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-xs text-[var(--app-text-3)]">
+                      将导入为「{competitorPreview.id}」，映射到{" "}
+                      {Object.keys(competitorPreview.mapped).length} 个 token
+                    </p>
+                    <ul
+                      className="mt-1 text-xs text-[var(--app-text-2)]"
+                      data-testid="competitor-import-mapped"
+                    >
+                      {Object.entries(competitorPreview.mapped).map(
+                        ([token, value]) => (
+                          <li key={token}>
+                            {token}: {value}
+                          </li>
+                        ),
+                      )}
+                    </ul>
+                    {competitorPreview.unmapped.length > 0 && (
+                      <div data-testid="competitor-import-unmapped">
+                        <p className="mt-1 text-xs text-[var(--app-text-3)]">
+                          未映射丢弃 {competitorPreview.unmapped.length} 项：
+                        </p>
+                        <ul className="text-xs text-[var(--app-text-3)]">
+                          {competitorPreview.unmapped.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {competitorPreview.warnings.length > 0 && (
+                      <ul
+                        className="mt-1 text-xs text-[var(--app-accent)]"
+                        data-testid="competitor-import-warnings"
+                      >
+                        {competitorPreview.warnings.map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        data-testid="competitor-import-confirm"
+                        disabled={competitorImportBusy}
+                        onClick={() => void confirmCompetitorImport()}
+                        className="rounded border border-[var(--app-accent)] bg-[var(--app-accent-soft)] px-3 py-1.5 text-sm text-[var(--app-accent)] disabled:opacity-50"
+                      >
+                        确认导入并激活
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="competitor-import-cancel"
+                        onClick={cancelCompetitorImport}
+                        className="rounded border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {themeNotice && (
                   <p
                     className="mt-2 text-xs text-[var(--app-accent)]"
