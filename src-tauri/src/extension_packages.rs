@@ -23,8 +23,8 @@ use tracing::{info, warn};
 use crate::config::{config_base, AppConfig, ExtensionState};
 use crate::errors::AppError;
 
-const MANIFEST_FILE: &str = "manifest.json";
-const SKILL_FILE: &str = "SKILL.md";
+pub(crate) const MANIFEST_FILE: &str = "manifest.json";
+pub(crate) const SKILL_FILE: &str = "SKILL.md";
 const DISABLED_MARKER: &str = ".disabled";
 /// 宿主盖章的信任标签 sidecar：内容为 `user` / `ai`。不写进 manifest，也不随导出
 /// 带走（导出排除该文件），再导入时由宿主重新盖章为 `user`。
@@ -125,7 +125,7 @@ fn default_contributes() -> serde_json::Value {
 /// `contributes` 为空对象，都推导为 `"declarative"`（纯声明档）。
 ///
 /// 扩展点：未来出现代码档（可执行代码 / 命令）时，在此按新贡献类型返回 `"code"`。
-fn derive_execution(contributes: &serde_json::Value) -> &'static str {
+pub(crate) fn derive_execution(_contributes: &serde_json::Value) -> &'static str {
     "declarative"
 }
 
@@ -218,7 +218,7 @@ fn zip_err(context: &str, source: zip::result::ZipError) -> AppError {
 
 // ── 目录布局 ─────────────────────────────────────────────────
 
-fn extensions_dir_base(base: &Path) -> PathBuf {
+pub(crate) fn extensions_dir_base(base: &Path) -> PathBuf {
     base.join("extensions")
 }
 
@@ -255,7 +255,7 @@ fn read_verified_source(dir: &Path) -> Option<String> {
 }
 
 /// 写入包目录的 sidecar 信任标签。
-fn write_verified_source(dir: &Path, value: &str) -> Result<(), AppError> {
+pub(crate) fn write_verified_source(dir: &Path, value: &str) -> Result<(), AppError> {
     std::fs::write(dir.join(VERIFIED_SOURCE_MARKER), value).map_err(|e| {
         io(
             &format!("write {}", dir.join(VERIFIED_SOURCE_MARKER).display()),
@@ -273,7 +273,7 @@ fn verified_source_for(dir: &Path, id: &str) -> String {
     read_verified_source(dir).unwrap_or_else(|| "user".into())
 }
 
-fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), AppError> {
+pub(crate) fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), AppError> {
     let mut issues = manifest_issues(manifest);
     issues.retain(|issue| issue.path != "minAppVersion");
     if let Some(issue) = issues.into_iter().next() {
