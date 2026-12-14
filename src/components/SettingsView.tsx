@@ -124,6 +124,7 @@ interface ExtensionPackage {
   enabled: boolean;
   dir: string | null;
   skill: string;
+  priority: number;
 }
 
 interface SkillInjectionStatus {

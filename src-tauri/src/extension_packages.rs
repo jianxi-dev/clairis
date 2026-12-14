@@ -100,6 +100,11 @@ pub struct ExtensionManifest {
     /// 预留空槽（E2 / 设计 D8），语义同 `skills`。
     #[serde(default)]
     pub commands: Vec<serde_json::Value>,
+    /// 冲突裁决优先级（P1-8 / TP-4）：整数，缺省 0，值越大越优先。
+    /// 同 id / 同 key 多包贡献冲突时高者胜；同 priority 且内容不同则显式告警，
+    /// 不再用包 id 顺序隐式决定胜负。
+    #[serde(default)]
+    pub priority: i64,
 }
 
 fn default_schema_version() -> u32 {
@@ -150,6 +155,8 @@ pub struct ExtensionPackage {
     pub dir: Option<String>,
     /// full SKILL.md text
     pub skill: String,
+    /// manifest 声明的冲突裁决优先级（缺省 0，值越大越优先）。
+    pub priority: i64,
 }
 
 /// `contributes` 的形状（schemaVersion 2）：
@@ -170,6 +177,14 @@ pub struct AcceptedContributions {
     pub toolbar: Vec<String>,
     pub theme: BTreeMap<String, String>,
     pub snippets: Vec<PackageSnippet>,
+}
+
+/// 合并态的优先级旁表：key / snippet id → 贡献来源包的 `priority`。
+/// 不序列化（仅合并过程追踪），随 `AcceptedContributions` 一起传递。
+#[derive(Debug, Clone, Default)]
+struct MergePriorities {
+    theme: BTreeMap<String, i64>,
+    snippets: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -537,7 +552,8 @@ pub fn manifest_json_schema() -> serde_json::Value {
             "minAppVersion": {"type": "string", "default": ""},
             "execution": {"type": ["string", "null"]},
             "skills": {"type": "array", "items": {"type": "object"}},
-            "commands": {"type": "array", "items": {"type": "object"}}
+            "commands": {"type": "array", "items": {"type": "object"}},
+            "priority": {"type": "integer", "default": 0}
         }
     })
 }
@@ -984,8 +1000,17 @@ pub fn accept_contributions(manifest: &ExtensionManifest) -> (AcceptedContributi
 }
 
 /// 合并所有启用中的非内置包的贡献；告警带包 id 前缀。
+///
+/// 冲突裁决（P1-8 / TP-4）：同 id 多包贡献不再「先到先得静默」——`priority`
+/// 高者胜；同 `priority` 且内容相同静默去重；同 `priority` 且内容不同则保留先
+/// 扫到的并聚合一条显式告警（含 id 与冲突包），不再用包 id 顺序隐式决定胜负。
+///
+/// theme 例外：主题包（`kind=theme`）由 `activeThemeId` 单源激活
+/// （`active_theme_tokens_at`），多包 theme 不在此合并；此处的 `theme` 贡献
+/// 只可能来自非主题包，同 key 冲突仍按 `priority` 裁决。
 pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>) {
     let mut merged = AcceptedContributions::default();
+    let mut priorities = MergePriorities::default();
     let mut warnings = Vec::new();
     let packages = match list_extension_packages_at(base) {
         Ok(packages) => packages,
@@ -1022,12 +1047,25 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
             }
         }
         for (key, value) in accepted.theme {
-            merged.theme.entry(key).or_insert(value);
+            merge_token(
+                &mut merged.theme,
+                &mut priorities.theme,
+                key,
+                value,
+                package.priority,
+                &package.id,
+                &mut warnings,
+            );
         }
         for snippet in accepted.snippets {
-            if !merged.snippets.iter().any(|s| s.id == snippet.id) {
-                merged.snippets.push(snippet);
-            }
+            merge_snippet(
+                &mut merged.snippets,
+                &mut priorities.snippets,
+                snippet,
+                package.priority,
+                &package.id,
+                &mut warnings,
+            );
         }
         for warning in package_warnings {
             if warning.starts_with(&package.id) {
@@ -1039,6 +1077,76 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
     }
 
     (merged, warnings)
+}
+
+/// 同 key 冲突裁决（P1-8）：`priority` 高者胜；同 `priority` 内容相同静默去重；
+/// 同 `priority` 内容不同保留先扫到的并聚合一条显式告警。
+fn merge_token(
+    merged: &mut BTreeMap<String, String>,
+    priorities: &mut BTreeMap<String, i64>,
+    key: String,
+    value: String,
+    priority: i64,
+    package_id: &str,
+    warnings: &mut Vec<String>,
+) {
+    let Some(existing) = merged.get(&key) else {
+        merged.insert(key.clone(), value);
+        priorities.insert(key, priority);
+        return;
+    };
+    if existing == &value {
+        return;
+    }
+    let existing_priority = priorities.get(&key).copied().unwrap_or(0);
+    if priority > existing_priority {
+        merged.insert(key.clone(), value.clone());
+        priorities.insert(key.clone(), priority);
+        warnings.push(format!(
+            "{}: theme token {}={} 覆盖了低优先级包的同名贡献",
+            package_id, key, value
+        ));
+        return;
+    }
+    warnings.push(format!(
+        "{}: theme token {}={} 与已合并的同名贡献冲突（priority 未分胜负），保留先扫到的值，冲突未决",
+        package_id, key, value
+    ));
+}
+
+/// 片段同 id 冲突裁决（P1-8）：`priority` 高者胜；同 `priority` 内容相同静默
+/// 去重；同 `priority` 内容不同保留先扫到的并聚合一条显式告警。
+fn merge_snippet(
+    merged: &mut Vec<PackageSnippet>,
+    priorities: &mut BTreeMap<String, i64>,
+    snippet: PackageSnippet,
+    priority: i64,
+    package_id: &str,
+    warnings: &mut Vec<String>,
+) {
+    let Some(index) = merged.iter().position(|s| s.id == snippet.id) else {
+        priorities.insert(snippet.id.clone(), priority);
+        merged.push(snippet);
+        return;
+    };
+    if merged[index] == snippet {
+        return;
+    }
+    let existing_priority = priorities.get(&snippet.id).copied().unwrap_or(0);
+    if priority > existing_priority {
+        let id = snippet.id.clone();
+        priorities.insert(id.clone(), priority);
+        merged[index] = snippet;
+        warnings.push(format!(
+            "{}: 片段 {} 覆盖了低优先级包的同名贡献",
+            package_id, id
+        ));
+        return;
+    }
+    warnings.push(format!(
+        "{}: 片段 {} 与已合并的同名贡献冲突（priority 未分胜负），保留先扫到的值，冲突未决",
+        package_id, snippet.id
+    ));
 }
 
 /// 激活主题包的 token 贡献（theme-activation-model §3.2）：只取 `activeThemeId`
@@ -1192,6 +1300,7 @@ fn to_package(
         enabled: package_enabled(dir, settings),
         dir: Some(dir.to_string_lossy().into_owned()),
         skill,
+        priority: manifest.priority,
     }
 }
 
@@ -1215,6 +1324,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             enabled: true,
             dir: None,
             skill: BUILTIN_READING_SKILL.into(),
+            priority: 0,
         },
         ExtensionPackage {
             id: BUILTIN_OUTLINE.into(),
@@ -1232,6 +1342,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             enabled: true,
             dir: None,
             skill: BUILTIN_OUTLINE_SKILL.into(),
+            priority: 0,
         },
         ExtensionPackage {
             id: BUILTIN_THEME.into(),
@@ -1249,6 +1360,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             enabled: true,
             dir: None,
             skill: String::new(),
+            priority: 0,
         },
     ]
 }
@@ -1544,6 +1656,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         enabled: package_enabled(&target, &settings),
         dir: Some(target.to_string_lossy().into_owned()),
         skill,
+        priority: manifest.priority,
     })
 }
 
@@ -3183,6 +3296,7 @@ pub fn generate_extension_package_at(
         execution: None,
         skills: Vec::new(),
         commands: Vec::new(),
+        priority: 0,
     };
 
     let dir = extensions_dir_base(base).join(&id);
@@ -3219,6 +3333,7 @@ pub fn generate_extension_package_at(
         enabled: true,
         dir: Some(dir.to_string_lossy().into_owned()),
         skill,
+        priority: 0,
     })
 }
 
@@ -4584,6 +4699,7 @@ mod tests {
             execution: None,
             skills: Vec::new(),
             commands: Vec::new(),
+            priority: 0,
         }
     }
 
@@ -4687,6 +4803,7 @@ mod tests {
             enabled: true,
             dir: Some("/tmp/user-theme".into()),
             skill: "# 主题包\n\n不该被注入\n".into(),
+            priority: 0,
         };
         let (injected, reason) = inject_decision(&package);
         assert!(!injected, "kind=theme 不应注入 SKILL");
@@ -4716,6 +4833,7 @@ mod tests {
             execution: None,
             skills: Vec::new(),
             commands: Vec::new(),
+            priority: 0,
         };
         validate_manifest(&manifest).expect("合法 theme 包应通过校验");
         let (accepted, warnings) = accept_contributions(&manifest);
@@ -4755,6 +4873,7 @@ mod tests {
             execution: None,
             skills: Vec::new(),
             commands: Vec::new(),
+            priority: 0,
         };
         let (accepted, warnings) = accept_contributions(&manifest);
 
@@ -4789,6 +4908,7 @@ mod tests {
             execution: None,
             skills: Vec::new(),
             commands: Vec::new(),
+            priority: 0,
         };
         let (accepted, warnings) = accept_contributions(&manifest);
 
@@ -4796,6 +4916,177 @@ mod tests {
         assert_eq!(
             accepted.theme.get("--app-text-2").map(String::as_str),
             Some("#55595f")
+        );
+    }
+
+    // ── P1-8 冲突合并规则（theme-pack-batch T4）──────────────────
+
+    #[test]
+    fn priority_high_wins_regardless_of_package_order() {
+        let dir = temp_base("p18-priority");
+        let base = dir.path().to_path_buf();
+        write_contribution_package_with_priority(
+            &base,
+            "aaa-low",
+            serde_json::json!({"theme": {"accent": "#111111"}, "snippets": [{"id": "dup", "body": "# low"}]}),
+            &["theme:write", "snippets:add"],
+            false,
+            1,
+        );
+        write_contribution_package_with_priority(
+            &base,
+            "zzz-high",
+            serde_json::json!({"theme": {"accent": "#eeeeee"}, "snippets": [{"id": "dup", "body": "# high"}]}),
+            &["theme:write", "snippets:add"],
+            false,
+            9,
+        );
+
+        let (merged, warnings) = enabled_contributions(&base);
+
+        assert_eq!(
+            merged.theme.get("--app-accent").map(String::as_str),
+            Some("#eeeeee"),
+            "高 priority 应胜，与包 id 顺序无关"
+        );
+        assert_eq!(
+            merged.snippets.iter().find(|s| s.id == "dup").unwrap().body,
+            "# high",
+            "高 priority 片段应胜"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("zzz-high") && w.contains("覆盖")),
+            "覆盖应聚合告警：{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn priority_equal_same_content_silent_dedup() {
+        let dir = temp_base("p18-equal-same");
+        let base = dir.path().to_path_buf();
+        write_contribution_package_with_priority(
+            &base,
+            "pkg-a",
+            serde_json::json!({"theme": {"accent": "#c2410c"}, "snippets": [{"id": "dup", "body": "# same"}]}),
+            &["theme:write", "snippets:add"],
+            false,
+            5,
+        );
+        write_contribution_package_with_priority(
+            &base,
+            "pkg-b",
+            serde_json::json!({"theme": {"accent": "#c2410c"}, "snippets": [{"id": "dup", "body": "# same"}]}),
+            &["theme:write", "snippets:add"],
+            false,
+            5,
+        );
+
+        let (merged, warnings) = enabled_contributions(&base);
+
+        assert_eq!(
+            merged.theme.get("--app-accent").map(String::as_str),
+            Some("#c2410c")
+        );
+        assert_eq!(merged.snippets.len(), 1, "同内容应静默去重");
+        assert!(
+            warnings.is_empty(),
+            "同 priority 同内容不应告警：{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn priority_equal_different_content_warns_not_silent() {
+        let dir = temp_base("p18-equal-diff");
+        let base = dir.path().to_path_buf();
+        write_contribution_package_with_priority(
+            &base,
+            "pkg-a",
+            serde_json::json!({"theme": {"accent": "#111111"}, "snippets": [{"id": "dup", "body": "# a"}]}),
+            &["theme:write", "snippets:add"],
+            false,
+            5,
+        );
+        write_contribution_package_with_priority(
+            &base,
+            "pkg-b",
+            serde_json::json!({"theme": {"accent": "#eeeeee"}, "snippets": [{"id": "dup", "body": "# b"}]}),
+            &["theme:write", "snippets:add"],
+            false,
+            5,
+        );
+
+        let (merged, warnings) = enabled_contributions(&base);
+
+        assert_eq!(
+            merged.theme.get("--app-accent").map(String::as_str),
+            Some("#111111"),
+            "同 priority 冲突保留先扫到的值"
+        );
+        assert_eq!(
+            merged.snippets.iter().find(|s| s.id == "dup").unwrap().body,
+            "# a",
+            "同 priority 片段冲突保留先扫到的值"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("pkg-b") && w.contains("冲突")),
+            "同 priority 内容不同应显式告警：{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("片段") && w.contains("dup")),
+            "片段冲突应显式告警：{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn priority_defaults_to_zero_when_absent() {
+        let dir = temp_base("p18-default");
+        let base = dir.path().to_path_buf();
+        let pkg = write_package(&base, "no-priority", "user", "无优先级包");
+
+        let manifest: ExtensionManifest =
+            serde_json::from_str(&std::fs::read_to_string(pkg.join(MANIFEST_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(manifest.priority, 0, "缺省 priority 应为 0");
+
+        let packages = list_extension_packages_at(&base).unwrap();
+        assert_eq!(
+            packages
+                .iter()
+                .find(|p| p.id == "no-priority")
+                .unwrap()
+                .priority,
+            0
+        );
+    }
+
+    #[test]
+    fn manifest_priority_projects_to_package() {
+        let dir = temp_base("p18-project");
+        let base = dir.path().to_path_buf();
+        write_contribution_package_with_priority(
+            &base,
+            "prio-pkg",
+            serde_json::json!({}),
+            &[],
+            false,
+            42,
+        );
+
+        let packages = list_extension_packages_at(&base).unwrap();
+        assert_eq!(
+            packages
+                .iter()
+                .find(|p| p.id == "prio-pkg")
+                .unwrap()
+                .priority,
+            42,
+            "manifest priority 应投影到 ExtensionPackage"
         );
     }
 
@@ -5019,6 +5310,7 @@ mod tests {
             execution: None,
             skills: Vec::new(),
             commands: Vec::new(),
+            priority: 0,
         }
     }
 
@@ -5028,6 +5320,17 @@ mod tests {
         contributes: serde_json::Value,
         permissions: &[&str],
         disabled: bool,
+    ) -> PathBuf {
+        write_contribution_package_with_priority(base, id, contributes, permissions, disabled, 0)
+    }
+
+    fn write_contribution_package_with_priority(
+        base: &Path,
+        id: &str,
+        contributes: serde_json::Value,
+        permissions: &[&str],
+        disabled: bool,
+        priority: i64,
     ) -> PathBuf {
         let dir = base.join("extensions").join(id);
         std::fs::create_dir_all(&dir).unwrap();
@@ -5041,6 +5344,7 @@ mod tests {
             "kind": "config",
             "contributes": contributes,
             "permissions": permissions,
+            "priority": priority,
         });
         std::fs::write(
             dir.join(MANIFEST_FILE),
