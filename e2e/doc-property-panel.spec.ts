@@ -872,7 +872,8 @@ test("O7 无 frontmatter：不渲染空态，页签右键「添加字段」打�
     "/Users/test/o7-no-frontmatter.md",
   );
   await expect(page.locator('[data-testid="dpb-empty"]')).toHaveCount(0);
-  // 无 frontmatter 的已落盘文档默认折叠；点倒三角展开让面板常显，再走页签右键。
+  // 无 frontmatter 的已落盘文档默认折叠 + 自动隐藏；滑入显现后点倒三角展开。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
   const tri = panel(page, "B").locator('[data-testid="dpb-fold-triangle"]');
   await tri.click();
   await expect(panel(page, "B")).toBeVisible();
@@ -4530,7 +4531,9 @@ test("#2302 新建文档：不自动写 title，仅创建/修改日期，页签�
   page,
 }) => {
   await newDoc(page);
-  // 第七轮：新文档仅托管日期 → 默认折叠，点倒三角展开验证内容。
+  // #2719：新文档仅托管日期 → 默认折叠 + 自动隐藏，滑入显现后展开验证内容。
+  await expect(page.locator('[data-testid="dpb-reveal-zone"]')).toHaveCount(1);
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
   const a = panel(page, "B");
   await expect(a).toBeVisible();
   await expect(a.locator('[data-key="title"]')).toHaveCount(0);
@@ -4881,7 +4884,8 @@ test("模板菜单：通用 / 会议记录 / 需求 三项，A/B 两态可用", 
   page,
 }) => {
   await newDoc(page);
-  // 第七轮：新文档默认折叠，点倒三角展开再操作。
+  // #2719：新文档默认折叠 + 自动隐藏，滑入显现后展开再操作。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
   const a = panel(page, "B");
   await a.locator('[data-testid="dpb-fold-triangle"]').click();
   await expect(a).toBeVisible();
@@ -5046,7 +5050,8 @@ test("无 frontmatter：添加字段自动创建 frontmatter 块并出现可改�
   await setMode(page, "edit");
   await expect(page.locator('[data-testid="dpb-empty"]')).toHaveCount(0);
 
-  // 无 frontmatter 的已落盘文档默认折叠，点倒三角展开再开调色板。
+  // 无 frontmatter 的已落盘文档默认折叠 + 自动隐藏，滑入显现后展开再开调色板。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
   const a = panel(page, "B");
   await a.locator('[data-testid="dpb-fold-triangle"]').click();
   await expect(a).toBeVisible();
@@ -5168,7 +5173,8 @@ test("预览态只读：空态与有 frontmatter 都不出现添加入口", asyn
   await openDoc(page, "# 只有正文\n", "/Users/test/add-field-preview-empty.md");
   await expect(page.locator('[data-testid="dpb-more"]')).toHaveCount(0);
   await expect(page.locator('[data-testid="dpb-empty"]')).toHaveCount(0);
-  // 无 frontmatter 的已落盘文档默认折叠，点倒三角展开再断言。
+  // 无 frontmatter 的已落盘文档默认折叠 + 自动隐藏，滑入显现后展开再断言。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
   const emptyPanel = panel(page, "B");
   await emptyPanel.locator('[data-testid="dpb-fold-triangle"]').click();
   await expect(emptyPanel).toBeVisible();
@@ -7818,7 +7824,8 @@ test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter �
   await dpbRecord(page, "2194", "04-no-frontmatter-preview");
 
   await setMode(page, "edit");
-  // 无 frontmatter 的已落盘文档默认折叠，点倒三角展开再开调色板。
+  // 无 frontmatter 的已落盘文档默认折叠 + 自动隐藏，滑入显现后展开再开调色板。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
   const fmPanel = panel(page, "B");
   await fmPanel.locator('[data-testid="dpb-fold-triangle"]').click();
   await expect(fmPanel).toBeVisible();
