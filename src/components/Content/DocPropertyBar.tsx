@@ -3255,9 +3255,11 @@ function MoreMenu({
     cancelOpen();
     const r = btnRef.current?.getBoundingClientRect();
     if (r) {
+      // 菜单顶边贴住按钮下缘：间隙由菜单自身顶部 10px 透明内边距桥接（R2），
+      // 不再留 4px 空白死区让 pointerleave 判定落空（#2725）。
       setAnchor({
         x: Math.max(8, r.left),
-        y: Math.min(window.innerHeight - 220, r.bottom + 4),
+        y: Math.min(window.innerHeight - 220, r.bottom),
       });
     }
     setOpen(true);
@@ -3313,7 +3315,12 @@ function MoreMenu({
             aria-label="更多操作"
             style={{ left: (menuPos ?? anchor).x, top: (menuPos ?? anchor).y }}
             onPointerEnter={cancelClose}
-            onPointerLeave={scheduleClose}
+            onPointerLeave={(e) => {
+              const to = e.relatedTarget as Node | null;
+              if (to && menuRef.current?.contains(to)) return;
+              if (to && btnRef.current?.contains(to)) return;
+              scheduleClose();
+            }}
             onKeyDown={(e) => {
               if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
               e.preventDefault();
@@ -3336,7 +3343,6 @@ function MoreMenu({
               role="menuitem"
               className="dpb-menu-row"
               data-testid="dpb-menu-add-field"
-              onPointerEnter={scheduleClose}
               onClick={() => {
                 setOpen(false);
                 onAddField();
@@ -3353,7 +3359,6 @@ function MoreMenu({
                 role="menuitem"
                 className="dpb-menu-row"
                 data-testid="dpb-menu-copy-from-file"
-                onPointerEnter={scheduleClose}
                 onClick={() => {
                   setOpen(false);
                   onCopyFromFile();
@@ -3379,7 +3384,6 @@ function MoreMenu({
               role="menuitem"
               className="dpb-menu-row"
               data-testid="dpb-menu-select-all"
-              onPointerEnter={scheduleClose}
               onClick={() => {
                 setOpen(false);
                 onSelectAll();
@@ -3488,7 +3492,7 @@ function TemplateSubmenu({
     if (r) {
       setAnchor({
         x: Math.min(window.innerWidth - 160, r.right + 4),
-        y: Math.max(8, r.top - 4),
+        y: Math.max(8, r.top),
       });
     }
     setOpen(true);
@@ -3542,7 +3546,12 @@ function TemplateSubmenu({
             aria-label="属性模板"
             style={{ left: (menuPos ?? anchor).x, top: (menuPos ?? anchor).y }}
             onPointerEnter={cancelClose}
-            onPointerLeave={scheduleClose}
+            onPointerLeave={(e) => {
+              const to = e.relatedTarget as Node | null;
+              if (to && menuRef.current?.contains(to)) return;
+              if (to && btnRef.current?.contains(to)) return;
+              scheduleClose();
+            }}
           >
             {templates.length === 0 ? (
               <span className="dpb-menu-row dpb-menu-empty">没有可用模板</span>
