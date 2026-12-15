@@ -64,3 +64,17 @@
 
 - **WHEN** 用户双击倒三角或「更多」按钮
 - **THEN** 仅控件自身行为生效（倒三角切换折叠 / 更多打开菜单），标题行切换 SHALL NOT 额外触发
+
+### Requirement: footer 托管日期顺序
+
+footer 的两个托管日期 SHALL 按「修改日期（`updated`，下角标 M）在前、创建日期（`created`，下角标 C）在后」的顺序从左到右展示。下角标标记 SHALL 随各自日期移动（M 跟随修改日期、C 跟随创建日期），标记样式与对齐 SHALL 保持不变。仅托管日期文档与含托管日期的文档 footer 均适用。
+
+#### Scenario: 修改日期在前
+
+- **WHEN** 文档含 `created` 与 `updated`，用户查看 footer
+- **THEN** 从左到右 SHALL 依次为修改日期（M）、创建日期（C）
+
+#### Scenario: 标记随日期移动
+
+- **WHEN** footer 两日期顺序为修改在前、创建在后
+- **THEN** 修改日期的下角标 SHALL 为 M，创建日期的下角标 SHALL 为 C，样式与对齐不变

@@ -4191,7 +4191,7 @@ export default function DocPropertyBar({
       allFields.filter((f) => isManagedDateKey(f.key)).map((f) => [f.key, f]),
     );
     const out: { key: string; label: string; text: string }[] = [];
-    for (const key of ["created", "updated"] as const) {
+    for (const key of ["updated", "created"] as const) {
       const field = present.get(key);
       // 键存在但值非法时不回退（避免把文件时间冒充用户值）；键缺失才回退。
       const text = field ? managedDateDisplay(field.value) : fileTimes[key];
