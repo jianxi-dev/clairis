@@ -326,12 +326,10 @@ export default function VideoPlayer({
     left: 0,
     bottom: 0,
   });
-  // 浮层可用高度（px）：按钮上方到播放器顶缘的距离。快捷键这类长清单须按它
-  // 收缩并滚动，否则末行被裁 / 溢出播放器底（真机 round-7 反馈）。
+  // 浮层可用高度（px）：按钮上方到播放器顶缘的距离。仅作 maxHeight 钳制——
+  // 长清单（快捷键 18 行）收缩滚动，短面板（亮度/字幕）保持内容实高，
+  // 不被撑满（#2723：双锚定 top+bottom 会拉伸绝对定位元素，短面板下半空白）。
   const [popoverMaxH, setPopoverMaxH] = useState(0);
-  // 浮层顶缘相对播放器容器的偏移：与 maxHeight 配对，保证面板不越过容器顶
-  // （按钮靠近顶缘时 available 会大于「容器高 - 按钮底」，只钳高度会让面板顶溢出）。
-  const [popoverTop, setPopoverTop] = useState<number | undefined>(undefined);
 
   const [thumb, setThumb] = useState<{
     left: number;
@@ -642,21 +640,17 @@ export default function VideoPlayer({
       setPopoverAnchor(
         fixed ? fixedAnchorFor(btn, w, cursorX) : anchorFor(btn, w, cursorX),
       );
-      // 可用高度 = 按钮顶到播放器顶缘；夹一个下限，极小播放器里也留得出列表。
-      const container = containerRef.current;
+      // 可用高度 = 按钮顶到定位基准（rootRef，与 anchorFor 的 bottom 同源）顶缘，
+      // 再减掉面板底与按钮顶之间的 8px 间距。只喂给 maxHeight 钳制；同时设
+      // top+bottom 会拉伸绝对定位元素，短面板被撑满可用空间、下半空白（#2723）。
+      const root = rootRef.current;
       const btnTop = btn?.getBoundingClientRect().top;
-      const containerTop = container?.getBoundingClientRect().top;
+      const baseTop = root?.getBoundingClientRect().top;
       const available =
-        btnTop !== undefined && containerTop !== undefined
-          ? Math.max(120, Math.round(btnTop - containerTop))
+        btnTop !== undefined && baseTop !== undefined
+          ? Math.max(120, Math.round(btnTop - baseTop) - 8)
           : 0;
       setPopoverMaxH(available);
-      // 面板底锚在按钮顶 + 8 间距；若「底 + 可用高」越过容器顶，则把顶缘钳回容器顶。
-      const btnBottomFromTop = container && btn
-        ? Math.round(btn.getBoundingClientRect().bottom - container.getBoundingClientRect().top)
-        : 0;
-      const topGap = Math.max(0, btnBottomFromTop - 8 - available);
-      setPopoverTop(topGap > 0 ? topGap : undefined);
       setPopover(kind);
     },
     [anchorFor, cancelPopoverClose, fixedAnchorFor],
@@ -2548,7 +2542,6 @@ export default function VideoPlayer({
     position: popoverFixed ? "fixed" : "absolute",
     left: popoverAnchor.left,
     bottom: popoverFixed ? popoverAnchor.bottom : popoverAnchor.bottom + 8,
-    ...(popoverFixed || popoverTop === undefined ? null : { top: popoverTop }),
     zIndex: popoverFixed ? 100000 : 100,
     borderRadius: 8,
     background: "var(--app-surface)",

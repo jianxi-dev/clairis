@@ -383,3 +383,43 @@ test("[round7] 快捷键浮层按可用高度自适应，不溢出播放器底",
   expect(last!.fullyVisible).toBe(true);
   await page.screenshot({ path: path.join(OUT, "hints-fit.png") });
 });
+
+test("[round7] 短浮层高度=内容实高，不被撑满可用空间（#2723）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDoc(page, "![clip](<assets/clip.mp4>)\n", "edit", "visual");
+
+  const player = page.locator("[data-media-pane] .art-video-player");
+  const pb = (await player.boundingBox())!;
+  await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height - 20, {
+    steps: 3,
+  });
+  const btn = page.locator("[data-media-pane] .art-control[data-name='visual']");
+  await btn.waitFor({ timeout: 3000 });
+  const bb = (await btn.boundingBox())!;
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2, {
+    steps: 3,
+  });
+
+  const panel = page.getByTestId("visual-panel");
+  await expect(panel).toHaveCount(1);
+  const geo = await page.evaluate(() => {
+    const host = document.querySelector<HTMLElement>("[data-media-pane]")!;
+    const el = document.querySelector<HTMLElement>("[data-testid='visual-panel']")!;
+    const hostR = host.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return {
+      hostH: hostR.height,
+      h: r.height,
+      scrollH: el.scrollHeight,
+      clientH: el.clientHeight,
+      maxHeight: getComputedStyle(el).maxHeight,
+    };
+  });
+  // 短面板高度=内容实高（#2723 回归面）：不滚动、不预留空白、不被撑到播放器全高。
+  expect(geo.scrollH).toBeLessThanOrEqual(geo.clientH + 1);
+  expect(geo.h).toBeLessThan(geo.hostH * 0.6);
+  expect(geo.maxHeight).not.toBe("70%");
+  await page.screenshot({ path: path.join(OUT, "visual-fit.png") });
+});
