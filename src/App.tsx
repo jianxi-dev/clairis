@@ -965,7 +965,7 @@ function App() {
 
         case "toggle-property-bar":
           e.preventDefault();
-          useDocPropertyPanelStore.getState().toggleHidden();
+          useDocPropertyPanelStore.getState().toggleHidden(store.activeTabId ?? "");
           return;
 
         case "toggle-reading-mode":

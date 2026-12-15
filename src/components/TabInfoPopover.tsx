@@ -152,7 +152,9 @@ export default function TabInfoPopover({
   const isActiveTab = useStore((s) => s.activeTabId === tab.id);
   // P-11：字段显隐行仅活动页签 ∧ markdown 文档渲染（非 markdown 不暴露字段入口）。
   const isMarkdownDoc = kind === "markdown";
-  const panelHidden = useDocPropertyPanelStore((s) => s.hidden);
+  const panelHidden = useDocPropertyPanelStore((s) =>
+    s.docs[tab.id]?.hidden ?? false,
+  );
   const togglePanelHidden = useDocPropertyPanelStore((s) => s.toggleHidden);
   // 与面板 footer 同源：不做别名/类型映射、沿用托管日期排除，计数严格一致。
   const fieldCount = useMemo(
@@ -244,7 +246,7 @@ export default function TabInfoPopover({
                 type="button"
                 className="tab-info__fields-toggle"
                 data-testid="tab-info-fields-toggle"
-                onClick={togglePanelHidden}
+                onClick={() => togglePanelHidden(tab.id)}
               >
                 {panelHidden ? "显示字段" : "隐藏字段"}
               </button>

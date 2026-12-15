@@ -38,6 +38,7 @@ import {
   type FrontmatterHideOptions,
 } from "../../editors/decorations";
 import {
+  bodyStartAfterBlankLines,
   findFrontmatterBlock,
   frontmatterSelectionFix,
 } from "../../editors/decorations/frontmatterHide";
@@ -956,7 +957,7 @@ function ContentArea({
     const panelSnapshot = useDocPropertyPanelStore.getState();
     const initialFrontmatterHide: FrontmatterHideOptions | null =
       editorMode === "edit"
-        ? { hide: true, embedPanel: !panelSnapshot.hidden }
+        ? { hide: true, embedPanel: !panelSnapshot.docState(tab?.id ?? "").hidden }
         : null;
     const state = EditorState.create({
       doc: "",
@@ -1082,8 +1083,12 @@ function ContentArea({
   );
   // 属性面板显隐 / 折叠：随 decorCompartment 热重配 frontmatter 隐藏装饰，
   // 不销毁重建 EditorView（折叠态跨模式保留、undo/选区不丢）。
-  const propPanelHidden = useDocPropertyPanelStore((s) => s.hidden);
-  const propPanelCollapsed = useDocPropertyPanelStore((s) => s.collapsed);
+  const propPanelHidden = useDocPropertyPanelStore((s) =>
+    tab?.id ? (s.docs[tab.id]?.hidden ?? false) : false,
+  );
+  const propPanelCollapsed = useDocPropertyPanelStore((s) =>
+    tab?.id ? (s.docs[tab.id]?.collapsed ?? false) : false,
+  );
 
   // 含 frontmatter 的 markdown 文档把属性块嵌进正文流；无 frontmatter 的
   // 文档（或面板隐藏时）退回内容区上方的固定宿主。
@@ -1263,8 +1268,13 @@ function ContentArea({
       if (!current || current.path) return;
       const block = findFrontmatterBlock(current.content);
       if (!block) return;
+      // 光标落「属性面板下一行行首」：面板 widget 占 block.start..bodyStart，
+      // bodyStart 是块后第一行；新建文档该行是空行（newDocFrontmatter 以 `---\n\n`
+      // 结尾），光标贴 widget 右缘像「面板右侧」（#2719）。跳过块后连续空行，
+      // 落到正文第一个非空行行首；正文为空时落文档末尾。
+      const caret = bodyStartAfterBlankLines(current.content, block.bodyStart);
       view.dispatch({
-        selection: { anchor: block.bodyStart },
+        selection: { anchor: caret },
         scrollIntoView: true,
       });
       view.focus();

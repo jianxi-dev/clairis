@@ -372,11 +372,7 @@ describe("新建默认与标题联动（P-7）", () => {
 describe("新建文档属性面板默认显隐（#2617 / 第七轮回滚）", () => {
   beforeEach(() => {
     useStore.getState().reset();
-    useDocPropertyPanelStore.setState({
-      hidden: false,
-      collapsed: false,
-      fullyHidden: false,
-    });
+    useDocPropertyPanelStore.setState({ docs: {} });
     useEditorStore.getState().setConfig({
       propertyBar: {
         displayStyle: "list",
@@ -387,8 +383,13 @@ describe("新建文档属性面板默认显隐（#2617 / 第七轮回滚）", ()
   });
 
   it("newDocVisible=false：新建后面板隐藏", () => {
+    const id = useStore.getState().activeTabId;
     useStore.getState().newTab();
-    expect(useDocPropertyPanelStore.getState().hidden).toBe(true);
+    const newId = useStore.getState().activeTabId;
+    expect(newId).not.toBe(id);
+    expect(useDocPropertyPanelStore.getState().docState(newId!).hidden).toBe(
+      true,
+    );
   });
 
   it("newDocVisible=true：新建后面板显示", () => {
@@ -400,6 +401,9 @@ describe("新建文档属性面板默认显隐（#2617 / 第七轮回滚）", ()
       },
     });
     useStore.getState().newTab();
-    expect(useDocPropertyPanelStore.getState().hidden).toBe(false);
+    const newId = useStore.getState().activeTabId;
+    expect(useDocPropertyPanelStore.getState().docState(newId!).hidden).toBe(
+      false,
+    );
   });
 });
