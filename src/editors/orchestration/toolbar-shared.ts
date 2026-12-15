@@ -41,7 +41,7 @@ export function wrappedMarkRange(
   const pair = WRAPPED_MARK_PAIRS.some(([b, a]) => b === open && a === close);
   if (!pair) return { from, to, open, close };
 
-  const scan = /<u([^>]*)>([^<]+?)<\/u>/g;
+  const scan = /<u([^>]*)>([\s\S]+?)<\/u>/g;
   let lo = from;
   let hi = to;
   let m: RegExpExecArray | null;
@@ -442,4 +442,28 @@ export function spanColorClass(
     if (!best || size < best.size) best = { span, size };
   }
   return best ? `${best.span.family}-${best.span.variant}` : "";
+}
+
+/**
+ * 单击 / 双击门禁：WKWebView 的合成 click 事件 `detail` 恒为 0（#2728 真机），
+ * 单靠 `detail >= 2` 永远判不出双击。这里以 `detail` 优先、时间戳兜底：两次
+ * 点击间隔小于阈值即视为双击。返回 `onSingle` / `onDouble` 分派函数。
+ */
+export function createClickGate(
+  onSingle: () => void,
+  onDouble: () => void,
+  doubleClickMs = 400,
+): (e: MouseEvent) => void {
+  let lastAt = 0;
+  return (e: MouseEvent) => {
+    const now = Date.now();
+    const isDouble = e.detail >= 2 || now - lastAt < doubleClickMs;
+    lastAt = now;
+    if (isDouble) {
+      lastAt = 0;
+      onDouble();
+      return;
+    }
+    onSingle();
+  };
 }

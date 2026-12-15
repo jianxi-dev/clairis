@@ -128,12 +128,20 @@ function matchesHotkey(e: KeyboardEvent, chord: string): boolean {
   const parsed = parseHotkey(chord);
   if (!parsed) return false;
   const mod = isMacPlatform() ? e.metaKey : e.ctrlKey;
+  // 某些平台 / 输入法下 `key` 可能为空或与 chord 字面不符，用 `code` 兜底，
+  // 否则默认轮盘快捷键（Mod+Shift+Space）在真机不触发（#2728）。
+  const keyMatch =
+    e.key.toLowerCase() === parsed.key ||
+    (parsed.key === " " &&
+      (e.code === "Space" || e.keyCode === 32)) ||
+    (parsed.key.length === 1 &&
+      e.code === `Key${parsed.key.toUpperCase()}`);
   return (
     mod === parsed.mod &&
     e.ctrlKey === parsed.ctrl &&
     e.altKey === parsed.alt &&
     e.shiftKey === parsed.shift &&
-    e.key.toLowerCase() === parsed.key
+    keyMatch
   );
 }
 
@@ -597,7 +605,7 @@ export function scanUnderlineCurrent(
   selFrom: number,
   selTo: number,
 ): UnderlineCurrentState {
-  const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
+  const scan = /<u([^>]*)>([\s\S]*?)<\/u>/g;
   let m: RegExpExecArray | null;
   while ((m = scan.exec(text)) !== null) {
     const from = m.index;
@@ -633,7 +641,7 @@ export function underlinePatchText(
   const from = Math.max(selFrom, fmEnd);
   if (selTo <= fmEnd || from >= selTo) return text;
   selFrom = from;
-  const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
+  const scan = /<u([^>]*)>([\s\S]*?)<\/u>/g;
   const hits: Array<{ from: number; to: number; attrs: string }> = [];
   let m: RegExpExecArray | null;
   while ((m = scan.exec(text)) !== null) {
@@ -1219,6 +1227,9 @@ export function floatingToolbar(allowCapsule = false) {
         /** 单击：取格式并刷一次后自动退出（Word 语义）。 */
         arm: () => {
           const entering = !painterState.active;
+          if (import.meta.env.DEV) {
+            console.debug("[painter] arm", { entering, marks: marks ?? painterState.marks });
+          }
           Object.assign(painterState, painterTransition(painterState, "arm"));
           if (entering) takeMarks();
           else marks = null;
@@ -1226,6 +1237,9 @@ export function floatingToolbar(allowCapsule = false) {
         /** 双击：取格式并锁定，可连续刷。 */
         lock: () => {
           const entering = !painterState.active;
+          if (import.meta.env.DEV) {
+            console.debug("[painter] lock", { entering, marks: marks ?? painterState.marks });
+          }
           Object.assign(painterState, painterTransition(painterState, "lock"));
           if (entering) takeMarks();
         },
@@ -1796,6 +1810,9 @@ export function floatingToolbar(allowCapsule = false) {
         }
         if (!u.selectionSet) return;
         const { from, to } = u.state.selection.main;
+        if (import.meta.env.DEV) {
+          console.debug("[painter] update", { from, to, active: painterState.active, locked: painterState.locked, hasMarks: !!(marks ?? painterState.marks), docChanged: u.docChanged });
+        }
         if (from !== to) {
           if (
             painterState.active &&
@@ -1804,8 +1821,11 @@ export function floatingToolbar(allowCapsule = false) {
           ) {
             window.clearTimeout(paintTimer);
             paintTimer = window.setTimeout(() => {
+              console.debug("[painter] timer", { active: painterState.active });
               if (!painterState.active) return;
-              if (applyMarks()) {
+              const applied = applyMarks();
+              console.debug("[painter] apply", { applied });
+              if (applied) {
                 painterState.count += 1;
                 handle?.setPainter(true, painterState.count);
               }

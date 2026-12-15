@@ -9,6 +9,7 @@ import { iconSvg, type IconName } from "../../ui/icons";
 import { renderIcon } from "../icons";
 import { createColorRow, type ColorSwatch } from "./color-palette";
 import { getUnderlineStyles } from "../../lib/dataSurfaces/store";
+import { createClickGate } from "./toolbar-shared";
 
 export interface CapsuleItem {
   id: string;
@@ -409,11 +410,11 @@ export function createCapsuleToolbar(
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (e.detail >= 2 && item.doubleRun) {
-          item.doubleRun();
-          return;
+        if (item.doubleRun) {
+          createClickGate(item.run, item.doubleRun)(e);
+        } else {
+          item.run();
         }
-        item.run();
       });
       btn.addEventListener("pointerenter", () => {
         if (openPanel) closePanel();
