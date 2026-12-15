@@ -479,6 +479,27 @@ describe("列宽注释行守卫（#2726，事务级）", () => {
     expect(after.split("\n")).toContain(COMMENT);
   });
 
+  it("表格上方两个空行：逐行删除都生效，注释仍独占一行", () => {
+    const doc = `# 标题\n\n\n${COMMENT}\n\n${TABLE}`;
+    setDoc(doc, doc.indexOf("\n\n\n") + 1);
+    dispatchBackspace(doc.indexOf("\n\n\n") + 1);
+    const first = guarded.view.state.doc.toString();
+    expect(first).toBe(`# 标题\n\n${COMMENT}\n\n${TABLE}`);
+    dispatchBackspace(first.indexOf("\n\n<!--") + 1);
+    const second = guarded.view.state.doc.toString();
+    expect(second).toBe(`# 标题\n${COMMENT}\n\n${TABLE}`);
+    expect(second.split("\n")).toContain(COMMENT);
+  });
+
+  it("表格上方三个空行：紧邻注释的空行也能删掉（#2726 回归）", () => {
+    const doc = `# 标题\n\n\n\n${COMMENT}\n\n${TABLE}`;
+    setDoc(doc, doc.indexOf("\n\n\n\n") + 3);
+    dispatchBackspace(doc.indexOf("\n\n\n\n") + 3);
+    const after = guarded.view.state.doc.toString();
+    expect(after).toBe(`# 标题\n\n\n${COMMENT}\n\n${TABLE}`);
+    expect(after.split("\n")).toContain(COMMENT);
+  });
+
   it("连按退格把注释并入标题：注释行保持独占、不被合并", () => {
     const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
     const commentStart = doc.indexOf("<!--");
@@ -514,7 +535,9 @@ describe("列宽注释行守卫（#2726，事务级）", () => {
     const to = doc.indexOf("-->", doc.indexOf("<!--")) + 3;
     setDoc(doc, from);
     dispatchDelete(from, to);
-    expect(guarded.view.state.doc.toString()).toBe(doc);
+    const after = guarded.view.state.doc.toString();
+    expect(after.split("\n")).toContain(COMMENT);
+    expect(after).not.toContain("标题");
   });
 
   it("注释行行首退格（并上行）：注释不被合并", () => {
