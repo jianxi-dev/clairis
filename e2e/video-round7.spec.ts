@@ -177,25 +177,31 @@ test("[round7] 滚动中重渲染不回写过期 rect（|Δ|≤1px）", async ({
   await openDoc(page, `${before}\n\n![clip](<assets/clip.mp4>)\n\n${after}`, "edit", "scroll");
 
   // 每帧记录 host / slot rect，并触发 React 重渲染（媒体 timeupdate 常态发生）。
+  // `slotW=0` 的回收帧也记录：#2722 之前它们被 `slotW>0` 过滤掉，正是「e2e 绿
+  // 但真机抖」的盲区——回收帧里覆盖层被写成 left:-99999 再拉回，肉眼即抖。
+  // `seen` 标记占位是否曾进过 DOM：只有「曾定位过再被回收」的帧才是回收帧，
+  // 初始态（占位还没进 DOM）覆盖层本就该在屏外。
   await page.evaluate(() => {
     const w = window as unknown as Record<string, unknown>;
-    w.__r7 = [] as { d: number; off: boolean; slotW: number }[];
+    w.__r7 = [] as { d: number; off: boolean; slotW: number; seen: boolean }[];
+    let seen = false;
     const tick = () => {
       const host = document.querySelector<HTMLElement>("[data-media-pane]");
       const slot = document.querySelector<HTMLElement>(
         '.cm-media-widget[data-media-kind="video"]',
       );
-      if (host && slot) {
+      if (slot) seen = true;
+      if (host) {
         const h = host.getBoundingClientRect();
-        const s = slot.getBoundingClientRect();
-        const off = host.style.left === "-99999px";
-        if (s.width > 0 && h.width > 0) {
-          w.__r7.push({
-            d: Math.max(Math.abs(h.left - s.left), Math.abs(h.top - s.top)),
-            off,
-            slotW: s.width,
-          });
-        }
+        const s = slot?.getBoundingClientRect();
+        w.__r7.push({
+          d: s
+            ? Math.max(Math.abs(h.left - s.left), Math.abs(h.top - s.top))
+            : 0,
+          off: host.style.left === "-99999px",
+          slotW: s?.width ?? 0,
+          seen,
+        });
       }
       w.__r7Raf = requestAnimationFrame(tick);
     };
@@ -234,9 +240,16 @@ test("[round7] 滚动中重渲染不回写过期 rect（|Δ|≤1px）", async ({
   const samples = await page.evaluate(() => {
     const w = window as unknown as Record<string, unknown>;
     cancelAnimationFrame(w.__r7Raf as number);
-    return w.__r7 as { d: number; off: boolean; slotW: number }[];
+    return w.__r7 as {
+      d: number;
+      off: boolean;
+      slotW: number;
+      seen: boolean;
+    }[];
   });
-  // 占位被 CM6 虚拟化回收（slotW=0）或覆盖层在屏外（off）的帧无从比对，跳过。
+  // 回收帧 = 占位曾进过 DOM（seen）后被回收（slotW=0）。这些帧覆盖层必须
+  // 留在原位；被写成屏外再拉回就是真机「视频块颤抖」（#2722）。
+  const recycled = samples.filter((s) => s.seen && s.slotW === 0);
   const tracked = samples.filter((s) => !s.off && s.slotW > 0);
   const maxDelta = tracked.length
     ? Math.max(...tracked.map((s) => s.d))
@@ -246,12 +259,19 @@ test("[round7] 滚动中重渲染不回写过期 rect（|Δ|≤1px）", async ({
     JSON.stringify({
       frames: samples.length,
       tracked: tracked.length,
+      recycled: recycled.length,
+      recycledOff: recycled.filter((s) => s.off).length,
       max: Number(maxDelta.toFixed(2)),
     }),
   );
   expect(tracked.length).toBeGreaterThan(10);
   for (const s of tracked) {
     expect(s.d).toBeLessThanOrEqual(1);
+  }
+  // 回收帧存在（滚动确实让占位进出 DOM）且覆盖层全程未出屏外。
+  expect(recycled.length).toBeGreaterThan(0);
+  for (const s of recycled) {
+    expect(s.off).toBe(false);
   }
 });
 

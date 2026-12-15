@@ -559,7 +559,10 @@ class editMediaSlotRegistrar {
   }
 
   update(u: ViewUpdate): void {
-    if (!u.docChanged && !u.viewportChanged) return;
+    // 只在文档变化时重扫：滚动（viewportChanged）不改变占位集合，重扫只会让
+    // 占位在虚拟化边界反复 minimize/show，与滚动帧竞争（#2722）。
+    // 晚插入占位（#2322）由构造时的 MutationObserver 兜底，不依赖此分支。
+    if (!u.docChanged) return;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     window.clearTimeout(this.timeout);
