@@ -112,6 +112,18 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     expect(updated.querySelector("sub.dpb-date-sub")).not.toBeNull();
   });
 
+  it("#2721：footer 修改日期（M）在前、创建日期（C）在后", () => {
+    const { container } = render(<DocPropertyBar content={DOC} mode="edit" />);
+    const dates = container.querySelectorAll(
+      '[data-testid="dpb-managed-date"]',
+    );
+    expect(dates).toHaveLength(2);
+    expect(dates[0].getAttribute("data-key")).toBe("updated");
+    expect(dates[1].getAttribute("data-key")).toBe("created");
+    expect(dates[0].querySelector(".dpb-date-sub")!.textContent).toBe("M");
+    expect(dates[1].querySelector(".dpb-date-sub")!.textContent).toBe("C");
+  });
+
   it("#2291：挂载即收敛 B（A 分支不可达），托管日期仍在 footer 只读展示", () => {
     useDocPropertyPanelStore.setState({ variant: "A", narrow: false });
     const { container } = render(
