@@ -81,6 +81,28 @@ export function findFrontmatterBlock(text: string): FrontmatterBlock | null {
 }
 
 /**
+ * 正文光标落点：从 `bodyStart` 起跳过连续空行，返回第一个非空行行首。
+ *
+ * `bodyStart` 是块边界（widget 右缘），新建文档块后是空行，光标贴边视觉上像
+ * 「面板右侧」（#2719）。这里只影响**程序化光标落点**，不改装饰区间——块后
+ * 空行仍归正文，widget 不吞（#1276）。全文为空时返回 `text.length`。
+ */
+export function bodyStartAfterBlankLines(
+  text: string,
+  bodyStart: number,
+): number {
+  let i = bodyStart;
+  while (i < text.length) {
+    const nl = text.indexOf("\n", i);
+    const lineEnd = nl === -1 ? text.length : nl;
+    if (text.slice(i, lineEnd).trim() !== "") return i;
+    if (nl === -1) return text.length;
+    i = nl + 1;
+  }
+  return text.length;
+}
+
+/**
  * 选区或光标是否严格落入块区间 `(start, bodyStart)`。
  *
  * 端点语义：块起点与正文首字符都是边界，不算块内——新建编辑器默认光标停在

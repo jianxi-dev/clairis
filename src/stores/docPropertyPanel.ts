@@ -108,17 +108,16 @@ function markManualCollapsed(docKey: string, collapsed: boolean): void {
   }
 }
 
-interface DocPropertyPanelStore {
+/**
+ * 每文档的面板显示态（#2719）。
+ *
+ * 分屏下每格一个 ContentArea，共享同一 store；若 `collapsed` / `fullyHidden`
+ * 是全局单值，A 格折叠会同时改掉 B 格的渲染，且两格的默认显隐 effect 互为触发源
+ * （真机：双击标题行，另一格面板跟着刷新）。故按 docKey 隔离。
+ */
+export interface DocPropertyPanelDocState {
   /** 面板显隐。隐藏只改显示，不改文档内容（数据仍在 frontmatter 里）。 */
   hidden: boolean;
-  /** 生效形态：用户偏好优先，其次窄窗自动胶囊，最后配置默认。 */
-  variant: DocPropertyVariant;
-  /** 全局偏好 `docPropertyVariant`：仅用户手动切换时写入；null = 未选过。 */
-  preference: DocPropertyVariant | null;
-  /** 配置默认形态（legacy displayStyle）；偏好为空且非窄窗时使用。 */
-  fallback: DocPropertyVariant;
-  /** 窗口宽度 < 720px：仅在无用户偏好时把形态压成胶囊。 */
-  narrow: boolean;
   /** 折叠态：仅编辑态可折叠，预览态不渲染折叠按钮。 */
   collapsed: boolean;
   /**
@@ -128,10 +127,31 @@ interface DocPropertyPanelStore {
    * 完整展开）。手动展开 / 折叠写既有折叠标记，跨模式与重挂载保留。
    */
   fullyHidden: boolean;
+}
+
+const DEFAULT_DOC_STATE: DocPropertyPanelDocState = {
+  hidden: false,
+  collapsed: false,
+  fullyHidden: false,
+};
+
+interface DocPropertyPanelStore {
+  /** 生效形态：用户偏好优先，其次窄窗自动胶囊，最后配置默认。 */
+  variant: DocPropertyVariant;
+  /** 全局偏好 `docPropertyVariant`：仅用户手动切换时写入；null = 未选过。 */
+  preference: DocPropertyVariant | null;
+  /** 配置默认形态（legacy displayStyle）；偏好为空且非窄窗时使用。 */
+  fallback: DocPropertyVariant;
+  /** 窗口宽度 < 720px：仅在无用户偏好时把形态压成胶囊。 */
+  narrow: boolean;
+  /** 每文档显示态，键 = docKey（#2719）。 */
+  docs: Record<string, DocPropertyPanelDocState>;
   /** 添加字段调色板的跨组件请求；会话态，不落盘。 */
   paletteRequest: DocPropertyPaletteRequest | null;
-  toggleHidden: () => void;
-  setHidden: (v: boolean) => void;
+  /** 读某文档的显示态；缺失返回默认（不写入）。 */
+  docState: (docKey: string) => DocPropertyPanelDocState;
+  toggleHidden: (docKey: string) => void;
+  setHidden: (docKey: string, v: boolean) => void;
   /**
    * 手动选择形态：写偏好并立即生效（AB 图标 / 设置共用）。
    * #2291：入口已移除，偏好仍记录（供未来恢复），生效形态固定 B。
@@ -144,9 +164,9 @@ interface DocPropertyPanelStore {
     fallback: DocPropertyVariant,
   ) => void;
   setNarrow: (narrow: boolean) => void;
-  setCollapsed: (v: boolean) => void;
+  setCollapsed: (docKey: string, v: boolean) => void;
   /** 完全隐藏态开关（#2450）：只在仅日期 / 无用户字段的文档上生效。 */
-  setFullyHidden: (v: boolean) => void;
+  setFullyHidden: (docKey: string, v: boolean) => void;
   /** 用户手动折叠 / 展开：按文档写标记并立即生效，跨模式与重挂载保留（#2360/#2719）。 */
   setCollapsedManual: (v: boolean, docKey: string) => void;
   /** 请求打开某文档的字段调色板（页签右键菜单）。 */
@@ -163,14 +183,13 @@ interface DocPropertyPanelStore {
 
 export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
   (set, get) => ({
-    hidden: false,
     variant: "B",
     preference: null,
     fallback: "B",
     narrow: false,
-    collapsed: false,
-    fullyHidden: false,
+    docs: {},
     paletteRequest: null,
+    docState: (docKey) => get().docs[docKey] ?? DEFAULT_DOC_STATE,
     requestPalette: (docKey) => {
       paletteSeq += 1;
       const seq = paletteSeq;
@@ -180,8 +199,19 @@ export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
       set((s) =>
         s.paletteRequest?.seq === seq ? { paletteRequest: null } : {},
       ),
-    toggleHidden: () => set((s) => ({ hidden: !s.hidden })),
-    setHidden: (v) => set({ hidden: v }),
+    toggleHidden: (docKey) =>
+      set((s) => {
+        const prev = s.docs[docKey] ?? DEFAULT_DOC_STATE;
+        return {
+          docs: { ...s.docs, [docKey]: { ...prev, hidden: !prev.hidden } },
+        };
+      }),
+    setHidden: (docKey, v) =>
+      set((s) => {
+        const prev = s.docs[docKey] ?? DEFAULT_DOC_STATE;
+        if (prev.hidden === v) return s;
+        return { docs: { ...s.docs, [docKey]: { ...prev, hidden: v } } };
+      }),
     setVariant: (v) => {
       const next = normalizeDocPropertyVariant(v);
       if (!next) return;
@@ -206,24 +236,42 @@ export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
         narrow,
         variant: "B",
       }),
-    setCollapsed: (v) => set({ collapsed: v }),
-    setFullyHidden: (v) => set({ fullyHidden: v }),
+    setCollapsed: (docKey, v) =>
+      set((s) => {
+        const prev = s.docs[docKey] ?? DEFAULT_DOC_STATE;
+        if (prev.collapsed === v) return s;
+        return { docs: { ...s.docs, [docKey]: { ...prev, collapsed: v } } };
+      }),
+    setFullyHidden: (docKey, v) =>
+      set((s) => {
+        const prev = s.docs[docKey] ?? DEFAULT_DOC_STATE;
+        if (prev.fullyHidden === v) return s;
+        return { docs: { ...s.docs, [docKey]: { ...prev, fullyHidden: v } } };
+      }),
     setCollapsedManual: (v, docKey) => {
       markManualCollapsed(docKey, v);
-      set({ collapsed: v });
+      get().setCollapsed(docKey, v);
     },
     applyModeDefault: (mode, cfg, docKey) => {
       if (mode !== "preview" && mode !== "edit") return;
+      const key = docKey ?? "";
       const d = modeDefault(cfg, mode);
       // 手动折叠标记优先（#2360）：用户点过倒三角后，模式切换不覆盖折叠态。
       // #2719：标记按文档记忆，docKey 由调用方传入。
-      const manual = hasManualCollapsedChoice(docKey ?? "");
+      const manual = hasManualCollapsedChoice(key);
+      const prev = get().docs[key] ?? DEFAULT_DOC_STATE;
       // #2450/#2719：自动隐藏态（仅托管日期）下滑入显现的应是折叠标题行，
       // 故本态下 collapsed 保持不变（不压成 false）。
-      const fullyHidden = get().fullyHidden;
+      const nextCollapsed = prev.fullyHidden
+        ? prev.collapsed
+        : manual
+          ? prev.collapsed
+          : d === "collapse";
       set({
-        hidden: d === "hide",
-        collapsed: fullyHidden ? get().collapsed : manual ? get().collapsed : d === "collapse",
+        docs: {
+          ...get().docs,
+          [key]: { ...prev, hidden: d === "hide", collapsed: nextCollapsed },
+        },
       });
     },
   }),

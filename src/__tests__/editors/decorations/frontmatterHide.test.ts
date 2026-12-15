@@ -4,6 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { selectAll } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import {
+  bodyStartAfterBlankLines,
   createFrontmatterHideDecorations,
   findFrontmatterBlock,
   frontmatterSelectionFix,
@@ -256,5 +257,29 @@ describe("#2391 真实 EditorView：⌘A 全选不揭示 frontmatter", () => {
     view.requestMeasure();
     expect(view.dom.textContent).not.toContain("title: 甲");
     expect(view.dom.querySelector(".cm-dpb-embed")).not.toBeNull();
+  });
+});
+
+describe("bodyStartAfterBlankLines（#2719 新建光标落点）", () => {
+  it("跳过块后连续空行，落正文第一行行首", () => {
+    const text = "---\ncreated: 2026-12-15\nupdated: 2026-12-15\n---\n\n\n# 正文\n";
+    const block = findFrontmatterBlock(text)!;
+    expect(bodyStartAfterBlankLines(text, block.bodyStart)).toBe(
+      text.indexOf("# 正文"),
+    );
+  });
+
+  it("正文紧邻块（无空行）时落块后首行行首", () => {
+    const text = "---\ncreated: 2026-12-15\n---\n# 正文\n";
+    const block = findFrontmatterBlock(text)!;
+    expect(bodyStartAfterBlankLines(text, block.bodyStart)).toBe(
+      text.indexOf("# 正文"),
+    );
+  });
+
+  it("正文为空时落文档末尾", () => {
+    const text = "---\ncreated: 2026-12-15\nupdated: 2026-12-15\n---\n\n";
+    const block = findFrontmatterBlock(text)!;
+    expect(bodyStartAfterBlankLines(text, block.bodyStart)).toBe(text.length);
   });
 });

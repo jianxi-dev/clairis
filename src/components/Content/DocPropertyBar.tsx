@@ -111,12 +111,15 @@ let lastNewDocDefault: { key: string; visible: boolean } = {
   visible: false,
 };
 /**
- * 默认显隐判定最近一次作用的 docKey（#2450 / 第七轮）。
+ * 默认显隐判定最近一次作用的 docKey，按格（panelId）隔离（#2450 / 第七轮 / #2719）。
  *
  * 提升到模块作用域：面板会因宿主切换（固定宿主 ↔ 正文流 widget）重挂载，
- * 组件内 ref 会归位导致重判，覆盖用户当次展开 / 折叠。按 docKey 隔离。
+ * 组件内 ref 会归位导致重判，覆盖用户当次展开 / 折叠。
+ * 键必须是 panelId 而非 docKey：分屏下每格各有一个 ContentArea，模块级单值
+ * 会被另一格写成它的 docKey，本格据此误判「切文档」→ 按自己字段数重置对方面板
+ * （#2719 真机：双击标题行，另一格面板跟着刷新）。
  */
-let lastDefaultDocKey = "";
+const lastDefaultDocKeyByPanel = new Map<string, string>();
 /**
  * 完全隐藏态的 hover 显现标记（#2450 / #2617）。
  *
@@ -3678,11 +3681,17 @@ export default function DocPropertyBar({
   docId = "",
   panelId = "main",
 }: DocPropertyBarProps) {
-  const hidden = useDocPropertyPanelStore((s) => s.hidden);
   const variant = useDocPropertyPanelStore((s) => s.variant);
   const tabTitle = useStore((s) => (docKey ? s.tabs[docKey]?.title : undefined));
-  const collapsed = useDocPropertyPanelStore((s) => s.collapsed);
-  const fullyHidden = useDocPropertyPanelStore((s) => s.fullyHidden);
+  const hidden = useDocPropertyPanelStore((s) =>
+    docKey ? s.docs[docKey]?.hidden ?? false : false,
+  );
+  const collapsed = useDocPropertyPanelStore((s) =>
+    docKey ? s.docs[docKey]?.collapsed ?? false : false,
+  );
+  const fullyHidden = useDocPropertyPanelStore((s) =>
+    docKey ? s.docs[docKey]?.fullyHidden ?? false : false,
+  );
   const setCollapsed = useDocPropertyPanelStore((s) => s.setCollapsed);
   const setFullyHidden = useDocPropertyPanelStore((s) => s.setFullyHidden);
   const setCollapsedManual = useDocPropertyPanelStore(
@@ -3822,7 +3831,7 @@ export default function DocPropertyBar({
     // （隐藏态无宿主，首次挂载可能发生在用户手动恢复之后，不能再按默认值覆盖）。
     if (known.key !== docKey) return;
     if (known.visible === visible) return;
-    setHidden(!visible);
+    setHidden(docKey, !visible);
   }, [isNewDoc, propertyBar?.newDocVisible, setHidden, docKey]);
 
   // 窄窗（<720px）自动胶囊：只覆盖「用户从未手动选择」的形态，且不写偏好。
@@ -4151,39 +4160,39 @@ export default function DocPropertyBar({
   // 写标记，模式切换与面板宿主重挂载都不覆盖。切文档（docKey 变）按新文档字段数
   // 重新判定。#2719：手动标记按文档记忆，不再被其他文档污染。
   useEffect(() => {
-    // 切文档（docKey 变）按新文档字段数重新判定；同文档内容变化不重判。
-    if (lastDefaultDocKey !== docKey) {
-      lastDefaultDocKey = docKey;
+    // 只在切文档 / 字段数变化时重算，依赖不含 fullyHidden / collapsed——
+    // 否则本 effect 的 set 会触发重渲染 → 重跑 → 再 set，分屏下两格互为触发源，
+    // 直接无限循环（#2719 真机：Maximum update depth exceeded）。
+    const lastKey = lastDefaultDocKeyByPanel.get(panelId) ?? "";
+    const isDocSwitch = lastKey !== docKey;
+    lastDefaultDocKeyByPanel.set(panelId, docKey);
+    const manual = hasManualCollapsedChoice(docKey);
+    if (isDocSwitch) {
       if (userFieldCount > 0) {
-        setFullyHidden(false);
-        setCollapsed(false);
-      } else if (hasManualCollapsedChoice(docKey)) {
-        setFullyHidden(false);
+        setFullyHidden(docKey, false);
+        setCollapsed(docKey, false);
+      } else if (manual) {
+        setFullyHidden(docKey, false);
       } else {
-        setFullyHidden(true);
-        setCollapsed(true);
+        setFullyHidden(docKey, true);
+        setCollapsed(docKey, true);
       }
       return;
     }
     // 同文档：字段数从 0 → ≥1（用户添加了字段）才退出隐藏；手动折叠标记优先，
     // 默认判定不得覆盖用户选择（#2360）。
     if (userFieldCount > 0) {
-      setFullyHidden(false);
+      setFullyHidden(docKey, false);
       return;
     }
-    if (hasManualCollapsedChoice(docKey)) {
-      setFullyHidden(false);
-      return;
+    if (manual) {
+      setFullyHidden(docKey, false);
     }
-    if (!fullyHidden) {
-      setFullyHidden(true);
-      setCollapsed(true);
-    }
-  }, [userFieldCount, docKey, fullyHidden, collapsed, setCollapsed, setFullyHidden]);
+  }, [userFieldCount, docKey, panelId, setCollapsed, setFullyHidden]);
   // 手动展开 / 折叠写入标记后立即退出自动隐藏态：effect 要等下一次渲染才看到
   // 标记，期间面板仍被哨兵取代（#2450 手动选择不被默认覆盖）。
   const handleFoldToggle = useCallback(() => {
-    setFullyHidden(false);
+    setFullyHidden(docKey, false);
     setCollapsedManual(!collapsed, docKey);
   }, [collapsed, setCollapsedManual, setFullyHidden, docKey]);
   const managedDates = useMemo(() => {
@@ -4689,8 +4698,8 @@ export default function DocPropertyBar({
   // 「添加字段」：内联选择区开关。展开时若处于折叠态先展开卡片（选择区在卡内）。
   const togglePalette = useCallback(() => {
     if (!paletteOpen) {
-      setFullyHidden(false);
-      setCollapsed(false);
+      setFullyHidden(docKey, false);
+      setCollapsed(docKey, false);
     }
     setPaletteOpen((v) => !v);
   }, [paletteOpen, setCollapsed, setFullyHidden]);
@@ -4713,8 +4722,8 @@ export default function DocPropertyBar({
   useEffect(() => {
     if (!paletteRequest || paletteRequest.docKey !== docKey) return;
     if (!editable || hidden) return;
-    setFullyHidden(false);
-    setCollapsed(false);
+    setFullyHidden(docKey, false);
+    setCollapsed(docKey, false);
     setPaletteOpen(true);
     consumePaletteRequest(paletteRequest.seq);
     window.requestAnimationFrame(() => {
@@ -4878,7 +4887,7 @@ export default function DocPropertyBar({
         data-testid="dpb-reopen"
         aria-label="显示文档属性"
         title="显示文档属性（⌘⇧Y）"
-        onClick={() => setHidden(false)}
+        onClick={() => setHidden(docKey, false)}
       >
         <Icon name="chevronLeft" size={12} />
       </button>

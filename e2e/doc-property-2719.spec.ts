@@ -136,7 +136,33 @@ test("#2719 新建文档光标落在属性面板下一行行首", async ({ page 
     return m ? m[0].length : -1;
   });
   expect(bodyStart).toBeGreaterThan(0);
-  expect(anchor).toBe(bodyStart);
+  // #2719：光标落「属性面板下一行行首」——跳过块后连续空行，落正文第一行行首。
+  // 新建文档块后是空行，bodyStart 贴面板 widget 右缘（视觉上像「面板右侧」），
+  // 修复后落点为 bodyStart 之后第一个非空行行首（正文为空时即文档末尾）。
+  const expected = await page.evaluate((start) => {
+    const s = (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => {
+            activeTabId: string | null;
+            tabs: Record<string, { content: string }>;
+          };
+        };
+      }
+    ).__biaoyue_store__.getState();
+    const id = s.activeTabId;
+    const text = id ? s.tabs[id].content : "";
+    let i = start;
+    while (i < text.length) {
+      const nl = text.indexOf("\n", i);
+      const lineEnd = nl === -1 ? text.length : nl;
+      if (text.slice(i, lineEnd).trim() !== "") return i;
+      if (nl === -1) return text.length;
+      i = nl + 1;
+    }
+    return text.length;
+  }, bodyStart);
+  expect(anchor).toBe(expected);
 });
 
 test("#2719 有字段文档手动折叠后，新建仅日期文档仍默认折叠（按文档记忆）", async ({

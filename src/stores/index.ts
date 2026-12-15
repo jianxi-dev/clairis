@@ -1088,6 +1088,7 @@ export const useStore = create<AppStore>((set, get) => ({
     useDocPropertyPanelStore
       .getState()
       .setHidden(
+        id,
         !(useEditorStore.getState().config.propertyBar?.newDocVisible ?? true),
       );
   },
