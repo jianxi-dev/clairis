@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -13,6 +14,7 @@ import {
   type MediaSource,
 } from "./mediaPlayerState";
 import { useEditorStore } from "../../stores/editorStore";
+import { useStore } from "../../stores";
 import VideoPlayer from "./VideoPlayer";
 import { EditorView } from "@codemirror/view";
 import {
@@ -147,7 +149,31 @@ function PaneMediaPlayer({
   } | null>(null);
   const probed = paneRect?.paneId === paneId;
   const rect = probed ? paneRect.rect : null;
-  const offscreen = !visible || (paneId !== null && (!probed || rect === null));
+  /**
+   * 屏外判定（#2722）。
+   *
+   * `rect === null` 有两种成因，必须分开：
+   * - 占位被 CM6 虚拟化回收（滚出视口）：文档仍打开，占位装回后继续定位。
+   *   此时覆盖层须留在原位，写屏外再拉回就是真机「视频块颤抖」的来源。
+   * - 源所属文档已关闭 / 视图已拆：占位不会回来，覆盖层须移出视口。
+   *
+   * 判据与 `mediaSlot.ts` 的卸载分流一致：按源 filePath 的目录是否仍在打开的
+   * 页签里。`visible=false`（切 tab / 源销毁）仍直接屏外。
+   */
+  const openDirsKey = useStore((s) =>
+    Object.values(s.tabs)
+      .map((t) => t.path)
+      .filter((p): p is string => p !== null)
+      .map((p) => p.slice(0, p.lastIndexOf("/") + 1))
+      .join("\n"),
+  );
+  const docOpen = useMemo(() => {
+    if (!paneId) return true;
+    const dir = source.filePath.slice(0, source.filePath.lastIndexOf("/") + 1);
+    return openDirsKey.split("\n").some((open) => open !== "" && dir.startsWith(open));
+  }, [paneId, source.filePath, openDirsKey]);
+  const offscreen =
+    !visible || (paneId !== null && (!probed || (rect === null && !docOpen)));
   /**
    * 最近一次实测 rect（含 paneId）：滚动路径同步写 DOM 时更新。
    *
@@ -228,21 +254,32 @@ function PaneMediaPlayer({
      * round-6 反馈的「视频上下跳」；headless 逐帧实测 Δtop 达 120px）。
      * 同步分支直接写 DOM（不经 React state），把这一帧的绘制纠正回来；
      * 非滚动路径仍走 state，保持既有去重与重渲染语义。
+     *
+     * 占位被 CM6 虚拟化回收（滚出视口）时 `readSlotRect` 返回 null。此时
+     * **不能**把覆盖层写成屏外：滚动帧里占位会反复进出 DOM，写屏外再拉回
+     * 就是真机「视频块颤抖」的另一半来源（#2722）。回收是临时的——文档仍
+     * 打开、块仍在文档里，占位装回后继续定位即可。故 null 时保留上一次实测
+     * 值用于绘制（`liveRectRef` + DOM），但 `paneRect` state 仍记 null，让
+     * `offscreen` 的「文档已关」判据不被保留值糊住。
      */
     const apply = (next: Rect | null, sync: boolean): void => {
       const prev = liveRectRef.current;
+      const kept = !next && prev && prev.paneId === paneId ? prev.rect : next;
+      // 去重针对**实测值**：保留值与实测值相等不等于「state 已同步」——
+      // 回收帧里实测为 null、保留为旧值，若在此早退，`paneRect` 永远停在
+      // 旧值，`offscreen` 的文档关闭判据就永远不触发。
       if (prev && prev.paneId === paneId && rectsEqual(prev.rect, next)) {
         return;
       }
-      liveRectRef.current = { paneId, rect: next };
+      liveRectRef.current = { paneId, rect: kept };
       if (sync) {
-        if (!next) {
+        if (!kept) {
           host.style.left = "-99999px";
         } else {
-          host.style.left = `${next.left}px`;
-          host.style.top = `${next.top}px`;
-          host.style.width = `${next.width}px`;
-          host.style.height = `${next.height}px`;
+          host.style.left = `${kept.left}px`;
+          host.style.top = `${kept.top}px`;
+          host.style.width = `${kept.width}px`;
+          host.style.height = `${kept.height}px`;
         }
         // 同步路径也提交 state：既有去重（rectsEqual）已挡住亚像素抖动，
         // 提交让重渲染语义完整（可见性 / 把手层依赖 paneRect）。
