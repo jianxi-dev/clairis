@@ -15,6 +15,11 @@ export interface CapsuleItem {
   label: string;
   icon: IconName;
   run: () => void;
+  /**
+   * 双击回调：省略时双击退回 `run`（与单击同义）。
+   * 格式刷用它区分「单击刷一次」与「双击锁定连续刷」（#2728）。
+   */
+  doubleRun?: () => void;
   /** 所在行：top 上层（高频）/ bottom 下层（次级）；缺省 top（向后兼容）。 */
   row?: "top" | "bottom";
   /** 当前选区处于该动作的激活态时高亮（如选中文字已加粗 → 加粗按钮激活）。 */
@@ -404,6 +409,10 @@ export function createCapsuleToolbar(
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        if (e.detail >= 2 && item.doubleRun) {
+          item.doubleRun();
+          return;
+        }
         item.run();
       });
       btn.addEventListener("pointerenter", () => {

@@ -54,7 +54,15 @@ export interface RouletteActions {
   clear: RouletteItem[];
   format: RouletteItem[];
   color: (kind: "font" | "background", className: string) => void;
-  painter: { toggle: () => void; count: () => number; active: () => boolean };
+  painter: {
+    /** 单击：取格式刷一次后自动退出。 */
+    arm: () => void;
+    /** 双击：取格式并锁定，可连续刷。 */
+    lock: () => void;
+    count: () => number;
+    active: () => boolean;
+    locked: () => boolean;
+  };
 }
 
 export interface RouletteHandle {
@@ -252,7 +260,6 @@ export function createRoulette(
   let closeTimer = 0;
   let opened = false;
   let center = { x: 0, y: 0 };
-  let painterArmed = false;
 
   const sectorOf = (id: SectorId) => ROOT_SECTORS.find((s) => s.id === id)!;
 
@@ -318,7 +325,11 @@ export function createRoulette(
       badge.textContent = String(count);
       hub.appendChild(badge);
     }
-    hub.title = painterActive ? "退出格式刷" : "格式刷：取当前选区格式";
+    hub.title = painterActive
+      ? actions.painter.locked()
+        ? "退出格式刷（已锁定连续刷）"
+        : "退出格式刷"
+      : "格式刷：取当前选区格式";
     hub.setAttribute("aria-label", "格式刷");
   };
 
@@ -749,12 +760,12 @@ export function createRoulette(
   hub.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    // 双击圆心切换形态；第一下会误触格式刷，这里回退掉。
+    // 双击圆心：先按 Word 语义锁定格式刷（detail>=2），再切换形态。
+    // 单击圆心：取格式刷一次后自动退出。两者都以 detail 判定，不再需要
+    // painterArmed 误触回退（#2728）。
     if (e.detail >= 2) {
-      if (painterArmed) {
-        painterArmed = false;
-        actions.painter.toggle();
-      }
+      actions.painter.lock();
+      updateHub();
       form = form === "hub" ? "disk" : "hub";
       applyForm();
       options.onFormChange?.(form);
@@ -764,8 +775,7 @@ export function createRoulette(
       backOneLevel();
       return;
     }
-    painterArmed = !actions.painter.active();
-    actions.painter.toggle();
+    actions.painter.arm();
     updateHub();
   });
 
@@ -805,6 +815,12 @@ export function createRoulette(
       e.stopPropagation();
       if (filter !== null || group || openSector) {
         backOneLevel();
+        return;
+      }
+      // 格式刷激活时 Esc 先退出格式刷（Word 语义），保留轮盘本身。
+      if (actions.painter.active()) {
+        actions.painter.arm();
+        updateHub();
         return;
       }
       close();
