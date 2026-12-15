@@ -100,8 +100,8 @@ describe("scanUnderlineCurrent（#2727 面板选中态）", () => {
     });
   });
 
-  it("无 <u> 时返回空对象（不误高亮 solid）", () => {
-    expect(scanUnderlineCurrent("正文", 0, 2)).toEqual({});
+  it("无 <u> 的选区回落默认实线（#2727：打开面板默认选中实线）", () => {
+    expect(scanUnderlineCurrent("正文", 0, 2)).toEqual({ style: "solid" });
   });
 
   it("选区只覆盖部分 <u> 时仍读出该 <u>", () => {

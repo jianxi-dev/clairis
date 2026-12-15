@@ -20,8 +20,8 @@ test("[selection-toolbar-v2/4.2] 胶囊全部动作冒烟：可点击、不崩�
   await page.evaluate(() => {
     const v = window.__biaoyue_editor_ref__?.getActiveEditorView?.();
     if (v) {
-      v.dispatch({ selection: { anchor: 0, head: 4 } });
       v.focus();
+      v.dispatch({ selection: { anchor: 0, head: 4 } });
     }
   });
   await page.waitForTimeout(500);
