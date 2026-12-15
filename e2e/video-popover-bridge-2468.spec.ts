@@ -232,3 +232,32 @@ test("内嵌态同一 hover 桥路径：慢速穿越间隙菜单存活", async (
   }
   await expect(menu).toHaveCount(1);
 });
+
+test("#2723 指针滑入浮窗后停留不消失（保持区含面板自身）", async ({
+  page,
+}) => {
+  await openPlayer(page);
+
+  const btn = page.locator(".art-control[data-name='rate']");
+  const btnBox = (await btn.boundingBox())!;
+  const cx = btnBox.x + btnBox.width / 2;
+  await page.mouse.move(cx, btnBox.y + btnBox.height / 2, { steps: 3 });
+  await expect(page.locator(".rate-menu")).toHaveCount(1);
+
+  const menu = page.locator(".rate-menu");
+  const mbox = (await menu.boundingBox())!;
+  // 慢速穿间隙进入面板内部（真机「滑入即消失」的复现路径）。
+  const startY = Math.round(btnBox.y) + 2;
+  const endY = Math.round(mbox.y + mbox.height) - 6;
+  for (let i = 1; i <= 5; i++) {
+    await page.mouse.move(cx, Math.round(startY + (endY - startY) * i / 5));
+    await page.waitForTimeout(60);
+  }
+  await expect(menu).toHaveCount(1);
+
+  // 在面板内停留超过 180ms 宽限：保持区判定（按钮 ∪ 面板）应取消关闭。
+  await page.mouse.move(cx, mbox.y + mbox.height / 2, { steps: 2 });
+  await page.waitForTimeout(400);
+  await expect(menu).toHaveCount(1);
+  await page.screenshot({ path: path.join(ART, "04-popover-stays-on-hover.png") });
+});
