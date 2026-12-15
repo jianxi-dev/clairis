@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { floatingToolbar } from "../../editors/orchestration/floating-toolbar";
+import {
+  floatingToolbar,
+  painterTransition,
+  type PainterState,
+} from "../../editors/orchestration/floating-toolbar";
 import {
   clearCommands,
   executeCommand,
@@ -80,5 +84,58 @@ describe("内置命令装配", () => {
     } finally {
       mounted.destroy();
     }
+  });
+});
+
+describe("格式刷状态机（#2728）", () => {
+  const idle: PainterState = {
+    active: false,
+    locked: false,
+    count: 0,
+    marks: null,
+  };
+
+  it("单击：未激活 → 待刷（未锁定）", () => {
+    const next = painterTransition(idle, "arm");
+    expect(next.active).toBe(true);
+    expect(next.locked).toBe(false);
+  });
+
+  it("单击：已激活 → 退出（Word 语义：再点一次退出）", () => {
+    const armed: PainterState = { ...idle, active: true, locked: false, count: 1 };
+    const next = painterTransition(armed, "arm");
+    expect(next.active).toBe(false);
+    expect(next.locked).toBe(false);
+    expect(next.count).toBe(0);
+  });
+
+  it("双击：未激活 → 锁定", () => {
+    const next = painterTransition(idle, "lock");
+    expect(next.active).toBe(true);
+    expect(next.locked).toBe(true);
+  });
+
+  it("双击：已锁定 → 退出", () => {
+    const locked: PainterState = { ...idle, active: true, locked: true, count: 2 };
+    const next = painterTransition(locked, "lock");
+    expect(next.active).toBe(false);
+    expect(next.locked).toBe(false);
+  });
+
+  it("Esc：任意态 → 退出并清空计数", () => {
+    const locked: PainterState = { ...idle, active: true, locked: true, count: 2 };
+    const next = painterTransition(locked, "release");
+    expect(next.active).toBe(false);
+    expect(next.locked).toBe(false);
+    expect(next.count).toBe(0);
+    expect(next.marks).toBeNull();
+  });
+
+  it("单击刷一次后自动退出（update 生命周期消费锁定标志）", () => {
+    // 单击态：locked=false → 刷完应退出；双击态：locked=true → 刷完不退。
+    const armed = painterTransition(idle, "arm");
+    expect(armed.locked).toBe(false);
+    const locked = painterTransition(idle, "lock");
+    expect(locked.locked).toBe(true);
   });
 });

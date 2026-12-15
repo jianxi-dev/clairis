@@ -314,7 +314,7 @@ test("清除格式保留链接", async ({ page }) => {
   expect(await content(page)).toContain("[链接](https://a.b)");
 });
 
-test("格式刷：取一次格式后刷到另一段，计数为 2", async ({ page }) => {
+test("格式刷：双击锁定后连续刷两段，计数为 2", async ({ page }) => {
   await page.evaluate(() => {
     const win = window as unknown as Record<string, any>;
     const st = win.__biaoyue_store__.getState();
@@ -330,7 +330,8 @@ test("格式刷：取一次格式后刷到另一段，计数为 2", async ({ pag
   await page.locator(".cm-content").waitFor();
 
   await openMdWheel(page, 0);
-  await page.locator('[data-testid="roulette-center"]').click({ force: true });
+  // 双击锁定格式刷（Word 语义）：连续刷不退出。
+  await page.locator('[data-testid="roulette-center"]').dblclick({ force: true });
 
   const viewport = page.viewportSize()!;
   const farX = viewport.width - 40;

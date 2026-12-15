@@ -321,17 +321,57 @@ interface Marks {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  /** 下划线线型（`text-decoration-style` 值，如 wavy / dashed）；无则空串。 */
+  underlineStyle: string;
+  /** 下划线线色（`#rrggbb`）；无则空串。 */
+  underlineColor: string;
   strike: boolean;
   code: boolean;
   color: string;
   bg: string;
 }
 
-const painterState: {
+/** 格式刷状态（#2728）。 */
+export interface PainterState {
   active: boolean;
+  /** 锁定态：双击进入，连续刷不退出。 */
+  locked: boolean;
   count: number;
   marks: Marks | null;
-} = { active: false, count: 0, marks: null };
+}
+
+const painterState: PainterState = {
+  active: false,
+  locked: false,
+  count: 0,
+  marks: null,
+};
+
+/**
+ * 格式刷状态迁移（#2728）。纯函数，供 UI 入口与单测共用。
+ *
+ * - `arm`（单击）：未激活 → 取格式待刷；已激活 → 退出（Word 语义：再点一次退出）。
+ * - `lock`（双击）：未激活或非锁定 → 取格式并锁定；已锁定 → 退出。
+ * - `release`（Esc）：无条件退出。
+ *
+ * `takeMarks` 由调用方在「进入待刷 / 锁定」时执行，本函数只管状态位。
+ */
+export function painterTransition(
+  state: PainterState,
+  action: "arm" | "lock" | "release",
+): PainterState {
+  if (action === "release") {
+    return { active: false, locked: false, count: 0, marks: null };
+  }
+  if (action === "arm") {
+    if (state.active) return { active: false, locked: false, count: 0, marks: null };
+    return { ...state, active: true, locked: false, count: 0 };
+  }
+  if (state.active && state.locked) {
+    return { active: false, locked: false, count: 0, marks: null };
+  }
+  return { ...state, active: true, locked: true, count: 0 };
+}
 
 interface CalloutBarHandle {
   element: HTMLDivElement;
@@ -720,10 +760,13 @@ export function floatingToolbar(allowCapsule = false) {
 
     const takeMarks = () => {
       const text = selectionText(view);
+      const uAttrs = /<u([^>]*)>/.exec(text)?.[1] ?? "";
       marks = {
         bold: /\*\*/.test(text),
         italic: /(^|[^*])\*(?!\*)/.test(text) || /^\*[^*]/.test(text),
-        underline: /<u>/.test(text),
+        underline: /<u[\s>]/.test(text),
+        underlineStyle: /text-decoration-style:\s*([\w-]+)/.exec(uAttrs)?.[1] ?? "",
+        underlineColor: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(uAttrs)?.[1] ?? "",
         strike: /~~/.test(text),
         code: /`/.test(text),
         color: /mdb-color-[\w-]+/.exec(text)?.[0] ?? "",
@@ -800,7 +843,27 @@ export function floatingToolbar(allowCapsule = false) {
       let changed = false;
       if (m.bold) changed = paintWrap("**", "**") || changed;
       if (m.italic) changed = paintWrap("*", "*") || changed;
-      if (m.underline) changed = paintWrap("<u>", "</u>") || changed;
+      if (m.underline) {
+        changed = paintWrap("<u>", "</u>") || changed;
+        // 源格式带线型 / 线色时一并刷过去（#2728 顺带修复：旧实现只刷 underline:boolean）。
+        if (m.underlineStyle || m.underlineColor) {
+          const sel = view.state.selection.main;
+          if (sel.from !== sel.to) {
+            const next = underlinePatchText(
+              view.state.doc.toString(),
+              sel.from,
+              sel.to,
+              { style: m.underlineStyle, color: m.underlineColor },
+            );
+            if (next !== view.state.doc.toString()) {
+              view.dispatch({
+                changes: { from: 0, to: view.state.doc.length, insert: next },
+              });
+              changed = true;
+            }
+          }
+        }
+      }
       if (m.strike) changed = paintWrap("~~", "~~") || changed;
       if (m.code) changed = paintWrap("`", "`") || changed;
       if (m.color) changed = paintColor("mdb-color", m.color) || changed;
@@ -1120,20 +1183,22 @@ export function floatingToolbar(allowCapsule = false) {
       ],
       color: (kind, className) => colorAction(view, kind, className),
       painter: {
-        toggle: () => {
-          if (painterState.active) {
-            painterState.active = false;
-            painterState.count = 0;
-            painterState.marks = null;
-            marks = null;
-            return;
-          }
-          painterState.active = true;
-          painterState.count = 0;
-          takeMarks();
+        /** 单击：取格式并刷一次后自动退出（Word 语义）。 */
+        arm: () => {
+          const entering = !painterState.active;
+          Object.assign(painterState, painterTransition(painterState, "arm"));
+          if (entering) takeMarks();
+          else marks = null;
+        },
+        /** 双击：取格式并锁定，可连续刷。 */
+        lock: () => {
+          const entering = !painterState.active;
+          Object.assign(painterState, painterTransition(painterState, "lock"));
+          if (entering) takeMarks();
         },
         count: () => painterState.count,
         active: () => painterState.active,
+        locked: () => painterState.locked,
       },
     };
 
@@ -1187,6 +1252,8 @@ export function floatingToolbar(allowCapsule = false) {
           bold: /\*\*/.test(text),
           italic: /(^|[^*])\*(?!\*)/.test(text) || /^\*[^*]/.test(text),
           underline: /<u[\s>]/.test(text),
+          underlineStyle: "",
+          underlineColor: "",
           strike: /~~/.test(text),
           code: /`/.test(text),
           color,
@@ -1232,7 +1299,7 @@ export function floatingToolbar(allowCapsule = false) {
       const active = capsuleActive();
       const runOf = (id: string): (() => void) => {
         if (id === "capsule-font" || id === "capsule-bg") return () => {};
-        if (id === "painter") return () => actions.painter.toggle();
+        if (id === "painter") return () => actions.painter.arm();
         if (id === "convert") {
           return () => {
             const items = actions.convert();
@@ -1268,6 +1335,7 @@ export function floatingToolbar(allowCapsule = false) {
         label: item.label,
         icon: item.id === "painter" ? "formatPainter" : (item.icon as IconName),
         run: runOf(item.id),
+        doubleRun: item.id === "painter" ? () => actions.painter.lock() : undefined,
         row: item.row,
         active: active[item.id] === true,
         dynamicIcon: item.id === "convert" ? convertIcon : undefined,
@@ -1719,6 +1787,12 @@ export function floatingToolbar(allowCapsule = false) {
               if (applyMarks()) {
                 painterState.count += 1;
                 handle?.setPainter(true, painterState.count);
+              }
+              // 单击态（未锁定）刷完一次即退出；锁定态连续刷不退出（#2728）。
+              if (!painterState.locked) {
+                Object.assign(painterState, painterTransition(painterState, "release"));
+                marks = null;
+                handle?.setPainter(false, 0);
               }
             }, 120);
           }
