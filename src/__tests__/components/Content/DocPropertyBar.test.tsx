@@ -3123,3 +3123,69 @@ describe("DocPropertyBar 隐藏态恢复入口（#2617）", () => {
     focusSpy.mockRestore();
   });
 });
+
+describe("DocPropertyBar 双击标题行切换折叠（#2720）", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    editorRefs.activeView = { dispatch: () => {}, focus: () => {} };
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  it("双击标题行文字折叠，再双击展开", async () => {
+    const { container } = render(
+      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-2720a" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+    );
+    const title = container.querySelector(".dpb-b-title")!;
+    fireEvent.doubleClick(title);
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+    );
+    expect(container.querySelector(".dpb-b-body")).toBeNull();
+
+    fireEvent.doubleClick(container.querySelector(".dpb-b-title")!);
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+    );
+    expect(container.querySelector(".dpb-b-body")).not.toBeNull();
+  });
+
+  it("双击标题行空白区同样切换", async () => {
+    const { container } = render(
+      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-2720b" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+    );
+    const head = container.querySelector(".dpb-b-head")!;
+    // 空白区 = 标题行内非控件子节点（head 自身）。
+    fireEvent.doubleClick(head);
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+    );
+  });
+
+  it("双击更多按钮不触发标题行折叠切换", async () => {
+    const { container } = render(
+      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-2720c" />,
+    );
+    await waitFor(() =>
+      expect(useDocPropertyPanelStore.getState().collapsed).toBe(false),
+    );
+    const more = container.querySelector('[data-testid="dpb-more"]')!;
+    fireEvent.click(more);
+    // 更多按钮自身 onClick 打开菜单；标题行 capture 因控件排除不切换折叠。
+    expect(useDocPropertyPanelStore.getState().collapsed).toBe(false);
+    expect(
+      document.querySelector('[data-testid="dpb-more-menu"]'),
+    ).not.toBeNull();
+  });
+});

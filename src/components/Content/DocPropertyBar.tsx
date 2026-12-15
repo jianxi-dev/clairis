@@ -4643,12 +4643,19 @@ export default function DocPropertyBar({
     if (id != null) toggleRow(id);
   };
 
+  // 双击标题行（整行含空白区）切换折叠 / 展开（#2720）。标题行 = B 的
+  // .dpb-b-head / A 的 .dpb-a-line；控件（倒三角 / 更多菜单 / 添加字段 / 行）
+  // 自身已有单击行为，双击落在其上 SHALL NOT 触发折叠，避免与 #2725 的
+  // MoreMenu hover / 点击逻辑抢事件。单击空白区不触发（双击才触发）。
   const onPanelDoubleClickCapture = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement | null;
     if (!t || typeof t.closest !== "function") return;
-    if (t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const head = t.closest(".dpb-b-head, .dpb-a-line");
+    if (!head) return;
+    if (t.closest(PANEL_CONTROL_SELECTOR)) return;
     e.preventDefault();
     e.stopPropagation();
+    handleFoldToggle();
   };
 
   // 面板是 `.cm-content`（contenteditable）的子节点：点击面板空白 / 边缘时，
