@@ -5,7 +5,10 @@
  * #18：选区横跨已有 `<u>` 与新文字时，新设置应用到每个相交 `<u>` 并包裹未覆盖段。
  */
 import { describe, expect, it } from "vitest";
-import { underlinePatchText } from "../../editors/orchestration/floating-toolbar";
+import {
+  scanUnderlineCurrent,
+  underlinePatchText,
+} from "../../editors/orchestration/floating-toolbar";
 
 describe("下划线补丁（#17 / #18）", () => {
   it("恢复默认一次按下即移除整个 <u>", () => {
@@ -80,6 +83,30 @@ describe("下划线补丁（#17 / #18）", () => {
       });
       expect(balanceOf(next)).toBe(true);
     }
+  });
+});
+
+describe("scanUnderlineCurrent（#2727 面板选中态）", () => {
+  it("裸 <u> 选区读出默认实线", () => {
+    const doc = "<u>正文</u>";
+    expect(scanUnderlineCurrent(doc, 0, doc.length)).toEqual({ style: "solid" });
+  });
+
+  it("带 style 的 <u> 读出该线型与线色", () => {
+    const doc = '<u style="text-decoration-style:wavy;text-decoration-color:#f0000e">正文</u>';
+    expect(scanUnderlineCurrent(doc, 0, doc.length)).toEqual({
+      style: "wavy",
+      color: "#f0000e",
+    });
+  });
+
+  it("无 <u> 时返回空对象（不误高亮 solid）", () => {
+    expect(scanUnderlineCurrent("正文", 0, 2)).toEqual({});
+  });
+
+  it("选区只覆盖部分 <u> 时仍读出该 <u>", () => {
+    const doc = '<u style="text-decoration-style:dashed">正文</u>';
+    expect(scanUnderlineCurrent(doc, 3, 5)).toEqual({ style: "dashed" });
   });
 });
 

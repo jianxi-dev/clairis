@@ -1483,7 +1483,9 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     if (!u) return {};
     const styleAttr = u.getAttribute("style") ?? "";
     return {
-      style: /text-decoration-style:\s*([\w-]+)/.exec(styleAttr)?.[1],
+      // 裸 <u> 即默认实线（#2727）：无 style 属性时回落 solid，与「无 <u>」
+      // 返回 {} 区分开，避免面板对无下划线选区误高亮。
+      style: /text-decoration-style:\s*([\w-]+)/.exec(styleAttr)?.[1] ?? "solid",
       color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
         styleAttr,
       )?.[1],
