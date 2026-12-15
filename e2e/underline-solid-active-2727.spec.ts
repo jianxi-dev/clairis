@@ -47,12 +47,14 @@ test("裸 <u> 选区：线型面板「实线」显示选中态（#2727）", asyn
   await expect(active).toHaveAttribute("aria-checked", "true");
 });
 
-test("无 <u> 选区：线型面板不显示任何选中态（#2727）", async ({ page }) => {
+test("无 <u> 选区：线型面板默认选中「实线」（#2727）", async ({ page }) => {
   await boot(page);
   await openDoc(page, "# 标题\n\n普通正文", "u2727-none.md");
   const panel = await openUnderlinePanel(page);
 
-  await expect(panel.locator(".capsule-panel-sample.is-active")).toHaveCount(0);
+  const active = panel.locator(".capsule-panel-sample.is-active");
+  await expect(active).toHaveCount(1);
+  await expect(active).toHaveAttribute("aria-label", "下划线实线");
 });
 
 test("带 style 的 <u> 选区：仍读出该线型，不回归", async ({ page }) => {

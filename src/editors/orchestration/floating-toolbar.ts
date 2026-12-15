@@ -596,9 +596,7 @@ export interface UnderlineCurrentState {
 
 /**
  * 扫选区覆盖到的第一个 `<u>`，读其线型 / 线色（面板选中态用，#2727）。
- *
- * 裸 `<u>`（无 style 属性）即默认实线 → 回落 `solid`；扫描未命中任何 `<u>`
- * 返回 `{}`。两个分支必须区分：前者要显示「实线」选中态，后者不得误高亮。
+ * 裸 `<u>` 与无 `<u>` 的选区都回落 `solid`（打开面板默认选中「实线」）。
  */
 export function scanUnderlineCurrent(
   text: string,
@@ -618,7 +616,7 @@ export function scanUnderlineCurrent(
       };
     }
   }
-  return {};
+  return { style: "solid" };
 }
 
 /**
@@ -1233,6 +1231,7 @@ export function floatingToolbar(allowCapsule = false) {
           Object.assign(painterState, painterTransition(painterState, "arm"));
           if (entering) takeMarks();
           else marks = null;
+          refreshCapsulePainter();
         },
         /** 双击：取格式并锁定，可连续刷。 */
         lock: () => {
@@ -1242,6 +1241,7 @@ export function floatingToolbar(allowCapsule = false) {
           }
           Object.assign(painterState, painterTransition(painterState, "lock"));
           if (entering) takeMarks();
+          refreshCapsulePainter();
         },
         count: () => painterState.count,
         active: () => painterState.active,
@@ -1294,18 +1294,17 @@ export function floatingToolbar(allowCapsule = false) {
       const { from, to } = view.state.selection.main;
       const color = spanColorClass(doc, from, to, "mdb-color");
       const bg = spanColorClass(doc, from, to, "mdb-bg");
-      const m = marks ??
-        painterState.marks ?? {
-          bold: /\*\*/.test(text),
-          italic: /(^|[^*])\*(?!\*)/.test(text) || /^\*[^*]/.test(text),
-          underline: /<u[\s>]/.test(text),
-          underlineStyle: "",
-          underlineColor: "",
-          strike: /~~/.test(text),
-          code: /`/.test(text),
-          color,
-          bg,
-        };
+      const m = {
+        bold: /\*\*/.test(text),
+        italic: /(^|[^*])\*(?!\*)/.test(text) || /^\*[^*]/.test(text),
+        underline: /<u[\s>]/.test(text),
+        underlineStyle: "",
+        underlineColor: "",
+        strike: /~~/.test(text),
+        code: /`/.test(text),
+        color,
+        bg,
+      };
       const block = blockTextOf(view);
       const align = block ? blockAlignmentOf(block.text) : null;
       const convert = block
@@ -1390,11 +1389,20 @@ export function floatingToolbar(allowCapsule = false) {
       return { primary, secondary: [] };
     };
 
+    /** 格式刷状态变化后，同步胶囊上格式刷按钮的选中态（#2728）。 */
+    const refreshCapsulePainter = (): void => {
+      if (!capsule) return;
+      const btn = capsule.element.querySelector<HTMLButtonElement>(
+        '.capsule-btn[data-action="painter"]',
+      );
+      if (!btn) return;
+      btn.classList.toggle("is-active", painterState.active);
+    };
+
     const showCapsule = (point: { x: number; y: number }) => {
       const mode =
         useEditorStore.getState().config.selectionToolbar ?? "capsule";
       if (!allowCapsule || mode !== "capsule") return false;
-      takeMarks();
       hide();
       const { primary, secondary } = capsuleItems();
       capsule = createCapsuleToolbar(
@@ -1442,6 +1450,7 @@ export function floatingToolbar(allowCapsule = false) {
           run: underlinePatch,
           current: () => {
             const { from, to } = view.state.selection.main;
+            if (from === to) return {};
             return scanUnderlineCurrent(
               view.state.doc.toString(),
               from,
@@ -1834,6 +1843,7 @@ export function floatingToolbar(allowCapsule = false) {
                 Object.assign(painterState, painterTransition(painterState, "release"));
                 marks = null;
                 handle?.setPainter(false, 0);
+                refreshCapsulePainter();
               }
             }, 120);
           }
