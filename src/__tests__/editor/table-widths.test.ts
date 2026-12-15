@@ -5,6 +5,7 @@ import {
   createTableDecorations,
   createTableWidthsCommentDecorations,
   distributeColumnWidths,
+  findTables,
   measureCellWidth,
   minRowsColumnWidths,
   parseTableWidths,
@@ -110,6 +111,34 @@ describe("createTableWidthsCommentDecorations（孤立注释隐藏）", () => {
     const decos = createTableWidthsCommentDecorations(doc);
     expect(decos).toHaveLength(1);
     expect(doc.slice(decos[0]!.from, decos[0]!.to)).toBe(`${COMMENT}   `);
+  });
+});
+
+describe("findTables 列宽注释与表格之间隔空行（#2726）", () => {
+  const TABLE = ["| A | B | C |", "| --- | --- | --- |", "| 1 | 2 | 3 |"].join(
+    "\n",
+  );
+
+  it("注释与表格之间隔空行时仍取到列宽", () => {
+    const doc = `${COMMENT}\n\n${TABLE}`;
+    expect(findTables(doc)[0]!.widths).toEqual([40, 35, 25]);
+  });
+
+  it("注释与表格紧邻时同样取到列宽（回归）", () => {
+    const doc = `${COMMENT}\n${TABLE}`;
+    expect(findTables(doc)[0]!.widths).toEqual([40, 35, 25]);
+  });
+
+  it("注释上方还有标题时按最近注释取列宽", () => {
+    const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
+    expect(findTables(doc)[0]!.widths).toEqual([40, 35, 25]);
+  });
+
+  it("注释与表格之间的空行属于被替换区间（不裸露）", () => {
+    const doc = `${COMMENT}\n\n${TABLE}`;
+    const decos = createTableDecorations(doc);
+    expect(decos).toHaveLength(1);
+    expect(doc.slice(decos[0]!.from, decos[0]!.to)).toBe(doc);
   });
 });
 

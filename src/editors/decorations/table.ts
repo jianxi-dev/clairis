@@ -58,6 +58,7 @@ import {
 } from "./cell-text";
 import { renderBlockDomWithHits } from "./block-dom";
 import { fencedCodeRanges } from "./code";
+import { TABLE_WIDTHS_RE } from "./table-widths-comment";
 import type { EditorDecorationsOptions } from "./index";
 import {
   cellRect,
@@ -72,8 +73,6 @@ import {
 
 const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
 const TABLE_SEP_RE = /^\s*\|(\s*:?-+:?\s*\|)+\s*$/;
-/** 列宽注释行：`<!-- table-widths: 40,35,25 -->`（百分比整数，和 = 100）。 */
-const TABLE_WIDTHS_RE = /^<!--\s*table-widths:\s*([0-9,\s]+?)\s*-->$/;
 
 /** 布局可测量前（隐藏行 / jsdom）使用的回退几何。 */
 const FALLBACK_TABLE_WIDTH = 600;
@@ -368,12 +367,15 @@ export function findTables(
       cells.push(...cellSpans(lines[r], offsets[r], r - i - 2, activity));
     }
 
-    // 列宽注释行紧邻表头行上方：并入被替换区间（`from` 上移），这样
-    // buildTableMarkdown 重写整块时注释行一起更新，单元格偏移不受影响。
+    // 列宽注释行在表头行上方（可隔空行，与预览侧 `tableWidthsBefore` 同口径）：
+    // 并入被替换区间（`from` 上移到注释行），这样 buildTableMarkdown 重写整块时
+    // 注释行一起更新，单元格偏移不受影响；同时注释行始终被 widget 覆盖，不会裸露。
     let from = offsets[i];
+    let commentLine = i - 1;
+    while (commentLine > 0 && lines[commentLine]!.trim() === "") commentLine -= 1;
     const widthsComment =
-      i > 0 ? parseTableWidths(lines[i - 1], header.length) : null;
-    if (widthsComment) from = offsets[i - 1];
+      commentLine >= 0 ? parseTableWidths(lines[commentLine]!, header.length) : null;
+    if (widthsComment) from = offsets[commentLine]!;
 
     const to = offsets[endLine] + lines[endLine].length;
     tables.push({

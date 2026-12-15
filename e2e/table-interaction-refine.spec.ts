@@ -700,3 +700,30 @@ test("R-8 拖行条移动整行，一步 undo；零滚动条（#2149）", async 
   );
   expect(overflow.docScrollWidth).toBeLessThanOrEqual(overflow.docClientWidth);
 });
+
+test("R-9 删除表格上方空行时 table-widths 注释保持独立、列宽不丢（#2726）", async ({
+  page,
+}) => {
+  const comment = "<!-- table-widths: 12,54,18,16 -->";
+  const table = [
+    "| A | B | C | D |",
+    "| --- | --- | --- | --- |",
+    "| 1 | 2 | 3 | 4 |",
+  ].join("\n");
+  const doc = `# 标题\n\n${comment}\n\n${table}`;
+  await openTableDoc(page, "/tmp/table-refine-2726.md", doc);
+
+  await expect.poll(async () => colWidths(page)).toEqual([12, 54, 18, 16]);
+
+  const content = page.locator(".cm-content");
+  await content.click();
+  const blankLine = page.locator(".cm-line").nth(1);
+  const box = (await blankLine.boundingBox())!;
+  await page.mouse.click(box.x + 4, box.y + box.height / 2);
+  await page.keyboard.press("Backspace");
+
+  const after = await readSource(page);
+  expect(after).toContain(`\n${comment}\n`);
+  expect(after).not.toContain(`# 标题${comment}`);
+  await expect.poll(async () => colWidths(page)).toEqual([12, 54, 18, 16]);
+});

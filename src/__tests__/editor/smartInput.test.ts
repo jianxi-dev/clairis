@@ -403,6 +403,55 @@ describe("smart backspace", () => {
   });
 });
 
+describe("smart backspace 保护 table-widths 注释行（#2726）", () => {
+  const COMMENT = "<!-- table-widths: 40,35,25 -->";
+  const TABLE = ["| A | B | C |", "| --- | --- | --- |", "| 1 | 2 | 3 |"].join(
+    "\n",
+  );
+
+  function setDoc(doc: string, anchor: number): void {
+    editor.view.dispatch({
+      changes: { from: 0, insert: doc },
+      selection: { anchor },
+    });
+  }
+
+  /** 注释行上方空行的行首偏移。 */
+  function blankAboveComment(doc: string): number {
+    const commentStart = doc.indexOf("<!--");
+    return doc.lastIndexOf("\n", commentStart - 1);
+  }
+
+  it("光标在注释上方空行退格：注释保持独立成行、不并入标题", () => {
+    const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
+    setDoc(doc, blankAboveComment(doc));
+    expect(smartBackspace(editor.view)).toBe(true);
+    expect(editor.view.state.doc.toString()).toBe(`# 标题\n${COMMENT}\n\n${TABLE}`);
+  });
+
+  it("光标在注释与表格之间空行退格：注释保持独立成行", () => {
+    const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
+    const commentEnd = doc.indexOf("-->", doc.indexOf("<!--")) + 3;
+    const blank = doc.indexOf("\n", commentEnd) + 1;
+    setDoc(doc, blank);
+    expect(smartBackspace(editor.view)).toBe(true);
+    expect(editor.view.state.doc.toString()).toBe(`# 标题\n\n${COMMENT}\n${TABLE}`);
+  });
+
+  it("注释与表格紧邻时上方空行退格不吞掉注释", () => {
+    const doc = `# 标题\n\n${COMMENT}\n${TABLE}`;
+    setDoc(doc, blankAboveComment(doc));
+    expect(smartBackspace(editor.view)).toBe(true);
+    expect(editor.view.state.doc.toString()).toBe(`# 标题\n${COMMENT}\n${TABLE}`);
+  });
+
+  it("普通空行退格交回默认行为（回归）", () => {
+    const doc = "# 标题\n\n正文";
+    setDoc(doc, 5);
+    expect(smartBackspace(editor.view)).toBe(false);
+  });
+});
+
 describe("auto-pairing", () => {
   it("wraps selection with bold markers", () => {
     editor.view.dispatch({
