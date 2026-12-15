@@ -1,4 +1,10 @@
-import { Annotation, EditorState, type Transaction } from "@codemirror/state";
+import {
+  Annotation,
+  EditorState,
+  Transaction,
+  type TransactionSpec,
+  type ChangeSpec,
+} from "@codemirror/state";
 
 /** 列宽注释行：`<!-- table-widths: 40,35,25 -->`（百分比整数，和 = 100）。 */
 export const TABLE_WIDTHS_RE = /^<!--\s*table-widths:\s*([0-9,\s]+?)\s*-->$/;
@@ -23,43 +29,68 @@ export function isTableRewrite(tr: Transaction): boolean {
 }
 
 /**
- * 事务是否把某个「独占一行的列宽注释」卷入变更。
- *
- * 命中条件：变更区间 `[fromA, toA)` 与注释行的字符区间（含其独占的换行）有
- * 任何重叠。删除跨行边界时（如空行行首退格把上一行并进来）`fromA..toA` 会
- * 覆盖注释行尾部换行，同样算命中。
+ * 注释行独占一行的字符区间：`[line.from - 1, line.to + 1)`——含前置换行
+ * （删掉它会把注释并入上一行）与后置换行（删掉它会把下一行并入注释）。
+ * 末行没有后置换行，区间到 `line.to` 为止。
  */
-export function transactionTouchesWidthsComment(
-  state: EditorState,
-  tr: Transaction,
-): boolean {
-  if (!tr.docChanged) return false;
-  const doc = state.doc;
-  const ranges: { from: number; to: number }[] = [];
-  tr.changes.iterChanges((fromA, toA) => {
-    ranges.push({ from: fromA, to: toA });
-  });
-  if (ranges.length === 0) return false;
+function widthsCommentSpan(state: EditorState, lineIndex: number) {
+  const line = state.doc.line(lineIndex);
+  return {
+    from: line.from > 0 ? line.from - 1 : 0,
+    to: lineIndex < state.doc.lines ? line.to + 1 : line.to,
+  };
+}
 
-  for (let n = 1; n <= doc.lines; n += 1) {
-    const line = doc.line(n);
-    if (!isTableWidthsLine(line.text)) continue;
-    // 独占行区间含前置换行：删掉它会把注释并入上一行（「合并后才显示」）。
-    const from = line.from > 0 ? line.from - 1 : 0;
-    const to = n < doc.lines ? line.to + 1 : line.to;
-    if (ranges.some((r) => r.from < to && r.to > from)) return true;
+/** 注释行独占区间列表（按行号升序）。 */
+function commentSpans(state: EditorState): { from: number; to: number }[] {
+  const spans: { from: number; to: number }[] = [];
+  for (let n = 1; n <= state.doc.lines; n += 1) {
+    if (isTableWidthsLine(state.doc.line(n).text)) {
+      spans.push(widthsCommentSpan(state, n));
+    }
   }
-  return false;
+  return spans;
+}
+
+/**
+ * 把一次变更的「原文删除区间」挖掉所有注释行独占区间，返回剩余删除段。
+ * 插入文本（`fromB..toB`）保持不变——守卫只删注释行之外的部分，插入内容
+ * 原样保留，因此不需要重新映射插入文本。
+ */
+function subtractCommentSpans(
+  spans: { from: number; to: number }[],
+  fromA: number,
+  toA: number,
+): { from: number; to: number }[] {
+  let segments = [{ from: fromA, to: toA }];
+  for (const span of spans) {
+    const next: { from: number; to: number }[] = [];
+    for (const seg of segments) {
+      if (seg.to <= span.from || seg.from >= span.to) {
+        next.push(seg);
+        continue;
+      }
+      if (seg.from < span.from) next.push({ from: seg.from, to: span.from });
+      if (seg.to > span.to) next.push({ from: span.to, to: seg.to });
+    }
+    segments = next;
+  }
+  return segments;
 }
 
 /**
  * 列宽注释行守卫（#2726）：任何文档变更事务只要触及「独占一行的列宽注释」
- * 就整条取消，注释行因此永远保持独占一行。
+ * 就把删除范围收窄到注释行之外，注释行因此永远保持独占一行。
  *
  * 为什么按事务而不是按手势：删除注释行的路径不止智能退格一条——默认
  * Backspace / Delete、选区删除、`Mod-Backspace` 词删、`Shift-Mod-K` 删行、
  * 连按退格都会产生「合并 / 删除注释行」的变更，逐个 keymap 打补丁必然漏。
  * `EditorState.transactionFilter` 在事务落地前统一拦截，覆盖全部手势。
+ *
+ * 为什么是收窄而不是整条取消：整条取消会连带挡掉「删注释上方的空行」——
+ * 空行行首退格的变更区间天然含注释行的前置换行，于是连按删空行时「紧邻
+ * 注释的那一行」永远删不掉（#2726 第三轮真机复测）。收窄只切掉会破坏注释
+ * 行独占性的那一段，空行照常删除。
  *
  * 表格自身的整表重写（`TABLE_REWRITE` 注解）是唯一的例外：那是列宽注释的
  * 合法改写路径（增删行列、拖拽列宽），放行。
@@ -67,7 +98,38 @@ export function transactionTouchesWidthsComment(
 export function guardTableWidthsCommentTransaction() {
   return EditorState.transactionFilter.of((tr) => {
     if (isTableRewrite(tr)) return tr;
-    if (!transactionTouchesWidthsComment(tr.startState, tr)) return tr;
-    return [];
+    if (!tr.docChanged) return tr;
+
+    const state = tr.startState;
+    const spans = commentSpans(state);
+    let touched = false;
+    const changes: ChangeSpec[] = [];
+    tr.changes.iterChanges((fromA, toA, fromB, toB) => {
+      const segments = subtractCommentSpans(spans, fromA, toA);
+      if (
+        segments.length === 1 &&
+        segments[0].from === fromA &&
+        segments[0].to === toA
+      )
+        return;
+      touched = true;
+      // 插入文本原样保留在 fromA；只把「原文删除区间」挖成注释行之外的剩余段。
+      if (fromB !== toB) {
+        changes.push({ from: fromA, insert: tr.state.sliceDoc(fromB, toB) });
+      }
+      for (const seg of segments) {
+        changes.push({ from: seg.from, to: seg.to, insert: "" });
+      }
+    });
+    if (!touched) return tr;
+
+    const spec: TransactionSpec = {
+      changes,
+      selection: tr.selection,
+      scrollIntoView: tr.scrollIntoView,
+    };
+    const userEvent = tr.annotation(Transaction.userEvent);
+    if (userEvent !== undefined) spec.userEvent = userEvent;
+    return state.update(spec);
   });
 }

@@ -96,6 +96,32 @@ test("空行行首 Backspace：注释行保持独占", async ({ page }) => {
   expect(after.split("\n")).toContain(COMMENT);
 });
 
+test("表格上方两个空行：逐行删除都生效（#2726 回归）", async ({ page }) => {
+  const doc = `# 标题\n\n\n${COMMENT}\n\n${TABLE}`;
+  await openDoc(page, doc);
+  await setCursor(page, await lineStart(page, 2));
+  await page.keyboard.press("Backspace");
+  const first = await readSource(page);
+  expect(first).toBe(`# 标题\n\n${COMMENT}\n\n${TABLE}`);
+  await setCursor(page, await lineStart(page, 1));
+  await page.keyboard.press("Backspace");
+  const second = await readSource(page);
+  expect(second).toBe(`# 标题\n${COMMENT}\n\n${TABLE}`);
+  expect(second.split("\n")).toContain(COMMENT);
+});
+
+test("表格上方三个空行：紧邻注释的空行也能删掉（#2726 回归）", async ({
+  page,
+}) => {
+  const doc = `# 标题\n\n\n\n${COMMENT}\n\n${TABLE}`;
+  await openDoc(page, doc);
+  await setCursor(page, await lineStart(page, 3));
+  await page.keyboard.press("Backspace");
+  const after = await readSource(page);
+  expect(after).toBe(`# 标题\n\n\n${COMMENT}\n\n${TABLE}`);
+  expect(after.split("\n")).toContain(COMMENT);
+});
+
 test("连按 Backspace 到注释行首：注释不被并入标题", async ({ page }) => {
   const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
   await openDoc(page, doc);
