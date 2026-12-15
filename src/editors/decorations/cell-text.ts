@@ -160,7 +160,7 @@ export interface CellUnderlineState {
 /** 从任意 `<u …>` 开标签属性里抽线型 / 线色（嵌套与部分包裹都靠它）。 */
 function underlineStyleFromAttrs(attrs: string): CellUnderlineState {
   return {
-    style: /text-decoration-style:\s*([\w-]+)/.exec(attrs)?.[1],
+    style: /text-decoration-style:\s*([\w-]+)/.exec(attrs)?.[1] ?? "solid",
     color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(attrs)?.[1],
   };
 }

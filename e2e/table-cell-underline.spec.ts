@@ -290,8 +290,12 @@ test("选区胶囊：嵌套 / 部分 <u> 的线型 + 线色写回并折叠成单
   await expect(capsule).toHaveCount(1);
   const panel = await openUnderlinePanel(page, capsule);
 
-  // 初始 active 读出内层 <u> 的 #f2962c（外层不是 <u>，只有 fallback 能读到）。
-  expect(await panelActive(panel)).toEqual({ swatches: ["#f2962c"], styles: [] });
+  // 初始 active 读出内层 <u> 的 #f2962c（外层不是 <u>，只有 fallback 能读到）；
+  // 内层是裸 <u>（无 style），线型回落默认实线（#2727）。
+  expect(await panelActive(panel)).toEqual({
+    swatches: ["#f2962c"],
+    styles: ["下划线实线"],
+  });
 
   await panel.locator('.capsule-panel-sample[aria-label="下划线虚线"]').click();
   await page.waitForTimeout(250);

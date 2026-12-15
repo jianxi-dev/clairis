@@ -580,6 +580,39 @@ function createCalloutBar(
   return { element, anchor, destroy };
 }
 
+/** 选区下划线当前态（面板选中态用）。 */
+export interface UnderlineCurrentState {
+  style?: string;
+  color?: string;
+}
+
+/**
+ * 扫选区覆盖到的第一个 `<u>`，读其线型 / 线色（面板选中态用，#2727）。
+ *
+ * 裸 `<u>`（无 style 属性）即默认实线 → 回落 `solid`；扫描未命中任何 `<u>`
+ * 返回 `{}`。两个分支必须区分：前者要显示「实线」选中态，后者不得误高亮。
+ */
+export function scanUnderlineCurrent(
+  text: string,
+  selFrom: number,
+  selTo: number,
+): UnderlineCurrentState {
+  const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
+  let m: RegExpExecArray | null;
+  while ((m = scan.exec(text)) !== null) {
+    const from = m.index;
+    const to = from + m[0].length;
+    if (from < selTo && to > selFrom) {
+      const attrs = m[1];
+      return {
+        style: /text-decoration-style:\s*([\w-]+)/.exec(attrs)?.[1] ?? "solid",
+        color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(attrs)?.[1],
+      };
+    }
+  }
+  return {};
+}
+
 /**
  * 下划线线型/线色补丁（3.1 / #17 / #18）。
  *
@@ -1394,24 +1427,12 @@ export function floatingToolbar(allowCapsule = false) {
         {
           run: underlinePatch,
           current: () => {
-            const text = view.state.doc.toString();
-            const sel = view.state.selection.main;
-            const scan = /<u([^>]*)>([^<]*?)<\/u>/g;
-            let m: RegExpExecArray | null;
-            while ((m = scan.exec(text)) !== null) {
-              const from = m.index;
-              const to = from + m[0].length;
-              if (from < sel.to && to > sel.from) {
-                const attrs = m[1];
-                return {
-                  style: /text-decoration-style:\s*([\w-]+)/.exec(attrs)?.[1],
-                  color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
-                    attrs,
-                  )?.[1],
-                };
-              }
-            }
-            return {};
+            const { from, to } = view.state.selection.main;
+            return scanUnderlineCurrent(
+              view.state.doc.toString(),
+              from,
+              to,
+            );
           },
         },
         {

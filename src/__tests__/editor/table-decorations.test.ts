@@ -655,6 +655,16 @@ describe("readCellUnderlineStyle", () => {
       ),
     ).toEqual({ style: "dashed" });
   });
+
+  it("裸 <u> 读出默认实线（#2727）", () => {
+    expect(readCellUnderlineStyle("<u>hi</u>")).toEqual({ style: "solid" });
+  });
+
+  it("部分包裹的裸内层 <u> 也读出默认实线", () => {
+    expect(readCellUnderlineStyle('甲<u style="">乙</u>丙')).toEqual({
+      style: "solid",
+    });
+  });
 });
 
 describe("applyCellUnderlineStyle", () => {
