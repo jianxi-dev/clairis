@@ -58,7 +58,10 @@ import {
 } from "./cell-text";
 import { renderBlockDomWithHits } from "./block-dom";
 import { fencedCodeRanges } from "./code";
-import { TABLE_WIDTHS_RE } from "./table-widths-comment";
+import {
+  TABLE_WIDTHS_RE,
+  TABLE_REWRITE,
+} from "./table-widths-comment";
 import type { EditorDecorationsOptions } from "./index";
 import {
   cellRect,
@@ -2493,6 +2496,8 @@ export class TableWidget extends WidgetType {
         to: block.to,
         insert: buildTableMarkdown(header, rows, widths, aligns),
       },
+      // 整表替换会重写列宽注释行，必须让注释行守卫放行（见 TABLE_REWRITE）。
+      annotations: TABLE_REWRITE.of(true),
     });
   }
 

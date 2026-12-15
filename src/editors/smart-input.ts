@@ -19,7 +19,6 @@ import { isSlashMenuOpen, openSlashMenuAtSlash } from "./slash";
 import { structureTransaction } from "./structure-history";
 import { emptyItemEnterAction } from "./list-indent";
 import { classifyListLine, orderedNumberSync } from "./list-number";
-import { TABLE_WIDTHS_RE } from "./decorations/table-widths-comment";
 
 // --- IME 组合守卫 ------------------------------------------------------------
 
@@ -461,37 +460,7 @@ export function smartBackspace(view: EditorView): boolean {
     return true;
   }
 
-  return guardTableWidthsComment(view, line, cursorInLine);
-}
-
-/**
- * 列宽注释行（`<!-- table-widths: … -->`）只允许由表格操作改写，普通删行不得
- * 合并它（#2726）。默认 Backspace 在空行行首会把上一行并入当前行；若上一行 /
- * 下一行是注释行，注释就不再独占一行，`findTables` 与预览侧都取不到列宽，
- * 持久化随之失效。
- *
- * 命中条件：光标在空行行首，且相邻的上一行或下一行是注释行。此时代删掉当前
- * 空行（不跨越邻行），让注释行继续独占一行；不命中则返回 false 交回默认行为。
- */
-function guardTableWidthsComment(
-  view: EditorView,
-  line: { from: number; to: number; text: string; number: number },
-  cursorInLine: number,
-): boolean {
-  if (cursorInLine !== 0 || line.text.trim() !== "") return false;
-  const doc = view.state.doc;
-  const isComment = (n: number): boolean =>
-    n >= 1 && n <= doc.lines && TABLE_WIDTHS_RE.test(doc.line(n).text.trim());
-  if (!isComment(line.number - 1) && !isComment(line.number + 1)) return false;
-
-  view.dispatch(
-    structureTransaction({
-      changes: { from: line.from - 1, to: line.to, insert: "" },
-      selection: { anchor: line.from - 1 },
-      scrollIntoView: true,
-    }),
-  );
-  return true;
+  return false;
 }
 
 // --- 自动配对（inputHandler） ------------------------------------------------

@@ -15,6 +15,10 @@ import {
 } from "../../editors/smart-input";
 import { createTestEditor, type TestEditor } from "./testEditor";
 import { insertSlashChar } from "../../editors/slash";
+import {
+  guardTableWidthsCommentTransaction,
+  TABLE_REWRITE,
+} from "../../editors/decorations/table-widths-comment";
 
 let editor: TestEditor;
 
@@ -25,6 +29,26 @@ beforeEach(() => {
 afterEach(() => {
   editor.destroy();
 });
+
+/** 带列宽注释守卫的编辑器：真实装配里守卫挂在 editorDecorations() 上。 */
+function createGuardedEditor(doc = ""): TestEditor {
+  const parent = document.createElement("div");
+  document.body.appendChild(parent);
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc,
+      extensions: [markdown(), smartInput(), guardTableWidthsCommentTransaction()],
+    }),
+  });
+  return {
+    view,
+    destroy: () => {
+      view.destroy();
+      parent.remove();
+    },
+  };
+}
 
 function type(text: string): void {
   editor.view.dispatch({
@@ -403,14 +427,14 @@ describe("smart backspace", () => {
   });
 });
 
-describe("smart backspace 保护 table-widths 注释行（#2726）", () => {
+describe("列宽注释行守卫（#2726，事务级）", () => {
   const COMMENT = "<!-- table-widths: 40,35,25 -->";
   const TABLE = ["| A | B | C |", "| --- | --- | --- |", "| 1 | 2 | 3 |"].join(
     "\n",
   );
 
   function setDoc(doc: string, anchor: number): void {
-    editor.view.dispatch({
+    guarded.view.dispatch({
       changes: { from: 0, insert: doc },
       selection: { anchor },
     });
@@ -422,11 +446,47 @@ describe("smart backspace 保护 table-widths 注释行（#2726）", () => {
     return doc.lastIndexOf("\n", commentStart - 1);
   }
 
-  it("光标在注释上方空行退格：注释保持独立成行、不并入标题", () => {
+  /** 派发一次「删除 [from, to)」事务（模拟默认 Backspace/Delete/选区删除）。 */
+  function dispatchDelete(from: number, to = from): void {
+    guarded.view.dispatch({
+      changes: { from, to },
+      selection: { anchor: from },
+      userEvent: "delete.backward",
+    });
+  }
+
+  /** 模拟默认 Backspace：删掉 from 前一个字符（含跨行边界）。 */
+  function dispatchBackspace(at: number): void {
+    dispatchDelete(at - 1, at);
+  }
+
+  let guarded: TestEditor;
+
+  beforeEach(() => {
+    guarded = createGuardedEditor();
+  });
+
+  afterEach(() => {
+    guarded.destroy();
+  });
+
+  it("删注释上方空行：允许，注释仍独占一行", () => {
     const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
     setDoc(doc, blankAboveComment(doc));
-    expect(smartBackspace(editor.view)).toBe(true);
-    expect(editor.view.state.doc.toString()).toBe(`# 标题\n${COMMENT}\n\n${TABLE}`);
+    dispatchBackspace(blankAboveComment(doc));
+    const after = guarded.view.state.doc.toString();
+    expect(after).toBe(`# 标题\n${COMMENT}\n\n${TABLE}`);
+    expect(after.split("\n")).toContain(COMMENT);
+  });
+
+  it("连按退格把注释并入标题：注释行保持独占、不被合并", () => {
+    const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
+    const commentStart = doc.indexOf("<!--");
+    setDoc(doc, commentStart);
+    dispatchBackspace(commentStart);
+    const after = guarded.view.state.doc.toString();
+    expect(after).toBe(doc);
+    expect(after.split("\n")).toContain(COMMENT);
   });
 
   it("光标在注释与表格之间空行退格：注释保持独立成行", () => {
@@ -434,21 +494,58 @@ describe("smart backspace 保护 table-widths 注释行（#2726）", () => {
     const commentEnd = doc.indexOf("-->", doc.indexOf("<!--")) + 3;
     const blank = doc.indexOf("\n", commentEnd) + 1;
     setDoc(doc, blank);
-    expect(smartBackspace(editor.view)).toBe(true);
-    expect(editor.view.state.doc.toString()).toBe(`# 标题\n\n${COMMENT}\n${TABLE}`);
+    dispatchBackspace(blank);
+    const after = guarded.view.state.doc.toString();
+    expect(after.split("\n")).toContain(COMMENT);
   });
 
-  it("注释与表格紧邻时上方空行退格不吞掉注释", () => {
-    const doc = `# 标题\n\n${COMMENT}\n${TABLE}`;
-    setDoc(doc, blankAboveComment(doc));
-    expect(smartBackspace(editor.view)).toBe(true);
-    expect(editor.view.state.doc.toString()).toBe(`# 标题\n${COMMENT}\n${TABLE}`);
+  it("选中注释行删除：注释不被删掉", () => {
+    const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
+    const from = doc.indexOf("<!--");
+    const to = doc.indexOf("-->", from) + 3;
+    setDoc(doc, from);
+    dispatchDelete(from, to);
+    expect(guarded.view.state.doc.toString()).toBe(doc);
   });
 
-  it("普通空行退格交回默认行为（回归）", () => {
+  it("选中含注释的跨行区间删除：注释不被删掉", () => {
+    const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
+    const from = doc.indexOf("标题");
+    const to = doc.indexOf("-->", doc.indexOf("<!--")) + 3;
+    setDoc(doc, from);
+    dispatchDelete(from, to);
+    expect(guarded.view.state.doc.toString()).toBe(doc);
+  });
+
+  it("注释行行首退格（并上行）：注释不被合并", () => {
+    const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
+    const from = doc.indexOf("<!--");
+    setDoc(doc, from);
+    dispatchBackspace(from);
+    expect(guarded.view.state.doc.toString()).toBe(doc);
+  });
+
+  it("普通空行退格不受守卫影响（回归）", () => {
     const doc = "# 标题\n\n正文";
     setDoc(doc, 5);
-    expect(smartBackspace(editor.view)).toBe(false);
+    dispatchBackspace(5);
+    expect(guarded.view.state.doc.toString()).toBe("# 标题\n正文");
+  });
+
+  it("表格自身重写（TABLE_REWRITE 注解）放行，注释行可被更新", () => {
+    const doc = `${COMMENT}\n${TABLE}`;
+    setDoc(doc, 0);
+    guarded.view.dispatch({
+      changes: {
+        from: 0,
+        to: doc.length,
+        insert: doc.replace("40,35,25", "50,25,25"),
+      },
+      annotations: TABLE_REWRITE.of(true),
+    });
+    expect(guarded.view.state.doc.toString()).toContain(
+      "<!-- table-widths: 50,25,25 -->",
+    );
   });
 });
 
