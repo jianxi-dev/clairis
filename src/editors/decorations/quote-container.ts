@@ -22,6 +22,7 @@ import {
   findTables,
   QuoteTableWidget,
 } from "./table";
+import { TABLE_REWRITE } from "./table-widths-comment";
 import { findCalloutBlocks } from "./callout";
 import {
   FENCED_CODE_CLASS,
@@ -288,6 +289,7 @@ function buildQuoteEditorExtensions(
             if (rebuilt === docText.slice(quote.from, quote.to)) return;
             hostView.dispatch({
               changes: { from: quote.from, to: quote.to, insert: rebuilt },
+              annotations: TABLE_REWRITE.of(true),
             });
           },
         );

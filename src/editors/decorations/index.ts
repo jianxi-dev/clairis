@@ -70,6 +70,7 @@ import {
   scheduleTableFlush,
   tableCellSelectionPainter,
 } from "./table";
+import { guardTableWidthsCommentTransaction } from "./table-widths-comment";
 import { createCalloutDecorations, scheduleCalloutFlush } from "./callout";
 import {
   columnsRebuildFrozen,
@@ -616,6 +617,7 @@ export function editorDecorations(
     editMediaSlotPlugin,
     tableCellSelectionPainter(),
     editorDecorationsThemeExt,
+    guardTableWidthsCommentTransaction(),
   ];
 }
 
