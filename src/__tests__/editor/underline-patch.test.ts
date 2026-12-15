@@ -108,6 +108,14 @@ describe("scanUnderlineCurrent（#2727 面板选中态）", () => {
     const doc = '<u style="text-decoration-style:dashed">正文</u>';
     expect(scanUnderlineCurrent(doc, 3, 5)).toEqual({ style: "dashed" });
   });
+
+  it("<u> 内含标签（<br>）时仍命中并读出默认实线", () => {
+    const doc = '<u style="text-decoration-color:#f2962c"><br> 5 项内</u>';
+    expect(scanUnderlineCurrent(doc, 0, doc.length)).toEqual({
+      style: "solid",
+      color: "#f2962c",
+    });
+  });
 });
 
 function balanceOf(text: string): boolean {

@@ -318,6 +318,19 @@ test("预览态自绘线跟随所选线色（#2464）", async ({ page }) => {
   }
 });
 
+test("面板打开时默认实线显示选中态（#2727）", async ({ page }) => {
+  await boot(page);
+  await openDoc(
+    page,
+    "# 标题\n\n<u>裸下划线文字</u> 与 <u style=\"text-decoration-color:#f2962c\"><br> 含标签</u>",
+  );
+  const panel = await openUnderlinePanel(page);
+  const solid = panel.locator(".capsule-panel-sample").first();
+  await expect(solid).toHaveClass(/is-active/, { timeout: 3000 });
+  await expect(solid).toHaveAttribute("aria-checked", "true");
+  await panel.screenshot({ path: `${ARTIFACT_DIR}/selected-solid.png` });
+});
+
 test("面板样例无文字、八线等长（#2464）", async ({ page }) => {
   await boot(page);
   await openDoc(page, "# 标题\n\n文字内容测试。");

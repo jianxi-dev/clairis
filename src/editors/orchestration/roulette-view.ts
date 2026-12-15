@@ -2,6 +2,7 @@ import { iconSvg, type IconName } from "../../ui/icons";
 import { isMacPlatform } from "../key-chord";
 import { executeCommand, hasCommand, type CommandContext } from "./commands";
 import { FONT_COLORS, BACKGROUND_COLORS } from "./color-palette";
+import { createClickGate } from "./toolbar-shared";
 import {
   COLOR_BG_DEG,
   COLOR_BG_IN,
@@ -760,23 +761,25 @@ export function createRoulette(
   hub.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    // 双击圆心：先按 Word 语义锁定格式刷（detail>=2），再切换形态。
-    // 单击圆心：取格式刷一次后自动退出。两者都以 detail 判定，不再需要
-    // painterArmed 误触回退（#2728）。
-    if (e.detail >= 2) {
-      actions.painter.lock();
-      updateHub();
-      form = form === "hub" ? "disk" : "hub";
-      applyForm();
-      options.onFormChange?.(form);
-      return;
-    }
-    if (group) {
-      backOneLevel();
-      return;
-    }
-    actions.painter.arm();
-    updateHub();
+    // WKWebView 合成 click 的 detail 恒为 0（#2728 真机），改用时间戳判定
+    // 单击 / 双击：双击锁定格式刷并切换形态，单击取格式刷一次后自动退出。
+    createClickGate(
+      () => {
+        if (group) {
+          backOneLevel();
+          return;
+        }
+        actions.painter.arm();
+        updateHub();
+      },
+      () => {
+        actions.painter.lock();
+        updateHub();
+        form = form === "hub" ? "disk" : "hub";
+        applyForm();
+        options.onFormChange?.(form);
+      },
+    )(e);
   });
 
   filterInput.addEventListener("input", () => {

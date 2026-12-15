@@ -1412,11 +1412,23 @@ export const useStore = create<AppStore>((set, get) => ({
 
   restorePaneLayout: (root, focusedId) => {
     const leaf = findLeaf(root, focusedId);
+    // leaf 的 editorMode 来自持久化布局，tab 上的同名字段却是默认值——两者
+    // 必须对齐，否则依赖 tabs[activeTabId].editorMode 的判断（轮盘热键、胶囊
+    // 显隐）在恢复后全部误判为 preview（#2728 真机根因）。
+    const tabs = { ...get().tabs };
+    for (const l of listLeaves(root)) {
+      if (!l.activeTabId) continue;
+      const tab = tabs[l.activeTabId];
+      if (tab && tab.editorMode !== l.editorMode) {
+        tabs[l.activeTabId] = { ...tab, editorMode: l.editorMode };
+      }
+    }
     set({
       paneRoot: root,
       focusedPaneId: focusedId,
       fullscreenPaneId: null,
       activeTabId: leaf?.activeTabId ?? null,
+      tabs,
     });
   },
 
