@@ -2912,7 +2912,7 @@ note: 备注
 # 正文
 `;
 
-describe("DocPropertyBar 默认显隐策略（#2450，取代 #2360 折叠标题行）", () => {
+describe("DocPropertyBar 默认显隐策略（#2450 / #2719 自动隐藏）", () => {
   beforeEach(() => {
     localStorage.clear();
     editorRefs.activeView = { dispatch: () => {}, focus: () => {} };
@@ -2925,44 +2925,48 @@ describe("DocPropertyBar 默认显隐策略（#2450，取代 #2360 折叠标题�
     editorRefs.activeView = null;
   });
 
-  it("仅托管日期：默认折叠（标题行 + 倒三角可见，字段体不渲染）", async () => {
+  it("仅托管日期：默认自动隐藏（哨兵占位，面板不渲染）", async () => {
     const { container } = render(
       <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360a" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(true),
     );
-    expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(false);
-    expect(container.querySelector(".dpb-panel")).not.toBeNull();
-    expect(container.querySelector(".dpb-b-body")).toBeNull();
-    expect(container.querySelector(".dpb-b-title")).not.toBeNull();
-    expect(
-      container.querySelector('[data-testid="dpb-fold-triangle"]'),
-    ).not.toBeNull();
+    expect(container.querySelector(".dpb-panel")).toBeNull();
     expect(
       container.querySelector('[data-testid="dpb-reveal-zone"]'),
-    ).toBeNull();
+    ).not.toBeNull();
   });
 
-  it("无字段：默认折叠", async () => {
+  it("无字段：默认自动隐藏", async () => {
     const { container } = render(
       <DocPropertyBar content={COLLAPSE_EMPTY_DOC} mode="edit" docKey="tab-c2360b" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(true),
     );
-    expect(container.querySelector(".dpb-panel")).not.toBeNull();
-    expect(container.querySelector(".dpb-b-body")).toBeNull();
+    expect(container.querySelector(".dpb-panel")).toBeNull();
   });
 
-  it("折叠态点倒三角展开，字段体出现（手动展开标记）", async () => {
+  it("滑入哨兵显现折叠标题行，点倒三角展开（手动展开标记）", async () => {
     const { container } = render(
       <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360b2" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(true),
     );
-    expect(container.querySelector(".dpb-panel")).not.toBeNull();
+    const zone = container.querySelector(
+      '[data-testid="dpb-reveal-zone"]',
+    )!;
+
+    fireEvent.mouseEnter(zone);
+    await waitFor(() =>
+      expect(container.querySelector(".dpb-panel")).not.toBeNull(),
+    );
+    expect(container.querySelector(".dpb-b-body")).toBeNull();
+    expect(
+      container.querySelector('[data-testid="dpb-fold-triangle"]'),
+    ).not.toBeNull();
 
     fireEvent.click(
       container.querySelector('[data-testid="dpb-fold-triangle"]')!,
@@ -2997,9 +3001,12 @@ describe("DocPropertyBar 默认显隐策略（#2450，取代 #2360 折叠标题�
       <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360d" />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().collapsed).toBe(true),
+      expect(useDocPropertyPanelStore.getState().fullyHidden).toBe(true),
     );
-    // 默认折叠 → 手动展开，写入「手动展开」标记。
+    // 滑入显现 → 手动展开，写入「手动展开」标记。
+    fireEvent.mouseEnter(
+      container.querySelector('[data-testid="dpb-reveal-zone"]')!,
+    );
     fireEvent.click(
       container.querySelector('[data-testid="dpb-fold-triangle"]')!,
     );

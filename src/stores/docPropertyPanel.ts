@@ -72,19 +72,21 @@ function markExplicitDocPropertyChoice(): void {
 }
 
 /**
- * 折叠手动标记（#2360）。
+ * 折叠手动标记（#2360 / #2719）。
  *
  * 与形态偏好同构：只有用户点倒三角才写，默认折叠判定不写。
  * 值 `"1"` = 手动展开、`"0"` = 手动折叠；缺失 = 未手动选择（按文档字段数判定）。
  * 标记跨模式切换与面板宿主重挂载保留，故落 localStorage。
+ * #2719：按文档记忆（键含 docKey）——全局单键会让任一文档的手动选择污染新建文档。
  */
-const COLLAPSED_MANUAL_KEY = "biaoyue.docPropertyCollapsed.manual";
+const COLLAPSED_MANUAL_KEY_PREFIX = "biaoyue.docPropertyCollapsed.manual.";
 
-/** 用户是否手动选择过折叠态（标记缺失 = 默认判定可信）。 */
-export function hasManualCollapsedChoice(): boolean {
+/** 该文档是否手动选择过折叠态（标记缺失 = 默认判定可信）。 */
+export function hasManualCollapsedChoice(docKey: string): boolean {
+  if (!docKey) return false;
   try {
     if (typeof window === "undefined") return false;
-    const v = window.localStorage.getItem(COLLAPSED_MANUAL_KEY);
+    const v = window.localStorage.getItem(COLLAPSED_MANUAL_KEY_PREFIX + docKey);
     return v === "0" || v === "1";
   } catch {
     return false;
@@ -92,10 +94,14 @@ export function hasManualCollapsedChoice(): boolean {
 }
 
 /** 记录一次手动折叠 / 展开；存储不可用时静默降级（当次仍生效）。 */
-function markManualCollapsed(collapsed: boolean): void {
+function markManualCollapsed(docKey: string, collapsed: boolean): void {
+  if (!docKey) return;
   try {
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(COLLAPSED_MANUAL_KEY, collapsed ? "0" : "1");
+      window.localStorage.setItem(
+        COLLAPSED_MANUAL_KEY_PREFIX + docKey,
+        collapsed ? "0" : "1",
+      );
     }
   } catch {
     // 隐私模式 / 配额：忽略，不影响当次切换。
@@ -141,16 +147,17 @@ interface DocPropertyPanelStore {
   setCollapsed: (v: boolean) => void;
   /** 完全隐藏态开关（#2450）：只在仅日期 / 无用户字段的文档上生效。 */
   setFullyHidden: (v: boolean) => void;
-  /** 用户手动折叠 / 展开：写标记并立即生效，跨模式与重挂载保留（#2360）。 */
-  setCollapsedManual: (v: boolean) => void;
+  /** 用户手动折叠 / 展开：按文档写标记并立即生效，跨模式与重挂载保留（#2360/#2719）。 */
+  setCollapsedManual: (v: boolean, docKey: string) => void;
   /** 请求打开某文档的字段调色板（页签右键菜单）。 */
   requestPalette: (docKey: string) => void;
   /** 消费请求：仅当 seq 匹配当前请求时清空，避免陈旧面板清掉新请求。 */
   consumePaletteRequest: (seq: number) => void;
-  /** 应用某模式的配置默认档；source 不渲染，不动状态。 */
+  /** 应用某模式的配置默认档；source 不渲染，不动状态。docKey 供按文档记忆折叠标记。 */
   applyModeDefault: (
     mode: EditorMode,
     cfg?: Pick<PropertyBarConfig, "displayDefault">,
+    docKey?: string,
   ) => void;
 }
 
@@ -201,21 +208,22 @@ export const useDocPropertyPanelStore = create<DocPropertyPanelStore>(
       }),
     setCollapsed: (v) => set({ collapsed: v }),
     setFullyHidden: (v) => set({ fullyHidden: v }),
-    setCollapsedManual: (v) => {
-      markManualCollapsed(v);
+    setCollapsedManual: (v, docKey) => {
+      markManualCollapsed(docKey, v);
       set({ collapsed: v });
     },
-    applyModeDefault: (mode, cfg) => {
+    applyModeDefault: (mode, cfg, docKey) => {
       if (mode !== "preview" && mode !== "edit") return;
       const d = modeDefault(cfg, mode);
       // 手动折叠标记优先（#2360）：用户点过倒三角后，模式切换不覆盖折叠态。
-      const manual = hasManualCollapsedChoice();
-      // #2450：完全隐藏态是「仅日期 / 无用户字段」文档的默认，不是折叠态；
-      // 模式切换不得把它压成 collapsed（那会渲染折叠标题行）。
+      // #2719：标记按文档记忆，docKey 由调用方传入。
+      const manual = hasManualCollapsedChoice(docKey ?? "");
+      // #2450/#2719：自动隐藏态（仅托管日期）下滑入显现的应是折叠标题行，
+      // 故本态下 collapsed 保持不变（不压成 false）。
       const fullyHidden = get().fullyHidden;
       set({
         hidden: d === "hide",
-        collapsed: fullyHidden ? false : manual ? get().collapsed : d === "collapse",
+        collapsed: fullyHidden ? get().collapsed : manual ? get().collapsed : d === "collapse",
       });
     },
   }),

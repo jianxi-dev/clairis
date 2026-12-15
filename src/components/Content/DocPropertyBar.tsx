@@ -3799,7 +3799,7 @@ export default function DocPropertyBar({
     if (prev !== null && prev !== "preview" && prev !== "edit") return;
     if (prev === mode && !defaultsChanged) return;
     if (isNewDoc) return;
-    applyModeDefault(mode, propertyBar);
+    applyModeDefault(mode, propertyBar, docKey);
   }, [
     mode,
     previewDefault,
@@ -3807,6 +3807,7 @@ export default function DocPropertyBar({
     propertyBar,
     applyModeDefault,
     isNewDoc,
+    docKey,
   ]);
 
   // 新建文档默认显隐（newDocVisible）；跨宿主重挂载只认首次，避免恢复被重置。
@@ -4144,10 +4145,11 @@ export default function DocPropertyBar({
   // 时默认折叠，≥1 时默认展开。
   const userFieldCount = fields.length;
 
-  // 默认显隐策略（#2450 / 第七轮反馈）：无用户字段（仅托管日期 / 无字段）默认
-  // 折叠——渲染折叠标题行（倒三角可展开），不渲染字段体；有用户字段默认展开。
-  // 仅在没有手动标记时生效；用户手动展开 / 折叠后写标记，模式切换与面板宿主
-  // 重挂载都不覆盖（标记跨重挂载保留）。切文档（docKey 变）按新文档字段数重新判定。
+  // 默认显隐策略（#2450 / #2719）：无用户字段（仅托管日期 / 无字段）默认
+  // 折叠 + 自动隐藏——不渲染面板，鼠标滑入面板区域显现（折叠标题行）、滑出隐藏；
+  // 有用户字段默认展开且不隐藏。仅在没有手动标记时生效；用户手动展开 / 折叠后
+  // 写标记，模式切换与面板宿主重挂载都不覆盖。切文档（docKey 变）按新文档字段数
+  // 重新判定。#2719：手动标记按文档记忆，不再被其他文档污染。
   useEffect(() => {
     // 切文档（docKey 变）按新文档字段数重新判定；同文档内容变化不重判。
     if (lastDefaultDocKey !== docKey) {
@@ -4155,35 +4157,35 @@ export default function DocPropertyBar({
       if (userFieldCount > 0) {
         setFullyHidden(false);
         setCollapsed(false);
-      } else if (hasManualCollapsedChoice()) {
+      } else if (hasManualCollapsedChoice(docKey)) {
         setFullyHidden(false);
       } else {
-        setFullyHidden(false);
+        setFullyHidden(true);
         setCollapsed(true);
       }
       return;
     }
-    // 同文档：字段数从 0 → ≥1（用户添加了字段）才退出折叠；手动折叠标记优先，
+    // 同文档：字段数从 0 → ≥1（用户添加了字段）才退出隐藏；手动折叠标记优先，
     // 默认判定不得覆盖用户选择（#2360）。
     if (userFieldCount > 0) {
       setFullyHidden(false);
       return;
     }
-    if (hasManualCollapsedChoice()) {
+    if (hasManualCollapsedChoice(docKey)) {
       setFullyHidden(false);
       return;
     }
-    if (!fullyHidden || !collapsed) {
-      setFullyHidden(false);
+    if (!fullyHidden) {
+      setFullyHidden(true);
       setCollapsed(true);
     }
   }, [userFieldCount, docKey, fullyHidden, collapsed, setCollapsed, setFullyHidden]);
-  // 手动展开 / 折叠写入标记后立即退出完全隐藏态：effect 要等下一次渲染才看到
+  // 手动展开 / 折叠写入标记后立即退出自动隐藏态：effect 要等下一次渲染才看到
   // 标记，期间面板仍被哨兵取代（#2450 手动选择不被默认覆盖）。
   const handleFoldToggle = useCallback(() => {
     setFullyHidden(false);
-    setCollapsedManual(!collapsed);
-  }, [collapsed, setCollapsedManual, setFullyHidden]);
+    setCollapsedManual(!collapsed, docKey);
+  }, [collapsed, setCollapsedManual, setFullyHidden, docKey]);
   const managedDates = useMemo(() => {
     const present = new Map(
       allFields.filter((f) => isManagedDateKey(f.key)).map((f) => [f.key, f]),

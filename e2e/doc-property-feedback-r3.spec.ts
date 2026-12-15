@@ -82,10 +82,9 @@ test("新建文档：光标落在属性块下方正文起点，可直接输入",
   await page.keyboard.press("Meta+n");
   await page.waitForTimeout(500);
   await setMode(page, "edit");
-  // 第七轮：新文档默认折叠（仅托管日期），属性面板嵌入正文流，frontmatter 源码隐藏。
-  await expect(page.locator(".cm-content > .cm-dpb-embed")).toHaveCount(1);
-  const tri = page.locator(".cm-dpb-embed [data-testid='dpb-fold-triangle']");
-  await expect(tri).toHaveAttribute("aria-expanded", "false");
+  // #2719：新文档仅托管日期 → 默认折叠 + 自动隐藏（哨兵占位，面板不渲染）。
+  await expect(page.locator('[data-testid="dpb-reveal-zone"]')).toHaveCount(1);
+  await expect(panel(page)).toHaveCount(0);
 
   // 选区锚点 = frontmatter 闭合后的正文起点（bodyStart）。
   const bodyStart = await page.evaluate(() => {
@@ -372,13 +371,9 @@ test("新建文档：属性面板默认折叠，光标仍落正文起点可直�
   await page.waitForTimeout(500);
   await setMode(page, "edit");
 
-  // 第七轮：新文档仅托管日期 → 默认折叠（标题行 + 倒三角），面板嵌入正文流。
-  const embed = page.locator(".cm-content > .cm-dpb-embed");
-  await expect(embed).toHaveCount(1);
-  await expect(panel(page)).toHaveCount(1);
-  const tri = panel(page).locator('[data-testid="dpb-fold-triangle"]');
-  await expect(tri).toHaveAttribute("aria-expanded", "false");
-  await expect(panel(page).locator(".dpb-b-body")).toHaveCount(0);
+  // #2719：新文档仅托管日期 → 默认折叠 + 自动隐藏（哨兵占位，面板不渲染）。
+  await expect(page.locator('[data-testid="dpb-reveal-zone"]')).toHaveCount(1);
+  await expect(panel(page)).toHaveCount(0);
 
   // 光标落在正文起点（折叠面板下方首行）。
   const anchor = await page.evaluate(() => {
@@ -433,7 +428,10 @@ test("新建文档：属性面板默认折叠，光标仍落正文起点可直�
     .toContain("正文首字");
   await page.screenshot({ path: shot(page, "06-new-doc-collapsed-caret") });
 
-  // 展开面板：光标仍在正文（不抢焦点）。
+  // 滑入显现 → 展开面板：光标仍在正文（不抢焦点）。
+  await page.locator('[data-testid="dpb-reveal-zone"]').hover();
+  const tri = panel(page).locator('[data-testid="dpb-fold-triangle"]');
+  await expect(tri).toHaveAttribute("aria-expanded", "false");
   await tri.click();
   await expect(panel(page).locator(".dpb-b-body")).toHaveCount(1);
   const afterAnchor = await page.evaluate(() => {
@@ -474,9 +472,9 @@ test("新建文档：newDocVisible=true 时面板显示（第七轮回滚 #2670�
   await page.waitForTimeout(500);
   await setMode(page, "edit");
 
-  // 面板显示且嵌入正文流。
-  await expect(panel(page)).toHaveCount(1);
-  await expect(page.locator(".cm-content > .cm-dpb-embed")).toHaveCount(1);
+  // #2719：newDocVisible=true 只决定「不走 hidden 恢复条」，仅托管日期仍自动隐藏。
+  await expect(page.locator('[data-testid="dpb-reveal-zone"]')).toHaveCount(1);
+  await expect(panel(page)).toHaveCount(0);
 
   // 光标仍落正文起点。
   const anchor = await page.evaluate(() => {
