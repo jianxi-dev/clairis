@@ -1428,6 +1428,32 @@ if (typeof document !== "undefined") {
     if (target.closest("[data-media-pane]")) return;
     clearMediaSelection();
   });
+  // 选中态不得残留（#2724）。点击选中后 `selectedMediaFrom` 是模块级变量，
+  // 若不清除，后续每次装饰重算（滚动 / 选区变化 / 键入）都会经 `updateDOM`
+  // 把 `data-selected=true` 与把手重写回占位，真机表现为「悬停即出把手/蓝框」。
+  // 命中盒 `::before` 向左右各伸半行，`pointerleave` 在占位自身收不到，故用
+  // document pointermove 按实时 rect 判定：指针离开所有视频块即取消选中。
+  document.addEventListener(
+    "pointermove",
+    (event) => {
+      if (selectedMediaFrom === null) return;
+      const e = event as PointerEvent;
+      const over = document.querySelectorAll<HTMLElement>(SELECTABLE_MEDIA);
+      for (const el of over) {
+        const r = el.getBoundingClientRect();
+        if (
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom
+        ) {
+          return;
+        }
+      }
+      clearMediaSelection();
+    },
+    { passive: true },
+  );
 }
 
 // --- 附件卡 -------------------------------------------------------------------

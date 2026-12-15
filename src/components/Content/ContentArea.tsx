@@ -1425,7 +1425,16 @@ function ContentArea({
       <div
         ref={scrollContainerRef}
         className="content-scroll"
-        style={{ flex: 1, position: "relative", overflow: "auto" }}
+        style={{
+          flex: 1,
+          position: "relative",
+          overflow: "auto",
+          // 外层滚动容器同样关掉原生滚动锚定（#2722）：编辑态内滚在 .cm-scroller，
+          // 预览态滚在本容器；WKWebView 的锚定补偿在含视频块的文档里会拉回
+          // scrollTop，表现为视频块周边内容抖动。.cm-scroller 已有同名规则，
+          // 此处补齐外层，两态口径一致。
+          overflowAnchor: "none",
+        }}
       >
         <div
           ref={editorRef}

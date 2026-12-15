@@ -546,6 +546,10 @@ export default function VideoPlayer({
   useEffect(() => {
     popoverRef.current = popover;
   }, [popover]);
+  /** 当前浮窗对应的触发按钮：hover 保持区 = 按钮 ∪ 浮窗（#2723）。 */
+  const popoverBtnRef = useRef<HTMLElement | null>(null);
+  /** 浮窗容器：hover 保持区判定的另一缘（#2723）。 */
+  const popoverPanelRef = useRef<HTMLDivElement | null>(null);
 
   /**
    * 设置倍速并同步主控件文案。
@@ -627,6 +631,36 @@ export default function VideoPlayer({
 
   useEffect(() => cancelPopoverClose, [cancelPopoverClose]);
 
+  // #2723：浮窗滑入即消失。透明 hover 桥依赖合成 mouseenter/pointerenter，
+  // WKWebView 下穿间隙时事件时序不可靠，180ms 宽限在指针到达面板前耗尽。
+  // 改为 document 级 pointermove 判定指针是否落在「按钮 ∪ 浮窗」并集内：
+  // 在则取消关闭，不在则启动倒计时。几何用实时 rect，不依赖桥的命中。
+  useEffect(() => {
+    if (!popover) return;
+    const onMove = (e: PointerEvent): void => {
+      if (!popoverRef.current) return;
+      const btn = popoverBtnRef.current;
+      const panelEl = popoverPanelRef.current?.firstElementChild as
+        | HTMLElement
+        | null
+        | undefined;
+      const inRect = (el: HTMLElement | null | undefined): boolean => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        return (
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom
+        );
+      };
+      if (inRect(btn) || inRect(panelEl)) cancelPopoverClose();
+      else schedulePopoverClose();
+    };
+    document.addEventListener("pointermove", onMove, { passive: true });
+    return () => document.removeEventListener("pointermove", onMove);
+  }, [popover, cancelPopoverClose, schedulePopoverClose]);
+
   const openPopover = useCallback(
     (
       kind: Exclude<PopoverKind, null>,
@@ -651,6 +685,7 @@ export default function VideoPlayer({
           ? Math.max(120, Math.round(btnTop - baseTop) - 8)
           : 0;
       setPopoverMaxH(available);
+      popoverBtnRef.current = btn;
       setPopover(kind);
     },
     [anchorFor, cancelPopoverClose, fixedAnchorFor],
@@ -3093,7 +3128,9 @@ export default function VideoPlayer({
         (popoverFixed
           ? createPortal(
               <div data-media-theme={mediaDark ? "dark" : undefined}>
-                {popoverPanel}
+                <div ref={popoverPanelRef} style={{ display: "contents" }}>
+                  {popoverPanel}
+                </div>
                 <div
                   className="vp-popover-bridge"
                   style={popoverBridgeStyle}
@@ -3106,7 +3143,9 @@ export default function VideoPlayer({
             )
           : (
             <>
-              {popoverPanel}
+              <div ref={popoverPanelRef} style={{ display: "contents" }}>
+                {popoverPanel}
+              </div>
               <div
                 className="vp-popover-bridge"
                 style={popoverBridgeStyle}
