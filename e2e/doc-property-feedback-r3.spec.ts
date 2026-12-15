@@ -8,7 +8,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
  *  3. 「更多 / 从模版复制」菜单悬停打开、指针滑走消失；二级菜单不与父菜单重叠。
  *  4. 新建文档属性面板默认隐藏；光标仍落正文（隐藏态无面板竞争）。
  *  5. 隐藏态有右缘恢复条，点击恢复且不抢光标。
- *  6. 兄弟行 hover 关闭 / 切换二级菜单（不误关移入二级）。
+ *  6. 菜单内普通行 hover 保持打开（#2725 修正「兄弟行 retarget」误读）；二级切换不误关。
  *  悬停生命周期（popup-lifecycle R1–R6）：dwell 打开、并集宽限关闭、外部点击 /
  *  Esc / 滚动关闭、ARIA 与键盘通路。
  *
@@ -267,7 +267,9 @@ test("更多菜单：悬停触发钮 dwell 后打开（R6 键盘同通路）", a
   await expect(more).toHaveAttribute("aria-expanded", "false");
 });
 
-test("更多菜单：指针移到兄弟行关闭整个菜单（含二级）", async ({ page }) => {
+test("更多菜单：指针移入普通行不误关，移出菜单才关闭（#2725）", async ({
+  page,
+}) => {
   await openDoc(page);
   await setMode(page, "edit");
   const b = panel(page);
@@ -277,14 +279,16 @@ test("更多菜单：指针移到兄弟行关闭整个菜单（含二级）", as
   const menu = page.locator('[data-testid="dpb-more-menu"]');
   await expect(menu).toBeVisible();
 
-  await page.locator('[data-testid="dpb-menu-from-template"]').hover();
-  const submenu = page.locator('[data-testid="dpb-template-menu"]');
-  await expect(submenu).toBeVisible();
-
+  // 菜单内普通行不是「兄弟行 retarget」对象：移入不得排关闭（#2725 根因之一）。
   await page.locator('[data-testid="dpb-menu-add-field"]').hover();
+  await expect(menu).toBeVisible();
+  await page.locator('[data-testid="dpb-menu-select-all"]').hover();
+  await expect(menu).toBeVisible();
+
+  // 真正离开并集（滑到面板外空白）才关闭。
+  await page.mouse.move(4, 4);
   await expect(menu).toHaveCount(0);
-  await expect(submenu).toHaveCount(0);
-  await page.screenshot({ path: shot(page, "05-sibling-hover-closes") });
+  await page.screenshot({ path: shot(page, "05-leave-union-closes") });
 });
 
 test("更多菜单：悬停展开二级后指针移入二级不误关（宽限）", async ({

@@ -110,7 +110,7 @@
 | 可访问性 | `aria-haspopup` / `aria-expanded` / `role="menu"` / `menuitemradio` + `aria-checked` | ✅ `status-bar-visibility.spec.ts` / `capsuleToolbarSubmenu2380.test.ts` / `doc-property-feedback-r3.spec.ts` | — |
 | 点击语义 | 单击触发器作回退 toggle，面板保持 | ✅ `capsuleToolbarSubmenu2380.test.ts` / `status-bar-visibility.spec.ts` | — |
 | 胶囊面板（颜色 / 对齐 / 下划线 / AI / 转换） | dwell 打开、并集宽限关闭、桥接无死区 | ✅ `capsuleToolbarSubmenu2380.test.ts` / `submenu-centering.spec.ts` / `toolbar-care-scale.spec.ts` | — |
-| 文档属性「更多 / 从模版复制」 | dwell 打开、兄弟行 retarget、二级 `avoid` 不重叠 | ✅ `doc-property-feedback-r3.spec.ts` / `doc-property-more-menu.spec.ts` | — |
+| 文档属性「更多 / 从模版复制」 | dwell 打开、菜单内移动不误关、二级 `avoid` 不重叠 | ✅ `doc-property-feedback-r3.spec.ts` / `doc-property-more-menu.spec.ts` | — |
 
 ## 怎么用
 

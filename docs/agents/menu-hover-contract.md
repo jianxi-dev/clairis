@@ -19,7 +19,7 @@
 
 - **悬停打开有 90ms dwell**：指针在触发器上停留 ≥90ms 才开；飞过（<90ms）不开。这是第三轮「滑过按钮就开合」的解药——滑过不停留就不开。
 - **点击仍作回退**：点击同一按钮 = 关闭（toggle）；点击另一带面板按钮 = 切换到它的面板。点击不执行「主操作」，因为带面板按钮的主操作就是开面板。
-- **兄弟行 retarget**：菜单打开后，指针移到普通兄弟行 = 离开本菜单，宽限后关闭；移到带二级的行 = 该行自身 90ms dwell 后开二级（父菜单保持）。不重开、不残留陈旧二级。
+- **菜单内普通行不排关闭**：菜单打开后，指针在面板内移动（含移入普通行）一律 `cancelClose`，不得排关闭；只有离开「触发钮 ∪ 面板」并集才 `scheduleClose`。移到带二级的行 = 该行自身 90ms dwell 后开二级（父菜单保持）。不重开、不残留陈旧二级。（#2725 修正：第六轮曾把「兄弟行 retarget」误实现为普通行 `onPointerEnter={scheduleClose}`，导致指针滑向「添加字段」途中菜单提前消失。）
 
 ## 可复用实现模式
 
@@ -81,7 +81,7 @@ panel.addEventListener("pointerleave", (e) => {
 
 - **dwell 与宽限是两个 timer**：dwell 排开、宽限排关，互不复用；进入任一侧取消两者中相关的一个。
 - **并集判定用 `relatedTarget`**：`pointerleave` 的 `relatedTarget` 落在触发钮或面板内 = 没离开并集，不排期。比 keep-open 标记更直接。
-- **兄弟行关闭复用同一宽限**：普通行 `onPointerEnter={scheduleClose}`；带二级的行自身 dwell 打开会 `cancelClose`，故不误关。
+- **面板内移动复用同一宽限**：面板 `pointerenter` 绑 `cancelClose`，`pointerleave` 用 `relatedTarget` 判定是否真的离开并集；普通行不绑 `onPointerEnter`（绑了会在指针滑入时排关闭，抵消面板的取消）。带二级的行自身 dwell 打开会 `cancelClose`，故不误关。
 - **Esc 分层**：二级面板 Esc 先关自己并 `onClose` 冒泡到父级；`stopPropagation` 避免触发全局 Esc（退出沉浸 / 清搜索 / 关全屏）。
 - **外部点击监听挂 document**，面板 / 触发钮的 `contains` 判定要排除。
 - **桥接用内边距，不用 `::before`**：`::before` 会拦截面板内点击，透明内边距才能既桥接又不挡事件。
@@ -93,7 +93,7 @@ panel.addEventListener("pointerleave", (e) => {
   - 「更多菜单：悬停打开后指针移入菜单不误关（宽限）」——跨过间隙后菜单仍在。
   - 「更多菜单：悬停『从模版复制』展开二级」——hover 后二级出现。
   - 「更多菜单：悬停触发钮 dwell 后打开（R6 键盘同通路）」——`aria-expanded` / `role=menu` / Esc。
-  - 「更多菜单：指针移到兄弟行关闭整个菜单（含二级）」——兄弟行 hover 后父与二级都关闭。
+  - 「更多菜单：指针移入普通行不误关，移出菜单才关闭（#2725）」——菜单内移动保持打开，滑出并集后父与二级都关闭。
   - 「更多菜单：缓慢横越（间隙停顿 ≥200ms）后面板仍可见」——分步移动 + 停顿。
   - 「更多菜单：三条关闭路径（外部点击 / Esc / 滚动）」。
 - `e2e/doc-property-more-menu.spec.ts`：所有打开路径走 `hover`。

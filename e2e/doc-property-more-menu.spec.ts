@@ -196,3 +196,30 @@ test("外部点击关闭菜单", async ({ page }) => {
   await page.mouse.click(4, 4);
   await expect(page.locator('[data-testid="dpb-more-menu"]')).toHaveCount(0);
 });
+
+test("指针从「…」滑入「添加字段」途中菜单不消失（#2725）", async ({ page }) => {
+  const more = panel(page).locator('[data-testid="dpb-more"]');
+  const menu = page.locator('[data-testid="dpb-more-menu"]');
+  const row = page.locator('[data-testid="dpb-menu-add-field"]');
+
+  await more.hover();
+  await expect(menu).toBeVisible();
+
+  // 真实鼠标轨迹：从按钮中心分步下移，穿过按钮与菜单间的缝隙，落入首行。
+  // boundingBox 与 mouse.move 同为视口坐标；页面滚动时先归位，避免坐标越界。
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const mb = (await more.boundingBox())!;
+  const rb = (await row.boundingBox())!;
+  const x = mb.x + mb.width / 2;
+  await page.mouse.move(x, mb.y + mb.height / 2);
+  await page.mouse.move(x, mb.y + mb.height + 2, { steps: 2 });
+  await page.mouse.move(x, (mb.y + mb.height + rb.y) / 2, { steps: 3 });
+  await expect(menu).toBeVisible();
+  await page.mouse.move(x, rb.y + rb.height / 2, { steps: 3 });
+
+  // 途中与到位后菜单均可见，且点击生效。
+  await expect(menu).toBeVisible();
+  await row.click();
+  await expect(page.locator('[data-testid="dpb-field-palette"]')).toBeVisible();
+  await expect(menu).toHaveCount(0);
+});
