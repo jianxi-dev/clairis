@@ -71,9 +71,8 @@ test("阅读轨动作按钮由 IconButton(chrome) 渲染，命中区 ≥24", asy
     w.__biaoyue_openFile__("/tmp/mig/a.md", "# A\n\n正文。", "a.md");
     w.__biaoyue_openFile__("/tmp/mig/b.md", "# B\n\n正文。", "b.md");
   });
-  await page.hover('[data-testid="rail-edge"]');
+  await page.keyboard.press("Control+\\");
   await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
-  await page.locator('[data-testid="rail-pin"]').click();
   await expect(page.locator('[data-testid="rail-panel"]')).toHaveAttribute(
     "data-rail-state",
     "pinned",

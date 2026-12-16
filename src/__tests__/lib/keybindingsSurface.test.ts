@@ -67,7 +67,7 @@ describe("keybindings.default.json 与 SHORTCUTS 逐条一致", () => {
       expect(item.family).toBe(shortcut?.family);
       expect(item.core).toBe(shortcut?.core ?? false);
       expect(item.decision).toBe(shortcut?.decision);
-      expect(item.implemented).toBe(true);
+      expect(item.implemented).toBe(shortcut?.implemented ?? true);
       expect(item.remappable).toBe(true);
       if (scope === "local") {
         expect(item.context).toBe(shortcut?.context);

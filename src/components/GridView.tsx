@@ -217,7 +217,7 @@ export default function GridView({
   const locateInRail = useCallback((path: string) => {
     const st = useStore.getState();
     st.setScene("workspace");
-    if (st.railState === "collapsed") st.setRailState("hover");
+    if (st.railState === "collapsed") st.setRailState("pinned");
     setTimeout(() => {
       window.dispatchEvent(new CustomEvent("rail-locate", { detail: path }));
     }, 0);

@@ -17,6 +17,7 @@ import { clearMediaMuted } from "../components/Content/mediaMute";
 import {
   DEFAULT_RAIL_VIEW_SPEC,
   nextRailState,
+  normalizeRailState,
   type RailChipKind,
   type RailDensity,
   type RailLayout,
@@ -383,7 +384,7 @@ interface AppStore {
   draggingFilePath: string | null;
 
   // ── 阅读空间竖排栏（change layout-portal / 6.1）──
-  /** 栏三态：折叠 / 悬停浮层 / 钉住。瞬态，不持久化。 */
+  /** 栏两态：隐藏（collapsed）/ 显示（pinned）。瞬态，不持久化。 */
   railState: RailState;
   /** 是否钉住（= railState === 'pinned' 的镜像）。 */
   railPinned: boolean;
@@ -1704,7 +1705,10 @@ export const useStore = create<AppStore>((set, get) => ({
   // ── 阅读空间栏 actions（layout-portal 6.1）──
 
   setRailState: (state) =>
-    set({ railState: state, railPinned: state === "pinned" }),
+    set({
+      railState: normalizeRailState(state),
+      railPinned: normalizeRailState(state) === "pinned",
+    }),
 
   toggleRailPin: () => {
     const { railState } = get();

@@ -320,12 +320,6 @@
       "scope": "global"
     },
     {
-      "id": "toggle-rail-pin-hidden",
-      "label": "左边栏固定隐藏 / 取消",
-      "icon": "pinOff",
-      "scope": "global"
-    },
-    {
       "id": "open-grid",
       "label": "网格概览",
       "icon": "grid",

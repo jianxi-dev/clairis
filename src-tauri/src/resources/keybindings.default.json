@@ -37,24 +37,11 @@
       "command": "toggle-rail-pin",
       "kind": "chord",
       "family": "global",
-      "label": "固定 / 取消固定左边栏",
-      "core": false,
-      "implemented": true,
-      "remappable": true
-    },
-    {
-      "id": "global-rail-pin-hidden",
-      "keys": {
-        "global": "⌘⇧X"
-      },
-      "command": "toggle-rail-pin-hidden",
-      "kind": "chord",
-      "family": "global",
-      "label": "左边栏固定隐藏 / 取消",
+      "label": "阅读空间显示 / 隐藏",
       "core": false,
       "implemented": true,
       "remappable": true,
-      "decision": "网格概览/门户下同样生效，不被场景门拦截（#924）"
+      "decision": "两态收敛（viewer-document-foundations D4）：与 ⌘\\ 同义"
     },
     {
       "id": "global-grid",

@@ -1,7 +1,7 @@
 /**
  * 阅读空间竖排栏（layout-portal 6.1）——纯逻辑层。
  *
- * 三态状态机、段定义、分类 chips 与搜索过滤全部放在这里，无 DOM / 无 store，
+ * 两态状态机、段定义、分类 chips 与搜索过滤全部放在这里，无 DOM / 无 store，
  * 渲染侧（components/Rail/ReadingRail.tsx）只订阅结果、不自己推状态。
  */
 
@@ -9,37 +9,29 @@ import { fileTypeOf, type FileTypeKind } from "./fileType";
 import { stripMarkdownOf } from "./railCards";
 import type { RecentFile, SearchHit } from "../types";
 
-/** 折叠态边缘条宽度（严格 12px，e2e 会量）。 */
-export const RAIL_EDGE_PX = 12;
-/** 悬停浮层 / 钉住常驻的默认栏宽。 */
-export const RAIL_WIDTH_PX = 240;
+/** 钉住常驻的默认栏宽（240 → 280，viewer-document-foundations D4）。 */
+export const RAIL_WIDTH_PX = 280;
 /** 钉住栏右缘拖拽手柄的视觉宽度（命中区再向外扩）。 */
 export const RAIL_RESIZE_HANDLE_PX = 4;
 /** 同时渲染的 HTML iframe 缩略图上限，超出后回退到 glyph 占位。 */
 /** 布局 / 密度 / 快照菜单的最大高度，超出滚动。 */
 export const RAIL_MENU_MAX_HEIGHT = "calc(100vh - 48px)";
-/** 指针移开后收回折叠的延迟。 */
-export const HOVER_CLOSE_MS = 300;
-/** 悬停边缘条的驻留时间，超过才展开浮层。 */
-export const HOVER_OPEN_MS = 250;
 
-export type RailState = "collapsed" | "hover" | "pinned";
+/**
+ * 两态：隐藏（collapsed，不占宽度）/ 显示（pinned，flex 常驻）。
+ * 复用现名，语义即显示 / 隐藏；旧持久值 `hover` 读时归一为 `collapsed`。
+ */
+export type RailState = "collapsed" | "pinned";
 
 export interface RailEvent {
-  type:
-    "hover-enter" | "hover-leave" | "toggle-pin" | "collapse" | "toggle-key";
+  type: "toggle-pin" | "collapse" | "toggle-key";
 }
 
 /**
- * 三态状态机。hover 是瞬态：指针离开即回折叠；pinned 常驻，不受 hover 影响。
- * `toggle-key` 即 ⌘\ 的语义——在「钉住」与「折叠」之间来回。
+ * 两态状态机。`toggle-key` 即 ⌘\ 的语义——在「显示」与「隐藏」之间来回。
  */
 export function nextRailState(current: RailState, event: RailEvent): RailState {
   switch (event.type) {
-    case "hover-enter":
-      return current === "pinned" ? "pinned" : "hover";
-    case "hover-leave":
-      return current === "hover" ? "collapsed" : current;
     case "toggle-pin":
       return current === "pinned" ? "collapsed" : "pinned";
     case "collapse":
@@ -47,6 +39,11 @@ export function nextRailState(current: RailState, event: RailEvent): RailState {
     case "toggle-key":
       return current === "pinned" ? "collapsed" : "pinned";
   }
+}
+
+/** 旧持久值 `hover` 读时归一为 `collapsed`（两态收敛，viewer-document-foundations D4）。 */
+export function normalizeRailState(value: unknown): RailState {
+  return value === "pinned" ? "pinned" : "collapsed";
 }
 
 export type RailSection = "now" | "pinned" | "recent" | "category";

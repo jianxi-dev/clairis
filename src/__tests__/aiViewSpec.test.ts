@@ -41,14 +41,14 @@ describe("aiViewSpec —— 归一化与夹取", () => {
     expect(normalizeViewSpec({})).toEqual(DEFAULT_VIEW_SPEC);
   });
 
-  it("数值夹进区间：卡片高度 87→88 / 200→160；宽 100→200；缩放 0.5→1", () => {
+  it("数值夹进区间：卡片高度 87→88 / 200→160；宽 100→240；缩放 0.5→1", () => {
     const spec = normalizeViewSpec({
       railCardHeight: 87,
       railPinnedWidth: 100,
       pinnedSegmentScale: 0.5,
     });
     expect(spec.railCardHeight).toBe(88);
-    expect(spec.railPinnedWidth).toBe(200);
+    expect(spec.railPinnedWidth).toBe(240);
     expect(spec.pinnedSegmentScale).toBe(1);
 
     const high = normalizeViewSpec({

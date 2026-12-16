@@ -484,11 +484,9 @@ async function openViaBridge(page: Page, filePath: string, body: string) {
 }
 
 async function pinRail(page: Page): Promise<void> {
-  const edge = page.locator('[data-testid="rail-edge"]');
-  if (await edge.isVisible().catch(() => false)) await edge.hover();
+  await page.keyboard.press("Control+\\");
   const panel = page.locator('[data-testid="rail-panel"]');
   await expect(panel).toBeVisible();
-  await page.locator('[data-testid="rail-pin"]').click();
   await expect(panel).toHaveAttribute("data-rail-state", "pinned");
 }
 

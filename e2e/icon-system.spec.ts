@@ -228,8 +228,12 @@ test("钉住后 pin 按钮切换为 pinOff，取消后回 pin", async ({ page })
     };
     w.__biaoyue_store__.getState().setRailDensity("compact");
   });
-  await page.hover('[data-testid="rail-edge"]');
+  await page.keyboard.press("Control+\\");
   await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveAttribute(
+    "data-rail-state",
+    "pinned",
+  );
 
   const itemPin = page.locator('[data-testid="rail-item-pin"]').first();
   await expect(itemPin.locator('svg[data-icon="pin"]')).toHaveCount(1);

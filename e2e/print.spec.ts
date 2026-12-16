@@ -150,12 +150,15 @@ test("打印态隐藏顶栏/页签/状态栏并对代码块与表格应用 break
     "none",
   );
 
+  // 打印态隐藏阅读轨：显示态下面板 display:none；隐藏态下不渲染。
   const railRoot = page.locator(".rail-root").first();
-  expect(await railRoot.evaluate((el) => getComputedStyle(el).display)).toBe(
-    "none",
-  );
-  const railEdge = page.locator('[data-testid="rail-edge"]').first();
-  await expect(railEdge).toBeHidden();
+  if (await railRoot.count()) {
+    expect(await railRoot.evaluate((el) => getComputedStyle(el).display)).toBe(
+      "none",
+    );
+  } else {
+    await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
+  }
 
   const pre = page.locator(".preview-content pre").first();
   expect(await pre.evaluate((el) => getComputedStyle(el).breakInside)).toBe(

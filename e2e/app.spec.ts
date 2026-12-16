@@ -22,8 +22,8 @@ test.describe("Biaoyue E2E", () => {
     await expect(page).toHaveTitle("标月 Biaoyue");
   });
 
-  test("1. 工作区外壳：阅读栏边缘 + 分栏头，无旧左侧栏", async ({ page }) => {
-    await expect(page.locator('[data-testid="rail-edge"]')).toBeVisible();
+  test("1. 工作区外壳：阅读栏默认隐藏 + 分栏头，无旧左侧栏", async ({ page }) => {
+    await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="pane-header"]')).toBeVisible();
     for (const name of ["文件", "最近", "目录"]) {
       await expect(page.getByRole("button", { name, exact: true })).toHaveCount(

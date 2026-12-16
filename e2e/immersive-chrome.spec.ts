@@ -23,18 +23,17 @@ test("默认隐藏态下进入沉浸收拢阅读空间，退出恢复", async ({
   await boot(page);
   await expect(page.getByTestId("status-bar")).toHaveCount(0);
   await expect(page.getByTestId("status-hotzone")).toHaveCount(1);
-  await expect(page.getByTestId("rail-edge")).toHaveCount(1);
+  await expect(page.getByTestId("rail-panel")).toHaveCount(0);
 
   await setImmersive(page, true);
   await expect(page.getByTestId("status-bar")).toHaveCount(0);
   await expect(page.getByTestId("status-hotzone")).toHaveCount(1);
-  await expect(page.getByTestId("rail-edge")).toHaveCount(0);
   await expect(page.getByTestId("rail-panel")).toHaveCount(0);
 
   await setImmersive(page, false);
   await expect(page.getByTestId("status-bar")).toHaveCount(0);
   await expect(page.getByTestId("status-hotzone")).toHaveCount(1);
-  await expect(page.getByTestId("rail-edge")).toHaveCount(1);
+  await expect(page.getByTestId("rail-panel")).toHaveCount(0);
 });
 
 test("沉浸态底部热区 500ms 唤出状态栏", async ({ page }) => {
@@ -87,12 +86,10 @@ test("顶栏无产品名，左栏无「阅读空间」可见文本", async ({ pa
   expect(headerText).not.toContain("标月");
   expect(headerText).not.toContain("Biaoyue");
 
-  // 未钉住：折叠边缘只有图标，无可见标题
-  const edge = page.getByTestId("rail-edge");
-  await expect(edge).toHaveCount(1);
-  expect(await edge.innerText()).not.toContain("阅读空间");
+  // 未显示：面板不渲染，无「阅读空间」可见文本
+  await expect(page.getByTestId("rail-panel")).toHaveCount(0);
 
-  // 钉住：左栏头部不再显示「阅读空间」标题
+  // 显示：左栏头部不再显示「阅读空间」标题
   await page.evaluate(() => {
     const w = window as unknown as Record<string, any>;
     w.__biaoyue_store__.getState().setRailState("pinned");

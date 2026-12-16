@@ -17,7 +17,7 @@ export interface ViewSpec {
   iconLabel: "auto" | "text" | "icon";
   /** 悬浮预览总开关。 */
   previewEnabled: boolean;
-  /** 阅读空间栏宽 200–360，默认 240。 */
+  /** 阅读空间栏宽 240–360，默认 280。 */
   railPinnedWidth: number;
   /** 网格排布：网格 / 列表。 */
   gridMode: "grid" | "list";
@@ -47,7 +47,7 @@ export const DEFAULT_VIEW_SPEC: ViewSpec = {
   blockColors: true,
   iconLabel: "text",
   previewEnabled: true,
-  railPinnedWidth: 240,
+  railPinnedWidth: 280,
   gridMode: "grid",
   gridGrouping: "time",
   gridSort: "recent",
@@ -59,7 +59,7 @@ export const DEFAULT_VIEW_SPEC: ViewSpec = {
 
 export const RAIL_CARD_HEIGHT_MIN = 88;
 export const RAIL_CARD_HEIGHT_MAX = 160;
-export const RAIL_PINNED_WIDTH_MIN = 200;
+export const RAIL_PINNED_WIDTH_MIN = 240;
 export const RAIL_PINNED_WIDTH_MAX = 360;
 export const PINNED_SEGMENT_SCALE_MIN = 1;
 export const PINNED_SEGMENT_SCALE_MAX = 1.5;

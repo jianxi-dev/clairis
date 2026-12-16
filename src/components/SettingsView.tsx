@@ -3393,7 +3393,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                       固定隐藏左边栏
                     </span>
                     <span className="block text-xs text-[var(--app-text-3)]">
-                      隐藏后鼠标滑入触发区也不显示，左侧箭头彻底消失；取消固定后箭头恢复，滑入自动显示
+                      开启后左边栏保持隐藏、不占宽度；取消勾选后按 ⌘\ 恢复显示
                     </span>
                   </span>
                 </label>
