@@ -973,6 +973,14 @@ var DEFAULT_SYSTEM_FONTS = [
 ];
 
 function mockInvoke(cmd, args) {
+  if (cmd === "plugin:event|emit" || cmd === "plugin:event|emit_to") {
+    window.__biaoyue_emits__ = window.__biaoyue_emits__ || [];
+    window.__biaoyue_emits__.push({
+      event: (args || {}).event,
+      payload: (args || {}).payload,
+    });
+    return null;
+  }
   if (cmd === "plugin:event|listen" && args) {
     window.__mock_event_handlers__ = window.__mock_event_handlers__ || {};
     window.__mock_event_handlers__[args.event] = args.handler;
@@ -1905,6 +1913,58 @@ function mockInvoke(cmd, args) {
       );
     }
     return cloneJson(DEFAULT_SYSTEM_FONTS);
+  }
+  // ── 页签内浏览器（browser-in-tab）mock ─────────────────────
+  // 记录调用供 e2e 断言 create/navigate/bounds/close 的链路；不渲染真实网页。
+  if (cmd === "browser_open" || cmd === "browser_navigate" ||
+      cmd === "browser_back" || cmd === "browser_forward" ||
+      cmd === "browser_reload" || cmd === "browser_set_bounds" ||
+      cmd === "browser_hide" || cmd === "browser_show" ||
+      cmd === "browser_close" || cmd === "browser_open_external" ||
+      cmd === "browser_find") {
+    window.__biaoyue_browser_calls__ = window.__biaoyue_browser_calls__ || [];
+    window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
+    return null;
+  }
+  // ── 全局访问历史（browser-history-session 票 2）mock ────────
+  // 内存数组驱动 list/remove/clear；record 在 Rust 侧，mock 不模拟。
+  if (cmd === "browser_history_list") {
+    window.__biaoyue_history__ = window.__biaoyue_history__ || [
+      { url: "https://example.com/a", title: "A 页", visitedAt: "2026-12-12T10:00:00Z" },
+      { url: "https://example.com/b", title: "", visitedAt: "2026-12-12T11:00:00Z" },
+    ];
+    return window.__biaoyue_history__;
+  }
+  if (cmd === "browser_history_remove") {
+    const history = window.__biaoyue_history__ || [];
+    window.__biaoyue_history__ = history.filter(
+      (item) => !(item.url === (args || {}).url && item.visitedAt === (args || {}).visitedAt),
+    );
+    return null;
+  }
+  if (cmd === "browser_history_clear") {
+    window.__biaoyue_history__ = [];
+    return null;
+  }
+  if (cmd === "browser_show_history_window") {
+    window.__biaoyue_history_window_calls__ =
+      (window.__biaoyue_history_window_calls__ || 0) + 1;
+    return null;
+  }
+  // ── favicon（BR-18，票 1.1）：example.com 命中，其余 null（回落 globe）──
+  if (cmd === "browser_favicon") {
+    var host = "";
+    try { host = new URL(args.url).host.toLowerCase(); } catch (e) {}
+    if (host === "example.com") {
+      return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    }
+    return null;
+  }
+  // ── 清站点数据（BR-19，票 2.1）：记录调用供断言 ──
+  if (cmd === "browser_clear_site_data") {
+    window.__biaoyue_browser_calls__ = window.__biaoyue_browser_calls__ || [];
+    window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
+    return null;
   }
   if (responses[cmd]) return responses[cmd];
   console.warn("[TauriMock] unknown command:", cmd);

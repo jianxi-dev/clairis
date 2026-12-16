@@ -282,8 +282,8 @@ mod tests {
         let windows = value["windows"].as_array().unwrap();
         assert_eq!(
             windows.len(),
-            2,
-            "主窗口 capability 仍只覆盖 main / overlay"
+            3,
+            "主窗口 capability 覆盖 main / overlay / browser-history"
         );
         assert!(windows.iter().all(|w| w.as_str() != Some(spec.label)));
     }
@@ -508,7 +508,11 @@ mod tests {
             .iter()
             .filter_map(|v| v.as_str())
             .collect();
-        assert_eq!(windows, vec!["main", "overlay"], "default.json 不变");
+        assert_eq!(
+            windows,
+            vec!["main", "overlay", "browser-history"],
+            "default.json 保持主窗口 + 历史小窗窗口面"
+        );
     }
 
     fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
@@ -533,7 +537,7 @@ mod tests {
             .iter()
             .filter_map(|v| v.as_str())
             .collect();
-        assert_eq!(windows, vec!["main", "overlay"]);
+        assert_eq!(windows, vec!["main", "overlay", "browser-history"]);
         assert!(!windows.contains(&window.label()));
 
         let cap: serde_json::Value =

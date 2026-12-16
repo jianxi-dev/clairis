@@ -22,7 +22,8 @@ export type FileKind =
   | "pptx"
   | "xmind"
   | "excalidraw"
-  | "drawio";
+  | "drawio"
+  | "browser";
 
 export type TranslationProvider = "ollama" | "openai";
 
@@ -188,6 +189,17 @@ export interface AppConfig {
   lampPetSoundEnabled?: boolean | null;
   /** 灯宠皮肤 id（lamp-pet / D6）；缺省 = 内置素盏 */
   lampPetSkinId?: string | null;
+  /** 浏览器页签休眠阈值（browser-batch3-resources BR-12）；缺省 30 分钟 / 24 小时 */
+  browserSleep?: {
+    suspendAfterMinutes?: number | null;
+    destroyAfterHours?: number | null;
+  } | null;
+  /** 浏览器链接路由策略（browser-batch5-navigation BR-16）；缺省 new-tab */
+  browserLinkRouting?: {
+    policy?: "current-tab" | "new-tab" | null;
+  } | null;
+  /** 浏览器默认主页（browser-batch7-startpage BR-21）；空/缺省 = 初始页 */
+  browserHome?: string | null;
 }
 
 export type Theme = "system" | "light" | "dark" | "warm";
@@ -277,6 +289,17 @@ export interface Tab {
    * 可视化回写、磁盘刷新等非编辑器来源）。同上，缺省 `"external"`。
    */
   lastWriter?: string;
+  /** 浏览器页签的运行态（url/title/loading/前进后退可用态）；仅 fileKind=browser 时有值。 */
+  browserState?: TabBrowserState;
+}
+
+/** 浏览器页签运行态：由 Rust browser://state 事件回灌，驱动地址栏与按钮。 */
+export interface TabBrowserState {
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
 }
 
 export type RawMarkdown = string;

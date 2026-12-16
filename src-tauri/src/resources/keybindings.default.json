@@ -163,6 +163,19 @@
       "remappable": true
     },
     {
+      "id": "global-browser-history",
+      "keys": {
+        "global": "⌘Y"
+      },
+      "command": "open-browser-history",
+      "kind": "chord",
+      "family": "global",
+      "label": "全局历史",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
       "id": "type-filter-markdown",
       "keys": {
         "global": "⌥1"
@@ -366,6 +379,19 @@
       "kind": "chord",
       "family": "file",
       "label": "新页签",
+      "core": false,
+      "implemented": true,
+      "remappable": true
+    },
+    {
+      "id": "file-new-browser-tab",
+      "keys": {
+        "global": "⌘⌥T"
+      },
+      "command": "new-browser-tab",
+      "kind": "chord",
+      "family": "file",
+      "label": "新建浏览器页签",
       "core": false,
       "implemented": true,
       "remappable": true

@@ -374,6 +374,12 @@
       "scope": "global"
     },
     {
+      "id": "open-browser-history",
+      "label": "全局历史",
+      "icon": "clock",
+      "scope": "global"
+    },
+    {
       "id": "filter-type",
       "label": "类型过滤",
       "icon": "search",
@@ -407,6 +413,12 @@
       "id": "new-tab",
       "label": "新页签",
       "icon": "plus",
+      "scope": "global"
+    },
+    {
+      "id": "new-browser-tab",
+      "label": "新建浏览器页签",
+      "icon": "globe",
       "scope": "global"
     },
     {

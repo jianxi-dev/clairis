@@ -1,0 +1,1863 @@
+//! 页签内真实浏览器：Tauri unstable 多 webview 子视图。
+//!
+//! 每个浏览器页签对应一个以 tabId 为 label 的子 webview，挂在主窗口上，
+//! 存于模块级注册表。前端负责把 DOM 占位区矩形换算成逻辑像素后调用
+//! `browser_set_bounds`；非激活页签用 `browser_hide` 隐藏（不销毁，保历史），
+//! 关闭页签才 `browser_close`。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+use tauri::{AppHandle, Emitter, Manager, Webview, Wry};
+use tracing::warn;
+
+use crate::errors::AppError;
+
+use super::browser_history;
+
+/// 单页签自建导航栈（后退 / 当前 / 前进）。wry/tauri 无原生 goBack/canGoBack
+/// API（eval("history.back()") 拿不到栈态且会话恢复后引擎栈为空），故自建：
+/// 后退/前进 = 栈重放 browser_navigate。已知限制：重放丢 SPA 页内状态
+/// （design.md D1，备选「在线栈走 eval + 恢复后重放」混合，真机验收后再议）。
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
+struct BrowserNavState {
+    back: Vec<String>,
+    cur: String,
+    forward: Vec<String>,
+}
+
+impl BrowserNavState {
+    /// 主框架加载完成（最终 URL）时记录：刷新与同 URL 忽略；新导航截断 forward
+    /// （标准浏览器语义）；首次加载只落 cur 不入后退栈。
+    fn record(&mut self, url: &str) {
+        if url == self.cur {
+            return;
+        }
+        if !self.cur.is_empty() {
+            let prev = std::mem::take(&mut self.cur);
+            self.back.push(prev);
+        }
+        self.forward.clear();
+        self.cur = url.to_string();
+    }
+
+    /// 后退一步，返回应重放的 URL；栈空返回 None。
+    fn go_back(&mut self) -> Option<String> {
+        let prev = self.back.pop()?;
+        let cur = std::mem::replace(&mut self.cur, prev);
+        self.forward.push(cur);
+        Some(self.cur.clone())
+    }
+
+    /// 前进一步，返回应重放的 URL；栈空返回 None。
+    fn go_forward(&mut self) -> Option<String> {
+        let next = self.forward.pop()?;
+        let cur = std::mem::replace(&mut self.cur, next);
+        self.back.push(cur);
+        Some(self.cur.clone())
+    }
+
+    fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+}
+
+/// 单页签状态：子 webview + 自建导航栈 + 休眠态（BR-12）。
+struct BrowserTabState {
+    webview: Webview<Wry>,
+    nav: BrowserNavState,
+    /// 隐藏起始时刻（hide 置位、show 清除）；None = 可见。
+    hidden_at: Option<std::time::Instant>,
+    /// 已注入暂停 JS（阈值 A 触发过）。
+    suspended: bool,
+    /// 已销毁等待重建（阈值 B 触发过）；webview 字段此时指向已 close 的句柄，
+    /// show 时按 nav.cur 重建并替换。
+    dormant: bool,
+    /// 最近一次已知 bounds（逻辑像素，open/set_bounds 更新），休眠重建用。
+    bounds: (f64, f64, f64, f64),
+}
+
+/// 休眠动作判定（纯函数，可测）。
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum SleepAction {
+    None,
+    Suspend,
+    Destroy,
+}
+
+fn sleep_action(
+    hidden_secs: u64,
+    suspend_mins: u32,
+    destroy_hours: u32,
+    suspended: bool,
+    dormant: bool,
+) -> SleepAction {
+    // hidden_secs == 0 视作可见（hidden_at 未置位）。
+    if dormant || hidden_secs == 0 {
+        return SleepAction::None;
+    }
+    if hidden_secs >= destroy_hours as u64 * 3600 {
+        return SleepAction::Destroy;
+    }
+    if !suspended && hidden_secs >= suspend_mins as u64 * 60 {
+        return SleepAction::Suspend;
+    }
+    SleepAction::None
+}
+
+/// 隐藏超阈值 A：暂停页内媒体与动画（幂等，show 时 RESUME_JS 还原）。
+const SUSPEND_JS: &str = "if(!window.__biaoyueSuspended){window.__biaoyueSuspended=true;document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});var s=document.createElement('style');s.id='biaoyue-suspend-style';s.textContent='*{animation-play-state:paused !important}';(document.head||document.documentElement).appendChild(s);}";
+
+/// 显示时还原动画（媒体保持暂停，交用户手动播放）。
+const RESUME_JS: &str = "if(window.__biaoyueSuspended){window.__biaoyueSuspended=false;var s=document.getElementById('biaoyue-suspend-style');if(s&&s.parentNode){s.parentNode.removeChild(s);}}";
+
+/// 休眠调度默认阈值（config 缺省回落值）。
+const DEFAULT_SUSPEND_MINS: u32 = 30;
+const DEFAULT_DESTROY_HOURS: u32 = 24;
+
+/// tabId -> 页签状态注册表。
+type Registry = Mutex<HashMap<String, BrowserTabState>>;
+
+fn registry() -> &'static Registry {
+    static REG: OnceLock<Registry> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 按 tabId 取子 webview 句柄（browser_probe 下沉命令用）。
+pub fn webview_of(tab_id: &str) -> Option<Webview<Wry>> {
+    registry().lock().unwrap().get(tab_id).map(|s| s.webview.clone())
+}
+
+/// 仅允许 http/https；拒绝 file/javascript/data 等协议。
+pub fn validate_url(raw: &str) -> Result<url::Url, AppError> {
+    let parsed = url::Url::parse(raw).map_err(|e| AppError::Validation {
+        context: "browser url".into(),
+        message: format!("无法解析网址：{e}"),
+    })?;
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return Err(AppError::Validation {
+            context: "browser url".into(),
+            message: format!("不支持的协议：{scheme}（仅允许 http/https）"),
+        });
+    }
+    Ok(parsed)
+}
+
+/// 浏览器页签事件负载：驱动前端地址栏与后退/前进按钮态。
+/// camelCase 与前端 `StatePayload` 对齐（tabId/canGoBack/canGoForward）；
+/// MVP 曾缺 rename 导致 tab_id 对不上、事件回灌被前端过滤丢弃（潜伏 bug，
+/// 2026-12-12 随本票修复）。
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserStateEvent {
+    pub tab_id: String,
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+}
+
+fn emit_state(
+    app: &AppHandle,
+    tab_id: &str,
+    url: String,
+    title: String,
+    loading: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
+) {
+    let payload = BrowserStateEvent {
+        tab_id: tab_id.to_string(),
+        url,
+        title,
+        loading,
+        can_go_back,
+        can_go_forward,
+    };
+    let _ = app.emit("browser://state", payload);
+}
+
+/// 从注册表读页签栈态并 emit；页签不存在时按双 false 保守 emit。
+fn emit_state_for(app: &AppHandle, tab_id: &str, url: String, title: String, loading: bool) {
+    let (can_back, can_fwd) = registry()
+        .lock()
+        .unwrap()
+        .get(tab_id)
+        .map(|s| (s.nav.can_go_back(), s.nav.can_go_forward()))
+        .unwrap_or((false, false));
+    emit_state(app, tab_id, url, title, loading, can_back, can_fwd);
+}
+
+/// 新建子 webview 并挂到主窗口。position/size 为相对窗口的逻辑像素。
+/// macOS：启用 HTML5 元素全屏（WKPreferences.elementFullscreenEnabled）。
+/// WKWebView 默认该开关关闭——页面 requestFullscreen/播放器全屏按钮静默
+/// 无反应（晨测五轮 #1，news.qq.com 取证）。wry 不暴露此配置，经
+/// with_webview 管线用 objc 补设；respondsToSelector 防老系统缺选择器。
+#[cfg(target_os = "macos")]
+fn enable_element_fullscreen(webview: &Webview<Wry>) {
+    let _ = webview.with_webview(move |platform| unsafe {
+        use objc::runtime::{BOOL, Object, YES};
+        use objc::{class, msg_send, sel, sel_impl};
+        let wk = platform.inner() as *mut Object;
+        if wk.is_null() {
+            return;
+        }
+        let config: *mut Object = msg_send![wk, configuration];
+        if config.is_null() {
+            return;
+        }
+        let prefs: *mut Object = msg_send![config, preferences];
+        if prefs.is_null() {
+            return;
+        }
+        let resp: BOOL =
+            msg_send![prefs, respondsToSelector: sel!(setElementFullscreenEnabled:)];
+        if resp == YES {
+            let _: () = msg_send![prefs, setElementFullscreenEnabled: YES];
+        }
+    });
+}
+
+#[tauri::command]
+pub fn browser_open(
+    app: AppHandle,
+    tab_id: String,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), AppError> {
+    // 已存在则先关掉旧的（防御重复 open）。
+    if let Some(old) = registry().lock().unwrap().remove(&tab_id) {
+        let _ = old.webview.close();
+    }
+
+    let target = validate_url(&url)?;
+    let window = app
+        .get_window("main")
+        .ok_or_else(|| AppError::Validation {
+            context: "browser_open".into(),
+            message: "主窗口不存在".into(),
+        })?;
+
+    let builder = make_builder(&app, &tab_id, target.clone());
+
+    let position = tauri::LogicalPosition::new(x, y);
+    let size = tauri::LogicalSize::new(width.max(1.0), height.max(1.0));
+    let webview = window
+        .add_child(builder, position, size)
+        .map_err(|e| AppError::Validation {
+            context: "browser_open".into(),
+            message: format!("创建子 webview 失败：{e}"),
+        })?;
+
+    #[cfg(target_os = "macos")]
+    enable_element_fullscreen(&webview);
+    registry().lock().unwrap().insert(
+        tab_id.clone(),
+        BrowserTabState {
+            webview,
+            nav: BrowserNavState::default(),
+            hidden_at: None,
+            suspended: false,
+            dormant: false,
+            bounds: (x, y, width, height),
+        },
+    );
+    emit_state_for(&app, &tab_id, target.to_string(), String::new(), true);
+    Ok(())
+}
+
+/// BR-16 单通道化（晨测四轮终局）：LINK_ROUTING_JS 已整体移除——页面级
+/// window.open 劫持与原生 popup 双通道齐发是一击双开的根源（统计参数导致
+/// 两次 URL 不同，去重键也拦不住）；所有新窗口请求（target=_blank 与
+/// window.open）统一由 on_new_window 单通道按策略分流，page:blank/blob
+/// Deny、外部协议走确认条。OAuth 依赖 window.open 返回句柄的场景一并失效
+/// （orca 同款折衷）。
+
+/// JS 注入桥（browser-batch4 design D1）：guest→宿主单向消息通道。
+/// tauri 2.11.3 未透传 on_ipc/with_ipc_handler（源码核实），导航通道为
+/// 已验证路径（LINK_ROUTING_JS 同机制）：guest post() 把 (type, payload)
+/// 编进自定义 scheme URL，on_navigation 拦截后取消导航并转发主 webview。
+const BRIDGE_SCHEME: &str = "biaoyue-bridge";
+
+/// 负载上限 64KB：选区/链接/图片元数据量级远低于此，超限视为异常直接丢弃。
+const BRIDGE_PAYLOAD_MAX: usize = 64 * 1024;
+
+const BRIDGE_JS: &str = r#"(function(){
+  if (window.__biaoyueBridge) return;
+  window.__biaoyueBridge = {
+    post: function(type, payload) {
+      try {
+        var q = 't=' + encodeURIComponent(String(type)) +
+                '&p=' + encodeURIComponent(JSON.stringify(payload === undefined ? null : payload));
+        window.location.href = 'biaoyue-bridge://msg?' + q;
+      } catch (e) { /* 桥失败不影响页面 */ }
+    }
+  };
+})();
+"#;
+
+/// 已解码的桥消息（payload 为 JSON 值；类型即消息用途，如 find/context）。
+pub struct BridgeMessage {
+    pub kind: String,
+    pub payload: serde_json::Value,
+}
+
+/// 纯函数：`biaoyue-bridge://msg?t=<type>&p=<urlencoded json>` → 消息。
+/// scheme/host 白名单精确匹配（其余 URL 返回 None，由调用方放行业务导航）。
+fn decode_bridge_payload(url: &url::Url) -> Option<BridgeMessage> {
+    if url.scheme() != BRIDGE_SCHEME || url.host_str() != Some("msg") {
+        return None;
+    }
+    let mut kind: Option<String> = None;
+    let mut payload_raw: Option<String> = None;
+    for (k, v) in url.query_pairs() {
+        match k.as_ref() {
+            "t" => kind = Some(v.into_owned()),
+            "p" => payload_raw = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+    let kind = kind?;
+    let payload_raw = payload_raw?;
+    if kind.is_empty() || payload_raw.len() > BRIDGE_PAYLOAD_MAX {
+        return None;
+    }
+    let payload: serde_json::Value = serde_json::from_str(&payload_raw).ok()?;
+    Some(BridgeMessage { kind, payload })
+}
+
+/// linkroute 双发去重（BR-16 晨测三轮/四轮）：同页签同目标 1.5s 内重复路由
+/// 视为 WebKit popup 策略双发，丢弃第二次。键 = scheme://host+path（剥
+/// query/fragment——站点统计参数会导致两次 URL 不同而绕过精确匹配）。
+fn linkroute_key(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(u) => format!(
+            "{}://{}{}",
+            u.scheme(),
+            u.host_str().unwrap_or(""),
+            u.path()
+        ),
+        Err(_) => url.to_string(),
+    }
+}
+
+fn linkroute_should_emit(prev: Option<&(String, u64)>, url: &str, now: u64) -> bool {
+    let key = linkroute_key(url);
+    !matches!(prev, Some((u, t)) if *u == key && now.saturating_sub(*t) < 1500)
+}
+
+static LAST_LINKROUTE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, u64)>>,
+> = std::sync::OnceLock::new();
+
+fn note_linkroute(tab_id: &str, url: &str) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let map = LAST_LINKROUTE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut map = map.lock().unwrap();
+    let entry = map
+        .entry(tab_id.to_string())
+        .or_insert_with(|| (String::new(), 0));
+    let key = linkroute_key(url);
+    let ok = linkroute_should_emit(Some(entry), url, now);
+    if ok {
+        *entry = (key, now);
+    }
+    ok
+}
+
+/// 链接路由策略纯函数（BR-16）：None/current-tab 外一律按 new-tab。
+/// validate_config 拒写非法值；手改文件出现未知值时运行时保守回落默认。
+fn policy_wants_new_tab(policy: Option<&str>) -> bool {
+    !matches!(policy, Some("current-tab"))
+}
+
+/// 从配置热读路由策略（每次链接事件读取，改配置即生效）。
+fn link_route_new_tab(app: &AppHandle) -> bool {
+    let base = crate::config::config_base(app);
+    let policy = crate::config::load_config_at(&base)
+        .ok()
+        .and_then(|c| c.browser_link_routing)
+        .and_then(|r| r.policy);
+    policy_wants_new_tab(policy.as_deref())
+}
+
+/// 从 'linkroute' 桥负载提取目标 URL。
+fn linkroute_url(payload: &serde_json::Value) -> Option<String> {
+    let url = payload.get("url")?.as_str()?;
+    if url.is_empty() {
+        return None;
+    }
+    Some(url.to_string())
+}
+
+/// 下载类扩展名：响应头未知的 Content-Disposition 场景在导航阶段即取消，
+/// 走自实现下载（页签留在原页，不再白屏转圈）。pdf 等可浏览格式不在此列。
+const DOWNLOAD_EXTS: &[&str] = &[
+    "exe", "dmg", "zip", "pkg", "msi", "deb", "rpm", "7z", "rar", "tar", "gz",
+    "tgz", "iso", "appimage",
+];
+
+fn is_download_url(url: &url::Url) -> bool {
+    let path = url.path().to_lowercase();
+    DOWNLOAD_EXTS
+        .iter()
+        .any(|ext| path.ends_with(&format!(".{ext}")))
+}
+
+/// 百分号解码（URL path 段 → 文件名）。非法序列原样保留。
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(
+                std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"),
+                16,
+            ) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 重名自增：（macOS 习惯近似，避免静默覆盖）。
+fn unique_path(dir: &std::path::Path, filename: &str) -> std::path::PathBuf {
+    let base = std::path::Path::new(filename);
+    let stem = base
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "download".into());
+    let ext = base
+        .extension()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut candidate = dir.join(filename);
+    let mut n = 1;
+    while candidate.exists() {
+        candidate = if ext.is_empty() {
+            dir.join(format!("{stem} ({n})"))
+        } else {
+            dir.join(format!("{stem} ({n}).{ext}"))
+        };
+        n += 1;
+    }
+    candidate
+}
+
+/// Rust 侧后台下载（BR-13）：GET 跟随重定向 → 流式写盘 → 事件提示结果。
+/// 绕开 wry 下载 delegate 的重定向缺失（#2493）。
+fn start_background_download(app: &AppHandle, url: String, destination: PathBuf) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let client = reqwest::Client::new();
+        let outcome = match client.get(&url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                match tokio::fs::File::create(&destination).await {
+                    Ok(mut file) => {
+                        use futures_util::StreamExt;
+                        use tokio::io::AsyncWriteExt;
+                        let mut stream = resp.bytes_stream();
+                        let mut ok = true;
+                        while let Some(chunk) = stream.next().await {
+                            match chunk {
+                                Ok(bytes) => {
+                                    if file.write_all(&bytes).await.is_err() {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                                Err(_) => {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if file.flush().await.is_err() {
+                            ok = false;
+                        }
+                        ok
+                    }
+                    Err(_) => false,
+                }
+            }
+            Ok(resp) => {
+                warn!(status = %resp.status(), url = %url, "下载响应状态异常");
+                false
+            }
+            Err(e) => {
+                warn!(error = %e, url = %url, "下载请求失败");
+                false
+            }
+        };
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[browser] download finished url={url} success={outcome} dest={}",
+            destination.display()
+        );
+        let _ = app.emit(
+            "browser://download",
+            serde_json::json!({
+                "url": url,
+                "path": destination.display().to_string(),
+                "success": outcome,
+            }),
+        );
+    });
+}
+
+/// 构造浏览器子 webview 的 builder（事件回调 + UA）。browser_open 与休眠
+/// 重建（BR-12 dormant）共用，保证回调语义一致。
+fn make_builder(
+    app: &AppHandle,
+    tab_id: &str,
+    target: url::Url,
+) -> tauri::webview::WebviewBuilder<Wry> {
+    let label = tab_id.to_string();
+    let app_page = app.clone();
+    let app_title = app.clone();
+    let tab_page = tab_id.to_string();
+    let tab_title = tab_id.to_string();
+    // target=_blank / window.open 的新窗口请求：拒开新窗，改在当前页签内导航
+    //（orca 是新开标签，MVP 收敛为当前页签，保住「点链接能打开」）。
+    let tab_new_window = tab_id.to_string();
+    let app_new_window = app.clone();
+    // 外部 scheme（mailto:/tel: 等）确认路由（BR-11）。
+    let tab_external = tab_id.to_string();
+    let app_external = app.clone();
+    // 注入桥消息转发（design D1）。
+    let tab_bridge = tab_id.to_string();
+    let app_bridge = app.clone();
+
+    let builder = tauri::webview::WebviewBuilder::new(
+        label,
+        tauri::WebviewUrl::External(target.clone()),
+    )
+    .on_page_load(move |webview, payload| {
+        let loading = payload.event() == tauri::webview::PageLoadEvent::Started;
+        // 主框架导航记录点（见 BrowserNavState 注释）：仅 Finished 记最终 URL
+        // （didCommit/didFinish 仅主框架回调，不受 iframe 污染）。
+        if !loading {
+            if let Ok(final_url) = webview.url() {
+                if let Some(state) = registry().lock().unwrap().get_mut(&tab_page) {
+                    state.nav.record(final_url.as_str());
+                }
+                browser_history::record(&app_page, final_url.as_str());
+            }
+        }
+        emit_state_for(
+            &app_page,
+            &tab_page,
+            payload.url().to_string(),
+            String::new(),
+            loading,
+        );
+    })
+    .on_document_title_changed(move |_webview, title| {
+        #[cfg(debug_assertions)]
+        eprintln!("[browser] title tab={tab_title} title={title:?}");
+        let url = _webview.url().map(|u| u.to_string()).unwrap_or_default();
+        if !url.is_empty() {
+            browser_history::update_title(&app_title, &url, &title);
+        }
+        emit_state_for(&app_title, &tab_title, url, title, false);
+    })
+    .on_new_window(move |url, _features| {
+        // target=_blank / window.open：拒开新窗。BR-16 策略分流——
+        // current-tab：让当前页签自己跳过去（不能在这里调 webview.navigate：
+        // Deny 返回会取消 WebKit 的 popup 流程，把紧跟着的 loadRequest 一并
+        // 取消——真机取证：new-window 后无任何 title/DBG 日志，导航无声死亡。
+        // 改走页面级延迟 location.href，与 popup 流程解耦）；new-tab：emit
+        // 前端新开页签。
+        #[cfg(debug_assertions)]
+        eprintln!("[browser] new-window url={url}");
+        // about:blank 是 WebKit 内部空白页（站点打印/占位流程常用）：
+        // 纯 Deny，不跳转也不提示——跳转会把当前页变成空白页（quiet.md
+        // 打印流程实测）。blob: 同理交 WebKit 内部处理。
+        if url.scheme() == "about" || url.scheme() == "blob" {
+            return tauri::webview::NewWindowResponse::Deny;
+        }
+        // 外部协议（mailto/tel 等）：统一交确认条流程（BR-11），不做页签路由
+        //（晨测二轮：mailto 经 linkroute 会建出无法加载的废页签）。
+        if url.scheme() != "http" && url.scheme() != "https" {
+            let _ = app_new_window.emit(
+                "browser://external",
+                serde_json::json!({
+                    "tabId": tab_new_window,
+                    "url": url.to_string(),
+                }),
+            );
+            return tauri::webview::NewWindowResponse::Deny;
+        }
+        if !link_route_new_tab(&app_new_window) {
+            if let Some(state) = registry().lock().unwrap().get(&tab_new_window) {
+                // setTimeout 包一层：Deny 返回前同步执行的跳转（navigate 与
+                // 直接 eval location.href 实测都会）会被 popup 流程吞掉，延迟
+                // 到决策结束再跳才真正生效。
+                let js = format!(
+                    "setTimeout(function(){{ window.location.href = {}; }}, 50);",
+                    serde_json::to_string(url.as_str()).unwrap_or_default()
+                );
+                let _ = state.webview.eval(&js);
+                emit_state_for(
+                    &app_new_window,
+                    &tab_new_window,
+                    url.to_string(),
+                    String::new(),
+                    true,
+                );
+            }
+        } else if note_linkroute(&tab_new_window, url.as_str()) {
+            let _ = app_new_window.emit(
+                "browser://linkroute",
+                serde_json::json!({
+                    "tabId": tab_new_window,
+                    "url": url.to_string(),
+                }),
+            );
+        }
+        tauri::webview::NewWindowResponse::Deny
+    })
+    .on_navigation(move |url| {
+        let scheme = url.scheme();
+        // 注入桥消息（design D1）：取消该次「导航」，解码负载转发主 webview。
+        // 放在 http/https 判定之前：桥 scheme 永远不该进业务路由。覆盖缺口
+        // 说明：闭包内分支顺序无直接单测（decode 纯函数已单测白名单/负载校验），
+        // 分支命中与转发由 e2e/browser-bridge.spec.ts 集成守护 + 真机探针确认。
+        if scheme == BRIDGE_SCHEME {
+            match decode_bridge_payload(url) {
+                Some(msg) => {
+                    #[cfg(debug_assertions)]
+                    eprintln!(
+                        "[browser] bridge tab={tab_bridge} type={} size={}",
+                        msg.kind,
+                        msg.payload.to_string().len()
+                    );
+                    // 'linkroute'（BR-16）：按策略就地分流，不走通用事件——
+                    // current-tab 需在 Rust 侧 eval 跳转，无前端参与。
+                    if msg.kind == "linkroute" {
+                        if let Some(target) = linkroute_url(&msg.payload) {
+                            if link_route_new_tab(&app_bridge) && note_linkroute(&tab_bridge, &target) {
+                                #[cfg(debug_assertions)]
+                                eprintln!("[browser] linkroute new-tab url={target}");
+                                let _ = app_bridge.emit(
+                                    "browser://linkroute",
+                                    serde_json::json!({
+                                        "tabId": tab_bridge,
+                                        "url": target,
+                                    }),
+                                );
+                            } else if let Some(state) =
+                                registry().lock().unwrap().get(&tab_bridge)
+                            {
+                                #[cfg(debug_assertions)]
+                                eprintln!("[browser] linkroute current-tab url={target}");
+                                // 延迟跳转（popup 流程经验：同步跳转会被吞，#2491）。
+                                let js = format!(
+                                    "setTimeout(function(){{ window.location.href = {}; }}, 50);",
+                                    serde_json::to_string(&target).unwrap_or_default()
+                                );
+                                let _ = state.webview.eval(&js);
+                            }
+                        }
+                        return false;
+                    }
+                    let _ = app_bridge.emit(
+                        "browser://bridge",
+                        serde_json::json!({
+                            "tabId": tab_bridge,
+                            "type": msg.kind,
+                            "payload": msg.payload,
+                        }),
+                    );
+                }
+                None => {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[browser] bridge decode failed url={url}");
+                }
+            }
+            return false;
+        }
+        let allow = if scheme == "http" || scheme == "https" {
+            true
+        } else if matches!(scheme, "file" | "javascript" | "data") {
+            // 危险 scheme 一律拒绝且不提示（BR-11：无确认入口，防 web→本地）。
+            false
+        } else if is_download_url(url) {
+            // 下载类扩展名：取消页面导航（否则页签跳去加载文件白屏转圈），
+            // 直接自实现下载；响应阶段的 DownloadEvent::Requested 不会再来。
+            let dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
+            let filename =
+                percent_decode(url.path().rsplit('/').next().unwrap_or("download"));
+            let target = unique_path(&dir, &filename);
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[browser] nav download-ext url={url} dest={}",
+                target.display()
+            );
+            let _ = app_external.emit(
+                "browser://download-started",
+                serde_json::json!({
+                    "url": url.to_string(),
+                    "path": target.display().to_string(),
+                }),
+            );
+            start_background_download(&app_external, url.to_string(), target);
+            false
+        } else if matches!(scheme, "about" | "blob") {
+            // WebKit 内部空白页/站点内存预览：静默取消（iframe 常态），
+            // 不弹外部确认条（quiet.md 打印流程误弹取证，2026-12-12）。
+            false
+        } else {
+            // 其余 scheme（mailto:/tel: 等）取消导航并交前端确认后走系统打开。
+            // 已知限制：wry navigation_handler 不带框架信息，无法在此区分主/子框架
+            // （iframe 外链是病态场景），防刷屏由前端「同 URL 已在确认中」去重兜底。
+            let _ = app_external.emit(
+                "browser://external",
+                serde_json::json!({ "tabId": tab_external, "url": url.to_string() }),
+            );
+            false
+        };
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[browser] nav {} {}",
+            if allow { "allow" } else { "cancel" },
+            url.as_str()
+        );
+        allow
+    });
+
+    // 下载处理（BR-13）：spike 结论（design D3）——阻塞式保存对话框不可在
+    // 主线程调用（on_download 回调在主线程），降级为自动落盘到系统下载目录
+    // （保留站点建议文件名）；保存位置对话框列后续增强。Requested 登记
+    // 预期路径，Finished（macOS 不回 path）用缓存值经事件提示前端。
+    // 下载处理（BR-13）：wry 下载 delegate 不处理 302 重定向（/latest 链接
+    // 静默失败、直链成功的差异取证，真机 2026-12-12）——取消 WebKit 下载，
+    // 改 Rust 侧 reqwest 自实现（跟随重定向、流式写盘、完成经事件提示）。
+    // 阻塞式保存对话框不可在主线程调用（design D3），自动落盘到系统下载
+    // 目录（保留站点建议文件名），对话框列后续增强。
+    let app_download = app.clone();
+    let builder = builder.on_download(move |_webview, event| match event {
+        tauri::webview::DownloadEvent::Requested { url, destination } => {
+            let dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
+            let filename = destination
+                .file_name()
+                .map(|f| f.to_os_string())
+                .unwrap_or_else(|| "download".into());
+            let target = dir.join(filename);
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[browser] download requested url={url} dest={}",
+                target.display()
+            );
+            let _ = app_download.emit(
+                "browser://download-started",
+                serde_json::json!({
+                    "url": url.to_string(),
+                    "path": target.display().to_string(),
+                }),
+            );
+            start_background_download(&app_download, url.to_string(), target);
+            false
+        }
+        // WebKit 下载已被取消，Finished 不会到来；#[non_exhaustive] 兜底放行。
+        _ => true,
+    })
+    .initialization_script(BRIDGE_JS)
+    .initialization_script(FIND_JS);
+
+    // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
+    // 站点 UA 解析不到浏览器名就判「浏览器版本过低」。伪装 Safari 26 后真机
+    // 探针证实 navigator.userAgent 已是正确字符串，但 bilibili 仍 302 到
+    // 「浏览器下载建议」拦截页（2026-12-11 真机取证：UA 正确仍被拦，判定在
+    // 服务端而非 UA 解析）。本地解耦实验证实服务端既不看请求头 UA 也不看
+    // JS 侧 UA；真机 DBG 探针显示 WebGL/MSE 正常，cookie 有坏 UA 时期种下的
+    // buvid3/buvid4/buvid_fp 指纹。换 Chrome 桌面 UA（WebKit 引擎实测首页
+    // 与视频页放行）+ `browser_clear_site_data` 清站点数据后放行（2026-12-12
+    // 真机确认）：根因为服务端按 buvid 指纹 cookie 记住「低版本客户端」标记，
+    // 跨会话有效，清 cookie 才解；UA 保持 Chrome 桌面形以免标记复发。
+    // 已知折衷：JS 侧报 Chrome 而引擎是 WebKit，个别站点特性检测可能错位，
+    // 遇到再按站点处理。版本号取实测通过组合（Chrome 131），不要凭空抬高。
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+        eprintln!("[browser] builder tab={tab_id} ua={ua}");
+        builder.user_agent(ua)
+    };
+
+    builder
+}
+
+/// 页内查找引擎（BR-14，design D2）：经初始化脚本注入，host 用 eval 下发指令
+/// （`__biaoyueFind.run(action, arg)`），结果经注入桥 'find' 类型回传。
+/// 高亮走 CSS Custom Highlight API（WKWebView Safari 17.2+ 支持）：零 DOM 变更，
+/// 满足「查找不改页面内容语义」；不支持的引擎只计数不高亮（真机验收覆盖）。
+/// 虚拟化：批量高亮层上限 CAP=500 个 Range（超出部分只计数不渲染），当前项
+/// 走独立 active 层恒渲染——匹配数超上限时跳转仍可用（滚动到当前项）。
+const FIND_JS: &str = r#"(function(){
+  if (window.__biaoyueFind) return;
+  var CAP = 500;
+  var state = { query: '', marks: [], total: 0, current: -1 };
+
+  // mark 包裹引擎（2026-12-13 晨测二轮裁定）：CSS Custom Highlight API 在真机
+  // WKWebView 两轮均不可见，弃用降为备选记录；mark + 内联样式零依赖、必然可见。
+  // 清除 = 还原文本节点 + normalize，页面内容语义不变。
+  function clearAll() {
+    var parents = [];
+    for (var i = 0; i < state.marks.length; i++) {
+      var m = state.marks[i];
+      if (m.parentNode) {
+        parents.push(m.parentNode);
+        m.parentNode.replaceChild(document.createTextNode(m.textContent), m);
+      }
+    }
+    for (var k = 0; k < parents.length; k++) {
+      try { parents[k].normalize(); } catch (e) {}
+    }
+    state.marks = [];
+    state.total = 0;
+    state.current = -1;
+  }
+
+  function wrap(node, start, end, cls) {
+    var range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    var mark = document.createElement('mark');
+    mark.className = cls;
+    mark.style.backgroundColor =
+      cls === 'biaoyue-find-active' ? '#5c5fee' : 'rgba(99,102,241,0.30)';
+    mark.style.color = cls === 'biaoyue-find-active' ? '#ffffff' : 'inherit';
+    try { range.surroundContents(mark); } catch (e) { return null; }
+    return mark;
+  }
+
+  function run(action, arg) {
+    try {
+      if (action === 'find') {
+        clearAll();
+        state.query = String(arg == null ? '' : arg);
+        if (!state.query || !document.body) return;
+        var needle = state.query.toLowerCase();
+        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+          acceptNode: function (node) {
+            var p = node.parentElement;
+            if (!p) return NodeFilter.FILTER_REJECT;
+            var tag = p.tagName;
+            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' ||
+                tag === 'TEXTAREA' || tag === 'IFRAME') return NodeFilter.FILTER_REJECT;
+            return node.nodeValue && node.nodeValue.toLowerCase().indexOf(needle) !== -1
+              ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+          }
+        });
+        var nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        var total = 0, wrapped = 0;
+        for (var i = 0; i < nodes.length; i++) {
+          var lower = nodes[i].nodeValue.toLowerCase();
+          var hits = [];
+          var idx = lower.indexOf(needle);
+          while (idx !== -1) { hits.push(idx); idx = lower.indexOf(needle, idx + needle.length); }
+          total += hits.length;
+          // 节点内从后往前包裹（前段偏移保持有效），节点间按文档序拼接
+          //（晨测四轮：unshift 跨节点反序会让首个匹配落在页尾）。
+          var local = [];
+          for (var h = hits.length - 1; h >= 0 && wrapped < CAP; h--) {
+            var m = wrap(nodes[i], hits[h], hits[h] + needle.length, 'biaoyue-find');
+            if (m) { local.unshift(m); wrapped++; }
+          }
+          state.marks = state.marks.concat(local);
+        }
+        state.total = total;
+        state.current = -1;
+      } else if (action === 'goto') {
+        var n = Number(arg) - 1;
+        if (state.marks.length > 0 && n >= 0 && n < state.marks.length) {
+          if (state.current >= 0 && state.current < state.marks.length) {
+            state.marks[state.current].className = 'biaoyue-find';
+            state.marks[state.current].style.backgroundColor = 'rgba(99,102,241,0.30)';
+            state.marks[state.current].style.color = 'inherit';
+          }
+          state.current = n;
+          var el = state.marks[n];
+          el.className = 'biaoyue-find-active';
+          el.style.backgroundColor = '#5c5fee';
+          el.style.color = '#ffffff';
+          // 滚动兜底：部分站点（晨测 bilibili）scrollIntoView 不滚主文档——
+          // 再按视口位置差用 window.scrollBy 补一刀。
+          try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+          try {
+            var r = el.getBoundingClientRect();
+            if (r.top < 0 || r.bottom > window.innerHeight) {
+              window.scrollBy(0, r.top - window.innerHeight / 2);
+            }
+          } catch (e) {}
+        }
+      } else if (action === 'clear') {
+        clearAll();
+      }
+    } finally {
+      if (window.__biaoyueBridge) {
+        window.__biaoyueBridge.post('find', {
+          action: 'result',
+          total: state.total,
+          current: state.current + 1
+        });
+      }
+    }
+  }
+  // 焦点在原生子 webview 内时，宿主级快捷键到不了主界面——guest 层
+  // capture 拦截后经桥上报（⌘F 晨测三轮 #3；⌘P/⌘O 晨测七轮：浏览器页
+  // 里快速打开/打开文件无反应）。键值与宿主 matchAppBinding 对齐，宿主
+  // 端合成同键位 KeyboardEvent 走既有分发（ctrl 由 appDispatch 归一 ⌘）。
+  document.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.shiftKey || e.altKey || !window.__biaoyueBridge) return;
+    var k = e.key ? e.key.toLowerCase() : '';
+    if (!(e.metaKey || e.ctrlKey)) return;
+    var hotkey = k === 'f' ? 'find'
+               : k === 'p' ? 'quick-open'
+               : k === 'o' ? 'file-open'
+               : null;
+    if (!hotkey) return;
+    e.preventDefault();
+    window.__biaoyueBridge.post('hotkey', { key: hotkey });
+  }, true);
+
+  window.__biaoyueFind = { run: run };
+})();
+"#;
+
+/// 纯函数：查找动作+参数 → guest eval 脚本。未知动作/非法序号返回 None。
+/// find 的查询词经 serde_json 编码为 JS 字符串字面量（JSON 字符串是合法
+/// JS 表达式；U+2028/2029 未转义的极端场景真机再议）。
+fn build_find_eval(action: &str, arg: Option<&str>) -> Option<String> {
+    match action {
+        "find" => {
+            let literal = serde_json::to_string(arg.unwrap_or(""))
+                .unwrap_or_else(|_| "\"\"".into());
+            Some(format!(
+                "window.__biaoyueFind&&__biaoyueFind.run('find',{literal});"
+            ))
+        }
+        "goto" => {
+            let n: u32 = arg.and_then(|s| s.trim().parse().ok())?;
+            if n == 0 {
+                return None;
+            }
+            Some(format!(
+                "window.__biaoyueFind&&__biaoyueFind.run('goto',{n});"
+            ))
+        }
+        "clear" => Some("window.__biaoyueFind&&__biaoyueFind.run('clear');".into()),
+        _ => None,
+    }
+}
+
+/// 页内查找指令下发（BR-14）。动作：find（arg=查询词）/ goto（arg=1 起始序号）/ clear。
+#[tauri::command]
+pub fn browser_find(
+    tab_id: String,
+    action: String,
+    arg: Option<String>,
+) -> Result<(), AppError> {
+    let reg = registry().lock().unwrap();
+    let state = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+        context: "browser_find".into(),
+        message: "浏览器页签不存在".into(),
+    })?;
+    let js = build_find_eval(&action, arg.as_deref()).ok_or_else(|| AppError::Validation {
+        context: "browser_find".into(),
+        message: format!("未知查找动作或非法参数: {action}"),
+    })?;
+    let _ = state.webview.eval(&js);
+    Ok(())
+}
+
+// ── favicon 全链路（BR-18，design D1）────────────────────────
+
+/// favicon 响应体上限：站点图标量级远低于此，超限视为异常拒绝。
+const FAVICON_MAX_BYTES: usize = 1024 * 1024;
+
+/// 纯函数：http(s) URL → 小写 host（无 host 返回 None）。
+fn favicon_host(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()?
+        .host_str()
+        .map(|h| h.trim().to_lowercase())
+        .filter(|h| !h.is_empty())
+}
+
+/// 纯函数：host → 缓存文件名（ASCII 字母数字与 .-_ 白名单，其余替换 _）。
+fn favicon_cache_key(host: &str) -> String {
+    host.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// 纯函数：魔数 → MIME（ico/png/jpeg/gif/webp），非图返回 None。
+fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        Some("image/x-icon")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// 纯函数：图字节 → data URL；空体/超 1MB/非图返回 None。
+fn bytes_to_data_url(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > FAVICON_MAX_BYTES {
+        return None;
+    }
+    let mime = sniff_image_mime(bytes)?;
+    use base64::Engine as _;
+    Some(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+/// favicon 缓存目录（app cache dir/favicon/）。
+fn favicon_cache_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| AppError::Validation {
+            context: "browser_favicon".into(),
+            message: format!("缓存目录不可用: {e}"),
+        })?
+        .join("favicon");
+    Ok(dir)
+}
+
+/// 站点图标（BR-18）：缓存命中直接返回；未命中拉 `https://<host>/favicon.ico`
+/// （5s 超时 / 1MB 上限 / 魔数校验），落盘后以 data URL 返回。所有失败路径
+/// 返回 Ok(None)——前端按回落图标处理，不区分失败原因。
+#[tauri::command]
+pub async fn browser_favicon(
+    app: AppHandle,
+    url: String,
+) -> Result<Option<String>, AppError> {
+    let Some(host) = favicon_host(&url) else {
+        return Ok(None);
+    };
+    let dir = favicon_cache_dir(&app)?;
+    let path = dir.join(favicon_cache_key(&host));
+    if let Ok(bytes) = tokio::fs::read(&path).await {
+        return Ok(bytes_to_data_url(&bytes));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|e| AppError::Validation {
+            context: "browser_favicon".into(),
+            message: format!("HTTP 客户端构建失败: {e}"),
+        })?;
+    let resp = match client
+        .get(format!("https://{host}/favicon.ico"))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r,
+        _ => return Ok(None),
+    };
+    let bytes = match resp.bytes().await {
+        Ok(b) => b,
+        Err(_) => return Ok(None),
+    };
+    let Some(data_url) = bytes_to_data_url(&bytes) else {
+        return Ok(None);
+    };
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let _ = tokio::fs::write(&path, &bytes).await;
+    Ok(Some(data_url))
+}
+
+/// 地址栏导航；非 http(s) 被拒。栈记录交给随后的 on_page_load(Finished)。
+#[tauri::command]
+pub fn browser_navigate(tab_id: String, url: String) -> Result<(), AppError> {
+    let target = validate_url(&url)?;
+    let reg = registry().lock().unwrap();
+    let state = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+        context: "browser_navigate".into(),
+        message: "浏览器页签不存在".into(),
+    })?;
+    state
+        .webview
+        .navigate(target)
+        .map_err(|e| AppError::Validation {
+            context: "browser_navigate".into(),
+            message: format!("导航失败：{e}"),
+        })
+}
+
+/// 后退：自建栈重放（见 BrowserNavState）；栈空为无操作（按钮态已禁用，
+/// 此处兜底返回 Ok）。
+#[tauri::command]
+pub fn browser_back(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+    let target = {
+        let mut reg = registry().lock().unwrap();
+        let state = reg.get_mut(&tab_id).ok_or_else(|| AppError::Validation {
+            context: "browser_back".into(),
+            message: "浏览器页签不存在".into(),
+        })?;
+        let Some(target) = state.nav.go_back() else {
+            return Ok(());
+        };
+        target
+    };
+    navigate_replay(&target, &tab_id, "browser_back")?;
+    emit_state_for(&app, &tab_id, target, String::new(), true);
+    Ok(())
+}
+
+/// 前进：自建栈重放；栈空为无操作。
+#[tauri::command]
+pub fn browser_forward(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+    let target = {
+        let mut reg = registry().lock().unwrap();
+        let state = reg.get_mut(&tab_id).ok_or_else(|| AppError::Validation {
+            context: "browser_forward".into(),
+            message: "浏览器页签不存在".into(),
+        })?;
+        let Some(target) = state.nav.go_forward() else {
+            return Ok(());
+        };
+        target
+    };
+    navigate_replay(&target, &tab_id, "browser_forward")?;
+    emit_state_for(&app, &tab_id, target, String::new(), true);
+    Ok(())
+}
+
+/// 栈重放的共用导航：锁外执行，避免 navigate 回调重入注册表死锁。
+fn navigate_replay(target: &str, tab_id: &str, context: &str) -> Result<(), AppError> {
+    let parsed = validate_url(target)?;
+    let webview = {
+        let reg = registry().lock().unwrap();
+        reg.get(tab_id)
+            .map(|s| s.webview.clone())
+            .ok_or_else(|| AppError::Validation {
+                context: context.into(),
+                message: "浏览器页签不存在".into(),
+            })?
+    };
+    webview
+        .navigate(parsed)
+        .map_err(|e| AppError::Validation {
+            context: context.into(),
+            message: format!("导航失败：{e}"),
+        })
+}
+
+#[tauri::command]
+pub fn browser_reload(tab_id: String) -> Result<(), AppError> {
+    let reg = registry().lock().unwrap();
+    let webview = &reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+        context: "browser_reload".into(),
+        message: "浏览器页签不存在".into(),
+    })?.webview;
+    webview.reload().map_err(|e| AppError::Validation {
+        context: "browser_reload".into(),
+        message: format!("刷新失败：{e}"),
+    })
+}
+
+/// 更新子 webview 的 bounds（相对主窗口逻辑像素）。
+#[tauri::command]
+pub fn browser_set_bounds(
+    app: AppHandle,
+    tab_id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), AppError> {
+    let mut reg = registry().lock().unwrap();
+    let state = reg.get_mut(&tab_id).ok_or_else(|| AppError::Validation {
+        context: "browser_set_bounds".into(),
+        message: "浏览器页签不存在".into(),
+    })?;
+    state.bounds = (x, y, width, height);
+    let rect = tauri::Rect {
+        position: tauri::Position::Logical(tauri::LogicalPosition::new(x, y)),
+        size: tauri::Size::Logical(tauri::LogicalSize::new(width.max(0.0), height.max(0.0))),
+    };
+    state.webview.set_bounds(rect).map_err(|e| AppError::Validation {
+        context: "browser_set_bounds".into(),
+        message: format!("设置边界失败：{e}"),
+    })?;
+    // 自动下沉（方案 A 转正）：bounds 同步成功 = 子 webview 已存在，此时
+    // 下沉时序天然正确。仅可见页签下沉——隐藏页签（非激活 pane）set_bounds
+    // 也会触发（resize 跟随），下沉会让主窗口透明悬空。
+    let visible = state.hidden_at.is_none();
+    let child = state.webview.clone();
+    drop(reg);
+    // 挖除区登记（hitTest 按 bounds 判断指针穿透）
+    crate::commands::browser_probe::record_cutout(&tab_id, Some((x, y, width, height)));
+    let _ = crate::commands::browser_probe::sink_core(&app, &tab_id, child, Some(visible));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn browser_hide(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+    let child = {
+        let mut reg = registry().lock().unwrap();
+        if let Some(state) = reg.get_mut(&tab_id) {
+            // 休眠计时起点（BR-12）：只在从可见转隐藏时置位，重复 hide 不重置。
+            if state.hidden_at.is_none() {
+                state.hidden_at = Some(std::time::Instant::now());
+            }
+            state.webview.hide().map_err(|e| AppError::Validation {
+                context: "browser_hide".into(),
+                message: format!("隐藏失败：{e}"),
+            })?;
+        }
+        reg.get(&tab_id).map(|s| s.webview.clone())
+    };
+    // 下沉随页签隐藏关闭（Rust 侧恢复 NSWindow 不透明——切走浏览器页签时
+    // 只清前端 class 会留下永久透明窗口，真机取证）。
+    if let Some(child) = child {
+        let _ = crate::commands::browser_probe::sink_core(&app, &tab_id, child, Some(false));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn browser_show(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+    let suspended = {
+        let mut reg = registry().lock().unwrap();
+        let state = reg.get_mut(&tab_id);
+        let Some(state) = state else { return Ok(()) };
+        state.hidden_at = None;
+        if state.dormant {
+            // 休眠销毁（BR-12 阈值 B）：按休眠时的当前 URL 重建子 webview，
+            // 栈保留（重放到 cur）。必须先替换注册表句柄再操作 webview。
+            let url = state.nav.cur.clone();
+            let (x, y, width, height) = state.bounds;
+            drop(reg);
+            let target = validate_url(&url)?;
+            let window = app.get_window("main").ok_or_else(|| AppError::Validation {
+                context: "browser_show".into(),
+                message: "主窗口不存在".into(),
+            })?;
+            let builder = make_builder(&app, &tab_id, target);
+            let webview = window
+                .add_child(
+                    builder,
+                    tauri::LogicalPosition::new(x, y),
+                    tauri::LogicalSize::new(width.max(1.0), height.max(1.0)),
+                )
+                .map_err(|e| AppError::Validation {
+                    context: "browser_show".into(),
+                    message: format!("休眠重建失败：{e}"),
+                })?;
+            {
+                let mut reg = registry().lock().unwrap();
+                if let Some(state) = reg.get_mut(&tab_id) {
+                    state.webview = webview;
+                    state.dormant = false;
+                    state.suspended = false;
+                }
+            }
+            // 下沉由前端 showBrowser 按真实激活态驱动（browser_probe_sink），
+            // 此处不判断激活性——suppress/restore 也会 show 非激活页签。
+            return Ok(());
+        }
+        let was_suspended = state.suspended;
+        if was_suspended {
+            state.suspended = false;
+        }
+        was_suspended
+    };
+    // 还原动画（媒体保持暂停，交用户手动播放）。
+    if suspended {
+        let reg = registry().lock().unwrap();
+        if let Some(state) = reg.get(&tab_id) {
+            let _ = state.webview.eval(RESUME_JS);
+        }
+    }
+    let reg = registry().lock().unwrap();
+    if let Some(state) = reg.get(&tab_id) {
+        state.webview.show().map_err(|e| AppError::Validation {
+            context: "browser_show".into(),
+            message: format!("显示失败：{e}"),
+        })?;
+    }
+    // 下沉由前端 showBrowser 按真实激活态驱动（browser_probe_sink）：
+    // suppress/restore 会对非激活页签调 show，Rust 侧无差别下沉会留脏态。
+    Ok(())
+}
+
+/// 关闭页签时销毁子 webview。
+#[tauri::command]
+pub fn browser_close(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+    #[cfg(debug_assertions)]
+    eprintln!("[browser] close command tab={tab_id}");
+    if let Some(state) = registry().lock().unwrap().remove(&tab_id) {
+        // 下沉簿记清理 + 最后一个沉态页签时恢复窗口不透明。**不重挂载**
+        // 子 webview——close 前重挂回顶层会产生一帧可见闪动（晨测：窗口
+        // 抖动）；销毁由 wry Drop 自行 removeFromSuperview。
+        let _ = crate::commands::browser_probe::sink_teardown(&app, &tab_id);
+        // 先卸载页面停掉媒体：wry Drop 对 WKWebView 故意 retain 不释放，
+        // 直接 close 页面仍存活继续出声（晨测：关视频页声音不消失）。
+        let _ = crate::commands::browser_probe::stop_page_media(&state.webview);
+        state.webview.close().map_err(|e| AppError::Validation {
+            context: "browser_close".into(),
+            message: format!("关闭失败：{e}"),
+        })?;
+    }
+    Ok(())
+}
+
+/// 清空应用内所有子 webview 的浏览数据（cookie/localStorage/缓存）。
+/// 诊断用途（bilibili 服务端按 buvid 指纹标记客户端、跨会话反复拦截，
+/// 2026-12-12）：清掉坏 UA 时期种下的指纹 cookie 验证假设。未接入任何
+/// 常规 UI 入口；前端仅 dev 构建经地址栏魔法词触发。
+#[tauri::command]
+pub fn browser_clear_site_data(app: AppHandle) -> Result<(), AppError> {
+    // 诊断入口连带清访问历史：语义为「回到干净状态」。
+    browser_history::clear(&app);
+    let reg = registry().lock().unwrap();
+    for (tab_id, state) in reg.iter() {
+        state
+            .webview
+            .clear_all_browsing_data()
+            .map_err(|e| AppError::Validation {
+                context: "browser_clear_site_data".into(),
+                message: format!("清除页签 {tab_id} 浏览数据失败：{e}"),
+            })?;
+    }
+    Ok(())
+}
+
+/// 在系统默认浏览器/关联应用打开 URL。外部 scheme 路由（BR-11）共用：
+/// 只拒绝 file/javascript/data（防 web→本地与脚本注入），mailto:/tel: 等
+/// 交系统按注册关联处理。
+fn validate_external_url(raw: &str) -> Result<url::Url, AppError> {
+    let parsed = url::Url::parse(raw).map_err(|e| AppError::Validation {
+        context: "browser_open_external".into(),
+        message: format!("无法解析网址：{e}"),
+    })?;
+    let scheme = parsed.scheme();
+    if matches!(scheme, "file" | "javascript" | "data") {
+        return Err(AppError::Validation {
+            context: "browser_open_external".into(),
+            message: format!("不支持的协议：{scheme}"),
+        });
+    }
+    Ok(parsed)
+}
+
+/// 休眠调度器（BR-12）：每分钟扫一遍注册表，对隐藏超阈值的页签执行
+/// 暂停注入（阈值 A）或销毁（阈值 B）。webview 操作须在主线程，经
+/// run_on_main_thread 派发；阈值每轮从配置文件读取（改配置热生效）。
+pub fn spawn_sleep_scheduler(app: AppHandle) {
+    let base = crate::config::config_base(&app);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        let sweep_app = app.clone();
+        let cb_app = sweep_app.clone();
+        let base = base.clone();
+        let dispatch = sweep_app.run_on_main_thread(move || sleep_sweep(&cb_app, &base));
+        if dispatch.is_err() {
+            return; // 应用退出
+        }
+    });
+}
+
+/// 单轮休眠扫描（主线程执行）。
+fn sleep_sweep(app: &AppHandle, base: &Path) {
+    let _ = app;
+    let thresholds = crate::config::load_config_at(base)
+        .ok()
+        .and_then(|c| c.browser_sleep);
+    let suspend_mins = thresholds
+        .as_ref()
+        .and_then(|s| s.suspend_after_minutes)
+        .unwrap_or(DEFAULT_SUSPEND_MINS);
+    let destroy_hours = thresholds
+        .as_ref()
+        .and_then(|s| s.destroy_after_hours)
+        .unwrap_or(DEFAULT_DESTROY_HOURS);
+
+    let mut to_suspend: Vec<String> = Vec::new();
+    let mut to_destroy: Vec<String> = Vec::new();
+    {
+        let reg = registry().lock().unwrap();
+        for (tab_id, state) in reg.iter() {
+            let Some(hidden_at) = state.hidden_at else {
+                continue;
+            };
+            let hidden_secs = hidden_at.elapsed().as_secs();
+            // 首页尚未加载完成（cur 为空）的页签销毁后将无法重建，降级为仅暂停。
+            let cur_empty = state.nav.cur.is_empty();
+            match sleep_action(
+                hidden_secs,
+                suspend_mins,
+                destroy_hours,
+                state.suspended,
+                state.dormant,
+            ) {
+                SleepAction::Destroy if !cur_empty => to_destroy.push(tab_id.clone()),
+                SleepAction::Suspend | SleepAction::Destroy => to_suspend.push(tab_id.clone()),
+                SleepAction::None => {}
+            }
+        }
+    }
+    for tab_id in to_suspend {
+        let mut reg = registry().lock().unwrap();
+        if let Some(state) = reg.get_mut(&tab_id) {
+            if state.webview.eval(SUSPEND_JS).is_ok() {
+                state.suspended = true;
+                eprintln!("[browser] sleep-suspend tab={tab_id}");
+            }
+        }
+    }
+    for tab_id in to_destroy {
+        let mut reg = registry().lock().unwrap();
+        if let Some(state) = reg.get_mut(&tab_id) {
+            #[cfg(debug_assertions)]
+            eprintln!("[browser] sleep-destroy tab={tab_id}");
+            if let Err(e) = state.webview.close() {
+                warn!(error = %e, tab = %tab_id, "休眠销毁失败，下轮重试");
+                continue;
+            }
+            state.dormant = true;
+            state.suspended = false;
+            eprintln!("[browser] dormant tab={tab_id}");
+        }
+    }
+}
+
+/// 定位并显示全局历史原生小窗（BR-8）：主窗口内容区中央。已显示则仅聚焦。
+#[tauri::command]
+pub fn browser_show_history_window(app: tauri::AppHandle) -> Result<(), AppError> {
+    show_history_window(&app)
+}
+
+fn show_history_window(app: &AppHandle) -> Result<(), AppError> {
+    use tauri::Manager;
+    let main = app.get_window("main").ok_or_else(|| AppError::Validation {
+        context: "browser_show_history_window".into(),
+        message: "主窗口不存在".into(),
+    })?;
+    let history = app
+        .get_webview_window("browser-history")
+        .ok_or_else(|| AppError::Validation {
+            context: "browser_show_history_window".into(),
+            message: "历史窗口不存在".into(),
+        })?;
+    // 主窗口居中定位（物理像素直算；历史窗尺寸用逻辑默认 × 主窗 scale 近似）。
+    let main_pos = main
+        .outer_position()
+        .unwrap_or(tauri::PhysicalPosition::new(0, 0));
+    let main_size = main
+        .outer_size()
+        .unwrap_or(tauri::PhysicalSize::new(1200, 800));
+    let scale = main.scale_factor().unwrap_or(1.0);
+    let hist_size = history.inner_size().unwrap_or(tauri::PhysicalSize::new(
+        (400.0 * scale) as u32,
+        (460.0 * scale) as u32,
+    ));
+    let x = main_pos.x + ((main_size.width as i32) - hist_size.width as i32) / 2;
+    let y = main_pos.y + ((main_size.height as i32) - hist_size.height as i32) / 3;
+    let _ = history.set_position(tauri::PhysicalPosition::new(
+        x.max(main_pos.x + 16),
+        y.max(main_pos.y + 16),
+    ));
+    let _ = history.show();
+    let _ = history.set_focus();
+    Ok(())
+}
+
+/// 在系统默认浏览器打开 URL（不经过 PathBuf，跨平台可靠）。
+#[tauri::command]
+pub async fn browser_open_external(url: String) -> Result<(), AppError> {
+    let target = validate_external_url(&url)?;
+    #[cfg(target_os = "macos")]
+    let result = tokio::process::Command::new("open")
+        .arg(target.as_str())
+        .status()
+        .await;
+    #[cfg(target_os = "windows")]
+    let result = {
+        use std::process::Stdio;
+        tokio::process::Command::new("cmd")
+            .args(["/C", "start", "", target.as_str()])
+            .stdin(Stdio::null())
+            .status()
+            .await
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = tokio::process::Command::new("xdg-open")
+        .arg(target.as_str())
+        .status()
+        .await;
+
+    match result {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(AppError::Validation {
+            context: "browser_open_external".into(),
+            message: format!("系统浏览器打开失败：{status}"),
+        }),
+        Err(e) => Err(AppError::Validation {
+            context: "browser_open_external".into(),
+            message: format!("系统浏览器打开失败：{e}"),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_http_https() {
+        assert!(validate_url("https://example.com").is_ok());
+        assert!(validate_url("http://example.com:8080/path?q=1").is_ok());
+    }
+
+    #[test]
+    fn rejects_non_http_schemes() {
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x"] {
+            assert!(validate_url(bad).is_err(), "{bad} should be rejected");
+        }
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert!(validate_url("not a url").is_err());
+    }
+
+    // ── 休眠判定（BR-12）──────────────────────────────────────
+
+    #[test]
+    fn sleep_action_visible_or_dormant_is_none() {
+        assert_eq!(sleep_action(0, 30, 24, false, false), SleepAction::None);
+        assert_eq!(sleep_action(1, 30, 24, false, false), SleepAction::None);
+        assert_eq!(sleep_action(99_999, 30, 24, false, true), SleepAction::None);
+    }
+
+    #[test]
+    fn sleep_action_thresholds() {
+        // 未超阈值（恰在阈值上仍算触发，>= 语义）
+        assert_eq!(sleep_action(1_799, 30, 24, false, false), SleepAction::None);
+        assert_eq!(sleep_action(1_800, 30, 24, false, false), SleepAction::Suspend);
+        // 超阈值 A（30 分）未超 B：Suspend；已 suspended 则不重复
+        assert_eq!(sleep_action(1_801, 30, 24, false, false), SleepAction::Suspend);
+        assert_eq!(sleep_action(1_801, 30, 24, true, false), SleepAction::None);
+        // 超阈值 B（24 时）：Destroy，suspended 与否无关
+        assert_eq!(sleep_action(86_400, 30, 24, false, false), SleepAction::Destroy);
+        assert_eq!(sleep_action(86_401, 30, 24, true, false), SleepAction::Destroy);
+    }
+
+    #[test]
+    fn sleep_action_destroy_wins_over_suspend() {
+        // 同时超 A 与 B：Destroy 优先
+        assert_eq!(sleep_action(90_000, 30, 24, false, false), SleepAction::Destroy);
+    }
+
+    // ── 注入桥（design D1）───────────────────────────────────────
+
+    fn bridge_url(t: &str, p_json: &str) -> url::Url {
+        url::Url::parse(&format!(
+            "biaoyue-bridge://msg?t={}&p={}",
+            urlencode_component(t),
+            urlencode_component(p_json)
+        ))
+        .unwrap()
+    }
+
+    /// 与 JS encodeURIComponent 对齐的最小编码（测试用，覆盖 JSON 常见字符）。
+    fn urlencode_component(s: &str) -> String {
+        let mut out = String::new();
+        for b in s.as_bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    out.push(*b as char)
+                }
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn bridge_decode_valid_message() {
+        let msg = decode_bridge_payload(&bridge_url(
+            "find",
+            r#"{"action":"goto","index":3}"#,
+        ))
+        .expect("valid bridge message should decode");
+        assert_eq!(msg.kind, "find");
+        assert_eq!(msg.payload["action"], "goto");
+        assert_eq!(msg.payload["index"], 3);
+    }
+
+    #[test]
+    fn bridge_decode_rejects_wrong_scheme_or_host() {
+        // 非白名单 scheme/host 返回 None：on_navigation 分支不命中，
+        // 业务导航（http/https 等）不被桥拦截误伤。
+        assert!(decode_bridge_payload(&url::Url::parse("https://example.com/x").unwrap()).is_none());
+        assert!(
+            decode_bridge_payload(&url::Url::parse("biaoyue-bridge://evil?t=a&p=b").unwrap())
+                .is_none()
+        );
+        assert!(decode_bridge_payload(&url::Url::parse("other-scheme://msg?t=a&p=b").unwrap()).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_rejects_missing_or_empty_type() {
+        let no_t = url::Url::parse("biaoyue-bridge://msg?p=%7B%7D").unwrap();
+        assert!(decode_bridge_payload(&no_t).is_none());
+        let empty_t = url::Url::parse("biaoyue-bridge://msg?t=&p=%7B%7D").unwrap();
+        assert!(decode_bridge_payload(&empty_t).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_rejects_missing_payload() {
+        let no_p = url::Url::parse("biaoyue-bridge://msg?t=find").unwrap();
+        assert!(decode_bridge_payload(&no_p).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_rejects_invalid_json() {
+        let bad = bridge_url("find", "{not-json");
+        assert!(decode_bridge_payload(&bad).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_rejects_oversized_payload() {
+        let big = "x".repeat(BRIDGE_PAYLOAD_MAX + 1);
+        let url = url::Url::parse(&format!(
+            "biaoyue-bridge://msg?t=find&p={}",
+            urlencode_component(&format!(r#""{big}""#))
+        ))
+        .unwrap();
+        assert!(decode_bridge_payload(&url).is_none());
+    }
+
+    #[test]
+    fn bridge_decode_accepts_null_payload_and_unicode() {
+        let msg = decode_bridge_payload(&bridge_url("context", "null"))
+            .expect("null payload is a valid JSON value");
+        assert_eq!(msg.kind, "context");
+        assert_eq!(msg.payload, serde_json::Value::Null);
+        let uni = decode_bridge_payload(&bridge_url("context", r#"{"text":"中文选区"}"#))
+            .expect("unicode payload should survive percent round-trip");
+        assert_eq!(uni.payload["text"], "中文选区");
+    }
+
+    #[test]
+    fn find_eval_builds_valid_script() {
+        let js = build_find_eval("find", Some("例")).unwrap();
+        assert!(js.contains("__biaoyueFind.run('find'"));
+        assert!(js.contains("例"));
+        // 查询词含引号/反斜杠经 JSON 编码不破坏脚本
+        let tricky = build_find_eval("find", Some(r#"a"b\c'"#)).unwrap();
+        assert!(tricky.contains(r#"a\"b\\c'"#));
+    }
+
+    #[test]
+    fn find_eval_goto_and_clear() {
+        assert!(build_find_eval("goto", Some("3"))
+            .unwrap()
+            .contains("__biaoyueFind.run('goto',3)"));
+        // 0 与非数字序号拒绝（goto 为 1 起始）
+        assert!(build_find_eval("goto", Some("0")).is_none());
+        assert!(build_find_eval("goto", Some("abc")).is_none());
+        assert!(build_find_eval("clear", None)
+            .unwrap()
+            .contains("__biaoyueFind.run('clear')"));
+    }
+
+    #[test]
+    fn find_eval_rejects_unknown_action() {
+        assert!(build_find_eval("hack", None).is_none());
+        assert!(build_find_eval("", None).is_none());
+    }
+
+    // ── 链接路由策略（BR-16）─────────────────────────────────────
+
+    #[test]
+    fn linkroute_dedupe_window_and_key() {
+        // 键剥 query/fragment：统计参数变体同键去重
+        assert_eq!(linkroute_key("https://a.com/x?from=ad&vd=1"), "https://a.com/x");
+        assert_eq!(linkroute_key("https://a.com/x#frag"), "https://a.com/x");
+        let prev = ("https://a.com/x".to_string(), 1000u64);
+        // 1.5s 窗口内同键去重；窗口外、不同键、无前值均放行
+        assert!(!linkroute_should_emit(Some(&prev), "https://a.com/x?vd=2", 2000));
+        assert!(linkroute_should_emit(Some(&prev), "https://a.com/x?vd=2", 2600));
+        assert!(linkroute_should_emit(Some(&prev), "https://b.com/x", 1200));
+        assert!(linkroute_should_emit(None, "https://a.com/x", 1000));
+    }
+
+    #[test]
+    fn policy_defaults_to_new_tab() {
+        assert!(policy_wants_new_tab(None));
+        assert!(policy_wants_new_tab(Some("new-tab")));
+        // 非法值（validate 拒写；手改文件场景）运行时回落默认。
+        assert!(policy_wants_new_tab(Some("bogus")));
+        assert!(!policy_wants_new_tab(Some("current-tab")));
+    }
+
+    #[test]
+    fn linkroute_url_extract_and_reject() {
+        let p = serde_json::json!({ "url": "https://example.com/x" });
+        assert_eq!(linkroute_url(&p).as_deref(), Some("https://example.com/x"));
+        assert!(linkroute_url(&serde_json::json!({ "url": "" })).is_none());
+        assert!(linkroute_url(&serde_json::json!({ "other": 1 })).is_none());
+        assert!(linkroute_url(&serde_json::json!(null)).is_none());
+    }
+
+    // ── favicon（BR-18）──────────────────────────────────────────
+
+    #[test]
+    fn favicon_host_normalizes_lowercase() {
+        assert_eq!(
+            favicon_host("https://Example.COM/a").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(favicon_host("http://LOCALHOST:3000").as_deref(), Some("localhost"));
+        assert!(favicon_host("bilibili").is_none());
+        assert!(favicon_host("").is_none());
+    }
+
+    #[test]
+    fn favicon_cache_key_whitelists_filename() {
+        assert_eq!(favicon_cache_key("example.com"), "example.com");
+        assert_eq!(favicon_cache_key("a_b-c.d"), "a_b-c.d");
+        assert_eq!(favicon_cache_key("中文.com"), "__.com");
+        assert_eq!(favicon_cache_key("x/y\\z"), "x_y_z");
+    }
+
+    #[test]
+    fn favicon_mime_sniffing() {
+        assert_eq!(
+            sniff_image_mime(&[0x00, 0x00, 0x01, 0x00, 0x01]),
+            Some("image/x-icon")
+        );
+        assert_eq!(
+            sniff_image_mime(&[0x89, b'P', b'N', b'G', 0x0D]),
+            Some("image/png")
+        );
+        assert_eq!(sniff_image_mime(b"GIF89a"), Some("image/gif"));
+        assert_eq!(sniff_image_mime(b"<html>"), None);
+        assert_eq!(sniff_image_mime(&[]), None);
+    }
+
+    #[test]
+    fn favicon_data_url_caps_and_encodes() {
+        let png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A];
+        let url = bytes_to_data_url(&png).expect("small png encodes");
+        assert!(url.starts_with("data:image/png;base64,"));
+        let big = vec![0x89u8; FAVICON_MAX_BYTES + 1];
+        assert!(bytes_to_data_url(&big).is_none());
+        assert!(bytes_to_data_url(b"<html>not an image</html>").is_none());
+        assert!(bytes_to_data_url(&[]).is_none());
+    }
+
+    #[test]
+    fn external_url_allows_mailto_and_rejects_dangerous() {
+        assert!(validate_external_url("mailto:a@b.com").is_ok());
+        assert!(validate_external_url("tel:+8612345678901").is_ok());
+        assert!(validate_external_url("https://example.com").is_ok());
+        assert!(validate_external_url("file:///etc/passwd").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("data:text/html,x").is_err());
+    }
+
+    // ── BrowserNavState ──────────────────────────────────────────
+
+    fn nav_with(cur: &str, back: &[&str], forward: &[&str]) -> BrowserNavState {
+        BrowserNavState {
+            back: back.iter().map(|s| s.to_string()).collect(),
+            cur: cur.to_string(),
+            forward: forward.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn record_initial_lands_cur_only() {
+        let mut nav = BrowserNavState::default();
+        nav.record("https://a.com");
+        assert_eq!(nav.cur, "https://a.com");
+        assert!(!nav.can_go_back());
+        assert!(!nav.can_go_forward());
+    }
+
+    #[test]
+    fn record_same_url_is_refresh_not_push() {
+        let mut nav = nav_with("https://a.com", &[], &[]);
+        nav.record("https://a.com");
+        assert!(nav.back.is_empty());
+        assert!(!nav.can_go_back());
+    }
+
+    #[test]
+    fn record_new_page_truncates_forward() {
+        let mut nav = nav_with("https://a.com", &["https://root.com"], &["https://b.com"]);
+        nav.record("https://c.com");
+        assert_eq!(nav.cur, "https://c.com");
+        assert_eq!(nav.back, vec!["https://root.com", "https://a.com"]);
+        assert!(nav.forward.is_empty());
+        assert!(nav.can_go_back());
+        assert!(!nav.can_go_forward());
+    }
+
+    #[test]
+    fn back_forward_roundtrip() {
+        let mut nav = nav_with("https://c.com", &["https://a.com", "https://b.com"], &[]);
+        assert_eq!(nav.go_back().as_deref(), Some("https://b.com"));
+        assert_eq!(nav.cur, "https://b.com");
+        assert!(nav.can_go_forward());
+        assert_eq!(nav.go_back().as_deref(), Some("https://a.com"));
+        assert!(!nav.can_go_back());
+        assert_eq!(nav.go_forward().as_deref(), Some("https://b.com"));
+        assert_eq!(nav.go_forward().as_deref(), Some("https://c.com"));
+        assert!(!nav.can_go_forward());
+        assert!(nav.can_go_back());
+    }
+
+    #[test]
+    fn back_on_empty_returns_none() {
+        let mut nav = nav_with("https://a.com", &[], &[]);
+        assert_eq!(nav.go_back(), None);
+        assert_eq!(nav.go_forward(), None);
+        assert_eq!(nav.cur, "https://a.com");
+    }
+}
+

@@ -1512,7 +1512,10 @@ pub fn materialize(spec: &SurfaceSpec, base: &Path) -> Vec<Value> {
 }
 
 /// 默认层版本：内嵌默认有实质变更时 +1；启动迁移据此把过期物化文件重建。
-const DEFAULTS_LAYER_VERSION: u32 = 4;
+// v5: keybindings 默认面新增 file-new-browser-tab（⌘⌥T，browser-in-tab）。
+// v6: keybindings 默认面新增 global-browser-history（⌘Y，browser-history-session
+//     BR-8 全局历史对话框）。
+const DEFAULTS_LAYER_VERSION: u32 = 6;
 const DEFAULTS_VERSION_MARKER: &str = ".defaults-version";
 
 fn defaults_layer_marker(base: &Path) -> PathBuf {
@@ -1548,13 +1551,10 @@ fn snapshot_default_file(base: &Path, spec: &SurfaceSpec) -> std::io::Result<()>
 /// 只刷新真正过期的面。返回刷新的面数。
 pub fn refresh_stale_defaults(base: &Path) -> usize {
     let marker = defaults_layer_marker(base);
-    let stored = std::fs::read_to_string(&marker)
-        .ok()
-        .and_then(|raw| raw.trim().parse::<u32>().ok())
-        .unwrap_or(0);
-    if stored >= DEFAULTS_LAYER_VERSION {
-        return 0;
-    }
+    // 不做 marker 短路：marker 只进不退，跨 worktree/多版本进程共享同一
+    // 配置目录时（主仓旧默认覆盖物化面、marker 已到位），短路会让过期
+    // 物化面永不自愈（真机取证 #2492：⌘Y 条目丢失）。改为每次启动按内容
+    // 比对，不一致即快照+重建（幂等，代价 = 读几个 JSON）。
     let mut refreshed = 0usize;
     for spec in SURFACES {
         let path = surface_file_path(base, spec);
@@ -3483,23 +3483,47 @@ mod tests {
     }
 
     #[test]
-    fn 默认层迁移_同版本内已存在文件保持磁盘内容() {
+    fn 默认层迁移_同版本内内容一致时保持磁盘内容() {
         let dir = temp_base("defaults_keep");
         let base = dir.path();
         let items = materialize(toolbar_spec(), base);
         let path = surface_file_path(base, toolbar_spec());
-        std::fs::write(&path, r#"{"id":"html-toolbar","items":[]}"#).unwrap();
-        // 版本标记置为当前 → 迁移不运行，尊重磁盘
+        // 版本标记置为当前且内容与内嵌一致 → 幂等不动。
         std::fs::write(
             defaults_layer_marker(base),
             DEFAULTS_LAYER_VERSION.to_string(),
         )
         .unwrap();
         assert_eq!(refresh_stale_defaults(base), 0);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let on_disk = parsed.get("items").and_then(|v| v.as_array()).unwrap();
         assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            r#"{"id":"html-toolbar","items":[]}"#
+            serde_json::to_value(on_disk).unwrap(),
+            serde_json::to_value(&items).unwrap()
         );
+        assert_eq!(items.len(), embedded_defaults_json(toolbar_spec()).len());
+    }
+
+    #[test]
+    fn 默认层迁移_同版本内容过期自愈重建_跨进程旧默认覆盖场景() {
+        // #2492：跨 worktree 多版本进程共享配置目录——主仓旧内嵌覆盖物化面
+        // 而 marker 已到位，旧短路逻辑让过期面永不自愈（⌘Y 条目丢失取证）。
+        let dir = temp_base("defaults_selfheal");
+        let base = dir.path();
+        materialize(toolbar_spec(), base);
+        let path = surface_file_path(base, toolbar_spec());
+        std::fs::write(&path, r#"{"id":"html-toolbar","items":[]}"#).unwrap();
+        std::fs::write(
+            defaults_layer_marker(base),
+            DEFAULTS_LAYER_VERSION.to_string(),
+        )
+        .unwrap();
+        // marker 已到位但内容与内嵌不一致 → 仍须自愈重建。
+        assert_eq!(refresh_stale_defaults(base), 1);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let items = parsed.get("items").and_then(|v| v.as_array()).unwrap();
         assert_eq!(items.len(), embedded_defaults_json(toolbar_spec()).len());
     }
 
@@ -6145,7 +6169,7 @@ mod tests {
     #[test]
     fn keybindings_内嵌默认_条数与SHORTCUTS一致且全部可解析() {
         let items = embedded_defaults_json(keybindings_spec());
-        assert_eq!(items.len(), 64, "默认键位与 SHORTCUTS 逐条一致");
+        assert_eq!(items.len(), 66, "默认键位与 SHORTCUTS 逐条一致");
         for entry in &items {
             assert!(
                 validate_keybinding_item(entry).is_some(),
@@ -6255,7 +6279,7 @@ mod tests {
             r#"{"items":[{"id":"global-quick-open","label":"测试打开"}]}"#,
         );
         let loaded = load_surface(keybindings_spec(), base);
-        assert_eq!(loaded.items.len(), 64, "未列出的默认项必须保留");
+        assert_eq!(loaded.items.len(), 66, "未列出的默认项必须保留");
         let find = |id: &str| {
             loaded
                 .items
@@ -6293,7 +6317,7 @@ mod tests {
         materialize(keybindings_spec(), base);
         write_keybindings_user(base, r#"{"items":[{"id":"nope","label":"未知"}]}"#);
         let loaded = load_surface(keybindings_spec(), base);
-        assert_eq!(loaded.items.len(), 64);
+        assert_eq!(loaded.items.len(), 66);
         assert!(
             loaded
                 .warnings

@@ -63,7 +63,8 @@ describe("QuickOpen —— 三类结果与过滤", () => {
     expect(screen.getByText("页签")).toBeInTheDocument();
     expect(screen.getByText("最近文件")).toBeInTheDocument();
     expect(screen.getByText("命令")).toBeInTheDocument();
-    expect(screen.getAllByTestId("quick-open-row")).toHaveLength(5);
+    // BR-19/22：新增「清空浏览器站点数据」「浏览器设置」命令，5 命令 + 4 其他 = 9 行
+    expect(screen.getAllByTestId("quick-open-row")).toHaveLength(9);
   });
 
   it("输入跨三类联合过滤：只保留命中项", () => {
@@ -115,8 +116,8 @@ describe("QuickOpen —— 三类结果与过滤", () => {
     });
     setup();
     const items = screen.getAllByTestId("quick-open-row");
-    // 2 个页签 + 1 个未打开的最近文件 + 2 个命令
-    expect(items).toHaveLength(5);
+    // 2 个页签 + 1 个未打开的最近文件 + 5 个命令（含新建浏览器页签/全局历史）
+    expect(items).toHaveLength(9);
     expect(
       items.filter((el) => el.getAttribute("data-quick-kind") === "recent"),
     ).toHaveLength(1);
@@ -158,7 +159,8 @@ describe("QuickOpen —— 键盘与执行", () => {
 
   it("点击命令项触发对应动作", () => {
     const props = setup("设置");
-    fireEvent.click(screen.getByTestId("quick-open-row"));
+    // 「设置」与「浏览器设置」都命中——取第一项（系统设置）
+    fireEvent.click(screen.getAllByTestId("quick-open-row")[0]);
     expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });

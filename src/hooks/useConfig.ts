@@ -8,6 +8,7 @@ import {
   useDocPropertyPanelStore,
 } from "../stores/docPropertyPanel";
 import { isTauriEnv } from "../utils/tauri";
+import { isWebUrlPath } from "../lib/browserHost";
 import { widthProbe } from "../utils/widthProbe";
 import { log } from "../utils/log";
 import type {
@@ -113,6 +114,7 @@ interface RustAppConfig {
   railPinHidden?: boolean | null;
   searchHoverPreview?: boolean | null;
   docPropertyVariant?: string | null;
+  browserHome?: string | null;
   propertyBar?: {
     displayStyle?: string | null;
     displayDefault?: {
@@ -527,7 +529,7 @@ async function restorePaneLayout(
   const paths = new Set<string>();
   const collect = (node: SerializedNode) => {
     if (node.type === "leaf") {
-      for (const p of node.tabs) paths.add(p);
+      for (const p of node.tabs) paths.add(typeof p === "string" ? p : p.path);
       if (node.activePath) paths.add(node.activePath);
     } else {
       collect(node.children[0]);
@@ -541,6 +543,18 @@ async function restorePaneLayout(
   const skeletonPaths: string[] = [];
   for (const path of paths) {
     if (Object.values(store.tabs).some((t) => t.path === path)) continue;
+    if (isWebUrlPath(path)) {
+      // 浏览器页签骨架（BR-10）：按 URL 重建，不走文件读取回填；
+      // 加载失败由子 webview 显示站点错误页，页签保留不静默移除。
+      // 标题回填：paneLayout 持久化的网页标题（无则退 URL 域名）。
+      store.newBrowserTab(path, parsed.titles?.[path]);
+      continue;
+    }
+    if (path === "") {
+      // BR-21 初始页页签：空 path 序列化还原为初始页（不载地址）。
+      store.newBrowserTab();
+      continue;
+    }
     store.openFileSkeleton(path);
     skeletonPaths.push(path);
   }
@@ -796,6 +810,7 @@ export function applyRustConfig(raw: RustAppConfig): void {
     lampPetMotionEnabled: raw.lampPetMotionEnabled ?? null,
     lampPetSoundEnabled: raw.lampPetSoundEnabled ?? null,
     lampPetSkinId: raw.lampPetSkinId ?? null,
+    browserHome: raw.browserHome ?? null,
     aiConfirmDensity:
       (raw.aiConfirmDensity as AppConfig["aiConfirmDensity"]) ??
       "session-silent",

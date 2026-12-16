@@ -1,0 +1,80 @@
+{
+  "change": "browser-batch6-polish",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "BR-18 站点图标",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "页签显示站点图标",
+          "kind": "state-machine",
+          "assert": "mock browser_favicon 返回 dataUrl 后页签条该页签图标切换到 img 元素（dataUrl 缺失时恢复 globe）",
+          "source": "决策#D1（三处消费）"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "历史对话框消费",
+          "kind": "state-machine",
+          "assert": "图标可用时历史条目图标切换到 img 元素（缺失时恢复 globe）",
+          "source": "决策#D1（三处消费）"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "地址栏建议行消费",
+          "kind": "state-machine",
+          "assert": "建议行图标切换到 favicon img；无 dataUrl 时恢复 globe",
+          "source": "决策#D1（三处消费）"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "失败回落与会话缓存",
+          "kind": "exact",
+          "assert": "命令返回 null 后同类请求调用数 = 0（会话内缓存失败态），页面恢复 globe",
+          "source": "决策#D1（失败态缓存）"
+        },
+        {
+          "id": "A-1.5",
+          "claim": "缓存命中不联网",
+          "kind": "exact",
+          "assert": "缓存文件存在时命令直接返回（HTTP 请求数 = 0，用例断言）",
+          "source": "决策#D1（写前查缓存）"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "BR-19 清站点数据入口",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "两步确认执行",
+          "kind": "state-machine",
+          "assert": "选中命令按 Enter 后切换到确认提示行；再按 Enter 后 clear 调用数变为 1 且 QuickOpen 恢复关闭态",
+          "source": "决策#D2（QuickOpen 内两步）"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "取消零动作",
+          "kind": "state-machine",
+          "assert": "确认态按 Esc 后确认提示消失且 clear 调用数 = 0",
+          "source": "决策#D2（状态机）"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "页签重建",
+          "kind": "exact",
+          "assert": "执行后已创建 browser 页签切换到销毁态（收 browser_close 调用），切回时按原 URL 恢复重建",
+          "source": "一手观察：dev 魔法词同款链路（BrowserView.tsx）"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "结果提示",
+          "kind": "exact",
+          "assert": "执行后出现 \"清空\" 结果提示文案",
+          "source": "决策#D2（notifyApp）"
+        }
+      ]
+    }
+  ]
+}

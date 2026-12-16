@@ -158,6 +158,18 @@ function generateId(): string {
   return `tab-${nextId++}`;
 }
 
+/** 浏览器页签默认起始页（Rust 侧同协议白名单）。 */
+export const DEFAULT_BROWSER_URL = "https://www.bing.com";
+
+/** 浏览器页签初始标题：URL 域名（解析失败退回「浏览器」）。 */
+function browserTabTitle(url: string): string {
+  try {
+    return new URL(url).hostname || "浏览器";
+  } catch {
+    return "浏览器";
+  }
+}
+
 /**
  * 新 leaf id。统一走 paneTree 的全局唯一生成器：模块级计数器重启后会与
  * 持久化布局里的 `pane-N` 撞车，造成 `findLeaf` / `data-pane-id` / React key
@@ -296,6 +308,11 @@ export function isReadonlyPreviewKind(kind: FileKind): boolean {
   );
 }
 
+/** 浏览器页签不落盘、不做内容同步；所有 save/flush 入口据此跳过。 */
+export function isBrowserKind(kind: FileKind): boolean {
+  return kind === "browser";
+}
+
 function extractFileName(path: string): string {
   const parts = path.split("/");
   return parts[parts.length - 1] || path;
@@ -400,6 +417,11 @@ interface AppStore {
     content: string,
     frontmatterTitle?: string,
   ) => void;
+  /** 在当前窗格新建浏览器页签；url 省略时用默认起始页；title 有值时
+   * 覆盖域名初始标题（重启恢复回填，BR-10）。 */
+  newBrowserTab: (url?: string, title?: string) => string;
+  /** 回灌 browser://state 事件，更新浏览器页签运行态。 */
+  updateBrowserState: (tabId: string, patch: Partial<import("../types").TabBrowserState>) => void;
   switchTab: (id: string) => void;
   closeTab: (id: string) => void;
   /**
@@ -1093,6 +1115,83 @@ export const useStore = create<AppStore>((set, get) => ({
       );
   },
 
+  newBrowserTab: (url?: string, title?: string) => {
+    const state = get();
+    const id = generateId();
+    // BR-21 初始页（browser-batch7）：调用方未指定 URL 时读 browserHome——
+    // 有配置直达主页，无配置建 path 为空的初始页页签（不创建子 webview，
+    // BrowserView 渲染 BrowserStartPage，首次导航时才 ensure）。
+    const home = useEditorStore.getState().config.browserHome?.trim() ?? "";
+    const target = url ?? (home !== "" ? home : "");
+    // 初始标题：恢复回填的历史标题 > URL 域名（重启恢复的非激活页签在
+    // 子 webview 加载出 title 事件前不再显示笼统的「浏览器」）；初始页为
+    // 「新标签页」。
+    const initialTitle = title?.trim()
+      ? title.trim()
+      : target !== ""
+        ? browserTabTitle(target)
+        : "新标签页";
+    const tab: Tab = {
+      id,
+      title: initialTitle,
+      path: target,
+      fileKind: "browser",
+      content: "",
+      dirty: false,
+      editorMode: "preview",
+      scrollPos: 0,
+      contentHeight: 0,
+      contentRevision: 0,
+      lastWriter: "external",
+      browserState: {
+        url: target,
+        title: initialTitle,
+        loading: target !== "",
+        canGoBack: false,
+        canGoForward: false,
+      },
+    };
+    const hostLeaf = tabsHostLeaf(
+      state.paneRoot,
+      state.focusedPaneId,
+      state.lastTabsPaneId,
+    );
+    let paneRoot = state.paneRoot;
+    if (hostLeaf) {
+      paneRoot = addTab(paneRoot, hostLeaf.id, id);
+    }
+    set({
+      tabs: { ...state.tabs, [id]: tab },
+      activeTabId: id,
+      focusedPaneId: hostLeaf?.id ?? state.focusedPaneId,
+      paneRoot,
+      scene: "workspace",
+    });
+    return id;
+  },
+
+  updateBrowserState: (tabId, patch) => {
+    const state = get();
+    const tab = state.tabs[tabId];
+    if (!tab || tab.fileKind !== "browser") return;
+    const next: Tab = {
+      ...tab,
+      // path 跟随当前 URL（BR-10 会话恢复）：paneLayout 序列化按 path 存，
+      // 不跟随则重启只能还原初始 URL 而非最后访问页。
+      ...(patch.url ? { path: patch.url } : {}),
+      browserState: { ...(tab.browserState ?? {
+        url: tab.path ?? DEFAULT_BROWSER_URL,
+        title: tab.title,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+      }), ...patch },
+    };
+    // 标题跟随页面。
+    if (patch.title) next.title = patch.title;
+    set({ tabs: { ...state.tabs, [tabId]: next } });
+  },
+
   toggleLeftSidebar: () =>
     set((s) => ({ sidebarLeftVisible: !s.sidebarLeftVisible })),
 
@@ -1462,7 +1561,15 @@ export const useStore = create<AppStore>((set, get) => ({
     const { paneRoot, focusedPaneId, tabs } = get();
     const pathOf = (tabId: string | null) =>
       tabId && tabs[tabId]?.path ? tabs[tabId].path : null;
-    return JSON.stringify(serializeLayout(paneRoot, focusedPaneId, pathOf));
+    // 浏览器页签标题随 paneLayout 持久化（BR-10）：重启恢复的非激活页签
+    // 直接显示原网页标题，不再退化为域名。
+    const titleOf = (tabId: string | null) => {
+      const t = tabId ? tabs[tabId] : null;
+      return t?.fileKind === "browser" && t.title ? t.title : null;
+    };
+    return JSON.stringify(
+      serializeLayout(paneRoot, focusedPaneId, pathOf, titleOf),
+    );
   },
 
   // ── 拖拽换位 actions（layout-portal 5.1）──

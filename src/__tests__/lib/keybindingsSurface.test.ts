@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { FALLBACK_SHORTCUTS, SHORTCUTS } from "../../lib/shortcuts";
 import { toKeybindingSpec } from "../../lib/dataSurfaces/loader";
 import {
+  chordFromEvent,
   chordsOf,
   conflictKey,
   usesThreeModifiers,
@@ -135,5 +136,59 @@ describe("keybindings 面数据契约", () => {
     expect(locals.length).toBeGreaterThanOrEqual(3);
     const contexts = new Set(locals.map((item) => item.context));
     expect(contexts.size).toBe(locals.length);
+  });
+});
+
+describe("chordFromEvent 的 ⌥ 兜底（真机 ⌘⌥T 回归）", () => {
+  it("Option 替换字符走 code 兜底：⌘⌥T（key=†）→ ⌘⌥T", () => {
+    expect(
+      chordFromEvent({
+        key: "†",
+        code: "KeyT",
+        metaKey: true,
+        altKey: true,
+        ctrlKey: false,
+        shiftKey: false,
+      }),
+    ).toBe("⌘⌥T");
+  });
+
+  it("非替换事件不受影响：⌘⌥T（key=t）→ ⌘⌥T", () => {
+    expect(
+      chordFromEvent({
+        key: "t",
+        code: "KeyT",
+        metaKey: true,
+        altKey: true,
+        ctrlKey: false,
+        shiftKey: false,
+      }),
+    ).toBe("⌘⌥T");
+  });
+
+  it("既有数字兜底保持：⌘⌥2（key=™）→ ⌘⌥2", () => {
+    expect(
+      chordFromEvent({
+        key: "™",
+        code: "Digit2",
+        metaKey: true,
+        altKey: true,
+        ctrlKey: false,
+        shiftKey: false,
+      }),
+    ).toBe("⌘⌥2");
+  });
+
+  it("无 ⌥ 的裸字母不走 code：key=t → T", () => {
+    expect(
+      chordFromEvent({
+        key: "t",
+        code: "KeyT",
+        metaKey: false,
+        altKey: false,
+        ctrlKey: false,
+        shiftKey: false,
+      }),
+    ).toBe("T");
   });
 });

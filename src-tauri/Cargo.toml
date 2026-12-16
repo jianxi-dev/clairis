@@ -13,7 +13,7 @@ crate-type = ["lib", "cdylib", "staticlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset", "unstable", "macos-private-api"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
@@ -42,6 +42,8 @@ keyring = { version = "3", features = ["apple-native"] }
 cocoa = "0.26"
 objc = "0.2"
 raw-window-handle = "0.6"
+# browser_probe 的 hitTest swizzle 用 CGPoint/CGRect（仅 macOS 编译，Linux 不拉 objc2）。
+core-graphics = "0.24"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

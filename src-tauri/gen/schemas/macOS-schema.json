@@ -177,6 +177,12 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Allow the existing Biaoyue application commands on the main and overlay windows. Restores default app-command access that Tauri drops once an app-level ACL manifest exists (plugin-sandbox prototype).",
+          "type": "string",
+          "const": "app-commands",
+          "markdownDescription": "Allow the existing Biaoyue application commands on the main and overlay windows. Restores default app-command access that Tauri drops once an app-level ACL manifest exists (plugin-sandbox prototype)."
+        },
+        {
           "description": "写剪贴板（原型声明，授予才可用）",
           "type": "string",
           "const": "clipboard-write",

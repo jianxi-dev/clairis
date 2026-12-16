@@ -56,11 +56,18 @@ export interface PaneBranch {
 
 export type PaneLayout = PaneLeaf | PaneBranch;
 
-/** 持久化后的 leaf：页签存的是文件绝对路径（tab id 跨重启不稳定）。 */
+/** 浏览器页签持久化引用：URL + 标题（标题只在加载过一次后才存在）。 */
+export interface SerializedTabRef {
+  path: string;
+  title?: string;
+}
+
+/** 持久化后的 leaf：页签存的是文件绝对路径（tab id 跨重启不稳定）；
+ * 浏览器页签（BR-10）可为对象形态携带标题。 */
 export interface SerializedLeaf {
   type: "leaf";
   id: string;
-  tabs: string[];
+  tabs: (string | SerializedTabRef)[];
   activePath: string | null;
   editorMode: EditorMode;
   /** AI 停靠窗格持久化为 "ai"；普通格缺省（老配置兼容）。 */
@@ -81,6 +88,8 @@ export interface SerializedPaneLayout {
   version: 1;
   focusedId: string;
   root: SerializedNode;
+  /** 浏览器页签 path → 持久化标题（parse 时从对象形态元素收集，BR-10）。 */
+  titles?: Record<string, string>;
 }
 
 const EDITOR_MODES: readonly EditorMode[] = ["preview", "edit", "source"];
@@ -467,12 +476,19 @@ export function serializeLayout(
   layout: PaneLayout,
   focusedId: string,
   pathOf: (tabId: string | null) => string | null,
+  /** 浏览器页签标题映射（BR-10）：非空时以对象形态持久化 { path, title }。 */
+  titleOf?: (tabId: string | null) => string | null,
 ): SerializedPaneLayout {
   const node = (n: PaneLayout): SerializedNode => {
     if (isLeaf(n)) {
       const tabs = n.tabs
-        .map((id) => pathOf(id))
-        .filter((p): p is string => typeof p === "string" && p.length > 0);
+        .map((id): string | SerializedTabRef | null => {
+          const path = pathOf(id);
+          if (!path) return null;
+          const title = titleOf?.(id) ?? null;
+          return title && title !== "浏览器" ? { path, title } : path;
+        })
+        .filter((t): t is string | SerializedTabRef => t !== null);
       const activePath = pathOf(n.activeTabId);
       return {
         type: "leaf",
@@ -499,7 +515,18 @@ function isValidLeaf(node: unknown): node is SerializedLeaf {
   const n = node as Record<string, unknown>;
   if (n.type !== "leaf") return false;
   if (typeof n.id !== "string" || n.id.length === 0) return false;
-  if (!Array.isArray(n.tabs) || !n.tabs.every((t) => typeof t === "string")) {
+  if (
+    !Array.isArray(n.tabs) ||
+    !n.tabs.every(
+      (t) =>
+        typeof t === "string" ||
+        (typeof t === "object" &&
+          t !== null &&
+          typeof (t as Record<string, unknown>).path === "string" &&
+          ((t as Record<string, unknown>).title === undefined ||
+            typeof (t as Record<string, unknown>).title === "string")),
+    )
+  ) {
     return false;
   }
   if (n.activePath !== null && typeof n.activePath !== "string") return false;
@@ -565,7 +592,31 @@ export function parseSerializedLayout(
   const root = obj.root as SerializedNode;
   const ids = new Set<string>();
   if (!collectIds(root, ids)) return null;
-  return { version: 1, focusedId: obj.focusedId, root };
+  // 对象形态元素（浏览器页签 + 标题）normalize 为 path 字符串，标题按
+  // path 收集（同 path 多处出现取首个非空）。
+  const titles: Record<string, string> = {};
+  for (const node of walkNodes(root)) {
+    if (node.type !== "leaf") continue;
+    node.tabs = node.tabs.map((t) => {
+      if (typeof t === "string") return t;
+      if (t.title) titles[t.path] ||= t.title;
+      return t.path;
+    });
+  }
+  return { version: 1, focusedId: obj.focusedId, root, titles };
+}
+
+function walkNodes(root: SerializedNode): SerializedNode[] {
+  const out: SerializedNode[] = [];
+  const visit = (n: SerializedNode) => {
+    out.push(n);
+    if (n.type === "node") {
+      visit(n.children[0]);
+      visit(n.children[1]);
+    }
+  };
+  visit(root);
+  return out;
 }
 
 /**
@@ -584,7 +635,8 @@ export function restoreLayout(
       const isAi = n.kind === "ai";
       if (isAi) anyAi = true;
       const tabs: string[] = [];
-      for (const path of n.tabs) {
+      for (const entry of n.tabs) {
+        const path = typeof entry === "string" ? entry : entry.path;
         const id = idOfPath(path);
         if (id && !tabs.includes(id)) tabs.push(id);
       }
