@@ -185,6 +185,7 @@ function PaneMediaPlayer({
    */
   const liveRectRef = useRef<{
     paneId: string;
+    slotKey: string;
     rect: Rect | null;
   } | null>(null);
 
@@ -215,7 +216,7 @@ function PaneMediaPlayer({
       const next = embedded
         ? readSlotRect(host, paneId, slotKey)
         : readPaneRect(host, paneId);
-      if (next) liveRectRef.current = { paneId, rect: next };
+      if (next) liveRectRef.current = { paneId, slotKey: slotKey ?? "", rect: next };
     });
     return () => cancelAnimationFrame(raf);
   }, [paneId, embedded, slotKey, probed]);
@@ -232,7 +233,7 @@ function PaneMediaPlayer({
     if (!next) return;
     const prev = liveRectRef.current;
     if (prev && prev.paneId === paneId && rectsEqual(prev.rect, next)) return;
-    liveRectRef.current = { paneId, rect: next };
+    liveRectRef.current = { paneId, slotKey: slotKey ?? "", rect: next };
     setPaneRect({ paneId, rect: next });
   }, [paneId, embedded, slotKey, slotPresent]);
 
@@ -264,14 +265,18 @@ function PaneMediaPlayer({
      */
     const apply = (next: Rect | null, sync: boolean): void => {
       const prev = liveRectRef.current;
-      const kept = !next && prev && prev.paneId === paneId ? prev.rect : next;
+      // 保留旧值仅限「同一块占位被 CM6 虚拟化临时回收」：paneId 与 slotKey 都
+      // 相同才可能是同一占位。切模式（预览↔编辑）后 slotKey 会变，旧 rect 属于
+      // 另一模式的占位几何，保留即「视频画面漂移」（#2743）。
+      const sameSlot = prev !== null && prev.paneId === paneId && prev.slotKey === (slotKey ?? "");
+      const kept = !next && sameSlot ? prev.rect : next;
       // 去重针对**实测值**：保留值与实测值相等不等于「state 已同步」——
       // 回收帧里实测为 null、保留为旧值，若在此早退，`paneRect` 永远停在
       // 旧值，`offscreen` 的文档关闭判据就永远不触发。
-      if (prev && prev.paneId === paneId && rectsEqual(prev.rect, next)) {
+      if (prev && sameSlot && rectsEqual(prev.rect, next)) {
         return;
       }
-      liveRectRef.current = { paneId, rect: kept };
+      liveRectRef.current = { paneId, slotKey: slotKey ?? "", rect: kept };
       if (sync) {
         if (!kept) {
           host.style.left = "-99999px";
