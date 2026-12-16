@@ -845,7 +845,7 @@ export function computeResize(
     const scaleY = (startH + spec.signY * dy) / startH;
     const scale = Math.max(scaleX, scaleY);
     let width = clampWidth(startW * scale);
-    let height = clampHeight(width / ratio);
+    const height = clampHeight(width / ratio);
     if (height === MIN_IMAGE_HEIGHT || height === MAX_IMAGE_HEIGHT) {
       width = clampWidth(height * ratio);
     }
@@ -1438,14 +1438,19 @@ if (typeof document !== "undefined") {
     (event) => {
       if (selectedMediaFrom === null) return;
       const e = event as PointerEvent;
+      // 命中区 = 块 rect 外扩 12px：把手（`resizeHandles.ts`）以
+      // `top/right/bottom/left: -5px` 外探块缘，指针落在把手上已在块 rect 之外；
+      // 只按块 rect 判定会把「移到把手」当成「离开块」清掉选中，真机即
+      // 「把手稍移即消失」（#2745）。外扩覆盖把手全热区与边缘抖动。
+      const pad = 12;
       const over = document.querySelectorAll<HTMLElement>(SELECTABLE_MEDIA);
       for (const el of over) {
         const r = el.getBoundingClientRect();
         if (
-          e.clientX >= r.left &&
-          e.clientX <= r.right &&
-          e.clientY >= r.top &&
-          e.clientY <= r.bottom
+          e.clientX >= r.left - pad &&
+          e.clientX <= r.right + pad &&
+          e.clientY >= r.top - pad &&
+          e.clientY <= r.bottom + pad
         ) {
           return;
         }

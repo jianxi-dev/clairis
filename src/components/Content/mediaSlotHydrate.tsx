@@ -59,6 +59,7 @@ export function releasePreviewMediaSlots(root: HTMLElement): void {
 export function hydratePreviewMediaSlots(
   root: HTMLElement,
   onResizeHandle?: (el: HTMLElement) => void,
+  resolveSlotKey?: (slot: HTMLElement) => string | null,
 ): void {
   releasePreviewMediaSlots(root);
   root
@@ -69,6 +70,8 @@ export function hydratePreviewMediaSlots(
       const paneId =
         slot.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? "";
       if (!paneId) return;
+      const slotKey = resolveSlotKey?.(slot) ?? null;
+      if (slotKey !== null) slot.dataset.mediaFrom = slotKey;
       slot.dataset.mediaSlot = paneId;
       markSlotMounted(slot);
       const reactRoot = createRoot(slot);
@@ -78,6 +81,7 @@ export function hydratePreviewMediaSlots(
           filePath={source.filePath}
           fileKind="video"
           embedded
+          slotKey={slotKey ?? undefined}
           onResizeHandle={onResizeHandle}
         />,
       );

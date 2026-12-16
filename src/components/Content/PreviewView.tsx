@@ -686,13 +686,18 @@ function ZoomablePreview({
     // 换 HTML 前先卸载已出 DOM 的旧占位 root：否则其媒体源保持可见，
     // 浮层残留到下一份文档（#2746）。
     releasePreviewMediaSlots(el);
+    const slotKeyOf = (slot: HTMLElement): string | null => {
+      const from = mediaSlotDocFrom(slot, content, filePath ?? null);
+      return from === null ? null : String(from);
+    };
     if (onMediaResize) {
       hydratePreviewMediaSlots(
         el,
         makePreviewMediaResizeHandler(content, filePath ?? null, onMediaResize),
+        slotKeyOf,
       );
     } else {
-      hydratePreviewMediaSlots(el);
+      hydratePreviewMediaSlots(el, undefined, slotKeyOf);
     }
   }, [html, filePath, content, onMediaResize]);
 
