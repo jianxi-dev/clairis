@@ -239,3 +239,91 @@ describe("编辑态视频占位注册（#2254）", () => {
     expect(mediaPlayer.getState().sources).toHaveLength(0);
   });
 });
+
+describe("视频块选中态（#2745）", () => {
+  let parent: HTMLElement;
+  let view: EditorView | null = null;
+
+  beforeEach(() => {
+    installPolyfills();
+    resetDecorationGuards();
+    resetEditMediaSlotsForTest();
+    mediaPlayer.stop();
+    parent = document.createElement("div");
+    document.body.appendChild(parent);
+  });
+
+  afterEach(() => {
+    view?.destroy();
+    view = null;
+    parent.remove();
+    resetEditMediaSlotsForTest();
+    mediaPlayer.stop();
+  });
+
+  function rectOf(el: HTMLElement, l: number, t: number, w: number, h: number): void {
+    el.getBoundingClientRect = () =>
+      ({
+        left: l,
+        top: t,
+        right: l + w,
+        bottom: t + h,
+        width: w,
+        height: h,
+        x: l,
+        y: t,
+        toJSON: () => ({}),
+      }) as DOMRect;
+  }
+
+  function openEditor(): HTMLElement {
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "![clip](clip.mp4)",
+        extensions: [
+          markdown(),
+          editorDecorations({
+            resolveImage: () => "media://localhost/tmp/clip.mp4",
+            paneId: "pane-1",
+          }),
+        ],
+      }),
+    });
+    const slot = view.dom.querySelector<HTMLElement>(
+      '.cm-media-widget[data-media-kind="video"]',
+    )!;
+    rectOf(slot, 100, 200, 640, 360);
+    return slot;
+  }
+
+  it("点击选中后指针移到把手（块外缘 5px）不清除选中", () => {
+    const slot = openEditor();
+    slot.click();
+    expect(slot.dataset.selected).toBe("true");
+
+    document.dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        clientX: 100 + 640 + 5,
+        clientY: 200 + 180,
+      }),
+    );
+    expect(slot.dataset.selected).toBe("true");
+  });
+
+  it("点击选中后指针离开块外缘才清除选中", () => {
+    const slot = openEditor();
+    slot.click();
+    expect(slot.dataset.selected).toBe("true");
+
+    document.dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        clientX: 10,
+        clientY: 10,
+      }),
+    );
+    expect(slot.dataset.selected).toBe("false");
+  });
+});

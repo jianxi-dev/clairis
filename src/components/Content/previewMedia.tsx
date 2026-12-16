@@ -19,12 +19,15 @@ export function MediaPreviewRegistrar({
   filePath,
   fileKind,
   embedded = false,
+  slotKey,
   onResizeHandle,
 }: {
   filePath: string;
   fileKind: "video" | "audio";
   /** MD 内嵌视频 → embedded=true（#1863）；独立媒体页签 → false（#1859） */
   embedded?: boolean;
+  /** 块级 key（预览态内嵌按媒体引用文档偏移，与编辑态同 key，#2743）。 */
+  slotKey?: string;
   /** 预览态宽度拖拽手柄（#2456）：由宿主注入，渲染进 React 管理的占位内。 */
   onResizeHandle?: (el: HTMLElement) => void;
 }) {
@@ -47,15 +50,17 @@ export function MediaPreviewRegistrar({
       placeholderRef.current
         ?.closest("[data-pane-id]")
         ?.getAttribute("data-pane-id") ?? undefined;
+    const key = slotKey ? `${paneId}@${slotKey}` : paneId;
     mediaPlayer.show({
       filePath,
       url: mediaUrlForPath(filePath),
       fileKind,
       paneId,
       embedded,
+      slotKey,
     });
-    return () => mediaPlayer.minimize(paneId);
-  }, [filePath, fileKind, mountEpoch, embedded]);
+    return () => mediaPlayer.minimize(key);
+  }, [filePath, fileKind, mountEpoch, embedded, slotKey]);
 
   return (
     <div
