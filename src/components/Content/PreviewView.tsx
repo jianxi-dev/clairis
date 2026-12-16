@@ -680,13 +680,18 @@ function ZoomablePreview({
     wireVideoFirstFrames(el);
     wireMediaFallbacks(el);
     void hydratePreviewEmbeds(el, filePath ?? null);
+    const slotKeyOf = (slot: HTMLElement): string | null => {
+      const from = mediaSlotDocFrom(slot, content, filePath ?? null);
+      return from === null ? null : String(from);
+    };
     if (onMediaResize) {
       hydratePreviewMediaSlots(
         el,
         makePreviewMediaResizeHandler(content, filePath ?? null, onMediaResize),
+        slotKeyOf,
       );
     } else {
-      hydratePreviewMediaSlots(el);
+      hydratePreviewMediaSlots(el, undefined, slotKeyOf);
     }
   }, [html, filePath, content, onMediaResize]);
 

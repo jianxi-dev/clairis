@@ -36,6 +36,7 @@ function markSlotMounted(slot: HTMLElement): void {
 export function hydratePreviewMediaSlots(
   root: HTMLElement,
   onResizeHandle?: (el: HTMLElement) => void,
+  resolveSlotKey?: (slot: HTMLElement) => string | null,
 ): void {
   root
     .querySelectorAll<HTMLElement>(".preview-media-slot[data-media-src]")
@@ -45,6 +46,8 @@ export function hydratePreviewMediaSlots(
       const paneId =
         slot.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? "";
       if (!paneId) return;
+      const slotKey = resolveSlotKey?.(slot) ?? null;
+      if (slotKey !== null) slot.dataset.mediaFrom = slotKey;
       slot.dataset.mediaSlot = paneId;
       markSlotMounted(slot);
       createRoot(slot).render(
@@ -52,6 +55,7 @@ export function hydratePreviewMediaSlots(
           filePath={source.filePath}
           fileKind="video"
           embedded
+          slotKey={slotKey ?? undefined}
           onResizeHandle={onResizeHandle}
         />,
       );
