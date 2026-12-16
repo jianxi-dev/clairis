@@ -1,0 +1,53 @@
+{
+  "states": [
+    {
+      "state": "xlsx-multi-column-horizontal",
+      "screenshot": ".artifacts/2767/01-xlsx-multi-column.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T23:40:27Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "docx-independent-scope",
+      "screenshot": ".artifacts/2767/02-docx-view.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T23:40:27Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "pptx-scope",
+      "screenshot": ".artifacts/2767/03-pptx-view.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T23:40:27Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "xmind-scope",
+      "screenshot": ".artifacts/2767/04-xmind-view.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T23:40:27Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "drawio-svg",
+      "screenshot": ".artifacts/2767/05-drawio-view.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T23:40:27Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "excalidraw-svg",
+      "screenshot": ".artifacts/2767/06-excalidraw-view.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T23:40:27Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "markdown-unaffected",
+      "screenshot": ".artifacts/2767/07-markdown-unaffected.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T23:40:27Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
