@@ -460,6 +460,14 @@ describe("列宽注释行守卫（#2726，事务级）", () => {
     dispatchDelete(at - 1, at);
   }
 
+  function dispatchForwardDelete(at: number): void {
+    guarded.view.dispatch({
+      changes: { from: at, to: at + 1 },
+      selection: { anchor: at },
+      userEvent: "delete.forward",
+    });
+  }
+
   let guarded: TestEditor;
 
   beforeEach(() => {
@@ -545,6 +553,37 @@ describe("列宽注释行守卫（#2726，事务级）", () => {
     const from = doc.indexOf("<!--");
     setDoc(doc, from);
     dispatchBackspace(from);
+    expect(guarded.view.state.doc.toString()).toBe(doc);
+  });
+
+  it("Delete 删紧邻注释的空行：空行删掉、注释仍独占（#2726 第四轮）", () => {
+    const doc = `# 标题\n\n\n${COMMENT}\n\n${TABLE}`;
+    const blank = doc.indexOf("\n\n\n") + 2;
+    setDoc(doc, blank);
+    dispatchForwardDelete(blank);
+    const after = guarded.view.state.doc.toString();
+    expect(after).toBe(`# 标题\n\n${COMMENT}\n\n${TABLE}`);
+    expect(after.split("\n")).toContain(COMMENT);
+  });
+
+  it("Delete 逐行删表格上方两个空行：与 Backspace 一致", () => {
+    const doc = `# 标题\n\n\n${COMMENT}\n\n${TABLE}`;
+    const first = doc.indexOf("\n\n\n") + 2;
+    setDoc(doc, first);
+    dispatchForwardDelete(first);
+    const afterFirst = guarded.view.state.doc.toString();
+    expect(afterFirst).toBe(`# 标题\n\n${COMMENT}\n\n${TABLE}`);
+    const second = afterFirst.indexOf("\n\n<!--") + 1;
+    dispatchForwardDelete(second);
+    const afterSecond = guarded.view.state.doc.toString();
+    expect(afterSecond).toBe(`# 标题\n${COMMENT}\n\n${TABLE}`);
+    expect(afterSecond.split("\n")).toContain(COMMENT);
+  });
+
+  it("Delete 删注释行本身（首行）：注释不被删掉", () => {
+    const doc = `${COMMENT}\n${TABLE}`;
+    setDoc(doc, 0);
+    dispatchForwardDelete(0);
     expect(guarded.view.state.doc.toString()).toBe(doc);
   });
 

@@ -79,6 +79,28 @@ function subtractCommentSpans(
 }
 
 /**
+ * 注释前置换行上的一次「正向删除」（Delete 键）应当等价于删掉空行自身，而
+ * 不是被守卫吞成空操作。返回重定向目标（上一行行尾换行），否则 null。
+ *
+ * 判据用 `userEvent === "delete.forward"` 区分两种手势：Delete 键的变更区
+ * 间是注释前置换行 `[span.from, span.from + 1)` 且 userEvent 为
+ * `delete.forward`；Backspace 删上一行行尾 `[span.from - 1, span.from)` 且
+ * userEvent 为 `delete.backward`。后者是「把注释并入上一行」的手势，必须
+ * 保持空操作（注释独占），不走重定向。
+ */
+function redirectForwardDeleteAtCommentNewline(
+  spans: { from: number; to: number }[],
+  fromA: number,
+  toA: number,
+  userEvent: string | undefined,
+): { from: number; to: number } | null {
+  if (userEvent !== "delete.forward") return null;
+  const span = spans.find((s) => fromA === s.from && toA === s.from + 1);
+  if (!span || span.from === 0) return null;
+  return { from: span.from - 1, to: span.from };
+}
+
+/**
  * 列宽注释行守卫（#2726）：任何文档变更事务只要触及「独占一行的列宽注释」
  * 就把删除范围收窄到注释行之外，注释行因此永远保持独占一行。
  *
@@ -113,12 +135,24 @@ export function guardTableWidthsCommentTransaction() {
       )
         return;
       touched = true;
-      // 插入文本原样保留在 fromA；只把「原文删除区间」挖成注释行之外的剩余段。
-      if (fromB !== toB) {
-        changes.push({ from: fromA, insert: tr.state.sliceDoc(fromB, toB) });
-      }
-      for (const seg of segments) {
-        changes.push({ from: seg.from, to: seg.to, insert: "" });
+      if (segments.length === 0) {
+        const redirected = redirectForwardDeleteAtCommentNewline(
+          spans,
+          fromA,
+          toA,
+          tr.annotation(Transaction.userEvent),
+        );
+        if (redirected) {
+          changes.push({ from: redirected.from, to: redirected.to, insert: "" });
+        }
+      } else {
+        // 插入文本原样保留在 fromA；只把「原文删除区间」挖成注释行之外的剩余段。
+        if (fromB !== toB) {
+          changes.push({ from: fromA, insert: tr.state.sliceDoc(fromB, toB) });
+        }
+        for (const seg of segments) {
+          changes.push({ from: seg.from, to: seg.to, insert: "" });
+        }
       }
     });
     if (!touched) return tr;
