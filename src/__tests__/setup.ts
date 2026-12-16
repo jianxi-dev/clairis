@@ -71,6 +71,17 @@ if (typeof window !== "undefined") {
   Object.defineProperty(window, "__TAURI_INTERNALS__", {
     writable: true,
     configurable: true,
-    value: {},
+    value: {
+      // @tauri-apps/api/event 的 listen 会调用 transformCallback 与 invoke，缺它们时
+      // App 挂载期 listen("browser://linkroute") 会抛未处理 rejection。
+      transformCallback: () => 1,
+      unregisterCallback: () => {},
+      invoke: async () => null,
+    },
+  });
+  Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", {
+    writable: true,
+    configurable: true,
+    value: { unregisterListener: () => {} },
   });
 }
