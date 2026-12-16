@@ -39,7 +39,10 @@ import {
 import HtmlPreview from "./HtmlPreview";
 import PdfViewer from "./PdfViewer";
 import { MediaPreviewRegistrar } from "./previewMedia";
-import { hydratePreviewMediaSlots } from "./mediaSlotHydrate";
+import {
+  hydratePreviewMediaSlots,
+  releasePreviewMediaSlots,
+} from "./mediaSlotHydrate";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores";
 import { leafOfTab } from "../../lib/paneTree";
@@ -680,6 +683,9 @@ function ZoomablePreview({
     wireVideoFirstFrames(el);
     wireMediaFallbacks(el);
     void hydratePreviewEmbeds(el, filePath ?? null);
+    // 换 HTML 前先卸载已出 DOM 的旧占位 root：否则其媒体源保持可见，
+    // 浮层残留到下一份文档（#2746）。
+    releasePreviewMediaSlots(el);
     const slotKeyOf = (slot: HTMLElement): string | null => {
       const from = mediaSlotDocFrom(slot, content, filePath ?? null);
       return from === null ? null : String(from);

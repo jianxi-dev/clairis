@@ -18,6 +18,13 @@ export interface AnchoredOptions {
    * "flip" = 12 向翻转 / 位移，供新 Menu 使用。
    */
   placement?: "clamp" | "flip";
+  /**
+   * 水平对齐：anchor.x 的语义。
+   * - "start"（缺省）= anchor.x 是浮层左缘（旧行为）；
+   * - "center" = anchor.x 是浮层水平中心（规范：弹窗以按钮图标中心对齐）。
+   * 仅 clamp 生效；flip 的对齐由 side 决定。
+   */
+  align?: "start" | "center";
   /** flip 模式下与视口 / 容器的留白，缺省 8 */
   margin?: number;
   /**
@@ -209,8 +216,13 @@ export function useAnchoredPosition<T extends HTMLElement = HTMLSpanElement>(
   anchor: AnchorPoint | null,
   options?: AnchoredOptions,
 ): { pos: AnchorPoint | null; ref: React.RefObject<T>; side?: FlipSide } {
-  const { boundsOf, placement = "clamp", margin = VIEWPORT_MARGIN, avoid } =
-    options ?? {};
+  const {
+    boundsOf,
+    placement = "clamp",
+    align = "start",
+    margin = VIEWPORT_MARGIN,
+    avoid,
+  } = options ?? {};
   const [pos, setPos] = useState<AnchorPoint | null>(anchor);
   const [side, setSide] = useState<FlipSide | undefined>(undefined);
   const ref = useRef<T | null>(null);
@@ -222,6 +234,8 @@ export function useAnchoredPosition<T extends HTMLElement = HTMLSpanElement>(
   marginRef.current = margin;
   const placementRef = useRef(placement);
   placementRef.current = placement;
+  const alignRef = useRef(align);
+  alignRef.current = align;
   const avoidRef = useRef(avoid);
   avoidRef.current = avoid;
 
@@ -245,7 +259,9 @@ export function useAnchoredPosition<T extends HTMLElement = HTMLSpanElement>(
       // 与旧定位 hook 逐字等价（旧实现只夹右 / 下缘，不夹 bounds 下缘）
       const boundsRight = boundsRect?.right ?? Infinity;
       const viewportRight = Math.min(window.innerWidth, boundsRight);
-      let x = Math.max(m, Math.min(anchor.x, viewportRight - r.width - m));
+      const leftEdge =
+        alignRef.current === "center" ? anchor.x - r.width / 2 : anchor.x;
+      let x = Math.max(m, Math.min(leftEdge, viewportRight - r.width - m));
       const y = Math.max(m, Math.min(anchor.y, window.innerHeight - r.height - m));
       // 避让父浮层：落点矩形与父菜单相交时先推到其右缘外；仍越界则翻到左缘外。
       const obstacle = avoidRef.current?.() ?? null;

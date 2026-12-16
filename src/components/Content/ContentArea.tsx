@@ -100,6 +100,7 @@ import {
 import { resolveScrollTarget } from "../../utils/scrollPosition";
 import { pickMediaForDocument } from "../../lib/mediaPicker";
 import { resolveDocMediaHref, resolveRelativeToDoc } from "../../lib/mediaUrl";
+import { releasePreviewMediaSlots } from "./mediaSlotHydrate";
 import { HEADING_FONT_STACK, HEADING_LEVELS } from "../../lib/headingFonts";
 import { buildAssetUrl } from "../../renderers";
 import { renderAllStatic } from "../../renderers/diagram/engine";
@@ -1098,6 +1099,13 @@ function ContentArea({
       markdownKind ? findFrontmatterBlock(tab?.content ?? "") !== null : false,
     [markdownKind, tab?.content],
   );
+  // 切页签时释放旧文档的预览态媒体占位 root：PreviewView 随页签切换并不卸载
+  // （ContentArea 常驻），新文档若为编辑态则 PreviewView 直接不挂载，其
+  // hydrate 里的 release 不会跑——旧 root 的媒体源保持可见，浮层残留（#2746）。
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (el) releasePreviewMediaSlots(el);
+  }, [tab?.id]);
   // 嵌入态：编辑态 + 含 frontmatter + 面板可见（折叠态同嵌入，折叠条随正文滚动）。
   // 此时属性块由 frontmatter 块的 replace 型块 widget 承载（高度进 CM6 高度图，
   // 坐标不偏移），固定宿主让位。

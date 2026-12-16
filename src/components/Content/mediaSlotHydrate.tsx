@@ -6,7 +6,7 @@
  * 逻辑逐字沿用原实现。
  */
 
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { mediaUrlToPath } from "../../lib/mediaUrl";
 import { MediaPreviewRegistrar } from "./previewMedia";
 import { FloatingMediaPlayer } from "./FloatingMediaPlayer";
@@ -29,6 +29,29 @@ function markSlotMounted(slot: HTMLElement): void {
 }
 
 /**
+ * 占位 → React root。`dangerouslySetInnerHTML` 换 HTML 会移除旧占位 DOM，
+ * 但 `createRoot` 的 root 不随 DOM 移除自动卸载，`MediaPreviewRegistrar`
+ * 的 cleanup（`mediaPlayer.minimize`）就不会跑——源保持可见，浮层残留到
+ * 下一份文档（#2746）。故按 DOM 归属显式卸载。
+ */
+const slotRoots = new Map<HTMLElement, Root>();
+
+/**
+ * 卸载已不在 `root` 内的占位 root：切文档 / 重渲染后旧占位被替换，
+ * 其媒体源必须最小化，否则常驻播放器继续按旧 slot 定位。
+ */
+export function releasePreviewMediaSlots(root: HTMLElement): void {
+  const live = new Set(
+    root.querySelectorAll<HTMLElement>(".preview-media-slot[data-media-src]"),
+  );
+  for (const [slot, reactRoot] of Array.from(slotRoots.entries())) {
+    if (live.has(slot)) continue;
+    reactRoot.unmount();
+    slotRoots.delete(slot);
+  }
+}
+
+/**
  * MD 内嵌视频占位：把渲染器出的 `.preview-media-slot` 换成常驻 VideoPlayer 的
  * 注册容器（embedded=true，#1863）。占位自身留在 DOM 里供 MediaPlayerHost
  * 内嵌分支定位（`data-media-slot` = 所属格 id）。
@@ -38,6 +61,7 @@ export function hydratePreviewMediaSlots(
   onResizeHandle?: (el: HTMLElement) => void,
   resolveSlotKey?: (slot: HTMLElement) => string | null,
 ): void {
+  releasePreviewMediaSlots(root);
   root
     .querySelectorAll<HTMLElement>(".preview-media-slot[data-media-src]")
     .forEach((slot) => {
@@ -50,7 +74,9 @@ export function hydratePreviewMediaSlots(
       if (slotKey !== null) slot.dataset.mediaFrom = slotKey;
       slot.dataset.mediaSlot = paneId;
       markSlotMounted(slot);
-      createRoot(slot).render(
+      const reactRoot = createRoot(slot);
+      slotRoots.set(slot, reactRoot);
+      reactRoot.render(
         <MediaPreviewRegistrar
           filePath={source.filePath}
           fileKind="video"

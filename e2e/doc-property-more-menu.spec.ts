@@ -223,3 +223,28 @@ test("指针从「…」滑入「添加字段」途中菜单不消失（#2725）
   await expect(page.locator('[data-testid="dpb-field-palette"]')).toBeVisible();
   await expect(menu).toHaveCount(0);
 });
+
+test("「…」菜单水平中心对齐按钮图标中心（#2744 / 规范 A-9.1）", async ({
+  page,
+}) => {
+  const more = panel(page).locator('[data-testid="dpb-more"]');
+  await more.hover();
+  const menu = page.locator('[data-testid="dpb-more-menu"]');
+  await expect(menu).toBeVisible();
+
+  const [mb, kb] = await Promise.all([
+    more.boundingBox(),
+    menu.boundingBox(),
+  ]);
+  expect(mb).not.toBeNull();
+  expect(kb).not.toBeNull();
+  const iconCentre = mb!.x + mb!.width / 2;
+  const menuCentre = kb!.x + kb!.width / 2;
+  // 规范：弹窗中心与图标中心水平偏差不超过 2px。
+  expect(Math.abs(menuCentre - iconCentre)).toBeLessThanOrEqual(2);
+  // 完整可见：不越出视口。
+  expect(kb!.x).toBeGreaterThanOrEqual(0);
+  expect(kb!.x + kb!.width).toBeLessThanOrEqual(
+    page.viewportSize()?.width ?? Infinity,
+  );
+});

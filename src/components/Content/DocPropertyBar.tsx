@@ -3190,6 +3190,7 @@ function MoreMenu({
   const btnRef = useRef<HTMLButtonElement>(null);
   const { pos: menuPos, ref: menuRef } = useAnchoredPosition(
     open ? anchor : null,
+    { align: "center" },
   );
   const closeTimer = useRef<number | null>(null);
   const openTimer = useRef<number | null>(null);
@@ -3261,7 +3262,7 @@ function MoreMenu({
       // 菜单顶边贴住按钮下缘：间隙由菜单自身顶部 10px 透明内边距桥接（R2），
       // 不再留 4px 空白死区让 pointerleave 判定落空（#2725）。
       setAnchor({
-        x: Math.max(8, r.left),
+        x: r.left + r.width / 2,
         y: Math.min(window.innerHeight - 220, r.bottom),
       });
     }
