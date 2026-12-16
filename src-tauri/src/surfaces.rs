@@ -6169,7 +6169,7 @@ mod tests {
     #[test]
     fn keybindings_内嵌默认_条数与SHORTCUTS一致且全部可解析() {
         let items = embedded_defaults_json(keybindings_spec());
-        assert_eq!(items.len(), 66, "默认键位与 SHORTCUTS 逐条一致");
+        assert_eq!(items.len(), 65, "默认键位与 SHORTCUTS 逐条一致");
         for entry in &items {
             assert!(
                 validate_keybinding_item(entry).is_some(),
@@ -6279,7 +6279,7 @@ mod tests {
             r#"{"items":[{"id":"global-quick-open","label":"测试打开"}]}"#,
         );
         let loaded = load_surface(keybindings_spec(), base);
-        assert_eq!(loaded.items.len(), 66, "未列出的默认项必须保留");
+        assert_eq!(loaded.items.len(), 65, "未列出的默认项必须保留");
         let find = |id: &str| {
             loaded
                 .items
@@ -6317,7 +6317,7 @@ mod tests {
         materialize(keybindings_spec(), base);
         write_keybindings_user(base, r#"{"items":[{"id":"nope","label":"未知"}]}"#);
         let loaded = load_surface(keybindings_spec(), base);
-        assert_eq!(loaded.items.len(), 66);
+        assert_eq!(loaded.items.len(), 65);
         assert!(
             loaded
                 .warnings

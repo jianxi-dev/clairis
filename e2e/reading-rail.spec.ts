@@ -122,84 +122,85 @@ function shot274(page: Page, name: string): Promise<void> {
   return page.screenshot({ path: path.join(ART274, `${name}.png`) });
 }
 
-async function openHover(page: Page): Promise<void> {
-  await page.hover('[data-testid="rail-edge"]');
-  await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
+async function openPinned(page: Page): Promise<void> {
+  await page.keyboard.press("Control+\\");
+  const panel = page.locator('[data-testid="rail-panel"]');
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveAttribute("data-rail-state", "pinned");
 }
 
-test("折叠边缘严格 12px；悬停浮层 240px 且正文宽度不变；移开 300ms 收回无残留", async ({
+test("隐藏态无边缘条；左缘 hover 不唤出；⌘\\ 显示为 280px flex 常驻", async ({
   page,
 }) => {
   await boot(page);
   await seed(page);
 
-  const edge = page.locator('[data-testid="rail-edge"]');
-  await expect(edge).toBeVisible();
-  const ebox = await edge.boundingBox();
-  if (!ebox) throw new Error("rail-edge 不可测量");
-  expect(Math.round(ebox.width)).toBe(12);
-  expect(await edge.getAttribute("data-rail-state")).toBe("collapsed");
-  const edgeBg = await edge.evaluate(
-    (el) => getComputedStyle(el).backgroundColor,
-  );
-  expect(edgeBg).toBe("rgba(0, 0, 0, 0)");
-  await shot(page, "rail-collapsed");
+  // 隐藏态：不渲染 rail-edge，也不渲染 rail-panel
+  await expect(page.locator('[data-testid="rail-edge"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
+  await shot(page, "rail-hidden");
 
   const bodyBefore = await bodyWidth(page);
 
-  // 悬停边缘条，250ms 内不移开 → 240px 浮层展开，正文不挤压
-  await openHover(page);
+  // 指针移到窗口左缘：不自动展开（hover 唤出已废弃）
+  const viewport = page.viewportSize()!;
+  await page.mouse.move(2, viewport.height / 2, { steps: 4 });
+  await page.waitForTimeout(500);
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="rail-edge"]')).toHaveCount(0);
+
+  // ⌘\ 显示：280px flex 常驻，正文让出 280px
+  await page.keyboard.press("Control+\\");
   const panel = page.locator('[data-testid="rail-panel"]');
-  await expect(panel).toHaveAttribute("data-rail-state", "hover");
+  await expect(panel).toHaveAttribute("data-rail-state", "pinned");
   await expect
     .poll(async () => {
       const b = await panel.boundingBox();
       return b ? Math.round(b.width) : -1;
     })
-    .toBe(240);
-  expect(await bodyWidth(page)).toBe(bodyBefore);
-  await shot(page, "rail-hover-overlay");
-
-  // 移开指针：300ms 后收回折叠态，浮层节点不残留
-  await page.mouse.move(1000, 500);
-  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
-  await expect(edge).toBeVisible();
-  expect(
-    await edge.boundingBox().then((b) => (b ? Math.round(b.width) : -1)),
-  ).toBe(12);
+    .toBe(280);
+  const pinnedW = await bodyWidth(page);
+  expect(Math.abs(bodyBefore - pinnedW - 280)).toBeLessThanOrEqual(2);
+  await shot(page, "rail-pinned");
 });
 
-test("钉住后正文变窄；⌘\\ 收回折叠态正文恢复满宽，无残留", async ({ page }) => {
+test("⌘\\ 显示 ↔ 隐藏往返；隐藏态正文恢复满宽，无残留", async ({ page }) => {
   await boot(page);
   await seed(page);
 
-  const collapsedW = await bodyWidth(page);
+  const hiddenW = await bodyWidth(page);
 
-  await openHover(page);
-  await page.locator('[data-testid="rail-pin"]').click();
+  await openPinned(page);
+  const pinnedW = await bodyWidth(page);
+  expect(pinnedW).toBeLessThan(hiddenW - 200);
+
+  // 再按 ⌘\ → 隐藏：面板不残留，正文恢复满宽
+  await page.keyboard.press("Control+\\");
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="rail-edge"]')).toHaveCount(0);
+  await expect.poll(() => bodyWidth(page)).toBe(hiddenW);
+
+  // 再按 ⌘\ → 显示：宽度仍是 280（记忆值）
+  await page.keyboard.press("Control+\\");
   const panel = page.locator('[data-testid="rail-panel"]');
   await expect(panel).toHaveAttribute("data-rail-state", "pinned");
-
-  const pinnedW = await bodyWidth(page);
-  expect(pinnedW).toBeLessThan(collapsedW - 200);
-  expect(Math.abs(collapsedW - pinnedW - 240)).toBeLessThanOrEqual(2);
-  await shot(page, "rail-pinned-stacked");
-
-  // ⌘\ → 折叠，正文恢复满宽，浮层不残留
-  await page.keyboard.press("Control+\\");
-  await expect(page.locator('[data-testid="rail-edge"]')).toBeVisible();
-  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
-  await expect.poll(() => bodyWidth(page)).toBe(collapsedW);
+  await expect
+    .poll(async () => {
+      const b = await panel.boundingBox();
+      return b ? Math.round(b.width) : -1;
+    })
+    .toBe(280);
+  await shot(page, "rail-pinned-again");
 });
 
-test("堆叠↔标签切换段结构；分类 chips 恰好 9 个；HTML chip 只留 HTML 条目", async ({
+test("堆叠↔标签切换段结构；分类 chips 恰好 15 个；HTML chip 只留 HTML 条目", async ({
   page,
 }) => {
   await boot(page);
   await seed(page);
-  await openHover(page);
+  await openPinned(page);
 
-  // 默认堆叠布局：4 个段，分类段 9 个 chip
+  // 默认堆叠布局：4 个段，分类段 15 个 chip（全部 + 14 类，含 Office）
   await expect(
     page.locator('[data-testid="rail-layout-stacked"]'),
   ).toBeVisible();
@@ -213,7 +214,7 @@ test("堆叠↔标签切换段结构；分类 chips 恰好 9 个；HTML chip 只
   expect(railText).not.toContain("置顶");
   await expect(
     page.locator('[data-section="category"] [data-testid="rail-chip"]'),
-  ).toHaveCount(9);
+  ).toHaveCount(15);
 
   // 切到标签布局：分段页签 + 单列表
   await page.locator('[data-testid="rail-mode-tabs"]').click();
@@ -228,7 +229,7 @@ test("堆叠↔标签切换段结构；分类 chips 恰好 9 个；HTML chip 只
     .click();
   await expect(
     page.locator('[data-testid="rail-list"] [data-testid="rail-chip"]'),
-  ).toHaveCount(9);
+  ).toHaveCount(15);
   await shot(page, "rail-tabs-category");
 
   // HTML chip：列表不含任何非 HTML 条目
@@ -246,12 +247,7 @@ test("堆叠↔标签切换段结构；分类 chips 恰好 9 个；HTML chip 只
 test("搜索即时过滤并高亮；× 清空保持聚焦；Esc 先清后收", async ({ page }) => {
   await boot(page);
   await seed(page);
-  await openHover(page);
-  await page.locator('[data-testid="rail-pin"]').click();
-  await expect(page.locator('[data-testid="rail-panel"]')).toHaveAttribute(
-    "data-rail-state",
-    "pinned",
-  );
+  await openPinned(page);
 
   const input = page.locator('[data-testid="rail-search-input"]');
   await input.click();
@@ -272,21 +268,16 @@ test("搜索即时过滤并高亮；× 清空保持聚焦；Esc 先清后收", a
   expect(focused).toBe("rail-search-input");
   await expect(hits).toHaveCount(0);
 
-  // Esc（空查询）→ 先清后收：收起栏为折叠态
+  // Esc（空查询）→ 先清后收：栏隐藏，面板不残留
   await input.press("Escape");
-  await expect(page.locator('[data-testid="rail-edge"]')).toBeVisible();
   await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="rail-edge"]')).toHaveCount(0);
 });
 
 test("本机检索：正文命中高亮；类型与时间筛选生效", async ({ page }) => {
   await boot(page);
   await seed(page);
-  await openHover(page);
-  await page.locator('[data-testid="rail-pin"]').click();
-  await expect(page.locator('[data-testid="rail-panel"]')).toHaveAttribute(
-    "data-rail-state",
-    "pinned",
-  );
+  await openPinned(page);
 
   const now = Date.now();
   const older = now - 10 * 86_400_000;
@@ -360,8 +351,7 @@ test("本机检索：正文命中高亮；类型与时间筛选生效", async ({
 test("设为默认后重启：rail 视图规格与所设严格相等", async ({ page }) => {
   await boot(page);
   await seed(page);
-  await openHover(page);
-  await page.locator('[data-testid="rail-pin"]').click();
+  await openPinned(page);
 
   await page.locator('[data-testid="rail-settings"]').click();
   await expect(page.locator('[data-testid="rail-menu"]')).toBeVisible();
@@ -418,12 +408,7 @@ test("三点菜单切换布局/密度后列表回顶", async ({ page }) => {
       w.__biaoyue_openFile__(`/tmp/rr/extra${i}.md`, `# 额外${i}`, `额外${i}`);
     }
   });
-  await openHover(page);
-  await page.locator('[data-testid="rail-pin"]').click();
-  await expect(page.locator('[data-testid="rail-panel"]')).toHaveAttribute(
-    "data-rail-state",
-    "pinned",
-  );
+  await openPinned(page);
 
   const scroll = page.locator('[data-testid="rail-scroll"]');
   const scrollTop = () => scroll.evaluate((el) => el.scrollTop);
@@ -448,13 +433,15 @@ test("三点菜单切换布局/密度后列表回顶", async ({ page }) => {
   await shot(page, "rail-scroll-reset");
 });
 
-test("悬浮态可拖宽并持久化，拖动中不被收起（#274）", async ({ page }) => {
+test("显示态可拖宽并持久化（240–360 钳制），重启恢复记忆值", async ({
+  page,
+}) => {
   await boot(page);
   await seed(page);
-  await openHover(page);
+  await openPinned(page);
 
   const panel = page.locator('[data-testid="rail-panel"]');
-  await expect(panel).toHaveAttribute("data-rail-state", "hover");
+  await expect(panel).toHaveAttribute("data-rail-state", "pinned");
   const handle = page.locator('[data-testid="rail-resize-handle"]');
   await expect(handle).toHaveCount(1);
   const hb = await handle.boundingBox();
@@ -470,9 +457,8 @@ test("悬浮态可拖宽并持久化，拖动中不被收起（#274）", async (
   await expect
     .poll(async () => (await panel.boundingBox())?.width ?? 0)
     .toBeGreaterThan(280);
-  // 拖完仍在悬浮态（没有被 hover-leave 收起）
-  await expect(panel).toHaveAttribute("data-rail-state", "hover");
-  await shot274(page, "rail-hover-resized");
+  await expect(panel).toHaveAttribute("data-rail-state", "pinned");
+  await shot274(page, "rail-pinned-resized");
 
   await expect
     .poll(() =>
@@ -485,11 +471,11 @@ test("悬浮态可拖宽并持久化，拖动中不被收起（#274）", async (
     )
     .toBeGreaterThan(280);
 
-  // 重启恢复：reload 后悬停展开，宽度仍是拖过的值
+  // 重启恢复：reload 后显示态宽度仍是拖过的值
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
   await seed(page);
-  await openHover(page);
+  await openPinned(page);
   await expect
     .poll(async () =>
       Math.round(
@@ -501,7 +487,7 @@ test("悬浮态可拖宽并持久化，拖动中不被收起（#274）", async (
   await shot274(page, "rail-width-restored");
 });
 
-test("⌘\\ 切换左边栏可见性；⌘⌥\\ 切换固定；总览含 global-rail-pin", async ({
+test("⌘\\ 与 ⌘⌥\\ 都在显示 ↔ 隐藏间切换；总览含 global-rail-pin", async ({
   page,
 }) => {
   await boot(page);
@@ -528,24 +514,24 @@ test("⌘\\ 切换左边栏可见性；⌘⌥\\ 切换固定；总览含 global-
     });
 
   expect((await toggleState()).railState).toBe("collapsed");
-  const collapsedW = await bodyWidth(page);
+  const hiddenW = await bodyWidth(page);
 
-  // ⌘\ 展开为钉住：正文让出 240px；折叠态不再进入沉浸阅读
+  // ⌘\ 显示：正文让出 280px；隐藏态不再进入沉浸阅读
   await page.keyboard.press("Control+\\");
   await expect
     .poll(toggleState)
     .toMatchObject({ railState: "pinned", readingMode: false });
   const pinnedW = await bodyWidth(page);
-  expect(Math.abs(collapsedW - pinnedW - 240)).toBeLessThanOrEqual(2);
+  expect(Math.abs(hiddenW - pinnedW - 280)).toBeLessThanOrEqual(2);
 
-  // 再按 ⌘\ 收回折叠：正文恢复满宽
+  // 再按 ⌘\ 隐藏：正文恢复满宽
   await page.keyboard.press("Control+\\");
   await expect
     .poll(toggleState)
     .toMatchObject({ railState: "collapsed", readingMode: false });
-  await expect.poll(() => bodyWidth(page)).toBe(collapsedW);
+  await expect.poll(() => bodyWidth(page)).toBe(hiddenW);
 
-  // ⌘⌥\ 折叠 → 钉住；再按 → 悬停（取消固定）
+  // ⌘⌥\ 隐藏 → 显示；再按 → 隐藏
   await page.keyboard.press("Control+Alt+\\");
   await expect
     .poll(toggleState)
@@ -553,7 +539,7 @@ test("⌘\\ 切换左边栏可见性；⌘⌥\\ 切换固定；总览含 global-
   await page.keyboard.press("Control+Alt+\\");
   await expect
     .poll(toggleState)
-    .toMatchObject({ railState: "hover", railPinned: false });
+    .toMatchObject({ railState: "collapsed", railPinned: false });
 
   // 快捷键总览注册表含 global-rail-pin 行
   await page.keyboard.press("Shift+/");

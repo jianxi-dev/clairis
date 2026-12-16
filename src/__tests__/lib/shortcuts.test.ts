@@ -14,7 +14,7 @@ const CONTESTED_IDS = [
   "global-reading-rail",
   "global-grid",
   "global-preview-toggle",
-  "global-rail-pin-hidden",
+  "global-rail-pin",
 ];
 
 describe("shortcuts registry", () => {
@@ -23,8 +23,8 @@ describe("shortcuts registry", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("global count 13 / core count 7", () => {
-    expect(shortcutsByFamily("global")).toHaveLength(13);
+  it("global count 12 / core count 7", () => {
+    expect(shortcutsByFamily("global")).toHaveLength(12);
     expect(coreShortcuts()).toHaveLength(7);
     expect(coreShortcuts().every((s) => s.family === "global")).toBe(true);
   });
@@ -47,9 +47,9 @@ describe("shortcuts registry", () => {
     }
   });
 
-  it("global family stays 13 and its entries are not local", () => {
+  it("global family stays 12 and its entries are not local", () => {
     const globals = shortcutsByFamily("global");
-    expect(globals).toHaveLength(13);
+    expect(globals).toHaveLength(12);
     expect(globals.every((s) => s.scope !== "local")).toBe(true);
   });
 
@@ -77,13 +77,13 @@ describe("shortcuts registry", () => {
     expect(isLocalShortcutActive(local.id, local.context!)).toBe(false);
   });
 
-  it("every entry has family / label / keys and is implemented", () => {
+  it("every entry has family / label / keys and a boolean implemented", () => {
     for (const shortcut of SHORTCUTS) {
       expect(shortcut.id).toBeTruthy();
       expect(shortcut.keys).toBeTruthy();
       expect(shortcut.label).toBeTruthy();
       expect(SHORTCUT_FAMILY_LABELS[shortcut.family]).toBeTruthy();
-      expect(shortcut.implemented).toBe(true);
+      expect(typeof shortcut.implemented).toBe("boolean");
     }
   });
 

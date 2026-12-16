@@ -60,14 +60,15 @@ test("第二栏打开 Markdown：第一栏视频继续挂载", async ({ page }) 
   expect(srcs[0]).toContain("clip-a.mp4");
 });
 
-test("视频显示时左侧阅读空间展开按钮仍在最上层", async ({ page }) => {
+test("视频显示时左侧阅读空间显示后仍在最上层", async ({ page }) => {
   await boot(page);
   await openInFocusedPane(page, "/Users/test/clip-a.mp4");
   await page.locator(".art-video-player").first().waitFor({ timeout: 10000 });
 
-  const edge = page.locator('[data-testid="rail-edge"]');
-  await expect(edge).toBeVisible();
-  const hit = await edge.evaluate((el) => {
+  await page.keyboard.press("Control+\\");
+  const panel = page.locator('[data-testid="rail-panel"]');
+  await expect(panel).toBeVisible();
+  const hit = await panel.evaluate((el) => {
     const r = el.getBoundingClientRect();
     const top = document.elementFromPoint(
       r.left + r.width / 2,
@@ -76,8 +77,6 @@ test("视频显示时左侧阅读空间展开按钮仍在最上层", async ({ pa
     return Boolean(top && (top === el || el.contains(top)));
   });
   expect(hit).toBe(true);
-  await edge.click();
-  await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
 });
 
 /**

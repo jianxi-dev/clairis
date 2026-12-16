@@ -146,9 +146,8 @@ async function seed(page: Page): Promise<void> {
 }
 
 async function openPinnedRail(page: Page): Promise<void> {
-  await page.hover('[data-testid="rail-edge"]');
+  await page.keyboard.press("Control+\\");
   await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
-  await page.locator('[data-testid="rail-pin"]').click();
   await expect(page.locator('[data-testid="rail-panel"]')).toHaveAttribute(
     "data-rail-state",
     "pinned",
@@ -744,6 +743,7 @@ test("六个 HTML 卡片逐个滚动，缩略图显示真实首屏（#569）", a
       __biaoyue_store__: {
         getState: () => {
           addRecentFile: (p: string, t: string) => void;
+          setScene: (s: string) => void;
         };
       };
     };
@@ -752,6 +752,7 @@ test("六个 HTML 卡片逐个滚动，缩略图显示真实首屏（#569）", a
         .getState()
         .addRecentFile(`https://thumbs.test/page-${i}.html`, `page-${i}.html`);
     }
+    w.__biaoyue_store__.getState().setScene("workspace");
   });
   await openPinnedRail(page);
 

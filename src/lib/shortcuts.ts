@@ -99,16 +99,9 @@ export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
   {
     id: "global-rail-pin",
     keys: "⌘⌥\\",
-    label: "固定 / 取消固定左边栏",
+    label: "阅读空间显示 / 隐藏",
     family: "global",
-    implemented: true,
-  },
-  {
-    id: "global-rail-pin-hidden",
-    keys: "⌘⇧X",
-    label: "左边栏固定隐藏 / 取消",
-    family: "global",
-    decision: "网格概览/门户下同样生效，不被场景门拦截（#924）",
+    decision: "两态收敛（viewer-document-foundations D4）：与 ⌘\\ 同义",
     implemented: true,
   },
   {

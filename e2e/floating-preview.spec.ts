@@ -67,15 +67,11 @@ async function railRows(page: Page) {
   return page.locator(RECENT_ROWS);
 }
 
-/** 悬停边缘条展开 → 点钉住：钉住态阅读空间常驻，行始终渲染。 */
+/** ⌘\ 显示阅读空间：显示态常驻，行始终渲染。 */
 async function pinRail(page: Page): Promise<void> {
-  const edge = page.locator('[data-testid="rail-edge"]');
-  if (await edge.isVisible().catch(() => false)) {
-    await edge.hover();
-  }
+  await page.keyboard.press("Control+\\");
   const panel = page.locator('[data-testid="rail-panel"]');
   await expect(panel).toBeVisible();
-  await page.locator('[data-testid="rail-pin"]').click();
   await expect(panel).toHaveAttribute("data-rail-state", "pinned");
 }
 

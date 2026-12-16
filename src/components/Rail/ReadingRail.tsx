@@ -24,9 +24,6 @@ import {
   type FileTypeKind,
 } from "../../lib/fileType";
 import {
-  HOVER_CLOSE_MS,
-  HOVER_OPEN_MS,
-  RAIL_EDGE_PX,
   RAIL_MENU_MAX_HEIGHT,
   RAIL_RESIZE_HANDLE_PX,
   RAIL_SEARCH_TIMES,
@@ -780,13 +777,12 @@ function RailSectionHead({
 /**
  * 阅读空间竖排栏（layout-portal 6.1）。
  *
- * 三态：折叠（12px 绝对边缘条，正文满宽）/ 悬停（240px 绝对浮层，不挤压正文）/
- * 钉住（240px flex 常驻，正文 min-width:0 变窄）。hover 是瞬态，由指针进入/离开
- * 驱动（250ms 展开、300ms 收回），钉住态不受其影响。
+ * 两态：隐藏（不渲染，正文满宽）/ 显示（280px flex 常驻，正文 min-width:0 变窄）。
+ * 无 12px 边缘条、无鼠标滑入唤出（viewer-document-foundations D4）。
  *
  * 熟练模式（pane-presets-coverage-v1 / G-13）会话内呈现态覆盖：
- * - simple：强制展开（按 hover 态浮层呈现），不写 railState；
- * - hardcore：强制隐藏（不渲染面板与边缘条），并抑制左缘 hover 唤出；
+ * - simple：强制显示（flex 常驻），不写 railState；
+ * - hardcore：强制隐藏（不渲染面板）；
  * - standard：不覆盖，按用户 railState 原样。
  * override 由 App.tsx 持有（进入档位时记住 railState、切回 standard 恢复），
  * 本组件只消费，不写 store、不写配置。
@@ -845,8 +841,6 @@ export default function ReadingRail({
   const [railWidth, setRailWidthState] = useState(viewSpec.railPinnedWidth);
   const [menuFlip, setMenuFlip] = useState(false);
 
-  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const locateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -866,8 +860,6 @@ export default function ReadingRail({
     if (menuHoverTimer.current) clearTimeout(menuHoverTimer.current);
     menuHoverTimer.current = setTimeout(() => setMenuOpen(false), 240);
   };
-  /** 拖拽调宽期间抑制「移出即收起」，否则浮层会在拖动途中消失。 */
-  const resizingRef = useRef(false);
   const railPanelRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const hoverZoneRef = useRef<{ path: string; zone: "left" | "right" } | null>(
@@ -900,10 +892,7 @@ export default function ReadingRail({
       let last = startWidth;
       const handle = e.currentTarget;
       handle.setPointerCapture(e.pointerId);
-      resizingRef.current = true;
-      clearTimer(closeTimer);
       const detach = () => {
-        resizingRef.current = false;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
@@ -930,13 +919,11 @@ export default function ReadingRail({
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onUp);
     },
-    [clearTimer, railWidth],
+    [railWidth],
   );
 
-  // 状态变化时清掉悬停计时器：避免过期回调把栏/预览拉回旧态
+  // 状态变化时清掉预览计时器：避免过期回调把预览拉回旧态
   useEffect(() => {
-    clearTimer(openTimer);
-    clearTimer(closeTimer);
     clearTimer(previewTimer);
   }, [railState, clearTimer]);
 
@@ -1042,8 +1029,6 @@ export default function ReadingRail({
 
   useEffect(
     () => () => {
-      clearTimer(openTimer);
-      clearTimer(closeTimer);
       clearTimer(noticeTimer);
       clearTimer(locateTimer);
     },
@@ -1088,39 +1073,8 @@ export default function ReadingRail({
     [clearTimer],
   );
 
-  // 档位覆盖期间抑制左缘 hover 唤出（hardcore 抑制；simple 已强制展开）。
   // readingMode 优先：沉浸态下档位覆盖不生效（G-13），轨按沉浸规则走。
   const overrideActive = railOverride !== "standard" && !readingMode;
-  const suppressed = overrideActive;
-
-  const onEnter = useCallback(() => {
-    clearTimer(closeTimer);
-    // 档位覆盖期间不响应左缘 hover（hardcore 抑制唤出；simple 已强制展开）。
-    if (suppressed) return;
-    if (useStore.getState().railState !== "collapsed") return;
-    clearTimer(openTimer);
-    openTimer.current = setTimeout(() => {
-      openTimer.current = null;
-      if (useStore.getState().railState === "collapsed") {
-        setRailState(nextRailState("collapsed", { type: "hover-enter" }));
-      }
-    }, HOVER_OPEN_MS);
-  }, [clearTimer, setRailState, suppressed]);
-
-  const onLeave = useCallback(() => {
-    clearTimer(openTimer);
-    // 拖动调宽时不收起：指针可能短暂离开浮层边界。
-    if (resizingRef.current) return;
-    if (suppressed) return;
-    if (useStore.getState().railState !== "hover") return;
-    clearTimer(closeTimer);
-    closeTimer.current = setTimeout(() => {
-      closeTimer.current = null;
-      if (useStore.getState().railState === "hover") {
-        setRailState(nextRailState("hover", { type: "hover-leave" }));
-      }
-    }, HOVER_CLOSE_MS);
-  }, [clearTimer, setRailState, suppressed]);
 
   // 布局 / 密度 / 筛选变化后列表回顶
   useEffect(() => {
@@ -1697,55 +1651,20 @@ export default function ReadingRail({
   if (readingMode && railState !== "pinned") return null;
 
   // 会话内呈现态覆盖（pane-presets-coverage-v1 / G-13）：
-  // hardcore 强制隐藏（连边缘条一起，左缘 hover 由 onEnter 早退抑制）；
-  // simple 强制按 hover 态浮层展开。均不写 railState / railPinHidden。
-  const effectiveState: RailState = !overrideActive
-    ? railState
-    : railOverride === "hardcore"
-      ? "collapsed"
-      : "hover";
+  // hardcore 强制隐藏，临时显现期（Cmd+Shift+U）按显示态一并显现；
+  // simple 强制按显示态（flex 常驻）展开。均不写 railState / railPinHidden。
+  const hardcoreReveal =
+    overrideActive && railOverride === "hardcore" && railRevealed;
+  const effectiveState: RailState = hardcoreReveal
+    ? "pinned"
+    : !overrideActive
+      ? railState
+      : railOverride === "hardcore"
+        ? "collapsed"
+        : "pinned";
 
-  // hardcore：面板与边缘条都不渲染（CSS 兜住残留挂载）。
-  // 临时显现期（Cmd+Shift+U）按 hover 态浮层一并显现；用 prop 而非读 DOM
-  // 属性，保证与 App 的 hardcoreRevealed 同一次渲染生效。
+  // hardcore 非显现期：面板不渲染（CSS 兜住残留挂载）。
   if (overrideActive && railOverride === "hardcore" && !railRevealed) return null;
-  if (overrideActive && railOverride === "hardcore" && railRevealed) {
-    return (
-      <div
-        data-testid="rail-panel"
-        data-rail-state="hover"
-        data-rail-overlay="true"
-        data-rail-pinned-width={panelWidth}
-        data-rail-scale={viewSpec.pinnedSegmentScale}
-        data-rail-block-colors={viewSpec.blockColors ? "true" : "false"}
-        style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: panelWidth,
-          zIndex: 60,
-        }}
-        className="rail-root rail-overlay overflow-hidden shadow-lg"
-      >
-        {panel}
-      </div>
-    );
-  }
-
-  const collapsed = (
-    <button
-      type="button"
-      data-testid="rail-edge"
-      data-rail-state="collapsed"
-      onClick={toggleRailPin}
-      title="阅读空间"
-      aria-label="展开阅读空间"
-      className="rail-edge flex h-full w-full items-center justify-center overflow-hidden text-gray-400"
-    >
-      <Icon name="chevronRight" size={18} className="rail-edge-icon" />
-    </button>
-  );
 
   if (effectiveState === "pinned") {
     return (
@@ -1757,8 +1676,6 @@ export default function ReadingRail({
         data-rail-block-colors={viewSpec.blockColors ? "true" : "false"}
         style={{ width: panelWidth }}
         className="rail-root relative shrink-0 border-r border-gray-200 dark:border-gray-700"
-        onMouseEnter={onEnter}
-        onMouseLeave={onLeave}
       >
         {panel}
         <div
@@ -1776,45 +1693,7 @@ export default function ReadingRail({
     );
   }
 
-  const overlayWidth = effectiveState === "hover" ? panelWidth : RAIL_EDGE_PX;
-  return (
-    <>
-      <div
-        data-testid={effectiveState === "collapsed" ? undefined : "rail-panel"}
-        data-rail-state={effectiveState}
-        data-rail-overlay="true"
-        data-rail-pinned-width={panelWidth}
-        data-rail-scale={viewSpec.pinnedSegmentScale}
-        data-rail-block-colors={viewSpec.blockColors ? "true" : "false"}
-        style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: overlayWidth,
-          zIndex: 60,
-        }}
-        className="rail-root rail-overlay overflow-hidden shadow-lg"
-        onMouseEnter={onEnter}
-        onMouseLeave={onLeave}
-      >
-        {effectiveState === "hover" ? panel : collapsed}
-        {effectiveState === "hover" && (
-          <div
-            data-testid="rail-resize-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="拖动调整阅读空间宽度"
-            title="拖动调整宽度"
-            onPointerDown={onResizeStart}
-            className="absolute right-0 top-0 z-40 h-full cursor-col-resize hover:bg-[var(--app-accent-soft)]"
-            style={{ width: RAIL_RESIZE_HANDLE_PX }}
-          />
-        )}
-      </div>
-      {notice && <RailNotice text={notice} />}
-    </>
-  );
+  return null;
 }
 
 function RailNotice({ text }: { text: string }) {

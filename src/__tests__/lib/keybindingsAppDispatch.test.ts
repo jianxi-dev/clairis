@@ -41,7 +41,7 @@ function loadDefaults(): RawKeybinding[] {
   return (JSON.parse(raw) as { items: RawKeybinding[] }).items;
 }
 
-/** 默认面（66 条）归一化后的键位项。 */
+/** 默认面（65 条）归一化后的键位项。 */
 function defaultSpecs(): KeybindingSpec[] {
   return loadDefaults()
     .map((raw) => toKeybindingSpec(raw))
@@ -90,9 +90,9 @@ describe("回落集构建", () => {
 });
 
 describe("buildAppBindingMap", () => {
-  it("66 条默认 JSON 构建成功、无告警，含三条锚点映射", () => {
+  it("65 条默认 JSON 构建成功、无告警，含三条锚点映射", () => {
     const items = defaultSpecs();
-    expect(items).toHaveLength(66);
+    expect(items).toHaveLength(65);
     const { map, warnings } = buildAppBindingMap(items);
     expect(warnings).toEqual([]);
     expect(map).not.toBeNull();
@@ -203,7 +203,7 @@ describe("matchAppBinding", () => {
 });
 
 describe("APP_FALLBACK_COMMANDS 与 JSON 对齐", () => {
-  it("覆盖 FALLBACK_SHORTCUTS 全部 id，且与 66 条 JSON 的 id→command 逐条一致", () => {
+  it("覆盖 FALLBACK_SHORTCUTS 全部 id，且与 65 条 JSON 的 id→command 逐条一致", () => {
     const defaults = loadDefaults();
     expect(defaults).toHaveLength(FALLBACK_SHORTCUTS.length);
     for (const shortcut of FALLBACK_SHORTCUTS) {

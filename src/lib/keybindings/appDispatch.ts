@@ -23,7 +23,6 @@ export const APP_FALLBACK_COMMANDS: Record<string, string> = {
   "global-quick-open": "quick-open",
   "global-reading-rail": "toggle-reading-rail",
   "global-rail-pin": "toggle-rail-pin",
-  "global-rail-pin-hidden": "toggle-rail-pin-hidden",
   "global-grid": "open-grid",
   "global-ai-overlay": "toggle-ai-overlay",
   "global-ai-bubble": "toggle-ai-form",

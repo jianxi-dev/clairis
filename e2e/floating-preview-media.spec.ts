@@ -206,11 +206,9 @@ test("[#909] 悬浮窗高度收紧、底部动作行图标上下留白 ≤ 刻�
   });
   await page.waitForTimeout(300);
 
-  const edge = page.locator('[data-testid="rail-edge"]');
-  if (await edge.isVisible().catch(() => false)) await edge.hover();
+  await page.keyboard.press("Control+\\");
   const panel = page.locator('[data-testid="rail-panel"]');
   await panel.waitFor({ timeout: 5000 });
-  await page.locator('[data-testid="rail-pin"]').click();
   await expect(panel).toHaveAttribute("data-rail-state", "pinned");
 
   const row = page.locator('[data-section="recent"] [data-testid="rail-item"]');

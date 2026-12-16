@@ -377,12 +377,12 @@ async function paneActionsOpacity(page: Page): Promise<number> {
 test("simple：阅读轨恒显 + 栏目头按钮 opacity=1", async ({ page }) => {
   await boot(page, "simple");
 
-  // 阅读轨强制展开（浮层形态，不写 railState）。
+  // 阅读轨强制显示（flex 常驻，不写 railState）。
   await expect(page.getByTestId("rail-panel")).toBeVisible();
   const railState = await page
     .getByTestId("rail-panel")
     .getAttribute("data-rail-state");
-  expect(railState).toBe("hover");
+  expect(railState).toBe("pinned");
   // 用户 railState 未被写穿。
   expect(
     await page.evaluate(
@@ -403,8 +403,7 @@ test("standard：阅读轨按自身状态、栏目头按钮仅 hover 显现", as
 }) => {
   await boot(page, "standard");
 
-  // 折叠态只渲染边缘条，面板不可见。
-  await expect(page.getByTestId("rail-edge")).toBeVisible();
+  // 隐藏态面板不可见。
   await expect(page.getByTestId("rail-panel")).toHaveCount(0);
 
   // 栏目头按钮默认 opacity 0。
@@ -423,9 +422,8 @@ test("hardcore：阅读轨隐藏、左缘 hover 不唤出、栏目头按钮不�
 }) => {
   await boot(page, "hardcore");
 
-  // 阅读轨整体隐藏（面板与边缘条都不渲染）。
+  // 阅读轨整体隐藏（面板不渲染）。
   await expect(page.getByTestId("rail-panel")).toHaveCount(0);
-  await expect(page.getByTestId("rail-edge")).toHaveCount(0);
   expect(
     await page.evaluate(
       () =>
@@ -439,7 +437,6 @@ test("hardcore：阅读轨隐藏、左缘 hover 不唤出、栏目头按钮不�
   await page.mouse.move(2, viewport.height / 2, { steps: 4 });
   await page.waitForTimeout(500);
   await expect(page.getByTestId("rail-panel")).toHaveCount(0);
-  await expect(page.getByTestId("rail-edge")).toHaveCount(0);
 
   // 栏目头按钮 hover 不显现（hardcore 下顶栏收拢，用 force 绕过裁剪命中）。
   await page.locator(".pane-actions").first().hover({ force: true });

@@ -237,7 +237,7 @@ test.describe("选区胶囊双模式", () => {
     await setMode(page, "preview");
     await page.locator(".preview-content").waitFor({ state: "visible" });
 
-    await page.locator('[data-testid="rail-edge"]').click();
+    await page.keyboard.press("Control+\\");
     await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
 
     await selectRange(page, ".preview-content p", 0, 6);

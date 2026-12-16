@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  HOVER_CLOSE_MS,
-  HOVER_OPEN_MS,
-  RAIL_EDGE_PX,
   RAIL_SEARCH_TIMES,
   RAIL_SECTIONS,
   RAIL_WIDTH_PX,
@@ -11,6 +8,7 @@ import {
   filterSearchHits,
   matchRanges,
   nextRailState,
+  normalizeRailState,
   splitByRanges,
   timeBucketOf,
   type RailEvent,
@@ -37,11 +35,8 @@ const SAMPLE: RecentFile[] = [
 ];
 
 describe("railView —— 常量", () => {
-  it("边缘条 12px、栏宽 240px、收回 300ms、展开驻留 250ms", () => {
-    expect(RAIL_EDGE_PX).toBe(12);
-    expect(RAIL_WIDTH_PX).toBe(240);
-    expect(HOVER_CLOSE_MS).toBe(300);
-    expect(HOVER_OPEN_MS).toBe(250);
+  it("默认栏宽 280px（两态收敛，无边缘条常量）", () => {
+    expect(RAIL_WIDTH_PX).toBe(280);
   });
 
   it("段固定为 现在/收藏/最近/分类", () => {
@@ -60,38 +55,33 @@ describe("railView —— 常量", () => {
   });
 });
 
-describe("nextRailState —— 三态状态机", () => {
+describe("nextRailState —— 两态状态机", () => {
   const state = (c: RailState, e: RailEvent) => nextRailState(c, e);
 
-  it("折叠 + 悬停进入 → 浮层", () => {
-    expect(state("collapsed", { type: "hover-enter" })).toBe("hover");
-  });
-
-  it("浮层 + 指针离开 → 折叠", () => {
-    expect(state("hover", { type: "hover-leave" })).toBe("collapsed");
-  });
-
-  it("悬停浮层里可以钉住；钉住后指针离开不收回", () => {
-    expect(state("hover", { type: "toggle-pin" })).toBe("pinned");
-    expect(state("pinned", { type: "hover-leave" })).toBe("pinned");
-    expect(state("pinned", { type: "hover-enter" })).toBe("pinned");
-  });
-
-  it("折叠 + 钉住 → 常驻；常驻再钉住 → 折叠", () => {
+  it("隐藏 + 钉住 → 显示；显示再钉住 → 隐藏", () => {
     expect(state("collapsed", { type: "toggle-pin" })).toBe("pinned");
     expect(state("pinned", { type: "toggle-pin" })).toBe("collapsed");
   });
 
-  it("⌘\\ 在 钉住 ↔ 折叠 之间切换", () => {
+  it("⌘\\ 在 显示 ↔ 隐藏 之间切换", () => {
     expect(state("pinned", { type: "toggle-key" })).toBe("collapsed");
     expect(state("collapsed", { type: "toggle-key" })).toBe("pinned");
-    expect(state("hover", { type: "toggle-key" })).toBe("pinned");
   });
 
-  it("collapse 事件从任意态都回到折叠", () => {
-    for (const c of ["collapsed", "hover", "pinned"] as RailState[]) {
+  it("collapse 事件从任意态都回到隐藏", () => {
+    for (const c of ["collapsed", "pinned"] as RailState[]) {
       expect(state(c, { type: "collapse" })).toBe("collapsed");
     }
+  });
+});
+
+describe("normalizeRailState —— 旧持久值归一", () => {
+  it("pinned 原样；collapsed 与旧 hover 都归一为 collapsed", () => {
+    expect(normalizeRailState("pinned")).toBe("pinned");
+    expect(normalizeRailState("collapsed")).toBe("collapsed");
+    expect(normalizeRailState("hover")).toBe("collapsed");
+    expect(normalizeRailState(undefined)).toBe("collapsed");
+    expect(normalizeRailState("unknown")).toBe("collapsed");
   });
 });
 

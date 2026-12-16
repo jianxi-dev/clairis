@@ -1456,11 +1456,9 @@ async function openRailPreview(page: Page): Promise<void> {
     );
     w.__biaoyue_store__.getState().setRailDensity("compact");
   });
-  const edge = page.locator('[data-testid="rail-edge"]');
-  if (await edge.isVisible().catch(() => false)) await edge.hover();
+  await page.keyboard.press("Control+\\");
   const panel = page.locator('[data-testid="rail-panel"]');
   await expect(panel).toBeVisible();
-  await page.locator('[data-testid="rail-pin"]').click();
   await expect(panel).toHaveAttribute("data-rail-state", "pinned");
 
   const row = page

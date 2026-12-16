@@ -43,7 +43,7 @@ async function openOverlay(page: Page) {
   await expect(page.locator('[data-testid="shortcut-overlay"]')).toBeVisible();
 }
 
-test("默认态：总览 66 行，data-shortcut-id 与默认源 id 集合相等", async ({
+test("默认态：总览行数等于默认源，data-shortcut-id 与默认源 id 集合相等", async ({
   page,
 }) => {
   await boot(page);
@@ -109,7 +109,9 @@ async function shot(page: Page, name: string) {
 test("证据采集：默认 / 覆盖 / 关闭 / 设置核心四态", async ({ page }) => {
   await boot(page);
   await openOverlay(page);
-  await expect(page.locator('[data-testid="shortcut-row"]')).toHaveCount(66);
+  await expect(page.locator('[data-testid="shortcut-row"]')).toHaveCount(
+    DEFAULTS.length,
+  );
   await shot(page, "keybindings-default");
 
   const override = [
@@ -178,7 +180,7 @@ test("证据采集：默认 / 覆盖 / 关闭 / 设置核心四态", async ({ pa
       {
         states: [
           {
-            state: "default-66",
+            state: "default-65",
             screenshot: "keybindings-default.png",
             assertion: "passed",
           },

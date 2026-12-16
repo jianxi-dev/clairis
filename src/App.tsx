@@ -854,18 +854,6 @@ function App() {
   }, []);
 
   useEffect(() => {
-    // 固定隐藏是 collapsed 的强化态：其它可见性快捷键先取消隐藏，
-    // 再按「视 hidden = collapsed」走既有语义。
-    const revealIfHidden = (): boolean => {
-      const es = useEditorStore.getState();
-      if (es.config.railPinHidden ?? false) {
-        es.setConfig({ railPinHidden: false });
-        void saveAppConfig();
-        return true;
-      }
-      return false;
-    };
-
     const handler = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey;
       const store = useStore.getState();
@@ -1015,19 +1003,6 @@ function App() {
       }
 
       switch (command) {
-        case "toggle-rail-pin-hidden":
-          // 设置场景是覆盖层：底下 rails 不可见，静默改隐藏态用户无从察觉（#924）。
-          if (store.scene === "settings") return;
-          e.preventDefault();
-          {
-            const es = useEditorStore.getState();
-            const next = !(es.config.railPinHidden ?? false);
-            es.setConfig({ railPinHidden: next });
-            if (next) store.setRailState("collapsed");
-            void saveAppConfig();
-          }
-          return;
-
         case "open-grid":
           e.preventDefault();
           openGridOverview();
@@ -1048,7 +1023,7 @@ function App() {
           } else if (store.scene === "workspace") {
             store.setRailChip(kind ?? "all");
             store.setRailSection("category");
-            if (store.railState === "collapsed") store.setRailState("hover");
+            if (store.railState === "collapsed") store.setRailState("pinned");
           }
           return;
         }
@@ -1093,15 +1068,17 @@ function App() {
 
         case "toggle-reading-rail": {
           e.preventDefault();
-          const base = revealIfHidden() ? "collapsed" : store.railState;
-          store.setRailState(base === "collapsed" ? "pinned" : "collapsed");
+          store.setRailState(
+            store.railState === "collapsed" ? "pinned" : "collapsed",
+          );
           return;
         }
 
         case "toggle-rail-pin": {
           e.preventDefault();
-          const base = revealIfHidden() ? "collapsed" : store.railState;
-          store.setRailState(base === "pinned" ? "hover" : "pinned");
+          store.setRailState(
+            store.railState === "pinned" ? "collapsed" : "pinned",
+          );
           return;
         }
 
