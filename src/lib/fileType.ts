@@ -18,7 +18,10 @@ export type FileTypeKind =
   | "audio"
   | "xmind"
   | "excalidraw"
-  | "drawio";
+  | "drawio"
+  | "docx"
+  | "xlsx"
+  | "pptx";
 
 /** 规格 §10 的 8 类色值，与 tokens.css 必须一致（有 e2e 断言兜底）。 */
 export const TYPE_COLORS: Record<FileTypeKind, string> = {
@@ -33,6 +36,9 @@ export const TYPE_COLORS: Record<FileTypeKind, string> = {
   xmind: "#0f766e",
   excalidraw: "#0369a1",
   drawio: "#6d28d9",
+  docx: "#2b579a",
+  xlsx: "#217346",
+  pptx: "#b7472a",
 };
 
 const EXT: Record<string, FileTypeKind> = {
@@ -77,6 +83,9 @@ const EXT: Record<string, FileTypeKind> = {
   xmind: "xmind",
   excalidraw: "excalidraw",
   drawio: "drawio",
+  docx: "docx",
+  xlsx: "xlsx",
+  pptx: "pptx",
 };
 
 /** 取文件类型；认不出的按文本处理（图标与颜色都不至于缺） */

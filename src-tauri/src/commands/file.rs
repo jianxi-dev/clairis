@@ -53,6 +53,8 @@ const DOC_EXTENSIONS: &[&str] = &[
     "fish",
     "ps1",
     "docx",
+    "xlsx",
+    "pptx",
     "xmind",
     "excalidraw",
     "drawio",
@@ -720,7 +722,7 @@ mod tests {
         // docx / xlsx / pptx / xmind 是 ZIP 二进制，走 BINARY_EXTENSIONS 分支；
         // excalidraw / drawio 是文本（JSON / XML），留在 DOC_EXTENSIONS 走 read_to_string。
         for ext in DOC_EXTENSIONS {
-            if *ext == "docx" || *ext == "xmind" {
+            if *ext == "docx" || *ext == "xlsx" || *ext == "pptx" || *ext == "xmind" {
                 continue;
             }
             let name = format!("file.{ext}");
@@ -731,6 +733,18 @@ mod tests {
         assert!(is_binary_extension(Path::new("file.xlsx")));
         assert!(is_binary_extension(Path::new("file.pptx")));
         assert!(is_binary_extension(Path::new("file.xmind")));
+    }
+
+    #[test]
+    fn office_extensions_are_supported_documents() {
+        // xlsx / pptx 与 docx 同为受支持文档：进入最近扫描 / 检索 / 打开过滤，
+        // 且因是 ZIP 二进制不走 read_to_string（BINARY_EXTENSIONS 分支）。
+        for ext in ["docx", "xlsx", "pptx"] {
+            let name = format!("file.{ext}");
+            let p = Path::new(&name);
+            assert!(is_supported_document(p), "{ext} 必须是受支持文档");
+            assert!(is_binary_extension(p), "{ext} 必须是二进制扩展名");
+        }
     }
 
     #[test]

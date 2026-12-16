@@ -18,6 +18,9 @@ describe("文件类型 → 图标 / 类型色（layout-portal 1.1）", () => {
     expect(fileTypeOf("x.xmind")).toBe("xmind");
     expect(fileTypeOf("x.excalidraw")).toBe("excalidraw");
     expect(fileTypeOf("x.drawio")).toBe("drawio");
+    expect(fileTypeOf("x.docx")).toBe("docx");
+    expect(fileTypeOf("x.xlsx")).toBe("xlsx");
+    expect(fileTypeOf("x.pptx")).toBe("pptx");
   });
 
   it("大小写不敏感，认不出的按文本", () => {
@@ -39,6 +42,9 @@ describe("文件类型 → 图标 / 类型色（layout-portal 1.1）", () => {
       xmind: "#0f766e",
       excalidraw: "#0369a1",
       drawio: "#6d28d9",
+      docx: "#2b579a",
+      xlsx: "#217346",
+      pptx: "#b7472a",
     });
   });
 

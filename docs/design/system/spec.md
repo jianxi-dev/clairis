@@ -44,11 +44,11 @@ source_of_truth: canonical
 保留现有 `Icon` 组件 `fill="currentColor"` 契约：描边图标在 path 上写
 `fill="none" stroke="currentColor" stroke-width="1.7"`。新增概念必须同时更新 `src/ui/icons.ts` 的 `ICONS` 表，禁止组件内联一次性 SVG。
 
-### 2.3 语义分组（41 概念）
+### 2.3 语义分组（44 概念）
 
 | 组 | 概念 |
 |---|---|
-| 文件类型（8） | markdown / html / text / pdf / video / image / code / audio |
+| 文件类型（11） | markdown / html / text / pdf / video / image / code / audio / docx / xlsx / pptx |
 | 导航与外观（10） | folder / file / search / grid / pin / chevronLeft / chevronRight / sun / moon / monitor |
 | 动作（17） | close / settings / expand / more / eye / pencil / export / share / locate / copyPath / copy / copyFile / trash / cut / paste / arrowUp / arrowDown |
 | 状态（2） | check / warning |
@@ -62,6 +62,8 @@ source_of_truth: canonical
 **selectAll 图形规范**：方形复选框外框 + 勾（与纯勾 check 区分），24×24 viewBox、描边 1.7、密集档 14px；几何见台账「文档属性全选按钮」。
 
 **字段类型图形规范（doc-property-field-types）**：字段类型选择区 / 类型菜单使用 `calendar`（日期）/ `fieldNumber`（数字）/ `fieldSelect`（单选）/ `fieldMultiselect`（多选）/ `fieldSwitch`（开关）/ `fieldTags`（标签）/ `fieldUrl`（网址）/ `fieldPhone`（电话）/ `fieldEmail`（电子邮件）/ `fieldList`（列表）/ `attachment`（文件和媒体），共 11 个；24×24 viewBox、描边 1.7、密集档 14px，全部经 `src/ui/icons.ts` 注册表渲染，SHALL NOT 组件内联一次性 SVG。文本 / 文件和媒体 / 日期时间三类 SHALL 复用既有 `text` / `file` / `clock` 概念，不新增同义图标。几何见台账「字段类型图标集」。
+
+**Office 文件类型图形规范（viewer-document-foundations）**：`docx` / `xlsx` / `pptx` 三个文件类型图标与既有 `markdown` / `html` / `text` / `pdf` 同族——统一文档外框（左上角折角矩形）+ 类型专属字形：docx = 两道「W」形波浪笔（Word），xlsx = 两道竖线 + 两道横线交叉成表（Excel），pptx = 居中播放三角（PPT）。24×24 viewBox、等效笔画 1.7、密集档 14px、`currentColor`，经 `src/ui/icons.ts` 注册表渲染，SHALL NOT 组件内联一次性 SVG。类型色由容器 `--type-docx` / `--type-xlsx` / `--type-pptx` 提供（见 §6）；三图标 SHALL 两两可区分、SHALL NOT 复用同一构图。
 
 **copyPath / copyFile 图形规范**：copyPath = 文件夹 + 斜杠（路径语义），copyFile = 文档 + 向右上箭头（文件语义）；两图形 SHALL 可区分、SHALL NOT 复用同一构图。网格 / 笔画引用 §2.1，密集工具条档 14px；具体几何见台账「信息窗复制图标」。
 
@@ -189,7 +191,7 @@ UI 缩放档只约束**界面 chrome 容器**，不约束正文。默认三档�
 
 **文本弱化档（`--app-text-4`）**：`--app-text-3` 之后的更淡一档，**仅用于低干扰辅助图标**（如信息窗复制图标的默认态），SHALL NOT 用于正文、说明文字或任何承载信息的文本——该档对比度低于 §7.8 的次要 / 大字下限，只作纯装饰性图标的静息色。消费约定：默认取 `--app-text-4`，hover 提亮到 `--app-text`（恢复为可读正文色）。
 
-**类型色**（三主题不换色，类型色是识别标志）：markdown `#6366f1`、html `#f59e0b`、text `#64748b`、pdf `#ef4444`、video `#a855f7`、image `#10b981`、code `#06b6d4`、audio `#ec4899`。
+**类型色**（三主题不换色，类型色是识别标志）：markdown `#6366f1`、html `#f59e0b`、text `#64748b`、pdf `#ef4444`、video `#a855f7`、image `#10b981`、code `#06b6d4`、audio `#ec4899`、xmind `#0f766e`、excalidraw `#0369a1`、drawio `#6d28d9`、docx `#2b579a`、xlsx `#217346`、pptx `#b7472a`。
 
 **错误 / 危险语义色**：亮色 `#a8402f`、暗色 `#e08b7a`（callout danger/error 与错误文本在用）。该二值现由 `--app-danger` 承载，实底文字色为 `--app-on-danger`（三主题见 `tokens.css`），数值不变。**红色只用于错误**，绝不用于脏状态、未保存、警告提示。注意 `--type-pdf` 的 `#ef4444` 是**文件类型色**，不是错误色，两者不可混用。
 
