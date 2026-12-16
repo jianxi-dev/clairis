@@ -10,7 +10,8 @@ import { log } from "../../utils/log";
  * （段落 / 标题 / 表格 / 列表），本组件直接渲染为只读文档视图：
  * - 不进 CM6、不经 Markdown 中间表示、不注入任意 HTML（零执行）；
  * - 无 contenteditable、无编辑 / 保存入口；
- * - 样式复用阅读排版 tokens（.preview-content 作用域）。
+ * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css），不依赖
+ *   Markdown 预览的 .preview-content 通用排版。
  */
 
 /** 文本 run：一段带格式标记的纯文本（与 Rust `DocRun` camelCase 对齐）。 */
@@ -144,11 +145,11 @@ export default function DocxViewer({ filePath }: DocxViewerProps) {
     return (
       <div className="preview-shell" data-testid="docx-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope docx-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           无法预览：文件路径缺失
@@ -161,11 +162,11 @@ export default function DocxViewer({ filePath }: DocxViewerProps) {
     return (
       <div className="preview-shell" data-testid="docx-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope docx-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           正在读取 Word 文档…
@@ -178,7 +179,7 @@ export default function DocxViewer({ filePath }: DocxViewerProps) {
     return (
       <div className="preview-shell" data-testid="docx-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope docx-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
@@ -194,11 +195,11 @@ export default function DocxViewer({ filePath }: DocxViewerProps) {
   return (
     <div className="preview-shell" data-testid="docx-viewer">
       <div
-        className="preview-content docx-readonly"
+        className="viewer-scope docx-readonly"
         data-testid="docx-viewer-content"
       >
         {blocks.length === 0 ? (
-          <p style={{ color: "var(--reader-ink-3)" }}>（空文档）</p>
+          <p style={{ color: "var(--viewer-ink-3)" }}>（空文档）</p>
         ) : (
           renderBlocks(blocks, "docx")
         )}

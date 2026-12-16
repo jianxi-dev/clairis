@@ -8,6 +8,7 @@ import "./styles/search-float.css";
 import "./styles/tokens.css";
 import "./styles/primitives.css";
 import "./styles/reader.css";
+import "./styles/viewers.css";
 import "./styles/player.css";
 import "./styles/browser.css";
 import "./styles/print.css";

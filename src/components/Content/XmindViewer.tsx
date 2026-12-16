@@ -11,7 +11,8 @@ import { log } from "../../utils/log";
  * 只读大纲 / 树视图：
  * - 不进 CM6、不经 Markdown 中间表示、不注入任意 HTML（零执行）；
  * - 无 contenteditable、无编辑 / 保存入口；
- * - 子主题可折叠展开；样式复用阅读排版 tokens（.preview-content 作用域）。
+ * - 子主题可折叠展开；样式走独立只读作用域（.viewer-scope，见 styles/viewers.css），
+ *   不依赖 Markdown 预览的 .preview-content 通用排版。
  */
 
 /** 受控大纲节点：标题 + 子主题树（与 Rust `OutlineTopic` camelCase 对齐）。 */
@@ -121,11 +122,11 @@ export default function XmindViewer({ filePath }: XmindViewerProps) {
     return (
       <div className="preview-shell" data-testid="xmind-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope xmind-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           无法预览：文件路径缺失
@@ -138,11 +139,11 @@ export default function XmindViewer({ filePath }: XmindViewerProps) {
     return (
       <div className="preview-shell" data-testid="xmind-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope xmind-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           正在读取 XMind 思维导图…
@@ -155,7 +156,7 @@ export default function XmindViewer({ filePath }: XmindViewerProps) {
     return (
       <div className="preview-shell" data-testid="xmind-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope xmind-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
@@ -171,11 +172,11 @@ export default function XmindViewer({ filePath }: XmindViewerProps) {
   return (
     <div className="preview-shell" data-testid="xmind-viewer">
       <div
-        className="preview-content xmind-readonly"
+        className="viewer-scope xmind-readonly"
         data-testid="xmind-viewer-content"
       >
         {topics.length === 0 ? (
-          <p style={{ color: "var(--reader-ink-3)" }}>（空思维导图）</p>
+          <p style={{ color: "var(--viewer-ink-3)" }}>（空思维导图）</p>
         ) : (
           <ul className="xmind-outline">
             {topics.map((topic, i) => (
