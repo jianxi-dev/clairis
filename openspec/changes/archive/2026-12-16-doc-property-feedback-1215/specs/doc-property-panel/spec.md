@@ -14,10 +14,35 @@
 - **WHEN** 文档 frontmatter 只有 `created` / `updated`，用户打开该文档
 - **THEN** 属性面板 SHALL 自动隐藏（不渲染折叠标题行、不渲染任何面板节点），SHALL NOT 展开字段区；鼠标滑入面板所在区域时 SHALL 显示折叠标题行，移出后 SHALL 恢复隐藏
 
+#### Scenario: 仅托管日期完全隐藏
+
+- **WHEN** 文档 frontmatter 只有 `created` / `updated`，用户打开该文档
+- **THEN** 属性面板 SHALL 完全隐藏（不渲染折叠标题行、不渲染任何面板节点），只留透明滑入哨兵，SHALL NOT 展开字段区
+
+#### Scenario: 仅托管日期 hover 显示
+
+- **WHEN** 文档只有托管日期且面板自动隐藏，用户把鼠标滑入面板所在区域
+- **THEN** 面板 SHALL 显示折叠标题行 + 倒三角；鼠标移出后 SHALL 恢复自动隐藏
+
+#### Scenario: 无字段默认折叠
+
+- **WHEN** 文档 frontmatter 为空或不含任何用户字段，用户打开该文档
+- **THEN** 属性面板 SHALL 默认折叠、不展开字段区
+
+#### Scenario: 无字段完全隐藏
+
+- **WHEN** 文档 frontmatter 为空或不含任何用户字段，用户打开该文档
+- **THEN** 属性面板 SHALL 完全隐藏（不渲染折叠标题行、不渲染任何面板节点）
+
 #### Scenario: 无字段默认折叠并自动隐藏
 
 - **WHEN** 文档 frontmatter 为空或不含任何用户字段，用户打开该文档
 - **THEN** 属性面板 SHALL 默认折叠并自动隐藏
+
+#### Scenario: 有用户字段默认展开
+
+- **WHEN** 文档含至少一个用户字段，用户打开该文档
+- **THEN** 属性面板 SHALL 默认展开且 SHALL NOT 自动隐藏
 
 #### Scenario: 有用户字段默认展开且不隐藏
 

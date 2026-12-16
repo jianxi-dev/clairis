@@ -2,7 +2,7 @@
 title: 需求实现状态总览
 type: delivery
 status: accepted
-last_updated: 2026-12-11
+last_updated: 2026-12-16
 source_of_truth: supporting
 ---
 
@@ -292,7 +292,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | E-46 修订（块树） | 分栏编辑防双活与 stale：单元格块级切分、栏内多格式复用预览渲染、编辑/预览列归属一致 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2067） |
 | E-51 块树单一真相源 | 分栏与列表嵌套由同一派生块树驱动（无 DOM、可单测+fuzz），替代两套渲染真相源 | ✅ | change `editor-block-tree`（归档 2026-12-03，PR #2063） |
 
-### doc-property-panel（32）
+### doc-property-panel（54）
 
 | 编号 | 需求 | 状态 | 证据 |
 |---|---|---|---|
@@ -306,6 +306,7 @@ openspec status --change <name>   # 单个变更工件完成度
 | P-1/P-2/P-3/P-4/P-5/P-6/P-10 修订 + 3 新增 | 13 类字段与内联选择区；日期时间面板 v2（7 行胶囊滚轮、23/59 循环、头部对齐、Esc、提示短语、输入宽度）；预览折叠常显与无 frontmatter 嵌入；B 值区整列可点；footer 收口；created/updated 回退与首存写回 | ✅ | change `doc-property-field-types`（12/12 票，PR #2198–#2201/#2214/#2216–#2222，归档 `openspec/changes/archive/2026-12-07-doc-property-field-types`） |
 | P-2/P-3/P-4/P-5/P-6/P-10/P-11 修订 + 13 新增 | 文档属性反馈 2026-12-08：A 模式停用并固定 B；13 类字段与数字/附件图标；日期面板 v3；面板内双击稳定；单选双通道；文件单击与四类输入满格；胶囊滑出关闭钮；预览态多选只读胶囊；移除末尾提示行但保留落点；footer 日期垂直居中；托管日期仅用文件元信息；标题四路同步且新建不写 title；标签自动键 tags | ✅ | change `doc-property-feedback-1208`（13/13 票，归档 `openspec/changes/archive/2026-12-08-doc-property-feedback-1208`） |
 | P-2/P-3/P-4/P-5/P-6/P-8/P-10 修订 | 文档属性反馈 2026-12-09：胶囊视觉统一（圆角/字号/关闭钮）；日期时间面板 v4（缩放高度一致、循环无空白、间距加倍）；日期输入字号一致；数字图标 123；列表链接显示文档名而 YAML 保留 `[[ ]]`；多选点击稳定；字段类型覆盖改路径迁移保持（标签/多选/电话不丢）；新增字段选择区隐藏单选（存量保留可用） | ✅ | change `doc-property-feedback-1209`（7/7 票 #2333–#2339，PR #2350–#2355，归档 `openspec/changes/archive/2026-12-09-doc-property-feedback-1209`） |
+| 文档属性默认折叠策略修订 + 2 新增 | 2026-12-15 MD 批阅反馈：仅托管日期/无字段文档属性默认折叠并自动隐藏（滑入显现折叠标题行+倒三角、按文档记忆、docKey 隔离、新建光标落属性面板下一行行首）；双击标题行切换折叠/展开（控件不误触、单击空白不触发）；footer 修改日期在前/创建日期在后、M/C 标记随日期移动 | ✅ | change `doc-property-feedback-1215`（3/3 实施票 + 收口，归档 `openspec/changes/archive/2026-12-16-doc-property-feedback-1215`；规格 issue #2718） |
 
 ### search-replace-float（6）
 
