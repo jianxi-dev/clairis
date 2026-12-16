@@ -168,3 +168,39 @@ test("[#2743] 预览态切编辑态：覆盖层与占位对齐（|Δ|≤1px）",
   expect(dBack).toBeLessThanOrEqual(1);
   await page.screenshot({ path: path.join(OUT, "switch-back-preview.png") });
 });
+
+test("[#2743] 切模式时视频块在视口外：覆盖层不得沿用旧模式 rect", async ({
+  page,
+}) => {
+  await boot(page);
+  const before = Array.from(
+    { length: 30 },
+    (_, i) => `前面段落 ${i + 1}：撑开滚动行程的正文。`,
+  ).join("\n\n");
+  const after = Array.from(
+    { length: 30 },
+    (_, i) => `后面段落 ${i + 1}：撑开滚动行程的正文。`,
+  ).join("\n\n");
+  const doc = `${before}\n\n![clip](<assets/clip.mp4>){width=738}\n\n${after}\n`;
+
+  // 预览态：视频块滚出视口（占位仍在 DOM，但覆盖层已定位）。
+  await openDoc(page, doc, "preview", "switch-out");
+  const prevSlot = ".preview-content .preview-media-slot[data-media-slot]";
+  await expect(page.locator(prevSlot)).toHaveCount(1);
+  await page.locator(".content-scroll").evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await page.waitForTimeout(400);
+
+  // 切编辑态：视频块在视口外，CM6 不建占位 → 覆盖层必须移出视口，
+  // 不得停在预览态 rect（#2743 真机「画面漂移、浮层错位压住正文」）。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  await page.locator(".cm-content").waitFor({ timeout: 10000 });
+  await page.waitForTimeout(800);
+  const host = page.locator("[data-media-pane]");
+  await expect(host).toHaveCSS("left", "-99999px");
+  await page.screenshot({ path: path.join(OUT, "switch-out-offscreen.png") });
+});
