@@ -170,6 +170,16 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     stroke: true,
     paths: [columnStrokePath("columns5")],
   },
+  panelLeft: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.panelLeft.s ?? ""],
+  },
+  panelRight: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.panelRight.s ?? ""],
+  },
   TableGridOutlined: {
     kind: "paths",
     paths: [

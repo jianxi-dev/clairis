@@ -56,6 +56,8 @@ export type IconName =
   | "splitDown"
   | "splitLeft"
   | "splitUp"
+  | "panelLeft"
+  | "panelRight"
   | "locate"
   | "refresh"
   | "copyPath"
@@ -410,6 +412,19 @@ export const ICONS: Record<IconName, IconDef> = {
   splitUp: {
     label: "向上分栏",
     parts: [{ s: "M5 4h14v6.5H5z", dash: "2 2" }, { s: "M5 13.5h14v6.5H5z" }],
+  },
+  /**
+   * 左右栏切换（viewer-document-foundations D5）：整框 + 侧栏板。
+   * panelLeft = 侧栏在左（竖板靠左），panelRight = 侧栏在右（竖板靠右），
+   * 两图标镜像对称、语义与「侧栏在哪一侧」一致。
+   */
+  panelLeft: {
+    label: "左边栏",
+    s: "M3.5 5h17v14h-17z M9 5v14",
+  },
+  panelRight: {
+    label: "右边栏",
+    s: "M3.5 5h17v14h-17z M15 5v14",
   },
   refresh: {
     label: "刷新",
