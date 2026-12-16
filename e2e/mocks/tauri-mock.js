@@ -1111,6 +1111,10 @@ function mockInvoke(cmd, args) {
     if (Array.isArray(failDocx) && failDocx.indexOf(args.path) >= 0) {
       return Promise.reject("不是有效的 Word 文档（缺少 word/document.xml）");
     }
+    var macroDocx = window.__biaoyue_docx_macro__;
+    if (Array.isArray(macroDocx) && macroDocx.indexOf(args.path) >= 0) {
+      return Promise.reject("含宏的 Word 文档已拒绝（不支持宏执行）");
+    }
     var override = window.__biaoyue_docx_blocks__;
     if (Array.isArray(override)) return cloneJson(override);
     return [

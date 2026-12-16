@@ -17,6 +17,8 @@ use crate::errors::AppError;
 
 /// docx 主文档条目名（OOXML 固定路径）。
 const DOCUMENT_ENTRY: &str = "word/document.xml";
+/// 宏工程条目：出现即视为含宏文档，拒绝（零执行铁律）。
+const VBA_PROJECT_ENTRY: &str = "word/vbaProject.bin";
 
 // ── zip 资源上限（防 zip bomb）─────────────────────────────
 // 与 `extension_packages::extract_zip` 的三条配额同值；本模块只按名读取单个
@@ -78,6 +80,7 @@ pub(crate) fn has_zip_magic(path: &Path) -> Result<bool, AppError> {
 ///
 /// 扩展名命中但 magic / 结构不符 → 可读错误（不 panic）；扩展名不符但 magic
 /// 与结构命中时以 magic 为准（防改名伪装由调用方决定分流，此处仍判 docx）。
+/// 含宏工程（`word/vbaProject.bin`）→ 拒绝（零执行）。
 pub fn detect_docx(path: &Path) -> Result<(), AppError> {
     let ext_ok = path
         .extension()
@@ -101,17 +104,28 @@ pub fn detect_docx(path: &Path) -> Result<(), AppError> {
             format!("zip 条目数 {} 超过上限 {MAX_ZIP_ENTRIES}", archive.len()),
         ));
     }
-    let has_document = (0..archive.len()).any(|index| {
-        archive
-            .by_index(index)
-            .map(|e| e.name() == DOCUMENT_ENTRY)
-            .unwrap_or(false)
-    });
+    let mut has_document = false;
+    let mut has_vba = false;
+    for index in 0..archive.len() {
+        let name = match archive.by_index(index) {
+            Ok(e) => e.name().to_string(),
+            Err(_) => continue,
+        };
+        if name == DOCUMENT_ENTRY {
+            has_document = true;
+        }
+        if name == VBA_PROJECT_ENTRY {
+            has_vba = true;
+        }
+    }
     if !has_document {
         return Err(validation(
             "docx",
             "不是有效的 Word 文档（缺少 word/document.xml）",
         ));
+    }
+    if has_vba {
+        return Err(validation("docx", "含宏的 Word 文档已拒绝（不支持宏执行）"));
     }
 
     Ok(())
@@ -120,7 +134,7 @@ pub fn detect_docx(path: &Path) -> Result<(), AppError> {
 /// 受限解包：只读取 zip 内 `word/document.xml` 一个条目，返回其文本内容。
 ///
 /// 不解压整包到磁盘（避免穿越 / 半写），读前校验条目名安全、声明大小与累计
-/// 体积不超上限；找不到条目 → 可读错误。
+/// 体积不超上限；找不到条目 → 可读错误；含宏工程（`word/vbaProject.bin`）→ 拒绝。
 pub fn extract_docx_document_xml(path: &Path) -> Result<String, AppError> {
     let file = std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| zip_err("打开 zip", e))?;
@@ -131,6 +145,14 @@ pub fn extract_docx_document_xml(path: &Path) -> Result<String, AppError> {
             "docx",
             format!("zip 条目数 {entry_count} 超过上限 {MAX_ZIP_ENTRIES}"),
         ));
+    }
+
+    for index in 0..entry_count {
+        if let Ok(e) = archive.by_index(index) {
+            if e.name() == VBA_PROJECT_ENTRY {
+                return Err(validation("docx", "含宏的 Word 文档已拒绝（不支持宏执行）"));
+            }
+        }
     }
 
     let mut entry = archive
@@ -726,6 +748,40 @@ mod tests {
         let err = detect_docx(&path).expect_err("缺 document.xml 应被拒");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert!(err.to_string().contains("word/document.xml"), "got {err}");
+    }
+
+    #[test]
+    fn detect_rejects_macro_docx() {
+        let dir = temp_dir("detect-vba");
+        let path = dir.path().join("macro.docx");
+        build_zip(
+            &path,
+            &[
+                ("word/document.xml", b"<w:document/>"),
+                (VBA_PROJECT_ENTRY, b"macro-bytes"),
+            ],
+        );
+
+        let err = detect_docx(&path).expect_err("含宏应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("宏"), "got {err}");
+    }
+
+    #[test]
+    fn extract_rejects_macro_docx() {
+        let dir = temp_dir("extract-vba");
+        let path = dir.path().join("macro.docx");
+        build_zip(
+            &path,
+            &[
+                ("word/document.xml", b"<w:document/>"),
+                (VBA_PROJECT_ENTRY, b"macro-bytes"),
+            ],
+        );
+
+        let err = extract_docx_document_xml(&path).expect_err("含宏应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("宏"), "got {err}");
     }
 
     #[test]
