@@ -451,3 +451,55 @@ source_of_truth: historical
 ## 十五、v6 插件生态调用入口规划（2026-12-16 用户问题）
 
 用户提出后续插件功能如何方便调用、是否要在左边栏增加功能图标。本版新增 §5.4：不在左栏按插件/功能添加常驻图标；采用「统一调用契约 + `⌘P` 全局命令面板（主入口）+ 上下文贡献点 + 右侧 Agent 技能调用 + 设置→插件中心（贡献清单/试用/权限）」；依据现行扩展 manifest（`commands/skills` 仍为预留空槽、菜单只能引用宿主命令目录、零执行与 ADR 0013 边界）明确先开放下一版 schema 与统一 InvocationRegistry，再做面板/上下文/Agent；声明式动作配方与沙箱代码动作后置。左栏最多在真实可发现性数据不足时增加单个「插件中心」入口（非每插件图标），默认不做。
+
+---
+
+## 十六、v7 GenOffice 参考修订（2026-12-17）
+
+> 依据：`docs/research/technical/genoffice-format-engine-reference-analysis.md`（对照 `genspark-ai/genoffice` 本地快照）。本版仅在**只读范围**内采纳其**跨格式工程原则**与**三格式实现契约**来改进落地方案；**不引入**其 Electron 外壳与编辑器栈。research 属第 6 层（不参与裁定），采纳项以本节及各 change 的 proposal/design/tasks 为准。
+
+### 16.1 采纳的跨格式原则（映射到各 change）
+
+1. **解析 / 渲染 / 编辑器三层分离** → 我方只读链路 = Rust 解析层 + 前端渲染层；解析层产出**纯数据结构**，不得漏出渲染器专用类型；**不引入编辑器层**。
+2. **原始文件即真相源 + 窄补丁 + 字节保留** → 只读阶段不涉及写；作为**未来生成/编辑**的保留原则（记录，不在本轮实现）。
+3. **流式 / 稀疏 / 有界数据** → XLSX / PPTX 必须有明确的行 / 区间 / 单元格上限与超时、旧区间可释放、解析可取消（见 16.2）。
+4. **兼容性矩阵 + 显式占位符 + fail-closed** → 每个 viewer 给「支持矩阵 + 不支持项显式占位 / 诊断 + 不安全即整体失败、不静默降级成纯文本」。
+5. **ZIP / 路径 / 大小 / 媒体安全** → 沿用既有（`is_safe_entry_name` + 三条 `MAX_ZIP_*` 配额 + 宏拒绝）；补**真 OOXML 特性回归夹具**。
+6. **真 OOXML 特性回归夹具** → viewer 测试从「平文本」升级为「按 OOXML 特性逐项」（列表编号、合并单元格、数字格式、主题 tint、占位符继承…）。
+
+### 16.2 各格式计划修订
+
+**XLSX（收益最大；映射 `format-fidelity-a` / `data-sources-local-index`）**
+- 在 Rust XLSX 模型与前端虚拟网格之间落**分块流式 + 有界稀疏视口契约**：约 **256 行/块**；单次区间单元格上限约 **100k**；区间等待超时约 **750ms**；滚动只加载可见区间 + 缓冲并**释放旧区间**；后台解析**可取消**。
+- 用 GenOffice 兼容性矩阵（数字格式、字体、填充、边框、对齐、RGB/索引/主题+tint、富文本、合并、冻结、隐藏行列、自定义行列尺寸、标签色、条件格式/数据条、图表缓存、内嵌图片）**补全** §3.1 的样式支持矩阵与不支持清单。
+- fail-closed：超限 / 不安全即整体失败 + 聚合告警，不静默降级成纯文本。
+- **不引入** Univer 与 Node-only `xlsx-gateway`；保持自研轻量虚拟网格 + Rust 只读。
+
+**PPTX（映射 `format-fidelity-b`）**
+- 在 Rust 解析器与前端绝对定位渲染器之间加一层**纯数据 RenderTree / 场景树**（EMU→px 坐标、填充 / 描边 / 阴影 / 发光 / 反射 / 渐变 / 图案、字体度量、文本排版（换行 / CJK 逐字断行 / 段落间距 / 垂直对齐 / 二分 autofit 收缩）、预设几何、连接线、表格、图表数据；不支持元素 → **显式占位 chip / 诊断**）。几何**可脱离 canvas 做单测**。
+- 参考其 `coords / fill / text-layout / metrics` 的**类型设计与算法**，**移植而非直接复用** `pptx-render`（依赖 `pptx-engine` 类型 + Node 依赖 + Electron main 边界；Tauri / WKWebView 无 Node）；**先做独立 spike** 再决定。
+- 保持 L2 子集与「不承诺像素级一致」；WKWebView 字体度量**真机验证**。先修 `p:ph type=title` 误判（§3 验收项）。
+
+**DOCX（映射 `format-fidelity-a`）**
+- 采用**块锚点 / 原始 XML 身份**作为权威引用结构（`scanBody` 顶层元素区间 + `docxIndex` + `originalXml` 思路）：引用可定位、可回溯到原文件；与 §5.3 的 `blockKey`/`SourceRef` 对齐。
+- 强化 docx-preview 的 **DOM 对齐 spike**；若对齐失败，借鉴块模型概念或退化为结构化提取（**维持既有硬门槛与降级路径，不新增保证**）。
+- **不引入** Tiptap / 完整 Word 排版（只读链路）。
+
+**EXCALIDRAW / DRAWIO**：无 GenOffice 对应；沿用 §3 既有方案。
+
+### 16.3 许可证 / 合规（补齐依赖审计范围）
+
+- GenOffice 核心 Apache-2.0，但 `ee/` 为**独立企业许可**（不适用 Apache-2.0，生产 / 分发需企业协议）；GenOffice / Genspark 商标不在授权范围（Apache §6）。
+- vendored 组件（`mtx`、`emf-converter`）各有许可；字体 / Unicode / npm 依赖各有许可；`jszip` 为 `MIT OR GPL-3.0-or-later`。
+- 我方**依赖审计**（`viewer-document-foundations` task 5.2）范围**扩展**为：license / 版本 / sha256 + **NOTICE / 字体 / Unicode / 商标**审计；跨许可（含 `ee/`、GPL 链接）一律**不复制**。
+- **不复制任何 GenOffice 源码**；采纳前**固定 commit / tag**（上游可能变化）。
+
+### 16.4 明确不照搬
+
+Electron 7 应用外壳与 IPC；Tiptap Docs 编辑器 / 分页；Univer Sheets 与应用补丁；Konva Slides 编辑器；Node-only `xlsx-gateway` 或未改造的 Node 依赖 `pptx-engine` 直接进渲染进程；更宽的编辑 / 宏范围；GenOffice / Genspark 品牌、logo、icons；`ee/` 企业代码。
+
+### 16.5 与各 change 的关系
+
+- **`viewer-document-foundations`**（进行中）：其 viewer 外壳任务（task 3.1）补充口径——viewer 须给「支持矩阵 + 不支持项显式占位 / 诊断 + fail-closed」；依赖审计（task 5.2）范围含 license / NOTICE / 字体 / Unicode。作为对应 task 的**验收补充**，不新增票。
+- **`format-fidelity-a` / `format-fidelity-b`**（未开工）：按 16.2 修订后的方案创建——XLSX 有界流式契约、PPTX 纯数据 RenderTree 层、DOCX 块锚点模型；创建前以本节为输入。
+- **`data-sources-local-index`**（未开工）：XLSX 索引 / 虚拟网格沿用 16.2 的界约束与取消语义。
