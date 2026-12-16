@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "hidden-no-edge-fullwidth",
+      "screenshot": ".artifacts/2762/01-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T21:46:25Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "visible-default-280",
+      "screenshot": ".artifacts/2762/02-visible.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T21:46:25Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "key-toggle-roundtrip",
+      "screenshot": ".artifacts/2762/03-roundtrip.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T21:46:25Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "width-persisted",
+      "screenshot": ".artifacts/2762/04-width-persisted.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T21:46:25Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
