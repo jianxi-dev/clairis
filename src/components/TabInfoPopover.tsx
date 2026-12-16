@@ -8,6 +8,7 @@ import { getFileModified } from "../lib/fileInfo";
 import { isManagedDateKey, parseFrontmatter } from "../lib/frontmatter";
 import { useStore } from "../stores";
 import { useDocPropertyPanelStore } from "../stores/docPropertyPanel";
+import { setSinkPopupExempt } from "../lib/browserHost";
 import type { Tab } from "../types";
 
 /** 信息窗与页签名之间的间距（px）。 */
@@ -90,12 +91,21 @@ export default function TabInfoPopover({
   const toastTimer = useRef<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
+  // 下沉弹层豁免：信息窗打开期间停用 hitTest 挖除，保证弹层可点击
+  // （markdown 页签下无下沉页签，登记为无害 no-op）。
+  useEffect(() => {
+    setSinkPopupExempt("tab-info", true);
+    return () => setSinkPopupExempt("tab-info", false);
+  }, []);
+
   useEffect(
     () => () => {
       if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     },
     [],
   );
+
+
 
   const flash = (text: string, anchor: DOMRect) => {
     setToast({ text, x: anchor.left + anchor.width / 2, y: anchor.bottom + 6 });

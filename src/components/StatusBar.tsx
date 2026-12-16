@@ -10,6 +10,7 @@ import {
 } from "../hooks/useConfig";
 import { useStore } from "../stores/index";
 import { readPercentOf } from "../lib/railCards";
+import { useSinkExemptRect } from "../hooks/useSinkExemptRect";
 
 import {
   READER_WIDTH_MAX,
@@ -151,6 +152,7 @@ export default function StatusBar({
   const [themeOpen, setThemeOpen] = useState(false);
   const themeBtnRef = useRef<HTMLButtonElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const statusBarRef = useRef<HTMLElement | null>(null);
   const themeCloseTimer = useRef<number | null>(null);
   // 浮窗 portal 到 body：定位一律用视觉视口坐标（按钮 rect 已含状态栏 zoom）。
   // 面板自身在缩放态带 `scale`、origin 为 bottom center：中心恒为 left + W/2，
@@ -285,8 +287,15 @@ export default function StatusBar({
     };
   }, [themeOpen, widthOpen]);
 
+  // 下沉区域豁免：状态栏悬浮于内容区之上，根与两枚 portal 菜单的 rect
+  // 须登记给 hitTest 探针，否则覆盖区点击被穿透进下层网页（晨测实证）。
+  useSinkExemptRect("status-bar", statusBarRef, true);
+  useSinkExemptRect("theme-menu", themeMenuRef, themeOpen && themeRect != null);
+  useSinkExemptRect("width-panel", widthPanelRef, widthOpen && widthRect != null);
+
   return (
     <footer
+      ref={statusBarRef}
       className={`app-status-bar flex items-center gap-3 px-3 py-0.5 text-xs text-[var(--app-text-2)] select-none shrink-0${
         floating ? " app-status-bar--floating" : ""
       }`}

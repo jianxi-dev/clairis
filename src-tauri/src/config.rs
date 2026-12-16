@@ -198,10 +198,43 @@ pub struct AppConfig {
     /// 不归 patch 管（与 recentFiles 同构）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lamp_pet_growth: Option<u32>,
+    /// 浏览器页签休眠阈值（browser-batch3-resources BR-12）。
+    /// 缺省 None = 30 分钟暂停媒体 / 24 小时销毁重建（browser_cmd 消费端回落）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_sleep: Option<BrowserSleepSettings>,
+    /// 浏览器链接路由策略（browser-batch5-navigation BR-16）。
+    /// 缺省 None = new-tab（新页签打开，browser_cmd 消费端回落）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_link_routing: Option<BrowserLinkRoutingSettings>,
+    /// 浏览器默认主页（browser-batch7-startpage BR-21）。
+    /// 缺省 None = 新建页签显示应用初始页；设为合法 URL 则新建直达。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_home: Option<String>,
 }
 
 fn default_active_profile_id() -> Option<String> {
     Some("default".into())
+}
+
+/// 浏览器页签休眠阈值。字段均可选，消费端对 None 回落默认值。
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserSleepSettings {
+    /// 隐藏超过该分钟数注入 JS 暂停页内媒体/动画。缺省 30。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspend_after_minutes: Option<u32>,
+    /// 隐藏超过该小时数销毁子 webview（切回时重建）。缺省 24。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destroy_after_hours: Option<u32>,
+}
+
+/// 浏览器链接路由策略。字段可选，消费端对 None 回落默认 new-tab。
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserLinkRoutingSettings {
+    /// "current-tab"（当前页签导航）| "new-tab"（新浏览器页签打开）。缺省 new-tab。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
 }
 
 /// 扩展包启用态（extension-package-v2 D5）：settings 优先于旧 `.disabled` 标记。
@@ -355,6 +388,9 @@ pub struct MediaPlaylistEntry {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            browser_sleep: None,
+            browser_link_routing: None,
+            browser_home: None,
             font_size: Some(17.0),
             heading_colors: None,
             reader_font_size: Some(17.0),
@@ -842,6 +878,63 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
     check_range("outlineW", config.outline_w, 160.0, 600.0)?;
     check_range("outlineMaxH", config.outline_max_h, 120.0, 1200.0)?;
     check_range("searchFloatW", config.search_float_w, 280.0, 900.0)?;
+    if let Some(sleep) = &config.browser_sleep {
+        if let Some(mins) = sleep.suspend_after_minutes {
+            if mins == 0 {
+                return Err(AppError::Validation {
+                    context: "browserSleep.suspendAfterMinutes".into(),
+                    message: "休眠暂停阈值须为正整数（分钟）".into(),
+                });
+            }
+        }
+        if let Some(hours) = sleep.destroy_after_hours {
+            if hours == 0 {
+                return Err(AppError::Validation {
+                    context: "browserSleep.destroyAfterHours".into(),
+                    message: "休眠销毁阈值须为正整数（小时）".into(),
+                });
+            }
+        }
+        // A < B 关系（换算到分钟）：暂停阈值必须早于销毁阈值，否则销毁永不生效。
+        let suspend = sleep.suspend_after_minutes.unwrap_or(30);
+        let destroy = sleep.destroy_after_hours.unwrap_or(24);
+        if suspend as u64 >= destroy as u64 * 60 {
+            return Err(AppError::Validation {
+                context: "browserSleep".into(),
+                message: format!(
+                    "休眠暂停阈值（{suspend} 分）须早于销毁阈值（{destroy} 时）"
+                ),
+            });
+        }
+    }
+    // browserHome（BR-21）：None/空 = 初始页；非空必须是合法 http(s) URL。
+    if let Some(home) = &config.browser_home {
+        let trimmed = home.trim();
+        if !trimmed.is_empty()
+            && (url::Url::parse(trimmed).is_err()
+                || !matches!(
+                    url::Url::parse(trimmed).map(|u| u.scheme().to_string()),
+                    Ok(ref sc) if sc == "http" || sc == "https"
+                ))
+        {
+            return Err(AppError::Validation {
+                context: "browserHome".into(),
+                message: format!("默认主页须为合法 http(s) URL，得到 {trimmed}"),
+            });
+        }
+    }
+    if let Some(routing) = &config.browser_link_routing {
+        if let Some(policy) = &routing.policy {
+            if policy != "current-tab" && policy != "new-tab" {
+                return Err(AppError::Validation {
+                    context: "browserLinkRouting.policy".into(),
+                    message: format!(
+                        "链接路由策略仅接受 current-tab / new-tab，得到 {policy}"
+                    ),
+                });
+            }
+        }
+    }
     if let Some(spec) = &config.rail_view_spec {
         check_enum(
             "railViewSpec.layout",
@@ -2258,8 +2351,61 @@ mod tests {
 
         config.ai_confirm_density = Some("sometimes".into());
         assert!(validate_config(&config).is_err());
+        config.ai_confirm_density = None;
+
+        // browserSleep（BR-12）：缺省合法；0 拒绝；A>=B 拒绝。
+        assert!(validate_config(&config).is_ok());
+        config.browser_sleep = Some(BrowserSleepSettings {
+            suspend_after_minutes: Some(0),
+            destroy_after_hours: None,
+        });
+        assert!(validate_config(&config).is_err());
+        config.browser_sleep = Some(BrowserSleepSettings {
+            suspend_after_minutes: None,
+            destroy_after_hours: Some(0),
+        });
+        assert!(validate_config(&config).is_err());
+        config.browser_sleep = Some(BrowserSleepSettings {
+            suspend_after_minutes: Some(2000),
+            destroy_after_hours: Some(24),
+        });
+        assert!(validate_config(&config).is_err());
+        config.browser_sleep = Some(BrowserSleepSettings {
+            suspend_after_minutes: Some(30),
+            destroy_after_hours: Some(24),
+        });
+        assert!(validate_config(&config).is_ok());
         config.ai_confirm_density = Some("always".into());
         assert!(validate_config(&config).is_ok());
+
+        // browserLinkRouting（BR-16）：缺省合法；枚举外拒绝。
+        config.browser_link_routing = Some(BrowserLinkRoutingSettings {
+            policy: Some("new-tab".into()),
+        });
+        assert!(validate_config(&config).is_ok());
+        config.browser_link_routing = Some(BrowserLinkRoutingSettings {
+            policy: Some("current-tab".into()),
+        });
+        assert!(validate_config(&config).is_ok());
+        config.browser_link_routing = Some(BrowserLinkRoutingSettings {
+            policy: Some("bogus".into()),
+        });
+        assert!(validate_config(&config).is_err());
+        config.browser_link_routing = Some(BrowserLinkRoutingSettings { policy: None });
+        assert!(validate_config(&config).is_ok());
+        config.browser_link_routing = None;
+
+        // browserHome（BR-21）：None/空 = 初始页；合法 URL 过；非法/非 http 拒。
+        assert!(validate_config(&config).is_ok());
+        config.browser_home = Some("".into());
+        assert!(validate_config(&config).is_ok());
+        config.browser_home = Some("https://home.example.com".into());
+        assert!(validate_config(&config).is_ok());
+        config.browser_home = Some("不是网址".into());
+        assert!(validate_config(&config).is_err());
+        config.browser_home = Some("ftp://home.example.com".into());
+        assert!(validate_config(&config).is_err());
+        config.browser_home = None;
 
         for skin in ["paper", "indigo", "moss", "clay", "plain"] {
             config.reader_skin = Some(skin.into());

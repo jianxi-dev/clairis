@@ -11,11 +11,15 @@ import { useStore } from "./stores/index";
 import { defaultSaveName } from "./lib/pathName";
 import { getFileInfo } from "./lib/fileInfo";
 import { withManagedDatesForSave } from "./lib/managedDatesOnSave";
-import { isReadonlyPreviewKind } from "./stores/index";
+import { isBrowserKind, isReadonlyPreviewKind } from "./stores/index";
+import { closeBrowser } from "./lib/browserHost";
 import { useEditorStore } from "./stores/editorStore";
 import { useCaptureOverlayStore } from "./stores/captureOverlay";
 import { useDocPropertyPanelStore } from "./stores/docPropertyPanel";
 import { useSearchFloatStore } from "./stores/searchFloat";
+import { isTauriEnv } from "./utils/tauri";
+import { useBrowserSettingsStore } from "./stores/browserSettings";
+import { useBrowserFindStore } from "./stores/browserFind";
 import StatusBar from "./components/StatusBar";
 import TooltipLayer from "./components/TooltipLayer";
 import TemplatePicker from "./components/TemplatePicker";
@@ -108,6 +112,19 @@ function isEditableTarget(target: EventTarget | null): boolean {
 /** 底边热区高度，与 editor.css 的 .status-hotzone 同源（设计系统 §3 `--space-16`）。 */
 const STATUS_HOTZONE_HEIGHT = 16;
 
+// ⌘⌥T 双路径触发去重：Rust global_shortcut 转发与网页 keydown 可能同拍到达
+// （一次按键建两个页签，真机实测）。400ms 内只建一个；⌃⌥T/QuickOpen 等其余
+// 入口共用，快速连按最多也只建一个。
+let lastBrowserTabAt = 0;
+function openBrowserTabDeduped(): string {
+  const now = Date.now();
+  if (now - lastBrowserTabAt < 400) {
+    return useStore.getState().activeTabId ?? "";
+  }
+  lastBrowserTabAt = now;
+  return useStore.getState().newBrowserTab();
+}
+
 function App() {
   const activeTabId = useStore((s) => s.activeTabId);
   const tabs = useStore((s) => s.tabs);
@@ -134,6 +151,31 @@ function App() {
   useEffect(() => {
     installWidthProbe();
     installFullscreenProbe();
+  }, []);
+  // BR-16：策略②链接路由——Rust 全局事件唯一消费点（App 单实例挂载，
+  // 多 pane 的 BrowserView 各挂监听会重复建签）。
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen("browser://linkroute", (event) => {
+      const payload = event.payload as { tabId?: string; url?: string };
+      if (payload?.url) {
+        useStore.getState().newBrowserTab(payload.url);
+      }
+    }).then((fn) => {
+      // StrictMode 双挂载：清理先于 resolve 时迟到反注册，防监听器泄漏
+      //（晨测五轮：泄漏监听使 linkroute 建签两次）。
+      if (disposed) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
   const theme = useEditorStore((s) => s.config.theme ?? "system");
   const paneMode = useEditorStore((s) => s.config.paneMode ?? "standard");
@@ -376,7 +418,7 @@ function App() {
 
   const handleSaveFile = useCallback(async () => {
     if (!isTauri || !activeTab) return;
-    if (isReadonlyPreviewKind(activeTab.fileKind)) return;
+    if (isReadonlyPreviewKind(activeTab.fileKind) || isBrowserKind(activeTab.fileKind)) return;
     const tabId = activeTab.id;
     // 保存一律先 flush：节流窗口内 store 快照滞后于 live 视图，直接读会存到旧文。
     flushTabContent(tabId);
@@ -561,7 +603,7 @@ function App() {
 
   useEffect(() => {
     if (!activeTab?.dirty || !activeTab?.path) return;
-    if (isReadonlyPreviewKind(activeTab.fileKind)) return;
+    if (isReadonlyPreviewKind(activeTab.fileKind) || isBrowserKind(activeTab.fileKind)) return;
     const tabId = activeTab.id;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
 
@@ -668,6 +710,14 @@ function App() {
 
   // 快速打开回调保持引用稳定，避免 QuickOpen 的键盘 effect 每帧重订阅。
   const handleQuickOpenClose = useCallback(() => setQuickOpenOpen(false), []);
+  // BR-22：QuickOpen「浏览器设置」→ 打开 active browser 页签的设置面板。
+  const handleQuickOpenBrowserSettings = useCallback(() => {
+    const st = useStore.getState();
+    const tab = st.activeTabId ? st.tabs[st.activeTabId] : undefined;
+    if (tab?.fileKind === "browser" && st.activeTabId) {
+      useBrowserSettingsStore.getState().open(st.activeTabId);
+    }
+  }, []);
   const handleQuickOpenTab = useCallback((tabId: string) => {
     useStore.getState().switchTab(tabId);
     useStore.getState().setScene("workspace");
@@ -688,6 +738,14 @@ function App() {
     setQuickOpenOpen(false);
     openSettings();
   }, [openSettings]);
+  const handleQuickOpenBrowser = useCallback(() => {
+    setQuickOpenOpen(false);
+    openBrowserTabDeduped();
+  }, []);
+  const handleQuickOpenHistory = useCallback(() => {
+    setQuickOpenOpen(false);
+    void invoke("browser_show_history_window");
+  }, []);
 
   // macOS 原生菜单（Cmd+=/-/0）拦截键盘，由 Rust 侧菜单项转发为 preview-scale 事件
   useEffect(() => {
@@ -702,6 +760,98 @@ function App() {
       unlisten?.();
     };
   }, [handleScaleDelta]);
+
+  // ⌘⌥T 由 Rust global_shortcut 聚焦时转发为 browser-new-tab 事件（浏览器页签
+  // 可见时原生子 webview 会挡住主 webview 的 keydown，Rust 路径是唯一可靠
+  // 入口）；⌃⌥T 仍走网页 keydown 正常触发。
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    listen("browser-new-tab", () => openBrowserTabDeduped())
+      .then((un) => {
+        unlisten = un;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  // 下载提示（BR-13，browser-batch3-resources）：开始与完成两条事件，
+  // notifyApp 文本提示（macOS 的路径由 Requested 阶段缓存回传）。
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlistenStarted: (() => void) | undefined;
+    let unlistenFinished: (() => void) | undefined;
+    listen("browser://download-started", (e) => {
+      const payload = e.payload as { url: string; path: string };
+      const name = payload.path.split("/").pop() || payload.url;
+      notifyApp(`开始下载：${name}`);
+    })
+      .then((un) => {
+        unlistenStarted = un;
+      })
+      .catch(() => {});
+    listen("browser://download", (e) => {
+      const payload = e.payload as {
+        url: string;
+        path: string;
+        success: boolean;
+      };
+      notifyApp(
+        payload.success
+          ? `下载完成：${payload.path || payload.url}`
+          : `下载失败：${payload.url}`,
+      );
+    })
+      .then((un) => {
+        unlistenFinished = un;
+      })
+      .catch(() => {});
+    return () => {
+      unlistenStarted?.();
+      unlistenFinished?.();
+    };
+  }, []);
+
+  // 全局历史小窗（?window=history）点击条目 → 主窗口新建浏览器页签。
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    listen("browser-history-open-url", (e) => {
+      const url = e.payload as string;
+      useStore.getState().newBrowserTab(url);
+    })
+      .then((un) => {
+        unlisten = un;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  // browser 页签被移除（closeTab/关格/重置）时销毁对应原生子 webview。
+  // store 保持纯，不感知 IPC；这里对账 tabs 里还存在的 browser tabId。
+  useEffect(() => {
+    if (!isTauri) return;
+    let prev = new Set(
+      Object.values(useStore.getState().tabs)
+        .filter((t) => t.fileKind === "browser")
+        .map((t) => t.id),
+    );
+    return useStore.subscribe((state) => {
+      const now = new Set(
+        Object.values(state.tabs)
+          .filter((t) => t.fileKind === "browser")
+          .map((t) => t.id),
+      );
+      for (const id of prev) {
+        if (!now.has(id)) void closeBrowser(id);
+      }
+      prev = now;
+    });
+  }, []);
 
   useEffect(() => {
     // 固定隐藏是 collapsed 的强化态：其它可见性快捷键先取消隐藏，
@@ -768,7 +918,8 @@ function App() {
       // 以下键位不在 62 条注册表内（编辑器/原生菜单级，M4 范围外），保持硬编码；
       // 与原实现一致，只在工作区生效（网格/设置是覆盖层）。
       if (store.scene === "workspace") {
-        // Cmd/Ctrl+F：自研搜索浮窗（#981 / S-1）。
+        // Cmd/Ctrl+F：按 active 页签 fileKind 分流（BR-14）——browser 页签
+        // 打开页内查找条，其余走自研搜索浮窗（#981 / S-1）。不新增键位注册。
         if (
           meta &&
           !e.shiftKey &&
@@ -776,6 +927,13 @@ function App() {
           !e.isComposing
         ) {
           e.preventDefault();
+          const activeTab = store.activeTabId
+            ? store.tabs[store.activeTabId]
+            : undefined;
+          if (activeTab?.fileKind === "browser" && store.activeTabId) {
+            useBrowserFindStore.getState().open(store.activeTabId);
+            return;
+          }
           useSearchFloatStore.getState().toggle(store.focusedPaneId || "main");
           return;
         }
@@ -844,6 +1002,8 @@ function App() {
           "quick-open",
           "open-file",
           "new-file",
+          "new-browser-tab",
+          "open-browser-history",
           "open-settings",
           "open-grid",
           "toggle-ai-overlay",
@@ -910,6 +1070,18 @@ function App() {
         case "new-tab":
           e.preventDefault();
           store.newTab();
+          return;
+
+        case "new-browser-tab":
+          e.preventDefault();
+          openBrowserTabDeduped();
+          return;
+
+        case "open-browser-history":
+          e.preventDefault();
+          // 全局历史已升级为原生小窗（?window=history），主窗口不再承载
+          setQuickOpenOpen(false);
+          void invoke("browser_show_history_window");
           return;
 
         case "closeTab":
@@ -1491,6 +1663,9 @@ function App() {
         onOpenPath={handleQuickOpenPath}
         onOpenGrid={handleQuickOpenGrid}
         onOpenSettings={handleQuickOpenSettings}
+        onOpenBrowserSettings={handleQuickOpenBrowserSettings}
+        onOpenBrowser={handleQuickOpenBrowser}
+        onOpenHistory={handleQuickOpenHistory}
       />
       {presentationSlides && (
         <Presentation

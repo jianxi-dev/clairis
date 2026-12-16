@@ -2,7 +2,7 @@
 title: 需求实现状态总览
 type: delivery
 status: accepted
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 source_of_truth: supporting
 ---
 
@@ -338,6 +338,34 @@ openspec status --change <name>   # 单个变更工件完成度
 | X-1 | 数据文件扩展点（snippets / templates） | ✅ | change `extension-points`（归档 2026-11-03）；`src-tauri/src/extensions.rs`、`src/lib/extensions/` |
 | X-2 | 主题 token 覆盖（`theme.toml` 白名单） | ✅ | 同上；`src/lib/extensions/theme-tokens.ts` |
 | X-3 | 核心能力开关（幂等 enable/disable） | ✅ | 同上；`src/lib/capabilities.ts`、`src/components/SettingsDialog.tsx` |
+
+### browser-tab（6，2026-12-11 新增）
+
+| 编号 | 需求 | 状态 | 证据 |
+|---|---|---|---|
+| BR-1 | 新建浏览器页签（QuickOpen 命令 + ⌘⌥T 快捷键） | ✅ | change `browser-in-tab`（归档 2026-12-11）；`e2e/tauri/browser-tab.spec.ts` |
+| BR-2 | 地址栏导航（URL 直达 / 非 URL 走默认搜索引擎） | ✅ | 同上；`src/components/Content/BrowserView.tsx`、`src/lib/browserHost.ts` |
+| BR-3 | 前进 / 后退 / 刷新 | ✅ | 同上；`src-tauri/src/commands/browser_cmd.rs` |
+| BR-4 | bounds 同步与可见性（切页签隐藏 / resize / 分屏 / 全屏） | ✅ | 同上；WKWebView 真机交互需手动确认 |
+| BR-5 | 关闭页签销毁子 webview | ✅ | 同上；App 层 browser 页签对账 |
+| BR-6 | URL 白名单（仅 http/https） | ✅ | 同上；Rust `validate_url` 单测 |
+| BR-7 | 全局浏览器历史（⌘Y：搜索 / 点击打开 / 删单条 / 清空） | ✅ | change `browser-history-session`（归档 2026-12-12）；原生历史小窗（独立窗口避开子 webview 遮挡，全屏辅助随行）；`e2e/tauri/browser-history.spec.ts` |
+| BR-8 | 历史窗口原生小窗（⌘Y 系统层接管、主题跟随、系统圆角、全屏随行） | ✅ | 同上；⌘Y 走 global_shortcut（浏览器页签可见时主 webview 收不到带 ⌘ 的 keydown）；`src-tauri/src/lib.rs` |
+| BR-9 | 清站点数据连带历史清除 | ✅ | 同上；`browser_clear_site_data` |
+| BR-10 | 会话恢复（浏览器页签 URL + 标题跨重启，非激活页签显示原网页标题） | ✅ | 同上；`stores/index.ts` paneLayout 序列化 `{ path, title }`（旧格式双向兼容） |
+| BR-11 | 外部 scheme 确认路由（mailto:/tel: 走系统应用） | ✅ | 同上；`browser://external` 确认条；about:/blob: 静默处理 |
+| BR-12 | 页签休眠两级降级（隐藏超阈值暂停媒体/动画；更长阈值销毁重建） | ✅ | change `browser-batch3-resources`（归档 2026-12-12）；阈值 `browserSleep` 可配（校验正整数 + A<B）；Rust 404 单测；休眠真机复核记 follow-up |
+| BR-13 | 下载落盘系统下载目录 + 开始/完成提示（302 重定向支持） | ✅ | 同上；wry 下载 delegate 无重定向处理，改 reqwest 自实现（#2493）；保存位置对话框列后续增强 |
+| BR-14 | 页内查找（⌘F 分流 + mark 高亮 + 上一个/下一个 + 大文档虚拟化） | ✅ | change `browser-batch4-page-interaction`（归档 2026-12-13，#2498）；Custom Highlight API 真机不可见，改 mark 包裹引擎（内联样式）；注入桥 'find' 回传；⌘F 三路：主界面 / guest 注入拦截（子 webview 焦点）经桥 'hotkey' |
+| BR-15 | 右键菜单（系统原生承载：拷贝链接/图片地址、新窗口打开→策略路由进新页签） | ✅ | 同上（#2501）；晨测裁定弃自绘——自绘菜单被原生子 webview 恒遮挡，原生菜单全场景覆盖；CONTEXT_JS 已移除 |
+| BR-16 | 链接路由策略（target=_blank/window.open 默认新页签，current-tab 可配） | ✅ | change `browser-batch5-navigation`（归档 2026-12-13，#2502）；`browserLinkRouting.policy` 可配；单通道=on_new_window（页面级劫持与 popup 双发是双开根源）；Rust 1.5s 去重兜底 |
+| BR-17 | 地址栏输入建议与地址显示（行内补全含裸词/www 剥离 + 切页签提示 + 非聚焦隐 https 前缀 + 公网 http 警示） | ✅ | 同上（#2504/#2505）；补全含「候选行」兜底路径 |
+| BR-18 | 站点图标（favicon 拉取落盘缓存 + 页签/历史/地址栏三处消费，失败回落 globe） | ✅ | change `browser-batch6-polish`（归档 2026-12-13，#2506）；Rust browser_favicon（缓存命中不联网/魔数 MIME/1MB 上限） |
+| BR-19 | 清站点数据入口（QuickOpen 两步确认 + 页签销毁重建 + 结果提示；dev 魔法词保留） | ✅ | 同上（#2509） |
+| BR-20 | 子 webview 网页元素全屏（requestFullscreen 支持） | ✅ | change `browser-batch4-page-interaction` 交付后晨测补（#2502 六轮）；WKWebView 默认禁 HTML5 全屏 API——with_webview objc 补设 elementFullscreenEnabled（仅 macOS） |
+| BR-21 | 初始页（搜索框 + 常用站点 + 设置入口；不载默认地址） | ✅ | change `browser-batch7-startpage`（归档 2026-12-13，#2563）；空 path 语义（首次导航才建子 webview）；browserHome 可配直达 |
+| BR-22 | 浏览器设置（双入口模态面板 + 默认主页写回即时生效） | ✅ | 同上（#2565）；suppressBrowserWebviews 显性模态 |
+| BR-26 | 浏览器弹层层级下沉（网页透出 + DOM 弹层在网页之上可交互；方案 A） | ✅ | change `browser-native-overlays`（归档 2026-12-14，重启自 backup/pre-sink-rollback）；hitTest 挖除（superview→视口坐标转换）+ 全局/区域两级豁免（useSinkExemptRect）；restore 单次 addSubview 重挂载（removeFromSuperview 无窗中间态崩溃）；关页签先 `_close` 拆页面停媒体（wry Drop 故意 retain WKWebView）；真机晨验四轮修复沉淀见 tasks.md 归档 |
 
 ---
 

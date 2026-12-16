@@ -77,7 +77,7 @@ export const SHORTCUT_FAMILY_ORDER: readonly ShortcutFamily[] = [
 
 /** 代码默认集（迁面前的唯一真相源；面未加载时回落此表，DS-12 expand 期保留）。 */
 export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
-  // ── 全局（10）─────────────────────────────────────────────
+  // ── 全局（11）─────────────────────────────────────────────
   {
     id: "global-quick-open",
     keys: "⌘P",
@@ -171,6 +171,13 @@ export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
     id: "global-escape",
     keys: "Esc",
     label: "层级关闭",
+    family: "global",
+    implemented: true,
+  },
+  {
+    id: "global-browser-history",
+    keys: "⌘Y",
+    label: "全局历史",
     family: "global",
     implemented: true,
   },
@@ -290,6 +297,13 @@ export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
     id: "file-new-tab",
     keys: "⌘T",
     label: "新页签",
+    family: "file",
+    implemented: true,
+  },
+  {
+    id: "file-new-browser-tab",
+    keys: "⌘⌥T",
+    label: "新建浏览器页签",
     family: "file",
     implemented: true,
   },

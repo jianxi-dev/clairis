@@ -21,6 +21,16 @@ mod xlsx_viewer;
 mod xmind_viewer;
 
 use commands::ai_agent_cmd::run_agent_turn;
+use commands::browser_cmd::{
+    browser_back, browser_clear_site_data, browser_close, browser_find, browser_forward,
+    browser_favicon,
+    browser_hide, browser_navigate, browser_open, browser_open_external, browser_reload,
+    browser_set_bounds, browser_show,
+};
+use commands::browser_probe::{browser_probe_exempt, browser_probe_popups, browser_probe_sink};
+use commands::browser_history::{
+    browser_history_clear, browser_history_list, browser_history_remove,
+};
 use commands::config_cmd::{
     create_migration_snapshot, delete_api_key, get_api_key, list_config_snapshots, list_extensions,
     list_migration_snapshots, list_system_fonts, load_config, restore_config_snapshot,
@@ -70,9 +80,12 @@ fn load_surfaces(app: tauri::AppHandle) -> Vec<surfaces::SurfaceLoad> {
 fn paint_main_window_layers(app: &tauri::AppHandle, r: u8, g: u8, b: u8) -> Result<(), String> {
     use tauri::Manager;
     let window_color = tauri::window::Color(r, g, b, 255);
+    // BR-10 之后主窗口挂着 label≠main 的子 webview（浏览器页签），
+    // is_webview_window 变 false → get_webview_window("main") 恒为 None；
+    // 底色属 webview 视觉，改走 webview 级句柄（主 webview label=main 仍在）。
     let main = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window not found".to_string())?;
+        .get_webview("main")
+        .ok_or_else(|| "main webview not found".to_string())?;
     main.set_background_color(Some(window_color))
         .map_err(|e| e.to_string())?;
     use cocoa::appkit::NSColor;
@@ -176,8 +189,24 @@ pub fn run() {
             menu.append(&settings)?;
             Ok(menu)
         })
-        .on_menu_event(|app, event| {
-            use tauri::Emitter;
+        .on_window_event(|window, event| {
+            // 窗口销毁取证（仅 dev）：诊断「启动完成但无窗口」——主窗口
+            // 在 setup 后 5 秒内从注册表消失，此处指认 Destroyed/CloseRequested。
+            #[cfg(debug_assertions)]
+            match event {
+                tauri::WindowEvent::Destroyed => {
+                    eprintln!("[window] Destroyed label={}", window.label());
+                }
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    eprintln!(
+                        "[window] CloseRequested label={}",
+                        window.label()
+                    );
+                }
+                _ => {}
+            }
+        })
+        .on_menu_event(|app, event| {            use tauri::Emitter;
             let id = event.id();
             if id == "open-settings" {
                 let _ = app.emit("open-settings", ());
@@ -199,6 +228,32 @@ pub fn run() {
             use tauri::Manager;
             use tauri::WebviewUrl;
 
+
+            // 窗口探针（仅 dev）：确认主窗口是否随 conf 创建成功（诊断
+            // 「启动完成但无窗口」——零窗口 = conf 窗口未建成）。
+            #[cfg(debug_assertions)]
+            {
+                eprintln!(
+                    "[window] setup: main window exists={} overlay exists={}",
+                    app.get_window("main").is_some(),
+                    app.get_window("overlay").is_some()
+                );
+                // 主窗口生命周期监视：setup 时存在、5s 兜底时消失——抓销毁时刻。
+                let watch_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    for i in 1..=30 {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        use tauri::Manager;
+                        eprintln!(
+                            "[window] t+{}ms main={} overlay={}",
+                            i * 200,
+                            watch_handle.get_window("main").is_some(),
+                            watch_handle.get_window("overlay").is_some()
+                        );
+                    }
+                });
+            }
+
             // Create overlay window (hidden initially, no decorations, always on top)
             let overlay = WebviewWindowBuilder::new(
                 app,
@@ -215,46 +270,71 @@ pub fn run() {
             .build()
             .expect("failed to create overlay window");
 
-            // Set overlay window background transparent (macOS)
-            // CRITICAL: setOpaque(false) MUST come before setBackgroundColor(.clear)
-            // Otherwise macOS ignores the clear background and shows white
+            // 全局历史原生小窗（BR-8，browser-batch3-resources）：DOM 浮层会被
+            // 浏览器子 webview（原生层）盖住，⌘Y 对话框升级为独立窗口——独立
+            // NSWindow 恒在宿主子视图之上。隐藏创建，⌘Y 时定位到主窗口内容区
+            // 中央并显示（browser_show_history_window）。
+            let browser_history_window = WebviewWindowBuilder::new(
+                app,
+                "browser-history",
+                WebviewUrl::App("index.html?window=history".into()),
+            )
+            .title("全局历史")
+            // 与主窗口同款（Overlay 标题栏 + 隐藏标题）：系统圆角 + 可拖动，
+            // 规避无边框窗口无系统圆角的问题（WKWebView 跨进程合成层不吃
+            // 宿主 layer 裁剪，透明+layer 圆角方案实测失效）。
+            .decorations(true)
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .inner_size(400.0, 460.0)
+            .min_inner_size(320.0, 360.0)
+            .visible(false)
+            .skip_taskbar(true)
+            .background_color(tauri::window::Color(0xf7, 0xf7, 0xf6, 255))
+            .build()
+            .expect("failed to create browser-history window");
+
+            // 历史小窗随行全屏 Space（主窗口全屏时不脱离，BR-8 真机反馈）。
             #[cfg(target_os = "macos")]
             {
-                use cocoa::appkit::NSColor;
                 use cocoa::base::id;
                 use objc::sel;
                 use objc::sel_impl;
                 use raw_window_handle::HasWindowHandle;
-                use std::ptr::null_mut;
-
-                if let Ok(handle) = overlay.window_handle() {
+                if let Ok(handle) = browser_history_window.window_handle() {
                     if let raw_window_handle::RawWindowHandle::AppKit(h) = handle.as_raw() {
                         let ns_view: id = h.ns_view.as_ptr() as id;
                         let ns_window: id = unsafe { objc::msg_send![ns_view, window] };
                         if !ns_window.is_null() {
                             unsafe {
-                                // 1. Must precede setBackgroundColor(.clear) or macOS shows white
-                                let _: () = objc::msg_send![ns_window, setOpaque: false];
-                                // 2. Make titlebar transparent so no gray bar shows
-                                let _: () =
-                                    objc::msg_send![ns_window, setTitlebarAppearsTransparent: true];
-                                // 3. Set NSWindow background to clear
-                                let clear: id = NSColor::clearColor(null_mut());
-                                let _: () = objc::msg_send![ns_window, setBackgroundColor: clear];
-                                // 4. Clear WKWebView layer background (the actual white source)
-                                let content_view: id = objc::msg_send![ns_window, contentView];
-                                if !content_view.is_null() {
-                                    let subviews: id = objc::msg_send![content_view, subviews];
-                                    let count: usize = objc::msg_send![subviews, count];
-                                    for i in 0..count {
-                                        let subview: id =
-                                            objc::msg_send![subviews, objectAtIndex: i];
-                                        let _: () = objc::msg_send![subview, setWantsLayer: true];
-                                        let layer: id = objc::msg_send![subview, layer];
-                                        if !layer.is_null() {
-                                            let _: () =
-                                                objc::msg_send![layer, setBackgroundColor: clear];
-                                        }
+                                // CanJoinAllSpaces = 1<<0，FullScreenAuxiliary = 1<<8
+                                //（cocoa bitflags 常量未直接导出，按位值书写）。
+                                let behavior: i64 = 1 | (1 << 8);
+                                let _: () = objc::msg_send![
+                                    ns_window,
+                                    setCollectionBehavior: behavior
+                                ];
+                                #[cfg(debug_assertions)]
+                                {
+                                    let read_back: i64 =
+                                        objc::msg_send![ns_window, collectionBehavior];
+                                    eprintln!(
+                                        "[window] history collectionBehavior set={behavior:#x} read_back={read_back:#x}"
+                                    );
+                                }
+                                // Overlay 标题栏的交通灯按钮悬浮盖住搜索框，
+                                // 隐藏（关闭走 Esc/清空，拖动经标题栏保留）。
+                                for kind in [
+                                    cocoa::appkit::NSWindowButton::NSWindowCloseButton,
+                                    cocoa::appkit::NSWindowButton::NSWindowMiniaturizeButton,
+                                    cocoa::appkit::NSWindowButton::NSWindowZoomButton,
+                                ] {
+                                    let btn: id = objc::msg_send![
+                                        ns_window,
+                                        standardWindowButton: kind
+                                    ];
+                                    if !btn.is_null() {
+                                        let _: () = objc::msg_send![btn, setHidden: true];
                                     }
                                 }
                             }
@@ -296,7 +376,7 @@ pub fn run() {
             use tauri::Emitter;
             let emit_scale = |app: &tauri::AppHandle, delta: i32| {
                 let focused = app
-                    .get_webview_window("main")
+                    .get_window("main")
                     .map(|w| w.is_focused().unwrap_or(false))
                     .unwrap_or(false);
                 if focused {
@@ -314,6 +394,59 @@ pub fn run() {
                     })?;
             }
 
+            // ⌘Y 全局历史对话框：与 ⌘⌥T 同款机制——浏览器页签可见时带 ⌘ 的
+            // keydown 落在原生子 webview，主 webview 收不到，系统层接管转发
+            // （主窗口聚焦才转发，避免全局误触发）。
+            let open_browser_history = tauri_plugin_global_shortcut::Shortcut::new(
+                Some(Modifiers::META),
+                Code::KeyY,
+            );
+            app.global_shortcut()
+                .on_shortcut(open_browser_history, move |app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        let focused = app
+                            .get_window("main")
+                            .map(|w| w.is_focused().unwrap_or(false))
+                            .unwrap_or(false);
+                        #[cfg(debug_assertions)]
+                        eprintln!("[shortcut] browser-history focused={focused}");
+                        if focused {
+                            let _ = commands::browser_cmd::browser_show_history_window(
+                                app.clone(),
+                            );
+                        }
+                    }
+                })?;
+
+            // ⌘⌥T 新建浏览器页签：带 ⌘ 的键走 AppKit performKeyEquivalent，
+            // 标准键绑定 toggleToolbarShown: 在网页收到 keydown 前把它吞掉
+            // （真机实测 2026-12-11：⌃⌥T 可达网页并正常触发，⌘⌥T 到不了）。
+            // 与 ⌘+=/-/0 同款方案：global_shortcut 系统层监听，主窗口聚焦时
+            // 转发给前端；不聚焦不转发，避免全局误触发。
+            let new_browser_tab = tauri_plugin_global_shortcut::Shortcut::new(
+                Some(Modifiers::META | Modifiers::ALT),
+                Code::KeyT,
+            );
+            app.global_shortcut()
+                .on_shortcut(new_browser_tab, move |app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        // BR-10 后 get_webview_window("main") 因子 webview
+                        // 入驻恒为 None，窗口级操作一律 get_window。
+                        let focused = app
+                            .get_window("main")
+                            .map(|w| w.is_focused().unwrap_or(false))
+                            .unwrap_or(false);
+                        // 真机取证探针（仅 dev）：每次按下都打日志。用于诊断
+                        // 「浏览器页签可见时 ⌘⌥T 失灵」——若失灵场景日志缺失，
+                        // 说明 handler 未触发；有日志无页签，则问题在转发下游。
+                        #[cfg(debug_assertions)]
+                        eprintln!("[shortcut] browser-new-tab focused={focused}");
+                        if focused {
+                            let _ = app.emit("browser-new-tab", ());
+                        }
+                    }
+                })?;
+
             // #2079 轮 10：窗口创建即铺层栈底色（默认纸色）——页面首次绘制
             // 前的间隙不再露出系统黑底；主题色由前端 applyTheme 经 command
             // 重铺（暖/暗色加载后覆盖此默认）。
@@ -330,8 +463,44 @@ pub fn run() {
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     use tauri::Manager;
-                    if let Some(w) = fallback_handle.get_webview_window("main") {
-                        let _ = w.show();
+                    #[cfg(debug_assertions)]
+                    eprintln!(
+                        "[window] 5s fallback: main window exists={}",
+                        fallback_handle.get_window("main").is_some()
+                    );
+                    if let Some(w) = fallback_handle.get_window("main") {
+                        let visible = w.is_visible().unwrap_or(false);
+                        #[cfg(debug_assertions)]
+                        eprintln!(
+                            "[window] 5s fallback: show (before visible={visible})"
+                        );
+                        let result = w.show();
+                        #[cfg(debug_assertions)]
+                        match &result {
+                            Ok(()) => {
+                                let visible = w.is_visible().unwrap_or(false);
+                                let pos = w
+                                    .outer_position()
+                                    .map(|p| (p.x, p.y))
+                                    .unwrap_or_default();
+                                let size = w
+                                    .outer_size()
+                                    .map(|s| (s.width, s.height))
+                                    .unwrap_or_default();
+                                eprintln!(
+                                    "[window] fallback after show: visible={visible} pos={pos:?} size={size:?}"
+                                );
+                            }
+                            Err(e) => eprintln!("[window] fallback show Err: {e}"),
+                        }
+                        let _ = result;
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        #[cfg(debug_assertions)]
+                        eprintln!(
+                            "[window] fallback +2s: visible={} minimized={}",
+                            w.is_visible().unwrap_or(false),
+                            w.is_minimized().unwrap_or(false)
+                        );
                     }
                 });
             }
@@ -344,6 +513,8 @@ pub fn run() {
             surfaces::spawn_surfaces_watcher(app.handle().clone());
             extension_packages::spawn_extensions_watcher(app.handle().clone());
             config::seed_skill_map(app.handle());
+            // 浏览器页签休眠调度（BR-12）：每分钟扫描隐藏页签。
+            commands::browser_cmd::spawn_sleep_scheduler(app.handle().clone());
 
             Ok(())
         })
@@ -425,6 +596,25 @@ pub fn run() {
             commands::capture::set_overlay_pinned,
             commands::capture::show_overlay_window,
             commands::capture::hide_overlay_window,
+            browser_open,
+            browser_open_external,
+            browser_find,
+            browser_favicon,
+            browser_navigate,
+            browser_back,
+            browser_forward,
+            browser_reload,
+            browser_set_bounds,
+            browser_hide,
+            browser_show,
+            browser_close,
+            browser_probe_sink,
+            browser_probe_popups,
+            browser_probe_exempt,
+            browser_clear_site_data,
+                    browser_history_list,
+            browser_history_remove,
+            browser_history_clear,
             run_agent_turn,
             docx_viewer::read_docx_document,
             xlsx_viewer::read_xlsx_document,

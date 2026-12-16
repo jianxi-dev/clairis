@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import Icon from "./Icon";
+import FaviconImg from "./FaviconImg";
 import { colorOfType, fileTypeOf, iconOfType } from "../lib/fileType";
 import { joinStemExt, splitStemExt } from "../lib/pathName";
 import {
@@ -741,10 +742,17 @@ export default function TabBar({
         {tabIds.map((id, index) => {
           const tab = tabs[id];
           const isActive = id === activeTabId;
-          const tabKind = tab.path ? fileTypeOf(tab.path) : "markdown";
+          const isBrowser = tab.fileKind === "browser";
+          // browser 页签的 path 是 URL，fileTypeOf 会误判；复用 html 的色，图标单独给 globe。
+          const tabKind = isBrowser
+            ? "html"
+            : tab.path
+              ? fileTypeOf(tab.path)
+              : "markdown";
           const typeColor = colorOfType(tabKind);
           const iconColor =
             isActive && paneFocused ? typeColor : "var(--app-chrome-rest)";
+          const tabIcon = isBrowser ? "globe" : iconOfType(tabKind);
           const isDragged = dragFrom === index;
           return (
             <Fragment key={id}>
@@ -818,12 +826,22 @@ export default function TabBar({
                     : "rounded-none bg-transparent text-[var(--app-chrome-rest)] hover:rounded-full hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
                 }`}
               >
-                <Icon
-                  name={iconOfType(tabKind)}
-                  size={18}
-                  color={iconColor}
-                  className="mr-0.5"
-                />
+                {isBrowser ? (
+                  // BR-18：browser 页签显示站点图标（失败/未到回落 globe）。
+                  <FaviconImg
+                    url={tab.path}
+                    fallback="globe"
+                    size={18}
+                    className="mr-0.5"
+                  />
+                ) : (
+                  <Icon
+                    name={tabIcon}
+                    size={18}
+                    color={iconColor}
+                    className="mr-0.5"
+                  />
+                )}
                 {editingId === id ? (
                   <span className="inline-flex min-w-0 items-center gap-0.5">
                     <input

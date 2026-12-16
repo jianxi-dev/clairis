@@ -1,0 +1,73 @@
+{
+  "change": "browser-batch7-startpage",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "BR-21 初始页",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "新页签显示初始页",
+          "kind": "exact",
+          "assert": "新建后 \"browser-start-page\" 可见、browser_open 调用数 = 0、地址栏值为 \"\"",
+          "source": "决策#D1（空 path 语义）"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "初始页搜索直达",
+          "kind": "state-machine",
+          "assert": "搜索框提交 \"测试\" 后 browser_navigate args.url 切换到 \"bing.com/search?q=\" 形态（含 encodeURIComponent 结果）",
+          "source": "决策#D1（searchUrl 复用）"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "常用站点直达",
+          "kind": "state-machine",
+          "assert": "点击常用站点格后 browser_navigate 调用 args.url = \"https://example.com/docs\"（top 站点）",
+          "source": "决策#D1（historyTopSites）"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "主页直达",
+          "kind": "state-machine",
+          "assert": "config browserHome = \"https://home.example.com\" 后新建页签：browser_open args.url = \"https://home.example.com\" 且初始页节点数 = 0",
+          "source": "决策#D1（browserHome 优先）"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "BR-22 浏览器设置",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "双入口打开面板",
+          "kind": "state-machine",
+          "assert": "点齿轮或执行 QuickOpen 命令后 \"browser-settings-panel\" 可见",
+          "source": "决策#D2（模态 + 抑制）"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "写回生效",
+          "kind": "state-machine",
+          "assert": "面板保存 \"https://home.example.com\" 后设置保存调用数 = 1，下一张新建页签 browser_open args.url = \"https://home.example.com\"",
+          "source": "决策#D2（即时生效）"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "清空回初始页",
+          "kind": "state-machine",
+          "assert": "清空保存后新建页签切回初始页态（\"browser-start-page\" 可见）",
+          "source": "决策#D2（空 = 初始页）"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "非法 URL 拒绝",
+          "kind": "exact",
+          "assert": "输入 \"not a url\" 保存后面板出现 \"无效\" 提示且 config 写调用数 = 0",
+          "source": "决策#D2（行内校验）"
+        }
+      ]
+    }
+  ]
+}

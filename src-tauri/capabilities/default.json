@@ -1,10 +1,7 @@
 {
   "identifier": "default",
   "description": "Capability for all windows",
-  "windows": [
-    "main",
-    "overlay"
-  ],
+  "windows": ["main", "overlay", "browser-history"],
   "permissions": [
     "app-commands",
     "core:default",

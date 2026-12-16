@@ -119,8 +119,10 @@ name = "biaoyue"
 version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "chrono",
  "cocoa",
+ "core-graphics 0.24.0",
  "dirs 5.0.1",
  "futures-util",
  "http",

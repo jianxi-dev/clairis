@@ -1,0 +1,21 @@
+/**
+ * 浏览器页签内查找高亮（BR-14）。
+ *
+ * 高亮走 CSS Custom Highlight API（WKWebView Safari 17.2+ 支持）：零 DOM
+ * 变更（正文语义不动），不支持该 API 的引擎只计数无高亮（真机验收覆盖）。
+ * guest 侧引擎由 Rust FIND_JS 注入，本文件只承载宿主侧样式层。
+ *
+ * 颜色全部从语义 token 派生（color-mix），不新增魔法数（设计系统 §6）。
+ */
+
+/* 批量匹配层（guest 侧上限 500 个 Range）。 */
+::highlight(biaoyue-find) {
+  background-color: color-mix(in srgb, var(--app-accent) 30%, transparent);
+  color: inherit;
+}
+
+/* 当前匹配层（恒渲染，跳转可视）。 */
+::highlight(biaoyue-find-active) {
+  background-color: var(--app-accent-fill);
+  color: var(--app-on-accent);
+}
