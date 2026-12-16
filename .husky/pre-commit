@@ -3,6 +3,8 @@
 npx lint-staged
 # 2. CSS manifest check (fast)
 bash scripts/css-manifest-check.sh
+# 2b. App ACL manifest check (fast)
+node scripts/check-app-acl.mjs --check
 # 3. Token gate A 项（裸色值增量，<1s）
 node scripts/check-tokens.mjs --only=A
 # 4. Px gate（样式层 px 只减不增，<1s）

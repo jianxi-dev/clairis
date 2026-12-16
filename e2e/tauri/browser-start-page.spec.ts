@@ -76,3 +76,87 @@ test("常用站点直达：点击站点格导航", async ({ page }) => {
     )
     .toBe(true);
 });
+
+test("初始页首次导航：建签 + show + 下沉（否则原生层压在 DOM 上）", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  await page.getByTestId("browser-start-search").fill("测试");
+  await page.getByTestId("browser-start-search").press("Enter");
+  // 首次导航 → browser_open（不是 navigate：此前无子 webview）
+  await expect
+    .poll(async () =>
+      (await calls(page)).some((c) => c.cmd === "browser_open"),
+    )
+    .toBe(true);
+  // 必须 show + 下沉：漏掉会让原生子 webview 盖住 DOM 弹层（真机反馈）
+  await expect
+    .poll(async () =>
+      (await calls(page)).some((c) => c.cmd === "browser_show"),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      (await calls(page)).some(
+        (c) => c.cmd === "browser_probe_sink" && c.args.enable === true,
+      ),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        document.documentElement.classList.contains("sink-probe"),
+      ),
+    )
+    .toBe(true);
+});
+
+test("初始页页签切走：hide + 下沉关闭（卸载清理不依赖已导航）", async ({ page }) => {
+  await boot(page);
+  // 文档页签 + 初始页浏览器页签
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_openFile__: (p: string, c: string) => boolean;
+    };
+    w.__biaoyue_openFile__("/a.md", "# doc");
+  });
+  await newBrowserTab(page);
+  // 先导航建签（否则无 webview 可 hide）
+  await page.getByTestId("browser-start-search").fill("测试");
+  await page.getByTestId("browser-start-search").press("Enter");
+  await expect
+    .poll(async () =>
+      (await calls(page)).some((c) => c.cmd === "browser_open"),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        document.documentElement.classList.contains("sink-probe"),
+      ),
+    )
+    .toBe(true);
+
+  // 切回文档页签 → BrowserView 卸载 → hide + 下沉关闭
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_store__: { getState: () => { switchTab: (id: string) => void } };
+    };
+    const st = w.__biaoyue_store__.getState();
+    const docId = Object.keys(st.tabs).find(
+      (id) => st.tabs[id].fileKind !== "browser",
+    );
+    if (docId) st.switchTab(docId);
+  });
+  await expect
+    .poll(async () =>
+      (await calls(page)).some((c) => c.cmd === "browser_hide"),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        document.documentElement.classList.contains("sink-probe"),
+      ),
+    )
+    .toBe(false);
+});

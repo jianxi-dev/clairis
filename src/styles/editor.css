@@ -6203,3 +6203,65 @@ body.cm-table-bar-dragging * {
 .cm-image-lightbox-close:hover {
   background: var(--app-sunken);
 }
+
+/* 浮层工具条（round-9）：与窗格图片查看器 `image-viewer-bar` 同风格——
+   顶部居中、surface 底 + 边框 + 圆角 + 面板阴影，控件 14px 图标。
+   外层 wrapper 满宽、pointer-events:none，只有内层条接收点击。 */
+.cm-image-lightbox-toolbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.cm-image-lightbox-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-4) 6px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--radius-12);
+  background: var(--app-surface);
+  box-shadow: var(--shadow-panel);
+  height: var(--sf-ctrl-height);
+}
+
+.cm-image-lightbox-tool,
+.cm-image-lightbox-scale {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: var(--app-radius);
+  background: transparent;
+  color: var(--app-text-2);
+  cursor: pointer;
+}
+
+.cm-image-lightbox-tool {
+  width: calc(var(--space-8) * 3.5);
+}
+
+.cm-image-lightbox-scale {
+  min-width: calc(var(--space-8) * 6.5);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-image-lightbox-tool:hover,
+.cm-image-lightbox-scale:hover {
+  background: var(--app-sunken);
+}
+
+.cm-image-lightbox-tool svg {
+  width: calc(var(--space-8) + var(--space-8) - var(--space-2));
+  height: calc(var(--space-8) + var(--space-8) - var(--space-2));
+}

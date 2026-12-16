@@ -395,6 +395,11 @@ export function boundsFromRect(rect: DOMRect): BrowserBounds {
   };
 }
 
+/** 纯函数：bounds 去重键（相同 bounds 不重复下发 IPC）。 */
+export function boundsKey(b: BrowserBounds): string {
+  return `${b.x},${b.y},${b.width},${b.height}`;
+}
+
 /** 判断输入是否为 http(s) URL；否则视为搜索词。 */
 export function parseAddress(input: string): { kind: "url"; url: string } | { kind: "search"; query: string } {
   const trimmed = input.trim();

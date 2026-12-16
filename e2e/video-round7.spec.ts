@@ -128,16 +128,21 @@ test("[round7] 编辑态悬停无把手，点击选中出 8 把手", async ({ pa
   expect(hit).toBe("e");
   await page.screenshot({ path: path.join(OUT, "edit-selected.png") });
 
-  // #2724：选中态不得残留。点击选中后指针移出视频块即取消选中，
-  // 把手层卸载、蓝框消失——真机「悬停即出把手/蓝框」的根因即选中态残留。
+  // #2745 终版：选中态保持到点外部。点击选中后指针移出视频块**不**取消选中
+  // （早先 #2724 的 pointermove 自动清除与 #2745 验收冲突，已移除）。
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, {
     steps: 3,
   });
   await expect(handles).toHaveCount(8);
   await page.mouse.move(box.x + box.width / 2, box.y - 60, { steps: 4 });
+  await expect(handles).toHaveCount(8);
+  await expect(widget).toHaveAttribute("data-selected", "true");
+  await page.screenshot({ path: path.join(OUT, "selection-persists-on-leave.png") });
+
+  // 点击块外才取消选中。
+  await page.mouse.click(box.x + box.width / 2, box.y - 60);
   await expect(handles).toHaveCount(0);
   await expect(widget).toHaveAttribute("data-selected", "false");
-  await page.screenshot({ path: path.join(OUT, "selection-cleared-on-leave.png") });
 });
 
 test("[round7] 隐藏源后覆盖层保持屏外、把手层卸载；切回恢复", async ({

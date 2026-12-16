@@ -150,4 +150,109 @@ describe("E-24 编辑态双击图片放大浮层", () => {
     widgets[1]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(document.querySelectorAll('[data-testid="image-lightbox"]').length).toBe(1);
   });
+
+  function openLightbox(): HTMLElement {
+    view = createEditor("![alt](photo.png)", { resolveImage: stubResolver });
+    const widget = view.dom.querySelector(".cm-image-widget") as HTMLElement;
+    widget.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    return lightbox()!;
+  }
+
+  function tool(testid: string): HTMLElement {
+    return lightbox()!.querySelector(
+      `[data-testid="${testid}"]`,
+    ) as HTMLElement;
+  }
+
+  it("浮层含工具条：缩放 ±、百分比复位、左/右旋", () => {
+    openLightbox();
+    expect(tool("image-lightbox-toolbar")).not.toBeNull();
+    expect(
+      lightbox()!.querySelector(".cm-image-lightbox-bar"),
+    ).not.toBeNull();
+    expect(tool("image-lightbox-zoom-out")).not.toBeNull();
+    expect(tool("image-lightbox-zoom-in")).not.toBeNull();
+    expect(tool("image-lightbox-scale")).not.toBeNull();
+    expect(tool("image-lightbox-rotate-left")).not.toBeNull();
+    expect(tool("image-lightbox-rotate-right")).not.toBeNull();
+    expect(tool("image-lightbox-scale").textContent).toBe("100%");
+  });
+
+  it("放大/缩小改变百分比与 transform，并夹在 25%–400%", () => {
+    openLightbox();
+    const img = lightbox()!.querySelector("img") as HTMLImageElement;
+    tool("image-lightbox-zoom-in").dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    expect(tool("image-lightbox-scale").textContent).toBe("125%");
+    expect(img.style.transform).toContain("scale(1.25)");
+
+    for (let i = 0; i < 20; i += 1) {
+      tool("image-lightbox-zoom-in").dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    }
+    expect(tool("image-lightbox-scale").textContent).toBe("400%");
+
+    for (let i = 0; i < 30; i += 1) {
+      tool("image-lightbox-zoom-out").dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    }
+    expect(tool("image-lightbox-scale").textContent).toBe("25%");
+  });
+
+  it("复位按钮恢复 100% 与 0°", () => {
+    openLightbox();
+    const img = lightbox()!.querySelector("img") as HTMLImageElement;
+    tool("image-lightbox-zoom-in").dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    tool("image-lightbox-rotate-right").dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    tool("image-lightbox-scale").dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    expect(tool("image-lightbox-scale").textContent).toBe("100%");
+    expect(img.style.transform).toContain("scale(1)");
+    expect(img.style.transform).toContain("rotate(0deg)");
+  });
+
+  it("左旋/右旋更新旋转角", () => {
+    openLightbox();
+    const img = lightbox()!.querySelector("img") as HTMLImageElement;
+    tool("image-lightbox-rotate-right").dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    expect(img.style.transform).toContain("rotate(90deg)");
+    tool("image-lightbox-rotate-left").dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    expect(img.style.transform).toContain("rotate(0deg)");
+    tool("image-lightbox-rotate-left").dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    expect(img.style.transform).toContain("rotate(270deg)");
+  });
+
+  it("点工具条按钮不关闭浮层", () => {
+    openLightbox();
+    tool("image-lightbox-zoom-in").dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    expect(lightbox()).not.toBeNull();
+    tool("image-lightbox-rotate-right").dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    expect(lightbox()).not.toBeNull();
+  });
+
+  it("工具条上双击不关闭浮层", () => {
+    openLightbox();
+    tool("image-lightbox-toolbar").dispatchEvent(
+      new MouseEvent("dblclick", { bubbles: true }),
+    );
+    expect(lightbox()).not.toBeNull();
+  });
 });

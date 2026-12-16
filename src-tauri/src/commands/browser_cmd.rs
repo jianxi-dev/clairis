@@ -133,6 +133,79 @@ pub fn webview_of(tab_id: &str) -> Option<Webview<Wry>> {
     registry().lock().unwrap().get(tab_id).map(|s| s.webview.clone())
 }
 
+/// 最近一次应用背景色（#2079 子 webview 铺底用）；默认纸色 #f7f7f6。
+fn app_bg_rgb() -> &'static Mutex<(u8, u8, u8)> {
+    static REG: OnceLock<Mutex<(u8, u8, u8)>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new((0xf7, 0xf7, 0xf6)))
+}
+
+/// 记录当前应用背景色（set_window_underpage_color 调用；browser_open 新建
+/// 子 webview 时读它铺底）。
+pub fn set_app_bg_rgb(r: u8, g: u8, b: u8) {
+    *app_bg_rgb().lock().unwrap() = (r, g, b);
+}
+
+/// 当前应用背景色。
+pub fn app_bg_rgb_now() -> (u8, u8, u8) {
+    *app_bg_rgb().lock().unwrap()
+}
+
+/// #2079 子 webview 层栈铺底：WKWebView 新暴露区（resize 时合成器尚未提交
+/// 新瓦片）显示 CALayer 默认黑。主窗口层栈已在 lib.rs 铺过，子 webview 是
+/// 独立 WKWebView，必须各自铺 underPageBackgroundColor + layer 底色。
+/// 不设 drawsBackground=false（页面自身背景仍由 WebKit 绘制）。
+/// with_webview 自行派发主线程；调用方不得持有 registry 锁（死锁）。
+pub fn paint_child_webview_layers(webview: &Webview<Wry>) {
+    #[cfg(target_os = "macos")]
+    {
+        use cocoa::appkit::NSColor;
+        use cocoa::base::id;
+        use objc::sel;
+        use objc::sel_impl;
+        use std::ptr::null_mut;
+        let (r, g, b) = app_bg_rgb_now();
+        let _ = webview.with_webview(move |platform| unsafe {
+            let wk: id = platform.inner() as id;
+            if wk.is_null() {
+                return;
+            }
+            let paper = NSColor::colorWithRed_green_blue_alpha_(
+                null_mut(),
+                r as f64 / 255.0,
+                g as f64 / 255.0,
+                b as f64 / 255.0,
+                1.0,
+            );
+            let _: () = objc::msg_send![wk, setUnderPageBackgroundColor: paper];
+            let _: () = objc::msg_send![wk, setWantsLayer: true];
+            let layer: id = objc::msg_send![wk, layer];
+            if !layer.is_null() {
+                let _: () = objc::msg_send![layer, setBackgroundColor: paper];
+            }
+            #[cfg(debug_assertions)]
+            eprintln!("[2079] 子 webview 层栈底色已铺: #{r:02x}{g:02x}{b:02x}");
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = webview;
+    }
+}
+
+/// 重铺所有存活子 webview 的层栈底色（主题切换时由 lib.rs 调用）。
+/// 先克隆句柄再逐个铺——不得持 registry 锁进 with_webview。
+pub fn repaint_all_child_webviews() {
+    let handles: Vec<Webview<Wry>> = registry()
+        .lock()
+        .unwrap()
+        .values()
+        .map(|s| s.webview.clone())
+        .collect();
+    for wv in handles {
+        paint_child_webview_layers(&wv);
+    }
+}
+
 /// 仅允许 http/https；拒绝 file/javascript/data 等协议。
 pub fn validate_url(raw: &str) -> Result<url::Url, AppError> {
     let parsed = url::Url::parse(raw).map_err(|e| AppError::Validation {
@@ -261,6 +334,7 @@ pub fn browser_open(
 
     #[cfg(target_os = "macos")]
     enable_element_fullscreen(&webview);
+    paint_child_webview_layers(&webview);
     registry().lock().unwrap().insert(
         tab_id.clone(),
         BrowserTabState {
@@ -1284,6 +1358,7 @@ pub fn browser_show(app: AppHandle, tab_id: String) -> Result<(), AppError> {
                     context: "browser_show".into(),
                     message: format!("休眠重建失败：{e}"),
                 })?;
+            paint_child_webview_layers(&webview);
             {
                 let mut reg = registry().lock().unwrap();
                 if let Some(state) = reg.get_mut(&tab_id) {
@@ -1560,6 +1635,17 @@ mod tests {
     #[test]
     fn rejects_garbage() {
         assert!(validate_url("not a url").is_err());
+    }
+
+    // ── 子 webview 铺底色（#2079）────────────────────────────
+
+    #[test]
+    fn app_bg_default_is_paper_and_roundtrips() {
+        // 默认纸色 #f7f7f6（与 lib.rs setup 铺底一致）
+        assert_eq!(app_bg_rgb_now(), (0xf7, 0xf7, 0xf6));
+        set_app_bg_rgb(0x13, 0x13, 0x16);
+        assert_eq!(app_bg_rgb_now(), (0x13, 0x13, 0x16));
+        set_app_bg_rgb(0xf7, 0xf7, 0xf6);
     }
 
     // ── 休眠判定（BR-12）──────────────────────────────────────

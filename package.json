@@ -11,6 +11,8 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "docs:check": "node scripts/docs-governance-check.mjs --gate",
+    "acl:check": "node scripts/check-app-acl.mjs --check",
+    "acl:fix": "node scripts/check-app-acl.mjs --fix",
     "prepare": "husky"
   },
   "dependencies": {

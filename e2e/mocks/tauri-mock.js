@@ -1921,7 +1921,9 @@ function mockInvoke(cmd, args) {
       cmd === "browser_reload" || cmd === "browser_set_bounds" ||
       cmd === "browser_hide" || cmd === "browser_show" ||
       cmd === "browser_close" || cmd === "browser_open_external" ||
-      cmd === "browser_find") {
+      cmd === "browser_find" ||
+      cmd === "browser_probe_sink" || cmd === "browser_probe_popups" ||
+      cmd === "browser_probe_exempt") {
     window.__biaoyue_browser_calls__ = window.__biaoyue_browser_calls__ || [];
     window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
     return null;

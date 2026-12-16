@@ -25,7 +25,7 @@ use commands::browser_cmd::{
     browser_back, browser_clear_site_data, browser_close, browser_find, browser_forward,
     browser_favicon,
     browser_hide, browser_navigate, browser_open, browser_open_external, browser_reload,
-    browser_set_bounds, browser_show,
+    browser_set_bounds, browser_show, browser_show_history_window,
 };
 use commands::browser_probe::{browser_probe_exempt, browser_probe_popups, browser_probe_sink};
 use commands::browser_history::{
@@ -151,7 +151,8 @@ fn paint_main_window_layers(_app: &tauri::AppHandle, _r: u8, _g: u8, _b: u8) -> 
 }
 
 /// #2079: 前端 applyTheme 时传入当前主题解析出的 --app-bg（"#rrggbb"），
-/// 原生层栈随主题实时重铺。
+/// 原生层栈随主题实时重铺。子 webview（浏览器页签）各自是独立 WKWebView，
+/// 一并重铺，否则主题切换后新暴露区仍是旧底色。
 #[tauri::command]
 fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<(), String> {
     let hex = color.trim().trim_start_matches('#');
@@ -161,6 +162,8 @@ fn set_window_underpage_color(app: tauri::AppHandle, color: String) -> Result<()
     let r = u8::from_str_radix(&hex[0..2], 16).map_err(|e| e.to_string())?;
     let g = u8::from_str_radix(&hex[2..4], 16).map_err(|e| e.to_string())?;
     let b = u8::from_str_radix(&hex[4..6], 16).map_err(|e| e.to_string())?;
+    commands::browser_cmd::set_app_bg_rgb(r, g, b);
+    commands::browser_cmd::repaint_all_child_webviews();
     paint_main_window_layers(&app, r, g, b)
 }
 
@@ -459,6 +462,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 let _ = paint_main_window_layers(app.handle(), 0xf7, 0xf7, 0xf6);
+                commands::browser_cmd::set_app_bg_rgb(0xf7, 0xf7, 0xf6);
             }
 
             // #2078 兜底：窗口隐藏创建（conf visible:false），若前端异常导致
@@ -618,7 +622,8 @@ pub fn run() {
             browser_probe_popups,
             browser_probe_exempt,
             browser_clear_site_data,
-                    browser_history_list,
+            browser_show_history_window,
+            browser_history_list,
             browser_history_remove,
             browser_history_clear,
             run_agent_turn,

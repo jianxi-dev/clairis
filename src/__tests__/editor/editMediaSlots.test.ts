@@ -297,24 +297,11 @@ describe("视频块选中态（#2745）", () => {
     return slot;
   }
 
-  it("点击选中后指针移到把手（块外缘 5px）不清除选中", () => {
+  it("点击选中后指针移出块不清除选中（#2745：选中保持到点外部）", () => {
     const slot = openEditor();
-    slot.click();
-    expect(slot.dataset.selected).toBe("true");
-
-    document.dispatchEvent(
-      new PointerEvent("pointermove", {
-        bubbles: true,
-        clientX: 100 + 640 + 5,
-        clientY: 200 + 180,
-      }),
+    slot.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, clientX: 400, clientY: 380 }),
     );
-    expect(slot.dataset.selected).toBe("true");
-  });
-
-  it("点击选中后指针离开块外缘才清除选中", () => {
-    const slot = openEditor();
-    slot.click();
     expect(slot.dataset.selected).toBe("true");
 
     document.dispatchEvent(
@@ -324,6 +311,46 @@ describe("视频块选中态（#2745）", () => {
         clientY: 10,
       }),
     );
+    expect(slot.dataset.selected).toBe("true");
+  });
+
+  it("点击块外清除选中", () => {
+    const slot = openEditor();
+    slot.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, clientX: 400, clientY: 380 }),
+    );
+    expect(slot.dataset.selected).toBe("true");
+
+    document.body.dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
     expect(slot.dataset.selected).toBe("false");
+  });
+
+  it("点击画面左右空白（命中盒 ::before 区）不选中视频", () => {
+    const slot = openEditor();
+    // 命中盒向左右各伸半行；真实容器 rect 为 100..740。点击 rect 左侧空白。
+    slot.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 380 }),
+    );
+    expect(slot.dataset.selected).toBe("false");
+
+    // 点击 rect 内才选中。
+    slot.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, clientX: 400, clientY: 380 }),
+    );
+    expect(slot.dataset.selected).toBe("true");
+  });
+
+  it("视频占位 mousedown 被 preventDefault（防 CM6 光标/滚动跳动）", () => {
+    const slot = openEditor();
+    const event = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 400,
+      clientY: 380,
+    });
+    slot.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
   });
 });

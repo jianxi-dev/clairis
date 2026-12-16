@@ -30,6 +30,11 @@ jobs:
       - name: TypeScript check
         run: npx tsc --noEmit
 
+      # 应用命令 ACL 清单与 tauri::generate_handler! 对账（#2717 / round 8 回归：
+      # 新合并的命令族漏进 app-commands.toml → 运行时 not allowed，仅 devtools 可见）。
+      - name: App ACL manifest check
+        run: node scripts/check-app-acl.mjs --check
+
       - name: Unit tests + coverage
         run: npm test -- --coverage
 

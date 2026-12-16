@@ -23,6 +23,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore, DEFAULT_BROWSER_URL } from "../../stores";
 import {
   boundsFromRect,
+  boundsKey,
   browserFind,
   openOrNavigate,
   browserHistory,
@@ -35,7 +36,6 @@ import {
   isPublicHttpUrl,
   matchHistorySuggestions,
   matchingOpenTab,
-  navigateBrowser,
   onBridgeMessage,
   parseAddress,
   searchUrl,
@@ -360,58 +360,66 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     };
   }, [tabId]);
 
-  // 计算占位区 bounds；rAF 节流避免分屏拖动时逐事件打满 IPC。
-  const rafRef = useRef<number | null>(null);
+  // 计算占位区 bounds。同步派发（分屏拖动/窗口 resize 期间子 webview 必须
+  // 同帧跟随，rAF 延后会露出底层黑块）；相同 bounds 去重，避免 ResizeObserver
+  // 同帧多次回调打满 IPC。
+  const lastBoundsRef = useRef<string>("");
   const pushBounds = useCallback(() => {
     const el = placeholderRef.current;
     if (!el) return;
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = null;
-      const rect = el.getBoundingClientRect();
-      void syncBounds(tabId, boundsFromRect(rect));
-    });
+    const bounds = boundsFromRect(el.getBoundingClientRect());
+    const key = boundsKey(bounds);
+    if (key === lastBoundsRef.current) return;
+    lastBoundsRef.current = key;
+    void syncBounds(tabId, bounds);
   }, [tabId]);
 
-  // 创建 / 显示 / 隐藏 + bounds 同步。
-  // 清理路径必须 hide：切到非浏览器页签时本组件整体卸载，原生子 webview
-  // 不随 DOM 移除，漏掉 hide 会一直浮在最上层盖住新页签（真机实测）。
-  // desiredRef 守卫在途的 open：卸载/切走后 resolve 的 open 只 hide 不 show。
+  // 卸载 / tabId 变更清理：无论此前是否已导航（起始页 url 为空也走这里），
+  // 都必须 hide 子 webview 并清下沉样式——漏掉会让原生层一直浮在 DOM 上盖住
+  // 新页签（真机实测：切页签无视觉变化，直到再次点击该页签）。
   const desiredRef = useRef(new Map<string, boolean>());
   useEffect(() => {
-    const url = tab?.browserState?.url ?? tab?.path ?? "";
-    if (!url) return;
+    const desired = desiredRef.current;
+    return () => {
+      desired.delete(tabId);
+      lastBoundsRef.current = "";
+      setSinkStyle(tabId, false);
+      void hideBrowser(tabId);
+    };
+  }, [tabId]);
+
+  // 可见性 / 首次导航：active 翻转或 URL 由空变非空时执行。
+  // 起始页（url 为空）不建 webview；首次导航经 updateBrowserState 让 hasUrl
+  // 翻转后本 effect 才跑，ensure → show → setSinkStyle 一次补齐。
+  const url = tab?.browserState?.url ?? tab?.path ?? "";
+  const hasUrl = url !== "";
+  useEffect(() => {
+    if (!hasUrl) return;
     const el = placeholderRef.current;
     if (!el) return;
 
     const desired = desiredRef.current;
     desired.set(tabId, active);
-    if (active) {
-      void ensureBrowser(tabId, url, boundsFromRect(el.getBoundingClientRect()))
-        .then(() => {
-          if (desired.get(tabId)) {
-            void showBrowser(tabId);
-            // 下沉透明样式跟随展示态（Rust 侧层级反转由 browser_show 触发）
-            setSinkStyle(tabId, true);
-          } else {
-            void hideBrowser(tabId);
-          }
-        })
-        .catch((e) => console.error("[browser] open failed", e));
-    } else {
+    if (!active) {
       void hideBrowser(tabId);
       setSinkStyle(tabId, false);
+      return;
     }
-    return () => {
-      // desiredRef 存的是与首次渲染同一实例的 Map；清理时读它取的是最新
-      // desired 状态（effect 只在事件后运行，不涉渲染期读取）。
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      const cleanupDesired = desiredRef.current;
-      cleanupDesired.delete(tabId);
-      setSinkStyle(tabId, false);
-      void hideBrowser(tabId);
-    };
-  }, [tabId, active]); // url 故意不进依赖：导航走 browser_navigate，不重建 webview
+    void ensureBrowser(tabId, url, boundsFromRect(el.getBoundingClientRect()))
+      .then(() => {
+        if (desired.get(tabId)) {
+          void showBrowser(tabId);
+          // 下沉透明样式跟随展示态（Rust 侧层级反转由 browser_show 触发）
+          setSinkStyle(tabId, true);
+        } else {
+          void hideBrowser(tabId);
+        }
+      })
+      .catch((e) => console.error("[browser] open failed", e));
+    // url 不进依赖：后续导航走 browser_navigate，不重建 webview；只有
+    // 「空 → 非空」这一次翻转需要建签。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabId, active, hasUrl]);
 
   // 占位区尺寸 / 窗口 resize 跟随。
   useEffect(() => {
@@ -423,7 +431,6 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     return () => {
       ro.disconnect();
       window.removeEventListener("resize", pushBounds);
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
   }, [pushBounds]);
 
@@ -491,19 +498,30 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     if (tab?.path === "") loadHistory();
   }, [tab?.path, loadHistory]);
 
-  const pickSuggestion = useCallback(
-    (entry: BrowserHistoryEntry) => {
+  // 起始页首次导航必须让 hasUrl 翻转，生命周期 effect 才会 ensure+show+下沉；
+  // Rust 的 browser://state 事件在真实环境会跟上，但 mock/e2e 不模拟，故此处
+  // 乐观写入（后续真实事件覆盖同值）。
+  const navigateTo = useCallback(
+    (nextUrl: string) => {
+      updateBrowserState(tabId, { url: nextUrl, loading: true });
       void openOrNavigate(
         tabId,
-        entry.url,
+        nextUrl,
         boundsFromRect(placeholderRef.current?.getBoundingClientRect() ??
           new DOMRect(0, 0, 800, 600)),
       ).catch((err) => console.error("[browser] navigate failed", err));
+    },
+    [tabId, updateBrowserState],
+  );
+
+  const pickSuggestion = useCallback(
+    (entry: BrowserHistoryEntry) => {
+      navigateTo(entry.url);
       setSugIndex(null);
       setHistoryDismissed(true);
       addressInputRef.current?.blur();
     },
-    [tabId],
+    [navigateTo],
   );
 
   const onNavigate = useCallback(
@@ -524,6 +542,8 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
               url,
               boundsFromRect(el.getBoundingClientRect()),
             );
+            await showBrowser(tabId);
+            setSinkStyle(tabId, true);
           }
         })().catch((err) => console.error("[browser] clear-data failed", err));
         return;
@@ -533,16 +553,11 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       if (!url.trim()) return;
       // 建议选中时 Enter 取选中项而非默认动作（行 0 语义，见 suggestions 提示行）
       const picked = sugIndex !== null ? suggestions[sugIndex] : undefined;
-      void openOrNavigate(
-        tabId,
-        picked?.url ?? url,
-        boundsFromRect(placeholderRef.current?.getBoundingClientRect() ??
-          new DOMRect(0, 0, 800, 600)),
-      ).catch((err) => console.error("[browser] navigate failed", err));
+      navigateTo(picked?.url ?? url);
       setSugIndex(null);
       setHistoryDismissed(true);
     },
-    [address, tabId, sugIndex, suggestions],
+    [address, navigateTo, sugIndex, suggestions, tabId, tab?.browserState?.url, tab?.path],
   );
 
   // 页内查找条（BR-14）：⌘F 分流打开（browserFind store）。条内状态由
@@ -828,12 +843,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
             history={history}
             onNavigate={(url) => {
               setAddress(url);
-              void openOrNavigate(
-                tabId,
-                url,
-                boundsFromRect(placeholderRef.current?.getBoundingClientRect() ??
-                  new DOMRect(0, 0, 800, 600)),
-              ).catch((err) => console.error("[browser] open failed", err));
+              navigateTo(url);
             }}
             onOpenSettings={() => useBrowserSettingsStore.getState().open(tabId)}
           />
