@@ -23,6 +23,117 @@ const WRAPPED_MARK_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["~~", "~~"],
 ];
 
+/** 行内标记解析结果：格式刷取格式与胶囊按钮激活态共用（#2728）。 */
+export interface ResolvedMarks {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  /** 下划线线型（`text-decoration-style` 值，如 wavy / dashed）；无则空串。 */
+  underlineStyle: string;
+  /** 下划线线色（`#rrggbb`）；无则空串。 */
+  underlineColor: string;
+  strike: boolean;
+  code: boolean;
+  color: string;
+  bg: string;
+}
+
+/**
+ * 从文档解析选区覆盖到的行内格式（#2728 真机根因）。
+ *
+ * 用户拖选 `**加粗**` 的**内部文字**时，选区文本是 `加粗`，不含 `**` 分隔符；
+ * 只正则选区文本会把 `bold` 判成 false，格式刷取不到源格式（「选中加粗文字
+ * 点格式刷没反应」）。这里回到整篇扫描：标记与选区相交即算命中，与
+ * `spanColorClass` 同法。
+ *
+ * 多标记嵌套（如 `**<u>x</u>**`）时各标记独立判定；下划线线型/线色取**最内层**
+ * `<u>`（嵌套时内层优先，与色类一致）。
+ */
+export function resolveSelectionMarks(
+  doc: string,
+  from: number,
+  to: number,
+): ResolvedMarks {
+  const overlaps = (mFrom: number, mTo: number): boolean =>
+    mFrom < to && mTo > from;
+
+  let bold = false;
+  let italic = false;
+  let strike = false;
+  let code = false;
+  let underline = false;
+  let underlineStyle = "";
+  let underlineColor = "";
+
+  let m: RegExpExecArray | null;
+
+  // 粗斜体组合 `***…***` 同时命中加粗与斜体。
+  const combined = /\*{3}[\s\S]+?\*{3}/g;
+  while ((m = combined.exec(doc)) !== null) {
+    if (overlaps(m.index, m.index + m[0].length)) {
+      bold = true;
+      italic = true;
+    }
+  }
+
+  const boldRe = /\*\*[\s\S]+?\*\*/g;
+  while ((m = boldRe.exec(doc)) !== null) {
+    if (overlaps(m.index, m.index + m[0].length)) bold = true;
+  }
+
+  const italicRe = /(?<!\*)\*(?!\*)[\s\S]+?(?<!\*)\*(?!\*)|(?<![\w])_[\s\S]+?_(?![\w])/g;
+  while ((m = italicRe.exec(doc)) !== null) {
+    if (overlaps(m.index, m.index + m[0].length)) italic = true;
+  }
+
+  const strikeRe = /~~[\s\S]+?~~/g;
+  while ((m = strikeRe.exec(doc)) !== null) {
+    if (overlaps(m.index, m.index + m[0].length)) strike = true;
+  }
+
+  const codeRe = /`[\s\S]+?`/g;
+  while ((m = codeRe.exec(doc)) !== null) {
+    if (overlaps(m.index, m.index + m[0].length)) code = true;
+  }
+
+  // 下划线：单遍括号配对（与 spanPairs 同法），取最内层（嵌套时内层优先）。
+  const uToken = /<u([^>]*)>|<\/u>/g;
+  const uStack: Array<{ from: number; attrs: string }> = [];
+  let best: { size: number; attrs: string } | null = null;
+  while ((m = uToken.exec(doc)) !== null) {
+    if (m[0] === "</u>") {
+      const open = uStack.pop();
+      if (!open) continue;
+      const uFrom = open.from;
+      const uTo = m.index + m[0].length;
+      if (!overlaps(uFrom, uTo)) continue;
+      underline = true;
+      const size = uTo - uFrom;
+      if (!best || size < best.size) best = { size, attrs: open.attrs };
+      continue;
+    }
+    uStack.push({ from: m.index, attrs: m[1] ?? "" });
+  }
+  if (best) {
+    underlineStyle =
+      /text-decoration-style:\s*([\w-]+)/.exec(best.attrs)?.[1] ?? "";
+    underlineColor =
+      /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(best.attrs)?.[1] ?? "";
+  }
+
+  return {
+    bold,
+    italic,
+    underline,
+    underlineStyle,
+    underlineColor,
+    strike,
+    code,
+    color: spanColorClass(doc, from, to, "mdb-color"),
+    bg: spanColorClass(doc, from, to, "mdb-bg"),
+  };
+}
+
 /**
  * 把选区扩到包住它的整个 `<u>…</u>` 元素（#2288）。
  *

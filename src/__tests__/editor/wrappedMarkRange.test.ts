@@ -6,6 +6,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import {
+  resolveSelectionMarks,
   toggleWrap,
   wrappedMarkRange,
 } from "../../editors/orchestration/toolbar-shared";
@@ -136,5 +137,45 @@ describe("toggleWrap 粗斜体两种顺序（#2469）", () => {
     const both = selectAndWrap(bold, 2, 4, "*", "*");
     expect(both).toBe("**_先把_**");
     expect(both).not.toContain("***");
+  });
+});
+
+describe("resolveSelectionMarks（#2728 真机根因）", () => {
+  it("选区只含 **…** 内部文字时仍判定加粗", () => {
+    const doc = "**加粗源**";
+    expect(resolveSelectionMarks(doc, 2, 5).bold).toBe(true);
+  });
+
+  it("选区只含 <u>…</u> 内部文字时仍判定下划线并带线型/线色", () => {
+    const doc = '<u style="text-decoration-style:wavy;text-decoration-color:#f0000e">波浪</u>';
+    const m = resolveSelectionMarks(doc, doc.indexOf("波浪"), doc.indexOf("波浪") + 2);
+    expect(m.underline).toBe(true);
+    expect(m.underlineStyle).toBe("wavy");
+    expect(m.underlineColor).toBe("#f0000e");
+  });
+
+  it("选区在标记外时不误判", () => {
+    const doc = "**加粗** 普通";
+    const plain = doc.indexOf("普通");
+    expect(resolveSelectionMarks(doc, plain, plain + 2).bold).toBe(false);
+  });
+
+  it("***…*** 同时判定加粗与斜体", () => {
+    const doc = "***粗斜**";
+    expect(resolveSelectionMarks(doc, 3, 5).bold).toBe(true);
+  });
+
+  it("嵌套 <u> 取最内层线型", () => {
+    const doc = '<u style="text-decoration-style:solid">外<u style="text-decoration-style:dashed">内</u>外</u>';
+    const m = resolveSelectionMarks(doc, doc.indexOf("内"), doc.indexOf("内") + 1);
+    expect(m.underlineStyle).toBe("dashed");
+  });
+
+  it("删除线 / 行内代码按相交判定", () => {
+    const doc = "~~删~~ 与 `码`";
+    expect(resolveSelectionMarks(doc, 1, 2).strike).toBe(true);
+    expect(resolveSelectionMarks(doc, doc.indexOf("码"), doc.indexOf("码") + 1).code).toBe(
+      true,
+    );
   });
 });

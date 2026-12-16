@@ -11,6 +11,7 @@ import {
   alignBlock,
   blockAt,
   expandRangeToSpans,
+  resolveSelectionMarks,
   spanColorClass,
   spanPairs,
   stripInlineMarks,
@@ -798,19 +799,8 @@ export function floatingToolbar(allowCapsule = false) {
     );
 
     const takeMarks = () => {
-      const text = selectionText(view);
-      const uAttrs = /<u([^>]*)>/.exec(text)?.[1] ?? "";
-      marks = {
-        bold: /\*\*/.test(text),
-        italic: /(^|[^*])\*(?!\*)/.test(text) || /^\*[^*]/.test(text),
-        underline: /<u[\s>]/.test(text),
-        underlineStyle: /text-decoration-style:\s*([\w-]+)/.exec(uAttrs)?.[1] ?? "",
-        underlineColor: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(uAttrs)?.[1] ?? "",
-        strike: /~~/.test(text),
-        code: /`/.test(text),
-        color: /mdb-color-[\w-]+/.exec(text)?.[0] ?? "",
-        bg: /mdb-bg-[\w-]+/.exec(text)?.[0] ?? "",
-      };
+      const { from, to } = view.state.selection.main;
+      marks = resolveSelectionMarks(view.state.doc.toString(), from, to);
       painterState.marks = marks;
     };
 
@@ -1292,19 +1282,7 @@ export function floatingToolbar(allowCapsule = false) {
       const text = selectionText(view);
       const doc = view.state.doc.toString();
       const { from, to } = view.state.selection.main;
-      const color = spanColorClass(doc, from, to, "mdb-color");
-      const bg = spanColorClass(doc, from, to, "mdb-bg");
-      const m = {
-        bold: /\*\*/.test(text),
-        italic: /(^|[^*])\*(?!\*)/.test(text) || /^\*[^*]/.test(text),
-        underline: /<u[\s>]/.test(text),
-        underlineStyle: "",
-        underlineColor: "",
-        strike: /~~/.test(text),
-        code: /`/.test(text),
-        color,
-        bg,
-      };
+      const m = resolveSelectionMarks(doc, from, to);
       const block = blockTextOf(view);
       const align = block ? blockAlignmentOf(block.text) : null;
       const convert = block
