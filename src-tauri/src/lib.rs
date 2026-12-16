@@ -283,16 +283,22 @@ pub fn run() {
             // 与主窗口同款（Overlay 标题栏 + 隐藏标题）：系统圆角 + 可拖动，
             // 规避无边框窗口无系统圆角的问题（WKWebView 跨进程合成层不吃
             // 宿主 layer 裁剪，透明+layer 圆角方案实测失效）。
+            // title_bar_style / hidden_title 仅 macOS 提供（tauri cfg 门控）。
             .decorations(true)
-            .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true)
             .inner_size(400.0, 460.0)
             .min_inner_size(320.0, 360.0)
             .visible(false)
             .skip_taskbar(true)
-            .background_color(tauri::window::Color(0xf7, 0xf7, 0xf6, 255))
-            .build()
-            .expect("failed to create browser-history window");
+            .background_color(tauri::window::Color(0xf7, 0xf7, 0xf6, 255));
+
+            #[cfg(target_os = "macos")]
+            let browser_history_window = browser_history_window
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true);
+
+            let browser_history_window = browser_history_window
+                .build()
+                .expect("failed to create browser-history window");
 
             // 历史小窗随行全屏 Space（主窗口全屏时不脱离，BR-8 真机反馈）。
             #[cfg(target_os = "macos")]
