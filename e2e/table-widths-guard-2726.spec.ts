@@ -163,6 +163,32 @@ test("上段末尾 Delete：注释不被合并", async ({ page }) => {
   expect(after.split("\n")).toContain(COMMENT);
 });
 
+test("表格上方两个空行：逐行 Delete 都生效（#2726 第四轮回归）", async ({
+  page,
+}) => {
+  const doc = `# 标题\n\n\n${COMMENT}\n\n${TABLE}`;
+  await openDoc(page, doc);
+  await setCursor(page, await lineStart(page, 2));
+  await page.keyboard.press("Delete");
+  const first = await readSource(page);
+  expect(first).toBe(`# 标题\n\n${COMMENT}\n\n${TABLE}`);
+  await setCursor(page, await lineStart(page, 1));
+  await page.keyboard.press("Delete");
+  const second = await readSource(page);
+  expect(second).toBe(`# 标题\n${COMMENT}\n\n${TABLE}`);
+  expect(second.split("\n")).toContain(COMMENT);
+});
+
+test("Delete 删紧邻注释的空行：注释保持独占", async ({ page }) => {
+  const doc = `# 标题\n\n\n${COMMENT}\n\n${TABLE}`;
+  await openDoc(page, doc);
+  await setCursor(page, await lineStart(page, 2));
+  await page.keyboard.press("Delete");
+  const after = await readSource(page);
+  expect(after).toBe(`# 标题\n\n${COMMENT}\n\n${TABLE}`);
+  expect(after.split("\n")).toContain(COMMENT);
+});
+
 test("选中含注释的跨行区间删除：注释不被删掉", async ({ page }) => {
   const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}`;
   await openDoc(page, doc);
