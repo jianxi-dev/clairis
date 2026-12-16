@@ -65,6 +65,31 @@ describe("#2374 视频失败原因分类", () => {
     expect(r.message).toContain("编码不受支持");
   });
 
+  it("media:// + code=4（404 表现为 SRC_NOT_SUPPORTED）→ access，非 codec", () => {
+    const r = classifyVideoError({
+      url: "media://localhost/tmp/missing.mp4",
+      retryCount: 0,
+      errorCode: 4,
+      networkState: 1,
+    });
+    expect(r.reason).toBe("access");
+    expect(r.message).toContain("不可访问");
+    expect(r.message).toContain("正在重新登记");
+    expect(r.message).not.toContain("编码不受支持");
+  });
+
+  it("media:// + code=4 重试已用尽 → access，文案不含「正在重试」", () => {
+    const r = classifyVideoError({
+      url: "media://localhost/tmp/missing.mp4",
+      retryCount: MEDIA_MAX_RETRIES,
+      errorCode: 4,
+      networkState: 1,
+    });
+    expect(r.reason).toBe("access");
+    expect(r.message).toContain("不可访问");
+    expect(r.message).not.toContain("正在重新登记");
+  });
+
   it("远程 http + networkState=3 → network（网络中断）", () => {
     const r = classifyVideoError({
       url: "https://example.com/clip.mp4",

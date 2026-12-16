@@ -1817,6 +1817,8 @@ export default function VideoPlayer({
     // MEDIA_MAX_RETRIES 次（#2374，原 1 次不够）；第二次前稍作退避，避开
     // ArtPlayer 内建重连（RECONNECT_SLEEP_TIME=1000ms）。非 media:// 不重试，
     // 避免掩盖真错误。重试仍失败则按原因分流文案（见 videoErrorReason.ts）。
+    // media:// 的 404 表现为 code=4（SRC_NOT_SUPPORTED），与「编码不支持」同码，
+    // 但文件取不到才是主因 → 仍重试；只有真正的解码失败（code=3）不重试。
     let mediaRetryCount = 0;
     let mediaRetryTimer: number | null = null;
     const clearMediaRetryTimer = () => {
@@ -1833,7 +1835,7 @@ export default function VideoPlayer({
       if (
         mediaRetryCount < MEDIA_MAX_RETRIES &&
         isMediaUrl(current) &&
-        !(errorCode != null && [3, 4].includes(errorCode))
+        errorCode !== 3
       ) {
         const attempt = mediaRetryCount + 1;
         mediaRetryCount = attempt;

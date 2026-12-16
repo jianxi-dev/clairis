@@ -897,6 +897,75 @@ function pinWidgetScroll(el: HTMLElement): void {
   });
 }
 
+// --- 双击放大（E-24） ---------------------------------------------------------
+
+/**
+ * 编辑态双击图片的放大浮层（E-24）：单例，开新的先关旧的。
+ *
+ * 只做展示，绝不改文档：Esc / 点遮罩 / 双击浮层 / 点关闭按钮都只移除 DOM 与
+ * 监听。裁剪会话期间不介入（双击仍归裁剪确认）。
+ */
+let lightboxEl: HTMLElement | null = null;
+let lightboxOnKeydown: ((event: KeyboardEvent) => void) | null = null;
+
+function closeImageLightbox(): void {
+  if (lightboxEl) {
+    lightboxEl.remove();
+    lightboxEl = null;
+  }
+  if (lightboxOnKeydown) {
+    window.removeEventListener("keydown", lightboxOnKeydown);
+    lightboxOnKeydown = null;
+  }
+}
+
+function openImageLightbox(src: string, alt: string): void {
+  closeImageLightbox();
+  const backdrop = document.createElement("div");
+  backdrop.className = "cm-image-lightbox";
+  backdrop.dataset.testid = "image-lightbox";
+
+  const img = document.createElement("img");
+  img.className = "cm-image-lightbox-img";
+  img.src = src;
+  img.alt = alt;
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "cm-image-lightbox-close";
+  closeBtn.setAttribute("aria-label", "关闭");
+  closeBtn.textContent = "×";
+
+  backdrop.appendChild(img);
+  backdrop.appendChild(closeBtn);
+
+  const onKeydown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeImageLightbox();
+    }
+  };
+  lightboxOnKeydown = onKeydown;
+  window.addEventListener("keydown", onKeydown);
+
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) closeImageLightbox();
+  });
+  backdrop.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeImageLightbox();
+  });
+  closeBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeImageLightbox();
+  });
+
+  lightboxEl = backdrop;
+  document.body.appendChild(backdrop);
+}
+
 /**
  * 把图片引用渲染成 `<img>`（解析出 URL 时）或 `[图片: path]` 文字回退。
  * 点击选中（工具条见 imageToolbar.ts），双击放大。
@@ -1201,6 +1270,16 @@ class ImageWidget extends WidgetType {
       // 把光标滚进视口，整篇文档跳一屏（#1453 复测「第一次裁剪跳到顶部」）。
       pinWidgetScroll(container);
     });
+    // 双击放大（E-24）：裁剪会话期间让位给裁剪确认；解析不出 URL 时不介入。
+    if (this._src) {
+      container.addEventListener("dblclick", (event) => {
+        if (isImageCropActiveHost(container)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openImageLightbox(this._src!, this._alt);
+      });
+    }
+
     // 8 个缩放把手由 markImageWidgetSelected 按选中态增删；容器级委托让
     // 选中态变化重建把手后监听仍有效。
     if (this._src) {

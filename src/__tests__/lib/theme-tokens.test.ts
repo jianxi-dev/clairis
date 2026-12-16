@@ -10,6 +10,21 @@ afterEach(() => {
   document.head.querySelector("style[data-theme-tokens]")?.remove();
 });
 
+/** 与 Rust `default_theme_tokens()` 逐值对应的内置基底全量集。 */
+const BUILTIN_DEFAULT_TOKENS: Record<string, string> = {
+  "--app-accent": "#6366f1",
+  "--app-accent-soft": "rgba(99, 102, 241, 0.1)",
+  "--app-bg": "#f7f7f6",
+  "--app-surface": "#fbfaf8",
+  "--app-sunken": "#f4f2ec",
+  "--app-text": "#24262b",
+  "--app-text-strong": "#16181c",
+  "--app-text-2": "#55595f",
+  "--app-text-3": "#8b8f96",
+  "--app-border": "#e7e3db",
+  "--app-border-strong": "#d8d3c8",
+};
+
 describe("normalizeTokenKey", () => {
   it("裸名与 --app- 前缀两种写法都规范成 --app-<name>", () => {
     expect(normalizeTokenKey("accent")).toBe("--app-accent");
@@ -143,5 +158,36 @@ describe("applyThemeTokens", () => {
   it("空 token 时不创建元素", () => {
     applyThemeTokens({});
     expect(document.head.querySelector("style[data-theme-tokens]")).toBeNull();
+  });
+
+  it("全量内置基底值不创建元素（否则 :root 会压住 .dark/.warm）", () => {
+    applyThemeTokens(BUILTIN_DEFAULT_TOKENS);
+    expect(document.head.querySelector("style[data-theme-tokens]")).toBeNull();
+  });
+
+  it("全量内置基底值会移除已存在的元素", () => {
+    applyThemeTokens({ accent: "#c2410c" });
+    expect(document.head.querySelector("style[data-theme-tokens]")).not.toBeNull();
+    applyThemeTokens(BUILTIN_DEFAULT_TOKENS);
+    expect(document.head.querySelector("style[data-theme-tokens]")).toBeNull();
+  });
+
+  it("内置基底 + 单个覆盖时只注入该覆盖", () => {
+    applyThemeTokens({ ...BUILTIN_DEFAULT_TOKENS, accent: "#c2410c" });
+    const styles = document.head.querySelectorAll("style[data-theme-tokens]");
+    expect(styles).toHaveLength(1);
+    expect(styles[0].textContent).toBe(":root{--app-accent:#c2410c;}");
+  });
+
+  it("带 --app- 前缀的内置基底值同样被剔除", () => {
+    applyThemeTokens({ "--app-bg": "#f7f7f6", "--app-text": "#24262b" });
+    expect(document.head.querySelector("style[data-theme-tokens]")).toBeNull();
+  });
+
+  it("值前后空白不影响内置基底判定", () => {
+    applyThemeTokens({ bg: "  #f7f7f6  ", accent: "#c2410c" });
+    expect(
+      document.head.querySelector("style[data-theme-tokens]")?.textContent,
+    ).toBe(":root{--app-accent:#c2410c;}");
   });
 });

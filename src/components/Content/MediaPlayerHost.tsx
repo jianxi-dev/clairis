@@ -349,6 +349,29 @@ function PaneMediaPlayer({
     // resize 在 WKWebView 下未必触发。显式事件让宿主重读 slot / 内容区，
     // 并（经 VideoPlayer 订阅）触发一次 autoSize，使画面回到占位。
     window.addEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
+    /**
+     * 布局位移观察（round-8：编辑态视频块漂移）。
+     *
+     * 只观察占位自身不够：占位**尺寸**不变、只是被上方内容（属性面板折叠 /
+     * frontmatter 高度变化 / 图片加载 / 分屏回流）推着**移动**时，
+     * ResizeObserver 不触发，覆盖层停在旧 rect 直到用户滚动。故把会改变
+     * 布局的祖先一并观察：内容区、`.cm-content` / `.preview-content`，
+     * 以及格内容容器（`[data-pane-id]` 的第二子节点）。尺寸变化走同一
+     * `schedule`，与滚动 / resize 路径共用去重与同步写回。
+     */
+    const layoutTargets: HTMLElement[] = [];
+    const pushTarget = (el: Element | null | undefined): void => {
+      if (el instanceof HTMLElement && !layoutTargets.includes(el)) {
+        layoutTargets.push(el);
+      }
+    };
+    pushTarget(content);
+    pushTarget(
+      (embedded ? slot : null)?.closest(".cm-content, .preview-content"),
+    );
+    pushTarget(
+      (embedded ? slot : null)?.closest(".cm-scroller, .content-scroll"),
+    );
     if (typeof ResizeObserver === "undefined" || !target) {
       window.addEventListener("resize", schedule);
       return () => {
@@ -361,6 +384,7 @@ function PaneMediaPlayer({
     };
     const ro = new ResizeObserver(schedule);
     ro.observe(target);
+    for (const el of layoutTargets) ro.observe(el);
     window.addEventListener("resize", schedule);
     return () => {
       if (raf) cancelAnimationFrame(raf);

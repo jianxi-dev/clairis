@@ -6156,3 +6156,50 @@ body.cm-table-bar-dragging * {
 .image-thumb-size:hover {
   accent-color: var(--app-accent);
 }
+
+/* ── 编辑态双击图片放大浮层（E-24）────────────────────────────────
+   单例遮罩：固定满视口、深色半透明，图片居中按视口缩放。z-index 取
+   4000 与页签名信息窗同层（高于播放器覆盖层 40 / 工具条 60），确保
+   盖住应用 UI。只展示，不改文档。 */
+.cm-image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.72);
+  cursor: zoom-out;
+}
+
+.cm-image-lightbox-img {
+  max-width: 92vw;
+  max-height: 92vh;
+  object-fit: contain;
+  border-radius: var(--media-radius);
+  box-shadow: var(--app-shadow);
+  cursor: default;
+}
+
+.cm-image-lightbox-close {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--app-shadow);
+}
+
+.cm-image-lightbox-close:hover {
+  background: var(--app-sunken);
+}
