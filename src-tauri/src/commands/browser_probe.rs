@@ -21,8 +21,11 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
+#[cfg(target_os = "macos")]
 use cocoa::base::{id, nil};
+#[cfg(target_os = "macos")]
 use objc::sel;
+#[cfg(target_os = "macos")]
 use objc::sel_impl;
 use tauri::AppHandle;
 use tauri::Manager;
@@ -65,6 +68,7 @@ fn exempt_rects() -> &'static Mutex<HashMap<String, CutoutRect>> {
 }
 
 /// 主 webview NSView 指针（swizzle 里按指针识别主 webview）。
+#[cfg(target_os = "macos")]
 fn main_wk_ptr() -> &'static Mutex<usize> {
     static REG: OnceLock<Mutex<usize>> = OnceLock::new();
     REG.get_or_init(|| Mutex::new(0))
@@ -85,6 +89,7 @@ pub fn record_cutout(tab_id: &str, rect: Option<CutoutRect>) {
 
 /// hitTest 挖除判断：point（主 webview 本地逻辑坐标）落在任一已下沉页签
 /// bounds 内。
+#[cfg(target_os = "macos")]
 fn in_cutout(point: (f64, f64)) -> bool {
     let map = cutouts().lock().unwrap();
     map.values().any(|(x, y, w, h)| {
@@ -93,11 +98,13 @@ fn in_cutout(point: (f64, f64)) -> bool {
 }
 
 /// 弹层豁免：任一弹层打开返回 true。
+#[cfg(target_os = "macos")]
 fn any_popup_open() -> bool {
     popup_sources().lock().unwrap().values().any(|v| *v)
 }
 
 /// 区域豁免：point 落在任一登记 rect 内返回 true（该点不挖除）。
+#[cfg(target_os = "macos")]
 fn in_exempt_rect(point: (f64, f64)) -> bool {
     exempt_rects().lock().unwrap().values().any(|(x, y, w, h)| {
         point.0 >= *x && point.0 <= x + w && point.1 >= *y && point.1 <= y + h
@@ -106,6 +113,7 @@ fn in_exempt_rect(point: (f64, f64)) -> bool {
 
 /// 一次性 swizzle：WKWebView 的 hitTest: 换为探针版。原实现挂到
 /// bry_probeHitTest: 供回退调用。
+#[cfg(target_os = "macos")]
 unsafe fn swizzle_once() {
     use objc::class;
     use objc::runtime::Class;
@@ -212,6 +220,7 @@ unsafe fn swizzle_once() {
 
 /// 主 webview NSView 指针（with_webview 内部自行派发，须在主线程闭包外
 /// 调用——在主线程闭包内等它会死锁）。
+#[cfg(target_os = "macos")]
 fn main_wk_ptr_of(app: &AppHandle<Wry>) -> Result<usize, AppError> {
     let main_webview =
         app.get_webview("main").ok_or_else(|| AppError::Validation {
@@ -267,15 +276,6 @@ pub fn sink_core(
         message: "主窗口不存在".into(),
     })?;
 
-    // swizzle 一次性安装（幂等）。诊断开关：BIAOYUE_NO_SWIZZLE=1 时跳过。
-    let no_swizzle =
-        std::env::var("BIAOYUE_NO_SWIZZLE").map(|v| v == "1").unwrap_or(false);
-    if !no_swizzle {
-        unsafe {
-            swizzle_once();
-        }
-    }
-
     // 显式开关优先；缺省 toggle。幂等短路：已是目标状态直接返回。
     let enabling = {
         let mut sunk = sunk_tabs().lock().unwrap();
@@ -291,32 +291,58 @@ pub fn sink_core(
         enable
     };
 
-    // 子 webview NSView（先取，失败时不留半态）
-    let (tx, rx) = std::sync::mpsc::channel::<usize>();
-    child_webview
-        .with_webview(move |platform| {
-            let _ = tx.send(platform.inner() as usize);
-        })
-        .map_err(|e| AppError::Validation {
-            context: "browser_sink".into(),
-            message: format!("子 webview 访问失败：{e}"),
-        })?;
-    let child_ns = rx
-        .recv()
-        .map_err(|e| AppError::Validation {
-            context: "browser_sink".into(),
-            message: format!("子 webview 指针获取失败：{e}"),
-        })? as usize;
-    if child_ns == 0 {
-        // 回滚集合变更，避免脏态
-        if enabling {
-            sunk_tabs().lock().unwrap().remove(&tab_id);
-        }
+    // 非 macOS：层级下沉依赖 NSView/NSWindow，直接拒绝（保持集合干净）。
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (child_webview, enabling);
         return Err(AppError::Validation {
             context: "browser_sink".into(),
-            message: "子 webview NSView 为空".into(),
+            message: "下沉仅支持 macOS".into(),
         });
     }
+
+    // swizzle 一次性安装（幂等）。诊断开关：BIAOYUE_NO_SWIZZLE=1 时跳过。
+    #[cfg(target_os = "macos")]
+    {
+        let no_swizzle =
+            std::env::var("BIAOYUE_NO_SWIZZLE").map(|v| v == "1").unwrap_or(false);
+        if !no_swizzle {
+            unsafe {
+                swizzle_once();
+            }
+        }
+    }
+
+    // 子 webview NSView（先取，失败时不留半态）
+    #[cfg(target_os = "macos")]
+    let child_ns = {
+        let (tx, rx) = std::sync::mpsc::channel::<usize>();
+        child_webview
+            .with_webview(move |platform| {
+                let _ = tx.send(platform.inner() as usize);
+            })
+            .map_err(|e| AppError::Validation {
+                context: "browser_sink".into(),
+                message: format!("子 webview 访问失败：{e}"),
+            })?;
+        let child_ns = rx
+            .recv()
+            .map_err(|e| AppError::Validation {
+                context: "browser_sink".into(),
+                message: format!("子 webview 指针获取失败：{e}"),
+            })? as usize;
+        if child_ns == 0 {
+            // 回滚集合变更，避免脏态
+            if enabling {
+                sunk_tabs().lock().unwrap().remove(&tab_id);
+            }
+            return Err(AppError::Validation {
+                context: "browser_sink".into(),
+                message: "子 webview NSView 为空".into(),
+            });
+        }
+        child_ns
+    };
 
     #[cfg(target_os = "macos")]
     {
@@ -393,20 +419,12 @@ pub fn sink_core(
         })?;
         Ok(enabling)
     }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (child_ns, enabling);
-        Err(AppError::Validation {
-            context: "browser_sink".into(),
-            message: "下沉仅支持 macOS".into(),
-        })
-    }
 }
 
 /// 窗口不透明还原（最后一个沉态页签移除时调用；objc 须主线程）。
 /// 背景色一并恢复为标准 windowBackgroundColor——若残留下沉时的 clearColor，
 /// 窗口重变不透明后 resize 暴露区会透出异常底色。
+#[cfg(target_os = "macos")]
 fn restore_window_opaque(app: &AppHandle<Wry>) -> Result<(), AppError> {
     let main_wk = main_wk_ptr_of(app)?;
     app.run_on_main_thread(move || unsafe {
@@ -430,9 +448,12 @@ fn restore_window_opaque(app: &AppHandle<Wry>) -> Result<(), AppError> {
 pub fn sink_teardown(app: &AppHandle<Wry>, tab_id: &str) -> Result<(), AppError> {
     record_cutout(tab_id, None);
     let was_sunk = sunk_tabs().lock().unwrap().remove(tab_id).is_some();
+    #[cfg(target_os = "macos")]
     if was_sunk && sunk_tabs().lock().unwrap().is_empty() {
         restore_window_opaque(app)?;
     }
+    #[cfg(not(target_os = "macos"))]
+    let _ = was_sunk;
     Ok(())
 }
 
@@ -444,6 +465,7 @@ pub fn sink_teardown(app: &AppHandle<Wry>, tab_id: &str) -> Result<(), AppError>
 ///    当前页面与 WebContent 连接——泄漏的 WKWebView 对象里只剩死页，
 ///    定时器/媒体全停。wry `Drop for InnerWebView` 对 WKWebView 故意
 ///    retain 永不释放，光 close 停不了媒体（晨测：关视频页声音不消失）。
+#[cfg(target_os = "macos")]
 pub fn stop_page_media(webview: &Webview<Wry>) -> Result<(), AppError> {
     let (tx, rx) = std::sync::mpsc::channel::<usize>();
     webview
@@ -466,6 +488,12 @@ pub fn stop_page_media(webview: &Webview<Wry>) -> Result<(), AppError> {
             message: format!("子 webview 访问失败：{e}"),
         })?;
     let _ = rx.recv();
+    Ok(())
+}
+
+/// 非 macOS：WebKit 由 wry Drop 回收，无 WKWebView 私有 SPI 可用。
+#[cfg(not(target_os = "macos"))]
+pub fn stop_page_media(_webview: &Webview<Wry>) -> Result<(), AppError> {
     Ok(())
 }
 
