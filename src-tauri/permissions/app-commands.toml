@@ -7,7 +7,7 @@
 # capability 的主窗口与 overlay，插件沙箱窗口不获得这些命令。
 [[permission]]
 identifier = "app-commands"
-description = "Allow the existing Biaoyue application commands on the main and overlay windows. Restores default app-command access that Tauri drops once an app-level ACL manifest exists (plugin-sandbox prototype)."
+description = "Allow the existing Biaoyue application commands on the main and overlay windows. Generated/synced by scripts/check-app-acl.mjs from the tauri::generate_handler! list in src-tauri/src/lib.rs (single source of truth)."
 commands.allow = [
   "open_file",
   "open_file_direct",
@@ -86,19 +86,6 @@ commands.allow = [
   "set_overlay_pinned",
   "show_overlay_window",
   "hide_overlay_window",
-  "run_agent_turn",
-  "read_docx_document",
-  "read_xlsx_document",
-  "read_pptx_document",
-  "read_xmind_document",
-  "read_excalidraw_document",
-  "read_drawio_document",
-  "festival_riddle_next",
-  "festival_riddle_judge",
-  "lamp_growth",
-  "lamp_record_activity",
-  # 浏览器页签（browser-tab）：合并 browser 谱系后新增的命令必须同步进 ACL，
-  # 否则 Tauri 2.11 应用 ACL 会以 not allowed 拒绝前端 invoke，表现为回车无反应。
   "browser_open",
   "browser_open_external",
   "browser_find",
@@ -111,12 +98,23 @@ commands.allow = [
   "browser_hide",
   "browser_show",
   "browser_close",
-  "browser_show_history_window",
-  "browser_clear_site_data",
   "browser_probe_sink",
   "browser_probe_popups",
   "browser_probe_exempt",
+  "browser_clear_site_data",
+  "browser_show_history_window",
   "browser_history_list",
   "browser_history_remove",
   "browser_history_clear",
+  "run_agent_turn",
+  "read_docx_document",
+  "read_xlsx_document",
+  "read_pptx_document",
+  "read_xmind_document",
+  "read_excalidraw_document",
+  "read_drawio_document",
+  "festival_riddle_next",
+  "festival_riddle_judge",
+  "lamp_growth",
+  "lamp_record_activity",
 ]

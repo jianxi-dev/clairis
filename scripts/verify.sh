@@ -29,6 +29,16 @@ else
   FAIL=1
 fi
 
+# 1c. App ACL manifest（应用命令白名单与 generate_handler! 对账）
+echo ""
+echo "── 1c. App ACL Manifest ──"
+if node scripts/check-app-acl.mjs --check; then
+  echo "  ✅ App ACL manifest"
+else
+  echo "  ❌ App ACL manifest failures"
+  FAIL=1
+fi
+
 # 2. Unit tests
 echo ""
 echo "── 2. Unit Tests ──"

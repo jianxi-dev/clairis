@@ -24,48 +24,66 @@ function calls(page: Page) {
   );
 }
 
-async function newBrowserTab(page: Page) {
-  await page.evaluate(() => {
+async function newBrowserTab(page: Page, url?: string) {
+  await page.evaluate(([u]) => {
     (
       window as unknown as {
         __biaoyue_store__: {
-          getState: () => { newBrowserTab: () => void };
+          getState: () => { newBrowserTab: (url?: string) => void };
         };
       }
-    ).__biaoyue_store__.getState().newBrowserTab();
-  });
+    ).__biaoyue_store__.getState().newBrowserTab(u);
+  }, [url]);
   await page.waitForSelector('[data-testid="browser-toolbar"]');
 }
 
-test("新建浏览器页签触发 browser_open 且渲染工具栏", async ({ page }) => {
+test("新建浏览器页签渲染工具栏（BR-21：初始页不建子 webview）", async ({ page }) => {
   await boot(page);
   await newBrowserTab(page);
   await expect(page.getByTestId("browser-address")).toBeVisible();
   await expect(page.getByTestId("browser-back")).toBeVisible();
   await expect(page.getByTestId("browser-forward")).toBeVisible();
   await expect(page.getByTestId("browser-reload")).toBeVisible();
+  await expect(page.getByTestId("browser-start-page")).toBeVisible();
 
+  // BR-21：空 path 初始页不创建子 webview（browser_open 只在首次导航时触发）。
   const log = await calls(page);
-  expect(log.some((c) => c.cmd === "browser_open")).toBe(true);
-  const open = log.find((c) => c.cmd === "browser_open");
-  expect(String(open?.args.url)).toMatch(/^https?:\/\//);
+  expect(log.some((c) => c.cmd === "browser_open")).toBe(false);
 });
 
-test("地址栏导航触发 browser_navigate", async ({ page }) => {
+test("地址栏导航（初始页首次导航）触发 browser_open 并下沉", async ({ page }) => {
   await boot(page);
   await newBrowserTab(page);
   await page.getByTestId("browser-address").fill("https://example.com/docs");
   await page.getByTestId("browser-address").press("Enter");
   await expect
-    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_navigate"))
+    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_open"))
     .toBe(true);
-  const nav = (await calls(page)).find((c) => c.cmd === "browser_navigate");
-  expect(nav?.args.url).toBe("https://example.com/docs");
+  const open = (await calls(page)).find((c) => c.cmd === "browser_open");
+  expect(open?.args.url).toBe("https://example.com/docs");
+  // 首次导航后必须 show + 下沉（否则原生层压在 DOM 上，弹层被盖住）。
+  await expect
+    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_show"))
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      (await calls(page)).some(
+        (c) => c.cmd === "browser_probe_sink" && c.args.enable === true,
+      ),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        document.documentElement.classList.contains("sink-probe"),
+      ),
+    )
+    .toBe(true);
 });
 
 test("后退/前进按钮随栈态启停并触发对应命令", async ({ page }) => {
   await boot(page);
-  await newBrowserTab(page);
+  await newBrowserTab(page, "https://example.com/start");
   const tabId = await page.evaluate(() =>
     (window as unknown as {
       __biaoyue_store__: { getState: () => { activeTabId: string } };
@@ -133,19 +151,43 @@ test("后退/前进按钮随栈态启停并触发对应命令", async ({ page })
 
 test("切换走浏览器页签触发 hide，关闭触发 browser_close", async ({ page }) => {
   await boot(page);
-  // 先有一个文档页签 + 新建浏览器页签
+  // 先有一个文档页签 + 新建浏览器页签（带 URL，确保子 webview 已建）
   await page.evaluate(() => {
     const w = window as unknown as {
       __biaoyue_openFile__: (p: string, c: string) => boolean;
     };
     w.__biaoyue_openFile__("/a.md", "# doc");
   });
-  await newBrowserTab(page);
+  await newBrowserTab(page, "https://example.com/tab");
   const browserTabId = await page.evaluate(() =>
     (window as unknown as {
       __biaoyue_store__: { getState: () => { activeTabId: string } };
     }).__biaoyue_store__.getState().activeTabId,
   );
+  // 切回文档页签：BrowserView 卸载 → hide + 下沉关闭
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_store__: { getState: () => { switchTab: (id: string) => void } };
+    };
+    const st = w.__biaoyue_store__.getState();
+    const docId = Object.keys(st.tabs).find(
+      (id) => st.tabs[id].fileKind !== "browser",
+    );
+    if (docId) st.switchTab(docId);
+  });
+  await expect
+    .poll(async () =>
+      (await calls(page)).some((c) => c.cmd === "browser_hide"),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        document.documentElement.classList.contains("sink-probe"),
+      ),
+    )
+    .toBe(false);
+
   // 关闭浏览器页签
   await page.evaluate((id) => {
     (
@@ -163,7 +205,7 @@ test("切换走浏览器页签触发 hide，关闭触发 browser_close", async (
 
 test("地址栏历史建议：匹配 mock 历史、↓ 选择、Enter 导航选中项", async ({ page }) => {
   await boot(page);
-  await newBrowserTab(page);
+  await newBrowserTab(page, "https://example.com/start");
   const address = page.getByTestId("browser-address");
   await address.click();
   await address.fill("example.com");
@@ -175,7 +217,7 @@ test("地址栏历史建议：匹配 mock 历史、↓ 选择、Enter 导航选�
   // ↓ 一次：行 0 → 第 1 条建议（mock 最新在前 = example.com/b）
   await address.press("ArrowDown");
   await expect(suggestions.nth(0)).toHaveAttribute("data-active", "true");
-  // Enter 导航选中项
+  // Enter 导航选中项（已建 webview → browser_navigate）
   await address.press("Enter");
   await expect
     .poll(async () => {

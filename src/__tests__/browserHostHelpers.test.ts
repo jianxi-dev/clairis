@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  boundsKey,
   isWebUrlPath,
   matchHistorySuggestions,
   parseAddress,
@@ -92,5 +93,21 @@ describe("isWebUrlPath（BR-10 会话恢复分支）", () => {
     expect(isWebUrlPath("file:///etc/passwd")).toBe(false);
     expect(isWebUrlPath("/Users/me/笔记.md")).toBe(false);
     expect(isWebUrlPath("mailto:a@b.com")).toBe(false);
+  });
+});
+
+describe("boundsKey（bounds 去重，分屏拖动/resize 同帧跟随）", () => {
+  it("相同 bounds 生成相同键", () => {
+    expect(boundsKey({ x: 1, y: 2, width: 3, height: 4 })).toBe(
+      boundsKey({ x: 1, y: 2, width: 3, height: 4 }),
+    );
+  });
+
+  it("任一分量变化即生成不同键", () => {
+    const base = { x: 1, y: 2, width: 3, height: 4 };
+    expect(boundsKey({ ...base, x: 1.5 })).not.toBe(boundsKey(base));
+    expect(boundsKey({ ...base, y: 2.5 })).not.toBe(boundsKey(base));
+    expect(boundsKey({ ...base, width: 3.5 })).not.toBe(boundsKey(base));
+    expect(boundsKey({ ...base, height: 4.5 })).not.toBe(boundsKey(base));
   });
 });

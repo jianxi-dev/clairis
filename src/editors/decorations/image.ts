@@ -26,6 +26,7 @@ import { colorOfType, fileTypeOf, iconOfType } from "../../lib/fileType";
 import { formatFileSize } from "../../lib/fileSize";
 import { isTauriEnv } from "../../utils/tauri";
 import { ICONS } from "../../ui/icons";
+import { renderIcon } from "../icons";
 import { mediaPlayer } from "../../components/Content/mediaPlayerState";
 import {
   getSelectedImageFrom,
@@ -908,6 +909,10 @@ function pinWidgetScroll(el: HTMLElement): void {
 let lightboxEl: HTMLElement | null = null;
 let lightboxOnKeydown: ((event: KeyboardEvent) => void) | null = null;
 
+const LIGHTBOX_ZOOM_MIN = 0.25;
+const LIGHTBOX_ZOOM_MAX = 4;
+const LIGHTBOX_ZOOM_STEP = 0.25;
+
 function closeImageLightbox(): void {
   if (lightboxEl) {
     lightboxEl.remove();
@@ -936,7 +941,101 @@ function openImageLightbox(src: string, alt: string): void {
   closeBtn.setAttribute("aria-label", "关闭");
   closeBtn.textContent = "×";
 
+  // 工具条（round-9）：与窗格图片查看器（`image-viewer-bar`）同风格——缩放 ±、
+  // 百分比复位、左/右旋。只做展示，绝不改文档；关闭仍走右上角 ×。
+  let zoom = 1;
+  let rotation = 0;
+  const makeButton = (
+    testid: string,
+    label: string,
+    iconName: string,
+  ): HTMLButtonElement => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cm-image-lightbox-tool";
+    btn.dataset.testid = testid;
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.appendChild(renderIcon(iconName));
+    return btn;
+  };
+
+  const zoomOutBtn = makeButton(
+    "image-lightbox-zoom-out",
+    "缩小",
+    "ZoomOutOutlined",
+  );
+  const scaleBtn = document.createElement("button");
+  scaleBtn.type = "button";
+  scaleBtn.className = "cm-image-lightbox-scale";
+  scaleBtn.dataset.testid = "image-lightbox-scale";
+  scaleBtn.title = "复位";
+  scaleBtn.setAttribute("aria-label", "复位");
+  const zoomInBtn = makeButton(
+    "image-lightbox-zoom-in",
+    "放大",
+    "ZoomInOutlined",
+  );
+  const rotateLeftBtn = makeButton(
+    "image-lightbox-rotate-left",
+    "左旋",
+    "RotateLeftOutlined",
+  );
+  const rotateRightBtn = makeButton(
+    "image-lightbox-rotate-right",
+    "右旋",
+    "RotateOutlined",
+  );
+
+  const applyTransform = (): void => {
+    img.style.transform = `scale(${zoom}) rotate(${rotation}deg)`;
+    scaleBtn.textContent = `${Math.round(zoom * 100)}%`;
+  };
+
+  zoomOutBtn.addEventListener("click", () => {
+    zoom = Math.max(LIGHTBOX_ZOOM_MIN, zoom - LIGHTBOX_ZOOM_STEP);
+    applyTransform();
+  });
+  zoomInBtn.addEventListener("click", () => {
+    zoom = Math.min(LIGHTBOX_ZOOM_MAX, zoom + LIGHTBOX_ZOOM_STEP);
+    applyTransform();
+  });
+  scaleBtn.addEventListener("click", () => {
+    zoom = 1;
+    rotation = 0;
+    applyTransform();
+  });
+  rotateLeftBtn.addEventListener("click", () => {
+    rotation = (rotation + 270) % 360;
+    applyTransform();
+  });
+  rotateRightBtn.addEventListener("click", () => {
+    rotation = (rotation + 90) % 360;
+    applyTransform();
+  });
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "cm-image-lightbox-toolbar";
+  toolbar.dataset.testid = "image-lightbox-toolbar";
+  const bar = document.createElement("div");
+  bar.className = "cm-image-lightbox-bar";
+  for (const btn of [
+    zoomOutBtn,
+    scaleBtn,
+    zoomInBtn,
+    rotateLeftBtn,
+    rotateRightBtn,
+  ]) {
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+    });
+    bar.appendChild(btn);
+  }
+  toolbar.appendChild(bar);
+  applyTransform();
+
   backdrop.appendChild(img);
+  backdrop.appendChild(toolbar);
   backdrop.appendChild(closeBtn);
 
   const onKeydown = (event: KeyboardEvent): void => {
@@ -952,6 +1051,9 @@ function openImageLightbox(src: string, alt: string): void {
     if (event.target === backdrop) closeImageLightbox();
   });
   backdrop.addEventListener("dblclick", (event) => {
+    if ((event.target as Element | null)?.closest(".cm-image-lightbox-toolbar")) {
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     closeImageLightbox();
@@ -1498,6 +1600,10 @@ function clearMediaSelection(): void {
 }
 
 if (typeof document !== "undefined") {
+  // 选中态生命周期（#2745 终版）：点击选中后**保持**，直到点击块外才取消。
+  // 早先的 document pointermove 自动清除（#2724）与 #2745 验收冲突——真机
+  // 「点击选中后鼠标滑出画面，8 个把手就消失」。悬停从不选中（只有 click
+  // 处理器选中），故无需 pointermove 兜底；残留由「点外部清除」负责。
   document.addEventListener("click", (event) => {
     const target = event.target as Node | null;
     if (!(target instanceof Element)) return;
@@ -1507,37 +1613,6 @@ if (typeof document !== "undefined") {
     if (target.closest("[data-media-pane]")) return;
     clearMediaSelection();
   });
-  // 选中态不得残留（#2724）。点击选中后 `selectedMediaFrom` 是模块级变量，
-  // 若不清除，后续每次装饰重算（滚动 / 选区变化 / 键入）都会经 `updateDOM`
-  // 把 `data-selected=true` 与把手重写回占位，真机表现为「悬停即出把手/蓝框」。
-  // 命中盒 `::before` 向左右各伸半行，`pointerleave` 在占位自身收不到，故用
-  // document pointermove 按实时 rect 判定：指针离开所有视频块即取消选中。
-  document.addEventListener(
-    "pointermove",
-    (event) => {
-      if (selectedMediaFrom === null) return;
-      const e = event as PointerEvent;
-      // 命中区 = 块 rect 外扩 12px：把手（`resizeHandles.ts`）以
-      // `top/right/bottom/left: -5px` 外探块缘，指针落在把手上已在块 rect 之外；
-      // 只按块 rect 判定会把「移到把手」当成「离开块」清掉选中，真机即
-      // 「把手稍移即消失」（#2745）。外扩覆盖把手全热区与边缘抖动。
-      const pad = 12;
-      const over = document.querySelectorAll<HTMLElement>(SELECTABLE_MEDIA);
-      for (const el of over) {
-        const r = el.getBoundingClientRect();
-        if (
-          e.clientX >= r.left - pad &&
-          e.clientX <= r.right + pad &&
-          e.clientY >= r.top - pad &&
-          e.clientY <= r.bottom + pad
-        ) {
-          return;
-        }
-      }
-      clearMediaSelection();
-    },
-    { passive: true },
-  );
 }
 
 // --- 附件卡 -------------------------------------------------------------------
@@ -1728,8 +1803,33 @@ class MediaWidget extends WidgetType {
 
     markMediaWidgetSelected(container, selectedMediaFrom === this._from);
 
-    container.addEventListener("click", () => {
+    // 点击画面左右空白（命中盒 `::before` 向左右各伸半行）不得选中视频：
+    // 只认真实容器矩形内的点击（#2745 真机「点左右侧也选中视频」）。
+    container.addEventListener("click", (event) => {
+      const r = container.getBoundingClientRect();
+      if (
+        event.clientX < r.left ||
+        event.clientX > r.right ||
+        event.clientY < r.top ||
+        event.clientY > r.bottom
+      ) {
+        return;
+      }
       selectMedia(this._from);
+    });
+
+    // 视频占位上的 mousedown 不下传编辑器（镜像 ImageWidget #1453）：否则
+    // 浏览器会设置文本光标、CM6 再把光标滚进视口——真机表现为第一次单击
+    // 视频整篇上跳并选中无关文字。输入类元素例外（题注输入框需正常聚焦）。
+    container.addEventListener("mousedown", (event) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("input, textarea, [contenteditable='true']")
+      ) {
+        return;
+      }
+      event.preventDefault();
     });
 
     return container;
