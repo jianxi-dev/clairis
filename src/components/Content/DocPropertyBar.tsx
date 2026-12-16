@@ -4127,8 +4127,11 @@ export default function DocPropertyBar({
     }
   }, [content, docKey, propAliasMap, parsed.fields]);
   // 撤销 / 删字段后键已不存在：剪掉失效类型覆盖，避免同键重建时被旧类型劫持（#1045）。
+  // 布局恢复（#2078）先建空内容骨架再异步回填：content 为空时 parsed.fields 恒为空，
+  // 若此时剪枝会把刚读回的类型覆盖（标签 / 多选等）全部删掉并写回 localStorage，
+  // 表现为重启后类型被重置为列表。空内容阶段不剪枝，等回填后再按真实字段核对。
   useEffect(() => {
-    if (!typeKey) return;
+    if (!typeKey || content === "") return;
     setOverrideMap((prev) => {
       const cur = prev[typeKey];
       if (!cur) return prev;
@@ -4140,7 +4143,7 @@ export default function DocPropertyBar({
       if (Object.keys(next).length === Object.keys(cur).length) return prev;
       return { ...prev, [typeKey]: next };
     });
-  }, [typeKey, parsed]);
+  }, [typeKey, parsed, content]);
   const allFields = useMemo(() => {
     if (Object.keys(typeOverrides).length === 0) return parsed.fields;
     return parsed.fields.map((f) => {

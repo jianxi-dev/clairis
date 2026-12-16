@@ -111,6 +111,36 @@ describe("#2374 VideoPlayer media:// 失败重试与文案分流", () => {
     expect(mediaRegisters()).toBe(baseline);
   });
 
+  it("media:// + code=4（404）→ 重登记重试，用尽后落 access 文案而非编码不支持", async () => {
+    const { container } = render(<VideoPlayer {...baseProps} />);
+    await waitFor(() => {
+      expect(container.querySelector(".art-video-player")).not.toBeNull();
+    });
+    const baseline = mediaRegisters();
+
+    // code=4 是 media:// 404 的浏览器表现：仍应重登记重试。
+    emitVideoError(4);
+    await waitFor(() => {
+      expect(mediaRegisters()).toBe(baseline + 1);
+    });
+
+    emitVideoError(4);
+    await waitFor(
+      () => {
+        expect(mediaRegisters()).toBe(baseline + 2);
+      },
+      { timeout: 2000 },
+    );
+
+    // 重试耗尽 → access 文案，绝不落「编码不受支持」。
+    emitVideoError(4);
+    await waitFor(() => {
+      expect(container.textContent).toContain("不可访问");
+    });
+    expect(mediaRegisters()).toBe(baseline + 2);
+    expect(container.textContent).not.toContain("编码不受支持");
+  }, 8000);
+
   it("远程 http 失败不重试，按 network 文案分流", async () => {
     const { container } = render(<VideoPlayer {...baseProps} url="https://a.com/c.mp4" />);
     await waitFor(() => {

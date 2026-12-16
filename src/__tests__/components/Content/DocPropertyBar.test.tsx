@@ -34,7 +34,7 @@ import {
 import { useDocPropertyPanelStore } from "../../../stores/docPropertyPanel";
 import { useEditorStore } from "../../../stores/editorStore";
 import { useStore } from "../../../stores/index";
-import { writeDocFieldTypes } from "../../../lib/docFieldTypes";
+import { readDocFieldTypes, writeDocFieldTypes } from "../../../lib/docFieldTypes";
 import { tagColor } from "../../../lib/frontmatter";
 
 const DOC = `---
@@ -3270,5 +3270,136 @@ describe("DocPropertyBar 分屏跨格隔离（#2719）", () => {
     ).toBe(false);
     // A 格仍折叠（无字段体）。
     expect(a.container.querySelector(".dpb-b-body")).toBeNull();
+  });
+});
+
+const RESTART_DOC_PATH = "/Users/test/restart-fields.md";
+
+const RESTART_DOC = `---
+labels:
+  - 甲
+choice:
+  - 一
+  - 二
+---
+
+# 正文
+`;
+
+/**
+ * #2078 渐进式恢复：重启先建 `content: ""` 的骨架页签，真实路径作 docId，
+ * 内容异步回填。骨架期 parsed.fields 为空，若此时剪枝类型覆盖（#1045），
+ * 刚读回的标签 / 多选类型会被删掉并写回 localStorage，表现为重启后类型
+ * 回落为列表 / 数组。空内容阶段必须不剪枝。
+ */
+describe("DocPropertyBar 渐进式恢复不剪除类型覆盖（#2078）", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    editorRefs.activeView = { dispatch: () => {}, focus: () => {} };
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetPanel();
+    localStorage.clear();
+    editorRefs.activeView = null;
+  });
+
+  it("骨架期（content 为空）不剪除已存类型覆盖", async () => {
+    writeDocFieldTypes(RESTART_DOC_PATH, {
+      labels: "tags",
+      choice: "multiselect",
+    });
+
+    render(
+      <DocPropertyBar
+        content=""
+        mode="edit"
+        docId={RESTART_DOC_PATH}
+        docKey="tab-restart"
+      />,
+    );
+
+    // 挂载效应已把 localStorage 读回内存；剪枝效应若在空内容期执行会立刻
+    // 清空并写回，故等一拍再断言。
+    await waitFor(() =>
+      expect(readDocFieldTypes(RESTART_DOC_PATH)).toEqual({
+        labels: "tags",
+        choice: "multiselect",
+      }),
+    );
+  });
+
+  it("内容回填后按覆盖类型渲染，且覆盖仍完整", async () => {
+    writeDocFieldTypes(RESTART_DOC_PATH, {
+      labels: "tags",
+      choice: "multiselect",
+    });
+
+    const { container, rerender } = render(
+      <DocPropertyBar
+        content=""
+        mode="edit"
+        docId={RESTART_DOC_PATH}
+        docKey="tab-restart"
+      />,
+    );
+    rerender(
+      <DocPropertyBar
+        content={RESTART_DOC}
+        mode="edit"
+        docId={RESTART_DOC_PATH}
+        docKey="tab-restart"
+      />,
+    );
+
+    // labels 声明为 tags：编辑态渲染标签编辑器（胶囊 + 标签输入入口）。
+    const labelsRow = container.querySelector('[data-key="labels"]')!;
+    expect(labelsRow).not.toBeNull();
+    expect(labelsRow.querySelectorAll(".dpb-tag")).toHaveLength(1);
+    expect(labelsRow.querySelector('[data-testid="dpb-chip-value"]')).not.toBeNull();
+
+    // choice 声明为 multiselect：编辑态渲染多选编辑器（选项胶囊 + 输入入口）。
+    const choiceRow = container.querySelector('[data-key="choice"]')!;
+    expect(choiceRow).not.toBeNull();
+    expect(choiceRow.querySelectorAll(".dpb-opt-chip")).toHaveLength(2);
+    expect(choiceRow.querySelector('[data-testid="dpb-chip-value"]')).not.toBeNull();
+
+    expect(readDocFieldTypes(RESTART_DOC_PATH)).toEqual({
+      labels: "tags",
+      choice: "multiselect",
+    });
+  });
+
+  it("内容非空后仍剪除已删字段的失效覆盖（#1045 行为不回退）", async () => {
+    writeDocFieldTypes(RESTART_DOC_PATH, {
+      labels: "tags",
+      choice: "multiselect",
+      gone: "tags",
+    });
+
+    const { rerender } = render(
+      <DocPropertyBar
+        content=""
+        mode="edit"
+        docId={RESTART_DOC_PATH}
+        docKey="tab-restart"
+      />,
+    );
+    rerender(
+      <DocPropertyBar
+        content={RESTART_DOC}
+        mode="edit"
+        docId={RESTART_DOC_PATH}
+        docKey="tab-restart"
+      />,
+    );
+
+    await waitFor(() =>
+      expect(readDocFieldTypes(RESTART_DOC_PATH)).toEqual({
+        labels: "tags",
+        choice: "multiselect",
+      }),
+    );
   });
 });

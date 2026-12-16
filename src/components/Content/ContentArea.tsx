@@ -133,17 +133,6 @@ function hydrateMermaid(
   return renderAllStatic(root);
 }
 
-/**
- * 编辑态装饰选项。
- *
- * 图片解析器读模块级当前文档路径：装饰选项在模块作用域构造一次，而文档随
- * 页签切换——用 getter 而不是把路径烘进常量，切页签后新插入的相对引用才
- * 找得到同级的 `assets/`。
- */
-let activeDocPath: string | null = null;
-/** 模块级装饰回调用的提示出口：组件挂载后把 showNotice 接进来。 */
-let showNoticeSink: ((message: string) => void) | null = null;
-
 /** 剪贴板图片粘贴上限：超过就不读进内存，直接提示。 */
 const PASTED_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 
@@ -237,188 +226,202 @@ function handlePaste(
   return true;
 }
 
-const editorDecorationOptions: EditorDecorationsOptions = {
-  hydrateMermaid,
-  // 媒体选择器按视图注册：嵌套在分栏 / 高亮块里的子编辑器是独立 EditorView，
-  // 容器打开它时用同一个回调注册（见 decorations/index.ts 的 pickMediaFile）。
-  pickMediaFile: () => pickMediaForDocument(activeDocPath),
-  resolveImage: (path) => resolveDocMediaHref(path, activeDocPath),
-  resolveEmbed: (path) => {
-    const docPath = activeDocPath;
-    const absolute = docPath ? resolveRelativeToDoc(path, docPath) : null;
-    if (absolute) {
-      return { url: buildAssetUrl(absolute), filePath: absolute, docPath };
-    }
-    const clean = path.trim();
-    if (/^https?:\/\//i.test(clean)) {
-      return { url: clean, filePath: null, docPath };
-    }
-    return null;
-  },
-  onImageAi: (path, alt) => {
-    const ai = useAiEntryStore.getState();
-    ai.setInput(`请处理图片：${path}${alt ? `（${alt}）` : ""}`);
-    ai.openOverlay();
-  },
-  onImageAlign: (from, align) => {
-    const view = getImageView() ?? getActiveEditorView();
-    if (!view) return;
-    const ref = scanImageReference(view.state.doc.toString(), from);
-    if (!ref) return;
-    const attrs =
-      ref.attrText !== null
-        ? parseImageAttributes(ref.attrText)
-        : { ...EMPTY_IMAGE_ATTRIBUTES };
-    attrs.align = align === "center" ? null : align;
-    writeImageAttributes(view, from, attrs);
-  },
-  onImageCopy: (from) => {
-    const view = getImageView() ?? getActiveEditorView();
-    if (!view) return;
-    const text = view.state.doc.toString();
-    const ref = scanImageReference(text, from);
-    if (!ref) {
-      return;
-    }
-    void navigator.clipboard?.writeText(
-      text.slice(from, ref.attrEnd ?? ref.end),
-    );
-  },
-  onImageCut: (from) => {
-    const view = getImageView() ?? getActiveEditorView();
-    if (!view) return;
-    const text = view.state.doc.toString();
-    const ref = scanImageReference(text, from);
-    if (ref) {
+/**
+ * 编辑态装饰选项（按 ContentArea 实例构造）。
+ *
+ * 分屏下两个 ContentArea 同时渲染，模块级单份选项会被最后渲染的那格覆盖：
+ * 另一格的图片 / 视频相对引用按**对方的文档目录**解析，资产 404、视频报
+ * 错编码（真机日志：`Desktop/assets` 与 `Downloads/assets` 交替注册）。
+ * 故选项必须按实例绑定：`getDocPath` 读该格自己的 `tabPathRef`，
+ * `showNotice` 是该格自己的提示出口，且一律在**调用时**取当前值（不烘闭包）。
+ */
+function makeEditorDecorationOptions(
+  getDocPath: () => string | null,
+  showNotice: (message: string) => void,
+): EditorDecorationsOptions {
+  return {
+    hydrateMermaid,
+    // 媒体选择器按视图注册：嵌套在分栏 / 高亮块里的子编辑器是独立 EditorView，
+    // 容器打开它时用同一个回调注册（见 decorations/index.ts 的 pickMediaFile）。
+    pickMediaFile: () => pickMediaForDocument(getDocPath()),
+    resolveImage: (path) => resolveDocMediaHref(path, getDocPath()),
+    resolveEmbed: (path) => {
+      const docPath = getDocPath();
+      const absolute = docPath ? resolveRelativeToDoc(path, docPath) : null;
+      if (absolute) {
+        return { url: buildAssetUrl(absolute), filePath: absolute, docPath };
+      }
+      const clean = path.trim();
+      if (/^https?:\/\//i.test(clean)) {
+        return { url: clean, filePath: null, docPath };
+      }
+      return null;
+    },
+    onImageAi: (path, alt) => {
+      const ai = useAiEntryStore.getState();
+      ai.setInput(`请处理图片：${path}${alt ? `（${alt}）` : ""}`);
+      ai.openOverlay();
+    },
+    onImageAlign: (from, align) => {
+      const view = getImageView() ?? getActiveEditorView();
+      if (!view) return;
+      const ref = scanImageReference(view.state.doc.toString(), from);
+      if (!ref) return;
+      const attrs =
+        ref.attrText !== null
+          ? parseImageAttributes(ref.attrText)
+          : { ...EMPTY_IMAGE_ATTRIBUTES };
+      attrs.align = align === "center" ? null : align;
+      writeImageAttributes(view, from, attrs);
+    },
+    onImageCopy: (from) => {
+      const view = getImageView() ?? getActiveEditorView();
+      if (!view) return;
+      const text = view.state.doc.toString();
+      const ref = scanImageReference(text, from);
+      if (!ref) {
+        return;
+      }
       void navigator.clipboard?.writeText(
         text.slice(from, ref.attrEnd ?? ref.end),
       );
-    }
-    const block = blockAt(view, from);
-    if (block) deleteBlock(view, block);
-  },
-  onImageDelete: (from) => {
-    const view = getImageView() ?? getActiveEditorView();
-    if (!view) return;
-    const block = blockAt(view, from);
-    if (block) deleteBlock(view, block);
-  },
-  onImageComment: () => {
-    editSelectedImageCaption();
-  },
-  onImageSetTitle: (from, title) => {
-    const view = getImageView() ?? getActiveEditorView();
-    if (!view) return;
-    writeImageTitle(view, from, title);
-  },
-  onImageReset: (from) => {
-    const view = getImageView() ?? getActiveEditorView();
-    if (!view) return;
-    const text = view.state.doc.toString();
-    const ref = scanImageReference(text, from);
-    if (!ref) return;
-    const attrs =
-      ref.attrText !== null
-        ? parseImageAttributes(ref.attrText)
-        : { ...EMPTY_IMAGE_ATTRIBUTES };
-    if (!attrs.crop) return;
-    const img = document.querySelector<HTMLImageElement>(
-      `.cm-image-widget[data-image-from="${from}"] img`,
-    );
-    const natW = img?.naturalWidth ?? 0;
-    const natH = img?.naturalHeight ?? 0;
-    if (!natW || !natH) return;
-    const [, , cw, ch] = attrs.crop;
-    const scaleX = (attrs.width ?? cw) / cw;
-    const scaleY = (attrs.height ?? ch) / ch;
-    const next = {
-      ...attrs,
-      crop: null,
-      width: Math.max(1, Math.round(natW * scaleX)),
-      height: Math.max(1, Math.round(natH * scaleY)),
-    };
-    writeImageAttributes(view, from, next);
-  },
-  onImageCrop: (from) => {
-    const view = getImageView() ?? getActiveEditorView();
-    if (!view) return;
-    // 同一张图再点裁剪 = 确认当前矩形并退出（未拖动视同取消）；
-    // 别的图上还挂着裁剪框时先收掉（不写回），再给这张开——否则点击会落到
-    // 「确认那张旧框」上，表现为第二张图点了没有任何反应。
-    if (isImageCropActiveFor(from)) {
-      confirmImageCrop();
-      return;
-    }
-    if (isImageCropActive()) closeImageCrop();
-    const text = view.state.doc.toString();
-    const ref = scanImageReference(text, from);
-    if (!ref) {
-      return;
-    }
-    const attrs =
-      ref.attrText !== null
-        ? parseImageAttributes(ref.attrText)
-        : { ...EMPTY_IMAGE_ATTRIBUTES };
-    const src = resolveDocMediaHref(ref.path, activeDocPath);
-    if (!src) {
-      showNoticeSink?.("图片地址无法解析，暂不能裁剪");
-      return;
-    }
-    openImageCrop({
-      crop: attrs.crop,
-      from,
-      onConfirm: (rect, display) => {
-        const current = getImageView() ?? getActiveEditorView();
-        if (!current) return;
-        const docText = current.state.doc.toString();
-        const latest = scanImageReference(docText, from);
-        if (!latest) return;
-        const next =
-          latest.attrText !== null
-            ? parseImageAttributes(latest.attrText)
-            : { ...EMPTY_IMAGE_ATTRIBUTES };
-        // WebKit 在可编辑 DOM 变更后会「reveal 选区」：此刻选区还在图片行首
-        //（行顶可能已滚出视口上方），整篇文档会跳向顶部。先把选区挪到属性块
-        // 结尾（图片行底部、必然可见），reveal 落点可见 = 不滚。
-        const anchor = Math.min(latest.end, docText.length);
-        if (current.state.selection.main.anchor !== anchor) {
-          current.dispatch({
-            selection: { anchor },
-            scrollIntoView: false,
-          });
-        }
-        if (rect) {
-          // width/height 一律写回可见裁剪显示尺寸：渲染走同步 width/w 路径，
-          // 确认前后与二次裁剪使用同一缩放（不写回会按容器重新夹持，内容放大）。
-          next.crop = rect;
-          next.width = Math.max(1, Math.round(display.width));
-          next.height = Math.max(1, Math.round(display.height));
-        } else {
-          // 拖回整图：恢复整图显示宽高（缩放不变），crop 移除。
-          next.crop = null;
-          next.width = Math.max(1, Math.round(display.fullWidth));
-          next.height = Math.max(1, Math.round(display.fullHeight));
-        }
-        writeImageAttributes(current, from, next);
-        // 裁剪是一次完成型操作：收工即退出选中态，收掉缩放把手/角点/描述行，
-        // 避免被误认为「遗留的裁剪标识」。
-        deselectImage();
-        // WKWebView 会把刚移除的裁剪图层留成鬼影（真机截图：图片上下边中部
-        // 黑色短横线）。重建后的 widget 是新节点，visibility 闪一帧与滚动回弹
-        // 都不重绘内容瓦片；filter 变更才强制 GPU 重新栅格化整个子树。
-        const fresh = document.querySelector<HTMLElement>(
-          `.cm-image-widget[data-image-from="${from}"] .image-crop-window`,
+    },
+    onImageCut: (from) => {
+      const view = getImageView() ?? getActiveEditorView();
+      if (!view) return;
+      const text = view.state.doc.toString();
+      const ref = scanImageReference(text, from);
+      if (ref) {
+        void navigator.clipboard?.writeText(
+          text.slice(from, ref.attrEnd ?? ref.end),
         );
-        if (fresh) {
-          fresh.style.filter = "blur(0px)";
-          requestAnimationFrame(() => {
-            if (fresh.isConnected) fresh.style.filter = "";
-          });
-        }
-      },
-    });
-  },
-};
+      }
+      const block = blockAt(view, from);
+      if (block) deleteBlock(view, block);
+    },
+    onImageDelete: (from) => {
+      const view = getImageView() ?? getActiveEditorView();
+      if (!view) return;
+      const block = blockAt(view, from);
+      if (block) deleteBlock(view, block);
+    },
+    onImageComment: () => {
+      editSelectedImageCaption();
+    },
+    onImageSetTitle: (from, title) => {
+      const view = getImageView() ?? getActiveEditorView();
+      if (!view) return;
+      writeImageTitle(view, from, title);
+    },
+    onImageReset: (from) => {
+      const view = getImageView() ?? getActiveEditorView();
+      if (!view) return;
+      const text = view.state.doc.toString();
+      const ref = scanImageReference(text, from);
+      if (!ref) return;
+      const attrs =
+        ref.attrText !== null
+          ? parseImageAttributes(ref.attrText)
+          : { ...EMPTY_IMAGE_ATTRIBUTES };
+      if (!attrs.crop) return;
+      const img = document.querySelector<HTMLImageElement>(
+        `.cm-image-widget[data-image-from="${from}"] img`,
+      );
+      const natW = img?.naturalWidth ?? 0;
+      const natH = img?.naturalHeight ?? 0;
+      if (!natW || !natH) return;
+      const [, , cw, ch] = attrs.crop;
+      const scaleX = (attrs.width ?? cw) / cw;
+      const scaleY = (attrs.height ?? ch) / ch;
+      const next = {
+        ...attrs,
+        crop: null,
+        width: Math.max(1, Math.round(natW * scaleX)),
+        height: Math.max(1, Math.round(natH * scaleY)),
+      };
+      writeImageAttributes(view, from, next);
+    },
+    onImageCrop: (from) => {
+      const view = getImageView() ?? getActiveEditorView();
+      if (!view) return;
+      // 同一张图再点裁剪 = 确认当前矩形并退出（未拖动视同取消）；
+      // 别的图上还挂着裁剪框时先收掉（不写回），再给这张开——否则点击会落到
+      // 「确认那张旧框」上，表现为第二张图点了没有任何反应。
+      if (isImageCropActiveFor(from)) {
+        confirmImageCrop();
+        return;
+      }
+      if (isImageCropActive()) closeImageCrop();
+      const text = view.state.doc.toString();
+      const ref = scanImageReference(text, from);
+      if (!ref) {
+        return;
+      }
+      const attrs =
+        ref.attrText !== null
+          ? parseImageAttributes(ref.attrText)
+          : { ...EMPTY_IMAGE_ATTRIBUTES };
+      const src = resolveDocMediaHref(ref.path, getDocPath());
+      if (!src) {
+        showNotice("图片地址无法解析，暂不能裁剪");
+        return;
+      }
+      openImageCrop({
+        crop: attrs.crop,
+        from,
+        onConfirm: (rect, display) => {
+          const current = getImageView() ?? getActiveEditorView();
+          if (!current) return;
+          const docText = current.state.doc.toString();
+          const latest = scanImageReference(docText, from);
+          if (!latest) return;
+          const next =
+            latest.attrText !== null
+              ? parseImageAttributes(latest.attrText)
+              : { ...EMPTY_IMAGE_ATTRIBUTES };
+          // WebKit 在可编辑 DOM 变更后会「reveal 选区」：此刻选区还在图片行首
+          //（行顶可能已滚出视口上方），整篇文档会跳向顶部。先把选区挪到属性块
+          // 结尾（图片行底部、必然可见），reveal 落点可见 = 不滚。
+          const anchor = Math.min(latest.end, docText.length);
+          if (current.state.selection.main.anchor !== anchor) {
+            current.dispatch({
+              selection: { anchor },
+              scrollIntoView: false,
+            });
+          }
+          if (rect) {
+            // width/height 一律写回可见裁剪显示尺寸：渲染走同步 width/w 路径，
+            // 确认前后与二次裁剪使用同一缩放（不写回会按容器重新夹持，内容放大）。
+            next.crop = rect;
+            next.width = Math.max(1, Math.round(display.width));
+            next.height = Math.max(1, Math.round(display.height));
+          } else {
+            // 拖回整图：恢复整图显示宽高（缩放不变），crop 移除。
+            next.crop = null;
+            next.width = Math.max(1, Math.round(display.fullWidth));
+            next.height = Math.max(1, Math.round(display.fullHeight));
+          }
+          writeImageAttributes(current, from, next);
+          // 裁剪是一次完成型操作：收工即退出选中态，收掉缩放把手/角点/描述行，
+          // 避免被误认为「遗留的裁剪标识」。
+          deselectImage();
+          // WKWebView 会把刚移除的裁剪图层留成鬼影（真机截图：图片上下边中部
+          // 黑色短横线）。重建后的 widget 是新节点，visibility 闪一帧与滚动回弹
+          // 都不重绘内容瓦片；filter 变更才强制 GPU 重新栅格化整个子树。
+          const fresh = document.querySelector<HTMLElement>(
+            `.cm-image-widget[data-image-from="${from}"] .image-crop-window`,
+          );
+          if (fresh) {
+            fresh.style.filter = "blur(0px)";
+            requestAnimationFrame(() => {
+              if (fresh.isConnected) fresh.style.filter = "";
+            });
+          }
+        },
+      });
+    },
+  };
+}
 
 /**
  * 当前模式下应装入的装饰。
@@ -432,13 +435,14 @@ function decorationsForMode(
   kind: FileKind,
   frontmatterHide: FrontmatterHideOptions | null,
   panelId?: string,
+  decorationOptions?: EditorDecorationsOptions,
 ): Extension[] {
   if (kind !== "markdown") return [];
   if (mode === "source") return [floatingToolbar()];
   if (mode === "edit") {
     return [
       editorDecorations({
-        ...editorDecorationOptions,
+        ...decorationOptions,
         frontmatterHide,
         paneId: panelId ?? "",
       }),
@@ -656,8 +660,13 @@ function ContentArea({
   currentTabIdRef.current = tab?.id || null;
   tabPathRef.current = tab?.path || null;
   currentModeRef.current = editorMode;
-  activeDocPath = tab?.path || null;
-  showNoticeSink = showNotice;
+
+  // 装饰选项按本格实例绑定：`getDocPath` 读 tabPathRef（每渲染刷新），
+  // 分屏下两格各持一份，不再互相覆盖对方的文档目录。
+  const decorationOptions = useMemo(
+    () => makeEditorDecorationOptions(() => tabPathRef.current, showNotice),
+    [showNotice],
+  );
 
   // 与 PreviewView 的 `.preview-content` 注入同一组变量，两个模式才会同貌。
   const headingColors = useEditorStore((s) => s.headingColors);
@@ -973,6 +982,7 @@ function ContentArea({
             initialKind,
             initialFrontmatterHide,
             panelId,
+            decorationOptions,
           ),
         ),
         EditorView.updateListener.of((update) => {
@@ -1342,6 +1352,7 @@ function ContentArea({
             tab.fileKind,
             frontmatterHide,
             panelId,
+            decorationOptions,
           ),
         ),
         // 行号按文件类型 + 模式条件装回（#858）：切页签 / 切模式都走这里，
