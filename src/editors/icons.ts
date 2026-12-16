@@ -252,6 +252,22 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     stroke: true,
     paths: [UI_ICONS.file.s ?? ""],
   },
+  // Office 文件型与 ui/icons 的 docx/xlsx/pptx 同源（两表不漂移）。
+  FileDocxOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.docx.s ?? ""],
+  },
+  FileXlsxOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.xlsx.s ?? ""],
+  },
+  FilePptxOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.pptx.s ?? ""],
+  },
   ScissorsOutlined: {
     kind: "paths",
     paths: [

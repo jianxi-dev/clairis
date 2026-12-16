@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "chips-all-office",
+      "screenshot": ".artifacts/2769/01-chips-all.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T17:12:57Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "xlsx-chip-filtered",
+      "screenshot": ".artifacts/2769/02-xlsx-filtered.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T17:12:57Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "xlsx-icon-distinct-color",
+      "screenshot": ".artifacts/2769/03-icon-distinct-color.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T17:12:57Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "recent-pptx-visible",
+      "screenshot": ".artifacts/2769/04-recent-pptx.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-16T17:12:57Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

@@ -93,6 +93,9 @@ export const RAIL_KIND_ORDER: readonly FileTypeKind[] = [
   "xmind",
   "excalidraw",
   "drawio",
+  "docx",
+  "xlsx",
+  "pptx",
 ];
 
 export const RAIL_KIND_LABELS: Record<FileTypeKind, string> = {
@@ -107,6 +110,9 @@ export const RAIL_KIND_LABELS: Record<FileTypeKind, string> = {
   xmind: "思维导图",
   excalidraw: "白板",
   drawio: "流程图",
+  docx: "Word",
+  xlsx: "Excel",
+  pptx: "PPT",
 };
 
 export type RailChipKind = "all" | FileTypeKind;

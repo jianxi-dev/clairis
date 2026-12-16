@@ -20,6 +20,9 @@ export type IconName =
   | "xmind"
   | "excalidraw"
   | "drawio"
+  | "docx"
+  | "xlsx"
+  | "pptx"
   | "folder"
   | "moveTo"
   | "clock"
@@ -237,6 +240,18 @@ export const ICONS: Record<IconName, IconDef> = {
   drawio: {
     label: "流程图",
     s: "M4 6.5h5v4H4z M15 13.5h5v4h-5z M9 8.5h3.5a2 2 0 012 2v1 M17.5 13.5H14a2 2 0 01-2-2v-1",
+  },
+  docx: {
+    label: "Word 文档",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9.5 17l1.6-6 1.6 6 M13.5 17l1.6-6 1.6 6",
+  },
+  xlsx: {
+    label: "Excel 表格",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9 4v16 M15 4v16 M4 10h16 M4 14h16",
+  },
+  pptx: {
+    label: "PPT 演示",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M12 9.5l4 2.5-4 2.5z",
   },
   folder: {
     label: "文件夹",
