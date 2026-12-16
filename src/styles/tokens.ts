@@ -63,14 +63,17 @@ export const TOKEN_NAMES = [
   "tip-shell-radius",
   "type-audio",
   "type-code",
+  "type-docx",
   "type-drawio",
   "type-excalidraw",
   "type-html",
   "type-image",
   "type-markdown",
   "type-pdf",
+  "type-pptx",
   "type-text",
   "type-video",
+  "type-xlsx",
   "type-xmind",
 ] as const;
 
