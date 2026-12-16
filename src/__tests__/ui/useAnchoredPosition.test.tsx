@@ -141,6 +141,49 @@ describe("useAnchoredPosition clamp（与旧定位 hook 逐字等价）", () => 
     expect(probeEl().dataset.side).toBe("");
   });
 
+  it("align:center → 浮层水平中心对齐 anchor.x（规范 A-9.1）", () => {
+    render(
+      <Probe
+        anchor={{ x: 500, y: 150 }}
+        options={{ align: "center" }}
+        size={{ width: 100, height: 60 }}
+      />,
+    );
+    const el = probeEl();
+    expect(Number(el.dataset.posX)).toBe(500 - 100 / 2);
+    expect(el.dataset.side).toBe("");
+  });
+
+  it("align:center 贴右缘 → 按最短路径夹取且完整可见", () => {
+    render(
+      <Probe
+        anchor={{ x: VIEW_W - 2, y: 150 }}
+        options={{ align: "center" }}
+        size={{ width: 100, height: 60 }}
+      />,
+    );
+    const { x } = probeXY(probeEl());
+    expect(x).toBe(VIEW_W - 100 - MARGIN);
+    expect(x).toBeGreaterThanOrEqual(MARGIN);
+  });
+
+  it("align:center 贴左缘 → 夹到 margin，不越界", () => {
+    render(
+      <Probe
+        anchor={{ x: 2, y: 150 }}
+        options={{ align: "center" }}
+        size={{ width: 100, height: 60 }}
+      />,
+    );
+    const { x } = probeXY(probeEl());
+    expect(x).toBe(MARGIN);
+  });
+
+  it("align 缺省仍为 start（左缘语义，既有调用点零变化）", () => {
+    render(<Probe anchor={{ x: 500, y: 150 }} size={{ width: 100, height: 60 }} />);
+    expect(Number(probeEl().dataset.posX)).toBe(500);
+  });
+
   it("avoid：落点与父浮层相交 → 推到父右缘外（#2553）", () => {
     const parent = document.createElement("div");
     parent.getBoundingClientRect = () =>
