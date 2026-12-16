@@ -78,7 +78,7 @@
       "command": "toggle-ai-form",
       "kind": "chord",
       "family": "global",
-      "label": "AI 小窗·停靠",
+      "label": "切换右侧 Agent 边栏",
       "core": true,
       "implemented": true,
       "remappable": true

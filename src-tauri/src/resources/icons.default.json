@@ -952,6 +952,16 @@
       "key": "fieldList",
       "label": "列表",
       "s": "M8 7h12 M8 12h12 M8 17h12 M4 7h.01 M4 12h.01 M4 17h.01"
+    },
+    {
+      "key": "panelLeft",
+      "label": "左边栏",
+      "s": "M3.5 5h17v14h-17z M9 5v14"
+    },
+    {
+      "key": "panelRight",
+      "label": "右边栏",
+      "s": "M3.5 5h17v14h-17z M15 5v14"
     }
   ]
 }

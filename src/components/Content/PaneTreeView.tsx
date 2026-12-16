@@ -32,6 +32,7 @@ import {
 } from "../../lib/paneResizeDegradation";
 import { nextPaneMode, type PaneMenuAction } from "../../lib/paneHeaderMenu";
 import { getMenuItems, type MenuItem } from "../../lib/dataSurfaces/store";
+import { useAiEntryStore } from "../../hooks/useAiEntry";
 import { log } from "../../utils/log";
 import { fullscreenProbe } from "../../utils/fullscreenProbe";
 import { popOverlay, pushOverlay } from "../../lib/overlayGate";
@@ -306,6 +307,37 @@ function PaneNode({
   );
 }
 
+/**
+ * 全局右边栏切换图标（viewer-document-foundations D5 / #2763）。
+ *
+ * 固定在窗格最右侧，全局唯一（多 pane 不复制），点击 / ⌘⇧A 切右侧 Agent 入口；
+ * 所有场景可见，不压红绿灯 / 页签。左边栏图标在 PaneHeader 的窗口控件避让区内。
+ */
+function PaneToggleRight() {
+  const aiForm = useAiEntryStore((s) => s.form);
+  const aiBubbleOpen = useAiEntryStore((s) => s.bubbleOpen);
+  const aiActive = aiForm === "docked" || aiBubbleOpen;
+
+  return (
+    <button
+      type="button"
+      data-testid="pane-toggle-right"
+      aria-pressed={aiActive}
+      aria-label={aiActive ? "关闭右侧 Agent 边栏" : "打开右侧 Agent 边栏"}
+      title={
+        aiActive
+          ? "关闭右侧 Agent 边栏（⌘⇧A）"
+          : "打开右侧 Agent 边栏（⌘⇧A）"
+      }
+      onClick={() => useAiEntryStore.getState().toggleForm()}
+      className="pane-toggle pane-toggle-right p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] data-[active=true]:text-[var(--app-accent)] data-[active=true]:hover:text-[var(--app-accent)]"
+      data-active={aiActive ? "true" : "false"}
+    >
+      <Icon name="panelRight" size={18} />
+    </button>
+  );
+}
+
 function PaneHeader({
   leafId,
   tabs,
@@ -546,12 +578,29 @@ function PaneHeader({
       onPointerDown={onHeaderPointerDown}
       className="app-chrome flex items-center shrink-0 border-b border-[var(--app-border)]"
     >
-      {topLeft && !railPinned && (
+      {topLeft && (
         <div
           data-testid="window-controls-reserve"
           style={{ width: WINDOW_CONTROLS_RESERVE_PX }}
-          className="self-stretch shrink-0"
-        />
+          className="self-stretch shrink-0 flex items-center justify-end pr-1"
+        >
+          <button
+            type="button"
+            data-testid="pane-toggle-left"
+            aria-pressed={railPinned}
+            aria-label={railPinned ? "隐藏左边栏" : "显示左边栏"}
+            title={railPinned ? "隐藏左边栏（⌘\\）" : "显示左边栏（⌘\\）"}
+            onClick={() =>
+              useStore
+                .getState()
+                .setRailState(railPinned ? "collapsed" : "pinned")
+            }
+            className="pane-toggle pane-toggle-left p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] data-[active=true]:text-[var(--app-accent)] data-[active=true]:hover:text-[var(--app-accent)]"
+            data-active={railPinned ? "true" : "false"}
+          >
+            <Icon name="panelLeft" size={18} />
+          </button>
+        </div>
       )}
       <div className="flex-1 min-w-0 overflow-hidden">
         <TabBar
@@ -900,6 +949,9 @@ export default function PaneTreeView() {
           focusedPaneId={focusedPaneId}
           topLeftId={topLeftId}
         />
+        <div className="pane-toggles" data-testid="pane-toggles">
+          <PaneToggleRight />
+        </div>
         <MediaPlayerHost />
       </div>
       <PaneDropIndicators overlay={overlay} />
