@@ -113,6 +113,7 @@ commands.allow = [
   "read_docx_document",
   "read_docx_structure_document",
   "read_xlsx_document",
+  "read_xlsx_model",
   "read_pptx_document",
   "read_xmind_document",
   "read_excalidraw_document",
