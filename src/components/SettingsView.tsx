@@ -1055,6 +1055,12 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   >(null);
   const [migrationRestoreNotice, setMigrationRestoreNotice] = useState("");
 
+  const [pendingClearScope, setPendingClearScope] = useState<string | null>(
+    null,
+  );
+  const [clearBusy, setClearBusy] = useState(false);
+  const [clearNotice, setClearNotice] = useState("");
+
   const [profiles, setProfiles] = useState<ProfileInfo[]>([]);
   const [activeProfileId, setActiveProfileId] =
     useState<string>(DEFAULT_PROFILE_ID);
@@ -1903,6 +1909,48 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const cancelMigrationRestore = () => {
     setPendingMigrationRestore(null);
     setMigrationRestoreNotice("");
+  };
+
+  const CLEAR_SCOPES = [
+    {
+      id: "derivedIndex",
+      label: "派生索引",
+      hint: "可重建的检索索引，清掉后下次重建即可恢复。",
+    },
+    {
+      id: "userState",
+      label: "用户状态",
+      hint: "建议与证据卡，清掉后不可恢复。",
+    },
+    {
+      id: "sourceConfig",
+      label: "数据源配置",
+      hint: "已登记的数据源，清掉后不可恢复。",
+    },
+  ] as const;
+
+  const confirmClearData = async () => {
+    const scope = pendingClearScope;
+    if (!scope) return;
+    setPendingClearScope(null);
+    setClearBusy(true);
+    try {
+      const result = await invoke<{ scope: string; removed: number }>(
+        "clear_data",
+        { scope },
+      );
+      const label =
+        CLEAR_SCOPES.find((s) => s.id === result.scope)?.label ?? result.scope;
+      setClearNotice(
+        result.removed > 0
+          ? `已清空${label}。`
+          : `${label}没有可清理的内容。`,
+      );
+    } catch {
+      setClearNotice("清理失败，请重试。");
+    } finally {
+      setClearBusy(false);
+    }
   };
 
   const switchProfile = async (id: string) => {
@@ -4207,6 +4255,82 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                   data-testid="migration-snapshot-notice"
                 >
                   {migrationRestoreNotice}
+                </p>
+              )}
+              <h2 className="mb-1 mt-6 text-sm font-medium text-[var(--app-text-strong)]">
+                清数据
+              </h2>
+              <p className="mb-2 text-xs text-[var(--app-text-3)]">
+                按作用域分别清理；清派生索引不会删除用户状态与数据源配置。
+              </p>
+              <ul className="space-y-1.5">
+                {CLEAR_SCOPES.map((scope) => (
+                  <li
+                    key={scope.id}
+                    data-testid={`clear-scope-${scope.id}`}
+                    className="rounded border border-[var(--app-border)] px-3 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0">
+                        <span className="block text-sm text-[var(--app-text)]">
+                          {scope.label}
+                        </span>
+                        <span className="block text-xs text-[var(--app-text-3)]">
+                          {scope.hint}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        data-testid={`clear-scope-${scope.id}-action`}
+                        onClick={() => {
+                          setPendingClearScope(scope.id);
+                          setClearNotice("");
+                        }}
+                        disabled={!tauriEnv || clearBusy}
+                        className="shrink-0 rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        清理
+                      </button>
+                    </div>
+                    {pendingClearScope === scope.id && (
+                      <div
+                        data-testid={`clear-scope-${scope.id}-confirm`}
+                        className="mt-1 flex items-center gap-2 rounded border border-[var(--app-accent)] bg-[var(--app-accent-soft)] px-3 py-2"
+                      >
+                        <span className="text-xs text-[var(--app-text)]">
+                          确认清空{scope.label}？
+                        </span>
+                        <button
+                          type="button"
+                          data-testid={`clear-scope-${scope.id}-confirm-ok`}
+                          onClick={() => void confirmClearData()}
+                          disabled={clearBusy}
+                          className="rounded border border-[var(--app-accent)] px-2 py-1 text-xs text-[var(--app-accent)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          确认清空
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`clear-scope-${scope.id}-cancel`}
+                          onClick={() => {
+                            setPendingClearScope(null);
+                            setClearNotice("");
+                          }}
+                          className="rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {clearNotice && (
+                <p
+                  className="mt-2 text-xs text-[var(--app-accent)]"
+                  data-testid="clear-data-notice"
+                >
+                  {clearNotice}
                 </p>
               )}
             </section>

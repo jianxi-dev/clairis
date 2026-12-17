@@ -2006,6 +2006,13 @@ function mockInvoke(cmd, args) {
     window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
     return null;
   }
+  // ── 清数据三作用域（#2765，票 2.2）：记录调用供断言 ──
+  if (cmd === "clear_data") {
+    window.__biaoyue_clear_data_calls__ =
+      window.__biaoyue_clear_data_calls__ || [];
+    window.__biaoyue_clear_data_calls__.push({ scope: (args || {}).scope });
+    return { scope: (args || {}).scope, removed: 1 };
+  }
   if (responses[cmd]) return responses[cmd];
   console.warn("[TauriMock] unknown command:", cmd);
   return null;

@@ -73,6 +73,7 @@ commands.allow = [
   "generate_extension_package",
   "read_extension_skill",
   "validate_extension_package",
+  "clear_data",
   "get_api_key",
   "set_api_key",
   "delete_api_key",

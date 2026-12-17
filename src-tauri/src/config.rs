@@ -535,6 +535,127 @@ fn legacy_path(base: &Path) -> PathBuf {
     base.join(LEGACY_FILE)
 }
 
+// ── 存储分层（design §D2 / #2765）─────────────────────────────
+//
+// 可重建的**派生索引**与不可重建的**用户状态**分目录分文件：
+//   - 派生索引（可清可重建）：`index/`，未来放 `index.sqlite`（wave 2 落地）。
+//   - 用户状态（不可重建）：`user-state/`，放建议 / 证据卡（wave 2 落地）。
+//   - 数据源配置（不可重建）：`user/sources.json`，与用户设置同层但独立文件。
+//
+// 「清数据」入口按作用域分别确认；清派生索引绝不触碰用户状态与数据源配置。
+// wave 1 只落边界与入口，`index/` 与 `user-state/` 可能尚不存在——清理对缺失
+// 目录是 no-op-safe（不报错、不误删）。
+
+/// 派生索引目录名（可重建）。
+const DERIVED_INDEX_DIR: &str = "index";
+/// 用户状态目录名（建议 / 证据卡，不可重建）。
+const USER_STATE_DIR: &str = "user-state";
+/// 数据源配置文件名（不可重建，与用户设置同层）。
+const SOURCE_CONFIG_FILE: &str = "sources.json";
+
+/// 派生索引目录（可重建）。
+pub(crate) fn derived_index_dir(base: &Path) -> PathBuf {
+    base.join(DERIVED_INDEX_DIR)
+}
+
+/// 用户状态目录（建议 / 证据卡，不可重建）。
+pub(crate) fn user_state_dir(base: &Path) -> PathBuf {
+    base.join(USER_STATE_DIR)
+}
+
+/// 数据源配置文件（不可重建）。
+pub(crate) fn source_config_path(base: &Path) -> PathBuf {
+    base.join("user").join(SOURCE_CONFIG_FILE)
+}
+
+/// 清数据作用域（design §D2）：三作用域分别确认，互不牵连。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClearDataScope {
+    /// 派生索引（可重建）——清掉后下次索引重建即可恢复。
+    DerivedIndex,
+    /// 用户状态（建议 / 证据卡，不可重建）。
+    UserState,
+    /// 数据源配置（不可重建）。
+    SourceConfig,
+}
+
+impl ClearDataScope {
+    /// 解析前端传入的作用域标识（camelCase）。
+    fn parse(scope: &str) -> Result<Self, AppError> {
+        match scope {
+            "derivedIndex" => Ok(ClearDataScope::DerivedIndex),
+            "userState" => Ok(ClearDataScope::UserState),
+            "sourceConfig" => Ok(ClearDataScope::SourceConfig),
+            other => Err(AppError::Validation {
+                context: "clear_data".into(),
+                message: format!("未知的清数据作用域: {other}"),
+            }),
+        }
+    }
+}
+
+/// 清数据结果：被清掉的文件 / 目录数（缺失即 0，no-op-safe）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearDataResult {
+    pub scope: String,
+    /// 实际删除的条目数（目录算 1，文件算 1）。
+    pub removed: u32,
+}
+
+/// 按作用域清数据（design §D2 / #2765）。
+///
+/// 三作用域互不牵连：清 `DerivedIndex` 只删 `index/`，绝不触碰 `user-state/`
+/// 与 `user/sources.json`；清 `UserState` 只删 `user-state/`；清 `SourceConfig`
+/// 只删 `user/sources.json`。目录缺失时 no-op（`removed = 0`）。
+pub fn clear_data_at(base: &Path, scope: &str) -> Result<ClearDataResult, AppError> {
+    let scope = ClearDataScope::parse(scope)?;
+    let (removed, scope_name) = match scope {
+        ClearDataScope::DerivedIndex => {
+            (remove_path_if_exists(&derived_index_dir(base))?, "derivedIndex")
+        }
+        ClearDataScope::UserState => {
+            (remove_path_if_exists(&user_state_dir(base))?, "userState")
+        }
+        ClearDataScope::SourceConfig => {
+            (remove_path_if_exists(&source_config_path(base))?, "sourceConfig")
+        }
+    };
+    Ok(ClearDataResult {
+        scope: scope_name.into(),
+        removed,
+    })
+}
+
+/// 删除路径（文件或目录），不存在时返回 0（no-op-safe）。
+fn remove_path_if_exists(path: &Path) -> Result<u32, AppError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.is_dir() {
+                std::fs::remove_dir_all(path).map_err(|e| {
+                    AppError::Io {
+                        context: format!("clear {}", path.display()),
+                        source: e,
+                    }
+                })?;
+            } else {
+                std::fs::remove_file(path).map_err(|e| {
+                    AppError::Io {
+                        context: format!("clear {}", path.display()),
+                        source: e,
+                    }
+                })?;
+            }
+            Ok(1)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(AppError::Io {
+            context: format!("stat {}", path.display()),
+            source: e,
+        }),
+    }
+}
+
 // ── 原子写（design §D2）───────────────────────────────────────
 
 pub(crate) fn io_err(context: &str, source: std::io::Error) -> AppError {
@@ -2246,6 +2367,130 @@ mod tests {
         let state = std::fs::read_to_string(state_path(base)).unwrap();
         assert!(state.contains("recentFiles"));
         assert_eq!(load_config_at(base).unwrap().recent_files.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn clear_derived_index_leaves_user_state_and_source_config_intact() {
+        let dir = temp_base("clear_derived");
+        let base = dir.path();
+
+        let index = derived_index_dir(base);
+        std::fs::create_dir_all(&index).unwrap();
+        std::fs::write(index.join("index.sqlite"), b"derived-bytes").unwrap();
+
+        let user_state = user_state_dir(base);
+        std::fs::create_dir_all(&user_state).unwrap();
+        std::fs::write(user_state.join("suggestions.json"), b"suggestion-bytes").unwrap();
+        std::fs::write(user_state.join("evidence.json"), b"evidence-bytes").unwrap();
+
+        let source_config = source_config_path(base);
+        std::fs::create_dir_all(source_config.parent().unwrap()).unwrap();
+        std::fs::write(&source_config, b"source-config-bytes").unwrap();
+
+        let result = clear_data_at(base, "derivedIndex").unwrap();
+        assert_eq!(result.removed, 1);
+        assert!(!index.exists(), "派生索引目录应被清掉");
+
+        assert_eq!(
+            std::fs::read(user_state.join("suggestions.json")).unwrap(),
+            b"suggestion-bytes",
+            "清派生索引不得删用户状态（建议）"
+        );
+        assert_eq!(
+            std::fs::read(user_state.join("evidence.json")).unwrap(),
+            b"evidence-bytes",
+            "清派生索引不得删用户状态（证据卡）"
+        );
+        assert_eq!(
+            std::fs::read(&source_config).unwrap(),
+            b"source-config-bytes",
+            "清派生索引不得删数据源配置"
+        );
+    }
+
+    #[test]
+    fn clear_user_state_leaves_derived_index_and_source_config_intact() {
+        let dir = temp_base("clear_user_state");
+        let base = dir.path();
+
+        let index = derived_index_dir(base);
+        std::fs::create_dir_all(&index).unwrap();
+        std::fs::write(index.join("index.sqlite"), b"derived-bytes").unwrap();
+
+        let user_state = user_state_dir(base);
+        std::fs::create_dir_all(&user_state).unwrap();
+        std::fs::write(user_state.join("suggestions.json"), b"suggestion-bytes").unwrap();
+
+        let source_config = source_config_path(base);
+        std::fs::create_dir_all(source_config.parent().unwrap()).unwrap();
+        std::fs::write(&source_config, b"source-config-bytes").unwrap();
+
+        let result = clear_data_at(base, "userState").unwrap();
+        assert_eq!(result.removed, 1);
+        assert!(!user_state.exists(), "用户状态目录应被清掉");
+
+        assert_eq!(
+            std::fs::read(index.join("index.sqlite")).unwrap(),
+            b"derived-bytes",
+            "清用户状态不得删派生索引"
+        );
+        assert_eq!(
+            std::fs::read(&source_config).unwrap(),
+            b"source-config-bytes",
+            "清用户状态不得删数据源配置"
+        );
+    }
+
+    #[test]
+    fn clear_source_config_leaves_derived_index_and_user_state_intact() {
+        let dir = temp_base("clear_source_config");
+        let base = dir.path();
+
+        let index = derived_index_dir(base);
+        std::fs::create_dir_all(&index).unwrap();
+        std::fs::write(index.join("index.sqlite"), b"derived-bytes").unwrap();
+
+        let user_state = user_state_dir(base);
+        std::fs::create_dir_all(&user_state).unwrap();
+        std::fs::write(user_state.join("suggestions.json"), b"suggestion-bytes").unwrap();
+
+        let source_config = source_config_path(base);
+        std::fs::create_dir_all(source_config.parent().unwrap()).unwrap();
+        std::fs::write(&source_config, b"source-config-bytes").unwrap();
+
+        let result = clear_data_at(base, "sourceConfig").unwrap();
+        assert_eq!(result.removed, 1);
+        assert!(!source_config.exists(), "数据源配置文件应被清掉");
+
+        assert_eq!(
+            std::fs::read(index.join("index.sqlite")).unwrap(),
+            b"derived-bytes",
+            "清数据源配置不得删派生索引"
+        );
+        assert_eq!(
+            std::fs::read(user_state.join("suggestions.json")).unwrap(),
+            b"suggestion-bytes",
+            "清数据源配置不得删用户状态"
+        );
+    }
+
+    #[test]
+    fn clear_data_on_missing_paths_is_noop_safe() {
+        let dir = temp_base("clear_missing");
+        let base = dir.path();
+
+        for scope in ["derivedIndex", "userState", "sourceConfig"] {
+            let result = clear_data_at(base, scope).unwrap();
+            assert_eq!(result.removed, 0, "{scope} 缺失时应 no-op");
+        }
+    }
+
+    #[test]
+    fn clear_data_rejects_unknown_scope() {
+        let dir = temp_base("clear_unknown");
+        let base = dir.path();
+        let err = clear_data_at(base, "everything").unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
     }
 
     #[test]

@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "three-scopes-listed",
+      "screenshot": ".artifacts/2765/01-three-scopes.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-17T00:52:21Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "derived-confirm-step",
+      "screenshot": ".artifacts/2765/02-derived-confirm.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-17T00:52:21Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "derived-cleared",
+      "screenshot": ".artifacts/2765/03-derived-done.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-17T00:52:21Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "userstate-confirm-step",
+      "screenshot": ".artifacts/2765/04-userstate-confirm.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-17T00:52:21Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "sourceconfig-cleared",
+      "screenshot": ".artifacts/2765/05-sourceconfig-done.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-17T00:52:21Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
