@@ -1,0 +1,275 @@
+{
+  "change": "format-fidelity-a",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "依赖审计与 ACL",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "`docx-preview` 与 drawio `viewer.min.js` 在依赖审计规中的登记行数",
+          "kind": "exact",
+          "assert": "2（license=Apache-2.0 + 版本 + sha256 + 运行时资源栏全非空）",
+          "source": "#2771 审计规 §四栏 / design D7"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "引入新依赖的 PR 在审计行缺失时的合并结果",
+          "kind": "state-machine",
+          "assert": "拒绝合并（未过审计的渲染票合并数 = 0）",
+          "source": "#2787 对账 #1 / design D7"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "新增 Rust Tauri 命令在 `app-commands.toml` 的未登记数",
+          "kind": "exact",
+          "assert": "0（`npm run acl:fix` 后 ACL 门绿）",
+          "source": "交接陷阱 / design D7"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "夹具与一致性制品",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "三格式合成夹具在 `e2e/fixtures/viewers/` 的文件数",
+          "kind": "exact",
+          "assert": "≥3（docx / xlsx / drawio 各 ≥1，覆盖对账 #8 形态）",
+          "source": "#2787 对账 #8 / design D6"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "xlsx 夹具覆盖 §3.1 样式矩阵项的缺失项数",
+          "kind": "exact",
+          "assert": "0（列宽/行高/合并/隐藏/冻结/字体/填充/边框/对齐/wrap/旋转/数字格式/公式缓存值逐项有单元格）",
+          "source": "§3.1 / design D6"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "drawio 夹具覆盖多页 + 压缩 diagram + 官方 shape 的缺失项数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "§3 / design D6"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "DOCX citation spike（硬门槛）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "spike 夹具（表格 / 列表 / 合并单元格三类形态）上 `data-biaoyue-anchor` 未命中块数",
+          "kind": "exact",
+          "assert": "0（通过）；>0 时触发降级路径",
+          "source": "§9-1 / design D2"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "spike 未过时的 DOCX 降级结果",
+          "kind": "state-machine",
+          "assert": "走降级路径（引用 chip 承诺数 = 0；xlsx/drawio 阻塞数 = 0）",
+          "source": "§9-1 / #2787 对账 #3"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "spike「红→绿」证据在 `.artifacts/` 的落盘数",
+          "kind": "exact",
+          "assert": "≥1（原始输出）",
+          "source": "QG-5 / design D2"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "DOCX Rust 结构锚点",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "同一 docx 解析两次的 blockKey 逐块差异数",
+          "kind": "exact",
+          "assert": "0（稳定：标题路径+块序+原文 hash）",
+          "source": "spec delta docx 受控文档节点 / design D1"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "合并单元格进入 table 节点的形式",
+          "kind": "exact",
+          "assert": "span 形式（colspan/rowspan 字段存在数 = 2）",
+          "source": "spec delta docx 受控文档节点"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "blockKey 元数据缺失的顶层块数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "design D1"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "DOCX 视觉层（docx-preview）",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "多级编号列表夹具的编号字形呈现",
+          "kind": "exact",
+          "assert": "`•` / `1.` / `1.1` 可辨识（编号元素非裸文本段落）",
+          "source": "§3 关键验收 / spec delta docx L2"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "docx 渲染期间发起的远程请求数",
+          "kind": "exact",
+          "assert": "0（远程图片/字体/样式全禁）",
+          "source": "#2787 对账 #1 / spec delta 安全边界"
+        },
+        {
+          "id": "A-5.3",
+          "claim": "本地嵌入图（word/media）的渲染结果",
+          "kind": "exact",
+          "assert": "naturalWidth > 0（经受控通路显示）",
+          "source": "#2787 对账 #4 / design D1"
+        },
+        {
+          "id": "A-5.4",
+          "claim": "页眉页脚内容的可读呈现",
+          "kind": "exact",
+          "assert": "可读项 ≥ 1 且静默丢弃数 = 0",
+          "source": "§3 关键验收"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "XLSX Rust 模型扩展（§3.1）",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "夹具 xlsx 解析产物中样式与布局字段的缺失项数",
+          "kind": "exact",
+          "assert": "0（§3.1 逐项：字体/填充/边框/对齐/wrap/旋转/数字格式/列宽/行高/合并/隐藏/冻结/公式缓存值）",
+          "source": "§3.1 / spec delta xlsx 受控表格节点"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "公式单元格的重算次数",
+          "kind": "exact",
+          "assert": "0（只呈现缓存值/原式文本）",
+          "source": "spec delta xlsx 受控表格节点"
+        },
+        {
+          "id": "A-6.3",
+          "claim": "日期序列号换算断言",
+          "kind": "exact",
+          "assert": "`46336 → 2026-11-10`",
+          "source": "§3 关键验收"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "XLSX 虚拟网格",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "大表滚动时视口外渲染行数",
+          "kind": "exact",
+          "assert": "≤ 缓冲行数（有界视口，分块 ~256 行）",
+          "source": "§16.2 / spec delta xlsx L2"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "列宽渲染与原文件的像素偏差",
+          "kind": "exact",
+          "assert": "≤ 1px",
+          "source": "§3 关键验收 / design D4"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "单次区间单元格 > 100k 的打开结果",
+          "kind": "state-machine",
+          "assert": "整体失败（错误态出现 = 1；纯文本降级 = 0）",
+          "source": "§16.2 / spec delta xlsx L2"
+        },
+        {
+          "id": "A-7.4",
+          "claim": "冻结行/列在滚动往返后视口内的常驻",
+          "kind": "exact",
+          "assert": "滚动往返后冻结区可见性翻转次数 = 0",
+          "source": "spec delta xlsx L2"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "DRAWIO Rust 多页解码",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "多页夹具（含压缩 diagram）解码后的丢页数",
+          "kind": "exact",
+          "assert": "0（页清单数 == 夹具页数，压缩页解码出 cell 结构）",
+          "source": "spec delta drawio 受控图节点 / design D5"
+        }
+      ]
+    },
+    {
+      "id": "R-9",
+      "text": "DRAWIO 官方 viewer 沙箱",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "drawio 渲染发起的远程请求数",
+          "kind": "exact",
+          "assert": "0（本地打包 viewer，离线渲染）",
+          "source": "§3 离线判定门 / spec delta drawio 官方渲染"
+        },
+        {
+          "id": "A-9.2",
+          "claim": "页切换后的画布内容",
+          "kind": "state-machine",
+          "assert": "切页 → 画布呈现对应页内容（往返可恢复）",
+          "source": "spec delta drawio 官方渲染"
+        },
+        {
+          "id": "A-9.3",
+          "claim": "自研 SVG 渲染路径的存活数",
+          "kind": "exact",
+          "assert": "0（官方 viewer 为唯一 drawio 渲染路径）",
+          "source": "#2787 对账 #7"
+        },
+        {
+          "id": "A-9.4",
+          "claim": "不支持 stencil 的告警呈现",
+          "kind": "exact",
+          "assert": "告警条出现 = 1 且静默丢弃 = 0",
+          "source": "§3 / design D5"
+        }
+      ]
+    },
+    {
+      "id": "R-10",
+      "text": "e2e 四态覆盖",
+      "anchors": [
+        {
+          "id": "A-10.1",
+          "claim": "三格式 e2e 覆盖「打开 → 渲染 → 损坏 → 不可保存」四态的缺失态数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2787 Testing Decisions / design D8"
+        },
+        {
+          "id": "A-10.2",
+          "claim": "e2e 对可见性的断言方式",
+          "kind": "exact",
+          "assert": "断言计算样式/几何/文本，元素存在型断言数 = 0（QG-4）",
+          "source": "QG-4 / design D8"
+        }
+      ]
+    }
+  ]
+}
