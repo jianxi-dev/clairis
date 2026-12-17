@@ -33,9 +33,10 @@ use commands::browser_history::{
     browser_history_clear, browser_history_list, browser_history_remove,
 };
 use commands::config_cmd::{
-    create_migration_snapshot, delete_api_key, get_api_key, list_config_snapshots, list_extensions,
-    list_migration_snapshots, list_system_fonts, load_config, restore_config_snapshot,
-    restore_migration_snapshot, restore_surface_snapshot, save_config, set_api_key,
+    clear_data, create_migration_snapshot, delete_api_key, get_api_key, list_config_snapshots,
+    list_extensions, list_migration_snapshots, list_system_fonts, load_config,
+    restore_config_snapshot, restore_migration_snapshot, restore_surface_snapshot, save_config,
+    set_api_key,
 };
 use commands::directory::{flatten_files, get_file_info, list_media_in_dir, read_directory};
 use commands::file::{
@@ -594,6 +595,7 @@ pub fn run() {
             generate_extension_package,
             read_extension_skill,
             validate_extension_package,
+            clear_data,
             get_api_key,
             set_api_key,
             delete_api_key,
