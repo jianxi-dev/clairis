@@ -22,8 +22,6 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 
 #[cfg(target_os = "macos")]
-use cocoa::appkit::NSColor;
-#[cfg(target_os = "macos")]
 use cocoa::base::{id, nil};
 #[cfg(target_os = "macos")]
 use objc::sel;
@@ -89,13 +87,22 @@ pub fn record_cutout(tab_id: &str, rect: Option<CutoutRect>) {
     }
 }
 
-/// hitTest 挖除判断：point（主 webview 本地逻辑坐标）落在某个**当前已下沉**
-/// 页签的 bounds 内。
-///
-/// 只看 sunk_tabs 里的页签：cutouts 保留所有页签（含隐藏/已切走的）的最近
-/// 一次 bounds，若按 map.values() 全体判定，只要还有任意一个页面在下沉（例如
-/// 另一窗格的浏览器页签），已隐藏页签留下的挖除区仍会拦掉主 webview 的命中
-/// → 切回文档页后点击/滚动没反应（真机反馈）。
+/// hitTest 挖除判断（纯函数，可测）：point 落在某个**当前已下沉**页签的
+/// bounds 内才算挖除。cutouts 会保留隐藏页签的最近一次 bounds；若按全体
+/// cutout 判断，只要还有一个页面在下沉（例如另一窗格的浏览器页签），已隐藏
+/// 页签留下的旧挖除区仍会拦掉主 webview 命中（切回文档页签后点击/拖动失灵）。
+fn in_cutout_with(
+    point: (f64, f64),
+    sunk: &HashMap<String, ()>,
+    map: &HashMap<String, CutoutRect>,
+) -> bool {
+    sunk.keys().any(|tab| match map.get(tab) {
+        Some((x, y, w, h)) => {
+            point.0 >= *x && point.0 <= x + w && point.1 >= *y && point.1 <= y + h
+        }
+        None => false,
+    })
+}
 #[cfg(target_os = "macos")]
 fn in_cutout(point: (f64, f64)) -> bool {
     let sunk = sunk_tabs().lock().unwrap();
@@ -103,12 +110,7 @@ fn in_cutout(point: (f64, f64)) -> bool {
         return false;
     }
     let map = cutouts().lock().unwrap();
-    sunk.keys().any(|tab| match map.get(tab) {
-        Some((x, y, w, h)) => {
-            point.0 >= *x && point.0 <= x + w && point.1 >= *y && point.1 <= y + h
-        }
-        None => false,
-    })
+    in_cutout_with(point, &sunk, &map)
 }
 
 /// 弹层豁免：任一弹层打开返回 true。
@@ -120,9 +122,11 @@ fn any_popup_open() -> bool {
 /// 区域豁免：point 落在任一登记 rect 内返回 true（该点不挖除）。
 #[cfg(target_os = "macos")]
 fn in_exempt_rect(point: (f64, f64)) -> bool {
-    exempt_rects().lock().unwrap().values().any(|(x, y, w, h)| {
-        point.0 >= *x && point.0 <= x + w && point.1 >= *y && point.1 <= y + h
-    })
+    exempt_rects()
+        .lock()
+        .unwrap()
+        .values()
+        .any(|(x, y, w, h)| point.0 >= *x && point.0 <= x + w && point.1 >= *y && point.1 <= y + h)
 }
 
 /// 一次性 swizzle：WKWebView 的 hitTest: 换为探针版。原实现挂到
@@ -147,10 +151,7 @@ unsafe fn swizzle_once() {
             // 仅主 webview 挖除（按指针识别）；子 webview 自身不受影响。
             let marked = *main_wk_ptr().lock().unwrap();
             let is_main = marked != 0 && (this as usize) == marked;
-            if is_main
-                && !sunk_tabs().lock().unwrap().is_empty()
-                && !any_popup_open()
-            {
+            if is_main && !sunk_tabs().lock().unwrap().is_empty() && !any_popup_open() {
                 // hitTest: 的 point 在 superview 坐标系（左下原点）；挖除区
                 // rect 是视口左上原点坐标（getBoundingClientRect，与
                 // browser_set_bounds 同参照系）。先转本地坐标再归一到左上
@@ -175,17 +176,13 @@ unsafe fn swizzle_once() {
                     return nil;
                 }
             }
-            let result: *mut Object =
-                objc::msg_send![this, bry_probeHitTest: point];
+            let result: *mut Object = objc::msg_send![this, bry_probeHitTest: point];
             result
         }
     }
 
     extern "C" {
-        fn class_getInstanceMethod(
-            cls: *const Class,
-            sel: objc::runtime::Sel,
-        ) -> *mut Method;
+        fn class_getInstanceMethod(cls: *const Class, sel: objc::runtime::Sel) -> *mut Method;
         fn class_addMethod(
             cls: *const Class,
             sel: objc::runtime::Sel,
@@ -236,8 +233,9 @@ unsafe fn swizzle_once() {
 /// 调用——在主线程闭包内等它会死锁）。
 #[cfg(target_os = "macos")]
 fn main_wk_ptr_of(app: &AppHandle<Wry>) -> Result<usize, AppError> {
-    let main_webview =
-        app.get_webview("main").ok_or_else(|| AppError::Validation {
+    let main_webview = app
+        .get_webview("main")
+        .ok_or_else(|| AppError::Validation {
             context: "browser_sink".into(),
             message: "主窗口 webview 不存在".into(),
         })?;
@@ -250,12 +248,10 @@ fn main_wk_ptr_of(app: &AppHandle<Wry>) -> Result<usize, AppError> {
             context: "browser_sink".into(),
             message: format!("主 webview 访问失败：{e}"),
         })?;
-    let ptr = rx
-        .recv()
-        .map_err(|e| AppError::Validation {
-            context: "browser_sink".into(),
-            message: format!("主 webview 指针获取失败：{e}"),
-        })?;
+    let ptr = rx.recv().map_err(|e| AppError::Validation {
+        context: "browser_sink".into(),
+        message: format!("主 webview 指针获取失败：{e}"),
+    })?;
     if ptr == 0 {
         return Err(AppError::Validation {
             context: "browser_sink".into(),
@@ -281,9 +277,15 @@ pub fn sink_core(
     // 诊断：枚举所有 webview 窗口 label（主窗口 label 并非假定值时可见）
     #[cfg(debug_assertions)]
     {
-        let labels: Vec<String> =
-            app.webview_windows().keys().map(|k| k.to_string()).collect();
-        eprintln!("[sink] invoked tab={} enable={:?} windows={:?}", tab_id, enable, labels);
+        let labels: Vec<String> = app
+            .webview_windows()
+            .keys()
+            .map(|k| k.to_string())
+            .collect();
+        eprintln!(
+            "[sink] invoked tab={} enable={:?} windows={:?}",
+            tab_id, enable, labels
+        );
     }
     app.get_window("main").ok_or_else(|| AppError::Validation {
         context: "browser_sink".into(),
@@ -318,8 +320,9 @@ pub fn sink_core(
     // swizzle 一次性安装（幂等）。诊断开关：BIAOYUE_NO_SWIZZLE=1 时跳过。
     #[cfg(target_os = "macos")]
     {
-        let no_swizzle =
-            std::env::var("BIAOYUE_NO_SWIZZLE").map(|v| v == "1").unwrap_or(false);
+        let no_swizzle = std::env::var("BIAOYUE_NO_SWIZZLE")
+            .map(|v| v == "1")
+            .unwrap_or(false);
         if !no_swizzle {
             unsafe {
                 swizzle_once();
@@ -339,12 +342,10 @@ pub fn sink_core(
                 context: "browser_sink".into(),
                 message: format!("子 webview 访问失败：{e}"),
             })?;
-        let child_ns = rx
-            .recv()
-            .map_err(|e| AppError::Validation {
-                context: "browser_sink".into(),
-                message: format!("子 webview 指针获取失败：{e}"),
-            })? as usize;
+        let child_ns = rx.recv().map_err(|e| AppError::Validation {
+            context: "browser_sink".into(),
+            message: format!("子 webview 指针获取失败：{e}"),
+        })? as usize;
         if child_ns == 0 {
             // 回滚集合变更，避免脏态
             if enabling {
@@ -374,21 +375,12 @@ pub fn sink_core(
                 // 透明三件套之窗口层（首个下沉页签时执行）
                 if sunk_tabs().lock().unwrap().len() == 1 {
                     let _: () = objc::msg_send![ns_window, setOpaque: false];
-                    // 透明窗口仍须铺应用底色：窗口 resize/全屏暴露区透出的是
-                    // 窗口背景色，clearColor 会露黑。取当前主题色（独立锁，
-                    // 不碰 registry）。
-                    let (r, g, b) = crate::commands::browser_cmd::app_bg_rgb_now();
-                    let paper = NSColor::colorWithRed_green_blue_alpha_(
-                        nil,
-                        r as f64 / 255.0,
-                        g as f64 / 255.0,
-                        b as f64 / 255.0,
-                        1.0,
-                    );
+                    // 透明窗口仍铺当前主题底色：clearColor 会让网页回弹/暴露区
+                    // 透出窗口服务器黑底（#2806 顶部黑区）。
+                    let paper = app_bg_nscolor();
                     let _: () = objc::msg_send![ns_window, setBackgroundColor: paper];
                     // 主 webview drawsBackground 关（DOM 占位区透明由前端 CSS）
-                    let no: id =
-                        objc::msg_send![objc::class!(NSNumber), numberWithBool: false];
+                    let no: id = objc::msg_send![objc::class!(NSNumber), numberWithBool: false];
                     let key: id = objc::msg_send![
                         objc::class!(NSString),
                         stringWithUTF8String:
@@ -425,18 +417,10 @@ pub fn sink_core(
                 // 的 resize 暴露区透出异常底色。
                 if sunk_tabs().lock().unwrap().is_empty() {
                     let _: () = objc::msg_send![ns_window, setOpaque: true];
-                    // 恢复不透明后暴露区透出窗口背景色：铺应用底色而非系统
+                    // 恢复不透明后暴露区透出窗口背景色：铺当前主题色而非系统
                     // windowBackgroundColor（深色外观下近黑）。
-                    let (r, g, b) = crate::commands::browser_cmd::app_bg_rgb_now();
-                    let paper = NSColor::colorWithRed_green_blue_alpha_(
-                        nil,
-                        r as f64 / 255.0,
-                        g as f64 / 255.0,
-                        b as f64 / 255.0,
-                        1.0,
-                    );
-                    let _: () =
-                        objc::msg_send![ns_window, setBackgroundColor: paper];
+                    let paper = app_bg_nscolor();
+                    let _: () = objc::msg_send![ns_window, setBackgroundColor: paper];
                     *main_wk_ptr().lock().unwrap() = 0;
                 }
                 #[cfg(debug_assertions)]
@@ -451,9 +435,21 @@ pub fn sink_core(
     }
 }
 
+#[cfg(target_os = "macos")]
+unsafe fn app_bg_nscolor() -> id {
+    use cocoa::appkit::NSColor;
+    let (r, g, b) = crate::commands::browser_cmd::app_bg_rgb_now();
+    NSColor::colorWithRed_green_blue_alpha_(
+        nil,
+        r as f64 / 255.0,
+        g as f64 / 255.0,
+        b as f64 / 255.0,
+        1.0,
+    )
+}
+
 /// 窗口不透明还原（最后一个沉态页签移除时调用；objc 须主线程）。
-/// 背景色一并恢复为标准 windowBackgroundColor——若残留下沉时的 clearColor，
-/// 窗口重变不透明后 resize 暴露区会透出异常底色。
+/// 背景色铺当前主题色——残留下沉时的 clearColor 会在 resize 暴露区透出异常底色。
 #[cfg(target_os = "macos")]
 fn restore_window_opaque(app: &AppHandle<Wry>) -> Result<(), AppError> {
     let main_wk = main_wk_ptr_of(app)?;
@@ -461,14 +457,7 @@ fn restore_window_opaque(app: &AppHandle<Wry>) -> Result<(), AppError> {
         let main_wk = main_wk as id;
         let ns_window: id = objc::msg_send![main_wk, window];
         let _: () = objc::msg_send![ns_window, setOpaque: true];
-        let (r, g, b) = crate::commands::browser_cmd::app_bg_rgb_now();
-        let paper = NSColor::colorWithRed_green_blue_alpha_(
-            nil,
-            r as f64 / 255.0,
-            g as f64 / 255.0,
-            b as f64 / 255.0,
-            1.0,
-        );
+        let paper = app_bg_nscolor();
         let _: () = objc::msg_send![ns_window, setBackgroundColor: paper];
         *main_wk_ptr().lock().unwrap() = 0;
     })
@@ -505,19 +494,17 @@ pub fn sink_teardown(app: &AppHandle<Wry>, tab_id: &str) -> Result<(), AppError>
 pub fn stop_page_media(webview: &Webview<Wry>) -> Result<(), AppError> {
     let (tx, rx) = std::sync::mpsc::channel::<usize>();
     webview
-        .with_webview(move |platform| {
-            unsafe {
-                let wk = platform.inner() as id;
-                let empty: id = objc::msg_send![
-                    objc::class!(NSString),
-                    stringWithUTF8String: c"".as_ptr() as *const std::os::raw::c_char
-                ];
-                let _: () = objc::msg_send![wk, loadHTMLString: empty baseURL: nil];
-                let _: () = objc::msg_send![wk, _close];
-                let _ = tx.send(1);
-                #[cfg(debug_assertions)]
-                eprintln!("[sink] page unload (_close) dispatched");
-            }
+        .with_webview(move |platform| unsafe {
+            let wk = platform.inner() as id;
+            let empty: id = objc::msg_send![
+                objc::class!(NSString),
+                stringWithUTF8String: c"".as_ptr() as *const std::os::raw::c_char
+            ];
+            let _: () = objc::msg_send![wk, loadHTMLString: empty baseURL: nil];
+            let _: () = objc::msg_send![wk, _close];
+            let _ = tx.send(1);
+            #[cfg(debug_assertions)]
+            eprintln!("[sink] page unload (_close) dispatched");
         })
         .map_err(|e| AppError::Validation {
             context: "browser_sink".into(),
@@ -587,6 +574,48 @@ pub fn browser_probe_popups(source: String, active: bool) -> Result<(), AppError
         map.remove(&source);
     }
     #[cfg(debug_assertions)]
-    eprintln!("[sink] popup exempt {:?} -> {} (open: {:?})", source, active, map.keys());
+    eprintln!(
+        "[sink] popup exempt {:?} -> {} (open: {:?})",
+        source,
+        active,
+        map.keys()
+    );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sunk(ids: &[&str]) -> HashMap<String, ()> {
+        ids.iter().map(|id| ((*id).to_string(), ())).collect()
+    }
+
+    fn rects(items: &[(&str, CutoutRect)]) -> HashMap<String, CutoutRect> {
+        items
+            .iter()
+            .map(|(id, rect)| ((*id).to_string(), *rect))
+            .collect()
+    }
+
+    #[test]
+    fn cutout_hits_only_currently_sunk_tabs() {
+        let map = rects(&[
+            ("visible", (100.0, 100.0, 400.0, 300.0)),
+            ("hidden", (0.0, 0.0, 500.0, 500.0)),
+        ]);
+        let active = sunk(&["visible"]);
+        assert!(in_cutout_with((200.0, 200.0), &active, &map));
+        // 隐藏页签旧 cutout 覆盖该点，但不参与挖除。
+        assert!(!in_cutout_with((50.0, 50.0), &active, &map));
+        assert!(!in_cutout_with((600.0, 200.0), &active, &map));
+    }
+
+    #[test]
+    fn cutout_empty_when_no_sunk_tab() {
+        let map = rects(&[("hidden", (0.0, 0.0, 500.0, 500.0))]);
+        assert!(!in_cutout_with((10.0, 10.0), &sunk(&[]), &map));
+        // 已下沉但尚无 bounds：不挖除。
+        assert!(!in_cutout_with((10.0, 10.0), &sunk(&["new"]), &map));
+    }
 }

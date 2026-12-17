@@ -261,6 +261,59 @@ marked.use({
   },
 });
 
+/**
+ * 预览裁剪图片跟随容器宽度重算缩放（#2806）：外盒 max-width 夹窄后高度随
+ * aspect-ratio 等比收缩，内图按当前外盒宽重算 transform scale/translate，
+ * 保证裁剪区域完整可见、不出现右侧/底部被遮挡。
+ */
+export function wirePreviewCropImages(root: ParentNode): () => void {
+  const cleanups: Array<() => void> = [];
+  root
+    .querySelectorAll<HTMLElement>(".preview-img-crop[data-crop]")
+    .forEach((wrap) => {
+      const img = wrap.querySelector<HTMLImageElement>("img");
+      if (!img) return;
+      const crop = (wrap.dataset.crop ?? "").split(",").map(Number);
+      const boxW = Number(wrap.dataset.boxWidth);
+      const boxH = Number(wrap.dataset.boxHeight);
+      if (
+        crop.length !== 4 ||
+        crop.some((value) => !Number.isFinite(value)) ||
+        !(boxW > 0) ||
+        !(boxH > 0)
+      ) {
+        return;
+      }
+      const [l, t, w, h] = crop;
+      if (!(w > 0) || !(h > 0)) return;
+      const sx = boxW / w;
+      const sy = boxH / h;
+      const apply = (): void => {
+        const rect = wrap.getBoundingClientRect();
+        const width = rect.width > 0 ? rect.width : boxW;
+        const k = width / boxW;
+        const scaleX = sx * k;
+        const scaleY = sy * k;
+        img.style.transform = `translate(${-l * scaleX}px,${-t * scaleY}px) scale(${scaleX},${scaleY})`;
+      };
+      const start = (): void => {
+        apply();
+        if (typeof ResizeObserver === "function") {
+          const ro = new ResizeObserver(apply);
+          ro.observe(wrap);
+          cleanups.push(() => ro.disconnect());
+        }
+        window.addEventListener("resize", apply);
+        cleanups.push(() => window.removeEventListener("resize", apply));
+      };
+      if (img.complete && img.naturalWidth > 0) start();
+      else img.addEventListener("load", start, { once: true });
+    });
+  return () => {
+    for (const cleanup of cleanups) cleanup();
+  };
+}
+
 /** 视频块取首帧：hydrate 后挂 loadedmetadata seek，未播放先显示画面不黑屏（#1518）。 */
 export function wireVideoFirstFrames(root: ParentNode): void {
   root.querySelectorAll("video").forEach((node) => {
@@ -874,10 +927,14 @@ function applyImageAttributes(doc: Document): void {
           const sy = boxH / h;
           cropWrap = doc.createElement("span");
           cropWrap.className = "preview-img-crop";
+          cropWrap.dataset.crop = `${l},${t},${w},${h}`;
+          cropWrap.dataset.boxWidth = String(boxW);
+          cropWrap.dataset.boxHeight = String(boxH);
           cropWrap.setAttribute(
             "style",
             "display:block;position:relative;overflow:hidden;" +
-              `width:${boxW}px;max-width:100%;height:${boxH}px;` +
+              `width:${boxW}px;max-width:100%;` +
+              `aspect-ratio:${boxW} / ${boxH};height:auto;` +
               "margin-inline:auto;" +
               "border-radius:var(--media-radius);" +
               "box-shadow:0 1px 3px rgba(31, 26, 20, 0.08);",

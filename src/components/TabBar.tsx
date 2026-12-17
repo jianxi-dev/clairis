@@ -21,6 +21,7 @@ import {
   toggleMediaMuted,
 } from "./Content/mediaMute";
 import { popOverlay, pushOverlay } from "../lib/overlayGate";
+import { setSinkPopupExempt } from "../lib/browserHost";
 import { useAnchoredPosition } from "../ui/primitives/useAnchoredPosition";
 import { noticeDurationMs } from "../hooks/useConfig";
 import { useEditorStore } from "../stores/editorStore";
@@ -431,6 +432,14 @@ export default function TabBar({
     pushOverlay();
     return () => popOverlay();
   }, [menu]);
+
+  // 浏览器页签下沉时主 webview 按挖除区放行指针；页签右键菜单/二级迁移菜单
+  // 展开后会覆盖网页占位区，必须整体停用挖除，否则菜单项点击被吞（#2806）。
+  useEffect(() => {
+    const source = `tab-context-menu-${paneId ?? "main"}`;
+    setSinkPopupExempt(source, Boolean(menu));
+    return () => setSinkPopupExempt(source, false);
+  }, [menu, paneId]);
 
   // 菜单关闭协议（editor-surface-batch17 D1）：外点 / Esc / 失焦 / 滚动四条来源。
   // 内部判定用菜单自身的 data-tab-menu 标记，而不是 .fixed.z-50 类名——

@@ -1,5 +1,6 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useDragResize } from "../../hooks/useDragResize";
+import { setSinkExemptRect, setSinkPopupExempt } from "../../lib/browserHost";
 import { clampRatio, type PaneBranch } from "../../lib/paneTree";
 import {
   paneDegradationOff,
@@ -12,6 +13,9 @@ interface PaneDividerProps {
   containerRef: RefObject<HTMLDivElement | null>;
 }
 
+/** 分隔条 ::before 命中区外扩量（CSS inset -6px，取 8px 覆盖亚像素）。 */
+const HIT_EXEMPT_PAD_PX = 8;
+
 /** 两格之间的可拖拽分隔条（双向拖拽，比例经钳制，双击复位 0.5）。 */
 export default function PaneDivider({
   branch,
@@ -19,10 +23,68 @@ export default function PaneDivider({
 }: PaneDividerProps) {
   const [dragging, setDragging] = useState(false);
   const isRow = branch.dir === "row";
+  const dividerRef = useRef<HTMLDivElement | null>(null);
+  const popupExemptRef = useRef(false);
+  const pushExemptRef = useRef<() => void>(() => {});
+  const exemptSource = `pane-divider-${branch.id}`;
+  const popupSource = `pane-resize-${branch.id}`;
 
   // 卸载兜底：拖拽中途格被删（如拖动时另一侧关格）时标记不能残留，
   // 否则预览会一直停在降级排版（跳过视口外内容）。
   useEffect(() => () => paneDegradationOff(), []);
+
+  // 分隔条 16px 命中区与浏览器占位区重叠：登记区域豁免，否则主 webview
+  // hitTest 挖除会把靠近网页一侧的按下吞掉（#2806）。拖动期由 popup 豁免
+  // 整体兜底，比例变化后这里重测最终 rect。
+  useEffect(() => {
+    const el = dividerRef.current;
+    if (!el) return;
+    const push = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return;
+      setSinkExemptRect(
+        exemptSource,
+        true,
+        new DOMRect(
+          r.left - HIT_EXEMPT_PAD_PX,
+          r.top - HIT_EXEMPT_PAD_PX,
+          r.width + HIT_EXEMPT_PAD_PX * 2,
+          r.height + HIT_EXEMPT_PAD_PX * 2,
+        ),
+      );
+    };
+    pushExemptRef.current = push;
+    push();
+    const ro =
+      typeof ResizeObserver === "function" ? new ResizeObserver(push) : null;
+    ro?.observe(el);
+    if (containerRef.current) ro?.observe(containerRef.current);
+    window.addEventListener("resize", push);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", push);
+      setSinkExemptRect(exemptSource, false);
+    };
+  }, [exemptSource, containerRef]);
+
+  // 拖动中不更新（popup 豁免已覆盖整窗）；松手/键盘调宽后补测最终 rect。
+  useEffect(() => {
+    if (!dragging) pushExemptRef.current();
+  }, [branch.ratio, dragging]);
+
+  const beginPopupExempt = () => {
+    if (popupExemptRef.current) return;
+    popupExemptRef.current = true;
+    setSinkPopupExempt(popupSource, true);
+  };
+
+  const endPopupExempt = () => {
+    if (!popupExemptRef.current) return;
+    popupExemptRef.current = false;
+    setSinkPopupExempt(popupSource, false);
+  };
+
+  useEffect(() => () => setSinkPopupExempt(popupSource, false), [popupSource]);
 
   const sizeOf = (): number => {
     const container = containerRef.current;
@@ -48,6 +110,7 @@ export default function PaneDivider({
     },
     onEnd: () => {
       setDragging(false);
+      endPopupExempt();
       paneDegradationOff();
     },
   });
@@ -60,6 +123,7 @@ export default function PaneDivider({
 
   return (
     <div
+      ref={dividerRef}
       data-testid="pane-divider"
       data-pane-divider={branch.id}
       role="separator"
@@ -71,6 +135,9 @@ export default function PaneDivider({
         e.preventDefault();
         setDragging(true);
         paneDegradationOn();
+        // 拖动期间 cutout 经 IPC 异步更新滞后；临时停用 hitTest 挖除，避免
+        // 指针越过旧挖除区后主 webview 丢 move/up 导致拖动卡死（#2806）。
+        beginPopupExempt();
         drag.startDrag(
           isRow ? "col-resize" : "row-resize",
           e.currentTarget,
@@ -79,10 +146,12 @@ export default function PaneDivider({
       }}
       onLostPointerCapture={() => {
         setDragging(false);
+        endPopupExempt();
         paneDegradationOff();
       }}
       onPointerCancel={() => {
         setDragging(false);
+        endPopupExempt();
         paneDegradationOff();
       }}
       onDoubleClick={() => useStore.getState().setPaneRatio(branch.id, 0.5)}

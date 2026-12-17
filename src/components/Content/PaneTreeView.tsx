@@ -36,6 +36,7 @@ import { useAiEntryStore } from "../../hooks/useAiEntry";
 import { log } from "../../utils/log";
 import { fullscreenProbe } from "../../utils/fullscreenProbe";
 import { popOverlay, pushOverlay } from "../../lib/overlayGate";
+import { setSinkPopupExempt } from "../../lib/browserHost";
 import type { EditorMode, Tab } from "../../types";
 import TabBar from "../TabBar";
 import ErrorBoundary from "../ErrorBoundary";
@@ -57,11 +58,20 @@ const ROOT_BAND_PX = 48;
  * 「macOS 红黄绿灯簇宽度 → 页签条避让保留区」。
  */
 const WINDOW_CONTROLS_RESERVE_PX = 78;
+/** 全局右侧栏切换图标宽度避让（p-0.5×2 + 图标 18 + padding-right 2）。 */
+const PANE_TOGGLES_RESERVE_PX = 28;
 
 /** 窗口按钮位于窗口左上角，仅最左上那一格的页签条需要避让。 */
 function topLeftLeafId(node: PaneLayout): string {
   let current = node;
   while (!isLeaf(current)) current = current.children[0];
+  return current.id;
+}
+
+/** 全局右侧栏切换图标贴在右上角，仅最右上那一格的格头按钮需避让。 */
+function topRightLeafId(node: PaneLayout): string {
+  let current = node;
+  while (!isLeaf(current)) current = current.children[1];
   return current.id;
 }
 
@@ -143,6 +153,8 @@ interface PaneNodeProps {
   focusedPaneId: string;
   /** 窗口左上角那一格的 leaf id；只有它需要为原生窗口按钮避让。 */
   topLeftId: string;
+  /** 窗口右上角那一格的 leaf id；只有它需要为全局右侧栏切换图标避让。 */
+  topRightId: string;
 }
 
 function PaneNode({
@@ -152,6 +164,7 @@ function PaneNode({
   rootIsLeaf,
   focusedPaneId,
   topLeftId,
+  topRightId,
 }: PaneNodeProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const readingMode = useStore((s) => s.readingMode);
@@ -223,6 +236,7 @@ function PaneNode({
               showClosePane={!rootIsLeaf}
               paneFocused={focusedPaneId === node.id}
               topLeft={node.id === topLeftId}
+              topRight={node.id === topRightId}
               containerRef={containerRef}
             />
           )}
@@ -290,6 +304,7 @@ function PaneNode({
         rootIsLeaf={rootIsLeaf}
         focusedPaneId={focusedPaneId}
         topLeftId={topLeftId}
+        topRightId={topRightId}
       />
       {fullscreenId === null && (
         <PaneDivider branch={node} containerRef={containerRef} />
@@ -302,6 +317,7 @@ function PaneNode({
         rootIsLeaf={rootIsLeaf}
         focusedPaneId={focusedPaneId}
         topLeftId={topLeftId}
+        topRightId={topRightId}
       />
     </div>
   );
@@ -325,9 +341,7 @@ function PaneToggleRight() {
       aria-pressed={aiActive}
       aria-label={aiActive ? "关闭右侧 Agent 边栏" : "打开右侧 Agent 边栏"}
       title={
-        aiActive
-          ? "关闭右侧 Agent 边栏（⌘⇧A）"
-          : "打开右侧 Agent 边栏（⌘⇧A）"
+        aiActive ? "关闭右侧 Agent 边栏（⌘⇧A）" : "打开右侧 Agent 边栏（⌘⇧A）"
       }
       onClick={() => useAiEntryStore.getState().toggleForm()}
       className="pane-toggle pane-toggle-right p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] data-[active=true]:text-[var(--app-accent)] data-[active=true]:hover:text-[var(--app-accent)]"
@@ -347,6 +361,7 @@ function PaneHeader({
   showClosePane,
   paneFocused,
   topLeft,
+  topRight,
   containerRef,
 }: {
   leafId: string;
@@ -357,6 +372,7 @@ function PaneHeader({
   paneFocused: boolean;
   showClosePane: boolean;
   topLeft: boolean;
+  topRight: boolean;
   containerRef: RefObject<HTMLDivElement | null>;
 }) {
   const allTabs = useStore((s) => s.tabs);
@@ -415,6 +431,14 @@ function PaneHeader({
     pushOverlay();
     return () => popOverlay();
   }, [menuOpen]);
+
+  // 格头 ⋯ 菜单落在浏览器占位区内；下沉挖除会把菜单项点击透传给子 webview，
+  // 打开期间整体豁免（#2806）。
+  useEffect(() => {
+    const source = `pane-menu-${leafId}`;
+    setSinkPopupExempt(source, menuOpen);
+    return () => setSinkPopupExempt(source, false);
+  }, [leafId, menuOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -765,6 +789,14 @@ function PaneHeader({
               <Icon name="close" size={18} />
             </button>
           )}
+          {topRight && (
+            <span
+              data-testid="pane-toggles-reserve"
+              aria-hidden="true"
+              className="shrink-0"
+              style={{ width: PANE_TOGGLES_RESERVE_PX }}
+            />
+          )}
         </div>
       </div>
       {notice && (
@@ -919,6 +951,7 @@ export default function PaneTreeView() {
   }, [fullscreenPaneId]);
   const { startPaneDrag, overlay } = usePaneDragController();
   const topLeftId = fullscreenPaneId ?? topLeftLeafId(paneRoot);
+  const topRightId = fullscreenPaneId ?? topRightLeafId(paneRoot);
 
   // 窗口 resize / 进出全屏（#2069 真机反馈）：整棵分栏树随窗口变宽高，
   // 每格预览同样面临逐帧全量重排。复用拖动期同一降级标记，resize 停止
@@ -948,6 +981,7 @@ export default function PaneTreeView() {
           rootIsLeaf={rootIsLeaf}
           focusedPaneId={focusedPaneId}
           topLeftId={topLeftId}
+          topRightId={topRightId}
         />
         <div className="pane-toggles" data-testid="pane-toggles">
           <PaneToggleRight />

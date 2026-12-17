@@ -413,7 +413,7 @@ test("捏合：旋转状态下提交用 rotatedSize 交换宽高", async ({ page
   expect(Math.abs(after.height - before.width * 2)).toBeLessThanOrEqual(1);
 });
 
-test("独立图片页签与预览态双击无浮层；编辑态双击打开上版放大层", async ({
+test("独立图片页签双击无浮层；编辑态与预览态双击打开放大查看层", async ({
   page,
 }) => {
   await openStandaloneImage(page);
@@ -460,6 +460,9 @@ test("独立图片页签与预览态双击无浮层；编辑态双击打开上�
     state: "visible",
   });
   await page.locator(".preview-content figure img").first().dblclick();
+  await expect(page.getByTestId("img-maximize")).toHaveCount(1);
+  await expect(page.locator(".cm-image-maximize")).toHaveCount(1);
+  await page.keyboard.press("Escape");
   await expect(page.getByTestId("img-maximize")).toHaveCount(0);
   await expect(page.locator(".cm-image-maximize")).toHaveCount(0);
 });
