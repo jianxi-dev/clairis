@@ -8,10 +8,10 @@ source_of_truth: supporting
 
 # 格式查看器第三方渲染依赖审计（change: viewer-document-foundations / task 5.2）
 
-- 状态：完成（2026-12-17，worktree `feat/dep-audit`）
-- 范围：当前六格式只读 view（docx / xlsx / pptx / xmind / excalidraw / drawio）实际使用的渲染与解析依赖，以及 Rust OOXML / zip 解析 crate
-- 方法：从 `package.json` + `package-lock.json`（lockfileVersion 3）与 `src-tauri/Cargo.toml` + `Cargo.lock` 读取**已解析**版本与完整性校验和；license 取各包自身声明（npm `license` 字段 / crate `Cargo.toml` `license`）；sha256 一律引用锁文件值，未自行重算
-- 审计对象版本基线：本 worktree `feat/dep-audit`（父提交 `9a07e7e1`）
+- 状态：完成（2026-12-17，worktree `feat/dep-audit`；2026-12-17 增补 §2.5：`docx-preview` 与 drawio `viewer.min.js` 审计，worktree `feat/fidelity-a-1-1-dep-audit`）
+- 范围：当前六格式只读 view（docx / xlsx / pptx / xmind / excalidraw / drawio）实际使用的渲染与解析依赖，以及 Rust OOXML / zip 解析 crate；§2.5 增补 `format-fidelity-a` 拟引入的两个渲染库（`docx-preview`、drawio `viewer.min.js`）
+- 方法：从 `package.json` + `package-lock.json`（lockfileVersion 3）与 `src-tauri/Cargo.toml` + `Cargo.lock` 读取**已解析**版本与完整性校验和；license 取各包自身声明（npm `license` 字段 / crate `Cargo.toml` `license`）；sha256 一律引用锁文件值，未自行重算。§2.5 的两个拟引入依赖尚未进 lockfile，故取 npm registry `dist.integrity`（docx-preview / jszip）与实际文件 sha256（drawio viewer.min.js），并下载 tarball 独立复算
+- 审计对象版本基线：§2.1–2.4 基线为本 worktree `feat/dep-audit`（父提交 `9a07e7e1`）；§2.5 基线为 `feat/fidelity-a-1-1-dep-audit`（基于 `origin/main` `48988a18`）
 
 ## 一、结论摘要
 
@@ -22,6 +22,7 @@ source_of_truth: supporting
 - **离线渲染达标**：六 view 的渲染路径不发起任何网络请求，也不引用远程字体 / 图片 / 样式。字体走系统字体栈（`--type-font-sans` 定义于 `src/styles/editor.css`），excalidraw / drawio 输出为内联 SVG，无 `<img src="http…">`、无 `@font-face` 远程源。
 - **零执行达标**：docx / xlsx / pptx / xmind 只从 zip 按名读取 OOXML 条目文本，不加载 `word/media/*`、`xl/media/*`、`ppt/media/*`，不执行宏 / 脚本（`word/vbaProject.bin`、`xl/vbaProject.bin`、`ppt/vbaProject.bin` 命中即拒绝；excalidraw / drawio 直接读文本（JSON / XML），无包内媒体条目。
 - **无远程字体**：`katex` 的 CSS 与字体未进入六 view 的渲染路径（`katex` 仅由 Markdown 预览消费，见 §三 说明）。
+- **新增渲染库已审计通过**：`format-fidelity-a` 拟引入的 `docx-preview` 0.4.1（Apache-2.0）与 drawio `viewer.min.js` v32.8.8（Apache-2.0）已按 §3.3 四道判定门审计**通过**，详见 §2.5；2.3 / 4.2 渲染票须在实装版本与审计行一致、且 4.2 落实 §2.5 前提 3（sandbox iframe CSP + 本地路径覆盖 + 内容净化）的前提下方可合并。
 
 ## 二、当前依赖清单
 
@@ -44,6 +45,9 @@ source_of_truth: supporting
 | 8 | `tauri-plugin-dialog` | 2.7.1 | Apache-2.0 OR MIT | `65981abb771e74e571a38196c3baa11c459379164791eba0e67abc1a5fac9884` | 无（原生打开 / 保存对话框；六 view 只读，仅测试环境使用） |
 | 9 | `tokio`（传递） | 1.52.3 | MIT | `8fc7f01b389ac15039e4dc9531aa973a135d7a4135281b12d7c1bc79fd57fffe` | 无（`spawn_blocking` 运行时；`full` feature） |
 | 10 | `tempfile`（传递） | 3.27.0 | MIT OR Apache-2.0 | `32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd` | 无（测试夹具写临时 zip） |
+| 11 | `docx-preview` | 0.4.1 | Apache-2.0 | `sha512-Dv4g+LeE0swHpPvNC0lAT0YsR5Zq5pAxw7d3vHQ8EChBLgIrqqe9VPL5nVt2HBJap8bEZbXUI0TJob7kBeNU9w==` | 无远程资源（图片 / 字体 / 编号项目符号均经 `URL.createObjectURL` 转本地 blob URL；dist 内 `fetch(` / `XMLHttpRequest` / `new Image` / `createElement("link")` 0 命中）；运行期读取包内条目 `word/media/*`、`word/fonts/*`、`word/numbering.xml`（本地 zip，非网络） |
+| 12 | `jszip`（`docx-preview` 传递依赖） | 3.10.2 | `(MIT OR GPL-3.0-or-later)` | `sha512-3l+rb15IOWtUhU0H5MFqES/T6Kh7abYwjosBey/vD6hDt8zoEffkSC5Ws5SGtgVw3gBx2NEbhTeSW1+kWkpyTQ==` | 无（纯本地 zip 解析；GPL 路径按 §16.3 不复制，仅取 MIT 分支） |
+| 13 | drawio `viewer.min.js` | v32.8.8 | Apache-2.0 | `d3d91149a1da902846e294f1ef69fa3f488c39913c06a4858a3152d3c4046c05` | 单文件自包含（3,864,533 字节）；默认启动不自动请求（`window.mxLoadResources` / `window.mxLoadStylesheets` 默认 `!1`；`GraphViewer.initCss` 仅注入内联 CSS；`mxResources.get` 943 处经 wrapper 缺资源回落 key）；含内容 / 配置触发的条件型远程路径：未知 `style` 拉 `STYLE_PATH/<style>.xml`（默认基址 `https://viewer.diagrams.net`）、`extFonts` 可注入远程字体、图表内远程图片、`GraphViewer.getUrl` 仅在配置 `url` 时发 GET、`de`/`se` 语言拉 `RESOURCE_BASE/<lang>.txt`——4.2 须 sandbox iframe CSP 禁远程请求 + 本地路径覆盖 + 净化 `extFonts` / 远程图片（见 §2.5 前提 3） |
 
 ### 2.3 明确**不**计入本审计的依赖（避免误判）
 
@@ -70,6 +74,35 @@ source_of_truth: supporting
 | 是否加载包内媒体 | 否（设计如此，但属运行时读取） | `docx_viewer.rs` 只读 `word/document.xml`；`xlsx_viewer.rs` 只读 workbook / rels / sharedStrings / worksheets；`pptx_viewer.rs` 只读 presentation / rels / slides；`xmind_viewer.rs` 只读 `content.json` / `content.xml`；excalidraw / drawio 不读包内条目（JSON / XML 文本解析，非 zip） |
 | 是否执行宏 / 脚本 | 否 | 三个 OOXML 查看器均含 `VBA_PROJECT_ENTRY` 检测并拒绝（`docx_viewer.rs:21`、`xlsx_viewer.rs:31`、`pptx_viewer.rs:32`） |
 | 解压落地到磁盘 | 否 | docx / xlsx / pptx / xmind 的 `extract_*` 按 zip 条目名读取到内存，不整包解压；excalidraw / drawio 直接读文本（JSON / XML），无解压步骤 |
+
+### 2.5 新增渲染依赖审计结论（format-fidelity-a / 1.1）
+
+**结论：通过**（`docx-preview` 0.4.1 + drawio `viewer.min.js` v32.8.8 两项均满足 §3.3 四道判定门；drawio 的离线判定依赖 4.2 的 sandbox iframe CSP 与本地路径覆盖，见前提 3）。
+
+| 依赖 | license 门 | version 门 | sha256 门 | runtime resources 门 |
+|---|---|---|---|---|
+| `docx-preview` 0.4.1 | 通过：Apache-2.0（OSI 认可，与本项目兼容） | 通过：`0.4.1` 为当前 latest（`0.x` 属上游既定主版本线，非未定型预发；`dist-tags.latest=0.4.1`，无更高稳定版） | 通过：npm registry `dist.integrity` 存在（`sha512-Dv4g+…NU9w==`），已下载 tarball 独立复算 sha512 base64 一致 | 通过：全部 dist（js/mjs/min）内 `fetch(` / `XMLHttpRequest` / `new Image` / `createElement("link")` 0 命中；图片 / 字体 / 编号项目符号经 `URL.createObjectURL`（`blobToURL`）转本地 blob；仅读本地 zip 包内条目（`loadAltChunk` 也只取包内 part，不发外部请求） |
+| `jszip` 3.10.2（传递） | 通过（附条件）：`(MIT OR GPL-3.0-or-later)`，取 **MIT 分支**；GPL 路径按 §16.3 不复制、不链接 | 通过：`docx-preview` 声明 `jszip >=3.0.0`，解析为 `3.10.2`（latest） | 通过：npm registry `dist.integrity` 存在（`sha512-3l+rb15…pyTQ==`），已下载 tarball 独立复算一致 | 通过：纯本地 zip 解析（`lib/` 内 `fetch(` / `XMLHttpRequest` 0 命中），无网络 / 无远程资源 |
+| drawio `viewer.min.js` v32.8.8 | 通过：Apache-2.0（`jgraph/drawio` 仓库 `LICENSE` 为 Apache-2.0 原文） | 通过：`v32.8.8` 为最新稳定 release（非 prerelease / draft，2026-12-14 发布） | 通过：实际文件 sha256 已算（`d3d91149…46c05`，3,864,533 字节），文件内 `mxClient.VERSION:"32.8.8"` 与 tag 一致 | 通过（附强制约束）：单文件自包含、默认启动不自动请求（`mxLoadResources` / `mxLoadStylesheets` 默认 `!1`，`GraphViewer.initCss` 仅注入内联 CSS）；但文件内含条件型远程路径（未知 `style` → `STYLE_PATH/*.xml`、`extFonts` → 远程字体 `<link>`/`@font-face`、图表内远程图片、`url` 配置 → `GraphViewer.getUrl` GET、`de`/`se` 语言 → `RESOURCE_BASE/*.txt`），**须**由 4.2 的 sandbox iframe CSP（`connect-src 'none'`；`img-src`/`font-src`/`style-src` 仅 `self`/`data:`/`blob:`）+ 本地路径覆盖 + 内容净化阻断，见前提 3 |
+
+**合规补充（§16.3 扩展范围：NOTICE / 字体 / Unicode / 商标）**：
+
+- `docx-preview`：tarball 仅含 `LICENSE` + `dist/` + `README.md` + `package.json`，无 `NOTICE`、无内嵌字体 / Unicode 数据文件、无商标声明；字体来自文档内嵌字体（本地 blob）或系统字体栈。
+- `jszip`：`LICENSE.markdown` 明文 dual license（MIT 或 GPLv3），无 `NOTICE`、无字体 / Unicode 数据；仅取 MIT 分支。
+- drawio `viewer.min.js`：仓库根无 `NOTICE`（404）；bundle 无可执行固定远程字体 / 内嵌字体二进制度；含 drawio / diagrams.net 文档帮助链接字符串（静态文本，不自动加载）与品牌字样——4.2 容器仅以文件格式名展示，不将上游商标用作产品标识。
+
+**前提说明（合并前置）**：
+
+1. **版本一致**：2.3（DOCX 视觉层）实装 `docx-preview` 版本须为 `0.4.1`；4.2（DRAWIO viewer）实装 `viewer.min.js` 须为 `v32.8.8`（sha256 `d3d91149…46c05` / 3,864,533 字节）。任一版本漂移须**重审**。
+2. **传递依赖锁定**：`docx-preview` 的 `jszip` 须在 lockfile 锁定为 `3.10.2`（或至少 `>=3.0.0` 的已解析版本），并保留 `(MIT OR GPL-3.0-or-later)` 的 MIT 分支声明。
+3. **离线配置与沙箱（drawio）**：4.2 本地打包 `viewer.min.js` 时：(a) 不得开启 `mxLoadResources` / `mxLoadStylesheets`，不得配置 `url`（否则 `GraphViewer.getUrl` 发 GET）；(b) 脚本无 `#base` 时默认基址为 `https://viewer.diagrams.net`，须覆盖 `window.STYLE_PATH` / `window.RESOURCE_BASE` / `window.DRAWIO_BASE_URL` 等为本地路径，并设 `window.mxLanguage="en"`（`de`/`se` 才触发 `loadLanguageResources`）；(c) sandbox iframe 下发 per-response CSP：`connect-src 'none'`、`img-src`/`font-src`/`style-src` 仅 `self`/`data:`/`blob:`，阻断任何残余远程请求；(d) 净化 / 抑制图表 `mxGraphModel@style` 未知值、`extFonts` 与远程图片 URL。
+4. **GPL 不复制**：`jszip` 的 GPL-3.0-or-later 路径不复制、不链接（§16.3）。
+
+**来源（可追溯）**：
+
+- `docx-preview`：npm registry `https://registry.npmjs.org/docx-preview`（`version` / `license` / `dist.integrity` / `dependencies`）；tarball `https://registry.npmjs.org/docx-preview/-/docx-preview-0.4.1.tgz`（sha512 复算一致）；仓库 `https://github.com/VolodymyrBaydalka/docxjs`（`LICENSE` 为 Apache-2.0 原文）。
+- `jszip`：npm registry `https://registry.npmjs.org/jszip`（`3.10.2`，`(MIT OR GPL-3.0-or-later)`）；tarball `https://registry.npmjs.org/jszip/-/jszip-3.10.2.tgz`（sha512 复算一致）；仓库 `https://github.com/Stuk/jszip`（`LICENSE.markdown` 载明 dual license：MIT 或 GPLv3）。
+- drawio `viewer.min.js`：GitHub release `https://github.com/jgraph/drawio/releases/tag/v32.8.8`（tag `v32.8.8`，annotated tag 指向 commit `2b09b3e228467cb4b74c2318ad364d5542ec76fb`）；文件路径 `src/main/webapp/js/viewer.min.js`（git blob `79b2cd9488e480a61069b8656b18a47518e9b930`，sha256 `d3d91149a1da902846e294f1ef69fa3f488c39913c06a4858a3152d3c4046c05`）；`LICENSE` 取 `https://github.com/jgraph/drawio/blob/v32.8.8/LICENSE`（Apache-2.0）；仓库根无 `NOTICE` 文件（`https://github.com/jgraph/drawio/blob/v32.8.8/NOTICE` 返回 404）。
 
 ## 三、后续依赖审计规（本 change 立，长期有效）
 
