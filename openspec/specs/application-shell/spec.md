@@ -10,9 +10,7 @@ application-shell 域定义标月桌面端的整体界面布局决策与空状�
 - B-2 / B-4 / B-5 批准设计：`docs/design/approved/empty-state/spec.md`（空状态分块、示例文件释放与标记机制）；示例文件内容见 `src-tauri/samples/`
 - 需求基线：`docs/CORE-REQUIREMENTS-clairis.md` §四 UI 架构 4.1（空状态与导航入口、内置示例文件）、4.5（文档模式分栏规则）；`docs/MVP-需求跟踪表.md` 模块 G / B（均标 ✅）
 - 启动面板/欢迎页（B-1）与统一文件面板（B-3）归属 navigation 域
-
 ## Requirements
-
 ### Requirement: G-1 移除左侧栏逻辑
 
 应用外壳 SHALL 移除左侧栏：Toolbar 中的左栏按钮 SHALL 被移除，用于切换左侧栏的旧 `Cmd+\` 快捷键 SHALL 被移除，布局参数 `leftSidebar` SHALL 传 null。导航职责由统一文件面板（Cmd+P，见 navigation 域 B-3）承担。
@@ -720,6 +718,15 @@ application-shell 域定义标月桌面端的整体界面布局决策与空状�
 - **THEN** chrome 显隐 SHALL 遵循沉浸规则，`paneMode` SHALL NOT 覆盖
 - **AND WHEN** 用户切换 `paneMode` 三档
 - **THEN** EditorView SHALL NOT 被重建，编辑态与选区 SHALL 保留
+
+### Requirement: 标题栏面板切换图标
+
+应用 SHALL 在 macOS 原生红绿灯右侧的窗口控件避让区内提供「左边栏」切换图标，并在窗格最右侧提供全局唯一「右边栏」切换图标；两图标 SHALL 在所有场景可见、位置稳定，SHALL NOT 压住红绿灯或页签。
+
+#### Scenario: 图标不与红绿灯重叠
+
+- **WHEN** 窗口以 Overlay 标题栏渲染且阅读空间栏为隐藏态
+- **THEN** 「左边栏」图标 SHALL 位于红绿灯右侧避让区内、「右边栏」图标 SHALL 位于窗格最右，二者均 SHALL NOT 与红绿灯或页签重叠
 
 ## 待裁定与跨域冲突记录（非规范性）
 

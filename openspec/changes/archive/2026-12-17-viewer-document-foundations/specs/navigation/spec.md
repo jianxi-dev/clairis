@@ -4,15 +4,15 @@
 
 工作区左侧 SHALL 提供阅读空间竖排栏，两态：**显示**（280px flex 常驻，正文 min-width:0）与**隐藏**（不占宽度，正文满宽）。SHALL NOT 存在「鼠标滑入左缘自动显示」与 12px 边缘条（hover 唤出已废弃）。头部 SHALL 为标题/模式签 + 滑杆下拉（布局/密度/快照/设为默认）+ 收起。布局 SHALL 两式（堆叠：段叠放+粘性段头；标签：分段页签+单列表）；段 SHALL 为 现在/收藏/最近/分类，分类 SHALL 为过滤 chips（全部 + N 类带计数，含 docx/xlsx/pptx），SHALL NOT 使用瀑布式分类行。顶部 SHALL 粘性搜索（即时过滤 + 命中高亮 + × 清除 + Esc 先清后收），与网格搜索完全独立。
 
-#### Scenario: 两态切换
+#### Scenario: 三态切换
 
 - **WHEN** 栏处于显示态时用户点击标题栏「左边栏」图标或按 `⌘\`
 - **THEN** 栏 SHALL 收起为隐藏态、正文占满宽度；再次点击 / 按键 SHALL 恢复显示态且宽度为上次记忆值（默认 280px）
 
-#### Scenario: 无 hover 唤出与边缘条
+#### Scenario: 折叠边无色
 
-- **WHEN** 栏处于隐藏态，用户把指针移到窗口左缘
-- **THEN** 栏 SHALL NOT 自动展开，SHALL NOT 渲染 12px 边缘条
+- **WHEN** 栏处于隐藏态（原「折叠」态）
+- **THEN** 栏 SHALL NOT 渲染任何可见边缘条（计算 DOM 中 `rail-edge` 计数为 0），SHALL NOT 自动展开
 
 #### Scenario: 默认宽度
 
@@ -24,7 +24,7 @@
 - **WHEN** 查看分段与段头文案
 - **THEN** 采集段 SHALL 命名为「收藏」，SHALL NOT 出现「置顶」字样
 
-#### Scenario: 分类过滤含 Office
+#### Scenario: 分类过滤
 
 - **WHEN** 用户点击「分类」段中的 xlsx chip
 - **THEN** 列表 SHALL 只显示 xlsx 类型条目且 chip 显示计数
