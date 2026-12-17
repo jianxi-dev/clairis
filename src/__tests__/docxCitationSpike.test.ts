@@ -6,7 +6,8 @@
  * `data-biaoyue-anchor="<blockKey>"` → 统计三类形态（表格 / 列表 / 合并单元格）命中。
  *
  * 数据侧真实：结构 JSON 由 `cargo test spike_export_structure_json` 用
- * `read_docx_structure`（与 Tauri 命令同一函数）导出，见 .artifacts/2791/docx-structure.json。
+ * `read_docx_structure`（与 Tauri 命令同一函数）导出，已随夹具提交为
+ * `e2e/fixtures/viewers/sample-fidelity.docx.structure.json`（CI 无 `.artifacts/`）。
  * 原始输出（红→绿）由本文件写入 .artifacts/2791/。
  */
 import { describe, it, expect, beforeAll } from "vitest";
@@ -23,7 +24,7 @@ const fixturePath = path.join(
 );
 const structurePath = path.join(
   repoRoot,
-  ".artifacts/2791/docx-structure.json",
+  "e2e/fixtures/viewers/sample-fidelity.docx.structure.json",
 );
 const outDir = path.join(repoRoot, ".artifacts/2791");
 
@@ -87,7 +88,7 @@ describe("DOCX citation spike: DOM ↔ Rust blockKey 对齐", () => {
     lines.push(`[spike] fixture bytes = ${fs.statSync(fixturePath).size}`);
     units = JSON.parse(fs.readFileSync(structurePath, "utf8")) as RustUnit[];
     lines.push(
-      `[spike] rust units = ${units.length}（来自 .artifacts/2791/docx-structure.json）`,
+      `[spike] rust units = ${units.length}（来自 ${path.relative(repoRoot, structurePath)}）`,
     );
 
     const docxPreview = await import("docx-preview");

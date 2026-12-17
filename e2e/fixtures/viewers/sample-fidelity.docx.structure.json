@@ -1,0 +1,378 @@
+[
+  {
+    "kind": "heading",
+    "headingPath": [
+      "Sample Fidelity Document"
+    ],
+    "blockIndex": 0,
+    "contentHash": "abc33fd62f0e0bd0",
+    "blockKey": "heading:Sample Fidelity Document:0:abc33fd62f0e0bd0",
+    "heading": {
+      "level": 1,
+      "runs": [
+        {
+          "text": "Sample Fidelity Document",
+          "bold": true,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "paragraph",
+    "headingPath": [
+      "Sample Fidelity Document"
+    ],
+    "blockIndex": 1,
+    "contentHash": "e1c61e5d7ec9e765",
+    "blockKey": "paragraph:Sample Fidelity Document:1:e1c61e5d7ec9e765",
+    "paragraph": {
+      "align": null,
+      "runs": [
+        {
+          "text": "Synthetic fixture for DOCX fidelity tests. No real user data.",
+          "bold": false,
+          "italic": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "list",
+    "headingPath": [
+      "Sample Fidelity Document"
+    ],
+    "blockIndex": 2,
+    "contentHash": "4ea6a898aa082234",
+    "blockKey": "list:Sample Fidelity Document:2:4ea6a898aa082234",
+    "list": {
+      "ordered": true,
+      "runs": [
+        {
+          "text": "First level item alpha",
+          "bold": false,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "list",
+    "headingPath": [
+      "Sample Fidelity Document"
+    ],
+    "blockIndex": 3,
+    "contentHash": "8ffbbc4186232d3c",
+    "blockKey": "list:Sample Fidelity Document:3:8ffbbc4186232d3c",
+    "list": {
+      "ordered": true,
+      "runs": [
+        {
+          "text": "Second level item alpha",
+          "bold": false,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "list",
+    "headingPath": [
+      "Sample Fidelity Document"
+    ],
+    "blockIndex": 4,
+    "contentHash": "9289d8cab8c389e7",
+    "blockKey": "list:Sample Fidelity Document:4:9289d8cab8c389e7",
+    "list": {
+      "ordered": true,
+      "runs": [
+        {
+          "text": "Second level item beta",
+          "bold": false,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "list",
+    "headingPath": [
+      "Sample Fidelity Document"
+    ],
+    "blockIndex": 5,
+    "contentHash": "77c410e30ed14aa3",
+    "blockKey": "list:Sample Fidelity Document:5:77c410e30ed14aa3",
+    "list": {
+      "ordered": true,
+      "runs": [
+        {
+          "text": "First level item beta",
+          "bold": false,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "heading",
+    "headingPath": [
+      "Sample Fidelity Document",
+      "Table and merges"
+    ],
+    "blockIndex": 6,
+    "contentHash": "42e8a1c923dc7ad9",
+    "blockKey": "heading:Sample Fidelity Document/Table and merges:6:42e8a1c923dc7ad9",
+    "heading": {
+      "level": 2,
+      "runs": [
+        {
+          "text": "Table and merges",
+          "bold": true,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "table",
+    "headingPath": [
+      "Sample Fidelity Document",
+      "Table and merges"
+    ],
+    "blockIndex": 7,
+    "contentHash": "65abd133ba10d5ca",
+    "blockKey": "table:Sample Fidelity Document/Table and merges:7:65abd133ba10d5ca",
+    "table": {
+      "rows": [
+        [
+          {
+            "blocks": [
+              {
+                "paragraph": {
+                  "align": null,
+                  "runs": [
+                    {
+                      "text": "Merged header across three columns",
+                      "bold": true,
+                      "italic": false
+                    }
+                  ]
+                }
+              }
+            ],
+            "colspan": 3,
+            "rowspan": null
+          }
+        ],
+        [
+          {
+            "blocks": [
+              {
+                "paragraph": {
+                  "align": null,
+                  "runs": [
+                    {
+                      "text": "Vertical merged cell",
+                      "bold": false,
+                      "italic": false
+                    }
+                  ]
+                }
+              }
+            ],
+            "colspan": null,
+            "rowspan": 2
+          },
+          {
+            "blocks": [
+              {
+                "paragraph": {
+                  "align": null,
+                  "runs": [
+                    {
+                      "text": "B2",
+                      "bold": false,
+                      "italic": false
+                    }
+                  ]
+                }
+              }
+            ],
+            "colspan": null,
+            "rowspan": null
+          },
+          {
+            "blocks": [
+              {
+                "paragraph": {
+                  "align": null,
+                  "runs": [
+                    {
+                      "text": "C2",
+                      "bold": false,
+                      "italic": false
+                    }
+                  ]
+                }
+              }
+            ],
+            "colspan": null,
+            "rowspan": null
+          }
+        ],
+        [
+          {
+            "blocks": [
+              {
+                "paragraph": {
+                  "align": null,
+                  "runs": [
+                    {
+                      "text": "B3",
+                      "bold": false,
+                      "italic": false
+                    }
+                  ]
+                }
+              }
+            ],
+            "colspan": null,
+            "rowspan": null
+          },
+          {
+            "blocks": [
+              {
+                "paragraph": {
+                  "align": null,
+                  "runs": [
+                    {
+                      "text": "C3",
+                      "bold": false,
+                      "italic": false
+                    }
+                  ]
+                }
+              }
+            ],
+            "colspan": null,
+            "rowspan": null
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "kind": "heading",
+    "headingPath": [
+      "Sample Fidelity Document",
+      "Embedded image"
+    ],
+    "blockIndex": 8,
+    "contentHash": "df97d4e8f481c322",
+    "blockKey": "heading:Sample Fidelity Document/Embedded image:8:df97d4e8f481c322",
+    "heading": {
+      "level": 2,
+      "runs": [
+        {
+          "text": "Embedded image",
+          "bold": true,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "paragraph",
+    "headingPath": [
+      "Sample Fidelity Document",
+      "Embedded image"
+    ],
+    "blockIndex": 9,
+    "contentHash": "bd12efe07f320b12",
+    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:9:bd12efe07f320b12",
+    "paragraph": {
+      "align": null,
+      "runs": []
+    }
+  },
+  {
+    "kind": "paragraph",
+    "headingPath": [
+      "Sample Fidelity Document",
+      "Embedded image"
+    ],
+    "blockIndex": 10,
+    "contentHash": "4f303961184d2a37",
+    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:10:4f303961184d2a37",
+    "paragraph": {
+      "align": null,
+      "runs": [
+        {
+          "text": "Size twelve body text",
+          "bold": false,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "paragraph",
+    "headingPath": [
+      "Sample Fidelity Document",
+      "Embedded image"
+    ],
+    "blockIndex": 11,
+    "contentHash": "01876e21797ae227",
+    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:11:01876e21797ae227",
+    "paragraph": {
+      "align": null,
+      "runs": [
+        {
+          "text": "Size eighteen body text",
+          "bold": false,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "paragraph",
+    "headingPath": [
+      "Sample Fidelity Document",
+      "Embedded image"
+    ],
+    "blockIndex": 12,
+    "contentHash": "27b2d36c1a868862",
+    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:12:27b2d36c1a868862",
+    "paragraph": {
+      "align": null,
+      "runs": [
+        {
+          "text": "Tight spacing paragraph",
+          "bold": false,
+          "italic": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "paragraph",
+    "headingPath": [
+      "Sample Fidelity Document",
+      "Embedded image"
+    ],
+    "blockIndex": 13,
+    "contentHash": "87170a8c7de42831",
+    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:13:87170a8c7de42831",
+    "paragraph": {
+      "align": null,
+      "runs": [
+        {
+          "text": "Loose spacing paragraph",
+          "bold": false,
+          "italic": false
+        }
+      ]
+    }
+  }
+]

@@ -28,8 +28,10 @@
 ## 复跑
 
 ```bash
-cargo test --manifest-path src-tauri/Cargo.toml spike_export_structure_json -- --nocapture  # 导出结构 JSON
-npx vitest run src/__tests__/docxCitationSpike.test.ts                                       # 红→绿探针
+# 重新导出 Rust 结构 JSON（写到 .artifacts/2791/docx-structure.json；已提交的快照位于
+# e2e/fixtures/viewers/sample-fidelity.docx.structure.json，探针读的是这份已跟踪快照）
+cargo test --manifest-path src-tauri/Cargo.toml spike_export_structure_json -- --nocapture
+npx vitest run src/__tests__/docxCitationSpike.test.ts
 ```
 
 原始输出：`.artifacts/2791/`（`docx-structure.json` / `dom-align-result.txt` / `heading-path-check.txt` / `spike-run-red.txt` / `spike-run-green.txt`）。
