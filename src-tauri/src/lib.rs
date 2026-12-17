@@ -640,6 +640,7 @@ pub fn run() {
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,
             drawio_viewer::read_drawio_document,
+            drawio_viewer::read_drawio_pages,
             festival::festival_riddle_next,
             festival::festival_riddle_judge,
             commands::lamp_cmd::lamp_growth,

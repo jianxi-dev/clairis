@@ -71,10 +71,33 @@ pub struct DrawioEdge {
 }
 
 /// 解析告警：未知 / 畸形单元格被跳过时聚合记录（不 panic、不整份失败）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DrawioParseWarning {
     pub kind: String,
     pub detail: String,
+}
+
+/// 多页 drawio 的页清单：每页 id + 名 + 受控图节点（vertex / edge 闭集）。
+///
+/// `decode_failed` 标记该页是否解码失败（压缩数据损坏 / 空页等）：页条目保留
+/// 在清单里（丢页数 = 0），此时 cell 结构为空，详情见聚合告警。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawioPage {
+    pub page_id: String,
+    pub name: String,
+    pub nodes: Vec<DrawioNode>,
+    pub edges: Vec<DrawioEdge>,
+    pub decode_failed: bool,
+}
+
+/// 多页解码结果：页清单 + 聚合告警（未知单元格 / 解码失败页）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawioPages {
+    pub pages: Vec<DrawioPage>,
+    pub warnings: Vec<DrawioParseWarning>,
 }
 
 #[derive(Debug, Default)]
@@ -185,64 +208,16 @@ pub fn detect_drawio(path: &Path) -> Result<(), AppError> {
 /// `mxGeometry` 子元素 / `vertex="1"` → vertex。未知 / 畸形单元格跳过并聚合
 /// 告警，不 panic、不整份失败；病态 XML → 可读错误。
 pub fn parse_drawio_xml(xml: &str) -> Result<DrawioDiagram, AppError> {
-    use quick_xml::events::Event;
-
-    let mut reader = quick_xml::Reader::from_str(xml);
-    reader.config_mut().trim_text(false);
-
-    let mut state = DrawioParseState::default();
-    let mut nodes: Vec<DrawioNode> = Vec::new();
-    let mut edges: Vec<DrawioEdge> = Vec::new();
-    let mut in_root = false;
-
-    loop {
-        match reader.read_event() {
-            Ok(Event::Eof) => break,
-            Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"root" => in_root = true,
-                b"mxCell" if in_root => match parse_cell(false, &e, &mut reader, &mut state)? {
-                    Some(ParsedCell::Vertex(node)) => nodes.push(node),
-                    Some(ParsedCell::Edge(edge)) => edges.push(edge),
-                    None => {}
-                },
-                _ => {}
-            },
-            Ok(Event::Empty(e)) => {
-                if in_root && e.local_name().as_ref() == b"mxCell" {
-                    match parse_cell(true, &e, &mut reader, &mut state)? {
-                        Some(ParsedCell::Vertex(node)) => nodes.push(node),
-                        Some(ParsedCell::Edge(edge)) => edges.push(edge),
-                        None => {}
-                    }
-                }
-            }
-            Ok(Event::End(e)) => {
-                if e.local_name().as_ref() == b"root" {
-                    in_root = false;
-                }
-            }
-            Ok(_) => {}
-            Err(err) => {
-                return Err(validation(
-                    "drawio",
-                    format!(
-                        "不是有效的 Draw.io 图（XML 解析失败：{}，位置 {}）",
-                        err,
-                        reader.error_position()
-                    ),
-                ));
-            }
-        }
-    }
-
-    if !state.warnings.is_empty() {
+    let mut warnings = Vec::new();
+    let diagram = parse_drawio_xml_with_warnings(xml, &mut warnings)?;
+    if !warnings.is_empty() {
         tracing::warn!(
-            count = state.warnings.len(),
+            count = warnings.len(),
             "drawio 解析跳过 {} 个未知 / 畸形单元格",
-            state.warnings.len()
+            warnings.len()
         );
     }
-    Ok(DrawioDiagram { nodes, edges })
+    Ok(diagram)
 }
 
 /// 单个 `mxCell` 的解析结果。
@@ -304,6 +279,14 @@ fn parse_cell(
                             num_attr(inner.attributes(), "width", 0.0),
                             num_attr(inner.attributes(), "height", 0.0),
                         ));
+                    } else {
+                        state.warn(
+                            "unknown-cell-child",
+                            format!(
+                                "跳过 mxCell（id={id}）内未知子元素 {}",
+                                String::from_utf8_lossy(inner.local_name().as_ref())
+                            ),
+                        );
                     }
                     reader
                         .read_to_end(inner.name())
@@ -318,6 +301,14 @@ fn parse_cell(
                             num_attr(inner.attributes(), "width", 0.0),
                             num_attr(inner.attributes(), "height", 0.0),
                         ));
+                    } else {
+                        state.warn(
+                            "unknown-cell-child",
+                            format!(
+                                "跳过 mxCell（id={id}）内未知子元素 {}",
+                                String::from_utf8_lossy(inner.local_name().as_ref())
+                            ),
+                        );
                     }
                 }
                 Ok(Event::End(inner)) => {
@@ -359,6 +350,352 @@ fn parse_cell(
 pub fn parse_drawio_document(path: &Path) -> Result<DrawioDiagram, AppError> {
     let text = read_text_limited(path)?;
     parse_drawio_xml(&text)
+}
+
+/// 单个 `<diagram>` 的解码结果：成功为 mxGraphModel XML，失败为告警。
+enum DecodedDiagram {
+    Xml(String),
+    Failed(DrawioParseWarning),
+}
+
+/// 解码单个 `<diagram>` 文本内容为 mxGraphModel XML。
+///
+/// drawio 官方两种形态：
+/// - uncompressed：文本直接是 `<mxGraphModel>` XML；
+/// - compressed（`compressed="true"` 或内容为 URL-encoded deflate 数据）：
+///   URL-decode → base64 → raw deflate（wbits=-15，无 zlib 头）→ 再 URL-decode。
+///
+/// 解码失败（坏 base64 / bad deflate / 解出非 XML）→ 显式告警，不 panic。
+fn decode_diagram_text(raw: &str, compressed: bool) -> DecodedDiagram {
+    let text = raw.trim();
+    if text.is_empty() {
+        return DecodedDiagram::Failed(DrawioParseWarning {
+            kind: "empty-diagram".into(),
+            detail: "diagram 内容为空".into(),
+        });
+    }
+    // uncompressed：原始内容是 XML-escaped 的 mxGraphModel（`&lt;mxGraphModel&gt;`），
+    // unescape 还原；已 unescape 过的直接透传。
+    if !compressed {
+        let unescaped = quick_xml::escape::unescape(text).unwrap_or_else(|_| text.into());
+        if unescaped.contains("mxGraphModel") || unescaped.contains("mxCell") {
+            return DecodedDiagram::Xml(unescaped.into_owned());
+        }
+        // 属性缺失但内容不像 XML → 按压缩形态尝试（官方格式 URL-encode →
+        // base64 → raw deflate；有些导出器省略 compressed 属性）。
+        if !unescaped.trim_start().starts_with('<') {
+            return decode_compressed_diagram(text);
+        }
+        return DecodedDiagram::Failed(DrawioParseWarning {
+            kind: "diagram-not-xml".into(),
+            detail: "diagram 解码后不是 mxGraphModel XML".into(),
+        });
+    }
+
+    decode_compressed_diagram(text)
+}
+
+/// 压缩 diagram 官方解码链：URL-decode → base64 → raw deflate（wbits=-15）→
+/// 必要时再 URL-decode。任何一步失败 → `Failed`（带告警 kind），不 panic。
+fn decode_compressed_diagram(text: &str) -> DecodedDiagram {
+    use base64::Engine as _;
+    let url_decoded = match percent_encoding::percent_decode_str(text).decode_utf8() {
+        Ok(s) => s.into_owned(),
+        Err(e) => {
+            return DecodedDiagram::Failed(DrawioParseWarning {
+                kind: "diagram-url-decode".into(),
+                detail: format!("diagram URL 解码失败：{e}"),
+            });
+        }
+    };
+    let bytes = match base64::engine::general_purpose::STANDARD.decode(url_decoded.trim()) {
+        Ok(b) => b,
+        Err(e) => {
+            return DecodedDiagram::Failed(DrawioParseWarning {
+                kind: "diagram-base64".into(),
+                detail: format!("diagram base64 解码失败：{e}"),
+            });
+        }
+    };
+    let mut inflater = flate2::read::DeflateDecoder::new(&bytes[..]);
+    let mut inflated = String::new();
+    if let Err(e) = inflater.read_to_string(&mut inflated) {
+        return DecodedDiagram::Failed(DrawioParseWarning {
+            kind: "diagram-deflate".into(),
+            detail: format!("diagram raw deflate 解码失败：{e}"),
+        });
+    }
+    // 解出内容仍可能是 URL-encoded XML（官方 viewer 的二次编码）。
+    let xml = match percent_encoding::percent_decode_str(&inflated).decode_utf8() {
+        Ok(s) if s.starts_with('<') => s.into_owned(),
+        _ => inflated,
+    };
+    if !xml.contains("mxGraphModel") && !xml.contains("mxCell") {
+        return DecodedDiagram::Failed(DrawioParseWarning {
+            kind: "diagram-not-xml".into(),
+            detail: "diagram 解码后不是 mxGraphModel XML".into(),
+        });
+    }
+    DecodedDiagram::Xml(xml)
+}
+
+/// 从 XML 文本解析多页 drawio：`<mxfile>` 下每个 `<diagram>` 逐页解码。
+///
+/// 页清单 `{ pageId, name, cells }` 按文档顺序产出；压缩页解码失败 → 该页
+/// 标记为解码失败 + 聚合告警，**不丢页清单条目**（页在、内容错误态）。
+/// 未知 / 畸形单元格跳过并聚合告警，不 panic、不整份失败。
+pub fn parse_drawio_pages_xml(xml: &str) -> Result<DrawioPages, AppError> {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+
+    let mut pages: Vec<DrawioPage> = Vec::new();
+    let mut warnings: Vec<DrawioParseWarning> = Vec::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => {
+                let name = e.local_name();
+                if name.as_ref() == b"diagram" {
+                    let page_id = attr_value(e.attributes(), "id").unwrap_or_default();
+                    let page_name = attr_value(e.attributes(), "name").unwrap_or_default();
+                    let compressed = attr_value(e.attributes(), "compressed")
+                        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+                        .unwrap_or(false);
+                    // quick-xml 会把文本中的 &lt; / &gt; 解码成标记边界，丢失尖括号；
+                    // 改从原始 XML 按 buffer_position 切片取回 diagram 原始内容。
+                    let content_start = reader.buffer_position() as usize;
+                    let mut content_end = content_start;
+                    let mut diagram_closed = false;
+                    loop {
+                        match reader.read_event() {
+                            Ok(Event::Eof) => break,
+                            Ok(Event::End(inner)) => {
+                                if inner.local_name().as_ref() == b"diagram" {
+                                    let end_pos = reader.buffer_position() as usize;
+                                    // 从 </diagram> 起点切内容（兼容 `</diagram >` 等空白）。
+                                    if end_pos >= content_start
+                                        && xml.is_char_boundary(end_pos)
+                                        && xml.is_char_boundary(content_start)
+                                    {
+                                        if let Some(idx) = xml[content_start..end_pos].rfind("</") {
+                                            content_end = content_start + idx;
+                                        } else {
+                                            content_end = content_start;
+                                        }
+                                    }
+                                    diagram_closed = true;
+                                    break;
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(err) => {
+                                return Err(validation(
+                                    "drawio",
+                                    format!(
+                                        "不是有效的 Draw.io 图（XML 解析失败：{}，位置 {}）",
+                                        err,
+                                        reader.error_position()
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    // 未闭合的 <diagram>（截断样本）→ 整体失败，不产出半开页。
+                    if !diagram_closed {
+                        return Err(validation(
+                            "drawio",
+                            "不是有效的 Draw.io 图（diagram 标签未闭合）",
+                        ));
+                    }
+                    let raw: String = if content_end > content_start {
+                        xml[content_start..content_end].to_string()
+                    } else {
+                        String::new()
+                    };
+                    match decode_diagram_text(&raw, compressed) {
+                        DecodedDiagram::Xml(page_xml) => {
+                            match parse_drawio_xml_with_warnings(&page_xml, &mut warnings) {
+                                Ok(diagram) => pages.push(DrawioPage {
+                                    page_id,
+                                    name: page_name,
+                                    nodes: diagram.nodes,
+                                    edges: diagram.edges,
+                                    decode_failed: false,
+                                }),
+                                Err(err) => {
+                                    warnings.push(DrawioParseWarning {
+                                        kind: "page-parse".into(),
+                                        detail: format!(
+                                            "页 {page_name}（id={page_id}）解析失败：{err}"
+                                        ),
+                                    });
+                                    // 丢内容不丢页：解析失败保留错误态页条目。
+                                    pages.push(DrawioPage {
+                                        page_id,
+                                        name: page_name,
+                                        nodes: Vec::new(),
+                                        edges: Vec::new(),
+                                        decode_failed: true,
+                                    });
+                                }
+                            }
+                        }
+                        DecodedDiagram::Failed(w) => {
+                            warnings.push(DrawioParseWarning {
+                                kind: w.kind.clone(),
+                                detail: format!("页 {page_name}（id={page_id}）{}", w.detail),
+                            });
+                            // 丢内容不丢页：产出空 cell 的页条目（错误态）。
+                            pages.push(DrawioPage {
+                                page_id,
+                                name: page_name,
+                                nodes: Vec::new(),
+                                edges: Vec::new(),
+                                decode_failed: true,
+                            });
+                        }
+                    }
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                // 空 `<diagram .../>`：不静默丢页，产出解码失败态页条目 + 告警。
+                if e.local_name().as_ref() == b"diagram" {
+                    let page_id = attr_value(e.attributes(), "id").unwrap_or_default();
+                    let page_name = attr_value(e.attributes(), "name").unwrap_or_default();
+                    warnings.push(DrawioParseWarning {
+                        kind: "empty-diagram".into(),
+                        detail: format!("页 {page_name}（id={page_id}）diagram 内容为空"),
+                    });
+                    pages.push(DrawioPage {
+                        page_id,
+                        name: page_name,
+                        nodes: Vec::new(),
+                        edges: Vec::new(),
+                        decode_failed: true,
+                    });
+                }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                return Err(validation(
+                    "drawio",
+                    format!(
+                        "不是有效的 Draw.io 图（XML 解析失败：{}，位置 {}）",
+                        err,
+                        reader.error_position()
+                    ),
+                ));
+            }
+        }
+    }
+
+    if !warnings.is_empty() {
+        tracing::warn!(
+            count = warnings.len(),
+            "drawio 多页解析跳过 {} 个未知 / 畸形单元格或解码失败页",
+            warnings.len()
+        );
+    }
+    Ok(DrawioPages { pages, warnings })
+}
+
+/// 解析单页 mxGraphModel XML 并把告警聚合到外部列表（多页复用）。
+fn parse_drawio_xml_with_warnings(
+    xml: &str,
+    warnings: &mut Vec<DrawioParseWarning>,
+) -> Result<DrawioDiagram, AppError> {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+
+    let mut state = DrawioParseState::default();
+    let mut nodes: Vec<DrawioNode> = Vec::new();
+    let mut edges: Vec<DrawioEdge> = Vec::new();
+    let mut in_root = false;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"root" => in_root = true,
+                b"mxCell" if in_root => match parse_cell(false, &e, &mut reader, &mut state)? {
+                    Some(ParsedCell::Vertex(node)) => nodes.push(node),
+                    Some(ParsedCell::Edge(edge)) => edges.push(edge),
+                    None => {}
+                },
+                other if in_root => {
+                    // root 下非 mxCell 的未知元素（如 object/UserObject 包装）→ 跳过并告警。
+                    state.warn(
+                        "unknown-element",
+                        format!("跳过 root 下未知元素 {}", String::from_utf8_lossy(other)),
+                    );
+                    reader
+                        .read_to_end(e.name())
+                        .map_err(|err| validation("drawio", format!("XML 解析失败：{err}")))?;
+                }
+                _ => {}
+            },
+            Ok(Event::Empty(e)) => {
+                if in_root {
+                    match e.local_name().as_ref() {
+                        b"mxCell" => match parse_cell(true, &e, &mut reader, &mut state)? {
+                            Some(ParsedCell::Vertex(node)) => nodes.push(node),
+                            Some(ParsedCell::Edge(edge)) => edges.push(edge),
+                            None => {}
+                        },
+                        other => state.warn(
+                            "unknown-element",
+                            format!("跳过 root 下未知元素 {}", String::from_utf8_lossy(other)),
+                        ),
+                    }
+                }
+            }
+            Ok(Event::End(e)) => {
+                if e.local_name().as_ref() == b"root" {
+                    in_root = false;
+                }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                return Err(validation(
+                    "drawio",
+                    format!(
+                        "不是有效的 Draw.io 图（XML 解析失败：{}，位置 {}）",
+                        err,
+                        reader.error_position()
+                    ),
+                ));
+            }
+        }
+    }
+
+    warnings.append(&mut state.warnings);
+    Ok(DrawioDiagram { nodes, edges })
+}
+
+/// 从 drawio 路径受限读文本并解析为多页清单。
+pub fn parse_drawio_pages_document(path: &Path) -> Result<DrawioPages, AppError> {
+    let text = read_text_limited(path)?;
+    parse_drawio_pages_xml(&text)
+}
+
+/// 只读查看入口（format-fidelity-a 4.1）：从 drawio 路径受限读文本并解析为
+/// 多页清单（页名 / 页 id / cell 结构），序列化为 camelCase JSON 供前端官方
+/// viewer 沙箱渲染与页切换。零执行、只读文本。
+#[tauri::command]
+pub async fn read_drawio_pages(app: AppHandle, path: String) -> Result<DrawioPages, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || parse_drawio_pages_document(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "drawio".into(),
+            message: format!("drawio 多页解析任务失败：{e}"),
+        })?
 }
 
 /// 只读查看入口（format-readonly-diagrams task4）：从 drawio 路径受限读文本
@@ -555,5 +892,227 @@ mod tests {
         assert_eq!(v["edges"][0]["target"], "n2");
         assert!(!json.contains("DrawioNode"));
         assert!(!json.contains("DrawioEdge"));
+    }
+
+    // ── 多页解码（format-fidelity-a 4.1 / R-8）─────────────────
+
+    /// 夹具路径：`CARGO_MANIFEST_DIR` 相对 `e2e/fixtures/viewers/`。
+    fn fixture(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("e2e")
+            .join("fixtures")
+            .join("viewers")
+            .join(name)
+    }
+
+    #[test]
+    fn pages_fixture_page_count_matches() {
+        let path = fixture("sample-fidelity.drawio");
+        let pages = parse_drawio_pages_document(&path).expect("夹具应解析");
+        // A-8.1：丢页数 = 0（页清单数 == 夹具页数 2）。
+        assert_eq!(pages.pages.len(), 2, "两页夹具");
+        assert_eq!(pages.pages[0].page_id, "page1");
+        assert_eq!(pages.pages[0].name, "Page-1");
+        assert_eq!(pages.pages[1].page_id, "page2");
+        assert_eq!(pages.pages[1].name, "Compressed-Page");
+    }
+
+    #[test]
+    fn pages_compressed_page_decodes_cells() {
+        let path = fixture("sample-fidelity.drawio");
+        let pages = parse_drawio_pages_document(&path).expect("夹具应解析");
+        let compressed = &pages.pages[1];
+        // 压缩页解码出 cell 结构（顶点 + 连线）。
+        assert!(
+            compressed
+                .nodes
+                .iter()
+                .any(|n| n.id == "11" && n.label == "Beta"),
+            "压缩页应解码出 cylinder3 顶点 Beta"
+        );
+        assert!(compressed
+            .nodes
+            .iter()
+            .any(|n| n.id == "12" && n.label == "Gamma"));
+        assert!(
+            compressed
+                .edges
+                .iter()
+                .any(|e| e.id == "13" && e.source == "10" && e.target == "11"),
+            "压缩页应解码出正交边"
+        );
+    }
+
+    #[test]
+    fn pages_uncompressed_page_decodes_cells() {
+        let path = fixture("sample-fidelity.drawio");
+        let pages = parse_drawio_pages_document(&path).expect("夹具应解析");
+        let first = &pages.pages[0];
+        assert!(first
+            .nodes
+            .iter()
+            .any(|n| n.id == "2" && n.label == "Start"));
+        assert!(first
+            .nodes
+            .iter()
+            .any(|n| n.id == "3" && n.label == "Database"));
+        assert!(
+            first
+                .edges
+                .iter()
+                .any(|e| e.id == "8" && e.source == "2" && e.target == "3"),
+            "页 1 拐点正交边"
+        );
+    }
+
+    #[test]
+    fn pages_corrupt_fixture_fails_whole() {
+        let path = fixture("sample-fidelity-corrupt.drawio");
+        let err = parse_drawio_pages_document(&path).expect_err("损坏样本应整体失败");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("Draw.io"), "got {err}");
+    }
+
+    #[test]
+    fn pages_decode_failure_keeps_page_entry() {
+        // 压缩页内容损坏：页清单条目保留（空 cell），告警聚合，不丢页。
+        let xml = r#"<mxfile>
+          <diagram id="p1" name="Good">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="a" value="A" vertex="1"&gt;&lt;mxGeometry x="0" y="0" width="10" height="10"/&gt;&lt;/mxCell&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram>
+          <diagram id="p2" name="Broken" compressed="true">!!!not-base64!!!</diagram>
+        </mxfile>"#;
+        let pages = parse_drawio_pages_xml(xml).expect("坏压缩页不应整份失败");
+        assert_eq!(pages.pages.len(), 2, "丢页数 = 0");
+        assert_eq!(pages.pages[1].page_id, "p2");
+        assert!(pages.pages[1].nodes.is_empty(), "坏页 cell 为空");
+        assert!(pages.pages[1].decode_failed, "坏页标记解码失败");
+        assert!(!pages.pages[0].decode_failed, "好页不标记失败");
+        assert!(
+            pages.warnings.iter().any(|w| w.kind == "diagram-base64"),
+            "应有 base64 解码告警"
+        );
+    }
+
+    #[test]
+    fn pages_detects_compressed_without_attr() {
+        // compressed 属性缺失但内容为 URL-encode → base64 → raw deflate：自动识别。
+        use base64::Engine as _;
+        use std::io::Write as _;
+
+        let model = r#"<mxGraphModel><root><mxCell id="9" value="Auto" vertex="1"><mxGeometry x="10" y="20" width="30" height="40"/></mxCell></root></mxGraphModel>"#;
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(model.as_bytes()).unwrap();
+        let deflated = encoder.finish().unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&deflated);
+        let url_encoded: String = encoded
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{:02X}", b),
+            })
+            .collect();
+        let xml =
+            format!(r#"<mxfile><diagram id="p1" name="NoAttr">{url_encoded}</diagram></mxfile>"#);
+        let pages = parse_drawio_pages_xml(&xml).expect("应解析");
+        assert_eq!(pages.pages.len(), 1, "丢页数 = 0");
+        assert!(!pages.pages[0].decode_failed);
+        assert_eq!(pages.pages[0].nodes.len(), 1);
+        assert_eq!(pages.pages[0].nodes[0].id, "9");
+        assert_eq!(pages.pages[0].nodes[0].label, "Auto");
+        assert_eq!(pages.pages[0].nodes[0].x, 10.0);
+    }
+
+    #[test]
+    fn pages_unknown_child_and_root_element_warn() {
+        // mxCell 内未知子元素 + root 下未知元素：跳过并聚合告警。
+        let xml = r#"<mxfile>
+          <diagram id="p1" name="P">&lt;mxGraphModel&gt;&lt;root&gt;
+            &lt;mxCell id="a" value="A" vertex="1"&gt;
+              &lt;mxGeometry x="0" y="0" width="10" height="10"/&gt;
+              &lt;mxMystery/&gt;
+            &lt;/mxCell&gt;
+            &lt;mxMysteryRoot/&gt;
+          &lt;/root&gt;&lt;/mxGraphModel&gt;</diagram>
+        </mxfile>"#;
+        let pages = parse_drawio_pages_xml(xml).expect("应解析");
+        assert_eq!(pages.pages.len(), 1);
+        assert_eq!(pages.pages[0].nodes.len(), 1);
+        assert!(pages
+            .warnings
+            .iter()
+            .any(|w| w.kind == "unknown-cell-child"));
+        assert!(pages.warnings.iter().any(|w| w.kind == "unknown-element"));
+    }
+
+    #[test]
+    fn pages_empty_diagram_keeps_page_entry() {
+        let xml = r#"<mxfile>
+          <diagram id="p1" name="Empty"/>
+        </mxfile>"#;
+        let pages = parse_drawio_pages_xml(xml).expect("空页不应丢");
+        assert_eq!(pages.pages.len(), 1);
+        assert_eq!(pages.pages[0].page_id, "p1");
+        assert!(pages.pages[0].decode_failed);
+        assert!(pages.warnings.iter().any(|w| w.kind == "empty-diagram"));
+    }
+
+    #[test]
+    fn pages_unknown_cell_warns_not_swallowed() {
+        // 未知 / 无几何 mxCell 跳过并聚合告警，不吞文本。
+        let xml = r#"<mxfile>
+          <diagram id="p1" name="P">&lt;mxGraphModel&gt;&lt;root&gt;
+            &lt;mxCell id="0"/&gt;
+            &lt;mxCell id="1" parent="0"/&gt;
+            &lt;mxCell id="a" value="A" vertex="1"&gt;&lt;mxGeometry x="0" y="0" width="10" height="10"/&gt;&lt;/mxCell&gt;
+            &lt;mxCell id="weird" value="未知形态"/&gt;
+          &lt;/root&gt;&lt;/mxGraphModel&gt;</diagram>
+        </mxfile>"#;
+        let pages = parse_drawio_pages_xml(xml).expect("应解析");
+        assert_eq!(pages.pages.len(), 1);
+        assert_eq!(pages.pages[0].nodes.len(), 1, "未知单元格被跳过");
+        assert!(
+            pages.warnings.iter().any(|w| w.kind == "unknown-cell"),
+            "应有 unknown-cell 告警"
+        );
+    }
+
+    #[test]
+    fn pages_serializes_to_camel_case() {
+        let pages = DrawioPages {
+            pages: vec![DrawioPage {
+                page_id: "p1".into(),
+                name: "Page-1".into(),
+                nodes: vec![DrawioNode {
+                    id: "n1".into(),
+                    label: "A".into(),
+                    x: 1.0,
+                    y: 2.0,
+                    width: 3.0,
+                    height: 4.0,
+                }],
+                edges: vec![DrawioEdge {
+                    id: "e1".into(),
+                    source: "n1".into(),
+                    target: "n2".into(),
+                    label: "L".into(),
+                }],
+                decode_failed: false,
+            }],
+            warnings: vec![DrawioParseWarning {
+                kind: "unknown-cell".into(),
+                detail: "d".into(),
+            }],
+        };
+        let json = serde_json::to_string(&pages).expect("应可序列化");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["pages"][0]["pageId"], "p1");
+        assert_eq!(v["pages"][0]["name"], "Page-1");
+        assert_eq!(v["pages"][0]["decodeFailed"], false);
+        assert_eq!(v["pages"][0]["nodes"][0]["label"], "A");
+        assert_eq!(v["pages"][0]["edges"][0]["source"], "n1");
+        assert_eq!(v["warnings"][0]["kind"], "unknown-cell");
     }
 }

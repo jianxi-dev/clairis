@@ -36,6 +36,9 @@ zip = "2"
 unicode-normalization = "0.1.26"
 # OOXML 是 XML；quick-xml 轻量、无重依赖，流式 events API 解析 word/document.xml。
 quick-xml = "0.39"
+# drawio 压缩 diagram 解码：官方格式为 URL-encode → base64 → raw deflate（无 zlib 头）。
+# 已是 zip / png 的传递依赖（Cargo.lock 内 1.1.9），提为直接依赖不引入新版本。
+flate2 = "1"
 # 文档句柄的内容 revision（sha256）。已是 tauri-utils 的传递依赖，锁文件内 0.10.9，
 # 提为直接依赖不引入新版本。
 sha2 = "0.10"
