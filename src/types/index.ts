@@ -313,6 +313,51 @@ export interface DocumentHandle {
   readonly: boolean;
 }
 
+/**
+ * 引用定位器（票 2.3）：指向文档内某一具体位置。六个子字段全部可选，
+ * 按文档类型取用（表格用 sheet/range，Markdown 用 headingPath，幻灯片用
+ * slide/shapeId，通用单元用 unitId）。无定位信息时为空对象，形状稳定。
+ */
+export interface SourceLocator {
+  /** 工作表名（xlsx）。 */
+  sheet?: string;
+  /** 单元格区间（xlsx），如 `A1:B2`。 */
+  range?: string;
+  /** 标题路径（Markdown），如 `["第一章", "1.1"]`。 */
+  headingPath?: string[];
+  /** 幻灯片序号（pptx，从 1 起）。 */
+  slide?: number;
+  /** 形状 id（pptx / drawio）。 */
+  shapeId?: string;
+  /** 通用单元 id（docx 段落 / 其他结构化单元）。 */
+  unitId?: string;
+}
+
+/**
+ * 统一引用结构（票 2.3）：引用 chip / 证据卡 / 数据源分组共享的引用模型。
+ * 字段名与 Rust `SourceRef`（`#[serde(rename_all = "camelCase")]`）逐一对齐。
+ * `docKey` 为持久身份（source + 归一化相对路径），`revision` 单独记录用于
+ * stale 检测。
+ */
+export interface SourceRef {
+  /** 数据源 id（如 `local` / `web` / 某连接器 id）。 */
+  sourceId: string;
+  /** 持久身份：source + 归一化相对路径。 */
+  docKey: string;
+  /** 文档类型（如 `markdown` / `xlsx` / `pptx`），与 `FileKind` 口径一致。 */
+  kind: string;
+  /** 人类可读标题。 */
+  title: string;
+  /** 定位器；无定位信息时为空对象。 */
+  locator: SourceLocator;
+  /** 引用原文摘录（可为空串）。 */
+  quote: string;
+  /** 内容 sha256（64 位十六进制），用于 stale 检测。 */
+  revision: string;
+  /** 捕获时间（ISO 8601，如 `2026-12-17T10:00:00.000Z`）。 */
+  capturedAt: string;
+}
+
 export type RawMarkdown = string;
 
 export interface TranslationState {

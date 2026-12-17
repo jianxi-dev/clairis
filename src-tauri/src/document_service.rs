@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::errors::AppError;
@@ -33,6 +33,61 @@ pub struct DocumentHandle {
     /// 内容 sha256（64 位十六进制）。
     pub revision: String,
     pub readonly: bool,
+}
+
+/// 引用定位器（票 2.3）：指向文档内某一具体位置。六个子字段全部可选，
+/// 按文档类型取用（表格用 `sheet`/`range`，Markdown 用 `headingPath`，
+/// 幻灯片用 `slide`/`shapeId`，通用单元用 `unitId`）。无定位信息时
+/// `locator` 仍序列化为对象（空对象），保证前端形状稳定。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceLocator {
+    /// 工作表名（xlsx）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
+    /// 单元格区间（xlsx），如 `A1:B2`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<String>,
+    /// 标题路径（Markdown），如 `["第一章", "1.1"]`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading_path: Option<Vec<String>>,
+    /// 幻灯片序号（pptx，从 1 起）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide: Option<u32>,
+    /// 形状 id（pptx / drawio）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape_id: Option<String>,
+    /// 通用单元 id（docx 段落 / 其他结构化单元）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_id: Option<String>,
+}
+
+/// 统一引用结构（票 2.3）：引用 chip / 证据卡 / 数据源分组共享的引用模型。
+///
+/// - `doc_key`：持久身份（source + 归一化相对路径），跨会话稳定。
+/// - `revision`：内容 sha256，单独记录用于 stale 检测（与 `doc_key` 解耦）。
+/// - `locator`：可选定位；无字段时序列化为空对象，形状稳定。
+///
+/// 字段名与前端 `src/types/index.ts` 的 `SourceRef` 接口逐一对齐（camelCase）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceRef {
+    /// 数据源 id（如 `local` / `web` / 某连接器 id）。
+    pub source_id: String,
+    /// 持久身份：source + 归一化相对路径。
+    pub doc_key: String,
+    /// 文档类型（如 `markdown` / `xlsx` / `pptx`），与前端 `FileKind` 口径一致。
+    pub kind: String,
+    /// 人类可读标题。
+    pub title: String,
+    /// 定位器；无定位信息时为空对象。
+    pub locator: SourceLocator,
+    /// 引用原文摘录（可为空串）。
+    pub quote: String,
+    /// 内容 sha256（64 位十六进制），用于 stale 检测。
+    pub revision: String,
+    /// 捕获时间（ISO 8601，如 `2026-12-17T10:00:00.000Z`）。
+    pub captured_at: String,
 }
 
 /// 句柄签发时记录的文件身份，用于读取时复核（反 TOCTOU）。
@@ -454,5 +509,74 @@ mod tests {
         let err = read_text_via_handle(&handle.id, &file).unwrap_err();
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn source_ref_serializes_exact_camel_case_key_set() {
+        let full = SourceRef {
+            source_id: "local".into(),
+            doc_key: "local:notes/a.md".into(),
+            kind: "markdown".into(),
+            title: "A".into(),
+            locator: SourceLocator {
+                sheet: Some("Sheet1".into()),
+                range: Some("A1:B2".into()),
+                heading_path: Some(vec!["第一章".into(), "1.1".into()]),
+                slide: Some(3),
+                shape_id: Some("shape-9".into()),
+                unit_id: Some("p-12".into()),
+            },
+            quote: "引文".into(),
+            revision: "a".repeat(64),
+            captured_at: "2026-12-17T10:00:00.000Z".into(),
+        };
+        let value = serde_json::to_value(&full).unwrap();
+        let obj = value.as_object().unwrap();
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec![
+                "capturedAt",
+                "docKey",
+                "kind",
+                "locator",
+                "quote",
+                "revision",
+                "sourceId",
+                "title",
+            ],
+            "SourceRef 顶层键集必须与前端接口逐一对齐"
+        );
+
+        let loc = obj["locator"].as_object().unwrap();
+        let mut loc_keys: Vec<&str> = loc.keys().map(String::as_str).collect();
+        loc_keys.sort_unstable();
+        assert_eq!(
+            loc_keys,
+            vec!["headingPath", "range", "shapeId", "sheet", "slide", "unitId"],
+            "locator 子键集必须与前端接口逐一对齐"
+        );
+    }
+
+    #[test]
+    fn source_ref_empty_locator_serializes_as_object() {
+        let bare = SourceRef {
+            source_id: "local".into(),
+            doc_key: "local:notes/a.md".into(),
+            kind: "markdown".into(),
+            title: "A".into(),
+            locator: SourceLocator::default(),
+            quote: String::new(),
+            revision: "a".repeat(64),
+            captured_at: "2026-12-17T10:00:00.000Z".into(),
+        };
+        let value = serde_json::to_value(&bare).unwrap();
+        let loc = &value["locator"];
+        assert!(loc.is_object(), "空 locator 必须序列化为对象，got {loc}");
+        assert_eq!(loc.as_object().unwrap().len(), 0, "空 locator 不含任何子键");
+        // 往返一致：反序列化后 locator 仍为空对象。
+        let back: SourceRef = serde_json::from_value(value).unwrap();
+        assert_eq!(back.locator, SourceLocator::default());
     }
 }
