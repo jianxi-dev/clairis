@@ -29,6 +29,8 @@ import {
   openOrNavigate,
   browserHistory,
   closeBrowser,
+  compactAddress,
+  completionGhost,
   dispatchBridgeMessage,
   displayAddress,
   ensureBrowser,
@@ -130,7 +132,7 @@ function BrowserFindBar({
   };
   // 环形步进（1 起始）：dir=1 向后、-1 向前。
   const step = (dir: number) =>
-    gotoMatch((((current - 1 + dir) % total) + total) % total + 1);
+    gotoMatch(((((current - 1 + dir) % total) + total) % total) + 1);
 
   const onFindKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
@@ -148,7 +150,11 @@ function BrowserFindBar({
       data-testid="browser-find-bar"
       className="app-chrome shrink-0 flex items-center gap-2 px-2 py-1.5 border-b border-[var(--app-border)]"
     >
-      <Icon name="search" size={14} className="shrink-0 text-[var(--app-text-3)]" />
+      <Icon
+        name="search"
+        size={14}
+        className="shrink-0 text-[var(--app-text-3)]"
+      />
       <input
         ref={inputRef}
         data-testid="browser-find-input"
@@ -335,7 +341,10 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       const payload = msg.payload as { key?: string };
       if (payload?.key === "find") {
         useBrowserFindStore.getState().open(tabId);
-      } else if (payload?.key === "quick-open" || payload?.key === "file-open") {
+      } else if (
+        payload?.key === "quick-open" ||
+        payload?.key === "file-open"
+      ) {
         const key = payload.key === "quick-open" ? "p" : "o";
         window.dispatchEvent(
           new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true }),
@@ -504,11 +513,17 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const allTabs = useStore((s) => s.tabs);
   const switchTab = useStore((s) => s.switchTab);
   const completion = useMemo(
-    () => (addressFocused && !historyDismissed ? inlineCompletion(address, history) : null),
+    () =>
+      addressFocused && !historyDismissed
+        ? inlineCompletion(address, history)
+        : null,
     [address, history, addressFocused, historyDismissed],
   );
   const openTabMatch = useMemo(
-    () => (addressFocused && !historyDismissed ? matchingOpenTab(address, Object.values(allTabs)) : null),
+    () =>
+      addressFocused && !historyDismissed
+        ? matchingOpenTab(address, Object.values(allTabs))
+        : null,
     [address, allTabs, addressFocused, historyDismissed],
   );
   const showSuggestions =
@@ -518,7 +533,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const defaultActionLabel = useMemo(() => {
     const parsed = parseAddress(address.trim());
     return parsed.kind === "url"
-      ? `打开 ${parsed.url}`
+      ? `打开 ${compactAddress(parsed.url)}`
       : `搜索 “${parsed.query}”`;
   }, [address]);
   const loadHistory = useCallback(() => {
@@ -573,8 +588,10 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       void openOrNavigate(
         tabId,
         nextUrl,
-        boundsFromRect(placeholderRef.current?.getBoundingClientRect() ??
-          new DOMRect(0, 0, 800, 600)),
+        boundsFromRect(
+          placeholderRef.current?.getBoundingClientRect() ??
+            new DOMRect(0, 0, 800, 600),
+        ),
       ).catch((err) => console.error("[browser] navigate failed", err));
     },
     [tabId, updateBrowserState, clearLoadTimer],
@@ -601,7 +618,8 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           await invoke("browser_clear_site_data");
           await closeBrowser(tabId);
           const el = placeholderRef.current;
-          const url = tab?.browserState?.url ?? tab?.path ?? DEFAULT_BROWSER_URL;
+          const url =
+            tab?.browserState?.url ?? tab?.path ?? DEFAULT_BROWSER_URL;
           if (el) {
             await ensureBrowser(
               tabId,
@@ -623,7 +641,15 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       setSugIndex(null);
       setHistoryDismissed(true);
     },
-    [address, navigateTo, sugIndex, suggestions, tabId, tab?.browserState?.url, tab?.path],
+    [
+      address,
+      navigateTo,
+      sugIndex,
+      suggestions,
+      tabId,
+      tab?.browserState?.url,
+      tab?.path,
+    ],
   );
 
   // 页内查找条（BR-14）：⌘F 分流打开（browserFind store）。条内状态由
@@ -641,8 +667,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   // 时整体停用 hitTest 挖除，主 webview 接管指针保证弹层可点击；关闭后
   // 网页恢复直连。source 卸载时释放（false 幂等）。
   useEffect(() => {
-    const anyOpen =
-      showSuggestions || findOpen || externalConfirm !== null;
+    const anyOpen = showSuggestions || findOpen || externalConfirm !== null;
     setSinkPopupExempt(`browserview-${tabId}`, anyOpen);
     return () => setSinkPopupExempt(`browserview-${tabId}`, false);
   }, [tabId, showSuggestions, findOpen, externalConfirm]);
@@ -725,9 +750,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                 } else if (e.key === "ArrowUp") {
                   if (sugIndex === null) return;
                   e.preventDefault();
-                  setSugIndex((i) =>
-                    i === null || i <= 0 ? null : i - 1,
-                  );
+                  setSugIndex((i) => (i === null || i <= 0 ? null : i - 1));
                 } else if (e.key === "Tab" && completion) {
                   // BR-17：Tab 接受行内补全。
                   e.preventDefault();
@@ -744,9 +767,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
               }}
               placeholder="输入网址或搜索"
               className={`flex-1 min-w-0 bg-transparent outline-none text-[13px] ${
-                httpWarn
-                  ? "text-[var(--app-danger)]"
-                  : "text-[var(--app-text)]"
+                httpWarn ? "text-[var(--app-danger)]" : "text-[var(--app-text)]"
               }`}
             />
             {completion && (
@@ -756,7 +777,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                 className="pointer-events-none absolute left-[26px] top-1/2 -translate-y-1/2 text-[13px] text-[var(--app-text-3)] whitespace-nowrap overflow-hidden max-w-[calc(100%-24px)]"
               >
                 <span className="invisible">{address}</span>
-                {completion.slice(address.length)}
+                {completionGhost(address, completion)}
               </span>
             )}
           </div>
@@ -779,9 +800,11 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                 >
                   <Icon name="arrowUp" size={14} className="shrink-0" />
                   <span className="min-w-0 flex-1 truncate">
-                    补全到 {completion}
+                    补全到 {compactAddress(completion)}
                   </span>
-                  <span className="shrink-0 text-[11px] text-[var(--app-text-3)]">Tab</span>
+                  <span className="shrink-0 text-[11px] text-[var(--app-text-3)]">
+                    Tab
+                  </span>
                 </div>
               )}
               {/* BR-17：命中已开页签 → 切换提示行（选中聚焦不新建） */}
@@ -811,8 +834,12 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                 }`}
               >
                 <Icon name="search" size={14} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{defaultActionLabel}</span>
-                <span className="shrink-0 text-[11px] text-[var(--app-text-3)]">Enter</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {defaultActionLabel}
+                </span>
+                <span className="shrink-0 text-[11px] text-[var(--app-text-3)]">
+                  Enter
+                </span>
               </div>
               {suggestions.map((entry, i) => (
                 <div
@@ -826,12 +853,17 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
                       : "text-[var(--app-text-2)]"
                   }`}
                 >
-                  <FaviconImg url={entry.url} fallback="clock" size={14} className="shrink-0" />
+                  <FaviconImg
+                    url={entry.url}
+                    fallback="clock"
+                    size={14}
+                    className="shrink-0"
+                  />
                   <span className="min-w-0 flex-1 truncate">
-                    {entry.title || entry.url}
+                    {entry.title || compactAddress(entry.url)}
                   </span>
                   <span className="shrink-0 text-[11px] text-[var(--app-text-3)]">
-                    {entry.title ? entry.url : ""}
+                    {entry.title ? compactAddress(entry.url) : ""}
                   </span>
                 </div>
               ))}
@@ -874,7 +906,8 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         >
           <Icon name="arrowUp" size={14} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">
-            用系统应用打开 <span className="text-[var(--app-text)]">{externalConfirm}</span> ？
+            用系统应用打开{" "}
+            <span className="text-[var(--app-text)]">{externalConfirm}</span> ？
           </span>
           <button
             type="button"
@@ -911,7 +944,9 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
               setAddress(url);
               navigateTo(url);
             }}
-            onOpenSettings={() => useBrowserSettingsStore.getState().open(tabId)}
+            onOpenSettings={() =>
+              useBrowserSettingsStore.getState().open(tabId)
+            }
           />
         )}
         {/* 首屏遮罩：新建子 webview 尚未绘制时占位区透出原生黑底，用不透明
@@ -935,5 +970,3 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     </div>
   );
 }
-
-

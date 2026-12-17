@@ -23,8 +23,7 @@ export function hasBrowserWebview(tabId: string): boolean {
 const sinkStyleTabs = new Set<string>();
 
 /** 诊断开关：跳过前端透明样式（下沉链路二分用，VITE_BIAOYUE_NO_TRANSPARENT=1）。 */
-const noTransparent =
-  import.meta.env.VITE_BIAOYUE_NO_TRANSPARENT === "1";
+const noTransparent = import.meta.env.VITE_BIAOYUE_NO_TRANSPARENT === "1";
 
 /** 抑制子 webview 期间（suppressBrowserWebviews）透明样式必须暂时关闭：
  *  webview 全部隐藏后 DOM 透明会直接透出桌面。 */
@@ -57,7 +56,9 @@ export function setSinkStyle(tabId: string, on: boolean): void {
  */
 export function setSinkPopupExempt(source: string, active: boolean): void {
   if (!isTauriEnv()) return;
-  void invoke("browser_probe_popups", { source, active }).catch(() => undefined);
+  void invoke("browser_probe_popups", { source, active }).catch(
+    () => undefined,
+  );
 }
 
 /**
@@ -160,10 +161,7 @@ export async function hideBrowser(tabId: string): Promise<void> {
  * restore 恢复非激活页签时传 false——非激活页签不下沉，避免 sunk 集合
  * 积累隐藏页签造成窗口透明脏态。
  */
-export async function showBrowser(
-  tabId: string,
-  sinkOn = true,
-): Promise<void> {
+export async function showBrowser(tabId: string, sinkOn = true): Promise<void> {
   if (!isTauriEnv() || !opened.has(tabId)) return;
   try {
     // sink 随 browser_show 原子执行（Rust 侧 show 后立即反转层级），子层
@@ -185,7 +183,10 @@ export async function showBrowser(
   }
 }
 
-export async function navigateBrowser(tabId: string, url: string): Promise<void> {
+export async function navigateBrowser(
+  tabId: string,
+  url: string,
+): Promise<void> {
   if (!isTauriEnv() || !opened.has(tabId)) return;
   await invoke("browser_navigate", { tabId, url });
 }
@@ -287,7 +288,8 @@ export function inlineCompletion(
 ): string | null {
   const needle = input.trim().toLowerCase();
   if (!needle) return null;
-  const looksUrl = /^[a-z][a-z0-9+.-]*:\/\//.test(needle) || needle.includes(".");
+  const looksUrl =
+    /^[a-z][a-z0-9+.-]*:\/\//.test(needle) || needle.includes(".");
   // 两轮匹配：① URL 前缀（含 scheme/点的输入）；② 无命中再按 host 前缀
   // 回落（剥掉 scheme 与 www. 前缀——晨测三轮：历史存 www.bilibili.com，
   // 输入 bilibili 也应命中）——覆盖部分域名（如 `example.co`）与裸词（如 `git`）。
@@ -322,7 +324,12 @@ function normalizeUrlForTabMatch(url: string): string {
  */
 export function matchingOpenTab(
   input: string,
-  tabs: readonly { id: string; title?: string; path?: string | null; fileKind?: string }[],
+  tabs: readonly {
+    id: string;
+    title?: string;
+    path?: string | null;
+    fileKind?: string;
+  }[],
 ): { tabId: string; title: string } | null {
   const needle = normalizeUrlForTabMatch(input);
   if (!needle) return null;
@@ -333,6 +340,33 @@ export function matchingOpenTab(
     }
   }
   return null;
+}
+
+/**
+ * 地址匹配展示（#2806，纯函数）：去掉 http(s):// 与 www. 前缀、尾部斜杠，
+ * 保留路径/查询/片段。仅用于建议/补全等展示，导航仍用原始完整 URL。
+ */
+export function compactAddress(url: string): string {
+  return url
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .replace(/\/+$/, "");
+}
+
+/** 行内补全幽灵后缀：原串前缀命中按原串截取，否则按 compact 形态截取。 */
+export function completionGhost(input: string, completion: string): string {
+  const trimmed = input.trim();
+  const needle = trimmed.toLowerCase();
+  if (!needle || !completion) return "";
+  if (completion.toLowerCase().startsWith(needle)) {
+    return completion.slice(trimmed.length);
+  }
+  const compact = compactAddress(completion);
+  if (compact.toLowerCase().startsWith(needle)) {
+    return compact.slice(trimmed.length);
+  }
+  return "";
 }
 
 /**
@@ -450,7 +484,9 @@ export function boundsKey(b: BrowserBounds): string {
 }
 
 /** 判断输入是否为 http(s) URL；否则视为搜索词。 */
-export function parseAddress(input: string): { kind: "url"; url: string } | { kind: "search"; query: string } {
+export function parseAddress(
+  input: string,
+): { kind: "url"; url: string } | { kind: "search"; query: string } {
   const trimmed = input.trim();
   try {
     const u = new URL(trimmed);
@@ -463,9 +499,7 @@ export function parseAddress(input: string): { kind: "url"; url: string } | { ki
   // 域名启发式：无 scheme 但形如 bilibili.com / www.zhihu.com/question/123 /
   // localhost:3000/app，自动补 https://。要求全程无空白；主机名要么含点分段，
   // 要么是本机名（localhost / 127.0.0.1）且显式带端口——裸单词不当 URL。
-  const hostMatch = trimmed.match(
-    /^([\w-]+(?:\.[\w-]+)*)(:\d+)?([/?#].*)?$/,
-  );
+  const hostMatch = trimmed.match(/^([\w-]+(?:\.[\w-]+)*)(:\d+)?([/?#].*)?$/);
   if (hostMatch && !/\s/.test(trimmed)) {
     const host = hostMatch[1];
     const hasPort = Boolean(hostMatch[2]);

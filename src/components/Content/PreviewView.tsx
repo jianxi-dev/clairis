@@ -13,6 +13,7 @@ import {
   renderMermaid,
   takeDarkVars,
   wireMediaFallbacks,
+  wirePreviewCropImages,
   wireVideoFirstFrames,
 } from "../../renderers";
 import {
@@ -33,6 +34,7 @@ import {
   scanImageReference,
   parseImageAttributes,
 } from "../../editors/decorations/image";
+import { openImageMaximize } from "../../editors/decorations/imageLightbox";
 import { buildResizeHandles } from "../../editors/decorations/resizeHandles";
 import { registerPreviewMediaHandleLayer } from "./previewMediaSelection";
 import { anchorFromGrid, clampPreviewSize } from "../../lib/previewAnchor";
@@ -749,6 +751,7 @@ function ZoomablePreview({
     decoratePreviewHeadings(el);
     wireVideoFirstFrames(el);
     wireMediaFallbacks(el);
+    const cleanupCropImages = wirePreviewCropImages(el);
     void hydratePreviewEmbeds(el, filePath ?? null);
     // 换 HTML 前先卸载已出 DOM 的旧占位 root：否则其媒体源保持可见，
     // 浮层残留到下一份文档（#2746）。
@@ -767,6 +770,7 @@ function ZoomablePreview({
     } else {
       hydratePreviewMediaSlots(el, undefined, slotKeyOf, filePath ?? undefined);
     }
+    return () => cleanupCropImages();
   }, [html, filePath, content, onMediaResize]);
 
   // 视频拖宽写回只改内容里的 {width}：HTML 不重算（见 canonicalizeVideoWidths），
@@ -905,6 +909,16 @@ function ZoomablePreview({
   const onDoubleClick = useCallback(
     (e: React.MouseEvent) => {
       const target = e.target instanceof Element ? e.target : null;
+      const img = target?.closest("img") as HTMLImageElement | null;
+      if (img && containerRef.current?.contains(img)) {
+        const src = img.currentSrc || img.src;
+        if (src) {
+          e.preventDefault();
+          e.stopPropagation();
+          openImageMaximize(src, img.alt || "");
+        }
+        return;
+      }
       if (target?.closest("figure")) return;
       resetZoom();
     },

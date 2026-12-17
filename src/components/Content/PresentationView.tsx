@@ -5,6 +5,7 @@ import {
   renderMermaid,
   takeDarkVars,
   wireMediaFallbacks,
+  wirePreviewCropImages,
   wireVideoFirstFrames,
 } from "../../renderers";
 import type { PresentationSlide } from "../../lib/presentation/paginate";
@@ -80,6 +81,8 @@ export default function PresentationView({
     void renderMermaid(el);
     wireVideoFirstFrames(el);
     wireMediaFallbacks(el);
+    const cleanupCropImages = wirePreviewCropImages(el);
+    return () => cleanupCropImages();
   }, [html]);
 
   // 只读：演示态内文档链接不触发跳转（D6）。事件委托到宿主，捕获阶段拦截。

@@ -7,6 +7,7 @@ export {
   renderContentText,
   takeDarkVars,
   wireMediaFallbacks,
+  wirePreviewCropImages,
   wireVideoFirstFrames,
 } from "./markdown";
 export { rewriteHtmlPaths, buildAssetUrl } from "./html";
