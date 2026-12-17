@@ -26,8 +26,11 @@ import { colorOfType, fileTypeOf, iconOfType } from "../../lib/fileType";
 import { formatFileSize } from "../../lib/fileSize";
 import { isTauriEnv } from "../../utils/tauri";
 import { ICONS } from "../../ui/icons";
-import { renderIcon } from "../icons";
 import { mediaPlayer } from "../../components/Content/mediaPlayerState";
+import {
+  openImageMaximize,
+  type MaximizeImageItem,
+} from "./imageLightbox";
 import {
   getSelectedImageFrom,
   IMAGE_RESIZE_HANDLES,
@@ -898,176 +901,6 @@ function pinWidgetScroll(el: HTMLElement): void {
   });
 }
 
-// --- 双击放大（E-24） ---------------------------------------------------------
-
-/**
- * 编辑态双击图片的放大浮层（E-24）：单例，开新的先关旧的。
- *
- * 只做展示，绝不改文档：Esc / 点遮罩 / 双击浮层 / 点关闭按钮都只移除 DOM 与
- * 监听。裁剪会话期间不介入（双击仍归裁剪确认）。
- */
-let lightboxEl: HTMLElement | null = null;
-let lightboxOnKeydown: ((event: KeyboardEvent) => void) | null = null;
-
-const LIGHTBOX_ZOOM_MIN = 0.25;
-const LIGHTBOX_ZOOM_MAX = 4;
-const LIGHTBOX_ZOOM_STEP = 0.25;
-
-function closeImageLightbox(): void {
-  if (lightboxEl) {
-    lightboxEl.remove();
-    lightboxEl = null;
-  }
-  if (lightboxOnKeydown) {
-    window.removeEventListener("keydown", lightboxOnKeydown);
-    lightboxOnKeydown = null;
-  }
-}
-
-function openImageLightbox(src: string, alt: string): void {
-  closeImageLightbox();
-  const backdrop = document.createElement("div");
-  backdrop.className = "cm-image-lightbox";
-  backdrop.dataset.testid = "image-lightbox";
-
-  const img = document.createElement("img");
-  img.className = "cm-image-lightbox-img";
-  img.src = src;
-  img.alt = alt;
-
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "cm-image-lightbox-close";
-  closeBtn.setAttribute("aria-label", "关闭");
-  closeBtn.textContent = "×";
-
-  // 工具条（round-9）：与窗格图片查看器（`image-viewer-bar`）同风格——缩放 ±、
-  // 百分比复位、左/右旋。只做展示，绝不改文档；关闭仍走右上角 ×。
-  let zoom = 1;
-  let rotation = 0;
-  const makeButton = (
-    testid: string,
-    label: string,
-    iconName: string,
-  ): HTMLButtonElement => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "cm-image-lightbox-tool";
-    btn.dataset.testid = testid;
-    btn.title = label;
-    btn.setAttribute("aria-label", label);
-    btn.appendChild(renderIcon(iconName));
-    return btn;
-  };
-
-  const zoomOutBtn = makeButton(
-    "image-lightbox-zoom-out",
-    "缩小",
-    "ZoomOutOutlined",
-  );
-  const scaleBtn = document.createElement("button");
-  scaleBtn.type = "button";
-  scaleBtn.className = "cm-image-lightbox-scale";
-  scaleBtn.dataset.testid = "image-lightbox-scale";
-  scaleBtn.title = "复位";
-  scaleBtn.setAttribute("aria-label", "复位");
-  const zoomInBtn = makeButton(
-    "image-lightbox-zoom-in",
-    "放大",
-    "ZoomInOutlined",
-  );
-  const rotateLeftBtn = makeButton(
-    "image-lightbox-rotate-left",
-    "左旋",
-    "RotateLeftOutlined",
-  );
-  const rotateRightBtn = makeButton(
-    "image-lightbox-rotate-right",
-    "右旋",
-    "RotateOutlined",
-  );
-
-  const applyTransform = (): void => {
-    img.style.transform = `scale(${zoom}) rotate(${rotation}deg)`;
-    scaleBtn.textContent = `${Math.round(zoom * 100)}%`;
-  };
-
-  zoomOutBtn.addEventListener("click", () => {
-    zoom = Math.max(LIGHTBOX_ZOOM_MIN, zoom - LIGHTBOX_ZOOM_STEP);
-    applyTransform();
-  });
-  zoomInBtn.addEventListener("click", () => {
-    zoom = Math.min(LIGHTBOX_ZOOM_MAX, zoom + LIGHTBOX_ZOOM_STEP);
-    applyTransform();
-  });
-  scaleBtn.addEventListener("click", () => {
-    zoom = 1;
-    rotation = 0;
-    applyTransform();
-  });
-  rotateLeftBtn.addEventListener("click", () => {
-    rotation = (rotation + 270) % 360;
-    applyTransform();
-  });
-  rotateRightBtn.addEventListener("click", () => {
-    rotation = (rotation + 90) % 360;
-    applyTransform();
-  });
-
-  const toolbar = document.createElement("div");
-  toolbar.className = "cm-image-lightbox-toolbar";
-  toolbar.dataset.testid = "image-lightbox-toolbar";
-  const bar = document.createElement("div");
-  bar.className = "cm-image-lightbox-bar";
-  for (const btn of [
-    zoomOutBtn,
-    scaleBtn,
-    zoomInBtn,
-    rotateLeftBtn,
-    rotateRightBtn,
-  ]) {
-    btn.addEventListener("click", (event) => {
-      event.stopPropagation();
-    });
-    bar.appendChild(btn);
-  }
-  toolbar.appendChild(bar);
-  applyTransform();
-
-  backdrop.appendChild(img);
-  backdrop.appendChild(toolbar);
-  backdrop.appendChild(closeBtn);
-
-  const onKeydown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeImageLightbox();
-    }
-  };
-  lightboxOnKeydown = onKeydown;
-  window.addEventListener("keydown", onKeydown);
-
-  backdrop.addEventListener("click", (event) => {
-    if (event.target === backdrop) closeImageLightbox();
-  });
-  backdrop.addEventListener("dblclick", (event) => {
-    if ((event.target as Element | null)?.closest(".cm-image-lightbox-toolbar")) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    closeImageLightbox();
-  });
-  closeBtn.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    closeImageLightbox();
-  });
-
-  lightboxEl = backdrop;
-  document.body.appendChild(backdrop);
-}
-
 /**
  * 把图片引用渲染成 `<img>`（解析出 URL 时）或 `[图片: path]` 文字回退。
  * 点击选中（工具条见 imageToolbar.ts），双击放大。
@@ -1084,6 +917,8 @@ class ImageWidget extends WidgetType {
   private readonly _align: "left" | "center" | "right" | null;
   /** `!` 的文档偏移——选中态、工具条动作、拖拽改宽都以它为准。 */
   private readonly _from: number;
+  /** 路径解析器：双击放大收集多图列表时把相对路径换成可加载 URL。 */
+  private readonly _resolve: ImageResolver;
 
   constructor(
     alt: string,
@@ -1096,6 +931,7 @@ class ImageWidget extends WidgetType {
     title: string | null = null,
     crop: [number, number, number, number] | null = null,
     align: "left" | "center" | "right" | null = null,
+    resolve: ImageResolver = () => null,
   ) {
     super();
     this._alt = alt;
@@ -1108,6 +944,7 @@ class ImageWidget extends WidgetType {
     this._title = title;
     this._crop = crop;
     this._align = align;
+    this._resolve = resolve;
   }
 
   /**
@@ -1378,7 +1215,18 @@ class ImageWidget extends WidgetType {
         if (isImageCropActiveHost(container)) return;
         event.preventDefault();
         event.stopPropagation();
-        openImageLightbox(this._src!, this._alt);
+        // 多图列表（#1564）：按文档偏移收集全部图片引用，让放大层能前后翻看。
+        // 偏移从 DOM 现读，避免复用 DOM 时 this._from 漂移指错行。
+        const liveFrom = Number(container.dataset.imageFrom);
+        const anchorFrom = Number.isFinite(liveFrom) ? liveFrom : this._from;
+        const view = EditorView.findFromDOM(container);
+        const docText = view?.state.doc.toString() ?? "";
+        const items = collectMaximizeImages(docText, this._resolve, anchorFrom);
+        const index = items.findIndex((item) => item.from === anchorFrom);
+        openImageMaximize(this._src, this._alt, this._crop, this._from, {
+          images: items,
+          index: index >= 0 ? index : 0,
+        });
       });
     }
 
@@ -1555,6 +1403,52 @@ class ImageWidget extends WidgetType {
   }
 }
 
+/**
+ * 从当前编辑器文档收集全部图片引用，供放大层多图切换（#1564）。
+ *
+ * 复用装饰层同一套解析器（scanImageReference / parseImageAttributes /
+ * findFencedRanges），保证「放大层列表」与「编辑态渲染出的图片」完全一致：
+ * 围栏代码块内的引用不进列表，视频/音频/附件（`.cm-media-widget`）也不进。
+ * `resolve` 由宿主注入（与 createImageDecorations 同一个），把相对路径换成
+ * 可加载的 URL；解析不出即 src=null，放大层出文字回退。
+ */
+export function collectMaximizeImages(
+  docText: string,
+  resolve: (path: string) => string | null,
+  anchorFrom: number,
+): MaximizeImageItem[] {
+  const items: MaximizeImageItem[] = [];
+  const fencedRanges = findFencedRanges(docText, true);
+  let pos = 0;
+  while (pos < docText.length) {
+    const idx = docText.indexOf("![", pos);
+    if (idx < 0) break;
+    const ref = scanImageReference(docText, idx);
+    if (!ref) {
+      pos = idx + 2;
+      continue;
+    }
+    pos = ref.attrEnd ?? ref.end;
+    if (isInsideRange(idx, fencedRanges)) continue;
+    if (classifyFileEmbed(ref.path)) continue;
+    if (classifyMedia(ref.path) !== "image") continue;
+    const attrs =
+      ref.attrText !== null
+        ? parseImageAttributes(ref.attrText)
+        : { ...EMPTY_IMAGE_ATTRIBUTES };
+    items.push({
+      from: ref.start,
+      src: resolve(ref.path),
+      alt: ref.alt,
+      crop: attrs.crop,
+    });
+  }
+  if (items.length === 0) {
+    return [{ from: anchorFrom, src: null, alt: "", crop: null }];
+  }
+  return items;
+}
+
 // --- 媒体 widget（视频 / 文件） -----------------------------------------------
 
 /** 当前选中的媒体 widget 文档偏移；null 表示未选中。 */
@@ -1600,6 +1494,43 @@ function clearMediaSelection(): void {
 }
 
 if (typeof document !== "undefined") {
+  // 视频块上的 mousedown 在 document capture 阶段拦截（round-10）。
+  // CM6 的 mousedown handler 挂在 contentDOM 的 capture 阶段，target 上的
+  // preventDefault 晚于它，MouseSelection 仍会建立；双击时 mouseup 走
+  // groupAt 选中 `![` 记号并弹正文胶囊工具条。document capture 最早，
+  // 在此 preventDefault 后 CM6 的 `eventBelongsToEditor` 直接返回 false。
+  document.addEventListener(
+    "mousedown",
+    (event) => {
+      if (event.button !== 0) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const widget = target.closest<HTMLElement>(
+        '.cm-media-widget[data-media-kind="video"]',
+      );
+      if (!widget) return;
+      if (
+        target.closest("input, textarea") !== null ||
+        (target as HTMLElement).isContentEditable === true
+      ) {
+        return;
+      }
+      const r = widget.getBoundingClientRect();
+      // 命中盒 ::before 向左右各伸 50vw：只在真实矩形内拦截，带外让点击
+      // 落到 document click 处理器清除选中。
+      if (
+        event.clientX < r.left ||
+        event.clientX > r.right ||
+        event.clientY < r.top ||
+        event.clientY > r.bottom
+      ) {
+        return;
+      }
+      event.preventDefault();
+    },
+    true,
+  );
+
   // 选中态生命周期（#2745 终版）：点击选中后**保持**，直到点击块外才取消。
   // 早先的 document pointermove 自动清除（#2724）与 #2745 验收冲突——真机
   // 「点击选中后鼠标滑出画面，8 个把手就消失」。悬停从不选中（只有 click
@@ -1607,7 +1538,28 @@ if (typeof document !== "undefined") {
   document.addEventListener("click", (event) => {
     const target = event.target as Node | null;
     if (!(target instanceof Element)) return;
-    if (target.closest(".cm-media-widget")) return;
+    const widget = target.closest(".cm-media-widget");
+    if (widget) {
+      // 命中盒 `::before` 向左右各伸 50vw（editor.css），点击会落在 widget
+      // 上却远在真实画面之外。视频块只认真实容器矩形内的点击：带外视为
+      // 「点外面」清掉选中（round-10 真机「点画面外把手不消失」）。
+      if (widget instanceof HTMLElement &&
+          widget.dataset.mediaKind === "video") {
+        const r = widget.getBoundingClientRect();
+        const inside =
+          event.clientX >= r.left &&
+          event.clientX <= r.right &&
+          event.clientY >= r.top &&
+          event.clientY <= r.bottom;
+        const onInput =
+          target instanceof Element &&
+          (target.closest("input, textarea") !== null ||
+            (target as HTMLElement).isContentEditable === true);
+        if (inside || onInput) return;
+      } else {
+        return;
+      }
+    }
     // 把手画在覆盖层（`[data-media-pane]`）里，不在 widget 内；点把手若落到
     // 这里会被当成「点外面」清掉选中，表现为「点一下视频就取消选中」。
     if (target.closest("[data-media-pane]")) return;
@@ -1818,18 +1770,48 @@ class MediaWidget extends WidgetType {
       selectMedia(this._from);
     });
 
-    // 视频占位上的 mousedown 不下传编辑器（镜像 ImageWidget #1453）：否则
-    // 浏览器会设置文本光标、CM6 再把光标滚进视口——真机表现为第一次单击
-    // 视频整篇上跳并选中无关文字。输入类元素例外（题注输入框需正常聚焦）。
+    // 视频占位上的 mousedown 拦截在 document capture 阶段统一做（见文件下方
+    // 的 document 监听）：target 上的 preventDefault 晚于 CM6 的 contentDOM
+    // capture handler，MouseSelection 仍会建立，双击会选中 `![` 记号。
     container.addEventListener("mousedown", (event) => {
+      if (event.button !== 0) return;
       const target = event.target;
       if (
         target instanceof Element &&
-        target.closest("input, textarea, [contenteditable='true']")
+        (target.closest("input, textarea") !== null ||
+          (target as HTMLElement).isContentEditable === true)
       ) {
         return;
       }
       event.preventDefault();
+    });
+
+    // 双击不得落到编辑器：否则 CM6 会选中 markdown 记号（`![`）并弹正文胶囊
+    // 工具条，画面却仍显示选中态（round-10 真机「双击出工具条、选中没把手」）。
+    // 视频块的双击归选中态：拦截默认行为与冒泡，并确保本块选中。
+    container.addEventListener("dblclick", (event) => {
+      const target = event.target;
+      const editable =
+        target instanceof Element &&
+        (target.closest("input, textarea") !== null ||
+          (target as HTMLElement).isContentEditable === true);
+      if (editable) return;
+      // 双击画面左右空白（命中盒 `::before` 向左右各伸半行）不得选中视频：
+      // 只认真实容器矩形内的双击（#2745 真机「双击画面外两边还是会选中视频」）。
+      // 矩形外不 preventDefault / stopPropagation / selectMedia——交给 document
+      // 的点击外部行为清除选中。
+      const r = container.getBoundingClientRect();
+      if (
+        event.clientX < r.left ||
+        event.clientX > r.right ||
+        event.clientY < r.top ||
+        event.clientY > r.bottom
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      selectMedia(this._from);
     });
 
     return container;
@@ -2055,6 +2037,7 @@ export function createImageDecorations(
             ref.title,
             attrs.crop,
             attrs.align,
+            resolveFn,
           ),
           inclusive: false,
         }).range(from, to),
@@ -2136,6 +2119,7 @@ export function createImageDecorations(
             null,
             attrs.crop,
             attrs.align,
+            resolveFn,
           ),
           inclusive: false,
         }).range(bangPos, to),

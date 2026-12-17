@@ -180,12 +180,10 @@
   pointer-events: auto;
 }
 
-/* 画面中央的播放/错误大图标不参与命中：编辑态点击画面 = 选中块（与图片同一
- * 模型），播放由控制条的播放按钮承担。双类提高特异性，压过 ArtPlayer 运行时
- * 注入的 `.art-video-player.art-mask-show .art-state{pointer-events:auto}`。 */
-[data-media-edit="true"] .art-video-player.art-video-player .art-state {
-  pointer-events: none !important;
-}
+/* 画面中央的播放标识（.art-state）在编辑态恢复 ArtPlayer 的 mask-show 指针：
+ * 仅暂停（mask 显示）时可命中，单击它播放/暂停；画面其余区域仍穿透到占位，
+ * 点击选中块（与图片同一选中模型）。别动 .art-controls/.art-control 的
+ * pointer-events auto 列表。 */
 
 /* 窄宽两级降级：先压缩控件盒与间距，再缩小图标，保证全部按钮可见。 */
 .art-video-player.vp-compact .art-controls {

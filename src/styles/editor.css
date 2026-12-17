@@ -1462,6 +1462,9 @@ body {
   background: var(--app-sunken);
   border-radius: var(--media-radius);
   color-scheme: dark;
+  /* 双击画面不得选中 markdown 记号（round-10：双击弹正文胶囊工具条）。 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* 命中盒铺满整行（round-6）：视频块是 inline-block，只覆盖声明宽度；块右缘
@@ -6167,111 +6170,55 @@ body.cm-table-bar-dragging * {
   accent-color: var(--app-accent);
 }
 
-/* ── 编辑态双击图片放大浮层（E-24）────────────────────────────────
-   单例遮罩：固定满视口、深色半透明，图片居中按视口缩放。z-index 取
-   4000 与页签名信息窗同层（高于播放器覆盖层 40 / 工具条 60），确保
-   盖住应用 UI。只展示，不改文档。 */
-.cm-image-lightbox {
+/* 双击放大浮层（E-24 / E-30） */
+.cm-image-maximize {
   position: fixed;
   inset: 0;
-  z-index: 4000;
+  z-index: 9999;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.72);
-  cursor: zoom-out;
-}
-
-.cm-image-lightbox-img {
-  max-width: 92vw;
-  max-height: 92vh;
-  object-fit: contain;
-  border-radius: var(--media-radius);
-  box-shadow: var(--app-shadow);
-  cursor: default;
-}
-
-.cm-image-lightbox-close {
-  position: absolute;
-  top: var(--space-4);
-  right: var(--space-4);
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--app-surface);
+  background: rgba(0, 0, 0, 0.85);
   color: var(--app-text);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-  box-shadow: var(--app-shadow);
 }
 
-.cm-image-lightbox-close:hover {
-  background: var(--app-sunken);
-}
-
-/* 浮层工具条（round-9）：与窗格图片查看器 `image-viewer-bar` 同风格——
-   顶部居中、surface 底 + 边框 + 圆角 + 面板阴影，控件 14px 图标。
-   外层 wrapper 满宽、pointer-events:none，只有内层条接收点击。 */
-.cm-image-lightbox-toolbar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.cm-image-lightbox-bar {
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: var(--space-4) 6px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--radius-12);
-  background: var(--app-surface);
-  box-shadow: var(--shadow-panel);
-  height: var(--sf-ctrl-height);
-}
-
-.cm-image-lightbox-tool,
-.cm-image-lightbox-scale {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  padding: 0;
-  border: none;
+.cm-image-maximize img {
+  /* transform-only 缩放（十一轮真机「捏两次后缩放变慢」）：布局宽高固定为
+     1× 适配基准，缩放/平移/旋转全走 style.transform，热路径零布局读写。
+     绝对定位居中由脚本写 left/top/transform-origin，这里只兜底视觉。 */
+  object-fit: contain;
   border-radius: var(--app-radius);
-  background: transparent;
-  color: var(--app-text-2);
-  cursor: pointer;
 }
 
-.cm-image-lightbox-tool {
-  width: calc(var(--space-8) * 3.5);
-}
-
-.cm-image-lightbox-scale {
-  min-width: calc(var(--space-8) * 6.5);
-  font-size: var(--fs-12);
-  font-variant-numeric: tabular-nums;
-}
-
-.cm-image-lightbox-tool:hover,
-.cm-image-lightbox-scale:hover {
+/* 放大层自制气泡提示（#1563）：挂 body、fixed 不被浮层裁剪；
+   深灰底 + 下三角，替代 WKWebView 不渲染的原生 title。 */
+.cm-image-max-tooltip {
+  position: fixed;
+  z-index: 10000;
+  transform: translate(-50%, -100%);
+  padding: var(--space-4) 10px;
+  border-radius: var(--radius-4);
   background: var(--app-sunken);
+  color: var(--app-text);
+  box-shadow: var(--shadow-menu);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
-.cm-image-lightbox-tool svg {
-  width: calc(var(--space-8) + var(--space-8) - var(--space-2));
-  height: calc(var(--space-8) + var(--space-8) - var(--space-2));
+.cm-image-max-tooltip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  background: var(--app-sunken);
+  transform: translateX(-50%) rotate(45deg);
 }
+
+/* 放大层工具条与独立图片查看器统一（十一轮用户要求）：复用
+   `image-viewer-controls` / `image-viewer-hotzone` / `image-viewer-bar`
+   结构与显隐规则（见上 6117-6134），顶部居中、默认淡出、热区/条 hover 或
+   focus-within 时显示。淡出态仍可点（不关 pointer-events）。 */

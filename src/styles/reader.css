@@ -1215,8 +1215,10 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
 }
 
 /* 视频/音频：`![](clip.mp4)` 渲染成播放器。视频默认 2/3 内容区宽（B9，与编辑态
- * `.cm-media-widget[data-media-kind="video"]` 同档），居中；音频仍撑满。 */
-.preview-content video {
+ * `.cm-media-widget[data-media-kind="video"]` 同档），居中；音频仍撑满。
+ * 例外：内联播放器（ArtPlayer）内部的 `.art-video` 不适用此规则——它填满播放器容器，
+ * 若一并缩到 66.67% 即真机预览「画面缩小」。 */
+.preview-content video:not(.art-video) {
   display: block;
   width: 66.67%;
   max-width: 100%;
@@ -1239,27 +1241,11 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   position: relative;
 }
 
-/* #2456：预览态内嵌视频宽度拖拽手柄（写回 {width=…}，与编辑态同语法）。
- * 悬停显隐：默认 opacity 0，`.is-visible`（pointerenter / 拖拽中）才显示。 */
-.preview-content .preview-media-resize-handle {
-  position: absolute;
-  top: 50%;
-  right: -5px;
-  transform: translateY(-50%);
-  width: 10px;
-  height: 10px;
-  border: none;
-  border-radius: 50%;
-  background: var(--app-accent);
-  box-shadow: 0 0 0 1px var(--app-surface);
-  cursor: ew-resize;
-  z-index: 41;
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.preview-content .preview-media-resize-handle.is-visible {
-  opacity: 1;
+/* round-10：预览态视频块选中描边（与 .cm-media-widget[data-selected="true"]
+ * 同款；预览态在 .preview-content 下，不能直接用 editor.css 的选择器）。 */
+.preview-content .preview-media-slot[data-selected="true"] {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
 
 .preview-content audio {

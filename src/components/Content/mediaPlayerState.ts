@@ -10,6 +10,7 @@
  * - 其他格的操作不影响本格
  */
 
+
 export interface MediaSource {
   filePath: string;
   url: string;
@@ -26,6 +27,18 @@ export interface MediaSource {
    * 缺省（预览态单占位 / 独立页签）时按 paneId 去重，与既有口径一致。
    */
   slotKey?: string;
+  /**
+   * 注册来源模式（预览态 / 编辑态）。**不进 mediaKey**：同一视频块在两态间
+   * 必须复用同一播放器实例（#2743）。宿主据此区分「同一占位的两种几何」，
+   * 切模式时重测，不沿用另一态的 rect（round-10 真机「预览→编辑画面漂移」）。
+   */
+  slotMode?: "preview" | "edit";
+  /**
+   * 注册时所属文档路径（预览态由 PreviewView 透传）。用于「源可见性绑定活动
+   * 文档」门禁：切页签后旧文档的预览源不得在新文档上显示（round-10 残留）。
+   * **不进 mediaKey**——两态复用同一实例的 #2743 契约不变。
+   */
+  docPath?: string;
 }
 
 export interface MediaPlayerState {
@@ -81,7 +94,11 @@ export const mediaPlayer = {
     const sameSource =
       index >= 0 &&
       sources[index].url === source.url &&
-      sources[index].filePath === source.filePath;
+      sources[index].filePath === source.filePath &&
+      // slotMode 变化必须 emit（round-11）：宿主的选择器按模式限定
+      // （.cm-media-widget / .preview-media-slot），模式不变则沿用旧 rect，
+      // 切模式后覆盖层会停在另一态的占位几何（真机「预览→编辑画面漂移」）。
+      sources[index].slotMode === source.slotMode;
     const next = sources.slice();
     if (index >= 0) next[index] = source;
     else next.push(source);
@@ -94,7 +111,9 @@ export const mediaPlayer = {
   /** 某个格的媒体 tab 切走：保持播放，移出视口。缺省收起最近一次 show 的格。 */
   minimize(paneId?: string) {
     const key = paneId ?? lastKey;
-    if (!key || visible[key] !== true) return;
+    if (!key || visible[key] !== true) {
+      return;
+    }
     visible = { ...visible, [key]: false };
     emit();
   },
@@ -150,9 +169,11 @@ export const mediaPlayer = {
    * 编辑态视频块缩放手柄显隐（#2456）。
    *
    * 只改目标键，不动其它源；`emit` 让 `MediaPlayerHost` 重渲染把手层。
+   * 同值也 emit（round-10）：选中态可能已在别处写入而宿主尚未挂载把手层
+   * （DOM 重建 / updateDOM 复用 / 切模式后重渲染），早退会让「选中但无把手」
+   * 一直留着。多一次重渲染的代价远小于状态失同步。
    */
   setHandleVisible(key: string, next: boolean) {
-    if (handleVisible[key] === next) return;
     handleVisible = { ...handleVisible, [key]: next };
     emit();
   },

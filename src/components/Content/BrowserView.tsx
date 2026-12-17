@@ -12,6 +12,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,6 +32,7 @@ import {
   dispatchBridgeMessage,
   displayAddress,
   ensureBrowser,
+  hasBrowserWebview,
   hideBrowser,
   inlineCompletion,
   isPublicHttpUrl,
@@ -230,6 +232,17 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const [address, setAddress] = useState(
     tab?.browserState?.url ?? tab?.path ?? "",
   );
+  // 首屏加载遮罩：新建子 webview 到页面绘制完成之间，原生层是未绘制的黑。
+  // pageReady 期间用不透明盖板盖住占位区（不盖工具栏），隐藏黑底。
+  const [pageReady, setPageReady] = useState(true);
+  const loadTimerRef = useRef<number | null>(null);
+
+  const clearLoadTimer = useCallback(() => {
+    if (loadTimerRef.current !== null) {
+      window.clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+    }
+  }, []);
 
   // 新建页签（仍在默认起始页）时聚焦地址栏，直接输入网址即可导航；
   // 已导航过的页签切回来不抢焦点（页面交互优先）。
@@ -256,6 +269,12 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         canGoForward: payload.canGoForward,
       });
       if (payload.url) setAddress(payload.url);
+      // 页面绘制完成 → 撤首屏遮罩；loading=true 的中间态不撤（旧页面仍
+      // 可见则不遮，见 pageReady 初值策略）。
+      if (!payload.loading && payload.url) {
+        clearLoadTimer();
+        setPageReady(true);
+      }
     }).then((fn) => {
       // StrictMode 双挂载：清理先于 resolve 时迟到反注册，防监听器泄漏
       //（晨测五轮：泄漏监听曾使 linkroute 建签两次）。
@@ -269,7 +288,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       disposed = true;
       unlisten?.();
     };
-  }, [tabId, updateBrowserState]);
+  }, [tabId, updateBrowserState, clearLoadTimer]);
 
   // 外部 scheme 确认（BR-11）：Rust 取消导航并广播，本页签弹出确认条；
   // 同 URL 已在确认中则去重，防 iframe/重复触发刷屏。
@@ -378,22 +397,59 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   // 都必须 hide 子 webview 并清下沉样式——漏掉会让原生层一直浮在 DOM 上盖住
   // 新页签（真机实测：切页签无视觉变化，直到再次点击该页签）。
   const desiredRef = useRef(new Map<string, boolean>());
-  useEffect(() => {
+  // useLayoutEffect：切走/关闭页签时 html.sink-probe 必须在同一 commit
+  // 同步移除，否则浏览器窗口已恢复不透明而 DOM 仍透明 → 闪黑一帧。
+  useLayoutEffect(() => {
     const desired = desiredRef.current;
     return () => {
       desired.delete(tabId);
       lastBoundsRef.current = "";
+      clearLoadTimer();
       setSinkStyle(tabId, false);
       void hideBrowser(tabId);
     };
-  }, [tabId]);
+  }, [tabId, clearLoadTimer]);
+
+  // 切页签（同组件换 tabId）/ 直达 URL 挂载的遮罩复位：
+  // ① 上一张页签的 pageReady 不得漏给新页签（切走再切回若新页签仍在加载，
+  //    盖板会缺失露出黑底）；② 直接带 URL 挂载（browserHome 直达 / 会话恢复）
+  //    且尚无子 webview 时，新层未绘制 → 立即盖板 + 兜底定时。
+  // 只依赖 [tabId]：navigateTo 的 URL/loading 更新不重跑本 effect，故同页签
+  // 首次导航时 navigateTo 先 setPageReady(false)，不会被这里翻回 true。
+  // 必须排在下面 ensure（hasUrl effect）之前：直达 URL 挂载时 ensure 会先
+  // opened.add(tabId)，若在其后跑本 effect 则 hasBrowserWebview 已为真，
+  // 盖板永不出现。coverDecidedRef 防 StrictMode 双挂载：第一次已决定后，
+  // 第二次（ensure 已跑、hasBrowserWebview 翻真）不得把盖板翻回 true。
+  const coverDecidedRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (coverDecidedRef.current === tabId) return;
+    coverDecidedRef.current = tabId;
+    clearLoadTimer();
+    const currentUrl = tab?.browserState?.url ?? tab?.path ?? "";
+    if (
+      currentUrl !== "" &&
+      !hasBrowserWebview(tabId) &&
+      (tab?.browserState?.loading ?? false)
+    ) {
+      setPageReady(false);
+      loadTimerRef.current = window.setTimeout(() => {
+        loadTimerRef.current = null;
+        setPageReady(true);
+      }, 10_000);
+    } else {
+      setPageReady(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabId, clearLoadTimer]);
 
   // 可见性 / 首次导航：active 翻转或 URL 由空变非空时执行。
   // 起始页（url 为空）不建 webview；首次导航经 updateBrowserState 让 hasUrl
   // 翻转后本 effect 才跑，ensure → show → setSinkStyle 一次补齐。
   const url = tab?.browserState?.url ?? tab?.path ?? "";
   const hasUrl = url !== "";
-  useEffect(() => {
+  // useLayoutEffect：激活态切换（切页签/分屏）时 class 同 commit 落地，
+  // 避免「窗口已透明、DOM 未透明」的一帧黑。
+  useLayoutEffect(() => {
     if (!hasUrl) return;
     const el = placeholderRef.current;
     if (!el) return;
@@ -504,6 +560,16 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   const navigateTo = useCallback(
     (nextUrl: string) => {
       updateBrowserState(tabId, { url: nextUrl, loading: true });
+      // 首次打开（无子 webview）：新建层尚未绘制，先盖遮罩；已开页签导航
+      // 保持旧页面可见，不遮。兜底定时防加载卡死时盖板永不撤。
+      if (!hasBrowserWebview(tabId)) {
+        setPageReady(false);
+        clearLoadTimer();
+        loadTimerRef.current = window.setTimeout(() => {
+          loadTimerRef.current = null;
+          setPageReady(true);
+        }, 10_000);
+      }
       void openOrNavigate(
         tabId,
         nextUrl,
@@ -511,7 +577,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           new DOMRect(0, 0, 800, 600)),
       ).catch((err) => console.error("[browser] navigate failed", err));
     },
-    [tabId, updateBrowserState],
+    [tabId, updateBrowserState, clearLoadTimer],
   );
 
   const pickSuggestion = useCallback(
@@ -847,6 +913,16 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
             }}
             onOpenSettings={() => useBrowserSettingsStore.getState().open(tabId)}
           />
+        )}
+        {/* 首屏遮罩：新建子 webview 尚未绘制时占位区透出原生黑底，用不透明
+            盖板遮住（不盖工具栏/页签条）。页面 loading=false 或兜底超时后撤。 */}
+        {hasUrl && !pageReady && (
+          <div
+            data-testid="browser-loading-cover"
+            className="absolute inset-0 z-[1] flex items-center justify-center bg-[var(--app-bg)]"
+          >
+            <span className="text-[13px] text-[var(--app-text-3)]">正在加载…</span>
+          </div>
         )}
       </div>
       {settingsOpen && (

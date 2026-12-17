@@ -83,10 +83,25 @@ async function openDoc(
   await page
     .locator(mode === "preview" ? ".preview-content" : ".cm-content")
     .waitFor({ timeout: 10000 });
+  // 长文档里视频块可能在视口外（CM6 虚拟化 → 覆盖层屏外是正确行为），
+  // 只等挂载不要求可见。预览态是占位内联播放器（无 overlay 宿主）。
   await page
-    .locator("[data-media-pane] .art-video-player")
+    .locator(
+      mode === "preview"
+        ? ".preview-media-slot .art-video-player"
+        : "[data-media-pane] .art-video-player",
+    )
     .first()
-    .waitFor({ timeout: 10000 });
+    .waitFor({ timeout: 10000, state: "attached" });
+}
+
+/** 点击占位非中心位置：命中画面但不落进中心 80×80 的 .art-state（否则会播放）。 */
+async function clickWidgetToSelect(
+  page: Page,
+  widget: ReturnType<Page["locator"]>,
+): Promise<void> {
+  const box = (await widget.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.2, box.y + box.height / 2);
 }
 
 test("[round7] 编辑态悬停无把手，点击选中出 8 把手", async ({ page }) => {
@@ -112,7 +127,7 @@ test("[round7] 编辑态悬停无把手，点击选中出 8 把手", async ({ pa
   await page.screenshot({ path: path.join(OUT, "hover-no-handles.png") });
 
   // 点击选中：出 8 把手，且 e 把手可命中（fixed 层不被圆角裁切）。
-  await widget.click();
+  await clickWidgetToSelect(page, widget);
   const layer = page.locator(".cm-media-resize-layer");
   await expect(layer).toHaveCount(1);
   await expect(handles).toHaveCount(8);
@@ -153,7 +168,7 @@ test("[round7] 隐藏源后覆盖层保持屏外、把手层卸载；切回恢�
 
   const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
   const host = page.locator("[data-media-pane]");
-  await widget.click();
+  await clickWidgetToSelect(page, widget);
   await expect(page.locator(".cm-media-resize-layer")).toHaveCount(1);
   await expect(host).not.toHaveCSS("left", "-99999px");
 
@@ -172,8 +187,10 @@ test("[round7] 隐藏源后覆盖层保持屏外、把手层卸载；切回恢�
 
   // 切回（重新打开同一文档）：选中态与把手层恢复。
   await openDoc(page, "![clip](<assets/clip.mp4>)\n\n正文\n", "edit", "hide");
+  // 占位由 CM6 虚拟化延迟挂载，等它进 DOM 后覆盖层才定位。
+  await widget.waitFor({ timeout: 10000 });
   await expect(host).not.toHaveCSS("left", "-99999px");
-  await widget.click();
+  await clickWidgetToSelect(page, widget);
   await expect(page.locator(".cm-media-resize-layer")).toHaveCount(1);
   await expect(page.locator(".cm-media-resize-layer .cm-image-handle")).toHaveCount(
     8,
@@ -314,16 +331,19 @@ test("[round7] 覆盖层宿主与画面盒圆角 = --media-radius", async ({ pag
   expect(info.hostOverflow).toBe("hidden");
   await page.screenshot({ path: path.join(OUT, "radius-edit.png") });
 
-  // 预览态同一 token。
+  // 预览态同一 token（占位内联播放器：宿主是 .preview-media-slot，无 overlay）。
   await openDoc(page, "![clip](<assets/clip.mp4>)\n", "preview", "radius-prev");
   const prev = await page.evaluate(() => {
-    const host = document.querySelector<HTMLElement>("[data-media-pane]")!;
-    const player = host.querySelector<HTMLElement>(".art-video-player")!;
+    const host = document.querySelector<HTMLElement>("[data-media-pane]");
+    const slot = document.querySelector<HTMLElement>(".preview-media-slot")!;
+    const player = slot.querySelector<HTMLElement>(".art-video-player")!;
     return {
-      hostRadius: getComputedStyle(host).borderRadius,
+      overlayHost: !!host,
+      hostRadius: getComputedStyle(slot).borderRadius,
       playerRadius: getComputedStyle(player).borderRadius,
     };
   });
+  expect(prev.overlayHost).toBe(false);
   expect(prev.hostRadius).toBe("6px");
   expect(prev.playerRadius).toBe("6px");
 });

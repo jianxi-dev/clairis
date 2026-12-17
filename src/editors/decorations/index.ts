@@ -539,6 +539,7 @@ class editMediaSlotRegistrar {
   private timeout = 0;
   private observer: MutationObserver | null = null;
   private destroyed = false;
+  private lastScrollTop = -1;
 
   constructor(private readonly view: EditorView) {
     // 首帧：ViewPlugin.update 不在初始挂载时触发，装饰 DOM 落地后补一次扫描。
@@ -556,6 +557,17 @@ class editMediaSlotRegistrar {
 
   private scan(): void {
     if (this.destroyed) return;
+    // 滚动守卫（#2722 回归修复）：scrollTop 变化期间的 DOM 突变是 CM6 虚拟化
+    // 增删，此时卸载判定会让占位在虚拟化边界反复 minimize/show——覆盖层带
+    // 过期 rect 重现（真机探针：单帧错位 2232px）。滚动中只注册不卸载；
+    // 滚动停稳后的下一次突变/文档变化再全量扫描收尾（删除清理不丢）。
+    const top = this.view.scrollDOM.scrollTop;
+    const scrolling = this.lastScrollTop !== -1 && top !== this.lastScrollTop;
+    this.lastScrollTop = top;
+    if (scrolling) {
+      syncEditMediaSlots(this.view.dom, { skipUnreg: true });
+      return;
+    }
     syncEditMediaSlots(this.view.dom);
   }
 

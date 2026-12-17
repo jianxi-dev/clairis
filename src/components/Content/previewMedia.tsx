@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { mediaUrlForPath } from "../../lib/mediaUrl";
 import { mediaPlayer } from "./mediaPlayerState";
+import VideoPlayer from "./VideoPlayer"; // EXPERIMENT: 内联视频渲染验证
 
 /**
  * MD 内嵌视频占位的共享 hydrate（#1863 / #2255）。
@@ -20,6 +21,7 @@ export function MediaPreviewRegistrar({
   fileKind,
   embedded = false,
   slotKey,
+  docPath,
   onResizeHandle,
 }: {
   filePath: string;
@@ -28,12 +30,16 @@ export function MediaPreviewRegistrar({
   embedded?: boolean;
   /** 块级 key（预览态内嵌按媒体引用文档偏移，与编辑态同 key，#2743）。 */
   slotKey?: string;
+  /** 注册时所属文档路径：源可见性绑定活动文档门禁（round-10 切页签残留）。 */
+  docPath?: string;
   /** 预览态宽度拖拽手柄（#2456）：由宿主注入，渲染进 React 管理的占位内。 */
   onResizeHandle?: (el: HTMLElement) => void;
 }) {
   const placeholderRef = useRef<HTMLDivElement | null>(null);
   // 占位节点重新挂载（页签被移到别的格）时自增，触发下面的 effect 重跑。
   const [mountEpoch, setMountEpoch] = useState(0);
+  // EXPERIMENT: 内联视频渲染验证 —— 记录所属格，供内联 VideoPlayer 传 paneId。
+  const [paneId, setPaneId] = useState<string | undefined>(undefined);
   const refCallback = useCallback(
     (el: HTMLDivElement | null) => {
       placeholderRef.current = el;
@@ -50,6 +56,7 @@ export function MediaPreviewRegistrar({
       placeholderRef.current
         ?.closest("[data-pane-id]")
         ?.getAttribute("data-pane-id") ?? undefined;
+    setPaneId(paneId);
     const key = slotKey ? `${paneId}@${slotKey}` : paneId;
     mediaPlayer.show({
       filePath,
@@ -58,9 +65,11 @@ export function MediaPreviewRegistrar({
       paneId,
       embedded,
       slotKey,
+      docPath,
+      slotMode: "preview",
     });
     return () => mediaPlayer.minimize(key);
-  }, [filePath, fileKind, mountEpoch, embedded, slotKey]);
+  }, [filePath, fileKind, mountEpoch, embedded, slotKey, docPath]);
 
   return (
     <div
@@ -70,7 +79,33 @@ export function MediaPreviewRegistrar({
         width: "100%",
         height: "100%",
         minHeight: 200,
+        position: "relative",
       }}
-    />
+    >
+      {/* EXPERIMENT: 内联视频渲染验证 —— 预览态 embedded 直接渲染在占位内，
+          随滚动容器原生移动（不注册覆盖层）。编辑态等其他消费方仍走
+          mediaPlayer.show 覆盖层路径。 */}
+      {embedded ? (
+        <div
+          data-experiment-inline-video
+          style={{
+            position: "absolute",
+            inset: 0,
+            zIndex: 1,
+            borderRadius: "var(--media-radius)",
+            overflow: "hidden",
+          }}
+        >
+          <VideoPlayer
+            filePath={filePath}
+            url={mediaUrlForPath(filePath)}
+            fileKind={fileKind}
+            embedded={true}
+            paneId={paneId}
+            slotKey={slotKey}
+          />
+        </div>
+      ) : null}
+    </div>
   );
 }

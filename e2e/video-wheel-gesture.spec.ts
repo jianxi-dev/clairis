@@ -67,7 +67,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: `${evidenceDir}/${name}.png` });
 }
 
-test("左半无修饰键 wheel 调亮度、右半调音量", async ({ page }) => {
+test("非全屏时左/右半 wheel 不改亮度与音量；全屏后才生效", async ({ page }) => {
   await openPlayer(page);
   const rect = await playerRect(page);
   const midY = rect.top + rect.height / 2;
@@ -77,17 +77,36 @@ test("左半无修饰键 wheel 调亮度、右半调音量", async ({ page }) =>
   const before = await readState(page);
   expect(before.brightness).toBe(1);
 
+  // round-10：非全屏（预览/编辑/独立页签）交还页面滚动，不改亮度与音量
   await wheelAt(page, leftX, midY, -240);
+  await wheelAt(page, rightX, midY, -240);
+  const nonFullscreen = await readState(page);
+  expect(nonFullscreen.brightness).toBe(1);
+  expect(nonFullscreen.volume).toBe(before.volume);
+  await shot(page, "non-fullscreen-wheel-no-op");
+
+  // 进网页全屏
+  await page.locator(".art-control[data-name='fullscreen']").first().click();
+  await expect(page.locator(".art-video-player").first()).toHaveClass(
+    /art-fullscreen-web/,
+  );
+
+  const fsRect = await playerRect(page);
+  const fsMidY = fsRect.top + fsRect.height / 2;
+  const fsLeftX = fsRect.left + fsRect.width * 0.25;
+  const fsRightX = fsRect.left + fsRect.width * 0.75;
+
+  await wheelAt(page, fsLeftX, fsMidY, -240);
   await expect
     .poll(async () => (await readState(page)).brightness)
     .toBeGreaterThan(1);
-  await shot(page, "left-wheel-brightness");
+  await shot(page, "fullscreen-left-wheel-brightness");
 
-  await wheelAt(page, rightX, midY, -240);
+  await wheelAt(page, fsRightX, fsMidY, -240);
   await expect
     .poll(async () => (await readState(page)).volume)
     .toBeGreaterThan(before.volume);
-  await shot(page, "right-wheel-volume");
+  await shot(page, "fullscreen-right-wheel-volume");
 });
 
 test("Ctrl+wheel 仍只缩放，不改亮度与音量", async ({ page }) => {
@@ -123,42 +142,57 @@ test("无修饰键 wheel 不触发缩放", async ({ page }) => {
   await shot(page, "no-modifier-wheel-no-zoom");
 });
 
-test("touch 双指通道仍调亮度/音量", async ({ page }) => {
+test("touch 双指通道：非全屏无变化，全屏后调亮度/音量", async ({ page }) => {
   await openPlayer(page);
-  const result = await page.evaluate(async () => {
-    const player = document.querySelector(".art-video-player") as HTMLElement;
-    const video = player.querySelector("video") as HTMLVideoElement;
-    const rect = player.getBoundingClientRect();
-    const dispatch = (type: string, x: number, y: number): void => {
-      const touch = (id: number, tx: number, ty: number) =>
-        new Touch({ identifier: id, target: player, clientX: tx, clientY: ty });
-      player.dispatchEvent(
-        new TouchEvent(type, {
-          touches:
-            type === "touchend" ? [] : [touch(1, x, y), touch(2, x + 10, y)],
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    };
-    const leftX = rect.left + rect.width * 0.25;
-    const rightX = rect.left + rect.width * 0.75;
-    const midY = rect.top + rect.height / 2;
+  const dispatchPinch = (page: Page) =>
+    page.evaluate(() => {
+      const player = document.querySelector(".art-video-player") as HTMLElement;
+      const rect = player.getBoundingClientRect();
+      const dispatch = (type: string, x: number, y: number): void => {
+        const touch = (id: number, tx: number, ty: number) =>
+          new Touch({ identifier: id, target: player, clientX: tx, clientY: ty });
+        player.dispatchEvent(
+          new TouchEvent(type, {
+            touches:
+              type === "touchend" ? [] : [touch(1, x, y), touch(2, x + 10, y)],
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      };
+      const leftX = rect.left + rect.width * 0.25;
+      const rightX = rect.left + rect.width * 0.75;
+      const midY = rect.top + rect.height / 2;
 
-    dispatch("touchstart", leftX, midY);
-    dispatch("touchmove", leftX, midY - 120);
-    dispatch("touchend", leftX, midY - 120);
+      dispatch("touchstart", leftX, midY);
+      dispatch("touchmove", leftX, midY - 120);
+      dispatch("touchend", leftX, midY - 120);
 
-    video.volume = 0.2;
-    dispatch("touchstart", rightX, midY);
-    dispatch("touchmove", rightX, midY - 120);
-    dispatch("touchend", rightX, midY - 120);
+      const video = player.querySelector("video") as HTMLVideoElement;
+      video.volume = 0.2;
+      dispatch("touchstart", rightX, midY);
+      dispatch("touchmove", rightX, midY - 120);
+      dispatch("touchend", rightX, midY - 120);
 
-    return { volume: video.volume };
-  });
+      return { volume: video.volume };
+    });
+
+  // 非全屏：交还页面滚动，亮度与音量均不变
+  const nonFullscreen = await dispatchPinch(page);
+  expect((await readState(page)).brightness).toBe(1);
+  expect(nonFullscreen.volume).toBe(0.2);
+  await shot(page, "non-fullscreen-touch-no-op");
+
+  // 进网页全屏后手势生效
+  await page.locator(".art-control[data-name='fullscreen']").first().click();
+  await expect(page.locator(".art-video-player").first()).toHaveClass(
+    /art-fullscreen-web/,
+  );
+
+  const fullscreen = await dispatchPinch(page);
   await expect
     .poll(async () => (await readState(page)).brightness)
     .toBeGreaterThan(1);
-  expect(result.volume).toBeGreaterThan(0.2);
-  await shot(page, "touch-gesture-still-works");
+  expect(fullscreen.volume).toBeGreaterThan(0.2);
+  await shot(page, "fullscreen-touch-gesture-works");
 });

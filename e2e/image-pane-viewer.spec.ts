@@ -413,7 +413,7 @@ test("捏合：旋转状态下提交用 rotatedSize 交换宽高", async ({ page
   expect(Math.abs(after.height - before.width * 2)).toBeLessThanOrEqual(1);
 });
 
-test("无 data-testid=image-maximize；预览与编辑态双击无浮层", async ({
+test("独立图片页签与预览态双击无浮层；编辑态双击打开上版放大层", async ({
   page,
 }) => {
   await openStandaloneImage(page);
@@ -424,9 +424,33 @@ test("无 data-testid=image-maximize；预览与编辑态双击无浮层", async
 
   const doc = `![甲](assets/a.png)\n\n段落\n`;
   await openMarkdownInEdit(page, doc, "pane-viewer-inline");
-  await page.locator(".cm-image-widget img").first().dblclick();
+  // round-10：编辑态双击恢复上版放大查看层（E-24）。openMarkdownInEdit 用
+  // 默认 mock（asset:// 不可解码），这里换成可解码的 data URL 才有真实 <img>。
+  await page.addInitScript((src: string) => {
+    const win = window as unknown as Record<string, any>;
+    win.__TAURI_INTERNALS__.convertFileSrc = () => src;
+  }, IMG);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(
+    ({ doc }) => {
+      const win = window as unknown as BridgeWindow;
+      win.__biaoyue_openFile__(
+        `/tmp/pane-viewer-inline.md`,
+        doc,
+        "pane-viewer-inline.md",
+      );
+      win.__biaoyue_store__.getState().setEditorMode("edit");
+    },
+    { doc },
+  );
+  const inlineImg = page.locator(".cm-image-widget img").first();
+  await inlineImg.waitFor({ timeout: 10000, state: "visible" });
+  await inlineImg.dblclick();
+  await expect(page.getByTestId("img-maximize")).toHaveCount(1);
+  await page.keyboard.press("Escape");
   await expect(page.getByTestId("img-maximize")).toHaveCount(0);
-  await expect(page.locator(".cm-image-maximize")).toHaveCount(0);
+
   await page.evaluate(() => {
     const win = window as unknown as BridgeWindow;
     win.__biaoyue_store__.getState().setEditorMode("preview");

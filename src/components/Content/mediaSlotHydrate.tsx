@@ -60,6 +60,7 @@ export function hydratePreviewMediaSlots(
   root: HTMLElement,
   onResizeHandle?: (el: HTMLElement) => void,
   resolveSlotKey?: (slot: HTMLElement) => string | null,
+  docPath?: string,
 ): void {
   releasePreviewMediaSlots(root);
   root
@@ -74,6 +75,10 @@ export function hydratePreviewMediaSlots(
       if (slotKey !== null) slot.dataset.mediaFrom = slotKey;
       slot.dataset.mediaSlot = paneId;
       markSlotMounted(slot);
+      // 内联 VideoPlayer 的定位基准：占位转 positioning context。宽度/高度仍归
+      // CSS（.preview-media-slot width:66.67% / aspect-ratio:16/9）与 `{width}`
+      // 内联样式，不在这里写死（写 100% 会盖掉 66.67% 与写回的宽度）。
+      slot.style.position = "relative";
       const reactRoot = createRoot(slot);
       slotRoots.set(slot, reactRoot);
       reactRoot.render(
@@ -82,6 +87,7 @@ export function hydratePreviewMediaSlots(
           fileKind="video"
           embedded
           slotKey={slotKey ?? undefined}
+          docPath={docPath}
           onResizeHandle={onResizeHandle}
         />,
       );

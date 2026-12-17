@@ -2006,6 +2006,25 @@ function mockInvoke(cmd, args) {
       cmd === "browser_probe_exempt") {
     window.__biaoyue_browser_calls__ = window.__biaoyue_browser_calls__ || [];
     window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
+    // 模拟 Rust on_page_load：open/navigate 先报 loading=true，再异步报
+    // loading=false（首屏遮罩依赖此事件撤盖板，与真实 app 行为一致）。
+    if (cmd === "browser_open" || cmd === "browser_navigate") {
+      var tabId = (args || {}).tabId;
+      var url = (args || {}).url || "";
+      window.__mock_emit__("browser://state", {
+        tabId: tabId, url: url, title: "", loading: true,
+        canGoBack: false, canGoForward: false,
+      });
+      // 模拟 Rust on_page_load 完成事件。仅当测试未显式回灌过栈态时
+      // 才发（否则会覆盖测试用 __mock_emit__ 设置的 canGoBack/canGoForward）。
+      setTimeout(function () {
+        if (window.__biaoyue_browser_state_touched__) return;
+        window.__mock_emit__("browser://state", {
+          tabId: tabId, url: url, title: "", loading: false,
+          canGoBack: false, canGoForward: false,
+        });
+      }, 50);
+    }
     return null;
   }
   // ── 全局访问历史（browser-history-session 票 2）mock ────────

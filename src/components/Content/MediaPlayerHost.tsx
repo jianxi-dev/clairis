@@ -15,6 +15,7 @@ import {
 } from "./mediaPlayerState";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores";
+import { findLeaf } from "../../lib/paneTree";
 import VideoPlayer from "./VideoPlayer";
 import { EditorView } from "@codemirror/view";
 import {
@@ -53,11 +54,28 @@ function readPaneRect(host: HTMLElement, paneId: string): Rect | null {
  * 内嵌占位选择器：预览态 `data-media-slot` = paneId（单占位）；编辑态同格多
  * 视频块按 `data-media-from` 区分（#2254），故按 `paneId@from` 精确匹配。
  * `slotKey` 缺省（预览态 / 独立页签）时退化为单占位选择器。
+ *
+ * `slotMode` 限定占位所属模式（#2743）：`.preview-media-slot` 与
+ * `.cm-media-widget` 同带 `data-media-slot`+`data-media-from`，模式切换瞬间
+ * 两者可能同时在 DOM（旧态未拆、新态已建），不限定模式会测到另一态的占位 →
+ * 覆盖层对到错误位置（真机「预览→编辑画面漂移」）。
  */
-function slotSelector(paneId: string, slotKey?: string): string {
-  return slotKey && slotKey !== paneId
-    ? `[data-media-slot="${CSS.escape(paneId)}"][data-media-from="${CSS.escape(slotKey)}"]`
-    : `[data-media-slot="${CSS.escape(paneId)}"]`;
+function slotSelector(
+  paneId: string,
+  slotKey?: string,
+  slotMode?: "preview" | "edit" | null,
+): string {
+  const modeClass =
+    slotMode === "edit"
+      ? ".cm-media-widget"
+      : slotMode === "preview"
+        ? ".preview-media-slot"
+        : "";
+  const base =
+    slotKey && slotKey !== paneId
+      ? `[data-media-slot="${CSS.escape(paneId)}"][data-media-from="${CSS.escape(slotKey)}"]`
+      : `[data-media-slot="${CSS.escape(paneId)}"]`;
+  return modeClass ? `${modeClass}${base}` : base;
 }
 
 /** 内嵌源：定位到占位元素（MD 内嵌视频在正文流中的位置）。 */
@@ -65,8 +83,11 @@ function readSlotRect(
   host: HTMLElement,
   paneId: string,
   slotKey?: string,
+  slotMode?: "preview" | "edit" | null,
 ): Rect | null {
-  const slot = document.querySelector(slotSelector(paneId, slotKey));
+  const slot = document.querySelector(
+    slotSelector(paneId, slotKey, slotMode),
+  );
   if (!slot) return null;
   const parent = host.parentElement;
   if (!parent) return null;
@@ -111,10 +132,16 @@ export default function MediaPlayerHost() {
     [],
   );
 
-  if (state.sources.length === 0) return null;
+  // 预览态嵌入源由占位内联 VideoPlayer 渲染（随滚动原生移动）；
+  // 编辑态嵌入源与独立媒体页签（slotMode=preview 但 embedded=false，无正文占位）仍走 overlay。
+  // 注意：编辑源（syncEditMediaSlots）没有 docPath，不能按 docPath 过滤。
+  const visibleSources = state.sources.filter(
+    (s) => !(s.slotMode === "preview" && s.embedded === true),
+  );
+  if (visibleSources.length === 0) return null;
   return (
     <>
-      {state.sources.map((source) => (
+      {visibleSources.map((source) => (
         <PaneMediaPlayer
           key={mediaKey(source)}
           source={source}
@@ -143,11 +170,14 @@ function PaneMediaPlayer({
   const paneId = source.paneId ?? null;
   const embedded = source.embedded === true;
   const slotKey = source.slotKey ?? undefined;
+  const slotMode = source.slotMode ?? null;
   const [paneRect, setPaneRect] = useState<{
     paneId: string;
+    slotMode: string | null;
     rect: Rect | null;
   } | null>(null);
-  const probed = paneRect?.paneId === paneId;
+  const probed =
+    paneRect?.paneId === paneId && paneRect.slotMode === slotMode;
   const rect = probed ? paneRect.rect : null;
   /**
    * 屏外判定（#2722）。
@@ -172,8 +202,32 @@ function PaneMediaPlayer({
     const dir = source.filePath.slice(0, source.filePath.lastIndexOf("/") + 1);
     return openDirsKey.split("\n").some((open) => open !== "" && dir.startsWith(open));
   }, [paneId, source.filePath, openDirsKey]);
+  // 本格活动页签的文档路径：源可见性绑定活动文档门禁（切页签残留）。
+  const activeTabPath = useStore((s) => {
+    if (!paneId) return null;
+    const leaf = findLeaf(s.paneRoot, paneId);
+    const tid = leaf?.activeTabId ?? null;
+    return tid ? (s.tabs[tid]?.path ?? null) : null;
+  });
+  const foreignDoc =
+    slotMode !== null &&
+    !!source.docPath &&
+    !!activeTabPath &&
+    source.docPath !== activeTabPath;
   const offscreen =
-    !visible || (paneId !== null && (!probed || (rect === null && !docOpen)));
+    !visible ||
+    foreignDoc ||
+    (paneId !== null && (!probed || (rect === null && !docOpen)));
+  /**
+   * 每次渲染刷新的 offscreen 快照，供 `apply` 的同步直写分支读取。
+   *
+   * 同步直写必须尊重最新 offscreen：minimize（visible=false）后 RO / 滚动触发
+   * 的 `apply(sync=true)` 会按「保留上次位置」把覆盖层写回屏内，撤销 minimize
+   * ——e2e tab-switch 残留用例 4 failed 的根因。事件回调里 state 可能滞后一拍，
+   * 但 ref 随渲染刷新，minimize 的 emit 总在下一个 RO / 滚动事件前完成渲染。
+   */
+  const offscreenRef = useRef(offscreen);
+  offscreenRef.current = offscreen;
   /**
    * 最近一次实测 rect（含 paneId）：滚动路径同步写 DOM 时更新。
    *
@@ -186,8 +240,17 @@ function PaneMediaPlayer({
   const liveRectRef = useRef<{
     paneId: string;
     slotKey: string;
+    slotMode: string | null;
     rect: Rect | null;
   } | null>(null);
+  /**
+   * 重绑 ResizeObserver 到当前占位（round-10 真机「缩小后再拉大，画面不跟随」）。
+   *
+   * 拖动改宽后 CM6 会重建 widget DOM（`MediaWidget.updateDOM` 宽度变化返回
+   * false → 新节点），RO 观察的旧节点已脱离文档 → 后续拖动不再重测，覆盖层
+   * 停在旧 rect。把手层每帧改围时调它：重绑 RO 到当前占位并补一次实测。
+   */
+  const reobserveRef = useRef<() => void>(() => {});
 
   // 绘制前把最新实测 rect 回填 DOM：滚动同步分支已写过的帧不被随后到达的
   // 过期 state 提交覆盖。隐藏态（visible=false / 屏外）不得回填——否则
@@ -197,45 +260,65 @@ function PaneMediaPlayer({
     const host = hostRef.current;
     if (!host) return;
     const live = liveRectRef.current;
-    const next = live && live.paneId === paneId ? live.rect : null;
-    if (!next) return;
-    host.style.left = `${next.left}px`;
-    host.style.top = `${next.top}px`;
-    host.style.width = `${next.width}px`;
-    host.style.height = `${next.height}px`;
+    if (!live || live.paneId !== paneId || live.slotMode !== slotMode) return;
+    if (!live.rect) return;
+    host.style.left = `${live.rect.left}px`;
+    host.style.top = `${live.rect.top}px`;
+    host.style.width = `${live.rect.width}px`;
+    host.style.height = `${live.rect.height}px`;
   });
 
-  // 首帧 / 占位延迟挂载：slot 在宿主首次布局后才进 DOM（CM6 虚拟化），
+  // 首帧 / 占位延迟挂载 / 切模式：slot 在宿主首次布局后才进 DOM（CM6 虚拟化），
   // 此时既无 scroll 事件也无 ResizeObserver 触发，覆盖层会停在旧 rect。
-  // 绘制后补一帧实测，把覆盖层对到占位。
+  // 绘制后补一帧实测，把覆盖层对到占位。切模式（预览↔编辑）后占位几何不同，
+  // 必须重测，否则沿用另一态 rect（#2743 真机「预览→编辑画面漂移」）。
   useLayoutEffect(() => {
-    if (!paneId || probed) return;
+    if (!paneId || (probed && rect !== null)) return;
     const raf = requestAnimationFrame(() => {
       const host = hostRef.current;
       if (!host) return;
       const next = embedded
-        ? readSlotRect(host, paneId, slotKey)
+        ? readSlotRect(host, paneId, slotKey, slotMode)
         : readPaneRect(host, paneId);
-      if (next) liveRectRef.current = { paneId, slotKey: slotKey ?? "", rect: next };
+      if (!next) return;
+      liveRectRef.current = {
+        paneId,
+        slotKey: slotKey ?? "",
+        slotMode,
+        rect: next,
+      };
+      setPaneRect({ paneId, slotMode, rect: next });
     });
     return () => cancelAnimationFrame(raf);
-  }, [paneId, embedded, slotKey, probed]);
+  }, [paneId, embedded, slotKey, slotMode, probed, rect]);
 
-  // 回顶 / 占位重挂：slot 重新进 DOM 时同样无 scroll 事件，主动补一次实测。
-  const slotPresent = probed && rect !== null;
+  // 回顶 / 占位重挂 / 切回可见：slot 重新进 DOM 或源从隐藏恢复时同样无
+  // scroll 事件，主动补一次实测。
   useLayoutEffect(() => {
-    if (!paneId || !slotPresent) return;
+    if (!paneId || !visible) return;
     const host = hostRef.current;
     if (!host) return;
     const next = embedded
-      ? readSlotRect(host, paneId, slotKey)
+      ? readSlotRect(host, paneId, slotKey, slotMode)
       : readPaneRect(host, paneId);
     if (!next) return;
     const prev = liveRectRef.current;
-    if (prev && prev.paneId === paneId && rectsEqual(prev.rect, next)) return;
-    liveRectRef.current = { paneId, slotKey: slotKey ?? "", rect: next };
-    setPaneRect({ paneId, rect: next });
-  }, [paneId, embedded, slotKey, slotPresent]);
+    if (
+      prev &&
+      prev.paneId === paneId &&
+      prev.slotMode === slotMode &&
+      rectsEqual(prev.rect, next)
+    ) {
+      return;
+    }
+    liveRectRef.current = {
+      paneId,
+      slotKey: slotKey ?? "",
+      slotMode,
+      rect: next,
+    };
+    setPaneRect({ paneId, slotMode, rect: next });
+  }, [paneId, embedded, slotKey, slotMode, visible]);
 
   useEffect(() => {
     if (!paneId) {
@@ -265,20 +348,31 @@ function PaneMediaPlayer({
      */
     const apply = (next: Rect | null, sync: boolean): void => {
       const prev = liveRectRef.current;
-      // 保留旧值仅限「同一块占位被 CM6 虚拟化临时回收」：paneId 与 slotKey 都
-      // 相同才可能是同一占位。切模式（预览↔编辑）后 slotKey 会变，旧 rect 属于
-      // 另一模式的占位几何，保留即「视频画面漂移」（#2743）。
-      const sameSlot = prev !== null && prev.paneId === paneId && prev.slotKey === (slotKey ?? "");
+      // 保留旧值仅限「同一块占位被 CM6 虚拟化临时回收」：paneId / slotKey /
+      // slotMode 都相同才可能是同一占位。切模式（预览↔编辑）后几何不同，
+      // 保留即「视频画面漂移」（#2743）。
+      const sameSlot =
+        prev !== null &&
+        prev.paneId === paneId &&
+        prev.slotKey === (slotKey ?? "") &&
+        prev.slotMode === slotMode;
       const kept = !next && sameSlot ? prev.rect : next;
       // 去重针对**实测值**：保留值与实测值相等不等于「state 已同步」——
       // 回收帧里实测为 null、保留为旧值，若在此早退，`paneRect` 永远停在
-      // 旧值，`offscreen` 的文档关闭判据就永远不触发。
+      // 旧值，`offscreen` 判据就永远不触发。
       if (prev && sameSlot && rectsEqual(prev.rect, next)) {
         return;
       }
-      liveRectRef.current = { paneId, slotKey: slotKey ?? "", rect: kept };
+      liveRectRef.current = {
+        paneId,
+        slotKey: slotKey ?? "",
+        slotMode,
+        rect: kept,
+      };
       if (sync) {
-        if (!kept) {
+        // minimize 后滚动 / RO 触发的同步直写会按保留值拉回屏内、撤销
+        // minimize——offscreenRef 读最新屏外态防此。
+        if (!kept || offscreenRef.current) {
           host.style.left = "-99999px";
         } else {
           host.style.left = `${kept.left}px`;
@@ -288,15 +382,17 @@ function PaneMediaPlayer({
         }
         // 同步路径也提交 state：既有去重（rectsEqual）已挡住亚像素抖动，
         // 提交让重渲染语义完整（可见性 / 把手层依赖 paneRect）。
-        setPaneRect({ paneId, rect: next });
+        setPaneRect({ paneId, slotMode, rect: next });
         return;
       }
-      setPaneRect({ paneId, rect: next });
+      setPaneRect({ paneId, slotMode, rect: next });
     };
     const update = (): void => {
       raf = 0;
       apply(
-        embedded ? readSlotRect(host, paneId, slotKey) : readPaneRect(host, paneId),
+        embedded
+          ? readSlotRect(host, paneId, slotKey, slotMode)
+          : readPaneRect(host, paneId),
         false,
       );
     };
@@ -324,7 +420,7 @@ function PaneMediaPlayer({
         ? (pane.children[1] as HTMLElement)
         : pane;
     const slot = embedded
-      ? document.querySelector(slotSelector(paneId, slotKey))
+      ? document.querySelector(slotSelector(paneId, slotKey, slotMode))
       : null;
     const target = slot ?? content;
     // 滚动重算（#2373）：readXxxRect 用视口相对坐标，滚动时占位在动、覆盖层
@@ -333,12 +429,35 @@ function PaneMediaPlayer({
     //
     // 滚动路径同步写回（round-6）：rAF 在绘制后跑，本帧仍画旧 top，覆盖层
     // 相对占位漂移一个滚动步长。捕获阶段直接改 DOM，纠正本帧绘制。
-    const onScroll = (): void => {
+    //
+    // 滚动活动期逐帧纠正（round-10）：WKWebView 惯性滚动以低频派发 scroll
+    // 事件，而画面 16ms/帧——两次事件之间合成器已滚动、覆盖层无人纠正 = 肉眼
+    // 顿挫。rAF 回调在所有引擎的「绘制步骤」之前执行，故滚动活动期逐帧读占位
+    // 实测并同步写回，纠正必然落在绘制前，不依赖事件频率；静默 200ms 后自停。
+    let scrollLoopRaf = 0;
+    let lastScrollAt = 0;
+    const SCROLL_IDLE_MS = 200;
+    const scrollLoop = (): void => {
+      scrollLoopRaf = 0;
       apply(
-        embedded ? readSlotRect(host, paneId, slotKey) : readPaneRect(host, paneId),
+        embedded
+          ? readSlotRect(host, paneId, slotKey, slotMode)
+          : readPaneRect(host, paneId),
         true,
       );
-      schedule();
+      if (performance.now() - lastScrollAt < SCROLL_IDLE_MS) {
+        scrollLoopRaf = requestAnimationFrame(scrollLoop);
+      }
+    };
+    const onScroll = (): void => {
+      lastScrollAt = performance.now();
+      apply(
+        embedded
+          ? readSlotRect(host, paneId, slotKey, slotMode)
+          : readPaneRect(host, paneId),
+        true,
+      );
+      if (!scrollLoopRaf) scrollLoopRaf = requestAnimationFrame(scrollLoop);
     };
     window.addEventListener("scroll", onScroll, {
       capture: true,
@@ -349,34 +468,24 @@ function PaneMediaPlayer({
     // resize 在 WKWebView 下未必触发。显式事件让宿主重读 slot / 内容区，
     // 并（经 VideoPlayer 订阅）触发一次 autoSize，使画面回到占位。
     window.addEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
-    /**
-     * 布局位移观察（round-8：编辑态视频块漂移）。
-     *
-     * 只观察占位自身不够：占位**尺寸**不变、只是被上方内容（属性面板折叠 /
-     * frontmatter 高度变化 / 图片加载 / 分屏回流）推着**移动**时，
-     * ResizeObserver 不触发，覆盖层停在旧 rect 直到用户滚动。故把会改变
-     * 布局的祖先一并观察：内容区、`.cm-content` / `.preview-content`，
-     * 以及格内容容器（`[data-pane-id]` 的第二子节点）。尺寸变化走同一
-     * `schedule`，与滚动 / resize 路径共用去重与同步写回。
-     */
-    const layoutTargets: HTMLElement[] = [];
-    const pushTarget = (el: Element | null | undefined): void => {
-      if (el instanceof HTMLElement && !layoutTargets.includes(el)) {
-        layoutTargets.push(el);
-      }
+    // 拖动改宽与滚动同属「同帧必须对位」：滚动路径直接写 DOM（sync=true），
+    // 拖动若走 rAF + React state 会晚一帧 → 放大时占位与覆盖层之间出现细缝。
+    const syncMeasure = (): void => {
+      apply(
+        embedded
+          ? readSlotRect(host, paneId, slotKey, slotMode)
+          : readPaneRect(host, paneId),
+        true,
+      );
     };
-    pushTarget(content);
-    pushTarget(
-      (embedded ? slot : null)?.closest(".cm-content, .preview-content"),
-    );
-    pushTarget(
-      (embedded ? slot : null)?.closest(".cm-scroller, .content-scroll"),
-    );
     if (typeof ResizeObserver === "undefined" || !target) {
+      reobserveRef.current = () => syncMeasure();
       window.addEventListener("resize", schedule);
       return () => {
+        reobserveRef.current = () => {};
         if (raf) cancelAnimationFrame(raf);
         if (probeRaf) cancelAnimationFrame(probeRaf);
+        if (scrollLoopRaf) cancelAnimationFrame(scrollLoopRaf);
         window.removeEventListener("scroll", onScroll, { capture: true });
         window.removeEventListener("resize", schedule);
         window.removeEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
@@ -384,17 +493,29 @@ function PaneMediaPlayer({
     };
     const ro = new ResizeObserver(schedule);
     ro.observe(target);
-    for (const el of layoutTargets) ro.observe(el);
+    reobserveRef.current = () => {
+      if (embedded) {
+        const cur = document.querySelector(
+          slotSelector(paneId, slotKey, slotMode),
+        );
+        ro.disconnect();
+        const t = cur ?? content;
+        if (t) ro.observe(t);
+      }
+      syncMeasure();
+    };
     window.addEventListener("resize", schedule);
     return () => {
+      reobserveRef.current = () => {};
       if (raf) cancelAnimationFrame(raf);
       if (probeRaf) cancelAnimationFrame(probeRaf);
+      if (scrollLoopRaf) cancelAnimationFrame(scrollLoopRaf);
       ro.disconnect();
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", schedule);
       window.removeEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
     };
-  }, [paneId, embedded, slotKey]);
+  }, [paneId, embedded, slotKey, slotMode]);
 
   const style: CSSProperties = {
     position: "absolute",
@@ -429,12 +550,18 @@ function PaneMediaPlayer({
         embedded={source.embedded === true}
         paneId={paneId ?? undefined}
         slotKey={slotKey}
+        slotOverlay
         onTimeUpdate={(time) =>
           mediaPlayer.setCurrentTime(mediaKey(source), time)
         }
       />
       {handleVisible && slotKey && !offscreen ? (
-        <MediaResizeHandleLayer paneId={paneId} slotKey={slotKey} />
+        <MediaResizeHandleLayer
+          paneId={paneId}
+          slotKey={slotKey}
+          slotMode={slotMode}
+          onGeometryChange={() => reobserveRef.current()}
+        />
       ) : null}
     </div>
   );
@@ -453,11 +580,19 @@ function PaneMediaPlayer({
 function MediaResizeHandleLayer({
   paneId,
   slotKey,
+  slotMode,
+  onGeometryChange,
 }: {
   paneId: string | null;
   slotKey: string;
+  slotMode: "preview" | "edit" | null;
+  onGeometryChange?: () => void;
 }) {
   const layerRef = useRef<HTMLDivElement>(null);
+  // 回调经 ref 读取：父组件每次渲染都传新函数，若进 effect 依赖，
+  // 滚动期每帧 setPaneRect 重渲染都会拆掉重建把手层（会重新颤抖）。
+  const onGeometryChangeRef = useRef(onGeometryChange);
+  onGeometryChangeRef.current = onGeometryChange;
 
   useEffect(() => {
     const layer = layerRef.current;
@@ -467,7 +602,7 @@ function MediaResizeHandleLayer({
 
     const readSlot = (): HTMLElement | null =>
       document.querySelector<HTMLElement>(
-        `[data-media-slot="${CSS.escape(paneId ?? "")}"][data-media-from="${CSS.escape(slotKey)}"]`,
+        slotSelector(paneId ?? "", slotKey, slotMode),
       );
 
     // 把手层 fixed 定位：宿主 [data-media-pane] 的 overflow:hidden 会裁掉
@@ -511,15 +646,33 @@ function MediaResizeHandleLayer({
       const startH = slot.getBoundingClientRect().height;
       if (startW <= 0) return;
       const ratio = startH > 0 ? startW / startH : 16 / 9;
-      const widthAt = (dx: number, dy: number): number =>
+      // widget max-width:100% 相对包含块内容盒：上限取父行内容宽（扣 padding，
+      // 与 CSS max-width:100% 同口径）。用 clientWidth 会多出行的左右内边距
+      // （实测 6+2px）→ 拖到上限时可见宽比写回值小一截。
+      const parentEl = slot.parentElement;
+      const parentW = parentEl
+        ? parentEl.clientWidth -
+          parseFloat(getComputedStyle(parentEl).paddingLeft) -
+          parseFloat(getComputedStyle(parentEl).paddingRight)
+        : 0;
+      const maxW = parentW > 0 ? parentW : Infinity;
+      const rawWidthAt = (dx: number, dy: number): number =>
         spec.width
           ? clampWidth(startW + spec.signX * dx)
           : clampWidth(startH > 0 ? (startH + spec.signY * dy) * ratio : startW);
+      const widthAt = (dx: number, dy: number): number =>
+        Math.min(rawWidthAt(dx, dy), maxW);
       const originalWidth = slot.style.width;
 
+      // 记住最后一帧 onMove 的宽度：松手时 mouseup 的坐标与最后一帧 mousemove
+      // 在真机上可能差几像素（指针采样/合并）→ 用 up 坐标重算会写回比拖拽时
+      // 看到的略窄的值（真机「拉大后回缩一点」）。提交用户看到的值。
+      let lastWidth: number | null = null;
       const onMove = (move: MouseEvent): void => {
         const width = widthAt(move.clientX - startX, move.clientY - startY);
+        lastWidth = width;
         slot.style.width = `${Math.round(width)}px`;
+        onGeometryChangeRef.current?.();
       };
       const onUp = (up: MouseEvent): void => {
         window.removeEventListener("mousemove", onMove);
@@ -528,7 +681,7 @@ function MediaResizeHandleLayer({
         const dy = up.clientY - startY;
         slot.style.width = originalWidth;
         if (Math.hypot(dx, dy) < 3) return;
-        const width = widthAt(dx, dy);
+        const width = lastWidth ?? widthAt(dx, dy);
         const view = EditorView.findFromDOM(slot);
         if (!view) return;
         const liveFrom = Number(slot.dataset.mediaFrom);
@@ -538,6 +691,8 @@ function MediaResizeHandleLayer({
           Math.round(width),
           null,
         );
+        onGeometryChangeRef.current?.();
+        requestAnimationFrame(() => onGeometryChangeRef.current?.());
       };
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
@@ -549,7 +704,7 @@ function MediaResizeHandleLayer({
       layer.removeEventListener("mousedown", onMouseDown);
       layer.replaceChildren();
     };
-  }, [paneId, slotKey]);
+  }, [paneId, slotKey, slotMode]);
 
   return (
     <div

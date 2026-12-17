@@ -749,7 +749,7 @@ async function openEmbeddedDoc(page: Page): Promise<void> {
   });
   await page.locator(".preview-content").waitFor({ timeout: 10000 });
   await page
-    .locator("[data-media-pane] .art-video-player")
+    .locator(".preview-media-slot .art-video-player")
     .first()
     .waitFor({ timeout: 10000 });
 }
@@ -757,7 +757,7 @@ async function openEmbeddedDoc(page: Page): Promise<void> {
 function embeddedBottomOpacity(page: Page): Promise<number> {
   return page.evaluate(() => {
     const el = document.querySelector(
-      "[data-media-pane] .art-video-player .art-bottom",
+      ".preview-media-slot .art-video-player .art-bottom",
     ) as HTMLElement | null;
     return el ? Number(getComputedStyle(el).opacity) : -1;
   });
@@ -773,7 +773,9 @@ test("[#2453] 内嵌视频控制条默认隐藏，滑入显示、移出延时隐
   };
 
   await openEmbeddedDoc(page);
-  const player = page.locator("[data-media-pane] .art-video-player").first();
+  const player = page
+    .locator(".preview-media-slot .art-video-player")
+    .first();
 
   // 默认隐藏：指针不在视频区域时控制条 opacity = 0
   await expect
@@ -866,7 +868,9 @@ test("[#2455] 内嵌态恢复全屏/左右箭头，仍隐藏满宽档；独立�
 
   // ── 态 1：内嵌态默认隐藏（控制条收起，#2453 交互不变） ──
   await openEmbeddedDoc(page);
-  const embedded = page.locator("[data-media-pane] .art-video-player").first();
+  const embedded = page
+    .locator(".preview-media-slot .art-video-player")
+    .first();
   await embedded.waitFor({ timeout: 10000 });
   await expect
     .poll(() => embeddedBottomOpacity(page), { timeout: 5000 })
@@ -937,7 +941,9 @@ test("[#2455] 内嵌态恢复全屏/左右箭头，仍隐藏满宽档；独立�
     w.__biaoyue_store__.getState().setEditorMode("preview");
   });
   await page.locator(".preview-content").waitFor({ timeout: 10000 });
-  const embedded2 = page.locator("[data-media-pane] .art-video-player").first();
+  const embedded2 = page
+    .locator(".preview-media-slot .art-video-player")
+    .first();
   await embedded2.waitFor({ timeout: 10000 });
   for (const name of ["fullscreen", "prev", "next"]) {
     await expect(

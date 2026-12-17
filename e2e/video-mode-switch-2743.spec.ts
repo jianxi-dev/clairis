@@ -81,8 +81,13 @@ async function openDoc(
   await page
     .locator(mode === "preview" ? ".preview-content" : ".cm-content")
     .waitFor({ timeout: 10000 });
+  // 预览态是占位内联播放器（无 overlay 宿主）；编辑态走 [data-media-pane] 覆盖层。
   await page
-    .locator("[data-media-pane] .art-video-player")
+    .locator(
+      mode === "preview"
+        ? ".preview-media-slot .art-video-player"
+        : "[data-media-pane] .art-video-player",
+    )
     .first()
     .waitFor({ timeout: 10000 });
 }
@@ -117,9 +122,9 @@ test("[#2743] 预览态切编辑态：覆盖层与占位对齐（|Δ|≤1px）",
   await openDoc(page, doc, "preview", "switch-prev");
   const prevSlot = ".preview-content .preview-media-slot[data-media-slot]";
   await expect(page.locator(prevSlot)).toHaveCount(1);
-  const dPrev = await delta(page, prevSlot);
-  expect(dPrev).toBeGreaterThanOrEqual(0);
-  expect(dPrev).toBeLessThanOrEqual(1);
+  // 预览内联：无 overlay 宿主；占位自身按 {width=738} 显示、播放器在占位内。
+  expect((await page.locator(prevSlot).boundingBox())?.width ?? 0).toBeGreaterThan(700);
+  expect(await page.evaluate(() => !!document.querySelector("[data-media-pane]"))).toBe(false);
 
   await page.evaluate(() => {
     const w = window as unknown as Record<string, any>;
@@ -163,9 +168,18 @@ test("[#2743] 预览态切编辑态：覆盖层与占位对齐（|Δ|≤1px）",
   });
   await page.locator(prevSlot).waitFor({ timeout: 10000 });
   await page.waitForTimeout(600);
-  const dBack = await delta(page, prevSlot);
-  expect(dBack).toBeGreaterThanOrEqual(0);
-  expect(dBack).toBeLessThanOrEqual(1);
+  await expect(page.locator(prevSlot)).toBeVisible();
+  expect((await page.locator(prevSlot).boundingBox())?.width ?? 0).toBeGreaterThan(700);
+  // 切回预览后编辑态覆盖层不得残留可见：不存在或已移出视口。
+  const backHost = await page.evaluate(() => {
+    const h = document.querySelector<HTMLElement>("[data-media-pane]");
+    if (!h) return "none";
+    const r = h.getBoundingClientRect();
+    return h.style.left === "-99999px" || r.width === 0 || r.right <= 0
+      ? "offscreen"
+      : "visible";
+  });
+  expect(["none", "offscreen"]).toContain(backHost);
   await page.screenshot({ path: path.join(OUT, "switch-back-preview.png") });
 });
 
@@ -200,7 +214,14 @@ test("[#2743] 切模式时视频块在视口外：覆盖层不得沿用旧模式
   });
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
   await page.waitForTimeout(800);
-  const host = page.locator("[data-media-pane]");
-  await expect(host).toHaveCSS("left", "-99999px");
+  // 占位在视口外（CM6 未建 widget）→ 不得有可见的覆盖层停在预览态 rect：
+  // 宿主不存在，或已移出视口（left -99999 / 零宽）。
+  const outHost = await page.evaluate(() => {
+    const h = document.querySelector<HTMLElement>("[data-media-pane]");
+    if (!h) return "none";
+    const r = h.getBoundingClientRect();
+    return h.style.left === "-99999px" || r.width === 0 ? "offscreen" : `left=${h.style.left},w=${r.width}`;
+  });
+  expect(["none", "offscreen"]).toContain(outHost);
   await page.screenshot({ path: path.join(OUT, "switch-out-offscreen.png") });
 });

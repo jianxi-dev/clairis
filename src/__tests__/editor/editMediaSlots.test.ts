@@ -353,4 +353,75 @@ describe("视频块选中态（#2745）", () => {
     slot.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
   });
+
+  it("点击命中盒带外（widget 内、容器 rect 外）清除选中（round-10）", () => {
+    const slot = openEditor();
+    slot.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, clientX: 400, clientY: 380 }),
+    );
+    expect(slot.dataset.selected).toBe("true");
+
+    // 命中盒 ::before 向左右各伸 50vw：点击落在 widget 上、容器 rect 之外。
+    // 冒泡到 document 的处理器按真实 rect 判定为「点外面」。
+    document.body.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 380 }),
+    );
+    expect(slot.dataset.selected).toBe("false");
+  });
+
+  it("点击容器 rect 内保留选中（不误清除）", () => {
+    const slot = openEditor();
+    slot.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, clientX: 400, clientY: 380 }),
+    );
+    expect(slot.dataset.selected).toBe("true");
+
+    slot.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, clientX: 700, clientY: 220 }),
+    );
+    expect(slot.dataset.selected).toBe("true");
+  });
+
+  it("双击视频占位：拦截默认行为与冒泡，并保持选中（round-10）", () => {
+    const slot = openEditor();
+    const event = new MouseEvent("dblclick", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 400,
+      clientY: 380,
+    });
+    slot.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(slot.dataset.selected).toBe("true");
+  });
+
+  it("双击画面左右空白（命中盒 ::before 区）不选中视频（round-11）", () => {
+    const slot = openEditor();
+    // 先清掉上一测试遗留的模块级选中态（selectedMediaFrom 跨测试存活）。
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(slot.dataset.selected).toBe("false");
+
+    // 命中盒向左右各伸半行；真实容器 rect 为 100..740。双击 rect 左侧空白。
+    const outside = new MouseEvent("dblclick", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 380,
+    });
+    slot.dispatchEvent(outside);
+    expect(slot.dataset.selected).toBe("false");
+    // 矩形外不拦截默认行为，交给 document 的点击外部逻辑。
+    expect(outside.defaultPrevented).toBe(false);
+
+    // 双击 rect 内才选中。
+    const inside = new MouseEvent("dblclick", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 400,
+      clientY: 380,
+    });
+    slot.dispatchEvent(inside);
+    expect(slot.dataset.selected).toBe("true");
+    expect(inside.defaultPrevented).toBe(true);
+  });
 });

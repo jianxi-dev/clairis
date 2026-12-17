@@ -101,6 +101,11 @@ import { resolveScrollTarget } from "../../utils/scrollPosition";
 import { pickMediaForDocument } from "../../lib/mediaPicker";
 import { resolveDocMediaHref, resolveRelativeToDoc } from "../../lib/mediaUrl";
 import { releasePreviewMediaSlots } from "./mediaSlotHydrate";
+import {
+  releaseEditMediaSlotsForPane,
+  syncEditMediaSlots,
+  minimizeForeignPreviewSources,
+} from "../../editors/decorations/mediaSlot";
 import { HEADING_FONT_STACK, HEADING_LEVELS } from "../../lib/headingFonts";
 import { buildAssetUrl } from "../../renderers";
 import { renderAllStatic } from "../../renderers/diagram/engine";
@@ -523,6 +528,33 @@ function plainTextOfMarkdownLine(raw: string): string {
   return cleaned.length >= 4 ? cleaned : "";
 }
 
+/**
+ * 读当前滚动容器内可见媒体占位的锚点（round-11）。
+ *
+ * 编辑态占位 `.cm-media-widget`、预览态 `.preview-media-slot` 都带
+ * `data-media-slot`+`data-media-from`。取与滚动视口相交的第一个（或最靠近
+ * 顶部的）占位，记 `{ from, screenY }`，供跨模式恢复时把同一视频块摆回
+ * 原屏幕位置——避免「预览→编辑画面下漂」。
+ */
+function readMediaAnchor(el: HTMLElement): { from: string; screenY: number } | null {
+  const viewport = el.getBoundingClientRect();
+  const slots = el.querySelectorAll<HTMLElement>(
+    "[data-media-slot][data-media-from]",
+  );
+  let best: { from: string; screenY: number } | null = null;
+  for (const slot of slots) {
+    const r = slot.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) continue;
+    // 只认与滚动视口相交的占位（滚出视口的不作为锚）。
+    if (r.bottom <= viewport.top + 1 || r.top >= viewport.bottom - 1) continue;
+    const from = slot.getAttribute("data-media-from") ?? "";
+    if (!best || r.top < best.screenY) {
+      best = { from, screenY: r.top };
+    }
+  }
+  return best;
+}
+
 function readScrollTextAnchor(
   el: HTMLElement,
   view: EditorView | null,
@@ -639,6 +671,8 @@ function ContentArea({
   const lastWrittenRevisionRef = useRef(0);
   /** 已聚焦过正文起点的新建页签 id：同一页签只聚焦一次，避免每次内容同步都抢光标。 */
   const newDocFocusedRef = useRef<string | null>(null);
+  /** 上一个活动页签 id：区分「真切页签」与「同页签内 cmVisible 翻转」（#2254 连续性）。 */
+  const prevTabIdRef = useRef<string | undefined>(undefined);
 
   // 非阻塞提示：与 PaneTreeView / ReadingRail 同构（时长可配置，缺省 3000ms）。
   const [notice, setNotice] = useState<string | null>(null);
@@ -769,6 +803,15 @@ function ContentArea({
   /** 切换前容器 scrollHeight：切换瞬间内容会短暂塌陷，用它顶住高度防止滚动被夹 0。 */
   const modeScrollHeightRef = useRef<number | null>(null);
   const prevModeRef = useRef<typeof editorMode | null>(null);
+  /** 最近一次捕获锚点所属的滚动模式（round-11：决定恢复时用哪份锚点）。 */
+  const modeScrollSourceRef = useRef<"edit" | "preview" | null>(null);
+  /** 锚点块的绝对屏幕 Y（round-11：跨模式保位按屏幕位置而非容器顶偏移）。 */
+  const modeScrollAnchorScreenYRef = useRef<number | null>(null);
+  /** 可见媒体占位的锚点（round-11：视频块跨模式保位，避免画面下漂）。 */
+  const modeMediaAnchorRef = useRef<{
+    from: string;
+    screenY: number;
+  } | null>(null);
 
   useEffect(() => {
     const capture = (event: Event) => {
@@ -782,7 +825,9 @@ function ContentArea({
       // 恢复期内的 scroll 是程序造成的，不能当作新锚点（否则反复切换逐轮
       // 漂移：后 2 → 后 1 → …）。
       if (modeRestoringRef.current) return;
-      if (el.classList.contains("cm-scroller")) {
+      const isEdit = el.classList.contains("cm-scroller");
+      modeScrollSourceRef.current = isEdit ? "edit" : "preview";
+      if (isEdit) {
         modeEditScrollTopRef.current = el.scrollTop;
       }
       modeScrollHeightRef.current = el.scrollHeight;
@@ -797,6 +842,16 @@ function ContentArea({
         el,
         viewRef.current,
       );
+      // 屏幕 Y 锚（round-11）：记锚点块的绝对屏幕位置，恢复时按屏幕位置
+      // 而非容器顶偏移落位，编辑态 64px 固定属性宿主才不会把内容往下推。
+      const anchorEl = isEdit
+        ? null
+        : el.querySelector<HTMLElement>(SCROLL_ANCHOR_BLOCK_SELECTOR);
+      modeScrollAnchorScreenYRef.current = anchorEl
+        ? anchorEl.getBoundingClientRect().top
+        : null;
+      // 媒体锚（round-11）：可见视频块按屏幕位置跨模式保位。
+      modeMediaAnchorRef.current = readMediaAnchor(el);
     };
     document.addEventListener("scroll", capture, {
       capture: true,
@@ -814,16 +869,115 @@ function ContentArea({
     if (prev === null || prev === editorMode) return;
     const ratio = modeScrollAnchorRef.current;
     const textAnchor = modeScrollTextAnchorRef.current;
-    if ((ratio == null || ratio <= 0) && !textAnchor) return;
+    const mediaAnchor = modeMediaAnchorRef.current;
+    const anchorScreenY = modeScrollAnchorScreenYRef.current;
+    const source = modeScrollSourceRef.current;
+    // 取走后清空：恢复期内不再有 scroll 捕获（modeRestoringRef），留着会被
+    // 下一次无滚动的模式切换误用（round-11）。
+    modeMediaAnchorRef.current = null;
+    modeScrollAnchorScreenYRef.current = null;
+    if (
+      (ratio == null || ratio <= 0) &&
+      !textAnchor &&
+      !mediaAnchor
+    ) {
+      return;
+    }
     modeRestoringRef.current = true;
     window.setTimeout(() => {
       modeRestoringRef.current = false;
     }, 400);
 
+    /**
+     * 媒体锚恢复（round-11）：把同一视频块摆回切换前的屏幕 Y。
+     *
+     * 编辑态占位 `.cm-media-widget`、预览态 `.preview-media-slot` 都带
+     * `data-media-from`。切换后占位可能晚若干帧才挂载（CM6 虚拟化 / 预览
+     * hydration），故在 rAF 里重试若干帧，命中即停。
+     */
+    const restoreMediaAnchor = (
+      findSlot: () => HTMLElement | null,
+      adjust: (slot: HTMLElement) => void,
+    ): void => {
+      let tries = 0;
+      const tick = (): void => {
+        if (tries >= 20) return;
+        tries += 1;
+        const slot = findSlot();
+        if (slot) {
+          adjust(slot);
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    };
+
     let raf1 = 0;
     let raf2 = 0;
     raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
+        // 媒体锚优先：视频块跨模式保位（真机「预览→编辑画面下漂」）。
+        if (mediaAnchor) {
+          const targetY = mediaAnchor.screenY;
+          if (editorMode === "preview") {
+            const el = scrollContainerRef.current;
+            if (el) {
+              restoreMediaAnchor(
+                () =>
+                  el.querySelector<HTMLElement>(
+                    `.preview-media-slot[data-media-from="${CSS.escape(mediaAnchor.from)}"]`,
+                  ),
+                (slot) => {
+                  const delta =
+                    slot.getBoundingClientRect().top - targetY;
+                  el.scrollTop = Math.max(0, el.scrollTop + delta);
+                },
+              );
+              return;
+            }
+          } else {
+            const view = viewRef.current;
+            if (view) {
+              const findSlot = () =>
+                view.dom.querySelector<HTMLElement>(
+                  `.cm-media-widget[data-media-from="${CSS.escape(mediaAnchor.from)}"]`,
+                );
+              const adjust = (slot: HTMLElement): void => {
+                const sc = view.scrollDOM;
+                const delta = slot.getBoundingClientRect().top - targetY;
+                sc.scrollTop = Math.max(0, sc.scrollTop + delta);
+                restoreScrollWhenReady(sc, sc.scrollTop);
+              };
+              const pos = Number(mediaAnchor.from);
+              if (Number.isFinite(pos)) {
+                // 占位可能被 CM6 虚拟化（滚在视口外）不在 DOM，先按行块粗定位
+                // 让占位进 DOM，再交给 restoreMediaAnchor 用实测 rect 精调。
+                view.requestMeasure({
+                  read: () => ({
+                    pos,
+                    targetY,
+                    scTop: view.scrollDOM.getBoundingClientRect().top,
+                  }),
+                  write: (data) => {
+                    if (!data) return;
+                    const sc = view.scrollDOM;
+                    const block = view.lineBlockAt(data.pos);
+                    sc.scrollTop = Math.max(
+                      0,
+                      block.top - (data.targetY - data.scTop),
+                    );
+                    restoreScrollWhenReady(sc, sc.scrollTop);
+                    restoreMediaAnchor(findSlot, adjust);
+                  },
+                });
+              } else {
+                restoreMediaAnchor(findSlot, adjust);
+              }
+              return;
+            }
+          }
+        }
         // 优先按文本锚恢复到同一段内容
         if (textAnchor) {
           if (editorMode === "preview") {
@@ -834,16 +988,27 @@ function ContentArea({
               );
               for (const b of blocks) {
                 if (!(b.textContent ?? "").includes(textAnchor)) continue;
+                // 按屏幕 Y 保位（round-11）：目标 = 锚点块回到切换前的屏幕
+                // 位置，而非容器顶 + 固定偏移（编辑态 64px 属性宿主会把内容
+                // 往下推）。
+                const elTop = el.getBoundingClientRect().top;
+                const targetOffset =
+                  anchorScreenY !== null
+                    ? anchorScreenY - elTop
+                    : 8;
                 const delta =
-                  b.getBoundingClientRect().top -
-                  el.getBoundingClientRect().top;
-                el.scrollTop = Math.max(0, el.scrollTop + delta - 8);
+                  b.getBoundingClientRect().top - elTop;
+                el.scrollTop = Math.max(0, el.scrollTop + delta - targetOffset);
                 return;
               }
             }
           } else {
             const view = viewRef.current;
-            const savedTop = modeEditScrollTopRef.current;
+            // 只在「切换前就是编辑态」时用像素 scrollTop：用户若在预览态
+            // 滚过，modeEditScrollTopRef 是上一次编辑的旧值，直接恢复会跳回
+            // 旧位置（round-11）。
+            const savedTop =
+              source === "edit" ? modeEditScrollTopRef.current : null;
             if (view && savedTop !== null) {
               // 编辑↔预览往返：编辑态行高不变，直接恢复像素位置最精确
               // （文本锚会因两态段落间距差异错开一段，真机表现「后 2 → 后 1」）。
@@ -873,19 +1038,27 @@ function ContentArea({
                     // 抗 measure 竞争：effect 会被下一次测量重置，真机表现为
                     // 「预览切回编辑跳到文档顶部」）。
                     const sc = view.scrollDOM;
+                    const scTop = sc.getBoundingClientRect().top;
+                    const targetOffset =
+                      anchorScreenY !== null
+                        ? anchorScreenY - scTop
+                        : 0;
                     const place = (): void => {
                       const block = view.lineBlockAt(target);
-                      sc.scrollTop = Math.max(0, block.top);
+                      sc.scrollTop = Math.max(0, block.top - targetOffset);
                     };
                     place();
                     // 布局就绪后再复核（真机从隐藏恢复时行高/视口会晚若干帧才
                     // 正确，单帧复核不够）。
                     restoreScrollWhenReady(
                       sc,
-                      Math.max(0, view.lineBlockAt(target).top),
+                      Math.max(0, view.lineBlockAt(target).top - targetOffset),
                       {
                         untilPos: () =>
-                          Math.max(0, view.lineBlockAt(target).top),
+                          Math.max(
+                            0,
+                            view.lineBlockAt(target).top - targetOffset,
+                          ),
                       },
                     );
                   },
@@ -1087,6 +1260,39 @@ function ContentArea({
    */
   const htmlVisual = tab?.fileKind === "html" && editorMode === "edit";
   const cmVisible = !!tab && editorMode !== "preview" && !htmlVisual;
+
+  // 切到非编辑页签（预览 / HTML 可视化）时释放本格编辑态媒体占位（round-11）。
+  // 切到预览页签时 CM6 插件不再扫描，旧编辑态注册会让覆盖层残留到新文档上
+  // （真机「切换到其他页签显示[Image 1]」）。延迟到装饰重配（`decorCompartment`
+  // 会销毁编辑态插件并 `syncEditMediaSlots` 重扫）之后再释放，否则重扫会把
+  // 旧占位重新 show。切到编辑页签不释放：由下方 re-scan 重新注册。
+  useEffect(() => {
+    // cmVisible 翻转（模式切换）也会触发本 effect，但只在 tab 真正变化时释放：
+    // 模式切换不得最小化预览源（#2254 连续性契约）。
+    if (prevTabIdRef.current === tab?.id) return;
+    prevTabIdRef.current = tab?.id;
+    if (cmVisible) return;
+    const raf = requestAnimationFrame(() => {
+      releaseEditMediaSlotsForPane(panelId);
+      minimizeForeignPreviewSources(panelId, tab?.path ?? null);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [tab?.id, cmVisible, panelId]);
+
+  // 切回编辑页签时补一次编辑态占位扫描（round-11）。内容同步在「同修订号已
+  // 应用」时早退、不 dispatch，`editMediaSlotRegistrar` 的 docChanged 分支
+  // 不会跑；而 `releaseEditMediaSlotsForPane` 已清掉注册表，占位不会自动
+  // 重新 show → 切回后视频不显示。这里在内容同步后补扫一次。
+  useEffect(() => {
+    if (!cmVisible) return;
+    const view = viewRef.current;
+    if (!view) return;
+    const raf = requestAnimationFrame(() => {
+      if (getEditorView(panelId) !== view) return;
+      syncEditMediaSlots(view.dom);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [tab?.id, cmVisible, panelId]);
   const tabId = tab?.id;
   const searchFloatOpen = useSearchFloatStore((s) => s.openPaneId === panelId);
   const searchPanelPos = useEditorStore(
@@ -1178,10 +1384,17 @@ function ContentArea({
   }, [tabId]);
 
   // 进入预览（cmVisible 转 false）时视图即将隐藏，先 flush，避免快照停在节流窗口。
+  // 然后注销登记：预览态的编辑（如拖宽写回 {width}）走 store 文本路径，隐藏的
+  // 编辑器视图内容已过期——若登记留着，自动保存/关闭等路径的 flushTabContent
+  // 会把过期视图文本写回 store，把预览写回的宽度覆盖掉（真机「缩小后点别处
+  // 画面还原」）。切回编辑时 sync effect 会把 store 现行内容灌进视图。
   useEffect(() => {
     if (cmVisible) return;
     const id = currentTabIdRef.current;
-    if (id) flushTabContent(id);
+    if (id) {
+      flushTabContent(id);
+      cancelContentSync(id);
+    }
   }, [cmVisible]);
 
   // Sync tab content → editor

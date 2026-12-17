@@ -7,6 +7,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import Artplayer from "artplayer";
+import {
+  resumeVisibleBrowserWebviews,
+  suspendVisibleBrowserWebviews,
+} from "../../lib/browserHost";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getActiveEditorView } from "../../editors/editorRef";
@@ -42,6 +46,7 @@ import { mediaHotkeyBindings } from "../../lib/keybindings/mediaHotkeys";
 import { getSurfaceItems } from "../../lib/dataSurfaces/store";
 import type { KeybindingSpec } from "../../lib/dataSurfaces/loader";
 import { MEDIA_FULLSCREEN_EXIT_EVENT } from "./mediaPlayerState";
+import { selectPreviewMediaSlot } from "./previewMediaSelection";
 
 /**
  * 媒体预览播放器（ArtPlayer 封装）
@@ -88,6 +93,13 @@ interface VideoPlayerProps {
    */
   paneId?: string;
   slotKey?: string;
+  /**
+   * 覆盖层宿主渲染（MediaPlayerHost 传入）：编辑态覆盖层根 pointer-events:none，
+   * 右键命中的是 `.cm-media-widget` 占位而非 `$player`，需按占位回退匹配（#2467）。
+   * 占位内联的 VideoPlayer（预览态 / 浮层）必须为 false——否则隐藏的预览态播放器
+   * 会匹配到编辑态占位，编辑态右键同时触发两个播放器 → 双声。
+   */
+  slotOverlay?: boolean;
   /** 初始播放位置（秒）：悬浮小窗在当前位置续播（#1837） */
   initialTime?: number;
   /** 播放位置回报（秒）：宿主据此记录当前源位置供悬浮窗续播（#1837） */
@@ -249,6 +261,7 @@ export default function VideoPlayer({
   embedded = false,
   paneId,
   slotKey,
+  slotOverlay = false,
   initialTime = 0,
   onTimeUpdate,
 }: VideoPlayerProps) {
@@ -283,6 +296,10 @@ export default function VideoPlayer({
   useEffect(() => {
     slotKeyRef.current = slotKey;
   }, [slotKey]);
+  const slotOverlayRef = useRef(slotOverlay);
+  useEffect(() => {
+    slotOverlayRef.current = slotOverlay;
+  }, [slotOverlay]);
   const initialTimeRef = useRef(initialTime);
   useEffect(() => {
     initialTimeRef.current = initialTime;
@@ -1576,6 +1593,11 @@ export default function VideoPlayer({
     };
 
     art.on("fullscreenWeb", (state: boolean) => {
+      // 视频全屏覆盖整窗：其他窗格里可见的浏览器原生子 webview 仍参与主
+      // webview 的命中挖除 → 全屏时的点击会落到它上面（点开网页链接、退出
+      // 全屏按钮没反应）。全屏期间隐藏它们，退出恢复。
+      if (state) suspendVisibleBrowserWebviews();
+      else resumeVisibleBrowserWebviews();
       setPopover(null);
       setPopoverFixed(false);
       setWebFullscreen(state);
@@ -1874,10 +1896,12 @@ export default function VideoPlayer({
     });
 
     // 双指上下滑动：左半调亮度、右半调音量（移动端/触控板手势）。
+    // round-10：只在全屏生效；非全屏交还页面滚动，避免滚画面时误改亮度与音量。
     let gestureStartY = 0;
     let gestureSide: "left" | "right" | null = null;
     let gestureStartValue = 0;
     const onTouchStart = (e: TouchEvent): void => {
+      if (!webFullscreenRef.current && !document.fullscreenElement) return;
       if (e.touches.length !== 2) return;
       const rect = art.template.$player.getBoundingClientRect();
       const x = (e.touches[0].clientX + e.touches[1].clientX) / 2;
@@ -1904,10 +1928,11 @@ export default function VideoPlayer({
     const onTouchEnd = (): void => {
       gestureSide = null;
     };
-    container.addEventListener("touchstart", onTouchStart, { passive: true });
-    container.addEventListener("touchmove", onTouchMove, { passive: false });
-    container.addEventListener("touchend", onTouchEnd);
-    container.addEventListener("touchcancel", onTouchEnd);
+    const touchEl = art.template.$player;
+    touchEl.addEventListener("touchstart", onTouchStart, { passive: true });
+    touchEl.addEventListener("touchmove", onTouchMove, { passive: false });
+    touchEl.addEventListener("touchend", onTouchEnd);
+    touchEl.addEventListener("touchcancel", onTouchEnd);
 
     // ArtPlayer 的 autoSize 只跟随 window resize；分栏拖拽与格全屏改的是容器尺寸，
     // 不触发 window resize，画面会停在旧比例。容器自身的尺寸变化必须回到同一条重排入口。
@@ -2010,10 +2035,10 @@ export default function VideoPlayer({
       art.off("resize", scheduleFit);
       art.off("video:volumechange", syncMuteFromVolume);
       art.off("muted", syncMuted);
-      container.removeEventListener("touchstart", onTouchStart);
-      container.removeEventListener("touchmove", onTouchMove);
-      container.removeEventListener("touchend", onTouchEnd);
-      container.removeEventListener("touchcancel", onTouchEnd);
+      touchEl.removeEventListener("touchstart", onTouchStart);
+      touchEl.removeEventListener("touchmove", onTouchMove);
+      touchEl.removeEventListener("touchend", onTouchEnd);
+      touchEl.removeEventListener("touchcancel", onTouchEnd);
       if (fitRaf) window.cancelAnimationFrame(fitRaf);
       document.removeEventListener("fullscreenchange", onNativeFullscreen);
       progressEl?.removeEventListener("mousemove", onProgressMove);
@@ -2032,6 +2057,10 @@ export default function VideoPlayer({
       if (gate) {
         void Promise.resolve(gate.ctx.suspend()).catch(() => {});
         audioGateRef.current = null;
+      }
+      if (webFullscreenRef.current) {
+        webFullscreenRef.current = false;
+        resumeVisibleBrowserWebviews();
       }
       art.pause();
       art.video.removeAttribute("src");
@@ -2067,6 +2096,24 @@ export default function VideoPlayer({
       if (!target || !art.template.$player.contains(target)) return;
       if (inChrome(target)) return;
       e.stopPropagation();
+      // round-10：2 态（预览/编辑嵌入）单击画面中心播放标识 → 切播放/暂停
+      if (embeddedRef.current && target.closest(".art-state")) {
+        const v = art.video;
+        if (v.paused) void art.play()?.catch?.(() => {});
+        else art.pause();
+        return;
+      }
+      // round-10：预览态嵌入（占位内联，非 overlay 宿主）单击画面其他区域 =
+      // 选中块（出 8 把手）。独立媒体页签保持 #1862 单击切控制条显隐。
+      if (embeddedRef.current && !slotOverlayRef.current) {
+        const slot = art.template.$player.closest(
+          ".preview-media-slot",
+        ) as HTMLElement | null;
+        if (slot) {
+          selectPreviewMediaSlot(slot);
+          return;
+        }
+      }
       // stopPropagation 会阻断 ArtPlayer 在 document 冒泡阶段的 isFocus 置位，
       // 手动补置，保持「点击画面后媒体热键可用」的既有能力（#1862）。
       if (!art.isInput) {
@@ -2101,6 +2148,7 @@ export default function VideoPlayer({
     // 而非 `$player`（#2467）。此时按 paneId@slotKey 精确匹配回本播放器的占位，
     // 两个内嵌视频各匹配各的，不会互相误触。
     const matchesOwnSlot = (target: HTMLElement): boolean => {
+      if (!slotOverlayRef.current) return false;
       const pane = paneIdRef.current;
       if (!pane) return false;
       const from = slotKeyRef.current;
@@ -2117,8 +2165,20 @@ export default function VideoPlayer({
       const target = e.target as HTMLElement | null;
       if (!target) return;
       const inPlayer = art.template.$player.contains(target);
-      // 画面区右键：$player 内（预览态 / 独立页签）或本播放器占位（编辑态）。
-      if (!inPlayer && !matchesOwnSlot(target)) return;
+      if (!inPlayer) {
+        // 编辑态：覆盖层 pointer-events:none，右键落点可能是占位本体，也可能是
+        // 铺满整行的 ::before 热区（左右各 -50vw）。只有指针真在播放器画面盒内
+        // 才响应右键播放/暂停；画面外（热区伸展区 / 占位内黑边）不触发。
+        if (!matchesOwnSlot(target)) return;
+        const r = art.template.$player.getBoundingClientRect();
+        if (
+          e.clientX < r.left ||
+          e.clientX > r.right ||
+          e.clientY < r.top ||
+          e.clientY > r.bottom
+        )
+          return;
+      }
       if (inChrome(target)) {
         e.preventDefault();
         e.stopPropagation();
@@ -2492,6 +2552,8 @@ export default function VideoPlayer({
         return;
       }
       // 无修饰键 wheel = 触控板双指上下滑动（#1149）：左半调亮度、右半调音量。
+      // round-10：只在全屏生效；非全屏交还页面滚动，避免滚画面时误改亮度与音量。
+      if (!webFullscreenRef.current && !document.fullscreenElement) return;
       // 亮度走函数式 setState 累积，避免连续事件间读到过期的 frameRef。
       const step = wheelGestureStep(e.deltaY, e.deltaMode);
       if (step === 0) return;

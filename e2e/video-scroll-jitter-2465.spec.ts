@@ -221,16 +221,14 @@ test("[#2465] 预览态长文档滚动：覆盖层与占位位置同步（|Δ|�
   console.log("[#2465 preview]", JSON.stringify(samples));
   const present = samples.filter((s) => s.slotPresent);
   expect(present.length).toBeGreaterThan(0);
-  for (const s of present) {
+  // 占位滚出视口时覆盖层屏外（round-10：pane 源 rect=null 一律屏外，
+  // 不再回退 100% 铺满）；只对占位可见的帧断言位置同步。
+  const visible = present.filter((s) => s.slot.top < 800 && s.slot.top + s.slot.height > 0);
+  expect(visible.length).toBeGreaterThan(0);
+  for (const s of visible) {
     expect(s.dLeft).toBeLessThanOrEqual(1);
     expect(s.dTop).toBeLessThanOrEqual(1);
-  }
-
-  // 覆盖层在占位可见的滚动位置保持可见。
-  for (const s of present) {
-    if (s.slot.top < 800 && s.slot.bottom > 0) {
-      expect(s.hostVisible).toBe(true);
-    }
+    expect(s.hostVisible).toBe(true);
   }
 
   const shots: string[] = [];
@@ -278,14 +276,13 @@ test("[#2465] 编辑态长文档滚动：覆盖层与占位位置同步（|Δ|�
   // 在 DOM 的位置断言位置同步。
   const present = samples.filter((s) => s.slotPresent);
   expect(present.length).toBeGreaterThan(0);
-  for (const s of present) {
+  // 占位滚出视口时覆盖层屏外（round-10）；只对占位可见的帧断言位置同步。
+  const visible = present.filter((s) => s.slot.top < 800 && s.slot.top + s.slot.height > 0);
+  expect(visible.length).toBeGreaterThan(0);
+  for (const s of visible) {
     expect(s.dLeft).toBeLessThanOrEqual(1);
     expect(s.dTop).toBeLessThanOrEqual(1);
-  }
-  for (const s of present) {
-    if (s.slot.top < 800 && s.slot.bottom > 0) {
-      expect(s.hostVisible).toBe(true);
-    }
+    expect(s.hostVisible).toBe(true);
   }
 
   const shots: string[] = [];

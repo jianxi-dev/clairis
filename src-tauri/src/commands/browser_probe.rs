@@ -22,6 +22,8 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 
 #[cfg(target_os = "macos")]
+use cocoa::appkit::NSColor;
+#[cfg(target_os = "macos")]
 use cocoa::base::{id, nil};
 #[cfg(target_os = "macos")]
 use objc::sel;
@@ -87,13 +89,25 @@ pub fn record_cutout(tab_id: &str, rect: Option<CutoutRect>) {
     }
 }
 
-/// hitTest 挖除判断：point（主 webview 本地逻辑坐标）落在任一已下沉页签
-/// bounds 内。
+/// hitTest 挖除判断：point（主 webview 本地逻辑坐标）落在某个**当前已下沉**
+/// 页签的 bounds 内。
+///
+/// 只看 sunk_tabs 里的页签：cutouts 保留所有页签（含隐藏/已切走的）的最近
+/// 一次 bounds，若按 map.values() 全体判定，只要还有任意一个页面在下沉（例如
+/// 另一窗格的浏览器页签），已隐藏页签留下的挖除区仍会拦掉主 webview 的命中
+/// → 切回文档页后点击/滚动没反应（真机反馈）。
 #[cfg(target_os = "macos")]
 fn in_cutout(point: (f64, f64)) -> bool {
+    let sunk = sunk_tabs().lock().unwrap();
+    if sunk.is_empty() {
+        return false;
+    }
     let map = cutouts().lock().unwrap();
-    map.values().any(|(x, y, w, h)| {
-        point.0 >= *x && point.0 <= x + w && point.1 >= *y && point.1 <= y + h
+    sunk.keys().any(|tab| match map.get(tab) {
+        Some((x, y, w, h)) => {
+            point.0 >= *x && point.0 <= x + w && point.1 >= *y && point.1 <= y + h
+        }
+        None => false,
     })
 }
 
@@ -360,8 +374,18 @@ pub fn sink_core(
                 // 透明三件套之窗口层（首个下沉页签时执行）
                 if sunk_tabs().lock().unwrap().len() == 1 {
                     let _: () = objc::msg_send![ns_window, setOpaque: false];
-                    let clear: id = objc::msg_send![objc::class!(NSColor), clearColor];
-                    let _: () = objc::msg_send![ns_window, setBackgroundColor: clear];
+                    // 透明窗口仍须铺应用底色：窗口 resize/全屏暴露区透出的是
+                    // 窗口背景色，clearColor 会露黑。取当前主题色（独立锁，
+                    // 不碰 registry）。
+                    let (r, g, b) = crate::commands::browser_cmd::app_bg_rgb_now();
+                    let paper = NSColor::colorWithRed_green_blue_alpha_(
+                        nil,
+                        r as f64 / 255.0,
+                        g as f64 / 255.0,
+                        b as f64 / 255.0,
+                        1.0,
+                    );
+                    let _: () = objc::msg_send![ns_window, setBackgroundColor: paper];
                     // 主 webview drawsBackground 关（DOM 占位区透明由前端 CSS）
                     let no: id =
                         objc::msg_send![objc::class!(NSNumber), numberWithBool: false];
@@ -401,12 +425,18 @@ pub fn sink_core(
                 // 的 resize 暴露区透出异常底色。
                 if sunk_tabs().lock().unwrap().is_empty() {
                     let _: () = objc::msg_send![ns_window, setOpaque: true];
-                    let color: id = objc::msg_send![
-                        objc::class!(NSColor),
-                        windowBackgroundColor
-                    ];
+                    // 恢复不透明后暴露区透出窗口背景色：铺应用底色而非系统
+                    // windowBackgroundColor（深色外观下近黑）。
+                    let (r, g, b) = crate::commands::browser_cmd::app_bg_rgb_now();
+                    let paper = NSColor::colorWithRed_green_blue_alpha_(
+                        nil,
+                        r as f64 / 255.0,
+                        g as f64 / 255.0,
+                        b as f64 / 255.0,
+                        1.0,
+                    );
                     let _: () =
-                        objc::msg_send![ns_window, setBackgroundColor: color];
+                        objc::msg_send![ns_window, setBackgroundColor: paper];
                     *main_wk_ptr().lock().unwrap() = 0;
                 }
                 #[cfg(debug_assertions)]
@@ -431,9 +461,15 @@ fn restore_window_opaque(app: &AppHandle<Wry>) -> Result<(), AppError> {
         let main_wk = main_wk as id;
         let ns_window: id = objc::msg_send![main_wk, window];
         let _: () = objc::msg_send![ns_window, setOpaque: true];
-        let color: id =
-            objc::msg_send![objc::class!(NSColor), windowBackgroundColor];
-        let _: () = objc::msg_send![ns_window, setBackgroundColor: color];
+        let (r, g, b) = crate::commands::browser_cmd::app_bg_rgb_now();
+        let paper = NSColor::colorWithRed_green_blue_alpha_(
+            nil,
+            r as f64 / 255.0,
+            g as f64 / 255.0,
+            b as f64 / 255.0,
+            1.0,
+        );
+        let _: () = objc::msg_send![ns_window, setBackgroundColor: paper];
         *main_wk_ptr().lock().unwrap() = 0;
     })
     .map_err(|e| AppError::Validation {

@@ -15,6 +15,8 @@ import { render, act, waitFor } from "@testing-library/react";
 import MediaPlayerHost from "../components/Content/MediaPlayerHost";
 import { mediaPlayer } from "../components/Content/mediaPlayerState";
 import { useEditorStore } from "../stores/editorStore";
+import { useStore } from "../stores";
+import { createRootLeaf, updateLeaf } from "../lib/paneTree";
 
 /** 记录被 observe 的元素，并允许手动触发回调（模拟祖先尺寸变化）。 */
 class RecordingResizeObserver {
@@ -36,6 +38,17 @@ class RecordingResizeObserver {
 beforeEach(() => {
   mediaPlayer.stop();
   useEditorStore.getState().reset();
+  useStore.setState({
+    tabs: { t1: { id: "t1", path: "/tmp/clip.md" } as never },
+    activeTabId: "t1",
+    // paneRoot 决定 docOpen（源所属文档是否仍在打开的页签里）：缺省时 round9 的
+    // offscreen 语义（rect === null && !docOpen）判文档已关，首帧即屏外。真实
+    // 应用里源出现即意味着文档已开，测试须补齐这棵树。
+    paneRoot: updateLeaf(createRootLeaf(), "main", {
+      tabs: ["t1"],
+      activeTabId: "t1",
+    }),
+  });
   document.body.innerHTML = "";
   RecordingResizeObserver.instances = [];
   vi.stubGlobal("ResizeObserver", RecordingResizeObserver);
@@ -44,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   mediaPlayer.stop();
   useEditorStore.getState().reset();
+  useStore.setState({ tabs: {}, activeTabId: null });
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
@@ -179,8 +193,9 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
     });
     const { container } = render(<MediaPlayerHost />);
     const host = container.querySelector<HTMLElement>("[data-media-pane]")!;
-    // 首帧 update 读到 0 → offscreen。
-    expect(host.style.left).toBe("-99999px");
+    // 首帧 update 读到 0，但文档仍打开（docOpen）→ round9 语义不屏外，
+    // 覆盖层停在兜底位置（0,0），由 rAF 兜底在布局落定后拉到占位。
+    expect(host.style.left).toBe("0px");
     // 布局落定后恢复尺寸，rAF 兜底应把它拉回视口。
     rectOf(slot, 24, 24, 320, 180);
     await waitFor(() => {
@@ -189,7 +204,7 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
     });
   });
 
-  it("观察内容区等布局祖先：祖先尺寸变化即重算（round-8 布局位移）", async () => {
+  it("只观察占位本身：占位几何变化即重算（round-10 收缩版）", async () => {
     const { slot, pane } = mountPaneWithSlot();
     const content = pane.children[1] as HTMLElement;
     act(() => {
@@ -207,23 +222,104 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
       expect(host.style.top).toBe("24px");
     });
 
-    // 内容区（布局祖先）必须被观察，否则上方内容变化推走占位时不会重算。
+    // round-10：只观察占位自身。内容区等布局祖先在滚动虚拟化时反复变化，
+    // 观察它们会在滚动中触发重测 → 重渲染 → 真机「视频块颤抖」（已移除）。
     const observed = RecordingResizeObserver.instances.flatMap(
       (ro) => ro.observed,
     );
-    expect(observed).toContain(content);
+    expect(observed).toContain(slot);
+    expect(observed).not.toContain(content);
 
-    // 占位尺寸不变、仅被上方内容推着下移 100px（无 scroll / 无 slot resize）。
-    rectOf(slot, 24, 124, 320, 180);
+    // 占位几何变化（拖宽 / 内容重排）+ RO 回调 → 覆盖层重算对齐。
+    rectOf(slot, 24, 124, 420, 236);
     act(() => {
       for (const ro of RecordingResizeObserver.instances) ro.fire();
     });
     await waitFor(() => {
       expect(host.style.top).toBe("124px");
+      expect(host.style.width).toBe("420px");
     });
   });
 
-  it("编辑态观察 .cm-content：正文高度变化即重算（round-8）", async () => {
+  it("pane 源已探测但占位 rect 为 null → 屏外，不回退 100% 铺满（round-10）", async () => {
+    const { slot } = mountPaneWithSlot();
+    slot.setAttribute("data-media-from", "0");
+    act(() => {
+      mediaPlayer.show({
+        filePath: "/tmp/clip.mp4",
+        url: "media://localhost/tmp/clip.mp4",
+        fileKind: "video",
+        paneId: "pane-1",
+        embedded: true,
+        slotKey: "0",
+      });
+    });
+    const { container } = render(<MediaPlayerHost />);
+    const host = container.querySelector<HTMLElement>("[data-media-pane]")!;
+    await waitFor(() => {
+      expect(host.style.left).toBe("24px");
+    });
+
+    // 占位被 CM6 虚拟化回收（滚出视口）→ rect 为 null。文档仍打开，
+    // 覆盖层保留旧 rect 不抖（#2722），但绝不能回退 100% 铺满
+    // （round-10 真机「画面盖住整格 / 压住页签栏」）。
+    rectOf(slot, 0, 0, 0, 0);
+    const scroller = document.createElement("div");
+    scroller.className = "cm-scroller";
+    document.body.appendChild(scroller);
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll", { bubbles: false }));
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(host.style.left).toBe("24px");
+    expect(host.style.width).toBe("320px");
+  });
+
+  it("预览态嵌入源不走覆盖层；切到编辑态后覆盖层按新占位重测（round-10/11）", async () => {
+    const { slot } = mountPaneWithSlot();
+    slot.setAttribute("data-media-from", "0");
+    // 预览态占位带 .preview-media-slot（round-11：选择器按模式限定）。
+    slot.classList.add("preview-media-slot");
+    act(() => {
+      mediaPlayer.show({
+        filePath: "/tmp/clip.mp4",
+        url: "media://localhost/tmp/clip.mp4",
+        fileKind: "video",
+        paneId: "pane-1",
+        embedded: true,
+        slotKey: "0",
+        slotMode: "preview",
+      });
+    });
+    const { container, rerender } = render(<MediaPlayerHost />);
+    // 预览态嵌入源由占位内联播放器渲染，overlay 宿主不渲染（round-10）。
+    expect(container.querySelector("[data-media-pane]")).toBeNull();
+
+    // 编辑态占位几何不同（更靠下）：切到编辑态后宿主渲染并重测到新 rect。
+    slot.classList.remove("preview-media-slot");
+    slot.classList.add("cm-media-widget");
+    rectOf(slot, 40, 200, 320, 180);
+    act(() => {
+      mediaPlayer.show({
+        filePath: "/tmp/clip.mp4",
+        url: "media://localhost/tmp/clip.mp4",
+        fileKind: "video",
+        paneId: "pane-1",
+        embedded: true,
+        slotKey: "0",
+        slotMode: "edit",
+      });
+    });
+    rerender(<MediaPlayerHost />);
+    await waitFor(() => {
+      const host = container.querySelector<HTMLElement>("[data-media-pane]");
+      expect(host).not.toBeNull();
+      expect(host!.style.left).toBe("40px");
+      expect(host!.style.top).toBe("200px");
+    });
+  });
+
+  it("编辑态只观察占位：占位几何变化即重算（round-10 收缩版）", async () => {
     const pane = document.createElement("div");
     pane.setAttribute("data-pane-id", "pane-1");
     const header = document.createElement("div");
@@ -264,13 +360,17 @@ describe("MediaPlayerHost rect 跟随（#2373 / #2371）", () => {
       expect(host.style.top).toBe("24px");
     });
 
+    // round-10 收缩版：只观察占位自身；不观察格内容容器 / .cm-content
+    // （滚动虚拟化时反复变化 → 触发重测 → 真机颤抖）。
     const observed = RecordingResizeObserver.instances.flatMap(
       (ro) => ro.observed,
     );
-    expect(observed).toContain(cmContent);
+    expect(observed).toContain(slot);
+    expect(observed).not.toContain(content);
+    expect(observed).not.toContain(cmContent);
 
-    // 正文上方插入内容：.cm-content 变高，占位被推下 200px。
-    rectOf(cmContent, 0, 0, 800, 800);
+    // 正文上方插入内容：格内容容器变高，占位被推下 200px。
+    rectOf(content, 0, 0, 800, 800);
     rectOf(slot, 24, 224, 320, 180);
     act(() => {
       for (const ro of RecordingResizeObserver.instances) ro.fire();

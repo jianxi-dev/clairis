@@ -177,11 +177,36 @@ pub fn paint_child_webview_layers(webview: &Webview<Wry>) {
                 1.0,
             );
             let _: () = objc::msg_send![wk, setUnderPageBackgroundColor: paper];
+            // CALayer setBackgroundColor: 收 CGColorRef，不是 NSColor——传
+            // NSColor 是类型错误（objc 消息发送不检查类型，静默无效）。
+            let cg: id = objc::msg_send![paper, CGColor];
             let _: () = objc::msg_send![wk, setWantsLayer: true];
             let layer: id = objc::msg_send![wk, layer];
             if !layer.is_null() {
-                let _: () = objc::msg_send![layer, setBackgroundColor: paper];
+                let _: () = objc::msg_send![layer, setBackgroundColor: cg];
             }
+            // 容器链铺底：子 webview 与主 webview 之间的父视图未绘制区
+            // （resize 暴露缝）显示各自 layer 默认黑，逐层铺色兜住。
+            let mut cursor: id = wk;
+            loop {
+                let sup: id = objc::msg_send![cursor, superview];
+                if sup.is_null() {
+                    break;
+                }
+                let _: () = objc::msg_send![sup, setWantsLayer: true];
+                let sup_layer: id = objc::msg_send![sup, layer];
+                if !sup_layer.is_null() {
+                    let _: () = objc::msg_send![sup_layer, setBackgroundColor: cg];
+                }
+                // 实时 resize 同步跟随：AppKit 按 autoresizingMask 在窗口尺寸
+                // 变化时同步改子视图 frame，不必等 JS ResizeObserver→IPC 落地
+                // （那段空档即黑缝来源）。分屏/布局的精确 bounds 仍由 IPC 校正。
+                // NSViewAutoresizingFlexibleWidth | NSViewAutoresizingFlexibleHeight
+                let _: () = objc::msg_send![sup, setAutoresizingMask: 18usize];
+                cursor = sup;
+            }
+            let mask: usize = 2 | 16;
+            let _: () = objc::msg_send![wk, setAutoresizingMask: mask];
             #[cfg(debug_assertions)]
             eprintln!("[2079] 子 webview 层栈底色已铺: #{r:02x}{g:02x}{b:02x}");
         });
@@ -335,6 +360,9 @@ pub fn browser_open(
     #[cfg(target_os = "macos")]
     enable_element_fullscreen(&webview);
     paint_child_webview_layers(&webview);
+    // 新建即隐藏：add_child 默认可见，未绘制的黑子层会压在 DOM 遮罩之上
+    // 一帧；show 时再原子显示 + 下沉（见 browser_show 的 sink 分支）。
+    let _ = webview.hide();
     registry().lock().unwrap().insert(
         tab_id.clone(),
         BrowserTabState {
@@ -1330,7 +1358,11 @@ pub fn browser_hide(app: AppHandle, tab_id: String) -> Result<(), AppError> {
 }
 
 #[tauri::command]
-pub fn browser_show(app: AppHandle, tab_id: String) -> Result<(), AppError> {
+pub fn browser_show(
+    app: AppHandle,
+    tab_id: String,
+    sink: Option<bool>,
+) -> Result<(), AppError> {
     let suspended = {
         let mut reg = registry().lock().unwrap();
         let state = reg.get_mut(&tab_id);
@@ -1367,8 +1399,16 @@ pub fn browser_show(app: AppHandle, tab_id: String) -> Result<(), AppError> {
                     state.suspended = false;
                 }
             }
-            // 下沉由前端 showBrowser 按真实激活态驱动（browser_probe_sink），
-            // 此处不判断激活性——suppress/restore 也会 show 非激活页签。
+            // 重建的 webview 由 add_child 直接可见（罕见路径，保持旧行为）；
+            // 请求下沉时对新句柄执行（锁已释放，sink_core 不得持 registry）。
+            if sink == Some(true) {
+                let child = registry().lock().unwrap().get(&tab_id).map(|s| s.webview.clone());
+                if let Some(child) = child {
+                    let _ = crate::commands::browser_probe::sink_core(
+                        &app, &tab_id, child, Some(true),
+                    );
+                }
+            }
             return Ok(());
         }
         let was_suspended = state.suspended;
@@ -1384,15 +1424,22 @@ pub fn browser_show(app: AppHandle, tab_id: String) -> Result<(), AppError> {
             let _ = state.webview.eval(RESUME_JS);
         }
     }
-    let reg = registry().lock().unwrap();
-    if let Some(state) = reg.get(&tab_id) {
-        state.webview.show().map_err(|e| AppError::Validation {
+    // 取出句柄后立即放锁：show 与 sink_core 都不得持 registry（死锁规则）。
+    let child = registry().lock().unwrap().get(&tab_id).map(|s| s.webview.clone());
+    if let Some(child) = child {
+        child.show().map_err(|e| AppError::Validation {
             context: "browser_show".into(),
             message: format!("显示失败：{e}"),
         })?;
+        // 原子显示 + 下沉：show 后再反转层级，子层出现在主 webview 之下，
+        // 不再有一帧黑层压 DOM。sink=Some(true) 才下沉；缺省保持旧行为
+        //（suppress/restore 对非激活页签调 show，不下沉）。
+        if sink == Some(true) {
+            let _ = crate::commands::browser_probe::sink_core(
+                &app, &tab_id, child, Some(true),
+            );
+        }
     }
-    // 下沉由前端 showBrowser 按真实激活态驱动（browser_probe_sink）：
-    // suppress/restore 会对非激活页签调 show，Rust 侧无差别下沉会留脏态。
     Ok(())
 }
 
