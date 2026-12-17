@@ -214,10 +214,6 @@
   border-right: 0;
 }
 
-.viewer-scope .xlsx-cell {
-  min-width: 6em;
-}
-
 .viewer-scope tbody tr:last-child td {
   border-bottom: 0;
 }
@@ -229,7 +225,70 @@
 /* ── 3a. docx ─────────────────────────────────────────── */
 /* 文档正文已具备全部排版；表格容器复用上面的 .table-wrap。 */
 
-/* ── 3b. xlsx ─────────────────────────────────────────── */
+/* ── 3b. xlsx 虚拟网格（format-fidelity-a §3.2 / design D4）───────
+ * 只渲染可视行区间 + 缓冲：行绝对定位在 .xlsx-grid 内，网格列宽来自模型
+ * cols[].width（inline style），超宽时 .xlsx-grid-wrap 横向滚动不挤压。
+ * 冻结行 / 列用 sticky 常驻；隐藏行列不渲染（模型已剔除）。
+ * 视觉数值只来自模型与 token：发丝线 0.0625rem，不写 px。 */
+
+.xlsx-grid-wrap {
+  /* 行区间滚动容器：纵向滚动 + 横向滚动（宽表不挤压） */
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.xlsx-grid {
+  position: relative;
+  /* 列宽由 inline gridTemplateColumns 给（逐列像素，来自模型）；行宽由行盒给 */
+  font-size: 0.95em;
+}
+
+.xlsx-row {
+  position: absolute;
+  left: 0;
+  display: grid;
+  /* 列轨道由 inline gridTemplateColumns 给；行高由 inline height 给 */
+  align-items: stretch;
+}
+
+.xlsx-row[data-frozen="true"] {
+  position: sticky;
+  z-index: 3;
+}
+
+.xlsx-cell {
+  padding: 0.4em 0.7em;
+  border-bottom: 0.0625rem solid var(--viewer-line);
+  border-right: 0.0625rem solid
+    color-mix(in srgb, var(--viewer-line) 45%, transparent);
+  text-align: start;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+  background: var(--viewer-paper);
+  box-sizing: border-box;
+}
+
+.xlsx-row[data-frozen="true"] .xlsx-cell {
+  background: var(--viewer-sunken);
+  z-index: 3;
+}
+
+.xlsx-cell[data-kind="number"] {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.xlsx-cell[data-kind="bool"] {
+  color: var(--viewer-ink-2);
+}
+
+.xlsx-cell-empty {
+  color: var(--viewer-ink-3);
+}
+
+.xlsx-failure {
+  font-size: 0.95em;
+}
 .xlsx-sheet-tabs {
   display: flex;
   flex-wrap: wrap;

@@ -26,50 +26,28 @@ async function openFile(
   await page.waitForTimeout(300);
 }
 
-/** 多列宽表 xlsx：12 列且每列内容较长，自然宽度超出视口，验证列并排 + 横向滚动。 */
+/** 多列宽表 xlsx：30 列（默认列宽超出视口），验证列并排 + 横向滚动。 */
 const WIDE_XLSX = [
   {
     name: "宽表",
     rows: [
       {
-        cells: [
-          "序号",
-          "姓名",
-          "部门",
-          "职位",
-          "入职日期",
-          "基本工资",
-          "绩效奖金",
-          "社保扣款",
-          "公积金",
-          "应发合计",
-          "实发合计",
-          "备注说明",
-        ].map((value, i) => ({
-          reference: `${String.fromCharCode(65 + i)}1`,
-          value,
+        cells: Array.from({ length: 30 }, (_, i) => ({
+          reference: `${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) + 1}`,
+          value: `列${i + 1}`,
           kind: "text" as const,
         })),
+        rowIndex: 1,
+        hidden: false,
       },
       {
-        cells: [
-          "1001",
-          "张三丰",
-          "技术研发中心",
-          "高级软件工程师",
-          "2021-03-15",
-          "28500.00",
-          "8200.50",
-          "2380.00",
-          "3420.00",
-          "36700.50",
-          "30900.50",
-          "年度绩效 A，含项目奖金",
-        ].map((value, i) => ({
-          reference: `${String.fromCharCode(65 + i)}2`,
-          value,
-          kind: i === 0 || i >= 5 ? ("number" as const) : ("text" as const),
+        cells: Array.from({ length: 30 }, (_, i) => ({
+          reference: `${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) + 2}`,
+          value: `值${i + 1}`,
+          kind: "number" as const,
         })),
+        rowIndex: 2,
+        hidden: false,
       },
     ],
   },
@@ -90,9 +68,9 @@ test("xlsx 多列表格横向排布（列并排 + 可横向滚动，不压成单
   const viewer = page.getByTestId("xlsx-viewer");
   await expect(viewer).toHaveCount(1);
   const cells = page.getByTestId("xlsx-cell");
-  await expect(cells).toHaveCount(24);
+  await expect(cells).toHaveCount(60);
 
-  // 列并排：同一行的 12 个单元格 y 坐标一致（同一行盒），x 坐标递增。
+  // 列并排：同一行的 30 个单元格 y 坐标一致（同一行盒），x 坐标递增。
   const geometry = await page.evaluate(() => {
     const tds = Array.from(
       document.querySelectorAll('[data-testid="xlsx-cell"]'),
@@ -102,8 +80,8 @@ test("xlsx 多列表格横向排布（列并排 + 可横向滚动，不压成单
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width) };
     });
   });
-  const firstRow = geometry.slice(0, 12);
-  const secondRow = geometry.slice(12, 24);
+  const firstRow = geometry.slice(0, 30);
+  const secondRow = geometry.slice(30, 60);
   const rowYs = new Set(firstRow.map((g) => g.y));
   expect(rowYs.size).toBe(1);
   expect(new Set(secondRow.map((g) => g.y)).size).toBe(1);
@@ -112,23 +90,23 @@ test("xlsx 多列表格横向排布（列并排 + 可横向滚动，不压成单
     expect(firstRow[i].x).toBeGreaterThan(firstRow[i - 1].x);
   }
 
-  // 横向滚动：表格自然宽度 > 容器宽度，容器可横向滚动。
+  // 横向滚动：网格自然宽度 > 容器宽度，容器可横向滚动。
   const scroll = await page.evaluate(() => {
     const wrap = document.querySelector(
       '[data-testid="xlsx-viewer-content"] .table-wrap',
     ) as HTMLElement;
-    const table = document.querySelector(
-      '[data-testid="xlsx-viewer-content"] table',
+    const grid = document.querySelector(
+      '[data-testid="xlsx-viewer-content"] .xlsx-grid',
     ) as HTMLElement;
     return {
       wrapClient: wrap.clientWidth,
       wrapScroll: wrap.scrollWidth,
-      tableWidth: Math.round(table.getBoundingClientRect().width),
+      gridWidth: Math.round(grid.getBoundingClientRect().width),
       canScrollX: wrap.scrollWidth > wrap.clientWidth,
     };
   });
   expect(scroll.canScrollX).toBe(true);
-  expect(scroll.tableWidth).toBeGreaterThan(scroll.wrapClient);
+  expect(scroll.gridWidth).toBeGreaterThan(scroll.wrapClient);
 
   await page.screenshot({ path: `${ART}/01-xlsx-multi-column.png` });
 });
