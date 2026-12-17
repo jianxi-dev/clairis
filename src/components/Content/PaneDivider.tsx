@@ -15,6 +15,8 @@ interface PaneDividerProps {
 
 /** 分隔条 ::before 命中区外扩量（CSS inset -6px，取 8px 覆盖亚像素）。 */
 const HIT_EXEMPT_PAD_PX = 8;
+/** 指针位移超过该像素才开始调宽与预览降级（纯点击不触发布局重排）。 */
+const DRAG_ACTIVATE_PX = 4;
 
 /** 两格之间的可拖拽分隔条（双向拖拽，比例经钳制，双击复位 0.5）。 */
 export default function PaneDivider({
@@ -26,6 +28,9 @@ export default function PaneDivider({
   const dividerRef = useRef<HTMLDivElement | null>(null);
   const popupExemptRef = useRef(false);
   const pushExemptRef = useRef<() => void>(() => {});
+  const dragStartRef = useRef<{ x: number; y: number; active: boolean } | null>(
+    null,
+  );
   const exemptSource = `pane-divider-${branch.id}`;
   const popupSource = `pane-resize-${branch.id}`;
 
@@ -95,6 +100,17 @@ export default function PaneDivider({
 
   const drag = useDragResize({
     onDrag: (e) => {
+      const start = dragStartRef.current;
+      if (start && !start.active) {
+        if (
+          Math.hypot(e.clientX - start.x, e.clientY - start.y) <
+          DRAG_ACTIVATE_PX
+        ) {
+          return;
+        }
+        start.active = true;
+        paneDegradationOn();
+      }
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
@@ -109,6 +125,7 @@ export default function PaneDivider({
         );
     },
     onEnd: () => {
+      dragStartRef.current = null;
       setDragging(false);
       endPopupExempt();
       paneDegradationOff();
@@ -134,8 +151,8 @@ export default function PaneDivider({
         if (e.button !== 0) return;
         e.preventDefault();
         setDragging(true);
-        paneDegradationOn();
-        // 拖动期间 cutout 经 IPC 异步更新滞后；临时停用 hitTest 挖除，避免
+        dragStartRef.current = { x: e.clientX, y: e.clientY, active: false };
+        // 拖动期 cutout 经 IPC 异步更新滞后；临时停用 hitTest 挖除，避免
         // 指针越过旧挖除区后主 webview 丢 move/up 导致拖动卡死（#2806）。
         beginPopupExempt();
         drag.startDrag(
@@ -145,11 +162,13 @@ export default function PaneDivider({
         );
       }}
       onLostPointerCapture={() => {
+        dragStartRef.current = null;
         setDragging(false);
         endPopupExempt();
         paneDegradationOff();
       }}
       onPointerCancel={() => {
+        dragStartRef.current = null;
         setDragging(false);
         endPopupExempt();
         paneDegradationOff();

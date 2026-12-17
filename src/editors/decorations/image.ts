@@ -27,10 +27,7 @@ import { formatFileSize } from "../../lib/fileSize";
 import { isTauriEnv } from "../../utils/tauri";
 import { ICONS } from "../../ui/icons";
 import { mediaPlayer } from "../../components/Content/mediaPlayerState";
-import {
-  openImageMaximize,
-  type MaximizeImageItem,
-} from "./imageLightbox";
+import { openImageMaximize, type MaximizeImageItem } from "./imageLightbox";
 import {
   getSelectedImageFrom,
   IMAGE_RESIZE_HANDLES,
@@ -424,7 +421,8 @@ export function scanImageReference(
     if (quoted) {
       target = inner.slice(0, quoted.index);
       greedyTitle = quoted[2] ?? quoted[3] ?? "";
-      greedyTitleStart = targetStart + quoted.index + (quoted[0].length - quoted[1].length);
+      greedyTitleStart =
+        targetStart + quoted.index + (quoted[0].length - quoted[1].length);
       greedyTitleEnd = greedyTitleStart + quoted[1].length;
     } else if (parenTitle) {
       target = inner.slice(0, parenTitle.index);
@@ -1020,10 +1018,8 @@ class ImageWidget extends WidgetType {
     container.dataset.align = align;
     container.style.display = "inline-block";
     container.style.position = "relative";
-    // 有显式 {width} 时允许图片超出正文列（用户显式要求，可拖到 MAX）；
-    // 无 width 时仍由行宽兜住（#2546：默认不超正文列）。
-    container.style.maxWidth =
-      this._width !== null ? `${MAX_IMAGE_WIDTH}px` : "100%";
+    // 显式 {width} 仍可超出正文列；但不得超出当前格行宽（超宽时随格等比缩放）。
+    container.style.maxWidth = "100%";
     container.style.verticalAlign = "middle";
     // 圆角裁在 <img> 自己的像素上（clip-path），容器不设圆角：容器
     // overflow:hidden + border-radius 会把子元素裁在深色画布上，产生深色
@@ -1036,8 +1032,7 @@ class ImageWidget extends WidgetType {
       const img = document.createElement("img");
       img.src = this._src;
       img.alt = this._alt;
-      img.style.maxWidth =
-        this._width !== null ? `${MAX_IMAGE_WIDTH}px` : "100%";
+      img.style.maxWidth = "100%";
       img.style.display = "block";
       let mounted: HTMLElement = img;
       // 圆角承载元素：默认 img；无 width 裁剪路径下 img 被 transform: scale
@@ -1076,21 +1071,67 @@ class ImageWidget extends WidgetType {
           cropDisplayCache.set(key, { width, height });
         };
 
+        let declaredW = 0;
+        let declaredH = 0;
+        let baseSx = 1;
+        let baseSy = 1;
+        let responsive = false;
+        let cropRo: ResizeObserver | null = null;
+        const syncCropResponsive = (): void => {
+          if (!responsive || !(declaredW > 0) || !(declaredH > 0)) return;
+          if (win.dataset.cropDragging === "1") return;
+          const actualW = win.getBoundingClientRect().width;
+          if (!(actualW > 0)) return;
+          const k = actualW / declaredW;
+          applyCropScale(baseSx * k, baseSy * k);
+        };
+        const enableResponsiveCrop = (
+          boxW: number,
+          boxH: number,
+          sx: number,
+          sy: number,
+        ): void => {
+          declaredW = boxW;
+          declaredH = boxH;
+          baseSx = sx;
+          baseSy = sy;
+          responsive = true;
+          win.style.width = `${boxW}px`;
+          win.style.maxWidth = "100%";
+          win.style.height = "auto";
+          win.style.aspectRatio = `${boxW} / ${boxH}`;
+          if (typeof ResizeObserver === "function") {
+            if (!cropRo) {
+              cropRo = new ResizeObserver(syncCropResponsive);
+              cropRo.observe(win);
+            }
+            syncCropResponsive();
+          }
+          applyCropScale(sx, sy);
+        };
+        (
+          container as HTMLElement & { __imageCropCleanup?: () => void }
+        ).__imageCropCleanup = () => {
+          cropRo?.disconnect();
+          cropRo = null;
+        };
+
         if (this._width !== null && this._width > 0) {
           // width/height 是可见裁剪显示尺寸（声明值可能非等比拉伸）：
-          // 窗口尺寸由它们直接给出，逐轴缩放同步应用——首帧度量时布局就是最终值。
-          const sx = this._width / w;
-          const sy = this._height !== null ? this._height / h : sx;
-          win.style.width = `${this._width}px`;
-          win.style.height = `${this._height !== null ? this._height : (this._width * h) / w}px`;
-          applyCropScale(sx, sy);
+          // 外盒按声明比例随行宽缩放，内图按实际外盒宽重算缩放。
+          const boxW = this._width;
+          const boxH = this._height !== null ? this._height : (boxW * h) / w;
+          enableResponsiveCrop(boxW, boxH, boxW / w, boxH / h);
         } else {
           const cached = cropDisplayCache.get(key);
           if (cached) {
             // 重建（确认 / 装饰重建）：同步套用上次显示尺寸，无过渡帧。
-            win.style.width = `${cached.width}px`;
-            win.style.height = `${cached.height}px`;
-            applyCropScale(cached.width / w, cached.height / h);
+            enableResponsiveCrop(
+              cached.width,
+              cached.height,
+              cached.width / w,
+              cached.height / h,
+            );
           } else {
             // 首次渲染且图片未解码：先隐藏内容，等 rAF 用整图显示宽求 scale，
             // 量完即写缓存；此后同一 crop 的重建都走上面的同步分支。
@@ -1130,9 +1171,7 @@ class ImageWidget extends WidgetType {
               if (!(uniform > 0)) return;
               const winWidth = w * uniform;
               const winHeight = h * uniform;
-              win.style.width = `${winWidth}px`;
-              win.style.height = `${winHeight}px`;
-              applyCropScale(uniform, uniform);
+              enableResponsiveCrop(winWidth, winHeight, uniform, uniform);
               recordCropDisplay(winWidth, winHeight);
             };
             requestAnimationFrame(measureCropScale);
@@ -1252,6 +1291,12 @@ class ImageWidget extends WidgetType {
     return container;
   }
 
+  destroy(dom: HTMLElement): void {
+    (
+      dom as HTMLElement & { __imageCropCleanup?: () => void }
+    ).__imageCropCleanup?.();
+  }
+
   private beginResize(
     event: MouseEvent,
     handleEl: HTMLElement,
@@ -1306,6 +1351,7 @@ class ImageWidget extends WidgetType {
       : 0;
     const originalWinW = cropWin?.style.width ?? "";
     const originalWinH = cropWin?.style.height ?? "";
+    const originalWinAspect = cropWin?.style.aspectRatio ?? "";
     const originalTransform = img.style.transform;
 
     // 拖大超过正文列时，img / 容器的 max-width:100% 会把预览夹住 → 视觉「调不动」
@@ -1323,6 +1369,8 @@ class ImageWidget extends WidgetType {
       if (cropWin) {
         cropWin.style.width = originalWinW;
         cropWin.style.height = originalWinH;
+        cropWin.style.aspectRatio = originalWinAspect;
+        delete cropWin.dataset.cropDragging;
       }
       container.style.maxWidth = originalContainerMaxWidth;
       container.style.marginLeft = originalMarginLeft;
@@ -1339,13 +1387,18 @@ class ImageWidget extends WidgetType {
         move.clientY - startY,
       );
       if (cropWin) {
-        // 裁剪显示：缩外盒 + 同步变换，内图保持裁剪矩形自然尺寸。
+        // 裁剪显示：外盒随行宽等比缩放，内图按实际外盒尺寸重算缩放。
         const nextW = spec.width ? Math.round(width) : startW;
         const nextH = spec.height ? Math.round(height) : startH;
+        cropWin.dataset.cropDragging = "1";
         if (spec.width) cropWin.style.width = `${nextW}px`;
-        if (spec.height) cropWin.style.height = `${nextH}px`;
-        const sx = cropNatW > 0 ? nextW / cropNatW : 1;
-        const sy = cropNatH > 0 ? nextH / cropNatH : 1;
+        cropWin.style.height = "auto";
+        cropWin.style.aspectRatio = `${nextW} / ${nextH}`;
+        const rect = cropWin.getBoundingClientRect();
+        const actualW = rect.width > 0 ? rect.width : nextW;
+        const actualH = rect.height > 0 ? rect.height : nextH;
+        const sx = cropNatW > 0 ? actualW / cropNatW : 1;
+        const sy = cropNatH > 0 ? actualH / cropNatH : 1;
         img.style.transform = `scale(${sx}, ${sy})`;
         if (spec.width && spec.offsetX) {
           container.style.marginLeft = `${startMarginLeft + startW - nextW}px`;
@@ -1543,8 +1596,10 @@ if (typeof document !== "undefined") {
       // 命中盒 `::before` 向左右各伸 50vw（editor.css），点击会落在 widget
       // 上却远在真实画面之外。视频块只认真实容器矩形内的点击：带外视为
       // 「点外面」清掉选中（round-10 真机「点画面外把手不消失」）。
-      if (widget instanceof HTMLElement &&
-          widget.dataset.mediaKind === "video") {
+      if (
+        widget instanceof HTMLElement &&
+        widget.dataset.mediaKind === "video"
+      ) {
         const r = widget.getBoundingClientRect();
         const inside =
           event.clientX >= r.left &&

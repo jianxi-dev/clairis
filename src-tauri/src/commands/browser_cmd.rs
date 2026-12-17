@@ -47,6 +47,14 @@ impl BrowserNavState {
         self.cur = url.to_string();
     }
 
+    /// 重放导航落地：不新增后退项、不截断 forward；仅当实际落地 URL 与目标
+    /// 不同（站点重定向/URL 规范化）时替换当前条目（#2810）。
+    fn finish_replay(&mut self, final_url: &str) {
+        if !final_url.is_empty() && final_url != self.cur {
+            self.cur = final_url.to_string();
+        }
+    }
+
     /// 同文档 popstate（站点自身 history.back/forward）：按自建栈方向同步；
     /// 目标不在栈内时只更新 cur，不制造假后退项。
     fn sync_pop(&mut self, url: &str) {
@@ -106,6 +114,8 @@ struct BrowserTabState {
     /// 已销毁等待重建（阈值 B 触发过）；webview 字段此时指向已 close 的句柄，
     /// show 时按 nav.cur 重建并替换。
     dormant: bool,
+    /// 正在执行后退/前进重放导航：落地时的 URL 变化按 replace 处理，不截断 forward。
+    replaying: bool,
     /// 最近一次已知 bounds（逻辑像素，open/set_bounds 更新），休眠重建用。
     bounds: (f64, f64, f64, f64),
 }
@@ -400,6 +410,7 @@ pub fn browser_open(
             hidden_at: None,
             suspended: false,
             dormant: false,
+            replaying: false,
             bounds: (x, y, width, height),
         },
     );
@@ -535,6 +546,15 @@ fn apply_history_event(nav: &mut BrowserNavState, kind: &str, url: &str) -> Stri
         _ => nav.record(url),
     }
     old
+}
+
+/// 重放导航落地期间，页面的 pushState 视为 replace：不截断 forward 栈。
+fn effective_history_kind<'a>(replaying: bool, kind: &'a str) -> &'a str {
+    if replaying && kind == "push" {
+        "replace"
+    } else {
+        kind
+    }
 }
 
 /// 已解码的桥消息（payload 为 JSON 值；类型即消息用途，如 find/context）。
@@ -787,7 +807,12 @@ fn make_builder(
                 if !loading {
                     if let Ok(final_url) = webview.url() {
                         if let Some(state) = registry().lock().unwrap().get_mut(&tab_page) {
-                            state.nav.record(final_url.as_str());
+                            if state.replaying {
+                                state.replaying = false;
+                                state.nav.finish_replay(final_url.as_str());
+                            } else {
+                                state.nav.record(final_url.as_str());
+                            }
                         }
                         browser_history::record(&app_page, final_url.as_str());
                     }
@@ -915,26 +940,31 @@ fn make_builder(
                             // 入自建栈 + 全局历史并广播状态，无需前端转发。
                             if msg.kind == "history" {
                                 if let Some(ev) = parse_history_event(&msg.payload) {
-                                    let (old, can_back, can_fwd) = {
+                                    let (old, effective_kind, can_back, can_fwd) = {
                                         let mut reg = registry().lock().unwrap();
                                         match reg.get_mut(&tab_bridge) {
                                             Some(state) => {
+                                                let effective_kind = effective_history_kind(
+                                                    state.replaying,
+                                                    &ev.kind,
+                                                );
                                                 let old = apply_history_event(
                                                     &mut state.nav,
-                                                    &ev.kind,
+                                                    effective_kind,
                                                     &ev.url,
                                                 );
                                                 (
                                                     Some(old),
+                                                    effective_kind.to_string(),
                                                     state.nav.can_go_back(),
                                                     state.nav.can_go_forward(),
                                                 )
                                             }
-                                            None => (None, false, false),
+                                            None => (None, ev.kind.clone(), false, false),
                                         }
                                     };
                                     if let Some(old) = old {
-                                        if ev.kind == "replace" {
+                                        if effective_kind == "replace" {
                                             browser_history::replace_last(
                                                 &app_bridge,
                                                 &old,
@@ -1384,11 +1414,12 @@ pub async fn browser_favicon(app: AppHandle, url: String) -> Result<Option<Strin
 #[tauri::command]
 pub fn browser_navigate(tab_id: String, url: String) -> Result<(), AppError> {
     let target = validate_url(&url)?;
-    let reg = registry().lock().unwrap();
-    let state = reg.get(&tab_id).ok_or_else(|| AppError::Validation {
+    let mut reg = registry().lock().unwrap();
+    let state = reg.get_mut(&tab_id).ok_or_else(|| AppError::Validation {
         context: "browser_navigate".into(),
         message: "浏览器页签不存在".into(),
     })?;
+    state.replaying = false;
     state
         .webview
         .navigate(target)
@@ -1411,9 +1442,15 @@ pub fn browser_back(app: AppHandle, tab_id: String) -> Result<(), AppError> {
         let Some(target) = state.nav.go_back() else {
             return Ok(());
         };
+        state.replaying = true;
         target
     };
-    navigate_replay(&target, &tab_id, "browser_back")?;
+    if let Err(e) = navigate_replay(&target, &tab_id, "browser_back") {
+        if let Some(state) = registry().lock().unwrap().get_mut(&tab_id) {
+            state.replaying = false;
+        }
+        return Err(e);
+    }
     emit_state_for(&app, &tab_id, target, String::new(), true);
     Ok(())
 }
@@ -1430,9 +1467,15 @@ pub fn browser_forward(app: AppHandle, tab_id: String) -> Result<(), AppError> {
         let Some(target) = state.nav.go_forward() else {
             return Ok(());
         };
+        state.replaying = true;
         target
     };
-    navigate_replay(&target, &tab_id, "browser_forward")?;
+    if let Err(e) = navigate_replay(&target, &tab_id, "browser_forward") {
+        if let Some(state) = registry().lock().unwrap().get_mut(&tab_id) {
+            state.replaying = false;
+        }
+        return Err(e);
+    }
     emit_state_for(&app, &tab_id, target, String::new(), true);
     Ok(())
 }
@@ -1535,11 +1578,7 @@ pub fn browser_hide(app: AppHandle, tab_id: String) -> Result<(), AppError> {
 }
 
 #[tauri::command]
-pub fn browser_show(
-    app: AppHandle,
-    tab_id: String,
-    sink: Option<bool>,
-) -> Result<(), AppError> {
+pub fn browser_show(app: AppHandle, tab_id: String, sink: Option<bool>) -> Result<(), AppError> {
     let suspended = {
         let mut reg = registry().lock().unwrap();
         let state = reg.get_mut(&tab_id);
@@ -1574,16 +1613,20 @@ pub fn browser_show(
                     state.webview = webview;
                     state.dormant = false;
                     state.suspended = false;
+                    state.replaying = false;
                 }
             }
             // 重建的 webview 由 add_child 直接可见（罕见路径，保持旧行为）；
             // 请求下沉时对新句柄执行（锁已释放，sink_core 不得持 registry）。
             if sink == Some(true) {
-                let child = registry().lock().unwrap().get(&tab_id).map(|s| s.webview.clone());
+                let child = registry()
+                    .lock()
+                    .unwrap()
+                    .get(&tab_id)
+                    .map(|s| s.webview.clone());
                 if let Some(child) = child {
-                    let _ = crate::commands::browser_probe::sink_core(
-                        &app, &tab_id, child, Some(true),
-                    );
+                    let _ =
+                        crate::commands::browser_probe::sink_core(&app, &tab_id, child, Some(true));
                 }
             }
             return Ok(());
@@ -1602,7 +1645,11 @@ pub fn browser_show(
         }
     }
     // 取出句柄后立即放锁：show 与 sink_core 都不得持 registry（死锁规则）。
-    let child = registry().lock().unwrap().get(&tab_id).map(|s| s.webview.clone());
+    let child = registry()
+        .lock()
+        .unwrap()
+        .get(&tab_id)
+        .map(|s| s.webview.clone());
     if let Some(child) = child {
         child.show().map_err(|e| AppError::Validation {
             context: "browser_show".into(),
@@ -1612,9 +1659,7 @@ pub fn browser_show(
         // 不再有一帧黑层压 DOM。sink=Some(true) 才下沉；缺省保持旧行为
         //（suppress/restore 对非激活页签调 show，不下沉）。
         if sink == Some(true) {
-            let _ = crate::commands::browser_probe::sink_core(
-                &app, &tab_id, child, Some(true),
-            );
+            let _ = crate::commands::browser_probe::sink_core(&app, &tab_id, child, Some(true));
         }
     }
     Ok(())
@@ -2246,6 +2291,65 @@ mod tests {
         apply_history_event(&mut nav, "pop", "https://a.com/other");
         assert_eq!(nav.cur, "https://a.com/other");
         assert_eq!(nav.back, vec!["https://a.com/a", "https://a.com/b"]);
+    }
+
+    #[test]
+    fn finish_replay_preserves_back_forward_on_url_redirect() {
+        let mut nav = nav_with(
+            "https://a.com/b",
+            &["https://a.com/a"],
+            &["https://a.com/c"],
+        );
+        nav.finish_replay("https://a.com/b/");
+        assert_eq!(nav.cur, "https://a.com/b/");
+        assert_eq!(nav.back, vec!["https://a.com/a"]);
+        assert_eq!(nav.forward, vec!["https://a.com/c"]);
+        assert!(nav.can_go_back());
+        assert!(nav.can_go_forward());
+        assert_eq!(nav.go_back().as_deref(), Some("https://a.com/a"));
+        assert_eq!(nav.go_forward().as_deref(), Some("https://a.com/b/"));
+        assert_eq!(nav.go_forward().as_deref(), Some("https://a.com/c"));
+    }
+
+    #[test]
+    fn multi_step_back_forward_survives_redirect_on_replay() {
+        let mut nav = BrowserNavState::default();
+        nav.record("https://a.com/a");
+        nav.record("https://a.com/b");
+        nav.record("https://a.com/c");
+        assert_eq!(nav.go_back().as_deref(), Some("https://a.com/b"));
+        nav.finish_replay("https://a.com/b/");
+        assert_eq!(nav.back, vec!["https://a.com/a"]);
+        assert_eq!(nav.forward, vec!["https://a.com/c"]);
+        assert!(nav.can_go_back());
+        assert!(nav.can_go_forward());
+        assert_eq!(nav.go_forward().as_deref(), Some("https://a.com/c"));
+        nav.finish_replay("https://a.com/c/");
+        assert_eq!(nav.back, vec!["https://a.com/a", "https://a.com/b/"]);
+        assert!(!nav.can_go_forward());
+        assert_eq!(nav.go_back().as_deref(), Some("https://a.com/b/"));
+        assert_eq!(nav.go_back().as_deref(), Some("https://a.com/a"));
+    }
+
+    #[test]
+    fn finish_replay_same_url_keeps_stack() {
+        let mut nav = nav_with(
+            "https://a.com/b",
+            &["https://a.com/a"],
+            &["https://a.com/c"],
+        );
+        nav.finish_replay("https://a.com/b");
+        assert_eq!(nav.back, vec!["https://a.com/a"]);
+        assert_eq!(nav.forward, vec!["https://a.com/c"]);
+        assert!(nav.cur == "https://a.com/b");
+    }
+
+    #[test]
+    fn effective_history_kind_downgrades_push_while_replaying() {
+        assert_eq!(effective_history_kind(true, "push"), "replace");
+        assert_eq!(effective_history_kind(true, "replace"), "replace");
+        assert_eq!(effective_history_kind(true, "pop"), "pop");
+        assert_eq!(effective_history_kind(false, "push"), "push");
     }
 
     #[test]
