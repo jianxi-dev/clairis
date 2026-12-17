@@ -111,6 +111,7 @@ commands.allow = [
   "browser_history_clear",
   "run_agent_turn",
   "read_docx_document",
+  "read_docx_structure_document",
   "read_xlsx_document",
   "read_pptx_document",
   "read_xmind_document",

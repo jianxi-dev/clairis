@@ -633,6 +633,7 @@ pub fn run() {
             browser_history_clear,
             run_agent_turn,
             docx_viewer::read_docx_document,
+            docx_viewer::read_docx_structure_document,
             xlsx_viewer::read_xlsx_document,
             pptx_viewer::read_pptx_document,
             xmind_viewer::read_xmind_document,
