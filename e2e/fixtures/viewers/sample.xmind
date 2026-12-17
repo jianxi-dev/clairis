@@ -1,0 +1,25 @@
+{
+  "id": "sample-sheet",
+  "class": "sheet",
+  "title": "示例思维导图",
+  "rootTopic": {
+    "id": "root",
+    "class": "topic",
+    "title": "根标题",
+    "children": {
+      "attached": [
+        {
+          "id": "c1",
+          "class": "topic",
+          "title": "子主题一",
+          "children": {
+            "attached": [
+              { "id": "g1", "class": "topic", "title": "孙主题", "children": { "attached": [] } }
+            ]
+          }
+        },
+        { "id": "c2", "class": "topic", "title": "子主题二", "children": { "attached": [] } }
+      ]
+    }
+  }
+}
