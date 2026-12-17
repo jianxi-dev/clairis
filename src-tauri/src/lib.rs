@@ -635,6 +635,7 @@ pub fn run() {
             docx_viewer::read_docx_document,
             docx_viewer::read_docx_structure_document,
             xlsx_viewer::read_xlsx_document,
+            xlsx_viewer::read_xlsx_model,
             pptx_viewer::read_pptx_document,
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,

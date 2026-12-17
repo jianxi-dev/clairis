@@ -19,6 +19,16 @@ use crate::docx_viewer::{
 };
 use crate::errors::AppError;
 
+#[path = "xlsx_styles.rs"]
+mod xlsx_styles;
+
+pub use xlsx_styles::{
+    excel_serial_to_date_string, excel_serial_to_datetime_string, excel_serial_to_ymd,
+    XlsxAlignment, XlsxBorder, XlsxBorderEdge, XlsxCellStyle, XlsxColor, XlsxFill, XlsxFillPattern,
+    XlsxFont, XlsxHorizontalAlign, XlsxNumberFormat, XlsxNumberFormatKind, XlsxStyles,
+    XlsxVerticalAlign,
+};
+
 /// xlsx 工作簿条目名（OOXML 固定路径）。
 const WORKBOOK_ENTRY: &str = "xl/workbook.xml";
 /// sheet 关系条目：sheet 顺序 → worksheet 路径映射。
@@ -27,6 +37,7 @@ const WORKBOOK_RELS_ENTRY: &str = "xl/_rels/workbook.xml.rels";
 const SHARED_STRINGS_ENTRY: &str = "xl/sharedStrings.xml";
 /// worksheet 条目前缀（`xl/worksheets/sheetN.xml`）。
 const WORKSHEET_PREFIX: &str = "xl/worksheets/";
+const STYLES_ENTRY: &str = xlsx_styles::STYLES_ENTRY;
 /// 宏工程条目：出现即视为含宏文档，拒绝（零执行铁律）。
 const VBA_PROJECT_ENTRY: &str = "xl/vbaProject.bin";
 
@@ -117,6 +128,8 @@ pub struct XlsxParts {
     pub rels_xml: String,
     /// `xl/sharedStrings.xml` 原文（缺省为空串）。
     pub shared_strings_xml: String,
+    /// `xl/styles.xml` 原文（缺省为空串）。
+    pub styles_xml: String,
     /// worksheet 条目：条目名 → 原文（按 workbook 声明顺序）。
     pub worksheets: Vec<(String, String)>,
 }
@@ -147,6 +160,7 @@ pub fn extract_xlsx_parts(path: &Path) -> Result<XlsxParts, AppError> {
         WORKBOOK_ENTRY.to_string(),
         WORKBOOK_RELS_ENTRY.to_string(),
         SHARED_STRINGS_ENTRY.to_string(),
+        xlsx_styles::STYLES_ENTRY.to_string(),
     ];
     for index in 0..entry_count {
         let name = match archive.by_index(index) {
@@ -230,6 +244,7 @@ pub fn extract_xlsx_parts(path: &Path) -> Result<XlsxParts, AppError> {
             WORKBOOK_ENTRY => parts.workbook_xml = buf,
             WORKBOOK_RELS_ENTRY => parts.rels_xml = buf,
             SHARED_STRINGS_ENTRY => parts.shared_strings_xml = buf,
+            STYLES_ENTRY => parts.styles_xml = buf,
             _ => parts.worksheets.push((raw_name, buf)),
         }
     }
@@ -263,8 +278,8 @@ pub enum XlsxCellKind {
     Empty,
 }
 
-/// 受控单元格：格值字符串 + 类型标记。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// 受控单元格：格值字符串 + 类型标记 + 样式引用 + 公式原式。
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxCell {
     /// 单元格引用（如 `A1`），缺失时为空串。
@@ -272,21 +287,82 @@ pub struct XlsxCell {
     /// 格值文本（共享串 / 内联 / 数值原文；不重算公式）。
     pub value: String,
     pub kind: XlsxCellKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style_id: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<XlsxCellStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date_value: Option<String>,
 }
 
-/// 受控行：单元格序列。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// 受控行：单元格序列 + 行布局。
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxRow {
     pub cells: Vec<XlsxCell>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub hidden: bool,
 }
 
-/// 受控工作表：sheet 名 + 行。
+/// 列布局：列号区间（1 起）+ 宽度 + 隐藏。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XlsxColumn {
+    pub min: u32,
+    pub max: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// 合并单元格 range（如 `A25:B25`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XlsxMerge {
+    pub range: String,
+}
+
+/// 行布局：行号（1 起）+ 行高 + 隐藏。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XlsxRowLayout {
+    pub row: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// 冻结窗格：分割位置 + 左上角单元格。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XlsxFreeze {
+    pub x_split: Option<u32>,
+    pub y_split: Option<u32>,
+    pub top_left_cell: Option<String>,
+}
+
+/// 受控工作表：sheet 名 + 行 + 布局。
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxSheet {
     pub name: String,
     pub rows: Vec<XlsxRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cols: Vec<XlsxColumn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_heights: Vec<XlsxRowLayout>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merges: Vec<XlsxMerge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freeze: Option<XlsxFreeze>,
 }
 
 /// 解析告警：畸形 / 未知节点被跳过时聚合记录（不 panic、不整份失败）。
@@ -297,8 +373,8 @@ pub struct XlsxParseWarning {
 }
 
 #[derive(Debug, Default)]
-struct XlsxParseState {
-    warnings: Vec<XlsxParseWarning>,
+pub struct XlsxParseState {
+    pub warnings: Vec<XlsxParseWarning>,
 }
 
 impl XlsxParseState {
@@ -466,12 +542,24 @@ fn worksheet_entry_name(target: &str) -> Option<String> {
     is_safe_entry_name(&joined).then_some(joined)
 }
 
-/// 解析单个 worksheet：`<sheetData><row><c r t><v>` → 受控行。
+/// worksheet 布局元数据（列 / 合并 / 冻结）。
+#[derive(Debug, Default)]
+struct WorksheetLayout {
+    cols: Vec<XlsxColumn>,
+    merges: Vec<XlsxMerge>,
+    freeze: Option<XlsxFreeze>,
+}
+
+/// 解析单个 worksheet：`<sheetData><row><c r t s><f><v>` → 受控行 + 布局。
 ///
-/// `t="s"` 按索引查共享串；`t="inlineStr"` 取 `<is><t>` 内联文本；
-/// `t="str"` 取公式缓存字符串；`t="b"` 布尔；无 `t` 取数值原文。
 /// 公式单元格只呈现缓存值 / 原式文本，不重算。
-fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> Vec<XlsxRow> {
+/// 单元格 `s` 属性记为 styleId（cellXfs 下标），由调用方解引用。
+fn parse_worksheet(
+    xml: &str,
+    shared: &[String],
+    styles: &XlsxStyles,
+    state: &mut XlsxParseState,
+) -> (Vec<XlsxRow>, WorksheetLayout) {
     use quick_xml::events::Event;
 
     let mut reader = quick_xml::Reader::from_str(xml);
@@ -481,12 +569,16 @@ fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> 
     let mut raw_kinds: Vec<Vec<RawCellKind>> = Vec::new();
     let mut cur_row: Option<Vec<XlsxCell>> = None;
     let mut cur_row_kinds: Vec<RawCellKind> = Vec::new();
+    let mut cur_row_meta: Option<(Option<u32>, Option<f64>, bool)> = None;
     let mut cur_cell: Option<XlsxCell> = None;
     let mut cur_raw_kind: Option<RawCellKind> = None;
     let mut cell_ref = String::new();
     let mut in_value = false;
     let mut in_inline = false;
+    let mut in_formula = false;
     let mut inline_text = String::new();
+    let mut formula_text = String::new();
+    let mut layout = WorksheetLayout::default();
 
     macro_rules! flush_cell {
         () => {
@@ -496,11 +588,16 @@ fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> 
                     cell.value = std::mem::take(&mut inline_text);
                     cell.kind = XlsxCellKind::Text;
                 }
+                if !formula_text.is_empty() {
+                    cell.formula = Some(std::mem::take(&mut formula_text));
+                }
                 if let Some(row) = cur_row.as_mut() {
                     row.push(cell);
                     cur_row_kinds.push(kind);
                 }
             }
+            in_formula = false;
+            in_value = false;
         };
     }
 
@@ -511,15 +608,31 @@ fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> 
                 b"row" => {
                     flush_cell!();
                     if let Some(row) = cur_row.take() {
-                        rows.push(XlsxRow { cells: row });
+                        let meta = cur_row_meta.take().unwrap_or((None, None, false));
+                        rows.push(XlsxRow {
+                            cells: row,
+                            row_index: meta.0,
+                            height: meta.1,
+                            hidden: meta.2,
+                        });
                         raw_kinds.push(std::mem::take(&mut cur_row_kinds));
                     }
+                    let r =
+                        attr_value(e.attributes(), "r").and_then(|v| v.trim().parse::<u32>().ok());
+                    let ht =
+                        attr_value(e.attributes(), "ht").and_then(|v| v.trim().parse::<f64>().ok());
+                    let hidden = attr_value(e.attributes(), "hidden")
+                        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        .unwrap_or(false);
+                    cur_row_meta = Some((r, ht, hidden));
                     cur_row = Some(Vec::new());
                 }
                 b"c" => {
                     flush_cell!();
                     cell_ref = attr_value(e.attributes(), "r").unwrap_or_default();
                     let t = attr_value(e.attributes(), "t");
+                    let s = attr_value(e.attributes(), "s")
+                        .and_then(|v| v.trim().parse::<usize>().ok());
                     cur_raw_kind = Some(match t.as_deref() {
                         Some("s") => RawCellKind::Shared,
                         Some("inlineStr") => RawCellKind::Inline,
@@ -532,26 +645,54 @@ fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> 
                         reference: cell_ref.clone(),
                         value: String::new(),
                         kind: XlsxCellKind::Empty,
+                        style_id: s,
+                        style: None,
+                        formula: None,
+                        date_value: None,
                     });
                 }
                 b"v" => in_value = true,
+                b"f" => in_formula = true,
                 b"is" => in_inline = true,
                 b"t" if in_inline => {}
+                b"cols" => {
+                    layout.cols = parse_cols(&mut reader, state);
+                }
+                b"mergeCells" => {
+                    layout.merges = parse_merge_cells(&mut reader, state);
+                }
+                b"pane" => {
+                    if let Some(f) = parse_pane(&e) {
+                        layout.freeze = Some(f);
+                    }
+                }
                 _ => {}
             },
             Ok(Event::Empty(e)) => match e.local_name().as_ref() {
                 b"c" => {
                     flush_cell!();
                     cell_ref = attr_value(e.attributes(), "r").unwrap_or_default();
+                    let s = attr_value(e.attributes(), "s")
+                        .and_then(|v| v.trim().parse::<usize>().ok());
                     cur_cell = Some(XlsxCell {
                         reference: cell_ref.clone(),
                         value: String::new(),
                         kind: XlsxCellKind::Empty,
+                        style_id: s,
+                        style: None,
+                        formula: None,
+                        date_value: None,
                     });
                     cur_raw_kind = Some(RawCellKind::Empty);
                     flush_cell!();
                 }
-                b"v" => in_value = true,
+                // 自闭合 `<v/>` / `<f t="shared" si="…"/>` 无文本，不进入文本收集态，
+                // 否则在下一个 `<c>` 之前会污染后续文本归属。
+                b"pane" => {
+                    if let Some(f) = parse_pane(&e) {
+                        layout.freeze = Some(f);
+                    }
+                }
                 _ => {}
             },
             Ok(Event::Text(e)) => {
@@ -561,6 +702,8 @@ fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> 
                     .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
                 if in_inline {
                     inline_text.push_str(&text);
+                } else if in_formula {
+                    formula_text.push_str(&text);
                 } else if in_value {
                     if let Some(cell) = cur_cell.as_mut() {
                         cell.value.push_str(&text);
@@ -571,6 +714,8 @@ fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> 
                 let name = e.local_name();
                 if name.as_ref() == b"v" {
                     in_value = false;
+                } else if name.as_ref() == b"f" {
+                    in_formula = false;
                 } else if name.as_ref() == b"is" {
                     in_inline = false;
                 } else if name.as_ref() == b"c" {
@@ -578,7 +723,13 @@ fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> 
                 } else if name.as_ref() == b"row" {
                     flush_cell!();
                     if let Some(row) = cur_row.take() {
-                        rows.push(XlsxRow { cells: row });
+                        let meta = cur_row_meta.take().unwrap_or((None, None, false));
+                        rows.push(XlsxRow {
+                            cells: row,
+                            row_index: meta.0,
+                            height: meta.1,
+                            hidden: meta.2,
+                        });
                         raw_kinds.push(std::mem::take(&mut cur_row_kinds));
                     }
                 }
@@ -592,7 +743,13 @@ fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> 
     }
     flush_cell!();
     if let Some(row) = cur_row.take() {
-        rows.push(XlsxRow { cells: row });
+        let meta = cur_row_meta.take().unwrap_or((None, None, false));
+        rows.push(XlsxRow {
+            cells: row,
+            row_index: meta.0,
+            height: meta.1,
+            hidden: meta.2,
+        });
         raw_kinds.push(std::mem::take(&mut cur_row_kinds));
     }
 
@@ -601,7 +758,134 @@ fn parse_worksheet(xml: &str, shared: &[String], state: &mut XlsxParseState) -> 
             finalize_cell(cell, *raw_kind, shared, state);
         }
     }
-    rows
+    for row in rows.iter_mut() {
+        for cell in row.cells.iter_mut() {
+            let sid = cell.style_id.unwrap_or(0);
+            cell.style_id = Some(sid);
+            cell.style = styles.cell_style(sid, state);
+            apply_date_conversion(cell);
+        }
+    }
+    (rows, layout)
+}
+
+/// 解析 `<cols>` 段（流式 reader 已进入 `<cols>` Start，读到 `</cols>` 为止）。
+fn parse_cols(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut XlsxParseState,
+) -> Vec<XlsxColumn> {
+    use quick_xml::events::Event;
+    let mut cols = Vec::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                if e.local_name().as_ref() == b"col" {
+                    let min = attr_value(e.attributes(), "min")
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(1);
+                    let max = attr_value(e.attributes(), "max")
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(min);
+                    let width =
+                        attr_value(e.attributes(), "width").and_then(|v| v.trim().parse().ok());
+                    let hidden = attr_value(e.attributes(), "hidden")
+                        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        .unwrap_or(false);
+                    cols.push(XlsxColumn {
+                        min,
+                        max,
+                        width,
+                        hidden,
+                    });
+                }
+            }
+            Ok(Event::End(e)) => {
+                if e.local_name().as_ref() == b"cols" {
+                    break;
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("cols 解析失败：{e}"));
+                break;
+            }
+        }
+    }
+    cols
+}
+
+/// 解析 `<mergeCells>` 段（流式 reader 已进入 Start，读到 `</mergeCells>` 为止）。
+fn parse_merge_cells(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut XlsxParseState,
+) -> Vec<XlsxMerge> {
+    use quick_xml::events::Event;
+    let mut merges = Vec::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                if e.local_name().as_ref() == b"mergeCell" {
+                    if let Some(range) = attr_value(e.attributes(), "ref") {
+                        merges.push(XlsxMerge { range });
+                    }
+                }
+            }
+            Ok(Event::End(e)) => {
+                if e.local_name().as_ref() == b"mergeCells" {
+                    break;
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("mergeCells 解析失败：{e}"));
+                break;
+            }
+        }
+    }
+    merges
+}
+
+/// 解析 `<pane>` 属性为冻结窗格。
+fn parse_pane(e: &quick_xml::events::BytesStart<'_>) -> Option<XlsxFreeze> {
+    let st = attr_value(e.attributes(), "state");
+    if st.as_deref() != Some("frozen") {
+        return None;
+    }
+    let x_split = attr_value(e.attributes(), "xSplit").and_then(|v| v.trim().parse::<u32>().ok());
+    let y_split = attr_value(e.attributes(), "ySplit").and_then(|v| v.trim().parse::<u32>().ok());
+    let top_left_cell = attr_value(e.attributes(), "topLeftCell");
+    Some(XlsxFreeze {
+        x_split,
+        y_split,
+        top_left_cell,
+    })
+}
+
+/// 数字格式为日期 / 日期时间时，把数值格值换算为 ISO 串。
+fn apply_date_conversion(cell: &mut XlsxCell) {
+    let fmt = match cell.style.as_ref().and_then(|s| s.number_format.clone()) {
+        Some(f) => f,
+        None => return,
+    };
+    let is_date = matches!(
+        fmt.kind,
+        XlsxNumberFormatKind::Date | XlsxNumberFormatKind::DateTime
+    );
+    if !is_date {
+        return;
+    }
+    let raw = cell.value.trim();
+    if raw.is_empty() {
+        return;
+    }
+    if let Ok(serial) = raw.parse::<f64>() {
+        cell.date_value = match fmt.kind {
+            XlsxNumberFormatKind::DateTime => excel_serial_to_datetime_string(serial),
+            _ => excel_serial_to_date_string(serial),
+        };
+    }
 }
 
 /// 单元格类型中间态（解析期判定，落地为对外 `XlsxCellKind`）。
@@ -681,6 +965,7 @@ pub fn parse_xlsx_document(path: &Path) -> Result<Vec<XlsxSheet>, AppError> {
     let mut state = XlsxParseState::default();
 
     let shared = parse_shared_strings(&parts.shared_strings_xml, &mut state);
+    let styles = XlsxStyles::from_xml(&parts.styles_xml, &mut state);
     let decls = parse_sheet_decls(&parts.workbook_xml, &parts.rels_xml);
 
     // worksheet 条目名 → 原文。
@@ -711,10 +996,28 @@ pub fn parse_xlsx_document(path: &Path) -> Result<Vec<XlsxSheet>, AppError> {
                 continue;
             }
         };
-        let rows = parse_worksheet(xml, &shared, &mut state);
+        let (rows, layout) = parse_worksheet(xml, &shared, &styles, &mut state);
+        let row_heights = rows
+            .iter()
+            .filter_map(|row| {
+                let r = row.row_index?;
+                if row.height.is_none() && !row.hidden {
+                    return None;
+                }
+                Some(XlsxRowLayout {
+                    row: r,
+                    height: row.height,
+                    hidden: row.hidden,
+                })
+            })
+            .collect();
         sheets.push(XlsxSheet {
             name: decl.name,
             rows,
+            cols: layout.cols,
+            row_heights,
+            merges: layout.merges,
+            freeze: layout.freeze,
         });
     }
 
@@ -735,6 +1038,20 @@ pub fn parse_xlsx_document(path: &Path) -> Result<Vec<XlsxSheet>, AppError> {
 /// IO），用 `spawn_blocking` 移出异步运行时线程。零执行、只读文本。
 #[tauri::command]
 pub async fn read_xlsx_document(app: AppHandle, path: String) -> Result<Vec<XlsxSheet>, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || parse_xlsx_document(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "xlsx".into(),
+            message: format!("xlsx 解析任务失败：{e}"),
+        })?
+}
+
+/// 只读查看入口（format-fidelity-a §3.1）：返回含样式 / 列宽 / 行高 / 合并 /
+/// 冻结 / 公式缓存值的扩展模型。
+#[tauri::command]
+pub async fn read_xlsx_model(app: AppHandle, path: String) -> Result<Vec<XlsxSheet>, AppError> {
     let _ = app;
     let target = PathBuf::from(&path);
     tokio::task::spawn_blocking(move || parse_xlsx_document(&target))
@@ -1040,13 +1357,441 @@ mod tests {
                     reference: "A1".into(),
                     value: "v".into(),
                     kind: XlsxCellKind::Text,
+                    style_id: None,
+                    style: None,
+                    formula: None,
+                    date_value: None,
                 }],
+                row_index: Some(1),
+                height: None,
+                hidden: false,
             }],
+            cols: vec![XlsxColumn {
+                min: 1,
+                max: 2,
+                width: Some(12.5),
+                hidden: true,
+            }],
+            row_heights: vec![XlsxRowLayout {
+                row: 1,
+                height: Some(24.0),
+                hidden: false,
+            }],
+            merges: vec![XlsxMerge {
+                range: "A1:B1".into(),
+            }],
+            freeze: Some(XlsxFreeze {
+                x_split: None,
+                y_split: Some(1),
+                top_left_cell: Some("A2".into()),
+            }),
         }];
         let json = serde_json::to_string(&sheets).expect("应可序列化");
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v[0]["name"], "S");
         assert_eq!(v[0]["rows"][0]["cells"][0]["reference"], "A1");
         assert_eq!(v[0]["rows"][0]["cells"][0]["kind"], "text");
+        assert_eq!(v[0]["cols"][0]["width"], 12.5);
+        assert_eq!(v[0]["rowHeights"][0]["row"], 1);
+        assert_eq!(v[0]["merges"][0]["range"], "A1:B1");
+        assert_eq!(v[0]["freeze"]["ySplit"], 1);
+    }
+
+    fn fidelity_fixture() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../e2e/fixtures/viewers/sample-fidelity.xlsx")
+    }
+
+    #[test]
+    fn fixture_two_sheets_in_order() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        assert_eq!(sheets.len(), 2, "两个 sheet");
+        assert_eq!(sheets[0].name, "StyleMatrix");
+        assert_eq!(sheets[1].name, "SecondSheet");
+        assert_eq!(sheets[1].rows[0].cells[0].value, "Second");
+    }
+
+    #[test]
+    fn fixture_cols_and_row_heights() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let s = &sheets[0];
+        let col_a = s.cols.iter().find(|c| c.min == 1).expect("列 A");
+        let col_b = s.cols.iter().find(|c| c.min == 2).expect("列 B");
+        let col_c = s.cols.iter().find(|c| c.min == 3).expect("列 C");
+        let col_d = s.cols.iter().find(|c| c.min == 4).expect("列 D");
+        assert_eq!(col_a.width, Some(30.0));
+        assert_eq!(col_b.width, Some(12.5));
+        assert_eq!(col_c.width, Some(22.0));
+        assert!(col_d.hidden, "列 D 隐藏");
+        assert_eq!(s.rows[0].height, Some(30.0), "行高 1");
+        assert_eq!(s.rows[1].height, Some(18.0), "行高 2");
+        assert_eq!(s.rows[2].height, Some(24.0), "行高 3");
+        let hidden_row = s
+            .rows
+            .iter()
+            .find(|r| r.row_index == Some(26))
+            .expect("行 26");
+        assert!(hidden_row.hidden, "行 26 隐藏");
+    }
+
+    #[test]
+    fn fixture_merges_and_freeze() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let s = &sheets[0];
+        assert!(
+            s.merges.iter().any(|m| m.range == "A25:B25"),
+            "合并 A25:B25"
+        );
+        let freeze = s.freeze.as_ref().expect("冻结窗格");
+        assert_eq!(freeze.y_split, Some(1), "冻结首行");
+        assert_eq!(freeze.top_left_cell.as_deref(), Some("A2"));
+    }
+
+    #[test]
+    fn fixture_fonts() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let b = |n: usize| &sheets[0].rows[n].cells[1];
+        let f = |c: &XlsxCell| c.style.as_ref().and_then(|s| s.font.clone());
+        assert_eq!(f(b(1)).unwrap().name, "Calibri");
+        assert_eq!(f(b(1)).unwrap().size, Some(11.0));
+        assert!(f(b(2)).unwrap().bold, "B3 粗体");
+        assert!(f(b(3)).unwrap().italic, "B4 斜体");
+        assert!(
+            f(b(4)).unwrap().bold && f(b(4)).unwrap().italic,
+            "B5 粗斜体"
+        );
+        assert_eq!(
+            f(b(5)).unwrap().color,
+            Some(XlsxColor::Rgb {
+                rgb: "FFFF0000".into()
+            }),
+            "B6 红色"
+        );
+        assert_eq!(f(b(6)).unwrap().size, Some(20.0), "B7 字号 20");
+        assert_eq!(f(b(7)).unwrap().name, "Times New Roman", "B8 Times");
+    }
+
+    #[test]
+    fn fixture_fills_and_border() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let b = |n: usize| &sheets[0].rows[n].cells[1];
+        let fill = |c: &XlsxCell| c.style.as_ref().and_then(|s| s.fill.clone());
+        assert_eq!(
+            fill(b(8)).unwrap().fg_color,
+            Some(XlsxColor::Rgb {
+                rgb: "FFFFFF00".into()
+            }),
+            "B9 黄填充"
+        );
+        assert_eq!(
+            fill(b(9)).unwrap().fg_color,
+            Some(XlsxColor::Rgb {
+                rgb: "FF00B050".into()
+            }),
+            "B10 绿填充"
+        );
+        let border = b(10)
+            .style
+            .as_ref()
+            .and_then(|s| s.border.clone())
+            .expect("B11 边框");
+        assert_eq!(border.left.style, "thick");
+        assert_eq!(border.right.style, "thick");
+        assert_eq!(border.top.style, "thin");
+        assert_eq!(
+            border.left.color,
+            Some(XlsxColor::Rgb {
+                rgb: "FF0000FF".into()
+            }),
+            "左边框蓝色"
+        );
+        assert_eq!(border.top.style, "thin");
+        assert_eq!(
+            border.top.color,
+            Some(XlsxColor::Rgb {
+                rgb: "FF000000".into()
+            }),
+            "上边框黑色"
+        );
+    }
+
+    #[test]
+    fn fixture_alignment_wrap_rotation() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let b = |n: usize| &sheets[0].rows[n].cells[1];
+        let align = |c: &XlsxCell| c.style.as_ref().and_then(|s| s.alignment.clone());
+        let a12 = align(b(11)).expect("B12 对齐");
+        assert_eq!(a12.horizontal, Some(XlsxHorizontalAlign::Center));
+        assert_eq!(a12.vertical, Some(XlsxVerticalAlign::Center));
+        let a13 = align(b(12)).expect("B13 对齐");
+        assert_eq!(a13.horizontal, Some(XlsxHorizontalAlign::Right));
+        assert_eq!(a13.vertical, Some(XlsxVerticalAlign::Bottom));
+        let a14 = align(b(13)).expect("B14 对齐");
+        assert!(a14.wrap_text, "B14 wrap");
+        assert_eq!(a14.vertical, Some(XlsxVerticalAlign::Top));
+        assert_eq!(align(b(14)).unwrap().text_rotation, Some(0), "B15 旋转 0");
+        assert_eq!(align(b(15)).unwrap().text_rotation, Some(90), "B16 旋转 90");
+    }
+
+    #[test]
+    fn fixture_number_formats() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let b = |n: usize| &sheets[0].rows[n].cells[1];
+        let fmt = |c: &XlsxCell| c.style.as_ref().and_then(|s| s.number_format.clone());
+        assert_eq!(fmt(b(16)).unwrap().format_code, "General");
+        assert_eq!(fmt(b(17)).unwrap().format_code, "0");
+        assert_eq!(fmt(b(18)).unwrap().format_code, "0.00");
+        assert_eq!(fmt(b(19)).unwrap().format_code, "#,##0.00");
+        assert_eq!(fmt(b(20)).unwrap().format_code, "0.00%");
+        assert_eq!(fmt(b(21)).unwrap().format_code, "\"¥\"#,##0.00");
+        assert_eq!(fmt(b(22)).unwrap().format_code, "yyyy-mm-dd");
+        assert_eq!(fmt(b(23)).unwrap().format_code, "yyyy-mm-dd hh:mm:ss");
+    }
+
+    #[test]
+    fn fixture_date_serial_46336_to_2026_11_10() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let cell = &sheets[0].rows[22].cells[1];
+        assert_eq!(cell.value, "46336");
+        assert_eq!(
+            cell.date_value.as_deref(),
+            Some("2026-11-10"),
+            "46336 → 2026-11-10"
+        );
+        let dt = &sheets[0].rows[23].cells[1];
+        assert!(
+            dt.date_value
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("2026-11-10 "),
+            "日期时间换算：{:?}",
+            dt.date_value
+        );
+    }
+
+    #[test]
+    fn fixture_formula_cached_not_recalculated() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let cell = &sheets[0].rows[26].cells[1];
+        assert_eq!(cell.value, "2468.567", "取缓存值");
+        assert_eq!(cell.formula.as_deref(), Some("B18+B19"), "保留原式");
+        assert_eq!(cell.kind, XlsxCellKind::Number);
+    }
+
+    #[test]
+    fn fixture_row_heights_sheet_field() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let rh = &sheets[0].row_heights;
+        let row1 = rh.iter().find(|r| r.row == 1).expect("行 1 布局");
+        assert_eq!(row1.height, Some(30.0));
+        assert!(!row1.hidden);
+        let row2 = rh.iter().find(|r| r.row == 2).expect("行 2 布局");
+        assert_eq!(row2.height, Some(18.0));
+        let row3 = rh.iter().find(|r| r.row == 3).expect("行 3 布局");
+        assert_eq!(row3.height, Some(24.0));
+        let row26 = rh.iter().find(|r| r.row == 26).expect("行 26 布局");
+        assert!(row26.hidden, "行 26 隐藏");
+    }
+
+    #[test]
+    fn fixture_section_3_1_missing_items_zero() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let s = &sheets[0];
+        let cell = |row: usize| &s.rows[row - 1].cells[1];
+        let style = |row: usize| cell(row).style.as_ref();
+        let mut missing: Vec<&str> = Vec::new();
+
+        if sheets.len() != 2 || s.name != "StyleMatrix" || sheets[1].name != "SecondSheet" {
+            missing.push("sheet 顺序与名称");
+        }
+        if s.cols.iter().find(|c| c.min == 1).and_then(|c| c.width) != Some(30.0) {
+            missing.push("列宽 A");
+        }
+        if s.cols.iter().find(|c| c.min == 2).and_then(|c| c.width) != Some(12.5) {
+            missing.push("列宽 B");
+        }
+        if s.cols.iter().find(|c| c.min == 3).and_then(|c| c.width) != Some(22.0) {
+            missing.push("列宽 C");
+        }
+        if !s.cols.iter().any(|c| c.min == 4 && c.hidden) {
+            missing.push("隐藏列 D");
+        }
+        if !s.row_heights.iter().any(|r| r.row == 26 && r.hidden) {
+            missing.push("隐藏行 26");
+        }
+        if !s.merges.iter().any(|m| m.range == "A25:B25") {
+            missing.push("合并 A25:B25");
+        }
+        if s.freeze.as_ref().and_then(|f| f.top_left_cell.as_deref()) != Some("A2") {
+            missing.push("冻结 A2");
+        }
+        let f = |row: usize| style(row).and_then(|st| st.font.as_ref());
+        if f(2).map(|x| x.name.as_str()) != Some("Calibri")
+            || f(2).and_then(|x| x.size) != Some(11.0)
+        {
+            missing.push("字体名称/字号");
+        }
+        if !f(3).map(|x| x.bold).unwrap_or(false) {
+            missing.push("粗体");
+        }
+        if !f(4).map(|x| x.italic).unwrap_or(false) {
+            missing.push("斜体");
+        }
+        if !f(5).map(|x| x.bold && x.italic).unwrap_or(false) {
+            missing.push("粗斜体");
+        }
+        if f(6).and_then(|x| x.color.clone())
+            != Some(XlsxColor::Rgb {
+                rgb: "FFFF0000".into(),
+            })
+        {
+            missing.push("字体颜色");
+        }
+        if f(7).and_then(|x| x.size) != Some(20.0) {
+            missing.push("字号 20");
+        }
+        if f(8).map(|x| x.name.as_str()) != Some("Times New Roman") {
+            missing.push("字体 Times");
+        }
+        let fill = |row: usize| style(row).and_then(|st| st.fill.as_ref());
+        if fill(9).and_then(|x| x.fg_color.clone())
+            != Some(XlsxColor::Rgb {
+                rgb: "FFFFFF00".into(),
+            })
+        {
+            missing.push("填充黄");
+        }
+        if fill(10).and_then(|x| x.fg_color.clone())
+            != Some(XlsxColor::Rgb {
+                rgb: "FF00B050".into(),
+            })
+        {
+            missing.push("填充绿");
+        }
+        let border = style(11).and_then(|st| st.border.as_ref());
+        if border.map(|b| b.left.style.as_str()) != Some("thick")
+            || border.map(|b| b.top.style.as_str()) != Some("thin")
+        {
+            missing.push("边框");
+        }
+        let align = |row: usize| style(row).and_then(|st| st.alignment.as_ref());
+        if align(12).and_then(|a| a.horizontal) != Some(XlsxHorizontalAlign::Center)
+            || align(12).and_then(|a| a.vertical) != Some(XlsxVerticalAlign::Center)
+        {
+            missing.push("居中");
+        }
+        if align(13).and_then(|a| a.horizontal) != Some(XlsxHorizontalAlign::Right)
+            || align(13).and_then(|a| a.vertical) != Some(XlsxVerticalAlign::Bottom)
+        {
+            missing.push("右/底");
+        }
+        if !align(14).map(|a| a.wrap_text).unwrap_or(false)
+            || align(14).and_then(|a| a.vertical) != Some(XlsxVerticalAlign::Top)
+        {
+            missing.push("wrap");
+        }
+        if align(15).and_then(|a| a.text_rotation) != Some(0) {
+            missing.push("旋转 0");
+        }
+        if align(16).and_then(|a| a.text_rotation) != Some(90) {
+            missing.push("旋转 90");
+        }
+        let fmt = |row: usize| {
+            style(row)
+                .and_then(|st| st.number_format.as_ref())
+                .map(|n| n.format_code.as_str())
+        };
+        let expected_formats = [
+            (17, "General"),
+            (18, "0"),
+            (19, "0.00"),
+            (20, "#,##0.00"),
+            (21, "0.00%"),
+            (22, "\"¥\"#,##0.00"),
+            (23, "yyyy-mm-dd"),
+            (24, "yyyy-mm-dd hh:mm:ss"),
+        ];
+        for (row, code) in expected_formats {
+            if fmt(row) != Some(code) {
+                missing.push("数字格式");
+            }
+        }
+        if cell(23).date_value.as_deref() != Some("2026-11-10") {
+            missing.push("日期换算");
+        }
+        if cell(27).value != "2468.567" || cell(27).formula.as_deref() != Some("B18+B19") {
+            missing.push("公式缓存值");
+        }
+
+        assert!(
+            missing.is_empty(),
+            "§3.1 缺失项数应为 0，实际缺失：{missing:?}"
+        );
+    }
+
+    #[test]
+    fn out_of_range_style_index_fails_closed_with_warning() {
+        let styles_xml = r#"<styleSheet>
+            <fonts count="1"><font><name val="Calibri"/></font></fonts>
+            <fills count="1"><fill><patternFill/></fill></fills>
+            <borders count="1"><border/></borders>
+            <cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellXfs>
+        </styleSheet>"#;
+        let mut state = XlsxParseState::default();
+        let styles = XlsxStyles::from_xml(styles_xml, &mut state);
+        assert!(styles.cell_style(0, &mut state).is_some());
+        assert!(
+            styles.cell_style(9, &mut state).is_none(),
+            "越界应 fail-closed"
+        );
+        assert!(
+            state.warnings.iter().any(|w| w.kind == "style-index"),
+            "越界应聚合告警：{:?}",
+            state.warnings
+        );
+    }
+
+    #[test]
+    fn shared_formula_empty_tag_does_not_swallow_cached_value() {
+        let sheet = r#"<worksheet><sheetData>
+            <row r="1">
+              <c r="A1"><v>10</v></c>
+              <c r="B1"><f t="shared" si="0"/><v>10</v></c>
+            </row>
+        </sheetData></worksheet>"#;
+        let dir = temp_dir("parse-shared-formula");
+        let path = dir.path().join("sf.xlsx");
+        build_zip(
+            &path,
+            &[
+                (WORKBOOK_ENTRY, WORKBOOK_XML.as_bytes()),
+                (WORKBOOK_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ],
+        );
+        let sheets = parse_xlsx_document(&path).expect("应解析");
+        let b1 = &sheets[0].rows[0].cells[1];
+        assert_eq!(b1.value, "10", "自闭合 <f/> 后缓存值仍归属 <v>");
+        assert_eq!(b1.kind, XlsxCellKind::Number);
+        assert!(b1.formula.is_none());
+    }
+
+    #[test]
+    fn fixture_header_fill_and_alignment() {
+        let sheets = parse_xlsx_document(&fidelity_fixture()).expect("夹具应解析");
+        let header = &sheets[0].rows[0].cells[0];
+        let style = header.style.as_ref().expect("表头样式");
+        assert_eq!(
+            style.fill.as_ref().unwrap().fg_color,
+            Some(XlsxColor::Rgb {
+                rgb: "FF4472C4".into()
+            }),
+            "表头填充"
+        );
+        assert!(style.font.as_ref().unwrap().bold, "表头粗体");
+        assert_eq!(
+            style.alignment.as_ref().unwrap().horizontal,
+            Some(XlsxHorizontalAlign::Center)
+        );
     }
 }
