@@ -7,10 +7,13 @@
 |---|---|---|---|
 | `sample.docx` | Word (OOXML/ZIP) | `[Content_Types].xml` + `_rels/.rels` + `word/document.xml` | 含标题 / 粗斜体段落 / 两格表格 |
 | `sample.xlsx` | Excel (OOXML/ZIP) | `[Content_Types].xml` + `xl/workbook.xml` + `xl/sharedStrings.xml` + `xl/worksheets/sheet1.xml` | Sheet1，2 行 × 2 列 |
-| `sample.pptx` | PowerPoint (OOXML/ZIP) | `[Content_Types].xml` + `ppt/presentation.xml` + `ppt/slides/slide1.xml` | 1 页，标题 + 2 文本块 |
+| `sample.pptx` | PowerPoint (OOXML/ZIP) | `ppt/presentation.xml` + `ppt/slides/slide1.xml` | 1 页，标题 + 2 文本块 |
 | `sample.xmind` | XMind (JSON) | `content.json` 形状（`rootTopic` 树） | 根 / 子 / 孙三层 |
 | `sample.excalidraw` | Excalidraw (JSON) | `type: "excalidraw"` + `elements[]` | 矩形 / 椭圆 / 文本 / 箭头 |
 | `sample.drawio` | Draw.io (mxGraph XML) | `mxfile` + `mxGraphModel` | 两节点 + 一连线 |
+| `sample-fidelity.docx` (+corrupt) | Word (OOXML/ZIP) | `word/{document,styles,numbering,header1,footer1}.xml` + `word/media/image1.png` | `format-fidelity-a` 保真夹具（#2789）：两级编号 / gridSpan+vMerge 合并 / 嵌入图 / 页眉页脚 / 字号段距差异；锚点见 `*.expected.md` |
+| `sample-fidelity.xlsx` (+corrupt) | Excel (OOXML/ZIP) | `xl/workbook.xml` + `xl/styles.xml` + `xl/worksheets/sheetN.xml` | `format-fidelity-a` 保真夹具（#2789）：§3.1 矩阵逐项（含日期序列号 46336 / 公式缓存值 / 冻结 / 隐藏 / 两 sheet）；锚点见 `*.expected.md` |
+| `sample-fidelity.drawio` (+corrupt) | Draw.io (mxGraph XML) | `mxfile` + 2×`diagram`（1 页 compressed） | `format-fidelity-a` 保真夹具（#2789）：官方 shape（cylinder3/document）/ 拐点正交边 + waypoint / 父子相对坐标；锚点见 `*.expected.md` |
 
 ## 与 mock 桥的关系
 
