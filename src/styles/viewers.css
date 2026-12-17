@@ -167,7 +167,7 @@
  * 强制撑满。列宽按内容自然分配；宽度超出视口时由 .table-wrap 横向滚动，
  * 而不是把多列压成一列竖排。 */
 .viewer-scope .table-wrap {
-  border: 1px solid var(--viewer-line);
+  border: 0.0625rem solid var(--viewer-line);
   border-radius: var(--viewer-radius-lg);
   /* 列宽和超过容器时横向滚动，不挤压列 */
   overflow: auto;
@@ -186,8 +186,8 @@
 .viewer-scope th,
 .viewer-scope td {
   padding: 0.55em 0.8em;
-  border-bottom: 1px solid var(--viewer-line);
-  border-right: 1px solid
+  border-bottom: 0.0625rem solid var(--viewer-line);
+  border-right: 0.0625rem solid
     color-mix(in srgb, var(--viewer-line) 45%, transparent);
   text-align: start;
   vertical-align: middle;
@@ -239,7 +239,7 @@
 
 .xlsx-sheet-tab {
   padding: 0.35em 0.9em;
-  border: 1px solid var(--viewer-line);
+  border: 0.0625rem solid var(--viewer-line);
   border-radius: var(--viewer-radius);
   background: var(--viewer-paper);
   color: var(--viewer-ink-2);
@@ -271,7 +271,7 @@
 /* ── 3c. pptx ─────────────────────────────────────────── */
 .pptx-slide {
   padding: 1em 0 1.5em;
-  border-bottom: 1px solid var(--viewer-line);
+  border-bottom: 0.0625rem solid var(--viewer-line);
 }
 
 .pptx-slide:last-child {
