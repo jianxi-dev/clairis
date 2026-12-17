@@ -291,6 +291,8 @@ export interface Tab {
   lastWriter?: string;
   /** 浏览器页签的运行态（url/title/loading/前进后退可用态）；仅 fileKind=browser 时有值。 */
   browserState?: TabBrowserState;
+  /** 临时文档句柄（票 2.1）：经界面打开文件时签发，只读、只对当前文档生效。 */
+  documentHandle?: DocumentHandle;
 }
 
 /** 浏览器页签运行态：由 Rust browser://state 事件回灌，驱动地址栏与按钮。 */
@@ -300,6 +302,15 @@ export interface TabBrowserState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+}
+
+/** 临时文档句柄：用户经界面打开文件时宿主签发，只读、只对当前文档生效。 */
+export interface DocumentHandle {
+  id: string;
+  canonicalPath: string;
+  identity: string;
+  revision: string;
+  readonly: boolean;
 }
 
 export type RawMarkdown = string;

@@ -11,6 +11,8 @@ description = "Allow the existing Biaoyue application commands on the main and o
 commands.allow = [
   "open_file",
   "open_file_direct",
+  "document_open_handle",
+  "document_read_handle",
   "pick_folder",
   "move_file",
   "read_file_base64",
