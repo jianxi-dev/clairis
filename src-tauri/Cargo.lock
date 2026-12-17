@@ -123,6 +123,7 @@ dependencies = [
  "cocoa",
  "core-graphics 0.24.0",
  "dirs 5.0.1",
+ "flate2",
  "futures-util",
  "http",
  "keyring",
