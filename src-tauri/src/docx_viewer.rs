@@ -2009,4 +2009,25 @@ mod tests {
             })
             .collect()
     }
+
+    // ── citation spike 导出（format-fidelity-a 票 2.2 / #2791）─────────
+    //
+    // 仅测试辅助：把真实 Rust 结构解析结果（`read_docx_structure`，与 Tauri
+    // 命令 `read_docx_structure_document` 同一函数）序列化为 camelCase JSON，
+    // 写到仓库根 `.artifacts/2791/docx-structure.json`，供 DOM 对齐探针消费。
+    // 不改任何既有解析 / 序列化逻辑；仅在缺失目录时创建，失败时 panic（测试红）。
+    #[test]
+    fn spike_export_structure_json() {
+        let units = read_docx_structure(&fidelity_fixture()).expect("结构解析");
+        let json = serde_json::to_string_pretty(&units).expect("序列化结构单元");
+        let out_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.artifacts/2791");
+        std::fs::create_dir_all(&out_dir).expect("创建 .artifacts/2791");
+        let out_path = out_dir.join("docx-structure.json");
+        std::fs::write(&out_path, json).expect("写 docx-structure.json");
+        eprintln!(
+            "[spike] 导出 {} 个顶层块结构单元 → {}",
+            units.len(),
+            out_path.display()
+        );
+    }
 }
