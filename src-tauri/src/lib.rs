@@ -76,6 +76,61 @@ fn load_surfaces(app: tauri::AppHandle) -> Vec<surfaces::SurfaceLoad> {
 /// 显式设置。setup 阶段先铺默认纸色（页面首次绘制前的间隙不再露黑），主题
 /// 切换时由 set_window_underpage_color command 以当前 --app-bg 重铺。
 /// macOS 12+ 公开 API + wry transparent 同款私有 KVC；非 macOS no-op。
+/// 原生不透明底板：置于 contentView 最底层（所有 webview 之下），铺当前
+/// 主题色。实时 resize 时 AppKit 同步改 frame，合成器尚未提交新瓦片的那块
+/// 缝隙由这块底板兜住，绝不透出 window-server 黑。幂等：按 tag 查找，已
+/// 存在则只更新颜色/frame，不重复创建。
+#[cfg(target_os = "macos")]
+static BACKDROP_VIEW: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(target_os = "macos")]
+unsafe fn paint_backdrop(wk: cocoa::base::id, cg: cocoa::base::id) {
+    use cocoa::base::{id, nil};
+    use objc::sel;
+    use objc::sel_impl;
+    use std::sync::atomic::Ordering;
+    let content_view: id = objc::msg_send![wk, superview];
+    if content_view.is_null() {
+        return;
+    }
+    // AppKit NSView 没有 setTag:（tag 只读），用进程级原子指针记住底板。
+    let cached = BACKDROP_VIEW.load(Ordering::Acquire) as id;
+    let cached_sup: id = if cached.is_null() {
+        std::ptr::null_mut()
+    } else {
+        objc::msg_send![cached, superview]
+    };
+    let backdrop: id = if !cached_sup.is_null() {
+        let bounds: core_graphics::geometry::CGRect =
+            objc::msg_send![content_view, bounds];
+        let _: () = objc::msg_send![cached, setFrame: bounds];
+        cached
+    } else {
+        let cls = objc::class!(NSView);
+        let view: id = objc::msg_send![cls, alloc];
+        let bounds: core_graphics::geometry::CGRect =
+            objc::msg_send![content_view, bounds];
+        let view: id = objc::msg_send![view, initWithFrame: bounds];
+        let _: () = objc::msg_send![view, setWantsLayer: true];
+        // NSViewAutoresizingFlexibleWidth | NSViewAutoresizingFlexibleHeight
+        let _: () = objc::msg_send![view, setAutoresizingMask: 18usize];
+        // NSWindowBelow = -1：插到所有既有 subview 之下，绝不遮挡 webview。
+        let _: () = objc::msg_send![
+            content_view,
+            addSubview: view
+            positioned: -1i64
+            relativeTo: nil
+        ];
+        BACKDROP_VIEW.store(view as usize, Ordering::Release);
+        view
+    };
+    let layer: id = objc::msg_send![backdrop, layer];
+    if !layer.is_null() {
+        let _: () = objc::msg_send![layer, setBackgroundColor: cg];
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn paint_main_window_layers(app: &tauri::AppHandle, r: u8, g: u8, b: u8) -> Result<(), String> {
     use tauri::Manager;
@@ -109,13 +164,24 @@ fn paint_main_window_layers(app: &tauri::AppHandle, r: u8, g: u8, b: u8) -> Resu
                 1.0,
             );
             let _: () = objc::msg_send![wk, setUnderPageBackgroundColor: paper];
+            // NSWindow 自身底色：窗口 grow/全屏/下沉恢复时新暴露区由它兜底。
+            // 系统默认 windowBackgroundColor 在深色外观下近黑，且 WebKit 不
+            // 从页面 CSS 推导——必须显式铺当前主题纸色/暗色。
+            let ns_window: id = objc::msg_send![wk, window];
+            if !ns_window.is_null() {
+                let _: () = objc::msg_send![ns_window, setBackgroundColor: paper];
+            }
             // WKWebView 自身 layer 的底色：不透明 CALayer 的未绘制区显示
             // 它自己的层背景（默认 nil = 黑）。resize 暴露区正是「合成器
             // 还没提交新瓦片」的那块——容器层铺色盖不住 webview 自己。
+            // CALayer setBackgroundColor: 收的是 CGColorRef，不是 NSColor。
+            // 传 NSColor 是类型错误（objc 消息发送不做类型检查，静默无效/
+            // 未定义行为）——round-10 黑边根因。统一转 CGColor 后再铺。
+            let cg: id = objc::msg_send![paper, CGColor];
             let _: () = objc::msg_send![wk, setWantsLayer: true];
             let wk_layer: id = objc::msg_send![wk, layer];
             if !wk_layer.is_null() {
-                let _: () = objc::msg_send![wk_layer, setBackgroundColor: paper];
+                let _: () = objc::msg_send![wk_layer, setBackgroundColor: cg];
             }
             // 私有 KVC（wry transparent feature 同款语义，post-creation
             // 是否生效因 WebKit 版本而异，失败静默）：让 WebKit 不自绘
@@ -134,10 +200,11 @@ fn paint_main_window_layers(app: &tauri::AppHandle, r: u8, g: u8, b: u8) -> Resu
                 let _: () = objc::msg_send![sup, setWantsLayer: true];
                 let layer: id = objc::msg_send![sup, layer];
                 if !layer.is_null() {
-                    let _: () = objc::msg_send![layer, setBackgroundColor: paper];
+                    let _: () = objc::msg_send![layer, setBackgroundColor: cg];
                 }
                 cursor = sup;
             }
+            paint_backdrop(wk, cg);
             eprintln!("[2079] 层栈底色已铺: #{r:02x}{g:02x}{b:02x}");
         }
     })
@@ -461,8 +528,8 @@ pub fn run() {
             // 重铺（暖/暗色加载后覆盖此默认）。
             #[cfg(target_os = "macos")]
             {
-                let _ = paint_main_window_layers(app.handle(), 0xf7, 0xf7, 0xf6);
                 commands::browser_cmd::set_app_bg_rgb(0xf7, 0xf7, 0xf6);
+                let _ = paint_main_window_layers(app.handle(), 0xf7, 0xf7, 0xf6);
             }
 
             // #2078 兜底：窗口隐藏创建（conf visible:false），若前端异常导致

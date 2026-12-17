@@ -110,6 +110,34 @@ test("初始页首次导航：建签 + show + 下沉（否则原生层压在 DOM
     .toBe(true);
 });
 
+test("首次导航 show 携带 sink 参数（原子显示+下沉，子层不压 DOM 一帧）", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  await page.getByTestId("browser-start-search").fill("测试");
+  await page.getByTestId("browser-start-search").press("Enter");
+  // browser_show 必须带 sink=true：Rust 侧 show 后立即反转层级，消除黑层压 DOM
+  await expect
+    .poll(async () =>
+      (await calls(page)).some(
+        (c) => c.cmd === "browser_show" && c.args.sink === true,
+      ),
+    )
+    .toBe(true);
+});
+
+test("首屏遮罩：首次导航期间盖板在，loading=false 后撤（不露黑底）", async ({ page }) => {
+  await boot(page);
+  await newBrowserTab(page);
+  await page.getByTestId("browser-start-search").fill("测试");
+  await page.getByTestId("browser-start-search").press("Enter");
+  // 首次导航 → 子 webview 尚未绘制，遮罩立即可见（盖住原生黑底）
+  await expect(page.getByTestId("browser-loading-cover")).toBeVisible();
+  // mock 异步回灌 loading=false → 遮罩撤
+  await expect(page.getByTestId("browser-loading-cover")).toHaveCount(0);
+  // 遮罩不盖工具栏（地址栏仍可交互）
+  await expect(page.getByTestId("browser-toolbar")).toBeVisible();
+});
+
 test("初始页页签切走：hide + 下沉关闭（卸载清理不依赖已导航）", async ({ page }) => {
   await boot(page);
   // 文档页签 + 初始页浏览器页签

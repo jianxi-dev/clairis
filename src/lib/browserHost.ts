@@ -14,6 +14,11 @@ import { isTauriEnv } from "../utils/tauri";
 /** 已创建的 webview（按 tabId）。避免重开丢历史。 */
 const opened = new Set<string>();
 
+/** 该页签是否已创建子 webview（区分「首次打开」与「已开导航」）。 */
+export function hasBrowserWebview(tabId: string): boolean {
+  return opened.has(tabId);
+}
+
 /** 处于激活展示态的浏览器视图（多窗格计数，0 时移除透明样式）。 */
 const sinkStyleTabs = new Set<string>();
 
@@ -161,9 +166,16 @@ export async function showBrowser(
 ): Promise<void> {
   if (!isTauriEnv() || !opened.has(tabId)) return;
   try {
-    await invoke("browser_show", { tabId });
+    // sink 随 browser_show 原子执行（Rust 侧 show 后立即反转层级），子层
+    // 不再有一帧黑层压 DOM。suppress/restore 直接 invoke 不带 sink，保持
+    // 非激活页签不下沉的旧行为。
+    await invoke("browser_show", {
+      tabId,
+      sink: sinkOn ? true : null,
+    });
     if (sinkOn) {
-      // 下沉（方案 A）：激活页签的网页反转到 DOM 之下，弹层可覆盖。
+      // 幂等兜底：Rust 侧已下沉时此调用短路（sunk 集合命中）；保留它是为
+      // mock/e2e 的调用日志断言与历史兼容。
       await invoke("browser_probe_sink", { tabId, enable: true }).catch(
         () => undefined,
       );
@@ -383,6 +395,43 @@ export function restoreBrowserWebviews(): void {
       );
     }
   }
+}
+
+// ── 视频全屏期间的可见浏览器子 webview 抑制（计数式）──────────────
+// 视频网页全屏（webFullscreen）会同步进窗口全屏并覆盖整窗：但其他窗格里可见
+// 的浏览器原生子 webview 仍处于下沉态、参与主 webview 的命中挖除（cutout）。
+// 点击落在挖除区时主 webview hitTest 返回 nil、事件落到下面那个网页上——
+// 真机反馈：全屏视频时点到网页链接莫名开新页签、点「取消全屏」没反应。
+// 全屏期间只隐藏当前正在展示的页签（sinkStyleTabs），隐藏态页签保持隐藏，
+// 退出全屏按原样恢复（含重新下沉）。
+let visibleSuppressCount = 0;
+let suspendedVisible = new Set<string>();
+
+export function suspendVisibleBrowserWebviews(): void {
+  visibleSuppressCount += 1;
+  if (visibleSuppressCount > 1) return;
+  suspendedVisible = new Set(sinkStyleTabs);
+  for (const tabId of suspendedVisible) {
+    void invoke("browser_hide", { tabId }).catch(() => {});
+  }
+  sinkSuppressed = true;
+  applySinkClass();
+}
+
+export function resumeVisibleBrowserWebviews(): void {
+  if (visibleSuppressCount === 0) return;
+  visibleSuppressCount -= 1;
+  if (visibleSuppressCount > 0) return;
+  for (const tabId of suspendedVisible) {
+    if (!opened.has(tabId)) continue;
+    void invoke("browser_show", {
+      tabId,
+      sink: sinkStyleTabs.has(tabId) ? true : null,
+    }).catch(() => {});
+  }
+  suspendedVisible = new Set();
+  sinkSuppressed = false;
+  applySinkClass();
 }
 
 /** 纯函数：DOM 占位区矩形 → 相对主窗口的逻辑像素 bounds。 */

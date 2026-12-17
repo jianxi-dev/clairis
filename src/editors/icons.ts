@@ -479,6 +479,17 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     kind: "paths",
     paths: ["M12 20l7-7-1.4-1.4L13 15.2V4h2v11.2L6.4 11.6 5 13z"],
   },
+  // 左右翻页（放大层多图切换 #1564）：与 ui/icons 的 chevronLeft/Right 同源。
+  ChevronLeftOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.chevronLeft.s ?? ""],
+  },
+  ChevronRightOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [UI_ICONS.chevronRight.s ?? ""],
+  },
 
   // Copy.
   ContentCopyOutlined: {
@@ -674,6 +685,26 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     kind: "paths",
     stroke: true,
     paths: ["M4.5 9.5h9a4.5 4.5 0 0 1 0 9H9", "M8 5.5 4.5 9.5 8 13.5"],
+  },
+  // 放大层「恢复原始尺寸」（#1615）：时钟回退语义，与 UndoOutlined（撤销
+  // 裁剪）区分——查看态复位不写回文档。
+  RestoreOutlined: {
+    kind: "paths",
+    paths: [
+      "M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z",
+    ],
+  },
+  // 放大层「下载原图」：向下箭头入托盘。
+  DownloadOutlined: {
+    kind: "paths",
+    paths: ["M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"],
+  },
+  // 放大层「关闭预览」：X 形。
+  CloseOutlined: {
+    kind: "paths",
+    paths: [
+      "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
+    ],
   },
   // 图片查看器「全屏 / 退出全屏」（image-viewer-browse D6）：14px 密集档，
   // 与 ExpandOutlined 区分——四角箭头朝外为进入、朝内为退出，成对可逆。

@@ -85,7 +85,7 @@ async function openEmbedded(page: Page): Promise<void> {
   });
   await page.locator(".preview-content").waitFor({ timeout: 10000 });
   await page
-    .locator("[data-media-pane] .art-video-player")
+    .locator(".preview-media-slot .art-video-player")
     .first()
     .waitFor({ timeout: 10000 });
 }
@@ -105,10 +105,13 @@ async function readGeometry(page: Page): Promise<{
   webFullscreen: boolean;
 }> {
   return page.evaluate(() => {
-    const host = document.querySelector<HTMLElement>("[data-media-pane]");
+    // 预览内联：无 overlay 宿主，画面宿主是占位内的内联包装层。
     const slot = document.querySelector<HTMLElement>(
       ".preview-content .preview-media-slot",
     );
+    const host =
+      document.querySelector<HTMLElement>("[data-experiment-inline-video]") ??
+      slot;
     const player = document.querySelector<HTMLElement>(".art-video-player");
     const h = host?.getBoundingClientRect();
     const s = slot?.getBoundingClientRect();

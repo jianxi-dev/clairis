@@ -187,7 +187,9 @@ test("[round6] 点画面选中：描边 + 8 把手；点把手 / 点覆盖层画
 
   const slot = page.locator('.cm-media-widget[data-media-kind="video"]');
   const box = (await slot.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // 点画面非中心（左侧 20%）：中心 80×80 是 .art-state，round-10 起单击它
+  // 切播放/暂停而非选中。
+  await page.mouse.click(box.x + box.width * 0.2, box.y + box.height / 2);
   await page.waitForTimeout(250);
 
   await expect(slot).toHaveAttribute("data-selected", "true");
@@ -204,7 +206,7 @@ test("[round6] 点画面选中：描边 + 8 把手；点把手 / 点覆盖层画
   await expect(layer.locator(".cm-image-handle")).toHaveCount(8);
 
   // 点覆盖层画面（非控件区）：选中保持。
-  await page.mouse.click(box.x + box.width / 2, box.y + 40);
+  await page.mouse.click(box.x + box.width * 0.2, box.y + 40);
   await page.waitForTimeout(250);
   await expect(slot).toHaveAttribute("data-selected", "true");
 
@@ -228,7 +230,7 @@ test("[round6] 拖 e 把手写回 {width=N} 且 widget / 覆盖层同步缩放",
 
   const slot = page.locator('.cm-media-widget[data-media-kind="video"]');
   const box = (await slot.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.click(box.x + box.width * 0.2, box.y + box.height / 2);
   await page.waitForTimeout(250);
 
   const handle = page.locator('.cm-media-resize-layer [data-handle="e"]');

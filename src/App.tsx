@@ -405,7 +405,12 @@ function App() {
     );
     if (!result.changed) return tab.content;
     const view = getActiveEditorView();
-    if (view) {
+    // 预览态编辑器视图隐藏在 display:none 且不跟随 store 文本更新（不预热
+    // 编辑器）：此时的 view 内容是过期的（不含预览态拖宽写回的 {width}），
+    // 按 result 的偏移 dispatch 进它会改错位置、随后的 flush 更会把旧文本倒灌
+    // 覆盖 store（真机「预览缩小后自动保存触发画面还原」）。预览/只读态直接走
+    // store 文本路径；切回编辑时 sync effect 会把现行内容灌进视图。
+    if (view && tab.editorMode !== "preview") {
       view.dispatch({
         changes: { from: result.from, to: result.to, insert: result.block },
       });

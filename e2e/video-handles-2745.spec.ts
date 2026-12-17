@@ -86,6 +86,12 @@ async function openDoc(
     .waitFor({ timeout: 10000 });
 }
 
+/** 点击占位非中心位置：命中画面但不落进中心 80×80 的 .art-state（否则会播放）。 */
+async function clickWidgetToSelect(page: Page, widget: ReturnType<Page["locator"]>): Promise<void> {
+  const box = (await widget.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.2, box.y + box.height / 2);
+}
+
 test("[#2745] 点击选中后把手稳定：指针移到把手不消失，点击外部才清除", async ({
   page,
 }) => {
@@ -103,7 +109,7 @@ test("[#2745] 点击选中后把手稳定：指针移到把手不消失，点击
   await expect(handles).toHaveCount(0);
 
   // 点击选中出 8 把手。
-  await widget.click();
+  await clickWidgetToSelect(page, widget);
   await expect(handles).toHaveCount(8);
   await expect(widget).toHaveAttribute("data-selected", "true");
 

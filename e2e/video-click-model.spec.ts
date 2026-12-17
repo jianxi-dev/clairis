@@ -216,7 +216,7 @@ test("[#1862] 内嵌画面右键切播放/暂停且不弹菜单", async ({ page 
     w.__biaoyue_store__.getState().setEditorMode("preview");
   });
   await page.locator(".preview-content").waitFor({ timeout: 10000 });
-  const player = page.locator("[data-media-pane] .art-video-player").first();
+  const player = page.locator(".preview-media-slot .art-video-player").first();
   await player.waitFor({ timeout: 10000 });
 
   const box = (await player.boundingBox())!;
@@ -226,14 +226,14 @@ test("[#1862] 内嵌画面右键切播放/暂停且不弹菜单", async ({ page 
   const embeddedPaused = () =>
     page.evaluate(() => {
       const v = document.querySelector(
-        "[data-media-pane] .art-video-player video",
+        ".preview-media-slot .art-video-player video",
       ) as HTMLVideoElement | null;
       return v ? v.paused : true;
     });
   const embeddedMenuCount = () =>
     page.evaluate(() => {
       const el = document.querySelector(
-        "[data-media-pane] .art-video-player .art-contextmenus",
+        ".preview-media-slot .art-video-player .art-contextmenus",
       ) as HTMLElement | null;
       if (!el) return 0;
       return getComputedStyle(el).display !== "none"
@@ -251,4 +251,182 @@ test("[#1862] 内嵌画面右键切播放/暂停且不弹菜单", async ({ page 
   await page.mouse.click(cx, cy, { button: "right" });
   await expect.poll(embeddedPaused, { timeout: 5000 }).toBe(true);
   expect(await embeddedMenuCount()).toBe(0);
+});
+
+test("[#2743] 编辑态右键只在画面内切播放，且不联动隐藏的预览播放器", async ({
+  page,
+}) => {
+  await installRealVideo(page);
+  await boot(page);
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_openFile__(
+      "/tmp/emb/doc.md",
+      "![clip](assets/clip.mp4)\n",
+      "doc.md",
+    );
+    w.__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  await page.locator('.cm-media-widget[data-media-kind="video"]').waitFor({
+    timeout: 10000,
+  });
+  const player = page.locator("[data-media-pane] .art-video-player").first();
+  await player.waitFor({ timeout: 10000 });
+
+  const editPaused = () =>
+    page.evaluate(() => {
+      const v = document.querySelector(
+        "[data-media-pane] .art-video-player video",
+      ) as HTMLVideoElement | null;
+      return v ? v.paused : true;
+    });
+  const previewPaused = () =>
+    page.evaluate(() => {
+      const v = document.querySelector(
+        ".preview-content video",
+      ) as HTMLVideoElement | null;
+      return v ? v.paused : true;
+    });
+
+  const lineBox = await page
+    .locator(".cm-line:has(.cm-media-widget)")
+    .first()
+    .boundingBox();
+  expect(lineBox).not.toBeNull();
+
+  expect(await editPaused()).toBe(true);
+
+  // 行内空白（占位框外）：::before 热区命中但指针不在画面盒内 → 不触发
+  await page.mouse.click(lineBox!.x + 4, lineBox!.y + lineBox!.height / 2, {
+    button: "right",
+  });
+  await page.waitForTimeout(300);
+  expect(await editPaused()).toBe(true);
+
+  // 画面中心右键 → 播放
+  const box = (await player.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.click(cx, cy, { button: "right" });
+  await expect.poll(editPaused, { timeout: 5000 }).toBe(false);
+
+  // 隐藏的预览内联播放器不得被联动
+  expect(await previewPaused()).toBe(true);
+  await shot(page, "06-edit-rightclick-no-double-play");
+
+  // 再右键 → 回到暂停
+  await page.mouse.click(cx, cy, { button: "right" });
+  await expect.poll(editPaused, { timeout: 5000 }).toBe(true);
+});
+
+test("[round10] 编辑态：单击中心播放标识切播放，单击画面其他区域选中出 8 把手", async ({
+  page,
+}) => {
+  await installRealVideo(page);
+  await boot(page);
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_openFile__(
+      "/tmp/r10/doc.md",
+      "![clip](assets/clip.mp4)\n",
+      "doc.md",
+    );
+    w.__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
+  await widget.waitFor({ timeout: 10000 });
+  const player = page.locator("[data-media-pane] .art-video-player").first();
+  await player.waitFor({ timeout: 10000 });
+
+  const editPaused = () =>
+    page.evaluate(() => {
+      const v = document.querySelector(
+        "[data-media-pane] .art-video-player video",
+      ) as HTMLVideoElement | null;
+      return v ? v.paused : true;
+    });
+
+  expect(await editPaused()).toBe(true);
+
+  // 单击中心 .art-state → 播放。
+  const state = page.locator("[data-media-pane] .art-state").first();
+  const sb = (await state.boundingBox())!;
+  await page.mouse.click(sb.x + sb.width / 2, sb.y + sb.height / 2);
+  await expect.poll(editPaused, { timeout: 5000 }).toBe(false);
+  // 播放标识点击不出选中把手。
+  await expect(
+    page.locator("[data-media-pane] .cm-media-resize-layer .cm-image-handle"),
+  ).toHaveCount(0);
+
+  // 暂停回来后，单击画面非中心 → 选中 + 8 把手。
+  await page.evaluate(() => {
+    const v = document.querySelector(
+      "[data-media-pane] .art-video-player video",
+    ) as HTMLVideoElement | null;
+    v?.pause();
+  });
+  await expect.poll(editPaused, { timeout: 5000 }).toBe(true);
+  const wb = (await widget.boundingBox())!;
+  await page.mouse.click(wb.x + wb.width * 0.2, wb.y + wb.height / 2);
+  await expect(widget).toHaveAttribute("data-selected", "true");
+  await expect(
+    page.locator("[data-media-pane] .cm-media-resize-layer .cm-image-handle"),
+  ).toHaveCount(8);
+});
+
+test("[round10] 预览态：单击中心播放标识切播放且不出把手，单击其他区域选中出 8 把手", async ({
+  page,
+}) => {
+  await installRealVideo(page);
+  await boot(page);
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__biaoyue_openFile__(
+      "/tmp/r10/prev.md",
+      "![clip](assets/clip.mp4)\n\n正文\n",
+      "prev.md",
+    );
+    w.__biaoyue_store__.getState().setEditorMode("preview");
+  });
+  const slot = page.locator(".preview-content .preview-media-slot");
+  await slot.waitFor({ timeout: 10000 });
+  const player = slot.locator(".art-video-player").first();
+  await player.waitFor({ timeout: 10000 });
+
+  const paused = () =>
+    page.evaluate(() => {
+      const v = document.querySelector(
+        ".preview-media-slot .art-video-player video",
+      ) as HTMLVideoElement | null;
+      return v ? v.paused : true;
+    });
+
+  expect(await paused()).toBe(true);
+
+  // 单击中心 .art-state → 播放，且不出选中把手。
+  const state = slot.locator(".art-state").first();
+  const sb = (await state.boundingBox())!;
+  await page.mouse.click(sb.x + sb.width / 2, sb.y + sb.height / 2);
+  await expect.poll(paused, { timeout: 5000 }).toBe(false);
+  await expect(slot.locator(".cm-media-resize-layer")).toBeHidden();
+
+  // 暂停后单击画面非中心 → 选中 + 8 把手。
+  await page.evaluate(() => {
+    const v = document.querySelector(
+      ".preview-media-slot .art-video-player video",
+    ) as HTMLVideoElement | null;
+    v?.pause();
+  });
+  await expect.poll(paused, { timeout: 5000 }).toBe(true);
+  const wb = (await slot.boundingBox())!;
+  await page.mouse.click(wb.x + wb.width * 0.2, wb.y + wb.height / 2);
+  await expect(slot).toHaveAttribute("data-selected", "true");
+  await expect(slot.locator(".cm-media-resize-layer .cm-image-handle")).toHaveCount(8);
+
+  // 点预览正文空白 → 选中清除、把手消失。
+  const body = page.locator(".preview-content .preview-prose p").first();
+  const bb = (await body.boundingBox())!;
+  await page.mouse.click(bb.x + 8, bb.y + 8);
+  await expect(slot).toHaveAttribute("data-selected", "false");
+  await expect(slot.locator(".cm-media-resize-layer")).toBeHidden();
 });

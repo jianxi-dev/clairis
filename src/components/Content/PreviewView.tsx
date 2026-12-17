@@ -24,13 +24,17 @@ import {
   resolveDocMediaHref,
   resolveRelativeToDoc,
   mediaUrlToPath,
+  mediaKindOf,
 } from "../../lib/mediaUrl";
 import {
   clampWidth,
   findFencedRanges,
   isInsideRange,
   scanImageReference,
+  parseImageAttributes,
 } from "../../editors/decorations/image";
+import { buildResizeHandles } from "../../editors/decorations/resizeHandles";
+import { registerPreviewMediaHandleLayer } from "./previewMediaSelection";
 import { anchorFromGrid, clampPreviewSize } from "../../lib/previewAnchor";
 import {
   isCapabilityEnabled,
@@ -202,6 +206,8 @@ export default function PreviewView({
     if (readerSkin) applyReaderSkin(readerSkin);
   }, [readerSkin]);
 
+  const videoWidthKey = useMemo(() => canonicalizeVideoWidths(content), [content]);
+
   const html = useMemo(() => {
     if (PLAIN_TEXT_KINDS.includes(fileKind)) {
       return renderTextContent(content, previewLanguageOf(filePath));
@@ -215,7 +221,10 @@ export default function PreviewView({
           resolveMedia: (href) => resolveDocMediaHref(href, filePath),
         });
     }
-  }, [content, fileKind, capabilityEpoch, emojiEpoch, filePath]);
+    // 视频宽度变化不重算 HTML（见 canonicalizeVideoWidths）；占位宽度由
+    // ZoomablePreview 的同步 effect 直接写内联样式。
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- content 的变化若只在视频 {width} 上则保持同一 HTML 字符串，避免整篇 DOM 重建
+  }, [videoWidthKey, fileKind, capabilityEpoch, emojiEpoch, filePath]);
 
   // HTML 预览：磁盘文件且未 dirty 才 asset 直载（脚本/外链可跑）；dirty 回退 srcdoc。
   const htmlLive = useStore((s) => {
@@ -521,22 +530,18 @@ async function hydratePreviewEmbeds(
 const PREVIEW_MEDIA_DRAG_THRESHOLD = 3;
 
 /**
- * 占位卸载时的清理（移除 document pointermove 监听与手柄节点）。
- * key = `.preview-media-slot` 元素；hydrate 对同一占位只挂一次（resizeHandle
- * 标记），切文档 / 重渲染时由 React 卸载触发。
- */
-const slotCleanups = new WeakMap<HTMLElement, () => void>();
-
-/**
- * 预览态内嵌视频拖拽改宽（#2456）。
+ * 预览态内嵌视频拖拽改宽（#2456 / round-10）。
  *
  * 预览态是只读渲染，没有 EditorView——写回经 `onWrite(from, width)` 交回宿主
  * （ContentArea），由宿主用同一套解析 / 序列化（`applyMediaWidthToText`）落
  * 文档。占位 `.preview-media-slot` 带 `data-media-src`（media:// URL），据它
  * 反查文档里的媒体引用起点：URL → 绝对路径 → 引用路径 → `scanImageReference`。
  *
- * 手柄渲染在 React 管理的占位内（`MediaPreviewRegistrar` 的 `onResizeHandle`），
- * 否则 React 首次提交会清除直接挂到 slot 上的子节点。
+ * 8 个把手与编辑态共用 `buildResizeHandles`，画在占位内的
+ * `.cm-media-resize-layer.preview-media-resize-layer`（绝对定位 inset 0，
+ * z-index 41）。选中态由 `previewMediaSelection` 管理：点击画面非中心区域
+ * 选中 → 出 8 把手；点外部清除。拖拽松手**不还原**槽宽（还原会让 React 重
+ * 渲染前画面弹回旧值，真机「回弹」），直接写回文档。
  */
 function makePreviewMediaResizeHandler(
   content: string,
@@ -545,70 +550,132 @@ function makePreviewMediaResizeHandler(
 ): (el: HTMLElement) => void {
   return (el) => {
     // onResizeHandle 收到的是 React 管理的内层占位 div；媒体源在祖先
-    // `.preview-media-slot` 上，手柄也挂到那一层（z-index 才压得住播放器覆盖层）。
+    // `.preview-media-slot` 上，把手也挂到那一层（z-index 才压得住播放器覆盖层）。
     const slot = (el.closest(".preview-media-slot") as HTMLElement) ?? el;
     if (slot.dataset.resizeHandle === "true") return;
     slot.dataset.resizeHandle = "true";
-    const handle = document.createElement("span");
-    handle.className = "preview-media-resize-handle";
-    handle.dataset.handle = "e";
-    handle.title = "拖动调整视频大小";
-    slot.appendChild(handle);
 
-    // 悬停显隐（#2456）：预览态覆盖层全交互并完全遮住 slot，slot 收不到
-    // pointer 事件（与 #2453 控制条显隐同一处境）。用 document pointermove +
-    // slot rect 判定，而非挂在 slot / 覆盖层上。
-    const onMove = (e: PointerEvent): void => {
-      const r = slot.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) return;
-      const inside =
-        e.clientX >= r.left &&
-        e.clientX <= r.right &&
-        e.clientY >= r.top &&
-        e.clientY <= r.bottom;
-      if (inside) handle.classList.add("is-visible");
-      else if (!handle.classList.contains("is-dragging")) {
-        handle.classList.remove("is-visible");
-      }
-    };
-    document.addEventListener("pointermove", onMove, { passive: true });
-    slotCleanups.set(slot, () => {
-      document.removeEventListener("pointermove", onMove);
-      handle.remove();
-    });
+    const layer = document.createElement("div");
+    layer.className = "cm-media-resize-layer preview-media-resize-layer";
+    const handles = buildResizeHandles();
+    for (const { el: handleEl } of handles) layer.appendChild(handleEl);
+    slot.appendChild(layer);
+    registerPreviewMediaHandleLayer(slot, layer, docPath);
 
-    handle.addEventListener("mousedown", (event) => {
+    const onMouseDown = (event: MouseEvent): void => {
       if (event.button !== 0) return;
+      const handleEl = (event.target as Element | null)?.closest(
+        "[data-handle]",
+      ) as HTMLElement | null;
+      if (!handleEl) return;
       event.preventDefault();
       event.stopPropagation();
-      handle.classList.add("is-dragging", "is-visible");
+      const spec = handles.find((h) => h.el === handleEl)?.spec;
+      if (!spec) return;
       const startX = event.clientX;
       const startY = event.clientY;
       const startW = slot.getBoundingClientRect().width;
+      const startH = slot.getBoundingClientRect().height;
       if (startW <= 0) return;
+      const ratio = startH > 0 ? startW / startH : 16 / 9;
+      // 占位 CSS 有 max-width:100%：拖过容器宽后宽度会被夹在容器宽，下次拖拽
+      // 的起点（实测 rect 宽）与写回的 {width} 不再一致 → 真机「放大变缩小/
+      // 忽大忽小」。夹到容器宽，写回值始终等于可见宽。上限取父盒内容宽（扣
+      // padding，与 CSS max-width:100% 同口径）。
+      const parentEl = slot.parentElement;
+      const parentW = parentEl
+        ? parentEl.clientWidth -
+          parseFloat(getComputedStyle(parentEl).paddingLeft) -
+          parseFloat(getComputedStyle(parentEl).paddingRight)
+        : 0;
+      const maxW = parentW > 0 ? parentW : Infinity;
+      const rawWidthAt = (dx: number, dy: number): number =>
+        spec.width
+          ? clampWidth(startW + spec.signX * dx)
+          : clampWidth(startH > 0 ? (startH + spec.signY * dy) * ratio : startW);
+      const widthAt = (dx: number, dy: number): number =>
+        Math.min(rawWidthAt(dx, dy), maxW);
       const originalWidth = slot.style.width;
       const from = mediaSlotDocFrom(slot, content, docPath);
       if (from === null) return;
 
+      // 提交最后一帧 mousemove 显示的宽度（mouseup 坐标在真机上可能与最后
+      // 一帧差几像素，用 up 坐标重算会写回略窄的值）。
+      let lastWidth: number | null = null;
       const onMove = (move: MouseEvent): void => {
-        const width = clampWidth(startW + move.clientX - startX);
+        const width = widthAt(move.clientX - startX, move.clientY - startY);
+        lastWidth = width;
         slot.style.width = `${Math.round(width)}px`;
       };
       const onUp = (up: MouseEvent): void => {
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
-        handle.classList.remove("is-dragging");
-        slot.style.width = originalWidth;
         const dx = up.clientX - startX;
         const dy = up.clientY - startY;
         // 与编辑态 beginResize 同口径：位移 < 3px 视为点击，不写文档。
-        if (Math.hypot(dx, dy) < PREVIEW_MEDIA_DRAG_THRESHOLD) return;
-        onWrite(from, clampWidth(startW + dx));
+        if (Math.hypot(dx, dy) < PREVIEW_MEDIA_DRAG_THRESHOLD) {
+          slot.style.width = originalWidth;
+          return;
+        }
+        onWrite(from, lastWidth ?? widthAt(dx, dy));
       };
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
-    });
+    };
+
+    layer.addEventListener("mousedown", onMouseDown);
   };
+}
+
+/**
+ * 把文档里**视频引用**的 `{width=N}` 归一成 `width=0`，作为预览 HTML 的 memo key。
+ *
+ * 预览态拖宽写回的是内容里的 `{width}`：若 HTML 跟着重算，整篇 innerHTML 会被换掉，
+ * 占位 / 内联播放器 / 把手层全部重建——真机上慢，且重渲染会与下一次拖拽打架（拖拽
+ * 中途旧节点被替换 → 画面跳回旧宽后又被下一次写回覆盖，表现为「忽大忽小」）。
+ * 宽度变化只改现存占位的内联宽（见 ZoomablePreview 的同步 effect），不重建 DOM；
+ * 其它内容的任何变化仍走正常重渲染。图片宽度不参与归一，照旧重渲染。
+ */
+function canonicalizeVideoWidths(content: string): string {
+  let out = "";
+  let pos = 0;
+  while (pos < content.length) {
+    const idx = content.indexOf("![", pos);
+    if (idx < 0) {
+      out += content.slice(pos);
+      break;
+    }
+    const ref = scanImageReference(content, idx);
+    if (!ref) {
+      out += content.slice(pos, idx + 2);
+      pos = idx + 2;
+      continue;
+    }
+    const end = ref.attrEnd ?? ref.end;
+    const raw = content.slice(pos, end);
+    let piece = raw;
+    if (mediaKindOf(ref.path) === "video" && ref.attrText !== null) {
+      const rest = ref.attrText
+        .replace(/\bwidth=\d+/, "")
+        .replace(/^[\s,]+|[\s,]+$/g, "");
+      // 仅含 width 的属性块（含「从无属性到首次写入 width」）一律归一为无属性块：
+      // 这样首次拖宽也不重算 HTML，占位/播放器节点自始至终不重建。
+      piece =
+        rest === ""
+          ? content.slice(pos, ref.end)
+          : raw.replace(/\bwidth=\d+/, "width=0");
+    }
+    out += piece;
+    pos = end;
+  }
+  return out;
+}
+
+/** 读 `from` 处视频引用现有的 `{width}`；没有返回 null。 */
+function videoWidthAt(content: string, from: number): number | null {
+  const ref = scanImageReference(content, from);
+  if (!ref || ref.attrText === null) return null;
+  return parseImageAttributes(ref.attrText).width;
 }
 
 /**
@@ -695,11 +762,28 @@ function ZoomablePreview({
         el,
         makePreviewMediaResizeHandler(content, filePath ?? null, onMediaResize),
         slotKeyOf,
+        filePath ?? undefined,
       );
     } else {
-      hydratePreviewMediaSlots(el, undefined, slotKeyOf);
+      hydratePreviewMediaSlots(el, undefined, slotKeyOf, filePath ?? undefined);
     }
   }, [html, filePath, content, onMediaResize]);
+
+  // 视频拖宽写回只改内容里的 {width}：HTML 不重算（见 canonicalizeVideoWidths），
+  // 这里把新宽度直接写到现存占位上——不换 DOM、不重建内联播放器与把手层。
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    el.querySelectorAll<HTMLElement>(
+      ".preview-media-slot[data-media-src]",
+    ).forEach((slot) => {
+      const from = mediaSlotDocFrom(slot, content, filePath ?? null);
+      if (from === null) return;
+      const width = videoWidthAt(content, from);
+      const next = width !== null ? `${width}px` : "";
+      if (slot.style.width !== next) slot.style.width = next;
+    });
+  }, [content, filePath]);
 
   // 预览表格复用编辑态的内容列宽策略：按单元格文本估算并落 colgroup，
   // 与编辑态默认宽度一致，避免短列竖排、长列挤压。

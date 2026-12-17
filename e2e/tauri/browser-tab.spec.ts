@@ -81,6 +81,54 @@ test("地址栏导航（初始页首次导航）触发 browser_open 并下沉", 
     .toBe(true);
 });
 
+test("直达 URL 挂载：首屏遮罩立即在（子层未绘制不露黑），loading=false 后撤", async ({ page }) => {
+  await boot(page);
+  // 带 URL 新建页签 = browserHome 直达 / 会话恢复路径：挂载即 loading=true
+  // 且尚无子 webview，遮罩必须立即出现（否则原生黑底透出）。
+  await newBrowserTab(page, "https://example.com/direct");
+  await expect(page.getByTestId("browser-loading-cover")).toBeVisible();
+  // mock 异步回灌 loading=false → 撤
+  await expect(page.getByTestId("browser-loading-cover")).toHaveCount(0);
+});
+
+test("切页签复位遮罩：A 已就绪切到仍在加载的 B，B 盖板出现、A 状态不漏", async ({ page }) => {
+  await boot(page);
+  // A：带 URL 建签，等 loading=false（遮罩撤）
+  await newBrowserTab(page, "https://example.com/a");
+  await expect(page.getByTestId("browser-loading-cover")).toHaveCount(0);
+  const aId = await page.evaluate(() =>
+    (window as unknown as {
+      __biaoyue_store__: { getState: () => { activeTabId: string } };
+    }).__biaoyue_store__.getState().activeTabId,
+  );
+  // B：带 URL 建签，仍在 loading（mock 50ms 后才回灌 false）
+  await newBrowserTab(page, "https://example.com/b");
+  await expect(page.getByTestId("browser-loading-cover")).toBeVisible();
+  // 切回 A：A 已 loading=false → 遮罩必须撤（不得漏 B 的 pageReady=false）
+  await page.evaluate((id) => {
+    (
+      window as unknown as {
+        __biaoyue_store__: { getState: () => { switchTab: (i: string) => void } };
+      }
+    ).__biaoyue_store__.getState().switchTab(id);
+  }, aId);
+  await expect(page.getByTestId("browser-loading-cover")).toHaveCount(0);
+  // 切回 B：B 此时已 loading=false → 遮罩撤
+  const bId = await page.evaluate(() =>
+    (window as unknown as {
+      __biaoyue_store__: { getState: () => { activeTabId: string } };
+    }).__biaoyue_store__.getState().activeTabId,
+  );
+  await page.evaluate((id) => {
+    (
+      window as unknown as {
+        __biaoyue_store__: { getState: () => { switchTab: (i: string) => void } };
+      }
+    ).__biaoyue_store__.getState().switchTab(id);
+  }, bId);
+  await expect(page.getByTestId("browser-loading-cover")).toHaveCount(0);
+});
+
 test("后退/前进按钮随栈态启停并触发对应命令", async ({ page }) => {
   await boot(page);
   await newBrowserTab(page, "https://example.com/start");
@@ -101,11 +149,13 @@ test("后退/前进按钮随栈态启停并触发对应命令", async ({ page })
 
   // 事件回灌 canGoBack → 后退启用，点击触发 browser_back
   await page.evaluate(([id]) => {
-    (
-      window as unknown as {
-        __mock_emit__: (event: string, payload: unknown) => void;
-      }
-    ).__mock_emit__("browser://state", {
+    const w = window as unknown as {
+      __mock_emit__: (event: string, payload: unknown) => void;
+      __biaoyue_browser_state_touched__: boolean;
+    };
+    // 声明栈态由本测试显式驱动，mock 的自动 loading=false 事件不得覆盖。
+    w.__biaoyue_browser_state_touched__ = true;
+    w.__mock_emit__("browser://state", {
       tabId: id,
       url: "https://example.com/a",
       title: "",
