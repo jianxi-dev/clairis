@@ -11,6 +11,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::AppHandle;
 
 use crate::errors::AppError;
@@ -347,6 +348,707 @@ pub async fn read_docx_document(app: AppHandle, path: String) -> Result<Vec<DocB
             context: "docx".into(),
             message: format!("docx 解析任务失败：{e}"),
         })?
+}
+
+// ── 结构锚点层（format-fidelity-a 票 2.1）─────────────────────
+//
+// 与上面的受控节点闭集**并列**：本层只读解析 `w:body` 顶层元素（`w:p` / `w:tbl`），
+// 为每个顶层块产出结构单元 + 稳定 `blockKey`（标题路径 + 块序 + 原文 hash），供
+// citation DOM 对齐（spike 票 2.2）与 `SourceRef.locator` 引用定位消费。
+// 既有 `DocBlock` 解析语义不变（只增不改）。
+
+/// 结构单元种类（与 `DocBlock` 闭集对应；列表在结构层按段落处理，`blockKey` 用
+/// 标题路径 + 块序定位，编号层级由视觉层 docx-preview 恢复）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DocxStructureKind {
+    Paragraph,
+    Heading,
+    Table,
+    List,
+}
+
+/// 表格单元格结构单元：内容块 + 合并 span（colspan / rowspan）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxCellUnit {
+    /// 单元格内受控块（复用既有 `DocBlock` 闭集）。
+    pub blocks: Vec<DocBlock>,
+    /// 列合并跨度（`w:gridSpan`，缺失为 `None`）。
+    pub colspan: Option<u32>,
+    /// 行合并跨度（`w:vMerge` restart 起点为累计行数，continue 并入上行；缺失为 `None`）。
+    pub rowspan: Option<u32>,
+}
+
+/// 顶层结构单元：一个 `w:body` 顶层块（段落 / 标题 / 表格 / 列表）+ 稳定 `blockKey`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxStructureUnit {
+    pub kind: DocxStructureKind,
+    /// 最近祖先标题文本序列（`Heading1..6` / `Title` 依次入栈），如 `["第一章","1.2 节"]`。
+    pub heading_path: Vec<String>,
+    /// body 顶层序号（0-based，按文档顺序）。
+    pub block_index: u32,
+    /// 该块原始 XML 字节的 sha256 短哈希（16 位十六进制）。
+    pub content_hash: String,
+    /// 稳定身份：`{kind}:{encodedHeadingPath}:{blockIndex}:{contentHash}`（标题路径 + 块序 + 原文 hash）。
+    /// 标题路径段间用 `/`、段内 `%` `/` `:` 做百分号转义，保证拼接无歧义。
+    pub block_key: String,
+    /// 块内容（表格为 `rows`，其余为对应 `DocBlock`）。
+    #[serde(flatten)]
+    pub body: DocxStructureBody,
+}
+
+/// 结构单元的块内容（与 `DocxStructureKind` 对应）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DocxStructureBody {
+    Paragraph {
+        align: Option<String>,
+        runs: Vec<DocRun>,
+    },
+    Heading {
+        level: u8,
+        runs: Vec<DocRun>,
+    },
+    Table {
+        rows: Vec<Vec<DocxCellUnit>>,
+    },
+    List {
+        ordered: bool,
+        runs: Vec<DocRun>,
+    },
+}
+
+/// 计算字节串的 sha256 短哈希（16 位十六进制，足够块级去重且稳定）。
+fn short_hash(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(16);
+    for b in digest.iter().take(8) {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// 标题路径编码：段间用 `/`，段内 `%` / `/` / `:` 百分号转义，拼接无歧义
+/// （空缺路径编码为空串，如 `heading::0:<hash>`）。
+fn encode_heading_path(heading_path: &[String]) -> String {
+    heading_path
+        .iter()
+        .map(|seg| {
+            seg.replace('%', "%25")
+                .replace('/', "%2F")
+                .replace(':', "%3A")
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// 合成 `blockKey`：`{kind}:{encodedHeadingPath}:{blockIndex}:{contentHash}`。
+/// 三要素（标题路径 + 块序 + 原文 hash）全部进入身份：标题改写或块移动都会换 key。
+fn compose_block_key(
+    kind: DocxStructureKind,
+    heading_path: &[String],
+    block_index: u32,
+    content_hash: &str,
+) -> String {
+    let kind = match kind {
+        DocxStructureKind::Paragraph => "paragraph",
+        DocxStructureKind::Heading => "heading",
+        DocxStructureKind::Table => "table",
+        DocxStructureKind::List => "list",
+    };
+    let path = encode_heading_path(heading_path);
+    format!("{kind}:{path}:{block_index}:{content_hash}")
+}
+
+/// 解析 `word/document.xml` 为结构单元列表（顶层块 + blockKey）。
+///
+/// 遍历 `w:body` 顶层 `w:p` / `w:tbl`：段落 / 标题 / 列表按既有语义分类，表格
+/// 解析 `gridSpan`（colspan）/ `vMerge`（rowspan restart / continue）进 `DocxCellUnit`。
+/// 每个顶层块切出原始 XML 字节算 sha256 短哈希，合成稳定 `blockKey`。
+/// 空文档返回空 vec；畸形 / 未知节点跳过并聚合告警，不 panic。
+pub fn parse_document_structure(xml: &str) -> Result<Vec<DocxStructureUnit>, AppError> {
+    let mut state = ParseState::default();
+    let units = scan_body_structure(xml, &mut state)?;
+    if !state.warnings.is_empty() {
+        tracing::warn!(
+            count = state.warnings.len(),
+            "docx 结构解析跳过 {} 个畸形 / 未知节点",
+            state.warnings.len()
+        );
+    }
+    Ok(units)
+}
+
+/// 组合：从 docx 路径受限解包 `word/document.xml` 并解析为结构单元。
+pub fn read_docx_structure(path: &Path) -> Result<Vec<DocxStructureUnit>, AppError> {
+    let xml = extract_docx_document_xml(path)?;
+    parse_document_structure(&xml)
+}
+
+/// 只读查看入口（format-fidelity-a 票 2.1）：从 docx 路径受限解包并解析为结构单元，
+/// 序列化为 camelCase JSON 供前端 / citation spike 消费。
+///
+/// 薄壳：解包 / 解析全在同步函数内完成，用 `spawn_blocking` 移出异步运行时线程。
+/// 零执行、只读文本。
+#[tauri::command]
+pub async fn read_docx_structure_document(
+    app: AppHandle,
+    path: String,
+) -> Result<Vec<DocxStructureUnit>, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || read_docx_structure(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "docx".into(),
+            message: format!("docx 结构解析任务失败：{e}"),
+        })?
+}
+
+/// 扫描 `w:body` 顶层元素，逐个产出结构单元。
+///
+/// 用 `buffer_position()` 切出每个顶层块的原始 XML 字节（`<w:p>...</w:p>` /
+/// `<w:tbl>...</w:tbl>`），保证 `contentHash` 对未归一化字节稳定。
+fn scan_body_structure(
+    xml: &str,
+    state: &mut ParseState,
+) -> Result<Vec<DocxStructureUnit>, AppError> {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+
+    let mut units: Vec<DocxStructureUnit> = Vec::new();
+    // 各标题级别最近文本：索引 = level-1；遇到更浅或同级标题时截断。
+    let mut headings_by_level: [Option<String>; 6] = [None, None, None, None, None, None];
+    let mut in_body = false;
+    let mut block_index: u32 = 0;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => {
+                let name = e.local_name();
+                if !in_body {
+                    if name.as_ref() == b"body" {
+                        in_body = true;
+                    }
+                    continue;
+                }
+                match name.as_ref() {
+                    b"p" => {
+                        let start = reader.buffer_position() as usize - e.len();
+                        if let Some((block, kind, level)) =
+                            parse_structure_paragraph(&mut reader, state)?
+                        {
+                            let end = reader.buffer_position() as usize;
+                            let raw = &xml.as_bytes()[start..end];
+                            if let Some(level) = level {
+                                // 标题：更新标题栈（同级 / 更浅截断， deeper 保留）。
+                                let idx = (level as usize).saturating_sub(1);
+                                if idx < 6 {
+                                    let text = block_runs_text(&block);
+                                    headings_by_level[idx] = Some(text);
+                                    for slot in headings_by_level.iter_mut().skip(idx + 1) {
+                                        *slot = None;
+                                    }
+                                }
+                            }
+                            let heading_path = collect_heading_path(&headings_by_level);
+                            let content_hash = short_hash(raw);
+                            let block_key =
+                                compose_block_key(kind, &heading_path, block_index, &content_hash);
+                            let body = match block {
+                                DocBlock::Paragraph { align, runs } => {
+                                    DocxStructureBody::Paragraph { align, runs }
+                                }
+                                DocBlock::Heading { level, runs } => {
+                                    DocxStructureBody::Heading { level, runs }
+                                }
+                                DocBlock::List { ordered, items } => {
+                                    // 结构层列表折叠为单段（编号层级由视觉层恢复）。
+                                    let runs = items
+                                        .into_iter()
+                                        .next()
+                                        .and_then(|item| item.into_iter().next())
+                                        .and_then(|b| match b {
+                                            DocBlock::Paragraph { runs, .. } => Some(runs),
+                                            _ => None,
+                                        })
+                                        .unwrap_or_default();
+                                    DocxStructureBody::List { ordered, runs }
+                                }
+                                DocBlock::Table { .. } => {
+                                    // 段落解析不会产出表格；保底防御。
+                                    DocxStructureBody::Paragraph {
+                                        align: None,
+                                        runs: Vec::new(),
+                                    }
+                                }
+                            };
+                            units.push(DocxStructureUnit {
+                                kind,
+                                heading_path,
+                                block_index,
+                                content_hash,
+                                block_key,
+                                body,
+                            });
+                            block_index += 1;
+                        }
+                    }
+                    b"tbl" => {
+                        let start = reader.buffer_position() as usize - e.len();
+                        if let Some(table) = parse_structure_table(&mut reader, state)? {
+                            let end = reader.buffer_position() as usize;
+                            let raw = &xml.as_bytes()[start..end];
+                            let heading_path = collect_heading_path(&headings_by_level);
+                            let content_hash = short_hash(raw);
+                            let block_key = compose_block_key(
+                                DocxStructureKind::Table,
+                                &heading_path,
+                                block_index,
+                                &content_hash,
+                            );
+                            units.push(DocxStructureUnit {
+                                kind: DocxStructureKind::Table,
+                                heading_path,
+                                block_index,
+                                content_hash,
+                                block_key,
+                                body: DocxStructureBody::Table { rows: table },
+                            });
+                            block_index += 1;
+                        }
+                    }
+                    _ => skip_element(&mut reader, state)?,
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                if in_body && e.local_name().as_ref() == b"p" {
+                    let start = reader.buffer_position() as usize - e.len();
+                    let end = reader.buffer_position() as usize;
+                    let raw = &xml.as_bytes()[start..end];
+                    let heading_path = collect_heading_path(&headings_by_level);
+                    let content_hash = short_hash(raw);
+                    let block_key = compose_block_key(
+                        DocxStructureKind::Paragraph,
+                        &heading_path,
+                        block_index,
+                        &content_hash,
+                    );
+                    units.push(DocxStructureUnit {
+                        kind: DocxStructureKind::Paragraph,
+                        heading_path,
+                        block_index,
+                        content_hash,
+                        block_key,
+                        body: DocxStructureBody::Paragraph {
+                            align: None,
+                            runs: Vec::new(),
+                        },
+                    });
+                    block_index += 1;
+                }
+            }
+            Ok(Event::End(e)) => {
+                if in_body && e.local_name().as_ref() == b"body" {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn(
+                    "xml-error",
+                    format!("位置 {} 结构解析失败：{e}", reader.error_position()),
+                );
+                break;
+            }
+        }
+    }
+    Ok(units)
+}
+
+/// 把 `headings_by_level` 收集为标题路径（跳过空缺级别）。
+fn collect_heading_path(headings_by_level: &[Option<String>; 6]) -> Vec<String> {
+    headings_by_level
+        .iter()
+        .filter_map(|h| h.clone())
+        .collect::<Vec<_>>()
+}
+
+/// 取段落块的全部 run 文本（用于标题栈）。
+fn block_runs_text(block: &DocBlock) -> String {
+    match block {
+        DocBlock::Heading { runs, .. } | DocBlock::Paragraph { runs, .. } => {
+            runs.iter().map(|r| r.text.as_str()).collect()
+        }
+        _ => String::new(),
+    }
+}
+
+/// 解析 `w:p` 为结构单元内容（已读到 Start）：顶层段落一律产块（含无文本的图片段，
+/// 保证 blockKey 元数据不缺失），按 `pStyle` / `numPr` 判定 heading / list / paragraph。
+fn parse_structure_paragraph(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut ParseState,
+) -> Result<Option<(DocBlock, DocxStructureKind, Option<u8>)>, AppError> {
+    use quick_xml::events::Event;
+
+    let mut align = None;
+    let mut style: Option<String> = None;
+    let mut in_num_pr = false;
+    let mut list_ordered: Option<bool> = None;
+    let mut runs: Vec<DocRun> = Vec::new();
+    let mut cur_run: Option<DocRun> = None;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"pPr" => {}
+                b"pStyle" => style = attr_value(e.attributes(), "val").or(style),
+                b"jc" => align = attr_value(e.attributes(), "val"),
+                b"numPr" => in_num_pr = true,
+                b"numId" if in_num_pr => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        list_ordered = Some(v != "0");
+                    }
+                }
+                b"r" => {
+                    if let Some(r) = cur_run.take() {
+                        runs.push(r);
+                    }
+                    cur_run = Some(DocRun::new(String::new(), false, false));
+                }
+                b"rPr" => {}
+                b"b" => {
+                    if let Some(r) = cur_run.as_mut() {
+                        r.bold = !is_off(e.attributes());
+                    }
+                }
+                b"i" => {
+                    if let Some(r) = cur_run.as_mut() {
+                        r.italic = !is_off(e.attributes());
+                    }
+                }
+                b"t" => {}
+                _ => skip_element(reader, state)?,
+            },
+            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"b" => {
+                    if let Some(r) = cur_run.as_mut() {
+                        r.bold = !is_off(e.attributes());
+                    }
+                }
+                b"i" => {
+                    if let Some(r) = cur_run.as_mut() {
+                        r.italic = !is_off(e.attributes());
+                    }
+                }
+                b"pStyle" => style = attr_value(e.attributes(), "val").or(style),
+                b"jc" => align = attr_value(e.attributes(), "val"),
+                b"numPr" => in_num_pr = true,
+                b"numId" if in_num_pr => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        list_ordered = Some(v != "0");
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Text(e)) => {
+                if let Some(r) = cur_run.as_mut() {
+                    let text = e
+                        .xml_content()
+                        .map(|c| c.into_owned())
+                        .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
+                    r.text.push_str(&text);
+                }
+            }
+            Ok(Event::End(e)) => {
+                let name = e.local_name();
+                if name.as_ref() == b"p" {
+                    break;
+                }
+                if name.as_ref() == b"numPr" {
+                    in_num_pr = false;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("结构段落解析失败：{e}"));
+                break;
+            }
+        }
+    }
+
+    if let Some(r) = cur_run.take() {
+        runs.push(r);
+    }
+    let runs = runs
+        .into_iter()
+        .filter(|r| !r.text.is_empty())
+        .collect::<Vec<_>>();
+
+    if let Some(level) = style.as_deref().and_then(heading_level) {
+        return Ok(Some((
+            DocBlock::Heading {
+                level,
+                runs: runs.clone(),
+            },
+            DocxStructureKind::Heading,
+            Some(level),
+        )));
+    }
+    if let Some(ordered) = list_ordered {
+        return Ok(Some((
+            DocBlock::List {
+                ordered,
+                items: vec![vec![DocBlock::Paragraph {
+                    align,
+                    runs: runs.clone(),
+                }]],
+            },
+            DocxStructureKind::List,
+            None,
+        )));
+    }
+    Ok(Some((
+        DocBlock::Paragraph { align, runs },
+        DocxStructureKind::Paragraph,
+        None,
+    )))
+}
+
+/// 纵向合并指令（OOXML `w:vMerge`）：`restart` 起新合并、缺省 / `continue` 续接上行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VMerge {
+    None,
+    Restart,
+    Continue,
+}
+
+/// 解析 `w:tbl`（已读到 Start）为结构表格行：`w:tr`→行，`w:tc`→单元格（含 span）。
+///
+/// `w:vMerge`：`restart` 记录合并起点（该列起点 → (行索引, 单元格索引)），紧随其后的
+/// `continue` 行并入起点单元格并累加 `rowspan`；某行在同一列出现普通单元格或缺失
+/// 该列时合并终止（起点不再延续到下一行）。
+fn parse_structure_table(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut ParseState,
+) -> Result<Option<Vec<Vec<DocxCellUnit>>>, AppError> {
+    use quick_xml::events::Event;
+
+    let mut rows: Vec<Vec<DocxCellUnit>> = Vec::new();
+    // 列起点 → 纵向合并起点 (行索引, 单元格索引)；仅对紧邻下一行有效。
+    let mut open: std::collections::HashMap<u32, (usize, usize)> = std::collections::HashMap::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"tr" => {
+                    let row_idx = rows.len();
+                    if let Some((row, next_open)) =
+                        parse_structure_row(reader, state, row_idx, &mut rows, &open)?
+                    {
+                        rows.push(row);
+                        open = next_open;
+                    } else {
+                        open.clear();
+                    }
+                }
+                _ => skip_element(reader, state)?,
+            },
+            Ok(Event::End(e)) => {
+                if e.local_name().as_ref() == b"tbl" {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("结构表格解析失败：{e}"));
+                break;
+            }
+        }
+    }
+
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(rows))
+}
+
+/// 解析一行 `w:tr`（已读到 Start）：返回 (本行单元格, 可延续到下一行的纵向合并起点)。
+fn parse_structure_row(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut ParseState,
+    row_idx: usize,
+    rows: &mut [Vec<DocxCellUnit>],
+    open: &std::collections::HashMap<u32, (usize, usize)>,
+) -> Result<
+    Option<(
+        Vec<DocxCellUnit>,
+        std::collections::HashMap<u32, (usize, usize)>,
+    )>,
+    AppError,
+> {
+    use quick_xml::events::Event;
+
+    let mut cells: Vec<DocxCellUnit> = Vec::new();
+    let mut next_open: std::collections::HashMap<u32, (usize, usize)> =
+        std::collections::HashMap::new();
+    let mut col: u32 = 0;
+    let mut saw_cell = false;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"tc" => {
+                    if let Some((cell, colspan, vmerge)) = parse_structure_cell(reader, state)? {
+                        saw_cell = true;
+                        match vmerge {
+                            VMerge::Restart => {
+                                let cell_idx = cells.len();
+                                cells.push(cell);
+                                next_open.insert(col, (row_idx, cell_idx));
+                            }
+                            VMerge::Continue => {
+                                if let Some(&(origin_row, origin_cell)) = open.get(&col) {
+                                    if let Some(origin) = rows
+                                        .get_mut(origin_row)
+                                        .and_then(|row| row.get_mut(origin_cell))
+                                    {
+                                        origin.rowspan = Some(origin.rowspan.unwrap_or(1) + 1);
+                                        origin.blocks.extend(cell.blocks);
+                                        next_open.insert(col, (origin_row, origin_cell));
+                                    } else {
+                                        // 起点缺失（畸形表格）：按普通单元格保留。
+                                        cells.push(cell);
+                                    }
+                                } else {
+                                    // 无起点的孤立 continue：按普通单元格保留。
+                                    cells.push(cell);
+                                }
+                            }
+                            VMerge::None => {
+                                // 普通单元格终止该列此前的纵向合并（不进入 next_open）。
+                                cells.push(cell);
+                            }
+                        }
+                        col += colspan.max(1);
+                    }
+                }
+                _ => skip_element(reader, state)?,
+            },
+            Ok(Event::End(e)) => {
+                if e.local_name().as_ref() == b"tr" {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("结构表格行解析失败：{e}"));
+                break;
+            }
+        }
+    }
+
+    // 整行单元格都被纵向合并吸收时保留空行（行位置不坍塌）。
+    Ok(saw_cell.then_some((cells, next_open)))
+}
+
+/// 解析 `w:tc`（已读到 Start）：`gridSpan`→colspan，`vMerge` restart/continue→rowspan，
+/// 单元格内段落复用既有 `parse_paragraph`。返回 (单元格, colspan, 纵向合并指令)。
+fn parse_structure_cell(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    state: &mut ParseState,
+) -> Result<Option<(DocxCellUnit, u32, VMerge)>, AppError> {
+    use quick_xml::events::Event;
+
+    let mut blocks: Vec<DocBlock> = Vec::new();
+    let mut colspan: u32 = 1;
+    let mut vmerge = VMerge::None;
+    let mut in_tc_pr = false;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"p" => {
+                    if let Some(b) = parse_paragraph(reader, state)? {
+                        blocks.push(b);
+                    }
+                }
+                b"tbl" => {
+                    if let Some(t) = parse_table(reader, state)? {
+                        blocks.push(t);
+                    }
+                }
+                b"tcPr" => in_tc_pr = true,
+                b"gridSpan" if in_tc_pr => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        colspan = v.trim().parse::<u32>().unwrap_or(1).max(1);
+                    }
+                }
+                b"vMerge" if in_tc_pr => {
+                    vmerge = parse_vmerge_val(attr_value(e.attributes(), "val"));
+                }
+                _ => skip_element(reader, state)?,
+            },
+            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"gridSpan" if in_tc_pr => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        colspan = v.trim().parse::<u32>().unwrap_or(1).max(1);
+                    }
+                }
+                b"vMerge" if in_tc_pr => {
+                    // 无 `w:val` 即 continue（续接上行）。
+                    vmerge = parse_vmerge_val(attr_value(e.attributes(), "val"));
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) => {
+                let name = e.local_name();
+                if name.as_ref() == b"tc" {
+                    break;
+                }
+                if name.as_ref() == b"tcPr" {
+                    in_tc_pr = false;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("结构单元格解析失败：{e}"));
+                break;
+            }
+        }
+    }
+
+    let rowspan = matches!(vmerge, VMerge::Restart).then_some(1);
+    Ok(Some((
+        DocxCellUnit {
+            blocks,
+            colspan: (colspan > 1).then_some(colspan),
+            rowspan,
+        },
+        colspan,
+        vmerge,
+    )))
+}
+
+/// `w:vMerge` 的 `w:val` 解析：`restart` 起新合并，缺省 / `continue` 续接上行。
+fn parse_vmerge_val(val: Option<String>) -> VMerge {
+    match val
+        .as_deref()
+        .map(|v| v.trim().eq_ignore_ascii_case("restart"))
+    {
+        Some(true) => VMerge::Restart,
+        _ => VMerge::Continue,
+    }
 }
 
 fn parse_body(xml: &str, state: &mut ParseState) -> Result<Vec<DocBlock>, AppError> {
@@ -1080,5 +1782,231 @@ mod tests {
         assert_eq!(blocks.len(), 2);
         assert!(matches!(blocks[0], DocBlock::Heading { level: 2, .. }));
         assert!(matches!(blocks[1], DocBlock::Paragraph { .. }));
+    }
+
+    // ── 结构锚点层（format-fidelity-a 票 2.1）──────────────────
+
+    /// 保真夹具路径（`CARGO_MANIFEST_DIR` = `src-tauri/`，夹具在 `e2e/fixtures/viewers/`）。
+    fn fidelity_fixture() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../e2e/fixtures/viewers/sample-fidelity.docx")
+    }
+
+    #[test]
+    fn structure_block_key_is_stable_across_parses() {
+        let path = fidelity_fixture();
+        let first = read_docx_structure(&path).expect("首次结构解析");
+        let second = read_docx_structure(&path).expect("二次结构解析");
+        assert_eq!(first.len(), second.len(), "两次块数应一致");
+        let diff = first
+            .iter()
+            .zip(second.iter())
+            .filter(|(a, b)| a.block_key != b.block_key)
+            .count();
+        assert_eq!(diff, 0, "同文档两次解析 blockKey 逐块差异数应为 0");
+    }
+
+    #[test]
+    fn structure_block_count_matches_fixture() {
+        let units = read_docx_structure(&fidelity_fixture()).expect("结构解析");
+        // 夹具顶层序列：Heading1 + 正文 + 4 列表段 + Heading2 + tbl + Heading2
+        //   + 图片段 + 2 字号段 + 2 段距段 = 14。
+        assert_eq!(units.len(), 14, "顶层块数应与夹具一致");
+        assert_eq!(units[0].block_index, 0, "块序 0-based");
+        assert_eq!(units[13].block_index, 13);
+    }
+
+    #[test]
+    fn structure_heading_path_tracks_ancestors() {
+        let units = read_docx_structure(&fidelity_fixture()).expect("结构解析");
+        // 表格（index 6）位于 Heading2「Table and merges」之下，路径应含两级标题。
+        let table = units
+            .iter()
+            .find(|u| u.kind == DocxStructureKind::Table)
+            .expect("应有表格单元");
+        assert_eq!(
+            table.heading_path,
+            vec![
+                "Sample Fidelity Document".to_string(),
+                "Table and merges".to_string()
+            ],
+            "标题路径应为最近祖先标题序列"
+        );
+        // 首个 Heading1 自身也入路径。
+        assert_eq!(
+            units[0].heading_path,
+            vec!["Sample Fidelity Document".to_string()]
+        );
+    }
+
+    #[test]
+    fn structure_merged_cells_expose_spans() {
+        let units = read_docx_structure(&fidelity_fixture()).expect("结构解析");
+        let table = units
+            .iter()
+            .find(|u| u.kind == DocxStructureKind::Table)
+            .expect("应有表格单元");
+        let DocxStructureBody::Table { rows } = &table.body else {
+            panic!("应为表格内容");
+        };
+        let colspan_count = rows
+            .iter()
+            .flatten()
+            .filter(|c| c.colspan.is_some())
+            .count();
+        let rowspan_count = rows
+            .iter()
+            .flatten()
+            .filter(|c| c.rowspan.is_some())
+            .count();
+        assert_eq!(colspan_count, 1, "gridSpan 应产出 1 个 colspan");
+        assert_eq!(rowspan_count, 1, "vMerge restart 应产出 1 个 rowspan");
+        // span 字段存在数（colspan + rowspan）= 2，对齐 A-4.2。
+        assert_eq!(colspan_count + rowspan_count, 2);
+        // restart 起点 rowspan 应为 2（含 continue 并入的一行）。
+        let restart = rows
+            .iter()
+            .flatten()
+            .find(|c| c.rowspan.is_some())
+            .expect("应有 rowspan 起点");
+        assert_eq!(restart.rowspan, Some(2), "continue 并入后 rowspan 累计为 2");
+        let merged_header = rows
+            .iter()
+            .flatten()
+            .find(|c| c.colspan == Some(3))
+            .expect("应有跨 3 列单元格");
+        let text = cell_text(merged_header);
+        assert_eq!(text, "Merged header across three columns");
+    }
+
+    #[test]
+    fn structure_block_key_metadata_complete() {
+        let units = read_docx_structure(&fidelity_fixture()).expect("结构解析");
+        let missing = units
+            .iter()
+            .filter(|u| {
+                u.block_key.is_empty()
+                    || u.content_hash.is_empty()
+                    || u.content_hash.len() != 16
+                    || !u.block_key.starts_with(match u.kind {
+                        DocxStructureKind::Paragraph => "paragraph:",
+                        DocxStructureKind::Heading => "heading:",
+                        DocxStructureKind::Table => "table:",
+                        DocxStructureKind::List => "list:",
+                    })
+                    || !u.block_key.contains(&encode_heading_path(&u.heading_path))
+                    || !u.block_key.ends_with(&u.content_hash)
+            })
+            .count();
+        assert_eq!(missing, 0, "blockKey 元数据缺失的顶层块数应为 0");
+    }
+
+    #[test]
+    fn structure_kind_classification_matches_fixture() {
+        let units = read_docx_structure(&fidelity_fixture()).expect("结构解析");
+        let kinds: Vec<_> = units.iter().map(|u| u.kind).collect();
+        assert_eq!(kinds[0], DocxStructureKind::Heading, "首个为 Heading1");
+        assert_eq!(kinds[7], DocxStructureKind::Table, "index 7 为表格");
+        // 4 个 numPr 段落（index 2..5）分类为 List。
+        for i in 2..6 {
+            assert_eq!(kinds[i], DocxStructureKind::List, "index {i} 应为列表");
+        }
+    }
+
+    #[test]
+    fn structure_serializes_to_camel_case() {
+        let units = read_docx_structure(&fidelity_fixture()).expect("结构解析");
+        let json = serde_json::to_string(&units).expect("应可序列化");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let first = &v[0];
+        assert_eq!(first["kind"], "heading");
+        assert_eq!(first["blockIndex"], 0);
+        assert_eq!(first["contentHash"].as_str().unwrap().len(), 16);
+        let key = first["blockKey"].as_str().unwrap();
+        assert_eq!(
+            key.split(':').count(),
+            4,
+            "kind:headingPath:blockIndex:hash"
+        );
+        assert!(
+            key.contains("Sample Fidelity Document"),
+            "blockKey 应含标题路径"
+        );
+        assert_eq!(first["headingPath"][0], "Sample Fidelity Document");
+        assert_eq!(first["heading"]["level"], 1);
+        let table = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["kind"] == "table")
+            .expect("应有表格");
+        assert_eq!(table["table"]["rows"][0][0]["colspan"], 3);
+        assert_eq!(table["table"]["rows"][1][0]["rowspan"], 2);
+        assert!(table["table"]["rows"][0][0]["blocks"].is_array());
+    }
+
+    #[test]
+    fn structure_block_key_includes_heading_path() {
+        // 同一段 XML 片段在不同标题路径下应产出不同 blockKey（hash 相同）。
+        let xml = r#"<w:document><w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>
+            <w:p><w:r><w:t>同一段</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第二章</w:t></w:r></w:p>
+            <w:p><w:r><w:t>同一段</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let units = parse_document_structure(xml).unwrap();
+        assert_eq!(units.len(), 4);
+        let (a, b) = (&units[1], &units[3]);
+        assert_eq!(a.content_hash, b.content_hash, "相同 XML 片段 hash 应一致");
+        assert_ne!(a.block_key, b.block_key, "标题路径不同 → blockKey 应不同");
+        assert!(a.block_key.contains("第一章"), "got {}", a.block_key);
+        assert!(b.block_key.contains("第二章"), "got {}", b.block_key);
+        assert_eq!(a.heading_path, vec!["第一章".to_string()]);
+    }
+
+    #[test]
+    fn structure_block_key_escapes_heading_separators() {
+        let xml = r#"<w:document><w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>a/b:c%</w:t></w:r></w:p>
+            <w:p><w:r><w:t>正文</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let units = parse_document_structure(xml).unwrap();
+        let key = &units[1].block_key;
+        assert_eq!(key.split(':').count(), 4, "转义后分隔符不破坏字段数：{key}");
+        assert!(key.contains("a%2Fb%3Ac%25"), "got {key}");
+    }
+
+    #[test]
+    fn structure_vertical_merge_ends_at_ordinary_cell() {
+        // 第 2 行 restart、第 3 行 continue、第 4 行同列普通单元格：
+        // 合并应止于第 3 行，第 4 行单元格保留且不并入起点。
+        let xml = r#"<w:document><w:body>
+            <w:tbl>
+              <w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc></w:tr>
+              <w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr></w:tc></w:tr>
+              <w:tr><w:tc><w:p><w:r><w:t>A3</w:t></w:r></w:p></w:tc></w:tr>
+            </w:tbl>
+        </w:body></w:document>"#;
+        let units = parse_document_structure(xml).unwrap();
+        let DocxStructureBody::Table { rows } = &units[0].body else {
+            panic!("应为表格");
+        };
+        assert_eq!(rows.len(), 3, "被合并吸收的整行仍保留行位置");
+        assert!(rows[1].is_empty(), "continue 行不重复产单元格");
+        assert_eq!(rows[0][0].rowspan, Some(2), "仅并入紧邻的 continue 行");
+        assert_eq!(rows[2][0].rowspan, None, "后续普通单元格不应是合并起点");
+        assert_eq!(cell_text(&rows[2][0]), "A3", "merge 终止后新单元格文本保留");
+    }
+
+    fn cell_text(cell: &DocxCellUnit) -> String {
+        cell.blocks
+            .iter()
+            .map(|b| match b {
+                DocBlock::Paragraph { runs, .. } => {
+                    runs.iter().map(|r| r.text.as_str()).collect::<String>()
+                }
+                _ => String::new(),
+            })
+            .collect()
     }
 }
