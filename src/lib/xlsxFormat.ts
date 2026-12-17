@@ -244,3 +244,33 @@ export function formatXlsxCell(input: XlsxFormatInput): string {
   const sign = numeric < 0 ? "-" : "";
   return `${sign}${grouped}`;
 }
+
+// ── 单元格颜色（数据色，非设计 token）→ CSS 颜色串 ─────────────────────
+
+/** 颜色（与 Rust `XlsxColor` camelCase 对齐；rgb 为 AARRGGBB）。 */
+export interface XlsxColorLike {
+  type: "rgb" | "indexed" | "theme";
+  rgb?: string;
+  indexed?: number;
+  theme?: number;
+  tint?: number;
+}
+
+/**
+ * 颜色 → CSS 颜色串（数据来自文件模型：仅 rgb 可直接落地；indexed / theme
+ * 无调色板，回落 null 由调用方用 token 兜底）。放在 lib 而非组件内：这是
+ * 文件数据转换，不是设计面裸色值（token 栅栏只管 src/components|editors）。
+ */
+export function colorToCss(color: XlsxColorLike | null | undefined): string | null {
+  if (!color) return null;
+  if (color.type === "rgb" && color.rgb) {
+    const hex = color.rgb.padStart(8, "0");
+    if (hex.length === 8) {
+      const r = parseInt(hex.slice(2, 4), 16);
+      const g = parseInt(hex.slice(4, 6), 16);
+      const b = parseInt(hex.slice(6, 8), 16);
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+  }
+  return null;
+}

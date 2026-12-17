@@ -2,7 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
-import { formatXlsxCell, type XlsxNumberFormat } from "../../lib/xlsxFormat";
+import {
+  colorToCss,
+  formatXlsxCell,
+  type XlsxNumberFormat,
+} from "../../lib/xlsxFormat";
 
 /**
  * xlsx 只读查看（format-fidelity-a §3.2 / design D4）。
@@ -193,21 +197,6 @@ function parseMergeRange(
     startRow: Math.min(a.row, b.row),
     endRow: Math.max(a.row, b.row),
   };
-}
-
-/** 颜色 → CSS 颜色串（仅 rgb 可直接落地；indexed / theme 无调色板，回落透明）。 */
-function colorToCss(color: XlsxColor | null | undefined): string | null {
-  if (!color) return null;
-  if (color.type === "rgb" && color.rgb) {
-    const hex = color.rgb.padStart(8, "0");
-    if (hex.length === 8) {
-      const r = parseInt(hex.slice(2, 4), 16);
-      const g = parseInt(hex.slice(4, 6), 16);
-      const b = parseInt(hex.slice(6, 8), 16);
-      return `rgb(${r}, ${g}, ${b})`;
-    }
-  }
-  return null;
 }
 
 /** 边框边线样式 → CSS border-width + style。 */
