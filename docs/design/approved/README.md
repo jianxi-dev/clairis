@@ -42,6 +42,9 @@
 | 设计稿条目 | 设计稿写法 | 实际落点 | 裁定依据 |
 | --- | --- | --- | --- |
 | [layout-portal/spec.md](./layout-portal/spec.md) §13 / D11 | `$APPCONFIG/user/views/rail.json` / `grid.json` / `preview.json` + 布局树文件 | `user/settings.json` 的 `railViewSpec` / `previewSettings` / `aiViewSpec` / `paneLayout` 四字段；**三个 views 文件从未实现** | [ADR 0011](../../architecture/decisions/0011-scenario-shell-and-pane-tree.md)（第 3 层）与 [overview §7](../../architecture/overview.md) 覆盖第 4 层设计稿；勘误记录见 `docs/research/technical/data-fileization-omarchy-inventory.md`（2026-11-10） |
+| [layout-portal/spec.md](./layout-portal/spec.md) §4 | 阅读空间三态：折叠（12px 边缘条 + 徽标 + chevron）/ 悬停浮层（240px，absolute 覆盖）/ 钉住（240px，flex 常驻） | **显示 / 隐藏两态**：显示 280px flex 常驻、隐藏不占宽度；`rail-edge` 边缘条与 hover 唤出已删（e2e 断言 `rail-edge` 计数为 0） | change `viewer-document-foundations` delta `openspec/changes/viewer-document-foundations/specs/navigation/spec.md`（阅读空间竖排栏）+ [spec issue #2760](https://github.com/jianxi-dev/clairis/issues/2760) |
+| [layout-portal/spec.md](./layout-portal/spec.md) §7 | AI 双形态：顶栏星芒唯一常驻入口 / 小窗 285×260 / 嵌入窗格 | shell 层已改为**标题栏红绿灯右侧左栏图标 `panelLeft` + 窗格最右全局唯一右栏图标 `panelRight`**（小窗 / 停靠的会话模型归 `agent-citations-suggestions`） | change `viewer-document-foundations` delta `openspec/changes/viewer-document-foundations/specs/navigation/spec.md`（左右栏切换图标）+ `openspec/changes/viewer-document-foundations/specs/application-shell/spec.md`（标题栏面板切换图标） |
+| [layout-portal/spec.md](./layout-portal/spec.md) §11 | 快捷键家族：`⌘\` 阅读空间展开/收起、`⌘⇧X` 固定隐藏、`⌘⌥\` 固定/悬停 | `⌘\` **保持**显示/隐藏切换；`⌘⌥\` 与 `⌘⇧X` **废弃**（语义随 hover 取消而失效）；`⌘⇧A` 由 AI 小窗改为切换右侧 Agent 边栏 | change `viewer-document-foundations` delta `openspec/changes/viewer-document-foundations/specs/navigation/spec.md` + `src/lib/shortcuts.ts`（`global-reading-rail` / `global-rail-pin` 条目） |
 
 ## 权威级别
 
