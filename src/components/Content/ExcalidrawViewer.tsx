@@ -11,7 +11,9 @@ import { log } from "../../utils/log";
  * 渲染为只读 SVG：
  * - 不进 CM6、不经 Markdown 中间表示、不注入任意 HTML（零执行）；
  * - 无 contenteditable、无编辑 / 保存入口、不发起网络请求；
- * - 按 viewBox 自适应，只读不交互编辑。
+ * - 按 viewBox 自适应，只读不交互编辑；
+ * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css），不依赖
+ *   Markdown 预览的 .preview-content 通用排版。
  */
 
 /** 受控静态场景元素（与 Rust `ExcalidrawElement` camelCase 对齐）。 */
@@ -161,11 +163,11 @@ export default function ExcalidrawViewer({ filePath }: ExcalidrawViewerProps) {
     return (
       <div className="preview-shell" data-testid="excalidraw-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope excalidraw-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           无法预览：文件路径缺失
@@ -178,11 +180,11 @@ export default function ExcalidrawViewer({ filePath }: ExcalidrawViewerProps) {
     return (
       <div className="preview-shell" data-testid="excalidraw-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope excalidraw-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           正在读取 Excalidraw 画布…
@@ -195,7 +197,7 @@ export default function ExcalidrawViewer({ filePath }: ExcalidrawViewerProps) {
     return (
       <div className="preview-shell" data-testid="excalidraw-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope excalidraw-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
@@ -213,11 +215,11 @@ export default function ExcalidrawViewer({ filePath }: ExcalidrawViewerProps) {
   return (
     <div className="preview-shell" data-testid="excalidraw-viewer">
       <div
-        className="preview-content excalidraw-readonly"
+        className="viewer-scope excalidraw-readonly"
         data-testid="excalidraw-viewer-content"
       >
         {elements.length === 0 ? (
-          <p style={{ color: "var(--reader-ink-3)" }}>（空白画布）</p>
+          <p style={{ color: "var(--viewer-ink-3)" }}>（空白画布）</p>
         ) : (
           <svg
             className="excalidraw-svg"

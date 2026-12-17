@@ -10,7 +10,8 @@ import { log } from "../../utils/log";
  * 解析为受控幻灯片节点（每页标题 + 文本块），本组件直接渲染为只读幻灯片视图：
  * - 不进 CM6、不经 Markdown 中间表示、不注入任意 HTML（零执行）；
  * - 无 contenteditable、无编辑 / 保存入口；
- * - 样式复用阅读排版 tokens（.preview-content 作用域）。
+ * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css），不依赖
+ *   Markdown 预览的 .preview-content 通用排版。
  */
 
 /** 受控幻灯片：每页标题 + 文本块（与 Rust `PptxSlide` camelCase 对齐）。 */
@@ -63,11 +64,11 @@ export default function PptxViewer({ filePath }: PptxViewerProps) {
     return (
       <div className="preview-shell" data-testid="pptx-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope pptx-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           无法预览：文件路径缺失
@@ -80,11 +81,11 @@ export default function PptxViewer({ filePath }: PptxViewerProps) {
     return (
       <div className="preview-shell" data-testid="pptx-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope pptx-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           正在读取 PPT 演示…
@@ -97,7 +98,7 @@ export default function PptxViewer({ filePath }: PptxViewerProps) {
     return (
       <div className="preview-shell" data-testid="pptx-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope pptx-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
@@ -113,11 +114,11 @@ export default function PptxViewer({ filePath }: PptxViewerProps) {
   return (
     <div className="preview-shell" data-testid="pptx-viewer">
       <div
-        className="preview-content pptx-readonly"
+        className="viewer-scope pptx-readonly"
         data-testid="pptx-viewer-content"
       >
         {slides.length === 0 ? (
-          <p style={{ color: "var(--reader-ink-3)" }}>（空演示）</p>
+          <p style={{ color: "var(--viewer-ink-3)" }}>（空演示）</p>
         ) : (
           slides.map((slide, i) => (
             <section className="pptx-slide" key={i} data-testid="pptx-slide">

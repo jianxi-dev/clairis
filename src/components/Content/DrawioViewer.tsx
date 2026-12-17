@@ -12,7 +12,9 @@ import { log } from "../../utils/log";
  * - 不进 CM6、不经 Markdown 中间表示、不注入任意 HTML（零执行）；
  * - 无 contenteditable、无编辑 / 保存入口、不发起网络请求；
  * - 节点 → rect + label 文本，连线 → 连接两端节点中心的箭头线段；
- * - 按 viewBox 自适应，只读不交互编辑。
+ * - 按 viewBox 自适应，只读不交互编辑；
+ * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css），不依赖
+ *   Markdown 预览的 .preview-content 通用排版。
  */
 
 /** 受控图节点（与 Rust `DrawioNode` camelCase 对齐）。 */
@@ -99,11 +101,11 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope drawio-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           无法预览：文件路径缺失
@@ -116,11 +118,11 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope drawio-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
-            color: "var(--reader-ink-3)",
+            color: "var(--viewer-ink-3)",
           }}
         >
           正在读取 Draw.io 图…
@@ -133,7 +135,7 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
         <div
-          className="preview-content"
+          className="viewer-scope drawio-readonly"
           style={{
             padding: "24px",
             textAlign: "center",
@@ -153,11 +155,11 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
   return (
     <div className="preview-shell" data-testid="drawio-viewer">
       <div
-        className="preview-content drawio-readonly"
+        className="viewer-scope drawio-readonly"
         data-testid="drawio-viewer-content"
       >
         {nodes.length === 0 ? (
-          <p style={{ color: "var(--reader-ink-3)" }}>（空白图）</p>
+          <p style={{ color: "var(--viewer-ink-3)" }}>（空白图）</p>
         ) : (
           <svg
             className="drawio-svg"

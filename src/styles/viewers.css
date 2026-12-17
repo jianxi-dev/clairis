@@ -1,0 +1,355 @@
+/* 六格式只读 view 的独立样式作用域（viewer-document-foundations task 3.1 / #2767）
+ *
+ * 六个只读 viewer（docx / xlsx / pptx / xmind / excalidraw / drawio）此前挂在
+ * `.preview-content` 上，随 Markdown 阅读排版漂移：改 Markdown 表格 / 标题 / 列表
+ * 规则会连带改掉 Office 视图，反之亦然。这里给每个 view 自己的 `.viewer-scope`
+ * 作用域，把所需排版在本文件内重述一遍，不再依赖 `.preview-content`。
+ *
+ * 结构：
+ *   1. 通用排版基座（.viewer-scope）——纸面 / 字号 / 行高 / 段落 / 标题 / 列表
+ *   2. 表格（docx + xlsx 共用；xlsx 走横向滚动分支）
+ *   3. 各 view 专属：docx 表格容器、xlsx sheet 页签、pptx 幻灯片、
+ *      xmind 大纲树、excalidraw / drawio 的 SVG 画布
+ *
+ * 只读安全边界：本文件只渲染受控节点（纯文本 / 表格 / 内联 SVG），无任意 HTML、
+ * 无远程图片 / 字体 / 样式请求；drawio / excalidraw 的 SVG 由解析后的几何生成。
+ *
+ * 视觉锚点：design-system:§阅读排版（与 reader.css 的 --type-* / --reader-* 同源）。
+ */
+
+/* ── 1. 通用排版基座 ─────────────────────────────────────
+ * 与 .preview-content 同源的纸面与排版尺度，但作用域独立：改这里不影响 Markdown，
+ * 改 Markdown 也不影响只读 view。--type-* / --reader-* 变量由 ContentArea 挂在
+ * 公共祖先（editorThemeVars），此处只消费。 */
+.viewer-scope {
+  --viewer-paper: var(--app-surface);
+  --viewer-sunken: var(--app-sunken);
+  --viewer-ink: var(--app-text);
+  --viewer-ink-strong: var(--app-text-strong);
+  --viewer-ink-2: var(--app-text-2);
+  --viewer-ink-3: var(--app-text-3);
+  --viewer-line: var(--app-border);
+  --viewer-line-2: var(--app-border-strong);
+  --viewer-radius: var(--radius-6);
+  --viewer-radius-lg: var(--radius-12);
+
+  min-height: 100%;
+  flex: 1;
+  width: 100%;
+  max-width: var(--type-measure-wide);
+  margin-inline: auto;
+  padding: 1.5rem 1.5rem 4rem;
+  background: var(--viewer-paper);
+  color: var(--viewer-ink);
+  font-family: var(--type-font-body, var(--type-font-sans));
+  font-size: var(--type-font-size);
+  line-height: var(--type-line);
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 段落与块级间距：与 .preview-content > * 同节奏（0 1.15em）。 */
+.viewer-scope > * {
+  margin-block: 0 1.15em;
+}
+
+.viewer-scope > :first-child {
+  margin-top: 0;
+}
+
+.viewer-scope > :last-child {
+  margin-bottom: 0;
+}
+
+/* ── 标题 ─────────────────────────────────────────────── */
+.viewer-scope h1,
+.viewer-scope h2,
+.viewer-scope h3,
+.viewer-scope h4,
+.viewer-scope h5,
+.viewer-scope h6 {
+  color: var(--viewer-ink-strong);
+  font-weight: 650;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.viewer-scope h1 {
+  font-size: 1.75em;
+  font-weight: 700;
+  font-family: var(--heading-h1-font, var(--type-font-sans));
+  color: var(--tone-1, var(--heading-h1, var(--viewer-ink-strong)));
+  margin-block: 0 0.9em;
+}
+
+.viewer-scope h2 {
+  font-size: 1.4em;
+  font-weight: 700;
+  font-family: var(--heading-h2-font, var(--type-font-sans));
+  color: var(--tone-1, var(--heading-h2, var(--viewer-ink-strong)));
+  margin-block: 1.9em 0.75em;
+}
+
+.viewer-scope h3 {
+  font-size: 1.2em;
+  font-family: var(--heading-h3-font, var(--type-font-sans));
+  color: var(--tone-2, var(--heading-h3, var(--viewer-ink-strong)));
+  line-height: 1.4;
+  margin-block: 1.6em 0.6em;
+}
+
+.viewer-scope h4 {
+  font-size: 1.05em;
+  font-family: var(--heading-h4-font, var(--type-font-sans));
+  color: var(--tone-2, var(--heading-h4, var(--viewer-ink-strong)));
+  line-height: 1.4;
+  margin-block: 1.4em 0.5em;
+}
+
+.viewer-scope h5 {
+  font-size: 0.95em;
+  font-family: var(--heading-h5-font, var(--type-font-sans));
+  color: var(--tone-3, var(--heading-h5, var(--viewer-ink-2)));
+  line-height: 1.4;
+  margin-block: 1.4em 0.5em;
+}
+
+.viewer-scope h6 {
+  font-size: 0.875em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  font-family: var(--heading-h6-font, var(--type-font-sans));
+  color: var(--tone-3, var(--heading-h6, var(--viewer-ink-3)));
+  line-height: 1.4;
+  margin-block: 1.4em 0.5em;
+}
+
+/* ── 段落与行内文本 ───────────────────────────────────── */
+.viewer-scope p {
+  text-wrap: pretty;
+}
+
+.viewer-scope strong {
+  font-weight: 650;
+  color: var(--tone-ink, var(--viewer-ink-strong));
+}
+
+.viewer-scope em {
+  font-style: italic;
+}
+
+/* ── 列表 ─────────────────────────────────────────────── */
+.viewer-scope ul,
+.viewer-scope ol {
+  list-style-type: disc;
+  padding-inline-start: 1.5em;
+}
+
+.viewer-scope ol {
+  list-style-type: decimal;
+}
+
+.viewer-scope li {
+  margin-block: 0.4em;
+}
+
+.viewer-scope li::marker {
+  color: var(--viewer-ink-3);
+}
+
+.viewer-scope li > ul,
+.viewer-scope li > ol {
+  margin-block: 0.4em;
+}
+
+/* ── 2. 表格（docx + xlsx 共用）─────────────────────────
+ * 关键差异：只读 view 的表格不再被 `.preview-content table { width: 100% }`
+ * 强制撑满。列宽按内容自然分配；宽度超出视口时由 .table-wrap 横向滚动，
+ * 而不是把多列压成一列竖排。 */
+.viewer-scope .table-wrap {
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius-lg);
+  /* 列宽和超过容器时横向滚动，不挤压列 */
+  overflow: auto;
+  max-width: 100%;
+}
+
+.viewer-scope table {
+  border-collapse: separate;
+  border-spacing: 0;
+  /* 按内容自然宽度，最小不塌成单列；超宽时靠 .table-wrap 滚动 */
+  width: max-content;
+  min-width: 0;
+  font-size: 0.95em;
+}
+
+.viewer-scope th,
+.viewer-scope td {
+  padding: 0.55em 0.8em;
+  border-bottom: 0.0625rem solid var(--viewer-line);
+  border-right: 0.0625rem solid
+    color-mix(in srgb, var(--viewer-line) 45%, transparent);
+  text-align: start;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.viewer-scope thead th {
+  background: var(--viewer-sunken);
+  font-weight: 600;
+  color: var(--viewer-ink-2);
+  border-top: 0;
+}
+
+.viewer-scope thead th:first-child {
+  border-top-left-radius: var(--viewer-radius-lg);
+}
+
+.viewer-scope thead th:last-child {
+  border-top-right-radius: var(--viewer-radius-lg);
+}
+
+.viewer-scope th:last-child,
+.viewer-scope td:last-child {
+  border-right: 0;
+}
+
+.viewer-scope .xlsx-cell {
+  min-width: 6em;
+}
+
+.viewer-scope tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.viewer-scope tbody tr:hover {
+  background: var(--app-accent-soft);
+}
+
+/* ── 3a. docx ─────────────────────────────────────────── */
+/* 文档正文已具备全部排版；表格容器复用上面的 .table-wrap。 */
+
+/* ── 3b. xlsx ─────────────────────────────────────────── */
+.xlsx-sheet-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-bottom: 1em;
+}
+
+.xlsx-sheet-tab {
+  padding: 0.35em 0.9em;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-paper);
+  color: var(--viewer-ink-2);
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+
+.xlsx-sheet-tab:hover {
+  background: var(--viewer-sunken);
+}
+
+.xlsx-sheet-tab[data-active="true"] {
+  background: var(--viewer-sunken);
+  color: var(--viewer-ink-strong);
+  border-color: var(--viewer-line-2);
+  font-weight: 600;
+}
+
+.xlsx-cell[data-kind="number"] {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.xlsx-cell[data-kind="bool"] {
+  color: var(--viewer-ink-2);
+}
+
+/* ── 3c. pptx ─────────────────────────────────────────── */
+.pptx-slide {
+  padding: 1em 0 1.5em;
+  border-bottom: 0.0625rem solid var(--viewer-line);
+}
+
+.pptx-slide:last-child {
+  border-bottom: 0;
+}
+
+.pptx-title {
+  font-size: 1.4em;
+  margin-block: 0 0.6em;
+}
+
+.pptx-block {
+  margin-block: 0.35em;
+}
+
+/* ── 3d. xmind ────────────────────────────────────────── */
+.xmind-outline {
+  list-style: none;
+  padding-inline-start: 0;
+}
+
+.xmind-topic {
+  margin-block: 0.2em;
+}
+
+.xmind-topic-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
+  padding: 0.15em 0.25em;
+  border-radius: var(--viewer-radius);
+}
+
+.xmind-topic-row:hover {
+  background: var(--viewer-sunken);
+}
+
+.xmind-toggle {
+  flex: 0 0 auto;
+  width: 1.4em;
+  border: 0;
+  background: transparent;
+  color: var(--viewer-ink-3);
+  font: inherit;
+  line-height: 1.2;
+  cursor: pointer;
+  padding: 0;
+}
+
+.xmind-toggle-leaf {
+  cursor: default;
+}
+
+.xmind-topic-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.xmind-topic-title[data-depth="0"] {
+  font-weight: 650;
+  color: var(--viewer-ink-strong);
+}
+
+.xmind-topic-children {
+  list-style: none;
+  padding-inline-start: 1.2em;
+}
+
+/* ── 3e. excalidraw / drawio（SVG 画布）─────────────────
+ * 只渲染解析后的几何，无远程资源。SVG 自适应容器宽度，超宽时横向滚动。 */
+.excalidraw-svg,
+.drawio-svg {
+  display: block;
+  /* 宽度自适应容器（viewBox 等比缩放）；高度给一档上限，长图不顶穿视口 */
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 70vh;
+  margin-inline: auto;
+  color: var(--viewer-ink);
+}
