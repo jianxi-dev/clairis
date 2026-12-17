@@ -2,6 +2,7 @@ mod ai_agent;
 mod commands;
 mod competitor_theme;
 mod config;
+mod document_service;
 mod docx_viewer;
 mod drawio_viewer;
 mod errors;
@@ -531,6 +532,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_file,
             open_file_direct,
+            document_service::document_open_handle,
+            document_service::document_read_handle,
             pick_folder,
             move_file,
             read_file_base64,

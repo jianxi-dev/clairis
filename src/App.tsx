@@ -352,6 +352,25 @@ function App() {
 
   // ── File operations ──────────────────────────────────────────
 
+  /**
+   * 经界面打开文件后签发临时只读句柄（票 2.1）。失败不阻断打开：句柄是新增的
+   * 受控读取路径，旧查看器仍走既有命令，签发失败只记日志。
+   */
+  const issueDocumentHandle = useCallback(async (path: string) => {
+    if (!isTauri || !path) return;
+    try {
+      const handle = await invoke<import("./types").DocumentHandle>(
+        "document_open_handle",
+        { path },
+      );
+      const store = useStore.getState();
+      const tab = Object.values(store.tabs).find((t) => t.path === path);
+      if (tab) store.setTabDocumentHandle(tab.id, handle);
+    } catch (e) {
+      log.error("App", "Failed to issue document handle", e);
+    }
+  }, []);
+
   const handleOpenFile = useCallback(async () => {
     if (!isTauri) return;
     try {
@@ -363,12 +382,13 @@ function App() {
       const store = useStore.getState();
       store.openFile(result.path, result.content);
       scheduleSave();
+      void issueDocumentHandle(result.path);
     } catch (e) {
       if (String(e) !== "Operation cancelled") {
         log.error("App", "Failed to open file", e);
       }
     }
-  }, [scheduleSave]);
+  }, [scheduleSave, issueDocumentHandle]);
 
   /** 按路径打开（门户 hero / 最近卡 / 网格条目用；表格里没有页签时走这条） */
   const handleOpenPath = useCallback(
@@ -382,11 +402,12 @@ function App() {
         const store = useStore.getState();
         store.openFile(result.path, result.content);
         scheduleSave();
+        void issueDocumentHandle(result.path);
       } catch (e) {
         log.error("App", "Failed to open recent file", e);
       }
     },
-    [scheduleSave],
+    [scheduleSave, issueDocumentHandle],
   );
 
   const prepareManagedDatesForSave = useCallback(async (tabId: string) => {
@@ -1312,6 +1333,7 @@ function App() {
           }>("open_file_direct", { path: list[0] });
           useStore.getState().openFile(result.path, result.content);
           scheduleSave();
+          void issueDocumentHandle(result.path);
         } catch (err) {
           log.error("App", "Failed to open dropped file", err);
         }
@@ -1342,8 +1364,9 @@ function App() {
       st.autoLayoutPanes();
       runMagicLayout();
       scheduleSave();
+      for (const r of results) void issueDocumentHandle(r.path);
     },
-    [runMagicLayout, scheduleSave],
+    [runMagicLayout, scheduleSave, issueDocumentHandle],
   );
 
   useEffect(() => {

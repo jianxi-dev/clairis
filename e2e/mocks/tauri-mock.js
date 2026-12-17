@@ -1310,6 +1310,40 @@ function mockInvoke(cmd, args) {
       edges: [{ id: "e1", source: "n1", target: "n2", label: "连线" }],
     };
   }
+  if (cmd === "document_open_handle" && args && args.path) {
+    // 票 2.1：签发临时只读句柄。revision 用路径的稳定哈希占位（mock 环境无真实
+    // 文件系统），identity 用路径派生；真实实现见 src-tauri/src/document_service.rs。
+    var handleSeq = (window.__biaoyue_handle_seq__ = (window.__biaoyue_handle_seq__ || 0) + 1);
+    var hash = 0;
+    for (var hi = 0; hi < args.path.length; hi += 1) {
+      hash = (hash * 31 + args.path.charCodeAt(hi)) >>> 0;
+    }
+    var revision = ("00000000" + hash.toString(16)).slice(-8).repeat(8);
+    var handle = {
+      id: "doc-" + handleSeq,
+      canonicalPath: args.path,
+      identity: "mock:" + hash,
+      revision: revision,
+      readonly: true,
+    };
+    window.__biaoyue_issued_handles__ = window.__biaoyue_issued_handles__ || {};
+    window.__biaoyue_issued_handles__[handle.id] = handle;
+    return handle;
+  }
+  if (cmd === "document_read_handle" && args && args.path) {
+    // 与真实实现同契约：句柄只对签发时的 canonical 路径生效，越权路径拒绝。
+    var issued = window.__biaoyue_issued_handles__ || {};
+    var rec = issued[args.handleId];
+    if (!rec) {
+      return Promise.reject(new Error("未知句柄：" + args.handleId));
+    }
+    if (rec.canonicalPath !== args.path) {
+      return Promise.reject(
+        new Error("句柄只对 " + rec.canonicalPath + " 生效，拒绝读取 " + args.path),
+      );
+    }
+    return "# " + args.path.split("/").pop() + "\n\n经句柄读取。";
+  }
   if (cmd === "open_file_direct" && args && args.path) {
     var failPaths = window.__biaoyue_fail_open_paths__;
     if (Array.isArray(failPaths) && failPaths.indexOf(args.path) >= 0) {

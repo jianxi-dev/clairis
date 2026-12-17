@@ -449,6 +449,11 @@ interface AppStore {
   setTabTitle: (tabId: string, title: string) => void;
   /** 文件在磁盘上被移动后，同步页签的路径与标题。 */
   setTabPath: (tabId: string, path: string) => void;
+  /** 登记临时文档句柄（票 2.1）：经界面打开文件后由宿主签发，只读、只对当前文档。 */
+  setTabDocumentHandle: (
+    tabId: string,
+    handle: import("../types").DocumentHandle,
+  ) => void;
   setEditorMode: (mode: EditorMode) => void;
   setReadingMode: (on: boolean) => void;
   setImmersiveChromeVisible: (v: boolean) => void;
@@ -930,6 +935,13 @@ export const useStore = create<AppStore>((set, get) => ({
         },
       },
     });
+  },
+
+  setTabDocumentHandle: (tabId, handle) => {
+    const { tabs } = get();
+    const tab = tabs[tabId];
+    if (!tab) return;
+    set({ tabs: { ...tabs, [tabId]: { ...tab, documentHandle: handle } } });
   },
 
   setTabPath: (tabId, path) => {
