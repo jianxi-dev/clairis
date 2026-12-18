@@ -1,0 +1,26 @@
+# env-probe — agent-citations-suggestions §9-6 spike (ticket #2856)
+# date: 2026-12-18T12:42:43Z
+# worktree: /Users/mason/ToHighs/clairis-format-viewer
+# branch: feat/agent-citations-1-1-spike
+# NOTE: no secrets are printed or written. API key value is never echoed.
+
+## uname -a
+Darwin MMBP.local 25.6.0 Darwin Kernel Version 25.6.0: Fri Jul 31 19:16:36 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_T6030 arm64
+
+## node -v
+v24.22.1
+
+## curl probe (OpenAI endpoint, WITH error output)
+$ curl -sS -o /dev/null -w "http=%{http_code}
+" --max-time 8 https://api.openai.com/v1/models 2>&1
+curl: (28) Connection timed out after 8005 milliseconds
+http=000
+curl_exit=28
+
+## keyring probe (exit code only; secret never read/printed)
+$ timeout 5 security find-generic-password -s biaoyue -a openai -w >/dev/null 2>&1; echo "keyring_exit=$?"
+keyring_exit=124
+
+## configured provider (from user settings, non-secret fields only)
+openaiEndpoint=https://api.openai.com
+openaiModel=gpt-4o-mini
