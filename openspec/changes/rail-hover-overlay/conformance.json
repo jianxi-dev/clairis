@@ -1,0 +1,142 @@
+{
+  "change": "rail-hover-overlay",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "悬停浮层唤出与保持",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "隐藏态入口悬停 ≥90ms 后浮层展开；不足 90ms（飞过）不展开",
+          "kind": "state-machine",
+          "assert": "≥90ms → 浮层可见；40ms 内离开 → 浮层出现数 = 0",
+          "source": "#2821 对账 #3 / design D3"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "浮层几何：宽度 280px、贴窗口左缘（x=0）且正文宽度不因浮层改变",
+          "kind": "exact",
+          "assert": "浮层宽度 = 280px（偏差 ≤1px）；浮层贴左缘（x = 0，偏差 ≤1px）；展开前后正文宽度差 = 0",
+          "source": "#2821 对账 #2 / design D2"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "指针从入口经桥接区滑入面板，浮层保持不收",
+          "kind": "state-machine",
+          "assert": "入口 → 面板连续移动期间浮层可见性翻转次数 = 0",
+          "source": "R1 / design D1"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "同时离开入口与浮层后 ≤150ms 浮层收起；离开后正文恢复满宽",
+          "kind": "state-machine",
+          "assert": "离开 → 收起完成 ≤150ms（宽限取 120ms）；收起后正文宽度增量 > 0",
+          "source": "#2821 对账 #1 / design D3"
+        },
+        {
+          "id": "A-1.5",
+          "claim": "显示态悬停入口时浮层出现数",
+          "kind": "exact",
+          "assert": "0",
+          "source": "#2821 对账 #1 / spec delta 显示态悬停无效果"
+        },
+        {
+          "id": "A-1.6",
+          "claim": "持久两态切换不回归：点击 / `⌘\\` 切换显示↔隐藏往返",
+          "kind": "state-machine",
+          "assert": "显示→隐藏→显示往返；恢复宽度 = 记忆值",
+          "source": "#2821 对账 #1 / spec delta 持久两态不回归"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "逃生与可访问性",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "浮层展开时按 Esc：浮层收起且焦点归还入口",
+          "kind": "exact",
+          "assert": "收起完成数 = 1 且焦点归还数 = 1（焦点元素 = 入口按钮）",
+          "source": "R6 / design D4"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "浮层展开时外部点击（入口与面板之外）的关闭",
+          "kind": "exact",
+          "assert": "1 次点击内收起 = 1",
+          "source": "R3 / design D3"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "浮层展开时页面滚动的关闭",
+          "kind": "exact",
+          "assert": "滚动后收起 = 1",
+          "source": "R3"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "浮层展开时窗口尺寸变化的关闭",
+          "kind": "exact",
+          "assert": "resize 后收起 = 1",
+          "source": "R3"
+        },
+        {
+          "id": "A-2.5",
+          "claim": "入口 `aria-expanded` 与真实状态的一致性",
+          "kind": "exact",
+          "assert": "隐藏态 = false；浮层展开 = true；持久显示态 = true（翻转数 = 0）",
+          "source": "R6 / design D5"
+        },
+        {
+          "id": "A-2.6",
+          "claim": "入口聚焦 Enter 打开浮层",
+          "kind": "exact",
+          "assert": "Enter 后浮层可见 = 1（键盘路径）",
+          "source": "R6 / #2821 对账 #3"
+        },
+        {
+          "id": "A-2.7",
+          "claim": "组件卸载后残留计时器 / 监听器数量",
+          "kind": "exact",
+          "assert": "0（R4；e2e 以反复挂载/卸载后无幽灵行为断言）",
+          "source": "R4 / design D3"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "分隔线拖拽收起",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "显示态拖动分隔线至 <240px 松手 → 栏收起为隐藏态",
+          "kind": "state-machine",
+          "assert": "松手后收起 = 1（railState 归隐藏，正文占满宽度）",
+          "source": "#2821 对账 #4 / design D6"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "拖线收起后再次展开的宽度",
+          "kind": "exact",
+          "assert": "= 收起前记忆值（默认 280px）",
+          "source": "#2821 对账 #4 / spec delta 拖线收起与记忆恢复"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "拖动位置 ≥240px 松手保持显示并持久化",
+          "kind": "exact",
+          "assert": "保持显示；宽度 = 松手位置值（偏差 ≤1px）",
+          "source": "spec delta 拖线收起与记忆恢复"
+        },
+        {
+          "id": "A-3.4",
+          "claim": "浮层形态的分隔线出现数",
+          "kind": "exact",
+          "assert": "0（浮层不可拖拽）",
+          "source": "#2821 对账 #4 / design D6"
+        }
+      ]
+    }
+  ]
+}
