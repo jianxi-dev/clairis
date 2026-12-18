@@ -16,13 +16,20 @@
  * 标记挂在 html dataset / DOM 内联样式上、不走 React 状态——写它们
  * 不能又触发重渲染。冻结以 data-pane-frozen 标记幂等：重复 On 不重复锁。
  */
+import {
+  paneResizeProbeOff,
+  paneResizeProbeOn,
+} from "../utils/paneResizeProbe";
+
 export function paneDegradationOn(): void {
   freezeEditorPaper();
+  paneResizeProbeOn();
   document.documentElement.dataset.paneResizing = "true";
 }
 
 export function paneDegradationOff(): void {
   unfreezeEditorPaper();
+  paneResizeProbeOff();
   delete document.documentElement.dataset.paneResizing;
 }
 

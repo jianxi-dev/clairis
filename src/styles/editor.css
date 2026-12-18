@@ -168,6 +168,11 @@ body {
  * ② 保留过渡关闭，兜住窗格边缘/分隔条自身的过渡。松手恢复，静态交互过渡不受影响。 */
 html[data-pane-resizing] .cm-content {
   margin-inline: 0;
+  /* v3：冻结后的纸面提升为独立合成层。主层（窗格背景/分隔条/格头）每帧
+   * 重画不再波及内容纹理——WKWebView tile 重画的「清空→重画」中间帧是
+   * v2 冻结后仍百叶窗的头号嫌疑。层尺寸随冻结不变，不触发 #2129 的
+   * 旧纹理问题；松手恢复普通绘制，规避常驻 transform 的输入法/定位副作用。 */
+  transform: translateZ(0);
 }
 
 html[data-pane-resizing] .cm-content,

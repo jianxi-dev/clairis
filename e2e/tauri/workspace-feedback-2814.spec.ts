@@ -76,6 +76,7 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
         paneWidth: Math.round(pane.getBoundingClientRect().width),
         contentWidth: Math.round(content.getBoundingClientRect().width),
         marginInline: getComputedStyle(content).marginInline,
+        transform: getComputedStyle(content).transform,
       };
     });
 
@@ -108,6 +109,8 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
   expect(duringFreeze!.inlineWidth).not.toBe("");
   expect(duringFreeze!.inlineBoxSizing).toBe("border-box");
   expect(duringFreeze!.marginInline).toBe("0px");
+  // v3：拖动期纸面提升为独立合成层，主层重画不波及内容纹理。
+  expect(duringFreeze!.transform).toBe("matrix(1, 0, 0, 1, 0, 0)");
   const frozenWidth = duringFreeze!.contentWidth;
 
   // 继续拖窄：格宽减小，冻结的纸面宽度必须纹丝不动（零重排的直接证据）。
