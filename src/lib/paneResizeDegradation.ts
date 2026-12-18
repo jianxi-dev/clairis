@@ -46,6 +46,11 @@ function freezeEditorPaper(): void {
     const w = el.getBoundingClientRect().width;
     if (!(w > 0)) return;
     el.dataset.paneFrozen = "1";
+    // CM6 base 给 .cm-content 设了 flex-grow:2（.cm-scroller 是 flex 容器），
+    // 内联 width 只会被当作 flex-basis：窗格更宽时 grow 直接把纸面拉到窗格宽，
+    // 冻结被击穿（#2814 v5 日志：contentW 恒 == max(paneW, min-content)）。
+    // flex:none 关掉 grow/shrink，内联 width 才是最终宽度。
+    el.style.flex = "none";
     // 显式 border-box + 总宽：不依赖全局 box-sizing，锁定后总宽不变。
     el.style.boxSizing = "border-box";
     el.style.width = `${Math.round(w)}px`;
@@ -59,6 +64,7 @@ function unfreezeEditorPaper(): void {
   document.querySelectorAll<HTMLElement>(".cm-content").forEach((el) => {
     if (!el.dataset.paneFrozen) return;
     delete el.dataset.paneFrozen;
+    el.style.flex = "";
     el.style.boxSizing = "";
     el.style.width = "";
     if (import.meta.env.DEV) {
