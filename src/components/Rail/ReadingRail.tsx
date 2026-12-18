@@ -26,6 +26,7 @@ import {
   type FileTypeKind,
 } from "../../lib/fileType";
 import {
+  RAIL_DRAG_PREVIEW_MIN,
   RAIL_MENU_MAX_HEIGHT,
   RAIL_RESIZE_HANDLE_PX,
   RAIL_SEARCH_TIMES,
@@ -34,6 +35,7 @@ import {
   filterSearchHits,
   fileTypeChips,
   nextRailState,
+  planRailDragRelease,
   splitByRanges,
   type MatchRange,
   type RailChip,
@@ -918,10 +920,11 @@ export default function ReadingRail({
         window.removeEventListener("pointercancel", onUp);
       };
       const onMove = (ev: PointerEvent) => {
+        // 拖动中允许预览到低于最小宽度（不实时收起，松手才判定，design D6）。
         last = Math.min(
           RAIL_PINNED_WIDTH_MAX,
           Math.max(
-            RAIL_PINNED_WIDTH_MIN,
+            RAIL_DRAG_PREVIEW_MIN,
             Math.round(startWidth + ev.clientX - startX),
           ),
         );
@@ -931,6 +934,14 @@ export default function ReadingRail({
         detach();
         if (handle.hasPointerCapture?.(e.pointerId)) {
           handle.releasePointerCapture(e.pointerId);
+        }
+        // 松手判定：<240 收起为隐藏态（宽度记忆保留，不写持久值）；≥240 持久化。
+        if (planRailDragRelease(last, RAIL_PINNED_WIDTH_MIN) === "collapse") {
+          // 收起时把本地宽度回滚到记忆值：拖拽预览值（<240）不覆盖记忆，
+          // 再次展开恢复收起前宽度（A-3.2）。
+          setRailWidthState(useStore.getState().viewSpec.railPinnedWidth);
+          setRailState("collapsed");
+          return;
         }
         useStore.getState().applyViewSpec({ railPinnedWidth: last });
         void saveAppConfig();

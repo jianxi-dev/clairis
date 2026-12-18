@@ -46,6 +46,30 @@ export function normalizeRailState(value: unknown): RailState {
   return value === "pinned" ? "pinned" : "collapsed";
 }
 
+/**
+ * 拖拽预览的下限（rail-hover-overlay / 1.3，design D6）。
+ *
+ * 显示态向左拖分隔线时允许预览到低于最小宽度（240px）——拖动中不实时收起，
+ * 松手才判定。预览下限取 0：拖到最左即完全空出正文列，视觉上「即将收起」。
+ */
+export const RAIL_DRAG_PREVIEW_MIN = 0;
+
+/** 拖拽松手后的处置：`collapse` 收起为隐藏态；`persist` 保持显示并持久化该宽度。 */
+export type RailDragRelease = "collapse" | "persist";
+
+/**
+ * 分隔线拖拽松手判定（rail-hover-overlay / 1.3，design D6，★释放判定）。
+ *
+ * 松手位置 < `min`（最小宽度 240px）→ 收起为隐藏态（宽度记忆保留，不写持久值）；
+ * ≥ `min` → 保持显示并持久化该宽度。拖动中不实时收起，判定只发生在松手。
+ */
+export function planRailDragRelease(
+  width: number,
+  min: number,
+): RailDragRelease {
+  return width < min ? "collapse" : "persist";
+}
+
 export type RailSection = "now" | "pinned" | "recent" | "category";
 
 /** 段的固定顺序与中文名；竖排栏按此顺序渲染，标签页也按此顺序出签。 */
