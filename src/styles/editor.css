@@ -161,6 +161,15 @@ body {
   overflow-x: hidden;
 }
 
+/* 编辑态拖动分栏（#2814）：宽度连续变化会让装饰类名/几何反复变化，
+ * 行级与表格覆盖层的过渡动画被连续触发，形成百叶窗式闪烁。拖动期对编辑态
+ * 装饰过渡做定向关闭；松手恢复，静态交互过渡不受影响。 */
+html[data-pane-resizing] .cm-content,
+html[data-pane-resizing] .cm-content * {
+  transition: none !important;
+  animation: none !important;
+}
+
 .cm-editor .cm-content {
   width: 100%;
   max-width: var(--type-measure-wide, 1200px);
