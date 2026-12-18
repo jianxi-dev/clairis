@@ -1,10 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { revealStatusBar } from "./helpers/ui-probe";
 
 /**
- * AI 两形态（layout-portal 9.1）真实浏览器用例。
+ * 右侧 Agent 边栏（agent-citations-suggestions 2.1 / design-system §7.9）真实浏览器用例。
  *
  * 走 e2e/mocks/tauri-mock.js 模拟 Tauri IPC，用 `window.__biaoyue_store__` 桥
  * 驱动状态。⌘ 用 Control 代替（App 判定 metaKey || ctrlKey）。
@@ -72,43 +71,37 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(ART, `${name}.png`) });
 }
 
-async function openBubble(page: Page): Promise<void> {
-  await revealStatusBar(page);
-  await page.locator("[data-ai-entry]").click();
-  await expect(page.locator("[data-ai-bubble]")).toBeVisible();
+async function openSidebar(page: Page): Promise<void> {
+  await page.locator('[data-testid="pane-toggle-right"]').click();
+  await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
 }
 
-test("顶栏星芒是全站唯一 AI 入口；小窗默认 285×260 距右下 16px", async ({
-  page,
-}) => {
+test("旧 AI 形态全部移除；右图标唯一且默认 360px", async ({ page }) => {
   await boot(page);
   await openFile(page, "/tmp/ai/a.md");
-  await revealStatusBar(page);
 
-  await expect(page.locator("[data-ai-entry]")).toHaveCount(1);
-  await openBubble(page);
+  await expect(page.locator("[data-ai-bubble]")).toHaveCount(0);
+  await expect(page.locator("[data-ai-docked]")).toHaveCount(0);
+  await expect(page.locator("[data-ai-entry]")).toHaveCount(0);
+  await expect(
+    page.locator('[data-testid="pane-toggle-right"]'),
+  ).toHaveCount(1);
 
-  const bubble = page.locator("[data-ai-bubble]");
-  await expect(bubble).toHaveAttribute("data-ai-form", "bubble");
-  const box = await bubble.boundingBox();
-  const vp = page.viewportSize();
-  if (!box || !vp) throw new Error("小窗不可测量");
-  expect(Math.round(box.width)).toBe(285);
-  expect(Math.round(box.height)).toBe(260);
-  expect(Math.abs(vp.width - (box.x + box.width) - 16)).toBeLessThanOrEqual(1);
-  expect(Math.abs(vp.height - (box.y + box.height) - 16)).toBeLessThanOrEqual(
-    1,
-  );
-  await expect(page.locator("[data-ai-resize]")).toHaveCount(8);
-  await shot(page, "01-bubble-default");
+  await openSidebar(page);
+
+  const sidebar = page.locator("[data-agent-sidebar]");
+  await expect(sidebar).toBeVisible();
+  await expect(page.locator("[data-ai-input]")).toBeVisible();
+  const box = await sidebar.boundingBox();
+  if (!box) throw new Error("边栏不可测量");
+  expect(Math.round(box.width)).toBe(360);
+  await shot(page, "01-sidebar-default");
 });
 
-test("小窗发消息 → 停靠为右 28% 窗格、历史连续；⋯ 脱离回小窗", async ({
-  page,
-}) => {
+test("发消息后收起再展开，历史保留（会话不丢）", async ({ page }) => {
   await boot(page);
   await openFile(page, "/tmp/ai/b.md");
-  await openBubble(page);
+  await openSidebar(page);
 
   await page.locator("[data-ai-input]").fill("换成深色主题");
   await page.locator("[data-ai-send]").click();
@@ -119,36 +112,22 @@ test("小窗发消息 → 停靠为右 28% 窗格、历史连续；⋯ 脱离回
     .toBeGreaterThanOrEqual(2);
   const before = await page.locator("[data-ai-message]").count();
 
-  await page.locator("[data-ai-dock-button]").click();
-  await expect(page.locator("[data-ai-docked]")).toBeVisible();
-  await expect(page.locator("[data-ai-bubble]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-agent-sidebar]")).toHaveCount(0);
+
+  await page.keyboard.press("Control+Shift+A");
+  await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
   await expect
     .poll(() => page.locator("[data-ai-message]").count())
     .toBe(before);
-
-  const body = await page
-    .locator('[data-testid="workspace-body"]')
-    .boundingBox();
-  const ai = await page.locator('[data-pane-id="ai"]').boundingBox();
-  if (!body || !ai) throw new Error("停靠窗格不可测量");
-  const ratio = ai.width / body.width;
-  expect(ratio).toBeGreaterThan(0.26);
-  expect(ratio).toBeLessThan(0.3);
-  await shot(page, "02-docked");
-
-  await page.locator('[data-testid="ai-pane-menu-button"]').click();
-  await page.locator('[data-ai-menu-item="undockAi"]').click();
-  await expect(page.locator("[data-ai-bubble]")).toBeVisible();
-  await expect(page.locator("[data-ai-docked]")).toHaveCount(0);
-  await expect
-    .poll(() => page.locator("[data-ai-message]").count())
-    .toBe(before);
+  await expect(page.locator("[data-ai-overlay]")).toHaveCount(0);
+  await shot(page, "02-sidebar-history-retained");
 });
 
 test("预设菜单恰好 6 条、固定顺序", async ({ page }) => {
   await boot(page);
   await openFile(page, "/tmp/ai/c.md");
-  await openBubble(page);
+  await openSidebar(page);
 
   await page.locator("[data-ai-presets-button]").click();
   const items = page.locator("[data-ai-preset]");
@@ -174,7 +153,7 @@ test("首弹人话确认卡；同类第二次静默 + 撤销条 3s 淡出 hover 
 }) => {
   await boot(page);
   await openFile(page, "/tmp/ai/d.md");
-  await openBubble(page);
+  await openSidebar(page);
 
   const before = await specOf(page);
 
@@ -218,7 +197,7 @@ test("首弹人话确认卡；同类第二次静默 + 撤销条 3s 淡出 hover 
 test("Esc 关闭确认卡且视图规格不变（无半写状态）", async ({ page }) => {
   await boot(page);
   await openFile(page, "/tmp/ai/e.md");
-  await openBubble(page);
+  await openSidebar(page);
 
   const before = await specOf(page);
   await page.locator("[data-ai-presets-button]").click();
@@ -227,8 +206,7 @@ test("Esc 关闭确认卡且视图规格不变（无半写状态）", async ({ p
 
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-ai-confirm-card]")).toHaveCount(0);
-  // 卡片取消后小窗仍在（Esc 只关最上层，interaction.md §4）
-  await expect(page.locator("[data-ai-bubble]")).toHaveCount(1);
+  await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
   expect(await specOf(page)).toEqual(before);
   await shot(page, "06-esc-cancelled");
 });
@@ -242,7 +220,6 @@ test("⌘K 浮层内 Esc 只取消确认卡，再按一次才关浮层（#1686�
   await page.keyboard.press("Control+k");
   await expect(page.locator("[data-ai-overlay]")).toBeVisible();
 
-  // 自由文本经真实输入提交：mock 对「深色」返回 patch_config，弹确认卡
   const before = await specOf(page);
   await page.locator("[data-ai-input]").fill("换成深色主题");
   await page.keyboard.press("Enter");
@@ -257,29 +234,23 @@ test("⌘K 浮层内 Esc 只取消确认卡，再按一次才关浮层（#1686�
   await expect(page.locator("[data-ai-overlay]")).toHaveCount(0);
 });
 
-test("⌘⇧A 切换小窗 ⇄ 停靠窗格", async ({ page }) => {
+test("⌘⇧A 切换右侧 Agent 边栏开合", async ({ page }) => {
   await boot(page);
   await openFile(page, "/tmp/ai/f.md");
 
   await page.keyboard.press("Control+Shift+A");
-  await expect(page.locator("[data-ai-bubble]")).toBeVisible();
+  await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
 
   await page.keyboard.press("Control+Shift+A");
-  await expect(page.locator("[data-ai-docked]")).toBeVisible();
-  await expect(page.locator("[data-ai-bubble]")).toHaveCount(0);
-  await shot(page, "08-toggle-docked");
-
-  await page.keyboard.press("Control+Shift+A");
-  await expect(page.locator("[data-ai-bubble]")).toBeVisible();
-  await expect(page.locator("[data-ai-docked]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-sidebar]")).toHaveCount(0);
+  await shot(page, "08-toggle-sidebar");
 });
 
 test("快照面板最多 10 份，恢复后配置还原", async ({ page }) => {
   await boot(page);
   await openFile(page, "/tmp/ai/g.md");
-  await openBubble(page);
+  await openSidebar(page);
 
-  // 首次弹卡并确认（消耗本会话同类），其余同类静默执行
   await page.locator("[data-ai-presets-button]").click();
   await page.locator('[data-ai-preset="grid-list"]').click();
   await page.locator("[data-ai-confirm-ok]").click();

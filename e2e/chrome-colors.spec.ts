@@ -21,7 +21,7 @@ const colorOf = (page: Page, sel: string) =>
     .first()
     .evaluate((el) => getComputedStyle(el).color);
 
-test("四处 chrome 静息色一致，AI 例外", async ({ page }) => {
+test("四处 chrome 静息色一致，右栏图标同常规", async ({ page }) => {
   await boot(page);
   const home = await colorOf(page, '[data-testid="home-entry"]');
   const tab = await colorOf(page, '[role="tab"][aria-selected="false"]');
@@ -33,10 +33,10 @@ test("四处 chrome 静息色一致，AI 例外", async ({ page }) => {
   expect(railBtn).toBe(home);
 
   const aiFill = await page
-    .locator('[data-testid="ai-entry"] svg')
+    .locator('[data-testid="pane-toggle-right"] svg')
     .first()
     .evaluate((el) => getComputedStyle(el).fill);
-  expect(aiFill).not.toBe(home);
+  expect(aiFill).toBe(home);
 });
 
 test("悬停变亮且与同类按钮一致，全屏不再变蓝", async ({ page }) => {

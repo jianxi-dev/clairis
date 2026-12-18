@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Theme } from "../types";
 import Icon from "./Icon";
-import { useAiEntryStore } from "../hooks/useAiEntry";
 import { useEditorStore } from "../stores/editorStore";
 import {
   beginConfigInteraction,
@@ -432,24 +431,6 @@ export default function StatusBar({
           className="rounded-full px-2 py-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-accent-soft)] hover:text-[var(--app-chrome-hover)]"
         >
           <Icon name="grid" size={18} />
-        </button>
-
-        {/* AI：全产品唯一常驻入口（状态栏星芒）。门户里的 [data-testid="quick-ai"]
-            是场景内快捷方式，不是常驻入口——唯一入口判定只看 data-ai-entry。 */}
-        <button
-          data-ai-entry
-          data-testid="ai-entry"
-          title="AI（⌘⇧A 切换形态）"
-          aria-label="AI"
-          onClick={() => {
-            const st = useAiEntryStore.getState();
-            if (st.form === "docked") st.undock();
-            else if (st.bubbleOpen) st.closeBubble();
-            else st.openBubble();
-          }}
-          className="rounded-full px-2 py-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-accent-soft)] hover:text-[var(--app-chrome-hover)]"
-        >
-          <Icon name="sparkle" size={18} color="var(--app-accent)" />
         </button>
 
         <div

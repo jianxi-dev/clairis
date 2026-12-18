@@ -122,7 +122,7 @@ export const FALLBACK_SHORTCUTS: readonly ShortcutDef[] = [
     implemented: true,
   },
   {
-    id: "global-ai-bubble",
+    id: "global-agent-sidebar",
     keys: "⌘⇧A",
     label: "切换右侧 Agent 边栏",
     family: "global",

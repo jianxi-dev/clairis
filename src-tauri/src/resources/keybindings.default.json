@@ -71,11 +71,11 @@
       "remappable": true
     },
     {
-      "id": "global-ai-bubble",
+      "id": "global-agent-sidebar",
       "keys": {
         "global": "⌘⇧A"
       },
-      "command": "toggle-ai-form",
+      "command": "toggle-agent-sidebar",
       "kind": "chord",
       "family": "global",
       "label": "切换右侧 Agent 边栏",

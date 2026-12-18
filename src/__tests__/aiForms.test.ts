@@ -15,9 +15,8 @@ vi.mock("../utils/tauri", () => ({ isTauriEnv: () => true }));
 
 import { useAiEntryStore, __resetAiSession } from "../hooks/useAiEntry";
 import { useEditorStore } from "../stores/editorStore";
-import { useStore, AI_PANE_ID } from "../stores/index";
+import { useStore } from "../stores/index";
 import { DEFAULT_VIEW_SPEC } from "../lib/aiViewSpec";
-import { findLeaf, leafCount, listLeaves } from "../lib/paneTree";
 
 function setDensity(density: "always" | "session-silent" | "never"): void {
   useEditorStore.getState().setConfig({ aiConfirmDensity: density });
@@ -39,61 +38,65 @@ function resetAll(): void {
     panelOpen: false,
     snapshots: [],
     snapshotsLoading: false,
-    form: "bubble",
-    bubbleOpen: false,
-    bubbleRect: null,
+    agentSidebarOpen: false,
+    activeSessionId: "default",
+    sessions: {
+      default: {
+        id: "default",
+        title: "新对话",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    },
   });
   setDensity("session-silent");
 }
 
-describe("AI 两形态 —— 形态与对话历史", () => {
+describe("右侧 Agent 边栏 —— 宿主与对话历史", () => {
   beforeEach(() => {
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(null);
     resetAll();
   });
 
-  it("形态切换共享同一对话历史，store 是唯一真相", () => {
+  it("默认单会话；开合边栏共享同一对话历史，store 是唯一真相", () => {
+    const store = useAiEntryStore.getState();
+    expect(store.agentSidebarOpen).toBe(false);
+    expect(Object.keys(store.sessions)).toEqual(["default"]);
+    expect(store.activeSessionId).toBe("default");
+
     useAiEntryStore
       .getState()
       .executeViewChange({ gridMode: "list" }, "view", "网格视图改为列表");
     const count = useAiEntryStore.getState().messages.length;
     expect(count).toBeGreaterThan(0);
 
-    useAiEntryStore.getState().dock();
-    expect(useAiEntryStore.getState().form).toBe("docked");
-    expect(useAiEntryStore.getState().bubbleOpen).toBe(false);
+    useAiEntryStore.getState().openAgentSidebar();
+    expect(useAiEntryStore.getState().agentSidebarOpen).toBe(true);
     expect(useAiEntryStore.getState().messages.length).toBe(count);
-    expect(findLeaf(useStore.getState().paneRoot, AI_PANE_ID)?.kind).toBe("ai");
 
-    useAiEntryStore.getState().undock();
-    expect(useAiEntryStore.getState().form).toBe("bubble");
-    expect(useAiEntryStore.getState().bubbleOpen).toBe(true);
+    useAiEntryStore.getState().closeAgentSidebar();
+    expect(useAiEntryStore.getState().agentSidebarOpen).toBe(false);
     expect(useAiEntryStore.getState().messages.length).toBe(count);
-    expect(findLeaf(useStore.getState().paneRoot, AI_PANE_ID)).toBeNull();
   });
 
-  it("dockAiPane 复用同一个 AI 格，绝不嵌套第二个", () => {
-    useStore.getState().dockAiPane();
-    useStore.getState().dockAiPane();
-    const aiLeaves = listLeaves(useStore.getState().paneRoot).filter(
-      (l) => l.kind === "ai",
+  it("toggleAgentSidebar 在开/关之间切换且保留消息", () => {
+    useAiEntryStore.getState().executeViewChange(
+      { gridMode: "list" },
+      "view",
+      "网格视图改为列表",
     );
-    expect(aiLeaves).toHaveLength(1);
-    expect(aiLeaves[0].id).toBe(AI_PANE_ID);
-  });
+    const count = useAiEntryStore.getState().messages.length;
 
-  it("closePane 关闭 AI 格 → 宿主回落小窗且无残留", () => {
-    useAiEntryStore.getState().dock();
-    expect(findLeaf(useStore.getState().paneRoot, AI_PANE_ID)).not.toBeNull();
-    useStore.getState().closePane(AI_PANE_ID);
-    expect(findLeaf(useStore.getState().paneRoot, AI_PANE_ID)).toBeNull();
-    expect(useAiEntryStore.getState().form).toBe("bubble");
-    expect(useAiEntryStore.getState().bubbleOpen).toBe(true);
+    useAiEntryStore.getState().toggleAgentSidebar();
+    expect(useAiEntryStore.getState().agentSidebarOpen).toBe(true);
+    useAiEntryStore.getState().toggleAgentSidebar();
+    expect(useAiEntryStore.getState().agentSidebarOpen).toBe(false);
+    expect(useAiEntryStore.getState().messages.length).toBe(count);
   });
 });
 
-describe("AI 两形态 —— 确认卡三档", () => {
+describe("右侧 Agent 边栏 —— 确认卡三档", () => {
   beforeEach(() => {
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(null);
@@ -171,7 +174,7 @@ describe("AI 两形态 —— 确认卡三档", () => {
   });
 });
 
-describe("AI 两形态 —— 撤销与快照", () => {
+describe("右侧 Agent 边栏 —— 撤销与快照", () => {
   beforeEach(() => {
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(null);
@@ -201,21 +204,5 @@ describe("AI 两形态 —— 撤销与快照", () => {
     });
     await useAiEntryStore.getState().loadSnapshots();
     expect(useAiEntryStore.getState().snapshots.length).toBe(10);
-  });
-});
-
-describe("AI 两形态 —— 停靠后布局可序列化/恢复", () => {
-  beforeEach(() => {
-    invokeMock.mockReset();
-    invokeMock.mockResolvedValue(null);
-    resetAll();
-  });
-
-  it("AI 格序列化带 kind，恢复后保留", () => {
-    useStore.getState().openFile("/tmp/ai/a.md", "a");
-    useStore.getState().dockAiPane();
-    const json = useStore.getState().paneLayoutJson();
-    expect(json).toContain('"kind":"ai"');
-    expect(leafCount(useStore.getState().paneRoot)).toBe(2);
   });
 });

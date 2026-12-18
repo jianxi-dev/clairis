@@ -280,11 +280,11 @@ test("全局快捷键逐一触发均生效（严格 9 项）", async ({ page }) 
   await expect(page.locator("[data-ai-overlay]")).toHaveCount(0);
 
   await page.keyboard.press("Meta+Shift+a");
-  await expect(page.locator("[data-ai-bubble]")).toBeVisible();
+  await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
   observed += 1;
-  await record(page, "07-cmd-shift-a-bubble");
+  await record(page, "07-cmd-shift-a-sidebar");
   await page.keyboard.press("Escape");
-  await expect(page.locator("[data-ai-bubble]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-sidebar]")).toHaveCount(0);
 
   await page.keyboard.press("Meta+,");
   await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
@@ -423,7 +423,9 @@ test("tooltip 显示键位：AI 星芒 / 模式 / 阅读含键位，主题按钮
   });
 
   await revealStatusBar(page);
-  const aiTitle = await page.locator("[data-ai-entry]").getAttribute("title");
+  const aiTitle = await page
+    .locator('[data-testid="pane-toggle-right"]')
+    .getAttribute("title");
   expect(aiTitle).toContain("⌘⇧A");
 
   const modeTitle = await page

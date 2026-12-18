@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { useAiEntryStore, type AiForm } from "../../hooks/useAiEntry";
+import { useAiEntryStore } from "../../hooks/useAiEntry";
 import { getMenuItems } from "../../lib/dataSurfaces/store";
 
 /**
- * AI 对话正文（layout-portal 9.1）——小窗与停靠窗格共用同一份。
+ * AI 对话正文（layout-portal 9.1）——右侧 Agent 边栏内唯一宿主。
  *
  * 唯一真相是 useAiEntryStore.messages：本组件不持任何本地消息状态，
- * 因此两种宿主之间切换形态不会丢对话。
+ * 边栏收起 / 重开不丢对话。
  */
-export default function AiConversation({ form }: { form: AiForm }) {
+export default function AiConversation() {
   const messages = useAiEntryStore((s) => s.messages);
   const input = useAiEntryStore((s) => s.input);
   const submitting = useAiEntryStore((s) => s.submitting);
@@ -24,11 +24,6 @@ export default function AiConversation({ form }: { form: AiForm }) {
 
   const submit = () => {
     useAiEntryStore.getState().requestSubmit(useAiEntryStore.getState().input);
-  };
-
-  const toggleForm = () => {
-    if (form === "bubble") useAiEntryStore.getState().dock();
-    else useAiEntryStore.getState().undock();
   };
 
   return (
@@ -153,14 +148,6 @@ export default function AiConversation({ form }: { form: AiForm }) {
           className="rounded px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
         >
           历史
-        </button>
-        <button
-          type="button"
-          data-ai-dock-button
-          onClick={toggleForm}
-          className="ml-auto rounded px-1.5 py-0.5 text-[#0071e3] hover:bg-blue-50 dark:hover:bg-blue-900/30"
-        >
-          {form === "bubble" ? "停靠到右侧" : "脱离为小窗"}
         </button>
         {presetOpen && (
           <div

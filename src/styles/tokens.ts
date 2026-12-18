@@ -1,5 +1,8 @@
 /** 与 src/styles/tokens.css 的唯一变量名一一对应；由 scripts/check-tokens.mjs 校验。 */
 export const TOKEN_NAMES = [
+  "agent-sidebar-max-width",
+  "agent-sidebar-min-width",
+  "agent-sidebar-width",
   "app-accent",
   "app-accent-fill",
   "app-accent-soft",

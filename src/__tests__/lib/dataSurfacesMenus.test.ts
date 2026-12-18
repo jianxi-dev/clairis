@@ -41,7 +41,6 @@ describe("菜单面（menus）", () => {
     setSurfaces([menusPayload()]);
     const groups = [
       "pane-header",
-      "ai-pane",
       "export-submenu",
       "tab-context",
       "tab-move-submenu",
@@ -54,7 +53,6 @@ describe("菜单面（menus）", () => {
     }
     expect(counts).toEqual({
       "pane-header": 7,
-      "ai-pane": 1,
       "export-submenu": 6,
       "tab-context": 12,
       "tab-move-submenu": 4,
@@ -185,7 +183,6 @@ describe("菜单面（menus）", () => {
     setSurfaces([menusPayload()]);
     const total =
       getMenuItems("pane-header").length +
-      getMenuItems("ai-pane").length +
       getMenuItems("export-submenu").length +
       getMenuItems("tab-context").length +
       getMenuItems("tab-move-submenu").length +

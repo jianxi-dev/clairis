@@ -25,7 +25,7 @@ export const APP_FALLBACK_COMMANDS: Record<string, string> = {
   "global-rail-pin": "toggle-rail-pin",
   "global-grid": "open-grid",
   "global-ai-overlay": "toggle-ai-overlay",
-  "global-ai-bubble": "toggle-ai-form",
+  "global-agent-sidebar": "toggle-agent-sidebar",
   "global-settings": "open-settings",
   "global-preview-toggle": "toggle-preview",
   "global-doc-property-toggle": "toggle-property-bar",

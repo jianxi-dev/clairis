@@ -39,7 +39,7 @@ test("状态栏左侧读出当前页签的行数 / 字数 / 进度 / 宽度", as
   await expect(bar.getByTestId("status-width")).toHaveText("1080px");
 });
 
-test("状态栏右侧六入口顺序为 主页 / 自动布局 / 网格 / AI / 主题 / 沉浸", async ({
+test("状态栏右侧五入口顺序为 主页 / 自动布局 / 网格 / 主题 / 沉浸", async ({
   page,
 }) => {
   await boot(page);
@@ -48,7 +48,6 @@ test("状态栏右侧六入口顺序为 主页 / 自动布局 / 网格 / AI / �
       "home-entry",
       "auto-layout-entry",
       "grid-entry",
-      "ai-entry",
       "theme-entry",
       "immersive-entry",
     ];
@@ -58,7 +57,6 @@ test("状态栏右侧六入口顺序为 主页 / 自动布局 / 网格 / AI / �
     "home-entry",
     "auto-layout-entry",
     "grid-entry",
-    "ai-entry",
     "theme-entry",
     "immersive-entry",
   ]);

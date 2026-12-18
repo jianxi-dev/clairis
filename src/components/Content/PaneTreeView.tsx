@@ -55,7 +55,6 @@ import ContentArea from "./ContentArea";
 import BrowserView from "./BrowserView";
 import MediaPlayerHost from "./MediaPlayerHost";
 import PaneDivider from "./PaneDivider";
-import AiDockedPane from "../ai/AiDockedPane";
 
 type PaneDragStarter = (leafId: string, e: ReactPointerEvent) => void;
 const PaneDragContext = createContext<PaneDragStarter>(() => {});
@@ -199,7 +198,6 @@ function PaneNode({
   if (isLeaf(node)) {
     const hidden = fullscreenId !== null && fullscreenId !== node.id;
     const fullscreen = fullscreenId !== null && fullscreenId === node.id;
-    const isAi = node.kind === "ai";
     const leafStyle: CSSProperties = {
       ...style,
       // 内联兜底：父级传下来的 minWidth:0 会盖过 CSS 类的 240px，这里显式再压一次
@@ -214,7 +212,7 @@ function PaneNode({
         style={leafStyle}
         className="pane-leaf flex flex-col min-w-0 min-h-0 overflow-hidden"
         data-pane-id={node.id}
-        data-pane-kind={isAi ? "ai" : "tabs"}
+        data-pane-kind="tabs"
         data-focused={focusedPaneId === node.id ? "true" : "false"}
         data-fullscreen={fullscreen ? "true" : "false"}
         data-immersive-peek={
@@ -234,22 +232,18 @@ function PaneNode({
             }, 400);
           }}
         >
-          {isAi ? (
-            <AiPaneHeader leafId={node.id} />
-          ) : (
-            <PaneHeader
-              leafId={node.id}
-              tabs={node.tabs}
-              activeTabId={node.activeTabId}
-              editorMode={node.editorMode}
-              showFullscreen={true}
-              showClosePane={!rootIsLeaf}
-              paneFocused={focusedPaneId === node.id}
-              topLeft={node.id === topLeftId}
-              topRight={node.id === topRightId}
-              containerRef={containerRef}
-            />
-          )}
+          <PaneHeader
+            leafId={node.id}
+            tabs={node.tabs}
+            activeTabId={node.activeTabId}
+            editorMode={node.editorMode}
+            showFullscreen={true}
+            showClosePane={!rootIsLeaf}
+            paneFocused={focusedPaneId === node.id}
+            topLeft={node.id === topLeftId}
+            topRight={node.id === topRightId}
+            containerRef={containerRef}
+          />
         </div>
         <div className="relative flex-1 overflow-hidden">
           {readingMode && (
@@ -269,18 +263,14 @@ function PaneNode({
               }
             />
           )}
-          {isAi ? (
-            <AiDockedPane />
-          ) : (
-            <ErrorBoundary panelId={node.id}>
-              <PaneBody
-                leafId={node.id}
-                activeTabId={node.activeTabId}
-                editorMode={node.editorMode}
-                paneVisible={!hidden}
-              />
-            </ErrorBoundary>
-          )}
+          <ErrorBoundary panelId={node.id}>
+            <PaneBody
+              leafId={node.id}
+              activeTabId={node.activeTabId}
+              editorMode={node.editorMode}
+              paneVisible={!hidden}
+            />
+          </ErrorBoundary>
         </div>
       </div>
     );
@@ -340,22 +330,20 @@ function PaneNode({
  * 所有场景可见，不压红绿灯 / 页签。左边栏图标在 PaneHeader 的窗口控件避让区内。
  */
 function PaneToggleRight() {
-  const aiForm = useAiEntryStore((s) => s.form);
-  const aiBubbleOpen = useAiEntryStore((s) => s.bubbleOpen);
-  const aiActive = aiForm === "docked" || aiBubbleOpen;
+  const agentSidebarOpen = useAiEntryStore((s) => s.agentSidebarOpen);
 
   return (
     <button
       type="button"
       data-testid="pane-toggle-right"
-      aria-pressed={aiActive}
-      aria-label={aiActive ? "关闭右侧 Agent 边栏" : "打开右侧 Agent 边栏"}
+      aria-pressed={agentSidebarOpen}
+      aria-label={agentSidebarOpen ? "关闭右侧 Agent 边栏" : "打开右侧 Agent 边栏"}
       title={
-        aiActive ? "关闭右侧 Agent 边栏（⌘⇧A）" : "打开右侧 Agent 边栏（⌘⇧A）"
+        agentSidebarOpen ? "关闭右侧 Agent 边栏（⌘⇧A）" : "打开右侧 Agent 边栏（⌘⇧A）"
       }
-      onClick={() => useAiEntryStore.getState().toggleForm()}
+      onClick={() => useAiEntryStore.getState().toggleAgentSidebar()}
       className="pane-toggle pane-toggle-right p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] data-[active=true]:text-[var(--app-accent)] data-[active=true]:hover:text-[var(--app-accent)]"
-      data-active={aiActive ? "true" : "false"}
+      data-active={agentSidebarOpen ? "true" : "false"}
     >
       <Icon name="panelRight" size={18} />
     </button>
@@ -1012,102 +1000,6 @@ function PaneHeader({
           {notice}
         </div>
       )}
-    </div>
-  );
-}
-
-/** 停靠态 AI 格的头部（layout-portal 9.1）：标题 + ⋯ 菜单 + 关闭。 */
-function AiPaneHeader({ leafId }: { leafId: string }) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [menuOpen]);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
-    };
-    window.addEventListener("mousedown", onDown, true);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("mousedown", onDown, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [menuOpen]);
-
-  const run = (action: PaneMenuAction) => {
-    setMenuOpen(false);
-    if (action === "undockAi" || action === "closePane") {
-      useStore.getState().closePane(leafId);
-    }
-  };
-
-  return (
-    <div
-      data-testid="ai-pane-header"
-      className="app-chrome flex items-center shrink-0 border-b border-[var(--app-border)] px-2 py-1"
-    >
-      <Icon name="sparkle" size={18} color="var(--app-accent)" />
-      <span className="ml-1.5 text-xs font-medium text-[var(--app-text)]">
-        AI
-      </span>
-      <div className="ml-auto flex items-center gap-0.5">
-        <div className="relative" ref={menuRef}>
-          <button
-            type="button"
-            data-testid="ai-pane-menu-button"
-            title="更多操作"
-            aria-label="更多操作"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((v) => !v)}
-            className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
-          >
-            <Icon name="more" size={18} />
-          </button>
-          {menuOpen && (
-            <div
-              data-testid="ai-pane-menu"
-              role="menu"
-              className="absolute right-0 top-full z-50 mt-1 min-w-[150px] rounded border border-[var(--app-border)] bg-[var(--app-surface)] py-1 text-xs shadow-lg"
-            >
-              {getMenuItems("ai-pane").map((item: MenuItem) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="menuitem"
-                  data-ai-menu-item={item.action}
-                  onClick={() => run(item.action as PaneMenuAction)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--app-sunken)]"
-                >
-                  <Icon name={item.icon} size={18} />
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        <button
-          type="button"
-          data-testid="ai-pane-close"
-          title="关闭"
-          aria-label="关闭 AI 窗格"
-          onClick={() => useStore.getState().closePane(leafId)}
-          className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
-        >
-          <Icon name="close" size={18} />
-        </button>
-      </div>
     </div>
   );
 }
