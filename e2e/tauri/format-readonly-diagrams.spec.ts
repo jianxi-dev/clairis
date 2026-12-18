@@ -78,7 +78,7 @@ test("打开 .excalidraw 路由到只读 SVG 画布（矩形 / 椭圆 / 文本 /
   await expect(cm.locator(".cm-content")).toHaveText("");
 });
 
-test("打开 .drawio 路由到只读 SVG 图（节点 / 连线 / 文本可见，不进 CM6）", async ({
+test("打开 .drawio 路由到官方 viewer 沙箱（iframe 渲染，不进 CM6）", async ({
   page,
 }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -89,12 +89,15 @@ test("打开 .drawio 路由到只读 SVG 图（节点 / 连线 / 文本可见，
 
   const viewer = page.getByTestId("drawio-viewer");
   await expect(viewer).toHaveCount(1);
-  await expect(page.getByTestId("drawio-svg")).toHaveCount(1);
-  await expect(page.getByTestId("drawio-node")).toHaveCount(2);
-  await expect(page.getByTestId("drawio-edge")).toHaveCount(1);
-  await expect(viewer).toContainText("起点");
-  await expect(viewer).toContainText("终点");
-  await expect(viewer).toContainText("连线");
+  // 官方 viewer 沙箱：sandbox iframe（非自研 SVG）。
+  const frame = page.getByTestId("drawio-frame");
+  await expect(frame).toHaveCount(1);
+  const sandbox = await frame.getAttribute("sandbox");
+  expect(sandbox).toBe("allow-scripts");
+  // 自研 SVG 渲染路径存活数 = 0（A-9.3）。
+  await expect(page.getByTestId("drawio-svg")).toHaveCount(0);
+  // 页清单可见（mock 默认两页）。
+  await expect(page.getByTestId("drawio-page-tab")).toHaveCount(2);
 
   await expect(page.locator("textarea")).toHaveCount(0);
   await expect(page.getByTestId("pane-mode")).toHaveCount(0);

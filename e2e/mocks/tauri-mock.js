@@ -448,6 +448,10 @@ window.FIDELITY_DOCX_STRUCTURE = [
   }
 ];
 
+// drawio 保真夹具（format-fidelity-a 票 4.2 / #2796）：真实 sample-fidelity.drawio
+// 字节（base64），供 read_file_base64 返回。
+window.FIDELITY_DRAWIO_BASE64 = "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPG14ZmlsZSBob3N0PSJhcHAuZGlhZ3JhbXMubmV0IiB0eXBlPSJkZXZpY2UiPgogIDxkaWFncmFtIGlkPSJwYWdlMSIgbmFtZT0iUGFnZS0xIj4mbHQ7bXhHcmFwaE1vZGVsIGR4PSIxMjAwIiBkeT0iODAwIiBncmlkPSIxIiBncmlkU2l6ZT0iMTAiIGd1aWRlcz0iMSIgdG9vbHRpcHM9IjEiIGNvbm5lY3Q9IjEiIGFycm93cz0iMSIgZm9sZD0iMSIgcGFnZT0iMSIgcGFnZVNjYWxlPSIxIiBwYWdlV2lkdGg9Ijg1MCIgcGFnZUhlaWdodD0iMTEwMCIgbWF0aD0iMCIgc2hhZG93PSIwIiZndDsmbHQ7cm9vdCZndDsKJmx0O214Q2VsbCBpZD0iMCIvJmd0OwombHQ7bXhDZWxsIGlkPSIxIiBwYXJlbnQ9IjAiLyZndDsKJmx0O214Q2VsbCBpZD0iMiIgdmFsdWU9IlN0YXJ0IiBzdHlsZT0icm91bmRlZD0xO3doaXRlU3BhY2U9d3JhcDtodG1sPTE7ZmlsbENvbG9yPSNkNWU4ZDQ7c3Ryb2tlQ29sb3I9IzgyYjM2NjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSIxMDAiIHk9IjEwMCIgd2lkdGg9IjEyMCIgaGVpZ2h0PSI2MCIgYXM9Imdlb21ldHJ5Ii8mZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjMiIHZhbHVlPSJEYXRhYmFzZSIgc3R5bGU9InNoYXBlPWN5bGluZGVyMzt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2JvdW5kZWRMYmw9MTtiYWNrZ3JvdW5kT3V0bGluZT0xO3NpemU9MTU7ZmlsbENvbG9yPSNkYWU4ZmM7c3Ryb2tlQ29sb3I9IzZjOGViZjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSI0MDAiIHk9IjkwIiB3aWR0aD0iODAiIGhlaWdodD0iODAiIGFzPSJnZW9tZXRyeSIvJmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7bXhDZWxsIGlkPSI0IiB2YWx1ZT0iRG9jdW1lbnQiIHN0eWxlPSJzaGFwZT1kb2N1bWVudDt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2JvdW5kZWRMYmw9MTtmaWxsQ29sb3I9I2ZmZjJjYztzdHJva2VDb2xvcj0jZDZiNjU2OyIgdmVydGV4PSIxIiBwYXJlbnQ9IjEiJmd0OyZsdDtteEdlb21ldHJ5IHg9IjQwMCIgeT0iMjYwIiB3aWR0aD0iODAiIGhlaWdodD0iNjAiIGFzPSJnZW9tZXRyeSIvJmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7bXhDZWxsIGlkPSI1IiB2YWx1ZT0iQ29udGFpbmVyIiBzdHlsZT0ic3dpbWxhbmU7d2hpdGVTcGFjZT13cmFwO2h0bWw9MTtzdGFydFNpemU9MzA7ZmlsbENvbG9yPSNmNWY1ZjU7c3Ryb2tlQ29sb3I9IzY2NjY2NjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSI4MCIgeT0iMjQwIiB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE2MCIgYXM9Imdlb21ldHJ5Ii8mZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjYiIHZhbHVlPSJDaGlsZCIgc3R5bGU9InJvdW5kZWQ9MTt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2ZpbGxDb2xvcj0jZTFkNWU3O3N0cm9rZUNvbG9yPSM5NjczYTY7IiB2ZXJ0ZXg9IjEiIHBhcmVudD0iNSImZ3Q7Jmx0O214R2VvbWV0cnkgeD0iNDAiIHk9IjYwIiB3aWR0aD0iMTAwIiBoZWlnaHQ9IjUwIiBhcz0iZ2VvbWV0cnkiLyZndDsmbHQ7L214Q2VsbCZndDsKJmx0O214Q2VsbCBpZD0iNyIgdmFsdWU9IkNoaWxkMiIgc3R5bGU9InJvdW5kZWQ9MTt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2ZpbGxDb2xvcj0jZTFkNWU3O3N0cm9rZUNvbG9yPSM5NjczYTY7IiB2ZXJ0ZXg9IjEiIHBhcmVudD0iNSImZ3Q7Jmx0O214R2VvbWV0cnkgeD0iMTYwIiB5PSI2MCIgd2lkdGg9IjYwIiBoZWlnaHQ9IjUwIiBhcz0iZ2VvbWV0cnkiLyZndDsmbHQ7L214Q2VsbCZndDsKJmx0O214Q2VsbCBpZD0iOCIgc3R5bGU9ImVkZ2VTdHlsZT1vcnRob2dvbmFsRWRnZVN0eWxlO3JvdW5kZWQ9MDtvcnRob2dvbmFsTG9vcD0xO2pldHR5U2l6ZT1hdXRvO2h0bWw9MTsiIGVkZ2U9IjEiIHBhcmVudD0iMSIgc291cmNlPSIyIiB0YXJnZXQ9IjMiJmd0OyZsdDtteEdlb21ldHJ5IHJlbGF0aXZlPSIxIiBhcz0iZ2VvbWV0cnkiJmd0OyZsdDtBcnJheSBhcz0icG9pbnRzIiZndDsmbHQ7bXhQb2ludCB4PSIzMDAiIHk9IjEzMCIvJmd0OyZsdDtteFBvaW50IHg9IjMwMCIgeT0iMTMwIi8mZ3Q7Jmx0Oy9BcnJheSZndDsmbHQ7L214R2VvbWV0cnkmZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjkiIHN0eWxlPSJlZGdlU3R5bGU9b3J0aG9nb25hbEVkZ2VTdHlsZTtyb3VuZGVkPTA7b3J0aG9nb25hbExvb3A9MTtqZXR0eVNpemU9YXV0bztodG1sPTE7IiBlZGdlPSIxIiBwYXJlbnQ9IjEiIHNvdXJjZT0iMiIgdGFyZ2V0PSI0IiZndDsmbHQ7bXhHZW9tZXRyeSByZWxhdGl2ZT0iMSIgYXM9Imdlb21ldHJ5IiZndDsmbHQ7QXJyYXkgYXM9InBvaW50cyImZ3Q7Jmx0O214UG9pbnQgeD0iMjYwIiB5PSIxMzAiLyZndDsmbHQ7bXhQb2ludCB4PSIyNjAiIHk9IjI5MCIvJmd0OyZsdDsvQXJyYXkmZ3Q7Jmx0Oy9teEdlb21ldHJ5Jmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7L3Jvb3QmZ3Q7Jmx0Oy9teEdyYXBoTW9kZWwmZ3Q7PC9kaWFncmFtPgogIDxkaWFncmFtIGlkPSJwYWdlMiIgbmFtZT0iQ29tcHJlc3NlZC1QYWdlIiBjb21wcmVzc2VkPSJUcnVlIj4xWlpOYzlvd0VJWi9qZSt5QllRY2dkTDBrRTQ3dzZGbklTMjJHdG5ya2RjQjk5ZFh4dklYaHBaT2srbjBoUFJxVjFvOXJ5UVQ4RTE2ZXJJaVR6NmpBaE5FVEowQy9pR0lvakJpelAzVVN0VW95MWFJclZZK3FCZDIrZ2Q0c1EwcnRZSmlGRWlJaG5RK0ZpVm1HVWdhYWNKYVBJN0REbWpHcStZaWhvbXdrOEpNMVc5YVVlSjNNV2U5L2dsMG5MUXJoKzMrVXRFR2U2RkloTUxqUU9MYmdHOHNJdFV0dGdwcWloc3dOYjhXVFpQNjhYWkFWNTZGak83TjhRVzlDbFA2WGE1TW5naGZKbFh0M2wyYXcrdzY2Mk9pQ1hhNWtQWEkwVG50dElSUzQzcWhheDYwTVJzMGFNOTUvTENVSUtYVEM3TDRBb09SL1hJK2MrajQybGNBbHVCMGN5ZGhSOGtkTDhBVXlGWXVwRDliVFVwMTBULzJQblZhTXZCbzZUWGhqMGJjVGQxeTR4dlg4Tnh1WXd3bkdOZEFVNHJPOTd4dXlzcm9USUhsditlNXg5SkZxdWQ5SndqNUV0dGEvVktTbXdhOFhqVDNKWnhQVGRpSFNoM1lOUk5DOXNBZjRXMU1tTjFod3ZJZFBZZ21IanlKTkwxdGdrSlpwdWU5L2JFSGw0ZjhBSXZyaDF3OVBPNFpleCsrbk4zSGQvRkdmUG4wVVZEdWZmUmR0SlJnakprdzIxNWQyNGFjRzY4aDlESFBpTGxuK1IySUt2L1lpNUp3akw1WnMxN28xOVJjWFZoYWVmSEZJR0Zqb09FZG5kSzFZQVRwMS9IODExaWRVMWZXaW1vUWtLUE9xQmpNL0xVV2V0UDQ1YVZZc0F2dXpZeTlDMTFwZHhzeis0K01DYThZRS8wTFkyYUxzVEhSN0crTmNVcjdCVzh6K3Y5QmZQc1Q8L2RpYWdyYW0+CjwvbXhmaWxlPgo=";
+
 // ── AI entry (C4) mock state ─────────────────────────────────
 // config 持久化到 localStorage：模拟真实「配置文件在重启后仍在」，
 // 否则 reload 后 load_config 又回到默认响应，无法测持久化。
@@ -1502,6 +1506,23 @@ function mockInvoke(cmd, args) {
     if (/\.docx$/i.test(args.path)) {
       return window.FIDELITY_DOCX_BASE64;
     }
+    // drawio 保真夹具：真实 sample-fidelity.drawio 字节（format-fidelity-a 票 4.2）。
+    // 损坏路径（__biaoyue_drawio_fail__）拒绝为可读错误。
+    var failDrawioB64 = window.__biaoyue_drawio_fail__;
+    if (Array.isArray(failDrawioB64) && failDrawioB64.indexOf(args.path) >= 0) {
+      return Promise.reject("不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）");
+    }
+    // __biaoyue_drawio_raw__ 可按路径注入自定义 drawio 原文（base64），
+    // 供 e2e 验证自定义 stencil 告警等场景。
+    var rawDrawioOverride = window.__biaoyue_drawio_raw__;
+    if (rawDrawioOverride && typeof rawDrawioOverride === "object") {
+      if (typeof rawDrawioOverride[args.path] === "string") {
+        return rawDrawioOverride[args.path];
+      }
+    }
+    if (/\.drawio$/i.test(args.path)) {
+      return window.FIDELITY_DRAWIO_BASE64;
+    }
     return "AAECAwQ=";
   }
   if (cmd === "read_docx_structure_document" && args && args.path) {
@@ -1764,6 +1785,59 @@ function mockInvoke(cmd, args) {
         { id: "n2", label: "终点", x: 320, y: 100, width: 120, height: 40 },
       ],
       edges: [{ id: "e1", source: "n1", target: "n2", label: "连线" }],
+    };
+  }
+  if (cmd === "read_drawio_pages" && args && args.path) {
+    // drawio 多页解码 mock（format-fidelity-a 票 4.2 / #2796）：返回页清单
+    // （页名 / 页 id / 受控图节点 / decodeFailed）+ 聚合告警，形状与 Rust
+    // DrawioPages camelCase 对齐。损坏路径（__biaoyue_drawio_fail__）拒绝为
+    // 可读错误；__biaoyue_drawio_pages__ 可注入自定义页清单。
+    var failDrawioPages = window.__biaoyue_drawio_fail__;
+    if (Array.isArray(failDrawioPages) && failDrawioPages.indexOf(args.path) >= 0) {
+      return Promise.reject("不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）");
+    }
+    var overridePages = window.__biaoyue_drawio_pages__;
+    if (overridePages && typeof overridePages === "object") {
+      return cloneJson(overridePages);
+    }
+    // 默认：两页（Page-1 未压缩 + Compressed-Page 压缩），与真实夹具
+    // sample-fidelity.drawio 的 Rust 解码结果逐字段一致（页名 / 页 id /
+    // 受控节点坐标 / 边 / decodeFailed）。
+    return {
+      pages: [
+        {
+          pageId: "page1",
+          name: "Page-1",
+          nodes: [
+            { id: "2", label: "Start", x: 100, y: 100, width: 120, height: 60 },
+            { id: "3", label: "Database", x: 400, y: 90, width: 80, height: 80 },
+            { id: "4", label: "Document", x: 400, y: 260, width: 80, height: 60 },
+            { id: "5", label: "Container", x: 80, y: 240, width: 240, height: 160 },
+            { id: "6", label: "Child", x: 40, y: 60, width: 100, height: 50 },
+            { id: "7", label: "Child2", x: 160, y: 60, width: 60, height: 50 },
+          ],
+          edges: [
+            { id: "8", source: "2", target: "3", label: "" },
+            { id: "9", source: "2", target: "4", label: "" },
+          ],
+          decodeFailed: false,
+        },
+        {
+          pageId: "page2",
+          name: "Compressed-Page",
+          nodes: [
+            { id: "10", label: "Alpha", x: 120, y: 120, width: 120, height: 80 },
+            { id: "11", label: "Beta", x: 420, y: 120, width: 80, height: 80 },
+            { id: "12", label: "Gamma", x: 420, y: 300, width: 80, height: 60 },
+          ],
+          edges: [
+            { id: "13", source: "10", target: "11", label: "" },
+            { id: "14", source: "11", target: "12", label: "" },
+          ],
+          decodeFailed: false,
+        },
+      ],
+      warnings: [],
     };
   }
   if (cmd === "document_open_handle" && args && args.path) {

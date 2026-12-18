@@ -465,10 +465,9 @@
   padding-inline-start: 1.2em;
 }
 
-/* ── 3e. excalidraw / drawio（SVG 画布）─────────────────
+/* ── 3e. excalidraw（SVG 画布）──────────────────────────
  * 只渲染解析后的几何，无远程资源。SVG 自适应容器宽度，超宽时横向滚动。 */
-.excalidraw-svg,
-.drawio-svg {
+.excalidraw-svg {
   display: block;
   /* 宽度自适应容器（viewBox 等比缩放）；高度给一档上限，长图不顶穿视口 */
   width: 100%;
@@ -477,4 +476,105 @@
   max-height: 70vh;
   margin-inline: auto;
   color: var(--viewer-ink);
+}
+
+/* ── 3f. drawio 官方 viewer 沙箱（format-fidelity-a 票 4.2）───────
+ * 官方 viewer.min.js 在 sandbox iframe 内离线渲染（替换自研 SVG）。
+ * 页签 / 缩放工具条 / 告警条在宿主侧；iframe 只承载画布。
+ * 视觉数值只用 rem / em / var()，不写裸 px。 */
+
+.drawio-page-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-bottom: 0.75em;
+}
+
+.drawio-page-tab {
+  padding: 0.35em 0.9em;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-paper);
+  color: var(--viewer-ink-2);
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+
+.drawio-page-tab:hover {
+  background: var(--viewer-sunken);
+}
+
+.drawio-page-tab[data-active="true"] {
+  background: var(--viewer-sunken);
+  color: var(--viewer-ink-strong);
+  border-color: var(--viewer-line-2);
+  font-weight: 600;
+}
+
+.drawio-page-tab[data-decode-failed="true"] {
+  color: var(--app-danger);
+  border-color: var(--app-danger);
+}
+
+.drawio-warning-bar {
+  padding: 0.5em 0.75em;
+  margin-bottom: 0.75em;
+  border: 0.0625rem solid var(--app-danger);
+  border-radius: var(--viewer-radius);
+  background: var(--app-accent-soft);
+  color: var(--app-danger);
+  font-size: 0.9em;
+}
+
+.drawio-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-bottom: 0.75em;
+}
+
+.drawio-tool {
+  padding: 0.3em 0.8em;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-paper);
+  color: var(--viewer-ink-2);
+  font: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+
+.drawio-tool:hover {
+  background: var(--viewer-sunken);
+  color: var(--viewer-ink-strong);
+}
+
+.drawio-frame {
+  display: block;
+  width: 100%;
+  /* 画布高度：给一档上限，长图不顶穿视口 */
+  height: 70vh;
+  min-height: 20rem;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius-lg);
+  background: var(--viewer-paper);
+}
+
+/* 渲染错误态隐藏画布（保持 iframe 存活，切页后可直接复用） */
+.drawio-frame[hidden] {
+  display: none;
+}
+
+.drawio-decode-failed {
+  padding: 1.5rem;
+  border: 0.0625rem solid var(--app-danger);
+  border-radius: var(--viewer-radius-lg);
+  color: var(--app-danger);
+  text-align: center;
+}
+
+.drawio-state {
+  padding: 1.5rem;
+  text-align: center;
 }
