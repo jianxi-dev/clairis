@@ -191,11 +191,14 @@ function withTabContent(
   content: string,
   writer: string,
   dirty: boolean,
+  force = false,
 ): Tab {
-  if (tab.content === content) {
+  if (!force && tab.content === content) {
     // 内容没变仍要落 dirty 标志：refreshTabContent（磁盘内容 == 内存内容）
     // 与重开同内容文件都必须把页签带回干净态；但内容真没变时不推修订号、
     // 不记写入者（否则订阅者白跑）。
+    // 例外：「重新加载」走 force 通道——即使内容一致也要推修订号，让编辑器
+    // 同步 effect 重灌视图，保证刷新动作总有可见效果（#2829）。
     return tab.dirty === dirty ? tab : { ...tab, dirty };
   }
   return {
@@ -422,7 +425,10 @@ interface AppStore {
    * 覆盖域名初始标题（重启恢复回填，BR-10）。 */
   newBrowserTab: (url?: string, title?: string) => string;
   /** 回灌 browser://state 事件，更新浏览器页签运行态。 */
-  updateBrowserState: (tabId: string, patch: Partial<import("../types").TabBrowserState>) => void;
+  updateBrowserState: (
+    tabId: string,
+    patch: Partial<import("../types").TabBrowserState>,
+  ) => void;
   switchTab: (id: string) => void;
   closeTab: (id: string) => void;
   /**
@@ -438,11 +444,13 @@ interface AppStore {
    * 的信号：自动保存与状态栏都读它。已是脏页签时返回原对象，避免无谓重渲染。
    */
   markTabDirty: (tabId: string) => void;
-  /** 用磁盘内容覆盖页签内容（刷新）：内容以磁盘为准，页签回到干净态。 */
+  /** 用磁盘内容覆盖页签内容（刷新）：内容以磁盘为准，页签回到干净态。
+   *  force=true 时即使内容与内存一致也推修订号（编辑器同步 effect 重灌视图）。 */
   refreshTabContent: (
     tabId: string,
     content: string,
     writer?: string,
+    opts?: { force?: boolean },
   ) => number;
   renameTab: (tabId: string, title: string) => void;
   /** 只改页签标题，不回写文档（面板改标题的正向同步）。 */
@@ -880,11 +888,17 @@ export const useStore = create<AppStore>((set, get) => ({
     return next.contentRevision ?? 0;
   },
 
-  refreshTabContent: (tabId, content, writer = "external") => {
+  refreshTabContent: (tabId, content, writer = "external", opts) => {
     const { tabs } = get();
     const tab = tabs[tabId];
     if (!tab) return 0;
-    const next = withTabContent(tab, content, writer, false);
+    const next = withTabContent(
+      tab,
+      content,
+      writer,
+      false,
+      opts?.force === true,
+    );
     set({ tabs: { ...tabs, [tabId]: next } });
     return next.contentRevision ?? 0;
   },
@@ -1192,13 +1206,16 @@ export const useStore = create<AppStore>((set, get) => ({
       // path 跟随当前 URL（BR-10 会话恢复）：paneLayout 序列化按 path 存，
       // 不跟随则重启只能还原初始 URL 而非最后访问页。
       ...(patch.url ? { path: patch.url } : {}),
-      browserState: { ...(tab.browserState ?? {
-        url: tab.path ?? DEFAULT_BROWSER_URL,
-        title: tab.title,
-        loading: false,
-        canGoBack: false,
-        canGoForward: false,
-      }), ...patch },
+      browserState: {
+        ...(tab.browserState ?? {
+          url: tab.path ?? DEFAULT_BROWSER_URL,
+          title: tab.title,
+          loading: false,
+          canGoBack: false,
+          canGoForward: false,
+        }),
+        ...patch,
+      },
     };
     // 标题跟随页面。
     if (patch.title) next.title = patch.title;
