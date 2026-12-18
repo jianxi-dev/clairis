@@ -1,120 +1,56 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
+import { base64ToBytes } from "../../lib/export/base64";
+import {
+  renderDocxToContainer,
+  type DocxStructureUnit,
+} from "../../lib/docxRender";
 
 /**
- * docx 只读查看（format-readonly-docx task3）。
+ * docx 只读查看（format-fidelity-a 票 2.3 / #2794）。
  *
- * 后端 `read_docx_document` 把 `word/document.xml` 解析为受控节点闭集
- * （段落 / 标题 / 表格 / 列表），本组件直接渲染为只读文档视图：
- * - 不进 CM6、不经 Markdown 中间表示、不注入任意 HTML（零执行）；
- * - 无 contenteditable、无编辑 / 保存入口；
- * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css），不依赖
- *   Markdown 预览的 .preview-content 通用排版。
+ * 视觉层用 `docx-preview` 在独立容器渲染（L2 版面忠实）：
+ * - 字节：`read_file_base64` → base64 → Uint8Array；
+ * - 结构锚点：`read_docx_structure_document` → `DocxStructureUnit[]`，
+ *   渲染后按 `<article>` 直子顺序对位打 `data-biaoyue-anchor`（A-3.1）；
+ * - 安全：渲染选项禁 altChunk / 远程字体，图片走 base64 data URL；渲染后
+ *   DOMPurify 净化 + 清远程 img/a 外链（零执行、零外发）；
+ * - 只读：不进 CM6、无 contenteditable、无编辑 / 保存入口；
+ * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css）。
+ *
+ * 容器常驻（不随 loading / error 卸载），否则异步渲染完成时 ref 已不存在，
+ * 渲染结果无处落地；状态用条件类名表达。
  */
-
-/** 文本 run：一段带格式标记的纯文本（与 Rust `DocRun` camelCase 对齐）。 */
-export interface DocRun {
-  text: string;
-  bold: boolean;
-  italic: boolean;
-}
-
-/** 受控文档块闭集（与 Rust `DocBlock` 的 serde 形状对齐：externally-tagged 变体键 + camelCase 字段）。 */
-export type DocBlock =
-  | { paragraph: { align?: string | null; runs: DocRun[] } }
-  | { heading: { level: number; runs: DocRun[] } }
-  | { table: { rows: DocBlock[][][] } }
-  | { list: { ordered: boolean; items: DocBlock[][] } };
 
 interface DocxViewerProps {
   /** docx 绝对路径；为空时显示占位。 */
   filePath: string | null;
 }
 
-/** 把 run 数组渲染为行内节点：粗体 strong、斜体 em，空白保留。 */
-function renderRuns(runs: DocRun[], keyPrefix: string): React.ReactNode[] {
-  return runs.map((run, i) => {
-    const key = `${keyPrefix}-${i}`;
-    let node: React.ReactNode = run.text;
-    if (run.bold) node = <strong>{node}</strong>;
-    if (run.italic) node = <em>{node}</em>;
-    return <span key={key}>{node}</span>;
-  });
-}
-
-function renderBlocks(
-  blocks: DocBlock[],
-  keyPrefix: string,
-): React.ReactNode[] {
-  return blocks.map((block, i) => {
-    const key = `${keyPrefix}-${i}`;
-    if ("heading" in block) {
-      const { level, runs } = block.heading;
-      const Tag = `h${Math.min(6, Math.max(1, level))}` as
-        "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
-      return <Tag key={key}>{renderRuns(runs, key)}</Tag>;
-    }
-    if ("paragraph" in block) {
-      const { align, runs } = block.paragraph;
-      return (
-        <p
-          key={key}
-          style={
-            align
-              ? { textAlign: align as React.CSSProperties["textAlign"] }
-              : undefined
-          }
-        >
-          {renderRuns(runs, key)}
-        </p>
-      );
-    }
-    if ("list" in block) {
-      const { ordered, items } = block.list;
-      const Tag = ordered ? "ol" : "ul";
-      return (
-        <Tag key={key}>
-          {items.map((item, j) => (
-            <li key={`${key}-${j}`}>{renderBlocks(item, `${key}-${j}`)}</li>
-          ))}
-        </Tag>
-      );
-    }
-    if ("table" in block) {
-      const { rows } = block.table;
-      return (
-        <div className="table-wrap" key={key}>
-          <table>
-            <tbody>
-              {rows.map((row, r) => (
-                <tr key={`${key}-${r}`}>
-                  {row.map((cell, c) => (
-                    <td key={`${key}-${r}-${c}`}>
-                      {renderBlocks(cell, `${key}-${r}-${c}`)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
-    }
-    return null;
-  });
-}
-
 export default function DocxViewer({ filePath }: DocxViewerProps) {
-  const [blocks, setBlocks] = useState<DocBlock[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [units, setUnits] = useState<DocxStructureUnit[]>([]);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const styleRef = useRef<HTMLDivElement | null>(null);
+  const pendingBytes = useRef<Uint8Array | null>(null);
+  const renderChain = useRef<Promise<void>>(Promise.resolve());
+  const [renderToken, setRenderToken] = useState(0);
 
+  // 第一阶段：取字节 + 结构（只读命令，无副作用）。容器此时可能尚未挂载
+  // （loading 态不渲染内容容器），故结果先入 state。
   useEffect(() => {
+    // 路径切换 / 卸载：清掉上一次渲染产物，避免旧文档残留或并发写入。
+    pendingBytes.current = null;
+    containerRef.current?.replaceChildren();
+    styleRef.current?.replaceChildren();
+
     if (!filePath) {
-      setBlocks([]);
       setError(null);
+      setReady(false);
       return;
     }
     if (!isTauriEnv()) {
@@ -124,69 +60,85 @@ export default function DocxViewer({ filePath }: DocxViewerProps) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    invoke<DocBlock[]>("read_docx_document", { path: filePath })
-      .then((result) => {
-        if (cancelled) return;
-        setBlocks(result ?? []);
-        setLoading(false);
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return;
-        log.warn("DocxViewer", "读取 docx 失败", e);
-        setError(typeof e === "string" ? e : "无法预览：文档读取失败");
-        setLoading(false);
-      });
+    setReady(false);
+
+    void (async () => {
+      const [base64, structure] = await Promise.all([
+        invoke<string>("read_file_base64", { path: filePath }),
+        invoke<DocxStructureUnit[]>("read_docx_structure_document", {
+          path: filePath,
+        }),
+      ]);
+      if (cancelled) return;
+      setUnits(structure ?? []);
+      pendingBytes.current = base64ToBytes(base64);
+      // 触发第二阶段：容器此时已随 loading 态挂载，ref 必然存在。
+      setRenderToken((t) => t + 1);
+    })().catch((e: unknown) => {
+      if (cancelled) return;
+      log.warn("DocxViewer", "渲染 docx 失败", e);
+      setError(typeof e === "string" ? e : "无法预览：文档渲染失败");
+      setLoading(false);
+    });
+
     return () => {
       cancelled = true;
     };
   }, [filePath]);
 
-  if (!filePath) {
-    return (
-      <div className="preview-shell" data-testid="docx-viewer">
-        <div
-          className="viewer-scope docx-readonly"
-          style={{
-            padding: "24px",
-            textAlign: "center",
-            color: "var(--viewer-ink-3)",
-          }}
-        >
-          无法预览：文件路径缺失
-        </div>
-      </div>
-    );
-  }
+  // 第二阶段：容器挂载后渲染（此时 ref 必然存在）。
+  // 渲染任务串行排在 renderChain 上：路径切换时旧任务先收尾并清理自己的 DOM，
+  // 新任务随后才落盘，避免并发渲染互相覆盖。
+  useEffect(() => {
+    const container = containerRef.current;
+    const styleContainer = styleRef.current;
+    const bytes = pendingBytes.current;
+    if (!container || !styleContainer || !bytes) return;
+    let cancelled = false;
+    pendingBytes.current = null;
+    const task = renderChain.current.then(async () => {
+      if (cancelled) return;
+      try {
+        await renderDocxToContainer(bytes, container, styleContainer, units);
+      } catch (e: unknown) {
+        if (cancelled) return;
+        log.warn("DocxViewer", "渲染 docx 失败", e);
+        setError(typeof e === "string" ? e : "无法预览：文档渲染失败");
+        setLoading(false);
+        return;
+      }
+      if (cancelled) {
+        // 已被新的路径 / 卸载取代：清掉本次迟到的渲染产物。
+        container.replaceChildren();
+        styleContainer.replaceChildren();
+        return;
+      }
+      setLoading(false);
+      setReady(true);
+    });
+    renderChain.current = task;
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, units, renderToken]);
 
-  if (loading) {
-    return (
-      <div className="preview-shell" data-testid="docx-viewer">
-        <div
-          className="viewer-scope docx-readonly"
-          style={{
-            padding: "24px",
-            textAlign: "center",
-            color: "var(--viewer-ink-3)",
-          }}
-        >
-          正在读取 Word 文档…
-        </div>
-      </div>
-    );
-  }
+  const stateText = error
+    ? error
+    : !filePath
+      ? "无法预览：文件路径缺失"
+      : loading || !ready
+        ? "正在读取 Word 文档…"
+        : null;
 
-  if (error) {
+  // 错误 / 占位态不渲染内容容器（既有 e2e 依赖「错误态无 docx-viewer-content」）。
+  // loading 态仍渲染内容容器：否则异步渲染完成时 ref 不存在，结果无处落地。
+  if (error || !filePath) {
     return (
       <div className="preview-shell" data-testid="docx-viewer">
-        <div
-          className="viewer-scope docx-readonly"
-          style={{
-            padding: "24px",
-            textAlign: "center",
-            color: "var(--app-danger)",
-          }}
-        >
-          {error}
+        <div className="viewer-scope docx-readonly">
+          <div className={error ? "docx-state docx-error" : "docx-state"}>
+            {stateText}
+          </div>
         </div>
       </div>
     );
@@ -198,11 +150,12 @@ export default function DocxViewer({ filePath }: DocxViewerProps) {
         className="viewer-scope docx-readonly"
         data-testid="docx-viewer-content"
       >
-        {blocks.length === 0 ? (
-          <p style={{ color: "var(--viewer-ink-3)" }}>（空文档）</p>
-        ) : (
-          renderBlocks(blocks, "docx")
-        )}
+        {loading || !ready ? (
+          <div className="docx-state">正在读取 Word 文档…</div>
+        ) : null}
+        {/* docx-preview 把 <section class="docx"> 写进 bodyContainer、<style> 写进 styleContainer。 */}
+        <div ref={containerRef} className="docx-body" />
+        <div ref={styleRef} className="docx-styles" aria-hidden="true" />
       </div>
     </div>
   );

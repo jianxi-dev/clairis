@@ -99,30 +99,34 @@ test("docx 渲染：标题字号 > 正文字号，表格两格并排（计算样
   const content = page.getByTestId("docx-viewer-content");
   await expect(content).toHaveCount(1);
 
-  // 计算样式：h1 字号 > p 字号（标题层级生效，非「元素存在」）。
-  const h1 = await computed(page, '[data-testid="docx-viewer-content"] h1');
-  const p = await computed(page, '[data-testid="docx-viewer-content"] p');
-  expect(h1).not.toBeNull();
-  expect(p).not.toBeNull();
-  expect(parseFloat(h1!.fontSize)).toBeGreaterThan(parseFloat(p!.fontSize));
-  // 粗体 run 计算为 strong（font-weight >= 600）。
-  const strong = await computed(
+  // 计算样式：docx-preview 标题 run（span）字号 > 正文段落字号。
+  const headingRun = await computed(
     page,
-    '[data-testid="docx-viewer-content"] p strong',
+    '[data-testid="docx-viewer-content"] p.docx_heading1 span',
   );
-  expect(parseInt(strong!.fontWeight, 10)).toBeGreaterThanOrEqual(600);
+  const p = await computed(page, '[data-testid="docx-viewer-content"] p');
+  expect(headingRun).not.toBeNull();
+  expect(p).not.toBeNull();
+  expect(parseFloat(headingRun!.fontSize)).toBeGreaterThan(
+    parseFloat(p!.fontSize),
+  );
+  // 标题 run 计算为粗体（font-weight >= 600）。
+  expect(parseInt(headingRun!.fontWeight, 10)).toBeGreaterThanOrEqual(600);
 
-  // 几何：表格两格同一行（y 一致）、x 递增（并排，非竖排）。
+  // 几何：同一行的单元格 y 一致、x 递增（并排，非竖排）。夹具首行是 colspan=3
+  // 的合并表头（只有一个单元格），故取第二行的三个单元格。
   const cells = await page.evaluate(() => {
-    const tds = Array.from(
-      document.querySelectorAll('[data-testid="docx-viewer-content"] td'),
+    const rows = Array.from(
+      document.querySelectorAll('[data-testid="docx-viewer-content"] tr'),
     ) as HTMLElement[];
-    return tds.map((td) => {
+    const row =
+      rows.find((tr) => tr.querySelectorAll("td").length >= 2) ?? rows[0];
+    return Array.from(row.querySelectorAll("td")).map((td) => {
       const r = td.getBoundingClientRect();
       return { x: Math.round(r.x), y: Math.round(r.y) };
     });
   });
-  expect(cells).toHaveLength(2);
+  expect(cells.length).toBeGreaterThanOrEqual(2);
   expect(cells[0].y).toBe(cells[1].y);
   expect(cells[1].x).toBeGreaterThan(cells[0].x);
 
