@@ -1987,15 +1987,19 @@ describe("DocPropertyBar 内联字段选择区（#2188）", () => {
       );
   });
 
-  it("点「添加字段」在卡片内渲染 12 项平铺选择区（无单选），无锚定浮层", () => {
+  it("点「添加字段」在卡片内渲染 13 项平铺选择区（含单选且排在开关前），无锚定浮层", () => {
     const { container } = mountPicker();
     const picker = openPicker(container);
     expect(picker).not.toBeNull();
     expect(picker.classList.contains("dpb-picker")).toBe(true);
     expect(picker.closest(".dpb-menu")).toBeNull();
-    const items = picker.querySelectorAll('[data-testid="dpb-palette-item"]');
-    expect(items).toHaveLength(12);
-    expect(picker.querySelector('[data-type="select"]')).toBeNull();
+    const items = Array.from(
+      picker.querySelectorAll('[data-testid="dpb-palette-item"]'),
+    );
+    expect(items).toHaveLength(13);
+    const order = items.map((el) => el.getAttribute("data-type"));
+    expect(order.indexOf("select")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("select")).toBeLessThan(order.indexOf("boolean"));
     const groups = Array.from(
       picker.querySelectorAll(".dpb-picker-group-name"),
     ).map((el) => el.textContent);

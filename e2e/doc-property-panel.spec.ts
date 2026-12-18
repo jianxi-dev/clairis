@@ -372,7 +372,9 @@ test("#2191 B 值列整列可点 / 预览不进入录入", async ({ page }) => {
   // 胶囊值区本体仍进入录入
   const bEdit = bRow.locator('[data-testid="dpb-chip-value"]');
   const editBox = (await bEdit.boundingBox())!;
-  await bEdit.click({ position: { x: editBox.width - 3, y: editBox.height / 2 } });
+  await bEdit.click({
+    position: { x: editBox.width - 3, y: editBox.height / 2 },
+  });
   await expect(bRow.locator('[data-testid="dpb-tag-input"]')).toHaveCount(1);
   await page.keyboard.press("Escape");
 
@@ -681,9 +683,7 @@ test("O1 长字段名：B 标签列自适应完整显示、无竖线，A 胶囊�
   }
   expect(geo.tracks[3]).toBeGreaterThan(0);
 
-  const valueBox = await row
-    .locator('[data-testid="dpb-value"]')
-    .boundingBox();
+  const valueBox = await row.locator('[data-testid="dpb-value"]').boundingBox();
   expect(valueBox!.width).toBeGreaterThan(0);
 });
 
@@ -1303,24 +1303,24 @@ test("#1129 缺失日期键用文件元信息回退，部分缺失只补缺失�
   await expect(aDates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
     2,
   );
-  await expect(panel(page, "B").locator('[data-testid="dpb-count"]')).toHaveCount(
-    0,
-  );
+  await expect(
+    panel(page, "B").locator('[data-testid="dpb-count"]'),
+  ).toHaveCount(0);
   await setVariant(page, "B");
   const bDates = panel(page, "B").locator('[data-testid="dpb-managed-dates"]');
   await expect(bDates).toHaveCount(1);
   await expect(bDates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
     2,
   );
-  await expect(panel(page, "B").locator('[data-testid="dpb-count"]')).toHaveCount(
-    0,
-  );
+  await expect(
+    panel(page, "B").locator('[data-testid="dpb-count"]'),
+  ).toHaveCount(0);
 
   await openDoc(page, PARTIAL_DATE_DOC, "/Users/test/partial-date.md");
   const pDates = panel(page, "B").locator('[data-testid="dpb-managed-dates"]');
-  await expect(
-    pDates.locator('[data-testid="dpb-managed-date"]'),
-  ).toHaveCount(2);
+  await expect(pDates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
+    2,
+  );
   await expect(
     pDates.locator('[data-testid="dpb-managed-date"][data-key="created"]'),
   ).toHaveText("2026-11-14C");
@@ -1334,9 +1334,8 @@ test("#2193 托管日期回退与首次保存写回", async ({ page }) => {
   const saveCalls = () =>
     page.evaluate(
       () =>
-        (
-          window as unknown as { __save_calls__?: unknown[] }
-        ).__save_calls__?.length ?? 0,
+        (window as unknown as { __save_calls__?: unknown[] }).__save_calls__
+          ?.length ?? 0,
     );
   const editNoteAndSave = async () => {
     await setMode(page, "edit");
@@ -1352,7 +1351,9 @@ test("#2193 托管日期回退与首次保存写回", async ({ page }) => {
   await openDoc(page, NO_DATE_DOC, "/Users/test/2193-no-dates.md");
   const a = panel(page, "B");
   const dates = a.locator('[data-testid="dpb-managed-dates"]');
-  await expect(dates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(2);
+  await expect(dates.locator('[data-testid="dpb-managed-date"]')).toHaveCount(
+    2,
+  );
   expect(await saveCalls()).toBe(0);
   const createdText = (await dates
     .locator('[data-testid="dpb-managed-date"][data-key="created"]')
@@ -1390,9 +1391,9 @@ test("#2193 托管日期回退与首次保存写回", async ({ page }) => {
     ).__biaoyue_file_info_null__ = ["/Users/test/2193-no-meta.md"];
   });
   await openDoc(page, NO_DATE_DOC, "/Users/test/2193-no-meta.md");
-  await expect(
-    page.locator('[data-testid="dpb-managed-dates"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('[data-testid="dpb-managed-dates"]')).toHaveCount(
+    0,
+  );
   await expect(page.locator(".dpb-a-foot, .dpb-b-foot")).toHaveCount(0);
   expect(await saveCalls()).toBe(callsBeforeNoMeta);
   await dpbRecord(page, "2193", "05-no-meta-no-shell");
@@ -1463,16 +1464,14 @@ test("#2291 旧配置（docPropertyVariant=A / displayStyle=list）启动固定 
   expect(stored).toEqual({ variant: "A", displayStyle: "list" });
 });
 
-test("#2291 固定 B：无切换入口，宽窄窗与重载后形态恒为 B", async ({
-  page,
-}) => {
+test("#2291 固定 B：无切换入口，宽窄窗与重载后形态恒为 B", async ({ page }) => {
   await openDoc(page);
   await expect(panel(page, "B")).toBeVisible();
   expect(await effectiveVariant(page)).toBe("B");
   // L/T 形态切换图标已移除。
-  await expect(
-    page.locator('[data-testid="dpb-variant-toggle"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('[data-testid="dpb-variant-toggle"]')).toHaveCount(
+    0,
+  );
 
   await page.setViewportSize({ width: 700, height: 800 });
   await expect(panel(page, "B")).toBeVisible();
@@ -1619,10 +1618,16 @@ test("类型选择器：十三类菜单直选，选「日期」后编辑器变�
   await row.locator('[data-testid="dpb-type"]').click();
   const menu = page.locator('[data-testid="dpb-type-menu"]');
   await expect(menu).toBeVisible();
-  // #2447：改类型菜单与新增选择区同口径，12 项、无「单选」。
-  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(12);
+  // 改类型菜单与新增选择区同口径：13 项，含「单选」且排在「开关」之前。
+  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(13);
   await expect(menu.locator('[data-type="checkbox"]')).toHaveCount(0);
-  await expect(menu.locator('[data-type="select"]')).toHaveCount(0);
+  await expect(menu.locator('[data-type="select"]')).toHaveCount(1);
+  const typeOrder = await menu
+    .locator('[data-testid="dpb-type-option"]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute("data-type")));
+  expect(typeOrder.indexOf("select")).toBeLessThan(
+    typeOrder.indexOf("boolean"),
+  );
   await dpbRecord(page, "2292", "02-type-menu-12");
   await menu.locator('[data-type="date"]').click();
   await expect(menu).toHaveCount(0);
@@ -1956,7 +1961,10 @@ test("日期时间面板：失焦（点击外部）才提交组合值", async ({
     .locator('[data-testid="dpb-time-minute-item"][data-value="05"]')
     .click();
   await expect(dtPanel(page)).toBeVisible();
-  await page.locator(".cm-line").last().click({ position: { x: 4, y: 4 } });
+  await page
+    .locator(".cm-line")
+    .last()
+    .click({ position: { x: 4, y: 4 } });
   await expect(editor).toHaveCount(0);
   await expect(row.locator('[data-testid="dpb-value"]')).toHaveText(
     "2026-11-18 09:05",
@@ -2081,7 +2089,9 @@ test("#2189 日期时间面板 v2：滚轮 7 行胶囊、循环、箭头对齐�
       ) || 32,
   );
   for (const id of ["dpb-time-hour", "dpb-time-minute"]) {
-    const box = (await dtPanel(page).locator(`[data-testid="${id}"]`).boundingBox())!;
+    const box = (await dtPanel(page)
+      .locator(`[data-testid="${id}"]`)
+      .boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(cell * 7 - 1);
     const radius = await dtPanel(page)
       .locator(`[data-testid="${id}"]`)
@@ -2131,7 +2141,11 @@ test("#2189 日期时间面板 v2：滚轮 7 行胶囊、循环、箭头对齐�
   await expect(input).toHaveValue("2026-12-26T18:30");
   const clip = await input.evaluate((el) => {
     const r = el.getBoundingClientRect();
-    return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, width: r.width };
+    return {
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      width: r.width,
+    };
   });
   expect(clip.scrollWidth).toBeLessThanOrEqual(clip.clientWidth + 1);
   await dpbRecord(page, "2189", "04-input-not-clipped");
@@ -2388,7 +2402,7 @@ test("外部文件：createdate 自动识别为日期（日历图标）且显示
   await expect(page.locator('[data-testid="dpb-type-menu"]')).toHaveCount(0);
 });
 
-test("#2447 改类型菜单无「单选」：文本字段可选类型不含 select，其余类型照常切换", async ({
+test("#2447 改类型菜单含「单选」且排在开关前，其余类型照常切换", async ({
   page,
 }) => {
   await openDoc(page, ADOPT_DOC);
@@ -2404,9 +2418,15 @@ test("#2447 改类型菜单无「单选」：文本字段可选类型不含 sele
   );
   await row.locator('[data-testid="dpb-type"]').click();
   const menu = page.locator('[data-testid="dpb-type-menu"]');
-  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(12);
-  await expect(menu.locator('[data-type="select"]')).toHaveCount(0);
-  // 改选其他类型仍生效（证明菜单只是少了单选，未失效）。
+  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(13);
+  await expect(menu.locator('[data-type="select"]')).toHaveCount(1);
+  const typeOrder = await menu
+    .locator('[data-testid="dpb-type-option"]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute("data-type")));
+  expect(typeOrder.indexOf("select")).toBeLessThan(
+    typeOrder.indexOf("boolean"),
+  );
+  // 改选其他类型仍生效。
   await menu.locator('[data-type="number"]').click();
   await expect(menu).toHaveCount(0);
   await expect(row.locator('[data-testid="dpb-type"]')).toHaveAttribute(
@@ -3467,9 +3487,7 @@ test("#1246 B 态拖拽：落点线保持整宽横线（data-orientation=h）", 
   ]);
 });
 
-test("#1246 B 态拖拽：拖到下一行行首，落点线贴该行上缘", async ({
-  page,
-}) => {
+test("#1246 B 态拖拽：拖到下一行行首，落点线贴该行上缘", async ({ page }) => {
   await openDoc(page, WRAP_DOC, "/Users/test/drag-row-start.md");
   await setMode(page, "edit");
   const a = panel(page, "B");
@@ -3501,9 +3519,9 @@ test("#1246 B 态拖拽：拖到下一行行首，落点线贴该行上缘", asy
   const panelBox = (await a.boundingBox())!;
   expect(lineBox.width).toBeGreaterThanOrEqual(panelBox.width - 4);
   // 末尾落点线贴最后一行下缘（±2px）。
-  expect(Math.abs(lineBox.y - (lastBox.y + lastBox.height))).toBeLessThanOrEqual(
-    2,
-  );
+  expect(
+    Math.abs(lineBox.y - (lastBox.y + lastBox.height)),
+  ).toBeLessThanOrEqual(2);
   await dpbRecord(page, "1246", "edit-b-row-start");
 
   await page.mouse.up();
@@ -3896,7 +3914,9 @@ test("#1128 选择模型：0 选中 / 单选 / 标签参与 / 全选含 title �
 
   await b.locator('[data-key="author"] [data-testid="dpb-value"]').click();
   // #1128：点值区切换该行选中（author 取消），其余保持选中。
-  await expect(b.locator('[data-key="author"].dpb-row-selected')).toHaveCount(0);
+  await expect(b.locator('[data-key="author"].dpb-row-selected')).toHaveCount(
+    0,
+  );
   await expect(b.locator('[data-testid="dpb-ops-count"]')).toHaveText(
     "已选 3 项",
   );
@@ -3908,7 +3928,9 @@ test("#1128 选择模型：0 选中 / 单选 / 标签参与 / 全选含 title �
   );
   await expect(b.locator('[data-key="tags"].dpb-row-selected')).toHaveCount(1);
   await expect(b.locator('[data-key="title"].dpb-row-selected')).toHaveCount(1);
-  await expect(b.locator('[data-key="author"].dpb-row-selected')).toHaveCount(1);
+  await expect(b.locator('[data-key="author"].dpb-row-selected')).toHaveCount(
+    1,
+  );
   await dpbRecord(page, "1128", "04-select-all-again");
 });
 
@@ -4050,10 +4072,9 @@ test("#2413 选中图标按钮 / 字段名 / 字段值三处无 title 悬浮提�
   const b = panel(page, "B");
   const row = b.locator('[data-key="note"]');
 
-  await expect(row.locator('[data-testid="dpb-row-handle"]')).not.toHaveAttribute(
-    "title",
-    /.+/,
-  );
+  await expect(
+    row.locator('[data-testid="dpb-row-handle"]'),
+  ).not.toHaveAttribute("title", /.+/);
   await expect(row.locator('[data-testid="dpb-label"]')).not.toHaveAttribute(
     "title",
     /.+/,
@@ -4470,9 +4491,7 @@ test("O7 分屏：右键页签「添加字段」只打开被右键页签文档�
     (el) => el.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? "",
   );
   expect(inPane).toBe(paneId);
-  const paneHead = page.locator(
-    `[data-pane-id="${paneId}"] .dpb-b-head`,
-  );
+  const paneHead = page.locator(`[data-pane-id="${paneId}"] .dpb-b-head`);
   const headBox = (await paneHead.boundingBox())!;
   const paletteBox = (await palettes.boundingBox())!;
   expect(paletteBox.y).toBeGreaterThanOrEqual(headBox.y - 0.5);
@@ -4664,9 +4683,9 @@ title: 旧标题
       "---\ntitle: 外部标题\n---\n\n# 正文\n",
     );
   });
-  await expect.poll(async () => (await activeTab(page)).title).toBe(
-    "外部标题.md",
-  );
+  await expect
+    .poll(async () => (await activeTab(page)).title)
+    .toBe("外部标题.md");
   const tab = await activeTab(page);
   expect(tab.content.match(/title: 外部标题/g)?.length ?? 0).toBe(1);
   await dpbRecord(page, "2302", "05-external-sync");
@@ -4740,8 +4759,12 @@ test("#1277 frontmatter 前导空格：属性可显示，首次编辑归位", as
   ).toHaveText("空格");
   await dpbRecord(page, "1277", "01-panel-visible");
 
-  await panel(page, "B").locator('[data-key="title"] [data-testid="dpb-value"]').click();
-  const input = panel(page, "B").locator('[data-key="title"] [data-testid="dpb-input"]');
+  await panel(page, "B")
+    .locator('[data-key="title"] [data-testid="dpb-value"]')
+    .click();
+  const input = panel(page, "B").locator(
+    '[data-key="title"] [data-testid="dpb-input"]',
+  );
   await input.fill("修复");
   await input.press("Enter");
   const text = await docText(page);
@@ -4806,7 +4829,9 @@ test("#1263 页签改名只改主名、扩展名只读；面板标题不显示�
   await dpbRecord(page, "1263", "04-reopen-stem");
 
   await setMode(page, "edit");
-  const title = panel(page, "B").locator('[data-key="title"] [data-testid="dpb-value"]');
+  const title = panel(page, "B").locator(
+    '[data-key="title"] [data-testid="dpb-value"]',
+  );
   await title.click();
   const titleInput = panel(page, "B").locator(
     '[data-key="title"] [data-testid="dpb-input"]',
@@ -4827,9 +4852,9 @@ test("双击页签重命名 → 属性面板标题字段同步（#1232）", asyn
   await openDoc(page, DOC, "/Users/test/rename-sync.md");
   await setMode(page, "edit");
   const a = panel(page, "B");
-  await expect(a.locator('[data-key="title"] [data-testid="dpb-value"]')).toHaveText(
-    "属性面板测试",
-  );
+  await expect(
+    a.locator('[data-key="title"] [data-testid="dpb-value"]'),
+  ).toHaveText("属性面板测试");
 
   await page.locator('[data-tab-id][aria-selected="true"]').dblclick();
   const input = page.locator('[data-testid="tab-title-input"]');
@@ -4838,7 +4863,9 @@ test("双击页签重命名 → 属性面板标题字段同步（#1232）", asyn
   await input.press("Enter");
   await expect(input).toHaveCount(0);
 
-  await expect(a.locator('[data-key="title"] [data-testid="dpb-value"]')).toHaveText("周会记录");
+  await expect(
+    a.locator('[data-key="title"] [data-testid="dpb-value"]'),
+  ).toHaveText("周会记录");
   await expect.poll(async () => docText(page)).toContain("title: 周会记录");
   const tab = await activeTab(page);
   expect(tab.title).toBe("周会记录.md");
@@ -5585,7 +5612,7 @@ test("#1041 键盘可达：聚焦控件 Enter 插入对应类型", async ({ page
   );
 });
 
-test("#1041 窄宽可视：400px 视口控件区不横向溢出且 12 项可达", async ({
+test("#1041 窄宽可视：400px 视口控件区不横向溢出且 13 项可达", async ({
   page,
 }) => {
   await openDoc(page, ROW_DOC, "/Users/test/palette-narrow.md");
@@ -5601,8 +5628,8 @@ test("#1041 窄宽可视：400px 视口控件区不横向溢出且 12 项可达"
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(400 + 0.5);
   const items = palette.locator('[data-testid="dpb-palette-item"]');
-  await expect(items).toHaveCount(12);
-  // 平铺后 12 项在窄窗内换行可达（不再按分组拉高，无需内部滚动）。
+  await expect(items).toHaveCount(13);
+  // 平铺后 13 项在窄窗内换行可达（不再按分组拉高，无需内部滚动）。
   await expect(items.last()).toBeVisible();
 });
 
@@ -6212,20 +6239,32 @@ test("#2293 日期面板 v3：内容宽 / footer 首末列 / 间距加倍 / 滚�
   await expect(panelEl).toBeVisible();
   await page.waitForTimeout(180);
 
-  const cal = (await panelEl.locator('[data-testid="dpb-cal-grid"]').boundingBox())!;
-  const clear = (await panelEl.locator('[data-testid="dpb-dt-clear"]').boundingBox())!;
-  const today = (await panelEl.locator('[data-testid="dpb-cal-today"]').boundingBox())!;
+  const cal = (await panelEl
+    .locator('[data-testid="dpb-cal-grid"]')
+    .boundingBox())!;
+  const clear = (await panelEl
+    .locator('[data-testid="dpb-dt-clear"]')
+    .boundingBox())!;
+  const today = (await panelEl
+    .locator('[data-testid="dpb-cal-today"]')
+    .boundingBox())!;
   const timeCol = (await panelEl.locator(".dpb-dt-time").boundingBox())!;
-  const hourBox = (await panelEl.locator('[data-testid="dpb-time-hour"]').boundingBox())!;
+  const hourBox = (await panelEl
+    .locator('[data-testid="dpb-time-hour"]')
+    .boundingBox())!;
   const panelBox = (await panelEl.boundingBox())!;
 
   expect(Math.abs(clear.x - cal.x)).toBeLessThanOrEqual(2);
-  expect(Math.abs(today.x + today.width - (cal.x + cal.width))).toBeLessThanOrEqual(2);
+  expect(
+    Math.abs(today.x + today.width - (cal.x + cal.width)),
+  ).toBeLessThanOrEqual(2);
   await dpbRecord(page, "2293", "02-footer-first-last-column");
 
   const gap = timeCol.x - (cal.x + cal.width);
   expect(gap).toBeCloseTo(8, 0);
-  expect(Math.abs(hourBox.y + hourBox.height - (today.y + today.height))).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(hourBox.y + hourBox.height - (today.y + today.height)),
+  ).toBeLessThanOrEqual(1);
   await dpbRecord(page, "2293", "03-gap-and-wheel-bottom");
 
   expect(panelBox.width).not.toBe(300);
@@ -6479,7 +6518,9 @@ test("#2514 日期时间滚轮无空白带且不清空日期", async ({ page }) 
         count: visible.length,
         maxGap: gaps.length ? Math.max(...gaps) : 0,
         firstTop: sorted.length ? sorted[0].top - wr.top : null,
-        lastBottom: sorted.length ? wr.bottom - sorted[sorted.length - 1].bottom : null,
+        lastBottom: sorted.length
+          ? wr.bottom - sorted[sorted.length - 1].bottom
+          : null,
         texts: visible.map((it) => it.textContent),
       };
     }, id);
@@ -6540,7 +6581,9 @@ test("#2514 日期时间滚轮无空白带且不清空日期", async ({ page }) 
   ).toBe(1);
   // 草拟值仍是完整日期时间（日期段未被清掉）
   expect(await input.inputValue()).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
-  expect((await input.inputValue()).slice(0, 10)).toBe(initialDraft.slice(0, 10));
+  expect((await input.inputValue()).slice(0, 10)).toBe(
+    initialDraft.slice(0, 10),
+  );
   await dpbRecord(page, "2514", "05-date-preserved");
 });
 
@@ -6612,14 +6655,14 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
   expect(Number(await xWidth())).toBe(0);
   const before = await tagWidth();
   await expect(tag.locator(".dpb-tag-ico")).toHaveCount(1);
-  expect(
-    await tag.evaluate((el) => getComputedStyle(el).borderRadius),
-  ).toBe("999px");
+  expect(await tag.evaluate((el) => getComputedStyle(el).borderRadius)).toBe(
+    "999px",
+  );
   await dpbRecord(page, "2297", "00-tag-default");
   await tag.hover();
-  await expect.poll(async () => Number(await xWidth()), { timeout: 2000 }).toBe(
-    14,
-  );
+  await expect
+    .poll(async () => Number(await xWidth()), { timeout: 2000 })
+    .toBe(14);
   expect(await tagWidth()).toBeGreaterThan(before);
   await dpbRecord(page, "2297", "01-tag-hover-expand");
 
@@ -6667,15 +6710,13 @@ test("#2297 标签/多选关闭按钮滑出，胶囊高度与圆角收紧", asyn
     )
     .toBe(14);
   expect((await chip.boundingBox())!.width).toBeGreaterThan(chipBefore);
-  expect(
-    await chip.evaluate((el) => getComputedStyle(el).borderRadius),
-  ).toBe("999px");
+  expect(await chip.evaluate((el) => getComputedStyle(el).borderRadius)).toBe(
+    "999px",
+  );
   await dpbRecord(page, "2297", "02-multi-hover-expand");
 
   await openPalette(page, "B");
-  const pickerItem = page
-    .locator('[data-testid="dpb-palette-item"]')
-    .first();
+  const pickerItem = page.locator('[data-testid="dpb-palette-item"]').first();
   expect(
     await pickerItem.evaluate((el) => getComputedStyle(el).borderRadius),
   ).toBe("999px");
@@ -6836,7 +6877,9 @@ test("#2301 birthtime 不可用：不显示 created，首存不写 created，upd
 }) => {
   const path = "/Users/test/2301-no-created.md";
   await page.evaluate((p) => {
-    (window as unknown as Record<string, unknown>).__biaoyue_file_info_created_null__ = [p];
+    (
+      window as unknown as Record<string, unknown>
+    ).__biaoyue_file_info_created_null__ = [p];
   }, path);
   await openDoc(page, `---\ntitle: 无创建\n---\n\n# 正文\n`, path);
   await setMode(page, "edit");
@@ -6884,7 +6927,9 @@ test("#2300 footer 托管日期垂直居中且保持右对齐", async ({ page })
   const dates = foot.locator('[data-testid="dpb-managed-dates"]');
   const fb = (await foot.boundingBox())!;
   const db = (await dates.boundingBox())!;
-  expect(Math.abs(fb.y + fb.height / 2 - (db.y + db.height / 2))).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(fb.y + fb.height / 2 - (db.y + db.height / 2)),
+  ).toBeLessThanOrEqual(1);
   expect(Math.abs(db.x + db.width - (fb.x + fb.width))).toBeLessThanOrEqual(1);
   await expect(foot.locator('[data-testid="dpb-count"]')).toHaveCount(0);
   await expect(foot.locator("input")).toHaveCount(0);
@@ -6892,7 +6937,11 @@ test("#2300 footer 托管日期垂直居中且保持右对齐", async ({ page })
   await dpbRecord(page, "2300", "01-edit-centered-right");
 
   await foot.hover();
-  await expect.poll(async () => Number(await foot.evaluate((el) => getComputedStyle(el).opacity))).toBe(1);
+  await expect
+    .poll(async () =>
+      Number(await foot.evaluate((el) => getComputedStyle(el).opacity)),
+    )
+    .toBe(1);
   await dpbRecord(page, "2300", "02-hover-opacity");
 
   await setMode(page, "preview");
@@ -6900,8 +6949,12 @@ test("#2300 footer 托管日期垂直居中且保持右对齐", async ({ page })
   const pdates = pfoot.locator('[data-testid="dpb-managed-dates"]');
   const pfb = (await pfoot.boundingBox())!;
   const pdb = (await pdates.boundingBox())!;
-  expect(Math.abs(pfb.y + pfb.height / 2 - (pdb.y + pdb.height / 2))).toBeLessThanOrEqual(1);
-  expect(Math.abs(pdb.x + pdb.width - (pfb.x + pfb.width))).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(pfb.y + pfb.height / 2 - (pdb.y + pdb.height / 2)),
+  ).toBeLessThanOrEqual(1);
+  expect(Math.abs(pdb.x + pdb.width - (pfb.x + pfb.width))).toBeLessThanOrEqual(
+    1,
+  );
   await dpbRecord(page, "2300", "03-preview-centered-right");
   await expect(pfoot.locator('[data-testid="dpb-count"]')).toHaveCount(0);
   await expect(pfoot.locator(".dpb-lock")).toHaveCount(0);
@@ -6961,7 +7014,6 @@ test("O8 日期选择器无底部提示", async ({ page }) => {
   }
   await dpbRecord(page, "o8", "01-no-hint");
 });
-
 
 test("#1312 密度：胶囊高度 / 无计数 / 布尔开关高度", async ({ page }) => {
   // 宽视口把面板左缘移出左侧悬浮 rail 覆盖区，避免 hover 被 rail 拦截。
@@ -7072,7 +7124,11 @@ test("#2296 列表/电话/邮件/网址输入满格；数字保留内在宽度",
   ] as const) {
     const row = panelB.locator(`[data-key="${key}"]`);
     await row
-      .locator(key === "related" ? '[data-testid="dpb-chip-value"]' : '[data-testid="dpb-value"]')
+      .locator(
+        key === "related"
+          ? '[data-testid="dpb-chip-value"]'
+          : '[data-testid="dpb-value"]',
+      )
       .click();
     const input = row.locator(`[data-testid="${testid}"]`);
     await expect(input).toHaveCount(1);
@@ -7124,7 +7180,10 @@ test("#2295 单选可键入新值 / 菜单可打开 / 失焦提交一次", async
   await row.locator('[data-testid="dpb-value"]').click();
   const input2 = row.locator('[data-testid="dpb-select-input"]');
   await input2.fill("草稿");
-  await page.locator(".cm-line").last().click({ position: { x: 4, y: 4 } });
+  await page
+    .locator(".cm-line")
+    .last()
+    .click({ position: { x: 4, y: 4 } });
   await expect(row.locator('[data-testid="dpb-value"]')).toHaveText("草稿");
   await dpbRecord(page, "2295", "04-blur-commit-once");
   const content = await readActiveContent(page);
@@ -7792,7 +7851,7 @@ test("链接与联系类型：邮箱 / 电话显示态各一个链接节点（#2
   await dpbRecord(page, "2185", "06-mailto-tel-links");
 });
 
-test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter 预览、12 类入口（不含单选）", async ({
+test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter 预览、13 类入口（含单选）", async ({
   page,
 }) => {
   await openDoc(page);
@@ -7808,9 +7867,9 @@ test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter �
   await setMode(page, "edit");
   const row = panel(page, "B").locator('[data-key="评审时间"]');
   await row.locator('[data-testid="dpb-value"]').click();
-  await expect(
-    row.locator('[data-testid="dpb-datetime-editor"]'),
-  ).toHaveCount(1);
+  await expect(row.locator('[data-testid="dpb-datetime-editor"]')).toHaveCount(
+    1,
+  );
   await dpbRecord(page, "2194", "03-datetime-panel");
   await page.keyboard.press("Escape");
 
@@ -7831,9 +7890,11 @@ test("#2194 集成走查：预览/编辑 A/B、日期面板、无 frontmatter �
   await expect(fmPanel).toBeVisible();
   await openPalette(page, "B");
   await expect(
-    page.locator('[data-testid="dpb-field-palette"] [data-testid="dpb-palette-item"]'),
-  ).toHaveCount(12);
-  await dpbRecord(page, "2194", "05-palette-12");
+    page.locator(
+      '[data-testid="dpb-field-palette"] [data-testid="dpb-palette-item"]',
+    ),
+  ).toHaveCount(13);
+  await dpbRecord(page, "2194", "05-palette-13");
 });
 
 test("#2335 日期输入字号一致 / 数字图标 123", async ({ page }) => {
@@ -7860,7 +7921,9 @@ test("#2335 日期输入字号一致 / 数字图标 123", async ({ page }) => {
   await setMode(page, "edit");
   const dateRow = panel(page, "B").locator('[data-key="author"]');
   await dateRow.locator('[data-testid="dpb-type"]').click();
-  await page.locator('[data-testid="dpb-type-menu"] [data-type="date"]').click();
+  await page
+    .locator('[data-testid="dpb-type-menu"] [data-type="date"]')
+    .click();
   await expect(page.locator('[data-testid="dpb-type-menu"]')).toHaveCount(0);
   const dateValue = dateRow.locator('[data-testid="dpb-value"]');
   const dateDisplayFont = await dateValue.evaluate((el) =>
@@ -7902,12 +7965,16 @@ test("#2337 多选单击 / 双击不切源码，面板保持", async ({ page }) 
 
   await chip.click();
   await expect(panel(page, "B")).toBeVisible();
-  await expect(page.locator(".cm-content").first()).not.toContainText("choice:");
+  await expect(page.locator(".cm-content").first()).not.toContainText(
+    "choice:",
+  );
   await dpbRecord(page, "2337", "01-single-click-multiselect");
 
   await chip.dblclick();
   await expect(panel(page, "B")).toBeVisible();
-  await expect(page.locator(".cm-content").first()).not.toContainText("choice:");
+  await expect(page.locator(".cm-content").first()).not.toContainText(
+    "choice:",
+  );
   await dpbRecord(page, "2337", "02-double-click-multiselect");
 });
 
@@ -7956,7 +8023,7 @@ test("#2337 类型覆盖改路径（保存 / 重命名）后保持，多选不�
   await dpbRecord(page, "2337", "03-type-after-rename");
 });
 
-test("#2338/#2447 新增区与改类型菜单均无单选，存量单选字段仍可用", async ({
+test("#2338/#2447 新增区与改类型菜单均含单选且排在开关前，存量单选字段仍可用", async ({
   page,
 }) => {
   const doc = `---\ntitle: 单选存量\ncategory: 甲\n---\n\n# 正文\n`;
@@ -7973,10 +8040,16 @@ test("#2338/#2447 新增区与改类型菜单均无单选，存量单选字段�
   const palette = page.locator('[data-testid="dpb-field-palette"]');
   await expect(palette).toBeVisible();
   await expect(palette.locator('[data-testid="dpb-palette-item"]')).toHaveCount(
-    12,
+    13,
   );
-  await expect(palette.locator('[data-type="select"]')).toHaveCount(0);
-  await dpbRecord(page, "2447", "01-palette-no-select");
+  await expect(palette.locator('[data-type="select"]')).toHaveCount(1);
+  const paletteOrder = await palette
+    .locator('[data-testid="dpb-palette-item"]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute("data-type")));
+  expect(paletteOrder.indexOf("select")).toBeLessThan(
+    paletteOrder.indexOf("boolean"),
+  );
+  await dpbRecord(page, "2447", "01-palette-with-select");
   await palette.locator('[data-testid="dpb-palette-close"]').click();
 
   const row = panel(page, "B").locator('[data-key="category"]');
@@ -7991,14 +8064,20 @@ test("#2338/#2447 新增区与改类型菜单均无单选，存量单选字段�
   await dpbRecord(page, "2447", "02-existing-select-usable");
   await page.keyboard.press("Escape");
 
-  // #2447：改类型菜单与新增区同口径 12 项、无「单选」。
+  // 改类型菜单与新增区同口径 13 项、含「单选」且排在开关前。
   await row.locator('[data-testid="dpb-type"]').click();
   const menu = page.locator('[data-testid="dpb-type-menu"]');
-  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(12);
-  await expect(menu.locator('[data-type="select"]')).toHaveCount(0);
-  await dpbRecord(page, "2447", "03-change-menu-no-select");
+  await expect(menu.locator('[data-testid="dpb-type-option"]')).toHaveCount(13);
+  await expect(menu.locator('[data-type="select"]')).toHaveCount(1);
+  const menuOrder = await menu
+    .locator('[data-testid="dpb-type-option"]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute("data-type")));
+  expect(menuOrder.indexOf("select")).toBeLessThan(
+    menuOrder.indexOf("boolean"),
+  );
+  await dpbRecord(page, "2447", "03-change-menu-with-select");
 
-  // 选其他类型后菜单关闭，切换过程无残留「单选」项。
+  // 选其他类型后菜单关闭，切换过程无残留菜单项。
   await menu.locator('[data-type="text"]').click();
   await expect(menu).toHaveCount(0);
   await expect(
