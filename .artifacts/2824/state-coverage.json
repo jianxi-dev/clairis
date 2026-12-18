@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "rail-overlay-esc-close-focus-return",
+      "screenshot": ".artifacts/2824/01-esc-close-focus-return.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T09:59:42Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "rail-overlay-external-click-close",
+      "screenshot": ".artifacts/2824/02-external-click-close.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T09:59:42Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "rail-overlay-scroll-close",
+      "screenshot": ".artifacts/2824/03-scroll-close.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T09:59:42Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "rail-overlay-aria-expanded-true",
+      "screenshot": ".artifacts/2824/04-aria-expanded-true.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T09:59:42Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "rail-overlay-keyboard-open",
+      "screenshot": ".artifacts/2824/06-keyboard-open.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T09:59:42Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
