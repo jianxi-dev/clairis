@@ -551,7 +551,33 @@ class editMediaSlotRegistrar {
     // 占位 DOM 可能晚于首帧宏任务落地（首帧后异步插入的 widget），且此后无
     // docChanged / viewportChanged 事务——旧实现只扫一次即漏注册（#2322）。
     // 观察 view.dom 子树新增的编辑态占位，出现即补注册。
-    this.observer = new MutationObserver(() => this.scan());
+    //
+    // #2812：编辑态视频覆盖层宿主 [data-media-pane] 挂在 .cm-scroller 内（原生
+    // 滚动跟随）。它的样式/播放器 DOM 变动与占位注册无关，若也触发全量 scan，
+    // 滚动虚拟化回收帧会把占位当成“已删除” minimize（画面消失/漂移）。
+    // 只对宿主之外、且增删节点确实含占位选择器的变动重扫。
+    const hasMediaSlot = (node: Node): boolean =>
+      node instanceof Element &&
+      (node.matches("[data-media-slot][data-media-src]") ||
+        node.querySelector("[data-media-slot][data-media-src]") !== null);
+    this.observer = new MutationObserver((records) => {
+      const relevant = records.some((record) => {
+        const target =
+          record.target instanceof Element
+            ? record.target
+            : record.target.parentElement;
+        if (target?.closest("[data-media-pane]")) return false;
+        if (record.type !== "childList") return false;
+        for (const node of Array.from(record.addedNodes)) {
+          if (hasMediaSlot(node)) return true;
+        }
+        for (const node of Array.from(record.removedNodes)) {
+          if (hasMediaSlot(node)) return true;
+        }
+        return false;
+      });
+      if (relevant) this.scan();
+    });
     this.observer.observe(this.view.dom, { childList: true, subtree: true });
   }
 

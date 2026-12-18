@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import {
   useEffect,
   useLayoutEffect,
@@ -85,15 +86,25 @@ function readSlotRect(
   slotKey?: string,
   slotMode?: "preview" | "edit" | null,
 ): Rect | null {
-  const slot = document.querySelector(
-    slotSelector(paneId, slotKey, slotMode),
-  );
+  const slot = document.querySelector(slotSelector(paneId, slotKey, slotMode));
   if (!slot) return null;
   const parent = host.parentElement;
   if (!parent) return null;
   const pr = parent.getBoundingClientRect();
   const r = slot.getBoundingClientRect();
   if (r.width === 0 && r.height === 0) return null;
+  // 编辑态内嵌视频（#2812）：宿主挂进 .cm-scroller，坐标取滚动内容坐标系
+  // （加 scrollLeft/scrollTop）。这样滚动由浏览器原生带动，不再需要每帧
+  // getBoundingClientRect 追赶，WKWebView 合成器滚动下也不会相位漂移。
+  if (parent.classList.contains("cm-scroller")) {
+    const scroller = parent;
+    return {
+      left: r.left - pr.left - scroller.clientLeft + scroller.scrollLeft,
+      top: r.top - pr.top - scroller.clientTop + scroller.scrollTop,
+      width: r.width,
+      height: r.height,
+    };
+  }
   return {
     left: r.left - pr.left,
     top: r.top - pr.top,
@@ -171,13 +182,49 @@ function PaneMediaPlayer({
   const embedded = source.embedded === true;
   const slotKey = source.slotKey ?? undefined;
   const slotMode = source.slotMode ?? null;
+  // 编辑态内嵌视频（#2812）：覆盖层挂进所属格的 .cm-scroller，以内容坐标
+  // 绝对定位 → 与正文占位同属一个滚动容器，滚动原生同步、不再漂移。
+  // 预览态内嵌走内联 VideoPlayer；独立媒体页签（embedded=false）仍挂格层。
+  const scrollerMount = embedded && !!slotKey && slotMode === "edit";
+  const [scrollerEl, setScrollerEl] = useState<HTMLElement | null>(() => {
+    if (!scrollerMount || !paneId) return null;
+    return (
+      document.querySelector<HTMLElement>(
+        `[data-pane-id="${CSS.escape(paneId)}"] .cm-scroller`,
+      ) ?? null
+    );
+  });
+  useEffect(() => {
+    if (!scrollerMount || !paneId) return;
+    if (scrollerEl?.isConnected) return;
+    let cancelled = false;
+    let raf = 0;
+    const find = () =>
+      document.querySelector<HTMLElement>(
+        `[data-pane-id="${CSS.escape(paneId)}"] .cm-scroller`,
+      );
+    const retry = (): void => {
+      if (cancelled) return;
+      const el = find();
+      if (el) {
+        setScrollerEl((prev) => (prev === el ? prev : el));
+        return;
+      }
+      raf = requestAnimationFrame(retry);
+    };
+    raf = requestAnimationFrame(retry);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [scrollerMount, paneId, scrollerEl]);
+  const scrollerPortal = scrollerMount && scrollerEl ? scrollerEl : null;
   const [paneRect, setPaneRect] = useState<{
     paneId: string;
     slotMode: string | null;
     rect: Rect | null;
   } | null>(null);
-  const probed =
-    paneRect?.paneId === paneId && paneRect.slotMode === slotMode;
+  const probed = paneRect?.paneId === paneId && paneRect.slotMode === slotMode;
   const rect = probed ? paneRect.rect : null;
   /**
    * 屏外判定（#2722）。
@@ -200,7 +247,9 @@ function PaneMediaPlayer({
   const docOpen = useMemo(() => {
     if (!paneId) return true;
     const dir = source.filePath.slice(0, source.filePath.lastIndexOf("/") + 1);
-    return openDirsKey.split("\n").some((open) => open !== "" && dir.startsWith(open));
+    return openDirsKey
+      .split("\n")
+      .some((open) => open !== "" && dir.startsWith(open));
   }, [paneId, source.filePath, openDirsKey]);
   // 本格活动页签的文档路径：源可见性绑定活动文档门禁（切页签残留）。
   const activeTabPath = useStore((s) => {
@@ -434,6 +483,11 @@ function PaneMediaPlayer({
     // 事件，而画面 16ms/帧——两次事件之间合成器已滚动、覆盖层无人纠正 = 肉眼
     // 顿挫。rAF 回调在所有引擎的「绘制步骤」之前执行，故滚动活动期逐帧读占位
     // 实测并同步写回，纠正必然落在绘制前，不依赖事件频率；静默 200ms 后自停。
+    // #2812：宿主挂进 .cm-scroller 时，滚动由同一个滚动容器原生带动（内容坐标
+    // 定位），不再监听 scroll / 每帧 rAF 追赶——WKWebView 惯性/合成器滚动下
+    // getBoundingClientRect 与 scrollOut 事件相位不一致，追赶恰恰造成漂移。
+    const nativeScroll =
+      host.parentElement?.classList.contains("cm-scroller") === true;
     let scrollLoopRaf = 0;
     let lastScrollAt = 0;
     const SCROLL_IDLE_MS = 200;
@@ -459,10 +513,12 @@ function PaneMediaPlayer({
       );
       if (!scrollLoopRaf) scrollLoopRaf = requestAnimationFrame(scrollLoop);
     };
-    window.addEventListener("scroll", onScroll, {
-      capture: true,
-      passive: true,
-    });
+    if (!nativeScroll) {
+      window.addEventListener("scroll", onScroll, {
+        capture: true,
+        passive: true,
+      });
+    }
     // 全屏退出重测（#2466）：网页全屏把 $player 移入 body，退出经 ArtPlayer
     // 还原 cssText 并插回原容器；宿主 rect 在此期间可能已过期，而 window
     // resize 在 WKWebView 下未必触发。显式事件让宿主重读 slot / 内容区，
@@ -490,18 +546,33 @@ function PaneMediaPlayer({
         window.removeEventListener("resize", schedule);
         window.removeEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
       };
-    };
+    }
     const ro = new ResizeObserver(schedule);
-    ro.observe(target);
-    reobserveRef.current = () => {
+    const observeTargets = (): void => {
+      ro.disconnect();
       if (embedded) {
         const cur = document.querySelector(
           slotSelector(paneId, slotKey, slotMode),
         );
-        ro.disconnect();
-        const t = cur ?? content;
-        if (t) ro.observe(t);
+        if (cur) ro.observe(cur);
+        if (nativeScroll) {
+          // 内容坐标系下滚动不改变占位内容坐标；观察滚动容器与 .cm-content
+          // 仅用于分栏改宽 / 上方布局变化后的重排对齐，滚动事件本身不触发。
+          ro.observe(host.parentElement as HTMLElement);
+          const cmContent =
+            cur?.closest(".cm-content") ??
+            document.querySelector(
+              `[data-pane-id="${CSS.escape(paneId)}"] .cm-content`,
+            );
+          if (cmContent) ro.observe(cmContent);
+        }
+      } else if (target) {
+        ro.observe(target);
       }
+    };
+    observeTargets();
+    reobserveRef.current = () => {
+      observeTargets();
       syncMeasure();
     };
     window.addEventListener("resize", schedule);
@@ -515,7 +586,7 @@ function PaneMediaPlayer({
       window.removeEventListener("resize", schedule);
       window.removeEventListener(MEDIA_FULLSCREEN_EXIT_EVENT, schedule);
     };
-  }, [paneId, embedded, slotKey, slotMode]);
+  }, [paneId, embedded, slotKey, slotMode, scrollerPortal]);
 
   const style: CSSProperties = {
     position: "absolute",
@@ -526,8 +597,8 @@ function PaneMediaPlayer({
     zIndex: 40,
     background: "var(--app-bg, #fff)",
     // 画面圆角：与预览态 .preview-media-slot / 图片同一 token，四角裁在
-    // 播放器画面与宿主背景上。overflow:hidden 裁外探 5px 的缩放手把，
-    // 但把手层用 fixed 定位（见 MediaResizeHandleLayer）脱离裁切。
+    // 播放器画面与宿主背景上。非原生宿主 overflow:hidden 裁画面；原生滚动
+    // 宿主外盒 overflow:visible 让把手外探，画面圆角交给内层 clip 盒。
     borderRadius: "var(--media-radius)",
     overflow: "hidden",
     // 编辑态（带块级 slotKey）：覆盖层根不 intercept，占位才能被选中 / 缩放手柄
@@ -535,35 +606,74 @@ function PaneMediaPlayer({
     pointerEvents: slotKey ? "none" : visible ? "auto" : "none",
   };
 
-  return (
+  const player = (
+    <VideoPlayer
+      filePath={source.filePath}
+      url={source.url}
+      fileKind={source.fileKind}
+      embedded={source.embedded === true}
+      paneId={paneId ?? undefined}
+      slotKey={slotKey}
+      slotOverlay
+      onTimeUpdate={(time) =>
+        mediaPlayer.setCurrentTime(mediaKey(source), time)
+      }
+    />
+  );
+  if (!scrollerPortal) {
+    return (
+      <div
+        ref={hostRef}
+        style={style}
+        data-media-pane={paneId ?? undefined}
+        data-media-theme={mediaDark ? "dark" : undefined}
+        data-media-edit={slotKey ? "true" : undefined}
+      >
+        {player}
+        {handleVisible && slotKey && !offscreen ? (
+          <MediaResizeHandleLayer
+            paneId={paneId}
+            slotKey={slotKey}
+            slotMode={slotMode}
+            onGeometryChange={() => reobserveRef.current()}
+          />
+        ) : null}
+      </div>
+    );
+  }
+  // 原生滚动宿主（#2812）：整个 [data-media-pane] 挂进 .cm-scroller，与占位
+  // 同处内容坐标系，滚动由浏览器原生带动；外盒 overflow:visible 让把手层
+  // 可外探 5px，画面圆角由内层 clip 负责（宿主 overflow 测试仍语义等价）。
+  return createPortal(
     <div
       ref={hostRef}
-      style={style}
+      style={{ ...style, overflow: "visible" }}
       data-media-pane={paneId ?? undefined}
       data-media-theme={mediaDark ? "dark" : undefined}
       data-media-edit={slotKey ? "true" : undefined}
     >
-      <VideoPlayer
-        filePath={source.filePath}
-        url={source.url}
-        fileKind={source.fileKind}
-        embedded={source.embedded === true}
-        paneId={paneId ?? undefined}
-        slotKey={slotKey}
-        slotOverlay
-        onTimeUpdate={(time) =>
-          mediaPlayer.setCurrentTime(mediaKey(source), time)
-        }
-      />
+      <div
+        data-media-clip="true"
+        style={{
+          position: "absolute",
+          inset: 0,
+          overflow: "hidden",
+          borderRadius: "var(--media-radius)",
+        }}
+      >
+        {player}
+      </div>
       {handleVisible && slotKey && !offscreen ? (
         <MediaResizeHandleLayer
           paneId={paneId}
           slotKey={slotKey}
           slotMode={slotMode}
+          nativeScroll
           onGeometryChange={() => reobserveRef.current()}
         />
       ) : null}
-    </div>
+    </div>,
+    scrollerPortal,
   );
 }
 
@@ -581,11 +691,14 @@ function MediaResizeHandleLayer({
   paneId,
   slotKey,
   slotMode,
+  nativeScroll = false,
   onGeometryChange,
 }: {
   paneId: string | null;
   slotKey: string;
   slotMode: "preview" | "edit" | null;
+  /** 宿主挂在 .cm-scroller 内容流：把手层随宿主原生滚动，不再 fixed + rAF 追赶（#2812）。 */
+  nativeScroll?: boolean;
   onGeometryChange?: () => void;
 }) {
   const layerRef = useRef<HTMLDivElement>(null);
@@ -605,28 +718,41 @@ function MediaResizeHandleLayer({
         slotSelector(paneId ?? "", slotKey, slotMode),
       );
 
-    // 把手层 fixed 定位：宿主 [data-media-pane] 的 overflow:hidden 会裁掉
-    // 外探 5px 的 e/w/s 把手（中心落在宿主外即不可命中）。fixed 脱离裁切，
-    // 每帧按 slot 视口 rect 重定位，跟随滚动。
-    layer.style.position = "fixed";
-    layer.style.zIndex = "41";
-    layer.style.pointerEvents = "none";
-    const sync = (): void => {
-      const slot = readSlot();
-      if (!slot) return;
-      const r = slot.getBoundingClientRect();
-      layer.style.left = `${r.left}px`;
-      layer.style.top = `${r.top}px`;
-      layer.style.width = `${r.width}px`;
-      layer.style.height = `${r.height}px`;
-    };
-    sync();
+    // 原生滚动宿主（#2812）：把手层用 CSS absolute inset:0 跟着宿主内容盒，
+    // 随 .cm-scroller 原生滚动；不再 fixed + 每帧读 slot getBoundingClientRect，
+    // 消除 WKWebView 滚动帧相位差造成的画面/把手漂移。
     let raf = 0;
-    const loop = (): void => {
+    if (nativeScroll) {
+      layer.style.position = "";
+      layer.style.left = "";
+      layer.style.top = "";
+      layer.style.width = "";
+      layer.style.height = "";
+      layer.style.zIndex = "41";
+      layer.style.pointerEvents = "none";
+    } else {
+      // 把手层 fixed 定位：宿主 [data-media-pane] 的 overflow:hidden 会裁掉
+      // 外探 5px 的 e/w/s 把手（中心落在宿主外即不可命中）。fixed 脱离裁切，
+      // 每帧按 slot 视口 rect 重定位，跟随滚动。
+      layer.style.position = "fixed";
+      layer.style.zIndex = "41";
+      layer.style.pointerEvents = "none";
+      const sync = (): void => {
+        const slot = readSlot();
+        if (!slot) return;
+        const r = slot.getBoundingClientRect();
+        layer.style.left = `${r.left}px`;
+        layer.style.top = `${r.top}px`;
+        layer.style.width = `${r.width}px`;
+        layer.style.height = `${r.height}px`;
+      };
       sync();
+      const loop = (): void => {
+        sync();
+        raf = requestAnimationFrame(loop);
+      };
       raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
+    }
 
     const onMouseDown = (event: MouseEvent): void => {
       if (event.button !== 0) return;
@@ -659,7 +785,9 @@ function MediaResizeHandleLayer({
       const rawWidthAt = (dx: number, dy: number): number =>
         spec.width
           ? clampWidth(startW + spec.signX * dx)
-          : clampWidth(startH > 0 ? (startH + spec.signY * dy) * ratio : startW);
+          : clampWidth(
+              startH > 0 ? (startH + spec.signY * dy) * ratio : startW,
+            );
       const widthAt = (dx: number, dy: number): number =>
         Math.min(rawWidthAt(dx, dy), maxW);
       const originalWidth = slot.style.width;
@@ -704,7 +832,7 @@ function MediaResizeHandleLayer({
       layer.removeEventListener("mousedown", onMouseDown);
       layer.replaceChildren();
     };
-  }, [paneId, slotKey, slotMode]);
+  }, [paneId, slotKey, slotMode, nativeScroll]);
 
   return (
     <div
