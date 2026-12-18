@@ -36,9 +36,20 @@ test("打开 .docx 路由到只读 viewer（标题 / 段落 / 表格可见，不
 
   const viewer = page.getByTestId("docx-viewer");
   await expect(viewer).toHaveCount(1);
-  await expect(viewer.locator("h1")).toHaveText("Docx 标题");
-  await expect(viewer.locator("p strong")).toHaveText("粗体");
-  await expect(viewer.locator("td")).toHaveCount(2);
+  // 新视觉层由 docx-preview 渲染：标题走 docx_heading1 样式类（非 h1 标签），
+  // 正文段落 / 表格单元格按 OOXML 还原。
+  await expect(viewer.locator("p.docx_heading1")).toHaveText(
+    "Sample Fidelity Document",
+  );
+  // 页眉段落是第一个 p；正文段落按文本定位。
+  await expect(
+    viewer
+      .locator("p", { hasText: "Synthetic fixture for DOCX fidelity tests." })
+      .first(),
+  ).toBeVisible();
+  await expect(viewer.locator("td").first()).toHaveText(
+    "Merged header across three columns",
+  );
 
   // 只读：CM6 容器隐藏且未装载内容、无 contenteditable / 文本输入控件
   const cm = page.locator(".cm-editor");

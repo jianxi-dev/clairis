@@ -222,8 +222,74 @@
   background: var(--app-accent-soft);
 }
 
-/* ── 3a. docx ─────────────────────────────────────────── */
-/* 文档正文已具备全部排版；表格容器复用上面的 .table-wrap。 */
+/* ── 3a. docx（docx-preview 视觉层 / format-fidelity-a 票 2.3）──
+ * docx-preview 把 `<section class="docx">` 写进 .docx-body、`<style>` 写进
+ * .docx-styles。这里只约束容器几何与作用域：
+ * - 纸张宽度上限、超宽表格横向滚动（复用 .table-wrap）；
+ * - 编号字形 / 字号段距由 docx-preview 生成的 stylesheet 驱动（在 .docx-styles），
+ *   本文件不覆盖其数值；
+ * - 颜色继承 .viewer-scope 的墨色（docx-preview 默认黑字在深色主题下不可读）。
+ * 视觉数值只用 rem / em / var()，不写裸 px。 */
+.docx-body {
+  width: 100%;
+  max-width: 100%;
+}
+
+.docx-body section.docx {
+  /* 纸张不撑破视口：超宽内容由内部 .table-wrap 横向滚动 */
+  max-width: 100%;
+  margin-inline: auto;
+  color: var(--viewer-ink);
+  background: var(--viewer-paper);
+}
+
+.docx-body section.docx article {
+  /* 正文块间距：docx-preview 自带段距，这里只补块间节奏 */
+  margin-block: 0;
+}
+
+/* 表格容器：docx-preview 产出的 <table> 包一层滚动容器（超宽不挤压列）。 */
+.docx-body section.docx .table-wrap,
+.docx-body section.docx table {
+  max-width: 100%;
+}
+
+.docx-body section.docx table {
+  /* 列宽按内容自然分配，超宽时滚动（与 .viewer-scope table 同策略） */
+  width: max-content;
+  min-width: 0;
+  font-size: 0.95em;
+}
+
+.docx-body section.docx td,
+.docx-body section.docx th {
+  padding: 0.55em 0.8em;
+  border-bottom: 0.0625rem solid var(--viewer-line);
+  text-align: start;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.docx-body section.docx tr:last-child td {
+  border-bottom: 0;
+}
+
+/* 嵌入图：自适应容器宽度，不撑破 */
+.docx-body section.docx img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* 状态态（加载 / 错误 / 空） */
+.docx-state {
+  padding-block: 1.5rem;
+  text-align: center;
+  color: var(--viewer-ink-3);
+}
+
+.docx-error {
+  color: var(--app-danger);
+}
 
 /* ── 3b. xlsx 虚拟网格（format-fidelity-a §3.2 / design D4）───────
  * 只渲染可视行区间 + 缓冲：行绝对定位在 .xlsx-grid 内，网格列宽来自模型

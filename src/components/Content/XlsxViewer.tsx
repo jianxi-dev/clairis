@@ -1,5 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import {
@@ -497,7 +504,10 @@ export default function XlsxViewer({ filePath }: XlsxViewerProps) {
     setRangeVersion((v) => v + 1);
   }, [gridRows, frozenRows]);
 
-  useEffect(() => {
+  // 区间随表长收敛用 useLayoutEffect：同步提交，避免「表格已提交、区间还是
+  // 空集」的中间态被消费方观察到（CI coverage 慢环境曾放大该窗口致断言读到
+  // 0 行——测试不能靠时序运气）。
+  useLayoutEffect(() => {
     rangeStartRef.current = 0;
     rangeEndRef.current = Math.min(gridRows.length, CHUNK_ROWS + BUFFER_ROWS);
     setRangeVersion((v) => v + 1);

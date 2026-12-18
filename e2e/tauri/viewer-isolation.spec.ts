@@ -123,7 +123,7 @@ test("docx 视图使用独立作用域，不继承 Markdown .preview-content 排
   const viewer = page.getByTestId("docx-viewer");
   await expect(viewer).toHaveCount(1);
   const content = page.getByTestId("docx-viewer-content");
-  await expect(content).toContainText("Docx 标题");
+  await expect(content).toContainText("Sample Fidelity Document");
 
   // 作用域独立：docx 内容容器是 .viewer-scope，不是 .preview-content。
   const scope = await page.evaluate(() => {
@@ -141,24 +141,24 @@ test("docx 视图使用独立作用域，不继承 Markdown .preview-content 排
   expect(scope.isPreviewContent).toBe(false);
   expect(scope.previewContentCount).toBe(0);
 
-  // 排版仍生效：标题是 h1（有独立字号），正文段落存在。
+  // 排版仍生效：docx-preview 标题 run（span）字号大于正文段落 run。
   const typography = await page.evaluate(() => {
-    const h1 = document.querySelector(
-      '[data-testid="docx-viewer-content"] h1',
+    const headingRun = document.querySelector(
+      '[data-testid="docx-viewer-content"] p.docx_heading1 span',
     ) as HTMLElement;
     const p = document.querySelector(
       '[data-testid="docx-viewer-content"] p',
     ) as HTMLElement;
     return {
-      h1Size: h1 ? getComputedStyle(h1).fontSize : null,
+      headingSize: headingRun ? getComputedStyle(headingRun).fontSize : null,
       pSize: p ? getComputedStyle(p).fontSize : null,
       color: p ? getComputedStyle(p).color : null,
     };
   });
-  expect(typography.h1Size).not.toBeNull();
+  expect(typography.headingSize).not.toBeNull();
   expect(typography.pSize).not.toBeNull();
-  // h1 字号大于正文（标题层级生效）
-  expect(parseFloat(typography.h1Size!)).toBeGreaterThan(
+  // 标题字号大于正文（标题层级生效）
+  expect(parseFloat(typography.headingSize!)).toBeGreaterThan(
     parseFloat(typography.pSize!),
   );
 
@@ -179,54 +179,30 @@ test("docx 含远程图片 / 字体引用时不发起远程请求（节点渲染
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
 
-  // 注入一个「含远程图片 altChunk / 远程字体」的 docx 节点树：渲染层只按受控
-  // 节点画文本 / 表格，不解析 w:drawing / w:altChunk，因此不会产生任何外链请求。
-  await page.evaluate(() => {
-    const w = window as unknown as Record<string, unknown>;
-    w.__biaoyue_docx_blocks__ = [
-      {
-        paragraph: {
-          align: null,
-          runs: [
-            {
-              text: "远程图片占位 https://evil.example.com/pic.png",
-              bold: false,
-              italic: false,
-            },
-          ],
-        },
-      },
-      {
-        heading: {
-          level: 1,
-          runs: [
-            { text: "含远程字体 https://evil.example.com/font.woff2", bold: false, italic: false },
-          ],
-        },
-      },
-    ];
-  });
-
+  // 夹具正文里含 URL 文本（http/https 字样）：docx-preview 把它们当纯文本渲染，
+  // 不解析成 img / link / iframe，因此不会产生任何外链请求。
   await openFile(page, "/Users/test/remote.docx", "");
 
   const content = page.getByTestId("docx-viewer-content");
-  await expect(content).toContainText("远程图片占位");
-  await expect(content).toContainText("含远程字体");
+  await expect(content).toContainText("Sample Fidelity Document");
 
-  // 无 img / link / script / iframe，无远程请求。
+  // 无 link / script / iframe / object / embed（夹具的嵌入图是 data: URL，非外链）。
   const dom = await page.evaluate(() => {
     const root = document.querySelector(
       '[data-testid="docx-viewer-content"]',
     ) as HTMLElement;
     return {
-      imgs: root.querySelectorAll("img").length,
+      remoteImgs: Array.from(root.querySelectorAll("img")).filter((img) => {
+        const src = img.getAttribute("src") ?? "";
+        return !src.startsWith("data:") && !src.startsWith("blob:");
+      }).length,
       links: root.querySelectorAll("link").length,
       scripts: root.querySelectorAll("script").length,
       iframes: root.querySelectorAll("iframe").length,
       objects: root.querySelectorAll("object, embed").length,
     };
   });
-  expect(dom.imgs).toBe(0);
+  expect(dom.remoteImgs).toBe(0);
   expect(dom.links).toBe(0);
   expect(dom.scripts).toBe(0);
   expect(dom.iframes).toBe(0);
@@ -245,7 +221,10 @@ test("pptx / xmind / drawio 视图同样走独立作用域（非 .preview-conten
     { path: "/Users/test/slides.pptx", testid: "pptx-viewer-content" },
     { path: "/Users/test/mind.xmind", testid: "xmind-viewer-content" },
     { path: "/Users/test/flow.drawio", testid: "drawio-viewer-content" },
-    { path: "/Users/test/board.excalidraw", testid: "excalidraw-viewer-content" },
+    {
+      path: "/Users/test/board.excalidraw",
+      testid: "excalidraw-viewer-content",
+    },
   ];
 
   for (const c of cases) {
@@ -253,14 +232,18 @@ test("pptx / xmind / drawio 视图同样走独立作用域（非 .preview-conten
     const el = page.getByTestId(c.testid);
     await expect(el).toHaveCount(1);
     const scope = await page.evaluate((testid) => {
-      const node = document.querySelector(`[data-testid="${testid}"]`) as HTMLElement;
+      const node = document.querySelector(
+        `[data-testid="${testid}"]`,
+      ) as HTMLElement;
       return {
         isViewerScope: node.classList.contains("viewer-scope"),
         isPreviewContent: node.classList.contains("preview-content"),
       };
     }, c.testid);
     expect(scope.isViewerScope, `${c.testid} 应为 viewer-scope`).toBe(true);
-    expect(scope.isPreviewContent, `${c.testid} 不应为 preview-content`).toBe(false);
+    expect(scope.isPreviewContent, `${c.testid} 不应为 preview-content`).toBe(
+      false,
+    );
   }
 
   // 每个 view 各留一张截图（pptx / xmind / drawio / excalidraw）。
