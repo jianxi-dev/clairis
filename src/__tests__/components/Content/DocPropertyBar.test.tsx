@@ -34,7 +34,10 @@ import {
 import { useDocPropertyPanelStore } from "../../../stores/docPropertyPanel";
 import { useEditorStore } from "../../../stores/editorStore";
 import { useStore } from "../../../stores/index";
-import { readDocFieldTypes, writeDocFieldTypes } from "../../../lib/docFieldTypes";
+import {
+  readDocFieldTypes,
+  writeDocFieldTypes,
+} from "../../../lib/docFieldTypes";
 import { tagColor } from "../../../lib/frontmatter";
 
 const DOC = `---
@@ -157,7 +160,9 @@ describe("DocPropertyBar 托管日期键只读（P-6）", () => {
     expect(order).toEqual(["dpb-more"]);
     expect(container.querySelector('[data-testid="dpb-add-field"]')).toBeNull();
     // #2406：全选入口移入「更多」菜单，头区不再平铺。
-    expect(container.querySelector('[data-testid="dpb-select-all"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="dpb-select-all"]'),
+    ).toBeNull();
   });
 
   it("托管日期：编辑态无文本输入，双击不出现日期面板", () => {
@@ -271,9 +276,7 @@ describe("模板字段类型跨会话保持（#1034）", () => {
         docId={PERSIST_DOC}
       />,
     );
-    fireEvent.click(
-      first.container.querySelector('[data-testid="dpb-more"]')!,
-    );
+    fireEvent.click(first.container.querySelector('[data-testid="dpb-more"]')!);
     fireEvent.click(
       document.querySelector('[data-testid="dpb-menu-from-template"]')!,
     );
@@ -379,7 +382,9 @@ describe("DocPropertyBar 标题扩展名（#1263）", () => {
   it("标题字段显示不含文档扩展名", () => {
     const doc = `---\ntitle: 笔记.md\n---\n\n正文\n`;
     const { container } = render(<DocPropertyBar content={doc} mode="edit" />);
-    expect(container.querySelector(".dpb-b-title")!.textContent).toBe("文档属性");
+    expect(container.querySelector(".dpb-b-title")!.textContent).toBe(
+      "文档属性",
+    );
     expect(
       container.querySelector('[data-key="title"] [data-testid="dpb-value"]')!
         .textContent,
@@ -444,12 +449,20 @@ describe("DocPropertyBar 日期时间单面板（#1044）", () => {
     const { container, dispatchRef } = mountDatetime();
     const row = container.querySelector('[data-key="评审时间"]')!;
     const value = row.querySelector('[data-testid="dpb-value"]')!;
+    // 双击判定用真实时钟（Date.now 差 <= DBLCLICK_MS=300）：全量并行满载时
+    // 两次 fireEvent 的真实间隔可能超窗，导致面板不打开（waitFor 也等不到
+    // 永不执行的聚焦移交）——用受控时钟把两次事件钉在同一判定窗内，
+    // 断言本身不变，只消除对墙钟间隔的依赖。
+    const t0 = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(t0);
     fireEvent.pointerDown(value, { clientX: 100, clientY: 50 });
     fireEvent.click(value);
     const editor = row.querySelector('[data-testid="dpb-datetime-editor"]')!;
     const text = editor.querySelector('[data-testid="dpb-datetime-input"]')!;
 
+    nowSpy.mockReturnValue(t0 + 120);
     fireEvent.pointerDown(text, { clientX: 100, clientY: 50 });
+    nowSpy.mockRestore();
 
     expect(document.activeElement).toBe(
       dtPanel().querySelector('[data-testid="dpb-time-hour"]'),
@@ -1232,7 +1245,9 @@ describe("DocPropertyBar 旧 checkbox 归一与开关（#2292）", () => {
     );
     let value = container.querySelector('[data-key="done"] .dpb-bool')!;
     expect(value.textContent).toBe("○");
-    expect(container.querySelector('[data-key="done"] .dpb-checkbox')).toBeNull();
+    expect(
+      container.querySelector('[data-key="done"] .dpb-checkbox'),
+    ).toBeNull();
 
     rerender(
       <DocPropertyBar
@@ -2001,7 +2016,9 @@ describe("DocPropertyBar 内联字段选择区（#2188）", () => {
   });
 
   it("#2408：选择区胶囊与标签名胶囊同高（line-height / padding / font-size 同口径）", () => {
-    const { container } = mountPicker(`---\ntitle: 选择区\ntags:\n  - 甲\n---\n\n# 正文\n`);
+    const { container } = mountPicker(
+      `---\ntitle: 选择区\ntags:\n  - 甲\n---\n\n# 正文\n`,
+    );
     const picker = openPicker(container);
     const item = picker.querySelector(".dpb-picker-item")!;
     const tag = container.querySelector(".dpb-tag")!;
@@ -2138,9 +2155,9 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
     expect(document.querySelector('[data-testid="dpb-more-menu"]')).toBeNull();
     const menu = openMore(container);
     expect(menu).not.toBeNull();
-    const items = Array.from(
-      menu.querySelectorAll('[role="menuitem"]'),
-    ).map((el) => el.getAttribute("data-testid"));
+    const items = Array.from(menu.querySelectorAll('[role="menuitem"]')).map(
+      (el) => el.getAttribute("data-testid"),
+    );
     expect(items).toEqual([
       "dpb-menu-add-field",
       "dpb-menu-copy-from-file",
@@ -2156,7 +2173,9 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
     const selectAll = menu.querySelector(
       '[data-testid="dpb-menu-select-all"]',
     )!;
-    expect(container.querySelector('[data-testid="dpb-select-all"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="dpb-select-all"]'),
+    ).toBeNull();
 
     fireEvent.click(selectAll);
     expect(container.querySelector(".dpb-row-selected")).not.toBeNull();
@@ -2172,9 +2191,7 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
   it("#2406：全选后点击正文清空，再点全选仍全选（不反选）", () => {
     const { container } = mountMore();
     const menu = openMore(container);
-    fireEvent.click(
-      menu.querySelector('[data-testid="dpb-menu-select-all"]')!,
-    );
+    fireEvent.click(menu.querySelector('[data-testid="dpb-menu-select-all"]')!);
     expect(container.querySelector(".dpb-row-selected")).not.toBeNull();
 
     fireEvent.click(document.body);
@@ -2205,9 +2222,7 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
   it("菜单项「添加字段」触发选择区", () => {
     const { container } = mountMore();
     const menu = openMore(container);
-    fireEvent.click(
-      menu.querySelector('[data-testid="dpb-menu-add-field"]')!,
-    );
+    fireEvent.click(menu.querySelector('[data-testid="dpb-menu-add-field"]')!);
     expect(
       container.querySelector('[data-testid="dpb-field-palette"]'),
     ).not.toBeNull();
@@ -2240,7 +2255,9 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
       content: `---\ntitle: 当前文档\ntitle-2: 第二个标题\n---\n\n# 正文\n`,
     });
     const { dispatchRef } = mountMore(`---\ntitle: 当前文档\n---\n\n# 正文\n`);
-    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    const menu = openMore(
+      document.body.querySelector('[data-testid="dpb-b"]')!,
+    );
     fireEvent.click(
       menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
     );
@@ -2258,7 +2275,9 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
       content: `---\ntitle: 复制来的标题\n---\n\n# 正文\n`,
     });
     const { dispatchRef } = mountMore();
-    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    const menu = openMore(
+      document.body.querySelector('[data-testid="dpb-b"]')!,
+    );
     fireEvent.click(
       menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
     );
@@ -2278,8 +2297,12 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
       path: "/Users/test/来源.md",
       content: `---\ntitle: 复制来的标题\nnote: 复制来的备注\n---\n\n# 正文\n`,
     });
-    const { dispatchRef } = mountMore(`---\ntitle: 当前文档\nnote: 旧备注\n---\n\n# 正文\n`);
-    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    const { dispatchRef } = mountMore(
+      `---\ntitle: 当前文档\nnote: 旧备注\n---\n\n# 正文\n`,
+    );
+    const menu = openMore(
+      document.body.querySelector('[data-testid="dpb-b"]')!,
+    );
     fireEvent.click(
       menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
     );
@@ -2299,14 +2322,17 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
       content: `# 只有正文\n`,
     });
     const { dispatchRef } = mountMore();
-    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    const menu = openMore(
+      document.body.querySelector('[data-testid="dpb-b"]')!,
+    );
     fireEvent.click(
       menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
     );
 
     await waitFor(() =>
-      expect(document.querySelector('[data-testid="dpb-tpl-status"]'))
-        .not.toBeNull(),
+      expect(
+        document.querySelector('[data-testid="dpb-tpl-status"]'),
+      ).not.toBeNull(),
     );
     expect(dispatchRef.current).toHaveLength(0);
   });
@@ -2314,7 +2340,9 @@ describe("DocPropertyBar 头区「更多」菜单（#2405）", () => {
   it("用户取消选择框时不写回", async () => {
     dialogOpen.mockResolvedValue(null);
     const { dispatchRef } = mountMore();
-    const menu = openMore(document.body.querySelector('[data-testid="dpb-b"]')!);
+    const menu = openMore(
+      document.body.querySelector('[data-testid="dpb-b"]')!,
+    );
     fireEvent.click(
       menu.querySelector('[data-testid="dpb-menu-copy-from-file"]')!,
     );
@@ -2441,7 +2469,9 @@ describe("DocPropertyBar 字段名录入（#2409）", () => {
     const { container } = render(
       <DocPropertyBar content={NAME_DOC} mode="preview" docKey="tab-name-ro" />,
     );
-    expect(container.querySelector('[data-testid="dpb-name-clear"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="dpb-name-clear"]'),
+    ).toBeNull();
     expect(
       container.querySelector('[data-testid="dpb-rename-input"]'),
     ).toBeNull();
@@ -2688,7 +2718,9 @@ describe("DocPropertyBar title / tags 行删除（#2412）", () => {
       container.querySelector('[data-key="tags"] [data-testid="dpb-row-del"]'),
     ).not.toBeNull();
     expect(
-      container.querySelector('[data-key="category"] [data-testid="dpb-row-del"]'),
+      container.querySelector(
+        '[data-key="category"] [data-testid="dpb-row-del"]',
+      ),
     ).not.toBeNull();
     for (const key of ["created", "updated"]) {
       expect(
@@ -2702,7 +2734,11 @@ describe("DocPropertyBar title / tags 行删除（#2412）", () => {
   it("B 变体：删除 title 后行消失且不自动重建", () => {
     const dispatchRef = mountWithDispatch();
     const { container, rerender } = render(
-      <DocPropertyBar content={TITLE_TAGS_DOC} mode="edit" docKey="tab-t2412" />,
+      <DocPropertyBar
+        content={TITLE_TAGS_DOC}
+        mode="edit"
+        docKey="tab-t2412"
+      />,
     );
     fireEvent.click(
       container.querySelector(
@@ -2716,21 +2752,21 @@ describe("DocPropertyBar title / tags 行删除（#2412）", () => {
       TITLE_TAGS_DOC.slice(0, dispatchRef.current[0].changes.from) +
       dispatchRef.current[0].changes.insert +
       TITLE_TAGS_DOC.slice(dispatchRef.current[0].changes.to);
-    rerender(
-      <DocPropertyBar content={next} mode="edit" docKey="tab-t2412" />,
-    );
+    rerender(<DocPropertyBar content={next} mode="edit" docKey="tab-t2412" />);
     expect(container.querySelector('[data-key="title"]')).toBeNull();
   });
 
   it("B 变体：删除 tags 后行消失且不自动重建", () => {
     const dispatchRef = mountWithDispatch();
     const { container, rerender } = render(
-      <DocPropertyBar content={TITLE_TAGS_DOC} mode="edit" docKey="tab-t2412b" />,
+      <DocPropertyBar
+        content={TITLE_TAGS_DOC}
+        mode="edit"
+        docKey="tab-t2412b"
+      />,
     );
     fireEvent.click(
-      container.querySelector(
-        '[data-key="tags"] [data-testid="dpb-row-del"]',
-      )!,
+      container.querySelector('[data-key="tags"] [data-testid="dpb-row-del"]')!,
     );
     expect(dispatchRef.current).toHaveLength(1);
     expect(dispatchRef.current[0].changes.insert).not.toContain("tags:");
@@ -2739,16 +2775,18 @@ describe("DocPropertyBar title / tags 行删除（#2412）", () => {
       TITLE_TAGS_DOC.slice(0, dispatchRef.current[0].changes.from) +
       dispatchRef.current[0].changes.insert +
       TITLE_TAGS_DOC.slice(dispatchRef.current[0].changes.to);
-    rerender(
-      <DocPropertyBar content={next} mode="edit" docKey="tab-t2412b" />,
-    );
+    rerender(<DocPropertyBar content={next} mode="edit" docKey="tab-t2412b" />);
     expect(container.querySelector('[data-key="tags"]')).toBeNull();
   });
 
   it("B 变体：删除 title / tags 后托管日期仍在 footer", () => {
     const dispatchRef = mountWithDispatch();
     const { container } = render(
-      <DocPropertyBar content={TITLE_TAGS_DOC} mode="edit" docKey="tab-t2412c" />,
+      <DocPropertyBar
+        content={TITLE_TAGS_DOC}
+        mode="edit"
+        docKey="tab-t2412c"
+      />,
     );
     fireEvent.click(
       container.querySelector(
@@ -2756,15 +2794,13 @@ describe("DocPropertyBar title / tags 行删除（#2412）", () => {
       )!,
     );
     fireEvent.click(
-      container.querySelector(
-        '[data-key="tags"] [data-testid="dpb-row-del"]',
-      )!,
+      container.querySelector('[data-key="tags"] [data-testid="dpb-row-del"]')!,
     );
     const foot = container.querySelector(".dpb-b-foot")!;
     expect(foot.querySelector(".dpb-lock")).toBeNull();
-    expect(foot.querySelectorAll('[data-testid="dpb-managed-date"]')).toHaveLength(
-      2,
-    );
+    expect(
+      foot.querySelectorAll('[data-testid="dpb-managed-date"]'),
+    ).toHaveLength(2);
   });
 });
 
@@ -2820,11 +2856,13 @@ describe("DocPropertyBar 三处悬浮提示取消（#2413）", () => {
 
   it("布尔值仍保留状态 title（不在取消范围）", () => {
     const { container } = render(
-      <DocPropertyBar content={TOOLTIP_DOC} mode="preview" docKey="tab-t2413c" />,
+      <DocPropertyBar
+        content={TOOLTIP_DOC}
+        mode="preview"
+        docKey="tab-t2413c"
+      />,
     );
-    const value = container.querySelector(
-      '[data-key="published"] .dpb-bool',
-    )!;
+    const value = container.querySelector('[data-key="published"] .dpb-bool')!;
     expect(value.getAttribute("title")).toBe("已开启");
   });
 });
@@ -2939,10 +2977,16 @@ describe("DocPropertyBar 默认显隐策略（#2450 / #2719 自动隐藏）", ()
 
   it("仅托管日期：默认自动隐藏（哨兵占位，面板不渲染）", async () => {
     const { container } = render(
-      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360a" />,
+      <DocPropertyBar
+        content={COLLAPSE_DATES_DOC}
+        mode="edit"
+        docKey="tab-c2360a"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360a").fullyHidden).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360a").fullyHidden,
+      ).toBe(true),
     );
     expect(container.querySelector(".dpb-panel")).toBeNull();
     expect(
@@ -2952,24 +2996,34 @@ describe("DocPropertyBar 默认显隐策略（#2450 / #2719 自动隐藏）", ()
 
   it("无字段：默认自动隐藏", async () => {
     const { container } = render(
-      <DocPropertyBar content={COLLAPSE_EMPTY_DOC} mode="edit" docKey="tab-c2360b" />,
+      <DocPropertyBar
+        content={COLLAPSE_EMPTY_DOC}
+        mode="edit"
+        docKey="tab-c2360b"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360b").fullyHidden).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360b").fullyHidden,
+      ).toBe(true),
     );
     expect(container.querySelector(".dpb-panel")).toBeNull();
   });
 
   it("滑入哨兵显现折叠标题行，点倒三角展开（手动展开标记）", async () => {
     const { container } = render(
-      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360b2" />,
+      <DocPropertyBar
+        content={COLLAPSE_DATES_DOC}
+        mode="edit"
+        docKey="tab-c2360b2"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360b2").fullyHidden).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360b2").fullyHidden,
+      ).toBe(true),
     );
-    const zone = container.querySelector(
-      '[data-testid="dpb-reveal-zone"]',
-    )!;
+    const zone = container.querySelector('[data-testid="dpb-reveal-zone"]')!;
 
     fireEvent.mouseEnter(zone);
     await waitFor(() =>
@@ -2984,7 +3038,9 @@ describe("DocPropertyBar 默认显隐策略（#2450 / #2719 自动隐藏）", ()
       container.querySelector('[data-testid="dpb-fold-triangle"]')!,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360b2").collapsed).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360b2").collapsed,
+      ).toBe(false),
     );
     expect(container.querySelector(".dpb-b-body")).not.toBeNull();
     expect(
@@ -2994,15 +3050,25 @@ describe("DocPropertyBar 默认显隐策略（#2450 / #2719 自动隐藏）", ()
 
   it("有用户字段：默认展开（非折叠、无哨兵）", async () => {
     const { container } = render(
-      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360c" />,
+      <DocPropertyBar
+        content={COLLAPSE_USER_DOC}
+        mode="edit"
+        docKey="tab-c2360c"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360c").collapsed).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360c").collapsed,
+      ).toBe(false),
     );
-    expect(useDocPropertyPanelStore.getState().docState("tab-c2360c").fullyHidden).toBe(false);
+    expect(
+      useDocPropertyPanelStore.getState().docState("tab-c2360c").fullyHidden,
+    ).toBe(false);
     expect(container.querySelector(".dpb-panel")).not.toBeNull();
     expect(container.querySelector(".dpb-b-body")).not.toBeNull();
-    expect(container.querySelectorAll('[data-testid="dpb-row"]')).toHaveLength(2);
+    expect(container.querySelectorAll('[data-testid="dpb-row"]')).toHaveLength(
+      2,
+    );
     expect(
       container.querySelector('[data-testid="dpb-reveal-zone"]'),
     ).toBeNull();
@@ -3010,10 +3076,16 @@ describe("DocPropertyBar 默认显隐策略（#2450 / #2719 自动隐藏）", ()
 
   it("手动展开后切预览 / 编辑模式仍展开", async () => {
     const { container, rerender } = render(
-      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360d" />,
+      <DocPropertyBar
+        content={COLLAPSE_DATES_DOC}
+        mode="edit"
+        docKey="tab-c2360d"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360d").fullyHidden).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360d").fullyHidden,
+      ).toBe(true),
     );
     // 滑入显现 → 手动展开，写入「手动展开」标记。
     fireEvent.mouseEnter(
@@ -3022,77 +3094,131 @@ describe("DocPropertyBar 默认显隐策略（#2450 / #2719 自动隐藏）", ()
     fireEvent.click(
       container.querySelector('[data-testid="dpb-fold-triangle"]')!,
     );
-    expect(useDocPropertyPanelStore.getState().docState("tab-c2360d").collapsed).toBe(false);
+    expect(
+      useDocPropertyPanelStore.getState().docState("tab-c2360d").collapsed,
+    ).toBe(false);
 
     rerender(
-      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="preview" docKey="tab-c2360d" />,
+      <DocPropertyBar
+        content={COLLAPSE_DATES_DOC}
+        mode="preview"
+        docKey="tab-c2360d"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360d").fullyHidden).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360d").fullyHidden,
+      ).toBe(false),
     );
     expect(container.querySelector(".dpb-panel")).not.toBeNull();
 
     rerender(
-      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360d" />,
+      <DocPropertyBar
+        content={COLLAPSE_DATES_DOC}
+        mode="edit"
+        docKey="tab-c2360d"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360d").fullyHidden).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360d").fullyHidden,
+      ).toBe(false),
     );
     expect(container.querySelector(".dpb-panel")).not.toBeNull();
-    expect(useDocPropertyPanelStore.getState().docState("tab-c2360d").collapsed).toBe(false);
+    expect(
+      useDocPropertyPanelStore.getState().docState("tab-c2360d").collapsed,
+    ).toBe(false);
   });
 
   it("手动折叠后切模式仍折叠", async () => {
     const { rerender } = render(
-      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360e" />,
+      <DocPropertyBar
+        content={COLLAPSE_USER_DOC}
+        mode="edit"
+        docKey="tab-c2360e"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360e").collapsed).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360e").collapsed,
+      ).toBe(false),
     );
     fireEvent.click(
       document.querySelector('[data-testid="dpb-fold-triangle"]')!,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360e").collapsed).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360e").collapsed,
+      ).toBe(true),
     );
 
     rerender(
-      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="preview" docKey="tab-c2360e" />,
+      <DocPropertyBar
+        content={COLLAPSE_USER_DOC}
+        mode="preview"
+        docKey="tab-c2360e"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360e").collapsed).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360e").collapsed,
+      ).toBe(true),
     );
 
     rerender(
-      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360e" />,
+      <DocPropertyBar
+        content={COLLAPSE_USER_DOC}
+        mode="edit"
+        docKey="tab-c2360e"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360e").collapsed).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360e").collapsed,
+      ).toBe(true),
     );
   });
 
   it("切换文档按新文档字段数重新判定（手动标记缺失）", async () => {
     const { rerender } = render(
-      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360f" />,
+      <DocPropertyBar
+        content={COLLAPSE_DATES_DOC}
+        mode="edit"
+        docKey="tab-c2360f"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360f").collapsed).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360f").collapsed,
+      ).toBe(true),
     );
 
     // 切到有字段文档：默认展开。
     rerender(
-      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-c2360g" />,
+      <DocPropertyBar
+        content={COLLAPSE_USER_DOC}
+        mode="edit"
+        docKey="tab-c2360g"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360g").collapsed).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360g").collapsed,
+      ).toBe(false),
     );
 
     // 切回仅日期文档：重新默认折叠。
     rerender(
-      <DocPropertyBar content={COLLAPSE_DATES_DOC} mode="edit" docKey="tab-c2360h" />,
+      <DocPropertyBar
+        content={COLLAPSE_DATES_DOC}
+        mode="edit"
+        docKey="tab-c2360h"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-c2360h").collapsed).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-c2360h").collapsed,
+      ).toBe(true),
     );
   });
 });
@@ -3127,7 +3253,9 @@ describe("DocPropertyBar 隐藏态恢复入口（#2617）", () => {
     const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
     fireEvent.click(reopen);
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-r4-reopen2").hidden).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-r4-reopen2").hidden,
+      ).toBe(false),
     );
     expect(container.querySelector(".dpb-panel")).not.toBeNull();
     // 恢复入口只切显隐，不调用 focus（光标留在正文）。
@@ -3151,57 +3279,82 @@ describe("DocPropertyBar 双击标题行切换折叠（#2720）", () => {
 
   it("双击标题行文字折叠，再双击展开", async () => {
     const { container } = render(
-      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-2720a" />,
+      <DocPropertyBar
+        content={COLLAPSE_USER_DOC}
+        mode="edit"
+        docKey="tab-2720a"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-2720a").collapsed).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-2720a").collapsed,
+      ).toBe(false),
     );
     const title = container.querySelector(".dpb-b-title")!;
     fireEvent.doubleClick(title);
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-2720a").collapsed).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-2720a").collapsed,
+      ).toBe(true),
     );
     expect(container.querySelector(".dpb-b-body")).toBeNull();
 
     fireEvent.doubleClick(container.querySelector(".dpb-b-title")!);
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-2720a").collapsed).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-2720a").collapsed,
+      ).toBe(false),
     );
     expect(container.querySelector(".dpb-b-body")).not.toBeNull();
   });
 
   it("双击标题行空白区同样切换", async () => {
     const { container } = render(
-      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-2720b" />,
+      <DocPropertyBar
+        content={COLLAPSE_USER_DOC}
+        mode="edit"
+        docKey="tab-2720b"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-2720b").collapsed).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-2720b").collapsed,
+      ).toBe(false),
     );
     const head = container.querySelector(".dpb-b-head")!;
     // 空白区 = 标题行内非控件子节点（head 自身）。
     fireEvent.doubleClick(head);
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-2720b").collapsed).toBe(true),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-2720b").collapsed,
+      ).toBe(true),
     );
   });
 
   it("双击更多按钮不触发标题行折叠切换", async () => {
     const { container } = render(
-      <DocPropertyBar content={COLLAPSE_USER_DOC} mode="edit" docKey="tab-2720c" />,
+      <DocPropertyBar
+        content={COLLAPSE_USER_DOC}
+        mode="edit"
+        docKey="tab-2720c"
+      />,
     );
     await waitFor(() =>
-      expect(useDocPropertyPanelStore.getState().docState("tab-2720c").collapsed).toBe(false),
+      expect(
+        useDocPropertyPanelStore.getState().docState("tab-2720c").collapsed,
+      ).toBe(false),
     );
     const more = container.querySelector('[data-testid="dpb-more"]')!;
     fireEvent.click(more);
     // 更多按钮自身 onClick 打开菜单；标题行 capture 因控件排除不切换折叠。
-    expect(useDocPropertyPanelStore.getState().docState("tab-2720c").collapsed).toBe(false);
+    expect(
+      useDocPropertyPanelStore.getState().docState("tab-2720c").collapsed,
+    ).toBe(false);
     expect(
       document.querySelector('[data-testid="dpb-more-menu"]'),
     ).not.toBeNull();
   });
 });
-
 
 describe("DocPropertyBar 分屏跨格隔离（#2719）", () => {
   beforeEach(() => {
@@ -3357,13 +3510,17 @@ describe("DocPropertyBar 渐进式恢复不剪除类型覆盖（#2078）", () =>
     const labelsRow = container.querySelector('[data-key="labels"]')!;
     expect(labelsRow).not.toBeNull();
     expect(labelsRow.querySelectorAll(".dpb-tag")).toHaveLength(1);
-    expect(labelsRow.querySelector('[data-testid="dpb-chip-value"]')).not.toBeNull();
+    expect(
+      labelsRow.querySelector('[data-testid="dpb-chip-value"]'),
+    ).not.toBeNull();
 
     // choice 声明为 multiselect：编辑态渲染多选编辑器（选项胶囊 + 输入入口）。
     const choiceRow = container.querySelector('[data-key="choice"]')!;
     expect(choiceRow).not.toBeNull();
     expect(choiceRow.querySelectorAll(".dpb-opt-chip")).toHaveLength(2);
-    expect(choiceRow.querySelector('[data-testid="dpb-chip-value"]')).not.toBeNull();
+    expect(
+      choiceRow.querySelector('[data-testid="dpb-chip-value"]'),
+    ).not.toBeNull();
 
     expect(readDocFieldTypes(RESTART_DOC_PATH)).toEqual({
       labels: "tags",
