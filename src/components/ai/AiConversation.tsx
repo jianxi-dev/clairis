@@ -1,6 +1,36 @@
 import { useEffect, useRef, useState } from "react";
-import { selectActiveSessionMessages, useAiEntryStore } from "../../hooks/useAiEntry";
+import {
+  selectActiveSessionMessages,
+  useAiEntryStore,
+  type AgentTurnProgress,
+} from "../../hooks/useAiEntry";
 import { getMenuItems } from "../../lib/dataSurfaces/store";
+
+function describeProgress(progress: AgentTurnProgress | null): string {
+  if (!progress) return "准备中…";
+  switch (progress.phase) {
+    case "prepare":
+      return "准备中…";
+    case "model":
+      return "等待模型…";
+    case "tool":
+      return progress.toolName
+        ? `执行工具 ${progress.toolName}…`
+        : "执行工具…";
+    case "tool_done":
+      return progress.toolName
+        ? `工具 ${progress.toolName} 完成`
+        : "工具完成";
+    case "done":
+      return "生成回答…";
+    case "cancelled":
+      return "已取消";
+    case "error":
+      return "出了点问题";
+    default:
+      return "处理中…";
+  }
+}
 
 /**
  * AI 对话正文（layout-portal 9.1）——右侧 Agent 边栏内唯一宿主。
@@ -12,6 +42,7 @@ export default function AiConversation() {
   const messages = useAiEntryStore(selectActiveSessionMessages);
   const input = useAiEntryStore((s) => s.input);
   const submitting = useAiEntryStore((s) => s.submitting);
+  const turnProgress = useAiEntryStore((s) => s.turnProgress);
   const pendingConfirm = useAiEntryStore((s) => s.pendingConfirm);
 
   const [presetOpen, setPresetOpen] = useState(false);
@@ -25,6 +56,8 @@ export default function AiConversation() {
   const submit = () => {
     useAiEntryStore.getState().requestSubmit(useAiEntryStore.getState().input);
   };
+
+  const progressText = describeProgress(turnProgress);
 
   return (
     <div className="flex h-full min-h-0 flex-col text-sm">
@@ -60,6 +93,27 @@ export default function AiConversation() {
           </ul>
         )}
       </div>
+
+      {submitting && (
+        <div className="flex items-center justify-start gap-1.5 px-2.5 pb-1.5 text-xs text-[var(--app-text-3)]">
+          <span
+            data-agent-progress
+            className="min-w-0 max-w-[70%] truncate"
+            aria-live="polite"
+          >
+            {progressText}
+          </span>
+          <button
+            type="button"
+            data-testid="agent-cancel"
+            aria-label="取消"
+            onClick={() => useAiEntryStore.getState().cancelTurn()}
+            className="shrink-0 rounded px-1.5 py-0.5 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+          >
+            取消
+          </button>
+        </div>
+      )}
 
       {pendingConfirm && (
         <div

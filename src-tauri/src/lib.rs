@@ -21,7 +21,7 @@ mod validation;
 mod xlsx_viewer;
 mod xmind_viewer;
 
-use commands::ai_agent_cmd::run_agent_turn;
+use commands::ai_agent_cmd::{agent_cancel, run_agent_turn};
 use commands::browser_cmd::{
     browser_back, browser_clear_site_data, browser_close, browser_find, browser_forward,
     browser_favicon,
@@ -699,6 +699,7 @@ pub fn run() {
             browser_history_remove,
             browser_history_clear,
             run_agent_turn,
+            agent_cancel,
             commands::sessions_cmd::sessions_list,
             commands::sessions_cmd::sessions_save,
             commands::sessions_cmd::sessions_delete,

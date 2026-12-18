@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { isTauriEnv } from "../utils/tauri";
 import { useEditorStore } from "../stores/editorStore";
 import { useStore } from "../stores/index";
@@ -72,10 +73,54 @@ const seenKinds = new Set<string>();
 
 let loadSessionsInFlight: Promise<void> | null = null;
 
+/**
+ * `agent_turn_progress` 监听（模块级单例）：只在 Tauri 环境注册一次，
+ * 事件到达时投影到 store；非本回合的事件直接忽略。
+ */
+let progressListenerInFlight: Promise<UnlistenFnLike> | null = null;
+type UnlistenFnLike = () => void;
+
+/** 测试钩子：最近一次注册的进度回调（供 vitest 触发事件）。 */
+export let progressHandlerForTest:
+  | ((event: { payload: Record<string, unknown> }) => void)
+  | null = null;
+
+function applyProgressEvent(event: { payload: Record<string, unknown> }): void {
+  const payload = event.payload ?? {};
+  const store = useAiEntryStore.getState();
+  if (!store.turnId || payload.turnId !== store.turnId) return;
+  store.setTurnProgress({
+    phase: typeof payload.phase === "string" ? payload.phase : "",
+    toolName: typeof payload.toolName === "string" ? payload.toolName : undefined,
+    callIndex: typeof payload.callIndex === "number" ? payload.callIndex : undefined,
+    elapsedMs: typeof payload.elapsedMs === "number" ? payload.elapsedMs : undefined,
+  });
+}
+
+async function ensureProgressListener(): Promise<void> {
+  if (!isTauriEnv()) return;
+  if (progressListenerInFlight) return;
+  progressHandlerForTest = applyProgressEvent;
+  progressListenerInFlight = (async () => {
+    try {
+      const unlisten = await listen<Record<string, unknown>>(
+        "agent_turn_progress",
+        applyProgressEvent,
+      );
+      return unlisten;
+    } catch {
+      return () => {};
+    }
+  })();
+  await progressListenerInFlight;
+}
+
 /** 测试与整仓重置用：清空「本会话已确认类别」。 */
 export function __resetAiSession(): void {
   seenKinds.clear();
   loadSessionsInFlight = null;
+  progressListenerInFlight = null;
+  progressHandlerForTest = null;
 }
 
 export function parseSnapshotTime(name: string): Date | null {
@@ -121,11 +166,22 @@ interface AgentReply {
   tool_calls: string[];
 }
 
+/** 回合进度（`agent_turn_progress` 事件投影）。 */
+export interface AgentTurnProgress {
+  phase: string;
+  toolName?: string;
+  callIndex?: number;
+  elapsedMs?: number;
+}
+
 interface AiEntryState {
   // 既有：对话与撤销状态（input/submitting/undo 为全局瞬时态；messages 已下沉到会话）
   overlayOpen: boolean;
   input: string;
   submitting: boolean;
+  runningSessionId: string | null;
+  turnId: string | null;
+  turnProgress: AgentTurnProgress | null;
   pendingConfirm: AiPendingConfirm | null;
   undoVisible: boolean;
   undoTarget: string | null;
@@ -147,6 +203,7 @@ interface AiEntryState {
   requestSubmit: (text: string, kind?: string) => void;
   confirmPendingSubmit: () => void;
   cancelPendingSubmit: () => void;
+  cancelTurn: () => void;
   executeViewChange: (
     patch: Partial<ViewSpec>,
     kind: string,
@@ -172,6 +229,7 @@ interface AiEntryState {
   deleteSession: (id: string) => void;
   loadSessions: () => Promise<void>;
   continueInSidebar: () => void;
+  setTurnProgress: (progress: AgentTurnProgress | null) => void;
 }
 
 /** 活动会话的消息（组件与测试的唯一读取口径）。 */
@@ -203,6 +261,15 @@ let _idCounter = 0;
 function nextId(): string {
   _idCounter += 1;
   return `ai-${Date.now()}-${_idCounter}`;
+}
+
+function newTurnId(): string {
+  const cryptoObj =
+    typeof globalThis !== "undefined" ? (globalThis.crypto as Crypto | undefined) : undefined;
+  if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
+    return cryptoObj.randomUUID();
+  }
+  return `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 let undoTimer: ReturnType<typeof setTimeout> | null = null;
@@ -263,11 +330,19 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     const trimmed = text.trim();
     if (!trimmed || get().submitting) return;
     const sessionId = get().activeSessionId;
-    set({ input: "", submitting: true });
+    const turnId = newTurnId();
+    set({
+      input: "",
+      submitting: true,
+      runningSessionId: sessionId,
+      turnId,
+      turnProgress: { phase: "prepare" },
+    });
     appendMessage({ id: nextId(), role: "user", content: trimmed }, sessionId);
+    void ensureProgressListener();
 
     if (!isTauriEnv()) {
-      set({ submitting: false });
+      set({ submitting: false, runningSessionId: null, turnId: null, turnProgress: null });
       appendMessage(
         {
           id: nextId(),
@@ -289,8 +364,8 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
 
         const reply = await invoke<AgentReply>("run_agent_turn", {
           messages: [{ role: "user", content: trimmed }],
+          turnId,
         });
-
         const after = await invoke<string[]>("list_config_snapshots");
         const changed = after.length > before.length;
         // bug #1484：AI 写类工具落盘可能撞上前端保存的 echo 窗口被整包丢弃，
@@ -315,7 +390,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           );
         }
 
-        set({ submitting: false });
+        set({ submitting: false, runningSessionId: null, turnId: null, turnProgress: null });
         appendMessage(
           {
             id: nextId(),
@@ -326,7 +401,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           sessionId,
         );
       } catch (err) {
-        set({ submitting: false });
+        set({ submitting: false, runningSessionId: null, turnId: null, turnProgress: null });
         appendMessage(
           {
             id: nextId(),
@@ -344,6 +419,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     overlayOpen: false,
     input: "",
     submitting: false,
+    runningSessionId: null,
+    turnId: null,
+    turnProgress: null,
     pendingConfirm: null,
     undoVisible: false,
     undoTarget: null,
@@ -397,6 +475,16 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       pendingViewPatch = null;
       set({ pendingConfirm: null });
     },
+
+    cancelTurn: () => {
+      const { turnId, submitting } = get();
+      if (!submitting || !turnId) return;
+      void invoke("agent_cancel", { turnId }).catch(() => {
+        // 取消请求失败不打断界面；后端回合仍会自然结束。
+      });
+    },
+
+    setTurnProgress: (progress) => set({ turnProgress: progress }),
 
     executeViewChange: (patch, kind, summary) => {
       const preSpec = useStore.getState().captureViewSpec();
