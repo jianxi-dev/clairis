@@ -1102,7 +1102,8 @@ class BlockHandlePlugin {
       return;
     }
 
-    // 表格 / 高亮块：贴块渲染矩形的垂直中心（D6），不落块首行行盒左上角。
+    // 表格 / 高亮块：与块顶部对齐（#2832 对账 #4——用户裁定「默认顶部对齐」
+    // 为原设定，替换原 D6 垂直居中口径）；水平贴块左缘外侧不变。
     if (entry.kind === "block" && WIDGET_SELECTOR[entry.block.type]) {
       const widget = this.blockWidgetRect(entry.block);
       if (widget) {
@@ -1111,8 +1112,7 @@ class BlockHandlePlugin {
           return;
         }
         this.showHandle(el);
-        const top =
-          widget.top + widget.height / 2 - base.top - HANDLE_HEIGHT_PX / 2;
+        const top = widget.top - base.top;
         el.style.top = `${Math.max(0, Math.round(top))}px`;
         el.style.left = `${Math.max(
           0,
@@ -1123,7 +1123,7 @@ class BlockHandlePlugin {
     }
 
     // 引用容器内的嵌套块（段落 / 标题）：行盒在 widget DOM 内，`domAtPos`
-    // 拿不到 `.cm-line`，改贴引用卡片矩形（与容器手柄同策略）。
+    // 拿不到 `.cm-line`，改贴引用卡片矩形顶部（#2832 统一顶部对齐同口径）。
     const quoteCard = this.quoteCardOf(entry.block.from);
     if (quoteCard) {
       if (!isRectInViewport(quoteCard, viewport)) {
@@ -1131,15 +1131,7 @@ class BlockHandlePlugin {
         return;
       }
       this.showHandle(el);
-      el.style.top = `${Math.max(
-        0,
-        Math.round(
-          quoteCard.top +
-            quoteCard.height / 2 -
-            base.top -
-            HANDLE_HEIGHT_PX / 2,
-        ),
-      )}px`;
+      el.style.top = `${Math.max(0, Math.round(quoteCard.top - base.top))}px`;
       el.style.left = `${Math.max(
         0,
         Math.round(
@@ -1249,6 +1241,13 @@ class BlockHandlePlugin {
     if (block.type === "blockquote") {
       const el = this.view.dom.querySelector<HTMLElement>(
         `.cm-quote-container[data-quote-from="${block.from}"]`,
+      );
+      return el ? el.getBoundingClientRect() : null;
+    }
+    // callout 卡片同为块级 widget：按 data-callout-from 定位（#2832）。
+    if (block.type === "callout") {
+      const el = this.view.dom.querySelector<HTMLElement>(
+        `.cm-callout[data-callout-from="${block.from}"]`,
       );
       return el ? el.getBoundingClientRect() : null;
     }

@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import fs from "node:fs";
 import path from "node:path";
@@ -51,6 +59,21 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+});
+
+// docx-preview 在模块层挂了延时任务（computePixelToPoint），会在测试环境
+// 拆除后才触达 document → vitest 记为 uncaught exception 拦下整轮退出码。
+// 在 afterAll 里让墙钟走完该定时器（1.1s > 库内部 1s 延时），环境存活期内
+// 它触达完毕，不再越界。
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+});
+
+// docx-preview 内部有延迟定时器（computePixelToPoint）读 document：若在
+// vitest 拆掉 jsdom 环境之后才触发会抛 ReferenceError（unhandled error，
+// 拦掉整条 npm test 门禁）。收尾时等定时器在环境存活期内触达完毕。
+afterAll(async () => {
+  await new Promise((r) => setTimeout(r, 1100));
 });
 
 describe("DocxViewer docx-preview 只读渲染", () => {
@@ -195,7 +218,9 @@ describe("docxRender 净化与锚点", () => {
         <a href="#local">anchor</a>
       </article></section>`;
     sanitizeDocxDom(host);
-    expect(host.querySelector("script, iframe, link, object, embed")).toBeNull();
+    expect(
+      host.querySelector("script, iframe, link, object, embed"),
+    ).toBeNull();
     expect(host.querySelector("p")?.getAttribute("onclick")).toBeNull();
     const imgs = Array.from(host.querySelectorAll("img"));
     expect(imgs[0].hasAttribute("src")).toBe(false);
@@ -224,9 +249,9 @@ describe("docxRender 净化与锚点", () => {
     expect(applyDocxAnchors(host, [unit(0, "a", "k0")])).toBe(0);
     expect(host.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
 
-    expect(applyDocxAnchors(host, [unit(1, "b", "k1"), unit(0, "a", "k0")])).toBe(
-      2,
-    );
+    expect(
+      applyDocxAnchors(host, [unit(1, "b", "k1"), unit(0, "a", "k0")]),
+    ).toBe(2);
     const anchors = Array.from(
       host.querySelectorAll("[data-biaoyue-anchor]"),
     ).map((el) => el.getAttribute("data-biaoyue-anchor"));
