@@ -70,6 +70,8 @@ function snapshot(tag: string): void {
         contentW: r ? Math.round(r.width) : null,
         contentH: r ? Math.round(r.height) : null,
         frozen: content?.dataset.paneFrozen ?? null,
+        inlineWidth: content?.style.width || null,
+        flex: content?.style.flex || null,
         scroll: scroller
           ? `${Math.round(scroller.scrollLeft)},${Math.round(scroller.scrollTop)}`
           : null,

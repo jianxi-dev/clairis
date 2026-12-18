@@ -73,6 +73,9 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
         frozen: content.dataset.paneFrozen ?? null,
         inlineWidth: content.style.width,
         inlineBoxSizing: content.style.boxSizing,
+        flex: content.style.flex,
+        flexGrow: getComputedStyle(content).flexGrow,
+        flexShrink: getComputedStyle(content).flexShrink,
         paneWidth: Math.round(pane.getBoundingClientRect().width),
         contentWidth: Math.round(content.getBoundingClientRect().width),
         marginInline: getComputedStyle(content).marginInline,
@@ -111,7 +114,13 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
   expect(duringFreeze!.marginInline).toBe("0px");
   // v3：拖动期纸面提升为独立合成层，主层重画不波及内容纹理。
   expect(duringFreeze!.transform).toBe("matrix(1, 0, 0, 1, 0, 0)");
+  // v6：CM6 base 的 flex-grow:2 会把内联 width 当 flex-basis 拉伸——冻结必须
+  // 同时关掉 flex（flex:none），内联宽度才是最终宽度。Chromium 会把
+  // flex:none + width 序列化成 "0 0 <width>px"，故用 computed 值判定。
+  expect(duringFreeze!.flexGrow).toBe("0");
+  expect(duringFreeze!.flexShrink).toBe("0");
   const frozenWidth = duringFreeze!.contentWidth;
+  const frozenInline = duringFreeze!.inlineWidth;
   // v5：块把手定位冻结——拖动期不再逐帧重定位（layout thrashing 主因）。
   const readHandle = () =>
     page.evaluate(() => {
@@ -129,6 +138,10 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
   expect(deeper!.frozen).toBe("1");
   expect(deeper!.paneWidth).toBeLessThan(duringFreeze!.paneWidth);
   expect(deeper!.contentWidth).toBe(frozenWidth);
+  // 内联锁定值全程不被清（flex:none 下它是唯一宽度来源）。
+  expect(deeper!.inlineWidth).toBe(frozenInline);
+  expect(deeper!.flexGrow).toBe("0");
+  expect(deeper!.flexShrink).toBe("0");
   const handleDuring = await readHandle();
   if (handleBefore && handleDuring) {
     expect(handleDuring).toEqual(handleBefore);
