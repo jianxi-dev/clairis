@@ -327,6 +327,18 @@ token 缺失时组件按 `var(--sf-ctrl-height, 27px)` 回落，不静默失效�
 
 阈值取 WCAG AA 正文 4.5 / 大字 3 / 增强 7 三档。危险色由 `--app-danger` 承载，C 项读该 token、缺失时回落 §6 现值（亮 `#a8402f` / 暗 `#e08b7a`）。status 四组（success / warning / error / info）首期不启用，后续按同一 token 化路径补齐后再开。本表是这些数值的唯一来源，组件与票面引用条款号，不复制数值。
 
+### 7.9 右侧 Agent 边栏尺寸
+
+右侧 Agent 边栏（全局栏，非窗格 leaf）的宽度三值只在此定义一次；组件与样式只引 token 名，不写死像素。
+
+| 规范值 | 值 | 用途 |
+|---|---|---|
+| `--agent-sidebar-width` | 360px | 右侧 Agent 边栏默认宽度 |
+| `--agent-sidebar-min-width` | 280px | 拖拽收缩下限 |
+| `--agent-sidebar-max-width` | 560px | 拖拽扩张上限 |
+
+交互约定：分隔线拖拽宽度 SHALL 钳制在 [`--agent-sidebar-min-width`, `--agent-sidebar-max-width`] 区间内；松手后宽度记忆（会话内保留，跨启动恢复）。边栏内边距 / 区块间隔取 §3 间距刻度（`--space-8` / `--space-16`），不另立数值。
+
 ## 8. 明确不做
 
 不为每个像素立法；不做组件模式库；不做动效规范；不做品牌指南；不机检 §7.3 审美判据；§7.8 语义色对比度由 `scripts/check-tokens.mjs` C 项机检；不因本文件重画已定案图标。交互条款（零横线 / 反馈三档 / 禁用而非隐藏 / Esc 只退场）见 [interaction.md](./interaction.md)。
