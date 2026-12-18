@@ -9,6 +9,16 @@ import {
   smartBackspace,
 } from "../../editors/smart-input";
 
+// jsdom 的 Range 没有 getClientRects；CM6 measure 的 rAF 回调会调用它，
+// 缺少时以 unhandled error 拦下 vitest 退出码（见 callout-insert.test.ts）。
+if (typeof Range !== "undefined" && !("getClientRects" in Range.prototype)) {
+  Object.defineProperty(
+    Range.prototype as unknown as { getClientRects: () => DOMRectList },
+    "getClientRects",
+    { value: () => [] as unknown as DOMRectList, configurable: true },
+  );
+}
+
 function makeView(doc: string, cursorAt: number): EditorView {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -28,14 +38,12 @@ describe("#2834 Tab 步长（每级 2 空格）", () => {
     document.body.innerHTML = "";
   });
 
-  afterEach(() => {
-    view?.destroy();
-  });
   afterEach(async () => {
     // 清掉挂起的量测 rAF：jsdom 的 Range.getClientRects 未实现，延迟触发
     // 会记为 unhandled error 拦下退出码。destroy 后再等一拍，让已入队的
     // jsdom rAF（setTimeout 驱动）回调跑完。
     view?.destroy();
+    view = undefined;
     await new Promise((r) => setTimeout(r, 30));
   });
 
@@ -77,15 +85,17 @@ describe("#2834 行首退格先退层", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
   });
-  afterEach(() => {
+  afterEach(async () => {
     view?.destroy();
+    view = undefined;
+    await new Promise((r) => setTimeout(r, 30));
   });
 
   it("二级行首退格 → 退为一级（不合并上一行）", () => {
     const doc = "- 上一行\n  - [ ] 子任务";
     const lineStart = doc.indexOf("  - [ ]");
     // 光标放在 marker 之后正文首（indentLen=2 + markerLen=6 → +8）
-    const view = makeView(doc, lineStart + 8);
+    view = makeView(doc, lineStart + 8);
     expect(smartBackspace(view)).toBe(true);
     const text = view.state.doc.toString();
     expect(text).toContain("- 上一行");
@@ -96,7 +106,7 @@ describe("#2834 行首退格先退层", () => {
   it("顶级行首（marker 前）退格 → 保持既有合并路径不回归", () => {
     const doc = "- 上一行\n- [ ] 顶层任务";
     const lineStart = doc.indexOf("- [ ]");
-    const view = makeView(doc, lineStart);
+    view = makeView(doc, lineStart);
     // 顶层无缩进可退：smartBackspace 不拦截（返回 false 走默认删除）
     expect(smartBackspace(view)).toBe(false);
   });
