@@ -3,13 +3,17 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 
 /**
- * 隐藏态悬停浮层（rail-hover-overlay / 1.1，#2823；1.2，#2824）。
+ * 隐藏态悬停浮层（rail-hover-overlay / 1.1，#2823；1.2，#2824）+ 分隔线拖拽收起（1.3，#2825）。
  *
  * 验收锚点（anchors.md R-1）：
  * - A-1.1 隐藏态入口悬停 ≥90ms 浮层展开；飞过（<90ms）不展开
  * - A-1.2 浮层宽 280px（≤1px）、贴左缘 x=0（≤1px）、展开前后正文宽度差 = 0
  * - A-1.3 入口→面板连续移动浮层可见性翻转次数 = 0
  * - A-1.4 离开两者 ≤150ms 收起；正文宽度增量 > 0
+ * - A-3.1 显示态拖分隔线至 <240px 松手 → 栏收起为隐藏态（正文占满宽度）
+ * - A-3.2 拖线收起后再次展开 → 宽度 = 收起前记忆值（默认 280px）
+ * - A-3.3 拖动位置 ≥240px 松手 → 保持显示并持久化该宽度（偏差 ≤1px）
+ * - A-3.4 浮层形态下分隔线出现数 = 0（浮层不可拖拽）
  *
  * 验收锚点（anchors.md R-2，1.2 逃生与可访问性）：
  * - A-2.1 Esc 收起且焦点归还入口（焦点元素 = 入口按钮）
@@ -538,4 +542,136 @@ test("A-1.6 持久两态切换往返（点击 / ⌘\\；恢复宽度 = 记忆值
   expect(await ariaExpanded(page)).toBe("true");
 
   await shot(page, "13-pinned-toggle-roundtrip");
+});
+
+// ── R-3 分隔线拖拽收起（1.3，#2825）──────────────────────────────
+
+/** 读 store 的 railState。 */
+async function railStateOf(page: Page): Promise<string> {
+  return page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __biaoyue_store__: { getState: () => { railState: string } };
+        }
+      ).__biaoyue_store__.getState().railState,
+  );
+}
+
+/** 读面板的 data-rail-pinned-width（当前渲染宽度）。 */
+async function panelWidth(page: Page): Promise<number> {
+  const attr = await page
+    .getByTestId("rail-panel")
+    .getAttribute("data-rail-pinned-width");
+  if (attr === null) throw new Error("rail-panel 无 data-rail-pinned-width");
+  return Number(attr);
+}
+
+/**
+ * 真实指针拖拽分隔线：down → move（分步）→ up。
+ * 从 handle 中心起手，向左移动 deltaX。
+ */
+async function dragHandle(
+  page: Page,
+  deltaX: number,
+  steps = 8,
+): Promise<void> {
+  const handle = page.getByTestId("rail-resize-handle");
+  const box = await handle.boundingBox();
+  if (!box) throw new Error("rail-resize-handle 不可测量");
+  const startX = box.x + box.width / 2;
+  const startY = box.y + box.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(startX + (deltaX * i) / steps, startY);
+  }
+  await page.mouse.up();
+}
+
+test("A-3.1 拖线收起：显示态拖分隔线至 <240px 松手 → 栏收起为隐藏态", async ({
+  page,
+}) => {
+  await boot(page);
+  await pinRail(page);
+
+  const pinnedW = await bodyWidth(page);
+  // 显示态正文被挤压（< 满宽）。
+  const fullW = await page.evaluate(
+    () => (window as unknown as { innerWidth: number }).innerWidth,
+  );
+  expect(pinnedW).toBeLessThan(fullW);
+
+  // 向左拖 100px：280 → 180（<240），松手。
+  await dragHandle(page, -100);
+
+  // 栏收起为隐藏态：面板消失、railState 归 collapsed。
+  await expect(page.getByTestId("rail-panel")).toHaveCount(0);
+  expect(await railStateOf(page)).toBe("collapsed");
+
+  // 正文占满宽度（无半宽残留）。
+  await expect
+    .poll(() => bodyWidth(page), { timeout: 2000 })
+    .toBe(fullW);
+
+  await shot(page, "05-drag-collapse");
+});
+
+test("A-3.2 记忆恢复：拖线收起后再次展开 → 宽度 = 收起前记忆值（280px）", async ({
+  page,
+}) => {
+  await boot(page);
+  await pinRail(page);
+
+  // 收起前记忆值 = 默认 280。
+  expect(await panelWidth(page)).toBe(280);
+
+  // 拖到 <240 松手收起。
+  await dragHandle(page, -100);
+  await expect(page.getByTestId("rail-panel")).toHaveCount(0);
+
+  // 再次展开（点击入口等价路径：直接置 pinned）。
+  await pinRail(page);
+
+  // 宽度严格等于收起前记忆值（280px）。
+  expect(await panelWidth(page)).toBe(280);
+
+  await shot(page, "06-memory-restore");
+});
+
+test("A-3.3 ≥240 保持：拖动位置 ≥240px 松手 → 保持显示并持久化该宽度", async ({
+  page,
+}) => {
+  await boot(page);
+  await pinRail(page);
+
+  // 向右拖 40px：280 → 320（≥240），松手。
+  await dragHandle(page, 40);
+
+  // 保持显示。
+  await expect(page.getByTestId("rail-panel")).toBeVisible();
+  expect(await railStateOf(page)).toBe("pinned");
+
+  // 宽度 = 松手位置值（偏差 ≤1px）。
+  expect(Math.abs((await panelWidth(page)) - 320)).toBeLessThanOrEqual(1);
+
+  await shot(page, "07-drag-persist");
+});
+
+test("A-3.4 浮层无分隔线：浮层展开态 rail-resize-handle 出现数 = 0", async ({
+  page,
+}) => {
+  await boot(page);
+
+  // 隐藏态入口悬停唤出浮层。
+  const entry = page.getByTestId("pane-toggle-left");
+  await entry.hover();
+  await expect
+    .poll(() => overlayCount(page), { timeout: 2000 })
+    .toBeGreaterThan(0);
+
+  // 浮层形态下无分隔线（浮层固定 280px、不可拖拽）。
+  expect(await page.getByTestId("rail-resize-handle").count()).toBe(0);
+
+  await shot(page, "08-overlay-no-handle");
 });

@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "drag-collapse-below-min",
+      "screenshot": ".artifacts/2825/05-drag-collapse.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T10:36:49Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "drag-collapse-memory-restore",
+      "screenshot": ".artifacts/2825/06-memory-restore.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T10:36:49Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "drag-persist-at-min-above",
+      "screenshot": ".artifacts/2825/07-drag-persist.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T10:36:49Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "overlay-no-resize-handle",
+      "screenshot": ".artifacts/2825/08-overlay-no-handle.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T10:36:49Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

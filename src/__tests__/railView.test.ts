@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  RAIL_DRAG_PREVIEW_MIN,
   RAIL_SEARCH_TIMES,
   RAIL_SECTIONS,
   RAIL_WIDTH_PX,
@@ -9,6 +10,7 @@ import {
   matchRanges,
   nextRailState,
   normalizeRailState,
+  planRailDragRelease,
   splitByRanges,
   timeBucketOf,
   type RailEvent,
@@ -82,6 +84,29 @@ describe("normalizeRailState —— 旧持久值归一", () => {
     expect(normalizeRailState("hover")).toBe("collapsed");
     expect(normalizeRailState(undefined)).toBe("collapsed");
     expect(normalizeRailState("unknown")).toBe("collapsed");
+  });
+});
+
+describe("planRailDragRelease —— 分隔线拖拽松手判定", () => {
+  const MIN = 240;
+
+  it("松手 <240 → 收起（collapse）", () => {
+    expect(planRailDragRelease(239, MIN)).toBe("collapse");
+    expect(planRailDragRelease(0, MIN)).toBe("collapse");
+  });
+
+  it("松手 ≥240 → 保持显示并持久化（persist）", () => {
+    expect(planRailDragRelease(240, MIN)).toBe("persist");
+    expect(planRailDragRelease(280, MIN)).toBe("persist");
+    expect(planRailDragRelease(360, MIN)).toBe("persist");
+  });
+
+  it("边界：恰好等于 min 判 persist（不收起）", () => {
+    expect(planRailDragRelease(MIN, MIN)).toBe("persist");
+  });
+
+  it("预览下限为 0：拖到最左仍可预览、不实时收起", () => {
+    expect(RAIL_DRAG_PREVIEW_MIN).toBe(0);
   });
 });
 
