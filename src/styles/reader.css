@@ -1870,3 +1870,40 @@ html.dark[data-skin="clay"] .cm-editor-container {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ── 隐藏态悬停浮层（rail-hover-overlay / 1.1）──────────────────
+ * 入口 dwell 90ms 唤出；portal 到 body、贴窗口左缘、宽 280px、浮于正文之上
+ * 不挤压。透明内边距桥接入口与面板间隙（R2，取值参照 .capsule-panel 先例）。
+ * 视觉锚点：design-system:§阅读排版（rail 样式域）。 */
+.rail-hover-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2147483000;
+  display: flex;
+  flex-direction: column;
+  width: 17.5rem;
+  height: 100vh;
+  /* R2 桥接：顶部透明内边距承担入口与面板间的视觉间隙，不留空白死区。
+     容器 pointer-events:none 让入口按钮保持可点击；面板内容 auto 捕获事件。 */
+  padding-top: 2.25rem;
+  background: transparent;
+  box-shadow: var(--shadow-panel);
+  pointer-events: none;
+}
+
+.rail-hover-overlay > .rail-hover-overlay-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+}
+
+.rail-hover-overlay > .rail-hover-overlay-body > .rail-panel {
+  flex: 1;
+  min-height: 0;
+  border-right: 1px solid var(--app-border);
+  border-radius: 0 var(--radius-8) var(--radius-8) 0;
+  overflow: hidden;
+}

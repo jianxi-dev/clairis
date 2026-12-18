@@ -31,6 +31,12 @@ import {
   paneDegradationOn,
 } from "../../lib/paneResizeDegradation";
 import { nextPaneMode, type PaneMenuAction } from "../../lib/paneHeaderMenu";
+import {
+  RAIL_HOVER_DWELL_MS,
+  RAIL_HOVER_GRACE_MS,
+  planClose,
+} from "../../lib/railHover";
+import ReadingRail from "../Rail/ReadingRail";
 import { getMenuItems, type MenuItem } from "../../lib/dataSurfaces/store";
 import { useAiEntryStore } from "../../hooks/useAiEntry";
 import { log } from "../../utils/log";
@@ -395,6 +401,83 @@ function PaneHeader({
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const menuPanelRef = useRef<HTMLDivElement | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 隐藏态悬停浮层（rail-hover-overlay / 1.1）：入口 dwell 90ms 唤出、
+  // 并集保持（R1）、宽限 120ms 收起。浮层为组件内瞬态，不写 store。
+  const [railOverlayOpen, setRailOverlayOpen] = useState(false);
+  const railEntryRef = useRef<HTMLButtonElement | null>(null);
+  const railOverlayRef = useRef<HTMLDivElement | null>(null);
+  const railOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const railCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelRailOpen = useCallback(() => {
+    if (railOpenTimer.current !== null) {
+      clearTimeout(railOpenTimer.current);
+      railOpenTimer.current = null;
+    }
+  }, []);
+  const cancelRailClose = useCallback(() => {
+    if (railCloseTimer.current !== null) {
+      clearTimeout(railCloseTimer.current);
+      railCloseTimer.current = null;
+    }
+  }, []);
+  const scheduleRailClose = useCallback(() => {
+    cancelRailClose();
+    railCloseTimer.current = setTimeout(() => {
+      railCloseTimer.current = null;
+      setRailOverlayOpen(false);
+    }, RAIL_HOVER_GRACE_MS);
+  }, [cancelRailClose]);
+
+  // 卸载清理（R4）：清两个 timer。
+  useEffect(
+    () => () => {
+      cancelRailOpen();
+      cancelRailClose();
+    },
+    [cancelRailOpen, cancelRailClose],
+  );
+
+  // 入口 pointerenter：隐藏态才排 dwell；显示态悬停无效果（spec 显示态悬停无效果）。
+  const onRailEntryEnter = useCallback(() => {
+    if (railPinned) return;
+    cancelRailClose();
+    cancelRailOpen();
+    railOpenTimer.current = setTimeout(() => {
+      railOpenTimer.current = null;
+      setRailOverlayOpen(true);
+    }, RAIL_HOVER_DWELL_MS);
+  }, [railPinned, cancelRailClose, cancelRailOpen]);
+
+  // 入口 pointerleave：relatedTarget 落在入口或浮层内 = 没离开并集，不排期（R1）。
+  const onRailEntryLeave = useCallback(
+    (e: ReactPointerEvent<HTMLButtonElement>) => {
+      cancelRailOpen();
+      if (!railOverlayOpen) return;
+      if (planClose(e.relatedTarget, { entry: railEntryRef.current, panel: railOverlayRef.current }) === null) {
+        return;
+      }
+      scheduleRailClose();
+    },
+    [railOverlayOpen, cancelRailOpen, scheduleRailClose],
+  );
+
+  // 浮层 pointerenter：进入即取消已排期关闭（R1）。
+  const onRailOverlayEnter = useCallback(() => {
+    cancelRailClose();
+  }, [cancelRailClose]);
+
+  // 浮层 pointerleave：relatedTarget 落在入口或浮层内 = 没离开并集，不排期（R1）。
+  const onRailOverlayLeave = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (planClose(e.relatedTarget, { entry: railEntryRef.current, panel: railOverlayRef.current }) === null) {
+        return;
+      }
+      scheduleRailClose();
+    },
+    [scheduleRailClose],
+  );
   const hoverOpen = (): void => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
     hoverTimer.current = setTimeout(() => setMenuOpen(true), 120);
@@ -610,8 +693,11 @@ function PaneHeader({
         >
           <button
             type="button"
+            ref={railEntryRef}
             data-testid="pane-toggle-left"
             aria-pressed={railPinned}
+            aria-haspopup="true"
+            aria-expanded={railPinned || railOverlayOpen}
             aria-label={railPinned ? "隐藏左边栏" : "显示左边栏"}
             title={railPinned ? "隐藏左边栏（⌘\\）" : "显示左边栏（⌘\\）"}
             onClick={() =>
@@ -619,6 +705,8 @@ function PaneHeader({
                 .getState()
                 .setRailState(railPinned ? "collapsed" : "pinned")
             }
+            onPointerEnter={onRailEntryEnter}
+            onPointerLeave={onRailEntryLeave}
             className="pane-toggle pane-toggle-left p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] data-[active=true]:text-[var(--app-accent)] data-[active=true]:hover:text-[var(--app-accent)]"
             data-active={railPinned ? "true" : "false"}
           >
@@ -626,6 +714,19 @@ function PaneHeader({
           </button>
         </div>
       )}
+      <ReadingRail
+        onOpenPath={(path) => {
+          window.dispatchEvent(
+            new CustomEvent("rail-overlay-open-file", { detail: path }),
+          );
+        }}
+        overlay
+        overlayOpen={railOverlayOpen}
+        overlayEntryRef={railEntryRef}
+        overlayPanelRef={railOverlayRef}
+        overlayOnEnter={onRailOverlayEnter}
+        overlayOnLeave={onRailOverlayLeave}
+      />
       <div className="flex-1 min-w-0 overflow-hidden">
         <TabBar
           tabs={leafTabs}

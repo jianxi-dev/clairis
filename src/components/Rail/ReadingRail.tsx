@@ -9,7 +9,9 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { fileDragHandlers } from "../../hooks/fileDrag";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../stores";
@@ -791,12 +793,30 @@ export default function ReadingRail({
   onOpenPath,
   railOverride,
   railRevealed,
+  overlay = false,
+  overlayOpen = false,
+  overlayEntryRef,
+  overlayPanelRef,
+  overlayOnEnter,
+  overlayOnLeave,
 }: {
   onOpenPath: (path: string) => void | Promise<void>;
   /** 会话内呈现态覆盖：simple 强制展开 / hardcore 强制隐藏 / standard 不覆盖。 */
   railOverride?: "simple" | "standard" | "hardcore";
   /** hardcore 临时显现期（Cmd+Shift+U）：与 railOverride 同一次渲染生效。 */
   railRevealed?: boolean;
+  /** 隐藏态悬停浮层形态（rail-hover-overlay / 1.1）：portal 到 body、贴左缘、不挤压正文。 */
+  overlay?: boolean;
+  /** 浮层开合（由入口 dwell/宽限驱动）；false 时不渲染浮层。 */
+  overlayOpen?: boolean;
+  /** 入口按钮 ref：浮层 pointerleave 用 relatedTarget 判定是否真离并集（R1）。 */
+  overlayEntryRef?: RefObject<HTMLElement | null>;
+  /** 浮层面板 ref：供入口 pointerleave 判定并集（R1）。 */
+  overlayPanelRef?: RefObject<HTMLDivElement>;
+  /** 浮层 pointerenter：进入即取消已排期关闭（R1）。 */
+  overlayOnEnter?: () => void;
+  /** 浮层 pointerleave：relatedTarget 判定后决定是否排期关闭（R1）。 */
+  overlayOnLeave?: (e: ReactPointerEvent<HTMLDivElement>) => void;
 }) {
   const railState = useStore((s) => s.railState);
   const readingMode = useStore((s) => s.readingMode);
@@ -1649,6 +1669,29 @@ export default function ReadingRail({
 
   if (railPinHidden) return null;
   if (readingMode && railState !== "pinned") return null;
+
+  // 隐藏态悬停浮层（rail-hover-overlay / 1.1）：portal 到 body、贴窗口左缘、
+  // 宽度 280px、浮于正文之上不挤压。内容走同一 panel 渲染路径（不复制列表逻辑）。
+  if (overlay) {
+    if (!overlayOpen) return null;
+    return createPortal(
+      <div
+        data-testid="rail-hover-overlay"
+        data-rail-state="overlay"
+        className="rail-hover-overlay"
+      >
+        <div
+          ref={overlayPanelRef}
+          className="rail-hover-overlay-body"
+          onPointerEnter={overlayOnEnter}
+          onPointerLeave={overlayOnLeave}
+        >
+          {panel}
+        </div>
+      </div>,
+      document.body,
+    );
+  }
 
   // 会话内呈现态覆盖（pane-presets-coverage-v1 / G-13）：
   // hardcore 强制隐藏，临时显现期（Cmd+Shift+U）按显示态一并显现；
