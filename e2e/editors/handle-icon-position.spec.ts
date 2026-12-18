@@ -85,9 +85,10 @@ async function centerDelta(
   handle: ReturnType<Page["locator"]>,
   widget: ReturnType<Page["locator"]>,
 ): Promise<number> {
+  // #2832 统一块顶部对齐：原「垂直居中差」改为「手柄顶缘 − 块顶缘」。
   const hb = (await handle.boundingBox())!;
   const wb = (await widget.boundingBox())!;
-  return Math.abs(hb.y + hb.height / 2 - (wb.y + wb.height / 2));
+  return Math.abs(hb.y - wb.y);
 }
 
 test("附件手柄按扩展名显示附件类图标，不等于图片图标", async ({ page }) => {
@@ -132,7 +133,9 @@ test("附件手柄按扩展名显示附件类图标，不等于图片图标", as
   await shot(page, "01-file-ext-icon-map", "file-ext-icon-map");
 });
 
-test("表格手柄垂直居中于卡片矩形，不落左上角", async ({ page }) => {
+test("表格手柄顶部对齐于卡片矩形（#2832，替换原垂直居中口径）", async ({
+  page,
+}) => {
   const doc = ["| A | B |", "| --- | --- |", "| 1 | 2 |"].join("\n");
   await openMarkdownInEdit(page, doc, "handle-icon-table-center");
 
@@ -150,12 +153,14 @@ test("表格手柄垂直居中于卡片矩形，不落左上角", async ({ page 
   expect(tableDelta).toBeLessThanOrEqual(2);
   const tb = (await tableHandle.boundingBox())!;
   const tw = (await tableWidget.boundingBox())!;
-  expect(tb.y).toBeGreaterThan(tw.y);
+  expect(tb.y).toBeGreaterThanOrEqual(tw.y);
 
   await shot(page, "02-widget-handle-vcenter", "widget-handle-vcenter");
 });
 
-test("高亮块手柄垂直居中于卡片矩形，不落左上角", async ({ page }) => {
+test("高亮块手柄顶部对齐于卡片矩形（#2832，替换原垂直居中口径）", async ({
+  page,
+}) => {
   const doc = ["> [!NOTE] 标题", "> 正文第一行", "> 正文第二行"].join("\n");
   await openMarkdownInEdit(page, doc, "handle-icon-callout-center");
 
@@ -173,7 +178,7 @@ test("高亮块手柄垂直居中于卡片矩形，不落左上角", async ({ pa
   expect(calloutDelta).toBeLessThanOrEqual(2);
   const cb = (await calloutHandle.boundingBox())!;
   const cw = (await calloutWidget.boundingBox())!;
-  expect(cb.y).toBeGreaterThan(cw.y);
+  expect(cb.y).toBeGreaterThanOrEqual(cw.y);
 
   await shot(page, "03-callout-handle-vcenter", "callout-handle-vcenter");
 });
