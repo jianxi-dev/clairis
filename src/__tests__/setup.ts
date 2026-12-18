@@ -1,5 +1,11 @@
 import "@testing-library/jest-dom";
+import { configure } from "@testing-library/dom";
 import { vi } from "vitest";
+
+// testing-library 异步等待的全局超时：默认 1000ms 在全量并行满载时不够
+// （worker 抢核会让 rAF/微任务迟到），逐条 flaky 的根因都是同一处——
+// 统一提到 3000ms（断言语义不变，只放宽墙钟等待）。
+configure({ asyncUtilTimeout: 3000 });
 
 // jsdom polyfills for browser APIs used by react-resizable-panels and useConfig
 if (typeof globalThis.ResizeObserver === "undefined") {
