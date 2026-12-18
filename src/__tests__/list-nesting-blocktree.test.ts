@@ -169,19 +169,19 @@ describe("Tab / Shift-Tab 列表感知", () => {
     view.destroy();
   });
 
-  it("有序列表 Tab 按 marker 宽度（3 空格）递进", () => {
+  it("有序列表 Tab 按视觉一级（2 空格）递进（#2834 与 CSS 1.5em 对齐）", () => {
     const view = createView("1. 甲");
     view.dispatch({ selection: { anchor: 4 } });
     expect(pressTab(view, false)).toBe(true);
-    expect(view.state.doc.toString()).toBe("   1. 甲");
+    expect(view.state.doc.toString()).toBe("  1. 甲");
     view.destroy();
   });
 
-  it("任务列表 Tab 按 marker 宽度（6 空格）递进", () => {
+  it("任务列表 Tab 按视觉一级（2 空格）递进（#2834 与 CSS 1.5em 对齐）", () => {
     const view = createView("- [ ] 甲");
     view.dispatch({ selection: { anchor: 7 } });
     expect(pressTab(view, false)).toBe(true);
-    expect(view.state.doc.toString()).toBe("      - [ ] 甲");
+    expect(view.state.doc.toString()).toBe("  - [ ] 甲");
     view.destroy();
   });
 

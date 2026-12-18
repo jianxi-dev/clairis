@@ -434,6 +434,37 @@ export function smartBackspace(view: EditorView): boolean {
     return true;
   }
 
+  // 列表行行首退格：先退层（outdent 一级），退无可退（indentLen=0）才合并
+  // 到上一行（#2834 对账 #7c：原实现行首退格直接交回默认删除，把上一行
+  // 合并进来；用户预期是先降级）。
+  const listInfo = classifyListLine(lineText);
+  if (listInfo.kind !== "plain" && listInfo.markerLen > 0) {
+    const markerEnd =
+      listInfo.prefixLen + listInfo.indentLen + listInfo.markerLen;
+    if (cursorInLine <= markerEnd) {
+      if (listInfo.indentLen > 0) {
+        const remove = Math.min(
+          Math.floor(listInfo.indentLen / LIST_INDENT_STEP) * LIST_INDENT_STEP,
+          LIST_INDENT_STEP,
+        );
+        if (remove > 0) {
+          view.dispatch(
+            structureTransaction({
+              changes: {
+                from: line.from + listInfo.prefixLen,
+                to: line.from + listInfo.prefixLen + remove,
+                insert: "",
+              },
+              selection: { anchor: line.from + listInfo.prefixLen },
+              scrollIntoView: true,
+            }),
+          );
+          return true;
+        }
+      }
+    }
+  }
+
   const listMatch = lineText.match(/^(\s*)([-*+]|\d+\.)\s$/);
   if (listMatch && cursorInLine === lineText.length) {
     const [, indent] = listMatch;
@@ -755,21 +786,27 @@ const smartBackspaceKeymap = keymap.of([
 ]);
 
 /**
- * Tab：列表项缩进一级，宽度 = 当前 marker 宽度（`- ` / `1. ` / `- [ ] `）。
- * 层级不限制；非列表行返回 false。
+ * Tab：列表项缩进一级。步长固定 2 空格（#2834 对账 #7：原实现按 markerLen
+ * 插空格，任务行一次插 6 格与 CSS 每级 1.5em 量级失配；2 空格/级与
+ * CommonMark 嵌套解析、预览态口径一致）。层级不限制；非列表行返回 false。
  */
-function indentList(view: EditorView): boolean {
+const LIST_INDENT_STEP = 2;
+
+export function indentList(view: EditorView): boolean {
   const line = view.state.doc.lineAt(view.state.selection.main.head);
   const info = classifyListLine(line.text);
   if (info.kind === "plain" || info.markerLen === 0) return false;
 
   const from = line.from + info.prefixLen + info.indentLen;
-  const indent = " ".repeat(info.markerLen);
+  const indent = " ".repeat(LIST_INDENT_STEP);
+
+  // Tab 后光标落在勾选框之后的正文首（marker 尾），不停在勾选框前（#2834b）
+  const markerEnd = from + indent.length + info.markerLen;
 
   view.dispatch(
     structureTransaction({
       changes: { from, insert: indent },
-      selection: { anchor: from + indent.length },
+      selection: { anchor: markerEnd },
       scrollIntoView: true,
     }),
   );
@@ -777,16 +814,20 @@ function indentList(view: EditorView): boolean {
 }
 
 /**
- * Shift+Tab：列表项减少一层，移除宽度 = 当前 marker 宽度（不超过已有缩进）。
- * 顶层列表项消费掉按键（不再下探默认 indentLess，避免误伤）；非列表行返回 false。
+ * Shift+Tab：列表项减少一层，移除宽度 = 一个缩进步（不超过已有缩进，且按
+ * 缩进步长向下取整避免残留奇数空格）。顶层列表项消费掉按键（不再下探默认
+ * indentLess，避免误伤）；非列表行返回 false。
  */
-function outdentList(view: EditorView): boolean {
+export function outdentList(view: EditorView): boolean {
   const line = view.state.doc.lineAt(view.state.selection.main.head);
   const info = classifyListLine(line.text);
   if (info.kind === "plain" || info.markerLen === 0) return false;
 
   const from = line.from;
-  const remove = Math.min(info.indentLen, info.markerLen);
+  const remove = Math.min(
+    Math.floor(info.indentLen / LIST_INDENT_STEP) * LIST_INDENT_STEP,
+    LIST_INDENT_STEP,
+  );
   if (remove === 0) return true;
 
   view.dispatch(
