@@ -5,6 +5,7 @@
  * 颜色为文字色 / 背景色双圈。旧的横向工具条在 MD 编辑态不再渲染。
  */
 
+import type { Text } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
 import {
@@ -657,6 +658,52 @@ function scanUnderlinePairs(
   return pairs;
 }
 
+interface DocRange {
+  from: number;
+  to: number;
+}
+
+/** 位置所在段落（空行分隔）的边界（#2836）。 */
+function paragraphBoundsAt(doc: Text, pos: number): DocRange {
+  const line = doc.lineAt(Math.max(0, Math.min(pos, doc.length)));
+  let start = line;
+  while (start.number > 1) {
+    const prev = doc.line(start.number - 1);
+    if (prev.text.trim() === "") break;
+    start = prev;
+  }
+  let end = line;
+  while (end.number < doc.lines) {
+    const next = doc.line(end.number + 1);
+    if (next.text.trim() === "") break;
+    end = next;
+  }
+  return { from: start.from, to: end.to };
+}
+
+/** 两段文本的最小变更（局部 diff）；相同返回 null（#2836）。 */
+function localizedChange(
+  before: string,
+  after: string,
+): { from: number; to: number; insert: string } | null {
+  if (before === after) return null;
+  let prefix = 0;
+  const maxPrefix = Math.min(before.length, after.length);
+  while (prefix < maxPrefix && before[prefix] === after[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < maxPrefix - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return {
+    from: prefix,
+    to: before.length - suffix,
+    insert: after.slice(prefix, after.length - suffix),
+  };
+}
+
 /**
  * 下划线线型/线色补丁（3.1 / #17 / #18）。
  *
@@ -779,6 +826,7 @@ export function floatingToolbar(allowCapsule = false) {
     let pointer: { x: number; y: number } | null = null;
     let pointerDown = false;
     let marks: Marks | null = null;
+    let painterApplying = false;
 
     const activeTab = () => {
       const state = useStore.getState();
@@ -836,99 +884,157 @@ export function floatingToolbar(allowCapsule = false) {
     };
 
     const applyMarks = () => {
+      if (painterApplying) return false;
       const m = marks ?? painterState.marks;
       if (!m) return false;
-      const paintWrap = (open: string, close: string): boolean => {
-        const sel = view.state.selection.main;
-        if (sel.from === sel.to) return false;
-        const docText = view.state.doc.toString();
-        const fmEnd = frontmatterEndOf(docText);
-        const from = Math.max(sel.from, fmEnd);
-        if (sel.to <= fmEnd || from >= sel.to) return false;
-        let end = sel.to;
-        while (end > from && docText.slice(end - 1, end) === "\n") {
-          end -= 1;
-        }
-        if (from >= end) return false;
-        const range = wrappedMarkRange(docText, from, end, open, close);
-        const text = docText.slice(range.from, range.to);
-        if (text.startsWith(range.open) && text.endsWith(range.close)) {
-          return false;
-        }
-        view.dispatch({
-          changes: [
-            { from: range.from, insert: range.open },
-            { from: range.to, insert: range.close },
-          ],
-          selection: {
-            anchor: range.from + range.open.length,
-            head: range.to + range.open.length,
-          },
-        });
-        return true;
-      };
-      const paintColor = (prefix: string, className: string): boolean => {
-        if (!className) return false;
-        const sel = view.state.selection.main;
-        if (sel.from === sel.to) return false;
-        const doc = view.state.doc.toString();
-        const fmEnd = frontmatterEndOf(doc);
-        const from = Math.max(sel.from, fmEnd);
-        if (sel.to <= fmEnd || from >= sel.to) return false;
-        const selected = doc.slice(from, sel.to);
-        if (selected.includes(`class="${className}"`)) return false;
-        const same = new RegExp(`^<span class="(${prefix}-[\\w-]+)">`).exec(
-          selected,
-        );
-        if (same && selected.endsWith("</span>")) {
-          if (same[1] === className) return false;
-          const inner = selected.slice(same[0].length, -"</span>".length);
-          const open = `<span class="${className}">`;
+      painterApplying = true;
+      try {
+        const paintWrap = (open: string, close: string): boolean => {
+          const sel = view.state.selection.main;
+          if (sel.from === sel.to) return false;
+          const doc = view.state.doc;
+          const docText = doc.toString();
+          const fmEnd = frontmatterEndOf(docText);
+          const from = Math.max(sel.from, fmEnd);
+          if (sel.to <= fmEnd || from >= sel.to) return false;
+          const paraFrom = Math.max(fmEnd, paragraphBoundsAt(doc, from).from);
+          const paraTo = Math.max(
+            paraFrom,
+            paragraphBoundsAt(doc, sel.to - 1).to,
+          );
+          let end = Math.min(sel.to, paraTo);
+          while (end > from && docText.slice(end - 1, end) === "\n") {
+            end -= 1;
+          }
+          if (from >= end) return false;
+          const range = wrappedMarkRange(docText, from, end, open, close);
+          const rangeFrom = Math.max(range.from, paraFrom);
+          const rangeTo = Math.min(range.to, paraTo);
+          if (rangeFrom >= rangeTo) return false;
+          const text = docText.slice(rangeFrom, rangeTo);
+          if (text.startsWith(range.open) && text.endsWith(range.close)) {
+            return false;
+          }
           view.dispatch({
-            changes: {
-              from,
-              to: sel.to,
-              insert: `${open}${inner}</span>`,
-            },
+            changes: [
+              { from: rangeFrom, insert: range.open },
+              { from: rangeTo, insert: range.close },
+            ],
             selection: {
-              anchor: from + open.length,
-              head: from + open.length + inner.length,
+              anchor: rangeFrom + range.open.length,
+              head: rangeTo + range.open.length,
             },
           });
           return true;
-        }
-        toggleRangeSpan(view, className, prefix);
-        return true;
-      };
-      let changed = false;
-      if (m.bold) changed = paintWrap("**", "**") || changed;
-      if (m.italic) changed = paintWrap("*", "*") || changed;
-      if (m.underline) {
-        changed = paintWrap("<u>", "</u>") || changed;
-        // 源格式带线型 / 线色时一并刷过去（#2728 顺带修复：旧实现只刷 underline:boolean）。
-        if (m.underlineStyle || m.underlineColor) {
+        };
+        const paintColor = (prefix: string, className: string): boolean => {
+          if (!className) return false;
           const sel = view.state.selection.main;
-          if (sel.from !== sel.to) {
-            const next = underlinePatchText(
-              view.state.doc.toString(),
-              sel.from,
-              sel.to,
-              { style: m.underlineStyle, color: m.underlineColor },
-            );
-            if (next !== view.state.doc.toString()) {
-              view.dispatch({
-                changes: { from: 0, to: view.state.doc.length, insert: next },
-              });
-              changed = true;
+          if (sel.from === sel.to) return false;
+          const doc = view.state.doc;
+          const docText = doc.toString();
+          const fmEnd = frontmatterEndOf(docText);
+          const from = Math.max(sel.from, fmEnd);
+          if (sel.to <= fmEnd || from >= sel.to) return false;
+          const paraFrom = Math.max(fmEnd, paragraphBoundsAt(doc, from).from);
+          const paraTo = Math.max(
+            paraFrom,
+            paragraphBoundsAt(doc, sel.to - 1).to,
+          );
+          const clampFrom = Math.max(from, paraFrom);
+          const clampTo = Math.min(sel.to, paraTo);
+          if (clampFrom >= clampTo) return false;
+          const selected = docText.slice(clampFrom, clampTo);
+          if (selected.includes(`class="${className}"`)) return false;
+          const same = new RegExp(`^<span class="(${prefix}-[\\w-]+)">`).exec(
+            selected,
+          );
+          if (same && selected.endsWith("</span>")) {
+            if (same[1] === className) return false;
+            const inner = selected.slice(same[0].length, -"</span>".length);
+            const open = `<span class="${className}">`;
+            view.dispatch({
+              changes: {
+                from: clampFrom,
+                to: clampTo,
+                insert: `${open}${inner}</span>`,
+              },
+              selection: {
+                anchor: clampFrom + open.length,
+                head: clampFrom + open.length + inner.length,
+              },
+            });
+            return true;
+          }
+          const open = `<span class="${className}">`;
+          view.dispatch({
+            changes: [
+              { from: clampFrom, insert: open },
+              { from: clampTo, insert: "</span>" },
+            ],
+            selection: {
+              anchor: clampFrom + open.length,
+              head: clampTo + open.length,
+            },
+          });
+          return true;
+        };
+        let changed = false;
+        if (m.bold) changed = paintWrap("**", "**") || changed;
+        if (m.italic) changed = paintWrap("*", "*") || changed;
+        if (m.underline) {
+          changed = paintWrap("<u>", "</u>") || changed;
+          // 源格式带线型 / 线色时一并刷过去（#2728 顺带修复：旧实现只刷 underline:boolean）。
+          if (m.underlineStyle || m.underlineColor) {
+            const sel = view.state.selection.main;
+            if (sel.from !== sel.to) {
+              const doc = view.state.doc;
+              const docText = doc.toString();
+              const fmEnd = frontmatterEndOf(docText);
+              const selFrom = Math.max(sel.from, fmEnd);
+              const selTo = Math.min(
+                sel.to,
+                Math.max(selFrom, paragraphBoundsAt(doc, sel.to - 1).to),
+              );
+              if (selFrom < selTo) {
+                const windowFrom = Math.max(
+                  fmEnd,
+                  paragraphBoundsAt(doc, selFrom).from,
+                );
+                const windowTo = Math.max(
+                  windowFrom,
+                  paragraphBoundsAt(doc, selTo - 1).to,
+                );
+                const localOld = docText.slice(windowFrom, windowTo);
+                const patched = underlinePatchText(
+                  `\n${localOld}`,
+                  selFrom - windowFrom + 1,
+                  selTo - windowFrom + 1,
+                  { style: m.underlineStyle, color: m.underlineColor },
+                );
+                const change = localizedChange(localOld, patched.slice(1));
+                if (change) {
+                  view.dispatch({
+                    changes: {
+                      from: windowFrom + change.from,
+                      to: windowFrom + change.to,
+                      insert: change.insert,
+                    },
+                  });
+                  changed = true;
+                }
+              }
             }
           }
         }
+        if (m.strike) changed = paintWrap("~~", "~~") || changed;
+        if (m.code) changed = paintWrap("`", "`") || changed;
+        if (m.color) changed = paintColor("mdb-color", m.color) || changed;
+        if (m.bg) changed = paintColor("mdb-bg", m.bg) || changed;
+        return changed;
+      } finally {
+        painterApplying = false;
       }
-      if (m.strike) changed = paintWrap("~~", "~~") || changed;
-      if (m.code) changed = paintWrap("`", "`") || changed;
-      if (m.color) changed = paintColor("mdb-color", m.color) || changed;
-      if (m.bg) changed = paintColor("mdb-bg", m.bg) || changed;
-      return changed;
     };
 
     const actions: RouletteActions = {
@@ -1252,22 +1358,29 @@ export function floatingToolbar(allowCapsule = false) {
               marks: marks ?? painterState.marks,
             });
           }
+          if (!entering) {
+            releasePainter();
+            return;
+          }
           Object.assign(painterState, painterTransition(painterState, "arm"));
-          if (entering) takeMarks();
-          else marks = null;
+          takeMarks();
           refreshCapsulePainter();
         },
-        /** 双击：取格式并锁定，可连续刷。 */
+        /** 双击：取格式并锁定，可连续刷；已激活再点退出（Word 语义）。 */
         lock: () => {
-          const entering = !painterState.active;
+          const wasActive = painterState.active;
           if (import.meta.env.DEV) {
             console.debug("[painter] lock", {
-              entering,
+              entering: !wasActive,
               marks: marks ?? painterState.marks,
             });
           }
+          if (wasActive && painterState.locked) {
+            releasePainter();
+            return;
+          }
           Object.assign(painterState, painterTransition(painterState, "lock"));
-          if (entering) takeMarks();
+          if (!wasActive) takeMarks();
           refreshCapsulePainter();
         },
         count: () => painterState.count,
@@ -1430,6 +1543,24 @@ export function floatingToolbar(allowCapsule = false) {
       );
       if (!btn) return;
       btn.classList.toggle("is-active", painterState.active);
+    };
+
+    /** 退出格式刷并清掉待执行计时与 UI（Esc/再点/失焦/单击刷完，#2836）。 */
+    const releasePainter = (): void => {
+      window.clearTimeout(paintTimer);
+      paintTimer = 0;
+      if (
+        !painterState.active &&
+        painterState.count === 0 &&
+        marks === null &&
+        painterState.marks === null
+      ) {
+        return;
+      }
+      Object.assign(painterState, painterTransition(painterState, "release"));
+      marks = null;
+      handle?.setPainter(false, 0);
+      refreshCapsulePainter();
     };
 
     const showCapsule = (point: { x: number; y: number }) => {
@@ -1726,6 +1857,11 @@ export function floatingToolbar(allowCapsule = false) {
       if (to > from) scheduleShow();
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        pointer = null;
+        if (!handle) releasePainter();
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       pointer = null;
     };
@@ -1770,6 +1906,7 @@ export function floatingToolbar(allowCapsule = false) {
       const t = e.target as HTMLElement | null;
       if (!t || typeof t.closest !== "function") return;
       if (!inPropertyPanelSurface(t)) return;
+      releasePainter();
       hide();
       const { from, to } = view.state.selection.main;
       if (from !== to) {
@@ -1786,6 +1923,7 @@ export function floatingToolbar(allowCapsule = false) {
       const t = e.target as HTMLElement | null;
       if (!t || typeof t.closest !== "function") return;
       if (!inPropertyPanelSurface(t)) return;
+      releasePainter();
       hide();
       const { from, to } = view.state.selection.main;
       if (from !== to) {
@@ -1809,6 +1947,7 @@ export function floatingToolbar(allowCapsule = false) {
       )
         return;
       if (!t.closest("input, textarea, select")) return;
+      releasePainter();
       hide();
       // 焦点离开正文后 CM6 仍保留旧选区（window 级 blur 不总会触发 view.dom
       // 的 blur，例如应用窗口失焦 / 面板 portal 抢焦）。清空选区并显式失焦，
@@ -1831,12 +1970,16 @@ export function floatingToolbar(allowCapsule = false) {
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("keydown", onHotkeyDown, true);
 
-    const onBlur = () => hide();
+    const onBlur = () => {
+      releasePainter();
+      hide();
+    };
     let lastTabId = activeTab()?.id ?? null;
     const unsubscribeTab = useStore.subscribe((state) => {
       const id = state.activeTabId;
       if (id === lastTabId) return;
       lastTabId = id;
+      releasePainter();
       hide();
     });
     view.dom.addEventListener("blur", onBlur, true);
@@ -1846,7 +1989,7 @@ export function floatingToolbar(allowCapsule = false) {
         if (calloutBar && (!calloutBar.anchor.isConnected || u.docChanged)) {
           hideCalloutBar();
         }
-        if (!u.selectionSet) return;
+        if (painterApplying || !u.selectionSet) return;
         const { from, to } = u.state.selection.main;
         if (import.meta.env.DEV) {
           console.debug("[painter] update", {
@@ -1860,14 +2003,16 @@ export function floatingToolbar(allowCapsule = false) {
         }
         if (from !== to) {
           if (
+            !painterApplying &&
             painterState.active &&
             (marks ?? painterState.marks) &&
             !u.docChanged
           ) {
             window.clearTimeout(paintTimer);
             paintTimer = window.setTimeout(() => {
+              paintTimer = 0;
               console.debug("[painter] timer", { active: painterState.active });
-              if (!painterState.active) return;
+              if (!painterState.active || painterApplying) return;
               const applied = applyMarks();
               console.debug("[painter] apply", { applied });
               if (applied) {
@@ -1876,13 +2021,7 @@ export function floatingToolbar(allowCapsule = false) {
               }
               // 单击态（未锁定）刷完一次即退出；锁定态连续刷不退出（#2728）。
               if (!painterState.locked) {
-                Object.assign(
-                  painterState,
-                  painterTransition(painterState, "release"),
-                );
-                marks = null;
-                handle?.setPainter(false, 0);
-                refreshCapsulePainter();
+                releasePainter();
               }
             }, 120);
           }
@@ -1912,6 +2051,7 @@ export function floatingToolbar(allowCapsule = false) {
         unsubscribeTab();
         window.clearTimeout(paintTimer);
         window.clearTimeout(showTimer);
+        releasePainter();
         hideCalloutBar();
         hide();
       },

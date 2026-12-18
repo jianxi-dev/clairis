@@ -102,7 +102,12 @@ describe("格式刷状态机（#2728）", () => {
   });
 
   it("单击：已激活 → 退出（Word 语义：再点一次退出）", () => {
-    const armed: PainterState = { ...idle, active: true, locked: false, count: 1 };
+    const armed: PainterState = {
+      ...idle,
+      active: true,
+      locked: false,
+      count: 1,
+    };
     const next = painterTransition(armed, "arm");
     expect(next.active).toBe(false);
     expect(next.locked).toBe(false);
@@ -115,15 +120,77 @@ describe("格式刷状态机（#2728）", () => {
     expect(next.locked).toBe(true);
   });
 
+  it("双击：已单击待刷（未锁定）→ 锁定保持激活", () => {
+    const armed: PainterState = {
+      ...idle,
+      active: true,
+      locked: false,
+      count: 0,
+    };
+    const next = painterTransition(armed, "lock");
+    expect(next.active).toBe(true);
+    expect(next.locked).toBe(true);
+  });
+
+  it("锁定态再点格式刷按钮（arm）→ 退出粘滞并清空计数", () => {
+    const locked: PainterState = {
+      ...idle,
+      active: true,
+      locked: true,
+      count: 2,
+    };
+    const next = painterTransition(locked, "arm");
+    expect(next.active).toBe(false);
+    expect(next.locked).toBe(false);
+    expect(next.count).toBe(0);
+    expect(next.marks).toBeNull();
+  });
+
   it("双击：已锁定 → 退出", () => {
-    const locked: PainterState = { ...idle, active: true, locked: true, count: 2 };
+    const locked: PainterState = {
+      ...idle,
+      active: true,
+      locked: true,
+      count: 2,
+    };
     const next = painterTransition(locked, "lock");
     expect(next.active).toBe(false);
     expect(next.locked).toBe(false);
   });
 
+  it("锁定态再点格式刷按钮（arm）→ 退出并清空", () => {
+    const locked: PainterState = {
+      ...idle,
+      active: true,
+      locked: true,
+      count: 2,
+    };
+    const next = painterTransition(locked, "arm");
+    expect(next.active).toBe(false);
+    expect(next.locked).toBe(false);
+    expect(next.count).toBe(0);
+    expect(next.marks).toBeNull();
+  });
+
+  it("待刷未锁定态再触发 lock → 保持激活并锁定", () => {
+    const armed: PainterState = {
+      ...idle,
+      active: true,
+      locked: false,
+      count: 0,
+    };
+    const next = painterTransition(armed, "lock");
+    expect(next.active).toBe(true);
+    expect(next.locked).toBe(true);
+  });
+
   it("Esc：任意态 → 退出并清空计数", () => {
-    const locked: PainterState = { ...idle, active: true, locked: true, count: 2 };
+    const locked: PainterState = {
+      ...idle,
+      active: true,
+      locked: true,
+      count: 2,
+    };
     const next = painterTransition(locked, "release");
     expect(next.active).toBe(false);
     expect(next.locked).toBe(false);
