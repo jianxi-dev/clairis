@@ -32,11 +32,7 @@ import {
   scheduleBlockMenuClose,
   cancelPendingClose,
 } from "./block-menu";
-import {
-  addHandleCommands,
-  openInsertMenu,
-  openSlashMenuAtCursor,
-} from "../slash";
+import { addHandleCommands, openInsertMenu } from "../slash";
 import {
   HoverGate,
   SHOW_DELAY_MS,
@@ -994,16 +990,19 @@ class BlockHandlePlugin {
         }, MENU_INTENT_DELAY_MS);
       });
     } else if (kind === "empty") {
-      // 空行「+」滑入即开插入菜单（不必先点一下），锚点取指针位置（#372）。
-      el.addEventListener("pointerenter", (event) => {
+      // 空行「+」滑入即开插入菜单（不必先点一下）。锚点取手柄元素矩形
+      // （#2831）：横向贴手柄右缘向右、纵向随手柄，与指针落点无关——
+      // 同一手柄多次唤出菜单位置一致；按压路径用同一锚点。
+      el.addEventListener("pointerenter", () => {
         if (entry.dragging) return;
         cancelAddMenuClose(this.view);
         if (entry.menuTimer !== null) window.clearTimeout(entry.menuTimer);
+        const handleRect = el.getBoundingClientRect();
         const anchor = {
-          left: event.clientX,
-          right: event.clientX,
-          top: event.clientY,
-          bottom: event.clientY,
+          left: handleRect.left,
+          right: handleRect.right,
+          top: handleRect.top,
+          bottom: handleRect.bottom,
         };
         entry.menuTimer = window.setTimeout(() => {
           entry.menuTimer = null;
@@ -1485,10 +1484,35 @@ class BlockHandlePlugin {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    // 把光标放到空行起点，菜单随即在该处打开（slash.ts 用光标定位）。
+    // 按压与悬停共用同一锚点（手柄矩形，#2831）：把光标放到空行起点后，
+    // 菜单锚定在手柄右缘向右弹出，与悬停路径位置一致。
     this.view.dispatch({ selection: { anchor: entry.block.from } });
     this.view.focus();
-    openSlashMenuAtCursor(this.view);
+    const handleRect = this.addHandleRect(entry);
+    openInsertMenu(
+      this.view,
+      entry.block.from,
+      addHandleCommands,
+      { from: entry.block.from, to: entry.block.from },
+      "below",
+      handleRect,
+    );
+  }
+
+  /** 空行「+」手柄的元素矩形（悬停/按压共用的插入菜单锚点，#2831）。 */
+  private addHandleRect(entry: HandleEntry): {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  } {
+    const rect = entry.el.getBoundingClientRect();
+    return {
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+    };
   }
 
   // 文末「+」点击即落一个空段（不开插入菜单）；单事务 + userEvent 标注，
