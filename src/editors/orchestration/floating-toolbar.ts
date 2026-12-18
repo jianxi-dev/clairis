@@ -133,10 +133,8 @@ function matchesHotkey(e: KeyboardEvent, chord: string): boolean {
   // 否则默认轮盘快捷键（Mod+Shift+Space）在真机不触发（#2728）。
   const keyMatch =
     e.key.toLowerCase() === parsed.key ||
-    (parsed.key === " " &&
-      (e.code === "Space" || e.keyCode === 32)) ||
-    (parsed.key.length === 1 &&
-      e.code === `Key${parsed.key.toUpperCase()}`);
+    (parsed.key === " " && (e.code === "Space" || e.keyCode === 32)) ||
+    (parsed.key.length === 1 && e.code === `Key${parsed.key.toUpperCase()}`);
   return (
     mod === parsed.mod &&
     e.ctrlKey === parsed.ctrl &&
@@ -373,7 +371,8 @@ export function painterTransition(
     return { active: false, locked: false, count: 0, marks: null };
   }
   if (action === "arm") {
-    if (state.active) return { active: false, locked: false, count: 0, marks: null };
+    if (state.active)
+      return { active: false, locked: false, count: 0, marks: null };
     return { ...state, active: true, locked: false, count: 0 };
   }
   if (state.active && state.locked) {
@@ -620,10 +619,49 @@ export function scanUnderlineCurrent(
   return { style: "solid" };
 }
 
+interface UnderlineTagPair {
+  from: number;
+  to: number;
+  openEnd: number;
+  closeFrom: number;
+  attrs: string;
+}
+
+/** 恢复默认命中的 `<u>` 标签对（#2835）：折叠光标扩到所在标签对；frontmatter 跳过（#2358）。 */
+function scanUnderlinePairs(
+  text: string,
+  selFrom: number,
+  selTo: number,
+  folded: boolean,
+): UnderlineTagPair[] {
+  const fmEnd = frontmatterEndOf(text);
+  if (selTo <= fmEnd) return [];
+  const from = Math.max(selFrom, fmEnd);
+  if (!folded && from >= selTo) return [];
+  const scan = /<u([^>]*)>([\s\S]*?)<\/u>/g;
+  const pairs: UnderlineTagPair[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = scan.exec(text)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (start < fmEnd) continue;
+    const openEnd = start + m[1].length + 3;
+    const closeFrom = end - 4;
+    const hit = folded
+      ? openEnd <= from && from <= closeFrom
+      : start < selTo && end > from;
+    if (hit) {
+      pairs.push({ from: start, to: end, openEnd, closeFrom, attrs: m[1] });
+    }
+  }
+  return pairs;
+}
+
 /**
  * 下划线线型/线色补丁（3.1 / #17 / #18）。
  *
  * - restore：一次按下即移除选区覆盖到的每个 `<u>`（整对删除），不再先回落黑线。
+ *   折叠选区时先扩展到光标所在标签对再剥除（#2835）。
  * - style/color：对选区覆盖到的每个 `<u>` 改写开标签属性；未被 `<u>` 覆盖的
  *   选区段包上新的 `<u style=…>`，使整段选区都带上新下划线。
  * - 未命中任何 `<u>` 且有样式 → 整段选区包一层。
@@ -635,31 +673,24 @@ export function underlinePatchText(
   selTo: number,
   patch: { style?: string; color?: string } | "restore",
 ): string {
-  if (selFrom >= selTo) return text;
+  if (selFrom > selTo) return text;
+  const folded = selFrom === selTo;
+  // 折叠选区只有 restore 有意义（#2835）：扩展到所在标签对剥除；样式/线色仍需选区。
+  if (folded && patch !== "restore") return text;
   const fmEnd = frontmatterEndOf(text);
   const from = Math.max(selFrom, fmEnd);
-  if (selTo <= fmEnd || from >= selTo) return text;
+  if (selTo <= fmEnd || (!folded && from >= selTo)) return text;
   selFrom = from;
-  const scan = /<u([^>]*)>([\s\S]*?)<\/u>/g;
-  const hits: Array<{ from: number; to: number; attrs: string }> = [];
-  let m: RegExpExecArray | null;
-  while ((m = scan.exec(text)) !== null) {
-    const from = m.index;
-    const to = from + m[0].length;
-    if (from < selTo && to > selFrom) hits.push({ from, to, attrs: m[1] });
-  }
+  const hits = scanUnderlinePairs(text, selFrom, selTo, folded);
 
   if (patch === "restore") {
     if (hits.length === 0) return text;
-    // 从「选区起点与第一个相交 <u> 开标签起点」中更靠前者重建：选区之前的
-    // 文本逐字保留（不把选区前内容包进新样式），且 selFrom 落在 <u> 内部时
-    // 不会把开标签切在中间留下未闭合（#2358）。全选时起点为 0，行为不变。
-    const rebuildFrom = hits[0].from < selFrom ? hits[0].from : selFrom;
-    let out = text.slice(0, rebuildFrom);
-    let cursor = rebuildFrom;
+    // 按命中标签对直接拼接：只删除整对标签，保留标签内文字与标签外文本（#2835）。
+    let out = "";
+    let cursor = 0;
     for (const hit of hits) {
       out += text.slice(cursor, hit.from);
-      out += text.slice(hit.from + hit.attrs.length + 3, hit.to - 4);
+      out += text.slice(hit.openEnd, hit.closeFrom);
       cursor = hit.to;
     }
     return out + text.slice(cursor);
@@ -718,7 +749,7 @@ export function underlinePatchText(
       out += open + text.slice(cursor, hit.from) + "</u>";
     }
     out += buildOpen(hit.attrs, patch.style, patch.color);
-    out += text.slice(hit.from + hit.attrs.length + 3, hit.to - 4);
+    out += text.slice(hit.openEnd, hit.closeFrom);
     out += "</u>";
     cursor = hit.to;
   }
@@ -1216,7 +1247,10 @@ export function floatingToolbar(allowCapsule = false) {
         arm: () => {
           const entering = !painterState.active;
           if (import.meta.env.DEV) {
-            console.debug("[painter] arm", { entering, marks: marks ?? painterState.marks });
+            console.debug("[painter] arm", {
+              entering,
+              marks: marks ?? painterState.marks,
+            });
           }
           Object.assign(painterState, painterTransition(painterState, "arm"));
           if (entering) takeMarks();
@@ -1227,7 +1261,10 @@ export function floatingToolbar(allowCapsule = false) {
         lock: () => {
           const entering = !painterState.active;
           if (import.meta.env.DEV) {
-            console.debug("[painter] lock", { entering, marks: marks ?? painterState.marks });
+            console.debug("[painter] lock", {
+              entering,
+              marks: marks ?? painterState.marks,
+            });
           }
           Object.assign(painterState, painterTransition(painterState, "lock"));
           if (entering) takeMarks();
@@ -1255,6 +1292,23 @@ export function floatingToolbar(allowCapsule = false) {
     ): void => {
       const sel = view.state.selection.main;
       const text = view.state.doc.toString();
+      if (patch === "restore") {
+        // 按命中标签对直接构造 changes（#2835）：只删开 / 闭标签区间，不再用
+        // 最长公共前后缀反推；选区映射与标签外文本均不受波及。无命中不派发。
+        const fmEnd = frontmatterEndOf(text);
+        const folded = sel.from === sel.to;
+        const from = Math.max(sel.from, fmEnd);
+        if (sel.to <= fmEnd || (!folded && from >= sel.to)) return;
+        const pairs = scanUnderlinePairs(text, from, sel.to, folded);
+        if (pairs.length === 0) return;
+        view.dispatch({
+          changes: pairs.flatMap((pair) => [
+            { from: pair.from, to: pair.openEnd },
+            { from: pair.closeFrom, to: pair.to },
+          ]),
+        });
+        return;
+      }
       const next = underlinePatchText(text, sel.from, sel.to, patch);
       if (next === text) return;
       // 只改差异中段：最长公共前缀 + 最长公共后缀，CM6 据此映射选区。
@@ -1359,7 +1413,8 @@ export function floatingToolbar(allowCapsule = false) {
         label: item.label,
         icon: item.id === "painter" ? "formatPainter" : (item.icon as IconName),
         run: runOf(item.id),
-        doubleRun: item.id === "painter" ? () => actions.painter.lock() : undefined,
+        doubleRun:
+          item.id === "painter" ? () => actions.painter.lock() : undefined,
         row: item.row,
         active: active[item.id] === true,
         dynamicIcon: item.id === "convert" ? convertIcon : undefined,
@@ -1429,11 +1484,7 @@ export function floatingToolbar(allowCapsule = false) {
           current: () => {
             const { from, to } = view.state.selection.main;
             if (from === to) return {};
-            return scanUnderlineCurrent(
-              view.state.doc.toString(),
-              from,
-              to,
-            );
+            return scanUnderlineCurrent(view.state.doc.toString(), from, to);
           },
         },
         {
@@ -1798,7 +1849,14 @@ export function floatingToolbar(allowCapsule = false) {
         if (!u.selectionSet) return;
         const { from, to } = u.state.selection.main;
         if (import.meta.env.DEV) {
-          console.debug("[painter] update", { from, to, active: painterState.active, locked: painterState.locked, hasMarks: !!(marks ?? painterState.marks), docChanged: u.docChanged });
+          console.debug("[painter] update", {
+            from,
+            to,
+            active: painterState.active,
+            locked: painterState.locked,
+            hasMarks: !!(marks ?? painterState.marks),
+            docChanged: u.docChanged,
+          });
         }
         if (from !== to) {
           if (
@@ -1818,7 +1876,10 @@ export function floatingToolbar(allowCapsule = false) {
               }
               // 单击态（未锁定）刷完一次即退出；锁定态连续刷不退出（#2728）。
               if (!painterState.locked) {
-                Object.assign(painterState, painterTransition(painterState, "release"));
+                Object.assign(
+                  painterState,
+                  painterTransition(painterState, "release"),
+                );
                 marks = null;
                 handle?.setPainter(false, 0);
                 refreshCapsulePainter();
