@@ -243,6 +243,7 @@ token 缺失时组件按 `var(--sf-ctrl-height, 27px)` 回落，不静默失效�
 | `--dpb-label-width` | 8em | B 标签列基准宽度（8 个汉字），名称左对齐；超长按面板内最长名统一加宽 |
 | `--dpb-footer-height` | 14px | 属性面板 footer 行高（计数 + 托管日期），为上一版约一半 |
 | `--dpb-bool-height` | 19px | 布尔开关高度（较上一版 26px 减 1/4） |
+| `--dpb-head-height` | 18px | B 精排文档属性标题栏高度（改前约 36px 的一半）；折叠三角与更多按钮热区保持可点，标题单行不裁剪 |
 
 实现只引 token / 条款号，不写死像素；token 缺失时按上表数值回落。
 

@@ -112,6 +112,8 @@
   --dpb-chip-height: 24px;
   --dpb-footer-height: 14px;
   --dpb-bool-height: 19px;
+  /* B 精排标题栏高度（spec §7.2 / #2877）：改前约 36px 的一半 */
+  --dpb-head-height: 18px;
   /* 搜索浮窗控件密度档（design-system §7.1）：输入框 / 替换按钮 / 顶栏共用，
      与文件卡片悬浮窗顶栏计算高度严格相等。 */
   --sf-ctrl-height: 27px;

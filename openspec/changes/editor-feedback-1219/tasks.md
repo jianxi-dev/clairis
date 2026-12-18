@@ -16,7 +16,7 @@
 
 ## 2. 文档属性：标题栏高度减半
 
-- [ ] 2.1 `[change=editor-feedback-1219/2.1]` B 精排文档属性标题栏高度减半
+- [x] 2.1 `[change=editor-feedback-1219/2.1]` B 精排文档属性标题栏高度减半
   - 用户可见结果：文档属性面板顶部「文档属性」标题栏高度缩为现状约一半（约 18px），折叠三角与更多按钮仍可点、标题不溢出；A 一行条形态外观不变
   - 先补 design-system §7.2 `--dpb-head-height` 条款与 decisions.md 台账一行；`tokens.css` 定义 token；`.dpb-b-head` 改用 token 高度与 `padding: 0 12px; align-items:center`，折叠三角/更多按钮热区≥18px；调整双击标题栏折叠与更多菜单定位的 e2e 落点
   - e2e：计算样式断言 `.dpb-b-head` 高度 = 18px（±2px，改前约 36px 的一半）；折叠三角/更多菜单可点击且功能正常；标题文字不裁剪（scrollHeight ≤ clientHeight）；A 形态标题行高度不变

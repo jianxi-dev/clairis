@@ -356,12 +356,30 @@
 .dpb-b-head {
   position: relative;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-8);
-  padding: 7px 12px;
+  height: var(--dpb-head-height, 18px);
+  box-sizing: border-box;
+  padding: 0 12px;
   background: var(--app-sunken);
   border-bottom: 1px solid var(--app-border);
+}
+
+.dpb-b-head .dpb-b-title {
+  line-height: 1.2;
+}
+
+.dpb-b-head .dpb-tpl-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  line-height: 1;
+}
+
+.dpb-b-head .dpb-b-tools {
+  flex-wrap: nowrap;
 }
 
 /* 面板标题（doc-property-batch23 / 4.1，design-system §4.1）：字号取 --fs-12
@@ -621,7 +639,9 @@
   width: 100%;
   max-width: var(--type-measure, 1080px);
   margin-inline: auto;
-  height: var(--dpb-reveal-height, 2.5em);
+  /* 与 B 精排折叠态标题行同高（#2877 标题栏减半后）：否则哨兵高于面板，
+     指针落在面板下方会触发 hover 进出的显隐振荡。A 态面板更高，仍被覆盖。 */
+  height: var(--dpb-head-height, 18px);
   cursor: default;
 }
 

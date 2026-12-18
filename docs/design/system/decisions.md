@@ -159,3 +159,4 @@ ledger: append-only
 | 胶囊滑出与圆角（#2297） | — | 修订部件 | 标签/多选关闭按钮默认 width/margin 0、opacity 0，hover/focus 展开 14px 并撑开胶囊；标签/多选/单选胶囊与 picker 圆角改 `--radius-8`；picker 高度收至 1px 内距 + line-height 1.2；来源 doc-property-feedback-1208 / #2297 |
 | 移除 fieldCheckbox 图标（#2292） | — | 删除部件 | 复选框类型已取消，`fieldCheckbox` 图标无消费方；从 ICONS / icons.default.json / tauri mock 同步删除；文件和媒体改用 `attachment`；来源 doc-property-feedback-1208 / #2292 |
 | 预览态内嵌视频宽度拖拽手柄（#2456） | 媒体播放器 | 新增部件 | 预览态 `.preview-media-slot` 右侧出 10×10 主色圆形把手（`ew-resize`），几何/配色与编辑态 `.cm-image-handle[data-handle="e"]` 逐字一致（`right:-5px`、`--app-accent`、`--app-surface` 描边）；挂在 slot 层（z-index 41）以压住播放器覆盖层（z-index 40）；拖拽写回既有 `{width=…}`，不新增视觉档 | editor-surface-feedback-1211 / #2456 |
+| 文档属性 B 精排标题栏高度减半（#2877） | — | 修订部件 | B 精排标题栏 `.dpb-b-head` 高度取 `--dpb-head-height: 18px`（改前实测约 36px 的一半）；折叠三角/更多按钮热区收至 16px 高保持可点，标题单行 `line-height: 1` 不裁剪；A 一行条形态不变；来源 editor-feedback-1219 / #2877 |
