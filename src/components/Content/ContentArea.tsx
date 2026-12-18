@@ -536,7 +536,9 @@ function plainTextOfMarkdownLine(raw: string): string {
  * 顶部的）占位，记 `{ from, screenY }`，供跨模式恢复时把同一视频块摆回
  * 原屏幕位置——避免「预览→编辑画面下漂」。
  */
-function readMediaAnchor(el: HTMLElement): { from: string; screenY: number } | null {
+function readMediaAnchor(
+  el: HTMLElement,
+): { from: string; screenY: number } | null {
   const viewport = el.getBoundingClientRect();
   const slots = el.querySelectorAll<HTMLElement>(
     "[data-media-slot][data-media-from]",
@@ -876,11 +878,7 @@ function ContentArea({
     // 下一次无滚动的模式切换误用（round-11）。
     modeMediaAnchorRef.current = null;
     modeScrollAnchorScreenYRef.current = null;
-    if (
-      (ratio == null || ratio <= 0) &&
-      !textAnchor &&
-      !mediaAnchor
-    ) {
+    if ((ratio == null || ratio <= 0) && !textAnchor && !mediaAnchor) {
       return;
     }
     modeRestoringRef.current = true;
@@ -929,8 +927,7 @@ function ContentArea({
                     `.preview-media-slot[data-media-from="${CSS.escape(mediaAnchor.from)}"]`,
                   ),
                 (slot) => {
-                  const delta =
-                    slot.getBoundingClientRect().top - targetY;
+                  const delta = slot.getBoundingClientRect().top - targetY;
                   el.scrollTop = Math.max(0, el.scrollTop + delta);
                 },
               );
@@ -993,11 +990,8 @@ function ContentArea({
                 // 往下推）。
                 const elTop = el.getBoundingClientRect().top;
                 const targetOffset =
-                  anchorScreenY !== null
-                    ? anchorScreenY - elTop
-                    : 8;
-                const delta =
-                  b.getBoundingClientRect().top - elTop;
+                  anchorScreenY !== null ? anchorScreenY - elTop : 8;
+                const delta = b.getBoundingClientRect().top - elTop;
                 el.scrollTop = Math.max(0, el.scrollTop + delta - targetOffset);
                 return;
               }
@@ -1040,9 +1034,7 @@ function ContentArea({
                     const sc = view.scrollDOM;
                     const scTop = sc.getBoundingClientRect().top;
                     const targetOffset =
-                      anchorScreenY !== null
-                        ? anchorScreenY - scTop
-                        : 0;
+                      anchorScreenY !== null ? anchorScreenY - scTop : 0;
                     const place = (): void => {
                       const block = view.lineBlockAt(target);
                       sc.scrollTop = Math.max(0, block.top - targetOffset);
@@ -1140,7 +1132,10 @@ function ContentArea({
     const panelSnapshot = useDocPropertyPanelStore.getState();
     const initialFrontmatterHide: FrontmatterHideOptions | null =
       editorMode === "edit"
-        ? { hide: true, embedPanel: !panelSnapshot.docState(tab?.id ?? "").hidden }
+        ? {
+            hide: true,
+            embedPanel: !panelSnapshot.docState(tab?.id ?? "").hidden,
+          }
         : null;
     const state = EditorState.create({
       doc: "",
@@ -1666,6 +1661,9 @@ function ContentArea({
           // scrollTop，表现为视频块周边内容抖动。.cm-scroller 已有同名规则，
           // 此处补齐外层，两态口径一致。
           overflowAnchor: "none",
+          // 预览滚动出界（rubber-band）不再穿透露出无底色层（#2829 对账 #2）；
+          // WKWebView 特性，headless 不复现，真机确认随交付说明。
+          overscrollBehavior: "contain",
         }}
       >
         <div
