@@ -27,7 +27,7 @@ export function planOpen(): { delayMs: number } {
 }
 
 /**
- * 入口 / 浮层 pointerleave：判定是否真离开并集。
+ * 入口 pointerleave：判定是否真离开并集。
  *
  * `relatedTarget` 落在入口或浮层内 = 没离开并集，不排期（返回 null）；
  * 否则排期宽限关闭（返回宽限时长）。照抄 menu-hover-contract 的 relatedTarget
@@ -44,3 +44,51 @@ export function planClose(
   }
   return { delayMs: RAIL_HOVER_GRACE_MS };
 }
+
+/**
+ * 入口 `aria-expanded` 的真实开合态（rail-hover-overlay / 1.2，R6）。
+ *
+ * 三态语义：隐藏态（collapsed 且无浮层）false；浮层开 true；持久显示
+ * （pinned）true。显示态下浮层永不出现，故 `railPinned` 单独决定 true。
+ * 纯函数化让「翻转数 = 0」的一致性在单测里可断言。
+ */
+export function railAriaExpanded(
+  railPinned: boolean,
+  overlayOpen: boolean,
+): boolean {
+  return railPinned || overlayOpen;
+}
+
+/**
+ * 外部 `pointerdown` 是否落在并集之外（rail-hover-overlay / 1.2，R3）。
+ *
+ * 与 `planClose` 的 relatedTarget 判定同源：入口或面板任一 `contains()`
+ * 命中 = 落在并集内，不关；否则关。返回 true 表示应关闭。
+ */
+export function isOutsideUnion(
+  target: EventTarget | null,
+  union: { entry: Node | null; panel: Node | null },
+): boolean {
+  const node = target as Node | null;
+  if (node) {
+    if (union.entry?.contains(node)) return false;
+    if (union.panel?.contains(node)) return false;
+  }
+  return true;
+}
+
+/**
+ * 浮层面板内首个可聚焦元素的选择器（rail-hover-overlay / 1.2，R6）。
+ *
+ * 键盘 Enter 打开后焦点移入面板首项；Esc 关闭后归还入口。选择器与
+ * StatusBar 主题菜单同族（`button` / `[href]` / `input` / `select` /
+ * `textarea` / `[tabindex]`），过滤 `disabled` 与 `tabindex="-1"`。
+ */
+export const RAIL_OVERLAY_FOCUSABLE_SELECTOR = [
+  "button:not([disabled])",
+  "[href]",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");

@@ -3,13 +3,22 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 
 /**
- * 隐藏态悬停浮层（rail-hover-overlay / 1.1，#2823）。
+ * 隐藏态悬停浮层（rail-hover-overlay / 1.1，#2823；1.2，#2824）。
  *
  * 验收锚点（anchors.md R-1）：
  * - A-1.1 隐藏态入口悬停 ≥90ms 浮层展开；飞过（<90ms）不展开
  * - A-1.2 浮层宽 280px（≤1px）、贴左缘 x=0（≤1px）、展开前后正文宽度差 = 0
  * - A-1.3 入口→面板连续移动浮层可见性翻转次数 = 0
  * - A-1.4 离开两者 ≤150ms 收起；正文宽度增量 > 0
+ *
+ * 验收锚点（anchors.md R-2，1.2 逃生与可访问性）：
+ * - A-2.1 Esc 收起且焦点归还入口（焦点元素 = 入口按钮）
+ * - A-2.2 外部点击（入口与面板之外）1 次内收起
+ * - A-2.3 页面滚动后收起
+ * - A-2.4 窗口尺寸变化后收起
+ * - A-2.5 aria-expanded 三态一致（隐藏 false / 浮层开 true / 持久显示 true，翻转数 = 0）
+ * - A-2.6 入口聚焦 Enter 打开浮层（键盘通路）
+ * - A-2.7 卸载后残留计时器/监听器 = 0（以反复挂载/卸载后无幽灵行为断言）
  *
  * 走 e2e/mocks/tauri-mock.js，用 window.__biaoyue_store__ 桥驱动状态。
  */
@@ -59,6 +68,84 @@ async function overlayCount(page: Page): Promise<number> {
 
 async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(ART, `${name}.png`) });
+}
+
+/** 入口 aria-expanded 当前值（字符串 "true"/"false"）。 */
+async function ariaExpanded(page: Page): Promise<string | null> {
+  return page
+    .getByTestId("pane-toggle-left")
+    .getAttribute("aria-expanded");
+}
+
+/** 当前焦点元素是否严格等于入口按钮。 */
+async function focusIsEntry(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const entry = document.querySelector('[data-testid="pane-toggle-left"]');
+    return document.activeElement === entry;
+  });
+}
+
+/** 焦点是否落在浮层内首个可聚焦元素上。 */
+async function focusIsFirstOverlayItem(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const overlay = document.querySelector(
+      '[data-testid="rail-hover-overlay"]',
+    );
+    if (!overlay) return false;
+    const selector = [
+      "button:not([disabled])",
+      "[href]",
+      "input:not([disabled])",
+      "select:not([disabled])",
+      "textarea:not([disabled])",
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(",");
+    const first = overlay.querySelector(selector);
+    return first !== null && document.activeElement === first;
+  });
+}
+
+/** 指针移到视口右下安全区（离开入口与浮层并集）。 */
+async function movePointerAway(page: Page): Promise<void> {
+  const viewport = page.viewportSize()!;
+  await page.mouse.move(viewport.width - 50, viewport.height - 50, {
+    steps: 3,
+  });
+}
+
+/** 把 railState 切到 pinned（持久显示态），经 store 桥。 */
+async function pinRail(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_store__: { getState: () => { setRailState: (s: string) => void } };
+      }
+    ).__biaoyue_store__.getState().setRailState("pinned");
+  });
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(1);
+}
+
+/** 把 railState 切到 collapsed（隐藏态），经 store 桥。 */
+async function collapseRail(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_store__: { getState: () => { setRailState: (s: string) => void } };
+      }
+    ).__biaoyue_store__.getState().setRailState("collapsed");
+  });
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
+}
+
+/** 打开浮层（dwell 路径）并等待可见。 */
+async function openOverlay(page: Page): Promise<void> {
+  // 先移开指针，保证重复唤出时也会重新派发 pointerenter。
+  await movePointerAway(page);
+  await page.getByTestId("pane-toggle-left").hover();
+  await expect
+    .poll(() => overlayCount(page), { timeout: 2000 })
+    .toBeGreaterThan(0);
+  await expect(page.getByTestId("rail-hover-overlay")).toBeVisible();
 }
 
 test("A-1.1 dwell 唤出：入口悬停 ≥90ms 浮层展开", async ({ page }) => {
@@ -199,4 +286,256 @@ test("A-1.4 宽限收起：离开两者 ≤150ms 收起、正文恢复满宽", a
   expect(restoredW).toBe(hiddenW);
 
   await shot(page, "04-grace-close");
+});
+
+// ── R-2 逃生与可访问性（rail-hover-overlay / 1.2，#2824）──────────────────
+
+test("A-2.1 Esc 收起浮层且焦点归还入口（不触发全局 Esc）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openOverlay(page);
+
+  // 记录 Escape 是否冒泡到 window（全局 Esc 链挂在 window 上）。
+  await page.evaluate(() => {
+    (window as unknown as { __escReachedWindow__: number }).__escReachedWindow__ =
+      0;
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        (
+          window as unknown as { __escReachedWindow__: number }
+        ).__escReachedWindow__ += 1;
+      }
+    });
+  });
+
+  // 浮层展开时按 Esc：收起并归还焦点到入口。
+  await page.keyboard.press("Escape");
+
+  await expect
+    .poll(() => overlayCount(page), { timeout: 1500 })
+    .toBe(0);
+  expect(await focusIsEntry(page)).toBe(true);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __escReachedWindow__: number })
+          .__escReachedWindow__,
+    ),
+  ).toBe(0);
+  await shot(page, "05-esc-close");
+});
+
+test("A-2.2 外部点击（入口与面板之外）1 次内收起", async ({ page }) => {
+  await boot(page);
+  await openOverlay(page);
+
+  // 点击浮层与入口之外的空白区（正文中部）。
+  const viewport = page.viewportSize()!;
+  await page.mouse.click(viewport.width - 60, viewport.height / 2);
+
+  await expect
+    .poll(() => overlayCount(page), { timeout: 1500 })
+    .toBe(0);
+  await shot(page, "06-outside-click");
+});
+
+test("A-2.3 页面滚动后收起", async ({ page }) => {
+  await boot(page);
+
+  // 打开长文使正文容器可滚动；随后展开浮层并真实滚动正文（页面滚动）。
+  await page.evaluate(() => {
+    const long = Array.from(
+      { length: 200 },
+      (_, i) => `## 第 ${i} 节\n\n正文段落 ${i}。`,
+    ).join("\n\n");
+    (
+      window as unknown as {
+        __biaoyue_openFile__: (p: string, c: string, t: string) => void;
+      }
+    ).__biaoyue_openFile__("/tmp/rho/long.md", long, "long.md");
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const el = document.querySelector(".content-scroll");
+        return el ? el.scrollHeight > el.clientHeight : false;
+      }),
+    )
+    .toBe(true);
+
+  await openOverlay(page);
+
+  await page.evaluate(() => {
+    const el = document.querySelector(".content-scroll");
+    if (el) el.scrollTop = 200;
+  });
+
+  await expect
+    .poll(() => overlayCount(page), { timeout: 1500 })
+    .toBe(0);
+  await shot(page, "07-scroll-close");
+});
+
+test("A-2.4 窗口尺寸变化后收起", async ({ page }) => {
+  await boot(page);
+  await openOverlay(page);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await expect
+    .poll(() => overlayCount(page), { timeout: 1500 })
+    .toBe(0);
+  await shot(page, "08-resize-close");
+});
+
+test("A-2.5 aria-expanded 三态一致（翻转数 = 0）", async ({ page }) => {
+  await boot(page);
+
+  const entry = page.getByTestId("pane-toggle-left");
+  await expect(entry).toHaveAttribute("aria-haspopup", "true");
+  // 隐藏态：false。
+  expect(await ariaExpanded(page)).toBe("false");
+
+  // 浮层开：true。
+  await openOverlay(page);
+  expect(await ariaExpanded(page)).toBe("true");
+
+  // 收起后回到 false（dwell 路径关闭）。
+  await movePointerAway(page);
+  await expect
+    .poll(() => overlayCount(page), { timeout: 1500 })
+    .toBe(0);
+  expect(await ariaExpanded(page)).toBe("false");
+
+  // 持久显示态：true。
+  await pinRail(page);
+  expect(await ariaExpanded(page)).toBe("true");
+
+  // 显示态悬停入口无效果（无浮层），aria-expanded 仍为 true。
+  await entry.hover();
+  // 停留超过 dwell 窗口，确认不产生浮层（负向断言）。
+  await page.waitForTimeout(200);
+  expect(await overlayCount(page)).toBe(0);
+  expect(await ariaExpanded(page)).toBe("true");
+
+  await shot(page, "09-aria-expanded");
+});
+
+test("A-2.6 入口聚焦 Enter 打开浮层（焦点移入面板首项）", async ({
+  page,
+}) => {
+  await boot(page);
+
+  const entry = page.getByTestId("pane-toggle-left");
+  await entry.focus();
+  await page.keyboard.press("Enter");
+
+  await expect
+    .poll(() => overlayCount(page), { timeout: 2000 })
+    .toBeGreaterThan(0);
+  await expect(page.getByTestId("rail-hover-overlay")).toBeVisible();
+
+  // 焦点移入面板首项（键盘通路）。
+  await expect.poll(() => focusIsFirstOverlayItem(page)).toBe(true);
+  expect(await focusIsEntry(page)).toBe(false);
+
+  // 面板内 Esc：关闭并归还焦点到入口（严格等于）。
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => overlayCount(page), { timeout: 1500 })
+    .toBe(0);
+  expect(await focusIsEntry(page)).toBe(true);
+
+  await shot(page, "10-enter-open");
+});
+
+test("A-2.7 卸载后无幽灵行为（反复挂载/卸载后浮层不再自行出现）", async ({
+  page,
+}) => {
+  await boot(page);
+
+  // 反复：打开浮层 → 切持久态（收起浮层）→ 切回隐藏态 → 再打开。
+  for (let i = 0; i < 3; i++) {
+    await openOverlay(page);
+    await pinRail(page);
+    await collapseRail(page);
+  }
+
+  // 移开指针，等待超过 dwell + 宽限，确认无幽灵浮层或残留 timer。
+  await movePointerAway(page);
+  await page.waitForTimeout(300);
+  expect(await overlayCount(page)).toBe(0);
+  expect(await ariaExpanded(page)).toBe("false");
+
+  await shot(page, "11-unmount-clean");
+});
+
+test("A-1.5 显示态悬停入口无效果（浮层出现数 = 0）", async ({ page }) => {
+  await boot(page);
+  await pinRail(page);
+
+  await page.getByTestId("pane-toggle-left").hover();
+  // 停留超过 dwell 窗口，确认不产生浮层（负向断言）。
+  await page.waitForTimeout(200);
+
+  expect(await overlayCount(page)).toBe(0);
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(1);
+
+  await shot(page, "12-pinned-hover-noop");
+});
+
+test("A-1.6 持久两态切换往返（点击 / ⌘\\；恢复宽度 = 记忆值）", async ({
+  page,
+}) => {
+  await boot(page);
+
+  // 默认隐藏态。
+  expect(await ariaExpanded(page)).toBe("false");
+
+  // 点击入口 → 持久显示。
+  await page.getByTestId("pane-toggle-left").click();
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(1);
+  expect(await ariaExpanded(page)).toBe("true");
+  // 点击时的悬停不得残留 dwell timer 把浮层带出来。
+  await page.waitForTimeout(150);
+  expect(await overlayCount(page)).toBe(0);
+
+  // 记忆宽度 = 默认 280。
+  const pinnedBox = await page
+    .locator('[data-testid="rail-panel"]')
+    .boundingBox();
+  if (!pinnedBox) throw new Error("rail-panel 不可测量");
+  const rememberedWidth = Math.round(pinnedBox.width);
+  expect(rememberedWidth).toBe(280);
+
+  // 再点击 → 隐藏。
+  await page.getByTestId("pane-toggle-left").click();
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
+  expect(await ariaExpanded(page)).toBe("false");
+
+  // 再点击 → 恢复显示，宽度 = 记忆值。
+  await page.getByTestId("pane-toggle-left").click();
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(1);
+  const restoredBox = await page
+    .locator('[data-testid="rail-panel"]')
+    .boundingBox();
+  if (!restoredBox) throw new Error("rail-panel 不可测量");
+  expect(Math.round(restoredBox.width)).toBe(rememberedWidth);
+
+  // ⌘\ 往返：显示 → 隐藏 → 显示，宽度仍为记忆值。
+  await page.keyboard.press("Control+\\");
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(0);
+  expect(await ariaExpanded(page)).toBe("false");
+
+  await page.keyboard.press("Control+\\");
+  await expect(page.locator('[data-testid="rail-panel"]')).toHaveCount(1);
+  const shortcutBox = await page
+    .locator('[data-testid="rail-panel"]')
+    .boundingBox();
+  if (!shortcutBox) throw new Error("rail-panel 不可测量");
+  expect(Math.round(shortcutBox.width)).toBe(rememberedWidth);
+  expect(await ariaExpanded(page)).toBe("true");
+
+  await shot(page, "13-pinned-toggle-roundtrip");
 });

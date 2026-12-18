@@ -3,8 +3,11 @@ import {
   RAIL_HOVER_DWELL_MS,
   RAIL_HOVER_GRACE_MS,
   RAIL_HOVER_OVERLAY_WIDTH_PX,
+  RAIL_OVERLAY_FOCUSABLE_SELECTOR,
+  isOutsideUnion,
   planClose,
   planOpen,
+  railAriaExpanded,
 } from "../../lib/railHover";
 
 describe("railHover 时序常量", () => {
@@ -56,5 +59,64 @@ describe("planClose", () => {
     expect(planClose({} as Node, { entry: null, panel: null })).toEqual({
       delayMs: RAIL_HOVER_GRACE_MS,
     });
+  });
+});
+
+describe("railAriaExpanded（R6 三态）", () => {
+  it("隐藏态（collapsed 无浮层）→ false", () => {
+    expect(railAriaExpanded(false, false)).toBe(false);
+  });
+
+  it("浮层开 → true", () => {
+    expect(railAriaExpanded(false, true)).toBe(true);
+  });
+
+  it("持久显示态（pinned）→ true", () => {
+    expect(railAriaExpanded(true, false)).toBe(true);
+  });
+
+  it("pinned 且浮层开 → true（显示态浮层永不出现，但语义仍为 true）", () => {
+    expect(railAriaExpanded(true, true)).toBe(true);
+  });
+});
+
+describe("isOutsideUnion（R3 外部点击守卫）", () => {
+  const entry = {
+    contains: (n: Node) => n === entry,
+  } as unknown as Node;
+  const panel = {
+    contains: (n: Node) => n === panel,
+  } as unknown as Node;
+
+  it("target 落在入口内 → 不算外部（不关）", () => {
+    expect(isOutsideUnion(entry, { entry, panel })).toBe(false);
+  });
+
+  it("target 落在面板内 → 不算外部（不关）", () => {
+    expect(isOutsideUnion(panel, { entry, panel })).toBe(false);
+  });
+
+  it("target 落在并集外 → 算外部（关）", () => {
+    expect(isOutsideUnion({} as Node, { entry, panel })).toBe(true);
+  });
+
+  it("target 为 null → 算外部（关）", () => {
+    expect(isOutsideUnion(null, { entry, panel })).toBe(true);
+  });
+
+  it("并集两侧都为空 → 算外部（关）", () => {
+    expect(isOutsideUnion({} as Node, { entry: null, panel: null })).toBe(
+      true,
+    );
+  });
+});
+
+describe("RAIL_OVERLAY_FOCUSABLE_SELECTOR（R6 键盘通路）", () => {
+  it("覆盖 button / input / [tabindex] 且排除 disabled 与 tabindex=-1", () => {
+    expect(RAIL_OVERLAY_FOCUSABLE_SELECTOR).toContain("button:not([disabled])");
+    expect(RAIL_OVERLAY_FOCUSABLE_SELECTOR).toContain("input:not([disabled])");
+    expect(RAIL_OVERLAY_FOCUSABLE_SELECTOR).toContain(
+      '[tabindex]:not([tabindex="-1"])',
+    );
   });
 });
