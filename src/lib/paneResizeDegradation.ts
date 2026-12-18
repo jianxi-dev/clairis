@@ -25,12 +25,19 @@ export function paneDegradationOn(): void {
   freezeEditorPaper();
   paneResizeProbeOn();
   document.documentElement.dataset.paneResizing = "true";
+  // #2814：布局落盘与 config 热应用订阅此事件，拖动期静默、松手补做。
+  window.dispatchEvent(
+    new CustomEvent("biaoyue:pane-resizing", { detail: { active: true } }),
+  );
 }
 
 export function paneDegradationOff(): void {
   unfreezeEditorPaper();
   paneResizeProbeOff();
   delete document.documentElement.dataset.paneResizing;
+  window.dispatchEvent(
+    new CustomEvent("biaoyue:pane-resizing", { detail: { active: false } }),
+  );
 }
 
 function freezeEditorPaper(): void {
