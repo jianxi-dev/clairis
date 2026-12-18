@@ -31,6 +31,17 @@ import "../../lib/commands/builtins";
 
 const SHOW_DELAY_MS = 90;
 
+/** 撤销 / 重做事务（含仅恢复选区的 select.undo / select.redo）不复用选区工具条。 */
+function isHistoryUpdate(u: ViewUpdate): boolean {
+  return u.transactions.some(
+    (tr) =>
+      tr.isUserEvent("undo") ||
+      tr.isUserEvent("redo") ||
+      tr.isUserEvent("select.undo") ||
+      tr.isUserEvent("select.redo"),
+  );
+}
+
 function selectionText(view: EditorView): string {
   const { from, to } = view.state.selection.main;
   return view.state.doc.sliceString(from, to);
@@ -411,6 +422,10 @@ export function horizontalToolbar(options?: {
 
     return {
       update(u: ViewUpdate): void {
+        if (isHistoryUpdate(u)) {
+          hide();
+          return;
+        }
         if (!u.selectionSet) return;
         const { from, to } = u.state.selection.main;
         if (from !== to) {
