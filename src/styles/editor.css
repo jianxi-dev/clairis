@@ -2835,9 +2835,10 @@ html[data-tab-drag="true"] body * {
      长内容在单元格内换行，任何方向都不出滚动条。 */
   overflow: visible;
   margin: 0.35em auto;
-  /* 水平不留内缩，只留上/下给插入 pin 与选区条；左右越界的 pin 由边界层裁掉，
-     不撑大 scrollWidth（零滚动条不变式）。 */
-  padding: 28px 0 12px;
+  /* 顶部不为插入 pin 预留布局空白（#2878）：pin 以绝对定位溢出在表格上边框外，
+     指针悬停时仍可命中；只留底部给选区条/底缘 pin。左右越界的 pin 由边界层
+     不裁切且内缩半身位，不撑大 scrollWidth（零滚动条不变式）。 */
+  padding: 0 0 12px;
 }
 
 .cm-table {

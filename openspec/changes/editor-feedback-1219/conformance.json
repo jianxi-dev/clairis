@@ -56,7 +56,7 @@
           "id": "A-3.2",
           "claim": "插入 pin 仍可命中并插入",
           "kind": "state-machine",
-          "assert": "悬停表格后 `.cm-table-pin` 节点数 ≥ 1；点击列 pin 后表格列数增加 1；指针离开表格后 pin 节点数 = 0",
+          "assert": "悬停表格后 `.cm-table-pin` 节点数 ≥ 1；点击列 pin 后表格列数增加 1；指针离开表格后 `data-pe-on` 属性为空（pin 不可见）",
           "source": "一手观察:对账#7"
         }
       ]
