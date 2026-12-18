@@ -1,20 +1,42 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
+import { base64ToBytes } from "../../lib/export/base64";
 
 /**
- * drawio 只读查看（format-readonly-diagrams task4）。
+ * drawio 只读查看（format-fidelity-a 票 4.2 / #2796）。
  *
- * 后端 `read_drawio_document` 把 `.drawio` XML 解析为受控图节点
- * （`nodes[]`：id + label + 位置 / 尺寸；`edges[]`：id + source / target +
- * label），本组件直接渲染为只读 SVG：
- * - 不进 CM6、不经 Markdown 中间表示、不注入任意 HTML（零执行）；
- * - 无 contenteditable、无编辑 / 保存入口、不发起网络请求；
- * - 节点 → rect + label 文本，连线 → 连接两端节点中心的箭头线段；
- * - 按 viewBox 自适应，只读不交互编辑；
- * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css），不依赖
- *   Markdown 预览的 .preview-content 通用排版。
+ * 官方 `viewer.min.js`（Apache-2.0，v32.8.8，本地打包于
+ * `public/viewers/drawio/viewer.min.js`）在 **sandbox iframe** 内离线渲染，
+ * 替换自研 SVG（唯一渲染路径，自研实现仅存于 git 历史）。
+ *
+ * 数据链路：
+ * - 页清单 / 告警：`read_drawio_pages`（Rust 解码 `<diagram>` 含压缩页）；
+ * - 原文：`read_file_base64` 取真实文件字节 → 前端逐页抽出 mxGraphModel XML
+ *   （含 URL-encode → base64 → raw deflate 压缩页）并净化；
+ * - 渲染：宿主经 `postMessage` 把净化后的 mxGraphModel XML 传入 iframe，
+ *   iframe 内 `GraphViewer` 渲染到自己的容器（宿主 DOM 不注入 drawio HTML）；
+ * - 压缩页前端无法解压（或解压失败）时回退传完整 mxfile，由 iframe 内官方
+ *   viewer 的 pako 解压并再次净化，任何路径都不丢页。
+ *
+ * 安全边界（审计 §2.5 前提 3）：
+ * - iframe `sandbox="allow-scripts"`（不含 `allow-same-origin`，opaque origin）；
+ * - per-response CSP：`default-src 'none'`、`connect-src 'none'`（零远程请求）、
+ *   `img-src`/`font-src`/`style-src` 仅 `self`/`data:`/`blob:`（+ 内联样式）；
+ * - 覆盖 `window.STYLE_PATH` / `window.RESOURCE_BASE` / `window.DRAWIO_BASE_URL`
+ *   等为空、`window.mxLanguage="en"`、`mxLoadResources`/`mxLoadStylesheets`
+ *   关闭、关闭 stencil 动态加载 / eval；
+ * - 净化 `mxGraphModel@style` 未知值、`extFonts`、远程图片 URL、标签内危险
+ *   HTML（宿主净化 + iframe 渲染前再次净化，双重防线）。
+ *
+ * 只读：无 contenteditable / 编辑入口 / CM6 / 保存路径；文件字节不变。
+ * 多页：消费 `read_drawio_pages` 页清单，页签切换 → 画布呈现对应页；
+ * `decodeFailed` 页显示错误态页条目（不丢页）。
+ * 缩放：适应画布（fit）/ 放大 / 缩小 / 重置。
+ * 告警：解析告警（含不支持的自定义 stencil）显式告警条，不静默丢弃。
+ *
+ * 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css）。
  */
 
 /** 受控图节点（与 Rust `DrawioNode` camelCase 对齐）。 */
@@ -35,10 +57,25 @@ export interface DrawioEdge {
   label: string;
 }
 
-/** 受控图（与 Rust `DrawioDiagram` camelCase 对齐）。 */
-export interface DrawioDiagram {
+/** 多页 drawio 的页条目（与 Rust `DrawioPage` camelCase 对齐）。 */
+export interface DrawioPage {
+  pageId: string;
+  name: string;
   nodes: DrawioNode[];
   edges: DrawioEdge[];
+  decodeFailed: boolean;
+}
+
+/** 解析告警（与 Rust `DrawioParseWarning` camelCase 对齐）。 */
+export interface DrawioParseWarning {
+  kind: string;
+  detail: string;
+}
+
+/** 多页解码结果（与 Rust `DrawioPages` camelCase 对齐）。 */
+export interface DrawioPages {
+  pages: DrawioPage[];
+  warnings: DrawioParseWarning[];
 }
 
 interface DrawioViewerProps {
@@ -46,31 +83,584 @@ interface DrawioViewerProps {
   filePath: string | null;
 }
 
-/** 节点中心点。 */
-function center(node: DrawioNode): { cx: number; cy: number } {
-  return { cx: node.x + node.width / 2, cy: node.y + node.height / 2 };
+/** 宿主 → iframe 的消息类型。 */
+type HostMessage =
+  | {
+      type: "drawio:render";
+      /** 净化后的 mxGraphModel XML；回退路径下为完整 mxfile XML。 */
+      xml: string;
+      pageId: string;
+      pageIndex: number;
+    }
+  | { type: "drawio:zoom"; delta: number }
+  | { type: "drawio:fit" }
+  | { type: "drawio:reset" };
+
+/** iframe → 宿主的消息类型。 */
+type FrameMessage =
+  | { type: "drawio:ready" }
+  | { type: "drawio:rendered"; pageId: string }
+  | { type: "drawio:error"; message: string };
+
+/** 本地打包的官方 viewer 脚本路径（同源，离线）。 */
+const VIEWER_SCRIPT_PATH = "/viewers/drawio/viewer.min.js";
+
+/** drawio 解析 / 读取失败时的可读错误。 */
+const INVALID_DRAWIO_XML = "不是有效的 Draw.io 图（XML 解析失败）";
+const INVALID_DRAWIO_STRUCTURE = "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）";
+
+/**
+ * 净化 mxGraphModel DOM（原地修改）。
+ *
+ * 自包含（不引用模块级变量）：会被 `toString()` 注入 iframe bootstrap，
+ * 在官方 viewer 渲染前再次净化（审计 §2.5 前提 3(d) 双重防线）。
+ */
+export function sanitizeDrawioModel(model: Element): void {
+  const LOCAL_ASSET = /^(data:|blob:)/i;
+  const ALLOWED_THEME: Record<string, boolean> = {
+    "default-style2": true,
+    darkTheme: true,
+    "default-old": true,
+  };
+
+  const sanitizeStyle = (style: string): string => {
+    let out = style;
+    // 远程 / 非本地 image= 项整段剔除（图片只走 data: / blob: 受控通路）。
+    out = out.replace(
+      /(^|;)\s*image\s*=\s*([^;]*)/gi,
+      (whole: string, sep: string, val: string) =>
+        LOCAL_ASSET.test(val.trim()) ? whole : sep,
+    );
+    // 远程 url(...) 引用（字体 / 背景）替换为 none。
+    out = out.replace(
+      /url\(\s*["']?\s*(?:(?:https?:)?\/\/|javascript:|data:text\/html)[^)]*\)/gi,
+      "none",
+    );
+    return out;
+  };
+
+  const sanitizeLabel = (value: string): string => {
+    let out = value;
+    out = out.replace(/<script\b[\s\S]*?<\/script\s*>/gi, "");
+    out = out.replace(/<script\b[^>]*\/?>/gi, "");
+    out = out.replace(
+      /<(iframe|object|embed|link|meta)\b[\s\S]*?<\/\1\s*>/gi,
+      "",
+    );
+    out = out.replace(/<(iframe|object|embed|link|meta)\b[^>]*\/?>/gi, "");
+    out = out.replace(/<img\b[^>]*>/gi, (tag: string) => {
+      const m = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+      const src = m ? (m[1] ?? m[2] ?? m[3] ?? "") : "";
+      return LOCAL_ASSET.test(src.trim()) ? tag : "";
+    });
+    out = out.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+    out = out.replace(/javascript\s*:/gi, "");
+    return out;
+  };
+
+  const elements: Element[] = [model];
+  const descendants = model.getElementsByTagName("*");
+  for (let i = 0; i < descendants.length; i += 1) {
+    elements.push(descendants[i]);
+  }
+  for (const el of elements) {
+    if (el.hasAttribute("extFonts")) el.removeAttribute("extFonts");
+    const style = el.getAttribute("style");
+    if (style !== null) {
+      if (el.nodeName === "mxGraphModel") {
+        const theme = style.trim();
+        // 未知主题名会诱发 STYLE_PATH/<style>.xml 条件加载 → 剔除。
+        if (theme !== "" && !ALLOWED_THEME[theme]) {
+          el.removeAttribute("style");
+        }
+      } else {
+        el.setAttribute("style", sanitizeStyle(style));
+      }
+    }
+    if (el.nodeName === "mxGraphModel" && el.hasAttribute("backgroundImage")) {
+      const bg = el.getAttribute("backgroundImage") ?? "";
+      let ok = false;
+      try {
+        const parsed = JSON.parse(bg) as { src?: unknown };
+        ok =
+          typeof parsed.src === "string" && LOCAL_ASSET.test(parsed.src.trim());
+      } catch {
+        ok = false;
+      }
+      if (!ok) el.removeAttribute("backgroundImage");
+    }
+    for (const attr of ["value", "label"]) {
+      const v = el.getAttribute(attr);
+      if (v !== null && v.indexOf("<") >= 0) {
+        el.setAttribute(attr, sanitizeLabel(v));
+      }
+    }
+  }
 }
 
-/** 画布范围：节点并集外扩一圈；空图退化为 1×1。 */
-function viewBox(nodes: DrawioNode[]): string {
-  if (nodes.length === 0) return "0 0 1 1";
-  const minX = Math.min(...nodes.map((n) => n.x));
-  const minY = Math.min(...nodes.map((n) => n.y));
-  const maxX = Math.max(...nodes.map((n) => n.x + n.width));
-  const maxY = Math.max(...nodes.map((n) => n.y + n.height));
-  const pad = 24;
-  return `${minX - pad} ${minY - pad} ${maxX - minX + pad * 2} ${maxY - minY + pad * 2}`;
+/** viewer.min.js 文本缓存（模块级，避免每次开图重新拉取 3.86MB）。 */
+let viewerScriptCache: string | null = null;
+let viewerScriptPromise: Promise<string> | null = null;
+
+/**
+ * 取本地 viewer.min.js 文本（同源请求，离线判定门：非远程）。
+ * 失败时 reject，由调用方显示错误态。
+ */
+function loadViewerScript(): Promise<string> {
+  if (viewerScriptCache !== null) return Promise.resolve(viewerScriptCache);
+  if (viewerScriptPromise) return viewerScriptPromise;
+  viewerScriptPromise = fetch(VIEWER_SCRIPT_PATH)
+    .then((res) => {
+      if (!res.ok) {
+        throw new Error(`viewer.min.js 加载失败（HTTP ${res.status}）`);
+      }
+      return res.text();
+    })
+    .then((text) => {
+      viewerScriptCache = text;
+      return text;
+    })
+    .catch((e: unknown) => {
+      viewerScriptPromise = null;
+      throw e;
+    });
+  return viewerScriptPromise;
+}
+
+/**
+ * iframe 内联 bootstrap：离线配置覆盖 + 消息监听 + 净化 + GraphViewer 渲染。
+ *
+ * 该脚本与 viewer.min.js 一起内联进 srcdoc（opaque origin 无法跨源加载脚本）。
+ * 渲染容器为 `#drawio-canvas`；每次 render 清空重建，避免旧图残留。
+ */
+function buildFrameBootstrap(): string {
+  const sanitizerSource = sanitizeDrawioModel.toString();
+  return `
+(function () {
+  // ── 审计 §2.5 前提 3(b)：离线配置覆盖（不配 url，不开资源/样式表加载）──
+  window.STYLE_PATH = "";
+  window.RESOURCE_BASE = "";
+  window.SHAPES_PATH = "";
+  window.STENCIL_PATH = "";
+  window.DRAWIO_BASE_URL = "";
+  window.DRAWIO_VIEWER_BASE = "";
+  window.PROXY_URL = "";
+  window.mxLanguage = "en";
+  window.mxLoadResources = false;
+  window.mxLoadStylesheets = false;
+  try {
+    if (window.mxStencilRegistry) {
+      // 禁止动态拉取外部 stencil 库（离线）；同时关闭 eval。
+      window.mxStencilRegistry.dynamicLoading = false;
+      window.mxStencilRegistry.allowEval = false;
+    }
+  } catch (e) { /* 忽略 */ }
+
+  var sanitizeModel = ${sanitizerSource};
+
+  var container = document.getElementById("drawio-canvas");
+  var currentViewer = null;
+  var renderSeq = 0;
+
+  function post(msg) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(msg, "*");
+      }
+    } catch (e) { /* 宿主已卸载 */ }
+  }
+
+  function destroyViewer() {
+    if (currentViewer) {
+      try {
+        if (currentViewer.graph && currentViewer.graph.destroy) {
+          currentViewer.graph.destroy();
+        }
+      } catch (e) { /* 忽略 */ }
+      currentViewer = null;
+    }
+    if (container) container.innerHTML = "";
+  }
+
+  function parseDoc(text) {
+    var doc = mxUtils.parseXml(text);
+    if (!doc || !doc.documentElement) throw new Error("notADiagramFile");
+    return doc;
+  }
+
+  // 从收到 XML 中取出目标页的 mxGraphModel：支持裸 mxGraphModel / mxfile
+  // （含压缩页：用官方 bundle 自带 pako 的 Graph.decompress）。
+  function extractModel(xml, pageId, pageIndex) {
+    var doc = parseDoc(xml);
+    var root = doc.documentElement;
+    if (root.nodeName === "mxGraphModel") return root;
+    var diagram = null;
+    if (root.nodeName === "diagram") {
+      diagram = root;
+    } else {
+      var diagrams = root.getElementsByTagName("diagram");
+      if (diagrams.length > 0) {
+        if (pageId) {
+          for (var i = 0; i < diagrams.length; i += 1) {
+            if (diagrams[i].getAttribute("id") === pageId) {
+              diagram = diagrams[i];
+              break;
+            }
+          }
+        }
+        if (!diagram) {
+          var idx = Math.max(0, Math.min(diagrams.length - 1, pageIndex || 0));
+          diagram = diagrams[idx];
+        }
+      }
+    }
+    if (!diagram) throw new Error("notADiagramFile");
+    var child = null;
+    var kids = diagram.childNodes || [];
+    for (var c = 0; c < kids.length; c += 1) {
+      if (kids[c].nodeType === 1 && kids[c].nodeName === "mxGraphModel") {
+        child = kids[c];
+        break;
+      }
+    }
+    if (!child) {
+      var text = mxUtils.trim(mxUtils.getTextContent(diagram));
+      if (text.length > 0) {
+        var xmlText = text;
+        if (xmlText.charAt(0) !== "<") {
+          var out = null;
+          try { out = Graph.decompress(xmlText); } catch (e) { out = null; }
+          if (!out || out.charAt(0) !== "<") {
+            try {
+              var decoded = decodeURIComponent(xmlText);
+              if (decoded !== xmlText) out = Graph.decompress(decoded);
+            } catch (e) { out = null; }
+          }
+          if (!out) throw new Error("decompressFailed");
+          xmlText = out;
+        }
+        child = parseDoc(xmlText).documentElement;
+        if (child.nodeName !== "mxGraphModel") {
+          var inner = child.getElementsByTagName("mxGraphModel");
+          child = inner.length > 0 ? inner[0] : null;
+        }
+      }
+    }
+    if (!child) throw new Error("notADiagramFile");
+    return child;
+  }
+
+  function render(xml, pageId, pageIndex) {
+    var seq = (renderSeq += 1);
+    try {
+      var model = extractModel(xml, pageId, pageIndex);
+      // 渲染前再次净化（审计 §2.5 前提 3(d)）。
+      sanitizeModel(model);
+      var modelXml = mxUtils.getXml(model);
+      destroyViewer();
+      if (!container) throw new Error("noContainer");
+      var div = document.createElement("div");
+      div.className = "mxgraph";
+      div.style.width = "100%";
+      div.style.height = "100%";
+      div.setAttribute("data-mxgraph", JSON.stringify({
+        xml: modelXml,
+        "auto-fit": false,
+        "auto-crop": false,
+        resize: false,
+        border: 8,
+        nav: false,
+        lightbox: false,
+        editable: false,
+        "show-link-icons": false,
+        "show-tooltip-icons": false
+      }));
+      container.appendChild(div);
+      GraphViewer.createViewerForElement(div, function (viewer) {
+        if (seq !== renderSeq) {
+          try {
+            if (viewer.graph && viewer.graph.destroy) viewer.graph.destroy();
+          } catch (e) { /* 忽略 */ }
+          return;
+        }
+        currentViewer = viewer;
+        // 初始适应画布：resize:false 下官方 viewer 不自动 fit 到视口。
+        try {
+          if (viewer.graph && viewer.graph.fit) viewer.graph.fit();
+        } catch (e) { /* 忽略 */ }
+        post({ type: "drawio:rendered", pageId: pageId });
+      });
+    } catch (e) {
+      post({ type: "drawio:error", message: String(e && e.message ? e.message : e) });
+    }
+  }
+
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== window.parent) return;
+    var data = ev.data;
+    if (!data || typeof data !== "object" || typeof data.type !== "string") return;
+    if (data.type === "drawio:render") {
+      render(data.xml, data.pageId, data.pageIndex);
+    } else if (data.type === "drawio:zoom") {
+      try {
+        if (currentViewer && currentViewer.graph) {
+          if (data.delta > 0) currentViewer.graph.zoomIn();
+          else currentViewer.graph.zoomOut();
+        }
+      } catch (e) { /* 忽略缩放失败 */ }
+    } else if (data.type === "drawio:fit") {
+      try {
+        if (currentViewer && currentViewer.graph) currentViewer.graph.fit();
+      } catch (e) { /* 忽略 */ }
+    } else if (data.type === "drawio:reset") {
+      try {
+        if (currentViewer && currentViewer.graph) currentViewer.graph.zoomActual();
+      } catch (e) { /* 忽略 */ }
+    }
+  });
+
+  // 通知宿主：iframe 已就绪，可发送 render。
+  post({ type: "drawio:ready" });
+})();
+`;
+}
+
+/**
+ * 构造 iframe srcdoc：CSP + 内联 viewer.min.js + bootstrap。
+ *
+ * CSP 关键点：`connect-src 'none'` 阻断一切网络请求（A-9.1）；
+ * `script-src 'unsafe-inline'` 允许内联 viewer（opaque origin 无法跨源加载）；
+ * `img-src`/`font-src`/`style-src` 仅 `'self'`/`data:`/`blob:`（style 另需
+ * `'unsafe-inline'` 供官方 viewer 的 inline style）。
+ */
+function buildFrameSrcdoc(viewerScript: string): string {
+  const csp = [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'self' data: blob: 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data: blob:",
+    "connect-src 'none'",
+    "media-src 'none'",
+    "object-src 'none'",
+    "frame-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  #drawio-canvas { width: 100%; height: 100%; overflow: hidden; }
+  #drawio-canvas > div.mxgraph { width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="drawio-canvas"></div>
+<script>${viewerScript}</script>
+<script>${buildFrameBootstrap()}</script>
+</body>
+</html>`;
+}
+
+/** 解析 XML 文本；病态 XML 返回 null（不抛异常）。 */
+function parseXmlDocument(text: string): Document | null {
+  try {
+    const doc = new DOMParser().parseFromString(text, "application/xml");
+    if (doc.getElementsByTagName("parsererror").length > 0) return null;
+    return doc;
+  } catch {
+    return null;
+  }
+}
+
+/** 从文档取 mxGraphModel 根元素（裸模型或嵌套模型）。 */
+function modelFromDocument(doc: Document | null): Element | null {
+  if (!doc || !doc.documentElement) return null;
+  const root = doc.documentElement;
+  if (root.nodeName === "mxGraphModel") return root;
+  if (root.getElementsByTagName) {
+    const inner = root.getElementsByTagName("mxGraphModel")[0];
+    if (inner) return inner;
+  }
+  return null;
+}
+
+/** raw deflate 解压（浏览器原生 DecompressionStream；不可用时 reject）。 */
+async function inflateRawDeflate(bytes: Uint8Array): Promise<string> {
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error("deflate-unsupported");
+  }
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  const stream = new Blob([buffer])
+    .stream()
+    .pipeThrough(new DecompressionStream("deflate-raw"));
+  return await new Response(stream).text();
+}
+
+/**
+ * 解码压缩 diagram 内容：官方格式 URL-encode → base64 → raw deflate
+ * （wbits=-15）→ 可能二次 URL-encode（与 Rust `decode_compressed_diagram` 对齐）。
+ */
+async function decodeCompressedDiagramText(text: string): Promise<string> {
+  let decoded = text.trim();
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    // 非法百分号序列：按原文尝试 base64
+  }
+  const bytes = base64ToBytes(decoded.trim());
+  const inflated = await inflateRawDeflate(bytes);
+  if (inflated.trimStart().startsWith("%")) {
+    try {
+      const second = decodeURIComponent(inflated);
+      if (second.trimStart().startsWith("<")) return second;
+    } catch {
+      // 二次解码失败：按原内容解析
+    }
+  }
+  return inflated;
+}
+
+/** 从 `<diagram>` 抽出 mxGraphModel 元素（文本 / 元素 / 压缩三种形态）。 */
+async function extractModelFromDiagram(
+  diagram: Element,
+): Promise<Element | null> {
+  const childModels = diagram.getElementsByTagName("mxGraphModel");
+  if (childModels.length > 0) {
+    return childModels[0].cloneNode(true) as Element;
+  }
+  const raw = (diagram.textContent ?? "").trim();
+  if (!raw) return null;
+  let xmlText: string;
+  if (raw.startsWith("<")) {
+    xmlText = raw;
+  } else {
+    try {
+      xmlText = await decodeCompressedDiagramText(raw);
+    } catch {
+      return null;
+    }
+  }
+  return modelFromDocument(parseXmlDocument(xmlText));
+}
+
+/**
+ * 逐页抽出并净化 mxGraphModel XML。
+ * 抽不出的页（如 DecompressionStream 不可用）不写入 map，由调用方回退传完整
+ * mxfile 给 iframe 内官方 viewer 解压并净化。
+ */
+async function buildPageXmlMap(
+  rawXml: string,
+  pages: DrawioPage[],
+): Promise<Record<string, string>> {
+  const doc = parseXmlDocument(rawXml);
+  if (!doc) throw new Error(INVALID_DRAWIO_XML);
+  const root = doc.documentElement;
+  if (!root) throw new Error(INVALID_DRAWIO_STRUCTURE);
+
+  const serializeSanitized = (model: Element): string => {
+    sanitizeDrawioModel(model);
+    return new XMLSerializer().serializeToString(model);
+  };
+  const map: Record<string, string> = {};
+
+  if (root.nodeName === "mxGraphModel") {
+    const xml = serializeSanitized(root);
+    for (const p of pages) map[p.pageId] = xml;
+    return map;
+  }
+  if (root.nodeName !== "mxfile" && root.nodeName !== "diagram") {
+    throw new Error(INVALID_DRAWIO_STRUCTURE);
+  }
+
+  const diagrams =
+    root.nodeName === "diagram"
+      ? [root]
+      : Array.from(root.getElementsByTagName("diagram"));
+  for (let i = 0; i < pages.length; i += 1) {
+    const page = pages[i];
+    if (page.decodeFailed) continue;
+    const diagram =
+      diagrams.find((d) => d.getAttribute("id") === page.pageId) ??
+      diagrams[i];
+    if (!diagram) continue;
+    const model = await extractModelFromDiagram(diagram);
+    if (model) map[page.pageId] = serializeSanitized(model);
+  }
+  return map;
+}
+
+/** 抽取官方 viewer 无法离线加载的自定义 stencil 引用（如 `shape=mxgraph.*`）。 */
+export function detectUnsupportedStencils(
+  xmls: string[],
+): DrawioParseWarning[] {
+  const names = new Set<string>();
+  for (const xml of xmls) {
+    const re = /\bshape\s*=\s*([A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(xml)) !== null) {
+      names.add(m[1]);
+    }
+  }
+  return Array.from(names).map((name) => ({
+    kind: "unknown-stencil",
+    detail: `未知 stencil: ${name}`,
+  }));
+}
+
+/** 告警文案：把解析告警聚合为可读中文。 */
+function warningText(warnings: DrawioParseWarning[]): string {
+  if (warnings.length === 0) return "";
+  const stencil = warnings.filter((w) =>
+    /stencil/i.test(w.kind),
+  ).length;
+  const unknownCell = warnings.filter(
+    (w) => w.kind === "unknown-cell" || w.kind === "unknown-element" || w.kind === "unknown-cell-child",
+  ).length;
+  const decodeFailed = warnings.filter((w) => /^diagram-|decode-failed|^empty-diagram$|^page-parse$/.test(w.kind)).length;
+  const parts: string[] = [];
+  if (stencil > 0) parts.push("不支持的自定义 stencil");
+  if (unknownCell > 0) parts.push("未知单元格");
+  if (decodeFailed > 0) parts.push("页解码失败");
+  const known = stencil + unknownCell + decodeFailed;
+  const other = warnings.length - known;
+  const summary = parts.length > 0 ? parts.join("、") : "解析告警";
+  return `${summary}（共 ${warnings.length} 条${other > 0 ? `，含其他 ${other} 条` : ""}）`;
 }
 
 export default function DrawioViewer({ filePath }: DrawioViewerProps) {
-  const [diagram, setDiagram] = useState<DrawioDiagram | null>(null);
+  const [pages, setPages] = useState<DrawioPage[]>([]);
+  const [warnings, setWarnings] = useState<DrawioParseWarning[]>([]);
+  const [activePageId, setActivePageId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [renderError, setRenderError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [iframeReady, setIframeReady] = useState(false);
+  const [srcdoc, setSrcdoc] = useState<string | null>(null);
+  const [pageXmlMap, setPageXmlMap] = useState<Record<string, string>>({});
+  const [rawXml, setRawXml] = useState<string | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
+  const activePage =
+    pages.find((p) => p.pageId === activePageId) ?? null;
+
+  // ── 第一阶段：取页清单 + 原文 + viewer 脚本 ──
   useEffect(() => {
     if (!filePath) {
-      setDiagram(null);
+      setPages([]);
+      setWarnings([]);
+      setActivePageId(null);
       setError(null);
+      setRenderError(null);
+      setSrcdoc(null);
+      setPageXmlMap({});
+      setRawXml(null);
+      setIframeReady(false);
       return;
     }
     if (!isTauriEnv()) {
@@ -80,23 +670,135 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    invoke<DrawioDiagram>("read_drawio_document", { path: filePath })
-      .then((result) => {
+    setRenderError(null);
+    setPages([]);
+    setWarnings([]);
+    setActivePageId(null);
+    setSrcdoc(null);
+    setPageXmlMap({});
+    setRawXml(null);
+    setIframeReady(false);
+
+    void (async () => {
+      try {
+        const [result, base64, script] = await Promise.all([
+          invoke<DrawioPages>("read_drawio_pages", { path: filePath }),
+          invoke<string>("read_file_base64", { path: filePath }),
+          loadViewerScript(),
+        ]);
         if (cancelled) return;
-        setDiagram(result ?? { nodes: [], edges: [] });
+        const rawText = new TextDecoder("utf-8").decode(
+          base64ToBytes(base64),
+        );
+        let pageList = result?.pages ?? [];
+        const rawDoc = parseXmlDocument(rawText);
+        // 裸 mxGraphModel 文件（无 <diagram>）：Rust 页清单为空，补合成单页。
+        if (pageList.length === 0 && rawDoc?.documentElement?.nodeName === "mxGraphModel") {
+          pageList = [
+            {
+              pageId: "page-1",
+              name: "Page-1",
+              nodes: [],
+              edges: [],
+              decodeFailed: false,
+            },
+          ];
+        }
+        const map = await buildPageXmlMap(rawText, pageList);
+        if (cancelled) return;
+        const detected = detectUnsupportedStencils(Object.values(map));
+        setPages(pageList);
+        setWarnings([...(result?.warnings ?? []), ...detected]);
+        setActivePageId(pageList.length > 0 ? pageList[0].pageId : null);
+        setPageXmlMap(map);
+        setRawXml(rawText);
+        setSrcdoc(buildFrameSrcdoc(script));
         setLoading(false);
-      })
-      .catch((e: unknown) => {
+      } catch (e: unknown) {
         if (cancelled) return;
         log.warn("DrawioViewer", "读取 drawio 失败", e);
-        setError(typeof e === "string" ? e : "无法预览：图读取失败");
+        setError(
+          e instanceof Error
+            ? e.message
+            : typeof e === "string"
+              ? e
+              : "无法预览：图读取失败",
+        );
         setLoading(false);
-      });
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
   }, [filePath]);
 
+  // ── iframe 消息监听（仅接受来自当前 iframe 的消息） ──
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow || ev.source !== frameWindow) return;
+      const data = ev.data as FrameMessage | undefined;
+      if (!data || typeof data !== "object" || typeof data.type !== "string") {
+        return;
+      }
+      if (data.type === "drawio:ready") {
+        setIframeReady(true);
+      } else if (data.type === "drawio:rendered") {
+        setRenderError(null);
+      } else if (data.type === "drawio:error") {
+        log.warn("DrawioViewer", "iframe 渲染失败", data.message);
+        setRenderError("该页无法渲染：Draw.io 渲染失败");
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  // ── 页切换 / iframe 就绪 → 发送净化后的 mxGraphModel XML ──
+  useEffect(() => {
+    if (!activePage || activePage.decodeFailed || !iframeReady) return;
+    const iframe = iframeRef.current;
+    if (!iframe || !rawXml) return;
+    const xml = pageXmlMap[activePage.pageId] ?? rawXml;
+    const pageIndex = Math.max(
+      0,
+      pages.findIndex((p) => p.pageId === activePage.pageId),
+    );
+    setRenderError(null);
+    const msg: HostMessage = {
+      type: "drawio:render",
+      xml,
+      pageId: activePage.pageId,
+      pageIndex,
+    };
+    iframe.contentWindow?.postMessage(msg, "*");
+  }, [activePage, iframeReady, pageXmlMap, rawXml, pages]);
+
+  // ── 缩放 / 适应画布 ──
+  const sendToFrame = useCallback((msg: HostMessage) => {
+    iframeRef.current?.contentWindow?.postMessage(msg, "*");
+  }, []);
+
+  const handleZoomIn = useCallback(() => {
+    sendToFrame({ type: "drawio:zoom", delta: 1 });
+  }, [sendToFrame]);
+
+  const handleZoomOut = useCallback(() => {
+    sendToFrame({ type: "drawio:zoom", delta: -1 });
+  }, [sendToFrame]);
+
+  const handleFit = useCallback(() => {
+    sendToFrame({ type: "drawio:fit" });
+  }, [sendToFrame]);
+
+  const handleReset = useCallback(() => {
+    sendToFrame({ type: "drawio:reset" });
+  }, [sendToFrame]);
+
+  const warnText = useMemo(() => warningText(warnings), [warnings]);
+
+  // ── 占位 / 加载 / 错误态 ──
   if (!filePath) {
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
@@ -134,23 +836,18 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
   if (error) {
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
-        <div
-          className="viewer-scope drawio-readonly"
-          style={{
-            padding: "24px",
-            textAlign: "center",
-            color: "var(--app-danger)",
-          }}
-        >
-          {error}
+        <div className="viewer-scope drawio-readonly">
+          <div
+            className="drawio-decode-failed"
+            data-testid="drawio-error"
+            style={{ color: "var(--app-danger)" }}
+          >
+            {error}
+          </div>
         </div>
       </div>
     );
   }
-
-  const nodes = diagram?.nodes ?? [];
-  const edges = diagram?.edges ?? [];
-  const byId = new Map(nodes.map((n) => [n.id, n]));
 
   return (
     <div className="preview-shell" data-testid="drawio-viewer">
@@ -158,87 +855,130 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
         className="viewer-scope drawio-readonly"
         data-testid="drawio-viewer-content"
       >
-        {nodes.length === 0 ? (
-          <p style={{ color: "var(--viewer-ink-3)" }}>（空白图）</p>
-        ) : (
-          <svg
-            className="drawio-svg"
-            data-testid="drawio-svg"
-            viewBox={viewBox(nodes)}
-            preserveAspectRatio="xMidYMid meet"
-            role="img"
-            aria-label="Draw.io 静态图"
+        {/* 页签 */}
+        {pages.length > 0 && (
+          <div
+            className="drawio-page-tabs"
+            role="tablist"
+            aria-label="Draw.io 页"
+            data-testid="drawio-page-tabs"
           >
-            <defs>
-              <marker
-                id="drawio-arrow"
-                markerWidth="8"
-                markerHeight="8"
-                refX="7"
-                refY="4"
-                orient="auto"
+            {pages.map((p) => (
+              <button
+                type="button"
+                key={p.pageId}
+                role="tab"
+                aria-selected={p.pageId === activePageId}
+                className="drawio-page-tab"
+                data-active={p.pageId === activePageId ? "true" : "false"}
+                data-decode-failed={p.decodeFailed ? "true" : "false"}
+                data-testid="drawio-page-tab"
+                onClick={() => setActivePageId(p.pageId)}
               >
-                <path d="M0,0 L8,4 L0,8 z" fill="currentColor" />
-              </marker>
-            </defs>
-            {edges.map((edge) => {
-              const source = byId.get(edge.source);
-              const target = byId.get(edge.target);
-              if (!source || !target) return null;
-              const { cx: x1, cy: y1 } = center(source);
-              const { cx: x2, cy: y2 } = center(target);
-              return (
-                <g key={edge.id} data-testid="drawio-edge">
-                  <line
-                    x1={x1}
-                    y1={y1}
-                    x2={x2}
-                    y2={y2}
-                    stroke="currentColor"
-                    strokeWidth={1.5}
-                    markerEnd="url(#drawio-arrow)"
-                  />
-                  {edge.label ? (
-                    <text
-                      x={(x1 + x2) / 2}
-                      y={(y1 + y2) / 2 - 4}
-                      fontSize={12}
-                      textAnchor="middle"
-                      fill="currentColor"
-                    >
-                      {edge.label}
-                    </text>
-                  ) : null}
-                </g>
-              );
-            })}
-            {nodes.map((node) => (
-              <g key={node.id} data-testid="drawio-node">
-                <rect
-                  x={node.x}
-                  y={node.y}
-                  width={node.width}
-                  height={node.height}
-                  rx={6}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.5}
-                />
-                {node.label ? (
-                  <text
-                    x={node.x + node.width / 2}
-                    y={node.y + node.height / 2}
-                    fontSize={13}
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    fill="currentColor"
-                  >
-                    {node.label}
-                  </text>
-                ) : null}
-              </g>
+                {p.name}
+                {p.decodeFailed ? "（解码失败）" : ""}
+              </button>
             ))}
-          </svg>
+          </div>
+        )}
+
+        {/* 告警条（显式，不静默丢弃） */}
+        {warnText && (
+          <div
+            className="drawio-warning-bar"
+            role="status"
+            data-testid="drawio-warning-bar"
+          >
+            {warnText}
+          </div>
+        )}
+
+        {/* 缩放工具条 */}
+        {pages.length > 0 && (
+          <div className="drawio-toolbar" data-testid="drawio-toolbar">
+            <button
+              type="button"
+              className="drawio-tool"
+              data-testid="drawio-zoom-in"
+              onClick={handleZoomIn}
+              aria-label="放大"
+            >
+              放大
+            </button>
+            <button
+              type="button"
+              className="drawio-tool"
+              data-testid="drawio-zoom-out"
+              onClick={handleZoomOut}
+              aria-label="缩小"
+            >
+              缩小
+            </button>
+            <button
+              type="button"
+              className="drawio-tool"
+              data-testid="drawio-fit"
+              onClick={handleFit}
+              aria-label="适应画布"
+            >
+              适应画布
+            </button>
+            <button
+              type="button"
+              className="drawio-tool"
+              data-testid="drawio-reset"
+              onClick={handleReset}
+              aria-label="重置缩放"
+            >
+              重置
+            </button>
+          </div>
+        )}
+
+        {/* 画布：sandbox iframe（页解码失败时展示错误页条目，不丢页） */}
+        {pages.length === 0 ? (
+          <div
+            className="drawio-state"
+            data-testid="drawio-empty"
+            style={{ color: "var(--viewer-ink-3)" }}
+          >
+            该 Draw.io 图没有可显示的页。
+          </div>
+        ) : activePage?.decodeFailed ? (
+          <div
+            className="drawio-decode-failed"
+            data-testid="drawio-decode-failed"
+          >
+            该页解码失败，无法渲染（页条目保留，不丢页）。
+          </div>
+        ) : srcdoc ? (
+          <>
+            {renderError && (
+              <div
+                className="drawio-decode-failed"
+                data-testid="drawio-render-error"
+              >
+                {renderError}
+              </div>
+            )}
+            <iframe
+              ref={iframeRef}
+              className="drawio-frame"
+              data-testid="drawio-frame"
+              title="Draw.io 图"
+              sandbox="allow-scripts"
+              srcDoc={srcdoc}
+              hidden={!!renderError}
+            />
+          </>
+        ) : (
+          <div
+            className="drawio-state"
+            data-testid="drawio-frame-loading"
+            style={{ color: "var(--viewer-ink-3)" }}
+          >
+            正在加载渲染器…
+          </div>
         )}
       </div>
     </div>
