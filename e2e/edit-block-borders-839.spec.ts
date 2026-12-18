@@ -216,8 +216,9 @@ test("编辑态代码块 / 引用块 / mermaid 块左右边框与正文文本块
   expect(rightDiff.code).toBe(0);
   expect(leftDiff.mermaid).toBe(0);
   expect(rightDiff.mermaid).toBe(0);
-  expect(leftDiff.quote).toBe(-18);
-  expect(rightDiff.quote).toBe(18);
+  // #2879：引用块默认宽度改为与正文同宽（不再 +2em 外扩补偿）。
+  expect(leftDiff.quote).toBe(0);
+  expect(rightDiff.quote).toBe(0);
 
   expect(mutualLeft.codeMermaid).toBe(0);
   expect(mutualRight.codeMermaid).toBe(0);

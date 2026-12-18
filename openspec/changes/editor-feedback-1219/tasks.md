@@ -34,7 +34,7 @@
 
 ## 4. 引用块默认宽度与正文一致
 
-- [ ] 4.1 `[change=editor-feedback-1219/4.1]` 引用块默认宽度与正文文字列同宽
+- [x] 4.1 `[change=editor-feedback-1219/4.1]` 引用块默认宽度与正文文字列同宽
   - 用户可见结果：编辑态引用卡片与预览态引用块的外沿宽度与正文段落一致（左右缘与正文对齐），不再比正文宽出 2em
   - `.cm-quote-container` 与 `.preview-content blockquote` `max-width` 改为 `var(--type-measure)` + `box-sizing: border-box`，内边距内收；缩进档算式同步；editing E-8 delta 修订引用条款并补场景；注明与 #893 关系（仅引用块）
   - e2e：宽窗下编辑态引用外沿宽与 `.cm-line` 正文宽差 ≤2px、预览态 blockquote 与段落宽差 ≤2px；编辑/预览左右缘差 ≤2px；取消/清空引用块后其他块宽无残留变化
