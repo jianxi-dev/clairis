@@ -445,23 +445,27 @@ describe("DocPropertyBar 日期时间单面板（#1044）", () => {
     ).not.toBeNull();
   });
 
-  it("双击日期时间值区：打开面板并聚焦小时输入，不写回", async () => {
+  it("双击日期时间值区：打开面板并聚焦小时输入，不写回", () => {
     const { container, dispatchRef } = mountDatetime();
     const row = container.querySelector('[data-key="评审时间"]')!;
     const value = row.querySelector('[data-testid="dpb-value"]')!;
+    // 双击判定用真实时钟（Date.now 差 <= DBLCLICK_MS=300）：全量并行满载时
+    // 两次 fireEvent 的真实间隔可能超窗，导致面板不打开（waitFor 也等不到
+    // 永不执行的聚焦移交）——用受控时钟把两次事件钉在同一判定窗内，
+    // 断言本身不变，只消除对墙钟间隔的依赖。
+    const t0 = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(t0);
     fireEvent.pointerDown(value, { clientX: 100, clientY: 50 });
     fireEvent.click(value);
     const editor = row.querySelector('[data-testid="dpb-datetime-editor"]')!;
     const text = editor.querySelector('[data-testid="dpb-datetime-input"]')!;
 
+    nowSpy.mockReturnValue(t0 + 120);
     fireEvent.pointerDown(text, { clientX: 100, clientY: 50 });
+    nowSpy.mockRestore();
 
-    // 聚焦移交挂在面板挂载/布局回调解之后：满载下同步断言会读到旧焦点，
-    // 改为 waitFor 等真实终态（时序容错，断言语义不变）。
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        dtPanel().querySelector('[data-testid="dpb-time-hour"]'),
-      ),
+    expect(document.activeElement).toBe(
+      dtPanel().querySelector('[data-testid="dpb-time-hour"]'),
     );
     expect(dispatchRef.current).toHaveLength(0);
     expect(
