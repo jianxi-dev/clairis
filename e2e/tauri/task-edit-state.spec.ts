@@ -225,10 +225,8 @@ test("二级行首退格：先退层回一级（不合并上一行）", async ({
     .poll(() => storeContent(page), { timeout: 5000 })
     .toContain("  - [ ] 一级任务");
 
-  // 光标放到二级行行首（勾选框前）
-  const line2 = page.locator(".cm-line").nth(0);
-  const box2 = (await line2.boundingBox())!;
-  await page.mouse.click(box2.x + 2, box2.y + box2.height / 2);
+  // 光标放到二级行行首（勾选框已落在列表标记槽，用 Home 定位行首）
+  await page.keyboard.press("Home");
   await page.keyboard.press("Backspace");
 
   const content = await storeContent(page);
@@ -244,10 +242,11 @@ test("顶层行首退格：合并到上一行（取消误合并）", async ({ pa
   await boot(page);
   await openDoc(page);
 
-  // 光标放到第二行（顶层任务）行首
+  // 光标放到第二行（顶层任务）行首；先点正文聚焦，再用 Home 落到行首
   const line2 = page.locator(".cm-line").nth(1);
   const box2 = (await line2.boundingBox())!;
-  await page.mouse.click(box2.x + 2, box2.y + box2.height / 2);
+  await page.mouse.click(box2.x + box2.width / 2, box2.y + box2.height / 2);
+  await page.keyboard.press("Home");
   await page.keyboard.press("Backspace");
 
   const content = await storeContent(page);

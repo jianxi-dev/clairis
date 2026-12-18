@@ -226,5 +226,27 @@ describe("list decoration", () => {
       expect(widget!.value.spec.widget.bracketFrom).toBe(2);
       expect(TASK_CHECKBOX_CLASS).toBe("cm-task-checkbox");
     });
+
+    it("缩进任务行连同前导缩进一起替换，缩进只由 --list-depth 承担（#2837）", () => {
+      const doc = "  - [ ] 上课\n";
+      const result = createListDecorations(doc);
+      const widget = result.find((d) => d.value.spec.widget);
+      expect(widget).toBeDefined();
+      expect(widget!.from).toBe(0);
+      expect(widget!.to).toBe(8);
+      expect(widget!.value.spec.widget.bracketFrom).toBe(4);
+      const line = result.find((d) => d.value.spec.class?.includes(LIST_CLASS));
+      expect(line?.value.spec.attributes?.style).toBe("--list-depth: 1;");
+    });
+
+    it("引用前缀内的缩进任务行只替换前缀之后的缩进与标记（#2837）", () => {
+      const doc = ">   - [ ] 任务\n";
+      const result = createListDecorations(doc);
+      const widget = result.find((d) => d.value.spec.widget);
+      expect(widget).toBeDefined();
+      expect(widget!.from).toBe(2);
+      expect(widget!.to).toBe(10);
+      expect(widget!.value.spec.widget.bracketFrom).toBe(6);
+    });
   });
 });
