@@ -363,7 +363,6 @@ QuickOpen SHALL 提供「清空浏览器站点数据」命令；选中后 SHALL 
 - **WHEN** 用户输入非 URL 文本并保存
 - **THEN** 面板 SHALL 提示无效且不写入 config
 
-
 ### Requirement: BR-26 浏览器弹层层级下沉（方案 A）
 
 浏览器页签激活时 SHALL 启用层级下沉：子 webview 反转到主 webview 之下（NSWindowBelow 重挂载，不产生无窗中间态），主窗口透明化（opaque=false + clearColor + 主 webview drawsBackground 关 + DOM 沿占位区祖先链透明），使 DOM 层弹层——页签信息窗、地址栏建议、页内查找条、外部 scheme 确认条、状态栏/主题菜单/宽度面板/QuickOpen 等悬浮浮层——SHALL 显示在网页之上且可交互。指针路由 SHALL 由 hitTest 挖除承载（挖除区=占位区 rect，坐标系须做 superview→视口转换），配两级豁免：全局失效式（临时弹层打开期间挖除整体停用）与区域豁免（常驻/portal 浮层登记自身 rect，rect 内不挖除）。切走页签或关闭全部下沉页签 SHALL 恢复窗口不透明与标准背景色；关闭页签 SHALL 先以 WKWebView SPI `_close` 拆除页面（wry Drop 对 WKWebView 故意 retain 永不释放，仅 removeFromSuperview 停不了媒体）再销毁。诊断开关：`BIAOYUE_NO_SWIZZLE=1`（跳过挖除）、`VITE_BIAOYUE_NO_TRANSPARENT=1`（跳过前端透明链）。
@@ -382,3 +381,18 @@ QuickOpen SHALL 提供「清空浏览器站点数据」命令；选中后 SHALL 
 
 - **WHEN** 用户关闭正在播放音频/视频的浏览器页签
 - **THEN** 页面 SHALL 被同步拆除，声音 SHALL 立即停止，且窗口无层级闪动
+
+### Requirement: 滚动出界不露黑底
+
+浏览器页签与预览页签的滚动容器 SHALL 设置 `overscroll-behavior` 使滚动出界（rubber-band）时呈现应用主题底色；`html/body` SHALL 铺主题底色（`var(--app-bg)`）兜底。滚动到顶 / 底继续滚动时 SHALL NOT 露出黑色或与主题不符的裸底色区域。本条属 WKWebView 平台特性，e2e 仅作防退化守卫（容器属性断言），真机表现需人工确认。
+
+#### Scenario: 预览页签滚动出界属性就位
+
+- **WHEN** 用户打开 MD 文档预览页签并滚动到顶部 / 底部继续滚动
+- **THEN** 滚动容器 SHALL 带 `overscroll-behavior: contain`（或等效约束），文档容器 SHALL NOT 露出黑色裸底
+
+#### Scenario: html/body 底色兜底
+
+- **WHEN** 任意滚动容器发生出界回弹
+- **THEN** 其下层可见底色 SHALL 为应用主题底色，SHALL NOT 为黑色
+

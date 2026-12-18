@@ -2,7 +2,7 @@
 title: 需求实现状态总览
 type: delivery
 status: accepted
-last_updated: 2026-12-16
+last_updated: 2026-12-18
 source_of_truth: supporting
 ---
 
@@ -440,3 +440,4 @@ openspec status --change <name>   # 单个变更工件完成度
 - 内容包 + 节日主题（`content-pack-festival-themes`，优先级 10，←p4 主题包）：5/5 票合并（PR #2686 manifest kind 七类+effects/assets/content contributes / #2687 effect 层原语+机检禁任意CSS / #2689 asset 层类型门+体积三上限 / #2691 content 层净化展示+灯谜计分宿主化 / #2692 festival-calendar 数据面六处同步+农历版本化表+主题策略+设置页）；灯畔四层（token/effect/asset/content），节日主题=独立主题策略（非第五层），农历宿主代码/版本化表，灯谜=content、计分=宿主；data-surfaces +1 / extensions +6 主规格；已归档 `openspec/changes/archive/2026-12-14-content-pack-festival-themes`
 - 灯宠 / 灵灯（`lamp-pet`，优先级 11，独立立项）：5/5 票合并（PR #2698 七状态机+config 四字段+成长值 / #2699 asset·content 灯宠投影+状态素材台词映射+回落 / #2700 `LampPet.tsx` 浮层+点击台词/长按AI「点灯问智」/灯谜复用 festival / #2702 设置页灯宠分区+成长值积累 / #2703 节日联动读 today_festival_hits 切节日态且不改 activeThemeId）；新建 `openspec/specs/lamp-pet/`（+7）+ extensions +1；已归档 `openspec/changes/archive/2026-12-14-lamp-pet`
 - 沙箱原型（`plugin-sandbox-prototype`，优先级 13，ADR 0013 之后）：3/3 票合并（PR #2711 独立 webview 默认关+严格 CSP / #2712 七权限面 deny-by-default+永不开放硬拒 / #2713 验证测试+报告）；新建 `openspec/specs/plugin-sandbox/`（+7）；已归档 `openspec/changes/archive/2026-12-14-plugin-sandbox-prototype`；原型非生产（动作配方优先级 12 仍阻塞：需真实用户样本）
+- 编辑器反馈（`editor-feedback-1218`，#2827）：10/10 票合并（PR #2843/#2846/#2847/#2850/#2851/#2854/#2868/#2871/#2872/#2873），主规格 editing/navigation/browser-tab 同步（页签重新加载、滚动出界底色、手柄菜单锚定/顶对齐/图标、任务列表缩进与编辑预览一致、下划线恢复默认、格式刷状态机、撤销/重做不弹选区工具条）；已归档 `openspec/changes/archive/2026-12-18-editor-feedback-1218`
