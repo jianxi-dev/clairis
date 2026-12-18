@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
-import { useAiEntryStore } from "../../hooks/useAiEntry";
+import { selectActiveSessionMessages, useAiEntryStore } from "../../hooks/useAiEntry";
 
 const EXAMPLES = ["换成深色主题", "字号调到 18"];
 
 export default function CommandOverlay() {
   const store = useAiEntryStore();
+  const messages = useAiEntryStore(selectActiveSessionMessages);
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -55,7 +56,7 @@ export default function CommandOverlay() {
     >
       {/* 对话区 */}
       <div className="max-h-64 overflow-y-auto px-4 pt-3">
-        {store.messages.length === 0 ? (
+        {messages.length === 0 ? (
           <div className="py-2">
             <p className="text-sm text-gray-500 dark:text-gray-400">
               用一句话让 AI 帮你调整标月，改动可随时撤销。
@@ -75,7 +76,7 @@ export default function CommandOverlay() {
           </div>
         ) : (
           <ul className="space-y-2 pb-1">
-            {store.messages.map((m) =>
+            {messages.map((m) =>
               m.role === "user" ? (
                 <li
                   key={m.id}
@@ -170,6 +171,17 @@ export default function CommandOverlay() {
             正在处理…
           </span>
         ) : null}
+        {messages.length > 0 && (
+          <button
+            type="button"
+            data-ai-continue-sidebar
+            onClick={() => store.continueInSidebar()}
+            title="把这次对话移到右侧 Agent 边栏继续"
+            className="shrink-0 rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+          >
+            在右侧继续
+          </button>
+        )}
       </form>
     </div>
   );

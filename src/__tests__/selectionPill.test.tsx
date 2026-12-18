@@ -120,8 +120,17 @@ beforeEach(() => {
     overlayOpen: false,
     input: "",
     submitting: false,
-    messages: [],
     pendingConfirm: null,
+    sessions: {
+      default: {
+        id: "default",
+        title: "新对话",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        messages: [],
+      },
+    },
+    activeSessionId: "default",
   });
 });
 

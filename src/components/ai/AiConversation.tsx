@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { useAiEntryStore } from "../../hooks/useAiEntry";
+import { selectActiveSessionMessages, useAiEntryStore } from "../../hooks/useAiEntry";
 import { getMenuItems } from "../../lib/dataSurfaces/store";
 
 /**
  * AI 对话正文（layout-portal 9.1）——右侧 Agent 边栏内唯一宿主。
  *
- * 唯一真相是 useAiEntryStore.messages：本组件不持任何本地消息状态，
- * 边栏收起 / 重开不丢对话。
+ * 唯一真相是活动会话的 messages：本组件不持任何本地消息状态，
+ * 边栏收起 / 重开、切换会话都不丢对话。
  */
 export default function AiConversation() {
-  const messages = useAiEntryStore((s) => s.messages);
+  const messages = useAiEntryStore(selectActiveSessionMessages);
   const input = useAiEntryStore((s) => s.input);
   const submitting = useAiEntryStore((s) => s.submitting);
   const pendingConfirm = useAiEntryStore((s) => s.pendingConfirm);

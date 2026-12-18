@@ -152,6 +152,11 @@ function App() {
     installWidthProbe();
     installFullscreenProbe();
   }, []);
+  // 会话恢复（design §D7）：仅 Tauri 环境读 user-state/sessions，非 Tauri 保持默认会话。
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    void useAiEntryStore.getState().loadSessions();
+  }, []);
   // BR-16：策略②链接路由——Rust 全局事件唯一消费点（App 单实例挂载，
   // 多 pane 的 BrowserView 各挂监听会重复建签）。
   useEffect(() => {

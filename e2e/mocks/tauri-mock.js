@@ -1291,6 +1291,92 @@ window.__biaoyue_ai_theme__ = function (theme) {
   return JSON.parse(JSON.stringify(aiState.config));
 };
 
+// 会话持久化 mock：localStorage 存 JSON map，reload 后仍在（design §D7）。
+var SESSIONS_STORAGE_KEY = "biaoyue.mock.sessions";
+
+function mockSessionsRead() {
+  try {
+    var raw = window.localStorage.getItem(SESSIONS_STORAGE_KEY);
+    var parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function mockSessionsWrite(map) {
+  try {
+    window.localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(map));
+  } catch (e) {
+    /* 存储不可用时仅在内存里保留 */
+  }
+}
+
+function mockSafeSessionId(id) {
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id !== "." &&
+    id !== ".." &&
+    /^[A-Za-z0-9._-]+$/.test(id) &&
+    id.indexOf("/") < 0 &&
+    id.indexOf("\\") < 0
+  );
+}
+
+function mockSessionsList() {
+  var map = mockSessionsRead();
+  var list = [];
+  for (var id in map) {
+    if (!Object.prototype.hasOwnProperty.call(map, id)) continue;
+    var s = map[id];
+    if (
+      !s ||
+      typeof s !== "object" ||
+      !mockSafeSessionId(s.id) ||
+      typeof s.title !== "string" ||
+      typeof s.createdAt !== "string" ||
+      typeof s.updatedAt !== "string" ||
+      !Array.isArray(s.messages)
+    ) {
+      continue;
+    }
+    list.push(s);
+  }
+  list.sort(function (a, b) {
+    return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+  });
+  return list;
+}
+
+function mockSessionsSave(session) {
+  if (
+    !session ||
+    typeof session !== "object" ||
+    !mockSafeSessionId(session.id) ||
+    typeof session.title !== "string" ||
+    typeof session.createdAt !== "string" ||
+    typeof session.updatedAt !== "string" ||
+    !Array.isArray(session.messages)
+  ) {
+    return null;
+  }
+  var map = mockSessionsRead();
+  map[session.id] = session;
+  mockSessionsWrite(map);
+  return null;
+}
+
+function mockSessionsDelete(id) {
+  if (!mockSafeSessionId(id)) return null;
+  var map = mockSessionsRead();
+  if (Object.prototype.hasOwnProperty.call(map, id)) {
+    delete map[id];
+    mockSessionsWrite(map);
+  }
+  return null;
+}
+
 function aiRunAgentTurn(messages) {
   var text = (messages || [])
     .map(function (m) {
@@ -2089,6 +2175,11 @@ function mockInvoke(cmd, args) {
   }
   if (cmd === "run_agent_turn" && args && args.messages)
     return aiRunAgentTurn(args.messages);
+  if (cmd === "sessions_list") return mockSessionsList();
+  if (cmd === "sessions_save" && args && args.session)
+    return mockSessionsSave(args.session);
+  if (cmd === "sessions_delete" && args && args.id)
+    return mockSessionsDelete(args.id);
   if (cmd === "save_binary_as_file" && args) {
     window.__biaoyue_saved_binaries__.push({
       base64: args.base64,
