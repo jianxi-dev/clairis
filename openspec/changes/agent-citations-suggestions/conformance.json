@@ -1,0 +1,360 @@
+{
+  "change": "agent-citations-suggestions",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "兼容先行 spike（§9-6）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "兼容 spike 产出真实 provider 对 `[[ev:ID]]` 的遵循率与失败模式结论",
+          "kind": "exact",
+          "assert": "记录含 follow 率数值（0–100%）与 3 类失败模式计数，原始统计落 `.artifacts/agent-citations-suggestions/agent-compat-spike.md`；不可用时记录 blocker 且离线解析回归通过数 ≥ 1",
+          "source": "#2855 对账 #13 / §9-6"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "spike 结论转成引用校验默认策略",
+          "kind": "state-machine",
+          "assert": "未知 ID → 剥离并记 warning；无引用结论 → warning 不阻断；策略与 spike 记录一致",
+          "source": "#2855 对账 #2 / #13 / §7.1"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "AgentReply 结构化引用与引用 chip",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "`AgentReply` 序列化键集",
+          "kind": "exact",
+          "assert": "键集严格等于 `citations` / `text` / `toolCalls` / `turns` / `warnings` / `turnId`（6 键，camelCase）",
+          "source": "#2855 对账 #2 / §7.1"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "合法 `[[ev:ID]]` 进 citations",
+          "kind": "exact",
+          "assert": "输入 `[[ev:ev-1]]` 且 `ev-1` 在本次证据包 → `citations.length = 1` 且 `citations[0].evidenceId = \"ev-1\"`",
+          "source": "§7.1 / §8.3"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "非法引用剥离并告警",
+          "kind": "exact",
+          "assert": "输入 `[[ev:ev-9]]`（不在证据包）→ 文本残留 `[[ev:ev-9]]` 数 = 0，`warnings.length ≥ 1`，citations 不含 `ev-9`",
+          "source": "#2855 对账 #2 / §8.3"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "无合法引用结论记 warning 不阻断",
+          "kind": "exact",
+          "assert": "答案无任何合法引用 → `warnings` 含 `no-citation`，回答仍返回（`text` 非空）",
+          "source": "#2855 对账 #2 / §7.1"
+        },
+        {
+          "id": "A-2.5",
+          "claim": "点击引用 chip 定位锚点；未知锚点降级",
+          "kind": "state-machine",
+          "assert": "点击合法 chip → 目标节点可见（滚动后节点与视口顶部偏差 ≤ 2px）；未知 anchor → 打开文档顶部且提示出现数 = 1",
+          "source": "§7.1 / §8.3"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "工具治理（turnId / 取消 / 超时 / 裁剪 / 进度）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "`turnId` + `agent_cancel` 生效",
+          "kind": "state-machine",
+          "assert": "调用 `agent_cancel(turnId)` 后 → 返回 `cancelled`，后续工具调用次数 = 0",
+          "source": "#2855 对账 #4 / §8.3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "单工具超时 15s 且不中止整轮",
+          "kind": "exact",
+          "assert": "某工具超时 → 工具结果 `ok=false` 且 `timeoutMs = 15000`，整轮 `turns ≥ 1` 并继续",
+          "source": "#2855 对账 #4 / §7.1"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "工具结果裁剪上限",
+          "kind": "exact",
+          "assert": "单结果超 8192 字节 → `keptBytes ≤ 8192` 且 `truncated = true`；每轮累计 ≤ 40960 字节",
+          "source": "#2855 对账 #4 / §7.1"
+        },
+        {
+          "id": "A-3.4",
+          "claim": "并发上限 = 1（顺序执行）",
+          "kind": "exact",
+          "assert": "同轮 2 个 tool_calls → 同时执行数最大 = 1（按序完成）",
+          "source": "#2855 对账 #4"
+        },
+        {
+          "id": "A-3.5",
+          "claim": "进度事件序列",
+          "kind": "exact",
+          "assert": "回合运行期间 `agent_turn_progress` 事件 ≥ 2 条且含 phase `\"tool\"` 与 `\"done\"`，均带同一 `turnId`",
+          "source": "#2855 对账 #5 / §7.1"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "上下文快照与 panelId + tabId 路由",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "发送瞬间冻结快照字段",
+          "kind": "exact",
+          "assert": "快照含 `panelId` / `tabId` / `activeTabId` / `path` / `baseRevision`（键数 ≥ 5）；发送后编辑不改变该快照的 `baseRevision`",
+          "source": "#2855 对账 #6 / §7.1"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "多 pane 建议只写回发起 panelId + tabId",
+          "kind": "state-machine",
+          "assert": "双 pane 在 A 格发起、焦点切到 B 格后接受 → A 格文本变化、B 格文本变化字符数 = 0",
+          "source": "§7.1 / §8.3"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "目标页签已关 → 结构化失败 `targetClosed`",
+          "kind": "exact",
+          "assert": "关闭目标页签后接受 → 返回 `kind = \"targetClosed\"`，其他页签文本变化数 = 0",
+          "source": "§7.2 / §8.3"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "证据包（Context Capsule）与证据卡",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "证据单元字段形状",
+          "kind": "exact",
+          "assert": "每个证据单元键集 = `evidenceId` / `gaps` / `score` / `sourceRef` / `text` / `unitKind`（6 键），`evidenceId` 以 `\"ev-\"` 开头",
+          "source": "#2855 对账 #7 / §7.1"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "`unitKind` 闭集",
+          "kind": "exact",
+          "assert": "`unitKind` ∈ `heading` / `paragraph` / `table` / `list` / `sheet-range` / `page` / `selection`；越界值拒绝数 = 1",
+          "source": "#2855 对账 #7"
+        },
+        {
+          "id": "A-5.3",
+          "claim": "证据包预算",
+          "kind": "exact",
+          "assert": "单证据 `text` ≤ 8192 字节；证据包总字节 ≤ 40960；超限带 `truncated = true`",
+          "source": "#2855 对账 #4 / #7"
+        },
+        {
+          "id": "A-5.4",
+          "claim": "证据卡落用户状态、不进索引",
+          "kind": "exact",
+          "assert": "存卡后 `user-state/evidence/<evidenceId>.json` 存在且含 `sourceRef` / `text` / `revision`；`index/` 新增文件数 = 0",
+          "source": "#2855 对账 #8 / foundations D2"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "当前文档问答（DocumentHandle + 结构锚点）",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "工具集共 11 个且四新工具无 path 参数",
+          "kind": "exact",
+          "assert": "`tool_schemas()` 名称数 = 11，含 `doc_outline` / `doc_read_units` / `suggestion_create` / `suggestion_list`；四工具 schema 含 `path` 字段数 = 0",
+          "source": "#2855 对账 #9 / §7.1"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "结构锚点进入证据单元",
+          "kind": "exact",
+          "assert": "DOCX 单元 `locator.unitId` = 对应 `blockKey`（数量 ≥ 1）；XLSX `locator.sheet` 与 `range` 非空；DRAWIO 页 `locator.unitId` 非空",
+          "source": "§8.1-3 / §5.3"
+        },
+        {
+          "id": "A-6.3",
+          "claim": "无 source / 无索引也能问答",
+          "kind": "exact",
+          "assert": "未注册任何 source 时对当前打开文档提问 → 返回 citations 长度 ≥ 1 且无 `source_required` 错误",
+          "source": "§4.1 临时句柄变体 / §8.3"
+        },
+        {
+          "id": "A-6.4",
+          "claim": "传路径参数被拒",
+          "kind": "exact",
+          "assert": "`doc_read_units` 携带 `path` → 参数校验错误，文件读取次数 = 0",
+          "source": "#2855 对账 #9 / document-service"
+        },
+        {
+          "id": "A-6.5",
+          "claim": "`workspace_search` 不启用",
+          "kind": "exact",
+          "assert": "模型请求 `workspace_search` → 返回未知工具错误，搜索执行次数 = 0",
+          "source": "#2855 范围 / §7.1"
+        },
+        {
+          "id": "A-6.6",
+          "claim": "非 Markdown 拒绝生成建议",
+          "kind": "exact",
+          "assert": "对 DOCX / XLSX / DRAWIO 调 `suggestion_create` → `suggestion_markdown_only` 错误，磁盘文件变化数 = 0",
+          "source": "#2855 对账 #10 / §7.2"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "Markdown Pending Suggestion 事务",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "建议文件字段与位置",
+          "kind": "exact",
+          "assert": "`user-state/suggestions/<turnId>.json` 含 `id` / `docKey` / `baseRevision` / `anchor` / `beforeText` / `afterText` / `status` / `createdAt`（键数 ≥ 8）；`index/` 内 suggestion 记录数 = 0",
+          "source": "#2855 对账 #10 / §7.2"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "stale 不覆盖新编辑",
+          "kind": "state-machine",
+          "assert": "接受前在目标文档插入文本 → 点击接受后 status 由 `pending` 变 `stale`，文档保持用户新编辑（被覆盖字符数 = 0）",
+          "source": "§7.2 / §8.3"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "接受走单次 CM6 事务、一步 undo",
+          "kind": "state-machine",
+          "assert": "接受 → 文档文本严格等于 `afterText`；一次 undo → 回到 `beforeText`（undo 步数 = 1）",
+          "source": "§7.2 / §8.3"
+        },
+        {
+          "id": "A-7.4",
+          "claim": "拒绝只改状态",
+          "kind": "exact",
+          "assert": "拒绝 → `status = \"rejected\"`，`decidedAt` 非空，文档内容变化字符数 = 0",
+          "source": "§7.2"
+        },
+        {
+          "id": "A-7.5",
+          "claim": "多 hunk 独立接受 + append-only 审计",
+          "kind": "exact",
+          "assert": "batch 两 hunk 只接受第 2 个 → 第 1 hunk 文本残留数 = 0；`user-state/suggestions/audit.jsonl` 行数 ≥ 2 且首行逐字不变",
+          "source": "#2855 对账 #10 / §7.2"
+        },
+        {
+          "id": "A-7.6",
+          "claim": "建议卡不受 `aiConfirmDensity` 静默档影响",
+          "kind": "exact",
+          "assert": "`aiConfirmDensity = \"never\"` 时建议卡出现数 = 1，需显式接受 / 拒绝",
+          "source": "#2855 对账 #10 / AE-4 修订"
+        },
+        {
+          "id": "A-7.7",
+          "claim": "anchor 形状与匹配",
+          "kind": "exact",
+          "assert": "anchor 含 `kind = \"range\"` / `from` / `to` / `headingPath` / `beforeHash`（键数 = 5）；anchor 不唯一 → 置 `stale`",
+          "source": "§7.2 / design D6"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "右侧 Agent 边栏会话模型",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "唯一宿主且旧形态移除",
+          "kind": "exact",
+          "assert": "打开页面：`[data-ai-bubble]` 数 = 0、`[data-ai-docked]` 数 = 0、`[data-ai-entry]` 数 = 0、窗格最右「右边栏」图标数 = 1；`⌘⇧A` 切换右栏开合",
+          "source": "#2855 对账 #12 / §5.1.2"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "多会话切换互不串上下文",
+          "kind": "state-machine",
+          "assert": "会话 A 有 2 条消息 → 新建 B → 切回 A：A 消息数 = 2，B 初始消息数 = 0，上下文快照互相独立",
+          "source": "#2855 对账 #11 / §5.1.2"
+        },
+        {
+          "id": "A-8.3",
+          "claim": "上下文 chips 可见并跟随更新",
+          "kind": "exact",
+          "assert": "打开文档并选中文本 →「当前文档」与「选区」chip 各 ≥ 1；切换文档后当前文档 chip 文本 = 新标题",
+          "source": "#2855 对账 #11 / §5.1.2"
+        },
+        {
+          "id": "A-8.4",
+          "claim": "会话持久化与恢复",
+          "kind": "exact",
+          "assert": "发送消息后重载（保留 user-state）→ `user-state/sessions/<sessionId>.json` 存在且恢复消息数 ≥ 1",
+          "source": "#2855 对账 #11 / §5.1.2"
+        },
+        {
+          "id": "A-8.5",
+          "claim": "Esc 层级关闭顺序",
+          "kind": "state-machine",
+          "assert": "连续 Esc 关闭序列 = `确认卡` → `⌘K 浮层` → `右侧栏收起`（会话数不变）→ `退出全屏` → `退出沉浸`（5 步）",
+          "source": "#2855 对账 #12 / §5.1.2"
+        },
+        {
+          "id": "A-8.6",
+          "claim": "右栏全局列、不参与分栏与页签",
+          "kind": "exact",
+          "assert": "2 pane 布局下右栏出现数 = 1、分栏树 AI leaf 数 = 0；右栏打开时双击卡片 → 文件在内容 pane 打开，右栏页签数 = 0",
+          "source": "§5.1.2 / navigation delta"
+        },
+        {
+          "id": "A-8.7",
+          "claim": "`⌘K` 在右侧继续",
+          "kind": "exact",
+          "assert": "`⌘K` 浮层结果点「在右侧继续」→ 右侧栏打开（`agentSidebarOpen = true`）、带入消息数 ≥ 1、浮层关闭",
+          "source": "#2855 对账 #11 / §5.1.2"
+        }
+      ]
+    },
+    {
+      "id": "R-9",
+      "text": "数据面与文档",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "keybindings / commands 数据面默认项更新",
+          "kind": "exact",
+          "assert": "`keybindings.default.json` 含 id `\"global-agent-sidebar\"`（keys `\"⌘⇧A\"`，command `\"toggle-agent-sidebar\"`）且不含 `\"global-ai-bubble\"`；`commands.default.json` 含 `\"toggle-agent-sidebar\"`",
+          "source": "#2855 对账 #14 / DS-12"
+        },
+        {
+          "id": "A-9.2",
+          "claim": "数据面六栏机检通过",
+          "kind": "exact",
+          "assert": "`cw-data-surface.sh new` 退 0（六栏齐全）；`tickets` 六落点均被票认领（6/6）；`diff` 四栏符号均落地",
+          "source": "#2855 对账 #14 / data-surface.md"
+        },
+        {
+          "id": "A-9.3",
+          "claim": "右栏宽度条款与视觉锚点",
+          "kind": "exact",
+          "assert": "`docs/design/system/spec.md` 含 `7.9 右侧 Agent 边栏尺寸` 条款（默认 360px、范围 280–560）；e2e 量测右栏宽度与条款值偏差 ≤ 1px",
+          "source": "#2855 对账 #11 冲突 #8 / 1.2"
+        },
+        {
+          "id": "A-9.4",
+          "claim": "approved 设计勘误登记",
+          "kind": "exact",
+          "assert": "`docs/design/approved/README.md` 勘误索引含右侧 Agent 边栏一行（引用 layout-portal §9.1/§11 偏离）",
+          "source": "#2855 对账 #12 / 1.2"
+        }
+      ]
+    }
+  ]
+}
