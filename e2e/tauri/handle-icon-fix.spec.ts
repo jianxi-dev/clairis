@@ -57,7 +57,7 @@ async function expectHandleIcon(page: Page, lineIndex: number, icon: string) {
   await expect(handle).toHaveCount(1, { timeout: 5000 });
   await expect(
     page.locator(
-      '[data-testid="block-handle"].cm-block-handle-visible .cm-block-handle-icon .cm-block-handle-icon svg[data-icon]',
+      '[data-testid="block-handle"].cm-block-handle-visible .cm-block-handle-icon svg[data-icon]',
     ),
   ).toHaveAttribute("data-icon", icon);
   await page.mouse.move(600, 60);
