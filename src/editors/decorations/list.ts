@@ -165,10 +165,12 @@ export function createListDecorations(
       const bracketFrom =
         markerFrom + line.slice(info.prefixLen + info.indentLen).indexOf("[");
       const lineClasses = `${LIST_CLASS} ${info.checked ? TASK_DONE_CLASS : TASK_PENDING_CLASS} ${blockClass}`;
+      // 行首缩进一并由 widget 替换：缩进量统一由 CSS `--list-depth` 决定，
+      // 不再与源码的前导空格叠加（与预览 checkbox 负外边距口径对齐，#2837）。
       decorations.push(
         Decoration.replace({
           widget: new TaskCheckboxWidget(info.checked, bracketFrom),
-        }).range(markerFrom, markerFrom + info.markerLen),
+        }).range(pos + info.prefixLen, markerFrom + info.markerLen),
       );
       decorations.push(
         Decoration.line({ class: lineClasses, attributes: depthAttrs }).range(

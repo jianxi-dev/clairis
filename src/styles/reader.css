@@ -649,17 +649,23 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   margin-block: 0.4em;
 }
 
-/* 任务列表：自绘 checkbox，完成项只变灰、不加删除线 */
-.preview-content li:has(> input[type="checkbox"]) {
+/* 任务列表：自绘 checkbox，完成项只变灰、不加删除线。
+ * marked 对宽松列表把 checkbox 包进 <p>，只匹配 `> input` 会失配并露出
+ * 默认列表符号（#2837）——补 p 包裹形态。 */
+.preview-content li:has(> input[type="checkbox"]),
+.preview-content li:has(> p:first-child > input[type="checkbox"]) {
   list-style: none;
-  margin-inline-start: -1.5em;
 }
 
-.preview-content li > input[type="checkbox"] {
+/* 负外边距放在 input 上让它落进 marker 槽；若放在 li 上，父任务 li
+ * 左移会连带嵌套子列表一起左移，使相邻父行的嵌套任务缩进退化（#2837）。 */
+.preview-content li > input[type="checkbox"],
+.preview-content li > p:first-child > input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   width: 1em;
   height: 1em;
+  margin-inline-start: -1.5em;
   margin-inline-end: 0.6em;
   vertical-align: -2px;
   border: 1.5px solid var(--reader-line-2);
@@ -669,12 +675,14 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   cursor: default;
 }
 
-.preview-content li > input[type="checkbox"]:checked {
+.preview-content li > input[type="checkbox"]:checked,
+.preview-content li > p:first-child > input[type="checkbox"]:checked {
   background: var(--reader-accent);
   border-color: var(--reader-accent);
 }
 
-.preview-content li > input[type="checkbox"]:checked::after {
+.preview-content li > input[type="checkbox"]:checked::after,
+.preview-content li > p:first-child > input[type="checkbox"]:checked::after {
   content: "";
   position: absolute;
   inset-inline-start: 0.24em;
@@ -686,7 +694,8 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   transform: rotate(42deg);
 }
 
-.preview-content li:has(> input[type="checkbox"]:checked) {
+.preview-content li:has(> input[type="checkbox"]:checked),
+.preview-content li:has(> p:first-child > input[type="checkbox"]:checked) {
   color: var(--reader-ink-3);
 }
 

@@ -80,6 +80,26 @@ describe("listLineDepths", () => {
     expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([0, 1]);
   });
 
+  it("空行分隔的 2 空格缩进任务行沿用树深（#2837）", () => {
+    const doc = [
+      "- 蓝山",
+      "- 索拉卡",
+      "- 莱克斯顿",
+      "",
+      "",
+      "  - [ ] 上课",
+      "  - [ ] 杀戮",
+      "  - [ ] 索拉卡",
+      "",
+      "- [ ] sdlk",
+      "- [ ] sdlkf",
+      "",
+    ].join("\n");
+    expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([
+      0, 0, 0, 1, 1, 1, 0, 0,
+    ]);
+  });
+
   it("空文档 / 无列表返回空 Map", () => {
     expect(listLineDepths(stateOf(""))).toBeInstanceOf(Map);
     expect(listLineDepths(stateOf("")).size).toBe(0);
