@@ -70,6 +70,8 @@ class TaskCheckboxWidget extends WidgetType {
           to: this.bracketFrom + 3,
           insert: this.checked ? "[ ]" : "[x]",
         },
+        // 点勾选框后光标落在正文首（marker `- [x] ` 之后），不停在勾选框前
+        selection: { anchor: this.bracketFrom + 4 },
       });
       view.focus();
     });
