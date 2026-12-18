@@ -58,11 +58,7 @@ import {
   type PropTemplateConfig,
 } from "../../lib/propTemplates";
 import { readDocFieldTypes, writeDocFieldTypes } from "../../lib/docFieldTypes";
-import {
-  PROP_FIELD_TYPES,
-  PROP_FIELD_TYPE_IDS,
-  propFieldIcon,
-} from "../../lib/propFieldTypes";
+import { PROP_FIELD_TYPES, propFieldIcon } from "../../lib/propFieldTypes";
 import {
   decodeFieldSelection,
   encodeFieldSelection,
@@ -217,11 +213,7 @@ function OpsBar({
   );
 }
 
-/** 入口可选类型：注册表去「单选」（#2338/#2447）；注册表保留 select 供存量字段渲染编辑。 */
-const PICKABLE_TYPES: readonly FrontmatterType[] = PROP_FIELD_TYPE_IDS.filter(
-  (id) => id !== "select",
-);
-
+/** 入口可选类型：直接使用注册表全量 13 项（含「单选」，排在「开关」之前）。 */
 /** 类型中文名：注册表派生 + unknown 收编态，不留第二份手写清单。 */
 const TYPE_LABEL = {
   ...Object.fromEntries(PROP_FIELD_TYPES.map((t) => [t.id, t.label])),
@@ -318,24 +310,24 @@ function TypeSelector({ field, editable, onPick }: TypeSelectorProps) {
             aria-label="选择字段类型"
             style={{ left: (menuPos ?? anchor).x, top: (menuPos ?? anchor).y }}
           >
-            {PICKABLE_TYPES.map((t) => (
+            {PROP_FIELD_TYPES.map((t) => (
               <button
-                key={t}
+                key={t.id}
                 type="button"
                 role="menuitem"
-                className={`dpb-menu-row${t === field.type ? " dpb-menu-row-cur" : ""}`}
+                className={`dpb-menu-row${t.id === field.type ? " dpb-menu-row-cur" : ""}`}
                 data-testid="dpb-type-option"
-                data-type={t}
-                aria-current={t === field.type}
+                data-type={t.id}
+                aria-current={t.id === field.type}
                 onClick={() => {
                   setOpen(false);
-                  onPick(field, t);
+                  onPick(field, t.id);
                 }}
               >
                 <span className="dpb-menu-ico">
-                  <TypeIcon type={t} />
+                  <TypeIcon type={t.id} />
                 </span>
-                {TYPE_LABEL[t]}
+                {TYPE_LABEL[t.id]}
               </button>
             ))}
           </span>,
@@ -605,9 +597,9 @@ function ValueView({
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               if (isHttpUrl) {
-                void invoke("open_file_external", { path: field.display }).catch(
-                  () => {},
-                );
+                void invoke("open_file_external", {
+                  path: field.display,
+                }).catch(() => {});
                 return;
               }
               onStartEdit?.();
@@ -778,7 +770,10 @@ function moveDtFocus(panel: HTMLElement, forward: boolean): void {
   const all = Array.from(panel.querySelectorAll<HTMLElement>(DPB_DT_FOCUSABLE));
   const foot = panel.querySelector(".dpb-dt-foot");
   const stops = foot
-    ? [...all.filter((el) => !foot.contains(el)), ...all.filter((el) => foot.contains(el))]
+    ? [
+        ...all.filter((el) => !foot.contains(el)),
+        ...all.filter((el) => foot.contains(el)),
+      ]
     : all;
   if (stops.length === 0) return;
   const active = document.activeElement as HTMLElement | null;
@@ -839,7 +834,8 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
 
   const beginSuppress = useCallback(() => {
     suppressRef.current = true;
-    if (suppressTimer.current !== null) window.clearTimeout(suppressTimer.current);
+    if (suppressTimer.current !== null)
+      window.clearTimeout(suppressTimer.current);
     suppressTimer.current = window.setTimeout(() => {
       suppressRef.current = false;
       suppressTimer.current = null;
@@ -867,16 +863,19 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
     return () => ro.disconnect();
   }, [clampViewport]);
 
-  const centerIndex = useCallback((index: number) => {
-    const el = scrollRef.current;
-    if (!el || el.clientHeight === 0) return;
-    const items = el.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]");
-    const item = items[index];
-    if (!item) return;
-    const top = item.offsetTop - (el.clientHeight - item.offsetHeight) / 2;
-    beginSuppress();
-    el.scrollTo({ top: Math.max(0, top), behavior: "auto" });
-  }, [beginSuppress]);
+  const centerIndex = useCallback(
+    (index: number) => {
+      const el = scrollRef.current;
+      if (!el || el.clientHeight === 0) return;
+      const items = el.querySelectorAll<HTMLElement>("[data-dpb-wheel-item]");
+      const item = items[index];
+      if (!item) return;
+      const top = item.offsetTop - (el.clientHeight - item.offsetHeight) / 2;
+      beginSuppress();
+      el.scrollTo({ top: Math.max(0, top), behavior: "auto" });
+    },
+    [beginSuppress],
+  );
 
   const alignValue = useCallback(
     (next: number) => centerIndex(middle * span + next),
@@ -902,8 +901,10 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
 
   useEffect(
     () => () => {
-      if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current);
-      if (suppressTimer.current !== null) window.clearTimeout(suppressTimer.current);
+      if (scrollTimer.current !== null)
+        window.clearTimeout(scrollTimer.current);
+      if (suppressTimer.current !== null)
+        window.clearTimeout(suppressTimer.current);
     },
     [],
   );
@@ -973,8 +974,9 @@ function TimeWheel({ label, testId, value, max, onChange }: TimeWheelProps) {
         if (!el) return;
         // 接近物理首尾（留两行余量）即回中段，避免停在滚不动的位置而露出
         // 空白带；回中后同一手势可继续滚到下一份，循环不会断。
-        const itemH = el.querySelector<HTMLElement>("[data-dpb-wheel-item]")
-          ?.offsetHeight ?? 0;
+        const itemH =
+          el.querySelector<HTMLElement>("[data-dpb-wheel-item]")
+            ?.offsetHeight ?? 0;
         const edge = itemH * 2;
         if (
           el.scrollTop <= edge ||
@@ -2772,9 +2774,9 @@ function TagEditor({
           key={`${tag}-${i}`}
           className="dpb-input dpb-tag-rename"
           data-testid="dpb-tag-rename"
-            value={draft}
-            autoFocus
-            onChange={(e) => setDraft(e.target.value)}
+          value={draft}
+          autoFocus
+          onChange={(e) => setDraft(e.target.value)}
           onBlur={commitRename}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -3045,7 +3047,11 @@ function SelectEditor({
             {selectValue}
           </span>
         ) : (
-          <ValueView field={field} editable={editable} onStartEdit={startEdit} />
+          <ValueView
+            field={field}
+            editable={editable}
+            onStartEdit={startEdit}
+          />
         )}
       </span>
       <button
@@ -3625,10 +3631,10 @@ function TitleValue({ field, editable, onCommit }: TitleValueProps) {
       <input
         className="dpb-input dpb-title-input"
         data-testid="dpb-title-input"
-            value={draft}
-            autoFocus
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commit}
+        value={draft}
+        autoFocus
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
@@ -3683,15 +3689,17 @@ export default function DocPropertyBar({
   panelId = "main",
 }: DocPropertyBarProps) {
   const variant = useDocPropertyPanelStore((s) => s.variant);
-  const tabTitle = useStore((s) => (docKey ? s.tabs[docKey]?.title : undefined));
+  const tabTitle = useStore((s) =>
+    docKey ? s.tabs[docKey]?.title : undefined,
+  );
   const hidden = useDocPropertyPanelStore((s) =>
-    docKey ? s.docs[docKey]?.hidden ?? false : false,
+    docKey ? (s.docs[docKey]?.hidden ?? false) : false,
   );
   const collapsed = useDocPropertyPanelStore((s) =>
-    docKey ? s.docs[docKey]?.collapsed ?? false : false,
+    docKey ? (s.docs[docKey]?.collapsed ?? false) : false,
   );
   const fullyHidden = useDocPropertyPanelStore((s) =>
-    docKey ? s.docs[docKey]?.fullyHidden ?? false : false,
+    docKey ? (s.docs[docKey]?.fullyHidden ?? false) : false,
   );
   const setCollapsed = useDocPropertyPanelStore((s) => s.setCollapsed);
   const setFullyHidden = useDocPropertyPanelStore((s) => s.setFullyHidden);
@@ -3769,9 +3777,7 @@ export default function DocPropertyBar({
       if (!alive || !info) return;
       setFileTimes({
         created:
-          info.created != null
-            ? localYmd(new Date(info.created * 1000))
-            : null,
+          info.created != null ? localYmd(new Date(info.created * 1000)) : null,
         updated:
           info.modified != null
             ? localYmd(new Date(info.modified * 1000))
@@ -4333,11 +4339,7 @@ export default function DocPropertyBar({
 
   /** 控件区插入：空态先建 frontmatter 块；指定类型空字段单事务写回，一次可撤销。 */
   const insertField = useCallback(
-    (
-      type: FrontmatterType,
-      index?: number,
-      preferredKey?: string,
-    ) => {
+    (type: FrontmatterType, index?: number, preferredKey?: string) => {
       const base = parsed.present
         ? fields
         : parseFrontmatter(newDocFrontmatter(), propAliasMap).fields;
@@ -4811,10 +4813,8 @@ export default function DocPropertyBar({
     window.addEventListener("pointerup", onUp);
   };
 
-  // 新增字段与改类型菜单共用 PICKABLE_TYPES（#2338/#2447）。
-  const pickerTypes = paletteOpen
-    ? PROP_FIELD_TYPES.filter((t) => PICKABLE_TYPES.includes(t.id))
-    : [];
+  // 新增字段与改类型菜单共用注册表全量 13 项（含「单选」，排在「开关」前）。
+  const pickerTypes = paletteOpen ? PROP_FIELD_TYPES : [];
 
   const paletteBlock =
     paletteOpen && editable ? (
@@ -4945,7 +4945,9 @@ export default function DocPropertyBar({
             {/* 托管日期值斜体 + 下角标 C/M（doc-property-batch23 / 1.1）；
                 汉字「创建 / 修改」标签已取消，键义由下角标承载。 */}
             <span className="dpb-date-value">{d.text}</span>
-            <sub className="dpb-date-sub">{d.key === "created" ? "C" : "M"}</sub>
+            <sub className="dpb-date-sub">
+              {d.key === "created" ? "C" : "M"}
+            </sub>
           </span>
         ))}
       </span>
@@ -4988,9 +4990,7 @@ export default function DocPropertyBar({
         onClickCapture={onPanelClickCapture}
         onDoubleClickCapture={onPanelDoubleClickCapture}
         onMouseDownCapture={onPanelMouseDownCapture}
-        onMouseLeave={
-          fullyHidden ? () => setHoverRevealed(false) : undefined
-        }
+        onMouseLeave={fullyHidden ? () => setHoverRevealed(false) : undefined}
       >
         <div className="dpb-b-head">
           {foldTriangle}
