@@ -97,6 +97,9 @@ body,
   height: 100%;
   width: 100%;
   overflow: hidden;
+  /* 根层铺主题底色兜底：任意滚动容器 rubber-band 出界时露出的是主题纸面，
+     不是近黑的裸底（#2829 对账 #2）。 */
+  background: var(--app-bg);
 }
 
 body {
