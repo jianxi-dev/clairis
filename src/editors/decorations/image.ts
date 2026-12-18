@@ -1019,7 +1019,13 @@ class ImageWidget extends WidgetType {
     container.style.display = "inline-block";
     container.style.position = "relative";
     // 显式 {width} 仍可超出正文列；但不得超出当前格行宽（超宽时随格等比缩放）。
+    // 容器宽度必须是「定宽」根（width + max-width:100%）：若宽度 auto 而容器/图片
+    // 都写百分比 max-width，WebKit 要在 inline-block shrink-to-fit 里循环求解，
+    // 拖动分隔条时会出现宽度来回抖动（#2812）。
     container.style.maxWidth = "100%";
+    if (this._width !== null) {
+      container.style.width = `${this._width}px`;
+    }
     container.style.verticalAlign = "middle";
     // 圆角裁在 <img> 自己的像素上（clip-path），容器不设圆角：容器
     // overflow:hidden + border-radius 会把子元素裁在深色画布上，产生深色
@@ -1096,6 +1102,9 @@ class ImageWidget extends WidgetType {
           baseSx = sx;
           baseSy = sy;
           responsive = true;
+          // 与普通显式宽度图同一根因（#2812）：容器给确定宽度，百分比 max-width
+          // 才有确定的解析基准，WKWebView 不再在拖窄时来回抖。
+          container.style.width = `${boxW}px`;
           win.style.width = `${boxW}px`;
           win.style.maxWidth = "100%";
           win.style.height = "auto";
@@ -1337,6 +1346,7 @@ class ImageWidget extends WidgetType {
     const originalHeight = img.style.height;
     const originalImgMaxWidth = img.style.maxWidth;
     const originalContainerMaxWidth = container.style.maxWidth;
+    const originalContainerWidth = container.style.width;
     const originalMarginLeft = container.style.marginLeft;
     const originalMarginTop = container.style.marginTop;
     // 裁剪显示的图片：layout 尺寸是「裁剪矩形自然像素」，可见尺寸由外盒 +
@@ -1373,6 +1383,7 @@ class ImageWidget extends WidgetType {
         delete cropWin.dataset.cropDragging;
       }
       container.style.maxWidth = originalContainerMaxWidth;
+      container.style.width = originalContainerWidth;
       container.style.marginLeft = originalMarginLeft;
       container.style.marginTop = originalMarginTop;
     };
@@ -1391,7 +1402,10 @@ class ImageWidget extends WidgetType {
         const nextW = spec.width ? Math.round(width) : startW;
         const nextH = spec.height ? Math.round(height) : startH;
         cropWin.dataset.cropDragging = "1";
-        if (spec.width) cropWin.style.width = `${nextW}px`;
+        if (spec.width) {
+          cropWin.style.width = `${nextW}px`;
+          container.style.width = `${nextW}px`;
+        }
         cropWin.style.height = "auto";
         cropWin.style.aspectRatio = `${nextW} / ${nextH}`;
         const rect = cropWin.getBoundingClientRect();
@@ -1410,7 +1424,11 @@ class ImageWidget extends WidgetType {
       }
       releaseMaxWidth();
       if (spec.width) {
-        img.style.width = `${Math.round(width)}px`;
+        const nextW = Math.round(width);
+        img.style.width = `${nextW}px`;
+        if (this._width !== null) {
+          container.style.width = `${nextW}px`;
+        }
         if (spec.offsetX) {
           container.style.marginLeft = `${startMarginLeft + startW - width}px`;
         }

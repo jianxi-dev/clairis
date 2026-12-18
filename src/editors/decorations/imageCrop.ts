@@ -449,6 +449,10 @@ function mount(
   const enterWindowStyles = existingWindow
     ? { width: existingWindow.style.width, height: existingWindow.style.height }
     : null;
+  // 裁剪态会临时把裁剪窗口横向展开成整图显示域；widget 容器宽度在 #2812 后是
+  // 确定的内联 width，必须同步放开（max-width:100% 仍由格行宽兜住），退出时还原。
+  const enterWidgetWidth = widget.style.width;
+  widget.style.width = `${fullW}px`;
 
   // 窗口：布局盒 = 整图显示尺寸（fullW × fullH），img 铺满（1:1 显示坐标），
   // 裁剪框与压暗蒙层都按 rect 定位在窗口内。
@@ -651,6 +655,7 @@ function mount(
     document.removeEventListener("click", onOutsideClick, true);
     restoreWindow();
     restoreDisplay();
+    widget.style.width = enterWidgetWidth;
     // 跨一次渲染机会清回 filter：这一帧以 blur(0px) 栅格化，下一帧恢复无 filter。
     requestAnimationFrame(() => {
       widget.style.filter = "";

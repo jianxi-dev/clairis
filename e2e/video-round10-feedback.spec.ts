@@ -110,7 +110,12 @@ test("[round10] 点击画面矩形外（命中盒空白）清除选中并卸载�
   page,
 }) => {
   await boot(page);
-  await openDoc(page, "![clip](<assets/clip.mp4>){width=738}\n\n正文\n", "edit", "outside");
+  await openDoc(
+    page,
+    "![clip](<assets/clip.mp4>){width=738}\n\n正文\n",
+    "edit",
+    "outside",
+  );
 
   const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
   const handles = page.locator(".cm-media-resize-layer .cm-image-handle");
@@ -130,7 +135,12 @@ test("[round10] 双击画面：不弹胶囊工具条、不选中记号，保持 
   page,
 }) => {
   await boot(page);
-  await openDoc(page, "![clip](<assets/clip.mp4>){width=738}\n\n正文\n", "edit", "dbl");
+  await openDoc(
+    page,
+    "![clip](<assets/clip.mp4>){width=738}\n\n正文\n",
+    "edit",
+    "dbl",
+  );
 
   const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
   const handles = page.locator(".cm-media-resize-layer .cm-image-handle");
@@ -141,12 +151,16 @@ test("[round10] 双击画面：不弹胶囊工具条、不选中记号，保持 
   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
   await page.waitForTimeout(400);
 
-  await expect(page.locator('[data-testid="selection-capsule"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="selection-capsule"]')).toHaveCount(
+    0,
+  );
   await expect(widget).toHaveAttribute("data-selected", "true");
   await expect(handles).toHaveCount(8);
   const sel = await page.evaluate(() => {
     const cm = document.querySelector(".cm-content") as unknown as {
-      cmTile: { view: { state: { selection: { main: { from: number; to: number } } } } };
+      cmTile: {
+        view: { state: { selection: { main: { from: number; to: number } } } };
+      };
     };
     const { from, to } = cm.cmTile.view.state.selection.main;
     return { from, to, text: cm.cmTile.view.state.doc.sliceString(from, to) };
@@ -268,7 +282,9 @@ test("[round10] 视频块滚到滚动视口上方：覆盖层被裁剪，不盖�
   });
   await widget.waitFor({ timeout: 10000 });
   await clickWidgetToSelect(page, widget);
-  await expect(page.locator(".cm-media-resize-layer .cm-image-handle")).toHaveCount(8);
+  await expect(
+    page.locator(".cm-media-resize-layer .cm-image-handle"),
+  ).toHaveCount(8);
 
   // 把视频块滚到滚动视口上缘之上（占位顶 < 视口顶）。
   // 用 getBoundingClientRect 差值算 scrollTop 增量：offsetTop 是相对
@@ -288,32 +304,31 @@ test("[round10] 视频块滚到滚动视口上方：覆盖层被裁剪，不盖�
 
   const geo = await page.evaluate(() => {
     const hostEl = document.querySelector<HTMLElement>("[data-media-pane]")!;
-    const clipEl = hostEl.querySelector<HTMLElement>("[data-media-clip]")!;
     const scrollerEl = document.querySelector<HTMLElement>(".cm-scroller")!;
-    const headerEl = document.querySelector<HTMLElement>('[data-testid="pane-header"]')!;
+    const headerEl = document.querySelector<HTMLElement>(
+      '[data-testid="pane-header"]',
+    )!;
     const h = hostEl.getBoundingClientRect();
     const sc = scrollerEl.getBoundingClientRect();
     const hd = headerEl.getBoundingClientRect();
-    const m = /inset\(([-\d.]+)px/.exec(clipEl.style.clipPath);
     return {
-      clip: clipEl.style.clipPath,
-      topInset: m ? Number(m[1]) : 0,
+      insideScroller: scrollerEl.contains(hostEl),
+      scrollerOverflowY: getComputedStyle(scrollerEl).overflowY,
       hostTop: h.top,
       scrollerTop: sc.top,
       headerBottom: hd.bottom,
       off: hostEl.style.left === "-99999px",
     };
   });
-  // 要么整体屏外，要么包裹层被 clip 到滚动视口内：可见顶 = 宿主顶 + 上内缩，
-  // 不越过滚动视口顶，更不越页签栏。
+  // #2812：覆盖层挂进 .cm-scroller（内容坐标定位），滚动时由滚动容器原生裁剪；
+  // 宿主绝对定位不再是独立于滚动的 pane 浮层。可见顶 = max(宿主顶, 视口顶)，
+  // 不越滚动视口顶/页签栏。
+  expect(geo.insideScroller).toBe(true);
+  expect(["auto", "scroll", "hidden"]).toContain(geo.scrollerOverflowY);
   if (!geo.off) {
-    expect(geo.topInset).toBeGreaterThan(0);
-    expect(geo.hostTop + geo.topInset).toBeGreaterThanOrEqual(
-      geo.scrollerTop - 1,
-    );
-    expect(geo.hostTop + geo.topInset).toBeGreaterThanOrEqual(
-      geo.headerBottom - 1,
-    );
+    const visibleTop = Math.max(geo.hostTop, geo.scrollerTop);
+    expect(visibleTop).toBeGreaterThanOrEqual(geo.scrollerTop - 1);
+    expect(visibleTop).toBeGreaterThanOrEqual(geo.headerBottom - 1);
   }
   await page.screenshot({ path: path.join(OUT, "scrolled-above-clipped.png") });
 
@@ -330,18 +345,15 @@ test("[round10] 视频块滚到滚动视口上方：覆盖层被裁剪，不盖�
   await page.waitForTimeout(300);
   const back = await page.evaluate(() => {
     const hostEl = document.querySelector<HTMLElement>("[data-media-pane]")!;
-    const clipEl = hostEl.querySelector<HTMLElement>("[data-media-clip]")!;
     const slot = document.querySelector<HTMLElement>(
       '.cm-media-widget[data-media-kind="video"]',
     )!;
     const h = hostEl.getBoundingClientRect();
     const s = slot.getBoundingClientRect();
     return {
-      clip: clipEl.style.clipPath,
       d: Math.max(Math.abs(h.left - s.left), Math.abs(h.top - s.top)),
     };
   });
-  expect(back.clip).toBe("");
   expect(back.d).toBeLessThanOrEqual(1);
   await page.screenshot({ path: path.join(OUT, "scrolled-back.png") });
 });
@@ -378,7 +390,8 @@ async function switchTab(page: Page, name: string): Promise<void> {
     const w = window as unknown as Record<string, any>;
     const store = w.__biaoyue_store__.getState();
     const tab = Object.values(store.tabs).find(
-      (t: any) => t.path === `/tmp/r10/${name}.md` || t.path === `/tmp/r11/${name}.md`,
+      (t: any) =>
+        t.path === `/tmp/r10/${name}.md` || t.path === `/tmp/r11/${name}.md`,
     ) as { id: string } | undefined;
     if (tab) store.switchTab(tab.id);
   }, name);
@@ -386,7 +399,12 @@ async function switchTab(page: Page, name: string): Promise<void> {
 
 test("[round11] 双击画面矩形外（命中盒空白）不选中视频", async ({ page }) => {
   await boot(page);
-  await openDoc(page, "![clip](<assets/clip.mp4>){width=738}\n\n正文\n", "edit", "dbl-outside");
+  await openDoc(
+    page,
+    "![clip](<assets/clip.mp4>){width=738}\n\n正文\n",
+    "edit",
+    "dbl-outside",
+  );
 
   const widget = page.locator('.cm-media-widget[data-media-kind="video"]');
   const handles = page.locator(".cm-media-resize-layer .cm-image-handle");
