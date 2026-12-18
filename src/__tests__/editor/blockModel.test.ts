@@ -37,6 +37,15 @@ describe("getBlocks", () => {
     expect(getBlocks(state).map((b) => b.type)).toEqual(["image"]);
   });
 
+  it("路径含空格的图片行文本兜底判定（#2831：中汽导出视频嵌入）", () => {
+    const state = makeState(
+      "![视频文件](assets/【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk - 001.mp4){width=588}",
+    );
+    const blocks = getBlocks(state);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].type).toBe("image");
+  });
+
   it("keeps an image with a width attribute / comment an image block", () => {
     for (const doc of [
       "![图片](photo.png){width=420}",
@@ -301,9 +310,49 @@ describe("getNestedBlocks", () => {
     expect(getNestedBlocks(state, callout)).toEqual([]);
   });
 
+  it("嵌套纯任务列表任务化（#2831 对账 #6：中汽二级任务显示无序列表图标）", () => {
+    const state = makeState(
+      "- 外层条目\n\n  - [ ] 数量咖啡机\n  - [x] 上课两地分居\n",
+    );
+    const [list] = getBlocks(state);
+    expect(list.type).toBe("list");
+    const nested = getNestedBlocks(state, list);
+    const taskBlocks = nested.filter((b) => b.type === "task");
+    expect(taskBlocks).toHaveLength(1);
+    expect(taskBlocks[0].checked).toBe(false);
+  });
+
+  it("路径含空格的视频行按图片分类（#2831 对账 #6：中汽视频显示文本图标）", () => {
+    const state = makeState(
+      "![视频文件](assets/【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk - 001.mp4){width=588}",
+    );
+    const [block] = getBlocks(state);
+    expect(block.type).toBe("image");
+  });
+
   it("非容器块返回空数组", () => {
     const state = makeState("普通段落");
     const [para] = getBlocks(state);
     expect(getNestedBlocks(state, para)).toEqual([]);
+  });
+
+  it("嵌套纯任务列表任务化（#2831：二级任务手柄图标）", () => {
+    const state = makeState(
+      "- 条目文本\n\n  - [ ] 子任务一\n  - [x] 子任务二\n",
+    );
+    const [list] = getBlocks(state);
+    expect(list.type).toBe("list");
+    const nested = getNestedBlocks(state, list);
+    const taskBlock = nested.find((b) => b.type === "task");
+    expect(taskBlock).toBeDefined();
+    expect(taskBlock!.checked).toBe(false);
+  });
+
+  it("嵌套混合列表保持 list（与顶层口径一致）", () => {
+    const state = makeState("- 条目文本\n\n  - [ ] 子任务\n  - 普通项\n");
+    const [list] = getBlocks(state);
+    const nested = getNestedBlocks(state, list);
+    expect(nested.map((b) => b.type)).toContain("list");
+    expect(nested.map((b) => b.type)).not.toContain("task");
   });
 });
