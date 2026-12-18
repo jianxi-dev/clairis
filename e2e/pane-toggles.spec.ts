@@ -81,12 +81,12 @@ test("右图标全局唯一（单 pane 与多 pane 均为 1），点击切 AI �
   await expect(right).toHaveCount(1);
   await expect(right).toBeVisible();
   await expect(right).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator("[data-ai-bubble]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-sidebar]")).toHaveCount(0);
   await shot(page, "03-right-icon-single-pane");
 
-  // 点击 → 打开 AI 小窗（现有 ⌘⇧A 行为），图标高亮
+  // 点击 → 打开右侧 Agent 边栏（⌘⇧A 同一命令），图标高亮
   await right.click();
-  await expect(page.locator("[data-ai-bubble]")).toBeVisible();
+  await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
   await expect(right).toHaveAttribute("aria-pressed", "true");
 
   // 多 pane：右图标仍唯一，不复制到每个 pane header

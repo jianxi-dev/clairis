@@ -110,7 +110,6 @@ export const SUPPORTED_SURFACES = [
 /** 菜单六处消费端分组（与 Rust `MENU_GROUPS` 对账）。 */
 export const MENU_GROUPS = [
   "pane-header",
-  "ai-pane",
   "export-submenu",
   "tab-context",
   "tab-move-submenu",

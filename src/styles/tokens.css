@@ -68,6 +68,10 @@
   --space-2: 2px;
   --space-4: 4px;
   --space-8: 8px;
+  /* 右侧 Agent 边栏尺寸（design-system §7.9）：默认宽度与拖拽上下限。 */
+  --agent-sidebar-width: 360px;
+  --agent-sidebar-min-width: 280px;
+  --agent-sidebar-max-width: 560px;
   /* 字号阶梯（design-system §4）：次级 UI 文本主力档。 */
   --fs-12: 12px;
   /* 媒体块（图片 / 视频）圆角唯一来源：预览与编辑态共用，保证二者相等（#906 B8）。

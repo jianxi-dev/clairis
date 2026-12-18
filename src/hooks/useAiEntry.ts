@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriEnv } from "../utils/tauri";
 import { useEditorStore } from "../stores/editorStore";
-import { useStore, setAiPaneClosedHandler } from "../stores/index";
+import { useStore } from "../stores/index";
 import { reloadAppConfig, saveAppConfig, WRITE_TOOLS } from "./useConfig";
 import { humanizeAgentError } from "../lib/aiErrors";
 import {
@@ -26,14 +26,12 @@ export interface AiSnapshotInfo {
   time: Date | null;
 }
 
-/** AI 宿主形态：右下角小窗 / 停靠为右侧分栏窗格。 */
-export type AiForm = "bubble" | "docked";
-
-export interface BubbleRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+/** 右侧 Agent 边栏的会话元数据（多会话持久化是后续票；本票只落元数据）。 */
+export interface AgentSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /**
@@ -104,7 +102,7 @@ interface AgentReply {
 }
 
 interface AiEntryState {
-  // 既有：小窗/停靠共用的对话与撤销状态
+  // 既有：对话与撤销状态
   overlayOpen: boolean;
   input: string;
   submitting: boolean;
@@ -118,10 +116,10 @@ interface AiEntryState {
   snapshots: AiSnapshotInfo[];
   snapshotsLoading: boolean;
 
-  // 形态
-  form: AiForm;
-  bubbleOpen: boolean;
-  bubbleRect: BubbleRect | null;
+  // 右侧 Agent 边栏宿主
+  agentSidebarOpen: boolean;
+  activeSessionId: string;
+  sessions: Record<string, AgentSession>;
 
   openOverlay: () => void;
   closeOverlay: () => void;
@@ -144,12 +142,9 @@ interface AiEntryState {
   reshowUndo: () => void;
   undoFadeLater: () => void;
 
-  openBubble: () => void;
-  closeBubble: () => void;
-  dock: () => void;
-  undock: () => void;
-  toggleForm: () => void;
-  setBubbleRect: (rect: BubbleRect) => void;
+  toggleAgentSidebar: () => void;
+  openAgentSidebar: () => void;
+  closeAgentSidebar: () => void;
 }
 
 let _idCounter = 0;
@@ -289,9 +284,16 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     panelOpen: false,
     snapshots: [],
     snapshotsLoading: false,
-    form: "bubble",
-    bubbleOpen: false,
-    bubbleRect: null,
+    agentSidebarOpen: false,
+    activeSessionId: "default",
+    sessions: {
+      default: {
+        id: "default",
+        title: "新对话",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    },
 
     openOverlay: () => set({ overlayOpen: true }),
     closeOverlay: () =>
@@ -514,38 +516,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       );
     },
 
-    openBubble: () => {
-      // 小窗是唯一宿主：若已停靠则先脱离，幂等
-      useStore.getState().undockAiPane();
-      set({ form: "bubble", bubbleOpen: true, pendingConfirm: null });
-    },
-    closeBubble: () => {
-      pendingViewPatch = null;
-      set({ bubbleOpen: false, pendingConfirm: null });
-    },
-    dock: () => {
-      useStore.getState().dockAiPane();
-      set({ form: "docked", bubbleOpen: false, pendingConfirm: null });
-    },
-    undock: () => {
-      useStore.getState().undockAiPane();
-      set({ form: "bubble", bubbleOpen: true });
-    },
-    toggleForm: () => {
-      const { form, bubbleOpen } = get();
-      if (form === "docked") {
-        get().undock();
-      } else if (bubbleOpen) {
-        get().dock();
-      } else {
-        get().openBubble();
-      }
-    },
-    setBubbleRect: (rect) => set({ bubbleRect: rect }),
+    toggleAgentSidebar: () =>
+      set((s) => ({ agentSidebarOpen: !s.agentSidebarOpen })),
+    openAgentSidebar: () => set({ agentSidebarOpen: true }),
+    closeAgentSidebar: () => set({ agentSidebarOpen: false }),
   };
-});
-
-// AI 停靠格被关闭（× 或 closePane）→ 宿主回落到小窗形态
-setAiPaneClosedHandler(() => {
-  useAiEntryStore.getState().undock();
 });

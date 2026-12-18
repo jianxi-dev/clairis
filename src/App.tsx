@@ -37,7 +37,7 @@ import CommandOverlay from "./components/ai/CommandOverlay";
 import UndoBar from "./components/ai/UndoBar";
 import SnapshotPanel from "./components/ai/SnapshotPanel";
 import SelectionPill from "./components/ai/SelectionPill";
-import AiBubble from "./components/ai/AiBubble";
+import AgentSidebar from "./components/ai/AgentSidebar";
 import { useAiEntryStore } from "./hooks/useAiEntry";
 import {
   getActiveEditorView,
@@ -187,7 +187,9 @@ function App() {
     (s) => s.config.lampPetMotionEnabled !== false,
   );
   const lampPetSkinId = useEditorStore((s) => s.config.lampPetSkinId ?? null);
-  const aiOpen = useAiEntryStore((s) => s.overlayOpen || s.bubbleOpen);
+  const aiOpen = useAiEntryStore(
+    (s) => s.overlayOpen || s.agentSidebarOpen,
+  );
   const mediaVisible = useSyncExternalStore(
     (cb) => mediaPlayer.subscribe(cb),
     () => mediaPlayer.getState().visible,
@@ -1040,7 +1042,7 @@ function App() {
           "open-settings",
           "open-grid",
           "toggle-ai-overlay",
-          "toggle-ai-form",
+          "toggle-agent-sidebar",
           "toggle-shortcuts",
           "filter-type",
         ]);
@@ -1223,9 +1225,9 @@ function App() {
           useAiEntryStore.getState().toggleOverlay();
           return;
 
-        case "toggle-ai-form":
+        case "toggle-agent-sidebar":
           e.preventDefault();
-          useAiEntryStore.getState().toggleForm();
+          useAiEntryStore.getState().toggleAgentSidebar();
           return;
 
         case "ai-quick-capture":
@@ -1242,11 +1244,10 @@ function App() {
             const ai = useAiEntryStore.getState();
             if (ai.pendingConfirm) {
               ai.cancelPendingSubmit();
-            } else if (ai.form === "docked") {
-              ai.undock();
-              ai.closeBubble();
-            } else if (ai.bubbleOpen) {
-              ai.closeBubble();
+            } else if (ai.overlayOpen) {
+              ai.closeOverlay();
+            } else if (ai.agentSidebarOpen) {
+              ai.closeAgentSidebar();
             } else if (hardcoreRevealedRef.current) {
               hideHardcore();
             } else if (store.fullscreenPaneId) {
@@ -1556,6 +1557,7 @@ function App() {
         >
           <PaneTreeView />
         </div>
+        <AgentSidebar />
       </div>
 
       {(statusBarHidden || readingMode) &&
@@ -1657,7 +1659,6 @@ function App() {
       <CommandOverlay />
       <UndoBar />
       <SnapshotPanel />
-      <AiBubble />
       <FloatingPreviewList onOpenPath={handleOpenPath} />
       {scene === "portal" && (
         <div className="fixed inset-0 z-40 bg-[var(--app-surface)]">

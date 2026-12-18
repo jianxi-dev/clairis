@@ -1,0 +1,24 @@
+/* 右侧 Agent 边栏（design-system §7.9）——全局列，与 pane 根并列。
+   宽度唯一来源为 tokens.css 的 --agent-sidebar-*；组件只消费不写死。 */
+
+.agent-sidebar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+  height: 100%;
+  background-color: var(--app-surface);
+  border-left: var(--quote-border-w) solid var(--app-border);
+  z-index: 41;
+}
+
+.agent-sidebar-resize {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--space-4);
+  height: 100%;
+  cursor: col-resize;
+  z-index: 1;
+}

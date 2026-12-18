@@ -75,7 +75,7 @@ export function LampPet({
   }, [lines, line, state]);
 
   const openAi = useCallback(() => {
-    useAiEntryStore.getState().openBubble();
+    useAiEntryStore.getState().openAgentSidebar();
   }, []);
 
   const onPointerDown = useCallback(

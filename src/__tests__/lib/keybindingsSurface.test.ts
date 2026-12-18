@@ -137,6 +137,32 @@ describe("keybindings 面数据契约", () => {
     const contexts = new Set(locals.map((item) => item.context));
     expect(contexts.size).toBe(locals.length);
   });
+
+  it("右侧 Agent 边栏键位/命令改名：global-agent-sidebar → toggle-agent-sidebar，旧 id 清零", () => {
+    const kb = defaults.find((item) => item.id === "global-agent-sidebar");
+    expect(kb).toBeDefined();
+    expect(kb?.keys.global).toBe("⌘⇧A");
+    expect(kb?.command).toBe("toggle-agent-sidebar");
+    expect(kb?.label).toBe("切换右侧 Agent 边栏");
+    expect(defaults.some((item) => item.id === "global-ai-bubble")).toBe(false);
+
+    const rawCommands = JSON.parse(
+      readFileSync(resolve(RESOURCES, "commands.default.json"), "utf8"),
+    ) as { commands: { id: string; label: string; icon: string; scope: string }[] };
+    const command = rawCommands.commands.find(
+      (c) => c.id === "toggle-agent-sidebar",
+    );
+    expect(command).toMatchObject({
+      id: "toggle-agent-sidebar",
+      label: "切换右侧 Agent 边栏",
+      icon: "sparkle",
+      scope: "global",
+    });
+    expect(
+      rawCommands.commands.some((c) => c.id === "toggle-ai-form"),
+    ).toBe(false);
+    expect(rawCommands.commands.some((c) => c.id === "undockAi")).toBe(false);
+  });
 });
 
 describe("chordFromEvent 的 ⌥ 兜底（真机 ⌘⌥T 回归）", () => {

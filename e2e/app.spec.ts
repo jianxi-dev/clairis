@@ -32,22 +32,26 @@ test.describe("Biaoyue E2E", () => {
     }
   });
 
-  test("2. 顶栏已移除；四个产品入口唯一且只在状态栏", async ({ page }) => {
+  test("2. 顶栏已移除；产品入口唯一且只在状态栏（AI 入口在右栏图标）", async ({
+    page,
+  }) => {
     await expect(page.getByRole("banner")).toHaveCount(0);
 
     await revealStatusBar(page);
     const bar = page.getByTestId("status-bar");
-    await expect(bar.locator("[data-ai-entry]")).toHaveCount(1);
+    await expect(bar.locator("[data-ai-entry]")).toHaveCount(0);
     await expect(bar.locator('[data-testid="grid-entry"]')).toHaveCount(1);
     await expect(bar.locator('[data-testid="immersive-entry"]')).toHaveCount(1);
     for (const sel of [
-      "[data-ai-entry]",
       '[data-testid="grid-entry"]',
       '[data-testid="immersive-entry"]',
       '[data-testid="theme-entry"]',
     ]) {
       await expect(page.locator(sel)).toHaveCount(1);
     }
+    await expect(
+      page.locator('[data-testid="pane-toggle-right"]'),
+    ).toHaveCount(1);
   });
 
   test("3. 顶部没有品牌横条", async ({ page }) => {

@@ -143,7 +143,7 @@ describe("LampPet 交互", () => {
   beforeEach(() => {
     invokeMock.mockReset();
     act(() => {
-      useAiEntryStore.getState().closeBubble();
+      useAiEntryStore.getState().closeAgentSidebar();
       useAiEntryStore.getState().closeOverlay();
     });
   });
@@ -176,7 +176,7 @@ describe("LampPet 交互", () => {
       act(() => {
         vi.advanceTimersByTime(60);
       });
-      expect(useAiEntryStore.getState().bubbleOpen).toBe(true);
+      expect(useAiEntryStore.getState().agentSidebarOpen).toBe(true);
     } finally {
       vi.useRealTimers();
     }
@@ -192,7 +192,7 @@ describe("LampPet 交互", () => {
         vi.advanceTimersByTime(100);
       });
       fireEvent.click(trigger);
-      expect(useAiEntryStore.getState().bubbleOpen).toBe(false);
+      expect(useAiEntryStore.getState().agentSidebarOpen).toBe(false);
       expect(document.querySelector("[data-lamp-line]")).not.toBeNull();
     } finally {
       vi.useRealTimers();

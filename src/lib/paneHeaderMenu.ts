@@ -17,7 +17,6 @@ export type PaneMenuAction =
   | "locate"
   | "presentation"
   | "copyPath"
-  | "undockAi"
   | "closePane";
 
 export type ExportMenuAction =

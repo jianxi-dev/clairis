@@ -88,9 +88,6 @@ import {
 
 type SplitDirection = "horizontal" | "vertical";
 
-/** AI 停靠窗格在分栏树里的固定 leaf id（layout-portal 9.1）。 */
-export const AI_PANE_ID = "ai";
-
 /** 滚动位置表逐条目比较（bug #1494）：键集合与每个数值字段都相等才算相同。 */
 function sameScrollPositions(
   a: Record<string, ScrollPosition>,
@@ -135,23 +132,11 @@ export function tabsHostLeaf(
   focusedId: string,
   lastTabsId: string,
 ): PaneLeaf | null {
-  const isTabs = (leaf: PaneLeaf | null): leaf is PaneLeaf =>
-    !!leaf && leaf.kind !== "ai";
   const focused = findLeaf(root, focusedId);
-  if (isTabs(focused)) return focused;
+  if (focused) return focused;
   const last = findLeaf(root, lastTabsId);
-  if (isTabs(last)) return last;
-  return listLeaves(root).find(isTabs) ?? null;
-}
-
-/**
- * AI 停靠窗格被关闭时的回调。靠注册而不是静态 import useAiEntry，避免
- * stores ↔ hooks 的循环依赖；useAiEntry 在模块加载时注册。
- */
-let onAiPaneClosed: (() => void) | null = null;
-
-export function setAiPaneClosedHandler(fn: (() => void) | null): void {
-  onAiPaneClosed = fn;
+  if (last) return last;
+  return listLeaves(root)[0] ?? null;
 }
 
 let nextId = 1;
@@ -584,10 +569,6 @@ interface AppStore {
   applyViewSpec: (patch: Partial<ViewSpec>) => void;
   /** 返回当前规格快照（供持久化）。 */
   captureViewSpec: () => ViewSpec;
-  /** 把 AI 停靠为右侧分栏窗格（默认右侧 28%）；返回该 leaf id。 */
-  dockAiPane: () => string;
-  /** 移除 AI 停靠窗格；不存在时无操作。 */
-  undockAiPane: () => void;
 }
 
 let previewSeq = 0;
@@ -1438,16 +1419,8 @@ export const useStore = create<AppStore>((set, get) => ({
 
   closePane: (leafId) => {
     const state = get();
-    const target = findLeaf(state.paneRoot, leafId);
-    if (target?.kind === "ai") {
-      // 关闭 AI 格 = 脱离为小窗：宿主由 useAiEntry 回落，其 undock 已移除该格
-      if (onAiPaneClosed) {
-        onAiPaneClosed();
-        return;
-      }
-    }
     if (state.paneRoot.type === "leaf") return;
-    const leaf = target;
+    const leaf = findLeaf(state.paneRoot, leafId);
     if (!leaf) return;
     const sibling = siblingLeafId(state.paneRoot, leafId);
     const { root, removed } = removeLeaf(state.paneRoot, leafId);
@@ -1503,7 +1476,7 @@ export const useStore = create<AppStore>((set, get) => ({
     set({
       focusedPaneId: id,
       activeTabId: leaf.activeTabId,
-      ...(leaf.kind === "ai" ? null : { lastTabsPaneId: id }),
+      lastTabsPaneId: id,
     });
   },
 
@@ -1626,16 +1599,7 @@ export const useStore = create<AppStore>((set, get) => ({
 
   dropFileOnPane: (path, content, targetLeafId, side) => {
     const state = get();
-    const found = findLeaf(state.paneRoot, targetLeafId);
-    if (!found) return;
-    const target =
-      found.kind === "ai"
-        ? tabsHostLeaf(
-            state.paneRoot,
-            state.focusedPaneId,
-            state.lastTabsPaneId,
-          )
-        : found;
+    const target = findLeaf(state.paneRoot, targetLeafId);
     if (!target) return;
 
     const existing = Object.values(state.tabs).find((t) => t.path === path);
@@ -1932,53 +1896,6 @@ export const useStore = create<AppStore>((set, get) => ({
       },
       s.viewSpec,
     );
-  },
-
-  dockAiPane: () => {
-    const state = get();
-    if (findLeaf(state.paneRoot, AI_PANE_ID)) return AI_PANE_ID;
-    const aiLeaf: PaneLeaf = {
-      type: "leaf",
-      id: AI_PANE_ID,
-      tabs: [],
-      activeTabId: null,
-      editorMode: "preview",
-      kind: "ai",
-    };
-    const root: PaneLayout = {
-      type: "node",
-      id: generatePaneId(),
-      dir: "row",
-      ratio: 0.72,
-      children: [state.paneRoot, aiLeaf],
-    };
-    set({
-      paneRoot: root,
-      focusedPaneId: findLeaf(root, state.focusedPaneId)
-        ? state.focusedPaneId
-        : (listLeaves(root)[0]?.id ?? "main"),
-      fullscreenPaneId: null,
-    });
-    return AI_PANE_ID;
-  },
-
-  undockAiPane: () => {
-    const state = get();
-    if (!findLeaf(state.paneRoot, AI_PANE_ID)) return;
-    const sibling = siblingLeafId(state.paneRoot, AI_PANE_ID);
-    const { root, removed } = removeLeaf(state.paneRoot, AI_PANE_ID);
-    if (!removed) return;
-    const focusedPaneId =
-      state.focusedPaneId === AI_PANE_ID
-        ? (sibling ?? listLeaves(root)[0]?.id ?? "main")
-        : state.focusedPaneId;
-    set({
-      paneRoot: root,
-      focusedPaneId,
-      activeTabId: findLeaf(root, focusedPaneId)?.activeTabId ?? null,
-      fullscreenPaneId:
-        state.fullscreenPaneId === AI_PANE_ID ? null : state.fullscreenPaneId,
-    });
   },
 }));
 

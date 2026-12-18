@@ -6,6 +6,7 @@ import "katex/dist/katex.min.css";
 import "./styles/doc-property.css";
 import "./styles/search-float.css";
 import "./styles/tokens.css";
+import "./styles/agent-sidebar.css";
 import "./styles/primitives.css";
 import "./styles/reader.css";
 import "./styles/viewers.css";

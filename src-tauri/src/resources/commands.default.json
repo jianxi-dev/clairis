@@ -296,12 +296,6 @@
       "scope": "pane"
     },
     {
-      "id": "undockAi",
-      "label": "脱离为小窗",
-      "icon": "export",
-      "scope": "pane"
-    },
-    {
       "id": "quick-open",
       "label": "快速打开",
       "icon": "search",
@@ -332,8 +326,8 @@
       "scope": "global"
     },
     {
-      "id": "toggle-ai-form",
-      "label": "AI 小窗·停靠",
+      "id": "toggle-agent-sidebar",
+      "label": "切换右侧 Agent 边栏",
       "icon": "sparkle",
       "scope": "global"
     },

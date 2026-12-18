@@ -433,53 +433,65 @@ describe("paneTree 模型", () => {
     });
   });
 
-  describe("AI 停靠叶（layout-portal 9.1）", () => {
+  describe("旧 AI 停靠叶的布局迁移（agent-citations-suggestions 2.1）", () => {
     const paths: Record<string, string> = { t1: "/docs/a.md" };
     const pathOf = (id: string | null) => (id ? (paths[id] ?? null) : null);
 
-    function treeWithAi(): PaneLayout {
-      const withTab = addTab(createRootLeaf(), "main", "t1");
-      return {
-        type: "node",
-        id: "b-ai",
-        dir: "row",
-        ratio: 0.72,
-        children: [
-          withTab,
-          {
-            type: "leaf",
-            id: "ai",
-            tabs: [],
-            activeTabId: null,
-            editorMode: "preview",
-            kind: "ai",
-          },
-        ],
-      };
+    function legacyJsonWithAi(): string {
+      return JSON.stringify({
+        version: 1,
+        focusedId: "main",
+        root: {
+          type: "node",
+          id: "b-ai",
+          dir: "row",
+          ratio: 0.72,
+          children: [
+            {
+              type: "leaf",
+              id: "main",
+              tabs: ["/docs/a.md"],
+              activePath: "/docs/a.md",
+              editorMode: "preview",
+            },
+            {
+              type: "leaf",
+              id: "ai",
+              tabs: [],
+              activePath: null,
+              editorMode: "preview",
+              kind: "ai",
+            },
+          ],
+        },
+      });
     }
 
-    it("serializeLayout 为 AI 叶输出 kind:ai，普通叶不带 kind", () => {
-      const s = serializeLayout(treeWithAi(), "main", pathOf);
-      if (s.root.type !== "node") throw new Error("expected branch");
-      expect(s.root.children[1]).toMatchObject({
-        type: "leaf",
-        id: "ai",
-        kind: "ai",
-      });
-      expect((s.root.children[0] as { kind?: string }).kind).toBeUndefined();
+    it("serializeLayout 不再输出 kind 字段（AI 叶形态已移除）", () => {
+      const withTab = addTab(createRootLeaf(), "main", "t1");
+      const s = serializeLayout(withTab, "main", pathOf);
+      expect(s.root.type).toBe("leaf");
+      if (s.root.type !== "leaf") throw new Error("expected leaf");
+      expect("kind" in s.root).toBe(false);
     });
 
-    it("空 AI 叶恢复时保留，不塌缩、不退默认单格", () => {
-      const parsed = parseSerializedLayout(
-        JSON.stringify(serializeLayout(treeWithAi(), "main", pathOf)),
-      );
+    it("旧 AI 停靠叶恢复时归一为普通叶，不残留 kind:ai", () => {
+      const parsed = parseSerializedLayout(legacyJsonWithAi());
       if (!parsed) throw new Error("parse failed");
-      const { root } = restoreLayout(parsed, () => null);
-      expect(root).toMatchObject({ type: "leaf", id: "ai", kind: "ai" });
+      const { root } = restoreLayout(parsed, pathOf);
+      expect(root).toMatchObject({ type: "leaf", id: "main" });
       expect(leafCount(root)).toBe(1);
     });
 
-    it("整棵树只有空 AI 叶时保留该叶", () => {
+    it("旧 AI 叶与正常页签同树时，AI 空叶被塌缩、页签叶保留", () => {
+      const parsed = parseSerializedLayout(legacyJsonWithAi());
+      if (!parsed) throw new Error("parse failed");
+      const { root } = restoreLayout(parsed, pathOf);
+      expect(leafCount(root)).toBe(1);
+      expect(root).toMatchObject({ type: "leaf", id: "main" });
+    });
+
+    it("整棵树只有空 AI 叶时退化为默认单格（无页签可恢复）", () => {
       const only: unknown = {
         version: 1,
         focusedId: "ai",
@@ -495,7 +507,7 @@ describe("paneTree 模型", () => {
       const parsed = parseSerializedLayout(JSON.stringify(only));
       if (!parsed) throw new Error("parse failed");
       const { root } = restoreLayout(parsed, () => null);
-      expect(root).toMatchObject({ type: "leaf", id: "ai", kind: "ai" });
+      expect(root).toMatchObject({ type: "leaf", id: "main" });
     });
 
     it("非法 kind 被解析拒绝", () => {

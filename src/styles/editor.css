@@ -2178,10 +2178,9 @@ html[data-pane-mode="hardcore"][data-pane-revealed="true"]
  *   .tab-context-menu              页签右键菜单（data-tab-menu）
  *   .tab-info                      页签名下拉信息窗（悬停态）
  *   .context-menu                  正文右键菜单（含 .context-menu-item 行）
- *   [data-ai-bubble]               AI 气泡（瞬态反馈，只缩放不隐藏）
  *   [data-undo-bar]                撤销条（瞬态反馈，只缩放不隐藏）
  *   [data-ai-overlay]              命令面板（CommandOverlay）
- *   [data-ai-docked]               AI 停靠窗格正文
+ *   [data-agent-sidebar]           右侧 Agent 边栏（全局列）
  *   [data-testid="quick-open"]     快速打开（QuickOpen）
  *   [data-testid="shortcut-overlay"] 快捷键帮助（ShortcutOverlay）
  *   .search-float                  搜索替换浮窗
@@ -2191,7 +2190,7 @@ html[data-pane-mode="hardcore"][data-pane-revealed="true"]
  *   .cm-block-menu                 块菜单（挂 view.dom，absolute 锚定）
  *   .cm-block-menu-flyout          块菜单二级面板（与根同级挂 view.dom，需单列）
  *
- * 瞬态反馈（AI 气泡 / 撤销条）只缩放、不隐藏：本块只改 zoom，不碰显隐。
+ * 瞬态反馈（撤销条）只缩放、不隐藏：本块只改 zoom，不碰显隐。
  * 浮层多经 createPortal 渲到 document.body，html[data-pane-scale-active] 后代
  * 选择器依然命中；上面每个 portal 根都已核到稳定 class / data 属性。
  *
@@ -2206,7 +2205,7 @@ html[data-pane-scale-active="true"] .app-chrome,
 html[data-pane-scale-active="true"] .app-status-bar,
 html[data-pane-scale-active="true"] [data-testid="settings-scene"],
 html[data-pane-scale-active="true"] .rail-root,
-html[data-pane-scale-active="true"] [data-ai-docked] {
+html[data-pane-scale-active="true"] [data-agent-sidebar] {
   zoom: var(--pane-scale-factor, 1);
 }
 
@@ -2232,8 +2231,7 @@ html[data-pane-scale-active="true"]
     .cm-floating-toolbar,
     .app-capsule-toolbar,
     .cm-block-menu,
-    .cm-block-menu-flyout,
-    [data-ai-bubble]
+    .cm-block-menu-flyout
   ) {
   scale: var(--pane-scale-factor, 1);
   transform-origin: top left;

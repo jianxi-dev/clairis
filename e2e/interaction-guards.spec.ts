@@ -26,12 +26,20 @@ interface StateRow {
 }
 
 // `.pane-actions` 的 opacity 过渡（150ms）期间菜单近乎透明且层叠上下文压住 z-50 菜单，截图须等过渡结束。
+// 无限循环动画（灯宠呼吸）没有 finished 态，故按限时收敛：最多等 300ms 后继续。
 async function settle(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const running = document
       .getAnimations()
-      .filter((a) => a.playState === "running");
-    await Promise.all(running.map((a) => a.finished.catch(() => undefined)));
+      .filter((a) => a.playState === "running" && a.effect !== null)
+      .filter((a) => {
+        const timing = a.effect?.getComputedTiming();
+        return timing && Number(timing.iterations) !== Number.POSITIVE_INFINITY;
+      });
+    await Promise.race([
+      Promise.all(running.map((a) => a.finished.catch(() => undefined))),
+      new Promise((r) => setTimeout(r, 300)),
+    ]);
     await new Promise<void>((r) =>
       requestAnimationFrame(() => requestAnimationFrame(() => r())),
     );
@@ -160,9 +168,8 @@ test.describe("禁用而非隐藏：AI 空输入时发送按钮保留可见且�
   }) => {
     await boot(page);
     await openSavedDoc(page, "/tmp/ig/ai.md", "# 标题\n\n正文。");
-    await revealStatusBar(page);
-    await page.locator("[data-ai-entry]").click();
-    await expect(page.locator("[data-ai-bubble]")).toBeVisible();
+    await page.locator('[data-testid="pane-toggle-right"]').click();
+    await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
 
     const send = page.locator("[data-ai-send]");
     await expect(send).toHaveCount(1);
@@ -237,41 +244,47 @@ test.describe("Esc 只退场：逐层关闭且文档内容不变", () => {
     await page.keyboard.press("Meta+Shift+U");
     await expect(page.locator('[data-testid="status-bar"]')).toBeVisible();
 
-    // AI 小窗 + 待确认卡
-    await revealStatusBar(page);
-    await page.locator("[data-ai-entry]").click();
-    await expect(page.locator("[data-ai-bubble]")).toBeVisible();
-    await page.locator("[data-ai-input]").fill("换成深色主题");
-    await page.locator("[data-ai-send]").click();
-    await expect(page.locator("[data-ai-confirm-card]")).toBeVisible();
+    // AI 边栏 + 待确认卡（先退出全屏：全屏叶的沉浸热区会盖住全局右栏图标）
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __biaoyue_store__: { getState: () => { toggleFullscreenPane: () => void } };
+      };
+      w.__biaoyue_store__.getState().toggleFullscreenPane();
+    });
+    await expect(
+      page.locator("[data-pane-id][data-fullscreen='true']"),
+    ).toHaveCount(0);
 
-    // 快捷键总览（最上层）
+    await page.locator('[data-testid="pane-toggle-right"]').click();
+    await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
+    await page.locator("[data-ai-input]").fill("换成深色主题");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("[data-ai-confirm-card]")).toBeVisible();
+    // 快捷键总览（最上层；先点空白处把焦点移出输入框，否则 ? 被输入消费）
+    await page.locator("[data-agent-sidebar]").click({ position: { x: 5, y: 5 } });
     await page.keyboard.press("Shift+/");
     await expect(page.locator('[data-testid="shortcut-overlay"]')).toBeVisible();
 
-    // 逐层关闭：总览 → 待确认 → AI 小窗 → 临时显现 → 全屏 → 阅读态
+    // 逐层关闭：总览 → 待确认 → 边栏 → 临时显现 → 阅读态
     await page.keyboard.press("Escape");
     await expect(page.locator('[data-testid="shortcut-overlay"]')).toHaveCount(0);
     await expect(page.locator("[data-ai-confirm-card]")).toBeVisible();
-    await expect(page.locator("[data-ai-bubble]")).toBeVisible();
+    await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
 
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-ai-confirm-card]")).toHaveCount(0);
-    await expect(page.locator("[data-ai-bubble]")).toBeVisible();
+    await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
 
     await page.keyboard.press("Escape");
-    await expect(page.locator("[data-ai-bubble]")).toHaveCount(0);
-    await expect(page.locator("[data-pane-id][data-fullscreen='true']")).toHaveCount(1);
-
-    await page.keyboard.press("Escape");
-    await expect(page.locator("[data-pane-id][data-fullscreen='true']")).toHaveCount(0);
+    await expect(page.locator("[data-agent-sidebar]")).toHaveCount(0);
+    await expect(page.locator('[data-testid="status-bar"]')).toBeVisible();
 
     await page.keyboard.press("Escape");
     await expect(page.locator(".cm-content")).toBeVisible();
 
     // 无残留浮层
     await expect(page.locator("[data-ai-overlay]")).toHaveCount(0);
-    await expect(page.locator("[data-ai-bubble]")).toHaveCount(0);
+    await expect(page.locator("[data-agent-sidebar]")).toHaveCount(0);
     await expect(page.locator('[data-testid="shortcut-overlay"]')).toHaveCount(0);
 
     // 文档内容严格相等（无保存 / 删除副作用）
