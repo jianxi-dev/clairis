@@ -894,7 +894,9 @@ html[data-pane-resizing] .cm-content * {
  * blockquote 同一配方（左竖线 + 底色 + 右侧圆角）。卡片外沿与正文行盒同宽，
  * 左右缘与预览态对齐（E-8）。 */
 .cm-content .cm-quote-container {
-  max-width: calc(var(--type-measure, 1080px) + 2em + var(--quote-border-w));
+  /* 默认宽度与正文文字列同宽（#2879）：不再叠加 +2em+border 外扩补偿，
+     内边距在卡片内收敛，左右缘与正文对齐。 */
+  max-width: var(--type-measure, 1080px);
   margin-inline: auto;
   margin-block: 0.4em 0;
   border-inline-start: var(--quote-border-w) solid var(--reader-accent);
@@ -922,29 +924,23 @@ html[data-pane-resizing] .cm-content * {
  * max-width 减同量（卡片宽度收窄，右缘不动）。与行装饰版同构。 */
 .cm-content .cm-quote-container[data-quote-indent="1"] {
   margin-inline-start: calc(
-    (100% - min(100%, var(--type-measure, 1080px))) / 2 + 0.25em
+    (100% - min(100%, var(--type-measure, 1080px))) / 2 + 0.3em
   );
-  max-width: calc(
-    var(--type-measure, 1080px) + 2em + var(--quote-border-w) - 0.5em
-  );
+  max-width: calc(var(--type-measure, 1080px) - 0.3em);
 }
 
 .cm-content .cm-quote-container[data-quote-indent="2"] {
   margin-inline-start: calc(
-    (100% - min(100%, var(--type-measure, 1080px))) / 2 + 0.5em
+    (100% - min(100%, var(--type-measure, 1080px))) / 2 + 0.6em
   );
-  max-width: calc(
-    var(--type-measure, 1080px) + 2em + var(--quote-border-w) - 1.5em
-  );
+  max-width: calc(var(--type-measure, 1080px) - 0.6em);
 }
 
 .cm-content .cm-quote-container[data-quote-indent="3"] {
   margin-inline-start: calc(
-    (100% - min(100%, var(--type-measure, 1080px))) / 2 + 0.75em
+    (100% - min(100%, var(--type-measure, 1080px))) / 2 + 0.9em
   );
-  max-width: calc(
-    var(--type-measure, 1080px) + 2em + var(--quote-border-w) - 1.5em
-  );
+  max-width: calc(var(--type-measure, 1080px) - 0.9em);
 }
 
 /* 卡片内容区：块级渲染结果（代码卡片 / 表格 / 列表 / 媒体）在此排版。 */

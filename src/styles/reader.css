@@ -701,7 +701,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
 
 /* ── 引用 ────────────────────────────────────────────── */
 .preview-content blockquote {
-  max-width: calc(var(--type-measure) + 2em + 2px);
+  max-width: var(--type-measure);
   border-inline-start: 2px solid var(--reader-accent);
   background: var(--reader-accent-soft);
   padding: 0.7em 1em;
