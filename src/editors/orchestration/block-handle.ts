@@ -349,12 +349,7 @@ interface BlockRange {
 }
 
 /** 文本行块：按文档行拆成行手柄（D1）。 */
-const TEXT_LINE_TYPES = new Set([
-  "paragraph",
-  "heading",
-  "list",
-  "task",
-]);
+const TEXT_LINE_TYPES = new Set(["paragraph", "heading", "list", "task"]);
 
 /**
  * 块级手柄按「块渲染矩形」垂直居中的块型 → 容器选择器（D6）。
@@ -595,8 +590,13 @@ class BlockHandlePlugin {
   private keys: string[] = [];
   private frame: number | null = null;
   private indicator: HTMLDivElement | null = null;
+  private onPaneResizingEnd = (): void => {
+    // #2814：拖动期跳过的定位在松手后补一次，手柄回到正确位置。
+    this.scheduleReposition();
+  };
 
   constructor(private readonly view: EditorView) {
+    window.addEventListener("biaoyue:pane-resizing", this.onPaneResizingEnd);
     if (
       view.dom.style.position === "static" ||
       view.dom.style.position === ""
@@ -619,11 +619,18 @@ class BlockHandlePlugin {
       this.reconcile();
       return;
     }
+    // #2814：拖分栏时窗格宽度每帧变化，geometryChanged 每帧触发 reposition
+    // ——对全部手柄逐个读 rect（强制 layout）+ 写 style，每帧大面积失效重绘，
+    // WKWebView 上表现为百叶窗式闪烁。拖动期手柄不可见（指针在分隔条上），
+    // 冻结定位零损失；松手由 pane-resizing 事件补一次。
+    if (document.documentElement.dataset.paneResizing) return;
     if (update.geometryChanged || update.viewportChanged) this.reposition();
   }
 
   private readonly onScroll = (): void => {
     dismissBlockFlyouts(this.view);
+    // #2814：拖动期滚动漂移触发的 scroll 事件同样不重定位（同上）。
+    if (document.documentElement.dataset.paneResizing) return;
     this.reposition();
   };
 
@@ -655,6 +662,7 @@ class BlockHandlePlugin {
     this.view.dom.removeEventListener("pointermove", this.onDomPointerMove);
     this.view.dom.removeEventListener("pointerleave", this.onDomPointerLeave);
     this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
+    window.removeEventListener("biaoyue:pane-resizing", this.onPaneResizingEnd);
     this.setSummonZone(false);
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
@@ -1126,11 +1134,18 @@ class BlockHandlePlugin {
       this.showHandle(el);
       el.style.top = `${Math.max(
         0,
-        Math.round(quoteCard.top + quoteCard.height / 2 - base.top - HANDLE_HEIGHT_PX / 2),
+        Math.round(
+          quoteCard.top +
+            quoteCard.height / 2 -
+            base.top -
+            HANDLE_HEIGHT_PX / 2,
+        ),
       )}px`;
       el.style.left = `${Math.max(
         0,
-        Math.round(quoteCard.left - base.left - HANDLE_WIDTH_PX - HANDLE_GAP_PX),
+        Math.round(
+          quoteCard.left - base.left - HANDLE_WIDTH_PX - HANDLE_GAP_PX,
+        ),
       )}px`;
       return;
     }
@@ -1158,7 +1173,7 @@ class BlockHandlePlugin {
     if (el) return el.getBoundingClientRect();
     for (const card of this.view.dom.querySelectorAll<HTMLElement>(
       ".cm-quote-container",
-    ) ) {
+    )) {
       const from = Number(card.dataset.quoteFrom);
       if (Number.isFinite(from) && pos >= from) {
         const to = Number(card.dataset.quoteTo);

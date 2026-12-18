@@ -112,6 +112,14 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
   // v3：拖动期纸面提升为独立合成层，主层重画不波及内容纹理。
   expect(duringFreeze!.transform).toBe("matrix(1, 0, 0, 1, 0, 0)");
   const frozenWidth = duringFreeze!.contentWidth;
+  // v5：块把手定位冻结——拖动期不再逐帧重定位（layout thrashing 主因）。
+  const readHandle = () =>
+    page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".cm-block-handle");
+      if (!el) return null;
+      return { top: el.style.top, left: el.style.left };
+    });
+  const handleBefore = await readHandle();
 
   // 继续拖窄：格宽减小，冻结的纸面宽度必须纹丝不动（零重排的直接证据）。
   await page.mouse.move(box.x + box.width / 2 - 120, box.y + box.height / 2);
@@ -121,6 +129,10 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
   expect(deeper!.frozen).toBe("1");
   expect(deeper!.paneWidth).toBeLessThan(duringFreeze!.paneWidth);
   expect(deeper!.contentWidth).toBe(frozenWidth);
+  const handleDuring = await readHandle();
+  if (handleBefore && handleDuring) {
+    expect(handleDuring).toEqual(handleBefore);
+  }
 
   await page.mouse.up();
   await page.waitForTimeout(120);
