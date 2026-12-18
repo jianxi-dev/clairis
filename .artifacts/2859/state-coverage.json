@@ -1,0 +1,53 @@
+{
+  "states": [
+    {
+      "state": "sessions-default",
+      "screenshot": ".artifacts/2859/01-sessions-default.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T16:58:08Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "session-new-empty",
+      "screenshot": ".artifacts/2859/02-session-new-empty.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T16:58:09Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "session-switched-multi",
+      "screenshot": ".artifacts/2859/03-session-switched-multi.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T16:58:09Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "chips-doc-selection",
+      "screenshot": ".artifacts/2859/04-chips-doc-selection.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T16:58:09Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "session-restored-reload",
+      "screenshot": ".artifacts/2859/05-session-restored.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T16:58:09Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "k-overlay-result",
+      "screenshot": ".artifacts/2859/06-k-overlay-result.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T16:58:09Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "k-continue-sidebar",
+      "screenshot": ".artifacts/2859/07-k-continue-sidebar.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T16:58:09Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

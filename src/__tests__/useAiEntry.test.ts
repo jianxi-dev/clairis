@@ -20,7 +20,11 @@ vi.mock("../hooks/useConfig", () => ({
   WRITE_TOOLS: new Set(["patch_config", "patch_data_surface"]),
 }));
 
-import { useAiEntryStore, __resetAiSession } from "../hooks/useAiEntry";
+import {
+  selectActiveSessionMessages,
+  useAiEntryStore,
+  __resetAiSession,
+} from "../hooks/useAiEntry";
 import { humanizeAgentError } from "../lib/aiErrors";
 import { useEditorStore } from "../stores/editorStore";
 
@@ -56,7 +60,6 @@ function resetState() {
     overlayOpen: false,
     input: "",
     submitting: false,
-    messages: [],
     pendingConfirm: null,
     undoVisible: false,
     undoTarget: null,
@@ -73,6 +76,7 @@ function resetState() {
         title: "新对话",
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-01T00:00:00.000Z",
+        messages: [],
       },
     },
   });
@@ -129,7 +133,7 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
     });
     const state = useAiEntryStore.getState();
     expect(state.undoVisible).toBe(true);
-    const last = state.messages.at(-1);
+    const last = selectActiveSessionMessages(state).at(-1);
     expect(last?.role).toBe("assistant");
     expect(last?.changed).toBe(true);
   });
@@ -166,7 +170,7 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
     const saveCall = invokeMock.mock.calls.find((c) => c[0] === "save_config");
     expect(saveCall).toBeTruthy();
     expect(saveCall?.[1]).toEqual({ config: rustConfig("system") });
-    const last = useAiEntryStore.getState().messages.at(-1);
+    const last = selectActiveSessionMessages(useAiEntryStore.getState()).at(-1);
     expect(last?.content).toBe("已恢复默认。");
   });
 
@@ -186,9 +190,9 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
     submitConfirmed("字号调到 200");
 
     await vi.waitFor(() => {
-      expect(useAiEntryStore.getState().messages.length).toBe(2);
+      expect(selectActiveSessionMessages(useAiEntryStore.getState()).length).toBe(2);
     });
-    const last = useAiEntryStore.getState().messages.at(-1);
+    const last = selectActiveSessionMessages(useAiEntryStore.getState()).at(-1);
     expect(last?.isError).toBe(true);
     expect(last?.content).toBe("字号需要在 8–96 之间");
     expect(last?.content).not.toContain("fontSize");

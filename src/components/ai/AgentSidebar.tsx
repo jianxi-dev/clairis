@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
-import { useAiEntryStore } from "../../hooks/useAiEntry";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import { selectActiveSession, useAiEntryStore } from "../../hooks/useAiEntry";
+import { findLeaf } from "../../lib/paneTree";
+import { isBrowserKind, useStore } from "../../stores/index";
 import AiConversation from "./AiConversation";
 import Icon from "../Icon";
 
@@ -16,12 +24,191 @@ function readStoredWidth(): number | null {
   }
 }
 
+/** 会话条单项：选中 / 双击重命名 / 关闭。 */
+function SessionItem({
+  id,
+  title,
+  active,
+  running,
+}: {
+  id: string;
+  title: string;
+  active: boolean;
+  running: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const cancelledRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!editing) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [editing]);
+
+  const startEdit = () => {
+    cancelledRef.current = false;
+    setDraft(title);
+    setEditing(true);
+  };
+
+  const commit = () => {
+    if (cancelledRef.current) {
+      cancelledRef.current = false;
+      return;
+    }
+    const next = draft.trim();
+    setEditing(false);
+    if (next && next !== title) {
+      useAiEntryStore.getState().renameSession(id, next);
+    } else {
+      setDraft(title);
+    }
+  };
+
+  return (
+    <div
+      data-session-item
+      data-session-id={id}
+      data-active={active ? "true" : "false"}
+      {...(running && active ? { "data-session-running": "true" } : {})}
+      className={`group flex items-center gap-1 rounded px-1.5 py-1 text-xs ${
+        active
+          ? "bg-[var(--app-sunken)] text-[var(--app-text)]"
+          : "text-[var(--app-text-3)] hover:bg-[var(--app-sunken)]"
+      }`}
+    >
+      {editing ? (
+        <input
+          ref={inputRef}
+          data-session-rename-input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commit();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              cancelledRef.current = true;
+              setEditing(false);
+              setDraft(title);
+            }
+          }}
+          className="min-w-0 flex-1 rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-1 py-0.5 text-xs text-[var(--app-text)] outline-none"
+        />
+      ) : (
+        <button
+          type="button"
+          data-session-title
+          onClick={() => useAiEntryStore.getState().switchSession(id)}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            startEdit();
+          }}
+          className="min-w-0 flex-1 truncate text-left"
+          title={title}
+        >
+          {title}
+        </button>
+      )}
+      {!editing && (
+        <button
+          type="button"
+          data-session-rename
+          aria-label="重命名会话"
+          title="重命名会话"
+          onClick={startEdit}
+          className="rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+        >
+          <Icon name="edit" size={12} />
+        </button>
+      )}
+      <button
+        type="button"
+        data-session-close
+        aria-label="关闭会话"
+        onClick={() => useAiEntryStore.getState().deleteSession(id)}
+        className="rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+      >
+        <Icon name="close" size={12} />
+      </button>
+    </div>
+  );
+}
+
+/** 上下文 chips：当前文档 / 选区 / 附加浏览器页签（只读快照来源）。 */
+function ContextChips() {
+  const activeTabId = useStore(
+    (s) => findLeaf(s.paneRoot, s.focusedPaneId)?.activeTabId ?? null,
+  );
+  const tabs = useStore((s) => s.tabs);
+  const [selectionCount, setSelectionCount] = useState(0);
+
+  useEffect(() => {
+    const read = () => {
+      const text = window.getSelection()?.toString().trim() ?? "";
+      setSelectionCount(text.length);
+    };
+    read();
+    document.addEventListener("selectionchange", read);
+    return () => document.removeEventListener("selectionchange", read);
+  }, []);
+
+  const activeTab = activeTabId ? tabs[activeTabId] : undefined;
+  const browserTabs = Object.values(tabs).filter((t) =>
+    isBrowserKind(t.fileKind),
+  );
+
+  return (
+    <div
+      data-agent-chips
+      className="flex shrink-0 flex-wrap items-center gap-1 border-b border-[var(--app-border)] px-2 py-1"
+    >
+      {activeTab && (
+        <span
+          data-agent-chip="doc"
+          className="max-w-full truncate rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)]"
+          title={activeTab.title}
+        >
+          {activeTab.title}
+        </span>
+      )}
+      {selectionCount > 0 && (
+        <span
+          data-agent-chip="selection"
+          className="rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)]"
+        >
+          选区 {selectionCount} 字
+        </span>
+      )}
+      {browserTabs.map((t) => (
+        <span
+          key={t.id}
+          data-agent-chip="browser-tab"
+          className="max-w-full truncate rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)]"
+          title={t.browserState?.title || t.title}
+        >
+          {t.browserState?.title || t.title}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /**
  * 右侧 Agent 边栏（design-system §7.9）：全局列，与 pane 根并列，不进分栏树。
  * 宽度默认 --agent-sidebar-width，拖拽钳制在 [min, max] 并写入 localStorage。
  */
 export default function AgentSidebar() {
   const open = useAiEntryStore((s) => s.agentSidebarOpen);
+  const sessions = useAiEntryStore((s) => s.sessions);
+  const activeSessionId = useAiEntryStore((s) => s.activeSessionId);
+  const submitting = useAiEntryStore((s) => s.submitting);
+  const activeTitle = useAiEntryStore((s) => selectActiveSession(s)?.title ?? "");
   const rootRef = useRef<HTMLDivElement>(null);
   const dragState = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -79,6 +266,10 @@ export default function AgentSidebar() {
 
   if (!open) return null;
 
+  const ordered = Object.values(sessions).sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+
   return (
     <div
       ref={rootRef}
@@ -94,6 +285,12 @@ export default function AgentSidebar() {
       />
       <div className="agent-sidebar-header flex shrink-0 items-center gap-1 border-b border-[var(--app-border)] px-2 py-1">
         <span className="text-xs font-medium text-[var(--app-text)]">AI</span>
+        <span
+          className="ml-1 truncate text-xs text-[var(--app-text-3)]"
+          title={activeTitle}
+        >
+          {activeTitle}
+        </span>
         <button
           type="button"
           data-agent-sidebar-close
@@ -105,6 +302,32 @@ export default function AgentSidebar() {
           <Icon name="close" size={18} />
         </button>
       </div>
+      <div
+        data-agent-session-bar
+        className="flex shrink-0 flex-col gap-0.5 border-b border-[var(--app-border)] px-1.5 py-1"
+      >
+        <button
+          type="button"
+          data-testid="agent-session-new"
+          aria-label="新建会话"
+          title="新建会话"
+          onClick={() => useAiEntryStore.getState().createSession()}
+          className="inline-flex items-center gap-1 self-start rounded px-1.5 py-0.5 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-text)]"
+        >
+          <Icon name="plus" size={12} />
+          新会话
+        </button>
+        {ordered.map((s) => (
+          <SessionItem
+            key={s.id}
+            id={s.id}
+            title={s.title}
+            active={s.id === activeSessionId}
+            running={submitting}
+          />
+        ))}
+      </div>
+      <ContextChips />
       <div className="min-h-0 flex-1">
         <AiConversation />
       </div>

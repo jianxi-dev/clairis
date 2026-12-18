@@ -13,7 +13,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 vi.mock("../utils/tauri", () => ({ isTauriEnv: () => true }));
 
-import { useAiEntryStore, __resetAiSession } from "../hooks/useAiEntry";
+import {
+  selectActiveSessionMessages,
+  useAiEntryStore,
+  __resetAiSession,
+} from "../hooks/useAiEntry";
 import { useEditorStore } from "../stores/editorStore";
 import { useStore } from "../stores/index";
 import { DEFAULT_VIEW_SPEC } from "../lib/aiViewSpec";
@@ -29,7 +33,6 @@ function resetAll(): void {
     overlayOpen: false,
     input: "",
     submitting: false,
-    messages: [],
     pendingConfirm: null,
     undoVisible: false,
     undoTarget: null,
@@ -46,6 +49,7 @@ function resetAll(): void {
         title: "新对话",
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-01T00:00:00.000Z",
+        messages: [],
       },
     },
   });
@@ -68,16 +72,16 @@ describe("右侧 Agent 边栏 —— 宿主与对话历史", () => {
     useAiEntryStore
       .getState()
       .executeViewChange({ gridMode: "list" }, "view", "网格视图改为列表");
-    const count = useAiEntryStore.getState().messages.length;
+    const count = selectActiveSessionMessages(useAiEntryStore.getState()).length;
     expect(count).toBeGreaterThan(0);
 
     useAiEntryStore.getState().openAgentSidebar();
     expect(useAiEntryStore.getState().agentSidebarOpen).toBe(true);
-    expect(useAiEntryStore.getState().messages.length).toBe(count);
+    expect(selectActiveSessionMessages(useAiEntryStore.getState()).length).toBe(count);
 
     useAiEntryStore.getState().closeAgentSidebar();
     expect(useAiEntryStore.getState().agentSidebarOpen).toBe(false);
-    expect(useAiEntryStore.getState().messages.length).toBe(count);
+    expect(selectActiveSessionMessages(useAiEntryStore.getState()).length).toBe(count);
   });
 
   it("toggleAgentSidebar 在开/关之间切换且保留消息", () => {
@@ -86,13 +90,13 @@ describe("右侧 Agent 边栏 —— 宿主与对话历史", () => {
       "view",
       "网格视图改为列表",
     );
-    const count = useAiEntryStore.getState().messages.length;
+    const count = selectActiveSessionMessages(useAiEntryStore.getState()).length;
 
     useAiEntryStore.getState().toggleAgentSidebar();
     expect(useAiEntryStore.getState().agentSidebarOpen).toBe(true);
     useAiEntryStore.getState().toggleAgentSidebar();
     expect(useAiEntryStore.getState().agentSidebarOpen).toBe(false);
-    expect(useAiEntryStore.getState().messages.length).toBe(count);
+    expect(selectActiveSessionMessages(useAiEntryStore.getState()).length).toBe(count);
   });
 });
 

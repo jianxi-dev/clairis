@@ -26,12 +26,29 @@ export interface AiSnapshotInfo {
   time: Date | null;
 }
 
-/** 右侧 Agent 边栏的会话元数据（多会话持久化是后续票；本票只落元数据）。 */
+/**
+ * 右侧 Agent 边栏的会话（design §D7）：每个会话独立持有一份对话，
+ * 切换会话不共享上下文。`messages` 是会话内的唯一对话真相。
+ */
 export interface AgentSession {
   id: string;
   title: string;
   createdAt: string;
   updatedAt: string;
+  messages: AiEntryMessage[];
+}
+
+/** 会话 id 安全 slug：仅 `[A-Za-z0-9._-]`，且不含 `.` / `..` / 路径分隔。 */
+export const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
+
+export function isSafeSessionId(id: string): boolean {
+  return (
+    SESSION_ID_RE.test(id) &&
+    id !== "." &&
+    id !== ".." &&
+    !id.includes("/") &&
+    !id.includes("\\")
+  );
 }
 
 /**
@@ -53,9 +70,12 @@ const SNAPSHOT_LIMIT = 10;
  */
 const seenKinds = new Set<string>();
 
+let loadSessionsInFlight: Promise<void> | null = null;
+
 /** 测试与整仓重置用：清空「本会话已确认类别」。 */
 export function __resetAiSession(): void {
   seenKinds.clear();
+  loadSessionsInFlight = null;
 }
 
 export function parseSnapshotTime(name: string): Date | null {
@@ -102,11 +122,10 @@ interface AgentReply {
 }
 
 interface AiEntryState {
-  // 既有：对话与撤销状态
+  // 既有：对话与撤销状态（input/submitting/undo 为全局瞬时态；messages 已下沉到会话）
   overlayOpen: boolean;
   input: string;
   submitting: boolean;
-  messages: AiEntryMessage[];
   pendingConfirm: AiPendingConfirm | null;
   undoVisible: boolean;
   undoTarget: string | null;
@@ -145,6 +164,39 @@ interface AiEntryState {
   toggleAgentSidebar: () => void;
   openAgentSidebar: () => void;
   closeAgentSidebar: () => void;
+
+  // 多会话（design §D7）
+  createSession: () => void;
+  switchSession: (id: string) => void;
+  renameSession: (id: string, title: string) => void;
+  deleteSession: (id: string) => void;
+  loadSessions: () => Promise<void>;
+  continueInSidebar: () => void;
+}
+
+/** 活动会话的消息（组件与测试的唯一读取口径）。 */
+export function selectActiveSessionMessages(s: AiEntryState): AiEntryMessage[] {
+  return s.sessions[s.activeSessionId]?.messages ?? [];
+}
+
+/** 活动会话（不存在时回落空会话，供标题等只读展示）。 */
+export function selectActiveSession(s: AiEntryState): AgentSession | null {
+  return s.sessions[s.activeSessionId] ?? null;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function makeSession(id: string, title = "新对话"): AgentSession {
+  const at = nowIso();
+  return { id, title, createdAt: at, updatedAt: at, messages: [] };
+}
+
+let _sessionCounter = 0;
+function nextSessionId(): string {
+  _sessionCounter += 1;
+  return `s-${Date.now().toString(36)}-${_sessionCounter}`;
 }
 
 let _idCounter = 0;
@@ -179,31 +231,52 @@ function shouldConfirm(kind: string): boolean {
 }
 
 export const useAiEntryStore = create<AiEntryState>()((set, get) => {
+  /**
+   * 把消息追加进指定会话（缺省为活动会话）；同时 best-effort 落盘
+   * （非 Tauri 环境跳过）。异步回合须显式带上发起时的 sessionId，
+   * 防止用户切到别的会话后回复串进当前会话。
+   */
+  function appendMessage(
+    message: AiEntryMessage,
+    sessionId: string = get().activeSessionId,
+  ): void {
+    const { sessions } = get();
+    const session = sessions[sessionId];
+    if (!session) return;
+    const next: AgentSession = {
+      ...session,
+      updatedAt: nowIso(),
+      messages: [...session.messages, message],
+    };
+    set({ sessions: { ...sessions, [sessionId]: next } });
+    persistSession(next);
+  }
+
+  function persistSession(session: AgentSession): void {
+    if (!isTauriEnv()) return;
+    void invoke("sessions_save", { session }).catch(() => {
+      // 落盘失败不打断对话，也不刷控制台。
+    });
+  }
+
   function submitCore(text: string): void {
     const trimmed = text.trim();
     if (!trimmed || get().submitting) return;
-    set({
-      messages: [
-        ...get().messages,
-        { id: nextId(), role: "user", content: trimmed },
-      ],
-      input: "",
-      submitting: true,
-    });
+    const sessionId = get().activeSessionId;
+    set({ input: "", submitting: true });
+    appendMessage({ id: nextId(), role: "user", content: trimmed }, sessionId);
 
     if (!isTauriEnv()) {
-      set({
-        submitting: false,
-        messages: [
-          ...get().messages,
-          {
-            id: nextId(),
-            role: "assistant",
-            content: "AI 功能需要在桌面版中使用。",
-            isError: true,
-          },
-        ],
-      });
+      set({ submitting: false });
+      appendMessage(
+        {
+          id: nextId(),
+          role: "assistant",
+          content: "AI 功能需要在桌面版中使用。",
+          isError: true,
+        },
+        sessionId,
+      );
       return;
     }
 
@@ -242,31 +315,27 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           );
         }
 
-        set({
-          submitting: false,
-          messages: [
-            ...get().messages,
-            {
-              id: nextId(),
-              role: "assistant",
-              content: reply.text || "已完成。",
-              changed,
-            },
-          ],
-        });
+        set({ submitting: false });
+        appendMessage(
+          {
+            id: nextId(),
+            role: "assistant",
+            content: reply.text || "已完成。",
+            changed,
+          },
+          sessionId,
+        );
       } catch (err) {
-        set({
-          submitting: false,
-          messages: [
-            ...get().messages,
-            {
-              id: nextId(),
-              role: "assistant",
-              content: humanizeAgentError(err),
-              isError: true,
-            },
-          ],
-        });
+        set({ submitting: false });
+        appendMessage(
+          {
+            id: nextId(),
+            role: "assistant",
+            content: humanizeAgentError(err),
+            isError: true,
+          },
+          sessionId,
+        );
       }
     })();
   }
@@ -275,7 +344,6 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     overlayOpen: false,
     input: "",
     submitting: false,
-    messages: [],
     pendingConfirm: null,
     undoVisible: false,
     undoTarget: null,
@@ -286,14 +354,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     snapshotsLoading: false,
     agentSidebarOpen: false,
     activeSessionId: "default",
-    sessions: {
-      default: {
-        id: "default",
-        title: "新对话",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-    },
+    sessions: { default: makeSession("default") },
 
     openOverlay: () => set({ overlayOpen: true }),
     closeOverlay: () =>
@@ -342,16 +403,11 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       const nextSpec = applySpec(preSpec, patch);
       seenKinds.add(kind);
       if (viewSpecEquals(preSpec, nextSpec)) {
-        set({
-          messages: [
-            ...get().messages,
-            {
-              id: nextId(),
-              role: "assistant",
-              content: summary || "没有需要调整的地方。",
-              changed: false,
-            },
-          ],
+        appendMessage({
+          id: nextId(),
+          role: "assistant",
+          content: summary || "没有需要调整的地方。",
+          changed: false,
         });
         return;
       }
@@ -361,15 +417,12 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         undoTarget: null,
         undoPreConfig: null,
         undoVisible: true,
-        messages: [
-          ...get().messages,
-          {
-            id: nextId(),
-            role: "assistant",
-            content: summary || "已调整视图。",
-            changed: true,
-          },
-        ],
+      });
+      appendMessage({
+        id: nextId(),
+        role: "assistant",
+        content: summary || "已调整视图。",
+        changed: true,
       });
       clearUndoTimer();
       undoTimer = setTimeout(
@@ -425,28 +478,18 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           useStore.getState().setViewSpec(undoPreSpec);
           void saveAppConfig();
         }
-        set({
-          messages: [
-            ...get().messages,
-            {
-              id: nextId(),
-              role: "assistant",
-              content:
-                undoTarget || undoPreSpec ? "已恢复到改动前。" : "已恢复默认。",
-            },
-          ],
+        appendMessage({
+          id: nextId(),
+          role: "assistant",
+          content:
+            undoTarget || undoPreSpec ? "已恢复到改动前。" : "已恢复默认。",
         });
       } catch (err) {
-        set({
-          messages: [
-            ...get().messages,
-            {
-              id: nextId(),
-              role: "assistant",
-              content: humanizeAgentError(err),
-              isError: true,
-            },
-          ],
+        appendMessage({
+          id: nextId(),
+          role: "assistant",
+          content: humanizeAgentError(err),
+          isError: true,
         });
       }
     },
@@ -476,27 +519,17 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         await invoke("restore_config_snapshot", { name });
         reloadAppConfig(true);
         await get().loadSnapshots();
-        set({
-          messages: [
-            ...get().messages,
-            {
-              id: nextId(),
-              role: "assistant",
-              content: "已恢复到选中的历史状态。",
-            },
-          ],
+        appendMessage({
+          id: nextId(),
+          role: "assistant",
+          content: "已恢复到选中的历史状态。",
         });
       } catch (err) {
-        set({
-          messages: [
-            ...get().messages,
-            {
-              id: nextId(),
-              role: "assistant",
-              content: humanizeAgentError(err),
-              isError: true,
-            },
-          ],
+        appendMessage({
+          id: nextId(),
+          role: "assistant",
+          content: humanizeAgentError(err),
+          isError: true,
         });
       }
     },
@@ -520,5 +553,125 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       set((s) => ({ agentSidebarOpen: !s.agentSidebarOpen })),
     openAgentSidebar: () => set({ agentSidebarOpen: true }),
     closeAgentSidebar: () => set({ agentSidebarOpen: false }),
+
+    createSession: () => {
+      const id = nextSessionId();
+      const session = makeSession(id);
+      pendingViewPatch = null;
+      set((s) => ({
+        sessions: { ...s.sessions, [id]: session },
+        activeSessionId: id,
+        pendingConfirm: null,
+      }));
+      persistSession(session);
+    },
+
+    switchSession: (id) => {
+      if (!get().sessions[id]) return;
+      pendingViewPatch = null;
+      set({ activeSessionId: id, pendingConfirm: null });
+    },
+
+    renameSession: (id, title) => {
+      const trimmed = title.trim();
+      const session = get().sessions[id];
+      if (!session || !trimmed || session.title === trimmed) return;
+      const next: AgentSession = { ...session, title: trimmed, updatedAt: nowIso() };
+      set((s) => ({ sessions: { ...s.sessions, [id]: next } }));
+      persistSession(next);
+    },
+
+    deleteSession: (id) => {
+      const { sessions, activeSessionId } = get();
+      if (!sessions[id]) return;
+      const remaining = { ...sessions };
+      delete remaining[id];
+      if (isTauriEnv()) {
+        invoke("sessions_delete", { id }).catch(() => {
+          // 删除失败不打断界面；下次启动仍会读到该会话。
+        });
+      }
+      if (Object.keys(remaining).length === 0) {
+        const fresh = makeSession(nextSessionId());
+        pendingViewPatch = null;
+        set({
+          sessions: { [fresh.id]: fresh },
+          activeSessionId: fresh.id,
+          pendingConfirm: null,
+        });
+        persistSession(fresh);
+        return;
+      }
+      if (activeSessionId === id) {
+        const latest = Object.values(remaining).sort((a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt),
+        )[0];
+        pendingViewPatch = null;
+        set({
+          sessions: remaining,
+          activeSessionId: latest.id,
+          pendingConfirm: null,
+        });
+        return;
+      }
+      set({ sessions: remaining });
+    },
+
+    loadSessions: () => {
+      if (!isTauriEnv()) return Promise.resolve();
+      if (loadSessionsInFlight) return loadSessionsInFlight;
+      const run = (async () => {
+        try {
+          const list = await invoke<AgentSession[]>("sessions_list");
+          const valid = Array.isArray(list)
+            ? list.filter(
+                (s) =>
+                  s &&
+                  isSafeSessionId(s.id) &&
+                  Array.isArray(s.messages),
+              )
+            : [];
+          if (valid.length === 0) {
+            const fresh = makeSession("default");
+            set({
+              sessions: { default: fresh },
+              activeSessionId: "default",
+            });
+            return;
+          }
+          const sessions: Record<string, AgentSession> = {};
+          for (const s of valid) {
+            const at = nowIso();
+            sessions[s.id] = {
+              id: s.id,
+              title: typeof s.title === "string" && s.title ? s.title : "新对话",
+              createdAt:
+                typeof s.createdAt === "string" && s.createdAt
+                  ? s.createdAt
+                  : at,
+              updatedAt:
+                typeof s.updatedAt === "string" && s.updatedAt
+                  ? s.updatedAt
+                  : at,
+              messages: s.messages,
+            };
+          }
+          const active = Object.values(sessions).sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt),
+          )[0].id;
+          set({ sessions, activeSessionId: active });
+        } catch {
+          // 读取失败保持内存默认会话，不崩。
+        }
+      })().finally(() => {
+        loadSessionsInFlight = null;
+      });
+      loadSessionsInFlight = run;
+      return run;
+    },
+
+    continueInSidebar: () => {
+      set({ overlayOpen: false, input: "", agentSidebarOpen: true });
+    },
   };
 });
