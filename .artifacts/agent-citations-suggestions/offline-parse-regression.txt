@@ -1,0 +1,7 @@
+PASS  a: [[ev:ev-1]] with evidenceIds [ev-1] -> 1 citation, no warnings
+PASS  b: [[ev:ev-9]] with evidenceIds [ev-1] -> 0 citations, stripped, warning
+PASS  c: no citation tokens -> 0 citations, no-citation warning
+PASS  d: [[note]] stays untouched in text
+PASS  e: duplicate [[ev:ev-1]] -> citations length 1 (dedup)
+PASS  f: [[ev:ev-1]] inside a longer sentence still parsed
+passed=6/6
