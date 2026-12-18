@@ -152,6 +152,35 @@ export default function TabBar({
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
+  const [reloadConfirm, setReloadConfirm] = useState<{
+    tabId: string;
+    path: string;
+  } | null>(null);
+  const reloadTabFromDisk = useCallback((tabId: string, path: string) => {
+    return invoke<{ path: string; content: string }>("open_file_direct", {
+      path,
+    })
+      .then((result) => {
+        // 重新加载以磁盘内容为准；先 flush 保证基准是 live 全文，
+        // force 让内容一致时也推修订号（编辑器同步 effect 重灌视图，#2829）。
+        flushTabContent(tabId);
+        useStore
+          .getState()
+          .refreshTabContent(tabId, result.content, "external", {
+            force: true,
+          });
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!reloadConfirm) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setReloadConfirm(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [reloadConfirm]);
   const cancelRenameRef = useRef(false);
   const commitRename = useCallback(
     (id: string, fallback: string) => {
@@ -620,18 +649,12 @@ export default function TabBar({
           return true;
         }
         case "reload": {
-          if (!path || tab?.dirty) return false;
-          void invoke<{ path: string; content: string }>("open_file_direct", {
-            path,
-          })
-            .then((result) => {
-              // 刷新以磁盘内容为准；先 flush 保证基准是 live 全文。
-              flushTabContent(menu.tabId);
-              useStore
-                .getState()
-                .refreshTabContent(menu.tabId, result.content, "external");
-            })
-            .catch(() => undefined);
+          if (!path) return false;
+          if (tab?.dirty) {
+            setReloadConfirm({ tabId: menu.tabId, path });
+            return true;
+          }
+          void reloadTabFromDisk(menu.tabId, path);
           return true;
         }
         case "closeTab":
@@ -646,7 +669,7 @@ export default function TabBar({
           return false;
       }
     },
-    [menu, onCloseTab, paneId, tabs],
+    [menu, onCloseTab, paneId, tabs, reloadTabFromDisk],
   );
 
   const kbd = (action: string) => (
@@ -1175,6 +1198,62 @@ export default function TabBar({
           {notice}
         </div>
       )}
+
+      {reloadConfirm &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[2147483000] flex items-center justify-center bg-black/40"
+            onClick={() => setReloadConfirm(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="重新加载确认"
+              data-testid="tab-reload-confirm"
+              className="w-80 rounded-lg border p-4 text-sm shadow-xl"
+              style={{
+                background: "var(--app-surface)",
+                borderColor: "var(--app-border)",
+                color: "var(--app-text)",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-3 font-medium">此页签有未保存改动</div>
+              <div className="mb-4" style={{ color: "var(--app-text-2)" }}>
+                重新加载将以磁盘内容覆盖当前内容，未保存的改动会丢失。
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  data-testid="tab-reload-cancel"
+                  className="rounded border px-3 py-1.5"
+                  style={{ borderColor: "var(--app-border)" }}
+                  onClick={() => setReloadConfirm(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  data-testid="tab-reload-ok"
+                  className="rounded border px-3 py-1.5"
+                  style={{
+                    background: "var(--app-accent-soft)",
+                    borderColor: "var(--app-accent)",
+                    color: "var(--app-accent)",
+                  }}
+                  onClick={() => {
+                    const { tabId, path } = reloadConfirm;
+                    setReloadConfirm(null);
+                    void reloadTabFromDisk(tabId, path);
+                  }}
+                >
+                  重新加载
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

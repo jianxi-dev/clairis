@@ -559,7 +559,7 @@ var DEFAULT_MENU_ITEMS = [
   { id: "tab-copy-file", group: "tab-context", order: 7, label: "复制文件", icon: "copyFile", action: "copyFile", enabled: true },
   { id: "tab-reveal", group: "tab-context", order: 8, label: "打开文件位置", icon: "locate", action: "reveal", enabled: true },
   { id: "tab-move", group: "tab-context", order: 9, label: "移动到…", icon: "moveTo", action: "moveTo", enabled: true },
-  { id: "tab-reload", group: "tab-context", order: 10, label: "刷新", icon: "refresh", action: "reload", enabled: true },
+  { id: "tab-reload", group: "tab-context", order: 10, label: "重新加载", icon: "refresh", action: "reload", enabled: true },
   { id: "tab-close", group: "tab-context", order: 11, label: "关闭", icon: "close", action: "closeTab", enabled: true },
   { id: "tab-close-others", group: "tab-context", order: 12, label: "关闭其他", icon: "closeOthers", action: "closeOthers", enabled: true },
   { id: "tab-move-left", group: "tab-move-submenu", order: 1, label: "左分栏", icon: "splitLeft", action: "moveTabLeft", enabled: true },
@@ -1806,6 +1806,31 @@ function mockInvoke(cmd, args) {
       return Promise.reject(
         new Error("mock open_file_direct 失败: " + args.path),
       );
+    }
+    // 「重新加载」用例按路径注入磁盘内容（__biaoyue_disk_contents__）；
+    // 测试可在打开页签后改写该映射，模拟「磁盘内容已被外部修改」。
+    var diskMap = window.__biaoyue_disk_contents__;
+    if (
+      diskMap &&
+      Object.prototype.hasOwnProperty.call(diskMap, args.path) &&
+      typeof diskMap[args.path] === "string"
+    ) {
+      var diskContent = diskMap[args.path];
+      return {
+        content: diskContent,
+        path: args.path,
+        file_size: diskContent.length,
+      };
+    }
+    // 「重新加载」用例按路径注入磁盘内容（__biaoyue_disk_contents__）。
+    var diskMap = window.__biaoyue_disk_contents__;
+    if (diskMap && Object.prototype.hasOwnProperty.call(diskMap, args.path)) {
+      var diskContent = diskMap[args.path];
+      return {
+        content: diskContent,
+        path: args.path,
+        file_size: diskContent.length,
+      };
     }
     // 「从文件复制」用例按路径注入源文（__biaoyue_copy_source__）；
     // 未注入时回落按路径名生成占位内容。
