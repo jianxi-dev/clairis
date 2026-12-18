@@ -154,21 +154,36 @@ function isImageOnlyParagraph(
   state: EditorState,
 ): boolean {
   const cursor = node.cursor();
-  if (!cursor.firstChild()) return false;
-  let imageFrom = -1;
-  let imageTo = -1;
-  do {
-    const child = cursor.node;
-    if (child.name !== "Image") continue;
-    if (imageFrom !== -1) return false;
-    imageFrom = child.from;
-    imageTo = child.to;
-  } while (cursor.nextSibling());
-  if (imageFrom === -1) return false;
-  const before = state.doc.sliceString(node.from, imageFrom).trim();
-  const after = state.doc.sliceString(imageTo, node.to).trim();
-  return before === "" && IMAGE_TRAILING_RE.test(after);
+  if (cursor.firstChild()) {
+    let imageFrom = -1;
+    let imageTo = -1;
+    do {
+      const child = cursor.node;
+      if (child.name !== "Image") continue;
+      if (imageFrom !== -1) return false;
+      imageFrom = child.from;
+      imageTo = child.to;
+    } while (cursor.nextSibling());
+    if (imageFrom !== -1) {
+      const before = state.doc.sliceString(node.from, imageFrom).trim();
+      const after = state.doc.sliceString(imageTo, node.to).trim();
+      if (before === "" && IMAGE_TRAILING_RE.test(after)) return true;
+    }
+  }
+  // 文本兜底：路径含空格时 CommonMark 解析不出 Image 节点（destination 中的
+  // 空格非法），整段退化为纯文本段落——但真实文档（如中汽导出的视频嵌入）
+  // 就是这种形态。按原文的宽松图片形态判定：`![alt](路径 含空格){属性}`。
+  const raw = state.doc.sliceString(node.from, node.to);
+  return LOOSE_IMAGE_LINE_RE.test(raw.trim());
 }
+
+/**
+ * 宽松图片独占行：`![任意alt](任意目标){可选属性}`——目标允许空格（真实
+ * 导出文档的资产路径含空格，CommonMark 拒绝解析成 Image 节点）。
+ * 目标必须以 `)` 收尾且其后只允许属性块 / 旧宽度注释。
+ */
+const LOOSE_IMAGE_LINE_RE =
+  /^!\[[^\]]*\]\([^)]+\)(?:\{[^}]*\})?(?:<!--[\s\S]*?-->)?$/;
 
 // --- getBlocks ---------------------------------------------------------------
 
@@ -286,11 +301,12 @@ function listTaskState(
  *
  * 嵌套一层为止；更深的容器由各自的子块在下一轮编辑时自然出现。
  */
-export function getNestedBlocks(
-  state: EditorState,
-  container: Block,
-): Block[] {
-  if (container.type !== "blockquote" && container.type !== "list" && container.type !== "task") {
+export function getNestedBlocks(state: EditorState, container: Block): Block[] {
+  if (
+    container.type !== "blockquote" &&
+    container.type !== "list" &&
+    container.type !== "task"
+  ) {
     return [];
   }
   const node = container.node as BlockChildNode | null;
@@ -314,6 +330,17 @@ export function getNestedBlocks(
         if (sub.name === "ListMark") continue;
         const block = classifyBlockNode(sub, state);
         if (block === null) continue;
+        // 嵌套列表与顶层同口径做任务化（#2831 对账 #6：中汽文档的二级任务
+        // 列表此前被当成普通 list，手柄显示无序列表图标）。
+        if (block.type === "list") {
+          const { finalType, checked } = listTaskState(
+            block.node as BlockChildNode,
+            state,
+          );
+          blocks.push({ ...block, type: finalType, checked });
+          seenBlock = true;
+          continue;
+        }
         if (!seenBlock && block.type === "paragraph") {
           seenBlock = true;
           continue;
