@@ -546,18 +546,6 @@ test("A-1.6 持久两态切换往返（点击 / ⌘\\；恢复宽度 = 记忆值
 
 // ── R-3 分隔线拖拽收起（1.3，#2825）──────────────────────────────
 
-/** 切到显示态（pinned）并等面板挂载。 */
-async function pinRail(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    (
-      window as unknown as {
-        __biaoyue_store__: { getState: () => { setRailState: (s: string) => void } };
-      }
-    ).__biaoyue_store__.getState().setRailState("pinned");
-  });
-  await expect(page.getByTestId("rail-panel")).toBeVisible();
-}
-
 /** 读 store 的 railState。 */
 async function railStateOf(page: Page): Promise<string> {
   return page.evaluate(
