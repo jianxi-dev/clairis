@@ -444,7 +444,11 @@ function App() {
 
   const handleSaveFile = useCallback(async () => {
     if (!isTauri || !activeTab) return;
-    if (isReadonlyPreviewKind(activeTab.fileKind) || isBrowserKind(activeTab.fileKind)) return;
+    if (
+      isReadonlyPreviewKind(activeTab.fileKind) ||
+      isBrowserKind(activeTab.fileKind)
+    )
+      return;
     const tabId = activeTab.id;
     // 保存一律先 flush：节流窗口内 store 快照滞后于 live 视图，直接读会存到旧文。
     flushTabContent(tabId);
@@ -629,7 +633,11 @@ function App() {
 
   useEffect(() => {
     if (!activeTab?.dirty || !activeTab?.path) return;
-    if (isReadonlyPreviewKind(activeTab.fileKind) || isBrowserKind(activeTab.fileKind)) return;
+    if (
+      isReadonlyPreviewKind(activeTab.fileKind) ||
+      isBrowserKind(activeTab.fileKind)
+    )
+      return;
     const tabId = activeTab.id;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
 
@@ -1140,7 +1148,9 @@ function App() {
 
         case "toggle-property-bar":
           e.preventDefault();
-          useDocPropertyPanelStore.getState().toggleHidden(store.activeTabId ?? "");
+          useDocPropertyPanelStore
+            .getState()
+            .toggleHidden(store.activeTabId ?? "");
           return;
 
         case "toggle-reading-mode":
@@ -1422,15 +1432,36 @@ function App() {
 
   // Persist pane layout whenever the tree or focus changes (debounced).
   // paneRoot/focusedPaneId 不进 JSX：改 imperative 订阅，避免拖动/聚焦时重渲染整棵 App（#2069）。
+  // #2814：拖动期 paneRoot 每帧变，照常落盘会让 watcher 把自写当外部修改，
+  // 每 500ms 触发一次 config-changed 全量热应用（层栈重铺 + 编辑器 reconfigure）
+  // = 百叶窗。拖动期挂起，松手事件到达后补写一次最终布局。
+  const paneSavePendingRef = useRef(false);
   useEffect(() => {
     return useStore.subscribe((state, prev) => {
       if (
         state.paneRoot !== prev.paneRoot ||
         state.focusedPaneId !== prev.focusedPaneId
       ) {
+        if (document.documentElement.dataset.paneResizing) {
+          paneSavePendingRef.current = true;
+          return;
+        }
         scheduleSave();
       }
     });
+  }, [scheduleSave]);
+
+  useEffect(() => {
+    const onPaneResizing = (e: Event): void => {
+      const active = (e as CustomEvent<{ active?: boolean }>).detail?.active;
+      if (!active && paneSavePendingRef.current) {
+        paneSavePendingRef.current = false;
+        scheduleSave();
+      }
+    };
+    window.addEventListener("biaoyue:pane-resizing", onPaneResizing);
+    return () =>
+      window.removeEventListener("biaoyue:pane-resizing", onPaneResizing);
   }, [scheduleSave]);
 
   // Persist scroll positions after each update (A-9; switch/close flushes via saveAppConfig)

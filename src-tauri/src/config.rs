@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use tracing::{info, warn};
@@ -611,15 +612,15 @@ pub struct ClearDataResult {
 pub fn clear_data_at(base: &Path, scope: &str) -> Result<ClearDataResult, AppError> {
     let scope = ClearDataScope::parse(scope)?;
     let (removed, scope_name) = match scope {
-        ClearDataScope::DerivedIndex => {
-            (remove_path_if_exists(&derived_index_dir(base))?, "derivedIndex")
-        }
-        ClearDataScope::UserState => {
-            (remove_path_if_exists(&user_state_dir(base))?, "userState")
-        }
-        ClearDataScope::SourceConfig => {
-            (remove_path_if_exists(&source_config_path(base))?, "sourceConfig")
-        }
+        ClearDataScope::DerivedIndex => (
+            remove_path_if_exists(&derived_index_dir(base))?,
+            "derivedIndex",
+        ),
+        ClearDataScope::UserState => (remove_path_if_exists(&user_state_dir(base))?, "userState"),
+        ClearDataScope::SourceConfig => (
+            remove_path_if_exists(&source_config_path(base))?,
+            "sourceConfig",
+        ),
     };
     Ok(ClearDataResult {
         scope: scope_name.into(),
@@ -632,18 +633,14 @@ fn remove_path_if_exists(path: &Path) -> Result<u32, AppError> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.is_dir() {
-                std::fs::remove_dir_all(path).map_err(|e| {
-                    AppError::Io {
-                        context: format!("clear {}", path.display()),
-                        source: e,
-                    }
+                std::fs::remove_dir_all(path).map_err(|e| AppError::Io {
+                    context: format!("clear {}", path.display()),
+                    source: e,
                 })?;
             } else {
-                std::fs::remove_file(path).map_err(|e| {
-                    AppError::Io {
-                        context: format!("clear {}", path.display()),
-                        source: e,
-                    }
+                std::fs::remove_file(path).map_err(|e| AppError::Io {
+                    context: format!("clear {}", path.display()),
+                    source: e,
                 })?;
             }
             Ok(1)
@@ -1022,9 +1019,7 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
         if suspend as u64 >= destroy as u64 * 60 {
             return Err(AppError::Validation {
                 context: "browserSleep".into(),
-                message: format!(
-                    "休眠暂停阈值（{suspend} 分）须早于销毁阈值（{destroy} 时）"
-                ),
+                message: format!("休眠暂停阈值（{suspend} 分）须早于销毁阈值（{destroy} 时）"),
             });
         }
     }
@@ -1049,9 +1044,7 @@ pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
             if policy != "current-tab" && policy != "new-tab" {
                 return Err(AppError::Validation {
                     context: "browserLinkRouting.policy".into(),
-                    message: format!(
-                        "链接路由策略仅接受 current-tab / new-tab，得到 {policy}"
-                    ),
+                    message: format!("链接路由策略仅接受 current-tab / new-tab，得到 {policy}"),
                 });
             }
         }
@@ -1694,6 +1687,8 @@ pub fn restore_snapshot(base: &Path, name: &str) -> Result<AppConfig, AppError> 
     snapshot_user(base)?;
     atomic_write(&user_path(base), &data)?;
     prune_snapshots(base)?;
+    // 自写豁免（#2814）：恢复快照同样写 user 层，不作为「外部修改」广播。
+    note_self_save(base);
     load_config_at(base)
 }
 
@@ -1722,6 +1717,8 @@ pub fn save_config_at(base: &Path, config: &AppConfig) -> Result<(), AppError> {
     atomic_write(&user_path(base), &user)?;
     atomic_write(&state_path(base), &state)?;
     prune_snapshots(base)?;
+    // 自写豁免（#2814）：本次写入不作为「外部修改」广播。
+    note_self_save(base);
     Ok(())
 }
 
@@ -2193,22 +2190,60 @@ pub fn restore_surface_snapshot(base: &Path, id: &str, name: Option<&str>) -> Re
     atomic_write(&path, &data)
 }
 
+/// 记录最近一次应用自身对 `user/settings.json` 的写入指纹（mtime, len）。
+///
+/// #2814：拖分栏会高频持久化布局，watcher 把自身写入误判为「外部修改」，
+/// 每 500ms 广播一次 config-changed → 前端全量热应用（setConfig 换新对象
+/// 触发 CM6 reconfigure + 原生层栈重铺）= 拖动期周期性百叶窗闪烁。
+/// 自写指纹在 watcher 侧豁免，从根上切断「写盘 → watcher → 热应用」回声。
+static LAST_SELF_SAVE: OnceLock<Mutex<Option<(SystemTime, u64)>>> = OnceLock::new();
+
+fn config_file_fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+fn note_self_save(base: &Path) {
+    if let Some(fp) = config_file_fingerprint(&user_path(base)) {
+        let cell = LAST_SELF_SAVE.get_or_init(|| Mutex::new(None));
+        *cell.lock().expect("self-save mutex") = Some(fp);
+    }
+}
+
+fn take_self_save_fingerprint() -> Option<(SystemTime, u64)> {
+    LAST_SELF_SAVE
+        .get()
+        .and_then(|cell| cell.lock().expect("self-save mutex").take())
+}
+
+/// 自写指纹与当前文件指纹一致 → 本次变化是应用自己的写入回声，抑制热应用。
+fn self_save_matches(
+    self_save: Option<(SystemTime, u64)>,
+    current: Option<(SystemTime, u64)>,
+) -> bool {
+    match (self_save, current) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// 轮询 `user/settings.json` 的 (mtime, len)，变化时发 `config-changed`。
 /// 按路径取状态，文件被 rename 替换也能发现；首轮只记录基线。
+/// 应用自身的写入（save_config / 恢复快照）在 watcher 侧豁免：内容没变
+/// 就不需要热应用，命中即吞掉，不做全量重放。
 pub fn spawn_config_watcher(app: AppHandle) {
     let path = user_path(&config_base(&app));
     tauri::async_runtime::spawn(async move {
         use tauri::Emitter;
-        let fingerprint = |path: &Path| -> Option<(SystemTime, u64)> {
-            let meta = std::fs::metadata(path).ok()?;
-            Some((meta.modified().ok()?, meta.len()))
-        };
-        let mut last = fingerprint(&path);
+        let mut last = config_file_fingerprint(&path);
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            let current = fingerprint(&path);
+            let current = config_file_fingerprint(&path);
             if current != last {
                 last = current;
+                if self_save_matches(take_self_save_fingerprint(), current) {
+                    continue;
+                }
                 info!(path = %path.display(), "配置文件被外部修改，通知前端热应用");
                 #[cfg(debug_assertions)]
                 eprintln!("[config] 外部修改已检测，发送 config-changed");
@@ -4458,5 +4493,31 @@ mod tests {
         assert_eq!(restored.lamp_pet_motion_enabled, None);
         assert_eq!(restored.lamp_pet_sound_enabled, None);
         assert_eq!(restored.lamp_pet_skin_id, None);
+    }
+
+    #[test]
+    fn self_save_echo_is_suppressed_and_foreign_change_is_not() {
+        let now = SystemTime::now();
+        let fp = |len: u64| Some((now, len));
+        // 自写回声：指纹一致 → 抑制。
+        assert!(self_save_matches(fp(1024), fp(1024)));
+        // 外部修改：指纹不同 → 放行。
+        assert!(!self_save_matches(fp(1024), fp(2048)));
+        // 无自写记录 / 文件暂时不可读 → 放行（保守，不吞真实外部修改）。
+        assert!(!self_save_matches(None, fp(1024)));
+        assert!(!self_save_matches(fp(1024), None));
+        assert!(!self_save_matches(None, None));
+    }
+
+    #[test]
+    fn save_config_notes_self_save_fingerprint() {
+        let base = temp_base("self_save_note");
+        let config = AppConfig::default();
+        save_config_at(base.path(), &config).expect("save config");
+        let noted = take_self_save_fingerprint().expect("fingerprint noted");
+        let current = config_file_fingerprint(&user_path(base.path())).expect("file exists");
+        assert_eq!(noted, current);
+        // take 后清空：下一次变化不会被旧指纹豁免。
+        assert!(take_self_save_fingerprint().is_none());
     }
 }

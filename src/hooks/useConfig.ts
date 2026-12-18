@@ -287,6 +287,9 @@ let configInteractionDepth = 0;
 /** 本地有未落盘改动时，重载推迟执行的定时器 */
 let deferredReloadTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** 拖动/窗口缩放期挂起的 config-changed 补载定时器（#2814）。 */
+let paneResizingReloadTimer: ReturnType<typeof setTimeout> | null = null;
+
 /**
  * 内存配置是否与「已知磁盘值」不同（即存在尚未落盘的本地改动）。
  * bug #1748：重载一旦在 debounce 窗口内落地，会把用户刚改的值覆盖回文件里的旧值，
@@ -1051,6 +1054,17 @@ export function useConfig() {
         elapsed: Date.now() - lastLocalSaveAt,
         w: useEditorStore.getState().config.readerWidth ?? null,
       });
+      // #2814：拖动/窗口缩放期到达的热应用一律推迟。applyRustConfig 无条件
+      // setConfig + 层栈重铺 + CM6 reconfigure，拖动中执行就是百叶窗；结束
+      // 400ms 后补一次读盘（届时文件已是最终值）。
+      if (document.documentElement.dataset.paneResizing) {
+        if (paneResizingReloadTimer) return;
+        paneResizingReloadTimer = setTimeout(() => {
+          paneResizingReloadTimer = null;
+          reloadAppConfig();
+        }, 400);
+        return;
+      }
       reloadAppConfig();
     })
       .then((fn) => {
