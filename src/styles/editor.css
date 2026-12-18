@@ -161,9 +161,15 @@ body {
   overflow-x: hidden;
 }
 
-/* 编辑态拖动分栏（#2814）：宽度连续变化会让装饰类名/几何反复变化，
- * 行级与表格覆盖层的过渡动画被连续触发，形成百叶窗式闪烁。拖动期对编辑态
- * 装饰过渡做定向关闭；松手恢复，静态交互过渡不受影响。 */
+/* 编辑态拖动分栏（#2814）：WKWebView 在宽度连续变化时逐 tile 重绘正文与
+ * 装饰层，形成百叶窗式闪烁。v2 主修在 paneResizeDegradation.ts——拖动期把
+ * .cm-content 冻结在激活瞬间宽度（正文零 reflow、零重绘），这里只做两件
+ * 配套：① 冻结期纸面锚定左缘，否则 margin-inline:auto 会让纸面随格宽平移；
+ * ② 保留过渡关闭，兜住窗格边缘/分隔条自身的过渡。松手恢复，静态交互过渡不受影响。 */
+html[data-pane-resizing] .cm-content {
+  margin-inline: 0;
+}
+
 html[data-pane-resizing] .cm-content,
 html[data-pane-resizing] .cm-content * {
   transition: none !important;
