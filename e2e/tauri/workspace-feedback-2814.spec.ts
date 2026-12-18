@@ -1,5 +1,6 @@
-// #2814 编辑态拖动分栏：装饰块百叶窗式闪烁。拖动期关闭编辑态装饰过渡，
-// 避免连续重排时 opacity/geometry 过渡反复触发；松手恢复静态过渡。
+// #2814 编辑态拖动分栏：装饰块百叶窗式闪烁（WKWebView 逐 tile 重绘）。
+// v2：拖动期把 .cm-content 冻结在激活瞬间宽度（正文零 reflow、零重绘），
+// 纸面锚定左缘；过渡关闭保留为兜底。松手恢复宽度，内容一次性重排。
 import { test, expect, type Page } from "@playwright/test";
 import { makePngDataUrl } from "../helpers/png";
 
@@ -61,11 +62,32 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
       };
     });
 
+  const readFreeze = () =>
+    page.evaluate(() => {
+      const pane = (
+        Array.from(document.querySelectorAll("[data-pane-id]")) as HTMLElement[]
+      ).find((p) => p.querySelector(".cm-image-widget"));
+      const content = pane?.querySelector<HTMLElement>(".cm-content");
+      if (!pane || !content) return null;
+      return {
+        frozen: content.dataset.paneFrozen ?? null,
+        inlineWidth: content.style.width,
+        inlineBoxSizing: content.style.boxSizing,
+        paneWidth: Math.round(pane.getBoundingClientRect().width),
+        contentWidth: Math.round(content.getBoundingClientRect().width),
+        marginInline: getComputedStyle(content).marginInline,
+      };
+    });
+
   const before = await readTransition();
   expect(before).not.toBeNull();
   expect(before!.resizing).toBeNull();
   // 非拖动态应保留静态过渡（不为 none），证明我们只做拖动期定向关闭。
   expect(before!.transition).not.toBe("none");
+  const beforeFreeze = await readFreeze();
+  expect(beforeFreeze).not.toBeNull();
+  expect(beforeFreeze!.frozen).toBeNull();
+  expect(beforeFreeze!.inlineWidth).toBe("");
 
   const divider = page.locator('[data-testid="pane-divider"]').first();
   const box = (await divider.boundingBox())!;
@@ -79,6 +101,23 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
   expect(during!.resizing).toBe("true");
   expect(during!.transition).toBe("none");
   expect(during!.animation).toBe("none");
+  const duringFreeze = await readFreeze();
+  expect(duringFreeze).not.toBeNull();
+  // v2：拖动期纸面冻结——内联锁宽生效，纸面宽不随格宽变化，锚定左缘。
+  expect(duringFreeze!.frozen).toBe("1");
+  expect(duringFreeze!.inlineWidth).not.toBe("");
+  expect(duringFreeze!.inlineBoxSizing).toBe("border-box");
+  expect(duringFreeze!.marginInline).toBe("0px");
+  const frozenWidth = duringFreeze!.contentWidth;
+
+  // 继续拖窄：格宽减小，冻结的纸面宽度必须纹丝不动（零重排的直接证据）。
+  await page.mouse.move(box.x + box.width / 2 - 120, box.y + box.height / 2);
+  await page.waitForTimeout(80);
+  const deeper = await readFreeze();
+  expect(deeper).not.toBeNull();
+  expect(deeper!.frozen).toBe("1");
+  expect(deeper!.paneWidth).toBeLessThan(duringFreeze!.paneWidth);
+  expect(deeper!.contentWidth).toBe(frozenWidth);
 
   await page.mouse.up();
   await page.waitForTimeout(120);
@@ -86,4 +125,9 @@ test("编辑态拖动分栏时装饰过渡关闭，松手恢复", async ({ page 
   expect(after).not.toBeNull();
   expect(after!.resizing).toBeNull();
   expect(after!.transition).not.toBe("none");
+  const afterFreeze = await readFreeze();
+  expect(afterFreeze!.frozen).toBeNull();
+  expect(afterFreeze!.inlineWidth).toBe("");
+  // 松手后纸面回到跟随格宽（宽度 != 冻结值）。
+  expect(afterFreeze!.contentWidth).not.toBe(frozenWidth);
 });
