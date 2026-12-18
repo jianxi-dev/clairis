@@ -76,6 +76,17 @@ import { executeCommand, registerCommand } from "./commands";
 
 const SHOW_DELAY_MS = 90;
 
+/** 撤销 / 重做事务（含仅恢复选区的 select.undo / select.redo）不复用选区工具条。 */
+function isHistoryUpdate(u: ViewUpdate): boolean {
+  return u.transactions.some(
+    (tr) =>
+      tr.isUserEvent("undo") ||
+      tr.isUserEvent("redo") ||
+      tr.isUserEvent("select.undo") ||
+      tr.isUserEvent("select.redo"),
+  );
+}
+
 /** 转换按钮动态图标（#3）：当前块型 → 图标名，与块手柄「转为」同源。 */
 const CONVERT_ICON_BY_TARGET: Record<BlockConvertTarget, IconName> = {
   paragraph: "text",
@@ -1988,6 +1999,10 @@ export function floatingToolbar(allowCapsule = false) {
       update(u: ViewUpdate): void {
         if (calloutBar && (!calloutBar.anchor.isConnected || u.docChanged)) {
           hideCalloutBar();
+        }
+        if (isHistoryUpdate(u)) {
+          hide();
+          return;
         }
         if (painterApplying || !u.selectionSet) return;
         const { from, to } = u.state.selection.main;
