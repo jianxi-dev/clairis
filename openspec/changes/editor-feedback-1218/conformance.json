@@ -1,0 +1,171 @@
+{
+  "change": "editor-feedback-1218",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "页签重新加载",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "菜单项文案为「重新加载」",
+          "kind": "exact",
+          "assert": "tab-context 菜单渲染「重新加载」1 项、「刷新」0 项（label 精确匹配）",
+          "source": "一手观察:对账#1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "重新加载对 MD 视图必有可见效果",
+          "kind": "state-machine",
+          "assert": "内容未变时点击后 contentRevision → 推进且视图重灌；脏页签弹确认：确认 → 以磁盘重灌，取消 → 文档零变化",
+          "source": "一手观察:对账#1"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "滚动出界底色兜底",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "滚动容器带 overscroll 约束",
+          "kind": "exact",
+          "assert": "预览与浏览器滚动容器 computed overscroll-behavior-y ∈ {contain, none}，e2e 断言 2 处",
+          "source": "决策:D2（design.md）"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "应用根层铺主题底色兜底",
+          "kind": "exact",
+          "assert": "html/body computed background-color = var(--app-bg) 解析值（暗色 #131316，非透明）",
+          "source": "决策:D2（design.md）"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "块手柄召唤与锚定对齐（E-17）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "新增菜单贴手柄右缘且位置稳定",
+          "kind": "exact",
+          "assert": "同一手柄两次唤出菜单位置差 ≤2px；菜单左缘-手柄右缘 = 固定间距",
+          "source": "一手观察:对账#3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "转换手柄与块顶部对齐",
+          "kind": "exact",
+          "assert": "标题/高亮/标注/表格手柄顶缘与块顶缘差 ≤2px（计算样式）",
+          "source": "一手观察:对账#4"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "格式刷选区收敛",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "单击刷仅作用选中段",
+          "kind": "state-machine",
+          "assert": "应用后选区外段落源码 0 处新增标记、额外选区蒙层 0 个",
+          "source": "一手观察:对账#9"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "粘滞模式可退出且应用次数有界",
+          "kind": "state-machine",
+          "assert": "Esc 后不再应用；同一选区连续事件下应用次数 ≤1（守卫生效，无卡死）",
+          "source": "一手观察:对账#9"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "任务列表缩进与光标",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "Tab 二级缩进量级与 CSS 一致",
+          "kind": "exact",
+          "assert": "二级行视觉缩进=1.5em±2px，编辑/预览一致",
+          "source": "一手观察:对账#7"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "光标在勾选框之后",
+          "kind": "exact",
+          "assert": "光标 x 坐标 > 勾选框右缘（+1px 以上）",
+          "source": "一手观察:对账#7"
+        },
+        {
+          "id": "A-5.3",
+          "claim": "行首退格先退层再合并",
+          "kind": "state-machine",
+          "assert": "二级行退格 → 深度 2 变 1；顶层行退格 → 合并上一行",
+          "source": "一手观察:对账#7"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "任务列表编辑/预览解析一致",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "无相邻父行缩进任务两态同深度",
+          "kind": "state-machine",
+          "assert": "中汽文档 L26-28 行在编辑态与预览态渲染层级一致",
+          "source": "一手观察:对账#7"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "预览嵌套任务无列表符号",
+          "kind": "exact",
+          "assert": "嵌套 `- [ ]` 项渲染后列表符号节点 0 个",
+          "source": "一手观察:对账#7（用户截图）"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "下划线恢复默认",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "恢复默认剥除带样式下划线",
+          "kind": "exact",
+          "assert": "操作后源码 `<u` 开标签残留 0 个、标签外文本 diff 0 字符",
+          "source": "一手观察:对账#8"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "撤销不弹选区工具条",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "撤销后工具条保持隐藏",
+          "kind": "state-machine",
+          "assert": "Ctrl+Z 后工具条 DOM 节点数=0（floating+横向两套）",
+          "source": "一手观察:对账#10"
+        }
+      ]
+    },
+    {
+      "id": "R-9",
+      "text": "块手柄图标随块型",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "三类块手柄图标映射正确",
+          "kind": "exact",
+          "assert": "task→任务图标、video→视频图标、blockquote→引用图标（中汽文档样本 L21/L56/L23）",
+          "source": "一手观察:对账#6"
+        }
+      ]
+    }
+  ]
+}
