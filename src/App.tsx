@@ -693,6 +693,17 @@ function App() {
     return () => window.removeEventListener("presentation-enter", onEnter);
   }, [enterPresentation]);
 
+  // 隐藏态悬停浮层（rail-hover-overlay / 1.1）：浮层内打开文件经 window 事件
+  // 进入 App 的 handleOpenPath（PaneTreeView 不持有 App 回调，同上「演示」）。
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const path = (e as CustomEvent<string>).detail;
+      if (typeof path === "string") void handleOpenPath(path);
+    };
+    window.addEventListener("rail-overlay-open-file", onOpen);
+    return () => window.removeEventListener("rail-overlay-open-file", onOpen);
+  }, [handleOpenPath]);
+
   // ── Keyboard shortcuts ───────────────────────────────────────
 
   // 缩放统一入口：Cmd/Ctrl+=/-/0 由键盘（Ctrl）或原生菜单（Cmd，macOS 菜单拦截）驱动，

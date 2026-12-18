@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "rail-hover-dwell-open",
+      "screenshot": ".artifacts/2823/01-hover-open.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T08:56:05Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "rail-hover-fly-by-closed",
+      "screenshot": ".artifacts/2823/02-fly-by-closed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T08:56:05Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "rail-hover-union-hold",
+      "screenshot": ".artifacts/2823/03-union-hold.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T08:56:05Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "rail-hover-grace-collapse",
+      "screenshot": ".artifacts/2823/04-grace-collapse.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T08:56:05Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
