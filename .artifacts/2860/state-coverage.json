@@ -1,0 +1,60 @@
+{
+  "states": [
+    {
+      "state": "progress-visible",
+      "screenshot": ".artifacts/2860/01-progress-visible.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T23:38:02Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "progress-cleared",
+      "screenshot": ".artifacts/2860/02-progress-cleared.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T23:38:02Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "cancel-pending",
+      "screenshot": ".artifacts/2860/03-cancel-pending.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T23:38:02Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "cancelled-message",
+      "screenshot": ".artifacts/2860/04-cancelled-message.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T23:38:03Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "cancel-then-resend",
+      "screenshot": ".artifacts/2860/05-cancel-then-resend.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T23:38:03Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "background-running",
+      "screenshot": ".artifacts/2860/06-background-running.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T23:38:03Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "background-cancelled",
+      "screenshot": ".artifacts/2860/07-background-cancelled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T23:38:03Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "progress-text",
+      "screenshot": ".artifacts/2860/08-progress-text.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-18T23:38:03Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

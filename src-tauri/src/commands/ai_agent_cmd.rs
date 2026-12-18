@@ -1,7 +1,11 @@
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
+use tracing::debug;
 
-use crate::ai_agent::{run_loop, AgentError, AgentReply, Message, OpenAiCompleter};
+use crate::ai_agent::{
+    generate_turn_id, request_cancel, run_loop_with_options, unregister_turn, AgentError, AgentReply,
+    LoopOptions, Message, OpenAiCompleter, ProgressEvent, ProgressSink,
+};
 use crate::config::{get_api_key, load_config};
 
 const KEYRING_SERVICE: &str = "biaoyue";
@@ -31,10 +35,12 @@ pub(crate) fn build_system_context(base: &std::path::Path) -> String {
 }
 
 /// 跑一轮 agent：读配置里的 endpoint/model 与 keyring 里的 key，然后进入工具循环。
+/// `turn_id` 缺省时后端生成；进度经 `agent_turn_progress` 事件推送。
 #[tauri::command]
 pub async fn run_agent_turn(
     app: AppHandle,
     messages: Vec<Value>,
+    turn_id: Option<String>,
 ) -> Result<AgentReply, AgentError> {
     let mut messages: Vec<Message> = messages
         .into_iter()
@@ -79,13 +85,45 @@ pub async fn run_agent_turn(
     }
     messages.insert(0, Message::system(system_context));
 
+    let handle = app.clone();
+    let progress: ProgressSink = std::sync::Arc::new(move |event: ProgressEvent| {
+        let _ = handle.emit("agent_turn_progress", event.payload());
+    });
+
     let completer = OpenAiCompleter::new(endpoint, model, api_key);
-    let result = run_loop(&completer, &base, messages).await;
+    let options = LoopOptions {
+        turn_id,
+        progress,
+        ..LoopOptions::default()
+    };
+    let result = run_loop_with_options(&completer, &base, messages, crate::ai_agent::MAX_TURNS, options).await;
     #[cfg(debug_assertions)]
     if let Err(e) = &result {
         eprintln!("[ai] 会话失败: {e:?}");
     }
     result
+}
+
+/// 取消一个进行中的回合：命中则置取消标志，回合在下一个检查点返回 `cancelled`。
+#[tauri::command]
+pub fn agent_cancel(turn_id: String) -> Result<Value, AgentError> {
+    let cancelled = request_cancel(&turn_id);
+    if cancelled {
+        debug!("[ai] 回合 {turn_id} 已请求取消");
+    }
+    Ok(serde_json::json!({ "cancelled": cancelled }))
+}
+
+/// 供测试与内部调用：显式注销回合（`run_loop_with_options` 已自动清理）。
+#[allow(dead_code)]
+pub fn agent_forget_turn(turn_id: &str) {
+    unregister_turn(turn_id);
+}
+
+/// 供测试：生成回合 id。
+#[allow(dead_code)]
+pub fn agent_new_turn_id() -> String {
+    generate_turn_id()
 }
 
 #[cfg(test)]

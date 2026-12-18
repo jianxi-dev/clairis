@@ -110,6 +110,7 @@ commands.allow = [
   "browser_history_remove",
   "browser_history_clear",
   "run_agent_turn",
+  "agent_cancel",
   "sessions_list",
   "sessions_save",
   "sessions_delete",

@@ -1,6 +1,9 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -11,6 +14,94 @@ use crate::surfaces::{find_surface, load_surface};
 
 pub const MAX_TURNS: usize = 8;
 pub const MAX_REPEATED_TOOL_ERRORS: usize = 3;
+/// 单工具执行超时（毫秒）。超时转成结构化工具错误，不中止整轮。
+pub const TOOL_TIMEOUT_MS: u64 = 15000;
+/// 单次工具结果回灌上限（字节，UTF-8）。
+pub const MAX_TOOL_RESULT_BYTES: usize = 8192;
+/// 单轮工具结果累计上限（字节，UTF-8）。
+pub const MAX_TURN_RESULT_BYTES: usize = 40960;
+/// 工具并发上限：顺序执行，不引入并行调度。
+pub const MAX_CONCURRENT_TOOL_CALLS: usize = 1;
+
+fn cancel_registry() -> &'static Mutex<HashSet<String>> {
+    static REGISTRY: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn active_turns() -> &'static Mutex<HashSet<String>> {
+    static ACTIVE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// 注册一个进行中的回合 id。返回 false 表示该 id 已被占用（同 id 并发）。
+pub fn register_turn(turn_id: &str) -> bool {
+    active_turns()
+        .lock()
+        .map(|mut set| set.insert(turn_id.to_string()))
+        .unwrap_or(false)
+}
+
+/// 仅供测试：清空注册表，避免并行测试互相污染。
+#[cfg(test)]
+pub fn clear_cancel_registry_for_test() {
+    if let Ok(mut set) = cancel_registry().lock() {
+        set.clear();
+    }
+    if let Ok(mut set) = active_turns().lock() {
+        set.clear();
+    }
+}
+
+/// 注销回合（成功 / 错误 / 取消均调用）。
+pub fn unregister_turn(turn_id: &str) {
+    if let Ok(mut set) = active_turns().lock() {
+        set.remove(turn_id);
+    }
+    if let Ok(mut set) = cancel_registry().lock() {
+        set.remove(turn_id);
+    }
+}
+
+/// 该回合是否已被请求取消。
+pub fn turn_cancelled(turn_id: &str) -> bool {
+    cancel_registry()
+        .lock()
+        .map(|set| set.contains(turn_id))
+        .unwrap_or(false)
+}
+
+/// 请求取消：命中一个进行中的回合时置标志并返回 true。
+pub fn request_cancel(turn_id: &str) -> bool {
+    let active = active_turns()
+        .lock()
+        .map(|set| set.contains(turn_id))
+        .unwrap_or(false);
+    if !active {
+        return false;
+    }
+    cancel_registry()
+        .lock()
+        .map(|mut set| set.insert(turn_id.to_string()))
+        .unwrap_or(false);
+    true
+}
+
+/// 生成回合 id（前端缺省 turnId 时后端兜底）。
+pub fn generate_turn_id() -> String {
+    format!("turn-{}", uuid_like())
+}
+
+fn uuid_like() -> String {
+    // 无 uuid crate：时间 + 进程 + 原子计数，足够唯一。
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{:x}-{:x}-{}", now, std::process::id(), n)
+}
 
 // ── 错误 ────────────────────────────────────────────────────
 
@@ -23,6 +114,10 @@ pub enum AgentError {
     Validation { field: String, message: String },
     Io { context: String, message: String },
     Keyring { message: String },
+    Cancelled {
+        #[serde(rename = "turnId")]
+        turn_id: String,
+    },
 }
 
 impl AgentError {
@@ -82,6 +177,7 @@ impl std::fmt::Display for AgentError {
             }
             AgentError::Io { context, message } => write!(f, "IO 错误 ({context}): {message}"),
             AgentError::Keyring { message } => write!(f, "钥匙串错误: {message}"),
+            AgentError::Cancelled { turn_id } => write!(f, "已取消（{turn_id}）"),
         }
     }
 }
@@ -893,17 +989,156 @@ pub async fn run_loop(
     run_loop_with_limit(completer, base, messages, MAX_TURNS).await
 }
 
+/// 进度事件：`agent_turn_progress` 的 payload。`phase` 为闭集字符串。
+#[derive(Debug, Clone)]
+pub struct ProgressEvent {
+    pub turn_id: String,
+    pub phase: &'static str,
+    pub tool_name: Option<String>,
+    pub call_index: Option<usize>,
+    pub elapsed_ms: Option<u64>,
+    pub error: Option<String>,
+}
+
+impl ProgressEvent {
+    pub fn payload(&self) -> Value {
+        let mut map = serde_json::Map::new();
+        map.insert("turnId".into(), json!(self.turn_id));
+        map.insert("phase".into(), json!(self.phase));
+        if let Some(name) = &self.tool_name {
+            map.insert("toolName".into(), json!(name));
+        }
+        if let Some(index) = self.call_index {
+            map.insert("callIndex".into(), json!(index));
+        }
+        if let Some(ms) = self.elapsed_ms {
+            map.insert("elapsedMs".into(), json!(ms));
+        }
+        if let Some(err) = &self.error {
+            map.insert("error".into(), json!(err));
+        }
+        Value::Object(map)
+    }
+}
+
+/// 进度接收器：默认丢弃；`run_agent_turn` 传入 `app.emit`。
+pub type ProgressSink = Arc<dyn Fn(ProgressEvent) + Send + Sync>;
+
+fn drop_sink() -> ProgressSink {
+    Arc::new(|_| {})
+}
+
+/// 工具执行器：默认 `dispatch_tool`；测试注入慢 / 大结果 / 计数执行器。
+pub type ToolExecutor = Arc<dyn Fn(&Path, &str, &Value) -> Result<String, AgentError> + Send + Sync>;
+
+fn default_tool_executor() -> ToolExecutor {
+    Arc::new(|base, name, args| dispatch_tool(base, name, args))
+}
+
+pub struct LoopOptions {
+    pub turn_id: Option<String>,
+    pub tool_timeout: Duration,
+    pub max_tool_result_bytes: usize,
+    pub max_turn_result_bytes: usize,
+    pub progress: ProgressSink,
+    pub tools: ToolExecutor,
+}
+
+impl Default for LoopOptions {
+    fn default() -> Self {
+        Self {
+            turn_id: None,
+            tool_timeout: Duration::from_millis(TOOL_TIMEOUT_MS),
+            max_tool_result_bytes: MAX_TOOL_RESULT_BYTES,
+            max_turn_result_bytes: MAX_TURN_RESULT_BYTES,
+            progress: drop_sink(),
+            tools: default_tool_executor(),
+        }
+    }
+}
+
 pub async fn run_loop_with_limit(
+    completer: &dyn Completer,
+    base: &Path,
+    messages: Vec<Message>,
+    max_turns: usize,
+) -> Result<AgentReply, AgentError> {
+    run_loop_with_options(completer, base, messages, max_turns, LoopOptions::default()).await
+}
+
+pub async fn run_loop_with_options(
     completer: &dyn Completer,
     base: &Path,
     mut messages: Vec<Message>,
     max_turns: usize,
+    options: LoopOptions,
+) -> Result<AgentReply, AgentError> {
+    let turn_id = options
+        .turn_id
+        .clone()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(generate_turn_id);
+    let registered = register_turn(&turn_id);
+    let started = Instant::now();
+    let emit = |phase: &'static str, tool_name: Option<String>, call_index: Option<usize>, elapsed_ms: Option<u64>, error: Option<String>| {
+        (options.progress)(ProgressEvent {
+            turn_id: turn_id.clone(),
+            phase,
+            tool_name,
+            call_index,
+            elapsed_ms,
+            error,
+        });
+    };
+
+    let result = run_loop_inner(
+        completer,
+        base,
+        &mut messages,
+        max_turns,
+        &turn_id,
+        &options,
+        &emit,
+        started,
+    )
+    .await;
+
+    unregister_turn(&turn_id);
+    match &result {
+        Ok(_) => emit("done", None, None, Some(started.elapsed().as_millis() as u64), None),
+        Err(AgentError::Cancelled { .. }) => emit("cancelled", None, None, Some(started.elapsed().as_millis() as u64), None),
+        Err(e) => emit("error", None, None, Some(started.elapsed().as_millis() as u64), Some(e.to_string())),
+    }
+    let _ = registered;
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_loop_inner(
+    completer: &dyn Completer,
+    base: &Path,
+    messages: &mut Vec<Message>,
+    max_turns: usize,
+    turn_id: &str,
+    options: &LoopOptions,
+    emit: &(dyn Fn(&'static str, Option<String>, Option<usize>, Option<u64>, Option<String>) + Send + Sync),
+    started: Instant,
 ) -> Result<AgentReply, AgentError> {
     let tools = tool_schemas();
     let mut executed: Vec<String> = Vec::new();
     let mut last_error: Option<(String, usize)> = None;
+    let mut turn_result_bytes: usize = 0;
+
+    emit("prepare", None, None, Some(0), None);
 
     for turn in 0..max_turns {
+        if turn_cancelled(turn_id) {
+            return Err(AgentError::Cancelled {
+                turn_id: turn_id.to_string(),
+            });
+        }
+        emit("model", None, None, Some(started.elapsed().as_millis() as u64), None);
+
         let response = completer
             .complete(CompletionRequest {
                 messages: messages.clone(),
@@ -924,9 +1159,77 @@ pub async fn run_loop_with_limit(
             response.tool_calls.clone(),
         ));
 
-        for call in &response.tool_calls {
-            let result = dispatch_tool(base, &call.name, &call.arguments)?;
+        for (call_index, call) in response.tool_calls.iter().enumerate() {
+            if turn_cancelled(turn_id) {
+                return Err(AgentError::Cancelled {
+                    turn_id: turn_id.to_string(),
+                });
+            }
+            emit(
+                "tool",
+                Some(call.name.clone()),
+                Some(call_index),
+                Some(started.elapsed().as_millis() as u64),
+                None,
+            );
+
+            let tool_started = Instant::now();
+            let timeout = options.tool_timeout;
+            let base_path = base.to_path_buf();
+            let name = call.name.clone();
+            let args = call.arguments.clone();
+            let executor = options.tools.clone();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let task = tokio::task::spawn_blocking(move || {
+                let outcome = executor(&base_path, &name, &args);
+                let _ = tx.send(outcome);
+            });
+            let raw = match tokio::time::timeout(timeout, rx).await {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) => Err(AgentError::Tool {
+                    name: call.name.clone(),
+                    message: "工具任务未返回".into(),
+                }),
+                Err(_) => {
+                    task.abort();
+                    Err(AgentError::tool(
+                        call.name.clone(),
+                        format!("timeout after {}ms", timeout.as_millis()),
+                    ))
+                }
+            };
+
+            let result = match raw {
+                Ok(value) => value,
+                Err(AgentError::Tool { message, .. }) if message.starts_with("timeout after ") => {
+                    json!({
+                        "ok": false,
+                        "error": "timeout",
+                        "tool": call.name,
+                        "timeoutMs": options.tool_timeout.as_millis() as u64,
+                    })
+                    .to_string()
+                }
+                Err(err) => return Err(err),
+            };
+
+            let elapsed_ms = tool_started.elapsed().as_millis() as u64;
+            emit(
+                "tool_done",
+                Some(call.name.clone()),
+                Some(call_index),
+                Some(elapsed_ms),
+                None,
+            );
+
             executed.push(call.name.clone());
+            let result = cap_result(
+                result,
+                call.name.clone(),
+                options.max_tool_result_bytes,
+                options.max_turn_result_bytes,
+                &mut turn_result_bytes,
+            );
 
             let failed = result.contains("\"ok\":false");
             if failed {
@@ -952,6 +1255,55 @@ pub async fn run_loop_with_limit(
     }
 
     Err(AgentError::TurnLimit { turns: max_turns })
+}
+
+/// 按 UTF-8 字符边界裁剪工具结果，并把累计字节计入回合预算。
+/// 超限返回合法 JSON：`{ok, truncated, originalBytes, keptBytes, summary, preview}`。
+fn cap_result(
+    raw: String,
+    tool_name: String,
+    max_tool_bytes: usize,
+    max_turn_bytes: usize,
+    turn_budget: &mut usize,
+) -> String {
+    let original_bytes = raw.len();
+    let remaining_turn = max_turn_bytes.saturating_sub(*turn_budget);
+    let budget = max_tool_bytes.min(remaining_turn);
+
+    if original_bytes <= budget {
+        *turn_budget += original_bytes;
+        return raw;
+    }
+
+    let kept = floor_char_boundary(&raw, budget);
+    let preview = raw[..kept].to_string();
+    *turn_budget += kept;
+
+    let ok = serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|v| v.get("ok").and_then(Value::as_bool))
+        .unwrap_or(false);
+
+    json!({
+        "ok": ok,
+        "truncated": true,
+        "originalBytes": original_bytes,
+        "keptBytes": kept,
+        "summary": format!("工具 {tool_name} 结果过大（{original_bytes} 字节），已截断到 {kept} 字节"),
+        "preview": preview,
+    })
+    .to_string()
+}
+
+/// 把字节数压到不超过 `s` 的 UTF-8 字符边界内。
+fn floor_char_boundary(s: &str, mut n: usize) -> usize {
+    if n >= s.len() {
+        return s.len();
+    }
+    while n > 0 && !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    n
 }
 
 // ── 真实 provider ───────────────────────────────────────────
@@ -1116,6 +1468,74 @@ impl Completer for ScriptedCompleter {
         Box::pin(async move {
             if let Ok(mut requests) = self.requests.lock() {
                 requests.push(req);
+            }
+            let next = self.responses.lock().ok().and_then(|mut q| q.pop_front());
+            next.ok_or_else(|| AgentError::Provider {
+                status: 0,
+                body: "脚本已耗尽".into(),
+            })
+        })
+    }
+}
+
+/// 可在 `complete` 内执行副作用的脚本化 provider（测试取消 / 超时用）。
+pub struct HookedCompleter {
+    responses: std::sync::Mutex<std::collections::VecDeque<CompletionResponse>>,
+    requests: std::sync::Mutex<Vec<CompletionRequest>>,
+    hook: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+}
+
+impl HookedCompleter {
+    pub fn new(responses: Vec<CompletionResponse>) -> Self {
+        Self {
+            responses: std::sync::Mutex::new(responses.into()),
+            requests: std::sync::Mutex::new(Vec::new()),
+            hook: std::sync::Mutex::new(None),
+        }
+    }
+
+    pub fn on_complete(&self, hook: impl Fn() + Send + Sync + 'static) {
+        if let Ok(mut slot) = self.hook.lock() {
+            *slot = Some(Box::new(hook));
+        }
+    }
+
+    pub fn tool_call_count(&self) -> usize {
+        self.requests
+            .lock()
+            .map(|r| {
+                r.iter()
+                    .map(|req| {
+                        req.messages
+                            .iter()
+                            .filter(|m| m.role == "assistant")
+                            .filter_map(|m| m.tool_calls.as_ref().map(|c| c.len()))
+                            .sum::<usize>()
+                    })
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn last_messages(&self) -> Vec<Message> {
+        self.requests
+            .lock()
+            .ok()
+            .and_then(|r| r.last().map(|req| req.messages.clone()))
+            .unwrap_or_default()
+    }
+}
+
+impl Completer for HookedCompleter {
+    fn complete<'a>(&'a self, req: CompletionRequest) -> CompletionFuture<'a> {
+        Box::pin(async move {
+            if let Ok(mut requests) = self.requests.lock() {
+                requests.push(req);
+            }
+            if let Ok(hook) = self.hook.lock() {
+                if let Some(hook) = hook.as_ref() {
+                    hook();
+                }
             }
             let next = self.responses.lock().ok().and_then(|mut q| q.pop_front());
             next.ok_or_else(|| AgentError::Provider {
@@ -3212,5 +3632,366 @@ mod tests {
         }
         .into();
         assert!(matches!(err, AgentError::Keyring { .. }), "{err:?}");
+    }
+
+    // ── 2.3 工具治理：取消 / 超时 / 裁剪 / 并发 / 进度 ─────────────
+
+    fn tool_executor_result(raw: String) -> ToolExecutor {
+        Arc::new(move |_base, _name, _args| Ok(raw.clone()))
+    }
+
+    fn collect_progress() -> (ProgressSink, Arc<Mutex<Vec<ProgressEvent>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink_events = events.clone();
+        let sink: ProgressSink = Arc::new(move |event| {
+            if let Ok(mut list) = sink_events.lock() {
+                list.push(event);
+            }
+        });
+        (sink, events)
+    }
+
+    fn phases(events: &[ProgressEvent]) -> Vec<&'static str> {
+        events.iter().map(|e| e.phase).collect()
+    }
+
+    #[tokio::test]
+    async fn cancel_before_tool_returns_cancelled_and_runs_no_tool() {
+        let dir = temp_base("cancel_before_tool");
+        let base = dir.path();
+        let turn_id = "turn-cancel-1".to_string();
+        let completer = HookedCompleter::new(vec![
+            tool_call("c1", "read_config", json!({})),
+            text("不应到达"),
+        ]);
+        let id_for_hook = turn_id.clone();
+        completer.on_complete(move || {
+            request_cancel(&id_for_hook);
+        });
+
+        let options = LoopOptions {
+            turn_id: Some(turn_id.clone()),
+            tools: Arc::new(|_base, _name, _args| {
+                panic!("取消后不应执行任何工具");
+            }),
+            ..LoopOptions::default()
+        };
+        let err = run_loop_with_options(
+            &completer,
+            base,
+            vec![Message::user("取消我")],
+            MAX_TURNS,
+            options,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            matches!(err, AgentError::Cancelled { turn_id: ref id } if id == &turn_id),
+            "got {err:?}"
+        );
+        assert_eq!(completer.tool_call_count(), 0, "取消后工具调用数应为 0");
+        assert!(!turn_cancelled(&turn_id), "回合结束后注册表应清理");
+    }
+
+    #[test]
+    fn cancel_unknown_turn_returns_false_and_registry_is_clean() {
+        let turn_id = "turn-never-registered";
+        assert!(!request_cancel(turn_id), "未知回合应返回 false");
+        let live = "turn-live";
+        assert!(register_turn(live));
+        assert!(request_cancel(live));
+        unregister_turn(live);
+        assert!(!request_cancel(live));
+    }
+
+    #[tokio::test]
+    async fn tool_timeout_is_structured_error_and_loop_continues() {
+        let dir = temp_base("tool_timeout");
+        let base = dir.path();
+        assert_eq!(TOOL_TIMEOUT_MS, 15000, "默认单工具超时应为 15s");
+
+        let completer = ScriptedCompleter::new(vec![
+            tool_call("c1", "read_config", json!({})),
+            text("已继续"),
+        ]);
+        let options = LoopOptions {
+            turn_id: Some("turn-timeout".into()),
+            tool_timeout: Duration::from_millis(20),
+            tools: Arc::new(|_base, _name, _args| {
+                std::thread::sleep(Duration::from_millis(80));
+                Ok("{\"ok\":true}".into())
+            }),
+            ..LoopOptions::default()
+        };
+        let reply = run_loop_with_options(
+            &completer,
+            base,
+            vec![Message::user("会超时")],
+            MAX_TURNS,
+            options,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(reply.text, "已继续", "超时后应继续下一轮");
+        let tool_msg = completer
+            .last_messages()
+            .into_iter()
+            .find(|m| m.role == "tool")
+            .expect("应有 tool 消息");
+        let parsed: Value = serde_json::from_str(&tool_msg.content.unwrap()).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "got {parsed}");
+        assert_eq!(parsed["error"], json!("timeout"));
+        assert_eq!(parsed["tool"], json!("read_config"));
+        assert_eq!(parsed["timeoutMs"], json!(20), "应回显配置的超时值");
+    }
+
+    #[tokio::test]
+    async fn oversized_tool_result_is_truncated_to_8192_bytes() {
+        let dir = temp_base("truncate_one");
+        let base = dir.path();
+        let big = "x".repeat(MAX_TOOL_RESULT_BYTES + 500);
+        let completer = ScriptedCompleter::new(vec![
+            tool_call("c1", "read_config", json!({})),
+            text("收到"),
+        ]);
+        let options = LoopOptions {
+            turn_id: Some("turn-trunc".into()),
+            tools: tool_executor_result(format!("{{\"ok\":true,\"blob\":\"{big}\"}}")),
+            ..LoopOptions::default()
+        };
+        run_loop_with_options(
+            &completer,
+            base,
+            vec![Message::user("给大的")],
+            MAX_TURNS,
+            options,
+        )
+        .await
+        .unwrap();
+
+        let tool_msg = completer
+            .last_messages()
+            .into_iter()
+            .find(|m| m.role == "tool")
+            .unwrap();
+        let raw = tool_msg.content.unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["truncated"], json!(true), "got {raw}");
+        assert_eq!(parsed["ok"], json!(true), "应保留原始 ok");
+        assert_eq!(
+            parsed["originalBytes"].as_u64().unwrap() as usize,
+            format!("{{\"ok\":true,\"blob\":\"{big}\"}}").len()
+        );
+        let kept = parsed["keptBytes"].as_u64().unwrap() as usize;
+        assert!(kept <= MAX_TOOL_RESULT_BYTES, "kept {kept}");
+        assert!(raw.len() <= MAX_TOOL_RESULT_BYTES + 512, "回灌体积受控: {}", raw.len());
+    }
+
+    #[tokio::test]
+    async fn small_tool_result_is_untouched() {
+        let dir = temp_base("truncate_small");
+        let base = dir.path();
+        let raw = "{\"ok\":true,\"theme\":\"system\"}".to_string();
+        let completer = ScriptedCompleter::new(vec![
+            tool_call("c1", "read_config", json!({})),
+            text("收到"),
+        ]);
+        let options = LoopOptions {
+            turn_id: Some("turn-small".into()),
+            tools: tool_executor_result(raw.clone()),
+            ..LoopOptions::default()
+        };
+        run_loop_with_options(
+            &completer,
+            base,
+            vec![Message::user("小的")],
+            MAX_TURNS,
+            options,
+        )
+        .await
+        .unwrap();
+
+        let tool_msg = completer
+            .last_messages()
+            .into_iter()
+            .find(|m| m.role == "tool")
+            .unwrap();
+        assert_eq!(tool_msg.content.unwrap(), raw, "小结果不应被改写");
+    }
+
+    #[tokio::test]
+    async fn turn_budget_caps_cumulative_results() {
+        let dir = temp_base("turn_budget");
+        let base = dir.path();
+        let per = MAX_TOOL_RESULT_BYTES;
+        let big = format!("{{\"ok\":true,\"blob\":\"{}\"}}", "y".repeat(per));
+        let calls: Vec<CompletionResponse> = (0..MAX_TURNS)
+            .map(|i| tool_call(&format!("c{i}"), "read_config", json!({})))
+            .collect();
+        let completer = ScriptedCompleter::new(calls);
+        let options = LoopOptions {
+            turn_id: Some("turn-budget".into()),
+            tools: tool_executor_result(big),
+            ..LoopOptions::default()
+        };
+        let err = run_loop_with_options(
+            &completer,
+            base,
+            vec![Message::user("连续大结果")],
+            MAX_TURNS,
+            options,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            matches!(err, AgentError::TurnLimit { turns } if turns == MAX_TURNS),
+            "got {err:?}"
+        );
+
+        let mut total = 0usize;
+        let mut truncated_count = 0;
+        for msg in completer.last_messages() {
+            if msg.role != "tool" {
+                continue;
+            }
+            let raw = msg.content.unwrap();
+            total += raw.len();
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+                if parsed["truncated"] == json!(true) {
+                    truncated_count += 1;
+                }
+            }
+        }
+        assert!(truncated_count > 0, "应有截断结果");
+        assert!(
+            total <= MAX_TURN_RESULT_BYTES + 4096,
+            "累计回灌应受回合预算约束: {total}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tool_calls_run_sequentially_with_max_one_active() {
+        let dir = temp_base("concurrency");
+        let base = dir.path();
+        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let max_active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let a = active.clone();
+        let m = max_active.clone();
+        let o = order.clone();
+        let completer = ScriptedCompleter::new(vec![
+            CompletionResponse {
+                content: None,
+                tool_calls: vec![
+                    ToolCall {
+                        id: "c1".into(),
+                        name: "read_config".into(),
+                        arguments: json!({}),
+                    },
+                    ToolCall {
+                        id: "c2".into(),
+                        name: "read_config".into(),
+                        arguments: json!({}),
+                    },
+                    ToolCall {
+                        id: "c3".into(),
+                        name: "read_config".into(),
+                        arguments: json!({}),
+                    },
+                ],
+            },
+            text("收到"),
+        ]);
+        let options = LoopOptions {
+            turn_id: Some("turn-conc".into()),
+            tools: Arc::new(move |_base, name, _args| {
+                let current = a.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                m.fetch_max(current, std::sync::atomic::Ordering::SeqCst);
+                o.lock().unwrap().push(name.to_string());
+                std::thread::sleep(Duration::from_millis(5));
+                a.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                Ok("{\"ok\":true}".into())
+            }),
+            ..LoopOptions::default()
+        };
+        run_loop_with_options(
+            &completer,
+            base,
+            vec![Message::user("并发")],
+            MAX_TURNS,
+            options,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(max_active.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            order.lock().unwrap().as_slice(),
+            &["read_config", "read_config", "read_config"],
+            "应按序执行"
+        );
+    }
+
+    #[tokio::test]
+    async fn progress_events_cover_phases_with_same_turn_id() {
+        let dir = temp_base("progress");
+        let base = dir.path();
+        let completer = ScriptedCompleter::new(vec![
+            tool_call("c1", "read_config", json!({})),
+            text("完成"),
+        ]);
+        let (sink, events) = collect_progress();
+        let options = LoopOptions {
+            turn_id: Some("turn-progress".into()),
+            progress: sink,
+            ..LoopOptions::default()
+        };
+        run_loop_with_options(
+            &completer,
+            base,
+            vec![Message::user("进度")],
+            MAX_TURNS,
+            options,
+        )
+        .await
+        .unwrap();
+
+        let events = events.lock().unwrap();
+        let phases = phases(&events);
+        for phase in ["prepare", "model", "tool", "tool_done", "done"] {
+            assert!(phases.contains(&phase), "缺阶段 {phase}: {phases:?}");
+        }
+        assert!(events.len() >= 2);
+        for event in events.iter() {
+            assert_eq!(event.turn_id, "turn-progress");
+        }
+        let tool = events.iter().find(|e| e.phase == "tool").unwrap();
+        assert_eq!(tool.tool_name.as_deref(), Some("read_config"));
+        assert!(tool.elapsed_ms.is_some());
+        let tool_done = events.iter().find(|e| e.phase == "tool_done").unwrap();
+        assert_eq!(tool_done.tool_name.as_deref(), Some("read_config"));
+        assert!(tool_done.elapsed_ms.is_some());
+    }
+
+    #[test]
+    fn default_constants_match_spec() {
+        assert_eq!(TOOL_TIMEOUT_MS, 15000);
+        assert_eq!(MAX_TOOL_RESULT_BYTES, 8192);
+        assert_eq!(MAX_TURN_RESULT_BYTES, 40960);
+        assert_eq!(MAX_CONCURRENT_TOOL_CALLS, 1);
+    }
+
+    #[test]
+    fn cancelled_error_serializes_to_kind_and_turn_id() {
+        let err = AgentError::Cancelled {
+            turn_id: "turn-x".into(),
+        };
+        let value = serde_json::to_value(&err).unwrap();
+        assert_eq!(value["kind"], json!("cancelled"));
+        assert_eq!(value["turnId"], json!("turn-x"));
+        assert_eq!(err.to_string(), "已取消（turn-x）");
     }
 }

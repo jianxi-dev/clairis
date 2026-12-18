@@ -5,13 +5,34 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { selectActiveSession, useAiEntryStore } from "../../hooks/useAiEntry";
+import {
+  selectActiveSession,
+  useAiEntryStore,
+  type AgentTurnProgress,
+} from "../../hooks/useAiEntry";
 import { findLeaf } from "../../lib/paneTree";
 import { isBrowserKind, useStore } from "../../stores/index";
 import AiConversation from "./AiConversation";
 import Icon from "../Icon";
 
 const WIDTH_STORAGE_KEY = "biaoyue.agentSidebar.width";
+
+function progressHint(progress: AgentTurnProgress): string {
+  switch (progress.phase) {
+    case "tool":
+      return progress.toolName ? `工具 ${progress.toolName}` : "执行工具";
+    case "tool_done":
+      return "工具完成";
+    case "model":
+      return "等待模型";
+    case "done":
+      return "生成回答…";
+    case "cancelled":
+      return "已取消";
+    default:
+      return "处理中…";
+  }
+}
 
 function readStoredWidth(): number | null {
   try {
@@ -24,17 +45,19 @@ function readStoredWidth(): number | null {
   }
 }
 
-/** 会话条单项：选中 / 双击重命名 / 关闭。 */
+/** 会话条单项：选中 / 双击重命名 / 关闭；运行中显示进度提示。 */
 function SessionItem({
   id,
   title,
   active,
   running,
+  progress,
 }: {
   id: string;
   title: string;
   active: boolean;
   running: boolean;
+  progress: AgentTurnProgress | null;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
@@ -72,7 +95,7 @@ function SessionItem({
       data-session-item
       data-session-id={id}
       data-active={active ? "true" : "false"}
-      {...(running && active ? { "data-session-running": "true" } : {})}
+      {...(running ? { "data-session-running": "true" } : {})}
       className={`group flex items-center gap-1 rounded px-1.5 py-1 text-xs ${
         active
           ? "bg-[var(--app-sunken)] text-[var(--app-text)]"
@@ -114,6 +137,14 @@ function SessionItem({
         >
           {title}
         </button>
+      )}
+      {running && !editing && (
+        <span
+          data-session-progress
+          className="ml-1 min-w-0 flex-1 truncate text-[10px] text-[var(--app-text-3)]"
+        >
+          {progress ? progressHint(progress) : "处理中…"}
+        </span>
       )}
       {!editing && (
         <button
@@ -207,7 +238,8 @@ export default function AgentSidebar() {
   const open = useAiEntryStore((s) => s.agentSidebarOpen);
   const sessions = useAiEntryStore((s) => s.sessions);
   const activeSessionId = useAiEntryStore((s) => s.activeSessionId);
-  const submitting = useAiEntryStore((s) => s.submitting);
+  const runningSessionId = useAiEntryStore((s) => s.runningSessionId);
+  const turnProgress = useAiEntryStore((s) => s.turnProgress);
   const activeTitle = useAiEntryStore((s) => selectActiveSession(s)?.title ?? "");
   const rootRef = useRef<HTMLDivElement>(null);
   const dragState = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -323,7 +355,8 @@ export default function AgentSidebar() {
             id={s.id}
             title={s.title}
             active={s.id === activeSessionId}
-            running={submitting}
+            running={s.id === runningSessionId}
+            progress={s.id === runningSessionId ? turnProgress : null}
           />
         ))}
       </div>

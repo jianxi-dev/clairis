@@ -1377,44 +1377,87 @@ function mockSessionsDelete(id) {
   return null;
 }
 
-function aiRunAgentTurn(messages) {
-  var text = (messages || [])
+function aiProgressPayload(turnId, phase, extra) {
+  var payload = { turnId: turnId, phase: phase };
+  if (extra) {
+    for (var k in extra) {
+      if (Object.prototype.hasOwnProperty.call(extra, k)) payload[k] = extra[k];
+    }
+  }
+  window.__mock_emit__("agent_turn_progress", payload);
+}
+
+function aiReply(text, toolCalls, turns) {
+  return { text: text, turns: turns || (toolCalls && toolCalls.length ? 2 : 1), tool_calls: toolCalls || [] };
+}
+
+// 挂起中的取消回合：turnId -> { reject }。测试触发「取消测试」后等待 agent_cancel。
+var aiPendingCancels = {};
+
+function aiRunAgentTurn(args) {
+  var messages = args && args.messages ? args.messages : [];
+  var turnId = args && args.turnId ? args.turnId : "turn-mock";
+  var text = messages
     .map(function (m) {
       return (m && m.content) || "";
     })
     .join("\n");
+
+  if (text.indexOf("取消测试") >= 0) {
+    aiProgressPayload(turnId, "prepare");
+    aiProgressPayload(turnId, "model");
+    aiProgressPayload(turnId, "tool", { toolName: "慢工具", callIndex: 0 });
+    return new Promise(function (resolve, reject) {
+      aiPendingCancels[turnId] = { resolve: resolve, reject: reject };
+    });
+  }
+
+  if (text.indexOf("慢回答") >= 0) {
+    aiProgressPayload(turnId, "prepare");
+    aiProgressPayload(turnId, "model");
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        aiProgressPayload(turnId, "done");
+        resolve(aiReply("慢回答完成。", []));
+      }, 600);
+    });
+  }
+
   if (text.indexOf("深色") >= 0 || text.indexOf("dark") >= 0) {
     window.__biaoyue_ai_theme__("dark");
-    return {
-      text: "已切换到深色主题。",
-      turns: 2,
-      tool_calls: ["patch_config"],
-    };
+    aiProgressPayload(turnId, "prepare");
+    aiProgressPayload(turnId, "model");
+    aiProgressPayload(turnId, "tool", { toolName: "patch_config", callIndex: 0 });
+    aiProgressPayload(turnId, "tool_done", { toolName: "patch_config", callIndex: 0, elapsedMs: 1 });
+    aiProgressPayload(turnId, "done");
+    return Promise.resolve(aiReply("已切换到深色主题。", ["patch_config"]));
   }
   if (text.indexOf("浅色") >= 0 || text.indexOf("light") >= 0) {
     window.__biaoyue_ai_theme__("light");
-    return {
-      text: "已切换到浅色主题。",
-      turns: 2,
-      tool_calls: ["patch_config"],
-    };
+    aiProgressPayload(turnId, "prepare");
+    aiProgressPayload(turnId, "model");
+    aiProgressPayload(turnId, "tool", { toolName: "patch_config", callIndex: 0 });
+    aiProgressPayload(turnId, "tool_done", { toolName: "patch_config", callIndex: 0, elapsedMs: 1 });
+    aiProgressPayload(turnId, "done");
+    return Promise.resolve(aiReply("已切换到浅色主题。", ["patch_config"]));
   }
   if (text.indexOf("字号") >= 0) {
     aiSnapshot();
     aiState.config.fontSize = 18;
-    return {
-      text: "已把字号调到 18。",
-      turns: 2,
-      tool_calls: ["patch_config"],
-    };
+    aiProgressPayload(turnId, "prepare");
+    aiProgressPayload(turnId, "model");
+    aiProgressPayload(turnId, "tool", { toolName: "patch_config", callIndex: 0 });
+    aiProgressPayload(turnId, "tool_done", { toolName: "patch_config", callIndex: 0, elapsedMs: 1 });
+    aiProgressPayload(turnId, "done");
+    return Promise.resolve(aiReply("已把字号调到 18。", ["patch_config"]));
   }
   if (text.indexOf("翻译") >= 0)
-    return { text: "这是翻译后的文本。", turns: 1, tool_calls: [] };
+    return Promise.resolve(aiReply("这是翻译后的文本。", []));
   if (text.indexOf("润色") >= 0)
-    return { text: "这是润色后的文本。", turns: 1, tool_calls: [] };
+    return Promise.resolve(aiReply("这是润色后的文本。", []));
   if (text.indexOf("改写") >= 0)
-    return { text: "这是改写后的文本。", turns: 1, tool_calls: [] };
-  return { text: "收到。", turns: 1, tool_calls: [] };
+    return Promise.resolve(aiReply("这是改写后的文本。", []));
+  return Promise.resolve(aiReply("收到。", []));
 }
 
 // 本机字体枚举 mock（#1178 起返回 {family, localized} 对象数组）。
@@ -2174,7 +2217,17 @@ function mockInvoke(cmd, args) {
     return JSON.parse(JSON.stringify(aiState.config));
   }
   if (cmd === "run_agent_turn" && args && args.messages)
-    return aiRunAgentTurn(args.messages);
+    return aiRunAgentTurn(args);
+  if (cmd === "agent_cancel" && args && args.turnId) {
+    var pending = aiPendingCancels[args.turnId];
+    if (pending) {
+      delete aiPendingCancels[args.turnId];
+      aiProgressPayload(args.turnId, "cancelled");
+      pending.reject({ kind: "cancelled", turnId: args.turnId });
+      return { cancelled: true };
+    }
+    return { cancelled: false };
+  }
   if (cmd === "sessions_list") return mockSessionsList();
   if (cmd === "sessions_save" && args && args.session)
     return mockSessionsSave(args.session);

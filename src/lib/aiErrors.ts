@@ -52,6 +52,8 @@ export function humanizeAgentError(err: unknown): string {
       return providerHint(typeof e.status === "number" ? e.status : 0);
     case "turnLimit":
       return "这次改动太绕，已停下，请拆小一点";
+    case "cancelled":
+      return "已取消";
     case "tool":
       return "执行时出了点问题，请重试";
     case "keyring":
