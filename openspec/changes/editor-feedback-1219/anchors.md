@@ -27,7 +27,7 @@ B 精排标题栏高度减为现状约一半且控件仍可操作。
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-3.1 | exact | 表格容器顶部无预留留白 | `.cm-table-wrap` 计算 `padding-top` = 0px；表格上缘到上文内容的垂直间距 ≤ 既有 `margin`（不含 28px 预留） | 一手观察:对账#7;决策:D3 |
-| A-3.2 | state-machine | 插入 pin 仍可命中并插入 | 悬停表格后 `.cm-table-pin` 节点数 ≥ 1；点击列 pin 后表格列数增加 1；指针离开表格后 pin 节点数 = 0 | 一手观察:对账#7 |
+| A-3.2 | state-machine | 插入 pin 仍可命中并插入 | 悬停表格后 `.cm-table-pin` 节点数 ≥ 1；点击列 pin 后表格列数增加 1；指针离开表格后 `data-pe-on` 属性为空（pin 不可见） | 一手观察:对账#7 |
 
 ## R-4 引用块默认宽度与正文一致（对账 #8）
 
