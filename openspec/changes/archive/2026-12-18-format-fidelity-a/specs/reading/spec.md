@@ -129,6 +129,11 @@ xlsx SHALL 解析为受控节点闭集：`workbook`（sheet 列表，含顺序�
 
 drawio SHALL 解析为受控节点闭集：`mxfile`（`diagrams` 页清单）/ `diagram`（`cells`）/ `cell`（`type`（`shape` / `edge` / `text`）+ `value`（文本）+ `style`（形状 / 颜色最小集）+ `geometry`（`x` / `y` / `width` / `height`）+ `source` / `target`（连线））。多页文件 SHALL 解码 `<diagrams>` 列表（含压缩 diagram 的 base64 + deflate 解码）。未知单元格 SHALL 被跳过并聚合告警。产物 SHALL NOT 转换为 Markdown、SHALL NOT 进入 CM6 编辑器、SHALL NOT 支持交互式编辑。
 
+#### Scenario: 节点闭集不含 Markdown
+
+- **WHEN** 检查 drawio 解析产物
+- **THEN** 产物 SHALL 为受控图节点结构，SHALL NOT 为 Markdown 文本
+
 #### Scenario: 多页与压缩 diagram 解码
 
 - **WHEN** 打开一份含多页且其中一页为压缩 diagram 的 `.drawio`
@@ -153,15 +158,20 @@ drawio SHALL 解析为受控节点闭集：`mxfile`（`diagrams` 页清单）/ `
 - **WHEN** 用户打开一个超过单文件大小上限的 drawio
 - **THEN** 打开 SHALL 整体失败并聚合一条告警，SHALL NOT 产生部分结果或半开页签
 
+#### Scenario: 受控图节点解析
+
+- **WHEN** 用户打开一个含基本形状 / 连线 / 文本的 `.drawio`
+- **THEN** 解析产物 SHALL 为受控图节点（单元格类型 + 文本 + 几何 + 连线端点），SHALL NOT 含任意 XML 透传，未知单元格被跳过且不吞文本
+
 #### Scenario: 只读不可编辑不可保存
 
 - **WHEN** 用户打开一个 `.drawio` 并尝试切换编辑 / 源码模式或触发保存 / 自动保存
 - **THEN** 页签 SHALL 保持只读视图，编辑 / 源码切换与保存入口 SHALL NOT 出现，文件字节 SHALL 保持不变
 
-#### Scenario: 零执行与离线
+#### Scenario: 零执行
 
 - **WHEN** 用户打开一个含脚本 / 外链元素的 drawio
-- **THEN** 脚本 SHALL NOT 在宿主执行（viewer 脚本只在 sandbox iframe 内），网络请求 SHALL NOT 发起，文件内容 SHALL NOT 注入宿主 DOM
+- **THEN** 脚本 SHALL NOT 在宿主执行（viewer 脚本只在 sandbox iframe 内），网络请求 SHALL NOT 发起（渲染离线、不依赖远程资源），文件内容 SHALL NOT 注入宿主 DOM
 
 #### Scenario: 打开入口与拖入
 
