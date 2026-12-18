@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
@@ -34,7 +35,10 @@ import { nextPaneMode, type PaneMenuAction } from "../../lib/paneHeaderMenu";
 import {
   RAIL_HOVER_DWELL_MS,
   RAIL_HOVER_GRACE_MS,
+  RAIL_OVERLAY_FOCUSABLE_SELECTOR,
+  isOutsideUnion,
   planClose,
+  railAriaExpanded,
 } from "../../lib/railHover";
 import ReadingRail from "../Rail/ReadingRail";
 import { getMenuItems, type MenuItem } from "../../lib/dataSurfaces/store";
@@ -409,6 +413,8 @@ function PaneHeader({
   const railOverlayRef = useRef<HTMLDivElement | null>(null);
   const railOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const railCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 仅键盘通路（Enter / Space）打开时把焦点移入面板首项；悬停打开不抢焦点。
+  const railOpenByKeyboard = useRef(false);
 
   const cancelRailOpen = useCallback(() => {
     if (railOpenTimer.current !== null) {
@@ -426,9 +432,15 @@ function PaneHeader({
     cancelRailClose();
     railCloseTimer.current = setTimeout(() => {
       railCloseTimer.current = null;
+      railOpenByKeyboard.current = false;
       setRailOverlayOpen(false);
     }, RAIL_HOVER_GRACE_MS);
   }, [cancelRailClose]);
+
+  // 显示态共存：pinned 时不保留浮层开态（渲染期归零，避免闪一帧）。
+  if (railPinned && railOverlayOpen) {
+    setRailOverlayOpen(false);
+  }
 
   // 卸载清理（R4）：清两个 timer。
   useEffect(
@@ -439,6 +451,14 @@ function PaneHeader({
     [cancelRailOpen, cancelRailClose],
   );
 
+  // 显示态共存：切到 pinned 时取消未决 timer，显示态永不唤出浮层。
+  useEffect(() => {
+    if (!railPinned) return;
+    cancelRailOpen();
+    cancelRailClose();
+    railOpenByKeyboard.current = false;
+  }, [railPinned, cancelRailOpen, cancelRailClose]);
+
   // 入口 pointerenter：隐藏态才排 dwell；显示态悬停无效果（spec 显示态悬停无效果）。
   const onRailEntryEnter = useCallback(() => {
     if (railPinned) return;
@@ -446,6 +466,9 @@ function PaneHeader({
     cancelRailOpen();
     railOpenTimer.current = setTimeout(() => {
       railOpenTimer.current = null;
+      // 等 dwell 期间切到持久显示态：不再唤出浮层。
+      if (useStore.getState().railPinned) return;
+      railOpenByKeyboard.current = false;
       setRailOverlayOpen(true);
     }, RAIL_HOVER_DWELL_MS);
   }, [railPinned, cancelRailClose, cancelRailOpen]);
@@ -478,6 +501,85 @@ function PaneHeader({
     },
     [scheduleRailClose],
   );
+
+  // 立即关闭浮层（不排宽限）：逃生路径（R3）与键盘归还焦点（R6）共用。
+  const closeRailOverlayNow = useCallback(() => {
+    cancelRailOpen();
+    cancelRailClose();
+    railOpenByKeyboard.current = false;
+    setRailOverlayOpen(false);
+  }, [cancelRailOpen, cancelRailClose]);
+
+  // R3 逃生：浮层展开时外部 pointerdown / Esc / 页面滚动 / 窗口 resize 都关闭。
+  // 照抄 StatusBar 的 document 捕获 + window scroll capture 模式：pointerdown
+  // 对入口与面板分别 contains() 守卫（落在任一之内不关）；Esc 用 stopPropagation
+  // 防全局 Esc 链（退出沉浸 / 清搜索 / 关全屏）。
+  useEffect(() => {
+    if (!railOverlayOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        isOutsideUnion(e.target, {
+          entry: railEntryRef.current,
+          panel: railOverlayRef.current,
+        })
+      ) {
+        closeRailOverlayNow();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      closeRailOverlayNow();
+      railEntryRef.current?.focus();
+    };
+    const onScroll = (e: Event) => {
+      // 面板自身列表可滚动（R3 针对页面滚动导致锚点漂移）：浮层内部滚动不误关。
+      const target = e.target;
+      if (target instanceof Node && railOverlayRef.current?.contains(target)) {
+        return;
+      }
+      closeRailOverlayNow();
+    };
+    const onClose = () => closeRailOverlayNow();
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [railOverlayOpen, closeRailOverlayNow]);
+
+  // R6 键盘通路：入口聚焦后 Enter / Space 打开浮层（焦点移入面板首项）。
+  // 点击入口仍走持久两态切换（回归防护），故 Enter 单独绑 onKeyDown。
+  const onRailEntryKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+      if (railPinned) return;
+      if (e.key !== "Enter" && e.key !== " ") return;
+      // 阻止按钮默认的 click 语义（否则 Enter 会触发 onClick 切持久态）。
+      e.preventDefault();
+      e.stopPropagation();
+      cancelRailClose();
+      cancelRailOpen();
+      railOpenByKeyboard.current = true;
+      setRailOverlayOpen(true);
+    },
+    [railPinned, cancelRailClose, cancelRailOpen],
+  );
+
+  // 键盘通路打开后把焦点移入面板首项（R6）；悬停打开不抢焦点。
+  useEffect(() => {
+    if (!railOverlayOpen || !railOpenByKeyboard.current) return;
+    const panel = railOverlayRef.current;
+    if (!panel) return;
+    const first = panel.querySelector<HTMLElement>(
+      RAIL_OVERLAY_FOCUSABLE_SELECTOR,
+    );
+    first?.focus();
+  }, [railOverlayOpen]);
   const hoverOpen = (): void => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
     hoverTimer.current = setTimeout(() => setMenuOpen(true), 120);
@@ -697,7 +799,7 @@ function PaneHeader({
             data-testid="pane-toggle-left"
             aria-pressed={railPinned}
             aria-haspopup="true"
-            aria-expanded={railPinned || railOverlayOpen}
+            aria-expanded={railAriaExpanded(railPinned, railOverlayOpen)}
             aria-label={railPinned ? "隐藏左边栏" : "显示左边栏"}
             title={railPinned ? "隐藏左边栏（⌘\\）" : "显示左边栏（⌘\\）"}
             onClick={() =>
@@ -707,6 +809,7 @@ function PaneHeader({
             }
             onPointerEnter={onRailEntryEnter}
             onPointerLeave={onRailEntryLeave}
+            onKeyDown={onRailEntryKeyDown}
             className="pane-toggle pane-toggle-left p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] data-[active=true]:text-[var(--app-accent)] data-[active=true]:hover:text-[var(--app-accent)]"
             data-active={railPinned ? "true" : "false"}
           >

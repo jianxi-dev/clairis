@@ -1678,6 +1678,9 @@ export default function ReadingRail({
       <div
         data-testid="rail-hover-overlay"
         data-rail-state="overlay"
+        role="dialog"
+        aria-label="阅读空间"
+        aria-modal="false"
         className="rail-hover-overlay"
       >
         <div
