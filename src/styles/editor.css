@@ -2317,6 +2317,8 @@ html[data-pane-scale-active="true"]
 
 .tab-strip {
   min-height: 27px;
+  /* 相邻页签间距取消（#2881）：页签胶囊紧邻、无 32px gap；页签内边距保留。 */
+  gap: 0;
   /* 页签条空白可拖窗：给出抓取语义（#922）。 */
   cursor: grab;
 }
