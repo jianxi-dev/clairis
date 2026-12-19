@@ -765,7 +765,7 @@ export default function TabBar({
           window.addEventListener("pointercancel", onUp);
           window.addEventListener("lostpointercapture", onLost);
         }}
-        className="tab-strip flex min-h-[26px] w-full min-w-0 items-center gap-8 select-none overflow-x-auto px-1"
+        className="tab-strip flex min-h-[26px] w-full min-w-0 items-center select-none overflow-x-auto px-1"
         style={{
           // 底边只由栏目头（pane-header）画一次；页签条再画一遍会叠成加深双线（#1/#23）。
           background: "transparent",

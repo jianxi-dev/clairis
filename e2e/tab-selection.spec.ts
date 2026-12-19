@@ -147,7 +147,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     );
   });
 
-  test("相邻页签间距保持 32px，标题与关闭图标之间压缩（#1138）", async ({
+  test("相邻页签间距为 0px（#2881 取消），标题与关闭图标之间压缩（#1138）", async ({
     page,
   }) => {
     await boot(page);
@@ -156,7 +156,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
 
     const strip = page.locator(".tab-strip").first();
     const gap = await strip.evaluate((el) => getComputedStyle(el).columnGap);
-    expect(gap).toBe("32px");
+    expect(gap).toBe("0px");
 
     const delta = await page.evaluate(() => {
       const tabs = Array.from(
@@ -165,7 +165,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
       const r = tabs.map((t) => t.getBoundingClientRect());
       return r[1].left - (r[0].left + r[0].width);
     });
-    expect(Math.abs(delta - 32)).toBeLessThanOrEqual(2);
+    expect(Math.abs(delta)).toBeLessThanOrEqual(1);
 
     const innerGap = await page.evaluate(() => {
       const tab = document.querySelector<HTMLElement>(
@@ -278,8 +278,8 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     }
     // 等长标题页签收缩后仍近似等宽（激活页签 font-medium 有几像素差）
     expect(spread(narrow.widths)).toBeLessThanOrEqual(EQUAL_WIDTH_TOLERANCE);
-    // 相邻页签不互相覆盖，间距保持 32px
-    expect(narrow.gap).toBe("32px");
+    // 相邻页签不互相覆盖，间距保持 0px（#2881）
+    expect(narrow.gap).toBe("0px");
     for (let i = 1; i < narrow.lefts.length; i += 1) {
       expect(narrow.lefts[i]).toBeGreaterThanOrEqual(
         narrow.rights[i - 1] - 0.5,
@@ -339,7 +339,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     // 等比收缩：等长标题页签收缩到近似等宽（激活页签 font-medium 有几像素差）
     expect(spread(narrow.widths)).toBeLessThanOrEqual(EQUAL_WIDTH_TOLERANCE);
     expect(narrow.widths[0]).toBeLessThan(wide.widths[0]);
-    expect(narrow.gap).toBe("32px");
+    expect(narrow.gap).toBe("0px");
     for (let i = 1; i < narrow.lefts.length; i += 1) {
       expect(narrow.lefts[i]).toBeGreaterThanOrEqual(
         narrow.rights[i - 1] - 0.5,
@@ -429,7 +429,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     });
   });
 
-  test("关闭页签后页签间距保持 32px 且长标题仍硬裁", async ({ page }) => {
+  test("关闭页签后页签间距保持 0px 且长标题仍硬裁", async ({ page }) => {
     await boot(page);
     await openFile(
       page,
@@ -442,7 +442,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     const gapBefore = await strip.evaluate(
       (el) => getComputedStyle(el).columnGap,
     );
-    expect(gapBefore).toBe("32px");
+    expect(gapBefore).toBe("0px");
 
     const tabs = page.locator(".tab-strip [data-tab-id]");
     await tabs.nth(1).hover();
@@ -452,7 +452,7 @@ test.describe("页签弹性伸缩与间距（tab-title-info-surface / shell-tabs
     const gapAfter = await strip.evaluate(
       (el) => getComputedStyle(el).columnGap,
     );
-    expect(gapAfter).toBe("32px");
+    expect(gapAfter).toBe("0px");
 
     const styles = await readTitleStyles(page);
     // 长标题在关闭其他页签后仍硬裁（不会因空间变宽而回退成全显）
