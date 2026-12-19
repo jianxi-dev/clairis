@@ -356,15 +356,19 @@ describe("renderCellText 工具条补全 marks", () => {
       "sketch-pencil",
       "sketch-marker",
     ]) {
-      expect(renderCellText(`<u style="text-decoration-style:${value}">hi</u>`))
-        .toBe(`<u class="cm-underline-${value}" style="text-decoration-style:${value}">hi</u>`);
+      expect(
+        renderCellText(`<u style="text-decoration-style:${value}">hi</u>`),
+      ).toBe(
+        `<u class="cm-underline-${value}" style="text-decoration-style:${value}">hi</u>`,
+      );
     }
   });
 
   it("原生线型不补 cm-underline-* 类（保留原生渲染）", () => {
     for (const value of ["solid", "dashed", "dotted", "wavy"]) {
-      expect(renderCellText(`<u style="text-decoration-style:${value}">hi</u>`))
-        .toBe(`<u style="text-decoration-style:${value}">hi</u>`);
+      expect(
+        renderCellText(`<u style="text-decoration-style:${value}">hi</u>`),
+      ).toBe(`<u style="text-decoration-style:${value}">hi</u>`);
     }
   });
 
@@ -374,9 +378,7 @@ describe("renderCellText 工具条补全 marks", () => {
     const out = roundTrip(nested);
     expect(out).not.toContain("<u><u");
     expect(out).not.toContain("</u></u>");
-    expect(out).toBe(
-      '<u style="text-decoration-style:hollow-dot">hi</u>',
-    );
+    expect(out).toBe('<u style="text-decoration-style:hollow-dot">hi</u>');
   });
 
   it("三层嵌套 <u> 同样折叠成单层", () => {
@@ -726,7 +728,8 @@ describe("applyCellUnderlineStyle", () => {
       style: "sketch-pencil",
       color: "#f2962c",
     });
-    expect(roundTrip(written)).toBe(written);
+    // 显示层补的 cm-underline-* 类在序列化回源码时归一掉，只剩受控 style。
+    expect(roundTrip(written)).toBe(written.replace(/^<u class="[^"]*"/, "<u"));
   });
 });
 
@@ -1523,12 +1526,8 @@ describe("表格选区胶囊（#2146）", () => {
     await nextFrame();
 
     const doc = view.state.doc.toString();
-    expect(doc).toContain(
-      '| <u style="text-decoration-style:dashed">A</u> |',
-    );
-    expect(doc).toContain(
-      '| <u style="text-decoration-style:dashed">甲</u> |',
-    );
+    expect(doc).toContain('| <u style="text-decoration-style:dashed">A</u> |');
+    expect(doc).toContain('| <u style="text-decoration-style:dashed">甲</u> |');
   });
 
   it("选区胶囊下划线：恢复默认剥掉 <u> 壳", async () => {

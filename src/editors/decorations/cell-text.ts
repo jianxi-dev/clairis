@@ -144,7 +144,23 @@ const UNDERLINE_CUSTOM_STYLES = new Set(
 function withUnderlineClass(openTag: string): string {
   const style = /text-decoration-style:\s*([\w-]+)/.exec(openTag)?.[1];
   if (!style || !UNDERLINE_CUSTOM_STYLES.has(style)) return openTag;
+  // 已有同类 class（如从源码里读到的 `<u class="cm-underline-…">`）不重复添加。
+  if (new RegExp(`\\bcm-underline-${style}\\b`).test(openTag)) return openTag;
+  const existing = /\s+class="([^"]*)"/.exec(openTag);
+  if (existing) {
+    const merged = `${existing[1]} cm-underline-${style}`.trim();
+    return openTag.replace(existing[0], ` class="${merged}"`);
+  }
   return openTag.replace(/^<u\b/, `<u class="cm-underline-${style}"`);
+}
+
+/** 从 `<u ...>` 的属性串里取出受控 style 片段（忽略 class 等其它属性）。 */
+function uStyleParts(attrs: string): string[] {
+  const styleAttr = /\bstyle="([^"]*)"/.exec(attrs)?.[1] ?? "";
+  return styleAttr
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => U_STYLE_PART_RE.test(part));
 }
 
 /** 单元格文本最外层 `<u>` 的精确形状（class 在前、仅受控 style，或全无属性）。 */
@@ -200,12 +216,7 @@ export function applyCellUnderlineStyle(
     return match ? match[2] : inner;
   }
   if (match) {
-    const parts = (match[1] ?? "")
-      .replace(/^\s*style="/, "")
-      .replace(/"$/, "")
-      .split(";")
-      .map((part) => part.trim())
-      .filter((part) => U_STYLE_PART_RE.test(part));
+    const parts = uStyleParts(match[1] ?? "");
     if (patch.style) {
       const kept = parts.filter(
         (part) => !part.startsWith("text-decoration-style:"),
@@ -233,12 +244,7 @@ export function applyCellUnderlineStyle(
   // 线色被丢掉（第七轮反馈②）。合并后仍保留嵌套结构，由折叠逻辑统一成一条线。
   if (/<u\b/i.test(inner)) {
     return inner.replace(/<u\b([^>]*)>/gi, (openTag, attrs: string) => {
-      const parts = (attrs ?? "")
-        .replace(/^\s*style="/, "")
-        .replace(/"$/, "")
-        .split(";")
-        .map((part) => part.trim())
-        .filter((part) => U_STYLE_PART_RE.test(part));
+      const parts = uStyleParts(attrs ?? "");
       if (patch.style) {
         const kept = parts.filter(
           (part) => !part.startsWith("text-decoration-style:"),
@@ -259,7 +265,7 @@ export function applyCellUnderlineStyle(
       if (parts.length === 0) return openTag;
       const cls = /class="([^"]*)"/.exec(attrs)?.[1] ?? "";
       const classAttr = cls ? ` class="${cls}"` : "";
-      return `<u${classAttr} style="${parts.join(";")}">`;
+      return withUnderlineClass(`<u${classAttr} style="${parts.join(";")}">`);
     });
   }
   const parts: string[] = [];
@@ -328,7 +334,11 @@ function collapseNestedUnderlines(html: string): string {
   let m: RegExpExecArray | null;
   while ((m = re.exec(html)) !== null) {
     if (m.index > last) {
-      toks.push({ kind: "text", value: html.slice(last, m.index), deleted: false });
+      toks.push({
+        kind: "text",
+        value: html.slice(last, m.index),
+        deleted: false,
+      });
     }
     if (m[0]![1] === "/") {
       toks.push({ kind: "close", deleted: false });
@@ -392,9 +402,15 @@ function collapseNestedUnderlines(html: string): string {
   });
 }
 
-/** 放行标签的开标签：`<u>`、`<u style="text-decoration-*">`（下划线样式面板）、8 色 `mdb-color-*` span。 */
+/**
+ * 放行标签的开标签：`<u>`、带受控 style 的 `<u>`、带自绘线型 `cm-underline-*`
+ * class 的 `<u>`（#2887：源码里存了 class 时必须放行，否则标签会被转义成可见
+ * 文本、破坏列宽），以及 8 色 `mdb-color-*` span。
+ */
+const U_OPEN_CLASS = `\\s+class="cm-underline-(?:hollow-dot|filled-dot|sketch-pencil|sketch-marker)"`;
+const U_OPEN_STYLE = `\\s+style="(?:${U_STYLE_PART_RE.source.slice(1, -1)})(?:;${U_STYLE_PART_RE.source.slice(1, -1)})*"`;
 const ALLOWED_OPEN_RE = new RegExp(
-  `^<(u(?:\\s+style="(?:${U_STYLE_PART_RE.source.slice(1, -1)})(?:;${U_STYLE_PART_RE.source.slice(1, -1)})*")?|span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)")>`,
+  `^<(u(?:(?:${U_OPEN_CLASS})?(?:${U_OPEN_STYLE})?|(?:${U_OPEN_STYLE})?(?:${U_OPEN_CLASS})?)|span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)")>`,
 );
 
 /** 与 `ALLOWED_OPEN_RE` 配对的闭标签。 */
@@ -427,7 +443,7 @@ function slotAllowedTags(text: string, slots: string[]): string {
     let depth = 0;
     let end = -1;
     const scan = new RegExp(
-      `<(?:u(?:\\s+style="[^"]*")?)|<span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)">|<\\/u>|<\\/span>`,
+      `<(?:u(?:\\s+(?:class|style)="[^"]*")*)|<span class="mdb-color-(?:red|orange|yellow|green|cyan|blue|purple|gray)">|<\\/u>|<\\/span>`,
       "g",
     );
     scan.lastIndex = open.index + openTag.length;
@@ -759,7 +775,7 @@ export function cellDomToMarkdown(root: HTMLElement): string {
     if (tag === "em" || tag === "i") return `*${inner()}*`;
     if (tag === "del" || tag === "s") return `~~${inner()}~~`;
     if (tag === "u") {
-      // 下划线样式面板写出的 style 透传（值域与 U_STYLE_PART_RE 互锁，其余丢弃）。
+      // 下划线样式面板写出的 style / 自绘线型 class 透传（受控值域，其余丢弃）。
       const parts = (el.getAttribute("style") ?? "")
         .split(";")
         .map((part) => part.trim())
