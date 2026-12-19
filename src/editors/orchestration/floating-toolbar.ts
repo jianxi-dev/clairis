@@ -1784,6 +1784,129 @@ export function floatingToolbar(allowCapsule = false) {
       calloutBar = bar;
     };
 
+    /**
+     * 空白纸面 / 块两侧留白判定（#2885）。
+     *
+     * CM6 的 `.cm-line` 是整行宽盒，块 widget（图片/标注/表格）两侧的留白仍
+     * 命中 `.cm-line` 或 `.cm-content`；默认 mousedown/dblclick 会按最近坐标
+     * 选中正文或整块（截图里跨标注选中文字并弹胶囊）。这里以几何命中区分
+     * 「真实文字/交互控件」与空白：空白处拦截 mousedown、清旧选区并收工具条，
+     * 文字与块内控件保持既有选择 / 点击行为。
+     */
+    const BLANK_BLOCK_ALLOW_SELECTOR = [
+      "input",
+      "textarea",
+      "select",
+      "button",
+      "a",
+      "[data-media-pane]",
+      ".art-video-player",
+      ".cm-gutters",
+      ".cm-table-cell-input",
+      ".cm-table-cell-text",
+      ".cm-column-editor",
+      ".cm-image-widget",
+      ".cm-media-widget",
+      ".cm-table-wrap",
+      ".cm-columns",
+      ".cm-embed-widget",
+      ".cm-hr",
+      ".cm-checkbox",
+      ".cm-image",
+      ".cm-callout",
+      ".cm-callout-content",
+      ".cm-callout-header",
+      ".cm-callout-icon",
+      ".cm-callout-title-editor",
+      ".cm-callout-editor",
+      ".cm-callout-add-handle",
+      ".cm-dpb-embed",
+      ".dpb-panel",
+      ".dpb-menu",
+      "[data-testid='doc-property-host']",
+    ].join(", ");
+
+    const pointInRect = (
+      rect: DOMRect,
+      x: number,
+      y: number,
+      pad: number,
+    ): boolean =>
+      x >= rect.left - pad &&
+      x <= rect.right + pad &&
+      y >= rect.top - pad &&
+      y <= rect.bottom + pad;
+
+    const lineHasTextAtPoint = (
+      line: HTMLElement,
+      x: number,
+      y: number,
+    ): boolean => {
+      // jsdom（单测）无 Range.getClientRects：无法几何判定时按命中正文处理，
+      // 不改变既有单测行为。
+      if (typeof document.createRange().getClientRects !== "function") {
+        return true;
+      }
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        if (!node.textContent || !node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of Array.from(range.getClientRects())) {
+          // 字形的 client rect 通常小于行高，纵向给 4px 容差。
+          if (pointInRect(rect, x, y, 4)) return true;
+        }
+      }
+      return false;
+    };
+
+    const isBlankEditorSurface = (
+      target: Element,
+      x: number,
+      y: number,
+    ): boolean => {
+      if (!view.dom.contains(target)) return false;
+      if (target.closest(BLANK_BLOCK_ALLOW_SELECTOR)) return false;
+      const line = target.closest<HTMLElement>(".cm-line");
+      if (!line) return true;
+      if (!pointInRect(line.getBoundingClientRect(), x, y, 2)) return true;
+      // 点中行内真实文字：保留 CM6 选词 / 三击选行。
+      if (lineHasTextAtPoint(line, x, y)) return false;
+      // 普通文本行（含空段落）整行仍是正文落点：点行右侧空白可放光标/
+      // 三击选行（既有 e2e 与编辑习惯依赖）；只有块 widget 行（标注/图片/
+      // 表格/分栏/视频/内嵌块/分隔线）的两侧留白才算纸面空白（#2885）。
+      const hasBlockWidget = !!line.querySelector(
+        ".cm-image-widget, .cm-media-widget, .cm-callout, .cm-table-wrap, .cm-columns, .cm-embed-widget, .cm-hr",
+      );
+      return hasBlockWidget;
+    };
+
+    const clearBlankClickState = (): void => {
+      releasePainter();
+      hide();
+      hideCalloutBar();
+      const { from, to } = view.state.selection.main;
+      if (from !== to) {
+        view.dispatch({ selection: { anchor: from } });
+      }
+      const domSel = window.getSelection();
+      if (domSel && !domSel.isCollapsed) domSel.removeAllRanges();
+    };
+
+    const onBlankMouseDown = (e: MouseEvent): void => {
+      if (e.button !== 0) return;
+      // 单击留白保留编辑器聚焦 / 落光标能力（既有交互与 e2e：点纸面空白
+      // 聚焦后键入）；只拦截双击/多击的选词与整块选择，避免弹出工具条。
+      if (e.detail < 2) return;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      if (!isBlankEditorSurface(target, e.clientX, e.clientY)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearBlankClickState();
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       if (
         calloutBar &&
@@ -1796,6 +1919,10 @@ export function floatingToolbar(allowCapsule = false) {
       window.clearTimeout(showTimer);
       const target = e.target;
       if (!(target instanceof HTMLElement)) return;
+      if (isBlankEditorSurface(target, e.clientX, e.clientY)) {
+        clearBlankClickState();
+        return;
+      }
       const card = target.closest(".cm-callout");
       const control = isCalloutControl(target);
       if (import.meta.env.DEV) {
@@ -1973,6 +2100,7 @@ export function floatingToolbar(allowCapsule = false) {
     };
 
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("mousedown", onBlankMouseDown, true);
     document.addEventListener("pointerdown", onEmbedHostPress, true);
     document.addEventListener("pointerdown", onFixedHostPress, true);
     document.addEventListener("focusin", onEmbedInputFocus, true);
@@ -2055,6 +2183,7 @@ export function floatingToolbar(allowCapsule = false) {
       },
       destroy(): void {
         document.removeEventListener("pointerdown", onPointerDown, true);
+        document.removeEventListener("mousedown", onBlankMouseDown, true);
         document.removeEventListener("pointerdown", onEmbedHostPress, true);
         document.removeEventListener("pointerdown", onFixedHostPress, true);
         document.removeEventListener("focusin", onEmbedInputFocus, true);
