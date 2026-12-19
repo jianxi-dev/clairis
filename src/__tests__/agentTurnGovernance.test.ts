@@ -111,7 +111,7 @@ describe("useAiEntry —— 回合治理（turnId / 进度 / 取消）", () => {
     expect(state.turnId).toBe(args.turnId);
     expect(state.turnProgress).toEqual({ phase: "prepare" });
 
-    holder.resolve({ text: "收到。", turns: 1, tool_calls: [] });
+    holder.resolve({ text: "收到。", turns: 1, toolCalls: [], citations: [], warnings: [], turnId: "turn-test" });
     await vi.waitFor(() => {
       expect(useAiEntryStore.getState().submitting).toBe(false);
     });
@@ -151,7 +151,7 @@ describe("useAiEntry —— 回合治理（turnId / 进度 / 取消）", () => {
     fireProgress({ turnId: "别的回合", phase: "done" });
     expect(useAiEntryStore.getState().turnProgress?.phase).toBe("tool");
 
-    holder.resolve({ text: "收到。", turns: 1, tool_calls: [] });
+    holder.resolve({ text: "收到。", turns: 1, toolCalls: [], citations: [], warnings: [], turnId: "turn-test" });
     await vi.waitFor(() => {
       expect(useAiEntryStore.getState().submitting).toBe(false);
     });
@@ -226,7 +226,7 @@ describe("useAiEntry —— 回合治理（turnId / 进度 / 取消）", () => {
     expect(useAiEntryStore.getState().runningSessionId).toBe("default");
     expect(useAiEntryStore.getState().submitting).toBe(true);
 
-    holder.resolve?.({ text: "收到。", turns: 1, tool_calls: [] });
+    holder.resolve?.({ text: "收到。", turns: 1, toolCalls: [], citations: [], warnings: [], turnId: "turn-test" });
     await vi.waitFor(() => {
       expect(useAiEntryStore.getState().runningSessionId).toBeNull();
     });

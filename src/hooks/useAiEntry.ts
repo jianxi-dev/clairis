@@ -37,6 +37,9 @@ export interface AiEntryMessage {
   changed?: boolean;
   /** 发送瞬间冻结的上下文快照（票 2.4 / design §D3）。 */
   snapshot?: ContextSnapshot | null;
+  /** 结构化引用（票 2.8）；仅在 assistant 消息上有值。 */
+  citations?: AgentCitation[];
+  warnings?: string[];
 }
 
 export interface AiSnapshotInfo {
@@ -179,10 +182,42 @@ export function diffViewSpec(
   return patch as Partial<ViewSpec>;
 }
 
-interface AgentReply {
+export interface AgentCitation {
+  evidenceId: string;
+  sourceRef: {
+    sourceId: string;
+    docKey: string;
+    kind: string;
+    title: string;
+    locator: {
+      unitId?: string;
+      sheet?: string;
+      range?: string;
+      headingPath?: string[];
+      slide?: number;
+      shapeId?: string;
+    };
+    quote: string;
+    revision: string;
+    capturedAt: string;
+  };
+}
+
+export interface AgentToolCallSummary {
+  name: string;
+  argsSummary: string;
+  durationMs: number;
+  resultBytes: number;
+  truncated: boolean;
+}
+
+export interface AgentReply {
   text: string;
   turns: number;
-  tool_calls: string[];
+  toolCalls: AgentToolCallSummary[];
+  citations: AgentCitation[];
+  warnings: string[];
+  turnId: string;
 }
 
 /** 回合进度（`agent_turn_progress` 事件投影）。 */
@@ -450,7 +485,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         // 只要本回合调用过写工具就 force 重载（越过窗口，不打断编辑器内容）。
         // 但 tool_calls 含失败调用（Rust 侧无条件记名），写失败时磁盘未变、
         // changed 为 false——此时只重载，不进撤销分支（否则撤销指向同一份配置）。
-        const wrote = reply.tool_calls.some((name) => WRITE_TOOLS.has(name));
+        const wrote = (reply.toolCalls ?? []).some((c) =>
+          WRITE_TOOLS.has(c.name),
+        );
 
         if (wrote) reloadAppConfig(true);
 
@@ -475,6 +512,8 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
             role: "assistant",
             content: reply.text || "已完成。",
             changed,
+            citations: reply.citations ?? [],
+            warnings: reply.warnings ?? [],
           },
           sessionId,
         );

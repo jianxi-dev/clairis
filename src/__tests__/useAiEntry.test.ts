@@ -119,7 +119,7 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "已切换到深色主题。",
           turns: 2,
-          tool_calls: ["patch_config"],
+          toolCalls: [{ name: "patch_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
         });
       return Promise.resolve(null);
     });
@@ -152,7 +152,7 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "已切换到深色主题。",
           turns: 2,
-          tool_calls: ["patch_config"],
+          toolCalls: [{ name: "patch_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
         });
       return Promise.resolve(rustConfig("system"));
     });
@@ -212,7 +212,7 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "已调整配置。",
           turns: 2,
-          tool_calls: ["patch_config"],
+          toolCalls: [{ name: "patch_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
         });
       return Promise.resolve(null);
     });
@@ -234,7 +234,7 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "写入失败。",
           turns: 1,
-          tool_calls: ["patch_config"],
+          toolCalls: [{ name: "patch_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
         });
       return Promise.resolve(null);
     });
@@ -259,7 +259,7 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "当前是浅色主题。",
           turns: 1,
-          tool_calls: ["read_config"],
+          toolCalls: [{ name: "read_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
         });
       return Promise.resolve(null);
     });

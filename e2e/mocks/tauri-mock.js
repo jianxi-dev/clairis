@@ -1694,7 +1694,17 @@ function aiProgressPayload(turnId, phase, extra) {
 }
 
 function aiReply(text, toolCalls, turns) {
-  return { text: text, turns: turns || (toolCalls && toolCalls.length ? 2 : 1), tool_calls: toolCalls || [] };
+  var summaries = (toolCalls || []).map(function (name) {
+    return { name: name, argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false };
+  });
+  return {
+    text: text,
+    turns: turns || (summaries.length ? 2 : 1),
+    toolCalls: summaries,
+    citations: [],
+    warnings: [],
+    turnId: "turn-mock",
+  };
 }
 
 // 挂起中的取消回合：turnId -> { reject }。测试触发「取消测试」后等待 agent_cancel。
@@ -1756,7 +1766,7 @@ function aiCurrentDocQaReply(args) {
     score: 1,
     gaps: [],
   };
-  var reply = aiReply("基于当前文档的回答：" + title, [], 1);
+  var reply = aiReply("基于当前文档的回答：[[ev:ev-1]] " + title, [], 1);
   reply.citations = [{ evidenceId: "ev-1", sourceRef: sourceRef }];
   reply.evidence = [evidenceUnit];
   return reply;
@@ -1776,6 +1786,21 @@ function aiRunAgentTurn(args) {
     var unknown = aiReply("未知工具 workspace_search", [], 1);
     unknown.toolErrors = [{ tool: "workspace_search", kind: "tool" }];
     return Promise.resolve(unknown);
+  }
+
+  if (text.indexOf("非法引用") >= 0) {
+    var illegalReply = aiReply("结论 [[ev:ev-9]]", [], 1);
+    illegalReply.warnings = ["invalid-citation: ev-9 不在本次证据包内，已从回答剥离"];
+    return Promise.resolve(illegalReply);
+  }
+
+  if (text.indexOf("未知锚点") >= 0) {
+    var unknownReply = aiCurrentDocQaReply(args);
+    if (unknownReply.citations && unknownReply.citations[0] && unknownReply.citations[0].sourceRef) {
+      unknownReply.citations[0].sourceRef.locator = { unitId: "missing-anchor" };
+    }
+    unknownReply.text = "未知锚点引用 [[ev:ev-1]]";
+    return Promise.resolve(unknownReply);
   }
 
   if (args && args.handleId && text.indexOf("建议") >= 0) {
