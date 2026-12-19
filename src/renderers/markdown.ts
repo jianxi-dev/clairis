@@ -41,6 +41,7 @@ import { classifyFileEmbed } from "../editors/decorations/fileEmbed";
 import { fileTypeOf, iconOfType, colorOfType } from "../lib/fileType";
 import { isTauriEnv } from "../utils/tauri";
 import { parseColumns, splitTopLevelBlocks } from "../editors/block-tree/index";
+import { normalizeTaskListIndent } from "../lib/taskListIndent";
 
 // ── 块级 HTML 深度闭合（对齐 Obsidian 的 HTML 块行为）────────
 // marked 的 html 正则把块级标签一律吞到下一个空行，用户写
@@ -834,7 +835,9 @@ export function renderMarkdown(
         preprocessAlignmentDivs(stripStructuralTagLines(withWidths)),
       ),
     );
-    let raw = marked.parse(body, { async: false }) as string;
+    let raw = marked.parse(normalizeTaskListIndent(body).text, {
+      async: false,
+    }) as string;
     // 从最外层占位符开始替换：外层 HTML 里嵌着内层占位符，顺序不能颠倒。
     for (const [placeholder, html] of [...columnDivPlaceholders].reverse()) {
       raw = raw.split(placeholder).join(html);

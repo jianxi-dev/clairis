@@ -20,7 +20,7 @@
       padding: 0;
     }
     /* 下沉（方案 A）：浏览器子 webview 反转到主 webview 之下时，DOM 层
-       沿占位区祖先链（html/body/.app-root/.browser-root）透明让下层网页
+       沿占位区祖先链（html/body/#root/.app-root/.browser-root）透明让下层网页
        透出。class 由 BrowserView 按激活态维护（多窗格计数在 browserHost）。
        晨测实证：chrome 表面（页签条/工具栏/侧栏/状态栏）自身无背景，底色
        原本全靠 .app-root 透下来——.app-root 透明后必须让这些表面自绘，
@@ -28,6 +28,9 @@
     html.sink-probe, html.sink-probe body {
       background: transparent !important;
     }
+    /* #root 在 editor.css 铺 var(--app-bg)（#2830）；不在这里放行会盖住
+       下沉的浏览器子 webview，深色主题下表现为整块黑屏。 */
+    html.sink-probe #root,
     html.sink-probe .app-root {
       background: transparent !important;
     }

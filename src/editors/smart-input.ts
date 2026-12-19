@@ -18,7 +18,11 @@ import { syntaxTree } from "@codemirror/language";
 import { isSlashMenuOpen, openSlashMenuAtSlash } from "./slash";
 import { structureTransaction } from "./structure-history";
 import { emptyItemEnterAction } from "./list-indent";
-import { classifyListLine, orderedNumberSync } from "./list-number";
+import {
+  classifyListLine,
+  listOutdentWidth,
+  orderedNumberSync,
+} from "./list-number";
 
 // --- IME 组合守卫 ------------------------------------------------------------
 
@@ -443,10 +447,7 @@ export function smartBackspace(view: EditorView): boolean {
       listInfo.prefixLen + listInfo.indentLen + listInfo.markerLen;
     if (cursorInLine <= markerEnd) {
       if (listInfo.indentLen > 0) {
-        const remove = Math.min(
-          Math.floor(listInfo.indentLen / LIST_INDENT_STEP) * LIST_INDENT_STEP,
-          LIST_INDENT_STEP,
-        );
+        const remove = listOutdentWidth(view.state, line, listInfo);
         if (remove > 0) {
           view.dispatch(
             structureTransaction({
@@ -824,11 +825,8 @@ export function outdentList(view: EditorView): boolean {
   if (info.kind === "plain" || info.markerLen === 0) return false;
 
   const from = line.from;
-  const remove = Math.min(
-    Math.floor(info.indentLen / LIST_INDENT_STEP) * LIST_INDENT_STEP,
-    LIST_INDENT_STEP,
-  );
-  if (remove === 0) return true;
+  const remove = listOutdentWidth(view.state, line, info);
+  if (remove <= 0) return true;
 
   view.dispatch(
     structureTransaction({

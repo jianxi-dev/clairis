@@ -19,6 +19,25 @@ describe("renderMarkdown — GFM 任务列表 & sanitize", () => {
     expect(html).toContain("disabled");
   });
 
+  it("6 空格旧式嵌套任务归一化为嵌套 checkbox，不残留字面 - [ ]", () => {
+    const html = renderMarkdown(
+      "- [ ] sdlk\n- [ ] sdlkf\n      - [ ] \n      - [ ] \n",
+    );
+    expect(html).not.toContain("- [ ]");
+    expect(html.match(/type="checkbox"/g) ?? []).toHaveLength(4);
+    expect(html).toContain("<ul>");
+  });
+
+  it("6 空格任务下的围栏内 - [ ] 不被渲染成 checkbox/列表", () => {
+    const html = renderMarkdown(
+      "- [ ] a\n      - [ ] b\n      ```js\n      - [ ] c\n      ```",
+    );
+    // 只有 a、b 两个真实任务项；fence 内的 c 是代码文本（被语法高亮拆成 span）。
+    expect(html.match(/type="checkbox"/g) ?? []).toHaveLength(2);
+    expect(html).toContain("<code");
+    expect(html).toContain("code-block");
+  });
+
   it("恶意 input 属性被剥离（仅 checkbox+disabled 放行）", () => {
     const html = renderMarkdown(
       '<input type="text" name="x" onerror="alert(1)">\n\nplain',

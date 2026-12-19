@@ -1734,6 +1734,82 @@ pub fn migrate_menus_user_override(base: &Path) -> Option<bool> {
     Some(true)
 }
 
+/// user/menus.json 旧默认文案（`tab-reload` = 刷新）→ 新默认（重新加载）。
+const MENUS_RELOAD_LABEL_MARKER: &str = ".menus-reload-label-v1";
+
+fn menus_reload_label_marker(base: &Path) -> PathBuf {
+    base.join("user").join(MENUS_RELOAD_LABEL_MARKER)
+}
+
+/// 迁移旧 `user/menus.json` 中沿用旧默认文案的 `tab-reload` 项。
+/// 仅当用户值仍等于旧默认「刷新」时改为内嵌默认；自定义文案保持不变。
+/// 缺失 / 坏 JSON / 无 items / 标记已存在 → 不动文件。
+pub fn migrate_menus_reload_label(base: &Path) -> Option<bool> {
+    let spec = find_surface("menus")?;
+    if menus_reload_label_marker(base).exists() {
+        return Some(false);
+    }
+    let path = user_override_path(base, spec);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(_) => {
+            let _ = std::fs::create_dir_all(path.parent()?);
+            let _ = std::fs::write(menus_reload_label_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let mut value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = std::fs::write(menus_reload_label_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let new_label = embedded_menu_item_by_id("tab-reload").and_then(|item| {
+        item.get("label")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    });
+    let Some(new_label) = new_label else {
+        let _ = std::fs::write(menus_reload_label_marker(base), "1");
+        return Some(false);
+    };
+    let mut changed = false;
+    if let Some(items) = value.get_mut("items").and_then(|v| v.as_array_mut()) {
+        for item in items.iter_mut() {
+            if item.get("id").and_then(|v| v.as_str()) != Some("tab-reload") {
+                continue;
+            }
+            if item.get("label").and_then(|v| v.as_str()) == Some("刷新") && new_label != "刷新"
+            {
+                item["label"] = Value::String(new_label.clone());
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        if let Some(parent) = path.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                return Some(false);
+            }
+        }
+        let _ = std::fs::copy(
+            &path,
+            path.with_extension(format!(
+                "json.bak-{}",
+                chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S-%6fZ")
+            )),
+        );
+        let data = serde_json::to_vec_pretty(&value).unwrap_or_default();
+        if atomic_write(&path, &data).is_err() {
+            return Some(false);
+        }
+        info!("user/menus.json tab-reload 文案迁移为重新加载（#2829）");
+    }
+    let _ = std::fs::write(menus_reload_label_marker(base), "1");
+    Some(changed)
+}
+
 /// 同目录临时文件 → fsync → rename（与 config.rs 的 atomic_write 同语义）。
 fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let dir = path
@@ -4869,6 +4945,65 @@ mod tests {
             raw,
             "已含两项时不得改写（旧分栏项也保留）"
         );
+    }
+
+    #[test]
+    fn menus文案迁移_旧默认刷新改为内嵌默认并备份() {
+        let dir = temp_base("menus_reload_label_legacy");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            r#"{"items":[{"id":"tab-reload","group":"pane-header","order":1,"label":"刷新","icon":"refresh","action":"reload","enabled":true}]}"#,
+        );
+        assert_eq!(migrate_menus_reload_label(base), Some(true));
+        let value = read_menus_user(base);
+        let items = value["items"].as_array().unwrap();
+        let reload = items.iter().find(|i| i["id"] == "tab-reload").unwrap();
+        let default_label = embedded_menu_item_by_id("tab-reload")
+            .and_then(|i| i.get("label").and_then(|v| v.as_str()).map(str::to_string))
+            .unwrap();
+        assert_eq!(reload["label"].as_str(), Some(default_label.as_str()));
+        assert_ne!(default_label, "刷新");
+
+        let bak = std::fs::read_dir(base.join("user"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| n.starts_with("menus.json.bak-"))
+            .expect("迁移前备份必须存在");
+        let before: Value =
+            serde_json::from_str(&std::fs::read_to_string(base.join("user").join(bak)).unwrap())
+                .unwrap();
+        assert_eq!(before["items"][0]["label"], "刷新");
+        assert!(base.join("user").join(".menus-reload-label-v1").exists());
+        assert_eq!(migrate_menus_reload_label(base), Some(false));
+    }
+
+    #[test]
+    fn menus文案迁移_自定义文案保持不动() {
+        let dir = temp_base("menus_reload_label_custom");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            r#"{"items":[{"id":"tab-reload","label":"我的刷新"}]}"#,
+        );
+        assert_eq!(migrate_menus_reload_label(base), Some(false));
+        let value = read_menus_user(base);
+        assert_eq!(value["items"][0]["label"], "我的刷新");
+        assert!(base.join("user").join(".menus-reload-label-v1").exists());
+    }
+
+    #[test]
+    fn menus文案迁移_坏JSON不改写文件只写标记() {
+        let dir = temp_base("menus_reload_label_badjson");
+        let base = dir.path();
+        write_menus_user(base, "not-json");
+        assert_eq!(migrate_menus_reload_label(base), Some(false));
+        assert_eq!(
+            std::fs::read_to_string(base.join("user").join("menus.json")).unwrap(),
+            "not-json"
+        );
+        assert!(base.join("user").join(".menus-reload-label-v1").exists());
     }
 
     #[test]

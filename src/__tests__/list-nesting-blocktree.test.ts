@@ -14,7 +14,11 @@ import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { indentWithTab, defaultKeymap } from "@codemirror/commands";
 import { buildBlockTree } from "../editors/block-tree";
-import { listLineDepths } from "../editors/list-number";
+import {
+  classifyListLine,
+  listLineDepths,
+  listOutdentWidth,
+} from "../editors/list-number";
 import { createListDecorations } from "../editors/decorations/list";
 import { smartInput } from "../editors/smart-input";
 import { createExtensions } from "../editors/setup";
@@ -98,6 +102,43 @@ describe("listLineDepths", () => {
     expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([
       0, 0, 0, 1, 1, 1, 0, 0,
     ]);
+  });
+
+  it("6 空格旧式嵌套任务按归一化层级回落到 depth 1", () => {
+    const doc = [
+      "- [ ] sdlk",
+      "- [ ] sdlkf",
+      "      - [ ] ",
+      "      - [ ] ",
+      "",
+    ].join("\n");
+    expect(depthSequence(listLineDepths(stateOf(doc)), doc)).toEqual([
+      0, 0, 1, 1,
+    ]);
+  });
+
+  it("6 空格旧式嵌套任务退层宽度为整层（不是残留 2 空格）", () => {
+    const state = stateOf("- [ ] sdlkf\n      - [ ] ");
+    const line = state.doc.line(2);
+    expect(listOutdentWidth(state, line, classifyListLine(line.text))).toBe(6);
+  });
+
+  it("6→4 退层宽度为 4（落到父行缩进 0，无残留）", () => {
+    const state = stateOf("- [ ] a\n      - [ ] b\n    - [ ] c");
+    const line = state.doc.line(3);
+    expect(listOutdentWidth(state, line, classifyListLine(line.text))).toBe(4);
+  });
+
+  it("6→2 退层宽度为 2（落到父行缩进 0，无残留）", () => {
+    const state = stateOf("- [ ] a\n      - [ ] b\n  - [ ] c");
+    const line = state.doc.line(3);
+    expect(listOutdentWidth(state, line, classifyListLine(line.text))).toBe(2);
+  });
+
+  it("2 空格普通层级退层宽度为 2", () => {
+    const state = stateOf("- [ ] a\n  - [ ] b");
+    const line = state.doc.line(2);
+    expect(listOutdentWidth(state, line, classifyListLine(line.text))).toBe(2);
   });
 
   it("空文档 / 无列表返回空 Map", () => {

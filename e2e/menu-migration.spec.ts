@@ -44,7 +44,7 @@ async function openTabMenu(page: Page): Promise<void> {
 }
 
 test.describe("页签右键菜单：12 项与顺序", () => {
-  test("顶层恰好 12 项，导出 < 打印+1 < 复制路径 < 复制文件 < 打开文件位置，刷新 < 关闭", async ({
+  test("顶层恰好 12 项，导出 < 打印+1 < 复制路径 < 复制文件 < 打开文件位置，重新加载 < 关闭", async ({
     page,
   }) => {
     await boot(page);
@@ -65,7 +65,7 @@ test.describe("页签右键菜单：12 项与顺序", () => {
       "复制文件",
       "打开文件位置",
       "移动到…",
-      "刷新",
+      "重新加载",
       "关闭",
       "关闭其他",
     ]);
@@ -78,7 +78,7 @@ test.describe("页签右键菜单：12 项与顺序", () => {
     expect(exportIdx).toBeLessThan(idx("复制路径"));
     expect(idx("复制路径")).toBeLessThan(idx("复制文件"));
     expect(idx("复制文件")).toBeLessThan(idx("打开文件位置"));
-    expect(idx("刷新")).toBeLessThan(idx("关闭"));
+    expect(idx("重新加载")).toBeLessThan(idx("关闭"));
 
     await shot(page, "tab-menu-open");
   });
@@ -123,7 +123,7 @@ test.describe("导出子菜单就地展开", () => {
 });
 
 test.describe("格头 ⋯ 菜单只剩格级动作", () => {
-  test("恰好 6 项且不含导出 / 刷新 / 打开文件位置", async ({ page }) => {
+  test("恰好 6 项且不含导出 / 重新加载 / 打开文件位置", async ({ page }) => {
     await boot(page);
     await page.locator('[data-testid="pane-menu-button"]').first().click();
     const menu = page.locator('[data-testid="pane-menu"]');
