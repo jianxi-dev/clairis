@@ -42,6 +42,10 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
 window.__biaoyue_store__ = null;
 window.__biaoyue_saved_files__ = [];
 window.__biaoyue_saved_binaries__ = [];
+// Agent 调用记录（票 2.4）：e2e 断言证据包形状与「只发问题」用。
+window.__biaoyue_agent_calls__ = [];
+// 证据卡 mock 写索引计数：恒为 0（证据卡绝不写 index）。
+window.__biaoyue_index_writes__ = 0;
 // 窗口拖动观测：mock 环境无真实窗口位移，记录 startDragging 调用次数供 e2e 断言。
 window.__dragCalls__ = 0;
 window.__mock_emit__ = function (event, payload) {
@@ -1379,6 +1383,93 @@ function mockSessionsDelete(id) {
   return null;
 }
 
+// 证据卡持久化 mock（票 2.4）：localStorage 存 map，模拟 user-state/evidence/<id>.json。
+var EVIDENCE_STORAGE_KEY = "biaoyue.mock.evidence";
+
+function mockEvidenceRead() {
+  try {
+    var raw = window.localStorage.getItem(EVIDENCE_STORAGE_KEY);
+    var parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function mockEvidenceWrite(map) {
+  try {
+    window.localStorage.setItem(EVIDENCE_STORAGE_KEY, JSON.stringify(map));
+  } catch (e) {
+    /* 存储不可用时仅在内存里保留 */
+  }
+}
+
+function mockValidEvidenceId(id) {
+  return typeof id === "string" && /^ev-[A-Za-z0-9._-]+$/.test(id);
+}
+
+var MOCK_UNIT_KINDS = {
+  heading: true,
+  paragraph: true,
+  table: true,
+  list: true,
+  "sheet-range": true,
+  page: true,
+  selection: true,
+};
+
+function mockEvidenceList() {
+  var map = mockEvidenceRead();
+  var list = [];
+  for (var id in map) {
+    if (!Object.prototype.hasOwnProperty.call(map, id)) continue;
+    var card = map[id];
+    if (!card || typeof card !== "object") continue;
+    if (!mockValidEvidenceId(card.evidenceId)) continue;
+    if (!card.sourceRef || typeof card.sourceRef !== "object") continue;
+    if (!MOCK_UNIT_KINDS[card.unitKind]) continue;
+    if (typeof card.text !== "string") continue;
+    list.push(card);
+  }
+  list.sort(function (a, b) {
+    return String(b.capturedAt || "").localeCompare(String(a.capturedAt || ""));
+  });
+  return list;
+}
+
+function mockEvidenceSave(unit) {
+  if (!unit || typeof unit !== "object" || !mockValidEvidenceId(unit.evidenceId)) {
+    return null;
+  }
+  if (!unit.sourceRef || typeof unit.sourceRef !== "object") return null;
+  if (!MOCK_UNIT_KINDS[unit.unitKind]) return null;
+  if (typeof unit.text !== "string") return null;
+  var card = JSON.parse(JSON.stringify(unit));
+  card.capturedAt =
+    card.capturedAt || unit.sourceRef.capturedAt || new Date().toISOString();
+  card.revision = unit.sourceRef.revision || card.revision || "";
+  card.score =
+    typeof card.score === "number" && isFinite(card.score)
+      ? Math.max(0, Math.min(1, card.score))
+      : 1;
+  if (!Array.isArray(card.gaps)) card.gaps = [];
+  var map = mockEvidenceRead();
+  map[card.evidenceId] = card;
+  mockEvidenceWrite(map);
+  // 证据卡绝不写 index：__biaoyue_index_writes__ 恒为 0。
+  return JSON.parse(JSON.stringify(card));
+}
+
+function mockEvidenceDelete(id) {
+  if (!mockValidEvidenceId(id)) return null;
+  var map = mockEvidenceRead();
+  if (Object.prototype.hasOwnProperty.call(map, id)) {
+    delete map[id];
+    mockEvidenceWrite(map);
+  }
+  return null;
+}
+
 function aiProgressPayload(turnId, phase, extra) {
   var payload = { turnId: turnId, phase: phase };
   if (extra) {
@@ -1399,6 +1490,7 @@ var aiPendingCancels = {};
 function aiRunAgentTurn(args) {
   var messages = args && args.messages ? args.messages : [];
   var turnId = args && args.turnId ? args.turnId : "turn-mock";
+  window.__biaoyue_agent_calls__.push(JSON.parse(JSON.stringify(args)));
   var text = messages
     .map(function (m) {
       return (m && m.content) || "";
@@ -2235,6 +2327,11 @@ function mockInvoke(cmd, args) {
     return mockSessionsSave(args.session);
   if (cmd === "sessions_delete" && args && args.id)
     return mockSessionsDelete(args.id);
+  if (cmd === "evidence_list") return mockEvidenceList();
+  if (cmd === "evidence_save" && args && args.unit)
+    return mockEvidenceSave(args.unit);
+  if (cmd === "evidence_delete" && args && args.id)
+    return mockEvidenceDelete(args.id);
   if (cmd === "save_binary_as_file" && args) {
     window.__biaoyue_saved_binaries__.push({
       base64: args.base64,

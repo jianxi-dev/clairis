@@ -12,6 +12,10 @@ import {
 } from "../../hooks/useAiEntry";
 import { findLeaf } from "../../lib/paneTree";
 import { isBrowserKind, useStore } from "../../stores/index";
+import {
+  makeEvidenceUnit,
+  type EvidenceUnit,
+} from "../../lib/agent/evidence";
 import AiConversation from "./AiConversation";
 import Icon from "../Icon";
 
@@ -194,6 +198,52 @@ function ContextChips() {
     isBrowserKind(t.fileKind),
   );
 
+  const saveSelection = () => {
+    const store = useStore.getState();
+    const panelId = store.focusedPaneId;
+    const leaf = findLeaf(store.paneRoot, panelId);
+    const tabId = leaf?.activeTabId ?? null;
+    const tab = tabId ? store.tabs[tabId] : undefined;
+    const ai = useAiEntryStore.getState();
+    const snapshot = ai.captureSnapshot();
+    const domText = window.getSelection()?.toString() ?? "";
+    const hasSnapshotSelection =
+      snapshot !== null && snapshot.selection.to > snapshot.selection.from;
+    const selectionText = domText.trim()
+      ? domText
+      : hasSnapshotSelection
+        ? snapshot.beforeText
+        : "";
+    if (!tab || !selectionText.trim()) return;
+    const path =
+      snapshot?.path || tab.documentHandle?.canonicalPath || tab.path || "";
+    const revision =
+      snapshot?.baseRevision ||
+      tab.documentHandle?.revision ||
+      String(tab.contentRevision ?? 0);
+    const existing = new Set(ai.evidenceCards.map((c) => c.evidenceId));
+    let seq = Date.now();
+    while (existing.has(`ev-${seq}`)) seq += 1;
+    const unit: EvidenceUnit = makeEvidenceUnit({
+      evidenceId: `ev-${seq}`,
+      sourceRef: {
+        sourceId: "local-doc",
+        docKey: `doc:${path}`,
+        kind: tab.fileKind,
+        title: tab.title,
+        locator: {},
+        quote: selectionText.slice(0, 200),
+        revision,
+        capturedAt: new Date().toISOString(),
+      },
+      unitKind: "selection",
+      text: selectionText,
+      score: 1,
+      gaps: [],
+    });
+    void ai.saveEvidenceCard(unit);
+  };
+
   return (
     <div
       data-agent-chips
@@ -216,6 +266,16 @@ function ContextChips() {
           选区 {selectionCount} 字
         </span>
       )}
+      {selectionCount > 0 && (
+        <button
+          type="button"
+          data-evidence-save
+          onClick={saveSelection}
+          className="rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-text)]"
+        >
+          存为证据卡
+        </button>
+      )}
       {browserTabs.map((t) => (
         <span
           key={t.id}
@@ -226,6 +286,62 @@ function ContextChips() {
           {t.browserState?.title || t.title}
         </span>
       ))}
+    </div>
+  );
+}
+
+/** 证据卡列表（票 2.4）：展示已存证据卡，可删除。 */
+function EvidenceCardList() {
+  const cards = useAiEntryStore((s) => s.evidenceCards);
+  const loading = useAiEntryStore((s) => s.evidenceLoading);
+  if (cards.length === 0 && !loading) {
+    return (
+      <div
+        data-evidence-list
+        data-empty="true"
+        className="shrink-0 border-b border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-3)]"
+      >
+        暂无证据卡
+      </div>
+    );
+  }
+  return (
+    <div
+      data-evidence-list
+      className="shrink-0 border-b border-[var(--app-border)] px-2 py-1"
+    >
+      <div className="mb-0.5 text-xs text-[var(--app-text-3)]">证据卡</div>
+      <div className="flex max-h-32 flex-col gap-1 overflow-y-auto">
+        {cards.map((card) => (
+          <div
+            key={card.evidenceId}
+            data-evidence-card
+            data-evidence-id={card.evidenceId}
+            className="flex items-start gap-1 rounded border border-[var(--app-border)] px-1.5 py-1"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs text-[var(--app-text-2)]">
+                {card.text || card.sourceRef?.quote || "（空）"}
+              </div>
+              <div className="text-[10px] text-[var(--app-text-3)]">
+                {card.unitKind} · {card.sourceRef?.title ?? ""}
+              </div>
+            </div>
+            <button
+              type="button"
+              data-evidence-delete
+              aria-label="删除证据卡"
+              title="删除证据卡"
+              onClick={() =>
+                void useAiEntryStore.getState().deleteEvidenceCard(card.evidenceId)
+              }
+              className="shrink-0 rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+            >
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -252,6 +368,10 @@ export default function AgentSidebar() {
     return () => {
       el.style.width = "";
     };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) void useAiEntryStore.getState().loadEvidenceCards();
   }, [open]);
 
   const onPointerDown = useCallback((e: ReactPointerEvent) => {
@@ -361,6 +481,7 @@ export default function AgentSidebar() {
         ))}
       </div>
       <ContextChips />
+      <EvidenceCardList />
       <div className="min-h-0 flex-1">
         <AiConversation />
       </div>

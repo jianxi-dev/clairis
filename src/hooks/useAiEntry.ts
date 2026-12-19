@@ -4,8 +4,21 @@ import { listen } from "@tauri-apps/api/event";
 import { isTauriEnv } from "../utils/tauri";
 import { useEditorStore } from "../stores/editorStore";
 import { useStore } from "../stores/index";
+import { findLeaf } from "../lib/paneTree";
 import { reloadAppConfig, saveAppConfig, WRITE_TOOLS } from "./useConfig";
 import { humanizeAgentError } from "../lib/aiErrors";
+import {
+  captureContextSnapshot,
+  readDomSelectionText,
+  snapshotSourceRef,
+  type ContextSnapshot,
+} from "../lib/agent/contextSnapshot";
+import {
+  buildEvidencePack,
+  toEvidenceCard,
+  type EvidenceCard,
+  type EvidenceUnit,
+} from "../lib/agent/evidence";
 import {
   applySpec,
   humanizeChange,
@@ -20,6 +33,8 @@ export interface AiEntryMessage {
   content: string;
   isError?: boolean;
   changed?: boolean;
+  /** 发送瞬间冻结的上下文快照（票 2.4 / design §D3）。 */
+  snapshot?: ContextSnapshot | null;
 }
 
 export interface AiSnapshotInfo {
@@ -37,6 +52,8 @@ export interface AgentSession {
   createdAt: string;
   updatedAt: string;
   messages: AiEntryMessage[];
+  /** 发起时冻结的上下文快照（票 2.4 / design §D7）。 */
+  context?: ContextSnapshot | null;
 }
 
 /** 会话 id 安全 slug：仅 `[A-Za-z0-9._-]`，且不含 `.` / `..` / 路径分隔。 */
@@ -195,6 +212,8 @@ interface AiEntryState {
   agentSidebarOpen: boolean;
   activeSessionId: string;
   sessions: Record<string, AgentSession>;
+  evidenceCards: EvidenceCard[];
+  evidenceLoading: boolean;
 
   openOverlay: () => void;
   closeOverlay: () => void;
@@ -230,6 +249,12 @@ interface AiEntryState {
   loadSessions: () => Promise<void>;
   continueInSidebar: () => void;
   setTurnProgress: (progress: AgentTurnProgress | null) => void;
+
+  // 证据卡（票 2.4）
+  loadEvidenceCards: () => Promise<void>;
+  saveEvidenceCard: (unit: EvidenceUnit) => Promise<void>;
+  deleteEvidenceCard: (id: string) => Promise<void>;
+  captureSnapshot: () => ContextSnapshot | null;
 }
 
 /** 活动会话的消息（组件与测试的唯一读取口径）。 */
@@ -244,6 +269,14 @@ export function selectActiveSession(s: AiEntryState): AgentSession | null {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+/** 快照路由用：按 panelId 取该格当前页签（无 active-view 回退）。 */
+function tabForSnapshot(snapshot: ContextSnapshot) {
+  const state = useStore.getState();
+  const leaf = findLeaf(state.paneRoot, snapshot.panelId);
+  const tabId = leaf?.activeTabId ?? snapshot.tabId;
+  return state.tabs[tabId];
 }
 
 function makeSession(id: string, title = "新对话"): AgentSession {
@@ -331,6 +364,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     if (!trimmed || get().submitting) return;
     const sessionId = get().activeSessionId;
     const turnId = newTurnId();
+    const snapshot = get().captureSnapshot();
     set({
       input: "",
       submitting: true,
@@ -338,7 +372,19 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       turnId,
       turnProgress: { phase: "prepare" },
     });
-    appendMessage({ id: nextId(), role: "user", content: trimmed }, sessionId);
+    appendMessage(
+      { id: nextId(), role: "user", content: trimmed, snapshot },
+      sessionId,
+    );
+    {
+      const { sessions } = get();
+      const session = sessions[sessionId];
+      if (session) {
+        const next: AgentSession = { ...session, context: snapshot };
+        set({ sessions: { ...sessions, [sessionId]: next } });
+        persistSession(next);
+      }
+    }
     void ensureProgressListener();
 
     if (!isTauriEnv()) {
@@ -355,6 +401,22 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       return;
     }
 
+    const hasSelection =
+      snapshot !== null && snapshot.selection.to > snapshot.selection.from;
+    const evidencePack = snapshot
+      ? buildEvidencePack({
+          sourceRef: snapshotSourceRef(snapshot, tabForSnapshot(snapshot)),
+          selection: hasSelection
+            ? {
+                from: snapshot.selection.from,
+                to: snapshot.selection.to,
+                text: snapshot.beforeText,
+              }
+            : null,
+          docText: snapshot.beforeText,
+        }).units
+      : null;
+
     void (async () => {
       try {
         const before = await invoke<string[]>("list_config_snapshots");
@@ -365,6 +427,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         const reply = await invoke<AgentReply>("run_agent_turn", {
           messages: [{ role: "user", content: trimmed }],
           turnId,
+          ...(evidencePack ? { evidence: evidencePack } : {}),
         });
         const after = await invoke<string[]>("list_config_snapshots");
         const changed = after.length > before.length;
@@ -433,6 +496,54 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     agentSidebarOpen: false,
     activeSessionId: "default",
     sessions: { default: makeSession("default") },
+    evidenceCards: [],
+    evidenceLoading: false,
+
+    captureSnapshot: () => {
+      const state = useStore.getState();
+      const panelId = state.focusedPaneId;
+      const leaf = findLeaf(state.paneRoot, panelId);
+      const tabId = leaf?.activeTabId ?? null;
+      const tab = tabId ? state.tabs[tabId] : undefined;
+      return captureContextSnapshot({
+        panelId,
+        tab,
+        domSelectionText: readDomSelectionText(),
+      });
+    },
+
+    loadEvidenceCards: () => {
+      if (!isTauriEnv()) {
+        set({ evidenceCards: [], evidenceLoading: false });
+        return Promise.resolve();
+      }
+      set({ evidenceLoading: true });
+      return Promise.resolve(
+        invoke<EvidenceCard[]>("evidence_list"),
+      )
+        .then((list) => {
+          set({
+            evidenceCards: Array.isArray(list) ? list : [],
+            evidenceLoading: false,
+          });
+        })
+        .catch(() => set({ evidenceLoading: false }));
+    },
+
+    saveEvidenceCard: async (unit) => {
+      const card = toEvidenceCard(unit);
+      if (isTauriEnv()) {
+        await invoke("evidence_save", { unit: card });
+      }
+      await get().loadEvidenceCards();
+    },
+
+    deleteEvidenceCard: async (id) => {
+      if (isTauriEnv()) {
+        await invoke("evidence_delete", { id });
+      }
+      await get().loadEvidenceCards();
+    },
 
     openOverlay: () => set({ overlayOpen: true }),
     closeOverlay: () =>
@@ -637,9 +748,15 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       );
     },
 
-    toggleAgentSidebar: () =>
-      set((s) => ({ agentSidebarOpen: !s.agentSidebarOpen })),
-    openAgentSidebar: () => set({ agentSidebarOpen: true }),
+    toggleAgentSidebar: () => {
+      const next = !get().agentSidebarOpen;
+      set({ agentSidebarOpen: next });
+      if (next) void get().loadEvidenceCards();
+    },
+    openAgentSidebar: () => {
+      set({ agentSidebarOpen: true });
+      void get().loadEvidenceCards();
+    },
     closeAgentSidebar: () => set({ agentSidebarOpen: false }),
 
     createSession: () => {
@@ -742,6 +859,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
                   ? s.updatedAt
                   : at,
               messages: s.messages,
+              ...(s.context && typeof s.context === "object"
+                ? { context: s.context }
+                : {}),
             };
           }
           const active = Object.values(sessions).sort((a, b) =>
@@ -760,6 +880,12 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
 
     continueInSidebar: () => {
       set({ overlayOpen: false, input: "", agentSidebarOpen: true });
+      void get().loadEvidenceCards();
     },
   };
 });
+
+if (typeof window !== "undefined") {
+  (window as unknown as Record<string, unknown>).__biaoyue_ai_store__ =
+    useAiEntryStore;
+}

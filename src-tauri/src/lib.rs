@@ -6,6 +6,7 @@ mod document_service;
 mod docx_viewer;
 mod drawio_viewer;
 mod errors;
+mod evidence;
 mod excalidraw_viewer;
 mod extension_packages;
 mod extensions;
@@ -700,6 +701,9 @@ pub fn run() {
             commands::sessions_cmd::sessions_list,
             commands::sessions_cmd::sessions_save,
             commands::sessions_cmd::sessions_delete,
+            commands::evidence_cmd::evidence_list,
+            commands::evidence_cmd::evidence_save,
+            commands::evidence_cmd::evidence_delete,
             docx_viewer::read_docx_document,
             docx_viewer::read_docx_structure_document,
             xlsx_viewer::read_xlsx_document,

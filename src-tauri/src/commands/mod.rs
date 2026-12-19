@@ -5,6 +5,7 @@ pub mod browser_probe;
 pub mod capture;
 pub mod config_cmd;
 pub mod directory;
+pub mod evidence_cmd;
 pub mod file;
 pub mod lamp_cmd;
 pub mod recent;
