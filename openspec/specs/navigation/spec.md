@@ -373,32 +373,6 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 - **WHEN** 卡片处于最小高度
 - **THEN** 缩略图、阅读进度与底部动作行的矩形 SHALL 两两不相交
 
-### Requirement: AI 两形态
-
-AI SHALL 有全产品唯一入口：状态栏星芒图标。小窗形态 SHALL 为 285×260、默认右下角距边 16px、标题栏可拖动、四边四角可缩放、× 可关闭；「停靠到右侧」SHALL 将其嵌入分栏树（默认右侧 28% 宽，可拖宽/关闭/再分），⋯ 菜单 SHALL 提供「脱离为小窗」；两形态 SHALL 共享同一对话历史。⌘⇧A SHALL 切换 AI 小窗（⇄ 停靠窗格）。AI 改动 SHALL 有确认卡 + 撤销条（3s 淡出、hover 重现）+ 快照（最近 10 份）。
-
-AI 停靠栏 SHALL NOT 接收文件页签：停靠态下无论是卡片双击、卡片「打开」按钮、`Ctrl+O` 还是拖拽打开文件，页签 SHALL 落到普通内容栏——优先当前聚焦的普通栏，其次最近聚焦的普通栏，最后首个普通栏；打开后 SHALL 立即可见，SHALL NOT 出现「已打开但界面不显示」。打开文件 SHALL NOT 改变 AI 栏的页签数量与对话状态。
-
-#### Scenario: 停靠态卡片打开文件
-
-- **WHEN** AI 已停靠到右栏且焦点在 AI 栏，用户双击一张 md 卡片
-- **THEN** 该文件 SHALL 在工作区普通栏中打开并显示内容，AI 栏页签数变化 SHALL 为 0
-
-#### Scenario: 停靠态 Ctrl+O
-
-- **WHEN** AI 已停靠到右栏，用户按 `Ctrl+O` 并选择一个文件
-- **THEN** 文件 SHALL 打开在普通内容栏，SHALL NOT 落入 AI 栏
-
-#### Scenario: 停靠与脱离
-
-- **WHEN** 用户在小窗头部点击「停靠到右侧」，再从停靠窗格 ⋯ 选择「脱离为小窗」
-- **THEN** AI SHALL 先成为右侧分栏窗格（约 28% 宽），脱离后回到小窗形态，对话历史 SHALL 保持连续
-
-#### Scenario: 确认卡与撤销
-
-- **WHEN** AI 执行一次视图改写（默认档）
-- **THEN** 首次 SHALL 弹人话确认卡，本会话后续同类操作 SHALL 静默执行且出现撤销条（3s 淡出），撤销后视图 SHALL 完整还原
-
 ### Requirement: 设置左导航 10 区
 
 设置（⌘,）SHALL 为左导航 10 区：外观、编辑器、阅读空间、网格概览、悬浮预览、AI 服务、扩展、快捷键、数据与备份、关于。外观区 SHALL 含主题（浅/深/暖）、字号、跟随系统外观（默认开）；悬浮预览区 SHALL 含阅读空间悬停开关与网格预览模式（悬停/点击/关闭）；AI 服务区 SHALL 列 DeepSeek/通义/Kimi/GLM/WorkBuddy/OpenCode/Pi/自定义，本地 LLM 与多 agent SHALL 标「规划中」，key SHALL 只存钥匙串；快捷键区 SHALL 显示核心 7 条与「查看完整列表」。
@@ -881,4 +855,23 @@ AI 入口图标 SHALL 保持强调色常亮，不受上述静息/悬停规则约
 
 - **WHEN** 用户点击入口或按 `⌘\` 切换
 - **THEN** 显示/隐藏持久两态 SHALL 按现行语义切换（宽度记忆恢复），SHALL NOT 因浮层引入而改变
+
+### Requirement: 右侧 Agent 边栏（全局列）
+
+应用 SHALL 将右侧 Agent 边栏作为全局列（非 pane leaf）渲染，SHALL NOT 进入分栏树、SHALL NOT 接收文件页签。文件 SHALL 始终在内容 pane 打开。窗格最右的「右边栏」图标 SHALL 全局唯一且在所有 pane 布局下位置稳定（与「左右栏切换图标」一致）。
+
+#### Scenario: 右栏不进入分栏树
+
+- **WHEN** 用户打开右侧 Agent 边栏并执行分栏（右分 / 下分）
+- **THEN** 分栏树节点中 SHALL NOT 出现 AI leaf，右侧 Agent 边栏仍为全局列（出现数 = 1）
+
+#### Scenario: 多 pane 右栏唯一
+
+- **WHEN** 工作区有 2 个以上 pane
+- **THEN** 窗格最右「右边栏」图标数 SHALL 为 1，各 pane header 内 SHALL NOT 复制该图标
+
+#### Scenario: 文件落在内容 pane
+
+- **WHEN** 右侧 Agent 边栏打开时双击卡片打开文件
+- **THEN** 文件 SHALL 在内容 pane 打开并可见，右侧 Agent 边栏页签数 SHALL 为 0
 
