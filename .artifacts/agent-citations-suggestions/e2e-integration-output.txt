@@ -1,0 +1,8 @@
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 2 tests using 1 worker
+
+  ✓  1 e2e/agent-citations-suggestions-e2e.spec.ts:150:1 › 全链 A：DOCX/XLSX/DRAWIO 问答 → 引用 chip 定位 → 会话切换与刷新恢复 (2.7s)
+  ✓  2 e2e/agent-citations-suggestions-e2e.spec.ts:227:1 › 全链 B：建议卡接受 → 一步 undo → 新建议 stale 不覆盖用户编辑 (1.4s)
+
+  2 passed (4.7s)
