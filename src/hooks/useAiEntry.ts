@@ -13,6 +13,7 @@ import {
   snapshotSourceRef,
   type ContextSnapshot,
 } from "../lib/agent/contextSnapshot";
+import type { SuggestionRecord } from "../lib/agent/suggestions";
 import {
   buildEvidencePack,
   toEvidenceCard,
@@ -214,6 +215,7 @@ interface AiEntryState {
   sessions: Record<string, AgentSession>;
   evidenceCards: EvidenceCard[];
   evidenceLoading: boolean;
+  suggestions: SuggestionRecord[];
 
   openOverlay: () => void;
   closeOverlay: () => void;
@@ -255,6 +257,8 @@ interface AiEntryState {
   saveEvidenceCard: (unit: EvidenceUnit) => Promise<void>;
   deleteEvidenceCard: (id: string) => Promise<void>;
   captureSnapshot: () => ContextSnapshot | null;
+  loadSuggestions: () => Promise<void>;
+  rejectSuggestion: (turnId: string, hunkId?: string) => Promise<void>;
 }
 
 /** 活动会话的消息（组件与测试的唯一读取口径）。 */
@@ -466,6 +470,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           },
           sessionId,
         );
+        void get().loadSuggestions();
       } catch (err) {
         set({ submitting: false, runningSessionId: null, turnId: null, turnProgress: null });
         appendMessage(
@@ -501,6 +506,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     sessions: { default: makeSession("default") },
     evidenceCards: [],
     evidenceLoading: false,
+    suggestions: [],
 
     captureSnapshot: () => {
       const state = useStore.getState();
@@ -546,6 +552,28 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         await invoke("evidence_delete", { id });
       }
       await get().loadEvidenceCards();
+    },
+
+    loadSuggestions: () => {
+      if (!isTauriEnv()) {
+        set({ suggestions: [] });
+        return Promise.resolve();
+      }
+      return Promise.resolve(invoke<SuggestionRecord[]>("suggestions_list"))
+        .then((list) => {
+          set({ suggestions: Array.isArray(list) ? list : [] });
+        })
+        .catch(() => {});
+    },
+
+    rejectSuggestion: async (turnId, hunkId) => {
+      if (isTauriEnv()) {
+        await invoke("suggestion_reject", {
+          turnId,
+          ...(hunkId ? { hunkId } : {}),
+        });
+      }
+      await get().loadSuggestions();
     },
 
     openOverlay: () => set({ overlayOpen: true }),
@@ -754,11 +782,15 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     toggleAgentSidebar: () => {
       const next = !get().agentSidebarOpen;
       set({ agentSidebarOpen: next });
-      if (next) void get().loadEvidenceCards();
+      if (next) {
+        void get().loadEvidenceCards();
+        void get().loadSuggestions();
+      }
     },
     openAgentSidebar: () => {
       set({ agentSidebarOpen: true });
       void get().loadEvidenceCards();
+      void get().loadSuggestions();
     },
     closeAgentSidebar: () => set({ agentSidebarOpen: false }),
 
@@ -884,6 +916,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     continueInSidebar: () => {
       set({ overlayOpen: false, input: "", agentSidebarOpen: true });
       void get().loadEvidenceCards();
+      void get().loadSuggestions();
     },
   };
 });

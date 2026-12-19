@@ -16,6 +16,7 @@ mod lamp;
 mod media_protocol;
 mod plugin_sandbox;
 mod pptx_viewer;
+mod suggestion;
 mod surfaces;
 mod types;
 mod validation;
@@ -706,6 +707,8 @@ pub fn run() {
             commands::evidence_cmd::evidence_list,
             commands::evidence_cmd::evidence_save,
             commands::evidence_cmd::evidence_delete,
+            commands::suggestion_cmd::suggestions_list,
+            commands::suggestion_cmd::suggestion_reject,
             docx_viewer::read_docx_document,
             docx_viewer::read_docx_structure_document,
             xlsx_viewer::read_xlsx_document,

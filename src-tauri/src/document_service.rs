@@ -831,6 +831,29 @@ pub fn read_units_via_handle(
     }))
 }
 
+/// 建议工具用：仅 Markdown 文档（.md / .markdown）返回 (docKey, revision, title)；
+/// 其它格式返回 `suggestion_markdown_only`。不暴露路径。
+pub fn markdown_doc_meta(handle_id: &str) -> Result<(String, String, String), AppError> {
+    let (canonical, revision) = resolve_canonical(handle_id)?;
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "md" && ext != "markdown" {
+        return Err(AppError::Validation {
+            context: "suggestion_create".into(),
+            message: "suggestion_markdown_only：仅支持 Markdown 文档".into(),
+        });
+    }
+    let doc_key = format!("doc:{}", sha256_hex(canonical.to_string_lossy().as_bytes()));
+    let title = canonical
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "文档".to_string());
+    Ok((doc_key, revision, title))
+}
+
 /// 经句柄读取当前文档结构（`doc_outline` 后端）。不接受路径参数。
 #[tauri::command]
 pub async fn document_outline_handle(
@@ -857,6 +880,11 @@ pub async fn document_read_units_handle(
 
 /// 测试辅助：清空注册表，隔离用例。
 #[cfg(test)]
+pub(crate) fn reset_registry_for_test() {
+    reset_registry();
+}
+
+#[cfg(test)]
 fn reset_registry() {
     if let Ok(mut reg) = registry().lock() {
         reg.by_id.clear();
@@ -869,7 +897,7 @@ fn reset_registry() {
 /// 结构读测试用本锁把「清表 + 签发 + 读」串成临界区（功能测试只签发一次，
 /// 不取锁也不受影响）。
 #[cfg(test)]
-fn registry_test_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn registry_test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
 }

@@ -16,6 +16,10 @@ import {
   makeEvidenceUnit,
   type EvidenceUnit,
 } from "../../lib/agent/evidence";
+import {
+  suggestionStatusLabel,
+  type SuggestionRecord,
+} from "../../lib/agent/suggestions";
 import AiConversation from "./AiConversation";
 import Icon from "../Icon";
 
@@ -346,6 +350,88 @@ function EvidenceCardList() {
   );
 }
 
+/** 修改建议卡（票 2.6）：显示 before/after 与接受 / 拒绝，不受确认密度影响。 */
+function SuggestionCards() {
+  const suggestions = useAiEntryStore((s) => s.suggestions);
+  if (suggestions.length === 0) return null;
+  return (
+    <div
+      data-suggestion-list
+      className="shrink-0 border-b border-[var(--app-border)] px-2 py-1"
+    >
+      <div className="mb-0.5 text-xs text-[var(--app-text-3)]">修改建议</div>
+      <div className="flex max-h-52 flex-col gap-1 overflow-y-auto">
+        {suggestions.map((s: SuggestionRecord) => {
+          const pending = s.status === "pending";
+          return (
+            <div
+              key={s.turnId}
+              data-suggestion-card
+              data-suggestion-id={s.id}
+              data-suggestion-turn={s.turnId}
+              data-suggestion-status={s.status}
+              className="rounded border border-[var(--app-border)] px-1.5 py-1 text-xs"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[var(--app-text-2)]">修改建议</span>
+                <span
+                  data-suggestion-status-label
+                  className="text-[10px] text-[var(--app-text-3)]"
+                >
+                  {suggestionStatusLabel(s.status)}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[10px] text-[var(--app-text-3)]">
+                修改前
+              </div>
+              <div
+                data-suggestion-before
+                className="whitespace-pre-wrap break-words text-[var(--app-text-3)] line-through"
+              >
+                {s.beforeText}
+              </div>
+              <div className="mt-0.5 text-[10px] text-[var(--app-text-3)]">
+                修改后
+              </div>
+              <div
+                data-suggestion-after
+                className="whitespace-pre-wrap break-words text-[var(--app-text)]"
+              >
+                {s.afterText}
+              </div>
+              {pending && (
+                <div className="mt-1 flex gap-1">
+                  <button
+                    type="button"
+                    data-suggestion-accept
+                    disabled
+                    title="接受（2.7 接入事务）"
+                    className="rounded px-1.5 py-0.5 text-[10px] text-[var(--app-text-3)] opacity-50"
+                  >
+                    接受
+                  </button>
+                  <button
+                    type="button"
+                    data-suggestion-reject
+                    onClick={() =>
+                      void useAiEntryStore
+                        .getState()
+                        .rejectSuggestion(s.turnId)
+                    }
+                    className="rounded px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                  >
+                    拒绝
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /**
  * 右侧 Agent 边栏（design-system §7.9）：全局列，与 pane 根并列，不进分栏树。
  * 宽度默认 --agent-sidebar-width，拖拽钳制在 [min, max] 并写入 localStorage。
@@ -371,7 +457,9 @@ export default function AgentSidebar() {
   }, [open]);
 
   useEffect(() => {
-    if (open) void useAiEntryStore.getState().loadEvidenceCards();
+    if (!open) return;
+    void useAiEntryStore.getState().loadEvidenceCards();
+    void useAiEntryStore.getState().loadSuggestions();
   }, [open]);
 
   const onPointerDown = useCallback((e: ReactPointerEvent) => {
@@ -481,6 +569,7 @@ export default function AgentSidebar() {
         ))}
       </div>
       <ContextChips />
+      <SuggestionCards />
       <EvidenceCardList />
       <div className="min-h-0 flex-1">
         <AiConversation />
