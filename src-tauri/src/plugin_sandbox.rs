@@ -10,9 +10,9 @@
 //! 的 `windows`，因此不共享主窗口 IPC 面。
 //!
 //! 严格 CSP：Tauri 2 的应用级 CSP（`tauri.conf.json` 的 `app.security.csp`）
-//! 无法按窗口区分，本原型不改主窗口 CSP（#2524 范围），改在独立 webview 的
+//! 已由 #2524 在 `tauri.conf.json` 独立配置，本原型不改主窗口配置，改在独立 webview 的
 //! `initialization_script` 里注入 `<meta http-equiv="Content-Security-Policy">`
-//! 承载（见 [`csp_meta_tag`]）。该 meta 只作用于本 webview，主窗口逐字节不变。
+//! 承载（见 [`csp_meta_tag`]）。该 meta 只作用于本 webview。
 //!
 //! 回滚：开关关闭即不创建独立 webview、主窗口行为不变；
 //! `capabilities/plugin-sandbox.json` 可整体删除，无残留引用。
@@ -303,12 +303,12 @@ mod tests {
         );
         assert!(SANDBOX_CSP.contains("object-src 'none'"));
         assert!(SANDBOX_CSP.contains("base-uri 'none'"));
-        // 主窗口 CSP 逐字节不变：tauri.conf.json 的 app.security.csp 仍为 null。
+        // #2524 后主窗口 CSP 已独立配置；本原型仍不改写主窗口配置。
         let conf = include_str!("../tauri.conf.json");
         let value: serde_json::Value = serde_json::from_str(conf).unwrap();
         assert!(
-            value["app"]["security"]["csp"].is_null(),
-            "主窗口 CSP 不得被原型改动"
+            !value["app"]["security"]["csp"].is_null(),
+            "主窗口 CSP 由 #2524 独立配置（非 null）"
         );
     }
 
@@ -572,7 +572,7 @@ mod tests {
 
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert!(conf["app"]["security"]["csp"].is_null());
+        assert!(conf["app"]["security"]["csp"].is_object());
     }
 
     #[test]

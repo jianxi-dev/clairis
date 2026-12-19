@@ -27,10 +27,47 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": {
+        "default-src": "'self'",
+        "base-uri": "'self'",
+        "object-src": "'none'",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "script-src": "'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+        "script-src-attr": "'none'",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:",
+        "img-src": "'self' asset: http://asset.localhost blob: data: https: http:",
+        "media-src": "'self' asset: http://asset.localhost media: http://media.localhost blob: data: https: http:",
+        "frame-src": "'self' asset: http://asset.localhost blob: data: about:",
+        "worker-src": "'self' blob:"
+      },
+      "devCsp": {
+        "default-src": "'self'",
+        "base-uri": "'self'",
+        "object-src": "'none'",
+        "connect-src": "'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420 ws://127.0.0.1:1420 http://127.0.0.1:1420",
+        "script-src": "'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+        "script-src-attr": "'none'",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:",
+        "img-src": "'self' asset: http://asset.localhost blob: data: https: http:",
+        "media-src": "'self' asset: http://asset.localhost media: http://media.localhost blob: data: https: http:",
+        "frame-src": "'self' asset: http://asset.localhost blob: data: about:",
+        "worker-src": "'self' blob:"
+      },
+      "dangerousDisableAssetCspModification": true,
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": [
+          "$HOME/**",
+          "$APPDATA/**",
+          "$APPLOCALDATA/**",
+          "$APPCONFIG/**",
+          "$APPCACHE/**",
+          "/Volumes/**",
+          "/Users/Shared/**",
+          "/private/tmp/**"
+        ]
       }
     },
     "macOSPrivateApi": true

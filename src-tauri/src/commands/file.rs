@@ -88,6 +88,29 @@ pub fn is_binary_extension(path: &Path) -> bool {
     )
 }
 
+/// #2524：打开的文档/保存目标路径加入 asset protocol 运行时作用域。
+///
+/// `tauri.conf.json` 的静态 scope 只放用户常规目录与 App 数据目录；从任意路径
+/// （如 /opt、网络卷等）打开的文档仍要能加载同目录图片/HTML 预览相对资源，
+/// 因此命中后把文件本身与所在目录（递归）加入运行时 scope —— 仅已打开目录
+/// 可读，未打开目录不在白名单内。
+pub(crate) fn allow_asset_scope_for_path<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    path: &Path,
+) {
+    use tauri::Manager;
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let scope = app.asset_protocol_scope();
+    if let Err(e) = scope.allow_file(&path) {
+        tracing::warn!(path = %path.display(), error = %e, "asset protocol allow_file failed");
+    }
+    if let Some(parent) = path.parent() {
+        if let Err(e) = scope.allow_directory(parent, true) {
+            tracing::warn!(path = %parent.display(), error = %e, "asset protocol allow_directory failed");
+        }
+    }
+}
+
 /// 应用支持的文档扩展名（与打开对话框的「文档」过滤一致）。本机最近文件扫描复用。
 pub(crate) fn is_supported_document(path: &Path) -> bool {
     matches!(
@@ -343,6 +366,7 @@ pub async fn open_file(app: AppHandle) -> Result<FileResult, AppError> {
         Some(p) => p.into_path().unwrap(),
         None => return Err(AppError::Cancelled),
     };
+    allow_asset_scope_for_path(&app, &path);
 
     let path_buf = path.clone();
     let (file_size, content) = tokio::task::spawn_blocking(move || {
@@ -374,7 +398,7 @@ pub async fn open_file(app: AppHandle) -> Result<FileResult, AppError> {
 /// Open a file by direct path (used for drag-and-drop).
 /// Supports `~` expansion for home directory.
 #[tauri::command]
-pub async fn open_file_direct(path: String) -> Result<FileResult, AppError> {
+pub async fn open_file_direct(app: AppHandle, path: String) -> Result<FileResult, AppError> {
     let expanded = if path.starts_with("~/") || path.starts_with("~\\") {
         if let Some(home) = dirs::home_dir() {
             home.join(&path[2..]).to_string_lossy().to_string()
@@ -385,6 +409,7 @@ pub async fn open_file_direct(path: String) -> Result<FileResult, AppError> {
         path.clone()
     };
     let path_buf = PathBuf::from(&expanded);
+    allow_asset_scope_for_path(&app, &path_buf);
     let read_path = path_buf.clone();
     let (file_size, content) = tokio::task::spawn_blocking(move || {
         let file_size = fs::metadata(&read_path).map(|m| m.len()).unwrap_or(0);
@@ -414,8 +439,13 @@ pub async fn open_file_direct(path: String) -> Result<FileResult, AppError> {
 
 /// Save file to the given path atomically.
 #[tauri::command]
-pub async fn save_file(path: String, content: String) -> Result<SaveResult, AppError> {
+pub async fn save_file(
+    app: AppHandle,
+    path: String,
+    content: String,
+) -> Result<SaveResult, AppError> {
     let target = PathBuf::from(&path);
+    allow_asset_scope_for_path(&app, &target);
 
     // Ensure parent directory exists
     if let Some(parent) = target.parent() {
@@ -484,7 +514,7 @@ pub async fn save_as_file(
     };
 
     let path_str = path.to_string_lossy().into_owned();
-    save_file(path_str.clone(), content).await?;
+    save_file(app, path_str.clone(), content).await?;
 
     Ok(SaveResult { path: path_str })
 }
@@ -1153,5 +1183,104 @@ mod import_media_bytes_tests {
         assert!(matches!(err, crate::errors::AppError::Validation { .. }));
         assert!(!dir.join("assets").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod csp_asset_guard_tests {
+    use super::*;
+    use serde_json::Value;
+    use tauri::Manager;
+
+    fn security() -> Value {
+        let conf: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        conf["app"]["security"].clone()
+    }
+
+    fn tokens<'a>(v: &'a Value, key: &str) -> Vec<&'a str> {
+        v[key].as_str().expect(key).split_whitespace().collect()
+    }
+
+    #[test]
+    fn 主窗口_csp_收紧至显式白名单() {
+        let sec = security();
+        let csp = &sec["csp"];
+        assert!(csp.is_object(), "csp 必须非 null");
+        assert_eq!(csp["default-src"].as_str(), Some("'self'"));
+        assert_eq!(csp["object-src"].as_str(), Some("'none'"));
+        assert_eq!(csp["base-uri"].as_str(), Some("'self'"));
+        assert_eq!(csp["script-src-attr"].as_str(), Some("'none'"));
+
+        let script = tokens(csp, "script-src");
+        assert!(script.contains(&"'self'"));
+        assert!(script.contains(&"'unsafe-inline'"));
+        assert!(script.contains(&"'wasm-unsafe-eval'"));
+        assert!(!script.contains(&"'unsafe-eval'"));
+        assert!(!script
+            .iter()
+            .any(|t| t.starts_with("http:") || t.starts_with("https:") || *t == "*"));
+
+        assert!(tokens(csp, "style-src").contains(&"'unsafe-inline'"));
+        let img = tokens(csp, "img-src");
+        assert!(img.contains(&"asset:") && img.contains(&"http://asset.localhost"));
+        let media = tokens(csp, "media-src");
+        assert!(media.contains(&"asset:") && media.contains(&"http://asset.localhost"));
+        assert!(media.contains(&"media:") && media.contains(&"http://media.localhost"));
+        assert!(tokens(csp, "frame-src").contains(&"asset:"));
+        assert!(tokens(csp, "connect-src").contains(&"ipc:"));
+        assert!(tokens(csp, "connect-src").contains(&"http://ipc.localhost"));
+        assert!(sec["dangerousDisableAssetCspModification"]
+            .as_bool()
+            .unwrap_or(false));
+    }
+
+    #[test]
+    fn dev_csp_保留_vite_hmr_与本地脚本() {
+        let sec = security();
+        let dev = &sec["devCsp"];
+        assert!(dev.is_object(), "devCsp 必须配置");
+        let connect = tokens(dev, "connect-src");
+        assert!(connect.contains(&"ws://localhost:1420"));
+        assert!(connect.contains(&"http://localhost:1420"));
+        assert!(connect.contains(&"ws://127.0.0.1:1420"));
+        assert!(tokens(dev, "script-src").contains(&"'unsafe-inline'"));
+        assert!(tokens(dev, "frame-src").contains(&"asset:"));
+    }
+
+    #[test]
+    fn asset_protocol_scope_收紧且不再全盘通配() {
+        let sec = security();
+        let proto = &sec["assetProtocol"];
+        assert_eq!(proto["enable"].as_bool(), Some(true));
+        let scope = proto["scope"].as_array().expect("scope 白名单数组");
+        assert!(!scope.is_empty());
+        for pattern in scope {
+            let p = pattern.as_str().expect("scope 项为字符串");
+            assert!(!p.is_empty());
+            assert!(p != "**" && p != "/**" && p != "*", "不得保留全盘通配 {p}");
+        }
+        let patterns: Vec<&str> = scope.iter().filter_map(Value::as_str).collect();
+        assert!(patterns.contains(&"$HOME/**"));
+        assert!(patterns.contains(&"$APPCONFIG/**"));
+        assert!(patterns.iter().any(|p| p.starts_with("/Volumes/")));
+    }
+
+    #[test]
+    fn 打开文件后运行时_asset_scope_允许文件与同目录资源() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let dir = std::env::temp_dir().join(format!("biaoyue-asset-scope-{}", std::process::id()));
+        let assets = dir.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let doc = dir.join("doc.md");
+        let pic = assets.join("pic.png");
+        std::fs::write(&doc, "# x").unwrap();
+        std::fs::write(&pic, b"png").unwrap();
+        let scope = handle.asset_protocol_scope();
+        assert!(!scope.is_allowed(&pic), "未打开目录不在 scope 中");
+        allow_asset_scope_for_path(&handle, &doc);
+        assert!(scope.is_allowed(&doc), "已打开文档可读");
+        assert!(scope.is_allowed(&pic), "同目录资源可经 asset 读取");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
