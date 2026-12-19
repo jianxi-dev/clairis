@@ -44,6 +44,7 @@ import {
   type CapsuleItem,
 } from "../orchestration/capsule-toolbar";
 import { stripInlineMarks } from "../orchestration/toolbar-shared";
+import { normalizePastedText } from "../../lib/pasteNormalize";
 import {
   applyCellUnderlineStyle,
   cellDomToMarkdown,
@@ -58,10 +59,7 @@ import {
 } from "./cell-text";
 import { renderBlockDomWithHits } from "./block-dom";
 import { fencedCodeRanges } from "./code";
-import {
-  TABLE_WIDTHS_RE,
-  TABLE_REWRITE,
-} from "./table-widths-comment";
+import { TABLE_WIDTHS_RE, TABLE_REWRITE } from "./table-widths-comment";
 import type { EditorDecorationsOptions } from "./index";
 import {
   cellRect,
@@ -240,7 +238,11 @@ export function parseClipboardTsv(text: string): string[][] {
     }
   }
   pushRow();
-  while (rows.length > 1 && rows[rows.length - 1]!.length === 1 && rows[rows.length - 1]![0] === "") {
+  while (
+    rows.length > 1 &&
+    rows[rows.length - 1]!.length === 1 &&
+    rows[rows.length - 1]![0] === ""
+  ) {
     rows.pop();
   }
   return rows;
@@ -375,9 +377,12 @@ export function findTables(
     // 注释行一起更新，单元格偏移不受影响；同时注释行始终被 widget 覆盖，不会裸露。
     let from = offsets[i];
     let commentLine = i - 1;
-    while (commentLine > 0 && lines[commentLine]!.trim() === "") commentLine -= 1;
+    while (commentLine > 0 && lines[commentLine]!.trim() === "")
+      commentLine -= 1;
     const widthsComment =
-      commentLine >= 0 ? parseTableWidths(lines[commentLine]!, header.length) : null;
+      commentLine >= 0
+        ? parseTableWidths(lines[commentLine]!, header.length)
+        : null;
     if (widthsComment) from = offsets[commentLine]!;
 
     const to = offsets[endLine] + lines[endLine].length;
@@ -731,7 +736,6 @@ export function buildBarDragThumbText(
   return row.join(" · ");
 }
 
-
 /** 把各列权重分配到 100%，带最小占比并保证整数和为 100。 */
 export function distributeColumnWidths(weights: number[]): number[] {
   const count = weights.length;
@@ -1025,7 +1029,10 @@ function registerLiveTableWidget(view: EditorView, widget: TableWidget): void {
   set.add(widget);
 }
 
-function unregisterLiveTableWidget(view: EditorView, widget: TableWidget): void {
+function unregisterLiveTableWidget(
+  view: EditorView,
+  widget: TableWidget,
+): void {
   const set = liveTableWidgetsAll.get(view);
   if (!set) return;
   set.delete(widget);
@@ -1157,11 +1164,18 @@ export function paintCellSelection(view: EditorView): void {
         isCellInSelection(selection, row, col);
       cell.classList.toggle("cm-table-cell-selected", selected);
       // 整行 / 整列选区用不同类（#2367）：视觉上与单元格矩形区分。
-      const kind = selection?.tableIndex === tableIndex
-        ? (selection.kind ?? "range")
-        : "range";
-      cell.classList.toggle("cm-table-row-selected", selected && kind === "rows");
-      cell.classList.toggle("cm-table-col-selected", selected && kind === "cols");
+      const kind =
+        selection?.tableIndex === tableIndex
+          ? (selection.kind ?? "range")
+          : "range";
+      cell.classList.toggle(
+        "cm-table-row-selected",
+        selected && kind === "rows",
+      );
+      cell.classList.toggle(
+        "cm-table-col-selected",
+        selected && kind === "cols",
+      );
     });
     const rowCount = table.tBodies[0]?.rows.length ?? 0;
     const colCount = table.tHead?.rows[0]?.cells.length ?? 0;
@@ -1488,7 +1502,8 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     return {
       // 裸 <u> 即默认实线（#2727）：无 style 属性时回落 solid，与「无 <u>」
       // 返回 {} 区分开，避免面板对无下划线选区误高亮。
-      style: /text-decoration-style:\s*([\w-]+)/.exec(styleAttr)?.[1] ?? "solid",
+      style:
+        /text-decoration-style:\s*([\w-]+)/.exec(styleAttr)?.[1] ?? "solid",
       color: /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
         styleAttr,
       )?.[1],
@@ -1738,6 +1753,24 @@ function openCellEditor(
       : cellDomToMarkdown(editor);
     markDirty(view, tableIndex, row, col, text);
   };
+  // 跨格式粘贴（#2882）：单元格内粘贴富文本时只取纯文本（去标签/样式），
+  // 不让浏览器把 <b>/<p> 等原始 HTML 元素塞进 contenteditable。
+  editor.addEventListener("paste", (event) => {
+    const data = event.clipboardData;
+    if (!data) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const text = normalizePastedText(
+      {
+        html: data.getData("text/html"),
+        plain: data.getData("text/plain"),
+      },
+      "plain",
+    );
+    if (!text) return;
+    document.execCommand("insertText", false, text);
+    stage();
+  });
   const onCellSelectionChange = (): void => {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
@@ -2386,7 +2419,13 @@ function installTableClipboard(view: EditorView): void {
     if (!widget) return;
     event.preventDefault();
     event.stopPropagation();
-    const text = event.clipboardData?.getData("text/plain") ?? "";
+    const text = normalizePastedText(
+      {
+        html: event.clipboardData?.getData("text/html") ?? "",
+        plain: event.clipboardData?.getData("text/plain") ?? "",
+      },
+      "plain",
+    );
     if (!text) {
       void widget.pasteIntoSelectionFor(view);
       return;
@@ -2398,7 +2437,6 @@ function installTableClipboard(view: EditorView): void {
   view.dom.addEventListener("cut", handleCut, true);
   view.dom.addEventListener("paste", handlePaste, true);
 }
-
 
 export class TableWidget extends WidgetType {
   header: string[];
@@ -2445,9 +2483,7 @@ export class TableWidget extends WidgetType {
         clientY >= rect.top &&
         clientY <= rect.bottom
       ) {
-        const kind = bar.classList.contains("cm-table-col-bar")
-          ? "col"
-          : "row";
+        const kind = bar.classList.contains("cm-table-col-bar") ? "col" : "row";
         const raw = bar.dataset.col ?? bar.dataset.row ?? "";
         const index = Number(raw);
         if (Number.isInteger(index)) return { kind, index };
@@ -2828,9 +2864,7 @@ export class TableWidget extends WidgetType {
     const kind = selection.kind ?? "range";
     const rect = cellRect(selection);
     const raw = (r: number, c: number): string =>
-      r === -1
-        ? (block.header[c] ?? "")
-        : (block.rows[r]?.[c] ?? "");
+      r === -1 ? (block.header[c] ?? "") : (block.rows[r]?.[c] ?? "");
     if (kind === "rows") {
       const rows = rangeIndices(rect.minRow, rect.maxRow).filter(
         (r) => r >= 0 && r < block.rows.length,
@@ -2905,7 +2939,15 @@ export class TableWidget extends WidgetType {
         else if (rows[r]) rows[r][c] = "";
       }
     }
-    this.applyTableRewrite(view, block, header, rows, rect, block.widths, block.aligns);
+    this.applyTableRewrite(
+      view,
+      block,
+      header,
+      rows,
+      rect,
+      block.widths,
+      block.aligns,
+    );
     return true;
   }
 
@@ -2979,7 +3021,15 @@ export class TableWidget extends WidgetType {
       header.length === block.header.length
         ? block.aligns
         : header.map((_, i) => block.aligns[i] ?? null);
-    this.applyTableRewrite(view, block, header, rows, grownRect, widths, aligns);
+    this.applyTableRewrite(
+      view,
+      block,
+      header,
+      rows,
+      grownRect,
+      widths,
+      aligns,
+    );
     return true;
   }
 
