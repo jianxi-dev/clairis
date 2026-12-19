@@ -120,6 +120,7 @@ pub async fn run_agent_turn(
     let completer = OpenAiCompleter::new(endpoint, model, api_key);
     let options = LoopOptions {
         turn_id,
+        handle_id: handle_id.clone(),
         progress,
         ..LoopOptions::default()
     };

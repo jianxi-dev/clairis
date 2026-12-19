@@ -119,6 +119,8 @@ commands.allow = [
   "evidence_list",
   "evidence_save",
   "evidence_delete",
+  "suggestions_list",
+  "suggestion_reject",
   "read_docx_document",
   "read_docx_structure_document",
   "read_xlsx_document",

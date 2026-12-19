@@ -497,6 +497,7 @@ pub fn tool_schemas() -> Vec<Value> {
                 "parameters": {
                     "type": "object",
                     "properties": {
+                        "handleId": { "type": "string", "description": "当前文档的临时句柄 id（由系统上下文给出）" },
                         "docRef": { "type": "string", "description": "目标文档引用（docKey / handleId）" },
                         "anchor": { "type": "object", "description": "锚点（range / headingPath / beforeHash）" },
                         "beforeText": { "type": "string" },
@@ -518,6 +519,7 @@ pub fn tool_schemas() -> Vec<Value> {
                 "parameters": {
                     "type": "object",
                     "properties": {
+                        "handleId": { "type": "string", "description": "当前文档的临时句柄 id（由系统上下文给出）" },
                         "docRef": { "type": "string", "description": "目标文档引用（docKey / handleId）" }
                     },
                     "additionalProperties": false
@@ -1106,6 +1108,28 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
                 Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
             }
         }
+        "suggestion_create" => {
+            let turn_id = args.get("turnId").and_then(Value::as_str).unwrap_or("");
+            if turn_id.is_empty() {
+                return Ok(tool_err(&AgentError::validation("turnId", "缺少 turnId")));
+            }
+            match crate::suggestion::create_suggestion(base, args, turn_id) {
+                Ok(value) => Ok(tool_ok(value)),
+                Err(e) if e.to_string().contains("suggestion_markdown_only") => Ok(json!({
+                    "ok": false,
+                    "error": {
+                        "kind": "suggestion_markdown_only",
+                        "message": "仅支持 Markdown 文档生成修改建议"
+                    }
+                })
+                .to_string()),
+                Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
+            }
+        }
+        "suggestion_list" => match crate::suggestion::list_suggestions(base) {
+            Ok(list) => Ok(tool_ok(json!({ "suggestions": list }))),
+            Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
+        },
         other => Ok(tool_err(&AgentError::tool(
             other,
             format!("未知工具 {other}"),
@@ -1178,6 +1202,7 @@ fn default_tool_executor() -> ToolExecutor {
 
 pub struct LoopOptions {
     pub turn_id: Option<String>,
+    pub handle_id: Option<String>,
     pub tool_timeout: Duration,
     pub max_tool_result_bytes: usize,
     pub max_turn_result_bytes: usize,
@@ -1189,6 +1214,7 @@ impl Default for LoopOptions {
     fn default() -> Self {
         Self {
             turn_id: None,
+            handle_id: None,
             tool_timeout: Duration::from_millis(TOOL_TIMEOUT_MS),
             max_tool_result_bytes: MAX_TOOL_RESULT_BYTES,
             max_turn_result_bytes: MAX_TURN_RESULT_BYTES,
@@ -1318,7 +1344,22 @@ async fn run_loop_inner(
             let timeout = options.tool_timeout;
             let base_path = base.to_path_buf();
             let name = call.name.clone();
-            let args = call.arguments.clone();
+            let mut args = call.arguments.clone();
+            if matches!(
+                call.name.as_str(),
+                "doc_outline" | "doc_read_units" | "suggestion_create" | "suggestion_list"
+            ) {
+                if let Some(obj) = args.as_object_mut() {
+                    if !obj.contains_key("turnId") {
+                        obj.insert("turnId".into(), json!(turn_id));
+                    }
+                    if !obj.contains_key("handleId") {
+                        if let Some(h) = options.handle_id.as_deref() {
+                            obj.insert("handleId".into(), json!(h));
+                        }
+                    }
+                }
+            }
             let executor = options.tools.clone();
             let (tx, rx) = tokio::sync::oneshot::channel();
             let task = tokio::task::spawn_blocking(move || {
@@ -1950,6 +1991,60 @@ mod tests {
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(false));
         assert_eq!(parsed["error"]["kind"], json!("tool"));
+    }
+
+    #[test]
+    fn suggestion_create_markdown_落盘且_list_可见() {
+        let _reg_guard = crate::document_service::registry_test_lock();
+        crate::document_service::reset_registry_for_test();
+        let dir = temp_base("sug-md");
+        let file = dir.path().join("doc.md");
+        std::fs::write(&file, "# 标题\n\n正文段落。\n").unwrap();
+        let handle = crate::document_service::issue_handle(&file, None).unwrap();
+        let raw = dispatch_tool(
+            dir.path(),
+            "suggestion_create",
+            &json!({
+                "handleId": handle.id,
+                "turnId": "turn-md",
+                "beforeText": "正文段落。",
+                "afterText": "修改后的正文。"
+            }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        assert_eq!(parsed["result"]["status"], json!("pending"));
+        assert!(dir.path().join("user-state/suggestions/turn-md.json").exists());
+        assert!(!dir.path().join("index").exists());
+        let raw = dispatch_tool(dir.path(), "suggestion_list", &json!({})).unwrap();
+        let listed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(listed["ok"], json!(true), "got {raw}");
+        assert_eq!(listed["result"]["suggestions"].as_array().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(dir.path());
+    }
+
+    #[test]
+    fn suggestion_create_非_markdown_返回_suggestion_markdown_only_且零文件() {
+        let _reg_guard = crate::document_service::registry_test_lock();
+        crate::document_service::reset_registry_for_test();
+        let dir = temp_base("sug-docx");
+        let file = dir.path().join("doc.docx");
+        std::fs::write(&file, b"PK\x03\x04not-docx").unwrap();
+        let handle = crate::document_service::issue_handle(&file, None).unwrap();
+        let before = std::fs::read_dir(dir.path()).unwrap().count();
+        let raw = dispatch_tool(
+            dir.path(),
+            "suggestion_create",
+            &json!({ "handleId": handle.id, "turnId": "turn-docx", "beforeText": "a", "afterText": "b" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("suggestion_markdown_only"));
+        assert!(!dir.path().join("user-state/suggestions/turn-docx.json").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), before);
+        let _ = std::fs::remove_dir_all(dir.path());
     }
 
     #[test]

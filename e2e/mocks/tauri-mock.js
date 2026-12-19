@@ -1472,6 +1472,188 @@ function mockEvidenceDelete(id) {
   return null;
 }
 
+var SUGGESTION_STORAGE_KEY = "biaoyue.mock.suggestions";
+
+function mockSuggestionsRead() {
+  try {
+    var raw = window.localStorage.getItem(SUGGESTION_STORAGE_KEY);
+    var parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function mockSuggestionsWrite(map) {
+  try {
+    window.localStorage.setItem(SUGGESTION_STORAGE_KEY, JSON.stringify(map));
+  } catch (e) {}
+}
+
+function mockSuggestionsList() {
+  var map = mockSuggestionsRead();
+  var list = [];
+  for (var k in map) {
+    if (Object.prototype.hasOwnProperty.call(map, k) && map[k] && typeof map[k] === "object") list.push(map[k]);
+  }
+  list.sort(function (a, b) {
+    return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+  });
+  return list;
+}
+
+function mockSuggestionReject(turnId, hunkId) {
+  var map = mockSuggestionsRead();
+  var rec = map[turnId];
+  if (!rec) return null;
+  var now = new Date().toISOString();
+  var hunks = Array.isArray(rec.hunks) ? rec.hunks : [];
+  var rejected = 0;
+  for (var i = 0; i < hunks.length; i += 1) {
+    var h = hunks[i];
+    if (hunkId && h.id !== hunkId) continue;
+    if (h.status === "pending") {
+      h.status = "rejected";
+      h.decidedAt = now;
+      rejected += 1;
+    }
+  }
+  if (!hunkId || rejected > 0) {
+    rec.decidedAt = now;
+    if (!hunkId || (hunks.length > 0 && rejected === hunks.length)) rec.status = "rejected";
+  }
+  map[turnId] = rec;
+  mockSuggestionsWrite(map);
+  return rec;
+}
+
+var SUGGESTION_STORAGE_KEY = "biaoyue.mock.suggestions";
+
+function mockSuggestionsRead() {
+  try {
+    var raw = window.localStorage.getItem(SUGGESTION_STORAGE_KEY);
+    var parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function mockSuggestionsWrite(map) {
+  try {
+    window.localStorage.setItem(SUGGESTION_STORAGE_KEY, JSON.stringify(map));
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+function mockSuggestionsList() {
+  var map = mockSuggestionsRead();
+  var out = [];
+  for (var id in map) {
+    if (Object.prototype.hasOwnProperty.call(map, id)) {
+      var rec = map[id];
+      if (rec && typeof rec === "object" && rec.turnId) out.push(rec);
+    }
+  }
+  out.sort(function (a, b) {
+    return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+  });
+  return out;
+}
+
+function mockSuggestionReject(turnId, hunkId) {
+  var map = mockSuggestionsRead();
+  var rec = map[turnId];
+  if (!rec) return null;
+  var now = new Date().toISOString();
+  var hunks = Array.isArray(rec.hunks) ? rec.hunks : [];
+  var rejected = 0;
+  var total = hunks.length;
+  hunks.forEach(function (h) {
+    if (!hunkId || h.id === hunkId) {
+      if (h.status === "pending") {
+        h.status = "rejected";
+        h.decidedAt = now;
+        rejected += 1;
+      }
+    }
+  });
+  rec.decidedAt = now;
+  if (!hunkId || (total > 0 && rejected === total)) rec.status = "rejected";
+  map[turnId] = rec;
+  mockSuggestionsWrite(map);
+  return rec;
+}
+
+function mockSuggestionFromArgs(args) {
+  var handles = window.__biaoyue_issued_handles__ || {};
+  var handle = handles[args.handleId] || {};
+  var path = handle.canonicalPath || "";
+  var turnId = args.turnId || "turn-mock";
+  var tabs =
+    (window.__biaoyue_store__ &&
+      window.__biaoyue_store__.getState &&
+      window.__biaoyue_store__.getState().tabs) ||
+    {};
+  var tab = null;
+  for (var key in tabs) {
+    if (Object.prototype.hasOwnProperty.call(tabs, key) && tabs[key] && tabs[key].path === path) {
+      tab = tabs[key];
+      break;
+    }
+  }
+  var content = (tab && tab.content) || "";
+  var lines = content
+    .split(/\r?\n/)
+    .map(function (l) { return l.trim(); })
+    .filter(function (l) { return l && l.charAt(0) !== "#"; });
+  var before = lines[0] || "正文段落，用于修改建议验证。";
+  var after = "修改后的正文段落。";
+  var map = mockSuggestionsRead();
+  var rec = map[turnId] || {
+    id: "sug-" + turnId,
+    turnId: turnId,
+    docKey: "doc:" + path,
+    sourceId: "local-doc",
+    baseRevision: handle.revision || "rev",
+    batchId: "batch-" + turnId,
+    anchor: { kind: "range", from: 0, to: before.length, headingPath: [], beforeHash: "mock" },
+    contextBefore: "",
+    contextAfter: "",
+    beforeText: before,
+    afterText: after,
+    status: "pending",
+    createdAt: new Date().toISOString(),
+    decidedAt: null,
+    undoRecord: null,
+    hunks: [],
+  };
+  var hunks = Array.isArray(rec.hunks) ? rec.hunks : [];
+  var n = hunks.length + 1;
+  var hunk = {
+    id: "sug-" + turnId + "-h" + n,
+    anchor: rec.anchor,
+    contextBefore: "",
+    contextAfter: "",
+    beforeText: before,
+    afterText: after,
+    status: "pending",
+    decidedAt: null,
+    undoRecord: null,
+  };
+  if (n === 1) {
+    rec.beforeText = before;
+    rec.afterText = after;
+    rec.anchor = hunk.anchor;
+  }
+  hunks.push(hunk);
+  rec.hunks = hunks;
+  map[turnId] = rec;
+  mockSuggestionsWrite(map);
+  return rec;
+}
+
 function aiProgressPayload(turnId, phase, extra) {
   var payload = { turnId: turnId, phase: phase };
   if (extra) {
@@ -1565,6 +1747,82 @@ function aiRunAgentTurn(args) {
     var unknown = aiReply("未知工具 workspace_search", [], 1);
     unknown.toolErrors = [{ tool: "workspace_search", kind: "tool" }];
     return Promise.resolve(unknown);
+  }
+
+  if (args && args.handleId && text.indexOf("建议") >= 0) {
+    var handles = window.__biaoyue_issued_handles__ || {};
+    var handle = handles[args.handleId] || {};
+    var docPath = handle.canonicalPath || "";
+    var ext = (docPath.split(".").pop() || "").toLowerCase();
+    if (ext !== "md" && ext !== "markdown") {
+      var onlyMd = aiReply("suggestion_markdown_only：仅支持 Markdown 文档", [], 1);
+      onlyMd.toolErrors = [{ tool: "suggestion_create", kind: "suggestion_markdown_only" }];
+      return Promise.resolve(onlyMd);
+    }
+    var turnId = args.turnId || "turn-mock";
+    var tabs = (window.__biaoyue_store__ && window.__biaoyue_store__.getState().tabs) || {};
+    var tabObj = null;
+    for (var tk in tabs) {
+      if (tabs[tk] && tabs[tk].path === docPath) { tabObj = tabs[tk]; break; }
+    }
+    var content = (tabObj && tabObj.content) || "";
+    var bodyLines = content
+      .split(/\r?\n/)
+      .map(function (l) { return l.trim(); })
+      .filter(function (l) { return l && l.charAt(0) !== "#"; });
+    var beforeText = bodyLines[0] || "这是正文段落，用于选区与证据卡验证。";
+    var afterText = "修改后的" + beforeText;
+    var map = mockSuggestionsRead();
+    var rec = map[turnId];
+    if (!rec) {
+      rec = {
+        id: "sug-" + turnId,
+        turnId: turnId,
+        docKey: "doc:" + docPath,
+        sourceId: "local-doc",
+        baseRevision: handle.revision || "rev",
+        batchId: "batch-" + turnId,
+        anchor: { kind: "range", from: 0, to: beforeText.length, headingPath: [], beforeHash: "mock" },
+        contextBefore: "",
+        contextAfter: "",
+        beforeText: beforeText,
+        afterText: afterText,
+        status: "pending",
+        createdAt: new Date().toISOString(),
+        decidedAt: null,
+        undoRecord: null,
+        hunks: [],
+      };
+    }
+    var n = (rec.hunks || []).length + 1;
+    rec.hunks = rec.hunks || [];
+    rec.hunks.push({
+      id: "sug-" + turnId + "-h" + n,
+      anchor: rec.anchor,
+      contextBefore: "",
+      contextAfter: "",
+      beforeText: beforeText,
+      afterText: afterText,
+      status: "pending",
+      decidedAt: null,
+      undoRecord: null,
+    });
+    map[turnId] = rec;
+    mockSuggestionsWrite(map);
+    return Promise.resolve(aiReply("已生成修改建议。", [], 1));
+  }
+
+  if (args && args.handleId && text.indexOf("建议") >= 0) {
+    var docHandle = (window.__biaoyue_issued_handles__ || {})[args.handleId] || {};
+    var docPath = docHandle.canonicalPath || "";
+    var docExt = (docPath.split(".").pop() || "").toLowerCase();
+    if (docExt !== "md" && docExt !== "markdown") {
+      var badReply = aiReply("suggestion_markdown_only：仅支持 Markdown 文档", [], 1);
+      badReply.toolErrors = [{ tool: "suggestion_create", kind: "suggestion_markdown_only" }];
+      return Promise.resolve(badReply);
+    }
+    mockSuggestionFromArgs(args);
+    return Promise.resolve(aiReply("已生成修改建议。", [], 1));
   }
 
   if (args && args.handleId && text.indexOf("当前文档") >= 0) {
@@ -2415,6 +2673,12 @@ function mockInvoke(cmd, args) {
     return mockEvidenceSave(args.unit);
   if (cmd === "evidence_delete" && args && args.id)
     return mockEvidenceDelete(args.id);
+  if (cmd === "suggestions_list") return mockSuggestionsList();
+  if (cmd === "suggestion_reject" && args && args.turnId)
+    return mockSuggestionReject(args.turnId, args.hunkId);
+  if (cmd === "suggestions_list") return mockSuggestionsList();
+  if (cmd === "suggestion_reject" && args && args.turnId)
+    return mockSuggestionReject(args.turnId, args.hunkId);
   if (cmd === "save_binary_as_file" && args) {
     window.__biaoyue_saved_binaries__.push({
       base64: args.base64,
