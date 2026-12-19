@@ -23,15 +23,14 @@ mod xmind_viewer;
 
 use commands::ai_agent_cmd::{agent_cancel, run_agent_turn};
 use commands::browser_cmd::{
-    browser_back, browser_clear_site_data, browser_close, browser_find, browser_forward,
-    browser_favicon,
-    browser_hide, browser_navigate, browser_open, browser_open_external, browser_reload,
-    browser_set_bounds, browser_show, browser_show_history_window,
+    browser_back, browser_clear_site_data, browser_close, browser_favicon, browser_find,
+    browser_forward, browser_hide, browser_navigate, browser_open, browser_open_external,
+    browser_reload, browser_set_bounds, browser_show, browser_show_history_window,
 };
-use commands::browser_probe::{browser_probe_exempt, browser_probe_popups, browser_probe_sink};
 use commands::browser_history::{
     browser_history_clear, browser_history_list, browser_history_remove,
 };
+use commands::browser_probe::{browser_probe_exempt, browser_probe_popups, browser_probe_sink};
 use commands::config_cmd::{
     clear_data, create_migration_snapshot, delete_api_key, get_api_key, list_config_snapshots,
     list_extensions, list_migration_snapshots, list_system_fonts, load_config,
@@ -83,8 +82,7 @@ fn load_surfaces(app: tauri::AppHandle) -> Vec<surfaces::SurfaceLoad> {
 /// 缝隙由这块底板兜住，绝不透出 window-server 黑。幂等：按 tag 查找，已
 /// 存在则只更新颜色/frame，不重复创建。
 #[cfg(target_os = "macos")]
-static BACKDROP_VIEW: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static BACKDROP_VIEW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(target_os = "macos")]
 unsafe fn paint_backdrop(wk: cocoa::base::id, cg: cocoa::base::id) {
@@ -104,15 +102,13 @@ unsafe fn paint_backdrop(wk: cocoa::base::id, cg: cocoa::base::id) {
         objc::msg_send![cached, superview]
     };
     let backdrop: id = if !cached_sup.is_null() {
-        let bounds: core_graphics::geometry::CGRect =
-            objc::msg_send![content_view, bounds];
+        let bounds: core_graphics::geometry::CGRect = objc::msg_send![content_view, bounds];
         let _: () = objc::msg_send![cached, setFrame: bounds];
         cached
     } else {
         let cls = objc::class!(NSView);
         let view: id = objc::msg_send![cls, alloc];
-        let bounds: core_graphics::geometry::CGRect =
-            objc::msg_send![content_view, bounds];
+        let bounds: core_graphics::geometry::CGRect = objc::msg_send![content_view, bounds];
         let view: id = objc::msg_send![view, initWithFrame: bounds];
         let _: () = objc::msg_send![view, setWantsLayer: true];
         // NSViewAutoresizingFlexibleWidth | NSViewAutoresizingFlexibleHeight
@@ -588,6 +584,7 @@ pub fn run() {
             let base = config::config_base(app.handle());
             surfaces::refresh_stale_defaults(&base);
             surfaces::migrate_menus_user_override(&base);
+            surfaces::migrate_menus_reload_label(&base);
             config::spawn_config_watcher(app.handle().clone());
             surfaces::spawn_surfaces_watcher(app.handle().clone());
             extension_packages::spawn_extensions_watcher(app.handle().clone());

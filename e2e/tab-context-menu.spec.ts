@@ -188,7 +188,7 @@ test.describe("页签右键菜单：复制路径与移动到（ui-polish-batch12
 });
 
 test.describe("页签右键菜单文件动作（editor-surface-batch18 1.1）", () => {
-  test("导出 < 打印+1 < 复制路径 < 复制文件 < 打开文件位置，刷新 < 关闭", async ({
+  test("导出 < 打印+1 < 复制路径 < 复制文件 < 打开文件位置，重新加载 < 关闭", async ({
     page,
   }) => {
     await boot(page);
@@ -207,7 +207,7 @@ test.describe("页签右键菜单文件动作（editor-surface-batch18 1.1）", 
     const copyIdx = idx("复制路径");
     const copyFileIdx = idx("复制文件");
     const revealIdx = idx("打开文件位置");
-    const reloadIdx = idx("刷新");
+    const reloadIdx = idx("重新加载");
     const closeIdx = idx("关闭");
 
     expect(exportIdx).toBeGreaterThanOrEqual(0);
@@ -219,7 +219,7 @@ test.describe("页签右键菜单文件动作（editor-surface-batch18 1.1）", 
     expect(copyFileIdx).toBeLessThan(revealIdx);
     expect(reloadIdx).toBeLessThan(closeIdx);
 
-    for (const name of ["导出", "打印", "打开文件位置", "刷新"]) {
+    for (const name of ["导出", "打印", "打开文件位置", "重新加载"]) {
       expect(labels.filter((t) => t === name)).toHaveLength(1);
     }
     await expect(page.locator('[data-menu-item="export"]')).toHaveCount(1);

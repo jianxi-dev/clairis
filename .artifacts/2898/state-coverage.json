@@ -1,0 +1,53 @@
+{
+  "states": [
+    {
+      "state": "页签右键菜单：旧默认「刷新」迁移后显示「重新加载」（老用户 user/menus.json 覆盖文件启动迁移，迁移前备份 + marker）",
+      "screenshot": ".artifacts/2898/screens/tab-menu-reload.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T08:20:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "浏览器下沉态（html.sink-probe）：#root 计算背景色 rgba(0,0,0,0)，下层网页透出",
+      "screenshot": ".artifacts/2898/screens/browser-sink-probe-transparent.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T08:20:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "浏览器非下沉态：#root 保持不透明主题底色（rgb(247,247,246)），未一直透明",
+      "screenshot": ".artifacts/2898/screens/browser-non-sink-opaque.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T08:20:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "引用块 hover 手柄显示引用图标 FormatQuoteOutlined（不被内部段落行手柄抢走）",
+      "screenshot": ".artifacts/2898/screens/quote-handle-icon.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T08:20:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "旧式 6 空格任务：中汽样本编辑态任务行深度 [1,1,1,0,0,1,1]，缩进层级与预览一致",
+      "screenshot": ".artifacts/2898/screens/task-6space-edit.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T08:20:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "旧式 6 空格任务：预览态同深度 [1,1,1,0,0,1,1]，无字面 - [ ]，空任务 checkbox 正常",
+      "screenshot": ".artifacts/2898/screens/task-6space-preview.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T08:20:00Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "6 空格缩进任务下围栏内 - [ ] 不被归一化、不渲染 checkbox（仅 a/b 两个真实任务项）",
+      "screenshot": ".artifacts/2898/screens/task-fence-no-checkbox.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T08:22:00Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

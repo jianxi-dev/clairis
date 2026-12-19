@@ -2,21 +2,48 @@
  * 块手柄纯函数测试（md-orchestration 1.2）。
  *
  * `blockHandleIcon` 钉死块型 → 图标名映射；`moveBlock` 钉死前移 / 后移 / 首尾 /
- * 相邻 / 目标在块内 / 空文档的字节结果。无 DOM、无定时器。
+ * 相邻 / 目标在块内 / 空文档的字节结果；`resolveHandleTarget` 钉死引用容器与
+ * 内部块手柄的命中优先级（#2833）。无 DOM、无定时器。
  */
 import { describe, expect, it } from "vitest";
+import { EditorState } from "@codemirror/state";
+import { markdown } from "@codemirror/lang-markdown";
 import {
   blockHandleIcon,
+  collectHandleSpecs,
   firstRebuildIndex,
   handleKey,
   handleKeysFor,
   isInSummonZone,
   moveBlock,
+  resolveHandleTarget,
   shouldShowTrailingAdd,
   trailingAddChanges,
   SUMMON_ZONE_RATIO,
+  type HandleTarget,
 } from "../../editors/orchestration/block-handle";
 import { hasIcon } from "../../editors/icons";
+
+function specsOf(doc: string) {
+  return collectHandleSpecs(
+    EditorState.create({ doc, extensions: [markdown()] }),
+  );
+}
+
+function targetsOf(doc: string): HandleTarget[] {
+  return specsOf(doc).map((spec) => ({
+    block: spec.block,
+    kind: spec.kind,
+    lineFrom: spec.lineFrom,
+    lineTo: spec.lineTo,
+  }));
+}
+
+function hitAt(doc: string, pos: number): [string, string, number?] | null {
+  const hit = resolveHandleTarget(pos, targetsOf(doc));
+  if (hit === null) return null;
+  return [hit.block.type, hit.kind, hit.lineFrom ?? hit.block.from];
+}
 
 describe("blockHandleIcon", () => {
   it("映射表格 / 列表 / 高亮 / 代码 / 图片 / 引用 / 段落 / 分割线 / 任务", () => {
@@ -372,5 +399,81 @@ describe("firstRebuildIndex", () => {
 
   it("空 → 有：从 0 重建", () => {
     expect(firstRebuildIndex(keys(), keys("a"))).toBe(0);
+  });
+});
+
+describe("resolveHandleTarget 引用容器优先级（#2833）", () => {
+  it("引用首行段落命中引用容器（容器与首行同贴卡片左上角）", () => {
+    // "> 甲\n> 乙"：blockquote=[0,7) 首行 0，段落行 [0,3) 与 [4,7)。
+    expect(hitAt("> 甲\n> 乙", 0)).toEqual(["blockquote", "block", 0]);
+  });
+
+  it("引用内第二段命中嵌套段落行手柄（#917：嵌套块可独立操作）", () => {
+    expect(hitAt("> 甲\n> 乙", 4)).toEqual(["paragraph", "line", 4]);
+  });
+
+  it("引用内标题行命中引用容器", () => {
+    // "> ## 标题\n> 正文"：标题行 [0,7) 是容器首行。
+    expect(hitAt("> ## 标题\n> 正文", 0)).toEqual(["blockquote", "block", 0]);
+  });
+
+  it("引用内标题之后的段落命中嵌套段落行手柄", () => {
+    expect(hitAt("> ## 标题\n> 正文", 8)).toEqual(["paragraph", "line", 8]);
+  });
+
+  it("引用内任务列表行命中任务行手柄（不被外层引用抢走）", () => {
+    // "> - [ ] a"：blockquote=[0,9)，list 行 [0,9)。
+    expect(hitAt("> - [ ] a", 0)).toEqual(["list", "line", 0]);
+    expect(hitAt("> - [ ] a", 5)).toEqual(["list", "line", 0]);
+  });
+
+  it("引用内无序列表行命中列表行手柄", () => {
+    expect(hitAt("> - 甲\n> - 乙", 0)).toEqual(["list", "line", 0]);
+    expect(hitAt("> - 甲\n> - 乙", 6)).toEqual(["list", "line", 6]);
+  });
+
+  it("引用内围栏代码块命中代码块手柄", () => {
+    // "> ```js\n> code\n> ```"：fencedCode=[2,20)。
+    expect(hitAt("> ```js\n> code\n> ```", 2)).toEqual([
+      "fencedCode",
+      "block",
+      2,
+    ]);
+    expect(hitAt("> ```js\n> code\n> ```", 10)).toEqual([
+      "fencedCode",
+      "block",
+      2,
+    ]);
+  });
+
+  it("引用内嵌套引用命中内层引用容器", () => {
+    // "> > 嵌套"：外层 [0,6)，内层 [2,6)。
+    expect(hitAt("> > 嵌套", 2)).toEqual(["blockquote", "block", 2]);
+  });
+
+  it("引用内表格：首行命中引用容器，后续行命中嵌套段落行手柄", () => {
+    // "> | A | B |\n> | --- | --- |\n> | 1 | 2 |"：Lezer 把引用内表格解析成
+    // paragraph（表格 widget 是渲染层画的），所以没有独立 table 块手柄；
+    // 首行与容器同贴卡片顶部 → 命中容器，后续行保持嵌套段落行手柄。
+    const doc = "> | A | B |\n> | --- | --- |\n> | 1 | 2 |";
+    expect(hitAt(doc, 0)).toEqual(["blockquote", "block", 0]);
+    expect(hitAt(doc, 12)).toEqual(["paragraph", "line", 12]);
+    expect(hitAt(doc, 28)).toEqual(["paragraph", "line", 28]);
+  });
+
+  it("引用外的段落行不受引用容器影响", () => {
+    expect(hitAt("普通段落", 0)).toEqual(["paragraph", "line", 0]);
+  });
+
+  it("引用块之后的同文档段落命中自身行手柄", () => {
+    // "> 引用" 占 4 字节，空行 2 字节 → 段落从 6 起。
+    const doc = "> 引用\n\n普通段落";
+    expect(hitAt(doc, 0)).toEqual(["blockquote", "block", 0]);
+    expect(hitAt(doc, 6)).toEqual(["paragraph", "line", 6]);
+  });
+
+  it("引用内第二段（非首行）命中嵌套段落行手柄，不被容器抢走", () => {
+    // "> 甲\n> 乙"：第二行 lineFrom=4，与容器首行 0 不同 → 保持嵌套行手柄。
+    expect(hitAt("> 甲\n> 乙", 4)).toEqual(["paragraph", "line", 4]);
   });
 });

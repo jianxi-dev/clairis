@@ -9,35 +9,59 @@ async function boot(page: Page) {
   await page.evaluate(() => {
     (
       window as unknown as {
-        __biaoyue_store__: { getState: () => { setScene: (s: string) => void } };
+        __biaoyue_store__: {
+          getState: () => { setScene: (s: string) => void };
+        };
       }
-    ).__biaoyue_store__.getState().setScene("workspace");
+    ).__biaoyue_store__
+      .getState()
+      .setScene("workspace");
   });
 }
 
 function calls(page: Page) {
-  return page.evaluate(() =>
-    (window as unknown as {
-      __biaoyue_browser_calls__?: { cmd: string; args: Record<string, unknown> }[];
-    }).__biaoyue_browser_calls__ ?? [],
+  return page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __biaoyue_browser_calls__?: {
+            cmd: string;
+            args: Record<string, unknown>;
+          }[];
+        }
+      ).__biaoyue_browser_calls__ ?? [],
   );
 }
 
 async function newBrowserTab(page: Page, url?: string) {
-  await page.evaluate(([u]) => {
-    (
-      window as unknown as {
-        __biaoyue_store__: {
-          getState: () => { newBrowserTab: (url?: string) => void };
-        };
-      }
-    ).__biaoyue_store__.getState().newBrowserTab(u);
-  }, [url]);
+  await page.evaluate(
+    ([u]) => {
+      (
+        window as unknown as {
+          __biaoyue_store__: {
+            getState: () => { newBrowserTab: (url?: string) => void };
+          };
+        }
+      ).__biaoyue_store__
+        .getState()
+        .newBrowserTab(u);
+    },
+    [url],
+  );
 }
 
 test("新页签显示初始页：无 webview 创建、地址栏空", async ({ page }) => {
   await boot(page);
   await newBrowserTab(page);
+  // 非下沉态：#root 保持主题底色，防「一直透明」回归（对照下方 sink-probe 透明断言）。
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const root = document.getElementById("root");
+        return root ? getComputedStyle(root).backgroundColor : null;
+      }),
+    )
+    .not.toBe("rgba(0, 0, 0, 0)");
   await expect(page.getByTestId("browser-start-page")).toBeVisible();
   await expect(page.getByTestId("browser-start-search")).toBeVisible();
   // browser_open 调用数 = 0（无子 webview）
@@ -77,22 +101,20 @@ test("常用站点直达：点击站点格导航", async ({ page }) => {
     .toBe(true);
 });
 
-test("初始页首次导航：建签 + show + 下沉（否则原生层压在 DOM 上）", async ({ page }) => {
+test("初始页首次导航：建签 + show + 下沉（否则原生层压在 DOM 上）", async ({
+  page,
+}) => {
   await boot(page);
   await newBrowserTab(page);
   await page.getByTestId("browser-start-search").fill("测试");
   await page.getByTestId("browser-start-search").press("Enter");
   // 首次导航 → browser_open（不是 navigate：此前无子 webview）
   await expect
-    .poll(async () =>
-      (await calls(page)).some((c) => c.cmd === "browser_open"),
-    )
+    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_open"))
     .toBe(true);
   // 必须 show + 下沉：漏掉会让原生子 webview 盖住 DOM 弹层（真机反馈）
   await expect
-    .poll(async () =>
-      (await calls(page)).some((c) => c.cmd === "browser_show"),
-    )
+    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_show"))
     .toBe(true);
   await expect
     .poll(async () =>
@@ -108,9 +130,19 @@ test("初始页首次导航：建签 + show + 下沉（否则原生层压在 DOM
       ),
     )
     .toBe(true);
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const root = document.getElementById("root");
+        return root ? getComputedStyle(root).backgroundColor : null;
+      }),
+    )
+    .toBe("rgba(0, 0, 0, 0)");
 });
 
-test("首次导航 show 携带 sink 参数（原子显示+下沉，子层不压 DOM 一帧）", async ({ page }) => {
+test("首次导航 show 携带 sink 参数（原子显示+下沉，子层不压 DOM 一帧）", async ({
+  page,
+}) => {
   await boot(page);
   await newBrowserTab(page);
   await page.getByTestId("browser-start-search").fill("测试");
@@ -125,7 +157,9 @@ test("首次导航 show 携带 sink 参数（原子显示+下沉，子层不压 
     .toBe(true);
 });
 
-test("首屏遮罩：首次导航期间盖板在，loading=false 后撤（不露黑底）", async ({ page }) => {
+test("首屏遮罩：首次导航期间盖板在，loading=false 后撤（不露黑底）", async ({
+  page,
+}) => {
   await boot(page);
   await newBrowserTab(page);
   await page.getByTestId("browser-start-search").fill("测试");
@@ -138,7 +172,9 @@ test("首屏遮罩：首次导航期间盖板在，loading=false 后撤（不露
   await expect(page.getByTestId("browser-toolbar")).toBeVisible();
 });
 
-test("初始页页签切走：hide + 下沉关闭（卸载清理不依赖已导航）", async ({ page }) => {
+test("初始页页签切走：hide + 下沉关闭（卸载清理不依赖已导航）", async ({
+  page,
+}) => {
   await boot(page);
   // 文档页签 + 初始页浏览器页签
   await page.evaluate(() => {
@@ -152,9 +188,7 @@ test("初始页页签切走：hide + 下沉关闭（卸载清理不依赖已导�
   await page.getByTestId("browser-start-search").fill("测试");
   await page.getByTestId("browser-start-search").press("Enter");
   await expect
-    .poll(async () =>
-      (await calls(page)).some((c) => c.cmd === "browser_open"),
-    )
+    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_open"))
     .toBe(true);
   await expect
     .poll(async () =>
@@ -167,7 +201,9 @@ test("初始页页签切走：hide + 下沉关闭（卸载清理不依赖已导�
   // 切回文档页签 → BrowserView 卸载 → hide + 下沉关闭
   await page.evaluate(() => {
     const w = window as unknown as {
-      __biaoyue_store__: { getState: () => { switchTab: (id: string) => void } };
+      __biaoyue_store__: {
+        getState: () => { switchTab: (id: string) => void };
+      };
     };
     const st = w.__biaoyue_store__.getState();
     const docId = Object.keys(st.tabs).find(
@@ -176,9 +212,7 @@ test("初始页页签切走：hide + 下沉关闭（卸载清理不依赖已导�
     if (docId) st.switchTab(docId);
   });
   await expect
-    .poll(async () =>
-      (await calls(page)).some((c) => c.cmd === "browser_hide"),
-    )
+    .poll(async () => (await calls(page)).some((c) => c.cmd === "browser_hide"))
     .toBe(true);
   await expect
     .poll(async () =>

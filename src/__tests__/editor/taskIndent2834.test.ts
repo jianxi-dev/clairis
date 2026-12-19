@@ -8,6 +8,7 @@ import {
   outdentList,
   smartBackspace,
 } from "../../editors/smart-input";
+import { normalizeTaskListIndent } from "../../lib/taskListIndent";
 
 // jsdom 的 Range 没有 getClientRects；CM6 measure 的 rAF 回调会调用它，
 // 缺少时以 unhandled error 拦下 vitest 退出码（见 callout-insert.test.ts）。
@@ -109,5 +110,44 @@ describe("#2834 行首退格先退层", () => {
     view = makeView(doc, lineStart);
     // 顶层无缩进可退：smartBackspace 不拦截（返回 false 走默认删除）
     expect(smartBackspace(view)).toBe(false);
+  });
+});
+
+describe("normalizeTaskListIndent — 围栏代码块", () => {
+  it("6 空格任务下的 6 空格围栏：fence 内 - [ ] 原样保留、不计深度", () => {
+    const doc = "- [ ] a\n      - [ ] b\n      ```js\n      - [ ] c\n      ```";
+    const { text, depthByLine } = normalizeTaskListIndent(doc);
+    const lines = text.split("\n");
+    // fence 开栏 / 内容 / 闭栏三行逐字不变（仍是 6 空格）。
+    expect(lines[2]).toBe("      ```js");
+    expect(lines[3]).toBe("      - [ ] c");
+    expect(lines[4]).toBe("      ```");
+    // fence 内行不进 depthByLine；fence 外的 b 仍是 depth 1。
+    expect(depthByLine.has(3)).toBe(false);
+    expect(depthByLine.get(1)).toBe(1);
+    expect(depthByLine.get(0)).toBe(0);
+  });
+
+  it("fence 后同类任务行恢复归一化（fence 未吞掉后续列表）", () => {
+    const doc =
+      "- [ ] a\n      - [ ] b\n      ```js\n      - [ ] c\n      ```\n- [ ] d";
+    const { text, depthByLine } = normalizeTaskListIndent(doc);
+    const lines = text.split("\n");
+    expect(lines[5]).toBe("- [ ] d");
+    expect(depthByLine.get(5)).toBe(0);
+  });
+
+  it("未闭合围栏：从开栏到文末都原样保留", () => {
+    const doc = "- [ ] a\n      - [ ] b\n      ```js\n      - [ ] c";
+    const { text, depthByLine } = normalizeTaskListIndent(doc);
+    expect(text.split("\n")[3]).toBe("      - [ ] c");
+    expect(depthByLine.has(3)).toBe(false);
+  });
+
+  it("普通 ≤3 空格围栏仍被识别（不回归）", () => {
+    const doc = "- [ ] a\n  ```js\n  - [ ] c\n  ```";
+    const { text, depthByLine } = normalizeTaskListIndent(doc);
+    expect(text.split("\n")[2]).toBe("  - [ ] c");
+    expect(depthByLine.has(2)).toBe(false);
   });
 });

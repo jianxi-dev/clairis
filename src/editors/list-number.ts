@@ -15,6 +15,7 @@ import {
 import { fencedCodeRanges } from "./decorations/code";
 import { STRUCTURE_USER_EVENT } from "./structure-history";
 import { buildBlockTree, type BlockNode } from "./block-tree";
+import { normalizeTaskListIndent } from "../lib/taskListIndent";
 
 const blockquotePrefixRegex = /^(?:>[ \t]?)+/;
 export const unorderedListRegex = /^[-*+]\s/;
@@ -161,7 +162,44 @@ function collectListDepths(
 export function listLineDepths(state: EditorState): Map<number, number> {
   const out = new Map<number, number>();
   collectListDepths(buildBlockTree(state), state, out);
+  const lines = state.doc.toString().split("\n");
+  const { depthByLine } = normalizeTaskListIndent(lines.join("\n"));
+  for (const [lineIndex, depth] of depthByLine) {
+    if (lineIndex < 0 || lineIndex >= lines.length) continue;
+    const lineFrom = state.doc.line(lineIndex + 1).from;
+    if (!out.has(lineFrom)) out.set(lineFrom, depth);
+  }
   return out;
+}
+
+/**
+ * 列表行退一层时应移除的缩进宽度。
+ *
+ * 普通 2 空格层级移除 2；旧版 6 空格层级按归一化深度找到父行缩进差，
+ * 一次退层可正确落回上一级而不残留半层缩进。
+ */
+export function listOutdentWidth(
+  state: EditorState,
+  line: { from: number; number: number; text: string },
+  info: ListLineInfo,
+): number {
+  if (info.indentLen <= 0) return 0;
+  const depths = listLineDepths(state);
+  const depth = depths.get(line.from);
+  if (depth === undefined || depth <= 0) {
+    return Math.min(Math.floor(info.indentLen / 2) * 2, 2);
+  }
+  for (let n = line.number - 1; n >= 1; n -= 1) {
+    const prev = state.doc.line(n);
+    const prevInfo = classifyListLine(prev.text);
+    if (prevInfo.kind === "plain" || prevInfo.markerLen === 0) continue;
+    const prevDepth = depths.get(prev.from) ?? prevInfo.depth;
+    if (prevDepth === depth - 1) {
+      return Math.max(info.indentLen - prevInfo.indentLen, 0);
+    }
+    if (prevDepth < depth - 1) break;
+  }
+  return info.indentLen;
 }
 
 /** 需要改写的有序编号字面量。 */

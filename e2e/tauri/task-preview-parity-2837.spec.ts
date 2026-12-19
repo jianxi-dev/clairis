@@ -170,27 +170,36 @@ test("中汽样本 L26-28 空行 + 2 空格缩进任务行：编辑态与预览�
   const fs = await fontSize(page);
   const edit = await editorTasks(page);
   expect(edit).toHaveLength(7);
-  const editSample = edit.slice(0, 5);
-  expect(editSample.map((row) => row.depth)).toEqual([1, 1, 1, 0, 0]);
-  expect(editSample.map((row) => row.text)).toEqual([
+  expect(edit.map((row) => row.depth)).toEqual([1, 1, 1, 0, 0, 1, 1]);
+  expect(edit.map((row) => row.text)).toEqual([
     expect.stringContaining("上课"),
     expect.stringContaining("杀戮"),
     expect.stringContaining("索拉卡"),
     "sdlk",
     "sdlkf",
+    "",
+    "",
   ]);
+  const editSample = edit.slice(0, 5);
   await page.screenshot({ path: path.join(OUT, "1-sample-edit.png") });
 
   await setMode(page, "preview");
   const preview = await previewTasks(page);
-  expect(preview).toHaveLength(5);
-  expect(preview.map((row) => row.depth)).toEqual([1, 1, 1, 0, 0]);
+  expect(preview).toHaveLength(7);
+  expect(preview.map((row) => row.depth)).toEqual([1, 1, 1, 0, 0, 1, 1]);
+  expect(preview.map((row) => row.text)).toEqual([
+    expect.stringContaining("上课"),
+    expect.stringContaining("杀戮"),
+    expect.stringContaining("索拉卡"),
+    "sdlk",
+    "sdlkf",
+    "",
+    "",
+  ]);
   expect(preview.every((row) => row.listStyle === "none")).toBe(true);
   expect(preview.every((row) => row.appearance === "none")).toBe(true);
-  for (let i = 0; i < 5; i += 1) {
-    expect(
-      Math.abs(editSample[i]!.boxX - preview[i]!.inputX),
-    ).toBeLessThanOrEqual(2);
+  for (let i = 0; i < 7; i += 1) {
+    expect(Math.abs(edit[i]!.boxX - preview[i]!.inputX)).toBeLessThanOrEqual(2);
   }
   const editStep = editSample[0]!.boxX - editSample[3]!.boxX;
   const previewStep = preview[0]!.inputX - preview[3]!.inputX;

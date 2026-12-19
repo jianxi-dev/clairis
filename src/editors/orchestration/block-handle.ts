@@ -342,6 +342,8 @@ interface BlockRange {
   type: BlockType | "";
   /** mermaid 围栏块：手柄锚定到块装饰的屏幕矩形，菜单贴手柄而非整块。 */
   mermaid?: boolean;
+  /** 容器首行的文档行起点；命中解析用它区分「与容器同贴卡片顶部的那一行」。 */
+  firstLineFrom?: number;
 }
 
 /** 文本行块：按文档行拆成行手柄（D1）。 */
@@ -394,6 +396,79 @@ interface HandleSpec {
   lineFrom?: number;
   lineTo?: number;
   lineNumber?: number;
+}
+
+/** 命中解析的输入：块范围 + 行范围（行手柄才有）。 */
+export interface HandleTarget {
+  readonly block: BlockRange;
+  readonly kind: HandleKind;
+  readonly lineFrom?: number;
+  readonly lineTo?: number;
+}
+
+/**
+ * 指针命中的最内层手柄（纯函数版，`hitHandle` 与单测共用）。
+ *
+ * 行手柄按文档行区间、块级手柄按块区间；同一行有容器 / 嵌套多个手柄时取块
+ * 范围最小的那个（#917）。引用容器与内部段落 / 标题行手柄同贴卡片左上角，
+ * 此时把引用容器提到该段落 / 标题行手柄之上（#2833 对账 #6）；列表 / 任务 /
+ * 围栏 / 表格 / 嵌套引用等独立块手柄更具体，保持原命中。
+ */
+export function resolveHandleTarget(
+  pos: number,
+  targets: readonly HandleTarget[],
+): HandleTarget | null {
+  let hit: HandleTarget | null = null;
+  let hitSize = Number.POSITIVE_INFINITY;
+  for (const target of targets) {
+    // 文末「+」常显、不需 hover 召唤；零宽锚点会抢「行尾」命中。
+    if (target.kind === "trailing") continue;
+    const from = target.lineFrom ?? target.block.from;
+    const to = target.lineTo ?? target.block.to;
+    if (pos < from || pos > to) continue;
+    const size = target.block.to - target.block.from;
+    if (size < hitSize) {
+      hit = target;
+      hitSize = size;
+    }
+  }
+  if (
+    hit !== null &&
+    hit.kind === "line" &&
+    (hit.block.type === "paragraph" || hit.block.type === "heading")
+  ) {
+    const quote = quoteContainerCovering(pos, hit, targets);
+    if (quote !== null && quote !== hit) return quote;
+  }
+  return hit;
+}
+
+/**
+ * 覆盖 `inner` 且与它同贴卡片顶部的最内层引用容器。
+ *
+ * 只有内部行手柄的 `lineFrom` 等于容器首行起点时才提升：引用内所有段落 / 标题
+ * 行手柄都被 `position` 贴到卡片顶部，但只有首行与容器图标真正重叠；后续行
+ * 的 hover 仍归嵌套块手柄（#917 验收：引用内嵌套块可独立操作）。
+ */
+function quoteContainerCovering(
+  pos: number,
+  inner: HandleTarget,
+  targets: readonly HandleTarget[],
+): HandleTarget | null {
+  if (inner.lineFrom === undefined) return null;
+  let quote: HandleTarget | null = null;
+  let quoteSize = Number.POSITIVE_INFINITY;
+  for (const target of targets) {
+    if (target.kind !== "block" || target.block.type !== "blockquote") continue;
+    if (pos < target.block.from || pos > target.block.to) continue;
+    if (target.block.firstLineFrom !== inner.lineFrom) continue;
+    const size = target.block.to - target.block.from;
+    if (size < quoteSize) {
+      quote = target;
+      quoteSize = size;
+    }
+  }
+  return quote;
 }
 
 /** 行盒是否落在滚动视口内（高度为 0 或完全在视口外都算不可见）。 */
@@ -481,6 +556,7 @@ export function collectHandleSpecs(state: EditorState): HandleSpec[] {
         to: block.to,
         type: block.type,
         mermaid: mermaidKeys.has(rangeKey(block.from, block.to)),
+        firstLineFrom: doc.lineAt(block.from).from,
       },
       empty: false,
       kind: "block",
@@ -735,21 +811,26 @@ class BlockHandlePlugin {
    * 同一行有容器 / 嵌套多个手柄时取块范围最小的那个（#917）。
    */
   private hitHandle(pos: number): HandleEntry | null {
-    let hit: HandleEntry | null = null;
-    let hitSize = Number.POSITIVE_INFINITY;
-    for (const handle of this.handles) {
-      // 文末「+」常显、不需 hover 召唤；零宽锚点会抢「行尾」命中。
-      if (handle.kind === "trailing") continue;
-      const from = handle.lineFrom ?? handle.block.from;
-      const to = handle.lineTo ?? handle.block.to;
-      if (pos < from || pos > to) continue;
-      const size = handle.block.to - handle.block.from;
-      if (size < hitSize) {
-        hit = handle;
-        hitSize = size;
-      }
-    }
-    return hit;
+    const target = resolveHandleTarget(
+      pos,
+      this.handles.map((handle) => ({
+        block: handle.block,
+        kind: handle.kind,
+        lineFrom: handle.lineFrom ?? undefined,
+        lineTo: handle.lineTo ?? undefined,
+      })),
+    );
+    if (target === null) return null;
+    return (
+      this.handles.find(
+        (handle) =>
+          handle.block.from === target.block.from &&
+          handle.block.to === target.block.to &&
+          handle.kind === target.kind &&
+          (handle.lineFrom ?? undefined) === target.lineFrom &&
+          (handle.lineTo ?? undefined) === target.lineTo,
+      ) ?? null
+    );
   }
 
   private readonly onDomPointerLeave = (): void => {
