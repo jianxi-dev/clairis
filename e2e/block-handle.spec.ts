@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 import { moveThrough } from "./helpers/ui-probe";
 import { summonAddHandle } from "./helpers/block-handle";
 import { mkdirSync } from "node:fs";
@@ -27,9 +28,7 @@ async function openDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   return editor;

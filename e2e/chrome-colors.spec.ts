@@ -25,7 +25,7 @@ test("四处 chrome 静息色一致，右栏图标同常规", async ({ page }) =
   await boot(page);
   const home = await colorOf(page, '[data-testid="home-entry"]');
   const tab = await colorOf(page, '[role="tab"][aria-selected="false"]');
-  const paneBtn = await colorOf(page, '[data-testid="pane-mode"]');
+  const paneBtn = await colorOf(page, '[data-testid="pane-menu-button"]');
   const railBtn = await colorOf(page, '[data-testid="rail-card-action"]');
 
   expect(tab).toBe(home);
@@ -41,10 +41,10 @@ test("四处 chrome 静息色一致，右栏图标同常规", async ({ page }) =
 
 test("悬停变亮且与同类按钮一致，全屏不再变蓝", async ({ page }) => {
   await boot(page);
-  const rest = await colorOf(page, '[data-testid="pane-mode"]');
+  const rest = await colorOf(page, '[data-testid="pane-menu-button"]');
 
-  await page.getByTestId("pane-mode").hover();
-  const modeHover = await colorOf(page, '[data-testid="pane-mode"]');
+  await page.getByTestId("pane-menu-button").hover();
+  const modeHover = await colorOf(page, '[data-testid="pane-menu-button"]');
   expect(modeHover).not.toBe(rest);
 
   const fullscreen = page.locator('button[aria-label*="全屏"]').first();

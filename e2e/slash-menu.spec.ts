@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
-const APP_URL = process.env.MENU_APP_URL ?? `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+const APP_URL =
+  process.env.MENU_APP_URL ??
+  `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 test.beforeEach(async ({ page }) => {
   // 浏览器层测试不接 Tauri：注入 IPC mock + store 桥，再用 __biaoyue_openFile__
@@ -20,9 +23,7 @@ async function openMarkdownForEditing(page: Page, path: string) {
       p.split("/").pop(),
     );
   }, path);
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.waitFor({ state: "visible", timeout: 10000 });
   await content.click();
@@ -144,9 +145,7 @@ test("代码块内逗号不转换", async ({ page }) => {
       "slash-comma-code.md",
     );
   });
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.waitFor({ state: "visible", timeout: 10000 });
   await content.getByText("X").click();

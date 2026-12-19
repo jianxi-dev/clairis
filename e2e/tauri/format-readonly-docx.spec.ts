@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expectNoModeToggleInMenu } from "../helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
@@ -59,7 +60,7 @@ test("打开 .docx 路由到只读 viewer（标题 / 段落 / 表格可见，不
   await expect(page.locator("textarea")).toHaveCount(0);
 
   // 页签无编辑 / 源码切换入口（模式按钮隐藏，与媒体类同构）
-  await expect(page.getByTestId("pane-mode")).toHaveCount(0);
+  await expectNoModeToggleInMenu(page);
 });
 
 test("损坏 .docx 显示可读错误态（不崩、不显示二进制）", async ({ page }) => {

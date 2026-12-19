@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { switchPaneToEdit } from "./helpers/pane-mode";
 
 /**
  * 结构命令历史分组（#1338 / ADR 0012 三原则）。
@@ -62,12 +63,10 @@ async function openFile(page: Page, p: string, content: string): Promise<void> {
 }
 
 async function ensureEditMode(page: Page): Promise<void> {
-  const btn = page.locator('[data-testid="pane-mode"]').first();
-  await expect(btn).toBeVisible();
-  if ((await btn.getAttribute("data-mode")) !== "edit") {
-    await btn.click();
-  }
-  await expect(btn).toHaveAttribute("data-mode", "edit");
+  await switchPaneToEdit(page);
+  await expect(
+    page.locator('[data-testid="pane-menu-button"]').first(),
+  ).toHaveAttribute("data-mode", "edit");
 }
 
 function storeContent(page: Page, tabPath: string): Promise<string> {

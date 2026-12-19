@@ -2,6 +2,7 @@
 // 覆盖：菜单文案、干净页签重灌（磁盘变了拉得回）、内容一致也重灌（force 修订号）、
 // 脏页签确认弹窗的取消 / 确认两分支。真实 invoke → store → 编辑器同步链路（tauri mock 桥）。
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "../helpers/pane-mode";
 
 interface StoreTab {
   content: string;
@@ -121,9 +122,7 @@ test("脏页签重新加载：取消不改内容，确认后以磁盘为准", as
   });
 
   // 进入编辑态输入文字制造未保存改动
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.click();
   await page.keyboard.press("Meta+ArrowUp");

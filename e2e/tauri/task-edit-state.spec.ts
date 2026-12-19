@@ -4,6 +4,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "../helpers/pane-mode";
 
 const OUT = path.join(process.cwd(), ".artifacts", "2834", "screens");
 
@@ -37,9 +38,7 @@ async function openDoc(page: Page, doc: string = DOC): Promise<void> {
     },
     [doc],
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
 }
 
@@ -141,9 +140,10 @@ test("Tab 进二级：缩进步长 = CSS 1.5em，与预览态二级缩进一致�
   await page.screenshot({ path: path.join(OUT, "1-edit-tab-indent.png") });
 
   // 预览态：嵌套 ul 的每级缩进（padding-inline-start）= 编辑态步长 ±2px
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  await modeBtn.click();
-  await expect(modeBtn).toHaveAttribute("data-mode", "preview");
+  await togglePaneModeViaMenu(page);
+  await expect(
+    page.locator('[data-testid="pane-menu-button"]').first(),
+  ).toHaveAttribute("data-mode", "preview");
   const previewPad = await page.evaluate(() => {
     const nested = document.querySelector<HTMLElement>(
       ".preview-content ul ul",

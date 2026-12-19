@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { revealStatusBar } from "./helpers/ui-probe";
+import { switchPaneToEdit } from "./helpers/pane-mode";
 
 /**
  * 文档撤销/重做恢复（#321 / shell-editor-batch5 4.4）。
@@ -72,12 +73,10 @@ function storeContent(page: Page, tabPath: string): Promise<string> {
 }
 
 async function ensureEditMode(page: Page): Promise<void> {
-  const btn = page.locator('[data-testid="pane-mode"]').first();
-  await expect(btn).toBeVisible();
-  if ((await btn.getAttribute("data-mode")) !== "edit") {
-    await btn.click();
-  }
-  await expect(btn).toHaveAttribute("data-mode", "edit");
+  await switchPaneToEdit(page);
+  await expect(
+    page.locator('[data-testid="pane-menu-button"]').first(),
+  ).toHaveAttribute("data-mode", "edit");
 }
 
 function cmContent(page: Page): Promise<string> {

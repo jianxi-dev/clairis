@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
@@ -21,20 +22,19 @@ async function openForEditing(page: Page) {
     },
     { path: "/Users/test/persist.md", content: DOC },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
-  await expect(modeBtn).toHaveAttribute("data-mode", "edit");
+  await switchPaneToEdit(page);
+  await expect(
+    page.locator('[data-testid="pane-menu-button"]').first(),
+  ).toHaveAttribute("data-mode", "edit");
   await page.locator(".cm-content").first().waitFor({ state: "visible" });
   await expect(page.locator(".cm-callout").first()).toBeVisible();
 }
 
 async function expectRichFirstPane(page: Page) {
   const pane = page.locator('[data-testid="pane-header"]').first();
-  await expect(pane.locator('[data-testid="pane-mode"]')).toHaveAttribute(
-    "data-mode",
-    "edit",
-  );
+  await expect(
+    pane.locator('[data-testid="pane-menu-button"]'),
+  ).toHaveAttribute("data-mode", "edit");
   const body = page.locator(".cm-content").first();
   expect(
     await body.locator(".cm-heading-marker").count(),

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "../helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
@@ -25,9 +26,7 @@ test("行首输入 - 后自动成为列表（源码出现标记）", async ({ pa
       "smart.md",
     );
   });
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.click();
   await page.keyboard.press("Meta+ArrowUp");
@@ -47,9 +46,7 @@ test("行首输入 # 后成为标题（源码出现 #）", async ({ page }) => {
       "smart2.md",
     );
   });
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.click();
   await page.keyboard.press("Meta+ArrowUp");

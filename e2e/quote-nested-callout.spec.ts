@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import path from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 引用块编辑态支持嵌套标注（#2276 / change quote-nested-blocks 1.2）。
@@ -43,9 +44,7 @@ async function openDoc(page: Page, content: string = SOURCE) {
       "quote-nested-callout.md",
     );
   }, content);
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   return editor;
@@ -77,7 +76,8 @@ test("引用容器：内层 `> [!TIP]` 渲染成标注卡片，内层 `> ` 不�
       cardFound: !!card,
       cardType: card?.getAttribute("data-callout-type") ?? null,
       cardTitle: card?.querySelector(".cm-callout-title")?.textContent ?? null,
-      cardContent: card?.querySelector(".cm-callout-content")?.textContent ?? null,
+      cardContent:
+        card?.querySelector(".cm-callout-content")?.textContent ?? null,
       quoteText: quote?.textContent ?? "",
     };
   });
@@ -134,9 +134,7 @@ test("点击引用正文进嵌套编辑：标注卡片仍在，任务续行与�
   await expect(menu).toHaveCount(0);
 });
 
-test("嵌套编辑失焦提交：源码含 `> [!TIP]`，其余字节不变", async ({
-  page,
-}) => {
+test("嵌套编辑失焦提交：源码含 `> [!TIP]`，其余字节不变", async ({ page }) => {
   await openDoc(page);
   const before = await getSource(page);
 

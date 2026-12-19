@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * #2370：标注 / 分栏内容区的引用行（`block-dom.ts` 的 `QUOTE_CLASS`）补 2px
@@ -27,9 +28,7 @@ async function openDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();
@@ -66,9 +65,7 @@ test("标注内引用行左竖线 2px，与正文引用卡片一致", async ({ p
   await expect(bodyQuote).toBeVisible();
   await expect
     .poll(async () =>
-      bodyQuote.evaluate(
-        (el) => getComputedStyle(el).borderInlineStartWidth,
-      ),
+      bodyQuote.evaluate((el) => getComputedStyle(el).borderInlineStartWidth),
     )
     .toBe("2px");
 });

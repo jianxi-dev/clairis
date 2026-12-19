@@ -422,17 +422,18 @@ test("tooltip 显示键位：AI 星芒 / 模式 / 阅读含键位，主题按钮
     ).__biaoyue_openFile__("/lib/tip.md", "# 标题\n\n正文。", "tip.md");
   });
 
+  // 模式切换收进格头 ⋯ 菜单（#2880）：菜单项存在且快捷键由全局键位表承载。
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  await expect(
+    page.locator('[data-testid="pane-menu"] [data-menu-item="toggleMode"]'),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
   await revealStatusBar(page);
   const aiTitle = await page
     .locator('[data-testid="pane-toggle-right"]')
     .getAttribute("title");
   expect(aiTitle).toContain("⌘⇧A");
-
-  const modeTitle = await page
-    .locator('[data-testid="pane-mode"]')
-    .first()
-    .getAttribute("title");
-  expect(modeTitle).toContain("⌘⇧M");
 
   const readingTitle = await page
     .locator('[data-testid="immersive-entry"]')

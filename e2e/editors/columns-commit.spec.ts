@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "../helpers/pane-mode";
 
 /**
  * #1352（change=editor-interaction-batch2/8.1）分栏内容匹配 + 冻结重建验收。
@@ -49,9 +50,7 @@ async function openColumnsDoc(page: Page): Promise<void> {
       "columns-commit.md",
     );
   }, SOURCE);
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();
@@ -167,9 +166,7 @@ test("single-editor：位移后重复点击同一单元格，输入窗口节点�
     .toBe(true);
 
   // 再次对同一栏触发打开路径：应复用既有输入框而非再开一个。
-  await page
-    .locator('.cm-column[data-col="0"] .cm-column-body')
-    .click();
+  await page.locator('.cm-column[data-col="0"] .cm-column-body').click();
   await expect(page.locator('[data-testid="cm-column-editor"]')).toHaveCount(1);
   await expect(page.locator('[data-testid="cm-column-editor"]')).toBeVisible();
   await shot(page, "single-editor");

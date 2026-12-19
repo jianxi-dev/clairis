@@ -1,4 +1,9 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import {
+  switchPaneToEdit,
+  togglePaneModeViaMenu,
+  switchPaneToMode,
+} from "./helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
@@ -20,9 +25,7 @@ async function openTableDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();
@@ -367,9 +370,7 @@ test("表格容器不出现滚动条，编辑态与预览态均为 visible", asy
     .poll(async () => scroller.evaluate((el) => el.scrollTop))
     .toBeGreaterThan(before);
 
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "preview")
-    await modeBtn.click();
+  await switchPaneToMode(page, "preview");
   const previewWrap = page.locator(".preview-content .table-wrap").first();
   await expect(previewWrap).toBeVisible();
   const previewOverflow = await previewWrap.evaluate(
@@ -690,9 +691,7 @@ test("evidence: 表格四态", async ({ page }) => {
     .first()
     .screenshot({ path: `${dir}/table-cell-active.png` });
 
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "preview")
-    await modeBtn.click();
+  await switchPaneToMode(page, "preview");
   const previewTable = page.locator(".preview-content .table-wrap").first();
   await expect(previewTable).toBeVisible();
   await previewTable.screenshot({ path: `${dir}/table-preview.png` });
@@ -1379,9 +1378,7 @@ test("表格行纵向居中、整表宽度对齐正文列、双向零滚动条",
   expect(overflow.scrollHeight).toBe(overflow.clientHeight);
 
   // 4) 预览态表格左右缘与预览正文列一致（≤1px）。
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "preview")
-    await modeBtn.click();
+  await switchPaneToMode(page, "preview");
   const previewTable = page.locator(".preview-content .table-wrap").first();
   await expect(previewTable).toBeVisible();
   const previewGeom = await page.evaluate(() => {

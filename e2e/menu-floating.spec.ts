@@ -1,6 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
-const APP_URL = process.env.MENU_APP_URL ?? `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+const APP_URL =
+  process.env.MENU_APP_URL ??
+  `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 // Chromium 解不了 asset://，换成可解码的小图：否则 <img> 高度为 0，右键无落点。
 const PNG =
@@ -50,9 +53,7 @@ async function openSlashMenu(page: Page): Promise<void> {
       "menu-geometry.md",
     );
   });
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.waitFor({ state: "visible", timeout: 10000 });
   await content.click();

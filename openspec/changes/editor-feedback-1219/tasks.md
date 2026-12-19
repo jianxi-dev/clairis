@@ -43,7 +43,7 @@
 
 ## 5. 格头关闭与预览/编辑切换收进更多菜单
 
-- [ ] 5.1 `[change=editor-feedback-1219/5.1]` 格头模式切换与关闭移入 ⋯ 菜单（数据面）
+- [x] 5.1 `[change=editor-feedback-1219/5.1]` 格头模式切换与关闭移入 ⋯ 菜单（数据面）
   - 用户可见结果：格头不再有独立预览/编辑切换按钮和关闭按钮；点开格头 ⋯ 菜单可见「预览或编辑切换」与「关闭此格」两项（可关闭格才有），点击后分别切换当前格预览/编辑模式与关闭该格；全屏按钮仍在格头
   - `menus.default.json` pane-header 组新增 `pane-mode-toggle` / `pane-close`；`commands.default.json` 补动作 id 使 `surfaces.rs` `validate_menu_item` 放行；`paneHeaderMenu.ts` 动作联合与 `PaneTreeView.tsx` `runMenu` 接线；移除独立按钮；navigation delta 修订格头与菜单项集场景；mock 同步；e2e 覆盖计算样式与动作
   - e2e：打开格头页面断言模式切换按钮/关闭按钮节点数 0、全屏与 ⋯ 各 1；打开 ⋯ 菜单含两项各 1（可关闭格）；点击切换后模式在 preview→edit 间迁移；点击关闭此格后该格从布局消失（可关闭格）；单格时关闭项不出现或不可用；未知菜单项仍被过滤无残留

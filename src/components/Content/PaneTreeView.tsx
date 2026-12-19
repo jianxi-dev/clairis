@@ -337,9 +337,13 @@ function PaneToggleRight() {
       type="button"
       data-testid="pane-toggle-right"
       aria-pressed={agentSidebarOpen}
-      aria-label={agentSidebarOpen ? "关闭右侧 Agent 边栏" : "打开右侧 Agent 边栏"}
+      aria-label={
+        agentSidebarOpen ? "关闭右侧 Agent 边栏" : "打开右侧 Agent 边栏"
+      }
       title={
-        agentSidebarOpen ? "关闭右侧 Agent 边栏（⌘⇧A）" : "打开右侧 Agent 边栏（⌘⇧A）"
+        agentSidebarOpen
+          ? "关闭右侧 Agent 边栏（⌘⇧A）"
+          : "打开右侧 Agent 边栏（⌘⇧A）"
       }
       onClick={() => useAiEntryStore.getState().toggleAgentSidebar()}
       className="pane-toggle pane-toggle-right p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] data-[active=true]:text-[var(--app-accent)] data-[active=true]:hover:text-[var(--app-accent)]"
@@ -381,7 +385,6 @@ function PaneHeader({
     if (allTabs[id]) leafTabs[id] = allTabs[id];
   }
   const activeTab = activeTabId ? allTabs[activeTabId] : null;
-  const isMedia = activeTab ? isReadonlyPreviewKind(activeTab.fileKind) : false;
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(
@@ -466,7 +469,12 @@ function PaneHeader({
     (e: ReactPointerEvent<HTMLButtonElement>) => {
       cancelRailOpen();
       if (!railOverlayOpen) return;
-      if (planClose(e.relatedTarget, { entry: railEntryRef.current, panel: railOverlayRef.current }) === null) {
+      if (
+        planClose(e.relatedTarget, {
+          entry: railEntryRef.current,
+          panel: railOverlayRef.current,
+        }) === null
+      ) {
         return;
       }
       scheduleRailClose();
@@ -482,7 +490,12 @@ function PaneHeader({
   // 浮层 pointerleave：relatedTarget 落在入口或浮层内 = 没离开并集，不排期（R1）。
   const onRailOverlayLeave = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (planClose(e.relatedTarget, { entry: railEntryRef.current, panel: railOverlayRef.current }) === null) {
+      if (
+        planClose(e.relatedTarget, {
+          entry: railEntryRef.current,
+          panel: railOverlayRef.current,
+        }) === null
+      ) {
         return;
       }
       scheduleRailClose();
@@ -764,6 +777,12 @@ function PaneHeader({
         case "presentation":
           window.dispatchEvent(new CustomEvent("presentation-enter"));
           return;
+        case "toggleMode":
+          setMode(nextPaneMode(editorMode));
+          return;
+        case "closePane":
+          store.closePane(leafId);
+          return;
       }
     },
     [activeTabId, leafId, setMode, showNotice, editorMode],
@@ -835,26 +854,6 @@ function PaneHeader({
         />
       </div>
       <div className="pane-actions" data-open={menuOpen ? "true" : undefined}>
-        {!isMedia && (
-          <button
-            type="button"
-            data-testid="pane-mode"
-            data-mode={editorMode}
-            title={
-              editorMode === "preview"
-                ? "切换到编辑（⌘⇧M）"
-                : "切换到预览（⌘⇧M）"
-            }
-            aria-label={editorMode === "preview" ? "切换到编辑" : "切换到预览"}
-            onClick={() => setMode(nextPaneMode(editorMode))}
-            className="p-0.5 mx-1 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] shrink-0"
-          >
-            <Icon
-              name={editorMode === "preview" ? "eye" : "pencil"}
-              size={18}
-            />
-          </button>
-        )}
         <div className="flex items-center gap-0.5 px-1 shrink-0">
           {showFullscreen && (
             <button
@@ -892,6 +891,7 @@ function PaneHeader({
               type="button"
               ref={menuButtonRef}
               data-testid="pane-menu-button"
+              data-mode={editorMode}
               title="更多操作"
               aria-label="更多操作"
               aria-haspopup="menu"
@@ -930,6 +930,9 @@ function PaneHeader({
                       item.action !== "presentation" ||
                       activeTab?.fileKind === "markdown",
                   )
+                  .filter(
+                    (item) => item.action !== "closePane" || showClosePane,
+                  )
                   .map((item: MenuItem) => {
                     const sourcePressed =
                       item.action === "source" && editorMode === "source";
@@ -941,6 +944,9 @@ function PaneHeader({
                         type="button"
                         role="menuitem"
                         data-menu-item={item.action}
+                        data-mode={
+                          item.action === "toggleMode" ? editorMode : undefined
+                        }
                         aria-pressed={
                           item.action === "source" ? sourcePressed : undefined
                         }
@@ -969,18 +975,6 @@ function PaneHeader({
               </div>
             )}
           </div>
-          {showClosePane && (
-            <button
-              type="button"
-              data-testid="pane-close"
-              title="关闭此格"
-              aria-label="关闭此格"
-              onClick={() => useStore.getState().closePane(leafId)}
-              className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
-            >
-              <Icon name="close" size={18} />
-            </button>
-          )}
           {topRight && (
             <span
               data-testid="pane-toggles-reserve"

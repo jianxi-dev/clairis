@@ -600,6 +600,18 @@
       "label": "搜索结果换选",
       "icon": "arrowUp",
       "scope": "pane"
+    },
+    {
+      "id": "toggleMode",
+      "label": "预览/编辑切换",
+      "icon": "eye",
+      "scope": "pane"
+    },
+    {
+      "id": "closePane",
+      "label": "关闭此格",
+      "icon": "close",
+      "scope": "pane"
     }
   ]
 }

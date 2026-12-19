@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 第五轮表格反馈回归（四题）：
@@ -31,9 +32,10 @@ async function openDoc(
     },
     { p: path, md: markdown },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit") await modeBtn.click();
-  await page.locator(".cm-content").waitFor({ state: "visible", timeout: 10000 });
+  await switchPaneToEdit(page);
+  await page
+    .locator(".cm-content")
+    .waitFor({ state: "visible", timeout: 10000 });
   await page.waitForTimeout(400);
 }
 
@@ -137,9 +139,7 @@ test("行列条拖拽矩阵：多种序列零无反应、零静默重排、字�
   const before = await readSource(page);
 
   const barBox = async (kind: "col" | "row", index: number) => {
-    const bar = page.locator(
-      `.cm-table-${kind}-bar[data-${kind}="${index}"]`,
-    );
+    const bar = page.locator(`.cm-table-${kind}-bar[data-${kind}="${index}"]`);
     return (await bar.boundingBox())!;
   };
 
@@ -163,11 +163,9 @@ test("行列条拖拽矩阵：多种序列零无反应、零静默重排、字�
       await page.waitForTimeout(30);
     }
     await page.mouse.down();
-    await page.mouse.move(
-      bTo.x + bTo.width / 2,
-      bTo.y + bTo.height / 2,
-      { steps: opts.steps ?? 6 },
-    );
+    await page.mouse.move(bTo.x + bTo.width / 2, bTo.y + bTo.height / 2, {
+      steps: opts.steps ?? 6,
+    });
     await page.mouse.up();
     await page.waitForTimeout(60);
     const got = await selectedCoords(page);
@@ -347,7 +345,9 @@ test("连续点击单元格 30 次视口不跳位", async ({ page }) => {
   await openDoc(page, "/tmp/r5-click.md", doc);
   await page.evaluate(() => {
     const sc = document.querySelector(".cm-scroller") as HTMLElement;
-    const th = document.querySelector(".cm-table th[data-row='-1']") as HTMLElement;
+    const th = document.querySelector(
+      ".cm-table th[data-row='-1']",
+    ) as HTMLElement;
     sc.scrollTop = th.getBoundingClientRect().top + sc.scrollTop - 20;
   });
   await page.waitForTimeout(200);

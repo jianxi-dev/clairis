@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 分栏内嵌套 CM6 编辑（container-wysiwyg-editing）真实浏览器探针。
@@ -30,9 +31,7 @@ async function openColumnsDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();
@@ -70,9 +69,7 @@ test("点击栏正文打开嵌套编辑器：出现 CM6、不再有 textarea、�
   await body.click();
 
   // 嵌套 CM6 出现（根元素带 cm-column-editor 且含 .cm-editor）
-  const nested = page.locator(
-    '.cm-column[data-col="0"] .cm-column-editor',
-  );
+  const nested = page.locator('.cm-column[data-col="0"] .cm-column-editor');
   await expect(nested).toBeVisible();
   await expect(nested.locator(".cm-editor")).toHaveCount(1);
 

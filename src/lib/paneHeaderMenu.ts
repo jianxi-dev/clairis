@@ -17,6 +17,7 @@ export type PaneMenuAction =
   | "locate"
   | "presentation"
   | "copyPath"
+  | "toggleMode"
   | "closePane";
 
 export type ExportMenuAction =

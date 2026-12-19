@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
@@ -111,9 +112,7 @@ async function openInactive(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();
@@ -260,18 +259,16 @@ test("Tab 缩进后引用块装饰仍在位、可编辑、手柄可召唤", asyn
   });
 
   await quotes.first().click();
-  const nestedLine = page.locator(
-    '[data-testid="cm-quote-editor"] .cm-line',
-  ).first();
+  const nestedLine = page
+    .locator('[data-testid="cm-quote-editor"] .cm-line')
+    .first();
   await expect(nestedLine).toBeVisible();
   await nestedLine.click();
   await page.keyboard.press("End");
   await page.keyboard.press("Tab");
   await page.waitForTimeout(300);
   await page.locator(".cm-line").filter({ hasText: "正文段落" }).click();
-  await expect(
-    page.locator('[data-testid="cm-quote-editor"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('[data-testid="cm-quote-editor"]')).toHaveCount(0);
 
   if ((await quotes.count()) !== 1) {
     await record918(page, "tab1-decoration-lost-red", "failed");
@@ -326,17 +323,15 @@ test("Tab 缩进后引用块装饰仍在位、可编辑、手柄可召唤", asyn
   // 可输入：新字进入文档且装饰不丢。
   await page.mouse.move(0, 0);
   await quotes.first().click();
-  const editLine = page.locator(
-    '[data-testid="cm-quote-editor"] .cm-line',
-  ).first();
+  const editLine = page
+    .locator('[data-testid="cm-quote-editor"] .cm-line')
+    .first();
   await expect(editLine).toBeVisible();
   await editLine.click();
   await page.keyboard.press("End");
   await page.keyboard.type("追加");
   await page.locator(".cm-line").filter({ hasText: "正文段落" }).click();
-  await expect(
-    page.locator('[data-testid="cm-quote-editor"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('[data-testid="cm-quote-editor"]')).toHaveCount(0);
   await expect(quotes).toHaveCount(1);
   await record918(page, "tab1-editable");
 });
@@ -351,18 +346,16 @@ test("Tab 两次（4 空格）脱离引用按 CommonMark 优雅退化", async ({
   await expect(quotes).toHaveCount(1);
 
   await quotes.first().click();
-  const nestedLine = page.locator(
-    '[data-testid="cm-quote-editor"] .cm-line',
-  ).first();
+  const nestedLine = page
+    .locator('[data-testid="cm-quote-editor"] .cm-line')
+    .first();
   await expect(nestedLine).toBeVisible();
   await nestedLine.click();
   await page.keyboard.press("Home");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.locator(".cm-line").filter({ hasText: "正文段落" }).click();
-  await expect(
-    page.locator('[data-testid="cm-quote-editor"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('[data-testid="cm-quote-editor"]')).toHaveCount(0);
 
   const state = await page.evaluate(() => {
     const s = (

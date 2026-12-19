@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expectNoModeToggleInMenu } from "../helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
@@ -51,7 +52,7 @@ test("打开 .xmind 路由到只读大纲 viewer（根 / 子 / 孙主题可见�
   await expect(page.locator("textarea")).toHaveCount(0);
 
   // 页签无编辑 / 源码切换入口（模式按钮隐藏，与媒体类同构）
-  await expect(page.getByTestId("pane-mode")).toHaveCount(0);
+  await expectNoModeToggleInMenu(page);
 });
 
 test("打开 .excalidraw 路由到只读 SVG 画布（矩形 / 椭圆 / 文本 / 箭头可见，不进 CM6）", async ({
@@ -70,7 +71,7 @@ test("打开 .excalidraw 路由到只读 SVG 画布（矩形 / 椭圆 / 文本 /
   await expect(svg).toContainText("你好，标月");
   // 静态只读：无 contenteditable / 输入控件
   await expect(page.locator("textarea")).toHaveCount(0);
-  await expect(page.getByTestId("pane-mode")).toHaveCount(0);
+  await expectNoModeToggleInMenu(page);
 
   const cm = page.locator(".cm-editor");
   await expect(cm).toHaveCount(1);
@@ -100,7 +101,7 @@ test("打开 .drawio 路由到官方 viewer 沙箱（iframe 渲染，不进 CM6�
   await expect(page.getByTestId("drawio-page-tab")).toHaveCount(2);
 
   await expect(page.locator("textarea")).toHaveCount(0);
-  await expect(page.getByTestId("pane-mode")).toHaveCount(0);
+  await expectNoModeToggleInMenu(page);
 
   const cm = page.locator(".cm-editor");
   await expect(cm).toHaveCount(1);

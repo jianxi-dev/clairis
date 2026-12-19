@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * #255：未知结构标签独占行会触发 CommonMark type-7 HTML block，把紧随其后的
@@ -67,9 +68,9 @@ test("编辑态隐藏结构标签行，源码模式保留", async ({ page }) => 
   await boot(page);
   await openFixture(page);
 
-  await page.locator('[data-testid="pane-mode"]').first().click();
+  await togglePaneModeViaMenu(page);
   await expect(
-    page.locator('[data-testid="pane-mode"]').first(),
+    page.locator('[data-testid="pane-menu-button"]').first(),
   ).toHaveAttribute("data-mode", "edit");
 
   const content = page.locator(".cm-content").first();

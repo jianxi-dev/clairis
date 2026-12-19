@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 高亮/标注 callout 内嵌套 CM6 编辑（container-wysiwyg-editing）真实浏览器探针。
@@ -33,9 +34,7 @@ async function openCalloutDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();
@@ -80,16 +79,11 @@ test("点击 callout 正文打开嵌套编辑器：出现 CM6、不再有 textar
   await expect(nested.locator(".cm-content")).toHaveCount(1);
 
   // 旧 textarea 语义不再存在
-  await expect(
-    page.locator("textarea.cm-callout-editor"),
-  ).toHaveCount(0);
+  await expect(page.locator("textarea.cm-callout-editor")).toHaveCount(0);
 
   // 焦点落在嵌套视图的 contenteditable 内
   expect(
-    await focusInside(
-      page,
-      '[data-testid="cm-callout-editor"] .cm-content',
-    ),
+    await focusInside(page, '[data-testid="cm-callout-editor"] .cm-content'),
   ).toBe(true);
 });
 
@@ -100,9 +94,7 @@ test("任务续行：- [ ] 甲 回车后续出 - [ ] 乙，失焦提交写回源
 
   const content = page.locator(".cm-callout-content").first();
   await content.click();
-  const nested = page.locator(
-    '[data-testid="cm-callout-editor"] .cm-content',
-  );
+  const nested = page.locator('[data-testid="cm-callout-editor"] .cm-content');
   await expect(nested).toBeVisible();
   await nested.click();
 
@@ -131,9 +123,7 @@ test("普通文字提交写回：新增内容进源码，标题与其它字节�
 
   const content = page.locator(".cm-callout-content").first();
   await content.click();
-  const nested = page.locator(
-    '[data-testid="cm-callout-editor"] .cm-content',
-  );
+  const nested = page.locator('[data-testid="cm-callout-editor"] .cm-content');
   await expect(nested).toBeVisible();
   await nested.click();
 

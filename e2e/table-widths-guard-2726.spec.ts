@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * #2726 取证：表格上方空行的各种删除手势不得让 `<!-- table-widths: … -->`
@@ -27,19 +28,14 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function openDoc(page: Page, content: string) {
-  await page.evaluate(
-    (c) => {
-      (window as unknown as Record<string, any>).__biaoyue_openFile__(
-        "/tmp/table-widths-2726.md",
-        c,
-        "table-widths-2726.md",
-      );
-    },
-    content,
-  );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await page.evaluate((c) => {
+    (window as unknown as Record<string, any>).__biaoyue_openFile__(
+      "/tmp/table-widths-2726.md",
+      c,
+      "table-widths-2726.md",
+    );
+  }, content);
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   return editor;

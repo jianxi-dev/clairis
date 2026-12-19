@@ -3647,13 +3647,13 @@ mod tests {
     }
 
     #[test]
-    fn menus_格头组_恰好7项且顺序文案图标与现值一致() {
+    fn menus_格头组_恰好9项且顺序文案图标与现值一致() {
         let items = embedded_defaults_json(menus_spec());
         let pane: Vec<&Value> = items
             .iter()
             .filter(|i| i.get("group").and_then(|v| v.as_str()) == Some("pane-header"))
             .collect();
-        assert_eq!(pane.len(), 7);
+        assert_eq!(pane.len(), 9);
         let labels: Vec<&str> = pane
             .iter()
             .filter_map(|i| i.get("label")?.as_str())
@@ -3667,7 +3667,9 @@ mod tests {
                 "下分",
                 "源码模式",
                 "定位",
-                "演示"
+                "演示",
+                "预览/编辑切换",
+                "关闭此格"
             ]
         );
         let icons: Vec<&str> = pane
@@ -3683,7 +3685,9 @@ mod tests {
                 "splitDown",
                 "code",
                 "locate",
-                "play"
+                "play",
+                "eye",
+                "close"
             ]
         );
         let actions: Vec<&str> = pane
@@ -3699,7 +3703,9 @@ mod tests {
                 "splitDown",
                 "source",
                 "locate",
-                "presentation"
+                "presentation",
+                "toggleMode",
+                "closePane"
             ]
         );
     }

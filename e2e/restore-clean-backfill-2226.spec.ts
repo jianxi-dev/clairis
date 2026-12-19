@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { switchPaneToEdit } from "./helpers/pane-mode";
 
 /**
  * #2226 重启恢复回填干净语义。
@@ -40,7 +41,7 @@ const PANE_LAYOUT = {
 };
 
 /** 蓝点节点：TabBar 在 tab.dirty 时渲染的蓝色圆点。 */
-const DOT_SELECTOR = '[data-tab-id] span.bg-blue-500';
+const DOT_SELECTOR = "[data-tab-id] span.bg-blue-500";
 
 async function shot(
   target: Page,
@@ -146,7 +147,9 @@ test("重启恢复：三类页签零蓝点，键入后蓝点出现", async ({ pa
   await boot(page);
 
   // 恢复后的页签全部上屏（内容回填完成）。
-  await expect(page.locator("[data-tab-id]")).toHaveCount(3, { timeout: 10000 });
+  await expect(page.locator("[data-tab-id]")).toHaveCount(3, {
+    timeout: 10000,
+  });
   await expect(page.locator(".preview-prose").first()).not.toBeEmpty({
     timeout: 10000,
   });
@@ -162,12 +165,10 @@ test("重启恢复：三类页签零蓝点，键入后蓝点出现", async ({ pa
   // 对恢复后的 markdown 页签键入一次：蓝点出现（键入置脏未被误伤）。
   const mdTab = page.locator(`[data-tab-id][aria-label="note.md"]`);
   await mdTab.click();
-  const btn = page.locator('[data-testid="pane-mode"]').first();
-  await expect(btn).toBeVisible();
-  if ((await btn.getAttribute("data-mode")) !== "edit") {
-    await btn.click();
-  }
-  await expect(btn).toHaveAttribute("data-mode", "edit");
+  await switchPaneToEdit(page);
+  await expect(
+    page.locator('[data-testid="pane-menu-button"]').first(),
+  ).toHaveAttribute("data-mode", "edit");
 
   const cm = page.locator(".cm-content").first();
   await expect(cm).toContainText("重启前写下的正文");
@@ -188,7 +189,11 @@ test("重启恢复：三类页签零蓝点，键入后蓝点出现", async ({ pa
   await page.evaluate(
     ([p, doc]) => {
       const w = window as unknown as {
-        __biaoyue_openFile__: (path: string, content: string, title: string) => void;
+        __biaoyue_openFile__: (
+          path: string,
+          content: string,
+          title: string,
+        ) => void;
       };
       w.__biaoyue_openFile__(p, doc, "note.md");
     },
@@ -208,7 +213,9 @@ test("重启恢复：视频 / PDF 页签蓝点为零（不依赖 markdown 内容
   mkdirSync(ART, { recursive: true });
   await boot(page);
 
-  await expect(page.locator("[data-tab-id]")).toHaveCount(3, { timeout: 10000 });
+  await expect(page.locator("[data-tab-id]")).toHaveCount(3, {
+    timeout: 10000,
+  });
 
   // 逐个切到视频 / PDF，确认它们的蓝点在各自可见时也是 0。
   for (const name of ["clip.mp4", "report.pdf"]) {

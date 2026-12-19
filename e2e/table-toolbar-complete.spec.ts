@@ -1,4 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  switchPaneToEdit,
+  togglePaneModeViaMenu,
+  switchPaneToMode,
+} from "./helpers/pane-mode";
 
 /**
  * table-toolbar-complete（#2132）四动作契约 + #2146 胶囊化。
@@ -26,9 +31,7 @@ async function openTableDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   return editor;
@@ -43,9 +46,7 @@ async function readSource(page: Page): Promise<string> {
 }
 
 async function switchToPreview(page: Page): Promise<void> {
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "preview")
-    await modeBtn.click();
+  await switchPaneToMode(page, "preview");
   await page.waitForTimeout(300);
 }
 
@@ -78,8 +79,7 @@ test("U 下划线：源码写回 <u>、编辑态渲染、预览同貌、再点�
   await expect(preview.locator("u")).toHaveCount(1);
   await expect(preview.locator("tbody td").first()).toContainText("1");
 
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  await modeBtn.click();
+  await togglePaneModeViaMenu(page);
   await page.waitForTimeout(200);
   await cell.click();
   await page.locator(btn("format-underline")).click();
@@ -126,7 +126,7 @@ test("≡ 列对齐：连点循环 :-- → :-: → --: → ---，编辑态与预
     )
     .toBe("right");
 
-  await page.locator('[data-testid="pane-mode"]').first().click();
+  await togglePaneModeViaMenu(page);
   await page.waitForTimeout(200);
   await wrap.hover();
   await page.locator('.cm-table-col-bar[data-col="1"]').click();
@@ -168,8 +168,7 @@ test("颜色面板：字体色 / 背景色写回 span、编辑态渲染、预览
   );
 
   // 恢复默认
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  await modeBtn.click();
+  await togglePaneModeViaMenu(page);
   await page.waitForTimeout(200);
   await cell.click();
   await page.locator(btn("capsule-font")).click();
@@ -207,8 +206,7 @@ test("背景：色板选色写回 mdb-bg span、编辑态 td 背景、预览同�
   );
 
   // 15 色同貌：非蓝颜色（黄）也应给 <td> 上色。
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  await modeBtn.click();
+  await togglePaneModeViaMenu(page);
   await page.waitForTimeout(200);
   await cell.click();
   await page.locator(btn("capsule-font")).click();

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import path from "node:path";
 import { mkdirSync } from "node:fs";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 引用块编辑态支持代码块与表格（#2275 / change quote-nested-blocks 1.1）。
@@ -48,9 +49,7 @@ async function openQuoteDoc(page: Page, content: string = SOURCE) {
       "quote-nested.md",
     );
   }, content);
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   return editor;
@@ -104,9 +103,7 @@ test("引用容器：编辑态渲染一张引用卡片，内含代码卡片与�
   expect(state.text).not.toContain("```");
 });
 
-test("引用容器内代码块带语言标注，表格单元格可点击编辑", async ({
-  page,
-}) => {
+test("引用容器内代码块带语言标注，表格单元格可点击编辑", async ({ page }) => {
   await openQuoteDoc(page);
 
   const lang = await page.evaluate(() => {
@@ -122,9 +119,7 @@ test("引用容器内代码块带语言标注，表格单元格可点击编辑",
   await expect(cell).toBeVisible();
   await cell.click();
 
-  const nestedCell = page.locator(
-    ".cm-quote-container .cm-table td",
-  ).first();
+  const nestedCell = page.locator(".cm-quote-container .cm-table td").first();
   await expect(nestedCell).toBeVisible();
   await nestedCell.click();
   const input = page.locator(".cm-quote-container .cm-table-cell-input");
@@ -153,7 +148,9 @@ test("点击引用正文进嵌套编辑：源码可见可编辑，退出后回�
 
   // 光标进入引用内代码块后，源码可见可编辑：代码文本在，语言标签在，
   // 且可直接键入（活跃态不塌缩成卡片）。
-  const codeLine = nested.locator(".cm-line").filter({ hasText: "const a = 1;" });
+  const codeLine = nested
+    .locator(".cm-line")
+    .filter({ hasText: "const a = 1;" });
   await expect(codeLine).toBeVisible();
   await codeLine.click();
   await expect(nested.locator(".cm-fenced-code-language")).toHaveText("js");
@@ -228,9 +225,7 @@ test("引用块编辑态与预览态左右缘差 ≤ 2px", async ({ page }) => {
   expect(Math.abs(edit!.right - preview!.right)).toBeLessThanOrEqual(2);
 });
 
-test("既有能力不回归：引用内列表与媒体仍在容器内渲染", async ({
-  page,
-}) => {
+test("既有能力不回归：引用内列表与媒体仍在容器内渲染", async ({ page }) => {
   const body = [
     "> 引用前言",
     ">",
@@ -285,7 +280,8 @@ test("引用容器：编辑态内 `::: {.col-2}` 渲染成分栏容器，`:::` �
       columnsFound: !!columns,
       count: columns?.classList.contains("cm-columns-2") ?? false,
       columnCount: columns?.querySelectorAll(".cm-column").length ?? 0,
-      left: columns?.querySelector('.cm-column[data-col="0"]')?.textContent ?? "",
+      left:
+        columns?.querySelector('.cm-column[data-col="0"]')?.textContent ?? "",
       right:
         columns?.querySelector('.cm-column[data-col="1"]')?.textContent ?? "",
       quoteText: quote?.textContent ?? "",
@@ -354,12 +350,15 @@ test("引用内分栏：点击进嵌套编辑后源码可见可编辑，提交�
   expect(src).toContain("> 引用结尾 ");
 });
 
-test("引用内未闭合分栏围栏回落普通行，不出半渲染容器", async ({
-  page,
-}) => {
-  const body = ["> 引用前言", ">", "> ::: {.col-2}", "> 左栏内容", "> 引用结尾", ""].join(
-    "\n",
-  );
+test("引用内未闭合分栏围栏回落普通行，不出半渲染容器", async ({ page }) => {
+  const body = [
+    "> 引用前言",
+    ">",
+    "> ::: {.col-2}",
+    "> 左栏内容",
+    "> 引用结尾",
+    "",
+  ].join("\n");
   await openQuoteDoc(page, body);
 
   const state = await page.evaluate(() => {
