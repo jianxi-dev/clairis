@@ -1,0 +1,9 @@
+==> 视觉后端检测（doctor）
+
+  ✅ python3: /opt/homebrew/bin/python3
+  ✅ ffmpeg: /opt/homebrew/bin/ffmpeg（frame 可用）
+  ·  CW_VISION_CMD: 未设置（改用仓内探测）
+  ✅ describe 后端: scripts/vision/vision.py
+  ✅ analyze 后端: scripts/vision/analyze.py
+
+  ✅ 读图链路完整

@@ -1,0 +1,145 @@
+{
+  "change": "agent-citations-suggestions",
+  "ui_surface_tickets": [
+    {
+      "ticket": "2.1 #2858",
+      "path": ".artifacts/2858/state-coverage.json",
+      "states": 5,
+      "state_names": [
+        "open-sidebar-360",
+        "closed-no-old-forms",
+        "dragged-max-560",
+        "esc-confirm-closed-sidebar-kept",
+        "history-retained-after-reopen"
+      ],
+      "assertions": [
+        "passed"
+      ],
+      "assertion_kind": "文本相等/计算状态往返/样式结果（非仅元素存在）",
+      "ok": true
+    },
+    {
+      "ticket": "2.2 #2859",
+      "path": ".artifacts/2859/state-coverage.json",
+      "states": 7,
+      "state_names": [
+        "sessions-default",
+        "session-new-empty",
+        "session-switched-multi",
+        "chips-doc-selection",
+        "session-restored-reload",
+        "k-overlay-result",
+        "k-continue-sidebar"
+      ],
+      "assertions": [
+        "passed"
+      ],
+      "assertion_kind": "文本相等/计算状态往返/样式结果（非仅元素存在）",
+      "ok": true
+    },
+    {
+      "ticket": "2.3 #2860",
+      "path": ".artifacts/2860/state-coverage.json",
+      "states": 8,
+      "state_names": [
+        "progress-visible",
+        "progress-cleared",
+        "cancel-pending",
+        "cancelled-message",
+        "cancel-then-resend",
+        "background-running",
+        "background-cancelled",
+        "progress-text"
+      ],
+      "assertions": [
+        "passed"
+      ],
+      "assertion_kind": "文本相等/计算状态往返/样式结果（非仅元素存在）",
+      "ok": true
+    },
+    {
+      "ticket": "2.4 #2861",
+      "path": ".artifacts/2861/state-coverage.json",
+      "states": 4,
+      "state_names": [
+        "evidence-card-saved",
+        "snapshot-frozen",
+        "evidence-card-deleted",
+        "evidence-pack-sent"
+      ],
+      "assertions": [
+        "passed"
+      ],
+      "assertion_kind": "文本相等/计算状态往返/样式结果（非仅元素存在）",
+      "ok": true
+    },
+    {
+      "ticket": "2.5 #2862",
+      "path": ".artifacts/2862/state-coverage.json",
+      "states": 4,
+      "state_names": [
+        "docx-qa",
+        "xlsx-qa",
+        "drawio-qa",
+        "workspace-search-unknown"
+      ],
+      "assertions": [
+        "passed"
+      ],
+      "assertion_kind": "文本相等/计算状态往返/样式结果（非仅元素存在）",
+      "ok": true
+    },
+    {
+      "ticket": "2.6 #2863",
+      "path": ".artifacts/2863/state-coverage.json",
+      "states": 4,
+      "state_names": [
+        "suggestion-card",
+        "suggestion-rejected",
+        "suggestion-restored",
+        "suggestion-docx-only"
+      ],
+      "assertions": [
+        "passed"
+      ],
+      "assertion_kind": "文本相等/计算状态往返/样式结果（非仅元素存在）",
+      "ok": true
+    },
+    {
+      "ticket": "2.7 #2864",
+      "path": ".artifacts/2864/state-coverage.json",
+      "states": 4,
+      "state_names": [
+        "suggestion-accepted",
+        "suggestion-stale",
+        "suggestion-target-closed",
+        "suggestion-batch-hunk"
+      ],
+      "assertions": [
+        "passed"
+      ],
+      "assertion_kind": "文本相等/计算状态往返/样式结果（非仅元素存在）",
+      "ok": true
+    },
+    {
+      "ticket": "2.8 #2865",
+      "path": ".artifacts/2865/state-coverage.json",
+      "states": 4,
+      "state_names": [
+        "citation-chip-located",
+        "unknown-anchor-notice",
+        "citation-notice-dismissed",
+        "illegal-citation-stripped"
+      ],
+      "assertions": [
+        "passed"
+      ],
+      "assertion_kind": "文本相等/计算状态往返/样式结果（非仅元素存在）",
+      "ok": true
+    }
+  ],
+  "total_states": 40,
+  "all_ge_4": true,
+  "all_passed": true,
+  "existence_only_assertions": 0
+}

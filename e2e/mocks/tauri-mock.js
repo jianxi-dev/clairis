@@ -1729,7 +1729,16 @@ function aiCurrentDocQaReply(args) {
     locator = { unitId: first.blockKey || "paragraph:0" };
     quote = (first.headingPath && first.headingPath[0]) || title;
   } else if (kind === "xlsx") {
-    var sheets = window.FIDELITY_XLSX_MODEL || [];
+    var sheets = window.__biaoyue_xlsx_model__ || window.__biaoyue_xlsx_sheets__ || [];
+    if (!Array.isArray(sheets) || sheets.length === 0) {
+      sheets = [{
+        name: "Sheet1",
+        rows: [
+          { cells: [{ reference: "A1" }, { reference: "B1" }] },
+          { cells: [{ reference: "A2" }, { reference: "B2" }] },
+        ],
+      }];
+    }
     var sheet = sheets[0] || { name: "Sheet1", rows: [] };
     var lastRef = "A1";
     for (var r = (sheet.rows || []).length - 1; r >= 0; r -= 1) {

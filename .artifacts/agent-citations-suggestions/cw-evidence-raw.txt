@@ -1,0 +1,27 @@
+==> 证据工具链检测（doctor）
+
+  ✅ python3: /opt/homebrew/bin/python3
+  ✅ ffmpeg: /opt/homebrew/bin/ffmpeg
+  ✅ ffprobe: /opt/homebrew/bin/ffprobe
+  ✅ ffmpeg 能力: libx264 编码器
+  ✅ ffmpeg 能力: ass 滤镜（注释烧录）
+  ✅ 屏幕捕获: macOS avfoundation（首次使用需授予终端「屏幕录制」权限）
+  ✅ skill: /Users/mason/.agents/skills/evidence-driven-testing/scripts/evidence.py
+  ⚠️  仓库级候选根已跳过（6 条）: 设 CW_EVIDENCE_ALLOW_REPO=1 或 --skill-path <dir> 可信探测
+
+==> skill 自带 doctor（capture_ready 以它为准）
+    platform: darwin
+    ffmpeg: ok (/opt/homebrew/bin/ffmpeg)
+    ffprobe: ok (/opt/homebrew/bin/ffprobe)
+    libx264: ok
+    ass_filter: ok
+    ready: yes  (toolchain)
+    capture/x11: unavailable
+    capture/wayland: unavailable
+    capture/avfoundation: ok [1] Capture screen 0
+    capture/gdigrab: unavailable
+    capture_ready: yes  (auto source: avfoundation)
+  ✅ capture_ready: yes —— 自动捕获源可用
+
+==> 总结
+✅ 录制证据路径就绪: ./scripts/cw-evidence.sh start .artifacts/<task-name>
