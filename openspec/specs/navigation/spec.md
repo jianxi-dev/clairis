@@ -102,7 +102,7 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 ### Requirement: 页签条与格头
 
-每格 SHALL 支持多页签：⌘T 新页签（当前格）、⌘W 关页签（最后一签关格）、拖拽排序；页签 SHALL 为类型色图标 + 标题 + ×。**页签 SHALL 弹性布局**：页签 SHALL NOT 伸展（`flex: 0 1 auto`），最大宽度取 `--tab-max-width`（与页签信息窗 `--tab-info-width` 同宽）；短名按实际内容宽度、长名在最大宽度内**硬裁到可用宽度**（`overflow: hidden`，SHALL NOT 以省略号「…」收尾）；**窗格变窄时全部页签 SHALL 按可用宽度同比例收缩（`flex-shrink`），不设内容保底、不先截断到保底再滚动**（`min-width: 0`，跨引擎一致）；标题 SHALL 单行 `white-space: nowrap`，SHALL NOT 换行；页签条 `overflow-x: auto` 仅作极端兜底，本模型下 SHALL NOT 因保底被击穿而先行横向滚动，SHALL NOT 压缩到不可读或溢出容器。完整文件名由页签名信息窗承载（权威表述见 application-shell 域「G-6 顶栏职责与页签身份」，两处 SHALL 一致）。相邻页签之间的间距 SHALL 为 **32px**（容差 ±2px）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。双击页签标题 SHALL 进入就地重命名（回车提交、Esc 取消、失焦提交），输入框只承载文件主名，扩展名 SHALL 以只读后缀呈现且 SHALL NOT 可编辑，提交时 SHALL 把原扩展名接回；仅改变显示标题与 frontmatter 标题，SHALL NOT 改变文件路径。格头 SHALL 为页签条，右侧 SHALL 为模式图标（点击=预览↔编辑）、全屏图标、⋯ 菜单；⋯ 菜单 SHALL 恰含 6 项（新建文件/分享/右分/下分/源码模式/定位，均带图标，不含全屏）；导出、刷新、打开文件位置 SHALL NOT 出现在格头 ⋯ 菜单。
+每格 SHALL 支持多页签：⌘T 新页签（当前格）、⌘W 关页签（最后一签关格）、拖拽排序；页签 SHALL 为类型色图标 + 标题 + ×。**页签 SHALL 弹性布局**：页签 SHALL NOT 伸展（`flex: 0 1 auto`），最大宽度取 `--tab-max-width`（与页签信息窗 `--tab-info-width` 同宽）；短名按实际内容宽度、长名在最大宽度内**硬裁到可用宽度**（`overflow: hidden`，SHALL NOT 以省略号「…」收尾）；**窗格变窄时全部页签 SHALL 按可用宽度同比例收缩（`flex-shrink`），不设内容保底、不先截断到保底再滚动**（`min-width: 0`，跨引擎一致）；标题 SHALL 单行 `white-space: nowrap`，SHALL NOT 换行；页签条 `overflow-x: auto` 仅作极端兜底，本模型下 SHALL NOT 因保底被击穿而先行横向滚动，SHALL NOT 压缩到不可读或溢出容器。完整文件名由页签名信息窗承载（权威表述见 application-shell 域「G-6 顶栏职责与页签身份」，两处 SHALL 一致）。相邻页签之间的间距 SHALL 为 **0px**（容差 ±1px，相邻页签胶囊紧邻无空隙）；单个页签内标题右缘到关闭按钮左缘的水平间距 SHALL 不超过 **6px**。双击页签标题 SHALL 进入就地重命名（回车提交、Esc 取消、失焦提交），输入框只承载文件主名，扩展名 SHALL 以只读后缀呈现且 SHALL NOT 可编辑，提交时 SHALL 把原扩展名接回；仅改变显示标题与 frontmatter 标题，SHALL NOT 改变文件路径。格头 SHALL 为页签条，右侧 SHALL 为全屏图标与 ⋯ 菜单；预览/编辑切换与关闭此格 SHALL 收进 ⋯ 菜单（格头 SHALL NOT 单列模式切换按钮与关闭按钮）；⋯ 菜单 SHALL 含新建文件 / 分享 / 右分 / 下分 / 源码模式 / 定位（6 项）+ 演示（markdown 页签可见）+ 预览或编辑切换 + 关闭此格（可关闭格可见），每项带图标，不含全屏；导出、刷新、打开文件位置 SHALL NOT 出现在格头 ⋯ 菜单。
 
 拖拽页签期间 SHALL NOT 选中经过的正文文字：拖拽一旦超过阈值，应用 SHALL 进入全局禁选会话，拖拽结束或取消后恢复；拖拽前的既有选区 SHALL NOT 被清空，但拖拽期间 `window.getSelection().toString()` SHALL 保持为空。
 
@@ -114,8 +114,10 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 #### Scenario: 页签间距为指针尺寸
 
-- **WHEN** 测量相邻两个页签的间距
-- **THEN** 其间距 SHALL 为 32px（容差 ±2px）
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起相邻页签间距为 0px（取消 32px 间隔）。
+
+- **WHEN** 测量相邻两个页签胶囊的间距
+- **THEN** 其间距 SHALL 为 0px（容差 ±1px）
 
 #### Scenario: 长页签可滚动
 
@@ -177,8 +179,10 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 
 #### Scenario: ⋯ 菜单项
 
+> 场景标题沿用旧名以保持条款可追溯；自本 change 起菜单含模式切换与关闭此格项。
+
 - **WHEN** 用户点开格头 ⋯ 菜单
-- **THEN** 菜单 SHALL 渲染恰好 7 项且每项带图标，不出现全屏项
+- **THEN** 菜单 SHALL 含「预览或编辑切换」与「关闭此格」项各 1 个且带图标，不出现全屏项；点击「预览或编辑切换」后该格模式在预览与编辑间切换；点击「关闭此格」后该格关闭（不可关闭格不出现关闭项）
 
 #### Scenario: 双击改名
 
@@ -228,7 +232,7 @@ navigation 域定义标月桌面端"无侧栏"方向下的导航体系：启动�
 #### Scenario: 窗格变窄时页签等比收缩
 
 - **WHEN** 用户在多页签栏目内收窄窗格（或窗口）使页签条可用宽度变小
-- **THEN** 全部页签宽度 SHALL 按可用宽度同比例缩小（每个页签都变窄、收缩比例一致），相邻页签间距 SHALL 保持 32px，页签之间 SHALL NOT 互相覆盖，页签条 SHALL NOT 溢出容器或先行横向滚动；标题在收缩后的宽度内以省略号收尾
+- **THEN** 全部页签宽度 SHALL 按可用宽度同比例缩小（每个页签都变窄、收缩比例一致），相邻页签间距 SHALL 保持 0px，页签之间 SHALL NOT 互相覆盖，页签条 SHALL NOT 溢出容器或先行横向滚动；标题在收缩后的宽度内以省略号收尾
 
 #### Scenario: 复制成功悬浮提示
 
