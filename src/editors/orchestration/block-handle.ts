@@ -1144,6 +1144,17 @@ class BlockHandlePlugin {
   }
 
   /**
+   * 写入手柄位置（#2886）：用不取整的 translate3d 定位，滚动帧内不产生
+   * Math.round 的 1px 跳变（原生滚动下内容与手柄分属不同层，取整会让
+   * top 在相邻像素间来回切）；提升为独立合成层后滚动只更新层位移。
+   */
+  private placeHandle(el: HTMLElement, left: number, top: number): void {
+    el.style.left = "0px";
+    el.style.top = "0px";
+    el.style.transform = `translate3d(${Math.max(0, left)}px, ${Math.max(0, top)}px, 0)`;
+  }
+
+  /**
    * 药丸绝对定位在行盒左侧：块级手柄贴块首行，行手柄贴所在文档行。
    * 行盒是用户真实所见的位置，比高度图推算稳定；取不到就不渲染（D1）。
    */
@@ -1162,8 +1173,7 @@ class BlockHandlePlugin {
       const clampedY = Math.max(widget.top, Math.min(pointerY, widget.bottom));
       const top = clampedY - base.top - HANDLE_HEIGHT_PX / 2;
       this.showHandle(el);
-      el.style.top = `${Math.max(0, Math.round(top))}px`;
-      el.style.left = `${Math.max(0, Math.round(left - HANDLE_WIDTH_PX - HANDLE_GAP_PX))}px`;
+      this.placeHandle(el, left - HANDLE_WIDTH_PX - HANDLE_GAP_PX, top);
       return;
     }
 
@@ -1175,11 +1185,11 @@ class BlockHandlePlugin {
         return;
       }
       this.showHandle(el);
-      el.style.top = `${Math.max(0, Math.round(lineRect.bottom - base.top))}px`;
-      el.style.left = `${Math.max(
-        0,
-        Math.round(this.textColumnLeft(base) - HANDLE_WIDTH_PX - HANDLE_GAP_PX),
-      )}px`;
+      this.placeHandle(
+        el,
+        this.textColumnLeft(base) - HANDLE_WIDTH_PX - HANDLE_GAP_PX,
+        lineRect.bottom - base.top,
+      );
       return;
     }
 
@@ -1193,12 +1203,11 @@ class BlockHandlePlugin {
           return;
         }
         this.showHandle(el);
-        const top = widget.top - base.top;
-        el.style.top = `${Math.max(0, Math.round(top))}px`;
-        el.style.left = `${Math.max(
-          0,
-          Math.round(widget.left - base.left - HANDLE_WIDTH_PX - HANDLE_GAP_PX),
-        )}px`;
+        this.placeHandle(
+          el,
+          widget.left - base.left - HANDLE_WIDTH_PX - HANDLE_GAP_PX,
+          widget.top - base.top,
+        );
         return;
       }
     }
@@ -1212,13 +1221,11 @@ class BlockHandlePlugin {
         return;
       }
       this.showHandle(el);
-      el.style.top = `${Math.max(0, Math.round(quoteCard.top - base.top))}px`;
-      el.style.left = `${Math.max(
-        0,
-        Math.round(
-          quoteCard.left - base.left - HANDLE_WIDTH_PX - HANDLE_GAP_PX,
-        ),
-      )}px`;
+      this.placeHandle(
+        el,
+        quoteCard.left - base.left - HANDLE_WIDTH_PX - HANDLE_GAP_PX,
+        quoteCard.top - base.top,
+      );
       return;
     }
 
@@ -1233,8 +1240,11 @@ class BlockHandlePlugin {
     if (entry.block.type === "image") left = this.textColumnLeft(base);
 
     this.showHandle(el);
-    el.style.top = `${Math.max(0, Math.round(lineRect.top - base.top))}px`;
-    el.style.left = `${Math.max(0, Math.round(left - HANDLE_WIDTH_PX - HANDLE_GAP_PX))}px`;
+    this.placeHandle(
+      el,
+      left - HANDLE_WIDTH_PX - HANDLE_GAP_PX,
+      lineRect.top - base.top,
+    );
   }
 
   /** 位置所在的引用卡片矩形；不在引用容器内返回 null。 */
