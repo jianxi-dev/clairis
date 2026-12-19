@@ -18,9 +18,11 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::errors::AppError;
+use crate::evidence::{truncate_utf8, EvidenceUnit, UnitKind, MAX_EVIDENCE_UNIT_BYTES};
 
 /// 单份文档的只读句柄。`readonly` 恒为 `true`，序列化给前端时保持 camelCase。
 #[derive(Debug, Clone, Serialize)]
@@ -353,6 +355,506 @@ pub async fn document_read_handle(
         .map_err(|e| io("document_read_handle task join", std::io::Error::other(e.to_string())))?
 }
 
+/// 结构单元的内部表示：稳定 unitId + 种类 + 标题 + 定位 + 文本。
+/// 由四种格式的解析结果归一而来，`outline_via_handle` / `read_units_via_handle`
+/// 只消费这一种形状。
+#[derive(Debug, Clone)]
+struct DocUnit {
+    unit_id: String,
+    kind: UnitKind,
+    title: String,
+    heading_path: Vec<String>,
+    sheet: Option<String>,
+    range: Option<String>,
+    text: String,
+}
+
+/// `doc_outline` 的输出项：单元引用 + 证据单元（含 sourceRef 锚点）。
+/// 序列化为 camelCase；不含任何文件路径字段。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OutlineItem {
+    unit_id: String,
+    unit_kind: String,
+    title: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    heading_path: Vec<String>,
+    excerpt: String,
+    locator: SourceLocator,
+    evidence_id: String,
+}
+
+/// 默认单元上限（`limit` 缺省 / 越界时用）。
+const DEFAULT_STRUCTURE_LIMIT: usize = 200;
+/// 单元文本进入证据前的截断上限（与证据 8KB 预算一致）。
+const UNIT_TEXT_LIMIT: usize = MAX_EVIDENCE_UNIT_BYTES;
+
+fn structure_limit(limit: Option<usize>) -> usize {
+    limit
+        .filter(|n| *n > 0)
+        .unwrap_or(DEFAULT_STRUCTURE_LIMIT)
+        .min(1000)
+}
+
+/// 由 canonical 扩展名判定结构格式（docx / xlsx / drawio / markdown）。
+fn structure_kind(canonical: &Path) -> &'static str {
+    match canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("docx") => "docx",
+        Some("xlsx") => "xlsx",
+        Some("drawio") => "drawio",
+        _ => "markdown",
+    }
+}
+
+fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+/// 把 `DocUnit` 转成证据单元（`ev-<n>` 进程级发号），sourceRef 用 docKey 短身份，
+/// 不携带 canonical 路径。
+fn unit_to_evidence(
+    unit: &DocUnit,
+    kind: &str,
+    title: &str,
+    revision: &str,
+    doc_key: &str,
+) -> EvidenceUnit {
+    let (text, truncated) = truncate_utf8(&unit.text, UNIT_TEXT_LIMIT);
+    let mut gaps = Vec::new();
+    if truncated {
+        gaps.push(format!(
+            "truncated: text 超过 {UNIT_TEXT_LIMIT} 字节，已按 UTF-8 边界截断"
+        ));
+    }
+    EvidenceUnit {
+        evidence_id: crate::evidence::next_evidence_id(),
+        source_ref: SourceRef {
+            source_id: "local-doc".into(),
+            doc_key: doc_key.to_string(),
+            kind: kind.to_string(),
+            title: title.to_string(),
+            locator: SourceLocator {
+                sheet: unit.sheet.clone(),
+                range: unit.range.clone(),
+                heading_path: (!unit.heading_path.is_empty()).then(|| unit.heading_path.clone()),
+                slide: None,
+                shape_id: None,
+                unit_id: Some(unit.unit_id.clone()),
+            },
+            quote: unit.text.chars().take(200).collect(),
+            revision: revision.to_string(),
+            captured_at: now_iso(),
+        },
+        unit_kind: unit.kind,
+        text,
+        score: 1.0,
+        gaps,
+    }
+}
+
+/// 内部：按句柄取 canonical 并复核身份（复用 `read_via_handle` 的 TOCTOU 检查），
+/// 返回 (canonical, revision)。
+fn resolve_canonical(handle_id: &str) -> Result<(PathBuf, String), AppError> {
+    let issued = {
+        let reg = registry()
+            .lock()
+            .map_err(|_| validation("document_service", "句柄注册表锁中毒"))?;
+        reg.by_id
+            .get(handle_id)
+            .cloned()
+            .ok_or_else(|| validation("document_service", format!("未知句柄：{handle_id}")))?
+    };
+    // 复用既有只读边界：canonical 归一 + 文件身份复核 + 内容读取。
+    let (bytes, revision) = read_via_handle(handle_id, Path::new(&issued.handle.canonical_path))?;
+    let _ = bytes;
+    Ok((PathBuf::from(&issued.handle.canonical_path), revision))
+}
+
+fn parse_docx_units(path: &Path) -> Result<Vec<DocUnit>, AppError> {
+    let units = crate::docx_viewer::read_docx_structure(path)?;
+    Ok(units
+        .into_iter()
+        .map(|u| {
+            let (kind, text) = match &u.body {
+                crate::docx_viewer::DocxStructureBody::Paragraph { runs, .. } => (
+                    UnitKind::Paragraph,
+                    runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+                ),
+                crate::docx_viewer::DocxStructureBody::Heading { runs, .. } => (
+                    UnitKind::Heading,
+                    runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+                ),
+                crate::docx_viewer::DocxStructureBody::List { runs, .. } => (
+                    UnitKind::List,
+                    runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+                ),
+                crate::docx_viewer::DocxStructureBody::Table { rows } => {
+                    let mut text = String::new();
+                    for (ri, row) in rows.iter().enumerate() {
+                        if ri > 0 {
+                            text.push('\n');
+                        }
+                        let cells: Vec<String> = row
+                            .iter()
+                            .map(|cell| {
+                                let mut parts = Vec::new();
+                                for b in &cell.blocks {
+                                    parts.push(docx_block_text(b));
+                                }
+                                parts.join(" ")
+                            })
+                            .collect();
+                        text.push_str(&cells.join("\t"));
+                    }
+                    (UnitKind::Table, text)
+                }
+            };
+            let title = if text.is_empty() {
+                u.block_key.clone()
+            } else {
+                text.chars().take(80).collect()
+            };
+            DocUnit {
+                unit_id: u.block_key,
+                kind,
+                title,
+                heading_path: u.heading_path,
+                sheet: None,
+                range: None,
+                text,
+            }
+        })
+        .collect())
+}
+
+/// 递归展开 `DocBlock` 文本（表格单元格内可能嵌段落 / 嵌套表格）。
+fn docx_block_text(block: &crate::docx_viewer::DocBlock) -> String {
+    match block {
+        crate::docx_viewer::DocBlock::Paragraph { runs, .. }
+        | crate::docx_viewer::DocBlock::Heading { runs, .. } => {
+            runs.iter().map(|r| r.text.as_str()).collect()
+        }
+        crate::docx_viewer::DocBlock::List { items, .. } => items
+            .iter()
+            .flat_map(|para| para.iter())
+            .map(docx_block_text)
+            .collect::<Vec<_>>()
+            .join(" "),
+        crate::docx_viewer::DocBlock::Table { rows } => rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| {
+                        cell.iter()
+                            .map(docx_block_text)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+fn parse_xlsx_units(path: &Path) -> Result<Vec<DocUnit>, AppError> {
+    let sheets = crate::xlsx_viewer::parse_xlsx_document(path)?;
+    let mut units = Vec::new();
+    for sheet in sheets {
+        let mut last_row = 0u32;
+        let mut last_col = 0u32;
+        let mut text = String::new();
+        for (ri, row) in sheet.rows.iter().enumerate() {
+            if ri > 0 {
+                text.push('\n');
+            }
+            let cells: Vec<String> = row
+                .cells
+                .iter()
+                .map(|c| {
+                    if let (Ok(col), Ok(r)) = (
+                        xlsx_col_index(c.reference.as_str()),
+                        xlsx_row_index(c.reference.as_str()),
+                    ) {
+                        last_col = last_col.max(col);
+                        last_row = last_row.max(r);
+                    }
+                    c.value.replace('\n', " ").replace('\t', " ")
+                })
+                .collect();
+            text.push_str(&cells.join("\t"));
+        }
+        let range = if last_row == 0 || last_col == 0 {
+            "A1:A1".to_string()
+        } else {
+            format!("A1:{}{}", xlsx_col_name(last_col), last_row)
+        };
+        units.push(DocUnit {
+            unit_id: format!("sheet:{}:{}", sheet.name, range),
+            kind: UnitKind::SheetRange,
+            title: sheet.name.clone(),
+            heading_path: Vec::new(),
+            sheet: Some(sheet.name),
+            range: Some(range),
+            text,
+        });
+    }
+    Ok(units)
+}
+
+/// 解析 `A1` 式引用为 (列号 1 起, 行号 1 起)。
+fn xlsx_col_index(reference: &str) -> Result<u32, ()> {
+    let col: String = reference.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    if col.is_empty() {
+        return Err(());
+    }
+    let mut n = 0u32;
+    for c in col.chars() {
+        n = n
+            .checked_mul(26)
+            .and_then(|v| v.checked_add((c.to_ascii_uppercase() as u32) - ('A' as u32) + 1))
+            .ok_or(())?;
+    }
+    Ok(n)
+}
+
+fn xlsx_row_index(reference: &str) -> Result<u32, ()> {
+    let row: String = reference.chars().skip_while(|c| c.is_ascii_alphabetic()).collect();
+    row.parse().map_err(|_| ())
+}
+
+/// 列号 → 列名（1 → A，27 → AA）。
+fn xlsx_col_name(mut col: u32) -> String {
+    let mut out = Vec::new();
+    while col > 0 {
+        let rem = (col - 1) % 26;
+        out.push((b'A' + rem as u8) as char);
+        col = (col - 1) / 26;
+    }
+    out.reverse();
+    out.into_iter().collect()
+}
+
+fn parse_drawio_units(path: &Path) -> Result<Vec<DocUnit>, AppError> {
+    let pages = crate::drawio_viewer::parse_drawio_pages_document(path)?;
+    Ok(pages
+        .pages
+        .into_iter()
+        .map(|p| {
+            let mut labels: Vec<String> = Vec::new();
+            for n in &p.nodes {
+                if !n.label.trim().is_empty() {
+                    labels.push(n.label.trim().to_string());
+                }
+            }
+            for e in &p.edges {
+                if !e.label.trim().is_empty() {
+                    labels.push(e.label.trim().to_string());
+                }
+            }
+            let text = if labels.is_empty() {
+                p.name.clone()
+            } else {
+                format!("{}（{} 节点 / {} 连线）：{}", p.name, p.nodes.len(), p.edges.len(), labels.join("、"))
+            };
+            DocUnit {
+                unit_id: if p.page_id.is_empty() {
+                    format!("page:{}", p.name)
+                } else {
+                    format!("page:{}", p.page_id)
+                },
+                kind: UnitKind::Page,
+                title: p.name.clone(),
+                heading_path: Vec::new(),
+                sheet: None,
+                range: None,
+                text,
+            }
+        })
+        .collect())
+}
+
+fn parse_markdown_units(text: &str) -> Vec<DocUnit> {
+    let mut units = Vec::new();
+    let mut heading_path: Vec<String> = Vec::new();
+    let mut index = 0u32;
+    let mut buffer: Vec<String> = Vec::new();
+    let flush = |buffer: &mut Vec<String>, units: &mut Vec<DocUnit>, heading_path: &[String], index: &mut u32| {
+        let joined = buffer.join("\n").trim().to_string();
+        buffer.clear();
+        if joined.is_empty() {
+            return;
+        }
+        units.push(DocUnit {
+            unit_id: format!("md:{index}"),
+            kind: UnitKind::Paragraph,
+            title: joined.chars().take(80).collect(),
+            heading_path: heading_path.to_vec(),
+            sheet: None,
+            range: None,
+            text: joined,
+        });
+        *index += 1;
+    };
+    for line in text.split('\n') {
+        if let Some(rest) = line.trim_start().strip_prefix('#') {
+            let level = rest.chars().take_while(|c| *c == '#').count() + 1;
+            let heading = rest.trim_start_matches('#').trim();
+            if !heading.is_empty() && level <= 6 {
+                flush(&mut buffer, &mut units, &heading_path, &mut index);
+                heading_path.truncate(level - 1);
+                heading_path.push(heading.to_string());
+                units.push(DocUnit {
+                    unit_id: format!("heading:{index}"),
+                    kind: UnitKind::Heading,
+                    title: heading.to_string(),
+                    heading_path: heading_path.clone(),
+                    sheet: None,
+                    range: None,
+                    text: heading.to_string(),
+                });
+                index += 1;
+                continue;
+            }
+        }
+        buffer.push(line.to_string());
+    }
+    flush(&mut buffer, &mut units, &heading_path, &mut index);
+    units
+}
+
+/// 经句柄读取当前文档结构单元（句柄路由，绝不接受路径参数）。
+fn units_via_handle(handle_id: &str) -> Result<(Vec<DocUnit>, String, String, String), AppError> {
+    let (canonical, revision) = resolve_canonical(handle_id)?;
+    let kind = structure_kind(&canonical);
+    let units = match kind {
+        "docx" => parse_docx_units(&canonical)?,
+        "xlsx" => parse_xlsx_units(&canonical)?,
+        "drawio" => parse_drawio_units(&canonical)?,
+        _ => {
+            let text = fs::read_to_string(&canonical)
+                .map_err(|e| io(&format!("read {}", canonical.display()), e))?;
+            parse_markdown_units(&text)
+        }
+    };
+    let title = canonical
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "当前文档".to_string());
+    Ok((units, kind.to_string(), title, revision))
+}
+
+/// `doc_outline` 的核心：句柄 → 结构单元 → 证据单元 + 引用项（不含路径）。
+pub fn outline_via_handle(handle_id: &str, limit: Option<usize>) -> Result<Value, AppError> {
+    let (units, kind, title, revision) = units_via_handle(handle_id)?;
+    let canonical = {
+        let reg = registry()
+            .lock()
+            .map_err(|_| validation("document_service", "句柄注册表锁中毒"))?;
+        reg.by_id
+            .get(handle_id)
+            .map(|i| i.handle.canonical_path.clone())
+            .ok_or_else(|| validation("document_service", format!("未知句柄：{handle_id}")))?
+    };
+    let doc_key = format!("doc:{}", sha256_hex(canonical.as_bytes()));
+    let limit = structure_limit(limit);
+    let mut items = Vec::new();
+    let mut truncated = false;
+    for unit in units.into_iter().take(limit) {
+        let evidence = unit_to_evidence(&unit, &kind, &title, &revision, &doc_key);
+        items.push(OutlineItem {
+            unit_id: evidence.source_ref.locator.unit_id.clone().unwrap_or_default(),
+            unit_kind: evidence.unit_kind.as_str().to_string(),
+            title: evidence.source_ref.title.clone(),
+            heading_path: evidence.source_ref.locator.heading_path.clone().unwrap_or_default(),
+            excerpt: evidence.text.clone(),
+            locator: evidence.source_ref.locator.clone(),
+            evidence_id: evidence.evidence_id.clone(),
+        });
+    }
+    if items.len() == limit {
+        truncated = true;
+    }
+    Ok(json!({
+        "kind": kind,
+        "title": title,
+        "docKey": doc_key,
+        "revision": revision,
+        "units": items,
+        "truncated": truncated,
+    }))
+}
+
+/// `doc_read_units` 的核心：句柄 + 单元 id 列表 → 证据单元（6 键）+ sourceRef 锚点。
+pub fn read_units_via_handle(
+    handle_id: &str,
+    unit_ids: &[String],
+    limit: Option<usize>,
+) -> Result<Value, AppError> {
+    let (units, kind, title, revision) = units_via_handle(handle_id)?;
+    let canonical = {
+        let reg = registry()
+            .lock()
+            .map_err(|_| validation("document_service", "句柄注册表锁中毒"))?;
+        reg.by_id
+            .get(handle_id)
+            .map(|i| i.handle.canonical_path.clone())
+            .ok_or_else(|| validation("document_service", format!("未知句柄：{handle_id}")))?
+    };
+    let doc_key = format!("doc:{}", sha256_hex(canonical.as_bytes()));
+    let limit = structure_limit(limit);
+    let wanted: Vec<String> = unit_ids.iter().filter(|id| !id.is_empty()).cloned().collect();
+    let mut selected: Vec<&DocUnit> = if wanted.is_empty() {
+        units.iter().take(limit).collect()
+    } else {
+        units.iter().filter(|u| wanted.contains(&u.unit_id)).take(limit).collect()
+    };
+    if selected.len() > limit {
+        selected.truncate(limit);
+    }
+    let evidence: Vec<EvidenceUnit> = selected
+        .iter()
+        .map(|u| unit_to_evidence(u, &kind, &title, &revision, &doc_key))
+        .collect();
+    Ok(json!({
+        "kind": kind,
+        "title": title,
+        "docKey": doc_key,
+        "revision": revision,
+        "units": evidence,
+    }))
+}
+
+/// 经句柄读取当前文档结构（`doc_outline` 后端）。不接受路径参数。
+#[tauri::command]
+pub async fn document_outline_handle(
+    handle_id: String,
+    limit: Option<usize>,
+) -> Result<Value, AppError> {
+    tokio::task::spawn_blocking(move || outline_via_handle(&handle_id, limit))
+        .await
+        .map_err(|e| io("document_outline_handle task join", std::io::Error::other(e.to_string())))?
+}
+
+/// 经句柄读取指定结构单元（`doc_read_units` 后端）。不接受路径参数。
+#[tauri::command]
+pub async fn document_read_units_handle(
+    handle_id: String,
+    unit_ids: Option<Vec<String>>,
+    limit: Option<usize>,
+) -> Result<Value, AppError> {
+    let ids = unit_ids.unwrap_or_default();
+    tokio::task::spawn_blocking(move || read_units_via_handle(&handle_id, &ids, limit))
+        .await
+        .map_err(|e| io("document_read_units_handle task join", std::io::Error::other(e.to_string())))?
+}
+
 /// 测试辅助：清空注册表，隔离用例。
 #[cfg(test)]
 fn reset_registry() {
@@ -360,6 +862,16 @@ fn reset_registry() {
         reg.by_id.clear();
         reg.seq = 0;
     }
+}
+
+/// 测试辅助：进程级序列锁。句柄注册表是单例，并行用例各自 `reset_registry` +
+/// 签发会互相清表 / 抢序号，导致结构读时「未知句柄」或断言看到别人的句柄。
+/// 结构读测试用本锁把「清表 + 签发 + 读」串成临界区（功能测试只签发一次，
+/// 不取锁也不受影响）。
+#[cfg(test)]
+fn registry_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
 }
 
 #[cfg(test)]
@@ -378,6 +890,7 @@ mod tests {
 
     #[test]
     fn handle_revision_matches_content_sha256() {
+        let _reg_test_guard = registry_test_lock();
         reset_registry();
         let dir = temp_dir("revision");
         let file = dir.join("note.md");
@@ -394,6 +907,7 @@ mod tests {
 
     #[test]
     fn read_via_handle_returns_content() {
+        let _reg_test_guard = registry_test_lock();
         reset_registry();
         let dir = temp_dir("read");
         let file = dir.join("note.md");
@@ -407,6 +921,7 @@ mod tests {
 
     #[test]
     fn reading_a_different_path_than_the_handle_is_rejected() {
+        let _reg_test_guard = registry_test_lock();
         reset_registry();
         let dir = temp_dir("wrongpath");
         let a = dir.join("a.md");
@@ -422,6 +937,7 @@ mod tests {
 
     #[test]
     fn unknown_handle_is_rejected() {
+        let _reg_test_guard = registry_test_lock();
         reset_registry();
         let dir = temp_dir("unknown");
         let file = dir.join("note.md");
@@ -433,6 +949,7 @@ mod tests {
 
     #[test]
     fn parent_traversal_is_rejected() {
+        let _reg_test_guard = registry_test_lock();
         reset_registry();
         let dir = temp_dir("traversal");
         let file = dir.join("note.md");
@@ -446,6 +963,7 @@ mod tests {
 
     #[test]
     fn out_of_root_read_is_rejected() {
+        let _reg_test_guard = registry_test_lock();
         reset_registry();
         let root = temp_dir("root");
         let outside = temp_dir("outside");
@@ -468,6 +986,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlink_escape_is_rejected() {
+        let _reg_test_guard = registry_test_lock();
         reset_registry();
         let root = temp_dir("symlink-root");
         let outside = temp_dir("symlink-outside");
@@ -485,6 +1004,7 @@ mod tests {
 
     #[test]
     fn toctou_identity_change_is_rejected() {
+        let _reg_test_guard = registry_test_lock();
         reset_registry();
         let dir = temp_dir("toctou");
         let file = dir.join("note.md");
@@ -501,6 +1021,7 @@ mod tests {
 
     #[test]
     fn non_utf8_content_rejected_as_text() {
+        let _reg_test_guard = registry_test_lock();
         reset_registry();
         let dir = temp_dir("binary");
         let file = dir.join("bin.md");
@@ -557,6 +1078,190 @@ mod tests {
             vec!["headingPath", "range", "shapeId", "sheet", "slide", "unitId"],
             "locator 子键集必须与前端接口逐一对齐"
         );
+    }
+
+    fn build_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let file = fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    const DOCX_XML: &str = r#"<w:document><w:body>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>
+        <w:p><w:r><w:t>正文段落</w:t></w:r></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>甲</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+    </w:body></w:document>"#;
+
+    #[test]
+    fn docx_outline_单元定位_unit_id_等于_block_key() {
+        let _reg_test_guard = registry_test_lock();
+        reset_registry();
+        let dir = temp_dir("docx-outline");
+        let file = dir.join("a.docx");
+        build_zip(&file, &[("word/document.xml", DOCX_XML.as_bytes())]);
+        let handle = issue_handle(&file, None).unwrap();
+
+        let outline = outline_via_handle(&handle.id, None).unwrap();
+        let units = outline["units"].as_array().unwrap();
+        assert!(units.len() >= 2, "应含标题 + 段落，got {}", units.len());
+        let first = &units[0];
+        assert_eq!(first["unitKind"], json!("heading"));
+        assert!(first["unitId"].as_str().unwrap().starts_with("heading:"));
+        assert_eq!(
+            first["locator"]["unitId"].as_str().unwrap(),
+            first["unitId"].as_str().unwrap(),
+            "locator.unitId 必须严格等于 blockKey"
+        );
+        assert!(first["excerpt"].as_str().unwrap().contains("第一章"));
+
+        let raw = outline.to_string();
+        assert!(!raw.contains(&file.to_string_lossy().to_string()), "工具输出不得含 canonical 路径");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn xlsx_outline_单元含_sheet_与_range() {
+        let _reg_test_guard = registry_test_lock();
+        reset_registry();
+        let dir = temp_dir("xlsx-outline");
+        let file = dir.join("a.xlsx");
+        build_zip(
+            &file,
+            &[
+                (
+                    "xl/workbook.xml",
+                    r#"<workbook><sheets><sheet name="数据" sheetId="1" r:id="rId1"/></sheets></workbook>"#.as_bytes(),
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<Relationships><Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.as_bytes(),
+                ),
+                (
+                    "xl/worksheets/sheet1.xml",
+                    r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>姓名</t></is></c><c r="B1"><v>42</v></c></row></sheetData></worksheet>"#.as_bytes(),
+                ),
+            ],
+        );
+        let handle = issue_handle(&file, None).unwrap();
+        let outline = outline_via_handle(&handle.id, None).unwrap();
+        let units = outline["units"].as_array().unwrap();
+        assert_eq!(units.len(), 1, "一个工作表一个单元");
+        let u = &units[0];
+        assert_eq!(u["unitKind"], json!("sheet-range"));
+        assert_eq!(u["locator"]["sheet"], json!("数据"));
+        assert_eq!(u["locator"]["range"], json!("A1:B1"));
+        assert_eq!(u["unitId"], json!("sheet:数据:A1:B1"));
+        assert!(u["excerpt"].as_str().unwrap().contains("姓名"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drawio_outline_页单元_unit_id_非空() {
+        let _reg_test_guard = registry_test_lock();
+        reset_registry();
+        let dir = temp_dir("drawio-outline");
+        let file = dir.join("a.drawio");
+        let xml = r#"<mxfile><diagram id="page1" name="第一页">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="0"/&gt;&lt;mxCell id="1" parent="0"/&gt;&lt;mxCell id="n1" value="起点" vertex="1" parent="1"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>"#;
+        fs::write(&file, xml).unwrap();
+        let handle = issue_handle(&file, None).unwrap();
+        let outline = outline_via_handle(&handle.id, None).unwrap();
+        let units = outline["units"].as_array().unwrap();
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0]["unitKind"], json!("page"));
+        assert_eq!(units[0]["unitId"], json!("page:page1"));
+        assert_eq!(units[0]["locator"]["unitId"], json!("page:page1"));
+        assert!(units[0]["excerpt"].as_str().unwrap().contains("起点"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn markdown_outline_按标题切分并带_heading_path() {
+        let _reg_test_guard = registry_test_lock();
+        reset_registry();
+        let dir = temp_dir("md-outline");
+        let file = dir.join("a.md");
+        fs::write(&file, "# 第一章\n\n正文甲。\n\n## 1.1 节\n\n正文乙。\n").unwrap();
+        let handle = issue_handle(&file, None).unwrap();
+        let outline = outline_via_handle(&handle.id, None).unwrap();
+        let units = outline["units"].as_array().unwrap();
+        assert_eq!(units.len(), 4, "2 标题 + 2 段落，got {}", units.len());
+        assert_eq!(units[0]["unitKind"], json!("heading"));
+        assert_eq!(units[0]["locator"]["headingPath"], json!(["第一章"]));
+        assert_eq!(units[2]["locator"]["headingPath"], json!(["第一章", "1.1 节"]));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_units_按_unit_ids_过滤且输出六键证据() {
+        let _reg_test_guard = registry_test_lock();
+        reset_registry();
+        let dir = temp_dir("md-read");
+        let file = dir.join("a.md");
+        fs::write(&file, "# 标题\n\n正文。\n").unwrap();
+        let handle = issue_handle(&file, None).unwrap();
+        let outline = outline_via_handle(&handle.id, None).unwrap();
+        let ids: Vec<String> = outline["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u["unitId"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(ids.len(), 2);
+
+        let read = read_units_via_handle(&handle.id, &ids[0..1], None).unwrap();
+        let units = read["units"].as_array().unwrap();
+        assert_eq!(units.len(), 1, "只读回请求的单元");
+        let u = &units[0];
+        let mut keys: Vec<&str> = u.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec!["evidenceId", "gaps", "score", "sourceRef", "text", "unitKind"],
+            "证据单元必须恰含六键"
+        );
+        assert!(u["evidenceId"].as_str().unwrap().starts_with("ev-"));
+        assert_eq!(u["sourceRef"]["locator"]["unitId"], json!(ids[0]));
+        assert_eq!(u["sourceRef"]["sourceId"], json!("local-doc"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn outline_limit_生效且_未知句柄被拒() {
+        let _reg_test_guard = registry_test_lock();
+        reset_registry();
+        let dir = temp_dir("md-limit");
+        let file = dir.join("a.md");
+        let body = (0..10).map(|i| format!("# H{i}\n\np{i}\n")).collect::<String>();
+        fs::write(&file, body).unwrap();
+        let handle = issue_handle(&file, None).unwrap();
+        let outline = outline_via_handle(&handle.id, Some(3)).unwrap();
+        assert_eq!(outline["units"].as_array().unwrap().len(), 3);
+        assert_eq!(outline["truncated"], json!(true));
+
+        let err = outline_via_handle("doc-missing", None).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 身份变化后结构读被拒() {
+        let _reg_test_guard = registry_test_lock();
+        reset_registry();
+        let dir = temp_dir("struct-toctou");
+        let file = dir.join("a.md");
+        fs::write(&file, "# 原\n\n内容").unwrap();
+        let handle = issue_handle(&file, None).unwrap();
+        fs::write(&file, "# 被改\n\n内容变长").unwrap();
+        let err = outline_via_handle(&handle.id, None).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -401,11 +401,12 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       return;
     }
 
+    const snapshotTab = snapshot ? tabForSnapshot(snapshot) : undefined;
     const hasSelection =
       snapshot !== null && snapshot.selection.to > snapshot.selection.from;
     const evidencePack = snapshot
       ? buildEvidencePack({
-          sourceRef: snapshotSourceRef(snapshot, tabForSnapshot(snapshot)),
+          sourceRef: snapshotSourceRef(snapshot, snapshotTab),
           selection: hasSelection
             ? {
                 from: snapshot.selection.from,
@@ -416,6 +417,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           docText: snapshot.beforeText,
         }).units
       : null;
+    const handleId = snapshotTab?.documentHandle?.id;
 
     void (async () => {
       try {
@@ -428,6 +430,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           messages: [{ role: "user", content: trimmed }],
           turnId,
           ...(evidencePack ? { evidence: evidencePack } : {}),
+          ...(handleId ? { handleId } : {}),
         });
         const after = await invoke<string[]>("list_config_snapshots");
         const changed = after.length > before.length;

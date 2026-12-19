@@ -440,7 +440,107 @@ pub fn tool_schemas() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "doc_outline",
+                "description": "读取当前文档的结构清单（标题 / 段落 / 表格 / 工作表区间 / 图页），返回单元引用与证据单元。只接受句柄，不接受路径。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "handleId": {
+                            "type": "string",
+                            "description": "当前文档的临时句柄 id（由系统上下文给出）"
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "可选，返回单元上限（缺省 200）"
+                        }
+                    },
+                    "required": ["handleId"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "doc_read_units",
+                "description": "按单元 id 读取当前文档的结构单元内容，返回证据单元（含 sourceRef 锚点）。只接受句柄与 unitId，不接受路径。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "handleId": {
+                            "type": "string",
+                            "description": "当前文档的临时句柄 id（由系统上下文给出）"
+                        },
+                        "unitIds": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "可选，要读取的单元 id 列表；省略则读前若干单元"
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "可选，返回单元上限（缺省 200）"
+                        }
+                    },
+                    "required": ["handleId"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "suggestion_create",
+                "description": "基于当前文档的引用锚点生成一条改写建议（仅 Markdown 文档可用）。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "docRef": { "type": "string", "description": "目标文档引用（docKey / handleId）" },
+                        "anchor": { "type": "object", "description": "锚点（range / headingPath / beforeHash）" },
+                        "beforeText": { "type": "string" },
+                        "afterText": { "type": "string" },
+                        "batchId": { "type": "string" },
+                        "contextBefore": { "type": "string" },
+                        "contextAfter": { "type": "string" }
+                    },
+                    "required": ["beforeText", "afterText"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "suggestion_list",
+                "description": "列出当前文档的改写建议（仅 Markdown 文档可用）。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "docRef": { "type": "string", "description": "目标文档引用（docKey / handleId）" }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        }),
     ]
+}
+
+/// 四个新工具 schema 是否含 `path` 属性（安全边界：模型不得传路径）。
+fn new_tool_schemas_have_no_path() -> bool {
+    const NEW_TOOLS: [&str; 4] = [
+        "doc_outline",
+        "doc_read_units",
+        "suggestion_create",
+        "suggestion_list",
+    ];
+    tool_schemas()
+        .iter()
+        .filter(|s| {
+            NEW_TOOLS.contains(&s["function"]["name"].as_str().unwrap_or_default())
+        })
+        .all(|s| s["function"]["parameters"]["properties"].get("path").is_none())
 }
 
 fn tool_ok(value: Value) -> String {
@@ -962,6 +1062,47 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
                     });
                     Ok(tool_ok(value))
                 }
+                Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
+            }
+        }
+        "doc_outline" | "doc_read_units" => {
+            // 安全边界：模型传 `path` 即参数校验错误，且不读任何文件。
+            if args.get("path").is_some() {
+                return Ok(tool_err(&AgentError::validation(
+                    "path",
+                    "工具不接受路径参数，请改用 handleId",
+                )));
+            }
+            let Some(handle_id) = args.get("handleId").and_then(Value::as_str) else {
+                return Ok(tool_err(&AgentError::validation(
+                    "handleId",
+                    "缺少 handleId 参数",
+                )));
+            };
+            if handle_id.trim().is_empty() {
+                return Ok(tool_err(&AgentError::validation(
+                    "handleId",
+                    "handleId 不能为空",
+                )));
+            }
+            let limit = args.get("limit").and_then(Value::as_u64).map(|v| v as usize);
+            let result = if name == "doc_outline" {
+                crate::document_service::outline_via_handle(handle_id, limit)
+            } else {
+                let unit_ids = args
+                    .get("unitIds")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                crate::document_service::read_units_via_handle(handle_id, &unit_ids, limit)
+            };
+            match result {
+                Ok(value) => Ok(tool_ok(value)),
                 Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
             }
         }
@@ -1730,7 +1871,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_schemas_cover_six_tools() {
+    fn tool_schemas_cover_eleven_tools() {
         let names: Vec<String> = tool_schemas()
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap().to_string())
@@ -1745,8 +1886,70 @@ mod tests {
                 "read_data_surface",
                 "list_data_surfaces",
                 "patch_data_surface",
+                "doc_outline",
+                "doc_read_units",
+                "suggestion_create",
+                "suggestion_list",
             ]
         );
+    }
+
+    #[test]
+    fn 新工具_schema_不含_path_属性() {
+        assert!(
+            new_tool_schemas_have_no_path(),
+            "doc_outline / doc_read_units / suggestion_create / suggestion_list 的 schema 不得含 path 属性"
+        );
+    }
+
+    #[test]
+    fn doc_工具传_path_被拒且零读取() {
+        let dir = temp_base("doc_path_reject");
+        let raw = dispatch_tool(
+            dir.path(),
+            "doc_read_units",
+            &json!({ "handleId": "doc-missing", "path": "/tmp/secret.md" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("validation"));
+        assert!(raw.contains("路径"), "got {raw}");
+
+        let raw = dispatch_tool(
+            dir.path(),
+            "doc_outline",
+            &json!({ "handleId": "doc-missing", "path": "/tmp/secret.md" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false));
+        assert_eq!(parsed["error"]["kind"], json!("validation"));
+    }
+
+    #[test]
+    fn doc_工具缺_handleId_被拒() {
+        let dir = temp_base("doc_no_handle");
+        let raw = dispatch_tool(dir.path(), "doc_outline", &json!({})).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false));
+        assert_eq!(parsed["error"]["kind"], json!("validation"));
+        assert!(raw.contains("handleId"), "got {raw}");
+    }
+
+    #[test]
+    fn workspace_search_未启用_未知工具错误且零搜索() {
+        let dir = temp_base("search_off");
+        let raw = dispatch_tool(dir.path(), "workspace_search", &json!({ "q": "x" })).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("tool"));
+        assert!(raw.contains("未知工具"), "got {raw}");
+
+        let raw = dispatch_tool(dir.path(), "table_query", &json!({})).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false));
+        assert_eq!(parsed["error"]["kind"], json!("tool"));
     }
 
     #[test]

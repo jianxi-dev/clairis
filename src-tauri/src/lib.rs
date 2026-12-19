@@ -600,6 +600,8 @@ pub fn run() {
             open_file_direct,
             document_service::document_open_handle,
             document_service::document_read_handle,
+            document_service::document_outline_handle,
+            document_service::document_read_units_handle,
             pick_folder,
             move_file,
             read_file_base64,

@@ -44,6 +44,8 @@ window.__biaoyue_saved_files__ = [];
 window.__biaoyue_saved_binaries__ = [];
 // Agent 调用记录（票 2.4）：e2e 断言证据包形状与「只发问题」用。
 window.__biaoyue_agent_calls__ = [];
+window.__biaoyue_agent_replies__ = [];
+window.__biaoyue_search_calls__ = 0;
 // 证据卡 mock 写索引计数：恒为 0（证据卡绝不写 index）。
 window.__biaoyue_index_writes__ = 0;
 // 窗口拖动观测：mock 环境无真实窗口位移，记录 startDragging 调用次数供 e2e 断言。
@@ -1487,6 +1489,68 @@ function aiReply(text, toolCalls, turns) {
 // 挂起中的取消回合：turnId -> { reject }。测试触发「取消测试」后等待 agent_cancel。
 var aiPendingCancels = {};
 
+function aiCurrentDocQaReply(args) {
+  var handles = window.__biaoyue_issued_handles__ || {};
+  var handle = handles[args.handleId] || {};
+  var path = handle.canonicalPath || "";
+  var title = path.split("/").pop() || "当前文档";
+  var ext = (path.split(".").pop() || "").toLowerCase();
+  var kind =
+    ext === "docx" ? "docx" :
+    ext === "xlsx" ? "xlsx" :
+    ext === "drawio" ? "drawio" :
+    ext === "md" ? "markdown" : "text";
+  var locator = {};
+  var quote = title;
+  if (kind === "docx") {
+    var struct = window.FIDELITY_DOCX_STRUCTURE || [];
+    var first = struct[0] || {};
+    locator = { unitId: first.blockKey || "paragraph:0" };
+    quote = (first.headingPath && first.headingPath[0]) || title;
+  } else if (kind === "xlsx") {
+    var sheets = window.FIDELITY_XLSX_MODEL || [];
+    var sheet = sheets[0] || { name: "Sheet1", rows: [] };
+    var lastRef = "A1";
+    for (var r = (sheet.rows || []).length - 1; r >= 0; r -= 1) {
+      var cells = sheet.rows[r].cells || [];
+      if (cells.length) {
+        lastRef = cells[cells.length - 1].reference || lastRef;
+        break;
+      }
+    }
+    locator = { sheet: sheet.name || "Sheet1", range: "A1:" + lastRef };
+    quote = (sheet.name || "Sheet1") + " 工作表";
+  } else if (kind === "drawio") {
+    locator = { unitId: "page:page1" };
+    quote = "Page-1";
+  } else {
+    locator = { headingPath: [title] };
+    quote = title;
+  }
+  var sourceRef = {
+    sourceId: "local-doc",
+    docKey: "doc:" + path,
+    kind: kind,
+    title: title,
+    locator: locator,
+    quote: quote,
+    revision: handle.revision || "rev",
+    capturedAt: new Date().toISOString(),
+  };
+  var evidenceUnit = {
+    evidenceId: "ev-1",
+    sourceRef: sourceRef,
+    unitKind: kind === "xlsx" ? "sheet-range" : kind === "drawio" ? "page" : "paragraph",
+    text: quote,
+    score: 1,
+    gaps: [],
+  };
+  var reply = aiReply("基于当前文档的回答：" + title, [], 1);
+  reply.citations = [{ evidenceId: "ev-1", sourceRef: sourceRef }];
+  reply.evidence = [evidenceUnit];
+  return reply;
+}
+
 function aiRunAgentTurn(args) {
   var messages = args && args.messages ? args.messages : [];
   var turnId = args && args.turnId ? args.turnId : "turn-mock";
@@ -1496,6 +1560,16 @@ function aiRunAgentTurn(args) {
       return (m && m.content) || "";
     })
     .join("\n");
+
+  if (text.indexOf("workspace_search") >= 0) {
+    var unknown = aiReply("未知工具 workspace_search", [], 1);
+    unknown.toolErrors = [{ tool: "workspace_search", kind: "tool" }];
+    return Promise.resolve(unknown);
+  }
+
+  if (args && args.handleId && text.indexOf("当前文档") >= 0) {
+    return Promise.resolve(aiCurrentDocQaReply(args));
+  }
 
   if (text.indexOf("取消测试") >= 0) {
     aiProgressPayload(turnId, "prepare");
@@ -2310,8 +2384,17 @@ function mockInvoke(cmd, args) {
     aiState.config = JSON.parse(JSON.stringify(hit.config));
     return JSON.parse(JSON.stringify(aiState.config));
   }
-  if (cmd === "run_agent_turn" && args && args.messages)
-    return aiRunAgentTurn(args);
+  if (cmd === "run_agent_turn" && args && args.messages) {
+    var replyValue = aiRunAgentTurn(args);
+    if (replyValue && typeof replyValue.then === "function") {
+      return replyValue.then(function (reply) {
+        window.__biaoyue_agent_replies__.push(JSON.parse(JSON.stringify(reply)));
+        return reply;
+      });
+    }
+    window.__biaoyue_agent_replies__.push(JSON.parse(JSON.stringify(replyValue)));
+    return replyValue;
+  }
   if (cmd === "agent_cancel" && args && args.turnId) {
     var pending = aiPendingCancels[args.turnId];
     if (pending) {

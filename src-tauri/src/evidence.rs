@@ -79,6 +79,16 @@ pub struct EvidencePack {
     pub gaps: Vec<String>,
 }
 
+/// 进程级证据 id 发号器：`ev-<n>`，每次调用单调递增（从 1 起）。
+/// 当前文档结构读（`doc_outline` / `doc_read_units`）用它给证据单元分配
+/// 回合内唯一 id；同回合多次调用不会重复。
+pub fn next_evidence_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("ev-{n}")
+}
+
 /// `evidenceId` 合法形如 `ev-<n>`：`ev-` 前缀 + `[A-Za-z0-9._-]+`。
 pub fn is_valid_evidence_id(id: &str) -> bool {
     let Some(rest) = id.strip_prefix("ev-") else {
@@ -387,6 +397,18 @@ mod tests {
         assert_eq!(pack.units[0].score, 1.0);
         assert!(pack.truncated);
         assert!(pack.gaps.iter().any(|g| g.contains("invalid-evidence-id")));
+    }
+
+    #[test]
+    fn next_evidence_id_单调递增且合法() {
+        let a = next_evidence_id();
+        let b = next_evidence_id();
+        assert!(is_valid_evidence_id(&a), "got {a}");
+        assert!(is_valid_evidence_id(&b), "got {b}");
+        assert_ne!(a, b, "两次发号不应重复");
+        let na: u64 = a.strip_prefix("ev-").unwrap().parse().unwrap();
+        let nb: u64 = b.strip_prefix("ev-").unwrap().parse().unwrap();
+        assert!(nb > na, "应单调递增：{a} -> {b}");
     }
 
     #[test]

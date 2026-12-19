@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "docx-qa",
+      "screenshot": ".artifacts/2862/01-docx-qa.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T03:50:05Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "xlsx-qa",
+      "screenshot": ".artifacts/2862/02-xlsx-qa.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T03:50:05Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "drawio-qa",
+      "screenshot": ".artifacts/2862/03-drawio-qa.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T03:50:05Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "workspace-search-unknown",
+      "screenshot": ".artifacts/2862/04-workspace-search-unknown.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T03:50:05Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}
