@@ -110,10 +110,11 @@ declare global {
   interface Window {
     __biaoyue_editor_ref__?: {
       getActiveEditorView: typeof getActiveEditorView;
+      getEditorView: typeof getEditorView;
     };
   }
 }
 
 if (typeof window !== "undefined") {
-  window.__biaoyue_editor_ref__ = { getActiveEditorView };
+  window.__biaoyue_editor_ref__ = { getActiveEditorView, getEditorView };
 }

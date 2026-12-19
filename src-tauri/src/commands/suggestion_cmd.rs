@@ -27,3 +27,35 @@ pub async fn suggestion_reject(
 ) -> Result<Value, AppError> {
     crate::suggestion::reject_suggestion(&app_config_base(&app), &turn_id, hunk_id.as_deref())
 }
+
+/// 接受一条建议（只更新用户状态 + 审计；文档应用由前端 CM6 事务完成）。
+#[tauri::command]
+pub async fn suggestion_accept(
+    app: AppHandle,
+    turn_id: String,
+    hunk_id: Option<String>,
+    undo_record: Option<Value>,
+) -> Result<Value, AppError> {
+    crate::suggestion::accept_suggestion(
+        &app_config_base(&app),
+        &turn_id,
+        hunk_id.as_deref(),
+        undo_record,
+    )
+}
+
+/// 标记建议 stale（revision/anchor 不一致）：绝不覆盖用户编辑。
+#[tauri::command]
+pub async fn suggestion_stale(
+    app: AppHandle,
+    turn_id: String,
+    hunk_id: Option<String>,
+    reason: Option<String>,
+) -> Result<Value, AppError> {
+    crate::suggestion::mark_stale(
+        &app_config_base(&app),
+        &turn_id,
+        hunk_id.as_deref(),
+        reason.as_deref(),
+    )
+}

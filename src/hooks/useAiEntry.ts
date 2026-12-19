@@ -5,6 +5,7 @@ import { isTauriEnv } from "../utils/tauri";
 import { useEditorStore } from "../stores/editorStore";
 import { useStore } from "../stores/index";
 import { findLeaf } from "../lib/paneTree";
+import { getEditorView } from "../editors/editorRef";
 import { reloadAppConfig, saveAppConfig, WRITE_TOOLS } from "./useConfig";
 import { humanizeAgentError } from "../lib/aiErrors";
 import {
@@ -259,6 +260,10 @@ interface AiEntryState {
   captureSnapshot: () => ContextSnapshot | null;
   loadSuggestions: () => Promise<void>;
   rejectSuggestion: (turnId: string, hunkId?: string) => Promise<void>;
+  acceptSuggestion: (
+    turnId: string,
+    hunkId?: string,
+  ) => Promise<{ kind: "accepted" | "stale" | "targetClosed" | "noop" }>;
 }
 
 /** 活动会话的消息（组件与测试的唯一读取口径）。 */
@@ -435,6 +440,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           turnId,
           ...(evidencePack ? { evidence: evidencePack } : {}),
           ...(handleId ? { handleId } : {}),
+          ...(snapshot
+            ? { panelId: snapshot.panelId, tabId: snapshot.tabId }
+            : {}),
         });
         const after = await invoke<string[]>("list_config_snapshots");
         const changed = after.length > before.length;
@@ -574,6 +582,98 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         });
       }
       await get().loadSuggestions();
+    },
+
+    acceptSuggestion: async (turnId, hunkId) => {
+      const rec = get().suggestions.find((s) => s.turnId === turnId);
+      if (!rec) return { kind: "noop" };
+      const hunks =
+        rec.hunks && rec.hunks.length > 0
+          ? rec.hunks
+          : [
+              {
+                id: rec.id,
+                anchor: rec.anchor,
+                beforeText: rec.beforeText,
+                afterText: rec.afterText,
+                status: rec.status,
+              },
+            ];
+      const targets = hunks.filter(
+        (h) => h.status === "pending" && (!hunkId || h.id === hunkId),
+      );
+      if (targets.length === 0) return { kind: "noop" };
+
+      const panelId = rec.panelId ?? "";
+      const tabId = rec.tabId ?? "";
+      const store = useStore.getState();
+      const leaf = panelId ? findLeaf(store.paneRoot, panelId) : null;
+      const view = panelId ? getEditorView(panelId) : null;
+      if (!view || !panelId || (tabId && leaf?.activeTabId !== tabId)) {
+        return { kind: "targetClosed" };
+      }
+
+      const live = view.state.doc.toString();
+      const locate = (h: {
+        anchor?: unknown;
+        beforeText: string;
+      }): number => {
+        const anchor = (h.anchor ?? rec.anchor) as
+          | { kind?: string; from?: unknown; to?: unknown }
+          | undefined;
+        const hasRange =
+          anchor &&
+          typeof anchor.from === "number" &&
+          typeof anchor.to === "number" &&
+          anchor.from >= 0 &&
+          anchor.to >= anchor.from &&
+          anchor.to <= live.length;
+        if (hasRange) {
+          const from = anchor.from as number;
+          const to = anchor.to as number;
+          return live.slice(from, to) === h.beforeText ? from : -1;
+        }
+        const first = live.indexOf(h.beforeText);
+        if (first < 0) return -1;
+        return live.indexOf(h.beforeText, first + 1) < 0 ? first : -1;
+      };
+      const located = targets.map((h) => ({ h, from: locate(h) }));
+      if (located.some((x) => x.from < 0)) {
+        if (isTauriEnv()) {
+          await invoke("suggestion_stale", {
+            turnId,
+            ...(hunkId ? { hunkId } : {}),
+            reason: "anchor_mismatch",
+          }).catch(() => {});
+        }
+        await get().loadSuggestions();
+        return { kind: "stale" };
+      }
+
+      if (!isTauriEnv()) return { kind: "noop" };
+      const ordered = [...located].sort((a, b) => b.from - a.from);
+      for (const item of ordered) {
+        const { h, from } = item;
+        const to = from + h.beforeText.length;
+        view.dispatch({
+          changes: { from, to, insert: h.afterText },
+          userEvent: "input.suggest",
+        });
+        await invoke("suggestion_accept", {
+          turnId,
+          ...(hunkId || hunks.length > 1 ? { hunkId: h.id } : {}),
+          undoRecord: {
+            from,
+            to,
+            beforeText: h.beforeText,
+            afterText: h.afterText,
+            opId: `sug-${turnId}-${h.id}`,
+          },
+        }).catch(() => {});
+      }
+      view.focus();
+      await get().loadSuggestions();
+      return { kind: "accepted" };
     },
 
     openOverlay: () => set({ overlayOpen: true }),

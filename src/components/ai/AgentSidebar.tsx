@@ -350,7 +350,7 @@ function EvidenceCardList() {
   );
 }
 
-/** 修改建议卡（票 2.6）：显示 before/after 与接受 / 拒绝，不受确认密度影响。 */
+/** 修改建议卡（票 2.6/2.7）：before/after、接受 / 拒绝（batch 按 hunk 独立），不受确认密度影响。 */
 function SuggestionCards() {
   const suggestions = useAiEntryStore((s) => s.suggestions);
   if (suggestions.length === 0) return null;
@@ -360,9 +360,11 @@ function SuggestionCards() {
       className="shrink-0 border-b border-[var(--app-border)] px-2 py-1"
     >
       <div className="mb-0.5 text-xs text-[var(--app-text-3)]">修改建议</div>
-      <div className="flex max-h-52 flex-col gap-1 overflow-y-auto">
+      <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
         {suggestions.map((s: SuggestionRecord) => {
           const pending = s.status === "pending";
+          const hunks = s.hunks ?? [];
+          const isBatch = hunks.length > 1;
           return (
             <div
               key={s.turnId}
@@ -399,14 +401,70 @@ function SuggestionCards() {
               >
                 {s.afterText}
               </div>
-              {pending && (
+              {isBatch ? (
+                <div className="mt-1 flex flex-col gap-1">
+                  {hunks.map((h) => (
+                    <div
+                      key={h.id}
+                      data-suggestion-hunk
+                      data-suggestion-hunk-id={h.id}
+                      data-suggestion-hunk-status={h.status}
+                      className="rounded border border-[var(--app-border)] px-1 py-0.5"
+                    >
+                      <div
+                        data-suggestion-hunk-before
+                        className="text-[10px] text-[var(--app-text-3)] line-through"
+                      >
+                        {h.beforeText}
+                      </div>
+                      <div
+                        data-suggestion-hunk-after
+                        className="text-[10px] text-[var(--app-text)]"
+                      >
+                        {h.afterText}
+                      </div>
+                      {h.status === "pending" && (
+                        <div className="mt-0.5 flex gap-1">
+                          <button
+                            type="button"
+                            data-suggestion-hunk-accept
+                            onClick={() =>
+                              void useAiEntryStore
+                                .getState()
+                                .acceptSuggestion(s.turnId, h.id)
+                            }
+                            className="rounded px-1 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                          >
+                            接受此项
+                          </button>
+                          <button
+                            type="button"
+                            data-suggestion-hunk-reject
+                            onClick={() =>
+                              void useAiEntryStore
+                                .getState()
+                                .rejectSuggestion(s.turnId, h.id)
+                            }
+                            className="rounded px-1 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                          >
+                            拒绝此项
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : pending ? (
                 <div className="mt-1 flex gap-1">
                   <button
                     type="button"
                     data-suggestion-accept
-                    disabled
-                    title="接受（2.7 接入事务）"
-                    className="rounded px-1.5 py-0.5 text-[10px] text-[var(--app-text-3)] opacity-50"
+                    onClick={() =>
+                      void useAiEntryStore
+                        .getState()
+                        .acceptSuggestion(s.turnId)
+                    }
+                    className="rounded px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
                   >
                     接受
                   </button>
@@ -423,7 +481,7 @@ function SuggestionCards() {
                     拒绝
                   </button>
                 </div>
-              )}
+              ) : null}
             </div>
           );
         })}

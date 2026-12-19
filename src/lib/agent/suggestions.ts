@@ -22,6 +22,8 @@ export interface SuggestionRecord {
   turnId: string;
   docKey: string;
   sourceId?: string;
+  panelId?: string | null;
+  tabId?: string | null;
   baseRevision: string;
   batchId?: string;
   anchor?: unknown;

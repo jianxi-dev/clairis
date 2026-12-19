@@ -709,6 +709,8 @@ pub fn run() {
             commands::evidence_cmd::evidence_delete,
             commands::suggestion_cmd::suggestions_list,
             commands::suggestion_cmd::suggestion_reject,
+            commands::suggestion_cmd::suggestion_accept,
+            commands::suggestion_cmd::suggestion_stale,
             docx_viewer::read_docx_document,
             docx_viewer::read_docx_structure_document,
             xlsx_viewer::read_xlsx_document,

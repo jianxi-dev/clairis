@@ -59,6 +59,8 @@ pub async fn run_agent_turn(
     turn_id: Option<String>,
     evidence: Option<Vec<EvidenceUnit>>,
     handle_id: Option<String>,
+    panel_id: Option<String>,
+    tab_id: Option<String>,
 ) -> Result<AgentReply, AgentError> {
     let mut messages: Vec<Message> = messages
         .into_iter()
@@ -121,6 +123,8 @@ pub async fn run_agent_turn(
     let options = LoopOptions {
         turn_id,
         handle_id: handle_id.clone(),
+        panel_id: panel_id.clone(),
+        tab_id: tab_id.clone(),
         progress,
         ..LoopOptions::default()
     };

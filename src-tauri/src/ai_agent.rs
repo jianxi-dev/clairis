@@ -1203,6 +1203,8 @@ fn default_tool_executor() -> ToolExecutor {
 pub struct LoopOptions {
     pub turn_id: Option<String>,
     pub handle_id: Option<String>,
+    pub panel_id: Option<String>,
+    pub tab_id: Option<String>,
     pub tool_timeout: Duration,
     pub max_tool_result_bytes: usize,
     pub max_turn_result_bytes: usize,
@@ -1215,6 +1217,8 @@ impl Default for LoopOptions {
         Self {
             turn_id: None,
             handle_id: None,
+            panel_id: None,
+            tab_id: None,
             tool_timeout: Duration::from_millis(TOOL_TIMEOUT_MS),
             max_tool_result_bytes: MAX_TOOL_RESULT_BYTES,
             max_turn_result_bytes: MAX_TURN_RESULT_BYTES,
@@ -1356,6 +1360,16 @@ async fn run_loop_inner(
                     if !obj.contains_key("handleId") {
                         if let Some(h) = options.handle_id.as_deref() {
                             obj.insert("handleId".into(), json!(h));
+                        }
+                    }
+                    if !obj.contains_key("panelId") {
+                        if let Some(p) = options.panel_id.as_deref() {
+                            obj.insert("panelId".into(), json!(p));
+                        }
+                    }
+                    if !obj.contains_key("tabId") {
+                        if let Some(t) = options.tab_id.as_deref() {
+                            obj.insert("tabId".into(), json!(t));
                         }
                     }
                 }

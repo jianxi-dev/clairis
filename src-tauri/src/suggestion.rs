@@ -162,6 +162,8 @@ pub fn create_suggestion(base: &Path, args: &Value, turn_id: &str) -> Result<Val
             "id": format!("sug-{turn_id}"),
             "turnId": turn_id,
             "docKey": doc_key,
+            "panelId": args.get("panelId").and_then(Value::as_str).unwrap_or("main"),
+            "tabId": args.get("tabId").and_then(Value::as_str).unwrap_or(""),
             "sourceId": "local-doc",
             "baseRevision": revision,
             "batchId": batch_id,
@@ -322,6 +324,107 @@ pub fn reject_suggestion(
     Ok(record)
 }
 
+/// 接受一条建议（可指定 hunk）：置 accepted/decidedAt/undoRecord，追加审计。
+/// 只改用户状态文件，不改文档本身（文档由前端单次 CM6 事务应用）。
+pub fn accept_suggestion(
+    base: &Path,
+    turn_id: &str,
+    hunk_id: Option<&str>,
+    undo_record: Option<Value>,
+) -> Result<Value, AppError> {
+    decide_suggestion(base, turn_id, hunk_id, "accepted", undo_record, None)
+}
+
+/// 标记建议过期（stale）：revision/anchor 校验不一致时调用，绝不覆盖用户编辑。
+pub fn mark_stale(
+    base: &Path,
+    turn_id: &str,
+    hunk_id: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Value, AppError> {
+    decide_suggestion(base, turn_id, hunk_id, "stale", None, reason)
+}
+
+fn decide_suggestion(
+    base: &Path,
+    turn_id: &str,
+    hunk_id: Option<&str>,
+    decision: &str,
+    undo_record: Option<Value>,
+    reason: Option<&str>,
+) -> Result<Value, AppError> {
+    if !valid_turn_id(turn_id) {
+        return Err(AppError::Validation {
+            context: "suggestion_decide".into(),
+            message: format!("非法 turnId: {turn_id}"),
+        });
+    }
+    let dir = suggestions_dir(base);
+    let file = dir.join(format!("{turn_id}.json"));
+    let text = std::fs::read_to_string(&file).map_err(|e| AppError::Validation {
+        context: "suggestion_decide".into(),
+        message: format!("建议不存在: {turn_id} ({e})"),
+    })?;
+    let mut record: Value = serde_json::from_str(&text).map_err(|e| AppError::Validation {
+        context: "suggestion_decide".into(),
+        message: format!("建议文件损坏: {e}"),
+    })?;
+    let now = now_iso();
+    let mut changed = 0usize;
+    let mut total = 0usize;
+    if let Some(hunks) = record.get_mut("hunks").and_then(Value::as_array_mut) {
+        for h in hunks.iter_mut() {
+            total += 1;
+            let id_match = hunk_id
+                .map(|want| h.get("id").and_then(Value::as_str) == Some(want))
+                .unwrap_or(true);
+            if id_match && h.get("status").and_then(Value::as_str) == Some("pending") {
+                h["status"] = json!(decision);
+                h["decidedAt"] = json!(now);
+                if let Some(u) = &undo_record {
+                    h["undoRecord"] = u.clone();
+                }
+                if let Some(r) = reason {
+                    h["staleReason"] = json!(r);
+                }
+                changed += 1;
+            }
+        }
+    }
+    if changed > 0 {
+        record["decidedAt"] = json!(now);
+        if let Some(u) = &undo_record {
+            record["undoRecord"] = u.clone();
+        }
+        let hunks = record.get("hunks").and_then(Value::as_array);
+        let all_accepted = hunks
+            .map(|hs| !hs.is_empty() && hs.iter().all(|h| h.get("status").and_then(Value::as_str) == Some("accepted")))
+            .unwrap_or(false);
+        let all_stale = hunks
+            .map(|hs| !hs.is_empty() && hs.iter().all(|h| h.get("status").and_then(Value::as_str) == Some("stale")))
+            .unwrap_or(false);
+        if all_accepted {
+            record["status"] = json!("accepted");
+        } else if all_stale {
+            record["status"] = json!("stale");
+        } else if hunk_id.is_none() || total <= 1 {
+            record["status"] = json!(decision);
+        }
+    }
+    write_atomic(&dir, &format!("{turn_id}.json"), &record)?;
+    append_audit(
+        base,
+        &json!({
+            "event": decision,
+            "turnId": turn_id,
+            "hunkId": hunk_id.unwrap_or("*"),
+            "reason": reason,
+            "at": now,
+        }),
+    )?;
+    Ok(record)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,6 +568,73 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, AppError::Validation { .. }));
         assert!(!suggestions_dir(&base).join("..").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn accept_marks_accepted_with_undo_record_and_audit() {
+        let _reg_test_guard = crate::document_service::registry_test_lock();
+        let base = temp_base("accept");
+        let (handle, _file) = md_handle(&base);
+        create_suggestion(
+            &base,
+            &json!({ "handleId": handle.id, "beforeText": "这是正文。", "afterText": "改。", "panelId": "main", "tabId": "t1" }),
+            "turn-acc",
+        )
+        .unwrap();
+        let rec = accept_suggestion(
+            &base,
+            "turn-acc",
+            None,
+            Some(json!({ "from": 4, "to": 9, "beforeText": "这是正文。", "afterText": "改。" })),
+        )
+        .unwrap();
+        assert_eq!(rec["status"], json!("accepted"));
+        assert_eq!(rec["hunks"][0]["status"], json!("accepted"));
+        assert!(rec["decidedAt"].as_str().is_some());
+        assert_eq!(rec["hunks"][0]["undoRecord"]["beforeText"], json!("这是正文。"));
+        assert_eq!(rec["panelId"], json!("main"));
+        assert_eq!(rec["tabId"], json!("t1"));
+        let audit = std::fs::read_to_string(suggestions_dir(&base).join("audit.jsonl")).unwrap();
+        assert_eq!(audit.lines().count(), 2);
+        assert!(audit.lines().nth(1).unwrap().contains("\"event\":\"accepted\""));
+        assert!(!base.join("index").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mark_stale_sets_stale_and_audit_reason() {
+        let _reg_test_guard = crate::document_service::registry_test_lock();
+        let base = temp_base("stale");
+        let (handle, _file) = md_handle(&base);
+        create_suggestion(
+            &base,
+            &json!({ "handleId": handle.id, "beforeText": "这是正文。", "afterText": "改。" }),
+            "turn-stale",
+        )
+        .unwrap();
+        let rec = mark_stale(&base, "turn-stale", None, Some("anchor_mismatch")).unwrap();
+        assert_eq!(rec["status"], json!("stale"));
+        assert_eq!(rec["hunks"][0]["status"], json!("stale"));
+        assert_eq!(rec["hunks"][0]["staleReason"], json!("anchor_mismatch"));
+        let audit = std::fs::read_to_string(suggestions_dir(&base).join("audit.jsonl")).unwrap();
+        assert!(audit.contains("\"event\":\"stale\""));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn batch_accept_second_hunk_keeps_first_pending() {
+        let _reg_test_guard = crate::document_service::registry_test_lock();
+        let base = temp_base("batch-accept");
+        let (handle, _file) = md_handle(&base);
+        create_suggestion(&base, &json!({ "handleId": handle.id, "beforeText": "甲", "afterText": "乙" }), "turn-b").unwrap();
+        create_suggestion(&base, &json!({ "handleId": handle.id, "beforeText": "丙", "afterText": "丁" }), "turn-b").unwrap();
+        let rec = accept_suggestion(&base, "turn-b", Some("sug-turn-b-h2"), None).unwrap();
+        assert_eq!(rec["hunks"][0]["status"], json!("pending"));
+        assert_eq!(rec["hunks"][1]["status"], json!("accepted"));
+        assert_eq!(rec["status"], json!("pending"));
+        let audit = std::fs::read_to_string(suggestions_dir(&base).join("audit.jsonl")).unwrap();
+        assert_eq!(audit.lines().count(), 3);
         let _ = std::fs::remove_dir_all(&base);
     }
 }
