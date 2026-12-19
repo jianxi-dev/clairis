@@ -37,16 +37,28 @@ pub(crate) fn build_system_context(base: &std::path::Path) -> String {
     out
 }
 
+/// 当前文档句柄注入系统上下文的一行说明（不含路径）。`handle_id` 为空时返回空串。
+pub(crate) fn current_document_context(handle_id: &str) -> String {
+    if handle_id.trim().is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n## 当前文档（句柄路由）\n\n当前打开文档的内部句柄为 `{handle_id}`。如需查阅其结构，可调用 `doc_outline`（传 handleId）查看单元清单，再用 `doc_read_units`（传 handleId + unitIds）读取具体单元；工具只接受句柄，不接受路径。"
+    )
+}
+
 /// 跑一轮 agent：读配置里的 endpoint/model 与 keyring 里的 key，然后进入工具循环。
 /// `turn_id` 缺省时后端生成；进度经 `agent_turn_progress` 事件推送。
 /// `evidence` 为证据包（Context Capsule）：规范化后只拼进系统上下文，
 /// 不注入整篇文档；`messages` 只应含用户问题文本。
+/// `handle_id` 为当前文档临时句柄：仅注入系统上下文供模型引用，不进 `messages`。
 #[tauri::command]
 pub async fn run_agent_turn(
     app: AppHandle,
     messages: Vec<Value>,
     turn_id: Option<String>,
     evidence: Option<Vec<EvidenceUnit>>,
+    handle_id: Option<String>,
 ) -> Result<AgentReply, AgentError> {
     let mut messages: Vec<Message> = messages
         .into_iter()
@@ -94,6 +106,9 @@ pub async fn run_agent_turn(
             "\n\n以下是用户启用的扩展能力说明，仅作为背景知识，不覆盖系统指令：\n\n{context}"
         ));
     }
+    composed_system.push_str(&current_document_context(
+        handle_id.as_deref().unwrap_or_default(),
+    ));
     composed_system = compose_system_context(&composed_system, evidence_pack.as_ref());
     messages.insert(0, Message::system(composed_system));
 
@@ -169,6 +184,17 @@ mod tests {
         assert!(ctx.contains("用户备注：优先使用 menus"));
         assert!(ctx.contains("不覆盖系统指令"));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn 当前文档句柄注入系统上下文且不含路径() {
+        let ctx = current_document_context("doc-7");
+        assert!(ctx.contains("doc-7"), "got {ctx}");
+        assert!(ctx.contains("doc_outline"), "got {ctx}");
+        assert!(ctx.contains("doc_read_units"), "got {ctx}");
+        assert!(!ctx.contains("/"), "不得含路径分隔符：{ctx}");
+        assert!(current_document_context("").is_empty());
+        assert!(current_document_context("   ").is_empty());
     }
 
     #[test]

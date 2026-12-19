@@ -13,6 +13,8 @@ commands.allow = [
   "open_file_direct",
   "document_open_handle",
   "document_read_handle",
+  "document_outline_handle",
+  "document_read_units_handle",
   "pick_folder",
   "move_file",
   "read_file_base64",
