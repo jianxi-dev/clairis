@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "citation-chip-located",
+      "screenshot": ".artifacts/2865/01-citation-chip-located.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T06:09:01Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "unknown-anchor-notice",
+      "screenshot": ".artifacts/2865/02-unknown-anchor-notice.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T06:09:01Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "citation-notice-dismissed",
+      "screenshot": ".artifacts/2865/03-citation-notice-dismissed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T06:09:02Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "illegal-citation-stripped",
+      "screenshot": ".artifacts/2865/04-illegal-citation-stripped.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T06:09:02Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

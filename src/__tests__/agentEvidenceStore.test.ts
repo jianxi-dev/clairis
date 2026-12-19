@@ -105,7 +105,7 @@ function mockAgentInvoke(savedSessions: AgentSession[]): void {
       if (cmd === "list_config_snapshots") return Promise.resolve([]);
       if (cmd === "load_config") return Promise.resolve({});
       if (cmd === "run_agent_turn") {
-        return Promise.resolve({ text: "好的。", turns: 1, tool_calls: [] });
+        return Promise.resolve({ text: "好的。", turns: 1, toolCalls: [], citations: [], warnings: [], turnId: "turn-test" });
       }
       if (cmd === "sessions_save") {
         if (args?.session) savedSessions.push(args.session as AgentSession);

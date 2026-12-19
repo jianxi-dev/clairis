@@ -1139,11 +1139,136 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
 
 // ── 循环 ────────────────────────────────────────────────────
 
+/// 工具调用摘要（`AgentReply.toolCalls[]` 元素，camelCase 5 键）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallSummary {
+    pub name: String,
+    pub args_summary: String,
+    pub duration_ms: u64,
+    pub result_bytes: usize,
+    pub truncated: bool,
+}
+
+/// 引用（`AgentReply.citations[]` 元素）：合法证据 ID + 来源引用。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Citation {
+    pub evidence_id: String,
+    pub source_ref: crate::document_service::SourceRef,
+}
+
+/// 结构化回答：键集严格等于 `text` / `turns` / `toolCalls` / `citations` /
+/// `warnings` / `turnId`（6 键，camelCase）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentReply {
     pub text: String,
     pub turns: usize,
-    pub tool_calls: Vec<String>,
+    pub tool_calls: Vec<ToolCallSummary>,
+    pub citations: Vec<Citation>,
+    pub warnings: Vec<String>,
+    pub turn_id: String,
+}
+
+fn summarize_args(args: &Value) -> String {
+    let raw = args.to_string();
+    if raw.chars().count() <= 200 {
+        raw
+    } else {
+        let mut s: String = raw.chars().take(200).collect();
+        s.push('…');
+        s
+    }
+}
+
+/// 从工具结果 JSON 中收集 `{evidenceId, sourceRef}` 证据单元（用于引用白名单）。
+fn collect_evidence_value(
+    value: &Value,
+    out: &mut Vec<(String, crate::document_service::SourceRef)>,
+    depth: usize,
+) {
+    if depth > 10 {
+        return;
+    }
+    match value {
+        Value::Object(obj) => {
+            if let (Some(id), Some(sr)) = (
+                obj.get("evidenceId").and_then(Value::as_str),
+                obj.get("sourceRef"),
+            ) {
+                if let Ok(source_ref) =
+                    serde_json::from_value::<crate::document_service::SourceRef>(sr.clone())
+                {
+                    if !out.iter().any(|(existing, _)| existing == id) {
+                        out.push((id.to_string(), source_ref));
+                    }
+                }
+            }
+            for v in obj.values() {
+                collect_evidence_value(v, out, depth + 1);
+            }
+        }
+        Value::Array(arr) => {
+            for v in arr {
+                collect_evidence_value(v, out, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_evidence_from_tool_result(
+    raw: &str,
+    out: &mut Vec<(String, crate::document_service::SourceRef)>,
+) {
+    if let Ok(value) = serde_json::from_str::<Value>(raw) {
+        collect_evidence_value(&value, out, 0);
+    }
+}
+
+/// 解析 `[[ev:<id>]]`：合法 → citations（去重保序、保留文本占位）；非法 → 剥离 +
+/// warning；无任何合法引用却给出结论 → `no-citation` warning（不阻断）。
+fn parse_citations(
+    raw_text: &str,
+    whitelist: &[(String, crate::document_service::SourceRef)],
+) -> (String, Vec<Citation>, Vec<String>) {
+    let mut cleaned = String::with_capacity(raw_text.len());
+    let mut citations: Vec<Citation> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut rest = raw_text;
+    loop {
+        let Some(start) = rest.find("[[ev:") else {
+            cleaned.push_str(rest);
+            break;
+        };
+        cleaned.push_str(&rest[..start]);
+        let after = &rest[start + 5..];
+        let Some(end) = after.find("]]") else {
+            cleaned.push_str(&rest[start..]);
+            break;
+        };
+        let id = &after[..end];
+        let legal = whitelist.iter().find(|(eid, _)| eid == id);
+        if let Some((eid, source_ref)) = legal {
+            if !citations.iter().any(|c| c.evidence_id == *eid) {
+                citations.push(Citation {
+                    evidence_id: eid.clone(),
+                    source_ref: source_ref.clone(),
+                });
+            }
+            cleaned.push_str(&rest[start..start + 5 + end + 2]);
+        } else {
+            warnings.push(format!(
+                "invalid-citation: {id} 不在本次证据包内，已从回答剥离"
+            ));
+        }
+        rest = &rest[start + 5 + end + 2..];
+    }
+    if citations.is_empty() && !cleaned.trim().is_empty() {
+        warnings.push("no-citation: 回答未引用本次证据包中的证据".to_string());
+    }
+    (cleaned, citations, warnings)
 }
 
 pub async fn run_loop(
@@ -1205,6 +1330,7 @@ pub struct LoopOptions {
     pub handle_id: Option<String>,
     pub panel_id: Option<String>,
     pub tab_id: Option<String>,
+    pub evidence: Vec<crate::evidence::EvidenceUnit>,
     pub tool_timeout: Duration,
     pub max_tool_result_bytes: usize,
     pub max_turn_result_bytes: usize,
@@ -1219,6 +1345,7 @@ impl Default for LoopOptions {
             handle_id: None,
             panel_id: None,
             tab_id: None,
+            evidence: Vec::new(),
             tool_timeout: Duration::from_millis(TOOL_TIMEOUT_MS),
             max_tool_result_bytes: MAX_TOOL_RESULT_BYTES,
             max_turn_result_bytes: MAX_TURN_RESULT_BYTES,
@@ -1296,9 +1423,14 @@ async fn run_loop_inner(
     started: Instant,
 ) -> Result<AgentReply, AgentError> {
     let tools = tool_schemas();
-    let mut executed: Vec<String> = Vec::new();
+    let mut executed: Vec<ToolCallSummary> = Vec::new();
     let mut last_error: Option<(String, usize)> = None;
     let mut turn_result_bytes: usize = 0;
+    let mut whitelist: Vec<(String, crate::document_service::SourceRef)> = options
+        .evidence
+        .iter()
+        .map(|u| (u.evidence_id.clone(), u.source_ref.clone()))
+        .collect();
 
     emit("prepare", None, None, Some(0), None);
 
@@ -1318,10 +1450,15 @@ async fn run_loop_inner(
             .await?;
 
         if response.tool_calls.is_empty() {
+            let raw_text = response.content.unwrap_or_default();
+            let (text, citations, warnings) = parse_citations(&raw_text, &whitelist);
             return Ok(AgentReply {
-                text: response.content.unwrap_or_default(),
+                text,
                 turns: turn + 1,
                 tool_calls: executed,
+                citations,
+                warnings,
+                turn_id: turn_id.to_string(),
             });
         }
 
@@ -1348,6 +1485,7 @@ async fn run_loop_inner(
             let timeout = options.tool_timeout;
             let base_path = base.to_path_buf();
             let name = call.name.clone();
+            let args_summary = summarize_args(&call.arguments);
             let mut args = call.arguments.clone();
             if matches!(
                 call.name.as_str(),
@@ -1418,7 +1556,7 @@ async fn run_loop_inner(
                 None,
             );
 
-            executed.push(call.name.clone());
+            let raw_result_bytes = result.len();
             let result = cap_result(
                 result,
                 call.name.clone(),
@@ -1426,6 +1564,16 @@ async fn run_loop_inner(
                 options.max_turn_result_bytes,
                 &mut turn_result_bytes,
             );
+            let truncated =
+                result.len() < raw_result_bytes || result.contains("\"truncated\":true");
+            executed.push(ToolCallSummary {
+                name: call.name.clone(),
+                args_summary: args_summary.clone(),
+                duration_ms: elapsed_ms,
+                result_bytes: raw_result_bytes,
+                truncated,
+            });
+            collect_evidence_from_tool_result(&result, &mut whitelist);
 
             let failed = result.contains("\"ok\":false");
             if failed {
@@ -1795,7 +1943,20 @@ mod tests {
 
         assert_eq!(reply.text, "当前主题是 system");
         assert_eq!(reply.turns, 2);
-        assert_eq!(reply.tool_calls, vec!["read_config".to_string()]);
+        assert_eq!(
+            reply
+                .tool_calls
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["read_config"]
+        );
+        assert_eq!(reply.tool_calls[0].args_summary, "{}");
+        assert!(!reply.tool_calls[0].truncated);
+        assert_eq!(reply.turn_id, reply.turn_id.clone());
+        assert!(!reply.turn_id.is_empty());
+        assert!(reply.citations.is_empty());
+        assert!(reply.warnings.iter().any(|w| w.contains("no-citation")));
 
         let messages = completer.last_messages();
         let tool_msg = messages
@@ -1806,6 +1967,163 @@ mod tests {
         let content = tool_msg.content.clone().unwrap();
         assert!(content.contains("\"ok\":true"), "got {content}");
         assert!(content.contains("\"theme\":\"system\""), "got {content}");
+    }
+
+    fn test_source_ref() -> crate::document_service::SourceRef {
+        crate::document_service::SourceRef {
+            source_id: "local-doc".into(),
+            doc_key: "doc:/tmp/a.md".into(),
+            kind: "markdown".into(),
+            title: "甲笔记".into(),
+            locator: crate::document_service::SourceLocator {
+                unit_id: Some("md:0".into()),
+                ..Default::default()
+            },
+            quote: "摘录".into(),
+            revision: "r1".into(),
+            captured_at: "2026-01-01T00:00:00.000Z".into(),
+        }
+    }
+
+    fn test_evidence_unit(id: &str) -> crate::evidence::EvidenceUnit {
+        crate::evidence::EvidenceUnit {
+            evidence_id: id.into(),
+            source_ref: test_source_ref(),
+            unit_kind: crate::evidence::UnitKind::Paragraph,
+            text: "证据正文".into(),
+            score: 1.0,
+            gaps: vec![],
+        }
+    }
+
+    #[test]
+    fn agent_reply_键集严格六键_camel_case() {
+        let reply = AgentReply {
+            text: "结论".into(),
+            turns: 2,
+            tool_calls: vec![ToolCallSummary {
+                name: "read_config".into(),
+                args_summary: "{}".into(),
+                duration_ms: 3,
+                result_bytes: 10,
+                truncated: false,
+            }],
+            citations: vec![Citation {
+                evidence_id: "ev-1".into(),
+                source_ref: test_source_ref(),
+            }],
+            warnings: vec![],
+            turn_id: "turn-1".into(),
+        };
+        let v = serde_json::to_value(&reply).unwrap();
+        let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec!["citations", "text", "toolCalls", "turnId", "turns", "warnings"]
+        );
+        let tc = v["toolCalls"][0].as_object().unwrap();
+        let mut tc_keys: Vec<&str> = tc.keys().map(String::as_str).collect();
+        tc_keys.sort_unstable();
+        assert_eq!(
+            tc_keys,
+            vec!["argsSummary", "durationMs", "name", "resultBytes", "truncated"]
+        );
+        assert_eq!(v["citations"][0]["evidenceId"], json!("ev-1"));
+        assert!(v["citations"][0]["sourceRef"].is_object());
+    }
+
+    #[tokio::test]
+    async fn 合法引用进入_citations_并保留文本占位() {
+        let dir = temp_base("legal_citation");
+        let completer = ScriptedCompleter::new(vec![text("结论 [[ev:ev-1]]")]);
+        let options = LoopOptions {
+            turn_id: Some("turn-c1".into()),
+            evidence: vec![test_evidence_unit("ev-1")],
+            ..LoopOptions::default()
+        };
+        let reply = run_loop_with_options(
+            &completer,
+            dir.path(),
+            vec![Message::user("问题")],
+            4,
+            options,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.text, "结论 [[ev:ev-1]]");
+        assert_eq!(reply.citations.len(), 1);
+        assert_eq!(reply.citations[0].evidence_id, "ev-1");
+        assert_eq!(reply.citations[0].source_ref.title, "甲笔记");
+        assert!(reply.warnings.is_empty());
+        assert_eq!(reply.turn_id, "turn-c1");
+    }
+
+    #[tokio::test]
+    async fn 非法引用剥离并告警() {
+        let dir = temp_base("illegal_citation");
+        let completer = ScriptedCompleter::new(vec![text("结论 [[ev:ev-9]]")]);
+        let options = LoopOptions {
+            evidence: vec![test_evidence_unit("ev-1")],
+            ..LoopOptions::default()
+        };
+        let reply = run_loop_with_options(
+            &completer,
+            dir.path(),
+            vec![Message::user("问题")],
+            4,
+            options,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.citations.len(), 0);
+        assert!(!reply.text.contains("[[ev:"), "残留非法引用: {}", reply.text);
+        assert!(!reply.text.contains("ev-9"));
+        assert!(reply.warnings.iter().any(|w| w.contains("ev-9")));
+        assert!(reply.text.contains("结论"));
+    }
+
+    #[tokio::test]
+    async fn 无合法引用结论记告警不阻断() {
+        let dir = temp_base("no_citation");
+        let completer = ScriptedCompleter::new(vec![text("这是结论。")]);
+        let options = LoopOptions {
+            evidence: vec![test_evidence_unit("ev-1")],
+            ..LoopOptions::default()
+        };
+        let reply = run_loop_with_options(
+            &completer,
+            dir.path(),
+            vec![Message::user("问题")],
+            4,
+            options,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.text, "这是结论。");
+        assert!(reply.citations.is_empty());
+        assert!(reply.warnings.iter().any(|w| w.contains("no-citation")));
+    }
+
+    #[test]
+    fn 工具结果证据进入白名单() {
+        let mut wl = Vec::new();
+        let raw = json!({
+            "ok": true,
+            "result": {
+                "units": [
+                    { "evidenceId": "ev-7", "sourceRef": test_source_ref(), "unitKind": "paragraph", "text": "甲", "score": 1.0, "gaps": [] }
+                ]
+            }
+        })
+        .to_string();
+        collect_evidence_from_tool_result(&raw, &mut wl);
+        assert!(wl.iter().any(|(id, _)| id == "ev-7"));
+        let (text, citations, warnings) = parse_citations("答 [[ev:ev-7]]", &wl);
+        assert_eq!(citations.len(), 1);
+        assert_eq!(citations[0].evidence_id, "ev-7");
+        assert!(text.contains("[[ev:ev-7]]"));
+        assert!(warnings.is_empty());
     }
 
     #[tokio::test]

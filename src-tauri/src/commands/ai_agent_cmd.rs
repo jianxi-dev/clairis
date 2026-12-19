@@ -125,6 +125,10 @@ pub async fn run_agent_turn(
         handle_id: handle_id.clone(),
         panel_id: panel_id.clone(),
         tab_id: tab_id.clone(),
+        evidence: evidence_pack
+            .as_ref()
+            .map(|p| p.units.clone())
+            .unwrap_or_default(),
         progress,
         ..LoopOptions::default()
     };

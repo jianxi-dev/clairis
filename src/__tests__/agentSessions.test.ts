@@ -222,7 +222,7 @@ describe("useAiEntry —— 多会话模型", () => {
     replyHolder.resolve({
       text: "收到。",
       turns: 1,
-      tool_calls: [],
+      toolCalls: [], citations: [], warnings: [], turnId: "turn-test",
     });
     await vi.waitFor(() => {
       expect(

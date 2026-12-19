@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import {
   selectActiveSessionMessages,
   useAiEntryStore,
+  type AgentCitation,
   type AgentTurnProgress,
 } from "../../hooks/useAiEntry";
 import { getMenuItems } from "../../lib/dataSurfaces/store";
+import { splitCitations } from "../../lib/agent/citations";
+import { locateCitation } from "../../lib/agent/citationLocate";
 
 function describeProgress(progress: AgentTurnProgress | null): string {
   if (!progress) return "准备中…";
@@ -44,6 +47,13 @@ export default function AiConversation() {
   const submitting = useAiEntryStore((s) => s.submitting);
   const turnProgress = useAiEntryStore((s) => s.turnProgress);
   const pendingConfirm = useAiEntryStore((s) => s.pendingConfirm);
+  const [citationNotice, setCitationNotice] = useState<string | null>(null);
+
+  const handleCitationClick = async (citation: AgentCitation) => {
+    const found = await locateCitation(citation.sourceRef);
+    if (found) setCitationNotice(null);
+    else setCitationNotice("未找到引用锚点，已回到文档顶部");
+  };
 
   const [presetOpen, setPresetOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
@@ -61,6 +71,25 @@ export default function AiConversation() {
 
   return (
     <div className="flex h-full min-h-0 flex-col text-sm">
+      {citationNotice && (
+        <div
+          data-citation-notice
+          role="status"
+          className="mx-2 mb-1 flex items-center justify-between gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:border-amber-700/50 dark:bg-amber-900/20 dark:text-amber-200"
+        >
+          <span>{citationNotice}</span>
+          <button
+            type="button"
+            data-citation-notice-close
+            aria-label="关闭提示"
+            onClick={() => setCitationNotice(null)}
+            className="rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--app-sunken)]"
+          >
+            关闭
+          </button>
+        </div>
+      )}
+
       <div
         ref={listRef}
         data-ai-thread
@@ -87,7 +116,40 @@ export default function AiConversation() {
                       }`
                 }
               >
-                {m.content}
+                {m.role === "assistant" ? (
+                  <span>
+                    {splitCitations(m.content, m.citations ?? []).map((seg, i) =>
+                      seg.kind === "text" ? (
+                        <span key={i}>{seg.text}</span>
+                      ) : (
+                        <button
+                          key={i}
+                          type="button"
+                          data-citation-chip={seg.citation.evidenceId}
+                          title={seg.citation.sourceRef.title}
+                          onClick={() => void handleCitationClick(seg.citation)}
+                          className="mx-0.5 inline-flex items-center rounded-full border border-[var(--app-border)] px-1.5 text-[10px] leading-4 text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                        >
+                          {seg.index}
+                        </button>
+                      ),
+                    )}
+                    {(m.warnings ?? []).length > 0 && (
+                      <span
+                        data-ai-warnings
+                        className="mt-1 block text-[10px] text-[var(--app-text-3)]"
+                      >
+                        {(m.warnings ?? []).map((w, i) => (
+                          <span key={i} data-ai-warning className="block">
+                            {w}
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  m.content
+                )}
               </li>
             ))}
           </ul>

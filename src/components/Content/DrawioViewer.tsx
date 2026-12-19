@@ -872,6 +872,7 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
                 className="drawio-page-tab"
                 data-active={p.pageId === activePageId ? "true" : "false"}
                 data-decode-failed={p.decodeFailed ? "true" : "false"}
+                data-page-id={p.pageId}
                 data-testid="drawio-page-tab"
                 onClick={() => setActivePageId(p.pageId)}
               >

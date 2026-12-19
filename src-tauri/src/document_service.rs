@@ -381,6 +381,7 @@ struct OutlineItem {
     heading_path: Vec<String>,
     excerpt: String,
     locator: SourceLocator,
+    source_ref: SourceRef,
     evidence_id: String,
 }
 
@@ -775,6 +776,7 @@ pub fn outline_via_handle(handle_id: &str, limit: Option<usize>) -> Result<Value
             heading_path: evidence.source_ref.locator.heading_path.clone().unwrap_or_default(),
             excerpt: evidence.text.clone(),
             locator: evidence.source_ref.locator.clone(),
+            source_ref: evidence.source_ref.clone(),
             evidence_id: evidence.evidence_id.clone(),
         });
     }
