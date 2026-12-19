@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "evidence-card-saved",
+      "screenshot": ".artifacts/2861/01-evidence-card-saved.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T01:09:35Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "snapshot-frozen",
+      "screenshot": ".artifacts/2861/02-snapshot-frozen.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T01:09:35Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "evidence-card-deleted",
+      "screenshot": ".artifacts/2861/03-evidence-card-deleted.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T01:09:35Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "evidence-pack-sent",
+      "screenshot": ".artifacts/2861/04-evidence-pack-sent.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-19T01:09:35Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
