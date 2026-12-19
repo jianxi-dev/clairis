@@ -423,6 +423,18 @@
   border-bottom: 0;
 }
 
+/* #2889 预览态（只读）没有删除叉号：去掉第 5 列 18px 删除位及其 gap，
+   值列直接铺到值行右缘，不再在值右侧留一段无意义空白；编辑态保持原网格。 */
+.dpb-b.dpb-readonly .dpb-b-row {
+  grid-template-columns:
+    16px auto max(var(--dpb-label-width, 8em), var(--dpb-label-col, 0px))
+    minmax(0, 1fr);
+}
+
+.dpb-b.dpb-readonly .dpb-b-x {
+  display: none;
+}
+
 .dpb-b-handle {
   color: var(--app-text-3);
   font-size: 11px;

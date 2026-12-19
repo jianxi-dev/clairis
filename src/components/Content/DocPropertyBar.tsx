@@ -5000,7 +5000,7 @@ export default function DocPropertyBar({
     return (
       <div
         ref={panelRef}
-        className={`dpb-panel dpb-b${selectMode ? " select-mode" : ""}${drop ? " dpb-dragging" : ""}${collapsed ? " dpb-collapsed" : ""}`}
+        className={`dpb-panel dpb-b${editable ? "" : " dpb-readonly"}${selectMode ? " select-mode" : ""}${drop ? " dpb-dragging" : ""}${collapsed ? " dpb-collapsed" : ""}`}
         data-testid="dpb-b"
         onClickCapture={onPanelClickCapture}
         onDoubleClickCapture={onPanelDoubleClickCapture}
@@ -5134,7 +5134,7 @@ export default function DocPropertyBar({
   return (
     <div
       ref={panelRef}
-      className={`dpb-panel dpb-a${selectMode ? " select-mode" : ""}${drop ? " dpb-dragging" : ""}${collapsed ? " dpb-collapsed" : ""}`}
+      className={`dpb-panel dpb-a${editable ? "" : " dpb-readonly"}${selectMode ? " select-mode" : ""}${drop ? " dpb-dragging" : ""}${collapsed ? " dpb-collapsed" : ""}`}
       data-testid="dpb-a"
       onClickCapture={onPanelClickCapture}
       onDoubleClickCapture={onPanelDoubleClickCapture}
