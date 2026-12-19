@@ -3624,8 +3624,8 @@ mod tests {
     #[test]
     fn menus_内嵌默认_六组齐全且项数与现值一致() {
         let items = embedded_defaults_json(menus_spec());
-        // 7 + 6 + 12 + 4 + 4 + 6 = 39（回归红线：默认集合项数契约）
-        assert_eq!(items.len(), 39);
+        // 9 + 6 + 12 + 4 + 4 + 6 = 41（回归红线：默认集合项数契约）
+        assert_eq!(items.len(), 41);
         let mut groups: Vec<&str> = items
             .iter()
             .filter_map(|i| i.get("group")?.as_str())
@@ -3834,7 +3834,7 @@ mod tests {
         let dir = temp_base("menus_materialize");
         let base = dir.path();
         let items = materialize(menus_spec(), base);
-        assert_eq!(items.len(), 39);
+        assert_eq!(items.len(), 41);
         let path = surface_file_path(base, menus_spec());
         assert!(path.exists());
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -4231,7 +4231,7 @@ mod tests {
         let filler = "x".repeat(SURFACE_OVERRIDE_MAX_BYTES as usize + 1024);
         write_menus_user(base, &format!(r#"{{"items":[],"filler":"{filler}"}}"#));
         let loaded = load_surface(menus_spec(), base);
-        assert_eq!(loaded.items.len(), 39, "超限覆盖应被忽略，回落默认 39 项");
+        assert_eq!(loaded.items.len(), 41, "超限覆盖应被忽略，回落默认 41 项");
     }
 
     fn rp_spec() -> &'static SurfaceSpec {
@@ -4902,7 +4902,7 @@ mod tests {
         write_menus_user(base, r#"{"items":[]}"#);
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(loaded.items, defaults);
-        assert_eq!(loaded.items.len(), 39);
+        assert_eq!(loaded.items.len(), 41);
     }
 
     #[test]
@@ -4918,8 +4918,8 @@ mod tests {
         value["items"][1].as_object_mut().unwrap().remove("label");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
         let loaded = load_surface(menus_spec(), base);
-        // 两项被过滤，其余 37 项保留
-        assert_eq!(loaded.items.len(), 37);
+        // 两项被过滤，其余 39 项保留
+        assert_eq!(loaded.items.len(), 39);
         assert_eq!(loaded.warnings.len(), 1);
         assert!(loaded.warnings[0].contains("pane-new-file"));
         assert!(loaded.warnings[0].contains("pane-share"));
@@ -4934,7 +4934,7 @@ mod tests {
         std::fs::write(&path, "not-json").unwrap();
         let items = materialize(menus_spec(), base);
         assert_eq!(items, embedded_defaults_json(menus_spec()));
-        assert_eq!(items.len(), 39);
+        assert_eq!(items.len(), 41);
     }
 
     #[test]
