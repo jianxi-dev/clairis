@@ -326,6 +326,52 @@ function runtimeSource(version: number): string {
     flush();
   }, true);
 
+  // 跨格式粘贴（#2882）：富文本粘贴进可视化编辑时只保留安全 HTML 子集
+  // （剥 script/style/on* 属性/class/id/data-*），纯文本按转义文本插入。
+  document.addEventListener("paste", (e) => {
+    const t = e.target;
+    if (!t || !t.closest || !t.closest("[contenteditable=\\"true\\"]")) return;
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const phtml = cd.getData("text/html") || "";
+    const pplain = cd.getData("text/plain") || "";
+    if (!phtml && !pplain) return;
+    e.preventDefault();
+    const okTags = { P: 1, BR: 1, DIV: 1, SPAN: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, S: 1, DEL: 1, CODE: 1, A: 1, UL: 1, OL: 1, LI: 1, BLOCKQUOTE: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, PRE: 1 };
+    const dropTags = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, IFRAME: 1, OBJECT: 1, EMBED: 1, SVG: 1, CANVAS: 1, LINK: 1, META: 1, TITLE: 1, HEAD: 1 };
+    const escText = (v) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const safeHref = (h) => { const v = (h || "").trim(); return /^(https?:|mailto:|tel:|#|\\/)/i.test(v) ? v : null; };
+    let safeHtml = "";
+    if (phtml) {
+      const tpl = document.createElement("template");
+      tpl.innerHTML = phtml;
+      const box = document.createElement("div");
+      let count = 0;
+      const copyNode = (node, dest) => {
+        if (count > 20000) return;
+        count += 1;
+        if (node.nodeType === 3) { dest.appendChild(document.createTextNode(node.nodeValue || "")); return; }
+        if (node.nodeType !== 1) return;
+        const tag = node.tagName;
+        if (dropTags[tag]) return;
+        let d = dest;
+        if (okTags[tag]) {
+          const el = document.createElement(tag.toLowerCase());
+          if (tag === "A") { const h = safeHref(node.getAttribute("href")); if (h) el.setAttribute("href", h); }
+          dest.appendChild(el);
+          d = el;
+        }
+        const kids = node.childNodes;
+        for (let i = 0; i < kids.length && count <= 20000; i += 1) copyNode(kids[i], d);
+      };
+      const roots = tpl.content.childNodes;
+      for (let i = 0; i < roots.length && count <= 20000; i += 1) copyNode(roots[i], box);
+      safeHtml = box.innerHTML;
+    }
+    const safe = safeHtml || escText(pplain).replace(/\\n/g, "<br>");
+    if (safe) document.execCommand("insertHTML", false, safe);
+  }, true);
+
   // ⌘S / Ctrl+S：焦点在 iframe 里时，主窗口的全局快捷键收不到这个按键，
   // 不转发的话"编辑中按保存没反应"，只能等自动保存。转发出去让主侧走同一条保存链路。
   document.addEventListener("keydown", (e) => {

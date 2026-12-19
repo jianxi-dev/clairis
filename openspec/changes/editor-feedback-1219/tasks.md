@@ -61,7 +61,7 @@
 
 ## 7. 跨格式粘贴按目标文档格式规范化
 
-- [ ] 7.1 `[change=editor-feedback-1219/7.1]` 富文本粘贴按目标文档格式落地，不卡住不外露格式符号
+- [x] 7.1 `[change=editor-feedback-1219/7.1]` 富文本粘贴按目标文档格式落地，不卡住不外露格式符号
   - 用户可见结果：从 Word/网页复制带格式文字粘进 MD 编辑态，得到合法 Markdown 渲染结果（如粗体显示为粗体，不出现 `<b>`/`<p>` 原始标签字符）；粘进 HTML 可视化编辑得到安全 HTML（无 script/style/on*）；粘进表格单元格或属性字段为纯文本（无标签符号）；空剪贴板/超大剪贴板不卡住、不崩溃
   - 新增 `pasteNormalize` 纯函数（目标 markdown/html/plain，输入 html+plain，白名单转换 + 规模/节点上限 + 纯文本清洗）；接线 CM6 `ContentArea.tsx` paste、`HtmlVisualEditor.tsx` paste、`table.ts` 单元格 contenteditable paste、属性字段纯文本路径；editing 新增「跨格式粘贴按目标文档格式规范化」条款与场景
   - e2e/单测：打开页面向 MD 编辑态粘贴带 HTML 的剪贴板（`<b>粗</b><p>段</p>`）源码不含 `<b>`/`<p>` 且渲染出格式；HTML 可视化粘贴剥 script/on*；表格单元格与字段粘贴结果为纯文本无标签残留；空/1MB 富文本粘贴在 1s 内完成不卡住；取消/清空后文档无残留

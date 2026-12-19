@@ -25,6 +25,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../stores/index";
 import { isReadonlyPreviewKind } from "../../stores/index";
+import { normalizePastedText } from "../../lib/pasteNormalize";
 import { useEditorStore } from "../../stores/editorStore";
 import {
   baseEditorExtensions,
@@ -180,7 +181,6 @@ function handlePaste(
   ctx: PasteContext,
 ): boolean {
   if (!ctx.isMarkdownEdit()) return false;
-  if (!isTauriEnv()) return false;
   const data = event.clipboardData;
   if (!data) return false;
   const images: File[] = [];
@@ -188,46 +188,61 @@ function handlePaste(
     const file = data.files[i];
     if (file.type.startsWith("image/")) images.push(file);
   }
-  if (images.length === 0) return false;
-
-  event.preventDefault();
-  const file = images[0];
-  if (file.size > PASTED_IMAGE_MAX_BYTES) {
-    ctx.showNotice("图片超过 20MB，未插入。");
-    return true;
-  }
-  const docPath = ctx.getDocPath();
-  if (!docPath) {
-    ctx.showNotice("文档尚未保存，无法插入图片。");
-    return true;
-  }
-  const suggestedName = file.name.trim() || "pasted-image.png";
-  void file
-    .arrayBuffer()
-    .then((buffer) => bufferToBase64(buffer))
-    .then((base64) =>
-      invoke<{ path: string; name: string }>("import_media_bytes", {
-        docPath,
-        base64,
-        suggestedName,
-      }),
-    )
-    .then((imported) => {
-      if (!ctx.isViewAlive()) return;
-      const alt = baseNameOf(suggestedName);
-      const ref = `![${alt}](${markdownDestination(imported.name)})`;
-      const { from, to } = view.state.selection.main;
-      view.dispatch({
-        changes: { from, to, insert: ref },
-        selection: { anchor: from + ref.length },
+  if (images.length > 0) {
+    if (!isTauriEnv()) return false;
+    event.preventDefault();
+    const file = images[0];
+    if (file.size > PASTED_IMAGE_MAX_BYTES) {
+      ctx.showNotice("图片超过 20MB，未插入。");
+      return true;
+    }
+    const docPath = ctx.getDocPath();
+    if (!docPath) {
+      ctx.showNotice("文档尚未保存，无法插入图片。");
+      return true;
+    }
+    const suggestedName = file.name.trim() || "pasted-image.png";
+    void file
+      .arrayBuffer()
+      .then((buffer) => bufferToBase64(buffer))
+      .then((base64) =>
+        invoke<{ path: string; name: string }>("import_media_bytes", {
+          docPath,
+          base64,
+          suggestedName,
+        }),
+      )
+      .then((imported) => {
+        if (!ctx.isViewAlive()) return;
+        const alt = baseNameOf(suggestedName);
+        const ref = `![${alt}](${markdownDestination(imported.name)})`;
+        const { from, to } = view.state.selection.main;
+        view.dispatch({
+          changes: { from, to, insert: ref },
+          selection: { anchor: from + ref.length },
+        });
+        if (images.length > 1) {
+          ctx.showNotice(`已忽略其余 ${images.length - 1} 张图片。`);
+        }
+      })
+      .catch((err: unknown) => {
+        ctx.showNotice(`图片插入失败：${String(err)}`);
       });
-      if (images.length > 1) {
-        ctx.showNotice(`已忽略其余 ${images.length - 1} 张图片。`);
-      }
-    })
-    .catch((err: unknown) => {
-      ctx.showNotice(`图片插入失败：${String(err)}`);
-    });
+    return true;
+  }
+  // 文本 / 富文本粘贴（#2882）：按目标文档 markdown 规范化，不外露原始 HTML 标签、
+  // 不把源格式符号原样带入（脚本/样式丢弃，常见语义转成合法 Markdown）。
+  const html = data.getData("text/html");
+  const plain = data.getData("text/plain");
+  if (!html && !plain) return false;
+  event.preventDefault();
+  const insert = normalizePastedText({ html, plain }, "markdown");
+  if (!insert) return true;
+  const { from, to } = view.state.selection.main;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length },
+  });
   return true;
 }
 
