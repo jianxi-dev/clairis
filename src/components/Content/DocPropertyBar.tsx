@@ -4549,18 +4549,33 @@ export default function DocPropertyBar({
 
   const dropTopFor = (index: number): number => {
     const root = panelRef.current;
-    const rows = dropRows();
-    if (!root || rows.length === 0) return 0;
+    if (!root) return 0;
     const panelRect = root.getBoundingClientRect();
-    const el =
-      index >= fields.length
-        ? rows[rows.length - 1]
-        : rows.find((e) => e.getAttribute("data-row-id") === String(index));
-    if (!el) return 0;
-    const r = el.getBoundingClientRect();
-    return index >= fields.length
-      ? r.bottom - panelRect.top
-      : r.top - panelRect.top;
+    // #2890：拖拽标识线位置必须按「字段在 fields 中的真实行」计算。tags 行
+    // 不参与行拖拽排序（dropRows 过滤），但它是可插入字段的位置锚点；仅 dates
+    // 或只有 tags 时 rows 为空，旧实现直接 return 0 把线画到面板顶部。这里
+    // 按 index 找到实际行（tags 单独映射），无行时落到控件区下方（首行位置）。
+    const rowForField = (fieldIndex: number): HTMLElement | null => {
+      if (fieldIndex < 0 || fieldIndex >= fields.length) return null;
+      const field = fields[fieldIndex];
+      if (field === tagsField) {
+        return root.querySelector<HTMLElement>('[data-row-id="tags"]');
+      }
+      return root.querySelector<HTMLElement>(`[data-row-id="${fieldIndex}"]`);
+    };
+    const lastIndex = index >= fields.length ? fields.length - 1 : index;
+    const el = rowForField(lastIndex);
+    if (el) {
+      const r = el.getBoundingClientRect();
+      return (index >= fields.length ? r.bottom : r.top) - panelRect.top;
+    }
+    const picker = root.querySelector<HTMLElement>(
+      '[data-testid="dpb-field-palette"]',
+    );
+    if (picker) {
+      return picker.getBoundingClientRect().bottom - panelRect.top;
+    }
+    return 0;
   };
 
   const dropIndicatorFor = (index: number): DropIndicator => {
