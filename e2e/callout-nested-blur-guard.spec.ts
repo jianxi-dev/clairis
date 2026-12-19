@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 import { makePngDataUrl } from "./helpers/png";
 
 const PNG = makePngDataUrl(64, 64, [90, 140, 200]);
@@ -26,9 +27,7 @@ async function openCalloutImageDoc(page: Page, path: string) {
     },
     { p: path, doc: `> [!NOTE] t\n> ![示例](${PNG})\n` },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();
@@ -66,9 +65,7 @@ async function openDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();

@@ -1,4 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  switchPaneToEdit,
+  togglePaneModeViaMenu,
+  switchPaneToMode,
+} from "./helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
@@ -20,9 +25,7 @@ async function openDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();
@@ -188,9 +191,7 @@ test("evidence: 高亮块四态", async ({ page }) => {
   await card.screenshot({ path: `${dir}/callout-title-edit.png` });
   await page.keyboard.press("Escape");
 
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "preview")
-    await modeBtn.click();
+  await switchPaneToMode(page, "preview");
   const previewCallout = page.locator(".preview-content .callout").first();
   await expect(previewCallout).toBeVisible();
   await previewCallout.screenshot({ path: `${dir}/callout-preview-mode.png` });

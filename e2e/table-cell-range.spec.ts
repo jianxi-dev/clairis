@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 票 #2367（change editor-surface-batch22/8.1）：表格多行多列选区。
@@ -29,19 +30,14 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function openTableDoc(page: Page, content: string): Promise<Locator> {
-  await page.evaluate(
-    (c) => {
-      (window as unknown as Record<string, any>).__biaoyue_openFile__(
-        "/tmp/table-cell-range.md",
-        c,
-        "table-cell-range.md",
-      );
-    },
-    content,
-  );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await page.evaluate((c) => {
+    (window as unknown as Record<string, any>).__biaoyue_openFile__(
+      "/tmp/table-cell-range.md",
+      c,
+      "table-cell-range.md",
+    );
+  }, content);
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await page.waitForTimeout(300);
@@ -345,7 +341,9 @@ test("行条单击选中整行；Shift 点另一行选连续多行", async ({ pa
   // 单击行条 0 → 整行 0（3 格）。
   await rowBars.nth(0).click();
   await expect(
-    page.locator("tr[data-row='0'] .cm-table-cell-selected, td[data-row='0'].cm-table-cell-selected"),
+    page.locator(
+      "tr[data-row='0'] .cm-table-cell-selected, td[data-row='0'].cm-table-cell-selected",
+    ),
   ).toHaveCount(3);
 
   // Shift 点行条 2 → 行 0..2 全部（9 格）。
@@ -355,9 +353,9 @@ test("行条单击选中整行；Shift 点另一行选连续多行", async ({ pa
   await page.waitForTimeout(200);
   expect(await selectedCells(page)).toHaveLength(9);
   // 整行选区带 row-selected 类（区别于单元格矩形）。
-  await expect(
-    page.locator("td[data-row='1'][data-col='0']"),
-  ).toHaveClass(/cm-table-row-selected/);
+  await expect(page.locator("td[data-row='1'][data-col='0']")).toHaveClass(
+    /cm-table-row-selected/,
+  );
 });
 
 test("行条按住拖扩选：从行 0 拖到行 2 选中三整行", async ({ page }) => {
@@ -381,9 +379,9 @@ test("行条按住拖扩选：从行 0 拖到行 2 选中三整行", async ({ pa
   await page.waitForTimeout(200);
 
   expect(await selectedCells(page)).toHaveLength(9);
-  await expect(
-    page.locator("td[data-row='2'][data-col='2']"),
-  ).toHaveClass(/cm-table-row-selected/);
+  await expect(page.locator("td[data-row='2'][data-col='2']")).toHaveClass(
+    /cm-table-row-selected/,
+  );
 });
 
 test("列条单击选中整列；Shift 点另一列选连续多列", async ({ page }) => {
@@ -399,7 +397,9 @@ test("列条单击选中整列；Shift 点另一列选连续多列", async ({ pa
   await colBars.nth(0).click();
   // 整列 0 = 表头 + 3 行 = 4 格。
   await expect(
-    page.locator("th[data-col='0'].cm-table-cell-selected, td[data-col='0'].cm-table-cell-selected"),
+    page.locator(
+      "th[data-col='0'].cm-table-cell-selected, td[data-col='0'].cm-table-cell-selected",
+    ),
   ).toHaveCount(4);
 
   await page.keyboard.down("Shift");
@@ -408,9 +408,9 @@ test("列条单击选中整列；Shift 点另一列选连续多列", async ({ pa
   await page.waitForTimeout(200);
   // 列 0..1 = 2 列 × 4 行 = 8 格。
   expect(await selectedCells(page)).toHaveLength(8);
-  await expect(
-    page.locator("th[data-col='1']"),
-  ).toHaveClass(/cm-table-col-selected/);
+  await expect(page.locator("th[data-col='1']")).toHaveClass(
+    /cm-table-col-selected/,
+  );
 });
 
 test("列条按住拖扩选：从列 0 拖到列 2 选中三整列", async ({ page }) => {
@@ -435,9 +435,9 @@ test("列条按住拖扩选：从列 0 拖到列 2 选中三整列", async ({ pa
 
   // 三整列 = 3 列 × 4 行 = 12 格。
   expect(await selectedCells(page)).toHaveLength(12);
-  await expect(
-    page.locator("th[data-col='2']"),
-  ).toHaveClass(/cm-table-col-selected/);
+  await expect(page.locator("th[data-col='2']")).toHaveClass(
+    /cm-table-col-selected/,
+  );
 });
 
 test("多行选区删除：选中的三整行消失，其余字节不变", async ({ page }) => {
@@ -503,10 +503,7 @@ test("多列选区删除：选中的两整列消失，其余字节不变", async
   await expect(table.locator("thead th")).toHaveCount(1);
 });
 
-test("复制整行选区为 TSV，粘贴单值填满整列选区", async ({
-  page,
-  context,
-}) => {
+test("复制整行选区为 TSV，粘贴单值填满整列选区", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openTableDoc(page, DOC);
   const wrap = page.locator(".cm-table-wrap").first();
@@ -543,9 +540,7 @@ test("复制整行选区为 TSV，粘贴单值填满整列选区", async ({
   expect(after).toContain("后段。");
 });
 
-test("Delete 删除整行选区（结构删除，与 #2537 口径一致）", async ({
-  page,
-}) => {
+test("Delete 删除整行选区（结构删除，与 #2537 口径一致）", async ({ page }) => {
   await openTableDoc(page, DOC);
   const wrap = page.locator(".cm-table-wrap").first();
   const table = page.locator("table.cm-table").first();

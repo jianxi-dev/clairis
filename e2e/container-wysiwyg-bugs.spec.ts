@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 用户实测 4 bug 中 3 项的真实浏览器回归（bug1 / bug3 / bug4）。
@@ -29,9 +30,7 @@ async function openDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();

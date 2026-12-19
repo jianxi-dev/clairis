@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
@@ -9,7 +10,7 @@ async function bootAndEdit(page: Page): Promise<void> {
     window.__biaoyue_openFile__("/tmp/undo.md", "# 标题\n\n原始内容\n", "undo");
   });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
-  await page.locator('[data-testid="pane-mode"]').click();
+  await togglePaneModeViaMenu(page);
   await page.locator(".cm-content").click();
   await page.keyboard.type("追加");
 }

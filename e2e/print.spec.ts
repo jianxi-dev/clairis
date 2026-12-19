@@ -2,6 +2,7 @@ import { test, expect, type Page, type Locator } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { revealStatusBar } from "./helpers/ui-probe";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 打印入口与打印版式（#707 / D12）真实浏览器用例。
@@ -175,7 +176,7 @@ test("打印态隐藏顶栏/页签/状态栏并对代码块与表格应用 break
 
 test("编辑态打印保留 .cm-content 可见且铺满纸宽", async ({ page }) => {
   await boot(page);
-  await page.locator('[data-testid="pane-mode"]').first().click();
+  await togglePaneModeViaMenu(page);
   await expect(page.locator(".cm-content").first()).toBeVisible();
 
   await page.emulateMedia({ media: "print" });
@@ -382,7 +383,7 @@ test("[#807] 打印媒体下应用根隐藏、打印视图可见且回到正常�
 
 test("[#807] 编辑态触发打印仍输出预览排版，模式保持 edit", async ({ page }) => {
   await bootPrintSpy(page, MERMAID_DOC);
-  await page.locator('[data-testid="pane-mode"]').first().click();
+  await togglePaneModeViaMenu(page);
   await expect(page.locator(".cm-content").first()).toBeVisible();
 
   await openTabMenuAndPrint(page);
@@ -395,7 +396,7 @@ test("[#807] 编辑态触发打印仍输出预览排版，模式保持 edit", as
   expect(snap.text).toContain("打印视图应当出现下面的流程图");
   expect(
     await page
-      .locator('[data-testid="pane-mode"]')
+      .locator('[data-testid="pane-menu-button"]')
       .first()
       .getAttribute("data-mode"),
   ).toBe("edit");

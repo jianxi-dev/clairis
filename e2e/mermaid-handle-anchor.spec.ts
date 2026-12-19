@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 // 复现文档的 fixture（原文件是用户 iCloud 读书笔记，这里只取三处目标块所在的
@@ -68,9 +69,7 @@ async function openDoc(page: Page, content: string) {
       "mermaid-handle-anchor.md",
     );
   }, content);
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   return editor;

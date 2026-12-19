@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expectNoModeToggleInMenu } from "../helpers/pane-mode";
 
 /**
  * XLSX 虚拟网格保真（format-fidelity-a §3.2 / #2795）。
@@ -13,21 +14,18 @@ import { test, expect } from "@playwright/test";
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 async function openFile(page: import("@playwright/test").Page, path: string) {
-  await page.evaluate(
-    (p) => {
-      const w = window as unknown as Record<string, unknown>;
-      (
-        w as {
-          __biaoyue_openFile__?: (
-            path: string,
-            content: string,
-            title: string,
-          ) => void;
-        }
-      ).__biaoyue_openFile__?.(p, "", p.split("/").pop() ?? p);
-    },
-    path,
-  );
+  await page.evaluate((p) => {
+    const w = window as unknown as Record<string, unknown>;
+    (
+      w as {
+        __biaoyue_openFile__?: (
+          path: string,
+          content: string,
+          title: string,
+        ) => void;
+      }
+    ).__biaoyue_openFile__?.(p, "", p.split("/").pop() ?? p);
+  }, path);
 }
 
 async function boot(page: import("@playwright/test").Page) {
@@ -82,29 +80,29 @@ test("xlsx 渲染：列宽按原文件像素、数字格式显示、日期换算
 
   // ── 数字格式显示值（文本断言）──
   // 千分位 #,##0.00：1234.567 → 1,234.57
-  await expect(page.locator('[data-testid="xlsx-cell"][title="B20"]')).toHaveText(
-    "1,234.57",
-  );
+  await expect(
+    page.locator('[data-testid="xlsx-cell"][title="B20"]'),
+  ).toHaveText("1,234.57");
   // 百分比 0.00%：0.8567 → 85.67%
-  await expect(page.locator('[data-testid="xlsx-cell"][title="B21"]')).toHaveText(
-    "85.67%",
-  );
+  await expect(
+    page.locator('[data-testid="xlsx-cell"][title="B21"]'),
+  ).toHaveText("85.67%");
   // 货币 "¥"#,##0.00：1234.567 → ¥1,234.57
-  await expect(page.locator('[data-testid="xlsx-cell"][title="B22"]')).toHaveText(
-    "¥1,234.57",
-  );
+  await expect(
+    page.locator('[data-testid="xlsx-cell"][title="B22"]'),
+  ).toHaveText("¥1,234.57");
   // 日期 yyyy-mm-dd：序列号 46336 → 2026-11-10
-  await expect(page.locator('[data-testid="xlsx-cell"][title="B23"]')).toHaveText(
-    "2026-11-10",
-  );
+  await expect(
+    page.locator('[data-testid="xlsx-cell"][title="B23"]'),
+  ).toHaveText("2026-11-10");
   // 日期时间 yyyy-mm-dd hh:mm:ss
-  await expect(page.locator('[data-testid="xlsx-cell"][title="B24"]')).toHaveText(
-    "2026-11-10 14:30:00",
-  );
+  await expect(
+    page.locator('[data-testid="xlsx-cell"][title="B24"]'),
+  ).toHaveText("2026-11-10 14:30:00");
   // 公式缓存值（不重算）
-  await expect(page.locator('[data-testid="xlsx-cell"][title="B27"]')).toHaveText(
-    "2468.567",
-  );
+  await expect(
+    page.locator('[data-testid="xlsx-cell"][title="B27"]'),
+  ).toHaveText("2468.567");
 
   // ── 列宽保真（几何：A=30 字符、B=12.5 字符，宽度差与字符差成比例）──
   const widths = await page.evaluate(() => {
@@ -114,7 +112,10 @@ test("xlsx 渲染：列宽按原文件像素、数字格式显示、日期换算
     const b = document.querySelector(
       '[data-testid="xlsx-cell"][title="B1"]',
     ) as HTMLElement;
-    return { a: a.getBoundingClientRect().width, b: b.getBoundingClientRect().width };
+    return {
+      a: a.getBoundingClientRect().width,
+      b: b.getBoundingClientRect().width,
+    };
   });
   // A 列 30 字符 vs B 列 12.5 字符：差 17.5 字符 ≈ 122.5px（CHAR_WIDTH_PX=7）。
   // 像素偏差 ≤ 1px（同一 padding，差值即列宽差）。
@@ -237,7 +238,7 @@ test("xlsx 渲染：列宽按原文件像素、数字格式显示、日期换算
   expect(readonly.contenteditable).toBe(0);
   expect(readonly.textarea).toBe(0);
   expect(readonly.cm).toBe(0);
-  await expect(page.getByTestId("pane-mode")).toHaveCount(0);
+  await expectNoModeToggleInMenu(page);
 });
 
 test("xlsx 大表虚拟滚动：视口有界（渲染行数 ≤ 可视 + 缓冲）", async ({

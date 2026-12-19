@@ -54,7 +54,9 @@ test("轮盘扇区悬停出现胶囊提示，圆心保留操作说明", async ({
   await boot(page);
   await page.evaluate(() => {
     window.__biaoyue_store__.getState().setEditorMode("edit");
-    window.__biaoyue_editor_store__.getState().setConfig({ selectionToolbar: "roulette" });
+    window.__biaoyue_editor_store__
+      .getState()
+      .setConfig({ selectionToolbar: "roulette" });
   });
   const line = page.locator(".cm-line").nth(1);
   await line.click({ clickCount: 3 });
@@ -85,7 +87,7 @@ test("右键菜单打开期间不出现悬停提示，关闭后恢复", async ({
   await tab.click({ button: "right" });
   await expect(page.locator(".fixed.z-50").first()).toBeVisible();
 
-  const btn = page.getByTestId("pane-mode").first();
+  const btn = page.getByTestId("pane-toggle-right").first();
   await btn.hover();
   await page.waitForTimeout(700);
   await expect(page.locator(".app-tip")).toHaveCount(0);

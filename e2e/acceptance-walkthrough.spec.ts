@@ -190,7 +190,12 @@ test("终验六态走查：打开→浏览→编辑→切换场景→取消操�
   await record(page, "06-close-split");
 
   await page
-    .locator('[data-pane-id][data-focused="true"] [data-testid="pane-close"]')
+    .locator(
+      '[data-pane-id][data-focused="true"] [data-testid="pane-menu-button"]',
+    )
+    .click();
+  await page
+    .locator('[data-testid="pane-menu"] [data-menu-item="closePane"]')
     .click();
   await expect(page.locator("[data-pane-id]")).toHaveCount(1);
   await expect.poll(() => scene(page)).toBe("workspace");

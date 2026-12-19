@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * #858 / design D15（C4 a 段）：非 Markdown 的纯文本 / 脚本文件编辑态显示行号，
@@ -536,7 +537,7 @@ test("A-13.5：真实默认模式直开 .txt 即 preview 且行号逐行；.js �
 
   await openViaBridge(page, "/tmp/1051-default.js", JS_DOC);
   expect(await editorModeOf(page)).toBe("edit");
-  await page.locator('[data-testid="pane-mode"]').first().click();
+  await togglePaneModeViaMenu(page);
   await expect.poll(() => editorModeOf(page)).toBe("preview");
   await page
     .locator(".preview-content .code-block")

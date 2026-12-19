@@ -117,13 +117,26 @@ test("⌘⌥→ 与 ⌘⌥↓ 各一次后出现三格，新格获得焦点", as
   await boot(page);
   await openFile(page, "/tmp/pt/a.md");
 
-  // 单格时根就是 leaf：格头不出现关闭按钮
+  // 单格时根就是 leaf：格头不出现关闭按钮，⋯ 菜单无「关闭此格」项
   await expect(page.locator('[data-testid="pane-close"]')).toHaveCount(0);
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  await expect(
+    page.locator('[data-testid="pane-menu"] [data-menu-item="closePane"]'),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   await page.keyboard.press(SPLIT_RIGHT);
   await expect.poll(() => paneCount(page)).toBe(2);
-  // 分裂后根变成分支，两个 leaf 各自可关闭
-  await expect(page.locator('[data-testid="pane-close"]')).toHaveCount(2);
+  // 分裂后根变成分支，两个 leaf 的 ⋯ 菜单各自含「关闭此格」项
+  for (const btn of await page
+    .locator('[data-testid="pane-menu-button"]')
+    .all()) {
+    await btn.click();
+    await expect(
+      page.locator('[data-testid="pane-menu"] [data-menu-item="closePane"]'),
+    ).toHaveCount(1);
+    await page.keyboard.press("Escape");
+  }
   const firstFocus = await focusedId(page);
   expect(firstFocus).not.toBe("main");
 

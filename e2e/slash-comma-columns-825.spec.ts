@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const SHOTS = ".artifacts/825";
@@ -37,9 +38,7 @@ async function openMarkdownForEditing(page: Page, path: string) {
       p.split("/").pop(),
     );
   }, path);
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.waitFor({ state: "visible", timeout: 10000 });
   await content.click();
@@ -247,9 +246,7 @@ test("围栏代码块内输入全角逗号不转换、菜单为 0（#915）", as
       "slash-comma-fence-915.md",
     );
   });
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.waitFor({ state: "visible", timeout: 10000 });
   await page.locator(".cm-line").nth(1).click();
@@ -273,9 +270,7 @@ test("原生控件的外来组合不阻塞正文逗号归一（#915）", async (
       "slash-comma-foreign-compose-915.md",
     );
   });
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.waitFor({ state: "visible", timeout: 10000 });
 

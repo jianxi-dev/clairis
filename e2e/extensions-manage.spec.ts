@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 设置·扩展管理（layout-portal 14.1 / #184）真实浏览器用例。
@@ -84,9 +85,7 @@ async function openMarkdownForEditing(page: Page, target: string) {
       p.split("/").pop(),
     );
   }, target);
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const content = page.locator(".cm-content");
   await content.waitFor({ state: "visible", timeout: 10000 });
   await content.click();

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { expectNoModeToggleInMenu } from "../helpers/pane-mode";
 
 /**
  * DOCX 视觉层保真（format-fidelity-a 票 2.3 / #2794）。
@@ -276,5 +277,5 @@ test("只读：无 contenteditable / 无编辑入口 / 无 CM6 内容", async ({
   expect(dom.contenteditable).toBe(0);
   expect(dom.textareas).toBe(0);
   expect(dom.cmInViewer).toBe(0);
-  await expect(page.getByTestId("pane-mode")).toHaveCount(0);
+  await expectNoModeToggleInMenu(page);
 });

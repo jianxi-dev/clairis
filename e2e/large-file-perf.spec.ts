@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { switchPaneToEdit } from "./helpers/pane-mode";
 
 /**
  * #1556 大文件录入卡顿：性能探针 + 回归门禁。
@@ -61,9 +62,12 @@ function doc14KB(): string {
     "| 内容甲 | 内容乙 | 内容丙 |",
     "| 内容丁 | 内容戊 | 内容己 |",
   ].join("\n");
-  const fence = ["```ts", "const value = 1;", "console.log(value);", "```"].join(
-    "\n",
-  );
+  const fence = [
+    "```ts",
+    "const value = 1;",
+    "console.log(value);",
+    "```",
+  ].join("\n");
   const list = [
     "1. 第一项",
     "2. 第二项",
@@ -94,9 +98,10 @@ function doc60KB(): string {
   const para =
     "这是一段用于压测的正文，含 **加粗**、*斜体*、`行内代码` 与 [链接](https://example.com)，长度足够跨过段落边界。";
   const image = "![示意图](assets/missing.png){width=600}";
-  const callout = ["> [!TIP] 提示", "> 标注正文，含 `行内代码` 与 **粗体**。"].join(
-    "\n",
-  );
+  const callout = [
+    "> [!TIP] 提示",
+    "> 标注正文，含 `行内代码` 与 **粗体**。",
+  ].join("\n");
   const block = [para, "", image, "", callout, ""].join("\n");
   return `# 压测标题\n\n${block}\n`.repeat(320);
 }
@@ -148,10 +153,10 @@ async function openDoc(page: Page, body: string, name: string): Promise<void> {
   );
   // 页签自身的 editorMode 优先于全局（ContentArea 取 activeTab.editorMode），
   // 必须走真实模式按钮，否则 cmVisible=false、文档不灌进 CM6。
-  const btn = page.locator('[data-testid="pane-mode"]').first();
-  await expect(btn).toBeVisible({ timeout: 15000 });
-  if ((await btn.getAttribute("data-mode")) !== "edit") await btn.click();
-  await expect(btn).toHaveAttribute("data-mode", "edit");
+  await switchPaneToEdit(page);
+  await expect(
+    page.locator('[data-testid="pane-menu-button"]').first(),
+  ).toHaveAttribute("data-mode", "edit");
   await page.locator(".cm-content").waitFor({ timeout: 15000 });
   // 等文档全文灌进编辑器（大文档首屏同步有解析成本）。
   await expect
@@ -189,7 +194,8 @@ async function readProbe(page: Page): Promise<KeyTiming> {
   return page.evaluate(
     () =>
       new Promise<KeyTiming>((resolve, reject) => {
-        const probe = (window as unknown as Record<string, unknown>).__probe1556 as
+        const probe = (window as unknown as Record<string, unknown>)
+          .__probe1556 as
           | {
               t0: number;
               count: number;
@@ -203,7 +209,8 @@ async function readProbe(page: Page): Promise<KeyTiming> {
         }
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            const perf = (window as unknown as BridgeWindow).__biaoyue_decor_perf__;
+            const perf = (window as unknown as BridgeWindow)
+              .__biaoyue_decor_perf__;
             resolve({
               frameMs: performance.now() - probe.t0,
               builds: perf.getDecorationBuildCount() - probe.count,
@@ -238,20 +245,20 @@ async function measureTyping(
   const startedAt = await page.evaluate(() => performance.now());
 
   for (let i = 0; i < keys; i += 1) {
-    const longBefore = await page.evaluate(
-      () =>
-        (
-          (window as unknown as Record<string, unknown>).__longTasks1556 as number[]
-        ).reduce((sum, d) => sum + d, 0),
+    const longBefore = await page.evaluate(() =>
+      (
+        (window as unknown as Record<string, unknown>)
+          .__longTasks1556 as number[]
+      ).reduce((sum, d) => sum + d, 0),
     );
     await armFrameProbe(page);
     await page.keyboard.type("字");
     const timing = await readProbe(page);
-    const longAfter = await page.evaluate(
-      () =>
-        (
-          (window as unknown as Record<string, unknown>).__longTasks1556 as number[]
-        ).reduce((sum, d) => sum + d, 0),
+    const longAfter = await page.evaluate(() =>
+      (
+        (window as unknown as Record<string, unknown>)
+          .__longTasks1556 as number[]
+      ).reduce((sum, d) => sum + d, 0),
     );
     timing.longTaskMs = longAfter - longBefore;
     timings.push(timing);
@@ -294,7 +301,9 @@ test("14KB 与 60KB 文档逐键录入性能对照", async ({ page }) => {
   installConsole(page);
   const small = doc14KB();
   const large = doc60KB();
-  console.log(`[#1556] 14KB 文档字符数=${small.length} 60KB 文档字符数=${large.length}`);
+  console.log(
+    `[#1556] 14KB 文档字符数=${small.length} 60KB 文档字符数=${large.length}`,
+  );
   expect(small.length).toBeGreaterThan(12_000);
   expect(small.length).toBeLessThan(20_000);
   expect(large.length).toBeGreaterThan(50_000);
@@ -337,7 +346,9 @@ test("14KB 与 60KB 文档逐键录入性能对照", async ({ page }) => {
       lines: cm.querySelectorAll(".cm-line").length,
     };
   });
-  console.log(`[#1556] 装饰 DOM：classes=${decor.classes} lines=${decor.lines}`);
+  console.log(
+    `[#1556] 装饰 DOM：classes=${decor.classes} lines=${decor.lines}`,
+  );
   expect(decor.classes).toBeGreaterThan(5);
   expect(decor.lines).toBeGreaterThan(5);
 

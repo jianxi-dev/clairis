@@ -64,7 +64,7 @@ test("大纲按钮 right 计算值恒为 4px（预览态与编辑态）", async 
       .setEditorMode("edit");
   });
   await expect(
-    page.locator('[data-testid="pane-mode"]').first(),
+    page.locator('[data-testid="pane-menu-button"]').first(),
   ).toHaveAttribute("data-mode", "edit");
   await expect(page.locator(".biaoyue-outline")).toBeVisible();
   expect(await readRight()).toBe("4px");

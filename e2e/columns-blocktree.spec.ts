@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToMode } from "./helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
@@ -48,8 +49,7 @@ async function openDoc(
 }
 
 async function switchMode(page: Page, mode: "edit" | "preview"): Promise<void> {
-  const btn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await btn.getAttribute("data-mode")) !== mode) await btn.click();
+  await switchPaneToMode(page, mode);
 }
 
 test("编辑态：栏内代码块 / 表格渲染为块级元素，内容不重复", async ({

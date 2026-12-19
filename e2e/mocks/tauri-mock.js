@@ -547,6 +547,8 @@ var DEFAULT_MENU_ITEMS = [
   { id: "pane-source", group: "pane-header", order: 5, label: "源码模式", icon: "code", action: "source", enabled: true },
   { id: "pane-locate", group: "pane-header", order: 6, label: "定位", icon: "locate", action: "locate", enabled: true },
   { id: "pane-presentation", group: "pane-header", order: 7, label: "演示", icon: "play", action: "presentation", enabled: true },
+  { id: "pane-mode-toggle", group: "pane-header", order: 8, label: "预览/编辑切换", icon: "eye", action: "toggleMode", enabled: true },
+  { id: "pane-close", group: "pane-header", order: 9, label: "关闭此格", icon: "close", action: "closePane", enabled: true },
   { id: "export-docx", group: "export-submenu", order: 1, label: "Word", icon: "exportWord", action: "exportDocx", enabled: true },
   { id: "export-mdpkg", group: "export-submenu", order: 2, label: ".mdpkg", icon: "exportMdpkg", action: "exportMdpkg", enabled: true },
   { id: "export-png", group: "export-submenu", order: 3, label: "图片", icon: "image", action: "exportPng", enabled: true },

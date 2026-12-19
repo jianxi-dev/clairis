@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 /**
  * 格头页签条 + 右侧三件（layout-portal 4.1）。
@@ -186,7 +187,9 @@ test("拖动页签换位：顺序严格等于落点；Esc 取消不留占位", a
   expect(await tabOrder(page, "main")).toEqual(order);
 });
 
-test("⋯ 菜单恰好 6 项、每项带图标、无文件级动作", async ({ page }) => {
+test("⋯ 菜单含 6 基础项 + 演示 + 模式切换（单格无关闭项），每项带图标、无文件级动作", async ({
+  page,
+}) => {
   await boot(page);
   await openFile(page, "/tmp/ph/m.md");
 
@@ -194,7 +197,7 @@ test("⋯ 菜单恰好 6 项、每项带图标、无文件级动作", async ({ p
   const menu = page.locator('[data-testid="pane-menu"]');
   await expect(menu).toBeVisible();
   const items = menu.locator("[data-menu-item]");
-  await expect(items).toHaveCount(6);
+  await expect(items).toHaveCount(8);
 
   const labels = (await items.allInnerTexts()).map((t) => t.trim());
   expect(labels).toEqual([
@@ -204,6 +207,8 @@ test("⋯ 菜单恰好 6 项、每项带图标、无文件级动作", async ({ p
     "下分",
     "源码模式",
     "定位",
+    "演示",
+    "预览/编辑切换",
   ]);
 
   const n = await items.count();
@@ -214,17 +219,20 @@ test("⋯ 菜单恰好 6 项、每项带图标、无文件级动作", async ({ p
   await shot(page, "pane-menu-open");
 });
 
-test("模式图标在预览↔编辑间切换，编辑态 EditorView 实例不重建", async ({
+test("格头 ⋯ 菜单的模式切换在预览↔编辑间切换，编辑态 EditorView 实例不重建", async ({
   page,
 }) => {
   await boot(page);
   await openFile(page, "/tmp/ph/a.md");
 
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  await expect(modeBtn).toHaveAttribute("data-mode", "preview");
+  const menuBtn = page.locator('[data-testid="pane-menu-button"]').first();
+  await expect(menuBtn).toHaveAttribute("data-mode", "preview");
+  // 格头不再单列模式按钮与关闭按钮（#2880）
+  await expect(page.locator('[data-testid="pane-mode"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="pane-close"]')).toHaveCount(0);
 
-  await modeBtn.click();
-  await expect(modeBtn).toHaveAttribute("data-mode", "edit");
+  await togglePaneModeViaMenu(page);
+  await expect(menuBtn).toHaveAttribute("data-mode", "edit");
 
   // 记录当前 EditorView 的 DOM 节点身份
   await page.evaluate(() => {
@@ -237,10 +245,10 @@ test("模式图标在预览↔编辑间切换，编辑态 EditorView 实例不�
   await expect(page.locator(".cm-content")).toContainText("HELLO");
   await shot(page, "mode-toggled-edit");
 
-  await modeBtn.click();
-  await expect(modeBtn).toHaveAttribute("data-mode", "preview");
-  await modeBtn.click();
-  await expect(modeBtn).toHaveAttribute("data-mode", "edit");
+  await togglePaneModeViaMenu(page);
+  await expect(menuBtn).toHaveAttribute("data-mode", "preview");
+  await togglePaneModeViaMenu(page);
+  await expect(menuBtn).toHaveAttribute("data-mode", "edit");
 
   const sameInstance = await page.evaluate(
     () =>

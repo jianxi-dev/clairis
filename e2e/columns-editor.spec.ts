@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { switchPaneToEdit, togglePaneModeViaMenu } from "./helpers/pane-mode";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
@@ -20,9 +21,7 @@ async function openColumnsDoc(page: Page, path: string, content: string) {
     },
     { p: path, c: content },
   );
-  const modeBtn = page.locator('[data-testid="pane-mode"]').first();
-  if ((await modeBtn.getAttribute("data-mode")) !== "edit")
-    await modeBtn.click();
+  await switchPaneToEdit(page);
   const editor = page.locator(".cm-content");
   await editor.waitFor({ state: "visible", timeout: 10000 });
   await editor.click();
@@ -40,7 +39,10 @@ async function getSource(page: Page): Promise<string> {
 }
 
 /** 焦点是否落在分栏嵌套编辑器的 contenteditable 内。 */
-async function focusInNestedEditor(page: Page, selector: string): Promise<boolean> {
+async function focusInNestedEditor(
+  page: Page,
+  selector: string,
+): Promise<boolean> {
   return page.evaluate((sel) => {
     const el = document.activeElement;
     if (!(el instanceof HTMLElement)) return false;
@@ -268,9 +270,7 @@ test("A-4.2 分栏内容区选单后插入内容落进分栏文本，其余字�
   await expect
     .poll(async () => (await getSource(page)).includes("SNIPPET-X"))
     .toBe(true);
-  expect(await getSource(page)).toBe(
-    "::: {.col-2}\n\nSNIPPET-X\n\n右\n\n:::",
-  );
+  expect(await getSource(page)).toBe("::: {.col-2}\n\nSNIPPET-X\n\n右\n\n:::");
 });
 
 test("A-5.3 分栏内容区菜单含块级命令「表格」（容器全量命令集）", async ({
