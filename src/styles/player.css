@@ -180,6 +180,18 @@
   pointer-events: auto;
 }
 
+/* #2888：编辑态覆盖层随 .cm-scroller 原生滚动（#2812 原生滚动宿主）。
+ * 暂停时画面中央的播放标识（.art-state 在 .art-mask 内）若与视频合成层
+ * 分开重绘，WKWebView 滚动 tile 刷新会把它闪一下。把 mask 提升为独立合成
+ * 层并禁止背面绘制，滚动期间只做层位移、不重绘图标；不改 ArtPlayer 的
+ * art-mask-show / art-state 过渡与点击语义（真机滚动仍需确认）。 */
+[data-media-edit="true"] .art-video-player .art-mask {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+}
+
 /* 画面中央的播放标识（.art-state）在编辑态恢复 ArtPlayer 的 mask-show 指针：
  * 仅暂停（mask 显示）时可命中，单击它播放/暂停；画面其余区域仍穿透到占位，
  * 点击选中块（与图片同一选中模型）。别动 .art-controls/.art-control 的
