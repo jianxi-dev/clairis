@@ -43,6 +43,8 @@ import { menuStack } from "./menu-stack";
 import type { LineRange } from "./block-convert";
 import { classifyMedia, scanImageReference } from "../decorations/image";
 import { parseMermaidBlocks } from "../decorations/mermaid";
+import { findCalloutBlocks } from "../decorations/callout";
+import { findTables } from "../decorations/table";
 
 // --- 纯函数 ------------------------------------------------------------------
 
@@ -340,6 +342,8 @@ interface BlockRange {
   from: number;
   to: number;
   type: BlockType | "";
+  /** 指针命中下界（≠ from 时用）：带列宽注释的表格 widget 从注释行起，命中区随之扩展。 */
+  hitFrom?: number;
   /** mermaid 围栏块：手柄锚定到块装饰的屏幕矩形，菜单贴手柄而非整块。 */
   mermaid?: boolean;
   /** 容器首行的文档行起点；命中解析用它区分「与容器同贴卡片顶部的那一行」。 */
@@ -423,7 +427,7 @@ export function resolveHandleTarget(
   for (const target of targets) {
     // 文末「+」常显、不需 hover 召唤；零宽锚点会抢「行尾」命中。
     if (target.kind === "trailing") continue;
-    const from = target.lineFrom ?? target.block.from;
+    const from = target.lineFrom ?? target.block.hitFrom ?? target.block.from;
     const to = target.lineTo ?? target.block.to;
     if (pos < from || pos > to) continue;
     const size = target.block.to - target.block.from;
@@ -460,7 +464,11 @@ function quoteContainerCovering(
   let quoteSize = Number.POSITIVE_INFINITY;
   for (const target of targets) {
     if (target.kind !== "block" || target.block.type !== "blockquote") continue;
-    if (pos < target.block.from || pos > target.block.to) continue;
+    if (
+      pos < (target.block.hitFrom ?? target.block.from) ||
+      pos > target.block.to
+    )
+      continue;
     if (target.block.firstLineFrom !== inner.lineFrom) continue;
     const size = target.block.to - target.block.from;
     if (size < quoteSize) {
@@ -490,6 +498,8 @@ export function collectHandleSpecs(state: EditorState): HandleSpec[] {
   const blocks = getBlocks(state);
   const docText = doc.toString();
   const mermaids = parseMermaidBlocks(docText);
+  const calloutBlocks = findCalloutBlocks(docText);
+  const tables = findTables(docText);
   const rangeKey = (from: number, to: number): string => `${from}:${to}`;
   const mermaidKeys = new Set(
     mermaids.map((block) => rangeKey(block.from, block.to)),
@@ -497,6 +507,21 @@ export function collectHandleSpecs(state: EditorState): HandleSpec[] {
   const blockKeys = new Set(
     blocks.map((block) => rangeKey(block.from, block.to)),
   );
+  const handleBlocks: Block[] = [];
+  for (const block of blocks) {
+    if (block.type === "callout") {
+      const cards = calloutBlocks.filter(
+        (card) => card.from >= block.from && card.to <= block.to,
+      );
+      if (cards.length > 0) {
+        for (const card of cards) {
+          handleBlocks.push({ ...block, from: card.from, to: card.to });
+        }
+        continue;
+      }
+    }
+    handleBlocks.push(block);
+  }
 
   // 非文本嵌套块的所在文档行不再溢出成行手柄（保留块级手柄）；
   // 文本嵌套块自己按行枚举，hover 取最小范围时命中它（#917）。
@@ -535,7 +560,7 @@ export function collectHandleSpecs(state: EditorState): HandleSpec[] {
       type: nested.type,
     }));
 
-  for (const block of blocks) {
+  for (const block of handleBlocks) {
     if (isTextLineType(block.type)) {
       for (const line of docLinesInRange(doc, block.from, block.to)) {
         if (isLineCovered(line, nestedBlockLevel)) continue;
@@ -550,11 +575,16 @@ export function collectHandleSpecs(state: EditorState): HandleSpec[] {
       }
       continue;
     }
+    const tableHit = tables.find(
+      (table) => block.from >= table.from && block.from < table.to,
+    );
     specs.push({
       block: {
         from: block.from,
         to: block.to,
         type: block.type,
+        hitFrom:
+          tableHit && tableHit.from < block.from ? tableHit.from : undefined,
         mermaid: mermaidKeys.has(rangeKey(block.from, block.to)),
         firstLineFrom: doc.lineAt(block.from).from,
       },

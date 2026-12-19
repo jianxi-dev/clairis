@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
-import { markdown } from "@codemirror/lang-markdown";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import {
   blockHandleIcon,
   collectHandleSpecs,
@@ -475,5 +475,60 @@ describe("resolveHandleTarget 引用容器优先级（#2833）", () => {
   it("引用内第二段（非首行）命中嵌套段落行手柄，不被容器抢走", () => {
     // "> 甲\n> 乙"：第二行 lineFrom=4，与容器首行 0 不同 → 保持嵌套行手柄。
     expect(hitAt("> 甲\n> 乙", 4)).toEqual(["paragraph", "line", 4]);
+  });
+});
+
+describe("collectHandleSpecs 连续高亮块拆分与宽表命中", () => {
+  it("连续 [!TYPE] 高亮块按卡片拆手柄，各自命中自身卡片", () => {
+    const doc =
+      "> [!highlight] 上课了\n> 内容一\n> [!TIP] 提示\n> 内容二\n> [!QUESTION] 询问\n> 内容三";
+    const tipsAt = doc.indexOf("> [!TIP]");
+    const questionAt = doc.indexOf("> [!QUESTION]");
+    const callouts = specsOf(doc).filter(
+      (spec) => spec.block.type === "callout",
+    );
+    expect(callouts).toHaveLength(3);
+    expect(callouts.map((spec) => spec.block.from)).toEqual([
+      0,
+      tipsAt,
+      questionAt,
+    ]);
+    const targets = targetsOf(doc);
+    for (const [header, content] of [
+      [0, "内容一"],
+      [tipsAt, "内容二"],
+      [questionAt, "内容三"],
+    ] as const) {
+      const hit = resolveHandleTarget(
+        doc.indexOf(content, header) + 1,
+        targets,
+      );
+      expect(hit?.block.type).toBe("callout");
+      expect(hit?.block.from).toBe(header);
+    }
+  });
+
+  it("表格带列宽注释时命中区从注释行起，落在表格 widget 起点也能命中", () => {
+    const doc =
+      "<!-- table-widths: 50,50 -->\n<!-- table-widths: 60,40 -->\n| A | B |\n| --- | --- |\n| 1 | 2 |";
+    const commentAt = doc.indexOf("<!-- table-widths: 60,40 -->");
+    const specs = collectHandleSpecs(
+      EditorState.create({
+        doc,
+        extensions: [markdown({ base: markdownLanguage })],
+      }),
+    );
+    const table = specs.find((spec) => spec.block.type === "table");
+    expect(table?.block.hitFrom).toBe(commentAt);
+    const hit = resolveHandleTarget(
+      commentAt,
+      specs.map((spec) => ({
+        block: spec.block,
+        kind: spec.kind,
+        lineFrom: spec.lineFrom,
+        lineTo: spec.lineTo,
+      })),
+    );
+    expect(hit?.block.type).toBe("table");
   });
 });

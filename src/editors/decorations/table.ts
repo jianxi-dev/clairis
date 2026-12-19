@@ -1464,7 +1464,12 @@ function normalizeUnderline(range: globalThis.Range): void {
   }
 }
 
-function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
+function openCellCapsule(
+  view: EditorView,
+  editor: HTMLElement,
+  onStage: () => void,
+  onBeforeMutate?: () => void,
+): void {
   if (cellCapsuleAnchor === editor && cellCapsule) return;
   closeCellCapsule();
   cellCapsuleAnchor = editor;
@@ -1487,6 +1492,7 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     } catch {
       // 老浏览器不支持时忽略；序列化仍会兜底识别 style span。
     }
+    onBeforeMutate?.();
     document.execCommand(cmd);
     onStage();
   };
@@ -1519,6 +1525,7 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     const current = window.getSelection();
     if (!current || current.rangeCount === 0 || current.isCollapsed) return;
     const range = current.getRangeAt(0);
+    onBeforeMutate?.();
     const startEl =
       range.startContainer instanceof HTMLElement
         ? range.startContainer
@@ -1607,6 +1614,16 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
                 : underlineState.color,
           };
     onStage();
+    if (editor.isConnected) {
+      editor.focus({ preventScroll: true });
+      try {
+        const restored = window.getSelection();
+        restored?.removeAllRanges();
+        restored?.addRange(range);
+      } catch {
+        // 选区节点在 normalize 后失效时保持编辑层焦点即可。
+      }
+    }
   };
   const items = [
     { id: "format-bold", label: "加粗", icon: "bold" as const },
@@ -1650,6 +1667,7 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
       font: FONT_COLORS,
       background: BACKGROUND_COLORS,
       apply: (kind, className) => {
+        onBeforeMutate?.();
         wrapCellSelection(kind, className, onStage);
       },
       current: () => {
@@ -1669,7 +1687,11 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
         };
       },
     },
-    { x: rect.left + rect.width / 2, y: rect.top },
+    {
+      x: rect.left + rect.width / 2,
+      y: rect.top,
+      avoid: { top: rect.top, bottom: rect.bottom },
+    },
     undefined,
     {
       run: underlineRun,
@@ -1768,9 +1790,46 @@ function openCellEditor(
       "plain",
     );
     if (!text) return;
+    pushUndoState();
     document.execCommand("insertText", false, text);
     stage();
   });
+  const undoStack: string[] = [];
+  const redoStack: string[] = [];
+  const pushUndoState = (): void => {
+    const snapshot = editor.innerHTML;
+    if (undoStack[undoStack.length - 1] === snapshot) return;
+    undoStack.push(snapshot);
+    redoStack.length = 0;
+    if (undoStack.length > 200) undoStack.shift();
+  };
+  const restoreEditorHtml = (html: string): void => {
+    editor.innerHTML = html;
+    editor.querySelectorAll<HTMLElement>(".mdb-math").forEach((node) => {
+      node.contentEditable = "false";
+    });
+    stage();
+    editor.focus({ preventScroll: true });
+    placeCaretAt(editor, editor.textContent?.length ?? 0);
+  };
+  const onCellKeyDown = (event: KeyboardEvent): void => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key !== "z" && key !== "y") return;
+    if (key === "y" && !event.ctrlKey) return;
+    const isRedo = key === "y" || event.shiftKey;
+    const stack = isRedo ? redoStack : undoStack;
+    if (stack.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const snapshot = stack.pop() as string;
+    const current = editor.innerHTML;
+    if (isRedo) undoStack.push(current);
+    else redoStack.push(current);
+    restoreEditorHtml(snapshot);
+  };
+  editor.addEventListener("beforeinput", pushUndoState);
+  editor.addEventListener("keydown", onCellKeyDown);
   const onCellSelectionChange = (): void => {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
@@ -1782,7 +1841,7 @@ function openCellEditor(
       if (cellCapsuleAnchor === editor) closeCellCapsule();
       return;
     }
-    openCellCapsule(editor, stage);
+    openCellCapsule(view, editor, stage, pushUndoState);
   };
   const teardown = (): void => {
     document.removeEventListener("selectionchange", onCellSelectionChange);
@@ -1947,6 +2006,7 @@ function openCellEditor(
       // 用行内 `<br>`（合法），序列化保留、显示/预览渲染为换行；Enter 仍提交。
       if (event.shiftKey) {
         editor.focus({ preventScroll: true });
+        pushUndoState();
         document.execCommand("insertHTML", false, "<br>\u200b");
         stage();
         return;

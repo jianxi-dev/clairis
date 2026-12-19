@@ -928,6 +928,51 @@ const compositionGuardPlugin = ViewPlugin.define(() => ({}), {
   },
 });
 
+/**
+ * 列表项左侧缩进空白的点击落点：`.cm-line.cm-list` 用 padding 画层级缩进，
+ * 而任务复选框 / 项目标记通过负外边距贴到内容左侧。点在复选框左边的空白
+ * （第二级及更深任务尤其明显）时 CM6 `posAtCoords` 会把光标落到列 0——即
+ * `- [ ]` 标记之前；此时输入文字会变成 `text    - [ ] 原正文`，任务格式立即
+ * 损坏（用户反馈 2026-12-19）。
+ *
+ * 缩进空白只是视觉缩进，落点应是该列表项的正文起点（标记之后）。点击复选框
+ * 本身由 TaskCheckboxWidget 自己的 mousedown 接管并 stopPropagation，不会
+ * 进入这里；只接管落在 `.cm-line` 空白 padding 上的点击。
+ */
+const listIndentClickGuard = EditorView.domEventHandlers({
+  mousedown(event, view) {
+    if (event.button !== 0 || event.shiftKey || event.defaultPrevented)
+      return false;
+    const target = event.target as HTMLElement | null;
+    const lineEl = target?.closest?.(".cm-line") as HTMLElement | null;
+    if (!lineEl || lineEl !== target) return false;
+    if (!lineEl.classList.contains("cm-list")) return false;
+    const rect = lineEl.getBoundingClientRect();
+    const style = getComputedStyle(lineEl);
+    const padStart =
+      parseFloat(style.paddingInlineStart || style.paddingLeft) || 0;
+    if (padStart <= 0 || event.clientX >= rect.left + padStart) return false;
+    const pos = view.posAtCoords({
+      x: Math.max(rect.left + padStart, event.clientX),
+      y: event.clientY,
+    });
+    if (pos === null) return false;
+    const line = view.state.doc.lineAt(pos);
+    const info = classifyListLine(line.text);
+    if (info.kind === "plain" || info.markerLen === 0) return false;
+    const contentPos =
+      line.from + info.prefixLen + info.indentLen + info.markerLen;
+    event.preventDefault();
+    view.dispatch({
+      selection: { anchor: contentPos },
+      scrollIntoView: true,
+      userEvent: "select.pointer",
+    });
+    view.focus();
+    return true;
+  },
+});
+
 /** 组合式智能输入扩展，启用全部智能输入行为。 */
 export function smartInput(): Extension {
   // Prec.highest：markdown() 自带 `Prec.high(keymap.of(markdownKeymap))`，
@@ -943,5 +988,6 @@ export function smartInput(): Extension {
     Prec.high(headingTabKeymap),
     compositionGuardPlugin,
     orderedNumberSync(),
+    listIndentClickGuard,
   ];
 }

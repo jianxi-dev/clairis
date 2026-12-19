@@ -20,6 +20,8 @@ export const boldRegex = /\*\*(.+?)\*\*/g;
 export const italicRegex = /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)|_(.+?)_/g;
 export const strikeRegex = /~~(.+?)~~/g;
 export const underlineRegex = /<u([^>]*)>([^<]+?)<\/u>/g;
+const malformedUnderlineRegex =
+  /<u\s+style="([^"]*)"><u\s+(?:style=|sty)<\/u>[^<]*?>([^<]+?)<\/u>/g;
 
 // span 内容里可能再嵌一层 `<u>…</u>`；旧的 `[^<]+?` 会直接拒绝，导致整段
 // span 匹配失败、标签原样漏出（#467）。
@@ -142,6 +144,29 @@ export function findIncompleteItalic(
   return null;
 }
 
+function underlineDecorationStyle(attrs: string): {
+  attributes: Record<string, string>;
+  styleParts: string[];
+} {
+  const attributes: Record<string, string> = {};
+  const styleParts: string[] = [];
+  const styleMatch = /text-decoration-style:\s*([\w-]+)/.exec(attrs);
+  const colorMatch = /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(attrs);
+  if (styleMatch) {
+    const value = styleMatch[1];
+    if (UNDERLINE_CUSTOM_STYLES.has(value)) {
+      attributes.class = `${UNDERLINE_CLASS} cm-underline-${value}`;
+    }
+    styleParts.push(`text-decoration-style: ${value}`);
+  }
+  if (colorMatch) {
+    styleParts.push(`text-decoration-color: ${colorMatch[1]}`);
+    styleParts.push(`--u-color: ${colorMatch[1]}`);
+  }
+  if (styleParts.length > 0) attributes.style = styleParts.join("; ");
+  return { attributes, styleParts };
+}
+
 /**
  * 为整篇文档生成行内装饰。
  *
@@ -243,34 +268,41 @@ export function createBoldItalicDecorations(
 
   // 下划线：<u>text</u> / <u style="…">text</u> → 隐藏原始标签，正文加下划线（#260）。
   // 开标签属性里的 text-decoration-style/color 透传为 mark 内联样式（3.1 线型/线色）。
+  const malformedUnderlineRanges: Array<{ from: number; to: number }> = [];
+  malformedUnderlineRegex.lastIndex = 0;
+  while ((match = malformedUnderlineRegex.exec(text)) !== null) {
+    if (inFence(match.index)) continue;
+    const from = match.index;
+    const to = from + match[0].length;
+    const content = match[2] ?? "";
+    const contentFrom = match[0].lastIndexOf(content);
+    const contentEnd = contentFrom + content.length;
+    const attrs = match[1] ?? "";
+    const { attributes } = underlineDecorationStyle(attrs);
+    malformedUnderlineRanges.push({ from, to });
+    decorations.push(Decoration.replace({}).range(from, from + contentFrom));
+    decorations.push(
+      Decoration.mark({ class: UNDERLINE_CLASS, attributes }).range(
+        from + contentFrom,
+        from + contentEnd,
+      ),
+    );
+    decorations.push(Decoration.replace({}).range(from + contentEnd, to));
+  }
+  const inMalformedUnderline = (from: number, to: number): boolean =>
+    malformedUnderlineRanges.some(
+      (range) => from < range.to && to > range.from,
+    );
   underlineRegex.lastIndex = 0;
   while ((match = underlineRegex.exec(text)) !== null) {
     if (inFence(match.index)) continue;
     const from = match.index;
     const to = from + match[0].length;
+    if (inMalformedUnderline(from, to)) continue;
     const attrs = match[1] ?? "";
     const openLen = attrs.length + 3;
     const closeLen = "</u>".length;
-    const attributes: Record<string, string> = {};
-    const styleParts: string[] = [];
-    const styleMatch = /text-decoration-style:\s*([\w-]+)/.exec(attrs);
-    const colorMatch = /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
-      attrs,
-    );
-    if (styleMatch) {
-      const value = styleMatch[1];
-      if (UNDERLINE_CUSTOM_STYLES.has(value)) {
-        attributes.class = `${UNDERLINE_CLASS} cm-underline-${value}`;
-      }
-      styleParts.push(`text-decoration-style: ${value}`);
-    }
-    if (colorMatch) {
-      styleParts.push(`text-decoration-color: ${colorMatch[1]}`);
-      // 自绘线型（圆点/手绘）从 --u-color 取色：currentColor 只跟随元素 color，
-      // 不跟随 text-decoration-color（#2461）。原生线型不需要此变量。
-      styleParts.push(`--u-color: ${colorMatch[1]}`);
-    }
-    if (styleParts.length > 0) attributes.style = styleParts.join("; ");
+    const { attributes } = underlineDecorationStyle(attrs);
     decorations.push(Decoration.replace({}).range(from, from + openLen));
     decorations.push(
       Decoration.mark({ class: UNDERLINE_CLASS, attributes }).range(

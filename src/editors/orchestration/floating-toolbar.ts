@@ -990,54 +990,48 @@ export function floatingToolbar(allowCapsule = false) {
           });
           return true;
         };
+        const paintUnderline = (): boolean => {
+          const sel = view.state.selection.main;
+          if (sel.from === sel.to) return false;
+          const doc = view.state.doc;
+          const docText = doc.toString();
+          const fmEnd = frontmatterEndOf(docText);
+          const from = Math.max(sel.from, fmEnd);
+          if (sel.to <= fmEnd || from >= sel.to) return false;
+          const paraFrom = Math.max(fmEnd, paragraphBoundsAt(doc, from).from);
+          const paraTo = Math.max(
+            paraFrom,
+            paragraphBoundsAt(doc, sel.to - 1).to,
+          );
+          let end = Math.min(sel.to, paraTo);
+          while (end > from && docText.slice(end - 1, end) === "\n") {
+            end -= 1;
+          }
+          if (from >= end) return false;
+          const patch =
+            m.underlineStyle || m.underlineColor
+              ? {
+                  style: m.underlineStyle || undefined,
+                  color: m.underlineColor || undefined,
+                }
+              : {};
+          const next = underlinePatchText(docText, from, end, patch);
+          if (next === docText) return false;
+          const change = localizedChange(docText, next);
+          if (!change) return false;
+          view.dispatch({
+            changes: {
+              from: change.from,
+              to: change.to,
+              insert: change.insert,
+            },
+          });
+          return true;
+        };
         let changed = false;
         if (m.bold) changed = paintWrap("**", "**") || changed;
         if (m.italic) changed = paintWrap("*", "*") || changed;
-        if (m.underline) {
-          changed = paintWrap("<u>", "</u>") || changed;
-          // 源格式带线型 / 线色时一并刷过去（#2728 顺带修复：旧实现只刷 underline:boolean）。
-          if (m.underlineStyle || m.underlineColor) {
-            const sel = view.state.selection.main;
-            if (sel.from !== sel.to) {
-              const doc = view.state.doc;
-              const docText = doc.toString();
-              const fmEnd = frontmatterEndOf(docText);
-              const selFrom = Math.max(sel.from, fmEnd);
-              const selTo = Math.min(
-                sel.to,
-                Math.max(selFrom, paragraphBoundsAt(doc, sel.to - 1).to),
-              );
-              if (selFrom < selTo) {
-                const windowFrom = Math.max(
-                  fmEnd,
-                  paragraphBoundsAt(doc, selFrom).from,
-                );
-                const windowTo = Math.max(
-                  windowFrom,
-                  paragraphBoundsAt(doc, selTo - 1).to,
-                );
-                const localOld = docText.slice(windowFrom, windowTo);
-                const patched = underlinePatchText(
-                  `\n${localOld}`,
-                  selFrom - windowFrom + 1,
-                  selTo - windowFrom + 1,
-                  { style: m.underlineStyle, color: m.underlineColor },
-                );
-                const change = localizedChange(localOld, patched.slice(1));
-                if (change) {
-                  view.dispatch({
-                    changes: {
-                      from: windowFrom + change.from,
-                      to: windowFrom + change.to,
-                      insert: change.insert,
-                    },
-                  });
-                  changed = true;
-                }
-              }
-            }
-          }
-        }
+        if (m.underline) changed = paintUnderline() || changed;
         if (m.strike) changed = paintWrap("~~", "~~") || changed;
         if (m.code) changed = paintWrap("`", "`") || changed;
         if (m.color) changed = paintColor("mdb-color", m.color) || changed;

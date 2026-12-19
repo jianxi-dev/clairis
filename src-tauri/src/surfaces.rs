@@ -1810,6 +1810,91 @@ pub fn migrate_menus_reload_label(base: &Path) -> Option<bool> {
     Some(changed)
 }
 
+/// user/menus.json 格头（pane-header）一次性迁移：把 #2897 / #2682 新增的默认项
+/// 补进旧覆盖。menus 按组替换，旧覆盖里的 pane-header 只有旧 6 项，导致「预览/编辑
+/// 切换」「演示」「关闭此格」在已有用户数据上永远不出现。
+const MENUS_PANE_HEADER_MARKER: &str = ".menus-pane-header-v1";
+
+fn menus_pane_header_marker(base: &Path) -> PathBuf {
+    base.join("user").join(MENUS_PANE_HEADER_MARKER)
+}
+
+/// 给旧 user/menus.json 的 pane-header 组补齐内嵌默认里尚缺的项；已有项与自定义
+/// 顺序 / 文案保持不动。缺失 / 坏 JSON / 无 items / 标记已存在 → 只写标记。
+pub fn migrate_menus_pane_header(base: &Path) -> Option<bool> {
+    let spec = find_surface("menus")?;
+    if menus_pane_header_marker(base).exists() {
+        return Some(false);
+    }
+    let path = user_override_path(base, spec);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(_) => {
+            let _ = std::fs::create_dir_all(path.parent()?);
+            let _ = std::fs::write(menus_pane_header_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let mut value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = std::fs::write(menus_pane_header_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let Some(items) = value.get_mut("items").and_then(|v| v.as_array_mut()) else {
+        let _ = std::fs::write(menus_pane_header_marker(base), "1");
+        return Some(false);
+    };
+    let has_pane_header = items
+        .iter()
+        .any(|item| item.get("group").and_then(|v| v.as_str()) == Some("pane-header"));
+    if !has_pane_header {
+        let _ = std::fs::write(menus_pane_header_marker(base), "1");
+        return Some(false);
+    }
+    let defaults: Vec<Value> = embedded_defaults_json(spec)
+        .into_iter()
+        .filter(|item| item.get("group").and_then(|v| v.as_str()) == Some("pane-header"))
+        .collect();
+    let present: std::collections::HashSet<String> = items
+        .iter()
+        .filter_map(|item| item.get("id").and_then(|v| v.as_str()).map(str::to_string))
+        .collect();
+    let mut changed = false;
+    for item in defaults {
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if id.is_empty() || present.contains(&id) {
+            continue;
+        }
+        items.push(item);
+        changed = true;
+    }
+    if changed {
+        if std::fs::create_dir_all(path.parent().unwrap_or(base)).is_err() {
+            return Some(false);
+        }
+        let _ = std::fs::copy(
+            &path,
+            path.with_extension(format!(
+                "json.bak-{}",
+                chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S-%6fZ")
+            )),
+        );
+        let data = serde_json::to_vec_pretty(&value).unwrap_or_default();
+        if atomic_write(&path, &data).is_err() {
+            return Some(false);
+        }
+        info!("user/menus.json pane-header 已补齐新增默认项");
+    }
+    let _ = std::fs::write(menus_pane_header_marker(base), "1");
+    Some(changed)
+}
+
 /// 同目录临时文件 → fsync → rename（与 config.rs 的 atomic_write 同语义）。
 fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let dir = path
@@ -5010,6 +5095,74 @@ mod tests {
             "not-json"
         );
         assert!(base.join("user").join(".menus-reload-label-v1").exists());
+    }
+
+    #[test]
+    fn menus格头迁移_旧覆盖补齐预览编辑与关闭项并备份() {
+        let dir = temp_base("menus_pane_header_legacy");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            r#"{"items":[{"id":"pane-new-file","group":"pane-header","order":1,"label":"新建文件","icon":"file","action":"new-file","enabled":true},{"id":"pane-source","group":"pane-header","order":5,"label":"查看源码","icon":"code","action":"source","enabled":true}]}"#,
+        );
+        assert_eq!(migrate_menus_pane_header(base), Some(true));
+        let value = read_menus_user(base);
+        let items = value["items"].as_array().unwrap();
+        for id in [
+            "pane-new-file",
+            "pane-source",
+            "pane-presentation",
+            "pane-mode-toggle",
+            "pane-close",
+        ] {
+            assert!(items.iter().any(|i| i["id"] == id), "缺少 {id}");
+        }
+        let toggle = items
+            .iter()
+            .find(|i| i["id"] == "pane-mode-toggle")
+            .unwrap();
+        assert_eq!(toggle["action"], "toggleMode");
+        let source = items.iter().find(|i| i["id"] == "pane-source").unwrap();
+        assert_eq!(source["label"], "查看源码", "已有自定义文案不得被覆盖");
+        let bak = std::fs::read_dir(base.join("user"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| n.starts_with("menus.json.bak-"))
+            .expect("迁移前备份必须存在");
+        let before: Value =
+            serde_json::from_str(&std::fs::read_to_string(base.join("user").join(bak)).unwrap())
+                .unwrap();
+        assert!(!before["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == "pane-mode-toggle"));
+        assert!(base.join("user").join(".menus-pane-header-v1").exists());
+        assert_eq!(migrate_menus_pane_header(base), Some(false));
+    }
+
+    #[test]
+    fn menus格头迁移_无格头组不追加且坏JSON不改文件() {
+        let dir = temp_base("menus_pane_header_no_group");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            r#"{"items":[{"id":"preview-open-folder","group":"preview-context","order":1,"label":"打开所在文件夹","icon":"folder","action":"openFolder","enabled":true}]}"#,
+        );
+        assert_eq!(migrate_menus_pane_header(base), Some(false));
+        let value = read_menus_user(base);
+        assert_eq!(value["items"].as_array().unwrap().len(), 1);
+
+        let dir2 = temp_base("menus_pane_header_badjson");
+        let base2 = dir2.path();
+        write_menus_user(base2, "not-json");
+        assert_eq!(migrate_menus_pane_header(base2), Some(false));
+        assert_eq!(
+            std::fs::read_to_string(base2.join("user").join("menus.json")).unwrap(),
+            "not-json"
+        );
+        assert!(base2.join("user").join(".menus-pane-header-v1").exists());
     }
 
     #[test]

@@ -295,9 +295,63 @@ describe("boldItalic decoration", () => {
       const bold = createBoldItalicDecorations("**粗**");
       expect(bold.find((d) => d.value.spec.class === BOLD_CLASS)).toBeDefined();
       const italic = createBoldItalicDecorations("*斜*");
-      expect(italic.find((d) => d.value.spec.class === ITALIC_CLASS)).toBeDefined();
+      expect(
+        italic.find((d) => d.value.spec.class === ITALIC_CLASS),
+      ).toBeDefined();
       const strike = createBoldItalicDecorations("~~删~~");
-      expect(strike.find((d) => d.value.spec.class === STRIKE_CLASS)).toBeDefined();
+      expect(
+        strike.find((d) => d.value.spec.class === STRIKE_CLASS),
+      ).toBeDefined();
+    });
+  });
+
+  describe("malformed underline recovery", () => {
+    it("隐藏丢失属性片段并保留下划线线型", () => {
+      const style =
+        "text-decoration-style:wavy;text-decoration-color:#419e34;--u-color:#419e34";
+      const text = `<u style="${style}"><u style=</u>"${style}">假期开始前</u>`;
+      const result = createBoldItalicDecorations(text);
+      const mark = result.find(
+        (d) =>
+          typeof d.value.spec.class === "string" &&
+          d.value.spec.class.includes("cm-underline"),
+      );
+      expect(mark).toBeDefined();
+      const attrs = mark!.value.spec.attributes as Record<string, string>;
+      expect(attrs.style).toContain("text-decoration-style: wavy");
+      const contentAt = text.indexOf("假期开始前");
+      expect(mark!.from).toBe(contentAt);
+      expect(mark!.to).toBe(contentAt + "假期开始前".length);
+      const hidden = result
+        .filter((d) => d.value.spec.class === undefined)
+        .map((d) => [d.from, d.to]);
+      expect(hidden).toEqual([
+        [0, contentAt],
+        [contentAt + "假期开始前".length, text.length],
+      ]);
+    });
+
+    it("兼容另一条残缺开标签形态", () => {
+      const style =
+        "text-decoration-style:wavy;text-decoration-color:#419e34;--u-color:#419e34";
+      const text = `<u style="${style}"><u sty</u>le="${style}">院意见</u>`;
+      const result = createBoldItalicDecorations(text);
+      const mark = result.find(
+        (d) =>
+          typeof d.value.spec.class === "string" &&
+          d.value.spec.class.includes("cm-underline"),
+      );
+      expect(mark).toBeDefined();
+      const contentAt = text.indexOf("院意见");
+      expect(mark!.from).toBe(contentAt);
+      expect(mark!.to).toBe(contentAt + "院意见".length);
+      const hidden = result
+        .filter((d) => d.value.spec.class === undefined)
+        .map((d) => [d.from, d.to]);
+      expect(hidden).toEqual([
+        [0, contentAt],
+        [contentAt + "院意见".length, text.length],
+      ]);
     });
   });
 

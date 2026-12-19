@@ -587,6 +587,7 @@ pub fn run() {
             surfaces::refresh_stale_defaults(&base);
             surfaces::migrate_menus_user_override(&base);
             surfaces::migrate_menus_reload_label(&base);
+            surfaces::migrate_menus_pane_header(&base);
             config::spawn_config_watcher(app.handle().clone());
             surfaces::spawn_surfaces_watcher(app.handle().clone());
             extension_packages::spawn_extensions_watcher(app.handle().clone());
