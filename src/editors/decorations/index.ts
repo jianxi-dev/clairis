@@ -540,8 +540,19 @@ class editMediaSlotRegistrar {
   private observer: MutationObserver | null = null;
   private destroyed = false;
   private lastScrollTop = -1;
+  /**
+   * 嵌套容器编辑器（高亮块 / 标注 / 分栏 / 表格单元格内联编辑）也装配
+   * `editorDecorations`，但它们不是正文编辑态视频的注册所有者：全局
+   * `registered` 表由外层正文视图维护，内层扫描只看自己子树 → 会把外层视频
+   * 当「已消失」minimize（#2884 点击高亮/标注后视频画面消失）；内层销毁时
+   * 的 destroy 扫描同样会误卸载外层源。故嵌套实例不建 observer、不扫描，
+   * 其内部嵌套视频由外层 MutationObserver 的子树扫描统一注册。
+   */
+  private readonly nested: boolean;
 
   constructor(private readonly view: EditorView) {
+    this.nested = view.dom.parentElement?.closest(".cm-editor") != null;
+    if (this.nested) return;
     // 首帧：ViewPlugin.update 不在初始挂载时触发，装饰 DOM 落地后补一次扫描。
     // rAF 双帧等布局/装饰测量落定；单帧时 widget DOM 可能还没建好。
     this.frame = requestAnimationFrame(() => {
@@ -582,7 +593,7 @@ class editMediaSlotRegistrar {
   }
 
   private scan(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.nested) return;
     // 滚动守卫（#2722 回归修复）：scrollTop 变化期间的 DOM 突变是 CM6 虚拟化
     // 增删，此时卸载判定会让占位在虚拟化边界反复 minimize/show——覆盖层带
     // 过期 rect 重现（真机探针：单帧错位 2232px）。滚动中只注册不卸载；
@@ -598,6 +609,7 @@ class editMediaSlotRegistrar {
   }
 
   update(u: ViewUpdate): void {
+    if (this.nested) return;
     // 只在文档变化时重扫：滚动（viewportChanged）不改变占位集合，重扫只会让
     // 占位在虚拟化边界反复 minimize/show，与滚动帧竞争（#2722）。
     // 晚插入占位（#2322）由构造时的 MutationObserver 兜底，不依赖此分支。
@@ -613,6 +625,7 @@ class editMediaSlotRegistrar {
 
   destroy(): void {
     this.destroyed = true;
+    if (this.nested) return;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     window.clearTimeout(this.timeout);
