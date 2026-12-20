@@ -4,7 +4,7 @@
 
 ## Why
 
-标月第一波已落临时 `DocumentHandle`、`SourceRef`、`user-state/` 分层、右侧 Agent 边栏与 11 工具，但**正式数据源、源内检索、本地索引、工作区搜索 / 问答仍缺位**：Agent 无法跨文档检索，左栏只能看「最近」与 home 扫描，用户无法把项目目录作为资料库浏览与问答。现状痛点（本 worktree `7d481d73` 实测）：`search_documents` / `list_recent_documents` 从 `dirs::home_dir()` 起扫（`search.rs:265`、`recent.rs:208`），既慢又可能扫到无关目录；左栏默认 `collapsed` + 默认段「最近」（`stores/index.ts:617,624`），看不到项目目录结构；设置页无数据源管理 UI；`sources.json` 无快照；`sourceId` 被句柄 id 占用（`contextSnapshot.ts:105`）。
+标月第一波已落临时 `DocumentHandle`、`SourceRef`、`user-state/` 分层、右侧 Agent 边栏与 11 工具，但**正式数据源、源内检索、本地索引、工作区搜索 / 问答仍缺位**：Agent 无法跨文档检索，左栏只能看「最近」与 home 扫描，用户无法把项目目录作为资料库浏览与问答。现状痛点（本 worktree `7d481d73` 实测）：`search_documents` / `list_recent_documents` 从 `dirs::home_dir()` 起扫（`search.rs:265`、`recent.rs:208`），既慢又可能扫到无关目录；左栏默认 `collapsed` + 默认段「最近」（`stores/index.ts:617,624`），看不到项目目录结构；设置页无数据源管理 UI；`sources.json` 无快照；`sourceId` 被句柄 id 占用（`contextSnapshot.ts:111`）。
 
 总方案（`docs/design/explorations/format-viewers-and-document-agent-strategy.md` §8.2 第二波第 1 项，v7 终稿含 §16.2 XLSX 界约束）要求在第二波补齐：`sources.json` + 数据源命令 / 解析链（fail-closed）、设置页数据源管理 UI、左侧阅读空间升级为数据源文档浏览栏、SQLite 单写者索引 worker + CJK FTS5（10 万页 benchmark 先行门槛）、索引状态 / 健康 / 重建、工作区搜索与问答（单源默认、显式全源）、Agent 工具启用 `source_list` / `workspace_search` / `table_query` 并让 `doc_outline` / `doc_read_units` 支持 `sourceId + docKey`（工具 11→14）。前置三个 change（`viewer-document-foundations` / `format-fidelity-a` / `agent-citations-suggestions`）已归档，`DocumentHandle`、`SourceRef`、`user-state/` / `index/` / `user/sources.json` 分层、DOCX `blockKey` / XLSX 模型 / DRAWIO 页、右侧 Agent 边栏与工具治理均在 main（`7d481d73`）。
 

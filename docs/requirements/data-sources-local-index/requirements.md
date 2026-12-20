@@ -22,7 +22,7 @@
 ## Why（为什么）
 
 - 总方案把「数据源 + 本地索引」定为第二波第 1 项：第一波已落临时 `DocumentHandle`、`SourceRef`、`user-state/` 分层、右侧 Agent 边栏与 11 工具，但**正式数据源、源内检索、索引、工作区搜索 / 问答仍缺位**——Agent 无法跨文档检索，左栏仍只能看「最近」与 home 扫描，用户无法把项目目录作为资料库浏览与问答。
-- 现状痛点（一手证据见输入包）：`search_documents` / `list_recent_documents` 从 `dirs::home_dir()` 起扫（`search.rs:265`、`recent.rs:208`），既慢又可能扫到无关目录；左栏默认 `collapsed` + 默认段「最近」（`stores/index.ts:617,624`），看不到项目目录结构；设置页无数据源管理 UI；`sources.json` 无快照；`sourceId` 被句柄 id 占用（`contextSnapshot.ts:105`）。
+- 现状痛点（一手证据见输入包）：`search_documents` / `list_recent_documents` 从 `dirs::home_dir()` 起扫（`search.rs:265`、`recent.rs:208`），既慢又可能扫到无关目录；左栏默认 `collapsed` + 默认段「最近」（`stores/index.ts:617,624`），看不到项目目录结构；设置页无数据源管理 UI；`sources.json` 无快照；`sourceId` 被句柄 id 占用（`contextSnapshot.ts:111`）。
 - 基座已就位：`DocumentHandle` 只读边界、`SourceRef` 契约、`user-state/` / `index/` / `user/sources.json` 分层与清数据三作用域、DOCX `blockKey` / XLSX 模型 / DRAWIO 页、右侧 Agent 边栏与工具治理（11 工具）均在 main（`7d481d73`）。
 
 ## Scope（范围）

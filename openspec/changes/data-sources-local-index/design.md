@@ -5,7 +5,7 @@
 ## Context
 
 - 现状（一手证据见 input-package）：`search_documents` / `list_recent_documents` 从 `dirs::home_dir()` 起扫（`search.rs:265`、`recent.rs:208`），`MAX_SCAN_FILES = 20_000` / `MAX_DEPTH = 7` / `MATCH_READ_LIMIT = 64KB`（`search.rs:14,20,22`）；`DOC_EXTENSIONS` 已含 docx/xlsx/pptx（`file.rs:55-57`）；`config.rs` 已落 `DERIVED_INDEX_DIR = "index"` / `USER_STATE_DIR = "user-state"` / `SOURCE_CONFIG_FILE = "sources.json"`（`:551-555`）与 `clear_data_at` 三作用域（`:612`），但 `snapshot_user` 只快照 `user/settings.json`（`:1356`）；`document_service.rs` 已有 `issue_handle(path, root)` / `outline_via_handle` / `read_units_via_handle` / `canonicalize_document`（realpath + 越界拒绝）；`ai_agent.rs` `tool_schemas()` 11 工具、`dispatch_tool` 句柄模式、`collect_evidence_value` / `parse_citations`；`Cargo.toml` 无 `rusqlite`，`Cargo.lock` 已有 `glob 0.3.3`。
-- 前端：`railView.ts` `RAIL_SECTIONS` = 现在/收藏/最近/分类（`:76`）、`RAIL_WIDTH_PX = 280`（`:13`）、`RAIL_KIND_ORDER` 含 docx/xlsx/pptx（`:105`）；`aiViewSpec.ts` `RAIL_PINNED_WIDTH_MIN/MAX = 240/360`（`:62-63`）；`stores/index.ts` `railState: "collapsed"` / `railSection: "recent"`（`:617,624`）；`ReadingRail.tsx` `pinnedAndRecentOnly` 过滤（`:1248`）；`SettingsView.tsx` 只有清数据三作用域（`:1927`），无数据源列表；`contextSnapshot.ts:105` 把 `documentHandle.id` 当 `sourceId`、`evidence.ts:92` 硬编码 `"local-doc"`；`AgentSidebar.tsx:233` 证据卡 `sourceId: "local-doc"`。
+- 前端：`railView.ts` `RAIL_SECTIONS` = 现在/收藏/最近/分类（`:76`）、`RAIL_WIDTH_PX = 280`（`:13`）、`RAIL_KIND_ORDER` 含 docx/xlsx/pptx（`:105`）；`aiViewSpec.ts` `RAIL_PINNED_WIDTH_MIN/MAX = 240/360`（`:62-63`）；`stores/index.ts` `railState: "collapsed"` / `railSection: "recent"`（`:617,624`）；`ReadingRail.tsx` `pinnedAndRecentOnly` 过滤（`:1248`）；`SettingsView.tsx` 只有清数据三作用域（`:1915`），无数据源列表；`contextSnapshot.ts:111` 把 `documentHandle.id` 当 `sourceId`、`evidence.ts:92` 硬编码 `"local-doc"`；`AgentSidebar.tsx:234` 证据卡 `sourceId: "local-doc"`。
 - 规格矛盾：`ai-agent` AI-1 写死 11 工具；`ai-agent`「当前文档结构与证据卡工具」明确 `workspace_search` / `table_query` 不在第一波启用；`navigation` 阅读空间竖排栏段含「现在」；`document-service` 派生索引分层未含 `index.sqlite` 具体语义；`docs/design/system/spec.md` 无数据源浏览栏条款。
 - 约束：中文优先；模式切换不 remount；新 CSS 禁裸 `px`；`cm-*` CSS manifest；API key 只存 keyring；新增 Tauri 命令须 `npm run acl:fix` + `lib.rs` 注册；UI 验收 `npm run tauri dev` 真机项标注；SQLite 使用 tuna sparse mirror，`rusqlite` bundled 编译需验证 FTS5。
 
@@ -116,7 +116,7 @@
 
 - rail 与 AI 共享所选 source scope：store 新增 `currentSourceId: string | null | "all"`（不持久化；启动取显式 / 默认 / 唯一）。
 - `run_agent_turn` 接受可选 source scope（`sourceId?` / `allSources?`）。
-- 快照 `sourceId` / `docKey`：当前文档属已注册 source 时取真实 source id / 真实 docKey（`"<source_id>:<rel_path>"`）；临时句柄 id 仍留 `documentHandle.id`，**绝不**写进 `sourceId`（修 `contextSnapshot.ts:105` / `makeSourceRef` / 测试；`local-doc` 占位仅用于真正临时文档）。
+- 快照 `sourceId` / `docKey`：当前文档属已注册 source 时取真实 source id / 真实 docKey（`"<source_id>:<rel_path>"`）；临时句柄 id 仍留 `documentHandle.id`，**绝不**写进 `sourceId`（修 `contextSnapshot.ts:111` / `makeSourceRef` / 测试；`local-doc` 占位仅用于真正临时文档）。
 - Agent 侧栏 context chip 显示当前源名或「全部数据源」；无 source 时隐藏。
 - 规格：`ai-agent` delta（AI-1 / 工具）+ `ai-entry` delta MODIFIED `右侧 Agent 边栏会话模型`（source chip）。
 
