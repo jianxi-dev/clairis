@@ -1,3 +1,11 @@
+---
+title: Orca UI 规范与开发工作流学习：如何让 Agent 按规范高质量交付
+type: research
+source_of_truth: supporting
+status: draft
+last_updated: 2026-12-20
+---
+
 # Orca UI 规范与开发工作流学习：如何让 AGENT 按规范高质量交付
 
 > 日期：2026-12-13
