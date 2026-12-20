@@ -629,6 +629,7 @@ pub fn run() {
             index::service::index_status,
             index::service::index_rebuild,
             index::service::index_rescan,
+            index::service::workspace_search,
             pick_folder,
             move_file,
             read_file_base64,

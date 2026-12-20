@@ -8,7 +8,7 @@ use std::sync::{mpsc, Mutex};
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::index::{cjk, db, extract, scan};
+use crate::index::{cjk, db, extract, scan, search};
 use crate::sources::{Source, SourcesFile};
 
 pub const STATUS_UNINDEXED: &str = "unindexed";
@@ -84,6 +84,10 @@ pub enum IndexCommand {
     DropSource {
         source_id: String,
         reply: Sender<Result<(), IndexStatusError>>,
+    },
+    WorkspaceSearch {
+        request: search::WorkspaceSearchRequest,
+        reply: Sender<Result<Vec<search::WorkspaceHit>, search::WorkspaceSearchError>>,
     },
 }
 
@@ -181,6 +185,16 @@ impl IndexService {
         rx.recv()
             .map_err(|_| IndexStatusError::Internal("索引 worker 无响应".into()))?
     }
+
+    pub fn workspace_search(
+        &self,
+        request: search::WorkspaceSearchRequest,
+    ) -> Result<Vec<search::WorkspaceHit>, search::WorkspaceSearchError> {
+        let (reply, rx) = mpsc::channel();
+        self.send(IndexCommand::WorkspaceSearch { request, reply })?;
+        rx.recv()
+            .map_err(|_| search::WorkspaceSearchError::internal("索引 worker 无响应"))?
+    }
 }
 
 fn worker_loop(conn: Connection, rx: Receiver<IndexCommand>, base: PathBuf) {
@@ -200,6 +214,10 @@ fn worker_loop(conn: Connection, rx: Receiver<IndexCommand>, base: PathBuf) {
             }
             IndexCommand::DropSource { source_id, reply } => {
                 let result = drop_source_rows(&conn, &source_id);
+                let _ = reply.send(result);
+            }
+            IndexCommand::WorkspaceSearch { request, reply } => {
+                let result = search::workspace_search(&conn, &base, &request);
                 let _ = reply.send(result);
             }
         }
@@ -786,6 +804,28 @@ pub async fn index_rescan(
     service.rescan(source_id)
 }
 
+#[tauri::command]
+pub async fn workspace_search(
+    service: tauri::State<'_, IndexService>,
+    query: String,
+    source_id: Option<String>,
+    source_ids: Option<Vec<String>>,
+    all_sources: Option<bool>,
+    kinds: Option<Vec<String>>,
+    time: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<search::WorkspaceHit>, search::WorkspaceSearchError> {
+    service.workspace_search(search::WorkspaceSearchRequest {
+        query,
+        source_id,
+        source_ids,
+        all_sources: all_sources.unwrap_or(false),
+        kinds,
+        time,
+        limit,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1277,5 +1317,64 @@ mod tests {
             )
             .unwrap();
         assert!(hits >= 1, "FTS 须命中已索引中文");
+    }
+
+    #[test]
+    fn workspace_search_via_service_default_source_and_indexed_hit() {
+        let dir = temp_base("ws_svc");
+        let base = dir.path().to_path_buf();
+        let root = dir.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("隐患报告.md"), "# 隐患治理\n\n隐患排查治理制度。").unwrap();
+        let source = make_source("s1", &root);
+        write_sources(&base, &[source.clone()]);
+
+        let svc = IndexService::start(base.clone()).unwrap();
+        svc.rescan(None).unwrap();
+
+        let hits = svc
+            .workspace_search(search::WorkspaceSearchRequest {
+                query: "隐患".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1, "默认源应命中已索引文件");
+        assert_eq!(hits[0].source_id, "s1");
+        assert_eq!(hits[0].source_name, "s1 name");
+        assert_eq!(hits[0].rel_path, "隐患报告.md");
+        assert_eq!(hits[0].folder_path, "");
+        assert!(hits[0].excerpt.contains("隐患"));
+        assert!(hits[0].score > 0.0);
+
+        let err = svc
+            .workspace_search(search::WorkspaceSearchRequest {
+                query: "隐患".into(),
+                source_ids: Some((0..9).map(|i| format!("s{i}")).collect()),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(err.kind, "source_validation");
+    }
+
+    #[test]
+    fn workspace_search_via_service_fallback_when_unindexed() {
+        let dir = temp_base("ws_fallback");
+        let base = dir.path().to_path_buf();
+        let root = dir.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("隐患.md"), "隐患排查").unwrap();
+        let source = make_source("s1", &root);
+        write_sources(&base, &[source.clone()]);
+
+        let svc = IndexService::start(base.clone()).unwrap();
+        let hits = svc
+            .workspace_search(search::WorkspaceSearchRequest {
+                query: "隐患".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1, "未索引源应走回退扫描");
+        assert_eq!(hits[0].source_id, "s1");
+        assert_eq!(hits[0].matched_in, "filename");
     }
 }
