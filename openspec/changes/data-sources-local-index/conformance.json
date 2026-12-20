@@ -1,0 +1,328 @@
+{
+  "change": "data-sources-local-index",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "先行门槛与契约",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "FTS5 benchmark 产出原始数字",
+          "kind": "exact",
+          "assert": "`.artifacts/data-sources-local-index/fts5-benchmark.md` 含索引大小 / 1·2·3 字命中 / p95 延迟 / 构建时长四类数值",
+          "source": "#2923 对账 #14 / §5.2"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "benchmark 阈值",
+          "kind": "exact",
+          "assert": "索引大小 ≤3× 源文本、1/2/3 字查询命中数 ≥1、p95 ≤200ms、构建 ≤10min（任一项不达标须有 bigram / 分层重测记录）",
+          "source": "#2923 对账 #14 / §5.2"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "设计条款 §7.10 落位",
+          "kind": "exact",
+          "assert": "`docs/design/system/spec.md` 含 `7.10 数据源文档浏览栏` 与四个 token（`--rail-source-bar-height` / `--rail-tree-indent` / `--rail-status-dot` / `--rail-auto-show-min-width`）",
+          "source": "#2923 对账 #20 / 1.2"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "approved 勘误登记",
+          "kind": "exact",
+          "assert": "`docs/design/approved/README.md` 含 `layout-portal` §4 与 §13 两行数据源浏览栏勘误",
+          "source": "#2923 对账 #20 / 1.2"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "数据源存储与设置 UI",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "`sources.json` schema 键集",
+          "kind": "exact",
+          "assert": "顶层键 = `schemaVersion` / `sources`（2 键）；源项含 `id` / `name` / `roots` / `excludeGlobs` / `createdAt`，可选 `default` / `archivedAt`",
+          "source": "#2923 对账 #2 / §5.1"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "非法 id 拒绝",
+          "kind": "exact",
+          "assert": "id 含大写或长度 > 63 → 结构化校验错误，磁盘文件数变化 = 0",
+          "source": "#2923 对账 #2 / design D1"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "写前快照",
+          "kind": "exact",
+          "assert": "每次变更后 `snapshots/` 下 `sources-` 前缀快照数 ≤10 且新增 ≥1",
+          "source": "#2923 对账 #2 / design D1"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "损坏文件不覆盖",
+          "kind": "exact",
+          "assert": "损坏 `sources.json` 读取返回 `source_config_corrupt`，文件字节数变化 = 0",
+          "source": "#2923 对账 #2 / design D1"
+        },
+        {
+          "id": "A-2.5",
+          "claim": "设置添加 / 设默认 / 移除",
+          "kind": "state-machine",
+          "assert": "添加后列表出现该源；设默认后其他源 default 清除；移除确认后配置与索引行删除且源目录文件数变化 = 0",
+          "source": "#2923 对账 #7 / §5.1.1"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "索引与搜索",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "索引 DB 与 PRAGMA",
+          "kind": "exact",
+          "assert": "`index/index.sqlite` 存在；`journal_mode` = WAL；`user_version` = 1",
+          "source": "#2923 对账 #12 / §5.2"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "schema v1 表",
+          "kind": "exact",
+          "assert": "表数 ≥5（`sources_state` / `documents` / `units` / `chunks` + FTS5 表）",
+          "source": "#2923 对账 #12 / design D7"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "`docKey` 口径",
+          "kind": "exact",
+          "assert": "源文档 `docKey` = `\"<source_id>:<normalized_rel_path>\"`；`unit_id` 非裸自增（同文档重复索引 `unit_id` 数不变）",
+          "source": "#2923 对账 #12 / §5.3"
+        },
+        {
+          "id": "A-3.4",
+          "claim": "损坏 / 版本不符重建",
+          "kind": "state-machine",
+          "assert": "损坏或 `user_version` 不符 → 建临时新库原子替换，旧 WAL/SHM 被清理",
+          "source": "#2923 对账 #12 / design D7"
+        },
+        {
+          "id": "A-3.5",
+          "claim": "CJK 查询单测覆盖",
+          "kind": "exact",
+          "assert": "1/2/3 字中文、中英混合、标点、繁体用例数 ≥5 且全通过",
+          "source": "#2923 对账 #14 / §5.2"
+        },
+        {
+          "id": "A-3.6",
+          "claim": "同步变更检测",
+          "kind": "state-machine",
+          "assert": "mtime+size 不变 → 跳过内容重算；变化 → 重算 sha256 revision",
+          "source": "#2923 对账 #13 / design D8"
+        },
+        {
+          "id": "A-3.7",
+          "claim": "清索引作用域",
+          "kind": "exact",
+          "assert": "清 `derivedIndex` 后 `index/` 被删，`user-state/` 与 `user/sources.json` 保持不变（删除目录数 = 1，保留路径数 = 2）",
+          "source": "#2923 对账 #12 / foundations D2"
+        },
+        {
+          "id": "A-3.8",
+          "claim": "`workspace_search` 单源默认",
+          "kind": "state-machine",
+          "assert": "只传 `query` 且有默认源 → 结果 `sourceId` 均等于该源",
+          "source": "#2923 对账 #16 / design D10"
+        },
+        {
+          "id": "A-3.9",
+          "claim": "`workspace_search` 上限",
+          "kind": "exact",
+          "assert": "`sourceIds` 传 9 个 → 校验错误，搜索执行次数 = 0",
+          "source": "#2923 对账 #16 / design D10"
+        },
+        {
+          "id": "A-3.10",
+          "claim": "无 home 扫描",
+          "kind": "exact",
+          "assert": "`workspace_search` 执行路径中 `dirs::home_dir()` 调用数 = 0",
+          "source": "#2923 对账 #16 / input-package 一手证据"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "左栏数据源浏览栏",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "切换条显隐",
+          "kind": "state-machine",
+          "assert": "有 source 时切换条节点数 = 1 且含源名 + 状态点；无 source 时节点数 = 0",
+          "source": "#2923 对账 #8 / §5.1.1"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "有源段口径",
+          "kind": "exact",
+          "assert": "有 source 时段文案 = 资料 / 最近 / 收藏 / 分类（4 段），「现在」出现数 = 0，默认段 = 资料",
+          "source": "#2923 对账 #9 / §5.1.1"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "无源回退",
+          "kind": "exact",
+          "assert": "无 source 时段文案 = 现在 / 收藏 / 最近 / 分类（4 段），默认段 = 最近",
+          "source": "#2923 对账 #9 / design D5"
+        },
+        {
+          "id": "A-4.4",
+          "claim": "资料树展开持久化",
+          "kind": "state-machine",
+          "assert": "手动展开 / 折叠后重启，展开态按源恢复（`localStorage[\"biaoyue.railTree.<sourceId>\"]` 键存在）",
+          "source": "#2923 对账 #9 / §5.1.1"
+        },
+        {
+          "id": "A-4.5",
+          "claim": "深层懒加载",
+          "kind": "state-machine",
+          "assert": "展开深层文件夹 → `source_list_dir` 调用数 ≥1，整树一次性加载节点数 = 0",
+          "source": "#2923 对账 #9 / design D5"
+        },
+        {
+          "id": "A-4.6",
+          "claim": "默认显示阈值",
+          "kind": "exact",
+          "assert": "窗口内宽 ≥960px 且有 source 时 `railState` = pinned；<960px 时 = collapsed",
+          "source": "#2923 对账 #10 / §5.1.1"
+        },
+        {
+          "id": "A-4.7",
+          "claim": "手动隐藏记忆",
+          "kind": "state-machine",
+          "assert": "手动隐藏后重启 `railState` = collapsed 且 `localStorage[\"biaoyue.railHidden\"]` = 1；手动展开后该键被清除",
+          "source": "#2923 对账 #10 / design D6"
+        },
+        {
+          "id": "A-4.8",
+          "claim": "源内搜索占位",
+          "kind": "exact",
+          "assert": "有 source 时搜索框 placeholder 含「搜索当前数据源」；无 source 时回退原占位（两种 placeholder 出现数各 = 1）",
+          "source": "#2923 对账 #11 / §5.1.1"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "Agent 工具与问答",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "工具集共 14",
+          "kind": "exact",
+          "assert": "`tool_schemas()` 名称数 = 14，含 `source_list` / `workspace_search` / `table_query`",
+          "source": "#2923 对账 #17 / §7.1"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "新工具无 path",
+          "kind": "exact",
+          "assert": "`source_list` / `workspace_search` / `table_query` schema 含 `path` 字段数 = 0",
+          "source": "#2923 对账 #17 / design D11"
+        },
+        {
+          "id": "A-5.3",
+          "claim": "源模式读结构",
+          "kind": "exact",
+          "assert": "传 `sourceId` + `docKey` 调 `doc_outline` → `sourceRef.sourceId` = 传入 sourceId",
+          "source": "#2923 对账 #17 / design D11"
+        },
+        {
+          "id": "A-5.4",
+          "claim": "`source_list` 无路径",
+          "kind": "exact",
+          "assert": "返回项含 id / name / status / default / archived；含路径字段数 = 0",
+          "source": "#2923 对账 #17 / design D11"
+        },
+        {
+          "id": "A-5.5",
+          "claim": "`table_query` 区间超限",
+          "kind": "exact",
+          "assert": "区间单元格数 > 100k → `range_too_large`，读取单元格数 = 0",
+          "source": "#2923 对账 #17 / design D11"
+        },
+        {
+          "id": "A-5.6",
+          "claim": "`table_query` 行截断",
+          "kind": "exact",
+          "assert": "行数 > 256 → 返回行数 ≤256 且 `truncated` = true",
+          "source": "#2923 对账 #17 / design D11"
+        },
+        {
+          "id": "A-5.7",
+          "claim": "非 xlsx 拒绝",
+          "kind": "exact",
+          "assert": "对 Markdown 调 `table_query` → `table_query_xlsx_only`，磁盘文件数变化 = 0",
+          "source": "#2923 对账 #17 / design D11"
+        },
+        {
+          "id": "A-5.8",
+          "claim": "快照 sourceId 语义",
+          "kind": "exact",
+          "assert": "源文档快照 `sourceId` = 真实源 id、`docKey` = `\"<source_id>:<rel_path>\"`；临时句柄快照 `sourceId` = `local-doc` 且句柄 id 仅出现在 `documentHandle.id`",
+          "source": "#2923 对账 #18 / design D12"
+        },
+        {
+          "id": "A-5.9",
+          "claim": "引用定位",
+          "kind": "state-machine",
+          "assert": "点击引用 chip → 经 `document_open_view` 打开源文档并定位 locator；未知锚点 → 顶部 + 提示出现数 = 1",
+          "source": "#2923 对账 #17 / §8.3"
+        },
+        {
+          "id": "A-5.10",
+          "claim": "单源隔离",
+          "kind": "exact",
+          "assert": "单源作用域下引用 chip 的 `sourceId` 去重数 = 1",
+          "source": "#2923 对账 #22 / §8.3"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "整合验收",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "全链 e2e 覆盖",
+          "kind": "exact",
+          "assert": "跨票 e2e 覆盖「添加源 → 索引 → 资料树 → 源内搜索 → 问答 → 引用定位 → 归档 / 移除」链路，缺失节点数 = 0",
+          "source": "#2923 对账 #22 / 6.1"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "state-coverage 汇总",
+          "kind": "exact",
+          "assert": "ui-surface 票 `.artifacts/<票号>/state-coverage.json` 存在且每份 ≥4 态",
+          "source": "#2923 对账 #22 / 6.1"
+        },
+        {
+          "id": "A-6.3",
+          "claim": "QG-6 集成 checkpoint",
+          "kind": "exact",
+          "assert": "6.1 记录含「合并当前 main → 构建 → 浏览器打开一次 → 用户现在能看到什么」条目数 ≥1",
+          "source": "#2923 对账 #22 / D14"
+        },
+        {
+          "id": "A-6.4",
+          "claim": "真机确认清单",
+          "kind": "exact",
+          "assert": "6.1 交付说明含「需真机确认」标注项（WKWebView 字体 / 焦点 / 滚动 / 悬停）",
+          "source": "#2923 对账 #22 / D14"
+        }
+      ]
+    }
+  ]
+}
