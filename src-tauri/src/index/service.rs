@@ -249,6 +249,21 @@ fn all_sources(base: &Path) -> Vec<Source> {
         .unwrap_or_default()
 }
 
+/// 只读打开索引库供 AI 工具分发使用：库存在则以 `SQLITE_OPEN_READ_ONLY` 打开
+/// （绝不建库 / 写 WAL），不存在则退回内存库（schema 未初始化，查询返回空）。
+/// 单写者不变式：本函数只做读，绝不创建或写入索引文件。
+pub(crate) fn open_read_only_index(path: &Path) -> rusqlite::Result<Connection> {
+    if path.exists() {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        return Ok(conn);
+    }
+    Connection::open_in_memory()
+}
+
 // ── 状态读取 ─────────────────────────────────────────────────
 
 fn read_status(
