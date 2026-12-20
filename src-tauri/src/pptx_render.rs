@@ -1,0 +1,2161 @@
+//! pptx 结构化版面解析（pptx_viewer 子模块）：把 slide / layout / master
+//! 的受控 OOXML 节点解析为前端可渲染的绝对定位节点（形状 / 文本 / 图片 /
+//! 表格 / 连线），并解析主题色与占位符继承几何。
+//!
+//! 只读、零执行：不写盘、不发起网络请求；图片仅从已受限解包的 `ppt/media/*`
+//! 读为 data URL；未知节点跳过（不 panic）。
+
+use base64::Engine as _;
+use std::collections::HashMap;
+
+use super::{
+    PptxBorderEdge, PptxCellBorders, PptxParagraph, PptxParts, PptxRun, PptxShadow, PptxShape,
+    PptxTable, PptxTableCell, PptxTableRow,
+};
+
+/// rel id → (关系类型, 目标, 是否外部 TargetMode)。
+type LinkMap = HashMap<String, (String, String, bool)>;
+
+// ── 迷你 XML DOM（只保留元素 / 属性 / 文本，忽略命名空间前缀差异）──────
+
+#[derive(Debug, Clone, Default)]
+struct XmlNode {
+    name: String,
+    attrs: Vec<(String, String)>,
+    children: Vec<XmlNode>,
+    text: String,
+}
+
+impl XmlNode {
+    fn local(&self) -> &str {
+        self.name
+            .rsplit_once(':')
+            .map(|(_, l)| l)
+            .unwrap_or(&self.name)
+    }
+
+    fn is(&self, local: &str) -> bool {
+        self.local() == local
+    }
+
+    fn attr(&self, name: &str) -> Option<&str> {
+        let qualified = name.contains(':');
+        for (k, v) in &self.attrs {
+            if k.eq_ignore_ascii_case(name) {
+                return Some(v.as_str());
+            }
+            if !qualified {
+                if let Some((_, local)) = k.rsplit_once(':') {
+                    if local.eq_ignore_ascii_case(name) {
+                        return Some(v.as_str());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn child(&self, local: &str) -> Option<&XmlNode> {
+        self.children.iter().find(|c| c.is(local))
+    }
+
+    fn children_named<'a>(&'a self, local: &'a str) -> impl Iterator<Item = &'a XmlNode> {
+        self.children.iter().filter(move |c| c.is(local))
+    }
+
+    fn full_text(&self) -> String {
+        let mut out = self.text.clone();
+        for c in &self.children {
+            out.push_str(&c.full_text());
+        }
+        out
+    }
+}
+
+fn find_desc<'a>(node: &'a XmlNode, local: &str) -> Option<&'a XmlNode> {
+    if node.is(local) {
+        return Some(node);
+    }
+    for c in &node.children {
+        if let Some(found) = find_desc(c, local) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn general_ref_text(e: &quick_xml::events::BytesRef<'_>) -> String {
+    if let Ok(Some(ch)) = e.resolve_char_ref() {
+        return ch.to_string();
+    }
+    let name = e.decode().map(|c| c.into_owned()).unwrap_or_default();
+    match name.as_str() {
+        "amp" => "&".to_string(),
+        "lt" => "<".to_string(),
+        "gt" => ">".to_string(),
+        "quot" => "\"".to_string(),
+        "apos" => "'".to_string(),
+        other => quick_xml::escape::unescape(&format!("&{other};"))
+            .map(|c| c.into_owned())
+            .unwrap_or_default(),
+    }
+}
+
+fn event_attrs(e: &quick_xml::events::BytesStart<'_>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for attr in e.attributes().flatten() {
+        let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
+        let raw = String::from_utf8_lossy(&attr.value).into_owned();
+        let value = quick_xml::escape::unescape(&raw)
+            .map(|c| c.into_owned())
+            .unwrap_or(raw);
+        out.push((key, value));
+    }
+    out
+}
+
+fn parse_xml(xml: &str) -> Option<XmlNode> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut stack: Vec<XmlNode> = Vec::new();
+    let mut root: Option<XmlNode> = None;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let node = XmlNode {
+                    name,
+                    attrs: event_attrs(&e),
+                    children: Vec::new(),
+                    text: String::new(),
+                };
+                stack.push(node);
+            }
+            Ok(Event::Empty(e)) => {
+                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let node = XmlNode {
+                    name,
+                    attrs: event_attrs(&e),
+                    children: Vec::new(),
+                    text: String::new(),
+                };
+                if let Some(parent) = stack.last_mut() {
+                    parent.children.push(node);
+                } else if root.is_none() {
+                    root = Some(node);
+                }
+            }
+            Ok(Event::Text(e)) => {
+                let text = e
+                    .xml_content()
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
+                if let Some(top) = stack.last_mut() {
+                    top.text.push_str(&text);
+                }
+            }
+            Ok(Event::CData(e)) => {
+                let text = String::from_utf8_lossy(e.as_ref()).into_owned();
+                if let Some(top) = stack.last_mut() {
+                    top.text.push_str(&text);
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if let Some(top) = stack.last_mut() {
+                    top.text.push_str(&general_ref_text(&e));
+                }
+            }
+            Ok(Event::End(_)) => {
+                if let Some(node) = stack.pop() {
+                    if let Some(parent) = stack.last_mut() {
+                        parent.children.push(node);
+                    } else if root.is_none() {
+                        root = Some(node);
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    while let Some(node) = stack.pop() {
+        if let Some(parent) = stack.last_mut() {
+            parent.children.push(node);
+        } else {
+            root = Some(node);
+        }
+    }
+    root
+}
+
+fn attr_f64(node: &XmlNode, name: &str) -> Option<f64> {
+    node.attr(name)?.trim().parse::<f64>().ok()
+}
+
+fn attr_bool(node: &XmlNode, name: &str) -> bool {
+    matches!(
+        node.attr(name).map(|v| v.trim().to_ascii_lowercase()),
+        Some(v) if v == "1" || v == "true"
+    )
+}
+
+// ── 颜色 / 主题 ─────────────────────────────────────────────
+
+#[derive(Debug, Clone, Default)]
+struct Theme {
+    colors: HashMap<String, String>,
+}
+
+fn normalize_hex(raw: &str) -> Option<String> {
+    let t = raw.trim().trim_start_matches('#');
+    if t.len() == 6 && t.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(format!("#{}", t.to_ascii_uppercase()))
+    } else {
+        None
+    }
+}
+
+fn default_scheme_color(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "dk1" | "tx1" => "#000000",
+        "lt1" | "bg1" => "#FFFFFF",
+        "dk2" | "tx2" => "#44546A",
+        "lt2" | "bg2" => "#E7E6E6",
+        "accent1" => "#4472C4",
+        "accent2" => "#ED7D31",
+        "accent3" => "#A5A5A5",
+        "accent4" => "#FFC000",
+        "accent5" => "#5B9BD5",
+        "accent6" => "#70AD47",
+        "hlink" => "#0563C1",
+        "folHlink" => "#954F72",
+        _ => return None,
+    })
+}
+
+fn default_clr_map() -> HashMap<String, String> {
+    [
+        ("bg1", "lt1"),
+        ("tx1", "dk1"),
+        ("bg2", "lt2"),
+        ("tx2", "dk2"),
+        ("accent1", "accent1"),
+        ("accent2", "accent2"),
+        ("accent3", "accent3"),
+        ("accent4", "accent4"),
+        ("accent5", "accent5"),
+        ("accent6", "accent6"),
+        ("hlink", "hlink"),
+        ("folHlink", "folHlink"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect()
+}
+
+fn parse_theme(xml: &str) -> Theme {
+    let mut theme = Theme::default();
+    let Some(root) = parse_xml(xml) else {
+        return theme;
+    };
+    let Some(scheme) = find_desc(&root, "clrScheme") else {
+        return theme;
+    };
+    for entry in &scheme.children {
+        let key = entry.local().to_string();
+        let Some(color_node) = entry
+            .children
+            .iter()
+            .find(|c| matches!(c.local(), "srgbClr" | "sysClr" | "prstClr" | "scrgbClr"))
+        else {
+            continue;
+        };
+        let hex = if color_node.is("srgbClr") {
+            color_node.attr("val").and_then(normalize_hex)
+        } else if color_node.is("sysClr") {
+            color_node
+                .attr("lastClr")
+                .and_then(normalize_hex)
+                .or_else(|| match color_node.attr("val") {
+                    Some(v) if v.eq_ignore_ascii_case("windowText") => Some("#000000".into()),
+                    Some(v) if v.eq_ignore_ascii_case("window") => Some("#FFFFFF".into()),
+                    _ => None,
+                })
+        } else if color_node.is("prstClr") {
+            match color_node
+                .attr("val")
+                .map(|v| v.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("black") => Some("#000000".into()),
+                Some("white") => Some("#FFFFFF".into()),
+                Some("red") => Some("#FF0000".into()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(hex) = hex {
+            theme.colors.insert(key, hex);
+        }
+    }
+    theme
+}
+
+fn hex_to_rgb(hex: &str) -> Option<(f64, f64, f64)> {
+    let t = hex.trim_start_matches('#');
+    if t.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&t[0..2], 16).ok()? as f64;
+    let g = u8::from_str_radix(&t[2..4], 16).ok()? as f64;
+    let b = u8::from_str_radix(&t[4..6], 16).ok()? as f64;
+    Some((r, g, b))
+}
+
+fn rgb_to_hex(r: f64, g: f64, b: f64) -> String {
+    let c = |v: f64| v.round().clamp(0.0, 255.0) as u8;
+    format!("#{:02X}{:02X}{:02X}", c(r), c(g), c(b))
+}
+
+fn rgb_to_hsl(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let (r, g, b) = (r / 255.0, g / 255.0, b / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < 1e-9 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if (max - r).abs() < 1e-9 {
+        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0
+    } else if (max - g).abs() < 1e-9 {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
+    let hue = |p: f64, q: f64, mut t: f64| -> f64 {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    if s <= 1e-9 {
+        let v = l * 255.0;
+        return (v, v, v);
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    (
+        hue(p, q, h + 1.0 / 3.0) * 255.0,
+        hue(p, q, h) * 255.0,
+        hue(p, q, h - 1.0 / 3.0) * 255.0,
+    )
+}
+
+fn apply_color_mods(hex: String, node: &XmlNode) -> String {
+    let Some((mut r, mut g, mut b)) = hex_to_rgb(&hex) else {
+        return hex;
+    };
+    for child in &node.children {
+        let Some(val) = attr_f64(child, "val") else {
+            continue;
+        };
+        let pct = (val / 100000.0).clamp(0.0, 2.0);
+        match child.local() {
+            "tint" => {
+                // OOXML tint：val=20000/40000（20%/40%）在 Office/WPS 表格样式
+                // 中表现为约 90%/80% 向白混合；旧的直接乘 pct 会暗两倍。
+                let white = (1.0 - pct * 0.5).clamp(0.0, 1.0);
+                r += (255.0 - r) * white;
+                g += (255.0 - g) * white;
+                b += (255.0 - b) * white;
+            }
+            "shade" => {
+                r *= pct;
+                g *= pct;
+                b *= pct;
+            }
+            "lumMod" | "lumOff" => {
+                let (h, s, mut l) = rgb_to_hsl(r, g, b);
+                if child.local() == "lumMod" {
+                    l *= pct;
+                } else {
+                    l += pct;
+                }
+                let (nr, ng, nb) = hsl_to_rgb(h, s, l.clamp(0.0, 1.0));
+                r = nr;
+                g = ng;
+                b = nb;
+            }
+            _ => {}
+        }
+    }
+    rgb_to_hex(r, g, b)
+}
+
+fn resolve_color_node(
+    node: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<String> {
+    let base = match node.local() {
+        "srgbClr" => node.attr("val").and_then(normalize_hex),
+        "schemeClr" => {
+            let val = node.attr("val")?;
+            let mapped = clr_map
+                .get(&val.to_ascii_lowercase())
+                .map(|s| s.as_str())
+                .unwrap_or(val);
+            theme
+                .colors
+                .get(mapped)
+                .cloned()
+                .or_else(|| theme.colors.get(val).cloned())
+                .or_else(|| default_scheme_color(mapped).map(str::to_string))
+        }
+        "sysClr" => {
+            node.attr("lastClr")
+                .and_then(normalize_hex)
+                .or_else(|| match node.attr("val") {
+                    Some(v) if v.eq_ignore_ascii_case("windowText") => Some("#000000".into()),
+                    Some(v) if v.eq_ignore_ascii_case("window") => Some("#FFFFFF".into()),
+                    _ => None,
+                })
+        }
+        "prstClr" => match node.attr("val").map(|v| v.to_ascii_lowercase()).as_deref() {
+            Some("black") => Some("#000000".into()),
+            Some("white") => Some("#FFFFFF".into()),
+            Some("red") => Some("#FF0000".into()),
+            _ => None,
+        },
+        _ => None,
+    }?;
+    let hex = apply_color_mods(base, node);
+    let alpha = node
+        .children
+        .iter()
+        .find(|c| c.local() == "alpha")
+        .and_then(|c| attr_f64(c, "val"))
+        .map(|v| (v / 100000.0).clamp(0.0, 1.0))
+        .unwrap_or(1.0);
+    if alpha < 0.999 && hex.len() == 7 {
+        let a = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        Some(format!("{hex}{a:02X}"))
+    } else {
+        Some(hex)
+    }
+}
+
+fn first_color(node: &XmlNode, theme: &Theme, clr_map: &HashMap<String, String>) -> Option<String> {
+    node.children
+        .iter()
+        .find_map(|c| resolve_color_node(c, theme, clr_map))
+}
+
+fn solid_or_gradient_color(
+    parent: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<String> {
+    if let Some(sf) = parent.child("solidFill") {
+        return first_color(sf, theme, clr_map);
+    }
+    if let Some(gf) = parent.child("gradFill") {
+        let gs = find_desc(gf, "gs")?;
+        return first_color(gs, theme, clr_map);
+    }
+    None
+}
+
+fn parse_bg(root: &XmlNode, theme: &Theme, clr_map: &HashMap<String, String>) -> Option<String> {
+    let c_sld = root.child("cSld")?;
+    let bg = c_sld.child("bg")?;
+    if let Some(bg_pr) = bg.child("bgPr") {
+        if bg_pr.child("noFill").is_some() {
+            return None;
+        }
+        if let Some(color) = solid_or_gradient_color(bg_pr, theme, clr_map) {
+            return Some(color);
+        }
+    }
+    if let Some(bg_ref) = bg.child("bgRef") {
+        return first_color(bg_ref, theme, clr_map);
+    }
+    None
+}
+
+fn parse_bg_image(
+    root: &XmlNode,
+    rels: &HashMap<String, String>,
+    parts: &PptxParts,
+) -> Option<String> {
+    let bg = root.child("cSld")?.child("bg")?;
+    let bg_pr = bg.child("bgPr")?;
+    let blip_fill = bg_pr.child("blipFill")?;
+    let blip = find_desc(blip_fill, "blip")?;
+    let rid = blip.attr("r:embed").or_else(|| blip.attr("embed"))?;
+    let entry = rels.get(rid)?;
+    let bytes = parts.media.get(entry)?;
+    let mime = mime_for(entry)?;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(format!("data:{mime};base64,{data}"))
+}
+
+fn read_override_clr_map(
+    root: &XmlNode,
+    base: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    let Some(ov) = find_desc(root, "overrideClrMapping") else {
+        return base.clone();
+    };
+    let mut map = base.clone();
+    for (k, v) in &ov.attrs {
+        let local = k.rsplit_once(':').map(|(_, l)| l).unwrap_or(k);
+        map.insert(local.to_ascii_lowercase(), v.to_ascii_lowercase());
+    }
+    map
+}
+
+// ── 关系 / 路径 ─────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+struct Rel {
+    id: String,
+    kind: String,
+    target: String,
+    external: bool,
+}
+
+fn parse_rels(xml: &str) -> Vec<Rel> {
+    let Some(root) = parse_xml(xml) else {
+        return Vec::new();
+    };
+    root.children_named("Relationship")
+        .filter_map(|node| {
+            Some(Rel {
+                id: node.attr("Id")?.to_string(),
+                kind: node.attr("Type")?.to_string(),
+                target: node.attr("Target")?.to_string(),
+                external: node
+                    .attr("TargetMode")
+                    .map(|v| v.eq_ignore_ascii_case("External"))
+                    .unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+fn rels_name_for(entry: &str) -> String {
+    let (dir, file) = entry.rsplit_once('/').unwrap_or(("", entry));
+    format!("{dir}/_rels/{file}.rels")
+}
+
+fn resolve_rel(entry: &str, target: &str) -> Option<String> {
+    let target = target.trim().replace('\\', "/");
+    if target.starts_with('/') {
+        return Some(target.trim_start_matches('/').to_string());
+    }
+    let base_dir = entry.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let mut stack: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                stack.pop()?;
+            }
+            p => stack.push(p),
+        }
+    }
+    Some(stack.join("/"))
+}
+
+// ── 单位 / 变换 / 几何 ─────────────────────────────────────
+
+#[derive(Debug, Clone, Copy)]
+struct Map {
+    sx: f64,
+    sy: f64,
+    ox: f64,
+    oy: f64,
+}
+
+impl Map {
+    fn identity() -> Self {
+        Self {
+            sx: 1.0,
+            sy: 1.0,
+            ox: 0.0,
+            oy: 0.0,
+        }
+    }
+
+    fn apply(&self, x: f64, y: f64) -> (f64, f64) {
+        (self.ox + x * self.sx, self.oy + y * self.sy)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Xfrm {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    rot: Option<f64>,
+    flip_h: bool,
+    flip_v: bool,
+}
+
+fn parse_xfrm(node: &XmlNode) -> Option<Xfrm> {
+    let off = node.child("off")?;
+    let ext = node.child("ext")?;
+    Some(Xfrm {
+        x: attr_f64(off, "x").unwrap_or(0.0),
+        y: attr_f64(off, "y").unwrap_or(0.0),
+        w: attr_f64(ext, "cx").unwrap_or(0.0),
+        h: attr_f64(ext, "cy").unwrap_or(0.0),
+        rot: attr_f64(node, "rot").map(|v| v / 60000.0),
+        flip_h: attr_bool(node, "flipH"),
+        flip_v: attr_bool(node, "flipV"),
+    })
+}
+
+#[derive(Debug, Clone, Default)]
+struct PlaceholderEntry {
+    xfrm: Option<Xfrm>,
+    size: Option<f64>,
+    color: Option<String>,
+}
+
+type PlaceholderMap = HashMap<String, PlaceholderEntry>;
+
+fn placeholder_keys(ph: &XmlNode) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let (Some(t), Some(i)) = (ph.attr("type"), ph.attr("idx")) {
+        keys.push(format!("t:{}:i:{}", t.to_ascii_lowercase(), i));
+    }
+    if let Some(i) = ph.attr("idx") {
+        keys.push(format!("i:{i}"));
+    }
+    if let Some(t) = ph.attr("type") {
+        keys.push(format!("t:{}", t.to_ascii_lowercase()));
+    }
+    if keys.is_empty() {
+        keys.push("t:body".to_string());
+    }
+    keys
+}
+
+fn register_placeholder(
+    map: &mut PlaceholderMap,
+    ph: &XmlNode,
+    xfrm: Option<Xfrm>,
+    size: Option<f64>,
+    color: Option<String>,
+) {
+    for key in placeholder_keys(ph) {
+        let entry = map.entry(key).or_default();
+        if xfrm.is_some() {
+            entry.xfrm = xfrm.clone();
+        }
+        if size.is_some() {
+            entry.size = size;
+        }
+        if color.is_some() {
+            entry.color = color.clone();
+        }
+    }
+}
+
+fn lookup_placeholder<'a>(map: &'a PlaceholderMap, ph: &XmlNode) -> Option<&'a PlaceholderEntry> {
+    placeholder_keys(ph).iter().find_map(|k| map.get(k))
+}
+
+fn find_ph(node: &XmlNode) -> Option<&XmlNode> {
+    node.child("nvSpPr")
+        .and_then(|nv| nv.child("nvPr"))
+        .and_then(|pr| pr.child("ph"))
+        .or_else(|| {
+            node.child("nvPicPr")
+                .and_then(|nv| nv.child("nvPr"))
+                .and_then(|pr| pr.child("ph"))
+        })
+}
+
+fn first_def_rpr_size(node: &XmlNode) -> Option<f64> {
+    let lst = node.child("lstStyle")?;
+    let lvl = lst.child("lvl1pPr").or_else(|| find_desc(lst, "lvl1pPr"))?;
+    let def = lvl.child("defRPr").or_else(|| find_desc(lvl, "defRPr"))?;
+    attr_f64(def, "sz").map(|v| v / 100.0)
+}
+
+fn style_lvl1_size(style_node: &XmlNode) -> Option<f64> {
+    let lvl = style_node
+        .child("lvl1pPr")
+        .or_else(|| find_desc(style_node, "lvl1pPr"))?;
+    let def = lvl.child("defRPr").or_else(|| find_desc(lvl, "defRPr"))?;
+    attr_f64(def, "sz").map(|v| v / 100.0)
+}
+
+fn style_lvl1_color(
+    style_node: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<String> {
+    let lvl = style_node
+        .child("lvl1pPr")
+        .or_else(|| find_desc(style_node, "lvl1pPr"))?;
+    let def = lvl.child("defRPr").or_else(|| find_desc(lvl, "defRPr"))?;
+    solid_or_gradient_color(def, theme, clr_map)
+}
+
+fn lst_style_lvl1_color(
+    node: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<String> {
+    let lst = node.child("lstStyle")?;
+    let lvl = lst.child("lvl1pPr").or_else(|| find_desc(lst, "lvl1pPr"))?;
+    let def = lvl.child("defRPr").or_else(|| find_desc(lvl, "defRPr"))?;
+    solid_or_gradient_color(def, theme, clr_map)
+}
+
+// ── 文本解析 ────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+struct TextDefaults {
+    size: f64,
+    color: Option<String>,
+    align: Option<String>,
+}
+
+fn map_align(raw: &str) -> Option<String> {
+    match raw.to_ascii_lowercase().as_str() {
+        "l" | "left" => Some("left".into()),
+        "ctr" | "center" => Some("center".into()),
+        "r" | "right" => Some("right".into()),
+        "just" | "dist" | "justify" => Some("justify".into()),
+        _ => None,
+    }
+}
+
+fn parse_bullet(ppr: Option<&XmlNode>) -> Option<String> {
+    let ppr = ppr?;
+    if ppr.child("buNone").is_some() {
+        return None;
+    }
+    if let Some(ch) = ppr.child("buChar") {
+        let raw = ch.attr("char").unwrap_or("•");
+        let font = ppr
+            .child("buFont")
+            .and_then(|f| f.attr("typeface"))
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        // Wingdings/Webdings/Symbol 的私有区字符直接落到系统字体会变豆腐块；
+        // 默认项目符号在视觉上就是实心圆点，统一映射为 Unicode bullet。
+        if font.contains("wingdings")
+            || font.contains("webdings")
+            || font.contains("symbol")
+            || raw.chars().any(|c| (c as u32) >= 0xE000)
+        {
+            return Some("●".to_string());
+        }
+        return Some(raw.to_string());
+    }
+    if ppr.child("buAutoNum").is_some() {
+        return Some("●".to_string());
+    }
+    None
+}
+
+fn parse_run(
+    node: &XmlNode,
+    defaults: &TextDefaults,
+    end_size: Option<f64>,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<PptxRun> {
+    let rpr = node.child("rPr");
+    let text = find_desc(node, "t")
+        .map(|t| t.full_text())
+        .unwrap_or_default();
+    if text.is_empty() {
+        return None;
+    }
+    let size = rpr
+        .and_then(|r| attr_f64(r, "sz"))
+        .map(|v| v / 100.0)
+        .or(end_size)
+        .or(Some(defaults.size));
+    let color = rpr
+        .and_then(|r| r.child("solidFill"))
+        .and_then(|sf| first_color(sf, theme, clr_map))
+        .or_else(|| {
+            rpr.and_then(|r| r.child("gradFill"))
+                .and_then(|gf| find_desc(gf, "gs"))
+                .and_then(|gs| first_color(gs, theme, clr_map))
+        })
+        .or_else(|| defaults.color.clone());
+    Some(PptxRun {
+        text,
+        size,
+        bold: rpr.map(|r| attr_bool(r, "b")).unwrap_or(false),
+        italic: rpr.map(|r| attr_bool(r, "i")).unwrap_or(false),
+        underline: rpr
+            .and_then(|r| r.attr("u"))
+            .map(|v| !v.eq_ignore_ascii_case("none"))
+            .unwrap_or(false),
+        color,
+        letter_spacing: rpr.and_then(|r| attr_f64(r, "spc")).map(|v| v / 100.0),
+    })
+}
+
+fn parse_paragraphs(
+    tx_body: &XmlNode,
+    defaults: &TextDefaults,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Vec<PptxParagraph> {
+    let mut out = Vec::new();
+    for p in tx_body.children_named("p") {
+        let ppr = p.child("pPr");
+        let align = ppr
+            .and_then(|pr| pr.attr("algn"))
+            .and_then(map_align)
+            .or_else(|| defaults.align.clone());
+        let bullet = parse_bullet(ppr);
+        let space_before = ppr
+            .and_then(|pr| pr.child("spcBef"))
+            .and_then(|sp| sp.child("spcPts"))
+            .and_then(|pts| attr_f64(pts, "val"))
+            .map(|v| v / 100.0);
+        let space_after = ppr
+            .and_then(|pr| pr.child("spcAft"))
+            .and_then(|sp| sp.child("spcPts"))
+            .and_then(|pts| attr_f64(pts, "val"))
+            .map(|v| v / 100.0);
+        let line_spacing = ppr
+            .and_then(|pr| pr.child("lnSpc"))
+            .and_then(|ln| ln.child("spcPct"))
+            .and_then(|pct| attr_f64(pct, "val"))
+            .map(|v| v / 100000.0);
+        let line_spacing_pt = ppr
+            .and_then(|pr| pr.child("lnSpc"))
+            .and_then(|ln| ln.child("spcPts"))
+            .and_then(|pts| attr_f64(pts, "val"))
+            .map(|v| v / 100.0);
+        let margin_left = ppr.and_then(|pr| attr_f64(pr, "marL"));
+        let indent = ppr.and_then(|pr| attr_f64(pr, "indent"));
+        let tabs: Vec<f64> = ppr
+            .and_then(|pr| pr.child("tabLst"))
+            .map(|tl| {
+                tl.children_named("tab")
+                    .filter_map(|t| attr_f64(t, "pos"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let end_size = p
+            .child("endParaRPr")
+            .and_then(|r| attr_f64(r, "sz"))
+            .map(|v| v / 100.0);
+        let mut runs = Vec::new();
+        for child in &p.children {
+            match child.local() {
+                "r" | "fld" => {
+                    if let Some(run) = parse_run(child, defaults, end_size, theme, clr_map) {
+                        runs.push(run);
+                    }
+                }
+                "br" => runs.push(PptxRun {
+                    text: "\n".into(),
+                    size: end_size.or(Some(defaults.size)),
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    color: defaults.color.clone(),
+                    letter_spacing: None,
+                }),
+                _ => {}
+            }
+        }
+        if runs.is_empty()
+            && bullet.is_none()
+            && space_before.is_none()
+            && space_after.is_none()
+            && line_spacing.is_none()
+            && line_spacing_pt.is_none()
+            && end_size.is_none()
+        {
+            continue;
+        }
+        out.push(PptxParagraph {
+            runs,
+            align,
+            bullet,
+            space_before,
+            space_after,
+            line_spacing,
+            line_spacing_pt,
+            margin_left,
+            indent,
+            tabs,
+            end_size,
+        });
+    }
+    out
+}
+
+// ── 形状 / 图片 / 表格 / 组合 ──────────────────────────────
+
+struct ShapeContext<'a> {
+    theme: &'a Theme,
+    clr_map: &'a HashMap<String, String>,
+    rels: &'a HashMap<String, String>,
+    links: &'a LinkMap,
+    parts: &'a PptxParts,
+    placeholders: &'a PlaceholderMap,
+    master_title_size: f64,
+    master_body_size: f64,
+    master_other_size: f64,
+    master_title_color: Option<String>,
+    master_body_color: Option<String>,
+    master_other_color: Option<String>,
+    accent: Option<String>,
+}
+
+fn shape_style_color(
+    node: &XmlNode,
+    ref_name: &str,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<String> {
+    let style = node.child("style")?;
+    let reference = style.child(ref_name)?;
+    if ref_name == "fontRef" {
+        let idx = reference.attr("idx").unwrap_or("").to_ascii_lowercase();
+        if idx == "0" || idx == "none" {
+            return None;
+        }
+        return first_color(reference, theme, clr_map);
+    }
+    let idx = attr_f64(reference, "idx").unwrap_or(0.0);
+    if idx <= 0.0 {
+        return None;
+    }
+    first_color(reference, theme, clr_map)
+}
+
+/// 解析形状自身的 `a:hlinkClick`（动作 + 目标）与嵌入媒体引用。
+fn shape_link_and_media(
+    c_nv_pr: Option<&XmlNode>,
+    nv_pr: Option<&XmlNode>,
+    links: &LinkMap,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
+    let mut href = None;
+    let mut link_action = None;
+    if let Some(hl) = c_nv_pr.and_then(|c| c.child("hlinkClick")) {
+        link_action = hl.attr("action").map(|s| s.to_string());
+        let rid = hl.attr("r:id").or_else(|| hl.attr("id"));
+        if let Some(rid) = rid {
+            if let Some((kind, target, external)) = links.get(rid) {
+                // 外部链接保留原始相对路径；包内关系解析为 zip 条目。
+                if *external || kind.ends_with("/hyperlink") {
+                    if !target.is_empty() {
+                        href = Some(target.clone());
+                    }
+                } else if !target.is_empty() {
+                    href = Some(target.clone());
+                }
+            }
+        }
+    }
+    let mut media_entry = None;
+    let mut media_kind = None;
+    let media_attr = nv_pr.and_then(|nv| {
+        nv.child("videoFile")
+            .and_then(|v| v.attr("r:link").or_else(|| v.attr("link")))
+            .map(|rid| (rid.to_string(), "video"))
+            .or_else(|| {
+                nv.child("audioFile")
+                    .and_then(|a| a.attr("r:link").or_else(|| a.attr("link")))
+                    .map(|rid| (rid.to_string(), "audio"))
+            })
+            .or_else(|| {
+                // 某些版本把媒体 rel 挂在 p14:media 的 r:embed 上。
+                find_desc(nv, "media").and_then(|m| {
+                    m.attr("r:embed")
+                        .or_else(|| m.attr("r:link"))
+                        .map(|rid| (rid.to_string(), "video"))
+                })
+            })
+    });
+    if let Some((rid, kind)) = media_attr {
+        if let Some((rel_kind, target, external)) = links.get(&rid) {
+            if !*external && target.starts_with("ppt/media/") {
+                media_entry = Some(target.clone());
+            }
+            media_kind = Some(
+                if rel_kind.ends_with("/audio") || kind == "audio" {
+                    "audio"
+                } else {
+                    "video"
+                }
+                .to_string(),
+            );
+            if href.is_none() && *external {
+                href = Some(target.clone());
+            }
+        }
+    }
+    (href, link_action, media_entry, media_kind)
+}
+
+/// 解析表格单元格某一边框节点（`a:lnL` 等）。
+fn parse_cell_border_edge(
+    node: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> PptxBorderEdge {
+    if node.child("noFill").is_some() {
+        return PptxBorderEdge {
+            width: 0.0,
+            color: None,
+            style: None,
+            none: true,
+        };
+    }
+    let width = attr_f64(node, "w").unwrap_or(12700.0);
+    let color = solid_or_gradient_color(node, theme, clr_map);
+    let style = node
+        .child("prstDash")
+        .and_then(|d| d.attr("val"))
+        .map(|v| match v.to_ascii_lowercase().as_str() {
+            "dash" | "sysdash" | "lgdash" => "dashed",
+            "dot" | "sysdot" => "dotted",
+            "dashdot" | "sysdashdot" | "lgdashdot" => "dashed",
+            _ => "solid",
+        })
+        .map(|s| s.to_string());
+    let none = color.is_none();
+    PptxBorderEdge {
+        width,
+        color,
+        style,
+        none,
+    }
+}
+
+fn parse_shadow(
+    sp_pr: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<PptxShadow> {
+    let effect = sp_pr.child("effectLst")?;
+    let shdw = effect
+        .children
+        .iter()
+        .find(|c| matches!(c.local(), "outerShdw" | "innerShdw"))?;
+    let blur = attr_f64(shdw, "blurRad").unwrap_or(0.0);
+    let dist = attr_f64(shdw, "dist").unwrap_or(0.0);
+    let dir = attr_f64(shdw, "dir").unwrap_or(0.0) / 60000.0;
+    let color = first_color(shdw, theme, clr_map).unwrap_or_else(|| "#00000080".to_string());
+    Some(PptxShadow {
+        blur,
+        dist,
+        dir,
+        color,
+    })
+}
+
+fn path_num(value: f64) -> String {
+    if (value - value.round()).abs() < 1e-6 {
+        format!("{:.0}", value.round())
+    } else {
+        let text = format!("{value:.3}");
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn parse_custom_path(sp_pr: &XmlNode) -> Option<(String, f64, f64)> {
+    let cg = sp_pr.child("custGeom")?;
+    let path_lst = find_desc(cg, "pathLst")?;
+    let mut d = String::new();
+    let mut pw = 1.0f64;
+    let mut ph = 1.0f64;
+    for path in path_lst.children_named("path") {
+        pw = attr_f64(path, "w").unwrap_or(pw).max(1.0);
+        ph = attr_f64(path, "h").unwrap_or(ph).max(1.0);
+        for cmd in &path.children {
+            let pts: Vec<(f64, f64)> = cmd
+                .children_named("pt")
+                .filter_map(|pt| Some((attr_f64(pt, "x")?, attr_f64(pt, "y")?)))
+                .collect();
+            let local = cmd.local();
+            match local {
+                "moveTo" | "lnTo" if !pts.is_empty() => {
+                    let (x, y) = pts[0];
+                    d.push_str(if local == "moveTo" { "M" } else { "L" });
+                    d.push_str(&path_num(x));
+                    d.push(' ');
+                    d.push_str(&path_num(y));
+                    d.push(' ');
+                }
+                "cubicBezTo" if pts.len() >= 3 => {
+                    d.push('C');
+                    for (i, (x, y)) in pts.iter().take(3).enumerate() {
+                        if i > 0 {
+                            d.push(' ');
+                        }
+                        d.push_str(&path_num(*x));
+                        d.push(' ');
+                        d.push_str(&path_num(*y));
+                    }
+                    d.push(' ');
+                }
+                "quadBezTo" if pts.len() >= 2 => {
+                    d.push('Q');
+                    for (i, (x, y)) in pts.iter().take(2).enumerate() {
+                        if i > 0 {
+                            d.push(' ');
+                        }
+                        d.push_str(&path_num(*x));
+                        d.push(' ');
+                        d.push_str(&path_num(*y));
+                    }
+                    d.push(' ');
+                }
+                "close" => d.push_str("Z "),
+                _ => {}
+            }
+        }
+    }
+    let d = d.trim().to_string();
+    if d.is_empty() {
+        None
+    } else {
+        Some((d, pw, ph))
+    }
+}
+
+fn parse_line_end(ln: Option<&XmlNode>, name: &str) -> Option<String> {
+    ln.and_then(|l| l.child(name))
+        .and_then(|e| e.attr("type"))
+        .filter(|t| !t.eq_ignore_ascii_case("none") && !t.is_empty())
+        .map(|t| t.to_string())
+}
+
+fn parse_sp_shape(
+    node: &XmlNode,
+    map: Map,
+    ctx: &ShapeContext,
+    static_shape: bool,
+    group_fill: Option<&str>,
+) -> Option<PptxShape> {
+    if static_shape && find_ph(node).is_some() {
+        return None;
+    }
+    let sp_pr = node.child("spPr")?;
+    let own_xfrm = sp_pr.child("xfrm").and_then(parse_xfrm);
+    let ph = if static_shape { None } else { find_ph(node) };
+    let mut ph_xfrm = None;
+    let mut ph_size = None;
+    let mut ph_color = None;
+    let mut ph_type: Option<String> = None;
+    if let Some(ph) = ph {
+        if let Some(entry) = lookup_placeholder(ctx.placeholders, ph) {
+            ph_xfrm = entry.xfrm.clone();
+            ph_size = entry.size;
+            ph_color = entry.color.clone();
+        }
+        ph_type = Some(ph.attr("type").unwrap_or("body").to_ascii_lowercase());
+    }
+    let xfrm = own_xfrm.or(ph_xfrm)?;
+    let (x, y) = map.apply(xfrm.x, xfrm.y);
+    let w = xfrm.w * map.sx;
+    let h = xfrm.h * map.sy;
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+
+    let mut fill = if sp_pr.child("noFill").is_some() {
+        None
+    } else if sp_pr.child("grpFill").is_some() {
+        group_fill.map(str::to_string)
+    } else {
+        solid_or_gradient_color(sp_pr, ctx.theme, ctx.clr_map)
+    };
+    if fill.is_none() && sp_pr.child("noFill").is_none() && sp_pr.child("grpFill").is_none() {
+        fill = shape_style_color(node, "fillRef", ctx.theme, ctx.clr_map);
+    }
+
+    let ln = sp_pr.child("ln");
+    let mut stroke = None;
+    let mut stroke_width = None;
+    if let Some(ln) = ln {
+        if ln.child("noFill").is_none() {
+            stroke = solid_or_gradient_color(ln, ctx.theme, ctx.clr_map);
+            stroke_width = attr_f64(ln, "w");
+        }
+    }
+    if stroke.is_none() && ln.and_then(|l| l.child("noFill")).is_none() {
+        stroke = shape_style_color(node, "lnRef", ctx.theme, ctx.clr_map);
+    }
+
+    let geom = sp_pr
+        .child("prstGeom")
+        .and_then(|g| g.attr("prst"))
+        .map(|s| s.to_string());
+    let round_adj = if geom
+        .as_deref()
+        .map(|g| g.eq_ignore_ascii_case("roundRect"))
+        .unwrap_or(false)
+    {
+        let adj = sp_pr
+            .child("prstGeom")
+            .and_then(|g| g.child("avLst"))
+            .and_then(|av| {
+                av.children_named("gd")
+                    .find(|gd| gd.attr("name") == Some("adj"))
+            })
+            .and_then(|gd| gd.attr("fmla"))
+            .and_then(|f| {
+                f.trim()
+                    .strip_prefix("val ")
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+            })
+            .unwrap_or(16667.0);
+        Some((adj / 100000.0).clamp(0.0, 0.5))
+    } else {
+        None
+    };
+    let custom = parse_custom_path(sp_pr);
+    let shadow = parse_shadow(sp_pr, ctx.theme, ctx.clr_map);
+    let head_end = parse_line_end(ln, "headEnd");
+    let tail_end = parse_line_end(ln, "tailEnd");
+
+    let tx_body = node.child("txBody");
+    let body_pr = tx_body.and_then(|tb| tb.child("bodyPr"));
+    let anchor =
+        body_pr
+            .and_then(|bp| bp.attr("anchor"))
+            .map(|a| match a.to_ascii_lowercase().as_str() {
+                "b" | "bottom" => "bottom".to_string(),
+                "ctr" | "center" | "middle" => "middle".to_string(),
+                _ => "top".to_string(),
+            });
+    let padding = body_pr.map(|bp| {
+        [
+            attr_f64(bp, "tIns").unwrap_or(45720.0),
+            attr_f64(bp, "rIns").unwrap_or(91440.0),
+            attr_f64(bp, "bIns").unwrap_or(45720.0),
+            attr_f64(bp, "lIns").unwrap_or(91440.0),
+        ]
+    });
+    let no_wrap = body_pr
+        .and_then(|bp| bp.attr("wrap"))
+        .map(|w| w.eq_ignore_ascii_case("none"))
+        .unwrap_or(false);
+    let vert = body_pr
+        .and_then(|bp| bp.attr("vert"))
+        .filter(|v| !v.eq_ignore_ascii_case("horz"))
+        .map(|v| v.to_string());
+
+    let own_size = tx_body.and_then(first_def_rpr_size);
+    let fallback_size = match ph_type.as_deref() {
+        Some("title") | Some("ctrtitle") => ctx.master_title_size,
+        Some("body") | Some("subtitle") | Some("obj") => ctx.master_body_size,
+        _ => ctx.master_other_size,
+    };
+    let base_size = own_size.or(ph_size).unwrap_or(fallback_size).max(1.0);
+    let font_color = shape_style_color(node, "fontRef", ctx.theme, ctx.clr_map)
+        .or_else(|| tx_body.and_then(|tb| lst_style_lvl1_color(tb, ctx.theme, ctx.clr_map)))
+        .or(ph_color)
+        .or_else(|| match ph_type.as_deref() {
+            Some("title") | Some("ctrtitle") => ctx.master_title_color.clone(),
+            Some("body") | Some("subtitle") | Some("obj") => ctx.master_body_color.clone(),
+            _ => ctx.master_other_color.clone(),
+        });
+    let align = body_pr.and_then(|bp| bp.attr("algn")).and_then(map_align);
+    let defaults = TextDefaults {
+        size: base_size,
+        color: font_color,
+        align,
+    };
+    let paragraphs = tx_body
+        .map(|tb| parse_paragraphs(tb, &defaults, ctx.theme, ctx.clr_map))
+        .unwrap_or_default();
+
+    if fill.is_none() && paragraphs.is_empty() {
+        // 某些视频/外链形状用“透明矩形 + 超链接”呈现（点击区域）。
+    }
+    let c_nv_pr = node.child("nvSpPr").and_then(|nv| nv.child("cNvPr"));
+    let nv_pr = node.child("nvSpPr").and_then(|nv| nv.child("nvPr"));
+    let (href, link_action, media_entry, media_kind) =
+        shape_link_and_media(c_nv_pr, nv_pr, ctx.links);
+    let is_line_preset = geom
+        .as_deref()
+        .map(|g| g.eq_ignore_ascii_case("line") || g.to_ascii_lowercase().contains("connector"))
+        .unwrap_or(false);
+    if fill.is_none() && stroke.is_none() && paragraphs.is_empty() && !is_line_preset {
+        return None;
+    }
+
+    Some(PptxShape {
+        kind: if is_line_preset {
+            "line".into()
+        } else {
+            "shape".into()
+        },
+        x,
+        y,
+        w,
+        h,
+        rotation: xfrm.rot,
+        geom,
+        fill,
+        stroke,
+        stroke_width,
+        paragraphs,
+        image: None,
+        anchor,
+        padding,
+        no_wrap: no_wrap.then_some(true),
+        vert,
+        round_adj,
+        custom_path: custom.as_ref().map(|c| c.0.clone()),
+        custom_path_w: custom.as_ref().map(|c| c.1),
+        custom_path_h: custom.as_ref().map(|c| c.2),
+        shadow,
+        head_end,
+        tail_end,
+        table: None,
+        flip_h: xfrm.flip_h.then_some(true),
+        flip_v: xfrm.flip_v.then_some(true),
+        href,
+        link_action,
+        media_entry,
+        media_kind,
+    })
+}
+
+fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<PptxShape> {
+    let sp_pr = node.child("spPr")?;
+    let xfrm = sp_pr.child("xfrm").and_then(parse_xfrm)?;
+    let blip = find_desc(node, "blip")?;
+    let embed = blip
+        .attr("r:embed")
+        .or_else(|| blip.attr("embed"))
+        .or_else(|| blip.attr("r:link"))
+        .or_else(|| blip.attr("link"))?;
+    let entry = ctx.rels.get(embed)?;
+    let bytes = ctx.parts.media.get(entry)?;
+    let mime = mime_for(entry)?;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let (x, y) = map.apply(xfrm.x, xfrm.y);
+    let c_nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("cNvPr"));
+    let nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("nvPr"));
+    let (href, link_action, media_entry, media_kind) =
+        shape_link_and_media(c_nv_pr, nv_pr, ctx.links);
+    Some(PptxShape {
+        kind: "image".into(),
+        x,
+        y,
+        w: xfrm.w * map.sx,
+        h: xfrm.h * map.sy,
+        rotation: xfrm.rot,
+        geom: Some("rect".into()),
+        fill: None,
+        stroke: None,
+        stroke_width: None,
+        paragraphs: Vec::new(),
+        image: Some(format!("data:{mime};base64,{data}")),
+        anchor: None,
+        padding: None,
+        no_wrap: None,
+        vert: None,
+        round_adj: None,
+        custom_path: None,
+        custom_path_w: None,
+        custom_path_h: None,
+        shadow: None,
+        head_end: None,
+        tail_end: None,
+        table: None,
+        flip_h: xfrm.flip_h.then_some(true),
+        flip_v: xfrm.flip_v.then_some(true),
+        href,
+        link_action,
+        media_entry,
+        media_kind,
+    })
+}
+
+fn mime_for(entry: &str) -> Option<&'static str> {
+    let ext = entry.rsplit('.').next()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => return None,
+    })
+}
+
+struct TableStyleInfo {
+    whole: Option<String>,
+    band1h: Option<String>,
+    band2h: Option<String>,
+    first_row: Option<String>,
+    last_row: Option<String>,
+    header_text_color: Option<String>,
+    header_bold: bool,
+}
+
+fn find_table_style<'a>(node: &'a XmlNode, style_id: &str) -> Option<&'a XmlNode> {
+    if node.local() == "tblStyle" && node.attr("styleId") == Some(style_id) {
+        return Some(node);
+    }
+    for child in &node.children {
+        if let Some(found) = find_table_style(child, style_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn table_style_fill(
+    style: &XmlNode,
+    section: &str,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<String> {
+    let sec = style.child(section)?;
+    let fill = sec.child("tcStyle")?.child("fill")?;
+    if fill.child("noFill").is_some() {
+        return None;
+    }
+    solid_or_gradient_color(fill, theme, clr_map)
+}
+
+fn parse_table_style(style_id: Option<&str>, ctx: &ShapeContext) -> Option<TableStyleInfo> {
+    let style_xml = ctx.parts.table_styles_xml.as_deref()?;
+    let root = parse_xml(style_xml)?;
+    let style = find_table_style(&root, style_id?)?;
+    let tx_style = style.child("firstRow").and_then(|s| s.child("tcTxStyle"));
+    let header_text_color = tx_style.and_then(|tx| first_color(tx, ctx.theme, ctx.clr_map));
+    let header_bold = tx_style
+        .and_then(|tx| tx.attr("b"))
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on"))
+        .unwrap_or(false);
+    Some(TableStyleInfo {
+        whole: table_style_fill(style, "wholeTbl", ctx.theme, ctx.clr_map),
+        band1h: table_style_fill(style, "band1H", ctx.theme, ctx.clr_map),
+        band2h: table_style_fill(style, "band2H", ctx.theme, ctx.clr_map),
+        first_row: table_style_fill(style, "firstRow", ctx.theme, ctx.clr_map),
+        last_row: table_style_fill(style, "lastRow", ctx.theme, ctx.clr_map),
+        header_text_color,
+        header_bold,
+    })
+}
+
+fn table_row_fill(
+    style: &TableStyleInfo,
+    row_index: usize,
+    row_count: usize,
+    first_row: bool,
+    last_row: bool,
+    band_row: bool,
+) -> Option<String> {
+    let picked = if first_row && row_index == 0 {
+        style.first_row.clone()
+    } else if last_row && row_count > 0 && row_index + 1 == row_count {
+        style.last_row.clone()
+    } else if band_row {
+        let band_index = if first_row {
+            row_index.saturating_sub(1)
+        } else {
+            row_index
+        };
+        if band_index % 2 == 0 {
+            style.band1h.clone()
+        } else {
+            style.band2h.clone()
+        }
+    } else {
+        None
+    };
+    picked.or_else(|| style.whole.clone())
+}
+
+fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<PptxShape> {
+    let xfrm = node.child("xfrm").and_then(parse_xfrm)?;
+    let tbl = find_desc(node, "tbl")?;
+    let (x, y) = map.apply(xfrm.x, xfrm.y);
+    let grid = tbl.child("tblGrid")?;
+    let col_widths: Vec<f64> = grid
+        .children_named("gridCol")
+        .filter_map(|c| attr_f64(c, "w"))
+        .collect();
+    let tbl_pr = tbl.child("tblPr");
+    let first_row = tbl_pr.map(|pr| attr_bool(pr, "firstRow")).unwrap_or(false);
+    let last_row = tbl_pr.map(|pr| attr_bool(pr, "lastRow")).unwrap_or(false);
+    let band_row = tbl_pr.map(|pr| attr_bool(pr, "bandRow")).unwrap_or(false);
+    let style_id = tbl_pr
+        .and_then(|pr| pr.child("tableStyleId"))
+        .map(|id| id.full_text().trim().to_string())
+        .filter(|id| !id.is_empty());
+    let table_style = parse_table_style(style_id.as_deref(), ctx);
+    let row_nodes: Vec<&XmlNode> = tbl.children_named("tr").collect();
+    let row_count = row_nodes.len();
+    let mut rows = Vec::new();
+    let cell_defaults = TextDefaults {
+        size: 18.0,
+        color: None,
+        align: None,
+    };
+    for (row_index, tr) in row_nodes.into_iter().enumerate() {
+        let height = attr_f64(tr, "h").unwrap_or(370840.0) * map.sy;
+        let style_fill = table_style
+            .as_ref()
+            .and_then(|st| table_row_fill(st, row_index, row_count, first_row, last_row, band_row));
+        let mut cells = Vec::new();
+        for tc in tr.children_named("tc") {
+            let tc_pr = tc.child("tcPr");
+            let grid_span = attr_f64(tc, "gridSpan")
+                .or_else(|| tc_pr.and_then(|p| attr_f64(p, "gridSpan")))
+                .unwrap_or(1.0)
+                .max(1.0) as u32;
+            let row_span = attr_f64(tc, "rowSpan")
+                .map(|v| v.max(1.0) as u32)
+                .unwrap_or(1);
+            let hidden = attr_bool(tc, "hMerge") || attr_bool(tc, "vMerge");
+            let direct_fill = tc_pr.and_then(|p| {
+                if p.child("noFill").is_some() {
+                    None
+                } else {
+                    solid_or_gradient_color(p, ctx.theme, ctx.clr_map)
+                }
+            });
+            let fill = direct_fill.or_else(|| style_fill.clone());
+            let paragraphs = tc
+                .child("txBody")
+                .map(|tb| parse_paragraphs(tb, &cell_defaults, ctx.theme, ctx.clr_map))
+                .unwrap_or_default();
+            let padding = tc_pr.map(|p| {
+                [
+                    attr_f64(p, "marT").unwrap_or(45720.0),
+                    attr_f64(p, "marR").unwrap_or(91440.0),
+                    attr_f64(p, "marB").unwrap_or(45720.0),
+                    attr_f64(p, "marL").unwrap_or(91440.0),
+                ]
+            });
+            let borders = tc_pr.and_then(|p| {
+                let top = p
+                    .child("lnT")
+                    .map(|e| parse_cell_border_edge(e, ctx.theme, ctx.clr_map));
+                let right = p
+                    .child("lnR")
+                    .map(|e| parse_cell_border_edge(e, ctx.theme, ctx.clr_map));
+                let bottom = p
+                    .child("lnB")
+                    .map(|e| parse_cell_border_edge(e, ctx.theme, ctx.clr_map));
+                let left = p
+                    .child("lnL")
+                    .map(|e| parse_cell_border_edge(e, ctx.theme, ctx.clr_map));
+                if top.is_none() && right.is_none() && bottom.is_none() && left.is_none() {
+                    None
+                } else {
+                    Some(PptxCellBorders {
+                        top,
+                        right,
+                        bottom,
+                        left,
+                    })
+                }
+            });
+            // OOXML tcPr 也允许用 anchor 指定垂直对齐；兼容旧字段。
+            // OOXML 表格单元格默认垂直锚点是 top；`vert` 是文字方向（horz/vert），
+            // 不是垂直对齐，不能拿来当 anchor。
+            let anchor = tc_pr.and_then(|p| p.attr("anchor")).map(|a| {
+                match a.to_ascii_lowercase().as_str() {
+                    "b" | "bottom" => "bottom".to_string(),
+                    "ctr" | "center" | "middle" => "middle".to_string(),
+                    _ => "top".to_string(),
+                }
+            });
+            cells.push(PptxTableCell {
+                paragraphs,
+                fill,
+                grid_span,
+                row_span,
+                hidden,
+                anchor,
+                padding,
+                borders,
+            });
+        }
+        rows.push(PptxTableRow { height, cells });
+    }
+    let table = PptxTable {
+        col_widths,
+        rows,
+        header_fill: if first_row { ctx.accent.clone() } else { None },
+        first_row,
+        header_text_color: table_style
+            .as_ref()
+            .and_then(|s| s.header_text_color.clone()),
+        header_bold: table_style.as_ref().map(|s| s.header_bold),
+    };
+    Some(PptxShape {
+        kind: "table".into(),
+        x,
+        y,
+        w: xfrm.w * map.sx,
+        h: xfrm.h * map.sy,
+        rotation: xfrm.rot,
+        geom: None,
+        fill: None,
+        stroke: None,
+        stroke_width: None,
+        paragraphs: Vec::new(),
+        image: None,
+        anchor: None,
+        padding: None,
+        no_wrap: None,
+        vert: None,
+        round_adj: None,
+        custom_path: None,
+        custom_path_w: None,
+        custom_path_h: None,
+        shadow: None,
+        head_end: None,
+        tail_end: None,
+        table: Some(table),
+        flip_h: None,
+        flip_v: None,
+        href: None,
+        link_action: None,
+        media_entry: None,
+        media_kind: None,
+    })
+}
+
+fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<PptxShape> {
+    let sp_pr = node.child("spPr")?;
+    let xfrm = sp_pr.child("xfrm").and_then(parse_xfrm)?;
+    let (x, y) = map.apply(xfrm.x, xfrm.y);
+    let ln = sp_pr.child("ln");
+    let stroke = ln
+        .and_then(|l| solid_or_gradient_color(l, ctx.theme, ctx.clr_map))
+        .or_else(|| shape_style_color(node, "lnRef", ctx.theme, ctx.clr_map));
+    let stroke_width = ln.and_then(|l| attr_f64(l, "w"));
+    let geom = sp_pr
+        .child("prstGeom")
+        .and_then(|g| g.attr("prst"))
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "line".to_string());
+    let shadow = parse_shadow(sp_pr, ctx.theme, ctx.clr_map);
+    let head_end = parse_line_end(ln, "headEnd");
+    let tail_end = parse_line_end(ln, "tailEnd");
+    Some(PptxShape {
+        kind: "line".into(),
+        x,
+        y,
+        w: xfrm.w * map.sx,
+        h: xfrm.h * map.sy,
+        rotation: xfrm.rot,
+        geom: Some(geom),
+        fill: None,
+        stroke,
+        stroke_width,
+        paragraphs: Vec::new(),
+        image: None,
+        anchor: None,
+        padding: None,
+        no_wrap: None,
+        vert: None,
+        round_adj: None,
+        custom_path: None,
+        custom_path_w: None,
+        custom_path_h: None,
+        shadow,
+        head_end,
+        tail_end,
+        table: None,
+        flip_h: xfrm.flip_h.then_some(true),
+        flip_v: xfrm.flip_v.then_some(true),
+        href: None,
+        link_action: None,
+        media_entry: None,
+        media_kind: None,
+    })
+}
+
+fn walk_sp_tree(
+    container: &XmlNode,
+    map: Map,
+    ctx: &ShapeContext,
+    out: &mut Vec<PptxShape>,
+    static_shape: bool,
+    group_fill: Option<&str>,
+) {
+    for child in &container.children {
+        match child.local() {
+            "sp" => {
+                if let Some(shape) = parse_sp_shape(child, map, ctx, static_shape, group_fill) {
+                    out.push(shape);
+                }
+            }
+            "pic" if !static_shape => {
+                if let Some(shape) = parse_pic_shape(child, map, ctx) {
+                    out.push(shape);
+                }
+            }
+            "pic" => {
+                if let Some(shape) = parse_pic_shape(child, map, ctx) {
+                    out.push(shape);
+                }
+            }
+            "graphicFrame" => {
+                if let Some(shape) = parse_table_node(child, map, ctx) {
+                    out.push(shape);
+                }
+            }
+            "cxnSp" => {
+                if let Some(shape) = parse_line_shape(child, map, ctx) {
+                    out.push(shape);
+                }
+            }
+            "grpSp" => {
+                let group_pr = child.child("grpSpPr");
+                let xfrm = group_pr.and_then(|p| p.child("xfrm")).and_then(parse_xfrm);
+                let ch_off = group_pr
+                    .and_then(|p| p.child("xfrm"))
+                    .and_then(|x| x.child("chOff"));
+                let ch_ext = group_pr
+                    .and_then(|p| p.child("xfrm"))
+                    .and_then(|x| x.child("chExt"));
+                let child_map = match (xfrm, ch_off, ch_ext) {
+                    (Some(g), Some(co), Some(ce)) => {
+                        let cw = attr_f64(ce, "cx").unwrap_or(0.0);
+                        let ch = attr_f64(ce, "cy").unwrap_or(0.0);
+                        if cw.abs() > 1e-6 && ch.abs() > 1e-6 {
+                            let sx = g.w / cw;
+                            let sy = g.h / ch;
+                            let cox = attr_f64(co, "x").unwrap_or(0.0);
+                            let coy = attr_f64(co, "y").unwrap_or(0.0);
+                            let ox = map.ox + map.sx * (g.x - cox * sx);
+                            let oy = map.oy + map.sy * (g.y - coy * sy);
+                            Map {
+                                sx: map.sx * sx,
+                                sy: map.sy * sy,
+                                ox,
+                                oy,
+                            }
+                        } else {
+                            map
+                        }
+                    }
+                    _ => map,
+                };
+                let inherited_fill = child
+                    .child("grpSpPr")
+                    .and_then(|p| solid_or_gradient_color(p, ctx.theme, ctx.clr_map))
+                    .or_else(|| group_fill.map(str::to_string));
+                walk_sp_tree(
+                    child,
+                    child_map,
+                    ctx,
+                    out,
+                    static_shape,
+                    inherited_fill.as_deref(),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+// ── slide / layout / master 加载 ───────────────────────────
+
+#[derive(Debug, Default)]
+struct MasterInfo {
+    placeholders: PlaceholderMap,
+    title_size: f64,
+    body_size: f64,
+    other_size: f64,
+    title_color: Option<String>,
+    body_color: Option<String>,
+    other_color: Option<String>,
+    static_shapes: Vec<PptxShape>,
+    background: Option<String>,
+    background_image: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct LayoutInfo {
+    placeholders: PlaceholderMap,
+    static_shapes: Vec<PptxShape>,
+    background: Option<String>,
+    background_image: Option<String>,
+    show_master: bool,
+    master_entry: Option<String>,
+}
+
+fn parse_placeholder_map(
+    root: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> PlaceholderMap {
+    let mut map = PlaceholderMap::new();
+    let Some(sp_tree) = find_desc(root, "spTree") else {
+        return map;
+    };
+    for node in sp_tree.children_named("sp") {
+        let Some(ph) = find_ph(node) else {
+            continue;
+        };
+        let xfrm = node
+            .child("spPr")
+            .and_then(|p| p.child("xfrm"))
+            .and_then(parse_xfrm);
+        let tx_body = node.child("txBody");
+        let size = tx_body.and_then(first_def_rpr_size);
+        let color = tx_body.and_then(|tb| lst_style_lvl1_color(tb, theme, clr_map));
+        register_placeholder(&mut map, ph, xfrm, size, color);
+    }
+    map
+}
+
+fn parse_master(
+    entry: &str,
+    xml: &str,
+    parts: &PptxParts,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> MasterInfo {
+    let Some(root) = parse_xml(xml) else {
+        return MasterInfo::default();
+    };
+    let placeholders = parse_placeholder_map(&root, theme, clr_map);
+    let mut title_size = 36.0;
+    let mut body_size = 20.0;
+    let mut other_size = 18.0;
+    let mut title_color = None;
+    let mut body_color = None;
+    let mut other_color = None;
+    if let Some(styles) = root.child("txStyles") {
+        if let Some(ts) = styles.child("titleStyle") {
+            if let Some(s) = style_lvl1_size(ts) {
+                title_size = s;
+            }
+            title_color = style_lvl1_color(ts, theme, clr_map);
+        }
+        if let Some(bs) = styles.child("bodyStyle") {
+            if let Some(s) = style_lvl1_size(bs) {
+                body_size = s;
+            }
+            body_color = style_lvl1_color(bs, theme, clr_map);
+        }
+        if let Some(os) = styles.child("otherStyle") {
+            if let Some(s) = style_lvl1_size(os) {
+                other_size = s;
+            }
+            other_color = style_lvl1_color(os, theme, clr_map);
+        }
+    }
+    let background = parse_bg(&root, theme, clr_map);
+    let mut master_rels_map: HashMap<String, String> = HashMap::new();
+    let empty_links: LinkMap = HashMap::new();
+    if let Some(rels_xml) = parts.master_rels.get(&rels_name_for(entry)) {
+        for rel in parse_rels(rels_xml) {
+            if rel.kind.ends_with("/image") {
+                if let Some(path) = resolve_rel(entry, &rel.target) {
+                    master_rels_map.insert(rel.id, path);
+                }
+            }
+        }
+    }
+    let background_image = parse_bg_image(&root, &master_rels_map, parts);
+    let mut static_shapes = Vec::new();
+    if let Some(sp_tree) = root.child("cSld").and_then(|c| c.child("spTree")) {
+        let empty_placeholders: PlaceholderMap = HashMap::new();
+        let ctx = ShapeContext {
+            theme,
+            clr_map,
+            rels: &master_rels_map,
+            links: &empty_links,
+            parts,
+            placeholders: &empty_placeholders,
+            master_title_size: title_size,
+            master_body_size: body_size,
+            master_other_size: other_size,
+            master_title_color: title_color.clone(),
+            master_body_color: body_color.clone(),
+            master_other_color: other_color.clone(),
+            accent: theme.colors.get("accent1").cloned(),
+        };
+        walk_sp_tree(
+            sp_tree,
+            Map::identity(),
+            &ctx,
+            &mut static_shapes,
+            true,
+            None,
+        );
+    }
+    MasterInfo {
+        placeholders,
+        title_size,
+        body_size,
+        other_size,
+        title_color,
+        body_color,
+        other_color,
+        static_shapes,
+        background,
+        background_image,
+    }
+}
+
+fn parse_layout(
+    entry: &str,
+    xml: &str,
+    parts: &PptxParts,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+    master: &MasterInfo,
+) -> LayoutInfo {
+    let Some(root) = parse_xml(xml) else {
+        return LayoutInfo::default();
+    };
+    let placeholders = parse_placeholder_map(&root, theme, clr_map);
+    let background = parse_bg(&root, theme, clr_map);
+    let show_master = root
+        .attr("showMasterSp")
+        .map(|v| !v.eq_ignore_ascii_case("0") && !v.eq_ignore_ascii_case("false"))
+        .unwrap_or(true);
+    let mut layout_rels_map: HashMap<String, String> = HashMap::new();
+    let empty_links: LinkMap = HashMap::new();
+    let mut master_entry = None;
+    if let Some(rels_xml) = parts.layout_rels.get(&rels_name_for(entry)) {
+        for rel in parse_rels(rels_xml) {
+            if rel.kind.ends_with("/slideMaster") {
+                master_entry = resolve_rel(entry, &rel.target);
+            } else if rel.kind.ends_with("/image") {
+                if let Some(path) = resolve_rel(entry, &rel.target) {
+                    layout_rels_map.insert(rel.id, path);
+                }
+            }
+        }
+    }
+    let background_image = parse_bg_image(&root, &layout_rels_map, parts);
+    let mut static_shapes = Vec::new();
+    if let Some(sp_tree) = root.child("cSld").and_then(|c| c.child("spTree")) {
+        let empty_placeholders: PlaceholderMap = HashMap::new();
+        let ctx = ShapeContext {
+            theme,
+            clr_map,
+            rels: &layout_rels_map,
+            links: &empty_links,
+            parts,
+            placeholders: &empty_placeholders,
+            master_title_size: master.title_size,
+            master_body_size: master.body_size,
+            master_other_size: master.other_size,
+            master_title_color: master.title_color.clone(),
+            master_body_color: master.body_color.clone(),
+            master_other_color: master.other_color.clone(),
+            accent: theme.colors.get("accent1").cloned(),
+        };
+        walk_sp_tree(
+            sp_tree,
+            Map::identity(),
+            &ctx,
+            &mut static_shapes,
+            true,
+            None,
+        );
+    }
+    LayoutInfo {
+        placeholders,
+        static_shapes,
+        background,
+        background_image,
+        show_master: show_master && master_entry.is_some(),
+        master_entry,
+    }
+}
+
+pub struct RenderedSlide {
+    pub shapes: Vec<PptxShape>,
+    pub background: Option<String>,
+    pub background_image: Option<String>,
+}
+
+pub fn parse_slide_size(presentation_xml: &str) -> (Option<f64>, Option<f64>) {
+    let Some(root) = parse_xml(presentation_xml) else {
+        return (None, None);
+    };
+    let Some(sz) = root.child("sldSz") else {
+        return (None, None);
+    };
+    (attr_f64(sz, "cx"), attr_f64(sz, "cy"))
+}
+
+pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts) -> RenderedSlide {
+    let theme = parse_theme(parts.theme_xml.as_deref().unwrap_or(""));
+    let default_map = default_clr_map();
+    let Some(root) = parse_xml(slide_xml) else {
+        return RenderedSlide {
+            shapes: Vec::new(),
+            background: None,
+            background_image: None,
+        };
+    };
+    let clr_map = read_override_clr_map(&root, &default_map);
+
+    let mut slide_rels_map: HashMap<String, String> = HashMap::new();
+    let mut slide_links: LinkMap = HashMap::new();
+    let mut layout_entry: Option<String> = None;
+    if let Some(rels_xml) = parts.slide_rels.get(slide_entry) {
+        for rel in parse_rels(rels_xml) {
+            if rel.kind.ends_with("/slideLayout") {
+                layout_entry = resolve_rel(slide_entry, &rel.target);
+            } else if rel.kind.ends_with("/image") {
+                if let Some(path) = resolve_rel(slide_entry, &rel.target) {
+                    slide_rels_map.insert(rel.id.clone(), path.clone());
+                    slide_links.insert(rel.id, (rel.kind, path, rel.external));
+                }
+            } else {
+                // 超链接保留原始相对路径；包内媒体解析为 zip 条目中的路径。
+                let target = if rel.external {
+                    rel.target.clone()
+                } else {
+                    resolve_rel(slide_entry, &rel.target).unwrap_or_else(|| rel.target.clone())
+                };
+                slide_links.insert(rel.id, (rel.kind, target, rel.external));
+            }
+        }
+    }
+
+    // 布局的 master 入口在 layout 自己的 rels 中。
+    let mut preliminary_layout = LayoutInfo::default();
+    if let Some(le) = &layout_entry {
+        if let Some(xml) = parts.layouts.get(le) {
+            preliminary_layout =
+                parse_layout(le, xml, parts, &theme, &default_map, &MasterInfo::default());
+        }
+    }
+    let master_info = preliminary_layout
+        .master_entry
+        .as_ref()
+        .and_then(|me| {
+            parts
+                .masters
+                .get(me)
+                .map(|xml| parse_master(me, xml, parts, &theme, &default_map))
+        })
+        .unwrap_or_default();
+    let layout_info = layout_entry
+        .as_ref()
+        .and_then(|le| {
+            parts
+                .layouts
+                .get(le)
+                .map(|xml| parse_layout(le, xml, parts, &theme, &default_map, &master_info))
+        })
+        .unwrap_or_default();
+
+    let mut placeholders = master_info.placeholders.clone();
+    for (k, v) in &layout_info.placeholders {
+        let entry = placeholders.entry(k.clone()).or_default();
+        if v.xfrm.is_some() {
+            entry.xfrm = v.xfrm.clone();
+        }
+        if v.size.is_some() {
+            entry.size = v.size;
+        }
+        if v.color.is_some() {
+            entry.color = v.color.clone();
+        }
+    }
+
+    let ctx = ShapeContext {
+        theme: &theme,
+        clr_map: &clr_map,
+        rels: &slide_rels_map,
+        links: &slide_links,
+        parts,
+        placeholders: &placeholders,
+        master_title_size: master_info.title_size,
+        master_body_size: master_info.body_size,
+        master_other_size: master_info.other_size,
+        master_title_color: master_info.title_color.clone(),
+        master_body_color: master_info.body_color.clone(),
+        master_other_color: master_info.other_color.clone(),
+        accent: theme.colors.get("accent1").cloned(),
+    };
+
+    let mut shapes: Vec<PptxShape> = Vec::new();
+    if layout_info.show_master {
+        shapes.extend(master_info.static_shapes);
+    } else if layout_entry.is_none() {
+        shapes.extend(master_info.static_shapes);
+    }
+    shapes.extend(layout_info.static_shapes);
+    if let Some(sp_tree) = root.child("cSld").and_then(|c| c.child("spTree")) {
+        walk_sp_tree(sp_tree, Map::identity(), &ctx, &mut shapes, false, None);
+    }
+
+    let own_bg = root.child("cSld").and_then(|c| c.child("bg"));
+    let background = parse_bg(&root, &theme, &clr_map)
+        .or_else(|| layout_info.background.clone())
+        .or_else(|| master_info.background.clone());
+    let background_image = if own_bg.is_some() {
+        parse_bg_image(&root, &slide_rels_map, parts)
+    } else if layout_info.background.is_some() || layout_info.background_image.is_some() {
+        layout_info.background_image.clone()
+    } else {
+        master_info.background_image.clone()
+    };
+
+    RenderedSlide {
+        shapes,
+        background,
+        background_image,
+    }
+}

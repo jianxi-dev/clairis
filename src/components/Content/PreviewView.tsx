@@ -58,6 +58,10 @@ import { renderPreviewLineNumbers } from "../../lib/previewLineNumbers";
 import { isTauriEnv } from "../../utils/tauri";
 import { revealInFinder } from "../../lib/finder";
 import { log } from "../../utils/log";
+import {
+  getViewerZoomMemory,
+  setViewerZoomMemory,
+} from "../../lib/viewerZoomMemory";
 import { renderIcon } from "../../editors/icons";
 import {
   distributeColumnWidths,
@@ -77,6 +81,8 @@ interface PreviewViewProps {
    * 缺省时预览态不出拖拽手柄（浮窗 / 独立页签等无文档上下文场景）。
    */
   onMediaResize?: (from: number, width: number) => void;
+  /** 页签级会话键：切换文件回来仍保持缩放，关页签/重启重置。 */
+  sessionKey?: string | null;
 }
 
 const PLAIN_TEXT_KINDS: FileKind[] = [
@@ -97,47 +103,76 @@ function clampPreviewZoom(z: number): number {
 }
 
 /** 文档预览缩放：双指捏合 / Ctrl+滚轮 / 双击复位 */
-function usePreviewZoom() {
-  const [zoom, setZoom] = useState(1);
-  const zoomRef = useRef(1);
+function usePreviewZoom(sessionKey?: string | null) {
+  const [zoom, setZoomState] = useState(() =>
+    clampPreviewZoom(getViewerZoomMemory(sessionKey) ?? 1),
+  );
+  const zoomRef = useRef(zoom);
+  const keyRef = useRef(sessionKey);
   const startZoomRef = useRef(1);
   zoomRef.current = zoom;
 
-  const onWheel = useCallback((e: React.WheelEvent) => {
-    if (!isCapabilityEnabled("preview-zoom")) return;
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      setZoom(clampPreviewZoom(zoomRef.current * (e.deltaY < 0 ? 1.1 : 0.9)));
-    }
-  }, []);
+  useEffect(() => {
+    if (keyRef.current === sessionKey) return;
+    keyRef.current = sessionKey;
+    const next = clampPreviewZoom(getViewerZoomMemory(sessionKey) ?? 1);
+    zoomRef.current = next;
+    setZoomState(next);
+  }, [sessionKey]);
 
-  const resetZoom = useCallback(() => setZoom(1), []);
+  const setZoom = useCallback(
+    (updater: number | ((prev: number) => number)) => {
+      const next = clampPreviewZoom(
+        typeof updater === "function" ? updater(zoomRef.current) : updater,
+      );
+      zoomRef.current = next;
+      setZoomState(next);
+      setViewerZoomMemory(keyRef.current, next);
+    },
+    [],
+  );
+
+  const onWheel = useCallback(
+    (e: React.WheelEvent) => {
+      if (!isCapabilityEnabled("preview-zoom")) return;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        setZoom(zoomRef.current * (e.deltaY < 0 ? 1.1 : 0.9));
+      }
+    },
+    [setZoom],
+  );
+
+  const resetZoom = useCallback(() => setZoom(1), [setZoom]);
 
   // 触摸板双指捏合（WebKit gesture 事件）。监听挂在 document 捕获阶段，
   // 使 iframe 内（HTML/PDF 预览）的手势也能被父文档捕获；用容器包含判断过滤多实例。
-  const bindGesture = useCallback((el: HTMLElement | null) => {
-    if (!el) return;
-    const isInside = (target: EventTarget | null): boolean => {
-      const node = target instanceof Element ? target : null;
-      return !!node && (el.contains(node) || node === el);
-    };
-    const onStart = (e: Event) => {
-      if (!isInside(e.target)) return;
-      startZoomRef.current = zoomRef.current;
-    };
-    const onChange = (e: Event) => {
-      if (!isCapabilityEnabled("preview-zoom")) return;
-      if (!isInside(e.target)) return;
-      const scale = (e as unknown as { scale?: number }).scale;
-      if (scale) setZoom(clampPreviewZoom(startZoomRef.current * scale));
-    };
-    document.addEventListener("gesturestart", onStart, true);
-    document.addEventListener("gesturechange", onChange, true);
-    return () => {
-      document.removeEventListener("gesturestart", onStart, true);
-      document.removeEventListener("gesturechange", onChange, true);
-    };
-  }, []);
+  const bindGesture = useCallback(
+    (el: HTMLElement | null) => {
+      if (!el) return;
+      const isInside = (target: EventTarget | null): boolean => {
+        const node = target instanceof Element ? target : null;
+        return !!node && (el.contains(node) || node === el);
+      };
+      const onStart = (e: Event) => {
+        if (!isInside(e.target)) return;
+        startZoomRef.current = zoomRef.current;
+      };
+      const onChange = (e: Event) => {
+        if (!isCapabilityEnabled("preview-zoom")) return;
+        if (!isInside(e.target)) return;
+        const scale = (e as unknown as { scale?: number }).scale;
+        if (scale) setZoom(clampPreviewZoom(startZoomRef.current * scale));
+      };
+      document.addEventListener("gesturestart", onStart, true);
+      document.addEventListener("gesturechange", onChange, true);
+      return () => {
+        document.removeEventListener("gesturestart", onStart, true);
+        document.removeEventListener("gesturechange", onChange, true);
+      };
+    },
+    [setZoom],
+  );
 
   return { zoom, onWheel, resetZoom, bindGesture };
 }
@@ -148,6 +183,7 @@ export default function PreviewView({
   filePath = null,
   leading,
   onMediaResize,
+  sessionKey,
 }: PreviewViewProps) {
   const headingColors = useEditorStore((s) => s.headingColors);
   const headingFonts = useEditorStore((s) => s.config.headingFonts);
@@ -199,7 +235,7 @@ export default function PreviewView({
     if (readerWidth) {
       vars["--type-measure"] = `${readerWidth}px`;
       // 表格 / 代码块 / 图片走更宽的通道，宽内容不被正文宽度卡住
-      vars["--type-measure-wide"] = `${Math.min(readerWidth + 120, 1400)}px`;
+      vars["--type-measure-wide"] = `${readerWidth + 120}px`;
     }
     return vars as React.CSSProperties;
   }, [readerFontSize, readerWidth]);
@@ -208,7 +244,10 @@ export default function PreviewView({
     if (readerSkin) applyReaderSkin(readerSkin);
   }, [readerSkin]);
 
-  const videoWidthKey = useMemo(() => canonicalizeVideoWidths(content), [content]);
+  const videoWidthKey = useMemo(
+    () => canonicalizeVideoWidths(content),
+    [content],
+  );
 
   const html = useMemo(() => {
     if (PLAIN_TEXT_KINDS.includes(fileKind)) {
@@ -243,6 +282,7 @@ export default function PreviewView({
         fileKind={fileKind}
         filePath={filePath}
         live={htmlLive}
+        sessionKey={sessionKey}
       />
     );
   }
@@ -286,6 +326,7 @@ export default function PreviewView({
       leading={leading}
       filePath={filePath}
       onMediaResize={onMediaResize}
+      sessionKey={sessionKey}
     />
   );
 }
@@ -320,29 +361,55 @@ function usePreviewScaleEvent(
 }
 
 /** HTML/PDF 帧缩放状态：Cmd+±/0 与 Ctrl+滚轮 */
-function useFrameScale() {
-  const [scale, setScale] = useState(1);
-  const scaleRef = useRef(1);
+function useFrameScale(sessionKey?: string | null) {
+  const [scale, setScaleState] = useState(() =>
+    clampFrameScale(getViewerZoomMemory(sessionKey) ?? 1),
+  );
+  const scaleRef = useRef(scale);
+  const keyRef = useRef(sessionKey);
   scaleRef.current = scale;
 
-  const zoomIn = useCallback(
-    () => setScale(clampFrameScale(scaleRef.current * 1.1)),
+  useEffect(() => {
+    if (keyRef.current === sessionKey) return;
+    keyRef.current = sessionKey;
+    const next = clampFrameScale(getViewerZoomMemory(sessionKey) ?? 1);
+    scaleRef.current = next;
+    setScaleState(next);
+  }, [sessionKey]);
+
+  const setScale = useCallback(
+    (updater: number | ((prev: number) => number)) => {
+      const next = clampFrameScale(
+        typeof updater === "function" ? updater(scaleRef.current) : updater,
+      );
+      scaleRef.current = next;
+      setScaleState(next);
+      setViewerZoomMemory(keyRef.current, next);
+    },
     [],
+  );
+
+  const zoomIn = useCallback(
+    () => setScale(scaleRef.current * 1.1),
+    [setScale],
   );
   const zoomOut = useCallback(
-    () => setScale(clampFrameScale(scaleRef.current / 1.1)),
-    [],
+    () => setScale(scaleRef.current / 1.1),
+    [setScale],
   );
-  const reset = useCallback(() => setScale(1), []);
+  const reset = useCallback(() => setScale(1), [setScale]);
   usePreviewScaleEvent(zoomIn, zoomOut, reset);
 
-  const onWheel = useCallback((e: React.WheelEvent) => {
-    if (!isCapabilityEnabled("preview-zoom")) return;
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      setScale(clampFrameScale(scaleRef.current * (e.deltaY < 0 ? 1.1 : 0.9)));
-    }
-  }, []);
+  const onWheel = useCallback(
+    (e: React.WheelEvent) => {
+      if (!isCapabilityEnabled("preview-zoom")) return;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        setScale(scaleRef.current * (e.deltaY < 0 ? 1.1 : 0.9));
+      }
+    },
+    [setScale],
+  );
 
   return { scale, onWheel, onDoubleClick: reset };
 }
@@ -353,14 +420,16 @@ function FramePreview({
   fileKind,
   filePath,
   live,
+  sessionKey,
 }: {
   content: string;
   fileKind: FileKind;
   filePath?: string | null;
   live: boolean;
+  sessionKey?: string | null;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const { scale, onWheel, onDoubleClick } = useFrameScale();
+  const { scale, onWheel, onDoubleClick } = useFrameScale(sessionKey);
 
   // 跨源 iframe（asset://）聚焦后，父文档收不到任何输入事件（focusin/pointerdown 均不跨文档传播），
   // 键盘焦点留在 iframe 文档内导致 Cmd+±/0 失效。唯一可靠手段是轮询 activeElement 抢回焦点。
@@ -594,7 +663,9 @@ function makePreviewMediaResizeHandler(
       const rawWidthAt = (dx: number, dy: number): number =>
         spec.width
           ? clampWidth(startW + spec.signX * dx)
-          : clampWidth(startH > 0 ? (startH + spec.signY * dy) * ratio : startW);
+          : clampWidth(
+              startH > 0 ? (startH + spec.signY * dy) * ratio : startW,
+            );
       const widthAt = (dx: number, dy: number): number =>
         Math.min(rawWidthAt(dx, dy), maxW);
       const originalWidth = slot.style.width;
@@ -720,6 +791,7 @@ function ZoomablePreview({
   leading,
   filePath,
   onMediaResize,
+  sessionKey,
 }: {
   html: string | null;
   content?: string;
@@ -728,8 +800,9 @@ function ZoomablePreview({
   leading?: React.ReactNode;
   filePath?: string | null;
   onMediaResize?: (from: number, width: number) => void;
+  sessionKey?: string | null;
 }) {
-  const { zoom, onWheel, resetZoom, bindGesture } = usePreviewZoom();
+  const { zoom, onWheel, resetZoom, bindGesture } = usePreviewZoom(sessionKey);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   // 内嵌 HTML 内联颜色的深色替代值：--dc-N 定义在 .dark 下，原色作兜底

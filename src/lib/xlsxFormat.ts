@@ -51,7 +51,9 @@ const MAX_FRACTION_DIGITS = 10;
  * Excel 1900 日期系统：序列号 1 = 1900-01-01；序列号 60 是不存在的 1900-02-29，
  * >= 60 减 1 天修正。与 Rust `excel_serial_to_ymd` 逐位对齐。
  */
-export function excelSerialToYmd(serial: number): [number, number, number] | null {
+export function excelSerialToYmd(
+  serial: number,
+): [number, number, number] | null {
   if (!Number.isFinite(serial) || serial < 1) return null;
   const days = Math.floor(serial);
   const adjusted = days >= 60 ? days - 2 : days - 1;
@@ -63,7 +65,13 @@ function civilFromDays1900(days: number): [number, number, number] | null {
   const z = days - 25567 + 719468;
   const era = Math.floor(z / 146097);
   const doe = z - era * 146097;
-  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const yoe = Math.floor(
+    (doe -
+      Math.floor(doe / 1460) +
+      Math.floor(doe / 36524) -
+      Math.floor(doe / 146096)) /
+      365,
+  );
   const y = yoe + era * 400;
   const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
   const mp = Math.floor((5 * doy + 2) / 153);
@@ -217,7 +225,11 @@ export function formatXlsxCell(input: XlsxFormatInput): string {
   if (!Number.isFinite(numeric)) return raw;
 
   // 常规（General）：原样呈现，不重排小数位。
-  if (kind === "general" || code.trim() === "" || code.trim().toLowerCase() === "general") {
+  if (
+    kind === "general" ||
+    code.trim() === "" ||
+    code.trim().toLowerCase() === "general"
+  ) {
     return raw;
   }
 
@@ -256,21 +268,161 @@ export interface XlsxColorLike {
   tint?: number;
 }
 
+/** Office 默认主题调色板：0/1/2/3 = lt1/dk1/lt2/dk2，4-9 = accent1-6，10/11 = hlink/folHlink。 */
+const THEME_PALETTE: readonly string[] = [
+  "FFFFFF",
+  "000000",
+  "E7E6E6",
+  "44546A",
+  "5B9BD5",
+  "ED7D31",
+  "A5A5A5",
+  "FFC000",
+  "4472C4",
+  "70AD47",
+  "0563C1",
+  "954F72",
+];
+
+/** 旧式索引色调色板（ECMA-376 indexedColors 0-63）；64/65 为系统自动色（不渲染）。 */
+const INDEXED_PALETTE: readonly string[] = [
+  "000000",
+  "FFFFFF",
+  "FF0000",
+  "00FF00",
+  "0000FF",
+  "FFFF00",
+  "FF00FF",
+  "00FFFF",
+  "000000",
+  "FFFFFF",
+  "FF0000",
+  "00FF00",
+  "0000FF",
+  "FFFF00",
+  "FF00FF",
+  "00FFFF",
+  "800000",
+  "008000",
+  "000080",
+  "808000",
+  "800080",
+  "008080",
+  "C0C0C0",
+  "808080",
+  "9999FF",
+  "993366",
+  "FFFFCC",
+  "CCFFFF",
+  "660066",
+  "FF8080",
+  "0066CC",
+  "CCCCFF",
+  "000080",
+  "FF00FF",
+  "FFFF00",
+  "00FFFF",
+  "800080",
+  "800000",
+  "008080",
+  "0000FF",
+  "00CCFF",
+  "CCFFFF",
+  "CCFFCC",
+  "FFFF99",
+  "99CCFF",
+  "FF99CC",
+  "CC99FF",
+  "FFCC99",
+  "3366FF",
+  "33CCCC",
+  "99CC00",
+  "FFCC00",
+  "FF9900",
+  "FF6600",
+  "666699",
+  "969696",
+  "003366",
+  "339966",
+  "003300",
+  "333300",
+  "993300",
+  "993366",
+  "333399",
+  "333333",
+];
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null;
+  return [
+    parseInt(hex.slice(0, 2), 16),
+    parseInt(hex.slice(2, 4), 16),
+    parseInt(hex.slice(4, 6), 16),
+  ];
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h: number;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [h / 6, s, l];
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) return [l, l, l];
+  const hue2rgb = (p: number, q: number, t: number): number => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)];
+}
+
+/** 对色彩应用 OOXML tint（在 HLS 明度上提亮 / 压暗）。 */
+function tintedCss(hex: string, tint: number | undefined): string | null {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return null;
+  let [r, g, b] = rgb.map((v) => v / 255);
+  if (tint != null && Number.isFinite(tint) && tint !== 0) {
+    const [h, s, l] = rgbToHsl(r, g, b);
+    const nextL = tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint;
+    [r, g, b] = hslToRgb(h, s, Math.min(1, Math.max(0, nextL)));
+  }
+  return `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
+}
+
 /**
- * 颜色 → CSS 颜色串（数据来自文件模型：仅 rgb 可直接落地；indexed / theme
- * 无调色板，回落 null 由调用方用 token 兜底）。放在 lib 而非组件内：这是
- * 文件数据转换，不是设计面裸色值（token 栅栏只管 src/components|editors）。
+ * 颜色 → CSS 颜色串：rgb / theme / indexed 都解析（主题用 Office 默认调色板 +
+ * tint）。indexed 64/65 是系统自动色，返回 null 由调用方用 token 兜底。
  */
-export function colorToCss(color: XlsxColorLike | null | undefined): string | null {
+export function colorToCss(
+  color: XlsxColorLike | null | undefined,
+): string | null {
   if (!color) return null;
   if (color.type === "rgb" && color.rgb) {
     const hex = color.rgb.padStart(8, "0");
-    if (hex.length === 8) {
-      const r = parseInt(hex.slice(2, 4), 16);
-      const g = parseInt(hex.slice(4, 6), 16);
-      const b = parseInt(hex.slice(6, 8), 16);
-      return `rgb(${r}, ${g}, ${b})`;
-    }
+    if (hex.length === 8) return tintedCss(hex.slice(2), color.tint);
+  }
+  if (color.type === "theme" && color.theme != null) {
+    const hex = THEME_PALETTE[color.theme];
+    if (hex) return tintedCss(hex, color.tint);
+  }
+  if (color.type === "indexed" && color.indexed != null) {
+    const hex = INDEXED_PALETTE[color.indexed];
+    if (hex) return tintedCss(hex, color.tint);
   }
   return null;
 }

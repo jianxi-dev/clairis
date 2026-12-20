@@ -192,9 +192,7 @@ function App() {
     (s) => s.config.lampPetMotionEnabled !== false,
   );
   const lampPetSkinId = useEditorStore((s) => s.config.lampPetSkinId ?? null);
-  const aiOpen = useAiEntryStore(
-    (s) => s.overlayOpen || s.agentSidebarOpen,
-  );
+  const aiOpen = useAiEntryStore((s) => s.overlayOpen || s.agentSidebarOpen);
   const mediaVisible = useSyncExternalStore(
     (cb) => mediaPlayer.subscribe(cb),
     () => mediaPlayer.getState().visible,
@@ -708,13 +706,18 @@ function App() {
       if (typeof path === "string") void handleOpenPath(path);
     };
     window.addEventListener("rail-overlay-open-file", onOpen);
-    return () => window.removeEventListener("rail-overlay-open-file", onOpen);
+    window.addEventListener("open-document-path", onOpen);
+    return () => {
+      window.removeEventListener("rail-overlay-open-file", onOpen);
+      window.removeEventListener("open-document-path", onOpen);
+    };
   }, [handleOpenPath]);
 
   // ── Keyboard shortcuts ───────────────────────────────────────
 
   // 缩放统一入口：Cmd/Ctrl+=/-/0 由键盘（Ctrl）或原生菜单（Cmd，macOS 菜单拦截）驱动，
-  // 分流到字号（markdown/文本/编辑态）或预览帧缩放（图片/HTML/PDF）。
+  // 分流到字号（markdown/文本/编辑态）或查看器缩放（图片/HTML 预览帧与 Office /
+  // 白板只读查看器，后者自行消费 preview-scale 事件，不再改动全局阅读字号）。
   const handleScaleDelta = useCallback(
     (delta: number) => {
       const tab = useStore.getState().activeTabId
@@ -725,10 +728,17 @@ function App() {
       // 避免 preview-scale 事件无人消费、或误落字号分支改动全局字号。
       if (tab?.fileKind === "pdf") return;
 
+      // 只读文档 / 白板查看器：统一走容器缩放（查看器 Zoom 条 / preview-scale）。
+      const viewerScaleKind =
+        tab != null &&
+        (tab.fileKind === "docx" ||
+          tab.fileKind === "xlsx" ||
+          tab.fileKind === "pptx" ||
+          tab.fileKind === "excalidraw");
       const viewportPreview =
         tab?.editorMode === "preview" &&
         (tab.fileKind === "image" || tab.fileKind === "html");
-      if (viewportPreview) {
+      if (viewerScaleKind || viewportPreview) {
         window.dispatchEvent(
           new CustomEvent("preview-scale", { detail: delta }),
         );
@@ -1178,7 +1188,13 @@ function App() {
 
         case "presentation":
           e.preventDefault();
-          enterPresentation();
+          // pptx 由 PptxViewer 监听的 window 事件进入全屏放映；markdown 仍走
+          // 既有分页快照演示。
+          if (activeTab?.fileKind === "pptx") {
+            window.dispatchEvent(new CustomEvent("presentation-enter"));
+          } else {
+            enterPresentation();
+          }
           return;
 
         case "toggle-pin-file":

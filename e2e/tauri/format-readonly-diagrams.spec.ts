@@ -171,3 +171,86 @@ test("三格式页签不可保存（Cmd+S 不写盘）", async ({ page }) => {
     expect(saved).toBe(0);
   }
 });
+
+test("excalidraw 绑定文字在容器内居中 + 深色主题配色滤镜 + 缩放", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_excalidraw_scene__ = {
+        elements: [
+          { id: "box", kind: "rectangle", x: 580, y: 340, width: 280, height: 50, angle: 0,
+            strokeColor: "#047857", backgroundColor: "#a7f3d0", text: null, fontSize: null, points: [], rounded: true },
+          { id: "tb", kind: "text", x: 720, y: 355, width: 200, height: 25, angle: 0,
+            strokeColor: "#047857", backgroundColor: "transparent", text: "隐患排查治理流程", fontSize: 18, points: [],
+            containerId: "box", textAlign: "center", verticalAlign: "middle" }
+        ]
+      };
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/bound.excalidraw", "");
+  const svg = page.getByTestId("excalidraw-svg");
+  await expect(svg).toHaveCount(1);
+  const text = svg.locator("text");
+  await expect(text).toHaveText("隐患排查治理流程");
+  expect(await text.getAttribute("x")).toBe("720");
+  expect(await text.getAttribute("y")).toBe("365");
+  expect(await text.getAttribute("text-anchor")).toBe("middle");
+  const rect = svg.locator("rect");
+  expect(parseFloat((await rect.getAttribute("rx")) ?? "0")).toBeGreaterThan(0);
+
+  // 深色主题：SVG 应用 Excalidraw 式反色滤镜。
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  const filter = await svg.evaluate((el) => getComputedStyle(el).filter);
+  expect(filter).toContain("invert(0.93)");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+  });
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("110%");
+  const stageScale = () =>
+    page.locator(".excalidraw-canvas").evaluate((el) => {
+      const m = new DOMMatrix(getComputedStyle(el).transform);
+      return m.a;
+    });
+  await expect.poll(stageScale).toBeCloseTo(1.1, 2);
+
+  // 先缩成整页可见，再放大：缩放需继续增长（不能捏合到整页后卡死）。
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i += 1) {
+      window.dispatchEvent(new CustomEvent("preview-scale", { detail: -1 }));
+    }
+  });
+  await expect.poll(stageScale).toBeLessThan(1);
+  const fitted = await stageScale();
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+  });
+  await expect.poll(stageScale).toBeGreaterThan(fitted);
+
+  // 拖动平移：viewport 指针拖动改变 stage 的 translate。
+  const viewport = page.getByTestId("excalidraw-viewport");
+  const box = await viewport.boundingBox();
+  expect(box).not.toBeNull();
+  if (box) {
+    const before = await page
+      .locator(".excalidraw-canvas")
+      .evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).e);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      box.x + box.width / 2 + 48,
+      box.y + box.height / 2 + 24,
+    );
+    await page.mouse.up();
+    const after = await page
+      .locator(".excalidraw-canvas")
+      .evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).e);
+    expect(after - before).toBeGreaterThan(20);
+  }
+});

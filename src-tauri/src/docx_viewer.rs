@@ -699,6 +699,7 @@ fn parse_structure_paragraph(
 
     let mut align = None;
     let mut style: Option<String> = None;
+    let mut outline_level: Option<u8> = None;
     let mut in_num_pr = false;
     let mut list_ordered: Option<bool> = None;
     let mut runs: Vec<DocRun> = Vec::new();
@@ -709,7 +710,26 @@ fn parse_structure_paragraph(
             Ok(Event::Eof) => break,
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
                 b"pPr" => {}
+                b"outlineLvl" => {
+                    if let Some(raw) = attr_value(e.attributes(), "val") {
+                        if let Ok(v) = raw.trim().parse::<u8>() {
+                            // OOXML outlineLvl 0-8 对应大纲级别 1-9；正文为 9。
+                            if v < 9 {
+                                outline_level = Some((v + 1).min(6));
+                            }
+                        }
+                    }
+                }
                 b"pStyle" => style = attr_value(e.attributes(), "val").or(style),
+                b"outlineLvl" => {
+                    if let Some(raw) = attr_value(e.attributes(), "val") {
+                        if let Ok(v) = raw.trim().parse::<u8>() {
+                            if v < 9 {
+                                outline_level = Some((v + 1).min(6));
+                            }
+                        }
+                    }
+                }
                 b"jc" => align = attr_value(e.attributes(), "val"),
                 b"numPr" => in_num_pr = true,
                 b"numId" if in_num_pr => {
@@ -749,6 +769,15 @@ fn parse_structure_paragraph(
                     }
                 }
                 b"pStyle" => style = attr_value(e.attributes(), "val").or(style),
+                b"outlineLvl" => {
+                    if let Some(raw) = attr_value(e.attributes(), "val") {
+                        if let Ok(v) = raw.trim().parse::<u8>() {
+                            if v < 9 {
+                                outline_level = Some((v + 1).min(6));
+                            }
+                        }
+                    }
+                }
                 b"jc" => align = attr_value(e.attributes(), "val"),
                 b"numPr" => in_num_pr = true,
                 b"numId" if in_num_pr => {
@@ -792,7 +821,7 @@ fn parse_structure_paragraph(
         .filter(|r| !r.text.is_empty())
         .collect::<Vec<_>>();
 
-    if let Some(level) = style.as_deref().and_then(heading_level) {
+    if let Some(level) = style.as_deref().and_then(heading_level).or(outline_level) {
         return Ok(Some((
             DocBlock::Heading {
                 level,
@@ -1122,6 +1151,7 @@ fn parse_paragraph(
 
     let mut align = None;
     let mut style: Option<String> = None;
+    let mut outline_level: Option<u8> = None;
     let mut in_num_pr = false;
     let mut list_ordered: Option<bool> = None;
     let mut runs: Vec<DocRun> = Vec::new();
@@ -2029,5 +2059,28 @@ mod tests {
             units.len(),
             out_path.display()
         );
+    }
+
+    #[test]
+    fn structure_recognizes_direct_outline_lvl_as_heading() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+          <w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>一级标题</w:t></w:r></w:p>
+          <w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>1.1 二级标题</w:t></w:r></w:p>
+          <w:p><w:pPr><w:outlineLvl w:val="9"/></w:pPr><w:r><w:t>正文</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let units = parse_document_structure(xml).expect("parse");
+        assert_eq!(units[0].kind, DocxStructureKind::Heading);
+        assert!(matches!(
+            &units[0].body,
+            DocxStructureBody::Heading { level: 1, runs } if runs[0].text == "一级标题"
+        ));
+        assert_eq!(units[0].heading_path, vec!["一级标题"]);
+        assert_eq!(units[1].kind, DocxStructureKind::Heading);
+        assert!(matches!(
+            &units[1].body,
+            DocxStructureBody::Heading { level: 2, runs } if runs[0].text == "1.1 二级标题"
+        ));
+        assert_eq!(units[1].heading_path, vec!["一级标题", "1.1 二级标题"]);
+        assert_eq!(units[2].kind, DocxStructureKind::Paragraph);
     }
 }

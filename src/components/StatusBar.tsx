@@ -12,11 +12,11 @@ import { readPercentOf } from "../lib/railCards";
 import { useSinkExemptRect } from "../hooks/useSinkExemptRect";
 
 import {
-  READER_WIDTH_MAX,
   READER_WIDTH_MIN,
   READER_WIDTH_PRESETS,
   READER_WIDTH_STEP,
 } from "../lib/readerWidth";
+import { useReaderWidthMax } from "../hooks/useReaderWidthMax";
 
 /** 宽度弹层的关闭宽限：足够让指针从按钮跨到弹层里。 */
 const WIDTH_CLOSE_MS = 200;
@@ -112,9 +112,7 @@ function statusPopoverBox(
     left: Math.min(
       Math.max(center - width / 2, STATUS_POPOVER_GAP),
       Math.max(
-        window.innerWidth -
-          STATUS_POPOVER_GAP -
-          (width * (1 + scale)) / 2,
+        window.innerWidth - STATUS_POPOVER_GAP - (width * (1 + scale)) / 2,
         STATUS_POPOVER_GAP,
       ),
     ),
@@ -139,6 +137,7 @@ export default function StatusBar({
   const tabs = useStore((s) => s.tabs);
   const scrollPositions = useStore((s) => s.scrollPositions);
   const readerWidth = useEditorStore((s) => s.config.readerWidth ?? 1080);
+  const readerWidthMax = useReaderWidthMax();
 
   const activeTab = activeTabId ? tabs[activeTabId] : undefined;
   const content = activeTab?.content ?? "";
@@ -165,7 +164,7 @@ export default function StatusBar({
   };
   // 每次渲染现量按钮：状态栏 zoom 后按钮会移动，打开时快照的 rect 会过期（#1652）。
   const themeRect = themeOpen
-    ? themeBtnRef.current?.getBoundingClientRect() ?? null
+    ? (themeBtnRef.current?.getBoundingClientRect() ?? null)
     : null;
   const themeScale = themeRect ? panelScale() : 1;
   const themeBox = statusPopoverBox(themeRect, THEME_MENU_W, themeScale);
@@ -176,7 +175,7 @@ export default function StatusBar({
   const widthCloseTimer = useRef<number | null>(null);
   // 与主题菜单同因：现量按钮，避免 zoom 变化后锚点过期（#1652）。
   const widthRect = widthOpen
-    ? widthBtnRef.current?.getBoundingClientRect() ?? null
+    ? (widthBtnRef.current?.getBoundingClientRect() ?? null)
     : null;
   const widthScale = widthRect ? panelScale() : 1;
   const widthBox = statusPopoverBox(widthRect, WIDTH_PANEL_W, widthScale);
@@ -290,7 +289,11 @@ export default function StatusBar({
   // 须登记给 hitTest 探针，否则覆盖区点击被穿透进下层网页（晨测实证）。
   useSinkExemptRect("status-bar", statusBarRef, true);
   useSinkExemptRect("theme-menu", themeMenuRef, themeOpen && themeRect != null);
-  useSinkExemptRect("width-panel", widthPanelRef, widthOpen && widthRect != null);
+  useSinkExemptRect(
+    "width-panel",
+    widthPanelRef,
+    widthOpen && widthRect != null,
+  );
 
   return (
     <footer
@@ -383,9 +386,9 @@ export default function StatusBar({
                   data-testid="width-slider"
                   type="range"
                   min={READER_WIDTH_MIN}
-                  max={READER_WIDTH_MAX}
+                  max={readerWidthMax}
                   step={READER_WIDTH_STEP}
-                  value={Math.min(READER_WIDTH_MAX, readerWidth)}
+                  value={Math.min(readerWidthMax, readerWidth)}
                   onChange={(e) => onSetReaderWidth(Number(e.target.value))}
                   onPointerDown={beginConfigInteraction}
                   onPointerUp={endConfigInteraction}

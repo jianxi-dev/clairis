@@ -947,7 +947,7 @@ fn check_heading_fonts(fonts: &Option<HeadingFonts>) -> Result<(), AppError> {
 pub fn validate_config(config: &AppConfig) -> Result<(), AppError> {
     check_range("fontSize", config.font_size, 8.0, 96.0)?;
     check_range("readerFontSize", config.reader_font_size, 8.0, 96.0)?;
-    check_range("readerWidth", config.reader_width, 480.0, 2400.0)?;
+    check_range("readerWidth", config.reader_width, 480.0, 4096.0)?;
     check_range("sidebarLeftWidth", config.sidebar_left_width, 0.0, 800.0)?;
     check_range("sidebarRightWidth", config.sidebar_right_width, 0.0, 800.0)?;
     check_range(
@@ -1990,7 +1990,7 @@ pub(crate) const SKILL_MAP: &str = r#"# Biaoyue 配置地图
 | --- | --- |
 | `fontSize` | 8–96 |
 | `readerFontSize` | 8–96 |
-| `readerWidth` | 480–2400 |
+| `readerWidth` | 480–4096 |
 | `sidebarLeftWidth` / `sidebarRightWidth` | 0–800 |
 | `horizontalSplitRatio` / `verticalSplitRatio` | 0–1 |
 | `theme` | `light` / `dark` / `warm` / `system` |
@@ -2622,6 +2622,8 @@ mod tests {
         config.reader_width = Some(479.0);
         assert!(validate_config(&config).is_err());
         config.reader_width = Some(2400.0);
+        assert!(validate_config(&config).is_ok());
+        config.reader_width = Some(4096.0);
         assert!(validate_config(&config).is_ok());
 
         config.theme = Some("neon".into());

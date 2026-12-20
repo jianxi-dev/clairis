@@ -66,12 +66,14 @@ const IMAGE_EXTENSIONS: &[&str] = &[
 
 const AUDIO_EXTENSIONS: &[&str] = &["mp3", "m4a", "wav", "flac", "ogg", "aac"];
 
-const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "webm", "m4v", "mkv", "avi"];
+const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "mov", "webm", "m4v", "mkv", "avi", "wmv", "mpg", "mpeg",
+];
 
 const BINARY_EXTENSIONS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "avif", "heif", "heic", "mp4",
-    "mov", "webm", "m4v", "mkv", "avi", "mp3", "m4a", "wav", "flac", "ogg", "aac", "docx", "xlsx",
-    "pptx", "xmind",
+    "mov", "webm", "m4v", "mkv", "avi", "wmv", "mpg", "mpeg", "mp3", "m4a", "wav", "flac", "ogg",
+    "aac", "docx", "xlsx", "pptx", "xmind",
 ];
 
 fn extension_of(path: &Path) -> Option<String> {

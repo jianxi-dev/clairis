@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   excelSerialToDateString,
   excelSerialToDateTimeString,
+  colorToCss,
   formatXlsxCell,
   type XlsxNumberFormat,
 } from "../lib/xlsxFormat";
@@ -53,7 +54,10 @@ describe("formatXlsxCell 数字格式", () => {
 
   it("千分位 + 2 位小数 #,##0.00", () => {
     expect(
-      formatXlsxCell({ value: "1234.567", format: fmt("#,##0.00", "thousands") }),
+      formatXlsxCell({
+        value: "1234.567",
+        format: fmt("#,##0.00", "thousands"),
+      }),
     ).toBe("1,234.57");
   });
 
@@ -63,7 +67,7 @@ describe("formatXlsxCell 数字格式", () => {
     ).toBe("85.67%");
   });
 
-  it("货币 \"¥\"#,##0.00", () => {
+  it('货币 "¥"#,##0.00', () => {
     expect(
       formatXlsxCell({
         value: "1234.567",
@@ -125,7 +129,10 @@ describe("formatXlsxCell 日期格式", () => {
 
   it("缺 dateValue 时按序列号换算", () => {
     expect(
-      formatXlsxCell({ value: "46336", format: fmt("yyyy-mm-dd", "date", 166) }),
+      formatXlsxCell({
+        value: "46336",
+        format: fmt("yyyy-mm-dd", "date", 166),
+      }),
     ).toBe("2026-11-10");
   });
 
@@ -142,5 +149,21 @@ describe("formatXlsxCell 日期格式", () => {
     expect(
       formatXlsxCell({ value: "不是日期", format: fmt("yyyy-mm-dd", "date") }),
     ).toBe("不是日期");
+  });
+});
+
+describe("colorToCss 颜色解析", () => {
+  it("主题色（Office 调色板）、索引色、RGB 均解析", () => {
+    expect(colorToCss({ type: "theme", theme: 4 })).toBe("rgb(91, 155, 213)");
+    expect(colorToCss({ type: "theme", theme: 0 })).toBe("rgb(255, 255, 255)");
+    expect(colorToCss({ type: "indexed", indexed: 8 })).toBe("rgb(0, 0, 0)");
+    expect(colorToCss({ type: "indexed", indexed: 64 })).toBeNull();
+    expect(colorToCss({ type: "rgb", rgb: "FFFF0000" })).toBe("rgb(255, 0, 0)");
+  });
+
+  it("tint 在 HLS 明度上提亮", () => {
+    const tinted = colorToCss({ type: "theme", theme: 4, tint: 0.4 });
+    expect(tinted).toMatch(/^rgb\(/);
+    expect(tinted).not.toBe("rgb(91, 155, 213)");
   });
 });

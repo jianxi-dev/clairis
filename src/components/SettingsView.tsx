@@ -57,11 +57,11 @@ import { getActiveEditorView } from "../editors/editorRef";
 import type { ToolbarSlotItem } from "../editors/orchestration/slots";
 import { ROULETTE_HOTKEY_DEFAULT } from "../editors/orchestration/roulette";
 import {
-  READER_WIDTH_MAX,
   READER_WIDTH_MIN,
   READER_WIDTH_PRESETS,
   READER_WIDTH_STEP,
 } from "../lib/readerWidth";
+import { useReaderWidthMax } from "../hooks/useReaderWidthMax";
 import {
   HEADING_FONT_STACK,
   HEADING_LEVELS,
@@ -936,6 +936,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   );
   const readerFontSize = useEditorStore((s) => s.config.readerFontSize ?? 17);
   const readerWidth = useEditorStore((s) => s.config.readerWidth ?? 1080);
+  const readerWidthMax = useReaderWidthMax();
   const selectionToolbar = useEditorStore(
     (s) => s.config.selectionToolbar ?? "capsule",
   );
@@ -1942,9 +1943,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       const label =
         CLEAR_SCOPES.find((s) => s.id === result.scope)?.label ?? result.scope;
       setClearNotice(
-        result.removed > 0
-          ? `已清空${label}。`
-          : `${label}没有可清理的内容。`,
+        result.removed > 0 ? `已清空${label}。` : `${label}没有可清理的内容。`,
       );
     } catch {
       setClearNotice("清理失败，请重试。");
@@ -3496,10 +3495,10 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                     type="range"
                     data-testid="reader-width-range"
                     min={READER_WIDTH_MIN}
-                    max={READER_WIDTH_MAX}
+                    max={readerWidthMax}
                     step={READER_WIDTH_STEP}
                     value={Math.min(
-                      READER_WIDTH_MAX,
+                      readerWidthMax,
                       Math.max(READER_WIDTH_MIN, readerWidth),
                     )}
                     aria-label="正文行宽"

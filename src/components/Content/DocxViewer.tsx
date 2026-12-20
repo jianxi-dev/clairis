@@ -1,12 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { base64ToBytes } from "../../lib/export/base64";
 import {
+  buildDocxOutline,
   renderDocxToContainer,
+  type DocxOutlineEntry,
   type DocxStructureUnit,
 } from "../../lib/docxRender";
+import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
 
 /**
  * docx 只读查看（format-fidelity-a 票 2.3 / #2794）。
@@ -27,18 +30,32 @@ import {
 interface DocxViewerProps {
   /** docx 绝对路径；为空时显示占位。 */
   filePath: string | null;
+  /** 页签级会话键：切换文件回来仍保持缩放，关页签/重启重置。 */
+  sessionKey?: string | null;
 }
 
-export default function DocxViewer({ filePath }: DocxViewerProps) {
+export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
   const [units, setUnits] = useState<DocxStructureUnit[]>([]);
+  const [outline, setOutline] = useState<DocxOutlineEntry[]>([]);
+  const [showOutline, setShowOutline] = useState(true);
+  const [activeOutlineKey, setActiveOutlineKey] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const styleRef = useRef<HTMLDivElement | null>(null);
   const pendingBytes = useRef<Uint8Array | null>(null);
   const renderChain = useRef<Promise<void>>(Promise.resolve());
   const [renderToken, setRenderToken] = useState(0);
+  const { zoom, zoomIn, zoomOut, reset, attachContainer } =
+    useViewerZoom(sessionKey);
+  const setBodyNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      containerRef.current = node;
+      attachContainer(node);
+    },
+    [attachContainer],
+  );
 
   // 第一阶段：取字节 + 结构（只读命令，无副作用）。容器此时可能尚未挂载
   // （loading 态不渲染内容容器），故结果先入 state。
@@ -47,6 +64,8 @@ export default function DocxViewer({ filePath }: DocxViewerProps) {
     pendingBytes.current = null;
     containerRef.current?.replaceChildren();
     styleRef.current?.replaceChildren();
+    setOutline([]);
+    setActiveOutlineKey(null);
 
     if (!filePath) {
       setError(null);
@@ -115,12 +134,34 @@ export default function DocxViewer({ filePath }: DocxViewerProps) {
       }
       setLoading(false);
       setReady(true);
+      try {
+        setOutline(buildDocxOutline(container, units));
+      } catch (e: unknown) {
+        log.warn("DocxViewer", "构建 docx 大纲失败", e);
+        setOutline([]);
+      }
     });
     renderChain.current = task;
     return () => {
       cancelled = true;
     };
   }, [filePath, units, renderToken]);
+
+  const jumpToOutline = useCallback((entry: DocxOutlineEntry) => {
+    const container = containerRef.current;
+    if (!container) return;
+    const nodes = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-docx-outline-key]"),
+    );
+    const target = nodes.find(
+      (node) => node.getAttribute("data-docx-outline-key") === entry.key,
+    );
+    if (!target) return;
+    setActiveOutlineKey(entry.key);
+    if (typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
+  }, []);
 
   const stateText = error
     ? error
@@ -150,11 +191,67 @@ export default function DocxViewer({ filePath }: DocxViewerProps) {
         className="viewer-scope docx-readonly"
         data-testid="docx-viewer-content"
       >
+        <ViewerZoomBar
+          zoom={zoom}
+          onZoomIn={zoomIn}
+          onZoomOut={zoomOut}
+          onReset={reset}
+          leading={
+            outline.length > 0 ? (
+              <button
+                type="button"
+                className="viewer-toolbar-button"
+                data-testid="docx-outline-toggle"
+                aria-pressed={showOutline}
+                onClick={() => setShowOutline((v) => !v)}
+              >
+                {showOutline ? "隐藏大纲" : `大纲（${outline.length}）`}
+              </button>
+            ) : null
+          }
+        />
         {loading || !ready ? (
           <div className="docx-state">正在读取 Word 文档…</div>
         ) : null}
-        {/* docx-preview 把 <section class="docx"> 写进 bodyContainer、<style> 写进 styleContainer。 */}
-        <div ref={containerRef} className="docx-body" />
+        <div
+          className={`docx-shell${showOutline && outline.length > 0 ? " has-outline" : ""}`}
+        >
+          {showOutline && outline.length > 0 ? (
+            <aside
+              className="docx-outline"
+              data-testid="docx-outline"
+              aria-label="文档大纲"
+            >
+              <div className="docx-outline-title">大纲</div>
+              <nav className="docx-outline-list">
+                {outline.map((entry) => (
+                  <button
+                    key={entry.key}
+                    type="button"
+                    className={`docx-outline-item${activeOutlineKey === entry.key ? " is-active" : ""}`}
+                    data-testid="docx-outline-item"
+                    data-level={entry.level}
+                    style={{
+                      paddingLeft: `${0.45 + (entry.level - 1) * 0.75}em`,
+                    }}
+                    title={entry.text}
+                    onClick={() => jumpToOutline(entry)}
+                  >
+                    {entry.text}
+                  </button>
+                ))}
+              </nav>
+            </aside>
+          ) : null}
+          <div className="docx-main">
+            {/* docx-preview 把 <section class="docx"> 写进 bodyContainer、<style> 写进 styleContainer。 */}
+            <div
+              ref={setBodyNode}
+              className="docx-body"
+              style={{ zoom: zoom !== 1 ? zoom : undefined }}
+            />
+          </div>
+        </div>
         <div ref={styleRef} className="docx-styles" aria-hidden="true" />
       </div>
     </div>

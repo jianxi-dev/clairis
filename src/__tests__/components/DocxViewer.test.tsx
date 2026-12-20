@@ -10,10 +10,16 @@ import {
 import { cleanup, render, waitFor } from "@testing-library/react";
 import fs from "node:fs";
 import path from "node:path";
+import JSZip from "jszip";
 import { fileURLToPath } from "node:url";
 import DocxViewer from "../../components/Content/DocxViewer";
 import {
   applyDocxAnchors,
+  applyDocxTableInfo,
+  buildDocxOutline,
+  enhanceDocxLayout,
+  markDocxThemeColors,
+  parseDocxTableInfo,
   sanitizeDocxDom,
   type DocxStructureUnit,
 } from "../../lib/docxRender";
@@ -256,5 +262,228 @@ describe("docxRender 净化与锚点", () => {
       host.querySelectorAll("[data-biaoyue-anchor]"),
     ).map((el) => el.getAttribute("data-biaoyue-anchor"));
     expect(anchors).toEqual(["k0", "k1"]);
+  });
+});
+
+describe("enhanceDocxLayout 版面增强", () => {
+  it("缺省页边距补回、左对齐正文改两端对齐；标题 / 居中 / 目录行保持原样", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx" style="width: 595pt"><article>
+      <p id="body" style="text-align: left">正文段落</p>
+      <p id="center" style="text-align: center">居中标题</p>
+      <p id="heading" class="docx_heading1">一级标题</p>
+      <p id="toc"><span class="docx-tab-stop"> </span><span>1</span></p>
+    </article></section>`;
+    enhanceDocxLayout(host);
+    const section = host.querySelector("section.docx") as HTMLElement;
+    expect(section.style.padding).toBe("72pt 90pt");
+    expect((host.querySelector("#body") as HTMLElement).style.textAlign).toBe(
+      "justify",
+    );
+    expect((host.querySelector("#center") as HTMLElement).style.textAlign).toBe(
+      "center",
+    );
+    expect(
+      (host.querySelector("#heading") as HTMLElement).style.textAlign,
+    ).not.toBe("justify");
+    expect((host.querySelector("#toc") as HTMLElement).style.textAlign).toBe(
+      "",
+    );
+  });
+
+  it("已声明 padding 的多页 section 不覆盖原边距，后续页同样应用对齐", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx" style="padding: 10pt 20pt"><article>
+      <p id="p1" style="text-align: left">第一页</p>
+    </article></section>
+    <section class="docx" style="width: 595pt"><article>
+      <p id="p2" style="text-align: left">第二页</p>
+    </article></section>`;
+    enhanceDocxLayout(host);
+    const sections = host.querySelectorAll<HTMLElement>("section.docx");
+    expect(sections[0].style.padding).toBe("10pt 20pt");
+    expect(sections[1].style.padding).toBe("72pt 90pt");
+    expect((host.querySelector("#p1") as HTMLElement).style.textAlign).toBe(
+      "justify",
+    );
+    expect((host.querySelector("#p2") as HTMLElement).style.textAlign).toBe(
+      "justify",
+    );
+  });
+});
+
+describe("DocxViewer 缩放工具条", () => {
+  it("preview-scale 放大 .docx-body（含缩放条），不产生第二个查看器", async () => {
+    mockDocxFixture();
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(
+        structure.length,
+      );
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="viewer-zoom-bar"]'),
+      ).not.toBeNull();
+    });
+    // 用原生事件驱动 App 级 preview-scale 通道。
+    window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+    await waitFor(() => {
+      const body = container.querySelector(".docx-body") as HTMLElement;
+      expect(parseFloat(body.style.zoom)).toBeCloseTo(1.1, 2);
+    });
+    expect(
+      container.querySelector('[data-testid="viewer-zoom-value"]')?.textContent,
+    ).toBe("110%");
+  });
+});
+
+describe("docx 表格样式 / 深色主题 / 大纲", () => {
+  async function buildMinimalTableDocx(): Promise<Uint8Array> {
+    const zip = new JSZip();
+    zip.file(
+      "word/document.xml",
+      `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:tbl><w:tblPr><w:tblStyle w:val="Grid"/><w:tblW w:w="0" w:type="auto"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+        <w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc></w:tr>
+      </w:tbl></w:body></w:document>`,
+    );
+    zip.file(
+      "word/styles.xml",
+      `<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:style w:type="table" w:styleId="Grid"><w:tblPr><w:tblBorders>
+          <w:top w:val="single" w:sz="4" w:color="000000"/>
+          <w:left w:val="single" w:sz="4" w:color="000000"/>
+          <w:bottom w:val="single" w:sz="4" w:color="000000"/>
+          <w:right w:val="single" w:sz="4" w:color="000000"/>
+          <w:insideH w:val="single" w:sz="4" w:color="000000"/>
+          <w:insideV w:val="single" w:sz="4" w:color="000000"/>
+        </w:tblBorders></w:tblPr></w:style>
+      </w:styles>`,
+    );
+    return zip.generateAsync({ type: "uint8array" });
+  }
+
+  it("解析表格样式 tblBorders 并把网格线 / auto 宽度写回表格 DOM", async () => {
+    const bytes = await buildMinimalTableDocx();
+    const infos = await parseDocxTableInfo(bytes);
+    expect(infos).toHaveLength(1);
+    expect(infos[0].autoWidth).toBe(true);
+    expect(infos[0].borders.insideH?.color).toBe("#000000");
+    expect(infos[0].borders.insideV?.css).toContain("solid #000000");
+
+    const host = document.createElement("div");
+    host.innerHTML =
+      "<table><tbody><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></tbody></table>";
+    applyDocxTableInfo(host, infos);
+    const table = host.querySelector("table") as HTMLTableElement;
+    expect(table.getAttribute("data-docx-table-autowidth")).toBe("true");
+    const cells = Array.from(host.querySelectorAll("td")) as HTMLElement[];
+    // 内部横向 / 纵向网格线均补齐（docx-preview 原本漏掉 insideH/insideV）。
+    expect(cells[0].style.borderBottom).toContain("solid");
+    expect(cells[0].style.borderRight).toContain("solid");
+    expect(cells[1].style.borderRight).toContain("solid");
+  });
+
+  it("深色主题标记浅底 / 深字 / 深边框节点（不改亮色主题行为）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article><table><tr>
+      <td style="background-color: rgb(241, 241, 241); color: rgb(0, 0, 0); border-top: 0.5pt solid rgb(0, 0, 0)">表头</td>
+    </tr></table></article></section>`;
+    const td = host.querySelector("td") as HTMLElement;
+    markDocxThemeColors(host);
+    expect(td.getAttribute("data-docx-light-bg")).toBe("true");
+    expect(td.getAttribute("data-docx-dark-fg")).toBe("true");
+    expect(td.getAttribute("data-docx-border-top")).toBe("true");
+    expect(td.style.getPropertyValue("--docx-orig-bg")).toBe(
+      "rgb(241, 241, 241)",
+    );
+    expect(td.style.getPropertyValue("--docx-orig-border-top")).toBe(
+      "rgb(0, 0, 0)",
+    );
+  });
+
+  it("纯白底纹（Word shd FFFFFF）标记为纸张中性底，不生成白色色块", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p style="background-color: rgb(255, 255, 255)"><span style="background-color: rgb(255, 255, 255)">正文</span></p>
+    </article></section>`;
+    const p = host.querySelector("p") as HTMLElement;
+    const span = host.querySelector("span") as HTMLElement;
+    markDocxThemeColors(host);
+    expect(p.getAttribute("data-docx-paper-bg")).toBe("true");
+    expect(span.getAttribute("data-docx-paper-bg")).toBe("true");
+    expect(p.getAttribute("data-docx-light-bg")).toBeNull();
+    expect(span.getAttribute("data-docx-light-bg")).toBeNull();
+  });
+
+  it("大纲匹配结构层 heading 并跳过未带标记的普通段落 / TOC 文本", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p>章节一 1</p>
+      <p><span id="heading_0"></span>章节一</p>
+      <p>正文内容</p>
+      <p>1.1 小节</p>
+    </article></section>`;
+    const units: DocxStructureUnit[] = [
+      {
+        kind: "heading",
+        headingPath: ["章节一"],
+        blockIndex: 0,
+        contentHash: "h1",
+        blockKey: "heading:章节一:0:h1",
+        heading: { level: 2, runs: [{ text: "章节一" }] },
+      },
+      {
+        kind: "paragraph",
+        headingPath: ["章节一"],
+        blockIndex: 1,
+        contentHash: "p1",
+        blockKey: "paragraph:章节一:1:p1",
+      },
+      {
+        kind: "heading",
+        headingPath: ["章节一"],
+        blockIndex: 2,
+        contentHash: "h2",
+        blockKey: "heading:章节一:2:h2",
+        heading: { level: 3, runs: [{ text: "1.1 小节" }] },
+      },
+    ];
+    const entries = buildDocxOutline(host, units);
+    expect(entries.map((e) => e.text)).toEqual(["章节一", "1.1 小节"]);
+    expect(entries.map((e) => e.level)).toEqual([2, 3]);
+    expect(entries[0].key).toBe("heading:章节一:0:h1");
+    expect(
+      host.querySelector('[data-docx-outline-key="heading:章节一:2:h2"]')
+        ?.textContent,
+    ).toBe("1.1 小节");
+  });
+
+  it("DocxViewer 打开后展示大纲侧栏，按钮可收起 / 展开", async () => {
+    mockDocxFixture();
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="docx-outline"]'),
+      ).not.toBeNull();
+    });
+    const items = container.querySelectorAll(
+      '[data-testid="docx-outline-item"]',
+    );
+    expect(items.length).toBeGreaterThan(0);
+    expect(container.textContent).toContain("Sample Fidelity Document");
+    const toggle = container.querySelector(
+      '[data-testid="docx-outline-toggle"]',
+    ) as HTMLButtonElement;
+    expect(toggle).not.toBeNull();
+    toggle.click();
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="docx-outline"]'),
+      ).toBeNull();
+    });
   });
 });

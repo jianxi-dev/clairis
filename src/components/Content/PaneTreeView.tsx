@@ -941,7 +941,8 @@ function PaneHeader({
                   .filter(
                     (item) =>
                       item.action !== "presentation" ||
-                      activeTab?.fileKind === "markdown",
+                      activeTab?.fileKind === "markdown" ||
+                      activeTab?.fileKind === "pptx",
                   )
                   .filter(
                     (item) => item.action !== "closePane" || showClosePane,

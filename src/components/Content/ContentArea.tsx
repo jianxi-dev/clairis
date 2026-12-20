@@ -749,7 +749,7 @@ function ContentArea({
     if (readerFontSize) vars["--type-font-size"] = `${readerFontSize}px`;
     if (readerWidth) {
       vars["--type-measure"] = `${readerWidth}px`;
-      vars["--type-measure-wide"] = `${Math.min(readerWidth + 120, 1400)}px`;
+      vars["--type-measure-wide"] = `${readerWidth + 120}px`;
     }
     return vars as React.CSSProperties;
   }, [headingColors, headingFonts, bodyFont, readerFontSize, readerWidth]);
@@ -1751,17 +1751,27 @@ function ContentArea({
             }}
           />
         )}
-        {tab?.fileKind === "docx" && tab && <DocxViewer filePath={tab.path} />}
-        {tab?.fileKind === "xlsx" && tab && <XlsxViewer filePath={tab.path} />}
-        {tab?.fileKind === "pptx" && tab && <PptxViewer filePath={tab.path} />}
+        {tab?.fileKind === "docx" && tab && (
+          <DocxViewer key={tab.id} filePath={tab.path} sessionKey={tab.id} />
+        )}
+        {tab?.fileKind === "xlsx" && tab && (
+          <XlsxViewer key={tab.id} filePath={tab.path} sessionKey={tab.id} />
+        )}
+        {tab?.fileKind === "pptx" && tab && (
+          <PptxViewer key={tab.id} filePath={tab.path} sessionKey={tab.id} />
+        )}
         {tab?.fileKind === "xmind" && tab && (
-          <XmindViewer filePath={tab.path} />
+          <XmindViewer key={tab.id} filePath={tab.path} />
         )}
         {tab?.fileKind === "excalidraw" && tab && (
-          <ExcalidrawViewer filePath={tab.path} />
+          <ExcalidrawViewer
+            key={tab.id}
+            filePath={tab.path}
+            sessionKey={tab.id}
+          />
         )}
         {tab?.fileKind === "drawio" && tab && (
-          <DrawioViewer filePath={tab.path} />
+          <DrawioViewer key={tab.id} filePath={tab.path} sessionKey={tab.id} />
         )}
         {editorMode === "preview" &&
           tab &&
@@ -1772,9 +1782,11 @@ function ContentArea({
           tab.fileKind !== "excalidraw" &&
           tab.fileKind !== "drawio" && (
             <PreviewView
+              key={tab.id}
               content={tab.content}
               fileKind={tab.fileKind}
               filePath={tab.path}
+              sessionKey={tab.id}
               onMediaResize={(from, width) => {
                 // 预览态编辑器视图是空的（未预热），写回走文本路径：先 flush
                 // 节流快照，再用与编辑态同一套解析 / 序列化求目标全文，经 store

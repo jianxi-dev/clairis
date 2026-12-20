@@ -94,3 +94,368 @@ describe("PptxViewer 只读渲染", () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 });
+
+describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
+  const STRUCTURED: PptxSlide[] = [
+    {
+      title: "封面",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      background: "#FFFFFF",
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 6096000,
+          h: 6858000,
+          geom: "rect",
+          fill: "#40BAD2",
+          paragraphs: [
+            {
+              align: "center",
+              runs: [
+                { text: "封面标题", size: 40, color: "#FFFFFF", bold: true },
+              ],
+            },
+          ],
+        },
+        {
+          kind: "table",
+          x: 0,
+          y: 0,
+          w: 12192000,
+          h: 2000000,
+          table: {
+            colWidths: [2000000, 2000000],
+            headerFill: "#40BAD2",
+            rows: [
+              {
+                height: 500000,
+                cells: [
+                  {
+                    paragraphs: [{ runs: [{ text: "表头一", size: 18 }] }],
+                    gridSpan: 1,
+                    rowSpan: 1,
+                  },
+                  {
+                    paragraphs: [{ runs: [{ text: "表头二", size: 18 }] }],
+                    gridSpan: 1,
+                    rowSpan: 1,
+                  },
+                ],
+              },
+              {
+                height: 500000,
+                cells: [
+                  {
+                    paragraphs: [{ runs: [{ text: "值一", size: 12 }] }],
+                    gridSpan: 1,
+                    rowSpan: 1,
+                  },
+                  {
+                    paragraphs: [{ runs: [{ text: "值二", size: 12 }] }],
+                    gridSpan: 1,
+                    rowSpan: 1,
+                    hidden: true,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      title: "第二页",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          image: "data:image/png;base64,iVBORw0KGgo=",
+        },
+      ],
+    },
+  ];
+
+  it("渲染结构化幻灯片（形状文本 / 表格 / 图片）而不是纯文本回退", async () => {
+    invokeMock.mockResolvedValue(STRUCTURED);
+    const { container } = render(<PptxViewer filePath="/tmp/real.pptx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(2);
+    });
+    expect(container.querySelector('[data-testid="pptx-title"]')).toBeNull();
+    expect(container.textContent).toContain("封面标题");
+    const shape = container.querySelector(".pptx-shape") as HTMLElement;
+    expect(shape.style.left).toBe("0%");
+    expect(shape.style.width).toBe("50%");
+    expect(shape.style.background).toBe("rgb(64, 186, 210)");
+    const table = container.querySelector('[data-testid="pptx-table"]');
+    expect(table?.textContent).toContain("表头一");
+    expect(table?.textContent).toContain("值一");
+    expect(table?.textContent).not.toContain("值二");
+    const img = container.querySelector(
+      '[data-testid="pptx-image"]',
+    ) as HTMLImageElement;
+    expect(img.getAttribute("src")).toContain("data:image/png;base64,");
+    expect(
+      container.querySelector('[data-testid="pptx-slide-index"]')?.textContent,
+    ).toBe("第 1 / 2 页");
+  });
+
+  it("上一页 / 下一页更新页码与索引，首尾按钮禁用", async () => {
+    invokeMock.mockResolvedValue(STRUCTURED);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/real.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide"]'),
+      ).toHaveLength(2);
+    });
+    const prev = getByTestId("pptx-prev") as HTMLButtonElement;
+    const next = getByTestId("pptx-next") as HTMLButtonElement;
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    next.click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页");
+    });
+    expect(next.disabled).toBe(true);
+    expect(prev.disabled).toBe(false);
+    prev.click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页");
+    });
+  });
+
+  it("preview-scale 放大 .pptx-slides，工具条缩放值同步更新", async () => {
+    invokeMock.mockResolvedValue(STRUCTURED);
+    const { container } = render(<PptxViewer filePath="/tmp/real.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelector(".pptx-slides")).not.toBeNull();
+    });
+    window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+    await waitFor(() => {
+      const slides = container.querySelector(".pptx-slides") as HTMLElement;
+      expect(parseFloat(slides.style.zoom)).toBeCloseTo(1.1, 2);
+    });
+    expect(
+      container.querySelector('[data-testid="viewer-zoom-value"]')?.textContent,
+    ).toBe("110%");
+  });
+});
+
+describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
+  const MEDIA_SLIDE: PptxSlide = {
+    title: "媒体页",
+    blocks: [],
+    width: 12192000,
+    height: 6858000,
+    shapes: [
+      {
+        kind: "image",
+        x: 0,
+        y: 0,
+        w: 914400,
+        h: 914400,
+        image: "data:image/png;base64,iVBORw0KGgo=",
+        href: "开箱即用场景.wmv",
+        linkAction: "ppaction://hlinkfile",
+      },
+      {
+        kind: "shape",
+        x: 0,
+        y: 1000000,
+        w: 5000000,
+        h: 1000000,
+        paragraphs: [
+          {
+            marginLeft: 374650,
+            tabs: [593725],
+            runs: [{ text: "\t标题", size: 16, bold: true }],
+          },
+          {
+            marginLeft: 374650,
+            tabs: [593725],
+            runs: [{ text: "前缀\t副标题", size: 16 }],
+          },
+        ],
+      },
+      {
+        kind: "table",
+        x: 0,
+        y: 2000000,
+        w: 4000000,
+        h: 1000000,
+        table: {
+          colWidths: [4000000],
+          rows: [
+            {
+              height: 500000,
+              cells: [
+                {
+                  paragraphs: [{ runs: [{ text: "单元格", size: 14 }] }],
+                  padding: [0, 0, 0, 0],
+                  borders: {
+                    top: {
+                      width: 3175,
+                      color: "#0066CC",
+                      style: "solid",
+                      none: false,
+                    },
+                    bottom: {
+                      width: 3175,
+                      color: "#0066CC",
+                      style: "solid",
+                      none: false,
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  it("左侧缩略图渲染并可点击跳页", async () => {
+    invokeMock.mockResolvedValue([MEDIA_SLIDE, MEDIA_SLIDE]);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/real.pptx" />,
+    );
+    await waitFor(() => {
+      expect(getByTestId("pptx-thumbnails")).toBeTruthy();
+    });
+    const thumbs = container.querySelectorAll('[data-testid="pptx-thumbnail"]');
+    expect(thumbs).toHaveLength(2);
+    (thumbs[1] as HTMLButtonElement).click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页");
+    });
+  });
+
+  it("演示按钮进入全屏覆盖层，方向键翻页，Esc 退出", async () => {
+    invokeMock.mockResolvedValue([MEDIA_SLIDE, MEDIA_SLIDE]);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/real.pptx" />);
+    await waitFor(() => expect(getByTestId("pptx-present")).toBeTruthy());
+    getByTestId("pptx-present").click();
+    await waitFor(() => expect(getByTestId("pptx-presentation")).toBeTruthy());
+    expect(getByTestId("pptx-present-index").textContent).toBe("1 / 2");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await waitFor(() =>
+      expect(getByTestId("pptx-present-index").textContent).toBe("2 / 2"),
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await waitFor(() =>
+      expect(
+        document.body.querySelector('[data-testid="pptx-presentation"]'),
+      ).toBeNull(),
+    );
+  });
+
+  it("点击视频缩略图调用 resolve_pptx_media 并派发 open-document-path", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([MEDIA_SLIDE]);
+      if (cmd === "resolve_pptx_media")
+        return Promise.resolve("/Users/test/开箱即用场景.wmv");
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const received: string[] = [];
+    const onOpen = (e: Event) =>
+      received.push((e as CustomEvent<string>).detail);
+    window.addEventListener("open-document-path", onOpen);
+    try {
+      const { container } = render(<PptxViewer filePath="/tmp/real.pptx" />);
+      await waitFor(() =>
+        expect(container.querySelector("[data-pptx-media]")).not.toBeNull(),
+      );
+      (container.querySelector("[data-pptx-media]") as HTMLElement).click();
+      await waitFor(() =>
+        expect(received).toContain("/Users/test/开箱即用场景.wmv"),
+      );
+      expect(invokeMock).toHaveBeenCalledWith("resolve_pptx_media", {
+        path: "/tmp/real.pptx",
+        mediaEntry: null,
+        href: "开箱即用场景.wmv",
+      });
+    } finally {
+      window.removeEventListener("open-document-path", onOpen);
+    }
+  });
+
+  it("段落制表位 / 缩进与表格单元格边框按模型输出", async () => {
+    invokeMock.mockResolvedValue([MEDIA_SLIDE]);
+    const { container } = render(<PptxViewer filePath="/tmp/real.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-tab")).not.toBeNull(),
+    );
+    expect(container.querySelector(".pptx-tab")).not.toBeNull();
+    const para = container.querySelector(".pptx-paragraph") as HTMLElement;
+    expect(para.style.marginLeft).not.toBe("");
+    const td = container.querySelector(".pptx-table td") as HTMLElement;
+    expect(td.style.borderTop).toContain("rgb(0, 102, 204)");
+    expect(td.style.padding).not.toBe("");
+  });
+  it("wrap=none / 垂直文本 / chevron 几何按源语义渲染", async () => {
+    const slide: PptxSlide = {
+      title: "几何",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 1850000,
+          h: 500000,
+          geom: "chevron",
+          fill: "#7E0A18",
+          noWrap: true,
+          paragraphs: [
+            {
+              align: "left",
+              runs: [{ text: "蓝图设计阶段", size: 11, color: "#FFFFFF" }],
+            },
+          ],
+        },
+        {
+          kind: "shape",
+          x: 0,
+          y: 600000,
+          w: 800000,
+          h: 1500000,
+          noWrap: true,
+          vert: "eaVert",
+          paragraphs: [{ runs: [{ text: "明确界定需求", size: 11 }] }],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/geo.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelectorAll(".pptx-shape-text")).toHaveLength(2),
+    );
+    const texts = Array.from(
+      container.querySelectorAll<HTMLElement>(".pptx-shape-text"),
+    );
+    expect(texts[0].classList.contains("pptx-nowrap")).toBe(true);
+    expect(texts[0].style.paddingLeft).not.toBe("");
+    expect(texts[1].classList.contains("pptx-vert-ea")).toBe(true);
+    const fill = container.querySelector(
+      ".pptx-shape-fill",
+    ) as HTMLElement | null;
+    expect(fill?.style.clipPath).toContain("polygon");
+  });
+});
