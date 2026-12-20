@@ -638,6 +638,45 @@ pub fn source_agent_summary(source: &Source) -> serde_json::Value {
     })
 }
 
+/// 数据源五态（与 `index::service` 的 STATUS_* 常量同口径）：
+/// archived / ready / partial_failed / indexing / unindexed。
+/// 只读索引库 `sources_state` 行；库不存在 / 无行 → unindexed（archived 优先）。
+pub(crate) fn source_status(base: &Path, source: &Source) -> &'static str {
+    if source.archived_at.is_some() {
+        return crate::index::service::STATUS_ARCHIVED;
+    }
+    let path = crate::index::db::index_db_path(base);
+    let Ok(conn) = crate::index::service::open_read_only_index(&path) else {
+        return crate::index::service::STATUS_UNINDEXED;
+    };
+    let row = conn.query_row(
+        "SELECT status FROM sources_state WHERE id = ?1",
+        [&source.id],
+        |r| r.get::<_, String>(0),
+    );
+    match row {
+        Ok(status) if !status.is_empty() => match status.as_str() {
+            crate::index::service::STATUS_READY => crate::index::service::STATUS_READY,
+            crate::index::service::STATUS_INDEXING => crate::index::service::STATUS_INDEXING,
+            crate::index::service::STATUS_PARTIAL_FAILED => {
+                crate::index::service::STATUS_PARTIAL_FAILED
+            }
+            _ => crate::index::service::STATUS_UNINDEXED,
+        },
+        _ => crate::index::service::STATUS_UNINDEXED,
+    }
+}
+
+/// 在源 roots 内安全解析相对路径（拒绝对抗遍历 / symlink 逃逸），返回
+/// (canonical 文件, owning root, 归一 rel_path)。供 AI 工具源模式读取复用，
+/// 与命令路径 `resolve_within_source` 同语义（该函数私有，此处 pub(crate) 包装）。
+pub(crate) fn resolve_source_relative(
+    source: &Source,
+    rel: &str,
+) -> Result<(PathBuf, PathBuf, String), SourceError> {
+    resolve_within_source(source, rel)
+}
+
 #[tauri::command]
 pub async fn source_list(app: AppHandle) -> Result<Vec<Source>, SourceError> {
     let base = config::config_base(&app);

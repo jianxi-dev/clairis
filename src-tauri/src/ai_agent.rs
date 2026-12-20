@@ -460,7 +460,7 @@ pub fn tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "doc_outline",
-                "description": "读取当前文档的结构清单（标题 / 段落 / 表格 / 工作表区间 / 图页），返回单元引用与证据单元。只接受句柄，不接受路径。",
+                "description": "读取文档的结构清单（标题 / 段落 / 表格 / 工作表区间 / 图页），返回单元引用与证据单元。接受当前文档句柄 handleId，或已索引数据源文档的 sourceId + docKey；不接受路径。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -468,12 +468,19 @@ pub fn tool_schemas() -> Vec<Value> {
                             "type": "string",
                             "description": "当前文档的临时句柄 id（由系统上下文给出）"
                         },
+                        "sourceId": {
+                            "type": "string",
+                            "description": "已索引数据源 id；与 docKey 同时给出时走源模式"
+                        },
+                        "docKey": {
+                            "type": "string",
+                            "description": "已索引文档的持久身份，形如 `<source_id>:<rel_path>`；与 sourceId 同时给出时走源模式"
+                        },
                         "limit": {
                             "type": "integer",
                             "description": "可选，返回单元上限（缺省 200）"
                         }
                     },
-                    "required": ["handleId"],
                     "additionalProperties": false
                 }
             }
@@ -482,13 +489,21 @@ pub fn tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "doc_read_units",
-                "description": "按单元 id 读取当前文档的结构单元内容，返回证据单元（含 sourceRef 锚点）。只接受句柄与 unitId，不接受路径。",
+                "description": "按单元 id 读取文档的结构单元内容，返回证据单元（含 sourceRef 锚点）。接受当前文档句柄 handleId，或已索引数据源文档的 sourceId + docKey；不接受路径。",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "handleId": {
                             "type": "string",
                             "description": "当前文档的临时句柄 id（由系统上下文给出）"
+                        },
+                        "sourceId": {
+                            "type": "string",
+                            "description": "已索引数据源 id；与 docKey 同时给出时走源模式"
+                        },
+                        "docKey": {
+                            "type": "string",
+                            "description": "已索引文档的持久身份，形如 `<source_id>:<rel_path>`；与 sourceId 同时给出时走源模式"
                         },
                         "unitIds": {
                             "type": "array",
@@ -500,7 +515,6 @@ pub fn tool_schemas() -> Vec<Value> {
                             "description": "可选，返回单元上限（缺省 200）"
                         }
                     },
-                    "required": ["handleId"],
                     "additionalProperties": false
                 }
             }
@@ -542,16 +556,74 @@ pub fn tool_schemas() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "source_list",
+                "description": "列出已配置的数据源摘要（id / name / status / default / archived）。status 取 archived / ready / partial_failed / indexing / unindexed。不返回任何路径。",
+                "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "workspace_search",
+                "description": "在已配置数据源内搜索文档（FTS5 索引优先，无索引回退有界源内扫描）。不扫 home，不接受路径。省略 sourceId / sourceIds / allSources 时用默认源（或唯一源）。结果带 evidenceId + sourceRef 供 [[ev:ID]] 引用。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "搜索词（中文按字、英文小写）" },
+                        "sourceId": { "type": "string", "description": "可选，限定单个数据源 id" },
+                        "sourceIds": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "可选，显式多源（≤8，去重）"
+                        },
+                        "allSources": { "type": "boolean", "description": "可选，跨全部 active 源" },
+                        "kinds": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "可选，按文档类型过滤（markdown / docx / xlsx / drawio / pdf / code 等）"
+                        },
+                        "limit": { "type": "integer", "description": "可选，返回上限（缺省 30，最大 100）" }
+                    },
+                    "required": ["query"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "table_query",
+                "description": "读取已索引 xlsx 文档某个工作表区间的缓存值（不跑公式引擎）。区间单元格数 > 100k 返回 range_too_large；行数 > 256 截断并置 truncated。非 xlsx 文档返回 table_query_xlsx_only。不接受路径。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "sourceId": { "type": "string", "description": "数据源 id" },
+                        "docKey": { "type": "string", "description": "已索引文档持久身份，形如 `<source_id>:<rel_path>`" },
+                        "sheet": { "type": "string", "description": "工作表名" },
+                        "range": { "type": "string", "description": "可选，单元格区间（如 A1:F20）；省略则用近似已用区间" },
+                        "maxRows": { "type": "integer", "description": "可选，返回行上限（缺省 / 钳制 ≤256）" }
+                    },
+                    "required": ["sourceId", "docKey", "sheet"],
+                    "additionalProperties": false
+                }
+            }
+        }),
     ]
 }
 
-/// 四个新工具 schema 是否含 `path` 属性（安全边界：模型不得传路径）。
+/// 全部工具 schema 是否含 `path` 属性（安全边界：模型不得传路径）。
 fn new_tool_schemas_have_no_path() -> bool {
-    const NEW_TOOLS: [&str; 4] = [
+    const NEW_TOOLS: [&str; 7] = [
         "doc_outline",
         "doc_read_units",
         "suggestion_create",
         "suggestion_list",
+        "source_list",
+        "workspace_search",
+        "table_query",
     ];
     tool_schemas()
         .iter()
@@ -899,6 +971,826 @@ fn write_icon_override(
     crate::config::atomic_write(&path, &data)
 }
 
+// ── 数据源工具（source_list / workspace_search / table_query）与源模式 ──────
+
+/// `table_query` 区间单元格数上限（design D11 / §16.2）。
+const TABLE_QUERY_MAX_CELLS: u64 = 100_000;
+/// `table_query` 单次返回行数上限（design D11）。
+const TABLE_QUERY_MAX_ROWS: usize = 256;
+
+fn tool_error(kind: &str, message: impl Into<String>) -> String {
+    json!({
+        "ok": false,
+        "error": { "kind": kind, "message": message.into() }
+    })
+    .to_string()
+}
+
+fn reject_path(args: &Value, hint: &str) -> Option<String> {
+    if args.get("path").is_some() {
+        return Some(tool_error(
+            "validation",
+            format!("工具不接受路径参数（{hint}），请改用内部引用"),
+        ));
+    }
+    None
+}
+
+fn source_ref_for(
+    source_id: &str,
+    doc_key: &str,
+    kind: &str,
+    title: &str,
+    locator: crate::document_service::SourceLocator,
+    quote: &str,
+    revision: &str,
+) -> crate::document_service::SourceRef {
+    crate::document_service::SourceRef {
+        source_id: source_id.to_string(),
+        doc_key: doc_key.to_string(),
+        kind: kind.to_string(),
+        title: title.to_string(),
+        locator,
+        quote: quote.to_string(),
+        revision: revision.to_string(),
+        captured_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+/// 只读索引连接：库存在则只读打开，不存在则内存库（无索引 → 回退扫描）。
+fn read_only_index(base: &Path) -> rusqlite::Connection {
+    let path = crate::index::db::index_db_path(base);
+    crate::index::service::open_read_only_index(&path)
+        .unwrap_or_else(|_| rusqlite::Connection::open_in_memory().expect("in-memory conn"))
+}
+
+fn dispatch_source_list(base: &Path) -> String {
+    if let Err(e) = crate::sources::SourceLookup::load(base) {
+        return tool_error(&e.kind, e.message);
+    }
+    let mut sources = lookup_sources_snapshot(base);
+    sources.sort_by_key(|(source, _)| source.id.clone());
+    let items: Vec<Value> = sources
+        .into_iter()
+        .map(|(source, status)| {
+            json!({
+                "id": source.id,
+                "name": source.name,
+                "status": status,
+                "default": source.default.unwrap_or(false),
+                "archived": source.archived_at.is_some(),
+            })
+        })
+        .collect();
+    tool_ok(json!({ "sources": items }))
+}
+
+fn lookup_sources_snapshot(base: &Path) -> Vec<(crate::sources::Source, &'static str)> {
+    let file = match crate::sources::load_sources(base) {
+        Ok(file) => file,
+        Err(_) => return Vec::new(),
+    };
+    file.sources
+        .iter()
+        .map(|s| (s.clone(), crate::sources::source_status(base, s)))
+        .collect()
+}
+
+fn dispatch_workspace_search(base: &Path, args: &Value) -> String {
+    if let Some(err) = reject_path(args, "workspace_search") {
+        return err;
+    }
+    let query = match args.get("query").and_then(Value::as_str) {
+        Some(q) if !q.trim().is_empty() => q.to_string(),
+        _ => return tool_error("validation", "缺少 query 参数"),
+    };
+    let source_id = args.get("sourceId").and_then(Value::as_str);
+    let source_ids = args.get("sourceIds").and_then(Value::as_array).map(|arr| {
+        arr.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    });
+    if let Some(ids) = &source_ids {
+        if ids.len() > crate::sources::MAX_EXPLICIT_SOURCES {
+            return tool_error(
+                "source_validation",
+                format!(
+                    "sourceIds 最多 {} 个，实为 {}",
+                    crate::sources::MAX_EXPLICIT_SOURCES,
+                    ids.len()
+                ),
+            );
+        }
+    }
+    let all_sources = args.get("allSources").and_then(Value::as_bool).unwrap_or(false);
+    let kinds = args.get("kinds").and_then(Value::as_array).map(|arr| {
+        arr.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    });
+    let limit = args.get("limit").and_then(Value::as_u64).map(|v| v as usize);
+
+    let request = crate::index::search::WorkspaceSearchRequest {
+        query,
+        source_id: source_id.map(str::to_string),
+        source_ids,
+        all_sources,
+        kinds,
+        time: None,
+        limit,
+    };
+    let conn = read_only_index(base);
+    let hits = match crate::index::search::workspace_search(&conn, base, &request) {
+        Ok(hits) => hits,
+        Err(e) => return tool_error(&e.kind, e.message),
+    };
+    let items: Vec<Value> = hits
+        .iter()
+        .map(|hit| {
+            let revision = indexed_revision(&conn, &hit.doc_key);
+            let source_ref = source_ref_for(
+                &hit.source_id,
+                &hit.doc_key,
+                &hit.kind,
+                &hit.title,
+                crate::document_service::SourceLocator::default(),
+                &hit.excerpt,
+                revision.as_deref().unwrap_or(""),
+            );
+            let evidence_id = crate::evidence::next_evidence_id();
+            json!({
+                "sourceId": hit.source_id,
+                "sourceName": hit.source_name,
+                "docKey": hit.doc_key,
+                "kind": hit.kind,
+                "title": hit.title,
+                "relPath": hit.rel_path,
+                "folderPath": hit.folder_path,
+                "excerpt": hit.excerpt,
+                "matchedIn": hit.matched_in,
+                "score": hit.score,
+                "evidenceId": evidence_id,
+                "sourceRef": source_ref,
+            })
+        })
+        .collect();
+    tool_ok(json!({ "hits": items }))
+}
+
+fn indexed_revision(conn: &rusqlite::Connection, doc_key: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT revision_sha256 FROM documents WHERE doc_key = ?1",
+        [doc_key],
+        |row| row.get::<_, String>(0),
+    )
+    .ok()
+}
+
+fn dispatch_table_query(base: &Path, args: &Value) -> String {
+    if let Some(err) = reject_path(args, "table_query") {
+        return err;
+    }
+    let source_id = match args.get("sourceId").and_then(Value::as_str) {
+        Some(v) if !v.trim().is_empty() => v.to_string(),
+        _ => return tool_error("validation", "缺少 sourceId 参数"),
+    };
+    let doc_key = match args.get("docKey").and_then(Value::as_str) {
+        Some(v) if !v.trim().is_empty() => v.to_string(),
+        _ => return tool_error("validation", "缺少 docKey 参数"),
+    };
+    let sheet = match args.get("sheet").and_then(Value::as_str) {
+        Some(v) if !v.trim().is_empty() => v.to_string(),
+        _ => return tool_error("validation", "缺少 sheet 参数"),
+    };
+    if !doc_key.starts_with(&format!("{source_id}:")) {
+        return tool_error(
+            "doc_not_found",
+            format!("docKey `{doc_key}` 不属于数据源 `{source_id}`"),
+        );
+    }
+    let lookup = match crate::sources::SourceLookup::load(base) {
+        Ok(lookup) => lookup,
+        Err(e) => return tool_error(&e.kind, e.message),
+    };
+    let Some(source) = lookup.get(&source_id) else {
+        return tool_error("source_missing", format!("未知数据源：{source_id}"));
+    };
+    if source.archived_at.is_some() {
+        return tool_error("source_archived", format!("数据源已归档：{source_id}"));
+    }
+    let conn = read_only_index(base);
+    let row = conn.query_row(
+        "SELECT kind, rel_path, revision_sha256, status FROM documents WHERE doc_key = ?1",
+        [&doc_key],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        },
+    );
+    let (kind, rel_path, revision, status) = match row {
+        Ok(row) => row,
+        Err(_) => {
+            return tool_error(
+                "doc_not_found",
+                format!("文档未索引或不存在：{doc_key}"),
+            )
+        }
+    };
+    if kind != "xlsx" {
+        return tool_error(
+            "table_query_xlsx_only",
+            format!("table_query 仅支持 xlsx 文档，实为 {kind}"),
+        );
+    }
+    if status != "ready" {
+        return tool_error(
+            "doc_not_found",
+            format!("文档索引状态非 ready：{status}"),
+        );
+    }
+    let (canonical, _owning, _rel) = match crate::sources::resolve_source_relative(source, &rel_path)
+    {
+        Ok(res) => res,
+        Err(e) => return tool_error(&e.kind, e.message),
+    };
+    let current_revision = crate::index::scan::sha256_file(&canonical).unwrap_or_default();
+    if !current_revision.is_empty() && current_revision != revision {
+        return tool_error(
+            "doc_not_found",
+            format!("文档已变更（revision 不匹配），请重新索引：{doc_key}"),
+        );
+    }
+    let sheets = match crate::xlsx_viewer::parse_xlsx_document(&canonical) {
+        Ok(sheets) => sheets,
+        Err(e) => return tool_error("table_query_xlsx_only", format!("xlsx 解析失败：{e}")),
+    };
+    let Some(target) = sheets.into_iter().find(|s| s.name == sheet) else {
+        return tool_error("doc_not_found", format!("工作表不存在：{sheet}"));
+    };
+    let (rows, truncated) = match read_sheet_range(&target, args.get("range"), args.get("maxRows"))
+    {
+        Ok(v) => v,
+        Err(code) => return tool_error(&code, range_error_message(&code)),
+    };
+    let used_range = approximate_used_range(&target);
+    let locator = crate::document_service::SourceLocator {
+        sheet: Some(sheet.clone()),
+        range: Some(used_range.clone()),
+        ..Default::default()
+    };
+    let source_ref = source_ref_for(
+        &source_id,
+        &doc_key,
+        "xlsx",
+        &rel_path,
+        locator.clone(),
+        "",
+        &revision,
+    );
+    let evidence_id = crate::evidence::next_evidence_id();
+    tool_ok(json!({
+        "sheet": sheet,
+        "range": used_range,
+        "rows": rows,
+        "truncated": truncated,
+        "evidenceId": evidence_id,
+        "sourceRef": source_ref,
+    }))
+}
+
+fn range_error_message(code: &str) -> String {
+    match code {
+        "range_too_large" => format!("区间单元格数超过 {TABLE_QUERY_MAX_CELLS}，已拒绝读取"),
+        "range_invalid" => "区间格式非法（应为 A1:B2 形式）".to_string(),
+        "sheet_empty" => "工作表为空".to_string(),
+        other => format!("读取区间失败：{other}"),
+    }
+}
+
+fn parse_cell_ref(reference: &str) -> Option<(u32, u32)> {
+    let col: String = reference
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
+    let row: String = reference.chars().skip_while(|c| c.is_ascii_alphabetic()).collect();
+    if col.is_empty() || row.is_empty() {
+        return None;
+    }
+    let mut col_n = 0u32;
+    for c in col.chars() {
+        col_n = col_n.checked_mul(26)?.checked_add(
+            (c.to_ascii_uppercase() as u32)
+                .checked_sub('A' as u32)?
+                .checked_add(1)?,
+        )?;
+    }
+    let row_n = row.parse::<u32>().ok()?;
+    if col_n == 0 || row_n == 0 {
+        return None;
+    }
+    Some((col_n, row_n))
+}
+
+fn approximate_used_range(sheet: &crate::xlsx_viewer::XlsxSheet) -> String {
+    let mut max_row = 0u32;
+    let mut max_col = 0u32;
+    for row in &sheet.rows {
+        if let Some(r) = row.row_index {
+            max_row = max_row.max(r);
+        }
+        for cell in &row.cells {
+            if let Some((c, r)) = parse_cell_ref(&cell.reference) {
+                max_col = max_col.max(c);
+                max_row = max_row.max(r);
+            }
+        }
+    }
+    if max_row == 0 || max_col == 0 {
+        return "A1:A1".to_string();
+    }
+    format!("A1:{}{}", col_name(max_col), max_row)
+}
+
+fn col_name(mut col: u32) -> String {
+    let mut out = Vec::new();
+    while col > 0 {
+        let rem = (col - 1) % 26;
+        out.push((b'A' + rem as u8) as char);
+        col = (col - 1) / 26;
+    }
+    out.reverse();
+    out.into_iter().collect()
+}
+
+fn read_sheet_range(
+    sheet: &crate::xlsx_viewer::XlsxSheet,
+    range: Option<&Value>,
+    max_rows: Option<&Value>,
+) -> Result<(Vec<Vec<Value>>, bool), String> {
+    let cap = max_rows
+        .and_then(Value::as_u64)
+        .map(|v| (v as usize).clamp(1, TABLE_QUERY_MAX_ROWS))
+        .unwrap_or(TABLE_QUERY_MAX_ROWS);
+    let (start_col, start_row, end_col, end_row) = match range.and_then(Value::as_str) {
+        Some(raw) if !raw.trim().is_empty() => {
+            let parts: Vec<&str> = raw.trim().split(':').collect();
+            if parts.len() != 2 {
+                return Err("range_invalid".into());
+            }
+            let (sc, sr) = parse_cell_ref(parts[0]).ok_or("range_invalid")?;
+            let (ec, er) = parse_cell_ref(parts[1]).ok_or("range_invalid")?;
+            (sc.min(ec), sr.min(er), sc.max(ec), sr.max(er))
+        }
+        _ => {
+            let used = approximate_used_range(sheet);
+            let parts: Vec<&str> = used.split(':').collect();
+            let (sc, sr) = parse_cell_ref(parts[0]).ok_or("range_invalid")?;
+            let (ec, er) = parse_cell_ref(parts[1]).ok_or("range_invalid")?;
+            (sc, sr, ec, er)
+        }
+    };
+    let cells = (end_col.saturating_sub(start_col) as u64 + 1)
+        * (end_row.saturating_sub(start_row) as u64 + 1);
+    if cells > TABLE_QUERY_MAX_CELLS {
+        return Err("range_too_large".into());
+    }
+    let mut rows: Vec<Vec<Value>> = Vec::new();
+    let mut truncated = false;
+    for row in &sheet.rows {
+        let row_idx = match row.row_index {
+            Some(r) => r,
+            None => continue,
+        };
+        if row_idx < start_row {
+            continue;
+        }
+        if row_idx > end_row {
+            break;
+        }
+        if rows.len() >= cap {
+            truncated = true;
+            break;
+        }
+        let mut values: Vec<Value> = Vec::new();
+        for col in start_col..=end_col {
+            let reference = format!("{}{}", col_name(col), row_idx);
+            let value = row
+                .cells
+                .iter()
+                .find(|c| c.reference == reference)
+                .map(cell_value)
+                .unwrap_or(Value::Null);
+            values.push(value);
+        }
+        rows.push(values);
+    }
+    if rows.is_empty() {
+        return Err("sheet_empty".into());
+    }
+    Ok((rows, truncated))
+}
+
+fn cell_value(cell: &crate::xlsx_viewer::XlsxCell) -> Value {
+    match cell.kind {
+        crate::xlsx_viewer::XlsxCellKind::Number => cell
+            .value
+            .parse::<f64>()
+            .map(|n| {
+                if n.fract() == 0.0 && n.abs() < 9.0e15 {
+                    json!(n as i64)
+                } else {
+                    json!(n)
+                }
+            })
+            .unwrap_or_else(|_| Value::String(cell.value.clone())),
+        crate::xlsx_viewer::XlsxCellKind::Bool => {
+            json!(cell.value.eq_ignore_ascii_case("true"))
+        }
+        crate::xlsx_viewer::XlsxCellKind::Empty => Value::Null,
+        _ => Value::String(cell.value.clone()),
+    }
+}
+
+/// 源模式：校验 sourceId + docKey 并解析出 canonical 路径 + 索引行。
+fn resolve_indexed_source_doc(
+    base: &Path,
+    source_id: &str,
+    doc_key: &str,
+) -> Result<
+    (
+        crate::sources::Source,
+        std::path::PathBuf,
+        String,
+        String,
+        String,
+    ),
+    String,
+> {
+    if !doc_key.starts_with(&format!("{source_id}:")) {
+        return Err(tool_error(
+            "doc_not_found",
+            format!("docKey `{doc_key}` 不属于数据源 `{source_id}`"),
+        ));
+    }
+    let lookup = crate::sources::SourceLookup::load(base)
+        .map_err(|e| tool_error(&e.kind, e.message))?;
+    let source = lookup
+        .get(source_id)
+        .ok_or_else(|| tool_error("source_missing", format!("未知数据源：{source_id}")))?;
+    if source.archived_at.is_some() {
+        return Err(tool_error(
+            "source_archived",
+            format!("数据源已归档：{source_id}"),
+        ));
+    }
+    let conn = read_only_index(base);
+    let row = conn
+        .query_row(
+            "SELECT kind, rel_path, revision_sha256, status FROM documents WHERE doc_key = ?1",
+            [doc_key],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .map_err(|_| tool_error("doc_not_found", format!("文档未索引或不存在：{doc_key}")))?;
+    let (kind, rel_path, revision, status) = row;
+    if status != "ready" {
+        return Err(tool_error(
+            "doc_not_found",
+            format!("文档索引状态非 ready：{status}"),
+        ));
+    }
+    let (canonical, _owning, _rel) = crate::sources::resolve_source_relative(source, &rel_path)
+        .map_err(|e| tool_error(&e.kind, e.message))?;
+    Ok((source.clone(), canonical, kind, rel_path, revision))
+}
+
+fn dispatch_doc_source_mode(
+    base: &Path,
+    name: &str,
+    source_id: &str,
+    doc_key: &str,
+    unit_ids: &[String],
+    limit: Option<usize>,
+) -> String {
+    let (source, canonical, kind, rel_path, revision) =
+        match resolve_indexed_source_doc(base, source_id, doc_key) {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+    let title = std::path::Path::new(&rel_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| rel_path.clone());
+    let units = match parse_source_units(&canonical, &kind) {
+        Ok(units) => units,
+        Err(e) => return tool_error("doc_not_found", format!("结构解析失败：{e}")),
+    };
+    let limit = limit.unwrap_or(200).clamp(1, 1000);
+    let selected: Vec<&SourceUnit> = if unit_ids.is_empty() {
+        units.iter().take(limit).collect()
+    } else {
+        units
+            .iter()
+            .filter(|u| unit_ids.iter().any(|id| id == &u.unit_id))
+            .take(limit)
+            .collect()
+    };
+    let evidence: Vec<Value> = selected
+        .iter()
+        .map(|u| {
+            let locator = crate::document_service::SourceLocator {
+                sheet: u.sheet.clone(),
+                range: u.range.clone(),
+                heading_path: (!u.heading_path.is_empty()).then(|| u.heading_path.clone()),
+                slide: None,
+                shape_id: None,
+                unit_id: Some(u.unit_id.clone()),
+            };
+            let source_ref = source_ref_for(
+                &source.id,
+                doc_key,
+                &kind,
+                &title,
+                locator,
+                &u.text.chars().take(200).collect::<String>(),
+                &revision,
+            );
+            let evidence_id = crate::evidence::next_evidence_id();
+            if name == "doc_outline" {
+                json!({
+                    "unitId": u.unit_id,
+                    "unitKind": u.kind.as_str(),
+                    "title": u.title,
+                    "headingPath": u.heading_path,
+                    "excerpt": u.text.chars().take(200).collect::<String>(),
+                    "locator": source_ref.locator,
+                    "sourceRef": source_ref,
+                    "evidenceId": evidence_id,
+                })
+            } else {
+                json!({
+                    "evidenceId": evidence_id,
+                    "sourceRef": source_ref,
+                    "unitKind": u.kind.as_str(),
+                    "text": u.text,
+                    "score": 1.0,
+                    "gaps": [],
+                })
+            }
+        })
+        .collect();
+    let truncated = evidence.len() == limit;
+    tool_ok(json!({
+        "kind": kind,
+        "title": title,
+        "docKey": doc_key,
+        "revision": revision,
+        "units": evidence,
+        "truncated": truncated,
+    }))
+}
+
+struct SourceUnit {
+    unit_id: String,
+    kind: crate::evidence::UnitKind,
+    title: String,
+    heading_path: Vec<String>,
+    sheet: Option<String>,
+    range: Option<String>,
+    text: String,
+}
+
+fn parse_source_units(
+    canonical: &Path,
+    kind: &str,
+) -> Result<Vec<SourceUnit>, crate::errors::AppError> {
+    let mut out = Vec::new();
+    match kind {
+        "docx" => {
+            for u in crate::docx_viewer::read_docx_structure(canonical)? {
+                let (unit_kind, text) = match &u.body {
+                    crate::docx_viewer::DocxStructureBody::Paragraph { runs, .. } => (
+                        crate::evidence::UnitKind::Paragraph,
+                        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+                    ),
+                    crate::docx_viewer::DocxStructureBody::Heading { runs, .. } => (
+                        crate::evidence::UnitKind::Heading,
+                        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+                    ),
+                    crate::docx_viewer::DocxStructureBody::List { runs, .. } => (
+                        crate::evidence::UnitKind::List,
+                        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+                    ),
+                    crate::docx_viewer::DocxStructureBody::Table { rows } => {
+                        let mut text = String::new();
+                        for (ri, row) in rows.iter().enumerate() {
+                            if ri > 0 {
+                                text.push('\n');
+                            }
+                            let cells: Vec<String> = row
+                                .iter()
+                                .map(|cell| {
+                                    let mut parts = Vec::new();
+                                    for b in &cell.blocks {
+                                        parts.push(docx_block_text_pub(b));
+                                    }
+                                    parts.join(" ")
+                                })
+                                .collect();
+                            text.push_str(&cells.join("\t"));
+                        }
+                        (crate::evidence::UnitKind::Table, text)
+                    }
+                };
+                out.push(SourceUnit {
+                    unit_id: u.block_key,
+                    kind: unit_kind,
+                    title: text.chars().take(80).collect(),
+                    heading_path: u.heading_path,
+                    sheet: None,
+                    range: None,
+                    text,
+                });
+            }
+        }
+        "xlsx" => {
+            for sheet in crate::xlsx_viewer::parse_xlsx_document(canonical)? {
+                let mut last_row = 0u32;
+                let mut last_col = 0u32;
+                let mut text = String::new();
+                for (ri, row) in sheet.rows.iter().enumerate() {
+                    if ri > 0 {
+                        text.push('\n');
+                    }
+                    let cells: Vec<String> = row
+                        .cells
+                        .iter()
+                        .map(|c| {
+                            if let Some((col, r)) = parse_cell_ref(&c.reference) {
+                                last_col = last_col.max(col);
+                                last_row = last_row.max(r);
+                            }
+                            c.value.replace('\n', " ").replace('\t', " ")
+                        })
+                        .collect();
+                    text.push_str(&cells.join("\t"));
+                }
+                let range = if last_row == 0 || last_col == 0 {
+                    "A1:A1".to_string()
+                } else {
+                    format!("A1:{}{}", col_name(last_col), last_row)
+                };
+                out.push(SourceUnit {
+                    unit_id: format!("sheet:{}:{}", sheet.name, range),
+                    kind: crate::evidence::UnitKind::SheetRange,
+                    title: sheet.name.clone(),
+                    heading_path: Vec::new(),
+                    sheet: Some(sheet.name),
+                    range: Some(range),
+                    text,
+                });
+            }
+        }
+        "drawio" => {
+            let pages = crate::drawio_viewer::parse_drawio_pages_document(canonical)?;
+            for p in pages.pages {
+                let mut labels: Vec<String> = Vec::new();
+                for n in &p.nodes {
+                    if !n.label.trim().is_empty() {
+                        labels.push(n.label.trim().to_string());
+                    }
+                }
+                for e in &p.edges {
+                    if !e.label.trim().is_empty() {
+                        labels.push(e.label.trim().to_string());
+                    }
+                }
+                let text = if labels.is_empty() {
+                    p.name.clone()
+                } else {
+                    format!("{}（{} 节点 / {} 连线）：{}", p.name, p.nodes.len(), p.edges.len(), labels.join("、"))
+                };
+                out.push(SourceUnit {
+                    unit_id: if p.page_id.is_empty() {
+                        format!("page:{}", p.name)
+                    } else {
+                        format!("page:{}", p.page_id)
+                    },
+                    kind: crate::evidence::UnitKind::Page,
+                    title: p.name.clone(),
+                    heading_path: Vec::new(),
+                    sheet: None,
+                    range: None,
+                    text,
+                });
+            }
+        }
+        _ => {
+            let text = std::fs::read_to_string(canonical)
+                .map_err(|e| crate::errors::AppError::Io {
+                    context: "doc_source_mode".into(),
+                    source: e,
+                })?;
+            out.extend(parse_markdown_source_units(&text));
+        }
+    }
+    Ok(out)
+}
+
+fn docx_block_text_pub(block: &crate::docx_viewer::DocBlock) -> String {
+    match block {
+        crate::docx_viewer::DocBlock::Paragraph { runs, .. }
+        | crate::docx_viewer::DocBlock::Heading { runs, .. } => {
+            runs.iter().map(|r| r.text.as_str()).collect()
+        }
+        crate::docx_viewer::DocBlock::List { items, .. } => items
+            .iter()
+            .flat_map(|para| para.iter())
+            .map(docx_block_text_pub)
+            .collect::<Vec<_>>()
+            .join(" "),
+        crate::docx_viewer::DocBlock::Table { rows } => rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| {
+                        cell.iter()
+                            .map(docx_block_text_pub)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+fn parse_markdown_source_units(text: &str) -> Vec<SourceUnit> {
+    let mut units = Vec::new();
+    let mut heading_path: Vec<String> = Vec::new();
+    let mut index = 0u32;
+    let mut buffer: Vec<String> = Vec::new();
+    let flush = |buffer: &mut Vec<String>,
+                 units: &mut Vec<SourceUnit>,
+                 heading_path: &[String],
+                 index: &mut u32| {
+        let joined = buffer.join("\n").trim().to_string();
+        buffer.clear();
+        if joined.is_empty() {
+            return;
+        }
+        units.push(SourceUnit {
+            unit_id: format!("md:{index}"),
+            kind: crate::evidence::UnitKind::Paragraph,
+            title: joined.chars().take(80).collect(),
+            heading_path: heading_path.to_vec(),
+            sheet: None,
+            range: None,
+            text: joined,
+        });
+        *index += 1;
+    };
+    for line in text.split('\n') {
+        if let Some(rest) = line.trim_start().strip_prefix('#') {
+            let level = rest.chars().take_while(|c| *c == '#').count() + 1;
+            let heading = rest.trim_start_matches('#').trim();
+            if !heading.is_empty() && level <= 6 {
+                flush(&mut buffer, &mut units, &heading_path, &mut index);
+                heading_path.truncate(level - 1);
+                heading_path.push(heading.to_string());
+                units.push(SourceUnit {
+                    unit_id: format!("heading:{index}"),
+                    kind: crate::evidence::UnitKind::Heading,
+                    title: heading.to_string(),
+                    heading_path: heading_path.clone(),
+                    sheet: None,
+                    range: None,
+                    text: heading.to_string(),
+                });
+                index += 1;
+                continue;
+            }
+        }
+        buffer.push(line.to_string());
+    }
+    flush(&mut buffer, &mut units, &heading_path, &mut index);
+    units
+}
+
 /// 执行一个工具调用。任何失败都转成结构化 JSON 字符串（`{ok:false,error}`），
 /// 由循环回灌给模型；只有 `AgentError` 之外的意外才向上冒泡。
 pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, AgentError> {
@@ -1087,16 +1979,45 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
         }
         "doc_outline" | "doc_read_units" => {
             // 安全边界：模型传 `path` 即参数校验错误，且不读任何文件。
-            if args.get("path").is_some() {
-                return Ok(tool_err(&AgentError::validation(
-                    "path",
-                    "工具不接受路径参数，请改用 handleId",
-                )));
+            if let Some(err) = reject_path(args, name) {
+                return Ok(err);
+            }
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
+            let unit_ids = args
+                .get("unitIds")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let source_id = args.get("sourceId").and_then(Value::as_str);
+            let doc_key = args.get("docKey").and_then(Value::as_str);
+            if let (Some(source_id), Some(doc_key)) = (source_id, doc_key) {
+                if source_id.trim().is_empty() || doc_key.trim().is_empty() {
+                    return Ok(tool_error(
+                        "validation",
+                        "sourceId 与 docKey 必须同时非空",
+                    ));
+                }
+                return Ok(dispatch_doc_source_mode(
+                    base,
+                    name,
+                    source_id,
+                    doc_key,
+                    &unit_ids,
+                    limit,
+                ));
             }
             let Some(handle_id) = args.get("handleId").and_then(Value::as_str) else {
                 return Ok(tool_err(&AgentError::validation(
                     "handleId",
-                    "缺少 handleId 参数",
+                    "缺少 handleId 参数（或改用 sourceId + docKey）",
                 )));
             };
             if handle_id.trim().is_empty() {
@@ -1105,23 +2026,9 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
                     "handleId 不能为空",
                 )));
             }
-            let limit = args
-                .get("limit")
-                .and_then(Value::as_u64)
-                .map(|v| v as usize);
             let result = if name == "doc_outline" {
                 crate::document_service::outline_via_handle(handle_id, limit)
             } else {
-                let unit_ids = args
-                    .get("unitIds")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
                 crate::document_service::read_units_via_handle(handle_id, &unit_ids, limit)
             };
             match result {
@@ -1129,6 +2036,14 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
                 Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
             }
         }
+        "source_list" => {
+            if let Some(err) = reject_path(args, "source_list") {
+                return Ok(err);
+            }
+            Ok(dispatch_source_list(base))
+        }
+        "workspace_search" => Ok(dispatch_workspace_search(base, args)),
+        "table_query" => Ok(dispatch_table_query(base, args)),
         "suggestion_create" => {
             let turn_id = args.get("turnId").and_then(Value::as_str).unwrap_or("");
             if turn_id.is_empty() {
@@ -2048,6 +2963,113 @@ mod tests {
         }
     }
 
+    fn test_source(id: &str, name: &str, root: &Path) -> crate::sources::Source {
+        crate::sources::Source {
+            id: id.into(),
+            name: name.into(),
+            roots: vec![root.canonicalize().unwrap().to_string_lossy().into_owned()],
+            exclude_globs: vec![],
+            default: None,
+            archived_at: None,
+            created_at: "2026-12-20T00:00:00+00:00".into(),
+        }
+    }
+
+    fn write_test_sources(base: &Path, sources: &[crate::sources::Source]) {
+        let file = crate::sources::SourcesFile {
+            schema_version: 1,
+            sources: sources.to_vec(),
+        };
+        let path = crate::config::source_config_path(base);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+    }
+
+    fn index_test_source(base: &Path, source: &crate::sources::Source) {
+        let path = crate::index::db::index_db_path(base);
+        let conn = crate::index::db::open_or_rebuild(&path).unwrap().conn;
+        let outcome = crate::index::scan::scan_source(source);
+        for file in &outcome.files {
+            let kind = crate::index::scan::kind_of(&file.canonical);
+            if kind == "unsupported" {
+                continue;
+            }
+            let revision = crate::index::scan::sha256_file(&file.canonical).unwrap();
+            let extracted = crate::index::extract::extract(&file.canonical).unwrap();
+            let doc_key = crate::index::scan::doc_key(&source.id, &file.rel_path);
+            conn.execute(
+                "INSERT INTO documents(doc_key, source_id, kind, rel_path, revision_sha256, mtime, size, status, error, indexed_at)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, 'ready', NULL, '2026-12-20T00:00:00+00:00')",
+                rusqlite::params![doc_key, source.id, extracted.kind.as_str(), file.rel_path, revision, file.mtime, file.size],
+            )
+            .unwrap();
+            for chunk in &extracted.chunks {
+                let heading = crate::index::cjk::normalize(&chunk.heading_path);
+                let title = chunk
+                    .table_header
+                    .as_deref()
+                    .map(crate::index::cjk::normalize)
+                    .unwrap_or_default();
+                let body = crate::index::cjk::normalize(&chunk.text);
+                conn.execute(
+                    "INSERT INTO chunks(doc_key, unit_id, heading_path, table_header, text) VALUES(?1, ?2, ?3, ?4, ?5)",
+                    rusqlite::params![doc_key, chunk.unit_id, chunk.heading_path, chunk.table_header, chunk.text],
+                )
+                .unwrap();
+                let row_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO chunks_fts(rowid, title, path, body, doc_key, source_id, chunk_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    rusqlite::params![row_id, title, heading, body, doc_key, source.id, row_id],
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    fn build_xlsx_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let file = std::fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn xlsx_entries(sheet_xml: &str) -> Vec<(String, Vec<u8>)> {
+        let workbook = r#"<?xml version="1.0"?>
+        <workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+        </workbook>"#;
+        let rels = r#"<?xml version="1.0"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>
+        </Relationships>"#;
+        vec![
+            ("xl/workbook.xml".to_string(), workbook.as_bytes().to_vec()),
+            ("xl/_rels/workbook.xml.rels".to_string(), rels.as_bytes().to_vec()),
+            ("xl/worksheets/sheet1.xml".to_string(), sheet_xml.as_bytes().to_vec()),
+        ]
+    }
+
+    fn sheet_xml_with_rows(rows: &[(u32, &[(&str, &str)])]) -> String {
+        let mut out = String::from("<?xml version=\"1.0\"?><worksheet><sheetData>");
+        for (row_idx, cells) in rows {
+            out.push_str(&format!("<row r=\"{row_idx}\">"));
+            for (reference, value) in *cells {
+                out.push_str(&format!(
+                    "<c r=\"{reference}\" t=\"inlineStr\"><is><t>{value}</t></is></c>"
+                ));
+            }
+            out.push_str("</row>");
+        }
+        out.push_str("</sheetData></worksheet>");
+        out
+    }
+
     #[test]
     fn agent_reply_键集严格六键_camel_case() {
         let reply = AgentReply {
@@ -2313,7 +3335,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_schemas_cover_eleven_tools() {
+    fn tool_schemas_cover_fourteen_tools() {
         let names: Vec<String> = tool_schemas()
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap().to_string())
@@ -2332,6 +3354,9 @@ mod tests {
                 "doc_read_units",
                 "suggestion_create",
                 "suggestion_list",
+                "source_list",
+                "workspace_search",
+                "table_query",
             ]
         );
     }
@@ -2340,8 +3365,31 @@ mod tests {
     fn 新工具_schema_不含_path_属性() {
         assert!(
             new_tool_schemas_have_no_path(),
-            "doc_outline / doc_read_units / suggestion_create / suggestion_list 的 schema 不得含 path 属性"
+            "doc_outline / doc_read_units / suggestion_create / suggestion_list / source_list / workspace_search / table_query 的 schema 不得含 path 属性"
         );
+    }
+
+    #[test]
+    fn doc_源模式_schema_接受_sourceId_docKey_且无_path() {
+        for name in ["doc_outline", "doc_read_units"] {
+            let schemas = tool_schemas();
+            let schema = schemas
+                .iter()
+                .find(|s| s["function"]["name"].as_str() == Some(name))
+                .unwrap_or_else(|| panic!("缺工具 {name}"));
+            let props = schema["function"]["parameters"]["properties"]
+                .as_object()
+                .unwrap();
+            assert!(props.contains_key("sourceId"), "{name} 缺 sourceId");
+            assert!(props.contains_key("docKey"), "{name} 缺 docKey");
+            assert!(!props.contains_key("path"), "{name} 不得含 path");
+            assert!(
+                schema["function"]["parameters"]["required"]
+                    .as_array()
+                    .is_none(),
+                "{name} 不应有 required（handleId / sourceId+docKey 二选一）"
+            );
+        }
     }
 
     #[test]
@@ -2367,6 +3415,35 @@ mod tests {
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(false));
         assert_eq!(parsed["error"]["kind"], json!("validation"));
+
+        let raw = dispatch_tool(
+            dir.path(),
+            "doc_outline",
+            &json!({ "sourceId": "s1", "docKey": "s1:a.md", "path": "/tmp/secret.md" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "源模式传 path 也须拒绝：{raw}");
+        assert_eq!(parsed["error"]["kind"], json!("validation"));
+    }
+
+    #[test]
+    fn 新工具传_path_被拒且零搜索零读取() {
+        let dir = temp_base("new_tool_path_reject");
+        for (name, args) in [
+            ("source_list", json!({ "path": "/tmp/secret" })),
+            ("workspace_search", json!({ "query": "x", "path": "/tmp/secret" })),
+            (
+                "table_query",
+                json!({ "sourceId": "s1", "docKey": "s1:a.xlsx", "sheet": "Sheet1", "path": "/tmp/secret.xlsx" }),
+            ),
+        ] {
+            let raw = dispatch_tool(dir.path(), name, &args).unwrap();
+            let parsed: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(parsed["ok"], json!(false), "{name} 传 path 须拒绝：{raw}");
+            assert_eq!(parsed["error"]["kind"], json!("validation"), "{name}: {raw}");
+            assert!(raw.contains("路径"), "{name}: {raw}");
+        }
     }
 
     #[test]
@@ -2380,18 +3457,417 @@ mod tests {
     }
 
     #[test]
-    fn workspace_search_未启用_未知工具错误且零搜索() {
-        let dir = temp_base("search_off");
-        let raw = dispatch_tool(dir.path(), "workspace_search", &json!({ "q": "x" })).unwrap();
+    fn source_list_返回摘要且无路径字段() {
+        let dir = temp_base("source_list");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        write_test_sources(
+            base,
+            &[test_source("s1", "安全源", &root), test_source("s2", "归档源", &root)],
+        );
+        let path = crate::config::source_config_path(base);
+        let mut file: crate::sources::SourcesFile = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file.sources[1].archived_at = Some("2026-12-20T00:00:00+00:00".into());
+        std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+
+        let raw = dispatch_tool(base, "source_list", &json!({})).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        let items = parsed["result"]["sources"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let s1 = items.iter().find(|s| s["id"] == "s1").unwrap();
+        assert_eq!(s1["name"], "安全源");
+        assert!(s1["status"].is_string());
+        assert!(s1["default"].is_boolean());
+        assert_eq!(s1["archived"], json!(false));
+        let s2 = items.iter().find(|s| s["id"] == "s2").unwrap();
+        assert_eq!(s2["archived"], json!(true));
+        let serialized = parsed.to_string();
+        assert!(!serialized.contains("roots"), "不得含 roots：{serialized}");
+        assert!(!serialized.contains(root.to_string_lossy().as_ref()), "不得含路径：{serialized}");
+        for key in ["roots", "path", "canonical", "absolute"] {
+            assert!(s1.get(key).is_none(), "含路径字段 {key}");
+        }
+    }
+
+    #[test]
+    fn workspace_search_默认源命中带证据包装() {
+        let dir = temp_base("ws_tool");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("隐患报告.md"), "# 隐患治理\n\n隐患排查治理制度。").unwrap();
+        let source = test_source("s1", "安全源", &root);
+        write_test_sources(base, &[source.clone()]);
+        index_test_source(base, &source);
+
+        let raw = dispatch_tool(base, "workspace_search", &json!({ "query": "隐患" })).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        let hits = parsed["result"]["hits"].as_array().unwrap();
+        assert!(!hits.is_empty(), "默认源应命中：{raw}");
+        let hit = &hits[0];
+        assert_eq!(hit["sourceId"], "s1");
+        assert!(hit["evidenceId"].as_str().unwrap().starts_with("ev-"));
+        assert_eq!(hit["sourceRef"]["sourceId"], "s1");
+        assert_eq!(hit["sourceRef"]["docKey"], hit["docKey"]);
+
+        let mut wl = Vec::new();
+        collect_evidence_from_tool_result(&raw, &mut wl);
+        let id = hit["evidenceId"].as_str().unwrap();
+        assert!(wl.iter().any(|(eid, _)| eid == id), "证据须进白名单");
+        let (_text, citations, warnings) = parse_citations(&format!("答 [[ev:{id}]]"), &wl);
+        assert_eq!(citations.len(), 1);
+        assert_eq!(citations[0].evidence_id, id);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn workspace_search_sourceIds_九个_校验错误且零搜索() {
+        let dir = temp_base("ws_tool_9");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let source = test_source("s1", "安全源", &root);
+        write_test_sources(base, &[source]);
+        let ids: Vec<String> = (0..9).map(|i| format!("s{i}")).collect();
+        let raw = dispatch_tool(
+            base,
+            "workspace_search",
+            &json!({ "query": "隐患", "sourceIds": ids }),
+        )
+        .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(false), "got {raw}");
-        assert_eq!(parsed["error"]["kind"], json!("tool"));
-        assert!(raw.contains("未知工具"), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("source_validation"));
+    }
 
-        let raw = dispatch_tool(dir.path(), "table_query", &json!({})).unwrap();
+    #[test]
+    fn workspace_search_归档源_结构化错误() {
+        let dir = temp_base("ws_tool_archived");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut source = test_source("gone", "归档源", &root);
+        source.archived_at = Some("2026-12-20T00:00:00+00:00".into());
+        write_test_sources(base, &[source]);
+        let raw = dispatch_tool(
+            base,
+            "workspace_search",
+            &json!({ "query": "隐患", "sourceId": "gone" }),
+        )
+        .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(parsed["ok"], json!(false));
-        assert_eq!(parsed["error"]["kind"], json!("tool"));
+        assert_eq!(parsed["ok"], json!(false), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("source_archived"));
+    }
+
+    #[test]
+    fn workspace_search_显式全源_跨源结果带证据() {
+        let dir = temp_base("ws_tool_all");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("隐患.md"), "隐患排查").unwrap();
+        let a = test_source("a", "A 源", &root);
+        let b = test_source("b", "B 源", &root);
+        write_test_sources(base, &[a.clone(), b.clone()]);
+        index_test_source(base, &a);
+        index_test_source(base, &b);
+        let raw = dispatch_tool(
+            base,
+            "workspace_search",
+            &json!({ "query": "隐患", "allSources": true }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        let hits = parsed["result"]["hits"].as_array().unwrap();
+        assert!(hits.iter().any(|h| h["sourceId"] == "a"));
+        assert!(hits.iter().any(|h| h["sourceId"] == "b"));
+        assert!(hits.iter().all(|h| h["evidenceId"].is_string()));
+    }
+
+    #[test]
+    fn doc_outline_源模式_sourceRef_sourceId_等于传入() {
+        let dir = temp_base("doc_src_outline");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("笔记.md"), "# 标题\n\n正文段落。\n").unwrap();
+        let source = test_source("s1", "源一", &root);
+        write_test_sources(base, &[source.clone()]);
+        index_test_source(base, &source);
+        let doc_key = "s1:笔记.md";
+
+        let raw = dispatch_tool(
+            base,
+            "doc_outline",
+            &json!({ "sourceId": "s1", "docKey": doc_key }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        let units = parsed["result"]["units"].as_array().unwrap();
+        assert!(!units.is_empty(), "源模式应返回单元：{raw}");
+        for unit in units {
+            assert_eq!(unit["sourceRef"]["sourceId"], "s1", "got {raw}");
+            assert_eq!(unit["sourceRef"]["docKey"], doc_key, "got {raw}");
+            assert!(unit["evidenceId"].as_str().unwrap().starts_with("ev-"));
+        }
+        let heading = units
+            .iter()
+            .find(|u| u["unitKind"] == "heading")
+            .expect("应含标题单元");
+        assert_eq!(heading["title"], "标题");
+        assert_eq!(heading["locator"]["headingPath"][0], "标题");
+    }
+
+    #[test]
+    fn doc_read_units_源模式_按_unitIds_读取() {
+        let dir = temp_base("doc_src_read");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("笔记.md"), "# 标题\n\n正文段落。\n").unwrap();
+        let source = test_source("s1", "源一", &root);
+        write_test_sources(base, &[source.clone()]);
+        index_test_source(base, &source);
+        let doc_key = "s1:笔记.md";
+
+        let outline = dispatch_tool(
+            base,
+            "doc_outline",
+            &json!({ "sourceId": "s1", "docKey": doc_key }),
+        )
+        .unwrap();
+        let outline: Value = serde_json::from_str(&outline).unwrap();
+        let first_id = outline["result"]["units"][0]["unitId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let raw = dispatch_tool(
+            base,
+            "doc_read_units",
+            &json!({ "sourceId": "s1", "docKey": doc_key, "unitIds": [first_id] }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        let units = parsed["result"]["units"].as_array().unwrap();
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0]["sourceRef"]["sourceId"], "s1");
+        assert_eq!(units[0]["sourceRef"]["docKey"], doc_key);
+        assert!(units[0]["evidenceId"].as_str().unwrap().starts_with("ev-"));
+    }
+
+    #[test]
+    fn doc_源模式_未知_docKey_结构化错误() {
+        let dir = temp_base("doc_src_missing");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let source = test_source("s1", "源一", &root);
+        write_test_sources(base, &[source]);
+        let raw = dispatch_tool(
+            base,
+            "doc_outline",
+            &json!({ "sourceId": "s1", "docKey": "s1:nope.md" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("doc_not_found"));
+    }
+
+    #[test]
+    fn table_query_小区间_返回行与证据定位() {
+        let dir = temp_base("tq_ok");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let sheet = sheet_xml_mixed(&[
+            (1, &[("A1", "姓名", true), ("B1", "年龄", true)]),
+            (2, &[("A2", "张三", true), ("B2", "42", false)]),
+        ]);
+        let entries = xlsx_entries(&sheet);
+        let refs: Vec<(&str, &[u8])> = entries
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.as_slice()))
+            .collect();
+        build_xlsx_zip(&root.join("表.xlsx"), &refs);
+        let source = test_source("s1", "源一", &root);
+        write_test_sources(base, &[source.clone()]);
+        index_test_source(base, &source);
+        let doc_key = "s1:表.xlsx";
+
+        let raw = dispatch_tool(
+            base,
+            "table_query",
+            &json!({ "sourceId": "s1", "docKey": doc_key, "sheet": "Sheet1", "range": "A1:B2" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        assert_eq!(parsed["result"]["sheet"], "Sheet1");
+        assert_eq!(parsed["result"]["range"], "A1:B2");
+        assert_eq!(parsed["result"]["truncated"], json!(false));
+        let rows = parsed["result"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][0], "姓名");
+        assert_eq!(rows[0][1], "年龄");
+        assert_eq!(rows[1][0], "张三");
+        assert_eq!(rows[1][1], 42);
+        assert_eq!(parsed["result"]["sourceRef"]["sourceId"], "s1");
+        assert_eq!(parsed["result"]["sourceRef"]["locator"]["sheet"], "Sheet1");
+        assert_eq!(parsed["result"]["sourceRef"]["locator"]["range"], "A1:B2");
+        assert!(parsed["result"]["evidenceId"]
+            .as_str()
+            .unwrap()
+            .starts_with("ev-"));
+    }
+
+    #[test]
+    fn table_query_区间超十万_拒绝且零读取() {
+        let dir = temp_base("tq_large");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let sheet = sheet_xml_with_rows(&[(1, &[("A1", "x")])]);
+        let entries = xlsx_entries(&sheet);
+        let refs: Vec<(&str, &[u8])> = entries
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.as_slice()))
+            .collect();
+        build_xlsx_zip(&root.join("表.xlsx"), &refs);
+        let source = test_source("s1", "源一", &root);
+        write_test_sources(base, &[source.clone()]);
+        index_test_source(base, &source);
+        let doc_key = "s1:表.xlsx";
+
+        let raw = dispatch_tool(
+            base,
+            "table_query",
+            &json!({ "sourceId": "s1", "docKey": doc_key, "sheet": "Sheet1", "range": "A1:ZZZ9999" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("range_too_large"));
+        assert!(parsed.get("result").is_none(), "超限不得返回数据：{raw}");
+    }
+
+    #[test]
+    fn table_query_行超256_截断() {
+        let dir = temp_base("tq_rows");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut rows: Vec<(u32, Vec<(String, String)>)> = Vec::new();
+        for i in 1..=300 {
+            rows.push((i, vec![("A".to_string(), format!("r{i}"))]));
+        }
+        let sheet = sheet_xml_from_owned_rows(&rows);
+        let entries = xlsx_entries(&sheet);
+        let refs: Vec<(&str, &[u8])> = entries
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.as_slice()))
+            .collect();
+        build_xlsx_zip(&root.join("表.xlsx"), &refs);
+        let source = test_source("s1", "源一", &root);
+        write_test_sources(base, &[source.clone()]);
+        index_test_source(base, &source);
+        let doc_key = "s1:表.xlsx";
+
+        let raw = dispatch_tool(
+            base,
+            "table_query",
+            &json!({ "sourceId": "s1", "docKey": doc_key, "sheet": "Sheet1" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        assert_eq!(parsed["result"]["truncated"], json!(true));
+        let rows = parsed["result"]["rows"].as_array().unwrap();
+        assert!(rows.len() <= 256, "行数须 ≤256，实为 {}", rows.len());
+    }
+
+    #[test]
+    fn table_query_非_xlsx_拒绝且磁盘不变() {
+        let dir = temp_base("tq_nonxlsx");
+        let base = dir.path();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("笔记.md"), "# 标题\n\n正文。\n").unwrap();
+        let source = test_source("s1", "源一", &root);
+        write_test_sources(base, &[source.clone()]);
+        index_test_source(base, &source);
+        let before = count_dir_files(&root);
+        let doc_key = "s1:笔记.md";
+
+        let raw = dispatch_tool(
+            base,
+            "table_query",
+            &json!({ "sourceId": "s1", "docKey": doc_key, "sheet": "Sheet1" }),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("table_query_xlsx_only"));
+        assert_eq!(count_dir_files(&root), before, "非 xlsx 拒绝不得改磁盘");
+    }
+
+    fn count_dir_files(root: &Path) -> usize {
+        let mut n = 0;
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for e in entries.flatten() {
+                    n += 1;
+                    if e.path().is_dir() {
+                        stack.push(e.path());
+                    }
+                }
+            }
+        }
+        n
+    }
+
+    fn sheet_xml_mixed(rows: &[(u32, &[(&str, &str, bool)])]) -> String {
+        let mut out = String::from("<?xml version=\"1.0\"?><worksheet><sheetData>");
+        for (row_idx, cells) in rows {
+            out.push_str(&format!("<row r=\"{row_idx}\">"));
+            for (reference, value, is_text) in *cells {
+                if *is_text {
+                    out.push_str(&format!(
+                        "<c r=\"{reference}\" t=\"inlineStr\"><is><t>{value}</t></is></c>"
+                    ));
+                } else {
+                    out.push_str(&format!("<c r=\"{reference}\"><v>{value}</v></c>"));
+                }
+            }
+            out.push_str("</row>");
+        }
+        out.push_str("</sheetData></worksheet>");
+        out
+    }
+
+    fn sheet_xml_from_owned_rows(rows: &[(u32, Vec<(String, String)>)]) -> String {
+        let mut out = String::from("<?xml version=\"1.0\"?><worksheet><sheetData>");
+        for (row_idx, cells) in rows {
+            out.push_str(&format!("<row r=\"{row_idx}\">"));
+            for (reference, value) in cells.iter() {
+                let reference = format!("{reference}{row_idx}");
+                out.push_str(&format!(
+                    "<c r=\"{reference}\" t=\"inlineStr\"><is><t>{value}</t></is></c>"
+                ));
+            }
+            out.push_str("</row>");
+        }
+        out.push_str("</sheetData></worksheet>");
+        out
     }
 
     #[test]
