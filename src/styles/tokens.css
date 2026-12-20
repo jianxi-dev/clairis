@@ -120,6 +120,12 @@
   /* 搜索浮窗默认宽度（editor-surface-batch28 / C.1）：缺省 300（现状），
      组件内联 --search-float-w 覆盖为配置值 searchFloatW。 */
   --search-float-w: 300px;
+  /* 数据源文档浏览栏（design-system §7.10）：状态点直径 / 切换条高度 / 树缩进 /
+     自动显示窗口阈值。唯一数值来源，组件只引 token。 */
+  --rail-status-dot: 6px;
+  --rail-source-bar-height: 32px;
+  --rail-tree-indent: 16px;
+  --rail-auto-show-min-width: 960px;
   --app-shadow:
     0 1px 2px rgba(31, 26, 20, 0.05), 0 8px 24px rgba(31, 26, 20, 0.05);
 

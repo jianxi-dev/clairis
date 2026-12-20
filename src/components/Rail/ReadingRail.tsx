@@ -83,10 +83,23 @@ import {
 } from "../../lib/previewAnchor";
 import { log } from "../../utils/log";
 import { isTauriEnv } from "../../utils/tauri";
+import {
+  getIndexStatus,
+  INDEX_STATUS_LABELS,
+  type IndexStatusEntry,
+} from "../../lib/dataSources";
 import type { RecentFile, SearchHit } from "../../types";
 
 const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_LIMIT = 30;
+
+const RAIL_STATUS_DOT_TOKEN: Record<IndexStatusEntry["status"], string> = {
+  unindexed: "--app-text-3",
+  indexing: "--app-accent",
+  ready: "--app-text-2",
+  partial_failed: "--app-danger",
+  archived: "--app-text-4",
+};
 
 const LAYOUT_LABELS: Record<RailLayout, string> = {
   stacked: "堆叠",
@@ -862,6 +875,9 @@ export default function ReadingRail({
   const [searchTime, setSearchTime] = useState<RailSearchTime>("all");
   const [railWidth, setRailWidthState] = useState(viewSpec.railPinnedWidth);
   const [menuFlip, setMenuFlip] = useState(false);
+  const [railSourceStatus, setRailSourceStatus] = useState<IndexStatusEntry | null>(
+    null,
+  );
 
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1213,6 +1229,30 @@ export default function ReadingRail({
       .catch((e) => log.warn("Rail", "读取快照失败", e));
   }, []);
 
+  const loadRailSourceStatus = useCallback(() => {
+    if (!isTauriEnv()) {
+      setRailSourceStatus(null);
+      return;
+    }
+    getIndexStatus()
+      .then((status) => {
+        const active = status.sources.filter((s) => s.status !== "archived");
+        const entry =
+          active.find((s) => s.status === "ready") ??
+          active[0] ??
+          status.sources[0] ??
+          null;
+        setRailSourceStatus(entry);
+      })
+      .catch((e) => log.warn("Rail", "读取索引状态失败", e));
+  }, []);
+
+  useEffect(() => {
+    loadRailSourceStatus();
+    window.addEventListener("focus", loadRailSourceStatus);
+    return () => window.removeEventListener("focus", loadRailSourceStatus);
+  }, [loadRailSourceStatus, railState]);
+
   const restoreSnapshot = useCallback(
     (name: string) => {
       if (!isTauriEnv()) return;
@@ -1327,6 +1367,20 @@ export default function ReadingRail({
 
   const header = (
     <div className="flex items-center gap-1 border-b border-[var(--app-border)] px-2 py-1.5">
+      {railSourceStatus && (
+        <span
+          data-testid="rail-source-status-dot"
+          data-status={railSourceStatus.status}
+          title={`${railSourceStatus.name} · ${INDEX_STATUS_LABELS[railSourceStatus.status]}`}
+          aria-label={`数据源状态：${INDEX_STATUS_LABELS[railSourceStatus.status]}`}
+          className="rail-source-status-dot shrink-0 rounded-full"
+          style={{
+            width: "var(--rail-status-dot)",
+            height: "var(--rail-status-dot)",
+            backgroundColor: `var(${RAIL_STATUS_DOT_TOKEN[railSourceStatus.status]})`,
+          }}
+        />
+      )}
       {(["stacked", "tabs"] as RailLayout[]).map((layout, index) => (
         <button
           key={layout}

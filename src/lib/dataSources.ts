@@ -120,3 +120,98 @@ export async function archiveSource(id: string): Promise<Source> {
 export async function removeSource(id: string): Promise<void> {
   await invoke<void>("source_remove", { id });
 }
+
+/**
+ * 索引状态（data-sources-local-index 票 3.2）。
+ *
+ * 与 Rust `index::service::SourceStatusEntry` / `StatusError` / `IndexStatus`
+ * （`serde(rename_all = "camelCase")`）对账：`index_status` 合并配置里的
+ * 全部源（含未索引 / 已归档），错误摘要最多 20 条（`MAX_STATUS_ERRORS`）。
+ */
+export type IndexSourceStatus =
+  | "unindexed"
+  | "indexing"
+  | "ready"
+  | "partial_failed"
+  | "archived";
+
+export interface IndexStatusError {
+  relPath?: string;
+  reason: string;
+  message: string;
+}
+
+export interface IndexStatusEntry {
+  sourceId: string;
+  name: string;
+  status: IndexSourceStatus;
+  indexedCount: number;
+  failedCount: number;
+  pendingCount: number;
+  lastSyncedAt?: string;
+  errors: IndexStatusError[];
+}
+
+export interface IndexStatus {
+  sources: IndexStatusEntry[];
+}
+
+function isIndexStatusEntry(value: unknown): value is IndexStatusEntry {
+  return (
+    isRecord(value) &&
+    typeof value.sourceId === "string" &&
+    typeof value.name === "string" &&
+    typeof value.status === "string" &&
+    typeof value.indexedCount === "number" &&
+    typeof value.failedCount === "number" &&
+    typeof value.pendingCount === "number" &&
+    Array.isArray(value.errors)
+  );
+}
+
+/** 读索引状态：省略 sourceId 取全部源；传 id 只取该源。 */
+export async function getIndexStatus(
+  sourceId?: string,
+): Promise<IndexStatus> {
+  const payload = await invoke<{ sources?: unknown }>(
+    "index_status",
+    sourceId ? { sourceId } : {},
+  );
+  const sources = isRecord(payload) && Array.isArray(payload.sources)
+    ? payload.sources.filter(isIndexStatusEntry)
+    : [];
+  return { sources };
+}
+
+/** 重建索引（清掉该源旧行后重扫）；省略 sourceId 重建全部源。 */
+export async function rebuildIndex(sourceId?: string): Promise<IndexStatus> {
+  const payload = await invoke<{ sources?: unknown }>(
+    "index_rebuild",
+    sourceId ? { sourceId } : {},
+  );
+  const sources = isRecord(payload) && Array.isArray(payload.sources)
+    ? payload.sources.filter(isIndexStatusEntry)
+    : [];
+  return { sources };
+}
+
+/** 重新扫描（按 mtime+size 增量）；省略 sourceId 重扫全部源。 */
+export async function rescanIndex(sourceId?: string): Promise<IndexStatus> {
+  const payload = await invoke<{ sources?: unknown }>(
+    "index_rescan",
+    sourceId ? { sourceId } : {},
+  );
+  const sources = isRecord(payload) && Array.isArray(payload.sources)
+    ? payload.sources.filter(isIndexStatusEntry)
+    : [];
+  return { sources };
+}
+
+/** 五态 → 设置行 / rail 状态点共用的中文标签（design D4）。 */
+export const INDEX_STATUS_LABELS: Record<IndexSourceStatus, string> = {
+  unindexed: "未索引",
+  indexing: "索引中",
+  ready: "就绪",
+  partial_failed: "部分失败",
+  archived: "已归档",
+};

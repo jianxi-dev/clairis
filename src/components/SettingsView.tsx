@@ -79,9 +79,15 @@ import {
   addSource,
   archiveSource,
   extractSourceError,
+  getIndexStatus,
+  INDEX_STATUS_LABELS,
   listSources,
+  rebuildIndex,
   removeSource,
+  rescanIndex,
   updateSource,
+  type IndexStatusEntry,
+  type IndexStatusError,
   type Source,
 } from "../lib/dataSources";
 
@@ -210,6 +216,11 @@ function notifyMigrationApplied(): void {
   window.dispatchEvent(new CustomEvent("extensions-changed"));
 }
 
+function formatIndexError(err: IndexStatusError): string {
+  const where = err.relPath ? `${err.relPath} · ` : "";
+  return `${where}${err.reason} · ${err.message}`;
+}
+
 const SECTIONS = [
   { id: "appearance", label: "外观" },
   { id: "editor", label: "编辑器" },
@@ -221,8 +232,7 @@ const SECTIONS = [
   { id: "extensions", label: "扩展" },
   { id: "lamp", label: "灯宠" },
   { id: "shortcuts", label: "快捷键" },
-  { id: "data", label: "数据与备份" },
-  { id: "about", label: "关于" },
+  { id: "data", label: "数据与备份" },  { id: "about", label: "关于" },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]["id"];
@@ -1077,6 +1087,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const [sourceNotice, setSourceNotice] = useState("");
   const [sourceError, setSourceError] = useState("");
   const [sourceBusy, setSourceBusy] = useState(false);
+  const [indexStatus, setIndexStatus] = useState<IndexStatusEntry[]>([]);
   const [pendingSourceRemove, setPendingSourceRemove] = useState<string | null>(
     null,
   );
@@ -1253,14 +1264,17 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   }, [active, tauriEnv]);
 
   // 数据源列表：进入「数据与备份」时加载；每次增删改后由 refreshSources 重取。
+  // 索引状态与列表同一次刷新，避免重建后状态残留旧值。
   const refreshSources = useCallback(async () => {
     if (!tauriEnv) {
       setSources([]);
+      setIndexStatus([]);
       return;
     }
     try {
-      const list = await listSources();
+      const [list, status] = await Promise.all([listSources(), getIndexStatus()]);
       setSources(list);
+      setIndexStatus(status.sources);
       setSourceError("");
     } catch (raw) {
       const failure = extractSourceError(raw);
@@ -1271,9 +1285,12 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   useEffect(() => {
     if (active !== "data" || !tauriEnv) return;
     let cancelled = false;
-    listSources()
-      .then((list) => {
-        if (!cancelled) setSources(list);
+    Promise.all([listSources(), getIndexStatus()])
+      .then(([list, status]) => {
+        if (!cancelled) {
+          setSources(list);
+          setIndexStatus(status.sources);
+        }
       })
       .catch((raw: unknown) => {
         if (!cancelled) setSourceError(extractSourceError(raw).message);
@@ -1350,6 +1367,32 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       await removeSource(id);
       await refreshSources();
       setSourceNotice("已移除数据源（源目录文件未删除）。");
+    } catch (raw) {
+      setSourceError(extractSourceError(raw).message);
+    } finally {
+      setSourceBusy(false);
+    }
+  };
+
+  const runIndexAction = async (
+    id: string,
+    action: "rebuild" | "rescan",
+  ): Promise<void> => {
+    setSourceError("");
+    setSourceNotice("");
+    try {
+      setSourceBusy(true);
+      const status =
+        action === "rebuild"
+          ? await rebuildIndex(id)
+          : await rescanIndex(id);
+      const entry = status.sources.find((s) => s.sourceId === id);
+      await refreshSources();
+      setSourceNotice(
+        action === "rebuild"
+          ? `已重建「${entry?.name ?? id}」的索引。`
+          : `已重新扫描「${entry?.name ?? id}」。`,
+      );
     } catch (raw) {
       setSourceError(extractSourceError(raw).message);
     } finally {
@@ -4149,11 +4192,19 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                       <ul className="space-y-1.5" data-testid="source-list">
                         {sources.map((source) => {
                           const archived = Boolean(source.archivedAt);
+                          const entry = indexStatus.find(
+                            (s) => s.sourceId === source.id,
+                          );
+                          const status = entry?.status ?? "unindexed";
+                          const statusLabel =
+                            INDEX_STATUS_LABELS[status] ??
+                            INDEX_STATUS_LABELS.unindexed;
                           return (
                             <li
                               key={source.id}
                               data-testid={`source-row-${source.id}`}
                               data-source-id={source.id}
+                              data-status={status}
                               className="rounded border border-[var(--app-border)] px-3 py-2"
                             >
                               <div className="flex items-start justify-between gap-2">
@@ -4172,9 +4223,10 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                                     ) : null}
                                     <span
                                       data-testid={`source-status-${source.id}`}
+                                      data-status={status}
                                       className="shrink-0 text-xs text-[var(--app-text-3)]"
                                     >
-                                      {archived ? "已归档" : "未索引"}
+                                      {statusLabel}
                                     </span>
                                   </span>
                                   <span
@@ -4183,6 +4235,32 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                                   >
                                     {source.roots.join("、")}
                                   </span>
+                                  <span
+                                    data-testid={`source-counts-${source.id}`}
+                                    className="mt-0.5 block text-xs text-[var(--app-text-3)]"
+                                  >
+                                    已索引 {entry?.indexedCount ?? 0} · 失败{" "}
+                                    {entry?.failedCount ?? 0} · 待处理{" "}
+                                    {entry?.pendingCount ?? 0}
+                                    {entry?.lastSyncedAt
+                                      ? ` · 上次同步 ${entry.lastSyncedAt}`
+                                      : ""}
+                                  </span>
+                                  {entry && entry.errors.length > 0 && (
+                                    <ul
+                                      data-testid={`source-errors-${source.id}`}
+                                      className="mt-1 space-y-0.5"
+                                    >
+                                      {entry.errors.map((err, i) => (
+                                        <li
+                                          key={`${err.relPath ?? "doc"}-${i}`}
+                                          className="text-xs text-[var(--app-danger)]"
+                                        >
+                                          {formatIndexError(err)}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
                                 </span>
                                 <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
                                   {!source.default && !archived && (
@@ -4198,6 +4276,28 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                                       设为默认
                                     </button>
                                   )}
+                                  <button
+                                    type="button"
+                                    data-testid={`source-rebuild-${source.id}`}
+                                    onClick={() =>
+                                      void runIndexAction(source.id, "rebuild")
+                                    }
+                                    disabled={sourceBusy || archived}
+                                    className="rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    重建索引
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`source-rescan-${source.id}`}
+                                    onClick={() =>
+                                      void runIndexAction(source.id, "rescan")
+                                    }
+                                    disabled={sourceBusy || archived}
+                                    className="rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    重新扫描
+                                  </button>
                                   <button
                                     type="button"
                                     data-testid={`source-archive-${source.id}`}

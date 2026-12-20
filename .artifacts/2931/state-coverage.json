@@ -1,0 +1,47 @@
+{
+  "task": "2931-data-sources-index-status",
+  "states": [
+    {
+      "state": "status-partial-failed",
+      "screenshot": ".artifacts/2931/status-partial-failed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T19:23:29.070Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "rebuild-ready",
+      "screenshot": ".artifacts/2931/rebuild-ready.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T19:23:30.109Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "rail-unindexed",
+      "screenshot": ".artifacts/2931/rail-unindexed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T19:23:31.040Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "rail-ready",
+      "screenshot": ".artifacts/2931/rail-ready.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T19:23:31.159Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "empty-no-dot",
+      "screenshot": ".artifacts/2931/empty-no-dot.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T19:23:32.151Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "archived-disabled",
+      "screenshot": ".artifacts/2931/archived-disabled.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T19:23:33.126Z",
+      "runner": "mason@unknown"
+    }
+  ]
+}
