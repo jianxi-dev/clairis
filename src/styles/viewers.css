@@ -326,6 +326,13 @@
  * - 颜色继承 .viewer-scope 的墨色（docx-preview 默认黑字在深色主题下不可读）。
  * 视觉数值只用 rem / em / var()，不写裸 px。 */
 .docx-body {
+  /* 内联样式通过 --docx-orig-* 传入源文档颜色；CSS 侧给缺省定义，供 token 对账。 */
+  --docx-orig-bg: transparent;
+  --docx-orig-fg: var(--viewer-ink);
+  --docx-orig-border-top: var(--viewer-ink-3);
+  --docx-orig-border-right: var(--viewer-ink-3);
+  --docx-orig-border-bottom: var(--viewer-ink-3);
+  --docx-orig-border-left: var(--viewer-ink-3);
   width: 100%;
   max-width: 100%;
   transition: zoom 120ms ease;
