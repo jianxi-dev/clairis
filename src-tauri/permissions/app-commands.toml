@@ -25,6 +25,7 @@ commands.allow = [
   "index_status",
   "index_rebuild",
   "index_rescan",
+  "workspace_search",
   "pick_folder",
   "move_file",
   "read_file_base64",

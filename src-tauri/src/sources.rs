@@ -17,7 +17,7 @@ use crate::document_service::{self, DocumentHandle};
 use crate::errors::AppError;
 
 const SOURCES_SCHEMA_VERSION: u32 = 1;
-const MAX_EXPLICIT_SOURCES: usize = 8;
+pub const MAX_EXPLICIT_SOURCES: usize = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -298,6 +298,12 @@ fn validate_sources_file(file: &SourcesFile) -> Result<(), SourceError> {
     Ok(())
 }
 
+/// 读取并校验 `sources.json`（`workspace_search` 等无 `AppHandle` 的调用方复用；
+/// 语义与命令路径一致：缺失 → 空配置，损坏 → `source_config_corrupt`）。
+pub fn load_sources(base: &Path) -> Result<SourcesFile, SourceError> {
+    read_sources_file(base)
+}
+
 fn read_sources_file(base: &Path) -> Result<SourcesFile, SourceError> {
     let path = config::source_config_path(base);
     let data = match fs::read(&path) {
@@ -328,6 +334,31 @@ fn write_sources_file(base: &Path, file: &SourcesFile) -> Result<(), SourceError
 
 fn active_sources(file: &SourcesFile) -> impl Iterator<Item = &Source> {
     file.sources.iter().filter(|s| s.archived_at.is_none())
+}
+
+/// 源查找表：`workspace_search` 按解析后的 id 取 name / roots（与命令路径同源）。
+pub struct SourceLookup {
+    sources: Vec<Source>,
+}
+
+impl SourceLookup {
+    pub fn load(base: &Path) -> Result<Self, SourceError> {
+        Ok(Self {
+            sources: load_sources(base)?.sources,
+        })
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Source> {
+        self.sources.iter().find(|s| s.id == id)
+    }
+
+    pub fn active_ids(&self) -> Vec<String> {
+        self.sources
+            .iter()
+            .filter(|s| s.archived_at.is_none())
+            .map(|s| s.id.clone())
+            .collect()
+    }
 }
 
 fn roots_overlap(a: &str, b: &str) -> bool {
