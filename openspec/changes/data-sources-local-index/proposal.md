@@ -1,6 +1,6 @@
 # proposal — data-sources-local-index
 
-> 需求定义面：spec issue #2923（含 `## 输入对账（22 条）` 评论；用户确认待回复，见 `确认：待用户回复（建议：全按默认）`）；四要素：`docs/requirements/data-sources-local-index/requirements.md`；输入包（L-1 五契约）：`docs/requirements/data-sources-local-index/input-package.md`。
+> 需求定义面：spec issue #2923（含 `## 输入对账（22 条）` 评论；用户 2026-12-20 确认：全按默认）；四要素：`docs/requirements/data-sources-local-index/requirements.md`；输入包（L-1 五契约）：`docs/requirements/data-sources-local-index/input-package.md`。
 
 ## Why
 

@@ -1,6 +1,6 @@
 # 验收锚点 — data-sources-local-index
 
-锚点来源：spec issue #2923（需求定义面 + `## 输入对账（22 条）`；用户确认待回复）、总方案 §4.1 / §4.2 / §5.1 / §5.1.1 / §5.1.2 / §5.2 / §5.3 / §7.1 / §8.3 / §16.2、现行 `document-service` / `navigation` / `ai-agent` / `ai-entry` 规格、`docs/requirements/data-sources-local-index/input-package.md` 的一手证据（file:line）、design.md D1–D16。R-1…R-6 对应 `tasks.md` 第 1–6 节。
+锚点来源：spec issue #2923（需求定义面 + `## 输入对账（22 条）`；用户 2026-12-20 确认：全按默认）、总方案 §4.1 / §4.2 / §5.1 / §5.1.1 / §5.1.2 / §5.2 / §5.3 / §7.1 / §8.3 / §16.2、现行 `document-service` / `navigation` / `ai-agent` / `ai-entry` 规格、`docs/requirements/data-sources-local-index/input-package.md` 的一手证据（file:line）、design.md D1–D16。R-1…R-6 对应 `tasks.md` 第 1–6 节。
 
 本 change 无原型（无 `baseline/*.png`），锚点全部走 `exact` / `state-machine`，无 `perceptual` 锚点（故不建 `baseline/` 目录）。`A-1.2` 的阈值来自总方案 §5.2；`A-12.1` 的条款号由 1.2 落 `docs/design/system/spec.md` §7.10。
 
@@ -33,7 +33,7 @@
 | A-3.4 | state-machine | 损坏 / 版本不符重建 | 损坏或 `user_version` 不符 → 建临时新库原子替换，旧 WAL/SHM 被清理 | #2923 对账 #12 / design D7 |
 | A-3.5 | exact | CJK 查询单测覆盖 | 1/2/3 字中文、中英混合、标点、繁体用例数 ≥5 且全通过 | #2923 对账 #14 / §5.2 |
 | A-3.6 | state-machine | 同步变更检测 | mtime+size 不变 → 跳过内容重算；变化 → 重算 sha256 revision | #2923 对账 #13 / design D8 |
-| A-3.7 | exact | 清索引作用域 | 清 `derivedIndex` 后 `index/` 被删，`user-state/` 与 `user/sources.json` 保持不变 | #2923 对账 #12 / foundations D2 |
+| A-3.7 | exact | 清索引作用域 | 清 `derivedIndex` 后 `index/` 被删，`user-state/` 与 `user/sources.json` 保持不变（删除目录数 = 1，保留路径数 = 2） | #2923 对账 #12 / foundations D2 |
 | A-3.8 | state-machine | `workspace_search` 单源默认 | 只传 `query` 且有默认源 → 结果 `sourceId` 均等于该源 | #2923 对账 #16 / design D10 |
 | A-3.9 | exact | `workspace_search` 上限 | `sourceIds` 传 9 个 → 校验错误，搜索执行次数 = 0 | #2923 对账 #16 / design D10 |
 | A-3.10 | exact | 无 home 扫描 | `workspace_search` 执行路径中 `dirs::home_dir()` 调用数 = 0 | #2923 对账 #16 / input-package 一手证据 |
@@ -49,7 +49,7 @@
 | A-4.5 | state-machine | 深层懒加载 | 展开深层文件夹 → `source_list_dir` 调用数 ≥1，整树一次性加载节点数 = 0 | #2923 对账 #9 / design D5 |
 | A-4.6 | exact | 默认显示阈值 | 窗口内宽 ≥960px 且有 source 时 `railState` = pinned；<960px 时 = collapsed | #2923 对账 #10 / §5.1.1 |
 | A-4.7 | state-machine | 手动隐藏记忆 | 手动隐藏后重启 `railState` = collapsed 且 `localStorage["biaoyue.railHidden"]` = 1；手动展开后该键被清除 | #2923 对账 #10 / design D6 |
-| A-4.8 | exact | 源内搜索占位 | 有 source 时搜索框 placeholder 含「搜索当前数据源」；无 source 时回退原占位 | #2923 对账 #11 / §5.1.1 |
+| A-4.8 | exact | 源内搜索占位 | 有 source 时搜索框 placeholder 含「搜索当前数据源」；无 source 时回退原占位（两种 placeholder 出现数各 = 1） | #2923 对账 #11 / §5.1.1 |
 
 ## R-5 Agent 工具与问答
 

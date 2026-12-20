@@ -126,7 +126,7 @@
           "id": "A-3.7",
           "claim": "清索引作用域",
           "kind": "exact",
-          "assert": "清 `derivedIndex` 后 `index/` 被删，`user-state/` 与 `user/sources.json` 保持不变",
+          "assert": "清 `derivedIndex` 后 `index/` 被删，`user-state/` 与 `user/sources.json` 保持不变（删除目录数 = 1，保留路径数 = 2）",
           "source": "#2923 对账 #12 / foundations D2"
         },
         {
@@ -209,7 +209,7 @@
           "id": "A-4.8",
           "claim": "源内搜索占位",
           "kind": "exact",
-          "assert": "有 source 时搜索框 placeholder 含「搜索当前数据源」；无 source 时回退原占位",
+          "assert": "有 source 时搜索框 placeholder 含「搜索当前数据源」；无 source 时回退原占位（两种 placeholder 出现数各 = 1）",
           "source": "#2923 对账 #11 / §5.1.1"
         }
       ]

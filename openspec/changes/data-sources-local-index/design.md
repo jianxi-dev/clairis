@@ -1,6 +1,6 @@
 # design — data-sources-local-index
 
-> 输入：spec issue #2923（含 `## 输入对账（22 条）`；用户确认待回复，见 `确认：待用户回复（建议：全按默认）`）；`docs/requirements/data-sources-local-index/{requirements,input-package}.md`；总方案 §4.1 / §4.2 / §5.1 / §5.1.1 / §5.1.2 / §5.2 / §5.3 / §7.1 / §8.2 / §8.3 / §16.2 / §16.5；现行 `document-service` / `navigation` / `ai-agent` / `ai-entry` 规格；已归档 `viewer-document-foundations` / `format-fidelity-a` / `agent-citations-suggestions`。基线 main `7d481d73`（worktree `clairis-format-viewer`）。
+> 输入：spec issue #2923（含 `## 输入对账（22 条）`；用户 2026-12-20 确认：全按默认）；`docs/requirements/data-sources-local-index/{requirements,input-package}.md`；总方案 §4.1 / §4.2 / §5.1 / §5.1.1 / §5.1.2 / §5.2 / §5.3 / §7.1 / §8.2 / §8.3 / §16.2 / §16.5；现行 `document-service` / `navigation` / `ai-agent` / `ai-entry` 规格；已归档 `viewer-document-foundations` / `format-fidelity-a` / `agent-citations-suggestions`。基线 main `7d481d73`（worktree `clairis-format-viewer`）。
 
 ## Context
 
@@ -211,4 +211,4 @@
 
 ## Open Questions
 
-- 无阻塞性开放问题（输入对账 #2923 已逐条处置；用户确认待回复，G0-POST 拆票前须获一句话确认）。`index.sqlite` 最终 FTS5 表形态（外部内容表 vs 独立 FTS 表）与 debounce 实现选型（`notify` vs debounced rescan）在 3.1 落地并回写本设计。
+- 无阻塞性开放问题（输入对账 #2923 已逐条处置；用户 2026-12-20 确认：全按默认）。`index.sqlite` 最终 FTS5 表形态（外部内容表 vs 独立 FTS 表）与 debounce 实现选型（`notify` vs debounced rescan）在 3.1 落地并回写本设计。

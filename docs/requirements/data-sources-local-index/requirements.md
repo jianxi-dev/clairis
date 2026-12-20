@@ -1,6 +1,6 @@
 # requirements.md — data-sources-local-index
 
-> 需求定义面见 spec issue #2923（含 `## 输入对账（22 条）` 评论；用户确认待回复，见 `确认：待用户回复（建议：全按默认）`）。四要素映射，供 OpenSpec proposal 输入。来源：`docs/design/explorations/format-viewers-and-document-agent-strategy.md` §8.2 第二波第 1 项 + §4.1 / §4.2 / §5.1 / §5.1.1 / §5.1.2 / §5.2 / §5.3 / §7.1 / §8.3 / §9.4 / §9.5 / §16.2 / §16.5。
+> 需求定义面见 spec issue #2923（含 `## 输入对账（22 条）` 评论；用户 2026-12-20 确认：全按默认）。四要素映射，供 OpenSpec proposal 输入。来源：`docs/design/explorations/format-viewers-and-document-agent-strategy.md` §8.2 第二波第 1 项 + §4.1 / §4.2 / §5.1 / §5.1.1 / §5.1.2 / §5.2 / §5.3 / §7.1 / §8.3 / §9.4 / §9.5 / §16.2 / §16.5。
 
 ## What（做什么）
 

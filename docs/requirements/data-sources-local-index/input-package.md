@@ -5,7 +5,7 @@
 - 总方案（定稿设计稿，explorations 第 6 层）：`docs/design/explorations/format-viewers-and-document-agent-strategy.md` §8.2 第二波第 1 项 + §4.1（新文件/权限边界）/ §4.2（存储分层）/ §5.1（数据源模型与 fail-closed 解析链）/ §5.1.1（左侧阅读空间升级为数据源文档浏览栏）/ §5.1.2（左右边栏开关与 Agent 窗口精简）/ §5.2（本地检索与索引，单引擎 SQLite + CJK FTS5 + 10 万页 benchmark）/ §5.3（`SourceRef` 与稳定身份）/ §6（浏览器 Agent，本 change 不做）/ §7.1（Agent 循环升级：`source_list` / `workspace_search` / `table_query`）/ §8.3（验收标准）/ §9.4 / §9.5 / §16.2（XLSX 有界契约）/ §16.5（与各 change 的关系）。
 - 用户消息（本会话）：先指示「已完成了第一波 3 个 change，继续后面的 change」并指向 `docs/design/explorations/format-viewers-and-document-agent-strategy.md`；随后「核对第一波收尾，开始第二波」。
 - 规格票：GitHub issue #2923（需求定义面与对账锚点）。
-- 输入对账：#2923 的 `## 输入对账（22 条）` 评论（22 条逐条有处置；用户确认待回复，见文末「确认」行）。
+- 输入对账：#2923 的 `## 输入对账（22 条）` 评论（22 条逐条有处置；用户 2026-12-20 确认：全按默认）。
 - 前序 change（均已归档，main `7d481d73`）：
   - `viewer-document-foundations`（2026-12-17）：`document_service.rs` 临时 `DocumentHandle` 只读边界；`SourceRef` 契约；`user-state/` / `index/` / `user/sources.json` 分层与清数据三作用域；左右栏图标与 `⌘\` / `⌘⇧A` shell；Office 类型可见。
   - `format-fidelity-a`（2026-12-18）：DOCX `blockKey`、XLSX 模型 + 虚拟网格、DRAWIO 多页。
@@ -14,7 +14,7 @@
 
 ## 空白显式化
 
-- **无遗留 `open-question`**：22 条对账条目全部给出 ★ 默认；用户确认待回复（`确认：待用户回复（建议：全按默认）`），G0-POST 拆票前须获用户一句话确认。
+- **无遗留 `open-question`**：22 条对账条目全部给出 ★ 默认；用户 2026-12-20 确认：全按默认，G0-POST 拆票前须获用户一句话确认。
 - **已裁定的默认口径**（详见 #2923 对账表）：
   - 变更不拆（单 change）；1.1 FTS5 benchmark 与 1.2 设计条款为先行票。
   - `sources.json` schema `{schemaVersion:1, sources:[{id,name,roots,excludeGlobs,default?,archivedAt?,createdAt}]}`（camelCase）；`user/sources.json` 原子写 + 写前快照 `snapshots/sources-<timestamp>.json` 保留最近 10 份；损坏文件报结构化错误且不覆盖。
