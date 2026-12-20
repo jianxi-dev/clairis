@@ -606,6 +606,9 @@ pub struct PptxShape {
     /// `bodyPr vert`：文本方向（eaVert / vert / vert270 等；horz 或缺失不输出）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vert: Option<String>,
+    /// roundRect 等圆角调整值（0..0.5，相对短边比例；来自 `avLst/adj`，缺省 0.16667）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_adj: Option<f64>,
     /// 自定义几何（`a:custGeom`）：SVG path 数据（本地 path 坐标系）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_path: Option<String>,

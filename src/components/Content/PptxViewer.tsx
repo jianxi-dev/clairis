@@ -126,6 +126,8 @@ export interface PptxShape {
   noWrap?: boolean | null;
   /** bodyPr vert：文本方向（eaVert / vert / vert270）。 */
   vert?: string | null;
+  /** roundRect 圆角比例（相对短边；缺省 0.16667）。 */
+  roundAdj?: number | null;
   /** custGeom 自定义几何：SVG path（原始 path 坐标系）。 */
   customPath?: string | null;
   customPathW?: number | null;
@@ -296,10 +298,25 @@ function Paragraphs({
           /[^\s]/.test(r.text ?? ""),
         );
         if (para.bullet && hasVisibleText) {
+          const isWingdingsDot = para.bullet === "●";
           children.push(
-            <span key="bullet" className={pctClass(thumbnail, "bullet")}>
+            <span
+              key="bullet"
+              className={pctClass(thumbnail, "bullet")}
+              style={
+                isWingdingsDot
+                  ? {
+                      fontSize: "0.58em",
+                      lineHeight: 1,
+                      display: "inline-block",
+                      marginRight: "0.55em",
+                      verticalAlign: "baseline",
+                    }
+                  : undefined
+              }
+            >
               {para.bullet}
-              {"\u00a0"}
+              {isWingdingsDot ? "" : "\u00a0"}
             </span>,
           );
           cursor += estimateTextEmu(`${para.bullet} `, 18);
@@ -432,7 +449,7 @@ function edgeBorderStyle(
   if (edge.none) return "none";
   const width = Math.max(edge.width, 6350);
   const style = edge.style ?? "solid";
-  const color = edge.color ?? "#000000";
+  const color = edge.color ?? "var(--pptx-fixed-ink)";
   return `${emuToCqw(width, ctx)} ${style} ${color}`;
 }
 
@@ -480,8 +497,9 @@ function TableShape({
                   ri === 0 && (table.firstRow || !!table.headerFill);
                 const bg =
                   cell.fill ?? (isHeader ? table.headerFill : undefined);
-                const headerInk = table.headerTextColor ?? "#FFFFFF";
-                const cellInk = isHeader ? headerInk : "#111111";
+                const headerInk =
+                  table.headerTextColor ?? "var(--pptx-fixed-paper)";
+                const cellInk = isHeader ? headerInk : "var(--pptx-fixed-ink)";
                 const b = cell.borders;
                 const pad = cell.padding ?? null;
                 return (
@@ -626,7 +644,7 @@ function ShapeNode({
     } else {
       d = `M ${fx(0)} ${fy(0)} L ${fx(shape.w)} ${fy(shape.h)}`;
     }
-    const stroke = shape.stroke ?? "#000000";
+    const stroke = shape.stroke ?? "var(--pptx-fixed-ink)";
     const headId = `${markerId}-head`;
     const tailId = `${markerId}-tail`;
     const marker = (id: string) => (
@@ -640,7 +658,7 @@ function ShapeNode({
         orient="auto-start-reverse"
         markerUnits="strokeWidth"
       >
-        <path d="M 0 0 L 10 5 L 0 10 z" fill={stroke} />
+        <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: stroke }} />
       </marker>
     );
     return (
@@ -668,8 +686,8 @@ function ShapeNode({
         <path
           d={d}
           fill="none"
-          stroke={stroke}
           strokeWidth={sw}
+          style={{ stroke }}
           strokeLinecap="round"
           strokeLinejoin="round"
           markerStart={shape.headEnd ? `url(#${headId})` : undefined}
@@ -680,15 +698,18 @@ function ShapeNode({
   }
 
   const geom = (shape.geom ?? "").toLowerCase();
-  const radius =
+  const roundedGeom =
     geom === "roundrect" ||
     geom === "round2diagrect" ||
     geom === "round2samerect" ||
-    geom === "flowchartalternateprocess"
-      ? "10%"
-      : geom === "ellipse"
-        ? "50%"
-        : undefined;
+    geom === "flowchartalternateprocess";
+  const roundRatio =
+    geom === "roundrect" ? (shape.roundAdj ?? 0.16667) : 0.16667;
+  const radius = roundedGeom
+    ? emuToCqw(Math.min(shape.w, shape.h) * roundRatio, ctx)
+    : geom === "ellipse"
+      ? "50%"
+      : undefined;
   const clip = geomClipPath(geom);
   const hasClip = !!clip;
   const hasCustom = !!shape.customPath;
@@ -801,7 +822,7 @@ function ShapeNode({
             paragraphs={shape.paragraphs}
             ctx={ctx}
             thumbnail={thumbnail}
-            inheritColor={shape.fill ? "#000000" : undefined}
+            inheritColor={shape.fill ? "var(--pptx-fixed-ink)" : undefined}
             alignOverride={isTriangle ? "center" : undefined}
             trimText={isTriangle}
           />
@@ -841,7 +862,7 @@ function SlideCanvas({
       data-testid={thumbnail ? undefined : "pptx-slide-canvas"}
       style={{
         aspectRatio: `${width} / ${height}`,
-        background: slide.background ?? "#FFFFFF",
+        background: slide.background ?? "var(--pptx-fixed-paper)",
         backgroundImage: slide.backgroundImage
           ? `url("${slide.backgroundImage}")`
           : undefined,

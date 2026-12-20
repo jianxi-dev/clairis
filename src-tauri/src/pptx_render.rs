@@ -784,12 +784,12 @@ fn parse_bullet(ppr: Option<&XmlNode>) -> Option<String> {
             || font.contains("symbol")
             || raw.chars().any(|c| (c as u32) >= 0xE000)
         {
-            return Some("•".to_string());
+            return Some("●".to_string());
         }
         return Some(raw.to_string());
     }
     if ppr.child("buAutoNum").is_some() {
-        return Some("•".to_string());
+        return Some("●".to_string());
     }
     None
 }
@@ -1236,6 +1236,29 @@ fn parse_sp_shape(
         .child("prstGeom")
         .and_then(|g| g.attr("prst"))
         .map(|s| s.to_string());
+    let round_adj = if geom
+        .as_deref()
+        .map(|g| g.eq_ignore_ascii_case("roundRect"))
+        .unwrap_or(false)
+    {
+        let adj = sp_pr
+            .child("prstGeom")
+            .and_then(|g| g.child("avLst"))
+            .and_then(|av| {
+                av.children_named("gd")
+                    .find(|gd| gd.attr("name") == Some("adj"))
+            })
+            .and_then(|gd| gd.attr("fmla"))
+            .and_then(|f| {
+                f.trim()
+                    .strip_prefix("val ")
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+            })
+            .unwrap_or(16667.0);
+        Some((adj / 100000.0).clamp(0.0, 0.5))
+    } else {
+        None
+    };
     let custom = parse_custom_path(sp_pr);
     let shadow = parse_shadow(sp_pr, ctx.theme, ctx.clr_map);
     let head_end = parse_line_end(ln, "headEnd");
@@ -1329,6 +1352,7 @@ fn parse_sp_shape(
         padding,
         no_wrap: no_wrap.then_some(true),
         vert,
+        round_adj,
         custom_path: custom.as_ref().map(|c| c.0.clone()),
         custom_path_w: custom.as_ref().map(|c| c.1),
         custom_path_h: custom.as_ref().map(|c| c.2),
@@ -1380,6 +1404,7 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<PptxS
         padding: None,
         no_wrap: None,
         vert: None,
+        round_adj: None,
         custom_path: None,
         custom_path_w: None,
         custom_path_h: None,
@@ -1631,6 +1656,7 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         padding: None,
         no_wrap: None,
         vert: None,
+        round_adj: None,
         custom_path: None,
         custom_path_w: None,
         custom_path_h: None,
@@ -1681,6 +1707,7 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         padding: None,
         no_wrap: None,
         vert: None,
+        round_adj: None,
         custom_path: None,
         custom_path_w: None,
         custom_path_h: None,
