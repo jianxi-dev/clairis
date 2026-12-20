@@ -42,6 +42,11 @@ flate2 = "1"
 # 文档句柄的内容 revision（sha256）。已是 tauri-utils 的传递依赖，锁文件内 0.10.9，
 # 提为直接依赖不引入新版本。
 sha2 = "0.10"
+# 本地派生索引（data-sources-local-index 票 3.1）：bundled SQLite 3.46.0 自带
+# FTS5（1.1 benchmark 实测），不引 bundled-full。
+rusqlite = { version = "0.32", features = ["bundled"] }
+# excludeGlobs 匹配（已是传递依赖，锁文件内 0.3.3，提为直接依赖不引入新版本）。
+glob = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
