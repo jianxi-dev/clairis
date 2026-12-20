@@ -74,6 +74,16 @@ import { PROVIDERS } from "../lib/providers";
 import { formatSnapshotTime } from "../hooks/useAiEntry";
 import { isTauriEnv } from "../utils/tauri";
 import Icon from "./Icon";
+import { open } from "@tauri-apps/plugin-dialog";
+import {
+  addSource,
+  archiveSource,
+  extractSourceError,
+  listSources,
+  removeSource,
+  updateSource,
+  type Source,
+} from "../lib/dataSources";
 
 import {
   SHORTCUT_FAMILY_LABELS,
@@ -1062,6 +1072,15 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const [clearBusy, setClearBusy] = useState(false);
   const [clearNotice, setClearNotice] = useState("");
 
+  const [sources, setSources] = useState<Source[]>([]);
+  const [sourcesLoading, setSourcesLoading] = useState(tauriEnv);
+  const [sourceNotice, setSourceNotice] = useState("");
+  const [sourceError, setSourceError] = useState("");
+  const [sourceBusy, setSourceBusy] = useState(false);
+  const [pendingSourceRemove, setPendingSourceRemove] = useState<string | null>(
+    null,
+  );
+
   const [profiles, setProfiles] = useState<ProfileInfo[]>([]);
   const [activeProfileId, setActiveProfileId] =
     useState<string>(DEFAULT_PROFILE_ID);
@@ -1233,7 +1252,112 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     };
   }, [active, tauriEnv]);
 
-  // 迁移快照（MIG-3，`migration-*` 命名空间）与既有 `settings-*.json` 分列加载。
+  // 数据源列表：进入「数据与备份」时加载；每次增删改后由 refreshSources 重取。
+  const refreshSources = useCallback(async () => {
+    if (!tauriEnv) {
+      setSources([]);
+      return;
+    }
+    try {
+      const list = await listSources();
+      setSources(list);
+      setSourceError("");
+    } catch (raw) {
+      const failure = extractSourceError(raw);
+      setSourceError(failure.message);
+    }
+  }, [tauriEnv]);
+
+  useEffect(() => {
+    if (active !== "data" || !tauriEnv) return;
+    let cancelled = false;
+    listSources()
+      .then((list) => {
+        if (!cancelled) setSources(list);
+      })
+      .catch((raw: unknown) => {
+        if (!cancelled) setSourceError(extractSourceError(raw).message);
+      })
+      .finally(() => {
+        if (!cancelled) setSourcesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, tauriEnv]);
+
+  const chooseSourceDir = async () => {
+    setSourceError("");
+    setSourceNotice("");
+    try {
+      const picked = await open({ directory: true, multiple: false });
+      if (picked === null) return;
+      if (typeof picked !== "string") return;
+      setSourceBusy(true);
+      await addSource(picked);
+      await refreshSources();
+      setSourceNotice("已添加数据源。");
+    } catch (raw) {
+      setSourceError(extractSourceError(raw).message);
+    } finally {
+      setSourceBusy(false);
+    }
+  };
+
+  const setDefaultSource = async (id: string) => {
+    setSourceError("");
+    setSourceNotice("");
+    try {
+      setSourceBusy(true);
+      await updateSource(id, { default: true });
+      await refreshSources();
+      setSourceNotice("已设为默认数据源。");
+    } catch (raw) {
+      setSourceError(extractSourceError(raw).message);
+    } finally {
+      setSourceBusy(false);
+    }
+  };
+
+  const toggleArchiveSource = async (source: Source) => {
+    setSourceError("");
+    setSourceNotice("");
+    try {
+      setSourceBusy(true);
+      if (source.archivedAt) {
+        await updateSource(source.id, { archived: false });
+        setSourceNotice(`已取消归档「${source.name}」。`);
+      } else {
+        await archiveSource(source.id);
+        setSourceNotice(`已归档「${source.name}」。`);
+      }
+      await refreshSources();
+    } catch (raw) {
+      setSourceError(extractSourceError(raw).message);
+    } finally {
+      setSourceBusy(false);
+    }
+  };
+
+  const confirmRemoveSource = async () => {
+    const id = pendingSourceRemove;
+    if (!id) return;
+    setPendingSourceRemove(null);
+    setSourceError("");
+    setSourceNotice("");
+    try {
+      setSourceBusy(true);
+      await removeSource(id);
+      await refreshSources();
+      setSourceNotice("已移除数据源（源目录文件未删除）。");
+    } catch (raw) {
+      setSourceError(extractSourceError(raw).message);
+    } finally {
+      setSourceBusy(false);
+    }
+  };
+
+
   useEffect(() => {
     if (active !== "data" || !tauriEnv) return;
     let cancelled = false;
@@ -3983,6 +4107,179 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
 
           {active === "data" && (
             <section>
+              <h2 className="mb-1 text-sm font-medium text-[var(--app-text-strong)]">
+                数据源
+              </h2>
+              <p className="mb-3 text-xs text-[var(--app-text-3)]">
+                数据源是文档检索与浏览的根目录；添加、归档、移除只改配置，源文件不会被删除。
+              </p>
+              <div
+                data-testid="source-management"
+                className="mb-4 rounded border border-[var(--app-border)] px-3 py-2"
+              >
+                {!tauriEnv ? (
+                  <p
+                    className="text-sm text-[var(--app-text-3)]"
+                    data-testid="source-management-disabled"
+                  >
+                    数据源管理仅在桌面版可用，浏览器预览不可用。
+                  </p>
+                ) : (
+                  <>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-sm text-[var(--app-text-2)]">
+                        {sourcesLoading
+                          ? "正在加载数据源…"
+                          : sources.length === 0
+                            ? "尚未添加数据源"
+                            : `共 ${sources.length} 个数据源`}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="source-add"
+                        onClick={() => void chooseSourceDir()}
+                        disabled={sourceBusy}
+                        className="shrink-0 rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        添加目录…
+                      </button>
+                    </div>
+
+                    {sources.length > 0 && (
+                      <ul className="space-y-1.5" data-testid="source-list">
+                        {sources.map((source) => {
+                          const archived = Boolean(source.archivedAt);
+                          return (
+                            <li
+                              key={source.id}
+                              data-testid={`source-row-${source.id}`}
+                              data-source-id={source.id}
+                              className="rounded border border-[var(--app-border)] px-3 py-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="min-w-0">
+                                  <span className="flex items-center gap-2">
+                                    <span className="block text-sm text-[var(--app-text)]">
+                                      {source.name}
+                                    </span>
+                                    {source.default ? (
+                                      <span
+                                        data-testid={`source-default-${source.id}`}
+                                        className="shrink-0 rounded bg-[var(--app-accent-soft)] px-1.5 py-0.5 text-xs text-[var(--app-accent)]"
+                                      >
+                                        默认
+                                      </span>
+                                    ) : null}
+                                    <span
+                                      data-testid={`source-status-${source.id}`}
+                                      className="shrink-0 text-xs text-[var(--app-text-3)]"
+                                    >
+                                      {archived ? "已归档" : "未索引"}
+                                    </span>
+                                  </span>
+                                  <span
+                                    data-testid={`source-roots-${source.id}`}
+                                    className="mt-0.5 block break-all text-xs text-[var(--app-text-3)]"
+                                  >
+                                    {source.roots.join("、")}
+                                  </span>
+                                </span>
+                                <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                                  {!source.default && !archived && (
+                                    <button
+                                      type="button"
+                                      data-testid={`source-set-default-${source.id}`}
+                                      onClick={() =>
+                                        void setDefaultSource(source.id)
+                                      }
+                                      disabled={sourceBusy}
+                                      className="rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                                    >
+                                      设为默认
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    data-testid={`source-archive-${source.id}`}
+                                    onClick={() =>
+                                      void toggleArchiveSource(source)
+                                    }
+                                    disabled={sourceBusy}
+                                    className="rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    {archived ? "取消归档" : "归档"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`source-remove-${source.id}`}
+                                    onClick={() => {
+                                      setPendingSourceRemove(source.id);
+                                      setSourceError("");
+                                      setSourceNotice("");
+                                    }}
+                                    disabled={sourceBusy}
+                                    className="rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    移除
+                                  </button>
+                                </span>
+                              </div>
+                              {pendingSourceRemove === source.id && (
+                                <div
+                                  data-testid={`source-remove-confirm-${source.id}`}
+                                  className="mt-1 flex items-center gap-2 rounded border border-[var(--app-accent)] bg-[var(--app-accent-soft)] px-3 py-2"
+                                >
+                                  <span className="text-xs text-[var(--app-text)]">
+                                    确认移除「{source.name}」？源目录里的文件不会被删除。
+                                  </span>
+                                  <button
+                                    type="button"
+                                    data-testid={`source-remove-confirm-ok-${source.id}`}
+                                    onClick={() => void confirmRemoveSource()}
+                                    disabled={sourceBusy}
+                                    className="rounded border border-[var(--app-accent)] px-2 py-1 text-xs text-[var(--app-accent)] hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    确认移除
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`source-remove-cancel-${source.id}`}
+                                    onClick={() => {
+                                      setPendingSourceRemove(null);
+                                      setSourceError("");
+                                    }}
+                                    className="rounded border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+
+                    {sourceNotice && (
+                      <p
+                        className="mt-2 text-xs text-[var(--app-accent)]"
+                        data-testid="source-notice"
+                      >
+                        {sourceNotice}
+                      </p>
+                    )}
+                    {sourceError && (
+                      <p
+                        className="mt-2 text-xs text-[var(--app-danger)]"
+                        data-testid="source-error"
+                      >
+                        {sourceError}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+
               <h2 className="mb-1 text-sm font-medium text-[var(--app-text-strong)]">
                 高级
               </h2>
