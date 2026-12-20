@@ -76,7 +76,7 @@
 - 依赖：`rusqlite`（bundled；若 bundled 无 FTS5 则启用 `bundled-sqlite` 或所需 feature；1.1 先验证）。DB `index/index.sqlite`（`derived_index_dir(base)`）。
 - PRAGMA：`journal_mode=WAL`、`busy_timeout=5000`、`user_version=1`。版本不符 / 损坏 → 建临时新库 → 原子替换（删旧 WAL/SHM）。
 - 单写者：Rust 启动一个索引 worker 线程，独占写连接，经 channel 队列服务命令；前端 / Agent 只发命令 / 读结果。崩溃恢复后 worker 先校验 schema / 未完成事务再重建。
-- schema v1：`sources_state(id, name, status, last_synced_at, indexed_count, failed_count, pending_count)`、`documents(doc_key PK, source_id, kind, rel_path, revision_sha256, mtime, size, status, error, indexed_at)`、`units(unit_id PK, doc_key, kind, anchor, parent_id, heading_path, text, order_index, char_start, char_end)`、`chunks(id, doc_key, unit_id, heading_path, table_header, text)` + FTS5 表（预分词，`content=` 外部内容表或独立 FTS 表，实现时定）。
+- schema v1：`sources_state(id, name, status, last_synced_at, indexed_count, failed_count, pending_count)`、`documents(doc_key PK, source_id, kind, rel_path, revision_sha256, mtime, size, status, error, indexed_at)`、`units(unit_id PK, doc_key, kind, anchor, parent_id, heading_path, text, order_index, char_start, char_end)`、`chunks(id, doc_key, unit_id, heading_path, table_header, text)` + **独立 FTS5 表**（`chunks_fts`，`tokenize='unicode61'`，列 `title/path/body` + UNINDEXED `doc_key/source_id/chunk_id`；1.1 实测 standalone 2.57× 达标，非外部内容表）。
 - `docKey = "<source_id>:<normalized_rel_path>"`；`unit_id` 由 `docKey + revision + anchor + order_index` 确定性派生（hash 前缀，非裸自增）。
 - `clear_data(derivedIndex)` 删 `index/`（含 `index.sqlite` / WAL / SHM），绝不删 `user-state/` 或 `sources.json`。
 - 替代方案：PGLite / postgres 双引擎——被否，总方案 §5.2 明确单引擎 SQLite。
@@ -87,8 +87,9 @@
 - 变更检测：`(realpath, mtime, size)`；变更时算 sha256 revision；记录跳过 / 错误原因 `unsupported` / `too_large` / `corrupt` / `unreadable`。
 - 提取：文本类（md/markdown/html/txt/code）全文；DOCX 结构单元（复用 `docx_viewer` 结构）；XLSX 有界模型（sheet / range 单元；继承 §16.2 界约束：约 256 行/块、单区间 ≤100k 单元格、等待 ≤750ms、可取消；fail-closed）；DRAWIO 页；不支持（pdf / 媒体等）记为 failed / skipped。
 - 文本单文件读上限 2 MiB（复用 `SOURCE_READ_ONLY_LIMIT` 精神）。
-- 目录变更 debounce 合批：实现选型 `notify`（文件系统监听）或 debounced rescan 队列；3.1 落地后在 design 记录最终选型。
+- 目录变更 debounce 合批：**未引 `notify`（无 OS 文件系统监听）**；实现为 worker 内 300ms 静默窗口合批的 rescan 队列：`IndexService::request_rescan` 非阻塞入队，debounce 线程在 300ms 窗口内合并请求（任一全源请求 → 全源一次；否则按唯一 source id 各一次），再派发 `IndexCommand::Rescan` 给独占写 worker。触发点：启动对账一次、`source_add` / `source_update`（归档态走 `drop_source`）/ `source_archive` / `source_remove` 挂钩（经 `app.try_state`，state 缺失即 no-op）、显式 `index_rescan` / `index_rebuild` 命令。**限制**：源文件的外部增删改不会自动触发，须在下次显式 rescan / rebuild（或重启对账）时才被索引；无 OS watcher。
 - 命令：`index_status(sourceId?)` 返回 status + counts + lastSyncedAt + ≤20 条错误摘要；`index_rebuild(sourceId?)` / `index_rescan(sourceId?)`。
+- 提取范围与上限（3.1 落地）：文本类（md/markdown/html/txt/code 等 40+ 扩展名）全文，HTML 去标签复用 `recent::strip_html_tags`；DOCX 结构单元（`docx_viewer::read_docx_structure`）；XLSX 有界模型（`xlsx_viewer::parse_xlsx_document`，单 sheet ≤2048 行 / ≤100k 单元格，超出截断）；DRAWIO 页（`drawio_viewer::parse_drawio_pages_document`）；不支持（pdf / 媒体等）记 `unsupported`。单文件读上限 2 MiB；单文档 ≤4096 单元 / ≤8192 块，超出 `truncated`。扫描 ≤50k 文件 / 深度 ≤12。
 
 ### D9 CJK FTS5 与 benchmark 门槛
 
@@ -211,4 +212,4 @@
 
 ## Open Questions
 
-- 无阻塞性开放问题（输入对账 #2923 已逐条处置；用户 2026-12-20 确认：全按默认）。`index.sqlite` 最终 FTS5 表形态（外部内容表 vs 独立 FTS 表）与 debounce 实现选型（`notify` vs debounced rescan）在 3.1 落地并回写本设计。
+- 无阻塞性开放问题（输入对账 #2923 已逐条处置；用户 2026-12-20 确认：全按默认）。**已闭环**：`index.sqlite` FTS5 表形态 = **独立 FTS5 表**（1.1 benchmark 实测 2.57× 达标，非外部内容表，见 `.artifacts/data-sources-local-index/fts5-benchmark.md` §7）；debounce 实现 = **worker 内 300ms 合批 rescan 队列**（未引 `notify`，无 OS watcher；外部文件变更需下次显式 rescan/rebuild，见 D8 限制）。

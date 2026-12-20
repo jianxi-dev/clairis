@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::config;
 use crate::document_service::{self, DocumentHandle};
@@ -569,6 +569,34 @@ pub fn resolve_source_scope(
     Err(SourceError::required())
 }
 
+fn notify_index_source_added(app: &AppHandle, source_id: &str) {
+    if let Some(svc) = app.try_state::<crate::index::service::IndexService>() {
+        let _ = svc.request_rescan(Some(source_id.to_string()));
+    }
+}
+
+fn notify_index_source_updated(app: &AppHandle, source_id: &str, archived: bool) {
+    if let Some(svc) = app.try_state::<crate::index::service::IndexService>() {
+        if archived {
+            let _ = svc.drop_source(source_id);
+        } else {
+            let _ = svc.request_rescan(Some(source_id.to_string()));
+        }
+    }
+}
+
+fn notify_index_source_archived(app: &AppHandle, source_id: &str) {
+    if let Some(svc) = app.try_state::<crate::index::service::IndexService>() {
+        let _ = svc.drop_source(source_id);
+    }
+}
+
+fn notify_index_source_removed(app: &AppHandle, source_id: &str) {
+    if let Some(svc) = app.try_state::<crate::index::service::IndexService>() {
+        let _ = svc.drop_source(source_id);
+    }
+}
+
 pub fn source_agent_summary(source: &Source) -> serde_json::Value {
     serde_json::json!({
         "id": source.id,
@@ -627,6 +655,7 @@ pub async fn source_add(
     }
     file.sources.push(source.clone());
     write_sources_file(&base, &file)?;
+    notify_index_source_added(&app, &source.id);
     Ok(source)
 }
 
@@ -690,6 +719,8 @@ pub async fn source_update(
     }
     file.sources[index] = source.clone();
     write_sources_file(&base, &file)?;
+    let archived_now = source.archived_at.is_some();
+    notify_index_source_updated(&app, &id, archived_now);
     Ok(source)
 }
 
@@ -706,7 +737,9 @@ pub async fn source_archive(app: AppHandle, id: String) -> Result<Source, Source
         file.sources[index].archived_at = Some(now_iso());
         write_sources_file(&base, &file)?;
     }
-    Ok(file.sources[index].clone())
+    let source = file.sources[index].clone();
+    notify_index_source_archived(&app, &id);
+    Ok(source)
 }
 
 #[tauri::command]
@@ -727,6 +760,7 @@ pub async fn source_remove(app: AppHandle, id: String) -> Result<(), SourceError
         }
     }
     write_sources_file(&base, &file)?;
+    notify_index_source_removed(&app, &id);
     Ok(())
 }
 

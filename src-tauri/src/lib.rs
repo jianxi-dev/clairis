@@ -12,6 +12,7 @@ mod extension_packages;
 mod extensions;
 mod festival;
 mod fonts;
+mod index;
 mod lamp;
 mod media_protocol;
 mod plugin_sandbox;
@@ -598,6 +599,17 @@ pub fn run() {
             // 浏览器页签休眠调度（BR-12）：每分钟扫描隐藏页签。
             commands::browser_cmd::spawn_sleep_scheduler(app.handle().clone());
 
+            // 本地派生索引 worker（data-sources-local-index 票 3.1）：单线程
+            // 独占 SQLite 写连接；启动即校验 / 必要时重建索引库。
+            match index::service::IndexService::start(config::config_base(app.handle())) {
+                Ok(service) => {
+                    app.manage(service);
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "索引 worker 启动失败");
+                }
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -614,6 +626,9 @@ pub fn run() {
             sources::source_remove,
             sources::source_list_dir,
             sources::document_open_view,
+            index::service::index_status,
+            index::service::index_rebuild,
+            index::service::index_rescan,
             pick_folder,
             move_file,
             read_file_base64,
