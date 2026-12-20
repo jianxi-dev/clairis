@@ -3258,6 +3258,72 @@ function mockInvoke(cmd, args) {
       return srcState.filter(function (s) { return s.id === uid; })[0];
     }
   }
+  // ── 索引状态 index_*（data-sources-local-index 票 3.2 / #2931）──
+  // 默认从 source 列表派生：归档 → archived，其余 → unindexed / 0 计数。
+  // 可用 window.__biaoyue_index_status__ 预置完整状态；重建把目标源置 ready
+  // （确定性计数），重新扫描保留现有失败。错误注入：window.__biaoyue_index_status__
+  // 里带 errors 的项原样保留。
+  if (cmd === "index_status" || cmd === "index_rebuild" || cmd === "index_rescan") {
+    var wantId = (args || {}).sourceId;
+    var seeded = window.__biaoyue_index_status__;
+    var entries;
+    if (Array.isArray(seeded)) {
+      entries = seeded.map(function (s) {
+        return Object.assign(
+          {
+            sourceId: s.sourceId,
+            name: s.name || s.sourceId,
+            status: s.status || "unindexed",
+            indexedCount: 0,
+            failedCount: 0,
+            pendingCount: 0,
+            lastSyncedAt: undefined,
+            errors: [],
+          },
+          s,
+        );
+      });
+    } else {
+      var srcList = window.__biaoyue_sources__;
+      if (!Array.isArray(srcList)) srcList = [];
+      entries = srcList.map(function (s) {
+        var archived = Boolean(s.archivedAt);
+        return {
+          sourceId: s.id,
+          name: s.name,
+          status: archived ? "archived" : "unindexed",
+          indexedCount: 0,
+          failedCount: 0,
+          pendingCount: 0,
+          lastSyncedAt: undefined,
+          errors: [],
+        };
+      });
+    }
+    if (cmd === "index_rebuild") {
+      entries = entries.map(function (s) {
+        if (wantId && s.sourceId !== wantId) return s;
+        var hadFailure = s.status === "partial_failed" && s.errors && s.errors.length;
+        return Object.assign({}, s, {
+          status: hadFailure ? "partial_failed" : "ready",
+          indexedCount: hadFailure ? s.indexedCount : 3,
+          failedCount: hadFailure ? s.failedCount : 0,
+          pendingCount: 0,
+          lastSyncedAt: "2026-12-20T00:00:00Z",
+          errors: hadFailure ? s.errors : [],
+        });
+      });
+      window.__biaoyue_index_status__ = entries;
+    }
+    if (cmd === "index_rescan") {
+      // 重新扫描不清失败：原样返回当前状态。
+      window.__biaoyue_index_status__ = entries;
+    }
+    var filtered = wantId
+      ? entries.filter(function (s) { return s.sourceId === wantId; })
+      : entries;
+    return { sources: filtered };
+  }
   if (responses[cmd]) return responses[cmd];
   console.warn("[TauriMock] unknown command:", cmd);
   return null;

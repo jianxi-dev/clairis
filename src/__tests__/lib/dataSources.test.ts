@@ -10,9 +10,14 @@ import {
   addSource,
   archiveSource,
   extractSourceError,
+  getIndexStatus,
+  INDEX_STATUS_LABELS,
   listSources,
+  rebuildIndex,
   removeSource,
+  rescanIndex,
   updateSource,
+  type IndexStatus,
   type Source,
 } from "../../lib/dataSources";
 
@@ -157,5 +162,81 @@ describe("extractSourceError（结构化 kind / message）", () => {
         extractSourceError({ kind, message: `${kind} 说明` }).kind,
       ).toBe(kind);
     }
+  });
+});
+
+describe("dataSources 桥（index_* 命令）", () => {
+  const STATUS: IndexStatus = {
+    sources: [
+      {
+        sourceId: "docs",
+        name: "文档",
+        status: "partial_failed",
+        indexedCount: 2,
+        failedCount: 1,
+        pendingCount: 0,
+        lastSyncedAt: "2026-12-20T00:00:00Z",
+        errors: [
+          {
+            relPath: "docs/a.pdf",
+            reason: "unsupported",
+            message: "不支持的文件格式",
+          },
+        ],
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("getIndexStatus 省略 sourceId 时传空参并返回 sources", async () => {
+    invokeMock.mockResolvedValue(STATUS);
+
+    const got = await getIndexStatus();
+
+    expect(invokeMock).toHaveBeenCalledWith("index_status", {});
+    expect(got.sources).toHaveLength(1);
+    expect(got.sources[0]).toMatchObject({
+      sourceId: "docs",
+      status: "partial_failed",
+      indexedCount: 2,
+      failedCount: 1,
+    });
+  });
+
+  it("getIndexStatus 传 sourceId 时按命名参数下发", async () => {
+    invokeMock.mockResolvedValue(STATUS);
+
+    await getIndexStatus("docs");
+
+    expect(invokeMock).toHaveBeenCalledWith("index_status", { sourceId: "docs" });
+  });
+
+  it("rebuildIndex / rescanIndex 命令名与参数正确", async () => {
+    invokeMock.mockResolvedValue(STATUS);
+    await rebuildIndex("docs");
+    expect(invokeMock).toHaveBeenCalledWith("index_rebuild", { sourceId: "docs" });
+
+    invokeMock.mockResolvedValue(STATUS);
+    await rescanIndex();
+    expect(invokeMock).toHaveBeenCalledWith("index_rescan", {});
+  });
+
+  it("非对象 / 非数组 sources 降级为空 sources", async () => {
+    invokeMock.mockResolvedValue(null);
+    expect(await getIndexStatus()).toEqual({ sources: [] });
+
+    invokeMock.mockResolvedValue({ sources: "nope" });
+    expect(await rebuildIndex()).toEqual({ sources: [] });
+  });
+
+  it("五态标签映射完整", () => {
+    expect(INDEX_STATUS_LABELS.unindexed).toBe("未索引");
+    expect(INDEX_STATUS_LABELS.indexing).toBe("索引中");
+    expect(INDEX_STATUS_LABELS.ready).toBe("就绪");
+    expect(INDEX_STATUS_LABELS.partial_failed).toBe("部分失败");
+    expect(INDEX_STATUS_LABELS.archived).toBe("已归档");
   });
 });
