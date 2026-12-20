@@ -237,6 +237,8 @@ const SECTIONS = [
 
 type SectionId = (typeof SECTIONS)[number]["id"];
 
+const SECTION_IDS = new Set<string>(SECTIONS.map((s) => s.id));
+
 const RAIL_LAYOUT_OPTIONS = [
   { value: "stacked", label: "堆叠" },
   { value: "tabs", label: "标签页" },
@@ -945,7 +947,21 @@ function ExtensionsSection({
 
 export default function SettingsView({ onClose }: SettingsViewProps) {
   const tauriEnv = isTauriEnv();
-  const [active, setActive] = useState<SectionId>("appearance");
+  const settingsSectionRequest = useStore((s) => s.settingsSectionRequest);
+  const [active, setActive] = useState<SectionId>(() =>
+    SECTION_IDS.has(settingsSectionRequest)
+      ? (settingsSectionRequest as SectionId)
+      : "appearance",
+  );
+
+  // settingsSectionRequest 是一次性请求：初始 active 消费后立即复位，
+  // 否则后续每次 ⌘, 都会停在请求的区段（如「数据与备份」）。
+  useEffect(() => {
+    if (useStore.getState().settingsSectionRequest !== "appearance") {
+      useStore.getState().requestSettingsSection("appearance");
+    }
+  }, []);
+
   const [capabilities, setCapabilities] = useState(listCapabilities);
   const [showFullShortcuts, setShowFullShortcuts] = useState(false);
   const shortcuts = useShortcuts();

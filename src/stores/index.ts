@@ -82,6 +82,11 @@ import { splitStemExt } from "../lib/pathName";
 import { getNewDocSpec } from "../lib/dataSurfaces/store";
 import { todayStamp } from "../lib/extensions/templates";
 import {
+  resolveSourceScope,
+  type Source,
+  type SourceScope,
+} from "../lib/dataSources";
+import {
   getDecorationBuildCount,
   getDecorationBuildMs,
   resetDecorationGuards,
@@ -397,6 +402,22 @@ interface AppStore {
   /** 「设为默认」保存的视图规格，持久化到 Rust `rail_view_spec`。 */
   railViewSpec: RailViewSpec;
 
+  // ── 数据源作用域（data-sources-local-index 4.1 / D12）──
+  /** 全部数据源（含已归档）；会话级，不持久化。 */
+  sources: Source[];
+  /** 当前源作用域：源 id / `"all"` / `null`（无可选源）。不持久化。 */
+  currentSourceId: SourceScope;
+  /** 设置源列表并把 currentSourceId 归一到合法值。 */
+  setSourceList: (sources: Source[]) => void;
+  /** 切换当前源；`"all"` 仅在存在 active 源时接受。 */
+  setCurrentSourceId: (id: SourceScope) => void;
+  /**
+   * 请求设置页打开的区段（data-sources-local-index 4.1：rail「管理数据源」）。
+   * 由 SettingsView 消费；默认 `"appearance"`。
+   */
+  settingsSectionRequest: string;
+  requestSettingsSection: (section: string) => void;
+
   reset: () => void;
   openFile: (path: string, content: string) => void;
   /**
@@ -624,6 +645,9 @@ const initialState = {
   railSection: "recent" as RailSection,
   railChip: "all" as RailChipKind,
   railViewSpec: { ...DEFAULT_RAIL_VIEW_SPEC },
+  sources: [] as Source[],
+  currentSourceId: null as SourceScope,
+  settingsSectionRequest: "appearance",
   preview: null as PreviewState | null,
   pinnedPreviews: [] as PreviewState[],
   previewSettings: { ...DEFAULT_PREVIEW_SETTINGS },
@@ -1761,6 +1785,22 @@ export const useStore = create<AppStore>((set, get) => ({
     // 动态导入避免 stores ↔ useConfig 的静态循环依赖（useConfig 依赖本模块）
     void import("../hooks/useConfig").then((m) => m.saveAppConfig());
   },
+
+  // ── 数据源作用域 actions（data-sources-local-index 4.1 / D12）──
+
+  setSourceList: (sources) =>
+    set((state) => ({
+      sources,
+      currentSourceId: resolveSourceScope(sources, state.currentSourceId),
+    })),
+
+  setCurrentSourceId: (id) =>
+    set((state) => ({
+      currentSourceId: resolveSourceScope(state.sources, id),
+    })),
+
+  requestSettingsSection: (section) =>
+    set({ settingsSectionRequest: section }),
 
   // ── 悬浮预览窗 actions（layout-portal 8.1）──
 

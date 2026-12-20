@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import {
   addSource,
+  aggregateIndexStatus,
   archiveSource,
   extractSourceError,
   getIndexStatus,
@@ -16,8 +17,10 @@ import {
   rebuildIndex,
   removeSource,
   rescanIndex,
+  resolveSourceScope,
   updateSource,
   type IndexStatus,
+  type IndexStatusEntry,
   type Source,
 } from "../../lib/dataSources";
 
@@ -238,5 +241,108 @@ describe("dataSources 桥（index_* 命令）", () => {
     expect(INDEX_STATUS_LABELS.ready).toBe("就绪");
     expect(INDEX_STATUS_LABELS.partial_failed).toBe("部分失败");
     expect(INDEX_STATUS_LABELS.archived).toBe("已归档");
+  });
+});
+
+describe("resolveSourceScope（作用域回落）", () => {
+  const alpha: Source = {
+    id: "alpha",
+    name: "甲",
+    roots: ["/Users/test/甲"],
+    excludeGlobs: [],
+    default: true,
+    createdAt: "2026-01-01T00:00:00Z",
+  };
+  const beta: Source = {
+    id: "beta",
+    name: "乙",
+    roots: ["/Users/test/乙"],
+    excludeGlobs: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  };
+  const archived: Source = {
+    ...beta,
+    id: "gamma",
+    name: "丙",
+    archivedAt: "2026-01-02T00:00:00Z",
+  };
+
+  it("显式 id 命中 active 源时原样返回", () => {
+    expect(resolveSourceScope([alpha, beta], "beta")).toBe("beta");
+  });
+
+  it("显式 id 已归档 → 回落默认 active 源", () => {
+    expect(resolveSourceScope([alpha, archived], "gamma")).toBe("alpha");
+  });
+
+  it("显式 id 不存在 → 回落默认 active 源", () => {
+    expect(resolveSourceScope([alpha, beta], "missing")).toBe("alpha");
+  });
+
+  it("无默认时回落唯一 active 源", () => {
+    expect(resolveSourceScope([beta], null)).toBe("beta");
+  });
+
+  it("全部源都归档 → null", () => {
+    expect(resolveSourceScope([archived], null)).toBeNull();
+    expect(resolveSourceScope([archived], "all")).toBeNull();
+  });
+
+  it("空列表 → null", () => {
+    expect(resolveSourceScope([], null)).toBeNull();
+    expect(resolveSourceScope([], "all")).toBeNull();
+  });
+
+  it("all 在有 active 源时保留", () => {
+    expect(resolveSourceScope([alpha, beta], "all")).toBe("all");
+  });
+});
+
+describe("aggregateIndexStatus（全部数据源聚合态）", () => {
+  const entry = (
+    sourceId: string,
+    status: IndexStatusEntry["status"],
+  ): IndexStatusEntry => ({
+    sourceId,
+    name: sourceId,
+    status,
+    indexedCount: 0,
+    failedCount: 0,
+    pendingCount: 0,
+    errors: [],
+  });
+
+  it("任一 indexing → indexing", () => {
+    expect(
+      aggregateIndexStatus([entry("a", "ready"), entry("b", "indexing")]),
+    ).toBe("indexing");
+  });
+
+  it("无 indexing、任一 partial_failed → partial_failed", () => {
+    expect(
+      aggregateIndexStatus([entry("a", "ready"), entry("b", "partial_failed")]),
+    ).toBe("partial_failed");
+  });
+
+  it("全部 ready → ready", () => {
+    expect(
+      aggregateIndexStatus([entry("a", "ready"), entry("b", "ready")]),
+    ).toBe("ready");
+  });
+
+  it("无 ready / 无失败 → unindexed", () => {
+    expect(
+      aggregateIndexStatus([entry("a", "unindexed"), entry("b", "unindexed")]),
+    ).toBe("unindexed");
+  });
+
+  it("归档源不参与聚合", () => {
+    expect(
+      aggregateIndexStatus([entry("a", "archived"), entry("b", "ready")]),
+    ).toBe("ready");
+  });
+
+  it("空列表 → unindexed", () => {
+    expect(aggregateIndexStatus([])).toBe("unindexed");
   });
 });
