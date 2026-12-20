@@ -14,6 +14,9 @@ import {
   getIndexStatus,
   INDEX_STATUS_LABELS,
   listSources,
+  listSourceDir,
+  openSourceDocumentView,
+  readSourceDocumentText,
   rebuildIndex,
   removeSource,
   rescanIndex,
@@ -344,5 +347,93 @@ describe("aggregateIndexStatus（全部数据源聚合态）", () => {
 
   it("空列表 → unindexed", () => {
     expect(aggregateIndexStatus([])).toBe("unindexed");
+  });
+});
+
+describe("dataSources 资料树桥（source_list_dir / document_open_view）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("listSourceDir 省略 relPath 时不传该字段", async () => {
+    invokeMock.mockResolvedValue({
+      sourceId: "alpha",
+      relPath: "",
+      entries: [
+        { name: "docs", relPath: "docs", isDir: true, size: 0 },
+        { name: "a.md", relPath: "a.md", isDir: false, size: 12 },
+      ],
+    });
+
+    const got = await listSourceDir("alpha");
+
+    expect(invokeMock).toHaveBeenCalledWith("source_list_dir", {
+      sourceId: "alpha",
+    });
+    expect(got.entries).toHaveLength(2);
+    expect(got.entries[0]).toEqual({
+      name: "docs",
+      relPath: "docs",
+      isDir: true,
+      size: 0,
+    });
+  });
+
+  it("listSourceDir 传 relPath 时透传", async () => {
+    invokeMock.mockResolvedValue({ sourceId: "alpha", relPath: "docs", entries: [] });
+    await listSourceDir("alpha", "docs");
+    expect(invokeMock).toHaveBeenCalledWith("source_list_dir", {
+      sourceId: "alpha",
+      relPath: "docs",
+    });
+  });
+
+  it("listSourceDir 过滤非法条目", async () => {
+    invokeMock.mockResolvedValue({
+      sourceId: "alpha",
+      relPath: "",
+      entries: [
+        { name: "ok.md", relPath: "ok.md", isDir: false, size: 1 },
+        { name: "bad", relPath: "bad" },
+        null,
+      ],
+    });
+    const got = await listSourceDir("alpha");
+    expect(got.entries).toHaveLength(1);
+  });
+
+  it("openSourceDocumentView 传 sourceId + relPath", async () => {
+    const opened = {
+      handle: {
+        id: "doc-1",
+        canonicalPath: "/Users/test/alpha/a.md",
+        identity: "mock:alpha:a.md",
+        revision: "a".repeat(64),
+        readonly: true,
+      },
+      sourceId: "alpha",
+      relPath: "a.md",
+      canonicalPath: "/Users/test/alpha/a.md",
+      format: "markdown",
+    };
+    invokeMock.mockResolvedValue(opened);
+
+    const got = await openSourceDocumentView("alpha", "a.md");
+
+    expect(invokeMock).toHaveBeenCalledWith("document_open_view", {
+      sourceId: "alpha",
+      relPath: "a.md",
+    });
+    expect(got).toEqual(opened);
+  });
+
+  it("readSourceDocumentText 传 handleId + path", async () => {
+    invokeMock.mockResolvedValue("# 内容");
+    const got = await readSourceDocumentText("doc-1", "/Users/test/alpha/a.md");
+    expect(invokeMock).toHaveBeenCalledWith("document_read_handle", {
+      handleId: "doc-1",
+      path: "/Users/test/alpha/a.md",
+    });
+    expect(got).toBe("# 内容");
   });
 });

@@ -16,7 +16,11 @@ import { mediaPlayer } from "../components/Content/mediaPlayerState";
 import { clearMediaMuted } from "../components/Content/mediaMute";
 import { clearViewerSessionMemory } from "../lib/viewerZoomMemory";
 import {
+  DEFAULT_NO_SOURCE_SECTION,
   DEFAULT_RAIL_VIEW_SPEC,
+  DEFAULT_SOURCE_SECTION,
+  NO_SOURCE_SECTIONS,
+  SOURCE_SECTIONS,
   nextRailState,
   normalizeRailState,
   type RailChipKind,
@@ -642,7 +646,7 @@ const initialState = {
   railCardHeight: DEFAULT_RAIL_VIEW_SPEC.cardHeight ?? DENSITY_HEIGHT.card,
   railSearchOpen: false,
   railQuery: "",
-  railSection: "recent" as RailSection,
+  railSection: "data" as RailSection,
   railChip: "all" as RailChipKind,
   railViewSpec: { ...DEFAULT_RAIL_VIEW_SPEC },
   sources: [] as Source[],
@@ -1789,15 +1793,26 @@ export const useStore = create<AppStore>((set, get) => ({
   // ── 数据源作用域 actions（data-sources-local-index 4.1 / D12）──
 
   setSourceList: (sources) =>
-    set((state) => ({
-      sources,
-      currentSourceId: resolveSourceScope(sources, state.currentSourceId),
-    })),
+    set((state) => {
+      const currentSourceId = resolveSourceScope(sources, state.currentSourceId);
+      const hasSource = currentSourceId !== null;
+      const railSections = hasSource ? SOURCE_SECTIONS : NO_SOURCE_SECTIONS;
+      const railSection = railSections.some((s) => s.key === state.railSection)
+        ? state.railSection
+        : (hasSource ? DEFAULT_SOURCE_SECTION : state.railSection);
+      return { sources, currentSourceId, railSection };
+    }),
 
   setCurrentSourceId: (id) =>
-    set((state) => ({
-      currentSourceId: resolveSourceScope(state.sources, id),
-    })),
+    set((state) => {
+      const currentSourceId = resolveSourceScope(state.sources, id);
+      const hasSource = currentSourceId !== null;
+      const railSections = hasSource ? SOURCE_SECTIONS : NO_SOURCE_SECTIONS;
+      const railSection = railSections.some((s) => s.key === state.railSection)
+        ? state.railSection
+        : (hasSource ? DEFAULT_SOURCE_SECTION : state.railSection);
+      return { currentSourceId, railSection };
+    }),
 
   requestSettingsSection: (section) =>
     set({ settingsSectionRequest: section }),
