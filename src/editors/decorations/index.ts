@@ -23,13 +23,8 @@
  * `cell-selection` + `cell-toolbar`）与两个容器模块（`callout` + `columns`）。
  * `EditorDecorationsOptions` 已留出扩展位，后续加字段不需要改函数签名。
  */
-import type {
-  Extension,
-  EditorState,
-  Range,
-  Transaction,
-} from "@codemirror/state";
-import { StateEffect, StateField } from "@codemirror/state";
+import type { Extension, Range, Transaction } from "@codemirror/state";
+import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -39,7 +34,7 @@ import {
 } from "@codemirror/view";
 import { createHeadingDecorations } from "./heading";
 import { createBoldItalicDecorations } from "./boldItalic";
-import { createListDecorations } from "./list";
+import { createListDecorations, classifyListLine } from "./list";
 import { createQuoteDecorations } from "./quote";
 import {
   createQuoteContainerDecorations,
@@ -82,10 +77,13 @@ import { createStructuralTagDecorations } from "./structuralTags";
 import { createAlignFenceDecorations } from "./alignFence";
 import { createFoldDecorations, foldState } from "./fold";
 import {
+  bodyStartAfterBlankLines,
   createFrontmatterHideDecorations,
+  findFrontmatterBlock,
   type FrontmatterHideOptions,
 } from "./frontmatterHide";
 import { editorDecorationsThemeExt } from "./theme";
+import { syncDomSelection } from "../domSelection";
 import { getBlocks, getBlockAt } from "../block-model";
 import { searchHitRanges, setSearchHighlight } from "../searchHighlight";
 import { listLineDepths } from "../list-number";
@@ -243,6 +241,32 @@ function isPlainTyping(tr: Transaction): boolean {
   );
 }
 
+/**
+ * 组合期间仍须补建装饰的结构变化：列表 / 任务行。
+ *
+ * IME 组合中通常只映射旧装饰（避免标题标记来回闪）；但用户按行录入任务 /
+ * 列表时，新行在旧 DecorationSet 里没有替换 widget，会整段显示 `- [ ]` 源码，
+ * 直到失焦 / 点击外部触发重建才恢复复选框。这里只对改到列表行的组合事务
+ * 放行全量重建，普通标题、正文组合仍走映射快路径。
+ */
+function composingNeedsRebuild(tr: Transaction): boolean {
+  let needed = false;
+  tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+    if (needed) return;
+    const doc = tr.newDoc;
+    const first = doc.lineAt(Math.min(fromB, doc.length)).number;
+    const lastPos = toB > fromB ? toB - 1 : fromB;
+    const last = doc.lineAt(Math.min(lastPos, doc.length)).number;
+    for (let n = first; n <= last && n <= first + 200; n += 1) {
+      if (classifyListLine(doc.line(n).text).kind !== "plain") {
+        needed = true;
+        return;
+      }
+    }
+  });
+  return needed;
+}
+
 // --- 装饰构建 ----------------------------------------------------------------
 
 /**
@@ -388,7 +412,9 @@ function createDecorationField(options?: EditorDecorationsOptions) {
     update(decos, tr) {
       // IME 组合期间文档变更不做全量重建（中间态会让装饰反复增删、闪烁），
       // 但必须按 changes 映射：返回旧范围会让视图 tile 树与文档错位并崩溃。
-      if (composing && tr.docChanged) return decos.map(tr.changes);
+      if (composing && tr.docChanged && !composingNeedsRebuild(tr)) {
+        return decos.map(tr.changes);
+      }
 
       // 冻结（pointerdown）只跳过「纯选区」事务：延迟重建正是避免点击移动
       // 光标时活跃块揭示重排的手段。文档变更绝不能返回旧 DecorationSet——
@@ -490,10 +516,15 @@ class CompositionGuard {
 
 const compositionGuard = ViewPlugin.fromClass(CompositionGuard, {
   eventHandlers: {
-    compositionstart() {
-      composing = true;
+    compositionstart(event, view) {
+      // 只认发往正文本 contentDOM 的组合：表格单元格 / 文档属性输入等嵌套
+      // contenteditable 冒泡上来的 compositionstart 若置真而 compositionend
+      // 未回到 contentDOM，会让后续所有按键都停在被映射的旧装饰上（`- [ ]`
+      // 任务源码长期不渲染），直到点击外部解冻重建。
+      if (event.target === view.contentDOM) composing = true;
     },
-    compositionend(_e, view) {
+    compositionend(event, view) {
+      if (event.target !== view.contentDOM) return;
       composing = false;
       view.dispatch({ effects: rebuildAfterComposition.of(undefined) });
     },
@@ -645,6 +676,50 @@ const editMediaSlotPlugin = ViewPlugin.fromClass(editMediaSlotRegistrar);
  * decorCompartment.of(editorDecorations())
  * ```
  */
+/**
+ * 空正文（仅 frontmatter）时，把落在隐藏块边界 `bodyStart` 上的光标钳到
+ * 可编辑的块后空行（文档末尾）。隐藏 frontmatter 的 block widget 会把
+ * `bodyStart` 并进 widget 行，DOM 选区无法真正停在该位置；点首行 / 切面板
+ * 落到这里时下一次按键会被浏览器映射到下一行。
+ */
+function frontmatterCaretGuard(options?: EditorDecorationsOptions): Extension {
+  const fm = options?.frontmatterHide;
+  if (!fm?.hide) return [];
+  const emptyBody = (text: string): ReturnType<typeof findFrontmatterBlock> => {
+    const block = findFrontmatterBlock(text);
+    if (!block) return null;
+    if (text.slice(block.bodyStart).trim() !== "") return null;
+    return block;
+  };
+  return [
+    EditorState.transactionFilter.of((tr) => {
+      if (!tr.selection || tr.docChanged) return tr;
+      const text = tr.startState.doc.toString();
+      const block = emptyBody(text);
+      if (!block) return tr;
+      const sel = tr.newSelection;
+      if (
+        sel.ranges.length !== 1 ||
+        !sel.main.empty ||
+        sel.main.head > block.bodyStart
+      ) {
+        return tr;
+      }
+      const anchor = bodyStartAfterBlankLines(text, block.bodyStart);
+      if (anchor === sel.main.head) return tr;
+      return tr.startState.update({
+        selection: { anchor },
+        effects: tr.effects,
+      });
+    }),
+    EditorView.updateListener.of((update) => {
+      if (!update.selectionSet || !update.view.hasFocus) return;
+      if (!emptyBody(update.state.doc.toString())) return;
+      syncDomSelection(update.view);
+    }),
+  ];
+}
+
 export function editorDecorations(
   options?: EditorDecorationsOptions,
 ): Extension {
@@ -662,6 +737,7 @@ export function editorDecorations(
   return [
     foldState,
     createDecorationField(options),
+    frontmatterCaretGuard(options),
     mathEditor(),
     compositionGuard.extension,
     tableFlush.extension,

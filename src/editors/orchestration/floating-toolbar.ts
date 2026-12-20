@@ -692,6 +692,67 @@ function paragraphBoundsAt(doc: Text, pos: number): DocRange {
   return { from: start.from, to: end.to };
 }
 
+const INLINE_SPAN_TOKEN_RE = /<span\b[^<>]*>|<\/span>/gi;
+
+/**
+ * 用 `open`/`close` 包住语义区间 `[from, to)`，同时把跨越区间边界的 `<span>`
+ * 在边界处闭合 / 重开，避免生成 `…<span><u>…</span>…</u>` 这类交叉标签。
+ *
+ * 返回包装后的文本，以及原选区内容在包装文本里的起点（用于映射编辑器选区）。
+ */
+function wrapInlineSegment(
+  text: string,
+  from: number,
+  to: number,
+  open: string,
+  close: string,
+): { text: string; contentFrom: number; contentLength: number } | null {
+  if (from >= to) return null;
+  const segment = text.slice(from, to);
+  const openBefore: string[] = [];
+  const scan = (source: string, visit: (token: string) => void) => {
+    INLINE_SPAN_TOKEN_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = INLINE_SPAN_TOKEN_RE.exec(source)) !== null) visit(m[0]);
+  };
+  scan(text.slice(0, from), (token) => {
+    if (token.startsWith("</")) openBefore.pop();
+    else openBefore.push(token);
+  });
+  type Entry = { tag: string; beforeIndex: number | null };
+  const stack: Entry[] = openBefore.map((tag, beforeIndex) => ({
+    tag,
+    beforeIndex,
+  }));
+  const closedBefore = new Set<number>();
+  scan(segment, (token) => {
+    if (token.startsWith("</")) {
+      const top = stack.pop();
+      if (top && top.beforeIndex !== null) closedBefore.add(top.beforeIndex);
+    } else {
+      stack.push({ tag: token, beforeIndex: null });
+    }
+  });
+  const closedBeforeList = [...closedBefore].sort((a, b) => b - a);
+  const closedClosers = closedBeforeList.map(() => "</span>").join("");
+  const reopenedOpeners = [...closedBeforeList]
+    .sort((a, b) => a - b)
+    .map((index) => openBefore[index])
+    .join("");
+  const leftoverOpeners = stack.filter((entry) => entry.beforeIndex === null);
+  const leftoverClosers = leftoverOpeners
+    .slice()
+    .reverse()
+    .map(() => "</span>")
+    .join("");
+  const leftoverTags = leftoverOpeners.map((entry) => entry.tag).join("");
+  return {
+    text: `${closedClosers}${open}${reopenedOpeners}${segment}${leftoverClosers}${close}${leftoverTags}`,
+    contentFrom: closedClosers.length + open.length + reopenedOpeners.length,
+    contentLength: segment.length,
+  };
+}
+
 /** 两段文本的最小变更（局部 diff）；相同返回 null（#2836）。 */
 function localizedChange(
   before: string,
@@ -720,8 +781,9 @@ function localizedChange(
  *
  * - restore：一次按下即移除选区覆盖到的每个 `<u>`（整对删除），不再先回落黑线。
  *   折叠选区时先扩展到光标所在标签对再剥除（#2835）。
- * - style/color：对选区覆盖到的每个 `<u>` 改写开标签属性；未被 `<u>` 覆盖的
- *   选区段包上新的 `<u style=…>`，使整段选区都带上新下划线。
+ * - style/color：选区内已有的 `<u>` 只改选区覆盖的文字，选区外的部分保留原
+ *   下划线；选区跨过已有 `<u>` 边界时按边界拆成独立 `<u>`，避免整段被替换。
+ *   未被 `<u>` 覆盖的选区段仍包上新的 `<u style=…>`。
  * - 未命中任何 `<u>` 且有样式 → 整段选区包一层。
  * 纯函数，返回新文档文本；无变化时原样返回。
  */
@@ -765,13 +827,9 @@ export function underlinePatchText(
     styleParts.length > 0 ? `<u style="${styleParts.join(";")}">` : "<u>";
 
   if (hits.length === 0) {
-    return (
-      text.slice(0, selFrom) +
-      open +
-      text.slice(selFrom, selTo) +
-      "</u>" +
-      text.slice(selTo)
-    );
+    const wrapped = wrapInlineSegment(text, selFrom, selTo, open, "</u>");
+    if (!wrapped) return text;
+    return text.slice(0, selFrom) + wrapped.text + text.slice(selTo);
   }
 
   const buildOpen = (
@@ -795,27 +853,82 @@ export function underlinePatchText(
     return parts.length > 0 ? `<u style="${parts.join(";")}">` : "<u>";
   };
 
-  // 未覆盖空隙统一补 open+gap+</u>，命中段改写属性，避免孤立 </u>。
-  // 重建起点取「selFrom 与第一个相交 <u> 开标签起点」中更靠前者：选区之前的
-  // 文本逐字保留（#2358 用户场景），selFrom 落在 <u> 内部时开标签不被切断，
-  // 全选时起点为 0、选区内前导空隙照常包裹。
+  const emitWrapped = (from: number, to: number, openTag: string): string => {
+    if (from >= to) return "";
+    const wrapped = wrapInlineSegment(text, from, to, openTag, "</u>");
+    return wrapped ? wrapped.text : `${openTag}${text.slice(from, to)}</u>`;
+  };
+
+  // 选区未覆盖的空隙按选区边界决定是否包裹；选区外的文本逐字保留。
+  const emitGap = (from: number, to: number): string => {
+    if (from >= to) return "";
+    let out = "";
+    let cursor = from;
+    if (cursor < selFrom) {
+      const end = Math.min(to, selFrom);
+      out += text.slice(cursor, end);
+      cursor = end;
+    }
+    if (cursor < to && cursor < selTo) {
+      const end = Math.min(to, selTo);
+      if (end > cursor) {
+        out += emitWrapped(cursor, end, open);
+        cursor = end;
+      }
+    }
+    if (cursor < to) out += text.slice(cursor, to);
+    return out;
+  };
+
+  // 只重写真正的相交区域：选区前的 `<u>` 开头（若 selFrom 落在标签内部）
+  // 保留下来，选区内再按原下划线 / 新样式拆分。
   const rebuildFrom = hits[0].from < selFrom ? hits[0].from : selFrom;
+  const lastHit = hits[hits.length - 1]!;
+  const rebuildTo = Math.max(selTo, lastHit.to);
   let out = text.slice(0, rebuildFrom);
   let cursor = rebuildFrom;
+
   for (const hit of hits) {
-    if (hit.from > cursor) {
-      out += open + text.slice(cursor, hit.from) + "</u>";
+    if (hit.from > cursor) out += emitGap(cursor, hit.from);
+
+    const innerFrom = hit.openEnd;
+    const innerTo = hit.closeFrom;
+    const ovFrom = Math.max(selFrom, innerFrom);
+    const ovTo = Math.min(selTo, innerTo);
+    const originalOpen = text.slice(hit.from, hit.openEnd);
+    const mergedOpen = buildOpen(hit.attrs, patch.style, patch.color);
+    const existingStyle = /text-decoration-style:\s*([\w-]+)/.exec(
+      hit.attrs,
+    )?.[1];
+    const existingColor = /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
+      hit.attrs,
+    )?.[1];
+    const styleUnchanged =
+      patch.style === undefined || patch.style === existingStyle;
+    const colorUnchanged =
+      patch.color === undefined || patch.color === existingColor;
+
+    if (ovFrom >= ovTo || (styleUnchanged && colorUnchanged)) {
+      // 选区只碰到标签字符，或重复刷同一线型/线色：原样保留整对标签，
+      // 避免把已有下划线无意义地拆成多段（格式刷重复刷回归）。
+      out += text.slice(hit.from, hit.to);
+    } else if (ovFrom <= innerFrom && ovTo >= innerTo) {
+      // 整段内容都在选区内：保持既有行为，整对改写为新样式。
+      out += mergedOpen + text.slice(innerFrom, innerTo) + "</u>";
+    } else {
+      // 部分相交：前缀 / 后缀保留原下划线，中间选区按 patch 合并样式。
+      if (ovFrom > innerFrom) {
+        out += emitWrapped(innerFrom, ovFrom, originalOpen);
+      }
+      out += emitWrapped(ovFrom, ovTo, mergedOpen);
+      if (ovTo < innerTo) {
+        out += emitWrapped(ovTo, innerTo, originalOpen);
+      }
     }
-    out += buildOpen(hit.attrs, patch.style, patch.color);
-    out += text.slice(hit.openEnd, hit.closeFrom);
-    out += "</u>";
     cursor = hit.to;
   }
-  if (selTo > cursor) {
-    out += open + text.slice(cursor, selTo) + "</u>";
-    cursor = selTo;
-  }
-  return out + text.slice(cursor);
+  if (cursor < rebuildTo) out += emitGap(cursor, rebuildTo);
+  return out + text.slice(rebuildTo);
 }
 
 export function isLiveTextSurface(
@@ -978,14 +1091,61 @@ export function floatingToolbar(allowCapsule = false) {
             return true;
           }
           const open = `<span class="${className}">`;
+          const wrapped = wrapInlineSegment(
+            docText,
+            clampFrom,
+            clampTo,
+            open,
+            "</span>",
+          );
+          if (!wrapped) return false;
           view.dispatch({
-            changes: [
-              { from: clampFrom, insert: open },
-              { from: clampTo, insert: "</span>" },
-            ],
+            changes: {
+              from: clampFrom,
+              to: clampTo,
+              insert: wrapped.text,
+            },
             selection: {
-              anchor: clampFrom + open.length,
-              head: clampTo + open.length,
+              anchor: clampFrom + wrapped.contentFrom,
+              head: clampFrom + wrapped.contentFrom + wrapped.contentLength,
+            },
+          });
+          return true;
+        };
+        const paintUnderline = (): boolean => {
+          const sel = view.state.selection.main;
+          if (sel.from === sel.to) return false;
+          const doc = view.state.doc;
+          const docText = doc.toString();
+          const fmEnd = frontmatterEndOf(docText);
+          const from = Math.max(sel.from, fmEnd);
+          if (sel.to <= fmEnd || from >= sel.to) return false;
+          const paraFrom = Math.max(fmEnd, paragraphBoundsAt(doc, from).from);
+          const paraTo = Math.max(
+            paraFrom,
+            paragraphBoundsAt(doc, sel.to - 1).to,
+          );
+          let end = Math.min(sel.to, paraTo);
+          while (end > from && docText.slice(end - 1, end) === "\n") {
+            end -= 1;
+          }
+          if (from >= end) return false;
+          const patch =
+            m.underlineStyle || m.underlineColor
+              ? {
+                  style: m.underlineStyle || undefined,
+                  color: m.underlineColor || undefined,
+                }
+              : {};
+          const next = underlinePatchText(docText, from, end, patch);
+          if (next === docText) return false;
+          const change = localizedChange(docText, next);
+          if (!change) return false;
+          view.dispatch({
+            changes: {
+              from: change.from,
+              to: change.to,
+              insert: change.insert,
             },
           });
           return true;
@@ -993,51 +1153,7 @@ export function floatingToolbar(allowCapsule = false) {
         let changed = false;
         if (m.bold) changed = paintWrap("**", "**") || changed;
         if (m.italic) changed = paintWrap("*", "*") || changed;
-        if (m.underline) {
-          changed = paintWrap("<u>", "</u>") || changed;
-          // 源格式带线型 / 线色时一并刷过去（#2728 顺带修复：旧实现只刷 underline:boolean）。
-          if (m.underlineStyle || m.underlineColor) {
-            const sel = view.state.selection.main;
-            if (sel.from !== sel.to) {
-              const doc = view.state.doc;
-              const docText = doc.toString();
-              const fmEnd = frontmatterEndOf(docText);
-              const selFrom = Math.max(sel.from, fmEnd);
-              const selTo = Math.min(
-                sel.to,
-                Math.max(selFrom, paragraphBoundsAt(doc, sel.to - 1).to),
-              );
-              if (selFrom < selTo) {
-                const windowFrom = Math.max(
-                  fmEnd,
-                  paragraphBoundsAt(doc, selFrom).from,
-                );
-                const windowTo = Math.max(
-                  windowFrom,
-                  paragraphBoundsAt(doc, selTo - 1).to,
-                );
-                const localOld = docText.slice(windowFrom, windowTo);
-                const patched = underlinePatchText(
-                  `\n${localOld}`,
-                  selFrom - windowFrom + 1,
-                  selTo - windowFrom + 1,
-                  { style: m.underlineStyle, color: m.underlineColor },
-                );
-                const change = localizedChange(localOld, patched.slice(1));
-                if (change) {
-                  view.dispatch({
-                    changes: {
-                      from: windowFrom + change.from,
-                      to: windowFrom + change.to,
-                      insert: change.insert,
-                    },
-                  });
-                  changed = true;
-                }
-              }
-            }
-          }
-        }
+        if (m.underline) changed = paintUnderline() || changed;
         if (m.strike) changed = paintWrap("~~", "~~") || changed;
         if (m.code) changed = paintWrap("`", "`") || changed;
         if (m.color) changed = paintColor("mdb-color", m.color) || changed;

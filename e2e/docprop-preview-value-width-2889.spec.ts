@@ -59,6 +59,7 @@ test("[#2889] 预览态文档属性值列铺满值行右缘且面板对齐正文
       textRight: Math.max(...textRects.map((r) => r.right)),
       textLeft: Math.min(...textRects.map((r) => r.left)),
       readonlyClass: panel.className,
+      panelTextWrap: getComputedStyle(panel).textWrapStyle,
     };
   });
   const rowRight = metrics.row.left + metrics.row.width;
@@ -68,6 +69,9 @@ test("[#2889] 预览态文档属性值列铺满值行右缘且面板对齐正文
     2,
   );
   expect(metrics.xDisplay).toBe("none");
+  // 预览宿主内会继承 .preview-content 的 text-wrap: pretty；WebKit 会把长值
+  // 提前折行，值右侧多出一截空白。属性面板必须回落普通 text-wrap。
+  expect(metrics.panelTextWrap).not.toBe("pretty");
   expect(
     Math.abs(valueRight - rowRight),
     "值列右缘贴值行右缘",

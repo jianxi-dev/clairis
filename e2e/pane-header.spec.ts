@@ -187,7 +187,7 @@ test("拖动页签换位：顺序严格等于落点；Esc 取消不留占位", a
   expect(await tabOrder(page, "main")).toEqual(order);
 });
 
-test("⋯ 菜单含 6 基础项 + 演示 + 模式切换（单格无关闭项），每项带图标、无文件级动作", async ({
+test("⋯ 菜单含新建/分栏/模式切换/源码/演示（单格无分享定位关闭项），每项带图标、无文件级动作", async ({
   page,
 }) => {
   await boot(page);
@@ -197,18 +197,16 @@ test("⋯ 菜单含 6 基础项 + 演示 + 模式切换（单格无关闭项）�
   const menu = page.locator('[data-testid="pane-menu"]');
   await expect(menu).toBeVisible();
   const items = menu.locator("[data-menu-item]");
-  await expect(items).toHaveCount(8);
+  await expect(items).toHaveCount(6);
 
   const labels = (await items.allInnerTexts()).map((t) => t.trim());
   expect(labels).toEqual([
     "新建文件",
-    "分享",
     "右分",
     "下分",
+    "预览/编辑",
     "源码模式",
-    "定位",
     "演示",
-    "预览/编辑切换",
   ]);
 
   const n = await items.count();

@@ -189,7 +189,11 @@ export function createCapsuleToolbar(
   secondary: CapsuleItem[],
   onClose: () => void,
   palette: CapsulePalette,
-  anchor: { x: number; y: number },
+  anchor: {
+    x: number;
+    y: number;
+    avoid?: { top: number; bottom: number };
+  },
   align?: CapsuleAlign,
   underline?: CapsuleUnderline,
   ai?: CapsuleAi,
@@ -275,7 +279,12 @@ export function createCapsuleToolbar(
     );
     const belowTop = btnRect.bottom - rootRect.top + 4;
     let top = belowTop;
-    if (btnRect.bottom + 4 + height > window.innerHeight - GAP) {
+    const avoid = anchor.avoid;
+    if (avoid && avoid.bottom + 4 + height <= window.innerHeight - GAP) {
+      top = avoid.bottom + 4 - rootRect.top;
+    } else if (avoid && avoid.top - 4 - height >= GAP) {
+      top = avoid.top - 4 - height - rootRect.top;
+    } else if (btnRect.bottom + 4 + height > window.innerHeight - GAP) {
       const aboveTop = btnRect.top - rootRect.top - height - 4;
       if (btnRect.top - height - 4 > GAP) top = aboveTop;
     }

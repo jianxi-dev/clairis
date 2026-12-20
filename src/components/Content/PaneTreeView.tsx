@@ -63,24 +63,30 @@ const ROOT_BAND_PX = 48;
 
 /**
  * macOS 红黄绿灯簇避让宽度：本机实测三枚 14px 按钮、间距 9px、左起 9px，
- * 簇右缘 69px；保留区取 78px（含 9px 右余量）。数值出处见设计台账
- * 「macOS 红黄绿灯簇宽度 → 页签条避让保留区」。
+ * 簇右缘 69px。避让区同时容纳左栏切换钮（22px + 左侧 9px 间隙 + 右缘 4px），
+ * 合计 104px；不能让切换钮回压绿灯。
  */
-const WINDOW_CONTROLS_RESERVE_PX = 78;
-/** 全局右侧栏切换图标宽度避让（p-0.5×2 + 图标 18 + padding-right 2）。 */
-const PANE_TOGGLES_RESERVE_PX = 28;
+const WINDOW_CONTROLS_RESERVE_PX = 104;
 
 /** 窗口按钮位于窗口左上角，仅最左上那一格的页签条需要避让。 */
 function topLeftLeafId(node: PaneLayout): string {
   let current = node;
-  while (!isLeaf(current)) current = current.children[0];
+  while (!isLeaf(current)) {
+    // 分隔条允许拖到极端：ratio=0 时左格宽度为 0（不可见），图标不能落在
+    // 零宽格里（#464 特性；用户真实布局 header 只剩右格可见）。
+    current = current.ratio <= 0 ? current.children[1] : current.children[0];
+  }
   return current.id;
 }
 
 /** 全局右侧栏切换图标贴在右上角，仅最右上那一格的格头按钮需避让。 */
 function topRightLeafId(node: PaneLayout): string {
   let current = node;
-  while (!isLeaf(current)) current = current.children[1];
+  while (!isLeaf(current)) {
+    // ratio=1 时右格被拖到 0 宽：此时可见最右格是左格，否则右图标会渲染进
+    // 0 宽 pane 被裁掉（真机右栏图标消失的根因）。
+    current = current.ratio >= 1 ? current.children[0] : current.children[1];
+  }
   return current.id;
 }
 
@@ -164,6 +170,8 @@ interface PaneNodeProps {
   topLeftId: string;
   /** 窗口右上角那一格的 leaf id；只有它需要为全局右侧栏切换图标避让。 */
   topRightId: string;
+  /** 父分隔条已贴在本子树边界时隐藏本层分隔条，避免两条 4px 叠成 8px 粗线。 */
+  hideDivider?: boolean;
 }
 
 function PaneNode({
@@ -174,6 +182,7 @@ function PaneNode({
   focusedPaneId,
   topLeftId,
   topRightId,
+  hideDivider = false,
 }: PaneNodeProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const readingMode = useStore((s) => s.readingMode);
@@ -305,8 +314,13 @@ function PaneNode({
         focusedPaneId={focusedPaneId}
         topLeftId={topLeftId}
         topRightId={topRightId}
+        hideDivider={
+          !isLeaf(node.children[0]) &&
+          node.children[0].dir === node.dir &&
+          node.children[0].ratio >= 1
+        }
       />
-      {fullscreenId === null && (
+      {fullscreenId === null && !hideDivider && (
         <PaneDivider branch={node} containerRef={containerRef} />
       )}
       <PaneNode
@@ -318,6 +332,11 @@ function PaneNode({
         focusedPaneId={focusedPaneId}
         topLeftId={topLeftId}
         topRightId={topRightId}
+        hideDivider={
+          !isLeaf(node.children[1]) &&
+          node.children[1].dir === node.dir &&
+          node.children[1].ratio <= 0
+        }
       />
     </div>
   );
@@ -340,13 +359,8 @@ function PaneToggleRight() {
       aria-label={
         agentSidebarOpen ? "关闭右侧 Agent 边栏" : "打开右侧 Agent 边栏"
       }
-      title={
-        agentSidebarOpen
-          ? "关闭右侧 Agent 边栏（⌘⇧A）"
-          : "打开右侧 Agent 边栏（⌘⇧A）"
-      }
       onClick={() => useAiEntryStore.getState().toggleAgentSidebar()}
-      className="pane-toggle pane-toggle-right p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] data-[active=true]:text-[var(--app-accent)] data-[active=true]:hover:text-[var(--app-accent)]"
+      className="pane-toggle pane-toggle-right shrink-0 p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)] data-[active=true]:text-[var(--app-accent)] data-[active=true]:hover:text-[var(--app-accent)]"
       data-active={agentSidebarOpen ? "true" : "false"}
     >
       <Icon name="panelRight" size={18} />
@@ -792,7 +806,7 @@ function PaneHeader({
     <div
       data-testid="pane-header"
       onPointerDown={onHeaderPointerDown}
-      className="app-chrome flex items-center shrink-0 border-b border-[var(--app-border)]"
+      className="pane-header app-chrome flex items-center shrink-0 border-b border-[var(--app-border)]"
     >
       {topLeft && (
         <div
@@ -808,7 +822,6 @@ function PaneHeader({
             aria-haspopup="true"
             aria-expanded={railAriaExpanded(railPinned, railOverlayOpen)}
             aria-label={railPinned ? "隐藏左边栏" : "显示左边栏"}
-            title={railPinned ? "隐藏左边栏（⌘\\）" : "显示左边栏（⌘\\）"}
             onClick={() =>
               useStore
                 .getState()
@@ -873,7 +886,7 @@ function PaneHeader({
                 useStore.getState().focusPane(leafId);
                 useStore.getState().toggleFullscreenPane();
               }}
-              className="pane-fullscreen-button p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+              className="pane-fullscreen-button pane-toggle p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
             >
               <Icon
                 name={fullscreenPaneId === leafId ? "collapse" : "expand"}
@@ -882,7 +895,7 @@ function PaneHeader({
             </button>
           )}
           <div
-            className="relative"
+            className="relative flex items-center"
             ref={menuRef}
             onPointerEnter={hoverOpen}
             onPointerLeave={hoverClose}
@@ -897,7 +910,7 @@ function PaneHeader({
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)}
-              className="p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+              className="pane-toggle p-0.5 rounded text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
             >
               <Icon name="more" size={18} />
             </button>
@@ -906,7 +919,7 @@ function PaneHeader({
                 data-testid="pane-menu"
                 role="menu"
                 ref={menuPanelRef}
-                className="absolute z-50 min-w-[132px] rounded border py-1 text-xs shadow-lg"
+                className="absolute z-[70] min-w-[132px] rounded border py-1 text-xs shadow-lg"
                 style={{
                   ...(menuPos
                     ? {
@@ -938,6 +951,16 @@ function PaneHeader({
                       item.action === "source" && editorMode === "source";
                     const needsPath = item.action === "locate";
                     const pathMissing = needsPath && !activeTab?.path;
+                    // 预览/编辑切换用当前态图标（预览=眼、编辑=笔；源码态沿用
+                    // 源码图标），和悬浮预览窗的切换反馈一致，避免看不出当前档位。
+                    const menuIcon =
+                      item.action === "toggleMode"
+                        ? editorMode === "edit"
+                          ? "pencil"
+                          : editorMode === "source"
+                            ? "code"
+                            : "eye"
+                        : item.icon;
                     return (
                       <button
                         key={item.id}
@@ -954,12 +977,20 @@ function PaneHeader({
                         title={
                           pathMissing
                             ? "此页签尚未保存，无路径可定位"
-                            : item.label
+                            : item.action === "toggleMode"
+                              ? `${item.label}（当前：${
+                                  editorMode === "edit"
+                                    ? "编辑"
+                                    : editorMode === "source"
+                                      ? "源码"
+                                      : "预览"
+                                }）`
+                              : item.label
                         }
                         onClick={() => runMenu(item.action as PaneMenuAction)}
                         className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--app-sunken)] disabled:cursor-not-allowed disabled:opacity-45"
                       >
-                        <Icon name={item.icon} size={18} />
+                        <Icon name={menuIcon} size={18} />
                         <span>{item.label}</span>
                         {sourcePressed && (
                           <span
@@ -975,16 +1006,10 @@ function PaneHeader({
               </div>
             )}
           </div>
-          {topRight && (
-            <span
-              data-testid="pane-toggles-reserve"
-              aria-hidden="true"
-              className="shrink-0"
-              style={{ width: PANE_TOGGLES_RESERVE_PX }}
-            />
-          )}
         </div>
       </div>
+      {/* 右栏切换钮始终可见、随顶栏关爱缩放；放在更多操作组右侧（用户反馈）。 */}
+      {topRight && <PaneToggleRight />}
       {notice && (
         <div
           role="status"
@@ -1073,9 +1098,6 @@ export default function PaneTreeView() {
           topLeftId={topLeftId}
           topRightId={topRightId}
         />
-        <div className="pane-toggles" data-testid="pane-toggles">
-          <PaneToggleRight />
-        </div>
         <MediaPlayerHost />
       </div>
       <PaneDropIndicators overlay={overlay} />

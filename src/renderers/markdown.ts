@@ -761,7 +761,9 @@ function withAngleBrackets(
  * `(1)` 不会被误判成引用结尾；代码块里的引用保持原样。
  */
 function preprocessImageAttributes(content: string): string {
-  const codeRanges = findFencedRanges(content);
+  // 与编辑态 findFencedRanges(docText, true) 对齐：整行以媒体引用开头时，
+  // 前导 4 空格/制表符不应把该行降级成缩进代码块（预览/文本视图反馈）。
+  const codeRanges = findFencedRanges(content, true);
   let result = "";
   let pos = 0;
   while (pos < content.length) {
@@ -780,6 +782,18 @@ function preprocessImageAttributes(content: string): string {
       result += content.slice(pos, ref.end);
       pos = ref.end;
       continue;
+    }
+    // 去掉媒体独占行前的缩进空白，让 marked 不再按 CommonMark 缩进码块处理。
+    // 只处理从行首到 `![` 全为空白的场景；正文中间的引用不受影响。
+    const lineStart = content.lastIndexOf("\n", idx - 1) + 1;
+    const leading = content.slice(lineStart, idx);
+    if (
+      lineStart >= pos &&
+      /^[ \t]+$/.test(leading) &&
+      (leading.includes("\t") || leading.length >= 4)
+    ) {
+      result += content.slice(pos, lineStart);
+      pos = idx;
     }
     // 无尖括号但路径含空格的引用（Obsidian 容忍，CommonMark 不认）会让 marked
     // 放弃解析、整段退化成正文。这里补一层尖括号再交给 marked。

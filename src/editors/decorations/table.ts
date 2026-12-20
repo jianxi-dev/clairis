@@ -16,7 +16,7 @@
  * 时用**一个**事务写回：blur、Enter/Tab、表格外的 mousedown，或编辑器拆除
  * （模式切换）。flush 绝不在 CM6 update 内派发——它会延到下一个 tick。
  */
-import type { Extension, Range } from "@codemirror/state";
+import { Transaction, type Extension, type Range } from "@codemirror/state";
 import {
   Decoration,
   ViewPlugin,
@@ -1103,14 +1103,29 @@ export function flushDirtyTables(view: EditorView): boolean {
   // CM6 要求升序、不重叠的变更。单元格永不重叠，所以按起点排序就够。
   changes.sort((a, b) => a.from - b.from);
   flushingViews.add(view);
+  const scroller = view.scrollDOM;
+  const scrollTop = scroller.scrollTop;
   try {
-    view.dispatch({ changes });
+    // 单元格编辑时 CM6 选区可能还停在文档别处（例如底部标注块）；直接派发
+    // 提交事务会把那个陈旧选区记进历史，随后恢复/撤销快捷键就把光标和视口
+    // 带到旧位置。先把选择锚到首个改动单元格（不进历史），撤销就会回到表格处。
+    const anchor = changes[0]!.from;
+    const main = view.state.selection.main;
+    if (main.anchor !== anchor || main.head !== anchor) {
+      view.dispatch({
+        selection: { anchor },
+        annotations: Transaction.addToHistory.of(false),
+        scrollIntoView: false,
+      });
+    }
+    view.dispatch({ changes, scrollIntoView: false });
   } catch {
     // 只在更新周期内可达：保留暂存文本，等 CM6 空闲后由延后的 flush 重试。
     scheduleTableFlush(view);
     return false;
   } finally {
     flushingViews.delete(view);
+    if (scroller.scrollTop !== scrollTop) scroller.scrollTop = scrollTop;
   }
   pending.clear();
   return true;
@@ -1319,14 +1334,17 @@ function wrapCellSelection(
     }
     return;
   }
-  try {
-    const span = document.createElement("span");
-    span.className = className;
-    range.surroundContents(span);
-  } catch {
-    // 跨节点选区：保守放弃（不破坏单元格结构）。
-    return;
-  }
+  canonicalizeTextRange(range);
+  if (range.collapsed) return;
+  wrapSelectedRange(
+    range,
+    () => {
+      const span = document.createElement("span");
+      span.className = className;
+      return span;
+    },
+    false,
+  );
   onStage();
 }
 
@@ -1370,41 +1388,309 @@ function syncUnderlineClass(u: HTMLElement): void {
  * 片段：已包裹的片段原样保留，未包裹的片段各自裹一层 `<u>`。片段按原顺序插回
  * 选区起点，段间未被选中的节点不受影响。
  */
-function wrapRangeSegments(
-  range: globalThis.Range,
-  makeU: () => HTMLElement,
-): void {
-  const host = range.commonAncestorContainer;
-  const hostEl =
-    host instanceof HTMLElement ? host : (host.parentElement ?? null);
-  if (!hostEl) return;
-  const taken = range.extractContents();
-  const insertBefore = range.startContainer;
-  const parent = insertBefore.parentNode;
-  if (!parent) {
-    hostEl.appendChild(taken);
-    return;
-  }
-  let segment: HTMLElement | null = null;
-  const flush = (): void => {
-    if (segment) {
-      parent.insertBefore(segment, insertBefore);
-      segment = null;
+/**
+ * 把选区边界收紧到实际覆盖文本的首尾：WebKit 拖选跨文本节点时，起点可能落在
+ * 前一个文本节点末尾（选中字符数为 0），直接 `surroundContents` 会因「部分包含
+ * 元素」抛 InvalidStateError。先剥掉零宽边界，选区落在单文本节点时可走原生
+ * surround；跨节点时再走 extract/insert 兜底。
+ */
+function canonicalizeTextRange(range: globalThis.Range): void {
+  if (range.collapsed) return;
+  const root = range.commonAncestorContainer;
+  if (root.nodeType === Node.TEXT_NODE) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let first: { node: Text; offset: number } | null = null;
+  let last: { node: Text; offset: number } | null = null;
+  let node = walker.nextNode();
+  while (node) {
+    const text = node as Text;
+    if (range.intersectsNode(text)) {
+      const start =
+        text === range.startContainer
+          ? Math.max(0, Math.min(range.startOffset, text.length))
+          : 0;
+      const end =
+        text === range.endContainer
+          ? Math.max(0, Math.min(range.endOffset, text.length))
+          : text.length;
+      if (start < end) {
+        if (!first) first = { node: text, offset: start };
+        last = { node: text, offset: end };
+      }
     }
-  };
-  for (const node of [...taken.childNodes]) {
-    const el =
-      node instanceof HTMLElement ? node : (node.parentElement ?? null);
-    const wrapped = el?.closest("u") != null;
-    if (wrapped) {
-      flush();
-      parent.insertBefore(node, insertBefore);
+    node = walker.nextNode();
+  }
+  if (first && last) {
+    try {
+      range.setStart(first.node, first.offset);
+      range.setEnd(last.node, last.offset);
+    } catch {
+      // 节点在读取期间失效时保留原选区。
+    }
+  }
+}
+
+/** 浏览器 Range 边界 → 编辑层纯文本偏移，用于 DOM 变动后恢复相同选区。 */
+function rangeTextOffset(
+  root: HTMLElement,
+  container: Node,
+  offset: number,
+): number {
+  try {
+    const pre = document.createRange();
+    pre.selectNodeContents(root);
+    pre.setEnd(container, offset);
+    return pre.toString().length;
+  } catch {
+    return 0;
+  }
+}
+
+const isUnderlineElement = (node: Node): boolean =>
+  node.nodeType === Node.ELEMENT_NODE &&
+  (node as Element).tagName.toLowerCase() === "u";
+
+/**
+ * 用 `make()` 包裹选区内容。
+ *
+ * 优先 `surroundContents`；跨节点失败时 `extractContents` 后在原位置
+ * `insertNode`，再把 range 重置为覆盖新插入内容（调用方会用它恢复浏览器
+ * 选区）。`preserveUnderline` 为真时，已在 `<u>` 内的片段原样保留，避免
+ * 对已有下划线再套一层 `<u>`。
+ */
+function wrapSelectedRange(
+  range: globalThis.Range,
+  make: () => HTMLElement,
+  preserveUnderline: boolean,
+): void {
+  try {
+    range.surroundContents(make());
+    return;
+  } catch {
+    // 跨越元素边界（颜色 span / 多行 <br> / 已有 <u>）：走 extract + insert。
+  }
+  const taken = range.extractContents();
+  const out = document.createDocumentFragment();
+  if (!preserveUnderline) {
+    const wrapper = make();
+    wrapper.appendChild(taken);
+    out.appendChild(wrapper);
+  } else {
+    let segment: HTMLElement | null = null;
+    const flush = (): void => {
+      if (segment) {
+        out.appendChild(segment);
+        segment = null;
+      }
+    };
+    for (const node of [...taken.childNodes]) {
+      if (isUnderlineElement(node)) {
+        flush();
+        out.appendChild(node);
+      } else {
+        if (!segment) segment = make();
+        segment.appendChild(node);
+      }
+    }
+    flush();
+  }
+  const inserted = [...out.childNodes];
+  if (inserted.length === 0) return;
+  range.insertNode(out);
+  const firstNode = inserted[0]!;
+  const lastNode = inserted[inserted.length - 1]!;
+  try {
+    range.setStartBefore(firstNode);
+    range.setEndAfter(lastNode);
+  } catch {
+    // 保留插入结果，选区退回浏览器默认即可。
+  }
+}
+
+/** `<u>` 内容在 editor 纯文本中的起止偏移（与 rangeTextOffset 同口径）。 */
+function underlineTextBounds(
+  editor: HTMLElement,
+  u: HTMLElement,
+): { from: number; to: number } {
+  const from = rangeTextOffset(editor, u, 0);
+  const contents = document.createRange();
+  contents.selectNodeContents(u);
+  return { from, to: from + contents.toString().length };
+}
+
+/** 在 offset 处把 `<u>` 切成左右两个同样式元素；仅处理严格落在内容内部的边界。 */
+function splitUnderlineAtOffset(
+  editor: HTMLElement,
+  u: HTMLElement,
+  offset: number,
+): boolean {
+  const bounds = underlineTextBounds(editor, u);
+  if (offset <= bounds.from || offset >= bounds.to) return false;
+  const point = textNodeAt(u, offset - bounds.from);
+  if (point.node === u || !u.contains(point.node)) return false;
+  const after = document.createRange();
+  after.selectNodeContents(u);
+  try {
+    after.setStart(point.node, point.offset);
+  } catch {
+    return false;
+  }
+  let fragment: DocumentFragment;
+  try {
+    fragment = after.extractContents();
+  } catch {
+    return false;
+  }
+  const right = u.cloneNode(false) as HTMLElement;
+  right.appendChild(fragment);
+  const parent = u.parentNode;
+  if (!parent) return false;
+  parent.insertBefore(right, u.nextSibling);
+  return true;
+}
+
+/**
+ * 把与选区边界相交的 `<u>` 沿边界拆开，使每个 `<u>` 要么完整选中、要么完整在
+ * 选区外。拆分后选区内已有 `<u>` 可整体改样式，选区外部分保留原样式。
+ */
+function splitUnderlinesAtSelection(
+  editor: HTMLElement,
+  start: number,
+  end: number,
+): void {
+  for (let guard = 0; guard < 64; guard += 1) {
+    let changed = false;
+    for (const u of Array.from(editor.querySelectorAll("u"))) {
+      const { from, to } = underlineTextBounds(editor, u);
+      for (const boundary of [start, end]) {
+        if (boundary > from && boundary < to) {
+          if (splitUnderlineAtOffset(editor, u, boundary)) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) break;
+    }
+    if (!changed) break;
+  }
+}
+
+/** 纯文本偏移 → 文本节点边界。start 偏向后一个字符，end 偏向前一个字符。 */
+function textPointAtOffset(
+  editor: HTMLElement,
+  offset: number,
+  prefer: "start" | "end",
+): { node: Node; offset: number } {
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  let remaining = offset;
+  let lastText: Text | null = null;
+  let node = walker.nextNode() as Text | null;
+  while (node) {
+    const len = node.data.length;
+    if (len > 0) {
+      const hit =
+        prefer === "start"
+          ? remaining < len
+          : remaining > 0 && remaining <= len;
+      if (hit) return { node, offset: Math.max(0, remaining) };
+      remaining -= len;
+      lastText = node;
+    }
+    node = walker.nextNode() as Text | null;
+  }
+  if (lastText) {
+    return {
+      node: lastText,
+      offset: prefer === "end" ? lastText.data.length : 0,
+    };
+  }
+  return { node: editor, offset: 0 };
+}
+
+function rangeFromTextOffsets(
+  editor: HTMLElement,
+  start: number,
+  end: number,
+): globalThis.Range {
+  const range = document.createRange();
+  const startPoint = textPointAtOffset(editor, start, "start");
+  const endPoint = textPointAtOffset(editor, end, "end");
+  try {
+    range.setStart(startPoint.node, startPoint.offset);
+    range.setEnd(endPoint.node, endPoint.offset);
+  } catch {
+    range.selectNodeContents(editor);
+    range.collapse(true);
+  }
+  return range;
+}
+
+/** 选区中尚未被 `<u>` 包裹的纯文本片段（按文本偏移返回连续区间）。 */
+function selectedPlainTextRuns(
+  editor: HTMLElement,
+  start: number,
+  end: number,
+): Array<{ from: number; to: number }> {
+  const runs: Array<{ from: number; to: number }> = [];
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  let offset = 0;
+  let node = walker.nextNode() as Text | null;
+  while (node) {
+    const len = node.data.length;
+    const nodeFrom = offset;
+    const nodeTo = offset + len;
+    offset = nodeTo;
+    if (len === 0 || nodeTo <= start || nodeFrom >= end) {
+      node = walker.nextNode() as Text | null;
       continue;
     }
-    if (!segment) segment = makeU();
-    segment.appendChild(node);
+    const from = Math.max(start, nodeFrom);
+    const to = Math.min(end, nodeTo);
+    if (from >= to) {
+      node = walker.nextNode() as Text | null;
+      continue;
+    }
+    const inUnderline = Boolean(node.parentElement?.closest("u"));
+    if (!inUnderline) {
+      const last = runs[runs.length - 1];
+      if (last && last.to === from) last.to = to;
+      else runs.push({ from, to });
+    }
+    node = walker.nextNode() as Text | null;
   }
-  flush();
+  return runs;
+}
+
+function patchUnderlineElementStyle(
+  u: HTMLElement,
+  patch: { style?: string; color?: string },
+): void {
+  const parts = (u.getAttribute("style") ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => U_STYLE_PART_RE.test(part));
+  if (patch.style) {
+    const kept = parts.filter(
+      (part) => !part.startsWith("text-decoration-style:"),
+    );
+    kept.push(`text-decoration-style:${patch.style}`);
+    parts.length = 0;
+    parts.push(...kept);
+  }
+  if (patch.color) {
+    const kept = parts.filter(
+      (part) => !part.startsWith("text-decoration-color:"),
+    );
+    kept.push(`text-decoration-color:${patch.color}`);
+    // 自绘线型从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
+    kept.push(`--u-color:${patch.color}`);
+    parts.length = 0;
+    parts.push(...kept);
+  }
+  if (parts.length > 0) u.setAttribute("style", parts.join(";"));
+  else u.removeAttribute("style");
+  syncUnderlineClass(u);
 }
 
 function normalizeUnderline(range: globalThis.Range): void {
@@ -1464,7 +1750,12 @@ function normalizeUnderline(range: globalThis.Range): void {
   }
 }
 
-function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
+function openCellCapsule(
+  view: EditorView,
+  editor: HTMLElement,
+  onStage: () => void,
+  onBeforeMutate?: () => void,
+): void {
   if (cellCapsuleAnchor === editor && cellCapsule) return;
   closeCellCapsule();
   cellCapsuleAnchor = editor;
@@ -1487,16 +1778,22 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     } catch {
       // 老浏览器不支持时忽略；序列化仍会兜底识别 style span。
     }
+    onBeforeMutate?.();
     document.execCommand(cmd);
     onStage();
   };
   const readDomUnderline = (): { style?: string; color?: string } => {
     const current = window.getSelection();
     if (!current || current.rangeCount === 0) return {};
-    const startNode = current.getRangeAt(0).startContainer;
+    const range = current.getRangeAt(0);
+    const startNode = range.startContainer;
     const startEl =
       startNode instanceof HTMLElement ? startNode : startNode.parentElement;
-    const u = startEl?.closest("u");
+    const u =
+      startEl?.closest("u") ??
+      Array.from(editor.querySelectorAll("u")).find((node) =>
+        range.intersectsNode(node),
+      );
     if (!u) return {};
     const styleAttr = u.getAttribute("style") ?? "";
     return {
@@ -1519,59 +1816,35 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
     const current = window.getSelection();
     if (!current || current.rangeCount === 0 || current.isCollapsed) return;
     const range = current.getRangeAt(0);
-    const startEl =
-      range.startContainer instanceof HTMLElement
-        ? range.startContainer
-        : range.startContainer.parentElement;
-    // 选区起点可能在 `<u>` 内（closest 向上找到），也可能在 `<u>` 外但选区
-    // 覆盖它（全选时起点是编辑层根 DIV，closest 向上找不到子节点 `<u>`）。
-    // 两种都要命中，否则第二次 patch 会走 surroundContents 再包一层，折叠后
-    // 内层的线型 / 线色被外层覆盖（第七轮反馈②）。
-    const u =
-      startEl?.closest("u") ??
-      (startEl
-        ? Array.from(startEl.querySelectorAll("u")).find((node) =>
-            range.intersectsNode(node),
-          )
-        : undefined);
-    if (u) {
-      if (patch === "restore") {
-        // 恢复默认 = 去掉下划线：把 <u> 的子节点移到原位再删壳（#19）。
+    canonicalizeTextRange(range);
+    if (range.collapsed) return;
+    const selectedStart = rangeTextOffset(
+      editor,
+      range.startContainer,
+      range.startOffset,
+    );
+    const selectedEnd = rangeTextOffset(
+      editor,
+      range.endContainer,
+      range.endOffset,
+    );
+    // 命中所有与选区相交的 `<u>`（嵌套 / 多段都算）：WebKit 拖选的起点可能
+    // 在 span 文本末尾，单靠 closest 会漏掉；恢复也须一次剥干净。
+    const targets = Array.from(editor.querySelectorAll("u")).filter((node) =>
+      range.intersectsNode(node),
+    );
+    if (targets.length === 0 && patch === "restore") return;
+    onBeforeMutate?.();
+    if (patch === "restore") {
+      // 内层先剥再剥外层，子节点原位放回（#19）。
+      targets.sort((a, b) => (a.contains(b) ? 1 : b.contains(a) ? -1 : 0));
+      for (const u of targets) {
         const parent = u.parentNode;
-        if (parent) {
-          while (u.firstChild) parent.insertBefore(u.firstChild, u);
-          parent.removeChild(u);
-        }
-      } else {
-        const parts = (u.getAttribute("style") ?? "")
-          .split(";")
-          .map((part) => part.trim())
-          .filter((part) => U_STYLE_PART_RE.test(part));
-        if (patch.style) {
-          // 同属性只留一条：先剥掉既有 text-decoration-style 再补新的。
-          const kept = parts.filter(
-            (part) => !part.startsWith("text-decoration-style:"),
-          );
-          kept.push(`text-decoration-style:${patch.style}`);
-          parts.length = 0;
-          parts.push(...kept);
-        }
-        if (patch.color) {
-          const kept = parts.filter(
-            (part) => !part.startsWith("text-decoration-color:"),
-          );
-          kept.push(`text-decoration-color:${patch.color}`);
-          // 自绘线型从 --u-color 取色（currentColor 不跟随 text-decoration-color，#2461）
-          kept.push(`--u-color:${patch.color}`);
-          parts.length = 0;
-          parts.push(...kept);
-        }
-        if (parts.length > 0) u.setAttribute("style", parts.join(";"));
-        else u.removeAttribute("style");
-        // 自绘线型要补 cm-underline-* 类（否则浏览器按 <u> 默认实线再画一条）。
-        syncUnderlineClass(u);
+        if (!parent) continue;
+        while (u.firstChild) parent.insertBefore(u.firstChild, u);
+        parent.removeChild(u);
       }
-    } else if (patch !== "restore") {
+    } else {
       const parts: string[] = [];
       if (patch.style) parts.push(`text-decoration-style:${patch.style}`);
       if (patch.color) {
@@ -1585,15 +1858,37 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
         syncUnderlineClass(el);
         return el;
       };
-      try {
-        range.surroundContents(makeU());
-      } catch {
-        // surroundContents 只在选区恰好是「单个元素的完整内容」时成功；跨节点 /
-        // 部分节点的选区（多行 `<br>`、跨 `<u>` 边界）会抛错。逐段包裹：把选区
-        // 切成连续的「可包裹片段」，每段各自 surround，段间保留原节点——不静默
-        // 放弃（第七轮反馈②）。
-        wrapRangeSegments(range, makeU);
+      if (targets.length === 0) {
+        wrapSelectedRange(range, makeU, false);
+      } else {
+        // 先按选区边界拆开相交的 `<u>`：只有选中的那段改样式，前后保留原样式。
+        splitUnderlinesAtSelection(editor, selectedStart, selectedEnd);
+        for (const u of Array.from(editor.querySelectorAll("u"))) {
+          const { from, to } = underlineTextBounds(editor, u);
+          if (from < selectedEnd && to > selectedStart) {
+            patchUnderlineElementStyle(u, patch);
+          }
+        }
+        // 选区里未被 `<u>` 覆盖的文字仍补新下划线；已选中的 `<u>` 不能被再包一层。
+        for (const run of selectedPlainTextRuns(
+          editor,
+          selectedStart,
+          selectedEnd,
+        )) {
+          const runRange = rangeFromTextOffsets(editor, run.from, run.to);
+          if (!runRange.collapsed) wrapSelectedRange(runRange, makeU, false);
+        }
       }
+    }
+    // DOM 换壳 / 剥壳可能让浏览器自动收掉原 Range；按纯文本偏移重建同一
+    // 段选区，恢复按钮面板与下一次 patch 的选区上下文。
+    try {
+      const startPoint = textNodeAt(editor, selectedStart);
+      const endPoint = textNodeAt(editor, selectedEnd);
+      range.setStart(startPoint.node, startPoint.offset);
+      range.setEnd(endPoint.node, endPoint.offset);
+    } catch {
+      // 选区节点失效时保持编辑器焦点即可。
     }
     normalizeUnderline(range);
     underlineState =
@@ -1607,6 +1902,16 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
                 : underlineState.color,
           };
     onStage();
+    if (editor.isConnected) {
+      editor.focus({ preventScroll: true });
+      try {
+        const restored = window.getSelection();
+        restored?.removeAllRanges();
+        restored?.addRange(range);
+      } catch {
+        // 选区节点在 normalize 后失效时保持编辑层焦点即可。
+      }
+    }
   };
   const items = [
     { id: "format-bold", label: "加粗", icon: "bold" as const },
@@ -1650,6 +1955,7 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
       font: FONT_COLORS,
       background: BACKGROUND_COLORS,
       apply: (kind, className) => {
+        onBeforeMutate?.();
         wrapCellSelection(kind, className, onStage);
       },
       current: () => {
@@ -1669,7 +1975,11 @@ function openCellCapsule(editor: HTMLElement, onStage: () => void): void {
         };
       },
     },
-    { x: rect.left + rect.width / 2, y: rect.top },
+    {
+      x: rect.left + rect.width / 2,
+      y: rect.top,
+      avoid: { top: rect.top, bottom: rect.bottom },
+    },
     undefined,
     {
       run: underlineRun,
@@ -1768,9 +2078,103 @@ function openCellEditor(
       "plain",
     );
     if (!text) return;
+    pushUndoState();
     document.execCommand("insertText", false, text);
     stage();
   });
+  interface CellUndoSnapshot {
+    html: string;
+    from: number;
+    to: number;
+  }
+  const undoStack: CellUndoSnapshot[] = [];
+  const redoStack: CellUndoSnapshot[] = [];
+  const snapshotSelection = (): { from: number; to: number } => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return { from: 0, to: 0 };
+    const range = sel.getRangeAt(0);
+    if (!editor.contains(range.commonAncestorContainer)) {
+      const end = editor.textContent?.length ?? 0;
+      return { from: end, to: end };
+    }
+    return {
+      from: rangeTextOffset(editor, range.startContainer, range.startOffset),
+      to: rangeTextOffset(editor, range.endContainer, range.endOffset),
+    };
+  };
+  const snapshotEditor = (): CellUndoSnapshot => ({
+    html: editor.innerHTML,
+    ...snapshotSelection(),
+  });
+  const pushUndoState = (): void => {
+    const snapshot = snapshotEditor();
+    if (undoStack[undoStack.length - 1]?.html === snapshot.html) return;
+    undoStack.push(snapshot);
+    redoStack.length = 0;
+    if (undoStack.length > 200) undoStack.shift();
+  };
+  const restoreEditorSelection = (from: number, to: number): void => {
+    const length = editor.textContent?.length ?? 0;
+    const startOffset = Math.max(0, Math.min(Math.min(from, to), length));
+    const endOffset = Math.max(0, Math.min(Math.max(from, to), length));
+    const start = textNodeAt(editor, startOffset);
+    const end = textNodeAt(editor, endOffset);
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  };
+  const restoreEditorSnapshot = (snapshot: CellUndoSnapshot): void => {
+    editor.innerHTML = snapshot.html;
+    editor.querySelectorAll<HTMLElement>(".mdb-math").forEach((node) => {
+      node.contentEditable = "false";
+    });
+    stage();
+    editor.focus({ preventScroll: true });
+    // 恢复当时的选区 / 光标，不再一律落到文本末尾（表格下划线恢复后 Ctrl+Z
+    // 首次经常把光标甩到单元格末尾）。
+    restoreEditorSelection(snapshot.from, snapshot.to);
+  };
+  const onCellKeyDown = (event: KeyboardEvent): void => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key !== "z" && key !== "y") return;
+    if (key === "y" && !event.ctrlKey) return;
+    const isRedo = key === "y" || event.shiftKey;
+    const stack = isRedo ? redoStack : undoStack;
+    event.preventDefault();
+    event.stopPropagation();
+    // 单元格编辑中不要把 Ctrl/Cmd+Z 冒泡给 CM6 变成整篇文档撤销（可能
+    // 回退到旧视图 / 空文档）；本地栈空即无操作。
+    if (stack.length === 0) return;
+    const snapshot = stack.pop() as CellUndoSnapshot;
+    const current = snapshotEditor();
+    if (isRedo) undoStack.push(current);
+    else redoStack.push(current);
+    restoreEditorSnapshot(snapshot);
+  };
+  editor.addEventListener("beforeinput", pushUndoState);
+  // 单元格编辑期间撤销/重做一律走本格快照，即使焦点因工具条/WKWebView 焦点
+  // 行为落到面板按钮或 body 上——否则事件落到 App 全局 undo/redo，会去撤销
+  // CM6 旧事务并把光标/视口带回文档其他位置（真机：表格下划线后按恢复快捷键
+  // 光标跳到文档底部最后一个标注块）。
+  const onCellDocKeyDown = (event: KeyboardEvent): void => {
+    if (!editor.isConnected) return;
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target !== editor &&
+      !editor.contains(target) &&
+      target.closest("input, textarea, select, [contenteditable='true']") &&
+      !target.closest(".app-capsule-toolbar")
+    ) {
+      return;
+    }
+    onCellKeyDown(event);
+  };
+  document.addEventListener("keydown", onCellDocKeyDown, true);
   const onCellSelectionChange = (): void => {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
@@ -1782,9 +2186,10 @@ function openCellEditor(
       if (cellCapsuleAnchor === editor) closeCellCapsule();
       return;
     }
-    openCellCapsule(editor, stage);
+    openCellCapsule(view, editor, stage, pushUndoState);
   };
   const teardown = (): void => {
+    document.removeEventListener("keydown", onCellDocKeyDown, true);
     document.removeEventListener("selectionchange", onCellSelectionChange);
     if (cellCapsuleAnchor === editor) closeCellCapsule();
     editor.remove();
@@ -1947,6 +2352,7 @@ function openCellEditor(
       // 用行内 `<br>`（合法），序列化保留、显示/预览渲染为换行；Enter 仍提交。
       if (event.shiftKey) {
         editor.focus({ preventScroll: true });
+        pushUndoState();
         document.execCommand("insertHTML", false, "<br>\u200b");
         stage();
         return;
@@ -2526,6 +2932,18 @@ export class TableWidget extends WidgetType {
     widths?: number[],
     aligns?: (Align | null)[],
   ): void {
+    // 表格 widget 不接 CM6 选区（ignoreEvent），交互后永久选区可能还停在文档
+    // 开头；整表替换事务会把陈旧选区记进撤销历史，Ctrl+Z 撤销时 CM6 揭示该
+    // 选区 → 视口跳回文档顶部（表格下划线后撤销实测）。先在表首落一个不进历史
+    // 的选区，让本次改写的撤销快照锚在表格处，撤销后停留在当前视口。
+    const anchor = Math.min(block.from, view.state.doc.length);
+    const main = view.state.selection.main;
+    if (main.anchor !== anchor || main.head !== anchor) {
+      view.dispatch({
+        selection: { anchor },
+        annotations: Transaction.addToHistory.of(false),
+      });
+    }
     view.dispatch({
       changes: {
         from: block.from,

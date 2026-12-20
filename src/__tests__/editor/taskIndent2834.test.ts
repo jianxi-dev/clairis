@@ -74,6 +74,40 @@ describe("#2834 Tab 步长（每级 2 空格）", () => {
     expect(view.state.doc.toString()).toBe("- [ ] 任务一");
   });
 
+  it("Shift+Tab 后正文中的光标随文本左移，继续输入不会插到 marker 前", () => {
+    view = makeView("  - [ ] 任务一", 11);
+    expect(outdentList(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe("- [ ] 任务一");
+    expect(view.state.selection.main.head).toBe(9);
+  });
+
+  it("选中多个同级任务按 Tab：逐行缩进并保留选区范围", () => {
+    const doc = "- [ ] 父任务\n- [ ] 二号\n- [ ] 三号";
+    view = makeView(doc, 0);
+    view.dispatch({ selection: { anchor: 2, head: doc.length } });
+    expect(indentList(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(
+      "  - [ ] 父任务\n  - [ ] 二号\n  - [ ] 三号",
+    );
+    const sel = view.state.selection.main;
+    expect(sel.to).toBeGreaterThan(sel.from);
+    expect(sel.from).toBe(4);
+    expect(sel.to).toBe(doc.length + 6);
+  });
+
+  it("选中多个同级任务按 Shift+Tab：逐行退一层并保留选区范围", () => {
+    const doc = "  - [ ] 父任务\n  - [ ] 二号\n  - [ ] 三号";
+    view = makeView(doc, 0);
+    view.dispatch({ selection: { anchor: 4, head: doc.length } });
+    expect(outdentList(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(
+      "- [ ] 父任务\n- [ ] 二号\n- [ ] 三号",
+    );
+    const sel = view.state.selection.main;
+    expect(sel.from).toBe(2);
+    expect(sel.to).toBe(doc.length - 6);
+  });
+
   it("顶层行 Shift+Tab 无缩进可移除（消费按键不合并）", () => {
     view = makeView("- [ ] 任务一", 3);
     expect(outdentList(view)).toBe(true);
@@ -92,7 +126,7 @@ describe("#2834 行首退格先退层", () => {
     await new Promise((r) => setTimeout(r, 30));
   });
 
-  it("二级行首退格 → 退为一级（不合并上一行）", () => {
+  it("二级正文首退格 → 退为一级（不合并上一行，光标留在正文首）", () => {
     const doc = "- 上一行\n  - [ ] 子任务";
     const lineStart = doc.indexOf("  - [ ]");
     // 光标放在 marker 之后正文首（indentLen=2 + markerLen=6 → +8）
@@ -102,6 +136,9 @@ describe("#2834 行首退格先退层", () => {
     expect(text).toContain("- 上一行");
     expect(text).toContain("- [ ] 子任务");
     expect(text).not.toContain("  - [ ] 子任务");
+    // 退层后正文首 = 新行首 + markerLen(6)，不再落到列 0 勾选框之前。
+    const newLineStart = text.indexOf("- [ ] 子任务");
+    expect(view.state.selection.main.head).toBe(newLineStart + 6);
   });
 
   it("顶级行首（marker 前）退格 → 保持既有合并路径不回归", () => {

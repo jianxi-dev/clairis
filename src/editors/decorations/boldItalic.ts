@@ -20,6 +20,8 @@ export const boldRegex = /\*\*(.+?)\*\*/g;
 export const italicRegex = /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)|_(.+?)_/g;
 export const strikeRegex = /~~(.+?)~~/g;
 export const underlineRegex = /<u([^>]*)>([^<]+?)<\/u>/g;
+const malformedUnderlineRegex =
+  /<u\s+style="([^"]*)"><u\s+(?:style=|sty)<\/u>[^<]*?>([^<]+?)<\/u>/g;
 
 // span 内容里可能再嵌一层 `<u>…</u>`；旧的 `[^<]+?` 会直接拒绝，导致整段
 // span 匹配失败、标签原样漏出（#467）。
@@ -142,6 +144,29 @@ export function findIncompleteItalic(
   return null;
 }
 
+function underlineDecorationStyle(attrs: string): {
+  attributes: Record<string, string>;
+  styleParts: string[];
+} {
+  const attributes: Record<string, string> = {};
+  const styleParts: string[] = [];
+  const styleMatch = /text-decoration-style:\s*([\w-]+)/.exec(attrs);
+  const colorMatch = /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(attrs);
+  if (styleMatch) {
+    const value = styleMatch[1];
+    if (UNDERLINE_CUSTOM_STYLES.has(value)) {
+      attributes.class = `${UNDERLINE_CLASS} cm-underline-${value}`;
+    }
+    styleParts.push(`text-decoration-style: ${value}`);
+  }
+  if (colorMatch) {
+    styleParts.push(`text-decoration-color: ${colorMatch[1]}`);
+    styleParts.push(`--u-color: ${colorMatch[1]}`);
+  }
+  if (styleParts.length > 0) attributes.style = styleParts.join("; ");
+  return { attributes, styleParts };
+}
+
 /**
  * 为整篇文档生成行内装饰。
  *
@@ -243,42 +268,111 @@ export function createBoldItalicDecorations(
 
   // 下划线：<u>text</u> / <u style="…">text</u> → 隐藏原始标签，正文加下划线（#260）。
   // 开标签属性里的 text-decoration-style/color 透传为 mark 内联样式（3.1 线型/线色）。
-  underlineRegex.lastIndex = 0;
-  while ((match = underlineRegex.exec(text)) !== null) {
+  const malformedUnderlineRanges: Array<{ from: number; to: number }> = [];
+  malformedUnderlineRegex.lastIndex = 0;
+  while ((match = malformedUnderlineRegex.exec(text)) !== null) {
     if (inFence(match.index)) continue;
     const from = match.index;
     const to = from + match[0].length;
+    const content = match[2] ?? "";
+    const contentFrom = match[0].lastIndexOf(content);
+    const contentEnd = contentFrom + content.length;
     const attrs = match[1] ?? "";
-    const openLen = attrs.length + 3;
-    const closeLen = "</u>".length;
-    const attributes: Record<string, string> = {};
-    const styleParts: string[] = [];
-    const styleMatch = /text-decoration-style:\s*([\w-]+)/.exec(attrs);
-    const colorMatch = /text-decoration-color:\s*(#[0-9a-fA-F]{3,8})/.exec(
-      attrs,
-    );
-    if (styleMatch) {
-      const value = styleMatch[1];
-      if (UNDERLINE_CUSTOM_STYLES.has(value)) {
-        attributes.class = `${UNDERLINE_CLASS} cm-underline-${value}`;
-      }
-      styleParts.push(`text-decoration-style: ${value}`);
-    }
-    if (colorMatch) {
-      styleParts.push(`text-decoration-color: ${colorMatch[1]}`);
-      // 自绘线型（圆点/手绘）从 --u-color 取色：currentColor 只跟随元素 color，
-      // 不跟随 text-decoration-color（#2461）。原生线型不需要此变量。
-      styleParts.push(`--u-color: ${colorMatch[1]}`);
-    }
-    if (styleParts.length > 0) attributes.style = styleParts.join("; ");
-    decorations.push(Decoration.replace({}).range(from, from + openLen));
+    const { attributes } = underlineDecorationStyle(attrs);
+    malformedUnderlineRanges.push({ from, to });
+    decorations.push(Decoration.replace({}).range(from, from + contentFrom));
     decorations.push(
       Decoration.mark({ class: UNDERLINE_CLASS, attributes }).range(
-        from + openLen,
-        to - closeLen,
+        from + contentFrom,
+        from + contentEnd,
       ),
     );
-    decorations.push(Decoration.replace({}).range(to - closeLen, to));
+    decorations.push(Decoration.replace({}).range(from + contentEnd, to));
+  }
+  const overlapsMalformed = (from: number, to: number): boolean =>
+    malformedUnderlineRanges.some(
+      (range) => from < range.to && to > range.from,
+    );
+  // 任意配对扫描 `<u>…</u>`：内容允许嵌套 `<span>` / 换行等行内标记
+  // （格式刷把颜色 span 与下划线混刷时会生成 `<u>…<span>…</span>…</u>`，
+  // 旧的非贪婪 `[^<]+?` 正则匹配失败，整对标签会裸露成源码）。
+  const uTokenRe = /<u\b[^<>]*>|<\/u>/gi;
+  const uStack: Array<{ from: number; end: number; attrs: string }> = [];
+  let uToken: RegExpExecArray | null;
+  while ((uToken = uTokenRe.exec(text)) !== null) {
+    const from = uToken.index;
+    const to = from + uToken[0].length;
+    if (overlapsMalformed(from, to)) continue;
+    if (uToken[0].startsWith("</")) {
+      const open = uStack.pop();
+      if (!open) continue;
+      if (inFence(open.from) || open.end > from) continue;
+      const { attributes } = underlineDecorationStyle(open.attrs);
+      decorations.push(Decoration.replace({}).range(open.from, open.end));
+      if (open.end < from) {
+        decorations.push(
+          Decoration.mark({ class: UNDERLINE_CLASS, attributes }).range(
+            open.end,
+            from,
+          ),
+        );
+      }
+      decorations.push(Decoration.replace({}).range(from, to));
+    } else {
+      uStack.push({
+        from,
+        end: to,
+        attrs: uToken[0].slice(2, -1),
+      });
+    }
+  }
+
+  // 原始语义 HTML 标签（局部格式交叉时由工具栏回退写出，避免 Markdown
+  // `***`/`****` 星号粘连）：隐藏标签并按标签名打对应 mark 类。
+  const semanticTagRe = /<(\/?)(strong|b|em|i|del|s)\b[^>]*>/gi;
+  const semanticStack: Array<{
+    kind: "strong" | "em" | "del";
+    from: number;
+    contentFrom: number;
+  }> = [];
+  let semanticTag: RegExpExecArray | null;
+  while ((semanticTag = semanticTagRe.exec(text)) !== null) {
+    const kind: "strong" | "em" | "del" =
+      semanticTag[2] === "strong" || semanticTag[2] === "b"
+        ? "strong"
+        : semanticTag[2] === "em" || semanticTag[2] === "i"
+          ? "em"
+          : "del";
+    const from = semanticTag.index;
+    const to = from + semanticTag[0].length;
+    if (inFence(from)) continue;
+    if (!semanticTag[1]) {
+      semanticStack.push({
+        kind,
+        from,
+        contentFrom: to,
+      });
+      continue;
+    }
+    let stackIndex = semanticStack.length - 1;
+    while (stackIndex >= 0 && semanticStack[stackIndex].kind !== kind) {
+      stackIndex -= 1;
+    }
+    if (stackIndex < 0) continue;
+    const [open] = semanticStack.splice(stackIndex, 1);
+    decorations.push(Decoration.replace({}).range(open.from, open.contentFrom));
+    const cls =
+      open.kind === "strong"
+        ? BOLD_CLASS
+        : open.kind === "em"
+          ? ITALIC_CLASS
+          : STRIKE_CLASS;
+    if (open.contentFrom < from) {
+      decorations.push(
+        Decoration.mark({ class: cls }).range(open.contentFrom, from),
+      );
+    }
+    decorations.push(Decoration.replace({}).range(from, to));
   }
 
   // 原始 HTML 透传 span：字体 / 文字色 / 背景色 / 边框色（支持嵌套）

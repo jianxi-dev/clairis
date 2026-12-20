@@ -44,6 +44,7 @@ import {
   frontmatterSelectionFix,
 } from "../../editors/decorations/frontmatterHide";
 import { DPB_EMBED_CLASS } from "../../editors/decorations/docPropertyEmbed";
+import { syncDomSelection } from "../../editors/domSelection";
 import {
   EMPTY_IMAGE_ATTRIBUTES,
   parseImageAttributes,
@@ -759,6 +760,48 @@ function ContentArea({
     setScrollContainer(el);
     setPanelScrollEl(panelId, el);
     return () => setPanelScrollEl(panelId, null);
+  }, [panelId]);
+
+  // 原生滚动条拖动防误选（真机 WKWebView）：overlay 滚动条与 .cm-content
+  // 重叠时，拖动滚动条可能把 mousedown / 带按键的 mousemove 漏给正文。
+  // CM6 会把它当成从拖动前坐标开始的拖选，选区锚点留在旧位置；随后单击
+  // 聚焦触发光标揭示，正文先跳回旧位置再被鼠标位置拉回，表现为先闪到
+  // 拖动前再闪回新位置（且可能选中一段）。在捕获阶段截住滚动条命中带内的
+  // mousedown，阻止 CM6 启动 MouseSelection；只 stopPropagation、不
+  // preventDefault，原生滚动条拖动本身不受影响。
+  useEffect(() => {
+    const root = scrollContainerRef.current;
+    if (!root) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const scroller = target.closest<HTMLElement>(".cm-scroller");
+      if (!scroller) return;
+      if (scroller.scrollHeight <= scroller.clientHeight) return;
+      // 正文行右侧始终留有 .cm-content 的 2rem 内边距；右缘命中带不应
+      // 落在正文行上，避免拦截真正的正文点击。
+      if (target.closest(".cm-line")) return;
+      const rect = scroller.getBoundingClientRect();
+      const trackWidth = Math.max(
+        scroller.offsetWidth - scroller.clientWidth,
+        24,
+      );
+      if (
+        e.clientX < rect.right - trackWidth ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      ) {
+        return;
+      }
+      e.stopPropagation();
+      // 同时阻断正文的原生文本拖选（默认动作），否则浏览器仍会从
+      // 旧锚点铺出一段原生选区。原生滚动条由 WebKit 自己跟踪，不受
+      // 正文 DOM 默认动作取消影响。
+      e.preventDefault();
+    };
+    root.addEventListener("mousedown", onMouseDown, true);
+    return () => root.removeEventListener("mousedown", onMouseDown, true);
   }, [panelId]);
 
   // Persist scroll position: 200ms debounce after scrolling stops (A-9)
@@ -1519,6 +1562,7 @@ function ContentArea({
         scrollIntoView: true,
       });
       view.focus();
+      syncDomSelection(view);
       newDocFocusedRef.current = tabId;
     });
     return () => cancelAnimationFrame(frame);

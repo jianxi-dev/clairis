@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Transaction } from "@codemirror/state";
 import { markdown } from "@codemirror/lang-markdown";
 import { history, undo } from "@codemirror/commands";
 import {
@@ -38,7 +38,12 @@ function createGuardedEditor(doc = ""): TestEditor {
     parent,
     state: EditorState.create({
       doc,
-      extensions: [markdown(), smartInput(), guardTableWidthsCommentTransaction()],
+      extensions: [
+        markdown(),
+        smartInput(),
+        history(),
+        guardTableWidthsCommentTransaction(),
+      ],
     }),
   });
   return {
@@ -298,7 +303,9 @@ describe("列表行内回车（#2228）", () => {
     // 光标放在「丙」之前（行内，非行尾）。
     setCursor(editor.view, line.from + 6);
     expect(pressEnter(editor.view)).toBe(true);
-    expect(editor.view.state.doc.toString()).toBe("- 甲\n  - 乙\n    - 丙\n    - ");
+    expect(editor.view.state.doc.toString()).toBe(
+      "- 甲\n  - 乙\n    - 丙\n    - ",
+    );
     // 光标落在新行标记之后。
     expect(editor.view.state.selection.main.head).toBe(24);
   });
@@ -337,7 +344,9 @@ describe("列表行内回车（#2228）", () => {
     const line = editor.view.state.doc.lineAt(23);
     setCursor(editor.view, line.from + 8);
     expect(pressEnter(editor.view)).toBe(true);
-    expect(editor.view.state.doc.toString()).toBe("1. 甲\n   1. 乙\n      1. 丙\n      2. ");
+    expect(editor.view.state.doc.toString()).toBe(
+      "1. 甲\n   1. 乙\n      1. 丙\n      2. ",
+    );
   });
 
   it("第 3 层任务项文字中间回车：新项未勾选且不劈行", () => {
@@ -592,6 +601,39 @@ describe("列宽注释行守卫（#2726，事务级）", () => {
     setDoc(doc, 5);
     dispatchBackspace(5);
     expect(guarded.view.state.doc.toString()).toBe("# 标题\n正文");
+  });
+
+  it("程序化整篇同步（addToHistory:false）不被旧文档列宽注释污染", () => {
+    const old = `<!-- table-widths: 40,35,25 -->\n\n正文\n\n${TABLE}`;
+    guarded = createGuardedEditor(old);
+    const next = "---\ncreated: 2026-12-20\nupdated: 2026-12-20\n---\n\n";
+    guarded.view.dispatch({
+      changes: { from: 0, to: old.length, insert: next },
+      selection: { anchor: next.length },
+      annotations: Transaction.addToHistory.of(false),
+    });
+    // 新建文档从带列宽注释的旧文档切过来时，旧注释不得被「保护」进新文档；
+    // 否则首行被隐藏注释占位，表现为「第一行不能编辑、按字母不跳行」。
+    expect(guarded.view.state.doc.toString()).toBe(next);
+    expect(guarded.view.state.doc.toString()).not.toContain("table-widths");
+    // 同步不进历史：一次撤销不能把新文档内容清回旧状态。
+    expect(undo(guarded.view)).toBe(false);
+    expect(guarded.view.state.doc.toString()).toBe(next);
+  });
+
+  it("撤销用户全选删除：正文与列宽注释都原样恢复（不过滤 undo 事务）", () => {
+    const doc = `# 标题\n\n${COMMENT}\n\n${TABLE}\n\n尾段`;
+    guarded = createGuardedEditor(doc);
+    guarded.view.dispatch({
+      changes: { from: 0, to: doc.length },
+      selection: { anchor: 0 },
+      userEvent: "delete.backward",
+    });
+    // 普通删除仍保护注释不被删掉。
+    expect(guarded.view.state.doc.toString()).toContain(COMMENT);
+    expect(guarded.view.state.doc.toString()).not.toContain("尾段");
+    expect(undo(guarded.view)).toBe(true);
+    expect(guarded.view.state.doc.toString()).toBe(doc);
   });
 
   it("表格自身重写（TABLE_REWRITE 注解）放行，注释行可被更新", () => {

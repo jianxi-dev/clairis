@@ -482,53 +482,276 @@ html[data-pane-resizing] .cm-content * {
   );
 }
 
-/* 手绘型（铅笔/马克笔）：画在 ::after 伪元素上，文字元素不参与 mask。
-   ::after 实底 background-color 取 --u-color，SVG mask 只遮伪元素自身的笔触；
-   content 为空、绝对定位在文字下方，不占布局、不影响行盒。
-   伪元素高 = mask 盒高（0.4em / 0.5em），顶边对齐原生线顶：top = 填充盒高 −
-   0.353em（含 SVG 上边距补偿，使可见笔触顶与原生线顶相差 ≤1px）。 */
-.cm-underline-sketch-pencil,
-.cm-underline-sketch-marker {
+/* 手绘型（铅笔/马克笔）多行下划线：单个 ::after 绝对定位盒在 inline 跨行时
+   只落在首/末行片段，中间行丢失。改为 inline 元素自身的可重复背景：按每个行
+   分片绘制沿原 Q/T 曲线取样的 radial-gradient 细波/粗波点链，取色仍走
+   --u-color。纵向位置与双行 SVG mask 口径校准（见 #2464 几何回归）。 */
+.cm-underline-sketch-pencil {
+  text-decoration: none;
+  text-decoration-thickness: 0;
   position: relative;
+  padding-bottom: 0.3em;
+  background-image:
+    radial-gradient(
+      circle at 0em 0.24em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.05em 0.213em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.1em 0.194em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.15em 0.181em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.2em 0.175em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.25em 0.176em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.3em 0.184em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.35em 0.198em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.4em 0.22em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.45em 0.242em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.5em 0.258em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.55em 0.267em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.6em 0.27em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.65em 0.267em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.7em 0.258em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.75em 0.242em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.8em 0.22em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.85em 0.198em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.9em 0.182em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.95em 0.173em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 1em 0.17em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 1.05em 0.173em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 1.1em 0.182em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 1.15em 0.198em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    );
+  background-repeat: repeat-x;
+  background-size: 1.2em 0.4em;
+  background-position: 0 calc(100% + 0.047em);
+}
+
+.cm-underline-sketch-marker {
+  text-decoration: none;
+  text-decoration-thickness: 0;
+  position: relative;
+  padding-bottom: 0.5em;
+  background-image:
+    radial-gradient(
+      circle at 0em 0.3em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.05em 0.278em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.1em 0.26em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.15em 0.245em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.2em 0.233em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.25em 0.225em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.3em 0.22em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.35em 0.218em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.4em 0.22em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.45em 0.225em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.5em 0.233em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.55em 0.245em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.6em 0.26em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.65em 0.275em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.7em 0.287em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.75em 0.296em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.8em 0.302em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.85em 0.305em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.9em 0.305em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.95em 0.302em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 1em 0.296em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 1.05em 0.286em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 1.1em 0.274em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 1.15em 0.258em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    );
+  background-repeat: repeat-x;
+  background-size: 1.2em 0.5em;
+  background-position: 0 calc(100% - 0.053em);
 }
 
 .cm-underline-sketch-pencil::after,
 .cm-underline-sketch-marker::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% - 0.353em);
-  height: 0.4em;
-  background-color: var(--u-color, currentColor);
-  background-repeat: repeat-x;
-  pointer-events: none;
+  content: none;
 }
-
-.cm-underline-sketch-pencil::after {
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-size: 1.2em 0.4em;
-  mask-size: 1.2em 0.4em;
-  -webkit-mask-position: 0 0;
-  mask-position: 0 0;
-}
-
-.cm-underline-sketch-marker::after {
-  top: calc(100% - 0.353em);
-  height: 0.5em;
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-size: 1.2em 0.5em;
-  mask-size: 1.2em 0.5em;
-  -webkit-mask-position: 0 0;
-  mask-position: 0 0;
-}
-
 /* 编辑态块对齐（#6）：围栏隐藏后按对齐值渲染正文行。
    mark 是 inline span，text-align 对 span 本身无效，故用 display:block 让它
    占据整行，行级 text-align 才能作用于其中的文字。
@@ -1603,12 +1826,23 @@ html[data-pane-resizing] .cm-content * {
   box-shadow: none;
   font-size: var(--type-font-size, 17px);
   line-height: var(--type-line, 1.78);
+  /* CM6 正文是 white-space: pre-wrap；渲染后的 Markdown HTML 标签间带换行
+     文本节点，继承后会变成空行（行距成倍变高）。内嵌文档恢复普通换行折叠，
+     与预览态一致；代码块由 pre 规则恢复保留换行。 */
+  white-space: normal;
+  /* 左/中/右对齐只作用于外层内嵌框落位（父行 text-align 移动 inline-block），
+     不得继承进文档内容把内部文字也居中/右对齐；内容保持预览态排版。 */
+  text-align: start;
 }
 
-/* 段距与预览同源（reader.css .preview-content > * 的 0 1.15em）：该规则在
- * 编辑态不生效（--type-* 域同源缺失，#1415 取证），这里显式补齐。 */
-.cm-embed-body .cm-embed-md > * {
-  margin-block: 0 1.15em;
+/* 内文套中性容器，避开 `.preview-content > *` 的块级段距（嵌套预览对象与
+ * 预览态 `.preview-embed-md` 一样只吃 .preview-content 的排版后代规则），
+ * 行距、标题间距、列表紧凑度与阅读预览一致。 */
+.cm-embed-body .cm-embed-md > .cm-embed-md-inner {
+  max-width: none;
+  margin: 0;
+  margin-inline: 0 !important;
+  padding: 0;
 }
 
 .cm-embed-loading,
@@ -1623,17 +1857,58 @@ html[data-pane-resizing] .cm-content * {
   text-align: center;
 }
 
-/* 三态（editor-refine-batch2 D3）：card 只显头部 / preview 限高 / embed 全尺寸。 */
-.cm-embed-widget[data-embed-state="card"] .cm-embed-body {
-  display: none;
+/* 三态：
+   - card（文本视图）：行内文件名，无卡片外框、无正文；
+   - preview（卡片视图）：只显文件卡头，不显示预览正文；
+   - embed（预览视图）：全尺寸正文，无文件头。
+   显隐由状态选择器兜底，避免旧内联 display 残留。 */
+.cm-embed-widget[data-embed-state="card"] .cm-embed-body,
+.cm-embed-widget[data-embed-state="preview"] .cm-embed-body {
+  display: none !important;
+}
+
+.cm-embed-widget[data-embed-state="card"] .cm-embed-name,
+.cm-embed-widget[data-embed-state="preview"] .cm-embed-name {
+  display: flex !important;
+}
+
+.cm-embed-widget[data-embed-state="embed"] .cm-embed-name {
+  display: none !important;
+}
+
+.cm-embed-widget[data-embed-state="embed"] .cm-embed-body {
+  display: block !important;
+}
+
+/* 文本视图：参照「文本视图的正确效果」，只保留文件图标 + 蓝色文件名，不再带
+   灰色文件卡头/副标题/外框，读作文本内联文件链接而非卡片。 */
+.cm-embed-widget[data-embed-state="card"] {
+  width: auto !important;
 }
 
 .cm-embed-widget[data-embed-state="card"] .cm-embed-frame {
-  min-width: 220px;
+  width: auto !important;
+  min-width: 0;
+  border-color: transparent;
+  background: transparent;
+  overflow: visible;
 }
 
-.cm-embed-widget[data-embed-state="preview"] .cm-embed-body {
-  max-height: 320px;
+.cm-embed-widget[data-embed-state="card"] .cm-embed-name {
+  padding: var(--space-2) 0;
+  background: transparent;
+  color: var(--app-accent);
+}
+
+.cm-embed-widget[data-embed-state="card"] .cm-embed-name-text {
+  color: var(--app-accent);
+  font-size: var(--type-font-size, 17px);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.cm-embed-widget[data-embed-state="card"] .cm-embed-name-desc {
+  display: none;
 }
 
 .cm-embed-name {
@@ -1644,6 +1919,9 @@ html[data-pane-resizing] .cm-content * {
   background: var(--app-sunken);
   color: var(--app-text-2);
   cursor: pointer;
+  /* 文件名卡是点击选中区，不是文本选区；避免点击/双击选中文件名文字。 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .cm-embed-name:hover {
@@ -1720,6 +1998,8 @@ html[data-pane-resizing] .cm-content * {
 .cm-embed-panel {
   position: fixed;
   z-index: 1000;
+  user-select: none;
+  -webkit-user-select: none;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1891,6 +2171,13 @@ html[data-pane-resizing] .cm-content * {
   transition: opacity 150ms ease;
 }
 
+/* 格头（含更多菜单）必须压住内容区右上角的大纲按钮（.biaoyue-outline z-60）；
+   否则菜单会从大纲按钮下面露出（用户反馈截图「更多菜单显示在大纲按钮的下面」）。 */
+.pane-header {
+  position: relative;
+  z-index: 70;
+}
+
 .pane-actions:hover,
 .pane-actions:has(:focus-visible),
 .pane-actions[data-open="true"] {
@@ -1947,6 +2234,13 @@ html[data-pane-mode="hardcore"][data-pane-revealed="true"]
   line-height: 0;
 }
 
+/* 右栏切换钮独立于 hover 显隐的 .pane-actions，默认常显。 */
+.pane-toggle-right {
+  display: inline-flex;
+  opacity: 1;
+  visibility: visible;
+}
+
 /* #251：页签拖拽经过目标栏时的落区环。 */
 .pane-leaf[data-tab-drop="true"] {
   box-shadow: inset 0 0 0 2px var(--app-accent);
@@ -1967,13 +2261,31 @@ html[data-pane-mode="hardcore"][data-pane-revealed="true"]
   inset: -6px;
 }
 
+/* 一侧 0 宽（拖到极值）：分隔条贴边，取消向可见格内扩展的命中区，避免压住
+   可见格最右缘的滚动条导致拖滚动条被误判为调宽并回弹。 */
+.pane-divider[data-collapsed="true"] {
+  background: var(--app-border);
+}
+
+.pane-divider[data-collapsed="true"]::before {
+  inset: 0;
+}
+
 .pane-divider-h {
-  width: 4px;
+  /* 固定主轴尺寸与伸缩系数：折叠/拖出时即使父容器瞬时重排也不被
+     flex 拉伸或叠加成粗线（用户反馈拖到 0 宽再拖出变粗）。 */
+  flex: 0 0 var(--space-4);
+  width: var(--space-4);
+  min-width: var(--space-4);
+  max-width: var(--space-4);
   cursor: col-resize;
 }
 
 .pane-divider-v {
-  height: 4px;
+  flex: 0 0 var(--space-4);
+  height: var(--space-4);
+  min-height: var(--space-4);
+  max-height: var(--space-4);
   cursor: row-resize;
 }
 
@@ -2955,12 +3267,8 @@ html[data-tab-drag="true"] body * {
    默认实线再画一条，单元格里出现「额外一条白/直线」（第三轮反馈）。 */
 .cm-table-cell-text u.cm-underline-hollow-dot,
 .cm-table-cell-text u.cm-underline-filled-dot,
-.cm-table-cell-text u.cm-underline-sketch-pencil,
-.cm-table-cell-text u.cm-underline-sketch-marker,
 .cm-table-cell-input u.cm-underline-hollow-dot,
-.cm-table-cell-input u.cm-underline-filled-dot,
-.cm-table-cell-input u.cm-underline-sketch-pencil,
-.cm-table-cell-input u.cm-underline-sketch-marker {
+.cm-table-cell-input u.cm-underline-filled-dot {
   text-decoration: none;
   text-decoration-thickness: 0;
   padding-bottom: 0.3em;
@@ -2991,54 +3299,6 @@ html[data-tab-drag="true"] body * {
     var(--u-color, currentColor) 0.13em,
     transparent 0.135em
   );
-}
-
-.cm-table-cell-text u.cm-underline-sketch-pencil,
-.cm-table-cell-text u.cm-underline-sketch-marker,
-.cm-table-cell-input u.cm-underline-sketch-pencil,
-.cm-table-cell-input u.cm-underline-sketch-marker {
-  position: relative;
-}
-
-.cm-table-cell-text u.cm-underline-sketch-pencil::after,
-.cm-table-cell-text u.cm-underline-sketch-marker::after,
-.cm-table-cell-input u.cm-underline-sketch-pencil::after,
-.cm-table-cell-input u.cm-underline-sketch-marker::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% - 0.353em);
-  height: 0.4em;
-  background-color: var(--u-color, currentColor);
-  background-repeat: repeat-x;
-  pointer-events: none;
-}
-
-.cm-table-cell-text u.cm-underline-sketch-pencil::after,
-.cm-table-cell-input u.cm-underline-sketch-pencil::after {
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-size: 1.2em 0.4em;
-  mask-size: 1.2em 0.4em;
-  -webkit-mask-position: 0 0;
-  mask-position: 0 0;
-}
-
-.cm-table-cell-text u.cm-underline-sketch-marker::after,
-.cm-table-cell-input u.cm-underline-sketch-marker::after {
-  top: calc(100% - 0.353em);
-  height: 0.5em;
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-size: 1.2em 0.5em;
-  mask-size: 1.2em 0.5em;
-  -webkit-mask-position: 0 0;
-  mask-position: 0 0;
 }
 
 .cm-table-cell-bg-red {
@@ -4735,6 +4995,20 @@ body.cm-table-bar-dragging * {
   /* 高于媒体覆盖层宿主（40）与编辑态把手层（41）：内嵌视频激活时大纲
      面板 / 按钮须可见可点，不被画面压住。 */
   z-index: 60;
+  transition: opacity 120ms ease;
+}
+
+/* 拖动滚动条 / 滚动期间隐藏入口：滚动会让指针落到右上角，悬停态会误唤出
+   大纲菜单；停稳后自动恢复。 */
+.biaoyue-outline[data-scrolling="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .biaoyue-outline {
+    transition: none;
+  }
 }
 
 .biaoyue-outline-button {

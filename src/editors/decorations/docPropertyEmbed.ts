@@ -16,7 +16,8 @@
  * 事件：`ignoreEvent` / `ignoreMutation` 均放行——面板内的点击、输入、菜单由
  * React 处理，不进编辑器事务，也不触发 CM6 的文档变更检测。
  */
-import { WidgetType } from "@codemirror/view";
+import { WidgetType, type EditorView } from "@codemirror/view";
+import { syncDomSelection } from "../domSelection";
 import { PANEL_CONTROL_SELECTOR } from "../../components/Content/docPropertyControls";
 
 /** 块宿主 class（CSS manifest 要求 `cm-` 前缀并在 src/styles 落规则）。 */
@@ -28,7 +29,7 @@ export class DocPropertyEmbedWidget extends WidgetType {
     return true;
   }
 
-  toDOM(): HTMLElement {
+  toDOM(view?: EditorView): HTMLElement {
     const el = document.createElement("div");
     el.className = DPB_EMBED_CLASS;
     el.dataset.testid = "doc-property-host";
@@ -36,13 +37,30 @@ export class DocPropertyEmbedWidget extends WidgetType {
     // `.cm-content`（contenteditable）内，点击会穿透进正文获焦（#2459）。
     // 在宿主捕获 mousedown 阻断默认行为：面板内空白与宿主留白一致处理，
     // 控件（输入框 / 按钮 / 值区 / 行）放行，改名与编辑不受影响。
-    el.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
-      const t = e.target as HTMLElement | null;
-      if (!t || typeof t.closest !== "function") return;
-      if (t.closest(PANEL_CONTROL_SELECTOR)) return;
-      e.preventDefault();
-    }, true);
+    el.addEventListener(
+      "mousedown",
+      (e) => {
+        if (e.button !== 0) return;
+        const t = e.target as HTMLElement | null;
+        if (!t || typeof t.closest !== "function") return;
+        if (t.closest(PANEL_CONTROL_SELECTOR)) return;
+        e.preventDefault();
+        // 新建空文档：面板四周留白也属于「第一行」视觉区域。点击留白时把
+        // 光标显式落到块后可编辑行并同步 DOM 选区，避免出现「点了首行区域却
+        // 收不到输入 / 回车不换行」的表面死区。
+        if (!view || t.closest(".dpb-panel")) return;
+        const text = view.state.doc.toString();
+        const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(text);
+        if (!m || text.slice(m[0].length).trim() !== "") return;
+        view.dispatch({
+          selection: { anchor: text.length },
+          scrollIntoView: true,
+        });
+        view.focus();
+        syncDomSelection(view);
+      },
+      true,
+    );
     return el;
   }
 

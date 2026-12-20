@@ -20,7 +20,10 @@ writeFileSync(
   "# 内嵌笔记\n\n这是一段嵌入的 Markdown 正文，用于验证排版一致性。\n\n- 列表项一\n- 列表项二\n",
 );
 writeFileSync(path.join(TMP, "report.pdf"), "%PDF-1.4 fake");
-writeFileSync(path.join(TMP, "page.html"), "<html><body><h1>内嵌页</h1></body></html>");
+writeFileSync(
+  path.join(TMP, "page.html"),
+  "<html><body><h1>内嵌页</h1></body></html>",
+);
 writeFileSync(path.join(TMP, "archive.zip"), "PK fake zip");
 
 const DOC = [
@@ -43,9 +46,7 @@ interface Type {
 
 async function paraType(page: any, scope: string): Promise<Type> {
   return page.evaluate((scopeSel: string) => {
-    const el = document.querySelector(
-      `${scopeSel} p`,
-    ) as HTMLElement | null;
+    const el = document.querySelector(`${scopeSel} p`) as HTMLElement | null;
     if (!el) return { fontSize: "", lineHeight: "", marginBottom: "" };
     const s = getComputedStyle(el);
     return {
@@ -65,31 +66,24 @@ test("嵌入 md 与独立预览：font-size / line-height / 段距逐项相等",
   );
   const embed = await paraType(page, ".cm-embed-md");
 
-  // 切预览态取独立预览基准（同一文档第一段正文）。
+  // 切预览态，以预览态里的同一嵌入 md（.preview-embed-md）为基准：
+  // 编辑态内嵌内容必须与其同排版，不能继承 CM6 的 pre-wrap 产生额外空行。
   await page.evaluate(() => {
     const store = (window as any).__biaoyue_store__;
     store.getState().setEditorMode("preview");
   });
-  await page.waitForSelector(".preview-content p");
-  const preview = await paraType(page, ".preview-content");
+  await page.waitForSelector(".preview-embed-md p");
+  const preview = await paraType(page, ".preview-embed-md");
+  const whiteSpace = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".preview-embed-md p");
+    return el ? getComputedStyle(el).whiteSpace : "";
+  });
 
   expect(embed.fontSize).toBe(preview.fontSize);
   expect(embed.fontSize).toBe("17px");
-  expect(parseFloat(embed.lineHeight)).toBeCloseTo(
-    parseFloat(preview.lineHeight),
-    0,
-  );
-  // 段距一致性按「同规则同表现」验证：嵌入卡里该段是容器 last-child
-  // （.preview-content > :last-child 尾距归零），预览侧取文档最后一个
-  // 段落对照——同规则下两者必须相等。
-  const previewLast = await page.evaluate(() => {
-    const kids = [
-      ...document.querySelectorAll<HTMLElement>(".preview-content > *"),
-    ];
-    const last = kids[kids.length - 1] as HTMLElement | undefined;
-    return last ? getComputedStyle(last).marginBottom : "";
-  });
-  expect(previewLast).toBe(embed.marginBottom);
+  expect(embed.lineHeight).toBe(preview.lineHeight);
+  expect(embed.marginBottom).toBe(preview.marginBottom);
+  expect(whiteSpace).toBe("normal");
   await page.screenshot({ path: `${ART}/01-typography.png` });
 });
 
@@ -106,7 +100,12 @@ test("预览态：md/pdf/html/附件引用无裂图，md 内容可见", async ({
     const imgs = Array.from(
       document.querySelectorAll<HTMLImageElement>(".preview-content img"),
     );
-    const srcs = ["/tmp/e1415-fidelity/note.md", "/tmp/e1415-fidelity/report.pdf", "/tmp/e1415-fidelity/page.html", "/tmp/e1415-fidelity/archive.zip"];
+    const srcs = [
+      "/tmp/e1415-fidelity/note.md",
+      "/tmp/e1415-fidelity/report.pdf",
+      "/tmp/e1415-fidelity/page.html",
+      "/tmp/e1415-fidelity/archive.zip",
+    ];
     const broken = imgs.filter(
       (img) =>
         img.naturalWidth === 0 &&

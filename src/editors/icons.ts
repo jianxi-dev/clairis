@@ -308,6 +308,31 @@ const ICON_REGISTRY: Record<string, IconDef> = {
     ],
   },
 
+  // 内嵌文件三视图（工具条图标，参照反馈截图）：文本 / 卡片 / 预览。
+  TextModeOutlined: {
+    kind: "paths",
+    paths: [
+      "M4 5h16v2.2H4z M4 10.9h7v2.2H4z M13 10.9h7v2.2h-7z M4 16.8h16v2.2H4z",
+    ],
+  },
+  CardViewOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [
+      "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
+      "M7 10h3 M12.5 10h4.5 M9.5 14h5",
+    ],
+  },
+  PreviewMediaOutlined: {
+    kind: "paths",
+    stroke: true,
+    paths: [
+      "M5 4h14a2.2 2.2 0 0 1 2.2 2.2v11.6A2.2 2.2 0 0 1 19 20H5a2.2 2.2 0 0 1-2.2-2.2V6.2A2.2 2.2 0 0 1 5 4z",
+      "M6.5 15l3-3.2 2.6 2.6 1.8-1.8 3.6 3.4",
+      "M5 17.5h14",
+    ],
+  },
+
   // Table — grid.
   TableChartOutlined: {
     kind: "paths",
@@ -691,18 +716,12 @@ const ICON_REGISTRY: Record<string, IconDef> = {
   ZoomInOutlined: {
     kind: "paths",
     stroke: true,
-    paths: [
-      "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z",
-      "M16 16l5 5M11 8v6M8 11h6",
-    ],
+    paths: ["M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M16 16l5 5M11 8v6M8 11h6"],
   },
   ZoomOutOutlined: {
     kind: "paths",
     stroke: true,
-    paths: [
-      "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z",
-      "M16 16l5 5M8 11h6",
-    ],
+    paths: ["M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M16 16l5 5M8 11h6"],
   },
   // 「重置图片」专用（#1615 二轮：ExpandOutlined 与嵌入展开/全屏观感撞形，
   // RotateOutlined 与旋转撞形）——撤销箭头语义「撤销裁剪恢复整图」，造型与
@@ -756,9 +775,7 @@ const ICON_REGISTRY: Record<string, IconDef> = {
   // 与 ImageOutlined（单图山日）区分——2×2 网格语义「一组图」。
   ThumbnailsOutlined: {
     kind: "paths",
-    paths: [
-      "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
-    ],
+    paths: ["M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"],
   },
   // 缩略图尺寸条（#2167 建、#2169 修订、#2171 补描边）：14px 密集档，与
   // ThumbnailsOutlined（2×2 网格）区分——放大镜（圆环 + 向右下手柄），
@@ -767,7 +784,10 @@ const ICON_REGISTRY: Record<string, IconDef> = {
   SearchOutlined: {
     kind: "paths",
     stroke: true,
-    paths: ["M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z", "M15.5 15.5 21 21"],
+    paths: [
+      "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z",
+      "M15.5 15.5 21 21",
+    ],
   },
   LockOutlined: {
     kind: "paths",

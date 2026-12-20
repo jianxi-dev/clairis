@@ -27,14 +27,48 @@ export const ctrlHistoryBindings: KeyBinding[] = [
   { key: "Ctrl-y", run: redo, preventDefault: true },
 ];
 
+/**
+ * 保存/恢复视口后再跑历史命令：表格改写/单元格提交会把恢复选区锚到表内，
+ * 焦点不在编辑器时由 App 转交的全局撤销/重做不应顺带把滚动条拉去揭示选区
+ * （真机：表格下划线后恢复快捷键视口/光标跳到文档别处）。
+ */
+function runHistoryKeepingScroll(
+  view: EditorView,
+  run: (view: EditorView) => boolean,
+): boolean {
+  const scroller = view.scrollDOM;
+  const top = scroller.scrollTop;
+  const ok = run(view);
+  if (ok) {
+    const restore = (): void => {
+      if (
+        view.scrollDOM.isConnected &&
+        Math.abs(scroller.scrollTop - top) > 0.5
+      ) {
+        scroller.scrollTop = top;
+      }
+    };
+    restore();
+    // CM6 在 update/focus 后的测量帧可能再次揭示恢复的选区；下一帧再钉一次。
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        restore();
+        requestAnimationFrame(restore);
+      });
+    }
+    window.setTimeout(restore, 80);
+  }
+  return ok;
+}
+
 /** 全局撤销：焦点不在编辑器时由 App 转交。 */
 export function undoOnce(view: EditorView): boolean {
-  return undo(view);
+  return runHistoryKeepingScroll(view, undo);
 }
 
 /** 全局重做：焦点不在编辑器时由 App 转交。 */
 export function redoOnce(view: EditorView): boolean {
-  return redo(view);
+  return runHistoryKeepingScroll(view, redo);
 }
 
 export function toggleBold(view: EditorView): boolean {
