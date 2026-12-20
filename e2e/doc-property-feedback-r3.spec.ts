@@ -92,7 +92,10 @@ test("新建文档：光标落在属性块下方正文起点，可直接输入",
       window as unknown as {
         __biaoyue_editor_ref__: {
           getActiveEditorView: () => {
-            state: { selection: { main: { anchor: number } }; doc: { length: number } };
+            state: {
+              selection: { main: { anchor: number } };
+              doc: { length: number };
+            };
           };
         };
       }
@@ -113,9 +116,9 @@ test("新建文档：光标落在属性块下方正文起点，可直接输入",
     const id = s.activeTabId;
     return id ? s.tabs[id].content : "";
   });
-  // bodyStart = 闭合 `---` 行末（其 `\n` 之前）再跳过该 `\n`，即块后空行的行首。
-  const closeIdx = doc.indexOf("\n---\n");
-  const expected = closeIdx + "\n---\n".length;
+  // #2719：块后空行并入隐藏 widget 行，光标落其后的可编辑首行（空正文即文档
+  // 末尾）；停在前一位置时浏览器会把按键映射到下一行。
+  const expected = doc.length;
   expect(bodyStart).toBe(expected);
   // 光标不在文首（frontmatter 内）。
   expect(bodyStart).toBeGreaterThan(0);
@@ -124,22 +127,25 @@ test("新建文档：光标落在属性块下方正文起点，可直接输入",
   await page.keyboard.type("正文首字");
   // 内容同步有 300ms 防抖：等 store 快照出现新文本。
   await expect
-    .poll(async () => {
-      return page.evaluate(() => {
-        const s = (
-          window as unknown as {
-            __biaoyue_store__: {
-              getState: () => {
-                activeTabId: string | null;
-                tabs: Record<string, { content: string }>;
+    .poll(
+      async () => {
+        return page.evaluate(() => {
+          const s = (
+            window as unknown as {
+              __biaoyue_store__: {
+                getState: () => {
+                  activeTabId: string | null;
+                  tabs: Record<string, { content: string }>;
+                };
               };
-            };
-          }
-        ).__biaoyue_store__.getState();
-        const id = s.activeTabId;
-        return id ? s.tabs[id].content : "";
-      });
-    }, { timeout: 3000 })
+            }
+          ).__biaoyue_store__.getState();
+          const id = s.activeTabId;
+          return id ? s.tabs[id].content : "";
+        });
+      },
+      { timeout: 3000 },
+    )
     .toContain("正文首字");
   const after = await page.evaluate(() => {
     const s = (
@@ -248,9 +254,7 @@ test("更多菜单：悬停「从模版复制」展开二级", async ({ page }) 
   await expect(submenu).toBeVisible();
 });
 
-test("更多菜单：悬停触发钮 dwell 后打开（R6 键盘同通路）", async ({
-  page,
-}) => {
+test("更多菜单：悬停触发钮 dwell 后打开（R6 键盘同通路）", async ({ page }) => {
   await openDoc(page);
   await setMode(page, "edit");
   const b = panel(page);
@@ -290,9 +294,7 @@ test("更多菜单：指针移入普通行不误关，移出菜单才关闭（#2
   await page.screenshot({ path: shot(page, "05-leave-union-closes") });
 });
 
-test("更多菜单：悬停展开二级后指针移入二级不误关（宽限）", async ({
-  page,
-}) => {
+test("更多菜单：悬停展开二级后指针移入二级不误关（宽限）", async ({ page }) => {
   await openDoc(page);
   await setMode(page, "edit");
   const b = panel(page);
@@ -312,9 +314,7 @@ test("更多菜单：悬停展开二级后指针移入二级不误关（宽限�
   await expect(menu).toBeVisible();
 });
 
-test("更多菜单：缓慢横越（间隙停顿 ≥200ms）后面板仍可见", async ({
-  page,
-}) => {
+test("更多菜单：缓慢横越（间隙停顿 ≥200ms）后面板仍可见", async ({ page }) => {
   await openDoc(page);
   await setMode(page, "edit");
   const b = panel(page);
@@ -402,29 +402,33 @@ test("新建文档：属性面板默认折叠，光标仍落正文起点可直�
     const id = s.activeTabId;
     return id ? s.tabs[id].content : "";
   });
-  const closeIdx = doc.indexOf("\n---\n");
-  const expected = closeIdx + "\n---\n".length;
+  // #2719：块后空行已并入隐藏 widget 行，光标要落在其后的可编辑首行（空正文
+  // 即文档末尾），否则 DOM 会把后续按键映射到下一行。
+  const expected = doc.length;
   expect(anchor).toBe(expected);
 
   // 直接键入落入正文。
   await page.keyboard.type("正文首字");
   await expect
-    .poll(async () => {
-      return page.evaluate(() => {
-        const s = (
-          window as unknown as {
-            __biaoyue_store__: {
-              getState: () => {
-                activeTabId: string | null;
-                tabs: Record<string, { content: string }>;
+    .poll(
+      async () => {
+        return page.evaluate(() => {
+          const s = (
+            window as unknown as {
+              __biaoyue_store__: {
+                getState: () => {
+                  activeTabId: string | null;
+                  tabs: Record<string, { content: string }>;
+                };
               };
-            };
-          }
-        ).__biaoyue_store__.getState();
-        const id = s.activeTabId;
-        return id ? s.tabs[id].content : "";
-      });
-    }, { timeout: 3000 })
+            }
+          ).__biaoyue_store__.getState();
+          const id = s.activeTabId;
+          return id ? s.tabs[id].content : "";
+        });
+      },
+      { timeout: 3000 },
+    )
     .toContain("正文首字");
   await page.screenshot({ path: shot(page, "06-new-doc-collapsed-caret") });
 
@@ -459,12 +463,14 @@ test("新建文档：newDocVisible=true 时面板显示（第七轮回滚 #2670�
       window as unknown as {
         __biaoyue_editor_store__: {
           getState: () => {
-            setConfig: (c: { propertyBar?: { newDocVisible: boolean } }) => void;
+            setConfig: (c: {
+              propertyBar?: { newDocVisible: boolean };
+            }) => void;
           };
         };
       }
-    )
-      .__biaoyue_editor_store__.getState()
+    ).__biaoyue_editor_store__
+      .getState()
       .setConfig({ propertyBar: { newDocVisible: true } });
   });
 
@@ -503,6 +509,5 @@ test("新建文档：newDocVisible=true 时面板显示（第七轮回滚 #2670�
     const id = s.activeTabId;
     return id ? s.tabs[id].content : "";
   });
-  const closeIdx = doc.indexOf("\n---\n");
-  expect(anchor).toBe(closeIdx + "\n---\n".length);
+  expect(anchor).toBe(doc.length);
 });

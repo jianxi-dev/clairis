@@ -65,9 +65,9 @@ describe("#2358 行内格式不写进 frontmatter", () => {
   });
 
   it("选区完全在 frontmatter 内：原样返回", () => {
-    expect(underlinePatchText(DOC, 0, FM.length - 1, { color: "#f0000e" })).toBe(
-      DOC,
-    );
+    expect(
+      underlinePatchText(DOC, 0, FM.length - 1, { color: "#f0000e" }),
+    ).toBe(DOC);
     expect(underlinePatchText(DOC, 2, 8, "restore")).toBe(DOC);
   });
 
@@ -95,9 +95,9 @@ describe("#2358 行内格式不写进 frontmatter", () => {
       style: "wavy",
     });
     expect(next).toBe(
-      `${FM}前文<u style="text-decoration-style:wavy">已线中段</u><u style="text-decoration-style:wavy">后文</u>`,
+      `${FM}前文<u>已线</u><u style="text-decoration-style:wavy">中段</u><u style="text-decoration-style:wavy">后文</u>`,
     );
-    expect((next.match(/<u /g) ?? []).length).toBe(
+    expect((next.match(/<u(?:\s[^>]*)?>/g) ?? []).length).toBe(
       (next.match(/<\/u>/g) ?? []).length,
     );
   });

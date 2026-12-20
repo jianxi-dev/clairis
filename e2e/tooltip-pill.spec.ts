@@ -87,15 +87,16 @@ test("右键菜单打开期间不出现悬停提示，关闭后恢复", async ({
   await tab.click({ button: "right" });
   await expect(page.locator(".fixed.z-50").first()).toBeVisible();
 
-  const btn = page.getByTestId("pane-toggle-right").first();
+  // 左右边栏切换钮已去除 title 悬浮提示，这里用仍带 title 的大纲按钮验证
+  // 通用「右键菜单打开期间抑制提示、关闭后恢复」逻辑。
+  const btn = page.getByTestId("outline-btn").first();
   await btn.hover();
   await page.waitForTimeout(700);
   await expect(page.locator(".app-tip")).toHaveCount(0);
 
   await page.mouse.click(400, 300);
   await page.mouse.move(10, 10);
-  await page.clock.install();
+  await expect.poll(() => btn.getAttribute("title")).toBe("大纲");
   await btn.hover();
-  await page.clock.fastForward(60_000);
-  await expect(page.locator(".app-tip")).toBeVisible({ timeout: 3000 });
+  await expect(page.locator(".app-tip")).toBeVisible({ timeout: 4000 });
 });

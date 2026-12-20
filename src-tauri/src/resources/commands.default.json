@@ -603,7 +603,7 @@
     },
     {
       "id": "toggleMode",
-      "label": "预览/编辑切换",
+      "label": "预览/编辑",
       "icon": "eye",
       "scope": "pane"
     },

@@ -181,7 +181,11 @@ test("点击卡片态链接在新标签页打开", async ({ page }) => {
   await expect(widget).toHaveAttribute("data-embed-state", "card");
 
   const before = await tabCount(page);
+  // 文本/卡片视图单击文件名只选中，不打开；双击才在新标签页打开。
   await widget.locator(".cm-embed-name-text").click();
+  await page.waitForTimeout(150);
+  expect(await tabCount(page)).toBe(before);
+  await widget.locator(".cm-embed-name-text").dblclick();
   await expect.poll(() => tabCount(page)).toBe(before + 1);
   await expect.poll(() => activeTabPath(page)).toBe(MD_PATH);
   await expect

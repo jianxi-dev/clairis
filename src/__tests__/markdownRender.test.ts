@@ -208,7 +208,8 @@ describe("renderMarkdown 图片语法引用的视频（#2282）", () => {
     const name =
       "【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk - 001 - 【附中英文稿】如果只能读一本书，首选这本！—— theMITmonk.mp4";
     const html = renderMarkdown(`![${name}](assets/${name}){width=863}`, {
-      resolveMedia: (href) => `media://localhost/${encodeURIComponent(href).replace(/%2F/g, "/")}`,
+      resolveMedia: (href) =>
+        `media://localhost/${encodeURIComponent(href).replace(/%2F/g, "/")}`,
     });
     expect(html).toContain("preview-media-slot");
     expect(html).toContain("media://localhost/");
@@ -224,7 +225,8 @@ describe("renderMarkdown 图片语法引用的视频（#2282）", () => {
 ![${name}](assets/${name}){width=863}
 `;
     const html = renderMarkdown(doc, {
-      resolveMedia: (href) => `media://localhost/${encodeURIComponent(href).replace(/%2F/g, "/")}`,
+      resolveMedia: (href) =>
+        `media://localhost/${encodeURIComponent(href).replace(/%2F/g, "/")}`,
     });
     expect(html).toContain("preview-media-slot");
     expect(html).toContain('data-media-src="media://localhost/');
@@ -532,5 +534,22 @@ describe("renderMarkdown 预览分栏围栏 div", () => {
     const html = renderMarkdown("::: {.col-2}\n正文");
     expect(html).toContain(":::");
     expect(html).not.toContain("layout-col-2");
+  });
+});
+
+describe("renderMarkdown 缩进媒体引用（预览/文本视图）", () => {
+  it("4 空格缩进的 md 嵌入不再退化成缩进代码块", () => {
+    const html = renderMarkdown(
+      "    ![note](assets/note.md){width=420 align=left}",
+    );
+    expect(html).toContain("preview-embed-md");
+    expect(html).toContain('data-embed-path="assets/note.md"');
+    expect(html).not.toContain("code-block");
+  });
+
+  it("围栏代码块内的缩进媒体引用仍保持源码代码块", () => {
+    const html = renderMarkdown("```\n    ![note](assets/note.md)\n```");
+    expect(html).toContain("code-block");
+    expect(html).not.toContain("preview-embed-md");
   });
 });

@@ -111,7 +111,8 @@ describe("toggleWrap 与 <u> 组合（#2288）", () => {
     const doc = "前<u>下划线</u>后";
     const from = doc.indexOf("下划线");
     const first = selectAndWrap(doc, from, from + 3, "**", "**");
-    const second = selectAndWrap(first, from, from + 3, "**", "**");
+    const inner = first.indexOf("下划线");
+    const second = selectAndWrap(first, inner, inner + 3, "**", "**");
     expect(second).toBe(doc);
   });
 
@@ -140,6 +141,98 @@ describe("toggleWrap 粗斜体两种顺序（#2469）", () => {
   });
 });
 
+describe("下划线局部格式只影响选中段（#1220 回访）", () => {
+  it("局部斜体：只把选中段拆出加斜体，整段下划线其余文字不变斜体", () => {
+    const doc = "前<u>甲乙丙丁</u>后";
+    const from = doc.indexOf("乙");
+    const next = selectAndWrap(doc, from, doc.indexOf("丙") + 1, "*", "*");
+    expect(next).toBe("前<u>甲</u>*<u>乙丙</u>*<u>丁</u>后");
+    expect(next).not.toBe("前*<u>甲乙丙丁</u>*后");
+  });
+
+  it("局部加粗后再点斜体：加粗与斜体都只落在选中段", () => {
+    const doc = "前<u>甲乙丙丁</u>后";
+    const bolded = selectAndWrap(
+      doc,
+      doc.indexOf("乙"),
+      doc.indexOf("丙") + 1,
+      "**",
+      "**",
+    );
+    expect(bolded).toBe("前<u>甲</u>**<u>乙丙</u>**<u>丁</u>后");
+    const from = bolded.indexOf("乙");
+    const both = selectAndWrap(bolded, from, from + 2, "*", "*");
+    expect(both).toBe("前<u>甲</u>**_<u>乙丙</u>_**<u>丁</u>后");
+    expect(both).not.toContain("***");
+  });
+
+  it("组合态再点斜体：只撤选中段的斜体，保留加粗与其余下划线", () => {
+    const doc = "前<u>甲</u>**_<u>乙丙</u>_**<u>丁</u>后";
+    const from = doc.indexOf("乙");
+    const next = selectAndWrap(doc, from, from + 2, "*", "*");
+    expect(next).toBe("前<u>甲</u>**<u>乙丙</u>**<u>丁</u>后");
+  });
+
+  it("组合态再点加粗：只撤选中段的加粗，保留斜体与其余下划线", () => {
+    const doc = "前<u>甲</u>**_<u>乙丙</u>_**<u>丁</u>后";
+    const from = doc.indexOf("乙");
+    const next = selectAndWrap(doc, from, from + 2, "**", "**");
+    expect(next).toBe("前<u>甲</u>_<u>乙丙</u>_<u>丁</u>后");
+  });
+
+  it("外层加粗内局部斜体：只拆选中段并回退为 HTML 组合，不把整段下划线变斜体", () => {
+    const doc = "前**<u>甲乙丙丁</u>**后";
+    const from = doc.indexOf("乙");
+    const next = selectAndWrap(doc, from, doc.indexOf("丙") + 1, "*", "*");
+    expect(next).toBe(
+      "前<strong><u>甲</u><em><u>乙丙</u></em><u>丁</u></strong>后",
+    );
+  });
+
+  it("整段下划线内容全选时仍保持整段格式（先加粗后斜体）", () => {
+    const doc = "前<u>甲乙丙丁</u>后";
+    const from = doc.indexOf("甲乙丙丁");
+    const bold = selectAndWrap(doc, from, from + 4, "**", "**");
+    expect(bold).toBe("前**<u>甲乙丙丁</u>**后");
+    const inner = bold.indexOf("甲乙丙丁");
+    const both = selectAndWrap(bold, inner, inner + 4, "*", "*");
+    expect(both).toBe("前**_<u>甲乙丙丁</u>_**后");
+  });
+
+  it("组合态整段选区再点斜体/加粗：分别只拆斜体/加粗", () => {
+    const doc = "前**_<u>甲乙丙丁</u>_**后";
+    const from = doc.indexOf("甲乙丙丁");
+    expect(selectAndWrap(doc, from, from + 4, "*", "*")).toBe(
+      "前**<u>甲乙丙丁</u>**后",
+    );
+    expect(selectAndWrap(doc, from, from + 4, "**", "**")).toBe(
+      "前_<u>甲乙丙丁</u>_后",
+    );
+  });
+
+  it("先斜体整段再点加粗：合并成 **_…_**", () => {
+    const doc = "前*<u>甲乙丙丁</u>*后";
+    const from = doc.indexOf("甲乙丙丁");
+    const next = selectAndWrap(doc, from, from + 4, "**", "**");
+    expect(next).toBe("前**_<u>甲乙丙丁</u>_**后");
+  });
+
+  it("跨下划线右边界选区：选中段斜体，下划线文本保持完整且标签闭合", () => {
+    const doc = "前<u>甲乙丙丁</u>后";
+    const next = selectAndWrap(doc, doc.indexOf("丙"), doc.length, "*", "*");
+    expect(next).toBe("前<u>甲乙</u>*<u>丙丁</u>后*");
+    expect((next.match(/<u>/g) ?? []).length).toBe(
+      (next.match(/<\/u>/g) ?? []).length,
+    );
+  });
+
+  it("跨下划线左边界选区：只斜体选中段，右侧下划线不被整体斜体", () => {
+    const doc = "前<u>甲乙丙丁</u>后";
+    const next = selectAndWrap(doc, 0, doc.indexOf("甲") + 1, "*", "*");
+    expect(next).toBe("*前<u>甲</u>*<u>乙丙丁</u>后");
+  });
+});
+
 describe("resolveSelectionMarks（#2728 真机根因）", () => {
   it("选区只含 **…** 内部文字时仍判定加粗", () => {
     const doc = "**加粗源**";
@@ -147,8 +240,13 @@ describe("resolveSelectionMarks（#2728 真机根因）", () => {
   });
 
   it("选区只含 <u>…</u> 内部文字时仍判定下划线并带线型/线色", () => {
-    const doc = '<u style="text-decoration-style:wavy;text-decoration-color:#f0000e">波浪</u>';
-    const m = resolveSelectionMarks(doc, doc.indexOf("波浪"), doc.indexOf("波浪") + 2);
+    const doc =
+      '<u style="text-decoration-style:wavy;text-decoration-color:#f0000e">波浪</u>';
+    const m = resolveSelectionMarks(
+      doc,
+      doc.indexOf("波浪"),
+      doc.indexOf("波浪") + 2,
+    );
     expect(m.underline).toBe(true);
     expect(m.underlineStyle).toBe("wavy");
     expect(m.underlineColor).toBe("#f0000e");
@@ -166,16 +264,43 @@ describe("resolveSelectionMarks（#2728 真机根因）", () => {
   });
 
   it("嵌套 <u> 取最内层线型", () => {
-    const doc = '<u style="text-decoration-style:solid">外<u style="text-decoration-style:dashed">内</u>外</u>';
-    const m = resolveSelectionMarks(doc, doc.indexOf("内"), doc.indexOf("内") + 1);
+    const doc =
+      '<u style="text-decoration-style:solid">外<u style="text-decoration-style:dashed">内</u>外</u>';
+    const m = resolveSelectionMarks(
+      doc,
+      doc.indexOf("内"),
+      doc.indexOf("内") + 1,
+    );
     expect(m.underlineStyle).toBe("dashed");
+  });
+
+  it("HTML 语义标签也计入加粗/斜体/删除线激活态", () => {
+    const doc = "<strong><u>粗</u></strong><em>斜</em><del>删</del>";
+    const bold = resolveSelectionMarks(
+      doc,
+      doc.indexOf("粗"),
+      doc.indexOf("粗") + 1,
+    );
+    expect(bold.bold).toBe(true);
+    const italic = resolveSelectionMarks(
+      doc,
+      doc.indexOf("斜"),
+      doc.indexOf("斜") + 1,
+    );
+    expect(italic.italic).toBe(true);
+    const strike = resolveSelectionMarks(
+      doc,
+      doc.indexOf("删"),
+      doc.indexOf("删") + 1,
+    );
+    expect(strike.strike).toBe(true);
   });
 
   it("删除线 / 行内代码按相交判定", () => {
     const doc = "~~删~~ 与 `码`";
     expect(resolveSelectionMarks(doc, 1, 2).strike).toBe(true);
-    expect(resolveSelectionMarks(doc, doc.indexOf("码"), doc.indexOf("码") + 1).code).toBe(
-      true,
-    );
+    expect(
+      resolveSelectionMarks(doc, doc.indexOf("码"), doc.indexOf("码") + 1).code,
+    ).toBe(true);
   });
 });

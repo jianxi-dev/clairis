@@ -362,6 +362,51 @@ describe("editorDecorations", () => {
       expect(view.dom.querySelectorAll(".cm-heading-marker")).toHaveLength(0);
       expect(view.state.doc.toString()).toBe("X# Hello");
     });
+
+    it("嵌套控件的 compositionstart 不污染正文组合态，后续按键仍重建装饰", () => {
+      view = createEditor("## 标题");
+      placeCursor(5);
+      const contentDOM = view.dom.querySelector(".cm-content")!;
+      const line = view.dom.querySelector(".cm-line")!;
+      // 表格单元格 / 属性输入等嵌套控件冒泡上来的组合开始，目标不是 contentDOM。
+      line.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: "\n- [ ] 任务" },
+        selection: { anchor: view.state.doc.length + 8 },
+      });
+      expect(
+        view.dom.querySelectorAll('[data-testid="task-checkbox"]').length,
+      ).toBe(1);
+      // 正文自己的组合仍走 IME 守卫快路径；dispatch 一次即可复位。
+      contentDOM.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      contentDOM.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true }),
+      );
+    });
+
+    it("组合期间新建任务/列表行立即重建，普通正文仍按映射快路径", () => {
+      view = createEditor("- [ ] 甲");
+      const contentDOM = view.dom.querySelector(".cm-content")!;
+      contentDOM.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      view.dispatch({
+        changes: {
+          from: view.state.doc.length,
+          insert: "\n- [ ] 乙\n  - [ ] 丙",
+        },
+      });
+      expect(
+        view.dom.querySelectorAll('[data-testid="task-checkbox"]').length,
+      ).toBe(3);
+      contentDOM.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true }),
+      );
+    });
   });
 
   // --- 指针冻结守卫 ---

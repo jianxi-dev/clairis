@@ -203,46 +203,271 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   );
 }
 
-.preview-content u.u-underline-sketch-pencil,
+/* 手绘型（铅笔/马克笔）多行下划线：预览态与编辑端同一可重复背景点链，
+   每个行分片都画，不再依赖只落在首/末行的单个 ::after。 */
+.preview-content u.u-underline-sketch-pencil {
+  text-decoration: none;
+  text-decoration-thickness: 0;
+  padding-bottom: 0.3em;
+  background-image:
+    radial-gradient(
+      circle at 0em 0.24em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.05em 0.213em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.1em 0.194em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.15em 0.181em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.2em 0.175em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.25em 0.176em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.3em 0.184em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.35em 0.198em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.4em 0.22em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.45em 0.242em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.5em 0.258em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.55em 0.267em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.6em 0.27em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.65em 0.267em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.7em 0.258em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.75em 0.242em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.8em 0.22em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.85em 0.198em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.9em 0.182em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 0.95em 0.173em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 1em 0.17em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 1.05em 0.173em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 1.1em 0.182em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    ),
+    radial-gradient(
+      circle at 1.15em 0.198em,
+      var(--u-color, currentColor) 0 0.035em,
+      transparent 0.043em
+    );
+  background-repeat: repeat-x;
+  background-size: 1.2em 0.4em;
+  background-position: 0 calc(100% + 0.047em);
+}
+
 .preview-content u.u-underline-sketch-marker {
-  position: relative;
+  text-decoration: none;
+  text-decoration-thickness: 0;
+  padding-bottom: 0.5em;
+  background-image:
+    radial-gradient(
+      circle at 0em 0.3em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.05em 0.278em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.1em 0.26em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.15em 0.245em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.2em 0.233em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.25em 0.225em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.3em 0.22em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.35em 0.218em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.4em 0.22em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.45em 0.225em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.5em 0.233em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.55em 0.245em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.6em 0.26em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.65em 0.275em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.7em 0.287em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.75em 0.296em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.8em 0.302em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.85em 0.305em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.9em 0.305em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 0.95em 0.302em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 1em 0.296em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 1.05em 0.286em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 1.1em 0.274em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    ),
+    radial-gradient(
+      circle at 1.15em 0.258em,
+      var(--u-color, currentColor) 0 0.08em,
+      transparent 0.095em
+    );
+  background-repeat: repeat-x;
+  background-size: 1.2em 0.5em;
+  background-position: 0 calc(100% - 0.053em);
 }
 
 .preview-content u.u-underline-sketch-pencil::after,
 .preview-content u.u-underline-sketch-marker::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% - 0.353em);
-  height: 0.4em;
-  background-color: var(--u-color, currentColor);
-  background-repeat: repeat-x;
-  pointer-events: none;
-}
-
-.preview-content u.u-underline-sketch-pencil::after {
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4' viewBox='0 0 12 4'%3E%3Cpath d='M0 2.4 Q 2 1.2 4 2.2 T 8 2.2 T 12 2.2' fill='none' stroke='black' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-size: 1.2em 0.4em;
-  mask-size: 1.2em 0.4em;
-  -webkit-mask-position: 0 0;
-  mask-position: 0 0;
-}
-
-.preview-content u.u-underline-sketch-marker::after {
-  top: calc(100% - 0.353em);
-  height: 0.5em;
-  -webkit-mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E%3Cpath d='M0 3 Q 3 1.6 6 2.6 T 12 2.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
-  -webkit-mask-repeat: repeat-x;
-  mask-repeat: repeat-x;
-  -webkit-mask-size: 1.2em 0.5em;
-  mask-size: 1.2em 0.5em;
-  -webkit-mask-position: 0 0;
-  mask-position: 0 0;
+  content: none;
 }
 
 /* 两端对齐：除末行外每行撑满；width:100% 让 div 占满窄通道，
@@ -1121,6 +1346,8 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
 .preview-content .preview-embed-md {
   font-size: var(--type-font-size);
   line-height: var(--type-line);
+  /* 外层 figure 的对齐 style 只定位显示框，内部文档保持预览正文排版。 */
+  text-align: start;
 }
 
 .preview-content .preview-embed-iframe {

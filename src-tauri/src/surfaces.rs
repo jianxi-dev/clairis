@@ -1895,6 +1895,202 @@ pub fn migrate_menus_pane_header(base: &Path) -> Option<bool> {
     Some(changed)
 }
 
+/// user/menus.json 格头（pane-header）v2 迁移：
+/// - 移除与文件右键重复的「分享」「定位」；
+/// - 把「预览/编辑」排到「源码模式」之前。
+const MENUS_PANE_HEADER_V2_MARKER: &str = ".menus-pane-header-v2";
+const RETIRED_PANE_HEADER_IDS: &[&str] = &["pane-share", "pane-locate"];
+const PANE_HEADER_V2_ORDER: &[(&str, u64)] = &[
+    ("pane-new-file", 1),
+    ("pane-split-right", 2),
+    ("pane-split-down", 3),
+    ("pane-mode-toggle", 4),
+    ("pane-source", 5),
+    ("pane-presentation", 6),
+    ("pane-close", 7),
+];
+
+fn menus_pane_header_v2_marker(base: &Path) -> PathBuf {
+    base.join("user").join(MENUS_PANE_HEADER_V2_MARKER)
+}
+
+pub fn migrate_menus_pane_header_v2(base: &Path) -> Option<bool> {
+    let spec = find_surface("menus")?;
+    if menus_pane_header_v2_marker(base).exists() {
+        return Some(false);
+    }
+    let path = user_override_path(base, spec);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(_) => {
+            let _ = std::fs::create_dir_all(path.parent()?);
+            let _ = std::fs::write(menus_pane_header_v2_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let mut value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = std::fs::write(menus_pane_header_v2_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let Some(items) = value.get_mut("items").and_then(|v| v.as_array_mut()) else {
+        let _ = std::fs::write(menus_pane_header_v2_marker(base), "1");
+        return Some(false);
+    };
+    let has_pane_header = items
+        .iter()
+        .any(|item| item.get("group").and_then(|v| v.as_str()) == Some("pane-header"));
+    if !has_pane_header {
+        let _ = std::fs::write(menus_pane_header_v2_marker(base), "1");
+        return Some(false);
+    }
+    let mut changed = false;
+    let before = items.len();
+    items.retain(|item| {
+        if item.get("group").and_then(|v| v.as_str()) != Some("pane-header") {
+            return true;
+        }
+        let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        !RETIRED_PANE_HEADER_IDS.contains(&id)
+    });
+    if items.len() != before {
+        changed = true;
+    }
+    let defaults: Vec<Value> = embedded_defaults_json(spec)
+        .into_iter()
+        .filter(|item| {
+            item.get("group").and_then(|v| v.as_str()) == Some("pane-header")
+                && !item
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|id| RETIRED_PANE_HEADER_IDS.contains(&id))
+        })
+        .collect();
+    for item in &mut *items {
+        if item.get("group").and_then(|v| v.as_str()) != Some("pane-header") {
+            continue;
+        }
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if let Some((_, order)) = PANE_HEADER_V2_ORDER.iter().find(|(key, _)| *key == id) {
+            if let Some(obj) = item.as_object_mut() {
+                if obj.get("order").and_then(|v| v.as_u64()) != Some(*order) {
+                    obj.insert("order".to_string(), Value::from(*order));
+                    changed = true;
+                }
+            }
+        }
+    }
+    let present: std::collections::HashSet<String> = items
+        .iter()
+        .filter_map(|item| item.get("id").and_then(|v| v.as_str()).map(str::to_string))
+        .collect();
+    for item in defaults {
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if id.is_empty() || present.contains(&id) {
+            continue;
+        }
+        items.push(item);
+        changed = true;
+    }
+    if changed {
+        if std::fs::create_dir_all(path.parent().unwrap_or(base)).is_err() {
+            return Some(false);
+        }
+        let _ = std::fs::copy(
+            &path,
+            path.with_extension(format!(
+                "json.bak-{}",
+                chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S-%6fZ")
+            )),
+        );
+        let data = serde_json::to_vec_pretty(&value).unwrap_or_default();
+        if atomic_write(&path, &data).is_err() {
+            return Some(false);
+        }
+        info!("user/menus.json pane-header 已移除分享/定位并把模式切换移到源码之前");
+    }
+    let _ = std::fs::write(menus_pane_header_v2_marker(base), "1");
+    Some(changed)
+}
+
+/// user/menus.json 格头 v3：默认项文案「预览/编辑切换」更名为「预览/编辑」。
+const MENUS_PANE_HEADER_V3_MARKER: &str = ".menus-pane-header-v3";
+
+fn menus_pane_header_v3_marker(base: &Path) -> PathBuf {
+    base.join("user").join(MENUS_PANE_HEADER_V3_MARKER)
+}
+
+pub fn migrate_menus_pane_header_v3(base: &Path) -> Option<bool> {
+    let spec = find_surface("menus")?;
+    if menus_pane_header_v3_marker(base).exists() {
+        return Some(false);
+    }
+    let path = user_override_path(base, spec);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(_) => {
+            let _ = std::fs::create_dir_all(path.parent()?);
+            let _ = std::fs::write(menus_pane_header_v3_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let mut value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = std::fs::write(menus_pane_header_v3_marker(base), "1");
+            return Some(false);
+        }
+    };
+    let Some(items) = value.get_mut("items").and_then(|v| v.as_array_mut()) else {
+        let _ = std::fs::write(menus_pane_header_v3_marker(base), "1");
+        return Some(false);
+    };
+    let mut changed = false;
+    for item in items.iter_mut() {
+        if item.get("group").and_then(|v| v.as_str()) != Some("pane-header") {
+            continue;
+        }
+        if item.get("id").and_then(|v| v.as_str()) != Some("pane-mode-toggle") {
+            continue;
+        }
+        if item.get("label").and_then(|v| v.as_str()) == Some("预览/编辑切换") {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("label".to_string(), Value::from("预览/编辑"));
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        if std::fs::create_dir_all(path.parent().unwrap_or(base)).is_err() {
+            return Some(false);
+        }
+        let _ = std::fs::copy(
+            &path,
+            path.with_extension(format!(
+                "json.bak-{}",
+                chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S-%6fZ")
+            )),
+        );
+        let data = serde_json::to_vec_pretty(&value).unwrap_or_default();
+        if atomic_write(&path, &data).is_err() {
+            return Some(false);
+        }
+        info!("user/menus.json pane-header 预览/编辑切换 文案已更名为 预览/编辑");
+    }
+    let _ = std::fs::write(menus_pane_header_v3_marker(base), "1");
+    Some(changed)
+}
+
 /// 同目录临时文件 → fsync → rename（与 config.rs 的 atomic_write 同语义）。
 fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let dir = path
@@ -3785,8 +3981,8 @@ mod tests {
     #[test]
     fn menus_内嵌默认_六组齐全且项数与现值一致() {
         let items = embedded_defaults_json(menus_spec());
-        // 9 + 6 + 12 + 4 + 4 + 6 = 41（回归红线：默认集合项数契约）
-        assert_eq!(items.len(), 41);
+        // 7 + 6 + 12 + 4 + 4 + 6 = 39（回归红线：默认集合项数契约）
+        assert_eq!(items.len(), 39);
         let mut groups: Vec<&str> = items
             .iter()
             .filter_map(|i| i.get("group")?.as_str())
@@ -3808,13 +4004,13 @@ mod tests {
     }
 
     #[test]
-    fn menus_格头组_恰好9项且顺序文案图标与现值一致() {
+    fn menus_格头组_恰好7项且预览编辑切换到源码之前() {
         let items = embedded_defaults_json(menus_spec());
         let pane: Vec<&Value> = items
             .iter()
             .filter(|i| i.get("group").and_then(|v| v.as_str()) == Some("pane-header"))
             .collect();
-        assert_eq!(pane.len(), 9);
+        assert_eq!(pane.len(), 7);
         let labels: Vec<&str> = pane
             .iter()
             .filter_map(|i| i.get("label")?.as_str())
@@ -3823,13 +4019,11 @@ mod tests {
             labels,
             vec![
                 "新建文件",
-                "分享",
                 "右分",
                 "下分",
+                "预览/编辑",
                 "源码模式",
-                "定位",
                 "演示",
-                "预览/编辑切换",
                 "关闭此格"
             ]
         );
@@ -3841,13 +4035,11 @@ mod tests {
             icons,
             vec![
                 "file",
-                "share",
                 "splitRight",
                 "splitDown",
-                "code",
-                "locate",
-                "play",
                 "eye",
+                "code",
+                "play",
                 "close"
             ]
         );
@@ -3859,13 +4051,11 @@ mod tests {
             actions,
             vec![
                 "new-file",
-                "share",
                 "splitRight",
                 "splitDown",
-                "source",
-                "locate",
-                "presentation",
                 "toggleMode",
+                "source",
+                "presentation",
                 "closePane"
             ]
         );
@@ -3995,7 +4185,7 @@ mod tests {
         let dir = temp_base("menus_materialize");
         let base = dir.path();
         let items = materialize(menus_spec(), base);
-        assert_eq!(items.len(), 41);
+        assert_eq!(items.len(), 39);
         let path = surface_file_path(base, menus_spec());
         assert!(path.exists());
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -4051,7 +4241,7 @@ mod tests {
             r#"{"items":[
                 {"id":"pane-source","label":"查看源码"},
                 {"id":"pane-new-file","group":"pane-header","order":1,"label":"新建文件","icon":"file","action":"new-file","enabled":true},
-                {"id":"pane-share","group":"pane-header","order":2,"label":"分享","icon":"share","action":"share","enabled":true}
+                {"id":"pane-presentation","group":"pane-header","order":6,"label":"演示","icon":"play","action":"presentation","enabled":true}
             ]}"#,
         );
         let loaded = load_surface(menus_spec(), base);
@@ -4062,7 +4252,7 @@ mod tests {
         );
         assert_eq!(
             group_ids(&loaded.items, "pane-header"),
-            vec!["pane-source", "pane-new-file", "pane-share"]
+            vec!["pane-source", "pane-new-file", "pane-presentation"]
         );
         assert_eq!(group_count(&loaded.items, "tab-context"), 12);
         assert_eq!(menu_enabled(&loaded.items, "pane-source"), Some(true));
@@ -4129,12 +4319,12 @@ mod tests {
         let base = dir.path();
         write_menus_user(
             base,
-            r#"{"items":[{"id":"pane-new-file"},{"id":"nope","label":"不存在"},{"id":"pane-share"}]}"#,
+            r#"{"items":[{"id":"pane-new-file"},{"id":"nope","label":"不存在"},{"id":"pane-presentation"}]}"#,
         );
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(
             group_ids(&loaded.items, "pane-header"),
-            vec!["pane-new-file", "pane-share"]
+            vec!["pane-new-file", "pane-presentation"]
         );
         assert_eq!(loaded.warnings.len(), 1, "未知 id 聚合为一条告警");
         assert!(loaded.warnings[0].contains("nope"));
@@ -4200,7 +4390,7 @@ mod tests {
             base,
             r#"{"items":[
                 {"id":"pane-new-file","label":"新建"},
-                {"id":"pane-share"},
+                {"id":"pane-presentation"},
                 {"id":"pane-source","label":"查看源码"}
             ]}"#,
         );
@@ -4208,7 +4398,7 @@ mod tests {
         // 格头组 = 覆盖三项（顺序即覆盖顺序）
         assert_eq!(
             group_ids(&loaded.items, "pane-header"),
-            vec!["pane-new-file", "pane-share", "pane-source"]
+            vec!["pane-new-file", "pane-presentation", "pane-source"]
         );
         assert_eq!(menu_label(&loaded.items, "pane-source"), Some("查看源码"));
         // 其余组保持默认（用户场景：页签右键不再被清空）
@@ -4287,13 +4477,13 @@ mod tests {
             r#"{"items":[
                 {"id":"pane-new-file"},
                 {"id":"nope","label":"不存在"},
-                {"id":"pane-share"}
+                {"id":"pane-presentation"}
             ]}"#,
         );
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(
             group_ids(&loaded.items, "pane-header"),
-            vec!["pane-new-file", "pane-share"]
+            vec!["pane-new-file", "pane-presentation"]
         );
         assert_eq!(loaded.warnings.len(), 1, "未知 id 聚合为一条告警");
         assert!(loaded.warnings[0].contains("nope"));
@@ -4330,11 +4520,11 @@ mod tests {
             base,
             r#"{"items":[
                 {"id":"pane-new-file","enabled":false},
-                {"id":"pane-share","enabled":false},
                 {"id":"pane-split-right","enabled":false},
                 {"id":"pane-split-down","enabled":false},
+                {"id":"pane-mode-toggle","enabled":false},
                 {"id":"pane-source","enabled":false},
-                {"id":"pane-locate","enabled":false}
+                {"id":"pane-presentation","enabled":false}
             ]}"#,
         );
         let loaded = load_surface(menus_spec(), base);
@@ -4342,11 +4532,11 @@ mod tests {
         assert_eq!(group_count(&loaded.items, "pane-header"), 6);
         for id in [
             "pane-new-file",
-            "pane-share",
             "pane-split-right",
             "pane-split-down",
+            "pane-mode-toggle",
             "pane-source",
-            "pane-locate",
+            "pane-presentation",
         ] {
             assert_eq!(menu_enabled(&loaded.items, id), Some(false), "{id} 应停用");
         }
@@ -4392,7 +4582,7 @@ mod tests {
         let filler = "x".repeat(SURFACE_OVERRIDE_MAX_BYTES as usize + 1024);
         write_menus_user(base, &format!(r#"{{"items":[],"filler":"{filler}"}}"#));
         let loaded = load_surface(menus_spec(), base);
-        assert_eq!(loaded.items.len(), 41, "超限覆盖应被忽略，回落默认 41 项");
+        assert_eq!(loaded.items.len(), 39, "超限覆盖应被忽略，回落默认 39 项");
     }
 
     fn rp_spec() -> &'static SurfaceSpec {
@@ -5143,6 +5333,93 @@ mod tests {
     }
 
     #[test]
+    fn menus格头迁移v2_移除分享定位并把预览编辑移到源码前() {
+        let dir = temp_base("menus_pane_header_v2");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            r#"{"items":[{"id":"pane-new-file","group":"pane-header","order":1,"label":"新建文件","icon":"file","action":"new-file","enabled":true},{"id":"pane-share","group":"pane-header","order":2,"label":"分享","icon":"share","action":"share","enabled":true},{"id":"pane-split-right","group":"pane-header","order":3,"label":"右分","icon":"splitRight","action":"splitRight","enabled":true},{"id":"pane-split-down","group":"pane-header","order":4,"label":"下分","icon":"splitDown","action":"splitDown","enabled":true},{"id":"pane-source","group":"pane-header","order":5,"label":"查看源码","icon":"code","action":"source","enabled":true},{"id":"pane-locate","group":"pane-header","order":6,"label":"定位","icon":"locate","action":"locate","enabled":true},{"id":"pane-presentation","group":"pane-header","order":7,"label":"演示","icon":"play","action":"presentation","enabled":true},{"id":"pane-mode-toggle","group":"pane-header","order":8,"label":"预览/编辑切换","icon":"eye","action":"toggleMode","enabled":true},{"id":"pane-close","group":"pane-header","order":9,"label":"关闭此格","icon":"close","action":"closePane","enabled":true},{"id":"preview-open-folder","group":"preview-context","order":1,"label":"打开所在文件夹","icon":"folder","action":"openFolder","enabled":true}]}"#,
+        );
+        assert_eq!(migrate_menus_pane_header_v2(base), Some(true));
+        let value = read_menus_user(base);
+        let items = value["items"].as_array().unwrap();
+        assert!(!items.iter().any(|i| i["id"] == "pane-share"));
+        assert!(!items.iter().any(|i| i["id"] == "pane-locate"));
+        let toggle = items
+            .iter()
+            .find(|i| i["id"] == "pane-mode-toggle")
+            .unwrap();
+        let source = items.iter().find(|i| i["id"] == "pane-source").unwrap();
+        assert_eq!(toggle["order"], 4);
+        assert_eq!(source["order"], 5);
+        assert_eq!(source["label"], "查看源码", "自定义文案保持");
+        assert_eq!(
+            items.iter().filter(|i| i["group"] == "pane-header").count(),
+            7
+        );
+        assert!(items.iter().any(|i| i["id"] == "preview-open-folder"));
+        assert!(base.join("user").join(".menus-pane-header-v2").exists());
+        assert!(std::fs::read_dir(base.join("user"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .any(|n| n.starts_with("menus.json.bak-")));
+        assert_eq!(migrate_menus_pane_header_v2(base), Some(false));
+    }
+
+    #[test]
+    fn menus格头迁移v2_无格头组或坏JSON不改文件() {
+        let dir = temp_base("menus_pane_header_v2_no_group");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            r#"{"items":[{"id":"preview-open-folder","group":"preview-context","order":1,"label":"打开所在文件夹","icon":"folder","action":"openFolder","enabled":true}]}"#,
+        );
+        assert_eq!(migrate_menus_pane_header_v2(base), Some(false));
+        assert_eq!(read_menus_user(base)["items"].as_array().unwrap().len(), 1);
+
+        let dir2 = temp_base("menus_pane_header_v2_badjson");
+        let base2 = dir2.path();
+        write_menus_user(base2, "not-json");
+        assert_eq!(migrate_menus_pane_header_v2(base2), Some(false));
+        assert_eq!(
+            std::fs::read_to_string(base2.join("user").join("menus.json")).unwrap(),
+            "not-json"
+        );
+        assert!(base2.join("user").join(".menus-pane-header-v2").exists());
+    }
+
+    #[test]
+    fn menus格头迁移v3_默认文案更名且自定义文案保留() {
+        let dir = temp_base("menus_pane_header_v3");
+        let base = dir.path();
+        write_menus_user(
+            base,
+            r#"{"items":[{"id":"pane-mode-toggle","group":"pane-header","order":4,"label":"预览/编辑切换","icon":"eye","action":"toggleMode","enabled":true},{"id":"pane-close","group":"pane-header","order":7,"label":"关闭此格","icon":"close","action":"closePane","enabled":true}]}"#,
+        );
+        assert_eq!(migrate_menus_pane_header_v3(base), Some(true));
+        let value = read_menus_user(base);
+        let toggle = value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "pane-mode-toggle")
+            .unwrap();
+        assert_eq!(toggle["label"], "预览/编辑");
+        assert!(base.join("user").join(".menus-pane-header-v3").exists());
+        assert_eq!(migrate_menus_pane_header_v3(base), Some(false));
+
+        let dir2 = temp_base("menus_pane_header_v3_custom");
+        let base2 = dir2.path();
+        write_menus_user(
+            base2,
+            r#"{"items":[{"id":"pane-mode-toggle","group":"pane-header","order":4,"label":"我的切换","icon":"eye","action":"toggleMode","enabled":true}]}"#,
+        );
+        assert_eq!(migrate_menus_pane_header_v3(base2), Some(false));
+        assert_eq!(read_menus_user(base2)["items"][0]["label"], "我的切换");
+    }
+
+    #[test]
     fn menus格头迁移_无格头组不追加且坏JSON不改文件() {
         let dir = temp_base("menus_pane_header_no_group");
         let base = dir.path();
@@ -5171,12 +5448,12 @@ mod tests {
         let base = dir.path();
         write_menus_user(
             base,
-            r#"{"items":[{"id":"pane-new-file"},{"id":"nope","label":"不存在"},{"id":"pane-share"}]}"#,
+            r#"{"items":[{"id":"pane-new-file"},{"id":"nope","label":"不存在"},{"id":"pane-presentation"}]}"#,
         );
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(
             group_ids(&loaded.items, "pane-header"),
-            vec!["pane-new-file", "pane-share"]
+            vec!["pane-new-file", "pane-presentation"]
         );
         assert_eq!(loaded.warnings.len(), 1);
         assert!(loaded.warnings[0].contains("nope"));
@@ -5190,7 +5467,7 @@ mod tests {
         write_menus_user(base, r#"{"items":[]}"#);
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(loaded.items, defaults);
-        assert_eq!(loaded.items.len(), 41);
+        assert_eq!(loaded.items.len(), 39);
     }
 
     #[test]
@@ -5206,11 +5483,11 @@ mod tests {
         value["items"][1].as_object_mut().unwrap().remove("label");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
         let loaded = load_surface(menus_spec(), base);
-        // 两项被过滤，其余 39 项保留
-        assert_eq!(loaded.items.len(), 39);
+        // 两项被过滤，其余 37 项保留
+        assert_eq!(loaded.items.len(), 37);
         assert_eq!(loaded.warnings.len(), 1);
         assert!(loaded.warnings[0].contains("pane-new-file"));
-        assert!(loaded.warnings[0].contains("pane-share"));
+        assert!(loaded.warnings[0].contains("pane-split-right"));
     }
 
     #[test]
@@ -5222,7 +5499,7 @@ mod tests {
         std::fs::write(&path, "not-json").unwrap();
         let items = materialize(menus_spec(), base);
         assert_eq!(items, embedded_defaults_json(menus_spec()));
-        assert_eq!(items.len(), 41);
+        assert_eq!(items.len(), 39);
     }
 
     #[test]
@@ -5354,14 +5631,14 @@ mod tests {
             base,
             r#"{"items":[
                 {"id":"pane-new-file","group":"pane-header"},
-                {"id":"pane-share","group":"pane-header"}
+                {"id":"pane-presentation","group":"pane-header"}
             ]}"#,
         );
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(menus_spec().merge.as_str(), "by-group");
         assert_eq!(
             group_ids(&loaded.items, "pane-header"),
-            vec!["pane-new-file", "pane-share"],
+            vec!["pane-new-file", "pane-presentation"],
             "同组覆盖应整体替换该组"
         );
         assert_eq!(

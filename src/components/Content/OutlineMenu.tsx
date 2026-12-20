@@ -52,8 +52,18 @@ const HANDLE_CORNER = 10;
 type OutlineHandleEdge = (typeof OUTLINE_RESIZE_EDGES)[number];
 
 const RESIZE_HANDLE_STYLE: Record<OutlineHandleEdge, CSSProperties> = {
-  e: { right: 0, top: HANDLE_CORNER, bottom: HANDLE_CORNER, width: HANDLE_EDGE },
-  s: { bottom: 0, left: HANDLE_CORNER, right: HANDLE_CORNER, height: HANDLE_EDGE },
+  e: {
+    right: 0,
+    top: HANDLE_CORNER,
+    bottom: HANDLE_CORNER,
+    width: HANDLE_EDGE,
+  },
+  s: {
+    bottom: 0,
+    left: HANDLE_CORNER,
+    right: HANDLE_CORNER,
+    height: HANDLE_EDGE,
+  },
   se: { bottom: 0, right: 0, width: HANDLE_CORNER, height: HANDLE_CORNER },
   w: { left: 0, top: HANDLE_CORNER, bottom: HANDLE_CORNER, width: HANDLE_EDGE },
   sw: { bottom: 0, left: 0, width: HANDLE_CORNER, height: HANDLE_CORNER },
@@ -89,20 +99,32 @@ function positionOfLine(view: EditorView, line: number): number {
  * 订阅滚动元素的 scrollTop（#1840 / E-10）：编辑/源码传 CM6 视图（读 scrollDOM），
  * 预览传共享容器。rAF 合帧，卸载时退订并撤销挂起的帧。
  */
+const SCROLL_OUTLINE_RESTORE_MS = 550;
+
 function useScrollTop(
   previewContainer: HTMLElement | null,
   view: EditorView | null,
-): number {
+  onScrollStart?: () => void,
+): { scrollTop: number; scrolling: boolean } {
   const [scrollTop, setScrollTop] = useState(0);
+  const [scrolling, setScrolling] = useState(false);
   useEffect(() => {
     const el = previewContainer ?? view?.scrollDOM ?? null;
     if (!el) return;
     let frame = -1;
+    let idleTimer = -1;
     const read = () => {
       frame = -1;
       setScrollTop(el.scrollTop);
     };
     const onScroll = () => {
+      setScrolling(true);
+      onScrollStart?.();
+      if (idleTimer >= 0) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        idleTimer = -1;
+        setScrolling(false);
+      }, SCROLL_OUTLINE_RESTORE_MS);
       if (frame < 0) frame = requestAnimationFrame(read);
     };
     read();
@@ -110,9 +132,11 @@ function useScrollTop(
     return () => {
       el.removeEventListener("scroll", onScroll);
       if (frame >= 0) cancelAnimationFrame(frame);
+      if (idleTimer >= 0) window.clearTimeout(idleTimer);
+      setScrolling(false);
     };
-  }, [previewContainer, view]);
-  return scrollTop;
+  }, [previewContainer, view, onScrollStart]);
+  return { scrollTop, scrolling };
 }
 
 function scrollInEditor(view: EditorView, line: number): void {
@@ -385,9 +409,15 @@ export default function OutlineMenu({
    * 预览取共享容器 `.content-scroll` 的 scrollTop。滚动不冒泡，直接订阅元素；
    * rAF 合帧避免每像素一次重算。
    */
-  const scrollTop = useScrollTop(
+  // 滚动期间关闭悬停态（钉住态保留，但 CSS 在滚动期一并无缝隐藏整个入口）。
+  const closeHoverOnScroll = useCallback(() => {
+    cancelClose();
+    setHovering(false);
+  }, [cancelClose]);
+  const { scrollTop, scrolling } = useScrollTop(
     mode === "preview" ? container : null,
     mode === "preview" ? null : view,
+    closeHoverOnScroll,
   );
 
   const currentIndex = useMemo(() => {
@@ -409,7 +439,15 @@ export default function OutlineMenu({
       }
     }
     return 0;
-  }, [shownHeadings, visibleHeadings, collapsed, mode, view, container, scrollTop]);
+  }, [
+    shownHeadings,
+    visibleHeadings,
+    collapsed,
+    mode,
+    view,
+    container,
+    scrollTop,
+  ]);
 
   const jump = useCallback(
     (heading: OutlineHeading, index: number) => {
@@ -562,10 +600,14 @@ export default function OutlineMenu({
       if (listEl) {
         const ulRect = listEl.getBoundingClientRect();
         // scrollHeight 本是本地像素，仅视觉兜底值（ulRect.height）需换算。
-        const listHeight = listEl.scrollHeight || visualToLocal(ulRect.height, panelZoom);
+        const listHeight =
+          listEl.scrollHeight || visualToLocal(ulRect.height, panelZoom);
         const pointerTop = Math.max(
           0,
-          Math.min(visualToLocal(event.clientY - ulRect.top, panelZoom), listHeight),
+          Math.min(
+            visualToLocal(event.clientY - ulRect.top, panelZoom),
+            listHeight,
+          ),
         );
         setIndicatorTop(pointerTop);
       }
@@ -740,6 +782,7 @@ export default function OutlineMenu({
       ref={wrapRef}
       className="biaoyue-outline"
       data-testid="outline-wrap"
+      data-scrolling={scrolling ? "true" : undefined}
       onMouseEnter={() => {
         cancelClose();
         setHovering(true);
@@ -822,11 +865,7 @@ export default function OutlineMenu({
           {headings.length === 0 ? (
             <p className="biaoyue-outline-empty">无标题</p>
           ) : (
-            <ul
-              role="list"
-              ref={listRef}
-              className="biaoyue-outline-list"
-            >
+            <ul role="list" ref={listRef} className="biaoyue-outline-list">
               {indicatorTop !== null && (
                 <div
                   className="biaoyue-outline-indicator"

@@ -41,12 +41,45 @@ describe("下划线补丁（#17 / #18）", () => {
     );
   });
 
-  it("选区只覆盖部分 <u> 时仍改写该 <u>", () => {
-    const doc = '<u style="text-decoration-color:#f0000e">正文</u>';
-    const next = underlinePatchText(doc, 3, 5, { color: "#419e34" });
+  it("选区只覆盖部分 <u> 时只改写选中文字，保留前后旧下划线", () => {
+    const doc = '<u style="text-decoration-color:#f0000e">正文字</u>';
+    const selFrom = doc.indexOf("文");
+    const next = underlinePatchText(doc, selFrom, selFrom + 1, {
+      color: "#419e34",
+    });
     expect(next).toBe(
-      '<u style="text-decoration-color:#419e34;--u-color:#419e34">正文</u>',
+      '<u style="text-decoration-color:#f0000e">正</u><u style="text-decoration-color:#419e34;--u-color:#419e34">文</u><u style="text-decoration-color:#f0000e">字</u>',
     );
+  });
+
+  it("部分选中已有下划线：仅线型变化时保留线色与前后原文", () => {
+    const doc =
+      '<u style="text-decoration-style:wavy;text-decoration-color:#f0000e">甲乙丙</u>';
+    const selFrom = doc.indexOf("乙");
+    const next = underlinePatchText(doc, selFrom, selFrom + 1, {
+      style: "dashed",
+    });
+    expect(next).toBe(
+      '<u style="text-decoration-style:wavy;text-decoration-color:#f0000e">甲</u>' +
+        '<u style="text-decoration-style:dashed;text-decoration-color:#f0000e;--u-color:#f0000e">乙</u>' +
+        '<u style="text-decoration-style:wavy;text-decoration-color:#f0000e">丙</u>',
+    );
+    expect(balanceOf(next)).toBe(true);
+  });
+
+  it("跨已有 <u> 边界的选区：已覆盖段保留旧样式，新覆盖段追加新下划线", () => {
+    const doc = '<u style="text-decoration-color:#f0000e">甲乙丙</u>丁';
+    const selFrom = doc.indexOf("乙");
+    const selTo = doc.indexOf("丁") + 1;
+    const next = underlinePatchText(doc, selFrom, selTo, {
+      style: "dashed",
+    });
+    expect(next).toBe(
+      '<u style="text-decoration-color:#f0000e">甲</u>' +
+        '<u style="text-decoration-style:dashed;text-decoration-color:#f0000e;--u-color:#f0000e">乙丙</u>' +
+        '<u style="text-decoration-style:dashed">丁</u>',
+    );
+    expect(balanceOf(next)).toBe(true);
   });
 
   it("前导未覆盖段不再产生孤立 </u>", () => {

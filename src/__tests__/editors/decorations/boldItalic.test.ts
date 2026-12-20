@@ -305,6 +305,26 @@ describe("boldItalic decoration", () => {
     });
   });
 
+  describe("underline containing nested inline tags", () => {
+    it("嵌套颜色 span / 换行的 <u> 仍隐藏标签并保留整段下划线", () => {
+      const stamp =
+        "text-decoration-style:hollow-dot;text-decoration-color:#f0b622;--u-color:#f0b622";
+      const text = `<u style="${stamp}">重点工作\n<span class="mdb-color-cyan">申请开通</span>相关配置权限</u>`;
+      const result = createBoldItalicDecorations(text);
+      const underline = result.find((d) =>
+        String(d.value.spec.class ?? "").includes(UNDERLINE_CLASS),
+      );
+      expect(underline).toBeDefined();
+      expect(underline!.from).toBe(text.indexOf("重点工作"));
+      expect(underline!.to).toBe(text.lastIndexOf("</u>"));
+      const hidden = result
+        .filter((d) => d.value.spec.class === undefined)
+        .map((d) => [d.from, d.to]);
+      expect(hidden).toContainEqual([0, text.indexOf("重点工作")]);
+      expect(hidden).toContainEqual([text.lastIndexOf("</u>"), text.length]);
+    });
+  });
+
   describe("malformed underline recovery", () => {
     it("隐藏丢失属性片段并保留下划线线型", () => {
       const style =
@@ -352,6 +372,35 @@ describe("boldItalic decoration", () => {
         [0, contentAt],
         [contentAt + "院意见".length, text.length],
       ]);
+    });
+  });
+
+  describe("原有语义 HTML 标签（局部格式交叉回退）", () => {
+    it("隐藏 <strong>/<em>/<del> 标签并保留对应样式类", () => {
+      const text = "<strong><u>粗</u></strong><em>斜</em><del>删</del>";
+      const result = createBoldItalicDecorations(text);
+      const classes = result
+        .map((d) => d.value.spec.class)
+        .filter((c): c is string => typeof c === "string");
+      expect(classes).toContain(BOLD_CLASS);
+      expect(classes).toContain(ITALIC_CLASS);
+      expect(classes).toContain(STRIKE_CLASS);
+      expect(classes).toContain(UNDERLINE_CLASS);
+      const hidden = result
+        .filter((d) => d.value.spec.class === undefined)
+        .map((d) => text.slice(d.from, d.to));
+      expect(hidden.slice().sort()).toEqual(
+        [
+          "<strong>",
+          "<u>",
+          "</u>",
+          "</strong>",
+          "<em>",
+          "</em>",
+          "<del>",
+          "</del>",
+        ].sort(),
+      );
     });
   });
 

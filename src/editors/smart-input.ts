@@ -17,6 +17,7 @@ import { EditorState, type Extension, Prec } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import { isSlashMenuOpen, openSlashMenuAtSlash } from "./slash";
 import { structureTransaction } from "./structure-history";
+import { syncDomSelection } from "./domSelection";
 import { emptyItemEnterAction } from "./list-indent";
 import {
   classifyListLine,
@@ -449,6 +450,14 @@ export function smartBackspace(view: EditorView): boolean {
       if (listInfo.indentLen > 0) {
         const remove = listOutdentWidth(view.state, line, listInfo);
         if (remove > 0) {
+          // 退层只删除前缀后的缩进：光标在正文首（删完文字后再按 Delete /
+          // Backspace）或正文中时应留在新正文首/随文本左移，不能落到列 0
+          // （勾选框之前）。光标在旧缩进/标记内部时统一落到退层后的正文首。
+          const nextIndent = Math.max(0, listInfo.indentLen - remove);
+          const contentStart =
+            line.from + listInfo.prefixLen + nextIndent + listInfo.markerLen;
+          const shifted = main.head - remove;
+          const anchor = shifted < contentStart ? contentStart : shifted;
           view.dispatch(
             structureTransaction({
               changes: {
@@ -456,10 +465,11 @@ export function smartBackspace(view: EditorView): boolean {
                 to: line.from + listInfo.prefixLen + remove,
                 insert: "",
               },
-              selection: { anchor: line.from + listInfo.prefixLen },
+              selection: { anchor },
               scrollIntoView: true,
             }),
           );
+          syncDomSelection(view);
           return true;
         }
       }
@@ -793,24 +803,55 @@ const smartBackspaceKeymap = keymap.of([
  */
 const LIST_INDENT_STEP = 2;
 
+/** 选区覆盖的所有行号（选区终点落在下一行行首时不算下一行）。 */
+function selectedLineNumbers(state: EditorState): number[] {
+  const nums = new Set<number>();
+  for (const range of state.selection.ranges) {
+    const fromLine = state.doc.lineAt(range.from).number;
+    const endPos = range.to > range.from ? range.to - 1 : range.to;
+    const toLine = state.doc.lineAt(endPos).number;
+    for (let n = fromLine; n <= toLine; n += 1) nums.add(n);
+  }
+  return [...nums].sort((a, b) => a - b);
+}
+
 export function indentList(view: EditorView): boolean {
-  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const { state } = view;
+  const lines = selectedLineNumbers(state);
+  const changes: { from: number; insert: string }[] = [];
+  for (const n of lines) {
+    const line = state.doc.line(n);
+    const info = classifyListLine(line.text);
+    if (info.kind === "plain" || info.markerLen === 0) continue;
+    changes.push({
+      from: line.from + info.prefixLen + info.indentLen,
+      insert: " ".repeat(LIST_INDENT_STEP),
+    });
+  }
+  if (changes.length === 0) return false;
+
+  const singleCollapsed =
+    state.selection.ranges.length === 1 && state.selection.main.empty;
+  const main = state.selection.main;
+  const line = state.doc.lineAt(main.head);
   const info = classifyListLine(line.text);
-  if (info.kind === "plain" || info.markerLen === 0) return false;
-
-  const from = line.from + info.prefixLen + info.indentLen;
-  const indent = " ".repeat(LIST_INDENT_STEP);
-
-  // Tab 后光标落在勾选框之后的正文首（marker 尾），不停在勾选框前（#2834b）
-  const markerEnd = from + indent.length + info.markerLen;
+  // 单光标保持 #2834b 口径：Tab 后光标落在勾选框之后的正文首（空任务行即
+  // 正文启动位）；多行选区保留选区映射，不能把选区塌成单光标。
+  const markerEnd =
+    line.from +
+    info.prefixLen +
+    info.indentLen +
+    LIST_INDENT_STEP +
+    info.markerLen;
 
   view.dispatch(
     structureTransaction({
-      changes: { from, insert: indent },
-      selection: { anchor: markerEnd },
+      changes,
+      ...(singleCollapsed ? { selection: { anchor: markerEnd } } : {}),
       scrollIntoView: true,
     }),
   );
+  syncDomSelection(view);
   return true;
 }
 
@@ -818,23 +859,58 @@ export function indentList(view: EditorView): boolean {
  * Shift+Tab：列表项减少一层，移除宽度 = 一个缩进步（不超过已有缩进，且按
  * 缩进步长向下取整避免残留奇数空格）。顶层列表项消费掉按键（不再下探默认
  * indentLess，避免误伤）；非列表行返回 false。
+ *
+ * 选区覆盖多行时逐行退层（每行按自己的原缩进算移除量），并保留选区映射；
+ * 单光标在正文中则随删除左移，在缩进/标记内部落到退层后的正文首。
  */
 export function outdentList(view: EditorView): boolean {
-  const line = view.state.doc.lineAt(view.state.selection.main.head);
-  const info = classifyListLine(line.text);
-  if (info.kind === "plain" || info.markerLen === 0) return false;
+  const { state } = view;
+  const lines = selectedLineNumbers(state);
+  const changes: { from: number; to: number; insert: string }[] = [];
+  let hasListLine = false;
+  for (const n of lines) {
+    const line = state.doc.line(n);
+    const info = classifyListLine(line.text);
+    if (info.kind === "plain" || info.markerLen === 0) continue;
+    hasListLine = true;
+    const remove = listOutdentWidth(state, line, info);
+    if (remove <= 0) continue;
+    changes.push({
+      from: line.from + info.prefixLen,
+      to: line.from + info.prefixLen + remove,
+      insert: "",
+    });
+  }
+  if (!hasListLine) return false;
+  if (changes.length === 0) return true;
 
-  const from = line.from;
-  const remove = listOutdentWidth(view.state, line, info);
-  if (remove <= 0) return true;
+  const singleCollapsed =
+    state.selection.ranges.length === 1 && state.selection.main.empty;
+  let selection: { anchor: number } | undefined;
+  if (singleCollapsed) {
+    const main = state.selection.main;
+    const line = state.doc.lineAt(main.head);
+    const info = classifyListLine(line.text);
+    const remove = listOutdentWidth(state, line, info);
+    const from = line.from + info.prefixLen;
+    const nextIndent = Math.max(0, info.indentLen - remove);
+    const contentStart = from + nextIndent + info.markerLen;
+    const shifted = main.head - remove;
+    const anchor = Math.max(
+      contentStart,
+      shifted <= from ? contentStart : shifted,
+    );
+    selection = { anchor };
+  }
 
   view.dispatch(
     structureTransaction({
-      changes: { from, to: from + remove, insert: "" },
-      selection: { anchor: from },
+      changes,
+      ...(selection ? { selection } : {}),
       scrollIntoView: true,
     }),
   );
+  syncDomSelection(view);
   return true;
 }
 

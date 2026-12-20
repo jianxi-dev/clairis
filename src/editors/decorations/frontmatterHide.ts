@@ -150,7 +150,12 @@ export function frontmatterSelectionFix(
   const block = findFrontmatterBlock(state.doc.toString());
   if (!block) return null;
   if (!frontmatterTouchesSelection(state, block)) return null;
-  return { anchor: block.bodyStart };
+  // 空文档（仅 frontmatter + 空行）时 bodyStart 落在隐藏 widget 的块边界上，
+  // CM6 的 DOM 选区会把它推到下一行再插字，表现为「首行不能编辑、字母跳行」；
+  // 与新建文档初始落点一致，迁到块后第一个可编辑行（空正文即文档末尾）。
+  return {
+    anchor: bodyStartAfterBlankLines(state.doc.toString(), block.bodyStart),
+  };
 }
 
 /**

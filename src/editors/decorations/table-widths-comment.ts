@@ -5,6 +5,7 @@ import {
   type TransactionSpec,
   type ChangeSpec,
 } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 
 /** 列宽注释行：`<!-- table-widths: 40,35,25 -->`（百分比整数，和 = 100）。 */
 export const TABLE_WIDTHS_RE = /^<!--\s*table-widths:\s*([0-9,\s]+?)\s*-->$/;
@@ -121,6 +122,14 @@ export function guardTableWidthsCommentTransaction() {
   return EditorState.transactionFilter.of((tr) => {
     if (isTableRewrite(tr)) return tr;
     if (!tr.docChanged) return tr;
+    // 程序化内容同步（打开文件 / 切页签 / store → 视图回灌）不是用户编辑：
+    // 若把它当成普通事务过滤，旧文档里的列宽注释会被「保护」进新文档（新建
+    // 文档被塞入旧文档注释，首行被占位不可编辑），并且重建事务会丢掉
+    // addToHistory:false，让整篇同步进入撤销历史（Ctrl+Z 回到旧/空内容）。
+    if (tr.annotation(Transaction.addToHistory) === false) return tr;
+    // 撤销 / 重做必须原样回放：历史记录的是当时的完整状态，若按当前注释
+    // 再过滤一次会破坏历史事件映射（光标跳到文末、重复注释甚至正文被清空）。
+    if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) return tr;
 
     const state = tr.startState;
     const spans = commentSpans(state);
@@ -143,7 +152,11 @@ export function guardTableWidthsCommentTransaction() {
           tr.annotation(Transaction.userEvent),
         );
         if (redirected) {
-          changes.push({ from: redirected.from, to: redirected.to, insert: "" });
+          changes.push({
+            from: redirected.from,
+            to: redirected.to,
+            insert: "",
+          });
         }
       } else {
         // 插入文本原样保留在 fromA；只把「原文删除区间」挖成注释行之外的剩余段。
@@ -161,7 +174,16 @@ export function guardTableWidthsCommentTransaction() {
       changes,
       selection: tr.selection,
       scrollIntoView: tr.scrollIntoView,
+      effects: tr.effects,
     };
+    const annotations: Annotation<unknown>[] = [];
+    const addToHistory = tr.annotation(Transaction.addToHistory);
+    if (addToHistory !== undefined) {
+      annotations.push(Transaction.addToHistory.of(addToHistory));
+    }
+    const isolate = tr.annotation(isolateHistory);
+    if (isolate !== undefined) annotations.push(isolateHistory.of(isolate));
+    if (annotations.length > 0) spec.annotations = annotations;
     const userEvent = tr.annotation(Transaction.userEvent);
     if (userEvent !== undefined) spec.userEvent = userEvent;
     return state.update(spec);

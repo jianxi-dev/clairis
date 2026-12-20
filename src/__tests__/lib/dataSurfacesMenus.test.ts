@@ -52,7 +52,7 @@ describe("菜单面（menus）", () => {
       counts[group] = getMenuItems(group).length;
     }
     expect(counts).toEqual({
-      "pane-header": 9,
+      "pane-header": 7,
       "export-submenu": 6,
       "tab-context": 12,
       "tab-move-submenu": 4,
@@ -65,13 +65,11 @@ describe("菜单面（menus）", () => {
     setSurfaces([menusPayload()]);
     expect(getMenuItems("pane-header").map((i) => i.label)).toEqual([
       "新建文件",
-      "分享",
       "右分",
       "下分",
+      "预览/编辑",
       "源码模式",
-      "定位",
       "演示",
-      "预览/编辑切换",
       "关闭此格",
     ]);
   });
@@ -123,13 +121,13 @@ describe("菜单面（menus）", () => {
     expect(getMenuItems("pane-header").map((i) => i.id)).not.toContain(
       "pane-source",
     );
-    expect(getMenuItems("pane-header")).toHaveLength(8);
+    expect(getMenuItems("pane-header")).toHaveLength(6);
   });
 
   it("空覆盖回落完整默认集合", () => {
     const empty = normalizeSurface(menusPayload(), []);
     setSurfaces([empty]);
-    expect(getMenuItems("pane-header")).toHaveLength(9);
+    expect(getMenuItems("pane-header")).toHaveLength(7);
     expect(getMenuItems("tab-context")).toHaveLength(12);
     expect(getMenuItems("tab-move-submenu")).toHaveLength(4);
   });
@@ -163,21 +161,21 @@ describe("菜单面（menus）", () => {
     const ids = getMenuItems("pane-header").map((i) => i.id);
     expect(ids).not.toContain("x");
     expect(ids).not.toContain("y");
-    expect(ids).toHaveLength(9);
+    expect(ids).toHaveLength(7);
   });
 
   it("未知 id 覆盖被过滤并聚合一条告警", () => {
     const result = normalizeSurface(menusPayload(), [
       "pane-new-file",
       "nope",
-      "pane-share",
+      "pane-split-right",
     ]);
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain("nope");
     setSurfaces([result]);
     expect(getMenuItems("pane-header").map((i) => i.id)).toEqual([
       "pane-new-file",
-      "pane-share",
+      "pane-split-right",
     ]);
   });
 

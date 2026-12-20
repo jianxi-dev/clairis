@@ -192,18 +192,19 @@ describe("frontmatterSelectionFix", () => {
     expect(frontmatterSelectionFix(state, { hide: true })).toBeNull();
   });
 
-  it("光标/选区落入块内迁到正文起点", () => {
+  it("光标/选区落入块内迁到正文首行（跳过块后空行，不再停在隐藏边界）", () => {
     const block = findFrontmatterBlock(DOC)!;
+    const expected = bodyStartAfterBlankLines(DOC, block.bodyStart);
     const caret = EditorState.create({ doc: DOC, selection: { anchor: 4 } });
     expect(frontmatterSelectionFix(caret, { hide: true })).toEqual({
-      anchor: block.bodyStart,
+      anchor: expected,
     });
     const selection = EditorState.create({
       doc: DOC,
       selection: { anchor: block.blockEnd - 1, head: block.bodyStart + 1 },
     });
     expect(frontmatterSelectionFix(selection, { hide: true })).toEqual({
-      anchor: block.bodyStart,
+      anchor: expected,
     });
   });
 });
@@ -215,7 +216,10 @@ describe("#2391 真实 EditorView：⌘A 全选不揭示 frontmatter", () => {
   beforeEach(() => {
     if (typeof globalThis.requestAnimationFrame !== "function") {
       globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
-        setTimeout(() => cb(performance.now()), 16)) as unknown as typeof requestAnimationFrame;
+        setTimeout(
+          () => cb(performance.now()),
+          16,
+        )) as unknown as typeof requestAnimationFrame;
       globalThis.cancelAnimationFrame = ((id: number) =>
         clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
     }
@@ -262,7 +266,8 @@ describe("#2391 真实 EditorView：⌘A 全选不揭示 frontmatter", () => {
 
 describe("bodyStartAfterBlankLines（#2719 新建光标落点）", () => {
   it("跳过块后连续空行，落正文第一行行首", () => {
-    const text = "---\ncreated: 2026-12-15\nupdated: 2026-12-15\n---\n\n\n# 正文\n";
+    const text =
+      "---\ncreated: 2026-12-15\nupdated: 2026-12-15\n---\n\n\n# 正文\n";
     const block = findFrontmatterBlock(text)!;
     expect(bodyStartAfterBlankLines(text, block.bodyStart)).toBe(
       text.indexOf("# 正文"),
@@ -281,5 +286,33 @@ describe("bodyStartAfterBlankLines（#2719 新建光标落点）", () => {
     const text = "---\ncreated: 2026-12-15\nupdated: 2026-12-15\n---\n\n";
     const block = findFrontmatterBlock(text)!;
     expect(bodyStartAfterBlankLines(text, block.bodyStart)).toBe(text.length);
+  });
+});
+
+describe("空正文新建文档：隐藏块边界光标钳到可编辑首行", () => {
+  const EMPTY = "---\ncreated: 2026-12-20\nupdated: 2026-12-20\n---\n\n";
+  it("selection 落到 bodyStart（widget 块边界）时自动迁到文档末尾可编辑行", () => {
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: EMPTY,
+        extensions: [
+          markdown(),
+          editorDecorations({
+            frontmatterHide: { hide: true, embedPanel: true },
+          }),
+        ],
+      }),
+    });
+    const block = findFrontmatterBlock(EMPTY)!;
+    view.dispatch({ selection: { anchor: block.bodyStart } });
+    expect(view.state.selection.main.anchor).toBe(EMPTY.length);
+    // 再落到块内/起始边界也被钳到可编辑行
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(view.state.selection.main.anchor).toBe(EMPTY.length);
+    view.destroy();
+    parent.remove();
   });
 });

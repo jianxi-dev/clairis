@@ -123,7 +123,7 @@ function baseNameOf(path: string): string {
 }
 
 /**
- * 三态：`card` 只显头部 / `preview` 头部 + 限高内容 / `embed` 全尺寸内容。
+ * 三态：`card`（文本）/ `preview`（卡片）只显头部 / `embed` 全尺寸内容。
  * 取代旧的 `name | content` 两态。
  */
 export type EmbedCardState = "card" | "preview" | "embed";
@@ -288,6 +288,16 @@ function ensureEmbedPanel(): HTMLElement {
   expand.title = "展开全屏";
   expand.setAttribute("aria-label", "展开全屏");
   expand.appendChild(renderIcon("ExpandOutlined"));
+  const noFocus = (event: Event): void => {
+    // 切换按钮不抢焦点、不触发原生拖选：否则 WKWebView 会把点击前文档选区/
+    // 滚动位置带出来（真机表现为切卡片视图跳位、正文被选中）。
+    event.preventDefault();
+  };
+  const bindNoFocus = (btn: HTMLButtonElement): void => {
+    btn.addEventListener("pointerdown", noFocus);
+    btn.addEventListener("mousedown", noFocus);
+  };
+  bindNoFocus(expand);
   expand.addEventListener("click", () => openSelectedEmbedExternally());
   panel.appendChild(expand);
 
@@ -311,6 +321,7 @@ function ensureEmbedPanel(): HTMLElement {
     btn.title = item.label;
     btn.setAttribute("aria-label", item.label);
     btn.appendChild(renderIcon(item.icon));
+    bindNoFocus(btn);
     btn.addEventListener("click", () => alignSelectedEmbed(item.key));
     panel.appendChild(btn);
   }
@@ -324,9 +335,11 @@ function ensureEmbedPanel(): HTMLElement {
     label: string;
     icon: string;
   }> = [
-    { key: "card", label: "文本视图", icon: "ListOutlined" },
-    { key: "preview", label: "卡片视图", icon: "CheckBoxOutlineBlankOutlined" },
-    { key: "embed", label: "预览视图", icon: "ImageOutlined" },
+    // 三视图语义：
+    // 文本视图=行内文件名；卡片视图=文件卡头（不显示正文）；预览视图=全尺寸正文。
+    { key: "card", label: "文本视图", icon: "TextModeOutlined" },
+    { key: "preview", label: "卡片视图", icon: "CardViewOutlined" },
+    { key: "embed", label: "预览视图", icon: "PreviewMediaOutlined" },
   ];
   for (const item of modes) {
     const btn = document.createElement("button");
@@ -335,6 +348,7 @@ function ensureEmbedPanel(): HTMLElement {
     btn.title = item.label;
     btn.setAttribute("aria-label", item.label);
     btn.appendChild(renderIcon(item.icon));
+    bindNoFocus(btn);
     btn.addEventListener("click", () => setEmbedCardState(item.key));
     panel.appendChild(btn);
   }
@@ -390,15 +404,41 @@ function setEmbedCardState(state: EmbedCardState): void {
   const el = selectedEmbedEl();
   if (!el) return;
   const path = el.dataset.embedPath;
+  const scroller = el.closest<HTMLElement>(".cm-scroller");
+  const anchorTop = el.getBoundingClientRect().top;
   if (path) writeEmbedState(el.dataset.embedDocPath || null, path, state);
   el.dataset.embedState = state;
   applyCardStateToDOM(el, state);
   updateEmbedPanelState();
+  if (scroller) {
+    // 三态高度差异大（全尺寸正文 ↔ 仅文件名）：切态后把 widget 在视口内的
+    // 纵向位置拉回原处，避免内容/滚动条随机往上跳；rAF 再校正一次吸收滚动锚定。
+    let frames = 0;
+    const keepAnchor = (): void => {
+      if (!el.isConnected || el.dataset.embedState !== state) return;
+      const delta = el.getBoundingClientRect().top - anchorTop;
+      if (Math.abs(delta) > 0.5) {
+        const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        scroller.scrollTop = Math.min(
+          max,
+          Math.max(0, scroller.scrollTop + delta),
+        );
+      }
+      scheduleEmbedPanelReposition();
+      frames += 1;
+      if (frames < 2 && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(keepAnchor);
+      }
+    };
+    keepAnchor();
+  }
+  scheduleEmbedPanelReposition();
 }
 
 /**
- * 三态到 DOM 的纯映射：card 隐藏 body、preview 限高、embed 全尺寸。
- * 高度只在非 card 态落内联值，避免 card 态残留高度影响头部布局。
+ * 三态到 DOM 的纯映射：card（文本视图）与 preview（卡片视图）都只显头部、
+ * 隐藏正文；embed（预览视图）才显示全尺寸正文。
+ * 高度只在 embed 态落内联值，避免其余态残留高度影响头部布局。
  */
 function applyCardStateToDOM(el: HTMLElement, state: EmbedCardState): void {
   const body = el.querySelector<HTMLElement>(".cm-embed-body");
@@ -406,20 +446,15 @@ function applyCardStateToDOM(el: HTMLElement, state: EmbedCardState): void {
   const name = el.querySelector<HTMLElement>(".cm-embed-name");
   if (name) name.style.display = state === "embed" ? "none" : "";
   if (!body || !frame) return;
-  if (state === "card") {
+  if (state === "card" || state === "preview") {
     body.style.display = "none";
     frame.style.height = "auto";
     return;
   }
   body.style.display = "";
   const height = el.dataset.height;
-  if (height) {
-    frame.style.height = `${height}px`;
-  } else if (state === "preview") {
-    frame.style.height = `${PREVIEW_HEIGHT}px`;
-  } else {
-    frame.style.height = "";
-  }
+  if (height) frame.style.height = `${height}px`;
+  else frame.style.height = "";
 }
 
 function alignSelectedEmbed(align: EmbedAlign): void {
@@ -437,7 +472,13 @@ function alignSelectedEmbed(align: EmbedAlign): void {
   // `?? "left"`），center 必须显式写回：写成 null 会被序列化成空属性块，
   // 装饰重建后 data-align 回落 left，面板「居中」看起来没生效（#1411）。
   attrs.align = align;
-  writeImageAttributes(view, from, attrs);
+  if (!writeImageAttributes(view, from, attrs)) return;
+  // CM6 原地 updateDOM 会同步改 data-align；这里再直接落一次并刷新面板，
+  // 避免 WKWebView 下等待下一帧测量时对齐选中态滞后/看似卡住。
+  const current = selectedEmbedEl();
+  if (current) current.dataset.align = align;
+  updateEmbedPanelAlign();
+  scheduleEmbedPanelReposition();
 }
 
 function positionEmbedPanel(): void {
@@ -708,11 +749,16 @@ function renderMarkdownBody(
       if (!body.isConnected) return;
       const host = document.createElement("div");
       host.className = "cm-embed-md";
-      // 复用阅读排版（reader.css 的 .preview-content 规则）。
+      // 复用阅读排版（reader.css 的 .preview-content 规则）。正文另套一层中性
+      // 容器，避开 `.preview-content > *` / `.preview-prose > *` 的块级段距，
+      // 使行距 / 段距 / 标题与预览态 `.preview-embed-md` 的嵌入文档同源。
       host.classList.add("preview-content");
-      host.innerHTML = renderMarkdown(res.content, {
+      const inner = document.createElement("div");
+      inner.className = "cm-embed-md-inner";
+      inner.innerHTML = renderMarkdown(res.content, {
         resolveMedia: (href) => resolveDocMediaHref(href, filePath),
       });
+      host.appendChild(inner);
       body.replaceChild(host, loading);
       onReady?.();
     })
@@ -788,7 +834,6 @@ export class FileEmbedWidget extends WidgetType {
       other._resolution?.url === this._resolution?.url &&
       other._resolution?.filePath === this._resolution?.filePath &&
       other._resolution?.docPath === this._resolution?.docPath &&
-      other._align === this._align &&
       other._width === this._width &&
       other._height === this._height &&
       other._title === this._title
@@ -807,7 +852,6 @@ export class FileEmbedWidget extends WidgetType {
       from._resolution?.url !== this._resolution?.url ||
       from._resolution?.filePath !== this._resolution?.filePath ||
       from._resolution?.docPath !== this._resolution?.docPath ||
-      from._align !== this._align ||
       from._width !== this._width ||
       from._height !== this._height ||
       from._title !== this._title
@@ -815,6 +859,7 @@ export class FileEmbedWidget extends WidgetType {
       return false;
     }
     dom.dataset.embedFrom = String(this._from);
+    dom.dataset.align = this._align ?? "center";
     dom.dataset.embedPath = this._path;
     if (this._resolution?.docPath) {
       dom.dataset.embedDocPath = this._resolution.docPath;
@@ -846,7 +891,8 @@ export class FileEmbedWidget extends WidgetType {
 
     const frame = document.createElement("div");
     frame.className = "cm-embed-frame";
-    if (this._width !== null) frame.style.width = `${this._width}px`;
+    // 外框宽度跟随容器（容器才受 width 属性 / max-width:100% 约束）。frame
+    // 若也写死 width，窄格里容器被 100% 压窄后 frame 仍按属性宽度撑出页面。
     if (this._height !== null) {
       frame.style.height = `${this._height}px`;
       container.dataset.height = String(this._height);
@@ -885,23 +931,28 @@ export class FileEmbedWidget extends WidgetType {
     const state = readEmbedState(this._resolution?.docPath, this._path);
     this.applyNameState(container, frame, name, state);
 
-    name.addEventListener("pointerenter", () => {
-      if (container.dataset.embedState !== "card") return;
-      this.openNamePreview(name);
+    // 文本视图 / 卡片视图的文件名头可见；悬停文件名区域才出文档缩略图，
+    // 预览视图无文件头，滑入内容区也不触发。
+    nameText.addEventListener("pointerenter", () => {
+      if (container.dataset.embedState === "embed") return;
+      this.openNamePreview(nameText);
     });
-    name.addEventListener("pointerleave", () => {
-      if (container.dataset.embedState !== "card") return;
-      this.scheduleNamePreviewClose(name);
+    nameText.addEventListener("pointerleave", () => {
+      if (container.dataset.embedState === "embed") return;
+      this.scheduleNamePreviewClose(nameText);
+    });
+    // 文件头禁止原生文字选区：单击只选中 widget 出工具条，双击才在新标签页打开。
+    name.addEventListener("mousedown", (event) => {
+      event.preventDefault();
     });
     name.addEventListener("click", (event) => {
       event.stopPropagation();
-      if (container.dataset.embedState !== "card") {
-        // 预览态：第一次点击只选中（出工具条），选中后再点文件名才打开。
-        if (selectedEmbedFrom !== this._from) {
-          selectEmbed(this._from);
-          return;
-        }
-      }
+      selectEmbed(this._from);
+    });
+    name.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      selectEmbed(this._from);
       this.openInNewTab();
     });
 
@@ -916,10 +967,18 @@ export class FileEmbedWidget extends WidgetType {
         target instanceof Element
           ? (target.closest("[data-handle]") as HTMLElement | null)
           : null;
-      if (!handle) return;
-      event.preventDefault();
-      event.stopPropagation();
-      this.beginResize(event, handle, container, frame);
+      if (handle) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.beginResize(event, handle, container, frame);
+        return;
+      }
+      // 文本视图 / 卡片视图点击整个块只用于选中 widget；阻止原生选区与 CM6
+      // 把点击解释成正文选区（真机表现为每次点击随机选中一段/位置乱跳）。
+      if (container.dataset.embedState !== "embed") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     });
 
     scheduleEmbedPanelReposition();

@@ -6,6 +6,13 @@
 
 .dpb-panel {
   position: relative;
+  /* 预览态宿主在 .preview-content 内，会继承阅读正文的排版策略；其中
+     text-wrap: pretty 在 WebKit 会把长字段值提前折行，值右侧凭空多出一截
+     空白（编辑态没有）。属性面板是表单型信息区，统一回普通折行，两态同宽。 */
+  text-wrap: wrap;
+  line-break: auto;
+  hanging-punctuation: none;
+  text-spacing-trim: normal;
   font-size: var(--type-font-size, var(--editor-font-size, 17px));
   /* 卡片宽度 = min(宿主内容宽, 正文测量宽度)：与 .cm-line / .preview-content > *
      的 --type-measure 同源，随窗口收缩；margin-inline 居中对齐正文列（#1040）。 */

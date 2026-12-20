@@ -9,7 +9,7 @@ import path from "node:path";
  * A-3.1 工具条按钮严格 7 个（展开全屏 + 左/中/右 + 卡片/预览/嵌入），无下载、无 +/-
  * A-3.2 工具条「下载」按钮数 0
  * A-3.3 点「卡片」→ body 计算 display === "none"，头部文件名 + 副标题可见
- * A-3.4 点「预览」→ body 可见且高度 ≤ 上限
+ * A-3.4 点「卡片视图」→ body 隐藏，仅文件卡头可见
  * A-3.5 点「嵌入」→ body 全尺寸
  * A-3.6 头部主标题节点数 1
  * A-3.7 有描述时副标题节点数 1；无描述时 0
@@ -95,9 +95,7 @@ async function selectWidget(page: Page): Promise<void> {
   const widget = page.locator('.cm-embed-widget[data-embed-kind="md"]');
   await expect(widget.locator(".cm-embed-md h1")).toHaveText("内嵌标题");
   await widget.click();
-  await expect(
-    page.locator('[data-testid="embed-panel"]'),
-  ).toBeVisible();
+  await expect(page.locator('[data-testid="embed-panel"]')).toBeVisible();
   await expect(widget).toHaveAttribute("data-selected", "true");
 }
 
@@ -128,7 +126,9 @@ test("A-3.1 / A-3.2 工具条严格 7 个按钮，无下载、无 +/-", async ({
     .evaluateAll((nodes) => nodes.map((n) => (n as HTMLElement).innerText));
   expect(labels.join("")).not.toContain("下载");
   expect(panel.locator('[data-testid="embed-panel-width-inc"]')).toHaveCount(0);
-  await expect(panel.locator('[data-testid="embed-panel-width-dec"]')).toHaveCount(0);
+  await expect(
+    panel.locator('[data-testid="embed-panel-width-dec"]'),
+  ).toHaveCount(0);
 
   await shot(page, "04-toolbar-seven", "toolbar-seven");
 });
@@ -156,19 +156,20 @@ test("A-3.3 点「卡片」→ body display none，头部文件名与副标题�
   await shot(page, "01-card", "card-state");
 });
 
-test("A-3.4 点「预览」→ body 可见且高度 ≤ 上限", async ({ page }) => {
+test("A-3.4 点「卡片视图」→ body 隐藏，仅文件卡头可见", async ({ page }) => {
   await openDoc(page, `![note](${MD_PATH})\n`, "state-preview");
   await selectWidget(page);
 
   await page.locator('[data-testid="embed-panel-state-preview"]').click();
   const widget = page.locator('.cm-embed-widget[data-embed-kind="md"]');
   await expect(widget).toHaveAttribute("data-embed-state", "preview");
+  await expect(widget.locator(".cm-embed-name")).toBeVisible();
   const body = widget.locator(".cm-embed-body");
   await expect
     .poll(async () => body.evaluate((el) => getComputedStyle(el).display))
-    .toBe("block");
+    .toBe("none");
   const height = await body.evaluate((el) => el.getBoundingClientRect().height);
-  expect(height).toBeLessThanOrEqual(320 + 1);
+  expect(height).toBe(0);
   await shot(page, "02-preview", "preview-state");
 });
 
@@ -197,7 +198,9 @@ test("A-3.6 / A-3.7 头部主标题 1 个；无描述时副标题回落类型描
   await expect(widget.locator(".cm-embed-name-text")).toHaveCount(1);
   await expect(widget.locator(".cm-embed-name-text")).toHaveText("note.md");
   await expect(widget.locator(".cm-embed-name-desc")).toHaveCount(1);
-  await expect(widget.locator(".cm-embed-name-desc")).toHaveText("Markdown 文档");
+  await expect(widget.locator(".cm-embed-name-desc")).toHaveText(
+    "Markdown 文档",
+  );
 });
 
 test("三态往返可逆且持久化，无残留选中把手", async ({ page }) => {

@@ -108,12 +108,28 @@ fn uuid_like() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AgentError {
-    TurnLimit { turns: usize },
-    Provider { status: u16, body: String },
-    Tool { name: String, message: String },
-    Validation { field: String, message: String },
-    Io { context: String, message: String },
-    Keyring { message: String },
+    TurnLimit {
+        turns: usize,
+    },
+    Provider {
+        status: u16,
+        body: String,
+    },
+    Tool {
+        name: String,
+        message: String,
+    },
+    Validation {
+        field: String,
+        message: String,
+    },
+    Io {
+        context: String,
+        message: String,
+    },
+    Keyring {
+        message: String,
+    },
     Cancelled {
         #[serde(rename = "turnId")]
         turn_id: String,
@@ -539,10 +555,12 @@ fn new_tool_schemas_have_no_path() -> bool {
     ];
     tool_schemas()
         .iter()
-        .filter(|s| {
-            NEW_TOOLS.contains(&s["function"]["name"].as_str().unwrap_or_default())
+        .filter(|s| NEW_TOOLS.contains(&s["function"]["name"].as_str().unwrap_or_default()))
+        .all(|s| {
+            s["function"]["parameters"]["properties"]
+                .get("path")
+                .is_none()
         })
-        .all(|s| s["function"]["parameters"]["properties"].get("path").is_none())
 }
 
 fn tool_ok(value: Value) -> String {
@@ -1087,7 +1105,10 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
                     "handleId 不能为空",
                 )));
             }
-            let limit = args.get("limit").and_then(Value::as_u64).map(|v| v as usize);
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
             let result = if name == "doc_outline" {
                 crate::document_service::outline_via_handle(handle_id, limit)
             } else {
@@ -1319,7 +1340,8 @@ fn drop_sink() -> ProgressSink {
 }
 
 /// 工具执行器：默认 `dispatch_tool`；测试注入慢 / 大结果 / 计数执行器。
-pub type ToolExecutor = Arc<dyn Fn(&Path, &str, &Value) -> Result<String, AgentError> + Send + Sync>;
+pub type ToolExecutor =
+    Arc<dyn Fn(&Path, &str, &Value) -> Result<String, AgentError> + Send + Sync>;
 
 fn default_tool_executor() -> ToolExecutor {
     Arc::new(|base, name, args| dispatch_tool(base, name, args))
@@ -1378,7 +1400,11 @@ pub async fn run_loop_with_options(
         .unwrap_or_else(generate_turn_id);
     let registered = register_turn(&turn_id);
     let started = Instant::now();
-    let emit = |phase: &'static str, tool_name: Option<String>, call_index: Option<usize>, elapsed_ms: Option<u64>, error: Option<String>| {
+    let emit = |phase: &'static str,
+                tool_name: Option<String>,
+                call_index: Option<usize>,
+                elapsed_ms: Option<u64>,
+                error: Option<String>| {
         (options.progress)(ProgressEvent {
             turn_id: turn_id.clone(),
             phase,
@@ -1403,9 +1429,27 @@ pub async fn run_loop_with_options(
 
     unregister_turn(&turn_id);
     match &result {
-        Ok(_) => emit("done", None, None, Some(started.elapsed().as_millis() as u64), None),
-        Err(AgentError::Cancelled { .. }) => emit("cancelled", None, None, Some(started.elapsed().as_millis() as u64), None),
-        Err(e) => emit("error", None, None, Some(started.elapsed().as_millis() as u64), Some(e.to_string())),
+        Ok(_) => emit(
+            "done",
+            None,
+            None,
+            Some(started.elapsed().as_millis() as u64),
+            None,
+        ),
+        Err(AgentError::Cancelled { .. }) => emit(
+            "cancelled",
+            None,
+            None,
+            Some(started.elapsed().as_millis() as u64),
+            None,
+        ),
+        Err(e) => emit(
+            "error",
+            None,
+            None,
+            Some(started.elapsed().as_millis() as u64),
+            Some(e.to_string()),
+        ),
     }
     let _ = registered;
     result
@@ -1419,7 +1463,9 @@ async fn run_loop_inner(
     max_turns: usize,
     turn_id: &str,
     options: &LoopOptions,
-    emit: &(dyn Fn(&'static str, Option<String>, Option<usize>, Option<u64>, Option<String>) + Send + Sync),
+    emit: &(dyn Fn(&'static str, Option<String>, Option<usize>, Option<u64>, Option<String>)
+          + Send
+          + Sync),
     started: Instant,
 ) -> Result<AgentReply, AgentError> {
     let tools = tool_schemas();
@@ -1440,7 +1486,13 @@ async fn run_loop_inner(
                 turn_id: turn_id.to_string(),
             });
         }
-        emit("model", None, None, Some(started.elapsed().as_millis() as u64), None);
+        emit(
+            "model",
+            None,
+            None,
+            Some(started.elapsed().as_millis() as u64),
+            None,
+        );
 
         let response = completer
             .complete(CompletionRequest {
@@ -2020,14 +2072,27 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(
             keys,
-            vec!["citations", "text", "toolCalls", "turnId", "turns", "warnings"]
+            vec![
+                "citations",
+                "text",
+                "toolCalls",
+                "turnId",
+                "turns",
+                "warnings"
+            ]
         );
         let tc = v["toolCalls"][0].as_object().unwrap();
         let mut tc_keys: Vec<&str> = tc.keys().map(String::as_str).collect();
         tc_keys.sort_unstable();
         assert_eq!(
             tc_keys,
-            vec!["argsSummary", "durationMs", "name", "resultBytes", "truncated"]
+            vec![
+                "argsSummary",
+                "durationMs",
+                "name",
+                "resultBytes",
+                "truncated"
+            ]
         );
         assert_eq!(v["citations"][0]["evidenceId"], json!("ev-1"));
         assert!(v["citations"][0]["sourceRef"].is_object());
@@ -2077,7 +2142,11 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(reply.citations.len(), 0);
-        assert!(!reply.text.contains("[[ev:"), "残留非法引用: {}", reply.text);
+        assert!(
+            !reply.text.contains("[[ev:"),
+            "残留非法引用: {}",
+            reply.text
+        );
         assert!(!reply.text.contains("ev-9"));
         assert!(reply.warnings.iter().any(|w| w.contains("ev-9")));
         assert!(reply.text.contains("结论"));
@@ -2347,7 +2416,10 @@ mod tests {
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
         assert_eq!(parsed["result"]["status"], json!("pending"));
-        assert!(dir.path().join("user-state/suggestions/turn-md.json").exists());
+        assert!(dir
+            .path()
+            .join("user-state/suggestions/turn-md.json")
+            .exists());
         assert!(!dir.path().join("index").exists());
         let raw = dispatch_tool(dir.path(), "suggestion_list", &json!({})).unwrap();
         let listed: Value = serde_json::from_str(&raw).unwrap();
@@ -2374,7 +2446,10 @@ mod tests {
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(false), "got {raw}");
         assert_eq!(parsed["error"]["kind"], json!("suggestion_markdown_only"));
-        assert!(!dir.path().join("user-state/suggestions/turn-docx.json").exists());
+        assert!(!dir
+            .path()
+            .join("user-state/suggestions/turn-docx.json")
+            .exists());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), before);
         let _ = std::fs::remove_dir_all(dir.path());
     }
@@ -3588,7 +3663,7 @@ mod tests {
     fn read_data_surface_returns_three_sections_for_all_four() {
         for (id, len) in [
             ("html-toolbar", 12),
-            ("menus", 41),
+            ("menus", 39),
             ("icons", 163),
             ("capsules", 14),
         ] {
@@ -3868,8 +3943,8 @@ mod tests {
         );
         assert_eq!(
             parsed["result"]["effective"].as_array().unwrap().len(),
-            41,
-            "有效集合应回落默认 41 项"
+            39,
+            "有效集合应回落默认 39 项"
         );
     }
 
@@ -3974,7 +4049,7 @@ mod tests {
         let raw = dispatch_tool(
             base,
             "patch_data_surface",
-            &json!({ "id": "menus", "patch": { "items": [ {"id":"pane-locate"},{"id":"pane-share"},{"id":"pane-split-right"},{"id":"pane-split-down"} ] } }),
+            &json!({ "id": "menus", "patch": { "items": [ {"id":"pane-source"},{"id":"pane-new-file"},{"id":"pane-split-right"},{"id":"pane-split-down"} ] } }),
         )
         .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
@@ -4416,7 +4491,11 @@ mod tests {
         );
         let kept = parsed["keptBytes"].as_u64().unwrap() as usize;
         assert!(kept <= MAX_TOOL_RESULT_BYTES, "kept {kept}");
-        assert!(raw.len() <= MAX_TOOL_RESULT_BYTES + 512, "回灌体积受控: {}", raw.len());
+        assert!(
+            raw.len() <= MAX_TOOL_RESULT_BYTES + 512,
+            "回灌体积受控: {}",
+            raw.len()
+        );
     }
 
     #[tokio::test]

@@ -25,6 +25,10 @@ export default function PaneDivider({
 }: PaneDividerProps) {
   const [dragging, setDragging] = useState(false);
   const isRow = branch.dir === "row";
+  // 一侧被拖到 0 宽时，分隔条贴到窗口/格边缘：若仍保留 16px 放大的命中区，
+  // 会盖住可见格最右缘的垂直滚动条，拖滚动条会被识别成分隔条拖拽并把视口
+  // / 格宽弹回。收起态只用 4px 视觉条自身，不再外扩命中区/登记豁免矩形。
+  const collapsed = branch.ratio >= 1 || branch.ratio <= 0;
   const dividerRef = useRef<HTMLDivElement | null>(null);
   const popupExemptRef = useRef(false);
   const pushExemptRef = useRef<() => void>(() => {});
@@ -44,6 +48,10 @@ export default function PaneDivider({
   useEffect(() => {
     const el = dividerRef.current;
     if (!el) return;
+    if (collapsed) {
+      setSinkExemptRect(exemptSource, false);
+      return () => setSinkExemptRect(exemptSource, false);
+    }
     const push = () => {
       const r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) return;
@@ -70,12 +78,12 @@ export default function PaneDivider({
       window.removeEventListener("resize", push);
       setSinkExemptRect(exemptSource, false);
     };
-  }, [exemptSource, containerRef]);
+  }, [exemptSource, containerRef, collapsed]);
 
   // 拖动中不更新（popup 豁免已覆盖整窗）；松手/键盘调宽后补测最终 rect。
   useEffect(() => {
-    if (!dragging) pushExemptRef.current();
-  }, [branch.ratio, dragging]);
+    if (!dragging && !collapsed) pushExemptRef.current();
+  }, [branch.ratio, dragging, collapsed]);
 
   const beginPopupExempt = () => {
     if (popupExemptRef.current) return;
@@ -192,6 +200,7 @@ export default function PaneDivider({
           useStore.getState().setPaneRatio(branch.id, 0.5);
         }
       }}
+      data-collapsed={collapsed ? "true" : undefined}
       className={`pane-divider shrink-0 ${isRow ? "pane-divider-h" : "pane-divider-v"} ${
         dragging ? "dragging" : ""
       }`}

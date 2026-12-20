@@ -55,11 +55,33 @@ test("格头不再单列模式与关闭按钮；更多菜单含切换与关闭�
   await expect(menu).toBeVisible();
   const toggle = menu.locator('[data-menu-item="toggleMode"]');
   await expect(toggle).toHaveCount(1);
-  await expect(toggle).toContainText(/预览.*编辑|编辑.*预览/);
+  await expect(toggle).toHaveText("预览/编辑");
+  await expect(menu.locator('[data-menu-item="share"]')).toHaveCount(0);
+  await expect(menu.locator('[data-menu-item="locate"]')).toHaveCount(0);
+  // 模式切换移到源码模式之前；图标按当前态显示（预览=眼睛、编辑=铅笔）。
+  const order = await menu
+    .locator("[data-menu-item]")
+    .evaluateAll((els) => els.map((el) => el.getAttribute("data-menu-item")));
+  expect(order.indexOf("toggleMode")).toBeGreaterThanOrEqual(0);
+  expect(order.indexOf("toggleMode")).toBeLessThan(order.indexOf("source"));
+  await expect(toggle.locator("[data-icon]")).toHaveAttribute(
+    "data-icon",
+    "eye",
+  );
   await expect(menu.locator('[data-menu-item="closePane"]')).toHaveCount(0);
   await toggle.click();
+  // 点完立刻把指针移出格头，避免 hover dwell 又把菜单打开。
+  await page.mouse.move(4, 4);
   await expect(menu).toHaveCount(0);
   await expect(menuBtn).toHaveAttribute("data-mode", "edit");
+
+  // 再次打开：当前为编辑态，图标切换为铅笔。
+  await menuBtn.click();
+  await expect(menu).toBeVisible();
+  await expect(
+    menu.locator('[data-menu-item="toggleMode"] [data-icon]'),
+  ).toHaveAttribute("data-icon", "pencil");
+  await page.keyboard.press("Escape");
 
   // 分裂出第二格：聚焦格的菜单含 closePane；点击后该格关闭回单格。
   await page.keyboard.press("Control+Alt+ArrowRight");
