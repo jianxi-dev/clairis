@@ -2434,6 +2434,14 @@ function mockInvoke(cmd, args) {
         new Error("句柄只对 " + rec.canonicalPath + " 生效，拒绝读取 " + args.path),
       );
     }
+    // 资料树夹具（4.2）：window.__biaoyue_source_contents__[relPath] 优先。
+    var srcContents = window.__biaoyue_source_contents__;
+    if (
+      srcContents &&
+      Object.prototype.hasOwnProperty.call(srcContents, args.path)
+    ) {
+      return srcContents[args.path];
+    }
     return "# " + args.path.split("/").pop() + "\n\n经句柄读取。";
   }
   if (cmd === "open_file_direct" && args && args.path) {
@@ -3323,6 +3331,76 @@ function mockInvoke(cmd, args) {
       ? entries.filter(function (s) { return s.sourceId === wantId; })
       : entries;
     return { sources: filtered };
+  }
+  // ── 资料树 source_list_dir / document_open_view（data-sources-local-index 4.2）──
+  // 树形夹具：window.__biaoyue_source_tree__ = { sourceId: { relPath: [entries] } }；
+  // relPath 省略或空串 = owning root。未播种时根返回空列表（空态可见）。
+  if (cmd === "source_list_dir" && args && args.sourceId) {
+    var tree = window.__biaoyue_source_tree__ || {};
+    var listCalls = (window.__biaoyue_source_list_dir_calls__ =
+      window.__biaoyue_source_list_dir_calls__ || []);
+    listCalls.push({
+      sourceId: args.sourceId,
+      relPath: args.relPath || "",
+    });
+    var treeError = window.__biaoyue_source_tree_error__;
+    if (treeError && treeError.sourceId === args.sourceId) {
+      return Promise.reject(
+        typeof treeError.message === "string"
+          ? new Error(treeError.message)
+          : treeError
+      );
+    }
+    var perSource = tree[args.sourceId] || {};
+    var rel = args.relPath || "";
+    var entries = perSource[rel];
+    if (!Array.isArray(entries)) entries = [];
+    return {
+      sourceId: args.sourceId,
+      relPath: rel,
+      entries: entries.map(function (e) {
+        return {
+          name: e.name,
+          relPath: e.relPath,
+          isDir: !!e.isDir,
+          size: typeof e.size === "number" ? e.size : 0,
+        };
+      }),
+    };
+  }
+  if (cmd === "document_open_view" && args && args.sourceId && args.relPath) {
+    var openCalls = (window.__biaoyue_open_view_calls__ =
+      window.__biaoyue_open_view_calls__ || []);
+    openCalls.push({
+      sourceId: args.sourceId,
+      relPath: args.relPath,
+    });
+    var seq = (window.__biaoyue_handle_seq__ =
+      (window.__biaoyue_handle_seq__ || 0) + 1);
+    var canonical = "/Users/test/" + args.sourceId + "/" + args.relPath;
+    var handle = {
+      id: "doc-" + seq,
+      canonicalPath: canonical,
+      identity: "mock:" + args.sourceId + ":" + args.relPath,
+      revision: "a".repeat(64),
+      readonly: true,
+    };
+    window.__biaoyue_issued_handles__ =
+      window.__biaoyue_issued_handles__ || {};
+    window.__biaoyue_issued_handles__[handle.id] = handle;
+    var ext = canonical.split(".").pop().toLowerCase();
+    var format =
+      ext === "docx" || ext === "xlsx" || ext === "pptx" || ext === "xmind" ||
+      ext === "excalidraw" || ext === "drawio"
+        ? ext
+        : "markdown";
+    return {
+      handle: handle,
+      sourceId: args.sourceId,
+      relPath: args.relPath,
+      canonicalPath: canonical,
+      format: format,
+    };
   }
   if (responses[cmd]) return responses[cmd];
   console.warn("[TauriMock] unknown command:", cmd);

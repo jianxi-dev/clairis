@@ -70,18 +70,80 @@ export function planRailDragRelease(
   return width < min ? "collapse" : "persist";
 }
 
-export type RailSection = "now" | "pinned" | "recent" | "category";
+/**
+ * 段键。`data`（资料）仅在有当前数据源时出现；其余四段恒在。
+ * 旧 AI 视图规格里的 `pinnedAndRecentOnly` 过滤对 `data` 无效——资料与最近
+ * 同级保留（design D5）。
+ */
+export type RailSection = "data" | "now" | "pinned" | "recent" | "category";
 
-/** 段的固定顺序与中文名；竖排栏按此顺序渲染，标签页也按此顺序出签。 */
-export const RAIL_SECTIONS: ReadonlyArray<{
+export interface RailSectionDef {
   key: RailSection;
   label: string;
-}> = [
+}
+
+/** 无数据源时的回退段（现有四段，默认最近）。 */
+export const NO_SOURCE_SECTIONS: ReadonlyArray<RailSectionDef> = [
   { key: "now", label: "现在" },
   { key: "pinned", label: "收藏" },
   { key: "recent", label: "最近" },
   { key: "category", label: "分类" },
 ];
+
+/** 有当前数据源时的段（资料打头，无「现在」，默认资料）。 */
+export const SOURCE_SECTIONS: ReadonlyArray<RailSectionDef> = [
+  { key: "data", label: "资料" },
+  { key: "recent", label: "最近" },
+  { key: "pinned", label: "收藏" },
+  { key: "category", label: "分类" },
+];
+
+/**
+ * 段的固定顺序与中文名；竖排栏按此顺序渲染，标签页也按此顺序出签。
+ * 保留为全量四段（无源态），有源态由 `resolveRailSections` 派生。
+ */
+export const RAIL_SECTIONS: ReadonlyArray<RailSectionDef> = NO_SOURCE_SECTIONS;
+
+/** 有源时的默认段；无源时默认最近。 */
+export const DEFAULT_SOURCE_SECTION: RailSection = "data";
+export const DEFAULT_NO_SOURCE_SECTION: RailSection = "recent";
+
+/**
+ * 按「是否有当前数据源」选段集合（纯函数，可单测）。
+ *
+ * `hasSource` = 存在 ≥1 个 active 源（currentSourceId 为 `"all"` 也算有源：
+ * 切换条与资料树按逐源分组呈现，见 ReadingRail）。
+ */
+export function resolveRailSections(hasSource: boolean): ReadonlyArray<RailSectionDef> {
+  return hasSource ? SOURCE_SECTIONS : NO_SOURCE_SECTIONS;
+}
+
+/**
+ * 在给定段集合里挑出当前应激活的段（纯函数，可单测）。
+ *
+ * `railSection` 不在集合里（例如切源后从 `data` 回退、或旧持久值）→ 回落该
+ * 集合的首段。`pinnedAndRecentOnly` 只裁剪集合，不改变回落优先级。
+ */
+export function resolveActiveSection(
+  sections: ReadonlyArray<RailSectionDef>,
+  railSection: RailSection,
+): RailSection {
+  return sections.some((s) => s.key === railSection)
+    ? railSection
+    : (sections[0]?.key ?? DEFAULT_NO_SOURCE_SECTION);
+}
+
+/**
+ * `pinnedAndRecentOnly`（旧 AI 视图规格）裁剪：只保留资料 / 收藏 / 最近。
+ * 资料与最近同级——有源时不得把资料一起裁掉（design D5）。
+ */
+export function applyPinnedAndRecentOnly(
+  sections: ReadonlyArray<RailSectionDef>,
+): ReadonlyArray<RailSectionDef> {
+  return sections.filter(
+    (s) => s.key === "data" || s.key === "pinned" || s.key === "recent",
+  );
+}
 
 export type RailLayout = "stacked" | "tabs";
 export type RailDensity = "compact" | "comfortable" | "card";

@@ -27,16 +27,19 @@ import {
   type FileTypeKind,
 } from "../../lib/fileType";
 import {
+  NO_SOURCE_SECTIONS,
   RAIL_DRAG_PREVIEW_MIN,
   RAIL_MENU_MAX_HEIGHT,
   RAIL_RESIZE_HANDLE_PX,
   RAIL_SEARCH_TIMES,
-  RAIL_SECTIONS,
+  SOURCE_SECTIONS,
+  applyPinnedAndRecentOnly,
   filterRailItems,
   filterSearchHits,
   fileTypeChips,
   nextRailState,
   planRailDragRelease,
+  resolveActiveSection,
   splitByRanges,
   type MatchRange,
   type RailChip,
@@ -89,10 +92,21 @@ import {
   aggregateIndexStatus,
   getIndexStatus,
   INDEX_STATUS_LABELS,
+  listSourceDir,
   rebuildIndex,
   rescanIndex,
   type IndexSourceStatus,
+  type SourceDirEntry,
+  type SourceDirResult,
 } from "../../lib/dataSources";
+import {
+  readExpandedRelPaths,
+  writeExpandedRelPaths,
+} from "../../lib/railTree";
+import {
+  openSourceDocument,
+  openSourceDocumentInSplit,
+} from "../../lib/openSourceDocument";
 import {
   notifySourcesChanged,
   refreshSourceScope,
@@ -126,12 +140,315 @@ const DENSITY_LABELS: Record<RailDensity, string> = {
 };
 
 const EMPTY_TEXT: Record<RailSection, string> = {
+  data: "该数据源暂无文件",
   now: "暂无正在阅读",
   pinned: "还没有收藏条目",
   recent: "暂无最近文件",
   category: "该类型下暂无条目",
 };
 
+const TREE_ROOT = "";
+
+interface RailSourceTreeProps {
+  sourceId: string;
+  sourceName: string;
+  expanded: ReadonlySet<string>;
+  entriesByPath: Map<string, SourceDirEntry[]>;
+  loadingPaths: ReadonlySet<string>;
+  errorByPath: Map<string, string>;
+  pinnedPaths: string[];
+  readPercentFor: (key: string) => number | undefined;
+  blockColors: boolean;
+  onToggle: (relPath: string) => void;
+  onOpenFile: (relPath: string) => void;
+  onSplitFile: (relPath: string, dir: "row" | "col") => void;
+  onRevealFile: (relPath: string) => void;
+  onTogglePinFile: (relPath: string) => void;
+  onRowMove: (
+    item: RecentFile,
+    el: HTMLElement,
+    e: ReactMouseEvent<HTMLElement>,
+  ) => void;
+  onRowLeave: () => void;
+}
+
+function TreeFileRow({
+  sourceId,
+  entry,
+  depth,
+  pinned,
+  blockColors,
+  onOpenFile,
+  onSplitFile,
+  onRevealFile,
+  onTogglePinFile,
+  onRowMove,
+  onRowLeave,
+}: {
+  sourceId: string;
+  entry: SourceDirEntry;
+  depth: number;
+  pinned: boolean;
+  blockColors: boolean;
+  onOpenFile: (relPath: string) => void;
+  onSplitFile: (relPath: string, dir: "row" | "col") => void;
+  onRevealFile: (relPath: string) => void;
+  onTogglePinFile: (relPath: string) => void;
+  onRowMove: (
+    item: RecentFile,
+    el: HTMLElement,
+    e: ReactMouseEvent<HTMLElement>,
+  ) => void;
+  onRowLeave: () => void;
+}) {
+  const kind = fileTypeOf(entry.name);
+  const iconColor = blockColors ? colorOfType(kind) : undefined;
+  const key = `${sourceId}::${entry.relPath}`;
+  const item: RecentFile = {
+    path: key,
+    title: entry.name,
+    openedAt: new Date(0).toISOString(),
+    excerpt: entry.relPath,
+  };
+  return (
+    <div
+      data-testid={`rail-tree-file-${entry.relPath}`}
+      data-rail-tree-depth={depth}
+      data-kind={kind}
+      onMouseMove={(e) => onRowMove(item, e.currentTarget, e)}
+      onMouseEnter={(e) => onRowMove(item, e.currentTarget, e)}
+      onMouseLeave={onRowLeave}
+      className="group relative flex items-center gap-1 rounded px-2 py-1 text-[11px] hover:bg-gray-100 dark:hover:bg-gray-800"
+      style={{ paddingLeft: `calc(var(--rail-tree-indent) * ${depth})` }}
+    >
+      <button
+        type="button"
+        onClick={() => onOpenFile(entry.relPath)}
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+      >
+        <Icon name={iconOfType(kind)} size={14} color={iconColor} />
+        <span className="truncate text-gray-700 dark:text-gray-200">
+          {entry.name}
+        </span>
+      </button>
+      {pinned && (
+        <span className="shrink-0 rounded-full bg-[var(--app-accent-soft)] px-1 text-[9px] leading-tight text-[var(--app-accent)]">
+          收藏
+        </span>
+      )}
+      <button
+        type="button"
+        data-testid="rail-item-pin"
+        data-pinned={pinned ? "true" : "false"}
+        aria-label={pinned ? "取消收藏" : "收藏"}
+        title={pinned ? "取消收藏" : "收藏"}
+        onClick={() => onTogglePinFile(entry.relPath)}
+        className="shrink-0 rounded p-0.5 text-gray-300 hover:text-gray-600 dark:text-gray-600 dark:hover:text-gray-300"
+      >
+        <Icon
+          name={pinned ? "pinOff" : "pin"}
+          size={14}
+          color={pinned ? "var(--app-accent)" : undefined}
+        />
+      </button>
+      <button
+        type="button"
+        data-testid="rail-tree-split"
+        aria-label="向右分屏"
+        title="向右分屏"
+        onClick={() => onSplitFile(entry.relPath, "row")}
+        className="shrink-0 rounded p-0.5 text-gray-300 hover:text-gray-600 dark:text-gray-600 dark:hover:text-gray-300"
+      >
+        <Icon name="splitRight" size={14} />
+      </button>
+      <button
+        type="button"
+        data-testid="rail-tree-reveal"
+        aria-label="打开文件位置"
+        title="打开文件位置"
+        onClick={() => onRevealFile(entry.relPath)}
+        className="shrink-0 rounded p-0.5 text-gray-300 hover:text-gray-600 dark:text-gray-600 dark:hover:text-gray-300"
+      >
+        <Icon name="folder" size={14} />
+      </button>
+    </div>
+  );
+}
+
+function TreeLevel({
+  sourceId,
+  relPath,
+  depth,
+  expanded,
+  entriesByPath,
+  loadingPaths,
+  errorByPath,
+  pinnedPaths,
+  readPercentFor,
+  blockColors,
+  onToggle,
+  onOpenFile,
+  onSplitFile,
+  onRevealFile,
+  onTogglePinFile,
+  onRowMove,
+  onRowLeave,
+}: {
+  sourceId: string;
+  relPath: string;
+  depth: number;
+  expanded: ReadonlySet<string>;
+  entriesByPath: Map<string, SourceDirEntry[]>;
+  loadingPaths: ReadonlySet<string>;
+  errorByPath: Map<string, string>;
+  pinnedPaths: string[];
+  readPercentFor: (key: string) => number | undefined;
+  blockColors: boolean;
+  onToggle: (relPath: string) => void;
+  onOpenFile: (relPath: string) => void;
+  onSplitFile: (relPath: string, dir: "row" | "col") => void;
+  onRevealFile: (relPath: string) => void;
+  onTogglePinFile: (relPath: string) => void;
+  onRowMove: (
+    item: RecentFile,
+    el: HTMLElement,
+    e: ReactMouseEvent<HTMLElement>,
+  ) => void;
+  onRowLeave: () => void;
+}) {
+  const entries = entriesByPath.get(relPath) ?? null;
+  const error = errorByPath.get(relPath) ?? null;
+  const loading = loadingPaths.has(relPath);
+  const isOpen = expanded.has(relPath);
+  return (
+    <>
+      {relPath !== TREE_ROOT && (
+        <div
+          data-testid={`rail-tree-dir-${relPath}`}
+          data-rail-tree-depth={depth}
+          className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+          style={{ paddingLeft: `calc(var(--rail-tree-indent) * ${depth})` }}
+        >
+          <button
+            type="button"
+            aria-label={isOpen ? "折叠" : "展开"}
+            aria-expanded={isOpen}
+            onClick={() => onToggle(relPath)}
+            className="shrink-0 rounded p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+          >
+            <Icon name={isOpen ? "chevronDown" : "chevronRight"} size={14} />
+          </button>
+          <Icon name="folder" size={14} color="var(--app-text-3)" />
+          <span className="min-w-0 flex-1 truncate">
+            {relPath.split("/").filter(Boolean).pop() ?? relPath}
+          </span>
+          {loading && (
+            <span
+              data-testid="rail-tree-loading"
+              className="shrink-0 text-[10px] text-gray-400 dark:text-gray-500"
+            >
+              加载中…
+            </span>
+          )}
+        </div>
+      )}
+      {isOpen && (
+        <div data-testid={`rail-tree-children-${relPath}`}>
+          {error ? (
+            <div
+              data-testid="rail-tree-error"
+              className="px-3 py-2 text-[11px] text-[var(--app-danger)]"
+              style={{
+                paddingLeft: `calc(var(--rail-tree-indent) * ${depth + 1})`,
+              }}
+            >
+              {error}
+            </div>
+          ) : entries && entries.length === 0 ? (
+            <div
+              data-testid="rail-tree-empty"
+              className="px-3 py-2 text-[11px] text-gray-400 dark:text-gray-500"
+              style={{
+                paddingLeft: `calc(var(--rail-tree-indent) * ${depth + 1})`,
+              }}
+            >
+              空文件夹
+            </div>
+          ) : (
+            (entries ?? []).map((entry) =>
+              entry.isDir ? (
+                <TreeLevel
+                  key={entry.relPath}
+                  sourceId={sourceId}
+                  relPath={entry.relPath}
+                  depth={depth + 1}
+                  expanded={expanded}
+                  entriesByPath={entriesByPath}
+                  loadingPaths={loadingPaths}
+                  errorByPath={errorByPath}
+                  pinnedPaths={pinnedPaths}
+                  readPercentFor={readPercentFor}
+                  blockColors={blockColors}
+                  onToggle={onToggle}
+                  onOpenFile={onOpenFile}
+                  onSplitFile={onSplitFile}
+                  onRevealFile={onRevealFile}
+                  onTogglePinFile={onTogglePinFile}
+                  onRowMove={onRowMove}
+                  onRowLeave={onRowLeave}
+                />
+              ) : (
+                <TreeFileRow
+                  key={entry.relPath}
+                  sourceId={sourceId}
+                  entry={entry}
+                  depth={depth + 1}
+                  pinned={pinnedPaths.includes(`${sourceId}::${entry.relPath}`)}
+                  blockColors={blockColors}
+                  onOpenFile={onOpenFile}
+                  onSplitFile={onSplitFile}
+                  onRevealFile={onRevealFile}
+                  onTogglePinFile={onTogglePinFile}
+                  onRowMove={onRowMove}
+                  onRowLeave={onRowLeave}
+                />
+              ),
+            )
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function RailSourceTree(props: RailSourceTreeProps) {
+  return (
+    <div data-testid="rail-source-tree" className="flex flex-col">
+      <div className="px-3 py-1 text-[10px] uppercase text-[var(--app-text-3)]">
+        {props.sourceName}
+      </div>
+      <TreeLevel
+        sourceId={props.sourceId}
+        relPath={TREE_ROOT}
+        depth={0}
+        expanded={props.expanded}
+        entriesByPath={props.entriesByPath}
+        loadingPaths={props.loadingPaths}
+        errorByPath={props.errorByPath}
+        pinnedPaths={props.pinnedPaths}
+        readPercentFor={props.readPercentFor}
+        blockColors={props.blockColors}
+        onToggle={props.onToggle}
+        onOpenFile={props.onOpenFile}
+        onSplitFile={props.onSplitFile}
+        onRevealFile={props.onRevealFile}
+        onTogglePinFile={props.onTogglePinFile}
+        onRowMove={props.onRowMove}
+        onRowLeave={props.onRowLeave}
+      />
+    </div>
+  );
+}
 /** 本机最近文件只扫描一次（React StrictMode 下 effect 会双跑）。 */
 let recentScanStarted = false;
 
@@ -1291,6 +1608,176 @@ export default function ReadingRail({
       : (currentSource?.name ?? "全部数据源");
   const switcherRoot = currentSource?.roots[0] ?? null;
 
+  const hasSource = activeSources.length > 0;
+  const treeSourceIds = useMemo(
+    () =>
+      currentSourceId === "all"
+        ? activeSources.map((s) => s.id)
+        : (currentSource ? [currentSource.id] : []),
+    [activeSources, currentSourceId, currentSource],
+  );
+
+  const [treeEntries, setTreeEntries] = useState<
+    Record<string, SourceDirEntry[]>
+  >({});
+  const [treeExpanded, setTreeExpanded] = useState<Record<string, string[]>>(
+    {},
+  );
+  const [treeLoading, setTreeLoading] = useState<Record<string, string[]>>({});
+  const [treeErrors, setTreeErrors] = useState<Record<string, string>>({});
+  const treeLoadedFor = useRef<Set<string>>(new Set());
+
+  const loadTreeDir = useCallback(
+    async (sourceId: string, relPath: string) => {
+      setTreeLoading((prev) => ({
+        ...prev,
+        [sourceId]: [...(prev[sourceId] ?? []), relPath],
+      }));
+      try {
+        const result: SourceDirResult = await listSourceDir(
+          sourceId,
+          relPath || undefined,
+        );
+        const normalized = result.relPath || TREE_ROOT;
+        setTreeEntries((prev) => ({
+          ...prev,
+          [`${sourceId} ${normalized}`]: result.entries,
+        }));
+        setTreeErrors((prev) => {
+          if (!(sourceId in prev)) return prev;
+          const next = { ...prev };
+          delete next[sourceId];
+          return next;
+        });
+      } catch (e) {
+        setTreeErrors((prev) => ({
+          ...prev,
+          [sourceId]: `读取目录失败：${
+            e instanceof Error ? e.message : String(e)
+          }`,
+        }));
+      } finally {
+        setTreeLoading((prev) => ({
+          ...prev,
+          [sourceId]: (prev[sourceId] ?? []).filter((p) => p !== relPath),
+        }));
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!hasSource) {
+      treeLoadedFor.current = new Set();
+      setTreeEntries({});
+      setTreeExpanded({});
+      setTreeLoading({});
+      setTreeErrors({});
+      return;
+    }
+    for (const sourceId of treeSourceIds) {
+      if (treeLoadedFor.current.has(sourceId)) continue;
+      treeLoadedFor.current.add(sourceId);
+      const restored = readExpandedRelPaths(sourceId).filter(
+        (p) => p !== TREE_ROOT,
+      );
+      setTreeExpanded((prev) => ({
+        ...prev,
+        [sourceId]: restored.length > 0 ? [...restored, TREE_ROOT] : [TREE_ROOT],
+      }));
+      void loadTreeDir(sourceId, TREE_ROOT);
+      for (const relPath of restored) {
+        if (treeLoadedFor.current.has(`${sourceId} ${relPath}`)) continue;
+        treeLoadedFor.current.add(`${sourceId} ${relPath}`);
+        void loadTreeDir(sourceId, relPath);
+      }
+    }
+  }, [hasSource, treeSourceIds, loadTreeDir]);
+
+  const onToggleTreeDir = useCallback(
+    (sourceId: string, relPath: string) => {
+      setTreeExpanded((prev) => {
+        const current = prev[sourceId] ?? [];
+        const expanding = !current.includes(relPath);
+        const next = expanding
+          ? [...current, relPath]
+          : current.filter((p) => p !== relPath);
+        writeExpandedRelPaths(
+          sourceId,
+          next.filter((p) => p !== TREE_ROOT),
+        );
+        return { ...prev, [sourceId]: next };
+      });
+      if (
+        treeLoadedFor.current.has(`${sourceId} ${relPath}`) ||
+        relPath === TREE_ROOT
+      ) {
+        return;
+      }
+      treeLoadedFor.current.add(`${sourceId} ${relPath}`);
+      void loadTreeDir(sourceId, relPath);
+    },
+    [loadTreeDir],
+  );
+
+  const openTreeFile = useCallback(
+    (sourceId: string, relPath: string) => {
+      void openSourceDocument(sourceId, relPath);
+    },
+    [],
+  );
+
+  const splitTreeFile = useCallback(
+    (sourceId: string, relPath: string, dir: "row" | "col") => {
+      void openSourceDocumentInSplit(sourceId, relPath, dir);
+    },
+    [],
+  );
+
+  const revealTreeFile = useCallback(
+    (sourceId: string, relPath: string) => {
+      const source = sources.find((s) => s.id === sourceId);
+      const root = source?.roots[0];
+      if (!root) return;
+      revealInFinder(`${root}/${relPath}`);
+    },
+    [sources],
+  );
+
+  const toggleTreePin = useCallback(
+    (sourceId: string, relPath: string) => {
+      const source = sources.find((s) => s.id === sourceId);
+      const root = source?.roots[0];
+      if (!root) return;
+      togglePinnedPath(`${root}/${relPath}`);
+    },
+    [sources, togglePinnedPath],
+  );
+
+  const treePinnedPaths = useMemo(
+    () =>
+      pinnedPaths.filter((p) =>
+        treeSourceIds.some((id) => {
+          const source = sources.find((s) => s.id === id);
+          const root = source?.roots[0];
+          return root ? p.startsWith(`${root}/`) : false;
+        }),
+      ),
+    [pinnedPaths, treeSourceIds, sources],
+  );
+
+  const treeReadPercentFor = useCallback(
+    (key: string): number | undefined => {
+      const sourceId = treeSourceIds[0];
+      const source = sources.find((s) => s.id === sourceId);
+      const root = source?.roots[0];
+      if (!root) return undefined;
+      const relPath = key.startsWith(`${sourceId}::`) ? key.slice(sourceId.length + 2) : key;
+      return readPercentOf(scrollPositions[`${root}/${relPath}`]);
+    },
+    [treeSourceIds, sources, scrollPositions],
+  );
+
   const closeSwitcher = useCallback(() => {
     if (switcherHoverTimer.current) {
       clearTimeout(switcherHoverTimer.current);
@@ -1437,12 +1924,16 @@ export default function ReadingRail({
   );
 
   const panelWidth = railWidth;
-  const railSections = viewSpec.pinnedAndRecentOnly
-    ? RAIL_SECTIONS.filter((s) => s.key === "pinned" || s.key === "recent")
-    : RAIL_SECTIONS;
-  const activeSection = railSections.some((s) => s.key === railSection)
-    ? railSection
-    : (railSections[0]?.key ?? "recent");
+  const railSections = hasSource
+    ? viewSpec.pinnedAndRecentOnly
+      ? applyPinnedAndRecentOnly(SOURCE_SECTIONS)
+      : SOURCE_SECTIONS
+    : NO_SOURCE_SECTIONS;
+  const activeSection = hasSource
+    ? resolveActiveSection(railSections, railSection)
+    : (NO_SOURCE_SECTIONS.some((s) => s.key === railSection)
+        ? railSection
+        : "recent");
 
   const itemsForSection = useCallback(
     (section: RailSection): RecentFile[] => {
@@ -1459,6 +1950,62 @@ export default function ReadingRail({
   );
 
   const renderList = (section: RailSection): ReactNode => {
+    if (section === "data") {
+      if (!hasSource) {
+        return (
+          <div
+            data-testid="rail-empty"
+            data-section="data"
+            className="px-3 py-3 text-[11px] text-gray-400 dark:text-gray-500"
+          >
+            {EMPTY_TEXT.data}
+          </div>
+        );
+      }
+      return (
+        <div data-testid="rail-tree">
+          {treeSourceIds.map((sourceId) => {
+            const source = sources.find((s) => s.id === sourceId);
+            const expanded = new Set(treeExpanded[sourceId] ?? []);
+            const entriesByPath = new Map<string, SourceDirEntry[]>();
+            for (const [key, entries] of Object.entries(treeEntries)) {
+              const sep = key.indexOf(" ");
+              if (sep < 0) continue;
+              const keySource = key.slice(0, sep);
+              if (keySource !== sourceId) continue;
+              entriesByPath.set(key.slice(sep + 1), entries);
+            }
+            const loadingPaths = new Set(treeLoading[sourceId] ?? []);
+            const errorByPath = new Map<string, string>();
+            const error = treeErrors[sourceId];
+            if (error) errorByPath.set(TREE_ROOT, error);
+            return (
+              <RailSourceTree
+                key={sourceId}
+                sourceId={sourceId}
+                sourceName={source?.name ?? sourceId}
+                expanded={expanded}
+                entriesByPath={entriesByPath}
+                loadingPaths={loadingPaths}
+                errorByPath={errorByPath}
+                pinnedPaths={treePinnedPaths}
+                readPercentFor={treeReadPercentFor}
+                blockColors={viewSpec.blockColors}
+                onToggle={(relPath) => onToggleTreeDir(sourceId, relPath)}
+                onOpenFile={(relPath) => openTreeFile(sourceId, relPath)}
+                onSplitFile={(relPath, dir) =>
+                  splitTreeFile(sourceId, relPath, dir)
+                }
+                onRevealFile={(relPath) => revealTreeFile(sourceId, relPath)}
+                onTogglePinFile={(relPath) => toggleTreePin(sourceId, relPath)}
+                onRowMove={handleRowMove}
+                onRowLeave={onRowLeave}
+              />
+            );
+          })}
+        </div>
+      );
+    }
     const chip: RailChipKind = section === "category" ? railChip : "all";
     const matches = filterRailItems(itemsForSection(section), {
       chip,

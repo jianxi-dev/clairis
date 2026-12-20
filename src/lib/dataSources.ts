@@ -219,6 +219,90 @@ export const INDEX_STATUS_LABELS: Record<IndexSourceStatus, string> = {
 /** 源作用域：`"all"` = 显式全部数据源；`null` = 无可选源。 */
 export type SourceScope = string | "all" | null;
 
+/**
+ * 资料树目录项（与 Rust `sources::SourceDirEntry` serde camelCase 对账）。
+ * `relPath` 相对当前源的 owning root，用 `/` 分隔。
+ */
+export interface SourceDirEntry {
+  name: string;
+  relPath: string;
+  isDir: boolean;
+  size: number;
+}
+
+/** `source_list_dir` 返回（Rust `SourceDirResult` camelCase）。 */
+export interface SourceDirResult {
+  sourceId: string;
+  relPath: string;
+  entries: SourceDirEntry[];
+}
+
+/** 临时文档句柄（与 `types/index.ts` 的 `DocumentHandle` 同形，避免反向依赖）。 */
+export interface SourceDocumentHandle {
+  id: string;
+  canonicalPath: string;
+  identity: string;
+  revision: string;
+  readonly: boolean;
+}
+
+/** `document_open_view` 返回（Rust `OpenedSourceDocument` camelCase）。 */
+export interface OpenedSourceDocument {
+  handle: SourceDocumentHandle;
+  sourceId: string;
+  relPath: string;
+  canonicalPath: string;
+  format: string;
+}
+
+function isSourceDirEntry(value: unknown): value is SourceDirEntry {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.relPath === "string" &&
+    typeof value.isDir === "boolean" &&
+    typeof value.size === "number"
+  );
+}
+
+/** 列当前源某层目录；`relPath` 省略或空串 = owning root。 */
+export async function listSourceDir(
+  sourceId: string,
+  relPath?: string,
+): Promise<SourceDirResult> {
+  const payload = await invoke<Record<string, unknown>>("source_list_dir", {
+    sourceId,
+    ...(relPath ? { relPath } : {}),
+  });
+  return {
+    sourceId:
+      typeof payload.sourceId === "string" ? payload.sourceId : sourceId,
+    relPath: typeof payload.relPath === "string" ? payload.relPath : "",
+    entries: Array.isArray(payload.entries)
+      ? payload.entries.filter(isSourceDirEntry)
+      : [],
+  };
+}
+
+/** 源内打开文档视图：签发只读句柄并回 canonical 路径 / 格式。 */
+export async function openSourceDocumentView(
+  sourceId: string,
+  relPath: string,
+): Promise<OpenedSourceDocument> {
+  return await invoke<OpenedSourceDocument>("document_open_view", {
+    sourceId,
+    relPath,
+  });
+}
+
+/** 经句柄读文本（只对签发时的 canonical 路径生效）。 */
+export async function readSourceDocumentText(
+  handleId: string,
+  path: string,
+): Promise<string> {
+  return await invoke<string>("document_read_handle", { handleId, path });
+}
+
 /** 判断源是否可选（未归档）。 */
 export function isSourceActive(source: Source): boolean {
   return !source.archivedAt;

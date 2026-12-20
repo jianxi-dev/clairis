@@ -4,6 +4,7 @@ import {
   RAIL_SEARCH_TIMES,
   RAIL_SECTIONS,
   RAIL_WIDTH_PX,
+  applyPinnedAndRecentOnly,
   fileTypeChips,
   filterRailItems,
   filterSearchHits,
@@ -11,6 +12,8 @@ import {
   nextRailState,
   normalizeRailState,
   planRailDragRelease,
+  resolveActiveSection,
+  resolveRailSections,
   splitByRanges,
   timeBucketOf,
   type RailEvent,
@@ -54,6 +57,60 @@ describe("railView —— 常量", () => {
       "最近",
       "分类",
     ]);
+  });
+});
+
+describe("railView —— 有源 / 无源段选择", () => {
+  it("有源时段 = 资料/最近/收藏/分类，无「现在」", () => {
+    const sections = resolveRailSections(true);
+    expect(sections.map((s) => s.key)).toEqual([
+      "data",
+      "recent",
+      "pinned",
+      "category",
+    ]);
+    expect(sections.map((s) => s.label)).toEqual([
+      "资料",
+      "最近",
+      "收藏",
+      "分类",
+    ]);
+    expect(sections.some((s) => s.key === "now")).toBe(false);
+  });
+
+  it("无源时回退 现在/收藏/最近/分类", () => {
+    expect(resolveRailSections(false).map((s) => s.key)).toEqual([
+      "now",
+      "pinned",
+      "recent",
+      "category",
+    ]);
+  });
+
+  it("有源默认段 = 资料；无源默认段 = 最近", () => {
+    expect(resolveActiveSection(resolveRailSections(true), "now")).toBe(
+      "data",
+    );
+    expect(resolveActiveSection(resolveRailSections(false), "data")).toBe(
+      "now",
+    );
+  });
+
+  it("railSection 在集合内则原样保留", () => {
+    expect(resolveActiveSection(resolveRailSections(true), "pinned")).toBe(
+      "pinned",
+    );
+    expect(resolveActiveSection(resolveRailSections(false), "category")).toBe(
+      "category",
+    );
+  });
+
+  it("pinnedAndRecentOnly 裁掉「现在」但保留资料", () => {
+    const filtered = applyPinnedAndRecentOnly(resolveRailSections(true));
+    expect(filtered.map((s) => s.key)).toEqual(["data", "recent", "pinned"]);
+    expect(
+      applyPinnedAndRecentOnly(resolveRailSections(false)).map((s) => s.key),
+    ).toEqual(["pinned", "recent"]);
   });
 });
 

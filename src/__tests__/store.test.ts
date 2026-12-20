@@ -407,3 +407,60 @@ describe("新建文档属性面板默认显隐（#2617 / 第七轮回滚）", ()
     );
   });
 });
+
+describe("railSection —— 有源 / 无源归一", () => {
+  const SOURCE = {
+    id: "alpha",
+    name: "甲",
+    roots: ["/Users/test/甲"],
+    excludeGlobs: [],
+    default: true,
+    createdAt: "2026-01-01T00:00:00Z",
+  };
+
+  beforeEach(() => {
+    useStore.getState().reset();
+  });
+
+  it("初始 railSection = data（有源默认段哨兵）", () => {
+    expect(useStore.getState().railSection).toBe("data");
+  });
+
+  it("无源时设置源列表：railSection 保持 data 哨兵，不被强制改 recent", () => {
+    useStore.getState().setSourceList([]);
+    expect(useStore.getState().railSection).toBe("data");
+  });
+
+  it("有源时设置源列表：默认 data", () => {
+    useStore.getState().setSourceList([SOURCE]);
+    expect(useStore.getState().railSection).toBe("data");
+  });
+
+  it("有源时用户选 最近 → 切源 / 重设源列表都保留 最近", () => {
+    useStore.getState().setSourceList([SOURCE]);
+    useStore.getState().setRailSection("recent");
+    useStore.getState().setCurrentSourceId("alpha");
+    expect(useStore.getState().railSection).toBe("recent");
+    useStore.getState().setSourceList([SOURCE]);
+    expect(useStore.getState().railSection).toBe("recent");
+  });
+
+  it("无源时用户选 收藏 → 保持 收藏（不被改成 recent）", () => {
+    useStore.getState().setSourceList([]);
+    useStore.getState().setRailSection("pinned");
+    useStore.getState().setSourceList([]);
+    expect(useStore.getState().railSection).toBe("pinned");
+  });
+
+  it("有源时残留 现在（旧持久值）→ 归一为 data", () => {
+    useStore.getState().setRailSection("now");
+    useStore.getState().setSourceList([SOURCE]);
+    expect(useStore.getState().railSection).toBe("data");
+  });
+
+  it("无源时残留 现在 → 保持 现在（合法无源段）", () => {
+    useStore.getState().setRailSection("now");
+    useStore.getState().setSourceList([]);
+    expect(useStore.getState().railSection).toBe("now");
+  });
+});

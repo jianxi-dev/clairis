@@ -1,0 +1,96 @@
+{
+  "task": "2934-data-sources-tree",
+  "states": [
+    {
+      "state": "source-segments-default-data",
+      "screenshot": ".artifacts/2934/source-segments-default-data.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:08.100Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "tree-root-auto-expanded",
+      "screenshot": ".artifacts/2934/tree-root-auto-expanded.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:09.268Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "tree-expanded-docs",
+      "screenshot": ".artifacts/2934/tree-expanded-docs.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:09.333Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "tree-deep-expanded",
+      "screenshot": ".artifacts/2934/tree-deep-expanded.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:09.383Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "tree-restored-after-reload",
+      "screenshot": ".artifacts/2934/tree-restored-after-reload.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:10.052Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "tree-file-opened",
+      "screenshot": ".artifacts/2934/tree-file-opened.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:11.255Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "tree-file-split",
+      "screenshot": ".artifacts/2934/tree-file-split.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:12.450Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "all-sources-tree",
+      "screenshot": ".artifacts/2934/all-sources-tree.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:13.425Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "source-section-recent-kept",
+      "screenshot": ".artifacts/2934/source-section-recent-kept.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:14.824Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "source-section-category-kept",
+      "screenshot": ".artifacts/2934/source-section-category-kept.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:15.292Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "no-source-fallback",
+      "screenshot": ".artifacts/2934/no-source-fallback.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:16.202Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "tree-empty",
+      "screenshot": ".artifacts/2934/tree-empty.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:17.101Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "tree-error",
+      "screenshot": ".artifacts/2934/tree-error.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T22:30:18.002Z",
+      "runner": "mason@unknown"
+    }
+  ]
+}
