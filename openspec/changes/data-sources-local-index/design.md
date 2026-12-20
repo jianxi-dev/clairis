@@ -56,7 +56,7 @@
 
 - 设置→数据与备份新增「数据源」区：列表行含 名称 / roots / 默认标记 / 状态（五态）/ 已索引 / 失败 / 待处理 / lastSyncedAt / 错误摘要；操作：添加（系统目录对话框）、设默认、重建 / 重新扫描、归档 / 移除（移除需确认卡）。
 - 现有「清数据」三作用域不变；清「数据源配置」删 `user/sources.json`（已有语义，本 change 后真正有内容）。
-- 状态点五态：`unindexed` 未索引 / `indexing` 索引中 / `ready` 就绪 / `partial_failed` 部分失败 / `archived` 已归档；颜色用语义 token（`--app-success` / `--app-warning` / `--app-danger` / `--app-text-3`），不新立数值。
+- 状态点五态：`unindexed` 未索引 / `indexing` 索引中 / `ready` 就绪 / `partial_failed` 部分失败 / `archived` 已归档；颜色 SHALL 复用既有语义 token，映射为 `unindexed` → `--app-text-3`、`indexing` → `--app-accent`、`ready` → `--app-text-2`、`partial_failed` → `--app-danger`、`archived` → `--app-text-4`，SHALL NOT 新增色 token（规划期曾误引两个不存在的 success / warning token，已修正为上述既有 token）。
 
 ### D5 左栏切换条 / 段 / 资料树
 

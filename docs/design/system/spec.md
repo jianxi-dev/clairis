@@ -340,6 +340,29 @@ token 缺失时组件按 `var(--sf-ctrl-height, 27px)` 回落，不静默失效�
 
 交互约定：分隔线拖拽宽度 SHALL 钳制在 [`--agent-sidebar-min-width`, `--agent-sidebar-max-width`] 区间内；松手后宽度记忆（会话内保留，跨启动恢复）。边栏内边距 / 区块间隔取 §3 间距刻度（`--space-8` / `--space-16`），不另立数值。
 
+### 7.10 数据源文档浏览栏
+
+数据源文档浏览栏（左栏升级为源切换条 + 资料目录树 + 源内搜索）的专属视觉数值只在此定义一次；组件与样式只引 token 名，不写死像素。
+
+| 规范值 | 值 | 用途 |
+|---|---|---|
+| `--rail-source-bar-height` | 32px | 左栏顶部数据源切换条高度 |
+| `--rail-tree-indent` | 16px | 资料目录树每层缩进 |
+| `--rail-status-dot` | 6px | 数据源状态点直径 |
+| `--rail-auto-show-min-width` | 960px | 窗口内宽 ≥ 该值且有当前 source 或首次进入工作区时默认显示左栏；窄于此自动折叠 |
+
+栏宽沿用既有钉住宽度（默认 280px，范围 240–360，见 `openspec/specs/navigation/spec.md` 阅读空间竖排栏），本条款不重定义数值。
+
+**状态点五态**：`unindexed` 未索引 / `indexing` 索引中 / `ready` 就绪 / `partial_failed` 部分失败 / `archived` 已归档。状态点颜色 SHALL 复用既有语义 token，映射如下，SHALL NOT 新增色 token（与 §6 已知缺口 / §7.8 一致）：
+
+| 状态 | token |
+|---|---|
+| `unindexed` 未索引 | `--app-text-3` |
+| `indexing` 索引中 | `--app-accent` |
+| `ready` 就绪 | `--app-text-2` |
+| `partial_failed` 部分失败 | `--app-danger` |
+| `archived` 已归档 | `--app-text-4` |
+
 ## 8. 明确不做
 
 不为每个像素立法；不做组件模式库；不做动效规范；不做品牌指南；不机检 §7.3 审美判据；§7.8 语义色对比度由 `scripts/check-tokens.mjs` C 项机检；不因本文件重画已定案图标。交互条款（零横线 / 反馈三档 / 禁用而非隐藏 / Esc 只退场）见 [interaction.md](./interaction.md)。
