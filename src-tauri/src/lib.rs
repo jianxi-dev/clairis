@@ -17,6 +17,7 @@ mod media_protocol;
 mod plugin_sandbox;
 mod pptx_viewer;
 mod suggestion;
+mod sources;
 mod surfaces;
 mod types;
 mod validation;
@@ -606,6 +607,13 @@ pub fn run() {
             document_service::document_read_handle,
             document_service::document_outline_handle,
             document_service::document_read_units_handle,
+            sources::source_list,
+            sources::source_add,
+            sources::source_update,
+            sources::source_archive,
+            sources::source_remove,
+            sources::source_list_dir,
+            sources::document_open_view,
             pick_folder,
             move_file,
             read_file_base64,
