@@ -139,3 +139,22 @@ test("点击 1200 档后正文宽度变为 1200px", async ({ page }) => {
     )
     .toBe("1200px");
 });
+
+test("宽屏时页面宽度滑块上限放大到满屏宽并可拖到最大值", async ({ page }) => {
+  await page.setViewportSize({ width: 2200, height: 900 });
+  await openPanel(page);
+  const slider = page.getByTestId("width-slider");
+  await expect(slider).toHaveAttribute("max", "2200");
+  await slider.fill("2200");
+  await expect(page.getByTestId("status-width")).toHaveText("2200px");
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const el = document.querySelector(".preview-content");
+        return el
+          ? getComputedStyle(el).getPropertyValue("--type-measure").trim()
+          : "";
+      }),
+    )
+    .toBe("2200px");
+});

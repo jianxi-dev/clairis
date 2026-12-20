@@ -3,6 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { base64ToBytes } from "../../lib/export/base64";
+import {
+  getDrawioScaleMemory,
+  setDrawioScaleMemory,
+} from "../../lib/viewerZoomMemory";
 
 /**
  * drawio 只读查看（format-fidelity-a 票 4.2 / #2796）。
@@ -81,6 +85,8 @@ export interface DrawioPages {
 interface DrawioViewerProps {
   /** drawio 绝对路径；为空时显示占位。 */
   filePath: string | null;
+  /** 页签级会话键：切换文件回来仍保持缩放大小，关页签/重启重置。 */
+  sessionKey?: string | null;
 }
 
 /** 宿主 → iframe 的消息类型。 */
@@ -91,6 +97,9 @@ type HostMessage =
       xml: string;
       pageId: string;
       pageIndex: number;
+      dark?: boolean;
+      /** 切回已打开过的页签时恢复上次缩放比例。 */
+      scale?: number;
     }
   | { type: "drawio:zoom"; delta: number }
   | { type: "drawio:fit" }
@@ -100,6 +109,7 @@ type HostMessage =
 type FrameMessage =
   | { type: "drawio:ready" }
   | { type: "drawio:rendered"; pageId: string }
+  | { type: "drawio:scale"; scale: number }
   | { type: "drawio:error"; message: string };
 
 /** 本地打包的官方 viewer 脚本路径（同源，离线）。 */
@@ -107,7 +117,8 @@ const VIEWER_SCRIPT_PATH = "/viewers/drawio/viewer.min.js";
 
 /** drawio 解析 / 读取失败时的可读错误。 */
 const INVALID_DRAWIO_XML = "不是有效的 Draw.io 图（XML 解析失败）";
-const INVALID_DRAWIO_STRUCTURE = "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）";
+const INVALID_DRAWIO_STRUCTURE =
+  "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）";
 
 /**
  * 净化 mxGraphModel DOM（原地修改）。
@@ -282,6 +293,127 @@ function buildFrameBootstrap(): string {
     if (container) container.innerHTML = "";
   }
 
+  // 把当前图形在视口内水平 / 垂直居中（GraphViewer 自带 fit 只贴左上，宽图
+  // 或高图缩放后会在另一轴留下大块空白）。
+  function centerCurrentGraph() {
+    if (!currentViewer || !currentViewer.graph) return;
+    try {
+      var g = currentViewer.graph;
+      var v = g.view;
+      var b = g.getGraphBounds();
+      if (!b || !isFinite(b.width) || !isFinite(b.height)) return;
+      var sc = v.getScale() || 1;
+      var tr = v.getTranslate();
+      var cw = g.container.clientWidth;
+      var ch = g.container.clientHeight;
+      var dx = (cw - b.width) / 2 - b.x;
+      var dy = (ch - b.height) / 2 - b.y;
+      v.setTranslate(tr.x + dx / sc, tr.y + dy / sc);
+    } catch (e) { /* 忽略居中失败 */ }
+  }
+
+  function fitAndCenter() {
+    if (!currentViewer || !currentViewer.graph) return;
+    try { currentViewer.graph.fit(); } catch (e) { /* 忽略 */ }
+    centerCurrentGraph();
+    lastWidth = container ? container.clientWidth : 0;
+    lastHeight = container ? container.clientHeight : 0;
+    postScale();
+  }
+
+  var lastWidth = 0;
+  var lastHeight = 0;
+  var resizeRaf = 0;
+  var panRaf = 0;
+  var pendingPanX = 0;
+  var pendingPanY = 0;
+  var dragState = null;
+  var gestureBaseScale = 1;
+  var pinchAnchorX = null;
+  var pinchAnchorY = null;
+
+  function postScale() {
+    if (!currentViewer || !currentViewer.graph) return;
+    var sc = viewScale();
+    if (isFinite(sc) && sc > 0) post({ type: "drawio:scale", scale: sc });
+  }
+
+  function graphView() {
+    return currentViewer && currentViewer.graph ? currentViewer.graph.view : null;
+  }
+
+  function viewScale() {
+    var v = graphView();
+    return v ? (v.getScale() || 1) : 1;
+  }
+
+  function flushPan() {
+    panRaf = 0;
+    var dx = pendingPanX;
+    var dy = pendingPanY;
+    pendingPanX = 0;
+    pendingPanY = 0;
+    if (!dx && !dy) return;
+    var v = graphView();
+    if (!v) return;
+    var sc = v.getScale() || 1;
+    var tr = v.getTranslate();
+    try {
+      v.setTranslate(tr.x + dx / sc, tr.y + dy / sc);
+    } catch (e) { /* 忽略平移失败 */ }
+  }
+
+  function panBy(dx, dy) {
+    if (!graphView()) return;
+    pendingPanX += dx;
+    pendingPanY += dy;
+    if (!panRaf) panRaf = requestAnimationFrame(flushPan);
+  }
+
+  // 以视口内某点为锚设置绝对缩放（滚轮 / 捏合 / 工具条共用）。
+  function applyScale(newScale, clientX, clientY) {
+    var v = graphView();
+    if (!v || !container) return;
+    var oldScale = v.getScale() || 1;
+    newScale = Math.max(0.05, Math.min(12, newScale));
+    if (Math.abs(newScale - oldScale) < 0.0005) return;
+    var rect = container.getBoundingClientRect();
+    var px = typeof clientX === "number" ? clientX - rect.left : rect.width / 2;
+    var py = typeof clientY === "number" ? clientY - rect.top : rect.height / 2;
+    px = Math.max(0, Math.min(rect.width, px));
+    py = Math.max(0, Math.min(rect.height, py));
+    var tr = v.getTranslate();
+    // mxGraph 视图换算：屏幕坐标 = (图坐标 + translate) * scale。
+    var gx = px / oldScale - tr.x;
+    var gy = py / oldScale - tr.y;
+    var tx = px / newScale - gx;
+    var ty = py / newScale - gy;
+    try {
+      if (v.scaleAndTranslate) v.scaleAndTranslate(newScale, tx, ty);
+      else { v.setScale(newScale); v.setTranslate(tx, ty); }
+      postScale();
+    } catch (e) { /* 忽略缩放失败 */ }
+  }
+
+  function zoomAt(factor, clientX, clientY) {
+    applyScale(viewScale() * factor, clientX, clientY);
+  }
+
+  // 捏合直接按手势目标比例缩放（不再做缓动插值 / 每帧重建整图），
+  // 手指松开前始终零延迟跟手；滚轮与捏合共用同一轻量路径。
+
+  function scheduleRefit() {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(function () {
+      resizeRaf = 0;
+      if (!container || !currentViewer || !currentViewer.graph || dragState) return;
+      var w = container.clientWidth;
+      var h = container.clientHeight;
+      if (w === lastWidth && h === lastHeight) return;
+      fitAndCenter();
+    });
+  }
+
   function parseDoc(text) {
     var doc = mxUtils.parseXml(text);
     if (!doc || !doc.documentElement) throw new Error("notADiagramFile");
@@ -350,8 +482,9 @@ function buildFrameBootstrap(): string {
     return child;
   }
 
-  function render(xml, pageId, pageIndex) {
+  function render(xml, pageId, pageIndex, dark, restoreScale) {
     var seq = (renderSeq += 1);
+    try { document.documentElement.classList.toggle("dark", !!dark); } catch (e) {}
     try {
       var model = extractModel(xml, pageId, pageIndex);
       // 渲染前再次净化（审计 §2.5 前提 3(d)）。
@@ -373,7 +506,8 @@ function buildFrameBootstrap(): string {
         lightbox: false,
         editable: false,
         "show-link-icons": false,
-        "show-tooltip-icons": false
+        "show-tooltip-icons": false,
+        "dark-mode": !!dark
       }));
       container.appendChild(div);
       GraphViewer.createViewerForElement(div, function (viewer) {
@@ -384,10 +518,19 @@ function buildFrameBootstrap(): string {
           return;
         }
         currentViewer = viewer;
-        // 初始适应画布：resize:false 下官方 viewer 不自动 fit 到视口。
-        try {
-          if (viewer.graph && viewer.graph.fit) viewer.graph.fit();
-        } catch (e) { /* 忽略 */ }
+        // 初始适应画布并居中：resize:false 下官方 viewer 不自动 fit 到视口。
+        fitAndCenter();
+        // 切回已打开过的页签：恢复上次缩放比例（保持视口中心）。
+        if (typeof restoreScale === "number" && isFinite(restoreScale) && restoreScale > 0) {
+          if (Math.abs(restoreScale - viewScale()) > 0.001) {
+            applyScale(restoreScale);
+          }
+        }
+        if (container) {
+          lastWidth = container.clientWidth;
+          lastHeight = container.clientHeight;
+        }
+        postScale();
         post({ type: "drawio:rendered", pageId: pageId });
       });
     } catch (e) {
@@ -400,24 +543,94 @@ function buildFrameBootstrap(): string {
     var data = ev.data;
     if (!data || typeof data !== "object" || typeof data.type !== "string") return;
     if (data.type === "drawio:render") {
-      render(data.xml, data.pageId, data.pageIndex);
+      render(data.xml, data.pageId, data.pageIndex, !!data.dark, data.scale);
     } else if (data.type === "drawio:zoom") {
-      try {
-        if (currentViewer && currentViewer.graph) {
-          if (data.delta > 0) currentViewer.graph.zoomIn();
-          else currentViewer.graph.zoomOut();
-        }
-      } catch (e) { /* 忽略缩放失败 */ }
+      zoomAt(data.delta > 0 ? 1.2 : 1 / 1.2);
     } else if (data.type === "drawio:fit") {
-      try {
-        if (currentViewer && currentViewer.graph) currentViewer.graph.fit();
-      } catch (e) { /* 忽略 */ }
+      fitAndCenter();
     } else if (data.type === "drawio:reset") {
       try {
-        if (currentViewer && currentViewer.graph) currentViewer.graph.zoomActual();
+        if (currentViewer && currentViewer.graph) {
+          currentViewer.graph.zoomActual();
+          centerCurrentGraph();
+          postScale();
+        }
       } catch (e) { /* 忽略 */ }
     }
   });
+
+  // ── 交互：鼠标拖动平移 / 滚轮平移 / Ctrl或Cmd+滚轮缩放 / 触控板捏合 ──
+  if (container) {
+    container.style.touchAction = "none";
+    container.style.cursor = "grab";
+    container.addEventListener("pointerdown", function (ev) {
+      if (!currentViewer || !currentViewer.graph) return;
+      if (ev.button !== undefined && ev.button !== 0) return;
+      var target = ev.target;
+      if (target && target.closest && target.closest("a")) return;
+      dragState = {
+        id: ev.pointerId,
+        x: ev.clientX,
+        y: ev.clientY
+      };
+      try { container.setPointerCapture(ev.pointerId); } catch (e) {}
+      container.style.cursor = "grabbing";
+      ev.preventDefault();
+    });
+    container.addEventListener("pointermove", function (ev) {
+      if (!dragState || ev.pointerId !== dragState.id) return;
+      var dx = ev.clientX - dragState.x;
+      var dy = ev.clientY - dragState.y;
+      if (dx || dy) {
+        dragState.x = ev.clientX;
+        dragState.y = ev.clientY;
+        panBy(dx, dy);
+      }
+      ev.preventDefault();
+    });
+    function endDrag(ev) {
+      if (!dragState || (ev && ev.pointerId !== dragState.id)) return;
+      try { if (container.hasPointerCapture && container.hasPointerCapture(dragState.id)) container.releasePointerCapture(dragState.id); } catch (e) {}
+      dragState = null;
+      container.style.cursor = "grab";
+    }
+    container.addEventListener("pointerup", endDrag);
+    container.addEventListener("pointercancel", endDrag);
+    container.addEventListener("lostpointercapture", endDrag);
+    container.addEventListener("wheel", function (ev) {
+      if (!currentViewer || !currentViewer.graph) return;
+      ev.preventDefault();
+      var mult = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? container.clientHeight : 1;
+      if (ev.ctrlKey || ev.metaKey) {
+        zoomAt(Math.pow(1.0015, -ev.deltaY * mult), ev.clientX, ev.clientY);
+      } else {
+        panBy(-ev.deltaX * mult, -ev.deltaY * mult);
+      }
+    }, { passive: false });
+    document.addEventListener("gesturestart", function (ev) {
+      if (!currentViewer || !currentViewer.graph) return;
+      ev.preventDefault();
+      gestureBaseScale = viewScale();
+      pinchAnchorX = typeof ev.clientX === "number" ? ev.clientX : null;
+      pinchAnchorY = typeof ev.clientY === "number" ? ev.clientY : null;
+    }, { passive: false });
+    document.addEventListener("gesturechange", function (ev) {
+      if (!currentViewer || !currentViewer.graph) return;
+      ev.preventDefault();
+      var sc = ev.scale;
+      if (typeof sc !== "number" || !isFinite(sc) || sc <= 0) return;
+      if (typeof ev.clientX === "number") pinchAnchorX = ev.clientX;
+      if (typeof ev.clientY === "number") pinchAnchorY = ev.clientY;
+      var target = Math.max(0.05, Math.min(12, gestureBaseScale * sc));
+      applyScale(target, pinchAnchorX, pinchAnchorY);
+    }, { passive: false });
+  }
+
+  // 容器尺寸变化（窗口 / 阅读宽度）→ 自动重新适应画布并居中。
+  if (typeof ResizeObserver !== "undefined" && container) {
+    try { new ResizeObserver(scheduleRefit).observe(container); } catch (e) {}
+  }
+  window.addEventListener("resize", scheduleRefit);
 
   // 通知宿主：iframe 已就绪，可发送 render。
   post({ type: "drawio:ready" });
@@ -456,6 +669,12 @@ function buildFrameSrcdoc(viewerScript: string): string {
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
   #drawio-canvas { width: 100%; height: 100%; overflow: hidden; }
   #drawio-canvas > div.mxgraph { width: 100%; height: 100%; }
+  /* GraphViewer 用 light-dark() 计算底色/文字，但会把 .mxgraph 的 color-scheme 设成
+     light；深色主题下必须整棵子树强制 dark，标签才会取 light-dark 的亮色分支。 */
+  html.dark, html.dark body, html.dark #drawio-canvas,
+  html.dark #drawio-canvas * { color-scheme: dark !important; }
+  /* 画布不再自带白色纸面背景：透明后由宿主查看器背景（深/浅主题）透出。 */
+  #drawio-canvas svg { background-color: transparent !important; }
 </style>
 </head>
 <body>
@@ -586,8 +805,7 @@ async function buildPageXmlMap(
     const page = pages[i];
     if (page.decodeFailed) continue;
     const diagram =
-      diagrams.find((d) => d.getAttribute("id") === page.pageId) ??
-      diagrams[i];
+      diagrams.find((d) => d.getAttribute("id") === page.pageId) ?? diagrams[i];
     if (!diagram) continue;
     const model = await extractModelFromDiagram(diagram);
     if (model) map[page.pageId] = serializeSanitized(model);
@@ -613,27 +831,37 @@ export function detectUnsupportedStencils(
   }));
 }
 
-/** 告警文案：把解析告警聚合为可读中文。 */
+/**
+ * 告警文案：把解析告警聚合为可读中文。
+ *
+ * `unknown-cell*` 是旧解析器对 drawio 复杂单元格样式/子元素的提示；官方
+ * viewer 已能正常渲染，这类提示没有用户可操作价值，全部过滤，不再显示。
+ */
 function warningText(warnings: DrawioParseWarning[]): string {
-  if (warnings.length === 0) return "";
-  const stencil = warnings.filter((w) =>
-    /stencil/i.test(w.kind),
+  const relevant = warnings.filter(
+    (w) =>
+      w.kind !== "unknown-cell" &&
+      w.kind !== "unknown-element" &&
+      w.kind !== "unknown-cell-child",
+  );
+  if (relevant.length === 0) return "";
+  const stencil = relevant.filter((w) => /stencil/i.test(w.kind)).length;
+  const decodeFailed = relevant.filter((w) =>
+    /^diagram-|decode-failed|^empty-diagram$|^page-parse$/.test(w.kind),
   ).length;
-  const unknownCell = warnings.filter(
-    (w) => w.kind === "unknown-cell" || w.kind === "unknown-element" || w.kind === "unknown-cell-child",
-  ).length;
-  const decodeFailed = warnings.filter((w) => /^diagram-|decode-failed|^empty-diagram$|^page-parse$/.test(w.kind)).length;
   const parts: string[] = [];
   if (stencil > 0) parts.push("不支持的自定义 stencil");
-  if (unknownCell > 0) parts.push("未知单元格");
   if (decodeFailed > 0) parts.push("页解码失败");
-  const known = stencil + unknownCell + decodeFailed;
-  const other = warnings.length - known;
+  const known = stencil + decodeFailed;
+  const other = relevant.length - known;
   const summary = parts.length > 0 ? parts.join("、") : "解析告警";
-  return `${summary}（共 ${warnings.length} 条${other > 0 ? `，含其他 ${other} 条` : ""}）`;
+  return `${summary}（共 ${relevant.length} 条${other > 0 ? `，含其他 ${other} 条` : ""}）`;
 }
 
-export default function DrawioViewer({ filePath }: DrawioViewerProps) {
+export default function DrawioViewer({
+  filePath,
+  sessionKey,
+}: DrawioViewerProps) {
   const [pages, setPages] = useState<DrawioPage[]>([]);
   const [warnings, setWarnings] = useState<DrawioParseWarning[]>([]);
   const [activePageId, setActivePageId] = useState<string | null>(null);
@@ -644,10 +872,31 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
   const [srcdoc, setSrcdoc] = useState<string | null>(null);
   const [pageXmlMap, setPageXmlMap] = useState<Record<string, string>>({});
   const [rawXml, setRawXml] = useState<string | null>(null);
+  const [dark, setDark] = useState(
+    () =>
+      typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark"),
+  );
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
-  const activePage =
-    pages.find((p) => p.pageId === activePageId) ?? null;
+  // 主题切换（html.dark）时重渲染：官方 viewer 只在渲染时读取 dark-mode，
+  // 同时宿主对 mxCell 配色做深色映射，主题变化必须重发渲染消息。
+  useEffect(() => {
+    if (
+      typeof document === "undefined" ||
+      typeof MutationObserver === "undefined"
+    ) {
+      return;
+    }
+    const root = document.documentElement;
+    const sync = () => setDark(root.classList.contains("dark"));
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+
+  const activePage = pages.find((p) => p.pageId === activePageId) ?? null;
 
   // ── 第一阶段：取页清单 + 原文 + viewer 脚本 ──
   useEffect(() => {
@@ -687,13 +936,14 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
           loadViewerScript(),
         ]);
         if (cancelled) return;
-        const rawText = new TextDecoder("utf-8").decode(
-          base64ToBytes(base64),
-        );
+        const rawText = new TextDecoder("utf-8").decode(base64ToBytes(base64));
         let pageList = result?.pages ?? [];
         const rawDoc = parseXmlDocument(rawText);
         // 裸 mxGraphModel 文件（无 <diagram>）：Rust 页清单为空，补合成单页。
-        if (pageList.length === 0 && rawDoc?.documentElement?.nodeName === "mxGraphModel") {
+        if (
+          pageList.length === 0 &&
+          rawDoc?.documentElement?.nodeName === "mxGraphModel"
+        ) {
           pageList = [
             {
               pageId: "page-1",
@@ -746,6 +996,8 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
         setIframeReady(true);
       } else if (data.type === "drawio:rendered") {
         setRenderError(null);
+      } else if (data.type === "drawio:scale") {
+        setDrawioScaleMemory(sessionKey, data.scale);
       } else if (data.type === "drawio:error") {
         log.warn("DrawioViewer", "iframe 渲染失败", data.message);
         setRenderError("该页无法渲染：Draw.io 渲染失败");
@@ -753,7 +1005,7 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [sessionKey]);
 
   // ── 页切换 / iframe 就绪 → 发送净化后的 mxGraphModel XML ──
   useEffect(() => {
@@ -771,9 +1023,11 @@ export default function DrawioViewer({ filePath }: DrawioViewerProps) {
       xml,
       pageId: activePage.pageId,
       pageIndex,
+      dark,
+      scale: getDrawioScaleMemory(sessionKey),
     };
     iframe.contentWindow?.postMessage(msg, "*");
-  }, [activePage, iframeReady, pageXmlMap, rawXml, pages]);
+  }, [activePage, iframeReady, pageXmlMap, rawXml, pages, dark, sessionKey]);
 
   // ── 缩放 / 适应画布 ──
   const sendToFrame = useCallback((msg: HostMessage) => {

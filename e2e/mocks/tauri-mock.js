@@ -2205,6 +2205,17 @@ function mockInvoke(cmd, args) {
       },
     ];
   }
+  if (cmd === "resolve_pptx_media" && args) {
+    var mediaMap = window.__biaoyue_pptx_media__;
+    var key = args.mediaEntry || args.href || "";
+    if (mediaMap && Object.prototype.hasOwnProperty.call(mediaMap, key)) {
+      var mapped = mediaMap[key];
+      if (mapped === "__fail__") return Promise.reject("视频文件不存在（mock）");
+      return Promise.resolve(mapped);
+    }
+    var leaf = key.split("/").pop() || "video.mp4";
+    return Promise.resolve("/Users/test/pptx-media/" + leaf);
+  }
   if (cmd === "read_pptx_document" && args && args.path) {
     // pptx 只读查看 mock：正常 pptx 返回固定受控幻灯片节点；损坏路径
     // （__biaoyue_pptx_fail__）拒绝为可读错误。节点形状与 Rust PptxSlide camelCase 对齐。

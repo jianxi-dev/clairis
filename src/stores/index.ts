@@ -14,6 +14,7 @@ import { useEditorStore } from "./editorStore";
 import { useDocPropertyPanelStore } from "./docPropertyPanel";
 import { mediaPlayer } from "../components/Content/mediaPlayerState";
 import { clearMediaMuted } from "../components/Content/mediaMute";
+import { clearViewerSessionMemory } from "../lib/viewerZoomMemory";
 import {
   DEFAULT_RAIL_VIEW_SPEC,
   nextRailState,
@@ -240,6 +241,9 @@ const MEDIA_EXTENSIONS: Record<string, FileKind> = {
   m4v: "video",
   mkv: "video",
   avi: "video",
+  wmv: "video",
+  mpg: "video",
+  mpeg: "video",
   mp3: "audio",
   m4a: "audio",
   wav: "audio",
@@ -806,6 +810,8 @@ export const useStore = create<AppStore>((set, get) => ({
       // 静音状态按文件记录，页签关闭即清理，避免重开同一文件残留静音。
       clearMediaMuted(closedTab.path);
     }
+    // 页签关闭即清掉其查看器缩放记忆；重开同一文件回到新打开大小。
+    clearViewerSessionMemory(id);
     const { [id]: _removed, ...remaining } = state.tabs;
     const leaf = leafOfTab(state.paneRoot, id);
 

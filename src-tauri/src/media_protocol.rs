@@ -68,6 +68,8 @@ fn mime_for_path(path: &Path) -> &'static str {
             "webm" => "video/webm",
             "mkv" => "video/x-matroska",
             "avi" => "video/x-msvideo",
+            "wmv" => "video/x-ms-wmv",
+            "mpg" | "mpeg" => "video/mpeg",
             "mp3" => "audio/mpeg",
             "m4a" => "audio/mp4",
             "wav" => "audio/wav",

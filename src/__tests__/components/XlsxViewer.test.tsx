@@ -44,7 +44,9 @@ describe("XlsxViewer 只读渲染", () => {
     invokeMock.mockResolvedValue([SHEET("Sheet1", [["姓名"], ["张三"]])]);
     const { container } = render(<XlsxViewer filePath="/tmp/a.xlsx" />);
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="xlsx-table"]')).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
     });
     expect(container.textContent).toContain("Sheet1");
     const cells = Array.from(
@@ -91,7 +93,9 @@ describe("XlsxViewer 只读渲染", () => {
     invokeMock.mockResolvedValue([SHEET("S", [["A1", "值"]])]);
     const { container } = render(<XlsxViewer filePath="/tmp/a.xlsx" />);
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="xlsx-table"]')).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
     });
     expect(container.querySelector("[contenteditable]")).toBeNull();
     expect(container.querySelector(".cm-editor")).toBeNull();
@@ -132,9 +136,13 @@ describe("XlsxViewer 虚拟网格", () => {
     invokeMock.mockResolvedValue([SHEET("大表", rows)]);
     const { container } = render(<XlsxViewer filePath="/tmp/big.xlsx" />);
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="xlsx-table"]')).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
     });
-    const rendered = container.querySelectorAll('[data-testid="xlsx-row"]').length;
+    const rendered = container.querySelectorAll(
+      '[data-testid="xlsx-row"]',
+    ).length;
     expect(rendered).toBeGreaterThan(0);
     expect(rendered).toBeLessThan(1000);
   });
@@ -145,7 +153,9 @@ describe("XlsxViewer 虚拟网格", () => {
     invokeMock.mockResolvedValue([sheet]);
     const { container } = render(<XlsxViewer filePath="/tmp/a.xlsx" />);
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="xlsx-table"]')).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
     });
     expect(container.textContent).toContain("可见");
     expect(container.textContent).toContain("可见2");
@@ -210,22 +220,202 @@ describe("XlsxViewer 虚拟网格", () => {
   });
 
   it("合并单元格：被合并格不渲染，主格跨列", async () => {
-    const sheet = SHEET("M", [["主", "被合并"], ["次", "行"]]);
+    const sheet = SHEET("M", [
+      ["主", "被合并"],
+      ["次", "行"],
+    ]);
     sheet.merges = [{ range: "A1:B1" }];
     invokeMock.mockResolvedValue([sheet]);
     const { container } = render(<XlsxViewer filePath="/tmp/m.xlsx" />);
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="xlsx-table"]')).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
     });
     // B1 被合并，不渲染。
     expect(
       container.querySelector('[data-testid="xlsx-cell"][title="B1"]'),
     ).toBeNull();
-    // A1 主格带跨列。
+    // A1 主格带跨列（占 A、B 两列轨道）。
     const a1 = container.querySelector(
       '[data-testid="xlsx-cell"][title="A1"]',
     ) as HTMLElement;
-    expect(a1.style.gridColumn).toBe("span 2");
+    expect(a1.style.gridColumnStart).toBe("1");
+    expect(a1.style.gridColumnEnd).toBe("3");
+  });
+
+  it("稀疏行：单元格按 reference 列号落位，不左移", async () => {
+    const sheet: XlsxSheet = {
+      name: "Sparse",
+      rows: [
+        {
+          cells: [cell("C2", "丙")],
+          rowIndex: 2,
+          hidden: false,
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([sheet]);
+    const { container } = render(<XlsxViewer filePath="/tmp/sparse.xlsx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
+    });
+    const cells = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-testid="xlsx-cell"]'),
+    );
+    expect(cells).toHaveLength(3);
+    expect(cells[2].textContent).toBe("丙");
+    expect(cells[2].style.gridColumnStart).toBe("3");
+  });
+
+  it("自定义行高按 pt→px 换算（OOXML ht 为 pt）", async () => {
+    const sheet = SHEET("H", [["高行"], ["默认"], ["布局行"]]);
+    sheet.rows[0].height = 36;
+    sheet.rowHeights = [{ row: 3, height: 24, hidden: false }];
+    invokeMock.mockResolvedValue([sheet]);
+    const { container } = render(<XlsxViewer filePath="/tmp/h.xlsx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
+    });
+    const rows = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-testid="xlsx-row"]'),
+    );
+    expect(rows[0].style.height).toBe("48px");
+    // 默认行高 20px 的行按内容单行撑到 26px（自动行高）。
+    expect(rows[1].style.height).toBe("26px");
+    expect(parseFloat(rows[2].style.height)).toBeCloseTo(32, 2);
+  });
+
+  it("纵向合并：主格按合并区总行高铺高，被合并行不重复渲染", async () => {
+    const sheet = SHEET("V", [
+      ["合并", "右1"],
+      ["", "右2"],
+      ["", "右3"],
+    ]);
+    sheet.merges = [{ range: "A1:A3" }];
+    invokeMock.mockResolvedValue([sheet]);
+    const { container } = render(<XlsxViewer filePath="/tmp/v.xlsx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
+    });
+    expect(container.querySelector('[title="A2"]')).toBeNull();
+    expect(container.querySelector('[title="A3"]')).toBeNull();
+    const a1 = container.querySelector('[title="A1"]') as HTMLElement;
+    // 三行各 26px（默认 20px 按单行内容撑开），纵向合并主格铺满三行总高。
+    expect(a1.style.height).toBe("78px");
+    expect(container.querySelector('[title="B3"]')).not.toBeNull();
+  });
+
+  it("自动行高：按内容撑开、超大空白行收缩；未声明换行的超长文本保持单行裁切", async () => {
+    const sheet: XlsxSheet = {
+      name: "Auto",
+      rows: [
+        { cells: [cell("A1", "短")], rowIndex: 1, height: 400, hidden: false },
+        {
+          cells: [cell("A2", "中等长度文本六字")],
+          rowIndex: 2,
+          hidden: false,
+        },
+        {
+          cells: [cell("A3", "很长的文本".repeat(10))],
+          rowIndex: 3,
+          hidden: false,
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([sheet]);
+    const { container } = render(<XlsxViewer filePath="/tmp/auto.xlsx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
+    });
+    const rows = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-testid="xlsx-row"]'),
+    );
+    // 400pt（≈533px）的空白大行收敛到内容单行高度。
+    expect(rows[0].style.height).toBe("26px");
+    // 未声明换行的中等文本自动折 3 行并撑高行。
+    expect(parseFloat(rows[1].style.height)).toBeGreaterThan(48);
+    const a3 = container.querySelector('[title="A3"]') as HTMLElement;
+    expect(rows[2].style.height).toBe("26px");
+    expect(a3.style.whiteSpace).toBe("nowrap");
+  });
+
+  it("列宽可拖拽调整：拖动分隔手柄改变列宽并重新排版", async () => {
+    invokeMock.mockResolvedValue([SHEET("W", [["甲", "乙"]])]);
+    const { container, getAllByTestId } = render(
+      <XlsxViewer filePath="/tmp/w.xlsx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
+    });
+    const firstColumnWidth = () =>
+      parseFloat(
+        (
+          container.querySelector('[data-testid="xlsx-row"]') as HTMLElement
+        ).style.gridTemplateColumns.split(" ")[0],
+      );
+    expect(firstColumnWidth()).toBeCloseTo(64.01, 2);
+    const handle = getAllByTestId("xlsx-col-resizer")[0];
+    fireEvent.pointerDown(handle, { clientX: 100 });
+    fireEvent.pointerMove(window, { clientX: 160 });
+    fireEvent.pointerUp(window, { clientX: 160 });
+    await waitFor(() => {
+      expect(firstColumnWidth()).toBeCloseTo(124, 2);
+    });
+  });
+
+  it("主题色：表头主题填充/白字落地，正文索引黑字用阅读主题墨色", async () => {
+    const header = cell("A1", "表头", "text", {
+      style: {
+        fill: {
+          pattern: "solid",
+          fgColor: { type: "theme", theme: 4 },
+        },
+        font: {
+          name: "宋体",
+          size: 10,
+          bold: true,
+          italic: false,
+          color: { type: "theme", theme: 0 },
+        },
+      },
+    });
+    const body = cell("B1", "正文", "text", {
+      style: {
+        font: {
+          name: "宋体",
+          size: 10,
+          bold: false,
+          italic: false,
+          color: { type: "indexed", indexed: 8 },
+        },
+      },
+    });
+    invokeMock.mockResolvedValue([
+      {
+        name: "Theme",
+        rows: [{ cells: [header, body], rowIndex: 1, hidden: false }],
+      },
+    ]);
+    const { container } = render(<XlsxViewer filePath="/tmp/theme.xlsx" />);
+    await waitFor(() => {
+      expect(container.querySelector('[title="A1"]')).not.toBeNull();
+    });
+    const a1 = container.querySelector('[title="A1"]') as HTMLElement;
+    const b1 = container.querySelector('[title="B1"]') as HTMLElement;
+    expect(a1.style.backgroundColor).toBe("rgb(91, 155, 213)");
+    expect(a1.style.color).toBe("rgb(255, 255, 255)");
+    expect(b1.style.color).toContain("var(--viewer-ink)");
   });
 
   it("超限 fail-closed：整体失败 + 告警，无表格渲染", async () => {
@@ -253,5 +443,89 @@ describe("XlsxViewer 虚拟网格", () => {
       expect(container.textContent).toContain("超出渲染上限");
     });
     expect(container.querySelector('[data-testid="xlsx-table"]')).toBeNull();
+  });
+});
+
+describe("XlsxViewer 缩放与全高列宽手柄", () => {
+  it("列宽手柄不再内联限高（覆盖全部行）；缩放后拖拽按缩放比例折算", async () => {
+    invokeMock.mockResolvedValue([
+      SHEET("Z", [
+        ["甲", "乙"],
+        ["丙", "丁"],
+        ["戊", "己"],
+      ]),
+    ]);
+    const { container, getAllByTestId, getByTestId } = render(
+      <XlsxViewer filePath="/tmp/zoom.xlsx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
+    });
+    const handle = getAllByTestId("xlsx-col-resizer")[0] as HTMLElement;
+    // 手柄高度由 CSS 撑满网格（top:0; bottom:0），不再写死成冻结行 / 首行高度。
+    expect(handle.style.height).toBe("");
+    const grid = container.querySelector(
+      '[data-testid="xlsx-table"]',
+    ) as HTMLElement;
+    window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+    await waitFor(() => {
+      expect(parseFloat(grid.style.zoom)).toBeCloseTo(1.1, 2);
+    });
+    expect(getByTestId("viewer-zoom-value").textContent).toBe("110%");
+    // 可见缩放 110px 对应基础列宽 +100px。
+    fireEvent.pointerDown(handle, { clientX: 100 });
+    fireEvent.pointerMove(window, { clientX: 210 });
+    fireEvent.pointerUp(window, { clientX: 210 });
+    await waitFor(() => {
+      const first = (
+        container.querySelector('[data-testid="xlsx-row"]') as HTMLElement
+      ).style.gridTemplateColumns.split(" ")[0];
+      expect(parseFloat(first)).toBeCloseTo(164, 2);
+    });
+  });
+
+  it("放大后虚拟区间仍按缩放折算滚动位置（滚动不跳行）", async () => {
+    const rows = Array.from({ length: 400 }, (_, r) => [
+      `A${r + 1}`,
+      `B${r + 1}`,
+    ]);
+    invokeMock.mockResolvedValue([SHEET("Long", rows)]);
+    const { container } = render(<XlsxViewer filePath="/tmp/long.xlsx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="xlsx-row"]').length,
+      ).toBeGreaterThan(0);
+    });
+    window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+    await waitFor(() => {
+      const grid = container.querySelector(
+        '[data-testid="xlsx-table"]',
+      ) as HTMLElement;
+      expect(parseFloat(grid.style.zoom)).toBeCloseTo(1.1, 2);
+    });
+    const scroller = container.querySelector(
+      '[data-testid="xlsx-grid-scroll"]',
+    ) as HTMLElement;
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 600,
+    });
+    scroller.scrollTop = 2200; // 视觉像素；除 1.1 后约 2000 基础像素 → 约 100 行后
+    fireEvent.scroll(scroller);
+    await waitFor(() => {
+      const cellRefs = Array.from(
+        container.querySelectorAll<HTMLElement>('[data-testid="xlsx-cell"]'),
+      ).map((el) => el.title);
+      expect(cellRefs.some((t) => /^A\d+$/.test(t))).toBe(true);
+    });
+    const firstRow = container.querySelector(
+      '[data-testid="xlsx-row"]',
+    ) as HTMLElement;
+    const top = parseFloat(firstRow.style.top);
+    // 缩放 1.1 时 scrollTop=2200 对应基础滚动 2000px；渲染区间应覆盖该基础偏移。
+    expect(top).toBeLessThanOrEqual(2000);
+    expect(top + parseFloat(firstRow.style.height) * 40).toBeGreaterThan(2000);
   });
 });

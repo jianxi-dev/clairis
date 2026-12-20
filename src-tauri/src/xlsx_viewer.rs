@@ -411,6 +411,24 @@ fn attr_value<'a>(
     None
 }
 
+/// 还原 `Event::GeneralRef`（`&#10;` 等字符引用 / 预定义实体）为文本。
+fn general_ref_text(e: &quick_xml::events::BytesRef<'_>) -> String {
+    if let Ok(Some(ch)) = e.resolve_char_ref() {
+        return ch.to_string();
+    }
+    let name = e.decode().map(|c| c.into_owned()).unwrap_or_default();
+    match name.as_str() {
+        "amp" => "&".to_string(),
+        "lt" => "<".to_string(),
+        "gt" => ">".to_string(),
+        "quot" => "\"".to_string(),
+        "apos" => "'".to_string(),
+        other => quick_xml::escape::unescape(&format!("&{other};"))
+            .map(|c| c.into_owned())
+            .unwrap_or_default(),
+    }
+}
+
 /// 解析共享字符串表：`<sst><si><t>` 按索引还原字符串（`<si>` 内可含多 `<t>` run，拼接）。
 fn parse_shared_strings(xml: &str, state: &mut XlsxParseState) -> Vec<String> {
     use quick_xml::events::Event;
@@ -441,6 +459,11 @@ fn parse_shared_strings(xml: &str, state: &mut XlsxParseState) -> Vec<String> {
                         .map(|c| c.into_owned())
                         .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
                     buf.push_str(&text);
+                }
+            }
+            Ok(Event::GeneralRef(e)) if in_t => {
+                if let Some(buf) = cur.as_mut() {
+                    buf.push_str(&general_ref_text(&e));
                 }
             }
             Ok(Event::End(e)) => {
@@ -700,6 +723,18 @@ fn parse_worksheet(
                     .xml_content()
                     .map(|c| c.into_owned())
                     .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
+                if in_inline {
+                    inline_text.push_str(&text);
+                } else if in_formula {
+                    formula_text.push_str(&text);
+                } else if in_value {
+                    if let Some(cell) = cur_cell.as_mut() {
+                        cell.value.push_str(&text);
+                    }
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                let text = general_ref_text(&e);
                 if in_inline {
                     inline_text.push_str(&text);
                 } else if in_formula {
@@ -1774,6 +1809,32 @@ mod tests {
         assert_eq!(b1.value, "10", "自闭合 <f/> 后缓存值仍归属 <v>");
         assert_eq!(b1.kind, XlsxCellKind::Number);
         assert!(b1.formula.is_none());
+    }
+
+    #[test]
+    fn parse_char_ref_newlines_preserved() {
+        let shared = r#"<sst><si><t>一、甲&#10;二、乙</t></si></sst>"#;
+        let sheet = r#"<worksheet><sheetData>
+          <row r="1">
+            <c r="A1" t="s"><v>0</v></c>
+            <c r="B1" t="inlineStr"><is><t>前&#10;后</t></is></c>
+          </row>
+        </sheetData></worksheet>"#;
+        let dir = temp_dir("char-ref-newline");
+        let path = dir.path().join("nl.xlsx");
+        build_zip(
+            &path,
+            &[
+                (WORKBOOK_ENTRY, WORKBOOK_XML.as_bytes()),
+                (WORKBOOK_RELS_ENTRY, RELS_XML.as_bytes()),
+                (SHARED_STRINGS_ENTRY, shared.as_bytes()),
+                ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ],
+        );
+        let sheets = parse_xlsx_document(&path).expect("应解析");
+        let cells = &sheets[0].rows[0].cells;
+        assert_eq!(cells[0].value, "一、甲\n二、乙", "共享串保留 &#10;");
+        assert_eq!(cells[1].value, "前\n后", "内联串保留 &#10;");
     }
 
     #[test]

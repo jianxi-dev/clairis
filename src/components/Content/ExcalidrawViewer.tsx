@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
+import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
 
 /**
  * excalidraw 只读查看（format-readonly-diagrams task3）。
@@ -11,13 +12,16 @@ import { log } from "../../utils/log";
  * 渲染为只读 SVG：
  * - 不进 CM6、不经 Markdown 中间表示、不注入任意 HTML（零执行）；
  * - 无 contenteditable、无编辑 / 保存入口、不发起网络请求；
- * - 按 viewBox 自适应，只读不交互编辑；
+ * - 绑定文字（containerId）在容器内按对齐规则居中/换行，不再沿用保存时
+ *   存储的 x/y（不同来源的文件里绑定文字坐标可能以容器中心存盘）；
+ * - 按 viewBox 自适应，支持查看缩放（⌘+/-/0、捏合、Ctrl/⌘+滚轮与工具条）；
+ * - 深色主题下按 Excalidraw 官方深色手段做画布颜色反转（html.dark 滤镜）；
  * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css），不依赖
  *   Markdown 预览的 .preview-content 通用排版。
  */
 
-/** 受控静态场景元素（与 Rust `ExcalidrawElement` camelCase 对齐）。 */
 export interface ExcalidrawElement {
+  id?: string;
   kind: string;
   x: number;
   y: number;
@@ -29,44 +33,212 @@ export interface ExcalidrawElement {
   text: string | null;
   fontSize: number | null;
   points: [number, number][];
+  containerId?: string | null;
+  textAlign?: string | null;
+  verticalAlign?: string | null;
+  strokeWidth?: number | null;
+  opacity?: number | null;
+  rounded?: boolean;
 }
 
-/** 受控静态场景（与 Rust `ExcalidrawScene` camelCase 对齐）。 */
 export interface ExcalidrawScene {
   elements: ExcalidrawElement[];
 }
 
 interface ExcalidrawViewerProps {
-  /** excalidraw 绝对路径；为空时显示占位。 */
   filePath: string | null;
+  /** 页签级会话键：切换文件回来仍保持缩放，关页签/重启重置。 */
+  sessionKey?: string | null;
 }
 
-/** 把点集渲染为 SVG points 属性串（相对坐标）。 */
 function pointsAttr(points: [number, number][]): string {
   return points.map(([x, y]) => `${x},${y}`).join(" ");
 }
 
-/** 单元素 → 只读 SVG 节点。坐标用元素绝对定位（x/y + 相对点）。 */
-function ElementNode({ el }: { el: ExcalidrawElement }) {
+/** 估算字符宽度（px）：CJK 全宽 1em、ASCII 半宽，用于绑定文字折行。 */
+function charUnits(ch: string): number {
+  const code = ch.codePointAt(0) ?? 0;
+  if (code >= 0x2e80) return 1;
+  if (ch === " ") return 0.32;
+  if (/[A-Z]/.test(ch)) return 0.68;
+  if (/[a-z0-9]/.test(ch)) return 0.56;
+  return 0.5;
+}
+
+function wrapLines(text: string, maxWidth: number, fontSize: number): string[] {
+  const lines: string[] = [];
+  for (const paragraph of text.split("\n")) {
+    if (paragraph === "") {
+      lines.push("");
+      continue;
+    }
+    if (!Number.isFinite(maxWidth) || maxWidth <= 0) {
+      lines.push(paragraph);
+      continue;
+    }
+    let current = "";
+    let width = 0;
+    for (const ch of paragraph) {
+      const chWidth = charUnits(ch) * fontSize;
+      if (current && width + chWidth > maxWidth) {
+        lines.push(current);
+        current = "";
+        width = 0;
+      }
+      current += ch;
+      width += chWidth;
+    }
+    if (current || lines.length === 0) lines.push(current);
+  }
+  return lines.length > 0 ? lines : [""];
+}
+
+interface TextLayout {
+  x: number;
+  y: number;
+  anchor: "start" | "middle" | "end";
+  lines: string[];
+  lineHeight: number;
+  fontSize: number;
+  boxWidth: number;
+}
+
+function layoutText(
+  el: ExcalidrawElement,
+  container: ExcalidrawElement | undefined,
+): TextLayout {
+  const raw = el.text ?? "";
+  const fontSize = el.fontSize ?? 20;
+  const lineHeight = fontSize * 1.25;
+  const align = el.textAlign ?? (container ? "center" : "left");
+
+  if (container) {
+    const innerWidth = Math.max(8, container.width - 8);
+    const lines = wrapLines(raw, innerWidth, fontSize);
+    const blockHeight = lines.length * lineHeight;
+    const vertical = el.verticalAlign ?? "middle";
+    const top =
+      vertical === "top"
+        ? container.y + 4
+        : vertical === "bottom"
+          ? container.y + container.height - blockHeight - 4
+          : container.y + (container.height - blockHeight) / 2;
+    const x =
+      align === "left"
+        ? container.x + 4
+        : align === "right"
+          ? container.x + container.width - 4
+          : container.x + container.width / 2;
+    return {
+      x,
+      y: top + lineHeight / 2,
+      anchor: align === "left" ? "start" : align === "right" ? "end" : "middle",
+      lines,
+      lineHeight,
+      fontSize,
+      boxWidth: container.width,
+    };
+  }
+
+  const boxWidth = el.width > 0 ? el.width : Number.POSITIVE_INFINITY;
+  const lines = wrapLines(raw, boxWidth, fontSize);
+  const measured =
+    Number.isFinite(boxWidth) && boxWidth > 0
+      ? boxWidth
+      : Math.max(
+          1,
+          ...lines.map((line) =>
+            Array.from(line).reduce(
+              (sum, ch) => sum + charUnits(ch) * fontSize,
+              0,
+            ),
+          ),
+        );
+  const x =
+    align === "center"
+      ? el.x + measured / 2
+      : align === "right"
+        ? el.x + measured
+        : el.x;
+  return {
+    x,
+    y: el.y + lineHeight / 2,
+    anchor: align === "center" ? "middle" : align === "right" ? "end" : "start",
+    lines,
+    lineHeight,
+    fontSize,
+    boxWidth: measured,
+  };
+}
+
+function TextNode({
+  el,
+  container,
+}: {
+  el: ExcalidrawElement;
+  container?: ExcalidrawElement;
+}) {
+  const layout = useMemo(() => layoutText(el, container), [el, container]);
+  return (
+    <text
+      data-kind="text"
+      x={layout.x}
+      y={layout.y}
+      fill={el.strokeColor || "currentColor"}
+      fontSize={layout.fontSize}
+      textAnchor={layout.anchor}
+      dominantBaseline="central"
+      opacity={el.opacity ?? undefined}
+      style={{ whiteSpace: "pre" }}
+    >
+      {layout.lines.map((line, index) => (
+        <tspan
+          key={index}
+          x={layout.x}
+          dy={index === 0 ? 0 : layout.lineHeight}
+        >
+          {line}
+        </tspan>
+      ))}
+    </text>
+  );
+}
+
+function ElementNode({
+  el,
+  container,
+}: {
+  el: ExcalidrawElement;
+  container?: ExcalidrawElement;
+}) {
   const stroke = el.strokeColor || "none";
   const fill = el.backgroundColor || "transparent";
+  const strokeWidth = el.strokeWidth ?? 1;
   const common = {
     stroke,
     fill,
+    strokeWidth,
+    opacity: el.opacity ?? undefined,
     "data-kind": el.kind,
   } as const;
 
   switch (el.kind) {
-    case "rectangle":
+    case "rectangle": {
+      const radius = el.rounded
+        ? Math.min(el.width, el.height) * 0.125
+        : undefined;
       return (
         <rect
           x={el.x}
           y={el.y}
           width={el.width}
           height={el.height}
+          rx={radius}
+          ry={radius}
           {...common}
         />
       );
+    }
     case "ellipse":
       return (
         <ellipse
@@ -78,7 +250,6 @@ function ElementNode({ el }: { el: ExcalidrawElement }) {
         />
       );
     case "diamond":
-      // 菱形：以 (x,y,w,h) 包围盒四边中点连成多边形。
       return (
         <polygon
           points={pointsAttr([
@@ -91,21 +262,10 @@ function ElementNode({ el }: { el: ExcalidrawElement }) {
         />
       );
     case "text":
-      return (
-        <text
-          x={el.x}
-          y={el.y + (el.fontSize ?? 16)}
-          fontSize={el.fontSize ?? 16}
-          fill={el.strokeColor || "currentColor"}
-          data-kind={el.kind}
-        >
-          {el.text ?? ""}
-        </text>
-      );
+      return <TextNode el={el} container={container} />;
     case "arrow":
     case "line":
     case "freedraw":
-      // 连线 / 自由笔：起点 (x,y) + 相对点集；单点退化为线段。
       return (
         <polyline
           points={pointsAttr([
@@ -115,7 +275,11 @@ function ElementNode({ el }: { el: ExcalidrawElement }) {
             ),
           ])}
           stroke={stroke}
+          strokeWidth={strokeWidth}
           fill="none"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity={el.opacity ?? undefined}
           data-kind={el.kind}
         />
       );
@@ -124,10 +288,58 @@ function ElementNode({ el }: { el: ExcalidrawElement }) {
   }
 }
 
-export default function ExcalidrawViewer({ filePath }: ExcalidrawViewerProps) {
+function sceneBounds(elements: ExcalidrawElement[]) {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const el of elements) {
+    const xs = [el.x, el.x + el.width];
+    const ys = [el.y, el.y + el.height];
+    for (const [dx, dy] of el.points) {
+      xs.push(el.x + dx);
+      ys.push(el.y + dy);
+    }
+    minX = Math.min(minX, ...xs);
+    minY = Math.min(minY, ...ys);
+    maxX = Math.max(maxX, ...xs);
+    maxY = Math.max(maxY, ...ys);
+  }
+  if (!Number.isFinite(minX)) return { x: 0, y: 0, width: 100, height: 100 };
+  const pad = 16;
+  return {
+    x: minX - pad,
+    y: minY - pad,
+    width: Math.max(1, maxX - minX + pad * 2),
+    height: Math.max(1, maxY - minY + pad * 2),
+  };
+}
+
+export default function ExcalidrawViewer({
+  filePath,
+  sessionKey,
+}: ExcalidrawViewerProps) {
   const [scene, setScene] = useState<ExcalidrawScene | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+  const { zoom, zoomIn, zoomOut, reset, attachContainer } =
+    useViewerZoom(sessionKey);
+
+  // 换文件时重置平移，避免上一张图的拖动偏移带到新画布。
+  useEffect(() => {
+    setPan({ x: 0, y: 0 });
+    setDragging(false);
+    dragRef.current = null;
+  }, [filePath]);
 
   useEffect(() => {
     if (!filePath) {
@@ -158,6 +370,16 @@ export default function ExcalidrawViewer({ filePath }: ExcalidrawViewerProps) {
       cancelled = true;
     };
   }, [filePath]);
+
+  const elements = scene?.elements ?? [];
+  const containerById = useMemo(() => {
+    const map = new Map<string, ExcalidrawElement>();
+    elements.forEach((el) => {
+      if (el.kind !== "text" && el.id) map.set(el.id, el);
+    });
+    return map;
+  }, [elements]);
+  const bounds = useMemo(() => sceneBounds(elements), [elements]);
 
   if (!filePath) {
     return (
@@ -210,42 +432,105 @@ export default function ExcalidrawViewer({ filePath }: ExcalidrawViewerProps) {
     );
   }
 
-  const elements = scene?.elements ?? [];
-
   return (
     <div className="preview-shell" data-testid="excalidraw-viewer">
       <div
         className="viewer-scope excalidraw-readonly"
         data-testid="excalidraw-viewer-content"
       >
+        <ViewerZoomBar
+          zoom={zoom}
+          onZoomIn={zoomIn}
+          onZoomOut={zoomOut}
+          onReset={() => {
+            reset();
+            setPan({ x: 0, y: 0 });
+          }}
+        />
         {elements.length === 0 ? (
           <p style={{ color: "var(--viewer-ink-3)" }}>（空白画布）</p>
         ) : (
-          <svg
-            className="excalidraw-svg"
-            data-testid="excalidraw-svg"
-            viewBox={`0 0 ${Math.max(
-              1,
-              ...elements.map(
-                (el) =>
-                  el.x + Math.max(el.width, ...el.points.map(([dx]) => dx), 0),
-              ),
-            )} ${Math.max(
-              1,
-              ...elements.map(
-                (el) =>
-                  el.y +
-                  Math.max(el.height, ...el.points.map(([, dy]) => dy), 0),
-              ),
-            )}`}
-            preserveAspectRatio="xMidYMid meet"
-            role="img"
-            aria-label="Excalidraw 静态画布"
+          <div
+            className="excalidraw-viewport"
+            ref={attachContainer}
+            data-testid="excalidraw-viewport"
+            data-dragging={dragging ? "true" : "false"}
+            onPointerDown={(event) => {
+              if (dragRef.current) return;
+              if (event.pointerType === "mouse" && event.button !== 0) return;
+              if (event.pointerType === "touch" && !event.isPrimary) return;
+              dragRef.current = {
+                id: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                originX: pan.x,
+                originY: pan.y,
+              };
+              setDragging(true);
+              try {
+                event.currentTarget.setPointerCapture(event.pointerId);
+              } catch {
+                // jsdom / 不支持 pointer capture 的环境忽略
+              }
+              event.preventDefault();
+            }}
+            onPointerMove={(event) => {
+              const drag = dragRef.current;
+              if (!drag || drag.id !== event.pointerId) return;
+              setPan({
+                x: drag.originX + (event.clientX - drag.startX),
+                y: drag.originY + (event.clientY - drag.startY),
+              });
+            }}
+            onPointerUp={(event) => {
+              const drag = dragRef.current;
+              if (!drag || drag.id !== event.pointerId) return;
+              dragRef.current = null;
+              setDragging(false);
+              try {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              } catch {
+                // 忽略
+              }
+            }}
+            onPointerCancel={(event) => {
+              const drag = dragRef.current;
+              if (!drag || drag.id !== event.pointerId) return;
+              dragRef.current = null;
+              setDragging(false);
+            }}
           >
-            {elements.map((el, i) => (
-              <ElementNode key={i} el={el} />
-            ))}
-          </svg>
+            <div
+              className="excalidraw-canvas"
+              style={{
+                transform:
+                  zoom !== 1 || pan.x !== 0 || pan.y !== 0
+                    ? `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
+                    : undefined,
+              }}
+            >
+              <svg
+                className="excalidraw-svg"
+                data-testid="excalidraw-svg"
+                viewBox={`${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`}
+                preserveAspectRatio="xMidYMid meet"
+                role="img"
+                aria-label="Excalidraw 静态画布"
+              >
+                {elements.map((el, i) => (
+                  <ElementNode
+                    key={i}
+                    el={el}
+                    container={
+                      el.containerId
+                        ? containerById.get(el.containerId)
+                        : undefined
+                    }
+                  />
+                ))}
+              </svg>
+            </div>
+          </div>
         )}
       </div>
     </div>

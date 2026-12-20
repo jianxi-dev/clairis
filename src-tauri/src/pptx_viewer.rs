@@ -9,8 +9,10 @@
 //! 单文件 / 总字节三条上限防 zip bomb。
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
 
 use serde::Serialize;
 use tauri::AppHandle;
@@ -19,6 +21,30 @@ use crate::docx_viewer::{
     has_zip_magic, is_safe_entry_name, MAX_ZIP_ENTRIES, MAX_ZIP_FILE_BYTES, MAX_ZIP_TOTAL_BYTES,
 };
 use crate::errors::AppError;
+
+#[path = "pptx_render.rs"]
+mod pptx_render;
+
+/// slide 关系条目前缀（`ppt/slides/_rels/`）。
+const SLIDE_RELS_PREFIX: &str = "ppt/slides/_rels/";
+/// slide layout 条目前缀。
+const LAYOUT_PREFIX: &str = "ppt/slideLayouts/";
+/// slide layout 关系条目前缀。
+const LAYOUT_RELS_PREFIX: &str = "ppt/slideLayouts/_rels/";
+/// slide master 条目前缀。
+const MASTER_PREFIX: &str = "ppt/slideMasters/";
+/// slide master 关系条目前缀。
+const MASTER_RELS_PREFIX: &str = "ppt/slideMasters/_rels/";
+/// 主题条目名（颜色 / 字体方案）。
+const THEME_ENTRY: &str = "ppt/theme/theme1.xml";
+/// 表格样式表条目。
+const TABLE_STYLES_ENTRY: &str = "ppt/tableStyles.xml";
+/// 图片媒体条目前缀。
+const MEDIA_PREFIX: &str = "ppt/media/";
+/// 单张嵌入图片上限（base64 进 JSON，避免单图把响应撑爆）。
+const MAX_PPTX_MEDIA_FILE_BYTES: u64 = 8 * 1024 * 1024;
+/// 所有嵌入图片合计上限。
+const MAX_PPTX_MEDIA_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 
 /// pptx 演示主文档条目名（OOXML 固定路径）。
 const PRESENTATION_ENTRY: &str = "ppt/presentation.xml";
@@ -112,6 +138,22 @@ pub struct PptxParts {
     pub rels_xml: String,
     /// slide 条目：条目名 → 原文（按 sldId 声明顺序）。
     pub slides: Vec<(String, String)>,
+    /// slide 关系条目：slide 条目名 → rels XML（布局 / 图片映射）。
+    pub slide_rels: HashMap<String, String>,
+    /// 布局条目：条目名 → XML。
+    pub layouts: HashMap<String, String>,
+    /// 布局关系条目：布局条目名 → rels XML。
+    pub layout_rels: HashMap<String, String>,
+    /// 母版条目：条目名 → XML。
+    pub masters: HashMap<String, String>,
+    /// 母版关系条目。
+    pub master_rels: HashMap<String, String>,
+    /// 主题 XML（颜色方案）。
+    pub theme_xml: Option<String>,
+    /// 表格样式表 XML。
+    pub table_styles_xml: Option<String>,
+    /// 已读取的图片媒体：条目名 → 原始字节。
+    pub media: HashMap<String, Vec<u8>>,
 }
 
 /// 受限解包：按名只读 pptx 只读最小集，不解压整包到磁盘。
@@ -130,16 +172,11 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
         ));
     }
 
-    // 先按名定位所需条目并逐个受限读取；累计体积受总量上限约束。
-    let mut total_bytes: u64 = 0;
     let mut parts = PptxParts::default();
-    let mut slide_names: Vec<String> = Vec::new();
+    let mut wanted: Vec<String> = Vec::new();
+    let mut media_names: Vec<String> = Vec::new();
+    let mut seen: HashMap<String, ()> = HashMap::new();
 
-    // 收集候选条目名：固定条目 + 声明的 slide。
-    let mut wanted: Vec<String> = vec![
-        PRESENTATION_ENTRY.to_string(),
-        PRESENTATION_RELS_ENTRY.to_string(),
-    ];
     for index in 0..entry_count {
         let name = match archive.by_index(index) {
             Ok(e) => e.name().to_string(),
@@ -148,17 +185,30 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
         if name == VBA_PROJECT_ENTRY {
             return Err(validation("pptx", "含宏的 PPT 演示已拒绝（不支持宏执行）"));
         }
-        if is_slide_entry(&name) {
-            wanted.push(name.clone());
-            slide_names.push(name);
+        let is_core = name == PRESENTATION_ENTRY
+            || name == PRESENTATION_RELS_ENTRY
+            || is_slide_entry(&name)
+            || is_slide_rels_entry(&name)
+            || is_layout_entry(&name)
+            || is_layout_rels_entry(&name)
+            || is_master_entry(&name)
+            || is_master_rels_entry(&name)
+            || is_theme_entry(&name)
+            || name == TABLE_STYLES_ENTRY;
+        if is_core {
+            if seen.insert(name.clone(), ()).is_none() {
+                wanted.push(name);
+            }
+        } else if is_media_image(&name) && seen.insert(name.clone(), ()).is_none() {
+            media_names.push(name);
         }
     }
 
+    let mut total_bytes: u64 = 0;
     for name in wanted {
         let mut entry = match archive.by_name(&name) {
             Ok(e) => e,
             Err(_) => {
-                // 可选条目（rels / slide）缺省跳过；presentation 缺失显式拒绝。
                 if name == PRESENTATION_ENTRY {
                     return Err(validation(
                         "pptx",
@@ -199,7 +249,6 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
         }
 
         let mut buf = String::new();
-        // 按剩余额度 + 1 读取，超出即拒（防声明值与实际解压量不符的 zip bomb）。
         let room = MAX_ZIP_FILE_BYTES.min(MAX_ZIP_TOTAL_BYTES - total_bytes);
         entry
             .by_ref()
@@ -214,11 +263,60 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
         }
         total_bytes += buf.len() as u64;
 
-        match raw_name.as_str() {
-            PRESENTATION_ENTRY => parts.presentation_xml = buf,
-            PRESENTATION_RELS_ENTRY => parts.rels_xml = buf,
-            _ => parts.slides.push((raw_name, buf)),
+        if raw_name == PRESENTATION_ENTRY {
+            parts.presentation_xml = buf;
+        } else if raw_name == PRESENTATION_RELS_ENTRY {
+            parts.rels_xml = buf;
+        } else if is_slide_entry(&raw_name) {
+            parts.slides.push((raw_name, buf));
+        } else if is_slide_rels_entry(&raw_name) {
+            if let Some(slide_name) = slide_entry_for_rels(&raw_name) {
+                parts.slide_rels.insert(slide_name, buf);
+            }
+        } else if is_layout_entry(&raw_name) {
+            parts.layouts.insert(raw_name, buf);
+        } else if is_layout_rels_entry(&raw_name) {
+            parts.layout_rels.insert(raw_name, buf);
+        } else if is_master_entry(&raw_name) {
+            parts.masters.insert(raw_name, buf);
+        } else if is_master_rels_entry(&raw_name) {
+            parts.master_rels.insert(raw_name, buf);
+        } else if is_theme_entry(&raw_name)
+            && (raw_name == THEME_ENTRY || parts.theme_xml.is_none())
+        {
+            parts.theme_xml = Some(buf);
+        } else if raw_name == TABLE_STYLES_ENTRY {
+            parts.table_styles_xml = Some(buf);
         }
+    }
+
+    // 图片媒体单独限额读取：失败 / 超限跳过该图，不让整份演示失败。
+    let mut media_total: u64 = 0;
+    for name in media_names {
+        if media_total >= MAX_PPTX_MEDIA_TOTAL_BYTES {
+            break;
+        }
+        let mut entry = match archive.by_name(&name) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        if !is_safe_entry_name(&name) || entry.is_symlink() {
+            continue;
+        }
+        let declared = entry.size();
+        if declared > MAX_PPTX_MEDIA_FILE_BYTES {
+            continue;
+        }
+        let room = MAX_PPTX_MEDIA_FILE_BYTES.min(MAX_PPTX_MEDIA_TOTAL_BYTES - media_total);
+        let mut buf = Vec::new();
+        if entry.by_ref().take(room + 1).read_to_end(&mut buf).is_err() {
+            continue;
+        }
+        if buf.len() as u64 > room {
+            continue;
+        }
+        media_total += buf.len() as u64;
+        parts.media.insert(name, buf);
     }
 
     if parts.presentation_xml.is_empty() {
@@ -231,6 +329,56 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
     Ok(parts)
 }
 
+fn is_slide_rels_entry(name: &str) -> bool {
+    name.starts_with(SLIDE_RELS_PREFIX) && name.ends_with(".rels")
+}
+
+/// `ppt/slides/_rels/slide3.xml.rels` → `ppt/slides/slide3.xml`。
+fn slide_entry_for_rels(rels_name: &str) -> Option<String> {
+    let stem = rels_name
+        .strip_prefix(SLIDE_RELS_PREFIX)?
+        .strip_suffix(".rels")?;
+    Some(format!("{SLIDE_PREFIX}{stem}"))
+}
+
+fn is_layout_entry(name: &str) -> bool {
+    name.starts_with(LAYOUT_PREFIX)
+        && !name.starts_with(LAYOUT_RELS_PREFIX)
+        && name.ends_with(".xml")
+}
+
+fn is_layout_rels_entry(name: &str) -> bool {
+    name.starts_with(LAYOUT_RELS_PREFIX) && name.ends_with(".rels")
+}
+
+fn is_master_entry(name: &str) -> bool {
+    name.starts_with(MASTER_PREFIX)
+        && !name.starts_with(MASTER_RELS_PREFIX)
+        && name.ends_with(".xml")
+}
+
+fn is_master_rels_entry(name: &str) -> bool {
+    name.starts_with(MASTER_RELS_PREFIX) && name.ends_with(".rels")
+}
+
+fn is_theme_entry(name: &str) -> bool {
+    name.starts_with("ppt/theme/") && name.ends_with(".xml")
+}
+
+fn is_media_image(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(MEDIA_PREFIX) else {
+        return false;
+    };
+    if rest.is_empty() || rest.contains('/') {
+        return false;
+    }
+    let ext = rest.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg"
+    )
+}
+
 /// 条目名是否为 slide（`ppt/slides/slideN.xml`）。
 fn is_slide_entry(name: &str) -> bool {
     name.starts_with(SLIDE_PREFIX) && name.ends_with(SLIDE_SUFFIX)
@@ -241,14 +389,257 @@ fn is_slide_entry(name: &str) -> bool {
 // OOXML 解析为封闭节点集，直接渲染为只读视图；不经 Markdown 中间表示、
 // 不进 CM6、零执行（只读文本）。
 
-/// 受控幻灯片：每页标题 + 文本块最小集。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// 受控幻灯片：标题 / 文本块（兼容旧夹具）+ 结构化版面（真实 pptx）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxSlide {
     /// 幻灯片标题（`p:title` / `p:ctrTitle` 优先，否则首个非空文本块）。
     pub title: Option<String>,
     /// 文本块（按文档顺序，已折叠空白）。
     pub blocks: Vec<String>,
+    /// 幻灯片宽度（EMU；来自 presentation.xml `p:sldSz`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    /// 幻灯片高度（EMU）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// 幻灯片底色（CSS 颜色；缺省由前端按白底处理）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// 母版 / 布局背景图（data URL；缺省按底色）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_image: Option<String>,
+    /// 结构化版面节点（为空时前端退回 title / blocks 文本视图）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<PptxShape>,
+}
+
+/// 文本 run（DrawingML `a:r`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxRun {
+    pub text: String,
+    /// 字号（pt）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    /// CSS 颜色（`#RRGGBB`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// 字符间距（pt；OOXML `a:rPr/@spc` 1/100 pt）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter_spacing: Option<f64>,
+}
+
+/// 段落（DrawingML `a:p`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxParagraph {
+    pub runs: Vec<PptxRun>,
+    /// 对齐：left / center / right / justify。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    /// 项目符号字符（`a:buChar`）；无则为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bullet: Option<String>,
+    /// 段前距（pt）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_before: Option<f64>,
+    /// 段后距（pt）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_after: Option<f64>,
+    /// 行距倍率（1.0 = 单倍）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_spacing: Option<f64>,
+    /// 固定行距（pt；`a:lnSpc/a:spcPts`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_spacing_pt: Option<f64>,
+    /// 左缩进（EMU；`a:pPr/@marL`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_left: Option<f64>,
+    /// 首行缩进（EMU；`a:pPr/@indent`，可为负）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indent: Option<f64>,
+    /// 自定义制表位（EMU；`a:pPr/a:tabLst/a:tab/@pos`）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tabs: Vec<f64>,
+    /// 空段落结束符字号（pt；用于保留段前空行高度）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_size: Option<f64>,
+}
+
+/// 表格单元格单边边框（`a:tcPr/a:lnL|lnR|lnT|lnB`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxBorderEdge {
+    /// 线宽（EMU）。
+    pub width: f64,
+    /// 颜色（`#RRGGBB`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// 虚线样式（solid / dash / dot ...）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    /// 显式无边框（`a:noFill`）。
+    pub none: bool,
+}
+
+/// 表格单元格四边边框。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxCellBorders {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<PptxBorderEdge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<PptxBorderEdge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<PptxBorderEdge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<PptxBorderEdge>,
+}
+
+/// 表格单元格。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxTableCell {
+    pub paragraphs: Vec<PptxParagraph>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    pub grid_span: u32,
+    pub row_span: u32,
+    /// 被合并（`hMerge` / `vMerge`）覆盖的格：不渲染。
+    pub hidden: bool,
+    /// 垂直对齐：top / middle / bottom。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
+    /// 单元格内边距 [top, right, bottom, left]（EMU）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<[f64; 4]>,
+    /// 单元格边框（p:xfrm 表格 `a:tcPr/ln*`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub borders: Option<PptxCellBorders>,
+}
+
+/// 表格行。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxTableRow {
+    /// 行高（EMU）。
+    pub height: f64,
+    pub cells: Vec<PptxTableCell>,
+}
+
+/// 表格（`a:tbl`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxTable {
+    /// 列宽（EMU）。
+    pub col_widths: Vec<f64>,
+    pub rows: Vec<PptxTableRow>,
+    /// 首行填充色（表头底色，缺省由前端用主题强调色）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_fill: Option<String>,
+    /// `tblPr firstRow`：首行是否按表头样式处理。
+    #[serde(default)]
+    pub first_row: bool,
+    /// 表头文字颜色（来自表格样式 firstRow/tcTxStyle）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_text_color: Option<String>,
+    /// 表头文字是否加粗。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_bold: Option<bool>,
+}
+
+/// 形状外阴影（`a:effectLst/a:outerShdw`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxShadow {
+    /// 模糊半径（EMU）。
+    pub blur: f64,
+    /// 偏移距离（EMU）。
+    pub dist: f64,
+    /// 方向角（度）。
+    pub dir: f64,
+    /// 阴影颜色（可带 alpha：`#RRGGBBAA`）。
+    pub color: String,
+}
+
+/// 版面节点（形状 / 图片 / 表格 / 连线），坐标与尺寸均为幻灯片 EMU。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxShape {
+    /// shape | image | table | line
+    pub kind: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// 旋转角度（度）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+    /// 预设几何（rect / roundRect / ellipse / rightArrow / ...）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geom: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    /// 线宽（EMU）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paragraphs: Vec<PptxParagraph>,
+    /// 图片 data URL（仅 image）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// 文本垂直锚点：top / middle / bottom。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
+    /// 内边距 [top, right, bottom, left]（EMU）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<[f64; 4]>,
+    /// `bodyPr wrap="none"`：文本不自动换行（允许溢出形状框）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_wrap: Option<bool>,
+    /// `bodyPr vert`：文本方向（eaVert / vert / vert270 等；horz 或缺失不输出）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vert: Option<String>,
+    /// 自定义几何（`a:custGeom`）：SVG path 数据（本地 path 坐标系）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_path: Option<String>,
+    /// 自定义几何 path 的原始宽 / 高（`a:path/@w|@h`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_path_w: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_path_h: Option<f64>,
+    /// 外阴影。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<PptxShadow>,
+    /// 连线起点 / 终点箭头类型（`a:headEnd|tailEnd/@type`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_end: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_end: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<PptxTable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_h: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_v: Option<bool>,
+    /// 超链接目标（外链 / 本地相对路径 / URL；来自 `a:hlinkClick`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+    /// 超链接动作（例如 `ppaction://media` / `ppaction://hlinkfile`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_action: Option<String>,
+    /// 嵌入媒体条目（`ppt/media/...`）；空表示非嵌入媒体。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_entry: Option<String>,
+    /// 媒体种类：video / audio。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<String>,
 }
 
 /// 解析告警：畸形 / 未知节点被跳过时聚合记录（不 panic、不整份失败）。
@@ -512,17 +903,18 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
     let mut state = PptxParseState::default();
 
     let order = parse_slide_order(&parts.presentation_xml, &parts.rels_xml);
+    let (slide_width, slide_height) = pptx_render::parse_slide_size(&parts.presentation_xml);
 
     // slide 条目名 → 原文。
-    let mut slide_xml: HashMap<String, String> = HashMap::new();
-    for (name, xml) in parts.slides {
-        slide_xml.insert(name, xml);
+    let mut slide_xml: HashMap<String, &str> = HashMap::new();
+    for (name, xml) in &parts.slides {
+        slide_xml.insert(name.clone(), xml.as_str());
     }
 
     let mut slides = Vec::new();
     for entry in order {
         let xml = match slide_xml.get(&entry) {
-            Some(x) => x,
+            Some(x) => *x,
             None => {
                 state.warn("slide-missing", format!("缺少 slide 条目：{entry}"));
                 continue;
@@ -534,7 +926,16 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
         if let Some(t) = &title {
             blocks.retain(|b| b != t);
         }
-        slides.push(PptxSlide { title, blocks });
+        let rendered = pptx_render::parse_slide_render(&entry, xml, &parts);
+        slides.push(PptxSlide {
+            title,
+            blocks,
+            width: slide_width,
+            height: slide_height,
+            background: rendered.background,
+            background_image: rendered.background_image,
+            shapes: rendered.shapes,
+        });
     }
 
     if !state.warnings.is_empty() {
@@ -545,6 +946,179 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
         );
     }
     Ok(slides)
+}
+
+/// 支持播放 / 交给视频引擎的媒体扩展名（视频 / 音频）。
+fn is_player_media_ext(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "mp4"
+            | "m4v"
+            | "mov"
+            | "webm"
+            | "mkv"
+            | "avi"
+            | "wmv"
+            | "mpg"
+            | "mpeg"
+            | "mp3"
+            | "m4a"
+            | "wav"
+            | "flac"
+            | "ogg"
+            | "aac"
+    )
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(hi), Some(lo)) = (hi, lo) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 把演示内的嵌入媒体提取到临时目录，或解析外链本地媒体路径。
+/// 只读源 pptx；提取文件放在 `temp_dir/biaoyue-pptx-media/`，供 video 引擎通过
+/// 既有 `open_file_direct → register_media_path` 通路播放。
+pub fn resolve_pptx_media_sync(
+    pptx_path: &Path,
+    media_entry: Option<&str>,
+    href: Option<&str>,
+) -> Result<String, AppError> {
+    if let Some(entry) = media_entry.map(str::trim).filter(|s| !s.is_empty()) {
+        if !is_safe_entry_name(entry) || !entry.starts_with(MEDIA_PREFIX) {
+            return Err(validation("pptx", format!("媒体条目非法：{entry}")));
+        }
+        let ext = entry.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if !is_player_media_ext(&ext) {
+            return Err(validation("pptx", format!("不支持的媒体格式：{entry}")));
+        }
+        let file = std::fs::File::open(pptx_path)
+            .map_err(|e| io(&format!("打开 {}", pptx_path.display()), e))?;
+        let mut archive = zip::ZipArchive::new(file).map_err(|e| zip_err("打开 zip", e))?;
+        let mut entry_reader = archive
+            .by_name(entry)
+            .map_err(|_| validation("pptx", format!("演示内缺少媒体：{entry}")))?;
+        if entry_reader.is_symlink() {
+            return Err(validation("pptx", "媒体条目为符号链接，已拒绝"));
+        }
+        let declared = entry_reader.size();
+        if declared == 0 {
+            return Err(validation("pptx", "媒体文件为空"));
+        }
+        // 单个视频上限 512 MB（流式落盘，不整段进内存）。
+        let max_bytes = 512 * 1024 * 1024u64;
+        if declared > max_bytes {
+            return Err(validation(
+                "pptx",
+                format!("媒体文件过大（{declared} 字节，上限 {max_bytes}）"),
+            ));
+        }
+        let cache_dir = std::env::temp_dir().join("biaoyue-pptx-media");
+        std::fs::create_dir_all(&cache_dir).map_err(|e| io("创建媒体缓存目录", e))?;
+        let mut hasher = Sha256::new();
+        hasher.update(pptx_path.to_string_lossy().as_bytes());
+        hasher.update(b"\0");
+        hasher.update(entry.as_bytes());
+        let digest = hasher.finalize();
+        let mut key = String::with_capacity(24);
+        for b in digest.iter().take(12) {
+            key.push_str(&format!("{b:02x}"));
+        }
+        let target = cache_dir.join(format!("{key}.{ext}"));
+        if let Ok(meta) = std::fs::metadata(&target) {
+            if meta.len() == declared {
+                return Ok(target.to_string_lossy().into_owned());
+            }
+        }
+        let tmp = cache_dir.join(format!("{key}.{ext}.part"));
+        {
+            let mut out = std::fs::File::create(&tmp).map_err(|e| io("写入媒体缓存", e))?;
+            let copied = std::io::copy(&mut entry_reader.by_ref().take(max_bytes + 1), &mut out)
+                .map_err(|e| io("提取嵌入媒体", e))?;
+            if copied > max_bytes {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(validation("pptx", "媒体实际大小超过上限"));
+            }
+            out.flush().map_err(|e| io("刷新媒体缓存", e))?;
+        }
+        std::fs::rename(&tmp, &target).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            io("落盘媒体缓存", e)
+        })?;
+        return Ok(target.to_string_lossy().into_owned());
+    }
+
+    if let Some(raw_href) = href.map(str::trim).filter(|s| !s.is_empty()) {
+        if raw_href.starts_with("http://")
+            || raw_href.starts_with("https://")
+            || raw_href.starts_with("data:")
+        {
+            return Err(validation("pptx", "仅支持打开本地视频文件"));
+        }
+        let mut decoded = percent_decode(raw_href).replace('\\', "/");
+        if let Some(rest) = decoded.strip_prefix("file://localhost") {
+            decoded = rest.to_string();
+        } else if let Some(rest) = decoded.strip_prefix("file://") {
+            decoded = rest.to_string();
+        }
+        let ext = decoded
+            .rsplit_once('.')
+            .map(|(_, e)| e.split(['?', '#']).next().unwrap_or(e).to_ascii_lowercase())
+            .unwrap_or_default();
+        if !is_player_media_ext(&ext) {
+            return Err(validation("pptx", format!("不支持打开该链接：{raw_href}")));
+        }
+        let candidate = PathBuf::from(&decoded);
+        let resolved = if candidate.is_absolute() {
+            candidate
+        } else {
+            pptx_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(candidate)
+        };
+        if !resolved.is_file() {
+            return Err(validation(
+                "pptx",
+                format!("视频文件不在演示同目录：{}", resolved.to_string_lossy()),
+            ));
+        }
+        return Ok(resolved.to_string_lossy().into_owned());
+    }
+
+    Err(validation("pptx", "缺少媒体引用"))
+}
+
+/// 解析嵌入媒体 / 外链本地媒体，返回可供视频页签打开的文件路径。
+#[tauri::command]
+pub async fn resolve_pptx_media(
+    path: String,
+    media_entry: Option<String>,
+    href: Option<String>,
+) -> Result<String, AppError> {
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || {
+        resolve_pptx_media_sync(&target, media_entry.as_deref(), href.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Validation {
+        context: "pptx".into(),
+        message: format!("媒体解析任务失败：{e}"),
+    })?
 }
 
 /// 只读查看入口（format-readonly-xlsx-pptx task4）：从 pptx 路径受限解包并
@@ -829,14 +1403,233 @@ mod tests {
     }
 
     #[test]
+    fn parse_builds_structured_shapes_layout_and_theme() {
+        let theme = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="T"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="111111"/></a:dk2><a:lt2><a:srgbClr val="EEEEEE"/></a:lt2><a:accent1><a:srgbClr val="40BAD2"/></a:accent1></a:clrScheme></a:themeElements></a:theme>"#;
+        let master = r#"<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="1" name="bar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp></p:spTree></p:cSld><p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="3600"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle><a:lvl1pPr><a:defRPr sz="2000"><a:solidFill><a:srgbClr val="222222"/></a:solidFill></a:defRPr></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>"#;
+        let layout = r#"<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld name="L"><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="500000" y="300000"/><a:ext cx="6000000" cy="700000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>占位</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sldLayout>"#;
+        let layout_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"#;
+        let slide_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>"#;
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="3" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN"/><a:t>合成标题</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:pic><p:nvPicPr><p:cNvPr id="4" name="pic"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr><a:xfrm><a:off x="100000" y="100000"/><a:ext cx="200000" cy="100000"/></a:xfrm></p:spPr></p:pic>
+          <p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="2000000" cy="1000000"/><a:chOff x="0" y="0"/><a:chExt cx="1000" cy="1000"/></a:xfrm></p:grpSpPr><p:sp><p:nvSpPr><p:cNvPr id="6" name="child"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="100" y="200"/><a:ext cx="300" cy="400"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:spPr></p:sp></p:grpSp>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="7" name="tbl"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="200000" y="300000"/><a:ext cx="4000000" cy="1000000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid><a:gridCol w="2000000"/><a:gridCol w="2000000"/></a:tblGrid><a:tr h="500000"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1800"/><a:t>表头1</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1800"/><a:t>表头2</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr><a:tr h="500000"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1200"/><a:t>值1</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1200"/><a:t>值2</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        const presentation: &str = r#"<p:presentation xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"#;
+        let dir = temp_dir("structured");
+        let path = dir.path().join("structured.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, presentation.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, rels.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                ("ppt/slides/_rels/slide1.xml.rels", slide_rels.as_bytes()),
+                ("ppt/slideLayouts/slideLayout1.xml", layout.as_bytes()),
+                (
+                    "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+                    layout_rels.as_bytes(),
+                ),
+                ("ppt/slideMasters/slideMaster1.xml", master.as_bytes()),
+                ("ppt/theme/theme1.xml", theme.as_bytes()),
+                ("ppt/media/image1.png", b"PNGDATA"),
+            ],
+        );
+
+        let slides = parse_pptx_document(&path).expect("应解析结构化幻灯片");
+        assert_eq!(slides.len(), 1);
+        let slide = &slides[0];
+        assert_eq!(slide.width, Some(12192000.0));
+        assert_eq!(slide.height, Some(6858000.0));
+        assert_eq!(slide.background.as_deref(), Some("#FFFFFF"));
+        // 母版静态装饰条 + slide 的标题 / 图片 / 组合内形状 / 表格
+        assert_eq!(slide.shapes.len(), 5);
+
+        let bar = &slide.shapes[0];
+        assert_eq!(
+            (bar.kind.as_str(), bar.fill.as_deref()),
+            ("shape", Some("#40BAD2"))
+        );
+        assert_eq!(bar.w, 1000000.0);
+
+        let title = &slide.shapes[1];
+        assert_eq!(
+            (title.x, title.y, title.w, title.h),
+            (500000.0, 300000.0, 6000000.0, 700000.0)
+        );
+        let tp = title.paragraphs.first().expect("title paragraph");
+        assert_eq!(tp.align.as_deref(), Some("center"));
+        assert_eq!(tp.runs[0].text, "合成标题");
+        assert_eq!(tp.runs[0].size, Some(36.0));
+        assert_eq!(tp.runs[0].color.as_deref(), Some("#FFFFFF"));
+
+        let pic = slide
+            .shapes
+            .iter()
+            .find(|s| s.kind == "image")
+            .expect("image shape");
+        assert!(pic
+            .image
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("data:image/png;base64,"));
+        assert_eq!(
+            (pic.x, pic.y, pic.w, pic.h),
+            (100000.0, 100000.0, 200000.0, 100000.0)
+        );
+
+        let grouped = slide
+            .shapes
+            .iter()
+            .find(|s| s.x == 1200000.0)
+            .expect("grouped shape");
+        assert_eq!(
+            (grouped.y, grouped.w, grouped.h),
+            (1200000.0, 600000.0, 400000.0)
+        );
+        assert_eq!(grouped.geom.as_deref(), Some("roundRect"));
+        assert_eq!(grouped.fill.as_deref(), Some("#40BAD2"));
+
+        let table_shape = slide
+            .shapes
+            .iter()
+            .find(|s| s.kind == "table")
+            .expect("table");
+        let table = table_shape.table.as_ref().expect("table payload");
+        assert_eq!(table.col_widths, vec![2000000.0, 2000000.0]);
+        assert_eq!(table.rows.len(), 2);
+        assert_eq!(table.header_fill.as_deref(), Some("#40BAD2"));
+        assert_eq!(table.rows[0].cells[0].paragraphs[0].runs[0].text, "表头1");
+        assert_eq!(
+            table.rows[1].cells[1].paragraphs[0].runs[0].size,
+            Some(12.0)
+        );
+    }
+
+    #[test]
     fn pptx_slide_serializes_to_camel_case() {
         let slides = vec![PptxSlide {
             title: Some("标题".into()),
             blocks: vec!["正文".into()],
+            width: Some(12192000.0),
+            height: Some(6858000.0),
+            background: None,
+            background_image: None,
+            shapes: Vec::new(),
         }];
         let json = serde_json::to_string(&slides).expect("应可序列化");
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v[0]["title"], "标题");
         assert_eq!(v[0]["blocks"][0], "正文");
+    }
+
+    #[test]
+    fn parse_media_links_rich_paragraphs_and_table_cell_style() {
+        let presentation = r#"<p:presentation xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"#;
+        let slide_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>
+          <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/video" Target="../media/video1.mp4"/>
+          <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="开箱即用场景.wmv" TargetMode="External"/>
+        </Relationships>"#;
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:pic><p:nvPicPr><p:cNvPr id="2" name="video"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr/><p:nvPr><a:videoFile r:link="rId3"/></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr><a:xfrm><a:off x="100000" y="100000"/><a:ext cx="900000" cy="900000"/></a:xfrm></p:spPr></p:pic>
+          <p:pic><p:nvPicPr><p:cNvPr id="3" name="link"><a:hlinkClick r:id="rId4" action="ppaction://hlinkfile"/></p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr><a:xfrm><a:off x="1100000" y="100000"/><a:ext cx="900000" cy="900000"/></a:xfrm></p:spPr></p:pic>
+          <p:sp><p:nvSpPr><p:cNvPr id="4" name="text"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="100000" y="1200000"/><a:ext cx="3000000" cy="1000000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>
+            <a:p><a:pPr marL="558800" indent="-296545"><a:lnSpc><a:spcPts val="2120"/></a:lnSpc><a:spcBef><a:spcPts val="400"/></a:spcBef><a:spcAft><a:spcPts val="200"/></a:spcAft><a:tabLst><a:tab pos="419735" algn="l"/></a:tabLst></a:pPr>
+              <a:r><a:rPr sz="1300" b="1" spc="40"><a:solidFill><a:srgbClr val="0066CC"/></a:solidFill></a:rPr><a:t>	标题</a:t></a:r>
+              <a:r><a:rPr sz="1300"/><a:t>内容</a:t></a:r>
+            </a:p>
+          </p:txBody></p:sp>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="5" name="tbl"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3000000" cy="1000000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblGrid><a:gridCol w="3000000"/></a:tblGrid><a:tr h="1000000"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1600"/><a:t>单元格</a:t></a:r></a:p></a:txBody><a:tcPr marL="0" marR="0" marT="0" marB="0" anchor="ctr"><a:lnL w="3175"><a:solidFill><a:srgbClr val="0066CC"/></a:solidFill><a:prstDash val="solid"/></a:lnL><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:tcPr></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let dir = temp_dir("media-rich");
+        let path = dir.path().join("media.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, presentation.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, rels.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                ("ppt/slides/_rels/slide1.xml.rels", slide_rels.as_bytes()),
+                ("ppt/media/image1.png", b"PNGDATA"),
+                ("ppt/media/video1.mp4", b"MP4DATA"),
+            ],
+        );
+        let slides = parse_pptx_document(&path).expect("parse");
+        assert_eq!(slides.len(), 1);
+        let shapes = &slides[0].shapes;
+        let video = shapes
+            .iter()
+            .find(|s| s.media_entry.is_some())
+            .expect("video shape");
+        assert_eq!(video.media_entry.as_deref(), Some("ppt/media/video1.mp4"));
+        assert_eq!(video.media_kind.as_deref(), Some("video"));
+        assert_eq!(video.link_action.as_deref(), Some("ppaction://media"));
+        let linked = shapes
+            .iter()
+            .find(|s| s.href.is_some())
+            .expect("linked shape");
+        assert_eq!(linked.href.as_deref(), Some("开箱即用场景.wmv"));
+        assert_eq!(linked.link_action.as_deref(), Some("ppaction://hlinkfile"));
+
+        let text = shapes
+            .iter()
+            .find(|s| !s.paragraphs.is_empty())
+            .expect("text shape");
+        let para = &text.paragraphs[0];
+        assert_eq!(para.margin_left, Some(558800.0));
+        assert_eq!(para.indent, Some(-296545.0));
+        assert_eq!(para.tabs, vec![419735.0]);
+        assert_eq!(para.line_spacing_pt, Some(21.2));
+        assert_eq!(para.space_before, Some(4.0));
+        assert_eq!(para.space_after, Some(2.0));
+        assert!(para.runs[0].text.contains('\t'));
+        assert_eq!(para.runs[0].letter_spacing, Some(0.4));
+
+        let table = shapes
+            .iter()
+            .find(|s| s.kind == "table")
+            .expect("table")
+            .table
+            .clone()
+            .expect("table data");
+        let cell = &table.rows[0].cells[0];
+        assert_eq!(cell.fill.as_deref(), Some("#FFFFFF"));
+        assert_eq!(cell.anchor.as_deref(), Some("middle"));
+        assert_eq!(cell.padding, Some([0.0, 0.0, 0.0, 0.0]));
+        let left = cell
+            .borders
+            .as_ref()
+            .and_then(|b| b.left.as_ref())
+            .expect("left border");
+        assert_eq!(left.color.as_deref(), Some("#0066CC"));
+        assert_eq!(left.width, 3175.0);
+    }
+
+    #[test]
+    fn resolve_pptx_media_extracts_embedded_and_resolves_local_link() {
+        let dir = temp_dir("resolve-media");
+        let path = dir.path().join("deck.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, b"<presentation/>"),
+                ("ppt/media/media1.mp4", b"MP4-CONTENT"),
+            ],
+        );
+        let extracted = resolve_pptx_media_sync(&path, Some("ppt/media/media1.mp4"), None)
+            .expect("embedded media extracted");
+        assert_eq!(std::fs::read(&extracted).unwrap(), b"MP4-CONTENT");
+        let _ = std::fs::remove_file(&extracted);
+
+        let sibling = dir.path().join("开箱 即用.wmv");
+        std::fs::write(&sibling, b"WMV").unwrap();
+        let resolved = resolve_pptx_media_sync(&path, None, Some("开箱%20即用.wmv"))
+            .expect("local link resolved");
+        assert_eq!(PathBuf::from(&resolved), sibling);
+        assert!(resolve_pptx_media_sync(&path, None, Some("../escape.mp4")).is_err());
+        assert!(resolve_pptx_media_sync(&path, Some("ppt/media/../evil.mp4"), None).is_err());
     }
 }

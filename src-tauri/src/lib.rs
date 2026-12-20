@@ -719,6 +719,7 @@ pub fn run() {
             xlsx_viewer::read_xlsx_document,
             xlsx_viewer::read_xlsx_model,
             pptx_viewer::read_pptx_document,
+            pptx_viewer::resolve_pptx_media,
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,
             drawio_viewer::read_drawio_document,

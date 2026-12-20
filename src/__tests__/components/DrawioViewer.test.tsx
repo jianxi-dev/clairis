@@ -45,15 +45,10 @@ const RAW_XML =
   `<diagram id="page2" name="Compressed-Page">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="10" value="Alpha" style="ellipse;fillColor=#f8cecc;" vertex="1" parent="1"&gt;&lt;mxGeometry x="120" y="120" width="120" height="80" as="geometry"/&gt;&lt;/mxCell&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram>` +
   "</mxfile>";
 
-
-function mockRead(
-  pages: DrawioPages = PAGES,
-  rawXml: string = RAW_XML,
-): void {
+function mockRead(pages: DrawioPages = PAGES, rawXml: string = RAW_XML): void {
   invokeMock.mockImplementation((cmd: string) => {
     if (cmd === "read_drawio_pages") return Promise.resolve(pages);
-    if (cmd === "read_file_base64")
-      return Promise.resolve(btoa(rawXml));
+    if (cmd === "read_file_base64") return Promise.resolve(btoa(rawXml));
     return Promise.resolve(null);
   });
 }
@@ -125,6 +120,13 @@ describe("DrawioViewer 官方 viewer 沙箱渲染", () => {
     expect(srcdoc).toContain("window.DRAWIO_BASE_URL");
     expect(srcdoc).toContain("extFonts");
     expect(srcdoc).toContain("backgroundImage");
+    // 交互：拖动平移 / 滚轮 / 捏合 / 容器尺寸变化自动适应。
+    expect(srcdoc).toContain("ResizeObserver");
+    expect(srcdoc).toContain("pointerdown");
+    expect(srcdoc).toContain("gesturechange");
+    expect(srcdoc).toContain("applyScale");
+    expect(srcdoc).toContain("drawio:scale");
+    expect(srcdoc).toContain("drawio:zoom");
     // 未配置 url（GraphViewer.getUrl 不会发 GET）。
     expect(srcdoc).not.toMatch(/(^|[^a-z])url\s*:/);
   });
@@ -160,6 +162,45 @@ describe("DrawioViewer 官方 viewer 沙箱渲染", () => {
       ).not.toBeNull();
     });
     expect(container.textContent).toContain("不支持的自定义 stencil");
+  });
+
+  it("过滤无操作价值的未知单元格告警；其余告警仍显式展示", async () => {
+    mockRead({
+      ...PAGES,
+      warnings: [
+        { kind: "unknown-cell", detail: "未知单元格 2" },
+        { kind: "unknown-element", detail: "未知元素 3" },
+        { kind: "unknown-cell-child", detail: "未知子元素 4" },
+      ],
+    });
+    const quiet = render(<DrawioViewer filePath="/tmp/quiet.drawio" />);
+    await waitFor(() => {
+      expect(
+        quiet.container.querySelector('[data-testid="drawio-frame"]'),
+      ).not.toBeNull();
+    });
+    expect(
+      quiet.container.querySelector('[data-testid="drawio-warning-bar"]'),
+    ).toBeNull();
+    expect(quiet.container.textContent).not.toContain("未知单元格");
+    cleanup();
+
+    mockRead({
+      ...PAGES,
+      warnings: [
+        { kind: "unknown-cell", detail: "未知单元格 2" },
+        { kind: "unknown-stencil", detail: "未知 stencil x" },
+      ],
+    });
+    const mixed = render(<DrawioViewer filePath="/tmp/mixed.drawio" />);
+    await waitFor(() => {
+      expect(
+        mixed.container.querySelector('[data-testid="drawio-warning-bar"]'),
+      ).not.toBeNull();
+    });
+    expect(mixed.container.textContent).toContain("不支持的自定义 stencil");
+    expect(mixed.container.textContent).toContain("共 1 条");
+    expect(mixed.container.textContent).not.toContain("未知单元格");
   });
 
   it("原文含不受支持的库 stencil 时自动告警（不依赖后端告警）", async () => {

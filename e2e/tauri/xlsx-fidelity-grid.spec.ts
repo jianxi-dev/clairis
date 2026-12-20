@@ -348,3 +348,300 @@ test("xlsx 页签不可保存：Cmd+S 不写盘（__save_calls__ 为 0）", asyn
     })
     .toBe(0);
 });
+
+test("xlsx 业务表形状回归：行高 pt→px、稀疏格按 reference 落列、纵向合并铺高不拉伸同行、横向合并铺满列宽", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__biaoyue_xlsx_model__ = [
+      {
+        name: "Q2",
+        rows: [
+          {
+            cells: [
+              { reference: "A1", value: "华北大区", kind: "text" },
+              { reference: "B1", value: "合并表头", kind: "text" },
+            ],
+            rowIndex: 1,
+            height: 14.6,
+            hidden: false,
+          },
+          {
+            cells: [{ reference: "C2", value: "稀疏格", kind: "text" }],
+            rowIndex: 2,
+            height: 36,
+            hidden: false,
+          },
+          {
+            cells: [
+              { reference: "B3", value: "第三行", kind: "text" },
+              { reference: "C3", value: "值", kind: "text" },
+            ],
+            rowIndex: 3,
+            height: 36,
+            hidden: false,
+          },
+        ],
+        cols: [
+          { min: 1, max: 1, width: 10, hidden: false },
+          { min: 2, max: 2, width: 10, hidden: false },
+          { min: 3, max: 3, width: 20, hidden: false },
+        ],
+        merges: [{ range: "A1:A3" }, { range: "B1:C1" }],
+      },
+    ];
+  });
+  await openFile(page, "/Users/test/q2-real-shape.xlsx");
+  await expect(page.getByTestId("xlsx-table")).toBeVisible();
+
+  const geom = await page.evaluate(() => {
+    const rect = (title: string) => {
+      const el = document.querySelector(
+        `[data-testid="xlsx-cell"][title="${title}"]`,
+      ) as HTMLElement | null;
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x, w: r.width, h: r.height, right: r.right };
+    };
+    const rows = Array.from(
+      document.querySelectorAll('[data-testid="xlsx-row"]'),
+    ).map((el) => el.getBoundingClientRect().height);
+    return {
+      a1: rect("A1"),
+      b1: rect("B1"),
+      c2: rect("C2"),
+      c3: rect("C3"),
+      b3: rect("B3"),
+      rows,
+    };
+  });
+  expect(geom.a1).not.toBeNull();
+  expect(geom.b1).not.toBeNull();
+  expect(geom.c2).not.toBeNull();
+  expect(geom.c3).not.toBeNull();
+  expect(geom.b3).not.toBeNull();
+
+  // 行高 pt→px：36pt = 48px（不是原值 px）；纵向合并总高 = 三行行高之和。
+  expect(geom.c3!.h).toBeCloseTo(48, 1);
+  expect(geom.c2!.h).toBeCloseTo(48, 1);
+  expect(geom.a1!.h).toBeCloseTo(geom.rows[0] + geom.rows[1] + geom.rows[2], 1);
+  // 稀疏行 C2 按 reference 落在第 3 列（不是左移到 A 列），与 C3 右缘对齐。
+  expect(geom.c2!.x).toBeGreaterThan(geom.b3!.x);
+  expect(Math.abs(geom.c2!.right - geom.c3!.right)).toBeLessThanOrEqual(1);
+  // 横向合并 B1:C1 铺满 B+C 两列宽（非只占首列宽）。
+  expect(geom.b1!.w).toBeCloseTo(geom.b3!.w + geom.c3!.w, 1);
+  expect(Math.abs(geom.b1!.right - geom.c3!.right)).toBeLessThanOrEqual(1);
+});
+
+test("xlsx 冻结列横向滚动时不被滚动列覆盖，列边界可拖拽调宽", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__biaoyue_xlsx_model__ = [
+      {
+        name: "Freeze",
+        rows: [
+          {
+            cells: [
+              { reference: "A1", value: "冻结表头A", kind: "text" },
+              { reference: "B1", value: "冻结表头B", kind: "text" },
+              { reference: "C1", value: "滚动表头C", kind: "text" },
+              { reference: "D1", value: "滚动表头D", kind: "text" },
+            ],
+            rowIndex: 1,
+            hidden: false,
+          },
+          {
+            cells: [
+              { reference: "A2", value: "数据A", kind: "text" },
+              { reference: "B2", value: "数据B", kind: "text" },
+              { reference: "C2", value: "数据C", kind: "text" },
+              { reference: "D2", value: "数据D", kind: "text" },
+            ],
+            rowIndex: 2,
+            hidden: false,
+          },
+        ],
+        cols: [1, 2, 3, 4].map((c) => ({
+          min: c,
+          max: c,
+          width: 10,
+          hidden: false,
+        })),
+        freeze: { xSplit: 2, ySplit: 1, topLeftCell: "C2" },
+      },
+    ];
+  });
+  await openFile(page, "/Users/test/freeze.xlsx");
+  await expect(page.getByTestId("xlsx-table")).toBeVisible();
+
+  // 拖拽 A 列右侧手柄 +50px，列宽随之变化。
+  const widthOfA2 = () =>
+    page.evaluate(
+      () =>
+        document.querySelector('[title="A2"]')!.getBoundingClientRect().width,
+    );
+  const before = await widthOfA2();
+  const handleBox = await page
+    .getByTestId("xlsx-col-resizer")
+    .first()
+    .boundingBox();
+  expect(handleBox).not.toBeNull();
+  await page.mouse.move(handleBox!.x + handleBox!.width / 2, handleBox!.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(
+    handleBox!.x + handleBox!.width / 2 + 50,
+    handleBox!.y + 8,
+    { steps: 4 },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(async () => Math.round((await widthOfA2()) - before))
+    .toBe(50);
+
+  // 冻结 A/B 两列后横向滚动：滚动列表头不得覆盖冻结列 B 的表头 / 数据。
+  await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="xlsx-grid-scroll"]',
+    ) as HTMLElement;
+    el.scrollLeft = 120;
+  });
+  await page.waitForTimeout(120);
+  const hit = await page.evaluate(() => {
+    const probe = (title: string) => {
+      const target = document.querySelector(
+        `[title="${title}"]`,
+      ) as HTMLElement;
+      const rect = target.getBoundingClientRect();
+      const hitEl = document
+        .elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        ?.closest('[data-testid="xlsx-cell"]') as HTMLElement | null;
+      return hitEl?.title ?? null;
+    };
+    return { header: probe("B1"), data: probe("B2") };
+  });
+  expect(hit.header).toBe("B1");
+  expect(hit.data).toBe("B2");
+});
+
+test("xlsx 列宽手柄覆盖整表（首行合并也可拖）+ 缩放不改变页签字号", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__biaoyue_xlsx_model__ = [
+      {
+        name: "MergedHead",
+        rows: [
+          {
+            cells: [
+              { reference: "A1", value: "合并标题", kind: "text" },
+              { reference: "B1", value: "", kind: "empty" },
+              { reference: "C1", value: "", kind: "empty" },
+              { reference: "D1", value: "", kind: "empty" },
+            ],
+            rowIndex: 1,
+            height: 30,
+            hidden: false,
+          },
+          {
+            cells: [
+              { reference: "A2", value: "行2A", kind: "text" },
+              { reference: "B2", value: "行2B", kind: "text" },
+              { reference: "C2", value: "行2C", kind: "text" },
+              { reference: "D2", value: "行2D", kind: "text" },
+            ],
+            rowIndex: 2,
+            hidden: false,
+          },
+          {
+            cells: [
+              { reference: "A3", value: "行3A", kind: "text" },
+              { reference: "B3", value: "行3B", kind: "text" },
+              { reference: "C3", value: "行3C", kind: "text" },
+              { reference: "D3", value: "行3D", kind: "text" },
+            ],
+            rowIndex: 3,
+            hidden: false,
+          },
+          {
+            cells: [
+              { reference: "A4", value: "行4A", kind: "text" },
+              { reference: "B4", value: "行4B", kind: "text" },
+              { reference: "C4", value: "行4C", kind: "text" },
+              { reference: "D4", value: "行4D", kind: "text" },
+            ],
+            rowIndex: 4,
+            hidden: false,
+          },
+        ],
+        cols: [1, 2, 3, 4].map((c) => ({
+          min: c,
+          max: c,
+          width: 10,
+          hidden: false,
+        })),
+        merges: [{ range: "A1:D1" }],
+      },
+    ];
+  });
+  await openFile(page, "/Users/test/merged-head.xlsx");
+  const grid = page.getByTestId("xlsx-table");
+  await expect(grid).toBeVisible();
+
+  // 每列右边界一个手柄（4 列 = 4 个），且覆盖整张网格高度（含合并首行）。
+  const handles = page.getByTestId("xlsx-col-resizer");
+  await expect(handles).toHaveCount(4);
+  const box = (await grid.boundingBox())!;
+  await expect
+    .poll(async () => {
+      const hb = await handles.first().boundingBox();
+      return hb ? Math.round(hb.height) : 0;
+    })
+    .toBe(Math.round(box.height));
+
+  // 在最底部一行（行 4）的列边界拖拽：列宽变化 50px。
+  const before = await page.evaluate(() => {
+    const row = document.querySelector('[title="A2"]') as HTMLElement;
+    return row.getBoundingClientRect().width;
+  });
+  const hb = (await handles.first().boundingBox())!;
+  await page.mouse.move(hb.x + hb.width / 2, box.y + box.height - 8);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + hb.width / 2 + 50, box.y + box.height - 8, {
+    steps: 4,
+  });
+  await page.mouse.up();
+  await expect
+    .poll(async () =>
+      Math.round(
+        (await page.evaluate(() => {
+          const row = document.querySelector('[title="A2"]') as HTMLElement;
+          return row.getBoundingClientRect().width;
+        })) - before,
+      ),
+    )
+    .toBe(50);
+
+  // 缩放：网格整体 zoom=1.1；sheet 页签字号保持固定（不被 Cmd+/- 误放大）。
+  const tabFontBefore = await page
+    .getByTestId("xlsx-sheet-tab")
+    .first()
+    .evaluate((el) => getComputedStyle(el).fontSize);
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+  });
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("110%");
+  expect(await grid.evaluate((el) => getComputedStyle(el).zoom)).toBe("1.1");
+  expect(
+    await page
+      .getByTestId("xlsx-sheet-tab")
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontSize),
+  ).toBe(tabFontBefore);
+});

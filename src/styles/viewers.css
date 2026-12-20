@@ -61,6 +61,97 @@
   margin-bottom: 0;
 }
 
+/* ── 查看器工具条（缩放 / 翻页；docx / xlsx / pptx / excalidraw 共用）──
+ * 工具条不随内容缩放：只放大文档本体（CSS zoom 作用于内容容器）。 */
+.viewer-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75em;
+  padding: 0.35rem 0.5rem;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-sunken);
+  color: var(--viewer-ink-2);
+}
+
+.viewer-toolbar-leading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82em;
+}
+
+.viewer-zoom-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  margin-inline-start: auto;
+}
+
+.viewer-zoom-button,
+.viewer-zoom-value {
+  min-width: 1.8em;
+  padding: 0.2em 0.55em;
+  border: 0.0625rem solid transparent;
+  border-radius: var(--viewer-radius);
+  background: transparent;
+  color: var(--viewer-ink-2);
+  font: inherit;
+  font-size: 0.82em;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.viewer-zoom-button {
+  font-size: 0.95em;
+  font-weight: 600;
+}
+
+.viewer-zoom-value {
+  min-width: 3.4em;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-zoom-button:hover:not(:disabled),
+.viewer-zoom-value:hover {
+  background: var(--viewer-paper);
+  border-color: var(--viewer-line);
+  color: var(--viewer-ink-strong);
+}
+
+.viewer-zoom-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.viewer-toolbar-button {
+  padding: 0.2em 0.6em;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-paper);
+  color: var(--viewer-ink-2);
+  font: inherit;
+  font-size: 0.82em;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.viewer-toolbar-button:hover:not(:disabled) {
+  background: var(--viewer-sunken);
+  color: var(--viewer-ink-strong);
+}
+
+.viewer-toolbar-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 /* ── 标题 ─────────────────────────────────────────────── */
 .viewer-scope h1,
 .viewer-scope h2,
@@ -126,7 +217,10 @@
 
 /* ── 段落与行内文本 ───────────────────────────────────── */
 .viewer-scope p {
-  text-wrap: pretty;
+  /* 只读 Office 查看器不做 pretty 孤行均衡：WebKit 对 CJK 窄表格单元格的
+   * text-wrap: pretty 会大幅缩短每行（右侧留大片空白），且会改变 PPTX 段落
+   * 的原始折行位置；这里一律按普通 wrap 断行。 */
+  text-wrap: wrap;
 }
 
 .viewer-scope strong {
@@ -225,22 +319,39 @@
 /* ── 3a. docx（docx-preview 视觉层 / format-fidelity-a 票 2.3）──
  * docx-preview 把 `<section class="docx">` 写进 .docx-body、`<style>` 写进
  * .docx-styles。这里只约束容器几何与作用域：
- * - 纸张宽度上限、超宽表格横向滚动（复用 .table-wrap）；
- * - 编号字形 / 字号段距由 docx-preview 生成的 stylesheet 驱动（在 .docx-styles），
- *   本文件不覆盖其数值；
+ * - 纸张 / 表格 / 单元格边框、内边距、对齐、列宽一律由 docx-preview 的
+ *   inline style 与生成 stylesheet 驱动（本文件不覆盖，否则会吃掉表格的
+ *   tcBorders / tcW 与单元格对齐，出现边框缺失或宽度与原文不一致）；
+ * - 只补容器级约束：纸张最大宽度、图片自适应、长词换行；
  * - 颜色继承 .viewer-scope 的墨色（docx-preview 默认黑字在深色主题下不可读）。
  * 视觉数值只用 rem / em / var()，不写裸 px。 */
 .docx-body {
   width: 100%;
   max-width: 100%;
+  transition: zoom 120ms ease;
 }
 
 .docx-body section.docx {
-  /* 纸张不撑破视口：超宽内容由内部 .table-wrap 横向滚动 */
+  /* 纸张不撑破视口：超宽内容由外层滚动容器横向滚动。
+   * 页面宽度跟随页面宽度滑块（--type-measure，由状态栏滑块 / 设置页驱动）：
+   * 不再被 docx-preview 写死的 A4 595pt 钉死——宽屏时页面可拉宽，表格随之
+   * 获得更多列宽，避免多列表格挤成逐字竖排；下限仍是 A4 宽度。 */
+  width: min(100%, max(595.3pt, var(--type-measure, 595.3pt))) !important;
   max-width: 100%;
   margin-inline: auto;
   color: var(--viewer-ink);
   background: var(--viewer-paper);
+}
+
+/* 源表格宽度为 auto 时随页面宽度铺开（仅当页面被拉宽才有空间；默认 A4 下
+ * 与 docx-preview 原本的自动宽度一致）。固定 dxa / pct 宽度的表格保持源宽。 */
+.docx-body section.docx table[data-docx-table-autowidth="true"] {
+  width: 100% !important;
+  table-layout: auto !important;
+}
+
+.docx-body section.docx [data-docx-outline-key] {
+  scroll-margin-top: 4.5rem;
 }
 
 .docx-body section.docx article {
@@ -248,30 +359,155 @@
   margin-block: 0;
 }
 
-/* 表格容器：docx-preview 产出的 <table> 包一层滚动容器（超宽不挤压列）。 */
-.docx-body section.docx .table-wrap,
+/* 只压低 .viewer-scope 通用表格规则对 docx 的继承副作用（单元格边框 /
+ * 内边距 / 字号由 docx-preview 更高特异性的规则或 inline style 决定）。
+ * 通用 .viewer-scope td 的 border-bottom/right 会画出源文档不存在的假网格线，
+ * 这里显式清掉，网格线交给 enhance 层按源 tblBorders / table style 回写。 */
 .docx-body section.docx table {
-  max-width: 100%;
+  font-size: 1em;
+  width: auto;
+  border-collapse: collapse;
 }
 
-.docx-body section.docx table {
-  /* 列宽按内容自然分配，超宽时滚动（与 .viewer-scope table 同策略） */
-  width: max-content;
+.docx-body section.docx th,
+.docx-body section.docx td {
+  border: 0 none;
+}
+
+/* 源文档近白底纹（常见于 Word 转换后的 pPr/rPr w:shd FFFFFF）：纸张皮肤下
+ * 直接透出当前纸张，不再留下白色矩形；表格单元格铺当前纸色。 */
+.docx-body [data-docx-paper-bg] {
+  background-color: transparent !important;
+}
+
+.docx-body section.docx td[data-docx-paper-bg],
+.docx-body section.docx th[data-docx-paper-bg] {
+  background-color: var(--viewer-paper) !important;
+}
+
+/* 深色主题自适应：只作用于解析到显式浅底 / 深字 / 深边框的节点；亮色主题
+ * 完全不改源文档颜值。 !important 用来盖过 docx-preview 写入的 inline style。 */
+.dark .docx-body [data-docx-light-bg] {
+  background-color: color-mix(
+    in srgb,
+    var(--docx-orig-bg) 16%,
+    var(--viewer-paper)
+  ) !important;
+}
+
+.dark .docx-body [data-docx-dark-fg] {
+  color: color-mix(
+    in srgb,
+    var(--docx-orig-fg) 28%,
+    var(--viewer-ink)
+  ) !important;
+}
+
+.dark .docx-body [data-docx-border-top] {
+  border-top-color: color-mix(
+    in srgb,
+    var(--docx-orig-border-top) 34%,
+    var(--viewer-ink-3)
+  ) !important;
+}
+
+.dark .docx-body [data-docx-border-right] {
+  border-right-color: color-mix(
+    in srgb,
+    var(--docx-orig-border-right) 34%,
+    var(--viewer-ink-3)
+  ) !important;
+}
+
+.dark .docx-body [data-docx-border-bottom] {
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--docx-orig-border-bottom) 34%,
+    var(--viewer-ink-3)
+  ) !important;
+}
+
+.dark .docx-body [data-docx-border-left] {
+  border-left-color: color-mix(
+    in srgb,
+    var(--docx-orig-border-left) 34%,
+    var(--viewer-ink-3)
+  ) !important;
+}
+
+/* docx 大纲侧栏（与 markdown 的浮动 OutlineMenu 区分：docx 只读 viewer 内嵌） */
+.docx-shell {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.docx-main {
+  flex: 1 1 auto;
   min-width: 0;
-  font-size: 0.95em;
 }
 
-.docx-body section.docx td,
-.docx-body section.docx th {
-  padding: 0.55em 0.8em;
-  border-bottom: 0.0625rem solid var(--viewer-line);
-  text-align: start;
-  vertical-align: middle;
+.docx-outline {
+  position: sticky;
+  top: 3.75rem;
+  flex: 0 0 13rem;
+  max-height: calc(100vh - 6rem);
+  overflow: auto;
+  padding: 0.45rem;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-sunken);
+}
+
+.docx-outline-title {
+  margin: 0 0 0.35rem;
+  padding: 0.15rem 0.4rem;
+  color: var(--viewer-ink-3);
+  font-size: 0.75em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.docx-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docx-outline-item {
+  display: block;
+  width: 100%;
+  padding: 0.28em 0.45em;
+  border: 0;
+  border-radius: var(--viewer-radius);
+  background: transparent;
+  color: var(--viewer-ink-2);
+  font: inherit;
+  font-size: 0.82em;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
   overflow-wrap: anywhere;
 }
 
-.docx-body section.docx tr:last-child td {
-  border-bottom: 0;
+.docx-outline-item:hover {
+  background: var(--viewer-paper);
+  color: var(--viewer-ink-strong);
+}
+
+.docx-outline-item.is-active {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  font-weight: 600;
+}
+
+.docx-outline-empty {
+  padding: 0.35rem 0.4rem;
+  color: var(--viewer-ink-3);
+  font-size: 0.8em;
 }
 
 /* 嵌入图：自适应容器宽度，不撑破 */
@@ -297,10 +533,31 @@
  * 冻结行 / 列用 sticky 常驻；隐藏行列不渲染（模型已剔除）。
  * 视觉数值只来自模型与 token：发丝线 0.0625rem，不写 px。 */
 
+.xlsx-readonly {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 1rem;
+}
+
+.xlsx-readonly > .viewer-toolbar,
+.xlsx-readonly > .xlsx-sheet-tabs {
+  flex: 0 0 auto;
+}
+
 .xlsx-grid-wrap {
-  /* 行区间滚动容器：纵向滚动 + 横向滚动（宽表不挤压） */
-  max-height: 70vh;
+  /* 行区间滚动容器：吃掉查看器剩余全高，不再锁在 70vh 的小盒里 */
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
   overflow: auto;
+}
+
+/* 去掉通用 .table-wrap 给 xlsx 网格套上的圆角外框（用户只想要裸露的单元格
+ * 网格；横向滚动与列宽拖拽仍由 .xlsx-grid-wrap 自身承载）。 */
+.viewer-scope .xlsx-grid-wrap.table-wrap {
+  border: 0;
+  border-radius: 0;
 }
 
 .xlsx-grid {
@@ -313,7 +570,10 @@
   position: absolute;
   left: 0;
   display: grid;
-  /* 列轨道由 inline gridTemplateColumns 给；行高由 inline height 给 */
+  /* 列轨道由 inline gridTemplateColumns 给；行高由 inline height 给。
+   * 行轨道锁成本行高度，跨行合并格（显式 height）才不会把行轨道撑高、
+   * 连带把同排普通格拉伸到下一行（文字被后一行背景盖住半行）。 */
+  grid-template-rows: 100%;
   align-items: stretch;
 }
 
@@ -323,20 +583,64 @@
 }
 
 .xlsx-cell {
-  padding: 0.4em 0.7em;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0.1em 0.25em;
   border-bottom: 0.0625rem solid var(--viewer-line);
   border-right: 0.0625rem solid
     color-mix(in srgb, var(--viewer-line) 45%, transparent);
   text-align: start;
-  vertical-align: middle;
+  line-height: 1.3;
+  white-space: pre-wrap;
+  overflow: hidden;
   overflow-wrap: anywhere;
   background: var(--viewer-paper);
   box-sizing: border-box;
 }
 
+.xlsx-cell-text {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.xlsx-col-resizers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.xlsx-col-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  pointer-events: auto;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.xlsx-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.xlsx-col-resizer:hover::after,
+.xlsx-col-resizer:active::after {
+  background: var(--viewer-line-2);
+}
+
 .xlsx-row[data-frozen="true"] .xlsx-cell {
   background: var(--viewer-sunken);
-  z-index: 3;
 }
 
 .xlsx-cell[data-kind="number"] {
@@ -363,13 +667,13 @@
 }
 
 .xlsx-sheet-tab {
-  padding: 0.35em 0.9em;
+  padding: 0.28em 0.75em;
   border: 0.0625rem solid var(--viewer-line);
   border-radius: var(--viewer-radius);
   background: var(--viewer-paper);
   color: var(--viewer-ink-2);
   font: inherit;
-  font-size: 0.9em;
+  font-size: 0.82em;
   cursor: pointer;
 }
 
@@ -393,7 +697,17 @@
   color: var(--viewer-ink-2);
 }
 
-/* ── 3c. pptx ─────────────────────────────────────────── */
+/* ── 3c. pptx ───────────────────────────────────────────
+ * 结构化幻灯片：白底画布按原始 sldSz 比例自适应；形状 / 文字用 EMU → 百分比
+ * 定位，字号用容器宽度查询单位（cqw），随画布与查看缩放等比缩放。
+ * 文本回退视图（旧夹具）沿用 .pptx-title / .pptx-block 排版。 */
+.pptx-slides {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  transition: zoom 120ms ease;
+}
+
 .pptx-slide {
   padding: 1em 0 1.5em;
   border-bottom: 0.0625rem solid var(--viewer-line);
@@ -403,6 +717,36 @@
   border-bottom: 0;
 }
 
+.pptx-slide-structured {
+  position: relative;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.pptx-slide-number {
+  margin-bottom: 0.3rem;
+  color: var(--viewer-ink-3);
+  font-size: 0.74em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pptx-slide-canvas,
+.pptx-thumb-slide {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  container-type: inline-size;
+  /* 中文/空格优先苹方（接近微软雅黑度量，保留源文前导空格缩进；西文链接
+   * 在 run 级单独切 Arial，见 PptxViewer 的 URL run 样式）。 */
+  font-family:
+    "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB",
+    var(--type-font-body, sans-serif);
+  box-shadow: 0 0.25rem 1rem
+    color-mix(in srgb, var(--app-text) 12%, transparent);
+}
+
 .pptx-title {
   font-size: 1.4em;
   margin-block: 0 0.6em;
@@ -410,6 +754,124 @@
 
 .pptx-block {
   margin-block: 0.35em;
+}
+
+.pptx-shape,
+.pptx-thumb-shape {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.pptx-shape-fill,
+.pptx-thumb-shape-fill {
+  position: absolute;
+  inset: 0;
+}
+
+.pptx-shape-text,
+.pptx-thumb-shape-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: #111111;
+}
+
+.pptx-paragraph,
+.pptx-thumb-paragraph {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+/* bodyPr wrap="none"：PowerPoint 不折行，单行文本可溢出形状框。 */
+.pptx-nowrap {
+  overflow-wrap: normal;
+  white-space: pre;
+  overflow: visible;
+}
+
+.pptx-nowrap .pptx-paragraph,
+.pptx-nowrap .pptx-thumb-paragraph {
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+/* bodyPr vert="eaVert"：东亚竖排（字立排、自上而下）；vert/vert270 整体横倒。 */
+.pptx-vert-ea {
+  align-items: center;
+  justify-content: center;
+}
+
+.pptx-vert-ea .pptx-paragraph,
+.pptx-vert-ea .pptx-thumb-paragraph {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.pptx-vert-rot {
+  align-items: center;
+  justify-content: center;
+}
+
+.pptx-vert-rot .pptx-paragraph,
+.pptx-vert-rot .pptx-thumb-paragraph {
+  writing-mode: vertical-rl;
+  text-orientation: sideways;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.pptx-bullet,
+.pptx-thumb-bullet {
+  font-weight: 600;
+}
+
+.pptx-tab,
+.pptx-thumb-tab {
+  flex: 0 0 auto;
+  white-space: pre;
+}
+
+.pptx-shape-image,
+.pptx-thumb-shape-image {
+  position: absolute;
+  display: block;
+  object-fit: fill;
+  margin: 0;
+  border: 0;
+}
+
+.pptx-table-frame,
+.pptx-thumb-table-frame {
+  position: absolute;
+  overflow: hidden;
+}
+
+.viewer-scope .pptx-table,
+.viewer-scope .pptx-thumb-table {
+  width: 100%;
+  height: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  background: transparent;
+  font-size: inherit;
+}
+
+.viewer-scope .pptx-table td,
+.viewer-scope .pptx-thumb-table td {
+  padding: 0.08cqw 0.28cqw;
+  border: 0.07cqw solid rgba(100, 110, 125, 0.45);
+  color: #111111;
+  vertical-align: middle;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.15;
 }
 
 /* ── 3d. xmind ────────────────────────────────────────── */
@@ -466,7 +928,32 @@
 }
 
 /* ── 3e. excalidraw（SVG 画布）──────────────────────────
- * 只渲染解析后的几何，无远程资源。SVG 自适应容器宽度，超宽时横向滚动。 */
+ * 只渲染解析后的几何，无远程资源。SVG 自适应容器宽度，超宽时横向滚动。
+ * 深色主题：按 Excalidraw 官方深色手段对画布施加 invert + hue-rotate，
+ * 让固定写死在文件里的浅色系/深色描边跟随主题可读。 */
+.excalidraw-viewport {
+  width: 100%;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.excalidraw-viewport[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.excalidraw-canvas {
+  width: 100%;
+  transform-origin: center center;
+  transition: transform 120ms ease;
+  will-change: transform;
+}
+
+.excalidraw-viewport[data-dragging="true"] .excalidraw-canvas {
+  transition: none;
+}
+
 .excalidraw-svg {
   display: block;
   /* 宽度自适应容器（viewBox 等比缩放）；高度给一档上限，长图不顶穿视口 */
@@ -476,6 +963,17 @@
   max-height: 70vh;
   margin-inline: auto;
   color: var(--viewer-ink);
+  font-family:
+    "PingFang SC", "Hiragino Sans GB", var(--type-font-body, sans-serif);
+}
+
+.excalidraw-svg text {
+  font-family:
+    "PingFang SC", "Hiragino Sans GB", var(--type-font-body, sans-serif);
+}
+
+.dark .excalidraw-svg {
+  filter: invert(93%) hue-rotate(180deg);
 }
 
 /* ── 3f. drawio 官方 viewer 沙箱（format-fidelity-a 票 4.2）───────
@@ -550,15 +1048,33 @@
   color: var(--viewer-ink-strong);
 }
 
+/* 全高只读查看器：让查看器内部滚动区吃掉剩余高度，外层 .content-scroll
+ * 不再整体滚动（滚动时查看器背景 / 工具条保持静止，只有内容移动）。 */
+.preview-shell[data-testid="pptx-viewer"],
+.preview-shell[data-testid="xlsx-viewer"],
+.preview-shell[data-testid="drawio-viewer"] {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.drawio-readonly {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 1rem;
+}
+
 .drawio-frame {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
-  /* 画布高度：给一档上限，长图不顶穿视口 */
-  height: 70vh;
-  min-height: 20rem;
-  border: 0.0625rem solid var(--viewer-line);
-  border-radius: var(--viewer-radius-lg);
-  background: var(--viewer-paper);
+  height: auto;
+  min-height: 0;
+  /* 容器框 / 容器底色全部去掉：iframe 画布直接透出查看器主题背景 */
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 /* 渲染错误态隐藏画布（保持 iframe 存活，切页后可直接复用） */
@@ -577,4 +1093,223 @@
 .drawio-state {
   padding: 1.5rem;
   text-align: center;
+}
+
+/* ── 3c-2. pptx 交互层 / 缩略图 / 全屏演示 ─────────────────── */
+.pptx-shape-media {
+  cursor: pointer;
+}
+
+.pptx-shape-media:hover {
+  outline: 0.12cqw solid #2563eb;
+  outline-offset: 0.05cqw;
+}
+
+.pptx-media-notice {
+  margin-bottom: 0.75em;
+  padding: 0.45em 0.75em;
+  border: 0.0625rem solid var(--app-danger);
+  border-radius: var(--viewer-radius);
+  background: var(--app-accent-soft);
+  color: var(--app-danger);
+  font-size: 0.86em;
+}
+
+.pptx-readonly {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 1rem;
+}
+
+.pptx-readonly > .viewer-toolbar {
+  flex: 0 0 auto;
+}
+
+.pptx-workbench {
+  display: flex;
+  align-items: stretch;
+  gap: 1rem;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+.pptx-slides {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-right: 0.35rem;
+}
+
+.pptx-thumbnails {
+  flex: 0 0 10.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.25rem 0.35rem 0.25rem 0.15rem;
+  scrollbar-width: thin;
+}
+
+.pptx-thumbnail {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  padding: 0.25rem;
+  border: 0.0625rem solid transparent;
+  border-radius: var(--viewer-radius);
+  background: transparent;
+  color: var(--viewer-ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pptx-thumbnail:hover {
+  background: var(--viewer-sunken);
+}
+
+.pptx-thumbnail.is-active {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+
+.pptx-thumbnail-canvas {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: 0.25rem;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+.pptx-thumbnail-canvas .pptx-thumb-slide {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.pptx-thumbnail-index {
+  flex: 0 0 auto;
+  min-width: 1.1em;
+  padding-top: 0.1em;
+  color: var(--viewer-ink-3);
+  font-size: 0.72em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pptx-thumbnail.is-active .pptx-thumbnail-index {
+  color: var(--app-accent);
+  font-weight: 650;
+}
+
+.pptx-thumbnail-text {
+  display: block;
+  padding: 0.5rem;
+  color: #111111;
+  font-size: 0.6rem;
+  line-height: 1.25;
+}
+
+.pptx-presentation {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000000;
+  color: #ffffff;
+}
+
+.pptx-presentation-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pptx-presentation-canvas {
+  flex: 0 0 auto;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.pptx-presentation-canvas .pptx-slide-canvas {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.pptx-presentation-fallback {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: 4vw 6vw;
+  background: #ffffff;
+  color: #111111;
+  font-size: clamp(20px, 3vw, 40px);
+}
+
+.pptx-presentation-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 1rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border: 0.0625rem solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(20, 20, 20, 0.72);
+  color: #f5f5f5;
+  font-size: 0.82rem;
+  transform: translateX(-50%);
+  opacity: 0.72;
+  transition: opacity 120ms ease;
+}
+
+.pptx-presentation-controls:hover {
+  opacity: 1;
+}
+
+.pptx-presentation-button {
+  min-width: 2rem;
+  padding: 0.2rem 0.55rem;
+  border: 0.0625rem solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.pptx-presentation-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.pptx-presentation-button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.pptx-presentation-exit {
+  margin-left: 0.35rem;
+  font-size: 0.82rem;
 }

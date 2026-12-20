@@ -15,9 +15,18 @@
  * 锚点（A-3.1）：`<section class="docx">` 内 `<article>` 的直子节点按序与
  * Rust `DocxStructureUnit[]`（按 blockIndex 排序）对位，逐块写
  * `data-biaoyue-anchor="<blockKey>"`；块数不等时不打锚点并告警（降级不崩）。
+ *
+ * 版面增强（enhanceDocxLayout）：
+ * - docx-preview 在文档缺 `w:pgMar` 时不写 padding（Word 实际按默认页边距排版），
+ *   这里补回 72pt / 90pt 默认边距，避免 100% 宽表格撑到整页宽、与按 pt 定宽的
+ *   表格宽度不一致；
+ * - 正文左对齐/未声明对齐的段落改为两端对齐（中文排版右缘齐平），标题、居中、
+ *   右对齐与目录 tab 行不动；
+ * - 目录 tab 停靠由 docx-preview 的 experimental tab-stop 处理，这里不结构改写。
  */
 
 import DOMPurify from "dompurify";
+import JSZip from "jszip";
 import { log } from "../utils/log";
 
 /** 结构单元种类（与 Rust `DocxStructureKind` camelCase 对齐）。 */
@@ -30,6 +39,10 @@ export interface DocxStructureUnit {
   blockIndex: number;
   contentHash: string;
   blockKey: string;
+  heading?: {
+    level: number;
+    runs: Array<{ text: string; bold?: boolean; italic?: boolean }>;
+  };
 }
 
 /** docx-preview 渲染选项（与 spike #2791 一致，另加安全项）。 */
@@ -178,6 +191,534 @@ export function applyDocxAnchors(
   return children.length;
 }
 
+/** Word 缺省页边距（上下 1in / 左右 1.25in；与仓内真实 docx 的 pgMar 一致）。 */
+const DEFAULT_DOCX_PAGE_PADDING = "72pt 90pt";
+
+/**
+ * 渲染后的版面增强（原地修改 container，幂等）：
+ * 1. 缺省页边距补回（docx-preview 缺 `w:pgMar` 时按 0 处理）；
+ * 2. 正文左对齐段落做中文两端对齐（右缘齐平），标题 / 居中 / 目录不动。
+ */
+export function enhanceDocxLayout(container: HTMLElement): void {
+  // docx-preview 按分页把正文拆成多个 <section class="docx">，逐节应用，
+  // 避免只处理第一页导致后续页缺省边距 / 段落对齐不一致。
+  const sections = Array.from(container.querySelectorAll("section.docx"));
+  for (const section of sections) {
+    if (!(section instanceof HTMLElement)) continue;
+    const sectionStyle = section.getAttribute("style") ?? "";
+    if (!/(?:^|;)\s*padding(?:-[a-z]+)?\s*:/i.test(sectionStyle)) {
+      section.style.padding = DEFAULT_DOCX_PAGE_PADDING;
+    }
+
+    const paragraphs = section.querySelectorAll("article p, article li");
+    paragraphs.forEach((node) => {
+      if (!(node instanceof HTMLElement)) return;
+      if (node.closest("table")) return;
+      // 目录行由 docx-preview 的 tab-stop 机制排版，不参与两端对齐。
+      if (node.querySelector(".docx-tab-stop")) return;
+      if (/(?:heading|title)/i.test(node.className)) return;
+      const inlineAlign = node.style.textAlign;
+      const computedAlign =
+        inlineAlign ||
+        (typeof window !== "undefined" &&
+        typeof window.getComputedStyle === "function"
+          ? window.getComputedStyle(node).textAlign
+          : "");
+      if (
+        computedAlign === "" ||
+        computedAlign === "left" ||
+        computedAlign === "start"
+      ) {
+        node.style.textAlign = "justify";
+      }
+    });
+  }
+}
+
+// ── 表格样式 / 网格线（docx-preview 不解析 table style 的 tblBorders）──
+
+interface DocxBorderSpec {
+  none: boolean;
+  css: string;
+  color: string;
+}
+
+type TableBorderSide =
+  "top" | "left" | "bottom" | "right" | "insideH" | "insideV";
+type TableBorderMap = Partial<Record<TableBorderSide, DocxBorderSpec>>;
+
+interface DocxTableInfo {
+  autoWidth: boolean;
+  layout: "fixed" | "auto" | null;
+  borders: TableBorderMap;
+}
+
+const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+function xmlAll(root: Document | Element, local: string): Element[] {
+  try {
+    const ns = (root as Document).getElementsByTagNameNS
+      ? (root as Document).getElementsByTagNameNS(W_NS, local)
+      : null;
+    if (ns && ns.length > 0) return Array.from(ns);
+  } catch {
+    // jsdom / 老环境回退到带前缀的 tagName 查询。
+  }
+  return Array.from(root.getElementsByTagName(`w:${local}`));
+}
+
+function localNameOf(el: Element): string {
+  const ln = el.localName || el.nodeName || "";
+  return ln.includes(":") ? ln.split(":").pop()! : ln;
+}
+
+function attrW(el: Element, name: string): string | null {
+  return (
+    el.getAttribute(`w:${name}`) ??
+    el.getAttribute(name) ??
+    el.getAttributeNS(W_NS, name) ??
+    null
+  );
+}
+
+function directChildW(el: Element, local: string): Element | null {
+  const kids = Array.from(el.children || []);
+  return kids.find((k) => localNameOf(k) === local) ?? null;
+}
+
+function mapBorderType(val: string): string {
+  switch (val.toLowerCase()) {
+    case "double":
+      return "double";
+    case "dashed":
+    case "dashsmallgap":
+    case "dotdash":
+    case "dotdotdash":
+      return "dashed";
+    case "dotted":
+    case "dotsmallgap":
+      return "dotted";
+    case "inset":
+      return "inset";
+    case "outset":
+      return "outset";
+    default:
+      return "solid";
+  }
+}
+
+function parseBorderSide(el: Element | null): DocxBorderSpec | undefined {
+  if (!el) return undefined;
+  const val = (attrW(el, "val") ?? "").toLowerCase();
+  if (!val) return undefined;
+  if (val === "nil" || val === "none") {
+    return { none: true, css: "none", color: "transparent" };
+  }
+  const sz = Number(attrW(el, "sz") ?? "0");
+  const widthPt = Number.isFinite(sz) && sz > 0 ? sz / 8 : 0.25;
+  const style = mapBorderType(val);
+  const rawColor = attrW(el, "color");
+  const color =
+    rawColor && rawColor.toLowerCase() !== "auto"
+      ? `#${rawColor.replace(/^#/, "")}`
+      : "#000000";
+  return {
+    none: false,
+    color,
+    css: `${widthPt}pt ${style} ${color}`,
+  };
+}
+
+function parseTableBordersEl(el: Element | null): TableBorderMap {
+  const out: TableBorderMap = {};
+  if (!el) return out;
+  for (const side of [
+    "top",
+    "left",
+    "bottom",
+    "right",
+    "insideH",
+    "insideV",
+  ] as TableBorderSide[]) {
+    const node = directChildW(el, side);
+    const spec = parseBorderSide(node);
+    if (spec) out[side] = spec;
+  }
+  return out;
+}
+
+interface TableStyleDef {
+  basedOn: string | null;
+  borders: TableBorderMap;
+}
+
+function parseTableStyleMap(stylesXml: string | null): {
+  styles: Map<string, TableStyleDef>;
+  defaultStyleId: string | null;
+} {
+  const styles = new Map<string, TableStyleDef>();
+  let defaultStyleId: string | null = null;
+  if (!stylesXml) return { styles, defaultStyleId };
+  try {
+    const doc = new DOMParser().parseFromString(stylesXml, "application/xml");
+    if (doc.getElementsByTagName("parsererror").length > 0) {
+      return { styles, defaultStyleId };
+    }
+    for (const styleEl of xmlAll(doc, "style")) {
+      if ((attrW(styleEl, "type") ?? "").toLowerCase() !== "table") continue;
+      const id = attrW(styleEl, "styleId");
+      if (!id) continue;
+      const basedOn = directChildW(styleEl, "basedOn");
+      const tblPr = directChildW(styleEl, "tblPr");
+      const borders = parseTableBordersEl(
+        tblPr ? directChildW(tblPr, "tblBorders") : null,
+      );
+      styles.set(id, {
+        basedOn: basedOn ? attrW(basedOn, "val") : null,
+        borders,
+      });
+      if (attrW(styleEl, "default") === "1") defaultStyleId = id;
+    }
+  } catch {
+    // 样式解析失败时退回直接 tblPr；不阻断正文渲染。
+  }
+  return { styles, defaultStyleId };
+}
+
+function resolveStyleBorders(
+  styles: Map<string, TableStyleDef>,
+  styleId: string | null,
+  seen = new Set<string>(),
+): TableBorderMap {
+  if (!styleId || seen.has(styleId)) return {};
+  seen.add(styleId);
+  const def = styles.get(styleId);
+  if (!def) return {};
+  const base = resolveStyleBorders(styles, def.basedOn, seen);
+  return { ...base, ...def.borders };
+}
+
+/** 从 docx 字节解析每张表的有效边框 / 宽度 / 布局（按 XML 文档顺序）。 */
+export async function parseDocxTableInfo(
+  bytes: Uint8Array,
+): Promise<DocxTableInfo[]> {
+  try {
+    const zip = await JSZip.loadAsync(bytes);
+    const docFile = zip.file("word/document.xml");
+    if (!docFile) return [];
+    const documentXml = await docFile.async("string");
+    let stylesXml: string | null = null;
+    const stylesFile = zip.file("word/styles.xml");
+    if (stylesFile) stylesXml = await stylesFile.async("string");
+    const { styles, defaultStyleId } = parseTableStyleMap(stylesXml);
+    const doc = new DOMParser().parseFromString(documentXml, "application/xml");
+    if (doc.getElementsByTagName("parsererror").length > 0) return [];
+    const tables = xmlAll(doc, "tbl");
+    const result: DocxTableInfo[] = [];
+    for (const tbl of tables) {
+      const tblPr = directChildW(tbl, "tblPr");
+      const styleEl = tblPr ? directChildW(tblPr, "tblStyle") : null;
+      const styleId = styleEl ? attrW(styleEl, "val") : defaultStyleId;
+      const styleBorders = resolveStyleBorders(styles, styleId);
+      const directBorders = parseTableBordersEl(
+        tblPr ? directChildW(tblPr, "tblBorders") : null,
+      );
+      const tblW = tblPr ? directChildW(tblPr, "tblW") : null;
+      const wType = tblW ? (attrW(tblW, "type") ?? "").toLowerCase() : "";
+      const tblLayout = tblPr ? directChildW(tblPr, "tblLayout") : null;
+      const layoutRaw = tblLayout
+        ? (attrW(tblLayout, "type") ?? "").toLowerCase()
+        : "";
+      result.push({
+        autoWidth: wType === "" || wType === "auto",
+        layout:
+          layoutRaw === "fixed"
+            ? "fixed"
+            : layoutRaw === "autofit" || layoutRaw === "auto"
+              ? "auto"
+              : null,
+        borders: { ...styleBorders, ...directBorders },
+      });
+    }
+    return result;
+  } catch (e) {
+    log.warn(
+      "DocxViewer",
+      "解析 docx 表格样式失败，退回 docx-preview 默认渲染",
+      e,
+    );
+    return [];
+  }
+}
+
+function applyBorderToCell(
+  cell: HTMLElement,
+  prop: "borderTop" | "borderRight" | "borderBottom" | "borderLeft",
+  spec: DocxBorderSpec | undefined,
+) {
+  if (!spec) return;
+  // 单元格自己的 tcBorders=none 显式取消了网格线，保留取消语义。
+  const current = (cell.style as unknown as Record<string, string>)[prop];
+  if (current && /^none/i.test(current)) return;
+  (cell.style as unknown as Record<string, string>)[prop] = spec.css;
+}
+
+/** 把表样式 / 直接 tblBorders 的网格线写回 docx-preview 生成的表格 DOM。 */
+export function applyDocxTableInfo(
+  container: HTMLElement,
+  tables: DocxTableInfo[],
+): void {
+  if (tables.length === 0) return;
+  const domTables = Array.from(container.querySelectorAll("table"));
+  domTables.forEach((table, ti) => {
+    const info = tables[ti];
+    if (!info) return;
+    if (info.autoWidth) table.setAttribute("data-docx-table-autowidth", "true");
+    // auto 宽度的表会被拉伸到页面宽度；此时继续用源文件 tblLayout=fixed 会让
+    // WebKit 按原 tcW 算文字行盒、单元格右边留出大片空白（文字被窄列强折行）。
+    // 拉伸态改用 auto 布局，列宽提示保留、单元格内容用满实际宽度。
+    if (info.autoWidth) table.style.tableLayout = "auto";
+    else if (info.layout) table.style.tableLayout = info.layout;
+    const b = info.borders;
+    const outer = (
+      prop: "borderTop" | "borderRight" | "borderBottom" | "borderLeft",
+      spec: DocxBorderSpec | undefined,
+    ) => {
+      if (!spec) return;
+      const current = (table.style as unknown as Record<string, string>)[prop];
+      if (current && /^none/i.test(current)) return;
+      (table.style as unknown as Record<string, string>)[prop] = spec.css;
+    };
+    outer("borderTop", b.top);
+    outer("borderRight", b.right);
+    outer("borderBottom", b.bottom);
+    outer("borderLeft", b.left);
+
+    const rows = Array.from(table.rows).filter(
+      (row) => row.closest("table") === table,
+    );
+    let totalCols = 0;
+    for (const row of rows) {
+      let cols = 0;
+      for (const cell of Array.from(row.cells)) cols += cell.colSpan || 1;
+      totalCols = Math.max(totalCols, cols);
+    }
+    rows.forEach((row, ri) => {
+      const cells = Array.from(row.cells);
+      let col = 0;
+      cells.forEach((cell) => {
+        const span = cell.colSpan || 1;
+        const firstCol = col === 0;
+        const lastCol = col + span >= totalCols;
+        const firstRow = ri === 0;
+        const lastRow = ri === rows.length - 1;
+        applyBorderToCell(cell, "borderTop", firstRow ? b.top : b.insideH);
+        if (!lastRow && (cell.rowSpan || 1) <= 1) {
+          applyBorderToCell(cell, "borderBottom", b.insideH);
+        } else if (lastRow) {
+          applyBorderToCell(cell, "borderBottom", b.bottom);
+        }
+        applyBorderToCell(cell, "borderLeft", firstCol ? b.left : b.insideV);
+        if (!lastCol && span <= 1) {
+          applyBorderToCell(cell, "borderRight", b.insideV);
+        } else if (lastCol) {
+          applyBorderToCell(cell, "borderRight", b.right);
+        }
+        col += span;
+      });
+    });
+  });
+}
+
+// ── 深色主题颜色适配（显式浅底 / 深字 / 深边框）──────────────────
+
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+function parseCssColor(raw: string): RgbColor | null {
+  const value = raw.trim();
+  if (!value || value === "transparent") return null;
+  const rgb =
+    /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,\s/]+([0-9.]+))?\s*\)$/i.exec(
+      value,
+    );
+  if (rgb) {
+    return {
+      r: Number(rgb[1]),
+      g: Number(rgb[2]),
+      b: Number(rgb[3]),
+      a: rgb[4] === undefined ? 1 : Number(rgb[4]),
+    };
+  }
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value);
+  if (hex) {
+    const h =
+      hex[1].length === 3
+        ? hex[1]
+            .split("")
+            .map((c) => c + c)
+            .join("")
+        : hex[1];
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: 1,
+    };
+  }
+  return null;
+}
+
+function luminance(c: RgbColor): number {
+  return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
+}
+
+/**
+ * 给内联颜色打标记（只改 data-* + 自定义属性，不直接改亮色主题的值）：
+ * CSS 侧在 `.dark .docx-body` 下自动把浅色填充压暗、深色文字/边框提亮。
+ */
+export function markDocxThemeColors(container: HTMLElement): void {
+  const all: Element[] = [
+    container,
+    ...Array.from(container.querySelectorAll("*")),
+  ];
+  for (const node of all) {
+    if (!(node instanceof HTMLElement)) continue;
+    const style = node.style;
+    if (!style) continue;
+    const bg = parseCssColor(style.backgroundColor);
+    // 源 Word 大量带 pPr/rPr 纯白底纹（w:shd fill="FFFFFF"）：暖纸/护眼皮肤下
+    // 会露出白色矩形。近白底纹按纸张中性底处理（非表格透出底层，单元格铺纸色）；
+    // 其余浅色填充才进入深色主题的压暗映射。
+    if (bg && bg.a > 0.05 && bg.r >= 242 && bg.g >= 242 && bg.b >= 242) {
+      node.setAttribute("data-docx-paper-bg", "true");
+    } else if (bg && bg.a > 0.05 && luminance(bg) > 0.55) {
+      node.setAttribute("data-docx-light-bg", "true");
+      style.setProperty("--docx-orig-bg", `rgb(${bg.r}, ${bg.g}, ${bg.b})`);
+    }
+    const fg = parseCssColor(style.color);
+    if (fg && fg.a > 0.05 && luminance(fg) < 0.45) {
+      node.setAttribute("data-docx-dark-fg", "true");
+      style.setProperty("--docx-orig-fg", `rgb(${fg.r}, ${fg.g}, ${fg.b})`);
+    }
+    for (const side of ["top", "right", "bottom", "left"] as const) {
+      const cap = side[0].toUpperCase() + side.slice(1);
+      const borderStyle = (style as unknown as Record<string, string>)[
+        `border${cap}Style`
+      ];
+      if (!borderStyle || borderStyle === "none") continue;
+      const color = parseCssColor(
+        (style as unknown as Record<string, string>)[`border${cap}Color`] ?? "",
+      );
+      if (!color || color.a <= 0.05 || luminance(color) >= 0.68) continue;
+      node.setAttribute(`data-docx-border-${side}`, "true");
+      style.setProperty(
+        `--docx-orig-border-${side}`,
+        `rgb(${color.r}, ${color.g}, ${color.b})`,
+      );
+    }
+  }
+}
+
+// ── 文档大纲（标题来自 Rust 结构层的 outlineLvl / Heading 样式）──
+
+export interface DocxOutlineEntry {
+  key: string;
+  level: number;
+  text: string;
+}
+
+/** 从渲染后的 DOM + Rust 结构单元构建大纲，并给标题节点打定位 key。 */
+export function buildDocxOutline(
+  container: HTMLElement,
+  units: DocxStructureUnit[],
+): DocxOutlineEntry[] {
+  const entries: DocxOutlineEntry[] = [];
+  const sorted = [...units].sort((a, b) => a.blockIndex - b.blockIndex);
+  const headingUnits = sorted.filter((u) => {
+    if (u.kind !== "heading") return false;
+    const text = (u.heading?.runs ?? [])
+      .map((r) => r.text ?? "")
+      .join("")
+      .trim();
+    return text.length > 0;
+  });
+  const norm = (v: string) => v.replace(/\s+/g, " ").trim();
+
+  // 候选：正文顶层段落 / 显式标题。docx-preview 对一部分 outlineLvl 段落写
+  // `<span id="heading_N">` / `p.docx_headingN`，但并非所有段落都有标记（例如
+  // 紧邻分页/书签丢失的章节标题）；因此对纯 p 也按「Rust 结构层非空标题文本
+  // 顺序」匹配——匹配上才算大纲条目，TOC 的“文档控制 1”等带页码文本不会误入。
+  const candidates = Array.from(
+    container.querySelectorAll(
+      "section.docx article h1, section.docx article h2, section.docx article h3, section.docx article h4, section.docx article h5, section.docx article h6, section.docx article p",
+    ),
+  ).filter((node): node is HTMLElement => {
+    if (!(node instanceof HTMLElement)) return false;
+    if (node.closest("table")) return false;
+    // 只取 article 顶层块（嵌套列表项等不作为标题候选）。
+    return node.parentElement?.tagName.toLowerCase() === "article";
+  });
+
+  let cursor = 0;
+  candidates.forEach((node, idx) => {
+    const text = norm(node.textContent ?? "");
+    if (!text) return;
+    let matched: DocxStructureUnit | undefined;
+    const probeText = norm(
+      (headingUnits[cursor]?.heading?.runs ?? [])
+        .map((r) => r.text ?? "")
+        .join(""),
+    );
+    if (cursor < headingUnits.length && probeText === text) {
+      matched = headingUnits[cursor];
+      cursor += 1;
+    } else {
+      // 向前找少量窗口，容忍偶发空标题 / 结构层与视觉层的小偏差。
+      const limit = Math.min(headingUnits.length, cursor + 12);
+      for (let i = cursor; i < limit; i += 1) {
+        const uText = norm(
+          (headingUnits[i].heading?.runs ?? [])
+            .map((r) => r.text ?? "")
+            .join(""),
+        );
+        if (uText === text) {
+          matched = headingUnits[i];
+          cursor = i + 1;
+          break;
+        }
+      }
+    }
+    const tagMatch = /^h([1-6])$/.exec(node.tagName.toLowerCase());
+    const classMatch = /heading([1-6])/i.exec(node.className || "");
+    const explicitMarker =
+      !!tagMatch ||
+      !!classMatch ||
+      !!node.querySelector('span[id^="heading_"]');
+    if (!matched && !explicitMarker) return;
+    let level = 1;
+    if (matched) {
+      level = matched.heading?.level ?? 1;
+    } else if (tagMatch) {
+      level = Number(tagMatch[1]);
+    } else if (classMatch) {
+      level = Number(classMatch[1]);
+    }
+    const key = matched ? matched.blockKey : `outline-${idx}`;
+    node.setAttribute("data-docx-outline-key", key);
+    entries.push({
+      key,
+      level: Math.max(1, Math.min(6, level)),
+      text,
+    });
+  });
+  return entries;
+}
+
 /**
  * 渲染 docx 字节到容器（含净化 + 锚点）。
  *
@@ -201,6 +742,10 @@ export async function renderDocxToContainer(
     { ...RENDER_OPTIONS },
   );
   sanitizeDocxDom(container);
+  const tableInfo = await parseDocxTableInfo(bytes);
+  applyDocxTableInfo(container, tableInfo);
+  enhanceDocxLayout(container);
+  markDocxThemeColors(container);
   if (units.length === 0) return 0;
   return applyDocxAnchors(container, units);
 }

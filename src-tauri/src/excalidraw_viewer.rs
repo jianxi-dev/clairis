@@ -91,6 +91,8 @@ pub struct ExcalidrawScene {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExcalidrawElement {
+    /// 元素 id（绑定文字 / 容器关联用）。
+    pub id: String,
     /// 受控类型：rectangle / ellipse / diamond / text / arrow / line / freedraw。
     pub kind: String,
     pub x: f64,
@@ -106,11 +108,24 @@ pub struct ExcalidrawElement {
     pub font_size: Option<f64>,
     /// 连线 / 自由笔的相对点集（其余类型为空）。
     pub points: Vec<(f64, f64)>,
+    /// 绑定文字所属容器元素 id（`containerId`）；决定文字在容器内居中/换行。
+    pub container_id: Option<String>,
+    /// 文字水平对齐（left / center / right）。
+    pub text_align: Option<String>,
+    /// 文字垂直对齐（top / middle / bottom）。
+    pub vertical_align: Option<String>,
+    /// 描边宽度（px，Excalidraw `strokeWidth`）。
+    pub stroke_width: Option<f64>,
+    /// 元素不透明度（0..1）。
+    pub opacity: Option<f64>,
+    /// 是否圆角（`roundness` 非空）。
+    pub rounded: bool,
 }
 
 impl ExcalidrawElement {
     fn new(kind: RawKind) -> Self {
         Self {
+            id: String::new(),
             kind: kind.as_str().to_string(),
             x: 0.0,
             y: 0.0,
@@ -122,6 +137,12 @@ impl ExcalidrawElement {
             text: None,
             font_size: None,
             points: Vec::new(),
+            container_id: None,
+            text_align: None,
+            vertical_align: None,
+            stroke_width: None,
+            opacity: None,
+            rounded: false,
         }
     }
 }
@@ -272,6 +293,7 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
             }
         };
         let mut el = ExcalidrawElement::new(kind);
+        el.id = str_field(raw.get("id"), "");
         el.x = num(raw.get("x"), 0.0);
         el.y = num(raw.get("y"), 0.0);
         el.width = num(raw.get("width"), 0.0);
@@ -280,6 +302,24 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
         el.stroke_color = str_field(raw.get("strokeColor"), "");
         el.background_color = str_field(raw.get("backgroundColor"), "");
         el.points = parse_points(raw.get("points"));
+        el.container_id = raw
+            .get("containerId")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        el.text_align = raw
+            .get("textAlign")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        el.vertical_align = raw
+            .get("verticalAlign")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        el.stroke_width = raw.get("strokeWidth").and_then(|v| v.as_f64());
+        el.opacity = raw.get("opacity").and_then(|v| v.as_f64());
+        el.rounded = raw.get("roundness").map(|v| !v.is_null()).unwrap_or(false);
         if kind == RawKind::Text {
             el.text = Some(str_field(raw.get("text"), ""));
             el.font_size = raw.get("fontSize").and_then(|v| {
@@ -494,6 +534,32 @@ mod tests {
     }
 
     #[test]
+    fn parse_preserves_binding_and_style_fields() {
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"box","x":10,"y":20,"width":100,"height":50,
+             "strokeColor":"#1e3a5f","backgroundColor":"#a7f3d0","strokeWidth":2,
+             "opacity":0.8,"roundness":{"type":3}},
+            {"type":"text","id":"tb","x":60,"y":45,"width":80,"height":20,
+             "text":"标题","fontSize":18,"containerId":"box","textAlign":"center",
+             "verticalAlign":"middle"}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析绑定文字字段");
+        let rect = &scene.elements[0];
+        assert_eq!(rect.id, "box");
+        assert!(rect.rounded);
+        assert_eq!(rect.stroke_width, Some(2.0));
+        assert_eq!(rect.opacity, Some(0.8));
+        let text = &scene.elements[1];
+        assert_eq!(text.container_id.as_deref(), Some("box"));
+        assert_eq!(text.text_align.as_deref(), Some("center"));
+        assert_eq!(text.vertical_align.as_deref(), Some("middle"));
+        let v: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+        assert_eq!(v["elements"][1]["containerId"], "box");
+        assert_eq!(v["elements"][1]["textAlign"], "center");
+        assert_eq!(v["elements"][0]["rounded"], true);
+    }
+
+    #[test]
     fn parse_document_combines_read_and_parse() {
         let path = write_scene("parse-doc", SCENE_JSON);
         let scene = parse_excalidraw_document(&path).expect("应读取并解析");
@@ -505,6 +571,7 @@ mod tests {
     fn scene_serializes_to_camel_case() {
         let scene = ExcalidrawScene {
             elements: vec![ExcalidrawElement {
+                id: "rect-1".into(),
                 kind: "rectangle".into(),
                 x: 1.0,
                 y: 2.0,
@@ -516,6 +583,12 @@ mod tests {
                 text: None,
                 font_size: None,
                 points: vec![(0.0, 0.0), (1.0, 1.0)],
+                container_id: None,
+                text_align: None,
+                vertical_align: None,
+                stroke_width: None,
+                opacity: None,
+                rounded: false,
             }],
         };
         let json = serde_json::to_string(&scene).expect("应可序列化");

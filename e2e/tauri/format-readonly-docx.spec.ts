@@ -103,3 +103,57 @@ test("docx 页签不可保存（Cmd+S 不写盘、字节不变）", async ({ pag
   });
   expect(saved).toBe(0);
 });
+
+test("docx 查看缩放：Cmd+= / Cmd+0 只缩放文档本体，正文左对齐段落两端对齐", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/report.docx", "");
+  const viewer = page.getByTestId("docx-viewer");
+  await expect(viewer).toContainText("Sample Fidelity Document");
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("100%");
+
+  const paragraph = viewer
+    .locator("p", { hasText: "Synthetic fixture for DOCX fidelity tests." })
+    .first();
+  // enhanceDocxLayout：左对齐初始段落改为两端对齐（右缘齐平）。
+  expect(await paragraph.evaluate((el) => getComputedStyle(el).textAlign)).toBe(
+    "justify",
+  );
+
+  await page.keyboard.press("Meta+=");
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("110%");
+  expect(
+    await page
+      .locator(".docx-body")
+      .evaluate((el) => getComputedStyle(el).zoom),
+  ).toBe("1.1");
+  await page.keyboard.press("Meta+0");
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("100%");
+  expect(
+    await page
+      .locator(".docx-body")
+      .evaluate((el) => getComputedStyle(el).zoom),
+  ).toBe("1");
+});
+
+test("docx 大纲：自动展示标题列表并可收起 / 展开", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/sample-fidelity.docx", "");
+  await expect(page.getByTestId("docx-outline")).toBeVisible();
+  const items = page.getByTestId("docx-outline-item");
+  await expect(items.first()).toBeVisible();
+  await expect(page.getByTestId("docx-outline")).toContainText(
+    "Sample Fidelity Document",
+  );
+  await page.getByTestId("docx-outline-toggle").click();
+  await expect(page.getByTestId("docx-outline")).toHaveCount(0);
+  await page.getByTestId("docx-outline-toggle").click();
+  await expect(page.getByTestId("docx-outline")).toBeVisible();
+});
