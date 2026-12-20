@@ -490,6 +490,9 @@ const USER_FILE: &str = "settings.json";
 const STATE_FILE: &str = "state.json";
 const LEGACY_FILE: &str = "app_config.json";
 const SNAPSHOT_PREFIX: &str = "settings-";
+/// 数据源配置快照前缀（data-sources-local-index D1）：与 `settings-` /
+/// `migration-` 分列，写前快照 `sources.json` 用。
+pub(crate) const SOURCE_SNAPSHOT_PREFIX: &str = "sources-";
 const SNAPSHOT_LIMIT: usize = 10;
 
 // ── 迁移快照（MIG-3，事务级全环境快照）────────────────────────
@@ -1345,11 +1348,65 @@ fn snapshot_name() -> String {
 
 /// 快照文件名只接受 `settings-` 前缀与安全字符，拒绝路径穿越。
 fn is_safe_snapshot_name(name: &str) -> bool {
-    name.starts_with(SNAPSHOT_PREFIX)
+    is_safe_snapshot_prefix_name(name, SNAPSHOT_PREFIX)
+}
+
+/// 数据源配置快照名只接受 `sources-` 前缀与安全字符，拒绝路径穿越。
+fn is_safe_source_snapshot_name(name: &str) -> bool {
+    is_safe_snapshot_prefix_name(name, SOURCE_SNAPSHOT_PREFIX)
+}
+
+fn is_safe_snapshot_prefix_name(name: &str, prefix: &str) -> bool {
+    name.starts_with(prefix)
         && name.ends_with(".json")
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// 数据源配置快照名（`sources-<RFC3339>.json`），与 `settings-` 分列。
+fn source_snapshot_name() -> String {
+    let stamp = chrono::Utc::now()
+        .format("%Y-%m-%dT%H-%M-%S-%6fZ")
+        .to_string();
+    format!("{SOURCE_SNAPSHOT_PREFIX}{stamp}.json")
+}
+
+/// 把当前 `user/sources.json` 复制进 `snapshots/`（写前快照，D1）。
+/// 文件不存在时跳过（首次添加源前无内容可快照）。
+pub(crate) fn snapshot_sources(base: &Path) -> Result<(), AppError> {
+    let source = source_config_path(base);
+    if !source.exists() {
+        return Ok(());
+    }
+    let data = std::fs::read(&source).map_err(|e| io_err("read source config", e))?;
+    atomic_write(&snapshots_dir(base).join(source_snapshot_name()), &data)
+}
+
+/// 只保留最新 10 份 `sources-` 快照；文件名按时间升序，保留字典序最大的 10 个。
+pub(crate) fn prune_source_snapshots(base: &Path) -> Result<(), AppError> {
+    let dir = snapshots_dir(base);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_err("prune source snapshots", e)),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| io_err("prune source snapshots", e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_safe_source_snapshot_name(&name) && entry.path().is_file() {
+            names.push(name);
+        }
+    }
+    if names.len() <= SNAPSHOT_LIMIT {
+        return Ok(());
+    }
+    names.sort();
+    for name in &names[..names.len() - SNAPSHOT_LIMIT] {
+        std::fs::remove_file(dir.join(name)).map_err(|e| io_err("prune source snapshot", e))?;
+    }
+    Ok(())
 }
 
 /// 把当前 user 层复制进 snapshots/。user 层不存在时跳过。
@@ -1388,7 +1445,10 @@ pub fn list_snapshots(base: &Path) -> Result<Vec<String>, AppError> {
     for entry in entries {
         let entry = entry.map_err(|e| io_err("list snapshots", e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if is_safe_snapshot_name(&name) && entry.path().is_file() {
+        if is_safe_snapshot_name(&name)
+            && !name.starts_with(SOURCE_SNAPSHOT_PREFIX)
+            && entry.path().is_file()
+        {
             names.push(name);
         }
     }
@@ -2506,6 +2566,30 @@ mod tests {
             std::fs::read(user_state.join("suggestions.json")).unwrap(),
             b"suggestion-bytes",
             "清数据源配置不得删用户状态"
+        );
+    }
+
+    #[test]
+    fn clear_source_config_removes_sources_json_only() {
+        let dir = temp_base("clear_sources_json");
+        let base = dir.path();
+
+        let source_config = source_config_path(base);
+        std::fs::create_dir_all(source_config.parent().unwrap()).unwrap();
+        std::fs::write(&source_config, b"{\"schemaVersion\":1,\"sources\":[]}").unwrap();
+
+        let snapshots = snapshots_dir(base);
+        std::fs::create_dir_all(&snapshots).unwrap();
+        std::fs::write(snapshots.join("sources-2026-01-01T00-00-00-000000Z.json"), b"{}").unwrap();
+
+        let result = clear_data_at(base, "sourceConfig").unwrap();
+        assert_eq!(result.removed, 1);
+        assert!(!source_config.exists(), "sources.json 应被清掉");
+        assert!(
+            snapshots
+                .join("sources-2026-01-01T00-00-00-000000Z.json")
+                .exists(),
+            "清数据源配置不得删写前快照"
         );
     }
 
