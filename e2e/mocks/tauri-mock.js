@@ -3185,6 +3185,79 @@ function mockInvoke(cmd, args) {
     window.__biaoyue_clear_data_calls__.push({ scope: (args || {}).scope });
     return { scope: (args || {}).scope, removed: 1 };
   }
+  // ── 数据源 source_*（data-sources-local-index 票 2.2）──
+  // 内存态随调用演进，供设置页增删改查用例断言；可用 window.__biaoyue_sources__
+  // 预置初始列表。错误注入：window.__biaoyue_source_error__ = { kind, message }。
+  if (cmd === "source_list" || cmd === "source_add" || cmd === "source_update" ||
+      cmd === "source_archive" || cmd === "source_remove") {
+    var srcState = window.__biaoyue_sources__;
+    if (!Array.isArray(srcState)) srcState = [];
+    if (cmd === "source_list") return srcState;
+    var srcError = window.__biaoyue_source_error__;
+    if (srcError) {
+      return Promise.reject({
+        kind: srcError.kind || "source_internal",
+        message: srcError.message || "数据源操作失败",
+      });
+    }
+    if (cmd === "source_add") {
+      var p = (args || {}).path || "/Users/test/新增";
+      var base = p.split("/").filter(Boolean).pop() || "source";
+      var taken = {};
+      srcState.forEach(function (s) { taken[s.id] = true; });
+      var id = base.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "source";
+      while (taken[id]) id = id + "-1";
+      var active = srcState.filter(function (s) { return !s.archivedAt; });
+      var created = {
+        id: id,
+        name: (args || {}).name || base,
+        roots: [p],
+        excludeGlobs: [],
+        default: active.length === 0 ? true : undefined,
+        createdAt: "2026-01-01T00:00:00Z",
+      };
+      srcState = srcState.concat([created]);
+      window.__biaoyue_sources__ = srcState;
+      return created;
+    }
+    if (cmd === "source_archive") {
+      var aid = (args || {}).id;
+      srcState = srcState.map(function (s) {
+        if (s.id !== aid) return s;
+        return Object.assign({}, s, { archivedAt: "2026-01-02T00:00:00Z" });
+      });
+      window.__biaoyue_sources__ = srcState;
+      return srcState.filter(function (s) { return s.id === aid; })[0];
+    }
+    if (cmd === "source_remove") {
+      var rid = (args || {}).id;
+      srcState = srcState.filter(function (s) { return s.id !== rid; });
+      window.__biaoyue_sources__ = srcState;
+      return null;
+    }
+    if (cmd === "source_update") {
+      var uid = (args || {}).id;
+      var patch = args || {};
+      srcState = srcState.map(function (s) {
+        if (s.id !== uid) {
+          if (patch.default === true) {
+            return Object.assign({}, s, { default: undefined });
+          }
+          return s;
+        }
+        var next = Object.assign({}, s);
+        if (typeof patch.name === "string") next.name = patch.name;
+        if (Array.isArray(patch.excludeGlobs)) next.excludeGlobs = patch.excludeGlobs;
+        if (patch.default === true) next.default = true;
+        if (patch.default === false) next.default = undefined;
+        if (patch.archived === true) next.archivedAt = "2026-01-02T00:00:00Z";
+        if (patch.archived === false) next.archivedAt = undefined;
+        return next;
+      });
+      window.__biaoyue_sources__ = srcState;
+      return srcState.filter(function (s) { return s.id === uid; })[0];
+    }
+  }
   if (responses[cmd]) return responses[cmd];
   console.warn("[TauriMock] unknown command:", cmd);
   return null;

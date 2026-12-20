@@ -1,0 +1,47 @@
+{
+  "task": "2929-data-sources-settings",
+  "states": [
+    {
+      "state": "empty",
+      "screenshot": ".artifacts/2929/empty.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T18:48:48.410Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "list",
+      "screenshot": ".artifacts/2929/list.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T18:48:48.467Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "default",
+      "screenshot": ".artifacts/2929/default.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T18:48:49.500Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "archived",
+      "screenshot": ".artifacts/2929/archived.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T18:48:50.508Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "remove-confirm",
+      "screenshot": ".artifacts/2929/remove-confirm.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T18:48:50.617Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "error",
+      "screenshot": ".artifacts/2929/error.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T18:48:51.601Z",
+      "runner": "mason@unknown"
+    }
+  ]
+}
