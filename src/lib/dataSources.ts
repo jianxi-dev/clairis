@@ -215,3 +215,54 @@ export const INDEX_STATUS_LABELS: Record<IndexSourceStatus, string> = {
   partial_failed: "部分失败",
   archived: "已归档",
 };
+
+/** 源作用域：`"all"` = 显式全部数据源；`null` = 无可选源。 */
+export type SourceScope = string | "all" | null;
+
+/** 判断源是否可选（未归档）。 */
+export function isSourceActive(source: Source): boolean {
+  return !source.archivedAt;
+}
+
+/**
+ * 解析当前源作用域（纯函数，可单测）。
+ *
+ * 规则（design D3 / D12）：显式 id 优先；id 缺失 / 已归档 → 回落默认 active 源；
+ * 无默认 → 唯一 active 源；无 active 源 → `null`。`"all"` 仅在存在 ≥1 个
+ * active 源时保留，否则降级为 `null`。
+ */
+export function resolveSourceScope(
+  sources: Source[],
+  currentSourceId: SourceScope,
+): SourceScope {
+  const active = sources.filter(isSourceActive);
+  if (currentSourceId === "all") {
+    return active.length > 0 ? "all" : null;
+  }
+  if (currentSourceId !== null) {
+    const match = active.find((s) => s.id === currentSourceId);
+    if (match) return match.id;
+  }
+  const fallback = active.find((s) => s.default) ?? active[0] ?? null;
+  return fallback ? fallback.id : null;
+}
+
+/**
+ * 由索引状态聚合出「全部数据源」的展示态（design D4 / D5）。
+ *
+ * 任一 indexing → indexing；否则任一 partial_failed → partial_failed；
+ * 否则任一 ready 且无失败 / 索引中 → ready；否则 unindexed。
+ * 归档源不参与聚合。
+ */
+export function aggregateIndexStatus(
+  entries: IndexStatusEntry[],
+): IndexSourceStatus {
+  const active = entries.filter((e) => e.status !== "archived");
+  if (active.length === 0) return "unindexed";
+  if (active.some((e) => e.status === "indexing")) return "indexing";
+  if (active.some((e) => e.status === "partial_failed")) {
+    return "partial_failed";
+  }
+  if (active.some((e) => e.status === "ready")) return "ready";
+  return "unindexed";
+}

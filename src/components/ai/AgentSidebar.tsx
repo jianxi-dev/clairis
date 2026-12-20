@@ -12,6 +12,7 @@ import {
 } from "../../hooks/useAiEntry";
 import { findLeaf } from "../../lib/paneTree";
 import { isBrowserKind, useStore } from "../../stores/index";
+import { useDataSourceScope } from "../../hooks/useDataSourceScope";
 import {
   makeEvidenceUnit,
   type EvidenceUnit,
@@ -185,7 +186,16 @@ function ContextChips() {
     (s) => findLeaf(s.paneRoot, s.focusedPaneId)?.activeTabId ?? null,
   );
   const tabs = useStore((s) => s.tabs);
+  const sources = useStore((s) => s.sources);
+  const currentSourceId = useStore((s) => s.currentSourceId);
   const [selectionCount, setSelectionCount] = useState(0);
+
+  useDataSourceScope();
+
+  const sourceLabel =
+    currentSourceId === "all"
+      ? "全部数据源"
+      : (sources.find((s) => s.id === currentSourceId)?.name ?? null);
 
   useEffect(() => {
     const read = () => {
@@ -253,6 +263,16 @@ function ContextChips() {
       data-agent-chips
       className="flex shrink-0 flex-wrap items-center gap-1 border-b border-[var(--app-border)] px-2 py-1"
     >
+      {sourceLabel && (
+        <span
+          data-agent-chip="source"
+          data-testid="agent-source-chip"
+          className="max-w-full truncate rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)]"
+          title={sourceLabel}
+        >
+          {sourceLabel}
+        </span>
+      )}
       {activeTab && (
         <span
           data-agent-chip="doc"

@@ -1,0 +1,68 @@
+{
+  "task": "2933-data-sources-scope-bar",
+  "states": [
+    {
+      "state": "switcher-default-source",
+      "screenshot": ".artifacts/2933/switcher-default-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T20:22:08.350Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "switcher-menu-open",
+      "screenshot": ".artifacts/2933/switcher-menu-open.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T20:22:08.415Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "switch-to-beta",
+      "screenshot": ".artifacts/2933/switch-to-beta.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T20:22:09.384Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "all-sources",
+      "screenshot": ".artifacts/2933/all-sources.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T20:22:10.393Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "no-sources-hidden",
+      "screenshot": ".artifacts/2933/no-sources-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T20:22:11.317Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "add-source",
+      "screenshot": ".artifacts/2933/add-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T20:22:12.316Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "rebuild-ready",
+      "screenshot": ".artifacts/2933/rebuild-ready.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T20:22:13.274Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "rescan-ready",
+      "screenshot": ".artifacts/2933/rescan-ready.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T20:22:13.333Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "manage-opens-settings",
+      "screenshot": ".artifacts/2933/manage-opens-settings.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-20T20:22:14.304Z",
+      "runner": "mason@unknown"
+    }
+  ]
+}

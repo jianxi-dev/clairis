@@ -14,6 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import { fileDragHandlers } from "../../hooks/fileDrag";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../../stores";
 import { useEditorStore } from "../../stores/editorStore";
 import { reloadAppConfig, saveAppConfig } from "../../hooks/useConfig";
@@ -84,22 +85,34 @@ import {
 import { log } from "../../utils/log";
 import { isTauriEnv } from "../../utils/tauri";
 import {
+  addSource,
+  aggregateIndexStatus,
   getIndexStatus,
   INDEX_STATUS_LABELS,
-  type IndexStatusEntry,
+  rebuildIndex,
+  rescanIndex,
+  type IndexSourceStatus,
 } from "../../lib/dataSources";
+import {
+  notifySourcesChanged,
+  refreshSourceScope,
+  useDataSourceScope,
+} from "../../hooks/useDataSourceScope";
 import type { RecentFile, SearchHit } from "../../types";
 
 const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_LIMIT = 30;
 
-const RAIL_STATUS_DOT_TOKEN: Record<IndexStatusEntry["status"], string> = {
+const RAIL_STATUS_DOT_TOKEN: Record<IndexSourceStatus, string> = {
   unindexed: "--app-text-3",
   indexing: "--app-accent",
   ready: "--app-text-2",
   partial_failed: "--app-danger",
   archived: "--app-text-4",
 };
+
+const SOURCE_SWITCHER_DWELL_MS = 90;
+const SOURCE_SWITCHER_GRACE_MS = 150;
 
 const LAYOUT_LABELS: Record<RailLayout, string> = {
   stacked: "堆叠",
@@ -875,9 +888,18 @@ export default function ReadingRail({
   const [searchTime, setSearchTime] = useState<RailSearchTime>("all");
   const [railWidth, setRailWidthState] = useState(viewSpec.railPinnedWidth);
   const [menuFlip, setMenuFlip] = useState(false);
-  const [railSourceStatus, setRailSourceStatus] = useState<IndexStatusEntry | null>(
+
+  const sources = useStore((s) => s.sources);
+  const currentSourceId = useStore((s) => s.currentSourceId);
+  const setCurrentSourceId = useStore((s) => s.setCurrentSourceId);
+
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [sourceStatus, setSourceStatus] = useState<IndexSourceStatus | null>(
     null,
   );
+  const [sourceBusy, setSourceBusy] = useState(false);
+  const switcherRef = useRef<HTMLDivElement>(null);
+  const switcherHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1231,18 +1253,18 @@ export default function ReadingRail({
 
   const loadRailSourceStatus = useCallback(() => {
     if (!isTauriEnv()) {
-      setRailSourceStatus(null);
+      setSourceStatus(null);
       return;
     }
     getIndexStatus()
       .then((status) => {
-        const active = status.sources.filter((s) => s.status !== "archived");
-        const entry =
-          active.find((s) => s.status === "ready") ??
-          active[0] ??
-          status.sources[0] ??
-          null;
-        setRailSourceStatus(entry);
+        const current = useStore.getState().currentSourceId;
+        if (current === "all") {
+          setSourceStatus(aggregateIndexStatus(status.sources));
+          return;
+        }
+        const entry = status.sources.find((s) => s.sourceId === current) ?? null;
+        setSourceStatus(entry ? entry.status : null);
       })
       .catch((e) => log.warn("Rail", "读取索引状态失败", e));
   }, []);
@@ -1251,7 +1273,137 @@ export default function ReadingRail({
     loadRailSourceStatus();
     window.addEventListener("focus", loadRailSourceStatus);
     return () => window.removeEventListener("focus", loadRailSourceStatus);
-  }, [loadRailSourceStatus, railState]);
+  }, [loadRailSourceStatus, railState, currentSourceId, sources]);
+
+  useDataSourceScope();
+
+  const activeSources = useMemo(
+    () => sources.filter((s) => !s.archivedAt),
+    [sources],
+  );
+  const currentSource =
+    currentSourceId && currentSourceId !== "all"
+      ? sources.find((s) => s.id === currentSourceId) ?? null
+      : null;
+  const switcherLabel =
+    currentSourceId === "all"
+      ? "全部数据源"
+      : (currentSource?.name ?? "全部数据源");
+  const switcherRoot = currentSource?.roots[0] ?? null;
+
+  const closeSwitcher = useCallback(() => {
+    if (switcherHoverTimer.current) {
+      clearTimeout(switcherHoverTimer.current);
+      switcherHoverTimer.current = null;
+    }
+    setSwitcherOpen(false);
+  }, []);
+
+  const hoverOpenSwitcher = useCallback(() => {
+    if (switcherHoverTimer.current) clearTimeout(switcherHoverTimer.current);
+    switcherHoverTimer.current = setTimeout(
+      () => setSwitcherOpen(true),
+      SOURCE_SWITCHER_DWELL_MS,
+    );
+  }, []);
+
+  const hoverCloseSwitcher = useCallback(() => {
+    if (switcherHoverTimer.current) clearTimeout(switcherHoverTimer.current);
+    switcherHoverTimer.current = setTimeout(
+      () => setSwitcherOpen(false),
+      SOURCE_SWITCHER_GRACE_MS,
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!switcherOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+        setSwitcherOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSwitcherOpen(false);
+    };
+    const onScroll = () => setSwitcherOpen(false);
+    const onResize = () => setSwitcherOpen(false);
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [switcherOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (switcherHoverTimer.current) clearTimeout(switcherHoverTimer.current);
+    };
+  }, []);
+
+  const runSourceAction = useCallback(
+    async (action: () => Promise<unknown>, doneMessage: string) => {
+      setSourceBusy(true);
+      try {
+        await action();
+        await loadRailSourceStatus();
+        showNotice(doneMessage);
+      } catch (e) {
+        log.warn("Rail", "数据源操作失败", e);
+        showNotice("操作失败");
+      } finally {
+        setSourceBusy(false);
+      }
+    },
+    [loadRailSourceStatus, showNotice],
+  );
+
+  const onAddSource = useCallback(async () => {
+    setSwitcherOpen(false);
+    try {
+      const picked = await open({ directory: true, multiple: false });
+      if (typeof picked !== "string" || picked === null) return;
+      setSourceBusy(true);
+      const created = await addSource(picked);
+      await refreshSourceScope();
+      useStore.getState().setCurrentSourceId(created.id);
+      await loadRailSourceStatus();
+      notifySourcesChanged();
+      showNotice("已添加数据源。");
+    } catch (e) {
+      log.warn("Rail", "添加数据源失败", e);
+      showNotice("添加数据源失败");
+    } finally {
+      setSourceBusy(false);
+    }
+  }, [loadRailSourceStatus, showNotice]);
+
+  const onRevealRoot = useCallback(() => {
+    setSwitcherOpen(false);
+    if (switcherRoot) revealInFinder(switcherRoot);
+  }, [switcherRoot]);
+
+  const onRescan = useCallback(() => {
+    setSwitcherOpen(false);
+    const id = currentSourceId && currentSourceId !== "all" ? currentSourceId : undefined;
+    void runSourceAction(() => rescanIndex(id), "已重新扫描。");
+  }, [currentSourceId, runSourceAction]);
+
+  const onRebuild = useCallback(() => {
+    setSwitcherOpen(false);
+    const id = currentSourceId && currentSourceId !== "all" ? currentSourceId : undefined;
+    void runSourceAction(() => rebuildIndex(id), "已重建索引。");
+  }, [currentSourceId, runSourceAction]);
+
+  const onManageSources = useCallback(() => {
+    setSwitcherOpen(false);
+    useStore.getState().requestSettingsSection("data");
+    useStore.getState().setScene("settings");
+  }, []);
 
   const restoreSnapshot = useCallback(
     (name: string) => {
@@ -1365,22 +1517,150 @@ export default function ReadingRail({
     }
   };
 
-  const header = (
-    <div className="flex items-center gap-1 border-b border-[var(--app-border)] px-2 py-1.5">
-      {railSourceStatus && (
-        <span
-          data-testid="rail-source-status-dot"
-          data-status={railSourceStatus.status}
-          title={`${railSourceStatus.name} · ${INDEX_STATUS_LABELS[railSourceStatus.status]}`}
-          aria-label={`数据源状态：${INDEX_STATUS_LABELS[railSourceStatus.status]}`}
-          className="rail-source-status-dot shrink-0 rounded-full"
-          style={{
-            width: "var(--rail-status-dot)",
-            height: "var(--rail-status-dot)",
-            backgroundColor: `var(${RAIL_STATUS_DOT_TOKEN[railSourceStatus.status]})`,
-          }}
-        />
+  const sourceDotStatus: IndexSourceStatus | null =
+    currentSourceId === "all" ? sourceStatus : (sourceStatus ?? null);
+
+  const sourceSwitcher = activeSources.length > 0 && (
+    <div
+      ref={switcherRef}
+      className="relative"
+      onPointerEnter={hoverOpenSwitcher}
+      onPointerLeave={hoverCloseSwitcher}
+    >
+      <button
+        type="button"
+        data-testid="rail-source-switcher"
+        aria-haspopup="menu"
+        aria-expanded={switcherOpen}
+        title={`${switcherLabel} · ${sourceDotStatus ? INDEX_STATUS_LABELS[sourceDotStatus] : ""}`}
+        onClick={() => setSwitcherOpen((v) => !v)}
+        className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+        style={{ minHeight: "var(--rail-source-bar-height)" }}
+      >
+        {sourceDotStatus && (
+          <span
+            data-testid="rail-source-status-dot"
+            data-status={sourceDotStatus}
+            aria-label={`数据源状态：${INDEX_STATUS_LABELS[sourceDotStatus]}`}
+            className="rail-source-status-dot shrink-0 rounded-full"
+            style={{
+              width: "var(--rail-status-dot)",
+              height: "var(--rail-status-dot)",
+              backgroundColor: `var(${RAIL_STATUS_DOT_TOKEN[sourceDotStatus]})`,
+            }}
+          />
+        )}
+        <span className="min-w-0 flex-1 truncate">{switcherLabel}</span>
+        <Icon name="chevronDown" size={14} />
+      </button>
+      {switcherOpen && (
+        <div
+          data-testid="rail-source-menu"
+          role="menu"
+          aria-label="数据源"
+          className="absolute left-0 top-full z-50 mt-1 w-60 rounded border border-[var(--app-border)] bg-[var(--app-surface)] py-1 text-xs shadow-lg"
+        >
+          <div className="px-3 py-1 text-[10px] uppercase text-[var(--app-text-3)]">
+            数据源
+          </div>
+          {activeSources.map((source) => (
+            <button
+              key={source.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={currentSourceId === source.id}
+              data-testid={`rail-source-option-${source.id}`}
+              onClick={() => {
+                setCurrentSourceId(source.id);
+                closeSwitcher();
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--app-sunken)]"
+            >
+              {currentSourceId === source.id ? (
+                <Icon name="check" size={18} />
+              ) : (
+                <span className="w-[18px]" />
+              )}
+              <span className="truncate">{source.name}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={currentSourceId === "all"}
+            data-testid="rail-source-option-all"
+            onClick={() => {
+              setCurrentSourceId("all");
+              closeSwitcher();
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--app-sunken)]"
+          >
+            {currentSourceId === "all" ? (
+              <Icon name="check" size={18} />
+            ) : (
+              <span className="w-[18px]" />
+            )}
+            全部数据源
+          </button>
+          <div className="mt-1 border-t border-[var(--app-border)]" />
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="rail-source-add"
+            disabled={sourceBusy}
+            onClick={() => void onAddSource()}
+            className="block w-full px-3 py-1.5 text-left hover:bg-[var(--app-sunken)] disabled:opacity-50"
+          >
+            添加数据源…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="rail-source-manage"
+            onClick={onManageSources}
+            className="block w-full px-3 py-1.5 text-left hover:bg-[var(--app-sunken)]"
+          >
+            管理数据源
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="rail-source-reveal"
+            disabled={!switcherRoot}
+            onClick={onRevealRoot}
+            className="block w-full px-3 py-1.5 text-left hover:bg-[var(--app-sunken)] disabled:opacity-50"
+          >
+            在 Finder 显示根目录
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="rail-source-rescan"
+            disabled={sourceBusy}
+            onClick={onRescan}
+            className="block w-full px-3 py-1.5 text-left hover:bg-[var(--app-sunken)] disabled:opacity-50"
+          >
+            重新扫描索引
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="rail-source-rebuild"
+            disabled={sourceBusy}
+            onClick={onRebuild}
+            className="block w-full px-3 py-1.5 text-left hover:bg-[var(--app-sunken)] disabled:opacity-50"
+          >
+            重建索引
+          </button>
+        </div>
       )}
+    </div>
+  );
+
+  const header = (
+    <div className="flex flex-col gap-1 border-b border-[var(--app-border)] px-2 py-1.5">
+      {sourceSwitcher}
+      <div className="flex items-center gap-1">
       {(["stacked", "tabs"] as RailLayout[]).map((layout, index) => (
         <button
           key={layout}
@@ -1559,6 +1839,7 @@ export default function ReadingRail({
       >
         <Icon name="chevronLeft" size={18} />
       </button>
+      </div>
     </div>
   );
 
