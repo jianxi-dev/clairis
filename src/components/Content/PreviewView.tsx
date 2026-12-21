@@ -1265,6 +1265,11 @@ function ImageViewer({
   const containerBoxRef = useRef({ width: 0, height: 0 });
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
+  // 加载无空白（#2948 / R-6）：已解码的当前帧 src 与加载态。
+  // previousSrc 让同查看器切图时保留上一帧；首次打开（无上一帧）用占位兜底，
+  // 二者都避免整页空白。就绪直接替换，不淡入（img 恒 opacity 1、无 transition）。
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [imgLoading, setImgLoading] = useState(true);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
   // 只做视觉淡出，不关 pointer-events——淡出态仍可点（#1603 的 pointer-events
   // 教训）。inline 只写 hover 标记，opacity 由 CSS 类决定，避免 inline 压过
@@ -1572,6 +1577,7 @@ function ImageViewer({
       setScale(1);
       setRotation(0);
       setNaturalSize(null);
+      setImgLoading(true);
       const stage = containerRef.current;
       if (stage) {
         stage.scrollLeft = 0;
@@ -1939,6 +1945,12 @@ function ImageViewer({
         height: img.naturalHeight,
       });
     }
+    setLoadedSrc(img.currentSrc);
+    setImgLoading(false);
+  }, []);
+
+  const onImgError = useCallback(() => {
+    setImgLoading(false);
   }, []);
 
   const runPreviewAction = useCallback((action: string, path: string) => {
@@ -2059,8 +2071,38 @@ function ImageViewer({
             // 故用 margin auto 的等价：width max-content 让内容盒撑开滚动区。
             width: "max-content",
             margin: "0 auto",
+            position: "relative",
           }}
         >
+          {imgLoading && loadedSrc && (
+            <img
+              data-testid="image-preview-previous"
+              src={loadedSrc}
+              alt=""
+              draggable={false}
+              style={{
+                position: "absolute",
+                inset: 0,
+                margin: "auto",
+                maxWidth: "100%",
+                maxHeight: "100%",
+                objectFit: "contain",
+                userSelect: "none",
+                WebkitUserSelect: "none",
+              }}
+            />
+          )}
+          {imgLoading && !loadedSrc && (
+            <div
+              data-testid="image-preview-placeholder"
+              style={{
+                width: Math.max(baseWidth, 1),
+                height: Math.max(baseWidth, 1),
+                background: "var(--app-sunken)",
+                borderRadius: "var(--radius-4)",
+              }}
+            />
+          )}
           <img
             ref={imgRef}
             data-testid="image-preview-img"
@@ -2068,6 +2110,7 @@ function ImageViewer({
             alt=""
             draggable={false}
             onLoad={onImgLoad}
+            onError={onImgError}
             onDragStart={(e) => e.preventDefault()}
             onDoubleClick={reset}
             className={pinching ? IMAGE_VIEW_PINCHING_CLASS : undefined}
