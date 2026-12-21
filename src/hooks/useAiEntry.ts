@@ -106,6 +106,50 @@ export function collectBrowserTurnContext(
   return { browserTabs, activeBrowserTabId, attachedBrowserTabIds };
 }
 
+/** 浏览器任务单步日志（票 3.1 / design §D6，字段与 Rust camelCase 同形）。 */
+export interface BrowserTaskStep {
+  index: number;
+  tool: string;
+  tabId?: string;
+  mode?: string;
+  url?: string;
+  title?: string;
+  status: string;
+  elapsedMs: number;
+}
+
+/** 浏览器任务记录（票 3.1）：落 `user-state/browser-tasks/<id>.json`。 */
+export interface BrowserTaskRecord {
+  id: string;
+  title: string;
+  sourceId?: string;
+  goal: string;
+  status: "running" | "paused" | "done" | "failed" | "cancelled";
+  steps: BrowserTaskStep[];
+  tabs: string[];
+  evidenceRefs: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 任务状态中文标签（面板展示）。 */
+export function browserTaskStatusLabel(status: string): string {
+  switch (status) {
+    case "running":
+      return "运行中";
+    case "paused":
+      return "已暂停";
+    case "done":
+      return "已完成";
+    case "failed":
+      return "失败";
+    case "cancelled":
+      return "已取消";
+    default:
+      return status;
+  }
+}
+
 /** 会话 id 安全 slug：仅 `[A-Za-z0-9._-]`，且不含 `.` / `..` / 路径分隔。 */
 export const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 
@@ -188,7 +232,7 @@ export function __resetAiSession(): void {
   loadSessionsInFlight = null;
   progressListenerInFlight = null;
   progressHandlerForTest = null;
-  useAiEntryStore.setState({ attachedBrowserTabIds: [] });
+  useAiEntryStore.setState({ attachedBrowserTabIds: [], browserTasks: [] });
 }
 
 export function parseSnapshotTime(name: string): Date | null {
@@ -298,6 +342,8 @@ interface AiEntryState {
   evidenceCards: EvidenceCard[];
   evidenceLoading: boolean;
   suggestions: SuggestionRecord[];
+  browserTasks: BrowserTaskRecord[];
+  browserTasksLoading: boolean;
 
   /** 显式附加的浏览器页签 id（仅内存态，不持久化；上限 5）。 */
   attachedBrowserTabIds: string[];
@@ -345,6 +391,9 @@ interface AiEntryState {
   loadEvidenceCards: () => Promise<void>;
   saveEvidenceCard: (unit: EvidenceUnit | EvidenceCard) => Promise<void>;
   deleteEvidenceCard: (id: string) => Promise<void>;
+  // 浏览器任务（票 3.1）
+  loadBrowserTasks: () => Promise<void>;
+  cancelBrowserTask: (id: string) => Promise<void>;
   captureSnapshot: () => ContextSnapshot | null;
   loadSuggestions: () => Promise<void>;
   rejectSuggestion: (turnId: string, hunkId?: string) => Promise<void>;
@@ -594,6 +643,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           sessionId,
         );
         void get().loadSuggestions();
+        void get().loadBrowserTasks();
       } catch (err) {
         set({ submitting: false, runningSessionId: null, turnId: null, turnProgress: null });
         appendMessage(
@@ -605,6 +655,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           },
           sessionId,
         );
+        void get().loadBrowserTasks();
       }
     })();
   }
@@ -630,6 +681,8 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     evidenceCards: [],
     evidenceLoading: false,
     suggestions: [],
+    browserTasks: [],
+    browserTasksLoading: false,
     attachedBrowserTabIds: [],
 
     attachBrowserTab: (tabId) => {
@@ -730,6 +783,30 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           set({ suggestions: Array.isArray(list) ? list : [] });
         })
         .catch(() => {});
+    },
+
+    loadBrowserTasks: () => {
+      if (!isTauriEnv()) {
+        set({ browserTasks: [], browserTasksLoading: false });
+        return Promise.resolve();
+      }
+      set({ browserTasksLoading: true });
+      return Promise.resolve(invoke<BrowserTaskRecord[]>("browser_task_list"))
+        .then((list) => {
+          set({
+            browserTasks: Array.isArray(list) ? list : [],
+            browserTasksLoading: false,
+          });
+        })
+        .catch(() => set({ browserTasksLoading: false }));
+    },
+
+    cancelBrowserTask: async (id) => {
+      if (!isTauriEnv()) return;
+      await invoke("browser_task_cancel", { id }).catch(() => {
+        // 取消失败不打断界面；下次刷新仍以磁盘状态为准。
+      });
+      await get().loadBrowserTasks();
     },
 
     rejectSuggestion: async (turnId, hunkId) => {
@@ -1043,12 +1120,14 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       if (next) {
         void get().loadEvidenceCards();
         void get().loadSuggestions();
+        void get().loadBrowserTasks();
       }
     },
     openAgentSidebar: () => {
       set({ agentSidebarOpen: true });
       void get().loadEvidenceCards();
       void get().loadSuggestions();
+      void get().loadBrowserTasks();
     },
     closeAgentSidebar: () => set({ agentSidebarOpen: false }),
 
@@ -1175,6 +1254,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       set({ overlayOpen: false, input: "", agentSidebarOpen: true });
       void get().loadEvidenceCards();
       void get().loadSuggestions();
+      void get().loadBrowserTasks();
     },
   };
 });

@@ -2707,6 +2707,97 @@ fn collect_evidence_from_tool_result(
     }
 }
 
+/// 取首个用户消息作为任务标题 / 目标（缺失时回落「浏览器任务」）。
+fn browser_task_title_goal(messages: &[Message]) -> (String, String) {
+    let first_user = messages
+        .iter()
+        .find(|m| m.role == "user")
+        .and_then(|m| m.content.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("浏览器任务");
+    (first_user.to_string(), first_user.to_string())
+}
+
+/// 记录浏览器工具步骤到任务文件；失败只记日志，绝不中止回合（A-6.1 / A-6.2）。
+#[allow(clippy::too_many_arguments)]
+fn record_browser_task_step_hook(
+    base: &Path,
+    turn_id: &str,
+    messages: &[Message],
+    scope: &SessionSourceScope,
+    tool: &str,
+    args: &Value,
+    result: &str,
+    elapsed_ms: u64,
+) {
+    let (title, goal) = browser_task_title_goal(messages);
+    let active = scope
+        .browser
+        .active_tab_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let (tab_id, mode) = if tool == "browser_read" {
+        let explicit = args
+            .get("tabId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        (
+            explicit.or(active).map(str::to_string),
+            args.get("mode").and_then(Value::as_str).map(str::to_string),
+        )
+    } else {
+        (active.map(str::to_string), None)
+    };
+    let tab_summary = tab_id
+        .as_deref()
+        .and_then(|id| scope.browser.tabs.iter().find(|t| t.tab_id.trim() == id));
+    let url = tab_summary.map(|t| t.url.as_str());
+    let tab_title = tab_summary.map(|t| t.title.as_str());
+    let source_id = if scope.all_sources {
+        None
+    } else {
+        scope
+            .source_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let ok = !result.contains("\"ok\":false");
+
+    let mut evidence: Vec<(String, crate::document_service::SourceRef)> = Vec::new();
+    collect_evidence_from_tool_result(result, &mut evidence);
+    let refs: Vec<String> = evidence.into_iter().map(|(id, _)| id).collect();
+
+    if let Err(e) = crate::commands::browser_task_cmd::record_browser_task_step(
+        base,
+        turn_id,
+        &title,
+        &goal,
+        source_id,
+        tool,
+        tab_id.as_deref(),
+        mode.as_deref(),
+        url,
+        tab_title,
+        ok,
+        elapsed_ms,
+    ) {
+        #[cfg(debug_assertions)]
+        eprintln!("[ai] 浏览器任务步骤记录失败: {e}");
+    }
+    if !refs.is_empty() {
+        if let Err(e) = crate::commands::browser_task_cmd::append_browser_task_evidence_refs(
+            base, turn_id, &refs,
+        ) {
+            #[cfg(debug_assertions)]
+            eprintln!("[ai] 浏览器任务证据引用追加失败: {e}");
+        }
+    }
+}
+
 /// 解析 `[[ev:<id>]]`：合法 → citations（去重保序、保留文本占位）；非法 → 剥离 +
 /// warning；无任何合法引用却给出结论 → `no-citation` warning（不阻断）。
 fn parse_citations(
@@ -2894,6 +2985,19 @@ pub async fn run_loop_with_options(
     .await;
 
     unregister_turn(&turn_id);
+    let final_status = match &result {
+        Ok(_) => Some("done"),
+        Err(AgentError::Cancelled { .. }) => Some("cancelled"),
+        Err(_) => Some("failed"),
+    };
+    if let Some(status) = final_status {
+        if let Err(e) =
+            crate::commands::browser_task_cmd::finish_browser_task(base, &turn_id, status)
+        {
+            #[cfg(debug_assertions)]
+            eprintln!("[ai] 浏览器任务终态记录失败: {e}");
+        }
+    }
     match &result {
         Ok(_) => emit(
             "done",
@@ -3074,6 +3178,19 @@ async fn run_loop_inner(
                 Some(elapsed_ms),
                 None,
             );
+
+            if matches!(call.name.as_str(), "browser_tabs" | "browser_read") {
+                record_browser_task_step_hook(
+                    base,
+                    turn_id,
+                    messages,
+                    &options.source_scope,
+                    &call.name,
+                    &call.arguments,
+                    &result,
+                    elapsed_ms,
+                );
+            }
 
             let raw_result_bytes = result.len();
             let result = cap_result(
@@ -6966,6 +7083,106 @@ mod tests {
 
     fn tool_executor_result(raw: String) -> ToolExecutor {
         Arc::new(move |_base, _name, _args, _scope| Ok(raw.clone()))
+    }
+
+    #[tokio::test]
+    async fn browser_read_creates_task_step_and_finishes_done() {
+        let dir = temp_base("browser_task_done");
+        let base = dir.path();
+        let turn_id = "turn-browser-task-done";
+        let completer = ScriptedCompleter::new(vec![
+            tool_call(
+                "c1",
+                "browser_read",
+                json!({"tabId": "tab-1", "mode": "page"}),
+            ),
+            text("完成"),
+        ]);
+        let options = LoopOptions {
+            turn_id: Some(turn_id.to_string()),
+            tools: tool_executor_result(
+                r#"{"ok":true,"evidenceId":"ev-1","sourceRef":{"sourceId":"web","docKey":"web:https://e/","kind":"web","title":"页","locator":{},"quote":"q","revision":"r","capturedAt":"2026-01-01T00:00:00.000Z"}}"#
+                    .to_string(),
+            ),
+            source_scope: SessionSourceScope {
+                source_id: Some("local-doc".into()),
+                ..SessionSourceScope::default()
+            },
+            ..LoopOptions::default()
+        };
+        run_loop_with_options(
+            &completer,
+            base,
+            vec![Message::user("browser_read 总结当前页")],
+            MAX_TURNS,
+            options,
+        )
+        .await
+        .unwrap();
+
+        let task = crate::commands::browser_task_cmd::load_task(base, turn_id)
+            .unwrap()
+            .expect("任务文件应存在");
+        assert_eq!(task["status"], "done");
+        assert_eq!(task["title"], "browser_read 总结当前页");
+        assert_eq!(task["sourceId"], "local-doc");
+        let steps = task["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0]["tool"], "browser_read");
+        assert_eq!(steps[0]["tabId"], "tab-1");
+        assert_eq!(steps[0]["mode"], "page");
+        assert_eq!(steps[0]["status"], "ok");
+        assert_eq!(task["tabs"], json!(["tab-1"]));
+        assert_eq!(task["evidenceRefs"], json!(["ev-1"]));
+    }
+
+    #[tokio::test]
+    async fn cancelled_turn_finishes_task_cancelled() {
+        let dir = temp_base("browser_task_cancel");
+        let base = dir.path();
+        let turn_id = "turn-browser-task-cancel";
+        crate::commands::browser_task_cmd::record_browser_task_step(
+            base,
+            turn_id,
+            "任务",
+            "目标",
+            None,
+            "browser_read",
+            Some("tab-1"),
+            Some("page"),
+            None,
+            None,
+            true,
+            1,
+        )
+        .unwrap();
+        let completer = HookedCompleter::new(vec![
+            tool_call("c1", "read_config", json!({})),
+            text("不应到达"),
+        ]);
+        let id_for_hook = turn_id.to_string();
+        completer.on_complete(move || {
+            request_cancel(&id_for_hook);
+        });
+        let options = LoopOptions {
+            turn_id: Some(turn_id.to_string()),
+            ..LoopOptions::default()
+        };
+        let err = run_loop_with_options(
+            &completer,
+            base,
+            vec![Message::user("取消")],
+            MAX_TURNS,
+            options,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AgentError::Cancelled { .. }), "got {err:?}");
+
+        let task = crate::commands::browser_task_cmd::load_task(base, turn_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(task["status"], "cancelled");
     }
 
     fn collect_progress() -> (ProgressSink, Arc<Mutex<Vec<ProgressEvent>>>) {

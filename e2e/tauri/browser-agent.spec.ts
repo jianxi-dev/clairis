@@ -8,6 +8,7 @@ const ART = path.join(process.cwd(), ".artifacts/3018");
 const ART_3019 = path.join(process.cwd(), ".artifacts/3019");
 const ART_3020 = path.join(process.cwd(), ".artifacts/3020");
 const ART_3021 = path.join(process.cwd(), ".artifacts/3021");
+const ART_3022 = path.join(process.cwd(), ".artifacts/3022");
 
 function shot(page: Page, name: string) {
   mkdirSync(ART, { recursive: true });
@@ -27,6 +28,11 @@ function shot3020(page: Page, name: string) {
 function shot3021(page: Page, name: string) {
   mkdirSync(ART_3021, { recursive: true });
   return page.screenshot({ path: path.join(ART_3021, `${name}.png`) });
+}
+
+function shot3022(page: Page, name: string) {
+  mkdirSync(ART_3022, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3022, `${name}.png`) });
 }
 
 async function aiEvidenceCards(
@@ -733,6 +739,92 @@ test("已存证据卡进入证据包 + 网页引用 chip 激活/新建页签 + �
     return w.__biaoyue_index_writes__ ?? 0;
   });
   expect(indexAfter).toBe(indexBefore);
+
+  expect(errors).toEqual([]);
+});
+
+test("浏览器任务面板：创建/步骤展开/取消/关闭无残留（票 3.1）", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(String(err)));
+
+  await boot(page);
+  const [t0] = await createBrowserTabs(page, ["https://p0.example/article"]);
+  await expect(chips(page)).toHaveCount(1);
+
+  // 空态：无任务时面板显示空态文案 1 条。
+  const panel = page.locator("[data-browser-task-panel]");
+  await expect(panel).toHaveCount(1);
+  await expect(page.locator("[data-browser-task-empty]")).toHaveCount(1);
+
+  // A-6.1 / A-6.2：browser_read → 任务创建（done）+ 步骤 = 调用次数。
+  await submitTurn(page, "browser_read 总结当前页");
+  const item = page.locator("[data-browser-task-item]");
+  await expect(item).toHaveCount(1);
+  await expect(item.first()).toHaveAttribute("data-browser-task-status", "done");
+  await expect(item.first()).toContainText("已完成");
+  await shot3022(page, "01-task-created");
+
+  // 展开步骤日志：步骤元素 ≥1 且工具为 browser_read。
+  await page.locator("[data-browser-task-toggle]").first().click();
+  const steps = page.locator("[data-browser-task-steps]");
+  await expect(steps).toHaveCount(1);
+  const stepEls = page.locator("[data-browser-task-step]");
+  await expect(stepEls.first()).toHaveAttribute(
+    "data-browser-task-step-tool",
+    "browser_read",
+  );
+  await expect(stepEls).toHaveCount(1);
+  await shot3022(page, "02-steps-expanded");
+
+  // 无自动重放按钮（A-6.4）。
+  expect(
+    await panel.getByRole("button", { name: /重放|重试|Replay|重新运行/ }).count(),
+  ).toBe(0);
+
+  // A-6.3：运行中任务 → 取消 → status cancelled。
+  await submitTurn(page, "browser_read 进行中");
+  await expect(page.locator('[data-browser-task-status="running"]')).toHaveCount(
+    1,
+  );
+  const cancelBtn = page.locator("[data-browser-task-cancel]");
+  await expect(cancelBtn).toHaveCount(1);
+  await cancelBtn.click();
+  await expect(
+    page.locator('[data-browser-task-status="cancelled"]'),
+  ).toHaveCount(1);
+  // 取消后步骤仍可展开。
+  const cancelledItem = page.locator('[data-browser-task-status="cancelled"]');
+  await expect(cancelledItem).toContainText("已取消");
+  await cancelledItem.locator("[data-browser-task-toggle]").click();
+  await expect(
+    cancelledItem.locator("[data-browser-task-step]"),
+  ).toHaveCount(1);
+  await shot3022(page, "03-task-cancelled");
+
+  // 关闭边栏 → 面板节点 0 残留；重开 → 任务仍在。
+  await page.click("[data-agent-sidebar-close]");
+  await expect(panel).toHaveCount(0);
+  await shot3022(page, "04-panel-closed-no-residual");
+  await page.click('[data-testid="pane-toggle-right"]');
+  await expect(panel).toHaveCount(1);
+  await expect(item).toHaveCount(2);
+
+  // 任务文件落 user-state/browser-tasks/ 的 mock 镜像，不写 index。
+  const tasks = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_browser_tasks__?: Array<{ id: string; status: string }>;
+    };
+    return w.__biaoyue_browser_tasks__ ?? [];
+  });
+  expect(tasks).toHaveLength(2);
+  const indexWrites = await page.evaluate(() => {
+    const w = window as unknown as { __biaoyue_index_writes__?: number };
+    return w.__biaoyue_index_writes__ ?? 0;
+  });
+  expect(indexWrites).toBe(0);
 
   expect(errors).toEqual([]);
 });

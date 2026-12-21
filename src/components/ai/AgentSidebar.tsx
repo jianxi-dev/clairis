@@ -6,9 +6,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  browserTaskStatusLabel,
   selectActiveSession,
   useAiEntryStore,
   type AgentTurnProgress,
+  type BrowserTaskRecord,
 } from "../../hooks/useAiEntry";
 import { findLeaf } from "../../lib/paneTree";
 import { isBrowserKind, useStore } from "../../stores/index";
@@ -518,6 +520,125 @@ function EvidenceCardList() {
   );
 }
 
+/** 浏览器任务面板（票 3.1 / design §D6）：列表 + 步骤日志展开 + 取消；无自动重放。 */
+function BrowserTaskPanel() {
+  const tasks = useAiEntryStore((s) => s.browserTasks);
+  const loading = useAiEntryStore((s) => s.browserTasksLoading);
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  if (tasks.length === 0 && !loading) {
+    return (
+      <div
+        data-browser-task-panel
+        data-empty="true"
+        className="shrink-0 border-b border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-text-3)]"
+      >
+        <div data-browser-task-empty>暂无浏览器任务</div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-browser-task-panel
+      className="shrink-0 border-b border-[var(--app-border)] px-2 py-1"
+    >
+      <div className="mb-0.5 text-xs text-[var(--app-text-3)]">浏览器任务</div>
+      <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
+        {tasks.map((task: BrowserTaskRecord) => {
+          const open = expanded === task.id;
+          const running = task.status === "running";
+          return (
+            <div
+              key={task.id}
+              data-browser-task-item
+              data-browser-task-id={task.id}
+              data-browser-task-status={task.status}
+              className="rounded border border-[var(--app-border)]"
+            >
+              <button
+                type="button"
+                data-browser-task-toggle
+                aria-expanded={open}
+                onClick={() => setExpanded(open ? null : task.id)}
+                className="flex w-full items-center gap-1 px-1.5 py-1 text-left"
+                title={task.goal || task.title}
+              >
+                <span className="min-w-0 flex-1 truncate text-xs text-[var(--app-text-2)]">
+                  {task.title || "浏览器任务"}
+                </span>
+                <span className="shrink-0 text-[10px] text-[var(--app-text-3)]">
+                  {task.steps.length} 步
+                </span>
+                <span
+                  data-browser-task-status-label
+                  className="shrink-0 text-[10px] text-[var(--app-text-3)]"
+                >
+                  {browserTaskStatusLabel(task.status)}
+                </span>
+              </button>
+              {running && (
+                <div className="flex justify-end px-1.5 pb-1">
+                  <button
+                    type="button"
+                    data-browser-task-cancel
+                    onClick={() =>
+                      void useAiEntryStore.getState().cancelBrowserTask(task.id)
+                    }
+                    className="rounded px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                  >
+                    取消
+                  </button>
+                </div>
+              )}
+              {open && (
+                <div
+                  data-browser-task-steps
+                  className="flex flex-col gap-0.5 border-t border-[var(--app-border)] px-1.5 py-1"
+                >
+                  {task.steps.map((step) => (
+                    <div
+                      key={step.index}
+                      data-browser-task-step
+                      data-browser-task-step-tool={step.tool}
+                      data-browser-task-step-status={step.status}
+                      className="flex items-center gap-1 text-[10px]"
+                    >
+                      <span className="shrink-0 text-[var(--app-text-3)]">
+                        #{step.index}
+                      </span>
+                      <span className="min-w-0 truncate text-[var(--app-text-2)]">
+                        {step.tool}
+                      </span>
+                      {step.tabId && (
+                        <span className="min-w-0 truncate text-[var(--app-text-3)]">
+                          {step.tabId}
+                        </span>
+                      )}
+                      <span
+                        className={`shrink-0 ${
+                          step.status === "ok"
+                            ? "text-[var(--app-text-3)]"
+                            : "text-[var(--app-danger)]"
+                        }`}
+                      >
+                        {step.status}
+                      </span>
+                      <span className="ml-auto shrink-0 text-[var(--app-text-3)]">
+                        {step.elapsedMs}ms
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** 修改建议卡（票 2.6/2.7）：before/after、接受 / 拒绝（batch 按 hunk 独立），不受确认密度影响。 */
 function SuggestionCards() {
   const suggestions = useAiEntryStore((s) => s.suggestions);
@@ -686,6 +807,7 @@ export default function AgentSidebar() {
     if (!open) return;
     void useAiEntryStore.getState().loadEvidenceCards();
     void useAiEntryStore.getState().loadSuggestions();
+    void useAiEntryStore.getState().loadBrowserTasks();
   }, [open]);
 
   const onPointerDown = useCallback((e: ReactPointerEvent) => {
@@ -796,6 +918,7 @@ export default function AgentSidebar() {
       </div>
       <ContextChips />
       <SuggestionCards />
+      <BrowserTaskPanel />
       <EvidenceCardList />
       <div className="min-h-0 flex-1">
         <AiConversation />
