@@ -80,11 +80,22 @@ impl RawKind {
     }
 }
 
-/// 受控静态场景：元素闭集。
+/// 受控静态场景：元素闭集 + SourceRef 锚点（每元素 `{elementId, kind}`）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExcalidrawScene {
     pub elements: Vec<ExcalidrawElement>,
+    /// 元素锚点（SourceRef `unitId` + 类型；空 id 元素跳过）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anchors: Vec<ExcalidrawAnchor>,
+}
+
+/// 元素锚点：元素 id + 受控类型（SourceRef `unitId` / 类型定位）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcalidrawAnchor {
+    pub element_id: String,
+    pub kind: String,
 }
 
 /// 受控静态场景元素：几何 / 颜色 / 文本最小集（字段缺失容错为默认值）。
@@ -337,7 +348,19 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
             state.warnings.len()
         );
     }
-    Ok(ExcalidrawScene { elements: parsed })
+    // 锚点与元素一一对应；空 id 元素不产锚点（无法定位）。
+    let anchors = parsed
+        .iter()
+        .filter(|el| !el.id.is_empty())
+        .map(|el| ExcalidrawAnchor {
+            element_id: el.id.clone(),
+            kind: el.kind.clone(),
+        })
+        .collect();
+    Ok(ExcalidrawScene {
+        elements: parsed,
+        anchors,
+    })
 }
 
 /// 组合 task3：从 excalidraw 路径受限读文本并解析为受控静态场景节点。
@@ -570,6 +593,7 @@ mod tests {
     #[test]
     fn scene_serializes_to_camel_case() {
         let scene = ExcalidrawScene {
+            anchors: Vec::new(),
             elements: vec![ExcalidrawElement {
                 id: "rect-1".into(),
                 kind: "rectangle".into(),
@@ -599,5 +623,64 @@ mod tests {
         assert_eq!(v["elements"][0]["points"][0][0], 0.0);
         assert!(v["elements"][0]["text"].is_null());
         assert!(!json.contains("ExcalidrawElement"));
+    }
+
+    #[test]
+    fn anchors_match_elements_and_are_stable() {
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"r1","x":1,"y":2,"width":3,"height":4},
+            {"type":"text","id":"t1","text":"你好"},
+            {"type":"arrow","id":"a1","points":[[0,0],[1,1]]}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert_eq!(scene.anchors.len(), scene.elements.len());
+        for (el, anchor) in scene.elements.iter().zip(scene.anchors.iter()) {
+            assert_eq!(anchor.element_id, el.id);
+            assert_eq!(anchor.kind, el.kind);
+        }
+        let again = parse_excalidraw_scene(json).expect("应解析");
+        assert_eq!(scene.anchors, again.anchors, "两次解析锚点逐字段一致");
+    }
+
+    #[test]
+    fn anchors_skip_empty_id_and_serialize_camel_case() {
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"box","x":1,"y":2,"width":3,"height":4},
+            {"type":"text","id":"","text":"无 id"}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert_eq!(scene.elements.len(), 2);
+        assert_eq!(scene.anchors.len(), 1, "空 id 元素不产锚点");
+        assert_eq!(scene.anchors[0].element_id, "box");
+        assert_eq!(scene.anchors[0].kind, "rectangle");
+        let v: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+        assert_eq!(v["anchors"][0]["elementId"], "box");
+        assert_eq!(v["anchors"][0]["kind"], "rectangle");
+    }
+
+    #[test]
+    fn scene_output_carries_no_path_fields() {
+        let scene = parse_excalidraw_scene(SCENE_JSON).expect("应解析");
+        let v: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+        let top: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(top, vec!["elements".to_string()], "无锚点时不下发空 anchors");
+        for key in top.iter() {
+            assert!(
+                !key.contains("path") && !key.contains("file"),
+                "顶层键不得含路径字段：{key}"
+            );
+        }
+        let el_keys: Vec<String> = v["elements"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        for key in el_keys.iter() {
+            assert!(
+                !key.contains("path") && !key.contains("file"),
+                "元素键不得含路径字段：{key}"
+            );
+        }
     }
 }
