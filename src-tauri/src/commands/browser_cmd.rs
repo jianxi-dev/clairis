@@ -3169,6 +3169,88 @@ mod tests {
     }
 
     #[test]
+    fn fit_extract_payload_恰好上限不变_超一字节截断() {
+        let base = serde_json::json!({
+            "mode": "selection",
+            "title": "t",
+            "url": "https://example.com",
+            "text": "",
+            "gaps": []
+        });
+        let pad = BRIDGE_PAYLOAD_MAX - json_byte_len(&base);
+        let mut payload = base;
+        payload["text"] = serde_json::Value::String("a".repeat(pad));
+        assert_eq!(json_byte_len(&payload), BRIDGE_PAYLOAD_MAX, "须恰为上限");
+        let fitted = fit_extract_payload(payload.clone(), BRIDGE_PAYLOAD_MAX);
+        assert_eq!(fitted, payload, "恰好上限须原样返回");
+
+        payload["text"] = serde_json::Value::String("b".repeat(pad + 1));
+        assert_eq!(json_byte_len(&payload), BRIDGE_PAYLOAD_MAX + 1);
+        let fitted = fit_extract_payload(payload, BRIDGE_PAYLOAD_MAX);
+        assert!(json_byte_len(&fitted) <= BRIDGE_PAYLOAD_MAX);
+        let gaps = fitted["gaps"].as_array().unwrap();
+        assert!(gaps.iter().any(|g| g
+            .as_str()
+            .map(|s| s.starts_with("truncated"))
+            .unwrap_or(false)));
+    }
+
+    #[test]
+    fn extract_js_与_selection_js_不含越权能力() {
+        for (name, js) in [
+            ("EXTRACT_JS", EXTRACT_JS),
+            ("SELECTION_JS", SELECTION_JS),
+        ] {
+            for forbidden in [
+                "cookie",
+                "localStorage",
+                "sessionStorage",
+                "indexedDB",
+                "keyring",
+                "navigator.clipboard",
+                "fetch(",
+                "XMLHttpRequest",
+                "window.open",
+                ".click(",
+                "dispatchEvent",
+                "window.location.href =",
+            ] {
+                assert!(
+                    !js.contains(forbidden),
+                    "{name} 不得含越权能力 `{forbidden}`"
+                );
+            }
+        }
+        assert_eq!(BRIDGE_PAYLOAD_MAX, 64 * 1024, "负载上限须为 64KB");
+    }
+
+    #[test]
+    fn extract_js_跳过表单与脚本且不读取表单值() {
+        assert!(!EXTRACT_JS.contains("document.forms"), "不得读取表单");
+        for tag in ["SCRIPT", "STYLE", "FORM", "INPUT", "SELECT", "TEXTAREA"] {
+            assert!(
+                EXTRACT_JS.contains(&format!("{tag}: 1")),
+                "SKIP_TAGS 须含 {tag}"
+            );
+        }
+    }
+
+    #[test]
+    fn bridge_js_仅定义_post_不读取宿主数据() {
+        assert!(BRIDGE_JS.contains("__biaoyueBridge"));
+        assert!(BRIDGE_JS.contains("post: function"));
+        for forbidden in [
+            "cookie",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "keyring",
+        ] {
+            assert!(!BRIDGE_JS.contains(forbidden), "BRIDGE_JS 不得含 {forbidden}");
+        }
+    }
+
+    #[test]
     fn selection_hook_仅主框架且经注入桥回传_防抖去重与截断() {
         assert!(SELECTION_JS.contains("window.top !== window"));
         assert!(SELECTION_JS.contains("setTimeout(flush, 120)"));

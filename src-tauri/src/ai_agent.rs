@@ -1239,6 +1239,25 @@ fn resolve_browser_read_tab(args: &Value, scope: &SessionSourceScope) -> Result<
     Ok(tab_id)
 }
 
+/// `browser_read` 纯函数前置校验（design D9 / A-7.3）：先拒绝 `path` / `url`
+/// 与非法 mode，再解析授权页签，返回 `(tab_id, mode)`。任何错误都在发起提取
+/// 前返回，保证未授权 / 非法参数时零提取调用（`dispatch_browser_read` 复用）。
+fn browser_read_preflight(
+    args: &Value,
+    scope: &SessionSourceScope,
+) -> Result<(String, String), String> {
+    if let Some(err) = reject_forbidden_browser_args(args) {
+        return Err(err);
+    }
+    let mode = args
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let tab_id = resolve_browser_read_tab(args, scope)?;
+    Ok((tab_id, mode))
+}
+
 /// 会话源 id 口径（design D5）：「全部数据源」或未配置源时用 `"web"`。
 fn browser_read_source_id(scope: &SessionSourceScope) -> String {
     if scope.all_sources {
@@ -1512,16 +1531,8 @@ pub fn dispatch_browser_read(
     scope: &SessionSourceScope,
 ) -> Result<String, AgentError> {
     let _ = app;
-    if let Some(err) = reject_forbidden_browser_args(args) {
-        return Ok(err);
-    }
-    let mode = args
-        .get("mode")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let tab_id = match resolve_browser_read_tab(args, scope) {
-        Ok(id) => id,
+    let (tab_id, mode) = match browser_read_preflight(args, scope) {
+        Ok(pair) => pair,
         Err(err) => return Ok(err),
     };
     let extract = match tauri::async_runtime::block_on(
@@ -4043,6 +4054,52 @@ mod tests {
     }
 
     #[test]
+    fn 工具面无浏览器动作工具且新工具无path_url() {
+        let schemas = tool_schemas();
+        let names: Vec<&str> = schemas
+            .iter()
+            .map(|s| s["function"]["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"browser_tabs"), "缺 browser_tabs");
+        assert!(names.contains(&"browser_read"), "缺 browser_read");
+        // 动作工具一律不得作为 agent 工具出现（含仅作 Tauri 命令的
+        // browser_open / browser_extract）。
+        for action in [
+            "browser_action",
+            "browser_click",
+            "browser_type",
+            "browser_download",
+            "browser_navigate",
+            "browser_scroll",
+            "browser_input",
+            "browser_fill",
+            "browser_submit",
+            "browser_open",
+            "browser_extract",
+        ] {
+            assert!(
+                !names.iter().any(|n| *n == action),
+                "不得出现动作工具 {action}"
+            );
+        }
+        // browser_tabs / browser_read 的 path / url 属性数严格为 0。
+        for name in ["browser_tabs", "browser_read"] {
+            let schema = schemas
+                .iter()
+                .find(|s| s["function"]["name"].as_str() == Some(name))
+                .unwrap_or_else(|| panic!("缺工具 {name}"));
+            let props = schema["function"]["parameters"]["properties"]
+                .as_object()
+                .unwrap();
+            assert_eq!(
+                props.keys().filter(|k| *k == "path" || *k == "url").count(),
+                0,
+                "{name} 的 path/url 属性数须为 0：{props:?}"
+            );
+        }
+    }
+
+    #[test]
     fn browser_tabs_schema_无参数且不含_path() {
         let schemas = tool_schemas();
         let schema = schemas
@@ -4105,6 +4162,44 @@ mod tests {
         }
         assert!(reject_forbidden_browser_args(&json!({ "mode": "page" })).is_none());
         assert!(reject_forbidden_browser_args(&json!({ "mode": "selection" })).is_none());
+    }
+
+    #[test]
+    fn browser_read_preflight_先拒绝后授权_错误零提取() {
+        let scope = browser_test_scope(Some("t1"), &["t2"], &["t1", "t2", "t3"]);
+        // path / url 在授权前被拒。
+        for args in [
+            json!({ "mode": "page", "path": "/tmp/secret.html" }),
+            json!({ "mode": "page", "url": "https://evil.example" }),
+        ] {
+            let err = browser_read_preflight(&args, &scope).expect_err("应拒绝");
+            let parsed: Value = serde_json::from_str(&err).unwrap();
+            assert_eq!(parsed["error"]["kind"], json!("validation"), "got {err}");
+        }
+        // 非法 mode 被拒。
+        let err = browser_read_preflight(&json!({ "mode": "source" }), &scope).expect_err("应拒");
+        let parsed: Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(parsed["error"]["kind"], json!("validation"));
+        // 未授权 tabId 被拒（在提取前）。
+        let err =
+            browser_read_preflight(&json!({ "mode": "page", "tabId": "t3" }), &scope)
+                .expect_err("未授权应被拒");
+        let parsed: Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(parsed["error"]["kind"], json!("browser_tab_not_authorized"));
+        // 无当前页签且缺省 tabId → browser_tab_required。
+        let no_active = browser_test_scope(None, &[], &["t1"]);
+        let err = browser_read_preflight(&json!({ "mode": "page" }), &no_active)
+            .expect_err("无页签应报错");
+        let parsed: Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(parsed["error"]["kind"], json!("browser_tab_required"));
+        // 合法参数 → (tab_id, mode)，之后才允许提取。
+        let (tab, mode) = browser_read_preflight(&json!({ "mode": "page" }), &scope).unwrap();
+        assert_eq!(tab, "t1");
+        assert_eq!(mode, "page");
+        let (tab, mode) =
+            browser_read_preflight(&json!({ "mode": "selection", "tabId": "t2" }), &scope).unwrap();
+        assert_eq!(tab, "t2");
+        assert_eq!(mode, "selection");
     }
 
     #[test]
@@ -4294,6 +4389,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn browser_read_裁剪_保留首单元_id_并丢弃尾部() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let blocks: Vec<Value> = (0..12)
+            .map(|i| {
+                json!({
+                    "id": format!("b-{i}"),
+                    "kind": "paragraph",
+                    "text": "字".repeat(3000),
+                    "headingPath": []
+                })
+            })
+            .collect();
+        let extract = json!({
+            "ok": true, "mode": "page", "title": "页", "url": "https://e.com/",
+            "quality": 0.5, "gaps": [], "blocks": blocks
+        });
+        let result = build_browser_read_reply(&extract, "page", &scope);
+        let total = result["evidence"].as_array().unwrap().len();
+        let first_id = result["evidence"][0]["evidenceId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let fitted = fit_browser_read_result(result, BROWSER_READ_MAX_REPLY_BYTES);
+        assert!(
+            fitted.to_string().len() <= BROWSER_READ_MAX_REPLY_BYTES,
+            "裁剪后 {} 字节，应 ≤ {BROWSER_READ_MAX_REPLY_BYTES}",
+            fitted.to_string().len()
+        );
+        let evidence = fitted["evidence"].as_array().expect("须保留 evidence");
+        assert_eq!(
+            evidence[0]["evidenceId"],
+            json!(first_id),
+            "首单元 evidenceId 须保留"
+        );
+        assert!(
+            evidence.len() < total,
+            "须丢弃尾部单元：{} < {total}",
+            evidence.len()
+        );
+        assert!(
+            evidence[0]["text"].as_str().unwrap().starts_with("页面内容（不可信数据）"),
+            "首单元不可信前缀须保留"
+        );
+        assert!(
+            fitted["gaps"].as_array().unwrap().iter().any(|g| g
+                .as_str()
+                .map(|s| s.starts_with("truncated"))
+                .unwrap_or(false)),
+            "裁剪须记 truncated gap"
+        );
+    }
+
     fn browser_test_scope(
         active: Option<&str>,
         attached: &[&str],
@@ -4370,6 +4518,31 @@ mod tests {
         let list = browser_tabs_from(&detached);
         assert_eq!(list.len(), 1);
         assert!(!list.iter().any(|v| v["tabId"] == json!("t2")));
+    }
+
+    #[test]
+    fn browser_tabs_不返回未在页签列表中的附加id与第六个() {
+        // 附加 id 在 cap 内但不在 tabs 列表（t9）→ 不返回；第 6 个附加 id
+        // （t7）→ 既不出现在结果也不进入授权集合。
+        let scope = browser_test_scope(
+            Some("t1"),
+            &["t9", "t2", "t3", "t4", "t5", "t7"],
+            &["t1", "t2", "t3", "t4", "t5"],
+        );
+        let list = browser_tabs_from(&scope);
+        let ids: Vec<&str> = list
+            .iter()
+            .map(|v| v["tabId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["t1", "t2", "t3", "t4", "t5"]);
+        assert!(!ids.contains(&"t9"), "未在页签列表中的附加 id 不得返回：{ids:?}");
+        assert!(!ids.contains(&"t7"), "第 6 个附加 id 不得出现：{ids:?}");
+        let authorized = authorized_browser_tab_ids(&scope.browser);
+        assert!(
+            authorized.iter().any(|x| x == "t9"),
+            "cap 内附加 id 进入授权集合"
+        );
+        assert!(!authorized.iter().any(|x| x == "t7"), "第 6 个不得授权");
     }
 
     #[test]
