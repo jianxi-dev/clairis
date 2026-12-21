@@ -1,0 +1,190 @@
+/**
+ * PPTX 纯数据 RenderTree 层（format-fidelity-b / 1.3，#2983）。
+ *
+ * 在既有 `PptxSlide` EMU 模型（`PptxViewer.tsx` 导出的受控接口）之上，把
+ * 坐标归一化与文本排版抽成**无 DOM / 无 canvas / 无 react** 依赖的纯函数层，
+ * 供 2.2–2.4 的 `PptxViewer.tsx` 渲染票消费（本票不接线）。
+ *
+ * 文本排版纯函数（字宽 / 断行 / 行距 / autofit）在 `pptxTextLayout.ts`，
+ * 本文件再导出以保持单一入口。单位：EMU，1 pt = 12700 EMU。
+ */
+
+import type {
+  PptxShape,
+  PptxSlide,
+  PptxTable,
+} from "../components/Content/PptxViewer";
+import { layoutParagraphs } from "./pptxTextLayout";
+
+export {
+  charEmWidth,
+  estimateTextEmu,
+  layoutParagraphs,
+  lineHeightFactor,
+  normAutofit,
+  wrapRunsToLines,
+  EMU_PER_PT,
+  MIN_FONT_SCALE_PCT,
+} from "./pptxTextLayout";
+
+/** 未声明幻灯片尺寸时的 16:9 兜底（EMU）。 */
+export const FALLBACK_WIDTH_EMU = 12_192_000;
+export const FALLBACK_HEIGHT_EMU = 6_858_000;
+
+/** 归一化填充：现状 Rust 端把渐变压成单色字符串，故只产 solid；渐变结构留给 2.3。 */
+export type PptxFill =
+  | { type: "solid"; color: string }
+  | { type: "linearGradient"; stops: { pos: number; color: string }[] }
+  | { type: "none" };
+
+export interface PptxRenderRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PptxRenderStyle {
+  fill?: PptxFill;
+  stroke?: string;
+  strokeWidthEmu?: number;
+  shadow?: PptxShape["shadow"];
+  rotationDeg?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+}
+
+export interface PptxRenderRun {
+  text: string;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  sizePt?: number;
+}
+
+export interface PptxRenderLine {
+  runs: PptxRenderRun[];
+  align: "left" | "center" | "right" | "justify";
+  bullet?: string;
+}
+
+export interface PptxTextLayout {
+  lines: PptxRenderLine[];
+  anchor: "top" | "middle" | "bottom";
+  fontScalePct: number;
+  lnSpcReductionPct: number;
+  /** 收缩到下限仍装不下（或 wrap=none）时为 true。 */
+  overflow: boolean;
+}
+
+export interface PptxRenderNode {
+  kind: "shape" | "image" | "table" | "placeholder";
+  shapeId?: string;
+  rect: PptxRenderRect;
+  style: PptxRenderStyle;
+  text?: PptxTextLayout;
+  diagnostics?: { kind: string; detail: string }[];
+}
+
+export interface PptxRenderTree {
+  widthEmu: number;
+  heightEmu: number;
+  nodes: PptxRenderNode[];
+}
+
+export interface LayoutOpts {
+  /** 是否二分收缩字号以装下文本框；默认 true。 */
+  autofit?: boolean;
+  /** 收缩下限（百分比）；默认 MIN_FONT_SCALE_PCT。 */
+  minFontScalePct?: number;
+  /** 文本框内边距 [top, right, bottom, left]（EMU）。 */
+  padding?: [number, number, number, number];
+  /** 垂直锚点；默认 top。 */
+  anchor?: PptxTextLayout["anchor"];
+}
+
+function normAnchor(raw: string | null | undefined): PptxTextLayout["anchor"] {
+  if (raw === "middle" || raw === "bottom") return raw;
+  return "top";
+}
+
+function fillOf(shape: PptxShape): PptxFill {
+  const raw = shape.fill;
+  if (!raw) return { type: "none" };
+  // 现状 Rust 端已把渐变压成单色字符串；2.3 票接入真实渐变后改这里。
+  return { type: "solid", color: raw };
+}
+
+function nodeKindOf(shape: PptxShape): PptxRenderNode["kind"] {
+  if (shape.kind === "image") return "image";
+  if (shape.kind === "table") return "table";
+  if (shape.kind === "line") return "placeholder";
+  return "shape";
+}
+
+/** 表格单元格文本排版（每格一段，行结构供渲染层展开）。 */
+function layoutTableText(
+  table: PptxTable,
+  boxW: number,
+  boxH: number,
+): PptxTextLayout {
+  const lines: PptxRenderLine[] = [];
+  const colCount = Math.max(table.colWidths.length, 1);
+  const cellW = boxW / colCount;
+  for (const row of table.rows) {
+    for (const cell of row.cells) {
+      if (cell.hidden) continue;
+      lines.push(...layoutParagraphs(cell.paragraphs, cellW, boxH).lines);
+    }
+  }
+  return {
+    lines,
+    anchor: "top",
+    fontScalePct: 100,
+    lnSpcReductionPct: 0,
+    overflow: false,
+  };
+}
+
+/** 单形状 → 渲染节点（含文本排版）。 */
+export function buildRenderNode(shape: PptxShape): PptxRenderNode {
+  const kind = nodeKindOf(shape);
+  const pad = shape.padding ?? [45720, 91440, 45720, 91440];
+  const boxW = Math.max(shape.w - pad[1] - pad[3], 1);
+  const boxH = Math.max(shape.h - pad[0] - pad[2], 0);
+  const hasText =
+    kind === "shape" && (shape.paragraphs?.length ?? 0) > 0 && !shape.noWrap;
+  const node: PptxRenderNode = {
+    kind,
+    shapeId: shape.shapeId != null ? String(shape.shapeId) : undefined,
+    rect: { x: shape.x, y: shape.y, w: shape.w, h: shape.h },
+    style: {
+      fill: fillOf(shape),
+      stroke: shape.stroke ?? undefined,
+      strokeWidthEmu: shape.strokeWidth ?? undefined,
+      shadow: shape.shadow ?? undefined,
+      rotationDeg: shape.rotation ?? undefined,
+      flipH: shape.flipH ?? undefined,
+      flipV: shape.flipV ?? undefined,
+    },
+  };
+  if (hasText) {
+    node.text = layoutParagraphs(shape.paragraphs ?? [], boxW, boxH, {
+      anchor: normAnchor(shape.anchor),
+    });
+  } else if (kind === "table" && shape.table) {
+    node.text = layoutTableText(shape.table, boxW, boxH);
+  }
+  return node;
+}
+
+/** 幻灯片 → 归一化渲染树。 */
+export function buildPptxRenderTree(slide: PptxSlide): PptxRenderTree {
+  const widthEmu =
+    slide.width && slide.width > 0 ? slide.width : FALLBACK_WIDTH_EMU;
+  const heightEmu =
+    slide.height && slide.height > 0 ? slide.height : FALLBACK_HEIGHT_EMU;
+  const nodes = (slide.shapes ?? []).map(buildRenderNode);
+  return { widthEmu, heightEmu, nodes };
+}
