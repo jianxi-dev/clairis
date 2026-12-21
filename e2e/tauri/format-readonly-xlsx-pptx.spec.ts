@@ -837,6 +837,38 @@ test("pptx 二次打开命中会话级缓存：不再等待读取（#2947）", a
   await page.screenshot({ path: ".artifacts/2947/pptx-cached-reopen.png" });
 });
 
+test("pptx 标题占位：正文在前的页标题严格取占位文本（#2984）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        { title: "真实标题", blocks: ["正文首句", "正文次句"] },
+        { title: "次页标题", blocks: ["次页正文"] }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/ph-title.pptx", "");
+
+  await expect(page.getByTestId("pptx-slide")).toHaveCount(2);
+  await expect(page.getByTestId("pptx-title").nth(0)).toHaveText("真实标题");
+  await expect(page.getByTestId("pptx-title").nth(1)).toHaveText("次页标题");
+  // 正文首句不得出现在标题位。
+  await expect(page.getByTestId("pptx-title").nth(0)).not.toContainText("正文首句");
+  const blocks = page.getByTestId("pptx-block");
+  await expect(blocks).toHaveCount(3);
+  await expect(blocks.nth(0)).toHaveText("正文首句");
+  await expect(blocks.nth(1)).toHaveText("正文次句");
+  await expect(blocks.nth(2)).toHaveText("次页正文");
+  // 标题文本不得同时作为正文块重复出现。
+  const blockTexts = await blocks.allTextContents();
+  expect(blockTexts).not.toContain("真实标题");
+});
+
 test("xlsx 网格外层不显示圆角容器边框（保留横向滚动）", async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto(APP_URL, { waitUntil: "networkidle" });
