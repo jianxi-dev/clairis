@@ -107,6 +107,15 @@ export interface PptxShadow {
   color: string;
 }
 
+export interface PptxGradientStop {
+  pos: number;
+  color: string;
+}
+
+export type PptxFill =
+  | { type: "solid"; color: string }
+  | { type: "linearGradient"; stops: PptxGradientStop[]; angle?: number | null };
+
 export interface PptxShape {
   kind: string;
   x: number;
@@ -117,7 +126,7 @@ export interface PptxShape {
   shapeId?: number | null;
   rotation?: number | null;
   geom?: string | null;
-  fill?: string | null;
+  fill?: PptxFill | null;
   stroke?: string | null;
   strokeWidth?: number | null;
   paragraphs?: PptxParagraph[];
@@ -165,6 +174,7 @@ export interface PptxSlide {
   width?: number | null;
   height?: number | null;
   background?: string | null;
+  backgroundFill?: PptxFill | null;
   backgroundImage?: string | null;
   shapes?: PptxShape[];
   animations?: PptxAnimationStep[] | null;
@@ -679,6 +689,23 @@ function animClassOf(anim: PptxShapeAnim | null | undefined): string {
   return anim.effect ? ` pptx-anim-enter pptx-anim-${anim.effect}` : "";
 }
 
+/** 填充 → CSS background 值；渐变产 `linear-gradient(<angle>deg, c p%, ...)`。 */
+function fillToCss(fill: PptxFill | null | undefined): string | undefined {
+  if (!fill) return undefined;
+  if (fill.type === "solid") return fill.color;
+  const angle = fill.angle != null ? fill.angle : 90;
+  const stops = fill.stops
+    .map((s) => `${s.color} ${(s.pos * 100).toFixed(2)}%`)
+    .join(", ");
+  return `linear-gradient(${angle}deg, ${stops})`;
+}
+
+/** 填充是否含实色（用于文字反白判断）。 */
+function fillSolidColor(fill: PptxFill | null | undefined): string | undefined {
+  if (!fill) return undefined;
+  return fill.type === "solid" ? fill.color : fill.stops[0]?.color;
+}
+
 function ShapeNode({
   shape,
   ctx,
@@ -700,6 +727,8 @@ function ShapeNode({
   const clickable = !thumbnail && !!onOpenMedia && shapeIsClickableMedia(shape);
   const animClass = animClassOf(anim);
   const shapeIdAttr = shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
+  const fillCss = fillToCss(shape.fill);
+  const hasFill = fillCss != null;
   const interaction = clickable
     ? {
         role: "button" as const,
@@ -887,7 +916,7 @@ function ShapeNode({
         ...pos,
         transform,
         background:
-          hasClip || hasCustom ? "transparent" : (shape.fill ?? undefined),
+          hasClip || hasCustom ? "transparent" : fillCss,
         border:
           shape.stroke && !hasCustom
             ? `${borderWidth} solid ${shape.stroke}`
@@ -914,7 +943,7 @@ function ShapeNode({
         >
           <path
             d={shape.customPath ?? ""}
-            fill={shape.fill ?? "none"}
+            fill={fillSolidColor(shape.fill) ?? "none"}
             fillRule="evenodd"
             stroke={shape.stroke ?? "none"}
             strokeWidth={
@@ -926,11 +955,11 @@ function ShapeNode({
             strokeLinejoin="round"
           />
         </svg>
-      ) : hasClip && shape.fill ? (
+      ) : hasClip && hasFill ? (
         <div
           className={pctClass(thumbnail, "shape-fill")}
           style={{
-            background: shape.fill,
+            background: fillCss,
             clipPath: clip,
             filter: shadowFilter,
           }}
@@ -951,7 +980,7 @@ function ShapeNode({
             paragraphs={shape.paragraphs}
             ctx={ctx}
             thumbnail={thumbnail}
-            inheritColor={shape.fill ? "var(--pptx-fixed-ink)" : undefined}
+            inheritColor={hasFill ? "var(--pptx-fixed-ink)" : undefined}
             alignOverride={isTriangle ? "center" : undefined}
             trimText={isTriangle}
           />
@@ -1046,7 +1075,9 @@ function SlideCanvas({
         background: slide.background ?? "var(--pptx-fixed-paper)",
         backgroundImage: slide.backgroundImage
           ? `url("${slide.backgroundImage}")`
-          : undefined,
+          : fillToCss(slide.backgroundFill)
+            ? fillToCss(slide.backgroundFill)
+            : undefined,
         backgroundSize: "cover",
         backgroundPosition: "center",
       }}

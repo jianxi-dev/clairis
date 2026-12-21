@@ -10,8 +10,8 @@ use std::collections::HashMap;
 
 use super::{
     PptxAnimTrigger, PptxAnimationStep, PptxBorderEdge, PptxCellBorders, PptxDiagnostic,
-    PptxParagraph, PptxParts, PptxRun, PptxShadow, PptxShape, PptxTable, PptxTableCell,
-    PptxTableRow,
+    PptxFill, PptxGradientStop, PptxParagraph, PptxParts, PptxRun, PptxShadow, PptxShape,
+    PptxSlide, PptxTable, PptxTableCell, PptxTableRow,
 };
 
 /// rel id → (关系类型, 目标, 是否外部 TargetMode)。
@@ -485,29 +485,105 @@ fn solid_or_gradient_color(
     theme: &Theme,
     clr_map: &HashMap<String, String>,
 ) -> Option<String> {
+    match parse_fill(parent, theme, clr_map) {
+        Some(PptxFill::Solid { color }) => Some(color),
+        // 渐变无单色等价：取首 stop 颜色（描边 / 文字色等仍只需单色）。
+        Some(PptxFill::LinearGradient { stops, .. }) => {
+            stops.first().map(|s| s.color.clone())
+        }
+        None => None,
+    }
+}
+
+/// 解析填充节点为 solid / 线性渐变。
+///
+/// - `a:solidFill` → `Solid`；
+/// - `a:gradFill` → 逐 `a:gs` 取 pos（0..100000 归一 0..1）与颜色，≥2 stop 时
+///   产 `LinearGradient`（`a:lin/@ang` 60000 分之一度 → 度）；
+/// - `a:blipFill` / 图案 → None（不产出 fill，占位逻辑已有）。
+fn parse_fill(
+    parent: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<PptxFill> {
     if let Some(sf) = parent.child("solidFill") {
-        return first_color(sf, theme, clr_map);
+        return first_color(sf, theme, clr_map).map(|color| PptxFill::Solid { color });
     }
-    if let Some(gf) = parent.child("gradFill") {
-        let gs = find_desc(gf, "gs")?;
-        return first_color(gs, theme, clr_map);
+    let gf = parent.child("gradFill")?;
+    let gs_lst = gf.child("gsLst")?;
+    let mut stops = Vec::new();
+    for gs in gs_lst.children.iter().filter(|c| c.is("gs")) {
+        let pos = attr_f64(gs, "pos").unwrap_or(0.0) / 100000.0;
+        let color = first_color(gs, theme, clr_map)?;
+        stops.push(PptxGradientStop {
+            pos: pos.clamp(0.0, 1.0),
+            color,
+        });
     }
-    None
+    if stops.len() < 2 {
+        return None;
+    }
+    let angle = gf
+        .child("lin")
+        .and_then(|l| attr_f64(l, "ang"))
+        .map(|ang| ang / 60000.0);
+    Some(PptxFill::LinearGradient { stops, angle })
+}
+
+/// 解析形状填充；`gradFill` stop 不足时降级 solid 首色并记诊断。
+fn parse_shape_fill(
+    parent: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+    ctx: &mut ShapeContext,
+    shape_id: Option<String>,
+) -> Option<PptxFill> {
+    if parent.child("solidFill").is_some() || parent.child("gradFill").is_none() {
+        return parse_fill(parent, theme, clr_map);
+    }
+    match parse_fill(parent, theme, clr_map) {
+        Some(fill) => Some(fill),
+        None => {
+            let first = parent
+                .child("gradFill")
+                .and_then(|gf| gf.child("gsLst"))
+                .and_then(|lst| lst.children.iter().find(|c| c.is("gs")))
+                .and_then(|gs| first_color(gs, theme, clr_map));
+            ctx.diagnose(PptxDiagnostic {
+                kind: "unsupported-effect".into(),
+                shape_id,
+                detail: "渐变 stop 不足（<2），已降级为纯色首色".into(),
+            });
+            first.map(|color| PptxFill::Solid { color })
+        }
+    }
 }
 
 fn parse_bg(root: &XmlNode, theme: &Theme, clr_map: &HashMap<String, String>) -> Option<String> {
+    parse_bg_fill(root, theme, clr_map).and_then(|fill| match fill {
+        PptxFill::Solid { color } => Some(color),
+        PptxFill::LinearGradient { .. } => None,
+    })
+}
+
+/// 背景填充：solid → `Solid`；gradFill → `LinearGradient`（stop 不足降级首色）。
+fn parse_bg_fill(
+    root: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+) -> Option<PptxFill> {
     let c_sld = root.child("cSld")?;
     let bg = c_sld.child("bg")?;
     if let Some(bg_pr) = bg.child("bgPr") {
         if bg_pr.child("noFill").is_some() {
             return None;
         }
-        if let Some(color) = solid_or_gradient_color(bg_pr, theme, clr_map) {
-            return Some(color);
+        if let Some(fill) = parse_fill(bg_pr, theme, clr_map) {
+            return Some(fill);
         }
     }
     if let Some(bg_ref) = bg.child("bgRef") {
-        return first_color(bg_ref, theme, clr_map);
+        return first_color(bg_ref, theme, clr_map).map(|color| PptxFill::Solid { color });
     }
     None
 }
@@ -1362,7 +1438,7 @@ fn parse_sp_shape(
     map: Map,
     ctx: &mut ShapeContext,
     static_shape: bool,
-    group_fill: Option<&str>,
+    group_fill: Option<&PptxFill>,
 ) -> Option<PptxShape> {
     if static_shape && find_ph(node).is_some() {
         return None;
@@ -1390,15 +1466,24 @@ fn parse_sp_shape(
         return None;
     }
 
+    let c_nv_pr_early = node.child("nvSpPr").and_then(|nv| nv.child("cNvPr"));
+    let shape_id_early = ShapeContext::shape_id_str(c_nv_pr_early);
     let mut fill = if sp_pr.child("noFill").is_some() {
         None
     } else if sp_pr.child("grpFill").is_some() {
-        group_fill.map(str::to_string)
+        group_fill.cloned()
     } else {
-        solid_or_gradient_color(sp_pr, ctx.theme, ctx.clr_map)
+        parse_shape_fill(
+            sp_pr,
+            ctx.theme,
+            ctx.clr_map,
+            ctx,
+            shape_id_early.clone(),
+        )
     };
     if fill.is_none() && sp_pr.child("noFill").is_none() && sp_pr.child("grpFill").is_none() {
-        fill = shape_style_color(node, "fillRef", ctx.theme, ctx.clr_map);
+        fill = shape_style_color(node, "fillRef", ctx.theme, ctx.clr_map)
+            .map(|color| PptxFill::Solid { color });
     }
 
     let ln = sp_pr.child("ln");
@@ -1950,7 +2035,7 @@ fn walk_sp_tree(
     ctx: &mut ShapeContext,
     out: &mut Vec<PptxShape>,
     static_shape: bool,
-    group_fill: Option<&str>,
+    group_fill: Option<&PptxFill>,
 ) {
     for child in &container.children {
         match child.local() {
@@ -2025,15 +2110,15 @@ fn walk_sp_tree(
                 };
                 let inherited_fill = child
                     .child("grpSpPr")
-                    .and_then(|p| solid_or_gradient_color(p, ctx.theme, ctx.clr_map))
-                    .or_else(|| group_fill.map(str::to_string));
+                    .and_then(|p| parse_fill(p, ctx.theme, ctx.clr_map))
+                    .or_else(|| group_fill.cloned());
                 walk_sp_tree(
                     child,
                     child_map,
                     ctx,
                     out,
                     static_shape,
-                    inherited_fill.as_deref(),
+                    inherited_fill.as_ref(),
                 );
             }
             other => {
@@ -2067,6 +2152,7 @@ struct MasterInfo {
     other_color: Option<String>,
     static_shapes: Vec<PptxShape>,
     background: Option<String>,
+    background_fill: Option<PptxFill>,
     background_image: Option<String>,
 }
 
@@ -2075,6 +2161,7 @@ struct LayoutInfo {
     placeholders: PlaceholderMap,
     static_shapes: Vec<PptxShape>,
     background: Option<String>,
+    background_fill: Option<PptxFill>,
     background_image: Option<String>,
     show_master: bool,
     master_entry: Option<String>,
@@ -2142,7 +2229,11 @@ fn parse_master(
             other_color = style_lvl1_color(os, theme, clr_map);
         }
     }
-    let background = parse_bg(&root, theme, clr_map);
+    let background_fill = parse_bg_fill(&root, theme, clr_map);
+    let background = background_fill.as_ref().and_then(|f| match f {
+        PptxFill::Solid { color } => Some(color.clone()),
+        PptxFill::LinearGradient { .. } => None,
+    });
     let mut master_rels_map: HashMap<String, String> = HashMap::new();
     let empty_links: LinkMap = HashMap::new();
     if let Some(rels_xml) = parts.master_rels.get(&rels_name_for(entry)) {
@@ -2194,6 +2285,7 @@ fn parse_master(
         other_color,
         static_shapes,
         background,
+        background_fill,
         background_image,
     }
 }
@@ -2210,7 +2302,11 @@ fn parse_layout(
         return LayoutInfo::default();
     };
     let placeholders = parse_placeholder_map(&root, theme, clr_map);
-    let background = parse_bg(&root, theme, clr_map);
+    let background_fill = parse_bg_fill(&root, theme, clr_map);
+    let background = background_fill.as_ref().and_then(|f| match f {
+        PptxFill::Solid { color } => Some(color.clone()),
+        PptxFill::LinearGradient { .. } => None,
+    });
     let show_master = root
         .attr("showMasterSp")
         .map(|v| !v.eq_ignore_ascii_case("0") && !v.eq_ignore_ascii_case("false"))
@@ -2263,6 +2359,7 @@ fn parse_layout(
         placeholders,
         static_shapes,
         background,
+        background_fill,
         background_image,
         show_master: show_master && master_entry.is_some(),
         master_entry,
@@ -2272,6 +2369,7 @@ fn parse_layout(
 pub struct RenderedSlide {
     pub shapes: Vec<PptxShape>,
     pub background: Option<String>,
+    pub background_fill: Option<PptxFill>,
     pub background_image: Option<String>,
     pub animations: Vec<PptxAnimationStep>,
     pub diagnostics: Vec<PptxDiagnostic>,
@@ -2380,6 +2478,7 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
         return RenderedSlide {
             shapes: Vec::new(),
             background: None,
+            background_fill: None,
             background_image: None,
             animations: Vec::new(),
             diagnostics: Vec::new(),
@@ -2483,9 +2582,13 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
     }
 
     let own_bg = root.child("cSld").and_then(|c| c.child("bg"));
-    let background = parse_bg(&root, &theme, &clr_map)
-        .or_else(|| layout_info.background.clone())
-        .or_else(|| master_info.background.clone());
+    let background_fill = parse_bg_fill(&root, &theme, &clr_map)
+        .or_else(|| layout_info.background_fill.clone())
+        .or_else(|| master_info.background_fill.clone());
+    let background = background_fill.as_ref().and_then(|f| match f {
+        PptxFill::Solid { color } => Some(color.clone()),
+        PptxFill::LinearGradient { .. } => None,
+    });
     let background_image = if own_bg.is_some() {
         parse_bg_image(&root, &slide_rels_map, parts)
     } else if layout_info.background.is_some() || layout_info.background_image.is_some() {
@@ -2497,6 +2600,7 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
     RenderedSlide {
         shapes,
         background,
+        background_fill,
         background_image,
         animations: parse_timing_animations(&root),
         diagnostics,

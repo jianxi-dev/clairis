@@ -114,7 +114,7 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
           w: 6096000,
           h: 6858000,
           geom: "rect",
-          fill: "#40BAD2",
+          fill: { type: "solid", color: "#40BAD2" },
           paragraphs: [
             {
               align: "center",
@@ -458,7 +458,7 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
           w: 1850000,
           h: 500000,
           geom: "chevron",
-          fill: "#7E0A18",
+          fill: { type: "solid", color: "#7E0A18" },
           noWrap: true,
           paragraphs: [
             {
@@ -494,6 +494,134 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
       ".pptx-shape-fill",
     ) as HTMLElement | null;
     expect(fill?.style.clipPath).toContain("polygon");
+  });
+
+  it("渐变填充：渲染为 CSS linear-gradient 且两色标都出现（#2987）", async () => {
+    const slide: PptxSlide = {
+      title: "渐变",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 6000000,
+          h: 800000,
+          geom: "roundRect",
+          fill: {
+            type: "linearGradient",
+            stops: [
+              { pos: 0, color: "#ED7D31" },
+              { pos: 1, color: "#FFC000" },
+            ],
+            angle: 90,
+          },
+          paragraphs: [{ runs: [{ text: "圆角渐变", size: 18 }] }],
+        },
+        {
+          kind: "shape",
+          x: 0,
+          y: 1000000,
+          w: 6000000,
+          h: 800000,
+          geom: "rect",
+          fill: { type: "solid", color: "#40BAD2" },
+          paragraphs: [{ runs: [{ text: "纯色", size: 18 }] }],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/grad.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelectorAll(".pptx-shape")).toHaveLength(2),
+    );
+    const shapes = Array.from(
+      container.querySelectorAll<HTMLElement>(".pptx-shape"),
+    );
+    expect(shapes[0].style.background).toBe(
+      "linear-gradient(90deg, rgb(237, 125, 49) 0.00%, rgb(255, 192, 0) 100.00%)",
+    );
+    expect(shapes[1].style.background).toBe("rgb(64, 186, 210)");
+    expect(shapes[1].style.background).not.toContain("linear-gradient");
+  });
+
+  it("渐变背景：幻灯片画布 backgroundImage 为 linear-gradient（#2987）", async () => {
+    const slide: PptxSlide = {
+      title: "背景渐变",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      backgroundFill: {
+        type: "linearGradient",
+        stops: [
+          { pos: 0, color: "#111111" },
+          { pos: 1, color: "#222222" },
+        ],
+        angle: 0,
+      },
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          paragraphs: [{ runs: [{ text: "x", size: 12 }] }],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/bg.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-slide-canvas")).toBeTruthy(),
+    );
+    const canvas = container.querySelector(
+      ".pptx-slide-canvas",
+    ) as HTMLElement;
+    expect(canvas.style.backgroundImage).toBe(
+      "linear-gradient(0deg, rgb(17, 17, 17) 0.00%, rgb(34, 34, 34) 100.00%)",
+    );
+  });
+
+  it("诊断：渐变 stop 不足降级时出现 unsupported-effect 占位卡（#2987）", async () => {
+    const slide: PptxSlide = {
+      title: "降级",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 6000000,
+          h: 800000,
+          shapeId: 3,
+          fill: { type: "solid", color: "#ED7D31" },
+          paragraphs: [{ runs: [{ text: "降级", size: 18 }] }],
+        },
+      ],
+      diagnostics: [
+        {
+          kind: "unsupported-effect",
+          shapeId: "3",
+          detail: "渐变 stop 不足（<2），已降级为纯色首色",
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/diag.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-placeholder-card")).toBeTruthy(),
+    );
+    expect(container.querySelector(".pptx-placeholder-card")?.textContent).toContain(
+      "不支持的效果",
+    );
+    expect(
+      container.querySelector('[data-testid="pptx-diagnostics"]')?.textContent,
+    ).toContain("1 项不支持元素");
   });
 });
 
