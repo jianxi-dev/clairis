@@ -654,6 +654,41 @@ describe("docx 表格样式 / 深色主题 / 大纲", () => {
     ]);
   });
 
+  it("标题节点与其内联颜色 run 打 data-docx-heading；普通段落不打", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p>章节一 <span style="color: black">一</span></p>
+      <p>正文段落 <span style="color: black">黑字</span></p>
+    </article></section>`;
+    buildDocxOutline(host, [headingStructureUnit("章节一 一", 1, 0)]);
+    const heading = Array.from(host.querySelectorAll("p")).find((p) =>
+      (p.textContent ?? "").startsWith("章节一"),
+    ) as HTMLElement;
+    const body = Array.from(host.querySelectorAll("p")).find((p) =>
+      (p.textContent ?? "").startsWith("正文段落"),
+    ) as HTMLElement;
+    expect(heading.getAttribute("data-docx-heading")).toBe("true");
+    const headingRun = heading.querySelector("span") as HTMLElement;
+    expect(headingRun.getAttribute("data-docx-heading")).toBe("true");
+    expect(body.hasAttribute("data-docx-heading")).toBe(false);
+    expect(
+      (body.querySelector("span") as HTMLElement).hasAttribute(
+        "data-docx-heading",
+      ),
+    ).toBe(false);
+  });
+
+  it("无内联颜色的标题只标节点本身", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p>纯文本标题</p>
+    </article></section>`;
+    buildDocxOutline(host, [headingStructureUnit("纯文本标题", 2, 0)]);
+    const heading = host.querySelector("p") as HTMLElement;
+    expect(heading.getAttribute("data-docx-heading")).toBe("true");
+    expect(heading.querySelectorAll("[data-docx-heading]").length).toBe(0);
+  });
+
   it("DocxViewer 打开后展示大纲侧栏，按钮可收起 / 展开", async () => {
     mockDocxFixture();
     const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
