@@ -619,7 +619,7 @@ function BrowserTaskPanel() {
                         className={`shrink-0 ${
                           step.status === "ok"
                             ? "text-[var(--app-text-3)]"
-                            : "text-[var(--app-danger,#b42318)]"
+                            : "text-[var(--app-danger)]"
                         }`}
                       >
                         {step.status}
