@@ -163,6 +163,26 @@ interface PptxViewerProps {
 const FALLBACK_W = 12_192_000;
 const FALLBACK_H = 6_858_000;
 
+// 会话级只读缓存（#2947）：同一文件二次打开直接命中，不再等 IPC。
+// 只存已解析的幻灯片节点，按路径 FIFO 限 4 条，关页签 / 重启即失效。
+const pptxSlideCache = new Map<string, PptxSlide[]>();
+const PPTX_CACHE_LIMIT = 4;
+
+/** 仅测试用：清空会话缓存，避免用例间串味。 */
+export function __clearPptxSlideCacheForTests(): void {
+  pptxSlideCache.clear();
+}
+
+function cachePptxSlides(path: string, slides: PptxSlide[]): void {
+  pptxSlideCache.delete(path);
+  pptxSlideCache.set(path, slides);
+  while (pptxSlideCache.size > PPTX_CACHE_LIMIT) {
+    const oldest = pptxSlideCache.keys().next().value;
+    if (oldest === undefined) break;
+    pptxSlideCache.delete(oldest);
+  }
+}
+
 /** 把幻灯片 EMU 坐标换算为画布百分比。 */
 function pctPos(
   shape: Pick<PptxShape, "x" | "y" | "w" | "h">,
@@ -1044,8 +1064,8 @@ function PresentationOverlay({
 
 export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   const [slides, setSlides] = useState<PptxSlide[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [showThumbs, setShowThumbs] = useState(true);
   const [presenting, setPresenting] = useState(false);
@@ -1063,6 +1083,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   useEffect(() => {
     if (!filePath) {
       setSlides([]);
+      setLoaded(false);
       setError(null);
       setPresenting(false);
       return;
@@ -1072,23 +1093,31 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
       return;
     }
     let cancelled = false;
-    setLoading(true);
     setError(null);
     setActiveIndex(0);
     setPresenting(false);
     setMediaNotice(null);
     slideRefs.current.clear();
+    const cached = pptxSlideCache.get(filePath);
+    if (cached) {
+      setSlides(cached);
+      setLoaded(true);
+      return;
+    }
+    setSlides([]);
+    setLoaded(false);
     invoke<PptxSlide[]>("read_pptx_document", { path: filePath })
       .then((result) => {
         if (cancelled) return;
-        setSlides(result ?? []);
-        setLoading(false);
+        const next = result ?? [];
+        cachePptxSlides(filePath, next);
+        setSlides(next);
+        setLoaded(true);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
         log.warn("PptxViewer", "读取 pptx 失败", e);
         setError(typeof e === "string" ? e : "无法预览：演示读取失败");
-        setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -1234,23 +1263,6 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     );
   }
 
-  if (loading) {
-    return (
-      <div className="preview-shell" data-testid="pptx-viewer">
-        <div
-          className="viewer-scope pptx-readonly"
-          style={{
-            padding: "24px",
-            textAlign: "center",
-            color: "var(--viewer-ink-3)",
-          }}
-        >
-          正在读取 PPT 演示…
-        </div>
-      </div>
-    );
-  }
-
   if (error) {
     return (
       <div className="preview-shell" data-testid="pptx-viewer">
@@ -1341,7 +1353,9 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
           </div>
         ) : null}
         {total === 0 ? (
-          <p style={{ color: "var(--viewer-ink-3)" }}>（空演示）</p>
+          loaded ? (
+            <p style={{ color: "var(--viewer-ink-3)" }}>（空演示）</p>
+          ) : null
         ) : (
           <div
             className={`pptx-workbench${showThumbs && structuredCount > 0 ? " has-thumbs" : ""}`}

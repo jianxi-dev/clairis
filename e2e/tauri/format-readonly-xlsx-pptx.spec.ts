@@ -26,6 +26,44 @@ async function openFile(
   await page.waitForTimeout(300);
 }
 
+/**
+ * 延迟只读查看器的读取命令（#2947）：包住 tauri-mock 注入的 invoke，
+ * 仅对 pptx / docx 的读取命令等待 delayMs 再回落原实现，并统计调用次数。
+ * 其余命令行为不变。
+ */
+async function delayViewerReads(
+  page: import("@playwright/test").Page,
+  delayMs: number,
+) {
+  await page.addInitScript({
+    content: `
+      (function () {
+        var internals = window.__TAURI_INTERNALS__;
+        if (!internals) return;
+        var original = internals.invoke;
+        var delayed = {
+          read_pptx_document: 1,
+          read_file_base64: 1,
+          read_docx_structure_document: 1,
+        };
+        window.__viewerReadCounts__ = {};
+        internals.invoke = function (cmd, args) {
+          if (delayed[cmd]) {
+            window.__viewerReadCounts__[cmd] =
+              (window.__viewerReadCounts__[cmd] || 0) + 1;
+            return new Promise(function (resolve) {
+              setTimeout(function () {
+                resolve(original.call(internals, cmd, args));
+              }, ${delayMs});
+            });
+          }
+          return original.call(internals, cmd, args);
+        };
+      })();
+    `,
+  });
+}
+
 test("打开 .xlsx 路由到只读表格 viewer（sheet 名 / 行 / 格值可见，不进 CM6）", async ({
   page,
 }) => {
@@ -359,9 +397,9 @@ test("结构化 pptx：左侧缩略图 / 全屏演示 / 视频点击交给视频
   // 点击舞台翻回第 2 页。
   await page.locator(".pptx-presentation-stage").click();
   await expect(canvas).toContainText("第二页内容");
-  // 键盘 → 已到末页，停留第 2 页。
+  // 键盘 → 已到末页，循环回第 1 页（#2944 首尾循环）。
   await page.keyboard.press("ArrowRight");
-  await expect(canvas).toContainText("第二页内容");
+  await expect(canvas).toContainText("媒体页标题");
   await page.keyboard.press("Escape");
   await expect(overlay).toHaveCount(0);
 
@@ -583,6 +621,83 @@ test("pptx 渲染保真：段落字号基准 / 表格行高 / 演示态表格样
   expect(parseFloat(presentGeo!.tdPaddingTop)).toBeGreaterThan(0);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("pptx-presentation")).toHaveCount(0);
+});
+
+test("pptx 加载期无整页文字占位：容器常驻，就绪后幻灯片可见（#2947）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await delayViewerReads(page, 1500);
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    (
+      w as {
+        __biaoyue_openFile__?: (path: string, content: string, title: string) => void;
+      }
+    ).__biaoyue_openFile__?.("/Users/test/slides.pptx", "", "slides.pptx");
+  });
+  await expect(page.getByTestId("pptx-viewer-content")).toHaveCount(1, {
+    timeout: 200,
+  });
+  const loadingText = await page.evaluate(
+    () =>
+      document.querySelector('[data-testid="pptx-viewer"]')?.textContent ?? "",
+  );
+  expect(loadingText).not.toContain("正在读取 PPT 演示");
+  expect(loadingText).not.toContain("空演示");
+  await page.screenshot({ path: ".artifacts/2947/pptx-loading-no-text.png" });
+
+  // 就绪后幻灯片直接可见。
+  await expect(page.getByTestId("pptx-slide")).toHaveCount(2);
+  await expect(page.getByTestId("pptx-title").nth(0)).toHaveText("第一页标题");
+});
+
+test("pptx 二次打开命中会话级缓存：不再等待读取（#2947）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await delayViewerReads(page, 1500);
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/cached.pptx", "");
+  await expect(page.getByTestId("pptx-slide")).toHaveCount(2);
+  const firstCounts = await page.evaluate(
+    () => (window as unknown as Record<string, unknown>).__viewerReadCounts__,
+  );
+  expect(firstCounts["read_pptx_document"]).toBeGreaterThanOrEqual(1);
+  const firstReads = firstCounts["read_pptx_document"];
+
+  // 关掉页签再打开同一路径：命中缓存，读取命令不再被调用。
+  const closed = await page.evaluate(() => {
+    const st = (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => {
+            activeTabId: string | null;
+            closeTab: (id: string) => void;
+          };
+        };
+      }
+    ).__biaoyue_store__.getState();
+    const id = st.activeTabId;
+    if (!id) return false;
+    st.closeTab(id);
+    return true;
+  });
+  expect(closed).toBe(true);
+  await page.waitForTimeout(200);
+
+  await openFile(page, "/Users/test/cached.pptx", "");
+  await expect(page.getByTestId("pptx-slide")).toHaveCount(2);
+  const secondCounts = await page.evaluate(
+    () => (window as unknown as Record<string, unknown>).__viewerReadCounts__,
+  );
+  expect(secondCounts["read_pptx_document"]).toBe(firstReads);
+  await page.screenshot({ path: ".artifacts/2947/pptx-cached-reopen.png" });
 });
 
 test("xlsx 网格外层不显示圆角容器边框（保留横向滚动）", async ({ page }) => {
