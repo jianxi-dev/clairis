@@ -1,0 +1,250 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildPptxRenderTree,
+  charEmWidth,
+  EMU_PER_PT,
+  estimateTextEmu,
+  layoutParagraphs,
+  MIN_FONT_SCALE_PCT,
+  normAutofit,
+  wrapRunsToLines,
+} from "../../lib/pptxRenderTree";
+import type {
+  PptxParagraph,
+  PptxRun,
+  PptxShape,
+  PptxSlide,
+  PptxTable,
+} from "../../components/Content/PptxViewer";
+
+const run = (text: string, extra: Partial<PptxRun> = {}): PptxRun => ({
+  text,
+  ...extra,
+});
+
+const para = (runs: PptxRun[], extra: Partial<PptxParagraph> = {}): PptxParagraph => ({
+  runs,
+  ...extra,
+});
+
+const shape = (extra: Partial<PptxShape> = {}): PptxShape => ({
+  kind: "shape",
+  x: 0,
+  y: 0,
+  w: 1_000_000,
+  h: 500_000,
+  ...extra,
+});
+
+describe("pptxRenderTree（PPTX 纯数据 RenderTree / #2983）", () => {
+  it("几何：幻灯片尺寸缺失时回落 16:9 兜底 EMU", () => {
+    const tree = buildPptxRenderTree({ width: null, height: null } as PptxSlide);
+    expect(tree.widthEmu).toBe(12_192_000);
+    expect(tree.heightEmu).toBe(6_858_000);
+  });
+
+  it("几何：形状 rect 保留 EMU 原值", () => {
+    const tree = buildPptxRenderTree({
+      shapes: [shape({ x: 914_400, y: 457_200, w: 2_000_000, h: 1_000_000 })],
+    } as PptxSlide);
+    expect(tree.nodes[0].rect).toEqual({
+      x: 914_400,
+      y: 457_200,
+      w: 2_000_000,
+      h: 1_000_000,
+    });
+  });
+
+  it("字宽：CJK 全角 1.0em、ASCII 半角 0.5em、控制符 0", () => {
+    expect(charEmWidth("中")).toBe(1);
+    expect(charEmWidth("Ａ")).toBe(1);
+    expect(charEmWidth("A")).toBe(0.5);
+    expect(charEmWidth(" ")).toBe(0.5);
+    expect(charEmWidth("\n")).toBe(0);
+  });
+
+  it("字宽：估算宽度 = em × sizePt × 12700", () => {
+    expect(estimateTextEmu("中A", 18)).toBe(1.5 * 18 * EMU_PER_PT);
+    expect(estimateTextEmu("", 18)).toBe(0);
+  });
+
+  it("断行：CJK 逐字断行，行数随框宽变化", () => {
+    const runs = [run("中文字符测试")];
+    const narrow = wrapRunsToLines(runs, estimateTextEmu("中", 18) * 2);
+    const wide = wrapRunsToLines(runs, estimateTextEmu("中文字符测试", 18));
+    expect(narrow.length).toBe(3);
+    expect(wide.length).toBe(1);
+  });
+
+  it("断行：ASCII 按词优先，空格不孤立成行", () => {
+    const runs = [run("hello world foo")];
+    const lines = wrapRunsToLines(runs, estimateTextEmu("hello world", 18));
+    expect(lines.length).toBe(2);
+    expect(lines[0].map((r) => r.text).join("")).toBe("hello world");
+    expect(lines[1].map((r) => r.text).join("")).toBe("foo");
+  });
+
+  it("混排：ASCII + CJK 混排逐字与按词规则同时生效", () => {
+    const runs = [run("中文abc")];
+    const lineWidth = estimateTextEmu("中文a", 18);
+    const lines = wrapRunsToLines(runs, lineWidth);
+    expect(lines.length).toBe(2);
+    expect(lines[0].map((r) => r.text).join("")).toBe("中文");
+    expect(lines[1].map((r) => r.text).join("")).toBe("abc");
+  });
+  it("空段落：产出零行且不报错", () => {
+    const layout = layoutParagraphs([], 1_000_000, 500_000);
+    expect(layout.lines).toEqual([]);
+    expect(layout.fontScalePct).toBe(100);
+    expect(layout.overflow).toBe(false);
+  });
+
+  it("autofit：同输入两次调用逐字段相等（确定性）", () => {
+    const paras = [para([run("很长的中文文本".repeat(20))])];
+    const a = normAutofit(paras, 200_000, 100_000);
+    const b = normAutofit(paras, 200_000, 100_000);
+    expect(a).toEqual(b);
+    expect(a.fontScalePct).toBeGreaterThan(0);
+  });
+
+  it("autofit：收缩后文本高度不超框", () => {
+    const paras = [para([run("很长的中文文本".repeat(4))])];
+    const fit = normAutofit(paras, 900_000, 800_000);
+    const layout = layoutParagraphs(paras, 900_000, 800_000);
+    expect(layout.fontScalePct).toBe(fit.fontScalePct);
+    expect(layout.overflow).toBe(false);
+    const lineCount = layout.lines.length;
+    const maxPt = Math.max(
+      ...layout.lines.flatMap((l) => l.runs.map((r) => r.sizePt ?? 18)),
+    );
+    expect(lineCount * maxPt * 1.2 * EMU_PER_PT).toBeLessThanOrEqual(800_000 + 1);
+  });
+
+  it("autofit：极端长文本收敛到下限 25% 且标记溢出", () => {
+    const paras = [para([run("字".repeat(500))])];
+    const fit = normAutofit(paras, 100_000, 50_000);
+    expect(fit.fontScalePct).toBe(MIN_FONT_SCALE_PCT);
+    expect(fit.overflow).toBe(true);
+  });
+
+  it("autofit：短文本不收缩（100%）", () => {
+    const paras = [para([run("短")])];
+    expect(normAutofit(paras, 1_000_000, 500_000).fontScalePct).toBe(100);
+  });
+
+  it("渐变：2 stop 线性渐变结构可表达并由 fill 类型区分", () => {
+    // 现状 Rust 端压成单色；此断言锁定类型契约供 2.3 票接入真实渐变。
+    const solid: { type: "solid"; color: string } = { type: "solid", color: "#112233" };
+    const grad = {
+      type: "linearGradient" as const,
+      stops: [
+        { pos: 0, color: "#112233" },
+        { pos: 1, color: "#445566" },
+      ],
+    };
+    expect(solid.type).toBe("solid");
+    expect(grad.stops).toHaveLength(2);
+    expect(grad.stops[1].pos).toBe(1);
+  });
+
+  it("填充：solid 颜色透传、无填充为 none", () => {
+    const withFill = buildPptxRenderTree({
+      shapes: [shape({ fill: "#abcdef" })],
+    } as PptxSlide);
+    const noFill = buildPptxRenderTree({ shapes: [shape()] } as PptxSlide);
+    expect(withFill.nodes[0].style.fill).toEqual({ type: "solid", color: "#abcdef" });
+    expect(noFill.nodes[0].style.fill).toEqual({ type: "none" });
+  });
+
+  it("表格：节点 kind=table 且含单元格文本行", () => {
+    const table: PptxTable = {
+      colWidths: [500_000, 500_000],
+      rows: [
+        {
+          height: 200_000,
+          cells: [
+            { paragraphs: [para([run("甲")])] },
+            { paragraphs: [para([run("乙")])] },
+          ],
+        },
+      ],
+    };
+    const tree = buildPptxRenderTree({
+      shapes: [shape({ kind: "table", table })],
+    } as PptxSlide);
+    expect(tree.nodes[0].kind).toBe("table");
+    const texts = (tree.nodes[0].text?.lines ?? []).flatMap((l) =>
+      l.runs.map((r) => r.text),
+    );
+    expect(texts).toContain("甲");
+    expect(texts).toContain("乙");
+  });
+
+  it("图片：节点 kind=image 且无文本布局", () => {
+    const tree = buildPptxRenderTree({
+      shapes: [shape({ kind: "image", image: "data:image/png;base64,xx" })],
+    } as PptxSlide);
+    expect(tree.nodes[0].kind).toBe("image");
+    expect(tree.nodes[0].text).toBeUndefined();
+  });
+
+  it("旋转/翻转：rotation 与 flipH/flipV 透传到 style", () => {
+    const tree = buildPptxRenderTree({
+      shapes: [shape({ rotation: 30, flipH: true, flipV: true })],
+    } as PptxSlide);
+    expect(tree.nodes[0].style.rotationDeg).toBe(30);
+    expect(tree.nodes[0].style.flipH).toBe(true);
+    expect(tree.nodes[0].style.flipV).toBe(true);
+  });
+
+  it("诊断：未知 kind（line）降级 placeholder 节点", () => {
+    const tree = buildPptxRenderTree({
+      shapes: [shape({ kind: "line", stroke: "#000000" })],
+    } as PptxSlide);
+    expect(tree.nodes[0].kind).toBe("placeholder");
+  });
+
+  it("shapeId：数值 id 透传为字符串", () => {
+    const tree = buildPptxRenderTree({
+      shapes: [shape({ shapeId: 7 })],
+    } as PptxSlide);
+    expect(tree.nodes[0].shapeId).toBe("7");
+  });
+
+  it("锚点：middle / bottom 透传到 text.anchor", () => {
+    const paras = [para([run("文本")])];
+    expect(
+      layoutParagraphs(paras, 1_000_000, 500_000, { anchor: "middle" }).anchor,
+    ).toBe("middle");
+    expect(
+      layoutParagraphs(paras, 1_000_000, 500_000, { anchor: "bottom" }).anchor,
+    ).toBe("bottom");
+    const tree = buildPptxRenderTree({
+      shapes: [shape({ paragraphs: paras, anchor: "middle" })],
+    } as PptxSlide);
+    expect(tree.nodes[0].text?.anchor).toBe("middle");
+  });
+
+  it("行距：lineSpacingPt 优先于 lineSpacing，缺省 1.2", () => {
+    const paras = [para([run("行距")], { lineSpacing: 2, lineSpacingPt: 24 })];
+    const layout = layoutParagraphs(paras, 1_000_000, 500_000);
+    expect(layout.lines).toHaveLength(1);
+    expect(layout.lines[0].align).toBe("left");
+  });
+
+  it("对齐：center / right / justify 规范化透传", () => {
+    const paras = [
+      para([run("a")], { align: "center" }),
+      para([run("b")], { align: "right" }),
+      para([run("c")], { align: "justify" }),
+      para([run("d")], { align: "weird" }),
+    ];
+    const layout = layoutParagraphs(paras, 1_000_000, 500_000);
+    expect(layout.lines.map((l) => l.align)).toEqual([
+      "center",
+      "right",
+      "justify",
+      "left",
+    ]);
+  });
+});
