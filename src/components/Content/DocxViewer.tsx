@@ -23,8 +23,8 @@ import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
  * - 只读：不进 CM6、无 contenteditable、无编辑 / 保存入口；
  * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css）。
  *
- * 容器常驻（不随 loading / error 卸载），否则异步渲染完成时 ref 已不存在，
- * 渲染结果无处落地；状态用条件类名表达。
+ * 容器常驻（不随 error 卸载），否则异步渲染完成时 ref 已不存在，
+ * 渲染结果无处落地；加载期不出现整页文字占位。
  */
 
 interface DocxViewerProps {
@@ -34,11 +34,34 @@ interface DocxViewerProps {
   sessionKey?: string | null;
 }
 
+interface DocxCacheEntry {
+  bytes: Uint8Array;
+  units: DocxStructureUnit[];
+}
+
+// 会话级只读缓存（#2947）：同一文件二次打开跳过字节 + 结构两次 IPC，
+// 直接进渲染。按路径 FIFO 限 4 条，关页签 / 重启即失效。
+const docxCache = new Map<string, DocxCacheEntry>();
+const DOCX_CACHE_LIMIT = 4;
+
+/** 仅测试用：清空会话缓存，避免用例间串味。 */
+export function __clearDocxCacheForTests(): void {
+  docxCache.clear();
+}
+
+function cacheDocx(path: string, entry: DocxCacheEntry): void {
+  docxCache.delete(path);
+  docxCache.set(path, entry);
+  while (docxCache.size > DOCX_CACHE_LIMIT) {
+    const oldest = docxCache.keys().next().value;
+    if (oldest === undefined) break;
+    docxCache.delete(oldest);
+  }
+}
+
 export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [ready, setReady] = useState(false);
-  const [units, setUnits] = useState<DocxStructureUnit[]>([]);
+  const unitsRef = useRef<DocxStructureUnit[]>([]);
   const [outline, setOutline] = useState<DocxOutlineEntry[]>([]);
   const [showOutline, setShowOutline] = useState(true);
   const [activeOutlineKey, setActiveOutlineKey] = useState<string | null>(null);
@@ -46,7 +69,8 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
   const styleRef = useRef<HTMLDivElement | null>(null);
   const pendingBytes = useRef<Uint8Array | null>(null);
   const renderChain = useRef<Promise<void>>(Promise.resolve());
-  const [renderToken, setRenderToken] = useState(0);
+  const renderToken = useRef(0);
+  const [renderTick, setRenderTick] = useState(0);
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
     useViewerZoom(sessionKey);
   const setBodyNode = useCallback(
@@ -57,29 +81,82 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     [attachContainer],
   );
 
+  // 第二阶段：容器就位后渲染。渲染任务串行排在 renderChain 上：路径切换时
+  // 旧任务先收尾并清理自己的 DOM，新任务随后才落盘，避免并发渲染互相覆盖。
+  const scheduleRender = useCallback(() => {
+    const container = containerRef.current;
+    const styleContainer = styleRef.current;
+    const bytes = pendingBytes.current;
+    if (!container || !styleContainer || !bytes) return;
+    pendingBytes.current = null;
+    const token = renderToken.current;
+    const unitsForRender = unitsRef.current;
+    const task = renderChain.current.then(async () => {
+      if (token !== renderToken.current) return;
+      try {
+        await renderDocxToContainer(
+          bytes,
+          container,
+          styleContainer,
+          unitsForRender,
+        );
+      } catch (e: unknown) {
+        if (token !== renderToken.current) return;
+        log.warn("DocxViewer", "渲染 docx 失败", e);
+        setError(typeof e === "string" ? e : "无法预览：文档渲染失败");
+        return;
+      }
+      if (token !== renderToken.current) {
+        // 已被新的路径 / 卸载取代：清掉本次迟到的渲染产物。
+        container.replaceChildren();
+        styleContainer.replaceChildren();
+        return;
+      }
+      try {
+        setOutline(buildDocxOutline(container, unitsForRender));
+      } catch (e: unknown) {
+        log.warn("DocxViewer", "构建 docx 大纲失败", e);
+        setOutline([]);
+      }
+    });
+    renderChain.current = task;
+  }, []);
+
   // 第一阶段：取字节 + 结构（只读命令，无副作用）。容器此时可能尚未挂载
-  // （loading 态不渲染内容容器），故结果先入 state。
+  // （error 态不渲染内容容器），故结果先入 ref，容器就位后由 renderTick 触发第二阶段。
   useEffect(() => {
+    let cancelled = false;
+    renderToken.current += 1;
     // 路径切换 / 卸载：清掉上一次渲染产物，避免旧文档残留或并发写入。
     pendingBytes.current = null;
     containerRef.current?.replaceChildren();
     styleRef.current?.replaceChildren();
     setOutline([]);
     setActiveOutlineKey(null);
+    unitsRef.current = [];
 
     if (!filePath) {
       setError(null);
-      setReady(false);
       return;
     }
     if (!isTauriEnv()) {
       setError("无法预览：非桌面环境");
       return;
     }
-    let cancelled = false;
-    setLoading(true);
     setError(null);
-    setReady(false);
+
+    const cleanup = () => {
+      cancelled = true;
+      renderToken.current += 1;
+    };
+
+    const cached = docxCache.get(filePath);
+    if (cached) {
+      unitsRef.current = cached.units;
+      pendingBytes.current = cached.bytes;
+      setRenderTick((t) => t + 1);
+      return cleanup;
+    }
 
     void (async () => {
       const [base64, structure] = await Promise.all([
@@ -89,63 +166,25 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
         }),
       ]);
       if (cancelled) return;
-      setUnits(structure ?? []);
-      pendingBytes.current = base64ToBytes(base64);
-      // 触发第二阶段：容器此时已随 loading 态挂载，ref 必然存在。
-      setRenderToken((t) => t + 1);
+      const nextUnits = structure ?? [];
+      unitsRef.current = nextUnits;
+      const bytes = base64ToBytes(base64);
+      cacheDocx(filePath, { bytes, units: nextUnits });
+      pendingBytes.current = bytes;
+      setRenderTick((t) => t + 1);
     })().catch((e: unknown) => {
       if (cancelled) return;
       log.warn("DocxViewer", "渲染 docx 失败", e);
       setError(typeof e === "string" ? e : "无法预览：文档渲染失败");
-      setLoading(false);
     });
 
-    return () => {
-      cancelled = true;
-    };
+    return cleanup;
   }, [filePath]);
 
-  // 第二阶段：容器挂载后渲染（此时 ref 必然存在）。
-  // 渲染任务串行排在 renderChain 上：路径切换时旧任务先收尾并清理自己的 DOM，
-  // 新任务随后才落盘，避免并发渲染互相覆盖。
+  // 第二阶段触发：renderTick 提交、容器就位后再调度渲染。
   useEffect(() => {
-    const container = containerRef.current;
-    const styleContainer = styleRef.current;
-    const bytes = pendingBytes.current;
-    if (!container || !styleContainer || !bytes) return;
-    let cancelled = false;
-    pendingBytes.current = null;
-    const task = renderChain.current.then(async () => {
-      if (cancelled) return;
-      try {
-        await renderDocxToContainer(bytes, container, styleContainer, units);
-      } catch (e: unknown) {
-        if (cancelled) return;
-        log.warn("DocxViewer", "渲染 docx 失败", e);
-        setError(typeof e === "string" ? e : "无法预览：文档渲染失败");
-        setLoading(false);
-        return;
-      }
-      if (cancelled) {
-        // 已被新的路径 / 卸载取代：清掉本次迟到的渲染产物。
-        container.replaceChildren();
-        styleContainer.replaceChildren();
-        return;
-      }
-      setLoading(false);
-      setReady(true);
-      try {
-        setOutline(buildDocxOutline(container, units));
-      } catch (e: unknown) {
-        log.warn("DocxViewer", "构建 docx 大纲失败", e);
-        setOutline([]);
-      }
-    });
-    renderChain.current = task;
-    return () => {
-      cancelled = true;
-    };
-  }, [filePath, units, renderToken]);
+    if (pendingBytes.current) scheduleRender();
+  }, [renderTick, scheduleRender]);
 
   const jumpToOutline = useCallback((entry: DocxOutlineEntry) => {
     const container = containerRef.current;
@@ -167,12 +206,10 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     ? error
     : !filePath
       ? "无法预览：文件路径缺失"
-      : loading || !ready
-        ? "正在读取 Word 文档…"
-        : null;
+      : null;
 
   // 错误 / 占位态不渲染内容容器（既有 e2e 依赖「错误态无 docx-viewer-content」）。
-  // loading 态仍渲染内容容器：否则异步渲染完成时 ref 不存在，结果无处落地。
+  // 内容容器常驻：否则异步渲染完成时 ref 不存在，结果无处落地。
   if (error || !filePath) {
     return (
       <div className="preview-shell" data-testid="docx-viewer">
@@ -210,9 +247,6 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
             ) : null
           }
         />
-        {loading || !ready ? (
-          <div className="docx-state">正在读取 Word 文档…</div>
-        ) : null}
         <div
           className={`docx-shell${showOutline && outline.length > 0 ? " has-outline" : ""}`}
         >

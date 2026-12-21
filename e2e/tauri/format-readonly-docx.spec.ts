@@ -81,6 +81,115 @@ test("损坏 .docx 显示可读错误态（不崩、不显示二进制）", asyn
   await expect(cm).toBeHidden();
 });
 
+async function delayViewerReads(page: import("@playwright/test").Page, delayMs: number) {
+  await page.addInitScript({
+    content: `
+      (function () {
+        var internals = window.__TAURI_INTERNALS__;
+        if (!internals) return;
+        var original = internals.invoke;
+        var delayed = {
+          read_pptx_document: 1,
+          read_file_base64: 1,
+          read_docx_structure_document: 1,
+        };
+        window.__viewerReadCounts__ = {};
+        internals.invoke = function (cmd, args) {
+          if (delayed[cmd]) {
+            window.__viewerReadCounts__[cmd] =
+              (window.__viewerReadCounts__[cmd] || 0) + 1;
+            return new Promise(function (resolve) {
+              setTimeout(function () {
+                resolve(original.call(internals, cmd, args));
+              }, ${delayMs});
+            });
+          }
+          return original.call(internals, cmd, args);
+        };
+      })();
+    `,
+  });
+}
+
+test("docx 加载期无整页文字占位：容器常驻，就绪后正文可见（#2947）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await delayViewerReads(page, 1500);
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    (
+      w as {
+        __biaoyue_openFile__?: (path: string, content: string, title: string) => void;
+      }
+    ).__biaoyue_openFile__?.("/Users/test/report.docx", "", "report.docx");
+  });
+  await expect(page.getByTestId("docx-viewer-content")).toHaveCount(1, {
+    timeout: 200,
+  });
+  const loadingText = await page.evaluate(
+    () =>
+      document.querySelector('[data-testid="docx-viewer"]')?.textContent ?? "",
+  );
+  expect(loadingText).not.toContain("正在读取 Word 文档");
+  await page.screenshot({ path: ".artifacts/2947/docx-loading-no-text.png" });
+
+  await expect(
+    page.getByTestId("docx-viewer-content").locator("p.docx_heading1"),
+  ).toHaveText("Sample Fidelity Document");
+});
+
+test("docx 二次打开命中会话级缓存：不再等待读取（#2947）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await delayViewerReads(page, 1500);
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/cached.docx", "");
+  await expect(
+    page.getByTestId("docx-viewer-content").locator("p.docx_heading1"),
+  ).toHaveText("Sample Fidelity Document");
+  const firstCounts = await page.evaluate(
+    () => (window as unknown as Record<string, unknown>).__viewerReadCounts__,
+  );
+  const firstReads = firstCounts["read_file_base64"] as number;
+  expect(firstReads).toBeGreaterThanOrEqual(1);
+
+  const closed = await page.evaluate(() => {
+    const st = (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => {
+            activeTabId: string | null;
+            closeTab: (id: string) => void;
+          };
+        };
+      }
+    ).__biaoyue_store__.getState();
+    const id = st.activeTabId;
+    if (!id) return false;
+    st.closeTab(id);
+    return true;
+  });
+  expect(closed).toBe(true);
+  await page.waitForTimeout(200);
+
+  await openFile(page, "/Users/test/cached.docx", "");
+  await expect(
+    page.getByTestId("docx-viewer-content").locator("p.docx_heading1"),
+  ).toHaveText("Sample Fidelity Document");
+  const secondCounts = await page.evaluate(
+    () => (window as unknown as Record<string, unknown>).__viewerReadCounts__,
+  );
+  expect(secondCounts["read_file_base64"]).toBe(firstReads);
+  await page.screenshot({ path: ".artifacts/2947/docx-cached-reopen.png" });
+});
+
 test("docx 页签不可保存（Cmd+S 不写盘、字节不变）", async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto(APP_URL, { waitUntil: "networkidle" });

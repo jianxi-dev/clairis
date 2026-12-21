@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import PptxViewer, {
+  __clearPptxSlideCacheForTests,
   type PptxSlide,
 } from "../../components/Content/PptxViewer";
 
@@ -18,6 +19,7 @@ const SLIDE = (title: string | null, blocks: string[]): PptxSlide => ({
 
 beforeEach(() => {
   invokeMock.mockReset();
+  __clearPptxSlideCacheForTests();
 });
 
 afterEach(() => {

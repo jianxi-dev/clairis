@@ -12,7 +12,9 @@ import fs from "node:fs";
 import path from "node:path";
 import JSZip from "jszip";
 import { fileURLToPath } from "node:url";
-import DocxViewer from "../../components/Content/DocxViewer";
+import DocxViewer, {
+  __clearDocxCacheForTests,
+} from "../../components/Content/DocxViewer";
 import {
   applyDocxAnchors,
   applyDocxTableInfo,
@@ -61,6 +63,7 @@ function mockDocxFixture() {
 
 beforeEach(() => {
   invokeMock.mockReset();
+  __clearDocxCacheForTests();
 });
 
 afterEach(() => {
