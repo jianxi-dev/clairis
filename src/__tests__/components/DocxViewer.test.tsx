@@ -16,6 +16,7 @@ import DocxViewer, {
   __clearDocxCacheForTests,
 } from "../../components/Content/DocxViewer";
 import {
+  __resetDocxOutlineCountersForTests,
   applyDocxAnchors,
   applyDocxTableInfo,
   buildDocxOutline,
@@ -69,13 +70,44 @@ function mockDocxFixture() {
   });
 }
 
+/** 让 jsdom 返回标题 ::before 的 computed content（按标题纯文本索引；未列出的返回 none）。 */
+function mockDocxHeadingBefore(contents: Record<string, string>): void {
+  const original = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation(
+    (el: Element, pseudo?: string | null) => {
+      if (pseudo === "::before") {
+        const key = (el.textContent ?? "").trim();
+        return { content: contents[key] ?? "none" } as CSSStyleDeclaration;
+      }
+      return original(el, pseudo);
+    },
+  );
+}
+
+function headingStructureUnit(
+  text: string,
+  level: number,
+  blockIndex: number,
+): DocxStructureUnit {
+  return {
+    kind: "heading",
+    headingPath: [text],
+    blockIndex,
+    contentHash: `h-${blockIndex}`,
+    blockKey: `heading:${text}:${blockIndex}:h-${blockIndex}`,
+    heading: { level, runs: [{ text }] },
+  };
+}
+
 beforeEach(() => {
   invokeMock.mockReset();
   __clearDocxCacheForTests();
+  __resetDocxOutlineCountersForTests();
 });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 // docx-preview 在模块层挂了延时任务（computePixelToPoint），会在测试环境
@@ -519,6 +551,107 @@ describe("docx 表格样式 / 深色主题 / 大纲", () => {
       host.querySelector('[data-docx-outline-key="heading:章节一:2:h2"]')
         ?.textContent,
     ).toBe("1.1 小节");
+  });
+
+  it("大纲标题显示 ::before 里的多级 counter 编号（1.1.1）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p>三级小节</p>
+    </article></section>`;
+    mockDocxHeadingBefore({
+      三级小节:
+        '"" counter(docx-num-1-0) "." counter(docx-num-1-1) "." counter(docx-num-1-2) "  "',
+    });
+    const entries = buildDocxOutline(host, [
+      headingStructureUnit("三级小节", 3, 0),
+    ]);
+    expect(entries.map((e) => e.text)).toEqual(["1.1.1 三级小节"]);
+    expect(entries[0].key).toBe("heading:三级小节:0:h-0");
+  });
+
+  it("大纲标题显示一级「第 X 章」counter 编号", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article><p>总则</p></article></section>`;
+    mockDocxHeadingBefore({
+      总则: '"第 " counter(docx-num-1-0) " 章"',
+    });
+    const entries = buildDocxOutline(host, [
+      headingStructureUnit("总则", 1, 0),
+    ]);
+    expect(entries.map((e) => e.text)).toEqual(["第 1 章 总则"]);
+  });
+
+  it("大纲标题兼容已解析的 ::before 字面量编号", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p>小节甲</p>
+      <p>小节乙</p>
+    </article></section>`;
+    mockDocxHeadingBefore({
+      小节甲: '"2.3"',
+      小节乙: '"1\\a0.4"',
+    });
+    const entries = buildDocxOutline(host, [
+      headingStructureUnit("小节甲", 2, 0),
+      headingStructureUnit("小节乙", 2, 1),
+    ]);
+    expect(entries.map((e) => e.text)).toEqual([
+      "2.3 小节甲",
+      "1\u00a0.4 小节乙",
+    ]);
+  });
+
+  it("大纲标题无 ::before 时保持纯文本", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p>无编号甲</p>
+      <p>无编号乙</p>
+      <p>无编号丙</p>
+    </article></section>`;
+    mockDocxHeadingBefore({
+      无编号甲: "none",
+      无编号乙: "normal",
+      无编号丙: "",
+    });
+    const entries = buildDocxOutline(host, [
+      headingStructureUnit("无编号甲", 1, 0),
+      headingStructureUnit("无编号乙", 2, 1),
+      headingStructureUnit("无编号丙", 3, 2),
+    ]);
+    expect(entries.map((e) => e.text)).toEqual([
+      "无编号甲",
+      "无编号乙",
+      "无编号丙",
+    ]);
+  });
+
+  it("大纲编号层级回退时重置子级计数（1.1.1 → 1.2）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p>第一章</p>
+      <p>第一节</p>
+      <p>第一小节</p>
+      <p>第二节</p>
+    </article></section>`;
+    mockDocxHeadingBefore({
+      第一章: '"" counter(docx-num-1-0) "  "',
+      第一节: '"" counter(docx-num-1-0) "." counter(docx-num-1-1) "  "',
+      第一小节:
+        '"" counter(docx-num-1-0) "." counter(docx-num-1-1) "." counter(docx-num-1-2) "  "',
+      第二节: '"" counter(docx-num-1-0) "." counter(docx-num-1-1) "  "',
+    });
+    const entries = buildDocxOutline(host, [
+      headingStructureUnit("第一章", 1, 0),
+      headingStructureUnit("第一节", 2, 1),
+      headingStructureUnit("第一小节", 3, 2),
+      headingStructureUnit("第二节", 2, 3),
+    ]);
+    expect(entries.map((e) => e.text)).toEqual([
+      "1 第一章",
+      "1.1 第一节",
+      "1.1.1 第一小节",
+      "1.2 第二节",
+    ]);
   });
 
   it("DocxViewer 打开后展示大纲侧栏，按钮可收起 / 展开", async () => {

@@ -632,11 +632,98 @@ export interface DocxOutlineEntry {
   text: string;
 }
 
+const DOCX_OUTLINE_COUNTERS = new Map<string, number>();
+
+/** 测试用：清空 docx 大纲标题计数器。 */
+export function __resetDocxOutlineCountersForTests(): void {
+  DOCX_OUTLINE_COUNTERS.clear();
+}
+
+function decodeDocxCssContent(raw: string): string {
+  return raw
+    .replace(/\\9/g, "\t")
+    .replace(/\\a0/gi, "\u00a0")
+    .replace(/\\20/g, " ");
+}
+
+function outlineCounterLevel(name: string): number {
+  const match = /(\d+)$/.exec(name);
+  return match ? Number(match[1]) : 0;
+}
+
+function decodeDocxLiteralContent(content: string): string {
+  let literal = "";
+  let sawQuoted = false;
+  const quoted = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g;
+  for (const match of content.matchAll(quoted)) {
+    sawQuoted = true;
+    literal += decodeDocxCssContent(match[1] ?? match[2] ?? "");
+  }
+  return decodeDocxCssContent(sawQuoted ? literal : content).trim();
+}
+
+/**
+ * 读取标题 `::before` 的 computed content 还原显示编号：
+ * docx-preview 用 `counter(...)` 生成多级编号，浏览器已解析成字面量时去引号还原转义。
+ */
+export function headingNumber(node: HTMLElement): string {
+  const content = window.getComputedStyle(node, "::before").content;
+  if (!content || content === "none" || content === "normal") return "";
+  if (!content.includes("counter(")) return decodeDocxLiteralContent(content);
+  const tokens: Array<
+    { type: "text"; value: string } | { type: "counter"; name: string }
+  > = [];
+  const tokenRe =
+    /counter\(\s*([A-Za-z0-9_-]+)\s*(?:,\s*[a-z-]+)?\s*\)|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g;
+  for (const match of content.matchAll(tokenRe)) {
+    if (match[1]) {
+      tokens.push({ type: "counter", name: match[1] });
+    } else {
+      tokens.push({
+        type: "text",
+        value: decodeDocxCssContent(match[2] ?? match[3] ?? ""),
+      });
+    }
+  }
+  const names = tokens
+    .filter(
+      (token): token is { type: "counter"; name: string } =>
+        token.type === "counter",
+    )
+    .map((token) => token.name);
+  if (names.length === 0) return decodeDocxLiteralContent(content);
+  const maxLevel = Math.max(...names.map(outlineCounterLevel));
+  for (const name of new Set(names)) {
+    if (outlineCounterLevel(name) === maxLevel) {
+      DOCX_OUTLINE_COUNTERS.set(
+        name,
+        (DOCX_OUTLINE_COUNTERS.get(name) ?? 0) + 1,
+      );
+    } else if (!DOCX_OUTLINE_COUNTERS.has(name)) {
+      DOCX_OUTLINE_COUNTERS.set(name, 1);
+    }
+  }
+  for (const [name, value] of DOCX_OUTLINE_COUNTERS) {
+    if (outlineCounterLevel(name) > maxLevel && value !== 0) {
+      DOCX_OUTLINE_COUNTERS.set(name, 0);
+    }
+  }
+  const text = tokens
+    .map((token) =>
+      token.type === "text"
+        ? token.value
+        : String(DOCX_OUTLINE_COUNTERS.get(token.name) ?? 0),
+    )
+    .join("");
+  return text.trim();
+}
+
 /** 从渲染后的 DOM + Rust 结构单元构建大纲，并给标题节点打定位 key。 */
 export function buildDocxOutline(
   container: HTMLElement,
   units: DocxStructureUnit[],
 ): DocxOutlineEntry[] {
+  DOCX_OUTLINE_COUNTERS.clear();
   const entries: DocxOutlineEntry[] = [];
   const sorted = [...units].sort((a, b) => a.blockIndex - b.blockIndex);
   const headingUnits = sorted.filter((u) => {
@@ -710,10 +797,11 @@ export function buildDocxOutline(
     }
     const key = matched ? matched.blockKey : `outline-${idx}`;
     node.setAttribute("data-docx-outline-key", key);
+    const number = headingNumber(node);
     entries.push({
       key,
       level: Math.max(1, Math.min(6, level)),
-      text,
+      text: number ? `${number} ${text}` : text,
     });
   });
   return entries;
