@@ -165,3 +165,4 @@ ledger: append-only
 | excalidraw 只读画布（#2925） | — | 修订部件 | 取消 `.excalidraw-viewport` 的 `overflow: hidden` 与 `.excalidraw-svg` 的 `max-height: 70vh` 对缩放内容的截断；缩放/平移后画布按放大尺寸撑开布局，页面可滚动看到全部内容；保留 ViewerZoom 通道与拖拽平移、reset 重置；来源 viewer-feedback-1221 / #2925 |
 | pptx 支持矩阵占位（format-fidelity-b） | — | 新增部件 | PPTX 不支持 / 未解析元素在原位置显示可见占位卡 + 聚合诊断（元素类型可辨识、不静默丢失或降级成纯文本），不改变既有布局几何；来源 format-fidelity-b / #2976 |
 | excalidraw 支持矩阵占位（format-fidelity-b） | — | 新增部件 | EXCALIDRAW 未知 / 不支持元素原位显示可见占位卡 + 聚合告警；删除标记元素过滤；支持矩阵与降级路径见 format-fidelity-b design D6；来源 format-fidelity-b / #2976 |
+| HTML 预览加载态（#2997） | html-preview-loading | 修订部件 | 加载骨架由纯色块改为可见加载态：居中 16px spinner（2px 边框、顶色 `--app-accent`、其余 `--app-border`）+ 文案「正在加载 HTML 预览…」（`--fs-12` / `--app-text-2`），间距 `--space-8`、底 `--app-sunken`；容器 `role="status"` + `aria-live="polite"`，去 `aria-hidden`；数值见 spec §7.11；来源 #2997 |

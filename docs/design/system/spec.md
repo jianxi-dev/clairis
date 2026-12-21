@@ -363,6 +363,23 @@ token 缺失时组件按 `var(--sf-ctrl-height, 27px)` 回落，不静默失效�
 | `partial_failed` 部分失败 | `--app-danger` |
 | `archived` 已归档 | `--app-text-4` |
 
+### 7.11 查看器加载态（HtmlPreview）
+
+HTML 预览 iframe 加载期间（外链脚本 / 字体阻塞首屏，实测 1~3s）的加载态视觉数值只在此定义一次；组件与样式只引 token 名，不写死像素。
+
+| 规范值 | 值 | 用途 |
+|---|---|---|
+| spinner 尺寸 | 16px（`--space-8 × 2`） | 加载指示环外径 |
+| spinner 边框 | 2px（`--space-2`） | 环宽 |
+| spinner 顶色 | `--app-accent` | 环的旋转高亮段 |
+| spinner 其余边 | `--app-border` | 环的底色段 |
+| 文案字号 | `--fs-12` | 「正在加载 HTML 预览…」 |
+| 文案色 | `--app-text-2` | 同上 |
+| 间距 | `--space-8` | spinner 与文案之间 |
+| 底 | `--app-sunken` | 加载态容器背景 |
+
+**加载态必须可见，不得以纯色块代替**：容器居中呈现 spinner + 文案，并对辅助技术宣告（`role="status"` + `aria-live="polite"`）；iframe `load` 后整体移除。`prefers-reduced-motion: reduce` 时旋转减速，不停旋。
+
 ## 8. 明确不做
 
 不为每个像素立法；不做组件模式库；不做动效规范；不做品牌指南；不机检 §7.3 审美判据；§7.8 语义色对比度由 `scripts/check-tokens.mjs` C 项机检；不因本文件重画已定案图标。交互条款（零横线 / 反馈三档 / 禁用而非隐藏 / Esc 只退场）见 [interaction.md](./interaction.md)。

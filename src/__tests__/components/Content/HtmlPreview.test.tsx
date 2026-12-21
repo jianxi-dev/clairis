@@ -105,6 +105,29 @@ describe("HtmlPreview 加载骨架（#276）", () => {
     expect(skeleton!.classList.contains("animate-pulse")).toBe(false);
   });
 
+  it("加载态可见（含文案）：骨架内有 spinner 与「正在加载 HTML 预览…」文案，容器 role=status + aria-live=polite", () => {
+    const { container } = render(
+      <HtmlPreview
+        content={"<!DOCTYPE html><body><p>hi</p></body>"}
+        filePath="/tmp/a.html"
+        live
+        zoom={1}
+      />,
+    );
+    const skeleton = container.querySelector(
+      '[data-testid="html-preview-skeleton"]',
+    );
+    expect(skeleton).not.toBeNull();
+    const text = container.querySelector(
+      '[data-testid="html-preview-loading-text"]',
+    );
+    expect(text).not.toBeNull();
+    expect(text!.textContent).toBe("正在加载 HTML 预览…");
+    expect(skeleton!.getAttribute("role")).toBe("status");
+    expect(skeleton!.getAttribute("aria-live")).toBe("polite");
+    expect(skeleton!.getAttribute("aria-hidden")).toBeNull();
+  });
+
   it("非 live 分支同样有骨架，load 后移除", () => {
     const { container } = render(
       <HtmlPreview content={"<p>x</p>"} filePath="/tmp/a.html" />,
@@ -115,6 +138,19 @@ describe("HtmlPreview 加载骨架（#276）", () => {
     fireEvent.load(container.querySelector("iframe")!);
     expect(
       container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).toBeNull();
+  });
+
+  it("load 后加载文案一并消失", () => {
+    const { container } = render(
+      <HtmlPreview content={"<p>x</p>"} filePath="/tmp/a.html" />,
+    );
+    expect(
+      container.querySelector('[data-testid="html-preview-loading-text"]'),
+    ).not.toBeNull();
+    fireEvent.load(container.querySelector("iframe")!);
+    expect(
+      container.querySelector('[data-testid="html-preview-loading-text"]'),
     ).toBeNull();
   });
 });

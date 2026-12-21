@@ -1369,4 +1369,35 @@
   }
 }
 
+/* HTML 预览加载态（design-system §7.11）：可见 spinner + 文案，替代纯色块。 */
+.html-preview-loading {
+  gap: var(--space-8);
+}
 
+.html-preview-spinner {
+  /* 16px = --space-8 × 2；2px 边框 = --space-2（px 栅栏只减不增）。 */
+  width: calc(var(--space-8) * 2);
+  height: calc(var(--space-8) * 2);
+  box-sizing: border-box;
+  border: var(--space-2) solid var(--app-border);
+  border-top-color: var(--app-accent);
+  border-radius: 50%;
+  animation: html-preview-spin 0.8s linear infinite;
+}
+
+.html-preview-loading-text {
+  font-size: var(--fs-12);
+  color: var(--app-text-2);
+}
+
+@keyframes html-preview-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .html-preview-spinner {
+    animation-duration: 1.6s;
+  }
+}
