@@ -983,10 +983,13 @@ test("pptx 不支持元素原位占位 + 聚合诊断徽标（#2986）", async (
   await expect(page.getByTestId("pptx-diagnostics-list")).toBeVisible();
   await expect(page.locator(".pptx-diagnostics-list li")).toHaveCount(2);
 
-  // 缩略图同渲染路径也出现占位卡。
+  // 缩略图不渲染占位卡（#3036）：保持缩略图干净，占位只在主画布。
   await expect(
     page.locator('[data-testid="pptx-thumbnail"]').first().locator(".pptx-thumb-placeholder-card"),
-  ).toHaveCount(2);
+  ).toHaveCount(0);
+  await expect(
+    page.locator('[data-testid="pptx-thumbnail"]').first().locator(".pptx-placeholder-card"),
+  ).toHaveCount(0);
 
   // 第 2 页（无诊断）：占位卡数=0、徽标不渲染。
   await page.getByTestId("pptx-next").click();
