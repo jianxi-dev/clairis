@@ -73,6 +73,7 @@ import { useStore } from "../stores/index";
 import { PROVIDERS } from "../lib/providers";
 import { formatSnapshotTime } from "../hooks/useAiEntry";
 import { isTauriEnv } from "../utils/tauri";
+import { notifySourcesChanged } from "../hooks/useDataSourceScope";
 import Icon from "./Icon";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -1281,22 +1282,32 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
 
   // 数据源列表：进入「数据与备份」时加载；每次增删改后由 refreshSources 重取。
   // 索引状态与列表同一次刷新，避免重建后状态残留旧值。
-  const refreshSources = useCallback(async () => {
-    if (!tauriEnv) {
-      setSources([]);
-      setIndexStatus([]);
-      return;
-    }
-    try {
-      const [list, status] = await Promise.all([listSources(), getIndexStatus()]);
-      setSources(list);
-      setIndexStatus(status.sources);
-      setSourceError("");
-    } catch (raw) {
-      const failure = extractSourceError(raw);
-      setSourceError(failure.message);
-    }
-  }, [tauriEnv]);
+  // 写操作后广播 biaoyue:sources-changed：rail 切换条 / 资料树 / Agent chip
+  // 的共享 scope 依赖该事件刷新（useDataSourceScope），否则设置页改了源、
+  // 左栏仍停在旧列表（全链汇验 #2939 暴露）。
+  const refreshSources = useCallback(
+    async (opts: { broadcast?: boolean } = {}) => {
+      if (!tauriEnv) {
+        setSources([]);
+        setIndexStatus([]);
+        return;
+      }
+      try {
+        const [list, status] = await Promise.all([listSources(), getIndexStatus()]);
+        setSources(list);
+        setIndexStatus(status.sources);
+        setSourceError("");
+        if (opts.broadcast) {
+          useStore.getState().setSourceList(list);
+          notifySourcesChanged();
+        }
+      } catch (raw) {
+        const failure = extractSourceError(raw);
+        setSourceError(failure.message);
+      }
+    },
+    [tauriEnv],
+  );
 
   useEffect(() => {
     if (active !== "data" || !tauriEnv) return;
@@ -1328,7 +1339,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       if (typeof picked !== "string") return;
       setSourceBusy(true);
       await addSource(picked);
-      await refreshSources();
+      await refreshSources({ broadcast: true });
       setSourceNotice("已添加数据源。");
     } catch (raw) {
       setSourceError(extractSourceError(raw).message);
@@ -1343,7 +1354,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     try {
       setSourceBusy(true);
       await updateSource(id, { default: true });
-      await refreshSources();
+      await refreshSources({ broadcast: true });
       setSourceNotice("已设为默认数据源。");
     } catch (raw) {
       setSourceError(extractSourceError(raw).message);
@@ -1364,7 +1375,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
         await archiveSource(source.id);
         setSourceNotice(`已归档「${source.name}」。`);
       }
-      await refreshSources();
+      await refreshSources({ broadcast: true });
     } catch (raw) {
       setSourceError(extractSourceError(raw).message);
     } finally {
@@ -1381,7 +1392,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     try {
       setSourceBusy(true);
       await removeSource(id);
-      await refreshSources();
+      await refreshSources({ broadcast: true });
       setSourceNotice("已移除数据源（源目录文件未删除）。");
     } catch (raw) {
       setSourceError(extractSourceError(raw).message);
@@ -1403,7 +1414,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
           ? await rebuildIndex(id)
           : await rescanIndex(id);
       const entry = status.sources.find((s) => s.sourceId === id);
-      await refreshSources();
+      await refreshSources({ broadcast: true });
       setSourceNotice(
         action === "rebuild"
           ? `已重建「${entry?.name ?? id}」的索引。`
