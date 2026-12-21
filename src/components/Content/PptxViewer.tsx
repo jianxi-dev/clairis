@@ -412,6 +412,22 @@ function Paragraphs({
           });
         });
         const isBlank = children.length === 0;
+        // <p> 必须自带字号：否则无单位 line-height 的 strut 与 .pptx-bullet 的
+        // em 尺寸都落到 .viewer-scope 的 17px，缩略图里行盒被撑成固定高度、
+        // 项目符号也不随段落字号缩放。取 run 最大字号（未标字号的 run 渲染为
+        // 18pt），空段回退 endSize。
+        const effectiveRunSizes = (para.runs ?? []).map((r) =>
+          r.size && r.size > 0 ? r.size : 18,
+        );
+        const baseSizePt = isBlank
+          ? para.endSize && para.endSize > 0
+            ? para.endSize
+            : 18
+          : effectiveRunSizes.length > 0
+            ? Math.max(...effectiveRunSizes)
+            : para.endSize && para.endSize > 0
+              ? para.endSize
+              : 18;
         return (
           <p
             key={pi}
@@ -427,10 +443,7 @@ function Paragraphs({
                 : 0,
               marginLeft: marginLeft ? emuToCqw(marginLeft, ctx) : undefined,
               textIndent: indent ? emuToCqw(indent, ctx) : undefined,
-              fontSize:
-                isBlank && para.endSize
-                  ? ptToCqw(para.endSize, ctx)
-                  : undefined,
+              fontSize: ptToCqw(baseSizePt, ctx),
             }}
           >
             {isBlank ? <span>{"\u200b"}</span> : children}
@@ -469,10 +482,14 @@ function TableShape({
   const colSum = table.colWidths.reduce((a, b) => a + b, 0) || 1;
   const rowHeights = table.rows.map((r) => r.height ?? 0);
   const rowSum = rowHeights.reduce((a, b) => a + b, 0);
+  // shape.h 是表格框的 ext cy，真实行高另计（rows[].height）。用行高合计覆盖
+  // 框高，否则 <table height:100%> + tr 百分比会把行拉伸到框高（WPS 按行高渲染）。
+  const frameStyle =
+    rowSum > 0 ? { ...style, height: emuToCqw(rowSum, ctx) } : style;
   return (
     <div
       className={pctClass(thumbnail, "table-frame")}
-      style={style}
+      style={frameStyle}
       data-testid={thumbnail ? undefined : "pptx-table"}
     >
       <table className={pctClass(thumbnail, "table")}>
