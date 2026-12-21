@@ -2285,6 +2285,7 @@ function mockInvoke(cmd, args) {
   if (cmd === "read_pptx_document" && args && args.path) {
     // pptx 只读查看 mock：正常 pptx 返回固定受控幻灯片节点；损坏路径
     // （__biaoyue_pptx_fail__）拒绝为可读错误。节点形状与 Rust PptxSlide camelCase 对齐。
+    // fill 形态：{ type: "solid", color } 或 { type: "linearGradient", stops: [{pos,color}], angle? }。
     var failPptx = window.__biaoyue_pptx_fail__;
     if (Array.isArray(failPptx) && failPptx.indexOf(args.path) >= 0) {
       return Promise.reject("不是有效的 PPT 演示（缺少 ppt/presentation.xml）");

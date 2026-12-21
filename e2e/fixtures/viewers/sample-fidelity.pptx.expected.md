@@ -32,7 +32,7 @@
 | line | `kind=line`，`geom=line`，描边 `#C00000`，线宽 28575 EMU |
 | 图片 | `kind=image`，`image` 以 `data:image/png;base64,` 开头，descr（alt）= `嵌入的 8x8 纯色 PNG 图片` |
 | 表格 | `kind=table`，3 列 × 3 行；`firstRow=true`；表头填充 `#4472C4`；第 2 行首格 `gridSpan=2`、次格 `hidden=true`（hMerge）；单元格四边框 `#4472C4` |
-| 渐变解析 | `solid_or_gradient_color` 取首个 `a:gs` → roundRect 解析为 `#ED7D31`、ellipse 解析为 `#5B9BD5`（仅首色，非真渐变） |
+| 渐变解析 | `parse_fill` 产 `linearGradient`：roundRect stops `[#ED7D31@0, #FFC000@1]`、ellipse stops `[#5B9BD5@0, #70AD47@1]`；前端 CSS `linear-gradient(90deg, #ED7D31 0.00%, #FFC000 100.00%)` 两色都出现 |
 
 ## slide2 期望可见结果（不支持项样例）
 

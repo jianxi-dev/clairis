@@ -31,10 +31,10 @@ export {
 export const FALLBACK_WIDTH_EMU = 12_192_000;
 export const FALLBACK_HEIGHT_EMU = 6_858_000;
 
-/** 归一化填充：现状 Rust 端把渐变压成单色字符串，故只产 solid；渐变结构留给 2.3。 */
+/** 归一化填充：solid 或 ≥2 stop 线性渐变（与 Rust PptxFill 对齐）。 */
 export type PptxFill =
   | { type: "solid"; color: string }
-  | { type: "linearGradient"; stops: { pos: number; color: string }[] }
+  | { type: "linearGradient"; stops: { pos: number; color: string }[]; angle?: number | null }
   | { type: "none" };
 
 export interface PptxRenderRect {
@@ -112,8 +112,15 @@ function normAnchor(raw: string | null | undefined): PptxTextLayout["anchor"] {
 function fillOf(shape: PptxShape): PptxFill {
   const raw = shape.fill;
   if (!raw) return { type: "none" };
-  // 现状 Rust 端已把渐变压成单色字符串；2.3 票接入真实渐变后改这里。
-  return { type: "solid", color: raw };
+  if (raw.type === "solid") return { type: "solid", color: raw.color };
+  if (raw.type === "linearGradient") {
+    return {
+      type: "linearGradient",
+      stops: raw.stops.map((s) => ({ pos: s.pos, color: s.color })),
+      angle: raw.angle ?? undefined,
+    };
+  }
+  return { type: "none" };
 }
 
 function nodeKindOf(shape: PptxShape): PptxRenderNode["kind"] {

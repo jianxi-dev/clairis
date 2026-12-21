@@ -419,6 +419,32 @@ pub struct PptxAnimationStep {
     pub delay_ms: Option<f64>,
 }
 
+/// 渐变停止点（`a:gs`）：`pos` 已归一为 0..1（OOXML 原始值 0..100000），
+/// `color` 为 CSS 颜色（`#RRGGBB`，可带 alpha）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxGradientStop {
+    /// 归一化位置 0..1（`a:gs/@pos` ÷ 100000）。
+    pub pos: f64,
+    pub color: String,
+}
+
+/// 形状 / 背景填充：solid 或两段以上线性渐变。
+/// `a:blipFill` / 图案填充不产出（None），由占位逻辑处理。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PptxFill {
+    Solid {
+        color: String,
+    },
+    LinearGradient {
+        stops: Vec<PptxGradientStop>,
+        /// 渐变角度（度；`a:lin/@ang` 原始值 ÷ 60000）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        angle: Option<f64>,
+    },
+}
+
 /// 受控幻灯片：标题 / 文本块（兼容旧夹具）+ 结构化版面（真实 pptx）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -438,6 +464,9 @@ pub struct PptxSlide {
     /// 幻灯片底色（CSS 颜色；缺省由前端按白底处理）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// 幻灯片渐变背景（`p:bg/p:bgPr/a:gradFill`）；无渐变时不下发。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_fill: Option<PptxFill>,
     /// 母版 / 布局背景图（data URL；缺省按底色）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_image: Option<String>,
@@ -636,7 +665,7 @@ pub struct PptxShape {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geom: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<String>,
+    pub fill: Option<PptxFill>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<String>,
     /// 线宽（EMU）。
@@ -1011,6 +1040,7 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
             width: slide_width,
             height: slide_height,
             background: rendered.background,
+            background_fill: rendered.background_fill,
             background_image: rendered.background_image,
             shapes: rendered.shapes,
             animations: rendered.animations,
@@ -1528,8 +1558,13 @@ mod tests {
 
         let bar = &slide.shapes[0];
         assert_eq!(
-            (bar.kind.as_str(), bar.fill.as_deref()),
-            ("shape", Some("#40BAD2"))
+            (bar.kind.as_str(), bar.fill.clone()),
+            (
+                "shape",
+                Some(PptxFill::Solid {
+                    color: "#40BAD2".into()
+                })
+            )
         );
         assert_eq!(bar.w, 1000000.0);
 
@@ -1569,7 +1604,12 @@ mod tests {
             (1200000.0, 600000.0, 400000.0)
         );
         assert_eq!(grouped.geom.as_deref(), Some("roundRect"));
-        assert_eq!(grouped.fill.as_deref(), Some("#40BAD2"));
+        assert_eq!(
+            grouped.fill,
+            Some(PptxFill::Solid {
+                color: "#40BAD2".into()
+            })
+        );
 
         let table_shape = slide
             .shapes
@@ -1596,6 +1636,7 @@ mod tests {
             width: Some(12192000.0),
             height: Some(6858000.0),
             background: None,
+            background_fill: None,
             background_image: None,
             shapes: Vec::new(),
             animations: Vec::new(),
@@ -1904,6 +1945,7 @@ mod tests {
             width: None,
             height: None,
             background: None,
+            background_fill: None,
             background_image: None,
             shapes: Vec::new(),
             animations: Vec::new(),
@@ -2021,6 +2063,7 @@ mod tests {
             width: None,
             height: None,
             background: None,
+            background_fill: None,
             background_image: None,
             shapes: vec![],
             animations: vec![],
@@ -2059,5 +2102,147 @@ mod tests {
             .filter(|d| d.kind == "chart" && d.shape_id.as_deref() == Some("9"))
             .count();
         assert_eq!(chart_count, 1, "同形状同 kind 去重");
+    }
+
+    fn gradient_slide_xml(sp_pr_fill: &str) -> String {
+        format!(
+            r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="3" name="g"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="500000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>{sp_pr_fill}</p:spPr><p:txBody><a:p><a:r><a:t>渐变</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#
+        )
+    }
+
+    fn parse_single_shape_slide(slide_xml: &str) -> PptxShape {
+        let dir = temp_dir("gradient");
+        let path = dir.path().join("g.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide_xml.as_bytes()),
+            ],
+        );
+        let slides = parse_pptx_document(&path).expect("应解析");
+        slides[0].shapes.first().expect("形状").clone()
+    }
+
+    #[test]
+    fn gradient_two_stops_normalize_pos_and_angle() {
+        let slide = gradient_slide_xml(
+            r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="ED7D31"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFC000"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>"#,
+        );
+        let shape = parse_single_shape_slide(&slide);
+        match shape.fill {
+            Some(PptxFill::LinearGradient { stops, angle }) => {
+                assert_eq!(stops.len(), 2);
+                assert_eq!(stops[0].pos, 0.0);
+                assert_eq!(stops[1].pos, 1.0);
+                assert_eq!(stops[0].color, "#ED7D31");
+                assert_eq!(stops[1].color, "#FFC000");
+                assert_eq!(angle, Some(90.0), "5400000 / 60000 = 90 度");
+            }
+            other => panic!("应为线性渐变， got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gradient_single_stop_degrades_to_solid_with_diagnostic() {
+        let slide = gradient_slide_xml(
+            r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="ED7D31"/></a:gs></a:gsLst></a:gradFill>"#,
+        );
+        let dir = temp_dir("gradient-single");
+        let path = dir.path().join("g.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+            ],
+        );
+        let slides = parse_pptx_document(&path).expect("应解析");
+        let shape = slides[0].shapes.first().expect("形状").clone();
+        assert_eq!(
+            shape.fill,
+            Some(PptxFill::Solid {
+                color: "#ED7D31".into()
+            }),
+            "单 stop 降级纯色首色"
+        );
+        let diag = slides[0]
+            .diagnostics
+            .iter()
+            .find(|d| d.kind == "unsupported-effect")
+            .expect("应有 unsupported-effect 诊断");
+        assert!(diag.detail.contains("stop"), "got {}", diag.detail);
+    }
+
+    #[test]
+    fn solid_fill_passes_through() {
+        let slide = gradient_slide_xml(
+            r#"<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>"#,
+        );
+        let shape = parse_single_shape_slide(&slide);
+        assert_eq!(
+            shape.fill,
+            Some(PptxFill::Solid {
+                color: "#4472C4".into()
+            })
+        );
+    }
+
+    #[test]
+    fn background_gradient_parses_to_background_fill() {
+        let slide = format!(
+            r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:bg><p:bgPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="111111"/></a:gs><a:gs pos="100000"><a:srgbClr val="222222"/></a:gs></a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill></p:bgPr></p:bg><p:spTree/></p:cSld></p:sld>"#
+        );
+        let dir = temp_dir("bg-gradient");
+        let path = dir.path().join("bg.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+            ],
+        );
+        let slides = parse_pptx_document(&path).expect("应解析");
+        match &slides[0].background_fill {
+            Some(PptxFill::LinearGradient { stops, angle }) => {
+                assert_eq!(stops.len(), 2);
+                assert_eq!(stops[0].color, "#111111");
+                assert_eq!(stops[1].color, "#222222");
+                assert_eq!(*angle, Some(0.0));
+            }
+            other => panic!("应为渐变背景， got {other:?}"),
+        }
+        assert!(
+            slides[0].background.is_none(),
+            "渐变背景不下发纯色 background"
+        );
+    }
+
+    #[test]
+    fn gradient_fill_serializes_camel_case() {
+        let fill = PptxFill::LinearGradient {
+            stops: vec![
+                PptxGradientStop {
+                    pos: 0.0,
+                    color: "#ED7D31".into(),
+                },
+                PptxGradientStop {
+                    pos: 1.0,
+                    color: "#FFC000".into(),
+                },
+            ],
+            angle: Some(90.0),
+        };
+        let json = serde_json::to_string(&fill).expect("应可序列化");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["type"], "linearGradient");
+        assert_eq!(v["stops"][0]["pos"], 0.0);
+        assert_eq!(v["stops"][1]["color"], "#FFC000");
+        assert_eq!(v["angle"], 90.0);
     }
 }

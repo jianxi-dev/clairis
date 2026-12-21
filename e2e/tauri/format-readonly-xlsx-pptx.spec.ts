@@ -202,7 +202,7 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
         {
           title: "封面", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
           shapes: [
-            { kind: "shape", x: 0, y: 0, w: 6096000, h: 6858000, geom: "rect", fill: "#40BAD2",
+            { kind: "shape", x: 0, y: 0, w: 6096000, h: 6858000, geom: "rect", fill: { type: "solid", color: "#40BAD2" },
               paragraphs: [{ align: "center", runs: [{ text: "封面标题", size: 40, color: "#FFFFFF", bold: true }] }] },
             { kind: "table", x: 0, y: 0, w: 12192000, h: 2000000,
               table: { colWidths: [2000000, 2000000], headerFill: "#40BAD2", rows: [
@@ -580,7 +580,7 @@ const PPTX_FIDELITY_SLIDES = `
       shapes: [
         {
           kind: "shape", geom: "roundRect", x: 3741420, y: 1457325, w: 4696460, h: 1080135,
-          fill: "#dbe7ff", stroke: "#4a86e8", strokeWidth: 12700, anchor: "middle",
+          fill: { type: "solid", color: "#dbe7ff" }, stroke: "#4a86e8", strokeWidth: 12700, anchor: "middle",
           padding: [34290, 68580, 34290, 68580],
           paragraphs: [
             { align: "left", bullet: "●", lineSpacing: 1.5, marginLeft: 171450, indent: -171450,
@@ -758,6 +758,78 @@ test("pptx 渲染保真：段落字号基准 / 表格行高 / 演示态表格样
   expect(parseFloat(presentGeo!.tdPaddingTop)).toBeGreaterThan(0);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("pptx-presentation")).toHaveCount(0);
+});
+
+test("pptx 渐变填充：两 stop 线性渐变渲染为 CSS linear-gradient 两色（#2987）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "渐变页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "shape", x: 0, y: 0, w: 6096000, h: 800000, geom: "roundRect",
+              fill: { type: "linearGradient", stops: [ { pos: 0, color: "#ED7D31" }, { pos: 1, color: "#FFC000" } ], angle: 90 },
+              paragraphs: [{ runs: [{ text: "圆角渐变", size: 18 }] }] },
+            { kind: "shape", x: 0, y: 1000000, w: 6096000, h: 800000, geom: "rect",
+              fill: { type: "solid", color: "#40BAD2" },
+              paragraphs: [{ runs: [{ text: "纯色", size: 18 }] }] }
+          ]
+        },
+        {
+          title: "纯色页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "shape", x: 0, y: 0, w: 6096000, h: 800000, geom: "rect",
+              fill: { type: "solid", color: "#40BAD2" },
+              paragraphs: [{ runs: [{ text: "第二页", size: 18 }] }] }
+          ]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/gradient.pptx", "");
+  await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(2);
+
+  const grad = await page.evaluate(() => {
+    const shape = document.querySelector(
+      '[data-testid="pptx-slide-canvas"] .pptx-shape',
+    ) as HTMLElement;
+    const solid = document.querySelectorAll(
+      '[data-testid="pptx-slide-canvas"] .pptx-shape',
+    )[1] as HTMLElement;
+    return {
+      gradBg: getComputedStyle(shape).backgroundImage,
+      solidBg: getComputedStyle(solid).backgroundImage,
+      solidColor: getComputedStyle(solid).backgroundColor,
+    };
+  });
+  expect(grad.gradBg).toContain("linear-gradient");
+  expect(grad.gradBg).toContain("rgb(237, 125, 49)");
+  expect(grad.gradBg).toContain("rgb(255, 192, 0)");
+  expect(grad.solidBg).not.toContain("linear-gradient");
+  expect(grad.solidColor).toBe("rgb(64, 186, 210)");
+
+  // 切页无残留：第 2 页只剩 solid 形状，无渐变背景图。
+  await page.getByTestId("pptx-next").click();
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  const page2 = await page.evaluate(() => {
+    const canvas = document.querySelector(
+      '[data-slide-index="1"] .pptx-slide-canvas',
+    ) as HTMLElement;
+    const shapes = Array.from(
+      document.querySelectorAll('[data-slide-index="1"] .pptx-shape'),
+    ) as HTMLElement[];
+    return {
+      canvasBgImage: getComputedStyle(canvas).backgroundImage,
+      shapeBgs: shapes.map((s) => getComputedStyle(s).backgroundImage),
+    };
+  });
+  expect(page2.shapeBgs.some((b) => b.includes("linear-gradient"))).toBe(false);
+  expect(page2.canvasBgImage).not.toContain("linear-gradient");
 });
 
 test("pptx 加载期无整页文字占位：容器常驻，就绪后幻灯片可见（#2947）", async ({

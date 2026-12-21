@@ -149,11 +149,36 @@ describe("pptxRenderTree（PPTX 纯数据 RenderTree / #2983）", () => {
 
   it("填充：solid 颜色透传、无填充为 none", () => {
     const withFill = buildPptxRenderTree({
-      shapes: [shape({ fill: "#abcdef" })],
+      shapes: [shape({ fill: { type: "solid", color: "#abcdef" } })],
     } as PptxSlide);
     const noFill = buildPptxRenderTree({ shapes: [shape()] } as PptxSlide);
     expect(withFill.nodes[0].style.fill).toEqual({ type: "solid", color: "#abcdef" });
     expect(noFill.nodes[0].style.fill).toEqual({ type: "none" });
+  });
+
+  it("填充：线性渐变结构透传（含角度）", () => {
+    const tree = buildPptxRenderTree({
+      shapes: [
+        shape({
+          fill: {
+            type: "linearGradient",
+            stops: [
+              { pos: 0, color: "#ED7D31" },
+              { pos: 1, color: "#FFC000" },
+            ],
+            angle: 90,
+          },
+        }),
+      ],
+    } as PptxSlide);
+    expect(tree.nodes[0].style.fill).toEqual({
+      type: "linearGradient",
+      stops: [
+        { pos: 0, color: "#ED7D31" },
+        { pos: 1, color: "#FFC000" },
+      ],
+      angle: 90,
+    });
   });
 
   it("表格：节点 kind=table 且含单元格文本行", () => {
