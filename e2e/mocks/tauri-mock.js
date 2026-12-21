@@ -1936,6 +1936,43 @@ function aiRunAgentTurn(args) {
     return Promise.resolve(readReply);
   }
 
+  // 已存证据卡并入证据包并被引用（票 2.3 / A-5.1）：逐条回显已存单元为引用。
+  if (text.indexOf("已存证据") >= 0) {
+    var savedEvidence =
+      args && Array.isArray(args.evidence) ? args.evidence : [];
+    window.__biaoyue_last_evidence_arg__ = savedEvidence;
+    var savedParts = [];
+    var savedCitations = [];
+    savedEvidence.forEach(function (u) {
+      if (!u || !u.evidenceId || !u.sourceRef) return;
+      savedParts.push(
+        "[" + (u.sourceRef.title || u.evidenceId) + "] [[ev:" + u.evidenceId + "]]",
+      );
+      savedCitations.push({ evidenceId: u.evidenceId, sourceRef: u.sourceRef });
+    });
+    var savedText = "引用已存证据：" + (savedParts.join(" ") || "无");
+    var savedReply = aiReply(savedText, [], 1);
+    savedReply.citations = savedCitations;
+    return Promise.resolve(savedReply);
+  }
+
+  // 无效网页引用（票 2.3 / A-5.3）：空 URL 定位失败 → 提示不静默。
+  if (text.indexOf("无效引用") >= 0) {
+    var badRef = {
+      sourceId: "web",
+      docKey: "web:",
+      kind: "web",
+      title: "空地址",
+      locator: { unitId: "sel" },
+      quote: "无地址引用",
+      revision: "sha256:" + "a".repeat(64),
+      capturedAt: new Date().toISOString(),
+    };
+    var badReply = aiReply("无效引用 [[ev:ev-bad]]", [], 1);
+    badReply.citations = [{ evidenceId: "ev-bad", sourceRef: badRef }];
+    return Promise.resolve(badReply);
+  }
+
   if (text.indexOf("workspace_search") >= 0) {
     var unknown = aiReply("未知工具 workspace_search", [], 1);
     unknown.toolErrors = [{ tool: "workspace_search", kind: "tool" }];
@@ -3332,6 +3369,18 @@ function mockInvoke(cmd, args) {
       cmd === "browser_probe_exempt") {
     window.__biaoyue_browser_calls__ = window.__biaoyue_browser_calls__ || [];
     window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
+    // 页内查找调用（票 2.3 / A-5.2）：引用定位断言用；find/goto 各记一条。
+    if (cmd === "browser_find") {
+      var findRec = {
+        tabId: (args || {}).tabId,
+        action: (args || {}).action,
+        arg: (args || {}).arg,
+      };
+      window.__biaoyue_browser_find_calls__ =
+        window.__biaoyue_browser_find_calls__ || [];
+      window.__biaoyue_browser_find_calls__.push(findRec);
+      window.__biaoyue_browser_find_last__ = findRec;
+    }
     // 模拟 Rust on_page_load：open/navigate 先报 loading=true，再异步报
     // loading=false（首屏遮罩依赖此事件撤盖板，与真实 app 行为一致）。
     if (cmd === "browser_open" || cmd === "browser_navigate") {

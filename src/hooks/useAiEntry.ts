@@ -18,6 +18,7 @@ import {
 import type { SuggestionRecord } from "../lib/agent/suggestions";
 import {
   buildEvidencePack,
+  mergeSavedEvidenceCards,
   toEvidenceCard,
   type EvidenceCard,
   type EvidenceUnit,
@@ -500,7 +501,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     const snapshotTab = snapshot ? tabForSnapshot(snapshot) : undefined;
     const hasSelection =
       snapshot !== null && snapshot.selection.to > snapshot.selection.from;
-    const evidencePack = snapshot
+    // 已存页面证据卡并入本轮证据包（票 2.3 / design D5）：即使无快照（浏览器
+    // 页签场景）也要带上已存卡，故 base 为空数组时也走合并。
+    const snapshotUnits = snapshot
       ? buildEvidencePack({
           sourceRef: snapshotSourceRef(snapshot, snapshotTab),
           selection: hasSelection
@@ -512,7 +515,12 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
             : null,
           docText: snapshot.beforeText,
         }).units
-      : null;
+      : [];
+    const evidenceUnits = mergeSavedEvidenceCards(
+      snapshotUnits,
+      get().evidenceCards,
+      useStore.getState().currentSourceId,
+    );
     const handleId = snapshotTab?.documentHandle?.id;
     const turnStore = useStore.getState();
     const turnLeaf = findLeaf(turnStore.paneRoot, turnStore.focusedPaneId);
@@ -533,7 +541,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         const reply = await invoke<AgentReply>("run_agent_turn", {
           messages: [{ role: "user", content: trimmed }],
           turnId,
-          ...(evidencePack ? { evidence: evidencePack } : {}),
+          ...(evidenceUnits.length > 0 ? { evidence: evidenceUnits } : {}),
           ...(handleId ? { handleId } : {}),
           ...(snapshot
             ? { panelId: snapshot.panelId, tabId: snapshot.tabId }
