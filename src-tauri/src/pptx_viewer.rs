@@ -389,6 +389,36 @@ fn is_slide_entry(name: &str) -> bool {
 // OOXML 解析为封闭节点集，直接渲染为只读视图；不经 Markdown 中间表示、
 // 不进 CM6、零执行（只读文本）。
 
+/// 入场动画触发方式（`p:cTn/@nodeType` 务实子集）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PptxAnimTrigger {
+    /// 点击出现（clickEffect）。
+    #[default]
+    OnClick,
+    /// 与上一步同时（withEffect）。
+    WithPrevious,
+    /// 上一步之后（afterEffect，按 delay 顺延）。
+    AfterPrevious,
+}
+
+/// 入场动画步骤（`p:timing` 务实子集，#2945）：目标 shape id、效果 token、
+/// 触发方式与延时。效果 token 保留解析结果（appear / fade / fly / wipe / zoom
+/// 或未知滤镜首词），由前端映射为受控 CSS 动画；未识别按出现处理。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxAnimationStep {
+    /// 目标 shape id（`p:spTgt/@spid`，对应 `p:cNvPr/@id`）。
+    pub shape_id: f64,
+    /// 效果 token。
+    pub effect: String,
+    /// 触发方式。
+    pub trigger: PptxAnimTrigger,
+    /// 延时（毫秒；0 / 缺省不下发）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<f64>,
+}
+
 /// 受控幻灯片：标题 / 文本块（兼容旧夹具）+ 结构化版面（真实 pptx）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -412,6 +442,9 @@ pub struct PptxSlide {
     /// 结构化版面节点（为空时前端退回 title / blocks 文本视图）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shapes: Vec<PptxShape>,
+    /// 入场动画步骤（`p:timing` 务实子集；无 timing 的页不下发）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animations: Vec<PptxAnimationStep>,
 }
 
 /// 文本 run（DrawingML `a:r`）。
@@ -643,6 +676,9 @@ pub struct PptxShape {
     /// 媒体种类：video / audio。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_kind: Option<String>,
+    /// 形状 id（`p:cNvPr/@id`；用于匹配 `p:timing` 的 `p:spTgt/@spid`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape_id: Option<f64>,
 }
 
 /// 解析告警：畸形 / 未知节点被跳过时聚合记录（不 panic、不整份失败）。
@@ -938,6 +974,7 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
             background: rendered.background,
             background_image: rendered.background_image,
             shapes: rendered.shapes,
+            animations: rendered.animations,
         });
     }
 
@@ -1520,11 +1557,76 @@ mod tests {
             background: None,
             background_image: None,
             shapes: Vec::new(),
+            animations: Vec::new(),
         }];
         let json = serde_json::to_string(&slides).expect("应可序列化");
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v[0]["title"], "标题");
         assert_eq!(v[0]["blocks"][0], "正文");
+        assert!(v[0].get("animations").is_none(), "无动画不下发字段");
+        assert!(v[0].get("shapes").is_none(), "空 shapes 不下发字段");
+    }
+
+    #[test]
+    fn parse_timing_entrance_animations_ordered_steps() {
+        // 两步入场动画：fade clickEffect(spid=2) → fade afterEffect(spid=3, delay=500)；
+        // 同页第 2 页无 timing，不应下发 animations 字段。
+        let slide1 = r#"<p:sld>
+          <p:cSld><p:spTree>
+            <p:sp><p:nvSpPr><p:cNvPr id="1" name="a"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="800000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>始终可见</a:t></a:r></a:p></p:txBody></p:sp>
+            <p:sp><p:nvSpPr><p:cNvPr id="2" name="b"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="1000000"/><a:ext cx="6000000" cy="800000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>动画一</a:t></a:r></a:p></p:txBody></p:sp>
+            <p:sp><p:nvSpPr><p:cNvPr id="3" name="c"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="2000000"/><a:ext cx="6000000" cy="800000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>动画二</a:t></a:r></a:p></p:txBody></p:sp>
+          </p:spTree></p:cSld>
+          <p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" nodeType="tmRoot"><p:childTnLst>
+            <p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>
+              <p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond evt="onClick" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:stCondLst><p:childTnLst>
+                <p:par><p:cTn id="4" presetID="10" presetClass="entr" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>
+                  <p:set><p:cBhvr><p:tgtEl><p:spTgt spid="2"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>
+                  <p:animEffect transition="in" filter="fade"><p:cBhvr><p:tgtEl><p:spTgt spid="2"/></p:tgtEl></p:cBhvr></p:animEffect>
+                </p:childTnLst></p:cTn></p:par>
+              </p:childTnLst></p:cTn></p:par>
+              <p:par><p:cTn id="5" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>
+                <p:par><p:cTn id="6" presetID="10" presetClass="entr" nodeType="afterEffect"><p:stCondLst><p:cond delay="500"/></p:stCondLst><p:childTnLst>
+                  <p:set><p:cBhvr><p:tgtEl><p:spTgt spid="3"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>
+                  <p:animEffect transition="in" filter="fade"><p:cBhvr><p:tgtEl><p:spTgt spid="3"/></p:tgtEl></p:cBhvr></p:animEffect>
+                </p:childTnLst></p:cTn></p:par>
+              </p:childTnLst></p:cTn></p:par>
+            </p:childTnLst></p:cTn></p:seq>
+          </p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>
+        </p:sld>"#;
+        let dir = temp_dir("parse-timing");
+        let path = dir.path().join("timing.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide1.as_bytes()),
+                ("ppt/slides/slide2.xml", SLIDE2_XML.as_bytes()),
+            ],
+        );
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        assert_eq!(slides.len(), 2);
+        let anims = &slides[0].animations;
+        assert_eq!(anims.len(), 2, "两步入场动画按文档序");
+        assert_eq!(anims[0].shape_id, 2.0);
+        assert_eq!(anims[0].effect, "fade");
+        assert_eq!(anims[0].trigger, PptxAnimTrigger::OnClick);
+        assert_eq!(anims[0].delay_ms, None, "0 延时不下发");
+        assert_eq!(anims[1].shape_id, 3.0);
+        assert_eq!(anims[1].effect, "fade");
+        assert_eq!(anims[1].trigger, PptxAnimTrigger::AfterPrevious);
+        assert_eq!(anims[1].delay_ms, Some(500.0));
+
+        // shape id 贯通到形状节点（动画目标可匹配）。
+        assert!(slides[0].shapes.iter().any(|s| s.shape_id == Some(2.0)));
+        assert!(slides[0].shapes.iter().any(|s| s.shape_id == Some(3.0)));
+
+        // 无 timing 的页不下发 animations。
+        assert!(slides[1].animations.is_empty());
+        let json = serde_json::to_string(&slides[1]).expect("应可序列化");
+        assert!(!json.contains("\"animations\""));
     }
 
     #[test]
