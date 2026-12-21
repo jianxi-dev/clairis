@@ -330,6 +330,48 @@ test("docx 页签不可保存（Cmd+S 不写盘）", async ({ page }) => {
   expect(saved).toBe(0);
 });
 
+test("二进制传输（#3039）：打开 docx 走 asset URL fetch，read_file_base64 严格 0 次", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args?: unknown) => unknown;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    const counts: Record<string, number> = {};
+    w.__invoke_counts__ = counts;
+    internals.invoke = function (cmd: string, args?: unknown) {
+      counts[cmd] = (counts[cmd] ?? 0) + 1;
+      return original.call(internals, cmd, args);
+    };
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openDocx(page, "/Users/test/transport.docx");
+  await expect(page.getByTestId("docx-viewer-content")).toContainText(
+    "Sample Fidelity Document",
+  );
+
+  const observed = await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    return {
+      counts: (w.__invoke_counts__ ?? {}) as Record<string, number>,
+      urls: (w.__biaoyue_fetch_asset_urls__ ?? []) as string[],
+    };
+  });
+  expect(observed.counts.read_file_base64 ?? 0).toBe(0);
+  expect(observed.urls.some((u) => u.startsWith("asset://localhost/"))).toBe(
+    true,
+  );
+});
+
 test("只读：无 contenteditable / 无编辑入口 / 无 CM6 内容", async ({
   page,
 }) => {

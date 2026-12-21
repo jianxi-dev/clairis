@@ -12,3 +12,23 @@ export function isTauriEnv(): boolean {
       undefined
   );
 }
+
+/** 预览读取字节上限，与 Rust `MEDIA_PREVIEW_LIMIT`（100MB）对齐。 */
+export const MAX_PREVIEW_BYTES = 100 * 1024 * 1024;
+
+/** 经 asset URL + fetch 读取本地文件原始字节（不走 base64 IPC / 逐字节解码）。 */
+export async function fetchAssetBytes(path: string): Promise<Uint8Array> {
+  const { convertFileSrc } = await import("@tauri-apps/api/core");
+  let response: Response;
+  try {
+    response = await fetch(convertFileSrc(path));
+  } catch {
+    throw new Error("无法读取文件：文件不存在或无权限");
+  }
+  if (!response.ok) {
+    throw new Error(
+      `无法读取文件（HTTP ${response.status}）：文件不存在或无权限`,
+    );
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
