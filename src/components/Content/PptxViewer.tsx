@@ -14,6 +14,11 @@ import { log } from "../../utils/log";
 import { useStore } from "../../stores";
 import { createWindowFullscreenGuard } from "../../lib/fullscreenReconcile";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
+import {
+  buildPptxRenderTree,
+  type PptxRenderLine,
+  type PptxRenderNode,
+} from "../../lib/pptxRenderTree";
 
 /**
  * pptx 只读查看（format-readonly-xlsx-pptx task4）。
@@ -153,6 +158,12 @@ export interface PptxShape {
   linkAction?: string | null;
   mediaEntry?: string | null;
   mediaKind?: string | null;
+  /** bodyPr 自动调整策略：norm（normAutofit 二分收缩）/ sp（按形状）/ none。 */
+  autofit?: string | null;
+  /** normAutofit fontScale（百分比，如 62.5）。 */
+  fontScale?: number | null;
+  /** normAutofit lnSpcReduction（百分比，如 10）。 */
+  lnSpcReduction?: number | null;
 }
 
 export interface PptxAnimationStep {
@@ -341,6 +352,161 @@ function estimateTextEmu(text: string, sizePt: number): number {
 /** 缩略图用独立类名前缀，避免与主画布的 .pptx-* 查询 / 测试选择器冲突。 */
 function pctClass(thumbnail: boolean | undefined, name: string): string {
   return thumbnail ? `pptx-thumb-${name}` : `pptx-${name}`;
+}
+
+/**
+ * RenderTree 文本行渲染（format-fidelity-b / 2.4，#2988）：断行 / autofit 由纯函数
+ * `layoutParagraphs` 决定，本组件做 run 级样式映射与段落级布局（制表位 / 缩进 /
+ * 项目符号 / 段距 / 行距），与 `Paragraphs` 的既有视觉保持一致。
+ */
+function RenderTreeLines({
+  lines,
+  ctx,
+  inheritColor,
+  inheritBold,
+  thumbnail,
+}: {
+  lines: PptxRenderLine[];
+  ctx: RenderCtx;
+  inheritColor?: string | null;
+  inheritBold?: boolean;
+  thumbnail?: boolean;
+}) {
+  return (
+    <>
+      {lines.map((line, li) => {
+        const align =
+          line.align === "center" || line.align === "right" || line.align === "justify"
+            ? line.align
+            : "left";
+        const lineHeight = line.lineSpacingPt
+          ? emuToCqw(line.lineSpacingPt * 12700, ctx)
+          : line.lineSpacing && line.lineSpacing > 0
+            ? line.lineSpacing
+            : 1.2;
+        const tabs = line.tabs ?? [];
+        const indent = line.indent ?? 0;
+        let marginLeft = line.marginLeft ?? 0;
+        let cursor = Math.max(0, marginLeft + indent);
+        let stripLeadingTab = false;
+        const firstRunText = line.runs[0]?.text ?? "";
+        if (
+          firstRunText.startsWith("\t") &&
+          indent === 0 &&
+          tabs.length > 0 &&
+          tabs[0] >= cursor
+        ) {
+          marginLeft = tabs[0];
+          cursor = tabs[0];
+          stripLeadingTab = true;
+        }
+        const children: ReactNode[] = [];
+        const hasVisibleText = line.runs.some((r) => /[^\s]/.test(r.text ?? ""));
+        if (line.bullet && hasVisibleText) {
+          const isWingdingsDot = line.bullet === "●";
+          children.push(
+            <span
+              key="bullet"
+              className={pctClass(thumbnail, "bullet")}
+              style={
+                isWingdingsDot
+                  ? {
+                      fontSize: "0.58em",
+                      lineHeight: 1,
+                      display: "inline-block",
+                      marginRight: "0.55em",
+                      verticalAlign: "baseline",
+                    }
+                  : undefined
+              }
+            >
+              {line.bullet}
+              {isWingdingsDot ? "" : "\u00a0"}
+            </span>,
+          );
+          cursor += estimateTextEmu(`${line.bullet} `, 18);
+        }
+        let keySeq = 0;
+        const pushTab = () => {
+          const next = tabs.find((stop) => stop > cursor + 1);
+          let target = next;
+          if (target === undefined) {
+            const defaultStep = 914400;
+            target = (Math.floor(cursor / defaultStep) + 1) * defaultStep;
+            while (tabs.some((stop) => Math.abs(stop - target!) <= 1)) {
+              target = target! + defaultStep;
+            }
+          }
+          const width = Math.max(0, target - cursor);
+          children.push(
+            <span
+              key={`tab-${li}-${keySeq++}`}
+              className={pctClass(thumbnail, "tab")}
+              style={{ display: "inline-block", width: emuToCqw(width, ctx) }}
+            />,
+          );
+          cursor = target;
+        };
+        line.runs.forEach((run, ri) => {
+          const sizePt = run.sizePt && run.sizePt > 0 ? run.sizePt : 18;
+          const rawRunText = run.text ?? "";
+          const isUrlRun = /https?:\/\//i.test(rawRunText);
+          const style: CSSProperties = {
+            fontSize: ptToCqw(sizePt, ctx),
+            fontWeight: run.bold || inheritBold ? 700 : 400,
+            fontStyle: run.italic ? "italic" : undefined,
+            textDecoration: run.underline ? "underline" : undefined,
+            color: run.color ?? inheritColor ?? undefined,
+            fontFamily: isUrlRun
+              ? 'Arial, "PingFang SC", "Microsoft YaHei", sans-serif'
+              : undefined,
+          };
+          let runText = rawRunText;
+          if (ri === 0 && stripLeadingTab && runText.startsWith("\t")) {
+            runText = runText.slice(1);
+          }
+          const parts = runText.split("\t");
+          parts.forEach((part, idx) => {
+            if (part.length > 0) {
+              children.push(
+                <span key={`r-${li}-${ri}-${idx}`} style={style}>
+                  {part}
+                </span>,
+              );
+              cursor += estimateTextEmu(part, sizePt);
+            }
+            if (idx < parts.length - 1) pushTab();
+          });
+        });
+        const effectiveRunSizes = line.runs.map((r) =>
+          r.sizePt && r.sizePt > 0 ? r.sizePt : 18,
+        );
+        const baseSizePt =
+          effectiveRunSizes.length > 0 ? Math.max(...effectiveRunSizes) : 18;
+        return (
+          <p
+            key={li}
+            className={pctClass(thumbnail, "paragraph")}
+            style={{
+              textAlign: align,
+              lineHeight,
+              marginTop: line.spaceBefore
+                ? emuToCqw(line.spaceBefore * 12700, ctx)
+                : 0,
+              marginBottom: line.spaceAfter
+                ? emuToCqw(line.spaceAfter * 12700, ctx)
+                : 0,
+              marginLeft: marginLeft ? emuToCqw(marginLeft, ctx) : undefined,
+              textIndent: indent ? emuToCqw(indent, ctx) : undefined,
+              fontSize: ptToCqw(baseSizePt, ctx),
+            }}
+          >
+            {children.length === 0 ? <span>{"\u200b"}</span> : children}
+          </p>
+        );
+      })}
+    </>
+  );
 }
 
 function Paragraphs({
@@ -713,6 +879,7 @@ function ShapeNode({
   thumbnail,
   onOpenMedia,
   anim,
+  node,
 }: {
   shape: PptxShape;
   ctx: RenderCtx;
@@ -720,6 +887,7 @@ function ShapeNode({
   thumbnail?: boolean;
   onOpenMedia?: (shape: PptxShape) => void;
   anim?: PptxShapeAnim | null;
+  node?: PptxRenderNode;
 }) {
   const pos = pctPos(shape, ctx.width, ctx.height);
   const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
@@ -968,6 +1136,11 @@ function ShapeNode({
       {shape.paragraphs && shape.paragraphs.length > 0 ? (
         <div
           className={`${pctClass(thumbnail, "shape-text")}${shape.noWrap ? " pptx-nowrap" : ""}${vertClass}`}
+          data-autofit-scale={
+            node?.text && node.text.fontScalePct !== 100
+              ? String(node.text.fontScalePct)
+              : undefined
+          }
           style={{
             paddingTop: emuToCqw(pad[0], ctx),
             paddingRight: emuToCqw(pad[1], ctx),
@@ -976,14 +1149,33 @@ function ShapeNode({
             justifyContent: justify,
           }}
         >
-          <Paragraphs
-            paragraphs={shape.paragraphs}
-            ctx={ctx}
-            thumbnail={thumbnail}
-            inheritColor={hasFill ? "var(--pptx-fixed-ink)" : undefined}
-            alignOverride={isTriangle ? "center" : undefined}
-            trimText={isTriangle}
-          />
+          {(() => {
+            // RenderTree 输出驱动断行 / autofit；异常时回退旧 Paragraphs，形状仍渲染。
+            try {
+              if (node?.text && node.text.lines.length > 0) {
+                return (
+                  <RenderTreeLines
+                    lines={node.text.lines}
+                    ctx={ctx}
+                    thumbnail={thumbnail}
+                    inheritColor={hasFill ? "var(--pptx-fixed-ink)" : undefined}
+                  />
+                );
+              }
+            } catch (e) {
+              log.warn("PptxViewer", "RenderTree 文本渲染失败，回退旧排版", e);
+            }
+            return (
+              <Paragraphs
+                paragraphs={shape.paragraphs}
+                ctx={ctx}
+                thumbnail={thumbnail}
+                inheritColor={hasFill ? "var(--pptx-fixed-ink)" : undefined}
+                alignOverride={isTriangle ? "center" : undefined}
+                trimText={isTriangle}
+              />
+            );
+          })()}
         </div>
       ) : null}
     </div>
@@ -1066,6 +1258,15 @@ function SlideCanvas({
   animFor?: (shape: PptxShape) => PptxShapeAnim | null;
 }) {
   const { width, height, ctx } = slideDims(slide);
+  // RenderTree（断行 / autofit）一次构建，主画布 / 缩略图 / 演示覆盖层共用同一渲染路径。
+  const tree = useMemo(() => {
+    try {
+      return buildPptxRenderTree(slide);
+    } catch (e) {
+      log.warn("PptxViewer", "构建 RenderTree 失败，回退旧排版", e);
+      return null;
+    }
+  }, [slide]);
   return (
     <div
       className={thumbnail ? "pptx-thumb-slide" : "pptx-slide-canvas"}
@@ -1090,6 +1291,7 @@ function SlideCanvas({
           thumbnail={thumbnail}
           onOpenMedia={onOpenMedia}
           anim={animFor ? animFor(shape) : undefined}
+          node={tree?.nodes[i]}
           testid={
             thumbnail
               ? undefined

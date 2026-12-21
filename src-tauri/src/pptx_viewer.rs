@@ -728,6 +728,16 @@ pub struct PptxShape {
     /// 形状 id（`p:cNvPr/@id` 原值字符串；SourceRef `shapeId` 锚点，缺失为 None）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape_id: Option<String>,
+    /// `bodyPr` 自动调整策略：`norm`（normAutofit 二分收缩）/ `sp`（spAutoFit 按形状）/ `none`。
+    /// 缺失表示无自动调整（现状溢出即溢出）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autofit: Option<String>,
+    /// `normAutofit/@fontScale`（百分比，如 62500 → 62.5）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_scale: Option<f64>,
+    /// `normAutofit/@lnSpcReduction`（百分比，如 10000 → 10）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ln_spc_reduction: Option<f64>,
 }
 
 #[derive(Debug, Default)]
@@ -2244,5 +2254,47 @@ mod tests {
         assert_eq!(v["stops"][0]["pos"], 0.0);
         assert_eq!(v["stops"][1]["color"], "#FFC000");
         assert_eq!(v["angle"], 90.0);
+    }
+
+    fn autofit_slide(body_pr: &str) -> Vec<PptxSlide> {
+        let slide = format!(
+            r#"<p:sld><p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:cNvPr id="21" name="af"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2000000" cy="1000000"/></a:xfrm>
+              <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+              <a:solidFill><a:srgbClr val="40BAD2"/></a:solidFill></p:spPr>
+              <p:txBody>{body_pr}<a:p><a:r><a:rPr sz="2400"/><a:t>长文本</a:t></a:r></a:p></p:txBody>
+              </p:sp>
+            </p:spTree></p:cSld></p:sld>"#
+        );
+        single_slide_with(&slide)
+    }
+
+    #[test]
+    fn autofit_norm_autofit_reads_font_scale_and_ln_spc_reduction() {
+        let slides = autofit_slide(r#"<a:bodyPr><a:normAutofit fontScale="62500" lnSpcReduction="10000"/></a:bodyPr>"#);
+        let shape = &slides[0].shapes[0];
+        assert_eq!(shape.autofit.as_deref(), Some("norm"));
+        assert_eq!(shape.font_scale, Some(62.5), "62500 → 62.5%");
+        assert_eq!(shape.ln_spc_reduction, Some(10.0), "10000 → 10%");
+    }
+
+    #[test]
+    fn autofit_norm_autofit_without_attrs_is_norm_with_none() {
+        let slides = autofit_slide(r#"<a:bodyPr><a:normAutofit/></a:bodyPr>"#);
+        let shape = &slides[0].shapes[0];
+        assert_eq!(shape.autofit.as_deref(), Some("norm"));
+        assert_eq!(shape.font_scale, None, "无 fontScale → 前端二分收缩");
+        assert_eq!(shape.ln_spc_reduction, None);
+    }
+
+    #[test]
+    fn autofit_absent_body_pr_autofit_is_none() {
+        let slides = autofit_slide(r#"<a:bodyPr/>"#);
+        let shape = &slides[0].shapes[0];
+        assert_eq!(shape.autofit, None, "无 autofit 字段 → 现状溢出即溢出");
+        assert_eq!(shape.font_scale, None);
+        assert_eq!(shape.ln_spc_reduction, None);
+
     }
 }

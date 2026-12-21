@@ -1094,3 +1094,96 @@ test("xlsx 网格外层不显示圆角容器边框（保留横向滚动）", asy
   expect(fullHeight.maxHeight).toBe("none");
   expect(fullHeight.outerOverflow).toBeLessThanOrEqual(1);
 });
+
+test("pptx normAutofit：文本不溢出形状框 + 显式 fontScale 严格值 + 普通回归（#2988）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "autofit", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "shape", x: 0, y: 0, w: 1000000, h: 2000000, geom: "rect", fill: "#40BAD2",
+              autofit: "norm",
+              paragraphs: [{ runs: [{ text: "很长的中文文本".repeat(30), size: 24 }] }] },
+            { kind: "shape", x: 1100000, y: 0, w: 1000000, h: 1000000, geom: "rect", fill: "#ED7D31",
+              autofit: "norm", fontScale: 62.5, lnSpcReduction: 10,
+              paragraphs: [{ runs: [{ text: "显式缩放", size: 24 }] }] },
+            { kind: "shape", x: 2200000, y: 0, w: 1000000, h: 1000000, geom: "rect", fill: "#A5A5A5",
+              paragraphs: [{ runs: [{ text: "普通形状不收缩", size: 24 }] }] }
+          ]
+        },
+        { title: "第二页", blocks: [], width: 12192000, height: 6858000,
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 1000000, h: 1000000, geom: "rect", fill: "#70AD47",
+            paragraphs: [{ runs: [{ text: "次页", size: 24 }] }] }] }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/autofit.pptx", "");
+  await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(2);
+
+  // ① normAutofit：文本 boundingRect ≤ 形状 boundingRect（不溢出）。
+  const overflowCheck = await page.evaluate(() => {
+    const shape = document.querySelector(".pptx-shape") as HTMLElement;
+    const text = shape.querySelector(".pptx-shape-text") as HTMLElement;
+    const sr = shape.getBoundingClientRect();
+    const tr = text.getBoundingClientRect();
+    return {
+      scale: text.getAttribute("data-autofit-scale"),
+      textBottom: tr.bottom,
+      shapeBottom: sr.bottom,
+      textRight: tr.right,
+      shapeRight: sr.right,
+    };
+  });
+  expect(overflowCheck.scale).not.toBeNull();
+  expect(Number(overflowCheck.scale)).toBeLessThan(100);
+  expect(overflowCheck.textBottom).toBeLessThanOrEqual(overflowCheck.shapeBottom + 1);
+  expect(overflowCheck.textRight).toBeLessThanOrEqual(overflowCheck.shapeRight + 1);
+  await page.screenshot({ path: ".artifacts/2988/01-autofit-shrink.png" });
+
+  // ② 显式 fontScale：计算字号严格等于 pt × scale/100（24 × 0.625 = 15pt）。
+  const explicit = await page.evaluate(() => {
+    const shapes = Array.from(document.querySelectorAll(".pptx-shape"));
+    const shape = shapes[1] as HTMLElement;
+    const text = shape.querySelector(".pptx-shape-text") as HTMLElement;
+    const p = text.querySelector(".pptx-paragraph") as HTMLElement;
+    const span = p.querySelector("span") as HTMLElement;
+    const canvas = document.querySelector(".pptx-slide-canvas") as HTMLElement;
+    const widthPt = 12192000 / 12700;
+    const canvasPx = canvas.getBoundingClientRect().width;
+    const fontSizePx = parseFloat(getComputedStyle(span).fontSize);
+    return {
+      scale: text.getAttribute("data-autofit-scale"),
+      fontSizePt: (fontSizePx * widthPt) / canvasPx,
+    };
+  });
+  expect(explicit.scale).toBe("62.5");
+  expect(explicit.fontSizePt).toBeCloseTo(15, 1);
+  await page.screenshot({ path: ".artifacts/2988/02-explicit-fontscale.png" });
+
+  // ③ 普通形状：无 data-autofit-scale（不收缩）。
+  const normal = await page.evaluate(() => {
+    const shapes = Array.from(document.querySelectorAll(".pptx-shape"));
+    const text = (shapes[2] as HTMLElement).querySelector(".pptx-shape-text") as HTMLElement;
+    return text.getAttribute("data-autofit-scale");
+  });
+  expect(normal).toBeNull();
+  await page.screenshot({ path: ".artifacts/2988/03-normal-overflow.png" });
+
+  // 切页无残留：翻到次页再翻回，autofit 标注仍正确、无重复节点。
+  await page.getByTestId("pptx-next").click();
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await page.getByTestId("pptx-prev").click();
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+  const activeSlide = page.locator(
+    '[data-testid="pptx-slide"][data-slide-index="0"]',
+  );
+  await expect(activeSlide.locator(".pptx-shape")).toHaveCount(3);
+  await expect(activeSlide.locator(".pptx-shape-text[data-autofit-scale]")).toHaveCount(2);
+  await page.screenshot({ path: ".artifacts/2988/04-switch-no-residue.png" });
+});

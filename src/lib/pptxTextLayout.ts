@@ -163,7 +163,13 @@ function paraBlockHeightEmu(
   scalePct: number,
 ): number {
   const runs = para.runs ?? [];
-  const lineCount = wrapRunsToLines(runs, boxWEmu).length;
+  // 断行随字号缩放：收缩后每行容纳更多字符，行数必须按缩放后字号重算，
+  // 否则二分收缩会被高估（行数用原始字号，导致永远装不下）。
+  const scaledRuns = runs.map((r) => ({
+    ...r,
+    size: (r.size && r.size > 0 ? r.size : 18) * (scalePct / 100),
+  }));
+  const lineCount = wrapRunsToLines(scaledRuns, boxWEmu).length;
   const sizes = runs.map((r) => runSizePt(r));
   const maxPt = sizes.length > 0 ? Math.max(...sizes) : para.endSize ?? 18;
   // 固定行距（pt）随字号缩放；百分比行距与字号无关（倍率 × 缩放后字号）。
@@ -238,22 +244,42 @@ export function layoutParagraphs(
   const safeBoxW = Math.max(boxWEmu, 1);
   const safeBoxH = Math.max(boxHEmu, 0);
   const autofitEnabled = opts.autofit ?? true;
-  const fit = autofitEnabled
-    ? normAutofit(paragraphs, safeBoxW, safeBoxH, opts)
-    : { fontScalePct: 100, lnSpcReductionPct: 0, overflow: false };
+  const explicitScale =
+    typeof opts.fontScalePct === "number" && opts.fontScalePct > 0
+      ? opts.fontScalePct
+      : undefined;
+  const fit =
+    explicitScale !== undefined
+      ? {
+          fontScalePct: explicitScale,
+          lnSpcReductionPct: 0,
+          overflow: blockHeightEmu(paragraphs, safeBoxW, explicitScale) > safeBoxH,
+        }
+      : autofitEnabled
+        ? normAutofit(paragraphs, safeBoxW, safeBoxH, opts)
+        : { fontScalePct: 100, lnSpcReductionPct: 0, overflow: false };
   const scale = fit.fontScalePct;
   const lines: PptxRenderLine[] = [];
   for (const para of paragraphs) {
-    const wrapped = wrapRunsToLines(para.runs ?? [], safeBoxW);
+    // 断行按缩放后字号：与 normAutofit 的行数估算一致，否则渲染行数与
+    // 收缩判定各说各话（视觉行数与实际装下的行数不符）。
+    const scaledRuns = (para.runs ?? []).map((r) => ({
+      ...r,
+      size: (r.size && r.size > 0 ? r.size : 18) * (scale / 100),
+    }));
+    const wrapped = wrapRunsToLines(scaledRuns, safeBoxW);
     for (const runLine of wrapped) {
-      const scaled = runLine.map((run) => ({
-        ...run,
-        sizePt: (run.sizePt ?? 18) * (scale / 100),
-      }));
       lines.push({
-        runs: scaled,
+        runs: runLine,
         align: normAlign(para.align),
         bullet: para.bullet ?? undefined,
+        marginLeft: para.marginLeft ?? undefined,
+        indent: para.indent ?? undefined,
+        tabs: para.tabs && para.tabs.length > 0 ? para.tabs : undefined,
+        spaceBefore: para.spaceBefore ?? undefined,
+        spaceAfter: para.spaceAfter ?? undefined,
+        lineSpacing: para.lineSpacing ?? undefined,
+        lineSpacingPt: para.lineSpacingPt ?? undefined,
       });
     }
   }
