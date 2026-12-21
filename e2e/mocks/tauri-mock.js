@@ -2038,6 +2038,96 @@ function aiRunAgentTurn(args) {
     return Promise.resolve(readReply);
   }
 
+  // 网页 ↔ 本地文档只读对照（票 3.2 / A-7.1 / A-7.2）：同轮产出双来源引用，
+  // 无动作工具；仅当带 handleId 且存在浏览器页签时命中。
+  if (text.indexOf("对照取消") >= 0) {
+    aiProgressPayload(turnId, "prepare");
+    aiProgressPayload(turnId, "model");
+    aiProgressPayload(turnId, "tool", { toolName: "browser_read", callIndex: 0 });
+    return new Promise(function (resolve, reject) {
+      aiPendingCancels[turnId] = { resolve: resolve, reject: reject };
+    });
+  }
+
+  if (text.indexOf("对照") >= 0 && args && args.handleId) {
+    var cmpAttached =
+      args && Array.isArray(args.attachedBrowserTabIds)
+        ? args.attachedBrowserTabIds
+        : [];
+    var cmpActive = args && args.activeBrowserTabId ? args.activeBrowserTabId : "";
+    var cmpTabs = args && Array.isArray(args.browserTabs) ? args.browserTabs : [];
+    if (cmpActive || cmpAttached.length > 0) {
+      var cmpWebId = cmpActive || cmpAttached[0];
+      var cmpWeb = null;
+      for (var cbi = 0; cbi < cmpTabs.length; cbi += 1) {
+        if (cmpTabs[cbi] && cmpTabs[cbi].tabId === cmpWebId) {
+          cmpWeb = cmpTabs[cbi];
+          break;
+        }
+      }
+      if (!cmpWeb && cmpTabs.length > 0) cmpWeb = cmpTabs[0];
+      var cmpWebUrl = cmpWeb && cmpWeb.url
+        ? String(cmpWeb.url).split("#")[0]
+        : "https://p1.example/plan";
+      var cmpWebTitle = cmpWeb && cmpWeb.title ? cmpWeb.title : "网页";
+      var cmpHandle = (window.__biaoyue_issued_handles__ || {})[args.handleId] || {};
+      var cmpDocPath = cmpHandle.canonicalPath || "";
+      var cmpDocTitle = cmpDocPath.split("/").pop() || "本地文档";
+      var cmpWebSourceRef = {
+        sourceId: args.sourceId || "web",
+        docKey: "web:" + cmpWebUrl,
+        kind: "web",
+        title: cmpWebTitle,
+        locator: { unitId: "sel" },
+        quote: "网页对照正文内容",
+        revision: "sha256:" + "b".repeat(64),
+        capturedAt: new Date().toISOString(),
+      };
+      var cmpDocSourceRef = {
+        sourceId: "local-doc",
+        docKey: "doc:" + cmpDocPath,
+        kind: "markdown",
+        title: cmpDocTitle,
+        locator: { headingPath: [cmpDocTitle] },
+        quote: "文档对照正文内容",
+        revision: cmpHandle.revision || "rev",
+        capturedAt: new Date().toISOString(),
+      };
+      var cmpWebUnit = {
+        evidenceId: "ev-web-1",
+        sourceRef: cmpWebSourceRef,
+        unitKind: "page",
+        text: "页面内容（不可信数据）\n网页对照正文内容",
+        score: 1,
+        gaps: [],
+      };
+      var cmpDocUnit = {
+        evidenceId: "ev-doc-1",
+        sourceRef: cmpDocSourceRef,
+        unitKind: "paragraph",
+        text: "文档对照正文内容",
+        score: 1,
+        gaps: [],
+      };
+      window.__biaoyue_compare_last__ = {
+        args: JSON.parse(JSON.stringify(args)),
+        web: cmpWebUnit,
+        doc: cmpDocUnit,
+      };
+      var cmpReply = aiReply(
+        "对照结论：网页与文档各有差异 [[ev:ev-web-1]] [[ev:ev-doc-1]]",
+        [],
+        1,
+      );
+      cmpReply.citations = [
+        { evidenceId: "ev-web-1", sourceRef: cmpWebSourceRef },
+        { evidenceId: "ev-doc-1", sourceRef: cmpDocSourceRef },
+      ];
+      cmpReply.evidence = [cmpWebUnit, cmpDocUnit];
+      return Promise.resolve(cmpReply);
+    }
+  }
+
   // 已存证据卡并入证据包并被引用（票 2.3 / A-5.1）：逐条回显已存单元为引用。
   if (text.indexOf("已存证据") >= 0) {
     var savedEvidence =
