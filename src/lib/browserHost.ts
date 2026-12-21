@@ -262,6 +262,61 @@ export interface BrowserFindResult {
   current: number;
 }
 
+/** 提取选区视口矩形（browser-agent-evidence-6a D2）。 */
+export interface BrowserExtractRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 提取正文块（Readability 风格，id 形如 b-<n>，1 起）。 */
+export interface BrowserExtractBlock {
+  id: string;
+  kind: "paragraph" | "heading" | "list" | "quote" | "code" | "table";
+  text: string;
+  headingPath?: string[];
+}
+
+/** browser_extract 结果外层形状（selection / page 共用，gaps 显式诊断缺口）。 */
+export interface BrowserExtractResult {
+  mode: "selection" | "page";
+  title: string;
+  url: string;
+  text?: string;
+  rect?: BrowserExtractRect;
+  blocks?: BrowserExtractBlock[];
+  quality?: number;
+  gaps: string[];
+}
+
+/**
+ * 只读提取（browser-agent-evidence-6a 1.1）：宿主经提取桥下发 selection /
+ * page 提取，Rust 侧按 requestId 关联并做 5s 超时；负载超 64KB 截断并记
+ * gaps=truncated。仅读当前页签，不点击 / 不输入 / 不导航。
+ */
+export async function browserExtract(
+  tabId: string,
+  mode: "selection" | "page",
+): Promise<BrowserExtractResult> {
+  const raw = (await invoke("browser_extract", { tabId, mode })) as
+    | Partial<BrowserExtractResult>
+    | null
+    | undefined;
+  return {
+    mode: (raw?.mode ?? mode) as "selection" | "page",
+    title: raw?.title ?? "",
+    url: raw?.url ?? "",
+    ...(raw?.text !== undefined ? { text: raw.text } : {}),
+    ...(raw?.rect !== undefined ? { rect: raw.rect } : {}),
+    ...(raw?.blocks !== undefined ? { blocks: raw.blocks } : {}),
+    ...(raw?.quality !== undefined ? { quality: raw.quality } : {}),
+    gaps: Array.isArray(raw?.gaps)
+      ? raw.gaps.filter((g): g is string => typeof g === "string")
+      : [],
+  };
+}
+
 /** 页内查找指令下发（BR-14）：find=查询词 / goto=1 起始序号 / clear。 */
 export async function browserFind(
   tabId: string,
