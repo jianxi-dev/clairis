@@ -485,6 +485,58 @@ pub struct DocxCellUnit {
     pub rowspan: Option<u32>,
 }
 
+/// 单条边框规格（与前端 `DocxBorderSpec` 对齐：none / css / color）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxBorder {
+    pub none: bool,
+    /// CSS `border` 简写（如 `0.5pt solid #000000`）。
+    pub css: String,
+    pub color: String,
+}
+
+/// 表格边框六面（`top` / `left` / `bottom` / `right` / `insideH` / `insideV`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxTableBorders {
+    pub top: Option<DocxBorder>,
+    pub left: Option<DocxBorder>,
+    pub bottom: Option<DocxBorder>,
+    pub right: Option<DocxBorder>,
+    #[serde(rename = "insideH")]
+    pub inside_h: Option<DocxBorder>,
+    #[serde(rename = "insideV")]
+    pub inside_v: Option<DocxBorder>,
+}
+
+impl DocxTableBorders {
+    /// 合并两层边框：`over`（直接 `tblPr`）覆盖 `base`（样式继承）的同名面。
+    fn merge(base: &Self, over: &Self) -> Self {
+        let pick = |b: &Option<DocxBorder>, o: &Option<DocxBorder>| o.clone().or_else(|| b.clone());
+        Self {
+            top: pick(&base.top, &over.top),
+            left: pick(&base.left, &over.left),
+            bottom: pick(&base.bottom, &over.bottom),
+            right: pick(&base.right, &over.right),
+            inside_h: pick(&base.inside_h, &over.inside_h),
+            inside_v: pick(&base.inside_v, &over.inside_v),
+        }
+    }
+}
+
+/// 表格版面信息（#3042）：从 `w:tblPr` + `styles.xml` 表样式解析，供前端直接写回
+/// 渲染后的表格 DOM，去掉前端二次解压解析 `document.xml`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxTableInfo {
+    /// `tblW@w:type` 为空或 `auto` 时为 true（表格被拉伸到页面宽度）。
+    pub auto_width: bool,
+    /// `tblLayout@w:type`：`fixed` / `auto`，缺省为 None。
+    pub layout: Option<String>,
+    /// 有效边框（样式继承 + 直接 `tblBorders` 覆盖）。
+    pub borders: DocxTableBorders,
+}
+
 /// 顶层结构单元：一个 `w:body` 顶层块（段落 / 标题 / 表格 / 列表）+ 稳定 `blockKey`。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -502,6 +554,9 @@ pub struct DocxStructureUnit {
     /// 块内容（表格为 `rows`，其余为对应 `DocBlock`）。
     #[serde(flatten)]
     pub body: DocxStructureBody,
+    /// 表格版面信息（仅 `kind == Table` 时存在；其余块缺省，不序列化）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<DocxTableInfo>,
 }
 
 /// 结构单元的块内容（与 `DocxStructureKind` 对应）。
@@ -516,9 +571,8 @@ pub enum DocxStructureBody {
         level: u8,
         runs: Vec<DocRun>,
     },
-    Table {
-        rows: Vec<Vec<DocxCellUnit>>,
-    },
+    #[serde(rename = "rows")]
+    Table(Vec<Vec<DocxCellUnit>>),
     List {
         ordered: bool,
         runs: Vec<DocRun>,
@@ -574,16 +628,18 @@ fn compose_block_key(
 /// 每个顶层块切出原始 XML 字节算 sha256 短哈希，合成稳定 `blockKey`。
 /// 空文档返回空 vec；畸形 / 未知节点跳过并聚合告警，不 panic。
 pub fn parse_document_structure(xml: &str) -> Result<Vec<DocxStructureUnit>, AppError> {
-    parse_document_structure_with_styles(xml, &std::collections::HashMap::new())
+    parse_document_structure_full(xml, &std::collections::HashMap::new(), None)
 }
 
-/// 结构解析（带样式名表）：数字 `pStyle` 经 `styles` 解析为样式名后再判标题。
-fn parse_document_structure_with_styles(
+/// 结构解析（带样式名表 + 表样式表）：数字 `pStyle` 经 `styles` 解析为样式名后再判标题，
+/// `w:tbl` 经 `table_styles` 解析出边框 / 宽度 / 布局（#3042）。
+fn parse_document_structure_full(
     xml: &str,
     styles: &std::collections::HashMap<String, String>,
+    table_styles: Option<&TableStyles>,
 ) -> Result<Vec<DocxStructureUnit>, AppError> {
     let mut state = ParseState::default();
-    let units = scan_body_structure(xml, styles, &mut state)?;
+    let units = scan_body_structure(xml, styles, table_styles, &mut state)?;
     if !state.warnings.is_empty() {
         tracing::warn!(
             count = state.warnings.len(),
@@ -597,13 +653,18 @@ fn parse_document_structure_with_styles(
 /// 组合：从 docx 路径受限解包 `word/document.xml` 并解析为结构单元。
 pub fn read_docx_structure(path: &Path) -> Result<Vec<DocxStructureUnit>, AppError> {
     let xml = extract_docx_document_xml(path)?;
-    let styles = extract_docx_styles(path).unwrap_or_default();
-    parse_document_structure_with_styles(&xml, &styles)
+    let style_xml = extract_docx_styles(path);
+    let names = style_xml
+        .as_deref()
+        .map(parse_style_names)
+        .unwrap_or_default();
+    let table_styles = style_xml.as_deref().map(parse_table_styles);
+    parse_document_structure_full(&xml, &names, table_styles.as_ref())
 }
 
-/// 受限读取 `word/styles.xml` 并解析为样式名表；缺失 / 超限 / 损坏一律返回空表
+/// 受限读取 `word/styles.xml`；缺失 / 超限 / 损坏一律返回 None
 /// （不失败：样式只是增强信息，字面量 `Heading1` 仍可识别）。
-fn extract_docx_styles(path: &Path) -> Option<std::collections::HashMap<String, String>> {
+fn extract_docx_styles(path: &Path) -> Option<String> {
     let file = std::fs::File::open(path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
     if archive.len() > MAX_ZIP_ENTRIES {
@@ -624,7 +685,7 @@ fn extract_docx_styles(path: &Path) -> Option<std::collections::HashMap<String, 
     if buf.len() as u64 > room {
         return None;
     }
-    Some(parse_style_names(&buf))
+    Some(buf)
 }
 
 /// 只读查看入口（format-fidelity-a 票 2.1）：从 docx 路径受限解包并解析为结构单元，
@@ -647,6 +708,192 @@ pub async fn read_docx_structure_document(
         })?
 }
 
+/// 表样式表：`styleId` → （`basedOn`, 边框）；`default` 为 `w:default="1"` 的表格样式 id。
+#[derive(Debug, Default)]
+struct TableStyles {
+    styles: std::collections::HashMap<String, TableStyleDef>,
+    default: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct TableStyleDef {
+    based_on: Option<String>,
+    borders: DocxTableBorders,
+}
+
+/// 解析 `word/styles.xml` 的表格样式（`w:type="table"`）：`basedOn` 继承链 + `tblBorders`。
+fn parse_table_styles(styles_xml: &str) -> TableStyles {
+    use quick_xml::events::Event;
+
+    let mut out = TableStyles::default();
+    let mut reader = quick_xml::Reader::from_str(styles_xml);
+    reader.config_mut().trim_text(false);
+
+    // 当前 `<w:style>` 的游标（Start 到匹配 End）。
+    let mut id: Option<String> = None;
+    let mut based_on: Option<String> = None;
+    let mut borders = DocxTableBorders::default();
+    let mut is_table = false;
+    let mut is_default = false;
+    let mut in_tbl_borders = false;
+    let mut depth = 0usize;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                depth += 1;
+                match e.local_name().as_ref() {
+                    b"style" => {
+                        id = style_id_key(&e);
+                        is_table = e.attributes().filter_map(|a| a.ok()).any(|a| {
+                            a.key.local_name().as_ref().eq_ignore_ascii_case(b"type")
+                                && String::from_utf8_lossy(&a.value).eq_ignore_ascii_case("table")
+                        });
+                        is_default = e.attributes().filter_map(|a| a.ok()).any(|a| {
+                            a.key.local_name().as_ref().eq_ignore_ascii_case(b"default")
+                                && String::from_utf8_lossy(&a.value) == "1"
+                        });
+                        based_on = None;
+                        borders = DocxTableBorders::default();
+                    }
+                    b"basedOn" => {
+                        based_on = attr_value(e.attributes(), "val")
+                            .map(|v| v.trim().to_ascii_lowercase());
+                    }
+                    b"tblBorders" => in_tbl_borders = true,
+                    b"top" | b"left" | b"bottom" | b"right" | b"insideH" | b"insideV"
+                        if in_tbl_borders =>
+                    {
+                        if let Some(b) = parse_border_el(&e) {
+                            set_border(&mut borders, &e.local_name().as_ref().to_vec(), b);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"basedOn" => {
+                    based_on =
+                        attr_value(e.attributes(), "val").map(|v| v.trim().to_ascii_lowercase());
+                }
+                b"top" | b"left" | b"bottom" | b"right" | b"insideH" | b"insideV"
+                    if in_tbl_borders =>
+                {
+                    if let Some(b) = parse_border_el(&e) {
+                        set_border(&mut borders, &e.local_name().as_ref().to_vec(), b);
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) => {
+                depth = depth.saturating_sub(1);
+                if e.local_name().as_ref() == b"tblBorders" {
+                    in_tbl_borders = false;
+                }
+                if e.local_name().as_ref() == b"style" {
+                    if let Some(key) = id.take() {
+                        if is_table {
+                            out.styles.insert(
+                                key.clone(),
+                                TableStyleDef {
+                                    based_on: based_on.take(),
+                                    borders,
+                                },
+                            );
+                            if is_default && out.default.is_none() {
+                                out.default = Some(key);
+                            }
+                        }
+                    }
+                    is_table = false;
+                    is_default = false;
+                    borders = DocxTableBorders::default();
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    let _ = depth;
+    out
+}
+
+fn set_border(target: &mut DocxTableBorders, side: &[u8], border: DocxBorder) {
+    match side {
+        b"top" => target.top = Some(border),
+        b"left" => target.left = Some(border),
+        b"bottom" => target.bottom = Some(border),
+        b"right" => target.right = Some(border),
+        b"insideH" => target.inside_h = Some(border),
+        b"insideV" => target.inside_v = Some(border),
+        _ => {}
+    }
+}
+
+/// 解析单个边框元素（`w:top` 等）：`val` 为 `nil`/`none` → 无边框；否则按 `sz`/`color` 生成 CSS。
+fn parse_border_el(e: &quick_xml::events::BytesStart<'_>) -> Option<DocxBorder> {
+    let val = attr_value(e.attributes(), "val")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if val.is_empty() {
+        return None;
+    }
+    if val == "nil" || val == "none" {
+        return Some(DocxBorder {
+            none: true,
+            css: "none".into(),
+            color: "transparent".into(),
+        });
+    }
+    let sz: f64 = attr_value(e.attributes(), "sz")
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0.0);
+    let width_pt = if sz > 0.0 { sz / 8.0 } else { 0.25 };
+    let style = match val.as_str() {
+        "double" => "double",
+        "dashed" | "dashsmallgap" | "dotdash" | "dotdotdash" => "dashed",
+        "dotted" | "dotsmallgap" => "dotted",
+        "inset" => "inset",
+        "outset" => "outset",
+        _ => "solid",
+    };
+    let raw_color = attr_value(e.attributes(), "color").unwrap_or_default();
+    let color = if !raw_color.is_empty() && !raw_color.eq_ignore_ascii_case("auto") {
+        format!("#{}", raw_color.trim_start_matches('#'))
+    } else {
+        "#000000".into()
+    };
+    Some(DocxBorder {
+        none: false,
+        css: format!("{width_pt}pt {style} {color}"),
+        color,
+    })
+}
+
+/// 沿 `basedOn` 链解析样式的有效边框（直接边框覆盖继承边框）。
+fn resolve_table_borders(styles: &TableStyles, style_id: Option<&str>) -> DocxTableBorders {
+    fn walk(
+        styles: &TableStyles,
+        id: Option<&str>,
+        seen: &mut std::collections::HashSet<String>,
+    ) -> DocxTableBorders {
+        let Some(id) = id else {
+            return DocxTableBorders::default();
+        };
+        let key = id.trim().to_ascii_lowercase();
+        if !seen.insert(key.clone()) {
+            return DocxTableBorders::default();
+        }
+        let Some(def) = styles.styles.get(&key) else {
+            return DocxTableBorders::default();
+        };
+        let base = walk(styles, def.based_on.as_deref(), seen);
+        DocxTableBorders::merge(&base, &def.borders)
+    }
+    walk(styles, style_id, &mut std::collections::HashSet::new())
+}
+
 /// 扫描 `w:body` 顶层元素，逐个产出结构单元。
 ///
 /// 用 `buffer_position()` 切出每个顶层块的原始 XML 字节（`<w:p>...</w:p>` /
@@ -654,6 +901,7 @@ pub async fn read_docx_structure_document(
 fn scan_body_structure(
     xml: &str,
     styles: &std::collections::HashMap<String, String>,
+    table_styles: Option<&TableStyles>,
     state: &mut ParseState,
 ) -> Result<Vec<DocxStructureUnit>, AppError> {
     use quick_xml::events::Event;
@@ -736,13 +984,16 @@ fn scan_body_structure(
                                 content_hash,
                                 block_key,
                                 body,
+                                table: None,
                             });
                             block_index += 1;
                         }
                     }
                     b"tbl" => {
                         let start = reader.buffer_position() as usize - e.len();
-                        if let Some(table) = parse_structure_table(&mut reader, state)? {
+                        if let Some((table, tbl_pr)) =
+                            parse_structure_table(&mut reader, xml, state)?
+                        {
                             let end = reader.buffer_position() as usize;
                             let raw = &xml.as_bytes()[start..end];
                             let heading_path = collect_heading_path(&headings_by_level);
@@ -753,13 +1004,16 @@ fn scan_body_structure(
                                 block_index,
                                 &content_hash,
                             );
+                            let table_info =
+                                Some(resolve_table_info(tbl_pr.unwrap_or_default(), table_styles));
                             units.push(DocxStructureUnit {
                                 kind: DocxStructureKind::Table,
                                 heading_path,
                                 block_index,
                                 content_hash,
                                 block_key,
-                                body: DocxStructureBody::Table { rows: table },
+                                body: DocxStructureBody::Table(table),
+                                table: table_info,
                             });
                             block_index += 1;
                         }
@@ -790,6 +1044,7 @@ fn scan_body_structure(
                             align: None,
                             runs: Vec::new(),
                         },
+                        table: None,
                     });
                     block_index += 1;
                 }
@@ -1005,20 +1260,25 @@ enum VMerge {
     Continue,
 }
 
-/// 解析 `w:tbl`（已读到 Start）为结构表格行：`w:tr`→行，`w:tc`→单元格（含 span）。
+/// 解析 `w:tbl`（已读到 Start）为结构表格行 + 原始 `tblPr` XML 片段：`w:tr`→行，
+/// `w:tc`→单元格（含 span）。
 ///
 /// `w:vMerge`：`restart` 记录合并起点（该列起点 → (行索引, 单元格索引)），紧随其后的
 /// `continue` 行并入起点单元格并累加 `rowspan`；某行在同一列出现普通单元格或缺失
 /// 该列时合并终止（起点不再延续到下一行）。
+///
+/// 返回的 `tblPr` 片段供 #3042 解析宽度 / 布局 / 边框（避免二次解析整个 document.xml）。
 fn parse_structure_table(
     reader: &mut quick_xml::Reader<&[u8]>,
+    xml: &str,
     state: &mut ParseState,
-) -> Result<Option<Vec<Vec<DocxCellUnit>>>, AppError> {
+) -> Result<Option<(Vec<Vec<DocxCellUnit>>, Option<String>)>, AppError> {
     use quick_xml::events::Event;
 
     let mut rows: Vec<Vec<DocxCellUnit>> = Vec::new();
     // 列起点 → 纵向合并起点 (行索引, 单元格索引)；仅对紧邻下一行有效。
     let mut open: std::collections::HashMap<u32, (usize, usize)> = std::collections::HashMap::new();
+    let mut tbl_pr: Option<String> = None;
 
     loop {
         match reader.read_event() {
@@ -1034,6 +1294,9 @@ fn parse_structure_table(
                     } else {
                         open.clear();
                     }
+                }
+                b"tblPr" => {
+                    tbl_pr = Some(read_element_text(reader, xml, state));
                 }
                 _ => skip_element(reader, state)?,
             },
@@ -1053,7 +1316,103 @@ fn parse_structure_table(
     if rows.is_empty() {
         return Ok(None);
     }
-    Ok(Some(rows))
+    Ok(Some((rows, tbl_pr)))
+}
+
+/// 读当前已 Start 元素的原始 XML 文本（到匹配 End，深度配平），返回切片原文。
+fn read_element_text(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    xml: &str,
+    state: &mut ParseState,
+) -> String {
+    use quick_xml::events::Event;
+
+    let start = reader.buffer_position() as usize;
+    let mut depth = 1usize;
+    let end;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => {
+                end = reader.buffer_position() as usize;
+                break;
+            }
+            Ok(Event::Start(_)) => depth += 1,
+            Ok(Event::End(_)) => {
+                depth -= 1;
+                if depth == 0 {
+                    end = reader.buffer_position() as usize;
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                state.warn("xml-error", format!("读取 tblPr 失败：{e}"));
+                end = reader.buffer_position() as usize;
+                break;
+            }
+        }
+    }
+    xml[start..end].to_string()
+}
+
+/// 从 `tblPr` XML 片段 + 表样式表解析版面信息（#3042）。
+fn resolve_table_info(tbl_pr: String, table_styles: Option<&TableStyles>) -> DocxTableInfo {
+    use quick_xml::events::Event;
+
+    let mut auto_width = true;
+    let mut layout = None;
+    let mut direct = DocxTableBorders::default();
+    let mut style_id: Option<String> = None;
+    let mut in_borders = false;
+
+    let mut reader = quick_xml::Reader::from_str(&tbl_pr);
+    reader.config_mut().trim_text(false);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"tblW" => {
+                    if let Some(t) = attr_value(e.attributes(), "type") {
+                        let t = t.trim().to_ascii_lowercase();
+                        auto_width = t.is_empty() || t == "auto";
+                    }
+                }
+                b"tblLayout" => {
+                    if let Some(t) = attr_value(e.attributes(), "type") {
+                        let t = t.trim().to_ascii_lowercase();
+                        layout = match t.as_str() {
+                            "fixed" => Some("fixed".to_string()),
+                            "autofit" | "auto" => Some("auto".to_string()),
+                            _ => None,
+                        };
+                    }
+                }
+                b"tblStyle" => style_id = attr_value(e.attributes(), "val"),
+                b"tblBorders" => in_borders = true,
+                b"top" | b"left" | b"bottom" | b"right" | b"insideH" | b"insideV" if in_borders => {
+                    if let Some(b) = parse_border_el(&e) {
+                        set_border(&mut direct, &e.local_name().as_ref().to_vec(), b);
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+
+    let inherited = table_styles
+        .map(|ts| {
+            let id = style_id.as_deref().or(ts.default.as_deref());
+            resolve_table_borders(ts, id)
+        })
+        .unwrap_or_default();
+
+    DocxTableInfo {
+        auto_width,
+        layout,
+        borders: DocxTableBorders::merge(&inherited, &direct),
+    }
 }
 
 /// 解析一行 `w:tr`（已读到 Start）：返回 (本行单元格, 可延续到下一行的纵向合并起点)。
@@ -2022,7 +2381,7 @@ mod tests {
             .iter()
             .find(|u| u.kind == DocxStructureKind::Table)
             .expect("应有表格单元");
-        let DocxStructureBody::Table { rows } = &table.body else {
+        let DocxStructureBody::Table(rows) = &table.body else {
             panic!("应为表格内容");
         };
         let colspan_count = rows
@@ -2116,9 +2475,73 @@ mod tests {
             .iter()
             .find(|u| u["kind"] == "table")
             .expect("应有表格");
-        assert_eq!(table["table"]["rows"][0][0]["colspan"], 3);
-        assert_eq!(table["table"]["rows"][1][0]["rowspan"], 2);
-        assert!(table["table"]["rows"][0][0]["blocks"].is_array());
+        assert_eq!(table["rows"][0][0]["colspan"], 3);
+        assert_eq!(table["rows"][1][0]["rowspan"], 2);
+        assert!(table["rows"][0][0]["blocks"].is_array());
+        // #3042：表格单元自带版面信息（autoWidth / layout / borders）。
+        assert_eq!(table["table"]["autoWidth"], true);
+        assert_eq!(table["table"]["borders"]["insideH"]["color"], "#000000");
+    }
+
+    #[test]
+    fn table_info_parses_width_layout_and_borders() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:tbl>
+              <w:tblPr>
+                <w:tblW w:w="5000" w:type="dxa"/>
+                <w:tblLayout w:type="fixed"/>
+                <w:tblBorders>
+                  <w:top w:val="single" w:sz="8" w:color="FF0000"/>
+                  <w:insideH w:val="nil"/>
+                </w:tblBorders>
+              </w:tblPr>
+              <w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr>
+            </w:tbl>
+        </w:body></w:document>"#;
+        let units = parse_document_structure(xml).expect("结构解析");
+        let info = units[0].table.as_ref().expect("应有表格信息");
+        assert!(!info.auto_width, "tblW type=dxa → 非自动宽度");
+        assert_eq!(info.layout.as_deref(), Some("fixed"));
+        let top = info.borders.top.as_ref().expect("应有上边框");
+        assert_eq!(top.color, "#FF0000");
+        assert_eq!(top.css, "1pt solid #FF0000");
+        assert!(info.borders.inside_h.as_ref().expect("nil 边框").none);
+    }
+
+    #[test]
+    fn table_info_defaults_to_auto_width_without_tbl_pr() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        </w:body></w:document>"#;
+        let units = parse_document_structure(xml).expect("结构解析");
+        let info = units[0].table.as_ref().expect("应有表格信息");
+        assert!(info.auto_width, "缺 tblW → 自动宽度");
+        assert_eq!(info.layout, None);
+    }
+
+    #[test]
+    fn table_info_inherits_borders_from_style_based_on() {
+        let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:style w:type="table" w:styleId="Base"><w:tblPr><w:tblBorders>
+              <w:top w:val="single" w:sz="4" w:color="000000"/>
+            </w:tblBorders></w:tblPr></w:style>
+            <w:style w:type="table" w:styleId="Child"><w:basedOn w:val="Base"/><w:tblPr><w:tblBorders>
+              <w:left w:val="single" w:sz="4" w:color="000000"/>
+            </w:tblBorders></w:tblPr></w:style>
+        </w:styles>"#;
+        let table_styles = parse_table_styles(styles);
+        let borders = resolve_table_borders(&table_styles, Some("Child"));
+        assert!(borders.top.is_some(), "应继承 Base 的 top");
+        assert!(borders.left.is_some(), "Child 自身 left");
+    }
+
+    #[test]
+    fn non_table_units_have_no_table_info() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:r><w:t>正文</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let units = parse_document_structure(xml).expect("结构解析");
+        assert!(units[0].table.is_none(), "段落块不应带表格信息");
     }
 
     #[test]
@@ -2164,7 +2587,7 @@ mod tests {
             </w:tbl>
         </w:body></w:document>"#;
         let units = parse_document_structure(xml).unwrap();
-        let DocxStructureBody::Table { rows } = &units[0].body else {
+        let DocxStructureBody::Table(rows) = &units[0].body else {
             panic!("应为表格");
         };
         assert_eq!(rows.len(), 3, "被合并吸收的整行仍保留行位置");
