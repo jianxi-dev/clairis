@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauriEnv } from "../utils/tauri";
 import { useEditorStore } from "../stores/editorStore";
-import { useStore } from "../stores/index";
+import { isBrowserKind, useStore } from "../stores/index";
+import type { Tab } from "../types";
 import { findLeaf } from "../lib/paneTree";
 import { getEditorView } from "../editors/editorRef";
 import { reloadAppConfig, saveAppConfig, WRITE_TOOLS } from "./useConfig";
@@ -59,6 +60,49 @@ export interface AgentSession {
   messages: AiEntryMessage[];
   /** 发起时冻结的上下文快照（票 2.4 / design §D7）。 */
   context?: ContextSnapshot | null;
+}
+
+/** 显式附加浏览器页签上限（design D3 / A-2.2）。 */
+export const MAX_ATTACHED_BROWSER_TABS = 5;
+
+export interface BrowserTabSummary {
+  tabId: string;
+  title: string;
+  url: string;
+}
+
+export interface BrowserTurnContext {
+  browserTabs: BrowserTabSummary[];
+  activeBrowserTabId: string | null;
+  attachedBrowserTabIds: string[];
+}
+
+/** 回合浏览器上下文：当前页签取聚焦栏活动页签，附加集合只保留存活的浏览器页签（去重、排除当前、≤5）。 */
+export function collectBrowserTurnContext(
+  tabs: Record<string, Tab>,
+  activeTabId: string | null,
+  attachedIds: string[],
+): BrowserTurnContext {
+  const browserTabs: BrowserTabSummary[] = Object.values(tabs)
+    .filter((t) => isBrowserKind(t.fileKind))
+    .map((t) => ({
+      tabId: t.id,
+      title: t.browserState?.title || t.title,
+      url: t.browserState?.url || "",
+    }));
+  const activeTab = activeTabId ? tabs[activeTabId] : undefined;
+  const activeBrowserTabId =
+    activeTab && isBrowserKind(activeTab.fileKind) ? activeTab.id : null;
+  const alive = new Set(browserTabs.map((t) => t.tabId));
+  const attachedBrowserTabIds: string[] = [];
+  for (const raw of attachedIds) {
+    const id = raw.trim();
+    if (!id || id === activeBrowserTabId || !alive.has(id)) continue;
+    if (attachedBrowserTabIds.includes(id)) continue;
+    if (attachedBrowserTabIds.length >= MAX_ATTACHED_BROWSER_TABS) break;
+    attachedBrowserTabIds.push(id);
+  }
+  return { browserTabs, activeBrowserTabId, attachedBrowserTabIds };
 }
 
 /** 会话 id 安全 slug：仅 `[A-Za-z0-9._-]`，且不含 `.` / `..` / 路径分隔。 */
@@ -143,6 +187,7 @@ export function __resetAiSession(): void {
   loadSessionsInFlight = null;
   progressListenerInFlight = null;
   progressHandlerForTest = null;
+  useAiEntryStore.setState({ attachedBrowserTabIds: [] });
 }
 
 export function parseSnapshotTime(name: string): Date | null {
@@ -252,6 +297,13 @@ interface AiEntryState {
   evidenceCards: EvidenceCard[];
   evidenceLoading: boolean;
   suggestions: SuggestionRecord[];
+
+  /** 显式附加的浏览器页签 id（仅内存态，不持久化；上限 5）。 */
+  attachedBrowserTabIds: string[];
+  attachBrowserTab: (tabId: string) => { ok: boolean; reason?: string };
+  detachBrowserTab: (tabId: string) => void;
+  clearAttachedBrowserTabs: () => void;
+  pruneAttachedBrowserTabs: (validTabIds: string[]) => void;
 
   openOverlay: () => void;
   closeOverlay: () => void;
@@ -462,6 +514,13 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         }).units
       : null;
     const handleId = snapshotTab?.documentHandle?.id;
+    const turnStore = useStore.getState();
+    const turnLeaf = findLeaf(turnStore.paneRoot, turnStore.focusedPaneId);
+    const browserTurn = collectBrowserTurnContext(
+      turnStore.tabs,
+      turnLeaf?.activeTabId ?? null,
+      get().attachedBrowserTabIds,
+    );
 
     void (async () => {
       try {
@@ -484,6 +543,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
             : currentSourceId
               ? { sourceId: currentSourceId }
               : {}),
+          browserTabs: browserTurn.browserTabs,
+          activeBrowserTabId: browserTurn.activeBrowserTabId,
+          attachedBrowserTabIds: browserTurn.attachedBrowserTabIds,
         });
         const after = await invoke<string[]>("list_config_snapshots");
         const changed = after.length > before.length;
@@ -560,6 +622,49 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     evidenceCards: [],
     evidenceLoading: false,
     suggestions: [],
+    attachedBrowserTabIds: [],
+
+    attachBrowserTab: (tabId) => {
+      const id = tabId.trim();
+      if (!id) return { ok: false, reason: "无效的浏览器页签" };
+      const state = useStore.getState();
+      const leaf = findLeaf(state.paneRoot, state.focusedPaneId);
+      const activeTab = leaf?.activeTabId ? state.tabs[leaf.activeTabId] : undefined;
+      if (
+        activeTab &&
+        isBrowserKind(activeTab.fileKind) &&
+        activeTab.id === id
+      ) {
+        return { ok: false, reason: "当前页签无需附加" };
+      }
+      const attached = get().attachedBrowserTabIds;
+      if (attached.includes(id)) return { ok: true };
+      if (attached.length >= MAX_ATTACHED_BROWSER_TABS) {
+        return {
+          ok: false,
+          reason: `最多附加 ${MAX_ATTACHED_BROWSER_TABS} 个浏览器页签`,
+        };
+      }
+      set({ attachedBrowserTabIds: [...attached, id] });
+      return { ok: true };
+    },
+
+    detachBrowserTab: (tabId) => {
+      set((s) => ({
+        attachedBrowserTabIds: s.attachedBrowserTabIds.filter((id) => id !== tabId),
+      }));
+    },
+
+    clearAttachedBrowserTabs: () => set({ attachedBrowserTabIds: [] }),
+
+    pruneAttachedBrowserTabs: (validTabIds) => {
+      const valid = new Set(validTabIds);
+      const attached = get().attachedBrowserTabIds;
+      const next = attached.filter((id) => valid.has(id));
+      if (next.length !== attached.length) {
+        set({ attachedBrowserTabIds: next });
+      }
+    },
 
     captureSnapshot: () => {
       const state = useStore.getState();
