@@ -163,3 +163,5 @@ ledger: append-only
 | pptx 全屏演示（#2925） | — | 修订部件 | 演示态不渲染底部工具条（上一页/页码/下一页/退出），只呈现幻灯片；键盘（←/→/PageUp/PageDown/Space/Enter）与点击舞台驱动翻页，Esc 退出；翻页首尾循环（末页下一页回首页、首页上一页跳末页），Home/End 直达首/末；解析并播放 `<p:timing>` 入场动画（出现/淡入/飞入/擦除/缩放），动画未播完时「下一页」先推进步骤；仅作用 pptx 演示，不改 Markdown 演示条款；来源 viewer-feedback-1221 / #2925 |
 | 只读查看器加载态（#2925） | — | 修订部件 | PPTX/DOCX 打开不出现整页「正在读取…」文字态，查看器容器常驻、首屏直接呈现（解析/渲染并行或缓存）；HTML 预览保留静态骨架占位但去 `animate-pulse` 脉冲；图片加载期保留上一帧/占位、解码完成直接替换，无淡入淡出；来源 viewer-feedback-1221 / #2925 |
 | excalidraw 只读画布（#2925） | — | 修订部件 | 取消 `.excalidraw-viewport` 的 `overflow: hidden` 与 `.excalidraw-svg` 的 `max-height: 70vh` 对缩放内容的截断；缩放/平移后画布按放大尺寸撑开布局，页面可滚动看到全部内容；保留 ViewerZoom 通道与拖拽平移、reset 重置；来源 viewer-feedback-1221 / #2925 |
+| pptx 支持矩阵占位（format-fidelity-b） | — | 新增部件 | PPTX 不支持 / 未解析元素在原位置显示可见占位卡 + 聚合诊断（元素类型可辨识、不静默丢失或降级成纯文本），不改变既有布局几何；来源 format-fidelity-b / #2976 |
+| excalidraw 支持矩阵占位（format-fidelity-b） | — | 新增部件 | EXCALIDRAW 未知 / 不支持元素原位显示可见占位卡 + 聚合告警；删除标记元素过滤；支持矩阵与降级路径见 format-fidelity-b design D6；来源 format-fidelity-b / #2976 |
