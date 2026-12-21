@@ -5,10 +5,27 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 
 const ART = path.join(process.cwd(), ".artifacts/3018");
+const ART_3019 = path.join(process.cwd(), ".artifacts/3019");
 
 function shot(page: Page, name: string) {
   mkdirSync(ART, { recursive: true });
   return page.screenshot({ path: path.join(ART, `${name}.png`) });
+}
+
+function shot3019(page: Page, name: string) {
+  mkdirSync(ART_3019, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3019, `${name}.png`) });
+}
+
+async function lastBrowserRead(
+  page: Page,
+): Promise<{ tabId: string; mode: string } | null> {
+  return page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_browser_read_last__?: { tabId: string; mode: string };
+    };
+    return w.__biaoyue_browser_read_last__ ?? null;
+  });
 }
 
 async function boot(page: Page) {
@@ -274,4 +291,55 @@ test("切换页签后 chips = 当前 + 已附加（不含未附加）；关闭�
   }, t2);
   await expect(chips(page)).toHaveCount(1);
   await expect(chips(page).filter({ hasText: "p2.example" })).toHaveCount(1);
+});
+
+test("browser_read 正文/选区提取：引用 chip 渲染 + sourceRef 网页口径 + 关闭无残留", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(String(err)));
+
+  await boot(page);
+  const [t0, t1] = await createBrowserTabs(page, tabUrls(2));
+  const activeId = t1;
+  await expect(chips(page)).toHaveCount(1);
+  await shot3019(page, "01-before-read");
+
+  await submitTurn(page, "browser_read 总结当前页");
+  const pageRead = await lastBrowserRead(page);
+  expect(pageRead).not.toBeNull();
+  expect(pageRead?.tabId).toBe(activeId);
+  expect(pageRead?.mode).toBe("page");
+
+  const chip = page.locator('[data-citation-chip="ev-1"]');
+  await expect(chip.first()).toBeVisible();
+  await expect(chip.first()).toHaveAttribute("data-citation-source-id", "web");
+  await expect(chip.first()).toHaveAttribute("title", /p1\.example/);
+  const answer = page.locator('[data-ai-message][data-role="assistant"]').last();
+  await expect(answer).toContainText("基于当前网页的回答");
+  await shot3019(page, "02-read-answer-citation");
+
+  await submitTurn(page, "读取当前页选区并总结");
+  const selectionRead = await lastBrowserRead(page);
+  expect(selectionRead?.mode).toBe("selection");
+  await expect(page.locator("[data-citation-chip]")).toHaveCount(2);
+  await shot3019(page, "03-selection-read-answer");
+
+  await page.evaluate((ids: string[]) => {
+    const w = window as unknown as {
+      __biaoyue_store__: {
+        getState: () => { closeTab: (id: string) => void };
+      };
+    };
+    const store = w.__biaoyue_store__.getState();
+    ids.forEach((id) => store.closeTab(id));
+  }, [t0, t1]);
+  await expect(chips(page)).toHaveCount(0);
+  await expect(page.locator("[data-citation-notice]")).toHaveCount(0);
+  await shot3019(page, "04-after-close-no-residual");
+
+  expect(errors).toEqual([]);
 });

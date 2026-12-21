@@ -619,12 +619,35 @@ pub fn tool_schemas() -> Vec<Value> {
                 "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
             }
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "browser_read",
+                "description": "只读读取当前或已附加浏览器页签的选区 / 正文并返回证据；参数仅 tabId / mode，不接受路径或 URL。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "tabId": {
+                            "type": "string",
+                            "description": "可选，页签 id；省略则读当前页签"
+                        },
+                        "mode": {
+                            "type": "string",
+                            "enum": ["selection", "page"],
+                            "description": "selection 读选区文本；page 读正文块"
+                        }
+                    },
+                    "required": ["mode"],
+                    "additionalProperties": false
+                }
+            }
+        }),
     ]
 }
 
 /// 全部工具 schema 是否含 `path` 属性（安全边界：模型不得传路径）。
 fn new_tool_schemas_have_no_path() -> bool {
-    const NEW_TOOLS: [&str; 8] = [
+    const NEW_TOOLS: [&str; 9] = [
         "doc_outline",
         "doc_read_units",
         "suggestion_create",
@@ -633,6 +656,7 @@ fn new_tool_schemas_have_no_path() -> bool {
         "workspace_search",
         "table_query",
         "browser_tabs",
+        "browser_read",
     ];
     tool_schemas()
         .iter()
@@ -1141,6 +1165,377 @@ pub fn browser_tabs_result(browser: &BrowserToolScope) -> Value {
         })
         .collect();
     json!(items)
+}
+
+// ── browser_read 工具（design D4 / D5 / D9）───────────────────────────
+
+/// `browser_read` 回复（含 `tool_ok` 包装）上限，低于 `MAX_TOOL_RESULT_BYTES`
+/// 以保证 `cap_result` 永不截断、证据白名单完整。
+pub const BROWSER_READ_MAX_REPLY_BYTES: usize = 7500;
+/// `tool_ok` 包装（`{"ok":true,"result":}`）预留字节。
+const TOOL_OK_WRAPPER_BYTES: usize = 32;
+/// 单条证据引用原文（`quote`）上限（字符）。
+const BROWSER_READ_QUOTE_CHARS: usize = 200;
+/// `page` 模式单回复正文块上限（超出丢弃并记 truncated gap）。
+const BROWSER_READ_MAX_BLOCKS: usize = 12;
+/// 页面文本不可信前缀（A-7.4）。
+const UNTRUSTED_TEXT_PREFIX: &str = "页面内容（不可信数据）\n";
+/// 结果裁剪时追加的缺口说明。
+const BROWSER_READ_TRUNCATED_GAP: &str = "truncated: browser_read 结果超过上限，已截断";
+
+/// 拒绝 `browser_read` 的路径 / URL 参数与非法 mode（design D9：不接受 `path` / `url`）。
+/// 返回 `Some(工具错误 JSON)` 时调用方须原样返回、零读取。
+fn reject_forbidden_browser_args(args: &Value) -> Option<String> {
+    if args.get("path").is_some() || args.get("url").is_some() {
+        return Some(tool_error(
+            "validation",
+            "browser_read 不接受路径或 URL 参数，只读取当前或已附加页签",
+        ));
+    }
+    let mode = args.get("mode").and_then(Value::as_str).unwrap_or("");
+    if mode != "selection" && mode != "page" {
+        return Some(tool_error(
+            "validation",
+            format!("mode 必须是 selection 或 page，实为 `{mode}`"),
+        ));
+    }
+    None
+}
+
+/// 解析 `browser_read` 目标页签：显式 `tabId`（去空白）或当前页签兜底；
+/// 无可用页签 → `browser_tab_required`；未授权 / 未知 → `browser_tab_not_authorized`
+/// （design D3：只读当前或已附加页签，未授权时不发起提取）。
+fn resolve_browser_read_tab(args: &Value, scope: &SessionSourceScope) -> Result<String, String> {
+    let explicit = args
+        .get("tabId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let tab_id = explicit.or_else(|| {
+        scope
+            .browser
+            .active_tab_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    });
+    let Some(tab_id) = tab_id else {
+        return Err(tool_error(
+            "browser_tab_required",
+            "缺少 tabId 且无当前浏览器页签",
+        ));
+    };
+    if !authorized_browser_tab_ids(&scope.browser)
+        .iter()
+        .any(|id| id == &tab_id)
+    {
+        return Err(tool_error(
+            "browser_tab_not_authorized",
+            format!("tabId `{tab_id}` 未授权：只读当前或已附加页签"),
+        ));
+    }
+    Ok(tab_id)
+}
+
+/// 会话源 id 口径（design D5）：「全部数据源」或未配置源时用 `"web"`。
+fn browser_read_source_id(scope: &SessionSourceScope) -> String {
+    if scope.all_sources {
+        return "web".to_string();
+    }
+    scope
+        .source_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("web")
+        .to_string()
+}
+
+/// 去掉 URL 的 `#fragment`（docKey 归一化，design D5）。
+fn strip_url_fragment(url: &str) -> String {
+    match url.split_once('#') {
+        Some((head, _)) => head.to_string(),
+        None => url.to_string(),
+    }
+}
+
+/// 标题兜底：空标题退回 URL host，再退回「网页」。
+fn browser_read_title(title: &str, url: &str) -> String {
+    let trimmed = title.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_string))
+        .filter(|host| !host.is_empty())
+        .unwrap_or_else(|| "网页".to_string())
+}
+
+/// 引用原文节选（≤200 字符，UTF-8 安全）。
+fn browser_read_quote(text: &str) -> String {
+    text.chars().take(BROWSER_READ_QUOTE_CHARS).collect()
+}
+
+/// 提取文本的 sha256（`revision = "sha256:<64 hex>"`，design D5）。
+fn browser_read_revision(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// `browser_read` 的网页 `SourceRef`：恰 8 键，`kind = "web"`，
+/// `capturedAt` 为 UTC RFC3339（毫秒）。
+fn browser_read_source_ref(
+    source_id: &str,
+    doc_key: &str,
+    title: &str,
+    unit_id: &str,
+    quote: &str,
+    revision: &str,
+) -> crate::document_service::SourceRef {
+    crate::document_service::SourceRef {
+        source_id: source_id.to_string(),
+        doc_key: doc_key.to_string(),
+        kind: "web".to_string(),
+        title: title.to_string(),
+        locator: crate::document_service::SourceLocator {
+            unit_id: Some(unit_id.to_string()),
+            ..Default::default()
+        },
+        quote: quote.to_string(),
+        revision: revision.to_string(),
+        captured_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    }
+}
+
+/// 从 `browser_extract` 负载构造 `browser_read` 结果对象（`tool_ok` 的 result）：
+/// `{mode,title,url,quality?,gaps,evidence[]}`。证据单元键集与 `evidence.rs`
+/// 一致（`evidenceId` / `sourceRef` / `unitKind` / `text` / `score` / `gaps`），
+/// `text` 以「页面内容（不可信数据）」前缀回灌。纯函数，便于单测。
+fn build_browser_read_reply(extract: &Value, mode: &str, scope: &SessionSourceScope) -> Value {
+    let raw_title = extract.get("title").and_then(Value::as_str).unwrap_or("");
+    let raw_url = extract.get("url").and_then(Value::as_str).unwrap_or("");
+    let title = browser_read_title(raw_title, raw_url);
+    let url_clean = strip_url_fragment(raw_url);
+    let source_id = browser_read_source_id(scope);
+    let doc_key = format!("web:{url_clean}");
+    let gaps: Vec<String> = extract
+        .get("gaps")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let quality = extract
+        .get("quality")
+        .and_then(Value::as_f64)
+        .map(|v| v.clamp(0.0, 1.0))
+        .unwrap_or(0.0);
+
+    let mut evidence: Vec<Value> = Vec::new();
+
+    if mode == "selection" {
+        let text = extract.get("text").and_then(Value::as_str).unwrap_or("");
+        let evidence_id = crate::evidence::next_evidence_id();
+        let source_ref = browser_read_source_ref(
+            &source_id,
+            &doc_key,
+            &title,
+            "sel",
+            &browser_read_quote(text),
+            &format!("sha256:{}", browser_read_revision(text)),
+        );
+        evidence.push(json!({
+            "evidenceId": evidence_id,
+            "sourceRef": source_ref,
+            "unitKind": "selection",
+            "text": format!("{UNTRUSTED_TEXT_PREFIX}{text}"),
+            "score": 1.0,
+            "gaps": gaps,
+        }));
+    } else {
+        let blocks: Vec<&Value> = extract
+            .get("blocks")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().collect())
+            .unwrap_or_default();
+        let dropped = blocks.len().saturating_sub(BROWSER_READ_MAX_BLOCKS);
+        let mut unit_gaps = gaps.clone();
+        if dropped > 0 {
+            unit_gaps.push(format!(
+                "truncated: 正文块超过 {BROWSER_READ_MAX_BLOCKS}，已丢弃 {dropped} 块"
+            ));
+        }
+        for block in blocks.iter().take(BROWSER_READ_MAX_BLOCKS) {
+            let text = block.get("text").and_then(Value::as_str).unwrap_or("");
+            let block_id = block
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("b-1");
+            let evidence_id = crate::evidence::next_evidence_id();
+            let source_ref = browser_read_source_ref(
+                &source_id,
+                &doc_key,
+                &title,
+                block_id,
+                &browser_read_quote(text),
+                &format!("sha256:{}", browser_read_revision(text)),
+            );
+            evidence.push(json!({
+                "evidenceId": evidence_id,
+                "sourceRef": source_ref,
+                "unitKind": "page",
+                "text": format!("{UNTRUSTED_TEXT_PREFIX}{text}"),
+                "score": quality,
+                "gaps": unit_gaps,
+            }));
+        }
+    }
+
+    let mut result = json!({
+        "mode": mode,
+        "title": title,
+        "url": raw_url,
+        "gaps": gaps,
+        "evidence": evidence,
+    });
+    if mode == "page" {
+        result["quality"] = json!(quality);
+    }
+    result
+}
+
+fn json_byte_len(value: &Value) -> usize {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .unwrap_or(usize::MAX)
+}
+
+fn push_truncated_gap(gaps: &mut Vec<Value>) {
+    let already = gaps
+        .iter()
+        .any(|g| g.as_str().map(|s| s.starts_with("truncated")).unwrap_or(false));
+    if !already {
+        gaps.push(Value::String(BROWSER_READ_TRUNCATED_GAP.to_string()));
+    }
+}
+
+/// 把 `browser_read` 结果压到 `max_bytes` 字节以内（保留合法 JSON）：先追加
+/// `truncated` gap，再截断末单元 `text`（UTF-8 边界），必要时丢尾部单元
+/// （至少保留首单元）。纯函数，便于单测。
+fn fit_browser_read_result(value: Value, max_bytes: usize) -> Value {
+    let mut value = value;
+    if json_byte_len(&value) <= max_bytes {
+        return value;
+    }
+    if let Some(obj) = value.as_object_mut() {
+        if let Some(gaps) = obj.get_mut("gaps").and_then(|g| g.as_array_mut()) {
+            push_truncated_gap(gaps);
+        }
+    }
+    if let Some(arr) = value.get_mut("evidence").and_then(|e| e.as_array_mut()) {
+        for unit in arr.iter_mut() {
+            if let Some(gaps) = unit.get_mut("gaps").and_then(|g| g.as_array_mut()) {
+                push_truncated_gap(gaps);
+            }
+        }
+    }
+
+    for _ in 0..20_000 {
+        let len = json_byte_len(&value);
+        if len <= max_bytes {
+            break;
+        }
+        let over = len - max_bytes;
+        let mut shrunk = false;
+        if let Some(arr) = value.get_mut("evidence").and_then(|e| e.as_array_mut()) {
+            if let Some(unit) = arr.last_mut() {
+                if let Some(obj) = unit.as_object_mut() {
+                    let current = obj
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .unwrap_or_default();
+                    if !current.is_empty() {
+                        let new_max = current.len().saturating_sub(over + 1);
+                        let (cut, _) = crate::evidence::truncate_utf8(&current, new_max);
+                        obj.insert("text".into(), Value::String(cut));
+                        shrunk = true;
+                    }
+                }
+            }
+            if !shrunk && arr.len() > 1 {
+                arr.pop();
+                shrunk = true;
+            }
+            if !shrunk {
+                if let Some(unit) = arr.last_mut() {
+                    if let Some(obj) = unit.as_object_mut() {
+                        let empty = obj
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .map(|s| s.is_empty())
+                            .unwrap_or(true);
+                        if !empty {
+                            obj.insert("text".into(), Value::String(String::new()));
+                            shrunk = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !shrunk {
+            break;
+        }
+    }
+    value
+}
+
+/// `browser_read` 桌面执行入口（需 `AppHandle` 走 `browser_extract` 桥）。
+/// 参数先过纯函数校验（拒绝 path/url、校验 mode、授权页签），未授权时
+/// 零提取调用；提取成功后构造证据回复并按 7500 字节裁剪。
+pub fn dispatch_browser_read(
+    app: &tauri::AppHandle,
+    args: &Value,
+    scope: &SessionSourceScope,
+) -> Result<String, AgentError> {
+    let _ = app;
+    if let Some(err) = reject_forbidden_browser_args(args) {
+        return Ok(err);
+    }
+    let mode = args
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let tab_id = match resolve_browser_read_tab(args, scope) {
+        Ok(id) => id,
+        Err(err) => return Ok(err),
+    };
+    let extract = match tauri::async_runtime::block_on(
+        crate::commands::browser_cmd::browser_extract(tab_id, mode.clone()),
+    ) {
+        Ok(value) => value,
+        Err(e) => return Ok(tool_error("browser_read_failed", e.to_string())),
+    };
+    let result = build_browser_read_reply(&extract, &mode, scope);
+    let result = fit_browser_read_result(
+        result,
+        BROWSER_READ_MAX_REPLY_BYTES.saturating_sub(TOOL_OK_WRAPPER_BYTES),
+    );
+    Ok(tool_ok(result))
 }
 
 /// 会话作用域（design D3 / D12）：`workspace_search` 未显式传 sourceId /
@@ -2202,6 +2597,10 @@ pub fn dispatch_tool_with_scope(
             }
             Ok(tool_ok(browser_tabs_result(&scope.browser)))
         }
+        "browser_read" => Ok(tool_err(&AgentError::tool(
+            "browser_read",
+            "browser_read 需要桌面运行时（AppHandle），无法在无运行时执行",
+        ))),
         other => Ok(tool_err(&AgentError::tool(
             other,
             format!("未知工具 {other}"),
@@ -3484,11 +3883,12 @@ mod tests {
     }
 
     #[test]
-    fn tool_schemas_cover_fifteen_tools() {
+    fn tool_schemas_cover_sixteen_tools() {
         let names: Vec<String> = tool_schemas()
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap().to_string())
             .collect();
+        assert_eq!(names.len(), 16, "工具面应为 16 项");
         assert_eq!(
             names,
             vec![
@@ -3507,6 +3907,7 @@ mod tests {
                 "workspace_search",
                 "table_query",
                 "browser_tabs",
+                "browser_read",
             ]
         );
         for action in [
@@ -3532,6 +3933,244 @@ mod tests {
             .unwrap();
         assert!(props.is_empty(), "browser_tabs 应为无参数");
         assert!(!props.contains_key("path"));
+    }
+
+    #[test]
+    fn browser_read_schema_仅_mode_required_且无_path_url() {
+        let schemas = tool_schemas();
+        let schema = schemas
+            .iter()
+            .find(|s| s["function"]["name"].as_str() == Some("browser_read"))
+            .expect("缺 browser_read");
+        let params = &schema["function"]["parameters"];
+        let props = params["properties"].as_object().unwrap();
+        assert_eq!(props.len(), 2, "只允许 tabId / mode");
+        assert!(props.contains_key("tabId"));
+        assert!(props.contains_key("mode"));
+        assert!(!props.contains_key("path"), "browser_read 不得含 path");
+        assert!(!props.contains_key("url"), "browser_read 不得含 url");
+        assert_eq!(
+            params["required"].as_array().unwrap(),
+            &vec![json!("mode")],
+            "mode 必填"
+        );
+        assert_eq!(
+            props["mode"]["enum"],
+            json!(["selection", "page"]),
+            "mode 枚举仅 selection / page"
+        );
+    }
+
+    #[test]
+    fn browser_read_拒绝_path_与_url_参数() {
+        for args in [
+            json!({ "mode": "page", "path": "/tmp/secret.html" }),
+            json!({ "mode": "page", "url": "https://evil.example" }),
+            json!({ "mode": "selection", "url": "file:///etc/passwd" }),
+        ] {
+            let err = reject_forbidden_browser_args(&args).expect("应拒绝");
+            let parsed: Value = serde_json::from_str(&err).unwrap();
+            assert_eq!(parsed["ok"], json!(false), "got {err}");
+            assert_eq!(parsed["error"]["kind"], json!("validation"), "got {err}");
+        }
+    }
+
+    #[test]
+    fn browser_read_非法或缺失_mode_被拒() {
+        for args in [json!({}), json!({ "mode": "" }), json!({ "mode": "screenshot" })] {
+            let err = reject_forbidden_browser_args(&args).expect("应拒绝");
+            let parsed: Value = serde_json::from_str(&err).unwrap();
+            assert_eq!(parsed["error"]["kind"], json!("validation"), "got {err}");
+        }
+        assert!(reject_forbidden_browser_args(&json!({ "mode": "page" })).is_none());
+        assert!(reject_forbidden_browser_args(&json!({ "mode": "selection" })).is_none());
+    }
+
+    #[test]
+    fn browser_read_页签解析_当前兜底_显式_未授权_无页签() {
+        let scope = browser_test_scope(Some("t1"), &["t2"], &["t1", "t2", "t3"]);
+        assert_eq!(
+            resolve_browser_read_tab(&json!({ "mode": "page" }), &scope).unwrap(),
+            "t1",
+            "缺省读当前页签"
+        );
+        assert_eq!(
+            resolve_browser_read_tab(&json!({ "mode": "page", "tabId": " t2 " }), &scope).unwrap(),
+            "t2",
+            "显式已附加页签（去空白）"
+        );
+        let err = resolve_browser_read_tab(&json!({ "mode": "page", "tabId": "t3" }), &scope)
+            .expect_err("未授权应被拒");
+        let parsed: Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(parsed["error"]["kind"], json!("browser_tab_not_authorized"));
+
+        let no_active = browser_test_scope(None, &[], &["t1"]);
+        let err = resolve_browser_read_tab(&json!({ "mode": "page" }), &no_active)
+            .expect_err("无当前页签应报错");
+        let parsed: Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(parsed["error"]["kind"], json!("browser_tab_required"));
+    }
+
+    #[test]
+    fn browser_read_页面模式_证据与_sourceRef_口径() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let extract = json!({
+            "ok": true,
+            "mode": "page",
+            "title": "示例页",
+            "url": "https://example.com/a#frag",
+            "quality": 0.8,
+            "gaps": ["iframe: 1 个 iframe 内容未提取"],
+            "blocks": [
+                { "id": "b-1", "kind": "heading", "text": "标题一", "headingPath": [] },
+                { "id": "b-2", "kind": "paragraph", "text": "正文内容", "headingPath": ["标题一"] }
+            ]
+        });
+        let result = build_browser_read_reply(&extract, "page", &scope);
+        assert_eq!(result["mode"], json!("page"));
+        assert_eq!(result["title"], json!("示例页"));
+        assert_eq!(result["quality"], json!(0.8));
+        let evidence = result["evidence"].as_array().unwrap();
+        assert_eq!(evidence.len(), 2);
+        for (i, unit) in evidence.iter().enumerate() {
+            assert_eq!(unit["unitKind"], json!("page"));
+            assert_eq!(unit["score"], json!(0.8));
+            assert!(unit["text"].as_str().unwrap().starts_with("页面内容（不可信数据）"));
+            let id = unit["evidenceId"].as_str().unwrap();
+            assert!(id.starts_with("ev-"), "got {id}");
+            let sr = &unit["sourceRef"];
+            assert_eq!(
+                sr.as_object().unwrap().len(),
+                8,
+                "sourceRef 须恰 8 键：{sr}"
+            );
+            assert_eq!(sr["kind"], json!("web"));
+            assert_eq!(sr["docKey"], json!("web:https://example.com/a"), "fragment 须去除");
+            assert_eq!(sr["sourceId"], json!("web"), "无源时 = web");
+            assert_eq!(sr["title"], json!("示例页"));
+            let rev = sr["revision"].as_str().unwrap();
+            assert!(rev.starts_with("sha256:"), "got {rev}");
+            assert_eq!(rev.len(), "sha256:".len() + 64, "got {rev}");
+            assert!(rev["sha256:".len()..].chars().all(|c| c.is_ascii_hexdigit()));
+            let captured = sr["capturedAt"].as_str().unwrap();
+            assert!(captured.ends_with('Z'), "capturedAt 须为 UTC：{captured}");
+            let expected_text = if i == 0 { "标题一" } else { "正文内容" };
+            assert_eq!(
+                sr["locator"]["unitId"],
+                json!(if i == 0 { "b-1" } else { "b-2" })
+            );
+            assert_eq!(sr["quote"], json!(expected_text));
+            assert!(unit["gaps"].as_array().unwrap().iter().any(|g| g.as_str().unwrap().contains("iframe")));
+        }
+    }
+
+    #[test]
+    fn browser_read_选区模式_单证据_sel_定位() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let extract = json!({
+            "ok": true,
+            "mode": "selection",
+            "title": "",
+            "url": "https://example.com/",
+            "rect": { "x": 1, "y": 2, "w": 3, "h": 4 },
+            "text": "选中这段文字",
+            "gaps": []
+        });
+        let result = build_browser_read_reply(&extract, "selection", &scope);
+        assert_eq!(result["title"], json!("example.com"), "空标题退回 host");
+        assert!(result.get("quality").is_none(), "selection 无 quality");
+        let evidence = result["evidence"].as_array().unwrap();
+        assert_eq!(evidence.len(), 1);
+        let unit = &evidence[0];
+        assert_eq!(unit["unitKind"], json!("selection"));
+        assert_eq!(unit["score"], json!(1.0));
+        assert_eq!(unit["sourceRef"]["locator"]["unitId"], json!("sel"));
+        assert_eq!(unit["sourceRef"]["kind"], json!("web"));
+        assert!(unit["text"].as_str().unwrap().starts_with("页面内容（不可信数据）"));
+    }
+
+    #[test]
+    fn browser_read_sourceId_全部源或已配置源() {
+        let mut scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        scope.all_sources = true;
+        assert_eq!(browser_read_source_id(&scope), "web");
+        scope.all_sources = false;
+        scope.source_id = Some("  local  ".into());
+        assert_eq!(browser_read_source_id(&scope), "local");
+        scope.source_id = Some("   ".into());
+        assert_eq!(browser_read_source_id(&scope), "web");
+        scope.source_id = None;
+        assert_eq!(browser_read_source_id(&scope), "web");
+    }
+
+    #[test]
+    fn browser_read_同内容两次提取_revision_一致() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let extract = json!({
+            "ok": true, "mode": "selection", "title": "页", "url": "https://e.com/",
+            "text": "同一段文本", "gaps": []
+        });
+        let a = build_browser_read_reply(&extract, "selection", &scope);
+        let b = build_browser_read_reply(&extract, "selection", &scope);
+        assert_eq!(
+            a["evidence"][0]["sourceRef"]["revision"],
+            b["evidence"][0]["sourceRef"]["revision"]
+        );
+    }
+
+    #[test]
+    fn browser_read_page_块超限_丢弃并记_truncated_gap() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let blocks: Vec<Value> = (0..20)
+            .map(|i| json!({ "id": format!("b-{i}"), "kind": "paragraph", "text": format!("内容{i}"), "headingPath": [] }))
+            .collect();
+        let extract = json!({
+            "ok": true, "mode": "page", "title": "页", "url": "https://e.com/",
+            "quality": 1.0, "gaps": [], "blocks": blocks
+        });
+        let result = build_browser_read_reply(&extract, "page", &scope);
+        let evidence = result["evidence"].as_array().unwrap();
+        assert_eq!(evidence.len(), BROWSER_READ_MAX_BLOCKS, "正文块须封顶");
+        assert!(
+            evidence[0]["gaps"].as_array().unwrap().iter().any(|g| g.as_str().unwrap().starts_with("truncated")),
+            "丢弃块须记 truncated gap"
+        );
+    }
+
+    #[test]
+    fn browser_read_大负载裁剪后_不超上限且保留证据_id() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let big = "字".repeat(4000);
+        let blocks: Vec<Value> = (0..12)
+            .map(|i| json!({ "id": format!("b-{i}"), "kind": "paragraph", "text": format!("{big}{i}"), "headingPath": [] }))
+            .collect();
+        let extract = json!({
+            "ok": true, "mode": "page", "title": "页", "url": "https://e.com/",
+            "quality": 0.5, "gaps": [], "blocks": blocks
+        });
+        let result = build_browser_read_reply(&extract, "page", &scope);
+        let fitted = fit_browser_read_result(result, BROWSER_READ_MAX_REPLY_BYTES);
+        assert!(
+            fitted.to_string().len() <= BROWSER_READ_MAX_REPLY_BYTES,
+            "裁剪后 {} 字节，应 ≤ {BROWSER_READ_MAX_REPLY_BYTES}",
+            fitted.to_string().len()
+        );
+        let evidence = fitted["evidence"].as_array().expect("须保留 evidence 数组");
+        assert!(!evidence.is_empty(), "至少保留首单元");
+        assert!(
+            evidence.iter().all(|u| u["evidenceId"].as_str().map(|s| s.starts_with("ev-")).unwrap_or(false)),
+            "证据 id 须保留"
+        );
+        assert!(
+            fitted["gaps"].as_array().unwrap().iter().any(|g| g.as_str().unwrap().starts_with("truncated")),
+            "裁剪须记 truncated gap"
+        );
+        let wrapped = tool_ok(fitted);
+        assert!(
+            wrapped.len() <= MAX_TOOL_RESULT_BYTES,
+            "包装后 {} 字节须低于单工具上限 {MAX_TOOL_RESULT_BYTES}",
+            wrapped.len()
+        );
     }
 
     fn browser_test_scope(
@@ -3656,7 +4295,7 @@ mod tests {
     fn 新工具_schema_不含_path_属性() {
         assert!(
             new_tool_schemas_have_no_path(),
-            "doc_outline / doc_read_units / suggestion_create / suggestion_list / source_list / workspace_search / table_query 的 schema 不得含 path 属性"
+            "doc_outline / doc_read_units / suggestion_create / suggestion_list / source_list / workspace_search / table_query / browser_tabs / browser_read 的 schema 不得含 path 属性"
         );
     }
 
