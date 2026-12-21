@@ -4,7 +4,8 @@ use tracing::debug;
 
 use crate::ai_agent::{
     generate_turn_id, request_cancel, run_loop_with_options, unregister_turn, AgentError, AgentReply,
-    LoopOptions, Message, OpenAiCompleter, ProgressEvent, ProgressSink, SessionSourceScope,
+    BrowserTabSummary, BrowserToolScope, LoopOptions, Message, OpenAiCompleter, ProgressEvent,
+    ProgressSink, SessionSourceScope,
 };
 use crate::config::{get_api_key, load_config};
 use crate::evidence::{
@@ -47,6 +48,42 @@ pub(crate) fn current_document_context(handle_id: &str) -> String {
     )
 }
 
+/// 归一化浏览器页签作用域：去空白、去空 id、按当前页签优先去重。
+pub(crate) fn browser_tool_scope(
+    active_browser_tab_id: Option<String>,
+    attached_browser_tab_ids: Option<Vec<String>>,
+    browser_tabs: Option<Vec<BrowserTabSummary>>,
+) -> BrowserToolScope {
+    let active = active_browser_tab_id
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let mut attached = Vec::new();
+    for raw in attached_browser_tab_ids.unwrap_or_default() {
+        let id = raw.trim().to_string();
+        if id.is_empty() || Some(&id) == active.as_ref() || attached.contains(&id) {
+            continue;
+        }
+        attached.push(id);
+    }
+    let tabs = browser_tabs
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|mut tab| {
+            tab.tab_id = tab.tab_id.trim().to_string();
+            if tab.tab_id.is_empty() {
+                None
+            } else {
+                Some(tab)
+            }
+        })
+        .collect();
+    BrowserToolScope {
+        active_tab_id: active,
+        attached_tab_ids: attached,
+        tabs,
+    }
+}
+
 /// 跑一轮 agent：读配置里的 endpoint/model 与 keyring 里的 key，然后进入工具循环。
 /// `turn_id` 缺省时后端生成；进度经 `agent_turn_progress` 事件推送。
 /// `evidence` 为证据包（Context Capsule）：规范化后只拼进系统上下文，
@@ -65,6 +102,9 @@ pub async fn run_agent_turn(
     tab_id: Option<String>,
     source_id: Option<String>,
     all_sources: Option<bool>,
+    active_browser_tab_id: Option<String>,
+    attached_browser_tab_ids: Option<Vec<String>>,
+    browser_tabs: Option<Vec<BrowserTabSummary>>,
 ) -> Result<AgentReply, AgentError> {
     let mut messages: Vec<Message> = messages
         .into_iter()
@@ -138,6 +178,11 @@ pub async fn run_agent_turn(
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
             all_sources: all_sources.unwrap_or(false),
+            browser: browser_tool_scope(
+                active_browser_tab_id,
+                attached_browser_tab_ids,
+                browser_tabs,
+            ),
         },
         progress,
         ..LoopOptions::default()
@@ -214,6 +259,44 @@ mod tests {
         assert!(!ctx.contains("/"), "不得含路径分隔符：{ctx}");
         assert!(current_document_context("").is_empty());
         assert!(current_document_context("   ").is_empty());
+    }
+
+    #[test]
+    fn browser_tool_scope_去空白去重且当前页签优先() {
+        let tabs = vec![
+            BrowserTabSummary {
+                tab_id: " t1 ".into(),
+                title: "甲".into(),
+                url: "https://example.com/a".into(),
+            },
+            BrowserTabSummary {
+                tab_id: "".into(),
+                title: "空".into(),
+                url: "".into(),
+            },
+            BrowserTabSummary {
+                tab_id: "t2".into(),
+                title: "乙".into(),
+                url: "https://example.com/b".into(),
+            },
+        ];
+        let scope = browser_tool_scope(
+            Some("  t1  ".into()),
+            Some(vec![
+                " ".into(),
+                "t1".into(),
+                "t2".into(),
+                "t2".into(),
+                " t3 ".into(),
+            ]),
+            Some(tabs),
+        );
+        assert_eq!(scope.active_tab_id.as_deref(), Some("t1"));
+        assert_eq!(scope.attached_tab_ids, vec!["t2".to_string(), "t3".to_string()]);
+        assert_eq!(
+            scope.tabs.iter().map(|t| t.tab_id.as_str()).collect::<Vec<_>>(),
+            vec!["t1", "t2"]
+        );
     }
 
     #[test]

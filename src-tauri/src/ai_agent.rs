@@ -611,12 +611,20 @@ pub fn tool_schemas() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "browser_tabs",
+                "description": "只读列出当前与用户显式附加的浏览器页签摘要（默认仅当前页签）。无参数，不接受路径参数。",
+                "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+            }
+        }),
     ]
 }
 
 /// 全部工具 schema 是否含 `path` 属性（安全边界：模型不得传路径）。
 fn new_tool_schemas_have_no_path() -> bool {
-    const NEW_TOOLS: [&str; 7] = [
+    const NEW_TOOLS: [&str; 8] = [
         "doc_outline",
         "doc_read_units",
         "suggestion_create",
@@ -624,6 +632,7 @@ fn new_tool_schemas_have_no_path() -> bool {
         "source_list",
         "workspace_search",
         "table_query",
+        "browser_tabs",
     ];
     tool_schemas()
         .iter()
@@ -1056,6 +1065,84 @@ fn lookup_sources_snapshot(base: &Path) -> Vec<(crate::sources::Source, &'static
         .collect()
 }
 
+/// 浏览器页签摘要（desktop → agent 工具作用域；与前端 `BrowserTabSummary` 同形）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserTabSummary {
+    pub tab_id: String,
+    pub title: String,
+    pub url: String,
+}
+
+/// 浏览器页签授权作用域（design D3）：当前页签恒在，显式附加页签上限 5。
+#[derive(Debug, Clone, Default)]
+pub struct BrowserToolScope {
+    pub active_tab_id: Option<String>,
+    pub attached_tab_ids: Vec<String>,
+    pub tabs: Vec<BrowserTabSummary>,
+}
+
+/// 单个任务可显式附加的浏览器页签上限（design D3 / A-2.2）。
+pub const MAX_ATTACHED_BROWSER_TABS: usize = 5;
+
+/// 计算已授权的浏览器页签 id：当前页签在前，其后按附加顺序去重，
+/// 附加部分最多 5 个（第 6 个起忽略）。
+pub fn authorized_browser_tab_ids(browser: &BrowserToolScope) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let active = browser
+        .active_tab_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(active) = active {
+        out.push(active.to_string());
+    }
+    let mut attached_count = 0usize;
+    for raw in &browser.attached_tab_ids {
+        let id = raw.trim();
+        if id.is_empty() || Some(id) == active || out.iter().any(|x| x == id) {
+            continue;
+        }
+        if attached_count >= MAX_ATTACHED_BROWSER_TABS {
+            break;
+        }
+        out.push(id.to_string());
+        attached_count += 1;
+    }
+    out
+}
+
+/// `browser_tabs` 工具结果：默认只含当前页签；无当前页签时返回空数组。
+pub fn browser_tabs_result(browser: &BrowserToolScope) -> Value {
+    let Some(active) = browser
+        .active_tab_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return json!([]);
+    };
+    let ids = authorized_browser_tab_ids(browser);
+    let items: Vec<Value> = ids
+        .iter()
+        .filter_map(|id| {
+            browser
+                .tabs
+                .iter()
+                .find(|t| t.tab_id.trim() == id.as_str())
+                .map(|t| {
+                    json!({
+                        "tabId": t.tab_id.trim(),
+                        "title": t.title,
+                        "url": t.url,
+                        "attached": id != active,
+                    })
+                })
+        })
+        .collect();
+    json!(items)
+}
+
 /// 会话作用域（design D3 / D12）：`workspace_search` 未显式传 sourceId /
 /// sourceIds / allSources 时，用会话所选源（`source_id`）或显式全源
 /// （`all_sources`）兜底；两者都缺省时保持既有「默认源 / 唯一源」行为。
@@ -1063,6 +1150,7 @@ fn lookup_sources_snapshot(base: &Path) -> Vec<(crate::sources::Source, &'static
 pub struct SessionSourceScope {
     pub source_id: Option<String>,
     pub all_sources: bool,
+    pub browser: BrowserToolScope,
 }
 
 fn dispatch_workspace_search_with_scope(
@@ -2108,6 +2196,12 @@ pub fn dispatch_tool_with_scope(
             Ok(list) => Ok(tool_ok(json!({ "suggestions": list }))),
             Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
         },
+        "browser_tabs" => {
+            if let Some(err) = reject_path(args, "browser_tabs") {
+                return Ok(err);
+            }
+            Ok(tool_ok(browser_tabs_result(&scope.browser)))
+        }
         other => Ok(tool_err(&AgentError::tool(
             other,
             format!("未知工具 {other}"),
@@ -3390,7 +3484,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_schemas_cover_fourteen_tools() {
+    fn tool_schemas_cover_fifteen_tools() {
         let names: Vec<String> = tool_schemas()
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap().to_string())
@@ -3412,8 +3506,150 @@ mod tests {
                 "source_list",
                 "workspace_search",
                 "table_query",
+                "browser_tabs",
             ]
         );
+        for action in [
+            "browser_action",
+            "browser_click",
+            "browser_type",
+            "browser_download",
+            "browser_navigate",
+        ] {
+            assert!(!names.iter().any(|n| n == action), "不得出现动作工具 {action}");
+        }
+    }
+
+    #[test]
+    fn browser_tabs_schema_无参数且不含_path() {
+        let schemas = tool_schemas();
+        let schema = schemas
+            .iter()
+            .find(|s| s["function"]["name"].as_str() == Some("browser_tabs"))
+            .expect("缺 browser_tabs");
+        let props = schema["function"]["parameters"]["properties"]
+            .as_object()
+            .unwrap();
+        assert!(props.is_empty(), "browser_tabs 应为无参数");
+        assert!(!props.contains_key("path"));
+    }
+
+    fn browser_test_scope(
+        active: Option<&str>,
+        attached: &[&str],
+        tab_ids: &[&str],
+    ) -> SessionSourceScope {
+        SessionSourceScope {
+            browser: BrowserToolScope {
+                active_tab_id: active.map(str::to_string),
+                attached_tab_ids: attached.iter().map(|s| s.to_string()).collect(),
+                tabs: tab_ids
+                    .iter()
+                    .map(|id| BrowserTabSummary {
+                        tab_id: id.to_string(),
+                        title: format!("标题-{id}"),
+                        url: format!("https://example.com/{id}"),
+                    })
+                    .collect(),
+            },
+            ..Default::default()
+        }
+    }
+
+    fn browser_tabs_from(scope: &SessionSourceScope) -> Vec<Value> {
+        let dir = temp_base("browser_tabs");
+        let raw = dispatch_tool_with_scope(
+            dir.path(),
+            "browser_tabs",
+            &json!({}),
+            scope,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        parsed["result"].as_array().cloned().unwrap()
+    }
+
+    #[test]
+    fn browser_tabs_默认仅返回当前页签() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1", "t2", "t3"]);
+        let list = browser_tabs_from(&scope);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["tabId"], json!("t1"));
+        assert_eq!(list[0]["attached"], json!(false));
+        assert_eq!(list[0]["title"], json!("标题-t1"));
+        assert_eq!(list[0]["url"], json!("https://example.com/t1"));
+    }
+
+    #[test]
+    fn browser_tabs_显式附加最多五个_第六个被忽略() {
+        let scope = browser_test_scope(
+            Some("t1"),
+            &["t2", "t3", "t4", "t5", "t6", "t7", "t8"],
+            &["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"],
+        );
+        let list = browser_tabs_from(&scope);
+        let ids: Vec<&str> = list
+            .iter()
+            .map(|v| v["tabId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["t1", "t2", "t3", "t4", "t5", "t6"]);
+        assert_eq!(list[0]["attached"], json!(false));
+        assert!(list[1..].iter().all(|v| v["attached"] == json!(true)));
+        assert_eq!(authorized_browser_tab_ids(&scope.browser).len(), 6);
+    }
+
+    #[test]
+    fn browser_tabs_取消附加后不再返回该页签() {
+        let attached = browser_test_scope(Some("t1"), &["t2"], &["t1", "t2", "t3"]);
+        let list = browser_tabs_from(&attached);
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().any(|v| v["tabId"] == json!("t2")));
+
+        let detached = browser_test_scope(Some("t1"), &[], &["t1", "t2", "t3"]);
+        let list = browser_tabs_from(&detached);
+        assert_eq!(list.len(), 1);
+        assert!(!list.iter().any(|v| v["tabId"] == json!("t2")));
+    }
+
+    #[test]
+    fn browser_tabs_无当前页签返回空数组() {
+        let scope = browser_test_scope(None, &["t2"], &["t1", "t2"]);
+        let list = browser_tabs_from(&scope);
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn browser_tabs_附加去重且忽略与当前页签重复() {
+        let scope = browser_test_scope(
+            Some("t1"),
+            &["t1", "t2", "t2", "t3"],
+            &["t1", "t2", "t3"],
+        );
+        let list = browser_tabs_from(&scope);
+        let ids: Vec<&str> = list
+            .iter()
+            .map(|v| v["tabId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["t1", "t2", "t3"]);
+        assert_eq!(list[0]["attached"], json!(false));
+    }
+
+    #[test]
+    fn browser_tabs_传_path_被拒且零读取() {
+        let dir = temp_base("browser_tabs_path");
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let raw = dispatch_tool_with_scope(
+            dir.path(),
+            "browser_tabs",
+            &json!({ "path": "/tmp/secret.html" }),
+            &scope,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("validation"));
+        assert!(raw.contains("路径"), "got {raw}");
     }
 
     #[test]
@@ -3675,6 +3911,7 @@ mod tests {
         let scope = SessionSourceScope {
             source_id: Some("a".into()),
             all_sources: false,
+            ..Default::default()
         };
         let raw = dispatch_tool_with_scope(
             &base,
@@ -3694,6 +3931,7 @@ mod tests {
         let scope = SessionSourceScope {
             source_id: Some("a".into()),
             all_sources: false,
+            ..Default::default()
         };
         let raw = dispatch_tool_with_scope(
             &base,
@@ -3712,6 +3950,7 @@ mod tests {
         let scope = SessionSourceScope {
             source_id: None,
             all_sources: true,
+            ..Default::default()
         };
         let raw = dispatch_tool_with_scope(
             &base,
@@ -3740,6 +3979,7 @@ mod tests {
         let scope = SessionSourceScope {
             source_id: Some("a".into()),
             all_sources: false,
+            ..Default::default()
         };
         let raw = dispatch_tool_with_scope(
             &base,
@@ -3759,6 +3999,7 @@ mod tests {
         let scope = SessionSourceScope {
             source_id: None,
             all_sources: true,
+            ..Default::default()
         };
         let raw = dispatch_tool_with_scope(
             &base,
@@ -3778,6 +4019,7 @@ mod tests {
         let scope = SessionSourceScope {
             source_id: None,
             all_sources: true,
+            ..Default::default()
         };
         let raw = dispatch_tool_with_scope(
             &base,
@@ -3797,6 +4039,7 @@ mod tests {
         let scope = SessionSourceScope {
             source_id: Some("a".into()),
             all_sources: false,
+            ..Default::default()
         };
         let raw = dispatch_tool_with_scope(
             &base,
@@ -3821,6 +4064,7 @@ mod tests {
         let scope = SessionSourceScope {
             source_id: Some("a".into()),
             all_sources: false,
+            ..Default::default()
         };
         let raw = dispatch_tool_with_scope(
             &base,

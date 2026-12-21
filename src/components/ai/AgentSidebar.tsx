@@ -12,6 +12,7 @@ import {
 } from "../../hooks/useAiEntry";
 import { findLeaf } from "../../lib/paneTree";
 import { isBrowserKind, useStore } from "../../stores/index";
+import type { Tab } from "../../types";
 import { useDataSourceScope } from "../../hooks/useDataSourceScope";
 import {
   makeEvidenceUnit,
@@ -189,7 +190,10 @@ function ContextChips() {
   const tabs = useStore((s) => s.tabs);
   const sources = useStore((s) => s.sources);
   const currentSourceId = useStore((s) => s.currentSourceId);
+  const attachedBrowserTabIds = useAiEntryStore((s) => s.attachedBrowserTabIds);
   const [selectionCount, setSelectionCount] = useState(0);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [attachHint, setAttachHint] = useState<string | null>(null);
 
   useDataSourceScope();
 
@@ -209,9 +213,26 @@ function ContextChips() {
   }, []);
 
   const activeTab = activeTabId ? tabs[activeTabId] : undefined;
+  const currentBrowserTab =
+    activeTab && isBrowserKind(activeTab.fileKind) ? activeTab : undefined;
   const browserTabs = Object.values(tabs).filter((t) =>
     isBrowserKind(t.fileKind),
   );
+  const attachedBrowserTabs = attachedBrowserTabIds
+    .filter((id) => id !== currentBrowserTab?.id)
+    .map((id) => tabs[id])
+    .filter((t): t is Tab => !!t && isBrowserKind(t.fileKind));
+  const attachedSet = new Set(attachedBrowserTabs.map((t) => t.id));
+  const attachCandidates = browserTabs.filter(
+    (t) => t.id !== currentBrowserTab?.id && !attachedSet.has(t.id),
+  );
+
+  useEffect(() => {
+    const aliveIds = Object.values(tabs)
+      .filter((t) => isBrowserKind(t.fileKind))
+      .map((t) => t.id);
+    useAiEntryStore.getState().pruneAttachedBrowserTabs(aliveIds);
+  }, [tabs, attachedBrowserTabIds]);
 
   const saveSelection = () => {
     const store = useStore.getState();
@@ -300,16 +321,85 @@ function ContextChips() {
           存为证据卡
         </button>
       )}
-      {browserTabs.map((t) => (
+      {currentBrowserTab && (
+        <span
+          data-agent-chip="browser-tab"
+          data-browser-tab-current="true"
+          className="max-w-full truncate rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)]"
+          title={currentBrowserTab.browserState?.title || currentBrowserTab.title}
+        >
+          {currentBrowserTab.browserState?.title || currentBrowserTab.title}
+        </span>
+      )}
+      {attachedBrowserTabs.map((t) => (
         <span
           key={t.id}
           data-agent-chip="browser-tab"
-          className="max-w-full truncate rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)]"
+          data-browser-tab-attached="true"
+          className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)]"
           title={t.browserState?.title || t.title}
         >
-          {t.browserState?.title || t.title}
+          <span className="truncate">
+            {t.browserState?.title || t.title}
+          </span>
+          <button
+            type="button"
+            data-browser-tab-detach={t.id}
+            aria-label="取消附加"
+            title="取消附加"
+            onClick={() => {
+              useAiEntryStore.getState().detachBrowserTab(t.id);
+              setAttachHint(null);
+            }}
+            className="shrink-0 rounded-full px-0.5 text-[var(--app-text-3)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-text)]"
+          >
+            ×
+          </button>
         </span>
       ))}
+      {attachCandidates.length > 0 && (
+        <button
+          type="button"
+          data-browser-tab-attach-toggle
+          aria-expanded={attachOpen}
+          onClick={() => setAttachOpen((v) => !v)}
+          className="rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-text)]"
+        >
+          附加页签
+        </button>
+      )}
+      {attachOpen && attachCandidates.length > 0 && (
+        <div
+          data-browser-tab-attach-list
+          className="flex max-w-full flex-wrap items-center gap-1"
+        >
+          {attachCandidates.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              data-browser-tab-attach={t.id}
+              title={t.browserState?.title || t.title}
+              onClick={() => {
+                const result = useAiEntryStore
+                  .getState()
+                  .attachBrowserTab(t.id);
+                setAttachHint(result.ok ? null : (result.reason ?? "无法附加该页签"));
+              }}
+              className="max-w-full truncate rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-text)]"
+            >
+              {t.browserState?.title || t.title}
+            </button>
+          ))}
+        </div>
+      )}
+      {attachHint && (
+        <span
+          data-browser-tab-attach-hint
+          className="text-xs text-[var(--app-text-3)]"
+        >
+          {attachHint}
+        </span>
+      )}
     </div>
   );
 }

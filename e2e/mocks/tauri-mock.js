@@ -1840,6 +1840,47 @@ function aiRunAgentTurn(args) {
     })
     .join("\n");
 
+  if (text.indexOf("browser_tabs") >= 0) {
+    var activeBrowserTabId =
+      args && args.activeBrowserTabId ? args.activeBrowserTabId : "";
+    var browserTabsArg =
+      args && Array.isArray(args.browserTabs) ? args.browserTabs : [];
+    var attachedArg =
+      args && Array.isArray(args.attachedBrowserTabIds)
+        ? args.attachedBrowserTabIds
+        : [];
+    var tabResult = [];
+    if (activeBrowserTabId) {
+      var authorizedIds = [activeBrowserTabId];
+      var seenBrowserIds = {};
+      seenBrowserIds[activeBrowserTabId] = true;
+      attachedArg.forEach(function (raw) {
+        var id = typeof raw === "string" ? raw.trim() : "";
+        if (!id || seenBrowserIds[id]) return;
+        if (authorizedIds.length - 1 >= 5) return;
+        seenBrowserIds[id] = true;
+        authorizedIds.push(id);
+      });
+      authorizedIds.forEach(function (id) {
+        for (var i = 0; i < browserTabsArg.length; i += 1) {
+          if (browserTabsArg[i] && browserTabsArg[i].tabId === id) {
+            tabResult.push({
+              tabId: browserTabsArg[i].tabId,
+              title: browserTabsArg[i].title,
+              url: browserTabsArg[i].url,
+              attached: id !== activeBrowserTabId,
+            });
+            break;
+          }
+        }
+      });
+    }
+    window.__biaoyue_browser_tabs_last__ = tabResult;
+    return Promise.resolve(
+      aiReply("browser_tabs 结果 " + JSON.stringify(tabResult), [], 1),
+    );
+  }
+
   if (text.indexOf("workspace_search") >= 0) {
     var unknown = aiReply("未知工具 workspace_search", [], 1);
     unknown.toolErrors = [{ tool: "workspace_search", kind: "tool" }];
