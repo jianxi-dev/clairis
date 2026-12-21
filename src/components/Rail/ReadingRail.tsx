@@ -1884,6 +1884,19 @@ export default function ReadingRail({
     );
   }, []);
 
+  // dwell 语义是「停稳 90ms 才开」，不是「容器内累计驻留 90ms」。
+  // 切换条是全宽（w-full），沿条方向扫过整条天然 >90ms，若只在 enter 布防、
+  // 移动不重置，快速掠过也会到点开面板（#3027）。故指针移动即清掉并重排
+  // dwell；已打开时不动定时器，避免干扰既有宽限关闭与面板内移动。
+  const hoverMoveSwitcher = useCallback(() => {
+    if (switcherOpen) return;
+    if (switcherHoverTimer.current) clearTimeout(switcherHoverTimer.current);
+    switcherHoverTimer.current = setTimeout(
+      () => setSwitcherOpen(true),
+      SOURCE_SWITCHER_DWELL_MS,
+    );
+  }, [switcherOpen]);
+
   const hoverCloseSwitcher = useCallback(() => {
     if (switcherHoverTimer.current) clearTimeout(switcherHoverTimer.current);
     switcherHoverTimer.current = setTimeout(
@@ -2212,6 +2225,7 @@ export default function ReadingRail({
       ref={switcherRef}
       className="relative"
       onPointerEnter={hoverOpenSwitcher}
+      onPointerMove={hoverMoveSwitcher}
       onPointerLeave={hoverCloseSwitcher}
     >
       <button
