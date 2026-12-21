@@ -374,6 +374,7 @@ struct DocUnit {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OutlineItem {
+    evidence_id: String,
     unit_id: String,
     unit_kind: String,
     title: String,
@@ -382,7 +383,6 @@ struct OutlineItem {
     excerpt: String,
     locator: SourceLocator,
     source_ref: SourceRef,
-    evidence_id: String,
 }
 
 /// 默认单元上限（`limit` 缺省 / 越界时用）。
@@ -784,6 +784,7 @@ pub fn outline_via_handle(handle_id: &str, limit: Option<usize>) -> Result<Value
         truncated = true;
     }
     Ok(json!({
+        "citationHint": "引用时用各 unit 的 evidenceId 原值，格式 [[ev:<evidenceId>]]；禁止编造",
         "kind": kind,
         "title": title,
         "docKey": doc_key,
@@ -825,6 +826,7 @@ pub fn read_units_via_handle(
         .map(|u| unit_to_evidence(u, &kind, &title, &revision, &doc_key))
         .collect();
     Ok(json!({
+        "citationHint": "引用时用各 unit 的 evidenceId 原值，格式 [[ev:<evidenceId>]]；禁止编造",
         "kind": kind,
         "title": title,
         "docKey": doc_key,

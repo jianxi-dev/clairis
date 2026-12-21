@@ -230,6 +230,14 @@ pub fn normalize_evidence_pack(units: Vec<EvidenceUnit>) -> EvidencePack {
     pack
 }
 
+/// 常驻「引用规范」段：**无条件**拼进系统上下文，不依赖证据包是否为空。
+///
+/// 真机缺陷 #3026 的根因：引用格式说明原先只在 `format_evidence_context` 里，
+/// 用户未开文档 / 证据包为空时系统上下文完全没有引用规范，模型会照文档原稿的
+/// `[237]` 这类内部编号编造 `[[ev:237]]`，全部被 `invalid-citation` 剥离。
+pub const CITATION_RULE_CONTEXT: &str = "## 引用规范（必须遵守）\n\n\
+引用任何资料（证据包单元、`workspace_search` 命中、`doc_outline` / `doc_read_units` / `table_query` 返回的单元）时，正文必须用 `[[ev:<evidenceId>]]` 标注；`evidenceId` 必须**逐字复制**自工具结果或证据包中的 `evidenceId` 字段（形如 `ev-12`），**禁止**根据文档原文里的 `[数字]` 编号自行编造。文档原稿中的 `[237]`、`[308]` 等是原文自身编号，不是引用标记。没有可引用证据时不要输出任何引用标记。";
+
 /// 把证据包格式化成给模型看的上下文块（含引用标注说明）。
 pub fn format_evidence_context(pack: &EvidencePack) -> String {
     let mut out = String::new();
@@ -266,6 +274,7 @@ pub fn format_evidence_context(pack: &EvidencePack) -> String {
 }
 
 /// 组装系统上下文：既有系统上下文 + 证据包（若有）。
+/// 引用规范由 `build_system_context` 常驻提供（#3026），此处不重复注入。
 pub fn compose_system_context(base: &str, pack: Option<&EvidencePack>) -> String {
     let mut out = base.to_string();
     if let Some(pack) = pack {
@@ -438,5 +447,14 @@ mod tests {
         let pack = normalize_evidence_pack(vec![]);
         let composed = compose_system_context("系统指令", Some(&pack));
         assert_eq!(composed, "系统指令");
+    }
+
+    #[test]
+    fn 引用规范常量含格式与禁止编造语义() {
+        // #3026：规范由 build_system_context 常驻注入，此处守护文案本身。
+        assert!(CITATION_RULE_CONTEXT.contains("[[ev:"));
+        assert!(CITATION_RULE_CONTEXT.contains("evidenceId"));
+        assert!(CITATION_RULE_CONTEXT.contains("禁止"));
+        assert!(CITATION_RULE_CONTEXT.contains("引用规范"));
     }
 }

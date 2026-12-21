@@ -1636,6 +1636,7 @@ fn dispatch_workspace_search_with_scope(
             );
             let evidence_id = crate::evidence::next_evidence_id();
             json!({
+                "evidenceId": evidence_id,
                 "sourceId": hit.source_id,
                 "sourceName": hit.source_name,
                 "docKey": hit.doc_key,
@@ -1646,12 +1647,14 @@ fn dispatch_workspace_search_with_scope(
                 "excerpt": hit.excerpt,
                 "matchedIn": hit.matched_in,
                 "score": hit.score,
-                "evidenceId": evidence_id,
                 "sourceRef": source_ref,
             })
         })
         .collect();
-    tool_ok(json!({ "hits": items }))
+    tool_ok(json!({
+        "citationHint": "引用时用各 hit 的 evidenceId 原值，格式 [[ev:<evidenceId>]]；禁止编造",
+        "hits": items,
+    }))
 }
 
 fn dispatch_workspace_search(base: &Path, args: &Value) -> String {
@@ -2049,6 +2052,7 @@ fn dispatch_doc_source_mode(
             let evidence_id = crate::evidence::next_evidence_id();
             if name == "doc_outline" {
                 json!({
+                    "evidenceId": evidence_id,
                     "unitId": u.unit_id,
                     "unitKind": u.kind.as_str(),
                     "title": u.title,
@@ -2056,7 +2060,6 @@ fn dispatch_doc_source_mode(
                     "excerpt": u.text.chars().take(200).collect::<String>(),
                     "locator": source_ref.locator,
                     "sourceRef": source_ref,
-                    "evidenceId": evidence_id,
                 })
             } else {
                 json!({
@@ -2072,6 +2075,7 @@ fn dispatch_doc_source_mode(
         .collect();
     let truncated = evidence.len() == limit;
     tool_ok(json!({
+        "citationHint": "引用时用各 unit 的 evidenceId 原值，格式 [[ev:<evidenceId>]]；禁止编造",
         "kind": kind,
         "title": title,
         "docKey": doc_key,
@@ -4435,11 +4439,20 @@ mod tests {
         let raw = dispatch_tool(base, "workspace_search", &json!({ "query": "隐患" })).unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        // #3026：顶层引用提示 + 每条 hit 的 evidenceId 非空且为首字段。
+        let hint = parsed["result"]["citationHint"].as_str().unwrap();
+        assert!(hint.contains("[[ev:"), "got {hint}");
+        assert!(hint.contains("禁止编造"), "got {hint}");
         let hits = parsed["result"]["hits"].as_array().unwrap();
         assert!(!hits.is_empty(), "默认源应命中：{raw}");
         let hit = &hits[0];
         assert_eq!(hit["sourceId"], "s1");
         assert!(hit["evidenceId"].as_str().unwrap().starts_with("ev-"));
+        assert_eq!(
+            hit.as_object().unwrap().keys().next().map(String::as_str),
+            Some("evidenceId"),
+            "evidenceId 必须是首字段：{raw}"
+        );
         assert_eq!(hit["sourceRef"]["sourceId"], "s1");
         assert_eq!(hit["sourceRef"]["docKey"], hit["docKey"]);
 
@@ -4737,12 +4750,18 @@ mod tests {
         .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        assert!(parsed["result"]["citationHint"].as_str().unwrap().contains("[[ev:"));
         let units = parsed["result"]["units"].as_array().unwrap();
         assert!(!units.is_empty(), "源模式应返回单元：{raw}");
         for unit in units {
             assert_eq!(unit["sourceRef"]["sourceId"], "s1", "got {raw}");
             assert_eq!(unit["sourceRef"]["docKey"], doc_key, "got {raw}");
             assert!(unit["evidenceId"].as_str().unwrap().starts_with("ev-"));
+            assert_eq!(
+                unit.as_object().unwrap().keys().next().map(String::as_str),
+                Some("evidenceId"),
+                "evidenceId 必须是首字段：{raw}"
+            );
         }
         let heading = units
             .iter()
