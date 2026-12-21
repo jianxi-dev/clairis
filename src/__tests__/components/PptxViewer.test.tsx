@@ -623,6 +623,68 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
       container.querySelector('[data-testid="pptx-diagnostics"]')?.textContent,
     ).toContain("1 项不支持元素");
   });
+
+  it("占位 chip 不带内联宽高、不覆盖形状，缩略图不渲染占位（#3036）", async () => {
+    const slide: PptxSlide = {
+      title: "锚点",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      background: "#FFFFFF",
+      shapes: [
+        {
+          kind: "shape",
+          shapeId: 1,
+          x: 1000000,
+          y: 1000000,
+          w: 6000000,
+          h: 800000,
+          paragraphs: [{ runs: [{ text: "正文", size: 28 }] }],
+        },
+      ],
+      diagnostics: [
+        { kind: "chart", shapeId: "1", detail: "图表暂不支持" },
+        { kind: "unknown-element", shapeId: null, detail: "未知元素" },
+        { kind: "media", shapeId: null, detail: "媒体暂不支持" },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/chip.pptx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-placeholder-card"]'),
+      ).toHaveLength(3);
+    });
+    const chips = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-testid="pptx-placeholder-card"]'),
+    );
+    // chip 只锚位置，不带形状矩形宽高（否则又变成覆盖层）。
+    for (const chip of chips) {
+      expect(chip.style.width).toBe("");
+      expect(chip.style.height).toBe("");
+    }
+    expect(chips[0].style.left).toBe(`${(1000000 / 12192000) * 100}%`);
+    expect(chips[0].style.top).toBe(`${(1000000 / 6858000) * 100}%`);
+    expect(chips[0].style.transform).toBe("");
+    // 未匹配诊断落左下角逐级上移堆叠。
+    expect(chips[1].style.left).toBe("0%");
+    expect(chips[1].style.top).toBe("100%");
+    expect(chips[1].style.transform).toContain("translateY");
+    expect(chips[2].style.left).toBe("0%");
+    expect(chips[2].style.top).toBe("100%");
+    expect(chips[2].style.transform).toContain("translateY");
+    const emOffsetOf = (t: string) =>
+      Number(t.match(/(\d+(?:\.\d+)?)\s*em/)?.[1] ?? 0);
+    expect(emOffsetOf(chips[2].style.transform)).toBeGreaterThan(
+      emOffsetOf(chips[1].style.transform),
+    );
+    expect(
+      container.querySelectorAll(".pptx-thumb-placeholder-card"),
+    ).toHaveLength(0);
+    expect(
+      container.querySelector('[data-testid="pptx-thumbnail"] .pptx-placeholder-card'),
+    ).toBeNull();
+  });
 });
 
 describe("PptxViewer 演示入场动画", () => {

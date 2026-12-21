@@ -212,40 +212,41 @@ function diagnosticLabel(kind: string): string {
   }
 }
 
-interface PlaceholderRect {
+interface PlaceholderAnchor {
+  label: string;
+  /** 匹配形状：锚在形状左上角（夹紧在幻灯片内）；未匹配：堆叠在左下角。 */
   x: number;
   y: number;
-  w: number;
-  h: number;
+  /** 未匹配诊断在左下角逐级上移堆叠的序号（仅未匹配时设置）。 */
+  stack?: number;
 }
 
 /**
- * 把诊断关联到形状原位：优先按 shapeId 在 shapes 里定位（用其 rect），
- * 否则退回 diag 自带的 rect（当前 Rust 未下发 rect，故无匹配时按幻灯片
- * 居中区域占位，保证占位卡可见且不静默丢失）。
+ * 把诊断关联到紧凑锚点：优先按 shapeId 在 shapes 里定位，锚在形状左上角
+ * （夹紧在幻灯片内，避免溢出）；无匹配时退到左下角逐级堆叠，保证占位可见
+ * 且不静默丢失（不再用大块占位覆盖版面）。
  */
-function placeholderRects(slide: PptxSlide): { label: string; rect: PlaceholderRect }[] {
+function placeholderAnchors(slide: PptxSlide): PlaceholderAnchor[] {
   const diags = slide.diagnostics ?? [];
   if (diags.length === 0) return [];
   const shapes = slide.shapes ?? [];
   const width = slide.width && slide.width > 0 ? slide.width : FALLBACK_W;
   const height = slide.height && slide.height > 0 ? slide.height : FALLBACK_H;
-  return diags.map((diag, i) => {
+  let stack = 0;
+  return diags.map((diag) => {
+    const label = diagnosticLabel(diag.kind);
     const matched =
       diag.shapeId != null
         ? shapes.find((s) => s.shapeId != null && String(s.shapeId) === diag.shapeId)
         : undefined;
     if (matched) {
       return {
-        label: diagnosticLabel(diag.kind),
-        rect: { x: matched.x, y: matched.y, w: matched.w, h: matched.h },
+        label,
+        x: Math.min(Math.max(matched.x, 0), Math.max(0, width - 1)),
+        y: Math.min(Math.max(matched.y, 0), Math.max(0, height - 1)),
       };
     }
-    const w = Math.min(width * 0.6, width - 200_000);
-    const h = Math.min(height * 0.2, 1_200_000);
-    const x = (width - w) / 2;
-    const y = (height - h) / 2 + i * (h + 200_000);
-    return { label: diagnosticLabel(diag.kind), rect: { x, y, w, h } };
+    return { label, x: 0, y: height, stack: stack++ };
   });
 }
 
@@ -1301,24 +1302,24 @@ function SlideCanvas({
           }
         />
       ))}
-      {placeholderRects(slide).map((ph, i) => (
-        <div
-          key={`ph-${i}`}
-          className={thumbnail ? "pptx-thumb-placeholder-card" : "pptx-placeholder-card"}
-          data-testid={thumbnail ? undefined : "pptx-placeholder-card"}
-          style={{
-            position: "absolute",
-            left: `${(ph.rect.x / width) * 100}%`,
-            top: `${(ph.rect.y / height) * 100}%`,
-            width: `${(ph.rect.w / width) * 100}%`,
-            height: `${(ph.rect.h / height) * 100}%`,
-          }}
-        >
-          <span className={thumbnail ? "pptx-thumb-placeholder-text" : "pptx-placeholder-text"}>
-            {ph.label} · 暂不支持
-          </span>
-        </div>
-      ))}
+      {!thumbnail &&
+        placeholderAnchors(slide).map((ph, i) => (
+          <div
+            key={`ph-${i}`}
+            className="pptx-placeholder-card"
+            data-testid="pptx-placeholder-card"
+            style={{
+              left: `${(ph.x / width) * 100}%`,
+              top: `${(ph.y / height) * 100}%`,
+              transform:
+                ph.stack != null
+                  ? `translateY(calc(-100% - ${ph.stack * 1.55}em))`
+                  : undefined,
+            }}
+          >
+            <span className="pptx-placeholder-text">{ph.label} · 暂不支持</span>
+          </div>
+        ))}
     </div>
   );
 }
