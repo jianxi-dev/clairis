@@ -977,11 +977,11 @@ function PresentationOverlay({
         case "PageDown":
         case " ":
         case "Enter":
-          onIndexChange(Math.min(total - 1, safeIndex + 1));
+          onIndexChange(total > 0 ? (safeIndex + 1) % total : 0);
           break;
         case "ArrowLeft":
         case "PageUp":
-          onIndexChange(Math.max(0, safeIndex - 1));
+          onIndexChange(total > 0 ? (safeIndex - 1 + total) % total : 0);
           break;
         case "Home":
           onIndexChange(0);
@@ -1018,7 +1018,7 @@ function PresentationOverlay({
         className="pptx-presentation-stage"
         onClick={(e) => {
           if ((e.target as HTMLElement).closest("[data-pptx-media]")) return;
-          if (safeIndex < total - 1) onIndexChange(safeIndex + 1);
+          onIndexChange(total > 0 ? (safeIndex + 1) % total : 0);
         }}
       >
         <div
