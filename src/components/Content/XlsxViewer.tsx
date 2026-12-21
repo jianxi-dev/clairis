@@ -169,6 +169,8 @@ const CHAR_WIDTH_PX = 7;
 const DEFAULT_COL_CHARS = 8.43;
 /** 默认行高（px）。 */
 const DEFAULT_ROW_HEIGHT_PX = 20;
+/** 空表（无单元格、无合并区）回落到的默认列数。 */
+const DEFAULT_EMPTY_COLS = 20;
 /** OOXML 行高单位为 pt，CSS 用 px（96dpi：1pt = 96/72 px = 4/3 px）。 */
 const PT_TO_PX = 4 / 3;
 /** 单元格无显式字号时的测量基准（px）。 */
@@ -736,15 +738,17 @@ export default function XlsxViewer({ filePath, sessionKey }: XlsxViewerProps) {
   const parsedMerges = useMemo(() => parseMerges(sheet?.merges), [sheet]);
 
   // 列布局（覆盖全部单元格 / 列定义 / 合并区）。
+  // 列数只由单元格最大列 + 合并区决定：`<col min="10" max="16384">` 只描述宽度，
+  // 若并入列数会把网格撑成 16384 列（#3032）。
   const { widths, hidden: hiddenCols } = useMemo(() => {
     let maxCol = 0;
     for (const row of gridRows) {
       for (const col of row.cellsByCol.keys())
         maxCol = Math.max(maxCol, col + 1);
     }
-    for (const col of sheet?.cols ?? []) maxCol = Math.max(maxCol, col.max);
     for (const merge of parsedMerges)
       maxCol = Math.max(maxCol, merge.endCol + 1);
+    if (maxCol === 0) maxCol = DEFAULT_EMPTY_COLS;
     const expanded = expandColumns(sheet?.cols, maxCol);
     for (const [colKey, width] of Object.entries(colWidthOverrides)) {
       const col = Number(colKey);

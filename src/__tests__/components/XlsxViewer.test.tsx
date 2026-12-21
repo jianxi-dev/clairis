@@ -486,6 +486,53 @@ describe("XlsxViewer 缩放与全高列宽手柄", () => {
     });
   });
 
+  it("宽列定义 max=16384 不撑开网格：按单元格最大列收敛到 9 列", async () => {
+    // 真实样本（OA系统投产计划0918.xlsx）含 <col min="10" max="16384" width="9"/>
+    // 与 A1:I142 数据；列定义只描述宽度，不参与列数计算。
+    const cells = Array.from({ length: 9 }, (_, c) =>
+      cell(`${String.fromCharCode(65 + c)}1`, `v${c}`),
+    );
+    const sheet: XlsxSheet = {
+      name: "Wide",
+      rows: [{ cells, rowIndex: 1, hidden: false }],
+      cols: [{ min: 10, max: 16_384, width: 9, hidden: false }],
+    };
+    invokeMock.mockResolvedValue([sheet]);
+    const { container } = render(<XlsxViewer filePath="/tmp/wide.xlsx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="xlsx-table"]'),
+      ).not.toBeNull();
+    });
+    expect(
+      container.querySelectorAll('[data-testid="xlsx-col-resizer"]'),
+    ).toHaveLength(9);
+    const row = container.querySelector(
+      '[data-testid="xlsx-row"]',
+    ) as HTMLElement;
+    expect(row.style.gridTemplateColumns.split(" ")).toHaveLength(9);
+  });
+
+  it("空表回落到默认列数（20），列定义不参与列数计算", async () => {
+    const sheet: XlsxSheet = {
+      name: "Empty",
+      rows: [{ cells: [], rowIndex: 1, hidden: false }],
+      cols: [{ min: 1, max: 16_384, hidden: false }],
+    };
+    invokeMock.mockResolvedValue([sheet]);
+    const { container } = render(
+      <XlsxViewer filePath="/tmp/empty-cols.xlsx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="xlsx-row"]'),
+      ).not.toBeNull();
+    });
+    expect(
+      container.querySelectorAll('[data-testid="xlsx-col-resizer"]'),
+    ).toHaveLength(20);
+  });
+
   it("放大后虚拟区间仍按缩放折算滚动位置（滚动不跳行）", async () => {
     const rows = Array.from({ length: 400 }, (_, r) => [
       `A${r + 1}`,
