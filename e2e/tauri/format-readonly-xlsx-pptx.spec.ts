@@ -324,6 +324,196 @@ test("结构化 pptx：左侧缩略图 / 全屏演示 / 视频点击交给视频
   expect(active.fileKind).toBe("video");
 });
 
+// 真实幻灯片几何（slide 尺寸 9144000×5143500 EMU = 10in×5.625in）：
+// 第 14 页圆角矩形文本框（两段 12pt 项目符号）与第 15 页三列表格
+// （行高合计 2667635 EMU = 幻灯片高 51.9%）。三个缺陷票共用这两页。
+const PPTX_FIDELITY_SLIDES = `
+  window.__biaoyue_pptx_slides__ = [
+    {
+      title: "p14", blocks: [], width: 9144000, height: 5143500, background: "#FFFFFF",
+      shapes: [
+        {
+          kind: "shape", geom: "roundRect", x: 3741420, y: 1457325, w: 4696460, h: 1080135,
+          fill: "#dbe7ff", stroke: "#4a86e8", strokeWidth: 12700, anchor: "middle",
+          padding: [34290, 68580, 34290, 68580],
+          paragraphs: [
+            { align: "left", bullet: "●", lineSpacing: 1.5, marginLeft: 171450, indent: -171450,
+              runs: [{ text: "致远尽可能的研究可实现方案", size: 12 }] },
+            { align: "left", bullet: "●", lineSpacing: 1.5, marginLeft: 171450, indent: -171450,
+              runs: [{ text: "双方共同研讨变通方案", size: 12 }] }
+          ]
+        }
+      ]
+    },
+    {
+      title: "p15", blocks: [], width: 9144000, height: 5143500, background: "#FFFFFF",
+      shapes: [
+        {
+          kind: "table", x: 612140, y: 1203960, w: 7985125, h: 3947160,
+          table: {
+            colWidths: [786765, 2370455, 4827905],
+            firstRow: true, headerFill: "#7E0A18", headerTextColor: "#ffffff",
+            rows: [
+              { height: 601980, cells: [
+                { paragraphs: [{ runs: [{ text: "序号", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] },
+                { paragraphs: [{ runs: [{ text: "日期", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] },
+                { paragraphs: [{ runs: [{ text: "内容", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] }
+              ] },
+              { height: 733425, cells: [
+                { paragraphs: [{ runs: [{ text: "1", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] },
+                { paragraphs: [{ runs: [{ text: "2024-01-01", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] },
+                { paragraphs: [{ runs: [{ text: "第一项工作内容描述", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] }
+              ] },
+              { height: 666115, cells: [
+                { paragraphs: [{ runs: [{ text: "2", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] },
+                { paragraphs: [{ runs: [{ text: "2024-02-01", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] },
+                { paragraphs: [{ runs: [{ text: "第二项工作内容描述", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] }
+              ] },
+              { height: 666115, cells: [
+                { paragraphs: [{ runs: [{ text: "3", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] },
+                { paragraphs: [{ runs: [{ text: "2024-03-01", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] },
+                { paragraphs: [{ runs: [{ text: "第三项工作内容描述", size: 12 }] }], anchor: "middle", padding: [80962, 133350, 80962, 133350] }
+              ] }
+            ]
+          }
+        }
+      ]
+    }
+  ];
+`;
+
+test("pptx 渲染保真：段落字号基准 / 表格行高 / 演示态表格样式 / 项目符号不溢出（#2953 #2954 #2955）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({ content: PPTX_FIDELITY_SLIDES });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/fidelity.pptx", "");
+
+  // ── #2955 项目符号：圆点左缘必须在文本框内（≥ 形状左缘），不能溢出到框外。
+  const bullet = await page.evaluate(() => {
+    const shape = document.querySelector(
+      '[data-testid="pptx-slide"][data-slide-index="0"] .pptx-shape',
+    ) as HTMLElement;
+    const dot = shape?.querySelector(".pptx-bullet") as HTMLElement;
+    const run = dot?.nextElementSibling as HTMLElement | null;
+    if (!shape || !dot) return null;
+    const sr = shape.getBoundingClientRect();
+    const br = dot.getBoundingClientRect();
+    const rr = run?.getBoundingClientRect();
+    return {
+      dotLeftRel: br.left - sr.left,
+      runLeftRel: rr ? rr.left - sr.left : null,
+      dotFontSize: getComputedStyle(dot).fontSize,
+      runFontSize: rr ? getComputedStyle(run).fontSize : null,
+      paraFontSize: getComputedStyle(
+        shape.querySelector(".pptx-paragraph"),
+      ).fontSize,
+      canvasWidth: sr.width,
+    };
+  });
+  expect(bullet).not.toBeNull();
+  expect(bullet!.dotLeftRel).toBeGreaterThanOrEqual(1);
+  // 圆点 em 基准必须是段落字号本身（修复前继承 .viewer-scope 的 17px）。
+  expect(parseFloat(bullet!.dotFontSize)).toBeCloseTo(
+    parseFloat(bullet!.paraFontSize) * 0.58,
+    1,
+  );
+
+  // ── #2953 缩略图：表格高度必须完整落在缩略图画布内，且与主画布几何比例一致。
+  await page.getByTestId("pptx-thumbnail").nth(1).click();
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await page.waitForTimeout(400);
+  const thumbGeo = await page.evaluate(() => {
+    const canvas = document.querySelector(
+      '[data-testid="pptx-thumbnail"][aria-current="true"] .pptx-thumb-slide',
+    ) as HTMLElement;
+    const table = canvas?.querySelector(".pptx-thumb-table") as HTMLElement;
+    if (!canvas || !table) return null;
+    const cr = canvas.getBoundingClientRect();
+    const tr = table.getBoundingClientRect();
+    return { canvasH: cr.height, tableH: tr.height, tableW: tr.width, canvasW: cr.width };
+  });
+  expect(thumbGeo).not.toBeNull();
+  expect(thumbGeo!.tableH).toBeLessThanOrEqual(thumbGeo!.canvasH + 1);
+
+  // 主画布表格高度占比（编辑态）≈ 行高合计 / 幻灯片高 = 51.9%。
+  const editorGeo = await page.evaluate(() => {
+    const canvas = document.querySelector(
+      '[data-testid="pptx-slide"][data-slide-index="1"] .pptx-slide-canvas',
+    ) as HTMLElement;
+    const frame = canvas?.querySelector(".pptx-table-frame") as HTMLElement;
+    const table = canvas?.querySelector(".pptx-table") as HTMLElement;
+    if (!canvas || !frame || !table) return null;
+    const cr = canvas.getBoundingClientRect();
+    const fr = frame.getBoundingClientRect();
+    const tr = table.getBoundingClientRect();
+    return {
+      canvasW: cr.width,
+      canvasH: cr.height,
+      frameW: fr.width,
+      frameH: fr.height,
+      tableH: tr.height,
+      frameTopRel: fr.top - cr.top,
+      frameBottomRel: fr.bottom - cr.top,
+    };
+  });
+  expect(editorGeo).not.toBeNull();
+  const editorTableFrac = editorGeo!.tableH / editorGeo!.canvasH;
+  expect(editorTableFrac).toBeGreaterThan(0.519 - 0.03);
+  expect(editorTableFrac).toBeLessThan(0.519 + 0.03);
+  // 表格总高 = 行高合计，不再撑满框（框高 76.7% → 表格 51.9%）。
+  expect(editorGeo!.frameH / editorGeo!.canvasH).toBeLessThan(0.55);
+  // 表格顶边按 shape.y 定位（23.4%），顶边 + 行高合计 ≤ 画布高。
+  expect(editorGeo!.frameTopRel / editorGeo!.canvasH).toBeCloseTo(0.234, 1);
+  expect(editorGeo!.frameBottomRel).toBeLessThanOrEqual(editorGeo!.canvasH + 1);
+
+  // ── #2954 演示态：portal 到 body 后表格仍须拿到宽度/边框/内边距样式。
+  await page.getByTestId("pptx-present").click();
+  await expect(page.getByTestId("pptx-presentation")).toBeVisible();
+  await page.waitForTimeout(300);
+  const presentGeo = await page.evaluate(() => {
+    const canvas = document.querySelector(
+      ".pptx-presentation-canvas .pptx-slide-canvas",
+    ) as HTMLElement;
+    const frame = document.querySelector(
+      ".pptx-presentation-canvas .pptx-table-frame",
+    ) as HTMLElement;
+    const table = document.querySelector(
+      ".pptx-presentation-canvas .pptx-table",
+    ) as HTMLElement;
+    const td = document.querySelector(
+      ".pptx-presentation-canvas .pptx-table td",
+    ) as HTMLElement;
+    if (!canvas || !frame || !table || !td) return null;
+    const cr = canvas.getBoundingClientRect();
+    const fr = frame.getBoundingClientRect();
+    const tr = table.getBoundingClientRect();
+    const cs = getComputedStyle(td);
+    return {
+      canvasW: cr.width,
+      canvasH: cr.height,
+      frameW: fr.width,
+      tableW: tr.width,
+      tableH: tr.height,
+      tdBorderTop: cs.borderTopWidth,
+      tdPaddingLeft: cs.paddingLeft,
+      tdPaddingTop: cs.paddingTop,
+    };
+  });
+  expect(presentGeo).not.toBeNull();
+  expect(presentGeo!.tableW / presentGeo!.canvasW).toBeGreaterThan(0.873 - 0.03);
+  expect(presentGeo!.tableW / presentGeo!.canvasW).toBeLessThan(0.873 + 0.03);
+  expect(presentGeo!.tableH / presentGeo!.canvasH).toBeGreaterThan(0.519 - 0.03);
+  expect(presentGeo!.tableH / presentGeo!.canvasH).toBeLessThan(0.519 + 0.03);
+  expect(parseFloat(presentGeo!.tdBorderTop)).toBeGreaterThan(0);
+  expect(parseFloat(presentGeo!.tdPaddingLeft)).toBeGreaterThan(0);
+  expect(parseFloat(presentGeo!.tdPaddingTop)).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("pptx-presentation")).toHaveCount(0);
+});
+
 test("xlsx 网格外层不显示圆角容器边框（保留横向滚动）", async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto(APP_URL, { waitUntil: "networkidle" });
