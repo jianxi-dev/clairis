@@ -506,6 +506,290 @@ const HISTORY_JS: &str = r#"(function(){
 })();
 "#;
 
+/// 只读提取器初始化脚本（browser-agent-evidence-6a D1/D2）：暴露
+/// `window.__biaoyueExtract.run(mode, requestId)`，经既有注入桥回传
+/// `extract` 消息（带 requestId 供宿主 pending 表关联）。只读 DOM，不点击/
+/// 不输入/不导航；selection 返回选区文本 + 视口矩形，page 返回 Readability
+/// 风格正文块 + 质量评分 + 缺口诊断；负载超限按字符边界截断并记 truncated。
+const EXTRACT_JS: &str = r#"(function(){
+  if (window.__biaoyueExtract) return;
+  var PAYLOAD_LIMIT = 60000;
+  var SKIP_TAGS = {
+    SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, NAV: 1, FOOTER: 1, ASIDE: 1,
+    FORM: 1, BUTTON: 1, IFRAME: 1, SVG: 1, CANVAS: 1, TEMPLATE: 1,
+    SELECT: 1, TEXTAREA: 1, INPUT: 1
+  };
+  var INLINE_TAGS = {
+    A: 1, SPAN: 1, EM: 1, STRONG: 1, B: 1, I: 1, U: 1, S: 1, SMALL: 1,
+    MARK: 1, ABBR: 1, CITE: 1, Q: 1, TIME: 1, CODE: 1, SUP: 1, SUB: 1,
+    BR: 1, IMG: 1, WBR: 1, KBD: 1, VAR: 1, SAMP: 1, LABEL: 1
+  };
+  var BLOCK_KINDS = {
+    H1: 'heading', H2: 'heading', H3: 'heading', H4: 'heading',
+    H5: 'heading', H6: 'heading', P: 'paragraph', LI: 'list',
+    BLOCKQUOTE: 'quote', PRE: 'code', TABLE: 'table'
+  };
+  var TRUNCATED_GAP = 'truncated: 提取负载超过上限，已截断';
+
+  function currentUrl() {
+    try { return String(document.location.href || ''); } catch (e) { return ''; }
+  }
+  function currentTitle() {
+    try { return String(document.title || ''); } catch (e) { return ''; }
+  }
+  function safeTrim(s) {
+    return String(s == null ? '' : s).replace(/^\s+|\s+$/g, '');
+  }
+  function normalizeText(s) {
+    return safeTrim(String(s == null ? '' : s).replace(/\s+/g, ' '));
+  }
+  function byteLength(s) {
+    try { return unescape(encodeURIComponent(s)).length; } catch (e) { return s.length; }
+  }
+  function jsonOf(payload) {
+    try { return JSON.stringify(payload); } catch (e) { return ''; }
+  }
+  function isHidden(el) {
+    if (!el) return true;
+    try { if (el.hidden) return true; } catch (e) {}
+    try {
+      var cs = window.getComputedStyle(el);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return true;
+    } catch (e) {}
+    return false;
+  }
+  function rawText(el) {
+    try {
+      if (el && el.innerText != null) return String(el.innerText);
+      if (el && el.textContent != null) return String(el.textContent);
+    } catch (e) {}
+    return '';
+  }
+  function blockText(el, kind) {
+    var raw = rawText(el).replace(/\r\n/g, '\n');
+    if (kind === 'code') return safeTrim(raw);
+    return normalizeText(raw);
+  }
+
+  function extractSelection(requestId) {
+    var title = currentTitle();
+    var url = currentUrl();
+    var text = '';
+    var rect = { x: 0, y: 0, w: 0, h: 0 };
+    try {
+      var sel = window.getSelection ? window.getSelection() : null;
+      if (sel) {
+        text = safeTrim(String(sel.toString() || ''));
+        if (text && sel.rangeCount > 0) {
+          var r = sel.getRangeAt(0).getBoundingClientRect();
+          if (r) {
+            rect = {
+              x: Math.round(Number(r.left) || 0),
+              y: Math.round(Number(r.top) || 0),
+              w: Math.round(Number(r.width) || 0),
+              h: Math.round(Number(r.height) || 0)
+            };
+          }
+        }
+      }
+    } catch (e) {}
+    if (!text) {
+      return { requestId: requestId, ok: false, error: 'empty_selection', title: title, url: url };
+    }
+    return {
+      requestId: requestId, ok: true, mode: 'selection', text: text,
+      rect: rect, title: title, url: url, gaps: []
+    };
+  }
+
+  function collectGaps(blocks) {
+    var gaps = [];
+    try {
+      var iframes = document.getElementsByTagName('iframe');
+      var iframeCount = iframes ? iframes.length : 0;
+      if (iframeCount > 0) {
+        gaps.push('iframe: ' + iframeCount + ' 个 iframe 内容未提取');
+      }
+    } catch (e) {}
+    try {
+      var shadowCount = 0;
+      var all = document.getElementsByTagName('*');
+      for (var i = 0; i < all.length; i++) {
+        if (all[i] && all[i].shadowRoot) shadowCount++;
+      }
+      if (shadowCount > 0) {
+        gaps.push('shadow-dom: ' + shadowCount + ' 个 Shadow DOM 内容未提取');
+      }
+    } catch (e) {}
+    if (!blocks || blocks.length === 0) {
+      gaps.push('empty: 未提取到正文内容');
+    }
+    return gaps;
+  }
+
+  function extractPage(requestId) {
+    var title = currentTitle();
+    var url = currentUrl();
+    var root = null;
+    try {
+      root = document.querySelector('article') || document.querySelector('main') || document.body;
+    } catch (e) { root = document.body; }
+    var blocks = [];
+    var headingStack = [];
+    var idSeq = 0;
+
+    function pathTexts() {
+      var out = [];
+      for (var i = 0; i < headingStack.length; i++) out.push(headingStack[i].text);
+      return out;
+    }
+    function pushBlock(kind, text, headingPath) {
+      text = kind === 'code' ? safeTrim(text) : normalizeText(text);
+      if (!text) return;
+      idSeq++;
+      blocks.push({
+        id: 'b-' + idSeq,
+        kind: kind,
+        text: text,
+        headingPath: headingPath.slice()
+      });
+    }
+    function flushInline(buf) {
+      if (safeTrim(buf)) pushBlock('paragraph', buf, pathTexts());
+    }
+    function walk(node) {
+      if (!node || node.nodeType !== 1) return;
+      var tag = node.tagName ? String(node.tagName).toUpperCase() : '';
+      if (SKIP_TAGS[tag]) return;
+      if (isHidden(node)) return;
+      var kind = BLOCK_KINDS[tag];
+      if (kind === 'heading') {
+        var level = parseInt(tag.charAt(1), 10) || 1;
+        var headingText = normalizeText(rawText(node));
+        if (headingText) {
+          while (headingStack.length > 0 &&
+                 headingStack[headingStack.length - 1].level >= level) {
+            headingStack.pop();
+          }
+          headingStack.push({ level: level, text: headingText });
+          pushBlock('heading', headingText, pathTexts());
+        }
+        return;
+      }
+      if (kind) {
+        var text = blockText(node, kind);
+        if (text) pushBlock(kind, text, pathTexts());
+        return;
+      }
+      var children = node.childNodes || [];
+      var inlineBuf = '';
+      for (var i = 0; i < children.length; i++) {
+        var child = children[i];
+        if (!child) continue;
+        if (child.nodeType === 3) {
+          inlineBuf += ' ' + String(child.nodeValue || '');
+        } else if (child.nodeType === 1) {
+          var ctag = child.tagName ? String(child.tagName).toUpperCase() : '';
+          if (INLINE_TAGS[ctag]) {
+            inlineBuf += ' ' + rawText(child);
+          } else {
+            flushInline(inlineBuf);
+            inlineBuf = '';
+            walk(child);
+          }
+        }
+      }
+      flushInline(inlineBuf);
+    }
+    if (root && root.nodeType === 1) walk(root);
+
+    var totalChars = 0;
+    for (var b = 0; b < blocks.length; b++) totalChars += blocks[b].text.length;
+    var lengthScore = Math.min(totalChars / 2000, 1);
+    var blockScore = Math.min(blocks.length / 8, 1);
+    var noiseRatio = 0;
+    try {
+      var noise = document.querySelectorAll('nav, footer, aside, form');
+      var noiseChars = 0;
+      for (var n = 0; n < noise.length; n++) {
+        noiseChars += String(noise[n].textContent || '').length;
+      }
+      var bodyChars = String(rawText(document.body) || '').length;
+      if (bodyChars > 0) noiseRatio = Math.min(noiseChars / bodyChars, 1);
+    } catch (e) {}
+    var quality = 0;
+    if (blocks.length > 0) {
+      quality = 0.5 * lengthScore + 0.3 * blockScore + 0.2 * (1 - noiseRatio);
+    }
+    quality = Math.round(Math.max(0, Math.min(1, quality)) * 100) / 100;
+
+    return {
+      requestId: requestId, ok: true, mode: 'page', title: title, url: url,
+      blocks: blocks, quality: quality, gaps: collectGaps(blocks)
+    };
+  }
+
+  function capPayload(payload) {
+    if (!payload || typeof payload !== 'object') return payload;
+    if (byteLength(jsonOf(payload)) <= PAYLOAD_LIMIT) return payload;
+    if (!payload.gaps) payload.gaps = [];
+    var hasTruncated = false;
+    for (var g = 0; g < payload.gaps.length; g++) {
+      if (String(payload.gaps[g]).indexOf('truncated') === 0) hasTruncated = true;
+    }
+    if (!hasTruncated) payload.gaps.push(TRUNCATED_GAP);
+    function fits() { return byteLength(jsonOf(payload)) <= PAYLOAD_LIMIT; }
+    function shrinkText(holder, key) {
+      var s = String(holder[key] || '');
+      while (s.length > 0 && !fits()) {
+        var over = byteLength(jsonOf(payload)) - PAYLOAD_LIMIT;
+        var drop = Math.max(1, Math.ceil(over / 3));
+        var next = s.slice(0, Math.max(0, s.length - drop));
+        if (next.length > 0) {
+          var cc = next.charCodeAt(next.length - 1);
+          if (cc >= 55296 && cc <= 56319) next = next.slice(0, next.length - 1);
+        }
+        s = next;
+        holder[key] = s;
+      }
+    }
+    if (payload.blocks && payload.blocks.length) {
+      while (payload.blocks.length > 1 && !fits()) payload.blocks.pop();
+      if (!fits()) shrinkText(payload.blocks[0], 'text');
+      if (!fits()) {
+        for (var b = 0; b < payload.blocks.length; b++) payload.blocks[b].headingPath = [];
+      }
+      if (!fits()) payload.blocks[0].text = '';
+    } else if (typeof payload.text === 'string') {
+      shrinkText(payload, 'text');
+    }
+    return payload;
+  }
+
+  function report(payload) {
+    try {
+      if (window.__biaoyueBridge) {
+        window.__biaoyueBridge.post('extract', capPayload(payload));
+      }
+    } catch (e) {}
+  }
+
+  function run(mode, requestId) {
+    var id = String(requestId == null ? '' : requestId);
+    var m = String(mode == null ? '' : mode);
+    try {
+      if (m === 'selection') report(extractSelection(id));
+      else if (m === 'page') report(extractPage(id));
+      else report({ requestId: id, ok: false, error: 'invalid_mode' });
+    } catch (e) {
+      report({ requestId: id, ok: false, error: 'extract_failed' });
+    }
+  }
+
+  window.__biaoyueExtract = { run: run };
+})();
+"#;
+
 struct HistoryEvent {
     url: String,
     kind: String,
@@ -585,6 +869,161 @@ fn decode_bridge_payload(url: &url::Url) -> Option<BridgeMessage> {
     }
     let payload: serde_json::Value = serde_json::from_str(&payload_raw).ok()?;
     Some(BridgeMessage { kind, payload })
+}
+
+/// 提取桥回传负载的 requestId（browser-agent-evidence-6a D1）：仅接受
+/// 非空字符串；缺失 / 空串返回 None（调用方忽略该回传）。
+fn extract_request_id(payload: &serde_json::Value) -> Option<String> {
+    payload
+        .get("requestId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// host↔guest 提取请求 pending 表：requestId → 一次性回传通道。
+type ExtractPending = Mutex<HashMap<String, tokio::sync::oneshot::Sender<serde_json::Value>>>;
+
+fn extract_pending() -> &'static ExtractPending {
+    static PENDING: OnceLock<ExtractPending> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 生成唯一提取 requestId（进程内自增）。
+fn next_extract_request_id() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("extract-{n}")
+}
+
+/// 待处理提取请求关联：按 requestId 取出 sender 并回传 guest 负载。
+/// 无 pending（未知 / 已超时 / 重复回传）时返回 false 且不产生副作用。
+fn complete_extract(request_id: &str, payload: serde_json::Value) -> bool {
+    let sender = extract_pending().lock().unwrap().remove(request_id);
+    match sender {
+        Some(tx) => tx.send(payload).is_ok(),
+        None => false,
+    }
+}
+
+/// 纯函数：提取模式白名单（selection / page 两项）；未知模式返回校验错误。
+fn validate_extract_mode(mode: &str) -> Result<(), AppError> {
+    match mode {
+        "selection" | "page" => Ok(()),
+        _ => Err(AppError::Validation {
+            context: "browser_extract".into(),
+            message: format!("不支持的提取模式: {mode}"),
+        }),
+    }
+}
+
+/// 纯函数：构造下发到 guest 的提取脚本。mode / requestId 经 JSON 编码为
+/// JS 字面量；提取器不可用（初始化脚本未注入）时经桥回传结构化错误，避免
+/// 宿主干等直至超时。
+fn build_extract_eval(mode: &str, request_id: &str) -> String {
+    let mode_lit = serde_json::to_string(mode).unwrap_or_else(|_| "\"\"".into());
+    let id_lit = serde_json::to_string(request_id).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        "(function(){{var m={mode_lit};var id={id_lit};try{{if(window.__biaoyueExtract){{window.__biaoyueExtract.run(m,id);return;}}if(window.__biaoyueBridge){{window.__biaoyueBridge.post('extract',{{requestId:id,ok:false,error:\"extractor_unavailable\"}});}}}}catch(e){{try{{if(window.__biaoyueBridge){{window.__biaoyueBridge.post('extract',{{requestId:id,ok:false,error:\"extractor_error\"}});}}}}catch(e2){{}}}}}})();"
+    )
+}
+
+/// 截断缺口说明（与 guest 侧文案一致前缀 `truncated`）。
+const EXTRACT_TRUNCATED_GAP: &str = "truncated: 提取负载超过 64KB，已截断";
+
+fn json_byte_len(value: &serde_json::Value) -> usize {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .unwrap_or(usize::MAX)
+}
+
+fn ensure_truncated_gap(value: &mut serde_json::Value) {
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    let gaps = obj.entry("gaps").or_insert_with(|| serde_json::json!([]));
+    let Some(arr) = gaps.as_array_mut() else {
+        return;
+    };
+    let already = arr.iter().any(|g| {
+        g.as_str()
+            .map(|s| s.starts_with("truncated"))
+            .unwrap_or(false)
+    });
+    if !already {
+        arr.push(serde_json::Value::String(EXTRACT_TRUNCATED_GAP.into()));
+    }
+}
+
+/// 纯函数：把提取负载压到 `max_bytes` 字节以内（browser-agent-evidence-6a
+/// D1/A-1.4）。未超限原样返回；超限时先记 `gaps=truncated`，再截断末块 /
+/// 顶层 `text`（按 UTF-8 边界，经 `evidence::truncate_utf8`），必要时丢尾部
+/// 块 / 清 headingPath，保证最终序列化字节数 ≤ `max_bytes`。
+fn fit_extract_payload(mut value: serde_json::Value, max_bytes: usize) -> serde_json::Value {
+    if json_byte_len(&value) <= max_bytes {
+        return value;
+    }
+    ensure_truncated_gap(&mut value);
+
+    for _ in 0..10_000 {
+        let len = json_byte_len(&value);
+        if len <= max_bytes {
+            break;
+        }
+        let over = (len - max_bytes).max(1);
+        let mut shrunk = false;
+
+        if let Some(blocks_val) = value.get_mut("blocks") {
+            if let Some(blocks) = blocks_val.as_array_mut() {
+                if let Some(last) = blocks.last_mut().and_then(|b| b.as_object_mut()) {
+                    if let Some(text) = last.get("text").and_then(|t| t.as_str()) {
+                        if !text.is_empty() {
+                            let new_max = text.len().saturating_sub(over);
+                            let (cut, _) = crate::evidence::truncate_utf8(text, new_max);
+                            last.insert("text".into(), serde_json::Value::String(cut));
+                            shrunk = true;
+                        }
+                    }
+                }
+                if !shrunk {
+                    for block in blocks.iter_mut() {
+                        if let Some(obj) = block.as_object_mut() {
+                            if let Some(path) = obj.remove("headingPath") {
+                                if path.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+                                    shrunk = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !shrunk && blocks.len() > 1 {
+                    blocks.pop();
+                    shrunk = true;
+                }
+                if !shrunk && blocks.len() == 1 {
+                    blocks.clear();
+                    shrunk = true;
+                }
+            }
+        }
+
+        if !shrunk {
+            if let Some(obj) = value.as_object_mut() {
+                if let Some(text) = obj.get("text").and_then(|t| t.as_str()) {
+                    if !text.is_empty() {
+                        let new_max = text.len().saturating_sub(over);
+                        let (cut, _) = crate::evidence::truncate_utf8(text, new_max);
+                        obj.insert("text".into(), serde_json::Value::String(cut));
+                        shrunk = true;
+                    }
+                }
+            }
+        }
+        if !shrunk {
+            break;
+        }
+    }
+    value
 }
 
 /// linkroute 双发去重（BR-16 晨测三轮/四轮）：同页签同目标 1.5s 内重复路由
@@ -936,6 +1375,15 @@ fn make_builder(
                                 }
                                 return false;
                             }
+                            // 'extract'（browser-agent-evidence-6a D1）：host↔guest
+                            // 请求-响应回传，按 requestId 关联 pending 表完成等待；
+                            // 不作为通用 browser://bridge 事件转发。
+                            if msg.kind == "extract" {
+                                if let Some(request_id) = extract_request_id(&msg.payload) {
+                                    complete_extract(&request_id, msg.payload);
+                                }
+                                return false;
+                            }
                             // 'history'（#2806）：同文档 History API 跳转在 Rust 侧直接
                             // 入自建栈 + 全局历史并广播状态，无需前端转发。
                             if msg.kind == "history" {
@@ -1095,6 +1543,7 @@ fn make_builder(
         })
         .initialization_script(BRIDGE_JS)
         .initialization_script(FIND_JS)
+        .initialization_script(EXTRACT_JS)
         .initialization_script(HISTORY_JS);
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
@@ -1298,6 +1747,76 @@ pub fn browser_find(tab_id: String, action: String, arg: Option<String>) -> Resu
     })?;
     let _ = state.webview.eval(&js);
     Ok(())
+}
+
+/// 提取超时（与 design D1 对齐的 5 秒级预算）。
+const EXTRACT_TIMEOUT_SECS: u64 = 5;
+
+/// 只读提取命令（browser-agent-evidence-6a D1/D2）：selection 返回选区文本 +
+/// rect + 标题/URL；page 返回 Readability 风格正文块 + quality + gaps。
+/// mode 白名单校验与未知 tabId 校验均在任何 guest 脚本下发之前完成；负载
+/// 超 64KB 按 UTF-8 边界截断并记 `gaps=truncated`。
+#[tauri::command]
+pub async fn browser_extract(tab_id: String, mode: String) -> Result<serde_json::Value, AppError> {
+    validate_extract_mode(&mode)?;
+    let webview = {
+        let reg = registry().lock().unwrap();
+        match reg.get(&tab_id) {
+            Some(state) if !state.dormant => state.webview.clone(),
+            Some(_) => {
+                return Err(AppError::Validation {
+                    context: "browser_extract".into(),
+                    message: "浏览器页签休眠中，无法提取".into(),
+                });
+            }
+            None => {
+                return Err(AppError::Validation {
+                    context: "browser_extract".into(),
+                    message: "未知浏览器页签".into(),
+                });
+            }
+        }
+    };
+    let request_id = next_extract_request_id();
+    let (tx, rx) = tokio::sync::oneshot::channel::<serde_json::Value>();
+    extract_pending()
+        .lock()
+        .unwrap()
+        .insert(request_id.clone(), tx);
+    let js = build_extract_eval(&mode, &request_id);
+    if let Err(e) = webview.eval(&js) {
+        extract_pending().lock().unwrap().remove(&request_id);
+        return Err(AppError::Validation {
+            context: "browser_extract".into(),
+            message: format!("提取脚本下发失败: {e}"),
+        });
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(EXTRACT_TIMEOUT_SECS), rx).await {
+        Ok(Ok(payload)) => {
+            if payload.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+                let err = payload
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown");
+                return Err(AppError::Validation {
+                    context: "browser_extract".into(),
+                    message: format!("提取失败: {err}"),
+                });
+            }
+            Ok(fit_extract_payload(payload, BRIDGE_PAYLOAD_MAX))
+        }
+        Ok(Err(_)) => Err(AppError::Validation {
+            context: "browser_extract".into(),
+            message: "提取通道中断".into(),
+        }),
+        Err(_) => {
+            extract_pending().lock().unwrap().remove(&request_id);
+            Err(AppError::Validation {
+                context: "browser_extract".into(),
+                message: "提取超时（页面可能受 CSP 或脚本注入限制）".into(),
+            })
+        }
+    }
 }
 
 // ── favicon 全链路（BR-18，design D1）────────────────────────
@@ -2374,5 +2893,201 @@ mod tests {
         }))
         .is_none());
         assert!(parse_history_event(&serde_json::json!({ "kind": "push" })).is_none());
+    }
+
+    // ── 只读提取桥（browser-agent-evidence-6a 1.1）──────────────
+
+    #[test]
+    fn extract_decode_payload_preserves_request_id() {
+        let msg = decode_bridge_payload(&bridge_url(
+            "extract",
+            r#"{"requestId":"extract-7","ok":true,"mode":"selection","text":"中文选区","rect":{"x":1,"y":2,"w":3,"h":4},"title":"标题","url":"https://example.com/a","gaps":[]}"#,
+        ))
+        .expect("extract bridge message should decode");
+        assert_eq!(msg.kind, "extract");
+        assert_eq!(
+            extract_request_id(&msg.payload).as_deref(),
+            Some("extract-7")
+        );
+        assert_eq!(msg.payload["ok"], true);
+        assert_eq!(msg.payload["mode"], "selection");
+        assert_eq!(msg.payload["text"], "中文选区");
+        assert_eq!(msg.payload["rect"]["x"], 1);
+    }
+
+    #[test]
+    fn extract_request_id_rejects_missing_or_empty() {
+        assert!(extract_request_id(&serde_json::json!({})).is_none());
+        assert!(extract_request_id(&serde_json::json!({ "requestId": "" })).is_none());
+        assert!(extract_request_id(&serde_json::json!({ "requestId": 3 })).is_none());
+        assert_eq!(
+            extract_request_id(&serde_json::json!({ "requestId": "extract-1" })).as_deref(),
+            Some("extract-1")
+        );
+    }
+
+    #[test]
+    fn extract_mode_whitelist_accepts_two_and_rejects_unknown() {
+        assert!(validate_extract_mode("selection").is_ok());
+        assert!(validate_extract_mode("page").is_ok());
+        for bad in ["source", "", "SELECTION", "page "] {
+            let err = validate_extract_mode(bad).expect_err("unknown mode must be rejected");
+            match err {
+                AppError::Validation { context, message } => {
+                    assert_eq!(context, "browser_extract");
+                    assert!(message.contains("不支持的提取模式"), "message={message}");
+                }
+                other => panic!("expected Validation error, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn extract_eval_escapes_mode_and_request_id() {
+        let js = build_extract_eval("selection", r#"id"quote\slash"#);
+        assert!(js.contains("window.__biaoyueExtract"));
+        assert!(js.contains("__biaoyueExtract.run(m,id)"));
+        assert!(js.contains("extractor_unavailable"));
+        assert!(js.contains(r#"var m="selection";"#));
+        // JSON 编码后的 requestId 保留转义，不破坏脚本字符串
+        assert!(js.contains(r#"var id="id\"quote\\slash";"#));
+    }
+
+    #[test]
+    fn extract_request_ids_are_unique() {
+        let a = next_extract_request_id();
+        let b = next_extract_request_id();
+        assert_ne!(a, b);
+        assert!(a.starts_with("extract-"));
+    }
+
+    #[test]
+    fn extract_pending_routes_by_request_id() {
+        let rid = "test-extract-route-1";
+        let (tx, mut rx) = tokio::sync::oneshot::channel::<serde_json::Value>();
+        extract_pending()
+            .lock()
+            .unwrap()
+            .insert(rid.to_string(), tx);
+        let payload = serde_json::json!({ "requestId": rid, "ok": true, "mode": "page" });
+        assert!(complete_extract(rid, payload.clone()));
+        assert_eq!(rx.try_recv().unwrap(), payload);
+        assert!(!complete_extract(rid, payload));
+        assert!(!complete_extract(
+            "test-extract-unknown",
+            serde_json::json!({})
+        ));
+    }
+
+    #[test]
+    fn fit_extract_payload_small_payload_unchanged() {
+        let payload = serde_json::json!({
+            "mode": "selection",
+            "title": "标题",
+            "url": "https://example.com/a",
+            "text": "选区文本",
+            "rect": { "x": 1, "y": 2, "w": 3, "h": 4 },
+            "gaps": []
+        });
+        let fitted = fit_extract_payload(payload.clone(), BRIDGE_PAYLOAD_MAX);
+        assert_eq!(fitted, payload);
+    }
+
+    #[test]
+    fn fit_extract_payload_truncates_large_text_to_limit() {
+        let big = "中文前缀".repeat(8000);
+        let payload = serde_json::json!({
+            "mode": "selection",
+            "title": "标题",
+            "url": "https://example.com/a",
+            "text": big,
+            "rect": { "x": 0, "y": 0, "w": 10, "h": 20 },
+            "gaps": []
+        });
+        assert!(json_byte_len(&payload) > BRIDGE_PAYLOAD_MAX);
+        let fitted = fit_extract_payload(payload, BRIDGE_PAYLOAD_MAX);
+        assert!(json_byte_len(&fitted) <= BRIDGE_PAYLOAD_MAX);
+        let gaps = fitted["gaps"].as_array().expect("gaps array");
+        assert!(
+            gaps.iter().any(|g| g
+                .as_str()
+                .map(|s| s.starts_with("truncated"))
+                .unwrap_or(false)),
+            "gaps={gaps:?}"
+        );
+        let text = fitted["text"].as_str().unwrap();
+        assert!(text.starts_with("中文前缀"));
+        assert!(text.ends_with(crate::evidence::TRUNCATION_MARKER));
+    }
+
+    #[test]
+    fn fit_extract_payload_truncates_large_blocks_to_limit() {
+        let blocks: Vec<serde_json::Value> = (1..=40)
+            .map(|i| {
+                serde_json::json!({
+                    "id": format!("b-{i}"),
+                    "kind": "paragraph",
+                    "text": "段落内容".repeat(600),
+                    "headingPath": ["很长的标题路径".repeat(20)]
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "mode": "page",
+            "title": "长文",
+            "url": "https://example.com/long",
+            "blocks": blocks,
+            "quality": 0.42,
+            "gaps": ["iframe: 1 个 iframe 内容未提取"]
+        });
+        assert!(json_byte_len(&payload) > BRIDGE_PAYLOAD_MAX);
+        let fitted = fit_extract_payload(payload, BRIDGE_PAYLOAD_MAX);
+        assert!(json_byte_len(&fitted) <= BRIDGE_PAYLOAD_MAX);
+        let gaps = fitted["gaps"].as_array().expect("gaps array");
+        assert!(gaps.iter().any(|g| g
+            .as_str()
+            .map(|s| s.starts_with("truncated"))
+            .unwrap_or(false)));
+        assert!(gaps
+            .iter()
+            .any(|g| g.as_str() == Some("iframe: 1 个 iframe 内容未提取")));
+        // 截断后仍保留头部块并维持 b-<n> 形状
+        let kept = fitted["blocks"].as_array().unwrap();
+        assert!(!kept.is_empty());
+        assert_eq!(kept[0]["id"], "b-1");
+    }
+
+    #[test]
+    fn fit_extract_payload_preserves_utf8_boundaries() {
+        let payload = serde_json::json!({
+            "mode": "page",
+            "title": "边界",
+            "url": "https://example.com/utf8",
+            "blocks": [{ "id": "b-1", "kind": "paragraph", "text": "汉字".repeat(12000) }],
+            "quality": 0.5,
+            "gaps": []
+        });
+        let fitted = fit_extract_payload(payload, BRIDGE_PAYLOAD_MAX);
+        assert!(json_byte_len(&fitted) <= BRIDGE_PAYLOAD_MAX);
+        let text = fitted["blocks"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("汉字"));
+        assert!(text.ends_with(crate::evidence::TRUNCATION_MARKER));
+    }
+
+    #[test]
+    fn fit_extract_payload_adds_gap_when_missing() {
+        let payload = serde_json::json!({
+            "mode": "selection",
+            "text": "x".repeat(70000),
+            "title": "t",
+            "url": "https://example.com"
+        });
+        let fitted = fit_extract_payload(payload, BRIDGE_PAYLOAD_MAX);
+        assert!(json_byte_len(&fitted) <= BRIDGE_PAYLOAD_MAX);
+        let gaps = fitted["gaps"].as_array().expect("gaps created");
+        assert!(gaps.iter().any(|g| g
+            .as_str()
+            .map(|s| s.starts_with("truncated"))
+            .unwrap_or(false)));
     }
 }

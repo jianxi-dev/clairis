@@ -105,6 +105,7 @@ commands.allow = [
   "browser_open",
   "browser_open_external",
   "browser_find",
+  "browser_extract",
   "browser_favicon",
   "browser_navigate",
   "browser_back",
