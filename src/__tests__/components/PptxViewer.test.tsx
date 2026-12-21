@@ -346,16 +346,36 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
   });
 
   it("演示按钮进入全屏覆盖层，方向键翻页，Esc 退出", async () => {
-    invokeMock.mockResolvedValue([MEDIA_SLIDE, MEDIA_SLIDE]);
+    const secondSlide = {
+      ...MEDIA_SLIDE,
+      shapes: [
+        ...(MEDIA_SLIDE.shapes ?? []),
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 500000,
+          paragraphs: [{ runs: [{ text: "第二页正文", size: 14 }] }],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([MEDIA_SLIDE, secondSlide]);
     const { getByTestId } = render(<PptxViewer filePath="/tmp/real.pptx" />);
     await waitFor(() => expect(getByTestId("pptx-present")).toBeTruthy());
     getByTestId("pptx-present").click();
     await waitFor(() => expect(getByTestId("pptx-presentation")).toBeTruthy());
-    expect(getByTestId("pptx-present-index").textContent).toBe("1 / 2");
+    expect(document.querySelector(".pptx-presentation-controls")).toBeNull();
+    expect(
+      document.querySelector(".pptx-presentation-canvas")?.textContent,
+    ).toContain("标题前缀");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
     await waitFor(() =>
-      expect(getByTestId("pptx-present-index").textContent).toBe("2 / 2"),
+      expect(
+        document.querySelector(".pptx-presentation-canvas")?.textContent,
+      ).toContain("第二页正文"),
     );
+    expect(document.querySelector(".pptx-presentation-controls")).toBeNull();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await waitFor(() =>
       expect(

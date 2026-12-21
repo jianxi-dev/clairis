@@ -1037,42 +1037,6 @@ function PresentationOverlay({
           )}
         </div>
       </div>
-      <div
-        className="pptx-presentation-controls"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          className="pptx-presentation-button"
-          data-testid="pptx-present-prev"
-          disabled={safeIndex <= 0}
-          aria-label="上一页"
-          onClick={() => onIndexChange(Math.max(0, safeIndex - 1))}
-        >
-          ‹
-        </button>
-        <span data-testid="pptx-present-index">
-          {safeIndex + 1} / {total}
-        </span>
-        <button
-          type="button"
-          className="pptx-presentation-button"
-          data-testid="pptx-present-next"
-          disabled={safeIndex >= total - 1}
-          aria-label="下一页"
-          onClick={() => onIndexChange(Math.min(total - 1, safeIndex + 1))}
-        >
-          ›
-        </button>
-        <button
-          type="button"
-          className="pptx-presentation-button pptx-presentation-exit"
-          data-testid="pptx-present-exit"
-          onClick={onClose}
-        >
-          退出演示（Esc）
-        </button>
-      </div>
     </div>,
     document.body,
   );
