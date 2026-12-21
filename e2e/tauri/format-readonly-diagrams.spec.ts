@@ -535,3 +535,136 @@ test("excalidraw 无诊断页：占位卡与徽标零残留", async ({ page }) =
   await expect(page.getByTestId("excalidraw-diagnostics")).toHaveCount(0);
   await page.screenshot({ path: ".artifacts/2990/empty-clean.png" });
 });
+
+// 5.1 全链汇验（#2991 / A-8.1）：EXCALIDRAW「打开 → 渲染 → 损坏 → 不可保存」
+// 四态 + 缩放往返无残留 + 渲染期非 localhost 请求数 = 0。
+test.describe("5.1 汇验：EXCALIDRAW 四态全链", () => {
+  const EXCAL_51_SCENE = `
+    window.__biaoyue_excalidraw_scene__ = {
+      elements: [
+        { id: "rot", kind: "rectangle", x: 100, y: 100, width: 120, height: 60,
+          angle: 25, strokeColor: "#1e1e1e", backgroundColor: "#a5d8ff",
+          text: null, fontSize: null, points: [] },
+        { id: "dash", kind: "arrow", x: 100, y: 220, width: 200, height: 0,
+          angle: 0, strokeColor: "#1971c2", backgroundColor: "transparent",
+          text: null, fontSize: null, strokeStyle: "dashed",
+          arrowheadStart: "arrow", arrowheadEnd: "dot",
+          points: [[0, 0], [200, 0]] },
+        { id: "img", kind: "image", x: 100, y: 300, width: 80, height: 50,
+          angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent",
+          text: null, fontSize: null, imageId: "f1", points: [] },
+        { id: "hach", kind: "rectangle", x: 100, y: 400, width: 160, height: 80,
+          angle: 0, strokeColor: "#1e1e1e", backgroundColor: "#a5d8ff",
+          text: null, fontSize: null, points: [] },
+        { id: "gone", kind: "rectangle", x: 400, y: 400, width: 50, height: 50,
+          angle: 0, strokeColor: "#1e1e1e", backgroundColor: "#eee",
+          text: null, fontSize: null, points: [], isDeleted: true }
+      ],
+      files: [
+        { id: "f1", mimeType: "image/png", dataURL: "data:image/png;base64,AAAA" }
+      ],
+      diagnostics: [
+        { kind: "unsupported-fill", elementId: "hach",
+          detail: "元素 hach 的填充纹理「hachure」暂不支持，按纯色渲染" }
+      ]
+    };
+  `;
+
+  test("EXCALIDRAW 四态全链：打开 → 渲染 → 损坏 → 不可保存（#2991）", async ({
+    page,
+  }) => {
+    const external: string[] = [];
+    page.on("request", (r) => {
+      if (!r.url().startsWith("http://localhost")) external.push(r.url());
+    });
+    await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+    await page.addInitScript({ content: EXCAL_51_SCENE });
+    await page.goto(APP_URL, { waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+    await openFile(page, "/Users/test/board-51.excalidraw", "");
+    const viewer = page.getByTestId("excalidraw-viewer");
+    await expect(viewer).toHaveCount(1);
+    const svg = page.getByTestId("excalidraw-svg");
+    await expect(svg).toHaveCount(1);
+
+    // 旋转（#2989）：非零 angle 输出 rotate transform。
+    const rotated = svg.locator('[data-kind="rectangle"]').first();
+    await expect(rotated).toHaveAttribute("transform", /rotate\(25/);
+
+    // 虚线箭头（#2989）：dasharray 严格值 + 双向 marker。
+    const arrow = svg.locator("polyline[data-kind='arrow']");
+    await expect(arrow).toHaveCount(1);
+    await expect(arrow).toHaveAttribute("stroke-dasharray", "12 8");
+    const markerStart = await arrow.getAttribute("marker-start");
+    const markerEnd = await arrow.getAttribute("marker-end");
+    expect(markerStart).toMatch(/^url\(#/);
+    expect(markerEnd).toMatch(/^url\(#/);
+    expect(markerStart).not.toBe(markerEnd);
+
+    // files 图片（#2989）：image href 为内嵌 dataURL。
+    const image = svg.locator("image");
+    await expect(image).toHaveCount(1);
+    expect((await image.getAttribute("href"))?.startsWith("data:image/")).toBe(
+      true,
+    );
+
+    // isDeleted 过滤：删除标记元素不渲染（rectangle 只剩 2 个可见）。
+    await expect(svg.locator('[data-kind="rectangle"]')).toHaveCount(2);
+
+    // 支持矩阵占位卡 + 聚合徽标（#2990）：hachure 占位卡 + 计数 = 1。
+    const cards = page.getByTestId("excalidraw-placeholder-card");
+    expect(await cards.count()).toBeGreaterThanOrEqual(1);
+    await expect(cards.first()).toContainText("填充纹理 · 暂不支持");
+    await expect(page.getByTestId("excalidraw-diagnostics")).toHaveText(
+      "1 项不支持元素",
+    );
+    await page.screenshot({ path: ".artifacts/2991/excal-open-render.png" });
+
+    // 缩放往返无残留：放大两次再 reset，占位卡与徽标计数不变。
+    await page.getByTestId("viewer-zoom-in").click();
+    await page.getByTestId("viewer-zoom-in").click();
+    await page.screenshot({ path: ".artifacts/2991/excal-zoom-no-residue.png" });
+    await page.getByTestId("viewer-zoom-value").click();
+    expect(await page.getByTestId("excalidraw-placeholder-card").count()).toBe(
+      await cards.count(),
+    );
+    await expect(page.getByTestId("excalidraw-diagnostics")).toHaveText(
+      "1 项不支持元素",
+    );
+
+    // 损坏样本：可读错误态，无残留。
+    await page.evaluate(() => {
+      const w = window as unknown as Record<string, unknown>;
+      (
+        w as {
+          __biaoyue_excalidraw_fail__?: string[];
+        }
+      ).__biaoyue_excalidraw_fail__ = ["/Users/test/broken-51.excalidraw"];
+    });
+    await openFile(page, "/Users/test/broken-51.excalidraw", "");
+    await expect(viewer).toContainText("不是有效的 Excalidraw 画布");
+    await expect(page.getByTestId("excalidraw-placeholder-card")).toHaveCount(0);
+    await expect(page.getByTestId("excalidraw-diagnostics")).toHaveCount(0);
+    await page.screenshot({ path: ".artifacts/2991/excal-corrupt.png" });
+
+    // 不可保存：Cmd+S 不写盘。
+    await openFile(page, "/Users/test/board-51.excalidraw", "");
+    await expect(svg).toHaveCount(1);
+    await page.evaluate(() => {
+      const w = window as unknown as Record<string, unknown>;
+      w.__saved_files__ = {};
+      w.__save_calls__ = [];
+    });
+    await page.keyboard.press("Meta+s");
+    await page.waitForTimeout(400);
+    const saved = await page.evaluate(() => {
+      const w = window as unknown as Record<string, unknown>;
+      return (w.__save_calls__ as unknown[])?.length ?? 0;
+    });
+    expect(saved).toBe(0);
+    await page.screenshot({ path: ".artifacts/2991/excal-nosave.png" });
+
+    expect(external).toEqual([]);
+  });
+});
