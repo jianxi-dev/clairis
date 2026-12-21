@@ -410,6 +410,14 @@
   ) !important;
 }
 
+/* 标题色跟随主题（#3006）：源文档标题 run 的内联 `color: black` 会被上面的
+ * [data-docx-dark-fg] 提亮成灰，标题与正文失去层级；标题节点与其内联颜色 run
+ * 由 buildDocxOutline 打 data-docx-heading，这里强制取标题 token。 */
+.docx-body [data-docx-heading],
+.docx-body [data-docx-heading] * {
+  color: var(--viewer-ink-strong) !important;
+}
+
 .dark .docx-body [data-docx-border-top] {
   border-top-color: color-mix(
     in srgb,

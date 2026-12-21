@@ -797,6 +797,15 @@ export function buildDocxOutline(
     }
     const key = matched ? matched.blockKey : `outline-${idx}`;
     node.setAttribute("data-docx-outline-key", key);
+    // 标题色跟随主题（#3006）：源文档标题 run 常带内联 `color: black`（Word
+    // 默认写入），深色主题下会被 markDocxThemeColors 提亮成灰，与正文无层级差。
+    // 这里给标题节点与其带内联颜色的后代打标记，CSS 侧用 token 强制标题色。
+    node.setAttribute("data-docx-heading", "true");
+    for (const run of node.querySelectorAll("*")) {
+      if (run instanceof HTMLElement && run.style.color) {
+        run.setAttribute("data-docx-heading", "true");
+      }
+    }
     const number = headingNumber(node);
     entries.push({
       key,

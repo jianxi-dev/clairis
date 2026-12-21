@@ -15,7 +15,10 @@ import { expectNoModeToggleInMenu } from "../helpers/pane-mode";
  */
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+
+declare const document: Document;
 const ART = path.resolve(process.cwd(), ".artifacts/2794");
+const ART_3006 = path.resolve(process.cwd(), ".artifacts/3006");
 const STRUCTURE = JSON.parse(
   readFileSync(
     path.resolve(
@@ -27,6 +30,7 @@ const STRUCTURE = JSON.parse(
 ) as Array<{ blockKey: string }>;
 
 mkdirSync(ART, { recursive: true });
+mkdirSync(ART_3006, { recursive: true });
 
 async function boot(page: Page) {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -160,6 +164,77 @@ test("打开 → 渲染：编号字形 / 字号差异 / 合并单元格 / 页眉
   expect(anchors).toEqual(STRUCTURE.map((u) => u.blockKey));
 
   await page.screenshot({ path: `${ART}/01-docx-fidelity.png` });
+});
+
+test("深色主题下标题取 --app-text-strong，与正文色不同（#3006）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDocx(page, "/Users/test/sample-fidelity.docx");
+  await expect(page.getByTestId("docx-viewer-content")).toContainText(
+    "Sample Fidelity Document",
+  );
+
+  await page.evaluate(() => {
+    const win = window as unknown as Record<string, any>;
+    win.__biaoyue_editor_store__.getState().setConfig({ theme: "dark" });
+    document.documentElement.classList.add("dark");
+  });
+  await page.waitForTimeout(150);
+
+  const colors = await page.evaluate(() => {
+    const root = document.querySelector(
+      '[data-testid="docx-viewer-content"]',
+    ) as HTMLElement;
+    const heading = Array.from(root.querySelectorAll("p")).find((el) =>
+      (el.textContent ?? "").includes("Sample Fidelity Document"),
+    ) as HTMLElement | undefined;
+    const headingRuns = heading
+      ? Array.from(heading.querySelectorAll("[data-docx-heading]"))
+      : [];
+    const body = Array.from(root.querySelectorAll("p")).find((el) =>
+      (el.textContent ?? "").includes("Synthetic fixture"),
+    ) as HTMLElement | undefined;
+    const bodyRun = body?.querySelector("span") as HTMLElement | null;
+    return {
+      headingAttr: heading?.getAttribute("data-docx-heading") ?? null,
+      headingRunAttrs: headingRuns.map((el) =>
+        el.getAttribute("data-docx-heading"),
+      ),
+      headingColor: heading ? getComputedStyle(heading).color : null,
+      headingRunCount: headingRuns.length,
+      headingRunTagNames: headingRuns.map((el) => el.tagName),
+      headingRunInline: headingRuns.map((el) => el.getAttribute("style")),
+      bodyAttr: body?.getAttribute("data-docx-heading") ?? null,
+      bodyRunAttr: bodyRun?.getAttribute("data-docx-heading") ?? null,
+      bodyColor: body ? getComputedStyle(body).color : null,
+      bodyRunColor: bodyRun ? getComputedStyle(bodyRun).color : null,
+      strongToken: (() => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--app-text-strong)";
+        document.documentElement.append(probe);
+        const resolved = getComputedStyle(probe).color;
+        probe.remove();
+        return resolved || null;
+      })(),
+    };
+  });
+  expect(colors.headingAttr).toBe("true");
+  expect(colors.headingRunCount).toBe(1);
+  expect(colors.headingRunTagNames).toEqual(["SPAN"]);
+  expect(colors.headingRunAttrs).toEqual(["true"]);
+  expect(colors.bodyAttr).toBeNull();
+  expect(colors.bodyRunAttr).toBeNull();
+  expect(colors.headingColor).toBe(colors.strongToken);
+  // 标题 run 带内联 color: black（#3006 根因），修复前被 markDocxThemeColors
+  // 提亮成灰；修复后由 [data-docx-heading] 规则强制回标题 token。
+  expect(colors.headingRunInline[0]).toContain("color: rgb(0, 0, 0)");
+  expect(colors.bodyColor).not.toBe(colors.headingColor);
+  expect(colors.bodyRunColor).not.toBe(colors.headingColor);
+
+  await page.screenshot({
+    path: `${ART_3006}/state-heading-color.png`,
+  });
 });
 
 test("本地嵌入图渲染成功（naturalWidth > 0，data: URL）", async ({ page }) => {
