@@ -1,8 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isTauriEnv } from "../../utils/tauri";
+import { fetchAssetBytes, isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
-import { base64ToBytes } from "../../lib/export/base64";
 import {
   buildDocxOutline,
   renderDocxToContainer,
@@ -15,7 +14,7 @@ import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
  * docx 只读查看（format-fidelity-a 票 2.3 / #2794）。
  *
  * 视觉层用 `docx-preview` 在独立容器渲染（L2 版面忠实）：
- * - 字节：`read_file_base64` → base64 → Uint8Array；
+ * - 字节：asset URL + `fetch` → `ArrayBuffer` → `Uint8Array`；
  * - 结构锚点：`read_docx_structure_document` → `DocxStructureUnit[]`，
  *   渲染后按 `<article>` 直子顺序对位打 `data-biaoyue-anchor`（A-3.1）；
  * - 安全：渲染选项禁 altChunk / 远程字体，图片走 base64 data URL；渲染后
@@ -171,9 +170,14 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     }
 
     void (async () => {
-      const info = await invoke<{ size: number }>("get_file_info", {
-        path: filePath,
-      });
+      let info: { size: number };
+      try {
+        info = await invoke<{ size: number }>("get_file_info", {
+          path: filePath,
+        });
+      } catch (e: unknown) {
+        throw new Error(`无法读取文件：${errorMessage(e)}`);
+      }
       if (cancelled) return;
       if (info.size > DOCX_PREVIEW_MAX_BYTES) {
         const mb = (info.size / (1024 * 1024)).toFixed(1);
@@ -182,8 +186,8 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
         );
         return;
       }
-      const [base64, structure] = await Promise.all([
-        invoke<string>("read_file_base64", { path: filePath }),
+      const [bytes, structure] = await Promise.all([
+        fetchAssetBytes(filePath),
         invoke<DocxStructureUnit[]>("read_docx_structure_document", {
           path: filePath,
         }),
@@ -191,7 +195,6 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
       if (cancelled) return;
       const nextUnits = structure ?? [];
       unitsRef.current = nextUnits;
-      const bytes = base64ToBytes(base64);
       cacheDocx(filePath, { bytes, units: nextUnits });
       pendingBytes.current = bytes;
       setRenderTick((t) => t + 1);

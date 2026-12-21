@@ -11,6 +11,10 @@ window.__TAURI_INTERNALS__ = {
     if (override && Object.prototype.hasOwnProperty.call(override, path)) {
       return override[path];
     }
+    // 需要 Playwright route 拦截 fetch 的用例（#3039）：显式指向本地 http 代理前缀。
+    if (typeof window.__biaoyue_asset_proxy__ === "string") {
+      return window.__biaoyue_asset_proxy__ + "/" + encodeURIComponent(path);
+    }
     return "asset://localhost/" + encodeURIComponent(path);
   },
   // 事件桥（#1474 第 7 项）：listen 依赖 transformCallback 注册回调 id；
@@ -3882,3 +3886,53 @@ function mockInvoke(cmd, args) {
   console.warn("[TauriMock] unknown command:", cmd);
   return null;
 }
+
+// #3039：浏览器无法直连 asset://，这里为 docx/pdf 的 asset URL fetch 提供夹具字节；
+// 显式设置 __biaoyue_asset_proxy__ 时走 http 代理，交给 Playwright route 返回。
+(function () {
+  var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+  window.__biaoyue_fetch_asset_urls__ = [];
+  function decodeBase64(b64) {
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function ok(bytes) {
+    return new Response(bytes, {
+      status: 200,
+      headers: { "content-type": "application/octet-stream" },
+    });
+  }
+  function assetResponse(path) {
+    var fetchFail = window.__biaoyue_asset_fetch_fail__;
+    if (Array.isArray(fetchFail) && fetchFail.indexOf(path) >= 0) {
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    }
+    if (/\.pdf$/i.test(path)) {
+      return Promise.resolve(
+        mockInvoke("read_file_base64", { path: path }),
+      ).then(function (b64) {
+        return ok(decodeBase64(b64));
+      });
+    }
+    if (/\.docx$/i.test(path)) {
+      return Promise.resolve(ok(decodeBase64(window.FIDELITY_DOCX_BASE64)));
+    }
+    return Promise.resolve(new Response("not found", { status: 404 }));
+  }
+  window.fetch = function (input, init) {
+    var url =
+      typeof input === "string"
+        ? input
+        : input && input.url
+          ? input.url
+          : String(input);
+    if (url.indexOf("asset://localhost/") === 0) {
+      window.__biaoyue_fetch_asset_urls__.push(url);
+      var path = decodeURIComponent(url.slice("asset://localhost/".length));
+      return assetResponse(path);
+    }
+    return nativeFetch(input, init);
+  };
+})();

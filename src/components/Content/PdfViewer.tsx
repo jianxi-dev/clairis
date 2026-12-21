@@ -329,7 +329,7 @@ export default function PdfViewer({ filePath }: PdfViewerProps) {
         if (result.ok) {
           const { bytes } = result;
           // 安全提取：bytes 可能是共享底层 ArrayBuffer 的视图，
-          // 用 slice 截取自身区间，避免越界引用（atob 产物必为普通 ArrayBuffer）
+          // 用 slice 截取自身区间，避免越界引用。
           const buffer = bytes.buffer.slice(
             bytes.byteOffset,
             bytes.byteOffset + bytes.byteLength,

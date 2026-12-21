@@ -81,7 +81,10 @@ test("损坏 .docx 显示可读错误态（不崩、不显示二进制）", asyn
   await expect(cm).toBeHidden();
 });
 
-async function delayViewerReads(page: import("@playwright/test").Page, delayMs: number) {
+async function delayViewerReads(
+  page: import("@playwright/test").Page,
+  delayMs: number,
+) {
   await page.addInitScript({
     content: `
       (function () {
@@ -123,7 +126,11 @@ test("docx 加载期无整页文字占位：容器常驻，就绪后正文可见
     const w = window as unknown as Record<string, unknown>;
     (
       w as {
-        __biaoyue_openFile__?: (path: string, content: string, title: string) => void;
+        __biaoyue_openFile__?: (
+          path: string,
+          content: string,
+          title: string,
+        ) => void;
       }
     ).__biaoyue_openFile__?.("/Users/test/report.docx", "", "report.docx");
   });
@@ -142,9 +149,7 @@ test("docx 加载期无整页文字占位：容器常驻，就绪后正文可见
   ).toHaveText("Sample Fidelity Document");
 });
 
-test("docx 二次打开命中会话级缓存：不再等待读取（#2947）", async ({
-  page,
-}) => {
+test("docx 二次打开命中会话级缓存：不再等待读取（#2947）", async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await delayViewerReads(page, 1500);
   await page.goto(APP_URL, { waitUntil: "networkidle" });
@@ -157,7 +162,8 @@ test("docx 二次打开命中会话级缓存：不再等待读取（#2947）", a
   const firstCounts = await page.evaluate(
     () => (window as unknown as Record<string, unknown>).__viewerReadCounts__,
   );
-  const firstReads = firstCounts["read_file_base64"] as number;
+  expect(firstCounts["read_file_base64"] ?? 0).toBe(0);
+  const firstReads = firstCounts["read_docx_structure_document"] as number;
   expect(firstReads).toBeGreaterThanOrEqual(1);
 
   const closed = await page.evaluate(() => {
@@ -186,7 +192,8 @@ test("docx 二次打开命中会话级缓存：不再等待读取（#2947）", a
   const secondCounts = await page.evaluate(
     () => (window as unknown as Record<string, unknown>).__viewerReadCounts__,
   );
-  expect(secondCounts["read_file_base64"]).toBe(firstReads);
+  expect(secondCounts["read_file_base64"] ?? 0).toBe(0);
+  expect(secondCounts["read_docx_structure_document"]).toBe(firstReads);
   await page.screenshot({ path: ".artifacts/2947/docx-cached-reopen.png" });
 });
 

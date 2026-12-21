@@ -34,7 +34,8 @@ const fixturePath = path.join(
   repoRoot,
   "e2e/fixtures/viewers/sample-fidelity.docx",
 );
-const fixtureBase64 = fs.readFileSync(fixturePath).toString("base64");
+const fixtureBytes = new Uint8Array(fs.readFileSync(fixturePath));
+const fixtureBase64 = Buffer.from(fixtureBytes).toString("base64");
 const structure = JSON.parse(
   fs.readFileSync(
     path.join(
@@ -46,11 +47,38 @@ const structure = JSON.parse(
 ) as Array<{ blockKey: string }>;
 
 const invokeMock = vi.fn();
+const fetchMock = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) =>
     invokeMock(cmd, args),
+  convertFileSrc: (path: string) =>
+    `asset://localhost/${encodeURIComponent(path)}`,
 }));
+
+function bytesResponse(bytes: Uint8Array, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    arrayBuffer: async () =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  } as Response;
+}
+
+function mockAssetFetch() {
+  fetchMock.mockImplementation(async (input: unknown) => {
+    const url = String(input);
+    if (!url.startsWith("asset://localhost/")) {
+      throw new Error(`unexpected fetch ${url}`);
+    }
+    return bytesResponse(fixtureBytes);
+  });
+}
+
+function readBase64CallCount(): number {
+  return invokeMock.mock.calls.filter(([cmd]) => cmd === "read_file_base64")
+    .length;
+}
 
 /** 让 invoke 按命令返回：元信息走小体积（正常路径），字节走夹具，结构走夹具快照，其余拒绝。 */
 function mockDocxFixture() {
@@ -63,6 +91,7 @@ function mockDocxFixture() {
         modified: 0,
         created: null,
       });
+    // 旧传输路径留在 mock 中仅用于红色基线渲染到断言处；新实现不得触达。
     if (cmd === "read_file_base64") return Promise.resolve(fixtureBase64);
     if (cmd === "read_docx_structure_document")
       return Promise.resolve(structure);
@@ -101,6 +130,9 @@ function headingStructureUnit(
 
 beforeEach(() => {
   invokeMock.mockReset();
+  fetchMock.mockReset();
+  mockAssetFetch();
+  vi.stubGlobal("fetch", fetchMock);
   __clearDocxCacheForTests();
   __resetDocxOutlineCountersForTests();
 });
@@ -108,6 +140,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 // docx-preview 在模块层挂了延时任务（computePixelToPoint），会在测试环境
@@ -126,7 +159,7 @@ afterAll(async () => {
 });
 
 describe("DocxViewer docx-preview 只读渲染", () => {
-  it("取字节 + 结构锚点两个命令，渲染出正文与锚点", async () => {
+  it("取字节走 asset URL fetch + 结构锚点命令，不调用 read_file_base64", async () => {
     mockDocxFixture();
     const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
     await waitFor(() => {
@@ -134,9 +167,13 @@ describe("DocxViewer docx-preview 只读渲染", () => {
         structure.length,
       );
     });
-    expect(invokeMock).toHaveBeenCalledWith("read_file_base64", {
-      path: "/tmp/a.docx",
-    });
+    expect(readBase64CallCount()).toBe(0);
+    expect(fetchMock).toHaveBeenCalled();
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        String(input).startsWith("asset://localhost/"),
+      ),
+    ).toBe(true);
     expect(invokeMock).toHaveBeenCalledWith("read_docx_structure_document", {
       path: "/tmp/a.docx",
     });
@@ -277,6 +314,57 @@ describe("DocxViewer docx-preview 只读渲染", () => {
       "read_docx_structure_document",
       { path: "/tmp/big.docx" },
     );
+    expect(readBase64CallCount()).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("asset 读取失败（文件不存在/无权限）显示可读错误，不出现渲染容器", async () => {
+    mockDocxFixture();
+    fetchMock.mockResolvedValue(bytesResponse(new Uint8Array([1]), 404));
+    const { container } = render(<DocxViewer filePath="/tmp/missing.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("无法读取文件");
+    });
+    expect(container.textContent).toContain("文件不存在或无权限");
+    expect(
+      container.querySelector('[data-testid="docx-viewer-content"]'),
+    ).toBeNull();
+    expect(readBase64CallCount()).toBe(0);
+  });
+
+  it("asset fetch 网络异常显示可读错误，不触发 read_file_base64", async () => {
+    mockDocxFixture();
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    const { container } = render(
+      <DocxViewer filePath="/tmp/unreadable.docx" />,
+    );
+    await waitFor(() => {
+      expect(container.textContent).toContain("无法读取文件");
+    });
+    expect(
+      container.querySelector('[data-testid="docx-viewer-content"]'),
+    ).toBeNull();
+    expect(readBase64CallCount()).toBe(0);
+  });
+
+  it("非 Tauri 环境显示既有降级文案且不发请求", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      window,
+      "__TAURI_INTERNALS__",
+    );
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    try {
+      const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+      await waitFor(() => {
+        expect(container.textContent).toContain("无法预览：非桌面环境");
+      });
+      expect(invokeMock).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(window, "__TAURI_INTERNALS__", descriptor);
+      }
+    }
   });
 
   it("非字符串异常（Error 对象）显示其 message，而非兜底文案", async () => {

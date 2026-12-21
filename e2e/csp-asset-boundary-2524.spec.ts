@@ -44,7 +44,11 @@ test("配置守卫：CSP 非 null、script-src 无 unsafe-eval、asset scope 不
   expect(csp["frame-src"]).toContain("asset:");
   expect(csp["connect-src"]).toContain("ipc:");
   expect(csp["connect-src"]).toContain("http://ipc.localhost");
+  expect(csp["connect-src"]).toContain("asset:");
+  expect(csp["connect-src"]).toContain("http://asset.localhost");
   expect(sec.devCsp?.["connect-src"]).toContain("ws://localhost:1420");
+  expect(sec.devCsp?.["connect-src"]).toContain("asset:");
+  expect(sec.devCsp?.["connect-src"]).toContain("http://asset.localhost");
   expect(sec.dangerousDisableAssetCspModification).toBe(true);
   expect(sec.assetProtocol.enable).toBe(true);
   expect(sec.assetProtocol.scope.length).toBeGreaterThan(0);
