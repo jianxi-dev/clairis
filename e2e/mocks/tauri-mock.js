@@ -3306,6 +3306,13 @@ function mockInvoke(cmd, args) {
   // ── 数据源 source_*（data-sources-local-index 票 2.2）──
   // 内存态随调用演进，供设置页增删改查用例断言；可用 window.__biaoyue_sources__
   // 预置初始列表。错误注入：window.__biaoyue_source_error__ = { kind, message }。
+  // 调用记录（票 6.1 全链汇验）：写操作与索引命令各记一份，供跨票 e2e 断言
+  // 「命令真的被调用过」，与既有 spec 的 __biaoyue_sources__ 内存态断言互补。
+  if (cmd === "source_add" || cmd === "source_archive" || cmd === "source_remove") {
+    var srcWriteCalls = (window.__biaoyue_source_write_calls__ =
+      window.__biaoyue_source_write_calls__ || []);
+    srcWriteCalls.push({ cmd: cmd, args: cloneJson(args || {}) });
+  }
   if (cmd === "source_list" || cmd === "source_add" || cmd === "source_update" ||
       cmd === "source_archive" || cmd === "source_remove") {
     var srcState = window.__biaoyue_sources__;
@@ -3382,16 +3389,31 @@ function mockInvoke(cmd, args) {
   // （确定性计数），重新扫描保留现有失败。错误注入：window.__biaoyue_index_status__
   // 里带 errors 的项原样保留。
   if (cmd === "index_status" || cmd === "index_rebuild" || cmd === "index_rescan") {
+    if (cmd !== "index_status") {
+      var indexWriteCalls = (window.__biaoyue_index_write_calls__ =
+        window.__biaoyue_index_write_calls__ || []);
+      indexWriteCalls.push({ cmd: cmd, args: cloneJson(args || {}) });
+    }
     var wantId = (args || {}).sourceId;
     var seeded = window.__biaoyue_index_status__;
     var entries;
     if (Array.isArray(seeded)) {
+      // seeded 只是预置起点：归档态由 sources 现算（真实后端 index_status 合并
+      // 配置，归档源恒为 archived），否则设置页归档后状态行仍停在旧值。
+      var seededSrc = window.__biaoyue_sources__;
+      var archivedIds = {};
+      if (Array.isArray(seededSrc)) {
+        seededSrc.forEach(function (s) {
+          if (s && s.archivedAt) archivedIds[s.id] = true;
+        });
+      }
       entries = seeded.map(function (s) {
+        var archived = archivedIds[s.sourceId] === true;
         return Object.assign(
           {
             sourceId: s.sourceId,
             name: s.name || s.sourceId,
-            status: s.status || "unindexed",
+            status: archived ? "archived" : (s.status || "unindexed"),
             indexedCount: 0,
             failedCount: 0,
             pendingCount: 0,
@@ -3399,6 +3421,7 @@ function mockInvoke(cmd, args) {
             errors: [],
           },
           s,
+          archived ? { status: "archived" } : {},
         );
       });
     } else {

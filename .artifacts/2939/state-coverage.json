@@ -1,0 +1,75 @@
+{
+  "task": "2939-data-sources-full-chain",
+  "states": [
+    {
+      "state": "node1-add-source",
+      "screenshot": ".artifacts/2939/node1-add-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:38.386Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "node2-index-ready",
+      "screenshot": ".artifacts/2939/node2-index-ready.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:38.459Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "node3-tree",
+      "screenshot": ".artifacts/2939/node3-tree.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:39.073Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "node4-search",
+      "screenshot": ".artifacts/2939/node4-search.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:39.921Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "node5-qa",
+      "screenshot": ".artifacts/2939/node5-qa.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:40.064Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "node6-citation-locate",
+      "screenshot": ".artifacts/2939/node6-citation-locate.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:40.180Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "node6b-unknown-anchor",
+      "screenshot": ".artifacts/2939/node6b-unknown-anchor.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:40.291Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "node7-archive",
+      "screenshot": ".artifacts/2939/node7-archive.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:40.450Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "node7b-archive-fallback",
+      "screenshot": ".artifacts/2939/node7b-archive-fallback.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:41.354Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "node7c-remove",
+      "screenshot": ".artifacts/2939/node7c-remove.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T05:35:41.515Z",
+      "runner": "mason@unknown"
+    }
+  ]
+}
