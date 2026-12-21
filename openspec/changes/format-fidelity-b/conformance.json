@@ -1,0 +1,214 @@
+{
+  "change": "format-fidelity-b",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "依赖审计与夹具",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "`@excalidraw/excalidraw` 依赖审计四栏非空",
+          "kind": "exact",
+          "assert": "审计行数 ≥1，license / 版本 / sha256 / 运行时资源四栏均非空",
+          "source": "策略 §16.3;决策 D9"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "合成夹具 `sample-fidelity.pptx` 落 `e2e/fixtures/viewers/`",
+          "kind": "exact",
+          "assert": "文件存在且可被 e2e 打开（16:9 页面数 ≥1）",
+          "source": "策略 §3;决策 D8"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "真实业务 PPTX 只读抽检份数",
+          "kind": "exact",
+          "assert": "≥10（缺口记 `.artifacts/`，不入库）",
+          "source": "策略 §9-2;决策 D8"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "PPTX RenderTree 与标题占位",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "RenderTree 纯函数层存在且无 canvas 依赖",
+          "kind": "exact",
+          "assert": "`src/lib/pptxRenderTree.ts` 导出 `buildPptxRenderTree`；vitest 用例数 ≥1 且无 canvas",
+          "source": "决策 D1"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "标题取自 `<p:ph type=\"title\">` 属性而非 `p:title` 元素",
+          "kind": "exact",
+          "assert": "标题文本严格等于标题占位内容；`p:title` 元素误判数 = 0",
+          "source": "一手观察:input-package;策略 §3;决策 D2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "PPTX 支持矩阵与占位",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "`PptxSlide` 含 diagnostics 字段",
+          "kind": "exact",
+          "assert": "diagnostics 数组存在（`{kind, shapeId?, detail}`）",
+          "source": "一手观察:input-package;决策 D3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "不支持项占位卡可见且不静默丢失",
+          "kind": "exact",
+          "assert": "打开含图表 / SmartArt / OLE 样本后占位卡节点数 ≥1；静默丢弃数 = 0",
+          "source": "策略 §3;决策 D3"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "超限 / 不安全样本 fail-closed",
+          "kind": "state-machine",
+          "assert": "打开超限样本 → 整体失败 + 聚合告警 1 条；部分结果数 = 0",
+          "source": "策略 §16.1;决策 D3"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "PPTX 渐变 / 文本 / autofit",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "2 段线性渐变按两色呈现",
+          "kind": "exact",
+          "assert": "渐变填充计算样式含 2 个色标（改前首色数 = 1）",
+          "source": "一手观察:input-package;决策 D4"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "CJK 文本严格等于原文且无溢出",
+          "kind": "exact",
+          "assert": "文本 `textContent` 严格等于原文；溢出行数 = 0",
+          "source": "策略 §16.2;决策 D4"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "`normAutofit` 二分收缩确定性",
+          "kind": "exact",
+          "assert": "同输入两次调用 fontScale 差 = 0；收缩后文本不超形状边界",
+          "source": "决策 D1;决策 D4"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "EXCALIDRAW spike 与渲染",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "spike 产出采用 / 回退结论 + 42 元素对照",
+          "kind": "exact",
+          "assert": "结论落 `.artifacts/`；对照元素数 = 42",
+          "source": "策略 §9-8;决策 D5"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "`isDeleted` 元素被过滤",
+          "kind": "exact",
+          "assert": "渲染产物中 `isDeleted` 元素数 = 0",
+          "source": "一手观察:input-package;决策 D6"
+        },
+        {
+          "id": "A-5.3",
+          "claim": "`files` 图片支持或显式占位",
+          "kind": "exact",
+          "assert": "`files` 图片渲染数 ≥1 或占位卡数 ≥1",
+          "source": "策略 §3;决策 D6"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "EXCALIDRAW 支持矩阵与占位",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "未知元素占位卡 + 聚合告警",
+          "kind": "exact",
+          "assert": "未知元素占位卡数 ≥1；告警条数 ≥1；静默跳过数 = 0",
+          "source": "决策 D6"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "渲染期远程请求数",
+          "kind": "exact",
+          "assert": "0（断网打开渲染正常）",
+          "source": "策略 §3;决策 D6"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "SourceRef 锚点",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "PPTX 锚点字段",
+          "kind": "exact",
+          "assert": "`slide` 从 1 起；`shapeId` 等于 `p:cNvPr/@id`",
+          "source": "一手观察:input-package;决策 D7"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "同文档两次解析锚点稳定",
+          "kind": "state-machine",
+          "assert": "两次锚点逐字段差异数 = 0",
+          "source": "决策 D7"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "输出结构不含路径参数",
+          "kind": "exact",
+          "assert": "路径参数字段数 = 0；Agent 工具改动数 = 0",
+          "source": "策略 §5.3;决策 D7"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "e2e / 真机",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "两格式 e2e 四态覆盖",
+          "kind": "exact",
+          "assert": "「打开 → 渲染 → 损坏 → 不可保存」四态缺失数 = 0",
+          "source": "决策 D12"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "每个 ui 票状态覆盖态数",
+          "kind": "exact",
+          "assert": "≥4（打开 / 切换 / 损坏 / 空态或关闭无残留）",
+          "source": "决策 D12"
+        },
+        {
+          "id": "A-8.3",
+          "claim": "QG-6 集成 checkpoint 次数",
+          "kind": "exact",
+          "assert": "2（≤4 票合并后 1 次 + 5.1 完成时 1 次）",
+          "source": "QG-6;决策 D12"
+        },
+        {
+          "id": "A-8.4",
+          "claim": "真机确认清单落档",
+          "kind": "exact",
+          "assert": "`.artifacts/format-fidelity-b/` 下清单文件存在且非空",
+          "source": "策略 §8.3;决策 D12"
+        }
+      ]
+    }
+  ]
+}
