@@ -1075,7 +1075,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
               background: "var(--app-surface)",
               color: "var(--app-text)",
               fontSize: "var(--fs-12)",
-              boxShadow: "0 2px 8px rgba(0, 0, 0, 0.18)",
+              boxShadow: "var(--shadow-panel)",
               cursor: "pointer",
             }}
           >
