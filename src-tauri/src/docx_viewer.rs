@@ -18,6 +18,8 @@ use crate::errors::AppError;
 
 /// docx 主文档条目名（OOXML 固定路径）。
 const DOCUMENT_ENTRY: &str = "word/document.xml";
+/// docx 样式表条目名：数字 `pStyle` 经此解析为样式名（OOXML 固定路径）。
+const STYLES_ENTRY: &str = "word/styles.xml";
 /// 宏工程条目：出现即视为含宏文档，拒绝（零执行铁律）。
 const VBA_PROJECT_ENTRY: &str = "word/vbaProject.bin";
 
@@ -271,17 +273,120 @@ impl ParseState {
     }
 }
 
-/// `w:pStyle` 值 → 标题级别：`Heading1..6` / `Title` 映射到 1..6。
+/// 样式名 → 标题级别：`Heading1..6` / `heading 1` / `标题1` / `标题 1` / `Title` → 1..6。
 fn heading_level(style: &str) -> Option<u8> {
     let s = style.trim();
     if s.eq_ignore_ascii_case("Title") {
         return Some(1);
     }
-    let rest = s
-        .strip_prefix("Heading")
-        .or_else(|| s.strip_prefix("heading"))?;
+    let lower = s.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("heading")
+        .or_else(|| s.strip_prefix("标题"))?;
     let level: u8 = rest.trim().parse().ok()?;
     (1..=6).contains(&level).then_some(level)
+}
+
+/// 解析 `word/styles.xml`：`w:styleId` → `w:name@w:val`（trim + 小写 + unescape）。
+///
+/// 数字 `pStyle`（如 `2`）只是样式 id，真实语义在样式名（`heading 1`）里；缺此
+/// 映射时结构层无法把这类段落判为标题。畸形条目跳过，返回已解析部分。
+fn parse_style_names(styles_xml: &str) -> std::collections::HashMap<String, String> {
+    use quick_xml::events::Event;
+
+    let mut map = std::collections::HashMap::new();
+    let mut reader = quick_xml::Reader::from_str(styles_xml);
+    reader.config_mut().trim_text(false);
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) if e.local_name().as_ref() == b"style" => {
+                let Some(key) = style_id_key(&e) else {
+                    continue;
+                };
+                if let Some(name) = find_style_name(&mut reader) {
+                    let value = name.trim().to_ascii_lowercase();
+                    if !value.is_empty() {
+                        map.insert(key, value);
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    map
+}
+
+/// 取 `w:style` 元素的 `w:styleId`（trim + 小写 + unescape）。
+fn style_id_key(e: &quick_xml::events::BytesStart<'_>) -> Option<String> {
+    for attr in e.attributes().filter_map(|a| a.ok()) {
+        if attr
+            .key
+            .local_name()
+            .as_ref()
+            .eq_ignore_ascii_case(b"styleId")
+        {
+            let raw = String::from_utf8_lossy(&attr.value);
+            let key = quick_xml::escape::unescape(&raw)
+                .map(|c| c.into_owned())
+                .ok()?
+                .trim()
+                .to_ascii_lowercase();
+            if !key.is_empty() {
+                return Some(key);
+            }
+        }
+    }
+    None
+}
+
+/// 从已读到 `w:style` Start 的位置向下找 `w:name@w:val`，停在 `w:style` 结束。
+fn find_style_name(reader: &mut quick_xml::Reader<&[u8]>) -> Option<String> {
+    use quick_xml::events::Event;
+
+    let mut depth = 1usize;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                depth += 1;
+                if e.local_name().as_ref() == b"name" {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        return Some(v);
+                    }
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                if e.local_name().as_ref() == b"name" {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        return Some(v);
+                    }
+                }
+            }
+            Ok(Event::End(_)) => {
+                depth -= 1;
+                if depth == 0 {
+                    return None;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+}
+
+/// `pStyle` 值 → 标题级别：先按字面量解析，失败则查样式名表再解析。
+fn resolve_heading_level(
+    style: &str,
+    styles: &std::collections::HashMap<String, String>,
+) -> Option<u8> {
+    if let Some(level) = heading_level(style) {
+        return Some(level);
+    }
+    let key = style.trim().to_ascii_lowercase();
+    let name = styles.get(&key)?;
+    heading_level(name)
 }
 
 /// 从属性迭代器中按本地名（忽略命名空间前缀）取值并 unescape。
@@ -469,8 +574,16 @@ fn compose_block_key(
 /// 每个顶层块切出原始 XML 字节算 sha256 短哈希，合成稳定 `blockKey`。
 /// 空文档返回空 vec；畸形 / 未知节点跳过并聚合告警，不 panic。
 pub fn parse_document_structure(xml: &str) -> Result<Vec<DocxStructureUnit>, AppError> {
+    parse_document_structure_with_styles(xml, &std::collections::HashMap::new())
+}
+
+/// 结构解析（带样式名表）：数字 `pStyle` 经 `styles` 解析为样式名后再判标题。
+fn parse_document_structure_with_styles(
+    xml: &str,
+    styles: &std::collections::HashMap<String, String>,
+) -> Result<Vec<DocxStructureUnit>, AppError> {
     let mut state = ParseState::default();
-    let units = scan_body_structure(xml, &mut state)?;
+    let units = scan_body_structure(xml, styles, &mut state)?;
     if !state.warnings.is_empty() {
         tracing::warn!(
             count = state.warnings.len(),
@@ -484,7 +597,34 @@ pub fn parse_document_structure(xml: &str) -> Result<Vec<DocxStructureUnit>, App
 /// 组合：从 docx 路径受限解包 `word/document.xml` 并解析为结构单元。
 pub fn read_docx_structure(path: &Path) -> Result<Vec<DocxStructureUnit>, AppError> {
     let xml = extract_docx_document_xml(path)?;
-    parse_document_structure(&xml)
+    let styles = extract_docx_styles(path).unwrap_or_default();
+    parse_document_structure_with_styles(&xml, &styles)
+}
+
+/// 受限读取 `word/styles.xml` 并解析为样式名表；缺失 / 超限 / 损坏一律返回空表
+/// （不失败：样式只是增强信息，字面量 `Heading1` 仍可识别）。
+fn extract_docx_styles(path: &Path) -> Option<std::collections::HashMap<String, String>> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return None;
+    }
+    let mut entry = archive.by_name(STYLES_ENTRY).ok()?;
+    let declared = entry.size();
+    if declared > MAX_ZIP_FILE_BYTES || declared > MAX_ZIP_TOTAL_BYTES {
+        return None;
+    }
+    let room = MAX_ZIP_FILE_BYTES.min(MAX_ZIP_TOTAL_BYTES);
+    let mut buf = String::new();
+    entry
+        .by_ref()
+        .take(room + 1)
+        .read_to_string(&mut buf)
+        .ok()?;
+    if buf.len() as u64 > room {
+        return None;
+    }
+    Some(parse_style_names(&buf))
 }
 
 /// 只读查看入口（format-fidelity-a 票 2.1）：从 docx 路径受限解包并解析为结构单元，
@@ -513,6 +653,7 @@ pub async fn read_docx_structure_document(
 /// `<w:tbl>...</w:tbl>`），保证 `contentHash` 对未归一化字节稳定。
 fn scan_body_structure(
     xml: &str,
+    styles: &std::collections::HashMap<String, String>,
     state: &mut ParseState,
 ) -> Result<Vec<DocxStructureUnit>, AppError> {
     use quick_xml::events::Event;
@@ -541,7 +682,7 @@ fn scan_body_structure(
                     b"p" => {
                         let start = reader.buffer_position() as usize - e.len();
                         if let Some((block, kind, level)) =
-                            parse_structure_paragraph(&mut reader, state)?
+                            parse_structure_paragraph(&mut reader, styles, state)?
                         {
                             let end = reader.buffer_position() as usize;
                             let raw = &xml.as_bytes()[start..end];
@@ -693,6 +834,7 @@ fn block_runs_text(block: &DocBlock) -> String {
 /// 保证 blockKey 元数据不缺失），按 `pStyle` / `numPr` 判定 heading / list / paragraph。
 fn parse_structure_paragraph(
     reader: &mut quick_xml::Reader<&[u8]>,
+    styles: &std::collections::HashMap<String, String>,
     state: &mut ParseState,
 ) -> Result<Option<(DocBlock, DocxStructureKind, Option<u8>)>, AppError> {
     use quick_xml::events::Event;
@@ -821,7 +963,11 @@ fn parse_structure_paragraph(
         .filter(|r| !r.text.is_empty())
         .collect::<Vec<_>>();
 
-    if let Some(level) = style.as_deref().and_then(heading_level).or(outline_level) {
+    if let Some(level) = style
+        .as_deref()
+        .and_then(|s| resolve_heading_level(s, styles))
+        .or(outline_level)
+    {
         return Ok(Some((
             DocBlock::Heading {
                 level,
@@ -2059,6 +2205,135 @@ mod tests {
             units.len(),
             out_path.display()
         );
+    }
+
+    // ── #2999：数字 pStyle 经 styles.xml 名称解析为标题 ─────────────
+
+    /// 构造含 `word/document.xml` + `word/styles.xml` 的最小 docx。
+    fn build_docx_with_styles(path: &Path, document: &str, styles: Option<&str>) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file(DOCUMENT_ENTRY, options).unwrap();
+        zip.write_all(document.as_bytes()).unwrap();
+        if let Some(styles) = styles {
+            zip.start_file(STYLES_ENTRY, options).unwrap();
+            zip.write_all(styles.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn count_headings(units: &[DocxStructureUnit]) -> usize {
+        units
+            .iter()
+            .filter(|u| u.kind == DocxStructureKind::Heading)
+            .count()
+    }
+
+    #[test]
+    fn structure_resolves_numeric_pstyle_via_styles_xml() {
+        // 数字 pStyle（`2`/`3`/`4`/`5`）在 styles.xml 里名为 `heading 1..4`，
+        // 修复前 heading_level("2") 返回 None → 大纲为空。
+        let dir = temp_dir("2999-numeric");
+        let path = dir.path().join("numeric.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:pPr><w:pStyle w:val="2"/></w:pPr><w:r><w:t>一级</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="3"/></w:pPr><w:r><w:t>二级</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="4"/></w:pPr><w:r><w:t>三级</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="5"/></w:pPr><w:r><w:t>四级</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:style w:type="paragraph" w:styleId="2"><w:name w:val="heading 1"/></w:style>
+            <w:style w:type="paragraph" w:styleId="3"><w:name w:val="heading 2"/></w:style>
+            <w:style w:type="paragraph" w:styleId="4"><w:name w:val="heading 3"/></w:style>
+            <w:style w:type="paragraph" w:styleId="5"><w:name w:val="heading 4"/></w:style>
+        </w:styles>"#;
+        build_docx_with_styles(&path, document, Some(styles));
+
+        let units = read_docx_structure(&path).expect("结构解析");
+        assert_eq!(
+            count_headings(&units),
+            4,
+            "数字 pStyle 应经 styles.xml 解析为标题"
+        );
+        let levels: Vec<u8> = units
+            .iter()
+            .filter_map(|u| match &u.body {
+                DocxStructureBody::Heading { level, .. } => Some(*level),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(levels, vec![1, 2, 3, 4]);
+        assert_eq!(units[1].heading_path, vec!["一级", "二级"]);
+    }
+
+    #[test]
+    fn structure_does_not_treat_toc_styles_as_headings() {
+        // `toc 1..9` 是目录样式，不得因「数字 + 名称」误判为标题。
+        let dir = temp_dir("2999-toc");
+        let path = dir.path().join("toc.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:pPr><w:pStyle w:val="16"/></w:pPr><w:r><w:t>目录项一</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="11"/></w:pPr><w:r><w:t>目录项二</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="21"/></w:pPr><w:r><w:t>目录项三</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:style w:type="paragraph" w:styleId="16"><w:name w:val="toc 1"/></w:style>
+            <w:style w:type="paragraph" w:styleId="11"><w:name w:val="toc 3"/></w:style>
+            <w:style w:type="paragraph" w:styleId="21"><w:name w:val="toc 9"/></w:style>
+        </w:styles>"#;
+        build_docx_with_styles(&path, document, Some(styles));
+
+        let units = read_docx_structure(&path).expect("结构解析");
+        assert_eq!(count_headings(&units), 0, "toc 样式不得判为标题");
+    }
+
+    #[test]
+    fn structure_falls_back_to_literal_heading_without_styles_xml() {
+        // 无 styles.xml：字面量 `Heading1` 仍须识别（不回归）。
+        let dir = temp_dir("2999-nostyles");
+        let path = dir.path().join("nostyles.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        build_docx_with_styles(&path, document, None);
+
+        let units = read_docx_structure(&path).expect("结构解析");
+        assert_eq!(
+            count_headings(&units),
+            1,
+            "无 styles.xml 时字面量 Heading1 仍应识别"
+        );
+    }
+
+    #[test]
+    fn structure_resolves_chinese_heading_names() {
+        // `标题 1` / `标题1` 前缀与 `Title` 亦应识别。
+        let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:style w:type="paragraph" w:styleId="a"><w:name w:val="标题 1"/></w:style>
+            <w:style w:type="paragraph" w:styleId="b"><w:name w:val="标题2"/></w:style>
+            <w:style w:type="paragraph" w:styleId="c"><w:name w:val="Title"/></w:style>
+        </w:styles>"#;
+        let map = parse_style_names(styles);
+        assert_eq!(resolve_heading_level("a", &map), Some(1));
+        assert_eq!(resolve_heading_level("b", &map), Some(2));
+        assert_eq!(resolve_heading_level("c", &map), Some(1));
+        assert_eq!(resolve_heading_level("missing", &map), None);
+    }
+
+    #[test]
+    fn structure_real_docx_outline_nonempty() {
+        // 真实文档（仓库外绝对路径，缺失则跳过）：修复前 0 标题，修复后应 >100。
+        let path = PathBuf::from("/Users/mason/Documents/TJProject/HSYH/项目文档/衡芯工程_OA系统上线申请相关文档20260909/衡芯工程_OA系统_概要设计说明书_V1.1.docx");
+        if !path.exists() {
+            eprintln!("[skip] 真实文档不存在：{}", path.display());
+            return;
+        }
+        let units = read_docx_structure(&path).expect("真实文档结构解析");
+        let headings = count_headings(&units);
+        eprintln!("[2999] 真实文档标题数 = {headings}");
+        assert!(headings > 100, "真实文档大纲应非空，got {headings}");
     }
 
     #[test]
