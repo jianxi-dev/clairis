@@ -1,5 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useMemo, useState, useEffect, useRef } from "react";
+import {
+  useMemo,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useLayoutEffect,
+} from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
@@ -324,6 +331,7 @@ export default function ExcalidrawViewer({
   const [loading, setLoading] = useState(false);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
+  const [baseSize, setBaseSize] = useState({ width: 0, height: 0 });
   const dragRef = useRef<{
     id: number;
     startX: number;
@@ -371,7 +379,7 @@ export default function ExcalidrawViewer({
     };
   }, [filePath]);
 
-  const elements = scene?.elements ?? [];
+  const elements = useMemo(() => scene?.elements ?? [], [scene]);
   const containerById = useMemo(() => {
     const map = new Map<string, ExcalidrawElement>();
     elements.forEach((el) => {
@@ -380,6 +388,46 @@ export default function ExcalidrawViewer({
     return map;
   }, [elements]);
   const bounds = useMemo(() => sceneBounds(elements), [elements]);
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const bindViewport = useCallback(
+    (node: HTMLDivElement | null) => {
+      viewportRef.current = node;
+      attachContainer(node);
+    },
+    [attachContainer],
+  );
+
+  // 基准尺寸 = 100% 布局下 svg 撑开的宽高（宽随容器，高按 viewBox 比例并受
+  // 70vh 上限约束）；缩放时按 base×zoom 显式撑开 sizer 的布局尺寸。
+  useLayoutEffect(() => {
+    const node = viewportRef.current;
+    if (!node) return;
+    const measure = () => {
+      const width = node.clientWidth;
+      if (width <= 0) return;
+      const height = Math.min(
+        (width * bounds.height) / bounds.width,
+        window.innerHeight * 0.7,
+      );
+      setBaseSize((prev) =>
+        Math.abs(prev.width - width) > 0.5 ||
+        Math.abs(prev.height - height) > 0.5
+          ? { width, height }
+          : prev,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [bounds]);
+
+  const zoomed = zoom !== 1 && baseSize.width > 0 && baseSize.height > 0;
 
   if (!filePath) {
     return (
@@ -452,9 +500,10 @@ export default function ExcalidrawViewer({
         ) : (
           <div
             className="excalidraw-viewport"
-            ref={attachContainer}
+            ref={bindViewport}
             data-testid="excalidraw-viewport"
             data-dragging={dragging ? "true" : "false"}
+            data-zoomed={zoomed ? "true" : "false"}
             onPointerDown={(event) => {
               if (dragRef.current) return;
               if (event.pointerType === "mouse" && event.button !== 0) return;
@@ -501,34 +550,49 @@ export default function ExcalidrawViewer({
             }}
           >
             <div
-              className="excalidraw-canvas"
-              style={{
-                transform:
-                  zoom !== 1 || pan.x !== 0 || pan.y !== 0
-                    ? `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
-                    : undefined,
-              }}
-            >
-              <svg
-                className="excalidraw-svg"
-                data-testid="excalidraw-svg"
-                viewBox={`${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`}
-                preserveAspectRatio="xMidYMid meet"
-                role="img"
-                aria-label="Excalidraw 静态画布"
-              >
-                {elements.map((el, i) => (
-                  <ElementNode
-                    key={i}
-                    el={el}
-                    container={
-                      el.containerId
-                        ? containerById.get(el.containerId)
-                        : undefined
+              className="excalidraw-sizer"
+              style={
+                zoomed
+                  ? {
+                      width: baseSize.width * zoom,
+                      height: baseSize.height * zoom,
                     }
-                  />
-                ))}
-              </svg>
+                  : undefined
+              }
+            >
+              <div
+                className="excalidraw-canvas"
+                style={{
+                  ...(zoomed
+                    ? { width: baseSize.width, height: baseSize.height }
+                    : {}),
+                  transform:
+                    zoom !== 1 || pan.x !== 0 || pan.y !== 0
+                      ? `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
+                      : undefined,
+                }}
+              >
+                <svg
+                  className="excalidraw-svg"
+                  data-testid="excalidraw-svg"
+                  viewBox={`${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`}
+                  preserveAspectRatio="xMidYMid meet"
+                  role="img"
+                  aria-label="Excalidraw 静态画布"
+                >
+                  {elements.map((el, i) => (
+                    <ElementNode
+                      key={i}
+                      el={el}
+                      container={
+                        el.containerId
+                          ? containerById.get(el.containerId)
+                          : undefined
+                      }
+                    />
+                  ))}
+                </svg>
+              </div>
             </div>
           </div>
         )}

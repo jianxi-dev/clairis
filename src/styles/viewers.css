@@ -947,7 +947,7 @@
  * 让固定写死在文件里的浅色系/深色描边跟随主题可读。 */
 .excalidraw-viewport {
   width: 100%;
-  overflow: hidden;
+  overflow: visible;
   touch-action: none;
   cursor: grab;
   user-select: none;
@@ -957,15 +957,37 @@
   cursor: grabbing;
 }
 
+/* 缩放按放大尺寸撑开布局：sizer 显式给 base×zoom 的宽高（base = 未缩放时
+ * svg 的布局尺寸）；未缩放时 canvas 留在文档流里按 100% 宽度自适应（高度由
+ * svg 撑开），缩放时绝对定位于 sizer 左上角、以 base 尺寸布局并按 zoom 变换，
+ * 使溢出部分成为外层页面可滚动到的内容而不是被容器裁掉。 */
+.excalidraw-sizer {
+  position: relative;
+}
+
 .excalidraw-canvas {
+  display: block;
   width: 100%;
-  transform-origin: center center;
+  transform-origin: top left;
   transition: transform 120ms ease;
   will-change: transform;
 }
 
+.excalidraw-viewport[data-zoomed="true"] .excalidraw-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
 .excalidraw-viewport[data-dragging="true"] .excalidraw-canvas {
   transition: none;
+}
+
+.excalidraw-viewport[data-zoomed="true"] .excalidraw-svg {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
 }
 
 .excalidraw-svg {
