@@ -276,7 +276,7 @@ test("结构化 pptx：左侧缩略图 / 全屏演示 / 视频点击交给视频
   expect(scrollState.slidesOverflow).toBeGreaterThan(0);
   expect(scrollState.slidesTop).toBeGreaterThan(0);
 
-  // 演示：铺满视口覆盖层 + 键盘翻页 / Esc 退出。
+  // 演示：铺满视口覆盖层 + 无底部工具条 + 键盘/点击翻页 / Esc 退出。
   await page.getByTestId("pptx-present").click();
   const overlay = page.getByTestId("pptx-presentation");
   await expect(overlay).toBeVisible();
@@ -288,9 +288,24 @@ test("结构化 pptx：左侧缩略图 / 全屏演示 / 视频点击交给视频
       box.width >= viewport.width - 1 &&
       box.height >= viewport.height - 1,
   ).toBe(true);
-  await expect(page.getByTestId("pptx-present-index")).toHaveText("2 / 2");
+  // 底部工具条（上一页/页码/下一页/退出）不再渲染。
+  await expect(page.locator(".pptx-presentation-controls")).toHaveCount(0);
+  await expect(page.getByTestId("pptx-present-prev")).toHaveCount(0);
+  await expect(page.getByTestId("pptx-present-next")).toHaveCount(0);
+  await expect(page.getByTestId("pptx-present-index")).toHaveCount(0);
+  await expect(page.getByTestId("pptx-present-exit")).toHaveCount(0);
+  // 当前页内容可见（第 2 页）。
+  const canvas = page.locator(".pptx-presentation-canvas");
+  await expect(canvas).toContainText("第二页内容");
+  // 键盘 ← 翻回第 1 页。
   await page.keyboard.press("ArrowLeft");
-  await expect(page.getByTestId("pptx-present-index")).toHaveText("1 / 2");
+  await expect(canvas).toContainText("媒体页标题");
+  // 点击舞台翻回第 2 页。
+  await page.locator(".pptx-presentation-stage").click();
+  await expect(canvas).toContainText("第二页内容");
+  // 键盘 → 已到末页，停留第 2 页。
+  await page.keyboard.press("ArrowRight");
+  await expect(canvas).toContainText("第二页内容");
   await page.keyboard.press("Escape");
   await expect(overlay).toHaveCount(0);
 
