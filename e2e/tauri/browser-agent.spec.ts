@@ -7,6 +7,7 @@ import path from "node:path";
 const ART = path.join(process.cwd(), ".artifacts/3018");
 const ART_3019 = path.join(process.cwd(), ".artifacts/3019");
 const ART_3020 = path.join(process.cwd(), ".artifacts/3020");
+const ART_3021 = path.join(process.cwd(), ".artifacts/3021");
 
 function shot(page: Page, name: string) {
   mkdirSync(ART, { recursive: true });
@@ -21,6 +22,87 @@ function shot3019(page: Page, name: string) {
 function shot3020(page: Page, name: string) {
   mkdirSync(ART_3020, { recursive: true });
   return page.screenshot({ path: path.join(ART_3020, `${name}.png`) });
+}
+
+function shot3021(page: Page, name: string) {
+  mkdirSync(ART_3021, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3021, `${name}.png`) });
+}
+
+async function aiEvidenceCards(
+  page: Page,
+): Promise<Array<{ evidenceId: string; url: string }>> {
+  return page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_ai_store__: {
+        getState: () => {
+          evidenceCards: Array<{ evidenceId: string; url?: string }>;
+        };
+      };
+    };
+    return w.__biaoyue_ai_store__
+      .getState()
+      .evidenceCards.map((c) => ({ evidenceId: c.evidenceId, url: c.url ?? "" }));
+  });
+}
+
+async function lastAgentEvidence(
+  page: Page,
+): Promise<Array<{ evidenceId: string; sourceRef: { docKey?: string } }>> {
+  return page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_agent_calls__: Array<{
+        evidence?: Array<{ evidenceId: string; sourceRef: { docKey?: string } }>;
+      }>;
+    };
+    const calls = w.__biaoyue_agent_calls__ ?? [];
+    return calls[calls.length - 1]?.evidence ?? [];
+  });
+}
+
+async function activeTabInfo(
+  page: Page,
+): Promise<{ id: string; kind: string; url: string } | null> {
+  return page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_store__: {
+        getState: () => {
+          activeTabId: string | null;
+          tabs: Record<
+            string,
+            { id: string; fileKind: string; browserState?: { url?: string } }
+          >;
+        };
+      };
+    };
+    const s = w.__biaoyue_store__.getState();
+    const t = s.activeTabId ? s.tabs[s.activeTabId] : null;
+    return t
+      ? { id: t.id, kind: t.fileKind, url: t.browserState?.url ?? "" }
+      : null;
+  });
+}
+
+async function browserFindCalls(
+  page: Page,
+  tabId: string,
+  action: string,
+): Promise<Array<{ tabId: string; action: string; arg: string }>> {
+  return page.evaluate(
+    ([id, act]) => {
+      const w = window as unknown as {
+        __biaoyue_browser_find_calls__?: Array<{
+          tabId: string;
+          action: string;
+          arg: string;
+        }>;
+      };
+      return (w.__biaoyue_browser_find_calls__ ?? []).filter(
+        (c) => c.tabId === id && c.action === act,
+      );
+    },
+    [tabId, action],
+  );
 }
 
 async function emitSelection(
@@ -513,6 +595,143 @@ test("页面选区证据卡：入口可见 → 保存落卡（url/extraction/doc
     return w.__biaoyue_index_writes__ ?? 0;
   });
   expect(configAfter).toBe(configBefore);
+  expect(indexAfter).toBe(indexBefore);
+
+  expect(errors).toEqual([]);
+});
+
+test("已存证据卡进入证据包 + 网页引用 chip 激活/新建页签 + 无效锚点提示关闭无残留（票 2.3）", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(String(err)));
+
+  await boot(page);
+  const indexBefore = await page.evaluate(() => {
+    const w = window as unknown as { __biaoyue_index_writes__?: number };
+    return w.__biaoyue_index_writes__ ?? 0;
+  });
+
+  const [t0] = await createBrowserTabs(page, ["https://p0.example/article"]);
+  await emitSelection(page, t0, {
+    text: "页面选中的证据文本",
+    rect: { x: 10, y: 20, w: 120, h: 18 },
+    title: "p0.example",
+    url: "https://p0.example/article#frag",
+  });
+  await page.locator("[data-browser-evidence-save]").click();
+  await expect.poll(() => aiEvidenceCards(page).then((c) => c.length)).toBe(1);
+
+  // 切到新页签后再存第二张卡（URL 未打开，用于「无同 URL 页签」用例）。
+  const [t1] = await createBrowserTabs(page, ["https://p1.example/"]);
+  await emitSelection(page, t1, {
+    text: "第二篇选中文本",
+    rect: { x: 30, y: 40, w: 90, h: 18 },
+    title: "p9.example",
+    url: "https://p9.example/new",
+  });
+  await page.locator("[data-browser-evidence-save]").click();
+  await expect.poll(() => aiEvidenceCards(page).then((c) => c.length)).toBe(2);
+
+  const cards = await aiEvidenceCards(page);
+  const cardP0 = cards.find((c) => c.url === "https://p0.example/article#frag");
+  const cardP9 = cards.find((c) => c.url === "https://p9.example/new");
+  expect(cardP0).toBeTruthy();
+  expect(cardP9).toBeTruthy();
+  const evP0 = cardP0 as { evidenceId: string; url: string };
+  const evP9 = cardP9 as { evidenceId: string; url: string };
+
+  // 回合本身不得写配置（建签由用户动作触发，不在本断言范围）。
+  const configBefore = await page.evaluate(() =>
+    localStorage.getItem("__mock_config"),
+  );
+
+  // A-5.1：已存卡 evidenceId 进入提交证据包，回答 citations 含该 id。
+  await submitTurn(page, "引用已存证据");
+  const evidence = await lastAgentEvidence(page);
+  const evidenceIds = evidence.map((u) => u.evidenceId);
+  expect(evidenceIds).toContain(evP0.evidenceId);
+  expect(evidenceIds).toContain(evP9.evidenceId);
+  const configAfterTurn = await page.evaluate(() =>
+    localStorage.getItem("__mock_config"),
+  );
+  expect(configAfterTurn).toBe(configBefore);
+  await shot3021(page, "01-evidence-pack-submitted");
+
+  const chipP0 = page.locator(`[data-citation-chip="${evP0.evidenceId}"]`);
+  const chipP9 = page.locator(`[data-citation-chip="${evP9.evidenceId}"]`);
+  await expect(chipP0.first()).toBeVisible();
+  await expect(chipP9.first()).toBeVisible();
+  await expect(chipP0.first()).toHaveAttribute("data-citation-source-id", "web");
+  await shot3021(page, "02-citation-chip-visible");
+
+  // A-5.2：点击 p0 引用 chip → 激活既有同 URL 页签 t0 + 提取查找引述。
+  expect(await activeTabInfo(page)).toMatchObject({ id: t1 });
+  await chipP0.first().click();
+  await expect
+    .poll(() => activeTabInfo(page).then((i) => i?.id))
+    .toBe(t0);
+  await expect
+    .poll(() => browserFindCalls(page, t0, "find").then((c) => c.length))
+    .toBeGreaterThan(0);
+  const p0Find = await browserFindCalls(page, t0, "find");
+  expect(p0Find[0].arg).toContain("页面选中的证据文本");
+  // 等待 goto（locate 最后一步）完成，避免 locatingRef 互斥吞掉下一次 chip 点击。
+  await expect
+    .poll(() => browserFindCalls(page, t0, "goto").then((c) => c.length))
+    .toBeGreaterThan(0);
+  await shot3021(page, "03-web-tab-activated");
+
+  // A-5.2：无同 URL 页签 → 新建 1 个浏览器页签并加载目标地址、激活。
+  const tabsBefore = await page.evaluate(() =>
+    Object.keys(
+      (
+        window as unknown as {
+          __biaoyue_store__: {
+            getState: () => { tabs: Record<string, unknown> };
+          };
+        }
+      ).__biaoyue_store__.getState().tabs,
+    ).length,
+  );
+  await chipP9.first().click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(
+          (
+            window as unknown as {
+              __biaoyue_store__: {
+                getState: () => { tabs: Record<string, unknown> };
+              };
+            }
+          ).__biaoyue_store__.getState().tabs,
+        ).length,
+      ),
+    )
+    .toBe(tabsBefore + 1);
+  await expect.poll(() => activeTabInfo(page).then((i) => i?.url)).toBe(
+    "https://p9.example/new",
+  );
+
+  // A-5.3：无效网页锚点 → 提示 1 条，不静默；关闭后无残留。
+  await submitTurn(page, "无效引用");
+  const badChip = page.locator('[data-citation-chip="ev-bad"]');
+  await expect(badChip.first()).toBeVisible();
+  await badChip.first().click();
+  const notice = page.locator("[data-citation-notice]");
+  await expect(notice).toHaveCount(1);
+  await page.locator("[data-citation-notice-close]").click();
+  await expect(notice).toHaveCount(0);
+  await shot3021(page, "04-citation-notice-closed");
+
+  const indexAfter = await page.evaluate(() => {
+    const w = window as unknown as { __biaoyue_index_writes__?: number };
+    return w.__biaoyue_index_writes__ ?? 0;
+  });
   expect(indexAfter).toBe(indexBefore);
 
   expect(errors).toEqual([]);

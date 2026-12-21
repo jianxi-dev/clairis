@@ -388,6 +388,44 @@ export function normalizeEvidencePack(units: EvidenceUnit[]): EvidencePack {
   return build();
 }
 
+/**
+ * 已存页面证据卡并入下次提问的证据包（票 2.3 / design D5）。
+ *
+ * 规则：base 单元优先，卡片按 `evidenceId` 去重（同 id 以 base 为准）；合并后
+ * 经 `normalizeEvidencePack` 归一（40KB 预算、单单元 8KB 截断）。作用域过滤：
+ * `currentSourceId` 为空 / `"all"`（全部数据源）时纳入全部卡片；否则纳入
+ * 「网页卡（`sourceRef.kind === "web"`，页面证据卡恒属当前浏览上下文）」与
+ * 「`sourceRef.sourceId === currentSourceId` 的本源卡」。确定性、无 IO。
+ */
+export function mergeSavedEvidenceCards(
+  baseUnits: EvidenceUnit[],
+  cards: readonly EvidenceCard[],
+  currentSourceId?: string | null,
+): EvidenceUnit[] {
+  const base = Array.isArray(baseUnits) ? baseUnits : [];
+  const seen = new Set<string>(base.map((u) => u.evidenceId));
+  const scope = (currentSourceId ?? "").trim();
+  const allSources = scope === "" || scope === "all";
+  const extra: EvidenceUnit[] = [];
+  for (const card of cards ?? []) {
+    if (!card || !isValidEvidenceId(card.evidenceId)) continue;
+    if (seen.has(card.evidenceId)) continue;
+    const kind = card.sourceRef?.kind ?? "";
+    const sourceId = card.sourceRef?.sourceId ?? "";
+    if (!allSources && kind !== "web" && sourceId !== scope) continue;
+    seen.add(card.evidenceId);
+    extra.push({
+      evidenceId: card.evidenceId,
+      sourceRef: card.sourceRef,
+      unitKind: card.unitKind,
+      text: card.text,
+      score: clampScore(card.score),
+      gaps: [...(card.gaps ?? [])],
+    });
+  }
+  return normalizeEvidencePack([...base, ...extra]).units;
+}
+
 /** 把 Markdown 文本切成 heading / paragraph 单元（无选区时的兜底）。 */
 export function splitMarkdownUnits(text: string): Array<{
   unitKind: EvidenceUnitKind;

@@ -1,5 +1,6 @@
 import type { SourceRef } from "../../types";
-import { useStore } from "../../stores/index";
+import { isBrowserKind, useStore } from "../../stores/index";
+import { browserFind } from "../browserHost";
 import { openSourceDocument } from "../openSourceDocument";
 
 function nextFrame(): Promise<void> {
@@ -73,6 +74,64 @@ function findHeading(headingPath: string[]): HTMLElement | null {
   return nodes.find((el) => (el.textContent ?? "").trim().includes(want)) ?? null;
 }
 
+/** 去 URL fragment（引用匹配按去 fragment 后的地址比对）。 */
+function stripFragment(url: string): string {
+  const idx = url.indexOf("#");
+  return (idx >= 0 ? url.slice(0, idx) : url).trim();
+}
+
+function isHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url.trim());
+}
+
+/**
+ * 网页引用定位（票 2.3 / design D8）：从 `docKey`（`web:<url>`）取 URL，找
+ * 同 URL 的浏览器页签并激活（无则新建），再经提取桥按引述滚动高亮。激活成功
+ * 即返回 true；页内查找失败不影响返回值（激活是主结果，由调用方提示降级）。
+ */
+async function locateWebCitation(sourceRef: SourceRef): Promise<boolean> {
+  const docKey = sourceRef.docKey ?? "";
+  const url = stripFragment(docKey.startsWith("web:") ? docKey.slice(4) : "");
+  if (!isHttpUrl(url)) return false;
+
+  const st = useStore.getState();
+  const existing = Object.values(st.tabs).find(
+    (t) =>
+      isBrowserKind(t.fileKind) &&
+      stripFragment(t.browserState?.url ?? t.path ?? "") === url,
+  );
+  let tabId: string;
+  if (existing) {
+    if (st.activeTabId !== existing.id) {
+      st.switchTab(existing.id);
+      await nextFrame();
+      await nextFrame();
+    }
+    tabId = existing.id;
+  } else {
+    tabId = st.newBrowserTab(url);
+    for (let i = 0; i < 20; i += 1) {
+      const now = useStore.getState();
+      if (now.tabs[tabId] && now.activeTabId === tabId) break;
+      await nextFrame();
+    }
+  }
+
+  const needle =
+    (sourceRef.quote ?? "").split(/\r?\n/)[0]?.trim().slice(0, 60) ||
+    (sourceRef.title ?? "").trim();
+  if (needle) {
+    try {
+      await browserFind(tabId, "find", needle);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await browserFind(tabId, "goto", "1");
+    } catch {
+      // 页内查找失败不改变激活结果；调用方只看返回值。
+    }
+  }
+  return true;
+}
+
 /**
  * 引用 chip 定位：按 `sourceRef.locator` 定位锚点并滚动到可见；未知锚点返回
  * false（调用方负责回文档顶部 + 可见提示）。不依赖任何全局活动 EditorView。
@@ -80,6 +139,9 @@ function findHeading(headingPath: string[]): HTMLElement | null {
 export async function locateCitation(sourceRef: SourceRef): Promise<boolean> {
   const loc = sourceRef.locator ?? {};
   const docKey = sourceRef.docKey ?? "";
+  if (sourceRef.kind === "web" || docKey.startsWith("web:")) {
+    return locateWebCitation(sourceRef);
+  }
   const sourceDoc = parseSourceDocKey(docKey);
   if (sourceDoc) {
     const opened = await openSourceDocument(
