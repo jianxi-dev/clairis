@@ -1130,17 +1130,13 @@ function App() {
 
         case "toggle-reading-rail": {
           e.preventDefault();
-          store.setRailState(
-            store.railState === "collapsed" ? "pinned" : "collapsed",
-          );
+          store.toggleRailPin();
           return;
         }
 
         case "toggle-rail-pin": {
           e.preventDefault();
-          store.setRailState(
-            store.railState === "pinned" ? "collapsed" : "pinned",
-          );
+          store.toggleRailPin();
           return;
         }
 

@@ -19,6 +19,9 @@ mkdirSync(ART, { recursive: true });
 mkdirSync(ART274, { recursive: true });
 
 async function boot(page: Page): Promise<void> {
+  // 本 spec 的语义是「隐藏态起点」：窗口内宽 <960 时自动规则折叠（4.4 / #2936），
+  // 用窄视口保留隐藏前提，断言本身不变。
+  await page.setViewportSize({ width: 800, height: 800 });
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.addInitScript(() => {
     const w = window as unknown as {
