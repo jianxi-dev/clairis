@@ -101,7 +101,8 @@ export interface XlsxCellStyle {
 export interface XlsxCell {
   reference: string;
   value: string;
-  kind: XlsxCellKind;
+  /** 缺省 `text`（Rust 不下发缺省类型）；旧模型 / mock 可能带显式值。 */
+  kind?: XlsxCellKind;
   styleId?: number | null;
   style?: XlsxCellStyle | null;
   formula?: string | null;
@@ -151,6 +152,17 @@ export interface XlsxSheet {
   rowHeights?: XlsxRowLayout[];
   merges?: XlsxMerge[];
   freeze?: XlsxFreeze | null;
+}
+
+/**
+ * 样式表 + 工作表（`XlsxModel` camelCase）。
+ *
+ * 后端把重复样式去重为 `styles`，单元格只带 `styleId`；前端建
+ * `Map<styleId, style>` 查表，渲染结果与内联样式等价。
+ */
+export interface XlsxModel {
+  styles: XlsxCellStyle[];
+  sheets: XlsxSheet[];
 }
 
 // ── 契约上限与换算常数（§16.2 / design D3）─────────────────
@@ -244,8 +256,11 @@ function borderEdgeCss(
 }
 
 /** 单元格 → inline style（字体 / 填充 / 边框 / 对齐按 style 映射）。 */
-function cellInlineStyle(cell: XlsxCell): React.CSSProperties {
-  const style = cell.style;
+function cellInlineStyle(
+  cell: XlsxCell,
+  styleTable: XlsxCellStyle[],
+): React.CSSProperties {
+  const style = cell.style ?? resolveCellStyle(cell, styleTable);
   if (!style) return {};
   const css: React.CSSProperties = {};
 
@@ -302,7 +317,7 @@ function cellInlineStyle(cell: XlsxCell): React.CSSProperties {
     const h = align.horizontal?.toLowerCase();
     if (h === "left" || h === "center" || h === "right" || h === "justify") {
       css.textAlign = h;
-    } else if (cell.kind === "number") {
+    } else if (cellKind(cell) === "number") {
       css.textAlign = "right";
     }
     const v = align.vertical?.toLowerCase();
@@ -317,18 +332,37 @@ function cellInlineStyle(cell: XlsxCell): React.CSSProperties {
       css.writingMode = "vertical-rl";
       css.textOrientation = "mixed";
     }
-  } else if (cell.kind === "number") {
+  } else if (cellKind(cell) === "number") {
     css.textAlign = "right";
   }
 
   return css;
 }
 
+/**
+ * 单元格样式：优先用内联 `style`（旧模型 / mock），否则按 `styleId` 查表。
+ * 查不到返回 `null`（前端按无样式渲染，不崩溃）。
+ */
+/** 单元格类型：缺省按 text（Rust 序列化省略缺省 kind）。 */
+function cellKind(cell: XlsxCell): XlsxCellKind {
+  return cell.kind ?? "text";
+}
+
+function resolveCellStyle(
+  cell: XlsxCell,
+  styleTable: XlsxCellStyle[],
+): XlsxCellStyle | null {
+  if (cell.style) return cell.style;
+  const id = cell.styleId;
+  if (id == null || id < 0 || id >= styleTable.length) return null;
+  return styleTable[id] ?? null;
+}
+
 /** 单元格显示值（数字格式 / 日期换算）；空串按全角空格占位。 */
-function displayValue(cell: XlsxCell): string {
+function displayValue(cell: XlsxCell, styleTable: XlsxCellStyle[]): string {
   const text = formatXlsxCell({
     value: cell.value,
-    format: cell.style?.numberFormat ?? null,
+    format: resolveCellStyle(cell, styleTable)?.numberFormat ?? null,
     dateValue: cell.dateValue ?? null,
   });
   return text === "" ? EMPTY_CELL : text;
@@ -350,9 +384,11 @@ interface GridRow {
 function indexCellsByColumn(cells: XlsxCell[]): Map<number, XlsxCell> {
   const map = new Map<number, XlsxCell>();
   let fallback = 0;
-  for (const cell of cells) {
+  for (let i = 0; i < cells.length; i += 1) {
+    const cell = cells[i];
     const ref = parseCellRef(cell.reference);
-    let col = ref ? ref.col : -1;
+    // 空单元格的 reference 被裁剪（列号可由行内序号推出），故先按序号兜底。
+    let col = ref ? ref.col : i;
     if (col < 0 || map.has(col)) {
       // 引用缺失或重复（坏样本 / 越界字母引用）时按下一空闲列落位，不丢格。
       while (map.has(fallback)) fallback += 1;
@@ -456,13 +492,17 @@ function getMeasureContext(): CanvasRenderingContext2D | null {
   return measureContext ?? null;
 }
 
-function fontPxForCell(cell: XlsxCell): number {
-  const size = cell.style?.font?.size;
+function fontPxForCell(cell: XlsxCell, styleTable: XlsxCellStyle[]): number {
+  const size = resolveCellStyle(cell, styleTable)?.font?.size;
   return size != null ? size * PT_TO_PX : DEFAULT_FONT_PX;
 }
 
-function cssFontForCell(cell: XlsxCell, fontPx: number): string {
-  const font = cell.style?.font;
+function cssFontForCell(
+  cell: XlsxCell,
+  fontPx: number,
+  styleTable: XlsxCellStyle[],
+): string {
+  const font = resolveCellStyle(cell, styleTable)?.font;
   const name = font?.name?.trim();
   const family = name
     ? `"${name.replace(/"/g, "")}", -apple-system, "PingFang SC", sans-serif`
@@ -491,9 +531,10 @@ function countWrappedLines(
   text: string,
   width: number,
   cell: XlsxCell,
+  styleTable: XlsxCellStyle[],
 ): number {
-  const fontPx = fontPxForCell(cell);
-  const cssFont = cssFontForCell(cell, fontPx);
+  const fontPx = fontPxForCell(cell, styleTable);
+  const cssFont = cssFontForCell(cell, fontPx, styleTable);
   const contentWidth = Math.max(8, width - fontPx * 0.5 - 2);
   let lines = 0;
   for (const paragraph of text.split("\n")) {
@@ -523,13 +564,15 @@ function contentHeightForCell(
   width: number,
   key: string,
   nowrapKeys: Set<string>,
+  styleTable: XlsxCellStyle[],
 ): number {
   if (!cell) return 0;
-  const text = displayValue(cell);
+  const text = displayValue(cell, styleTable);
   if (!text || text === EMPTY_CELL) return 0;
-  const fontPx = fontPxForCell(cell);
-  let lines = countWrappedLines(text, width, cell);
-  const declaredWrap = cell.style?.alignment?.wrapText === true;
+  const fontPx = fontPxForCell(cell, styleTable);
+  let lines = countWrappedLines(text, width, cell, styleTable);
+  const declaredWrap =
+    resolveCellStyle(cell, styleTable)?.alignment?.wrapText === true;
   if (!declaredWrap && lines > MAX_AUTO_WRAP_LINES) {
     nowrapKeys.add(key);
     lines = 1;
@@ -546,6 +589,7 @@ function computeRowLayout(
   widths: number[],
   hiddenCols: boolean[],
   parsedMerges: ParsedMerge[],
+  styleTable: XlsxCellStyle[],
 ): RowLayout {
   const count = gridRows.length;
   if (count === 0) {
@@ -587,6 +631,7 @@ function computeRowLayout(
           spanWidth(merge.startCol, merge.endCol),
           `${row.sheetRow}:${col}`,
           nowrapKeys,
+          styleTable,
         );
         if (needed <= 0) continue;
         if (merge.startRow === merge.endRow) {
@@ -606,6 +651,7 @@ function computeRowLayout(
         widths[col],
         `${row.sheetRow}:${col}`,
         nowrapKeys,
+        styleTable,
       );
       if (needed > rowNeed[index]) rowNeed[index] = needed;
     }
@@ -631,6 +677,7 @@ const EMPTY_COL_OVERRIDES: Record<number, number> = {};
 
 export default function XlsxViewer({ filePath, sessionKey }: XlsxViewerProps) {
   const [sheets, setSheets] = useState<XlsxSheet[]>([]);
+  const [styleTable, setStyleTable] = useState<XlsxCellStyle[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [failure, setFailure] = useState<FailureState | null>(null);
   const [loading, setLoading] = useState(false);
@@ -656,6 +703,7 @@ export default function XlsxViewer({ filePath, sessionKey }: XlsxViewerProps) {
   useEffect(() => {
     if (!filePath) {
       setSheets([]);
+      setStyleTable([]);
       setActiveIndex(0);
       setFailure(null);
       return;
@@ -668,7 +716,7 @@ export default function XlsxViewer({ filePath, sessionKey }: XlsxViewerProps) {
     setLoading(true);
     setFailure(null);
     const started = Date.now();
-    invoke<XlsxSheet[]>("read_xlsx_model", { path: filePath })
+    invoke<XlsxModel | XlsxSheet[]>("read_xlsx_model", { path: filePath })
       .then((result) => {
         if (cancelled) return;
         // 区间等待上限：超时整体失败（fail-closed）。
@@ -680,7 +728,14 @@ export default function XlsxViewer({ filePath, sessionKey }: XlsxViewerProps) {
           setLoading(false);
           return;
         }
-        const list = result ?? [];
+        // 兼容旧模型（无 styles 表、单元格内联 style）与新模型（styles + styleId）。
+        const model: XlsxModel = Array.isArray(result)
+          ? { styles: [], sheets: result }
+          : {
+              styles: result.styles ?? [],
+              sheets: result.sheets ?? [],
+            };
+        const list = model.sheets;
         // 契约上限：单 sheet 单元格总数超限 → 整体失败。
         const overLimit = list.find(
           (s) =>
@@ -695,6 +750,7 @@ export default function XlsxViewer({ filePath, sessionKey }: XlsxViewerProps) {
           return;
         }
         setSheets(list);
+        setStyleTable(model.styles);
         setActiveIndex(0);
         setLoading(false);
       })
@@ -775,8 +831,9 @@ export default function XlsxViewer({ filePath, sessionKey }: XlsxViewerProps) {
   }, [widths, hiddenCols]);
 
   const rowLayout = useMemo(
-    () => computeRowLayout(gridRows, widths, hiddenCols, parsedMerges),
-    [gridRows, widths, hiddenCols, parsedMerges],
+    () =>
+      computeRowLayout(gridRows, widths, hiddenCols, parsedMerges, styleTable),
+    [gridRows, widths, hiddenCols, parsedMerges, styleTable],
   );
 
   const rowHeightBySheetRow = useMemo(() => {
@@ -1123,17 +1180,17 @@ export default function XlsxViewer({ filePath, sessionKey }: XlsxViewerProps) {
                     );
                     continue;
                   }
-                  const text = displayValue(cell);
+                  const text = displayValue(cell, styleTable);
                   const forceNowrap = rowLayout.nowrapKeys.has(key);
                   cells.push(
                     <div
                       key={key}
                       className="xlsx-cell"
-                      data-kind={cell.kind}
+                      data-kind={cellKind(cell)}
                       data-testid="xlsx-cell"
                       title={cell.reference || undefined}
                       style={{
-                        ...cellInlineStyle(cell),
+                        ...cellInlineStyle(cell, styleTable),
                         ...(forceNowrap ? { whiteSpace: "nowrap" } : null),
                         ...mergeStyle,
                         ...pos,

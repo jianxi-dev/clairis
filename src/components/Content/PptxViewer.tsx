@@ -119,7 +119,11 @@ export interface PptxGradientStop {
 
 export type PptxFill =
   | { type: "solid"; color: string }
-  | { type: "linearGradient"; stops: PptxGradientStop[]; angle?: number | null };
+  | {
+      type: "linearGradient";
+      stops: PptxGradientStop[];
+      angle?: number | null;
+    };
 
 export interface PptxShape {
   kind: string;
@@ -135,7 +139,10 @@ export interface PptxShape {
   stroke?: string | null;
   strokeWidth?: number | null;
   paragraphs?: PptxParagraph[];
+  /** 旧模型内联图片 data URL；新模型为空，改用 imageEntry 按需加载。 */
   image?: string | null;
+  /** 嵌入图片媒体条目（ppt/media/...）；前端调 resolve_pptx_image 换本地路径。 */
+  imageEntry?: string | null;
   anchor?: string | null;
   padding?: [number, number, number, number] | null;
   /** bodyPr wrap="none"：单行不换行。 */
@@ -237,7 +244,9 @@ function placeholderAnchors(slide: PptxSlide): PlaceholderAnchor[] {
     const label = diagnosticLabel(diag.kind);
     const matched =
       diag.shapeId != null
-        ? shapes.find((s) => s.shapeId != null && String(s.shapeId) === diag.shapeId)
+        ? shapes.find(
+            (s) => s.shapeId != null && String(s.shapeId) === diag.shapeId,
+          )
         : undefined;
     if (matched) {
       return {
@@ -377,7 +386,9 @@ function RenderTreeLines({
     <>
       {lines.map((line, li) => {
         const align =
-          line.align === "center" || line.align === "right" || line.align === "justify"
+          line.align === "center" ||
+          line.align === "right" ||
+          line.align === "justify"
             ? line.align
             : "left";
         const lineHeight = line.lineSpacingPt
@@ -402,7 +413,9 @@ function RenderTreeLines({
           stripLeadingTab = true;
         }
         const children: ReactNode[] = [];
-        const hasVisibleText = line.runs.some((r) => /[^\s]/.test(r.text ?? ""));
+        const hasVisibleText = line.runs.some((r) =>
+          /[^\s]/.test(r.text ?? ""),
+        );
         if (line.bullet && hasVisibleText) {
           const isWingdingsDot = line.bullet === "●";
           children.push(
@@ -881,6 +894,7 @@ function ShapeNode({
   onOpenMedia,
   anim,
   node,
+  imageSrc,
 }: {
   shape: PptxShape;
   ctx: RenderCtx;
@@ -889,13 +903,16 @@ function ShapeNode({
   onOpenMedia?: (shape: PptxShape) => void;
   anim?: PptxShapeAnim | null;
   node?: PptxRenderNode;
+  /** 按 imageEntry 解析出的本地图片路径（新模型按需加载）。 */
+  imageSrc?: string | null;
 }) {
   const pos = pctPos(shape, ctx.width, ctx.height);
   const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
   const markerId = useId().replace(/:/g, "");
   const clickable = !thumbnail && !!onOpenMedia && shapeIsClickableMedia(shape);
   const animClass = animClassOf(anim);
-  const shapeIdAttr = shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
+  const shapeIdAttr =
+    shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
   const fillCss = fillToCss(shape.fill);
   const hasFill = fillCss != null;
   const interaction = clickable
@@ -918,12 +935,14 @@ function ShapeNode({
       }
     : {};
 
-  if (shape.kind === "image" && shape.image) {
+  if (shape.kind === "image") {
+    const src = shape.image ?? imageSrc ?? null;
+    if (!src) return null;
     return (
       <img
         className={`${pctClass(thumbnail, "shape-image")}${clickable ? " pptx-shape-media" : ""}${animClass}`}
         data-testid={testid}
-        src={shape.image}
+        src={src}
         alt=""
         loading="lazy"
         decoding="async"
@@ -1084,8 +1103,7 @@ function ShapeNode({
       style={{
         ...pos,
         transform,
-        background:
-          hasClip || hasCustom ? "transparent" : fillCss,
+        background: hasClip || hasCustom ? "transparent" : fillCss,
         border:
           shape.stroke && !hasCustom
             ? `${borderWidth} solid ${shape.stroke}`
@@ -1247,16 +1265,57 @@ function enterEffectFor(raw: string, shape: PptxShape): string | undefined {
   return mapped;
 }
 
+/**
+ * 按 (filePath, imageEntry) 把嵌入图片解析为本地缓存路径。
+ * 同一 entry 只解析一次；解析失败的条目记为 null（前端按无图渲染，不崩溃）。
+ */
+function usePptxImageMap(
+  filePath: string | null,
+  slides: PptxSlide[],
+): Map<string, string | null> {
+  const [map, setMap] = useState<Map<string, string | null>>(new Map());
+  useEffect(() => {
+    if (!filePath) return;
+    const entries = new Set<string>();
+    for (const slide of slides) {
+      for (const shape of slide.shapes ?? []) {
+        if (shape.imageEntry) entries.add(shape.imageEntry);
+      }
+    }
+    let cancelled = false;
+    entries.forEach((entry) => {
+      invoke<string>("resolve_pptx_image", {
+        path: filePath,
+        imageEntry: entry,
+      })
+        .then((resolved) => {
+          if (cancelled) return;
+          setMap((prev) => new Map(prev).set(entry, resolved));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setMap((prev) => new Map(prev).set(entry, null));
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, slides]);
+  return map;
+}
+
 function SlideCanvas({
   slide,
   thumbnail,
   onOpenMedia,
   animFor,
+  imageSrcMap,
 }: {
   slide: PptxSlide;
   thumbnail?: boolean;
   onOpenMedia?: (shape: PptxShape) => void;
   animFor?: (shape: PptxShape) => PptxShapeAnim | null;
+  imageSrcMap?: Map<string, string | null>;
 }) {
   const { width, height, ctx } = slideDims(slide);
   // RenderTree（断行 / autofit）一次构建，主画布 / 缩略图 / 演示覆盖层共用同一渲染路径。
@@ -1293,6 +1352,11 @@ function SlideCanvas({
           onOpenMedia={onOpenMedia}
           anim={animFor ? animFor(shape) : undefined}
           node={tree?.nodes[i]}
+          imageSrc={
+            shape.imageEntry
+              ? (imageSrcMap?.get(shape.imageEntry) ?? null)
+              : null
+          }
           testid={
             thumbnail
               ? undefined
@@ -1346,11 +1410,13 @@ function StructuredSlide({
   index,
   onOpenMedia,
   slideRef,
+  imageSrcMap,
 }: {
   slide: PptxSlide;
   index: number;
   onOpenMedia?: (shape: PptxShape) => void;
   slideRef: (node: HTMLElement | null) => void;
+  imageSrcMap?: Map<string, string | null>;
 }) {
   return (
     <section
@@ -1362,7 +1428,11 @@ function StructuredSlide({
       <div className="pptx-slide-number" aria-hidden="true">
         {index + 1}
       </div>
-      <SlideCanvas slide={slide} onOpenMedia={onOpenMedia} />
+      <SlideCanvas
+        slide={slide}
+        onOpenMedia={onOpenMedia}
+        imageSrcMap={imageSrcMap}
+      />
     </section>
   );
 }
@@ -1373,12 +1443,14 @@ function PresentationOverlay({
   onIndexChange,
   onClose,
   onOpenMedia,
+  imageSrcMap,
 }: {
   slides: PptxSlide[];
   index: number;
   onIndexChange: (next: number) => void;
   onClose: () => void;
   onOpenMedia?: (shape: PptxShape) => void;
+  imageSrcMap?: Map<string, string | null>;
 }) {
   const total = slides.length;
   const safeIndex = Math.max(0, Math.min(total - 1, index));
@@ -1386,7 +1458,10 @@ function PresentationOverlay({
   const dims = slide ? slideDims(slide) : null;
   const ratio = dims ? dims.width / dims.height : 16 / 9;
 
-  const groups = useMemo(() => buildAnimGroups(slide?.animations ?? []), [slide]);
+  const groups = useMemo(
+    () => buildAnimGroups(slide?.animations ?? []),
+    [slide],
+  );
   const steps = useMemo(() => slide?.animations ?? [], [slide]);
   const stepGroup = useMemo(() => {
     const arr: number[] = [];
@@ -1461,7 +1536,15 @@ function PresentationOverlay({
     } else {
       onIndexChange((safeIndex + 1) % total);
     }
-  }, [clearTimers, groups, onIndexChange, revealGroup, revealedGroups, safeIndex, total]);
+  }, [
+    clearTimers,
+    groups,
+    onIndexChange,
+    revealGroup,
+    revealedGroups,
+    safeIndex,
+    total,
+  ]);
 
   const back = useCallback(() => {
     clearTimers();
@@ -1484,7 +1567,10 @@ function PresentationOverlay({
         if (steps[i].shapeId !== sid) continue;
         targeted = true;
         if (stepGroup[i] < revealedGroups && !waiting.has(i)) {
-          return { hidden: false, effect: enterEffectFor(steps[i].effect, shape) };
+          return {
+            hidden: false,
+            effect: enterEffectFor(steps[i].effect, shape),
+          };
         }
       }
       return targeted ? { hidden: true } : null;
@@ -1552,7 +1638,12 @@ function PresentationOverlay({
           }}
         >
           {hasStructuredSlide(slide) ? (
-            <SlideCanvas slide={slide} onOpenMedia={onOpenMedia} animFor={animFor} />
+            <SlideCanvas
+              slide={slide}
+              onOpenMedia={onOpenMedia}
+              animFor={animFor}
+              imageSrcMap={imageSrcMap}
+            />
           ) : (
             <div className="pptx-presentation-fallback">
               <TextSlideFallback slide={slide} />
@@ -1756,6 +1847,10 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     [slides, activeIndex],
   );
 
+  // 图片按需加载：模型只带 imageEntry，按 (filePath, entry) 解析为本地缓存
+  // 路径并缓存，避免重复解压。旧模型内联 data URL 的形状不受影响。
+  const imageSrcMap = usePptxImageMap(filePath, slides);
+
   if (!filePath) {
     return (
       <div className="preview-shell" data-testid="pptx-viewer">
@@ -1838,7 +1933,10 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                   </span>
                 ) : null}
                 {diagnosticsOpen && activeDiagnostics.length > 0 ? (
-                  <ul className="pptx-diagnostics-list" data-testid="pptx-diagnostics-list">
+                  <ul
+                    className="pptx-diagnostics-list"
+                    data-testid="pptx-diagnostics-list"
+                  >
                     {activeDiagnostics.map((d, i) => (
                       <li key={i}>
                         <strong>{diagnosticLabel(d.kind)}</strong>
@@ -1916,7 +2014,11 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                   >
                     <span className="pptx-thumbnail-canvas">
                       {hasStructuredSlide(s) ? (
-                        <SlideCanvas slide={s} thumbnail />
+                        <SlideCanvas
+                          slide={s}
+                          thumbnail
+                          imageSrcMap={imageSrcMap}
+                        />
                       ) : (
                         <span className="pptx-thumbnail-text">
                           {s.title || s.blocks[0] || `${i + 1}`}
@@ -1940,6 +2042,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     slide={slide}
                     index={i}
                     onOpenMedia={openMedia}
+                    imageSrcMap={imageSrcMap}
                     slideRef={(node) => {
                       if (node) slideRefs.current.set(i, node);
                       else slideRefs.current.delete(i);
@@ -1973,6 +2076,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
             }}
             onClose={closePresentation}
             onOpenMedia={openMedia}
+            imageSrcMap={imageSrcMap}
           />
         ) : null}
       </div>

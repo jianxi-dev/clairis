@@ -674,8 +674,15 @@ pub struct PptxShape {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paragraphs: Vec<PptxParagraph>,
     /// 图片 data URL（仅 image）。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ///
+    /// 序列化恒为空：图片改为按需加载（见 `image_entry`）。保留字段仅为兼容
+    /// 旧模型的反序列化（e2e mock 仍下发 data URL）。
+    #[serde(skip_serializing)]
     pub image: Option<String>,
+    /// 图片媒体条目（`ppt/media/...`，仅 image）；前端据此调 `resolve_pptx_image`
+    /// 换取本地缓存路径。空表示无图片。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_entry: Option<String>,
     /// 文本垂直锚点：top / middle / bottom。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
@@ -747,9 +754,10 @@ struct PptxParseState {
 
 impl PptxParseState {
     fn warn(&mut self, diagnostic: PptxDiagnostic) {
-        let already = self.diagnostics.iter().any(|d| {
-            d.kind == diagnostic.kind && d.shape_id == diagnostic.shape_id
-        });
+        let already = self
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == diagnostic.kind && d.shape_id == diagnostic.shape_id);
         if !already {
             self.diagnostics.push(diagnostic);
         }
@@ -1110,6 +1118,67 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// 把演示内的嵌入条目提取到临时缓存目录（按 `pptx 路径 + 条目名` 内容寻址）。
+/// 只读源 pptx；图片与音视频共用同一缓存目录，避免同一条目重复落盘。
+fn extract_pptx_entry(pptx_path: &Path, entry: &str, max_bytes: u64) -> Result<String, AppError> {
+    if !is_safe_entry_name(entry) || !entry.starts_with(MEDIA_PREFIX) {
+        return Err(validation("pptx", format!("媒体条目非法：{entry}")));
+    }
+    let ext = entry.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let file = std::fs::File::open(pptx_path)
+        .map_err(|e| io(&format!("打开 {}", pptx_path.display()), e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| zip_err("打开 zip", e))?;
+    let mut entry_reader = archive
+        .by_name(entry)
+        .map_err(|_| validation("pptx", format!("演示内缺少媒体：{entry}")))?;
+    if entry_reader.is_symlink() {
+        return Err(validation("pptx", "媒体条目为符号链接，已拒绝"));
+    }
+    let declared = entry_reader.size();
+    if declared == 0 {
+        return Err(validation("pptx", "媒体文件为空"));
+    }
+    if declared > max_bytes {
+        return Err(validation(
+            "pptx",
+            format!("媒体文件过大（{declared} 字节，上限 {max_bytes}）"),
+        ));
+    }
+    let cache_dir = std::env::temp_dir().join("biaoyue-pptx-media");
+    std::fs::create_dir_all(&cache_dir).map_err(|e| io("创建媒体缓存目录", e))?;
+    let mut hasher = Sha256::new();
+    hasher.update(pptx_path.to_string_lossy().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(entry.as_bytes());
+    let digest = hasher.finalize();
+    let mut key = String::with_capacity(24);
+    for b in digest.iter().take(12) {
+        key.push_str(&format!("{b:02x}"));
+    }
+    let target = cache_dir.join(format!("{key}.{ext}"));
+    if let Ok(meta) = std::fs::metadata(&target) {
+        if meta.len() == declared {
+            return Ok(target.to_string_lossy().into_owned());
+        }
+    }
+    let tmp = cache_dir.join(format!("{key}.{ext}.part"));
+    {
+        let mut out = std::fs::File::create(&tmp).map_err(|e| io("写入媒体缓存", e))?;
+        let copied = std::io::copy(&mut entry_reader.by_ref().take(max_bytes + 1), &mut out)
+            .map_err(|e| io("提取嵌入媒体", e))?;
+        if copied > max_bytes {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(validation("pptx", "媒体实际大小超过上限"));
+        }
+        out.flush().map_err(|e| io("刷新媒体缓存", e))?;
+    }
+    std::fs::rename(&tmp, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        io("落盘媒体缓存", e)
+    })?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
 /// 把演示内的嵌入媒体提取到临时目录，或解析外链本地媒体路径。
 /// 只读源 pptx；提取文件放在 `temp_dir/biaoyue-pptx-media/`，供 video 引擎通过
 /// 既有 `open_file_direct → register_media_path` 通路播放。
@@ -1119,67 +1188,12 @@ pub fn resolve_pptx_media_sync(
     href: Option<&str>,
 ) -> Result<String, AppError> {
     if let Some(entry) = media_entry.map(str::trim).filter(|s| !s.is_empty()) {
-        if !is_safe_entry_name(entry) || !entry.starts_with(MEDIA_PREFIX) {
-            return Err(validation("pptx", format!("媒体条目非法：{entry}")));
-        }
         let ext = entry.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
         if !is_player_media_ext(&ext) {
             return Err(validation("pptx", format!("不支持的媒体格式：{entry}")));
         }
-        let file = std::fs::File::open(pptx_path)
-            .map_err(|e| io(&format!("打开 {}", pptx_path.display()), e))?;
-        let mut archive = zip::ZipArchive::new(file).map_err(|e| zip_err("打开 zip", e))?;
-        let mut entry_reader = archive
-            .by_name(entry)
-            .map_err(|_| validation("pptx", format!("演示内缺少媒体：{entry}")))?;
-        if entry_reader.is_symlink() {
-            return Err(validation("pptx", "媒体条目为符号链接，已拒绝"));
-        }
-        let declared = entry_reader.size();
-        if declared == 0 {
-            return Err(validation("pptx", "媒体文件为空"));
-        }
         // 单个视频上限 512 MB（流式落盘，不整段进内存）。
-        let max_bytes = 512 * 1024 * 1024u64;
-        if declared > max_bytes {
-            return Err(validation(
-                "pptx",
-                format!("媒体文件过大（{declared} 字节，上限 {max_bytes}）"),
-            ));
-        }
-        let cache_dir = std::env::temp_dir().join("biaoyue-pptx-media");
-        std::fs::create_dir_all(&cache_dir).map_err(|e| io("创建媒体缓存目录", e))?;
-        let mut hasher = Sha256::new();
-        hasher.update(pptx_path.to_string_lossy().as_bytes());
-        hasher.update(b"\0");
-        hasher.update(entry.as_bytes());
-        let digest = hasher.finalize();
-        let mut key = String::with_capacity(24);
-        for b in digest.iter().take(12) {
-            key.push_str(&format!("{b:02x}"));
-        }
-        let target = cache_dir.join(format!("{key}.{ext}"));
-        if let Ok(meta) = std::fs::metadata(&target) {
-            if meta.len() == declared {
-                return Ok(target.to_string_lossy().into_owned());
-            }
-        }
-        let tmp = cache_dir.join(format!("{key}.{ext}.part"));
-        {
-            let mut out = std::fs::File::create(&tmp).map_err(|e| io("写入媒体缓存", e))?;
-            let copied = std::io::copy(&mut entry_reader.by_ref().take(max_bytes + 1), &mut out)
-                .map_err(|e| io("提取嵌入媒体", e))?;
-            if copied > max_bytes {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(validation("pptx", "媒体实际大小超过上限"));
-            }
-            out.flush().map_err(|e| io("刷新媒体缓存", e))?;
-        }
-        std::fs::rename(&tmp, &target).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            io("落盘媒体缓存", e)
-        })?;
-        return Ok(target.to_string_lossy().into_owned());
+        return extract_pptx_entry(pptx_path, entry, 512 * 1024 * 1024);
     }
 
     if let Some(raw_href) = href.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1244,6 +1258,9 @@ pub async fn resolve_pptx_media(
 /// 只读查看入口（format-readonly-xlsx-pptx task4）：从 pptx 路径受限解包并
 /// 解析为受控幻灯片节点，序列化为 camelCase JSON 供前端只读渲染。
 ///
+/// 图片不再内联 data URL（那会让模型 JSON 膨胀到文件字节数十倍）：只下发
+/// `imageEntry`，前端按需调 `resolve_pptx_image` 换本地缓存路径。
+///
 /// 薄壳：解包 / 解析全在同步函数内完成（zip 读取 + quick-xml 解析均为阻塞
 /// IO），用 `spawn_blocking` 移出异步运行时线程。零执行、只读文本。
 #[tauri::command]
@@ -1256,6 +1273,20 @@ pub async fn read_pptx_document(app: AppHandle, path: String) -> Result<Vec<Pptx
             context: "pptx".into(),
             message: format!("pptx 解析任务失败：{e}"),
         })?
+}
+
+/// 按 `imageEntry` 提取嵌入图片到本地缓存路径（模型 JSON 不再内联图片字节）。
+#[tauri::command]
+pub async fn resolve_pptx_image(path: String, image_entry: String) -> Result<String, AppError> {
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || {
+        extract_pptx_entry(&target, &image_entry, MAX_PPTX_MEDIA_FILE_BYTES)
+    })
+    .await
+    .map_err(|e| AppError::Validation {
+        context: "pptx".into(),
+        message: format!("图片解析任务失败：{e}"),
+    })?
 }
 
 #[cfg(test)]
@@ -1594,11 +1625,11 @@ mod tests {
             .iter()
             .find(|s| s.kind == "image")
             .expect("image shape");
-        assert!(pic
-            .image
-            .as_deref()
-            .unwrap_or("")
-            .starts_with("data:image/png;base64,"));
+        assert_eq!(
+            pic.image_entry.as_deref(),
+            Some("ppt/media/image1.png"),
+            "图片改为按需加载，只带媒体条目"
+        );
         assert_eq!(
             (pic.x, pic.y, pic.w, pic.h),
             (100000.0, 100000.0, 200000.0, 100000.0)
@@ -1659,7 +1690,10 @@ mod tests {
         assert_eq!(v[0]["index"], 1, "slide 序号从 1 起");
         assert!(v[0].get("animations").is_none(), "无动画不下发字段");
         assert!(v[0].get("shapes").is_none(), "空 shapes 不下发字段");
-        assert!(v[0].get("diagnostics").is_none(), "空 diagnostics 不下发字段");
+        assert!(
+            v[0].get("diagnostics").is_none(),
+            "空 diagnostics 不下发字段"
+        );
     }
 
     #[test]
@@ -1815,7 +1849,10 @@ mod tests {
     }
 
     /// 单页 pptx：只声明 rId1 → 给定 slide xml。
-    fn build_single_slide_pptx(tag: &str, slide_xml: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    fn build_single_slide_pptx(
+        tag: &str,
+        slide_xml: &str,
+    ) -> (tempfile::TempDir, std::path::PathBuf) {
         let presentation = r#"<p:presentation xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#;
         let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="slide" Target="slides/slide1.xml"/></Relationships>"#;
         let dir = temp_dir(tag);
@@ -1924,7 +1961,11 @@ mod tests {
         assert_eq!(first[0].index, second[0].index, "两次解析 index 稳定");
         let ids: Vec<Option<String>> = first[0].shapes.iter().map(|s| s.shape_id.clone()).collect();
         assert_eq!(ids, vec![Some("5".to_string()), Some("6".to_string())]);
-        let ids2: Vec<Option<String>> = second[0].shapes.iter().map(|s| s.shape_id.clone()).collect();
+        let ids2: Vec<Option<String>> = second[0]
+            .shapes
+            .iter()
+            .map(|s| s.shape_id.clone())
+            .collect();
         assert_eq!(ids, ids2, "两次解析 shapeId 逐字段一致");
 
         let v: serde_json::Value =
@@ -1942,7 +1983,10 @@ mod tests {
         let (_dir, path) = build_single_slide_pptx("anchor-missing", slide);
         let slides = parse_pptx_document(&path).expect("应解析");
         assert_eq!(slides[0].shapes.len(), 1);
-        assert_eq!(slides[0].shapes[0].shape_id, None, "缺 cNvPr 时 shapeId 为 None");
+        assert_eq!(
+            slides[0].shapes[0].shape_id, None,
+            "缺 cNvPr 时 shapeId 为 None"
+        );
     }
 
     #[test]
@@ -2190,9 +2234,7 @@ mod tests {
 
     #[test]
     fn solid_fill_passes_through() {
-        let slide = gradient_slide_xml(
-            r#"<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>"#,
-        );
+        let slide = gradient_slide_xml(r#"<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>"#);
         let shape = parse_single_shape_slide(&slide);
         assert_eq!(
             shape.fill,
@@ -2272,7 +2314,9 @@ mod tests {
 
     #[test]
     fn autofit_norm_autofit_reads_font_scale_and_ln_spc_reduction() {
-        let slides = autofit_slide(r#"<a:bodyPr><a:normAutofit fontScale="62500" lnSpcReduction="10000"/></a:bodyPr>"#);
+        let slides = autofit_slide(
+            r#"<a:bodyPr><a:normAutofit fontScale="62500" lnSpcReduction="10000"/></a:bodyPr>"#,
+        );
         let shape = &slides[0].shapes[0];
         assert_eq!(shape.autofit.as_deref(), Some("norm"));
         assert_eq!(shape.font_scale, Some(62.5), "62500 → 62.5%");
@@ -2295,6 +2339,63 @@ mod tests {
         assert_eq!(shape.autofit, None, "无 autofit 字段 → 现状溢出即溢出");
         assert_eq!(shape.font_scale, None);
         assert_eq!(shape.ln_spc_reduction, None);
+    }
 
+    #[test]
+    fn image_shape_carries_entry_not_inline_data_url() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:pic><p:nvPicPr><p:cNvPr id="2" name="pic"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm></p:spPr></p:pic>
+        </p:spTree></p:cSld></p:sld>"#;
+        let dir = temp_dir("image-entry");
+        let path = dir.path().join("img.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>"#
+                        .as_bytes(),
+                ),
+                ("ppt/media/image1.png", b"PNGDATA"),
+            ],
+        );
+        let slides = parse_pptx_document(&path).expect("应解析");
+        let pic = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.kind == "image")
+            .expect("image shape");
+        assert_eq!(
+            pic.image_entry.as_deref(),
+            Some("ppt/media/image1.png"),
+            "图片只带媒体条目"
+        );
+        let json = serde_json::to_string(&slides).expect("应可序列化");
+        assert!(
+            !json.contains("data:image"),
+            "模型 JSON 不再内联图片 data URL"
+        );
+        assert!(!json.contains("PNGDATA"), "模型 JSON 不含图片字节");
+    }
+
+    #[test]
+    fn model_json_within_file_bytes_budget() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../e2e/fixtures/viewers/sample-fidelity.pptx");
+        if !path.exists() {
+            return;
+        }
+        let file_bytes = std::fs::metadata(&path).expect("夹具存在").len() as usize;
+        let slides = parse_pptx_document(&path).expect("夹具应解析");
+        let json = serde_json::to_string(&slides).expect("应可序列化");
+        assert!(
+            json.len() <= file_bytes * 8,
+            "模型 JSON {} 字节应 ≤ 文件字节 {} 的 8 倍",
+            json.len(),
+            file_bytes
+        );
     }
 }

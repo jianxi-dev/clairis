@@ -278,7 +278,16 @@ pub enum XlsxCellKind {
     Empty,
 }
 
+impl XlsxCellKind {
+    fn is_text(&self) -> bool {
+        matches!(self, XlsxCellKind::Text)
+    }
+}
+
 /// 受控单元格：格值字符串 + 类型标记 + 样式引用 + 公式原式。
+///
+/// 样式不下发对象，只带 `style_id`（`XlsxModel.styles` 的下标）；旧模型的
+/// `style` 对象字段保留以兼容反序列化，但序列化时恒为空（见 `XlsxModel`）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxCell {
@@ -286,10 +295,13 @@ pub struct XlsxCell {
     pub reference: String,
     /// 格值文本（共享串 / 内联 / 数值原文；不重算公式）。
     pub value: String,
+    /// 缺省 `text` 时不下发（前端按 text 处理），省逐格重复的 kind 串。
+    #[serde(skip_serializing_if = "XlsxCellKind::is_text")]
     pub kind: XlsxCellKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style_id: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// 兼容旧模型的反序列化字段；序列化恒为空（样式走 `XlsxModel.styles`）。
+    #[serde(skip_serializing)]
     pub style: Option<XlsxCellStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub formula: Option<String>,
@@ -363,6 +375,18 @@ pub struct XlsxSheet {
     pub merges: Vec<XlsxMerge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub freeze: Option<XlsxFreeze>,
+}
+
+/// 样式表 + 工作表：`styles[i]` 即 `XlsxCell.style_id == i` 的样式对象。
+///
+/// 同一 cellXfs 条目被成千上万个单元格共享，逐格内联样式对象会让 JSON 体积
+/// 膨胀到文件字节数十倍。改为「样式去重为表 + 单元格只带 `styleId`」，前端建
+/// `Map<styleId, style>` 查表，渲染结果与内联等价。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XlsxModel {
+    pub styles: Vec<XlsxCellStyle>,
+    pub sheets: Vec<XlsxSheet>,
 }
 
 /// 解析告警：畸形 / 未知节点被跳过时聚合记录（不 panic、不整份失败）。
@@ -797,8 +821,13 @@ fn parse_worksheet(
         for cell in row.cells.iter_mut() {
             let sid = cell.style_id.unwrap_or(0);
             cell.style_id = Some(sid);
-            cell.style = styles.cell_style(sid, state);
-            apply_date_conversion(cell);
+            let fmt = styles.cell_style(sid, state).and_then(|s| s.number_format);
+            apply_date_conversion(cell, fmt);
+            // 空单元格无格值可显示，`reference` 仅供 title/列号推导；其列号可由
+            // 行内序号推出，故空单元格不下发引用（省 ~30KB 且不影响渲染）。
+            if cell.kind == XlsxCellKind::Empty {
+                cell.reference = String::new();
+            }
         }
     }
     (rows, layout)
@@ -899,8 +928,8 @@ fn parse_pane(e: &quick_xml::events::BytesStart<'_>) -> Option<XlsxFreeze> {
 }
 
 /// 数字格式为日期 / 日期时间时，把数值格值换算为 ISO 串。
-fn apply_date_conversion(cell: &mut XlsxCell) {
-    let fmt = match cell.style.as_ref().and_then(|s| s.number_format.clone()) {
+fn apply_date_conversion(cell: &mut XlsxCell, fmt: Option<XlsxNumberFormat>) {
+    let fmt = match fmt {
         Some(f) => f,
         None => return,
     };
@@ -991,11 +1020,11 @@ fn finalize_cell(
     }
 }
 
-/// 解析 xlsx 为受控表格节点（sheet 名 + 行 / 单元格格值）。
+/// 解析 xlsx 为样式表 + 受控表格节点。
 ///
-/// 组合：受限解包 → 共享串表 → sheet 声明 → 逐 worksheet 解析。
-/// 未知元素跳过并聚合告警，不 panic、不整份失败；空工作簿返回空 vec。
-pub fn parse_xlsx_document(path: &Path) -> Result<Vec<XlsxSheet>, AppError> {
+/// 组合：受限解包 → 共享串表 → 样式表 → sheet 声明 → 逐 worksheet 解析。
+/// 未知元素跳过并聚合告警，不 panic、不整份失败；空工作簿返回空 sheets。
+pub fn parse_xlsx_model(path: &Path) -> Result<XlsxModel, AppError> {
     let parts = extract_xlsx_parts(path)?;
     let mut state = XlsxParseState::default();
 
@@ -1063,7 +1092,59 @@ pub fn parse_xlsx_document(path: &Path) -> Result<Vec<XlsxSheet>, AppError> {
             state.warnings.len()
         );
     }
-    Ok(sheets)
+
+    // 样式去重：只保留被单元格引用到的 cellXfs 条目，按首次出现顺序编号。
+    // 未被任何单元格引用的样式（含 cellXfs 里的死条目）直接丢弃。
+    let mut used: Vec<Option<usize>> = vec![None; styles.cell_xfs_len()];
+    let mut order: Vec<usize> = Vec::new();
+    for sheet in &sheets {
+        for row in &sheet.rows {
+            for cell in &row.cells {
+                let sid = cell.style_id.unwrap_or(0);
+                if sid < used.len() && used[sid].is_none() {
+                    used[sid] = Some(order.len());
+                    order.push(sid);
+                }
+            }
+        }
+    }
+    let mut table = Vec::with_capacity(order.len());
+    let mut state = XlsxParseState::default();
+    for sid in order {
+        let style = styles.cell_style(sid, &mut state).unwrap_or_default();
+        table.push(style);
+    }
+    for sheet in &mut sheets {
+        for row in &mut sheet.rows {
+            for cell in &mut row.cells {
+                if let Some(sid) = cell.style_id {
+                    cell.style_id = used.get(sid).copied().flatten();
+                }
+            }
+        }
+    }
+
+    Ok(XlsxModel {
+        styles: table,
+        sheets,
+    })
+}
+
+/// 解析 xlsx 为受控表格节点（无样式表；样式内联，供 agent / 文档服务消费）。
+///
+/// 该路径面向文本提取（`ai_agent` / `document_service`），不需要样式，故仍
+/// 返回内联样式的 `Vec<XlsxSheet>`；查看器走 `parse_xlsx_model`。
+pub fn parse_xlsx_document(path: &Path) -> Result<Vec<XlsxSheet>, AppError> {
+    let mut model = parse_xlsx_model(path)?;
+    // 还原内联样式：把 style_id 对应的样式对象写回单元格，保持旧调用方契约。
+    for sheet in &mut model.sheets {
+        for row in &mut sheet.rows {
+            for cell in &mut row.cells {
+                cell.style = cell.style_id.and_then(|sid| model.styles.get(sid).cloned());
+            }
+        }
+    }
+    Ok(model.sheets)
 }
 
 /// 只读查看入口（format-readonly-xlsx-pptx task2）：从 xlsx 路径受限解包并
@@ -1083,13 +1164,13 @@ pub async fn read_xlsx_document(app: AppHandle, path: String) -> Result<Vec<Xlsx
         })?
 }
 
-/// 只读查看入口（format-fidelity-a §3.1）：返回含样式 / 列宽 / 行高 / 合并 /
-/// 冻结 / 公式缓存值的扩展模型。
+/// 只读查看入口（format-fidelity-a §3.1）：返回样式表 + 含列宽 / 行高 / 合并 /
+/// 冻结 / 公式缓存值的扩展模型。样式去重为 `styles` 表，单元格只带 `styleId`。
 #[tauri::command]
-pub async fn read_xlsx_model(app: AppHandle, path: String) -> Result<Vec<XlsxSheet>, AppError> {
+pub async fn read_xlsx_model(app: AppHandle, path: String) -> Result<XlsxModel, AppError> {
     let _ = app;
     let target = PathBuf::from(&path);
-    tokio::task::spawn_blocking(move || parse_xlsx_document(&target))
+    tokio::task::spawn_blocking(move || parse_xlsx_model(&target))
         .await
         .map_err(|e| AppError::Validation {
             context: "xlsx".into(),
@@ -1425,11 +1506,106 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v[0]["name"], "S");
         assert_eq!(v[0]["rows"][0]["cells"][0]["reference"], "A1");
-        assert_eq!(v[0]["rows"][0]["cells"][0]["kind"], "text");
+        assert!(
+            v[0]["rows"][0]["cells"][0].get("kind").is_none(),
+            "text 为缺省类型，不下发 kind"
+        );
         assert_eq!(v[0]["cols"][0]["width"], 12.5);
         assert_eq!(v[0]["rowHeights"][0]["row"], 1);
         assert_eq!(v[0]["merges"][0]["range"], "A1:B1");
         assert_eq!(v[0]["freeze"]["ySplit"], 1);
+    }
+
+    #[test]
+    fn model_serializes_styles_table_and_cell_style_ref() {
+        let model = XlsxModel {
+            styles: vec![XlsxCellStyle::default()],
+            sheets: vec![XlsxSheet {
+                name: "S".into(),
+                rows: vec![XlsxRow {
+                    cells: vec![XlsxCell {
+                        reference: "A1".into(),
+                        value: "v".into(),
+                        kind: XlsxCellKind::Text,
+                        style_id: Some(0),
+                        style: None,
+                        formula: None,
+                        date_value: None,
+                    }],
+                    row_index: Some(1),
+                    height: None,
+                    hidden: false,
+                }],
+                cols: Vec::new(),
+                row_heights: Vec::new(),
+                merges: Vec::new(),
+                freeze: None,
+            }],
+        };
+        let json = serde_json::to_string(&model).expect("应可序列化");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["styles"].as_array().unwrap().len(), 1);
+        assert_eq!(v["sheets"][0]["rows"][0]["cells"][0]["styleId"], 0);
+        assert!(
+            v["sheets"][0]["rows"][0]["cells"][0].get("style").is_none(),
+            "单元格不再内联 style 对象"
+        );
+    }
+
+    #[test]
+    fn model_dedups_styles_and_drops_unused() {
+        let sheets = parse_xlsx_model(&fidelity_fixture()).expect("夹具应解析");
+        // 夹具 27 行样式矩阵：大量单元格共享同一 cellXfs 条目。
+        let mut ids = Vec::new();
+        for sheet in &sheets.sheets {
+            for row in &sheet.rows {
+                for cell in &row.cells {
+                    if let Some(id) = cell.style_id {
+                        ids.push(id);
+                    }
+                }
+            }
+        }
+        let max_id = ids.iter().copied().max().unwrap_or(0);
+        assert!(
+            max_id < sheets.styles.len(),
+            "styleId 必须落在 styles 表内：max={max_id} len={}",
+            sheets.styles.len()
+        );
+        assert!(
+            ids.iter().all(|id| *id < sheets.styles.len()),
+            "无越界 styleId"
+        );
+        // 夹具样式矩阵里大量单元格共享同一 cellXfs 条目：去重后样式数应少于
+        // 单元格数，且每个 styleId 都被引用（无死条目）。
+        let cell_count = ids.len();
+        assert!(
+            sheets.styles.len() < cell_count,
+            "去重后样式数 {} 应少于单元格数 {cell_count}",
+            sheets.styles.len()
+        );
+        let mut used_ids: Vec<usize> = ids.clone();
+        used_ids.sort_unstable();
+        used_ids.dedup();
+        assert_eq!(
+            used_ids.len(),
+            sheets.styles.len(),
+            "每个样式条目都应有单元格引用（无死条目）"
+        );
+    }
+
+    #[test]
+    fn model_json_within_file_bytes_budget() {
+        let path = fidelity_fixture();
+        let file_bytes = std::fs::metadata(&path).expect("夹具存在").len() as usize;
+        let model = parse_xlsx_model(&path).expect("夹具应解析");
+        let json = serde_json::to_string(&model).expect("应可序列化");
+        assert!(
+            json.len() <= file_bytes * 8,
+            "模型 JSON {} 字节应 ≤ 文件字节 {} 的 8 倍",
+            json.len(),
+            file_bytes
+        );
     }
 
     fn fidelity_fixture() -> PathBuf {

@@ -17,8 +17,8 @@ mod lamp;
 mod media_protocol;
 mod plugin_sandbox;
 mod pptx_viewer;
-mod suggestion;
 mod sources;
+mod suggestion;
 mod surfaces;
 mod types;
 mod validation;
@@ -749,6 +749,7 @@ pub fn run() {
             xlsx_viewer::read_xlsx_model,
             pptx_viewer::read_pptx_document,
             pptx_viewer::resolve_pptx_media,
+            pptx_viewer::resolve_pptx_image,
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,
             drawio_viewer::read_drawio_document,

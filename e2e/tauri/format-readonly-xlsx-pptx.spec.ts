@@ -219,7 +219,7 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
         },
         {
           title: "第二页", blocks: [], width: 12192000, height: 6858000,
-          shapes: [{ kind: "image", x: 0, y: 0, w: 1000000, h: 1000000, image: "data:image/png;base64,iVBORw0KGgo=" }]
+          shapes: [{ kind: "image", x: 0, y: 0, w: 1000000, h: 1000000, imageEntry: "ppt/media/image1.png" }]
         }
       ];
     `,
@@ -247,6 +247,11 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
   await expect(page.getByTestId("pptx-table")).toContainText("值一");
   await expect(page.getByTestId("pptx-table")).not.toContainText("值二");
   await expect(page.locator('[data-testid="pptx-image"]')).toHaveCount(1);
+  // 图片按需加载：src 为 resolve_pptx_image 解析出的本地缓存路径（非内联 data URL）。
+  await expect(page.locator('[data-testid="pptx-image"]')).toHaveAttribute(
+    "src",
+    /pptx-media\/image1\.png$/,
+  );
 
   await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
   await expect(page.getByTestId("pptx-prev")).toBeDisabled();
@@ -653,9 +658,8 @@ test("pptx 渲染保真：段落字号基准 / 表格行高 / 演示态表格样
       runLeftRel: rr ? rr.left - sr.left : null,
       dotFontSize: getComputedStyle(dot).fontSize,
       runFontSize: rr ? getComputedStyle(run).fontSize : null,
-      paraFontSize: getComputedStyle(
-        shape.querySelector(".pptx-paragraph"),
-      ).fontSize,
+      paraFontSize: getComputedStyle(shape.querySelector(".pptx-paragraph"))
+        .fontSize,
       canvasWidth: sr.width,
     };
   });
@@ -679,7 +683,12 @@ test("pptx 渲染保真：段落字号基准 / 表格行高 / 演示态表格样
     if (!canvas || !table) return null;
     const cr = canvas.getBoundingClientRect();
     const tr = table.getBoundingClientRect();
-    return { canvasH: cr.height, tableH: tr.height, tableW: tr.width, canvasW: cr.width };
+    return {
+      canvasH: cr.height,
+      tableH: tr.height,
+      tableW: tr.width,
+      canvasW: cr.width,
+    };
   });
   expect(thumbGeo).not.toBeNull();
   expect(thumbGeo!.tableH).toBeLessThanOrEqual(thumbGeo!.canvasH + 1);
@@ -749,9 +758,13 @@ test("pptx 渲染保真：段落字号基准 / 表格行高 / 演示态表格样
     };
   });
   expect(presentGeo).not.toBeNull();
-  expect(presentGeo!.tableW / presentGeo!.canvasW).toBeGreaterThan(0.873 - 0.03);
+  expect(presentGeo!.tableW / presentGeo!.canvasW).toBeGreaterThan(
+    0.873 - 0.03,
+  );
   expect(presentGeo!.tableW / presentGeo!.canvasW).toBeLessThan(0.873 + 0.03);
-  expect(presentGeo!.tableH / presentGeo!.canvasH).toBeGreaterThan(0.519 - 0.03);
+  expect(presentGeo!.tableH / presentGeo!.canvasH).toBeGreaterThan(
+    0.519 - 0.03,
+  );
   expect(presentGeo!.tableH / presentGeo!.canvasH).toBeLessThan(0.519 + 0.03);
   expect(parseFloat(presentGeo!.tdBorderTop)).toBeGreaterThan(0);
   expect(parseFloat(presentGeo!.tdPaddingLeft)).toBeGreaterThan(0);
@@ -844,7 +857,11 @@ test("pptx 加载期无整页文字占位：容器常驻，就绪后幻灯片可
     const w = window as unknown as Record<string, unknown>;
     (
       w as {
-        __biaoyue_openFile__?: (path: string, content: string, title: string) => void;
+        __biaoyue_openFile__?: (
+          path: string,
+          content: string,
+          title: string,
+        ) => void;
       }
     ).__biaoyue_openFile__?.("/Users/test/slides.pptx", "", "slides.pptx");
   });
@@ -864,9 +881,7 @@ test("pptx 加载期无整页文字占位：容器常驻，就绪后幻灯片可
   await expect(page.getByTestId("pptx-title").nth(0)).toHaveText("第一页标题");
 });
 
-test("pptx 二次打开命中会话级缓存：不再等待读取（#2947）", async ({
-  page,
-}) => {
+test("pptx 二次打开命中会话级缓存：不再等待读取（#2947）", async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await delayViewerReads(page, 1500);
   await page.goto(APP_URL, { waitUntil: "networkidle" });
@@ -930,7 +945,9 @@ test("pptx 标题占位：正文在前的页标题严格取占位文本（#2984�
   await expect(page.getByTestId("pptx-title").nth(0)).toHaveText("真实标题");
   await expect(page.getByTestId("pptx-title").nth(1)).toHaveText("次页标题");
   // 正文首句不得出现在标题位。
-  await expect(page.getByTestId("pptx-title").nth(0)).not.toContainText("正文首句");
+  await expect(page.getByTestId("pptx-title").nth(0)).not.toContainText(
+    "正文首句",
+  );
   const blocks = page.getByTestId("pptx-block");
   await expect(blocks).toHaveCount(3);
   await expect(blocks.nth(0)).toHaveText("正文首句");
@@ -970,10 +987,18 @@ test("pptx 不支持元素原位占位 + 聚合诊断徽标（#2986）", async (
   await openFile(page, "/Users/test/diag-deck.pptx", "");
 
   // 第 1 页：占位卡 ≥1 且含「图表」/「不支持的形状」文字。
-  const slide1 = page.locator('[data-testid="pptx-slide"][data-slide-index="0"]');
-  await expect(slide1.locator('[data-testid="pptx-placeholder-card"]')).toHaveCount(2);
-  await expect(slide1.locator(".pptx-placeholder-text").first()).toContainText("图表");
-  await expect(slide1.locator(".pptx-placeholder-text").nth(1)).toContainText("不支持的形状");
+  const slide1 = page.locator(
+    '[data-testid="pptx-slide"][data-slide-index="0"]',
+  );
+  await expect(
+    slide1.locator('[data-testid="pptx-placeholder-card"]'),
+  ).toHaveCount(2);
+  await expect(slide1.locator(".pptx-placeholder-text").first()).toContainText(
+    "图表",
+  );
+  await expect(slide1.locator(".pptx-placeholder-text").nth(1)).toContainText(
+    "不支持的形状",
+  );
 
   // 诊断徽标计数 ≥1，点击展开逐行列表。
   const badge = page.getByTestId("pptx-diagnostics");
@@ -994,15 +1019,23 @@ test("pptx 不支持元素原位占位 + 聚合诊断徽标（#2986）", async (
   // 第 2 页（无诊断）：占位卡数=0、徽标不渲染。
   await page.getByTestId("pptx-next").click();
   await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
-  const slide2 = page.locator('[data-testid="pptx-slide"][data-slide-index="1"]');
-  await expect(slide2.locator('[data-testid="pptx-placeholder-card"]')).toHaveCount(0);
+  const slide2 = page.locator(
+    '[data-testid="pptx-slide"][data-slide-index="1"]',
+  );
+  await expect(
+    slide2.locator('[data-testid="pptx-placeholder-card"]'),
+  ).toHaveCount(0);
   await expect(page.getByTestId("pptx-diagnostics")).toHaveCount(0);
 
   // 切回第 1 页：占位卡与徽标回归，无残留错乱。
   await page.getByTestId("pptx-prev").click();
   await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
-  await expect(slide1.locator('[data-testid="pptx-placeholder-card"]')).toHaveCount(2);
-  await expect(page.getByTestId("pptx-diagnostics")).toHaveText("2 项不支持元素");
+  await expect(
+    slide1.locator('[data-testid="pptx-placeholder-card"]'),
+  ).toHaveCount(2);
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveText(
+    "2 项不支持元素",
+  );
 
   await page.screenshot({ path: ".artifacts/2986/open-placeholder.png" });
 });
@@ -1033,20 +1066,32 @@ test("pptx 诊断状态覆盖：切页无残留 / 无诊断页零残留（#2986�
   await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(2);
   await page.getByTestId("pptx-next").click();
   await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
-  await expect(page.locator('[data-testid="pptx-slide"][data-slide-index="1"] [data-testid="pptx-placeholder-card"]')).toHaveCount(0);
+  await expect(
+    page.locator(
+      '[data-testid="pptx-slide"][data-slide-index="1"] [data-testid="pptx-placeholder-card"]',
+    ),
+  ).toHaveCount(0);
   await expect(page.getByTestId("pptx-diagnostics")).toHaveCount(0);
   await page.screenshot({ path: ".artifacts/2986/empty-diagnostics.png" });
 
   await page.getByTestId("pptx-prev").click();
-  await expect(page.getByTestId("pptx-diagnostics")).toHaveText("1 项不支持元素");
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveText(
+    "1 项不支持元素",
+  );
   await page.getByTestId("pptx-next").click();
   await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
   await expect(page.getByTestId("pptx-diagnostics")).toHaveCount(0);
-  await expect(page.locator('[data-testid="pptx-slide"][data-slide-index="1"] [data-testid="pptx-placeholder-card"]')).toHaveCount(0);
+  await expect(
+    page.locator(
+      '[data-testid="pptx-slide"][data-slide-index="1"] [data-testid="pptx-placeholder-card"]',
+    ),
+  ).toHaveCount(0);
   await page.screenshot({ path: ".artifacts/2986/switch-no-residue.png" });
 });
 
-test("pptx 损坏样本 fail-closed：整体失败无可读错误态（#2986）", async ({ page }) => {
+test("pptx 损坏样本 fail-closed：整体失败无可读错误态（#2986）", async ({
+  page,
+}) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.addInitScript({
     content: `window.__biaoyue_pptx_fail__ = ["/Users/test/broken2986.pptx"];`,
@@ -1145,8 +1190,12 @@ test("pptx normAutofit：文本不溢出形状框 + 显式 fontScale 严格值 +
   });
   expect(overflowCheck.scale).not.toBeNull();
   expect(Number(overflowCheck.scale)).toBeLessThan(100);
-  expect(overflowCheck.textBottom).toBeLessThanOrEqual(overflowCheck.shapeBottom + 1);
-  expect(overflowCheck.textRight).toBeLessThanOrEqual(overflowCheck.shapeRight + 1);
+  expect(overflowCheck.textBottom).toBeLessThanOrEqual(
+    overflowCheck.shapeBottom + 1,
+  );
+  expect(overflowCheck.textRight).toBeLessThanOrEqual(
+    overflowCheck.shapeRight + 1,
+  );
   await page.screenshot({ path: ".artifacts/2988/01-autofit-shrink.png" });
 
   // ② 显式 fontScale：计算字号严格等于 pt × scale/100（24 × 0.625 = 15pt）。
@@ -1172,7 +1221,9 @@ test("pptx normAutofit：文本不溢出形状框 + 显式 fontScale 严格值 +
   // ③ 普通形状：无 data-autofit-scale（不收缩）。
   const normal = await page.evaluate(() => {
     const shapes = Array.from(document.querySelectorAll(".pptx-shape"));
-    const text = (shapes[2] as HTMLElement).querySelector(".pptx-shape-text") as HTMLElement;
+    const text = (shapes[2] as HTMLElement).querySelector(
+      ".pptx-shape-text",
+    ) as HTMLElement;
     return text.getAttribute("data-autofit-scale");
   });
   expect(normal).toBeNull();
@@ -1187,7 +1238,9 @@ test("pptx normAutofit：文本不溢出形状框 + 显式 fontScale 严格值 +
     '[data-testid="pptx-slide"][data-slide-index="0"]',
   );
   await expect(activeSlide.locator(".pptx-shape")).toHaveCount(3);
-  await expect(activeSlide.locator(".pptx-shape-text[data-autofit-scale]")).toHaveCount(2);
+  await expect(
+    activeSlide.locator(".pptx-shape-text[data-autofit-scale]"),
+  ).toHaveCount(2);
   await page.screenshot({ path: ".artifacts/2988/04-switch-no-residue.png" });
 });
 
@@ -1235,14 +1288,18 @@ test.describe("5.1 汇验：PPTX 四态全链", () => {
     await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
     await page.addInitScript({ content: PPTX_51_SCENE });
     await page.goto(APP_URL, { waitUntil: "networkidle" });
-    await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+    await page.waitForSelector('[data-testid="pane-header"]', {
+      timeout: 10000,
+    });
 
     await openFile(page, "/Users/test/sample-fidelity.pptx", "");
     const viewer = page.getByTestId("pptx-viewer");
     await expect(viewer).toHaveCount(1);
 
     await expect(page.getByTestId("pptx-slide")).toHaveCount(2);
-    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 1 / 2 页",
+    );
     const shapeTexts = await page.evaluate(() =>
       Array.from(
         document.querySelectorAll(
@@ -1271,10 +1328,18 @@ test.describe("5.1 汇验：PPTX 四态全链", () => {
     expect(grad.w / grad.h).toBeCloseTo(6096000 / 800000, 1);
 
     // 占位卡 + 聚合诊断（#2986）：图表占位卡含「图表」，徽标计数 = 1。
-    const slide1 = page.locator('[data-testid="pptx-slide"][data-slide-index="0"]');
-    await expect(slide1.locator('[data-testid="pptx-placeholder-card"]')).toHaveCount(1);
-    await expect(slide1.locator(".pptx-placeholder-text").first()).toContainText("图表");
-    await expect(page.getByTestId("pptx-diagnostics")).toHaveText("1 项不支持元素");
+    const slide1 = page.locator(
+      '[data-testid="pptx-slide"][data-slide-index="0"]',
+    );
+    await expect(
+      slide1.locator('[data-testid="pptx-placeholder-card"]'),
+    ).toHaveCount(1);
+    await expect(
+      slide1.locator(".pptx-placeholder-text").first(),
+    ).toContainText("图表");
+    await expect(page.getByTestId("pptx-diagnostics")).toHaveText(
+      "1 项不支持元素",
+    );
 
     // autofit（#2988）：长文本形状带收缩标注且文本不溢出形状框。
     const autofit = await page.evaluate(() => {
@@ -1296,7 +1361,9 @@ test.describe("5.1 汇验：PPTX 四态全链", () => {
 
     // SourceRef 锚点（#2985）：slide.index 从 1 起（页码显示「第 1 / 2 页」），
     // shapeId 为 p:cNvPr/@id 原值字符串透传到 DOM。
-    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 1 / 2 页",
+    );
     const anchorIds = await page.evaluate(() =>
       Array.from(
         document.querySelectorAll(
@@ -1309,7 +1376,9 @@ test.describe("5.1 汇验：PPTX 四态全链", () => {
     await page.screenshot({ path: ".artifacts/2991/pptx-open-render.png" });
 
     await page.getByTestId("pptx-next").click();
-    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 2 / 2 页",
+    );
     const page2 = await page.evaluate(() => {
       const shapes = Array.from(
         document.querySelectorAll('[data-slide-index="1"] .pptx-shape'),
@@ -1324,10 +1393,14 @@ test.describe("5.1 汇验：PPTX 四态全链", () => {
         ).length,
       };
     });
-    expect(page2.shapeBgs.some((b) => b.includes("linear-gradient"))).toBe(false);
+    expect(page2.shapeBgs.some((b) => b.includes("linear-gradient"))).toBe(
+      false,
+    );
     expect(page2.cardCount).toBe(0);
     expect(page2.badgeCount).toBe(0);
-    await page.screenshot({ path: ".artifacts/2991/pptx-switch-no-residue.png" });
+    await page.screenshot({
+      path: ".artifacts/2991/pptx-switch-no-residue.png",
+    });
 
     await page.evaluate(() => {
       const w = window as unknown as Record<string, unknown>;

@@ -9,9 +9,9 @@ use base64::Engine as _;
 use std::collections::HashMap;
 
 use super::{
-    PptxAnimTrigger, PptxAnimationStep, PptxBorderEdge, PptxCellBorders, PptxDiagnostic,
-    PptxFill, PptxGradientStop, PptxParagraph, PptxParts, PptxRun, PptxShadow, PptxShape,
-    PptxSlide, PptxTable, PptxTableCell, PptxTableRow,
+    PptxAnimTrigger, PptxAnimationStep, PptxBorderEdge, PptxCellBorders, PptxDiagnostic, PptxFill,
+    PptxGradientStop, PptxParagraph, PptxParts, PptxRun, PptxShadow, PptxShape, PptxSlide,
+    PptxTable, PptxTableCell, PptxTableRow,
 };
 
 /// rel id → (关系类型, 目标, 是否外部 TargetMode)。
@@ -488,9 +488,7 @@ fn solid_or_gradient_color(
     match parse_fill(parent, theme, clr_map) {
         Some(PptxFill::Solid { color }) => Some(color),
         // 渐变无单色等价：取首 stop 颜色（描边 / 文字色等仍只需单色）。
-        Some(PptxFill::LinearGradient { stops, .. }) => {
-            stops.first().map(|s| s.color.clone())
-        }
+        Some(PptxFill::LinearGradient { stops, .. }) => stops.first().map(|s| s.color.clone()),
         None => None,
     }
 }
@@ -1473,13 +1471,7 @@ fn parse_sp_shape(
     } else if sp_pr.child("grpFill").is_some() {
         group_fill.cloned()
     } else {
-        parse_shape_fill(
-            sp_pr,
-            ctx.theme,
-            ctx.clr_map,
-            ctx,
-            shape_id_early.clone(),
-        )
+        parse_shape_fill(sp_pr, ctx.theme, ctx.clr_map, ctx, shape_id_early.clone())
     };
     if fill.is_none() && sp_pr.child("noFill").is_none() && sp_pr.child("grpFill").is_none() {
         fill = shape_style_color(node, "fillRef", ctx.theme, ctx.clr_map)
@@ -1509,9 +1501,7 @@ fn parse_sp_shape(
             ctx.diagnose(PptxDiagnostic {
                 kind: "unsupported-geometry".into(),
                 shape_id: ShapeContext::shape_id_str(c_nv_pr),
-                detail: format!(
-                    "不支持的预设几何：{geom_name}（按矩形占位，形状文本保留）"
-                ),
+                detail: format!("不支持的预设几何：{geom_name}（按矩形占位，形状文本保留）"),
             });
         }
     }
@@ -1579,20 +1569,21 @@ fn parse_sp_shape(
         .map(|v| v.to_string());
     // normAutofit：fontScale / lnSpcReduction 单位是百分比 × 1000（62500 → 62.5%）。
     // spAutoFit（按形状调整）与 noAutofit 无 fontScale，前端按 norm 二分收缩处理。
-    let (autofit, font_scale, ln_spc_reduction) = match body_pr.and_then(|bp| bp.child("normAutofit")) {
-        Some(na) => (
-            Some("norm".to_string()),
-            attr_f64(na, "fontScale").map(|v| v / 1000.0),
-            attr_f64(na, "lnSpcReduction").map(|v| v / 1000.0),
-        ),
-        None if body_pr.and_then(|bp| bp.child("spAutoFit")).is_some() => {
-            (Some("sp".to_string()), None, None)
-        }
-        None if body_pr.and_then(|bp| bp.child("noAutofit")).is_some() => {
-            (Some("none".to_string()), None, None)
-        }
-        None => (None, None, None),
-    };
+    let (autofit, font_scale, ln_spc_reduction) =
+        match body_pr.and_then(|bp| bp.child("normAutofit")) {
+            Some(na) => (
+                Some("norm".to_string()),
+                attr_f64(na, "fontScale").map(|v| v / 1000.0),
+                attr_f64(na, "lnSpcReduction").map(|v| v / 1000.0),
+            ),
+            None if body_pr.and_then(|bp| bp.child("spAutoFit")).is_some() => {
+                (Some("sp".to_string()), None, None)
+            }
+            None if body_pr.and_then(|bp| bp.child("noAutofit")).is_some() => {
+                (Some("none".to_string()), None, None)
+            }
+            None => (None, None, None),
+        };
 
     let own_size = tx_body.and_then(first_def_rpr_size);
     let fallback_size = match ph_type.as_deref() {
@@ -1651,6 +1642,7 @@ fn parse_sp_shape(
         stroke_width,
         paragraphs,
         image: None,
+        image_entry: None,
         anchor,
         padding,
         no_wrap: no_wrap.then_some(true),
@@ -1686,20 +1678,15 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
         .or_else(|| blip.attr("r:link"))
         .or_else(|| blip.attr("link"))?;
     let entry = ctx.rels.get(embed)?;
-    let bytes = match ctx.parts.media.get(entry) {
-        Some(b) => b,
-        None => {
-            let c_nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("cNvPr"));
-            ctx.diagnose(PptxDiagnostic {
-                kind: "missing-media".into(),
-                shape_id: ShapeContext::shape_id_str(c_nv_pr),
-                detail: format!("缺少嵌入图片：{entry}（已按占位显示）"),
-            });
-            return None;
-        }
-    };
-    let mime = mime_for(entry)?;
-    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    if !ctx.parts.media.contains_key(entry) {
+        let c_nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("cNvPr"));
+        ctx.diagnose(PptxDiagnostic {
+            kind: "missing-media".into(),
+            shape_id: ShapeContext::shape_id_str(c_nv_pr),
+            detail: format!("缺少嵌入图片：{entry}（已按占位显示）"),
+        });
+        return None;
+    }
     let (x, y) = map.apply(xfrm.x, xfrm.y);
     let c_nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("cNvPr"));
     let nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("nvPr"));
@@ -1717,7 +1704,8 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
         stroke: None,
         stroke_width: None,
         paragraphs: Vec::new(),
-        image: Some(format!("data:{mime};base64,{data}")),
+        image: None,
+        image_entry: Some(entry.clone()),
         anchor: None,
         padding: None,
         no_wrap: None,
@@ -1974,6 +1962,7 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         stroke_width: None,
         paragraphs: Vec::new(),
         image: None,
+        image_entry: None,
         anchor: None,
         padding: None,
         no_wrap: None,
@@ -2032,6 +2021,7 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         stroke_width,
         paragraphs: Vec::new(),
         image: None,
+        image_entry: None,
         anchor: None,
         padding: None,
         no_wrap: None,
@@ -2093,9 +2083,7 @@ fn walk_sp_tree(
                     ctx.diagnose(PptxDiagnostic {
                         kind: "chart".into(),
                         shape_id: ShapeContext::shape_id_str(c_nv_pr),
-                        detail: format!(
-                            "图表 / SmartArt / OLE（{name}）暂不支持，已按原位占位"
-                        ),
+                        detail: format!("图表 / SmartArt / OLE（{name}）暂不支持，已按原位占位"),
                     });
                 }
             }
@@ -2439,7 +2427,11 @@ fn collect_anim_steps(node: &XmlNode, out: &mut Vec<PptxAnimationStep>) {
 }
 
 fn parse_effect_step(ctn: &XmlNode) -> Option<PptxAnimationStep> {
-    let trigger = match ctn.attr("nodeType").map(|v| v.to_ascii_lowercase())?.as_str() {
+    let trigger = match ctn
+        .attr("nodeType")
+        .map(|v| v.to_ascii_lowercase())?
+        .as_str()
+    {
         "clickeffect" => PptxAnimTrigger::OnClick,
         "witheffect" => PptxAnimTrigger::WithPrevious,
         "aftereffect" => PptxAnimTrigger::AfterPrevious,
@@ -2452,11 +2444,7 @@ fn parse_effect_step(ctn: &XmlNode) -> Option<PptxAnimationStep> {
         .and_then(|v| v.trim().parse::<f64>().ok())
         .or_else(|| {
             ctn.child("stCondLst")
-                .map(|lst| {
-                    lst.children
-                        .iter()
-                        .find_map(|cond| attr_f64(cond, "delay"))
-                })
+                .map(|lst| lst.children.iter().find_map(|cond| attr_f64(cond, "delay")))
                 .unwrap_or(None)
         })
         .filter(|d| *d > 0.0);
@@ -2471,11 +2459,7 @@ fn parse_effect_step(ctn: &XmlNode) -> Option<PptxAnimationStep> {
 fn anim_effect_kind(ctn: &XmlNode) -> String {
     if let Some(ae) = find_desc(ctn, "animEffect") {
         let filter = ae.attr("filter").unwrap_or("").trim().to_ascii_lowercase();
-        let token = filter
-            .split(['(', ' '])
-            .next()
-            .unwrap_or("")
-            .to_string();
+        let token = filter.split(['(', ' ']).next().unwrap_or("").to_string();
         if !token.is_empty() {
             return token;
         }
