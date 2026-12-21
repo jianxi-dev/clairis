@@ -9,6 +9,7 @@ const ART_3019 = path.join(process.cwd(), ".artifacts/3019");
 const ART_3020 = path.join(process.cwd(), ".artifacts/3020");
 const ART_3021 = path.join(process.cwd(), ".artifacts/3021");
 const ART_3022 = path.join(process.cwd(), ".artifacts/3022");
+const ART_3023 = path.join(process.cwd(), ".artifacts/3023");
 
 function shot(page: Page, name: string) {
   mkdirSync(ART, { recursive: true });
@@ -33,6 +34,11 @@ function shot3021(page: Page, name: string) {
 function shot3022(page: Page, name: string) {
   mkdirSync(ART_3022, { recursive: true });
   return page.screenshot({ path: path.join(ART_3022, `${name}.png`) });
+}
+
+function shot3023(page: Page, name: string) {
+  mkdirSync(ART_3023, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3023, `${name}.png`) });
 }
 
 async function aiEvidenceCards(
@@ -825,6 +831,218 @@ test("浏览器任务面板：创建/步骤展开/取消/关闭无残留（票 3
     return w.__biaoyue_index_writes__ ?? 0;
   });
   expect(indexWrites).toBe(0);
+
+  expect(errors).toEqual([]);
+});
+
+test("网页↔本地文档只读对照：双来源引用 + 分别定位 + 取消无残留（票 3.2）", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(String(err)));
+
+  await boot(page);
+
+  // 打开本地 Markdown 文档并签发只读句柄（当前页签 = 文档）。
+  const docPath = "/tmp/cmp/doc.md";
+  const docTitle = "doc.md";
+  const docContent = `# ${docTitle}\n\n文档对照正文内容。\n`;
+  const docTabId = await page.evaluate(
+    ([p, c, t]) => {
+      const w = window as unknown as {
+        __biaoyue_openFile__: (p: string, c: string, t: string) => void;
+        __biaoyue_store__: { getState: () => { activeTabId: string } };
+      };
+      w.__biaoyue_openFile__(p, c, t);
+      return w.__biaoyue_store__.getState().activeTabId;
+    },
+    [docPath, docContent, docTitle],
+  );
+  await page.evaluate(
+    async ([id, p]) => {
+      const w = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<{ id: string }>;
+        };
+        __biaoyue_store__: {
+          getState: () => {
+            setTabDocumentHandle: (
+              tabId: string,
+              handle: Record<string, unknown>,
+            ) => void;
+          };
+        };
+      };
+      const handle = await w.__TAURI_INTERNALS__.invoke(
+        "document_open_handle",
+        { path: p },
+      );
+      w.__biaoyue_store__.getState().setTabDocumentHandle(id, handle);
+    },
+    [docTabId, docPath],
+  );
+
+  // 创建浏览器页签并切回文档页签（聚焦文档栏）。
+  const [browserTabId] = await createBrowserTabs(page, [
+    "https://p1.example/plan",
+  ]);
+  await page.evaluate((id) => {
+    const w = window as unknown as {
+      __biaoyue_store__: { getState: () => { switchTab: (id: string) => void } };
+    };
+    w.__biaoyue_store__.getState().switchTab(id);
+  }, docTabId);
+
+  await expect(page.locator('[data-agent-chip="doc"]')).toHaveCount(1);
+  await page.click("[data-browser-tab-attach-toggle]");
+  await page.click(`[data-browser-tab-attach="${browserTabId}"]`);
+  await expect(attachedChips(page)).toHaveCount(1);
+  await expect(chips(page).filter({ hasText: "p1.example" })).toHaveCount(1);
+  await shot3023(page, "01-browser-and-doc-side-by-side");
+
+  const docContentBefore = await page.evaluate((id) => {
+    const w = window as unknown as {
+      __biaoyue_store__: {
+        getState: () => { tabs: Record<string, { content: string }> };
+      };
+    };
+    return w.__biaoyue_store__.getState().tabs[id]?.content ?? "";
+  }, docTabId);
+  const saveCallsBefore = await page.evaluate(
+    () => (window as unknown as { __save_calls__?: unknown[] }).__save_calls__?.length ?? 0,
+  );
+
+  await submitTurn(page, "对照当前网页和当前文档");
+
+  const lastArgs = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_agent_calls__: Array<Record<string, unknown>>;
+    };
+    const calls = w.__biaoyue_agent_calls__ ?? [];
+    return calls[calls.length - 1];
+  });
+  expect(typeof lastArgs.handleId).toBe("string");
+  expect(String(lastArgs.handleId).length).toBeGreaterThan(0);
+  expect(lastArgs.attachedBrowserTabIds).toContain(browserTabId);
+  expect(Array.isArray(lastArgs.evidence) && lastArgs.evidence.length > 0).toBe(
+    true,
+  );
+
+  const compare = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_compare_last__?: { web: unknown; doc: unknown };
+    };
+    return w.__biaoyue_compare_last__ ?? null;
+  });
+  expect(compare).not.toBeNull();
+
+  const webChip = page.locator('[data-citation-chip="ev-web-1"]');
+  const docChip = page.locator('[data-citation-chip="ev-doc-1"]');
+  await expect(webChip.first()).toBeVisible();
+  await expect(docChip.first()).toBeVisible();
+  await expect(webChip.first()).toHaveAttribute("data-citation-source-id", "web");
+  await expect(docChip.first()).toHaveAttribute(
+    "data-citation-source-id",
+    "local-doc",
+  );
+  const answer = page
+    .locator('[data-ai-message][data-role="assistant"]')
+    .last();
+  await expect(answer).toContainText("对照结论");
+  await shot3023(page, "02-dual-source-citations");
+
+  // A-7.2：无动作工具。
+  const lastReply = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_agent_replies__: Array<{ toolCalls?: Array<{ name: string }> }>;
+    };
+    const replies = w.__biaoyue_agent_replies__ ?? [];
+    return replies[replies.length - 1] ?? null;
+  });
+  const actionTools = [
+    "browser_action",
+    "click",
+    "type",
+    "download",
+    "navigate",
+    "scroll",
+    "find",
+    "press",
+    "fill",
+    "hover",
+    "goto",
+  ];
+  const toolNames = (lastReply?.toolCalls ?? []).map((c) => c.name);
+  expect(toolNames.filter((n) => actionTools.includes(n))).toEqual([]);
+
+  // A-5.2 / A-7.1：点击网页引用 chip → 激活浏览器页签。
+  await webChip.first().click();
+  await expect
+    .poll(() => activeTabInfo(page).then((i) => i?.id))
+    .toBe(browserTabId);
+  await expect
+    .poll(() =>
+      browserFindCalls(page, browserTabId, "find").then((c) => c.length),
+    )
+    .toBeGreaterThan(0);
+  await expect
+    .poll(() =>
+      browserFindCalls(page, browserTabId, "goto").then((c) => c.length),
+    )
+    .toBeGreaterThan(0);
+  await expect(page.locator("[data-citation-notice]")).toHaveCount(0);
+
+  // A-5.2 / A-7.1：点击文档引用 chip → 回到文档页签并定位标题节点。
+  await docChip.first().click();
+  await expect
+    .poll(() => activeTabInfo(page).then((i) => i?.id))
+    .toBe(docTabId);
+  await expect(
+    page.locator(`.preview-content h1:has-text("${docTitle}")`).first(),
+  ).toBeVisible();
+  await expect(page.locator("[data-citation-notice]")).toHaveCount(0);
+  await shot3023(page, "03-citation-located");
+
+  // A-7.2：只读对照不改源文件。
+  const docContentAfter = await page.evaluate((id) => {
+    const w = window as unknown as {
+      __biaoyue_store__: {
+        getState: () => { tabs: Record<string, { content: string }> };
+      };
+    };
+    return w.__biaoyue_store__.getState().tabs[id]?.content ?? "";
+  }, docTabId);
+  const saveCallsAfter = await page.evaluate(
+    () => (window as unknown as { __save_calls__?: unknown[] }).__save_calls__?.length ?? 0,
+  );
+  expect(docContentAfter).toBe(docContentBefore);
+  expect(saveCallsAfter).toBe(saveCallsBefore);
+
+  // 取消对照会话：进度消失、无提示残留、对照回合不新增引用 chip、边栏仍可用。
+  const chipsBeforeCancel = await page.locator("[data-citation-chip]").count();
+  await submitTurn(page, "对照取消");
+  await expect(page.locator("[data-agent-progress]")).toBeVisible();
+  await page.locator('[data-testid="agent-cancel"]').click();
+  await expect(page.locator("[data-agent-progress]")).toHaveCount(0);
+  await expect(page.locator("[data-citation-notice]")).toHaveCount(0);
+  expect(await page.locator("[data-citation-chip]").count()).toBe(
+    chipsBeforeCancel,
+  );
+  const cancelledText = await page
+    .locator('[data-ai-message][data-role="assistant"]')
+    .last()
+    .innerText();
+  expect(cancelledText).not.toContain("kind");
+  expect(cancelledText).not.toContain("turnId");
+  await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
+  await expect(page.locator("[data-ai-input]")).toBeEnabled();
+  await shot3023(page, "04-cancelled-clean");
 
   expect(errors).toEqual([]);
 });

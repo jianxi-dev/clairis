@@ -161,6 +161,20 @@ describe("浏览器页签显式附加（design D3）", () => {
     expect(context.attachedBrowserTabIds).toEqual([ids[0]]);
   });
 
+  it("collectBrowserTurnContext 聚焦文档时当前页签为 null，已附加页签保留", () => {
+    const ids = openBrowserTabs(2);
+    useStore.getState().openFile("/tmp/doc.md", "# 文档");
+    const docId = useStore.getState().activeTabId as string;
+    const context = collectBrowserTurnContext(
+      useStore.getState().tabs,
+      docId,
+      [ids[0], ids[1]],
+    );
+    expect(context.browserTabs.map((t) => t.tabId)).toEqual(ids);
+    expect(context.activeBrowserTabId).toBeNull();
+    expect(context.attachedBrowserTabIds).toEqual(ids);
+  });
+
   it("collectBrowserTurnContext 附加数超过 5 时截断到 5", () => {
     const ids = openBrowserTabs(7);
     const activeId = ids[ids.length - 1];
