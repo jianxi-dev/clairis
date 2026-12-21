@@ -102,7 +102,7 @@ ${processed}
     <div
       data-testid="html-preview-skeleton"
       aria-hidden="true"
-      className="absolute inset-0 z-10 animate-pulse bg-[var(--app-sunken)]"
+      className="absolute inset-0 z-10 bg-[var(--app-sunken)]"
     />
   ) : null;
 

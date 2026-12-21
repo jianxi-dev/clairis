@@ -89,6 +89,22 @@ describe("HtmlPreview 加载骨架（#276）", () => {
     ).toBeNull();
   });
 
+  it("骨架无脉冲动画类（#2946：静态占位，不淡入淡出）", () => {
+    const { container } = render(
+      <HtmlPreview
+        content={"<!DOCTYPE html><body><p>hi</p></body>"}
+        filePath="/tmp/a.html"
+        live
+        zoom={1}
+      />,
+    );
+    const skeleton = container.querySelector(
+      '[data-testid="html-preview-skeleton"]',
+    );
+    expect(skeleton).not.toBeNull();
+    expect(skeleton!.classList.contains("animate-pulse")).toBe(false);
+  });
+
   it("非 live 分支同样有骨架，load 后移除", () => {
     const { container } = render(
       <HtmlPreview content={"<p>x</p>"} filePath="/tmp/a.html" />,
