@@ -1,0 +1,86 @@
+{
+  "change": "viewer-open-performance",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "二进制查看器首屏可读（对账 #1 / #2 / #6）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "常规二进制首屏 ≤1.5s",
+          "kind": "exact",
+          "assert": "打开 ≤10MB 的 docx / pptx / xlsx / pdf，首屏内容可读时间 ≤1.5s（实测基线：1.7MB docx ~290ms、182KB xlsx、2.8MB pptx）",
+          "source": "实测:perf-baseline;决策:D1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "无 >1s 主线程长任务",
+          "kind": "exact",
+          "assert": "打开过程 `PerformanceObserver('longtask')` 无 >1s 记录",
+          "source": "决策:D4"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "传输不放大",
+          "kind": "exact",
+          "assert": "前端不使用 base64 逐字节解码路径（改前 1.7MB docx → base64 2.29MB、33MB → 44.5MB）；xlsx / pptx 模型 JSON ≤ 文件字节 8 倍（改前 182KB → 11.7MB 64 倍、2.8MB → 7MB）",
+          "source": "实测:perf-baseline;决策:D1"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "常规文件内存峰值 ≤512MB",
+          "kind": "exact",
+          "assert": "打开 ≤10MB 二进制文件，`performance.memory` 峰值 ≤512MB（实测基线：1.7MB docx 31MB、9.6MB docx 97MB）",
+          "source": "实测:perf-baseline;决策:D4"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "超大文档首屏优先（对账 #3）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "33MB docx 首屏 ≤3s",
+          "kind": "exact",
+          "assert": "打开 33MB docx（`document.xml` 45.7MB），首屏可读 ≤3s（改前 Chromium 全量 6.2–6.8s / 280MB / 19.3 万 DOM）",
+          "source": "实测:perf-baseline;决策:D2"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "滚动到后续页才渲染",
+          "kind": "state-machine",
+          "assert": "首屏（可视区 / 前 N 页）渲染后，滚动到后续页时再渲染该页；渲染期无 >1s 主线程长任务",
+          "source": "决策:D2"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "超大文件不拒绝且内存 ≤512MB",
+          "kind": "exact",
+          "assert": "打开 `document.xml` ≤64MB 的 docx 不显示「文档过大」拒绝提示（改前 Rust 报 `超过单文件上限 16 777 216`）；内存峰值 ≤512MB",
+          "source": "实测:perf-baseline;决策:D2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "HTML 预览外链降级（对账 #5）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "外链 >2s 时正文已可见",
+          "kind": "state-machine",
+          "assert": "打开含外链 CDN 的 HTML（改前 59KB 首屏 6.2s）且外链 >2s 未就绪，页面正文已可见（不阻塞在空白/骨架）",
+          "source": "实测:perf-baseline;决策:D3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "外链到达后样式生效且不闪烁",
+          "kind": "state-machine",
+          "assert": "外链 2s 后到达时正文首屏可读时间 ≤3s，连续两帧截图差异 ≤5%，不含整页闪烁",
+          "source": "决策:D3"
+        }
+      ]
+    }
+  ]
+}
