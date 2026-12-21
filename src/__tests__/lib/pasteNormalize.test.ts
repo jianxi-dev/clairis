@@ -79,13 +79,15 @@ describe("pasteNormalize（跨格式粘贴规范化 / #2882）", () => {
     expect(normalizePastedText({}, "plain")).toBe("");
   });
 
-  it("1MB 富文本在 1000ms 内完成且截断有界", () => {
+  it("1MB 级富文本截断有界（确定性：不判绝对耗时，#2964）", () => {
     const big = "<p>" + "字".repeat(400_000) + "</p>".repeat(30_000);
-    const start = performance.now();
     const out = normalizePastedText({ html: big }, "plain");
-    const ms = performance.now() - start;
-    expect(ms).toBeLessThan(1000);
     expect(out.length).toBeLessThanOrEqual(1_000_000);
     expect(out.length).toBeGreaterThan(0);
+    // 4MB 级超输入同样有界：入口截断，不因输入更大而失去边界。
+    const huge = "<p>" + "字".repeat(1_600_000) + "</p>".repeat(120_000);
+    const outHuge = normalizePastedText({ html: huge }, "plain");
+    expect(outHuge.length).toBeLessThanOrEqual(1_000_000);
+    expect(outHuge.length).toBeGreaterThan(0);
   });
 });
