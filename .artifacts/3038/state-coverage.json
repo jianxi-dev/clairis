@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "excal-open-render-rough-arrow",
+      "screenshot": ".artifacts/3038/01-open-render.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:09Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "excal-placeholder-visible",
+      "screenshot": ".artifacts/3038/02-placeholder-visible.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:09Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "excal-zoom-no-residue",
+      "screenshot": ".artifacts/3038/03-zoom-no-residue.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:09Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "excal-corrupt-error",
+      "screenshot": ".artifacts/3038/04-corrupt.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:09Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "excal-nosave-readonly",
+      "screenshot": ".artifacts/3038/05-nosave.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:09Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
