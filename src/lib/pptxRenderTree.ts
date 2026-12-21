@@ -67,6 +67,16 @@ export interface PptxRenderLine {
   runs: PptxRenderRun[];
   align: "left" | "center" | "right" | "justify";
   bullet?: string;
+  /** 段落左缩进（EMU）；与 marginLeft / indent 一起决定首行位置。 */
+  marginLeft?: number;
+  indent?: number;
+  /** 段落制表位（EMU）；run 文本里的 \t 按这些位展开。 */
+  tabs?: number[];
+  spaceBefore?: number;
+  spaceAfter?: number;
+  /** 行距倍率（>1）或固定 pt（lineSpacingPt）。 */
+  lineSpacing?: number;
+  lineSpacingPt?: number;
 }
 
 export interface PptxTextLayout {
@@ -98,6 +108,8 @@ export interface LayoutOpts {
   autofit?: boolean;
   /** 收缩下限（百分比）；默认 MIN_FONT_SCALE_PCT。 */
   minFontScalePct?: number;
+  /** 显式字号缩放（百分比）：设置后跳过二分，字号严格等于 pt × scale/100。 */
+  fontScalePct?: number;
   /** 文本框内边距 [top, right, bottom, left]（EMU）。 */
   padding?: [number, number, number, number];
   /** 垂直锚点；默认 top。 */
@@ -177,9 +189,26 @@ export function buildRenderNode(shape: PptxShape): PptxRenderNode {
     },
   };
   if (hasText) {
-    node.text = layoutParagraphs(shape.paragraphs ?? [], boxW, boxH, {
-      anchor: normAnchor(shape.anchor),
-    });
+    const opts: LayoutOpts = { anchor: normAnchor(shape.anchor) };
+    // 无 autofit 字段 → 不收缩（现状溢出即溢出）；norm / sp → 二分收缩。
+    // 显式 fontScale 直接应用（跳过二分）；noAutofit → 不收缩。
+    const autofitKind = shape.autofit;
+    if (autofitKind === "norm" || autofitKind === "sp") {
+      opts.autofit = true;
+      if (typeof shape.fontScale === "number" && shape.fontScale > 0) {
+        opts.fontScalePct = shape.fontScale;
+      }
+    } else {
+      opts.autofit = false;
+    }
+    node.text = layoutParagraphs(shape.paragraphs ?? [], boxW, boxH, opts);
+    if (
+      typeof shape.fontScale === "number" &&
+      shape.fontScale > 0 &&
+      typeof shape.lnSpcReduction === "number"
+    ) {
+      node.text = { ...node.text, lnSpcReductionPct: shape.lnSpcReduction };
+    }
   } else if (kind === "table" && shape.table) {
     node.text = layoutTableText(shape.table, boxW, boxH);
   }

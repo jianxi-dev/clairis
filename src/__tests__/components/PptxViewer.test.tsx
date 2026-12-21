@@ -905,3 +905,94 @@ describe("PptxViewer 不支持元素诊断占位", () => {
     ).not.toBeNull();
   });
 });
+
+describe("PptxViewer autofit 文本排版（#2988）", () => {
+  const AF_SLIDE: PptxSlide = {
+    title: "autofit",
+    blocks: [],
+    width: 12_192_000,
+    height: 6_858_000,
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 1_000_000,
+        h: 300_000,
+        autofit: "norm",
+        paragraphs: [
+          { runs: [{ text: "很长的中文文本".repeat(30), size: 24 }] },
+        ],
+      },
+      {
+        kind: "shape",
+        x: 0,
+        y: 400_000,
+        w: 1_000_000,
+        h: 300_000,
+        autofit: "norm",
+        fontScale: 62.5,
+        paragraphs: [{ runs: [{ text: "显式缩放", size: 24 }] }],
+      },
+      {
+        kind: "shape",
+        x: 0,
+        y: 800_000,
+        w: 1_000_000,
+        h: 300_000,
+        paragraphs: [
+          { runs: [{ text: "很长的中文文本".repeat(30), size: 24 }] },
+        ],
+      },
+    ],
+  };
+
+  it("normAutofit 形状标注 data-autofit-scale 且字号收缩", async () => {
+    invokeMock.mockResolvedValue([AF_SLIDE]);
+    const { container } = render(<PptxViewer filePath="/tmp/af.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelectorAll(".pptx-shape-text")).toHaveLength(3);
+    });
+    const [shrunk, explicit, normal] = Array.from(
+      container.querySelectorAll<HTMLElement>(".pptx-shape-text"),
+    );
+    expect(shrunk.getAttribute("data-autofit-scale")).not.toBeNull();
+    expect(Number(shrunk.getAttribute("data-autofit-scale"))).toBeLessThan(100);
+    expect(explicit.getAttribute("data-autofit-scale")).toBe("62.5");
+    expect(normal.getAttribute("data-autofit-scale")).toBeNull();
+  });
+
+  it("缩略图与主画布同构：都产出形状文本节点", async () => {
+    invokeMock.mockResolvedValue([AF_SLIDE]);
+    const { container } = render(<PptxViewer filePath="/tmp/af.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelectorAll(".pptx-shape-text")).toHaveLength(3);
+    });
+    expect(
+      container.querySelectorAll(".pptx-thumbnail .pptx-thumb-shape-text"),
+    ).toHaveLength(3);
+  });
+
+  it("演示覆盖层复用同一渲染路径：autofit 标注存在", async () => {
+    invokeMock.mockResolvedValue([AF_SLIDE]);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/af.pptx" />,
+    );
+    await waitFor(() => {
+      expect(container.querySelectorAll(".pptx-shape-text")).toHaveLength(3);
+    });
+    getByTestId("pptx-present").click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-presentation")).not.toBeNull();
+    });
+    const overlayText = document.querySelectorAll(
+      ".pptx-presentation .pptx-shape-text",
+    );
+    expect(overlayText.length).toBeGreaterThan(0);
+    expect(
+      Array.from(overlayText).some(
+        (el) => el.getAttribute("data-autofit-scale") !== null,
+      ),
+    ).toBe(true);
+  });
+});

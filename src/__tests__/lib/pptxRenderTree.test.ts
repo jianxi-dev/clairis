@@ -273,3 +273,122 @@ describe("pptxRenderTree（PPTX 纯数据 RenderTree / #2983）", () => {
     ]);
   });
 });
+
+describe("pptxRenderTree autofit 接线（#2988）", () => {
+  it("normAutofit 无 fontScale：文本超出形状框时二分收缩", () => {
+    const long = "很长的中文文本".repeat(30);
+    const tree = buildPptxRenderTree({
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        shape({
+          w: 1_000_000,
+          h: 2_000_000,
+          autofit: "norm",
+          paragraphs: [para([run(long, { size: 24 })])],
+        }),
+      ],
+    } as PptxSlide);
+    const text = tree.nodes[0].text;
+    expect(text).toBeDefined();
+    expect(text!.fontScalePct).toBeLessThan(100);
+    expect(text!.overflow).toBe(false);
+  });
+
+  it("显式 fontScale：字号严格等于 pt × scale/100", () => {
+    const tree = buildPptxRenderTree({
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        shape({
+          autofit: "norm",
+          fontScale: 62.5,
+          lnSpcReduction: 10,
+          paragraphs: [para([run("标题", { size: 24 })])],
+        }),
+      ],
+    } as PptxSlide);
+    const text = tree.nodes[0].text!;
+    expect(text.fontScalePct).toBe(62.5);
+    expect(text.lnSpcReductionPct).toBe(10);
+    const sizePt = text.lines[0].runs[0].sizePt!;
+    expect(sizePt).toBeCloseTo(24 * 0.625, 6);
+  });
+
+  it("无 autofit 字段：不收缩（100%），行为不变", () => {
+    const long = "很长的中文文本".repeat(30);
+    const tree = buildPptxRenderTree({
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        shape({
+          w: 1_000_000,
+          h: 300_000,
+          paragraphs: [para([run(long, { size: 24 })])],
+        }),
+      ],
+    } as PptxSlide);
+    const text = tree.nodes[0].text!;
+    expect(text.fontScalePct).toBe(100);
+  });
+
+  it("autofit=none：不收缩", () => {
+    const long = "很长的中文文本".repeat(30);
+    const tree = buildPptxRenderTree({
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        shape({
+          w: 1_000_000,
+          h: 300_000,
+          autofit: "none",
+          paragraphs: [para([run(long, { size: 24 })])],
+        }),
+      ],
+    } as PptxSlide);
+    expect(tree.nodes[0].text!.fontScalePct).toBe(100);
+  });
+
+  it("CJK 断行：RenderTree 行数随框宽收敛，文本严格保留", () => {
+    const body = "中文字符测试".repeat(10);
+    const narrow = buildPptxRenderTree({
+      shapes: [shape({ w: 500_000, h: 1_000_000, paragraphs: [para([run(body)])] })],
+    } as PptxSlide);
+    const wide = buildPptxRenderTree({
+      shapes: [shape({ w: 5_000_000, h: 1_000_000, paragraphs: [para([run(body)])] })],
+    } as PptxSlide);
+    const narrowText = narrow.nodes[0].text!.lines.flatMap((l) => l.runs.map((r) => r.text)).join("");
+    const wideText = wide.nodes[0].text!.lines.flatMap((l) => l.runs.map((r) => r.text)).join("");
+    expect(narrowText).toBe(body);
+    expect(wideText).toBe(body);
+    expect(narrow.nodes[0].text!.lines.length).toBeGreaterThan(
+      wide.nodes[0].text!.lines.length,
+    );
+  });
+
+  it("段落布局字段透传：marginLeft / tabs / bullet / lineSpacing", () => {
+    const tree = buildPptxRenderTree({
+      shapes: [
+        shape({
+          paragraphs: [
+            para([run("\t标题", { size: 16, bold: true })], {
+              marginLeft: 374_650,
+              tabs: [593_725],
+              bullet: "●",
+              lineSpacing: 1.5,
+              spaceBefore: 2,
+              spaceAfter: 3,
+            }),
+          ],
+        }),
+      ],
+    } as PptxSlide);
+    const line = tree.nodes[0].text!.lines[0];
+    expect(line.marginLeft).toBe(374_650);
+    expect(line.tabs).toEqual([593_725]);
+    expect(line.bullet).toBe("●");
+    expect(line.lineSpacing).toBe(1.5);
+    expect(line.spaceBefore).toBe(2);
+    expect(line.spaceAfter).toBe(3);
+  });
+});

@@ -1577,6 +1577,22 @@ fn parse_sp_shape(
         .and_then(|bp| bp.attr("vert"))
         .filter(|v| !v.eq_ignore_ascii_case("horz"))
         .map(|v| v.to_string());
+    // normAutofit：fontScale / lnSpcReduction 单位是百分比 × 1000（62500 → 62.5%）。
+    // spAutoFit（按形状调整）与 noAutofit 无 fontScale，前端按 norm 二分收缩处理。
+    let (autofit, font_scale, ln_spc_reduction) = match body_pr.and_then(|bp| bp.child("normAutofit")) {
+        Some(na) => (
+            Some("norm".to_string()),
+            attr_f64(na, "fontScale").map(|v| v / 1000.0),
+            attr_f64(na, "lnSpcReduction").map(|v| v / 1000.0),
+        ),
+        None if body_pr.and_then(|bp| bp.child("spAutoFit")).is_some() => {
+            (Some("sp".to_string()), None, None)
+        }
+        None if body_pr.and_then(|bp| bp.child("noAutofit")).is_some() => {
+            (Some("none".to_string()), None, None)
+        }
+        None => (None, None, None),
+    };
 
     let own_size = tx_body.and_then(first_def_rpr_size);
     let fallback_size = match ph_type.as_deref() {
@@ -1654,6 +1670,9 @@ fn parse_sp_shape(
         media_entry,
         media_kind,
         shape_id: shape_id_of(c_nv_pr),
+        autofit,
+        font_scale,
+        ln_spc_reduction,
     })
 }
 
@@ -1718,6 +1737,9 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
         media_entry,
         media_kind,
         shape_id: shape_id_of(node.child("nvPicPr").and_then(|nv| nv.child("cNvPr"))),
+        autofit: None,
+        font_scale: None,
+        ln_spc_reduction: None,
     })
 }
 
@@ -1974,6 +1996,9 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
             node.child("nvGraphicFramePr")
                 .and_then(|nv| nv.child("cNvPr")),
         ),
+        autofit: None,
+        font_scale: None,
+        ln_spc_reduction: None,
     })
 }
 
@@ -2026,6 +2051,9 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         media_entry: None,
         media_kind: None,
         shape_id: shape_id_of(node.child("nvCxnSpPr").and_then(|nv| nv.child("cNvPr"))),
+        autofit: None,
+        font_scale: None,
+        ln_spc_reduction: None,
     })
 }
 
