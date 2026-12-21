@@ -233,24 +233,151 @@ test("excalidraw 绑定文字在容器内居中 + 深色主题配色滤镜 + 缩
   });
   await expect.poll(stageScale).toBeGreaterThan(fitted);
 
-  // 拖动平移：viewport 指针拖动改变 stage 的 translate。
+  // ── 缩放不裁切（R-7 / A-7.1）：放大后按放大尺寸撑开布局，外层滚动容器
+  // 能滚到缩放后内容的底部，底部元素不被容器 overflow 截断。
+  await page.getByTestId("viewer-zoom-value").click(); // reset 回 100%
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("100%");
+
+  // 竖长画布（底部元素在 1600 处）：放大后才需要滚动，才能验证「底部可达」。
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_excalidraw_scene__ = {
+        elements: [
+          { id: "top", kind: "text", x: 100, y: 100, width: 200, height: 30, angle: 0,
+            strokeColor: "#111111", backgroundColor: "transparent", text: "顶部", fontSize: 20, points: [] },
+          { id: "bottom", kind: "rectangle", x: 100, y: 1600, width: 300, height: 60, angle: 0,
+            strokeColor: "#111111", backgroundColor: "#dddddd", text: null, fontSize: null, points: [] }
+        ]
+      };
+    `,
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/tall.excalidraw", "");
+  const tallSvg = page.getByTestId("excalidraw-svg");
+  await expect(tallSvg).toHaveCount(1);
+  const tallBottom = tallSvg.locator("rect").first();
+  await expect
+    .poll(async () => (await tallBottom.boundingBox())!.height)
+    .toBeGreaterThan(10);
+
   const viewport = page.getByTestId("excalidraw-viewport");
-  const box = await viewport.boundingBox();
-  expect(box).not.toBeNull();
-  if (box) {
-    const before = await page
-      .locator(".excalidraw-canvas")
-      .evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).e);
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(
-      box.x + box.width / 2 + 48,
-      box.y + box.height / 2 + 24,
-    );
-    await page.mouse.up();
-    const after = await page
-      .locator(".excalidraw-canvas")
-      .evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).e);
-    expect(after - before).toBeGreaterThan(20);
-  }
+  const canvas = page.locator(".excalidraw-canvas");
+  const scrollMetrics = async () =>
+    page.evaluate(() => {
+      const host = document.querySelector(
+        '[data-testid="excalidraw-viewport"]',
+      ) as HTMLElement;
+      const list: HTMLElement[] = [];
+      let el: HTMLElement | null = host;
+      while (el && el !== document.body) {
+        const oy = getComputedStyle(el).overflowY;
+        if (/(auto|scroll)/.test(oy)) list.push(el);
+        el = el.parentElement;
+      }
+      return list.map((e) => {
+        const r = e.getBoundingClientRect();
+        return {
+          cls: e.className,
+          scrollHeight: e.scrollHeight,
+          clientHeight: e.clientHeight,
+          scrollTop: e.scrollTop,
+          top: r.top,
+          bottom: r.bottom,
+        };
+      });
+    });
+  const matrix = () =>
+    canvas.evaluate((el) => {
+      const t = getComputedStyle(el).transform;
+      const m = !t || t === "none" ? new DOMMatrix() : new DOMMatrix(t);
+      return { a: m.a, e: m.e, f: m.f };
+    });
+
+  // 100% 基线：svg 撑满容器宽度、高度受 70vh 上限约束，视口不塌陷、无多余滚动。
+  const viewport100 = (await viewport.boundingBox())!;
+  const svg100 = (await tallSvg.boundingBox())!;
+  expect(svg100.width).toBeGreaterThan(viewport100.width - 2);
+  expect(svg100.height).toBeGreaterThan(100);
+  const winH = await page.evaluate(() => window.innerHeight);
+  expect(svg100.height).toBeLessThanOrEqual(winH * 0.7 + 1);
+  expect(Math.abs(viewport100.height - svg100.height)).toBeLessThanOrEqual(1);
+  const beforeZoom = await scrollMetrics();
+  expect(beforeZoom.every((s) => s.scrollHeight <= s.clientHeight + 1)).toBe(
+    true,
+  );
+
+  // 放大到 133%：滚动内容按缩放后尺寸撑开。
+  await page.evaluate(() => {
+    for (let i = 0; i < 3; i += 1) {
+      window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+    }
+  });
+  const zoom = 1.1 ** 3; // 1.331
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("133%");
+  await expect.poll(stageScale).toBeCloseTo(zoom, 2);
+  const scaledHeight = svg100.height * zoom;
+  const afterZoom = await scrollMetrics();
+  const scroller = afterZoom.find((s) => s.scrollHeight > s.clientHeight + 1);
+  expect(scroller).toBeDefined();
+  expect(scroller!.scrollHeight).toBeGreaterThanOrEqual(
+    Math.ceil(scaledHeight) - 1,
+  );
+
+  await page.evaluate(() => {
+    const host = document.querySelector(
+      '[data-testid="excalidraw-viewport"]',
+    ) as HTMLElement;
+    let el: HTMLElement | null = host;
+    while (el && el !== document.body) {
+      if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) {
+        el.scrollTop = el.scrollHeight;
+      }
+      el = el.parentElement;
+    }
+  });
+  await page.waitForTimeout(150);
+
+  const afterScroll = await scrollMetrics();
+  const bottomScroller = afterScroll.find(
+    (s) => s.scrollHeight > s.clientHeight + 1,
+  )!;
+  expect(bottomScroller.scrollTop).toBeGreaterThan(0);
+  const reached = (await tallBottom.boundingBox())!;
+  expect(reached.y).toBeGreaterThan(bottomScroller.top - 1);
+  expect(reached.y + reached.height).toBeLessThan(bottomScroller.bottom + 1);
+  expect(reached.y + reached.height).toBeLessThan(winH + 1);
+
+  // ── 拖拽平移与 reset（A-7.2）────────────────────────────────
+  const box = (await viewport.boundingBox())!;
+  const beforeDrag = await matrix();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(viewport).toHaveAttribute("data-dragging", "true");
+  await page.mouse.move(
+    box.x + box.width / 2 + 48,
+    box.y + box.height / 2 + 24,
+  );
+  await page.mouse.up();
+  await expect(viewport).toHaveAttribute("data-dragging", "false");
+  const afterDrag = await matrix();
+  expect(afterDrag.a).toBeCloseTo(beforeDrag.a, 2);
+  expect(afterDrag.e - beforeDrag.e).toBeGreaterThan(20);
+  expect(afterDrag.f - beforeDrag.f).toBeGreaterThan(10);
+
+  // reset：回到 100%、平移归零，且 100% 下不残留缩放态滚动。
+  await page.getByTestId("viewer-zoom-value").click();
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("100%");
+  await expect(viewport).toHaveAttribute("data-zoomed", "false");
+  await expect.poll(async () => (await matrix()).a).toBeCloseTo(1, 3);
+  const resetMatrix = await matrix();
+  expect(Math.abs(resetMatrix.e)).toBeLessThan(0.5);
+  expect(Math.abs(resetMatrix.f)).toBeLessThan(0.5);
+  const svgAfterReset = (await tallSvg.boundingBox())!;
+  const viewportAfterReset = (await viewport.boundingBox())!;
+  expect(svgAfterReset.width).toBeGreaterThan(viewportAfterReset.width - 2);
+  const afterReset = await scrollMetrics();
+  expect(afterReset.every((s) => s.scrollHeight <= s.clientHeight + 1)).toBe(
+    true,
+  );
 });
