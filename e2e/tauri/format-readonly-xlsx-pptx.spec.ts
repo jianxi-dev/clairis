@@ -1187,3 +1187,175 @@ test("pptx normAutofit：文本不溢出形状框 + 显式 fontScale 严格值 +
   await expect(activeSlide.locator(".pptx-shape-text[data-autofit-scale]")).toHaveCount(2);
   await page.screenshot({ path: ".artifacts/2988/04-switch-no-residue.png" });
 });
+
+// 5.1 全链汇验（#2991 / A-8.1）：PPTX「打开 → 渲染 → 损坏 → 不可保存」四态。
+// mock 桥只认 __biaoyue_pptx_slides__ 注入的与 sample-fidelity.pptx 同构数据，
+// 不读真实字节；真实文件级验证已由 #2982 抽检与各渲染票完成。
+test.describe("5.1 汇验：PPTX 四态全链", () => {
+  const PPTX_51_SCENE = `
+    window.__biaoyue_pptx_slides__ = [
+      {
+        title: "真实标题", index: 1, blocks: ["正文首句", "正文次句"],
+        width: 12192000, height: 6858000, background: "#FFFFFF",
+        shapes: [
+          { kind: "shape", shapeId: "2", x: 0, y: 0, w: 6096000, h: 800000,
+            geom: "roundRect",
+            fill: { type: "linearGradient", stops: [ { pos: 0, color: "#ED7D31" }, { pos: 1, color: "#FFC000" } ], angle: 90 },
+            paragraphs: [{ runs: [{ text: "渐变标题", size: 28 }] }] },
+          { kind: "shape", shapeId: "3", x: 0, y: 1000000, w: 1000000, h: 2000000,
+            geom: "rect", fill: { type: "solid", color: "#40BAD2" }, autofit: "norm",
+            paragraphs: [{ runs: [{ text: "很长的中文文本".repeat(30), size: 24 }] }] }
+        ],
+        diagnostics: [
+          { kind: "chart", shapeId: "9", detail: "图表 / SmartArt / OLE（销售图表）暂不支持" }
+        ]
+      },
+      {
+        title: "次页标题", index: 2, blocks: ["次页正文"],
+        width: 12192000, height: 6858000, background: "#FFFFFF",
+        shapes: [
+          { kind: "shape", shapeId: "4", x: 0, y: 0, w: 6096000, h: 800000,
+            geom: "rect", fill: { type: "solid", color: "#70AD47" },
+            paragraphs: [{ runs: [{ text: "次页纯色", size: 28 }] }] }
+        ]
+      }
+    ];
+  `;
+
+  test("PPTX 四态全链：打开 → 渲染 → 损坏 → 不可保存（#2991）", async ({
+    page,
+  }) => {
+    const external: string[] = [];
+    page.on("request", (r) => {
+      if (!r.url().startsWith("http://localhost")) external.push(r.url());
+    });
+    await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+    await page.addInitScript({ content: PPTX_51_SCENE });
+    await page.goto(APP_URL, { waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+    await openFile(page, "/Users/test/sample-fidelity.pptx", "");
+    const viewer = page.getByTestId("pptx-viewer");
+    await expect(viewer).toHaveCount(1);
+
+    await expect(page.getByTestId("pptx-slide")).toHaveCount(2);
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+    const shapeTexts = await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll(
+          '[data-testid="pptx-slide"][data-slide-index="0"] .pptx-shape-text',
+        ),
+      ).map((el) => el.textContent ?? ""),
+    );
+    expect(shapeTexts.some((t) => t.includes("渐变标题"))).toBe(true);
+    expect(shapeTexts.some((t) => t.includes("正文首句"))).toBe(false);
+
+    // 渐变（#2987）：计算样式为两 stop linear-gradient，两色标都在。
+    const grad = await page.evaluate(() => {
+      const shape = document.querySelector(
+        '[data-testid="pptx-slide"][data-slide-index="0"] .pptx-shape',
+      ) as HTMLElement;
+      const s = getComputedStyle(shape);
+      return {
+        bg: s.backgroundImage,
+        w: shape.getBoundingClientRect().width,
+        h: shape.getBoundingClientRect().height,
+      };
+    });
+    expect(grad.bg).toContain("linear-gradient");
+    expect(grad.bg).toContain("rgb(237, 125, 49)");
+    expect(grad.bg).toContain("rgb(255, 192, 0)");
+    expect(grad.w / grad.h).toBeCloseTo(6096000 / 800000, 1);
+
+    // 占位卡 + 聚合诊断（#2986）：图表占位卡含「图表」，徽标计数 = 1。
+    const slide1 = page.locator('[data-testid="pptx-slide"][data-slide-index="0"]');
+    await expect(slide1.locator('[data-testid="pptx-placeholder-card"]')).toHaveCount(1);
+    await expect(slide1.locator(".pptx-placeholder-text").first()).toContainText("图表");
+    await expect(page.getByTestId("pptx-diagnostics")).toHaveText("1 项不支持元素");
+
+    // autofit（#2988）：长文本形状带收缩标注且文本不溢出形状框。
+    const autofit = await page.evaluate(() => {
+      const shape = document.querySelectorAll(
+        '[data-testid="pptx-slide"][data-slide-index="0"] .pptx-shape',
+      )[1] as HTMLElement;
+      const text = shape.querySelector(".pptx-shape-text") as HTMLElement;
+      const sr = shape.getBoundingClientRect();
+      const tr = text.getBoundingClientRect();
+      return {
+        scale: text.getAttribute("data-autofit-scale"),
+        textBottom: tr.bottom,
+        shapeBottom: sr.bottom,
+      };
+    });
+    expect(autofit.scale).not.toBeNull();
+    expect(Number(autofit.scale)).toBeLessThan(100);
+    expect(autofit.textBottom).toBeLessThanOrEqual(autofit.shapeBottom + 1);
+
+    // SourceRef 锚点（#2985）：slide.index 从 1 起（页码显示「第 1 / 2 页」），
+    // shapeId 为 p:cNvPr/@id 原值字符串透传到 DOM。
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+    const anchorIds = await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll(
+          '[data-testid="pptx-slide"][data-slide-index="0"] [data-pptx-shape-id]',
+        ),
+      ).map((el) => el.getAttribute("data-pptx-shape-id")),
+    );
+    expect(anchorIds).toContain("2");
+    expect(anchorIds).toContain("3");
+    await page.screenshot({ path: ".artifacts/2991/pptx-open-render.png" });
+
+    await page.getByTestId("pptx-next").click();
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+    const page2 = await page.evaluate(() => {
+      const shapes = Array.from(
+        document.querySelectorAll('[data-slide-index="1"] .pptx-shape'),
+      ) as HTMLElement[];
+      return {
+        shapeBgs: shapes.map((s) => getComputedStyle(s).backgroundImage),
+        cardCount: document.querySelectorAll(
+          '[data-slide-index="1"] [data-testid="pptx-placeholder-card"]',
+        ).length,
+        badgeCount: document.querySelectorAll(
+          '[data-testid="pptx-diagnostics"]',
+        ).length,
+      };
+    });
+    expect(page2.shapeBgs.some((b) => b.includes("linear-gradient"))).toBe(false);
+    expect(page2.cardCount).toBe(0);
+    expect(page2.badgeCount).toBe(0);
+    await page.screenshot({ path: ".artifacts/2991/pptx-switch-no-residue.png" });
+
+    await page.evaluate(() => {
+      const w = window as unknown as Record<string, unknown>;
+      (
+        w as {
+          __biaoyue_pptx_fail__?: string[];
+        }
+      ).__biaoyue_pptx_fail__ = ["/Users/test/broken-51.pptx"];
+    });
+    await openFile(page, "/Users/test/broken-51.pptx", "");
+    await expect(viewer).toContainText("不是有效的 PPT 演示");
+    await expect(page.getByTestId("pptx-placeholder-card")).toHaveCount(0);
+    await expect(page.getByTestId("pptx-diagnostics")).toHaveCount(0);
+    await page.screenshot({ path: ".artifacts/2991/pptx-corrupt.png" });
+
+    await openFile(page, "/Users/test/sample-fidelity.pptx", "");
+    await expect(page.getByTestId("pptx-slide")).toHaveCount(2);
+    await page.evaluate(() => {
+      const w = window as unknown as Record<string, unknown>;
+      w.__saved_files__ = {};
+      w.__save_calls__ = [];
+    });
+    await page.keyboard.press("Meta+s");
+    await page.waitForTimeout(400);
+    const saved = await page.evaluate(() => {
+      const w = window as unknown as Record<string, unknown>;
+      return (w.__save_calls__ as unknown[])?.length ?? 0;
+    });
+    expect(saved).toBe(0);
+    await page.screenshot({ path: ".artifacts/2991/pptx-nosave.png" });
+
+    expect(external).toEqual([]);
+  });
+});
