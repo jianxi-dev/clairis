@@ -1,0 +1,89 @@
+{
+  "task": "2933-data-sources-scope-bar",
+  "states": [
+    {
+      "state": "switcher-default-source",
+      "screenshot": ".artifacts/3027/switcher-default-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:45.291Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "switcher-menu-open",
+      "screenshot": ".artifacts/3027/switcher-menu-open.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:45.431Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "switch-to-beta",
+      "screenshot": ".artifacts/3027/switch-to-beta.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:46.976Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "all-sources",
+      "screenshot": ".artifacts/3027/all-sources.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:48.640Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "no-sources-hidden",
+      "screenshot": ".artifacts/3027/no-sources-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:50.040Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "add-source",
+      "screenshot": ".artifacts/3027/add-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:51.723Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "rebuild-ready",
+      "screenshot": ".artifacts/3027/rebuild-ready.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:53.309Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "rescan-ready",
+      "screenshot": ".artifacts/3027/rescan-ready.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:53.479Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "manage-opens-settings",
+      "screenshot": ".artifacts/3027/manage-opens-settings.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:54.977Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "switcher-sweep-no-open",
+      "screenshot": ".artifacts/3027/switcher-sweep-no-open.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:56.698Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "switcher-dwell-open",
+      "screenshot": ".artifacts/3027/switcher-dwell-open.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:58.171Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "switcher-leave-close",
+      "screenshot": ".artifacts/3027/switcher-leave-close.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T18:30:58.434Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}

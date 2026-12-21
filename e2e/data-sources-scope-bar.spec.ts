@@ -11,7 +11,11 @@ import path from "node:path";
  */
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1463"}`;
-const ART = path.resolve(process.cwd(), ".artifacts/2933");
+// ART_DIR 可覆盖产物目录：同一套用例可为修复票（如 #3027）另出一份 state-coverage 清单，无需复制用例。
+const ART = path.resolve(
+  process.cwd(),
+  process.env.ART_DIR ?? ".artifacts/2933",
+);
 mkdirSync(ART, { recursive: true });
 
 interface StateRow {
