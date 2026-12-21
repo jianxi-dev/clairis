@@ -447,6 +447,24 @@ pub struct PptxSlide {
     /// 入场动画步骤（`p:timing` 务实子集；无 timing 的页不下发）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animations: Vec<PptxAnimationStep>,
+    /// 渲染级不支持项诊断（chart / SmartArt / OLE / 未知几何 / glow 等）；
+    /// 空数组不下发（无诊断页零残留）。前端据此渲染原位占位卡 + 聚合徽标。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<PptxDiagnostic>,
+}
+
+/// 渲染级不支持项诊断：`kind` 为稳定 token，`shape_id` 内联 `cNvPr/@id`
+/// （只读，不新增形状字段——字段化由并行票负责），`detail` 为人类可读说明。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxDiagnostic {
+    /// chart | unknown-element | unsupported-geometry | unsupported-effect |
+    /// media | missing-media | xml-error | slide-missing
+    pub kind: String,
+    /// 关联形状 id（`p:cNvPr/@id` 的字符串形式；无则 None）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape_id: Option<String>,
+    pub detail: String,
 }
 
 /// 文本 run（DrawingML `a:r`）。
@@ -683,24 +701,19 @@ pub struct PptxShape {
     pub shape_id: Option<String>,
 }
 
-/// 解析告警：畸形 / 未知节点被跳过时聚合记录（不 panic、不整份失败）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PptxParseWarning {
-    pub kind: String,
-    pub detail: String,
-}
-
 #[derive(Debug, Default)]
 struct PptxParseState {
-    warnings: Vec<PptxParseWarning>,
+    diagnostics: Vec<PptxDiagnostic>,
 }
 
 impl PptxParseState {
-    fn warn(&mut self, kind: impl Into<String>, detail: impl Into<String>) {
-        self.warnings.push(PptxParseWarning {
-            kind: kind.into(),
-            detail: detail.into(),
+    fn warn(&mut self, diagnostic: PptxDiagnostic) {
+        let already = self.diagnostics.iter().any(|d| {
+            d.kind == diagnostic.kind && d.shape_id == diagnostic.shape_id
         });
+        if !already {
+            self.diagnostics.push(diagnostic);
+        }
     }
 }
 
@@ -911,7 +924,11 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
             Ok(Event::Eof) => break,
             Ok(_) => {}
             Err(e) => {
-                state.warn("xml-error", format!("slide 解析失败：{e}"));
+                state.warn(PptxDiagnostic {
+                    kind: "xml-error".into(),
+                    shape_id: None,
+                    detail: format!("slide 解析失败：{e}"),
+                });
                 break;
             }
         }
@@ -969,10 +986,15 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
         let xml = match slide_xml.get(&entry) {
             Some(x) => *x,
             None => {
-                state.warn("slide-missing", format!("缺少 slide 条目：{entry}"));
+                state.warn(PptxDiagnostic {
+                    kind: "slide-missing".into(),
+                    shape_id: None,
+                    detail: format!("缺少 slide 条目：{entry}"),
+                });
                 continue;
             }
         };
+        let slide_diag_start = state.diagnostics.len();
         let (title, mut blocks) = parse_slide(xml, &mut state);
         // 标题缺失时退回首个文本块作标题，避免空标题页。
         let title = title.or_else(|| blocks.first().cloned());
@@ -980,6 +1002,8 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
             blocks.retain(|b| b != t);
         }
         let rendered = pptx_render::parse_slide_render(&entry, xml, &parts);
+        let mut diagnostics = state.diagnostics[slide_diag_start..].to_vec();
+        diagnostics.extend(rendered.diagnostics);
         slides.push(PptxSlide {
             title,
             blocks,
@@ -990,14 +1014,15 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
             background_image: rendered.background_image,
             shapes: rendered.shapes,
             animations: rendered.animations,
+            diagnostics,
         });
     }
 
-    if !state.warnings.is_empty() {
+    if !state.diagnostics.is_empty() {
         tracing::warn!(
-            count = state.warnings.len(),
+            count = state.diagnostics.len(),
             "pptx 解析跳过 {} 个畸形 / 未知节点",
-            state.warnings.len()
+            state.diagnostics.len()
         );
     }
     Ok(slides)
@@ -1574,6 +1599,7 @@ mod tests {
             background_image: None,
             shapes: Vec::new(),
             animations: Vec::new(),
+            diagnostics: Vec::new(),
         }];
         let json = serde_json::to_string(&slides).expect("应可序列化");
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -1582,6 +1608,7 @@ mod tests {
         assert_eq!(v[0]["index"], 1, "slide 序号从 1 起");
         assert!(v[0].get("animations").is_none(), "无动画不下发字段");
         assert!(v[0].get("shapes").is_none(), "空 shapes 不下发字段");
+        assert!(v[0].get("diagnostics").is_none(), "空 diagnostics 不下发字段");
     }
 
     #[test]
@@ -1873,6 +1900,7 @@ mod tests {
             title: Some("标题".into()),
             blocks: vec!["正文".into()],
             index: 1,
+            diagnostics: Vec::new(),
             width: None,
             height: None,
             background: None,
@@ -1914,5 +1942,122 @@ mod tests {
         assert_eq!(PathBuf::from(&resolved), sibling);
         assert!(resolve_pptx_media_sync(&path, None, Some("../escape.mp4")).is_err());
         assert!(resolve_pptx_media_sync(&path, Some("ppt/media/../evil.mp4"), None).is_err());
+    }
+
+    fn single_slide_with(slide_xml: &str) -> Vec<PptxSlide> {
+        let dir = temp_dir("diag");
+        let path = dir.path().join("diag.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide_xml.as_bytes()),
+            ],
+        );
+        parse_pptx_document(&path).expect("应解析")
+    }
+
+    fn kinds(slide: &PptxSlide) -> Vec<&str> {
+        slide.diagnostics.iter().map(|d| d.kind.as_str()).collect()
+    }
+
+    #[test]
+    fn diagnostics_chart_graphic_frame_is_reported() {
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="销售图表"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="100" y="200"/><a:ext cx="3000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), vec!["chart"]);
+        let d = &slides[0].diagnostics[0];
+        assert_eq!(d.shape_id.as_deref(), Some("9"));
+        assert!(d.detail.contains("销售图表"), "got {}", d.detail);
+    }
+
+    #[test]
+    fn diagnostics_unknown_preset_geometry_is_reported() {
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="11" name="weird"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="weirdCustomPrst"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), vec!["unsupported-geometry"]);
+        assert_eq!(slides[0].diagnostics[0].shape_id.as_deref(), Some("11"));
+    }
+
+    #[test]
+    fn diagnostics_glow_effect_is_reported_without_failing() {
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="12" name="glow"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill><a:effectLst><a:glow rad="50000"><a:srgbClr val="FFFFFF"/></a:glow></a:effectLst></p:spPr><p:txBody><a:p><a:r><a:t>g</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), vec!["unsupported-effect"]);
+        assert!(slides[0].diagnostics[0].detail.contains("glow"));
+        assert_eq!(slides[0].shapes.len(), 1, "形状仍渲染，不整体失败");
+    }
+
+    #[test]
+    fn diagnostics_known_preset_geometry_is_silent() {
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="13" name="ok"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="123456"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>y</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert!(slides[0].diagnostics.is_empty(), "已知几何不记诊断");
+    }
+
+    #[test]
+    fn diagnostics_serialize_as_camel_case() {
+        let json = serde_json::to_string(&PptxDiagnostic {
+            kind: "chart".into(),
+            shape_id: Some("9".into()),
+            detail: "d".into(),
+        })
+        .unwrap();
+        assert!(json.contains("\"shapeId\""), "got {json}");
+        assert!(json.contains("\"kind\""), "got {json}");
+        let slide_json = serde_json::to_string(&PptxSlide {
+            title: None,
+            blocks: vec![],
+            index: 1,
+            width: None,
+            height: None,
+            background: None,
+            background_image: None,
+            shapes: vec![],
+            animations: vec![],
+            diagnostics: vec![PptxDiagnostic {
+                kind: "chart".into(),
+                shape_id: Some("9".into()),
+                detail: "d".into(),
+            }],
+        })
+        .unwrap();
+        assert!(slide_json.contains("\"diagnostics\""), "got {slide_json}");
+    }
+
+    #[test]
+    fn diagnostics_stable_across_two_parses_and_deduped() {
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="c"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="1" y="2"/><a:ext cx="3" cy="4"/></p:xfrm><a:graphic><a:graphicData uri="chart"><c:chart/></a:graphicData></a:graphic></p:graphicFrame>
+          <p:sp><p:nvSpPr><p:cNvPr id="9" name="dup"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="10" cy="10"/></a:xfrm><a:prstGeom prst="weirdCustomPrst"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let dir = temp_dir("diag-stable");
+        let path = dir.path().join("s.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+            ],
+        );
+        let a = parse_pptx_document(&path).unwrap();
+        let b = parse_pptx_document(&path).unwrap();
+        assert_eq!(a[0].diagnostics, b[0].diagnostics, "两次解析诊断稳定");
+        let chart_count = a[0]
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == "chart" && d.shape_id.as_deref() == Some("9"))
+            .count();
+        assert_eq!(chart_count, 1, "同形状同 kind 去重");
     }
 }

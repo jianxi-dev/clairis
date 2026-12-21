@@ -869,6 +869,123 @@ test("pptx 标题占位：正文在前的页标题严格取占位文本（#2984�
   expect(blockTexts).not.toContain("真实标题");
 });
 
+test("pptx 不支持元素原位占位 + 聚合诊断徽标（#2986）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "图表页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "shape", shapeId: 1, x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "标题", size: 28 }] }] }
+          ],
+          diagnostics: [
+            { kind: "chart", shapeId: "9", detail: "图表 / SmartArt / OLE（销售图表）暂不支持" },
+            { kind: "unsupported-geometry", shapeId: "11", detail: "不支持的预设几何：weirdCustomPrst" }
+          ]
+        },
+        {
+          title: "干净页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "shape", shapeId: 2, x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "干净正文", size: 28 }] }] }
+          ]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/diag-deck.pptx", "");
+
+  // 第 1 页：占位卡 ≥1 且含「图表」/「不支持的形状」文字。
+  const slide1 = page.locator('[data-testid="pptx-slide"][data-slide-index="0"]');
+  await expect(slide1.locator('[data-testid="pptx-placeholder-card"]')).toHaveCount(2);
+  await expect(slide1.locator(".pptx-placeholder-text").first()).toContainText("图表");
+  await expect(slide1.locator(".pptx-placeholder-text").nth(1)).toContainText("不支持的形状");
+
+  // 诊断徽标计数 ≥1，点击展开逐行列表。
+  const badge = page.getByTestId("pptx-diagnostics");
+  await expect(badge).toHaveCount(1);
+  await expect(badge).toHaveText("2 项不支持元素");
+  await badge.click();
+  await expect(page.getByTestId("pptx-diagnostics-list")).toBeVisible();
+  await expect(page.locator(".pptx-diagnostics-list li")).toHaveCount(2);
+
+  // 缩略图同渲染路径也出现占位卡。
+  await expect(
+    page.locator('[data-testid="pptx-thumbnail"]').first().locator(".pptx-thumb-placeholder-card"),
+  ).toHaveCount(2);
+
+  // 第 2 页（无诊断）：占位卡数=0、徽标不渲染。
+  await page.getByTestId("pptx-next").click();
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  const slide2 = page.locator('[data-testid="pptx-slide"][data-slide-index="1"]');
+  await expect(slide2.locator('[data-testid="pptx-placeholder-card"]')).toHaveCount(0);
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveCount(0);
+
+  // 切回第 1 页：占位卡与徽标回归，无残留错乱。
+  await page.getByTestId("pptx-prev").click();
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+  await expect(slide1.locator('[data-testid="pptx-placeholder-card"]')).toHaveCount(2);
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveText("2 项不支持元素");
+
+  await page.screenshot({ path: ".artifacts/2986/open-placeholder.png" });
+});
+
+test("pptx 诊断状态覆盖：切页无残留 / 无诊断页零残留（#2986）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "图表页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", shapeId: 1, x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "标题", size: 28 }] }] }],
+          diagnostics: [{ kind: "chart", shapeId: "9", detail: "图表 / SmartArt / OLE（销售图表）暂不支持" }]
+        },
+        {
+          title: "干净页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", shapeId: 2, x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "干净正文", size: 28 }] }] }]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/clean2986.pptx", "");
+  await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(2);
+  await page.getByTestId("pptx-next").click();
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await expect(page.locator('[data-testid="pptx-slide"][data-slide-index="1"] [data-testid="pptx-placeholder-card"]')).toHaveCount(0);
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveCount(0);
+  await page.screenshot({ path: ".artifacts/2986/empty-diagnostics.png" });
+
+  await page.getByTestId("pptx-prev").click();
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveText("1 项不支持元素");
+  await page.getByTestId("pptx-next").click();
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveCount(0);
+  await expect(page.locator('[data-testid="pptx-slide"][data-slide-index="1"] [data-testid="pptx-placeholder-card"]')).toHaveCount(0);
+  await page.screenshot({ path: ".artifacts/2986/switch-no-residue.png" });
+});
+
+test("pptx 损坏样本 fail-closed：整体失败无可读错误态（#2986）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_pptx_fail__ = ["/Users/test/broken2986.pptx"];`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/broken2986.pptx", "");
+  const viewer = page.getByTestId("pptx-viewer");
+  await expect(viewer).toContainText("不是有效的 PPT 演示");
+  await expect(page.getByTestId("pptx-placeholder-card")).toHaveCount(0);
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveCount(0);
+  await page.screenshot({ path: ".artifacts/2986/corrupt-fail-closed.png" });
+});
+
 test("xlsx 网格外层不显示圆角容器边框（保留横向滚动）", async ({ page }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto(APP_URL, { waitUntil: "networkidle" });

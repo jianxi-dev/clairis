@@ -9,8 +9,9 @@ use base64::Engine as _;
 use std::collections::HashMap;
 
 use super::{
-    PptxAnimTrigger, PptxAnimationStep, PptxBorderEdge, PptxCellBorders, PptxParagraph, PptxParts,
-    PptxRun, PptxShadow, PptxShape, PptxTable, PptxTableCell, PptxTableRow,
+    PptxAnimTrigger, PptxAnimationStep, PptxBorderEdge, PptxCellBorders, PptxDiagnostic,
+    PptxParagraph, PptxParts, PptxRun, PptxShadow, PptxShape, PptxTable, PptxTableCell,
+    PptxTableRow,
 };
 
 /// rel id → (关系类型, 目标, 是否外部 TargetMode)。
@@ -947,6 +948,27 @@ struct ShapeContext<'a> {
     master_body_color: Option<String>,
     master_other_color: Option<String>,
     accent: Option<String>,
+    diagnostics: &'a mut Vec<PptxDiagnostic>,
+}
+
+impl ShapeContext<'_> {
+    fn diagnose(&mut self, diagnostic: PptxDiagnostic) {
+        let already = self
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == diagnostic.kind && d.shape_id == diagnostic.shape_id);
+        if !already {
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    fn shape_id_str(c_nv_pr: Option<&XmlNode>) -> Option<String> {
+        c_nv_pr.and_then(|c| c.attr("id")).map(|s| s.to_string())
+    }
+
+    fn shape_name(c_nv_pr: Option<&XmlNode>) -> Option<String> {
+        c_nv_pr.and_then(|c| c.attr("name")).map(|s| s.to_string())
+    }
 }
 
 fn shape_style_color(
@@ -1076,26 +1098,45 @@ fn parse_cell_border_edge(
     }
 }
 
+/// 解析形状外阴影；命中 glow / reflection / pattFill 等不支持效果时返回
+/// （None, Some(效果名)），由调用方记 diagnostic；outerShdw / innerShdw 正常解析。
 fn parse_shadow(
     sp_pr: &XmlNode,
     theme: &Theme,
     clr_map: &HashMap<String, String>,
-) -> Option<PptxShadow> {
-    let effect = sp_pr.child("effectLst")?;
-    let shdw = effect
+) -> (Option<PptxShadow>, Option<String>) {
+    let Some(effect) = sp_pr.child("effectLst") else {
+        return (None, None);
+    };
+    let unsupported = effect.children.iter().find_map(|c| match c.local() {
+        "glow" => Some("glow"),
+        "reflection" => Some("reflection"),
+        "pattFill" => Some("pattFill"),
+        _ => None,
+    });
+    if unsupported.is_some() {
+        return (None, unsupported.map(|s| s.to_string()));
+    }
+    let Some(shdw) = effect
         .children
         .iter()
-        .find(|c| matches!(c.local(), "outerShdw" | "innerShdw"))?;
+        .find(|c| matches!(c.local(), "outerShdw" | "innerShdw"))
+    else {
+        return (None, None);
+    };
     let blur = attr_f64(shdw, "blurRad").unwrap_or(0.0);
     let dist = attr_f64(shdw, "dist").unwrap_or(0.0);
     let dir = attr_f64(shdw, "dir").unwrap_or(0.0) / 60000.0;
     let color = first_color(shdw, theme, clr_map).unwrap_or_else(|| "#00000080".to_string());
-    Some(PptxShadow {
-        blur,
-        dist,
-        dir,
-        color,
-    })
+    (
+        Some(PptxShadow {
+            blur,
+            dist,
+            dir,
+            color,
+        }),
+        None,
+    )
 }
 
 fn path_num(value: f64) -> String {
@@ -1182,10 +1223,144 @@ fn shape_id_of(c_nv_pr: Option<&XmlNode>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// 前端可渲染的预设几何集合（与 `PptxViewer.tsx::geomClipPath` 及 ShapeNode 的
+/// roundRect / ellipse 分支一致）。集合外的 prstGeom 记 unsupported-geometry 诊断。
+fn is_known_preset_geometry(prst: &str) -> bool {
+    matches!(
+        prst.to_ascii_lowercase().as_str(),
+        "rect"
+            | "roundrect"
+            | "round2diagrect"
+            | "round2samerect"
+            | "ellipse"
+            | "line"
+            | "diamond"
+            | "rightarrow"
+            | "leftarrow"
+            | "downarrow"
+            | "uparrow"
+            | "chevron"
+            | "pentagon"
+            | "homeplate"
+            | "hexagon"
+            | "triangle"
+            | "isoscelestriangle"
+            | "rttriangle"
+            | "parallelogram"
+            | "trapezoid"
+            | "nonisoscelestrapezoid"
+            | "flowchartalternateprocess"
+            | "flowchartprocess"
+            | "flowchartdecision"
+            | "flowchartdata"
+            | "flowchartpredefinedprocess"
+            | "flowchartinternalstorage"
+            | "flowchartdocument"
+            | "flowchartmultidocument"
+            | "flowchartterminator"
+            | "flowchartpreparation"
+            | "flowchartmanualinput"
+            | "flowchartmanualoperation"
+            | "flowchartconnector"
+            | "flowchartpunchedcard"
+            | "flowchartpunchedtape"
+            | "flowchartsummingjunction"
+            | "flowchartor"
+            | "flowchartcollate"
+            | "flowchartsort"
+            | "flowchartextract"
+            | "flowchartmerge"
+            | "flowchartofflinestorage"
+            | "flowchartonlinestorage"
+            | "flowchartmagneticdisk"
+            | "flowchartmagneticdrum"
+            | "flowchartdisplay"
+            | "flowchartdelay"
+            | "flowchartsequentialaccessstorage"
+            | "bentconnector2"
+            | "bentconnector3"
+            | "bentconnector4"
+            | "bentconnector5"
+            | "curvedconnector2"
+            | "curvedconnector3"
+            | "curvedconnector4"
+            | "curvedconnector5"
+            | "straightconnector1"
+            | "arc"
+            | "bracePair"
+            | "bracketPair"
+            | "leftbrace"
+            | "rightbrace"
+            | "leftbracket"
+            | "rightbracket"
+            | "moon"
+            | "cloud"
+            | "smileyface"
+            | "heart"
+            | "star5"
+            | "star6"
+            | "star8"
+            | "star12"
+            | "star16"
+            | "star24"
+            | "star32"
+            | "wedgerectcallout"
+            | "wedgeroundrectcallout"
+            | "wedgeellipsecallout"
+            | "cloudcallout"
+            | "bordercallout1"
+            | "bordercallout2"
+            | "bordercallout3"
+            | "accentcallout1"
+            | "accentcallout2"
+            | "accentcallout3"
+            | "callout1"
+            | "callout2"
+            | "callout3"
+            | "nosmoking"
+            | "donut"
+            | "blockarc"
+            | "pie"
+            | "piewedge"
+            | "frame"
+            | "halfframe"
+            | "corner"
+            | "diagstripe"
+            | "chord"
+            | "teardrop"
+            | "tape"
+            | "can"
+            | "cube"
+            | "bevel"
+            | "cornertabs"
+            | "squaretabs"
+            | "plaque"
+            | "oval"
+            | "foldedcorner"
+            | "scroll"
+            | "wave"
+            | "doublewave"
+            | "plus"
+            | "mathplus"
+            | "mathminus"
+            | "mathmultiply"
+            | "mathdivide"
+            | "mathequal"
+            | "mathnotequal"
+            | "leftrightarrow"
+            | "quadarrow"
+            | "leftrightuparrow"
+            | "bentarrow"
+            | "uturnarrow"
+            | "stripedrightarrow"
+            | "notchedrightarrow"
+    )
+}
+
 fn parse_sp_shape(
     node: &XmlNode,
     map: Map,
-    ctx: &ShapeContext,
+    ctx: &mut ShapeContext,
     static_shape: bool,
     group_fill: Option<&str>,
 ) -> Option<PptxShape> {
@@ -1243,6 +1418,18 @@ fn parse_sp_shape(
         .child("prstGeom")
         .and_then(|g| g.attr("prst"))
         .map(|s| s.to_string());
+    if let Some(geom_name) = geom.as_deref() {
+        if !is_known_preset_geometry(geom_name) {
+            let c_nv_pr = node.child("nvSpPr").and_then(|nv| nv.child("cNvPr"));
+            ctx.diagnose(PptxDiagnostic {
+                kind: "unsupported-geometry".into(),
+                shape_id: ShapeContext::shape_id_str(c_nv_pr),
+                detail: format!(
+                    "不支持的预设几何：{geom_name}（按矩形占位，形状文本保留）"
+                ),
+            });
+        }
+    }
     let round_adj = if geom
         .as_deref()
         .map(|g| g.eq_ignore_ascii_case("roundRect"))
@@ -1267,7 +1454,15 @@ fn parse_sp_shape(
         None
     };
     let custom = parse_custom_path(sp_pr);
-    let shadow = parse_shadow(sp_pr, ctx.theme, ctx.clr_map);
+    let (shadow, unsupported_effect) = parse_shadow(sp_pr, ctx.theme, ctx.clr_map);
+    if let Some(effect_name) = unsupported_effect {
+        let c_nv_pr = node.child("nvSpPr").and_then(|nv| nv.child("cNvPr"));
+        ctx.diagnose(PptxDiagnostic {
+            kind: "unsupported-effect".into(),
+            shape_id: ShapeContext::shape_id_str(c_nv_pr),
+            detail: format!("不支持的效果：{effect_name}（已跳过，形状其余样式保留）"),
+        });
+    }
     let head_end = parse_line_end(ln, "headEnd");
     let tail_end = parse_line_end(ln, "tailEnd");
 
@@ -1377,7 +1572,7 @@ fn parse_sp_shape(
     })
 }
 
-fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<PptxShape> {
+fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<PptxShape> {
     let sp_pr = node.child("spPr")?;
     let xfrm = sp_pr.child("xfrm").and_then(parse_xfrm)?;
     let blip = find_desc(node, "blip")?;
@@ -1387,7 +1582,18 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<PptxS
         .or_else(|| blip.attr("r:link"))
         .or_else(|| blip.attr("link"))?;
     let entry = ctx.rels.get(embed)?;
-    let bytes = ctx.parts.media.get(entry)?;
+    let bytes = match ctx.parts.media.get(entry) {
+        Some(b) => b,
+        None => {
+            let c_nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("cNvPr"));
+            ctx.diagnose(PptxDiagnostic {
+                kind: "missing-media".into(),
+                shape_id: ShapeContext::shape_id_str(c_nv_pr),
+                detail: format!("缺少嵌入图片：{entry}（已按占位显示）"),
+            });
+            return None;
+        }
+    };
     let mime = mime_for(entry)?;
     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
     let (x, y) = map.apply(xfrm.x, xfrm.y);
@@ -1700,7 +1906,7 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         .and_then(|g| g.attr("prst"))
         .map(|s| s.to_string())
         .unwrap_or_else(|| "line".to_string());
-    let shadow = parse_shadow(sp_pr, ctx.theme, ctx.clr_map);
+    let (shadow, _) = parse_shadow(sp_pr, ctx.theme, ctx.clr_map);
     let head_end = parse_line_end(ln, "headEnd");
     let tail_end = parse_line_end(ln, "tailEnd");
     Some(PptxShape {
@@ -1741,7 +1947,7 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
 fn walk_sp_tree(
     container: &XmlNode,
     map: Map,
-    ctx: &ShapeContext,
+    ctx: &mut ShapeContext,
     out: &mut Vec<PptxShape>,
     static_shape: bool,
     group_fill: Option<&str>,
@@ -1766,6 +1972,18 @@ fn walk_sp_tree(
             "graphicFrame" => {
                 if let Some(shape) = parse_table_node(child, map, ctx) {
                     out.push(shape);
+                } else {
+                    let c_nv_pr = child
+                        .child("nvGraphicFramePr")
+                        .and_then(|nv| nv.child("cNvPr"));
+                    let name = ShapeContext::shape_name(c_nv_pr).unwrap_or_else(|| "未命名".into());
+                    ctx.diagnose(PptxDiagnostic {
+                        kind: "chart".into(),
+                        shape_id: ShapeContext::shape_id_str(c_nv_pr),
+                        detail: format!(
+                            "图表 / SmartArt / OLE（{name}）暂不支持，已按原位占位"
+                        ),
+                    });
                 }
             }
             "cxnSp" => {
@@ -1818,7 +2036,20 @@ fn walk_sp_tree(
                     inherited_fill.as_deref(),
                 );
             }
-            _ => {}
+            other => {
+                let c_nv_pr = child
+                    .child("nvSpPr")
+                    .or_else(|| child.child("nvPicPr"))
+                    .or_else(|| child.child("nvGraphicFramePr"))
+                    .or_else(|| child.child("nvGrpSpPr"))
+                    .or_else(|| child.child("nvCxnSpPr"))
+                    .and_then(|nv| nv.child("cNvPr"));
+                ctx.diagnose(PptxDiagnostic {
+                    kind: "unknown-element".into(),
+                    shape_id: ShapeContext::shape_id_str(c_nv_pr),
+                    detail: format!("未知元素 <{other}> 暂不支持，已跳过"),
+                });
+            }
         }
     }
 }
@@ -1927,7 +2158,8 @@ fn parse_master(
     let mut static_shapes = Vec::new();
     if let Some(sp_tree) = root.child("cSld").and_then(|c| c.child("spTree")) {
         let empty_placeholders: PlaceholderMap = HashMap::new();
-        let ctx = ShapeContext {
+        let mut ignored = Vec::new();
+        let mut ctx = ShapeContext {
             theme,
             clr_map,
             rels: &master_rels_map,
@@ -1941,11 +2173,12 @@ fn parse_master(
             master_body_color: body_color.clone(),
             master_other_color: other_color.clone(),
             accent: theme.colors.get("accent1").cloned(),
+            diagnostics: &mut ignored,
         };
         walk_sp_tree(
             sp_tree,
             Map::identity(),
-            &ctx,
+            &mut ctx,
             &mut static_shapes,
             true,
             None,
@@ -2000,7 +2233,8 @@ fn parse_layout(
     let mut static_shapes = Vec::new();
     if let Some(sp_tree) = root.child("cSld").and_then(|c| c.child("spTree")) {
         let empty_placeholders: PlaceholderMap = HashMap::new();
-        let ctx = ShapeContext {
+        let mut ignored = Vec::new();
+        let mut ctx = ShapeContext {
             theme,
             clr_map,
             rels: &layout_rels_map,
@@ -2014,11 +2248,12 @@ fn parse_layout(
             master_body_color: master.body_color.clone(),
             master_other_color: master.other_color.clone(),
             accent: theme.colors.get("accent1").cloned(),
+            diagnostics: &mut ignored,
         };
         walk_sp_tree(
             sp_tree,
             Map::identity(),
-            &ctx,
+            &mut ctx,
             &mut static_shapes,
             true,
             None,
@@ -2039,6 +2274,7 @@ pub struct RenderedSlide {
     pub background: Option<String>,
     pub background_image: Option<String>,
     pub animations: Vec<PptxAnimationStep>,
+    pub diagnostics: Vec<PptxDiagnostic>,
 }
 
 // ── 入场动画（p:timing 务实子集，#2945）─────────────────────
@@ -2146,6 +2382,7 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
             background: None,
             background_image: None,
             animations: Vec::new(),
+            diagnostics: Vec::new(),
         };
     };
     let clr_map = read_override_clr_map(&root, &default_map);
@@ -2216,7 +2453,8 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
         }
     }
 
-    let ctx = ShapeContext {
+    let mut diagnostics: Vec<PptxDiagnostic> = Vec::new();
+    let mut ctx = ShapeContext {
         theme: &theme,
         clr_map: &clr_map,
         rels: &slide_rels_map,
@@ -2230,6 +2468,7 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
         master_body_color: master_info.body_color.clone(),
         master_other_color: master_info.other_color.clone(),
         accent: theme.colors.get("accent1").cloned(),
+        diagnostics: &mut diagnostics,
     };
 
     let mut shapes: Vec<PptxShape> = Vec::new();
@@ -2240,7 +2479,7 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
     }
     shapes.extend(layout_info.static_shapes);
     if let Some(sp_tree) = root.child("cSld").and_then(|c| c.child("spTree")) {
-        walk_sp_tree(sp_tree, Map::identity(), &ctx, &mut shapes, false, None);
+        walk_sp_tree(sp_tree, Map::identity(), &mut ctx, &mut shapes, false, None);
     }
 
     let own_bg = root.child("cSld").and_then(|c| c.child("bg"));
@@ -2260,5 +2499,6 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
         background,
         background_image,
         animations: parse_timing_animations(&root),
+        diagnostics,
     }
 }
