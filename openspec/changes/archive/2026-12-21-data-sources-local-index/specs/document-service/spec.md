@@ -134,6 +134,11 @@
 
 系统 SHALL 定义统一的 `SourceRef` 结构，字段 SHALL 为 `sourceId` / `docKey` / `kind` / `title` / `locator`（含 `sheet` / `range` / `headingPath` / `slide` / `shapeId` / `unitId`）/ `quote` / `revision` / `capturedAt`；源文档的 `docKey` SHALL 为 `"<source_id>:<normalized_rel_path>"`（持久身份），临时句柄文档的 `docKey` SHALL 为 `doc:<canonicalPath>` 占位且 SHALL NOT 入索引；`revision` SHALL 单独记录用于 stale 检测；Rust 序列化 SHALL 用 camelCase，字段名 SHALL 与前端 TS 接口逐一对齐。
 
+#### Scenario: 字段名前后端一致
+
+- **WHEN** 对 `SourceRef` 的 Rust 结构做序列化
+- **THEN** 输出字段名 SHALL 与前端 TS 接口字段名逐一相同（camelCase）
+
 #### Scenario: 源文档 docKey 口径
 
 - **WHEN** 构造一份已注册源文档的 `SourceRef`

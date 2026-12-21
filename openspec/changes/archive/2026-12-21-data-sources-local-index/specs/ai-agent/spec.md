@@ -39,29 +39,6 @@ agent SHALL 以 OpenAI 兼容 `chat/completions` 调用，携带 14 个工具的
 - **WHEN** 模型给 `doc_outline` / `doc_read_units` / `workspace_search` / `table_query` 传入 `path` 字段
 - **THEN** 工具 SHALL 返回参数校验错误，SHALL NOT 读取任何文件
 
-### Requirement: 当前文档结构与证据卡工具
-
-系统 SHALL 提供 `doc_outline` / `doc_read_units` 工具，接受 `handleId`（当前文档临时 `DocumentHandle` 句柄模式）**或** `sourceId` + `docKey`（已索引源文档源模式），经后端注册表 / 索引读取结构（DOCX 顶层结构单元 + `blockKey` / XLSX `sheet` 与 `range` / DRAWIO 页 / Markdown 标题结构），并产出带 `SourceRef` 的证据单元；句柄模式 SHALL NOT 要求先注册 source 或建立索引。工具 SHALL 仅接受 `handleId` / `sourceId` / `docKey` / `unitIds` / `anchor` 等内部引用，SHALL NOT 接受路径。`suggestion_create` / `suggestion_list` SHALL 仅对 Markdown 文档生效，对其他格式返回结构化错误。
-
-#### Scenario: 句柄模式不注册 source 也能读结构
-
-- **WHEN** 未注册任何数据源，用户对当前打开的文档调用问答
-- **THEN** 工具 SHALL 返回带证据单元的答案（citations 长度 ≥ 1），SHALL NOT 出现 `source_required` 错误
-
-#### Scenario: 源模式读结构
-
-- **WHEN** 模型传 `sourceId` + `docKey` 调用 `doc_outline`
-- **THEN** 工具 SHALL 返回该源文档的结构单元，`sourceRef.sourceId` SHALL 等于传入的 `sourceId`
-
-#### Scenario: DOCX/XLSX/DRAWIO 结构锚点进入证据单元
-
-- **WHEN** 对当前打开的 DOCX / XLSX / DRAWIO 调用 `doc_outline`
-- **THEN** DOCX 单元 `locator.unitId` SHALL 为对应 `blockKey`，XLSX 单元 `locator.sheet` 与 `locator.range` SHALL 非空，DRAWIO 页单元 `locator.unitId` SHALL 非空
-
-#### Scenario: 非 Markdown 拒绝生成建议
-
-- **WHEN** 对 DOCX / XLSX / DRAWIO 调用 `suggestion_create`
-- **THEN** 工具 SHALL 返回结构化 `suggestion_markdown_only` 错误，SHALL NOT 写入任何文件
 
 ## ADDED Requirements
 
@@ -122,3 +99,35 @@ agent SHALL 以 OpenAI 兼容 `chat/completions` 调用，携带 14 个工具的
 
 - **WHEN** 对 Markdown 文档调用 `table_query`
 - **THEN** 工具 SHALL 返回 `table_query_xlsx_only`，磁盘文件数变化 SHALL 为 0
+
+## REMOVED Requirements
+
+### Requirement: 当前文档结构与证据卡工具
+
+- **Reason**: 本 change 将其扩为「当前文档与源文档结构与证据卡工具」（句柄模式 + 源模式）；原「workspace_search / table_query 本 change 不启用」为时序约束，随 14 工具启用废止（新约束见 ADDED「工作区搜索工具」「表格查询工具」）。
+
+## ADDED Requirements
+
+### Requirement: 当前文档与源文档结构与证据卡工具
+
+系统 SHALL 提供 `doc_outline` / `doc_read_units` 工具，接受 `handleId`（当前文档临时 `DocumentHandle` 句柄模式）**或** `sourceId` + `docKey`（已索引源文档源模式），经后端注册表 / 索引读取结构（DOCX 顶层结构单元 + `blockKey` / XLSX `sheet` 与 `range` / DRAWIO 页 / Markdown 标题结构），并产出带 `SourceRef` 的证据单元；句柄模式 SHALL NOT 要求先注册 source 或建立索引。工具 SHALL 仅接受 `handleId` / `sourceId` / `docKey` / `unitIds` / `anchor` 等内部引用，SHALL NOT 接受路径。`suggestion_create` / `suggestion_list` SHALL 仅对 Markdown 文档生效，对其他格式返回结构化错误。
+
+#### Scenario: 不注册 source 也能读当前文档结构
+
+- **WHEN** 未注册任何数据源，用户对当前打开的文档调用问答
+- **THEN** 工具 SHALL 返回带证据单元的答案（citations 长度 ≥ 1），SHALL NOT 出现 `source_required` 错误
+
+#### Scenario: 源模式读结构
+
+- **WHEN** 模型传 `sourceId` + `docKey` 调用 `doc_outline`
+- **THEN** 工具 SHALL 返回该源文档的结构单元，`sourceRef.sourceId` SHALL 等于传入的 `sourceId`
+
+#### Scenario: DOCX/XLSX/DRAWIO 结构锚点进入证据单元
+
+- **WHEN** 对当前打开的 DOCX / XLSX / DRAWIO 调用 `doc_outline`
+- **THEN** DOCX 单元 `locator.unitId` SHALL 为对应 `blockKey`，XLSX 单元 `locator.sheet` 与 `locator.range` SHALL 非空，DRAWIO 页单元 `locator.unitId` SHALL 非空
+
+#### Scenario: 非 Markdown 拒绝生成建议
+
+- **WHEN** 对 DOCX / XLSX / DRAWIO 调用 `suggestion_create`
+- **THEN** 工具 SHALL 返回结构化 `suggestion_markdown_only` 错误，SHALL NOT 写入任何文件
