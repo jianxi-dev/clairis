@@ -1300,4 +1300,73 @@
   font-size: clamp(1.25rem, 3vw, 2.5rem);
 }
 
+/* 入场动画（#2945）：只在演示覆盖层内生效；只用受控属性（visibility /
+   opacity / transform / clip-path），无脚本、无外链。编辑态 / 缩略图
+   不挂这些类，始终渲染最终状态。 */
+.pptx-presentation .pptx-anim-pre {
+  visibility: hidden;
+}
+
+.pptx-presentation .pptx-anim-enter {
+  animation-duration: 500ms;
+  animation-timing-function: ease-out;
+  animation-fill-mode: both;
+}
+
+.pptx-presentation .pptx-anim-enter.pptx-anim-fade {
+  animation-name: pptx-anim-fade-in;
+}
+
+.pptx-presentation .pptx-anim-enter.pptx-anim-fly {
+  animation-name: pptx-anim-fly-in;
+}
+
+.pptx-presentation .pptx-anim-enter.pptx-anim-wipe {
+  animation-name: pptx-anim-wipe-in;
+}
+
+.pptx-presentation .pptx-anim-enter.pptx-anim-zoom {
+  animation-name: pptx-anim-zoom-in;
+}
+
+@keyframes pptx-anim-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pptx-anim-fly-in {
+  from {
+    opacity: 0;
+    transform: translateY(-40%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pptx-anim-wipe-in {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes pptx-anim-zoom-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 

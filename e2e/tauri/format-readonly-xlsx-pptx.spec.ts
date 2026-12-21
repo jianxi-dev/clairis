@@ -321,6 +321,143 @@ test("pptx 全屏演示首尾循环翻页（末页→回第 1 页 / 第 1 页←
   await expect(overlay).toHaveCount(0);
 });
 
+// #2945 演示入场动画夹具：第 1 页 3 个形状（shapeId 1/2/3），shape 2/3 各挂
+// 一个 onClick 淡入步骤；第 2 页无动画（「→」应直接翻页）。
+const PPTX_ANIM_SLIDES = `
+  window.__biaoyue_pptx_slides__ = [
+    {
+      title: "动画页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+      shapes: [
+        { shapeId: 1, kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "始终可见", size: 28 }] }] },
+        { shapeId: 2, kind: "shape", x: 0, y: 1000000, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "动画一", size: 28 }] }] },
+        { shapeId: 3, kind: "shape", x: 0, y: 2000000, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "动画二", size: 28 }] }] }
+      ],
+      animations: [
+        { shapeId: 2, effect: "fade", trigger: "onClick" },
+        { shapeId: 3, effect: "fade", trigger: "onClick" }
+      ]
+    },
+    {
+      title: "第二页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+      shapes: [{ shapeId: 1, kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第二页正文", size: 28 }] }] }]
+    }
+  ];
+`;
+
+test("pptx 演示入场动画：初始隐藏 → 步进出现 → 播完翻页（#2945）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({ content: PPTX_ANIM_SLIDES });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/anim-deck.pptx", "");
+
+  await page.getByTestId("pptx-present").click();
+  const overlay = page.getByTestId("pptx-presentation");
+  await expect(overlay).toBeVisible();
+  const canvas = page.locator(".pptx-presentation-canvas");
+  await expect(canvas).toContainText("始终可见");
+  await page.screenshot({ path: ".artifacts/2945/anim-initial-hidden.png" });
+
+  const shape1 = canvas.locator('[data-pptx-shape-id="1"]');
+  const shape2 = canvas.locator('[data-pptx-shape-id="2"]');
+  const shape3 = canvas.locator('[data-pptx-shape-id="3"]');
+  await expect(shape1).toHaveCount(1);
+  await expect(shape2).toHaveCount(1);
+  await expect(shape3).toHaveCount(1);
+  const visibilityOf = (loc: ReturnType<typeof canvas.locator>) =>
+    loc.evaluate((el) => getComputedStyle(el).visibility);
+  // 前置态是 visibility:hidden 而 opacity 恒为 1，单看 opacity 无法区分
+  // 「还没出现」与「淡入完成」；用组合态做出现判定。
+  const stateOf = (loc: ReturnType<typeof canvas.locator>) =>
+    loc.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return `${s.visibility}/${s.opacity}`;
+    });
+
+  // 初始：无动画的形状可见，两个动画对象先隐藏。
+  expect(await visibilityOf(shape1)).toBe("visible");
+  expect(await visibilityOf(shape2)).toBe("hidden");
+  expect(await visibilityOf(shape3)).toBe("hidden");
+
+  // 第 1 次 →：出现第 1 组（淡入到 opacity 1）。
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => stateOf(shape2), { timeout: 2000 }).toBe("visible/1");
+  expect(await visibilityOf(shape3)).toBe("hidden");
+  await page.screenshot({ path: ".artifacts/2945/anim-step1.png" });
+
+  // 第 2 次 →：出现第 2 组。
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => stateOf(shape3), { timeout: 2000 }).toBe("visible/1");
+  expect(await visibilityOf(shape2)).toBe("visible");
+  await page.screenshot({ path: ".artifacts/2945/anim-step2.png" });
+
+  // 第 3 次 →：动画播完，翻到第 2 页。
+  await page.keyboard.press("ArrowRight");
+  await expect(canvas).toContainText("第二页正文");
+
+  // 无动画页按 → 直接翻页（循环回第 1 页）。
+  await page.keyboard.press("ArrowRight");
+  await expect(canvas).toContainText("始终可见");
+
+  await page.keyboard.press("Escape");
+  await expect(overlay).toHaveCount(0);
+});
+
+test("pptx 演示自动播放动画：afterPrevious 延时步骤无需点击自动出现（#2945）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "自动页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { shapeId: 1, kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "静态对象", size: 28 }] }] },
+            { shapeId: 2, kind: "shape", x: 0, y: 1000000, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "自动出现", size: 28 }] }] }
+          ],
+          animations: [{ shapeId: 2, effect: "fade", trigger: "afterPrevious", delayMs: 300 }]
+        },
+        {
+          title: "第二页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ shapeId: 1, kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第二页正文", size: 28 }] }] }]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/auto-deck.pptx", "");
+
+  await page.getByTestId("pptx-present").click();
+  const overlay = page.getByTestId("pptx-presentation");
+  await expect(overlay).toBeVisible();
+  const canvas = page.locator(".pptx-presentation-canvas");
+  const shape2 = canvas.locator('[data-pptx-shape-id="2"]');
+  await expect(shape2).toHaveCount(1);
+
+  // 前置态：visibility:hidden（opacity 恒 1，不作出现判据）。
+  const stateOf = () =>
+    shape2.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return `${s.visibility}/${s.opacity}`;
+    });
+  expect(await stateOf()).toBe("hidden/1");
+
+  // 进入页面后无任何点击：300ms 延时 + 淡入，≤2s 内自动出现。
+  await expect.poll(stateOf, { timeout: 2500 }).toBe("visible/1");
+  await page.screenshot({ path: ".artifacts/2945/anim-autoplay.png" });
+
+  // 自动组播完后按 → 直接翻页。
+  await page.keyboard.press("ArrowRight");
+  await expect(canvas).toContainText("第二页正文");
+
+  await page.keyboard.press("Escape");
+  await expect(overlay).toHaveCount(0);
+});
+
 test("结构化 pptx：左侧缩略图 / 全屏演示 / 视频点击交给视频页签引擎", async ({
   page,
 }) => {

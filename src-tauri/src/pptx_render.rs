@@ -9,8 +9,8 @@ use base64::Engine as _;
 use std::collections::HashMap;
 
 use super::{
-    PptxBorderEdge, PptxCellBorders, PptxParagraph, PptxParts, PptxRun, PptxShadow, PptxShape,
-    PptxTable, PptxTableCell, PptxTableRow,
+    PptxAnimTrigger, PptxAnimationStep, PptxBorderEdge, PptxCellBorders, PptxParagraph, PptxParts,
+    PptxRun, PptxShadow, PptxShape, PptxTable, PptxTableCell, PptxTableRow,
 };
 
 /// rel id → (关系类型, 目标, 是否外部 TargetMode)。
@@ -1175,6 +1175,10 @@ fn parse_line_end(ln: Option<&XmlNode>, name: &str) -> Option<String> {
         .map(|t| t.to_string())
 }
 
+fn shape_id_of(c_nv_pr: Option<&XmlNode>) -> Option<f64> {
+    c_nv_pr.and_then(|c| attr_f64(c, "id"))
+}
+
 fn parse_sp_shape(
     node: &XmlNode,
     map: Map,
@@ -1366,6 +1370,7 @@ fn parse_sp_shape(
         link_action,
         media_entry,
         media_kind,
+        shape_id: shape_id_of(c_nv_pr),
     })
 }
 
@@ -1418,6 +1423,7 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<PptxS
         link_action,
         media_entry,
         media_kind,
+        shape_id: shape_id_of(node.child("nvPicPr").and_then(|nv| nv.child("cNvPr"))),
     })
 }
 
@@ -1670,6 +1676,10 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         link_action: None,
         media_entry: None,
         media_kind: None,
+        shape_id: shape_id_of(
+            node.child("nvGraphicFramePr")
+                .and_then(|nv| nv.child("cNvPr")),
+        ),
     })
 }
 
@@ -1721,6 +1731,7 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         link_action: None,
         media_entry: None,
         media_kind: None,
+        shape_id: shape_id_of(node.child("nvCxnSpPr").and_then(|nv| nv.child("cNvPr"))),
     })
 }
 
@@ -2024,6 +2035,93 @@ pub struct RenderedSlide {
     pub shapes: Vec<PptxShape>,
     pub background: Option<String>,
     pub background_image: Option<String>,
+    pub animations: Vec<PptxAnimationStep>,
+}
+
+// ── 入场动画（p:timing 务实子集，#2945）─────────────────────
+//
+// OOXML `<p:timing>` 结构为 tmRoot(par) → mainSeq(seq) → 点击组(par) →
+// 效果(par) → 行为（set / animEffect / anim / animScale）。这里不建模完整
+// 时间树：按文档序深度优先收集 `cTn@nodeType ∈ clickEffect|withEffect|
+// afterEffect` 的效果节点，每个效果节点产出一步（目标 spid + 效果 token +
+// 触发 + 延时）；未知节点跳过，无 timing / 无 spTgt 的效果不计步。
+
+fn parse_timing_animations(root: &XmlNode) -> Vec<PptxAnimationStep> {
+    let Some(timing) = root.child("timing") else {
+        return Vec::new();
+    };
+    let Some(tn_lst) = timing.child("tnLst") else {
+        return Vec::new();
+    };
+    let mut steps = Vec::new();
+    for top in &tn_lst.children {
+        collect_anim_steps(top, &mut steps);
+    }
+    steps
+}
+
+fn collect_anim_steps(node: &XmlNode, out: &mut Vec<PptxAnimationStep>) {
+    if node.is("cTn") {
+        if let Some(step) = parse_effect_step(node) {
+            out.push(step);
+            // effect 节点内部只有行为（set / anim*），不再下钻。
+            return;
+        }
+    }
+    for child in &node.children {
+        collect_anim_steps(child, out);
+    }
+}
+
+fn parse_effect_step(ctn: &XmlNode) -> Option<PptxAnimationStep> {
+    let trigger = match ctn.attr("nodeType").map(|v| v.to_ascii_lowercase())?.as_str() {
+        "clickeffect" => PptxAnimTrigger::OnClick,
+        "witheffect" => PptxAnimTrigger::WithPrevious,
+        "aftereffect" => PptxAnimTrigger::AfterPrevious,
+        _ => return None,
+    };
+    let shape_id = find_desc(ctn, "spTgt").and_then(|t| attr_f64(t, "spid"))?;
+    let effect = anim_effect_kind(ctn);
+    let delay_ms = ctn
+        .attr("delay")
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .or_else(|| {
+            ctn.child("stCondLst")
+                .map(|lst| {
+                    lst.children
+                        .iter()
+                        .find_map(|cond| attr_f64(cond, "delay"))
+                })
+                .unwrap_or(None)
+        })
+        .filter(|d| *d > 0.0);
+    Some(PptxAnimationStep {
+        shape_id,
+        effect,
+        trigger,
+        delay_ms,
+    })
+}
+
+fn anim_effect_kind(ctn: &XmlNode) -> String {
+    if let Some(ae) = find_desc(ctn, "animEffect") {
+        let filter = ae.attr("filter").unwrap_or("").trim().to_ascii_lowercase();
+        let token = filter
+            .split(['(', ' '])
+            .next()
+            .unwrap_or("")
+            .to_string();
+        if !token.is_empty() {
+            return token;
+        }
+    }
+    if find_desc(ctn, "animScale").is_some() {
+        return "zoom".into();
+    }
+    if find_desc(ctn, "anim").is_some() {
+        return "fly".into();
+    }
+    "appear".into()
 }
 
 pub fn parse_slide_size(presentation_xml: &str) -> (Option<f64>, Option<f64>) {
@@ -2044,6 +2142,7 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
             shapes: Vec::new(),
             background: None,
             background_image: None,
+            animations: Vec::new(),
         };
     };
     let clr_map = read_override_clr_map(&root, &default_map);
@@ -2157,5 +2256,6 @@ pub fn parse_slide_render(slide_entry: &str, slide_xml: &str, parts: &PptxParts)
         shapes,
         background,
         background_image,
+        animations: parse_timing_animations(&root),
     }
 }

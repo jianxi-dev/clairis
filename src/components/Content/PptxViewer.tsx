@@ -113,6 +113,8 @@ export interface PptxShape {
   y: number;
   w: number;
   h: number;
+  /** 形状 id（p:cNvPr/@id；用于匹配 p:timing 的 p:spTgt/@spid）。 */
+  shapeId?: number | null;
   rotation?: number | null;
   geom?: string | null;
   fill?: string | null;
@@ -144,6 +146,13 @@ export interface PptxShape {
   mediaKind?: string | null;
 }
 
+export interface PptxAnimationStep {
+  shapeId: number;
+  effect: string;
+  trigger: "onClick" | "withPrevious" | "afterPrevious";
+  delayMs?: number | null;
+}
+
 export interface PptxSlide {
   title: string | null;
   blocks: string[];
@@ -152,6 +161,7 @@ export interface PptxSlide {
   background?: string | null;
   backgroundImage?: string | null;
   shapes?: PptxShape[];
+  animations?: PptxAnimationStep[] | null;
 }
 
 interface PptxViewerProps {
@@ -491,11 +501,13 @@ function TableShape({
   ctx,
   style,
   thumbnail,
+  anim,
 }: {
   shape: PptxShape;
   ctx: RenderCtx;
   style: CSSProperties;
   thumbnail?: boolean;
+  anim?: PptxShapeAnim | null;
 }) {
   const table = shape.table;
   if (!table) return null;
@@ -508,9 +520,10 @@ function TableShape({
     rowSum > 0 ? { ...style, height: emuToCqw(rowSum, ctx) } : style;
   return (
     <div
-      className={pctClass(thumbnail, "table-frame")}
+      className={`${pctClass(thumbnail, "table-frame")}${animClassOf(anim)}`}
       style={frameStyle}
       data-testid={thumbnail ? undefined : "pptx-table"}
+      data-pptx-shape-id={shape.shapeId ?? undefined}
     >
       <table className={pctClass(thumbnail, "table")}>
         <colgroup>
@@ -595,23 +608,34 @@ function shapeIsClickableMedia(shape: PptxShape): boolean {
   return MEDIA_EXT_RE.test(shape.href.split(/[?#]/)[0] ?? "");
 }
 
+/** 入场动画状态 → 类名后缀（前置隐藏 / 进入过渡；无动画为空串）。 */
+function animClassOf(anim: PptxShapeAnim | null | undefined): string {
+  if (!anim) return "";
+  if (anim.hidden) return " pptx-anim-pre";
+  return anim.effect ? ` pptx-anim-enter pptx-anim-${anim.effect}` : "";
+}
+
 function ShapeNode({
   shape,
   ctx,
   testid,
   thumbnail,
   onOpenMedia,
+  anim,
 }: {
   shape: PptxShape;
   ctx: RenderCtx;
   testid?: string;
   thumbnail?: boolean;
   onOpenMedia?: (shape: PptxShape) => void;
+  anim?: PptxShapeAnim | null;
 }) {
   const pos = pctPos(shape, ctx.width, ctx.height);
   const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
   const markerId = useId().replace(/:/g, "");
   const clickable = !thumbnail && !!onOpenMedia && shapeIsClickableMedia(shape);
+  const animClass = animClassOf(anim);
+  const shapeIdAttr = shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
   const interaction = clickable
     ? {
         role: "button" as const,
@@ -635,7 +659,7 @@ function ShapeNode({
   if (shape.kind === "image" && shape.image) {
     return (
       <img
-        className={`${pctClass(thumbnail, "shape-image")}${clickable ? " pptx-shape-media" : ""}`}
+        className={`${pctClass(thumbnail, "shape-image")}${clickable ? " pptx-shape-media" : ""}${animClass}`}
         data-testid={testid}
         src={shape.image}
         alt=""
@@ -643,6 +667,7 @@ function ShapeNode({
         decoding="async"
         draggable={false}
         style={{ ...pos, transform }}
+        {...shapeIdAttr}
         {...interaction}
       />
     );
@@ -655,6 +680,7 @@ function ShapeNode({
         ctx={ctx}
         style={{ ...pos, transform }}
         thumbnail={thumbnail}
+        anim={anim}
       />
     );
   }
@@ -700,8 +726,9 @@ function ShapeNode({
     );
     return (
       <svg
-        className={pctClass(thumbnail, "shape-line")}
+        className={`${pctClass(thumbnail, "shape-line")}${animClass}`}
         data-testid={testid}
+        {...shapeIdAttr}
         style={{
           position: "absolute",
           left: emuToCqw(shape.x - pad, ctx),
@@ -788,9 +815,10 @@ function ShapeNode({
         : "flex-start";
   return (
     <div
-      className={`${pctClass(thumbnail, "shape")}${clickable ? " pptx-shape-media" : ""}`}
+      className={`${pctClass(thumbnail, "shape")}${clickable ? " pptx-shape-media" : ""}${animClass}`}
       data-testid={testid}
       data-kind={shape.kind}
+      {...shapeIdAttr}
       style={{
         ...pos,
         transform,
@@ -883,14 +911,66 @@ function hasStructuredSlide(slide: PptxSlide): boolean {
   return Array.isArray(slide.shapes) && slide.shapes.length > 0;
 }
 
+// ── 演示入场动画播放器（#2945）──────────────────────────────
+//
+// 只作用于演示覆盖层（编辑态 / 缩略图渲染最终状态）。分组规则：onClick 步骤
+// 开新组；withPrevious / afterPrevious 挂到前一组；首组若全部为 with/after
+// （页面进入即自动播放）标记 auto。自动播放：组内 afterPrevious 成员按
+// delayMs 顺延成 setTimeout 链；翻页 / 卸载 / 手动推进时清理全部 timer，
+// 手动推进先把未到的步骤补显（避免跳过后永久隐藏）。
+
+const ANIM_STEP_MS = 400;
+
+interface PptxAnimGroup {
+  steps: PptxAnimationStep[];
+  auto: boolean;
+  /** 组内首步在原 steps 序列中的下标。 */
+  start: number;
+}
+
+interface PptxShapeAnim {
+  hidden: boolean;
+  effect?: string;
+}
+
+function buildAnimGroups(steps: PptxAnimationStep[]): PptxAnimGroup[] {
+  const groups: PptxAnimGroup[] = [];
+  steps.forEach((step, i) => {
+    const last = groups[groups.length - 1];
+    if (step.trigger === "onClick" || !last || last.auto) {
+      groups.push({ steps: [step], auto: false, start: i });
+    } else {
+      last.steps.push(step);
+    }
+  });
+  if (groups[0] && groups[0].steps.every((s) => s.trigger !== "onClick")) {
+    groups[0].auto = true;
+  }
+  return groups;
+}
+
+/** 效果 token → 受控 CSS 动画效果名（未知 / appear → 立即可见）。 */
+function enterEffectFor(raw: string, shape: PptxShape): string | undefined {
+  const token = (raw ?? "").toLowerCase().split("(")[0]?.trim() ?? "";
+  const mapped =
+    token === "fade" || token === "fly" || token === "wipe" || token === "zoom"
+      ? token
+      : undefined;
+  // transform 类动画会覆盖形状自身的 rotate（受控样式不叠加），退化成淡入。
+  if ((mapped === "fly" || mapped === "zoom") && shape.rotation) return "fade";
+  return mapped;
+}
+
 function SlideCanvas({
   slide,
   thumbnail,
   onOpenMedia,
+  animFor,
 }: {
   slide: PptxSlide;
   thumbnail?: boolean;
   onOpenMedia?: (shape: PptxShape) => void;
+  animFor?: (shape: PptxShape) => PptxShapeAnim | null;
 }) {
   const { width, height, ctx } = slideDims(slide);
   return (
@@ -914,6 +994,7 @@ function SlideCanvas({
           ctx={ctx}
           thumbnail={thumbnail}
           onOpenMedia={onOpenMedia}
+          anim={animFor ? animFor(shape) : undefined}
           testid={
             thumbnail
               ? undefined
@@ -989,6 +1070,112 @@ function PresentationOverlay({
   const dims = slide ? slideDims(slide) : null;
   const ratio = dims ? dims.width / dims.height : 16 / 9;
 
+  const groups = useMemo(() => buildAnimGroups(slide?.animations ?? []), [slide]);
+  const steps = useMemo(() => slide?.animations ?? [], [slide]);
+  const stepGroup = useMemo(() => {
+    const arr: number[] = [];
+    groups.forEach((g, gi) => {
+      for (let k = 0; k < g.steps.length; k += 1) arr.push(gi);
+    });
+    return arr;
+  }, [groups]);
+  const [revealedGroups, setRevealedGroups] = useState(0);
+  const [waiting, setWaiting] = useState<ReadonlySet<number>>(new Set());
+  const timersRef = useRef<number[]>([]);
+
+  const clearTimers = useCallback(() => {
+    for (const t of timersRef.current) window.clearTimeout(t);
+    timersRef.current = [];
+  }, []);
+
+  // 揭示第 idx 组：onClick / withPrevious 立即出现；afterPrevious 按
+  // delayMs 顺延成 setTimeout 链自动出现。
+  const revealGroup = useCallback((gs: PptxAnimGroup[], idx: number) => {
+    const group = gs[idx];
+    if (!group) return;
+    const pending: { stepIdx: number; at: number }[] = [];
+    let at = 0;
+    group.steps.forEach((step, k) => {
+      if (step.trigger !== "afterPrevious") return;
+      at += step.delayMs && step.delayMs > 0 ? step.delayMs : ANIM_STEP_MS;
+      pending.push({ stepIdx: group.start + k, at });
+    });
+    if (pending.length > 0) {
+      setWaiting((prev) => {
+        const next = new Set(prev);
+        for (const p of pending) next.add(p.stepIdx);
+        return next;
+      });
+      for (const p of pending) {
+        const timer = window.setTimeout(() => {
+          timersRef.current = timersRef.current.filter((t) => t !== timer);
+          setWaiting((w) => {
+            if (!w.has(p.stepIdx)) return w;
+            const next = new Set(w);
+            next.delete(p.stepIdx);
+            return next;
+          });
+        }, p.at);
+        timersRef.current.push(timer);
+      }
+    }
+    setRevealedGroups((g) => Math.max(g, idx + 1));
+  }, []);
+
+  // 页切换 / 卸载即重置动画状态；进入自动组（with/after 开头）立即起播。
+  useEffect(() => {
+    clearTimers();
+    setWaiting(new Set());
+    setRevealedGroups(0);
+    if (groups[0]?.auto) revealGroup(groups, 0);
+  }, [safeIndex, groups, clearTimers, revealGroup]);
+
+  useEffect(() => clearTimers, [clearTimers]);
+
+  const advance = useCallback(() => {
+    if (groups.length === 0) {
+      onIndexChange((safeIndex + 1) % total);
+      return;
+    }
+    // 手动推进先冲掉未到的 afterPrevious（清 timer 并补显），再开下一组。
+    clearTimers();
+    setWaiting(new Set());
+    if (revealedGroups < groups.length) {
+      revealGroup(groups, revealedGroups);
+    } else {
+      onIndexChange((safeIndex + 1) % total);
+    }
+  }, [clearTimers, groups, onIndexChange, revealGroup, revealedGroups, safeIndex, total]);
+
+  const back = useCallback(() => {
+    clearTimers();
+    setWaiting(new Set());
+    if (revealedGroups > 0) {
+      setRevealedGroups(revealedGroups - 1);
+    } else {
+      onIndexChange((safeIndex - 1 + total) % total);
+    }
+  }, [clearTimers, onIndexChange, revealedGroups, safeIndex, total]);
+
+  const animFor = useCallback(
+    (shape: PptxShape): PptxShapeAnim | null => {
+      if (steps.length === 0 || shape.shapeId == null) return null;
+      const sid = shape.shapeId;
+      // 最后一个已揭示的定向步骤决定进入效果；有定向步骤但全部未揭示 →
+      // 入场前置隐藏；无定向步骤的形状不参与动画（始终可见）。
+      let targeted = false;
+      for (let i = steps.length - 1; i >= 0; i -= 1) {
+        if (steps[i].shapeId !== sid) continue;
+        targeted = true;
+        if (stepGroup[i] < revealedGroups && !waiting.has(i)) {
+          return { hidden: false, effect: enterEffectFor(steps[i].effect, shape) };
+        }
+      }
+      return targeted ? { hidden: true } : null;
+    },
+    [revealedGroups, stepGroup, steps, waiting],
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       let handled = true;
@@ -997,11 +1184,11 @@ function PresentationOverlay({
         case "PageDown":
         case " ":
         case "Enter":
-          onIndexChange(total > 0 ? (safeIndex + 1) % total : 0);
+          advance();
           break;
         case "ArrowLeft":
         case "PageUp":
-          onIndexChange(total > 0 ? (safeIndex - 1 + total) % total : 0);
+          back();
           break;
         case "Home":
           onIndexChange(0);
@@ -1022,7 +1209,7 @@ function PresentationOverlay({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, onIndexChange, safeIndex, total]);
+  }, [advance, back, onClose, onIndexChange, total]);
 
   if (!slide || !dims) return null;
 
@@ -1038,7 +1225,7 @@ function PresentationOverlay({
         className="pptx-presentation-stage"
         onClick={(e) => {
           if ((e.target as HTMLElement).closest("[data-pptx-media]")) return;
-          onIndexChange(total > 0 ? (safeIndex + 1) % total : 0);
+          advance();
         }}
       >
         <div
@@ -1049,7 +1236,7 @@ function PresentationOverlay({
           }}
         >
           {hasStructuredSlide(slide) ? (
-            <SlideCanvas slide={slide} onOpenMedia={onOpenMedia} />
+            <SlideCanvas slide={slide} onOpenMedia={onOpenMedia} animFor={animFor} />
           ) : (
             <div className="pptx-presentation-fallback">
               <TextSlideFallback slide={slide} />

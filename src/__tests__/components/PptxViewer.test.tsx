@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import PptxViewer, {
   __clearPptxSlideCacheForTests,
+  type PptxShape,
   type PptxSlide,
 } from "../../components/Content/PptxViewer";
 
@@ -493,5 +494,157 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
       ".pptx-shape-fill",
     ) as HTMLElement | null;
     expect(fill?.style.clipPath).toContain("polygon");
+  });
+});
+
+describe("PptxViewer 演示入场动画", () => {
+  const shapeWithId = (shapeId: number, y: number, text: string): PptxShape => ({
+    kind: "shape",
+    shapeId,
+    x: 0,
+    y,
+    w: 6000000,
+    h: 800000,
+    paragraphs: [{ runs: [{ text, size: 28 }] }],
+  });
+
+  const ANIM_SLIDES: PptxSlide[] = [
+    {
+      title: "动画页",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      background: "#FFFFFF",
+      shapes: [
+        shapeWithId(1, 0, "始终可见"),
+        shapeWithId(2, 1000000, "动画一"),
+        shapeWithId(3, 2000000, "动画二"),
+      ],
+      animations: [
+        { shapeId: 2, effect: "fade", trigger: "onClick" },
+        { shapeId: 3, effect: "fade", trigger: "onClick" },
+      ],
+    },
+    {
+      title: "第二页",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      background: "#FFFFFF",
+      shapes: [shapeWithId(1, 0, "第二页正文")],
+    },
+  ];
+
+  const overlayShape = (shapeId: number) =>
+    document.querySelector(
+      `.pptx-presentation-canvas [data-pptx-shape-id="${shapeId}"]`,
+    ) as HTMLElement | null;
+
+  it("演示态：动画对象初始隐藏，点击逐步出现，播完翻页", async () => {
+    invokeMock.mockResolvedValue(ANIM_SLIDES);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/anim.pptx" />);
+    await waitFor(() => expect(getByTestId("pptx-present")).toBeTruthy());
+    getByTestId("pptx-present").click();
+    await waitFor(() => expect(getByTestId("pptx-presentation")).toBeTruthy());
+
+    const s1 = overlayShape(1);
+    const s2 = overlayShape(2);
+    const s3 = overlayShape(3);
+    expect(s1 && s2 && s3).toBeTruthy();
+    // 无动画的形状始终可见；动画对象先隐藏（入场前置态类）。
+    expect(s1!.classList.contains("pptx-anim-pre")).toBe(false);
+    expect(s2!.classList.contains("pptx-anim-pre")).toBe(true);
+    expect(s3!.classList.contains("pptx-anim-pre")).toBe(true);
+    // 编辑态主画布同一形状不受动画影响（渲染最终状态）。
+    const editorShape = document.querySelector(
+      '[data-testid="pptx-slide"] [data-pptx-shape-id="2"]',
+    ) as HTMLElement | null;
+    expect(editorShape?.classList.contains("pptx-anim-pre")).toBe(false);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await waitFor(() =>
+      expect(s2!.classList.contains("pptx-anim-enter")).toBe(true),
+    );
+    expect(s2!.classList.contains("pptx-anim-pre")).toBe(false);
+    expect(s3!.classList.contains("pptx-anim-pre")).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await waitFor(() =>
+      expect(s3!.classList.contains("pptx-anim-enter")).toBe(true),
+    );
+
+    // 动画播完后第 3 次 →：翻到第 2 页。
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector(".pptx-presentation-canvas")?.textContent,
+      ).toContain("第二页正文"),
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await waitFor(() =>
+      expect(document.querySelector(".pptx-presentation")).toBeNull(),
+    );
+  });
+
+  it("演示态：afterPrevious 延时步骤进入页面后自动出现", async () => {
+    const slides: PptxSlide[] = [
+      {
+        title: "自动页",
+        blocks: [],
+        width: 12192000,
+        height: 6858000,
+        shapes: [shapeWithId(1, 0, "静态对象"), shapeWithId(2, 1000000, "自动出现")],
+      },
+    ];
+    slides[0].animations = [
+      { shapeId: 2, effect: "fade", trigger: "afterPrevious", delayMs: 300 },
+    ];
+    invokeMock.mockResolvedValue(slides);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/auto.pptx" />);
+    await waitFor(() => expect(getByTestId("pptx-present")).toBeTruthy());
+    getByTestId("pptx-present").click();
+    await waitFor(() => expect(getByTestId("pptx-presentation")).toBeTruthy());
+
+    const s2 = overlayShape(2)!;
+    expect(s2.classList.contains("pptx-anim-pre")).toBe(true);
+    // 无任何按键：延时后自动进入入场动画。
+    await waitFor(
+      () => expect(s2.classList.contains("pptx-anim-enter")).toBe(true),
+      { timeout: 2000 },
+    );
+    expect(s2.classList.contains("pptx-anim-pre")).toBe(false);
+  });
+
+  it("无动画页按 → 立即翻页", async () => {
+    const plainSlides: PptxSlide[] = [
+      {
+        title: "第一页",
+        blocks: [],
+        width: 12192000,
+        height: 6858000,
+        shapes: [shapeWithId(1, 0, "第一页正文")],
+      },
+      {
+        title: "第二页",
+        blocks: [],
+        width: 12192000,
+        height: 6858000,
+        shapes: [shapeWithId(1, 0, "第二页正文")],
+      },
+    ];
+    invokeMock.mockResolvedValue(plainSlides);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/plain.pptx" />);
+    await waitFor(() => expect(getByTestId("pptx-present")).toBeTruthy());
+    getByTestId("pptx-present").click();
+    await waitFor(() => expect(getByTestId("pptx-presentation")).toBeTruthy());
+    expect(
+      document.querySelector(".pptx-presentation-canvas")?.textContent,
+    ).toContain("第一页正文");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector(".pptx-presentation-canvas")?.textContent,
+      ).toContain("第二页正文"),
+    );
   });
 });
