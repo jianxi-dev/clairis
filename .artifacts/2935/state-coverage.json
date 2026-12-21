@@ -1,0 +1,82 @@
+{
+  "task": "2935-data-sources-search",
+  "states": [
+    {
+      "state": "placeholder-source",
+      "screenshot": ".artifacts/2935/placeholder-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:43.994Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "source-search-hits",
+      "screenshot": ".artifacts/2935/source-search-hits.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:44.493Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "source-hit-opened",
+      "screenshot": ".artifacts/2935/source-hit-opened.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:44.603Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "all-sources-grouped",
+      "screenshot": ".artifacts/2935/all-sources-grouped.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:46.710Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "placeholder-no-source",
+      "screenshot": ".artifacts/2935/placeholder-no-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:47.947Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "no-source-fallback",
+      "screenshot": ".artifacts/2935/no-source-fallback.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:48.842Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "source-search-empty",
+      "screenshot": ".artifacts/2935/source-search-empty.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:50.160Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "scope-switch-before",
+      "screenshot": ".artifacts/2935/scope-switch-before.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:51.545Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "scope-switch-all",
+      "screenshot": ".artifacts/2935/scope-switch-all.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:52.426Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "scope-switch-no-source",
+      "screenshot": ".artifacts/2935/scope-switch-no-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:52.839Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "quick-open-global",
+      "screenshot": ".artifacts/2935/quick-open-global.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T01:50:53.840Z",
+      "runner": "mason@unknown"
+    }
+  ]
+}

@@ -36,7 +36,9 @@ import {
   applyPinnedAndRecentOnly,
   filterRailItems,
   filterSearchHits,
+  filterWorkspaceHits,
   fileTypeChips,
+  groupWorkspaceHits,
   nextRailState,
   planRailDragRelease,
   resolveActiveSection,
@@ -49,6 +51,7 @@ import {
   type RailSearchTime,
   type RailSection,
   type RailState,
+  type WorkspaceMatch,
 } from "../../lib/railView";
 import {
   RAIL_PINNED_WIDTH_MAX,
@@ -95,9 +98,11 @@ import {
   listSourceDir,
   rebuildIndex,
   rescanIndex,
+  workspaceSearch,
   type IndexSourceStatus,
   type SourceDirEntry,
   type SourceDirResult,
+  type WorkspaceHit,
 } from "../../lib/dataSources";
 import {
   readExpandedRelPaths,
@@ -1200,7 +1205,12 @@ export default function ReadingRail({
   const [notice, setNotice] = useState<string | null>(null);
   const [locatedPath, setLocatedPath] = useState<string | null>(null);
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [workspaceHits, setWorkspaceHits] = useState<WorkspaceHit[]>([]);
   const [searchedQuery, setSearchedQuery] = useState("");
+  const [searchingMode, setSearchingMode] = useState<"local" | "workspace">(
+    "local",
+  );
+  const [searchedScopeKey, setSearchedScopeKey] = useState<string>("none");
   const [searchChip, setSearchChip] = useState<RailChipKind>("all");
   const [searchTime, setSearchTime] = useState<RailSearchTime>("all");
   const [railWidth, setRailWidthState] = useState(viewSpec.railPinnedWidth);
@@ -1351,11 +1361,19 @@ export default function ReadingRail({
     };
   }, [configLoaded]);
 
-  // 本机检索：query 去抖 300ms 后调用 search_documents；序号丢弃过期响应。
-  // searching 由 searchedQuery 派生，不在 effect 里同步 setState。
+  // 检索：query 去抖 300ms；序号丢弃过期响应。有源走 workspace_search（源作用域），
+  // 无源回退本机 search_documents。searchingMode 记住已回包的通道，避免切源时
+  // 用另一通道的结果覆盖。
   useEffect(() => {
     const query = railQuery.trim();
-    if (!query || !isTauriEnv() || query === searchedQuery) {
+    const scopeKey = currentSourceId ?? "none";
+    // 仅当 query 与作用域都未变才跳过；切源/切全部/切无源必须重发，否则
+    // searching 转 true 却永远不回包（旧结果残留 + 卡在「检索中…」）。
+    if (
+      !query ||
+      !isTauriEnv() ||
+      (query === searchedQuery && scopeKey === searchedScopeKey)
+    ) {
       searchSeq.current += 1;
       return;
     }
@@ -1363,23 +1381,54 @@ export default function ReadingRail({
     clearTimer(searchTimer);
     searchTimer.current = setTimeout(() => {
       searchTimer.current = null;
-      invoke<SearchHit[]>("search_documents", { query, limit: SEARCH_LIMIT })
+      const isSourceScope = currentSourceId !== null;
+      const request = isSourceScope
+        ? workspaceSearch(query, {
+            limit: SEARCH_LIMIT,
+            ...(currentSourceId === "all"
+              ? { allSources: true }
+              : { sourceId: currentSourceId }),
+          })
+        : invoke<SearchHit[]>("search_documents", {
+            query,
+            limit: SEARCH_LIMIT,
+          });
+      request
         .then((hits) => {
           if (searchSeq.current !== seq) return;
-          setSearchHits(Array.isArray(hits) ? hits : []);
+          if (isSourceScope) {
+            setWorkspaceHits(Array.isArray(hits) ? (hits as WorkspaceHit[]) : []);
+            setSearchHits([]);
+            setSearchingMode("workspace");
+          } else {
+            setSearchHits(Array.isArray(hits) ? (hits as SearchHit[]) : []);
+            setWorkspaceHits([]);
+            setSearchingMode("local");
+          }
           setSearchedQuery(query);
+          setSearchedScopeKey(scopeKey);
         })
         .catch(() => {
           if (searchSeq.current !== seq) return;
           setSearchHits([]);
+          setWorkspaceHits([]);
           setSearchedQuery(query);
+          setSearchedScopeKey(scopeKey);
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimer(searchTimer);
-  }, [railQuery, searchedQuery, clearTimer]);
+  }, [
+    railQuery,
+    searchedQuery,
+    searchedScopeKey,
+    currentSourceId,
+    clearTimer,
+  ]);
 
+  const scopeKey = currentSourceId ?? "none";
   const searching =
-    railQuery.trim() !== "" && railQuery.trim() !== searchedQuery;
+    railQuery.trim() !== "" &&
+    (railQuery.trim() !== searchedQuery || scopeKey !== searchedScopeKey);
 
   useEffect(() => {
     if (!locatedPath) return;
@@ -1609,6 +1658,11 @@ export default function ReadingRail({
   const switcherRoot = currentSource?.roots[0] ?? null;
 
   const hasSource = activeSources.length > 0;
+  const searchPlaceholder = hasSource
+    ? currentSourceId === "all"
+      ? "搜索全部数据源…"
+      : "搜索当前数据源…"
+    : "搜索本机文件";
   const treeSourceIds = useMemo(
     () =>
       currentSourceId === "all"
@@ -1909,18 +1963,68 @@ export default function ReadingRail({
 
   const searchMatches = useMemo(
     () =>
-      railQuery.trim() === searchedQuery
+      searchingMode === "local" &&
+      railQuery.trim() === searchedQuery &&
+      scopeKey === searchedScopeKey
         ? filterSearchHits(searchHits, {
             chip: searchChip,
             time: searchTime,
             query: railQuery,
           })
         : [],
-    [searchHits, searchedQuery, searchChip, searchTime, railQuery],
+    [
+      searchHits,
+      searchedQuery,
+      searchedScopeKey,
+      scopeKey,
+      searchChip,
+      searchTime,
+      railQuery,
+      searchingMode,
+    ],
+  );
+  const workspaceMatches = useMemo(
+    () =>
+      searchingMode === "workspace" &&
+      railQuery.trim() === searchedQuery &&
+      scopeKey === searchedScopeKey
+        ? filterWorkspaceHits(workspaceHits, {
+            chip: searchChip,
+            query: railQuery,
+          })
+        : [],
+    [
+      workspaceHits,
+      searchedQuery,
+      searchedScopeKey,
+      scopeKey,
+      searchChip,
+      railQuery,
+      searchingMode,
+    ],
+  );
+  const workspaceGroups = useMemo(
+    () => groupWorkspaceHits(workspaceMatches),
+    [workspaceMatches],
   );
   const searchChips = useMemo(
-    () => fileTypeChips(railQuery.trim() === searchedQuery ? searchHits : []),
-    [searchHits, searchedQuery, railQuery],
+    () =>
+      fileTypeChips(
+        railQuery.trim() === searchedQuery && scopeKey === searchedScopeKey
+          ? searchingMode === "workspace"
+            ? workspaceHits.map((h) => ({ path: h.relPath }))
+            : searchHits
+          : [],
+      ),
+    [
+      searchHits,
+      workspaceHits,
+      searchedQuery,
+      searchedScopeKey,
+      scopeKey,
+      railQuery,
+      searchingMode,
+    ],
   );
 
   const panelWidth = railWidth;
@@ -2394,6 +2498,7 @@ export default function ReadingRail({
     <div
       data-testid="rail-search"
       data-search-open={railSearchOpen ? "true" : "false"}
+      data-search-mode={searchingMode}
       className="sticky top-0 z-20 flex items-center gap-1 border-b border-gray-100 bg-gray-50 px-2 py-1 dark:border-gray-800 dark:bg-gray-900"
     >
       <Icon name="search" size={18} color="var(--app-text-3)" />
@@ -2401,7 +2506,7 @@ export default function ReadingRail({
         ref={inputRef}
         data-testid="rail-search-input"
         value={railQuery}
-        placeholder="搜索本机文件"
+        placeholder={searchPlaceholder}
         onChange={(e) => setRailQuery(e.target.value)}
         onFocus={openRailSearch}
         onKeyDown={onSearchKeyDown}
@@ -2425,6 +2530,66 @@ export default function ReadingRail({
     </div>
   );
 
+  const openWorkspaceHit = useCallback((hit: WorkspaceHit) => {
+    void openSourceDocument(hit.sourceId, hit.relPath);
+  }, []);
+
+  const splitWorkspaceHit = useCallback(
+    (hit: WorkspaceHit, dir: "row" | "col") => {
+      void openSourceDocumentInSplit(hit.sourceId, hit.relPath, dir);
+    },
+    [],
+  );
+
+  const revealWorkspaceHit = useCallback(
+    (hit: WorkspaceHit) => {
+      const source = sources.find((s) => s.id === hit.sourceId);
+      const root = source?.roots[0];
+      if (!root) return;
+      revealInFinder(`${root}/${hit.relPath}`);
+    },
+    [sources],
+  );
+
+  const workspaceHitNode = (m: WorkspaceMatch) => {
+    const { hit } = m;
+    const item: RecentFile = {
+      path: `${hit.sourceId}::${hit.relPath}`,
+      title: hit.title,
+      openedAt: new Date(0).toISOString(),
+      excerpt: hit.excerpt || hit.relPath,
+    };
+    return (
+      <div
+        key={`${hit.sourceId}::${hit.relPath}`}
+        data-testid="rail-workspace-hit"
+        data-source-id={hit.sourceId}
+        data-source-name={hit.sourceName}
+        data-rel-path={hit.relPath}
+        data-folder-path={hit.folderPath}
+        data-matched-in={hit.matchedIn}
+        data-kind={fileTypeOf(hit.relPath)}
+      >
+        <RailRow
+          item={item}
+          ranges={m.ranges}
+          excerptRanges={m.excerptRanges}
+          density={railDensity}
+          cardHeight={railCardHeight}
+          pinned={pinnedPaths.includes(item.path)}
+          readPercent={readPercentFor(item.path)}
+          blockColors={viewSpec.blockColors}
+          onOpen={() => openWorkspaceHit(hit)}
+          onSplit={(_path, dir) => splitWorkspaceHit(hit, dir)}
+          onReveal={() => revealWorkspaceHit(hit)}
+          onTogglePin={() => togglePinnedPath(item.path)}
+          onRowMove={(e) => handleRowMove(item, e.currentTarget, e)}
+          onRowLeave={onRowLeave}
+        />
+      </div>
+    );
+  };
+
   const searchBlock =
     railSearchOpen && railQuery.trim() !== "" ? (
       <div
@@ -2432,9 +2597,17 @@ export default function ReadingRail({
         className="border-b border-gray-100 pb-1 dark:border-gray-800"
       >
         <div className="flex items-center gap-1 px-3 py-1 text-[11px] text-gray-500 dark:text-gray-400">
-          <span className="mr-auto font-medium">本机检索</span>
+          <span className="mr-auto font-medium">
+            {searchingMode === "workspace" ? "数据源检索" : "本机检索"}
+          </span>
           <span data-testid="rail-search-count">
-            {searching ? "检索中…" : `${searchMatches.length} 条`}
+            {searching
+              ? "检索中…"
+              : `${
+                  searchingMode === "workspace"
+                    ? workspaceMatches.length
+                    : searchMatches.length
+                } 条`}
           </span>
         </div>
         <RailChips
@@ -2442,64 +2615,90 @@ export default function ReadingRail({
           active={searchChip}
           onPick={setSearchChip}
         />
-        <div
-          data-testid="rail-search-times"
-          className="flex flex-wrap gap-1 px-2 pb-1"
-        >
-          {RAIL_SEARCH_TIMES.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              data-testid="rail-search-time"
-              data-time={t.key}
-              data-active={searchTime === t.key ? "true" : "false"}
-              onClick={() => setSearchTime(t.key)}
-              className={`rounded-full border px-2 py-0.5 text-[11px] ${
-                searchTime === t.key
-                  ? "border-transparent bg-[var(--app-accent-soft)] text-[var(--app-accent)]"
-                  : "border-gray-200 text-gray-500 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-800"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-        {searchMatches.length === 0 ? (
+        {searchingMode === "local" && (
           <div
-            data-testid="rail-search-empty"
-            className="px-3 py-3 text-[11px] text-gray-400 dark:text-gray-500"
+            data-testid="rail-search-times"
+            className="flex flex-wrap gap-1 px-2 pb-1"
           >
-            {searching ? "检索中…" : "无命中"}
+            {RAIL_SEARCH_TIMES.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                data-testid="rail-search-time"
+                data-time={t.key}
+                data-active={searchTime === t.key ? "true" : "false"}
+                onClick={() => setSearchTime(t.key)}
+                className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                  searchTime === t.key
+                    ? "border-transparent bg-[var(--app-accent-soft)] text-[var(--app-accent)]"
+                    : "border-gray-200 text-gray-500 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-800"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
-        ) : (
-          searchMatches.map((m) => {
-            const item: RecentFile = {
-              path: m.hit.path,
-              title: m.hit.title,
-              openedAt: m.hit.openedAt,
-              excerpt: m.hit.excerpt,
-            };
-            return (
-              <RailRow
-                key={m.hit.path}
-                item={item}
-                ranges={m.ranges}
-                excerptRanges={m.excerptRanges}
-                density={railDensity}
-                cardHeight={railCardHeight}
-                pinned={pinnedPaths.includes(m.hit.path)}
-                readPercent={readPercentFor(m.hit.path)}
-                blockColors={viewSpec.blockColors}
-                onOpen={onOpenPath}
-                onSplit={openInSplit}
-                onReveal={revealInFinder}
-                onTogglePin={togglePinnedPath}
-                onRowMove={(e) => handleRowMove(item, e.currentTarget, e)}
-                onRowLeave={onRowLeave}
-              />
-            );
-          })
         )}
+        {searchingMode === "workspace" &&
+          (workspaceMatches.length === 0 ? (
+            <div
+              data-testid="rail-search-empty"
+              className="px-3 py-3 text-[11px] text-gray-400 dark:text-gray-500"
+            >
+              {searching ? "检索中…" : "无命中"}
+            </div>
+          ) : (
+            workspaceGroups.map((group) => (
+              <div
+                key={group.sourceId}
+                data-testid="rail-source-group"
+                data-source-id={group.sourceId}
+                data-source-name={group.sourceName}
+              >
+                <div className="px-3 py-1 text-[10px] uppercase text-[var(--app-text-3)]">
+                  {group.sourceName}
+                </div>
+                {group.matches.map(workspaceHitNode)}
+              </div>
+            ))
+          ))}
+        {searchingMode === "local" &&
+          (searchMatches.length === 0 ? (
+            <div
+              data-testid="rail-search-empty"
+              className="px-3 py-3 text-[11px] text-gray-400 dark:text-gray-500"
+            >
+              {searching ? "检索中…" : "无命中"}
+            </div>
+          ) : (
+            searchMatches.map((m) => {
+              const item: RecentFile = {
+                path: m.hit.path,
+                title: m.hit.title,
+                openedAt: m.hit.openedAt,
+                excerpt: m.hit.excerpt,
+              };
+              return (
+                <RailRow
+                  key={m.hit.path}
+                  item={item}
+                  ranges={m.ranges}
+                  excerptRanges={m.excerptRanges}
+                  density={railDensity}
+                  cardHeight={railCardHeight}
+                  pinned={pinnedPaths.includes(m.hit.path)}
+                  readPercent={readPercentFor(m.hit.path)}
+                  blockColors={viewSpec.blockColors}
+                  onOpen={onOpenPath}
+                  onSplit={openInSplit}
+                  onReveal={revealInFinder}
+                  onTogglePin={togglePinnedPath}
+                  onRowMove={(e) => handleRowMove(item, e.currentTarget, e)}
+                  onRowLeave={onRowLeave}
+                />
+              );
+            })
+          ))}
       </div>
     ) : null;
 

@@ -220,6 +220,77 @@ export const INDEX_STATUS_LABELS: Record<IndexSourceStatus, string> = {
 export type SourceScope = string | "all" | null;
 
 /**
+ * 工作区检索命中（与 Rust `index::search::WorkspaceHit` serde camelCase 对账）。
+ * 无 `mtime`——源内命中不带时间，时间筛选只对本机检索有意义。
+ */
+export interface WorkspaceHit {
+  sourceId: string;
+  sourceName: string;
+  docKey: string;
+  kind: string;
+  title: string;
+  relPath: string;
+  folderPath: string;
+  excerpt: string;
+  matchedIn: string;
+  score: number;
+}
+
+/** `workspace_search` 的作用域与过滤参数（全部可选，除 query）。 */
+export interface WorkspaceSearchOptions {
+  /** 单源作用域；与 `sourceIds` / `allSources` 互斥（后端按 sourceId 优先）。 */
+  sourceId?: string;
+  /** 显式多源（≤8，后端 `MAX_EXPLICIT_SOURCES`）。 */
+  sourceIds?: string[];
+  /** 显式全部 active 源。 */
+  allSources?: boolean;
+  /** 类型过滤（后端已小写化；空数组 = 不过滤）。 */
+  kinds?: string[];
+  /** 时间过滤：today / week / older。 */
+  time?: string;
+  /** 条数上限（后端 clamp 1..100）。 */
+  limit?: number;
+}
+
+function isWorkspaceHit(value: unknown): value is WorkspaceHit {
+  return (
+    isRecord(value) &&
+    typeof value.sourceId === "string" &&
+    typeof value.sourceName === "string" &&
+    typeof value.docKey === "string" &&
+    typeof value.kind === "string" &&
+    typeof value.title === "string" &&
+    typeof value.relPath === "string" &&
+    typeof value.folderPath === "string" &&
+    typeof value.excerpt === "string" &&
+    typeof value.matchedIn === "string" &&
+    typeof value.score === "number"
+  );
+}
+
+/**
+ * 工作区检索（源内搜索，data-sources-local-index 票 4.3 / design D10）。
+ *
+ * 与本机 `search_documents` 分离：这里只查配置的数据源（FTS5 或源内有界扫描），
+ * 绝不扫 home。返回前过滤掉字段缺失的非法行，避免渲染侧崩在 undefined 上。
+ */
+export async function workspaceSearch(
+  query: string,
+  opts: WorkspaceSearchOptions = {},
+): Promise<WorkspaceHit[]> {
+  const payload = await invoke<unknown>("workspace_search", {
+    query,
+    sourceId: opts.sourceId,
+    sourceIds: opts.sourceIds,
+    allSources: opts.allSources,
+    kinds: opts.kinds,
+    time: opts.time,
+    limit: opts.limit,
+  });
+  return Array.isArray(payload) ? payload.filter(isWorkspaceHit) : [];
+}
+
+/**
  * 资料树目录项（与 Rust `sources::SourceDirEntry` serde camelCase 对账）。
  * `relPath` 相对当前源的 owning root，用 `/` 分隔。
  */
