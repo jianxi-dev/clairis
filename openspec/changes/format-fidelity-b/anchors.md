@@ -27,7 +27,7 @@
 
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
-| A-3.1 | exact | `PptxSlide` 含 diagnostics 字段 | diagnostics 数组存在（`{kind, shapeId?, detail}`） | 一手观察:input-package;决策 D3 |
+| A-3.1 | exact | `PptxSlide` 含 diagnostics 字段 | diagnostics 数组存在且长度 ≥0（`{kind, shapeId?, detail}`） | 一手观察:input-package;决策 D3 |
 | A-3.2 | exact | 不支持项占位卡可见且不静默丢失 | 打开含图表 / SmartArt / OLE 样本后占位卡节点数 ≥1；静默丢弃数 = 0 | 策略 §3;决策 D3 |
 | A-3.3 | state-machine | 超限 / 不安全样本 fail-closed | 打开超限样本 → 整体失败 + 聚合告警 1 条；部分结果数 = 0 | 策略 §16.1;决策 D3 |
 
@@ -79,4 +79,4 @@ PPTX `slide` + `shapeId`；EXCALIDRAW 元素 id + kind；对齐 `SourceRef.locat
 | A-8.1 | exact | 两格式 e2e 四态覆盖 | 「打开 → 渲染 → 损坏 → 不可保存」四态缺失数 = 0 | 决策 D12 |
 | A-8.2 | exact | 每个 ui 票状态覆盖态数 | ≥4（打开 / 切换 / 损坏 / 空态或关闭无残留） | 决策 D12 |
 | A-8.3 | exact | QG-6 集成 checkpoint 次数 | 2（≤4 票合并后 1 次 + 5.1 完成时 1 次） | QG-6;决策 D12 |
-| A-8.4 | exact | 真机确认清单落档 | `.artifacts/format-fidelity-b/` 下清单文件存在且非空 | 策略 §8.3;决策 D12 |
+| A-8.4 | exact | 真机确认清单落档 | `.artifacts/format-fidelity-b/` 下清单文件数 ≥1 且非空 | 策略 §8.3;决策 D12 |
