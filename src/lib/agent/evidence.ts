@@ -87,10 +87,12 @@ export function makeSourceRef(input: {
   quote?: string;
   locator?: SourceLocator;
   capturedAt?: string;
+  sourceId?: string;
+  docKey?: string;
 }): SourceRef {
   return {
-    sourceId: "local-doc",
-    docKey: `doc:${input.path}`,
+    sourceId: input.sourceId?.trim() || "local-doc",
+    docKey: input.docKey?.trim() || `doc:${input.path}`,
     kind: input.kind,
     title: input.title,
     locator: input.locator ?? {},

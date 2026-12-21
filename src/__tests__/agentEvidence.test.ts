@@ -20,11 +20,13 @@ import {
   getEditorViewForSnapshot,
   locateSelection,
   readDomSelectionText,
+  snapshotSourceRef,
   truncateUtf8Bytes,
   type ContextSnapshot,
 } from "../lib/agent/contextSnapshot";
 import { getEditorView, setEditorView } from "../editors/editorRef";
 import { useAiEntryStore, __resetAiSession } from "../hooks/useAiEntry";
+import { useStore } from "../stores/index";
 
 function ref(path = "/tmp/a.md") {
   return makeSourceRef({
@@ -259,6 +261,127 @@ describe("contextSnapshot — 快照捕获", () => {
       (frozen as { baseRevision: string }).baseRevision = "r2";
     }).toThrow();
     expect(getEditorView("main")).not.toBeNull();
+  });
+
+  it("临时句柄文档：sourceId = local-doc，句柄 id 仅在 tab.documentHandle.id", () => {
+    useStore.getState().setSourceList([]);
+    const tab = fakeTab();
+    const snapshot = captureContextSnapshot({ panelId: "main", tab });
+    expect(snapshot?.sourceId).toBe("local-doc");
+    expect(snapshot?.docKey).toBe("doc:/tmp/a.md");
+    expect(JSON.stringify(snapshot)).not.toContain("h1");
+    expect(Object.values(snapshot ?? {}).includes("h1")).toBe(false);
+    expect(tab.documentHandle?.id).toBe("h1");
+    const ref = snapshotSourceRef(snapshot!, tab);
+    expect(ref.sourceId).toBe("local-doc");
+    expect(ref.docKey).toBe("doc:/tmp/a.md");
+  });
+
+  it("源内文档：sourceId = 真实源 id，docKey = <source_id>:<rel_path>", () => {
+    useStore.getState().setSourceList([
+      {
+        id: "alpha",
+        name: "甲",
+        roots: ["/Users/test/alpha"],
+        excludeGlobs: [],
+        default: true,
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    const tab = {
+      ...fakeTab(),
+      path: "/Users/test/alpha/docs/笔记.md",
+      documentHandle: {
+        id: "h-9",
+        canonicalPath: "/Users/test/alpha/docs/笔记.md",
+        identity: "dev:1",
+        revision: "r1",
+        readonly: true,
+      },
+    };
+    const snapshot = captureContextSnapshot({ panelId: "main", tab });
+    expect(snapshot?.sourceId).toBe("alpha");
+    expect(snapshot?.docKey).toBe("alpha:docs/笔记.md");
+    expect(JSON.stringify(snapshot)).not.toContain("h-9");
+    expect(Object.values(snapshot ?? {}).includes("h-9")).toBe(false);
+    expect(tab.documentHandle?.id).toBe("h-9");
+    const ref = snapshotSourceRef(snapshot!, tab);
+    expect(ref.sourceId).toBe("alpha");
+    expect(ref.docKey).toBe("alpha:docs/笔记.md");
+  });
+
+  it("最长 root 前缀胜出（嵌套源）", () => {
+    useStore.getState().setSourceList([
+      {
+        id: "outer",
+        name: "外",
+        roots: ["/Users/test"],
+        excludeGlobs: [],
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "inner",
+        name: "内",
+        roots: ["/Users/test/alpha"],
+        excludeGlobs: [],
+        default: true,
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    const tab = {
+      ...fakeTab(),
+      path: "/Users/test/alpha/笔记.md",
+      documentHandle: {
+        id: "h-2",
+        canonicalPath: "/Users/test/alpha/笔记.md",
+        identity: "dev:1",
+        revision: "r1",
+        readonly: true,
+      },
+    };
+    const snapshot = captureContextSnapshot({ panelId: "main", tab });
+    expect(snapshot?.sourceId).toBe("inner");
+    expect(snapshot?.docKey).toBe("inner:笔记.md");
+  });
+
+  it("归档源不参与归属（回落 local-doc）", () => {
+    useStore.getState().setSourceList([
+      {
+        id: "gone",
+        name: "归档",
+        roots: ["/Users/test/alpha"],
+        excludeGlobs: [],
+        archivedAt: "2026-01-02T00:00:00Z",
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    const tab = {
+      ...fakeTab(),
+      path: "/Users/test/alpha/笔记.md",
+      documentHandle: {
+        id: "h-3",
+        canonicalPath: "/Users/test/alpha/笔记.md",
+        identity: "dev:1",
+        revision: "r1",
+        readonly: true,
+      },
+    };
+    const snapshot = captureContextSnapshot({ panelId: "main", tab });
+    expect(snapshot?.sourceId).toBe("local-doc");
+    expect(snapshot?.docKey).toBe("doc:/Users/test/alpha/笔记.md");
+  });
+
+  it("makeSourceRef 接受真实 sourceId / docKey", () => {
+    const ref = makeSourceRef({
+      path: "/x/a.md",
+      title: "甲",
+      kind: "markdown",
+      revision: "r1",
+      sourceId: "alpha",
+      docKey: "alpha:a.md",
+    });
+    expect(ref.sourceId).toBe("alpha");
+    expect(ref.docKey).toBe("alpha:a.md");
   });
 });
 

@@ -48,11 +48,21 @@ export default function AiConversation() {
   const turnProgress = useAiEntryStore((s) => s.turnProgress);
   const pendingConfirm = useAiEntryStore((s) => s.pendingConfirm);
   const [citationNotice, setCitationNotice] = useState<string | null>(null);
+  const locatingRef = useRef(false);
 
   const handleCitationClick = async (citation: AgentCitation) => {
-    const found = await locateCitation(citation.sourceRef);
-    if (found) setCitationNotice(null);
-    else setCitationNotice("未找到引用锚点，已回到文档顶部");
+    if (locatingRef.current) return;
+    locatingRef.current = true;
+    try {
+      const found = await locateCitation(citation.sourceRef);
+      setCitationNotice(
+        found ? null : "未找到引用锚点，已回到文档顶部",
+      );
+    } catch {
+      setCitationNotice("未找到引用锚点，已回到文档顶部");
+    } finally {
+      locatingRef.current = false;
+    }
   };
 
   const [presetOpen, setPresetOpen] = useState(false);
@@ -126,6 +136,7 @@ export default function AiConversation() {
                           key={i}
                           type="button"
                           data-citation-chip={seg.citation.evidenceId}
+                          data-citation-source-id={seg.citation.sourceRef.sourceId}
                           title={seg.citation.sourceRef.title}
                           onClick={() => void handleCitationClick(seg.citation)}
                           className="mx-0.5 inline-flex items-center rounded-full border border-[var(--app-border)] px-1.5 text-[10px] leading-4 text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"

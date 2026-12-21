@@ -15,6 +15,7 @@ import { isBrowserKind, useStore } from "../../stores/index";
 import { useDataSourceScope } from "../../hooks/useDataSourceScope";
 import {
   makeEvidenceUnit,
+  makeSourceRef,
   type EvidenceUnit,
 } from "../../lib/agent/evidence";
 import {
@@ -240,16 +241,15 @@ function ContextChips() {
     while (existing.has(`ev-${seq}`)) seq += 1;
     const unit: EvidenceUnit = makeEvidenceUnit({
       evidenceId: `ev-${seq}`,
-      sourceRef: {
-        sourceId: "local-doc",
-        docKey: `doc:${path}`,
-        kind: tab.fileKind,
+      sourceRef: makeSourceRef({
+        path,
         title: tab.title,
-        locator: {},
-        quote: selectionText.slice(0, 200),
+        kind: tab.fileKind,
         revision,
-        capturedAt: new Date().toISOString(),
-      },
+        quote: selectionText.slice(0, 200),
+        ...(snapshot?.sourceId ? { sourceId: snapshot.sourceId } : {}),
+        ...(snapshot?.docKey ? { docKey: snapshot.docKey } : {}),
+      }),
       unitKind: "selection",
       text: selectionText,
       score: 1,
