@@ -47,6 +47,8 @@ spec issue: #2976（[链接](https://github.com/jianxi-dev/clairis/issues/2976)�
 
 任务 1.1 独立 spike 评估 `@excalidraw/excalidraw` `exportToSvg`：动态导入、本地字体、过滤 `isDeleted`、传入 `files`、pan / zoom / fit；依赖审计（license / 版本 / sha256 / 运行时资源 + NOTICE / 字体 / Unicode / 商标）；42 元素对照；WKWebView 包体 / 首开。**达标 → 采用官方导出**；**不达标 → 回退增强自研 SVG**（旋转 / 透明度 / 虚线 / 箭头 / 容器文本 / 图片）+ 显式支持矩阵。两路径都保留只读 / 零执行边界。
 
+**spike 结论（2026-12-21）**：回退增强自研 SVG，不采纳官方导出。`@excalidraw/excalidraw` 0.18.1 命中审计判定门第 4 条 runtime resources——`dist/prod/chunk-K2UTITRG.js` 定义 `ASSETS_FALLBACK_URL = https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/`，字体加载默认走该远程 CDN；包体 `dist.unpackedSize 46,802,783` 字节 + 31 直接依赖 / 302 lockfile 条目 + 234 个 woff2 字体 13,107,068 字节（Xiaolai 12 MB）；实测 vite 构建产物 7,761,290 字节原始 / 2,572,234 字节 gzip。license（MIT）/ version（0.18.1 latest）/ sha256（复算一致）三门通过，唯一阻塞项为 runtime resources。报告：`.artifacts/format-fidelity-b/1.1-excal-spike-report.md`；审计行：`docs/delivery/format-viewers-dependency-audit.md` §2.6；42 元素对照：`.artifacts/format-fidelity-b/1.1-42-compare.md`。回退需补：旋转 / 虚线 / 箭头头尾 / 填充纹理 / fontFamily / files 图片 / frame / isDeleted 过滤 / pressures 变宽（透明度与容器文本自研已支持）。
+
 ### D6 EXCALIDRAW 支持矩阵 + 占位（两路径通用）
 
 删除标记（`isDeleted`）过滤；`files` 图片支持或显式占位；未知元素可见诊断、不静默跳过；无远程请求 / 脚本执行。官方路径与自研回退路径都按此矩阵渲染，占位卡 + 聚合告警。

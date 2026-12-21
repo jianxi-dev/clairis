@@ -105,6 +105,35 @@ source_of_truth: supporting
 - `jszip`：npm registry `https://registry.npmjs.org/jszip`（`3.10.2`，`(MIT OR GPL-3.0-or-later)`）；tarball `https://registry.npmjs.org/jszip/-/jszip-3.10.2.tgz`（sha512 复算一致）；仓库 `https://github.com/Stuk/jszip`（`LICENSE.markdown` 载明 dual license：MIT 或 GPLv3）。
 - drawio `viewer.min.js`：GitHub release `https://github.com/jgraph/drawio/releases/tag/v32.8.8`（tag `v32.8.8`，annotated tag 指向 commit `2b09b3e228467cb4b74c2318ad364d5542ec76fb`）；文件路径 `src/main/webapp/js/viewer.min.js`（git blob `79b2cd9488e480a61069b8656b18a47518e9b930`，sha256 `d3d91149a1da902846e294f1ef69fa3f488c39913c06a4858a3152d3c4046c05`）；`LICENSE` 取 `https://github.com/jgraph/drawio/blob/v32.8.8/LICENSE`（Apache-2.0）；仓库根无 `NOTICE` 文件（`https://github.com/jgraph/drawio/blob/v32.8.8/NOTICE` 返回 404）。
 
+### 2.6 新增渲染依赖审计结论（format-fidelity-b / 1.1）
+
+**结论：不采纳**（`@excalidraw/excalidraw` 0.18.1 命中 §3.3 判定门第 4 条 runtime resources：渲染路径默认依赖远程字体 CDN；且包体 / 传递依赖 / 本地字体负担超出 WKWebView 可接受范围）。回退增强自研 SVG（3.1 / #2989 消费）。
+
+| 依赖 | license 门 | version 门 | sha256 门 | runtime resources 门 |
+|---|---|---|---|---|
+| `@excalidraw/excalidraw` 0.18.1 | 通过：MIT（OSI 认可，与本项目兼容；npm `license` 字段与 tarball `package.json` 均为 `MIT`） | 通过：`0.18.1` 为 `dist-tags.latest`（上游既定主版本线，非未定型预发；`time.0.18.1 = 2026-04-20`，`time.modified = 2026-12-17`；peer `react`/`react-dom` `^17.0.2 \|\| ^18.2.0 \|\| ^19.0.0` 兼容本仓 18.3.1） | 通过：npm `dist.integrity` `sha512-6i5Gt7IDTOH//qa0Z315Ly5iVRhjWpu2whrlQFqkuwrkKUWgRsMk0P5qdE7bpyDpai7jeLeWYkyj1eVAfni1lw==`；已 `npm pack` 下载 tarball 独立复算 sha512 base64 **一致**（`ea2e46b7…b597` hex / `b280d4b3…f534` sha256）；harness `package-lock.json` 锁定同 integrity | **不通过**：渲染路径默认依赖远程字体 CDN——`dist/prod/chunk-K2UTITRG.js` 定义 `ASSETS_FALLBACK_URL = https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/`，字体加载器 `createUrls()` 在未设 `window.EXCALIDRAW_ASSET_PATH` 时把字体 URL 指向该 CDN；`fetchFont()` 走 `fetch(t,{cache:"force-cache"})`。离线渲染 / 断网打开将触发远程请求或字体缺失。包体：`dist.unpackedSize 46,802,783` 字节（46.8 MB）/ `dist.size 31,234,066` 字节（31.2 MB）/ 1029 文件；31 个直接依赖 + 302 个 lockfile 条目（含 jotai / radix-ui / pica / perfect-freehand / mermaid-to-excalidraw / katex / cytoscape 等）；234 个 woff2 字体共 13,107,068 字节（13.1 MB，其中 Xiaolai 12,667,492 字节 / 209 文件）。实测 vite 构建（仅 `import { exportToSvg }`）产物 7,761,290 字节原始 / 2,572,234 字节 gzip（140 文件），已含 mermaid / katex / cytoscape 等无关重依赖 |
+
+**合规补充（§16.3 扩展范围：NOTICE / 字体 / Unicode / 商标）**：
+
+- `NOTICE`：tarball 顶层仅 `dist/` + `package.json` + `README.md`，**无 `NOTICE` 文件**（`npm pack` 文件清单核对）。
+- 字体：`dist/prod/fonts/` 含 9 个字族目录 / 234 个 `.woff2`（无 `.woff`）：Assistant（4）/ Cascadia（1）/ ComicShanns（4）/ Excalifont（7）/ Liberation（1）/ Lilita（2）/ Nunito（5）/ Virgil（1）/ Xiaolai（209，12 MB）。README 明示「默认从 CDN `https://esm.run/@excalidraw/excalidraw/dist/prod` 下载字体」，自托管须复制 `dist/prod/fonts` 并设 `window.EXCALIDRAW_ASSET_PATH`。
+- Unicode：字体子集按 `unicodeRange` 切片（`dist/prod/chunk-K2UTITRG.js` 内注册 `_w=[{uri:"./fonts/Cascadia/…",descriptors:{unicodeRange:…}}]`），无独立 Unicode 数据文件。
+- 商标：包内含 Excalidraw 品牌字样与 `excalidraw.com` / `json.excalidraw.com` / `libraries.excalidraw.com` 等服务 URL（静态字符串，见 `chunk-ZUYEQ4TG.js` 的 `VITE_APP_*` 常量）；容器仅以文件格式名展示，不将上游商标用作产品标识。
+
+**判定门命中项（§3.3）**：
+
+1. **license**：通过（MIT）。
+2. **version**：通过（0.18.1 为 latest 稳定版）。
+3. **sha256**：通过（锁文件 integrity 存在且复算一致）。
+4. **runtime resources**：**不通过**——渲染路径默认依赖远程字体 CDN（`ASSETS_FALLBACK_URL = https://esm.sh/…`），命中「离线渲染不得依赖远程资源」；且包体 46.8 MB unpacked + 31 传递依赖 + 13.1 MB 本地字体（Xiaolai 单字族 12 MB）在 WKWebView 动态加载场景不可接受（实测 vite 构建产物 7.76 MB 原始 / 2.57 MB gzip，且含 mermaid / katex / cytoscape 等与只读渲染无关的重依赖）。
+
+**回退自研增强需补的支持矩阵项（供 3.1 / #2989 直接消费）**：旋转（angle transform）/ 透明度（已支持，保留）/ 线型虚线（dash / dotted）/ 箭头头尾（arrow / triangle / dot marker + 双向）/ 容器文本（已支持，保留）/ 图片 files（含裁剪）/ 填充纹理（hachure / cross-hatch）/ fontFamily（Virgil / Excalifont 等，或显式占位）/ 自由笔 pressures 变宽 / frame 容器 / isDeleted 过滤。详见 `.artifacts/format-fidelity-b/1.1-42-compare.md`（42 行逐项）。
+
+**来源（可追溯）**：
+
+- `@excalidraw/excalidraw`：npm registry `https://registry.npmjs.org/@excalidraw/excalidraw`（`version` / `license` / `dist.integrity` / `dist.unpackedSize` / `dependencies` / `peerDependencies`，见 `.artifacts/format-fidelity-b/1.1-raw/npm-view-excalidraw.json`）；tarball `https://registry.npmmirror.com/@excalidraw/excalidraw/-/excalidraw-0.18.1.tgz`（sha512 复算一致，见 `1.1-raw/tarball-sha512.txt` / `dist-integrity-computed.txt`）；解包后 `dist/prod/` 主要文件 sha256 见 `1.1-raw/dist-sha256.txt`；远程资源 grep 见 `1.1-raw/remote-resources-context.txt` / `font-cdn-fallback.txt`；字体清单见 `1.1-raw/fonts-list.txt` / `font-inventory.txt`；bundle 体积实测见 `1.1-raw/bundle-size.txt`。
+- 本地 harness：`/private/tmp/opencode/excal-spike-harness`（仓库外临时目录，未污染本仓 `package.json` / `package-lock.json`）。
+
 ## 三、后续依赖审计规（本 change 立，长期有效）
 
 ### 3.1 审计触发条件
