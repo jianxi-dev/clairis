@@ -1,0 +1,61 @@
+{
+  "task": "2936-data-sources-rail-pin",
+  "states": [
+    {
+      "state": "wide-with-source-pinned",
+      "screenshot": ".artifacts/2936/wide-with-source-pinned.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T04:05:51.057Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "narrow-collapsed",
+      "screenshot": ".artifacts/2936/narrow-collapsed.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T04:05:52.278Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "manual-hide-writes-flag",
+      "screenshot": ".artifacts/2936/manual-hide-writes-flag.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T04:05:53.515Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "reload-stays-hidden",
+      "screenshot": ".artifacts/2936/reload-stays-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T04:05:54.705Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "manual-expand-clears-flag",
+      "screenshot": ".artifacts/2936/manual-expand-clears-flag.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T04:05:54.744Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "rail-pin-hidden-priority",
+      "screenshot": ".artifacts/2936/rail-pin-hidden-priority.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T04:05:56.165Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "resize-wide-to-narrow",
+      "screenshot": ".artifacts/2936/resize-wide-to-narrow.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T04:05:57.726Z",
+      "runner": "mason@unknown"
+    },
+    {
+      "state": "resize-narrow-to-wide",
+      "screenshot": ".artifacts/2936/resize-narrow-to-wide.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-21T04:05:58.107Z",
+      "runner": "mason@unknown"
+    }
+  ]
+}

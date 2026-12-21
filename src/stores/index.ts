@@ -21,8 +21,12 @@ import {
   DEFAULT_SOURCE_SECTION,
   NO_SOURCE_SECTIONS,
   SOURCE_SECTIONS,
+  clearRailHidden,
   nextRailState,
   normalizeRailState,
+  readRailHidden,
+  resolveAutoRailState,
+  writeRailHidden,
   type RailChipKind,
   type RailDensity,
   type RailLayout,
@@ -553,6 +557,16 @@ interface AppStore {
   // 阅读空间栏 actions（layout-portal 6.1）
   setRailState: (state: RailState) => void;
   toggleRailPin: () => void;
+  /** 手动收起（写 railHidden 记忆）；与自动规则区分。 */
+  collapseRail: () => void;
+  /** 手动展开（清 railHidden 记忆）。 */
+  expandRail: () => void;
+  /**
+   * 按自动默认规则刷新栏态（data-sources-local-index / design D6）。
+   * width = 窗口内宽；hasSource = 有当前数据源；firstEnter = 会话内首次进入工作区。
+   * 手动隐藏记忆优先（readRailHidden）。
+   */
+  applyAutoRailState: (width: number, hasSource: boolean, firstEnter: boolean) => void;
   setRailLayout: (layout: RailLayout) => void;
   setRailDensity: (density: RailDensity) => void;
   setRailCardHeight: (height: number) => void;
@@ -1741,6 +1755,28 @@ export const useStore = create<AppStore>((set, get) => ({
     const { railState } = get();
     const next = nextRailState(railState, { type: "toggle-pin" });
     set({ railState: next, railPinned: next === "pinned" });
+    if (next === "pinned") clearRailHidden();
+    else writeRailHidden();
+  },
+
+  applyAutoRailState: (width, hasSource, firstEnter) => {
+    const next = resolveAutoRailState(
+      width,
+      hasSource,
+      firstEnter,
+      readRailHidden(),
+    );
+    set({ railState: next, railPinned: next === "pinned" });
+  },
+
+  collapseRail: () => {
+    writeRailHidden();
+    set({ railState: "collapsed", railPinned: false });
+  },
+
+  expandRail: () => {
+    clearRailHidden();
+    set({ railState: "pinned", railPinned: true });
   },
 
   setRailLayout: (layout) =>

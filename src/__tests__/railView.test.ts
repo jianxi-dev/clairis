@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
+  RAIL_AUTO_SHOW_MIN_WIDTH,
   RAIL_DRAG_PREVIEW_MIN,
+  RAIL_HIDDEN_STORAGE_KEY,
   RAIL_SEARCH_TIMES,
   RAIL_SECTIONS,
   RAIL_WIDTH_PX,
   applyPinnedAndRecentOnly,
+  clearRailHidden,
   fileTypeChips,
   filterRailItems,
   filterSearchHits,
@@ -14,10 +17,13 @@ import {
   nextRailState,
   normalizeRailState,
   planRailDragRelease,
+  readRailHidden,
   resolveActiveSection,
+  resolveAutoRailState,
   resolveRailSections,
   splitByRanges,
   timeBucketOf,
+  writeRailHidden,
   type RailEvent,
   type RailState,
 } from "../lib/railView";
@@ -472,5 +478,53 @@ describe("groupWorkspaceHits —— 全源分组", () => {
 
   it("空输入 → 空分组", () => {
     expect(groupWorkspaceHits([])).toEqual([]);
+  });
+});
+
+describe("railView —— 自动默认态（data-sources-local-index / design D6）", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("阈值常量 960（唯一来源是 CSS token）", () => {
+    expect(RAIL_AUTO_SHOW_MIN_WIDTH).toBe(960);
+  });
+
+  it("≥960 且有源 → pinned", () => {
+    expect(resolveAutoRailState(960, true, false, false)).toBe("pinned");
+    expect(resolveAutoRailState(1440, true, false, false)).toBe("pinned");
+  });
+
+  it("≥960 且无源但首进 → pinned", () => {
+    expect(resolveAutoRailState(1200, false, true, false)).toBe("pinned");
+  });
+
+  it("<960 → collapsed（即使有源 / 首进）", () => {
+    expect(resolveAutoRailState(959, true, false, false)).toBe("collapsed");
+    expect(resolveAutoRailState(800, false, true, false)).toBe("collapsed");
+  });
+
+  it("≥960 且无源且非首进 → collapsed", () => {
+    expect(resolveAutoRailState(1200, false, false, false)).toBe("collapsed");
+  });
+
+  it("手动隐藏记忆优先于自动显示", () => {
+    expect(resolveAutoRailState(1440, true, false, true)).toBe("collapsed");
+    expect(resolveAutoRailState(1440, false, true, true)).toBe("collapsed");
+  });
+
+  it("railHidden 键读写：write → read=true；clear → read=false", () => {
+    expect(readRailHidden()).toBe(false);
+    writeRailHidden();
+    expect(localStorage.getItem(RAIL_HIDDEN_STORAGE_KEY)).toBe("1");
+    expect(readRailHidden()).toBe(true);
+    clearRailHidden();
+    expect(localStorage.getItem(RAIL_HIDDEN_STORAGE_KEY)).toBeNull();
+    expect(readRailHidden()).toBe(false);
+  });
+
+  it("脏值降级：非 \"1\" 视为未隐藏", () => {
+    localStorage.setItem(RAIL_HIDDEN_STORAGE_KEY, "true");
+    expect(readRailHidden()).toBe(false);
   });
 });

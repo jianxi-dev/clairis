@@ -39,7 +39,6 @@ import {
   filterWorkspaceHits,
   fileTypeChips,
   groupWorkspaceHits,
-  nextRailState,
   planRailDragRelease,
   resolveActiveSection,
   splitByRanges,
@@ -1169,6 +1168,7 @@ export default function ReadingRail({
   overlayOnLeave?: (e: ReactPointerEvent<HTMLDivElement>) => void;
 }) {
   const railState = useStore((s) => s.railState);
+  const scene = useStore((s) => s.scene);
   const readingMode = useStore((s) => s.readingMode);
   const railLayout = useStore((s) => s.railLayout);
   const railDensity = useStore((s) => s.railDensity);
@@ -1188,8 +1188,8 @@ export default function ReadingRail({
   const configLoaded = useEditorStore((s) => s.configLoaded);
   const railPinHidden = useEditorStore((s) => s.config.railPinHidden ?? false);
 
-  const setRailState = useStore((s) => s.setRailState);
   const toggleRailPin = useStore((s) => s.toggleRailPin);
+  const applyAutoRailState = useStore((s) => s.applyAutoRailState);
   const setRailLayout = useStore((s) => s.setRailLayout);
   const setRailDensity = useStore((s) => s.setRailDensity);
   const setRailCardHeight = useStore((s) => s.setRailCardHeight);
@@ -1305,7 +1305,7 @@ export default function ReadingRail({
           // 收起时把本地宽度回滚到记忆值：拖拽预览值（<240）不覆盖记忆，
           // 再次展开恢复收起前宽度（A-3.2）。
           setRailWidthState(useStore.getState().viewSpec.railPinnedWidth);
-          setRailState("collapsed");
+          useStore.getState().collapseRail();
           return;
         }
         useStore.getState().applyViewSpec({ railPinnedWidth: last });
@@ -1640,6 +1640,42 @@ export default function ReadingRail({
     window.addEventListener("focus", loadRailSourceStatus);
     return () => window.removeEventListener("focus", loadRailSourceStatus);
   }, [loadRailSourceStatus, railState, currentSourceId, sources]);
+
+  // 自动默认态（data-sources-local-index / design D6）：workspace 场景下按
+  // 窗口内宽 + （有源 / 首进）决定显示；窄窗自动折叠；手动隐藏记忆优先。
+  // 挂载即解析一次（首进），之后 resize 去抖跟随，避免拖拽窗口抖动。
+  const hasEnteredWorkspaceRef = useRef(false);
+  useEffect(() => {
+    if (scene !== "workspace") return;
+    const firstEnter = !hasEnteredWorkspaceRef.current;
+    hasEnteredWorkspaceRef.current = true;
+    applyAutoRailState(
+      window.innerWidth,
+      useStore.getState().currentSourceId !== null,
+      firstEnter,
+    );
+  }, [scene, applyAutoRailState]);
+
+  useEffect(() => {
+    if (scene !== "workspace") return;
+    const onResize = (): void => {
+      applyAutoRailState(
+        window.innerWidth,
+        useStore.getState().currentSourceId !== null,
+        false,
+      );
+    };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onResizeDebounced = (): void => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(onResize, 120);
+    };
+    window.addEventListener("resize", onResizeDebounced);
+    return () => {
+      window.removeEventListener("resize", onResizeDebounced);
+      if (timer) clearTimeout(timer);
+    };
+  }, [scene, applyAutoRailState]);
 
   useDataSourceScope();
 
@@ -2164,7 +2200,7 @@ export default function ReadingRail({
       inputRef.current?.focus();
     } else {
       closeRailSearch();
-      setRailState(nextRailState(railState, { type: "collapse" }));
+      useStore.getState().collapseRail();
     }
   };
 
@@ -2485,7 +2521,7 @@ export default function ReadingRail({
         data-testid="rail-collapse"
         title="收起"
         aria-label="收起"
-        onClick={() => setRailState("collapsed")}
+        onClick={() => useStore.getState().collapseRail()}
         className="rounded p-0.5 text-[var(--app-text-3)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-text-2)]"
       >
         <Icon name="chevronLeft" size={18} />

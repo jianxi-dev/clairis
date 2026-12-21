@@ -110,7 +110,14 @@ async function boot(
       }
     ).__biaoyue_store__.getState().setScene("workspace");
   });
-  await page.keyboard.press("Meta+\\");
+  // 首进自动显示已生效（4.4 / #2936）；显式展开保证起点可见，断言不变。
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_store__: { getState: () => { expandRail: () => void } };
+      }
+    ).__biaoyue_store__.getState().expandRail();
+  });
   await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
 }
 
@@ -196,7 +203,14 @@ test("有源：根层自动展开 + 深层懒加载 + 展开态按源持久化",
       }
     ).__biaoyue_store__.getState().setScene("workspace");
   });
-  await page.keyboard.press("Meta+\\");
+  // 首进自动显示已生效（4.4 / #2936）；显式展开保证起点可见，断言不变。
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_store__: { getState: () => { expandRail: () => void } };
+      }
+    ).__biaoyue_store__.getState().expandRail();
+  });
   await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
   await expect(
     page.getByTestId("rail-tree-file-docs/子目录/深层.md"),

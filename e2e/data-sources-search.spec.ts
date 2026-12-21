@@ -135,7 +135,14 @@ async function boot(
       }
     ).__biaoyue_store__.getState().setScene("workspace");
   });
-  await page.keyboard.press("Meta+\\");
+  // 首进自动显示已生效（4.4 / #2936）；显式展开保证起点可见，断言不变。
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_store__: { getState: () => { expandRail: () => void } };
+      }
+    ).__biaoyue_store__.getState().expandRail();
+  });
   await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
 }
 

@@ -14,6 +14,71 @@ import type { RecentFile, SearchHit } from "../types";
 export const RAIL_WIDTH_PX = 280;
 /** 钉住栏右缘拖拽手柄的视觉宽度（命中区再向外扩）。 */
 export const RAIL_RESIZE_HANDLE_PX = 4;
+
+/**
+ * 自动显示阈值（data-sources-local-index / design D6）。
+ *
+ * 数值唯一来源是 CSS token `--rail-auto-show-min-width`（tokens.css / tokens.ts）；
+ * 这里只在其不可读时回落到 960，绝不在此另立数值。
+ */
+export const RAIL_AUTO_SHOW_MIN_WIDTH = 960;
+
+/**
+ * 手动隐藏记忆的 localStorage 键（data-sources-local-index / design D6）。
+ * 值为 `"1"` 表示用户手动隐藏过；手动展开时清除。
+ */
+export const RAIL_HIDDEN_STORAGE_KEY = "biaoyue.railHidden";
+
+/** 读手动隐藏标记；非 `"1"` 一律视为未隐藏（脏值降级，不抛错）。 */
+export function readRailHidden(): boolean {
+  try {
+    return localStorage.getItem(RAIL_HIDDEN_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** 写手动隐藏标记（用户主动收起）。 */
+export function writeRailHidden(): void {
+  try {
+    localStorage.setItem(RAIL_HIDDEN_STORAGE_KEY, "1");
+  } catch {
+    /* localStorage 不可用（隐私模式 / 配额）：仅会话内隐藏 */
+  }
+}
+
+/** 清除手动隐藏标记（用户主动展开）。 */
+export function clearRailHidden(): void {
+  try {
+    localStorage.removeItem(RAIL_HIDDEN_STORAGE_KEY);
+  } catch {
+    /* 同上 */
+  }
+}
+
+/**
+ * 自动默认态解析（data-sources-local-index / design D6，纯函数，可单测）。
+ *
+ * 优先级链（高 → 低）：
+ *   1. `manualHidden`：用户手动隐藏记忆 → 恒 `collapsed`；
+ *   2. 窗口内宽 ≥ 阈值 且（有当前数据源 或 首次进入工作区）→ `pinned`；
+ *   3. 其余（窄窗 / 无源且非首进）→ `collapsed`。
+ *
+ * `railPinHidden`（config 固定隐藏）不在此函数内——它在 ReadingRail 渲染层
+ * 直接 return null，优先级高于本函数（固定隐藏 > 手动隐藏 > 自动显示）。
+ */
+export function resolveAutoRailState(
+  width: number,
+  hasSource: boolean,
+  firstEnter: boolean,
+  manualHidden: boolean,
+): RailState {
+  if (manualHidden) return "collapsed";
+  const wideEnough =
+    Number.isFinite(width) && width >= RAIL_AUTO_SHOW_MIN_WIDTH;
+  return wideEnough && (hasSource || firstEnter) ? "pinned" : "collapsed";
+}
+
 /** 同时渲染的 HTML iframe 缩略图上限，超出后回退到 glyph 占位。 */
 /** 布局 / 密度 / 快照菜单的最大高度，超出滚动。 */
 export const RAIL_MENU_MAX_HEIGHT = "calc(100vh - 48px)";

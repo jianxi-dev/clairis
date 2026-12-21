@@ -195,6 +195,19 @@ test("设置开着时 Esc 先关总览，不关下面的设置", async ({ page }
 
 test("全局快捷键逐一触发均生效（严格 9 项）", async ({ page }) => {
   await boot(page);
+  // 先切到 workspace 让「首进自动显示」生效（4.4 / #2936），再显式收起，
+  // 保留 ⌘\ 「隐藏 → 显示」的验证语义。
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => { setScene: (s: string) => void };
+        };
+      }
+    ).__biaoyue_store__
+      .getState()
+      .setScene("workspace");
+  });
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -203,7 +216,6 @@ test("全局快捷键逐一触发均生效（严格 9 项）", async ({ page }) 
         };
       }
     ).__biaoyue_store__.setState({
-      scene: "workspace",
       readingMode: false,
       immersiveChromeVisible: false,
       railState: "collapsed",
