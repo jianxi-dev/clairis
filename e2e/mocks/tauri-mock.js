@@ -45,6 +45,8 @@ window.__biaoyue_saved_binaries__ = [];
 // Agent 调用记录（票 2.4）：e2e 断言证据包形状与「只发问题」用。
 window.__biaoyue_agent_calls__ = [];
 window.__biaoyue_agent_replies__ = [];
+// 浏览器任务记录（票 3.1）：mock 版 user-state/browser-tasks/。
+window.__biaoyue_browser_tasks__ = [];
 window.__biaoyue_search_calls__ = 0;
 // 证据卡 mock 写索引计数：恒为 0（证据卡绝不写 index）。
 window.__biaoyue_index_writes__ = 0;
@@ -1470,6 +1472,86 @@ function mockEvidenceDelete(id) {
   return null;
 }
 
+function mockBrowserTasks() {
+  if (!Array.isArray(window.__biaoyue_browser_tasks__)) {
+    window.__biaoyue_browser_tasks__ = [];
+  }
+  return window.__biaoyue_browser_tasks__;
+}
+
+function mockBrowserTaskUpsert(turnId, title, goal, status, step) {
+  var tasks = mockBrowserTasks();
+  var now = new Date().toISOString();
+  var task = null;
+  for (var i = 0; i < tasks.length; i += 1) {
+    if (tasks[i] && tasks[i].id === turnId) {
+      task = tasks[i];
+      break;
+    }
+  }
+  if (!task) {
+    task = {
+      id: turnId,
+      title: String(title || "浏览器任务").slice(0, 60),
+      goal: String(goal || title || "").slice(0, 500),
+      status: status || "running",
+      steps: [],
+      tabs: [],
+      evidenceRefs: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    tasks.push(task);
+  }
+  if (step) {
+    if (task.steps.length < 20) {
+      var s = {
+        index: task.steps.length + 1,
+        tool: step.tool,
+        status: step.status || "ok",
+        elapsedMs: typeof step.elapsedMs === "number" ? step.elapsedMs : 1,
+      };
+      if (step.tabId) s.tabId = step.tabId;
+      if (step.mode) s.mode = step.mode;
+      if (step.url) s.url = step.url;
+      if (step.title) s.title = step.title;
+      task.steps.push(s);
+    }
+    if (step.tabId && task.tabs.indexOf(step.tabId) < 0) {
+      task.tabs.push(step.tabId);
+    }
+  }
+  if (step && step.evidenceId && task.evidenceRefs.indexOf(step.evidenceId) < 0) {
+    task.evidenceRefs.push(step.evidenceId);
+  }
+  task.updatedAt = now;
+  return task;
+}
+
+function mockBrowserTaskFind(id) {
+  var tasks = mockBrowserTasks();
+  for (var i = 0; i < tasks.length; i += 1) {
+    if (tasks[i] && tasks[i].id === id) return tasks[i];
+  }
+  return null;
+}
+
+function mockBrowserTaskList() {
+  var tasks = mockBrowserTasks().slice();
+  tasks.sort(function (a, b) {
+    return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+  });
+  return tasks;
+}
+
+function mockBrowserTaskCancel(id) {
+  var task = mockBrowserTaskFind(id);
+  if (!task) throw new Error("任务不存在: " + id);
+  task.status = "cancelled";
+  task.updatedAt = new Date().toISOString();
+  return task;
+}
+
 var SUGGESTION_STORAGE_KEY = "biaoyue.mock.suggestions";
 
 function mockSuggestionsRead() {
@@ -1876,6 +1958,15 @@ function aiRunAgentTurn(args) {
       });
     }
     window.__biaoyue_browser_tabs_last__ = tabResult;
+    var tabsStepTab = tabResult.length > 0 ? tabResult[0] : null;
+    mockBrowserTaskUpsert(turnId, text, text, "done", {
+      tool: "browser_tabs",
+      status: "ok",
+      elapsedMs: 1,
+      tabId: tabsStepTab ? tabsStepTab.tabId : "",
+      url: tabsStepTab ? tabsStepTab.url : "",
+      title: tabsStepTab ? tabsStepTab.title : "",
+    });
     return Promise.resolve(
       aiReply("browser_tabs 结果 " + JSON.stringify(tabResult), [], 1),
     );
@@ -1933,6 +2024,17 @@ function aiRunAgentTurn(args) {
         gaps: [],
       },
     ];
+    var readRunning = text.indexOf("进行中") >= 0;
+    mockBrowserTaskUpsert(turnId, text, text, readRunning ? "running" : "done", {
+      tool: "browser_read",
+      status: "ok",
+      elapsedMs: 1,
+      tabId: readTabId,
+      mode: readMode,
+      url: readUrl,
+      title: readTitle,
+      evidenceId: "ev-1",
+    });
     return Promise.resolve(readReply);
   }
 
@@ -2890,6 +2992,11 @@ function mockInvoke(cmd, args) {
     return mockEvidenceSave(args.unit);
   if (cmd === "evidence_delete" && args && args.id)
     return mockEvidenceDelete(args.id);
+  if (cmd === "browser_task_list") return mockBrowserTaskList();
+  if (cmd === "browser_task_get" && args && args.id)
+    return mockBrowserTaskFind(args.id);
+  if (cmd === "browser_task_cancel" && args && args.id)
+    return mockBrowserTaskCancel(args.id);
   if (cmd === "suggestions_list") return mockSuggestionsList();
   if (cmd === "suggestion_reject" && args && args.turnId)
     return mockSuggestionReject(args.turnId, args.hunkId);
