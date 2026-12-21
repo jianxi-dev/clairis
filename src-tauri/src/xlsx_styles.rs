@@ -853,6 +853,11 @@ impl XlsxStyles {
         styles
     }
 
+    /// cellXfs 条目数（样式去重时确定原始 styleId 上界）。
+    pub fn cell_xfs_len(&self) -> usize {
+        self.cell_xfs.len()
+    }
+
     /// 按 cellXfs 索引解引用样式；越界返回 `None` 并聚合告警（fail-closed，不 panic）。
     pub fn cell_style(&self, index: usize, state: &mut XlsxParseState) -> Option<XlsxCellStyle> {
         let xf = match self.cell_xfs.get(index) {

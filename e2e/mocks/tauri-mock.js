@@ -76,393 +76,2328 @@ window.__biaoyue_openFile__ = function (path, content, title) {
 
 // xlsx 保真夹具模型（format-fidelity-a §3.2）：来自真实 Rust read_xlsx_model
 // 对 sample-fidelity.xlsx 的输出（cargo test 导出），形状与 serde camelCase 对齐。
-window.FIDELITY_XLSX_MODEL = [{"name":"StyleMatrix","rows":[{"cells":[{"reference":"A1","value":"Metric","kind":"text","styleId":1,"style":{"font":{"name":"Calibri","size":11.0,"bold":true,"italic":false,"color":{"type":"rgb","rgb":"FFFFFFFF"}},"fill":{"pattern":"solid","fgColor":{"type":"rgb","rgb":"FF4472C4"},"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":{"horizontal":"center","vertical":"center","wrapText":false,"textRotation":0},"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B1","value":"Value","kind":"text","styleId":1,"style":{"font":{"name":"Calibri","size":11.0,"bold":true,"italic":false,"color":{"type":"rgb","rgb":"FFFFFFFF"}},"fill":{"pattern":"solid","fgColor":{"type":"rgb","rgb":"FF4472C4"},"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":{"horizontal":"center","vertical":"center","wrapText":false,"textRotation":0},"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"C1","value":"Note","kind":"text","styleId":1,"style":{"font":{"name":"Calibri","size":11.0,"bold":true,"italic":false,"color":{"type":"rgb","rgb":"FFFFFFFF"}},"fill":{"pattern":"solid","fgColor":{"type":"rgb","rgb":"FF4472C4"},"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":{"horizontal":"center","vertical":"center","wrapText":false,"textRotation":0},"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"D1","value":"Date","kind":"text","styleId":1,"style":{"font":{"name":"Calibri","size":11.0,"bold":true,"italic":false,"color":{"type":"rgb","rgb":"FFFFFFFF"}},"fill":{"pattern":"solid","fgColor":{"type":"rgb","rgb":"FF4472C4"},"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":{"horizontal":"center","vertical":"center","wrapText":false,"textRotation":0},"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":1,"height":30.0,"hidden":false},{"cells":[{"reference":"A2","value":"Font name+size","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B2","value":"Font name+size","kind":"text","styleId":2,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":null},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":2,"height":18.0,"hidden":false},{"cells":[{"reference":"A3","value":"Bold","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B3","value":"Bold","kind":"text","styleId":3,"style":{"font":{"name":"Calibri","size":11.0,"bold":true,"italic":false,"color":null},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":3,"height":24.0,"hidden":false},{"cells":[{"reference":"A4","value":"Italic","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B4","value":"Italic","kind":"text","styleId":4,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":true,"color":null},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":4,"hidden":false},{"cells":[{"reference":"A5","value":"BoldItalic","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B5","value":"BoldItalic","kind":"text","styleId":5,"style":{"font":{"name":"Calibri","size":11.0,"bold":true,"italic":true,"color":null},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":5,"hidden":false},{"cells":[{"reference":"A6","value":"Color red","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B6","value":"Color red","kind":"text","styleId":6,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"rgb","rgb":"FFFF0000"}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":6,"hidden":false},{"cells":[{"reference":"A7","value":"Size 20","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B7","value":"Size 20","kind":"text","styleId":7,"style":{"font":{"name":"Calibri","size":20.0,"bold":false,"italic":false,"color":null},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":7,"hidden":false},{"cells":[{"reference":"A8","value":"Name Times","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B8","value":"Name Times","kind":"text","styleId":8,"style":{"font":{"name":"Times New Roman","size":11.0,"bold":false,"italic":false,"color":null},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":8,"hidden":false},{"cells":[{"reference":"A9","value":"Fill yellow","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B9","value":"FFFF00","kind":"text","styleId":9,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"solid","fgColor":{"type":"rgb","rgb":"FFFFFF00"},"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":9,"hidden":false},{"cells":[{"reference":"A10","value":"Fill green","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B10","value":"00B050","kind":"text","styleId":10,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"solid","fgColor":{"type":"rgb","rgb":"FF00B050"},"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":10,"hidden":false},{"cells":[{"reference":"A11","value":"Border box","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B11","value":"boxed","kind":"text","styleId":11,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"thick","color":{"type":"rgb","rgb":"FF0000FF"}},"right":{"style":"thick","color":{"type":"rgb","rgb":"FF0000FF"}},"top":{"style":"thin","color":{"type":"rgb","rgb":"FF000000"}},"bottom":{"style":"thin","color":{"type":"rgb","rgb":"FF000000"}},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":11,"hidden":false},{"cells":[{"reference":"A12","value":"Align center","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B12","value":"centered","kind":"text","styleId":12,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":{"horizontal":"center","vertical":"center","wrapText":false,"textRotation":0},"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":12,"hidden":false},{"cells":[{"reference":"A13","value":"Align right-bottom","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B13","value":"right bottom","kind":"text","styleId":13,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":{"horizontal":"right","vertical":"bottom","wrapText":false,"textRotation":0},"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":13,"hidden":false},{"cells":[{"reference":"A14","value":"Wrap text","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B14","value":"a very long text that should wrap inside the cell","kind":"text","styleId":14,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":{"horizontal":null,"vertical":"top","wrapText":true,"textRotation":0},"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":14,"hidden":false},{"cells":[{"reference":"A15","value":"Rotate 0","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B15","value":"flat","kind":"text","styleId":15,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":{"horizontal":"center","vertical":null,"wrapText":false,"textRotation":0},"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":15,"hidden":false},{"cells":[{"reference":"A16","value":"Rotate 90","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B16","value":"vertical","kind":"text","styleId":16,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":{"horizontal":"center","vertical":null,"wrapText":false,"textRotation":90},"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":16,"hidden":false},{"cells":[{"reference":"A17","value":"General","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B17","value":"1234.5","kind":"number","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":17,"hidden":false},{"cells":[{"reference":"A18","value":"Integer","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B18","value":"1234","kind":"number","styleId":17,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":1,"formatCode":"0","kind":"integer"}}}],"rowIndex":18,"hidden":false},{"cells":[{"reference":"A19","value":"Decimal 2dp","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B19","value":"1234.567","kind":"number","styleId":18,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":2,"formatCode":"0.00","kind":"decimal"}}}],"rowIndex":19,"hidden":false},{"cells":[{"reference":"A20","value":"Thousands","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B20","value":"1234.567","kind":"number","styleId":19,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":4,"formatCode":"#,##0.00","kind":"thousands"}}}],"rowIndex":20,"hidden":false},{"cells":[{"reference":"A21","value":"Percent","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B21","value":"0.8567","kind":"number","styleId":20,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":10,"formatCode":"0.00%","kind":"percent"}}}],"rowIndex":21,"hidden":false},{"cells":[{"reference":"A22","value":"Currency","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B22","value":"1234.567","kind":"number","styleId":21,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":164,"formatCode":"\"¥\"#,##0.00","kind":"currency"}}}],"rowIndex":22,"hidden":false},{"cells":[{"reference":"A23","value":"Date serial 46336","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B23","value":"46336","kind":"number","styleId":22,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":166,"formatCode":"yyyy-mm-dd","kind":"date"}},"dateValue":"2026-11-10"}],"rowIndex":23,"hidden":false},{"cells":[{"reference":"A24","value":"DateTime","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B24","value":"46336.60416666666","kind":"number","styleId":23,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":167,"formatCode":"yyyy-mm-dd hh:mm:ss","kind":"dateTime"}},"dateValue":"2026-11-10 14:30:00"}],"rowIndex":24,"hidden":false},{"cells":[{"reference":"A25","value":"merged across A:B","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":25,"hidden":false},{"cells":[{"reference":"A26","value":"Hidden row","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B26","value":"should be hidden","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":26,"hidden":true},{"cells":[{"reference":"A27","value":"Formula cached","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B27","value":"2468.567","kind":"number","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}},"formula":"B18+B19"}],"rowIndex":27,"hidden":false}],"cols":[{"min":1,"max":1,"width":30.0,"hidden":false},{"min":2,"max":2,"width":12.5,"hidden":false},{"min":3,"max":3,"width":22.0,"hidden":false},{"min":4,"max":4,"width":18.0,"hidden":true}],"rowHeights":[{"row":1,"height":30.0,"hidden":false},{"row":2,"height":18.0,"hidden":false},{"row":3,"height":24.0,"hidden":false},{"row":26,"hidden":true}],"merges":[{"range":"A25:B25"}],"freeze":{"xSplit":null,"ySplit":1,"topLeftCell":"A2"}},{"name":"SecondSheet","rows":[{"cells":[{"reference":"A1","value":"Second","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}},{"reference":"B1","value":"Sheet","kind":"text","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":1,"hidden":false},{"cells":[{"reference":"A2","value":"42","kind":"number","styleId":0,"style":{"font":{"name":"Calibri","size":11.0,"bold":false,"italic":false,"color":{"type":"theme","theme":1}},"fill":{"pattern":"none","fgColor":null,"bgColor":null},"border":{"left":{"style":"","color":null},"right":{"style":"","color":null},"top":{"style":"","color":null},"bottom":{"style":"","color":null},"diagonal":{"style":"","color":null}},"alignment":null,"numberFormat":{"formatId":0,"formatCode":"General","kind":"general"}}}],"rowIndex":2,"hidden":false}]}];
+window.FIDELITY_XLSX_MODEL = [
+  {
+    name: "StyleMatrix",
+    rows: [
+      {
+        cells: [
+          {
+            reference: "A1",
+            value: "Metric",
+            kind: "text",
+            styleId: 1,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: true,
+                italic: false,
+                color: { type: "rgb", rgb: "FFFFFFFF" },
+              },
+              fill: {
+                pattern: "solid",
+                fgColor: { type: "rgb", rgb: "FF4472C4" },
+                bgColor: null,
+              },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: {
+                horizontal: "center",
+                vertical: "center",
+                wrapText: false,
+                textRotation: 0,
+              },
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B1",
+            value: "Value",
+            kind: "text",
+            styleId: 1,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: true,
+                italic: false,
+                color: { type: "rgb", rgb: "FFFFFFFF" },
+              },
+              fill: {
+                pattern: "solid",
+                fgColor: { type: "rgb", rgb: "FF4472C4" },
+                bgColor: null,
+              },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: {
+                horizontal: "center",
+                vertical: "center",
+                wrapText: false,
+                textRotation: 0,
+              },
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "C1",
+            value: "Note",
+            kind: "text",
+            styleId: 1,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: true,
+                italic: false,
+                color: { type: "rgb", rgb: "FFFFFFFF" },
+              },
+              fill: {
+                pattern: "solid",
+                fgColor: { type: "rgb", rgb: "FF4472C4" },
+                bgColor: null,
+              },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: {
+                horizontal: "center",
+                vertical: "center",
+                wrapText: false,
+                textRotation: 0,
+              },
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "D1",
+            value: "Date",
+            kind: "text",
+            styleId: 1,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: true,
+                italic: false,
+                color: { type: "rgb", rgb: "FFFFFFFF" },
+              },
+              fill: {
+                pattern: "solid",
+                fgColor: { type: "rgb", rgb: "FF4472C4" },
+                bgColor: null,
+              },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: {
+                horizontal: "center",
+                vertical: "center",
+                wrapText: false,
+                textRotation: 0,
+              },
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 1,
+        height: 30.0,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A2",
+            value: "Font name+size",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B2",
+            value: "Font name+size",
+            kind: "text",
+            styleId: 2,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: null,
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 2,
+        height: 18.0,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A3",
+            value: "Bold",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B3",
+            value: "Bold",
+            kind: "text",
+            styleId: 3,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: true,
+                italic: false,
+                color: null,
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 3,
+        height: 24.0,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A4",
+            value: "Italic",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B4",
+            value: "Italic",
+            kind: "text",
+            styleId: 4,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: true,
+                color: null,
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 4,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A5",
+            value: "BoldItalic",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B5",
+            value: "BoldItalic",
+            kind: "text",
+            styleId: 5,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: true,
+                italic: true,
+                color: null,
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 5,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A6",
+            value: "Color red",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B6",
+            value: "Color red",
+            kind: "text",
+            styleId: 6,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "rgb", rgb: "FFFF0000" },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 6,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A7",
+            value: "Size 20",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B7",
+            value: "Size 20",
+            kind: "text",
+            styleId: 7,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 20.0,
+                bold: false,
+                italic: false,
+                color: null,
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 7,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A8",
+            value: "Name Times",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B8",
+            value: "Name Times",
+            kind: "text",
+            styleId: 8,
+            style: {
+              font: {
+                name: "Times New Roman",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: null,
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 8,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A9",
+            value: "Fill yellow",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B9",
+            value: "FFFF00",
+            kind: "text",
+            styleId: 9,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: {
+                pattern: "solid",
+                fgColor: { type: "rgb", rgb: "FFFFFF00" },
+                bgColor: null,
+              },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 9,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A10",
+            value: "Fill green",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B10",
+            value: "00B050",
+            kind: "text",
+            styleId: 10,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: {
+                pattern: "solid",
+                fgColor: { type: "rgb", rgb: "FF00B050" },
+                bgColor: null,
+              },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 10,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A11",
+            value: "Border box",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B11",
+            value: "boxed",
+            kind: "text",
+            styleId: 11,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: {
+                  style: "thick",
+                  color: { type: "rgb", rgb: "FF0000FF" },
+                },
+                right: {
+                  style: "thick",
+                  color: { type: "rgb", rgb: "FF0000FF" },
+                },
+                top: { style: "thin", color: { type: "rgb", rgb: "FF000000" } },
+                bottom: {
+                  style: "thin",
+                  color: { type: "rgb", rgb: "FF000000" },
+                },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 11,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A12",
+            value: "Align center",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B12",
+            value: "centered",
+            kind: "text",
+            styleId: 12,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: {
+                horizontal: "center",
+                vertical: "center",
+                wrapText: false,
+                textRotation: 0,
+              },
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 12,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A13",
+            value: "Align right-bottom",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B13",
+            value: "right bottom",
+            kind: "text",
+            styleId: 13,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: {
+                horizontal: "right",
+                vertical: "bottom",
+                wrapText: false,
+                textRotation: 0,
+              },
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 13,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A14",
+            value: "Wrap text",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B14",
+            value: "a very long text that should wrap inside the cell",
+            kind: "text",
+            styleId: 14,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: {
+                horizontal: null,
+                vertical: "top",
+                wrapText: true,
+                textRotation: 0,
+              },
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 14,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A15",
+            value: "Rotate 0",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B15",
+            value: "flat",
+            kind: "text",
+            styleId: 15,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: {
+                horizontal: "center",
+                vertical: null,
+                wrapText: false,
+                textRotation: 0,
+              },
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 15,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A16",
+            value: "Rotate 90",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B16",
+            value: "vertical",
+            kind: "text",
+            styleId: 16,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: {
+                horizontal: "center",
+                vertical: null,
+                wrapText: false,
+                textRotation: 90,
+              },
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 16,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A17",
+            value: "General",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B17",
+            value: "1234.5",
+            kind: "number",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 17,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A18",
+            value: "Integer",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B18",
+            value: "1234",
+            kind: "number",
+            styleId: 17,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: { formatId: 1, formatCode: "0", kind: "integer" },
+            },
+          },
+        ],
+        rowIndex: 18,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A19",
+            value: "Decimal 2dp",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B19",
+            value: "1234.567",
+            kind: "number",
+            styleId: 18,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 2,
+                formatCode: "0.00",
+                kind: "decimal",
+              },
+            },
+          },
+        ],
+        rowIndex: 19,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A20",
+            value: "Thousands",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B20",
+            value: "1234.567",
+            kind: "number",
+            styleId: 19,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 4,
+                formatCode: "#,##0.00",
+                kind: "thousands",
+              },
+            },
+          },
+        ],
+        rowIndex: 20,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A21",
+            value: "Percent",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B21",
+            value: "0.8567",
+            kind: "number",
+            styleId: 20,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 10,
+                formatCode: "0.00%",
+                kind: "percent",
+              },
+            },
+          },
+        ],
+        rowIndex: 21,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A22",
+            value: "Currency",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B22",
+            value: "1234.567",
+            kind: "number",
+            styleId: 21,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 164,
+                formatCode: '"¥"#,##0.00',
+                kind: "currency",
+              },
+            },
+          },
+        ],
+        rowIndex: 22,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A23",
+            value: "Date serial 46336",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B23",
+            value: "46336",
+            kind: "number",
+            styleId: 22,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 166,
+                formatCode: "yyyy-mm-dd",
+                kind: "date",
+              },
+            },
+            dateValue: "2026-11-10",
+          },
+        ],
+        rowIndex: 23,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A24",
+            value: "DateTime",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B24",
+            value: "46336.60416666666",
+            kind: "number",
+            styleId: 23,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 167,
+                formatCode: "yyyy-mm-dd hh:mm:ss",
+                kind: "dateTime",
+              },
+            },
+            dateValue: "2026-11-10 14:30:00",
+          },
+        ],
+        rowIndex: 24,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A25",
+            value: "merged across A:B",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 25,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A26",
+            value: "Hidden row",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B26",
+            value: "should be hidden",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 26,
+        hidden: true,
+      },
+      {
+        cells: [
+          {
+            reference: "A27",
+            value: "Formula cached",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B27",
+            value: "2468.567",
+            kind: "number",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+            formula: "B18+B19",
+          },
+        ],
+        rowIndex: 27,
+        hidden: false,
+      },
+    ],
+    cols: [
+      { min: 1, max: 1, width: 30.0, hidden: false },
+      { min: 2, max: 2, width: 12.5, hidden: false },
+      { min: 3, max: 3, width: 22.0, hidden: false },
+      { min: 4, max: 4, width: 18.0, hidden: true },
+    ],
+    rowHeights: [
+      { row: 1, height: 30.0, hidden: false },
+      { row: 2, height: 18.0, hidden: false },
+      { row: 3, height: 24.0, hidden: false },
+      { row: 26, hidden: true },
+    ],
+    merges: [{ range: "A25:B25" }],
+    freeze: { xSplit: null, ySplit: 1, topLeftCell: "A2" },
+  },
+  {
+    name: "SecondSheet",
+    rows: [
+      {
+        cells: [
+          {
+            reference: "A1",
+            value: "Second",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+          {
+            reference: "B1",
+            value: "Sheet",
+            kind: "text",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 1,
+        hidden: false,
+      },
+      {
+        cells: [
+          {
+            reference: "A2",
+            value: "42",
+            kind: "number",
+            styleId: 0,
+            style: {
+              font: {
+                name: "Calibri",
+                size: 11.0,
+                bold: false,
+                italic: false,
+                color: { type: "theme", theme: 1 },
+              },
+              fill: { pattern: "none", fgColor: null, bgColor: null },
+              border: {
+                left: { style: "", color: null },
+                right: { style: "", color: null },
+                top: { style: "", color: null },
+                bottom: { style: "", color: null },
+                diagonal: { style: "", color: null },
+              },
+              alignment: null,
+              numberFormat: {
+                formatId: 0,
+                formatCode: "General",
+                kind: "general",
+              },
+            },
+          },
+        ],
+        rowIndex: 2,
+        hidden: false,
+      },
+    ],
+  },
+];
 
 // docx 保真夹具（format-fidelity-a 票 2.3 / #2794）：真实 sample-fidelity.docx 字节
 // （base64）+ Rust read_docx_structure_document 的结构快照（14 顶层块）。
-window.FIDELITY_DOCX_BASE64 = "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";
+window.FIDELITY_DOCX_BASE64 =
+  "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";
 window.FIDELITY_DOCX_STRUCTURE = [
   {
-    "kind": "heading",
-    "headingPath": [
-      "Sample Fidelity Document"
-    ],
-    "blockIndex": 0,
-    "contentHash": "abc33fd62f0e0bd0",
-    "blockKey": "heading:Sample Fidelity Document:0:abc33fd62f0e0bd0",
-    "heading": {
-      "level": 1,
-      "runs": [
+    kind: "heading",
+    headingPath: ["Sample Fidelity Document"],
+    blockIndex: 0,
+    contentHash: "abc33fd62f0e0bd0",
+    blockKey: "heading:Sample Fidelity Document:0:abc33fd62f0e0bd0",
+    heading: {
+      level: 1,
+      runs: [
         {
-          "text": "Sample Fidelity Document",
-          "bold": true,
-          "italic": false
-        }
-      ]
-    }
+          text: "Sample Fidelity Document",
+          bold: true,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "paragraph",
-    "headingPath": [
-      "Sample Fidelity Document"
-    ],
-    "blockIndex": 1,
-    "contentHash": "e1c61e5d7ec9e765",
-    "blockKey": "paragraph:Sample Fidelity Document:1:e1c61e5d7ec9e765",
-    "paragraph": {
-      "align": null,
-      "runs": [
+    kind: "paragraph",
+    headingPath: ["Sample Fidelity Document"],
+    blockIndex: 1,
+    contentHash: "e1c61e5d7ec9e765",
+    blockKey: "paragraph:Sample Fidelity Document:1:e1c61e5d7ec9e765",
+    paragraph: {
+      align: null,
+      runs: [
         {
-          "text": "Synthetic fixture for DOCX fidelity tests. No real user data.",
-          "bold": false,
-          "italic": true
-        }
-      ]
-    }
+          text: "Synthetic fixture for DOCX fidelity tests. No real user data.",
+          bold: false,
+          italic: true,
+        },
+      ],
+    },
   },
   {
-    "kind": "list",
-    "headingPath": [
-      "Sample Fidelity Document"
-    ],
-    "blockIndex": 2,
-    "contentHash": "4ea6a898aa082234",
-    "blockKey": "list:Sample Fidelity Document:2:4ea6a898aa082234",
-    "list": {
-      "ordered": true,
-      "runs": [
+    kind: "list",
+    headingPath: ["Sample Fidelity Document"],
+    blockIndex: 2,
+    contentHash: "4ea6a898aa082234",
+    blockKey: "list:Sample Fidelity Document:2:4ea6a898aa082234",
+    list: {
+      ordered: true,
+      runs: [
         {
-          "text": "First level item alpha",
-          "bold": false,
-          "italic": false
-        }
-      ]
-    }
+          text: "First level item alpha",
+          bold: false,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "list",
-    "headingPath": [
-      "Sample Fidelity Document"
-    ],
-    "blockIndex": 3,
-    "contentHash": "8ffbbc4186232d3c",
-    "blockKey": "list:Sample Fidelity Document:3:8ffbbc4186232d3c",
-    "list": {
-      "ordered": true,
-      "runs": [
+    kind: "list",
+    headingPath: ["Sample Fidelity Document"],
+    blockIndex: 3,
+    contentHash: "8ffbbc4186232d3c",
+    blockKey: "list:Sample Fidelity Document:3:8ffbbc4186232d3c",
+    list: {
+      ordered: true,
+      runs: [
         {
-          "text": "Second level item alpha",
-          "bold": false,
-          "italic": false
-        }
-      ]
-    }
+          text: "Second level item alpha",
+          bold: false,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "list",
-    "headingPath": [
-      "Sample Fidelity Document"
-    ],
-    "blockIndex": 4,
-    "contentHash": "9289d8cab8c389e7",
-    "blockKey": "list:Sample Fidelity Document:4:9289d8cab8c389e7",
-    "list": {
-      "ordered": true,
-      "runs": [
+    kind: "list",
+    headingPath: ["Sample Fidelity Document"],
+    blockIndex: 4,
+    contentHash: "9289d8cab8c389e7",
+    blockKey: "list:Sample Fidelity Document:4:9289d8cab8c389e7",
+    list: {
+      ordered: true,
+      runs: [
         {
-          "text": "Second level item beta",
-          "bold": false,
-          "italic": false
-        }
-      ]
-    }
+          text: "Second level item beta",
+          bold: false,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "list",
-    "headingPath": [
-      "Sample Fidelity Document"
-    ],
-    "blockIndex": 5,
-    "contentHash": "77c410e30ed14aa3",
-    "blockKey": "list:Sample Fidelity Document:5:77c410e30ed14aa3",
-    "list": {
-      "ordered": true,
-      "runs": [
+    kind: "list",
+    headingPath: ["Sample Fidelity Document"],
+    blockIndex: 5,
+    contentHash: "77c410e30ed14aa3",
+    blockKey: "list:Sample Fidelity Document:5:77c410e30ed14aa3",
+    list: {
+      ordered: true,
+      runs: [
         {
-          "text": "First level item beta",
-          "bold": false,
-          "italic": false
-        }
-      ]
-    }
+          text: "First level item beta",
+          bold: false,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "heading",
-    "headingPath": [
-      "Sample Fidelity Document",
-      "Table and merges"
-    ],
-    "blockIndex": 6,
-    "contentHash": "42e8a1c923dc7ad9",
-    "blockKey": "heading:Sample Fidelity Document/Table and merges:6:42e8a1c923dc7ad9",
-    "heading": {
-      "level": 2,
-      "runs": [
+    kind: "heading",
+    headingPath: ["Sample Fidelity Document", "Table and merges"],
+    blockIndex: 6,
+    contentHash: "42e8a1c923dc7ad9",
+    blockKey:
+      "heading:Sample Fidelity Document/Table and merges:6:42e8a1c923dc7ad9",
+    heading: {
+      level: 2,
+      runs: [
         {
-          "text": "Table and merges",
-          "bold": true,
-          "italic": false
-        }
-      ]
-    }
+          text: "Table and merges",
+          bold: true,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "table",
-    "headingPath": [
-      "Sample Fidelity Document",
-      "Table and merges"
-    ],
-    "blockIndex": 7,
-    "contentHash": "65abd133ba10d5ca",
-    "blockKey": "table:Sample Fidelity Document/Table and merges:7:65abd133ba10d5ca",
-    "table": {
-      "rows": [
+    kind: "table",
+    headingPath: ["Sample Fidelity Document", "Table and merges"],
+    blockIndex: 7,
+    contentHash: "65abd133ba10d5ca",
+    blockKey:
+      "table:Sample Fidelity Document/Table and merges:7:65abd133ba10d5ca",
+    table: {
+      rows: [
         [
           {
-            "blocks": [
+            blocks: [
               {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
+                paragraph: {
+                  align: null,
+                  runs: [
                     {
-                      "text": "Merged header across three columns",
-                      "bold": true,
-                      "italic": false
-                    }
-                  ]
-                }
-              }
+                      text: "Merged header across three columns",
+                      bold: true,
+                      italic: false,
+                    },
+                  ],
+                },
+              },
             ],
-            "colspan": 3,
-            "rowspan": null
-          }
+            colspan: 3,
+            rowspan: null,
+          },
         ],
         [
           {
-            "blocks": [
+            blocks: [
               {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
+                paragraph: {
+                  align: null,
+                  runs: [
                     {
-                      "text": "Vertical merged cell",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
-              }
+                      text: "Vertical merged cell",
+                      bold: false,
+                      italic: false,
+                    },
+                  ],
+                },
+              },
             ],
-            "colspan": null,
-            "rowspan": 2
+            colspan: null,
+            rowspan: 2,
           },
           {
-            "blocks": [
+            blocks: [
               {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
+                paragraph: {
+                  align: null,
+                  runs: [
                     {
-                      "text": "B2",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
-              }
+                      text: "B2",
+                      bold: false,
+                      italic: false,
+                    },
+                  ],
+                },
+              },
             ],
-            "colspan": null,
-            "rowspan": null
+            colspan: null,
+            rowspan: null,
           },
           {
-            "blocks": [
+            blocks: [
               {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
+                paragraph: {
+                  align: null,
+                  runs: [
                     {
-                      "text": "C2",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
-              }
+                      text: "C2",
+                      bold: false,
+                      italic: false,
+                    },
+                  ],
+                },
+              },
             ],
-            "colspan": null,
-            "rowspan": null
-          }
+            colspan: null,
+            rowspan: null,
+          },
         ],
         [
           {
-            "blocks": [
+            blocks: [
               {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
+                paragraph: {
+                  align: null,
+                  runs: [
                     {
-                      "text": "B3",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
-              }
+                      text: "B3",
+                      bold: false,
+                      italic: false,
+                    },
+                  ],
+                },
+              },
             ],
-            "colspan": null,
-            "rowspan": null
+            colspan: null,
+            rowspan: null,
           },
           {
-            "blocks": [
+            blocks: [
               {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
+                paragraph: {
+                  align: null,
+                  runs: [
                     {
-                      "text": "C3",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
-              }
+                      text: "C3",
+                      bold: false,
+                      italic: false,
+                    },
+                  ],
+                },
+              },
             ],
-            "colspan": null,
-            "rowspan": null
-          }
-        ]
-      ]
-    }
+            colspan: null,
+            rowspan: null,
+          },
+        ],
+      ],
+    },
   },
   {
-    "kind": "heading",
-    "headingPath": [
-      "Sample Fidelity Document",
-      "Embedded image"
-    ],
-    "blockIndex": 8,
-    "contentHash": "df97d4e8f481c322",
-    "blockKey": "heading:Sample Fidelity Document/Embedded image:8:df97d4e8f481c322",
-    "heading": {
-      "level": 2,
-      "runs": [
+    kind: "heading",
+    headingPath: ["Sample Fidelity Document", "Embedded image"],
+    blockIndex: 8,
+    contentHash: "df97d4e8f481c322",
+    blockKey:
+      "heading:Sample Fidelity Document/Embedded image:8:df97d4e8f481c322",
+    heading: {
+      level: 2,
+      runs: [
         {
-          "text": "Embedded image",
-          "bold": true,
-          "italic": false
-        }
-      ]
-    }
+          text: "Embedded image",
+          bold: true,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "paragraph",
-    "headingPath": [
-      "Sample Fidelity Document",
-      "Embedded image"
-    ],
-    "blockIndex": 9,
-    "contentHash": "bd12efe07f320b12",
-    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:9:bd12efe07f320b12",
-    "paragraph": {
-      "align": null,
-      "runs": []
-    }
+    kind: "paragraph",
+    headingPath: ["Sample Fidelity Document", "Embedded image"],
+    blockIndex: 9,
+    contentHash: "bd12efe07f320b12",
+    blockKey:
+      "paragraph:Sample Fidelity Document/Embedded image:9:bd12efe07f320b12",
+    paragraph: {
+      align: null,
+      runs: [],
+    },
   },
   {
-    "kind": "paragraph",
-    "headingPath": [
-      "Sample Fidelity Document",
-      "Embedded image"
-    ],
-    "blockIndex": 10,
-    "contentHash": "4f303961184d2a37",
-    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:10:4f303961184d2a37",
-    "paragraph": {
-      "align": null,
-      "runs": [
+    kind: "paragraph",
+    headingPath: ["Sample Fidelity Document", "Embedded image"],
+    blockIndex: 10,
+    contentHash: "4f303961184d2a37",
+    blockKey:
+      "paragraph:Sample Fidelity Document/Embedded image:10:4f303961184d2a37",
+    paragraph: {
+      align: null,
+      runs: [
         {
-          "text": "Size twelve body text",
-          "bold": false,
-          "italic": false
-        }
-      ]
-    }
+          text: "Size twelve body text",
+          bold: false,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "paragraph",
-    "headingPath": [
-      "Sample Fidelity Document",
-      "Embedded image"
-    ],
-    "blockIndex": 11,
-    "contentHash": "01876e21797ae227",
-    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:11:01876e21797ae227",
-    "paragraph": {
-      "align": null,
-      "runs": [
+    kind: "paragraph",
+    headingPath: ["Sample Fidelity Document", "Embedded image"],
+    blockIndex: 11,
+    contentHash: "01876e21797ae227",
+    blockKey:
+      "paragraph:Sample Fidelity Document/Embedded image:11:01876e21797ae227",
+    paragraph: {
+      align: null,
+      runs: [
         {
-          "text": "Size eighteen body text",
-          "bold": false,
-          "italic": false
-        }
-      ]
-    }
+          text: "Size eighteen body text",
+          bold: false,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "paragraph",
-    "headingPath": [
-      "Sample Fidelity Document",
-      "Embedded image"
-    ],
-    "blockIndex": 12,
-    "contentHash": "27b2d36c1a868862",
-    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:12:27b2d36c1a868862",
-    "paragraph": {
-      "align": null,
-      "runs": [
+    kind: "paragraph",
+    headingPath: ["Sample Fidelity Document", "Embedded image"],
+    blockIndex: 12,
+    contentHash: "27b2d36c1a868862",
+    blockKey:
+      "paragraph:Sample Fidelity Document/Embedded image:12:27b2d36c1a868862",
+    paragraph: {
+      align: null,
+      runs: [
         {
-          "text": "Tight spacing paragraph",
-          "bold": false,
-          "italic": false
-        }
-      ]
-    }
+          text: "Tight spacing paragraph",
+          bold: false,
+          italic: false,
+        },
+      ],
+    },
   },
   {
-    "kind": "paragraph",
-    "headingPath": [
-      "Sample Fidelity Document",
-      "Embedded image"
-    ],
-    "blockIndex": 13,
-    "contentHash": "87170a8c7de42831",
-    "blockKey": "paragraph:Sample Fidelity Document/Embedded image:13:87170a8c7de42831",
-    "paragraph": {
-      "align": null,
-      "runs": [
+    kind: "paragraph",
+    headingPath: ["Sample Fidelity Document", "Embedded image"],
+    blockIndex: 13,
+    contentHash: "87170a8c7de42831",
+    blockKey:
+      "paragraph:Sample Fidelity Document/Embedded image:13:87170a8c7de42831",
+    paragraph: {
+      align: null,
+      runs: [
         {
-          "text": "Loose spacing paragraph",
-          "bold": false,
-          "italic": false
-        }
-      ]
-    }
-  }
+          text: "Loose spacing paragraph",
+          bold: false,
+          italic: false,
+        },
+      ],
+    },
+  },
 ];
 
 // drawio 保真夹具（format-fidelity-a 票 4.2 / #2796）：真实 sample-fidelity.drawio
 // 字节（base64），供 read_file_base64 返回。
-window.FIDELITY_DRAWIO_BASE64 = "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPG14ZmlsZSBob3N0PSJhcHAuZGlhZ3JhbXMubmV0IiB0eXBlPSJkZXZpY2UiPgogIDxkaWFncmFtIGlkPSJwYWdlMSIgbmFtZT0iUGFnZS0xIj4mbHQ7bXhHcmFwaE1vZGVsIGR4PSIxMjAwIiBkeT0iODAwIiBncmlkPSIxIiBncmlkU2l6ZT0iMTAiIGd1aWRlcz0iMSIgdG9vbHRpcHM9IjEiIGNvbm5lY3Q9IjEiIGFycm93cz0iMSIgZm9sZD0iMSIgcGFnZT0iMSIgcGFnZVNjYWxlPSIxIiBwYWdlV2lkdGg9Ijg1MCIgcGFnZUhlaWdodD0iMTEwMCIgbWF0aD0iMCIgc2hhZG93PSIwIiZndDsmbHQ7cm9vdCZndDsKJmx0O214Q2VsbCBpZD0iMCIvJmd0OwombHQ7bXhDZWxsIGlkPSIxIiBwYXJlbnQ9IjAiLyZndDsKJmx0O214Q2VsbCBpZD0iMiIgdmFsdWU9IlN0YXJ0IiBzdHlsZT0icm91bmRlZD0xO3doaXRlU3BhY2U9d3JhcDtodG1sPTE7ZmlsbENvbG9yPSNkNWU4ZDQ7c3Ryb2tlQ29sb3I9IzgyYjM2NjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSIxMDAiIHk9IjEwMCIgd2lkdGg9IjEyMCIgaGVpZ2h0PSI2MCIgYXM9Imdlb21ldHJ5Ii8mZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjMiIHZhbHVlPSJEYXRhYmFzZSIgc3R5bGU9InNoYXBlPWN5bGluZGVyMzt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2JvdW5kZWRMYmw9MTtiYWNrZ3JvdW5kT3V0bGluZT0xO3NpemU9MTU7ZmlsbENvbG9yPSNkYWU4ZmM7c3Ryb2tlQ29sb3I9IzZjOGViZjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSI0MDAiIHk9IjkwIiB3aWR0aD0iODAiIGhlaWdodD0iODAiIGFzPSJnZW9tZXRyeSIvJmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7bXhDZWxsIGlkPSI0IiB2YWx1ZT0iRG9jdW1lbnQiIHN0eWxlPSJzaGFwZT1kb2N1bWVudDt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2JvdW5kZWRMYmw9MTtmaWxsQ29sb3I9I2ZmZjJjYztzdHJva2VDb2xvcj0jZDZiNjU2OyIgdmVydGV4PSIxIiBwYXJlbnQ9IjEiJmd0OyZsdDtteEdlb21ldHJ5IHg9IjQwMCIgeT0iMjYwIiB3aWR0aD0iODAiIGhlaWdodD0iNjAiIGFzPSJnZW9tZXRyeSIvJmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7bXhDZWxsIGlkPSI1IiB2YWx1ZT0iQ29udGFpbmVyIiBzdHlsZT0ic3dpbWxhbmU7d2hpdGVTcGFjZT13cmFwO2h0bWw9MTtzdGFydFNpemU9MzA7ZmlsbENvbG9yPSNmNWY1ZjU7c3Ryb2tlQ29sb3I9IzY2NjY2NjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSI4MCIgeT0iMjQwIiB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE2MCIgYXM9Imdlb21ldHJ5Ii8mZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjYiIHZhbHVlPSJDaGlsZCIgc3R5bGU9InJvdW5kZWQ9MTt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2ZpbGxDb2xvcj0jZTFkNWU3O3N0cm9rZUNvbG9yPSM5NjczYTY7IiB2ZXJ0ZXg9IjEiIHBhcmVudD0iNSImZ3Q7Jmx0O214R2VvbWV0cnkgeD0iNDAiIHk9IjYwIiB3aWR0aD0iMTAwIiBoZWlnaHQ9IjUwIiBhcz0iZ2VvbWV0cnkiLyZndDsmbHQ7L214Q2VsbCZndDsKJmx0O214Q2VsbCBpZD0iNyIgdmFsdWU9IkNoaWxkMiIgc3R5bGU9InJvdW5kZWQ9MTt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2ZpbGxDb2xvcj0jZTFkNWU3O3N0cm9rZUNvbG9yPSM5NjczYTY7IiB2ZXJ0ZXg9IjEiIHBhcmVudD0iNSImZ3Q7Jmx0O214R2VvbWV0cnkgeD0iMTYwIiB5PSI2MCIgd2lkdGg9IjYwIiBoZWlnaHQ9IjUwIiBhcz0iZ2VvbWV0cnkiLyZndDsmbHQ7L214Q2VsbCZndDsKJmx0O214Q2VsbCBpZD0iOCIgc3R5bGU9ImVkZ2VTdHlsZT1vcnRob2dvbmFsRWRnZVN0eWxlO3JvdW5kZWQ9MDtvcnRob2dvbmFsTG9vcD0xO2pldHR5U2l6ZT1hdXRvO2h0bWw9MTsiIGVkZ2U9IjEiIHBhcmVudD0iMSIgc291cmNlPSIyIiB0YXJnZXQ9IjMiJmd0OyZsdDtteEdlb21ldHJ5IHJlbGF0aXZlPSIxIiBhcz0iZ2VvbWV0cnkiJmd0OyZsdDtBcnJheSBhcz0icG9pbnRzIiZndDsmbHQ7bXhQb2ludCB4PSIzMDAiIHk9IjEzMCIvJmd0OyZsdDtteFBvaW50IHg9IjMwMCIgeT0iMTMwIi8mZ3Q7Jmx0Oy9BcnJheSZndDsmbHQ7L214R2VvbWV0cnkmZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjkiIHN0eWxlPSJlZGdlU3R5bGU9b3J0aG9nb25hbEVkZ2VTdHlsZTtyb3VuZGVkPTA7b3J0aG9nb25hbExvb3A9MTtqZXR0eVNpemU9YXV0bztodG1sPTE7IiBlZGdlPSIxIiBwYXJlbnQ9IjEiIHNvdXJjZT0iMiIgdGFyZ2V0PSI0IiZndDsmbHQ7bXhHZW9tZXRyeSByZWxhdGl2ZT0iMSIgYXM9Imdlb21ldHJ5IiZndDsmbHQ7QXJyYXkgYXM9InBvaW50cyImZ3Q7Jmx0O214UG9pbnQgeD0iMjYwIiB5PSIxMzAiLyZndDsmbHQ7bXhQb2ludCB4PSIyNjAiIHk9IjI5MCIvJmd0OyZsdDsvQXJyYXkmZ3Q7Jmx0Oy9teEdlb21ldHJ5Jmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7L3Jvb3QmZ3Q7Jmx0Oy9teEdyYXBoTW9kZWwmZ3Q7PC9kaWFncmFtPgogIDxkaWFncmFtIGlkPSJwYWdlMiIgbmFtZT0iQ29tcHJlc3NlZC1QYWdlIiBjb21wcmVzc2VkPSJUcnVlIj4xWlpOYzlvd0VJWi9qZSt5QllRY2dkTDBrRTQ3dzZGbklTMjJHdG5ya2RjQjk5ZFh4dklYaHBaT2srbjBoUFJxVjFvOXJ5UVQ4RTE2ZXJJaVR6NmpBaE5FVEowQy9pR0lvakJpelAzVVN0VW95MWFJclZZK3FCZDIrZ2Q0c1EwcnRZSmlGRWlJaG5RK0ZpVm1HVWdhYWNKYVBJN0REbWpHcStZaWhvbXdrOEpNMVc5YVVlSjNNV2U5L2dsMG5MUXJoKzMrVXRFR2U2RkloTUxqUU9MYmdHOHNJdFV0dGdwcWloc3dOYjhXVFpQNjhYWkFWNTZGak83TjhRVzlDbFA2WGE1TW5naGZKbFh0M2wyYXcrdzY2Mk9pQ1hhNWtQWEkwVG50dElSUzQzcWhheDYwTVJzMGFNOTUvTENVSUtYVEM3TDRBb09SL1hJK2MrajQybGNBbHVCMGN5ZGhSOGtkTDhBVXlGWXVwRDliVFVwMTBULzJQblZhTXZCbzZUWGhqMGJjVGQxeTR4dlg4Tnh1WXd3bkdOZEFVNHJPOTd4dXlzcm9USUhsditlNXg5SkZxdWQ5SndqNUV0dGEvVktTbXdhOFhqVDNKWnhQVGRpSFNoM1lOUk5DOXNBZjRXMU1tTjFod3ZJZFBZZ21IanlKTkwxdGdrSlpwdWU5L2JFSGw0ZjhBSXZyaDF3OVBPNFpleCsrbk4zSGQvRkdmUG4wVVZEdWZmUmR0SlJnakprdzIxNWQyNGFjRzY4aDlESFBpTGxuK1IySUt2L1lpNUp3akw1WnMxN28xOVJjWFZoYWVmSEZJR0Zqb09FZG5kSzFZQVRwMS9IODExaWRVMWZXaW1vUWtLUE9xQmpNL0xVV2V0UDQ1YVZZc0F2dXpZeTlDMTFwZHhzeis0K01DYThZRS8wTFkyYUxzVEhSN0crTmNVcjdCVzh6K3Y5QmZQc1Q8L2RpYWdyYW0+CjwvbXhmaWxlPgo=";
+window.FIDELITY_DRAWIO_BASE64 =
+  "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPG14ZmlsZSBob3N0PSJhcHAuZGlhZ3JhbXMubmV0IiB0eXBlPSJkZXZpY2UiPgogIDxkaWFncmFtIGlkPSJwYWdlMSIgbmFtZT0iUGFnZS0xIj4mbHQ7bXhHcmFwaE1vZGVsIGR4PSIxMjAwIiBkeT0iODAwIiBncmlkPSIxIiBncmlkU2l6ZT0iMTAiIGd1aWRlcz0iMSIgdG9vbHRpcHM9IjEiIGNvbm5lY3Q9IjEiIGFycm93cz0iMSIgZm9sZD0iMSIgcGFnZT0iMSIgcGFnZVNjYWxlPSIxIiBwYWdlV2lkdGg9Ijg1MCIgcGFnZUhlaWdodD0iMTEwMCIgbWF0aD0iMCIgc2hhZG93PSIwIiZndDsmbHQ7cm9vdCZndDsKJmx0O214Q2VsbCBpZD0iMCIvJmd0OwombHQ7bXhDZWxsIGlkPSIxIiBwYXJlbnQ9IjAiLyZndDsKJmx0O214Q2VsbCBpZD0iMiIgdmFsdWU9IlN0YXJ0IiBzdHlsZT0icm91bmRlZD0xO3doaXRlU3BhY2U9d3JhcDtodG1sPTE7ZmlsbENvbG9yPSNkNWU4ZDQ7c3Ryb2tlQ29sb3I9IzgyYjM2NjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSIxMDAiIHk9IjEwMCIgd2lkdGg9IjEyMCIgaGVpZ2h0PSI2MCIgYXM9Imdlb21ldHJ5Ii8mZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjMiIHZhbHVlPSJEYXRhYmFzZSIgc3R5bGU9InNoYXBlPWN5bGluZGVyMzt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2JvdW5kZWRMYmw9MTtiYWNrZ3JvdW5kT3V0bGluZT0xO3NpemU9MTU7ZmlsbENvbG9yPSNkYWU4ZmM7c3Ryb2tlQ29sb3I9IzZjOGViZjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSI0MDAiIHk9IjkwIiB3aWR0aD0iODAiIGhlaWdodD0iODAiIGFzPSJnZW9tZXRyeSIvJmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7bXhDZWxsIGlkPSI0IiB2YWx1ZT0iRG9jdW1lbnQiIHN0eWxlPSJzaGFwZT1kb2N1bWVudDt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2JvdW5kZWRMYmw9MTtmaWxsQ29sb3I9I2ZmZjJjYztzdHJva2VDb2xvcj0jZDZiNjU2OyIgdmVydGV4PSIxIiBwYXJlbnQ9IjEiJmd0OyZsdDtteEdlb21ldHJ5IHg9IjQwMCIgeT0iMjYwIiB3aWR0aD0iODAiIGhlaWdodD0iNjAiIGFzPSJnZW9tZXRyeSIvJmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7bXhDZWxsIGlkPSI1IiB2YWx1ZT0iQ29udGFpbmVyIiBzdHlsZT0ic3dpbWxhbmU7d2hpdGVTcGFjZT13cmFwO2h0bWw9MTtzdGFydFNpemU9MzA7ZmlsbENvbG9yPSNmNWY1ZjU7c3Ryb2tlQ29sb3I9IzY2NjY2NjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSI4MCIgeT0iMjQwIiB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE2MCIgYXM9Imdlb21ldHJ5Ii8mZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjYiIHZhbHVlPSJDaGlsZCIgc3R5bGU9InJvdW5kZWQ9MTt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2ZpbGxDb2xvcj0jZTFkNWU3O3N0cm9rZUNvbG9yPSM5NjczYTY7IiB2ZXJ0ZXg9IjEiIHBhcmVudD0iNSImZ3Q7Jmx0O214R2VvbWV0cnkgeD0iNDAiIHk9IjYwIiB3aWR0aD0iMTAwIiBoZWlnaHQ9IjUwIiBhcz0iZ2VvbWV0cnkiLyZndDsmbHQ7L214Q2VsbCZndDsKJmx0O214Q2VsbCBpZD0iNyIgdmFsdWU9IkNoaWxkMiIgc3R5bGU9InJvdW5kZWQ9MTt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2ZpbGxDb2xvcj0jZTFkNWU3O3N0cm9rZUNvbG9yPSM5NjczYTY7IiB2ZXJ0ZXg9IjEiIHBhcmVudD0iNSImZ3Q7Jmx0O214R2VvbWV0cnkgeD0iMTYwIiB5PSI2MCIgd2lkdGg9IjYwIiBoZWlnaHQ9IjUwIiBhcz0iZ2VvbWV0cnkiLyZndDsmbHQ7L214Q2VsbCZndDsKJmx0O214Q2VsbCBpZD0iOCIgc3R5bGU9ImVkZ2VTdHlsZT1vcnRob2dvbmFsRWRnZVN0eWxlO3JvdW5kZWQ9MDtvcnRob2dvbmFsTG9vcD0xO2pldHR5U2l6ZT1hdXRvO2h0bWw9MTsiIGVkZ2U9IjEiIHBhcmVudD0iMSIgc291cmNlPSIyIiB0YXJnZXQ9IjMiJmd0OyZsdDtteEdlb21ldHJ5IHJlbGF0aXZlPSIxIiBhcz0iZ2VvbWV0cnkiJmd0OyZsdDtBcnJheSBhcz0icG9pbnRzIiZndDsmbHQ7bXhQb2ludCB4PSIzMDAiIHk9IjEzMCIvJmd0OyZsdDtteFBvaW50IHg9IjMwMCIgeT0iMTMwIi8mZ3Q7Jmx0Oy9BcnJheSZndDsmbHQ7L214R2VvbWV0cnkmZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjkiIHN0eWxlPSJlZGdlU3R5bGU9b3J0aG9nb25hbEVkZ2VTdHlsZTtyb3VuZGVkPTA7b3J0aG9nb25hbExvb3A9MTtqZXR0eVNpemU9YXV0bztodG1sPTE7IiBlZGdlPSIxIiBwYXJlbnQ9IjEiIHNvdXJjZT0iMiIgdGFyZ2V0PSI0IiZndDsmbHQ7bXhHZW9tZXRyeSByZWxhdGl2ZT0iMSIgYXM9Imdlb21ldHJ5IiZndDsmbHQ7QXJyYXkgYXM9InBvaW50cyImZ3Q7Jmx0O214UG9pbnQgeD0iMjYwIiB5PSIxMzAiLyZndDsmbHQ7bXhQb2ludCB4PSIyNjAiIHk9IjI5MCIvJmd0OyZsdDsvQXJyYXkmZ3Q7Jmx0Oy9teEdlb21ldHJ5Jmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7L3Jvb3QmZ3Q7Jmx0Oy9teEdyYXBoTW9kZWwmZ3Q7PC9kaWFncmFtPgogIDxkaWFncmFtIGlkPSJwYWdlMiIgbmFtZT0iQ29tcHJlc3NlZC1QYWdlIiBjb21wcmVzc2VkPSJUcnVlIj4xWlpOYzlvd0VJWi9qZSt5QllRY2dkTDBrRTQ3dzZGbklTMjJHdG5ya2RjQjk5ZFh4dklYaHBaT2srbjBoUFJxVjFvOXJ5UVQ4RTE2ZXJJaVR6NmpBaE5FVEowQy9pR0lvakJpelAzVVN0VW95MWFJclZZK3FCZDIrZ2Q0c1EwcnRZSmlGRWlJaG5RK0ZpVm1HVWdhYWNKYVBJN0REbWpHcStZaWhvbXdrOEpNMVc5YVVlSjNNV2U5L2dsMG5MUXJoKzMrVXRFR2U2RkloTUxqUU9MYmdHOHNJdFV0dGdwcWloc3dOYjhXVFpQNjhYWkFWNTZGak83TjhRVzlDbFA2WGE1TW5naGZKbFh0M2wyYXcrdzY2Mk9pQ1hhNWtQWEkwVG50dElSUzQzcWhheDYwTVJzMGFNOTUvTENVSUtYVEM3TDRBb09SL1hJK2MrajQybGNBbHVCMGN5ZGhSOGtkTDhBVXlGWXVwRDliVFVwMTBULzJQblZhTXZCbzZUWGhqMGJjVGQxeTR4dlg4Tnh1WXd3bkdOZEFVNHJPOTd4dXlzcm9USUhsditlNXg5SkZxdWQ5SndqNUV0dGEvVktTbXdhOFhqVDNKWnhQVGRpSFNoM1lOUk5DOXNBZjRXMU1tTjFod3ZJZFBZZ21IanlKTkwxdGdrSlpwdWU5L2JFSGw0ZjhBSXZyaDF3OVBPNFpleCsrbk4zSGQvRkdmUG4wVVZEdWZmUmR0SlJnakprdzIxNWQyNGFjRzY4aDlESFBpTGxuK1IySUt2L1lpNUp3akw1WnMxN28xOVJjWFZoYWVmSEZJR0Zqb09FZG5kSzFZQVRwMS9IODExaWRVMWZXaW1vUWtLUE9xQmpNL0xVV2V0UDQ1YVZZc0F2dXpZeTlDMTFwZHhzeis0K01DYThZRS8wTFkyYUxzVEhSN0crTmNVcjdCVzh6K3Y5QmZQc1Q8L2RpYWdyYW0+CjwvbXhmaWxlPgo=";
 
 // ── AI entry (C4) mock state ─────────────────────────────────
 // config 持久化到 localStorage：模拟真实「配置文件在重启后仍在」，
@@ -548,55 +2483,1079 @@ var DEFAULT_NEW_DOC_ITEMS = [
 
 function newDocItems() {
   var override = window.__biaoyue_new_doc__;
-  return Array.isArray(override) ? cloneJson(override) : cloneJson(DEFAULT_NEW_DOC_ITEMS);
+  return Array.isArray(override)
+    ? cloneJson(override)
+    : cloneJson(DEFAULT_NEW_DOC_ITEMS);
 }
 
 var DEFAULT_MENU_ITEMS = [
-  { id: "pane-new-file", group: "pane-header", order: 1, label: "新建文件", icon: "file", action: "new-file", enabled: true },
-  { id: "pane-split-right", group: "pane-header", order: 2, label: "右分", icon: "splitRight", action: "splitRight", enabled: true },
-  { id: "pane-split-down", group: "pane-header", order: 3, label: "下分", icon: "splitDown", action: "splitDown", enabled: true },
-  { id: "pane-mode-toggle", group: "pane-header", order: 4, label: "预览/编辑", icon: "eye", action: "toggleMode", enabled: true },
-  { id: "pane-source", group: "pane-header", order: 5, label: "源码模式", icon: "code", action: "source", enabled: true },
-  { id: "pane-presentation", group: "pane-header", order: 6, label: "演示", icon: "play", action: "presentation", enabled: true },
-  { id: "pane-close", group: "pane-header", order: 7, label: "关闭此格", icon: "close", action: "closePane", enabled: true },
-  { id: "export-docx", group: "export-submenu", order: 1, label: "Word", icon: "exportWord", action: "exportDocx", enabled: true },
-  { id: "export-mdpkg", group: "export-submenu", order: 2, label: ".mdpkg", icon: "exportMdpkg", action: "exportMdpkg", enabled: true },
-  { id: "export-png", group: "export-submenu", order: 3, label: "图片", icon: "image", action: "exportPng", enabled: true },
-  { id: "export-pdf", group: "export-submenu", order: 4, label: "PDF", icon: "pdf", action: "exportPdf", enabled: true },
-  { id: "export-html", group: "export-submenu", order: 5, label: "HTML", icon: "html", action: "exportHtml", enabled: true },
-  { id: "export-zip", group: "export-submenu", order: 6, label: "ZIP", icon: "exportZip", action: "exportZip", enabled: true },
-  { id: "tab-preview", group: "tab-context", order: 1, label: "悬浮小窗", icon: "pip", action: "previewTab", enabled: true },
-  { id: "tab-move-submenu", group: "tab-context", order: 2, label: "页签迁移", icon: "moveTo", action: "moveTabSubmenu", enabled: true },
-  { id: "tab-add-field", group: "tab-context", order: 3, label: "添加字段", icon: "plus", action: "addField", enabled: true },
-  { id: "tab-export", group: "tab-context", order: 4, label: "导出", icon: "export", action: "export", enabled: true },
-  { id: "tab-print", group: "tab-context", order: 5, label: "打印", icon: "print", action: "print", enabled: true },
-  { id: "tab-copy-path", group: "tab-context", order: 6, label: "复制路径", icon: "copyPath", action: "copyPath", enabled: true },
-  { id: "tab-copy-file", group: "tab-context", order: 7, label: "复制文件", icon: "copyFile", action: "copyFile", enabled: true },
-  { id: "tab-reveal", group: "tab-context", order: 8, label: "打开文件位置", icon: "locate", action: "reveal", enabled: true },
-  { id: "tab-move", group: "tab-context", order: 9, label: "移动到…", icon: "moveTo", action: "moveTo", enabled: true },
-  { id: "tab-reload", group: "tab-context", order: 10, label: "重新加载", icon: "refresh", action: "reload", enabled: true },
-  { id: "tab-close", group: "tab-context", order: 11, label: "关闭", icon: "close", action: "closeTab", enabled: true },
-  { id: "tab-close-others", group: "tab-context", order: 12, label: "关闭其他", icon: "closeOthers", action: "closeOthers", enabled: true },
-  { id: "tab-move-left", group: "tab-move-submenu", order: 1, label: "左分栏", icon: "splitLeft", action: "moveTabLeft", enabled: true },
-  { id: "tab-move-right", group: "tab-move-submenu", order: 2, label: "右分栏", icon: "splitRight", action: "moveTabRight", enabled: true },
-  { id: "tab-move-up", group: "tab-move-submenu", order: 3, label: "上分栏", icon: "splitUp", action: "moveTabUp", enabled: true },
-  { id: "tab-move-down", group: "tab-move-submenu", order: 4, label: "下分栏", icon: "splitDown", action: "moveTabDown", enabled: true },
-  { id: "preview-open-folder", group: "preview-context", order: 1, label: "打开所在文件夹", icon: "folder", action: "openFolder", enabled: true },
-  { id: "preview-save-as", group: "preview-context", order: 2, label: "另存为…", icon: "export", action: "saveAs", enabled: true },
-  { id: "preview-copy-path", group: "preview-context", order: 3, label: "复制文件路径", icon: "copyPath", action: "copyPath", enabled: true },
-  { id: "preview-close", group: "preview-context", order: 4, label: "关闭预览", icon: "close", action: "closePreview", enabled: true },
-  { id: "ai-preset-theme-groups", group: "ai-float-presets", order: 1, label: "按主题分组", icon: "grid", action: "preset:theme-groups", enabled: true },
-  { id: "ai-preset-pinned-recent-only", group: "ai-float-presets", order: 2, label: "只留收藏和最近", icon: "pin", action: "preset:pinned-recent-only", enabled: true },
-  { id: "ai-preset-pinned-scale", group: "ai-float-presets", order: 3, label: "收藏段放大", icon: "zoomIn", action: "preset:pinned-scale", enabled: true },
-  { id: "ai-preset-grid-list", group: "ai-float-presets", order: 4, label: "网格改列表", icon: "grid", action: "preset:grid-list", enabled: true },
-  { id: "ai-preset-grid-group-type", group: "ai-float-presets", order: 5, label: "网格按类型分组", icon: "grid", action: "preset:grid-group-type", enabled: true },
-  { id: "ai-preset-unread-filter", group: "ai-float-presets", order: 6, label: "加未读筛选", icon: "eye", action: "preset:unread-filter", enabled: true }
+  {
+    id: "pane-new-file",
+    group: "pane-header",
+    order: 1,
+    label: "新建文件",
+    icon: "file",
+    action: "new-file",
+    enabled: true,
+  },
+  {
+    id: "pane-split-right",
+    group: "pane-header",
+    order: 2,
+    label: "右分",
+    icon: "splitRight",
+    action: "splitRight",
+    enabled: true,
+  },
+  {
+    id: "pane-split-down",
+    group: "pane-header",
+    order: 3,
+    label: "下分",
+    icon: "splitDown",
+    action: "splitDown",
+    enabled: true,
+  },
+  {
+    id: "pane-mode-toggle",
+    group: "pane-header",
+    order: 4,
+    label: "预览/编辑",
+    icon: "eye",
+    action: "toggleMode",
+    enabled: true,
+  },
+  {
+    id: "pane-source",
+    group: "pane-header",
+    order: 5,
+    label: "源码模式",
+    icon: "code",
+    action: "source",
+    enabled: true,
+  },
+  {
+    id: "pane-presentation",
+    group: "pane-header",
+    order: 6,
+    label: "演示",
+    icon: "play",
+    action: "presentation",
+    enabled: true,
+  },
+  {
+    id: "pane-close",
+    group: "pane-header",
+    order: 7,
+    label: "关闭此格",
+    icon: "close",
+    action: "closePane",
+    enabled: true,
+  },
+  {
+    id: "export-docx",
+    group: "export-submenu",
+    order: 1,
+    label: "Word",
+    icon: "exportWord",
+    action: "exportDocx",
+    enabled: true,
+  },
+  {
+    id: "export-mdpkg",
+    group: "export-submenu",
+    order: 2,
+    label: ".mdpkg",
+    icon: "exportMdpkg",
+    action: "exportMdpkg",
+    enabled: true,
+  },
+  {
+    id: "export-png",
+    group: "export-submenu",
+    order: 3,
+    label: "图片",
+    icon: "image",
+    action: "exportPng",
+    enabled: true,
+  },
+  {
+    id: "export-pdf",
+    group: "export-submenu",
+    order: 4,
+    label: "PDF",
+    icon: "pdf",
+    action: "exportPdf",
+    enabled: true,
+  },
+  {
+    id: "export-html",
+    group: "export-submenu",
+    order: 5,
+    label: "HTML",
+    icon: "html",
+    action: "exportHtml",
+    enabled: true,
+  },
+  {
+    id: "export-zip",
+    group: "export-submenu",
+    order: 6,
+    label: "ZIP",
+    icon: "exportZip",
+    action: "exportZip",
+    enabled: true,
+  },
+  {
+    id: "tab-preview",
+    group: "tab-context",
+    order: 1,
+    label: "悬浮小窗",
+    icon: "pip",
+    action: "previewTab",
+    enabled: true,
+  },
+  {
+    id: "tab-move-submenu",
+    group: "tab-context",
+    order: 2,
+    label: "页签迁移",
+    icon: "moveTo",
+    action: "moveTabSubmenu",
+    enabled: true,
+  },
+  {
+    id: "tab-add-field",
+    group: "tab-context",
+    order: 3,
+    label: "添加字段",
+    icon: "plus",
+    action: "addField",
+    enabled: true,
+  },
+  {
+    id: "tab-export",
+    group: "tab-context",
+    order: 4,
+    label: "导出",
+    icon: "export",
+    action: "export",
+    enabled: true,
+  },
+  {
+    id: "tab-print",
+    group: "tab-context",
+    order: 5,
+    label: "打印",
+    icon: "print",
+    action: "print",
+    enabled: true,
+  },
+  {
+    id: "tab-copy-path",
+    group: "tab-context",
+    order: 6,
+    label: "复制路径",
+    icon: "copyPath",
+    action: "copyPath",
+    enabled: true,
+  },
+  {
+    id: "tab-copy-file",
+    group: "tab-context",
+    order: 7,
+    label: "复制文件",
+    icon: "copyFile",
+    action: "copyFile",
+    enabled: true,
+  },
+  {
+    id: "tab-reveal",
+    group: "tab-context",
+    order: 8,
+    label: "打开文件位置",
+    icon: "locate",
+    action: "reveal",
+    enabled: true,
+  },
+  {
+    id: "tab-move",
+    group: "tab-context",
+    order: 9,
+    label: "移动到…",
+    icon: "moveTo",
+    action: "moveTo",
+    enabled: true,
+  },
+  {
+    id: "tab-reload",
+    group: "tab-context",
+    order: 10,
+    label: "重新加载",
+    icon: "refresh",
+    action: "reload",
+    enabled: true,
+  },
+  {
+    id: "tab-close",
+    group: "tab-context",
+    order: 11,
+    label: "关闭",
+    icon: "close",
+    action: "closeTab",
+    enabled: true,
+  },
+  {
+    id: "tab-close-others",
+    group: "tab-context",
+    order: 12,
+    label: "关闭其他",
+    icon: "closeOthers",
+    action: "closeOthers",
+    enabled: true,
+  },
+  {
+    id: "tab-move-left",
+    group: "tab-move-submenu",
+    order: 1,
+    label: "左分栏",
+    icon: "splitLeft",
+    action: "moveTabLeft",
+    enabled: true,
+  },
+  {
+    id: "tab-move-right",
+    group: "tab-move-submenu",
+    order: 2,
+    label: "右分栏",
+    icon: "splitRight",
+    action: "moveTabRight",
+    enabled: true,
+  },
+  {
+    id: "tab-move-up",
+    group: "tab-move-submenu",
+    order: 3,
+    label: "上分栏",
+    icon: "splitUp",
+    action: "moveTabUp",
+    enabled: true,
+  },
+  {
+    id: "tab-move-down",
+    group: "tab-move-submenu",
+    order: 4,
+    label: "下分栏",
+    icon: "splitDown",
+    action: "moveTabDown",
+    enabled: true,
+  },
+  {
+    id: "preview-open-folder",
+    group: "preview-context",
+    order: 1,
+    label: "打开所在文件夹",
+    icon: "folder",
+    action: "openFolder",
+    enabled: true,
+  },
+  {
+    id: "preview-save-as",
+    group: "preview-context",
+    order: 2,
+    label: "另存为…",
+    icon: "export",
+    action: "saveAs",
+    enabled: true,
+  },
+  {
+    id: "preview-copy-path",
+    group: "preview-context",
+    order: 3,
+    label: "复制文件路径",
+    icon: "copyPath",
+    action: "copyPath",
+    enabled: true,
+  },
+  {
+    id: "preview-close",
+    group: "preview-context",
+    order: 4,
+    label: "关闭预览",
+    icon: "close",
+    action: "closePreview",
+    enabled: true,
+  },
+  {
+    id: "ai-preset-theme-groups",
+    group: "ai-float-presets",
+    order: 1,
+    label: "按主题分组",
+    icon: "grid",
+    action: "preset:theme-groups",
+    enabled: true,
+  },
+  {
+    id: "ai-preset-pinned-recent-only",
+    group: "ai-float-presets",
+    order: 2,
+    label: "只留收藏和最近",
+    icon: "pin",
+    action: "preset:pinned-recent-only",
+    enabled: true,
+  },
+  {
+    id: "ai-preset-pinned-scale",
+    group: "ai-float-presets",
+    order: 3,
+    label: "收藏段放大",
+    icon: "zoomIn",
+    action: "preset:pinned-scale",
+    enabled: true,
+  },
+  {
+    id: "ai-preset-grid-list",
+    group: "ai-float-presets",
+    order: 4,
+    label: "网格改列表",
+    icon: "grid",
+    action: "preset:grid-list",
+    enabled: true,
+  },
+  {
+    id: "ai-preset-grid-group-type",
+    group: "ai-float-presets",
+    order: 5,
+    label: "网格按类型分组",
+    icon: "grid",
+    action: "preset:grid-group-type",
+    enabled: true,
+  },
+  {
+    id: "ai-preset-unread-filter",
+    group: "ai-float-presets",
+    order: 6,
+    label: "加未读筛选",
+    icon: "eye",
+    action: "preset:unread-filter",
+    enabled: true,
+  },
 ];
 
 // ── 数据面（icons）mock state ───────────────────────────────
 // 默认集合与 src-tauri/src/resources/icons.default.json 逐项一致；
 // 测试用 window.__biaoyue_icon_items__ 覆盖（map 型逐键深合并）。
-var DEFAULT_ICON_ITEMS = [{"key":"markdown","label":"Markdown","s":"M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M8.5 16.5V10L12 14.2L15.5 10V16.5"},{"key":"html","label":"HTML","s":"M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M10 12l-2 2.5L10 17 M14 12l2 2.5L14 17 M13 11l-2 7"},{"key":"text","label":"文本","s":"M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9.5 12h5 M9.5 15h5 M9.5 18h3"},{"key":"pdf","label":"PDF","s":"M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9.5 17V11h2.6a2 2 0 010 4H9.5"},{"key":"video","label":"视频","s":"M3.5 6h17v12h-17z M10 9.5l5 2.5-5 2.5z"},{"key":"image","label":"图片","s":"M3.5 5h17v14h-17z M8 10.2a1.4 1.4 0 110-2.8 1.4 1.4 0 010 2.8z M5 17.5l4.5-5 3 3.2 2-2.2 4.5 4"},{"key":"code","label":"代码","s":"M9 8l-5 4 5 4 M15 8l5 4-5 4"},{"key":"audio","label":"音频","s":"M10 18V7l7-2v11 M10 18a2 2 0 11-4 0 2 2 0 014 0z M17 16a2 2 0 11-4 0 2 2 0 014 0z"},{"key":"xmind","label":"思维导图","s":"M12 12m-2.5 0a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0 M12 9.5V5.5 M12 5.5l-3 2.5 M12 5.5l3 2.5 M9.5 13.5l-4 3 M14.5 13.5l4 3 M5.5 19.5h3.5 M15 19.5h3.5"},{"key":"excalidraw","label":"白板","s":"M4 20l3.5-9.5 4 4.5L20 6 M14 15h6"},{"key":"drawio","label":"流程图","s":"M4 6.5h5v4H4z M15 13.5h5v4h-5z M9 8.5h3.5a2 2 0 012 2v1 M17.5 13.5H14a2 2 0 01-2-2v-1"},{"key":"docx","label":"Word 文档","s":"M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9.5 17l1.6-6 1.6 6 M13.5 17l1.6-6 1.6 6"},{"key":"xlsx","label":"Excel 表格","s":"M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9 4v16 M15 4v16 M4 10h16 M4 14h16"},{"key":"pptx","label":"PPT 演示","s":"M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M12 9.5l4 2.5-4 2.5z"},{"key":"folder","label":"文件夹","s":"M3.5 7h6l2 2h9v10h-17z"},{"key":"moveTo","label":"移动到","s":"M8 5h5a5 5 0 0 1 5 5v1 M18 7.5L21.5 11 18 14.5 M8 19h13"},{"key":"clock","label":"时钟","s":"M12 4a8 8 0 1 1 0 16 8 8 0 1 1 0-16 M12 7.5V12l3 2"},{"key":"file","label":"文件","s":"M6 3h8l4 4v14H6z M14 3v4h4"},{"key":"attachment","label":"附件","s":"M9 13l6.5-6.5a3 3 0 014.2 4.2l-7.5 7.5a5 5 0 01-7.1-7.1l7.5-7.5"},{"key":"close","label":"关闭","s":"M6.5 6.5l11 11 M17.5 6.5l-11 11"},{"key":"closeOthers","label":"关闭其他","parts":[{"s":"M4 4l6 6M10 4l-6 6"},{"s":"M14 7h6"},{"s":"M14 13h6"}]},{"key":"search","label":"搜索","s":"M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13z M15.5 15.5L21 21"},{"key":"sun","label":"浅色","s":"M12 8a4 4 0 100 8 4 4 0 000-8z M12 2.5v2 M12 19.5v2 M2.5 12h2 M19.5 12h2"},{"key":"sunBright","label":"亮色","s":"M12 8.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z M12 2.5v3 M20.23 7.25l-1.9 1.1 M20.23 16.75l-1.9 -1.1 M12 21.5v-3 M3.77 16.75l1.9 -1.1 M3.77 7.25l1.9 1.1"},{"key":"sunWarm","label":"暖色","s":"M12 8.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z M12 2.5v2.2 M12 19.3v2.2 M2.5 12h2.2 M19.3 12h2.2"},{"key":"moon","label":"深色","s":"M13.5 3a9 9 0 107.5 12.9A7.2 7.2 0 0113.5 3z"},{"key":"monitor","label":"跟随系统","s":"M4 5h16v11H4z M9.5 18.5h5"},{"key":"pin","label":"钉住","s":"M9 4h6 M12 4v1.4 M9.4 6.4h5.2l1.2 3.4H8.2L9.4 6.4z M8.4 9.8h7.2 M12 9.8v6.2"},{"key":"pinOff","label":"取消钉住","s":"M9 4h6 M12 4v1.4 M9.4 6.4h5.2l1.2 3.4H8.2L9.4 6.4z M8.4 9.8h7.2 M12 9.8v6.2 M7.4 16.6L16.6 7.4"},{"key":"grid","label":"网格概览","s":"M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z"},{"key":"check","label":"完成","s":"M5 12.5l4.5 4.5L19 7.5"},{"key":"lock","label":"锁定","s":"M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4"},{"key":"warning","label":"警告","s":"M12 3.5l9.5 16H2.5z M12 9.5v4.5 M11.4 16.6h1.2"},{"key":"settings","label":"设置","s":"M18.6 10.1L20.3 10A0.6 0.6 0 0 1 21 10.6L21 13.4A0.6 0.6 0 0 1 20.3 14L18.6 13.9A0.6 0.6 0 0 0 18 14.2L17.4 15.3A0.6 0.6 0 0 0 17.5 16L18.8 17.2A0.6 0.6 0 0 1 18.7 18.1L16.5 19.9A0.6 0.6 0 0 1 15.6 19.8L14.6 18.3A0.6 0.6 0 0 0 14 18L12.8 18.3A0.6 0.6 0 0 0 12.4 18.8L12.1 20.6A0.6 0.6 0 0 1 11.4 21.1L8.6 20.4A0.6 0.6 0 0 1 8.2 19.7L8.7 18A0.6 0.6 0 0 0 8.5 17.3L7.6 16.6A0.6 0.6 0 0 0 6.9 16.5L5.4 17.4A0.6 0.6 0 0 1 4.5 17.2L3.3 14.6A0.6 0.6 0 0 1 3.6 13.8L5.3 13.2A0.6 0.6 0 0 0 5.7 12.6L5.7 11.4A0.6 0.6 0 0 0 5.3 10.8L3.6 10.2A0.6 0.6 0 0 1 3.3 9.4L4.5 6.8A0.6 0.6 0 0 1 5.4 6.6L6.9 7.5A0.6 0.6 0 0 0 7.6 7.4L8.5 6.7A0.6 0.6 0 0 0 8.7 6L8.2 4.3A0.6 0.6 0 0 1 8.6 3.6L11.4 2.9A0.6 0.6 0 0 1 12.1 3.4L12.4 5.2A0.6 0.6 0 0 0 12.8 5.7L14 6A0.6 0.6 0 0 0 14.6 5.7L15.6 4.2A0.6 0.6 0 0 1 16.5 4.1L18.7 5.9A0.6 0.6 0 0 1 18.8 6.8L17.5 8A0.6 0.6 0 0 0 17.4 8.7L18 9.8A0.6 0.6 0 0 0 18.6 10.1Z M12 8.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0 -6.4z"},{"key":"expand","label":"全屏格","s":"M4 9V4h5 M15 4h5v5 M4 15v5h5 M15 20h5v-5"},{"key":"collapse","label":"退出全屏","s":"M4 9h5V4 M20 9h-5V4 M4 15h5v5 M20 15h-5v5"},{"key":"more","label":"更多","d":"M5 11h2.4v2.4H5z M10.8 11h2.4v2.4h-2.4z M16.6 11h2.4v2.4h-2.4z"},{"key":"eye","label":"预览","s":"M2.5 12c2.2-3.4 5.6-5.4 9.5-5.4s7.3 2 9.5 5.4c-2.2 3.4-5.6 5.4-9.5 5.4s-7.3-2-9.5-5.4z M12 9.4a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2z"},{"key":"eyeOff","label":"隐藏字段","s":"M2.5 12c2.2-3.4 5.6-5.4 9.5-5.4s7.3 2 9.5 5.4c-2.2 3.4-5.6 5.4-9.5 5.4s-7.3-2-9.5-5.4z M12 9.4a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2z M5.2 5.2l13.6 13.6"},{"key":"plus","label":"添加","s":"M12 5v14 M5 12h14"},{"key":"pencil","label":"编辑","s":"M4 20h4l10.4-10.4-4-4L4 16z M14.4 5.6l1.5-1.5a1 1 0 011.4 0l2.6 2.6a1 1 0 010 1.4l-1.5 1.5z"},{"key":"export","label":"导出","s":"M12 15V3 M8 7l4-4 4 4 M4 14v6h16v-6"},{"key":"exportWord","label":"Word 导出","s":"M6 3h8l4 4v14H6z M14 3v4h4 M8.5 9.5l1.6 6.5 1.9-4.3 1.9 4.3 1.6-6.5"},{"key":"exportZip","label":"ZIP 导出","s":"M4 5h16v14H4z M12 5v14 M10.6 8h2.8 M10.6 11h2.8 M10.6 14h2.8"},{"key":"exportMdpkg","label":".mdpkg 导出","s":"M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9"},{"key":"print","label":"打印","s":"M6 9V2h12v7 M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2 M6 14h12v8H6z"},{"key":"share","label":"分享","s":"M6 12a2 2 0 100-4 2 2 0 000 4z M18 6a2 2 0 100-4 2 2 0 000 4z M18 22a2 2 0 100-4 2 2 0 000 4z M8 10l8-3 M8 14l8 3"},{"key":"splitRight","label":"向右分栏","parts":[{"s":"M4 5h6.5v14H4z"},{"s":"M13.5 5h6.5v14h-6.5z","dash":"2 2"}]},{"key":"splitDown","label":"向下分栏","parts":[{"s":"M5 4h14v6.5H5z"},{"s":"M5 13.5h14v6.5H5z","dash":"2 2"}]},{"key":"splitLeft","label":"向左分栏","parts":[{"s":"M4 5h6.5v14H4z","dash":"2 2"},{"s":"M13.5 5h6.5v14h-6.5z"}]},{"key":"splitUp","label":"向上分栏","parts":[{"s":"M5 4h14v6.5H5z","dash":"2 2"},{"s":"M5 13.5h14v6.5H5z"}]},{"key":"refresh","label":"刷新","s":"M20 12a8 8 0 10-2.3 5.6 M20 6v6h-6"},{"key":"locate","label":"定位","s":"M12 6.8a5.2 5.2 0 100 10.4 5.2 5.2 0 000-10.4z M12 9.6a2.4 2.4 0 100 4.8 2.4 2.4 0 000-4.8z M12 2v3 M12 19v3 M2 12h3 M19 12h3"},{"key":"copyPath","label":"复制路径","parts":[{"s":"M3 7h5l1.8 1.8h4.2v7.4H3z"},{"s":"M16.5 5.5l4 13"}]},{"key":"copyFile","label":"复制文件","parts":[{"s":"M4.5 6h6.5l3 3v9.5H4.5z"},{"s":"M15.5 12.5L20 8 M20 8h-3 M20 8v3"}]},{"key":"chevronDown","label":"展开","s":"M6 9l6 6 6-6"},{"key":"chevronRight","label":"展开栏","s":"M9 7l6 5-6 5"},{"key":"chevronLeft","label":"收起栏","s":"M15 7l-6 5 6 5"},{"key":"sparkle","label":"AI","d":"M12 2l1.9 6.1L20 10l-6.1 1.9L12 18l-1.9-6.1L4 10l6.1-1.9z M18.6 2.6l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7z M5.6 14.6l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9L3.1 17.1l1.9-.6z"},{"key":"immersive","label":"禅模式","s":"M7.2 17.8a7.5 7.5 0 119.6 0"},{"key":"play","label":"播放","d":"M8.5 5.2v13.6L19 12z"},{"key":"pause","label":"暂停","d":"M7.4 5h3.2v14H7.4z M13.4 5h3.2v14h-3.2z"},{"key":"prev","label":"上一首","parts":[{"s":"M7 5v14"},{"d":"M18 5.4v13.2L9.6 12z"}]},{"key":"next","label":"下一首","parts":[{"s":"M17 5v14"},{"d":"M6 5.4v13.2L14.4 12z"}]},{"key":"volume","label":"音量","s":"M4 9.5h3.5L12 5.8v12.4L7.5 14.5H4z M15.5 9.2a4 4 0 010 5.6 M18.2 6.6a7.5 7.5 0 010 10.8"},{"key":"volumeMute","label":"静音","s":"M4 9.5h3.5L12 5.8v12.4L7.5 14.5H4z M5.8 7.2l5.4 9.6"},{"key":"playlist","label":"播放列表","s":"M4 6h10 M4 11h10 M4 16h7 M15 13.5l5.5 3-5.5 3z"},{"key":"loopNone","label":"不循环","s":"M5.5 10.5a5.5 5.5 0 0111-2.9 M18.5 13.5a5.5 5.5 0 01-11 2.9 M14 7.6h2.5V5.1 M10 16.4H7.5v2.5"},{"key":"loopSingle","label":"单曲循环","s":"M5.5 10.5a5.5 5.5 0 0111-2.9 M18.5 13.5a5.5 5.5 0 01-11 2.9 M14 7.6h2.5V5.1 M10 16.4H7.5v2.5 M11.5 10v4.5 M10.4 11.2l1.1-1.1"},{"key":"loopPlaylist","label":"列表循环","s":"M5.5 10.5a5.5 5.5 0 0111-2.9 M18.5 13.5a5.5 5.5 0 01-11 2.9 M14 7.6h2.5V5.1 M10 16.4H7.5v2.5 M10.5 10v4.5 M10.5 10l3.2 4.5 M13.7 10v4.5"},{"key":"loopShuffle","label":"随机播放","parts":[{"s":"M3.5 6.5h2.7l8.6 11h2.7 M3.5 17.5h2.7l8.6-11h2.7"},{"d":"M18.6 4.2l3.4 3.3-3.4 3.3z M18.6 16.5l3.4 3.3-3.4 3.3z"}]},{"key":"subtitle","label":"字幕","s":"M4 5h16v9H9.5L6 17.5V14H4z M8 8.5h8 M8 11.5h5"},{"key":"timestampNote","label":"时间戳笔记","s":"M4 20.5l4.5-1.1L19 8.9a2.1 2.1 0 0 0-3-3L5.5 16.4 4 20.5z M14.5 7.5l2.9 2.9 M13 21h8"},{"key":"enterKey","label":"回车","parts":[{"s":"M5 6h14a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2z"},{"s":"M16 9v3.2a2.3 2.3 0 01-2.3 2.3H9.2 M12.9 11.9L9.2 14.5l3.7 2.6"}]},{"key":"keyboardHints","label":"快捷键","s":"M4.5 6h15A1.5 1.5 0 0121 7.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 16.5v-9A1.5 1.5 0 014.5 6z M6.5 9h1 M10 9h1 M13.5 9h1 M17 9h1 M6.5 12h1 M17 12h1 M9 12h6 M8 15h8"},{"key":"pip","label":"画中画","s":"M3 5.5h18v13H3z M12.5 12.5h6v4h-6z"},{"key":"fullscreen","label":"全屏","s":"M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5"},{"key":"layoutAuto","label":"自动布局","parts":[{"s":"M4.5 19.5L14.2 9.8"},{"s":"M15 4l0.8 2.7 2.7 0.8-2.7 0.8L15 11l-0.8-2.7-2.7-0.8 2.7-0.8z"},{"s":"M20 12l0.5 1.6 1.6 0.5-1.6 0.5-0.5 1.6-0.5-1.6-1.6-0.5 1.6-0.5z"},{"s":"M8 3l0.5 1.6 1.6 0.5-1.6 0.5L8 7.2l-0.5-1.6L5.9 5.1l1.6-0.5z"}]},{"key":"droplet","label":"墨滴","parts":[{"s":"M12 3.5c3.2 3.9 5.5 7.2 5.5 9.9a5.5 5.5 0 1 1-11 0c0-2.7 2.3-6 5.5-9.9z"}]},{"key":"tune","label":"画面","parts":[{"s":"M4 7h9M17 7h3M4 17h3M11 17h9"},{"s":"M15 7a2 2 0 1 0 0.01 0zM9 17a2 2 0 1 0 0.01 0z"}]},{"key":"palette","label":"颜色","parts":[{"d":"M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.67 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"}]},{"key":"rotate","label":"旋转画面","parts":[{"s":"M4 12a8 8 0 1 1 2.4 5.7"},{"s":"M3 8v4h4"}]},{"key":"zoomIn","label":"放大画面","parts":[{"s":"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"},{"s":"M16 16l5 5M11 8v6M8 11h6"}]},{"key":"zoomOut","label":"缩小画面","parts":[{"s":"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"},{"s":"M16 16l5 5M8 11h6"}]},{"key":"camera","label":"截取当前画面","parts":[{"s":"M3 8.5A1.5 1.5 0 0 1 4.5 7h3l1.5-2h6l1.5 2h3A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"},{"s":"M12 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"}]},{"key":"speed","label":"倍速","s":"M4.5 18a8 8 0 1115 0 M12 14l3.6-5.6 M12 14h.01"},{"key":"width","label":"宽度","s":"M4 12h16 M4 12l3.5-3.5 M4 12l3.5 3.5 M20 12l-3.5-3.5 M20 12l-3.5 3.5"},{"key":"heart","label":"收藏","s":"M12 19.5s-6.8-4.3-6.8-9.2A3.6 3.6 0 0112 8a3.6 3.6 0 016.8 2.3c0 4.9-6.8 9.2-6.8 9.2z"},{"key":"heartFilled","label":"已收藏","d":"M12 20.2s-7.4-4.6-7.4-9.8A3.9 3.9 0 0112 7.6a3.9 3.9 0 017.4 2.8c0 5.2-7.4 9.8-7.4 9.8z"},{"key":"home","label":"首页","s":"M4 11l8-7 8 7 M6 10v9h12v-9 M10 19v-5h4v5"},{"key":"convert","label":"转换","s":"M4.6 5h8.8A1.6 1.6 0 0 1 15 6.6v5.8a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 12.4V6.6A1.6 1.6 0 0 1 4.6 5z M17 9.5h4 M21 9.5l-2-2 M21 9.5l-2 2 M3 18h9"},{"key":"align","label":"对齐","s":"M4 6h16 M6.5 10h11 M4 14h16 M8.5 18h7"},{"key":"bold","label":"加粗","s":"M7 5h5.4a3.4 3.4 0 0 1 0 6.8H7z M7 11.8h6.2a3.6 3.6 0 0 1 0 7.2H7z"},{"key":"italic","label":"斜体","s":"M10 5h7 M7 19h7 M14.5 5 9.5 19"},{"key":"underline","label":"下划线","s":"M7 5v6a5 5 0 0 0 10 0V5 M5.5 20h13"},{"key":"strike","label":"删除线","s":"M6 9.2c0-2.2 2.4-3.7 6-3.7s6 1.5 6 3.7 M6 14.8c0 2.2 2.4 3.7 6 3.7s6-1.5 6-3.7 M4 12h16"},{"key":"link","label":"链接","s":"M10 14a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1 M14 10a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"},{"key":"h1","label":"一级标题","s":"M4 6v12 M12 6v12 M4 12h8 M17 9.5 19.5 8v10"},{"key":"h2","label":"二级标题","s":"M4 6v12 M12 6v12 M4 12h8 M16.4 10a2.3 2.3 0 0 1 4 1.5c0 2.6-4 3.2-4 6.5H21"},{"key":"h3","label":"三级标题","s":"M4 6v12 M12 6v12 M4 12h8 M16.4 9h4l-2.4 3.2a3 3 0 1 1-1.6 5"},{"key":"h4","label":"四级标题","s":"M4 6v12 M12 6v12 M4 12h8 M16.6 8v5.2h3 M19.6 8v8"},{"key":"h5","label":"五级标题","s":"M4 6v12 M12 6v12 M4 12h8 M16.4 8h4l-.6 3.4h-2.2a2.2 2.2 0 1 0 2.2 2.2"},{"key":"h6","label":"六级标题","s":"M4 6v12 M12 6v12 M4 12h8 M19.8 8.4a2.2 2.2 0 0 0-2.2 2.2v3.2a2.2 2.2 0 0 0 4.4 0v-1a2.2 2.2 0 0 0-4.4 0"},{"key":"bullet","label":"无序列表","s":"M9 7h11 M9 12h11 M9 17h11 M4.6 7a1.1 1.1 0 1 0 0-.01 M4.6 12a1.1 1.1 0 1 0 0-.01 M4.6 17a1.1 1.1 0 1 0 0-.01"},{"key":"ordered","label":"有序列表","s":"M9 7h11 M9 12h11 M9 17h11 M4 5.5 5.4 4.8V8 M3.6 11.4a1.4 1.4 0 0 1 2.6.6c0 1.3-2.6 1.8-2.6 3.2h2.7"},{"key":"todo","label":"待办","s":"M4.9 4.5h4.2A1.4 1.4 0 0 1 10.5 5.9v4.2a1.4 1.4 0 0 1-1.4 1.4H4.9a1.4 1.4 0 0 1-1.4-1.4V5.9A1.4 1.4 0 0 1 4.9 4.5z M5 7.4 6.2 8.6 8.2 5.8 M12.5 7.5h8 M12.5 15h8 M3.5 15h6"},{"key":"quote","label":"引用","s":"M5 5v14 M10 7h9 M10 12h9 M10 17h6"},{"key":"blockcode","label":"代码块","s":"M4.6 4.5h14.8A1.6 1.6 0 0 1 21 6.1v11.8a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 17.9V6.1A1.6 1.6 0 0 1 4.6 4.5z M8.5 9.5 6.5 12l2 2.5 M15.5 9.5 17.5 12l-2 2.5"},{"key":"callout","label":"高亮","s":"M4.6 5h14.8A1.6 1.6 0 0 1 21 6.6v10.8a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 17.4V6.6A1.6 1.6 0 0 1 4.6 5z M7 12h4 M14 12h3"},{"key":"table","label":"表格","s":"M4.6 5h14.8A1.6 1.6 0 0 1 21 6.6v10.8a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 17.4V6.6A1.6 1.6 0 0 1 4.6 5z M3 10h18 M9.5 10v9 M15 10v9"},{"key":"undo","label":"后退","s":"M4.5 9.5h9a4.5 4.5 0 0 1 0 9H9 M8 5.5 4.5 9.5 8 13.5"},{"key":"redo","label":"前进","s":"M19.5 9.5h-9a4.5 4.5 0 0 0 0 9H15 M16 5.5 19.5 9.5 16 13.5"},{"key":"copy","label":"复制选区","s":"M10.5 8.5h7A2 2 0 0 1 19.5 10.5v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"},{"key":"trash","label":"删除","s":"M4.5 7h15 M9 7V5.2A1.2 1.2 0 0 1 10.2 4h3.6A1.2 1.2 0 0 1 15 5.2V7 M6.5 7l.8 12.2A1.4 1.4 0 0 0 8.7 20.5h6.6a1.4 1.4 0 0 0 1.4-1.3L17.5 7"},{"key":"cut","label":"剪下","s":"M7 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5z M7 13.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5z M9.2 8.6 19.5 19 M19.5 5 9.2 15.4"},{"key":"paste","label":"粘贴","s":"M6.5 5h11a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-12A1.5 1.5 0 0 1 6.5 5z M9 3h6v4H9z M8.5 12h7 M8.5 15.5h7"},{"key":"arrowUp","label":"上移","s":"M12 19V5 M6 11l6-6 6 6"},{"key":"arrowDown","label":"下移","s":"M12 5v14 M6 13l6 6 6-6"},{"key":"scissors","label":"剪切","s":"M6 9a3 3 0 1 0 0-6 3 3 0 1 0 0 6z M8.12 8.12 12 12 M20 4 8.12 15.88 M6 21a3 3 0 1 0 0-6 3 3 0 1 0 0 6z M14.8 14.8 20 20"},{"key":"brush","label":"清除格式刷","s":"M15.5 4.5 10 10l4 4 5.5-5.5a2.8 2.8 0 0 0-4-4z M10 10c-2 0-3.4 1.4-3.4 3.4 0 1.6-1 2.4-2.6 3 2.6 1.6 6.6 1.4 8-1.4"},{"key":"formatPainter","label":"格式刷","s":"M9.5 3.2h5a1.2 1.2 0 0 1 1.2 1.2v2.1a1.2 1.2 0 0 1-1.2 1.2h-5a1.2 1.2 0 0 1-1.2-1.2V4.4a1.2 1.2 0 0 1 1.2-1.2z M4 10.4h16a1.4 1.4 0 0 1 1.4 1.4v5.4a1.4 1.4 0 0 1-1.4 1.4H4a1.4 1.4 0 0 1-1.4-1.4v-5.4A1.4 1.4 0 0 1 4 10.4z M4 14.2h16 M13.6 18.4h2.6a1 1 0 0 1 1 1v1.2a1 1 0 0 1-1 1h-2.6a1 1 0 0 1-1-1v-1.2a1 1 0 0 1 1-1z"},{"key":"eraser","label":"清除格式","s":"M5.2 15.5 13.7 7a1.8 1.8 0 0 1 2.5 0l2.8 2.8a1.8 1.8 0 0 1 0 2.5l-6.8 6.8H8.4z M5.2 15.5l3.2 3.2h6.8 M15.2 9.5l3.2 3.2 M4 20.5h16"},{"key":"highlighter","label":"荧光笔","s":"M9.5 4.5h5v3h-5z M10.5 7.5 5 18l1.6 1.5L14 12.5 M13.5 7.5 19 18l-1.6 1.5L10 12.5"},{"key":"alignLeft","label":"左对齐","s":"M4 6h16 M4 12h10 M4 18h13"},{"key":"alignCenter","label":"居中","s":"M4 6h16 M7 12h10 M5.5 18h13"},{"key":"alignRight","label":"右对齐","s":"M4 6h16 M10 12h10 M7 18h13"},{"key":"alignJustify","label":"两端对齐","s":"M4 6h16 M4 12h16 M4 18h16"},{"key":"alignDistribute","label":"分散对齐","s":"M3 5v14 M21 5v14 M8 12h8 M8 12l2-2 M8 12l2 2 M16 12l-2-2 M16 12l-2 2"},{"key":"edit","label":"改写","s":"M15.5 4.5 19.5 8.5 8 20l-4.5.5L4 16z"},{"key":"globe","label":"翻译","s":"M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M3.8 12h16.4 M12 3.6c2.6 2.4 4 5.4 4 8.4s-1.4 6-4 8.4c-2.6-2.4-4-5.4-4-8.4s1.4-6 4-8.4z"},{"key":"bulb","label":"提示","s":"M9.2 17h5.6 M10 20h4 M12 3.5a5.6 5.6 0 0 1 3 10.3V17H9v-3.2A5.6 5.6 0 0 1 12 3.5z"},{"key":"info","label":"信息","s":"M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M12 11v5 M12 8.2v.01"},{"key":"danger","label":"危险","s":"M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M9.4 9.4l5.2 5.2 M14.6 9.4l-5.2 5.2"},{"key":"indent","label":"增加缩进","s":"M4 6h16 M4 18h16 M9 12h11 M4 9l3 3-3 3"},{"key":"outdent","label":"减少缩进","s":"M4 6h16 M4 18h16 M9 12h11 M7 9l-3 3 3 3"},{"key":"divider","label":"分割线","s":"M4 12h16"},{"key":"columns1","label":"1 栏","s":"M3.5 5.5h17.0v13.0h-17.0z"},{"key":"columns2","label":"2 栏","s":"M3.5 5.5h17.0v13.0h-17.0z M12.00 5.5V18.5"},{"key":"columns3","label":"3 栏","s":"M3.5 5.5h17.0v13.0h-17.0z M9.17 5.5V18.5 M14.83 5.5V18.5"},{"key":"columns4","label":"4 栏","s":"M3.5 5.5h17.0v13.0h-17.0z M7.75 5.5V18.5 M12.00 5.5V18.5 M16.25 5.5V18.5"},{"key":"columns5","label":"5 栏","s":"M3.5 5.5h17.0v13.0h-17.0z M6.90 5.5V18.5 M10.30 5.5V18.5 M13.70 5.5V18.5 M17.10 5.5V18.5"},{"key":"abstract","label":"摘要","s":"M8 5h8v2H8z M6 5h12v14H6z M9 10h6 M9 13h6 M9 16h4"},{"key":"success","label":"成功","s":"M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M8.4 12.2l2.4 2.4 4.6-4.8"},{"key":"question","label":"问题","s":"M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M9.6 9.2a2.5 2.5 0 0 1 4.8.8c0 1.7-2.4 2-2.4 3.6 M12 16.8v.01"},{"key":"failure","label":"失败","s":"M5 5h14v14H5z M9 9l6 6 M15 9l-6 6"},{"key":"bug","label":"Bug","s":"M9 6a3 3 0 0 1 6 0 M7 9h10v6a5 5 0 0 1-10 0z M3.5 10h3.5 M17 10h3.5 M3.5 15h3.5 M17 15h3.5 M8 6l-1.5-2 M16 6l1.5-2"},{"key":"example","label":"示例","s":"M6 4h9l4 4v12H6z M15 4v4h4 M9 12h7 M9 15h5"},{"key":"docPropertyVariant","label":"属性面板形态切换（L 一行条 / T 精排双列）","parts":[{"s":"M5 5v14 M5 19h13"},{"s":"M5 5h14 M12 5v14"}]},{"key":"selectAll","label":"全选","s":"M4.5 4.5h15v15h-15z M8 12l3 3 5.5-6"},{"key":"foldTriangle","label":"折叠三角","d":"M8 5 L17 12 L8 19 Z"},{"key":"visual","label":"视频画面","s":"M3.5 5h17v11h-17z M9 18.5h6 M10 8.5l4.5 2.25-4.5 2.25z"},{"key":"calendar","label":"日期","s":"M4 5h16v15H4z M16 3v4 M8 3v4 M4 10h16"},{"key":"fieldNumber","label":"数字","s":"M4 8l2-1v9 M3 17h5 M10 8h4v4l-4 4h4 M17 8h4v4h-3 M17 12h3v4h-4"},{"key":"fieldSelect","label":"单选","s":"M4 6h16v12H4z M8 10l3 3 3-3"},{"key":"fieldMultiselect","label":"多选","s":"M4 5h16v14H4z M8 10l2.5 2.5L16 8 M8 15l2.5 2.5L16 13"},{"key":"fieldSwitch","label":"开关","s":"M8 8h8a4 4 0 010 8H8a4 4 0 010-8z M12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z"},{"key":"fieldTags","label":"标签","s":"M3 12V4h8l9 9-8 8-9-9z M7.5 8.5h.01"},{"key":"fieldUrl","label":"网址","s":"M10 14a3.5 3.5 0 005 0l3-3a3.5 3.5 0 00-5-5l-1 1 M14 10a3.5 3.5 0 00-5 0l-3 3a3.5 3.5 0 005 5l1-1"},{"key":"fieldPhone","label":"电话","s":"M6 3h4l1.5 4.5-2.2 1.7a12 12 0 005.5 5.5l1.7-2.2L21 14v4a2 2 0 01-2 2A15 15 0 014 5a2 2 0 012-2z"},{"key":"fieldEmail","label":"电子邮件","s":"M3.5 6h17v12h-17z M3.5 7l8.5 6 8.5-6"},{"key":"fieldList","label":"列表","s":"M8 7h12 M8 12h12 M8 17h12 M4 7h.01 M4 12h.01 M4 17h.01"},{"key":"panelLeft","label":"左边栏","s":"M3.5 5h17v14h-17z M9 5v14"},{"key":"panelRight","label":"右边栏","s":"M3.5 5h17v14h-17z M15 5v14"}];
+var DEFAULT_ICON_ITEMS = [
+  {
+    key: "markdown",
+    label: "Markdown",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M8.5 16.5V10L12 14.2L15.5 10V16.5",
+  },
+  {
+    key: "html",
+    label: "HTML",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M10 12l-2 2.5L10 17 M14 12l2 2.5L14 17 M13 11l-2 7",
+  },
+  {
+    key: "text",
+    label: "文本",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9.5 12h5 M9.5 15h5 M9.5 18h3",
+  },
+  {
+    key: "pdf",
+    label: "PDF",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9.5 17V11h2.6a2 2 0 010 4H9.5",
+  },
+  { key: "video", label: "视频", s: "M3.5 6h17v12h-17z M10 9.5l5 2.5-5 2.5z" },
+  {
+    key: "image",
+    label: "图片",
+    s: "M3.5 5h17v14h-17z M8 10.2a1.4 1.4 0 110-2.8 1.4 1.4 0 010 2.8z M5 17.5l4.5-5 3 3.2 2-2.2 4.5 4",
+  },
+  { key: "code", label: "代码", s: "M9 8l-5 4 5 4 M15 8l5 4-5 4" },
+  {
+    key: "audio",
+    label: "音频",
+    s: "M10 18V7l7-2v11 M10 18a2 2 0 11-4 0 2 2 0 014 0z M17 16a2 2 0 11-4 0 2 2 0 014 0z",
+  },
+  {
+    key: "xmind",
+    label: "思维导图",
+    s: "M12 12m-2.5 0a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0 M12 9.5V5.5 M12 5.5l-3 2.5 M12 5.5l3 2.5 M9.5 13.5l-4 3 M14.5 13.5l4 3 M5.5 19.5h3.5 M15 19.5h3.5",
+  },
+  { key: "excalidraw", label: "白板", s: "M4 20l3.5-9.5 4 4.5L20 6 M14 15h6" },
+  {
+    key: "drawio",
+    label: "流程图",
+    s: "M4 6.5h5v4H4z M15 13.5h5v4h-5z M9 8.5h3.5a2 2 0 012 2v1 M17.5 13.5H14a2 2 0 01-2-2v-1",
+  },
+  {
+    key: "docx",
+    label: "Word 文档",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9.5 17l1.6-6 1.6 6 M13.5 17l1.6-6 1.6 6",
+  },
+  {
+    key: "xlsx",
+    label: "Excel 表格",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M9 4v16 M15 4v16 M4 10h16 M4 14h16",
+  },
+  {
+    key: "pptx",
+    label: "PPT 演示",
+    s: "M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z M12 9.5l4 2.5-4 2.5z",
+  },
+  { key: "folder", label: "文件夹", s: "M3.5 7h6l2 2h9v10h-17z" },
+  {
+    key: "moveTo",
+    label: "移动到",
+    s: "M8 5h5a5 5 0 0 1 5 5v1 M18 7.5L21.5 11 18 14.5 M8 19h13",
+  },
+  {
+    key: "clock",
+    label: "时钟",
+    s: "M12 4a8 8 0 1 1 0 16 8 8 0 1 1 0-16 M12 7.5V12l3 2",
+  },
+  { key: "file", label: "文件", s: "M6 3h8l4 4v14H6z M14 3v4h4" },
+  {
+    key: "attachment",
+    label: "附件",
+    s: "M9 13l6.5-6.5a3 3 0 014.2 4.2l-7.5 7.5a5 5 0 01-7.1-7.1l7.5-7.5",
+  },
+  { key: "close", label: "关闭", s: "M6.5 6.5l11 11 M17.5 6.5l-11 11" },
+  {
+    key: "closeOthers",
+    label: "关闭其他",
+    parts: [{ s: "M4 4l6 6M10 4l-6 6" }, { s: "M14 7h6" }, { s: "M14 13h6" }],
+  },
+  {
+    key: "search",
+    label: "搜索",
+    s: "M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13z M15.5 15.5L21 21",
+  },
+  {
+    key: "sun",
+    label: "浅色",
+    s: "M12 8a4 4 0 100 8 4 4 0 000-8z M12 2.5v2 M12 19.5v2 M2.5 12h2 M19.5 12h2",
+  },
+  {
+    key: "sunBright",
+    label: "亮色",
+    s: "M12 8.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z M12 2.5v3 M20.23 7.25l-1.9 1.1 M20.23 16.75l-1.9 -1.1 M12 21.5v-3 M3.77 16.75l1.9 -1.1 M3.77 7.25l1.9 1.1",
+  },
+  {
+    key: "sunWarm",
+    label: "暖色",
+    s: "M12 8.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z M12 2.5v2.2 M12 19.3v2.2 M2.5 12h2.2 M19.3 12h2.2",
+  },
+  {
+    key: "moon",
+    label: "深色",
+    s: "M13.5 3a9 9 0 107.5 12.9A7.2 7.2 0 0113.5 3z",
+  },
+  { key: "monitor", label: "跟随系统", s: "M4 5h16v11H4z M9.5 18.5h5" },
+  {
+    key: "pin",
+    label: "钉住",
+    s: "M9 4h6 M12 4v1.4 M9.4 6.4h5.2l1.2 3.4H8.2L9.4 6.4z M8.4 9.8h7.2 M12 9.8v6.2",
+  },
+  {
+    key: "pinOff",
+    label: "取消钉住",
+    s: "M9 4h6 M12 4v1.4 M9.4 6.4h5.2l1.2 3.4H8.2L9.4 6.4z M8.4 9.8h7.2 M12 9.8v6.2 M7.4 16.6L16.6 7.4",
+  },
+  {
+    key: "grid",
+    label: "网格概览",
+    s: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
+  },
+  { key: "check", label: "完成", s: "M5 12.5l4.5 4.5L19 7.5" },
+  {
+    key: "lock",
+    label: "锁定",
+    s: "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4",
+  },
+  {
+    key: "warning",
+    label: "警告",
+    s: "M12 3.5l9.5 16H2.5z M12 9.5v4.5 M11.4 16.6h1.2",
+  },
+  {
+    key: "settings",
+    label: "设置",
+    s: "M18.6 10.1L20.3 10A0.6 0.6 0 0 1 21 10.6L21 13.4A0.6 0.6 0 0 1 20.3 14L18.6 13.9A0.6 0.6 0 0 0 18 14.2L17.4 15.3A0.6 0.6 0 0 0 17.5 16L18.8 17.2A0.6 0.6 0 0 1 18.7 18.1L16.5 19.9A0.6 0.6 0 0 1 15.6 19.8L14.6 18.3A0.6 0.6 0 0 0 14 18L12.8 18.3A0.6 0.6 0 0 0 12.4 18.8L12.1 20.6A0.6 0.6 0 0 1 11.4 21.1L8.6 20.4A0.6 0.6 0 0 1 8.2 19.7L8.7 18A0.6 0.6 0 0 0 8.5 17.3L7.6 16.6A0.6 0.6 0 0 0 6.9 16.5L5.4 17.4A0.6 0.6 0 0 1 4.5 17.2L3.3 14.6A0.6 0.6 0 0 1 3.6 13.8L5.3 13.2A0.6 0.6 0 0 0 5.7 12.6L5.7 11.4A0.6 0.6 0 0 0 5.3 10.8L3.6 10.2A0.6 0.6 0 0 1 3.3 9.4L4.5 6.8A0.6 0.6 0 0 1 5.4 6.6L6.9 7.5A0.6 0.6 0 0 0 7.6 7.4L8.5 6.7A0.6 0.6 0 0 0 8.7 6L8.2 4.3A0.6 0.6 0 0 1 8.6 3.6L11.4 2.9A0.6 0.6 0 0 1 12.1 3.4L12.4 5.2A0.6 0.6 0 0 0 12.8 5.7L14 6A0.6 0.6 0 0 0 14.6 5.7L15.6 4.2A0.6 0.6 0 0 1 16.5 4.1L18.7 5.9A0.6 0.6 0 0 1 18.8 6.8L17.5 8A0.6 0.6 0 0 0 17.4 8.7L18 9.8A0.6 0.6 0 0 0 18.6 10.1Z M12 8.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0 -6.4z",
+  },
+  {
+    key: "expand",
+    label: "全屏格",
+    s: "M4 9V4h5 M15 4h5v5 M4 15v5h5 M15 20h5v-5",
+  },
+  {
+    key: "collapse",
+    label: "退出全屏",
+    s: "M4 9h5V4 M20 9h-5V4 M4 15h5v5 M20 15h-5v5",
+  },
+  {
+    key: "more",
+    label: "更多",
+    d: "M5 11h2.4v2.4H5z M10.8 11h2.4v2.4h-2.4z M16.6 11h2.4v2.4h-2.4z",
+  },
+  {
+    key: "eye",
+    label: "预览",
+    s: "M2.5 12c2.2-3.4 5.6-5.4 9.5-5.4s7.3 2 9.5 5.4c-2.2 3.4-5.6 5.4-9.5 5.4s-7.3-2-9.5-5.4z M12 9.4a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2z",
+  },
+  {
+    key: "eyeOff",
+    label: "隐藏字段",
+    s: "M2.5 12c2.2-3.4 5.6-5.4 9.5-5.4s7.3 2 9.5 5.4c-2.2 3.4-5.6 5.4-9.5 5.4s-7.3-2-9.5-5.4z M12 9.4a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2z M5.2 5.2l13.6 13.6",
+  },
+  { key: "plus", label: "添加", s: "M12 5v14 M5 12h14" },
+  {
+    key: "pencil",
+    label: "编辑",
+    s: "M4 20h4l10.4-10.4-4-4L4 16z M14.4 5.6l1.5-1.5a1 1 0 011.4 0l2.6 2.6a1 1 0 010 1.4l-1.5 1.5z",
+  },
+  { key: "export", label: "导出", s: "M12 15V3 M8 7l4-4 4 4 M4 14v6h16v-6" },
+  {
+    key: "exportWord",
+    label: "Word 导出",
+    s: "M6 3h8l4 4v14H6z M14 3v4h4 M8.5 9.5l1.6 6.5 1.9-4.3 1.9 4.3 1.6-6.5",
+  },
+  {
+    key: "exportZip",
+    label: "ZIP 导出",
+    s: "M4 5h16v14H4z M12 5v14 M10.6 8h2.8 M10.6 11h2.8 M10.6 14h2.8",
+  },
+  {
+    key: "exportMdpkg",
+    label: ".mdpkg 导出",
+    s: "M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9",
+  },
+  {
+    key: "print",
+    label: "打印",
+    s: "M6 9V2h12v7 M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2 M6 14h12v8H6z",
+  },
+  {
+    key: "share",
+    label: "分享",
+    s: "M6 12a2 2 0 100-4 2 2 0 000 4z M18 6a2 2 0 100-4 2 2 0 000 4z M18 22a2 2 0 100-4 2 2 0 000 4z M8 10l8-3 M8 14l8 3",
+  },
+  {
+    key: "splitRight",
+    label: "向右分栏",
+    parts: [
+      { s: "M4 5h6.5v14H4z" },
+      { s: "M13.5 5h6.5v14h-6.5z", dash: "2 2" },
+    ],
+  },
+  {
+    key: "splitDown",
+    label: "向下分栏",
+    parts: [{ s: "M5 4h14v6.5H5z" }, { s: "M5 13.5h14v6.5H5z", dash: "2 2" }],
+  },
+  {
+    key: "splitLeft",
+    label: "向左分栏",
+    parts: [
+      { s: "M4 5h6.5v14H4z", dash: "2 2" },
+      { s: "M13.5 5h6.5v14h-6.5z" },
+    ],
+  },
+  {
+    key: "splitUp",
+    label: "向上分栏",
+    parts: [{ s: "M5 4h14v6.5H5z", dash: "2 2" }, { s: "M5 13.5h14v6.5H5z" }],
+  },
+  { key: "refresh", label: "刷新", s: "M20 12a8 8 0 10-2.3 5.6 M20 6v6h-6" },
+  {
+    key: "locate",
+    label: "定位",
+    s: "M12 6.8a5.2 5.2 0 100 10.4 5.2 5.2 0 000-10.4z M12 9.6a2.4 2.4 0 100 4.8 2.4 2.4 0 000-4.8z M12 2v3 M12 19v3 M2 12h3 M19 12h3",
+  },
+  {
+    key: "copyPath",
+    label: "复制路径",
+    parts: [{ s: "M3 7h5l1.8 1.8h4.2v7.4H3z" }, { s: "M16.5 5.5l4 13" }],
+  },
+  {
+    key: "copyFile",
+    label: "复制文件",
+    parts: [
+      { s: "M4.5 6h6.5l3 3v9.5H4.5z" },
+      { s: "M15.5 12.5L20 8 M20 8h-3 M20 8v3" },
+    ],
+  },
+  { key: "chevronDown", label: "展开", s: "M6 9l6 6 6-6" },
+  { key: "chevronRight", label: "展开栏", s: "M9 7l6 5-6 5" },
+  { key: "chevronLeft", label: "收起栏", s: "M15 7l-6 5 6 5" },
+  {
+    key: "sparkle",
+    label: "AI",
+    d: "M12 2l1.9 6.1L20 10l-6.1 1.9L12 18l-1.9-6.1L4 10l6.1-1.9z M18.6 2.6l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7z M5.6 14.6l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9L3.1 17.1l1.9-.6z",
+  },
+  { key: "immersive", label: "禅模式", s: "M7.2 17.8a7.5 7.5 0 119.6 0" },
+  { key: "play", label: "播放", d: "M8.5 5.2v13.6L19 12z" },
+  { key: "pause", label: "暂停", d: "M7.4 5h3.2v14H7.4z M13.4 5h3.2v14h-3.2z" },
+  {
+    key: "prev",
+    label: "上一首",
+    parts: [{ s: "M7 5v14" }, { d: "M18 5.4v13.2L9.6 12z" }],
+  },
+  {
+    key: "next",
+    label: "下一首",
+    parts: [{ s: "M17 5v14" }, { d: "M6 5.4v13.2L14.4 12z" }],
+  },
+  {
+    key: "volume",
+    label: "音量",
+    s: "M4 9.5h3.5L12 5.8v12.4L7.5 14.5H4z M15.5 9.2a4 4 0 010 5.6 M18.2 6.6a7.5 7.5 0 010 10.8",
+  },
+  {
+    key: "volumeMute",
+    label: "静音",
+    s: "M4 9.5h3.5L12 5.8v12.4L7.5 14.5H4z M5.8 7.2l5.4 9.6",
+  },
+  {
+    key: "playlist",
+    label: "播放列表",
+    s: "M4 6h10 M4 11h10 M4 16h7 M15 13.5l5.5 3-5.5 3z",
+  },
+  {
+    key: "loopNone",
+    label: "不循环",
+    s: "M5.5 10.5a5.5 5.5 0 0111-2.9 M18.5 13.5a5.5 5.5 0 01-11 2.9 M14 7.6h2.5V5.1 M10 16.4H7.5v2.5",
+  },
+  {
+    key: "loopSingle",
+    label: "单曲循环",
+    s: "M5.5 10.5a5.5 5.5 0 0111-2.9 M18.5 13.5a5.5 5.5 0 01-11 2.9 M14 7.6h2.5V5.1 M10 16.4H7.5v2.5 M11.5 10v4.5 M10.4 11.2l1.1-1.1",
+  },
+  {
+    key: "loopPlaylist",
+    label: "列表循环",
+    s: "M5.5 10.5a5.5 5.5 0 0111-2.9 M18.5 13.5a5.5 5.5 0 01-11 2.9 M14 7.6h2.5V5.1 M10 16.4H7.5v2.5 M10.5 10v4.5 M10.5 10l3.2 4.5 M13.7 10v4.5",
+  },
+  {
+    key: "loopShuffle",
+    label: "随机播放",
+    parts: [
+      { s: "M3.5 6.5h2.7l8.6 11h2.7 M3.5 17.5h2.7l8.6-11h2.7" },
+      { d: "M18.6 4.2l3.4 3.3-3.4 3.3z M18.6 16.5l3.4 3.3-3.4 3.3z" },
+    ],
+  },
+  {
+    key: "subtitle",
+    label: "字幕",
+    s: "M4 5h16v9H9.5L6 17.5V14H4z M8 8.5h8 M8 11.5h5",
+  },
+  {
+    key: "timestampNote",
+    label: "时间戳笔记",
+    s: "M4 20.5l4.5-1.1L19 8.9a2.1 2.1 0 0 0-3-3L5.5 16.4 4 20.5z M14.5 7.5l2.9 2.9 M13 21h8",
+  },
+  {
+    key: "enterKey",
+    label: "回车",
+    parts: [
+      { s: "M5 6h14a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2z" },
+      { s: "M16 9v3.2a2.3 2.3 0 01-2.3 2.3H9.2 M12.9 11.9L9.2 14.5l3.7 2.6" },
+    ],
+  },
+  {
+    key: "keyboardHints",
+    label: "快捷键",
+    s: "M4.5 6h15A1.5 1.5 0 0121 7.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 16.5v-9A1.5 1.5 0 014.5 6z M6.5 9h1 M10 9h1 M13.5 9h1 M17 9h1 M6.5 12h1 M17 12h1 M9 12h6 M8 15h8",
+  },
+  { key: "pip", label: "画中画", s: "M3 5.5h18v13H3z M12.5 12.5h6v4h-6z" },
+  {
+    key: "fullscreen",
+    label: "全屏",
+    s: "M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5",
+  },
+  {
+    key: "layoutAuto",
+    label: "自动布局",
+    parts: [
+      { s: "M4.5 19.5L14.2 9.8" },
+      { s: "M15 4l0.8 2.7 2.7 0.8-2.7 0.8L15 11l-0.8-2.7-2.7-0.8 2.7-0.8z" },
+      { s: "M20 12l0.5 1.6 1.6 0.5-1.6 0.5-0.5 1.6-0.5-1.6-1.6-0.5 1.6-0.5z" },
+      { s: "M8 3l0.5 1.6 1.6 0.5-1.6 0.5L8 7.2l-0.5-1.6L5.9 5.1l1.6-0.5z" },
+    ],
+  },
+  {
+    key: "droplet",
+    label: "墨滴",
+    parts: [
+      {
+        s: "M12 3.5c3.2 3.9 5.5 7.2 5.5 9.9a5.5 5.5 0 1 1-11 0c0-2.7 2.3-6 5.5-9.9z",
+      },
+    ],
+  },
+  {
+    key: "tune",
+    label: "画面",
+    parts: [
+      { s: "M4 7h9M17 7h3M4 17h3M11 17h9" },
+      { s: "M15 7a2 2 0 1 0 0.01 0zM9 17a2 2 0 1 0 0.01 0z" },
+    ],
+  },
+  {
+    key: "palette",
+    label: "颜色",
+    parts: [
+      {
+        d: "M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.67 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z",
+      },
+    ],
+  },
+  {
+    key: "rotate",
+    label: "旋转画面",
+    parts: [{ s: "M4 12a8 8 0 1 1 2.4 5.7" }, { s: "M3 8v4h4" }],
+  },
+  {
+    key: "zoomIn",
+    label: "放大画面",
+    parts: [
+      { s: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z" },
+      { s: "M16 16l5 5M11 8v6M8 11h6" },
+    ],
+  },
+  {
+    key: "zoomOut",
+    label: "缩小画面",
+    parts: [
+      { s: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z" },
+      { s: "M16 16l5 5M8 11h6" },
+    ],
+  },
+  {
+    key: "camera",
+    label: "截取当前画面",
+    parts: [
+      {
+        s: "M3 8.5A1.5 1.5 0 0 1 4.5 7h3l1.5-2h6l1.5 2h3A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z",
+      },
+      { s: "M12 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" },
+    ],
+  },
+  {
+    key: "speed",
+    label: "倍速",
+    s: "M4.5 18a8 8 0 1115 0 M12 14l3.6-5.6 M12 14h.01",
+  },
+  {
+    key: "width",
+    label: "宽度",
+    s: "M4 12h16 M4 12l3.5-3.5 M4 12l3.5 3.5 M20 12l-3.5-3.5 M20 12l-3.5 3.5",
+  },
+  {
+    key: "heart",
+    label: "收藏",
+    s: "M12 19.5s-6.8-4.3-6.8-9.2A3.6 3.6 0 0112 8a3.6 3.6 0 016.8 2.3c0 4.9-6.8 9.2-6.8 9.2z",
+  },
+  {
+    key: "heartFilled",
+    label: "已收藏",
+    d: "M12 20.2s-7.4-4.6-7.4-9.8A3.9 3.9 0 0112 7.6a3.9 3.9 0 017.4 2.8c0 5.2-7.4 9.8-7.4 9.8z",
+  },
+  {
+    key: "home",
+    label: "首页",
+    s: "M4 11l8-7 8 7 M6 10v9h12v-9 M10 19v-5h4v5",
+  },
+  {
+    key: "convert",
+    label: "转换",
+    s: "M4.6 5h8.8A1.6 1.6 0 0 1 15 6.6v5.8a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 12.4V6.6A1.6 1.6 0 0 1 4.6 5z M17 9.5h4 M21 9.5l-2-2 M21 9.5l-2 2 M3 18h9",
+  },
+  { key: "align", label: "对齐", s: "M4 6h16 M6.5 10h11 M4 14h16 M8.5 18h7" },
+  {
+    key: "bold",
+    label: "加粗",
+    s: "M7 5h5.4a3.4 3.4 0 0 1 0 6.8H7z M7 11.8h6.2a3.6 3.6 0 0 1 0 7.2H7z",
+  },
+  { key: "italic", label: "斜体", s: "M10 5h7 M7 19h7 M14.5 5 9.5 19" },
+  {
+    key: "underline",
+    label: "下划线",
+    s: "M7 5v6a5 5 0 0 0 10 0V5 M5.5 20h13",
+  },
+  {
+    key: "strike",
+    label: "删除线",
+    s: "M6 9.2c0-2.2 2.4-3.7 6-3.7s6 1.5 6 3.7 M6 14.8c0 2.2 2.4 3.7 6 3.7s6-1.5 6-3.7 M4 12h16",
+  },
+  {
+    key: "link",
+    label: "链接",
+    s: "M10 14a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1 M14 10a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1",
+  },
+  {
+    key: "h1",
+    label: "一级标题",
+    s: "M4 6v12 M12 6v12 M4 12h8 M17 9.5 19.5 8v10",
+  },
+  {
+    key: "h2",
+    label: "二级标题",
+    s: "M4 6v12 M12 6v12 M4 12h8 M16.4 10a2.3 2.3 0 0 1 4 1.5c0 2.6-4 3.2-4 6.5H21",
+  },
+  {
+    key: "h3",
+    label: "三级标题",
+    s: "M4 6v12 M12 6v12 M4 12h8 M16.4 9h4l-2.4 3.2a3 3 0 1 1-1.6 5",
+  },
+  {
+    key: "h4",
+    label: "四级标题",
+    s: "M4 6v12 M12 6v12 M4 12h8 M16.6 8v5.2h3 M19.6 8v8",
+  },
+  {
+    key: "h5",
+    label: "五级标题",
+    s: "M4 6v12 M12 6v12 M4 12h8 M16.4 8h4l-.6 3.4h-2.2a2.2 2.2 0 1 0 2.2 2.2",
+  },
+  {
+    key: "h6",
+    label: "六级标题",
+    s: "M4 6v12 M12 6v12 M4 12h8 M19.8 8.4a2.2 2.2 0 0 0-2.2 2.2v3.2a2.2 2.2 0 0 0 4.4 0v-1a2.2 2.2 0 0 0-4.4 0",
+  },
+  {
+    key: "bullet",
+    label: "无序列表",
+    s: "M9 7h11 M9 12h11 M9 17h11 M4.6 7a1.1 1.1 0 1 0 0-.01 M4.6 12a1.1 1.1 0 1 0 0-.01 M4.6 17a1.1 1.1 0 1 0 0-.01",
+  },
+  {
+    key: "ordered",
+    label: "有序列表",
+    s: "M9 7h11 M9 12h11 M9 17h11 M4 5.5 5.4 4.8V8 M3.6 11.4a1.4 1.4 0 0 1 2.6.6c0 1.3-2.6 1.8-2.6 3.2h2.7",
+  },
+  {
+    key: "todo",
+    label: "待办",
+    s: "M4.9 4.5h4.2A1.4 1.4 0 0 1 10.5 5.9v4.2a1.4 1.4 0 0 1-1.4 1.4H4.9a1.4 1.4 0 0 1-1.4-1.4V5.9A1.4 1.4 0 0 1 4.9 4.5z M5 7.4 6.2 8.6 8.2 5.8 M12.5 7.5h8 M12.5 15h8 M3.5 15h6",
+  },
+  { key: "quote", label: "引用", s: "M5 5v14 M10 7h9 M10 12h9 M10 17h6" },
+  {
+    key: "blockcode",
+    label: "代码块",
+    s: "M4.6 4.5h14.8A1.6 1.6 0 0 1 21 6.1v11.8a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 17.9V6.1A1.6 1.6 0 0 1 4.6 4.5z M8.5 9.5 6.5 12l2 2.5 M15.5 9.5 17.5 12l-2 2.5",
+  },
+  {
+    key: "callout",
+    label: "高亮",
+    s: "M4.6 5h14.8A1.6 1.6 0 0 1 21 6.6v10.8a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 17.4V6.6A1.6 1.6 0 0 1 4.6 5z M7 12h4 M14 12h3",
+  },
+  {
+    key: "table",
+    label: "表格",
+    s: "M4.6 5h14.8A1.6 1.6 0 0 1 21 6.6v10.8a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 17.4V6.6A1.6 1.6 0 0 1 4.6 5z M3 10h18 M9.5 10v9 M15 10v9",
+  },
+  {
+    key: "undo",
+    label: "后退",
+    s: "M4.5 9.5h9a4.5 4.5 0 0 1 0 9H9 M8 5.5 4.5 9.5 8 13.5",
+  },
+  {
+    key: "redo",
+    label: "前进",
+    s: "M19.5 9.5h-9a4.5 4.5 0 0 0 0 9H15 M16 5.5 19.5 9.5 16 13.5",
+  },
+  {
+    key: "copy",
+    label: "复制选区",
+    s: "M10.5 8.5h7A2 2 0 0 1 19.5 10.5v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2",
+  },
+  {
+    key: "trash",
+    label: "删除",
+    s: "M4.5 7h15 M9 7V5.2A1.2 1.2 0 0 1 10.2 4h3.6A1.2 1.2 0 0 1 15 5.2V7 M6.5 7l.8 12.2A1.4 1.4 0 0 0 8.7 20.5h6.6a1.4 1.4 0 0 0 1.4-1.3L17.5 7",
+  },
+  {
+    key: "cut",
+    label: "剪下",
+    s: "M7 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5z M7 13.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5z M9.2 8.6 19.5 19 M19.5 5 9.2 15.4",
+  },
+  {
+    key: "paste",
+    label: "粘贴",
+    s: "M6.5 5h11a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-12A1.5 1.5 0 0 1 6.5 5z M9 3h6v4H9z M8.5 12h7 M8.5 15.5h7",
+  },
+  { key: "arrowUp", label: "上移", s: "M12 19V5 M6 11l6-6 6 6" },
+  { key: "arrowDown", label: "下移", s: "M12 5v14 M6 13l6 6 6-6" },
+  {
+    key: "scissors",
+    label: "剪切",
+    s: "M6 9a3 3 0 1 0 0-6 3 3 0 1 0 0 6z M8.12 8.12 12 12 M20 4 8.12 15.88 M6 21a3 3 0 1 0 0-6 3 3 0 1 0 0 6z M14.8 14.8 20 20",
+  },
+  {
+    key: "brush",
+    label: "清除格式刷",
+    s: "M15.5 4.5 10 10l4 4 5.5-5.5a2.8 2.8 0 0 0-4-4z M10 10c-2 0-3.4 1.4-3.4 3.4 0 1.6-1 2.4-2.6 3 2.6 1.6 6.6 1.4 8-1.4",
+  },
+  {
+    key: "formatPainter",
+    label: "格式刷",
+    s: "M9.5 3.2h5a1.2 1.2 0 0 1 1.2 1.2v2.1a1.2 1.2 0 0 1-1.2 1.2h-5a1.2 1.2 0 0 1-1.2-1.2V4.4a1.2 1.2 0 0 1 1.2-1.2z M4 10.4h16a1.4 1.4 0 0 1 1.4 1.4v5.4a1.4 1.4 0 0 1-1.4 1.4H4a1.4 1.4 0 0 1-1.4-1.4v-5.4A1.4 1.4 0 0 1 4 10.4z M4 14.2h16 M13.6 18.4h2.6a1 1 0 0 1 1 1v1.2a1 1 0 0 1-1 1h-2.6a1 1 0 0 1-1-1v-1.2a1 1 0 0 1 1-1z",
+  },
+  {
+    key: "eraser",
+    label: "清除格式",
+    s: "M5.2 15.5 13.7 7a1.8 1.8 0 0 1 2.5 0l2.8 2.8a1.8 1.8 0 0 1 0 2.5l-6.8 6.8H8.4z M5.2 15.5l3.2 3.2h6.8 M15.2 9.5l3.2 3.2 M4 20.5h16",
+  },
+  {
+    key: "highlighter",
+    label: "荧光笔",
+    s: "M9.5 4.5h5v3h-5z M10.5 7.5 5 18l1.6 1.5L14 12.5 M13.5 7.5 19 18l-1.6 1.5L10 12.5",
+  },
+  { key: "alignLeft", label: "左对齐", s: "M4 6h16 M4 12h10 M4 18h13" },
+  { key: "alignCenter", label: "居中", s: "M4 6h16 M7 12h10 M5.5 18h13" },
+  { key: "alignRight", label: "右对齐", s: "M4 6h16 M10 12h10 M7 18h13" },
+  { key: "alignJustify", label: "两端对齐", s: "M4 6h16 M4 12h16 M4 18h16" },
+  {
+    key: "alignDistribute",
+    label: "分散对齐",
+    s: "M3 5v14 M21 5v14 M8 12h8 M8 12l2-2 M8 12l2 2 M16 12l-2-2 M16 12l-2 2",
+  },
+  { key: "edit", label: "改写", s: "M15.5 4.5 19.5 8.5 8 20l-4.5.5L4 16z" },
+  {
+    key: "globe",
+    label: "翻译",
+    s: "M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M3.8 12h16.4 M12 3.6c2.6 2.4 4 5.4 4 8.4s-1.4 6-4 8.4c-2.6-2.4-4-5.4-4-8.4s1.4-6 4-8.4z",
+  },
+  {
+    key: "bulb",
+    label: "提示",
+    s: "M9.2 17h5.6 M10 20h4 M12 3.5a5.6 5.6 0 0 1 3 10.3V17H9v-3.2A5.6 5.6 0 0 1 12 3.5z",
+  },
+  {
+    key: "info",
+    label: "信息",
+    s: "M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M12 11v5 M12 8.2v.01",
+  },
+  {
+    key: "danger",
+    label: "危险",
+    s: "M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M9.4 9.4l5.2 5.2 M14.6 9.4l-5.2 5.2",
+  },
+  {
+    key: "indent",
+    label: "增加缩进",
+    s: "M4 6h16 M4 18h16 M9 12h11 M4 9l3 3-3 3",
+  },
+  {
+    key: "outdent",
+    label: "减少缩进",
+    s: "M4 6h16 M4 18h16 M9 12h11 M7 9l-3 3 3 3",
+  },
+  { key: "divider", label: "分割线", s: "M4 12h16" },
+  { key: "columns1", label: "1 栏", s: "M3.5 5.5h17.0v13.0h-17.0z" },
+  {
+    key: "columns2",
+    label: "2 栏",
+    s: "M3.5 5.5h17.0v13.0h-17.0z M12.00 5.5V18.5",
+  },
+  {
+    key: "columns3",
+    label: "3 栏",
+    s: "M3.5 5.5h17.0v13.0h-17.0z M9.17 5.5V18.5 M14.83 5.5V18.5",
+  },
+  {
+    key: "columns4",
+    label: "4 栏",
+    s: "M3.5 5.5h17.0v13.0h-17.0z M7.75 5.5V18.5 M12.00 5.5V18.5 M16.25 5.5V18.5",
+  },
+  {
+    key: "columns5",
+    label: "5 栏",
+    s: "M3.5 5.5h17.0v13.0h-17.0z M6.90 5.5V18.5 M10.30 5.5V18.5 M13.70 5.5V18.5 M17.10 5.5V18.5",
+  },
+  {
+    key: "abstract",
+    label: "摘要",
+    s: "M8 5h8v2H8z M6 5h12v14H6z M9 10h6 M9 13h6 M9 16h4",
+  },
+  {
+    key: "success",
+    label: "成功",
+    s: "M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M8.4 12.2l2.4 2.4 4.6-4.8",
+  },
+  {
+    key: "question",
+    label: "问题",
+    s: "M12 3.6a8.4 8.4 0 1 0 0 16.8 8.4 8.4 0 0 0 0-16.8z M9.6 9.2a2.5 2.5 0 0 1 4.8.8c0 1.7-2.4 2-2.4 3.6 M12 16.8v.01",
+  },
+  { key: "failure", label: "失败", s: "M5 5h14v14H5z M9 9l6 6 M15 9l-6 6" },
+  {
+    key: "bug",
+    label: "Bug",
+    s: "M9 6a3 3 0 0 1 6 0 M7 9h10v6a5 5 0 0 1-10 0z M3.5 10h3.5 M17 10h3.5 M3.5 15h3.5 M17 15h3.5 M8 6l-1.5-2 M16 6l1.5-2",
+  },
+  {
+    key: "example",
+    label: "示例",
+    s: "M6 4h9l4 4v12H6z M15 4v4h4 M9 12h7 M9 15h5",
+  },
+  {
+    key: "docPropertyVariant",
+    label: "属性面板形态切换（L 一行条 / T 精排双列）",
+    parts: [{ s: "M5 5v14 M5 19h13" }, { s: "M5 5h14 M12 5v14" }],
+  },
+  { key: "selectAll", label: "全选", s: "M4.5 4.5h15v15h-15z M8 12l3 3 5.5-6" },
+  { key: "foldTriangle", label: "折叠三角", d: "M8 5 L17 12 L8 19 Z" },
+  {
+    key: "visual",
+    label: "视频画面",
+    s: "M3.5 5h17v11h-17z M9 18.5h6 M10 8.5l4.5 2.25-4.5 2.25z",
+  },
+  {
+    key: "calendar",
+    label: "日期",
+    s: "M4 5h16v15H4z M16 3v4 M8 3v4 M4 10h16",
+  },
+  {
+    key: "fieldNumber",
+    label: "数字",
+    s: "M4 8l2-1v9 M3 17h5 M10 8h4v4l-4 4h4 M17 8h4v4h-3 M17 12h3v4h-4",
+  },
+  { key: "fieldSelect", label: "单选", s: "M4 6h16v12H4z M8 10l3 3 3-3" },
+  {
+    key: "fieldMultiselect",
+    label: "多选",
+    s: "M4 5h16v14H4z M8 10l2.5 2.5L16 8 M8 15l2.5 2.5L16 13",
+  },
+  {
+    key: "fieldSwitch",
+    label: "开关",
+    s: "M8 8h8a4 4 0 010 8H8a4 4 0 010-8z M12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z",
+  },
+  { key: "fieldTags", label: "标签", s: "M3 12V4h8l9 9-8 8-9-9z M7.5 8.5h.01" },
+  {
+    key: "fieldUrl",
+    label: "网址",
+    s: "M10 14a3.5 3.5 0 005 0l3-3a3.5 3.5 0 00-5-5l-1 1 M14 10a3.5 3.5 0 00-5 0l-3 3a3.5 3.5 0 005 5l1-1",
+  },
+  {
+    key: "fieldPhone",
+    label: "电话",
+    s: "M6 3h4l1.5 4.5-2.2 1.7a12 12 0 005.5 5.5l1.7-2.2L21 14v4a2 2 0 01-2 2A15 15 0 014 5a2 2 0 012-2z",
+  },
+  {
+    key: "fieldEmail",
+    label: "电子邮件",
+    s: "M3.5 6h17v12h-17z M3.5 7l8.5 6 8.5-6",
+  },
+  {
+    key: "fieldList",
+    label: "列表",
+    s: "M8 7h12 M8 12h12 M8 17h12 M4 7h.01 M4 12h.01 M4 17h.01",
+  },
+  { key: "panelLeft", label: "左边栏", s: "M3.5 5h17v14h-17z M9 5v14" },
+  { key: "panelRight", label: "右边栏", s: "M3.5 5h17v14h-17z M15 5v14" },
+];
 
 var DEFAULT_READER_PRESETS = [
   { id: "compact", label: "紧凑", fontSize: 15, width: 960, skin: "paper" },
@@ -621,7 +3580,8 @@ var DEFAULT_CARE_SCALE = [
 function careScaleItems() {
   // __biaoyue_care_scale_items_null__ = true 模拟「重置」：真实后端删除覆盖后
   // load_surfaces 返回默认四档，故此处返回默认（而非空）。
-  if (window.__biaoyue_care_scale_items_null__) return cloneJson(DEFAULT_CARE_SCALE);
+  if (window.__biaoyue_care_scale_items_null__)
+    return cloneJson(DEFAULT_CARE_SCALE);
   var override = window.__biaoyue_care_scale__;
   if (Array.isArray(override)) {
     // __biaoyue_care_scale_partial__ = true 模拟真实后端的「按 id 并入」：
@@ -629,7 +3589,9 @@ function careScaleItems() {
     if (window.__biaoyue_care_scale_partial__) {
       var merged = cloneJson(DEFAULT_CARE_SCALE);
       override.forEach(function (item) {
-        var slot = merged.find(function (d) { return d.id === item.id; });
+        var slot = merged.find(function (d) {
+          return d.id === item.id;
+        });
         if (slot) Object.assign(slot, item);
         else merged.push(item);
       });
@@ -643,7 +3605,13 @@ function careScaleItems() {
 var DEFAULT_PANE_MODES = [
   { id: "simple", label: "简易", hotzonePx: 16, revealMs: 0, hintLinePx: 0 },
   { id: "standard", label: "常规", hotzonePx: 16, revealMs: 0, hintLinePx: 0 },
-  { id: "hardcore", label: "硬核", hotzonePx: 0, revealMs: 3000, hintLinePx: 1 },
+  {
+    id: "hardcore",
+    label: "硬核",
+    hotzonePx: 0,
+    revealMs: 3000,
+    hintLinePx: 1,
+  },
 ];
 
 function paneModes() {
@@ -672,7 +3640,9 @@ var DEFAULT_NEW_DOC = [
 
 function newDocItems() {
   var override = window.__biaoyue_new_doc__;
-  return Array.isArray(override) ? cloneJson(override) : cloneJson(DEFAULT_NEW_DOC);
+  return Array.isArray(override)
+    ? cloneJson(override)
+    : cloneJson(DEFAULT_NEW_DOC);
 }
 
 var DEFAULT_UNDERLINE_STYLES = [
@@ -683,7 +3653,12 @@ var DEFAULT_UNDERLINE_STYLES = [
   { id: "hollow-dot", label: "空圆心", style: "hollow-dot", color: "" },
   { id: "filled-dot", label: "实圆心", style: "filled-dot", color: "" },
   { id: "sketch-pencil", label: "手绘铅笔", style: "sketch-pencil", color: "" },
-  { id: "sketch-marker", label: "手绘马克笔", style: "sketch-marker", color: "" },
+  {
+    id: "sketch-marker",
+    label: "手绘马克笔",
+    style: "sketch-marker",
+    color: "",
+  },
 ];
 
 function underlineStyleItems() {
@@ -710,7 +3685,10 @@ function iconItems() {
       if (!def || typeof def !== "object") continue;
       var hit = -1;
       for (var i = 0; i < out.length; i++) {
-        if (out[i].key === key) { hit = i; break; }
+        if (out[i].key === key) {
+          hit = i;
+          break;
+        }
       }
       if (hit >= 0) {
         out[hit] = Object.assign({}, out[hit], def);
@@ -733,8 +3711,64 @@ function iconItems() {
 // ── 数据面（capsules）mock state ─────────────────────────────
 // 默认集合与 src-tauri/src/resources/capsules.default.json 逐项一致；
 // 测试用 window.__biaoyue_capsule_items__ 覆盖默认项（list 型整体替换）。
-var DEFAULT_CAPSULE_ITEMS = [{"id": "clear-format", "label": "清除格式", "icon": "eraser", "order": 1, "row": "top"}, {"id": "painter", "label": "格式刷", "icon": "formatPainter", "order": 2, "row": "top"}, {"id": "ai-polish", "label": "润色", "icon": "sparkle", "order": 3, "row": "top"}, {"id": "convert", "label": "转换", "icon": "convert", "order": 4, "row": "top"}, {"id": "format-code", "label": "行内代码", "icon": "code", "order": 5, "row": "top"}, {"id": "format-link", "label": "链接", "icon": "link", "order": 6, "row": "top"}, {"id": "align", "label": "对齐", "icon": "align", "order": 7, "row": "top"}, {"id": "history-cut", "label": "剪切", "icon": "scissors", "order": 8, "row": "bottom"}, {"id": "history-copy", "label": "复制", "icon": "copy", "order": 9, "row": "bottom"}, {"id": "capsule-font", "label": "颜色", "icon": "palette", "order": 10, "row": "bottom"}, {"id": "format-bold", "label": "加粗", "icon": "bold", "order": 11, "row": "bottom"}, {"id": "format-italic", "label": "斜体", "icon": "italic", "order": 12, "row": "bottom"}, {"id": "format-underline", "label": "下划线", "icon": "underline", "order": 13, "row": "bottom"}, {"id": "format-strike", "label": "删除线", "icon": "strike", "order": 14, "row": "bottom"}];
-
+var DEFAULT_CAPSULE_ITEMS = [
+  {
+    id: "clear-format",
+    label: "清除格式",
+    icon: "eraser",
+    order: 1,
+    row: "top",
+  },
+  {
+    id: "painter",
+    label: "格式刷",
+    icon: "formatPainter",
+    order: 2,
+    row: "top",
+  },
+  { id: "ai-polish", label: "润色", icon: "sparkle", order: 3, row: "top" },
+  { id: "convert", label: "转换", icon: "convert", order: 4, row: "top" },
+  { id: "format-code", label: "行内代码", icon: "code", order: 5, row: "top" },
+  { id: "format-link", label: "链接", icon: "link", order: 6, row: "top" },
+  { id: "align", label: "对齐", icon: "align", order: 7, row: "top" },
+  {
+    id: "history-cut",
+    label: "剪切",
+    icon: "scissors",
+    order: 8,
+    row: "bottom",
+  },
+  { id: "history-copy", label: "复制", icon: "copy", order: 9, row: "bottom" },
+  {
+    id: "capsule-font",
+    label: "颜色",
+    icon: "palette",
+    order: 10,
+    row: "bottom",
+  },
+  { id: "format-bold", label: "加粗", icon: "bold", order: 11, row: "bottom" },
+  {
+    id: "format-italic",
+    label: "斜体",
+    icon: "italic",
+    order: 12,
+    row: "bottom",
+  },
+  {
+    id: "format-underline",
+    label: "下划线",
+    icon: "underline",
+    order: 13,
+    row: "bottom",
+  },
+  {
+    id: "format-strike",
+    label: "删除线",
+    icon: "strike",
+    order: 14,
+    row: "bottom",
+  },
+];
 
 function capsuleItems() {
   var override = window.__biaoyue_capsule_items__;
@@ -781,7 +3815,8 @@ var extensionPackages = [
     id: "builtin-theme",
     name: "内置主题",
     version: "0.1.0",
-    description: "标月内置的基底主题（默认 --app-* 色板），作为主题基底与兜底。",
+    description:
+      "标月内置的基底主题（默认 --app-* 色板），作为主题基底与兜底。",
     source: "builtin",
     verifiedSource: "builtin",
     kind: "theme",
@@ -1444,7 +4479,11 @@ function mockEvidenceList() {
 }
 
 function mockEvidenceSave(unit) {
-  if (!unit || typeof unit !== "object" || !mockValidEvidenceId(unit.evidenceId)) {
+  if (
+    !unit ||
+    typeof unit !== "object" ||
+    !mockValidEvidenceId(unit.evidenceId)
+  ) {
     return null;
   }
   if (!unit.sourceRef || typeof unit.sourceRef !== "object") return null;
@@ -1671,7 +4710,11 @@ function mockSuggestionReject(turnId, hunkId) {
   if (!hunkId || (total > 0 && rejected === total)) rec.status = "rejected";
   map[turnId] = rec;
   mockSuggestionsWrite(map);
-  mockSuggestionAuditAppend({ event: "rejected", turnId: turnId, hunkId: hunkId || "*" });
+  mockSuggestionAuditAppend({
+    event: "rejected",
+    turnId: turnId,
+    hunkId: hunkId || "*",
+  });
   return rec;
 }
 
@@ -1691,7 +4734,12 @@ function mockSuggestionAccept(turnId, hunkId, undoRecord) {
       accepted += 1;
     }
   });
-  if (hunks.length > 0 && hunks.every(function (h) { return h.status === "accepted"; })) {
+  if (
+    hunks.length > 0 &&
+    hunks.every(function (h) {
+      return h.status === "accepted";
+    })
+  ) {
     rec.status = "accepted";
   }
   rec.decidedAt = now;
@@ -1699,7 +4747,11 @@ function mockSuggestionAccept(turnId, hunkId, undoRecord) {
   map[turnId] = rec;
   mockSuggestionsWrite(map);
   if (accepted > 0) {
-    mockSuggestionAuditAppend({ event: "accepted", turnId: turnId, hunkId: hunkId || "*" });
+    mockSuggestionAuditAppend({
+      event: "accepted",
+      turnId: turnId,
+      hunkId: hunkId || "*",
+    });
   }
   return rec;
 }
@@ -1720,7 +4772,13 @@ function mockSuggestionStale(turnId, hunkId, reason) {
       stale += 1;
     }
   });
-  if (!hunkId || (hunks.length > 0 && hunks.every(function (h) { return h.status === "stale"; }))) {
+  if (
+    !hunkId ||
+    (hunks.length > 0 &&
+      hunks.every(function (h) {
+        return h.status === "stale";
+      }))
+  ) {
     rec.status = "stale";
   }
   rec.decidedAt = now;
@@ -1747,7 +4805,11 @@ function mockSuggestionFromArgs(args) {
     {};
   var tab = null;
   for (var key in tabs) {
-    if (Object.prototype.hasOwnProperty.call(tabs, key) && tabs[key] && tabs[key].path === path) {
+    if (
+      Object.prototype.hasOwnProperty.call(tabs, key) &&
+      tabs[key] &&
+      tabs[key].path === path
+    ) {
       tab = tabs[key];
       break;
     }
@@ -1755,8 +4817,12 @@ function mockSuggestionFromArgs(args) {
   var content = (tab && tab.content) || "";
   var lines = content
     .split(/\r?\n/)
-    .map(function (l) { return l.trim(); })
-    .filter(function (l) { return l && l.charAt(0) !== "#"; });
+    .map(function (l) {
+      return l.trim();
+    })
+    .filter(function (l) {
+      return l && l.charAt(0) !== "#";
+    });
   var before = lines[0] || "正文段落，用于修改建议验证。";
   var after = "修改后的" + before;
   var map = mockSuggestionsRead();
@@ -1769,7 +4835,13 @@ function mockSuggestionFromArgs(args) {
     tabId: args.tabId || (tab ? tab.id : ""),
     baseRevision: handle.revision || "rev",
     batchId: "batch-" + turnId,
-    anchor: { kind: "range", from: 0, to: before.length, headingPath: [], beforeHash: "mock" },
+    anchor: {
+      kind: "range",
+      from: 0,
+      to: before.length,
+      headingPath: [],
+      beforeHash: "mock",
+    },
     contextBefore: "",
     contextAfter: "",
     beforeText: before,
@@ -1802,7 +4874,11 @@ function mockSuggestionFromArgs(args) {
   rec.hunks = hunks;
   map[turnId] = rec;
   mockSuggestionsWrite(map);
-  mockSuggestionAuditAppend({ event: "created", turnId: turnId, hunkId: hunk.id });
+  mockSuggestionAuditAppend({
+    event: "created",
+    turnId: turnId,
+    hunkId: hunk.id,
+  });
   return rec;
 }
 
@@ -1818,7 +4894,13 @@ function aiProgressPayload(turnId, phase, extra) {
 
 function aiReply(text, toolCalls, turns) {
   var summaries = (toolCalls || []).map(function (name) {
-    return { name: name, argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false };
+    return {
+      name: name,
+      argsSummary: "",
+      durationMs: 1,
+      resultBytes: 0,
+      truncated: false,
+    };
   });
   return {
     text: text,
@@ -1840,10 +4922,15 @@ function aiCurrentDocQaReply(args) {
   var title = path.split("/").pop() || "当前文档";
   var ext = (path.split(".").pop() || "").toLowerCase();
   var kind =
-    ext === "docx" ? "docx" :
-    ext === "xlsx" ? "xlsx" :
-    ext === "drawio" ? "drawio" :
-    ext === "md" ? "markdown" : "text";
+    ext === "docx"
+      ? "docx"
+      : ext === "xlsx"
+        ? "xlsx"
+        : ext === "drawio"
+          ? "drawio"
+          : ext === "md"
+            ? "markdown"
+            : "text";
   var locator = {};
   var quote = title;
   if (kind === "docx") {
@@ -1852,15 +4939,18 @@ function aiCurrentDocQaReply(args) {
     locator = { unitId: first.blockKey || "paragraph:0" };
     quote = (first.headingPath && first.headingPath[0]) || title;
   } else if (kind === "xlsx") {
-    var sheets = window.__biaoyue_xlsx_model__ || window.__biaoyue_xlsx_sheets__ || [];
+    var sheets =
+      window.__biaoyue_xlsx_model__ || window.__biaoyue_xlsx_sheets__ || [];
     if (!Array.isArray(sheets) || sheets.length === 0) {
-      sheets = [{
-        name: "Sheet1",
-        rows: [
-          { cells: [{ reference: "A1" }, { reference: "B1" }] },
-          { cells: [{ reference: "A2" }, { reference: "B2" }] },
-        ],
-      }];
+      sheets = [
+        {
+          name: "Sheet1",
+          rows: [
+            { cells: [{ reference: "A1" }, { reference: "B1" }] },
+            { cells: [{ reference: "A2" }, { reference: "B2" }] },
+          ],
+        },
+      ];
     }
     var sheet = sheets[0] || { name: "Sheet1", rows: [] };
     var lastRef = "A1";
@@ -1893,7 +4983,12 @@ function aiCurrentDocQaReply(args) {
   var evidenceUnit = {
     evidenceId: "ev-1",
     sourceRef: sourceRef,
-    unitKind: kind === "xlsx" ? "sheet-range" : kind === "drawio" ? "page" : "paragraph",
+    unitKind:
+      kind === "xlsx"
+        ? "sheet-range"
+        : kind === "drawio"
+          ? "page"
+          : "paragraph",
     text: quote,
     score: 1,
     gaps: [],
@@ -2018,7 +5113,8 @@ function aiRunAgentTurn(args) {
   if (text.indexOf("browser_read") >= 0 || text.indexOf("读取当前页") >= 0) {
     var readActiveId =
       args && args.activeBrowserTabId ? args.activeBrowserTabId : "";
-    var readTabs = args && Array.isArray(args.browserTabs) ? args.browserTabs : [];
+    var readTabs =
+      args && Array.isArray(args.browserTabs) ? args.browserTabs : [];
     var readMode = text.indexOf("选区") >= 0 ? "selection" : "page";
     var readTab = null;
     for (var ri = 0; ri < readTabs.length; ri += 1) {
@@ -2039,8 +5135,7 @@ function aiRunAgentTurn(args) {
       mode: readMode,
       args: args,
     };
-    var readSourceId =
-      args && args.sourceId ? args.sourceId : "web";
+    var readSourceId = args && args.sourceId ? args.sourceId : "web";
     var readSourceRef = {
       sourceId: readSourceId,
       docKey: "web:" + String(readUrl).split("#")[0],
@@ -2216,34 +5311,59 @@ function aiRunAgentTurn(args) {
 
   if (text.indexOf("非法引用") >= 0) {
     var illegalReply = aiReply("结论 [[ev:ev-9]]", [], 1);
-    illegalReply.warnings = ["invalid-citation: ev-9 不在本次证据包内，已从回答剥离"];
+    illegalReply.warnings = [
+      "invalid-citation: ev-9 不在本次证据包内，已从回答剥离",
+    ];
     return Promise.resolve(illegalReply);
   }
 
-  if (text.indexOf("未知锚点") >= 0 && args && (args.sourceId || args.allSources)) {
+  if (
+    text.indexOf("未知锚点") >= 0 &&
+    args &&
+    (args.sourceId || args.allSources)
+  ) {
     var unknownReply = aiSourceQaReply(args);
-    if (unknownReply.citations && unknownReply.citations[0] && unknownReply.citations[0].sourceRef) {
-      unknownReply.citations[0].sourceRef.locator = { unitId: "missing-anchor" };
+    if (
+      unknownReply.citations &&
+      unknownReply.citations[0] &&
+      unknownReply.citations[0].sourceRef
+    ) {
+      unknownReply.citations[0].sourceRef.locator = {
+        unitId: "missing-anchor",
+      };
     }
     return Promise.resolve(unknownReply);
   }
 
   if (text.indexOf("未知锚点") >= 0) {
     var unknownReply = aiCurrentDocQaReply(args);
-    if (unknownReply.citations && unknownReply.citations[0] && unknownReply.citations[0].sourceRef) {
-      unknownReply.citations[0].sourceRef.locator = { unitId: "missing-anchor" };
+    if (
+      unknownReply.citations &&
+      unknownReply.citations[0] &&
+      unknownReply.citations[0].sourceRef
+    ) {
+      unknownReply.citations[0].sourceRef.locator = {
+        unitId: "missing-anchor",
+      };
     }
     unknownReply.text = "未知锚点引用 [[ev:ev-1]]";
     return Promise.resolve(unknownReply);
   }
 
   if (args && args.handleId && text.indexOf("建议") >= 0) {
-    var docHandle = (window.__biaoyue_issued_handles__ || {})[args.handleId] || {};
+    var docHandle =
+      (window.__biaoyue_issued_handles__ || {})[args.handleId] || {};
     var docPath = docHandle.canonicalPath || "";
     var docExt = (docPath.split(".").pop() || "").toLowerCase();
     if (docExt !== "md" && docExt !== "markdown") {
-      var badReply = aiReply("suggestion_markdown_only：仅支持 Markdown 文档", [], 1);
-      badReply.toolErrors = [{ tool: "suggestion_create", kind: "suggestion_markdown_only" }];
+      var badReply = aiReply(
+        "suggestion_markdown_only：仅支持 Markdown 文档",
+        [],
+        1,
+      );
+      badReply.toolErrors = [
+        { tool: "suggestion_create", kind: "suggestion_markdown_only" },
+      ];
       return Promise.resolve(badReply);
     }
     mockSuggestionFromArgs(args);
@@ -2285,8 +5405,15 @@ function aiRunAgentTurn(args) {
     window.__biaoyue_ai_theme__("dark");
     aiProgressPayload(turnId, "prepare");
     aiProgressPayload(turnId, "model");
-    aiProgressPayload(turnId, "tool", { toolName: "patch_config", callIndex: 0 });
-    aiProgressPayload(turnId, "tool_done", { toolName: "patch_config", callIndex: 0, elapsedMs: 1 });
+    aiProgressPayload(turnId, "tool", {
+      toolName: "patch_config",
+      callIndex: 0,
+    });
+    aiProgressPayload(turnId, "tool_done", {
+      toolName: "patch_config",
+      callIndex: 0,
+      elapsedMs: 1,
+    });
     aiProgressPayload(turnId, "done");
     return Promise.resolve(aiReply("已切换到深色主题。", ["patch_config"]));
   }
@@ -2294,8 +5421,15 @@ function aiRunAgentTurn(args) {
     window.__biaoyue_ai_theme__("light");
     aiProgressPayload(turnId, "prepare");
     aiProgressPayload(turnId, "model");
-    aiProgressPayload(turnId, "tool", { toolName: "patch_config", callIndex: 0 });
-    aiProgressPayload(turnId, "tool_done", { toolName: "patch_config", callIndex: 0, elapsedMs: 1 });
+    aiProgressPayload(turnId, "tool", {
+      toolName: "patch_config",
+      callIndex: 0,
+    });
+    aiProgressPayload(turnId, "tool_done", {
+      toolName: "patch_config",
+      callIndex: 0,
+      elapsedMs: 1,
+    });
     aiProgressPayload(turnId, "done");
     return Promise.resolve(aiReply("已切换到浅色主题。", ["patch_config"]));
   }
@@ -2304,8 +5438,15 @@ function aiRunAgentTurn(args) {
     aiState.config.fontSize = 18;
     aiProgressPayload(turnId, "prepare");
     aiProgressPayload(turnId, "model");
-    aiProgressPayload(turnId, "tool", { toolName: "patch_config", callIndex: 0 });
-    aiProgressPayload(turnId, "tool_done", { toolName: "patch_config", callIndex: 0, elapsedMs: 1 });
+    aiProgressPayload(turnId, "tool", {
+      toolName: "patch_config",
+      callIndex: 0,
+    });
+    aiProgressPayload(turnId, "tool_done", {
+      toolName: "patch_config",
+      callIndex: 0,
+      elapsedMs: 1,
+    });
     aiProgressPayload(turnId, "done");
     return Promise.resolve(aiReply("已把字号调到 18。", ["patch_config"]));
   }
@@ -2495,7 +5636,9 @@ function mockInvoke(cmd, args) {
     // 损坏路径（__biaoyue_drawio_fail__）拒绝为可读错误。
     var failDrawioB64 = window.__biaoyue_drawio_fail__;
     if (Array.isArray(failDrawioB64) && failDrawioB64.indexOf(args.path) >= 0) {
-      return Promise.reject("不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）");
+      return Promise.reject(
+        "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）",
+      );
     }
     // __biaoyue_drawio_raw__ 可按路径注入自定义 drawio 原文（base64），
     // 供 e2e 验证自定义 stencil 告警等场景。
@@ -2514,11 +5657,17 @@ function mockInvoke(cmd, args) {
     // docx 结构锚点 mock（format-fidelity-a 票 2.1）：返回夹具结构快照
     // （与 e2e/fixtures/viewers/sample-fidelity.docx.structure.json 同源）。
     var failDocxStruct = window.__biaoyue_docx_fail__;
-    if (Array.isArray(failDocxStruct) && failDocxStruct.indexOf(args.path) >= 0) {
+    if (
+      Array.isArray(failDocxStruct) &&
+      failDocxStruct.indexOf(args.path) >= 0
+    ) {
       return Promise.reject("不是有效的 Word 文档（缺少 word/document.xml）");
     }
     var macroDocxStruct = window.__biaoyue_docx_macro__;
-    if (Array.isArray(macroDocxStruct) && macroDocxStruct.indexOf(args.path) >= 0) {
+    if (
+      Array.isArray(macroDocxStruct) &&
+      macroDocxStruct.indexOf(args.path) >= 0
+    ) {
       return Promise.reject("含宏的 Word 文档已拒绝（不支持宏执行）");
     }
     var overrideStruct = window.__biaoyue_docx_structure__;
@@ -2564,8 +5713,22 @@ function mockInvoke(cmd, args) {
         table: {
           rows: [
             [
-              [{ paragraph: { align: null, runs: [{ text: "A1", bold: false, italic: false }] } }],
-              [{ paragraph: { align: null, runs: [{ text: "B1", bold: false, italic: false }] } }],
+              [
+                {
+                  paragraph: {
+                    align: null,
+                    runs: [{ text: "A1", bold: false, italic: false }],
+                  },
+                },
+              ],
+              [
+                {
+                  paragraph: {
+                    align: null,
+                    runs: [{ text: "B1", bold: false, italic: false }],
+                  },
+                },
+              ],
             ],
           ],
         },
@@ -2581,7 +5744,10 @@ function mockInvoke(cmd, args) {
       return Promise.reject("不是有效的 Excel 表格（缺少 xl/workbook.xml）");
     }
     var overrideXlsxModel = window.__biaoyue_xlsx_model__;
-    if (Array.isArray(overrideXlsxModel)) return cloneJson(overrideXlsxModel);
+    // 新模型（styles + sheets 对象）与旧模型（sheet 数组）都接受。
+    if (overrideXlsxModel && typeof overrideXlsxModel === "object") {
+      return cloneJson(overrideXlsxModel);
+    }
     // 既有 e2e 经 __biaoyue_xlsx_sheets__ 注入旧形状，此处同样接受。
     if (Array.isArray(window.__biaoyue_xlsx_sheets__)) {
       return cloneJson(window.__biaoyue_xlsx_sheets__);
@@ -2644,11 +5810,25 @@ function mockInvoke(cmd, args) {
     var key = args.mediaEntry || args.href || "";
     if (mediaMap && Object.prototype.hasOwnProperty.call(mediaMap, key)) {
       var mapped = mediaMap[key];
-      if (mapped === "__fail__") return Promise.reject("视频文件不存在（mock）");
+      if (mapped === "__fail__")
+        return Promise.reject("视频文件不存在（mock）");
       return Promise.resolve(mapped);
     }
     var leaf = key.split("/").pop() || "video.mp4";
     return Promise.resolve("/Users/test/pptx-media/" + leaf);
+  }
+  if (cmd === "resolve_pptx_image" && args) {
+    // 图片按需加载 mock：模型只带 imageEntry，此处返回本地缓存路径。
+    var imageMap = window.__biaoyue_pptx_image__;
+    var imageKey = args.imageEntry || "";
+    if (imageMap && Object.prototype.hasOwnProperty.call(imageMap, imageKey)) {
+      var imageMapped = imageMap[imageKey];
+      if (imageMapped === "__fail__")
+        return Promise.reject("图片解析失败（mock）");
+      return Promise.resolve(imageMapped);
+    }
+    var imageLeaf = imageKey.split("/").pop() || "image.png";
+    return Promise.resolve("/Users/test/pptx-media/" + imageLeaf);
   }
   if (cmd === "read_pptx_document" && args && args.path) {
     // pptx 只读查看 mock：正常 pptx 返回固定受控幻灯片节点；损坏路径
@@ -2695,7 +5875,10 @@ function mockInvoke(cmd, args) {
     // 箭头 / 线 / 自由笔最小集）；损坏路径（__biaoyue_excalidraw_fail__）拒绝为
     // 可读错误。节点形状与 Rust ExcalidrawScene camelCase 对齐。
     var failExcalidraw = window.__biaoyue_excalidraw_fail__;
-    if (Array.isArray(failExcalidraw) && failExcalidraw.indexOf(args.path) >= 0) {
+    if (
+      Array.isArray(failExcalidraw) &&
+      failExcalidraw.indexOf(args.path) >= 0
+    ) {
       return Promise.reject(
         '不是有效的 Excalidraw 画布（缺少 type "excalidraw" 或 elements 数组）',
       );
@@ -2770,7 +5953,9 @@ function mockInvoke(cmd, args) {
     // camelCase 对齐。
     var failDrawio = window.__biaoyue_drawio_fail__;
     if (Array.isArray(failDrawio) && failDrawio.indexOf(args.path) >= 0) {
-      return Promise.reject("不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）");
+      return Promise.reject(
+        "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）",
+      );
     }
     var overrideDrawio = window.__biaoyue_drawio_diagram__;
     if (overrideDrawio && typeof overrideDrawio === "object") {
@@ -2790,8 +5975,13 @@ function mockInvoke(cmd, args) {
     // DrawioPages camelCase 对齐。损坏路径（__biaoyue_drawio_fail__）拒绝为
     // 可读错误；__biaoyue_drawio_pages__ 可注入自定义页清单。
     var failDrawioPages = window.__biaoyue_drawio_fail__;
-    if (Array.isArray(failDrawioPages) && failDrawioPages.indexOf(args.path) >= 0) {
-      return Promise.reject("不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）");
+    if (
+      Array.isArray(failDrawioPages) &&
+      failDrawioPages.indexOf(args.path) >= 0
+    ) {
+      return Promise.reject(
+        "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）",
+      );
     }
     var overridePages = window.__biaoyue_drawio_pages__;
     if (overridePages && typeof overridePages === "object") {
@@ -2807,9 +5997,30 @@ function mockInvoke(cmd, args) {
           name: "Page-1",
           nodes: [
             { id: "2", label: "Start", x: 100, y: 100, width: 120, height: 60 },
-            { id: "3", label: "Database", x: 400, y: 90, width: 80, height: 80 },
-            { id: "4", label: "Document", x: 400, y: 260, width: 80, height: 60 },
-            { id: "5", label: "Container", x: 80, y: 240, width: 240, height: 160 },
+            {
+              id: "3",
+              label: "Database",
+              x: 400,
+              y: 90,
+              width: 80,
+              height: 80,
+            },
+            {
+              id: "4",
+              label: "Document",
+              x: 400,
+              y: 260,
+              width: 80,
+              height: 60,
+            },
+            {
+              id: "5",
+              label: "Container",
+              x: 80,
+              y: 240,
+              width: 240,
+              height: 160,
+            },
             { id: "6", label: "Child", x: 40, y: 60, width: 100, height: 50 },
             { id: "7", label: "Child2", x: 160, y: 60, width: 60, height: 50 },
           ],
@@ -2823,7 +6034,14 @@ function mockInvoke(cmd, args) {
           pageId: "page2",
           name: "Compressed-Page",
           nodes: [
-            { id: "10", label: "Alpha", x: 120, y: 120, width: 120, height: 80 },
+            {
+              id: "10",
+              label: "Alpha",
+              x: 120,
+              y: 120,
+              width: 120,
+              height: 80,
+            },
             { id: "11", label: "Beta", x: 420, y: 120, width: 80, height: 80 },
             { id: "12", label: "Gamma", x: 420, y: 300, width: 80, height: 60 },
           ],
@@ -2840,7 +6058,8 @@ function mockInvoke(cmd, args) {
   if (cmd === "document_open_handle" && args && args.path) {
     // 票 2.1：签发临时只读句柄。revision 用路径的稳定哈希占位（mock 环境无真实
     // 文件系统），identity 用路径派生；真实实现见 src-tauri/src/document_service.rs。
-    var handleSeq = (window.__biaoyue_handle_seq__ = (window.__biaoyue_handle_seq__ || 0) + 1);
+    var handleSeq = (window.__biaoyue_handle_seq__ =
+      (window.__biaoyue_handle_seq__ || 0) + 1);
     var hash = 0;
     for (var hi = 0; hi < args.path.length; hi += 1) {
       hash = (hash * 31 + args.path.charCodeAt(hi)) >>> 0;
@@ -2866,7 +6085,9 @@ function mockInvoke(cmd, args) {
     }
     if (rec.canonicalPath !== args.path) {
       return Promise.reject(
-        new Error("句柄只对 " + rec.canonicalPath + " 生效，拒绝读取 " + args.path),
+        new Error(
+          "句柄只对 " + rec.canonicalPath + " 生效，拒绝读取 " + args.path,
+        ),
       );
     }
     // 资料树夹具（4.2）：window.__biaoyue_source_contents__[relPath] 优先。
@@ -2960,7 +6181,8 @@ function mockInvoke(cmd, args) {
     return cloneJson(aiState.config);
   }
   if (cmd === "load_config") {
-    window.__mock_load_config_calls__ = (window.__mock_load_config_calls__ || 0) + 1;
+    window.__mock_load_config_calls__ =
+      (window.__mock_load_config_calls__ || 0) + 1;
     if (!aiState.config) {
       aiState.config = JSON.parse(JSON.stringify(responses.load_config));
       aiSnapshot();
@@ -3020,15 +6242,15 @@ function mockInvoke(cmd, args) {
   }
   if (cmd === "preview_migration_import" && args) {
     // 只读：把包内环境与当前环境比对，产出 added/overwritten/skipped。
-    var exported = migrationState.package
-      ? migrationState.package.env
-      : {};
+    var exported = migrationState.package ? migrationState.package.env : {};
     var current = migrationEnv();
     var diff = { added: [], overwritten: [], skipped: [] };
     Object.keys(exported).forEach(function (key) {
       if (!Object.prototype.hasOwnProperty.call(current, key)) {
         diff.added.push(key);
-      } else if (JSON.stringify(current[key]) !== JSON.stringify(exported[key])) {
+      } else if (
+        JSON.stringify(current[key]) !== JSON.stringify(exported[key])
+      ) {
         diff.overwritten.push(key);
       } else {
         diff.skipped.push(key);
@@ -3098,11 +6320,15 @@ function mockInvoke(cmd, args) {
     var replyValue = aiRunAgentTurn(args);
     if (replyValue && typeof replyValue.then === "function") {
       return replyValue.then(function (reply) {
-        window.__biaoyue_agent_replies__.push(JSON.parse(JSON.stringify(reply)));
+        window.__biaoyue_agent_replies__.push(
+          JSON.parse(JSON.stringify(reply)),
+        );
         return reply;
       });
     }
-    window.__biaoyue_agent_replies__.push(JSON.parse(JSON.stringify(replyValue)));
+    window.__biaoyue_agent_replies__.push(
+      JSON.parse(JSON.stringify(replyValue)),
+    );
     return replyValue;
   }
   if (cmd === "agent_cancel" && args && args.turnId) {
@@ -3204,7 +6430,8 @@ function mockInvoke(cmd, args) {
   }
   if (cmd === "list_extensions") {
     var ext = window.__biaoyue_extensions__;
-    var snippets = ext && Array.isArray(ext.snippets) ? cloneJson(ext.snippets) : [];
+    var snippets =
+      ext && Array.isArray(ext.snippets) ? cloneJson(ext.snippets) : [];
     var templates =
       ext && Array.isArray(ext.templates) ? cloneJson(ext.templates) : [];
     var tokens =
@@ -3213,7 +6440,8 @@ function mockInvoke(cmd, args) {
       ext && ext.theme && Array.isArray(ext.theme.warnings)
         ? ext.theme.warnings.slice()
         : [];
-    var warnings = ext && Array.isArray(ext.warnings) ? ext.warnings.slice() : [];
+    var warnings =
+      ext && Array.isArray(ext.warnings) ? ext.warnings.slice() : [];
     // 基底：内置主题包 token（与后端 default_theme_tokens 同值）。
     var activeId = window.__biaoyue_active_theme__;
     var activePkg = activeId ? findExtensionPackage(activeId) : null;
@@ -3226,7 +6454,11 @@ function mockInvoke(cmd, args) {
     } else {
       if (activePkg && activePkg.kind !== "theme") {
         warnings.push(
-          "包 " + activeId + " 不是主题包（kind=" + activePkg.kind + "），已回落内置基底主题",
+          "包 " +
+            activeId +
+            " 不是主题包（kind=" +
+            activePkg.kind +
+            "），已回落内置基底主题",
         );
       }
       var builtin = findExtensionPackage("builtin-theme");
@@ -3252,7 +6484,8 @@ function mockInvoke(cmd, args) {
       Object.keys(extAudit.theme).forEach(function (key) {
         if (!(key in tokens)) tokens[key] = extAudit.theme[key];
       });
-      if (Array.isArray(extPkg.warnings)) warnings = warnings.concat(extPkg.warnings);
+      if (Array.isArray(extPkg.warnings))
+        warnings = warnings.concat(extPkg.warnings);
     }
     return {
       snippets: snippets,
@@ -3424,7 +6657,8 @@ function mockInvoke(cmd, args) {
       ? meta.warnings.slice()
       : audit.warnings;
     var markerFlags = window.__biaoyue_extension_disabled_markers__ || {};
-    window.__biaoyue_extension_files__ = window.__biaoyue_extension_files__ || {};
+    window.__biaoyue_extension_files__ =
+      window.__biaoyue_extension_files__ || {};
     if (markerFlags[base]) {
       window.__biaoyue_extension_files__[base] = { disabledMarker: true };
     }
@@ -3516,16 +6750,37 @@ function mockInvoke(cmd, args) {
     // 验证前端过滤 kind === "image" 与自然序。测试可用 __biaoyue_media__ 覆盖。
     return (
       window.__biaoyue_media__ || [
-        { path: "/Users/test/pic-1.png", name: "pic-1.png", kind: "image", target: "" },
-        { path: "/Users/test/pic-2.png", name: "pic-2.png", kind: "image", target: "" },
-        { path: "/Users/test/pic-10.png", name: "pic-10.png", kind: "image", target: "" },
-        { path: "/Users/test/clip.mp4", name: "clip.mp4", kind: "video", target: "" },
+        {
+          path: "/Users/test/pic-1.png",
+          name: "pic-1.png",
+          kind: "image",
+          target: "",
+        },
+        {
+          path: "/Users/test/pic-2.png",
+          name: "pic-2.png",
+          kind: "image",
+          target: "",
+        },
+        {
+          path: "/Users/test/pic-10.png",
+          name: "pic-10.png",
+          kind: "image",
+          target: "",
+        },
+        {
+          path: "/Users/test/clip.mp4",
+          name: "clip.mp4",
+          kind: "video",
+          target: "",
+        },
       ]
     );
   }
   if (cmd === "register_media_path" && args && args.path) {
     // 记录登记路径供 e2e 断言「新选文件已注册 media 协议白名单」（#1909）。
-    window.__biaoyue_registered_media__ = window.__biaoyue_registered_media__ || [];
+    window.__biaoyue_registered_media__ =
+      window.__biaoyue_registered_media__ || [];
     window.__biaoyue_registered_media__.push(args.path);
     return null;
   }
@@ -3599,14 +6854,22 @@ function mockInvoke(cmd, args) {
   }
   // ── 页签内浏览器（browser-in-tab）mock ─────────────────────
   // 记录调用供 e2e 断言 create/navigate/bounds/close 的链路；不渲染真实网页。
-  if (cmd === "browser_open" || cmd === "browser_navigate" ||
-      cmd === "browser_back" || cmd === "browser_forward" ||
-      cmd === "browser_reload" || cmd === "browser_set_bounds" ||
-      cmd === "browser_hide" || cmd === "browser_show" ||
-      cmd === "browser_close" || cmd === "browser_open_external" ||
-      cmd === "browser_find" ||
-      cmd === "browser_probe_sink" || cmd === "browser_probe_popups" ||
-      cmd === "browser_probe_exempt") {
+  if (
+    cmd === "browser_open" ||
+    cmd === "browser_navigate" ||
+    cmd === "browser_back" ||
+    cmd === "browser_forward" ||
+    cmd === "browser_reload" ||
+    cmd === "browser_set_bounds" ||
+    cmd === "browser_hide" ||
+    cmd === "browser_show" ||
+    cmd === "browser_close" ||
+    cmd === "browser_open_external" ||
+    cmd === "browser_find" ||
+    cmd === "browser_probe_sink" ||
+    cmd === "browser_probe_popups" ||
+    cmd === "browser_probe_exempt"
+  ) {
     window.__biaoyue_browser_calls__ = window.__biaoyue_browser_calls__ || [];
     window.__biaoyue_browser_calls__.push({ cmd: cmd, args: args || {} });
     // 页内查找调用（票 2.3 / A-5.2）：引用定位断言用；find/goto 各记一条。
@@ -3627,16 +6890,24 @@ function mockInvoke(cmd, args) {
       var tabId = (args || {}).tabId;
       var url = (args || {}).url || "";
       window.__mock_emit__("browser://state", {
-        tabId: tabId, url: url, title: "", loading: true,
-        canGoBack: false, canGoForward: false,
+        tabId: tabId,
+        url: url,
+        title: "",
+        loading: true,
+        canGoBack: false,
+        canGoForward: false,
       });
       // 模拟 Rust on_page_load 完成事件。仅当测试未显式回灌过栈态时
       // 才发（否则会覆盖测试用 __mock_emit__ 设置的 canGoBack/canGoForward）。
       setTimeout(function () {
         if (window.__biaoyue_browser_state_touched__) return;
         window.__mock_emit__("browser://state", {
-          tabId: tabId, url: url, title: "", loading: false,
-          canGoBack: false, canGoForward: false,
+          tabId: tabId,
+          url: url,
+          title: "",
+          loading: false,
+          canGoBack: false,
+          canGoForward: false,
         });
       }, 50);
     }
@@ -3646,15 +6917,27 @@ function mockInvoke(cmd, args) {
   // 内存数组驱动 list/remove/clear；record 在 Rust 侧，mock 不模拟。
   if (cmd === "browser_history_list") {
     window.__biaoyue_history__ = window.__biaoyue_history__ || [
-      { url: "https://example.com/a", title: "A 页", visitedAt: "2026-12-12T10:00:00Z" },
-      { url: "https://example.com/b", title: "", visitedAt: "2026-12-12T11:00:00Z" },
+      {
+        url: "https://example.com/a",
+        title: "A 页",
+        visitedAt: "2026-12-12T10:00:00Z",
+      },
+      {
+        url: "https://example.com/b",
+        title: "",
+        visitedAt: "2026-12-12T11:00:00Z",
+      },
     ];
     return window.__biaoyue_history__;
   }
   if (cmd === "browser_history_remove") {
     const history = window.__biaoyue_history__ || [];
     window.__biaoyue_history__ = history.filter(
-      (item) => !(item.url === (args || {}).url && item.visitedAt === (args || {}).visitedAt),
+      (item) =>
+        !(
+          item.url === (args || {}).url &&
+          item.visitedAt === (args || {}).visitedAt
+        ),
     );
     return null;
   }
@@ -3670,7 +6953,9 @@ function mockInvoke(cmd, args) {
   // ── favicon（BR-18，票 1.1）：example.com 命中，其余 null（回落 globe）──
   if (cmd === "browser_favicon") {
     var host = "";
-    try { host = new URL(args.url).host.toLowerCase(); } catch (e) {}
+    try {
+      host = new URL(args.url).host.toLowerCase();
+    } catch (e) {}
     if (host === "example.com") {
       return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     }
@@ -3694,13 +6979,22 @@ function mockInvoke(cmd, args) {
   // 预置初始列表。错误注入：window.__biaoyue_source_error__ = { kind, message }。
   // 调用记录（票 6.1 全链汇验）：写操作与索引命令各记一份，供跨票 e2e 断言
   // 「命令真的被调用过」，与既有 spec 的 __biaoyue_sources__ 内存态断言互补。
-  if (cmd === "source_add" || cmd === "source_archive" || cmd === "source_remove") {
+  if (
+    cmd === "source_add" ||
+    cmd === "source_archive" ||
+    cmd === "source_remove"
+  ) {
     var srcWriteCalls = (window.__biaoyue_source_write_calls__ =
       window.__biaoyue_source_write_calls__ || []);
     srcWriteCalls.push({ cmd: cmd, args: cloneJson(args || {}) });
   }
-  if (cmd === "source_list" || cmd === "source_add" || cmd === "source_update" ||
-      cmd === "source_archive" || cmd === "source_remove") {
+  if (
+    cmd === "source_list" ||
+    cmd === "source_add" ||
+    cmd === "source_update" ||
+    cmd === "source_archive" ||
+    cmd === "source_remove"
+  ) {
     var srcState = window.__biaoyue_sources__;
     if (!Array.isArray(srcState)) srcState = [];
     if (cmd === "source_list") return srcState;
@@ -3715,10 +7009,14 @@ function mockInvoke(cmd, args) {
       var p = (args || {}).path || "/Users/test/新增";
       var base = p.split("/").filter(Boolean).pop() || "source";
       var taken = {};
-      srcState.forEach(function (s) { taken[s.id] = true; });
+      srcState.forEach(function (s) {
+        taken[s.id] = true;
+      });
       var id = base.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "source";
       while (taken[id]) id = id + "-1";
-      var active = srcState.filter(function (s) { return !s.archivedAt; });
+      var active = srcState.filter(function (s) {
+        return !s.archivedAt;
+      });
       var created = {
         id: id,
         name: (args || {}).name || base,
@@ -3738,11 +7036,15 @@ function mockInvoke(cmd, args) {
         return Object.assign({}, s, { archivedAt: "2026-01-02T00:00:00Z" });
       });
       window.__biaoyue_sources__ = srcState;
-      return srcState.filter(function (s) { return s.id === aid; })[0];
+      return srcState.filter(function (s) {
+        return s.id === aid;
+      })[0];
     }
     if (cmd === "source_remove") {
       var rid = (args || {}).id;
-      srcState = srcState.filter(function (s) { return s.id !== rid; });
+      srcState = srcState.filter(function (s) {
+        return s.id !== rid;
+      });
       window.__biaoyue_sources__ = srcState;
       return null;
     }
@@ -3758,7 +7060,8 @@ function mockInvoke(cmd, args) {
         }
         var next = Object.assign({}, s);
         if (typeof patch.name === "string") next.name = patch.name;
-        if (Array.isArray(patch.excludeGlobs)) next.excludeGlobs = patch.excludeGlobs;
+        if (Array.isArray(patch.excludeGlobs))
+          next.excludeGlobs = patch.excludeGlobs;
         if (patch.default === true) next.default = true;
         if (patch.default === false) next.default = undefined;
         if (patch.archived === true) next.archivedAt = "2026-01-02T00:00:00Z";
@@ -3766,7 +7069,9 @@ function mockInvoke(cmd, args) {
         return next;
       });
       window.__biaoyue_sources__ = srcState;
-      return srcState.filter(function (s) { return s.id === uid; })[0];
+      return srcState.filter(function (s) {
+        return s.id === uid;
+      })[0];
     }
   }
   // ── 索引状态 index_*（data-sources-local-index 票 3.2 / #2931）──
@@ -3774,7 +7079,11 @@ function mockInvoke(cmd, args) {
   // 可用 window.__biaoyue_index_status__ 预置完整状态；重建把目标源置 ready
   // （确定性计数），重新扫描保留现有失败。错误注入：window.__biaoyue_index_status__
   // 里带 errors 的项原样保留。
-  if (cmd === "index_status" || cmd === "index_rebuild" || cmd === "index_rescan") {
+  if (
+    cmd === "index_status" ||
+    cmd === "index_rebuild" ||
+    cmd === "index_rescan"
+  ) {
     if (cmd !== "index_status") {
       var indexWriteCalls = (window.__biaoyue_index_write_calls__ =
         window.__biaoyue_index_write_calls__ || []);
@@ -3799,7 +7108,7 @@ function mockInvoke(cmd, args) {
           {
             sourceId: s.sourceId,
             name: s.name || s.sourceId,
-            status: archived ? "archived" : (s.status || "unindexed"),
+            status: archived ? "archived" : s.status || "unindexed",
             indexedCount: 0,
             failedCount: 0,
             pendingCount: 0,
@@ -3830,7 +7139,8 @@ function mockInvoke(cmd, args) {
     if (cmd === "index_rebuild") {
       entries = entries.map(function (s) {
         if (wantId && s.sourceId !== wantId) return s;
-        var hadFailure = s.status === "partial_failed" && s.errors && s.errors.length;
+        var hadFailure =
+          s.status === "partial_failed" && s.errors && s.errors.length;
         return Object.assign({}, s, {
           status: hadFailure ? "partial_failed" : "ready",
           indexedCount: hadFailure ? s.indexedCount : 3,
@@ -3847,7 +7157,9 @@ function mockInvoke(cmd, args) {
       window.__biaoyue_index_status__ = entries;
     }
     var filtered = wantId
-      ? entries.filter(function (s) { return s.sourceId === wantId; })
+      ? entries.filter(function (s) {
+          return s.sourceId === wantId;
+        })
       : entries;
     return { sources: filtered };
   }
@@ -3867,7 +7179,7 @@ function mockInvoke(cmd, args) {
       return Promise.reject(
         typeof treeError.message === "string"
           ? new Error(treeError.message)
-          : treeError
+          : treeError,
       );
     }
     var perSource = tree[args.sourceId] || {};
@@ -3904,13 +7216,16 @@ function mockInvoke(cmd, args) {
       revision: "a".repeat(64),
       readonly: true,
     };
-    window.__biaoyue_issued_handles__ =
-      window.__biaoyue_issued_handles__ || {};
+    window.__biaoyue_issued_handles__ = window.__biaoyue_issued_handles__ || {};
     window.__biaoyue_issued_handles__[handle.id] = handle;
     var ext = canonical.split(".").pop().toLowerCase();
     var format =
-      ext === "docx" || ext === "xlsx" || ext === "pptx" || ext === "xmind" ||
-      ext === "excalidraw" || ext === "drawio"
+      ext === "docx" ||
+      ext === "xlsx" ||
+      ext === "pptx" ||
+      ext === "xmind" ||
+      ext === "excalidraw" ||
+      ext === "drawio"
         ? ext
         : "markdown";
     return {

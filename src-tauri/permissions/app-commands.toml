@@ -144,6 +144,7 @@ commands.allow = [
   "read_xlsx_model",
   "read_pptx_document",
   "resolve_pptx_media",
+  "resolve_pptx_image",
   "read_xmind_document",
   "read_excalidraw_document",
   "read_drawio_document",

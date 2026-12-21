@@ -645,3 +645,77 @@ test("xlsx 列宽手柄覆盖整表（首行合并也可拖）+ 缩放不改变�
       .evaluate((el) => getComputedStyle(el).fontSize),
   ).toBe(tabFontBefore);
 });
+
+test("xlsx 样式表模型（styles + styleId）：渲染与内联样式等价", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__biaoyue_xlsx_model__ = {
+      styles: [
+        {
+          font: {
+            name: "Calibri",
+            size: 11,
+            bold: true,
+            italic: false,
+            color: null,
+          },
+          fill: {
+            pattern: "solid",
+            fgColor: { type: "rgb", rgb: "FF4472C4" },
+            bgColor: null,
+          },
+          border: null,
+          alignment: {
+            horizontal: "center",
+            vertical: "center",
+            wrapText: false,
+          },
+          numberFormat: {
+            formatId: 0,
+            formatCode: "General",
+            kind: "general",
+          },
+        },
+      ],
+      sheets: [
+        {
+          name: "S",
+          rows: [
+            {
+              cells: [
+                { reference: "A1", value: "表头", kind: "text", styleId: 0 },
+                { reference: "B1", value: "值", kind: "text", styleId: 0 },
+              ],
+              rowIndex: 1,
+              hidden: false,
+            },
+          ],
+          cols: [
+            { min: 1, max: 1, width: 20, hidden: false },
+            { min: 2, max: 2, width: 20, hidden: false },
+          ],
+        },
+      ],
+    };
+  });
+  await openFile(page, "/Users/test/style-model.xlsx");
+  await expect(page.getByTestId("xlsx-table")).toBeVisible();
+
+  // 表头样式经查表生效：粗体 + 蓝底 + 居中。
+  const style = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="xlsx-cell"][title="A1"]',
+    ) as HTMLElement;
+    const s = getComputedStyle(el);
+    return { weight: s.fontWeight, bg: s.backgroundColor, align: s.textAlign };
+  });
+  expect(Number(style.weight)).toBeGreaterThanOrEqual(700);
+  expect(style.bg).toBe("rgb(68, 114, 196)");
+  expect(style.align).toBe("center");
+  await expect(
+    page.locator('[data-testid="xlsx-cell"][title="A1"]'),
+  ).toHaveText("表头");
+});
