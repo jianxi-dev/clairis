@@ -648,3 +648,132 @@ describe("PptxViewer 演示入场动画", () => {
     );
   });
 });
+
+describe("PptxViewer 不支持元素诊断占位", () => {
+  const DIAG_SLIDES: PptxSlide[] = [
+    {
+      title: "图表页",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      background: "#FFFFFF",
+      shapes: [
+        {
+          kind: "shape",
+          shapeId: 1,
+          x: 0,
+          y: 0,
+          w: 6000000,
+          h: 800000,
+          paragraphs: [{ runs: [{ text: "标题", size: 28 }] }],
+        },
+      ],
+      diagnostics: [
+        { kind: "chart", shapeId: "9", detail: "图表 / SmartArt / OLE（销售图表）暂不支持" },
+        { kind: "unsupported-geometry", shapeId: "11", detail: "不支持的预设几何：weirdCustomPrst" },
+      ],
+    },
+    {
+      title: "干净页",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      background: "#FFFFFF",
+      shapes: [
+        {
+          kind: "shape",
+          shapeId: 2,
+          x: 0,
+          y: 0,
+          w: 6000000,
+          h: 800000,
+          paragraphs: [{ runs: [{ text: "干净正文", size: 28 }] }],
+        },
+      ],
+    },
+  ];
+
+  it("带诊断的页渲染占位卡且文字含类型名", async () => {
+    invokeMock.mockResolvedValue(DIAG_SLIDES);
+    const { container } = render(<PptxViewer filePath="/tmp/diag.pptx" />);
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-placeholder-card"]'),
+      ).toHaveLength(2);
+    });
+    const texts = Array.from(
+      container.querySelectorAll(".pptx-placeholder-text"),
+    ).map((el) => el.textContent);
+    expect(texts.some((t) => t?.includes("图表"))).toBe(true);
+    expect(texts.some((t) => t?.includes("不支持的形状"))).toBe(true);
+    expect(texts.every((t) => t?.includes("暂不支持"))).toBe(true);
+  });
+
+  it("诊断徽标计数严格等于当前页诊断数，点击展开列表", async () => {
+    invokeMock.mockResolvedValue(DIAG_SLIDES);
+    const { container, getByTestId } = render(<PptxViewer filePath="/tmp/diag.pptx" />);
+    await waitFor(() => {
+      expect(getByTestId("pptx-diagnostics")).toBeTruthy();
+    });
+    expect(getByTestId("pptx-diagnostics").textContent).toBe("2 项不支持元素");
+    expect(
+      container.querySelectorAll('[data-testid="pptx-diagnostics"]'),
+    ).toHaveLength(1);
+    getByTestId("pptx-diagnostics").click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-diagnostics-list")).toBeTruthy();
+    });
+    const items = Array.from(
+      container.querySelectorAll(".pptx-diagnostics-list li"),
+    );
+    expect(items).toHaveLength(2);
+    expect(items[0].textContent).toContain("图表");
+  });
+
+  it("无诊断页占位卡数=0 且徽标不渲染", async () => {
+    invokeMock.mockResolvedValue([DIAG_SLIDES[1]]);
+    const { container, queryByTestId } = render(
+      <PptxViewer filePath="/tmp/clean.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(1);
+    });
+    expect(
+      container.querySelectorAll('[data-testid="pptx-placeholder-card"]'),
+    ).toHaveLength(0);
+    expect(queryByTestId("pptx-diagnostics")).toBeNull();
+  });
+
+  it("切换页签后无诊断页残留占位卡与徽标", async () => {
+    invokeMock.mockResolvedValue(DIAG_SLIDES);
+    const { container, getByTestId, queryByTestId } = render(
+      <PptxViewer filePath="/tmp/switch.pptx" />,
+    );
+    await waitFor(() => {
+      expect(getByTestId("pptx-diagnostics")).toBeTruthy();
+    });
+    const activeSlide = () =>
+      container.querySelector(
+        '[data-testid="pptx-slide"][data-slide-index="1"]',
+      );
+    getByTestId("pptx-next").click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页");
+    });
+    expect(
+      activeSlide()?.querySelectorAll('[data-testid="pptx-placeholder-card"]'),
+    ).toHaveLength(0);
+    expect(queryByTestId("pptx-diagnostics")).toBeNull();
+    getByTestId("pptx-prev").click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页");
+    });
+    expect(
+      container.querySelector(
+        '[data-testid="pptx-slide"][data-slide-index="0"] [data-testid="pptx-placeholder-card"]',
+      ),
+    ).not.toBeNull();
+  });
+});

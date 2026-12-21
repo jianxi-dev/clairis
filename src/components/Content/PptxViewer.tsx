@@ -153,6 +153,12 @@ export interface PptxAnimationStep {
   delayMs?: number | null;
 }
 
+export interface PptxDiagnostic {
+  kind: string;
+  shapeId?: string | null;
+  detail: string;
+}
+
 export interface PptxSlide {
   title: string | null;
   blocks: string[];
@@ -162,6 +168,64 @@ export interface PptxSlide {
   backgroundImage?: string | null;
   shapes?: PptxShape[];
   animations?: PptxAnimationStep[] | null;
+  diagnostics?: PptxDiagnostic[];
+}
+
+/** 诊断 kind → 占位卡类型名（未知 token 原样显示）。 */
+function diagnosticLabel(kind: string): string {
+  switch (kind) {
+    case "chart":
+      return "图表";
+    case "unknown-element":
+      return "未知元素";
+    case "unsupported-geometry":
+      return "不支持的形状";
+    case "unsupported-effect":
+      return "不支持的效果";
+    case "media":
+      return "媒体";
+    case "missing-media":
+      return "媒体";
+    default:
+      return kind;
+  }
+}
+
+interface PlaceholderRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 把诊断关联到形状原位：优先按 shapeId 在 shapes 里定位（用其 rect），
+ * 否则退回 diag 自带的 rect（当前 Rust 未下发 rect，故无匹配时按幻灯片
+ * 居中区域占位，保证占位卡可见且不静默丢失）。
+ */
+function placeholderRects(slide: PptxSlide): { label: string; rect: PlaceholderRect }[] {
+  const diags = slide.diagnostics ?? [];
+  if (diags.length === 0) return [];
+  const shapes = slide.shapes ?? [];
+  const width = slide.width && slide.width > 0 ? slide.width : FALLBACK_W;
+  const height = slide.height && slide.height > 0 ? slide.height : FALLBACK_H;
+  return diags.map((diag, i) => {
+    const matched =
+      diag.shapeId != null
+        ? shapes.find((s) => s.shapeId != null && String(s.shapeId) === diag.shapeId)
+        : undefined;
+    if (matched) {
+      return {
+        label: diagnosticLabel(diag.kind),
+        rect: { x: matched.x, y: matched.y, w: matched.w, h: matched.h },
+      };
+    }
+    const w = Math.min(width * 0.6, width - 200_000);
+    const h = Math.min(height * 0.2, 1_200_000);
+    const x = (width - w) / 2;
+    const y = (height - h) / 2 + i * (h + 200_000);
+    return { label: diagnosticLabel(diag.kind), rect: { x, y, w, h } };
+  });
 }
 
 interface PptxViewerProps {
@@ -1004,6 +1068,24 @@ function SlideCanvas({
           }
         />
       ))}
+      {placeholderRects(slide).map((ph, i) => (
+        <div
+          key={`ph-${i}`}
+          className={thumbnail ? "pptx-thumb-placeholder-card" : "pptx-placeholder-card"}
+          data-testid={thumbnail ? undefined : "pptx-placeholder-card"}
+          style={{
+            position: "absolute",
+            left: `${(ph.rect.x / width) * 100}%`,
+            top: `${(ph.rect.y / height) * 100}%`,
+            width: `${(ph.rect.w / width) * 100}%`,
+            height: `${(ph.rect.h / height) * 100}%`,
+          }}
+        >
+          <span className={thumbnail ? "pptx-thumb-placeholder-text" : "pptx-placeholder-text"}>
+            {ph.label} · 暂不支持
+          </span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -1258,6 +1340,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   const [presenting, setPresenting] = useState(false);
   const [presentIndex, setPresentIndex] = useState(0);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const pendingScrollRef = useRef<number | null>(null);
   const slideRefs = useRef<Map<number, HTMLElement>>(new Map());
   const fullscreenGuardRef = useRef<ReturnType<
@@ -1329,6 +1412,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
       pendingScrollRef.current = bounded;
       setActiveIndex(bounded);
       setPresentIndex(bounded);
+      setDiagnosticsOpen(false);
     },
     [slides.length],
   );
@@ -1433,6 +1517,11 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     [slides],
   );
 
+  const activeDiagnostics = useMemo(
+    () => slides[activeIndex]?.diagnostics ?? [],
+    [slides, activeIndex],
+  );
+
   if (!filePath) {
     return (
       <div className="preview-shell" data-testid="pptx-viewer">
@@ -1496,6 +1585,34 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                 <span data-testid="pptx-slide-index">
                   第 {activeIndex + 1} / {total} 页
                 </span>
+                {activeDiagnostics.length > 0 ? (
+                  <span
+                    className="pptx-diagnostics-badge"
+                    data-testid="pptx-diagnostics"
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={diagnosticsOpen}
+                    onClick={() => setDiagnosticsOpen((v) => !v)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setDiagnosticsOpen((v) => !v);
+                      }
+                    }}
+                  >
+                    {activeDiagnostics.length} 项不支持元素
+                  </span>
+                ) : null}
+                {diagnosticsOpen && activeDiagnostics.length > 0 ? (
+                  <ul className="pptx-diagnostics-list" data-testid="pptx-diagnostics-list">
+                    {activeDiagnostics.map((d, i) => (
+                      <li key={i}>
+                        <strong>{diagnosticLabel(d.kind)}</strong>
+                        <span>{d.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
                 <button
                   type="button"
                   className="viewer-toolbar-button"

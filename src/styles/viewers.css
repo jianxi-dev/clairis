@@ -862,6 +862,88 @@
   overflow: visible;
 }
 
+/* 不支持元素原位占位卡：虚线边框 + 半透明底 + 居中文字（token 颜色，无裸 hex）。 */
+.pptx-placeholder-card,
+.pptx-thumb-placeholder-card {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0.0625rem dashed var(--viewer-line-2);
+  border-radius: var(--viewer-radius);
+  background: color-mix(in srgb, var(--viewer-sunken) 55%, transparent);
+  pointer-events: none;
+}
+
+.pptx-placeholder-text,
+.pptx-thumb-placeholder-text {
+  color: var(--viewer-ink-3);
+  font-size: 0.8em;
+  text-align: center;
+  padding: 0 0.5em;
+  overflow-wrap: anywhere;
+}
+
+.pptx-diagnostics-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15em 0.6em;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-sunken);
+  color: var(--viewer-ink-2);
+  font-size: 0.82em;
+  cursor: pointer;
+  user-select: none;
+}
+
+.pptx-diagnostics-badge:hover {
+  background: var(--viewer-paper);
+  color: var(--viewer-ink-strong);
+}
+
+.pptx-diagnostics-list {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  top: 100%;
+  margin: 0.3rem 0 0;
+  padding: 0.4rem 0.6rem;
+  list-style: none;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-paper);
+  color: var(--viewer-ink-2);
+  font-size: 0.82em;
+  max-width: 22rem;
+  max-height: 12rem;
+  overflow: auto;
+  box-shadow: 0 0.25rem 1rem
+    color-mix(in srgb, var(--app-text) 12%, transparent);
+}
+
+.pptx-diagnostics-list li {
+  display: flex;
+  gap: 0.5em;
+  padding-block: 0.2em;
+  border-bottom: 0.0625rem solid var(--viewer-line);
+}
+
+.pptx-diagnostics-list li:last-child {
+  border-bottom: 0;
+}
+
+.pptx-diagnostics-list strong {
+  color: var(--viewer-ink-strong);
+  flex: 0 0 auto;
+}
+
+.pptx-diagnostics-list span {
+  color: var(--viewer-ink-3);
+  overflow-wrap: anywhere;
+}
+
 .viewer-scope .pptx-table,
 .viewer-scope .pptx-thumb-table,
 .pptx-presentation .pptx-table,
