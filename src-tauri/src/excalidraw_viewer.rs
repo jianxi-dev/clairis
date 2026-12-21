@@ -49,6 +49,7 @@ enum RawKind {
     Arrow,
     Line,
     Freedraw,
+    Image,
 }
 
 impl RawKind {
@@ -62,6 +63,7 @@ impl RawKind {
             "arrow" => Some(Self::Arrow),
             "line" => Some(Self::Line),
             "freedraw" => Some(Self::Freedraw),
+            "image" => Some(Self::Image),
             _ => None,
         }
     }
@@ -76,15 +78,57 @@ impl RawKind {
             Self::Arrow => "arrow",
             Self::Line => "line",
             Self::Freedraw => "freedraw",
+            Self::Image => "image",
         }
     }
 }
 
-/// 受控静态场景：元素闭集 + SourceRef 锚点（每元素 `{elementId, kind}`）。
+/// 单个嵌入文件（scene 顶层 `files` map 的一项）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcalidrawFile {
+    pub id: String,
+    pub mime_type: String,
+    pub data_url: String,
+}
+
+/// 单个 freedraw 元素 pressures 数组最多保留的项数（前端变宽占位用）。
+const MAX_PRESSURES_KEPT: usize = 64;
+
+/// 从 JSON 值取字符串 Option（空串视为缺失）。
+fn opt_str(value: Option<&serde_json::Value>) -> Option<String> {
+    value
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// 从 JSON 值取 f64 数组 Option（截断至前 `MAX_PRESSURES_KEPT` 项）。
+fn opt_pressures(value: Option<&serde_json::Value>) -> Option<Vec<f64>> {
+    let arr = value.and_then(|v| v.as_array())?;
+    if arr.is_empty() {
+        return None;
+    }
+    let kept: Vec<f64> = arr
+        .iter()
+        .filter_map(|v| v.as_f64())
+        .take(MAX_PRESSURES_KEPT)
+        .collect();
+    if kept.is_empty() {
+        None
+    } else {
+        Some(kept)
+    }
+}
+
+/// 受控静态场景：元素闭集 + 嵌入文件 + SourceRef 锚点（每元素 `{elementId, kind}`）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExcalidrawScene {
     pub elements: Vec<ExcalidrawElement>,
+    /// 嵌入文件（`files` map，仅 data:image/ 且 ≤上限）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ExcalidrawFile>,
     /// 元素锚点（SourceRef `unitId` + 类型；空 id 元素跳过）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<ExcalidrawAnchor>,
@@ -131,6 +175,27 @@ pub struct ExcalidrawElement {
     pub opacity: Option<f64>,
     /// 是否圆角（`roundness` 非空）。
     pub rounded: bool,
+    /// 线型（`strokeStyle`：solid / dashed / dotted）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_style: Option<String>,
+    /// 起点箭头（`startArrowhead`：arrow / triangle / dot / bar / claw）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arrowhead_start: Option<String>,
+    /// 终点箭头（`endArrowhead`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arrowhead_end: Option<String>,
+    /// 填充纹理（`fillStyle`：hachure / cross-hatch / solid-zigzag 等）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_style: Option<String>,
+    /// 字体族（`fontFamily`，透传给前端占位）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
+    /// 图片文件 id（`fileId`，在 `files` 里查 dataURL）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
+    /// 自由笔压感（截断至前 64 项，前端变宽占位）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pressures: Option<Vec<f64>>,
 }
 
 impl ExcalidrawElement {
@@ -154,6 +219,13 @@ impl ExcalidrawElement {
             stroke_width: None,
             opacity: None,
             rounded: false,
+            stroke_style: None,
+            arrowhead_start: None,
+            arrowhead_end: None,
+            fill_style: None,
+            font_family: None,
+            image_id: None,
+            pressures: None,
         }
     }
 }
@@ -292,6 +364,9 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
     let mut state = ExcalidrawParseState::default();
     let mut parsed = Vec::new();
     for (index, raw) in elements.iter().enumerate() {
+        if raw.get("isDeleted").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
         let raw_type = raw.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let kind = match RawKind::from_type(raw_type) {
             Some(k) => k,
@@ -331,6 +406,13 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
         el.stroke_width = raw.get("strokeWidth").and_then(|v| v.as_f64());
         el.opacity = raw.get("opacity").and_then(|v| v.as_f64());
         el.rounded = raw.get("roundness").map(|v| !v.is_null()).unwrap_or(false);
+        el.stroke_style = opt_str(raw.get("strokeStyle"));
+        el.arrowhead_start = opt_str(raw.get("startArrowhead"));
+        el.arrowhead_end = opt_str(raw.get("endArrowhead"));
+        el.fill_style = opt_str(raw.get("fillStyle"));
+        el.font_family = opt_str(raw.get("fontFamily"));
+        el.image_id = opt_str(raw.get("fileId"));
+        el.pressures = opt_pressures(raw.get("pressures"));
         if kind == RawKind::Text {
             el.text = Some(str_field(raw.get("text"), ""));
             el.font_size = raw.get("fontSize").and_then(|v| {
@@ -340,6 +422,8 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
         }
         parsed.push(el);
     }
+
+    let files = parse_files(value.get("files"), &mut state);
 
     if !state.warnings.is_empty() {
         tracing::warn!(
@@ -359,8 +443,54 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
         .collect();
     Ok(ExcalidrawScene {
         elements: parsed,
+        files,
         anchors,
     })
+}
+
+/// 解析 scene 顶层 `files` map：仅接受 `data:image/` 前缀且单文件 ≤ 上限；
+/// 超限 / 非图片 / 畸形跳过并聚合告警。
+fn parse_files(
+    value: Option<&serde_json::Value>,
+    state: &mut ExcalidrawParseState,
+) -> Vec<ExcalidrawFile> {
+    let map = match value.and_then(|v| v.as_object()) {
+        Some(m) => m,
+        None => return Vec::new(),
+    };
+    let mut files = Vec::new();
+    for (id, entry) in map {
+        let data_url = match entry.get("dataURL").and_then(|v| v.as_str()) {
+            Some(s) => s,
+            None => {
+                state.warn("file-invalid", format!("文件 {id} 缺 dataURL，已跳过"));
+                continue;
+            }
+        };
+        if !data_url.starts_with("data:image/") {
+            state.warn(
+                "file-invalid",
+                format!("文件 {id} 的 dataURL 非图片（data:image/ 前缀），已跳过"),
+            );
+            continue;
+        }
+        if data_url.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+            state.warn(
+                "file-too-large",
+                format!(
+                    "文件 {id} dataURL {} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}，已跳过",
+                    data_url.len()
+                ),
+            );
+            continue;
+        }
+        files.push(ExcalidrawFile {
+            id: id.clone(),
+            mime_type: str_field(entry.get("mimeType"), ""),
+            data_url: data_url.to_string(),
+        });
+    }
+    files
 }
 
 /// 组合 task3：从 excalidraw 路径受限读文本并解析为受控静态场景节点。
@@ -590,6 +720,102 @@ mod tests {
         assert_eq!(scene.elements[0].kind, "rectangle");
     }
 
+    // ── 3.1 选定路径渲染：isDeleted / 线型 / 箭头 / files / image ──────────
+
+    #[test]
+    fn parse_filters_deleted_elements() {
+        // isDeleted: true 的元素在解析层直接跳过：不进 elements、不计 unknown 告警。
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"keep","x":1,"y":2,"width":10,"height":10},
+            {"type":"rectangle","id":"gone","x":5,"y":5,"width":5,"height":5,"isDeleted":true},
+            {"type":"text","id":"t","text":"留","isDeleted":false}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert_eq!(scene.elements.len(), 2, "isDeleted 元素被过滤");
+        assert_eq!(scene.elements[0].id, "keep");
+        assert_eq!(scene.elements[1].id, "t");
+        assert!(scene.elements.iter().all(|e| e.id != "gone"));
+    }
+
+    #[test]
+    fn parse_reads_stroke_style_and_arrowheads() {
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"arrow","id":"a1","strokeStyle":"dashed","startArrowhead":"arrow",
+             "endArrowhead":"triangle","points":[[0,0],[10,0]]},
+            {"type":"line","id":"l1","strokeStyle":"dotted"},
+            {"type":"freedraw","id":"f1","strokeStyle":"solid"}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        let arrow = &scene.elements[0];
+        assert_eq!(arrow.stroke_style.as_deref(), Some("dashed"));
+        assert_eq!(arrow.arrowhead_start.as_deref(), Some("arrow"));
+        assert_eq!(arrow.arrowhead_end.as_deref(), Some("triangle"));
+        assert_eq!(scene.elements[1].stroke_style.as_deref(), Some("dotted"));
+        assert_eq!(scene.elements[2].stroke_style.as_deref(), Some("solid"));
+    }
+
+    #[test]
+    fn parse_reads_fill_style_font_family_image_and_pressures() {
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"r1","fillStyle":"hachure","fontFamily":"Comic Shanns"},
+            {"type":"image","id":"im1","fileId":"file-abc","x":1,"y":2,"width":30,"height":20},
+            {"type":"freedraw","id":"f1","pressures":[0.1,0.5,0.9,0.2]}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert_eq!(scene.elements[0].fill_style.as_deref(), Some("hachure"));
+        assert_eq!(
+            scene.elements[0].font_family.as_deref(),
+            Some("Comic Shanns")
+        );
+        assert_eq!(scene.elements[1].image_id.as_deref(), Some("file-abc"));
+        assert_eq!(
+            scene.elements[2].pressures.as_deref(),
+            Some(&[0.1, 0.5, 0.9, 0.2][..])
+        );
+    }
+
+    #[test]
+    fn parse_files_map_data_url_and_skip_oversize() {
+        let small = "data:image/png;base64,AAAA";
+        let json = format!(
+            r##"{{"type":"excalidraw","elements":[{{"type":"image","id":"im","fileId":"f1"}}],
+                 "files":{{"f1":{{"mimeType":"image/png","dataURL":"{small}"}},
+                          "f2":{{"mimeType":"image/png","dataURL":"data:image/png;base64,{}"}}}}}}"##,
+            "B".repeat(MAX_DIAGRAM_TEXT_BYTES as usize)
+        );
+        let scene = parse_excalidraw_scene(&json).expect("应解析");
+        assert_eq!(scene.files.len(), 1, "超限文件被跳过");
+        assert_eq!(scene.files[0].id, "f1");
+        assert_eq!(scene.files[0].mime_type, "image/png");
+        assert_eq!(scene.files[0].data_url, small);
+    }
+
+    #[test]
+    fn parse_files_reject_non_image_data_url() {
+        let json = r##"{"type":"excalidraw","elements":[],
+             "files":{"f1":{"mimeType":"text/plain","dataURL":"data:text/plain;base64,AAAA"}}}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert!(scene.files.is_empty(), "非 data:image/ 前缀被拒");
+    }
+
+    #[test]
+    fn parse_unknown_arrowhead_value_tolerated() {
+        // 未知 arrowhead 值容错：保留原值（前端按未知处理），不 panic。
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"arrow","id":"a","startArrowhead":"claw","endArrowhead":"bar"}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert_eq!(scene.elements[0].arrowhead_start.as_deref(), Some("claw"));
+        assert_eq!(scene.elements[0].arrowhead_end.as_deref(), Some("bar"));
+    }
+
+    #[test]
+    fn parse_twice_is_stable() {
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"r","strokeStyle":"dashed","angle":15},
+            {"type":"image","id":"im","fileId":"f"}],
+             "files":{"f":{"mimeType":"image/png","dataURL":"data:image/png;base64,AA"}}}"##;
+        let a = parse_excalidraw_scene(json).expect("第一次");
+        let b = parse_excalidraw_scene(json).expect("第二次");
+        assert_eq!(a, b, "两次解析逐字段一致");
+    }
+
     #[test]
     fn scene_serializes_to_camel_case() {
         let scene = ExcalidrawScene {
@@ -613,7 +839,15 @@ mod tests {
                 stroke_width: None,
                 opacity: None,
                 rounded: false,
+                stroke_style: None,
+                arrowhead_start: None,
+                arrowhead_end: None,
+                fill_style: None,
+                font_family: None,
+                image_id: None,
+                pressures: None,
             }],
+            files: Vec::new(),
         };
         let json = serde_json::to_string(&scene).expect("应可序列化");
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();

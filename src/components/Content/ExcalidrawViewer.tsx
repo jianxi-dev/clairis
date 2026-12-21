@@ -6,6 +6,7 @@ import {
   useRef,
   useCallback,
   useLayoutEffect,
+  useId,
 } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
@@ -46,10 +47,25 @@ export interface ExcalidrawElement {
   strokeWidth?: number | null;
   opacity?: number | null;
   rounded?: boolean;
+  strokeStyle?: string | null;
+  arrowheadStart?: string | null;
+  arrowheadEnd?: string | null;
+  fillStyle?: string | null;
+  fontFamily?: string | null;
+  imageId?: string | null;
+  pressures?: number[] | null;
+  isDeleted?: boolean;
+}
+
+export interface ExcalidrawFile {
+  id: string;
+  mimeType: string;
+  dataURL: string;
 }
 
 export interface ExcalidrawScene {
   elements: ExcalidrawElement[];
+  files?: ExcalidrawFile[];
 }
 
 interface ExcalidrawViewerProps {
@@ -60,6 +76,78 @@ interface ExcalidrawViewerProps {
 
 function pointsAttr(points: [number, number][]): string {
   return points.map(([x, y]) => `${x},${y}`).join(" ");
+}
+
+function strokeDasharray(strokeStyle: string | null | undefined):
+  | string
+  | undefined {
+  if (strokeStyle === "dashed") return "12 8";
+  if (strokeStyle === "dotted") return "2 6";
+  return undefined;
+}
+
+/** 箭头 marker 形状：arrow=实心三角、triangle=空心三角、dot=圆点、bar=短线。 */
+function ArrowMarkers({
+  idPrefix,
+  start,
+  end,
+  color,
+}: {
+  idPrefix: string;
+  start: string | null | undefined;
+  end: string | null | undefined;
+  color: string;
+}) {
+  const marker = (kind: string, id: string) => {
+    const common = {
+      id,
+      markerWidth: 8,
+      markerHeight: 8,
+      refX: 6,
+      refY: 4,
+      orient: "auto" as const,
+      markerUnits: "strokeWidth" as const,
+    };
+    switch (kind) {
+      case "arrow":
+        return (
+          <marker {...common}>
+            <path d="M0,0 L8,4 L0,8 z" fill={color} />
+          </marker>
+        );
+      case "triangle":
+        return (
+          <marker {...common}>
+            <path
+              d="M0,0.5 L8,4 L0,7.5"
+              fill="none"
+              stroke={color}
+              strokeWidth={1.2}
+            />
+          </marker>
+        );
+      case "dot":
+        return (
+          <marker {...common}>
+            <circle cx={4} cy={4} r={2.6} fill={color} />
+          </marker>
+        );
+      case "bar":
+        return (
+          <marker {...common}>
+            <path d="M7,0.5 L7,7.5" stroke={color} strokeWidth={1.4} />
+          </marker>
+        );
+      default:
+        return null;
+    }
+  };
+  return (
+    <defs>
+      {start ? marker(start, `${idPrefix}-start`) : null}
+      {end ? marker(end, `${idPrefix}-end`) : null}
+    </defs>
+  );
 }
 
 /** 估算字符宽度（px）：CJK 全宽 1em、ASCII 半宽，用于绑定文字折行。 */
@@ -214,9 +302,13 @@ function TextNode({
 function ElementNode({
   el,
   container,
+  markerIdPrefix,
+  fileById,
 }: {
   el: ExcalidrawElement;
   container?: ExcalidrawElement;
+  markerIdPrefix: string;
+  fileById: Map<string, ExcalidrawFile>;
 }) {
   const stroke = el.strokeColor || "none";
   const fill = el.backgroundColor || "transparent";
@@ -228,6 +320,11 @@ function ElementNode({
     opacity: el.opacity ?? undefined,
     "data-kind": el.kind,
   } as const;
+  const center = { cx: el.x + el.width / 2, cy: el.y + el.height / 2 };
+  const rotate =
+    el.angle !== 0
+      ? `rotate(${el.angle} ${center.cx} ${center.cy})`
+      : undefined;
 
   switch (el.kind) {
     case "rectangle": {
@@ -242,6 +339,7 @@ function ElementNode({
           height={el.height}
           rx={radius}
           ry={radius}
+          transform={rotate}
           {...common}
         />
       );
@@ -249,10 +347,11 @@ function ElementNode({
     case "ellipse":
       return (
         <ellipse
-          cx={el.x + el.width / 2}
-          cy={el.y + el.height / 2}
+          cx={center.cx}
+          cy={center.cy}
           rx={el.width / 2}
           ry={el.height / 2}
+          transform={rotate}
           {...common}
         />
       );
@@ -265,31 +364,94 @@ function ElementNode({
             [el.x + el.width / 2, el.y + el.height],
             [el.x, el.y + el.height / 2],
           ])}
+          transform={rotate}
           {...common}
         />
       );
     case "text":
       return <TextNode el={el} container={container} />;
-    case "arrow":
-    case "line":
-    case "freedraw":
+    case "image": {
+      const file = el.imageId ? fileById.get(el.imageId) : undefined;
+      if (!file) {
+        return (
+          <rect
+            x={el.x}
+            y={el.y}
+            width={el.width}
+            height={el.height}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            strokeDasharray="4 4"
+            opacity={el.opacity ?? undefined}
+            data-kind={el.kind}
+            data-image-missing="true"
+            transform={rotate}
+          />
+        );
+      }
       return (
-        <polyline
-          points={pointsAttr([
-            [el.x, el.y],
-            ...el.points.map(
-              ([dx, dy]) => [el.x + dx, el.y + dy] as [number, number],
-            ),
-          ])}
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          fill="none"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+        <image
+          href={file.dataURL}
+          x={el.x}
+          y={el.y}
+          width={el.width}
+          height={el.height}
+          preserveAspectRatio="none"
           opacity={el.opacity ?? undefined}
           data-kind={el.kind}
+          transform={rotate}
         />
       );
+    }
+    case "arrow":
+    case "line":
+    case "freedraw": {
+      const dash = strokeDasharray(el.strokeStyle);
+      const markerStart =
+        el.kind !== "freedraw" && el.arrowheadStart
+          ? `url(#${markerIdPrefix}-start)`
+          : undefined;
+      const markerEnd =
+        el.kind !== "freedraw" && el.arrowheadEnd
+          ? `url(#${markerIdPrefix}-end)`
+          : undefined;
+      return (
+        <>
+          {el.kind !== "freedraw" &&
+          (el.arrowheadStart || el.arrowheadEnd) ? (
+            <ArrowMarkers
+              idPrefix={markerIdPrefix}
+              start={el.arrowheadStart}
+              end={el.arrowheadEnd}
+              color={stroke}
+            />
+          ) : null}
+          <polyline
+            points={pointsAttr([
+              [el.x, el.y],
+              ...el.points.map(
+                ([dx, dy]) => [el.x + dx, el.y + dy] as [number, number],
+              ),
+            ])}
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeDasharray={dash}
+            markerStart={markerStart}
+            markerEnd={markerEnd}
+            opacity={el.opacity ?? undefined}
+            data-kind={el.kind}
+            data-pressures-unrendered={
+              el.kind === "freedraw" && el.pressures ? "true" : undefined
+            }
+            transform={rotate}
+          />
+        </>
+      );
+    }
     default:
       return null;
   }
@@ -341,6 +503,7 @@ export default function ExcalidrawViewer({
   } | null>(null);
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
     useViewerZoom(sessionKey);
+  const markerScope = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 
   // 换文件时重置平移，避免上一张图的拖动偏移带到新画布。
   useEffect(() => {
@@ -379,7 +542,15 @@ export default function ExcalidrawViewer({
     };
   }, [filePath]);
 
-  const elements = useMemo(() => scene?.elements ?? [], [scene]);
+  const elements = useMemo(
+    () => (scene?.elements ?? []).filter((el) => !el.isDeleted),
+    [scene],
+  );
+  const fileById = useMemo(() => {
+    const map = new Map<string, ExcalidrawFile>();
+    (scene?.files ?? []).forEach((f) => map.set(f.id, f));
+    return map;
+  }, [scene]);
   const containerById = useMemo(() => {
     const map = new Map<string, ExcalidrawElement>();
     elements.forEach((el) => {
@@ -589,6 +760,8 @@ export default function ExcalidrawViewer({
                           ? containerById.get(el.containerId)
                           : undefined
                       }
+                      markerIdPrefix={`${markerScope}-${i}`}
+                      fileById={fileById}
                     />
                   ))}
                 </svg>

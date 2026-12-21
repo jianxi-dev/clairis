@@ -1,0 +1,6 @@
+### eslint
+  519 |       return;
+  520 |     }                                           react-hooks/set-state-in-effect
+
+✖ 2 problems (0 errors, 2 warnings)
+
