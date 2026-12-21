@@ -10,6 +10,7 @@ const ART_3020 = path.join(process.cwd(), ".artifacts/3020");
 const ART_3021 = path.join(process.cwd(), ".artifacts/3021");
 const ART_3022 = path.join(process.cwd(), ".artifacts/3022");
 const ART_3023 = path.join(process.cwd(), ".artifacts/3023");
+const ART_3025 = path.join(process.cwd(), ".artifacts/3025");
 
 function shot(page: Page, name: string) {
   mkdirSync(ART, { recursive: true });
@@ -39,6 +40,27 @@ function shot3022(page: Page, name: string) {
 function shot3023(page: Page, name: string) {
   mkdirSync(ART_3023, { recursive: true });
   return page.screenshot({ path: path.join(ART_3023, `${name}.png`) });
+}
+
+function shot3025(page: Page, name: string) {
+  mkdirSync(ART_3025, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3025, `${name}.png`) });
+}
+
+// 计算样式可见性：存在 ≠ 可见（display:none / visibility:hidden / 零尺寸都算不可见）。
+async function isComputedVisible(page: Page, selector: string): Promise<boolean> {
+  return page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return false;
+    const cs = window.getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return (
+      cs.display !== "none" &&
+      cs.visibility !== "hidden" &&
+      rect.width > 0 &&
+      rect.height > 0
+    );
+  }, selector);
 }
 
 async function aiEvidenceCards(
@@ -159,10 +181,7 @@ async function lastBrowserRead(
   });
 }
 
-async function boot(page: Page) {
-  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
-  await page.goto("/", { waitUntil: "networkidle" });
-  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+async function setWorkspaceScene(page: Page) {
   await page.evaluate(() => {
     const w = window as unknown as {
       __biaoyue_store__: { getState: () => { setScene: (s: string) => void } };
@@ -173,9 +192,23 @@ async function boot(page: Page) {
     w.__biaoyue_store__.getState().setScene("workspace");
     w.__biaoyue_editor_store__.getState().setConfig({ aiConfirmDensity: "never" });
   });
-  await page.click('[data-testid="pane-toggle-right"]');
+}
+
+// 打开右侧 Agent 边栏（幂等）：reload 后场景回到 portal，需先切 workspace 再开边栏。
+async function openSidebar(page: Page) {
+  await setWorkspaceScene(page);
+  if ((await page.locator("[data-agent-sidebar]").count()) === 0) {
+    await page.click('[data-testid="pane-toggle-right"]');
+  }
   await page.waitForSelector("[data-agent-sidebar]");
   await page.waitForSelector("[data-agent-chips]");
+}
+
+async function boot(page: Page) {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSidebar(page);
 }
 
 async function createBrowserTabs(
@@ -1043,6 +1076,162 @@ test("网页↔本地文档只读对照：双来源引用 + 分别定位 + 取�
   await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
   await expect(page.locator("[data-ai-input]")).toBeEnabled();
   await shot3023(page, "04-cancelled-clean");
+
+  expect(errors).toEqual([]);
+});
+
+// 票 4.1：一条端到端链路覆盖 打开 / 选区或正文提取 / 证据卡或引用 / 取消或关闭 四态，
+// 断言落在文本、计算样式、选择器计数与调用次数；截图落 .artifacts/3025/ 供状态覆盖矩阵。
+test("全链四态：打开空态 → 选区提取 → 证据卡/引用 → 取消/关闭无残留（票 4.1）", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(String(err)));
+
+  // ── 态 1：打开（空态可见，无数据）──
+  await boot(page);
+  const [t0] = await createBrowserTabs(page, ["https://p0.example/article"]);
+  await expect(page.locator('[data-evidence-list][data-empty="true"]')).toHaveCount(
+    1,
+  );
+  await expect(page.locator("[data-browser-task-empty]")).toHaveCount(1);
+  expect(
+    await isComputedVisible(page, '[data-evidence-list][data-empty="true"]'),
+  ).toBe(true);
+  expect(await isComputedVisible(page, "[data-browser-task-empty]")).toBe(true);
+  await expect(page.locator("[data-evidence-card]")).toHaveCount(0);
+  await shot3025(page, "01-open-empty");
+
+  // ── 态 2：选区提取（证据按钮可见 → 保存 → 正文引用 chip）──
+  const selectionPayload = {
+    text: "页面选中的证据文本",
+    rect: { x: 40, y: 60, w: 120, h: 18 },
+    title: "p0.example",
+    url: "https://p0.example/article#frag",
+  };
+  await emitSelection(page, t0, selectionPayload);
+  const saveBtn = page.locator("[data-browser-evidence-save]");
+  await expect(saveBtn).toBeVisible();
+  expect(
+    await isComputedVisible(page, "[data-browser-evidence-save]"),
+  ).toBe(true);
+  await saveBtn.click();
+  await expect(page.locator("[data-evidence-card]")).toHaveCount(1);
+
+  await submitTurn(page, "browser_read 总结当前页");
+  const chip = page.locator("[data-citation-chip]");
+  await expect(chip.first()).toBeVisible();
+  await expect(chip.first()).toHaveAttribute("data-citation-source-id", "web");
+  expect(await isComputedVisible(page, "[data-citation-chip]")).toBe(true);
+  await shot3025(page, "02-extract-selection");
+
+  // ── 态 3：证据卡 / 引用块 ──
+  const quote = page.locator("[data-evidence-quote]");
+  await expect(quote).toHaveCount(1);
+  await expect(quote).toContainText(">");
+  await expect(quote).toContainText("https://p0.example/article#frag");
+  await expect(page.locator("[data-evidence-card]")).toContainText(
+    "页面选中的证据文本",
+  );
+  await shot3025(page, "03-evidence-citation");
+
+  // ── 态 4：取消 / 关闭（空选区 → 取消回合 → 关签 → 关边栏 → 重开会话保留）──
+  await emitSelection(page, t0, {
+    text: "",
+    rect: null,
+    title: "p0.example",
+    url: "https://p0.example/",
+  });
+  await expect(page.locator("[data-browser-evidence-save]")).toHaveCount(0);
+
+  const chipsBeforeCancel = await page.locator("[data-citation-chip]").count();
+  await submitTurn(page, "对照取消");
+  await expect(page.locator("[data-agent-progress]")).toBeVisible();
+  await page.locator('[data-testid="agent-cancel"]').click();
+  await expect(page.locator("[data-agent-progress]")).toHaveCount(0);
+  await expect(page.locator("[data-citation-notice]")).toHaveCount(0);
+  expect(await page.locator("[data-citation-chip]").count()).toBe(
+    chipsBeforeCancel,
+  );
+
+  await page.evaluate((id) => {
+    const w = window as unknown as {
+      __biaoyue_store__: { getState: () => { closeTab: (id: string) => void } };
+    };
+    w.__biaoyue_store__.getState().closeTab(id);
+  }, t0);
+  await expect(chips(page)).toHaveCount(0);
+  await expect(page.locator("[data-browser-tab-current]")).toHaveCount(0);
+
+  await page.click("[data-agent-sidebar-close]");
+  await expect(page.locator("[data-agent-sidebar]")).toHaveCount(0);
+  await expect(page.locator("[data-browser-task-panel]")).toHaveCount(0);
+  await shot3025(page, "04-closed-clean");
+
+  await page.click('[data-testid="pane-toggle-right"]');
+  await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
+  expect(await page.locator("[data-ai-message]").count()).toBeGreaterThan(0);
+  await expect(page.locator("[data-ai-input]")).toBeEnabled();
+
+  expect(errors).toEqual([]);
+});
+
+// 票 4.1：reload 后证据卡与浏览器任务从 localStorage mock 读回（真实环境落盘 user-state），
+// 且加载过程不写 index（__biaoyue_index_writes__ = 0）。
+test("reload 后证据卡与浏览器任务保留、index 写入 = 0（票 4.1 持久化）", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(String(err)));
+
+  await boot(page);
+  const indexBefore = await page.evaluate(() => {
+    const w = window as unknown as { __biaoyue_index_writes__?: number };
+    return w.__biaoyue_index_writes__ ?? 0;
+  });
+  expect(indexBefore).toBe(0);
+
+  const [t0] = await createBrowserTabs(page, ["https://p1.example/"]);
+  await emitSelection(page, t0, {
+    text: "reload 保留的证据文本",
+    rect: { x: 10, y: 20, w: 90, h: 18 },
+    title: "p1.example",
+    url: "https://p1.example/#frag",
+  });
+  await page.locator("[data-browser-evidence-save]").click();
+  await expect(page.locator("[data-evidence-card]")).toHaveCount(1);
+  await submitTurn(page, "browser_read reload 保留");
+  await expect(page.locator("[data-browser-task-item]")).toHaveCount(1);
+
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSidebar(page);
+
+  const cards = await page.locator("[data-evidence-card]").count();
+  expect(cards).toBeGreaterThanOrEqual(1);
+  const tasks = await page.locator("[data-browser-task-item]").count();
+  expect(tasks).toBeGreaterThanOrEqual(1);
+  expect(
+    await isComputedVisible(page, "[data-evidence-card]"),
+  ).toBe(true);
+
+  const indexAfter = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_index_writes__?: number;
+      __biaoyue_index_write_calls__?: unknown[];
+    };
+    return (
+      (w.__biaoyue_index_writes__ ?? 0) +
+      (w.__biaoyue_index_write_calls__ ?? []).length
+    );
+  });
+  expect(indexAfter).toBe(0);
 
   expect(errors).toEqual([]);
 });

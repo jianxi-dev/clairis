@@ -1472,7 +1472,44 @@ function mockEvidenceDelete(id) {
   return null;
 }
 
+// 浏览器任务持久化 mock（票 4.1）：localStorage 存数组，模拟 user-state/browser-tasks/。
+// 与证据卡 mock 同构：页面 reload 后仍能读回任务（真实环境落盘 user-state）。
+var BROWSER_TASKS_STORAGE_KEY = "biaoyue.mock.browser_tasks";
+var browserTasksLoaded = false;
+
+function mockBrowserTasksRead() {
+  try {
+    var raw = window.localStorage.getItem(BROWSER_TASKS_STORAGE_KEY);
+    var parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function mockBrowserTasksWrite() {
+  try {
+    window.localStorage.setItem(
+      BROWSER_TASKS_STORAGE_KEY,
+      JSON.stringify(mockBrowserTasks()),
+    );
+  } catch (e) {
+    /* 存储不可用时仅在内存里保留 */
+  }
+}
+
 function mockBrowserTasks() {
+  if (!browserTasksLoaded) {
+    browserTasksLoaded = true;
+    var loaded = mockBrowserTasksRead();
+    if (
+      Array.isArray(window.__biaoyue_browser_tasks__) &&
+      window.__biaoyue_browser_tasks__.length === 0 &&
+      loaded.length > 0
+    ) {
+      window.__biaoyue_browser_tasks__ = loaded;
+    }
+  }
   if (!Array.isArray(window.__biaoyue_browser_tasks__)) {
     window.__biaoyue_browser_tasks__ = [];
   }
@@ -1525,6 +1562,7 @@ function mockBrowserTaskUpsert(turnId, title, goal, status, step) {
     task.evidenceRefs.push(step.evidenceId);
   }
   task.updatedAt = now;
+  mockBrowserTasksWrite();
   return task;
 }
 
@@ -1549,6 +1587,7 @@ function mockBrowserTaskCancel(id) {
   if (!task) throw new Error("任务不存在: " + id);
   task.status = "cancelled";
   task.updatedAt = new Date().toISOString();
+  mockBrowserTasksWrite();
   return task;
 }
 
