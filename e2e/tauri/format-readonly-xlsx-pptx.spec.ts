@@ -227,6 +227,62 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
   ).toBe("1.1");
 });
 
+test("pptx 全屏演示首尾循环翻页（末页→回第 1 页 / 第 1 页←跳末页 / 点击舞台 / Home·End 直达）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "第一页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第一页正文", size: 28 }] }] }]
+        },
+        {
+          title: "第二页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第二页正文", size: 28 }] }] }]
+        },
+        {
+          title: "第三页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第三页正文", size: 28 }] }] }]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/loop-deck.pptx", "");
+
+  await page.getByTestId("pptx-present").click();
+  const overlay = page.getByTestId("pptx-presentation");
+  await expect(overlay).toBeVisible();
+  const canvas = page.locator(".pptx-presentation-canvas");
+  await expect(canvas).toContainText("第一页正文");
+
+  // End 直达末页，→ 循环回第 1 页。
+  await page.keyboard.press("End");
+  await expect(canvas).toContainText("第三页正文");
+  await page.keyboard.press("ArrowRight");
+  await expect(canvas).toContainText("第一页正文");
+
+  // 第 1 页 ← 跳到末页。
+  await page.keyboard.press("ArrowLeft");
+  await expect(canvas).toContainText("第三页正文");
+
+  // 末页点击舞台回到第 1 页。
+  await page.locator(".pptx-presentation-stage").click();
+  await expect(canvas).toContainText("第一页正文");
+
+  // Home 直达第 1 页（从中间页出发）。
+  await page.keyboard.press("ArrowRight");
+  await expect(canvas).toContainText("第二页正文");
+  await page.keyboard.press("Home");
+  await expect(canvas).toContainText("第一页正文");
+
+  await page.keyboard.press("Escape");
+  await expect(overlay).toHaveCount(0);
+});
+
 test("结构化 pptx：左侧缩略图 / 全屏演示 / 视频点击交给视频页签引擎", async ({
   page,
 }) => {

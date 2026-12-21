@@ -348,8 +348,8 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
   it("演示按钮进入全屏覆盖层，方向键翻页，Esc 退出", async () => {
     const secondSlide = {
       ...MEDIA_SLIDE,
+      title: "第二页",
       shapes: [
-        ...(MEDIA_SLIDE.shapes ?? []),
         {
           kind: "shape",
           x: 0,
@@ -376,6 +376,20 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
       ).toContain("第二页正文"),
     );
     expect(document.querySelector(".pptx-presentation-controls")).toBeNull();
+    // 末页再 → 循环回第 1 页。
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector(".pptx-presentation-canvas")?.textContent,
+      ).toContain("标题前缀"),
+    );
+    // 第 1 页 ← 跳到末页。
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector(".pptx-presentation-canvas")?.textContent,
+      ).toContain("第二页正文"),
+    );
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await waitFor(() =>
       expect(
