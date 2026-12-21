@@ -1,7 +1,35 @@
-import { useState, useMemo, useRef, useCallback } from "react";
+import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { rewriteHtmlPaths, buildAssetUrl } from "../../renderers";
 import { useEditorStore } from "../../stores/editorStore";
 import { isTauriEnv } from "../../utils/tauri";
+
+/** 外链（CDN 脚本/字体）未就绪时的首屏兜底时限：超时即降级，正文先可读。 */
+export const EXTERNAL_SETTLE_MS = 2000;
+
+/** 禁脚本 srcdoc 文档（dirty 分支与 live 降级正文层共用，保持同一安全模型）。 */
+function buildSandboxedHtml(
+  content: string,
+  filePath: string | null,
+  fontSize: number,
+): string {
+  if (!content) {
+    return "<!DOCTYPE html><html><head><meta charset='utf-8'></head><body></body></html>";
+  }
+
+  // 仅 srcdoc 路径需要重写相对路径与注入禁脚本 CSP
+  const processed = rewriteHtmlPaths(content, filePath);
+
+  return `<!DOCTYPE html><html><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self' 'unsafe-inline'; img-src 'self' data: asset:; style-src 'self' 'unsafe-inline' asset:; font-src 'self' asset: data:; media-src 'self' asset:; frame-src 'self' asset:; script-src 'none';">
+<style>html { font-size: ${fontSize}px; }</style>
+</head>
+<body>
+<!-- Preview rendered by Biaoyue — paths rewritten for local asset loading -->
+${processed}
+</body></html>`;
+}
 
 interface HtmlPreviewProps {
   content: string;
@@ -28,10 +56,26 @@ export default function HtmlPreview({
     filePath?: string | null;
     live: boolean;
   } | null>(null);
+  const settleKey = useMemo(() => ({ filePath, live }), [filePath, live]);
+  const [timedOutKey, setTimedOutKey] = useState<typeof settleKey | null>(null);
   const loading =
     !loaded || loaded.filePath !== filePath || loaded.live !== live;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const fontSize = useEditorStore((s) => s.fontSize);
+
+  // 外链（CDN 脚本/字体）不可控：超过 EXTERNAL_SETTLE_MS 仍未 load 就移除骨架，
+  // 让正文先可读；外链稍后到达时 iframe 自行增强（样式/字体生效），不重建、不闪烁。
+  useEffect(() => {
+    if (!loading) return;
+    const id = setTimeout(() => setTimedOutKey(settleKey), EXTERNAL_SETTLE_MS);
+    return () => clearTimeout(id);
+  }, [loading, settleKey]);
+
+  const timedOut = timedOutKey === settleKey;
+  const showSkeleton = loading && !timedOut && !error;
+  // live 直载超时仍未 load：阻塞型外链（CDN 脚本/样式）可能让 iframe 保持空白。
+  // 叠加一层禁脚本 srcdoc 正文先行层；真实 iframe 继续后台加载，load 到达即撤层增强。
+  const showFallback = live && loading && timedOut && !error;
 
   // WKWebView 有时要一次布局失效才绘制 iframe 首帧（打开本地 HTML 空白，
   // 拖一下窗口才出现）。onLoad 后强制一次 1px 宽度往返即可触发重绘。
@@ -62,25 +106,17 @@ export default function HtmlPreview({
     // live（asset 直载）分支不使用 srcdoc：跳过 rewriteHtmlPaths 与整段拼接，
     // 大文档首屏不必白算一遍正则重写（#258）。
     if (live) return "";
-
-    if (!content) {
-      return "<!DOCTYPE html><html><head><meta charset='utf-8'></head><body></body></html>";
-    }
-
-    // 仅 srcdoc 回退路径需要重写相对路径与注入禁脚本 CSP
-    const processed = rewriteHtmlPaths(content, filePath ?? null);
-
-    return `<!DOCTYPE html><html><head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy"
-      content="default-src 'self' 'unsafe-inline'; img-src 'self' data: asset:; style-src 'self' 'unsafe-inline' asset:; font-src 'self' asset: data:; media-src 'self' asset:; frame-src 'self' asset:; script-src 'none';">
-<style>html { font-size: ${fontSize}px; }</style>
-</head>
-<body>
-<!-- Preview rendered by Biaoyue — paths rewritten for local asset loading -->
-${processed}
-</body></html>`;
+    return buildSandboxedHtml(content, filePath ?? null, fontSize);
   }, [content, filePath, fontSize, live]);
+
+  // 降级正文层只在超时后才构建（不拖慢正常首屏）；load 后自动清空。
+  const fallbackDoc = useMemo(
+    () =>
+      showFallback
+        ? buildSandboxedHtml(content, filePath ?? null, fontSize)
+        : "",
+    [showFallback, content, filePath, fontSize],
+  );
 
   const handleError = () => {
     setError("HTML 预览加载失败。尝试右键 → 在浏览器打开。");
@@ -100,7 +136,7 @@ ${processed}
     );
   }
 
-  const skeleton = loading ? (
+  const skeleton = showSkeleton ? (
     <div
       data-testid="html-preview-skeleton"
       role="status"
@@ -125,6 +161,8 @@ ${processed}
           ref={frameRef}
           src={buildAssetUrl(filePath)}
           sandbox="allow-scripts allow-same-origin allow-popups"
+          aria-hidden={fallbackDoc ? true : undefined}
+          tabIndex={fallbackDoc ? -1 : undefined}
           style={{
             ...(zoom === 1 ? {} : { zoom }),
             width: "100%",
@@ -135,6 +173,21 @@ ${processed}
           onLoad={onFrameLoad}
           onError={handleError}
         />
+        {fallbackDoc ? (
+          <iframe
+            data-testid="html-preview-fallback"
+            title="HTML 预览（正文先行）"
+            srcDoc={fallbackDoc}
+            sandbox="allow-same-origin allow-popups"
+            className="absolute inset-0 z-10"
+            style={{
+              ...(zoom === 1 ? {} : { zoom }),
+              width: "100%",
+              height: "100%",
+              border: "none",
+            }}
+          />
+        ) : null}
       </div>
     );
   }
