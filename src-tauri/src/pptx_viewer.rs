@@ -832,7 +832,9 @@ fn slide_entry_name(target: &str) -> Option<String> {
 }
 
 /// 解析单个 slide：`<a:t>` 文本按段落（`<a:p>`）聚合为文本块；
-/// 标题取 `p:title` / `p:ctrTitle` 占位内的文本。
+/// 标题取含 `<p:ph type="title"/>` / `type="ctrTitle"/>` 属性（大小写不敏感）
+/// 的形状内文本。`p:title` / `p:ctrTitle` 元素名不作判据（真实 OOXML 无此元素，
+/// 仅属性表达占位类型）。
 fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<String>) {
     use quick_xml::events::Event;
 
@@ -842,8 +844,8 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
     let mut title: Option<String> = None;
     let mut blocks: Vec<String> = Vec::new();
     let mut cur_para = String::new();
-    // 标题占位深度：进入 `p:title` / `p:ctrTitle` 后，其内文本归标题。
-    let mut title_depth: Option<usize> = None;
+    // 已进入标题形状：其后同一形状内的 `<a:t>` 归标题，直到该形状闭合。
+    let mut in_title_shape = false;
     let mut depth = 0usize;
 
     loop {
@@ -853,24 +855,33 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
                 match e.local_name().as_ref() {
                     b"p" => cur_para.clear(),
                     b"t" => {}
-                    b"title" | b"ctrTitle" => title_depth = Some(depth),
+                    b"ph" => {
+                        if let Some(kind) = attr_value(e.attributes(), "type") {
+                            let kind = kind.trim().to_ascii_lowercase();
+                            if (kind == "title" || kind == "ctrtitle") && !in_title_shape {
+                                in_title_shape = true;
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
-            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
-                b"title" | b"ctrTitle" => {
-                    if title_depth.is_none() {
-                        title_depth = Some(depth);
+            Ok(Event::Empty(e)) => {
+                if e.local_name().as_ref() == b"ph" {
+                    if let Some(kind) = attr_value(e.attributes(), "type") {
+                        let kind = kind.trim().to_ascii_lowercase();
+                        if (kind == "title" || kind == "ctrtitle") && !in_title_shape {
+                            in_title_shape = true;
+                        }
                     }
                 }
-                _ => {}
-            },
+            }
             Ok(Event::Text(e)) => {
                 let text = e
                     .xml_content()
                     .map(|c| c.into_owned())
                     .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
-                if title_depth.is_some() {
+                if in_title_shape {
                     if let Some(t) = title.as_mut() {
                         t.push_str(&text);
                     } else {
@@ -889,8 +900,9 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
                     }
                     cur_para.clear();
                 }
-                if name.as_ref() == b"title" || name.as_ref() == b"ctrTitle" {
-                    title_depth = None;
+                // 形状闭合：标题标志清除，后续形状文本归正文。
+                if matches!(name.as_ref(), b"sp" | b"pic" | b"graphicFrame") {
+                    in_title_shape = false;
                 }
                 depth = depth.saturating_sub(1);
             }
@@ -1711,6 +1723,103 @@ mod tests {
             .expect("left border");
         assert_eq!(left.color.as_deref(), Some("#0066CC"));
         assert_eq!(left.width, 3175.0);
+    }
+
+    /// 单页 pptx：只声明 rId1 → 给定 slide xml。
+    fn build_single_slide_pptx(tag: &str, slide_xml: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let presentation = r#"<p:presentation xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="slide" Target="slides/slide1.xml"/></Relationships>"#;
+        let dir = temp_dir(tag);
+        let path = dir.path().join("single.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, presentation.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, rels.as_bytes()),
+                ("ppt/slides/slide1.xml", slide_xml.as_bytes()),
+            ],
+        );
+        (dir, path)
+    }
+
+    #[test]
+    fn parse_title_prefers_ph_attribute_over_body_text_order() {
+        // 真实 OOXML：正文形状排在标题形状之前；标题必须取 p:ph type="title"
+        // 形状内文本，正文首句不得被误当标题。
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="body"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>正文首句</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="3" name="title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>真实标题</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let (_dir, path) = build_single_slide_pptx("ph-attr-order", slide);
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        assert_eq!(slides.len(), 1);
+        assert_eq!(slides[0].title.as_deref(), Some("真实标题"));
+        assert_eq!(slides[0].blocks, vec!["正文首句".to_string()]);
+    }
+
+    #[test]
+    fn parse_title_reads_ctr_title_ph_attribute() {
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:sp><p:ph type="ctrTitle"/><a:txBody><a:p><a:r><a:t>居中标题</a:t></a:r></a:p></a:txBody></p:sp>
+          <p:sp><a:txBody><a:p><a:r><a:t>页内正文</a:t></a:r></a:p></a:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let (_dir, path) = build_single_slide_pptx("ph-ctrtitle", slide);
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        assert_eq!(slides[0].title.as_deref(), Some("居中标题"));
+        assert_eq!(slides[0].blocks, vec!["页内正文".to_string()]);
+    }
+
+    #[test]
+    fn parse_title_falls_back_without_ph_attribute() {
+        // 无标题占位：仍走首块兜底。
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:sp><a:txBody><a:p><a:r><a:t>无占位首块</a:t></a:r></a:p><a:p><a:r><a:t>其余正文</a:t></a:r></a:p></a:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let (_dir, path) = build_single_slide_pptx("ph-fallback", slide);
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        assert_eq!(slides[0].title.as_deref(), Some("无占位首块"));
+        assert_eq!(slides[0].blocks, vec!["其余正文".to_string()]);
+    }
+
+    #[test]
+    fn parse_title_ignores_legacy_title_element_without_ph_attribute() {
+        // 回归守卫：只有 p:title 元素、没有 p:ph type="title" 属性时，
+        // 该文本是普通正文，不得被误判为标题。
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:sp><a:txBody><a:p><a:r><a:t>普通正文</a:t></a:r></a:p></a:txBody><p:title>伪标题</p:title></p:sp>
+          <p:sp><a:txBody><a:p><a:r><a:t>后续正文</a:t></a:r></a:p></a:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let (_dir, path) = build_single_slide_pptx("legacy-title-guard", slide);
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        assert_eq!(
+            slides[0].title.as_deref(),
+            Some("普通正文"),
+            "无 p:ph 属性时不得取 p:title 元素文本作标题"
+        );
+        assert_eq!(
+            slides[0].blocks,
+            vec!["后续正文".to_string()],
+            "p:title 元素文本不并入正文块"
+        );
+    }
+
+    #[test]
+    fn parse_title_reads_nested_nvpr_ph_and_stops_at_shape_end() {
+        // 真实嵌套：nvSpPr > nvPr > ph；标题文本归标题，其后同形状外文本归正文，
+        // 且标题形状结束后标志清除（不得吞掉后续形状文本）。
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="1" name="t"/><p:cNvSpPr/><p:nvPr><p:ph type="Title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>嵌套标题</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="b"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:txBody><a:p><a:r><a:t>形状二正文</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let (_dir, path) = build_single_slide_pptx("nested-nvpr", slide);
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        assert_eq!(slides[0].title.as_deref(), Some("嵌套标题"));
+        assert_eq!(slides[0].blocks, vec!["形状二正文".to_string()]);
     }
 
     #[test]
