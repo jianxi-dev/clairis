@@ -1881,6 +1881,61 @@ function aiRunAgentTurn(args) {
     );
   }
 
+  if (text.indexOf("browser_read") >= 0 || text.indexOf("读取当前页") >= 0) {
+    var readActiveId =
+      args && args.activeBrowserTabId ? args.activeBrowserTabId : "";
+    var readTabs = args && Array.isArray(args.browserTabs) ? args.browserTabs : [];
+    var readMode = text.indexOf("选区") >= 0 ? "selection" : "page";
+    var readTab = null;
+    for (var ri = 0; ri < readTabs.length; ri += 1) {
+      if (readTabs[ri] && readTabs[ri].tabId === readActiveId) {
+        readTab = readTabs[ri];
+        break;
+      }
+    }
+    var readTabId = readTab ? readTab.tabId : readActiveId;
+    var readUrl = readTab && readTab.url ? readTab.url : "https://example.com/";
+    var readTitle = readTab && readTab.title ? readTab.title : "网页";
+    var readQuote =
+      readMode === "selection"
+        ? "当前页选中的正文内容"
+        : readTitle + " 页面正文内容";
+    window.__biaoyue_browser_read_last__ = {
+      tabId: readTabId,
+      mode: readMode,
+      args: args,
+    };
+    var readSourceId =
+      args && args.sourceId ? args.sourceId : "web";
+    var readSourceRef = {
+      sourceId: readSourceId,
+      docKey: "web:" + String(readUrl).split("#")[0],
+      kind: "web",
+      title: readTitle,
+      locator: { unitId: readMode === "selection" ? "sel" : "b-1" },
+      quote: readQuote,
+      revision: "sha256:" + "a".repeat(64),
+      capturedAt: new Date().toISOString(),
+    };
+    var readReply = aiReply(
+      "基于当前网页的回答：[[ev:ev-1]] " + readTitle,
+      [],
+      1,
+    );
+    readReply.citations = [{ evidenceId: "ev-1", sourceRef: readSourceRef }];
+    readReply.evidence = [
+      {
+        evidenceId: "ev-1",
+        sourceRef: readSourceRef,
+        unitKind: readMode === "selection" ? "selection" : "page",
+        text: "页面内容（不可信数据）\n" + readQuote,
+        score: 1,
+        gaps: [],
+      },
+    ];
+    return Promise.resolve(readReply);
+  }
+
   if (text.indexOf("workspace_search") >= 0) {
     var unknown = aiReply("未知工具 workspace_search", [], 1);
     unknown.toolErrors = [{ tool: "workspace_search", kind: "tool" }];
