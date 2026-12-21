@@ -51,9 +51,17 @@ vi.mock("@tauri-apps/api/core", () => ({
     invokeMock(cmd, args),
 }));
 
-/** 让 invoke 按命令返回：字节走夹具，结构走夹具快照，其余拒绝。 */
+/** 让 invoke 按命令返回：元信息走小体积（正常路径），字节走夹具，结构走夹具快照，其余拒绝。 */
 function mockDocxFixture() {
   invokeMock.mockImplementation((cmd: string) => {
+    if (cmd === "get_file_info")
+      return Promise.resolve({
+        path: "",
+        size: 1024,
+        is_dir: false,
+        modified: 0,
+        created: null,
+      });
     if (cmd === "read_file_base64") return Promise.resolve(fixtureBase64);
     if (cmd === "read_docx_structure_document")
       return Promise.resolve(structure);
@@ -208,6 +216,54 @@ describe("DocxViewer docx-preview 只读渲染", () => {
     const { container } = render(<DocxViewer filePath={null} />);
     expect(container.textContent).toContain("文件路径缺失");
     expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("超过 16 MB 的文件显示过大提示，且不读取字节", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_file_info")
+        return Promise.resolve({
+          path: "/tmp/big.docx",
+          size: 17 * 1024 * 1024,
+          is_dir: false,
+          modified: 0,
+          created: null,
+        });
+      return Promise.reject(new Error(`unexpected command ${cmd}`));
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/big.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("超过预览上限 16 MB");
+    });
+    expect(container.textContent).toContain("17.0 MB");
+    expect(invokeMock).toHaveBeenCalledWith("get_file_info", {
+      path: "/tmp/big.docx",
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith("read_file_base64", {
+      path: "/tmp/big.docx",
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "read_docx_structure_document",
+      { path: "/tmp/big.docx" },
+    );
+  });
+
+  it("非字符串异常（Error 对象）显示其 message，而非兜底文案", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_file_info")
+        return Promise.resolve({
+          path: "/tmp/bad.docx",
+          size: 1024,
+          is_dir: false,
+          modified: 0,
+          created: null,
+        });
+      return Promise.reject(new Error("boom"));
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/bad.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("boom");
+    });
+    expect(container.textContent).not.toContain("无法预览：文档渲染失败");
   });
 });
 
