@@ -121,6 +121,21 @@ fn opt_pressures(value: Option<&serde_json::Value>) -> Option<Vec<f64>> {
     }
 }
 
+/// 渲染级不支持项诊断：`kind` 为稳定 token，`element_id` 关联元素（无则 None），
+/// `detail` 为人类可读说明。空数组不下发（无诊断页零残留）；前端据此渲染原位
+/// 占位卡 + 聚合徽标。与 PPTX 2.2 `PptxDiagnostic` 同构。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcalidrawDiagnostic {
+    /// unknown-element | unsupported-fill | unsupported-font |
+    /// unsupported-pressures | unsupported-frame | file-invalid | file-too-large
+    pub kind: String,
+    /// 关联元素 id（未知 / 画框 / 填充 / 字体 / 压感；files 类无元素 id）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element_id: Option<String>,
+    pub detail: String,
+}
+
 /// 受控静态场景：元素闭集 + 嵌入文件 + SourceRef 锚点（每元素 `{elementId, kind}`）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,6 +147,10 @@ pub struct ExcalidrawScene {
     /// 元素锚点（SourceRef `unitId` + 类型；空 id 元素跳过）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<ExcalidrawAnchor>,
+    /// 渲染级不支持项诊断（未知元素 / 填充纹理 / 字体 / 压感 / 画框 / files）；
+    /// 空数组不下发（无诊断页零残留）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<ExcalidrawDiagnostic>,
 }
 
 /// 元素锚点：元素 id + 受控类型（SourceRef `unitId` / 类型定位）。
@@ -230,22 +249,42 @@ impl ExcalidrawElement {
     }
 }
 
-/// 解析告警：未知 / 畸形元素被跳过时聚合记录（不 panic、不整份失败）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExcalidrawParseWarning {
-    pub kind: String,
-    pub detail: String,
-}
+/// Excalidraw 默认可渲染字体族集合：`"1"` = 手写体（Virgil）、`"2"` = 正常
+/// （Helvetica）、`"3"` = 等宽（Cascadia）；空串视为未指定（按默认渲染）。
+/// 其余显式 fontFamily 值（如 `"Comic Shanns"` / `"Nunito"` / `"Lilita"`）不在
+/// 本地字体集内 → 产 `unsupported-font` 诊断，前端按默认字体渲染。
+const RENDERABLE_FONT_FAMILIES: [&str; 4] = ["", "1", "2", "3"];
+
+/// 填充纹理可渲染值集合：仅 `solid`（纯色填充）与空（无填充）可渲染；
+/// `hachure` / `cross-hatch` / `solid-zigzag` 等纹理填充暂不支持 → 产
+/// `unsupported-fill` 诊断，前端渲染原位占位卡。
+const RENDERABLE_FILL_STYLES: [&str; 2] = ["", "solid"];
 
 #[derive(Debug, Default)]
 struct ExcalidrawParseState {
-    warnings: Vec<ExcalidrawParseWarning>,
+    diagnostics: Vec<ExcalidrawDiagnostic>,
 }
 
 impl ExcalidrawParseState {
-    fn warn(&mut self, kind: impl Into<String>, detail: impl Into<String>) {
-        self.warnings.push(ExcalidrawParseWarning {
+    fn warn(&mut self, diagnostic: ExcalidrawDiagnostic) {
+        let already = self
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == diagnostic.kind && d.element_id == diagnostic.element_id);
+        if !already {
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    fn warn_element(
+        &mut self,
+        kind: impl Into<String>,
+        element_id: Option<String>,
+        detail: impl Into<String>,
+    ) {
+        self.warn(ExcalidrawDiagnostic {
             kind: kind.into(),
+            element_id,
             detail: detail.into(),
         });
     }
@@ -368,11 +407,22 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
             continue;
         }
         let raw_type = raw.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let element_id = opt_str(raw.get("id"));
+        // frame 是已知但暂不渲染的类型：与「未知元素」区分，给专门诊断。
+        if raw_type == "frame" {
+            state.warn_element(
+                "unsupported-frame",
+                element_id,
+                format!("第 {index} 个元素为画框（frame），暂不支持，已跳过"),
+            );
+            continue;
+        }
         let kind = match RawKind::from_type(raw_type) {
             Some(k) => k,
             None => {
-                state.warn(
+                state.warn_element(
                     "unknown-element",
+                    element_id,
                     format!("第 {index} 个元素类型未知，已跳过：{raw_type}"),
                 );
                 continue;
@@ -420,16 +470,53 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
                     .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
             });
         }
+        // 填充纹理：仅 solid / 无填充可渲染，其余（hachure / cross-hatch /
+        // solid-zigzag 等）产诊断，前端渲染原位占位卡。
+        if let Some(fill) = el.fill_style.as_deref() {
+            if !RENDERABLE_FILL_STYLES.contains(&fill) {
+                state.warn_element(
+                    "unsupported-fill",
+                    el.id.clone().into(),
+                    format!("元素 {} 的填充纹理「{fill}」暂不支持，按纯色渲染", el.id),
+                );
+            }
+        }
+        // 字体族：仅 Excalidraw 默认可渲染集合（"1"/"2"/"3"/空）可渲染，
+        // 其余显式值产诊断，前端按默认字体渲染。
+        if let Some(font) = el.font_family.as_deref() {
+            if !RENDERABLE_FONT_FAMILIES.contains(&font) {
+                state.warn_element(
+                    "unsupported-font",
+                    el.id.clone().into(),
+                    format!("元素 {} 的字体「{font}」暂不支持，按默认字体渲染", el.id),
+                );
+            }
+        }
+        // 压感笔迹：freedraw 带 pressures 数组时宽度变化暂不支持，产诊断。
+        if kind == RawKind::Freedraw {
+            if let Some(pressures) = el.pressures.as_ref() {
+                if !pressures.is_empty() {
+                    state.warn_element(
+                        "unsupported-pressures",
+                        el.id.clone().into(),
+                        format!(
+                            "元素 {} 的压感笔迹宽度暂不支持，按均匀描边渲染",
+                            el.id
+                        ),
+                    );
+                }
+            }
+        }
         parsed.push(el);
     }
 
     let files = parse_files(value.get("files"), &mut state);
 
-    if !state.warnings.is_empty() {
+    if !state.diagnostics.is_empty() {
         tracing::warn!(
-            count = state.warnings.len(),
-            "excalidraw 解析跳过 {} 个未知 / 畸形元素",
-            state.warnings.len()
+            count = state.diagnostics.len(),
+            "excalidraw 解析跳过 {} 个未知 / 不支持元素",
+            state.diagnostics.len()
         );
     }
     // 锚点与元素一一对应；空 id 元素不产锚点（无法定位）。
@@ -445,6 +532,7 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
         elements: parsed,
         files,
         anchors,
+        diagnostics: state.diagnostics,
     })
 }
 
@@ -463,20 +551,26 @@ fn parse_files(
         let data_url = match entry.get("dataURL").and_then(|v| v.as_str()) {
             Some(s) => s,
             None => {
-                state.warn("file-invalid", format!("文件 {id} 缺 dataURL，已跳过"));
+                state.warn_element(
+                    "file-invalid",
+                    None,
+                    format!("文件 {id} 缺 dataURL，已跳过"),
+                );
                 continue;
             }
         };
         if !data_url.starts_with("data:image/") {
-            state.warn(
+            state.warn_element(
                 "file-invalid",
+                None,
                 format!("文件 {id} 的 dataURL 非图片（data:image/ 前缀），已跳过"),
             );
             continue;
         }
         if data_url.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
-            state.warn(
+            state.warn_element(
                 "file-too-large",
+                None,
                 format!(
                     "文件 {id} dataURL {} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}，已跳过",
                     data_url.len()
@@ -820,6 +914,7 @@ mod tests {
     fn scene_serializes_to_camel_case() {
         let scene = ExcalidrawScene {
             anchors: Vec::new(),
+            diagnostics: Vec::new(),
             elements: vec![ExcalidrawElement {
                 id: "rect-1".into(),
                 kind: "rectangle".into(),
@@ -857,6 +952,7 @@ mod tests {
         assert_eq!(v["elements"][0]["points"][0][0], 0.0);
         assert!(v["elements"][0]["text"].is_null());
         assert!(!json.contains("ExcalidrawElement"));
+        assert!(v.get("diagnostics").is_none(), "空 diagnostics 不下发字段");
     }
 
     #[test]
@@ -916,5 +1012,159 @@ mod tests {
                 "元素键不得含路径字段：{key}"
             );
         }
+    }
+
+    // ── 3.2 支持矩阵诊断：填充 / 字体 / 压感 / 画框 / files / 去重 ──────────
+
+    fn diag_kinds(scene: &ExcalidrawScene) -> Vec<&str> {
+        scene
+            .diagnostics
+            .iter()
+            .map(|d| d.kind.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn diagnostics_hachure_fill_reported() {
+        // hachure 填充纹理暂不支持 → unsupported-fill 诊断（含 elementId）。
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"r1","fillStyle":"hachure","x":1,"y":2,"width":3,"height":4}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        let fills: Vec<_> = scene
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == "unsupported-fill")
+            .collect();
+        assert_eq!(fills.len(), 1, "hachure 产 1 条填充诊断");
+        assert_eq!(fills[0].element_id.as_deref(), Some("r1"));
+        assert!(fills[0].detail.contains("填充纹理"));
+    }
+
+    #[test]
+    fn diagnostics_solid_fill_not_reported() {
+        // solid / 无填充不产诊断。
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"r1","fillStyle":"solid"},
+            {"type":"rectangle","id":"r2"}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert!(
+            !diag_kinds(&scene).contains(&"unsupported-fill"),
+            "solid / 无填充不产诊断"
+        );
+    }
+
+    #[test]
+    fn diagnostics_font_family_reported() {
+        // 非默认可渲染字体族 → unsupported-font 诊断。
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"text","id":"t1","fontFamily":"Comic Shanns","text":"hi"},
+            {"type":"text","id":"t2","fontFamily":"1","text":"hand"},
+            {"type":"text","id":"t3","fontFamily":"","text":"default"}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        let fonts: Vec<_> = scene
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == "unsupported-font")
+            .collect();
+        assert_eq!(fonts.len(), 1, "仅 Comic Shanns 产诊断");
+        assert_eq!(fonts[0].element_id.as_deref(), Some("t1"));
+        assert!(fonts[0].detail.contains("字体"));
+    }
+
+    #[test]
+    fn diagnostics_pressures_reported() {
+        // freedraw 带 pressures 数组 → unsupported-pressures 诊断。
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"freedraw","id":"f1","pressures":[0.1,0.5,0.9],"points":[[0,0],[1,1]]},
+            {"type":"freedraw","id":"f2","points":[[0,0],[2,2]]}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        let pressures: Vec<_> = scene
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == "unsupported-pressures")
+            .collect();
+        assert_eq!(pressures.len(), 1, "仅带 pressures 的元素产诊断");
+        assert_eq!(pressures[0].element_id.as_deref(), Some("f1"));
+        assert!(pressures[0].detail.contains("压感"));
+    }
+
+    #[test]
+    fn diagnostics_frame_reported_and_skipped() {
+        // frame 元素：产 unsupported-frame 诊断，且不进 elements（仍跳过渲染）。
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"r1","x":1,"y":2,"width":3,"height":4},
+            {"type":"frame","id":"fr1","x":5,"y":6,"width":50,"height":50},
+            {"type":"text","id":"t1","text":"留"}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert_eq!(scene.elements.len(), 2, "frame 不进 elements");
+        let frames: Vec<_> = scene
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == "unsupported-frame")
+            .collect();
+        assert_eq!(frames.len(), 1, "frame 产 1 条画框诊断");
+        assert_eq!(frames[0].element_id.as_deref(), Some("fr1"));
+        assert!(!diag_kinds(&scene).contains(&"unknown-element"));
+    }
+
+    #[test]
+    fn diagnostics_unknown_element_reported() {
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"iframe","id":"if1","x":2},
+            {"type":"text","id":"t1","text":"留"}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        let unknown: Vec<_> = scene
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == "unknown-element")
+            .collect();
+        assert_eq!(unknown.len(), 1);
+        assert_eq!(unknown[0].element_id.as_deref(), Some("if1"));
+    }
+
+    #[test]
+    fn diagnostics_files_warnings_reported() {
+        // files 的 file-invalid / file-too-large 也进 diagnostics。
+        let small = "data:image/png;base64,AAAA";
+        let json = format!(
+            r##"{{"type":"excalidraw","elements":[],
+                 "files":{{"f1":{{"mimeType":"image/png","dataURL":"{small}"}},
+                          "f2":{{"mimeType":"image/png","dataURL":"data:text/plain;base64,AAAA"}},
+                          "f3":{{"mimeType":"image/png","dataURL":"data:image/png;base64,{}"}}}}}}"##,
+            "B".repeat(MAX_DIAGRAM_TEXT_BYTES as usize)
+        );
+        let scene = parse_excalidraw_scene(&json).expect("应解析");
+        assert_eq!(scene.files.len(), 1, "仅 f1 通过");
+        assert!(diag_kinds(&scene).contains(&"file-invalid"));
+        assert!(diag_kinds(&scene).contains(&"file-too-large"));
+    }
+
+    #[test]
+    fn diagnostics_dedup_and_stable() {
+        // 同 (kind, elementId) 去重；两次解析逐字段一致。
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"r1","fillStyle":"hachure"},
+            {"type":"rectangle","id":"r1","fillStyle":"hachure"},
+            {"type":"frame","id":"fr1"}]}"##;
+        let a = parse_excalidraw_scene(json).expect("第一次");
+        let b = parse_excalidraw_scene(json).expect("第二次");
+        assert_eq!(a, b, "两次解析逐字段一致");
+        let fills = a
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == "unsupported-fill" && d.element_id.as_deref() == Some("r1"))
+            .count();
+        assert_eq!(fills, 1, "同 (kind, elementId) 去重");
+    }
+
+    #[test]
+    fn diagnostics_empty_not_serialized() {
+        let scene = parse_excalidraw_scene(SCENE_JSON).expect("应解析");
+        let v: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+        assert!(
+            v.get("diagnostics").is_none(),
+            "无诊断页不下发 diagnostics 字段"
+        );
     }
 }
