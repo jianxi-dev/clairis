@@ -17,7 +17,7 @@ import path from "node:path";
  */
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
-const ART = path.resolve(process.cwd(), ".artifacts/2946");
+const ART = path.resolve(process.cwd(), ".artifacts/2997");
 const PROXY = "http://127.0.0.1:18765";
 
 mkdirSync(ART, { recursive: true });
@@ -27,9 +27,11 @@ async function boot(page: Page): Promise<void> {
   // 把 asset 直载的 URL 前缀改到本地 http 代理：buildAssetUrl 只取 convertFileSrc
   // 的前缀（最后一个 `/` 之前），因此 iframe.src 变为 http 地址，可被 route 延迟。
   await page.addInitScript((proxy) => {
-    const internals = (window as unknown as {
-      __TAURI_INTERNALS__: { convertFileSrc: (p: string) => string };
-    }).__TAURI_INTERNALS__;
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__: { convertFileSrc: (p: string) => string };
+      }
+    ).__TAURI_INTERNALS__;
     internals.convertFileSrc = (p: string) =>
       `${proxy}/${encodeURIComponent(p)}`;
   }, PROXY);
@@ -65,6 +67,13 @@ async function skeletonStyle(
   return { count, animationName, opacity };
 }
 
+async function loadingText(page: Page): Promise<string> {
+  return page
+    .locator('[data-testid="html-preview-loading-text"]')
+    .textContent()
+    .then((t) => t ?? "");
+}
+
 test("HTML 预览骨架：加载期无脉冲动画、opacity 稳定为 1，load 后骨架消失", async ({
   page,
 }) => {
@@ -93,6 +102,9 @@ test("HTML 预览骨架：加载期无脉冲动画、opacity 稳定为 1，load 
   const loading = await skeletonStyle(page);
   expect(loading.animationName).toBe("none");
   expect(loading.opacity).toBe("1");
+  await expect(
+    page.locator('[data-testid="html-preview-loading-text"]'),
+  ).toHaveText("正在加载 HTML 预览…");
 
   // 再取一次：opacity 不随时间漂移（无淡入淡出）。
   await page.waitForTimeout(400);
@@ -101,9 +113,16 @@ test("HTML 预览骨架：加载期无脉冲动画、opacity 稳定为 1，load 
   expect(still.animationName).toBe("none");
   expect(still.opacity).toBe("1");
 
+  await page.screenshot({
+    path: path.join(ART, "state-loading.png"),
+  });
+
   // load 后：骨架节点数严格为 0，iframe 直接可见。
   await expect
     .poll(async () => (await skeletonStyle(page)).count, { timeout: 8000 })
     .toBe(0);
   await expect(iframe).toBeVisible();
+  await page.screenshot({
+    path: path.join(ART, "state-loaded.png"),
+  });
 });

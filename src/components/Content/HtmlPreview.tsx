@@ -24,10 +24,12 @@ export default function HtmlPreview({
   const [error, setError] = useState<string | null>(null);
   // 首帧骨架：iframe 文档（尤其带 CDN 脚本/字体的页面）加载期间不再是一片空白。
   // 切文件 / 切加载方式即重新进入骨架态；srcDoc 内容变化不重置，避免编辑时闪烁。
-  const [loaded, setLoaded] = useState<{ filePath?: string | null; live: boolean } | null>(
-    null,
-  );
-  const loading = !loaded || loaded.filePath !== filePath || loaded.live !== live;
+  const [loaded, setLoaded] = useState<{
+    filePath?: string | null;
+    live: boolean;
+  } | null>(null);
+  const loading =
+    !loaded || loaded.filePath !== filePath || loaded.live !== live;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const fontSize = useEditorStore((s) => s.fontSize);
 
@@ -101,9 +103,18 @@ ${processed}
   const skeleton = loading ? (
     <div
       data-testid="html-preview-skeleton"
-      aria-hidden="true"
-      className="absolute inset-0 z-10 bg-[var(--app-sunken)]"
-    />
+      role="status"
+      aria-live="polite"
+      className="html-preview-loading absolute inset-0 z-10 flex flex-col items-center justify-center bg-[var(--app-sunken)]"
+    >
+      <span className="html-preview-spinner" />
+      <span
+        data-testid="html-preview-loading-text"
+        className="html-preview-loading-text"
+      >
+        正在加载 HTML 预览…
+      </span>
+    </div>
   ) : null;
 
   if (live && filePath && isTauriEnv()) {
