@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
   useId,
 } from "react";
+import rough from "roughjs";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
@@ -45,6 +46,8 @@ export interface ExcalidrawElement {
   textAlign?: string | null;
   verticalAlign?: string | null;
   strokeWidth?: number | null;
+  roughness?: number | null;
+  seed?: number | null;
   opacity?: number | null;
   rounded?: boolean;
   strokeStyle?: string | null;
@@ -137,16 +140,151 @@ interface ExcalidrawViewerProps {
   sessionKey?: string | null;
 }
 
-function pointsAttr(points: [number, number][]): string {
-  return points.map(([x, y]) => `${x},${y}`).join(" ");
-}
-
 function strokeDasharray(strokeStyle: string | null | undefined):
   | string
   | undefined {
   if (strokeStyle === "dashed") return "12 8";
   if (strokeStyle === "dotted") return "2 6";
   return undefined;
+}
+
+/** Excalidraw 官方 `adjustRoughness`：小尺寸 / 非圆角线性元素降低抖动幅度。 */
+function adjustRoughness(
+  el: ExcalidrawElement,
+  roughness: number,
+): number {
+  const maxSize = Math.max(el.width, el.height);
+  const minSize = Math.min(el.width, el.height);
+  const linear = el.kind === "arrow" || el.kind === "line";
+  if (
+    (minSize >= 20 && maxSize >= 50) ||
+    (minSize >= 15 && !!el.rounded && el.kind === "rectangle") ||
+    (linear && maxSize >= 50)
+  ) {
+    return roughness;
+  }
+  return Math.min(roughness / (maxSize < 10 ? 3 : 2), 2.5);
+}
+
+/** 对应 Excalidraw `generateRoughOptions`（continuousPath 用于圆角矩形）。 */
+function generateRoughOptions(
+  el: ExcalidrawElement,
+  strokeWidth: number,
+  roughness: number,
+  seed: number,
+  continuousPath = false,
+) {
+  const dashed = el.strokeStyle === "dashed";
+  const dotted = el.strokeStyle === "dotted";
+  return {
+    seed,
+    strokeLineDash: dashed
+      ? [8, 8 + strokeWidth]
+      : dotted
+        ? [1.5, 6 + strokeWidth]
+        : undefined,
+    disableMultiStroke: el.strokeStyle !== "solid",
+    strokeWidth: el.strokeStyle !== "solid" ? strokeWidth + 0.5 : strokeWidth,
+    fillWeight: strokeWidth / 2,
+    hachureGap: strokeWidth * 4,
+    roughness: adjustRoughness(el, roughness),
+    stroke: el.strokeColor || "none",
+    preserveVertices: continuousPath || roughness < 2,
+  };
+}
+
+function isTransparentColor(color: string): boolean {
+  const rgbTransparent = color.length === 5 && color.slice(4, 5) === "0";
+  const rrggbbTransparent = color.length === 9 && color.slice(7, 9) === "00";
+  return rgbTransparent || rrggbbTransparent || color === "transparent";
+}
+
+/** 圆角矩形路径（与 Excalidraw `getCornerRadius` 比例一致）。 */
+function roundedRectPath(w: number, h: number, r: number): string {
+  return `M ${r} 0 L ${w - r} 0 Q ${w} 0, ${w} ${r} L ${w} ${h - r} Q ${w} ${h}, ${w - r} ${h} L ${r} ${h} Q 0 ${h}, 0 ${h - r} L 0 ${r} Q 0 0, ${r} 0`;
+}
+
+const ROUGH_GENERATOR = rough.generator();
+
+interface RoughPath {
+  d: string;
+  stroke: string;
+  strokeWidth: number;
+  fill?: string;
+}
+
+/** 生成元素的手绘路径（局部坐标，调用方负责平移/旋转）。 */
+function roughPaths(el: ExcalidrawElement): RoughPath[] {
+  const strokeWidth = el.strokeWidth ?? 2;
+  const roughness = el.roughness ?? 1;
+  const seed = el.seed ?? 1;
+  const fill = el.backgroundColor || "transparent";
+  const hasFill = !isTransparentColor(fill);
+  const base = generateRoughOptions(el, strokeWidth, roughness, seed);
+
+  switch (el.kind) {
+    case "rectangle": {
+      if (el.rounded) {
+        const r = Math.min(el.width, el.height) * 0.125;
+        const drawable = ROUGH_GENERATOR.path(roundedRectPath(el.width, el.height, r), {
+          ...base,
+          fillStyle: "solid",
+          fill: hasFill ? fill : undefined,
+        });
+        return ROUGH_GENERATOR.toPaths(drawable);
+      }
+      const drawable = ROUGH_GENERATOR.rectangle(0, 0, el.width, el.height, {
+        ...base,
+        fillStyle: "solid",
+        fill: hasFill ? fill : undefined,
+      });
+      return ROUGH_GENERATOR.toPaths(drawable);
+    }
+    case "ellipse": {
+      const drawable = ROUGH_GENERATOR.ellipse(
+        el.width / 2,
+        el.height / 2,
+        el.width,
+        el.height,
+        {
+          ...base,
+          curveFitting: 1,
+          fillStyle: "solid",
+          fill: hasFill ? fill : undefined,
+        },
+      );
+      return ROUGH_GENERATOR.toPaths(drawable);
+    }
+    case "diamond": {
+      const points: [number, number][] = [
+        [el.width / 2, 0],
+        [el.width, el.height / 2],
+        [el.width / 2, el.height],
+        [0, el.height / 2],
+      ];
+      const drawable = ROUGH_GENERATOR.polygon(points, {
+        ...base,
+        fillStyle: "solid",
+        fill: hasFill ? fill : undefined,
+      });
+      return ROUGH_GENERATOR.toPaths(drawable);
+    }
+    case "arrow":
+    case "line":
+    case "freedraw": {
+      const pts: [number, number][] =
+        el.points.length > 0
+          ? el.points
+          : ([[0, 0]] as [number, number][]);
+      const drawable =
+        pts.length >= 3 && el.rounded
+          ? ROUGH_GENERATOR.curve(pts, base)
+          : ROUGH_GENERATOR.linearPath(pts, base);
+      return ROUGH_GENERATOR.toPaths(drawable);
+    }
+    default:
+      return [];
+  }
 }
 
 /** 箭头 marker 形状：arrow=实心三角、triangle=空心三角、dot=圆点、bar=短线。 */
@@ -374,63 +512,41 @@ function ElementNode({
   fileById: Map<string, ExcalidrawFile>;
 }) {
   const stroke = el.strokeColor || "none";
-  const fill = el.backgroundColor || "transparent";
-  const strokeWidth = el.strokeWidth ?? 1;
-  const common = {
-    stroke,
-    fill,
-    strokeWidth,
-    opacity: el.opacity ?? undefined,
-    "data-kind": el.kind,
-  } as const;
+  const strokeWidth = el.strokeWidth ?? 2;
   const center = { cx: el.x + el.width / 2, cy: el.y + el.height / 2 };
   const rotate =
     el.angle !== 0
       ? `rotate(${el.angle} ${center.cx} ${center.cy})`
       : undefined;
+  const groupProps = {
+    "data-kind": el.kind,
+    opacity: el.opacity ?? undefined,
+    transform: rotate,
+  } as const;
+  // roughjs 路径为局部坐标（0..width / 0..height），需平移到元素原点；
+  // 外层 group 的 rotate 绕绝对中心，故平移置于路径层。
+  const localTransform = `translate(${el.x} ${el.y})`;
 
   switch (el.kind) {
-    case "rectangle": {
-      const radius = el.rounded
-        ? Math.min(el.width, el.height) * 0.125
-        : undefined;
+    case "rectangle":
+    case "ellipse":
+    case "diamond": {
+      const paths = roughPaths(el);
       return (
-        <rect
-          x={el.x}
-          y={el.y}
-          width={el.width}
-          height={el.height}
-          rx={radius}
-          ry={radius}
-          transform={rotate}
-          {...common}
-        />
+        <g {...groupProps}>
+          {paths.map((p, i) => (
+            <path
+              key={i}
+              d={p.d}
+              stroke={p.stroke}
+              strokeWidth={p.strokeWidth}
+              fill={p.fill ?? "none"}
+              transform={localTransform}
+            />
+          ))}
+        </g>
       );
     }
-    case "ellipse":
-      return (
-        <ellipse
-          cx={center.cx}
-          cy={center.cy}
-          rx={el.width / 2}
-          ry={el.height / 2}
-          transform={rotate}
-          {...common}
-        />
-      );
-    case "diamond":
-      return (
-        <polygon
-          points={pointsAttr([
-            [el.x + el.width / 2, el.y],
-            [el.x + el.width, el.y + el.height / 2],
-            [el.x + el.width / 2, el.y + el.height],
-            [el.x, el.y + el.height / 2],
-          ])}
-          transform={rotate}
-          {...common}
-        />
-      );
     case "text":
       return <TextNode el={el} container={container} />;
     case "image": {
@@ -471,47 +587,49 @@ function ElementNode({
     case "line":
     case "freedraw": {
       const dash = strokeDasharray(el.strokeStyle);
-      const markerStart =
-        el.kind !== "freedraw" && el.arrowheadStart
-          ? `url(#${markerIdPrefix}-start)`
-          : undefined;
-      const markerEnd =
-        el.kind !== "freedraw" && el.arrowheadEnd
-          ? `url(#${markerIdPrefix}-end)`
-          : undefined;
+      const isFreedraw = el.kind === "freedraw";
+      const startHead = isFreedraw ? undefined : el.arrowheadStart;
+      // Excalidraw restore 默认：箭头缺 endArrowhead 键 → "arrow"；显式 null → 无。
+      const endHead = isFreedraw
+        ? undefined
+        : el.arrowheadEnd === undefined
+          ? "arrow"
+          : el.arrowheadEnd;
+      const markerStart = startHead
+        ? `url(#${markerIdPrefix}-start)`
+        : undefined;
+      const markerEnd = endHead ? `url(#${markerIdPrefix}-end)` : undefined;
+      const paths = roughPaths(el);
       return (
         <>
-          {el.kind !== "freedraw" &&
-          (el.arrowheadStart || el.arrowheadEnd) ? (
+          {startHead || endHead ? (
             <ArrowMarkers
               idPrefix={markerIdPrefix}
-              start={el.arrowheadStart}
-              end={el.arrowheadEnd}
+              start={startHead}
+              end={endHead}
               color={stroke}
             />
           ) : null}
-          <polyline
-            points={pointsAttr([
-              [el.x, el.y],
-              ...el.points.map(
-                ([dx, dy]) => [el.x + dx, el.y + dy] as [number, number],
-              ),
-            ])}
-            stroke={stroke}
-            strokeWidth={strokeWidth}
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeDasharray={dash}
-            markerStart={markerStart}
-            markerEnd={markerEnd}
-            opacity={el.opacity ?? undefined}
-            data-kind={el.kind}
-            data-pressures-unrendered={
-              el.kind === "freedraw" && el.pressures ? "true" : undefined
-            }
-            transform={rotate}
-          />
+          <g {...groupProps}>
+            {paths.map((p, i) => (
+              <path
+                key={i}
+                d={p.d}
+                stroke={p.stroke}
+                strokeWidth={p.strokeWidth}
+                fill={p.fill ?? "none"}
+                strokeDasharray={dash}
+                markerStart={i === paths.length - 1 ? markerStart : undefined}
+                markerEnd={i === paths.length - 1 ? markerEnd : undefined}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                transform={localTransform}
+                data-pressures-unrendered={
+                  el.kind === "freedraw" && el.pressures ? "true" : undefined
+                }
+              />
+            ))}
+          </g>
         </>
       );
     }

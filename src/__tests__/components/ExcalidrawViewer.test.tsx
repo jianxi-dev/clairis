@@ -117,11 +117,14 @@ describe("ExcalidrawViewer 只读渲染", () => {
       "line",
       "freedraw",
     ]);
-    expect(container.querySelector("rect")).not.toBeNull();
-    expect(container.querySelector("ellipse")).not.toBeNull();
-    expect(container.querySelector("polygon")).not.toBeNull();
+    // 手绘渲染：每个图形元素是含 roughjs path 的 g[data-kind]。
+    for (const kind of ["rectangle", "ellipse", "diamond", "arrow", "line", "freedraw"]) {
+      const group = container.querySelector(`[data-kind="${kind}"]`);
+      expect(group).not.toBeNull();
+      expect(group?.tagName.toLowerCase()).toBe("g");
+      expect(group?.querySelector("path")).not.toBeNull();
+    }
     expect(container.querySelector("text")?.textContent).toBe("你好，标月");
-    expect(container.querySelectorAll("polyline")).toHaveLength(3);
   });
 
   it("只读：无 contenteditable、无 CM6 编辑器、无文本输入控件", async () => {
@@ -208,8 +211,12 @@ describe("ExcalidrawViewer 绑定文字与主题缩放", () => {
     expect(Number(text.getAttribute("y"))).toBeCloseTo(365, 1);
     expect(text.getAttribute("text-anchor")).toBe("middle");
     expect(text.textContent).toBe("隐患排查治理流程");
-    const rect = container.querySelector("rect") as SVGRectElement;
-    expect(parseFloat(rect.getAttribute("rx") || "0")).toBeGreaterThan(0);
+    const rectGroup = container.querySelector(
+      '[data-kind="rectangle"]',
+    ) as SVGGElement;
+    expect(rectGroup).not.toBeNull();
+    // 圆角矩形：roughjs 以 path 渲染（圆角由路径 Q 段表达）。
+    expect(rectGroup.querySelector("path")).not.toBeNull();
   });
 
   it("长绑定文字按容器宽度折行（tspan 多行）", async () => {
@@ -379,10 +386,63 @@ describe("ExcalidrawViewer 选定路径渲染（3.1）", () => {
       <ExcalidrawViewer filePath="/tmp/rot.excalidraw" />,
     );
     await waitFor(() => {
-      expect(container.querySelector("rect")).not.toBeNull();
+      expect(container.querySelector('[data-kind="rectangle"]')).not.toBeNull();
     });
-    const rect = container.querySelector("rect") as SVGRectElement;
-    expect(rect.getAttribute("transform")).toBe("rotate(30 60 40)");
+    const group = container.querySelector(
+      '[data-kind="rectangle"]',
+    ) as SVGGElement;
+    expect(group.getAttribute("transform")).toBe("rotate(30 60 40)");
+  });
+
+  it("定位元素：每个 rough path 携带 translate(el.x el.y)，不再落在左上角", async () => {
+    const scene: ExcalidrawScene = {
+      elements: [
+        EL({ kind: "rectangle", x: 37, y: 41, width: 100, height: 40 }),
+        EL({
+          kind: "arrow",
+          x: 50,
+          y: 60,
+          points: [
+            [0, 0],
+            [80, 0],
+          ],
+        }),
+        EL({
+          kind: "line",
+          x: 120,
+          y: 200,
+          points: [
+            [0, 0],
+            [40, 40],
+          ],
+        }),
+      ],
+    };
+    invokeMock.mockResolvedValue(scene);
+    const { container } = render(
+      <ExcalidrawViewer filePath="/tmp/trans.excalidraw" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-kind="rectangle"] path'),
+      ).not.toHaveLength(0);
+    });
+    for (const [kind, tx, ty] of [
+      ["rectangle", 37, 41],
+      ["arrow", 50, 60],
+      ["line", 120, 200],
+    ] as const) {
+      const paths = Array.from(
+        container.querySelectorAll(`[data-kind="${kind}"] path`),
+      );
+      expect(paths.length).toBeGreaterThan(0);
+      for (const path of paths) {
+        expect(path.getAttribute("transform")).toBe(`translate(${tx} ${ty})`);
+      }
+      expect(paths[0].getAttribute("d")).toBeTruthy();
+    }
+    const group = container.querySelector('[data-kind="rectangle"]');
+    expect(group?.getAttribute("transform")).toBeNull();
   });
 
   it("dashed / dotted 输出严格 strokeDasharray，solid 不输出", async () => {
@@ -397,11 +457,11 @@ describe("ExcalidrawViewer 选定路径渲染（3.1）", () => {
       <ExcalidrawViewer filePath="/tmp/dash.excalidraw" />,
     );
     await waitFor(() => {
-      expect(container.querySelectorAll("polyline")).toHaveLength(3);
+      expect(container.querySelectorAll('[data-kind="line"]')).toHaveLength(3);
     });
-    const dash = Array.from(container.querySelectorAll("polyline")).map((p) =>
-      p.getAttribute("stroke-dasharray"),
-    );
+    const dash = Array.from(
+      container.querySelectorAll('[data-kind="line"] path'),
+    ).map((p) => p.getAttribute("stroke-dasharray"));
     expect(dash).toEqual(["12 8", "2 6", null]);
   });
 
@@ -420,11 +480,13 @@ describe("ExcalidrawViewer 选定路径渲染（3.1）", () => {
       <ExcalidrawViewer filePath="/tmp/arrow.excalidraw" />,
     );
     await waitFor(() => {
-      expect(container.querySelector("polyline")).not.toBeNull();
+      expect(container.querySelector('[data-kind="arrow"] path')).not.toBeNull();
     });
-    const polyline = container.querySelector("polyline") as SVGPolylineElement;
-    const start = polyline.getAttribute("marker-start") ?? "";
-    const end = polyline.getAttribute("marker-end") ?? "";
+    const path = container.querySelector(
+      '[data-kind="arrow"] path',
+    ) as SVGPathElement;
+    const start = path.getAttribute("marker-start") ?? "";
+    const end = path.getAttribute("marker-end") ?? "";
     expect(start).toMatch(/^url\(#/);
     expect(end).toMatch(/^url\(#/);
     expect(start).not.toBe(end);
@@ -435,6 +497,45 @@ describe("ExcalidrawViewer 选定路径渲染（3.1）", () => {
     for (const id of ids) {
       expect(container.querySelector(`marker#${CSS.escape(id)}`)).not.toBeNull();
     }
+  });
+
+  it("箭头缺 endArrowhead 键时默认渲染箭头（marker-end 存在）", async () => {
+    const el = EL({ kind: "arrow", points: [[0, 0], [100, 0]] });
+    delete el.arrowheadEnd;
+    invokeMock.mockResolvedValue({ elements: [el] });
+    const { container } = render(
+      <ExcalidrawViewer filePath="/tmp/arrow-default.excalidraw" />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector('[data-kind="arrow"] path')).not.toBeNull();
+    });
+    const path = container.querySelector(
+      '[data-kind="arrow"] path',
+    ) as SVGPathElement;
+    expect(path.getAttribute("marker-end")).toMatch(/^url\(#/);
+    expect(path.getAttribute("marker-start")).toBeNull();
+  });
+
+  it("显式 endArrowhead=null 的箭头不渲染 marker", async () => {
+    invokeMock.mockResolvedValue({
+      elements: [
+        EL({
+          kind: "arrow",
+          arrowheadEnd: null,
+          points: [[0, 0], [100, 0]],
+        }),
+      ],
+    });
+    const { container } = render(
+      <ExcalidrawViewer filePath="/tmp/arrow-null.excalidraw" />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector('[data-kind="arrow"] path')).not.toBeNull();
+    });
+    const path = container.querySelector(
+      '[data-kind="arrow"] path',
+    ) as SVGPathElement;
+    expect(path.getAttribute("marker-end")).toBeNull();
   });
 
   it("图片：fileId 命中 files 的 dataURL 时渲染 image（href 以 data:image/ 开头）", async () => {
@@ -476,7 +577,7 @@ describe("ExcalidrawViewer 选定路径渲染（3.1）", () => {
     expect(placeholder?.tagName.toLowerCase()).toBe("rect");
   });
 
-  it("freedraw pressures：渲染现有 polyline 并标记 data-pressures-unrendered", async () => {
+  it("freedraw pressures：渲染现有 path 并标记 data-pressures-unrendered", async () => {
     invokeMock.mockResolvedValue({
       elements: [
         EL({
@@ -490,10 +591,12 @@ describe("ExcalidrawViewer 选定路径渲染（3.1）", () => {
       <ExcalidrawViewer filePath="/tmp/press.excalidraw" />,
     );
     await waitFor(() => {
-      expect(container.querySelector("polyline")).not.toBeNull();
+      expect(container.querySelector('[data-kind="freedraw"] path')).not.toBeNull();
     });
-    const polyline = container.querySelector("polyline") as SVGPolylineElement;
-    expect(polyline.getAttribute("data-pressures-unrendered")).toBe("true");
+    const path = container.querySelector(
+      '[data-kind="freedraw"] path',
+    ) as SVGPathElement;
+    expect(path.getAttribute("data-pressures-unrendered")).toBe("true");
   });
 
   it("files 超限 / 非图片由 Rust 解析层跳过（前端只渲染已解析 files）", async () => {

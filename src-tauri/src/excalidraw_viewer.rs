@@ -190,6 +190,12 @@ pub struct ExcalidrawElement {
     pub vertical_align: Option<String>,
     /// 描边宽度（px，Excalidraw `strokeWidth`）。
     pub stroke_width: Option<f64>,
+    /// 手绘粗糙度（Excalidraw `roughness`：0 建筑师 / 1 艺术家 / 2 卡通）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roughness: Option<f64>,
+    /// 手绘随机种子（Excalidraw `seed`，决定 roughjs 抖动形态）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<f64>,
     /// 元素不透明度（0..1）。
     pub opacity: Option<f64>,
     /// 是否圆角（`roundness` 非空）。
@@ -236,6 +242,8 @@ impl ExcalidrawElement {
             text_align: None,
             vertical_align: None,
             stroke_width: None,
+            roughness: None,
+            seed: None,
             opacity: None,
             rounded: false,
             stroke_style: None,
@@ -454,11 +462,18 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         el.stroke_width = raw.get("strokeWidth").and_then(|v| v.as_f64());
+        el.roughness = raw.get("roughness").and_then(|v| v.as_f64());
+        el.seed = raw.get("seed").and_then(|v| v.as_f64());
         el.opacity = raw.get("opacity").and_then(|v| v.as_f64());
         el.rounded = raw.get("roundness").map(|v| !v.is_null()).unwrap_or(false);
         el.stroke_style = opt_str(raw.get("strokeStyle"));
         el.arrowhead_start = opt_str(raw.get("startArrowhead"));
-        el.arrowhead_end = opt_str(raw.get("endArrowhead"));
+        // Excalidraw 官方 restore 默认：箭头缺 `endArrowhead` 键时默认 "arrow"；
+        // 显式 null 表示无箭头（保持 None）。
+        el.arrowhead_end = match raw.get("endArrowhead") {
+            None => (kind == RawKind::Arrow).then(|| "arrow".to_string()),
+            Some(v) => opt_str(Some(v)),
+        };
         el.fill_style = opt_str(raw.get("fillStyle"));
         el.font_family = opt_str(raw.get("fontFamily"));
         el.image_id = opt_str(raw.get("fileId"));
@@ -732,6 +747,8 @@ mod tests {
         let arrow = &scene.elements[4];
         assert_eq!(arrow.kind, "arrow");
         assert_eq!(arrow.points, vec![(0.0, 0.0), (100.0, 0.0)]);
+        // 缺 endArrowhead 键 → 官方 restore 默认 "arrow"。
+        assert_eq!(arrow.arrowhead_end.as_deref(), Some("arrow"));
 
         let freedraw = &scene.elements[6];
         assert_eq!(freedraw.kind, "freedraw");
@@ -900,6 +917,37 @@ mod tests {
     }
 
     #[test]
+    fn arrow_end_arrowhead_defaults_only_when_key_absent() {
+        // 缺 endArrowhead 键 → "arrow"；显式 null → None；line 不继承默认。
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"arrow","id":"a1","points":[[0,0],[1,0]]},
+            {"type":"arrow","id":"a2","endArrowhead":null,"points":[[0,0],[1,0]]},
+            {"type":"line","id":"l1","points":[[0,0],[1,0]]},
+            {"type":"rectangle","id":"r1"}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert_eq!(scene.elements[0].arrowhead_end.as_deref(), Some("arrow"));
+        assert_eq!(scene.elements[1].arrowhead_end, None);
+        assert_eq!(scene.elements[2].arrowhead_end, None);
+        assert_eq!(scene.elements[3].arrowhead_end, None);
+    }
+
+    #[test]
+    fn parse_reads_roughness_and_seed() {
+        let json = r##"{"type":"excalidraw","elements":[
+            {"type":"rectangle","id":"r1","roughness":0,"seed":42},
+            {"type":"rectangle","id":"r2","roughness":2,"seed":7}]}"##;
+        let scene = parse_excalidraw_scene(json).expect("应解析");
+        assert_eq!(scene.elements[0].roughness, Some(0.0));
+        assert_eq!(scene.elements[0].seed, Some(42.0));
+        assert_eq!(scene.elements[1].roughness, Some(2.0));
+        assert_eq!(scene.elements[1].seed, Some(7.0));
+        let v: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+        assert_eq!(v["elements"][0]["roughness"], 0.0);
+        assert_eq!(v["elements"][0]["seed"], 42.0);
+    }
+
+    #[test]
     fn parse_twice_is_stable() {
         let json = r##"{"type":"excalidraw","elements":[
             {"type":"rectangle","id":"r","strokeStyle":"dashed","angle":15},
@@ -932,6 +980,8 @@ mod tests {
                 text_align: None,
                 vertical_align: None,
                 stroke_width: None,
+                roughness: None,
+                seed: None,
                 opacity: None,
                 rounded: false,
                 stroke_style: None,

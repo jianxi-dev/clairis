@@ -200,8 +200,8 @@ test("excalidraw 绑定文字在容器内居中 + 深色主题配色滤镜 + 缩
   expect(await text.getAttribute("x")).toBe("720");
   expect(await text.getAttribute("y")).toBe("365");
   expect(await text.getAttribute("text-anchor")).toBe("middle");
-  const rect = svg.locator("rect");
-  expect(parseFloat((await rect.getAttribute("rx")) ?? "0")).toBeGreaterThan(0);
+  const rect = svg.locator('[data-kind="rectangle"] path').first();
+  await expect(rect).toHaveCount(1);
 
   // 深色主题：SVG 应用 Excalidraw 式反色滤镜。
   await page.evaluate(() => document.documentElement.classList.add("dark"));
@@ -256,7 +256,7 @@ test("excalidraw 绑定文字在容器内居中 + 深色主题配色滤镜 + 缩
   await openFile(page, "/Users/test/tall.excalidraw", "");
   const tallSvg = page.getByTestId("excalidraw-svg");
   await expect(tallSvg).toHaveCount(1);
-  const tallBottom = tallSvg.locator("rect").first();
+  const tallBottom = tallSvg.locator('[data-kind="rectangle"] path').first();
   await expect
     .poll(async () => (await tallBottom.boundingBox())!.height)
     .toBeGreaterThan(10);
@@ -426,7 +426,7 @@ test("excalidraw 选定路径渲染：旋转 / 虚线箭头 / 图片 / isDeleted
   const rotated = svg.locator('[data-kind="rectangle"]').first();
   await expect(rotated).toHaveAttribute("transform", /rotate\(25/);
 
-  const arrow = svg.locator("polyline[data-kind='arrow']");
+  const arrow = svg.locator("[data-kind='arrow'] path").last();
   await expect(arrow).toHaveCount(1);
   await expect(arrow).toHaveAttribute("stroke-dasharray", "12 8");
   const markerStart = await arrow.getAttribute("marker-start");
@@ -593,7 +593,7 @@ test.describe("5.1 汇验：EXCALIDRAW 四态全链", () => {
     await expect(rotated).toHaveAttribute("transform", /rotate\(25/);
 
     // 虚线箭头（#2989）：dasharray 严格值 + 双向 marker。
-    const arrow = svg.locator("polyline[data-kind='arrow']");
+    const arrow = svg.locator("[data-kind='arrow'] path").last();
     await expect(arrow).toHaveCount(1);
     await expect(arrow).toHaveAttribute("stroke-dasharray", "12 8");
     const markerStart = await arrow.getAttribute("marker-start");
