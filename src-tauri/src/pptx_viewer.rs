@@ -427,6 +427,8 @@ pub struct PptxSlide {
     pub title: Option<String>,
     /// 文本块（按文档顺序，已折叠空白）。
     pub blocks: Vec<String>,
+    /// 幻灯片序号（从 1 起，按 `p:sldIdLst` 声明顺序；SourceRef `slide` 锚点）。
+    pub index: u32,
     /// 幻灯片宽度（EMU；来自 presentation.xml `p:sldSz`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
@@ -676,9 +678,9 @@ pub struct PptxShape {
     /// 媒体种类：video / audio。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_kind: Option<String>,
-    /// 形状 id（`p:cNvPr/@id`；用于匹配 `p:timing` 的 `p:spTgt/@spid`）。
+    /// 形状 id（`p:cNvPr/@id` 原值字符串；SourceRef `shapeId` 锚点，缺失为 None）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shape_id: Option<f64>,
+    pub shape_id: Option<String>,
 }
 
 /// 解析告警：畸形 / 未知节点被跳过时聚合记录（不 panic、不整份失败）。
@@ -963,7 +965,7 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
     }
 
     let mut slides = Vec::new();
-    for entry in order {
+    for (position, entry) in order.into_iter().enumerate() {
         let xml = match slide_xml.get(&entry) {
             Some(x) => *x,
             None => {
@@ -981,6 +983,7 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
         slides.push(PptxSlide {
             title,
             blocks,
+            index: position as u32 + 1,
             width: slide_width,
             height: slide_height,
             background: rendered.background,
@@ -1564,6 +1567,7 @@ mod tests {
         let slides = vec![PptxSlide {
             title: Some("标题".into()),
             blocks: vec!["正文".into()],
+            index: 1,
             width: Some(12192000.0),
             height: Some(6858000.0),
             background: None,
@@ -1575,6 +1579,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v[0]["title"], "标题");
         assert_eq!(v[0]["blocks"][0], "正文");
+        assert_eq!(v[0]["index"], 1, "slide 序号从 1 起");
         assert!(v[0].get("animations").is_none(), "无动画不下发字段");
         assert!(v[0].get("shapes").is_none(), "空 shapes 不下发字段");
     }
@@ -1632,8 +1637,14 @@ mod tests {
         assert_eq!(anims[1].delay_ms, Some(500.0));
 
         // shape id 贯通到形状节点（动画目标可匹配）。
-        assert!(slides[0].shapes.iter().any(|s| s.shape_id == Some(2.0)));
-        assert!(slides[0].shapes.iter().any(|s| s.shape_id == Some(3.0)));
+        assert!(slides[0]
+            .shapes
+            .iter()
+            .any(|s| s.shape_id.as_deref() == Some("2")));
+        assert!(slides[0]
+            .shapes
+            .iter()
+            .any(|s| s.shape_id.as_deref() == Some("3")));
 
         // 无 timing 的页不下发 animations。
         assert!(slides[1].animations.is_empty());
@@ -1820,6 +1831,64 @@ mod tests {
         let slides = parse_pptx_document(&path).expect("应解析");
         assert_eq!(slides[0].title.as_deref(), Some("嵌套标题"));
         assert_eq!(slides[0].blocks, vec!["形状二正文".to_string()]);
+    }
+
+    #[test]
+    fn anchors_shape_id_index_stable_and_camel_case() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="5" name="t"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>锚点页</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="6" name="b"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>正文</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let (_dir, path) = build_single_slide_pptx("anchor-basic", slide);
+        let first = parse_pptx_document(&path).expect("应解析");
+        let second = parse_pptx_document(&path).expect("应解析");
+        assert_eq!(first[0].index, 1, "slide 序号从 1 起");
+        assert_eq!(first[0].index, second[0].index, "两次解析 index 稳定");
+        let ids: Vec<Option<String>> = first[0].shapes.iter().map(|s| s.shape_id.clone()).collect();
+        assert_eq!(ids, vec![Some("5".to_string()), Some("6".to_string())]);
+        let ids2: Vec<Option<String>> = second[0].shapes.iter().map(|s| s.shape_id.clone()).collect();
+        assert_eq!(ids, ids2, "两次解析 shapeId 逐字段一致");
+
+        let v: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&first).unwrap()).unwrap();
+        assert_eq!(v[0]["index"], 1);
+        assert_eq!(v[0]["shapes"][0]["shapeId"], "5");
+        assert_eq!(v[0]["shapes"][1]["shapeId"], "6");
+    }
+
+    #[test]
+    fn anchors_missing_cnvpr_is_none() {
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>无 cNvPr</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let (_dir, path) = build_single_slide_pptx("anchor-missing", slide);
+        let slides = parse_pptx_document(&path).expect("应解析");
+        assert_eq!(slides[0].shapes.len(), 1);
+        assert_eq!(slides[0].shapes[0].shape_id, None, "缺 cNvPr 时 shapeId 为 None");
+    }
+
+    #[test]
+    fn slide_output_carries_no_path_fields() {
+        let slides = vec![PptxSlide {
+            title: Some("标题".into()),
+            blocks: vec!["正文".into()],
+            index: 1,
+            width: None,
+            height: None,
+            background: None,
+            background_image: None,
+            shapes: Vec::new(),
+            animations: Vec::new(),
+        }];
+        let v: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&slides).unwrap()).unwrap();
+        let keys: Vec<String> = v[0].as_object().unwrap().keys().cloned().collect();
+        for key in keys.iter() {
+            assert!(
+                !key.contains("path") && !key.contains("file"),
+                "顶层键不得含路径字段：{key}"
+            );
+        }
     }
 
     #[test]

@@ -1175,8 +1175,11 @@ fn parse_line_end(ln: Option<&XmlNode>, name: &str) -> Option<String> {
         .map(|t| t.to_string())
 }
 
-fn shape_id_of(c_nv_pr: Option<&XmlNode>) -> Option<f64> {
-    c_nv_pr.and_then(|c| attr_f64(c, "id"))
+fn shape_id_of(c_nv_pr: Option<&XmlNode>) -> Option<String> {
+    c_nv_pr
+        .and_then(|c| c.attr("id"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 fn parse_sp_shape(
