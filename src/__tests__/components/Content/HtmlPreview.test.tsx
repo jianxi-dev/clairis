@@ -1,6 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, fireEvent } from "@testing-library/react";
-import HtmlPreview from "../../../components/Content/HtmlPreview";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, fireEvent, act } from "@testing-library/react";
+import HtmlPreview, {
+  EXTERNAL_SETTLE_MS,
+} from "../../../components/Content/HtmlPreview";
 import { rewriteHtmlPaths } from "../../../renderers";
 
 vi.mock("../../../utils/tauri", () => ({
@@ -152,5 +154,187 @@ describe("HtmlPreview 加载骨架（#276）", () => {
     expect(
       container.querySelector('[data-testid="html-preview-loading-text"]'),
     ).toBeNull();
+  });
+});
+
+describe("HtmlPreview 外链 2s 超时降级（#3043 / A-22）", () => {
+  beforeEach(() => {
+    vi.mocked(rewriteHtmlPaths).mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const FALLBACK = '[data-testid="html-preview-fallback"]';
+  const MAIN = 'iframe[title="HTML 预览"]';
+
+  function renderLive(content: string, filePath = "/tmp/a.html") {
+    return render(
+      <HtmlPreview content={content} filePath={filePath} live zoom={1} />,
+    );
+  }
+
+  it("超时值为常量 2000ms（不写魔法数）", () => {
+    expect(EXTERNAL_SETTLE_MS).toBe(2000);
+  });
+
+  it("外链 >2s 未就绪：2s 后骨架移除，叠加禁脚本 srcdoc 正文层（正文可读）", () => {
+    vi.useFakeTimers();
+    const { container } = renderLive(
+      '<html><body><p>正文</p><link rel="stylesheet" href="https://cdn.example.com/tailwind.css"></body></html>',
+    );
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).not.toBeNull();
+    expect(container.querySelector(FALLBACK)).toBeNull();
+    const frame = container.querySelector(MAIN);
+    expect(frame).not.toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(EXTERNAL_SETTLE_MS - 1);
+    });
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).not.toBeNull();
+    expect(container.querySelector(FALLBACK)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-testid="html-preview-loading-text"]'),
+    ).toBeNull();
+
+    const fallback = container.querySelector(FALLBACK);
+    expect(fallback).not.toBeNull();
+    expect(fallback!.tagName).toBe("IFRAME");
+    const doc = fallback!.getAttribute("srcdoc") ?? "";
+    expect(doc).toContain("正文");
+    expect(doc).toContain("script-src 'none'");
+
+    // 安全模型不变：正文先行层禁脚本；live 主 iframe 仍在且保留脚本权限。
+    expect(fallback!.getAttribute("sandbox")).toBe(
+      "allow-same-origin allow-popups",
+    );
+    expect(container.querySelector(MAIN)).toBe(frame);
+    expect(frame!.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-same-origin allow-popups",
+    );
+    expect(frame!.getAttribute("src")).toContain("asset://");
+    expect(rewriteHtmlPaths).toHaveBeenCalled();
+  });
+
+  it("外链在 2s 内就绪：load 即移除骨架，不创建降级层、不提前重写 srcdoc", () => {
+    vi.useFakeTimers();
+    const { container } = renderLive("<html><body><p>正文</p></body></html>");
+    fireEvent.load(container.querySelector(MAIN)!);
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).toBeNull();
+    expect(container.querySelector(FALLBACK)).toBeNull();
+    expect(rewriteHtmlPaths).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(EXTERNAL_SETTLE_MS + 100);
+    });
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).toBeNull();
+    expect(container.querySelector(FALLBACK)).toBeNull();
+    expect(rewriteHtmlPaths).not.toHaveBeenCalled();
+  });
+
+  it("降级层出现后外链到达（load）：撤掉降级层、骨架不回来、主 iframe 不重建", () => {
+    vi.useFakeTimers();
+    const { container } = renderLive("<html><body><p>正文</p></body></html>");
+    const frame = container.querySelector(MAIN);
+    act(() => {
+      vi.advanceTimersByTime(EXTERNAL_SETTLE_MS);
+    });
+    expect(container.querySelector(FALLBACK)).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).toBeNull();
+
+    fireEvent.load(frame!);
+    expect(container.querySelector(FALLBACK)).toBeNull();
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).toBeNull();
+    expect(container.querySelector(MAIN)).toBe(frame);
+  });
+
+  it("非 live（srcdoc）分支同样 2s 超时降级，且不叠加第二个降级层", () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <HtmlPreview content={"<p>x</p>"} filePath="/tmp/a.html" />,
+    );
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(EXTERNAL_SETTLE_MS);
+    });
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).toBeNull();
+    expect(container.querySelector(FALLBACK)).toBeNull();
+    expect(container.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  it("切文件重新进入加载态：新文件重新计时，降级层用新正文且不沿用旧超时", () => {
+    vi.useFakeTimers();
+    const { container, rerender } = render(
+      <HtmlPreview
+        content={"<p>旧正文</p>"}
+        filePath="/tmp/a.html"
+        live
+        zoom={1}
+      />,
+    );
+    act(() => {
+      vi.advanceTimersByTime(EXTERNAL_SETTLE_MS);
+    });
+    expect(container.querySelector(FALLBACK)).not.toBeNull();
+    expect(container.querySelector(FALLBACK)!.getAttribute("srcdoc")).toContain(
+      "旧正文",
+    );
+
+    act(() => {
+      rerender(
+        <HtmlPreview
+          content={"<p>新正文</p>"}
+          filePath="/tmp/b.html"
+          live
+          zoom={1}
+        />,
+      );
+    });
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).not.toBeNull();
+    expect(container.querySelector(FALLBACK)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(EXTERNAL_SETTLE_MS - 1);
+    });
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).not.toBeNull();
+    expect(container.querySelector(FALLBACK)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(
+      container.querySelector('[data-testid="html-preview-skeleton"]'),
+    ).toBeNull();
+    const doc = container.querySelector(FALLBACK)?.getAttribute("srcdoc");
+    expect(doc).toContain("新正文");
+    expect(doc).not.toContain("旧正文");
   });
 });
