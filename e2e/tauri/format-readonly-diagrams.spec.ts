@@ -446,3 +446,92 @@ test("excalidraw 选定路径渲染：旋转 / 虚线箭头 / 图片 / isDeleted
 
   expect(external).toEqual([]);
 });
+
+test("excalidraw 支持矩阵：hachure / 非默认字体 / frame / 未知元素占位 + 聚合告警 + 零远程", async ({
+  page,
+}) => {
+  const external: string[] = [];
+  page.on("request", (r) => {
+    if (!r.url().startsWith("http://localhost")) external.push(r.url());
+  });
+
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_excalidraw_scene__ = {
+        elements: [
+          { id: "r1", kind: "rectangle", x: 100, y: 100, width: 160, height: 80,
+            angle: 0, strokeColor: "#1e1e1e", backgroundColor: "#a5d8ff",
+            text: null, fontSize: null, points: [] },
+          { id: "t1", kind: "text", x: 100, y: 220, width: 200, height: 30,
+            angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent",
+            text: " Comic 字体", fontSize: 20, points: [] }
+        ],
+        diagnostics: [
+          { kind: "unsupported-fill", elementId: "r1",
+            detail: "元素 r1 的填充纹理「hachure」暂不支持，按纯色渲染" },
+          { kind: "unsupported-font", elementId: "t1",
+            detail: "元素 t1 的字体「Comic Shanns」暂不支持，按默认字体渲染" },
+          { kind: "unsupported-frame", elementId: "fr1",
+            detail: "第 2 个元素为画框（frame），暂不支持，已跳过" },
+          { kind: "unknown-element", elementId: "if1",
+            detail: "第 3 个元素类型未知，已跳过：iframe" }
+        ]
+      };
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/matrix.excalidraw", "");
+  const svg = page.getByTestId("excalidraw-svg");
+  await expect(svg).toHaveCount(1);
+
+  // 占位卡 ≥1（hachure 形状 + 非默认字体可定位；frame / 未知无 rect 只进聚合）。
+  const cards = page.getByTestId("excalidraw-placeholder-card");
+  expect(await cards.count()).toBeGreaterThanOrEqual(1);
+  await expect(cards.first()).toContainText("填充纹理 · 暂不支持");
+  await page.screenshot({ path: ".artifacts/2990/placeholder-visible.png" });
+
+  // 聚合告警徽标 ≥1，计数 = 4。
+  const badge = page.getByTestId("excalidraw-diagnostics");
+  await expect(badge).toHaveCount(1);
+  await expect(badge).toHaveText("4 项不支持元素");
+  await page.screenshot({ path: ".artifacts/2990/badge-count.png" });
+
+  // 展开列表含每条诊断。
+  await badge.click();
+  const list = page.getByTestId("excalidraw-diagnostics-list");
+  await expect(list).toHaveCount(1);
+  await expect(list).toContainText("画框");
+  await expect(list).toContainText("未知元素");
+
+  // 零远程请求。
+  expect(external).toEqual([]);
+
+  // 放大缩放往返后占位卡与徽标无残留（诊断随场景存在，不因缩放消失）。
+  await page.getByTestId("viewer-zoom-in").click();
+  await page.getByTestId("viewer-zoom-in").click();
+  await page.screenshot({ path: ".artifacts/2990/zoom-no-residue.png" });
+  await page.getByTestId("viewer-zoom-value").click();
+  expect(await page.getByTestId("excalidraw-placeholder-card").count()).toBe(
+    await cards.count(),
+  );
+  await expect(page.getByTestId("excalidraw-diagnostics")).toHaveText(
+    "4 项不支持元素",
+  );
+  expect(external).toEqual([]);
+});
+
+test("excalidraw 无诊断页：占位卡与徽标零残留", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/clean.excalidraw", "");
+  const svg = page.getByTestId("excalidraw-svg");
+  await expect(svg).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-placeholder-card")).toHaveCount(0);
+  await expect(page.getByTestId("excalidraw-diagnostics")).toHaveCount(0);
+  await page.screenshot({ path: ".artifacts/2990/empty-clean.png" });
+});

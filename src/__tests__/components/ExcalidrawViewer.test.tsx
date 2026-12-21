@@ -515,3 +515,161 @@ describe("ExcalidrawViewer 选定路径渲染（3.1）", () => {
     ).not.toBeNull();
   });
 });
+
+describe("ExcalidrawViewer 支持矩阵诊断（3.2）", () => {
+  it("不支持元素原位占位卡可见（含「填充纹理 · 暂不支持」）", async () => {
+    invokeMock.mockResolvedValue({
+      elements: [
+        EL({ id: "r1", kind: "rectangle", x: 10, y: 20, width: 100, height: 50 }),
+      ],
+      diagnostics: [
+        {
+          kind: "unsupported-fill",
+          elementId: "r1",
+          detail: "元素 r1 的填充纹理「hachure」暂不支持",
+        },
+      ],
+    });
+    const { container } = render(
+      <ExcalidrawViewer filePath="/tmp/diag.excalidraw" />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector("svg")).not.toBeNull();
+    });
+    const cards = container.querySelectorAll(
+      '[data-testid="excalidraw-placeholder-card"]',
+    );
+    expect(cards.length).toBe(1);
+    expect(cards[0].textContent).toContain("填充纹理 · 暂不支持");
+  });
+
+  it("聚合告警徽标计数严格等于诊断数 N", async () => {
+    invokeMock.mockResolvedValue({
+      elements: [
+        EL({ id: "r1", kind: "rectangle" }),
+        EL({ id: "t1", kind: "text", text: "hi" }),
+      ],
+      diagnostics: [
+        {
+          kind: "unsupported-fill",
+          elementId: "r1",
+          detail: "填充纹理暂不支持",
+        },
+        {
+          kind: "unsupported-font",
+          elementId: "t1",
+          detail: "字体暂不支持",
+        },
+      ],
+    });
+    const { container } = render(
+      <ExcalidrawViewer filePath="/tmp/diag2.excalidraw" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="excalidraw-diagnostics"]'),
+      ).not.toBeNull();
+    });
+    const badge = container.querySelector(
+      '[data-testid="excalidraw-diagnostics"]',
+    );
+    expect(badge?.textContent).toBe("2 项不支持元素");
+    expect(
+      container.querySelectorAll('[data-testid="excalidraw-placeholder-card"]')
+        .length,
+    ).toBe(2);
+  });
+
+  it("无诊断页：占位卡数 = 0 且徽标数 = 0", async () => {
+    invokeMock.mockResolvedValue(SCENE);
+    const { container } = render(
+      <ExcalidrawViewer filePath="/tmp/clean.excalidraw" />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector("svg")).not.toBeNull();
+    });
+    expect(
+      container.querySelectorAll('[data-testid="excalidraw-placeholder-card"]')
+        .length,
+    ).toBe(0);
+    expect(
+      container.querySelector('[data-testid="excalidraw-diagnostics"]'),
+    ).toBeNull();
+  });
+
+  it("展开列表显示每条诊断；重置缩放后告警收起无残留", async () => {
+    invokeMock.mockResolvedValue({
+      elements: [EL({ id: "r1", kind: "rectangle" })],
+      diagnostics: [
+        {
+          kind: "unsupported-fill",
+          elementId: "r1",
+          detail: "填充纹理暂不支持",
+        },
+      ],
+    });
+    const { container } = render(
+      <ExcalidrawViewer filePath="/tmp/diag3.excalidraw" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="excalidraw-diagnostics"]'),
+      ).not.toBeNull();
+    });
+    fireEvent.click(
+      container.querySelector('[data-testid="excalidraw-diagnostics"]')!,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector(
+          '[data-testid="excalidraw-diagnostics-list"]',
+        ),
+      ).not.toBeNull();
+    });
+    expect(
+      container.querySelector('[data-testid="excalidraw-diagnostics-list"]')
+        ?.textContent,
+    ).toContain("填充纹理暂不支持");
+    // 重置缩放 → 告警收起。
+    fireEvent.click(
+      container.querySelector('[data-testid="viewer-zoom-value"]')!,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector(
+          '[data-testid="excalidraw-diagnostics-list"]',
+        ),
+      ).toBeNull();
+    });
+    // 占位卡仍在（诊断未消失，只是列表收起）。
+    expect(
+      container.querySelectorAll('[data-testid="excalidraw-placeholder-card"]')
+        .length,
+    ).toBe(1);
+  });
+
+  it("无法定位 rect 的诊断只进聚合告警，不产占位卡", async () => {
+    invokeMock.mockResolvedValue({
+      elements: [EL({ id: "r1", kind: "rectangle" })],
+      diagnostics: [
+        {
+          kind: "file-invalid",
+          elementId: null,
+          detail: "文件 f2 缺 dataURL",
+        },
+      ],
+    });
+    const { container } = render(
+      <ExcalidrawViewer filePath="/tmp/diag4.excalidraw" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="excalidraw-diagnostics"]'),
+      ).not.toBeNull();
+    });
+    expect(
+      container.querySelectorAll('[data-testid="excalidraw-placeholder-card"]')
+        .length,
+    ).toBe(0);
+  });
+});

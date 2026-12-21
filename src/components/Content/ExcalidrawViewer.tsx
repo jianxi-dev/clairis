@@ -63,9 +63,72 @@ export interface ExcalidrawFile {
   dataURL: string;
 }
 
+export interface ExcalidrawDiagnostic {
+  kind: string;
+  elementId?: string | null;
+  detail: string;
+}
+
 export interface ExcalidrawScene {
   elements: ExcalidrawElement[];
   files?: ExcalidrawFile[];
+  diagnostics?: ExcalidrawDiagnostic[];
+}
+
+/** 诊断 kind → 占位卡类型名（未知 token 原样显示）。 */
+function diagnosticLabel(kind: string): string {
+  switch (kind) {
+    case "unsupported-fill":
+      return "填充纹理";
+    case "unsupported-font":
+      return "字体";
+    case "unsupported-pressures":
+      return "压感笔迹";
+    case "unsupported-frame":
+      return "画框";
+    case "unknown-element":
+      return "未知元素";
+    case "file-invalid":
+      return "嵌入文件";
+    case "file-too-large":
+      return "嵌入文件";
+    default:
+      return kind;
+  }
+}
+
+interface PlaceholderRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 把诊断关联到元素原位：按 elementId 在 elements 里定位（用其 rect）。
+ * 无法定位 rect 的诊断（无 id / files 类）不产占位卡，只进聚合告警。
+ */
+function placeholderRects(
+  diagnostics: ExcalidrawDiagnostic[],
+  elements: ExcalidrawElement[],
+): { label: string; rect: PlaceholderRect }[] {
+  if (diagnostics.length === 0) return [];
+  const byId = new Map<string, ExcalidrawElement>();
+  elements.forEach((el) => {
+    if (el.id) byId.set(el.id, el);
+  });
+  const out: { label: string; rect: PlaceholderRect }[] = [];
+  for (const diag of diagnostics) {
+    const id = diag.elementId;
+    if (!id) continue;
+    const el = byId.get(id);
+    if (!el) continue;
+    out.push({
+      label: diagnosticLabel(diag.kind),
+      rect: { x: el.x, y: el.y, w: el.width, h: el.height },
+    });
+  }
+  return out;
 }
 
 interface ExcalidrawViewerProps {
@@ -494,6 +557,7 @@ export default function ExcalidrawViewer({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const [baseSize, setBaseSize] = useState({ width: 0, height: 0 });
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const dragRef = useRef<{
     id: number;
     startX: number;
@@ -509,6 +573,7 @@ export default function ExcalidrawViewer({
   useEffect(() => {
     setPan({ x: 0, y: 0 });
     setDragging(false);
+    setDiagnosticsOpen(false);
     dragRef.current = null;
   }, [filePath]);
 
@@ -559,6 +624,11 @@ export default function ExcalidrawViewer({
     return map;
   }, [elements]);
   const bounds = useMemo(() => sceneBounds(elements), [elements]);
+  const diagnostics = useMemo(() => scene?.diagnostics ?? [], [scene]);
+  const placeholders = useMemo(
+    () => placeholderRects(diagnostics, elements),
+    [diagnostics, elements],
+  );
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const bindViewport = useCallback(
@@ -664,7 +734,43 @@ export default function ExcalidrawViewer({
           onReset={() => {
             reset();
             setPan({ x: 0, y: 0 });
+            setDiagnosticsOpen(false);
           }}
+          leading={
+            diagnostics.length > 0 ? (
+              <>
+                <span
+                  className="excalidraw-diagnostics-badge"
+                  data-testid="excalidraw-diagnostics"
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={diagnosticsOpen}
+                  onClick={() => setDiagnosticsOpen((v) => !v)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setDiagnosticsOpen((v) => !v);
+                    }
+                  }}
+                >
+                  {diagnostics.length} 项不支持元素
+                </span>
+                {diagnosticsOpen ? (
+                  <ul
+                    className="excalidraw-diagnostics-list"
+                    data-testid="excalidraw-diagnostics-list"
+                  >
+                    {diagnostics.map((d, i) => (
+                      <li key={i}>
+                        <strong>{diagnosticLabel(d.kind)}</strong>
+                        <span>{d.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </>
+            ) : null
+          }
         />
         {elements.length === 0 ? (
           <p style={{ color: "var(--viewer-ink-3)" }}>（空白画布）</p>
@@ -763,6 +869,23 @@ export default function ExcalidrawViewer({
                       markerIdPrefix={`${markerScope}-${i}`}
                       fileById={fileById}
                     />
+                  ))}
+                  {placeholders.map((ph, i) => (
+                    <foreignObject
+                      key={`ph-${i}`}
+                      x={ph.rect.x}
+                      y={ph.rect.y}
+                      width={Math.max(ph.rect.w, 1)}
+                      height={Math.max(ph.rect.h, 1)}
+                      data-testid="excalidraw-placeholder-card"
+                      data-diagnostic-kind={ph.label}
+                    >
+                      <div className="excalidraw-placeholder-card">
+                        <span className="excalidraw-placeholder-text">
+                          {ph.label} · 暂不支持
+                        </span>
+                      </div>
+                    </foreignObject>
                   ))}
                 </svg>
               </div>
