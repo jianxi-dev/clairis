@@ -1,0 +1,26 @@
+[
+  {
+    "state": "open-rotated",
+    "screenshot": "/private/tmp/opencode/ffb-3-1/.artifacts/2989/open-rotated.png",
+    "assertion": "passed",
+    "renderedKinds": 1
+  },
+  {
+    "state": "switch-dash-arrow",
+    "screenshot": "/private/tmp/opencode/ffb-3-1/.artifacts/2989/switch-dash-arrow.png",
+    "assertion": "passed",
+    "renderedKinds": 1
+  },
+  {
+    "state": "image-files",
+    "screenshot": "/private/tmp/opencode/ffb-3-1/.artifacts/2989/image-files.png",
+    "assertion": "passed",
+    "renderedKinds": 1
+  },
+  {
+    "state": "deleted-filtered",
+    "screenshot": "/private/tmp/opencode/ffb-3-1/.artifacts/2989/deleted-filtered.png",
+    "assertion": "passed",
+    "renderedKinds": 1
+  }
+]

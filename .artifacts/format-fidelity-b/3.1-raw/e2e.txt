@@ -1,0 +1,12 @@
+      55 | }
+      56 |
+        at expectNoModeToggleInMenu (/private/tmp/opencode/ffb-3-1/e2e/helpers/pane-mode.ts:53:63)
+        at /private/tmp/opencode/ffb-3-1/e2e/tauri/format-readonly-diagrams.spec.ts:104:3
+
+    Error Context: test-results/tauri-format-readonly-diag-dd5f1-viewer-沙箱（iframe-渲染，不进-CM6）-tauri-mocked-retry1/error-context.md
+
+  3 failed
+    [tauri-mocked] › e2e/tauri/format-readonly-diagrams.spec.ts:29:1 › 打开 .xmind 路由到只读大纲 viewer（根 / 子 / 孙主题可见，不进 CM6） 
+    [tauri-mocked] › e2e/tauri/format-readonly-diagrams.spec.ts:58:1 › 打开 .excalidraw 路由到只读 SVG 画布（矩形 / 椭圆 / 文本 / 箭头可见，不进 CM6） 
+    [tauri-mocked] › e2e/tauri/format-readonly-diagrams.spec.ts:82:1 › 打开 .drawio 路由到官方 viewer 沙箱（iframe 渲染，不进 CM6） 
+  4 passed (54.5s)

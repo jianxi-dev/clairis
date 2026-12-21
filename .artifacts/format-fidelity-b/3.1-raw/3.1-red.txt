@@ -1,0 +1,40 @@
+1443 | pub fn embedded_defaults(spec: &SurfaceSpec) -> Vec<SurfaceItem> {
+     |        ^^^^^^^^^^^^^^^^^
+
+warning: function `validate_translation_endpoint` is never used
+  --> src/validation.rs:10:8
+   |
+10 | pub fn validate_translation_endpoint(url_str: &str, is_ollama: bool) -> Result<Url, AppError> {
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `detect_xlsx` is never used
+  --> src/xlsx_viewer.rs:69:8
+   |
+69 | pub fn detect_xlsx(path: &Path) -> Result<(), AppError> {
+   |        ^^^^^^^^^^^
+
+warning: function `detect_xmind` is never used
+  --> src/xmind_viewer.rs:58:8
+   |
+58 | pub fn detect_xmind(path: &Path) -> Result<(), AppError> {
+   |        ^^^^^^^^^^^^
+
+warning: variable does not need to be mutable
+    --> src/index/service.rs:1040:36
+     |
+1040 |     fn wait_until<F: Fn() -> bool>(mut f: F, timeout_ms: u64) -> bool {
+     |                                    ----^
+     |                                    |
+     |                                    help: remove this `mut`
+
+warning: unused variable: `base`
+    --> src/sources.rs:1106:13
+     |
+1106 |         let base = dir.path();
+     |             ^^^^ help: if this is intentional, prefix it with an underscore: `_base`
+
+For more information about this error, try `rustc --explain E0609`.
+warning: `biaoyue` (lib test) generated 178 warnings (175 duplicates)
+error: could not compile `biaoyue` (lib test) due to 16 previous errors; 178 warnings emitted
+warning: build failed, waiting for other jobs to finish...
+warning: `biaoyue` (lib) generated 255 warnings (run `cargo fix --lib -p biaoyue` to apply 13 suggestions)

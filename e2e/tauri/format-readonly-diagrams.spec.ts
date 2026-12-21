@@ -381,3 +381,68 @@ test("excalidraw 绑定文字在容器内居中 + 深色主题配色滤镜 + 缩
     true,
   );
 });
+
+test("excalidraw 选定路径渲染：旋转 / 虚线箭头 / 图片 / isDeleted 过滤 + 零远程请求", async ({
+  page,
+}) => {
+  const external: string[] = [];
+  page.on("request", (r) => {
+    if (!r.url().startsWith("http://localhost")) external.push(r.url());
+  });
+
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_excalidraw_scene__ = {
+        elements: [
+          { id: "rot", kind: "rectangle", x: 100, y: 100, width: 120, height: 60,
+            angle: 25, strokeColor: "#1e1e1e", backgroundColor: "#a5d8ff",
+            text: null, fontSize: null, points: [] },
+          { id: "dash", kind: "arrow", x: 100, y: 220, width: 200, height: 0,
+            angle: 0, strokeColor: "#1971c2", backgroundColor: "transparent",
+            text: null, fontSize: null, strokeStyle: "dashed",
+            arrowheadStart: "arrow", arrowheadEnd: "dot",
+            points: [[0, 0], [200, 0]] },
+          { id: "img", kind: "image", x: 100, y: 300, width: 80, height: 50,
+            angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent",
+            text: null, fontSize: null, imageId: "f1", points: [] },
+          { id: "gone", kind: "rectangle", x: 400, y: 400, width: 50, height: 50,
+            angle: 0, strokeColor: "#1e1e1e", backgroundColor: "#eee",
+            text: null, fontSize: null, points: [], isDeleted: true }
+        ],
+        files: [
+          { id: "f1", mimeType: "image/png", dataURL: "data:image/png;base64,AAAA" }
+        ]
+      };
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/path.excalidraw", "");
+  const svg = page.getByTestId("excalidraw-svg");
+  await expect(svg).toHaveCount(1);
+
+  const rotated = svg.locator('[data-kind="rectangle"]').first();
+  await expect(rotated).toHaveAttribute("transform", /rotate\(25/);
+
+  const arrow = svg.locator("polyline[data-kind='arrow']");
+  await expect(arrow).toHaveCount(1);
+  await expect(arrow).toHaveAttribute("stroke-dasharray", "12 8");
+  const markerStart = await arrow.getAttribute("marker-start");
+  const markerEnd = await arrow.getAttribute("marker-end");
+  expect(markerStart).toMatch(/^url\(#/);
+  expect(markerEnd).toMatch(/^url\(#/);
+  expect(markerStart).not.toBe(markerEnd);
+
+  const image = svg.locator("image");
+  await expect(image).toHaveCount(1);
+  expect((await image.getAttribute("href"))?.startsWith("data:image/")).toBe(
+    true,
+  );
+
+  await expect(svg.locator('[data-kind="rectangle"]')).toHaveCount(1);
+  expect(await svg.locator("[data-kind]").count()).toBe(3);
+
+  expect(external).toEqual([]);
+});
