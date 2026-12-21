@@ -17,6 +17,8 @@ import { useDataSourceScope } from "../../hooks/useDataSourceScope";
 import {
   makeEvidenceUnit,
   makeSourceRef,
+  filterEvidenceCards,
+  makeEvidenceQuote,
   type EvidenceUnit,
 } from "../../lib/agent/evidence";
 import {
@@ -404,10 +406,21 @@ function ContextChips() {
   );
 }
 
-/** 证据卡列表（票 2.4）：展示已存证据卡，可删除。 */
+/** 证据卡列表（票 2.4 / 2.2）：展示已存证据卡，支持关键词过滤、Markdown 引用块与删除。 */
 function EvidenceCardList() {
   const cards = useAiEntryStore((s) => s.evidenceCards);
   const loading = useAiEntryStore((s) => s.evidenceLoading);
+  const [filter, setFilter] = useState("");
+  const filtered = filterEvidenceCards(cards, filter);
+
+  const copyQuote = (text: string) => {
+    try {
+      void navigator.clipboard?.writeText(text).catch(() => undefined);
+    } catch {
+      /* ignore */
+    }
+  };
+
   if (cards.length === 0 && !loading) {
     return (
       <div
@@ -424,37 +437,82 @@ function EvidenceCardList() {
       data-evidence-list
       className="shrink-0 border-b border-[var(--app-border)] px-2 py-1"
     >
-      <div className="mb-0.5 text-xs text-[var(--app-text-3)]">证据卡</div>
-      <div className="flex max-h-32 flex-col gap-1 overflow-y-auto">
-        {cards.map((card) => (
-          <div
-            key={card.evidenceId}
-            data-evidence-card
-            data-evidence-id={card.evidenceId}
-            className="flex items-start gap-1 rounded border border-[var(--app-border)] px-1.5 py-1"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-xs text-[var(--app-text-2)]">
-                {card.text || card.sourceRef?.quote || "（空）"}
-              </div>
-              <div className="text-[10px] text-[var(--app-text-3)]">
-                {card.unitKind} · {card.sourceRef?.title ?? ""}
-              </div>
-            </div>
-            <button
-              type="button"
-              data-evidence-delete
-              aria-label="删除证据卡"
-              title="删除证据卡"
-              onClick={() =>
-                void useAiEntryStore.getState().deleteEvidenceCard(card.evidenceId)
-              }
-              className="shrink-0 rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+      <div className="mb-0.5 flex items-center justify-between text-xs text-[var(--app-text-3)]">
+        <span>证据卡</span>
+        <span>{filtered.length}/{cards.length}</span>
+      </div>
+      <input
+        data-evidence-filter
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        placeholder="筛选证据卡…"
+        className="mb-1 w-full rounded border border-[var(--app-border)] bg-[var(--app-sunken)] px-1.5 py-0.5 text-xs text-[var(--app-text)] outline-none"
+      />
+      {filtered.length === 0 && (
+        <div
+          data-evidence-empty
+          className="py-1 text-xs text-[var(--app-text-3)]"
+        >
+          无匹配
+        </div>
+      )}
+      <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
+        {filtered.map((card) => {
+          const quote = makeEvidenceQuote(card);
+          const subtitle = card.url ?? "";
+          return (
+            <div
+              key={card.evidenceId}
+              data-evidence-card
+              data-evidence-id={card.evidenceId}
+              className="flex items-start gap-1 rounded border border-[var(--app-border)] px-1.5 py-1"
             >
-              <Icon name="close" size={12} />
-            </button>
-          </div>
-        ))}
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs text-[var(--app-text-2)]">
+                  {card.text || card.sourceRef?.quote || "（空）"}
+                </div>
+                <div className="truncate text-[10px] text-[var(--app-text-3)]">
+                  {card.extraction ?? card.unitKind} ·{" "}
+                  {card.sourceRef?.title ?? ""}
+                  {subtitle ? ` · ${subtitle}` : ""}
+                </div>
+                <div className="text-[10px] text-[var(--app-text-3)]">
+                  {card.capturedAt}
+                </div>
+                <div className="mt-0.5 flex items-start gap-1">
+                  <pre
+                    data-evidence-quote
+                    className="min-w-0 flex-1 whitespace-pre-wrap break-all rounded bg-[var(--app-sunken)] px-1 py-0.5 text-[10px] text-[var(--app-text-2)]"
+                  >
+                    {quote}
+                  </pre>
+                  <button
+                    type="button"
+                    data-evidence-copy-quote
+                    aria-label="复制引用块"
+                    title="复制引用块"
+                    onClick={() => copyQuote(quote)}
+                    className="shrink-0 rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+                  >
+                    <Icon name="copy" size={12} />
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-evidence-delete
+                aria-label="删除证据卡"
+                title="删除证据卡"
+                onClick={() =>
+                  void useAiEntryStore.getState().deleteEvidenceCard(card.evidenceId)
+                }
+                className="shrink-0 rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+              >
+                <Icon name="close" size={12} />
+              </button>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

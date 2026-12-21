@@ -137,6 +137,40 @@ fn normalize_card(value: &Value) -> Result<(String, Value), AppError> {
             MAX_EVIDENCE_UNIT_BYTES
         )));
     }
+    let extraction = match obj.get("extraction") {
+        None => None,
+        Some(Value::String(s)) if s == "selection" || s == "page" => {
+            Some(Value::String(s.clone()))
+        }
+        Some(_) => {
+            return Err(AppError::Validation {
+                context: "evidence_save".into(),
+                message: "extraction 必须是 \"selection\" 或 \"page\"".into(),
+            })
+        }
+    };
+    let url = match obj.get("url") {
+        None => None,
+        Some(Value::String(s)) => {
+            let parsed = url::Url::parse(s).map_err(|_| AppError::Validation {
+                context: "evidence_save".into(),
+                message: format!("非法 url: {s}"),
+            })?;
+            if parsed.scheme() != "http" && parsed.scheme() != "https" {
+                return Err(AppError::Validation {
+                    context: "evidence_save".into(),
+                    message: format!("url 必须是 http(s): {s}"),
+                });
+            }
+            Some(Value::String(s.clone()))
+        }
+        Some(_) => {
+            return Err(AppError::Validation {
+                context: "evidence_save".into(),
+                message: "url 必须是字符串".into(),
+            })
+        }
+    };
     let mut out = obj.clone();
     out.insert("evidenceId".into(), Value::String(id.to_string()));
     out.insert("sourceRef".into(), Value::Object(source_ref.clone()));
@@ -146,6 +180,12 @@ fn normalize_card(value: &Value) -> Result<(String, Value), AppError> {
     out.insert("gaps".into(), Value::Array(gaps));
     out.insert("capturedAt".into(), Value::String(captured_at));
     out.insert("revision".into(), Value::String(revision.to_string()));
+    if let Some(v) = extraction {
+        out.insert("extraction".into(), v);
+    }
+    if let Some(v) = url {
+        out.insert("url".into(), v);
+    }
     Ok((id.to_string(), Value::Object(out)))
 }
 
@@ -448,6 +488,75 @@ mod tests {
             serde_json::from_slice(&std::fs::read(evidence_dir(&base).join("ev-unit-1.json")).unwrap())
                 .unwrap();
         assert_eq!(stored, saved);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn 页面证据卡扩展字段落盘并保留() {
+        let base = temp_base("page-fields");
+        let mut c = card("ev-page-1");
+        c["url"] = json!("https://example.com/page");
+        c["extraction"] = json!("selection");
+        let saved = save_evidence_in(&base, &c).unwrap();
+        assert_eq!(saved["url"], "https://example.com/page");
+        assert_eq!(saved["extraction"], "selection");
+        assert_eq!(saved["text"], "证据正文");
+        assert!(saved.get("sourceRef").is_some());
+        assert_eq!(saved["revision"], "r1");
+        let stored: Value = serde_json::from_slice(
+            &std::fs::read(evidence_dir(&base).join("ev-page-1.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stored["url"], "https://example.com/page");
+        assert_eq!(stored["extraction"], "selection");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn 非法_extraction_拒绝且文件不变() {
+        let base = temp_base("bad-extraction");
+        save_evidence_in(&base, &card("ev-keep")).unwrap();
+        let before = dir_names(&evidence_dir(&base));
+        let mut bad = card("ev-bad-extract");
+        bad["extraction"] = json!("screenshot");
+        let err = save_evidence_in(&base, &bad).unwrap_err();
+        assert!(
+            matches!(err, AppError::Validation { .. }),
+            "非法 extraction 应校验失败"
+        );
+        assert_eq!(before, dir_names(&evidence_dir(&base)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn 非法_url_拒绝且文件不变() {
+        let base = temp_base("bad-url");
+        save_evidence_in(&base, &card("ev-keep")).unwrap();
+        let before = dir_names(&evidence_dir(&base));
+        for bad_url in ["ftp://example.com/a", "javascript:alert(1)", "not a url", ""] {
+            let mut bad = card("ev-bad-url");
+            bad["url"] = json!(bad_url);
+            let err = save_evidence_in(&base, &bad).unwrap_err();
+            assert!(
+                matches!(err, AppError::Validation { .. }),
+                "非法 url 应校验失败: {bad_url:?}"
+            );
+            assert_eq!(before, dir_names(&evidence_dir(&base)));
+        }
+        let mut non_string = card("ev-bad-url-type");
+        non_string["url"] = json!(123);
+        let err = save_evidence_in(&base, &non_string).unwrap_err();
+        assert!(matches!(err, AppError::Validation { .. }));
+        assert_eq!(before, dir_names(&evidence_dir(&base)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn 无扩展字段的既有卡片仍可保存() {
+        let base = temp_base("no-fields");
+        let saved = save_evidence_in(&base, &card("ev-plain")).unwrap();
+        assert!(saved.get("url").is_none());
+        assert!(saved.get("extraction").is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 

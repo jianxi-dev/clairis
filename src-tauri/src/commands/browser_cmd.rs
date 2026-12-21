@@ -790,6 +790,82 @@ const EXTRACT_JS: &str = r#"(function(){
 })();
 "#;
 
+/// 页面选区捕获初始化脚本（browser-agent-evidence-6a D5/D7）：仅主框架
+/// 生效，监听 `selectionchange` / `mouseup` / `keyup`（防抖 120ms），把非空
+/// 选区文本 + 视口矩形 + 标题 + URL 经既有注入桥回传 `selection` 消息；选区
+/// 清空时回传 `text:""` 让宿主清除入口。相同文本/URL 不重复上报。仅读选区，
+/// 不点击 / 不输入 / 不导航。
+const SELECTION_JS: &str = r#"(function(){
+  if (window.top !== window) return;
+  if (window.__biaoyueSelectionHook) return;
+  window.__biaoyueSelectionHook = true;
+  var PAYLOAD_LIMIT = 60000;
+  var TRUNCATED_MARKER = '…[truncated]';
+  var lastText = null;
+  var lastUrl = null;
+  var timer = null;
+  function safeTrim(s) {
+    return String(s == null ? '' : s).replace(/^\s+|\s+$/g, '');
+  }
+  function currentUrl() {
+    try { return String(location.href || ''); } catch (e) { return ''; }
+  }
+  function currentTitle() {
+    try { return String(document.title || ''); } catch (e) { return ''; }
+  }
+  function readSelection() {
+    var text = '';
+    var rect = null;
+    try {
+      var sel = window.getSelection ? window.getSelection() : null;
+      if (sel && sel.rangeCount > 0) {
+        text = safeTrim(String(sel.toString() || ''));
+        if (text) {
+          var r = sel.getRangeAt(0).getBoundingClientRect();
+          if (r) {
+            rect = {
+              x: Math.round(Number(r.left) || 0),
+              y: Math.round(Number(r.top) || 0),
+              w: Math.round(Number(r.width) || 0),
+              h: Math.round(Number(r.height) || 0)
+            };
+          }
+        }
+      }
+    } catch (e) {}
+    if (text.length > PAYLOAD_LIMIT) {
+      text = text.slice(0, PAYLOAD_LIMIT - TRUNCATED_MARKER.length) + TRUNCATED_MARKER;
+    }
+    return { text: text, rect: rect };
+  }
+  function flush() {
+    timer = null;
+    var url = currentUrl();
+    var res = readSelection();
+    if (res.text === lastText && url === lastUrl) return;
+    lastText = res.text;
+    lastUrl = url;
+    try {
+      if (window.__biaoyueBridge) {
+        window.__biaoyueBridge.post('selection', {
+          text: res.text,
+          rect: res.text ? res.rect : null,
+          title: currentTitle(),
+          url: url
+        });
+      }
+    } catch (e) {}
+  }
+  function schedule() {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(flush, 120);
+  }
+  document.addEventListener('selectionchange', schedule);
+  window.addEventListener('mouseup', schedule);
+  window.addEventListener('keyup', schedule);
+})();
+"#;
+
 struct HistoryEvent {
     url: String,
     kind: String,
@@ -1544,6 +1620,7 @@ fn make_builder(
         .initialization_script(BRIDGE_JS)
         .initialization_script(FIND_JS)
         .initialization_script(EXTRACT_JS)
+        .initialization_script(SELECTION_JS)
         .initialization_script(HISTORY_JS);
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
@@ -3089,5 +3166,25 @@ mod tests {
             .as_str()
             .map(|s| s.starts_with("truncated"))
             .unwrap_or(false)));
+    }
+
+    #[test]
+    fn selection_hook_仅主框架且经注入桥回传_防抖去重与截断() {
+        assert!(SELECTION_JS.contains("window.top !== window"));
+        assert!(SELECTION_JS.contains("setTimeout(flush, 120)"));
+        for ev in ["selectionchange", "mouseup", "keyup"] {
+            assert!(
+                SELECTION_JS.contains(ev),
+                "缺少事件监听 {ev}"
+            );
+        }
+        assert!(SELECTION_JS.contains("post('selection'"));
+        for key in ["text:", "rect:", "title:", "url:"] {
+            assert!(SELECTION_JS.contains(key), "缺少负载键 {key}");
+        }
+        assert!(SELECTION_JS.contains("res.text ? res.rect : null"));
+        assert!(SELECTION_JS.contains("res.text === lastText && url === lastUrl"));
+        assert!(SELECTION_JS.contains("PAYLOAD_LIMIT = 60000"));
+        assert!(SELECTION_JS.contains("TRUNCATED_MARKER"));
     }
 }
