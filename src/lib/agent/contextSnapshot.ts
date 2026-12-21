@@ -1,5 +1,6 @@
 import type { Tab } from "../../types";
 import { getEditorView } from "../../editors/editorRef";
+import { useStore } from "../../stores/index";
 import { makeSourceRef, truncateUtf8 } from "./evidence";
 
 export interface ContextSnapshotSelection {
@@ -17,6 +18,44 @@ export interface ContextSnapshot {
   baseRevision: string;
   selection: ContextSnapshotSelection;
   beforeText: string;
+}
+
+/** 把绝对路径归一成 POSIX 相对路径（最长 root 前缀）。 */
+function toPosixRel(path: string, root: string): string | null {
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const abs = norm(path);
+  const base = norm(root);
+  if (abs === base) return "";
+  if (!abs.startsWith(`${base}/`)) return null;
+  return abs.slice(base.length + 1);
+}
+
+/**
+ * 当前文档属已注册源时取真实 sourceId + docKey（`"<source_id>:<rel_path>"`）；
+ * 不属任何源（含临时句柄文档）时返回 null，调用方回落 `local-doc` 占位。
+ */
+function resolveRegisteredSource(
+  path: string,
+): { sourceId: string; docKey: string } | null {
+  if (!path) return null;
+  const { sources } = useStore.getState();
+  let best: { sourceId: string; rel: string; depth: number } | null = null;
+  for (const source of sources) {
+    if (source.archivedAt) continue;
+    for (const root of source.roots) {
+      const rel = toPosixRel(path, root);
+      if (rel === null) continue;
+      const depth = root.replace(/\\/g, "/").replace(/\/+$/, "").split("/").length;
+      if (!best || depth > best.depth) {
+        best = { sourceId: source.id, rel, depth };
+      }
+    }
+  }
+  if (!best) return null;
+  return {
+    sourceId: best.sourceId,
+    docKey: `${best.sourceId}:${best.rel}`,
+  };
 }
 
 export const MAX_BEFORE_TEXT_BYTES = 8192;
@@ -98,6 +137,7 @@ export function captureContextSnapshot(input: {
   const cut = truncateUtf8Bytes(beforeSource, MAX_BEFORE_TEXT_BYTES);
 
   const path = snapshotPath(tab);
+  const registered = resolveRegisteredSource(path);
 
   return freezeSnapshot({
     panelId,
@@ -107,8 +147,12 @@ export function captureContextSnapshot(input: {
     baseRevision: snapshotRevision(tab),
     selection: selectionOffsets,
     beforeText: cut.text,
-    ...(path ? { docKey: `doc:${path}` } : {}),
-    ...(tab.documentHandle?.id ? { sourceId: tab.documentHandle.id } : {}),
+    ...(registered
+      ? { sourceId: registered.sourceId, docKey: registered.docKey }
+      : {
+          ...(path ? { docKey: `doc:${path}` } : {}),
+          ...(tab.documentHandle?.id ? { sourceId: "local-doc" } : {}),
+        }),
   });
 }
 
@@ -124,5 +168,7 @@ export function snapshotSourceRef(
     revision: snapshot.baseRevision,
     quote: snapshot.beforeText.slice(0, 200),
     capturedAt: new Date().toISOString(),
+    ...(snapshot.sourceId ? { sourceId: snapshot.sourceId } : {}),
+    ...(snapshot.docKey ? { docKey: snapshot.docKey } : {}),
   });
 }

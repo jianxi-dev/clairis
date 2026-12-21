@@ -27,6 +27,7 @@ import {
 } from "../hooks/useAiEntry";
 import { humanizeAgentError } from "../lib/aiErrors";
 import { useEditorStore } from "../stores/editorStore";
+import { useStore } from "../stores/index";
 
 function rustConfig(theme: string) {
   return {
@@ -270,6 +271,102 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
       expect(useAiEntryStore.getState().submitting).toBe(false);
     });
     expect(reloadAppConfigMock).not.toHaveBeenCalled();
+  });
+
+  it("单源作用域：invoke 带 sourceId，省略 allSources", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_config_snapshots") return Promise.resolve([]);
+      if (cmd === "load_config") return Promise.resolve(rustConfig("light"));
+      if (cmd === "run_agent_turn")
+        return Promise.resolve({
+          text: "回答",
+          turns: 1,
+          toolCalls: [],
+          citations: [],
+          warnings: [],
+          turnId: "turn-test",
+        });
+      return Promise.resolve(null);
+    });
+    useStore.getState().setSourceList([
+      {
+        id: "alpha",
+        name: "甲",
+        roots: ["/Users/test/alpha"],
+        excludeGlobs: [],
+        default: true,
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+
+    submitConfirmed("当前源讲了什么？");
+    await vi.waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some((c) => c[0] === "run_agent_turn"),
+      ).toBe(true);
+    });
+    const call = invokeMock.mock.calls.find((c) => c[0] === "run_agent_turn");
+    const args = call?.[1] as { sourceId?: string; allSources?: boolean };
+    expect(args.sourceId).toBe("alpha");
+    expect(args.allSources).toBeUndefined();
+  });
+
+  it("全部数据源：invoke 带 allSources，省略 sourceId", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_config_snapshots") return Promise.resolve([]);
+      if (cmd === "load_config") return Promise.resolve(rustConfig("light"));
+      if (cmd === "run_agent_turn")
+        return Promise.resolve({
+          text: "回答",
+          turns: 1,
+          toolCalls: [],
+          citations: [],
+          warnings: [],
+          turnId: "turn-test",
+        });
+      return Promise.resolve(null);
+    });
+    useStore.getState().setCurrentSourceId("all");
+
+    submitConfirmed("全部源里找什么？");
+    await vi.waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some((c) => c[0] === "run_agent_turn"),
+      ).toBe(true);
+    });
+    const call = invokeMock.mock.calls.find((c) => c[0] === "run_agent_turn");
+    const args = call?.[1] as { sourceId?: string; allSources?: boolean };
+    expect(args.allSources).toBe(true);
+    expect(args.sourceId).toBeUndefined();
+  });
+
+  it("无源：invoke 省略 sourceId 与 allSources", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_config_snapshots") return Promise.resolve([]);
+      if (cmd === "load_config") return Promise.resolve(rustConfig("light"));
+      if (cmd === "run_agent_turn")
+        return Promise.resolve({
+          text: "回答",
+          turns: 1,
+          toolCalls: [],
+          citations: [],
+          warnings: [],
+          turnId: "turn-test",
+        });
+      return Promise.resolve(null);
+    });
+    useStore.getState().setSourceList([]);
+
+    submitConfirmed("随便问问");
+    await vi.waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some((c) => c[0] === "run_agent_turn"),
+      ).toBe(true);
+    });
+    const call = invokeMock.mock.calls.find((c) => c[0] === "run_agent_turn");
+    const args = call?.[1] as { sourceId?: string; allSources?: boolean };
+    expect(args.sourceId).toBeUndefined();
+    expect(args.allSources).toBeUndefined();
   });
 
   it("humanizeAgentError 覆盖 provider / turnLimit", () => {

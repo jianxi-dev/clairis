@@ -1779,6 +1779,57 @@ function aiCurrentDocQaReply(args) {
   return reply;
 }
 
+function aiSourceQaReply(args) {
+  var fixture = window.__biaoyue_source_qa__ || {};
+  var citations = Array.isArray(fixture.citations)
+    ? fixture.citations
+    : [
+        {
+          sourceId: args.sourceId || "alpha",
+          relPath: "说明.md",
+          kind: "markdown",
+          locator: { headingPath: ["说明"] },
+          quote: "资料树根层文件。",
+        },
+      ];
+  if (fixture.unknownAnchor && citations[0]) {
+    citations[0] = Object.assign({}, citations[0], {
+      locator: { unitId: "missing-anchor" },
+    });
+  }
+  var units = citations.map(function (c, i) {
+    var docKey = c.sourceId + ":" + c.relPath;
+    return {
+      evidenceId: "ev-" + (i + 1),
+      sourceRef: {
+        sourceId: c.sourceId,
+        docKey: docKey,
+        kind: c.kind || "markdown",
+        title: c.relPath.split("/").pop() || docKey,
+        locator: c.locator || {},
+        quote: c.quote || "",
+        revision: "rev",
+        capturedAt: new Date().toISOString(),
+      },
+      unitKind: c.kind === "xlsx" ? "sheet-range" : "paragraph",
+      text: c.quote || docKey,
+      score: 1,
+      gaps: [],
+    };
+  });
+  var text = units
+    .map(function (u, i) {
+      return "引用" + (i + 1) + " [[ev:" + u.evidenceId + "]]";
+    })
+    .join(" ");
+  var reply = aiReply(text, ["workspace_search"], 2);
+  reply.citations = units.map(function (u) {
+    return { evidenceId: u.evidenceId, sourceRef: u.sourceRef };
+  });
+  reply.evidence = units;
+  return reply;
+}
+
 function aiRunAgentTurn(args) {
   var messages = args && args.messages ? args.messages : [];
   var turnId = args && args.turnId ? args.turnId : "turn-mock";
@@ -1799,6 +1850,14 @@ function aiRunAgentTurn(args) {
     var illegalReply = aiReply("结论 [[ev:ev-9]]", [], 1);
     illegalReply.warnings = ["invalid-citation: ev-9 不在本次证据包内，已从回答剥离"];
     return Promise.resolve(illegalReply);
+  }
+
+  if (text.indexOf("未知锚点") >= 0 && args && (args.sourceId || args.allSources)) {
+    var unknownReply = aiSourceQaReply(args);
+    if (unknownReply.citations && unknownReply.citations[0] && unknownReply.citations[0].sourceRef) {
+      unknownReply.citations[0].sourceRef.locator = { unitId: "missing-anchor" };
+    }
+    return Promise.resolve(unknownReply);
   }
 
   if (text.indexOf("未知锚点") >= 0) {
@@ -1825,6 +1884,13 @@ function aiRunAgentTurn(args) {
 
   if (args && args.handleId && text.indexOf("当前文档") >= 0) {
     return Promise.resolve(aiCurrentDocQaReply(args));
+  }
+
+  // 工作区问答（data-sources-local-index 5.2 / #2938）：按会话作用域返回源引用。
+  // 夹具：window.__biaoyue_source_qa__ = { citations: [{sourceId, relPath,
+  // kind, locator, quote}], unknownAnchor?: bool, all?: bool }。
+  if (args && (args.sourceId || args.allSources)) {
+    return Promise.resolve(aiSourceQaReply(args));
   }
 
   if (text.indexOf("取消测试") >= 0) {

@@ -470,6 +470,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         const beforeSnapshot =
           before.length > 0 ? before[before.length - 1] : null;
 
+        const currentSourceId = useStore.getState().currentSourceId;
         const reply = await invoke<AgentReply>("run_agent_turn", {
           messages: [{ role: "user", content: trimmed }],
           turnId,
@@ -478,6 +479,11 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           ...(snapshot
             ? { panelId: snapshot.panelId, tabId: snapshot.tabId }
             : {}),
+          ...(currentSourceId === "all"
+            ? { allSources: true }
+            : currentSourceId
+              ? { sourceId: currentSourceId }
+              : {}),
         });
         const after = await invoke<string[]>("list_config_snapshots");
         const changed = after.length > before.length;

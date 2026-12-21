@@ -1,5 +1,6 @@
 import type { SourceRef } from "../../types";
 import { useStore } from "../../stores/index";
+import { openSourceDocument } from "../openSourceDocument";
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => {
@@ -9,6 +10,39 @@ function nextFrame(): Promise<void> {
       setTimeout(resolve, 0);
     }
   });
+}
+
+async function waitForTabRender(path: string): Promise<void> {
+  const tab = Object.values(useStore.getState().tabs).find(
+    (t) => (t.documentHandle?.canonicalPath ?? t.path) === path,
+  );
+  if (!tab) return;
+  for (let i = 0; i < 40; i += 1) {
+    await nextFrame();
+    const ready = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        ".preview-content, .cm-content, [data-testid='xlsx-viewer'], [data-testid='drawio-viewer']",
+      ),
+    ).some((el) => el.childElementCount > 0);
+    if (ready) return;
+  }
+}
+
+/**
+ * 源文档引用：docKey 形如 `"<sourceId>:<relPath>"`。返回 null 表示本地文档
+ * （`doc:/path`），走既有按路径切换页签的逻辑。
+ */
+function parseSourceDocKey(docKey: string): {
+  sourceId: string;
+  relPath: string;
+} | null {
+  if (!docKey || docKey.startsWith("doc:")) return null;
+  const idx = docKey.indexOf(":");
+  if (idx <= 0) return null;
+  const sourceId = docKey.slice(0, idx);
+  const relPath = docKey.slice(idx + 1);
+  if (!sourceId || !relPath) return null;
+  return { sourceId, relPath };
 }
 
 export function scrollDocumentTop(): void {
@@ -46,6 +80,17 @@ function findHeading(headingPath: string[]): HTMLElement | null {
 export async function locateCitation(sourceRef: SourceRef): Promise<boolean> {
   const loc = sourceRef.locator ?? {};
   const docKey = sourceRef.docKey ?? "";
+  const sourceDoc = parseSourceDocKey(docKey);
+  if (sourceDoc) {
+    const opened = await openSourceDocument(
+      sourceDoc.sourceId,
+      sourceDoc.relPath,
+    ).catch(() => null);
+    if (!opened) return false;
+    await waitForTabRender(opened.canonicalPath);
+    return locateInActiveDocument(loc, sourceRef);
+  }
+
   const path = docKey.startsWith("doc:/") ? docKey.slice(4) : "";
   if (path) {
     const st = useStore.getState();
@@ -57,6 +102,13 @@ export async function locateCitation(sourceRef: SourceRef): Promise<boolean> {
     }
   }
 
+  return locateInActiveDocument(loc, sourceRef);
+}
+
+async function locateInActiveDocument(
+  loc: SourceRef["locator"],
+  sourceRef: SourceRef,
+): Promise<boolean> {
   let target: HTMLElement | null = null;
 
   if (loc.sheet || loc.range) {

@@ -1056,7 +1056,20 @@ fn lookup_sources_snapshot(base: &Path) -> Vec<(crate::sources::Source, &'static
         .collect()
 }
 
-fn dispatch_workspace_search(base: &Path, args: &Value) -> String {
+/// 会话作用域（design D3 / D12）：`workspace_search` 未显式传 sourceId /
+/// sourceIds / allSources 时，用会话所选源（`source_id`）或显式全源
+/// （`all_sources`）兜底；两者都缺省时保持既有「默认源 / 唯一源」行为。
+#[derive(Debug, Clone, Default)]
+pub struct SessionSourceScope {
+    pub source_id: Option<String>,
+    pub all_sources: bool,
+}
+
+fn dispatch_workspace_search_with_scope(
+    base: &Path,
+    args: &Value,
+    scope: &SessionSourceScope,
+) -> String {
     if let Some(err) = reject_path(args, "workspace_search") {
         return err;
     }
@@ -1064,7 +1077,7 @@ fn dispatch_workspace_search(base: &Path, args: &Value) -> String {
         Some(q) if !q.trim().is_empty() => q.to_string(),
         _ => return tool_error("validation", "缺少 query 参数"),
     };
-    let source_id = args.get("sourceId").and_then(Value::as_str);
+    let explicit_source_id = args.get("sourceId").and_then(Value::as_str);
     let source_ids = args.get("sourceIds").and_then(Value::as_array).map(|arr| {
         arr.iter()
             .filter_map(Value::as_str)
@@ -1083,7 +1096,26 @@ fn dispatch_workspace_search(base: &Path, args: &Value) -> String {
             );
         }
     }
-    let all_sources = args.get("allSources").and_then(Value::as_bool).unwrap_or(false);
+    // 作用域判定（D3）：工具只要显式给出 sourceId / sourceIds / allSources 中
+    // 任意一个，就完全以显式参数为准，会话作用域整体让位；三者都缺省时才回落
+    // 会话作用域（source_id 非空优先，其次 all_sources），再回落既有默认行为。
+    let explicit_scope = args.get("sourceId").is_some()
+        || args.get("sourceIds").is_some()
+        || args.get("allSources").is_some();
+    let (source_id, all_sources) = if explicit_scope {
+        (
+            explicit_source_id.map(str::to_string),
+            args.get("allSources")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        )
+    } else {
+        let session_id = scope.source_id.clone().filter(|id| !id.trim().is_empty());
+        match session_id {
+            Some(id) => (Some(id), false),
+            None => (None, scope.all_sources),
+        }
+    };
     let kinds = args.get("kinds").and_then(Value::as_array).map(|arr| {
         arr.iter()
             .filter_map(Value::as_str)
@@ -1094,7 +1126,7 @@ fn dispatch_workspace_search(base: &Path, args: &Value) -> String {
 
     let request = crate::index::search::WorkspaceSearchRequest {
         query,
-        source_id: source_id.map(str::to_string),
+        source_id,
         source_ids,
         all_sources,
         kinds,
@@ -1137,6 +1169,10 @@ fn dispatch_workspace_search(base: &Path, args: &Value) -> String {
         })
         .collect();
     tool_ok(json!({ "hits": items }))
+}
+
+fn dispatch_workspace_search(base: &Path, args: &Value) -> String {
+    dispatch_workspace_search_with_scope(base, args, &SessionSourceScope::default())
 }
 
 fn indexed_revision(conn: &rusqlite::Connection, doc_key: &str) -> Option<String> {
@@ -1793,7 +1829,13 @@ fn parse_markdown_source_units(text: &str) -> Vec<SourceUnit> {
 
 /// 执行一个工具调用。任何失败都转成结构化 JSON 字符串（`{ok:false,error}`），
 /// 由循环回灌给模型；只有 `AgentError` 之外的意外才向上冒泡。
-pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, AgentError> {
+/// `scope` 为会话作用域，仅 `workspace_search` 缺省参数时生效。
+pub fn dispatch_tool_with_scope(
+    base: &Path,
+    name: &str,
+    args: &Value,
+    scope: &SessionSourceScope,
+) -> Result<String, AgentError> {
     match name {
         "read_config" => match load_config_at(base) {
             Ok(config) => {
@@ -2042,7 +2084,7 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
             }
             Ok(dispatch_source_list(base))
         }
-        "workspace_search" => Ok(dispatch_workspace_search(base, args)),
+        "workspace_search" => Ok(dispatch_workspace_search_with_scope(base, args, scope)),
         "table_query" => Ok(dispatch_table_query(base, args)),
         "suggestion_create" => {
             let turn_id = args.get("turnId").and_then(Value::as_str).unwrap_or("");
@@ -2071,6 +2113,11 @@ pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, Ag
             format!("未知工具 {other}"),
         ))),
     }
+}
+
+/// 无会话作用域的执行入口（既有调用方 / 测试沿用）。
+pub fn dispatch_tool(base: &Path, name: &str, args: &Value) -> Result<String, AgentError> {
+    dispatch_tool_with_scope(base, name, args, &SessionSourceScope::default())
 }
 
 // ── 循环 ────────────────────────────────────────────────────
@@ -2254,12 +2301,17 @@ fn drop_sink() -> ProgressSink {
     Arc::new(|_| {})
 }
 
-/// 工具执行器：默认 `dispatch_tool`；测试注入慢 / 大结果 / 计数执行器。
-pub type ToolExecutor =
-    Arc<dyn Fn(&Path, &str, &Value) -> Result<String, AgentError> + Send + Sync>;
+/// 工具执行器：默认 `dispatch_tool_with_scope`；测试注入慢 / 大结果 / 计数执行器。
+pub type ToolExecutor = Arc<
+    dyn Fn(&Path, &str, &Value, &SessionSourceScope) -> Result<String, AgentError>
+        + Send
+        + Sync,
+>;
 
 fn default_tool_executor() -> ToolExecutor {
-    Arc::new(|base, name, args| dispatch_tool(base, name, args))
+    Arc::new(|base, name, args, scope| {
+        dispatch_tool_with_scope(base, name, args, scope)
+    })
 }
 
 pub struct LoopOptions {
@@ -2268,6 +2320,7 @@ pub struct LoopOptions {
     pub panel_id: Option<String>,
     pub tab_id: Option<String>,
     pub evidence: Vec<crate::evidence::EvidenceUnit>,
+    pub source_scope: SessionSourceScope,
     pub tool_timeout: Duration,
     pub max_tool_result_bytes: usize,
     pub max_turn_result_bytes: usize,
@@ -2283,6 +2336,7 @@ impl Default for LoopOptions {
             panel_id: None,
             tab_id: None,
             evidence: Vec::new(),
+            source_scope: SessionSourceScope::default(),
             tool_timeout: Duration::from_millis(TOOL_TIMEOUT_MS),
             max_tool_result_bytes: MAX_TOOL_RESULT_BYTES,
             max_turn_result_bytes: MAX_TURN_RESULT_BYTES,
@@ -2480,9 +2534,10 @@ async fn run_loop_inner(
                 }
             }
             let executor = options.tools.clone();
+            let scope = options.source_scope.clone();
             let (tx, rx) = tokio::sync::oneshot::channel();
             let task = tokio::task::spawn_blocking(move || {
-                let outcome = executor(&base_path, &name, &args);
+                let outcome = executor(&base_path, &name, &args, &scope);
                 let _ = tx.send(outcome);
             });
             let raw = match tokio::time::timeout(timeout, rx).await {
@@ -3587,6 +3642,196 @@ mod tests {
         assert!(hits.iter().any(|h| h["sourceId"] == "a"));
         assert!(hits.iter().any(|h| h["sourceId"] == "b"));
         assert!(hits.iter().all(|h| h["evidenceId"].is_string()));
+    }
+
+    fn two_source_ws_base(tag: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = temp_base(tag);
+        let base = dir.path().to_path_buf();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("隐患.md"), "隐患排查").unwrap();
+        let a = test_source("a", "A 源", &root);
+        let b = test_source("b", "B 源", &root);
+        write_test_sources(&base, &[a.clone(), b.clone()]);
+        index_test_source(&base, &a);
+        index_test_source(&base, &b);
+        (dir, base)
+    }
+
+    fn ws_source_ids(raw: &str) -> Vec<String> {
+        let parsed: Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed["ok"], json!(true), "got {raw}");
+        parsed["result"]["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["sourceId"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn 会话_sourceId_限定_workspace_search_默认作用域() {
+        let (_dir, base) = two_source_ws_base("ws_session_scope");
+        let scope = SessionSourceScope {
+            source_id: Some("a".into()),
+            all_sources: false,
+        };
+        let raw = dispatch_tool_with_scope(
+            &base,
+            "workspace_search",
+            &json!({ "query": "隐患" }),
+            &scope,
+        )
+        .unwrap();
+        let ids = ws_source_ids(&raw);
+        assert!(!ids.is_empty(), "会话源应命中");
+        assert!(ids.iter().all(|id| id == "a"), "应限定单源：{ids:?}");
+    }
+
+    #[test]
+    fn 显式工具参数覆盖会话作用域() {
+        let (_dir, base) = two_source_ws_base("ws_explicit_wins");
+        let scope = SessionSourceScope {
+            source_id: Some("a".into()),
+            all_sources: false,
+        };
+        let raw = dispatch_tool_with_scope(
+            &base,
+            "workspace_search",
+            &json!({ "query": "隐患", "sourceId": "b" }),
+            &scope,
+        )
+        .unwrap();
+        let ids = ws_source_ids(&raw);
+        assert!(ids.iter().all(|id| id == "b"), "显式参数应胜出：{ids:?}");
+    }
+
+    #[test]
+    fn 会话全源_返回跨源结果() {
+        let (_dir, base) = two_source_ws_base("ws_session_all");
+        let scope = SessionSourceScope {
+            source_id: None,
+            all_sources: true,
+        };
+        let raw = dispatch_tool_with_scope(
+            &base,
+            "workspace_search",
+            &json!({ "query": "隐患" }),
+            &scope,
+        )
+        .unwrap();
+        let ids = ws_source_ids(&raw);
+        assert!(ids.iter().any(|id| id == "a"), "缺 a：{ids:?}");
+        assert!(ids.iter().any(|id| id == "b"), "缺 b：{ids:?}");
+    }
+
+    #[test]
+    fn 无会话作用域_保持既有默认行为() {
+        let (_dir, base) = two_source_ws_base("ws_no_session");
+        let raw = dispatch_tool(&base, "workspace_search", &json!({ "query": "隐患" })).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "双源无默认应 fail-closed：{raw}");
+        assert_eq!(parsed["error"]["kind"], json!("source_required"));
+    }
+
+    #[test]
+    fn 显式_sourceIds_完全压制会话_sourceId() {
+        let (_dir, base) = two_source_ws_base("ws_explicit_ids_beat_session");
+        let scope = SessionSourceScope {
+            source_id: Some("a".into()),
+            all_sources: false,
+        };
+        let raw = dispatch_tool_with_scope(
+            &base,
+            "workspace_search",
+            &json!({ "query": "隐患", "sourceIds": ["b"] }),
+            &scope,
+        )
+        .unwrap();
+        let ids = ws_source_ids(&raw);
+        assert!(!ids.is_empty(), "显式 sourceIds 应命中：{ids:?}");
+        assert!(ids.iter().all(|id| id == "b"), "会话源不得混入：{ids:?}");
+    }
+
+    #[test]
+    fn 会话全源_显式_sourceId_只命中该源() {
+        let (_dir, base) = two_source_ws_base("ws_session_all_explicit_id");
+        let scope = SessionSourceScope {
+            source_id: None,
+            all_sources: true,
+        };
+        let raw = dispatch_tool_with_scope(
+            &base,
+            "workspace_search",
+            &json!({ "query": "隐患", "sourceId": "b" }),
+            &scope,
+        )
+        .unwrap();
+        let ids = ws_source_ids(&raw);
+        assert!(!ids.is_empty(), "显式 sourceId 应命中：{ids:?}");
+        assert!(ids.iter().all(|id| id == "b"), "会话全源不得混入：{ids:?}");
+    }
+
+    #[test]
+    fn 会话全源_显式_allSources_false_回落默认源() {
+        let (_dir, base) = two_source_ws_base("ws_session_all_explicit_false");
+        let scope = SessionSourceScope {
+            source_id: None,
+            all_sources: true,
+        };
+        let raw = dispatch_tool_with_scope(
+            &base,
+            "workspace_search",
+            &json!({ "query": "隐患", "allSources": false }),
+            &scope,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "会话全源不得因显式 false 而生效：{raw}");
+        assert_eq!(parsed["error"]["kind"], json!("source_required"));
+    }
+
+    #[test]
+    fn 会话_sourceId_显式_allSources_true_跨源结果() {
+        let (_dir, base) = two_source_ws_base("ws_session_id_explicit_all");
+        let scope = SessionSourceScope {
+            source_id: Some("a".into()),
+            all_sources: false,
+        };
+        let raw = dispatch_tool_with_scope(
+            &base,
+            "workspace_search",
+            &json!({ "query": "隐患", "allSources": true }),
+            &scope,
+        )
+        .unwrap();
+        let ids = ws_source_ids(&raw);
+        assert!(ids.iter().any(|id| id == "a"), "缺 a：{ids:?}");
+        assert!(ids.iter().any(|id| id == "b"), "缺 b：{ids:?}");
+    }
+
+    #[test]
+    fn 会话归档源_结构化错误() {
+        let (_dir, base) = two_source_ws_base("ws_session_archived");
+        let path = crate::config::source_config_path(&base);
+        let mut file: crate::sources::SourcesFile =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file.sources[0].archived_at = Some("2026-12-20T00:00:00+00:00".into());
+        std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+        let scope = SessionSourceScope {
+            source_id: Some("a".into()),
+            all_sources: false,
+        };
+        let raw = dispatch_tool_with_scope(
+            &base,
+            "workspace_search",
+            &json!({ "query": "隐患" }),
+            &scope,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false), "got {raw}");
+        assert_eq!(parsed["error"]["kind"], json!("source_archived"));
     }
 
     #[test]
@@ -5818,7 +6063,7 @@ mod tests {
     // ── 2.3 工具治理：取消 / 超时 / 裁剪 / 并发 / 进度 ─────────────
 
     fn tool_executor_result(raw: String) -> ToolExecutor {
-        Arc::new(move |_base, _name, _args| Ok(raw.clone()))
+        Arc::new(move |_base, _name, _args, _scope| Ok(raw.clone()))
     }
 
     fn collect_progress() -> (ProgressSink, Arc<Mutex<Vec<ProgressEvent>>>) {
@@ -5852,7 +6097,7 @@ mod tests {
 
         let options = LoopOptions {
             turn_id: Some(turn_id.clone()),
-            tools: Arc::new(|_base, _name, _args| {
+            tools: Arc::new(|_base, _name, _args, _scope| {
                 panic!("取消后不应执行任何工具");
             }),
             ..LoopOptions::default()
@@ -5899,7 +6144,7 @@ mod tests {
         let options = LoopOptions {
             turn_id: Some("turn-timeout".into()),
             tool_timeout: Duration::from_millis(20),
-            tools: Arc::new(|_base, _name, _args| {
+            tools: Arc::new(|_base, _name, _args, _scope| {
                 std::thread::sleep(Duration::from_millis(80));
                 Ok("{\"ok\":true}".into())
             }),
@@ -6092,7 +6337,7 @@ mod tests {
         ]);
         let options = LoopOptions {
             turn_id: Some("turn-conc".into()),
-            tools: Arc::new(move |_base, name, _args| {
+            tools: Arc::new(move |_base, name, _args, _scope| {
                 let current = a.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                 m.fetch_max(current, std::sync::atomic::Ordering::SeqCst);
                 o.lock().unwrap().push(name.to_string());

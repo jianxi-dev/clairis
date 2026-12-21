@@ -4,7 +4,7 @@ use tracing::debug;
 
 use crate::ai_agent::{
     generate_turn_id, request_cancel, run_loop_with_options, unregister_turn, AgentError, AgentReply,
-    LoopOptions, Message, OpenAiCompleter, ProgressEvent, ProgressSink,
+    LoopOptions, Message, OpenAiCompleter, ProgressEvent, ProgressSink, SessionSourceScope,
 };
 use crate::config::{get_api_key, load_config};
 use crate::evidence::{
@@ -52,6 +52,8 @@ pub(crate) fn current_document_context(handle_id: &str) -> String {
 /// `evidence` 为证据包（Context Capsule）：规范化后只拼进系统上下文，
 /// 不注入整篇文档；`messages` 只应含用户问题文本。
 /// `handle_id` 为当前文档临时句柄：仅注入系统上下文供模型引用，不进 `messages`。
+/// `source_id` / `all_sources` 为会话作用域（design D3 / D12）：仅当
+/// `workspace_search` 未显式传 source 参数时兜底，绝不覆盖工具显式参数。
 #[tauri::command]
 pub async fn run_agent_turn(
     app: AppHandle,
@@ -61,6 +63,8 @@ pub async fn run_agent_turn(
     handle_id: Option<String>,
     panel_id: Option<String>,
     tab_id: Option<String>,
+    source_id: Option<String>,
+    all_sources: Option<bool>,
 ) -> Result<AgentReply, AgentError> {
     let mut messages: Vec<Message> = messages
         .into_iter()
@@ -129,6 +133,12 @@ pub async fn run_agent_turn(
             .as_ref()
             .map(|p| p.units.clone())
             .unwrap_or_default(),
+        source_scope: SessionSourceScope {
+            source_id: source_id
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
+            all_sources: all_sources.unwrap_or(false),
+        },
         progress,
         ..LoopOptions::default()
     };
