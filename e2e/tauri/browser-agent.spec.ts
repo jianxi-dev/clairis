@@ -6,6 +6,7 @@ import path from "node:path";
 
 const ART = path.join(process.cwd(), ".artifacts/3018");
 const ART_3019 = path.join(process.cwd(), ".artifacts/3019");
+const ART_3020 = path.join(process.cwd(), ".artifacts/3020");
 
 function shot(page: Page, name: string) {
   mkdirSync(ART, { recursive: true });
@@ -15,6 +16,42 @@ function shot(page: Page, name: string) {
 function shot3019(page: Page, name: string) {
   mkdirSync(ART_3019, { recursive: true });
   return page.screenshot({ path: path.join(ART_3019, `${name}.png`) });
+}
+
+function shot3020(page: Page, name: string) {
+  mkdirSync(ART_3020, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3020, `${name}.png`) });
+}
+
+async function emitSelection(
+  page: Page,
+  tabId: string,
+  payload: unknown,
+): Promise<void> {
+  await page.evaluate(
+    ([id, p]) => {
+      (
+        window as unknown as {
+          __mock_emit__: (event: string, payload: unknown) => void;
+        }
+      ).__mock_emit__("browser://bridge", {
+        tabId: id,
+        type: "selection",
+        payload: p,
+      });
+    },
+    [tabId, payload],
+  );
+}
+
+async function mockEvidenceCards(
+  page: Page,
+): Promise<Record<string, unknown>[]> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem("biaoyue.mock.evidence");
+    const map = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    return Object.values(map);
+  });
 }
 
 async function lastBrowserRead(
@@ -340,6 +377,143 @@ test("browser_read 正文/选区提取：引用 chip 渲染 + sourceRef 网页�
   await expect(chips(page)).toHaveCount(0);
   await expect(page.locator("[data-citation-notice]")).toHaveCount(0);
   await shot3019(page, "04-after-close-no-residual");
+
+  expect(errors).toEqual([]);
+});
+
+test("页面选区证据卡：入口可见 → 保存落卡（url/extraction/docKey/哈希）→ 引用块与过滤 → 清空/切签/关签无残留", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(String(err)));
+
+  await boot(page);
+  const [t0, t1] = await createBrowserTabs(page, tabUrls(2));
+  const activeId = t1;
+  await expect(page.getByTestId("browser-toolbar")).toBeVisible();
+  await expect(page.locator("[data-evidence-list]")).toHaveCount(1);
+  await expect(page.locator("[data-evidence-card]")).toHaveCount(0);
+
+  const selectionPayload = {
+    text: "页面选中的证据文本",
+    rect: { x: 40, y: 60, w: 120, h: 18 },
+    title: "p0.example",
+    url: "https://p0.example/article#frag",
+  };
+  await emitSelection(page, activeId, selectionPayload);
+
+  const saveBtn = page.locator("[data-browser-evidence-save]");
+  await expect(saveBtn).toHaveCount(1);
+  await expect(saveBtn).toBeVisible();
+  await expect(saveBtn).toContainText("存为证据卡");
+  await shot3020(page, "01-selection-save-visible");
+
+  const configBefore = await page.evaluate(() =>
+    localStorage.getItem("__mock_config"),
+  );
+  const indexBefore = await page.evaluate(() => {
+    const w = window as unknown as { __biaoyue_index_writes__?: number };
+    return w.__biaoyue_index_writes__ ?? 0;
+  });
+
+  await saveBtn.click();
+  await expect(saveBtn).toHaveCount(0);
+  await expect(page.locator("[data-evidence-card]")).toHaveCount(1);
+  await shot3020(page, "02-evidence-card-saved");
+
+  const saved = await mockEvidenceCards(page);
+  expect(saved).toHaveLength(1);
+  const card = saved[0] as {
+    url?: string;
+    extraction?: string;
+    text?: string;
+    revision?: string;
+    sourceRef?: {
+      kind?: string;
+      docKey?: string;
+      sourceId?: string;
+      locator?: { unitId?: string };
+      quote?: string;
+      revision?: string;
+    };
+  };
+  expect(card.url).toBe("https://p0.example/article#frag");
+  expect(card.extraction).toBe("selection");
+  expect(card.text).toBe("页面选中的证据文本");
+  expect(card.revision).toMatch(/^sha256:[0-9a-f]{64}$/);
+  expect(card.sourceRef?.kind).toBe("web");
+  expect(card.sourceRef?.docKey).toBe("web:https://p0.example/article");
+  expect(card.sourceRef?.sourceId).toBe("web");
+  expect(card.sourceRef?.title).toBe("p0.example");
+  expect(card.sourceRef?.locator?.unitId).toBe("sel");
+  expect(card.sourceRef?.revision).toMatch(/^sha256:[0-9a-f]{64}$/);
+  expect(card.sourceRef?.quote).toBe("页面选中的证据文本");
+
+  const quote = page.locator("[data-evidence-quote]");
+  await expect(quote).toHaveCount(1);
+  await expect(quote).toContainText(">");
+  await expect(quote).toContainText("https://p0.example/article#frag");
+
+  const filter = page.locator("[data-evidence-filter]");
+  await filter.fill("不存在的关键字");
+  await expect(page.locator("[data-evidence-empty]")).toHaveCount(1);
+  await expect(page.locator("[data-evidence-card]")).toHaveCount(0);
+  await filter.fill("证据文本");
+  await expect(page.locator("[data-evidence-card]")).toHaveCount(1);
+  await filter.fill("");
+  await expect(page.locator("[data-evidence-card]")).toHaveCount(1);
+  await shot3020(page, "03-evidence-filtered");
+
+  await emitSelection(page, activeId, {
+    text: "",
+    rect: null,
+    title: "p0.example",
+    url: "https://p0.example/",
+  });
+  await expect(saveBtn).toHaveCount(0);
+  await expect(page.locator("[data-browser-evidence-save]")).toHaveCount(0);
+
+  await emitSelection(page, activeId, selectionPayload);
+  await expect(saveBtn).toHaveCount(1);
+  await page.evaluate((id) => {
+    const w = window as unknown as {
+      __biaoyue_store__: { getState: () => { switchTab: (id: string) => void } };
+    };
+    w.__biaoyue_store__.getState().switchTab(id);
+  }, t0);
+  await expect(saveBtn).toHaveCount(0);
+  await page.evaluate((id) => {
+    const w = window as unknown as {
+      __biaoyue_store__: { getState: () => { switchTab: (id: string) => void } };
+    };
+    w.__biaoyue_store__.getState().switchTab(id);
+  }, activeId);
+  await expect(saveBtn).toHaveCount(0);
+
+  await emitSelection(page, activeId, selectionPayload);
+  await expect(saveBtn).toHaveCount(1);
+  await page.evaluate((id) => {
+    const w = window as unknown as {
+      __biaoyue_store__: { getState: () => { closeTab: (id: string) => void } };
+    };
+    w.__biaoyue_store__.getState().closeTab(id);
+  }, activeId);
+  await expect(saveBtn).toHaveCount(0);
+  await expect(page.locator("[data-browser-evidence-save]")).toHaveCount(0);
+  await shot3020(page, "04-after-selection-cleared");
+
+  const configAfter = await page.evaluate(() =>
+    localStorage.getItem("__mock_config"),
+  );
+  const indexAfter = await page.evaluate(() => {
+    const w = window as unknown as { __biaoyue_index_writes__?: number };
+    return w.__biaoyue_index_writes__ ?? 0;
+  });
+  expect(configAfter).toBe(configBefore);
+  expect(indexAfter).toBe(indexBefore);
 
   expect(errors).toEqual([]);
 });

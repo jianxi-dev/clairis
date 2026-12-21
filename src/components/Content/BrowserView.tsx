@@ -50,6 +50,7 @@ import {
   restoreBrowserWebviews,
   syncBounds,
   type BridgeMessage,
+  type BrowserExtractRect,
   type BrowserFindResult,
   type BrowserHistoryEntry,
 } from "../../lib/browserHost";
@@ -58,6 +59,12 @@ import { useBrowserFindStore } from "../../stores/browserFind";
 import { useBrowserSettingsStore } from "../../stores/browserSettings";
 import { useEditorStore } from "../../stores/editorStore";
 import { useConfig } from "../../hooks/useConfig";
+import { useAiEntryStore } from "../../hooks/useAiEntry";
+import { useSinkExemptRect } from "../../hooks/useSinkExemptRect";
+import {
+  makeUniqueEvidenceId,
+  makeWebPageEvidence,
+} from "../../lib/agent/evidence";
 import BrowserSettingsPanel from "../BrowserSettingsPanel";
 import Icon from "../Icon";
 import FaviconImg from "../FaviconImg";
@@ -387,6 +394,98 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       unlisten?.();
     };
   }, [tabId]);
+
+  const [pageSelection, setPageSelection] = useState<{
+    tabId: string;
+    text: string;
+    rect: BrowserExtractRect | null;
+    title: string;
+    url: string;
+  } | null>(null);
+  if (pageSelection !== null && pageSelection.tabId !== tabId) {
+    setPageSelection(null);
+  }
+  const evidenceSaveBtnRef = useRef<HTMLButtonElement>(null);
+  const selectionVisible =
+    pageSelection !== null && pageSelection.text.trim() !== "";
+  useSinkExemptRect(
+    `browser-evidence-save-${tabId}`,
+    evidenceSaveBtnRef,
+    selectionVisible,
+  );
+
+  useEffect(() => {
+    const off = onBridgeMessage("selection", (msg) => {
+      if (msg.tabId !== tabId) return;
+      const payload = msg.payload as {
+        text?: unknown;
+        rect?: unknown;
+        title?: unknown;
+        url?: unknown;
+      } | null;
+      const text = typeof payload?.text === "string" ? payload.text : "";
+      if (!text) {
+        setPageSelection(null);
+        return;
+      }
+      const rawRect = payload?.rect as Partial<BrowserExtractRect> | null;
+      const rect = rawRect
+        ? {
+            x: Number(rawRect.x) || 0,
+            y: Number(rawRect.y) || 0,
+            w: Number(rawRect.w) || 0,
+            h: Number(rawRect.h) || 0,
+          }
+        : null;
+      setPageSelection({
+        tabId,
+        text,
+        rect,
+        title: typeof payload?.title === "string" ? payload.title : "",
+        url: typeof payload?.url === "string" ? payload.url : "",
+      });
+    });
+    return off;
+  }, [tabId]);
+
+  const savePageSelection = useCallback(() => {
+    const sel = pageSelection;
+    if (!sel || !sel.text.trim()) return;
+    const scope = useStore.getState().currentSourceId;
+    const sourceId = scope && scope !== "all" ? scope : "web";
+    const host = (() => {
+      try {
+        return new URL(sel.url).host;
+      } catch {
+        return "";
+      }
+    })();
+    const ai = useAiEntryStore.getState();
+    const card = makeWebPageEvidence({
+      evidenceId: makeUniqueEvidenceId(
+        ai.evidenceCards.map((c) => c.evidenceId),
+      ),
+      text: sel.text,
+      title: sel.title || host || "网页",
+      url: sel.url,
+      sourceId,
+      extraction: "selection",
+    });
+    void ai.saveEvidenceCard(card).then(() => setPageSelection(null));
+  }, [pageSelection]);
+
+  const selectionRect = pageSelection?.rect ?? null;
+  const evidenceSaveStyle = selectionVisible
+    ? {
+        position: "absolute" as const,
+        left: `${Math.max(0, selectionRect?.x ?? 0)}px`,
+        top: `${Math.max(
+          0,
+          (selectionRect?.y ?? 0) + (selectionRect?.h ?? 0) + 8,
+        )}px`,
+        zIndex: 2,
+      }
+    : undefined;
 
   // 计算占位区 bounds。同步派发（分屏拖动/窗口 resize 期间子 webview 必须
   // 同帧跟随，rAF 延后会露出底层黑块）；相同 bounds 去重，避免 ResizeObserver
@@ -958,6 +1057,30 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
           >
             <span className="text-[13px] text-[var(--app-text-3)]">正在加载…</span>
           </div>
+        )}
+        {selectionVisible && (
+          <button
+            ref={evidenceSaveBtnRef}
+            type="button"
+            data-browser-evidence-save
+            onClick={savePageSelection}
+            style={{
+              ...evidenceSaveStyle,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "var(--space-8)",
+              padding: "var(--space-8)",
+              borderRadius: "var(--radius-8)",
+              border: "1px solid var(--app-border)",
+              background: "var(--app-surface)",
+              color: "var(--app-text)",
+              fontSize: "var(--fs-12)",
+              boxShadow: "var(--shadow-panel)",
+              cursor: "pointer",
+            }}
+          >
+            存为证据卡
+          </button>
         )}
       </div>
       {settingsOpen && (

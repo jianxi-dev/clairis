@@ -342,7 +342,7 @@ interface AiEntryState {
 
   // 证据卡（票 2.4）
   loadEvidenceCards: () => Promise<void>;
-  saveEvidenceCard: (unit: EvidenceUnit) => Promise<void>;
+  saveEvidenceCard: (unit: EvidenceUnit | EvidenceCard) => Promise<void>;
   deleteEvidenceCard: (id: string) => Promise<void>;
   captureSnapshot: () => ContextSnapshot | null;
   loadSuggestions: () => Promise<void>;
@@ -698,7 +698,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     },
 
     saveEvidenceCard: async (unit) => {
-      const card = toEvidenceCard(unit);
+      const card = "capturedAt" in unit ? unit : toEvidenceCard(unit);
       if (isTauriEnv()) {
         await invoke("evidence_save", { unit: card });
       }
