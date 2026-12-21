@@ -22,10 +22,25 @@ import {
   rescanIndex,
   resolveSourceScope,
   updateSource,
+  workspaceSearch,
   type IndexStatus,
   type IndexStatusEntry,
   type Source,
+  type WorkspaceHit,
 } from "../../lib/dataSources";
+
+const WORKSPACE_HIT: WorkspaceHit = {
+  sourceId: "alpha",
+  sourceName: "甲",
+  docKey: "alpha::a.md",
+  kind: "markdown",
+  title: "甲文档",
+  relPath: "docs/a.md",
+  folderPath: "docs",
+  excerpt: "命中片段",
+  matchedIn: "content",
+  score: 0.5,
+};
 
 const SOURCE: Source = {
   id: "docs",
@@ -435,5 +450,81 @@ describe("dataSources 资料树桥（source_list_dir / document_open_view）", (
       path: "/Users/test/alpha/a.md",
     });
     expect(got).toBe("# 内容");
+  });
+});
+
+describe("workspaceSearch（源内检索）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("单源：传 sourceId + limit，原样返回命中", async () => {
+    invokeMock.mockResolvedValue([WORKSPACE_HIT]);
+
+    const got = await workspaceSearch("关键词", {
+      sourceId: "alpha",
+      limit: 30,
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("workspace_search", {
+      query: "关键词",
+      sourceId: "alpha",
+      sourceIds: undefined,
+      allSources: undefined,
+      kinds: undefined,
+      time: undefined,
+      limit: 30,
+    });
+    expect(got).toEqual([WORKSPACE_HIT]);
+  });
+
+  it("全源：传 allSources=true", async () => {
+    invokeMock.mockResolvedValue([WORKSPACE_HIT]);
+
+    await workspaceSearch("关键词", { allSources: true });
+
+    expect(invokeMock).toHaveBeenCalledWith(
+      "workspace_search",
+      expect.objectContaining({ query: "关键词", allSources: true }),
+    );
+  });
+
+  it("透传 kinds / time / sourceIds", async () => {
+    invokeMock.mockResolvedValue([]);
+
+    await workspaceSearch("关键词", {
+      sourceIds: ["alpha", "beta"],
+      kinds: ["markdown"],
+      time: "today",
+      limit: 10,
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith(
+      "workspace_search",
+      expect.objectContaining({
+        sourceIds: ["alpha", "beta"],
+        kinds: ["markdown"],
+        time: "today",
+        limit: 10,
+      }),
+    );
+  });
+
+  it("非数组 / 字段缺失的命中被过滤", async () => {
+    invokeMock.mockResolvedValue([
+      WORKSPACE_HIT,
+      { sourceId: "alpha" },
+      null,
+      "nope",
+    ]);
+
+    const got = await workspaceSearch("关键词", { sourceId: "alpha" });
+
+    expect(got).toEqual([WORKSPACE_HIT]);
+  });
+
+  it("非数组返回降级为空数组", async () => {
+    invokeMock.mockResolvedValue(null);
+    expect(await workspaceSearch("关键词")).toEqual([]);
   });
 });

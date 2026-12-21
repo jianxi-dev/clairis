@@ -8,6 +8,8 @@ import {
   fileTypeChips,
   filterRailItems,
   filterSearchHits,
+  filterWorkspaceHits,
+  groupWorkspaceHits,
   matchRanges,
   nextRailState,
   normalizeRailState,
@@ -20,6 +22,23 @@ import {
   type RailState,
 } from "../lib/railView";
 import type { RecentFile, SearchHit } from "../types";
+import type { WorkspaceHit } from "../lib/dataSources";
+
+function workspaceHit(patch: Partial<WorkspaceHit>): WorkspaceHit {
+  return {
+    sourceId: "alpha",
+    sourceName: "甲",
+    docKey: "alpha::docs/a.md",
+    kind: "markdown",
+    title: "甲文档",
+    relPath: "docs/a.md",
+    folderPath: "docs",
+    excerpt: "正文里出现关键词。",
+    matchedIn: "content",
+    score: 0.42,
+    ...patch,
+  };
+}
 
 function file(path: string, title?: string): RecentFile {
   return {
@@ -378,5 +397,80 @@ describe("filterSearchHits —— 本机检索过滤", () => {
       query: "不存在的词",
     });
     expect(out).toHaveLength(0);
+  });
+});
+
+describe("filterWorkspaceHits —— 源内检索过滤", () => {
+  it("类型 chip 严格过滤", () => {
+    const hits = [
+      workspaceHit({ relPath: "docs/a.md", title: "甲文档" }),
+      workspaceHit({
+        sourceId: "beta",
+        sourceName: "乙",
+        docKey: "beta::页面.html",
+        kind: "html",
+        title: "页面",
+        relPath: "页面.html",
+        folderPath: "",
+      }),
+    ];
+    const out = filterWorkspaceHits(hits, { chip: "markdown", query: "关键词" });
+    expect(out.map((m) => m.hit.title)).toEqual(["甲文档"]);
+  });
+
+  it("标题与片段各自计算高亮区间", () => {
+    const out = filterWorkspaceHits(
+      [workspaceHit({ title: "甲文档" })],
+      { chip: "all", query: "关键词" },
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0].ranges).toEqual([]);
+    expect(out[0].excerptRanges.length).toBeGreaterThan(0);
+  });
+
+  it("query 在标题与片段都无命中时剔除该条", () => {
+    const out = filterWorkspaceHits(
+      [workspaceHit({ excerpt: "无关内容" })],
+      { chip: "all", query: "不存在的词" },
+    );
+    expect(out).toHaveLength(0);
+  });
+
+  it("query 为空时全部通过且区间为空", () => {
+    const out = filterWorkspaceHits([workspaceHit({})], {
+      chip: "all",
+      query: "",
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0].ranges).toEqual([]);
+  });
+});
+
+describe("groupWorkspaceHits —— 全源分组", () => {
+  it("按 sourceId 分组并保留命中顺序", () => {
+    const matches = filterWorkspaceHits(
+      [
+        workspaceHit({ sourceId: "alpha", sourceName: "甲", relPath: "a.md" }),
+        workspaceHit({
+          sourceId: "beta",
+          sourceName: "乙",
+          docKey: "beta::b.md",
+          relPath: "b.md",
+          folderPath: "",
+        }),
+        workspaceHit({ sourceId: "alpha", sourceName: "甲", relPath: "c.md" }),
+      ],
+      { chip: "all", query: "" },
+    );
+
+    const groups = groupWorkspaceHits(matches);
+
+    expect(groups.map((g) => g.sourceId)).toEqual(["alpha", "beta"]);
+    expect(groups[0].sourceName).toBe("甲");
+    expect(groups[0].matches.map((m) => m.hit.relPath)).toEqual(["a.md", "c.md"]);
+  });
+
+  it("空输入 → 空分组", () => {
+    expect(groupWorkspaceHits([])).toEqual([]);
   });
 });

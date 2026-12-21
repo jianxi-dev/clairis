@@ -2841,9 +2841,53 @@ function mockInvoke(cmd, args) {
     var docs = window.__biaoyue_recent_documents__;
     return Array.isArray(docs) ? cloneJson(docs) : [];
   }
+  if (cmd === "workspace_search") {
+    // 源内检索（data-sources-local-index 4.3）：测试用
+    // window.__biaoyue_workspace_hits__ 注入固定样例；按 query 过滤
+    // title/excerpt/relPath（大小写不敏感子串），并尊重 sourceId / allSources /
+    // source_ids / kinds / limit。调用参数记进 __biaoyue_workspace_search_calls__。
+    var wsCalls = (window.__biaoyue_workspace_search_calls__ =
+      window.__biaoyue_workspace_search_calls__ || []);
+    wsCalls.push(cloneJson(args || {}));
+    var wHits = window.__biaoyue_workspace_hits__;
+    if (!Array.isArray(wHits)) return [];
+    var wq = args && args.query ? String(args.query).toLowerCase() : "";
+    var wantedSource = args && args.sourceId ? String(args.sourceId) : null;
+    var wantedIds =
+      args && Array.isArray(args.source_ids) ? args.source_ids : null;
+    var wMatched = [];
+    for (var wi = 0; wi < wHits.length; wi++) {
+      var wh = wHits[wi];
+      if (wantedSource && wh.sourceId !== wantedSource) continue;
+      if (wantedIds && wantedIds.indexOf(wh.sourceId) < 0) continue;
+      if (args && args.allSources === true && !wh.sourceId) continue;
+      if (
+        args &&
+        Array.isArray(args.kinds) &&
+        args.kinds.length > 0 &&
+        args.kinds.indexOf(wh.kind) < 0
+      ) {
+        continue;
+      }
+      var wHay = (
+        (wh.title || "") +
+        " " +
+        (wh.excerpt || "") +
+        " " +
+        (wh.relPath || "")
+      ).toLowerCase();
+      if (wq && wHay.indexOf(wq) < 0) continue;
+      wMatched.push(cloneJson(wh));
+    }
+    var wLimit = args && typeof args.limit === "number" ? args.limit : 30;
+    return wMatched.slice(0, wLimit);
+  }
   if (cmd === "search_documents") {
     // 本机检索：测试用 __biaoyue_search_documents__ 注入固定样例；
     // 按 query 过滤 title/excerpt/path，模拟 Rust 侧大小写不敏感子串匹配。
+    var sdCalls = (window.__biaoyue_search_documents_calls__ =
+      window.__biaoyue_search_documents_calls__ || []);
+    sdCalls.push(cloneJson(args || {}));
     var hits = window.__biaoyue_search_documents__;
     if (!Array.isArray(hits)) return [];
     var q = args && args.query ? String(args.query).toLowerCase() : "";

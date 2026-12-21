@@ -7,6 +7,7 @@
 
 import { fileTypeOf, type FileTypeKind } from "./fileType";
 import { stripMarkdownOf } from "./railCards";
+import type { WorkspaceHit } from "./dataSources";
 import type { RecentFile, SearchHit } from "../types";
 
 /** 钉住常驻的默认栏宽（240 → 280，viewer-document-foundations D4）。 */
@@ -319,6 +320,66 @@ export function matchRanges(text: string, query: string): MatchRange[] {
     from = idx + needle.length;
   }
   return ranges;
+}
+
+export interface WorkspaceMatch {
+  hit: WorkspaceHit;
+  /** 标题里需要高亮的区间。 */
+  ranges: MatchRange[];
+  /** 命中片段里需要高亮的区间。 */
+  excerptRanges: MatchRange[];
+}
+
+/**
+ * 工作区检索结果过滤：类型 chip + query 命中区间。
+ * 源内命中无 mtime，时间过滤不适用（调用侧不渲染时间签）。
+ */
+export function filterWorkspaceHits(
+  hits: ReadonlyArray<WorkspaceHit>,
+  opts: { chip: RailChipKind; query: string },
+): WorkspaceMatch[] {
+  const { chip, query } = opts;
+  const needle = query.trim();
+  const out: WorkspaceMatch[] = [];
+  for (const hit of hits) {
+    if (chip !== "all" && fileTypeOf(hit.relPath) !== chip) continue;
+    const ranges = matchRanges(hit.title, needle);
+    const displayExcerpt =
+      fileTypeOf(hit.relPath) === "markdown"
+        ? stripMarkdownOf(hit.excerpt)
+        : hit.excerpt;
+    const rawExcerptRanges = matchRanges(hit.excerpt, needle);
+    const excerptRanges = matchRanges(displayExcerpt, needle);
+    if (needle && ranges.length === 0 && rawExcerptRanges.length === 0)
+      continue;
+    out.push({ hit, ranges, excerptRanges });
+  }
+  return out;
+}
+
+export interface WorkspaceGroup {
+  sourceId: string;
+  sourceName: string;
+  matches: WorkspaceMatch[];
+}
+
+/** 全源结果按 sourceName 分组（稳定跟随命中顺序，未命中源不出现）。 */
+export function groupWorkspaceHits(
+  matches: ReadonlyArray<WorkspaceMatch>,
+): WorkspaceGroup[] {
+  const groups: WorkspaceGroup[] = [];
+  const byId = new Map<string, WorkspaceGroup>();
+  for (const m of matches) {
+    const id = m.hit.sourceId;
+    let group = byId.get(id);
+    if (!group) {
+      group = { sourceId: id, sourceName: m.hit.sourceName, matches: [] };
+      byId.set(id, group);
+      groups.push(group);
+    }
+    group.matches.push(m);
+  }
+  return groups;
 }
 
 export interface RailMatch {
