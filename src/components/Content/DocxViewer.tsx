@@ -44,6 +44,18 @@ interface DocxCacheEntry {
 const docxCache = new Map<string, DocxCacheEntry>();
 const DOCX_CACHE_LIMIT = 4;
 
+// 预览体积上限（#2998）：与 Rust 端 MAX_ZIP_FILE_BYTES 对齐。超过此体积的
+// docx 解压后 XML 可达数十 MB，docx-preview 在渲染进程内会 OOM，故取字节前
+// 先用 get_file_info 拦截，给出可读提示而不是渲染崩溃。
+const DOCX_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
+
+/** 把未知异常归一为可读文案：Error 取 message，字符串原样，其余 String()。 */
+function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return e;
+  return String(e);
+}
+
 /** 仅测试用：清空会话缓存，避免用例间串味。 */
 export function __clearDocxCacheForTests(): void {
   docxCache.clear();
@@ -103,7 +115,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
       } catch (e: unknown) {
         if (token !== renderToken.current) return;
         log.warn("DocxViewer", "渲染 docx 失败", e);
-        setError(typeof e === "string" ? e : "无法预览：文档渲染失败");
+        setError(errorMessage(e));
         return;
       }
       if (token !== renderToken.current) {
@@ -159,6 +171,17 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     }
 
     void (async () => {
+      const info = await invoke<{ size: number }>("get_file_info", {
+        path: filePath,
+      });
+      if (cancelled) return;
+      if (info.size > DOCX_PREVIEW_MAX_BYTES) {
+        const mb = (info.size / (1024 * 1024)).toFixed(1);
+        setError(
+          `文档过大（${mb} MB），超过预览上限 16 MB；请用 Word / WPS 打开`,
+        );
+        return;
+      }
       const [base64, structure] = await Promise.all([
         invoke<string>("read_file_base64", { path: filePath }),
         invoke<DocxStructureUnit[]>("read_docx_structure_document", {
@@ -175,7 +198,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     })().catch((e: unknown) => {
       if (cancelled) return;
       log.warn("DocxViewer", "渲染 docx 失败", e);
-      setError(typeof e === "string" ? e : "无法预览：文档渲染失败");
+      setError(errorMessage(e));
     });
 
     return cleanup;
@@ -202,11 +225,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     }
   }, []);
 
-  const stateText = error
-    ? error
-    : !filePath
-      ? "无法预览：文件路径缺失"
-      : null;
+  const stateText = error ? error : !filePath ? "无法预览：文件路径缺失" : null;
 
   // 错误 / 占位态不渲染内容容器（既有 e2e 依赖「错误态无 docx-viewer-content」）。
   // 内容容器常驻：否则异步渲染完成时 ref 不存在，结果无处落地。
