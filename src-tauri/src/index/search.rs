@@ -355,8 +355,15 @@ fn search_indexed(
     let phrase = cjk::to_fts_phrase(query);
     let mut out = Vec::new();
 
+    // 摘要文本源必须取 `c.text`（chunks 原始正文），不能用 `f.body`：
+    // `chunks_fts.body` 是 CJK 预分词文本（字间插空格，如「请 假 应 用」），
+    // 只服务于 MATCH 命中与 bm25 排序。`snippet()` / `classify_match()` 用连续
+    // 查询词做子串匹配，若喂分词文本，中文多字词必然找不到连续形态 → 摘要回落
+    // 「正文开头 N 字」（不是命中窗口），前端 `filterWorkspaceHits` 用连续词求
+    // 高亮区间时更会把标题不含词的中文命中整条丢弃（即「两字词搜不到」）。
+    // 因此：`f.body` 仅用于 MATCH/排序，摘要与 matched_in 判定一律用原始 `c.text`。
     let mut stmt = match conn.prepare(
-        "SELECT f.doc_key, f.source_id, f.chunk_id, f.title, f.path, f.body,
+        "SELECT f.doc_key, f.source_id, f.chunk_id, f.title, f.path, c.text,
                 d.kind, d.rel_path, d.mtime, bm25(chunks_fts) AS rank
          FROM chunks_fts f
          JOIN chunks c ON c.id = f.chunk_id
@@ -385,11 +392,22 @@ fn search_indexed(
 
     if let Ok(rows) = rows {
         for row in rows.flatten() {
-            let (doc_key, _source_id, _chunk_id, title_col, path_col, body, kind, rel_path, mtime, rank) = row;
+            let (
+                doc_key,
+                _source_id,
+                _chunk_id,
+                title_col,
+                path_col,
+                text,
+                kind,
+                rel_path,
+                mtime,
+                rank,
+            ) = row;
             if !kind_matches(&kind, kinds) || !time_matches(mtime, time) {
                 continue;
             }
-            let matched_in = classify_match(query, &title_col, &path_col, &body);
+            let matched_in = classify_match(query, &title_col, &path_col, &text);
             let title = pick_title(&title_col, &rel_path);
             out.push(WorkspaceHit {
                 source_id: target.id.clone(),
@@ -399,7 +417,7 @@ fn search_indexed(
                 title,
                 rel_path: rel_path.clone(),
                 folder_path: folder_path_of(&rel_path),
-                excerpt: snippet(&body, query),
+                excerpt: snippet(&text, query),
                 matched_in,
                 score: clamp_score(rank),
             });
@@ -830,6 +848,68 @@ mod tests {
         assert_eq!(by_name[0].matched_in, "filename");
         assert_eq!(by_name[0].rel_path, "safety.md");
         assert_eq!(by_name[0].folder_path, "");
+    }
+
+    /// 中文两字词命中：标题不含查询词、正文含该词时，摘要必须取原始正文
+    /// （连续形态），不得回落分词列 `f.body` 的「待 办」形态。
+    /// 复现 #3028 症状①：分词列做 `snippet`/`classify_match` 时中文多字词必失败。
+    #[test]
+    fn indexed_cjk_two_char_excerpt_uses_raw_chunk_text() {
+        let dir = temp_base("cjk_excerpt");
+        let base = dir.path();
+        let root = base.join("root");
+        fs::create_dir_all(&root).unwrap();
+        // 标题（# 隐患治理）不含「待办」，正文含连续「待办」。
+        fs::write(root.join("guide.md"), "# 隐患治理\n\n请处理今日待办事项。").unwrap();
+        let source = make_source("s1", "安全源", &root);
+        write_sources(base, &[source.clone()]);
+
+        let conn = open_conn(base);
+        index_source(base, &source);
+
+        let hits = workspace_search(&conn, base, &req("待办")).unwrap();
+        assert!(!hits.is_empty(), "索引路径应命中中文两字词「待办」");
+        let hit = hits
+            .iter()
+            .find(|h| h.rel_path == "guide.md")
+            .expect("guide.md 应命中");
+        assert_eq!(hit.matched_in, "content", "标题不含词，应判为正文命中");
+        assert!(
+            hit.excerpt.contains("待办"),
+            "摘要应含连续「待办」，实为 {:?}",
+            hit.excerpt
+        );
+        assert!(
+            !hit.excerpt.contains("待 办"),
+            "摘要不得含分词形态「待 办」，实为 {:?}",
+            hit.excerpt
+        );
+    }
+
+    /// 两字 / 三字中文查询在同一索引源上都应命中（1.1 基准语义）。
+    #[test]
+    fn indexed_cjk_two_and_three_char_queries_hit() {
+        let dir = temp_base("cjk_2_3");
+        let base = dir.path();
+        let root = base.join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("doc.md"), "# 安全生产\n\n隐患排查治理制度。").unwrap();
+        let source = make_source("s1", "安全源", &root);
+        write_sources(base, &[source.clone()]);
+
+        let conn = open_conn(base);
+        index_source(base, &source);
+
+        let two = workspace_search(&conn, base, &req("隐患")).unwrap();
+        assert!(
+            two.iter().any(|h| h.rel_path == "doc.md"),
+            "两字词「隐患」应命中"
+        );
+        let three = workspace_search(&conn, base, &req("排查治理")).unwrap();
+        assert!(
+            three.iter().any(|h| h.rel_path == "doc.md"),
+            "三字词「排查治理」应命中"
+        );
     }
 
     #[test]
