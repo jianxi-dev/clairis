@@ -5,7 +5,7 @@ TBD - created by archiving change ai-agent-loop. Update Purpose after archive.
 ## Requirements
 ### Requirement: AI-1 三工具与多轮循环
 
-agent SHALL 以 OpenAI 兼容 `chat/completions` 调用，携带 11 个工具的 schema：既有 7 个配置 / 数据面工具（`read_config` / `patch_config` / `list_snapshots` / `restore_surface_snapshot` / `read_data_surface` / `list_data_surfaces` / `patch_data_surface`）与新增 4 个文档 / 建议工具（`doc_outline` / `doc_read_units` / `suggestion_create` / `suggestion_list`）。工具参数 SHALL 只接受内部引用（`handleId` / `docKey` / `unitId` / `anchor`），SHALL NOT 接受路径参数（出现 `path` 字段即参数校验错误，不读取文件）。收到 `tool_calls` 时 SHALL 按序执行对应工具（并发上限 = 1）并把结果作为 `tool` 消息回灌，重复直到模型不再请求工具；单工具 SHALL 有 15 秒超时（返回结构化超时工具错误，不中止整轮）；工具结果 SHALL 按 8KB/次、40KB/轮裁剪，超限返回结构化截断标识与摘要；每次回合 SHALL 携带 `turnId` 并支持 `agent_cancel(turnId)` 取消；回合 SHALL 推送阶段 / 工具调用进度事件；轮次 SHALL 上限为 8，超过 SHALL 返回 `TurnLimit` 错误。
+agent SHALL 以 OpenAI 兼容 `chat/completions` 调用，携带 14 个工具的 schema：既有 7 个配置 / 数据面工具（`read_config` / `patch_config` / `list_snapshots` / `restore_surface_snapshot` / `read_data_surface` / `list_data_surfaces` / `patch_data_surface`）、文档 / 建议工具（`doc_outline` / `doc_read_units` / `suggestion_create` / `suggestion_list`）与新增 3 个数据源工具（`source_list` / `workspace_search` / `table_query`）。工具参数 SHALL 只接受内部引用（`handleId` / `sourceId` / `sourceIds` / `docKey` / `unitId` / `anchor` / `sheet` / `range`），SHALL NOT 接受路径参数（出现 `path` 字段即参数校验错误，不读取文件）。收到 `tool_calls` 时 SHALL 按序执行对应工具（并发上限 = 1）并把结果作为 `tool` 消息回灌，重复直到模型不再请求工具；单工具 SHALL 有 15 秒超时（返回结构化超时工具错误，不中止整轮）；工具结果 SHALL 按 8KB/次、40KB/轮裁剪，超限返回结构化截断标识与摘要；每次回合 SHALL 携带 `turnId` 并支持 `agent_cancel(turnId)` 取消；回合 SHALL 推送阶段 / 工具调用进度事件；轮次 SHALL 上限为 8，超过 SHALL 返回 `TurnLimit` 错误。
 
 #### Scenario: 工具调用后收敛
 
@@ -20,7 +20,7 @@ agent SHALL 以 OpenAI 兼容 `chat/completions` 调用，携带 11 个工具的
 #### Scenario: 工具清单与实现一致
 
 - **WHEN** 校验本文列出的工具集与 `tool_schemas()` 的实现
-- **THEN** 二者 SHALL 同为十一项，含 `doc_outline` / `doc_read_units` / `suggestion_create` / `suggestion_list`，SHALL NOT 出现「五个工具」或「七个工具」这类陈旧计数
+- **THEN** 二者 SHALL 同为十四项，含 `source_list` / `workspace_search` / `table_query`，SHALL NOT 出现「七个工具」或「十一个工具」这类陈旧计数
 
 #### Scenario: 取消在工具执行前生效
 
@@ -39,7 +39,7 @@ agent SHALL 以 OpenAI 兼容 `chat/completions` 调用，携带 11 个工具的
 
 #### Scenario: 拒绝路径参数
 
-- **WHEN** 模型给 `doc_outline` 或 `doc_read_units` 传入 `path` 字段
+- **WHEN** 模型给 `doc_outline` / `doc_read_units` / `workspace_search` / `table_query` 传入 `path` 字段
 - **THEN** 工具 SHALL 返回参数校验错误，SHALL NOT 读取任何文件
 
 ### Requirement: AI-2 patch_config 可逆写入
@@ -151,30 +151,6 @@ agent SHALL 提供 `read_data_surface(id)`（返回 `{effective, defaults, warni
 - **WHEN** 用户执行「存为证据卡」
 - **THEN** `user-state/evidence/<evidenceId>.json` SHALL 存在且含 `sourceRef` / `text` / `revision`，`index/` 下新增文件数 SHALL 为 0
 
-### Requirement: 当前文档结构与证据卡工具
-
-系统 SHALL 提供 `doc_outline` / `doc_read_units` 工具，基于当前文档临时 `DocumentHandle` 经后端注册表读取结构（DOCX 顶层结构单元 + `blockKey` / XLSX `sheet` 与 `range` / DRAWIO 页 / Markdown 标题结构），并产出带 `SourceRef` 的证据单元；调用 SHALL NOT 要求先注册 source 或建立索引；`workspace_search` / `table_query` SHALL NOT 在本 change 启用。工具 SHALL 仅接受 `handleId` / `unitIds` / `anchor` 等内部引用，SHALL NOT 接受路径。`suggestion_create` / `suggestion_list` SHALL 仅对 Markdown 文档生效，对其他格式返回结构化错误。
-
-#### Scenario: 不注册 source 也能读当前文档结构
-
-- **WHEN** 未注册任何数据源，用户对当前打开的文档调用问答
-- **THEN** 工具 SHALL 返回带证据单元的答案（citations 长度 ≥ 1），SHALL NOT 出现 `source_required` 错误
-
-#### Scenario: DOCX/XLSX/DRAWIO 结构锚点进入证据单元
-
-- **WHEN** 对当前打开的 DOCX / XLSX / DRAWIO 调用 `doc_outline`
-- **THEN** DOCX 单元 `locator.unitId` SHALL 为对应 `blockKey`，XLSX 单元 `locator.sheet` 与 `locator.range` SHALL 非空，DRAWIO 页单元 `locator.unitId` SHALL 非空
-
-#### Scenario: 非 Markdown 拒绝生成建议
-
-- **WHEN** 对 DOCX / XLSX / DRAWIO 调用 `suggestion_create`
-- **THEN** 工具 SHALL 返回结构化 `suggestion_markdown_only` 错误，SHALL NOT 写入任何文件
-
-#### Scenario: workspace_search 不可用
-
-- **WHEN** 模型请求 `workspace_search` 工具
-- **THEN** 系统 SHALL 返回未知工具错误，SHALL NOT 执行搜索
-
 ### Requirement: Markdown Pending Suggestion 事务
 
 系统 SHALL 将 Pending Suggestion 存于 `user-state/suggestions/<turnId>.json`，字段 SHALL 含 `id` / `docKey` / `sourceId?` / `baseRevision` / `batchId` / `anchor` / `contextBefore` / `contextAfter` / `beforeText` / `afterText` / `status` / `createdAt` / `decidedAt?` / `undoRecord?`；`status` SHALL 取 `pending` / `accepted` / `rejected` / `stale` / `superseded`；SHALL NOT 写入 `index.sqlite` 或 `state/state.json`。接受 SHALL 先按发起快照的 `panelId + tabId` 定位目标 EditorView 并 flush，读取 live revision 与 anchor 校验：不一致或不唯一 SHALL 置 `stale` 且绝不覆盖当前编辑；一致 SHALL 以单次 CM6 transaction 应用。拒绝 SHALL 只改状态、不改文档。接受 / 拒绝 SHALL 向 `user-state/suggestions/audit.jsonl` 追加不可变事件。SHALL 支持按 batch / 单 hunk 接受（每 hunk 独立校验）。目标页签已关 SHALL 返回结构化 `targetClosed` 失败且不写其他页签。建议卡 SHALL 显式接受 / 拒绝，SHALL NOT 受 `aiConfirmDensity` 的 `session-silent` / `never` 沉默档影响。
@@ -213,4 +189,28 @@ agent SHALL 提供 `read_data_surface(id)`（返回 `{effective, defaults, warni
 
 - **WHEN** `aiConfirmDensity = "never"` 时模型产出文档修改建议
 - **THEN** 建议卡 SHALL 显示（出现数 = 1）并等待用户显式接受或拒绝
+
+### Requirement: 当前文档与源文档结构与证据卡工具
+
+系统 SHALL 提供 `doc_outline` / `doc_read_units` 工具，接受 `handleId`（当前文档临时 `DocumentHandle` 句柄模式）**或** `sourceId` + `docKey`（已索引源文档源模式），经后端注册表 / 索引读取结构（DOCX 顶层结构单元 + `blockKey` / XLSX `sheet` 与 `range` / DRAWIO 页 / Markdown 标题结构），并产出带 `SourceRef` 的证据单元；句柄模式 SHALL NOT 要求先注册 source 或建立索引。工具 SHALL 仅接受 `handleId` / `sourceId` / `docKey` / `unitIds` / `anchor` 等内部引用，SHALL NOT 接受路径。`suggestion_create` / `suggestion_list` SHALL 仅对 Markdown 文档生效，对其他格式返回结构化错误。
+
+#### Scenario: 不注册 source 也能读当前文档结构
+
+- **WHEN** 未注册任何数据源，用户对当前打开的文档调用问答
+- **THEN** 工具 SHALL 返回带证据单元的答案（citations 长度 ≥ 1），SHALL NOT 出现 `source_required` 错误
+
+#### Scenario: 源模式读结构
+
+- **WHEN** 模型传 `sourceId` + `docKey` 调用 `doc_outline`
+- **THEN** 工具 SHALL 返回该源文档的结构单元，`sourceRef.sourceId` SHALL 等于传入的 `sourceId`
+
+#### Scenario: DOCX/XLSX/DRAWIO 结构锚点进入证据单元
+
+- **WHEN** 对当前打开的 DOCX / XLSX / DRAWIO 调用 `doc_outline`
+- **THEN** DOCX 单元 `locator.unitId` SHALL 为对应 `blockKey`，XLSX 单元 `locator.sheet` 与 `locator.range` SHALL 非空，DRAWIO 页单元 `locator.unitId` SHALL 非空
+
+#### Scenario: 非 Markdown 拒绝生成建议
+
+- **WHEN** 对 DOCX / XLSX / DRAWIO 调用 `suggestion_create`
+- **THEN** 工具 SHALL 返回结构化 `suggestion_markdown_only` 错误，SHALL NOT 写入任何文件
 

@@ -28,12 +28,12 @@ TBD - created by archiving change viewer-document-foundations. Update Purpose af
 
 ### Requirement: 派生索引与用户状态分层
 
-系统 SHALL 将可重建的**派生索引**与不可重建的**用户状态**（建议 / 证据卡 / 会话 / 数据源配置）分离存储；「清数据」入口 SHALL 区分作用域（派生索引 / 用户状态 / 数据源配置）；清理派生索引 SHALL NOT 删除用户状态。
+系统 SHALL 将可重建的**派生索引**（`index/`，含 `index.sqlite` 及其 WAL/SHM）与不可重建的**用户状态**（建议 / 证据卡 / 会话 / 数据源配置）分离存储；「清数据」入口 SHALL 区分作用域（派生索引 / 用户状态 / 数据源配置）；清理派生索引 SHALL NOT 删除用户状态与 `user/sources.json`。
 
 #### Scenario: 清索引不删用户状态
 
 - **WHEN** 用户触发「清派生索引」
-- **THEN** 用户状态（建议 / 证据卡 / 会话 / 数据源配置）SHALL 保持不变
+- **THEN** 用户状态（建议 / 证据卡 / 会话 / 数据源配置）与 `user/sources.json` SHALL 保持不变，`index/` SHALL 被删
 
 #### Scenario: 用户状态子目录与清数据作用域
 
@@ -42,12 +42,22 @@ TBD - created by archiving change viewer-document-foundations. Update Purpose af
 
 ### Requirement: SourceRef 统一结构契约
 
-系统 SHALL 定义统一的 `SourceRef` 结构，字段 SHALL 为 `sourceId` / `docKey` / `kind` / `title` / `locator`（含 `sheet` / `range` / `headingPath` / `slide` / `shapeId` / `unitId`）/ `quote` / `revision` / `capturedAt`；`docKey` SHALL 为持久身份（source + 归一化相对路径），`revision` SHALL 单独记录用于 stale 检测；Rust 序列化 SHALL 用 camelCase，字段名 SHALL 与前端 TS 接口逐一对齐。
+系统 SHALL 定义统一的 `SourceRef` 结构，字段 SHALL 为 `sourceId` / `docKey` / `kind` / `title` / `locator`（含 `sheet` / `range` / `headingPath` / `slide` / `shapeId` / `unitId`）/ `quote` / `revision` / `capturedAt`；源文档的 `docKey` SHALL 为 `"<source_id>:<normalized_rel_path>"`（持久身份），临时句柄文档的 `docKey` SHALL 为 `doc:<canonicalPath>` 占位且 SHALL NOT 入索引；`revision` SHALL 单独记录用于 stale 检测；Rust 序列化 SHALL 用 camelCase，字段名 SHALL 与前端 TS 接口逐一对齐。
 
 #### Scenario: 字段名前后端一致
 
 - **WHEN** 对 `SourceRef` 的 Rust 结构做序列化
 - **THEN** 输出字段名 SHALL 与前端 TS 接口字段名逐一相同（camelCase）
+
+#### Scenario: 源文档 docKey 口径
+
+- **WHEN** 构造一份已注册源文档的 `SourceRef`
+- **THEN** `docKey` SHALL 等于 `"<source_id>:<normalized_rel_path>"`，`sourceId` SHALL 为真实源 id
+
+#### Scenario: 临时句柄 docKey 口径
+
+- **WHEN** 构造一份临时句柄文档的 `SourceRef`
+- **THEN** `docKey` SHALL 为 `doc:<canonicalPath>`，`sourceId` SHALL 为 `local-doc` 占位，该引用 SHALL NOT 出现在索引中
 
 ### Requirement: 用户状态文件布局
 
@@ -62,4 +72,118 @@ TBD - created by archiving change viewer-document-foundations. Update Purpose af
 
 - **WHEN** 连续记录两条建议审计事件
 - **THEN** `user-state/suggestions/audit.jsonl` SHALL 行数 = 2 且首行内容逐字不变（只追加）
+
+### Requirement: 数据源模型与 sources.json 存储
+
+系统 SHALL 在 `user/sources.json` 维护数据源配置，schema SHALL 为 `{schemaVersion: 1, sources: [{id, name, roots, excludeGlobs, default?, archivedAt?, createdAt}]}`（camelCase）。`id` SHALL 匹配 `[a-z0-9][a-z0-9-]{0,63}` 且唯一；`name` SHALL 为 1..=100 字符；`roots` SHALL 至少 1 条且每条经 `fs::canonicalize` 后存在并为目录；`excludeGlobs` SHALL 为非空字符串数组；至多一个 `default: true`。首个 active source SHALL 自动成为 default；设置 default SHALL 清除其他源的 default。每次变更前 SHALL 写前快照 `snapshots/sources-<timestamp>.json`（保留最近 10 份，前缀与 `settings-` / `migration-` 分离）并原子写（临时文件 + rename）。损坏文件（JSON 解析失败 / schema 不符）SHALL 返回结构化错误且 SHALL NOT 覆盖。
+
+#### Scenario: 合法写入与快照
+
+- **WHEN** 用户添加一个根目录合法的数据源
+- **THEN** `user/sources.json` SHALL 原子更新，`snapshots/` 下 SHALL 出现一份 `sources-` 前缀快照，保留份数 SHALL ≤ 10
+
+#### Scenario: 非法 id 被拒
+
+- **WHEN** 添加 id 含大写或长度 > 63 的源
+- **THEN** 系统 SHALL 返回结构化校验错误，磁盘文件数变化 SHALL 为 0
+
+#### Scenario: 损坏文件不覆盖
+
+- **WHEN** `user/sources.json` 内容损坏时触发读取
+- **THEN** 系统 SHALL 返回 `source_config_corrupt` 结构化错误，SHALL NOT 用默认值覆盖该文件
+
+### Requirement: 源命令与路径安全
+
+系统 SHALL 提供 `source_list` / `source_add(path, name?)` / `source_update(id, ...)` / `source_archive(id)` / `source_remove(id)` / `source_list_dir(sourceId, relPath?)` / `document_open_view(sourceId, relPath)`。`source_add` 的 `path` SHALL 只来自 UI 系统目录对话框，SHALL NOT 暴露给 Agent。`source_update` SHALL NOT 修改 `roots` 且 SHALL 重新校验。`source_archive` SHALL 置 `archivedAt`、停止索引并删除该源索引行，SHALL NOT 触碰源文件，且 SHALL 幂等。`source_remove` SHALL 删除配置与索引行，SHALL NOT 触碰源文件，且 SHALL 经 UI 确认。`source_list_dir` SHALL 拒绝遍历与 symlink 逃逸。`document_open_view` SHALL 在源 root 内 realpath 并经 `issue_handle(path, Some(root))` 签发 TOCTOU 安全句柄，返回 handle / path / format；新 UI 打开流程 SHALL 改用此命令。源命令 SHALL NOT 修改或删除源文件；仅 `source_list` SHALL 暴露给 Agent。
+
+#### Scenario: 归档不动文件
+
+- **WHEN** 用户归档一个数据源
+- **THEN** `archivedAt` SHALL 非空，索引停止且该源索引行 SHALL 被删，源目录文件数变化 SHALL 为 0
+
+#### Scenario: 目录列举拒越界
+
+- **WHEN** `source_list_dir` 收到 `../` 或指向源 root 外的 symlink
+- **THEN** 系统 SHALL 拒绝并返回结构化错误，读取文件数 SHALL 为 0
+
+#### Scenario: 源文档打开走受控通路
+
+- **WHEN** 用户从资料树打开一份源文档
+- **THEN** 系统 SHALL 经 `document_open_view` 签发句柄，SHALL NOT 调用 `open_file_direct`
+
+### Requirement: 同源唯一性与 fail-closed 解析链
+
+同一 canonical root SHALL NOT 属于两个 active source。注册 / 更新时若 roots 与任何未归档 source 重叠（相等或嵌套父子），系统 SHALL 拒绝并返回 `source_overlap`（点名冲突 source id）；归档 source SHALL NOT 阻塞。文档归属 SHALL 为 active source roots 的最长前缀匹配。解析链顺序 SHALL 为：显式 `source_id` / `source_ids` → 当前文档句柄所属 source（最长前缀，仅当前文档动作）→ 会话所选 source → 配置默认 source → 唯一可用 active source → `source_required`。未知显式 id SHALL 返回 `source_missing`；归档 source SHALL 返回 `source_archived`；系统 SHALL NOT 扫描 home，SHALL NOT 回退到不存在的 `default`。全源 SHALL 仅在 UI 显式选「全部数据源」或调用方显式传 `sourceIds`（≤8、去重、>8 校验错误）时生效；跨源结果 SHALL 带 sourceId + sourceName 并按源分组 / 标注。
+
+#### Scenario: 重叠被拒
+
+- **WHEN** 注册新源时其 root 与某未归档源 root 相等或嵌套
+- **THEN** 系统 SHALL 返回 `source_overlap` 并含冲突 source id，磁盘配置变化数 SHALL 为 0
+
+#### Scenario: 无源且无默认时报错
+
+- **WHEN** 存在多个 active source 且无默认、无会话选择、无显式 id
+- **THEN** 系统 SHALL 返回 `source_required`，SHALL NOT 扫描 home
+
+#### Scenario: 归档源显式报错
+
+- **WHEN** 显式请求一个已归档 source
+- **THEN** 系统 SHALL 返回 `source_archived`，SHALL NOT 静默换源
+
+#### Scenario: 全源显式且上限
+
+- **WHEN** 显式传 9 个 `sourceIds`
+- **THEN** 系统 SHALL 返回校验错误；传 8 个不重复 id SHALL 生效且结果按源分组
+
+### Requirement: SQLite 单写者索引与 CJK FTS5
+
+系统 SHALL 使用 `rusqlite`（bundled，含 FTS5）在 `index/index.sqlite` 维护派生索引。DB SHALL 设 `PRAGMA journal_mode=WAL`、`busy_timeout=5000`、`user_version=1`；版本不符或损坏 SHALL 建临时新库并原子替换（删旧 WAL/SHM）。单个 Rust worker 线程 SHALL 独占写连接并经通道队列服务命令。schema v1 SHALL 含 `sources_state` / `documents` / `units` / `chunks` 与 FTS5 预分词表；`docKey` SHALL 为 `"<source_id>:<normalized_rel_path>"`；`unit_id` SHALL 由 docKey + revision + anchor + order 确定性派生（hash 前缀，非裸自增）。`clear_data(derivedIndex)` SHALL 删 `index/`，SHALL NOT 删 `user-state/` 或 `sources.json`。
+
+#### Scenario: 单写者与并发
+
+- **WHEN** 多个命令并发到达索引 worker
+- **THEN** 写事务 SHALL 串行执行，`busy_timeout` 内未获锁 SHALL 重试而非损坏
+
+#### Scenario: 损坏重建
+
+- **WHEN** `index.sqlite` 损坏或 `user_version` 不符
+- **THEN** 系统 SHALL 建临时新库并原子替换，旧 WAL/SHM SHALL 被清理
+
+#### Scenario: 清索引作用域
+
+- **WHEN** 用户触发「清派生索引」
+- **THEN** `index/` SHALL 被删，`user-state/` 与 `user/sources.json` SHALL 保持不变
+
+### Requirement: 索引同步与提取
+
+同步 SHALL 扫描 active source roots，跳过 hidden / heavy 目录与 excludeGlobs，SHALL NOT 允许 symlink 逃逸；变更检测 SHALL 按 `(realpath, mtime, size)`，变更时计算 sha256 revision；跳过 / 错误 SHALL 记录 `unsupported` / `too_large` / `corrupt` / `unreadable`。提取 SHALL 覆盖文本类（md/markdown/html/txt/code）全文、DOCX 结构单元、XLSX 有界模型（继承 §16.2 界约束与取消语义）、DRAWIO 页；不支持格式 SHALL 记为 failed / skipped。文本单文件读上限 SHALL 为 2 MiB。目录变更 SHALL debounce 合批。系统 SHALL 提供 `index_status(sourceId?)`（含状态、计数、lastSyncedAt、≤20 条错误摘要）与 `index_rebuild(sourceId?)` / `index_rescan(sourceId?)`。
+
+#### Scenario: 变更检测与 revision
+
+- **WHEN** 某源文件 mtime 与 size 不变
+- **THEN** 同步 SHALL跳过内容重算；mtime 或 size 变化 SHALL 重算 sha256 revision
+
+#### Scenario: 跳过原因可见
+
+- **WHEN** 源内含不支持或超大文件
+- **THEN** `index_status` 的失败计数与错误摘要 SHALL 含对应原因
+
+#### Scenario: 文本读取上限
+
+- **WHEN** 单个文本文件 > 2 MiB
+- **THEN** 系统 SHALL 按上限读取或记 `too_large`，SHALL NOT 整读入内存
+
+### Requirement: 索引状态与健康
+
+`index_status(sourceId?)` SHALL 返回每个源的状态（`unindexed` / `indexing` / `ready` / `partial_failed` / `archived`）、已索引数、失败数、待处理数、lastSyncedAt 与 ≤20 条错误摘要。状态 SHALL 由同步 / 重建过程更新；`archived` 源 SHALL 显示为已归档且不再计数。
+
+#### Scenario: 状态计数一致
+
+- **WHEN** 同步完成
+- **THEN** `indexed_count + failed_count + pending_count` SHALL 与扫描文件总数一致（去重后）
+
+#### Scenario: 错误摘要上限
+
+- **WHEN** 失败文件 > 20
+- **THEN** 错误摘要条数 SHALL ≤ 20，失败计数 SHALL 为真实总数
 
