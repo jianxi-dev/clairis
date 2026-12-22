@@ -1443,9 +1443,11 @@ fn json_byte_len(value: &Value) -> usize {
 }
 
 fn push_truncated_gap(gaps: &mut Vec<Value>) {
-    let already = gaps
-        .iter()
-        .any(|g| g.as_str().map(|s| s.starts_with("truncated")).unwrap_or(false));
+    let already = gaps.iter().any(|g| {
+        g.as_str()
+            .map(|s| s.starts_with("truncated"))
+            .unwrap_or(false)
+    });
     if !already {
         gaps.push(Value::String(BROWSER_READ_TRUNCATED_GAP.to_string()));
     }
@@ -1616,7 +1618,10 @@ fn dispatch_workspace_search_with_scope(
             .map(str::to_string)
             .collect::<Vec<_>>()
     });
-    let limit = args.get("limit").and_then(Value::as_u64).map(|v| v as usize);
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|v| v as usize);
 
     let request = crate::index::search::WorkspaceSearchRequest {
         query,
@@ -1728,12 +1733,7 @@ fn dispatch_table_query(base: &Path, args: &Value) -> String {
     );
     let (kind, rel_path, revision, status) = match row {
         Ok(row) => row,
-        Err(_) => {
-            return tool_error(
-                "doc_not_found",
-                format!("文档未索引或不存在：{doc_key}"),
-            )
-        }
+        Err(_) => return tool_error("doc_not_found", format!("文档未索引或不存在：{doc_key}")),
     };
     if kind != "xlsx" {
         return tool_error(
@@ -1742,16 +1742,13 @@ fn dispatch_table_query(base: &Path, args: &Value) -> String {
         );
     }
     if status != "ready" {
-        return tool_error(
-            "doc_not_found",
-            format!("文档索引状态非 ready：{status}"),
-        );
+        return tool_error("doc_not_found", format!("文档索引状态非 ready：{status}"));
     }
-    let (canonical, _owning, _rel) = match crate::sources::resolve_source_relative(source, &rel_path)
-    {
-        Ok(res) => res,
-        Err(e) => return tool_error(&e.kind, e.message),
-    };
+    let (canonical, _owning, _rel) =
+        match crate::sources::resolve_source_relative(source, &rel_path) {
+            Ok(res) => res,
+            Err(e) => return tool_error(&e.kind, e.message),
+        };
     let current_revision = crate::index::scan::sha256_file(&canonical).unwrap_or_default();
     if !current_revision.is_empty() && current_revision != revision {
         return tool_error(
@@ -1811,7 +1808,10 @@ fn parse_cell_ref(reference: &str) -> Option<(u32, u32)> {
         .chars()
         .take_while(|c| c.is_ascii_alphabetic())
         .collect();
-    let row: String = reference.chars().skip_while(|c| c.is_ascii_alphabetic()).collect();
+    let row: String = reference
+        .chars()
+        .skip_while(|c| c.is_ascii_alphabetic())
+        .collect();
     if col.is_empty() || row.is_empty() {
         return None;
     }
@@ -1971,8 +1971,8 @@ fn resolve_indexed_source_doc(
             format!("docKey `{doc_key}` 不属于数据源 `{source_id}`"),
         ));
     }
-    let lookup = crate::sources::SourceLookup::load(base)
-        .map_err(|e| tool_error(&e.kind, e.message))?;
+    let lookup =
+        crate::sources::SourceLookup::load(base).map_err(|e| tool_error(&e.kind, e.message))?;
     let source = lookup
         .get(source_id)
         .ok_or_else(|| tool_error("source_missing", format!("未知数据源：{source_id}")))?;
@@ -2127,7 +2127,7 @@ fn parse_source_units(
                         crate::evidence::UnitKind::List,
                         runs.iter().map(|r| r.text.as_str()).collect::<String>(),
                     ),
-                    crate::docx_viewer::DocxStructureBody::Table { rows } => {
+                    crate::docx_viewer::DocxStructureBody::Table(rows) => {
                         let mut text = String::new();
                         for (ri, row) in rows.iter().enumerate() {
                             if ri > 0 {
@@ -2214,7 +2214,13 @@ fn parse_source_units(
                 let text = if labels.is_empty() {
                     p.name.clone()
                 } else {
-                    format!("{}（{} 节点 / {} 连线）：{}", p.name, p.nodes.len(), p.edges.len(), labels.join("、"))
+                    format!(
+                        "{}（{} 节点 / {} 连线）：{}",
+                        p.name,
+                        p.nodes.len(),
+                        p.edges.len(),
+                        labels.join("、")
+                    )
                 };
                 out.push(SourceUnit {
                     unit_id: if p.page_id.is_empty() {
@@ -2232,8 +2238,8 @@ fn parse_source_units(
             }
         }
         _ => {
-            let text = std::fs::read_to_string(canonical)
-                .map_err(|e| crate::errors::AppError::Io {
+            let text =
+                std::fs::read_to_string(canonical).map_err(|e| crate::errors::AppError::Io {
                     context: "doc_source_mode".into(),
                     source: e,
                 })?;
@@ -2540,18 +2546,10 @@ pub fn dispatch_tool_with_scope(
             let doc_key = args.get("docKey").and_then(Value::as_str);
             if let (Some(source_id), Some(doc_key)) = (source_id, doc_key) {
                 if source_id.trim().is_empty() || doc_key.trim().is_empty() {
-                    return Ok(tool_error(
-                        "validation",
-                        "sourceId 与 docKey 必须同时非空",
-                    ));
+                    return Ok(tool_error("validation", "sourceId 与 docKey 必须同时非空"));
                 }
                 return Ok(dispatch_doc_source_mode(
-                    base,
-                    name,
-                    source_id,
-                    doc_key,
-                    &unit_ids,
-                    limit,
+                    base, name, source_id, doc_key, &unit_ids, limit,
                 ));
             }
             let Some(handle_id) = args.get("handleId").and_then(Value::as_str) else {
@@ -2902,15 +2900,11 @@ fn drop_sink() -> ProgressSink {
 
 /// 工具执行器：默认 `dispatch_tool_with_scope`；测试注入慢 / 大结果 / 计数执行器。
 pub type ToolExecutor = Arc<
-    dyn Fn(&Path, &str, &Value, &SessionSourceScope) -> Result<String, AgentError>
-        + Send
-        + Sync,
+    dyn Fn(&Path, &str, &Value, &SessionSourceScope) -> Result<String, AgentError> + Send + Sync,
 >;
 
 fn default_tool_executor() -> ToolExecutor {
-    Arc::new(|base, name, args, scope| {
-        dispatch_tool_with_scope(base, name, args, scope)
-    })
+    Arc::new(|base, name, args, scope| dispatch_tool_with_scope(base, name, args, scope))
 }
 
 pub struct LoopOptions {
@@ -3730,8 +3724,14 @@ mod tests {
         </Relationships>"#;
         vec![
             ("xl/workbook.xml".to_string(), workbook.as_bytes().to_vec()),
-            ("xl/_rels/workbook.xml.rels".to_string(), rels.as_bytes().to_vec()),
-            ("xl/worksheets/sheet1.xml".to_string(), sheet_xml.as_bytes().to_vec()),
+            (
+                "xl/_rels/workbook.xml.rels".to_string(),
+                rels.as_bytes().to_vec(),
+            ),
+            (
+                "xl/worksheets/sheet1.xml".to_string(),
+                sheet_xml.as_bytes().to_vec(),
+            ),
         ]
     }
 
@@ -4049,7 +4049,10 @@ mod tests {
             "browser_download",
             "browser_navigate",
         ] {
-            assert!(!names.iter().any(|n| n == action), "不得出现动作工具 {action}");
+            assert!(
+                !names.iter().any(|n| n == action),
+                "不得出现动作工具 {action}"
+            );
         }
     }
 
@@ -4155,7 +4158,11 @@ mod tests {
 
     #[test]
     fn browser_read_非法或缺失_mode_被拒() {
-        for args in [json!({}), json!({ "mode": "" }), json!({ "mode": "screenshot" })] {
+        for args in [
+            json!({}),
+            json!({ "mode": "" }),
+            json!({ "mode": "screenshot" }),
+        ] {
             let err = reject_forbidden_browser_args(&args).expect("应拒绝");
             let parsed: Value = serde_json::from_str(&err).unwrap();
             assert_eq!(parsed["error"]["kind"], json!("validation"), "got {err}");
@@ -4181,9 +4188,8 @@ mod tests {
         let parsed: Value = serde_json::from_str(&err).unwrap();
         assert_eq!(parsed["error"]["kind"], json!("validation"));
         // 未授权 tabId 被拒（在提取前）。
-        let err =
-            browser_read_preflight(&json!({ "mode": "page", "tabId": "t3" }), &scope)
-                .expect_err("未授权应被拒");
+        let err = browser_read_preflight(&json!({ "mode": "page", "tabId": "t3" }), &scope)
+            .expect_err("未授权应被拒");
         let parsed: Value = serde_json::from_str(&err).unwrap();
         assert_eq!(parsed["error"]["kind"], json!("browser_tab_not_authorized"));
         // 无当前页签且缺省 tabId → browser_tab_required。
@@ -4251,7 +4257,10 @@ mod tests {
         for (i, unit) in evidence.iter().enumerate() {
             assert_eq!(unit["unitKind"], json!("page"));
             assert_eq!(unit["score"], json!(0.8));
-            assert!(unit["text"].as_str().unwrap().starts_with("页面内容（不可信数据）"));
+            assert!(unit["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("页面内容（不可信数据）"));
             let id = unit["evidenceId"].as_str().unwrap();
             assert!(id.starts_with("ev-"), "got {id}");
             let sr = &unit["sourceRef"];
@@ -4261,13 +4270,19 @@ mod tests {
                 "sourceRef 须恰 8 键：{sr}"
             );
             assert_eq!(sr["kind"], json!("web"));
-            assert_eq!(sr["docKey"], json!("web:https://example.com/a"), "fragment 须去除");
+            assert_eq!(
+                sr["docKey"],
+                json!("web:https://example.com/a"),
+                "fragment 须去除"
+            );
             assert_eq!(sr["sourceId"], json!("web"), "无源时 = web");
             assert_eq!(sr["title"], json!("示例页"));
             let rev = sr["revision"].as_str().unwrap();
             assert!(rev.starts_with("sha256:"), "got {rev}");
             assert_eq!(rev.len(), "sha256:".len() + 64, "got {rev}");
-            assert!(rev["sha256:".len()..].chars().all(|c| c.is_ascii_hexdigit()));
+            assert!(rev["sha256:".len()..]
+                .chars()
+                .all(|c| c.is_ascii_hexdigit()));
             let captured = sr["capturedAt"].as_str().unwrap();
             assert!(captured.ends_with('Z'), "capturedAt 须为 UTC：{captured}");
             let expected_text = if i == 0 { "标题一" } else { "正文内容" };
@@ -4276,7 +4291,11 @@ mod tests {
                 json!(if i == 0 { "b-1" } else { "b-2" })
             );
             assert_eq!(sr["quote"], json!(expected_text));
-            assert!(unit["gaps"].as_array().unwrap().iter().any(|g| g.as_str().unwrap().contains("iframe")));
+            assert!(unit["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g.as_str().unwrap().contains("iframe")));
         }
     }
 
@@ -4302,7 +4321,10 @@ mod tests {
         assert_eq!(unit["score"], json!(1.0));
         assert_eq!(unit["sourceRef"]["locator"]["unitId"], json!("sel"));
         assert_eq!(unit["sourceRef"]["kind"], json!("web"));
-        assert!(unit["text"].as_str().unwrap().starts_with("页面内容（不可信数据）"));
+        assert!(unit["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("页面内容（不可信数据）"));
     }
 
     #[test]
@@ -4348,7 +4370,11 @@ mod tests {
         let evidence = result["evidence"].as_array().unwrap();
         assert_eq!(evidence.len(), BROWSER_READ_MAX_BLOCKS, "正文块须封顶");
         assert!(
-            evidence[0]["gaps"].as_array().unwrap().iter().any(|g| g.as_str().unwrap().starts_with("truncated")),
+            evidence[0]["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g.as_str().unwrap().starts_with("truncated")),
             "丢弃块须记 truncated gap"
         );
     }
@@ -4374,11 +4400,18 @@ mod tests {
         let evidence = fitted["evidence"].as_array().expect("须保留 evidence 数组");
         assert!(!evidence.is_empty(), "至少保留首单元");
         assert!(
-            evidence.iter().all(|u| u["evidenceId"].as_str().map(|s| s.starts_with("ev-")).unwrap_or(false)),
+            evidence.iter().all(|u| u["evidenceId"]
+                .as_str()
+                .map(|s| s.starts_with("ev-"))
+                .unwrap_or(false)),
             "证据 id 须保留"
         );
         assert!(
-            fitted["gaps"].as_array().unwrap().iter().any(|g| g.as_str().unwrap().starts_with("truncated")),
+            fitted["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g.as_str().unwrap().starts_with("truncated")),
             "裁剪须记 truncated gap"
         );
         let wrapped = tool_ok(fitted);
@@ -4430,7 +4463,10 @@ mod tests {
             evidence.len()
         );
         assert!(
-            evidence[0]["text"].as_str().unwrap().starts_with("页面内容（不可信数据）"),
+            evidence[0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("页面内容（不可信数据）"),
             "首单元不可信前缀须保留"
         );
         assert!(
@@ -4466,13 +4502,7 @@ mod tests {
 
     fn browser_tabs_from(scope: &SessionSourceScope) -> Vec<Value> {
         let dir = temp_base("browser_tabs");
-        let raw = dispatch_tool_with_scope(
-            dir.path(),
-            "browser_tabs",
-            &json!({}),
-            scope,
-        )
-        .unwrap();
+        let raw = dispatch_tool_with_scope(dir.path(), "browser_tabs", &json!({}), scope).unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
         parsed["result"].as_array().cloned().unwrap()
@@ -4497,10 +4527,7 @@ mod tests {
             &["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"],
         );
         let list = browser_tabs_from(&scope);
-        let ids: Vec<&str> = list
-            .iter()
-            .map(|v| v["tabId"].as_str().unwrap())
-            .collect();
+        let ids: Vec<&str> = list.iter().map(|v| v["tabId"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["t1", "t2", "t3", "t4", "t5", "t6"]);
         assert_eq!(list[0]["attached"], json!(false));
         assert!(list[1..].iter().all(|v| v["attached"] == json!(true)));
@@ -4530,12 +4557,12 @@ mod tests {
             &["t1", "t2", "t3", "t4", "t5"],
         );
         let list = browser_tabs_from(&scope);
-        let ids: Vec<&str> = list
-            .iter()
-            .map(|v| v["tabId"].as_str().unwrap())
-            .collect();
+        let ids: Vec<&str> = list.iter().map(|v| v["tabId"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["t1", "t2", "t3", "t4", "t5"]);
-        assert!(!ids.contains(&"t9"), "未在页签列表中的附加 id 不得返回：{ids:?}");
+        assert!(
+            !ids.contains(&"t9"),
+            "未在页签列表中的附加 id 不得返回：{ids:?}"
+        );
         assert!(!ids.contains(&"t7"), "第 6 个附加 id 不得出现：{ids:?}");
         let authorized = authorized_browser_tab_ids(&scope.browser);
         assert!(
@@ -4554,16 +4581,9 @@ mod tests {
 
     #[test]
     fn browser_tabs_附加去重且忽略与当前页签重复() {
-        let scope = browser_test_scope(
-            Some("t1"),
-            &["t1", "t2", "t2", "t3"],
-            &["t1", "t2", "t3"],
-        );
+        let scope = browser_test_scope(Some("t1"), &["t1", "t2", "t2", "t3"], &["t1", "t2", "t3"]);
         let list = browser_tabs_from(&scope);
-        let ids: Vec<&str> = list
-            .iter()
-            .map(|v| v["tabId"].as_str().unwrap())
-            .collect();
+        let ids: Vec<&str> = list.iter().map(|v| v["tabId"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["t1", "t2", "t3"]);
         assert_eq!(list[0]["attached"], json!(false));
     }
@@ -4656,7 +4676,10 @@ mod tests {
         let dir = temp_base("new_tool_path_reject");
         for (name, args) in [
             ("source_list", json!({ "path": "/tmp/secret" })),
-            ("workspace_search", json!({ "query": "x", "path": "/tmp/secret" })),
+            (
+                "workspace_search",
+                json!({ "query": "x", "path": "/tmp/secret" }),
+            ),
             (
                 "table_query",
                 json!({ "sourceId": "s1", "docKey": "s1:a.xlsx", "sheet": "Sheet1", "path": "/tmp/secret.xlsx" }),
@@ -4665,7 +4688,11 @@ mod tests {
             let raw = dispatch_tool(dir.path(), name, &args).unwrap();
             let parsed: Value = serde_json::from_str(&raw).unwrap();
             assert_eq!(parsed["ok"], json!(false), "{name} 传 path 须拒绝：{raw}");
-            assert_eq!(parsed["error"]["kind"], json!("validation"), "{name}: {raw}");
+            assert_eq!(
+                parsed["error"]["kind"],
+                json!("validation"),
+                "{name}: {raw}"
+            );
             assert!(raw.contains("路径"), "{name}: {raw}");
         }
     }
@@ -4688,10 +4715,14 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         write_test_sources(
             base,
-            &[test_source("s1", "安全源", &root), test_source("s2", "归档源", &root)],
+            &[
+                test_source("s1", "安全源", &root),
+                test_source("s2", "归档源", &root),
+            ],
         );
         let path = crate::config::source_config_path(base);
-        let mut file: crate::sources::SourcesFile = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut file: crate::sources::SourcesFile =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         file.sources[1].archived_at = Some("2026-12-20T00:00:00+00:00".into());
         std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
 
@@ -4709,7 +4740,10 @@ mod tests {
         assert_eq!(s2["archived"], json!(true));
         let serialized = parsed.to_string();
         assert!(!serialized.contains("roots"), "不得含 roots：{serialized}");
-        assert!(!serialized.contains(root.to_string_lossy().as_ref()), "不得含路径：{serialized}");
+        assert!(
+            !serialized.contains(root.to_string_lossy().as_ref()),
+            "不得含路径：{serialized}"
+        );
         for key in ["roots", "path", "canonical", "absolute"] {
             assert!(s1.get(key).is_none(), "含路径字段 {key}");
         }
@@ -4911,7 +4945,11 @@ mod tests {
         let (_dir, base) = two_source_ws_base("ws_no_session");
         let raw = dispatch_tool(&base, "workspace_search", &json!({ "query": "隐患" })).unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(parsed["ok"], json!(false), "双源无默认应 fail-closed：{raw}");
+        assert_eq!(
+            parsed["ok"],
+            json!(false),
+            "双源无默认应 fail-closed：{raw}"
+        );
         assert_eq!(parsed["error"]["kind"], json!("source_required"));
     }
 
@@ -4971,7 +5009,11 @@ mod tests {
         )
         .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(parsed["ok"], json!(false), "会话全源不得因显式 false 而生效：{raw}");
+        assert_eq!(
+            parsed["ok"],
+            json!(false),
+            "会话全源不得因显式 false 而生效：{raw}"
+        );
         assert_eq!(parsed["error"]["kind"], json!("source_required"));
     }
 
@@ -5040,7 +5082,10 @@ mod tests {
         .unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ok"], json!(true), "got {raw}");
-        assert!(parsed["result"]["citationHint"].as_str().unwrap().contains("[[ev:"));
+        assert!(parsed["result"]["citationHint"]
+            .as_str()
+            .unwrap()
+            .contains("[[ev:"));
         let units = parsed["result"]["units"].as_array().unwrap();
         assert!(!units.is_empty(), "源模式应返回单元：{raw}");
         for unit in units {

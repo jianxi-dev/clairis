@@ -85,13 +85,11 @@ pub fn detect_kind(path: &Path) -> Option<ExtractKind> {
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())?;
     match ext.as_str() {
-        "md" | "markdown" | "mdown" | "mdwn" | "txt" | "log" | "html" | "htm" | "csv"
-        | "json" | "jsonc" | "yaml" | "yml" | "css" | "js" | "mjs" | "cjs" | "jsx" | "ts"
-        | "tsx" | "py" | "pyw" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "rs" | "toml"
-        | "xml" | "sql" | "java" | "c" | "h" | "cpp" | "hpp" | "go" | "rb" | "php" | "swift"
-        | "kt" | "scala" | "lua" | "r" | "ini" | "cfg" | "conf" | "env" => {
-            Some(ExtractKind::Markdown)
-        }
+        "md" | "markdown" | "mdown" | "mdwn" | "txt" | "log" | "html" | "htm" | "csv" | "json"
+        | "jsonc" | "yaml" | "yml" | "css" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "py"
+        | "pyw" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "rs" | "toml" | "xml" | "sql"
+        | "java" | "c" | "h" | "cpp" | "hpp" | "go" | "rb" | "php" | "swift" | "kt" | "scala"
+        | "lua" | "r" | "ini" | "cfg" | "conf" | "env" => Some(ExtractKind::Markdown),
         "docx" => Some(ExtractKind::Docx),
         "xlsx" => Some(ExtractKind::Xlsx),
         "drawio" => Some(ExtractKind::Drawio),
@@ -145,15 +143,13 @@ fn read_text_capped(path: &Path) -> Result<String, ExtractError> {
     let mut file = File::open(path).map_err(|e| ExtractError::Unreadable(e.to_string()))?;
     let mut buf = String::new();
     let mut limited: Take<&mut File> = (&mut file).take(MAX_TEXT_BYTES + 1);
-    limited
-        .read_to_string(&mut buf)
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::InvalidData {
-                ExtractError::Corrupt("非 UTF-8 文本".into())
-            } else {
-                ExtractError::Unreadable(e.to_string())
-            }
-        })?;
+    limited.read_to_string(&mut buf).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            ExtractError::Corrupt("非 UTF-8 文本".into())
+        } else {
+            ExtractError::Unreadable(e.to_string())
+        }
+    })?;
     if buf.len() as u64 > MAX_TEXT_BYTES {
         return Err(ExtractError::TooLarge);
     }
@@ -251,12 +247,16 @@ fn docx_unit_text(unit: &DocxStructureUnit) -> String {
             .map(|r| r.text.as_str())
             .collect::<Vec<_>>()
             .join(""),
-        DocxStructureBody::Table { rows } => rows
+        DocxStructureBody::Table(rows) => rows
             .iter()
             .map(|row| {
                 row.iter()
                     .map(|cell| {
-                        cell.blocks.iter().map(docx_block_text).collect::<Vec<_>>().join(" ")
+                        cell.blocks
+                            .iter()
+                            .map(docx_block_text)
+                            .collect::<Vec<_>>()
+                            .join(" ")
                     })
                     .collect::<Vec<_>>()
                     .join(" | ")
@@ -285,7 +285,12 @@ fn docx_block_text(block: &DocBlock) -> String {
             .iter()
             .map(|row| {
                 row.iter()
-                    .map(|cell| cell.iter().map(docx_block_text).collect::<Vec<_>>().join(" "))
+                    .map(|cell| {
+                        cell.iter()
+                            .map(docx_block_text)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
                     .collect::<Vec<_>>()
                     .join(" | ")
             })
@@ -332,8 +337,7 @@ fn extract_xlsx(path: &Path) -> Result<Extracted, ExtractError> {
                 text,
             });
             order += 1;
-            if out.chunks.len() >= MAX_CHUNKS_PER_DOC || sheet_cells >= MAX_XLSX_CELLS_PER_SHEET
-            {
+            if out.chunks.len() >= MAX_CHUNKS_PER_DOC || sheet_cells >= MAX_XLSX_CELLS_PER_SHEET {
                 out.truncated = true;
                 return Ok(out);
             }
@@ -346,9 +350,7 @@ fn extract_xlsx(path: &Path) -> Result<Extracted, ExtractError> {
 }
 
 fn row_row_index(row: &XlsxRow) -> String {
-    row.row_index
-        .map(|i| i.to_string())
-        .unwrap_or_default()
+    row.row_index.map(|i| i.to_string()).unwrap_or_default()
 }
 
 fn xlsx_row_text(row: &XlsxRow, cell_counter: &mut usize) -> String {
@@ -447,10 +449,16 @@ mod tests {
     fn detect_kind_supports_expected_extensions() {
         assert_eq!(detect_kind(Path::new("a.md")), Some(ExtractKind::Markdown));
         assert_eq!(detect_kind(Path::new("a.txt")), Some(ExtractKind::Markdown));
-        assert_eq!(detect_kind(Path::new("a.html")), Some(ExtractKind::Markdown));
+        assert_eq!(
+            detect_kind(Path::new("a.html")),
+            Some(ExtractKind::Markdown)
+        );
         assert_eq!(detect_kind(Path::new("a.docx")), Some(ExtractKind::Docx));
         assert_eq!(detect_kind(Path::new("a.xlsx")), Some(ExtractKind::Xlsx));
-        assert_eq!(detect_kind(Path::new("a.drawio")), Some(ExtractKind::Drawio));
+        assert_eq!(
+            detect_kind(Path::new("a.drawio")),
+            Some(ExtractKind::Drawio)
+        );
         assert_eq!(detect_kind(Path::new("a.pdf")), None);
         assert_eq!(detect_kind(Path::new("a.png")), None);
         assert_eq!(detect_kind(Path::new("a")), None);
@@ -484,8 +492,11 @@ mod tests {
             .tempdir()
             .unwrap();
         let path = dir.path().join("page.html");
-        std::fs::write(&path, "<html><body><p>隐患排查</p><script>x</script></body></html>")
-            .unwrap();
+        std::fs::write(
+            &path,
+            "<html><body><p>隐患排查</p><script>x</script></body></html>",
+        )
+        .unwrap();
         let out = extract(&path).unwrap();
         let text = &out.chunks[0].text;
         assert!(text.contains("隐患排查"));

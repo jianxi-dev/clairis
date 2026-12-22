@@ -142,123 +142,157 @@
     "blockIndex": 7,
     "contentHash": "65abd133ba10d5ca",
     "blockKey": "table:Sample Fidelity Document/Table and merges:7:65abd133ba10d5ca",
-    "table": {
-      "rows": [
-        [
-          {
-            "blocks": [
-              {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
-                    {
-                      "text": "Merged header across three columns",
-                      "bold": true,
-                      "italic": false
-                    }
-                  ]
-                }
+    "rows": [
+      [
+        {
+          "blocks": [
+            {
+              "paragraph": {
+                "align": null,
+                "runs": [
+                  {
+                    "text": "Merged header across three columns",
+                    "bold": true,
+                    "italic": false
+                  }
+                ]
               }
-            ],
-            "colspan": 3,
-            "rowspan": null
-          }
-        ],
-        [
-          {
-            "blocks": [
-              {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
-                    {
-                      "text": "Vertical merged cell",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
+            }
+          ],
+          "colspan": 3,
+          "rowspan": null
+        }
+      ],
+      [
+        {
+          "blocks": [
+            {
+              "paragraph": {
+                "align": null,
+                "runs": [
+                  {
+                    "text": "Vertical merged cell",
+                    "bold": false,
+                    "italic": false
+                  }
+                ]
               }
-            ],
-            "colspan": null,
-            "rowspan": 2
-          },
-          {
-            "blocks": [
-              {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
-                    {
-                      "text": "B2",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
+            }
+          ],
+          "colspan": null,
+          "rowspan": 2
+        },
+        {
+          "blocks": [
+            {
+              "paragraph": {
+                "align": null,
+                "runs": [
+                  {
+                    "text": "B2",
+                    "bold": false,
+                    "italic": false
+                  }
+                ]
               }
-            ],
-            "colspan": null,
-            "rowspan": null
-          },
-          {
-            "blocks": [
-              {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
-                    {
-                      "text": "C2",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
+            }
+          ],
+          "colspan": null,
+          "rowspan": null
+        },
+        {
+          "blocks": [
+            {
+              "paragraph": {
+                "align": null,
+                "runs": [
+                  {
+                    "text": "C2",
+                    "bold": false,
+                    "italic": false
+                  }
+                ]
               }
-            ],
-            "colspan": null,
-            "rowspan": null
-          }
-        ],
-        [
-          {
-            "blocks": [
-              {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
-                    {
-                      "text": "B3",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
+            }
+          ],
+          "colspan": null,
+          "rowspan": null
+        }
+      ],
+      [
+        {
+          "blocks": [
+            {
+              "paragraph": {
+                "align": null,
+                "runs": [
+                  {
+                    "text": "B3",
+                    "bold": false,
+                    "italic": false
+                  }
+                ]
               }
-            ],
-            "colspan": null,
-            "rowspan": null
-          },
-          {
-            "blocks": [
-              {
-                "paragraph": {
-                  "align": null,
-                  "runs": [
-                    {
-                      "text": "C3",
-                      "bold": false,
-                      "italic": false
-                    }
-                  ]
-                }
+            }
+          ],
+          "colspan": null,
+          "rowspan": null
+        },
+        {
+          "blocks": [
+            {
+              "paragraph": {
+                "align": null,
+                "runs": [
+                  {
+                    "text": "C3",
+                    "bold": false,
+                    "italic": false
+                  }
+                ]
               }
-            ],
-            "colspan": null,
-            "rowspan": null
-          }
-        ]
+            }
+          ],
+          "colspan": null,
+          "rowspan": null
+        }
       ]
+    ],
+    "table": {
+      "autoWidth": true,
+      "layout": null,
+      "borders": {
+        "top": {
+          "none": false,
+          "css": "0.5pt solid #000000",
+          "color": "#000000"
+        },
+        "left": {
+          "none": false,
+          "css": "0.5pt solid #000000",
+          "color": "#000000"
+        },
+        "bottom": {
+          "none": false,
+          "css": "0.5pt solid #000000",
+          "color": "#000000"
+        },
+        "right": {
+          "none": false,
+          "css": "0.5pt solid #000000",
+          "color": "#000000"
+        },
+        "insideH": {
+          "none": false,
+          "css": "0.5pt solid #000000",
+          "color": "#000000"
+        },
+        "insideV": {
+          "none": false,
+          "css": "0.5pt solid #000000",
+          "color": "#000000"
+        }
+      }
     }
   },
   {

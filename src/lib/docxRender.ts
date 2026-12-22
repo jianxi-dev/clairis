@@ -26,7 +26,6 @@
  */
 
 import DOMPurify from "dompurify";
-import JSZip from "jszip";
 import { log } from "../utils/log";
 
 /** 结构单元种类（与 Rust `DocxStructureKind` camelCase 对齐）。 */
@@ -43,6 +42,8 @@ export interface DocxStructureUnit {
     level: number;
     runs: Array<{ text: string; bold?: boolean; italic?: boolean }>;
   };
+  /** 表格版面信息（仅 `kind === "table"` 时存在，#3042 起由 Rust 结构层产出）。 */
+  table?: DocxTableInfo;
 }
 
 /** docx-preview 渲染选项（与 spike #2791 一致，另加安全项）。 */
@@ -236,6 +237,9 @@ export function enhanceDocxLayout(container: HTMLElement): void {
 }
 
 // ── 表格样式 / 网格线（docx-preview 不解析 table style 的 tblBorders）──
+//
+// 版面信息（自动宽度 / 固定布局 / 边框）由 Rust 结构层从 `w:tblPr` + `styles.xml`
+// 表样式解析后经 `units[].table` 下发（#3042），前端只做 DOM 写回，不再二次解压。
 
 interface DocxBorderSpec {
   none: boolean;
@@ -247,208 +251,11 @@ type TableBorderSide =
   "top" | "left" | "bottom" | "right" | "insideH" | "insideV";
 type TableBorderMap = Partial<Record<TableBorderSide, DocxBorderSpec>>;
 
-interface DocxTableInfo {
+/** 与 Rust `DocxTableInfo` camelCase 对齐。 */
+export interface DocxTableInfo {
   autoWidth: boolean;
   layout: "fixed" | "auto" | null;
   borders: TableBorderMap;
-}
-
-const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-
-function xmlAll(root: Document | Element, local: string): Element[] {
-  try {
-    const ns = (root as Document).getElementsByTagNameNS
-      ? (root as Document).getElementsByTagNameNS(W_NS, local)
-      : null;
-    if (ns && ns.length > 0) return Array.from(ns);
-  } catch {
-    // jsdom / 老环境回退到带前缀的 tagName 查询。
-  }
-  return Array.from(root.getElementsByTagName(`w:${local}`));
-}
-
-function localNameOf(el: Element): string {
-  const ln = el.localName || el.nodeName || "";
-  return ln.includes(":") ? ln.split(":").pop()! : ln;
-}
-
-function attrW(el: Element, name: string): string | null {
-  return (
-    el.getAttribute(`w:${name}`) ??
-    el.getAttribute(name) ??
-    el.getAttributeNS(W_NS, name) ??
-    null
-  );
-}
-
-function directChildW(el: Element, local: string): Element | null {
-  const kids = Array.from(el.children || []);
-  return kids.find((k) => localNameOf(k) === local) ?? null;
-}
-
-function mapBorderType(val: string): string {
-  switch (val.toLowerCase()) {
-    case "double":
-      return "double";
-    case "dashed":
-    case "dashsmallgap":
-    case "dotdash":
-    case "dotdotdash":
-      return "dashed";
-    case "dotted":
-    case "dotsmallgap":
-      return "dotted";
-    case "inset":
-      return "inset";
-    case "outset":
-      return "outset";
-    default:
-      return "solid";
-  }
-}
-
-function parseBorderSide(el: Element | null): DocxBorderSpec | undefined {
-  if (!el) return undefined;
-  const val = (attrW(el, "val") ?? "").toLowerCase();
-  if (!val) return undefined;
-  if (val === "nil" || val === "none") {
-    return { none: true, css: "none", color: "transparent" };
-  }
-  const sz = Number(attrW(el, "sz") ?? "0");
-  const widthPt = Number.isFinite(sz) && sz > 0 ? sz / 8 : 0.25;
-  const style = mapBorderType(val);
-  const rawColor = attrW(el, "color");
-  const color =
-    rawColor && rawColor.toLowerCase() !== "auto"
-      ? `#${rawColor.replace(/^#/, "")}`
-      : "#000000";
-  return {
-    none: false,
-    color,
-    css: `${widthPt}pt ${style} ${color}`,
-  };
-}
-
-function parseTableBordersEl(el: Element | null): TableBorderMap {
-  const out: TableBorderMap = {};
-  if (!el) return out;
-  for (const side of [
-    "top",
-    "left",
-    "bottom",
-    "right",
-    "insideH",
-    "insideV",
-  ] as TableBorderSide[]) {
-    const node = directChildW(el, side);
-    const spec = parseBorderSide(node);
-    if (spec) out[side] = spec;
-  }
-  return out;
-}
-
-interface TableStyleDef {
-  basedOn: string | null;
-  borders: TableBorderMap;
-}
-
-function parseTableStyleMap(stylesXml: string | null): {
-  styles: Map<string, TableStyleDef>;
-  defaultStyleId: string | null;
-} {
-  const styles = new Map<string, TableStyleDef>();
-  let defaultStyleId: string | null = null;
-  if (!stylesXml) return { styles, defaultStyleId };
-  try {
-    const doc = new DOMParser().parseFromString(stylesXml, "application/xml");
-    if (doc.getElementsByTagName("parsererror").length > 0) {
-      return { styles, defaultStyleId };
-    }
-    for (const styleEl of xmlAll(doc, "style")) {
-      if ((attrW(styleEl, "type") ?? "").toLowerCase() !== "table") continue;
-      const id = attrW(styleEl, "styleId");
-      if (!id) continue;
-      const basedOn = directChildW(styleEl, "basedOn");
-      const tblPr = directChildW(styleEl, "tblPr");
-      const borders = parseTableBordersEl(
-        tblPr ? directChildW(tblPr, "tblBorders") : null,
-      );
-      styles.set(id, {
-        basedOn: basedOn ? attrW(basedOn, "val") : null,
-        borders,
-      });
-      if (attrW(styleEl, "default") === "1") defaultStyleId = id;
-    }
-  } catch {
-    // 样式解析失败时退回直接 tblPr；不阻断正文渲染。
-  }
-  return { styles, defaultStyleId };
-}
-
-function resolveStyleBorders(
-  styles: Map<string, TableStyleDef>,
-  styleId: string | null,
-  seen = new Set<string>(),
-): TableBorderMap {
-  if (!styleId || seen.has(styleId)) return {};
-  seen.add(styleId);
-  const def = styles.get(styleId);
-  if (!def) return {};
-  const base = resolveStyleBorders(styles, def.basedOn, seen);
-  return { ...base, ...def.borders };
-}
-
-/** 从 docx 字节解析每张表的有效边框 / 宽度 / 布局（按 XML 文档顺序）。 */
-export async function parseDocxTableInfo(
-  bytes: Uint8Array,
-): Promise<DocxTableInfo[]> {
-  try {
-    const zip = await JSZip.loadAsync(bytes);
-    const docFile = zip.file("word/document.xml");
-    if (!docFile) return [];
-    const documentXml = await docFile.async("string");
-    let stylesXml: string | null = null;
-    const stylesFile = zip.file("word/styles.xml");
-    if (stylesFile) stylesXml = await stylesFile.async("string");
-    const { styles, defaultStyleId } = parseTableStyleMap(stylesXml);
-    const doc = new DOMParser().parseFromString(documentXml, "application/xml");
-    if (doc.getElementsByTagName("parsererror").length > 0) return [];
-    const tables = xmlAll(doc, "tbl");
-    const result: DocxTableInfo[] = [];
-    for (const tbl of tables) {
-      const tblPr = directChildW(tbl, "tblPr");
-      const styleEl = tblPr ? directChildW(tblPr, "tblStyle") : null;
-      const styleId = styleEl ? attrW(styleEl, "val") : defaultStyleId;
-      const styleBorders = resolveStyleBorders(styles, styleId);
-      const directBorders = parseTableBordersEl(
-        tblPr ? directChildW(tblPr, "tblBorders") : null,
-      );
-      const tblW = tblPr ? directChildW(tblPr, "tblW") : null;
-      const wType = tblW ? (attrW(tblW, "type") ?? "").toLowerCase() : "";
-      const tblLayout = tblPr ? directChildW(tblPr, "tblLayout") : null;
-      const layoutRaw = tblLayout
-        ? (attrW(tblLayout, "type") ?? "").toLowerCase()
-        : "";
-      result.push({
-        autoWidth: wType === "" || wType === "auto",
-        layout:
-          layoutRaw === "fixed"
-            ? "fixed"
-            : layoutRaw === "autofit" || layoutRaw === "auto"
-              ? "auto"
-              : null,
-        borders: { ...styleBorders, ...directBorders },
-      });
-    }
-    return result;
-  } catch (e) {
-    log.warn(
-      "DocxViewer",
-      "解析 docx 表格样式失败，退回 docx-preview 默认渲染",
-      e,
-    );
-    return [];
-  }
 }
 
 function applyBorderToCell(
@@ -463,15 +270,24 @@ function applyBorderToCell(
   (cell.style as unknown as Record<string, string>)[prop] = spec.css;
 }
 
-/** 把表样式 / 直接 tblBorders 的网格线写回 docx-preview 生成的表格 DOM。 */
+/**
+ * 把 Rust 结构层下发的表格版面信息写回 docx-preview 生成的表格 DOM。
+ *
+ * `units` 按 `blockIndex` 排序后，其中 `kind === "table"` 的单元与 DOM 中的
+ * `table` 元素按出现顺序对位（#3042：信息来自 `read_docx_structure_document`，
+ * 不再前端二次解压 `document.xml`）。
+ */
 export function applyDocxTableInfo(
   container: HTMLElement,
-  tables: DocxTableInfo[],
+  units: DocxStructureUnit[],
 ): void {
-  if (tables.length === 0) return;
+  const infos = units
+    .filter((u) => u.kind === "table" && u.table)
+    .map((u) => u.table!);
+  if (infos.length === 0) return;
   const domTables = Array.from(container.querySelectorAll("table"));
   domTables.forEach((table, ti) => {
-    const info = tables[ti];
+    const info = infos[ti];
     if (!info) return;
     if (info.autoWidth) table.setAttribute("data-docx-table-autowidth", "true");
     // auto 宽度的表会被拉伸到页面宽度；此时继续用源文件 tblLayout=fixed 会让
@@ -839,8 +655,7 @@ export async function renderDocxToContainer(
     { ...RENDER_OPTIONS },
   );
   sanitizeDocxDom(container);
-  const tableInfo = await parseDocxTableInfo(bytes);
-  applyDocxTableInfo(container, tableInfo);
+  applyDocxTableInfo(container, units);
   enhanceDocxLayout(container);
   markDocxThemeColors(container);
   if (units.length === 0) return 0;

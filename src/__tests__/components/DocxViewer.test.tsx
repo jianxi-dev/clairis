@@ -10,7 +10,6 @@ import {
 import { cleanup, render, waitFor } from "@testing-library/react";
 import fs from "node:fs";
 import path from "node:path";
-import JSZip from "jszip";
 import { fileURLToPath } from "node:url";
 import DocxViewer, {
   __clearDocxCacheForTests,
@@ -22,9 +21,9 @@ import {
   buildDocxOutline,
   enhanceDocxLayout,
   markDocxThemeColors,
-  parseDocxTableInfo,
   sanitizeDocxDom,
   type DocxStructureUnit,
+  type DocxTableInfo,
 } from "../../lib/docxRender";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -518,45 +517,34 @@ describe("DocxViewer 缩放工具条", () => {
 });
 
 describe("docx 表格样式 / 深色主题 / 大纲", () => {
-  async function buildMinimalTableDocx(): Promise<Uint8Array> {
-    const zip = new JSZip();
-    zip.file(
-      "word/document.xml",
-      `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
-        <w:tbl><w:tblPr><w:tblStyle w:val="Grid"/><w:tblW w:w="0" w:type="auto"/></w:tblPr>
-        <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
-        <w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr>
-        <w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc></w:tr>
-      </w:tbl></w:body></w:document>`,
-    );
-    zip.file(
-      "word/styles.xml",
-      `<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-        <w:style w:type="table" w:styleId="Grid"><w:tblPr><w:tblBorders>
-          <w:top w:val="single" w:sz="4" w:color="000000"/>
-          <w:left w:val="single" w:sz="4" w:color="000000"/>
-          <w:bottom w:val="single" w:sz="4" w:color="000000"/>
-          <w:right w:val="single" w:sz="4" w:color="000000"/>
-          <w:insideH w:val="single" w:sz="4" w:color="000000"/>
-          <w:insideV w:val="single" w:sz="4" w:color="000000"/>
-        </w:tblBorders></w:tblPr></w:style>
-      </w:styles>`,
-    );
-    return zip.generateAsync({ type: "uint8array" });
+  function tableUnit(info: DocxTableInfo): DocxStructureUnit {
+    return {
+      kind: "table",
+      headingPath: [],
+      blockIndex: 0,
+      contentHash: "t-0",
+      blockKey: "table::0:t-0",
+      table: info,
+    };
   }
 
-  it("解析表格样式 tblBorders 并把网格线 / auto 宽度写回表格 DOM", async () => {
-    const bytes = await buildMinimalTableDocx();
-    const infos = await parseDocxTableInfo(bytes);
-    expect(infos).toHaveLength(1);
-    expect(infos[0].autoWidth).toBe(true);
-    expect(infos[0].borders.insideH?.color).toBe("#000000");
-    expect(infos[0].borders.insideV?.css).toContain("solid #000000");
-
+  it("用 Rust 下发的 units[].table 把网格线 / auto 宽度写回表格 DOM", () => {
+    const info: DocxTableInfo = {
+      autoWidth: true,
+      layout: null,
+      borders: {
+        top: { none: false, css: "0.5pt solid #000000", color: "#000000" },
+        left: { none: false, css: "0.5pt solid #000000", color: "#000000" },
+        bottom: { none: false, css: "0.5pt solid #000000", color: "#000000" },
+        right: { none: false, css: "0.5pt solid #000000", color: "#000000" },
+        insideH: { none: false, css: "0.5pt solid #000000", color: "#000000" },
+        insideV: { none: false, css: "0.5pt solid #000000", color: "#000000" },
+      },
+    };
     const host = document.createElement("div");
     host.innerHTML =
       "<table><tbody><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></tbody></table>";
-    applyDocxTableInfo(host, infos);
+    applyDocxTableInfo(host, [tableUnit(info)]);
     const table = host.querySelector("table") as HTMLTableElement;
     expect(table.getAttribute("data-docx-table-autowidth")).toBe("true");
     const cells = Array.from(host.querySelectorAll("td")) as HTMLElement[];
@@ -564,6 +552,20 @@ describe("docx 表格样式 / 深色主题 / 大纲", () => {
     expect(cells[0].style.borderBottom).toContain("solid");
     expect(cells[0].style.borderRight).toContain("solid");
     expect(cells[1].style.borderRight).toContain("solid");
+  });
+
+  it("固定布局表格写回 tableLayout=fixed，不标记 auto 宽度", () => {
+    const info: DocxTableInfo = {
+      autoWidth: false,
+      layout: "fixed",
+      borders: {},
+    };
+    const host = document.createElement("div");
+    host.innerHTML = "<table><tbody><tr><td>A</td></tr></tbody></table>";
+    applyDocxTableInfo(host, [tableUnit(info)]);
+    const table = host.querySelector("table") as HTMLTableElement;
+    expect(table.getAttribute("data-docx-table-autowidth")).toBeNull();
+    expect(table.style.tableLayout).toBe("fixed");
   });
 
   it("深色主题标记浅底 / 深字 / 深边框节点（不改亮色主题行为）", () => {
