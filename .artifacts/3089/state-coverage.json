@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "slice0-numbering",
+      "screenshot": ".artifacts/3089/slice0-numbering.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T13:03:49Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "cross-slice-numbering",
+      "screenshot": ".artifacts/3089/cross-slice-numbering.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T13:03:49Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "cross-slice-numbering-dark",
+      "screenshot": ".artifacts/3089/cross-slice-numbering-dark.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T13:03:49Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "headers-with-parts",
+      "screenshot": ".artifacts/3089/headers-with-parts.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T13:03:49Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
