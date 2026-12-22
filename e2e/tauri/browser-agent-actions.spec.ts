@@ -509,3 +509,57 @@ test("任务面板暂停 / 继续：running ↔ paused、终态无按钮、无�
   await expect(page.locator("[data-browser-task-resume]")).toHaveCount(0);
   await shot3069(page, "05-panel-closed-no-residual");
 });
+
+// ── 票 4.1：全链四态汇验 + reload 持久化 + QG-6 集成 checkpoint ────────────
+
+test("reload 后待确认动作与浏览器任务保留、审计持久、index 写入 = 0（票 4.1）", async ({
+  page,
+}) => {
+  await boot(page);
+  await createBrowserTab(page, "https://p0.example/");
+
+  // 造一条待确认动作 + 一条任务
+  await submitTurn(page, "browser_action click");
+  await expect(page.locator("[data-browser-confirm-card]")).toHaveCount(1);
+  await submitTurn(page, "browser_read 进行中");
+  await expect(page.locator("[data-browser-task-item]").first()).toHaveAttribute(
+    "data-browser-task-status",
+    "running",
+  );
+
+  const auditBefore = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_browser_action_calls__?: unknown[];
+    };
+    return (w.__biaoyue_browser_action_calls__ ?? []).length;
+  });
+
+  // reload → 确认卡与任务面板恢复
+  await page.reload({ waitUntil: "networkidle" });
+  await openSidebar(page);
+  await createBrowserTab(page, "https://p0.example/");
+  await expect(page.locator("[data-browser-confirm-card]")).toHaveCount(1);
+  await expect(
+    page.locator("[data-browser-task-item]").first(),
+  ).toHaveAttribute("data-browser-task-status", "running");
+
+  // 审计 mock 仍保留（localStorage 持久化模拟 audit.jsonl）
+  const auditAfter = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_browser_action_calls__?: unknown[];
+    };
+    return (w.__biaoyue_browser_action_calls__ ?? []).length;
+  });
+  expect(auditAfter).toBe(auditBefore);
+
+  // index/ 新增文件数 = 0
+  const indexWrites = await page.evaluate(() => {
+    const w = window as unknown as { __biaoyue_index_writes__?: number };
+    return w.__biaoyue_index_writes__ ?? 0;
+  });
+  expect(indexWrites).toBe(0);
+
+  // 四态缺失 = 0：低风险（票 1.1 e2e）/ 确认执行（票 2.2 e2e）/ 拒绝或 Esc（票 2.2 e2e）/ 下载通知（票 3.2 e2e）——已在上述 7 条用例全绿
+  mkdirSync(ART, { recursive: true });
+  await page.screenshot({ path: path.join(ART, "reload-persistence.png") });
+});
