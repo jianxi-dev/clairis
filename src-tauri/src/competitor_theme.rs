@@ -133,6 +133,7 @@ pub fn import_competitor_theme_at(base: &Path, path: &Path) -> Result<ExtensionP
     })?;
     write_verified_source(&dir, "user")?;
 
+    let execution = crate::extension_packages::derive_execution(&manifest).to_string();
     Ok(ExtensionPackage {
         id: manifest.id,
         name: manifest.name,
@@ -140,7 +141,7 @@ pub fn import_competitor_theme_at(base: &Path, path: &Path) -> Result<ExtensionP
         description: manifest.description,
         source: manifest.source,
         verified_source: "user".into(),
-        execution: crate::extension_packages::derive_execution(&manifest.contributes).to_string(),
+        execution,
         kind: manifest.kind,
         permissions: manifest.permissions,
         min_app_version: manifest.min_app_version,
@@ -150,8 +151,8 @@ pub fn import_competitor_theme_at(base: &Path, path: &Path) -> Result<ExtensionP
         dir: Some(dir.to_string_lossy().into_owned()),
         skill: String::new(),
         priority: manifest.priority,
-    })
-}
+        commands: Vec::new(),
+    })}
 
 /// 导入后激活（task3 / 设计 D6）：把竞品主题落成 `kind=theme` 包后，
 /// 用既有 `set_active_theme_at` 写 `activeThemeId`，并回读有效 token 自证接线。

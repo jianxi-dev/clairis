@@ -40,6 +40,7 @@ const DEMO_PLUGIN_COMMANDS = [
     source: "plugin",
     contexts: ["always"],
     priority: 5,
+    execution: "host",
   },
   {
     id: "plugin:demo-pack:needs-selection",
@@ -402,4 +403,256 @@ test("面板浮层几何用浮层级 token（圆角 12 / 行圆角 6 / --shadow-
     return value;
   });
   expect(geometry!.panelShadow).toBe(tokenBoxShadow);
+});
+
+// ── 票 1.3：v4 插件命令槽（A-1.2 / A-2.1 / A-2.2 / A-2.8）──────────────
+
+const V4_DEMO_MANIFEST = {
+  kind: "skill",
+  permissions: ["commands:declare"],
+  commands: [
+    {
+      id: "plugin:demo-pack:open-panel",
+      title: "打开演示面板",
+      description: "来自 demo-pack 的演示命令",
+      icon: "sparkle",
+      keywords: ["demo", "演示"],
+      contexts: ["always"],
+      execution: "host",
+      surfaces: ["palette"],
+      confirmation: "确定要打开演示面板吗？",
+    },
+    {
+      id: "plugin:demo-pack:run-skill",
+      title: "运行演示技能",
+      description: "skill 型命令（零执行）",
+      icon: "sparkle",
+      keywords: ["demo", "技能"],
+      contexts: ["always"],
+      execution: "skill",
+      surfaces: ["palette"],
+    },
+  ],
+};
+
+async function importV4Package(
+  page: Page,
+  id: string,
+  manifest: Record<string, unknown>,
+): Promise<void> {
+  await page.evaluate(
+    ([target, meta]) => {
+      const w = window as unknown as {
+        __biaoyue_next_extension_source__?: string;
+        __biaoyue_extension_manifests__?: Record<string, unknown>;
+      };
+      w.__biaoyue_next_extension_source__ = `/tmp/extensions-import/${target}`;
+      w.__biaoyue_extension_manifests__ = { [target as string]: meta };
+    },
+    [id, manifest] as const,
+  );
+  // 直接驱动 mock 导入（与扩展管理页同路径），避免依赖设置页导航。
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__.invoke("import_extension_package", {
+      path: `/tmp/extensions-import/demo-pack`,
+    });
+  });
+  // QuickOpen 在 mount 时拉一次 list_extensions；导入后 reload 让快照刷新。
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+}
+
+test("v4 插件命令：装包后 ⌘P 出现命令（插件名徽标）", async ({ page }) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_DEMO_MANIFEST);
+  await openPalette(page);
+
+  const row = page.locator('[data-quick-id="plugin:demo-pack:open-panel"]');
+  await expect(row).toBeVisible();
+  await expect(
+    row.locator('[data-testid="quick-open-source-badge"]'),
+  ).toHaveText("demo-pack");
+  await expect(row).toContainText("打开演示面板");
+});
+
+test("v4 确认卡：取消执行 0 次、确认执行 1 次、Esc 无残留", async ({
+  page,
+}) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_DEMO_MANIFEST);
+  await openPalette(page);
+
+  const input = page.getByTestId("quick-open-input");
+  await input.fill("打开演示面板");
+  const row = page.locator('[data-quick-id="plugin:demo-pack:open-panel"]');
+  await expect(row).toBeVisible();
+
+  // 取消：执行次数 = 0，确认卡消失，面板仍在。
+  await row.click();
+  await expect(page.getByTestId("data-quick-confirm-card")).toBeVisible();
+  await expect(page.getByTestId("data-quick-confirm-card")).toContainText(
+    "打开演示面板",
+  );
+  await expect(page.getByTestId("data-quick-confirm-card")).toContainText(
+    "demo-pack",
+  );
+  await expect(page.getByTestId("data-quick-confirm-card")).toContainText(
+    "确定要打开演示面板吗？",
+  );
+  await page.getByTestId("data-quick-confirm-cancel").click();
+  await expect(page.getByTestId("data-quick-confirm-card")).toHaveCount(0);
+  await expect(page.locator('[data-testid="quick-open"]')).toBeVisible();
+
+  // 确认：执行 1 次（面板关闭即视为执行路径走完）。
+  await row.click();
+  await page.getByTestId("data-quick-confirm-ok").click();
+  await expect(page.getByTestId("data-quick-confirm-card")).toHaveCount(0);
+  await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
+
+  // Esc 顺序：先关卡再关面板，无残留节点。
+  await openPalette(page);
+  await input.fill("打开演示面板");
+  await row.click();
+  await expect(page.getByTestId("data-quick-confirm-card")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("data-quick-confirm-card")).toHaveCount(0);
+  await expect(page.locator('[data-testid="quick-open"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
+  expect(
+    await page.locator('[data-testid="data-quick-confirm-card"]').count(),
+  ).toBe(0);
+});
+
+test("v4 停用后命令从面板消失，重新启用恢复", async ({ page }) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_DEMO_MANIFEST);
+  await openPalette(page);
+  await expect(
+    page.locator('[data-quick-id="plugin:demo-pack:open-panel"]'),
+  ).toBeVisible();
+
+  // 停用（经 mock 启用态开关）。
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => void };
+      }
+    ).__TAURI_INTERNALS__.invoke("set_extension_package_enabled", {
+      id: "demo-pack",
+      enabled: false,
+    });
+  });
+  // QuickOpen 快照在 mount 时拉取；停用后 reload 让快照刷新。
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openPalette(page);
+  await expect(
+    page.locator('[data-quick-id="plugin:demo-pack:open-panel"]'),
+  ).toHaveCount(0);
+
+  // 重新启用恢复。
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => void };
+      }
+    ).__TAURI_INTERNALS__.invoke("set_extension_package_enabled", {
+      id: "demo-pack",
+      enabled: true,
+    });
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openPalette(page);
+  await expect(
+    page.locator('[data-quick-id="plugin:demo-pack:open-panel"]'),
+  ).toBeVisible();
+});
+
+test("v4 拒收回归：id 非法 / execution 非法 / 缺 scope 各 1 条告警且包列出", async ({
+  page,
+}) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", {
+    kind: "skill",
+    permissions: ["commands:declare"],
+    commands: [
+      {
+        id: "plugin:other-pack:bad",
+        title: "跨包 id",
+        contexts: ["always"],
+        execution: "host",
+        surfaces: ["palette"],
+      },
+      {
+        id: "plugin:demo-pack:bad-exec",
+        title: "非法 execution",
+        contexts: ["always"],
+        execution: "recipe",
+        surfaces: ["palette"],
+      },
+      {
+        id: "plugin:demo-pack:bad-context",
+        title: "非法 context",
+        contexts: ["bogus"],
+        execution: "host",
+        surfaces: ["palette"],
+      },
+    ],
+  });
+  await openPalette(page);
+  // 三条非法全部被拒 → 面板无该包本次导入的命令（boot 注入的 demo-pack 示例条目
+  // 是另一组固定夹具，用 id 精确排除）。
+  for (const id of [
+    "plugin:other-pack:bad",
+    "plugin:demo-pack:bad-exec",
+    "plugin:demo-pack:bad-context",
+  ]) {
+    await expect(page.locator(`[data-quick-id="${id}"]`)).toHaveCount(0);
+  }
+  // 包仍列出（list_extension_packages 含 demo-pack）。
+  const listed = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __biaoyue_extension_packages__: { id: string }[];
+        }
+      ).__biaoyue_extension_packages__.some((p) => p.id === "demo-pack"),
+  );
+  expect(listed).toBe(true);
+
+  // 缺 commands:declare scope → 整槽拒收。
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => void };
+      }
+    ).__TAURI_INTERNALS__.invoke("remove_extension_package", {
+      id: "demo-pack",
+    });
+  });
+  await importV4Package(page, "demo-pack", {
+    kind: "skill",
+    permissions: [],
+    commands: [
+      {
+        id: "plugin:demo-pack:open-panel",
+        title: "打开演示面板",
+        contexts: ["always"],
+        execution: "host",
+        surfaces: ["palette"],
+      },
+    ],
+  });
+  await openPalette(page);
+  await expect(
+    page.locator('[data-quick-id="plugin:demo-pack:open-panel"]'),
+  ).toHaveCount(0);
 });

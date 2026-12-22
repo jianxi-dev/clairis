@@ -38,6 +38,10 @@ export type QuickItem =
       sourceLabel: string;
       /** 上下文不满足时禁用（副标题即原因）。 */
       disabled: boolean;
+      /** 执行模型（票 1.3）：host 型带 confirmation 时执行前弹确认卡。 */
+      execution?: "host" | "skill";
+      /** 确认卡文本（票 1.3 / A-2.8）。 */
+      confirmation?: string;
     };
 
 export interface QuickCommandSpec {
@@ -53,6 +57,10 @@ export interface QuickCommandSpec {
   pluginId?: string;
   /** 上下文可用性声明（受控枚举）；缺省恒可用。 */
   contexts?: CommandContextKind[];
+  /** 执行模型（票 1.3）：host 型带 confirmation 时执行前弹确认卡。 */
+  execution?: "host" | "skill";
+  /** 确认卡文本（票 1.3 / A-2.8）；出现则执行前必须确认。 */
+  confirmation?: string;
 }
 
 /** when 求值的场景快照（QuickOpen 从 store 取，纯函数可单测）。 */
@@ -201,8 +209,20 @@ export function buildQuickItems(
       run: command.run,
       sourceLabel,
       disabled: !evaluation.enabled,
+      execution: command.execution,
+      confirmation: command.confirmation,
     });
   }
 
   return out;
+}
+
+/** host 型且带 confirmation 的命令执行前需确认（票 1.3 / A-2.8）。 */
+export function needsConfirm(item: QuickItem): boolean {
+  return (
+    item.kind === "command" &&
+    item.execution === "host" &&
+    !!item.confirmation &&
+    item.confirmation.trim().length > 0
+  );
 }
