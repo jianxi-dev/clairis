@@ -16,11 +16,11 @@ import { getActiveEditorView } from "../editors/editorRef";
 import { getSurfaceItems } from "../lib/dataSurfaces/store";
 import {
   executeCommand,
-  hasCommand,
   listCommands,
   registerCommand,
   unregisterCommand,
   type CommandContextKind,
+  type CommandDef,
 } from "../lib/commands/registry";
 import type { IconName } from "../ui/icons";
 import Icon from "./Icon";
@@ -373,37 +373,65 @@ export default function QuickOpen({
   ]);
 
   // 目录命令（含插件命令）注册进统一注册表：同 id 冲突由 priority 裁决。
-  // 内置执行体（上面 6 条）优先：已登记的同 id 不覆盖，避免目录投影把
-  // 执行体换成空壳（插件命令 id 带 plugin: 前缀，不会与此冲突）。
+  // 内置目录条目与已注册的内置执行体是同一命令（投影），跳过不覆盖执行体；
+  // 其余（含插件命令）全部进注册表，让冲突裁决与告警在注册表内完成。
   useEffect(() => {
+    const owned = new Set<CommandDef>();
+    const ids = new Set<string>();
     for (const command of catalog) {
-      if (hasCommand(command.id)) continue;
-      registerCommand({
+      const source = command.source ?? "builtin";
+      const existing = listCommands().find((c) => c.id === command.id);
+      if (
+        existing &&
+        (existing.source ?? "builtin") === "builtin" &&
+        source === "builtin"
+      ) {
+        continue;
+      }
+      const def: CommandDef = {
         id: command.id,
         label: command.label,
         icon: command.icon || "sparkle",
         scope: "global",
-        source: command.source ?? "builtin",
+        source,
         pluginId: command.pluginId,
         description: command.description,
         keywords: command.keywords,
         contexts: command.contexts,
         priority: command.priority,
         run: () => {},
-      });
+      };
+      registerCommand(def);
+      owned.add(def);
+      ids.add(def.id);
     }
     return () => {
-      for (const command of catalog) {
-        if (!hasCommand(command.id)) continue;
-        const def = listCommands().find((c) => c.id === command.id);
-        if (def && def.source === "plugin") unregisterCommand(command.id);
+      for (const id of ids) {
+        const current = listCommands().find((c) => c.id === id);
+        if (current && owned.has(current)) unregisterCommand(id);
       }
     };
   }, [catalog]);
 
+  // 面板条目同 id 冲突按 priority 裁决（与注册表同一规则：高者胜、同优先取先到者），
+  // 避免落选者出现在面板（A-2.3 / 设计 D4）。
+  const effectiveCatalog = useMemo(() => {
+    const byId = new Map<string, CatalogCommand>();
+    for (const command of catalog) {
+      const existing = byId.get(command.id);
+      if (
+        !existing ||
+        (command.priority ?? 0) > (existing.priority ?? 0)
+      ) {
+        byId.set(command.id, command);
+      }
+    }
+    return Array.from(byId.values());
+  }, [catalog]);
+
   const allCommands = useMemo(
     () =>
-      buildCommandSpecs(catalog, {
+      buildCommandSpecs(effectiveCatalog, {
         onOpenGrid,
         onOpenSettings,
         onOpenBrowser,
@@ -412,7 +440,7 @@ export default function QuickOpen({
         shortcuts,
       }),
     [
-      catalog,
+      effectiveCatalog,
       shortcuts,
       onOpenGrid,
       onOpenSettings,

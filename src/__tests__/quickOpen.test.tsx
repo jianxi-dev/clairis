@@ -10,6 +10,11 @@ import {
 } from "@testing-library/react";
 import QuickOpen from "../components/QuickOpen";
 import { resetSurfaces, setSurfaces } from "../lib/dataSurfaces/store";
+import {
+  clearConflictWarnings,
+  conflictWarnings,
+  listCommands,
+} from "../lib/commands/registry";
 import { useStore } from "../stores/index";
 import type { Tab } from "../types";
 
@@ -63,6 +68,9 @@ function setup(query = "") {
     onOpenPath: vi.fn(),
     onOpenGrid: vi.fn(),
     onOpenSettings: vi.fn(),
+    onOpenBrowser: vi.fn(),
+    onOpenHistory: vi.fn(),
+    onOpenBrowserSettings: vi.fn(),
   };
   render(<QuickOpen {...props} />);
   return props;
@@ -73,6 +81,7 @@ beforeEach(() => {
   invokeMock.mockRejectedValue(new Error("list_extensions unavailable"));
   editorRefMock.getActiveEditorView.mockReturnValue(null);
   resetSurfaces();
+  clearConflictWarnings();
   seed();
 });
 afterEach(() => {
@@ -370,10 +379,98 @@ describe("QuickOpen —— 来源徽标与 when 禁用态（票 1.2）", () => {
     );
   });
 
+  it("同 id 冲突按 priority 裁决：面板只显示高优先条目且无重复 id", async () => {
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "plugin:demo:conflict",
+          label: "低优先冲突命令",
+          icon: "sparkle",
+          description: "冲突演示",
+          keywords: ["冲突演示"],
+          pluginId: "pack-low",
+          source: "plugin",
+          priority: 1,
+        },
+        {
+          id: "plugin:demo:conflict",
+          label: "高优先冲突命令",
+          icon: "sparkle",
+          description: "冲突演示",
+          keywords: ["冲突演示"],
+          pluginId: "pack-high",
+          source: "plugin",
+          priority: 9,
+        },
+      ],
+    });
+    setup("冲突演示");
+    await waitFor(() =>
+      expect(
+        document.querySelectorAll('[data-quick-id="plugin:demo:conflict"]'),
+      ).toHaveLength(1),
+    );
+    const rows = document.querySelectorAll(
+      '[data-quick-id="plugin:demo:conflict"]',
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("高优先冲突命令");
+    expect(
+      within(rows[0] as HTMLElement).getByTestId("quick-open-source-badge"),
+    ).toHaveTextContent("pack-high");
+    expect(screen.queryByText("低优先冲突命令")).toBeNull();
+    expect(conflictWarnings()).toHaveLength(1);
+    expect(conflictWarnings()[0]).toContain("pack-low");
+    expect(
+      listCommands().find((c) => c.id === "plugin:demo:conflict"),
+    ).toMatchObject({ pluginId: "pack-high", priority: 9 });
+  });
+
+  it("搜索覆盖插件名（pluginId）", async () => {
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "plugin:demo-pack:open",
+          label: "打开演示面板",
+          icon: "sparkle",
+          description: "与插件名无关的描述",
+          keywords: [],
+          pluginId: "demo-pack",
+          source: "plugin",
+        },
+      ],
+    });
+    setup("demo-pack");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:open"]'),
+      ).not.toBeNull(),
+    );
+  });
+
   it("既有 6 条命令经注册表执行，行为不变（设置/网格）", () => {
     const props = setup("设置");
     fireEvent.keyDown(window, { key: "Enter" });
     expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("新建浏览器页签 / 全局历史 / 浏览器设置 经注册表执行，行为不变", () => {
+    let props = setup("新建浏览器页签");
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(props.onOpenBrowser).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    props = setup("全局历史");
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(props.onOpenHistory).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    props = setup("浏览器设置");
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(props.onOpenBrowserSettings).toHaveBeenCalledTimes(1);
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 

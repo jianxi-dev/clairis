@@ -175,7 +175,8 @@ export function buildQuickItems(
       const hit =
         match(command.label) ||
         (command.description ? match(command.description) : false) ||
-        (command.keywords ?? []).some(match);
+        (command.keywords ?? []).some(match) ||
+        (command.pluginId ? match(command.pluginId) : false);
       if (!hit) continue;
     }
     const evaluation = evaluateContexts(command.contexts, context ?? {

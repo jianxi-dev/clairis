@@ -172,7 +172,7 @@ describe("统一注册表 —— 聚合 / 冲突 / 路由（票 1.2）", () => {
     expect(listCommands().filter((c) => c.id === "dup")).toHaveLength(1);
   });
 
-  it("priority 缺省视为 0；同优先级后注册者生效并告警", () => {
+  it("priority 缺省视为 0；同优先级拒后到者并告警", () => {
     registerCommand({
       id: "tie",
       label: "先",
@@ -193,8 +193,10 @@ describe("统一注册表 —— 聚合 / 冲突 / 路由（票 1.2）", () => {
     });
     const tie = listCommands().filter((c) => c.id === "tie");
     expect(tie).toHaveLength(1);
-    expect(tie[0]?.label).toBe("后");
+    expect(tie[0]?.label).toBe("先");
+    expect(tie[0]).toMatchObject({ pluginId: "pack-a" });
     expect(conflictWarnings()).toHaveLength(1);
+    expect(conflictWarnings()[0]).toContain("pack-b");
   });
 
   it("executeCommand 未登记 id 返回 false 且无副作用", () => {

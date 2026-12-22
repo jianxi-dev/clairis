@@ -54,6 +54,32 @@ const DEMO_PLUGIN_COMMANDS = [
     contexts: ["selection"],
     priority: 5,
   },
+  {
+    id: "plugin:demo-pack:conflict",
+    label: "低优先冲突命令",
+    icon: "sparkle",
+    scope: "global",
+    description: "冲突演示",
+    keywords: ["冲突演示"],
+    surfaces: ["palette"],
+    pluginId: "pack-low",
+    source: "plugin",
+    contexts: ["always"],
+    priority: 1,
+  },
+  {
+    id: "plugin:demo-pack:conflict",
+    label: "高优先冲突命令",
+    icon: "sparkle",
+    scope: "global",
+    description: "冲突演示",
+    keywords: ["冲突演示"],
+    surfaces: ["palette"],
+    pluginId: "pack-high",
+    source: "plugin",
+    contexts: ["always"],
+    priority: 9,
+  },
 ];
 
 async function boot(page: Page): Promise<void> {
@@ -225,6 +251,88 @@ test("既有 6 条命令经注册表执行行为不变（设置 / 网格）", as
   await page.getByTestId("quick-open-input").fill("网格");
   await page.locator('[data-quick-id="open-grid"]').click();
   await expect(page.locator('[data-testid="grid"]')).toBeVisible();
+});
+
+test("同 id 冲突按 priority 裁决：面板只出现高优先条目", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+
+  await page.getByTestId("quick-open-input").fill("冲突演示");
+  const rows = page.locator('[data-quick-id="plugin:demo-pack:conflict"]');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("高优先冲突命令");
+  await expect(
+    rows.first().locator('[data-testid="quick-open-source-badge"]'),
+  ).toHaveText("pack-high");
+  await expect(page.getByText("低优先冲突命令")).toHaveCount(0);
+});
+
+test("新建浏览器页签 / 浏览器设置 / 全局历史 经注册表执行行为不变", async ({
+  page,
+}) => {
+  await boot(page);
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("新建浏览器页签");
+  await page.locator('[data-quick-id="new-browser-tab"]').click();
+  await expect(page.locator('[data-testid="browser-start-page"]')).toBeVisible();
+  await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
+
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("浏览器设置");
+  await page.locator('[data-quick-id="cmd:browser-settings"]').click();
+  await expect(page.locator('[data-testid="browser-settings-panel"]')).toBeVisible();
+  await page.getByTestId("browser-settings-cancel").click();
+  await expect(page.locator('[data-testid="browser-settings-panel"]')).toHaveCount(0);
+
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("全局历史");
+  await page.locator('[data-quick-id="open-browser-history"]').click();
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __biaoyue_history_window_calls__?: number })
+            .__biaoyue_history_window_calls__ ?? 0,
+      ),
+    )
+    .toBeGreaterThan(0);
+});
+
+test("清空浏览器站点数据经注册表执行：两步确认后清空", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("清空浏览器站点数据");
+  const row = page.locator('[data-quick-id="cmd:browser-clear-data"]');
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("quick-open-confirm-clear")).toBeVisible();
+  const clearedBefore = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __biaoyue_browser_calls__?: { cmd: string }[];
+        }
+      ).__biaoyue_browser_calls__?.some(
+        (c) => c.cmd === "browser_clear_site_data",
+      ) ?? false,
+  );
+  expect(clearedBefore).toBe(false);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __biaoyue_browser_calls__?: { cmd: string }[];
+            }
+          ).__biaoyue_browser_calls__?.some(
+            (c) => c.cmd === "browser_clear_site_data",
+          ) ?? false,
+      ),
+    )
+    .toBe(true);
+  await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
 });
 
 test("面板浮层几何用浮层级 token（圆角 12 / 行圆角 6 / --shadow-panel）", async ({

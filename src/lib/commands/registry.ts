@@ -78,14 +78,14 @@ export function registerCommand(def: CommandDef): void {
     definitions.set(def.id, def);
     return;
   }
-  // 同 id 冲突：高 priority 生效；同优先级后注册者生效（确定性）。
+  // 同 id 冲突：高 priority 生效；同优先级拒后到者（既有者保留）。
   const existingPriority = priorityOf(existing);
   const nextPriority = priorityOf(def);
-  const winner = nextPriority >= existingPriority ? def : existing;
-  const loser = nextPriority >= existingPriority ? existing : def;
+  const winner = nextPriority > existingPriority ? def : existing;
+  const loser = winner === def ? existing : def;
   definitions.set(def.id, winner);
   warnings.push(
-    `命令 id 冲突：${def.id} 由 ${loserLabel(loser)} 落选（priority ${priorityOf(loser)} < ${priorityOf(winner)}）`,
+    `命令 id 冲突：${def.id} 由 ${loserLabel(loser)} 落选（priority ${priorityOf(loser)} 不高于 ${priorityOf(winner)}）`,
   );
 }
 
