@@ -397,7 +397,10 @@ fn validate_command_entry(
             .and_then(|v| v.as_str())
             .unwrap_or("");
         if host_command.is_empty() {
-            return Err((path("hostCommand"), "host 命令缺少 hostCommand".into()));
+            return Err((
+                path("hostCommand"),
+                "host 命令缺少 hostCommand（须引用命令目录中的宿主命令 id）".into(),
+            ));
         }
         if !crate::surfaces::command_id_allowed(host_command) {
             return Err((
@@ -7143,11 +7146,19 @@ mod tests {
             ..v2_manifest("skill", 4)
         };
         let issues = manifest_issues(&manifest);
+        let host_issues: Vec<_> = issues
+            .iter()
+            .filter(|i| i.path == "commands[0].hostCommand")
+            .collect();
+        assert_eq!(
+            host_issues.len(),
+            1,
+            "缺 hostCommand 应恰 1 条拒收：{issues:?}"
+        );
         assert!(
-            issues
-                .iter()
-                .any(|i| i.path == "commands[0].hostCommand" && i.message.contains("hostCommand")),
-            "缺 hostCommand 应拒收：{issues:?}"
+            host_issues[0].message.contains("hostCommand")
+                && host_issues[0].message.contains("命令目录"),
+            "拒收文案应含 hostCommand 与命令目录：{host_issues:?}"
         );
     }
 
@@ -7166,11 +7177,19 @@ mod tests {
             ..v2_manifest("skill", 4)
         };
         let issues = manifest_issues(&manifest);
+        let host_issues: Vec<_> = issues
+            .iter()
+            .filter(|i| i.path == "commands[0].hostCommand")
+            .collect();
+        assert_eq!(
+            host_issues.len(),
+            1,
+            "hostCommand 不在目录应恰 1 条拒收：{issues:?}"
+        );
         assert!(
-            issues.iter().any(|i| {
-                i.path == "commands[0].hostCommand" && i.message.contains("命令目录")
-            }),
-            "hostCommand 不在目录应拒收：{issues:?}"
+            host_issues[0].message.contains("hostCommand")
+                && host_issues[0].message.contains("命令目录"),
+            "拒收文案应含 hostCommand 与命令目录：{host_issues:?}"
         );
     }
 
