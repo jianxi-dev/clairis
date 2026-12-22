@@ -78,6 +78,10 @@ pub struct ExtensionsSnapshot {
     /// 条目，供编辑器斜杠菜单「插件」分组渲染。
     #[serde(default)]
     pub slash: Vec<crate::extension_packages::SlashContribution>,
+    /// 选区贡献投影（票 2.3 / 设计 D7）：已启用包的合法 `contributes.selection`
+    /// 条目，供选区胶囊动作区渲染（上下文满足才出现）。
+    #[serde(default)]
+    pub selection: Vec<crate::extension_packages::SelectionContribution>,
     /// 技能投影（票 2.2 / 设计 D8）：已启用包的合法 `skills[]` 条目（含包内
     /// SKILL.md 截断文本），供右侧 Agent 边栏 `/` 技能目录渲染。
     #[serde(default)]
@@ -1319,6 +1323,7 @@ pub fn scan_extensions_with_theme(
         lamp_pet_content,
         commands,
         slash: contributions.slash,
+        selection: contributions.selection,
         skills: contributions.skills,
         warnings,
     }

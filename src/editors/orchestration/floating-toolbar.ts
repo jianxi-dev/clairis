@@ -73,6 +73,13 @@ import {
   type SectorId,
 } from "./roulette";
 import { executeCommand, registerCommand } from "./commands";
+import { executeCommand as executeRegistryCommand } from "../../lib/commands/registry";
+import {
+  evaluateContexts,
+  type QuickContextSnapshot,
+} from "../../lib/quickOpen";
+import { openAgentSkillTurn } from "../../lib/agent/skillTurn";
+import { usePluginSelectionStore } from "../../stores/pluginSelection";
 
 const SHOW_DELAY_MS = 90;
 
@@ -983,6 +990,21 @@ export function floatingToolbar(allowCapsule = false) {
       return isLiveTextSurface(tab?.fileKind, tab?.editorMode);
     };
 
+    // 插件选区贡献（票 2.3）：装配时拉一次投影，停用/启用经 extensions-changed 刷新。
+    const selectionLoad = usePluginSelectionStore.getState().load();
+    // 胶囊 DOM 是装配时构建的静态节点：插件投影变化（停用/启用）后若胶囊正开着，
+    // 按当前选区重建一次，避免旧动作残留。
+    const unsubscribeSelection = usePluginSelectionStore.subscribe(() => {
+      if (!capsule) return;
+      const { from, to } = view.state.selection.main;
+      if (from === to) return;
+      const point = anchorPoint();
+      if (!point) return;
+      capsule.destroy();
+      capsule = null;
+      showCapsule(point);
+    });
+
     const ensureFor = (v: EditorView, open: string, close: string) => {
       const text = selectionText(v);
       if (text.startsWith(open) && text.endsWith(close)) return;
@@ -1604,6 +1626,7 @@ export function floatingToolbar(allowCapsule = false) {
       primary: CapsuleItem[];
       secondary: CapsuleItem[];
     } => {
+      void selectionLoad;
       // 按钮集与顺序来自胶囊面（DS-7）；`run` 由代码侧按 id 分派。
       const byId = new Map<string, RouletteItem>(
         [
@@ -1659,6 +1682,36 @@ export function floatingToolbar(allowCapsule = false) {
         active: active[item.id] === true,
         dynamicIcon: item.id === "convert" ? convertIcon : undefined,
       }));
+      // 插件选区贡献（票 2.3 / A-3.2）：仅上下文满足的条目出现；host 型经统一
+      // 注册表执行被引用的宿主命令，skill 型进入 Agent 技能回合（复用 2.2）。
+      const { from, to } = view.state.selection.main;
+      const snapshot: QuickContextSnapshot = {
+        scene: useStore.getState().scene,
+        hasSelection: from !== to,
+        activeTabKind: activeTab()?.fileKind ?? null,
+        editorMode: activeTab()?.editorMode ?? "preview",
+      };
+      for (const entry of usePluginSelectionStore.getState().items) {
+        if (!evaluateContexts(entry.contexts, snapshot).enabled) continue;
+        primary.push({
+          id: entry.id,
+          label: entry.label,
+          icon: entry.icon as IconName,
+          pluginName: entry.pluginName || entry.pluginId,
+          run: () => {
+            if (entry.execution === "host" && entry.hostCommand) {
+              executeRegistryCommand(entry.hostCommand, {});
+              return;
+            }
+            openAgentSkillTurn({
+              pluginId: entry.pluginId,
+              pluginName: entry.pluginName || entry.pluginId,
+              name: entry.skillName ?? entry.label,
+              permissions: entry.permissions,
+            });
+          },
+        });
+      }
       return { primary, secondary: [] };
     };
 
@@ -2309,6 +2362,7 @@ export function floatingToolbar(allowCapsule = false) {
         document.removeEventListener("keydown", onHotkeyDown, true);
         view.dom.removeEventListener("blur", onBlur, true);
         unsubscribeTab();
+        unsubscribeSelection();
         window.clearTimeout(paintTimer);
         window.clearTimeout(showTimer);
         releasePainter();

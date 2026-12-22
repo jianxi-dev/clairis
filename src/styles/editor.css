@@ -5993,6 +5993,18 @@ body.cm-table-bar-dragging * {
   border-top: 0.1875rem solid currentColor;
 }
 
+/* 插件选区贡献来源徽标（票 2.3 / A-3.2）：与斜杠插件徽标同形，截断防撑宽。 */
+.capsule-plugin-badge {
+  flex-shrink: 0;
+  max-width: 4.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.625rem;
+  line-height: 1;
+  color: var(--app-text-3);
+}
+
 .capsule-panel-row {
   display: flex;
   flex-wrap: wrap;

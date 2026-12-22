@@ -30,6 +30,8 @@ export interface CapsuleItem {
    * 用于「转换」这类图标随当前块型变化的按钮（#3）。
    */
   dynamicIcon?: () => IconName;
+  /** 插件选区贡献的来源包名（徽标）；内置动作为空（票 2.3 / A-3.2）。 */
+  pluginName?: string;
 }
 
 export interface CapsulePalette {
@@ -413,6 +415,11 @@ export function createCapsuleToolbar(
       btn.setAttribute("aria-expanded", "false");
     }
     btn.appendChild(iconElOf(item));
+    if (item.pluginName) {
+      const badge = node("span", "capsule-plugin-badge");
+      badge.textContent = item.pluginName;
+      btn.appendChild(badge);
+    }
     if (hasPanel) btn.appendChild(caretEl());
     btn.addEventListener("pointerdown", (e) => e.preventDefault());
     if (!hasPanel) {
