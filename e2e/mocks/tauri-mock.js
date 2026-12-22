@@ -7011,6 +7011,17 @@ function mockInvoke(cmd, args) {
         });
       }
     }
+    // 票 2.1：已启用包的 contributes.slash 投影（停用/内置不含）。
+    var slash = [];
+    for (var si = 0; si < extensionPackages.length; si++) {
+      var slashPkg = extensionPackages[si];
+      if (slashPkg.verifiedSource === "builtin" || !slashPkg.enabled) continue;
+      if (Array.isArray(slashPkg.slash)) {
+        slashPkg.slash.forEach(function (entry) {
+          if (entry && typeof entry === "object") slash.push(cloneJson(entry));
+        });
+      }
+    }
     var activeId = window.__biaoyue_active_theme__;
     var activePkg = activeId ? findExtensionPackage(activeId) : null;
     if (activeId && !activePkg) {
@@ -7060,6 +7071,7 @@ function mockInvoke(cmd, args) {
       templates: templates,
       theme: { tokens: tokens, warnings: themeWarnings },
       commands: commands,
+      slash: slash,
       warnings: warnings,
     };
   }
@@ -7327,6 +7339,83 @@ function mockInvoke(cmd, args) {
         }
       }
     }
+    // 票 2.1：contributes.slash 投影（与 Rust 同语义：slash:add 门控 + 逐项校验）。
+    var slash = [];
+    var slashList = Array.isArray(contributes.slash) ? contributes.slash : [];
+    if (slashList.length > 0) {
+      if (permissions.indexOf("slash:add") < 0) {
+        warnings.push(base + ": 缺少 slash:add 权限，已跳过 slash 贡献");
+      } else {
+        var slashPrefix = "plugin:" + base + ":";
+        var slashRejected = 0;
+        var slashFirst = "";
+        slashList.forEach(function (entry) {
+          if (!entry || typeof entry !== "object") {
+            slashRejected += 1;
+            if (!slashFirst) slashFirst = "斜杠项必须是对象";
+            return;
+          }
+          var sid = typeof entry.id === "string" ? entry.id : "";
+          var sexec =
+            typeof entry.execution === "string" ? entry.execution : "";
+          var sctx = Array.isArray(entry.contexts) ? entry.contexts : [];
+          var shost =
+            typeof entry.hostCommand === "string" ? entry.hostCommand : "";
+          var shostOk =
+            sexec !== "host" ||
+            (shost.length > 0 &&
+              BUILTIN_COMMAND_CATALOG.some(function (c) {
+                return c && c.id === shost;
+              }));
+          var sok =
+            sid.indexOf(slashPrefix) === 0 &&
+            typeof entry.title === "string" &&
+            entry.title.length > 0 &&
+            (sexec === "host" || sexec === "skill") &&
+            shostOk &&
+            sctx.every(function (c) {
+              return (
+                c === "document" ||
+                c === "selection" ||
+                c === "editor" ||
+                c === "workspace" ||
+                c === "browser" ||
+                c === "always"
+              );
+            });
+          if (!sok) {
+            slashRejected += 1;
+            if (!slashFirst)
+              slashFirst = "斜杠项 " + (sid || "(缺 id)") + " 非法";
+            return;
+          }
+          slash.push({
+            id: sid,
+            label: entry.title,
+            icon: typeof entry.icon === "string" ? entry.icon : "sparkle",
+            keywords: Array.isArray(entry.keywords)
+              ? entry.keywords.filter(function (k) {
+                  return typeof k === "string";
+                })
+              : [],
+            contexts: sctx,
+            pluginId: base,
+            execution: sexec,
+            hostCommand: shost || undefined,
+          });
+        });
+        if (slashRejected > 0) {
+          warnings.push(
+            base +
+              ": slash 贡献有 " +
+              slashRejected +
+              " 项被拒（" +
+              slashFirst +
+              "）",
+          );
+        }
+      }
+    }
     var markerFlags = window.__biaoyue_extension_disabled_markers__ || {};
     window.__biaoyue_extension_files__ =
       window.__biaoyue_extension_files__ || {};
@@ -7352,6 +7441,7 @@ function mockInvoke(cmd, args) {
           dir: args.path,
           skill: "# " + base + "\n\n用户导入的扩展。",
           commands: commands,
+          slash: slash,
           priority: typeof meta.priority === "number" ? meta.priority : 0,
         };
     if (existing) {

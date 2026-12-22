@@ -217,6 +217,31 @@ pub struct AcceptedContributions {
     /// v4 插件命令投影（票 1.3 / 设计 D2/D4）：已启用包的合法 commands 条目，
     /// 形状与 `surfaces::CommandCatalogEntry` 对齐（camelCase），供快照合并。
     pub commands: Vec<crate::surfaces::CommandCatalogEntry>,
+    /// v4 斜杠贡献投影（票 2.1 / 设计 D7）：已启用包的合法 `contributes.slash`
+    /// 条目，投影进编辑器斜杠菜单「插件」分组。
+    pub slash: Vec<SlashContribution>,
+}
+
+/// v4 斜杠贡献条目（票 2.1 / 设计 D7）。
+///
+/// `id` 强制 `plugin:<本包 id>:<command-id>` 命名空间（与 commands 同口径）；
+/// `contexts` 受控枚举；`execution` 仅 `host|skill`；host 型必须引用命令目录
+/// 中的既有宿主命令 id（`hostCommand`）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlashContribution {
+    pub id: String,
+    pub label: String,
+    pub icon: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub contexts: Vec<String>,
+    /// 来源包 id（用于菜单徽标）。
+    pub plugin_id: String,
+    pub execution: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_command: Option<String>,
 }
 
 /// v4 插件命令描述符（票 1.3 / 设计 D2/D3）。
@@ -242,6 +267,7 @@ struct MergePriorities {
     theme: BTreeMap<String, i64>,
     snippets: BTreeMap<String, i64>,
     commands: BTreeMap<String, i64>,
+    slash: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -347,7 +373,9 @@ pub(crate) fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), AppE
 
 /// commands[] / skills[] 的逐项问题（路径形如 `commands[0].id` / `skills[1]`）。
 fn is_slot_item_issue(path: &str) -> bool {
-    path.starts_with("commands[") || path.starts_with("skills[")
+    path.starts_with("commands[")
+        || path.starts_with("skills[")
+        || path.starts_with("contributes.slash[")
 }
 
 /// 单条命令的字段级校验（票 1.3）：`commands_issues` 与 `parse_plugin_command`
@@ -443,6 +471,110 @@ fn validate_command_entry(
     Ok(())
 }
 
+/// 单条斜杠贡献的字段级校验（票 2.1 / A-3.4）：与 `validate_command_entry`
+/// 同口径——id 命名空间、contexts 受控枚举、execution 两型、host 型必须引用
+/// 命令目录里的既有宿主命令 id。返回 `Err(字段路径, 原因)`。
+fn validate_slash_entry(
+    entry: &serde_json::Value,
+    index: usize,
+    expected_prefix: &str,
+) -> Result<(), (String, String)> {
+    let path = |field: &str| format!("contributes.slash[{index}].{field}");
+    let obj = entry.as_object().ok_or_else(|| {
+        (
+            format!("contributes.slash[{index}]"),
+            "斜杠项必须是对象".to_string(),
+        )
+    })?;
+    let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    if id.is_empty() {
+        return Err((path("id"), "斜杠项缺少 id".into()));
+    }
+    if !id.starts_with(expected_prefix) {
+        return Err((
+            path("id"),
+            format!("斜杠项 id {id:?} 前缀非法（应为 {expected_prefix:?}）"),
+        ));
+    }
+    if obj
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .is_empty()
+    {
+        return Err((path("title"), "斜杠项缺少 title".into()));
+    }
+    let execution = obj.get("execution").and_then(|v| v.as_str()).unwrap_or("");
+    if !COMMAND_EXECUTIONS.contains(&execution) {
+        return Err((
+            path("execution"),
+            format!(
+                "斜杠项 execution {execution:?} 非法（只接受 {}）",
+                COMMAND_EXECUTIONS.join("|")
+            ),
+        ));
+    }
+    if execution == "host" {
+        let host_command = obj
+            .get("hostCommand")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if host_command.is_empty() {
+            return Err((
+                path("hostCommand"),
+                "host 斜杠项缺少 hostCommand（须引用命令目录中的宿主命令 id）".into(),
+            ));
+        }
+        if !crate::surfaces::command_id_allowed(host_command) {
+            return Err((
+                path("hostCommand"),
+                format!("hostCommand {host_command:?} 不在命令目录"),
+            ));
+        }
+    }
+    match obj.get("contexts").and_then(|v| v.as_array()) {
+        Some(list) => {
+            for (ci, context) in list.iter().enumerate() {
+                let context = context.as_str().unwrap_or("");
+                if !COMMAND_CONTEXTS.contains(&context) {
+                    return Err((
+                        path(&format!("contexts[{ci}]")),
+                        format!(
+                            "斜杠项 context {context:?} 非法（只接受 {}）",
+                            COMMAND_CONTEXTS.join("|")
+                        ),
+                    ));
+                }
+            }
+        }
+        None => return Err((path("contexts"), "斜杠项缺少 contexts 数组".into())),
+    }
+    // keywords/icon 的类型在此校验，与 `parse_slash_entry` 的投影口径一致：
+    // 否则 `validate` 命令判 OK，加载期才被静默丢弃。
+    if let Some(keywords) = obj.get("keywords") {
+        match keywords {
+            serde_json::Value::Null => {}
+            serde_json::Value::Array(list) => {
+                for (ki, keyword) in list.iter().enumerate() {
+                    if !keyword.is_string() {
+                        return Err((
+                            path(&format!("keywords[{ki}]")),
+                            "斜杠项 keywords 只接受字符串数组".into(),
+                        ));
+                    }
+                }
+            }
+            _ => return Err((path("keywords"), "斜杠项 keywords 必须是字符串数组".into())),
+        }
+    }
+    if let Some(icon) = obj.get("icon") {
+        if !icon.is_string() {
+            return Err((path("icon"), "斜杠项 icon 必须是字符串".into()));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestIssue {
@@ -530,6 +662,8 @@ fn manifest_issues(manifest: &ExtensionManifest) -> Vec<ManifestIssue> {
     issues.extend(contributes_issues(
         &manifest.contributes,
         &manifest.permissions,
+        &manifest.id,
+        manifest.schema_version,
     ));
     issues
 }
@@ -584,6 +718,8 @@ fn skills_issues(manifest: &ExtensionManifest) -> Vec<ManifestIssue> {
 fn contributes_issues(
     contributes: &serde_json::Value,
     permissions: &[String],
+    package_id: &str,
+    schema_version: u32,
 ) -> Vec<ManifestIssue> {
     let mut issues = Vec::new();
     let Some(obj) = contributes.as_object() else {
@@ -714,6 +850,38 @@ fn contributes_issues(
             None => issues.push(manifest_error(
                 "contributes.snippets",
                 "snippets 必须是数组".into(),
+            )),
+        }
+    }
+
+    if let Some(slash) = obj.get("slash") {
+        match slash.as_array() {
+            Some(list) => {
+                // slash 是 v4 起正式解析的贡献面（D1/D7）；v3 及更早按未知字段处理
+                // （空槽容忍，非空拒收，与顶层 skills/commands 预留空槽同口径）。
+                if schema_version < 4 {
+                    if !list.is_empty() {
+                        issues.push(manifest_error(
+                            "contributes.slash",
+                            "slash 贡献需 schemaVersion 4 起支持".into(),
+                        ));
+                    }
+                } else {
+                    // 缺 slash:add scope 不构成整包拒收（与 commands:declare 同口径）：
+                    // 加载期 `parse_slash_slot` 整槽拒收并汇总 1 条聚合告警，包仍列出。
+                    let expected_prefix = format!("plugin:{package_id}:");
+                    for (index, entry) in list.iter().enumerate() {
+                        if let Err((path, reason)) =
+                            validate_slash_entry(entry, index, &expected_prefix)
+                        {
+                            issues.push(manifest_error(&path, reason));
+                        }
+                    }
+                }
+            }
+            None => issues.push(manifest_error(
+                "contributes.slash",
+                "slash 必须是数组".into(),
             )),
         }
     }
@@ -1166,6 +1334,105 @@ fn parse_plugin_command(
     })
 }
 
+enum SlashSlot {
+    Accepted(Vec<SlashContribution>),
+    Partial {
+        accepted: Vec<SlashContribution>,
+        warning: String,
+    },
+    Rejected(String),
+}
+
+/// 解析 v4 `contributes.slash[]`（票 2.1 / A-3.4）：缺 `slash:add` scope 整槽
+/// 拒收；逐条校验 id 命名空间 / contexts / execution，非法条目跳过并聚合告警，
+/// 包本身不拒、合法兄弟条目不受影响。
+fn parse_slash_slot(
+    list: &[serde_json::Value],
+    permissions: &[String],
+    package_id: &str,
+) -> Option<SlashSlot> {
+    if list.is_empty() {
+        return None;
+    }
+    if !has_scope(permissions, "slash:add") {
+        return Some(SlashSlot::Rejected(
+            "缺少 slash:add 权限，已跳过 slash 贡献".into(),
+        ));
+    }
+    let expected_prefix = format!("plugin:{package_id}:");
+    let mut accepted = Vec::new();
+    let mut rejected = 0usize;
+    let mut first = String::new();
+    for (index, entry) in list.iter().enumerate() {
+        match parse_slash_entry(entry, index, &expected_prefix, package_id) {
+            Ok(item) => accepted.push(item),
+            Err(reason) => {
+                if rejected == 0 {
+                    first = reason;
+                }
+                rejected += 1;
+            }
+        }
+    }
+    if rejected > 0 {
+        return Some(SlashSlot::Partial {
+            accepted,
+            warning: format!("slash 贡献有 {rejected} 项被拒（{first}）"),
+        });
+    }
+    Some(SlashSlot::Accepted(accepted))
+}
+
+fn parse_slash_entry(
+    raw: &serde_json::Value,
+    index: usize,
+    expected_prefix: &str,
+    package_id: &str,
+) -> Result<SlashContribution, String> {
+    validate_slash_entry(raw, index, expected_prefix).map_err(|(_, reason)| reason)?;
+    let obj = raw.as_object().expect("校验已通过，必为对象");
+    let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let execution = obj.get("execution").and_then(|v| v.as_str()).unwrap_or("");
+    let contexts = obj
+        .get("contexts")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    // keywords 类型已由 validate_slash_entry 校验（数组且元素均字符串）。
+    let keywords = obj
+        .get("keywords")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(SlashContribution {
+        id: id.to_string(),
+        label: title.to_string(),
+        icon: obj
+            .get("icon")
+            .and_then(|v| v.as_str())
+            .unwrap_or("sparkle")
+            .to_string(),
+        keywords,
+        contexts,
+        plugin_id: package_id.to_string(),
+        execution: execution.to_string(),
+        host_command: obj
+            .get("hostCommand")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    })
+}
+
 fn parse_skill_entry(raw: &serde_json::Value) -> Result<(), String> {
     let obj = raw
         .as_object()
@@ -1216,6 +1483,24 @@ fn accept_parts_with_slots(
                 warnings.push(format!("{package_id}: {warning}"));
             }
             CommandSlot::Rejected(reason) => warnings.push(format!("{package_id}: {reason}")),
+        }
+    }
+    let slash_list = contributes
+        .get("slash")
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if let Some(slot) = parse_slash_slot(slash_list, permissions, package_id) {
+        match slot {
+            SlashSlot::Accepted(items) => accepted.slash = items,
+            SlashSlot::Partial {
+                accepted: items,
+                warning,
+            } => {
+                accepted.slash = items;
+                warnings.push(format!("{package_id}: {warning}"));
+            }
+            SlashSlot::Rejected(reason) => warnings.push(format!("{package_id}: {reason}")),
         }
     }
     if !skills.is_empty() {
@@ -1552,6 +1837,16 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
                 &mut warnings,
             );
         }
+        for entry in accepted.slash {
+            merge_slash(
+                &mut merged.slash,
+                &mut priorities.slash,
+                entry,
+                package.priority,
+                &package.id,
+                &mut warnings,
+            );
+        }
         for menu in accepted.menus {
             let id = menu.get("id").and_then(|v| v.as_str()).unwrap_or("");
             if !merged
@@ -1740,6 +2035,41 @@ fn merge_command(
     warnings.push(format!(
         "{}: 命令 {} 与已合并的同名贡献冲突（priority 未分胜负），保留先扫到的值，冲突未决",
         package_id, command.id
+    ));
+}
+
+/// 斜杠贡献同 id 冲突裁决（票 2.1 / D4）：`priority` 高者胜；同 `priority`
+/// 内容相同静默去重；同 `priority` 内容不同保留先扫到的并聚合一条显式告警。
+fn merge_slash(
+    merged: &mut Vec<SlashContribution>,
+    priorities: &mut BTreeMap<String, i64>,
+    entry: SlashContribution,
+    priority: i64,
+    package_id: &str,
+    warnings: &mut Vec<String>,
+) {
+    let Some(index) = merged.iter().position(|e| e.id == entry.id) else {
+        priorities.insert(entry.id.clone(), priority);
+        merged.push(entry);
+        return;
+    };
+    if merged[index] == entry {
+        return;
+    }
+    let existing_priority = priorities.get(&entry.id).copied().unwrap_or(0);
+    if priority > existing_priority {
+        let id = entry.id.clone();
+        priorities.insert(id.clone(), priority);
+        merged[index] = entry;
+        warnings.push(format!(
+            "{}: 斜杠项 {} 覆盖了低优先级包的同名贡献",
+            package_id, id
+        ));
+        return;
+    }
+    warnings.push(format!(
+        "{}: 斜杠项 {} 与已合并的同名贡献冲突（priority 未分胜负），保留先扫到的值，冲突未决",
+        package_id, entry.id
     ));
 }
 
@@ -6891,6 +7221,362 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join(SKILL_FILE), "# 包\n").unwrap();
         dir
+    }
+
+    // ── 票 2.1：contributes.slash 贡献点（A-3.1 / A-3.3 / A-3.4 / A-1.6）─────
+
+    fn v4_slash_entry(id: &str, execution: &str) -> serde_json::Value {
+        let mut entry = serde_json::json!({
+            "id": id,
+            "title": "演示斜杠项",
+            "contexts": ["always"],
+            "execution": execution,
+        });
+        if execution == "host" {
+            entry["hostCommand"] = serde_json::json!("open-settings");
+        }
+        entry
+    }
+
+    fn write_v4_package_with_contributes(
+        base: &Path,
+        id: &str,
+        contributes: serde_json::Value,
+        permissions: &[&str],
+        priority: i64,
+    ) -> PathBuf {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": format!("{id} 包"),
+            "version": "4.0.0",
+            "description": "d",
+            "source": "user",
+            "schemaVersion": 4,
+            "kind": "skill",
+            "contributes": contributes,
+            "permissions": permissions,
+            "commands": [],
+            "skills": [],
+            "priority": priority,
+        });
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(SKILL_FILE), "# 包\n").unwrap();
+        dir
+    }
+
+    fn read_manifest(dir: &Path) -> ExtensionManifest {
+        let raw = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap();
+        serde_json::from_str(&raw).unwrap()
+    }
+
+    #[test]
+    fn v4_slash_合法条目投影进快照() {
+        // A-3.1：装含 slash 贡献的 v4 包 → 快照 slash 段含其条目（带插件名）。
+        let dir = temp_base("v4-slash-ok");
+        let base = dir.path().to_path_buf();
+        write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "slash": [v4_slash_entry("plugin:demo-pack:open-panel", "host")]
+            }),
+            &["slash:add"],
+            0,
+        );
+        let snapshot = crate::extensions::scan_extensions(&base);
+        let projected = snapshot
+            .slash
+            .iter()
+            .find(|entry| entry.id == "plugin:demo-pack:open-panel")
+            .expect("slash 条目应投影");
+        assert_eq!(projected.plugin_id, "demo-pack");
+        assert_eq!(projected.execution, "host");
+        assert_eq!(projected.host_command.as_deref(), Some("open-settings"));
+    }
+
+    #[test]
+    fn v4_slash_缺scope整槽拒收且包仍列出() {
+        // A-1.6：缺 slash:add → 整槽拒收 + 聚合告警，包仍列出。
+        let dir = temp_base("v4-slash-noscope");
+        let base = dir.path().to_path_buf();
+        let pkg_dir = write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "slash": [v4_slash_entry("plugin:demo-pack:open-panel", "host")]
+            }),
+            &[],
+            0,
+        );
+        let manifest = read_manifest(&pkg_dir);
+        assert!(
+            validate_manifest(&manifest).is_ok(),
+            "缺 slash:add 不得整包拒收（包仍列出）"
+        );
+        assert!(
+            !manifest_issues(&manifest)
+                .iter()
+                .any(|i| i.path == "permissions"),
+            "缺 scope 走加载期槽级告警，不得进入 manifest 硬门"
+        );
+        let packages = list_extension_packages_at(&base).unwrap();
+        let listed = packages
+            .iter()
+            .find(|p| p.id == "demo-pack")
+            .expect("缺 scope 也应列出包");
+        assert!(
+            listed.warnings.iter().any(|w| w.contains("slash:add")),
+            "应聚合 slash:add 告警：{:?}",
+            listed.warnings
+        );
+        let (accepted, _) = accept_parts(&listed.contributes, &listed.permissions, &listed.id);
+        assert!(accepted.slash.is_empty(), "缺 scope 时 slash 槽应为空");
+        let snapshot = crate::extensions::scan_extensions(&base);
+        assert!(snapshot.slash.is_empty());
+        assert!(snapshot.warnings.iter().any(|w| w.contains("slash:add")));
+    }
+
+    #[test]
+    fn v4_slash_非法条目校验期只报一次() {
+        // 回归锁：slash 校验只走 contributes_issues 一条路径，不得重复上报（A-1.6「各拒收 1 条」）。
+        let mut manifest = v2_manifest("skill", 4);
+        manifest.id = "demo-pack".into();
+        manifest.permissions = vec!["slash:add".into()];
+        manifest.contributes = serde_json::json!({
+            "slash": [v4_slash_entry("plugin:demo-pack:recipe", "recipe")]
+        });
+        let issues = manifest_issues(&manifest);
+        let slash_issues: Vec<_> = issues
+            .iter()
+            .filter(|i| i.path.starts_with("contributes.slash["))
+            .collect();
+        assert_eq!(
+            slash_issues.len(),
+            1,
+            "同一非法条目只应上报一次：{slash_issues:?}"
+        );
+    }
+
+    #[test]
+    fn v4_slash_非法条目不牵连合法兄弟() {
+        // A-3.4：execution 非法 / host 缺 hostCommand / hostCommand 不在目录 →
+        // 逐项拒收，合法兄弟仍投影，包可导入。
+        let dir = temp_base("v4-slash-partial");
+        let base = dir.path().to_path_buf();
+        let mut no_host = v4_slash_entry("plugin:demo-pack:no-host", "host");
+        no_host.as_object_mut().unwrap().remove("hostCommand");
+        let mut bad_host = v4_slash_entry("plugin:demo-pack:bad-host", "host");
+        bad_host["hostCommand"] = serde_json::json!("not-in-catalog");
+        let pkg_dir = write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "slash": [
+                    v4_slash_entry("plugin:demo-pack:ok", "host"),
+                    v4_slash_entry("plugin:demo-pack:recipe", "recipe"),
+                    no_host,
+                    bad_host,
+                ]
+            }),
+            &["slash:add"],
+            0,
+        );
+        let manifest = read_manifest(&pkg_dir);
+        assert!(
+            validate_manifest(&manifest).is_ok(),
+            "非法 slash 条目不得整包拒收"
+        );
+        let messages: Vec<String> = manifest_issues(&manifest)
+            .into_iter()
+            .map(|i| i.message)
+            .collect();
+        let joined = messages.join(" | ");
+        assert!(
+            joined.contains("execution"),
+            "应报 execution 非法：{messages:?}"
+        );
+        assert!(
+            joined.contains("host 斜杠项缺少 hostCommand"),
+            "应报 host 缺 hostCommand：{messages:?}"
+        );
+        assert!(
+            joined.contains("不在命令目录"),
+            "应报 hostCommand 不在目录：{messages:?}"
+        );
+        let packages = list_extension_packages_at(&base).unwrap();
+        let listed = packages.iter().find(|p| p.id == "demo-pack").unwrap();
+        let (accepted, warnings) =
+            accept_parts(&listed.contributes, &listed.permissions, &listed.id);
+        let ids: Vec<&str> = accepted.slash.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["plugin:demo-pack:ok"], "只有合法兄弟应投影");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("slash") && w.contains("3 项")),
+            "应聚合 3 项拒收告警：{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn v4_slash_keywords与icon非法类型校验期即报() {
+        // nit：validate 与 parse 对 keywords/icon 类型口径一致——校验期就报，
+        // 而不是加载期 parse 才静默丢弃该条。
+        let mut manifest = v2_manifest("skill", 4);
+        manifest.id = "demo-pack".into();
+        manifest.permissions = vec!["slash:add".into()];
+        manifest.contributes = serde_json::json!({
+            "slash": [
+                v4_slash_entry("plugin:demo-pack:ok", "host"),
+                {
+                    "id": "plugin:demo-pack:bad-keywords",
+                    "title": "keywords 非数组",
+                    "contexts": ["always"],
+                    "execution": "host",
+                    "hostCommand": "open-settings",
+                    "keywords": "not-an-array"
+                },
+                {
+                    "id": "plugin:demo-pack:bad-keyword-elem",
+                    "title": "keywords 元素非字符串",
+                    "contexts": ["always"],
+                    "execution": "host",
+                    "hostCommand": "open-settings",
+                    "keywords": ["ok", 1]
+                },
+                {
+                    "id": "plugin:demo-pack:bad-icon",
+                    "title": "icon 非字符串",
+                    "contexts": ["always"],
+                    "execution": "host",
+                    "hostCommand": "open-settings",
+                    "icon": 42
+                }
+            ]
+        });
+        let issues: Vec<String> = manifest_issues(&manifest)
+            .into_iter()
+            .filter(|i| i.path.starts_with("contributes.slash["))
+            .map(|i| i.path)
+            .collect();
+        assert_eq!(
+            issues,
+            vec![
+                "contributes.slash[1].keywords",
+                "contributes.slash[2].keywords[1]",
+                "contributes.slash[3].icon",
+            ],
+            "校验期应报 keywords/icon 类型非法：{issues:?}"
+        );
+        // 加载期同口径：只投影合法兄弟。
+        let (accepted, _) =
+            accept_parts(&manifest.contributes, &manifest.permissions, &manifest.id);
+        let ids: Vec<&str> = accepted.slash.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["plugin:demo-pack:ok"]);
+    }
+
+    #[test]
+    fn v4_slash_停用后快照不含() {
+        // A-3.1：停用后斜杠分组条目数 = 0（无残留）。
+        let dir = temp_base("v4-slash-disabled");
+        let base = dir.path().to_path_buf();
+        let pkg = write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "slash": [v4_slash_entry("plugin:demo-pack:open-panel", "host")]
+            }),
+            &["slash:add"],
+            0,
+        );
+        std::fs::write(pkg.join(DISABLED_MARKER), b"").unwrap();
+        let snapshot = crate::extensions::scan_extensions(&base);
+        assert!(
+            snapshot.slash.is_empty(),
+            "停用后 slash 投影应为空：{:?}",
+            snapshot.slash
+        );
+    }
+
+    #[test]
+    fn v4_slash_同id按priority裁决() {
+        // D4：同 id 冲突高 priority 生效，低者聚合告警（直接测合并函数）。
+        let mut merged: Vec<SlashContribution> = Vec::new();
+        let mut priorities: BTreeMap<String, i64> = BTreeMap::new();
+        let mut warnings = Vec::new();
+        let low = SlashContribution {
+            id: "plugin:demo:open-panel".into(),
+            label: "低优先".into(),
+            icon: "sparkle".into(),
+            keywords: vec![],
+            contexts: vec!["always".into()],
+            plugin_id: "pack-low".into(),
+            execution: "host".into(),
+            host_command: Some("open-settings".into()),
+        };
+        let high = SlashContribution {
+            label: "高优先".into(),
+            plugin_id: "pack-high".into(),
+            ..low.clone()
+        };
+        merge_slash(
+            &mut merged,
+            &mut priorities,
+            low,
+            1,
+            "pack-low",
+            &mut warnings,
+        );
+        merge_slash(
+            &mut merged,
+            &mut priorities,
+            high,
+            9,
+            "pack-high",
+            &mut warnings,
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].plugin_id, "pack-high");
+        assert_eq!(merged[0].label, "高优先");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("斜杠") && w.contains("覆盖")),
+            "应告警低优先级落选：{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn v4_slash_不写用户面文件() {
+        // A-3.3：投影不写 `user/menus.json` 与 `menus.default.json`（逐字节不变）。
+        let dir = temp_base("v4-slash-nofile");
+        let base = dir.path().to_path_buf();
+        write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "slash": [v4_slash_entry("plugin:demo-pack:open-panel", "host")]
+            }),
+            &["slash:add"],
+            0,
+        );
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        let menus_path = base.join("user/menus.json");
+        let sentinel = r#"{"menus":[{"id":"keep-me"}],"sentinel":true}"#;
+        std::fs::write(&menus_path, sentinel).unwrap();
+        let _ = crate::extensions::scan_extensions(&base);
+        let _ = list_extension_packages_at(&base).unwrap();
+        let after = std::fs::read_to_string(&menus_path).unwrap();
+        assert_eq!(after, sentinel, "投影不得改写 user/menus.json");
+        assert!(
+            !base.join("menus.default.json").exists(),
+            "不得新增 menus.default.json"
+        );
     }
 
     #[test]
