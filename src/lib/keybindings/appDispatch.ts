@@ -194,8 +194,9 @@ export function syncAppBindings(
   items: KeybindingSpec[],
   version: number,
   enabledPluginCommands?: ReadonlySet<string>,
+  force = false,
 ): { warnings: string[] } {
-  if (version === currentVersion) return { warnings: [] };
+  if (version === currentVersion && !force) return { warnings: [] };
   const previous = currentMap;
   // 空面视为「面未加载」：回落代码默认集，保证纯浏览器下快捷键可用。
   if (items.length === 0) {

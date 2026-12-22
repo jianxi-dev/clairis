@@ -33,7 +33,10 @@ import GridView from "./components/GridView";
 import ShortcutOverlay from "./components/ShortcutOverlay";
 import QuickOpen from "./components/QuickOpen";
 import CommandConfirmCard from "./components/CommandConfirmCard";
-import { useCommandCatalogStore, enabledPluginCommandIds } from "./stores/commandCatalog";
+import {
+  useCommandCatalogStore,
+  enabledPluginCommandIds,
+} from "./stores/commandCatalog";
 import { useCommandConfirmStore } from "./stores/commandConfirm";
 import { executeCommand } from "./lib/commands/registry";
 import CaptureOverlay from "./components/CaptureOverlay";
@@ -816,7 +819,9 @@ function App() {
   // 插件命令键位触发（票 1.4 / X-5）：经统一注册表执行；带 confirmation 的
   // host 命令先弹共享确认卡，确认后才派发 hostCommand。
   const dispatchPluginCommand = useCallback((id: string) => {
-    const command = useCommandCatalogStore.getState().catalog.find((c) => c.id === id);
+    const command = useCommandCatalogStore
+      .getState()
+      .catalog.find((c) => c.id === id);
     if (!command) return;
     const run = () => {
       const dispatchId =

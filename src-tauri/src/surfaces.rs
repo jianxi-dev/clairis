@@ -1330,7 +1330,11 @@ fn keybinding_catalog_contains(
         return true;
     }
     match plugin_ids {
-        Some(ids) => ids.contains(command),
+        Some(ids) => {
+            // 失效插件行（包停用 / 卸载）在保存路径被容忍：command 以 `plugin:`
+            // 开头即放行，形状 / chord / 冲突校验照常；非 `plugin:` 的未知命令仍拒。
+            ids.contains(command) || command.starts_with("plugin:")
+        }
         None => false,
     }
 }
@@ -2340,10 +2344,6 @@ pub fn save_surface_override(base: &Path, id: &str, items: Option<Value>) -> Res
         context: "surface".into(),
         message: format!("数据面未登记: {id}"),
     })?;
-    snapshot_surface(base, spec).map_err(|e| AppError::Io {
-        context: "save_surface_override".into(),
-        source: e,
-    })?;
     let payload = match items {
         Some(items) => serde_json::json!({ "items": items }),
         None => Value::Null,
@@ -2351,6 +2351,7 @@ pub fn save_surface_override(base: &Path, id: &str, items: Option<Value>) -> Res
     if payload.is_null() {
         return install_surface_override(spec, base, None);
     }
+    // 先校验后快照：被拒的写不再留一份无意义的快照（S10）。
     validate_surface_override_with_catalog(
         spec,
         &payload,
@@ -2358,6 +2359,10 @@ pub fn save_surface_override(base: &Path, id: &str, items: Option<Value>) -> Res
             base,
         )),
     )?;
+    snapshot_surface(base, spec).map_err(|e| AppError::Io {
+        context: "save_surface_override".into(),
+        source: e,
+    })?;
     install_surface_override(spec, base, Some(&payload))
 }
 
@@ -2379,7 +2384,13 @@ pub(crate) fn install_surface_override(
         }
         return Ok(());
     };
-    validate_surface_override(spec, payload)?;
+    validate_surface_override_with_catalog(
+        spec,
+        payload,
+        Some(&crate::extension_packages::enabled_plugin_command_ids_at(
+            base,
+        )),
+    )?;
     let stored = match spec.shape {
         // html-toolbar 的覆盖在 user/settings.json 的 htmlToolbarItems 字段
         // （D9 兼容）：只取 items 数组写进该字段，保留 settings 其余键。
@@ -2415,12 +2426,8 @@ pub(crate) fn install_surface_override(
 /// 校验待安装的面覆盖：`schemaVersion` 不得高于宿主支持；`items` 形状与该面
 /// 读语义一致（html-toolbar 为 id 字符串数组；icons 为概念键对象；其余为对象
 /// 数组）。非法即拒绝，不落盘。
-fn validate_surface_override(spec: &SurfaceSpec, payload: &Value) -> Result<(), AppError> {
-    validate_surface_override_with_catalog(spec, payload, None)
-}
-
-/// 同 `validate_surface_override`，但键位项按合成目录（内置 ∪ `plugin_ids`）校验：
-/// 未登记命令的覆盖项拒绝落盘（票 1.4 / D5）。
+/// 键位项按合成目录（内置 ∪ `plugin_ids`）校验：未登记命令的覆盖项拒绝落盘
+/// （票 1.4 / D5）；`plugin:` 前缀的失效行被容忍，由 merge 层保留 + 告警。
 fn validate_surface_override_with_catalog(
     spec: &SurfaceSpec,
     payload: &Value,
@@ -2881,8 +2888,12 @@ fn merge_keybindings_surface_with_catalog(
         }
         // 失效插件命令：覆盖项 command 指向的插件命令当前不在合成目录 →
         // 保留行（不参与冲突校验）+ 告警（不整面拒收），重新启用后自动恢复。
+        // `plugin:` 前缀的行由 keybinding_catalog_contains 放行（保存路径容忍），
+        // 但此处仍按「不在启用目录」判失效，才能保留 + 告警而不是静默生效。
         if let Some(command) = partial.get("command").and_then(|v| v.as_str()) {
-            if !keybinding_catalog_contains(command, plugin_ids) {
+            if command.starts_with("plugin:")
+                && !plugin_ids.map(|ids| ids.contains(command)).unwrap_or(false)
+            {
                 stale.push(format!("{id}（{command}）"));
                 out.push(entry.clone());
                 continue;
@@ -2892,6 +2903,13 @@ fn merge_keybindings_surface_with_catalog(
             .iter()
             .position(|item| item.get("id").and_then(|v| v.as_str()) == Some(id))
         else {
+            // 插件命令行不在默认集合里：已启用即接受为新增行（失效行重新启用后
+            // 由此恢复）；未启用则按未知 id 过滤。
+            let command = partial.get("command").and_then(|v| v.as_str());
+            if command.is_some_and(|command| keybinding_catalog_contains(command, plugin_ids)) {
+                out.push(entry.clone());
+                continue;
+            }
             if !unknown.contains(&id.to_string()) {
                 unknown.push(id.to_string());
             }
@@ -3415,6 +3433,12 @@ pub fn load_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
     if schema_version > SUPPORTED_SURFACE_SCHEMA {
         return rollback_unsupported_schema(spec, base, schema_version);
     }
+    // keybindings 面按启用插件命令的合成目录校验（票 1.4 / D5）：已启用插件命令
+    // 放行生效，失效行保留 + 告警。其余面传 None（内置目录语义）。
+    if spec.shape == SurfaceShape::Keybinding {
+        let plugin_ids = crate::extension_packages::enabled_plugin_command_ids_at(base);
+        return load_embedded_surface_with_catalog(spec, base, Some(&plugin_ids));
+    }
     load_embedded_surface(spec, base)
 }
 
@@ -3484,15 +3508,27 @@ fn unsupported_schema_warning(spec: &SurfaceSpec, version: u32, target: &str) ->
 }
 
 fn load_embedded_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
+    load_embedded_surface_with_catalog(spec, base, None)
+}
+
+/// 同 `load_embedded_surface`，但合并用户覆盖时按合成目录（内置 ∪ `plugin_ids`）
+/// 校验键位项（票 1.4 / D5）。`load_surface` 传 `None`（内置目录语义）；
+/// `load_all` 的 keybindings 分支传启用插件命令集合——两者共用同一 profile 层
+/// 与默认文件告警路径，避免「总览丢 profile 覆盖」的漂移（S1 / SP1）。
+fn load_embedded_surface_with_catalog(
+    spec: &SurfaceSpec,
+    base: &Path,
+    plugin_ids: Option<&std::collections::HashSet<String>>,
+) -> SurfaceLoad {
     let defaults = materialize(spec, base);
     let over = user_override(spec, base);
-    let mut loaded = merge_override(spec, &defaults, over, None);
+    let mut loaded = merge_override(spec, &defaults, over, plugin_ids);
     // profile 层在用户层之上再并一次（SP-2）：有效集 = 默认 ← 用户层 ← profile 层。
     let active = active_profile_id_at(base);
     if active != DEFAULT_PROFILE_ID {
         match profile_override(spec, base, &active) {
             Some(profile_over) => {
-                loaded = merge_override(spec, &loaded.items, Some(profile_over), None);
+                loaded = merge_override(spec, &loaded.items, Some(profile_over), plugin_ids);
             }
             None => loaded.warnings.insert(
                 0,
@@ -3540,19 +3576,19 @@ pub fn load_all(base: &Path) -> Vec<SurfaceLoad> {
         .collect();
 
     let (contributions, _) = crate::extension_packages::enabled_contributions(base);
-    let plugin_ids = crate::extension_packages::enabled_plugin_command_ids_at(base);
+    // 合成目录（票 1.4 / D5）：直接从已算出的 contributions.commands 派生，
+    // 不再二次调 enabled_plugin_command_ids_at（它内部会重跑一遍全包扫描）。
+    let plugin_ids: std::collections::HashSet<String> = contributions
+        .commands
+        .iter()
+        .map(|command| command.id.clone())
+        .collect();
     for load in &mut loads {
         if load.id == "keybindings" {
-            // 合成目录（票 1.4 / D5）：用启用插件命令重算有效集合与失效告警。
-            let defaults = embedded_defaults_json(find_surface("keybindings").unwrap());
-            let over = user_override(find_surface("keybindings").unwrap(), base);
-            let merged = merge_override(
-                find_surface("keybindings").unwrap(),
-                &defaults,
-                over,
-                Some(&plugin_ids),
-            );
-            *load = merged;
+            // 与 load_surface 共用同一内嵌加载路径（profile 层 + 默认文件告警），
+            // 只是键位校验按合成目录放行已启用插件命令。
+            let spec = find_surface("keybindings").unwrap();
+            *load = load_embedded_surface_with_catalog(spec, base, Some(&plugin_ids));
         } else if load.id == "menus" {
             let mut known: std::collections::HashSet<String> = load
                 .items
@@ -7061,21 +7097,23 @@ mod tests {
     }
 
     #[test]
-    fn save_surface_override_写插件键位行_校验拒绝未登记命令() {
+    fn save_surface_override_写插件键位行_未登记非plugin命令仍拒绝() {
         let dir = temp_base("save_kb");
         let base = dir.path();
         let spec = keybindings_spec();
-        let valid = json!([{
-            "id": "plugin:demo-pack:open-panel",
+        // S3：`plugin:` 前缀的失效行被容忍（保留 + 告警），但非 `plugin:` 的
+        // 未知命令仍硬拒，且拒绝时不落盘。
+        let unknown = json!([{
+            "id": "x",
             "keys": { "global": "⌘J" },
-            "command": "plugin:demo-pack:open-panel",
+            "command": "other:cmd",
             "kind": "chord",
-            "family": "plugin",
-            "label": "演示面板",
+            "family": "global",
+            "label": "未知",
             "implemented": true,
             "remappable": true,
         }]);
-        assert!(save_surface_override(base, spec.id, Some(valid.clone())).is_err());
+        assert!(save_surface_override(base, spec.id, Some(unknown)).is_err());
         assert!(
             !base.join("user").join("keybindings.json").exists(),
             "非法覆盖不得落盘"
@@ -7142,13 +7180,149 @@ mod tests {
         );
         let unknown = keybinding_entry("y", "⌘J", "plugin:other:cmd");
         assert!(
-            validate_keybinding_item_with_catalog(&unknown, Some(&plugin_ids)).is_none(),
-            "未登记插件命令应拒绝"
+            validate_keybinding_item_with_catalog(&unknown, Some(&plugin_ids)).is_some(),
+            "失效插件行（plugin: 前缀）在保存路径被容忍，由 merge 层保留 + 告警（S3）"
+        );
+        let not_plugin = keybinding_entry("y2", "⌘J", "other:cmd");
+        assert!(
+            validate_keybinding_item_with_catalog(&not_plugin, Some(&plugin_ids)).is_none(),
+            "非 plugin: 前缀的未知命令仍硬拒"
         );
         let builtin = keybinding_entry("z", "⌘K", "quick-open");
         assert!(
             validate_keybinding_item_with_catalog(&builtin, Some(&plugin_ids)).is_some(),
             "内置命令始终放行"
+        );
+    }
+
+    #[test]
+    fn load_all_keybindings_含active_profile覆盖且与load_surface一致() {
+        let dir = temp_base("load_all_profile_kb");
+        let base = dir.path();
+        let spec = keybindings_spec();
+        write_profile(
+            base,
+            "work",
+            "工作",
+            json!({
+                "keybindings": {"items": [{
+                    "id": "global-quick-open",
+                    "keys": { "global": "⌘L" }
+                }]}
+            }),
+        );
+        set_active_profile_at(base, "work").unwrap();
+
+        let single = load_surface(spec, base);
+        let all = load_all(base);
+        let merged = all
+            .iter()
+            .find(|load| load.id == "keybindings")
+            .expect("load_all 必含 keybindings");
+        assert_eq!(
+            merged.items, single.items,
+            "load_all 的 keybindings 必须与 load_surface 逐值一致"
+        );
+        let quick = merged
+            .items
+            .iter()
+            .find(|item| item.get("id").and_then(|v| v.as_str()) == Some("global-quick-open"))
+            .expect("应含 global-quick-open");
+        assert_eq!(
+            quick
+                .get("keys")
+                .and_then(|v| v.get("global"))
+                .and_then(|v| v.as_str()),
+            Some("⌘L"),
+            "active profile 的键位重映射必须出现在 load_all 结果里（S1 回归）"
+        );
+    }
+
+    #[test]
+    fn keybindings_失效插件行_保存成功落盘且保留并告警() {
+        let dir = temp_base("kb_stale_save");
+        let base = dir.path();
+        let spec = keybindings_spec();
+        write_v4_package(
+            base,
+            "demo-pack",
+            json!([{
+                "id": "plugin:demo-pack:open-panel",
+                "title": "打开演示面板",
+                "contexts": ["always"],
+                "execution": "host",
+                "surfaces": ["palette"],
+                "hostCommand": "open-settings"
+            }]),
+        );
+        // 停用 → 该行成为失效行（保留但不参与生效）。
+        crate::extension_packages::set_extension_package_enabled_at(base, "demo-pack", false)
+            .unwrap();
+
+        let stale = json!([{
+            "id": "plugin:demo-pack:open-panel",
+            "keys": { "global": "⌘J" },
+            "command": "plugin:demo-pack:open-panel",
+            "kind": "chord",
+            "family": "plugin",
+            "label": "打开演示面板",
+            "implemented": true,
+            "remappable": true,
+        }]);
+        // 失效 plugin: 行 + 一条合法内置行 → 保存成功（不再整单拒绝）。
+        let builtin = json!([{ "id": "global-grid", "keys": { "global": "⌘L" } }]);
+        let mut items = stale.as_array().unwrap().clone();
+        items.extend(builtin.as_array().unwrap().iter().cloned());
+        save_surface_override(base, spec.id, Some(Value::Array(items))).unwrap();
+
+        let raw = std::fs::read_to_string(base.join("user").join("keybindings.json")).unwrap();
+        assert!(
+            raw.contains("plugin:demo-pack:open-panel"),
+            "失效行必须保留在覆盖文件里：{raw}"
+        );
+
+        let loaded = load_surface(spec, base);
+        assert!(
+            loaded
+                .items
+                .iter()
+                .any(|item| item.get("id").and_then(|v| v.as_str())
+                    == Some("plugin:demo-pack:open-panel")),
+            "失效行应在有效集合里保留"
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("失效")
+                    && warning.contains("plugin:demo-pack:open-panel")),
+            "应聚合一条失效告警：{:?}",
+            loaded.warnings
+        );
+
+        // 重新启用 → 失效行恢复生效（无失效告警）。
+        crate::extension_packages::set_extension_package_enabled_at(base, "demo-pack", true)
+            .unwrap();
+        let restored = load_surface(spec, base);
+        assert!(
+            !restored
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("失效")),
+            "重新启用后不应有失效告警：{:?}",
+            restored.warnings
+        );
+        assert_eq!(
+            restored
+                .items
+                .iter()
+                .find(|item| item.get("id").and_then(|v| v.as_str())
+                    == Some("plugin:demo-pack:open-panel"))
+                .and_then(|item| item.get("keys"))
+                .and_then(|v| v.get("global"))
+                .and_then(|v| v.as_str()),
+            Some("⌘J"),
+            "重新启用后该行应恢复绑定"
         );
     }
 
@@ -7384,6 +7558,30 @@ mod tests {
                 "kind": "config",
                 "contributes": contributes,
                 "permissions": permissions,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("SKILL.md"), "# 包\n").unwrap();
+    }
+
+    fn write_v4_package(base: &Path, id: &str, commands: Value) {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            json!({
+                "id": id,
+                "name": format!("{id} 包"),
+                "version": "4.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 4,
+                "kind": "skill",
+                "contributes": {},
+                "permissions": ["commands:declare"],
+                "commands": commands,
+                "skills": [],
             })
             .to_string(),
         )

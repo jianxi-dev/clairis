@@ -14,13 +14,15 @@ interface CommandConfirmState {
   cancel: () => void;
 }
 
-export const useCommandConfirmStore = create<CommandConfirmState>((set) => ({
-  pending: null,
-  ask: (request) => set({ pending: request }),
-  confirm: () =>
-    set((state) => {
-      state.pending?.run();
-      return { pending: null };
-    }),
-  cancel: () => set({ pending: null }),
-}));
+export const useCommandConfirmStore = create<CommandConfirmState>(
+  (set, get) => ({
+    pending: null,
+    ask: (request) => set({ pending: request }),
+    confirm: () => {
+      const pending = get().pending;
+      set({ pending: null });
+      pending?.run();
+    },
+    cancel: () => set({ pending: null }),
+  }),
+);

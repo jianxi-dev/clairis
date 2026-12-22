@@ -112,7 +112,12 @@ export default function PluginCommandShortcuts() {
 
   const clear = async (command: string) => {
     const items = buildOverrideItems(command, null, command);
-    await invoke("save_surface_override", { id: "keybindings", items });
+    try {
+      await invoke("save_surface_override", { id: "keybindings", items });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
     await refresh();
   };
 
@@ -122,9 +127,7 @@ export default function PluginCommandShortcuts() {
         <h3 className="mb-1 text-xs font-medium text-[var(--app-text-3)]">
           插件命令
         </h3>
-        <p className="text-sm text-[var(--app-text-3)]">
-          暂无已启用的插件命令
-        </p>
+        <p className="text-sm text-[var(--app-text-3)]">暂无已启用的插件命令</p>
       </section>
     );
   }
@@ -139,7 +142,8 @@ export default function PluginCommandShortcuts() {
           data-testid="plugin-shortcuts-warning"
           className="mb-2 text-sm text-[var(--app-danger)]"
         >
-          键位引用的插件命令已失效：{staleRows.map((row) => row.command).join("、")}
+          键位引用的插件命令已失效：
+          {staleRows.map((row) => row.command).join("、")}
         </p>
       )}
       <ul className="divide-y divide-[var(--app-border)] border-y border-[var(--app-border)]">
@@ -192,12 +196,16 @@ export default function PluginCommandShortcuts() {
                   <button
                     type="button"
                     data-testid="plugin-shortcut-assign"
-                    onClick={() => startEdit(bound ?? {
-                      command: command.id,
-                      label: command.label,
-                      pluginId: command.pluginId ?? "",
-                      keys: "",
-                    })}
+                    onClick={() =>
+                      startEdit(
+                        bound ?? {
+                          command: command.id,
+                          label: command.label,
+                          pluginId: command.pluginId ?? "",
+                          keys: "",
+                        },
+                      )
+                    }
                     className="rounded border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)]"
                   >
                     {bound ? "更改" : "分配"}
@@ -219,7 +227,10 @@ export default function PluginCommandShortcuts() {
         })}
       </ul>
       {error && (
-        <p data-testid="plugin-shortcuts-error" className="mt-2 text-sm text-[var(--app-danger)]">
+        <p
+          data-testid="plugin-shortcuts-error"
+          className="mt-2 text-sm text-[var(--app-danger)]"
+        >
           {error}
         </p>
       )}

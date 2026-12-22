@@ -409,10 +409,7 @@ export default function QuickOpen({
     const byId = new Map<string, CatalogCommand>();
     for (const command of catalog) {
       const existing = byId.get(command.id);
-      if (
-        !existing ||
-        (command.priority ?? 0) > (existing.priority ?? 0)
-      ) {
+      if (!existing || (command.priority ?? 0) > (existing.priority ?? 0)) {
         byId.set(command.id, command);
       }
     }
@@ -470,7 +467,8 @@ export default function QuickOpen({
   );
 
   const items = useMemo(
-    () => buildQuickItems(tabs, recentFiles, allCommands, query, contextSnapshot),
+    () =>
+      buildQuickItems(tabs, recentFiles, allCommands, query, contextSnapshot),
     [tabs, recentFiles, allCommands, query, contextSnapshot],
   );
 
@@ -533,7 +531,8 @@ export default function QuickOpen({
       if (item.kind === "tab") onOpenTab(item.tabId);
       else if (item.kind === "recent") onOpenPath(item.path);
       else item.run();
-      onClose();    },
+      onClose();
+    },
     [onOpenTab, onOpenPath, onClose],
   );
 

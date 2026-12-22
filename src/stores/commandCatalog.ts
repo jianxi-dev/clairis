@@ -1,6 +1,9 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import type { CommandContextKind } from "../lib/commands/registry";
+import { syncAppBindings } from "../lib/keybindings/appDispatch";
+import { getSurfaceItems, getSurfacesVersion } from "../lib/dataSurfaces/store";
+import type { KeybindingSpec } from "../lib/dataSurfaces/loader";
 
 export interface CatalogCommand {
   id: string;
@@ -87,6 +90,14 @@ export const useCommandCatalogStore = create<CommandCatalogState>((set) => ({
     } catch {
       set({ catalog: [], loaded: true });
     }
+    // 冷启动竞态（S4）：catalog 可能晚于首次 syncAppBindings 加载，插件键位会被
+    // 丢进 warnings 后因版本不变而永不重建。这里强制重建一次绑定表。
+    syncAppBindings(
+      getSurfaceItems<KeybindingSpec>("keybindings"),
+      getSurfacesVersion(),
+      enabledPluginCommandIds(),
+      true,
+    );
   },
 }));
 
