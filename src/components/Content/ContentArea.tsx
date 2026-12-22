@@ -25,6 +25,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../stores/index";
 import { isReadonlyPreviewKind } from "../../stores/index";
+import { leafOfTab } from "../../lib/paneTree";
 import { normalizePastedText } from "../../lib/pasteNormalize";
 import { useEditorStore } from "../../stores/editorStore";
 import {
@@ -645,6 +646,38 @@ function restoreScrollWhenReady(
   requestAnimationFrame(tick);
 }
 
+/** 查看器页签 keep-alive 上限（每面板最近访问的 N 个查看器页签，按 LRU 淘汰）。 */
+const KEEP_ALIVE_VIEWER_MAX = 4;
+/** 重型文档查看器（DOM 体量可达 19 万节点）另限最多保活 2 个，防内存叠加超预算。 */
+const KEEP_ALIVE_HEAVY_MAX = 2;
+const HEAVY_VIEWER_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
+  "docx",
+  "xlsx",
+  "pptx",
+]);
+/** 恒走只读查看器组件的页签类型（与预览/编辑模式无关）。 */
+const ALWAYS_VIEWER_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
+  "docx",
+  "xlsx",
+  "pptx",
+  "xmind",
+  "excalidraw",
+  "drawio",
+]);
+/** 不做 keep-alive 的页签类型：媒体播放器状态在全局 host，重建极轻；browser 由 BrowserView 承载。 */
+const EPHEMERAL_VIEWER_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
+  "video",
+  "audio",
+  "browser",
+]);
+
+/** 当前页签此刻是否正在渲染其查看器（决定它能否进入 keep-alive 列表 / 是否显示）。 */
+function rendersViewerFor(tab: Tab, mode: EditorMode): boolean {
+  if (EPHEMERAL_VIEWER_KINDS.has(tab.fileKind)) return false;
+  if (ALWAYS_VIEWER_KINDS.has(tab.fileKind)) return true;
+  return mode === "preview";
+}
+
 interface ContentAreaProps {
   panelId?: string;
   /** Override which tab to show (for split panels) */
@@ -668,6 +701,75 @@ function ContentArea({
   const editorMode = isReadonlyPreviewKind(tab?.fileKind ?? "text")
     ? "preview"
     : modeOverride || (activeTab?.editorMode ?? "preview");
+
+  // ── 查看器页签 keep-alive（#3115）──────────────────────────────────
+  // 预览树/重查看器按「已访问页签」常驻挂载：非活动 display:none（关页签 / 移出
+  // 本面板 / 超出 LRU 才卸载），活动时 display:contents 保持原布局与 CSS
+  // 选择器语义。切页签不再重新解码图片 / 重载 HTML iframe / 重算 markdown /
+  // 重新解析 docx。与仓库「模式切换不 remount」同一思路。
+  const paneRoot = useStore((s) => s.paneRoot);
+  const splitDirection = useStore((s) => s.splitDirection);
+  const splitTabIds = useStore((s) => s.splitTabIds);
+  // 最近访问顺序存 ref（同步推导，不需 effect/setState 二次渲染）：每次渲染
+  // 按「仍归本面板且有该页签 → 活跃查看器页签移到末尾 → 超上限淘汰最旧」重算。
+  const keptViewerIdsRef = useRef<string[]>([]);
+  const tabOwnedByPanel = (tabId: string): boolean => {
+    if (!tabs[tabId]) return false;
+    if (splitDirection) {
+      if (panelId === "split") return splitTabIds.includes(tabId);
+      if (panelId === "main") return !splitTabIds.includes(tabId);
+    }
+    const leaf = leafOfTab(paneRoot, tabId);
+    return leaf ? leaf.id === panelId : false;
+  };
+  const activeViewerTabId =
+    tab && rendersViewerFor(tab, editorMode) ? tab.id : null;
+  const liveKeptIds = keptViewerIdsRef.current.filter((id) =>
+    tabOwnedByPanel(id),
+  );
+  if (activeViewerTabId) {
+    const at = liveKeptIds.indexOf(activeViewerTabId);
+    if (at >= 0) liveKeptIds.splice(at, 1);
+    liveKeptIds.push(activeViewerTabId);
+  }
+  while (liveKeptIds.length > KEEP_ALIVE_VIEWER_MAX) liveKeptIds.shift();
+  // 重型查看器二次限额：按最旧优先淘汰，活跃页签在末尾不会被淘汰。
+  const heavyIds = liveKeptIds.filter((id) =>
+    tabs[id] ? HEAVY_VIEWER_KINDS.has(tabs[id].fileKind) : false,
+  );
+  while (heavyIds.length > KEEP_ALIVE_HEAVY_MAX) {
+    const evict = heavyIds.shift()!;
+    if (evict === activeViewerTabId) break;
+    const at = liveKeptIds.indexOf(evict);
+    if (at >= 0) liveKeptIds.splice(at, 1);
+  }
+  keptViewerIdsRef.current = liveKeptIds;
+  // 预览态媒体拖宽回调按页签 id 稳定缓存（keep-alive 多实例下不能每次渲染换函数，
+  // 否则 ZoomablePreview 的 hydrate effect 会被反复触发）。
+  const mediaResizeHandlersRef = useRef(
+    new Map<string, (from: number, width: number) => void>(),
+  );
+  const getMediaResizeHandler = useCallback((tabId: string) => {
+    let handler = mediaResizeHandlersRef.current.get(tabId);
+    if (!handler) {
+      handler = (from: number, width: number) => {
+        const st = useStore.getState();
+        const current = st.tabs[tabId];
+        if (!current) return;
+        // 预览态编辑器视图是空的（未预热），写回走文本路径：先 flush 节流快照，
+        // 再用与编辑态同一套解析 / 序列化求目标全文，经 store 落文档（切回编辑
+        // 态时内容同步会把它灌进 CM6）。
+        flushTabContent(tabId);
+        const base =
+          useStore.getState().tabs[tabId]?.content ?? current.content;
+        const next = applyMediaWidthToText(base, from, Math.round(width));
+        if (next === null || next === base) return;
+        useStore.getState().updateTabContent(tabId, next, "external");
+      };
+      mediaResizeHandlersRef.current.set(tabId, handler);
+    }
+    return handler;
+  }, []);
 
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -1751,58 +1853,84 @@ function ContentArea({
             }}
           />
         )}
-        {tab?.fileKind === "docx" && tab && (
-          <DocxViewer key={tab.id} filePath={tab.path} sessionKey={tab.id} />
-        )}
-        {tab?.fileKind === "xlsx" && tab && (
-          <XlsxViewer key={tab.id} filePath={tab.path} sessionKey={tab.id} />
-        )}
-        {tab?.fileKind === "pptx" && tab && (
-          <PptxViewer key={tab.id} filePath={tab.path} sessionKey={tab.id} />
-        )}
-        {tab?.fileKind === "xmind" && tab && (
-          <XmindViewer key={tab.id} filePath={tab.path} />
-        )}
-        {tab?.fileKind === "excalidraw" && tab && (
-          <ExcalidrawViewer
-            key={tab.id}
-            filePath={tab.path}
-            sessionKey={tab.id}
-          />
-        )}
-        {tab?.fileKind === "drawio" && tab && (
-          <DrawioViewer key={tab.id} filePath={tab.path} sessionKey={tab.id} />
-        )}
+        {liveKeptIds.map((keptId) => {
+          const keptTab = tabs[keptId];
+          if (!keptTab) return null;
+          const active = keptId === activeViewerTabId;
+          return (
+            <div
+              key={`keep-alive-${keptId}`}
+              data-keep-alive-tab={keptId}
+              data-keep-alive-active={active ? "true" : "false"}
+              aria-hidden={active ? undefined : true}
+              style={{ display: active ? "contents" : "none" }}
+            >
+              {keptTab.fileKind === "docx" ? (
+                <DocxViewer
+                  key={keptId}
+                  filePath={keptTab.path}
+                  sessionKey={keptId}
+                />
+              ) : keptTab.fileKind === "xlsx" ? (
+                <XlsxViewer
+                  key={keptId}
+                  filePath={keptTab.path}
+                  sessionKey={keptId}
+                />
+              ) : keptTab.fileKind === "pptx" ? (
+                <PptxViewer
+                  key={keptId}
+                  filePath={keptTab.path}
+                  sessionKey={keptId}
+                />
+              ) : keptTab.fileKind === "xmind" ? (
+                <XmindViewer key={keptId} filePath={keptTab.path} />
+              ) : keptTab.fileKind === "excalidraw" ? (
+                <ExcalidrawViewer
+                  key={keptId}
+                  filePath={keptTab.path}
+                  sessionKey={keptId}
+                />
+              ) : keptTab.fileKind === "drawio" ? (
+                <DrawioViewer
+                  key={keptId}
+                  filePath={keptTab.path}
+                  sessionKey={keptId}
+                />
+              ) : (
+                <PreviewView
+                  key={keptId}
+                  content={keptTab.content}
+                  fileKind={keptTab.fileKind}
+                  filePath={keptTab.path}
+                  sessionKey={keptId}
+                  onMediaResize={getMediaResizeHandler(keptId)}
+                  leading={
+                    active && showPreviewPropertyBlock ? (
+                      <div
+                        className="doc-property-embed-preview"
+                        data-testid="doc-property-host"
+                      >
+                        {renderPropertyBar()}
+                      </div>
+                    ) : null
+                  }
+                />
+              )}
+            </div>
+          );
+        })}
         {editorMode === "preview" &&
           tab &&
-          tab.fileKind !== "docx" &&
-          tab.fileKind !== "xlsx" &&
-          tab.fileKind !== "pptx" &&
-          tab.fileKind !== "xmind" &&
-          tab.fileKind !== "excalidraw" &&
-          tab.fileKind !== "drawio" && (
+          EPHEMERAL_VIEWER_KINDS.has(tab.fileKind) &&
+          tab.fileKind !== "browser" && (
             <PreviewView
               key={tab.id}
               content={tab.content}
               fileKind={tab.fileKind}
               filePath={tab.path}
               sessionKey={tab.id}
-              onMediaResize={(from, width) => {
-                // 预览态编辑器视图是空的（未预热），写回走文本路径：先 flush
-                // 节流快照，再用与编辑态同一套解析 / 序列化求目标全文，经 store
-                // 落文档（切回编辑态时内容同步会把它灌进 CM6）。
-                if (!tab.id) return;
-                flushTabContent(tab.id);
-                const base =
-                  useStore.getState().tabs[tab.id]?.content ?? tab.content;
-                const next = applyMediaWidthToText(
-                  base,
-                  from,
-                  Math.round(width),
-                );
-                if (next === null || next === base) return;
-                useStore.getState().updateTabContent(tab.id, next, "external");
-              }}
+              onMediaResize={getMediaResizeHandler(tab.id)}
               leading={
                 showPreviewPropertyBlock ? (
                   <div

@@ -1348,15 +1348,22 @@ function ImageViewer({
     rendered.height > containerBox.height;
 
   // 容器内容盒：padding 16 两侧，按 clientWidth - 32 计。宽供基准宽，高供 canPan。
+  // #3115：用 useLayoutEffect 在首帧绘制前量到真实宽度——原先 useEffect 晚一拍，
+  // 首渲染 contentWidth=0 → 占位 1×1、图宽 0，首帧就是空白；现在首帧即按真实
+  // 容器宽布局。隐藏态（keep-alive display:none）量到 0 时保留上次可见尺寸，
+  // 重新显示后 ResizeObserver 会再测一次。
   // fullscreen 切换经 createPortal 重挂子树（pane↔body），必须把 mode 放进依赖：
   // 否则观察器仍绑在已卸载的旧节点，contentWidth 停留在窗格宽度 → 全屏基准宽
   // 错误、退出后按窗格基准重算放大（#2153）。
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const measure = (): void => {
-      const nextW = el.clientWidth - 32;
-      const nextH = el.clientHeight - 32;
+      const rawW = el.clientWidth;
+      const rawH = el.clientHeight;
+      if (rawW <= 0 && rawH <= 0) return;
+      const nextW = Math.max(0, rawW - 32);
+      const nextH = Math.max(0, rawH - 32);
       const changed =
         Math.abs(contentWidthRef.current - nextW) > 0.5 ||
         Math.abs(containerBoxRef.current.height - nextH) > 0.5;
@@ -1939,6 +1946,11 @@ function ImageViewer({
 
   const onImgLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
+    // #3115：解码预热。隐藏保活（keep-alive display:none）期间也把位图解码完，
+    // 切回该页签时直接复用已解码结果（实测 2 帧内可见），不再等异步解码。
+    if (typeof img.decode === "function") {
+      void img.decode().catch(() => {});
+    }
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
       setNaturalSize({
         width: img.naturalWidth,
@@ -2096,8 +2108,13 @@ function ImageViewer({
             <div
               data-testid="image-preview-placeholder"
               style={{
+                // #3115：首帧（useLayoutEffect 先测宽）即真实容器宽、不再 1×1；
+                // 已知原图尺寸时按比例，未知时用 4:3 中性占位（不再是 960×960 方块）。
                 width: Math.max(baseWidth, 1),
-                height: Math.max(baseWidth, 1),
+                height:
+                  baseHeight > 0
+                    ? baseHeight
+                    : Math.max(160, Math.round(baseWidth * 0.75)),
                 background: "var(--app-sunken)",
                 borderRadius: "var(--radius-4)",
               }}

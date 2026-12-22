@@ -273,11 +273,38 @@ test("Markdown 预览不受只读 view 样式影响（切回后 .preview-content
 
   await openFile(page, "/Users/test/doc.md", "# 标题\n\n正文");
 
-  const md = page.locator(".preview-content").first();
+  const md = page
+    .locator(
+      '[data-keep-alive-tab][data-keep-alive-active="true"] .preview-content',
+    )
+    .first();
   await expect(md).toHaveCount(1);
   await expect(md).toContainText("标题");
-  // 只读 view 已卸载，无残留 viewer-scope。
-  expect(await page.locator(".viewer-scope").count()).toBe(0);
+  // #3115 keep-alive：只读 view 隐藏保留（display:none）而非卸载，但仍不得
+  // 出现在活动查看器树里、不得影响 markdown 预览样式。
+  const isolation = await page.evaluate(() => {
+    const active = document.querySelector(
+      '[data-keep-alive-tab][data-keep-alive-active="true"]',
+    );
+    const scopes = Array.from(
+      document.querySelectorAll(".viewer-scope"),
+    ) as HTMLElement[];
+    return {
+      inActive: !!active?.querySelector(".viewer-scope"),
+      hiddenOnly:
+        scopes.length > 0 &&
+        scopes.every(
+          (el) =>
+            !el.closest('[data-keep-alive-active="true"]') &&
+            getComputedStyle(el.closest("[data-keep-alive-tab]") ?? el)
+              .display === "none",
+        ),
+      activePreviewContent: !!active?.querySelector(".preview-content"),
+    };
+  });
+  expect(isolation.inActive).toBe(false);
+  expect(isolation.hiddenOnly).toBe(true);
+  expect(isolation.activePreviewContent).toBe(true);
 
   await page.screenshot({ path: `${ART}/07-markdown-unaffected.png` });
 });
