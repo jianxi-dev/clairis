@@ -334,6 +334,190 @@ describe("SettingsView", () => {
     });
   });
 
+  it("扩展区：预览展开显示贡献清单（逐类/示例非空/未声明不出现）", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages") return [DEMO_PACKAGE];
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
+
+    const row = await screen.findByTestId("extension-row");
+    fireEvent.click(row.querySelector('[data-testid="extension-preview"]')!);
+
+    const list = await screen.findByTestId("extension-contributions");
+    expect(list.textContent).toContain("已启用贡献");
+    expect(
+      list.querySelector('[data-extension-contribution-type="menus"]'),
+    ).toBeTruthy();
+    expect(
+      list.querySelector('[data-extension-contribution-type="toolbar"]'),
+    ).toBeTruthy();
+    expect(
+      list.querySelector('[data-extension-contribution-type="commands"]'),
+    ).toBeNull();
+    const examples = Array.from(
+      list.querySelectorAll("[data-extension-example]"),
+    ).map((el) => el.getAttribute("data-extension-example") ?? "");
+    expect(examples.length).toBeGreaterThan(0);
+    for (const text of examples) expect(text.trim().length).toBeGreaterThan(0);
+  });
+
+  it("扩展区：空贡献包显示空态", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages")
+        return [
+          {
+            ...DEMO_PACKAGE,
+            id: "empty",
+            name: "空包",
+            contributes: {},
+          },
+        ];
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
+
+    const row = await screen.findByTestId("extension-row");
+    fireEvent.click(row.querySelector('[data-testid="extension-preview"]')!);
+    const empty = await screen.findByTestId("extension-contributions-empty");
+    expect(empty.textContent).toContain("无声明贡献");
+  });
+
+  it("扩展区：host 试用经统一注册表执行 1 次", async () => {
+    const spy = vi.spyOn(
+      await import("../../lib/commands/registry"),
+      "executeCommand",
+    );
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages")
+        return [
+          {
+            ...DEMO_PACKAGE,
+            commands: [
+              {
+                id: "plugin:demo:open",
+                label: "打开演示",
+                execution: "host",
+                hostCommand: "open-settings",
+              },
+            ],
+          },
+        ];
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
+
+    const row = await screen.findByTestId("extension-row");
+    fireEvent.click(row.querySelector('[data-testid="extension-preview"]')!);
+    const tryBtn = await screen.findByTestId("extension-contribution-try");
+    expect(tryBtn.getAttribute("data-contribution-try")).toBe("host");
+    fireEvent.click(tryBtn);
+    expect(spy).toHaveBeenCalledWith("open-settings", {});
+    spy.mockRestore();
+  });
+
+  it("扩展区：skill 试用打开右侧栏并进入技能回合", async () => {
+    const { useAiEntryStore } = await import("../../hooks/useAiEntry");
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages")
+        return [
+          {
+            ...DEMO_PACKAGE,
+            skills: [{ name: "演示技能" }],
+            permissions: ["doc:write"],
+          },
+        ];
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
+
+    const row = await screen.findByTestId("extension-row");
+    fireEvent.click(row.querySelector('[data-testid="extension-preview"]')!);
+    const tryBtn = await screen.findByTestId("extension-contribution-try");
+    expect(tryBtn.getAttribute("data-contribution-try")).toBe("skill");
+    fireEvent.click(tryBtn);
+    expect(useAiEntryStore.getState().agentSidebarOpen).toBe(true);
+    expect(useAiEntryStore.getState().pendingSkill?.name).toBe("演示技能");
+  });
+
+  it("扩展区：导入成功后显示入口摘要卡，关闭后消失", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages") return [];
+      if (cmd === "pick_extension_source") return "/tmp/imported";
+      if (cmd === "import_extension_package")
+        return {
+          ...DEMO_PACKAGE,
+          id: "imported",
+          name: "导入包",
+          commands: [{ id: "plugin:imported:c", label: "导入命令" }],
+        };
+      if (cmd === "skill_injection_summary") return [];
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
+
+    fireEvent.click(screen.getByTestId("extensions-import-folder"));
+    const card = await screen.findByTestId("extension-entry-summary");
+    expect(card.textContent).toContain("导入包");
+    expect(
+      card.querySelector('[data-extension-summary-type="commands"]'),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("extension-summary-close"));
+    expect(screen.queryByTestId("extension-entry-summary")).toBeNull();
+  });
+
+  it("扩展区：卸载确认卡汇总覆盖全部贡献类型", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages")
+        return [
+          {
+            ...DEMO_PACKAGE,
+            contributes: {
+              menus: [{ id: "m" }],
+              toolbar: ["format-bold"],
+              theme: { "--app-accent": "#000" },
+              snippets: [{ id: "s" }],
+              effects: [{ id: "e" }],
+              assets: [{ id: "a" }],
+              content: [{ id: "c" }],
+              slash: [{ id: "plugin:demo:sl", label: "SL" }],
+              selection: [{ id: "plugin:demo:se", label: "SE" }],
+            },
+            commands: [{ id: "plugin:demo:c", label: "C" }],
+            skills: [{ name: "S" }],
+          },
+        ];
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
+
+    const row = await screen.findByTestId("extension-row");
+    fireEvent.click(row.querySelector('[data-testid="extension-remove"]')!);
+    const confirm = await screen.findByTestId("extension-remove-summary");
+    for (const label of [
+      "命令",
+      "技能",
+      "菜单",
+      "工具条",
+      "主题",
+      "片段",
+      "效果",
+      "素材",
+      "内容",
+      "斜杠",
+      "选区",
+    ]) {
+      expect(confirm.textContent).toContain(label);
+    }
+  });
+
   it("扩展区：注入清单逐包显示注入状态、长度与原因", async () => {
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "list_extension_packages") return [DEMO_PACKAGE];

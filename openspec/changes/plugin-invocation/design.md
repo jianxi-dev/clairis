@@ -56,10 +56,10 @@
 | 落点 | 位置 | 载体/符号 | 判据 |
 |---|---|---|---|
 | 规格 | design-system:§5 | — | §5 圆角/阴影 token 承载 ⌘P 面板浮层几何（面板 12/行 6/`--shadow-panel`）；openspec 五域 delta（commands/extensions/navigation/ai-entry/application-shell）为规格增量；design.md D1–D10 为裁决来源 |
-| 存储 | `<extensions>/<id>/manifest.json`（包内，非用户数据面）；`commands.default.json`（嵌入资源，不升数据面）；启用态沿用 `user/settings.json` `extensions.<id>.enabled` | ExtensionManifest v4 | manifest.json 随包安装/卸载，不新增用户可编辑配置键；`commands.default.json` 仅扩内置条目字段（description/keywords/surfaces），不做用户数据面 |
-| 校验 | `src-tauri/src/extension_packages.rs` | `manifest_issues` / `contributes_issues` / `accept_parts` / `derive_execution` | v4 新槽校验（id 命名空间/contexts/surfaces/execution 两型/permissions scope）、`slash`/`selection`/`commands`/`skills` 四类新 contributes 校验；非法项拒绝+聚合告警 |
-| 桥接 | `extensions.rs`（`ExtensionsSnapshot`）+ `surfaces.rs`（合成目录） | snapshot 扩字段 `commands[]/skills[]/contributions{slash,selection}` | 前端经 `list_extensions` 获得已启用插件命令/技能/贡献投影；停用/卸载后快照即时不含该包条目 |
-| 消费 | `registry.ts`、`QuickOpen.tsx`、`quickOpen.ts`、`slash.ts`、`capsule-toolbar.ts`、`AgentSidebar.tsx`、`SettingsView.tsx`、`shortcuts.ts`/`appDispatch.ts` | 统一注册表 / 统一面板 / 斜杠插件分组 / 胶囊动作 / 技能目录 / 贡献清单 | 面板与贡献点全部经统一注册表/快照投影取数，不留兜底常量；键位提示从键位面派生 |
+| 存储 | src-tauri/src/extension_packages.rs | ExtensionManifest | manifest.json 随包安装/卸载，不新增用户可编辑配置键；`commands.default.json` 仅扩内置条目字段（description/keywords/surfaces），不做用户数据面；启用态沿用 `user/settings.json` `extensions.<id>.enabled` |
+| 校验 | src-tauri/src/extension_packages.rs | manifest_issues | v4 新槽校验（id 命名空间/contexts/surfaces/execution 两型/permissions scope）、`slash`/`selection`/`commands`/`skills` 四类新 contributes 校验（`contributes_issues`/`accept_parts`/`derive_execution` 同文件）；非法项拒绝+聚合告警 |
+| 桥接 | src-tauri/src/extensions.rs | ExtensionsSnapshot | snapshot 扩字段 `commands[]/skills[]/slash[]/selection[]`（合成目录见 `surfaces.rs`）；前端经 `list_extensions` 获得已启用插件命令/技能/贡献投影；停用/卸载后快照即时不含该包条目 |
+| 消费 | src/components/SettingsView.tsx | collectContributions | 贡献清单/试用/入口摘要经 `lib/extensions/contributions.ts` 取数；面板与贡献点（`registry.ts`/`QuickOpen.tsx`/`quickOpen.ts`/`slash.ts`/`capsule-toolbar.ts`/`AgentSidebar.tsx`/`shortcuts.ts`/`appDispatch.ts`）全部经统一注册表/快照投影取数，不留兜底常量；键位提示从键位面派生 |
 | 回滚 | git revert 本 change 各票 commit | 无新增配置写入路径（启用态沿用 `extensions.<id>.enabled`；`commands.default.json` 为嵌入资源） | v4 包回退后按既有「高版本跳过贡献保留包」降级（不崩溃、不半装）；无缺省回落引入 |
 
 （三道机检时点：G0 阶段二 `./scripts/cw-data-surface.sh new`、G0-POST `tickets`、G1 出口 `diff`。）

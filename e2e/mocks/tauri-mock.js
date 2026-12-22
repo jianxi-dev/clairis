@@ -7669,7 +7669,7 @@ function mockInvoke(cmd, args) {
       ? cloneJson(override)
       : {
           id: base,
-          name: base,
+          name: typeof meta.name === "string" && meta.name ? meta.name : base,
           version: "1.0.0",
           description: "从 " + args.path + " 导入",
           source: "user",
