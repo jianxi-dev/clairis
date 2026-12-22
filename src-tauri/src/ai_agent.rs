@@ -3394,8 +3394,20 @@ fn parse_citations(
             cleaned.push_str(&rest[start..]);
             break;
         };
-        let id = &after[..end];
-        let legal = whitelist.iter().find(|(eid, _)| eid == id);
+        let id = after[..end].trim();
+        // 兼容模型省略 `ev-` 前缀的简写（真机缺陷 #3026）：真实 evidenceId 形如
+        // `ev-53`，模型常把 `<evidenceId>` 理解成数字部分而写 `[[ev:53]]`，精确匹配
+        // 失败会被整条剥离。此处仅在精确匹配未命中且 id 本身不带 `ev-` 前缀时，
+        // 回退查 `ev-{id}`；命中则按规范 id 记 citation，白名单校验不放宽（未知仍剥离）。
+        let exact = whitelist.iter().find(|(eid, _)| eid == id);
+        let shorthand = if exact.is_none() && !id.starts_with("ev-") {
+            whitelist
+                .iter()
+                .find(|(eid, _)| *eid == format!("ev-{id}"))
+        } else {
+            None
+        };
+        let legal = exact.or(shorthand);
         if let Some((eid, source_ref)) = legal {
             if !citations.iter().any(|c| c.evidence_id == *eid) {
                 citations.push(Citation {
@@ -4450,6 +4462,43 @@ mod tests {
         assert_eq!(reply.text, "这是结论。");
         assert!(reply.citations.is_empty());
         assert!(reply.warnings.iter().any(|w| w.contains("no-citation")));
+    }
+
+    #[test]
+    fn 省略_ev_前缀的简写按规范id接受() {
+        // #3026：真实 evidenceId 形如 `ev-53`，模型常写 `[[ev:53]]`。
+        let wl = vec![("ev-53".to_string(), test_source_ref())];
+        let (text, citations, warnings) = parse_citations("结论 [[ev:53]]", &wl);
+        assert_eq!(citations.len(), 1);
+        assert_eq!(citations[0].evidence_id, "ev-53");
+        assert!(text.contains("[[ev:53]]"), "保留原标记：{text}");
+        assert!(warnings.is_empty(), "简写命中不应告警：{warnings:?}");
+
+        // 精确写法继续可用；空白容错；未知仍剥离。
+        let (text, citations, _) = parse_citations("结论 [[ev:ev-53]]", &wl);
+        assert_eq!(citations.len(), 1);
+        assert_eq!(citations[0].evidence_id, "ev-53");
+        assert!(text.contains("[[ev:ev-53]]"));
+
+        let (text, citations, _) = parse_citations("结论 [[ev: 53 ]]", &wl);
+        assert_eq!(citations.len(), 1);
+        assert_eq!(citations[0].evidence_id, "ev-53");
+        assert!(text.contains("[[ev: 53 ]]"));
+
+        let (text, citations, warnings) = parse_citations("结论 [[ev:999]]", &wl);
+        assert!(citations.is_empty());
+        assert!(!text.contains("[[ev:999]]"), "未知须剥离：{text}");
+        assert!(warnings.iter().any(|w| w.contains("invalid-citation")));
+    }
+
+    #[test]
+    fn 简写仅在白名单存在对应_ev_id时接受() {
+        // 白名单只有 ev-42 时，`[[ev:53]]` 不得被误判为合法。
+        let wl = vec![("ev-42".to_string(), test_source_ref())];
+        let (text, citations, warnings) = parse_citations("结论 [[ev:53]]", &wl);
+        assert!(citations.is_empty());
+        assert!(!text.contains("[[ev:53]]"));
+        assert!(warnings.iter().any(|w| w.contains("invalid-citation")));
     }
 
     #[test]
