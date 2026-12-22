@@ -247,7 +247,7 @@ pub async fn run_agent_turn(
                 if name == "browser_read" {
                     dispatch_browser_read(&exec_app, args, scope)
                 } else if name == "browser_action" {
-                    dispatch_browser_action(&exec_app, args, scope)
+                    dispatch_browser_action(&exec_app, base, args, scope)
                 } else {
                     dispatch_tool_with_scope(base, name, args, scope)
                 }
