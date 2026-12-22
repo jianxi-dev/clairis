@@ -727,6 +727,11 @@ pub async fn read_docx_structure_document(
 /// 每片累计原始 XML 字节上限（design D1：3MB → 每片工作单元 <1s longtask）。
 pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 3_000_000;
 
+/// 首片累计原始 XML 字节上限（#3118）：首帧只负责尽快把首屏画出来，首片从
+/// 3MB 缩到 600KB，减少 Rust 片 zip 组装与前端 docx-preview 首帧渲染量；
+/// 其余片仍按 `DOCX_STREAM_SLICE_BYTES`（3MB）预算。
+pub(crate) const DOCX_STREAM_FIRST_SLICE_BYTES: u64 = 600_000;
+
 /// 片 zip 内单个媒体条目大小上限（与 `MAX_ZIP_FILE_BYTES` 同口径，防 zip bomb）。
 pub(crate) const DOCX_STREAM_MEDIA_MAX_BYTES: u64 = MAX_ZIP_FILE_BYTES;
 
@@ -780,13 +785,18 @@ fn manifest_from_blocks(xml: &str, blocks: &[TopLevelBlock]) -> DocxStreamManife
     let mut iter = blocks.iter().peekable();
     while let Some(first) = iter.next() {
         let index = slices.len() as u32;
+        let budget = if slices.is_empty() {
+            DOCX_STREAM_FIRST_SLICE_BYTES
+        } else {
+            DOCX_STREAM_SLICE_BYTES
+        };
         let block_index_start = first.block_index;
         let mut block_count = 1u32;
         let mut bytes_end = first.end;
         while let Some(next) = iter.peek() {
             let next_len = (next.end - next.start) as u64;
             let cur_len = (bytes_end - first.start) as u64;
-            if cur_len + next_len > DOCX_STREAM_SLICE_BYTES && block_count > 0 {
+            if cur_len + next_len > budget && block_count > 0 {
                 break;
             }
             bytes_end = next.end;
@@ -990,7 +1000,19 @@ fn build_docx_stream_slice_with_blocks(
             format!("片序号 {index} 超出 manifest 范围"),
         )
     })?;
+    build_docx_stream_slice_for_slice(path, xml, blocks, slice, index)
+}
 
+/// 按给定片区间组装独立 zip。`slice` 由完整 manifest 取出或由前端显式传入的
+/// `blockIndexStart/blockCount` 构造（#3118：不能再用「只含一个元素的临时
+/// manifest」按全局片序号查，否则片 1+ 必越界）。
+fn build_docx_stream_slice_for_slice(
+    path: &Path,
+    xml: &str,
+    blocks: &[TopLevelBlock],
+    slice: &DocxStreamSlice,
+    index: u32,
+) -> Result<Vec<u8>, AppError> {
     let start_block = slice.block_index_start as usize;
     if start_block >= blocks.len() {
         return Err(validation(
@@ -1569,18 +1591,25 @@ pub fn read_docx_stream_slice(
     block_count: Option<u32>,
 ) -> Result<DocxStreamSliceBytes, AppError> {
     let doc = load_stream_doc(path)?;
-    let manifest = match (block_index_start, block_count) {
-        (Some(start), Some(count)) => DocxStreamManifest {
-            total_xml_bytes: doc.xml.len() as u64,
-            slices: vec![DocxStreamSlice {
-                index,
-                block_count: count,
-                block_index_start: start,
-            }],
+    let slice = match (block_index_start, block_count) {
+        (Some(start), Some(count)) => DocxStreamSlice {
+            index,
+            block_count: count,
+            block_index_start: start,
         },
-        _ => doc.manifest.clone(),
+        _ => doc
+            .manifest
+            .slices
+            .get(index as usize)
+            .cloned()
+            .ok_or_else(|| {
+                validation(
+                    "docx 流式切片",
+                    format!("片序号 {index} 超出 manifest 范围"),
+                )
+            })?,
     };
-    let bytes = build_docx_stream_slice_with_blocks(path, &doc.xml, &doc.blocks, &manifest, index)?;
+    let bytes = build_docx_stream_slice_for_slice(path, &doc.xml, &doc.blocks, &slice, index)?;
     Ok(DocxStreamSliceBytes { bytes })
 }
 
@@ -3849,6 +3878,76 @@ mod tests {
         build_zip(&path, &[("word/document.xml", xml.as_bytes())]);
         let err = build_docx_stream_slice(&path, xml, &manifest, 9).expect_err("越界片应报错");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn stream_manifest_first_slice_uses_smaller_budget() {
+        // #3118：首片按 600KB 预算（首开首帧更快），其余片仍 3MB。
+        let mut body = String::from("<w:document><w:body>");
+        for i in 0..40 {
+            body.push_str(&format!(
+                "<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+                "x".repeat(200_000 + i * 1000)
+            ));
+        }
+        body.push_str("</w:body></w:document>");
+        let manifest = scan_docx_stream_manifest(&body).expect("切片扫描");
+        assert!(manifest.slices.len() > 1, "40 个大段应切成多片");
+        assert_eq!(
+            manifest.slices[0].block_count, 2,
+            "首片 600KB 预算：200KB/201KB 两段已 401KB，第三段 202KB 会超预算"
+        );
+        assert!(
+            manifest.slices[1].block_count > manifest.slices[0].block_count,
+            "后续片按 3MB 预算，块数应明显大于首片"
+        );
+        let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(total, 40);
+    }
+
+    #[test]
+    fn stream_slice_explicit_block_args_work_for_nonzero_index() {
+        // 回归（#3118）：前端片 1+ 带 blockIndexStart/blockCount 调命令；旧实现构造
+        // 只含 1 个元素的临时 manifest 再 slices.get(index)，index>=1 必越界 →
+        // 真实设备片 1+ 全部被静默跳过。
+        let dir = temp_dir("stream-explicit-args");
+        let path = dir.path().join("multi.docx");
+        let mut body = String::from(
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+        );
+        for i in 0..20 {
+            body.push_str(&format!(
+                "<w:p><w:r><w:t>段{i}{}</w:t></w:r></w:p>",
+                "甲".repeat(30_000)
+            ));
+        }
+        body.push_str("</w:body></w:document>");
+        build_zip(&path, &[("word/document.xml", body.as_bytes())]);
+        let manifest = read_docx_stream_manifest(&path).expect("切片");
+        assert!(manifest.slices.len() >= 2, "合成分片文档应至少两片");
+        let s = manifest.slices[1].clone();
+        let explicit = read_docx_stream_slice(
+            &path,
+            s.index,
+            Some(s.block_index_start),
+            Some(s.block_count),
+        )
+        .expect("带显式参数的片 1 应成功");
+        let full = read_docx_stream_slice(&path, s.index, None, None).expect("整份 manifest 片 1");
+        let read_doc_xml = |bytes: Vec<u8>| -> String {
+            let cursor = std::io::Cursor::new(bytes);
+            let mut zip = zip::ZipArchive::new(cursor).expect("片 zip");
+            let mut doc_xml = String::new();
+            zip.by_name("word/document.xml")
+                .unwrap()
+                .read_to_string(&mut doc_xml)
+                .unwrap();
+            doc_xml
+        };
+        let explicit_xml = read_doc_xml(explicit.bytes);
+        let full_xml = read_doc_xml(full.bytes);
+        assert_eq!(explicit_xml, full_xml, "两条路径应组装出相同片内容");
+        assert!(explicit_xml.contains("段"), "片 1 应含正文段");
     }
 
     #[test]
