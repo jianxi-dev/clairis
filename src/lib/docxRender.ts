@@ -691,3 +691,57 @@ export async function renderDocxToContainer(
   if (units.length === 0) return 0;
   return applyDocxAnchors(container, units);
 }
+
+/**
+ * 渲染一个分片容器（viewer-stream-open #3088，1.2）。
+ *
+ * 与 `renderDocxToContainer` 同一管线（renderAsync → sanitize → 表格版面 →
+ * 版面增强 → 主题色 → 锚点），差别只在：
+ * - `sliceUnits` 必须是该片 `blockIndexStart / blockCount` 区间的结构单元，
+ *   与片内 `<article>` 直子严格对位（复用 `unitsForSlice`）；
+ * - 净化后补回 `data-slice`（DOMPurify `ALLOW_DATA_ATTR:false` 会清掉）。
+ *
+ * 调用方负责：容器已挂在 docx-body 内、片字节用后即释放。
+ */
+export async function renderDocxSlice(
+  bytes: Uint8Array,
+  container: HTMLElement,
+  styleContainer: HTMLElement,
+  sliceUnits: DocxStructureUnit[],
+  sliceIndex: number,
+): Promise<number> {
+  const anchors = await renderDocxToContainer(
+    bytes,
+    container,
+    styleContainer,
+    sliceUnits,
+  );
+  container.setAttribute("data-slice", String(sliceIndex));
+  return anchors;
+}
+
+/**
+ * 按累计块数比例估算某滚动比例落在哪一片（viewer-stream-open #3088 滚动补片）。
+ *
+ * manifest 只带每片 `blockIndexStart / blockCount`，不带字节数；这里用
+ * 「片块数 / 总块数」近似片在文档纵向的占比（块大小差异大时是近似，足以决定
+ * 优先挂载哪一片）。返回片序号；manifest 为空返回 0。
+ */
+export function sliceIndexAtScrollRatio(
+  manifest: DocxStreamManifest,
+  ratio: number,
+): number {
+  const slices = manifest.slices;
+  if (slices.length === 0) return 0;
+  const totalBlocks = slices.reduce((sum, s) => sum + s.blockCount, 0);
+  if (totalBlocks <= 0) return 0;
+  const clamped = Math.min(1, Math.max(0, ratio));
+  const target = clamped * totalBlocks;
+  let acc = 0;
+  for (const slice of slices) {
+    const next = acc + slice.blockCount;
+    if (target < next) return slice.index;
+    acc = next;
+  }
+  return slices[slices.length - 1].index;
+}
