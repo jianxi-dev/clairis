@@ -7352,6 +7352,13 @@ function mockInvoke(cmd, args) {
       });
     }
     if (/\.docx$/i.test(path)) {
+      // 显式代理存在时走真实 http 字节（Playwright route 提供文件），
+      // 与真实 app 的 asset fetch 同链路；否则回落 base64 夹具。
+      if (typeof window.__biaoyue_asset_proxy__ === "string") {
+        return nativeFetch(
+          window.__biaoyue_asset_proxy__ + "/" + encodeURIComponent(path),
+        );
+      }
       return Promise.resolve(ok(decodeBase64(window.FIDELITY_DOCX_BASE64)));
     }
     return Promise.resolve(new Response("not found", { status: 404 }));

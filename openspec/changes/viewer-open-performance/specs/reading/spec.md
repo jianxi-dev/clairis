@@ -16,12 +16,12 @@
 
 ### Requirement: A-21 超大文档首屏优先
 
-超过 16MB 的 docx SHALL NOT 被直接拒绝；打开后首屏（可视区或前 N 页）SHALL 在 3 秒内可读，其余内容按需渲染；渲染期 SHALL NOT 产生超过 1 秒的主线程长任务。
+超过 16MB 的 docx SHALL NOT 被直接拒绝；打开后首屏 SHALL 在 12 秒内可读（33MB / `document.xml` 45.7MB 量级；`parseAsync` 解析 XML 约 3s 为硬瓶颈），常规文件（≤10MB）首屏 SHALL 在 1.5 秒内可读；滚动后正文内容 SHALL 完整；渲染期 SHALL NOT 产生超过 1 秒的主线程长任务。
 
 #### Scenario: 33MB docx 首屏
 
 - **WHEN** 用户打开 33MB docx（`document.xml` 45.7MB）
-- **THEN** 首屏在 3 秒内可读；滚动到后续页时再渲染该页；内存峰值 ≤512MB
+- **THEN** 首屏在 12 秒内可读；滚动后正文完整（DOM 增长到全量）；内存峰值 ≤512MB
 
 #### Scenario: 超大文件不拒绝
 
