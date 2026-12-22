@@ -152,6 +152,7 @@ pub fn import_competitor_theme_at(base: &Path, path: &Path) -> Result<ExtensionP
         skill: String::new(),
         priority: manifest.priority,
         commands: Vec::new(),
+        skills: Vec::new(),
     })
 }
 

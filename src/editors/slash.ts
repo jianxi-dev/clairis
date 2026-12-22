@@ -46,6 +46,10 @@ import { placeMenu } from "./orchestration/placement";
 import { MENU_ROW_HEIGHT, MENU_WIDTH } from "./orchestration/menu-metrics";
 import { executeCommand } from "../lib/commands/registry";
 import { notifyApp } from "../lib/appNotice";
+import {
+  openAgentSkillTurn,
+  type AgentSkillTurnRequest,
+} from "../lib/agent/skillTurn";
 
 export interface SlashCommand {
   id: string;
@@ -94,10 +98,14 @@ export interface SlashCommand {
   pickMedia?: boolean;
   /** 插件斜杠条目的来源包名（徽标）；内置与用户片段无此字段。 */
   pluginName?: string;
-  /** 插件斜杠条目的执行模型：`host`（走统一注册表）/ `skill`（占位提示）。 */
+  /** 插件斜杠条目的执行模型：`host`（走统一注册表）/ `skill`（Agent 技能回合）。 */
   execution?: "host" | "skill";
   /** host 型引用的宿主命令 id；执行时经统一注册表派发到该命令。 */
   hostCommand?: string;
+  /** skill 型条目的技能名（进入 Agent 技能回合时标注用）。 */
+  skillName?: string;
+  /** skill 型条目的权限 scope（进入 Agent 技能回合时标注用）。 */
+  permissions?: string[];
 }
 
 /**
@@ -1531,16 +1539,21 @@ function applyCommand(view: EditorView, cmd: SlashCommand): void {
   const state = menus.get(view);
   const trigger = state?.trigger ?? "slash";
   // 插件斜杠条目（票 2.1 / A-3.4）：host 型经统一注册表执行被引用的宿主命令
-  // （不往文档插入文本）；skill 型本票落占位提示（技能回合归 2.2）。执行与取消
-  // 一样不能留下孤立的 `/`：按 trigger 分派——slash 走 dismissMenu 清掉 `/query`，
-  // context 由宿主回滚，锚定/下方菜单只关面板。
+  // （不往文档插入文本）；skill 型进入 Agent 技能回合（票 2.2 / A-3.4 收口）。
+  // 执行与取消一样不能留下孤立的 `/`：按 trigger 分派——slash 走 dismissMenu
+  // 清掉 `/query`，context 由宿主回滚，锚定/下方菜单只关面板。
   if (cmd.execution) {
     dismissMenu(view);
     if (cmd.execution === "host") {
       if (cmd.hostCommand) executeCommand(cmd.hostCommand, {});
       return;
     }
-    notifyApp("技能调用将在后续版本提供");
+    openAgentSkillTurn({
+      pluginId: cmd.pluginName ?? "",
+      pluginName: cmd.pluginName ?? "",
+      name: cmd.skillName ?? cmd.label,
+      permissions: cmd.permissions ?? [],
+    });
     return;
   }
   // 上下文触发（#741）：插入落点在宿主控件内，不经 CM6 dispatch。媒体引用

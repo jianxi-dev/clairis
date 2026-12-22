@@ -106,6 +106,8 @@ export interface PluginSlashEntry {
   pluginId: string;
   execution: "host" | "skill";
   hostCommand?: string;
+  skillName?: string;
+  permissions?: string[];
 }
 
 /**
@@ -122,13 +124,25 @@ export function pluginSlashToCommand(entry: PluginSlashEntry): SlashCommand {
     pluginName: entry.pluginId,
     execution: entry.execution,
     hostCommand: entry.hostCommand,
+    skillName: entry.skillName ?? entry.label,
+    permissions: entry.permissions,
   };
 }
 
 /** 宽松解析单个插件斜杠条目；缺 `id`/`label` 或 execution 非法返回 null。 */
 function toPluginSlash(raw: unknown): PluginSlashEntry | null {
   if (!isRecord(raw)) return null;
-  const { id, label, icon, keywords, pluginId, execution, hostCommand } = raw;
+  const {
+    id,
+    label,
+    icon,
+    keywords,
+    pluginId,
+    execution,
+    hostCommand,
+    skillName,
+    permissions,
+  } = raw;
   if (typeof id !== "string" || id === "") return null;
   if (typeof label !== "string" || label === "") return null;
   if (pluginId !== undefined && typeof pluginId !== "string") return null;
@@ -140,6 +154,12 @@ function toPluginSlash(raw: unknown): PluginSlashEntry | null {
   const hostValue =
     hostCommand === undefined || hostCommand === null ? undefined : hostCommand;
   if (hostValue !== undefined && typeof hostValue !== "string") return null;
+  const skillValue =
+    skillName === undefined || skillName === null ? undefined : skillName;
+  if (skillValue !== undefined && typeof skillValue !== "string") return null;
+  const permValue =
+    permissions === undefined ? undefined : asStringArray(permissions);
+  if (permValue === null) return null;
   return {
     id,
     label,
@@ -148,6 +168,8 @@ function toPluginSlash(raw: unknown): PluginSlashEntry | null {
     pluginId: typeof pluginId === "string" ? pluginId : "",
     execution,
     hostCommand: hostValue,
+    skillName: skillValue,
+    permissions: permValue,
   };
 }
 

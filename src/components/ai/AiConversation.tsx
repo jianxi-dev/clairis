@@ -1,13 +1,49 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   selectActiveSessionMessages,
   useAiEntryStore,
   type AgentCitation,
+  type AgentSkillRef,
   type AgentTurnProgress,
 } from "../../hooks/useAiEntry";
+import {
+  filterAgentSkills,
+  useAgentSkillsStore,
+  type AgentSkill,
+} from "../../stores/agentSkills";
 import { getMenuItems } from "../../lib/dataSurfaces/store";
 import { splitCitations } from "../../lib/agent/citations";
 import { locateCitation } from "../../lib/agent/citationLocate";
+
+/** 技能回合标注（票 2.2 / A-4.2）：插件名 + 技能名 + 权限 scope。 */
+function SkillBadge({ skill }: { skill: AgentSkillRef }) {
+  return (
+    <div
+      data-agent-skill-badge
+      data-agent-skill-name={skill.name}
+      data-agent-skill-plugin={skill.pluginName || skill.pluginId}
+      className="my-1 flex flex-wrap items-center gap-1 text-[10px] text-[var(--app-text-3)]"
+    >
+      <span
+        data-agent-skill-plugin-badge
+        className="rounded-full border border-[var(--app-border)] px-1.5 py-0.5"
+      >
+        {skill.pluginName || skill.pluginId}
+      </span>
+      <span data-agent-skill-name-label className="font-medium">
+        {skill.name}
+      </span>
+      {skill.permissions.length > 0 && (
+        <span
+          data-agent-skill-permission
+          className="rounded-full border border-[var(--app-border)] px-1.5 py-0.5"
+        >
+          {skill.permissions.join("、")}
+        </span>
+      )}
+    </div>
+  );
+}
 
 function describeProgress(progress: AgentTurnProgress | null): string {
   if (!progress) return "准备中…";
@@ -17,13 +53,9 @@ function describeProgress(progress: AgentTurnProgress | null): string {
     case "model":
       return "等待模型…";
     case "tool":
-      return progress.toolName
-        ? `执行工具 ${progress.toolName}…`
-        : "执行工具…";
+      return progress.toolName ? `执行工具 ${progress.toolName}…` : "执行工具…";
     case "tool_done":
-      return progress.toolName
-        ? `工具 ${progress.toolName} 完成`
-        : "工具完成";
+      return progress.toolName ? `工具 ${progress.toolName} 完成` : "工具完成";
     case "done":
       return "生成回答…";
     case "cancelled":
@@ -41,23 +73,124 @@ function describeProgress(progress: AgentTurnProgress | null): string {
  * 唯一真相是活动会话的 messages：本组件不持任何本地消息状态，
  * 边栏收起 / 重开、切换会话都不丢对话。
  */
+/** 技能目录浮层（票 2.2 / A-4.1）：输入 `/` 唤起，Esc 关闭且不清空输入。 */
+function SkillPalette({
+  skills,
+  onPick,
+  onClose,
+}: {
+  skills: AgentSkill[];
+  onPick: (skill: AgentSkill) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const filtered = useMemo(
+    () => filterAgentSkills(skills, query),
+    [skills, query],
+  );
+  return (
+    <div
+      data-agent-skill-palette
+      role="menu"
+      aria-label="技能目录"
+      className="absolute bottom-full left-2 right-2 z-20 mb-1 max-h-[60vh] overflow-y-auto rounded-[12px] border border-[var(--app-border)] bg-white shadow-[var(--shadow-panel)] dark:bg-[#1c1c1e]"
+    >
+      <div className="flex items-center gap-1.5 border-b border-[var(--app-border)] px-2 py-1.5">
+        <input
+          data-agent-skill-filter
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              onClose();
+            }
+          }}
+          placeholder="按名称 / 描述 / 触发词 / 插件名过滤"
+          className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-gray-400"
+        />
+      </div>
+      <div className="max-h-56 overflow-y-auto py-1">
+        {filtered.length === 0 ? (
+          <p
+            data-agent-skill-empty
+            className="px-2.5 py-2 text-xs text-[var(--app-text-3)]"
+          >
+            没有匹配的技能
+          </p>
+        ) : (
+          filtered.map((skill) => (
+            <button
+              key={`${skill.pluginId}::${skill.name}`}
+              type="button"
+              role="menuitem"
+              data-agent-skill-item
+              data-agent-skill-item-name={skill.name}
+              data-agent-skill-item-plugin={skill.pluginName}
+              onClick={() => onPick(skill)}
+              className="block w-full px-2.5 py-1.5 text-left hover:bg-[var(--app-sunken)]"
+            >
+              <span className="flex items-center gap-1.5">
+                <span className="text-xs text-[var(--app-text)]">
+                  {skill.name}
+                </span>
+                <span className="rounded-full border border-[var(--app-border)] px-1.5 text-[10px] text-[var(--app-text-3)]">
+                  {skill.pluginName}
+                </span>
+              </span>
+              {skill.description && (
+                <span className="mt-0.5 block text-[10px] text-[var(--app-text-3)]">
+                  {skill.description}
+                </span>
+              )}
+            </button>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function AiConversation() {
   const messages = useAiEntryStore(selectActiveSessionMessages);
   const input = useAiEntryStore((s) => s.input);
   const submitting = useAiEntryStore((s) => s.submitting);
   const turnProgress = useAiEntryStore((s) => s.turnProgress);
   const pendingConfirm = useAiEntryStore((s) => s.pendingConfirm);
+  const skills = useAgentSkillsStore((s) => s.skills);
+  const loadSkills = useAgentSkillsStore((s) => s.load);
   const [citationNotice, setCitationNotice] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const locatingRef = useRef(false);
+
+  useEffect(() => {
+    if (skills.length === 0) void loadSkills();
+  }, [skills.length, loadSkills]);
+
+  const paletteSkills = useMemo(
+    () => (input.startsWith("/") ? skills : []),
+    [input, skills],
+  );
+  const paletteVisible = paletteOpen && paletteSkills.length > 0;
+
+  const pickSkill = (skill: AgentSkill) => {
+    setPaletteOpen(false);
+    useAiEntryStore.getState().setPendingSkill({
+      pluginId: skill.pluginId,
+      pluginName: skill.pluginName,
+      name: skill.name,
+      permissions: skill.permissions,
+    });
+    useAiEntryStore.getState().setInput("");
+  };
 
   const handleCitationClick = async (citation: AgentCitation) => {
     if (locatingRef.current) return;
     locatingRef.current = true;
     try {
       const found = await locateCitation(citation.sourceRef);
-      setCitationNotice(
-        found ? null : "未找到引用锚点，已回到文档顶部",
-      );
+      setCitationNotice(found ? null : "未找到引用锚点，已回到文档顶部");
     } catch {
       setCitationNotice("未找到引用锚点，已回到文档顶部");
     } finally {
@@ -126,24 +259,30 @@ export default function AiConversation() {
                       }`
                 }
               >
+                {m.skill && <SkillBadge skill={m.skill} />}
                 {m.role === "assistant" ? (
                   <span>
-                    {splitCitations(m.content, m.citations ?? []).map((seg, i) =>
-                      seg.kind === "text" ? (
-                        <span key={i}>{seg.text}</span>
-                      ) : (
-                        <button
-                          key={i}
-                          type="button"
-                          data-citation-chip={seg.citation.evidenceId}
-                          data-citation-source-id={seg.citation.sourceRef.sourceId}
-                          title={seg.citation.sourceRef.title}
-                          onClick={() => void handleCitationClick(seg.citation)}
-                          className="mx-0.5 inline-flex items-center rounded-full border border-[var(--app-border)] px-1.5 text-[10px] leading-4 text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
-                        >
-                          {seg.index}
-                        </button>
-                      ),
+                    {splitCitations(m.content, m.citations ?? []).map(
+                      (seg, i) =>
+                        seg.kind === "text" ? (
+                          <span key={i}>{seg.text}</span>
+                        ) : (
+                          <button
+                            key={i}
+                            type="button"
+                            data-citation-chip={seg.citation.evidenceId}
+                            data-citation-source-id={
+                              seg.citation.sourceRef.sourceId
+                            }
+                            title={seg.citation.sourceRef.title}
+                            onClick={() =>
+                              void handleCitationClick(seg.citation)
+                            }
+                            className="mx-0.5 inline-flex items-center rounded-full border border-[var(--app-border)] px-1.5 text-[10px] leading-4 text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                          >
+                            {seg.index}
+                          </button>
+                        ),
                     )}
                     {(m.warnings ?? []).length > 0 && (
                       <span
@@ -219,7 +358,7 @@ export default function AiConversation() {
 
       <form
         data-ai-composer
-        className="flex items-center gap-1 border-t border-black/5 px-2 py-1.5 dark:border-white/10"
+        className="relative flex items-center gap-1 border-t border-black/5 px-2 py-1.5 dark:border-white/10"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
@@ -229,8 +368,20 @@ export default function AiConversation() {
           data-ai-input
           rows={1}
           value={input}
-          onChange={(e) => useAiEntryStore.getState().setInput(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            useAiEntryStore.getState().setInput(next);
+            // `/` 浮层仅在「开头单个 `/`」时出现（票 2.2 / A-4.1）：输入以 `/`
+            // 开头且有技能可列时打开；Esc 关闭且输入严格保留键入值。
+            setPaletteOpen(next.startsWith("/") && !next.startsWith("//"));
+          }}
           onKeyDown={(e) => {
+            if (e.key === "Escape" && paletteVisible) {
+              e.preventDefault();
+              e.stopPropagation();
+              setPaletteOpen(false);
+              return;
+            }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               submit();
@@ -240,6 +391,13 @@ export default function AiConversation() {
           placeholder="告诉 AI 要做什么…"
           className="min-w-0 flex-1 resize-none bg-transparent text-sm text-gray-800 outline-none placeholder:text-gray-400 dark:text-gray-100 dark:placeholder:text-gray-500"
         />
+        {paletteVisible && (
+          <SkillPalette
+            skills={paletteSkills}
+            onPick={pickSkill}
+            onClose={() => setPaletteOpen(false)}
+          />
+        )}
         <button
           type="submit"
           data-ai-send

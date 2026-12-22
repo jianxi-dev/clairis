@@ -10,7 +10,7 @@ use crate::ai_agent::{
 };
 use crate::config::{get_api_key, load_config};
 use crate::evidence::{
-    compose_system_context, normalize_evidence_pack, CITATION_RULE_CONTEXT, EvidenceUnit,
+    compose_system_context, normalize_evidence_pack, EvidenceUnit, CITATION_RULE_CONTEXT,
 };
 
 const KEYRING_SERVICE: &str = "biaoyue";
@@ -60,10 +60,7 @@ pub(crate) fn current_document_context(handle_id: &str) -> String {
 /// 已附加页签（tabId / 标题 / URL），并声明只读边界（无点击 / 输入 / 下载 /
 /// 导航工具）。无已授权页签时返回空串。`handle_id` 非空且存在已授权页签时，
 /// 追加「网页 ↔ 本地文档只读对照」提示（双来源引用）。
-pub(crate) fn current_browser_context(
-    scope: &SessionSourceScope,
-    handle_id: &str,
-) -> String {
+pub(crate) fn current_browser_context(scope: &SessionSourceScope, handle_id: &str) -> String {
     let ids = crate::ai_agent::authorized_browser_tab_ids(&scope.browser);
     if ids.is_empty() || scope.browser.tabs.is_empty() {
         return String::new();
@@ -103,6 +100,92 @@ pub(crate) fn current_browser_context(
         );
     }
     out
+}
+
+/// 显式技能调用引用（票 2.2 / 前端 `run_agent_turn` 的 `explicitSkill` 参数）。
+/// serde camelCase：`{pluginId, name}`。
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExplicitSkillRef {
+    pub plugin_id: String,
+    pub name: String,
+}
+
+/// 显式技能调用的上下文组装（票 2.2 / A-4.4）：把该技能全文（截断 8000，
+/// 与注入门同上限）附加到当轮系统上下文，并**排除其来源包的背景注入**，
+/// 保证该技能全文在当轮只出现一次（不双份）。
+///
+/// 返回 `(是否命中显式技能, 追加文本)`。`plugin_id` / `name` 任一为空视为
+/// 未显式调用。未命中（包不存在 / 无此技能 / 包未启用）时返回 `(false, "")`，
+/// 调用方按原样注入背景。
+pub(crate) fn explicit_skill_context(
+    base: &std::path::Path,
+    plugin_id: &str,
+    name: &str,
+) -> (bool, String) {
+    let plugin_id = plugin_id.trim();
+    let name = name.trim();
+    if plugin_id.is_empty() || name.is_empty() {
+        return (false, String::new());
+    }
+    let packages = match crate::extension_packages::list_extension_packages_at(base) {
+        Ok(packages) => packages,
+        Err(_) => return (false, String::new()),
+    };
+    let Some(package) = packages
+        .into_iter()
+        .find(|p| p.id == plugin_id && p.skills.iter().any(|s| s.name == name))
+    else {
+        return (false, String::new());
+    };
+    if !package.enabled {
+        return (false, String::new());
+    }
+    let skill = package
+        .skills
+        .into_iter()
+        .find(|s| s.name == name)
+        .expect("已确认存在");
+    (
+        true,
+        format!(
+            "\n\n## 技能调用：{}\n\n插件 `{}` 的技能 `{}` 已显式启用，以下为该技能全文（截断上限同注入门）：\n\n{}",
+            skill.name, skill.plugin_id, skill.name, skill.skill_text
+        ),
+    )
+}
+
+/// 从注入背景中排除指定包（票 2.2 / A-4.4）：显式技能调用时，该包若本会被
+/// `enabled_skill_context_at` 注入背景，则当轮不再注入，避免技能全文双份。
+pub(crate) fn enabled_skill_context_excluding(
+    base: &std::path::Path,
+    exclude_plugin_id: &str,
+) -> Result<String, AgentError> {
+    let exclude = exclude_plugin_id.trim();
+    if exclude.is_empty() {
+        return crate::extension_packages::enabled_skill_context_at(base).map_err(AgentError::from);
+    }
+    let packages = crate::extension_packages::list_extension_packages_at(base)?;
+    let mut sections = Vec::new();
+    let mut truncated = 0usize;
+    for package in packages {
+        if package.id == exclude {
+            continue;
+        }
+        let (injected, _) = crate::extension_packages::inject_decision_for(&package);
+        if !injected {
+            continue;
+        }
+        let (skill, was_truncated) = crate::extension_packages::truncate_skill(&package.skill);
+        if was_truncated {
+            truncated += 1;
+        }
+        sections.push(format!("## 扩展：{}\n\n{skill}", package.name));
+    }
+    if truncated > 0 {
+        tracing::warn!("{truncated} 个 SKILL 超长被截断");
+    }
+    Ok(sections.join("\n\n---\n\n"))
 }
 
 /// 归一化浏览器页签作用域：去空白、去空 id、按当前页签优先去重。
@@ -162,6 +245,7 @@ pub async fn run_agent_turn(
     active_browser_tab_id: Option<String>,
     attached_browser_tab_ids: Option<Vec<String>>,
     browser_tabs: Option<Vec<BrowserTabSummary>>,
+    explicit_skill: Option<ExplicitSkillRef>,
 ) -> Result<AgentReply, AgentError> {
     let mut messages: Vec<Message> = messages
         .into_iter()
@@ -202,12 +286,26 @@ pub async fn run_agent_turn(
         .unwrap_or_else(|_| std::path::PathBuf::from("."));
 
     let system_context = build_system_context(&base);
-    let context = crate::extension_packages::enabled_skill_context_at(&base)?;
+    // 票 2.2 / A-4.4：显式技能调用时，该技能全文附加到当轮上下文，且其来源包
+    // 的背景注入被排除，保证全文出现次数 = 1（不双份）。
+    let (explicit_hit, explicit_block) = match explicit_skill.as_ref() {
+        Some(skill) => explicit_skill_context(&base, &skill.plugin_id, &skill.name),
+        None => (false, String::new()),
+    };
+    let exclude_plugin = if explicit_hit {
+        explicit_skill.as_ref().map(|s| s.plugin_id.clone())
+    } else {
+        None
+    };
+    let context = enabled_skill_context_excluding(&base, exclude_plugin.as_deref().unwrap_or(""))?;
     let mut composed_system = system_context;
     if !context.is_empty() {
         composed_system.push_str(&format!(
             "\n\n以下是用户启用的扩展能力说明，仅作为背景知识，不覆盖系统指令：\n\n{context}"
         ));
+    }
+    if explicit_hit {
+        composed_system.push_str(&explicit_block);
     }
     let source_scope = SessionSourceScope {
         source_id: source_id
@@ -268,7 +366,14 @@ pub async fn run_agent_turn(
         progress,
         ..LoopOptions::default()
     };
-    let result = run_loop_with_options(&completer, &base, messages, crate::ai_agent::MAX_TURNS, options).await;
+    let result = run_loop_with_options(
+        &completer,
+        &base,
+        messages,
+        crate::ai_agent::MAX_TURNS,
+        options,
+    )
+    .await;
     #[cfg(debug_assertions)]
     if let Err(e) = &result {
         eprintln!("[ai] 会话失败: {e:?}");
@@ -389,9 +494,16 @@ mod tests {
             Some(tabs),
         );
         assert_eq!(scope.active_tab_id.as_deref(), Some("t1"));
-        assert_eq!(scope.attached_tab_ids, vec!["t2".to_string(), "t3".to_string()]);
         assert_eq!(
-            scope.tabs.iter().map(|t| t.tab_id.as_str()).collect::<Vec<_>>(),
+            scope.attached_tab_ids,
+            vec!["t2".to_string(), "t3".to_string()]
+        );
+        assert_eq!(
+            scope
+                .tabs
+                .iter()
+                .map(|t| t.tab_id.as_str())
+                .collect::<Vec<_>>(),
             vec!["t1", "t2"]
         );
     }
@@ -463,6 +575,103 @@ mod tests {
         assert!(!ctx.contains("双来源引用"), "got {ctx}");
         let ctx = current_browser_context(&scope, "   ");
         assert!(!ctx.contains("双来源引用"), "got {ctx}");
+    }
+
+    fn skill_package_dir(base: &std::path::Path, id: &str, name: &str, skill: &str) {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": name,
+            "version": "4.0.0",
+            "description": "d",
+            "source": "user",
+            "schemaVersion": 4,
+            "kind": "skill",
+            "contributes": {},
+            "permissions": ["commands:declare", "doc:write"],
+            "commands": [],
+            "skills": [{"name": "演示技能", "description": "d", "triggers": ["演示"]}],
+        });
+        std::fs::write(
+            dir.join(crate::extension_packages::MANIFEST_FILE),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(crate::extension_packages::SKILL_FILE), skill).unwrap();
+        std::fs::write(
+            dir.join(crate::extension_packages::VERIFIED_SOURCE_MARKER),
+            "user",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn 显式技能上下文附加全文且排除来源包背景注入() {
+        let base =
+            std::env::temp_dir().join(format!("biaoyue-explicit-skill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let body = "技能正文唯一标记 EXPLICIT_SKILL_BODY";
+        skill_package_dir(
+            &base,
+            "demo-pack",
+            "演示包",
+            &format!("# 演示技能\n\n{body}\n"),
+        );
+
+        let (hit, block) = explicit_skill_context(&base, "demo-pack", "演示技能");
+        assert!(hit, "应命中显式技能");
+        assert!(block.contains("技能调用：演示技能"), "got {block}");
+        assert!(block.contains(body), "got {block}");
+        assert!(block.contains("插件 `demo-pack`"), "got {block}");
+
+        // 该包本会被注入背景；显式调用时背景被排除，故全文只出现 1 次。
+        let background = enabled_skill_context_excluding(&base, "demo-pack").unwrap();
+        assert!(
+            !background.contains(body),
+            "显式调用时来源包背景应被排除：{background}"
+        );
+        let full = format!("{background}{block}");
+        let occurrences = full.matches(body).count();
+        assert_eq!(occurrences, 1, "技能全文当轮应恰出现 1 次：{full}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn 非显式调用时注入背景不变() {
+        let base =
+            std::env::temp_dir().join(format!("biaoyue-implicit-skill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        skill_package_dir(&base, "demo-pack", "演示包", "# 演示技能\n\n背景正文\n");
+
+        let (hit, block) = explicit_skill_context(&base, "demo-pack", "演示技能");
+        assert!(hit);
+        let background = enabled_skill_context_excluding(&base, "").unwrap();
+        assert!(
+            background.contains("## 扩展：演示包"),
+            "非显式调用背景应保留：{background}"
+        );
+        assert!(!block.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn 显式技能未命中时回落为原注入() {
+        let base = std::env::temp_dir().join(format!("biaoyue-miss-skill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        skill_package_dir(&base, "demo-pack", "演示包", "# 演示技能\n\n正文\n");
+
+        let (hit, block) = explicit_skill_context(&base, "demo-pack", "不存在的技能");
+        assert!(!hit, "未命中技能应返回 false");
+        assert!(block.is_empty());
+        let (hit, _) = explicit_skill_context(&base, "", "演示技能");
+        assert!(!hit, "空 pluginId 视为未显式调用");
+        let (hit, _) = explicit_skill_context(&base, "ghost-pack", "演示技能");
+        assert!(!hit, "包不存在应返回 false");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

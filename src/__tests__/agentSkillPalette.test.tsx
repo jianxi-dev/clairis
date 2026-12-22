@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, fireEvent, screen, cleanup } from "@testing-library/react";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async () => () => {},
+}));
+
+vi.mock("../utils/tauri", () => ({ isTauriEnv: () => false }));
+
+import AiConversation from "../components/ai/AiConversation";
+import {
+  useAiEntryStore,
+  __resetAiSession,
+  type AgentSkillRef,
+} from "../hooks/useAiEntry";
+import { useAgentSkillsStore, type AgentSkill } from "../stores/agentSkills";
+
+function skill(overrides: Partial<AgentSkill> = {}): AgentSkill {
+  return {
+    name: "演示技能",
+    description: "技能描述",
+    triggers: ["演示"],
+    pluginId: "demo-pack",
+    pluginName: "演示包",
+    permissions: ["doc:write"],
+    skillText: "# 演示技能\n",
+    ...overrides,
+  };
+}
+
+function resetState(): void {
+  __resetAiSession();
+  useAiEntryStore.setState({
+    overlayOpen: false,
+    input: "",
+    pendingSkill: null,
+    submitting: false,
+    pendingConfirm: null,
+    undoVisible: false,
+    undoTarget: null,
+    undoPreConfig: null,
+    undoPreSpec: null,
+    panelOpen: false,
+    snapshots: [],
+    snapshotsLoading: false,
+    agentSidebarOpen: true,
+    activeSessionId: "default",
+    sessions: {
+      default: {
+        id: "default",
+        title: "新对话",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        messages: [],
+      },
+    },
+  });
+}
+
+describe("Agent 技能目录浮层（票 2.2 / A-4.1）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    resetState();
+    useAgentSkillsStore.setState({ skills: [], loaded: false });
+    cleanup();
+  });
+
+  it("无已启用技能时输入 `/` 不出现浮层（节点数 = 0）", () => {
+    useAgentSkillsStore.setState({ skills: [], loaded: true });
+    render(<AiConversation />);
+    fireEvent.change(screen.getByLabelText("告诉 AI 要做什么"), {
+      target: { value: "/" },
+    });
+    expect(screen.queryByRole("menu", { name: "技能目录" })).toBeNull();
+    expect(document.querySelectorAll("[data-agent-skill-item]")).toHaveLength(
+      0,
+    );
+  });
+
+  it("有技能时输入 `/` 列出条目（名称/描述/插件名徽标）", () => {
+    useAgentSkillsStore.setState({
+      skills: [
+        skill(),
+        skill({ name: "润色", pluginId: "writing", pluginName: "写作包" }),
+      ],
+      loaded: true,
+    });
+    render(<AiConversation />);
+    fireEvent.change(screen.getByLabelText("告诉 AI 要做什么"), {
+      target: { value: "/" },
+    });
+    const items = document.querySelectorAll("[data-agent-skill-item]");
+    expect(items.length).toBeGreaterThanOrEqual(2);
+    expect(
+      document.querySelector("[data-agent-skill-item-plugin]")?.textContent,
+    ).toContain("演示包");
+  });
+
+  it("Esc 关闭浮层且输入严格等于键入值、无残留节点", () => {
+    useAgentSkillsStore.setState({ skills: [skill()], loaded: true });
+    render(<AiConversation />);
+    const input = screen.getByLabelText("告诉 AI 要做什么");
+    fireEvent.change(input, { target: { value: "/" } });
+    expect(screen.getByRole("menu", { name: "技能目录" })).not.toBeNull();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "技能目录" })).toBeNull();
+    expect(document.querySelectorAll("[data-agent-skill-item]")).toHaveLength(
+      0,
+    );
+    expect((input as HTMLTextAreaElement).value).toBe("/");
+  });
+
+  it("选择技能后进入技能回合：写入 pendingSkill 并清掉 `/`", () => {
+    useAgentSkillsStore.setState({ skills: [skill()], loaded: true });
+    render(<AiConversation />);
+    fireEvent.change(screen.getByLabelText("告诉 AI 要做什么"), {
+      target: { value: "/" },
+    });
+    fireEvent.click(
+      document.querySelector("[data-agent-skill-item]") as Element,
+    );
+    const pending = useAiEntryStore.getState().pendingSkill as AgentSkillRef;
+    expect(pending).not.toBeNull();
+    expect(pending.name).toBe("演示技能");
+    expect(pending.pluginId).toBe("demo-pack");
+    expect(pending.permissions).toEqual(["doc:write"]);
+    expect(useAiEntryStore.getState().input).toBe("");
+  });
+
+  it("按名称/描述/触发词/插件名过滤", () => {
+    useAgentSkillsStore.setState({
+      skills: [
+        skill(),
+        skill({
+          name: "润色",
+          description: "让文字更顺",
+          triggers: ["polish"],
+          pluginName: "写作包",
+        }),
+      ],
+      loaded: true,
+    });
+    render(<AiConversation />);
+    fireEvent.change(screen.getByLabelText("告诉 AI 要做什么"), {
+      target: { value: "/" },
+    });
+    const filter = screen.getByPlaceholderText(
+      "按名称 / 描述 / 触发词 / 插件名过滤",
+    );
+    fireEvent.change(filter, { target: { value: "polish" } });
+    const items = document.querySelectorAll("[data-agent-skill-item]");
+    expect(items).toHaveLength(1);
+    expect(items[0].getAttribute("data-agent-skill-item-name")).toBe("润色");
+  });
+});
