@@ -1,0 +1,112 @@
+# 设计 — viewer-stream-open
+
+spec issue: 待建（G0-PRE 1b 后回填）。输入对账（七列，7 行）固化在该 issue `## 输入对账` 段（确认：按默认，#1 首帧要全保真；#6 全格式秒开）。本 change 承载 docx 流式切片（方案 B）、编号跨片实验修复、全格式秒开定标与 A-21 口径修订。实测脚本与原始数据落 `.artifacts/perf-baseline/`（新增流式对比与 pdf / 大 pptx / 大 xlsx 台账）。
+
+## Context（现状与实测）
+
+上一 change 放开 64MB 上限后，33MB docx 走的仍是**全量 `renderAsync`**：parse + render 单调用完成，`parseAsync` 对 45.7MB XML 单条 ≈3s（主规格 A-21 已注明「docx-preview 架构硬底」），首屏实测 6.4s（负载下 9.8s）、DOM 19.3 万、峰值堆 280MB（负载下 493MB，贴近 512MB 上限）。
+
+本 change 的技术前提（全部一手核验）：
+
+| 前提 | 证据 |
+|---|---|
+| docx-preview 的 parse 与 render 可分离 | `node_modules/docx-preview` 导出 `parseAsync` / `renderAsync` / `renderDocument`（2026-12-22 实查） |
+| `DOMParser` 依赖 DOM，**不可进 Web Worker** | 浏览器 API 约束；docx-preview 无增量 / 流式 API，Worker 方案（旧方案 D）排除 |
+| Rust quick-xml 流式解析极快 | 1.29MB XML 结构解析 4.6ms（`.artifacts/perf-baseline/rust-results.json` `structureMs`）→ 45.7MB 线性外推 ≈175ms |
+| 分片 parse+render 每片可压在 <1s | 3MB 片 ≈ parse 250ms + render ≈300ms + sanitize ≈72ms ≈ 620ms（按基线分阶段耗时线性外推） |
+| 33MB 全量 DOM 总量不变 | 流式只改「何时建 DOM」，总节点 / 总内存量级与全量渲染一致 |
+
+## Goals / Non-Goals
+
+**Goals**
+
+- 33MB docx（`document.xml` 45.7MB 量级）打开后**首帧 ≤1.5s 呈现全保真内容**（真实样式 / 表格 / 图片 / 编号，非简化快照）；完整内容 ≤8s 全部挂载。
+- 挂载全程无 >1s 主线程长任务（每片工作单元 <1s）；内存峰值 ≤512MB。
+- 滚动随时可用：滚动处优先补片，滚动到底正文完整。
+- 切片 / 组装失败自动回退现行全量渲染路径（不拒绝、不白屏；损坏文件仍走错误态）。
+- 全格式秒开定标：pdf 应用内首帧实测、大 pptx / 大 xlsx 实测，逐格式台账（≤1.5s 口径）落 `.artifacts/perf-baseline/`。
+- 常规文件（≤10MB）行为与首屏指标不变（回归）。
+
+**Non-Goals**
+
+- 不做 pptx / xlsx / pdf / html 的实现改动（1.4 定标票只测不改；缺口修复另行立票）。
+- 不做自研 docx 渲染器（方案 C，范围过大）。
+- 不做 Worker 解析（DOMParser 无 DOM 环境，不可行）。
+- 不改变 docx 预览的安全模型（DOMPurify 白名单、零执行、图片 data URL，逐片沿用）。
+- 不新增配置项（切片大小为常量，见「数据面」）。
+
+## 决策
+
+### D1 方案 B：Rust XML 切片真流式（主线）
+
+现状：全量 `renderAsync` = 3s parse（单条长任务）+ 2.7s render + 1.1s sanitize，首屏 6.4s 起步，且 parse 期间全程白等。
+
+决策：Rust 新增两个命令——
+1. `docx_stream_manifest(path)`：quick-xml 流式扫描 `document.xml` 顶层块（`w:p` / `w:tbl` 等 body 直子），按**累计 XML 字节 ≈3MB** 切成 N 片，返回 manifest `{ totalXmlBytes, slices: [{ index, blockCount }] }`（不传大字节，manifest <10KB）。
+2. `docx_stream_slice(path, index)`：按需组装**该片的独立 zip** 并返回字节——内容 = 该片顶层块包在 `<w:body>`（片尾补该处 sectPr 上下文）+ `styles.xml` / `numbering.xml` / `settings.xml` / `theme` 全量 + `[Content_Types].xml` +该片 rels 引用的媒体文件（文档级 rels 解析在 Rust，媒体按引用集去重，不重复打包 33MB media）。
+
+前端首帧 = 取 manifest → 取片 0 → `renderAsync` 全保真渲染 → 挂载。预期首帧 = Rust 扫描 ≈175ms + 片 0 zip 组装 + IPC/fetch + parse ≈250ms + render ≈300ms ≈ **0.6–1.2s**。
+
+**切片大小取 3MB 的论证**：每片工作单元（parse 250ms + render 300ms + sanitize 72ms）≈620ms < 1s longtask 约束；片太大（≥6MB）单元超 1s 违反 A-21，片太小（<1MB）则 15+ 片的逐片 zip / 样式重复开销抬升总时长。3MB → 45.7MB ≈ 15 片。
+
+**降级回退**：切片扫描失败（畸形 XML / 单块超限）/ 片 zip 组装失败 → 回退现行全量 `renderAsync` 路径（字节已在手）；回退不重试切片，避免循环。损坏文件（zip 打不开）仍走既有错误态。
+
+### D2 逐片渲染管线与调度
+
+现状：`renderDocxToContainer` 一次调用全量渲染 + 全量净化 + 全量锚点。
+
+决策：`DocxViewer` 正文区改为**按片串联的容器**（`<div class="docx-slice" data-slice="N">`，片内仍是 docx-preview 的 `section.docx > article` 结构）：
+- 每片独立走既有管线：`renderAsync` → `sanitizeDocxDom` → `applyDocxTableInfo` → `enhanceDocxLayout` → `markDocxThemeColors`（全部已是逐容器幂等函数，复用不动）。
+- **锚点逐片对位**：manifest 带每片 blockIndex 区间；片 k 的 article 直子 ↔ 结构层 `units` 中该区间的单元（全局 units 仍来自 `read_docx_structure_document`，一次取全量——451 单元 JSON 量级可忽略）。
+- **调度**：片 0 立即渲染即首帧；后续片在 idle 逐片挂载（每片之间让出主线程，`requestIdleCallback`/`setTimeout 0`，用户交互 / 滚动时暂停批量挂载）；**滚动补片**——用户滚到未挂载区时，跳过队列优先挂载含视口的片（manifest 的字节区间可估算片位置）。
+- **大纲**：每片挂载完成后增量重建大纲（`buildDocxOutline` 按已挂载 DOM 跑，标题计数器跨片在 1.3 一并处理）。
+- **内存纪律**：片 zip 字节在渲染完成后即释放（不缓存到 docxCache）；docxCache 只缓存 manifest 与结构 units；页签切换重开时走缓存 manifest + 按需重取片。
+
+### D3 编号跨片连续（实验票先行 → 落地修复）
+
+现状 / 风险：每片是独立容器独立渲染，docx-preview 的自动编号走 CSS counter（`counter-reset` 按容器），**编号列表跨片会重启错号**（片 0 结束于 12，片 1 从 1 开始）。标题编号（`::before` counter）同理。
+
+决策：先实验票验证真实影响面（合成含跨片编号列表的测试 docx，>3MB 使列表横跨片边界），再在**同一 change 内落地修复**。候选方案（实验定）：
+- **候选 a（优先）**：挂载片 k 时，读片 k-1 尾部各 counter 的终值，对片 k 容器写 `counter-reset` 覆盖（前端纯 DOM/CSS，无 Rust 改动）；
+- **候选 b**：Rust 切片时顺带解析 numbering 计数（numId→level→计数），manifest 携带每片起始 offset，前端换算成 counter-reset。
+实验结论与所选方案记录在票面与本文档台账段（D3 修订行）。
+
+### D4 全格式秒开定标（1.4 票）
+
+现状：pdf 从未应用内实测（探针环境 embedpdf 首屏 >30s 超时）；大 pptx / 大 xlsx 无真实大文件实测。
+
+决策：定标票产出**逐格式首帧台账**（`.artifacts/perf-baseline/format-first-frame.md` + 原始 JSON）：pdf 用 `npm run tauri dev` 应用内实测（脚本化截图 / PerformanceObserver 探针走真机 webview）；大 pptx / 大 xlsx 用合成文件（复制现有真实文件内容扩容到 ≥30MB 量级）走既有 headless 探针。口径统一「**首帧全保真 ≤1.5s**」（html 的外链增强 ≤2s 维持 A-22 口径）。判定：达标 → 记录收档；缺口小（单点优化）→ 本 change 追加修复票；缺口大（架构级）→ 另立 change 并在台账标注。
+
+### D5 A-21 口径修订
+
+A-21 现行「首屏 ≤12s（parseAsync 硬底豁免 longtask）」随本 change 废止：流式后不存在 3s 单条解析，**不再需要长任务豁免**；首帧 ≤1.5s / 完整 ≤8s / 全程无 >1s longtask / 切片失败回退写入主规格（合并后 sync）。
+
+## 数据面
+
+无。本 change 不触及数据面路径清单内文件、不新增持久化字段、不改配置项 / 主题 / 图标 / 菜单 / 轮盘 / 开关；切片大小 3MB、idle 间隔、回退策略均为**常量**。`./scripts/cw-data-surface.sh new viewer-stream-open` 已跑（G0）：SKIP（未命中信号）。
+
+## Risks / Trade-offs
+
+- **完整 ≤8s 的开销预算**：15 片的逐片 zip 组装 / fetch / 样式重复注入有乘数开销；若实测超 8s，加大片到 4MB（仍 <1s 单元）并合并连续片挂载，锚点口径按实测回调（G1 内以实测为准，G4 前不得静默放宽）。
+- **内存峰值**：全量 DOM（19.3 万节点）+ 15 片瞬时 zip 字节；负载下改前已测得 493MB——流式必须**逐片释放** zip 字节与中间态（D2 内存纪律），1.5 真机复测；若仍逼近 512MB，片渲染改「挂载后立即丢弃片字节」已在 D2。
+- **样式重复注入**：N 片各注入一份 `<style>`（同名类重复规则无害但体积 ×N）；styles.xml 大的文档需实验票评估是否合并去重（并入 1.3 实验范围）。
+- **页眉页脚 / 分节边界**：片边界落在分节中段时，片内补 sectPr 上下文可能与原文档页眉页脚渲染有差；实验票核对跨片页眉页脚一致性，不可接受则改按 section 边界切片（对账 #3 的另一解）。
+- **编号修复方案未定**：D3 两个候选都可行但实验前不定；实验票结论必须回写 design 台账后才允许 1.3 关票。
+- **WKWebView 未测**：全部实测在 Chromium headless；WKWebView 的 idle 调度 / 内存 / 首帧需 `npm run tauri dev` 真机确认（1.5 票），e2e 仅防退化守卫。
+- **pdf 结果未知**：1.4 若测出 pdf 首帧缺口，修复票规模取决于根因（embedpdf 初始化 / worker / 传输）；大缺口另立 change，不在本 change 强行并入。
+
+## 验证策略
+
+- 基准：`.artifacts/perf-baseline/` 新增流式脚本（manifest → 逐片 → 全量挂载分阶段计时），优化前后对比首帧 / 完整 / longtask / 内存 / DOM。
+- 断言：`PerformanceObserver('longtask')` 无 >1s；`performance.memory` 峰值 ≤512MB；首帧 = 片 0 渲染完成首帧绘制；完整 = 最后一片挂载完成。
+- e2e：分片渐现（首帧后 DOM 增长）、滚动补片（滚到中部该处内容出现）、编号跨片连续（合成文档）、回退态（切片失败不白屏）、既有 docx 用例全绿。
+- Rust 单测：切片 manifest 块边界正确（与结构层 units 对齐）、片 zip 组装（rels 媒体引用集正确、畸形 XML 返回可回退错误）。
+- 真机：`npm run tauri dev` 手点 33MB docx 全路径 + WKWebView 首帧 / 内存记录（标注「需真机确认」）。
+- 机检：`./scripts/cw-data-surface.sh new viewer-stream-open`（已跑 SKIP）；锚点 `./scripts/cw-conformance.sh generate/lock/verify viewer-stream-open`；拆票 `./scripts/cw-tickets-check.sh --change viewer-stream-open`。
+
+## 决策台账（append-only）
+
+| 日期 | 决策 | 依据 |
+|---|---|---|
+| 2026-12-22 | D1 方案 B 切片流式为主主线，方案 A 简化快照废弃 | 用户裁决「#1 首帧要全保真」；方案 A 首屏无表格/图片与全保真冲突 |
+| 2026-12-22 | 切片大小 3MB 常量 | 每片工作单元 <1s longtask 约束 + 总片数开销平衡 |
