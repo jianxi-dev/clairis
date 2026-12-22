@@ -3761,6 +3761,11 @@ function normalizeCommandCatalog(list) {
         typeof src.confirmation === "string" && src.confirmation.trim()
           ? src.confirmation
           : undefined,
+      // P1：host 型引用的宿主命令 id（camelCase 与 Rust 投影一致）。
+      hostCommand:
+        typeof src.hostCommand === "string" && src.hostCommand.trim()
+          ? src.hostCommand
+          : undefined,
     };
   });
 }
@@ -7145,9 +7150,19 @@ function mockInvoke(cmd, args) {
             typeof entry.execution === "string" ? entry.execution : "";
           var cctx = Array.isArray(entry.contexts) ? entry.contexts : [];
           var csurf = Array.isArray(entry.surfaces) ? entry.surfaces : [];
+          // P1 / D3：host 型必须引用命令目录里的宿主命令 id。
+          var chost =
+            typeof entry.hostCommand === "string" ? entry.hostCommand : "";
+          var chostOk =
+            cexec !== "host" ||
+            (chost.length > 0 &&
+              BUILTIN_COMMAND_CATALOG.some(function (c) {
+                return c && c.id === chost;
+              }));
           var cok =
             cid.indexOf(cmdPrefix) === 0 &&
             (cexec === "host" || cexec === "skill") &&
+            chostOk &&
             cctx.every(function (c) {
               return (
                 c === "document" ||
@@ -7198,6 +7213,7 @@ function mockInvoke(cmd, args) {
                   entry.confirmation.trim()
                     ? entry.confirmation
                     : undefined,
+                hostCommand: chost || undefined,
               },
             ])[0],
           );

@@ -152,7 +152,8 @@ pub fn import_competitor_theme_at(base: &Path, path: &Path) -> Result<ExtensionP
         skill: String::new(),
         priority: manifest.priority,
         commands: Vec::new(),
-    })}
+    })
+}
 
 /// 导入后激活（task3 / 设计 D6）：把竞品主题落成 `kind=theme` 包后，
 /// 用既有 `set_active_theme_at` 写 `activeThemeId`，并回读有效 token 自证接线。

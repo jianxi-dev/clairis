@@ -726,7 +726,12 @@ pub(crate) fn command_catalog_entries() -> &'static [CommandCatalogEntry] {
         value
             .get("commands")
             .and_then(|v| v.as_array())
-            .map(|commands| commands.iter().map(CommandCatalogEntry::from_json).collect())
+            .map(|commands| {
+                commands
+                    .iter()
+                    .map(CommandCatalogEntry::from_json)
+                    .collect()
+            })
             .unwrap_or_default()
     })
 }
@@ -763,6 +768,9 @@ pub(crate) struct CommandCatalogEntry {
     /// 确认卡文本（票 1.3 / A-2.8）；无确认时为 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation: Option<String>,
+    /// host 型引用的宿主命令 id（X-5 / D3）；执行时经统一注册表派发到该命令。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_command: Option<String>,
 }
 
 impl CommandCatalogEntry {
@@ -797,6 +805,7 @@ impl CommandCatalogEntry {
             priority: None,
             execution: None,
             confirmation: None,
+            host_command: None,
         }
     }
 }

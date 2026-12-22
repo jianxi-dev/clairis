@@ -421,6 +421,7 @@ const V4_DEMO_MANIFEST = {
       execution: "host",
       surfaces: ["palette"],
       confirmation: "确定要打开演示面板吗？",
+      hostCommand: "open-settings",
     },
     {
       id: "plugin:demo-pack:run-skill",
@@ -495,38 +496,41 @@ test("v4 确认卡：取消执行 0 次、确认执行 1 次、Esc 无残留", a
 
   // 取消：执行次数 = 0，确认卡消失，面板仍在。
   await row.click();
-  await expect(page.getByTestId("data-quick-confirm-card")).toBeVisible();
-  await expect(page.getByTestId("data-quick-confirm-card")).toContainText(
+  await expect(page.locator("[data-quick-confirm-card]")).toBeVisible();
+  await expect(page.locator("[data-quick-confirm-card]")).toContainText(
     "打开演示面板",
   );
-  await expect(page.getByTestId("data-quick-confirm-card")).toContainText(
+  await expect(page.locator("[data-quick-confirm-card]")).toContainText(
     "demo-pack",
   );
-  await expect(page.getByTestId("data-quick-confirm-card")).toContainText(
+  await expect(page.locator("[data-quick-confirm-card]")).toContainText(
     "确定要打开演示面板吗？",
   );
-  await page.getByTestId("data-quick-confirm-cancel").click();
-  await expect(page.getByTestId("data-quick-confirm-card")).toHaveCount(0);
+  await page.locator("[data-quick-confirm-cancel]").click();
+  await expect(page.locator("[data-quick-confirm-card]")).toHaveCount(0);
   await expect(page.locator('[data-testid="quick-open"]')).toBeVisible();
+  // 取消：hostCommand 未派发 → 设置场景不出现。
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
 
-  // 确认：执行 1 次（面板关闭即视为执行路径走完）。
+  // 确认：hostCommand=open-settings 真实派发 1 次 → 设置场景出现，面板关闭。
   await row.click();
-  await page.getByTestId("data-quick-confirm-ok").click();
-  await expect(page.getByTestId("data-quick-confirm-card")).toHaveCount(0);
+  await page.locator("[data-quick-confirm-ok]").click();
+  await expect(page.locator("[data-quick-confirm-card]")).toHaveCount(0);
   await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
 
   // Esc 顺序：先关卡再关面板，无残留节点。
   await openPalette(page);
   await input.fill("打开演示面板");
   await row.click();
-  await expect(page.getByTestId("data-quick-confirm-card")).toBeVisible();
+  await expect(page.locator("[data-quick-confirm-card]")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("data-quick-confirm-card")).toHaveCount(0);
+  await expect(page.locator("[data-quick-confirm-card]")).toHaveCount(0);
   await expect(page.locator('[data-testid="quick-open"]')).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
   expect(
-    await page.locator('[data-testid="data-quick-confirm-card"]').count(),
+    await page.locator("[data-quick-confirm-card]").count(),
   ).toBe(0);
 });
 
@@ -605,15 +609,32 @@ test("v4 拒收回归：id 非法 / execution 非法 / 缺 scope 各 1 条告警
         execution: "host",
         surfaces: ["palette"],
       },
+      {
+        id: "plugin:demo-pack:missing-host",
+        title: "缺 hostCommand",
+        contexts: ["always"],
+        execution: "host",
+        surfaces: ["palette"],
+      },
+      {
+        id: "plugin:demo-pack:bad-host",
+        title: "hostCommand 不在目录",
+        contexts: ["always"],
+        execution: "host",
+        surfaces: ["palette"],
+        hostCommand: "no-such-host-command",
+      },
     ],
   });
   await openPalette(page);
-  // 三条非法全部被拒 → 面板无该包本次导入的命令（boot 注入的 demo-pack 示例条目
+  // 非法条目全部被拒 → 面板无该包本次导入的命令（boot 注入的 demo-pack 示例条目
   // 是另一组固定夹具，用 id 精确排除）。
   for (const id of [
     "plugin:other-pack:bad",
     "plugin:demo-pack:bad-exec",
     "plugin:demo-pack:bad-context",
+    "plugin:demo-pack:missing-host",
+    "plugin:demo-pack:bad-host",
   ]) {
     await expect(page.locator(`[data-quick-id="${id}"]`)).toHaveCount(0);
   }

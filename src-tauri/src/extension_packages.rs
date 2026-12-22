@@ -232,14 +232,7 @@ const COMMAND_CONTEXTS: &[&str] = &[
     "browser",
     "always",
 ];
-const COMMAND_SURFACES: &[&str] = &[
-    "palette",
-    "menu",
-    "toolbar",
-    "slash",
-    "selection",
-    "agent",
-];
+const COMMAND_SURFACES: &[&str] = &["palette", "menu", "toolbar", "slash", "selection", "agent"];
 const COMMAND_EXECUTIONS: &[&str] = &["host", "skill"];
 
 /// 合并态的优先级旁表：key / snippet id → 贡献来源包的 `priority`。
@@ -368,10 +361,7 @@ fn validate_command_entry(
     let obj = entry
         .as_object()
         .ok_or_else(|| (format!("commands[{index}]"), "命令项必须是对象".to_string()))?;
-    let id = obj
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
     if id.is_empty() {
         return Err((path("id"), "命令缺少 id".into()));
     }
@@ -389,10 +379,7 @@ fn validate_command_entry(
     {
         return Err((path("title"), "命令缺少 title".into()));
     }
-    let execution = obj
-        .get("execution")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let execution = obj.get("execution").and_then(|v| v.as_str()).unwrap_or("");
     if !COMMAND_EXECUTIONS.contains(&execution) {
         return Err((
             path("execution"),
@@ -401,6 +388,23 @@ fn validate_command_entry(
                 COMMAND_EXECUTIONS.join("|")
             ),
         ));
+    }
+    // host 型必须引用宿主命令目录里的既有命令 id（X-5 / D3）：缺 hostCommand 或
+    // 引用目录外 id 均拒收该条。skill 型零执行，不要求 hostCommand。
+    if execution == "host" {
+        let host_command = obj
+            .get("hostCommand")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if host_command.is_empty() {
+            return Err((path("hostCommand"), "host 命令缺少 hostCommand".into()));
+        }
+        if !crate::surfaces::command_id_allowed(host_command) {
+            return Err((
+                path("hostCommand"),
+                format!("hostCommand {host_command:?} 不在命令目录"),
+            ));
+        }
     }
     match obj.get("contexts").and_then(|v| v.as_array()) {
         Some(list) => {
@@ -558,7 +562,12 @@ fn skills_issues(manifest: &ExtensionManifest) -> Vec<ManifestIssue> {
             ));
             continue;
         };
-        if obj.get("name").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+        if obj
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .is_empty()
+        {
             issues.push(manifest_error(
                 &format!("skills[{index}].name"),
                 "技能缺少 name".into(),
@@ -1092,10 +1101,7 @@ fn parse_plugin_command(
     let obj = raw.as_object().expect("校验已通过，必为对象");
     let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
     let title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");
-    let execution = obj
-        .get("execution")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let execution = obj.get("execution").and_then(|v| v.as_str()).unwrap_or("");
     let contexts = obj
         .get("contexts")
         .and_then(|v| v.as_array())
@@ -1149,11 +1155,18 @@ fn parse_plugin_command(
         priority: Some(priority),
         execution: Some(execution.to_string()),
         confirmation,
+        host_command: obj
+            .get("hostCommand")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
     })
 }
 
 fn parse_skill_entry(raw: &serde_json::Value) -> Result<(), String> {
-    let obj = raw.as_object().ok_or_else(|| "技能项必须是对象".to_string())?;
+    let obj = raw
+        .as_object()
+        .ok_or_else(|| "技能项必须是对象".to_string())?;
     if obj
         .get("name")
         .and_then(|v| v.as_str())
@@ -1192,13 +1205,14 @@ fn accept_parts_with_slots(
     if let Some(slot) = parse_command_slot(commands, permissions, package_id, priority) {
         match slot {
             CommandSlot::Accepted(items) => accepted.commands = items,
-            CommandSlot::Partial { accepted: items, warning } => {
+            CommandSlot::Partial {
+                accepted: items,
+                warning,
+            } => {
                 accepted.commands = items;
                 warnings.push(format!("{package_id}: {warning}"));
             }
-            CommandSlot::Rejected(reason) => {
-                warnings.push(format!("{package_id}: {reason}"))
-            }
+            CommandSlot::Rejected(reason) => warnings.push(format!("{package_id}: {reason}")),
         }
     }
     if !skills.is_empty() {
@@ -1475,12 +1489,20 @@ pub fn accept_contributions_with_skill(
             )],
         );
     }
+    // 槽解析按 schema_version >= 4 门控（S3 / D1）：v3 及更早的 `commands` /
+    // `skills` 是预留空槽（v3 非空在 manifest 校验层硬拒），不得在此投影——
+    // 否则绕过导入校验、手放目录的 v3 包会把命令泄漏进快照。
+    let (commands, skills) = if manifest.schema_version >= 4 {
+        (manifest.commands.as_slice(), manifest.skills.as_slice())
+    } else {
+        (&[][..], &[][..])
+    };
     accept_parts_with_slots(
         &manifest.contributes,
         &manifest.permissions,
         &manifest.id,
-        &manifest.commands,
-        &manifest.skills,
+        commands,
+        skills,
         manifest.priority,
         has_skill_file,
     )
@@ -1841,7 +1863,8 @@ fn to_package(
     settings: &HashMap<String, ExtensionState>,
     mut warnings: Vec<String>,
 ) -> ExtensionPackage {
-    let (accepted, mut package_warnings) = accept_contributions_with_skill(&manifest, !skill.is_empty());
+    let (accepted, mut package_warnings) =
+        accept_contributions_with_skill(&manifest, !skill.is_empty());
     warnings.append(&mut package_warnings);
     let contributes = manifest.contributes.clone();
     let verified_source = verified_source_for(dir, &manifest.id);
@@ -2212,7 +2235,8 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
     write_verified_source(&target, "user")?;
     drop(_temp);
 
-    let (accepted, mut package_warnings) = accept_contributions_with_skill(&manifest, !skill.is_empty());
+    let (accepted, mut package_warnings) =
+        accept_contributions_with_skill(&manifest, !skill.is_empty());
     warnings.append(&mut package_warnings);
     let contributes = manifest.contributes.clone();
     let execution = derive_execution(&manifest).to_string();
@@ -6424,11 +6448,11 @@ mod tests {
             "theme": {"accent": "#c2410c"},
             "snippets": [{"id": "s", "body": "# hi"}]
         });
+        assert_eq!(derive_execution_parts(&four, &[]), "declarative");
         assert_eq!(
-            derive_execution_parts(&four, &[]),
+            derive_execution_parts(&serde_json::json!({}), &[]),
             "declarative"
         );
-        assert_eq!(derive_execution_parts(&serde_json::json!({}), &[]), "declarative");
         assert_eq!(
             derive_execution_parts(&serde_json::json!({"menus": []}), &[]),
             "declarative"
@@ -6810,13 +6834,18 @@ mod tests {
     // ── 票 1.3：v4 插件命令槽（A-1.2 / A-1.3 / A-1.4 / A-2.1 / A-2.2 / A-2.8）──
 
     fn v4_command_entry(id: &str, execution: &str) -> serde_json::Value {
-        serde_json::json!({
+        let mut entry = serde_json::json!({
             "id": id,
             "title": "演示命令",
             "contexts": ["always"],
             "execution": execution,
             "surfaces": ["palette"]
-        })
+        });
+        // P1 / D3：host 型必须引用命令目录里的宿主命令 id。
+        if execution == "host" {
+            entry["hostCommand"] = serde_json::json!("open-settings");
+        }
+        entry
     }
 
     fn write_v4_package(
@@ -6873,7 +6902,8 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|i| i.path.starts_with("commands[0].id") && i.message.contains("plugin:v2-ext:")),
+                .any(|i| i.path.starts_with("commands[0].id")
+                    && i.message.contains("plugin:v2-ext:")),
             "应拒收跨包 id：{issues:?}"
         );
     }
@@ -6890,7 +6920,9 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|i| i.path.starts_with("commands[0].execution") && i.message.contains("host") && i.message.contains("skill")),
+                .any(|i| i.path.starts_with("commands[0].execution")
+                    && i.message.contains("host")
+                    && i.message.contains("skill")),
             "应拒收未知 execution：{issues:?}"
         );
     }
@@ -6925,7 +6957,9 @@ mod tests {
         };
         let issues = manifest_issues(&manifest);
         assert!(
-            issues.iter().any(|i| i.path.starts_with("commands[0].surfaces")),
+            issues
+                .iter()
+                .any(|i| i.path.starts_with("commands[0].surfaces")),
             "应拒收未知 surface：{issues:?}"
         );
     }
@@ -6979,7 +7013,10 @@ mod tests {
         let packages = list_extension_packages_at(&base).unwrap();
         let listed = packages.iter().find(|p| p.id == "demo-pack").unwrap();
         assert!(
-            listed.commands.iter().any(|c| c.id == "plugin:demo-pack:ok"),
+            listed
+                .commands
+                .iter()
+                .any(|c| c.id == "plugin:demo-pack:ok"),
             "合法兄弟应保留：{:?}",
             listed.commands
         );
@@ -7066,6 +7103,121 @@ mod tests {
     }
 
     #[test]
+    fn v3_非空commands手放目录不投影() {
+        // S3 / D1：v3 的 commands 是预留空槽，绕过导入校验手放目录时不得投影。
+        let mut manifest = v2_manifest("skill", 3);
+        manifest.id = "demo-pack".into();
+        manifest.permissions = vec!["commands:declare".into()];
+        manifest.commands = vec![serde_json::json!({
+            "id": "plugin:demo-pack:open-panel",
+            "title": "演示命令",
+            "contexts": ["always"],
+            "execution": "host",
+            "surfaces": ["palette"],
+            "hostCommand": "open-settings"
+        })];
+        let (accepted, warnings) = accept_contributions_with_skill(&manifest, true);
+        assert!(
+            accepted.commands.is_empty(),
+            "v3 不得投影 commands：{:?}",
+            accepted.commands
+        );
+        assert!(
+            !warnings.iter().any(|w| w.contains("commands")),
+            "v3 空槽语义下不应产生 commands 相关告警：{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn v4_host命令_缺hostCommand拒收() {
+        // P1 / D3：host 型必须引用宿主命令目录里的命令 id。
+        let manifest = ExtensionManifest {
+            schema_version: 4,
+            commands: vec![serde_json::json!({
+                "id": "plugin:v2-ext:open-panel",
+                "title": "演示命令",
+                "contexts": ["always"],
+                "execution": "host",
+                "surfaces": ["palette"]
+            })],
+            ..v2_manifest("skill", 4)
+        };
+        let issues = manifest_issues(&manifest);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.path == "commands[0].hostCommand" && i.message.contains("hostCommand")),
+            "缺 hostCommand 应拒收：{issues:?}"
+        );
+    }
+
+    #[test]
+    fn v4_host命令_hostCommand不在目录拒收() {
+        let manifest = ExtensionManifest {
+            schema_version: 4,
+            commands: vec![serde_json::json!({
+                "id": "plugin:v2-ext:open-panel",
+                "title": "演示命令",
+                "contexts": ["always"],
+                "execution": "host",
+                "surfaces": ["palette"],
+                "hostCommand": "no-such-host-command"
+            })],
+            ..v2_manifest("skill", 4)
+        };
+        let issues = manifest_issues(&manifest);
+        assert!(
+            issues.iter().any(|i| {
+                i.path == "commands[0].hostCommand" && i.message.contains("命令目录")
+            }),
+            "hostCommand 不在目录应拒收：{issues:?}"
+        );
+    }
+
+    #[test]
+    fn v4_host命令_合法hostCommand接受且投影() {
+        let manifest = ExtensionManifest {
+            schema_version: 4,
+            permissions: vec!["commands:declare".into()],
+            commands: vec![serde_json::json!({
+                "id": "plugin:v2-ext:open-panel",
+                "title": "演示命令",
+                "contexts": ["always"],
+                "execution": "host",
+                "surfaces": ["palette"],
+                "hostCommand": "open-settings"
+            })],
+            ..v2_manifest("skill", 4)
+        };
+        validate_manifest(&manifest).expect("合法 hostCommand 应通过校验");
+        let (accepted, warnings) = accept_contributions_with_skill(&manifest, true);
+        assert_eq!(accepted.commands.len(), 1, "应投影 1 条：{warnings:?}");
+        assert_eq!(
+            accepted.commands[0].host_command.as_deref(),
+            Some("open-settings"),
+            "投影应含 hostCommand"
+        );
+    }
+
+    #[test]
+    fn v4_skill命令_不要求hostCommand() {
+        // X-5：skill 型零执行，不要求 hostCommand。
+        let manifest = ExtensionManifest {
+            schema_version: 4,
+            permissions: vec!["commands:declare".into()],
+            commands: vec![serde_json::json!({
+                "id": "plugin:v2-ext:run-skill",
+                "title": "演示技能",
+                "contexts": ["always"],
+                "execution": "skill",
+                "surfaces": ["palette"]
+            })],
+            ..v2_manifest("skill", 4)
+        };
+        validate_manifest(&manifest).expect("skill 型不应要求 hostCommand");
+    }
+
+    #[test]
     fn derive_execution_三档推导() {
         // 票 1.3 MUST DO 2 / CP-4：declarative / host / skill 三档，优先级 skill > host > declarative。
         let host = ExtensionManifest {
@@ -7121,7 +7273,9 @@ mod tests {
 
         // 停用（.disabled 标记）→ 快照不含。
         std::fs::write(
-            base.join("extensions").join("demo-pack").join(DISABLED_MARKER),
+            base.join("extensions")
+                .join("demo-pack")
+                .join(DISABLED_MARKER),
             b"",
         )
         .unwrap();

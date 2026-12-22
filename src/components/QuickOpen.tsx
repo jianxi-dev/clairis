@@ -42,6 +42,7 @@ interface CatalogCommand {
   priority?: number;
   execution?: "host" | "skill";
   confirmation?: string;
+  hostCommand?: string;
 }
 
 interface KeybindingRow {
@@ -98,6 +99,14 @@ function buildCommandSpecs(
   };
   const specs: QuickCommandSpec[] = catalog.map((command) => {
     const run = runners[command.id];
+    // host 型插件命令经 hostCommand 派发到宿主命令（X-5 / D3）：走统一注册表
+    // 执行被引用的宿主命令（如 open-settings）；其余插件条目仍执行自身 id。
+    const dispatchId =
+      command.source === "plugin" &&
+      command.execution === "host" &&
+      command.hostCommand
+        ? command.hostCommand
+        : command.id;
     return {
       key: command.id,
       label: command.label,
@@ -105,12 +114,13 @@ function buildCommandSpecs(
       keywords: command.keywords,
       hint: shortcutForCommand(command.id, command.label, ctx.shortcuts),
       icon: (command.icon || "sparkle") as IconName,
-      run: () => executeCommand(command.id, {}),
+      run: () => executeCommand(dispatchId, {}),
       source: command.source ?? "builtin",
       pluginId: command.pluginId,
       contexts: command.contexts,
       execution: command.execution,
       confirmation: command.confirmation,
+      hostCommand: command.hostCommand,
     };
   });
   const covered = new Set(catalog.map((command) => command.id));
@@ -340,6 +350,10 @@ export default function QuickOpen({
             confirmation:
               typeof item.confirmation === "string" && item.confirmation.trim()
                 ? item.confirmation
+                : undefined,
+            hostCommand:
+              typeof item.hostCommand === "string" && item.hostCommand.trim()
+                ? item.hostCommand
                 : undefined,
           });
         }
@@ -818,7 +832,7 @@ export default function QuickOpen({
       </div>
       {pendingCommand && pendingCommand.kind === "command" && (
         <div
-          data-testid="data-quick-confirm-card"
+          data-quick-confirm-card
           role="alertdialog"
           aria-label="命令确认"
           className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4"
@@ -839,7 +853,7 @@ export default function QuickOpen({
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
-                data-testid="data-quick-confirm-cancel"
+                data-quick-confirm-cancel
                 onClick={cancelPendingCommand}
                 className="rounded-[var(--radius-6)] border border-[var(--app-border)] px-3 py-1.5 text-[13px] text-[var(--app-text-2)]"
               >
@@ -847,7 +861,7 @@ export default function QuickOpen({
               </button>
               <button
                 type="button"
-                data-testid="data-quick-confirm-ok"
+                data-quick-confirm-ok
                 onClick={confirmPendingCommand}
                 className="rounded-[var(--radius-6)] bg-[var(--app-accent-fill)] px-3 py-1.5 text-[13px] text-[var(--app-on-accent)]"
               >
