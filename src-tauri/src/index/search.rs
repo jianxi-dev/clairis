@@ -364,6 +364,7 @@ fn search_indexed(
     // 因此：`f.body` 仅用于 MATCH/排序，摘要与 matched_in 判定一律用原始 `c.text`。
     let mut stmt = match conn.prepare(
         "SELECT f.doc_key, f.source_id, f.chunk_id, f.title, f.path, c.text,
+                c.heading_path, c.table_header,
                 d.kind, d.rel_path, d.mtime, bm25(chunks_fts) AS rank
          FROM chunks_fts f
          JOIN chunks c ON c.id = f.chunk_id
@@ -384,9 +385,11 @@ fn search_indexed(
             row.get::<_, String>(4)?,
             row.get::<_, String>(5)?,
             row.get::<_, String>(6)?,
-            row.get::<_, String>(7)?,
-            row.get::<_, i64>(8)?,
-            row.get::<_, f64>(9)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, String>(8)?,
+            row.get::<_, String>(9)?,
+            row.get::<_, i64>(10)?,
+            row.get::<_, f64>(11)?,
         ))
     });
 
@@ -399,6 +402,8 @@ fn search_indexed(
                 title_col,
                 path_col,
                 text,
+                heading_path,
+                table_header,
                 kind,
                 rel_path,
                 mtime,
@@ -409,6 +414,13 @@ fn search_indexed(
             }
             let matched_in = classify_match(query, &title_col, &path_col, &text);
             let title = pick_title(&title_col, &rel_path);
+            // 摘要源取「原文连续形态」：title 列 → chunks.table_header，path 列 →
+            // chunks.heading_path。这两列是未分词的原文，摘要必含连续查询词，前端可高亮。
+            let excerpt = match matched_in.as_str() {
+                "title" => snippet(table_header.as_deref().unwrap_or(&title_col), query),
+                "path" => snippet(&heading_path, query),
+                _ => snippet(&text, query),
+            };
             out.push(WorkspaceHit {
                 source_id: target.id.clone(),
                 source_name: target.name.clone(),
@@ -417,7 +429,7 @@ fn search_indexed(
                 title,
                 rel_path: rel_path.clone(),
                 folder_path: folder_path_of(&rel_path),
-                excerpt: snippet(&text, query),
+                excerpt,
                 matched_in,
                 score: clamp_score(rank),
             });
@@ -471,6 +483,10 @@ fn search_indexed_by_name(
             } else {
                 stem.clone()
             };
+            let excerpt = match matched_in {
+                "filename" => snippet(&stem, query),
+                _ => snippet(&rel_path, query),
+            };
             out.push(WorkspaceHit {
                 source_id: target.id.clone(),
                 source_name: target.name.clone(),
@@ -479,7 +495,7 @@ fn search_indexed_by_name(
                 title,
                 rel_path: rel_path.clone(),
                 folder_path: folder_path_of(&rel_path),
-                excerpt: snippet(&stem, query),
+                excerpt,
                 matched_in: matched_in.to_string(),
                 score: 0.5,
             });
@@ -488,11 +504,24 @@ fn search_indexed_by_name(
     out
 }
 
+/// 判断 `hay` 是否含查询词：先按连续形态找；找不到再按 CJK 规范化（字间空格）
+/// 形态找。`chunks_fts.title` / `path` 存的是 `cjk::normalize` 结果（如「安 全」），
+/// 而查询词是连续形态（「安全」），只比连续形态会把标题 / 路径命中误判成 content。
+fn contains_query(hay: &str, query: &str) -> bool {
+    let lower = hay.to_lowercase();
+    let lower_query = query.to_lowercase();
+    if lower.contains(&lower_query) {
+        return true;
+    }
+    let normalized = cjk::normalize(hay).to_lowercase();
+    normalized.contains(&cjk::normalize(query).to_lowercase())
+}
+
 fn classify_match(query: &str, title_col: &str, path_col: &str, body: &str) -> String {
     let lower = query.to_lowercase();
-    if !title_col.is_empty() && title_col.to_lowercase().contains(&lower) {
+    if !title_col.is_empty() && contains_query(title_col, query) {
         "title".into()
-    } else if !path_col.is_empty() && path_col.to_lowercase().contains(&lower) {
+    } else if !path_col.is_empty() && contains_query(path_col, query) {
         "path".into()
     } else if body.to_lowercase().contains(&lower) {
         "content".into()
@@ -882,6 +911,79 @@ mod tests {
         assert!(
             !hit.excerpt.contains("待 办"),
             "摘要不得含分词形态「待 办」，实为 {:?}",
+            hit.excerpt
+        );
+    }
+
+    /// #3120 路径命中：查询词只在路径列（`chunks_fts.path` = 规范化 heading_path），
+    /// 正文不含该词。摘要必须取路径列 → 含连续查询词，前端才能高亮；
+    /// 若仍取正文，`snippet()` 会回落「正文开头」→ 摘要无词 → 卡片无高亮。
+    #[test]
+    fn indexed_path_hit_excerpt_uses_path_column() {
+        let dir = temp_base("path_hit");
+        let base = dir.path();
+        let root = base.join("root");
+        // 目录名含「安全」，文件名 / 正文均不含。
+        fs::create_dir_all(root.join("安全")).unwrap();
+        fs::write(root.join("安全").join("guide.md"), "隐患排查治理制度。").unwrap();
+        let source = make_source("s1", "安全源", &root);
+        write_sources(base, &[source.clone()]);
+
+        let conn = open_conn(base);
+        index_source(base, &source);
+
+        let hits = workspace_search(&conn, base, &req("安全")).unwrap();
+        let hit = hits
+            .iter()
+            .find(|h| h.rel_path == "安全/guide.md")
+            .expect("路径含「安全」应命中");
+        assert_eq!(hit.matched_in, "path", "应判为路径命中");
+        assert!(
+            hit.excerpt.contains("安全"),
+            "摘要应含连续「安全」，实为 {:?}",
+            hit.excerpt
+        );
+    }
+
+    /// #3120 标题命中：查询词只在 title 列（`chunks_fts.title` = xlsx 表头），
+    /// 正文与路径均不含。摘要必须取 title 列 → 含连续查询词可高亮。
+    #[test]
+    fn indexed_title_hit_excerpt_uses_title_column() {
+        let dir = temp_base("title_hit");
+        let base = dir.path();
+        let root = base.join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("隐患治理.md"), "# 隐患治理\n\n隐患排查治理制度。").unwrap();
+        let source = make_source("s1", "安全源", &root);
+        write_sources(base, &[source.clone()]);
+
+        let conn = open_conn(base);
+        index_source(base, &source);
+
+        // 直接构造 title 命中：title 列含「安全」，path / body 不含。
+        let doc_key = "s1:隐患治理.md";
+        conn.execute(
+            "INSERT OR REPLACE INTO chunks(id, doc_key, unit_id, heading_path, table_header, text)
+             VALUES(9001, ?1, NULL, '', '安全', '隐患排查治理制度。')",
+            rusqlite::params![doc_key],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chunks_fts(rowid, title, path, body, doc_key, source_id, chunk_id)
+             VALUES(9001, '安 全', '', '隐 患 排 查 治 理', ?1, 's1', 9001)",
+            rusqlite::params![doc_key],
+        )
+        .unwrap();
+
+        let hits = workspace_search(&conn, base, &req("安全")).unwrap();
+        let hit = hits
+            .iter()
+            .find(|h| h.doc_key == doc_key)
+            .expect("title 含「安全」应命中");
+        assert_eq!(hit.matched_in, "title", "应判为标题命中");
+        assert!(
+            hit.excerpt.contains("安全"),
+            "摘要应含连续「安全」，实为 {:?}",
             hit.excerpt
         );
     }
