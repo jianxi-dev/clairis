@@ -30,8 +30,8 @@ const VBA_PROJECT_ENTRY: &str = "word/vbaProject.bin";
 pub(crate) const MAX_ZIP_ENTRIES: usize = 2000;
 /// 解压后总字节数上限（所有文件之和）。
 pub(crate) const MAX_ZIP_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
-/// 单个条目解压后字节数上限。
-pub(crate) const MAX_ZIP_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// 单个条目解压后字节数上限（#3041：16MB → 64MB，仅 docx 路径使用）。
+pub(crate) const MAX_ZIP_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 // ── 错误辅助 ─────────────────────────────────────────────────
 
@@ -2107,7 +2107,9 @@ mod tests {
         zip.write_all(b"<w:document/>").unwrap();
         zip.finish().unwrap();
 
-        assert_eq!(MAX_ZIP_FILE_BYTES, 16 * 1024 * 1024);
+        // #3041：docx 单文件上限 16MB → 64MB（33MB docx 的 document.xml 45.7MB
+        // 不再被拒；只影响 docx，pptx/xlsx 常量不动）。
+        assert_eq!(MAX_ZIP_FILE_BYTES, 64 * 1024 * 1024);
         assert!(extract_docx_document_xml(&path).is_ok());
     }
 

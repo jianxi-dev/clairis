@@ -3,11 +3,11 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 
 /**
- * DOCX 体积前置校验（#2998）。
+ * DOCX 体积前置校验（#2998 / #3041）。
  *
- * 超过 16 MB 的 docx 解压后 XML 可达数十 MB，docx-preview 在渲染进程内会 OOM。
- * 本用例注入 17 MB 的 `get_file_info` 返回，断言：显示可读的过大提示（含实际
- * 大小与上限）、不进入渲染态、不读取字节（read_file_base64 未被调用）。
+ * 上限 16MB → 64MB：33MB docx（document.xml 45.7MB）不再被拒，改由首屏优先
+ * 渲染兜住内存。本用例注入 65MB 的 `get_file_info` 返回，断言：显示可读的过大
+ * 提示（含实际大小与上限）、不进入渲染态、不读取字节。
  *
  * 字节读取计数走 mock 桥的全局调用表 `__invoke_calls__`（若存在），否则只断言
  * 界面行为（提示 + 无 docx-viewer-content）。
@@ -24,7 +24,7 @@ async function boot(page: Page) {
   await page.addInitScript((p) => {
     (
       window as unknown as { __biaoyue_file_sizes__: Record<string, number> }
-    ).__biaoyue_file_sizes__ = { [p]: 17 * 1024 * 1024 };
+    ).__biaoyue_file_sizes__ = { [p]: 65 * 1024 * 1024 };
   }, BIG);
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
@@ -45,13 +45,13 @@ async function openDocx(page: Page, filePath: string) {
   }, filePath);
 }
 
-test("超过 16 MB 的 docx 显示过大提示且不进入渲染态", async ({ page }) => {
+test("超过 64 MB 的 docx 显示过大提示且不进入渲染态", async ({ page }) => {
   await boot(page);
   await openDocx(page, BIG);
 
   const state = page.getByTestId("docx-viewer");
-  await expect(state).toContainText("超过预览上限 16 MB");
-  await expect(state).toContainText("17.0 MB");
+  await expect(state).toContainText("超过预览上限 64 MB");
+  await expect(state).toContainText("65.0 MB");
   await expect(state).toContainText("Word / WPS");
   // 渲染态容器不得出现（否则说明字节仍被读取并进入渲染）。
   await expect(page.getByTestId("docx-viewer-content")).toHaveCount(0);

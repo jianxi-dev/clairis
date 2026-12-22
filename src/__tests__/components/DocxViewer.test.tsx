@@ -286,12 +286,12 @@ describe("DocxViewer docx-preview 只读渲染", () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
-  it("超过 16 MB 的文件显示过大提示，且不读取字节", async () => {
+  it("超过 64 MB 的文件显示过大提示，且不读取字节", async () => {
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "get_file_info")
         return Promise.resolve({
           path: "/tmp/big.docx",
-          size: 17 * 1024 * 1024,
+          size: 65 * 1024 * 1024,
           is_dir: false,
           modified: 0,
           created: null,
@@ -300,9 +300,9 @@ describe("DocxViewer docx-preview 只读渲染", () => {
     });
     const { container } = render(<DocxViewer filePath="/tmp/big.docx" />);
     await waitFor(() => {
-      expect(container.textContent).toContain("超过预览上限 16 MB");
+      expect(container.textContent).toContain("超过预览上限 64 MB");
     });
-    expect(container.textContent).toContain("17.0 MB");
+    expect(container.textContent).toContain("65.0 MB");
     expect(invokeMock).toHaveBeenCalledWith("get_file_info", {
       path: "/tmp/big.docx",
     });
@@ -315,6 +315,33 @@ describe("DocxViewer docx-preview 只读渲染", () => {
     );
     expect(readBase64CallCount()).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // #3041：33MB docx 不再被前端 16MB 上限拒绝（上限与 Rust MAX_ZIP_FILE_BYTES
+  // 对齐为 64MB）；仍读取字节 + 结构并进入渲染态。
+  it("33 MB 的 docx 不再被拒绝，进入渲染态", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_file_info")
+        return Promise.resolve({
+          path: "/tmp/huge.docx",
+          size: 33 * 1024 * 1024,
+          is_dir: false,
+          modified: 0,
+          created: null,
+        });
+      if (cmd === "read_docx_structure_document")
+        return Promise.resolve(structure);
+      return Promise.reject(new Error(`unexpected command ${cmd}`));
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/huge.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    expect(container.textContent).not.toContain("文档过大");
+    expect(
+      container.querySelector('[data-testid="docx-viewer-content"]'),
+    ).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalled();
   });
 
   it("asset 读取失败（文件不存在/无权限）显示可读错误，不出现渲染容器", async () => {

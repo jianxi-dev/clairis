@@ -635,10 +635,10 @@ export function buildDocxOutline(
 /**
  * 渲染 docx 字节到容器（含净化 + 锚点）。
  *
- * @param bytes docx 原始字节（`read_file_base64` 解出）。
+ * @param bytes docx 原始字节（asset 直取）。
  * @param container 正文容器（docx-preview 会把 `<section>` 写进去）。
  * @param styleContainer 样式容器（docx-preview 把 `<style>` 写进去）。
- * @param units 结构单元（打锚点用）；为空则跳过锚点。
+ * @param units 结构单元（打锚点 + 表格版面用）；为空则跳过锚点。
  * @returns 写入的锚点数（0 = 未打）。
  */
 export async function renderDocxToContainer(
