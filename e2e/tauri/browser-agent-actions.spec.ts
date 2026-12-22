@@ -280,3 +280,70 @@ test("无待确认动作时无确认卡节点（空态无残留，票 2.2）", a
   await expect(page.locator("[data-browser-confirm-list]")).toHaveCount(0);
   await shot3066(page, "05-no-confirm-card");
 });
+
+// ── 票 3.1：download 目的地选择（downloads 默认 / inbox staging）────────────
+const ART_3067 = path.join(process.cwd(), ".artifacts/3067");
+
+function shot3067(page: Page, name: string) {
+  mkdirSync(ART_3067, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3067, `${name}.png`) });
+}
+
+test("download 确认卡目的地：默认 downloads；选 inbox 确认后记录目的地（票 3.1）", async ({
+  page,
+}) => {
+  await boot(page);
+  await createBrowserTab(page, "https://p0.example/");
+  await submitTurn(page, "browser_action download https://example.com/report.xlsx");
+
+  const cards = page.locator("[data-browser-confirm-card]");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAttribute("data-browser-confirm-action", "download");
+  const dest = page.locator("[data-browser-confirm-destination]");
+  await expect(dest).toHaveCount(1);
+  await expect(dest).toHaveValue("downloads");
+  const payload = await page
+    .locator("[data-browser-confirm-payload]")
+    .innerText();
+  expect(payload).toContain("report.xlsx");
+  expect(payload).toContain("https://example.com/report.xlsx");
+  await shot3067(page, "01-download-confirm-default");
+
+  // 选择 inbox 并确认
+  await dest.selectOption("inbox");
+  await page.locator("[data-browser-confirm-ok]").click();
+  await expect(cards).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const list = await actionExecs(page);
+      const last = list[list.length - 1];
+      return last ? last.destination ?? "" : "";
+    })
+    .toBe("inbox");
+  let execs = await actionExecs(page);
+  expect(execs[execs.length - 1].action).toBe("download");
+  expect(execs[execs.length - 1].decision).toBe("confirmed");
+  await shot3067(page, "02-download-confirm-inbox");
+
+  // 第二次：保持默认 downloads 并确认
+  await submitTurn(page, "browser_action download https://example.com/budget.xlsx");
+  await expect(cards).toHaveCount(1);
+  await expect(page.locator("[data-browser-confirm-destination]")).toHaveValue(
+    "downloads",
+  );
+  await page.locator("[data-browser-confirm-ok]").click();
+  await expect(cards).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const list = await actionExecs(page);
+      const last = list[list.length - 1];
+      return last ? last.destination ?? "" : "";
+    })
+    .toBe("downloads");
+  execs = await actionExecs(page);
+  expect(execs[execs.length - 1].action).toBe("download");
+  await expect(page.locator("[data-browser-confirm-card]")).toHaveCount(0);
+  await shot3067(page, "03-download-confirm-downloads");
+  await expect(page.locator("[data-browser-confirm-list]")).toHaveCount(0);
+  await shot3067(page, "04-download-confirm-cleared");
+});

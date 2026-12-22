@@ -716,6 +716,7 @@ pub fn run() {
             commands::browser_action_cmd::browser_pending_action_list,
             commands::browser_action_cmd::browser_pending_action_confirm,
             commands::browser_action_cmd::browser_pending_action_reject,
+            commands::browser_action_cmd::browser_action_download,
             browser_favicon,
             browser_navigate,
             browser_back,

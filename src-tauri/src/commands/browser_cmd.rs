@@ -1311,7 +1311,7 @@ fn is_download_url(url: &url::Url) -> bool {
 }
 
 /// 百分号解码（URL path 段 → 文件名）。非法序列原样保留。
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -1332,7 +1332,7 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// 重名自增：（macOS 习惯近似，避免静默覆盖）。
-fn unique_path(dir: &std::path::Path, filename: &str) -> std::path::PathBuf {
+pub(crate) fn unique_path(dir: &std::path::Path, filename: &str) -> std::path::PathBuf {
     let base = std::path::Path::new(filename);
     let stem = base
         .file_stem()
@@ -1357,7 +1357,7 @@ fn unique_path(dir: &std::path::Path, filename: &str) -> std::path::PathBuf {
 
 /// Rust 侧后台下载（BR-13）：GET 跟随重定向 → 流式写盘 → 事件提示结果。
 /// 绕开 wry 下载 delegate 的重定向缺失（#2493）。
-fn start_background_download(app: &AppHandle, url: String, destination: PathBuf) {
+pub(crate) fn start_background_download(app: &AppHandle, url: String, destination: PathBuf) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let client = reqwest::Client::new();
