@@ -4581,8 +4581,9 @@ function mockBrowserTasks() {
   if (!browserTasksLoaded) {
     browserTasksLoaded = true;
     var loaded = mockBrowserTasksRead();
-    if (
-      Array.isArray(window.__biaoyue_browser_tasks__) &&
+    if (!Array.isArray(window.__biaoyue_browser_tasks__)) {
+      window.__biaoyue_browser_tasks__ = loaded;
+    } else if (
       window.__biaoyue_browser_tasks__.length === 0 &&
       loaded.length > 0
     ) {
@@ -4717,8 +4718,9 @@ function mockBrowserActions() {
     } catch (e) {
       loaded = [];
     }
-    if (
-      Array.isArray(window.__biaoyue_browser_pending_actions__) &&
+    if (!Array.isArray(window.__biaoyue_browser_pending_actions__)) {
+      window.__biaoyue_browser_pending_actions__ = loaded;
+    } else if (
       window.__biaoyue_browser_pending_actions__.length === 0 &&
       loaded.length > 0
     ) {
