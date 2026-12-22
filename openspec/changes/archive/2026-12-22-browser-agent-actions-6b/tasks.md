@@ -8,7 +8,7 @@
 
 ## 1. 动作工具与低风险动作
 
-- [ ] 1.1 `[change=browser-agent-actions-6b/1.1]` browser_action 工具与低风险动作（navigate / open / back / forward / reload / find / scroll）
+- [x] 1.1 `[change=browser-agent-actions-6b/1.1]` browser_action 工具与低风险动作（navigate / open / back / forward / reload / find / scroll）
   - 用户可见结果：Agent 工具面 16→17，新增 `browser_action`；低风险动作 `navigate` / `open` / `back` / `forward` / `reload` / `find` / `scroll` 免确认直接执行，任务步骤记录 `tool = "browser_action"`、`action` 与 `url`；`path` 参数、`file://` / `javascript:` / `data:` URL 与未授权 `tabId` 被拒且动作调用次数 = 0
   - 实现：`ai_agent.rs` `tool_schemas()` 增 `browser_action`（`action` 枚举含 10 个受控值，`path` 不出现）；`browser_action` 分级表（低风险 7 / 确认档 3）；`dispatch_browser_action` 对低风险动作复用 `browser_navigate`（`tab_id` 默认当前）/ `browser_back` / `browser_forward` / `browser_reload` / `browser_find`，`open` emit `browser://action-open`（`App.tsx` 监听 → `newBrowserTab(url)`），`scroll` 走动作桥 `ACTION_JS`（`up|down|top|bottom`，`amount` 钳制 ≤2000）；`reject_path` 覆盖 `browser_action`；`run_agent_turn` 的桌面执行闭包接 `browser_action`；`record_browser_task_step_hook` 覆盖 `browser_action`（步骤带 `action` 与 `url`）；`current_browser_context` 补动作说明
   - 验证：Rust 单测断言 `tool_schemas()` 长度 = 17 且含 `browser_action`、低风险枚举 7 项 / 确认档 3 项、`path` 字段数 = 0；`file:///etc/passwd` / `javascript:alert(1)` / `data:text/html,x` 各返回校验错误 1 条且动作调用次数 = 0；未授权 `tabId` 错误 1 条且调用次数 = 0；`scroll` 的 `amount` 钳制 ≤2000；`navigate` 调 `browser_navigate` 1 次；任务步骤含 `action` 与 `url`
@@ -16,13 +16,13 @@
 
 ## 2. 确认队列与确认卡
 
-- [ ] 2.1 `[change=browser-agent-actions-6b/2.1]` 待确认动作队列 + click / type 探针与执行 + confirm / reject API + 审计
+- [x] 2.1 `[change=browser-agent-actions-6b/2.1]` 待确认动作队列 + click / type 探针与执行 + confirm / reject API + 审计
   - 用户可见结果：`click` / `type` / `download` 不直接执行：首次调用落 `user-state/browser-actions/<id>.json`（`status = "pending"`，12 键）并返回 `confirmation_required`（含 `confirmationId`），实际执行次数 = 0；`browser_pending_action_list` 列出待确认；`confirm` 后经动作桥 `click`（`el.click()`）/ `type`（聚焦写值 + `input` / `change` 事件）执行 1 次并置 `confirmed`；`reject` 置 `rejected` 且执行次数 = 0；每次决策追加 `user-state/browser-actions/audit.jsonl` 1 行；动作桥 5 秒超时返回结构化错误且执行次数 = 0
   - 实现：`browser_cmd.rs` 增 `ACTION_JS`（`window.__biaoyueAction.run(op, requestId, payload)`：`probe` / `click` / `type` / `scroll` / `find`）与 `action` 消息经 requestId 路由进 pending 表、`browser_action_probe(tab_id, selector)` / `browser_action_exec(tab_id, action, selector?, text?, direction?, amount?, query?)` 命令（`ACTION_TIMEOUT_SECS = 5`）；新增 `src-tauri/src/commands/browser_action_cmd.rs`（`browser_actions_dir`、pending 记录读写/原子写、`next_action_id` 形如 `ba-<n>`、`browser_pending_action_list/confirm/reject`、审计 append、`record_audit_line`）并在 `lib.rs` 注册；`ai_agent.rs` 对确认档动作先生成待确认记录（`probe` 摘要 → `payloadSummary` / `fields`）并返回 `confirmation_required`；`App.tsx` 挂载 / `useAiEntry.ts` 会话回合同步件由 2.2 消费；审计字段 `{ts, action, tabId, tier, decision, status, selector?, url?, confirmationId?}`
   - 验证：Rust 单测断言确认档首次调用后 `browser-actions/<id>.json` 存在且 12 键齐全、`status` 严格等于 `"pending"`、执行次数 = 0；`confirm` 后 `status` 变为 `"confirmed"`、`decidedAt` 非空、click / type 执行次数 = 1；`reject` 后 `status` 变为 `"rejected"`、执行次数 = 0；重复 `confirm` / `reject` 返回校验错误 1 条且执行次数不增；`probe` 返回 `targetText` / `targetUrl` / `fieldType` / `pageUrl` 4 键；目标不存在返回错误 1 条且不落 pending；`audit.jsonl` 行数 = 决策次数、首行字节不变；超时返回错误且审计 `status` = `"timeout"`；`index/` 新增文件数 = 0
   - ｜数据面: 无｜粒度: 用户可见交付物（前置）｜视觉锚点: —｜接线归属: 新增 `browser_action_cmd.rs` 命令在 `lib.rs` 注册并由 `useAiEntry.ts`（2.2 / 3.1）消费；`browser_action_probe/exec` 在 `browser_cmd.rs` 注册；`browser_action` 确认档派发在 `ai_agent.rs`｜标签: ready-for-agent, no-ui-impact｜Blocked by: 1.1
 
-- [ ] 2.2 `[change=browser-agent-actions-6b/2.2]` 浏览器动作确认卡 UI（目标 selector / 文本 / URL / 数据外发摘要）+ Esc 顺序 + e2e
+- [x] 2.2 `[change=browser-agent-actions-6b/2.2]` 浏览器动作确认卡 UI（目标 selector / 文本 / URL / 数据外发摘要）+ Esc 顺序 + e2e
   - 用户可见结果：右侧 Agent 边栏出现待确认动作卡 `[data-browser-confirm-card]`，逐项显示 `[data-browser-confirm-action]` / `[data-browser-confirm-selector]` / `[data-browser-confirm-target-text]` / `[data-browser-confirm-url]` / `[data-browser-confirm-payload]` 与 `[data-browser-confirm-ok]` / `[data-browser-confirm-cancel]`；点击确认后卡片节点数 = 0 且确认调用次数 = 1；点击拒绝或按 Esc 后卡片节点数 = 0、执行次数 = 0；Esc 只关闭确认卡不关闭 ⌘K 浮层；关闭页签 / 面板后残留节点数 = 0
   - 实现：`AgentSidebar.tsx` 新增 `BrowserConfirmPanel`（在 `BrowserTaskPanel` 旁）：每卡 `[data-browser-confirm-card]`、`data-browser-confirm-id`、`data-browser-confirm-action`，固定字段缺失显示「—」；`useAiEntry.ts` 增 `pendingBrowserActions` / `loadBrowserActions`（`submitCore` 结束与面板挂载时调用 `browser_pending_action_list`）/ `confirmBrowserAction(id, destination?)` / `rejectBrowserAction(id)`；`src/types/index.ts` 增 `BrowserPendingAction`；Esc 在 capture 阶段监听（有确认卡时 `rejectBrowserAction` + `stopPropagation`，先于 ⌘K / 侧栏）；e2e `e2e/tauri/browser-agent-actions.spec.ts` 覆盖确认 / 拒绝 / Esc 三态与空态
   - e2e：`e2e/tauri/browser-agent-actions.spec.ts` 打开对话页触发待确认动作后断言 `[data-browser-confirm-card]` 数 = 1、5 个字段节点各 ≥1（含 text / URL 原文）；点 `[data-browser-confirm-ok]` 后卡片节点数 = 0、执行次数 = 1；另一轮点 `[data-browser-confirm-cancel]` 后卡片节点数 = 0、执行次数 = 0、残留节点数 = 0；按 Esc 后卡片节点数 = 0 且 ⌘K 浮层仍打开；无待确认动作时确认卡节点数 = 0
@@ -30,25 +30,25 @@
 
 ## 3. 下载、通知与任务控制
 
-- [ ] 3.1 `[change=browser-agent-actions-6b/3.1]` download 动作分级确认 + 目的地选择（downloads / inbox staging，不写 source root）
+- [x] 3.1 `[change=browser-agent-actions-6b/3.1]` download 动作分级确认 + 目的地选择（downloads / inbox staging，不写 source root）
   - 用户可见结果：`download` 动作进入待确认，确认卡 `[data-browser-confirm-card]` 的 `[data-browser-confirm-payload]` 含文件名与 URL，并含 `[data-browser-confirm-destination]` 选择（默认 `downloads`，可选 `inbox`）；确认不选时落系统下载目录，选 `inbox` 时落 `<app_config_dir>/inbox/`（独立 staging），返回 path 不在任何 source root 内；非法目的地返回校验错误 1 条且落盘文件数 = 0；`sources.json` 字节变化数 = 0、`index/` 新增文件数 = 0；文件名含 `../` 被净化、重名自增不覆盖
   - 实现：`browser_action_cmd.rs` 增 `resolve_download_destination(app, destination) -> Result<PathBuf, AppError>`（仅 `downloads` / `inbox`；`downloads` = `dirs::download_dir()` 回退 `temp_dir()`，`inbox` = `app_config_dir()/inbox/` + `create_dir_all`；与 `sources.rs` 已登记 roots 规范化前缀比对，命中返回 `destination_forbidden`）、`sanitize_download_name(url)`（`percent_decode` + 剥 `/` `\` `..` 控制字符，空回落 `download`）、确认时调 `unique_path` + `start_background_download`（`browser_cmd.rs` 的 `pub(crate)` 复用或在 `browser_action_cmd.rs` 内等价实现）；`AgentSidebar.tsx` 确认卡在 `action === "download"` 时渲染 `[data-browser-confirm-destination]`（`downloads` 默认选中 / `inbox`）；`useAiEntry.ts` `confirmBrowserAction(id, destination)` 传 destination；`ai_agent.rs` 确认档 `download` 分支生成 pending（`url` / `suggestedName` / `payloadSummary`）
   - e2e：`e2e/tauri/browser-agent-actions.spec.ts` 触发下载待确认 → 断言 `[data-browser-confirm-destination]` 可见数 = 1、默认选中值严格等于 `downloads`；选 `inbox` 确认后返回 path 含 `/inbox/` 且不在 source root；切回默认确认返回 path 含下载目录；`sources.json` 字节变化数 = 0、`index/` 新增文件数 = 0；关闭确认卡后残留节点数 = 0
   - ｜数据面: 无｜粒度: 用户可见交付物｜视觉锚点: ledger:浏览器动作确认卡｜接线归属: 无新增导出（`resolve_download_destination` 由 2.1 的 `browser_pending_action_confirm` 调用；`[data-browser-confirm-destination]` 在 `AgentSidebar.tsx`，`confirmBrowserAction` 在 `useAiEntry.ts`）｜标签: ready-for-agent, ui-surface｜Blocked by: 2.1, 2.2
 
-- [ ] 3.2 `[change=browser-agent-actions-6b/3.2]` 下载完成通知「用标月打开」（docx / xlsx / pptx）
+- [x] 3.2 `[change=browser-agent-actions-6b/3.2]` 下载完成通知「用标月打开」（docx / xlsx / pptx）
   - 用户可见结果：下载成功的 `docx` / `xlsx` / `pptx` 文件在下载完成通知 `[data-testid="app-notice"]` 中出现 `[data-app-notice-action]` 按钮「用标月打开」1 个，点击后在标月打开该文件 1 次；`zip` 等其它扩展名或下载失败时按钮节点数 = 0；通知消失后无残留
   - 实现：`src/lib/appNotice.ts` `notifyApp(text, action?)` 支持可选 `{label, path}`，`current` 带 `action`（去重仍按文本）；`src/components/AppNotice.tsx` 有 `action` 时渲染 `[data-app-notice-action]` 按钮，点击走 `open_file_direct({path})` → `store.openFile(result.path, result.content)` 并 `clearAppNotice()`；`src/App.tsx` `browser://download` 成功且扩展名 ∈ {docx, xlsx, pptx}（大小写不敏感）时 `notifyApp(..., {label: "用标月打开", path})`，其它保持纯文本；补 `src/__tests__/appNotice` 相关断言或 `browserAction.test.ts`
   - e2e：`e2e/tauri/browser-agent-actions.spec.ts` 用 `__mock_emit__("browser://download", …)` 发 docx / xlsx / pptx 成功事件各 1 次 → 断言 `[data-app-notice-action]` 数 = 1 且文本为「用标月打开」，点击后目标文件打开次数 = 1；发 `.zip` 成功事件 → `[data-app-notice-action]` 节点数 = 0；发失败事件 → 通知含「下载失败」且按钮节点数 = 0；关闭后残留节点数 = 0
   - ｜数据面: 无｜粒度: 用户可见交付物｜视觉锚点: ledger:浏览器下载完成通知｜接线归属: 无新增导出（改 `appNotice.ts` / `AppNotice.tsx` / `App.tsx`；`browser://download` 由 `App.tsx` 既有监听消费）｜标签: ready-for-agent, ui-surface｜Blocked by: 3.1
 
-- [ ] 3.3 `[change=browser-agent-actions-6b/3.3]` BrowserTask 暂停 / 继续（paused ↔ running + 面板按钮）
+- [x] 3.3 `[change=browser-agent-actions-6b/3.3]` BrowserTask 暂停 / 继续（paused ↔ running + 面板按钮）
   - 用户可见结果：浏览器任务面板 running 项显示 `[data-browser-task-pause]`「暂停」与既有 `[data-browser-task-cancel]`「取消」；点击暂停后状态变为 `paused`、在飞回合被取消、后续工具调用次数 = 0；paused 项显示 `[data-browser-task-resume]`「继续」，点击恢复 `running`；终态 `done` / `failed` / `cancelled` 不再显示暂停 / 继续按钮且调 resume 返回校验错误 1 条、状态不变；面板重放按钮数 = 0、不自动重放旧步骤
   - 实现：`browser_task_cmd.rs` 增 `browser_task_pause(id)`（仅 `running → paused` 后 `request_cancel(id)`）/ `browser_task_resume(id)`（仅 `paused → running`；终态校验错误）并在 `lib.rs` 注册；`record_browser_task_step` 增可选 `action` 字段；`AgentSidebar.tsx` `BrowserTaskPanel` 按 `status` 渲染 `[data-browser-task-pause]` / `[data-browser-task-resume]`；`useAiEntry.ts` 增 `pauseBrowserTask` / `resumeBrowserTask`（调命令后 `loadBrowserTasks`）；mock `tauri-mock.js` 增 `browser_task_pause` / `browser_task_resume` 分支与 step `action` 字段
   - e2e：`e2e/tauri/browser-agent-actions.spec.ts` 产生 running 任务后断言 `[data-browser-task-pause]` 数 = 1；点击后 `data-browser-task-status` 严格等于 `paused`、`[data-browser-task-resume]` 数 = 1、`[data-browser-task-pause]` 数 = 0、后续工具调用次数 = 0；点继续后状态变回 `running`；对 `done` 任务断言 `[data-browser-task-resume]` 节点数 = 0 且重放按钮数 = 0；关闭面板后残留节点数 = 0
   - ｜数据面: 无｜粒度: 用户可见交付物｜视觉锚点: ledger:浏览器任务面板｜接线归属: 无新增导出（改 `browser_task_cmd.rs` / `AgentSidebar.tsx` / `useAiEntry.ts`；命令在 `lib.rs` 注册）｜标签: ready-for-agent, ui-surface｜Blocked by: None — can start immediately
 
-- [ ] 3.4 `[change=browser-agent-actions-6b/3.4]` 动作安全边界与审计（拒 cookie / keyring / file:// / path / 未授权；audit.jsonl；单步超时）
+- [x] 3.4 `[change=browser-agent-actions-6b/3.4]` 动作安全边界与审计（拒 cookie / keyring / file:// / path / 未授权；audit.jsonl；单步超时）
   - 用户可见结果：仅当前与已附加页签可执行动作；`path` 字段、非 http(s) URL（`file://` / `javascript:` / `data:`）与未授权 / 未知 `tabId` 一律返回结构化错误且动作调用次数 = 0；工具清单无 cookie / 密码 / keyring / upload / submit / purchase / delete 动作；系统上下文含「不可信数据」与确认 / 不绕登录 CAPTCHA 声明；每条动作决策在 `user-state/browser-actions/audit.jsonl` 追加 1 行（5 键 + decision 5 值枚举），首行字节不变；15 秒工具超时与 5 秒桥超时生效
   - 实现：`ai_agent.rs` `reject_path` 覆盖 `browser_action`；`browser_action` 参数校验拒绝 `path` 与非 http(s) URL（`validate_url`）并记审计 `denied`；`resolve_browser_read_tab` 同口径授权校验（未授权记 `denied`、零调用）；`ai_agent_cmd.rs` `current_browser_context` 改写为动作口径（低风险可直接调用；`click` / `type` / `download` 需确认卡确认；不绕登录 / CAPTCHA；不读 cookie / keyring）；`browser_action_cmd.rs` 审计枚举与写入；单步超时沿用 `TOOL_TIMEOUT_MS = 15000` 与 `ACTION_TIMEOUT_SECS = 5`
   - 验证：Rust 单测断言工具清单中 cookie / keyring / upload / submit / purchase / delete 动作名匹配数 = 0、`browser_action` schema 无 `path`；`path` 字段与非 http(s) URL 各错误 1 条且执行次数 = 0；未授权 tabId 错误 1 条且执行次数 = 0；系统上下文含「不可信数据」≥1 次、含「确认」≥1 次与「CAPTCHA」≥1 次；`audit.jsonl` 每条决策追加 1 行含 `ts` / `action` / `tier` / `decision` / `status` 5 键，`decision` 枚举严格等于 5 值；首行字节不变；`index/` 新增文件数 = 0、`sources.json` 字节变化数 = 0
@@ -56,7 +56,7 @@
 
 ## 4. 汇验
 
-- [ ] 4.1 `[change=browser-agent-actions-6b/4.1]` 浏览器 Agent 动作全链 e2e 四态 + 状态覆盖 + 真机确认清单 + QG-6 集成 checkpoint
+- [x] 4.1 `[change=browser-agent-actions-6b/4.1]` 浏览器 Agent 动作全链 e2e 四态 + 状态覆盖 + 真机确认清单 + QG-6 集成 checkpoint
   - 用户可见结果：浏览器 Agent 动作全链覆盖「低风险动作执行 / 确认卡展示与确认执行 / 拒绝或 Esc 零执行无残留 / 下载目的地与用标月打开通知」四态；每张 ui 票 ≥4 态状态覆盖；真机确认清单落 `.artifacts/browser-agent-actions-6b/real-device-checklist.md`（WKWebView click / type / scroll / 下载落盘 / 通知按钮 / 生命周期，标「需真机确认」）；QG-6 集成 checkpoint 共 2 次；刷新后待确认动作 / 任务 / 审计状态一致
   - 实现：扩展 `e2e/tauri/browser-agent-actions.spec.ts` 覆盖四态并断言文本 / 计算样式 / 选择器计数 / 调用次数（元素存在型断言不作为唯一证据）；每张 ui 票 `.artifacts/<票号>/state-coverage.json` ≥4 态（`{state, screenshot, assertion}`，`passed|failed|untested`）；`npm run tauri dev` 手点关键路径并产出真机确认清单；**QG-6 集成 checkpoint**：≤4 票合并后与本票完成时各跑一次（合并到集成分支 → 构建 → 浏览器打开一次验证已交付项）
   - e2e：`e2e/tauri/browser-agent-actions.spec.ts` 四态缺失态数严格等于 0；关闭确认卡 / 面板 / 通知后残留节点数 = 0；reload 后待确认动作与任务仍可读、`index/` 新增文件数 = 0；真机确认清单文件数 ≥1 且非空
