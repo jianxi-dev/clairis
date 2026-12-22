@@ -367,6 +367,72 @@ pub async fn browser_task_get(app: AppHandle, id: String) -> Result<Option<Value
     load_task(&app_config_base(&app), &id)
 }
 
+/// 暂停浏览器任务（browser-agent-actions-6b D7 / 票 3.3）：仅 `running → paused`，
+/// 同时 `request_cancel(id)` 让在飞回合在下一个检查点取消（后续工具调用次数 = 0）；
+/// 终态 / 不存在返回校验错误。不自动重放旧步骤。
+pub fn pause_task_at(base: &Path, id: &str) -> Result<Value, AppError> {
+    if !is_safe_task_id(id) {
+        return Err(validation(
+            "browser_task_pause",
+            format!("非法任务 id: {id}"),
+        ));
+    }
+    let Some(task) = load_task(base, id)? else {
+        return Err(validation(
+            "browser_task_pause",
+            format!("任务不存在: {id}"),
+        ));
+    };
+    let status = task.get("status").and_then(Value::as_str).unwrap_or("");
+    if status != "running" {
+        return Err(validation(
+            "browser_task_pause",
+            format!("仅运行中任务可暂停（status={status}）"),
+        ));
+    }
+    set_browser_task_status(base, id, "paused", true)?
+        .ok_or_else(|| validation("browser_task_pause", format!("任务不存在: {id}")))
+}
+
+/// 继续浏览器任务（browser-agent-actions-6b D7 / 票 3.3）：仅 `paused → running`；
+/// 终态 `done` / `failed` / `cancelled` 不可恢复（校验错误且状态不变）；
+/// 不自动重放旧步骤，恢复只是允许用户发起新回合。
+pub fn resume_task_at(base: &Path, id: &str) -> Result<Value, AppError> {
+    if !is_safe_task_id(id) {
+        return Err(validation(
+            "browser_task_resume",
+            format!("非法任务 id: {id}"),
+        ));
+    }
+    let Some(task) = load_task(base, id)? else {
+        return Err(validation(
+            "browser_task_resume",
+            format!("任务不存在: {id}"),
+        ));
+    };
+    let status = task.get("status").and_then(Value::as_str).unwrap_or("");
+    if status != "paused" {
+        return Err(validation(
+            "browser_task_resume",
+            format!("仅已暂停任务可继续（status={status}）"),
+        ));
+    }
+    set_browser_task_status(base, id, "running", false)?
+        .ok_or_else(|| validation("browser_task_resume", format!("任务不存在: {id}")))
+}
+
+/// 暂停浏览器任务（命令包装）。
+#[tauri::command]
+pub async fn browser_task_pause(app: AppHandle, id: String) -> Result<Value, AppError> {
+    pause_task_at(&app_config_base(&app), &id)
+}
+
+/// 继续浏览器任务（命令包装）。
+#[tauri::command]
+pub async fn browser_task_resume(app: AppHandle, id: String) -> Result<Value, AppError> {
+    resume_task_at(&app_config_base(&app), &id)
+}
+
 /// 取消浏览器任务：置 `cancelled` 并触发 `agent_cancel(id)`；任务不存在返回校验错误。
 #[tauri::command]
 pub async fn browser_task_cancel(app: AppHandle, id: String) -> Result<Value, AppError> {
@@ -631,5 +697,50 @@ mod tests {
         let after = dir_names(&browser_tasks_dir(&base));
         assert_eq!(before, after);
         let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn 暂停仅running可暂停且触发取消请求() {
+        let base = temp_base("pause");
+        record(&base, "turn-pause-1", "browser_read", Some("tab-1"));
+        let paused = pause_task_at(&base, "turn-pause-1").unwrap();
+        assert_eq!(paused["status"], json!("paused"));
+        // 再次暂停：已非 running → 校验错误
+        let err = pause_task_at(&base, "turn-pause-1").unwrap_err();
+        assert!(err.to_string().contains("仅运行中任务可暂停"), "{err}");
+        // 非法 id 被拒
+        let err = pause_task_at(&base, "../x").unwrap_err();
+        assert!(err.to_string().contains("非法任务 id"), "{err}");
+    }
+
+    #[test]
+    fn 继续仅paused可恢复_终态拒绝且状态不变() {
+        let base = temp_base("resume");
+        // running → paused → running
+        record(&base, "turn-resume-1", "browser_read", Some("tab-1"));
+        pause_task_at(&base, "turn-resume-1").unwrap();
+        let resumed = resume_task_at(&base, "turn-resume-1").unwrap();
+        assert_eq!(resumed["status"], json!("running"));
+        // 终态不可恢复
+        finish_browser_task(&base, "turn-resume-1", "done").unwrap();
+        let done = load_task(&base, "turn-resume-1").unwrap().unwrap();
+        assert_eq!(done["status"], json!("done"));
+        let err = resume_task_at(&base, "turn-resume-1").unwrap_err();
+        assert!(err.to_string().contains("仅已暂停任务可继续"), "{err}");
+        assert_eq!(
+            load_task(&base, "turn-resume-1").unwrap().unwrap()["status"],
+            json!("done"),
+            "终态状态不变"
+        );
+        // cancelled 同样拒绝
+        record(&base, "turn-resume-2", "browser_read", Some("tab-1"));
+        finish_browser_task(&base, "turn-resume-2", "cancelled").unwrap();
+        let err = resume_task_at(&base, "turn-resume-2").unwrap_err();
+        assert!(err.to_string().contains("仅已暂停任务可继续"), "{err}");
+        // paused → paused 不存在；不存在任务
+        let err = resume_task_at(&base, "turn-missing").unwrap_err();
+        assert!(err.to_string().contains("任务不存在"), "{err}");
+        // pause 不存在任务
+        let err = pause_task_at(&base, "turn-missing").unwrap_err();
+        assert!(err.to_string().contains("任务不存在"), "{err}");
     }
 }

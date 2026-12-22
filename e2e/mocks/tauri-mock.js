@@ -4671,6 +4671,36 @@ function mockBrowserTaskCancel(id) {
   return task;
 }
 
+function mockBrowserTaskPause(id) {
+  var tasks = mockBrowserTasks();
+  for (var i = 0; i < tasks.length; i += 1) {
+    var t = tasks[i];
+    if (!t || t.id !== id) continue;
+    if (t.status !== "running") return null;
+    t.status = "paused";
+    t.updatedAt = new Date().toISOString();
+    mockBrowserTasksWrite();
+    return t;
+  }
+  return null;
+}
+
+function mockBrowserTaskResume(id) {
+  var tasks = mockBrowserTasks();
+  for (var i = 0; i < tasks.length; i += 1) {
+    var t = tasks[i];
+    if (!t || t.id !== id) continue;
+    if (t.status !== "paused") return null;
+    t.status = "running";
+    t.updatedAt = new Date().toISOString();
+    mockBrowserTasksWrite();
+    return t;
+  }
+  return null;
+}
+
+
+
 // 浏览器动作待确认队列 mock（票 2.2）：localStorage 存数组，模拟
 // user-state/browser-actions/<id>.json；确认 / 拒绝分别记录执行与状态。
 var BROWSER_ACTIONS_STORAGE_KEY = "biaoyue.mock.browser_actions";
@@ -6634,6 +6664,10 @@ function mockInvoke(cmd, args) {
     return mockBrowserTaskFind(args.id);
   if (cmd === "browser_task_cancel" && args && args.id)
     return mockBrowserTaskCancel(args.id);
+  if (cmd === "browser_task_pause" && args && args.id)
+    return mockBrowserTaskPause(args.id);
+  if (cmd === "browser_task_resume" && args && args.id)
+    return mockBrowserTaskResume(args.id);
   if (cmd === "browser_pending_action_list") return mockBrowserPendingList();
   if (cmd === "browser_pending_action_confirm" && args && args.id)
     return mockBrowserPendingConfirm(args.id, args.destination);

@@ -432,3 +432,80 @@ test("下载完成通知：office 三格式带「用标月打开」并可打开�
   await expect(page.getByTestId("app-notice")).toHaveCount(0);
   await expect(page.locator("[data-app-notice-action]")).toHaveCount(0);
 });
+
+// ── 票 3.3：BrowserTask 暂停 / 继续（paused ↔ running + 面板按钮）───────────
+const ART_3069 = path.join(process.cwd(), ".artifacts/3069");
+
+function shot3069(page: Page, name: string) {
+  mkdirSync(ART_3069, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3069, `${name}.png`) });
+}
+
+test("任务面板暂停 / 继续：running ↔ paused、终态无按钮、无重放（票 3.3）", async ({
+  page,
+}) => {
+  await boot(page);
+  await createBrowserTab(page, "https://p0.example/");
+
+  // running 任务：browser_read 进行中 → 暂停按钮可见、继续按钮不可见
+  await submitTurn(page, "browser_read 进行中");
+  const runningItem = page.locator('[data-browser-task-status="running"]');
+  await expect(runningItem).toHaveCount(1);
+  await expect(page.locator("[data-browser-task-pause]")).toHaveCount(1);
+  await expect(page.locator("[data-browser-task-resume]")).toHaveCount(0);
+  await shot3069(page, "01-running-pause-visible");
+
+  // 暂停 → paused；继续按钮出现、暂停按钮消失
+  await page.locator("[data-browser-task-pause]").click();
+  const pausedItem = page.locator('[data-browser-task-status="paused"]');
+  await expect(pausedItem).toHaveCount(1);
+  await expect(pausedItem).toContainText("已暂停");
+  await expect(page.locator("[data-browser-task-pause]")).toHaveCount(0);
+  await expect(page.locator("[data-browser-task-resume]")).toHaveCount(1);
+  await shot3069(page, "02-paused-resume-visible");
+
+  // 继续 → running（不自动重放：步骤数不变）
+  const stepsBefore = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_browser_tasks__?: Array<{ steps: unknown[] }>;
+    };
+    const tasks = w.__biaoyue_browser_tasks__ ?? [];
+    return tasks.length > 0 ? tasks[tasks.length - 1].steps.length : -1;
+  });
+  await page.locator("[data-browser-task-resume]").click();
+  await expect(page.locator('[data-browser-task-status="running"]')).toHaveCount(
+    1,
+  );
+  await expect(page.locator("[data-browser-task-resume]")).toHaveCount(0);
+  await expect(page.locator("[data-browser-task-pause]")).toHaveCount(1);
+  const stepsAfter = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_browser_tasks__?: Array<{ steps: unknown[] }>;
+    };
+    const tasks = w.__biaoyue_browser_tasks__ ?? [];
+    return tasks.length > 0 ? tasks[tasks.length - 1].steps.length : -1;
+  });
+  expect(stepsAfter).toBe(stepsBefore);
+  await shot3069(page, "03-resumed-running");
+
+  // 终态（done）：该任务项内无暂停 / 继续按钮，无重放按钮
+  //（先恢复的任务仍处于 running，其暂停按钮仍在——断言按任务项作用域）
+  await submitTurn(page, "browser_read 总结当前页");
+  const doneItem = page.locator('[data-browser-task-status="done"]');
+  await expect(doneItem).toHaveCount(1);
+  await expect(doneItem.locator("[data-browser-task-pause]")).toHaveCount(0);
+  await expect(doneItem.locator("[data-browser-task-resume]")).toHaveCount(0);
+  expect(
+    await page
+      .getByRole("button", { name: /重放|重试|Replay|重新运行/ })
+      .count(),
+  ).toBe(0);
+  await shot3069(page, "04-done-no-buttons");
+
+  // 关闭边栏后面板节点 0 残留
+  await page.click("[data-agent-sidebar-close]");
+  await expect(page.locator("[data-browser-task-panel]")).toHaveCount(0);
+  await expect(page.locator("[data-browser-task-pause]")).toHaveCount(0);
+  await expect(page.locator("[data-browser-task-resume]")).toHaveCount(0);
+  await shot3069(page, "05-panel-closed-no-residual");
+});
