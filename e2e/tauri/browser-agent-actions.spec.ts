@@ -347,3 +347,88 @@ test("download 确认卡目的地：默认 downloads；选 inbox 确认后记录
   await expect(page.locator("[data-browser-confirm-list]")).toHaveCount(0);
   await shot3067(page, "04-download-confirm-cleared");
 });
+
+// ── 票 3.2：下载完成通知「用标月打开」（docx / xlsx / pptx）────────────────
+const ART_3068 = path.join(process.cwd(), ".artifacts/3068");
+
+function shot3068(page: Page, name: string) {
+  mkdirSync(ART_3068, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3068, `${name}.png`) });
+}
+
+test("下载完成通知：office 三格式带「用标月打开」并可打开；zip / 失败无按钮（票 3.2）", async ({
+  page,
+}) => {
+  await boot(page);
+  const notice = page.getByTestId("app-notice");
+  const actionBtn = page.locator("[data-app-notice-action]");
+
+  const emitDownload = (path: string, success: boolean) =>
+    page.evaluate(
+      ([p, s]) => {
+        (
+          window as unknown as {
+            __mock_emit__: (event: string, payload: unknown) => void;
+          }
+        ).__mock_emit__("browser://download", {
+          url: `https://example.com/${String(p).split("/").pop()}`,
+          path: p,
+          success: s,
+        });
+      },
+      [path, success],
+    );
+
+  // docx 成功 → 按钮出现，文本「用标月打开」
+  await emitDownload("/Users/me/Downloads/report.docx", true);
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("下载完成");
+  await expect(notice).toContainText("report.docx");
+  await expect(actionBtn).toHaveCount(1);
+  await expect(actionBtn).toHaveText("用标月打开");
+  await shot3068(page, "01-docx-notice-action");
+
+  // 点击 → 在标月打开该文件（页签出现），通知清除无残留
+  await actionBtn.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const w = window as unknown as {
+          __biaoyue_store__: {
+            getState: () => { tabs: Record<string, { path?: string }> };
+          };
+        };
+        return Object.values(w.__biaoyue_store__.getState().tabs).map(
+          (t) => t.path ?? "",
+        );
+      }),
+    )
+    .toContain("/Users/me/Downloads/report.docx");
+  await expect(page.getByTestId("app-notice")).toHaveCount(0);
+  await shot3068(page, "02-opened-in-app");
+
+  // xlsx 与 pptx 同样带按钮
+  await emitDownload("/Users/me/Downloads/budget.xlsx", true);
+  await expect(actionBtn).toHaveCount(1);
+  await emitDownload("/Users/me/Downloads/slides.pptx", true);
+  await expect(actionBtn).toHaveCount(1);
+  await shot3068(page, "03-pptx-notice-action");
+
+  // zip 成功 → 无按钮
+  await emitDownload("/Users/me/Downloads/setup.zip", true);
+  await expect(notice).toContainText("setup.zip");
+  await expect(actionBtn).toHaveCount(0);
+  await shot3068(page, "04-zip-no-action");
+
+  // docx 下载失败 → 无按钮，文案「下载失败」
+  await emitDownload("/Users/me/Downloads/broken.docx", false);
+  await expect(notice).toContainText("下载失败");
+  await expect(actionBtn).toHaveCount(0);
+  await expect(page.locator("[data-app-notice-action]")).toHaveCount(0);
+  await shot3068(page, "05-failure-no-action");
+
+  // 通知消失后无残留
+  await page.waitForTimeout(2800);
+  await expect(page.getByTestId("app-notice")).toHaveCount(0);
+  await expect(page.locator("[data-app-notice-action]")).toHaveCount(0);
+});

@@ -880,10 +880,17 @@ function App() {
         path: string;
         success: boolean;
       };
+      // 下载完成的 docx / xlsx / pptx 通知带「用标月打开」（票 3.2 / D6）。
+      const ext = payload.path.split(".").pop()?.toLowerCase() ?? "";
+      const openable =
+        payload.success &&
+        ["docx", "xlsx", "pptx"].includes(ext) &&
+        payload.path !== "";
       notifyApp(
         payload.success
           ? `下载完成：${payload.path || payload.url}`
           : `下载失败：${payload.url}`,
+        openable ? { label: "用标月打开", path: payload.path } : undefined,
       );
     })
       .then((un) => {
