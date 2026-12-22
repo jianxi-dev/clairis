@@ -3670,10 +3670,50 @@ function menuItems() {
     : cloneJson(DEFAULT_MENU_ITEMS);
 }
 
-// 键位面：未注入时返回空数组，应用回落代码默认 62 条（既有 e2e 计数断言不变）。
+// 键位面（票 1.4）：真实语义为「内置默认 ← 用户覆盖」。未注入覆盖时返回空
+// 数组（应用回落代码默认）；注入覆盖时返回内置默认 + 覆盖行（按 id 并入）。
+var BUILTIN_KEYBINDINGS = [
+  {
+    id: "global-quick-open",
+    keys: { global: "⌘P" },
+    command: "quick-open",
+    kind: "chord",
+    family: "global",
+    label: "快速打开",
+    core: true,
+    implemented: true,
+    remappable: true,
+  },
+  {
+    id: "global-settings",
+    keys: { global: "⌘," },
+    command: "open-settings",
+    kind: "chord",
+    family: "global",
+    label: "设置",
+    core: true,
+    implemented: true,
+    remappable: true,
+  },
+];
+
 function keybindingItems() {
-  var override = window.__biaoyue_keybindings__;
-  return Array.isArray(override) ? cloneJson(override) : [];
+  // 旧注入路径（__biaoyue_keybindings__）按全量替换语义返回，保持既有 spec 不变；
+  // 票 1.4 写面路径（__mock_keybindings__）按真实「默认 ← 覆盖」合并。
+  if (Array.isArray(window.__biaoyue_keybindings__)) {
+    return cloneJson(window.__biaoyue_keybindings__);
+  }
+  var override = readMockJson("__mock_keybindings__", null);
+  if (!Array.isArray(override)) return [];
+  var merged = cloneJson(BUILTIN_KEYBINDINGS);
+  override.forEach(function (entry) {
+    var index = merged.findIndex(function (item) {
+      return item.id === entry.id;
+    });
+    if (index >= 0) merged[index] = cloneJson(entry);
+    else merged.push(cloneJson(entry));
+  });
+  return merged;
 }
 
 // 内置命令目录投影（票 1.1）：与 Rust `command_catalog_entries()` 同形状。
@@ -6860,6 +6900,13 @@ function mockInvoke(cmd, args) {
       defaultName: args.defaultName,
     });
     return "/Users/test/" + (args.defaultName || "导出.png");
+  }
+  if (cmd === "save_surface_override" && args) {
+    // 票 1.4：键位面写边界。仅支持 keybindings（本票范围），其余面原样忽略。
+    if (args.id === "keybindings") {
+      writeMockJson("__mock_keybindings__", Array.isArray(args.items) ? args.items : []);
+    }
+    return null;
   }
   if (cmd === "load_surfaces") {
     if (window.__biaoyue_surface_error__) {

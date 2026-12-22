@@ -15,6 +15,8 @@ import {
 import { useShortcuts, type ShortcutDef } from "../lib/shortcuts";
 import { getActiveEditorView } from "../editors/editorRef";
 import { getSurfaceItems } from "../lib/dataSurfaces/store";
+import { useCommandConfirmStore } from "../stores/commandConfirm";
+import { useCommandCatalogStore } from "../stores/commandCatalog";
 import {
   executeCommand,
   listCommands,
@@ -29,21 +31,7 @@ import Icon from "./Icon";
 /** BR-19：清站点数据命令键（固定 commands 面，两步确认）。 */
 const CLEAR_DATA_KEY = "cmd:browser-clear-data";
 
-/** 内置命令目录条目（`list_extensions` 快照 `commands[]` 元素，camelCase）。 */
-interface CatalogCommand {
-  id: string;
-  label: string;
-  icon: string;
-  description: string;
-  keywords: string[];
-  pluginId?: string;
-  source?: "builtin" | "plugin";
-  contexts?: CommandContextKind[];
-  priority?: number;
-  execution?: "host" | "skill";
-  confirmation?: string;
-  hostCommand?: string;
-}
+type CatalogCommand = import("../stores/commandCatalog").CatalogCommand;
 
 interface KeybindingRow {
   id?: unknown;
@@ -296,76 +284,18 @@ export default function QuickOpen({
   }, [open]);
   // BR-19：清站点数据命令两步确认态。
   const [confirming, setConfirming] = useState(false);
-  // 票 1.3 / A-2.8：host 命令确认卡态——记录待确认的命令项，确认后才执行。
-  const [pendingCommand, setPendingCommand] = useState<QuickItem | null>(null);
+  const askCommandConfirm = useCommandConfirmStore((s) => s.ask);
   const recentFiles = useStore((s) => s.recentFiles);
   const inputRef = useRef<HTMLInputElement>(null);
   // 选中项与查询绑定：查询一变即回到首项，避免依赖 effect 重置。
   const [selection, setSelection] = useState({ query: "", index: 0 });
 
-  // 内置命令目录投影（票 1.1 / 设计 D4）：⌘P 命令分组的数据源。
-  // 拉一次 `list_extensions`，失败静默降级空目录（面板仍有回退硬编码入口）。
-  const [catalog, setCatalog] = useState<CatalogCommand[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    void invoke<Record<string, unknown>>("list_extensions")
-      .then((result) => {
-        if (cancelled || !result || !Array.isArray(result.commands)) return;
-        const next: CatalogCommand[] = [];
-        for (const raw of result.commands) {
-          if (!raw || typeof raw !== "object") continue;
-          const item = raw as Record<string, unknown>;
-          if (typeof item.id !== "string" || typeof item.label !== "string") {
-            continue;
-          }
-          next.push({
-            id: item.id,
-            label: item.label,
-            icon: typeof item.icon === "string" ? item.icon : "",
-            description:
-              typeof item.description === "string" ? item.description : "",
-            keywords: Array.isArray(item.keywords)
-              ? item.keywords.filter((k): k is string => typeof k === "string")
-              : [],
-            pluginId: typeof item.pluginId === "string" ? item.pluginId : undefined,
-            source:
-              item.source === "plugin" ? ("plugin" as const) : ("builtin" as const),
-            contexts: Array.isArray(item.contexts)
-              ? (item.contexts.filter((c): c is CommandContextKind => {
-                  return (
-                    c === "document" ||
-                    c === "selection" ||
-                    c === "editor" ||
-                    c === "workspace" ||
-                    c === "browser" ||
-                    c === "always"
-                  );
-                }) as CommandContextKind[])
-              : undefined,
-            priority: typeof item.priority === "number" ? item.priority : undefined,
-            execution:
-              item.execution === "host" || item.execution === "skill"
-                ? item.execution
-                : undefined,
-            confirmation:
-              typeof item.confirmation === "string" && item.confirmation.trim()
-                ? item.confirmation
-                : undefined,
-            hostCommand:
-              typeof item.hostCommand === "string" && item.hostCommand.trim()
-                ? item.hostCommand
-                : undefined,
-          });
-        }
-        setCatalog(next);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const shortcuts = useShortcuts();
+  const catalog = useCommandCatalogStore((s) => s.catalog);
+  const loadCatalog = useCommandCatalogStore((s) => s.load);
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
 
   // 既有 6 条命令的执行体（票 1.2 统一执行）：mount 注册进 registry、unmount
   // 注销，避免全局泄漏；目录命令与插件命令同表注册，执行统一走 executeCommand。
@@ -587,31 +517,25 @@ export default function QuickOpen({
         return;
       }
       // 票 1.3 / A-2.8：host 命令带 confirmation → 先弹确认卡，确认后才执行。
-      if (needsConfirm(item)) {
-        setPendingCommand(item);
+      if (item.kind === "command" && needsConfirm(item)) {
+        const command = item;
+        askCommandConfirm({
+          label: command.label,
+          pluginLabel: command.sourceLabel,
+          confirmation: command.confirmation!,
+          run: () => {
+            command.run();
+            onClose();
+          },
+        });
         return;
       }
       if (item.kind === "tab") onOpenTab(item.tabId);
       else if (item.kind === "recent") onOpenPath(item.path);
       else item.run();
-      onClose();
-    },
+      onClose();    },
     [onOpenTab, onOpenPath, onClose],
   );
-
-  const confirmPendingCommand = useCallback(() => {
-    const item = pendingCommand;
-    setPendingCommand(null);
-    if (!item) return;
-    if (item.kind === "tab") onOpenTab(item.tabId);
-    else if (item.kind === "recent") onOpenPath(item.path);
-    else item.run();
-    onClose();
-  }, [pendingCommand, onOpenTab, onOpenPath, onClose]);
-
-  const cancelPendingCommand = useCallback(() => {
-    setPendingCommand(null);
-  }, []);
 
   // BR-19 确认态执行：清数据 → 已创建 browser 页签销毁（切回自动重建）→ 提示。
   const confirmClearSiteData = useCallback(() => {
@@ -639,11 +563,7 @@ export default function QuickOpen({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        // 票 1.3 / A-2.8：确认卡最先关（先于面板）。
-        if (pendingCommand) {
-          setPendingCommand(null);
-          return;
-        }
+        if (useCommandConfirmStore.getState().pending) return;
         if (confirming) {
           setConfirming(false);
           return;
@@ -663,10 +583,6 @@ export default function QuickOpen({
       } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
-        if (pendingCommand) {
-          confirmPendingCommand();
-          return;
-        }
         if (confirming) {
           // 确认态：仍停在清数据命令上再按 Enter 才执行；移开则回到普通执行。
           if (items[active]?.key === CLEAR_DATA_KEY) confirmClearSiteData();
@@ -688,8 +604,6 @@ export default function QuickOpen({
     active,
     query,
     confirming,
-    pendingCommand,
-    confirmPendingCommand,
     confirmClearSiteData,
     onClose,
     onOpenTab,
@@ -830,47 +744,6 @@ export default function QuickOpen({
           </div>
         )}
       </div>
-      {pendingCommand && pendingCommand.kind === "command" && (
-        <div
-          data-quick-confirm-card
-          role="alertdialog"
-          aria-label="命令确认"
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) cancelPendingCommand();
-          }}
-        >
-          <div className="w-[420px] max-w-full rounded-[var(--radius-12)] border border-[var(--app-border)] bg-[var(--app-bg)] p-4 [box-shadow:var(--shadow-dialog)]">
-            <div className="text-sm font-medium text-[var(--app-text)]">
-              {pendingCommand.label}
-            </div>
-            <div className="mt-1 text-[12px] text-[var(--app-text-3)]">
-              插件：{pendingCommand.sourceLabel}
-            </div>
-            <div className="mt-3 text-[13px] text-[var(--app-text-2)]">
-              {pendingCommand.confirmation}
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                data-quick-confirm-cancel
-                onClick={cancelPendingCommand}
-                className="rounded-[var(--radius-6)] border border-[var(--app-border)] px-3 py-1.5 text-[13px] text-[var(--app-text-2)]"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                data-quick-confirm-ok
-                onClick={confirmPendingCommand}
-                className="rounded-[var(--radius-6)] bg-[var(--app-accent-fill)] px-3 py-1.5 text-[13px] text-[var(--app-on-accent)]"
-              >
-                确认
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

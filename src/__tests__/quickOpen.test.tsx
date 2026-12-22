@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import QuickOpen from "../components/QuickOpen";
+import CommandConfirmCard from "../components/CommandConfirmCard";
 import { resetSurfaces, setSurfaces } from "../lib/dataSurfaces/store";
 import {
   clearConflictWarnings,
@@ -16,6 +17,7 @@ import {
   listCommands,
 } from "../lib/commands/registry";
 import { useStore } from "../stores/index";
+import { useCommandConfirmStore } from "../stores/commandConfirm";
 import type { Tab } from "../types";
 
 const { invokeMock, editorRefMock } = vi.hoisted(() => ({
@@ -72,7 +74,12 @@ function setup(query = "") {
     onOpenHistory: vi.fn(),
     onOpenBrowserSettings: vi.fn(),
   };
-  render(<QuickOpen {...props} />);
+  render(
+    <>
+      <QuickOpen {...props} />
+      <CommandConfirmCard />
+    </>,
+  );
   return props;
 }
 
@@ -82,11 +89,13 @@ beforeEach(() => {
   editorRefMock.getActiveEditorView.mockReturnValue(null);
   resetSurfaces();
   clearConflictWarnings();
+  useCommandConfirmStore.getState().cancel();
   seed();
 });
 afterEach(() => {
   cleanup();
   resetSurfaces();
+  useCommandConfirmStore.getState().cancel();
 });
 
 describe("QuickOpen —— 三类结果与过滤", () => {
@@ -630,6 +639,21 @@ describe("QuickOpen —— host 命令确认卡（票 1.3 / A-2.8）", () => {
     fireEvent.keyDown(window, { key: "Enter" });
     await waitFor(() => expect(document.querySelector("[data-quick-confirm-card]")).not.toBeNull());
     fireEvent.click(document.querySelector("[data-quick-confirm-ok]") as HTMLElement);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-quick-confirm-card]")).toBeNull();
+  });
+
+  it("确认卡 Enter 直接确认执行（X-5 键盘通路）", async () => {
+    seedConfirmCommand();
+    const props = setup("打开演示面板");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:open-panel"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() => expect(document.querySelector("[data-quick-confirm-card]")).not.toBeNull());
+    fireEvent.keyDown(window, { key: "Enter" });
     expect(props.onClose).toHaveBeenCalledTimes(1);
     expect(document.querySelector("[data-quick-confirm-card]")).toBeNull();
   });
