@@ -7052,6 +7052,7 @@ function mockInvoke(cmd, args) {
     return cloneJson(cfg);
   }
   if (cmd === "list_extensions") {
+    applyExtensionEnabled();
     var ext = window.__biaoyue_extensions__;
     var snippets =
       ext && Array.isArray(ext.snippets) ? cloneJson(ext.snippets) : [];
@@ -7095,6 +7096,18 @@ function mockInvoke(cmd, args) {
       if (Array.isArray(slashPkg.slash)) {
         slashPkg.slash.forEach(function (entry) {
           if (entry && typeof entry === "object") slash.push(cloneJson(entry));
+        });
+      }
+    }
+    // 票 2.3：已启用包的 contributes.selection 投影（停用/内置不含）。
+    var selection = [];
+    for (var selI = 0; selI < extensionPackages.length; selI++) {
+      var selPkg = extensionPackages[selI];
+      if (selPkg.verifiedSource === "builtin" || !selPkg.enabled) continue;
+      if (Array.isArray(selPkg.selection)) {
+        selPkg.selection.forEach(function (entry) {
+          if (entry && typeof entry === "object")
+            selection.push(cloneJson(entry));
         });
       }
     }
@@ -7159,6 +7172,7 @@ function mockInvoke(cmd, args) {
       theme: { tokens: tokens, warnings: themeWarnings },
       commands: commands,
       slash: slash,
+      selection: selection,
       skills: skills,
       warnings: warnings,
     };
@@ -7506,6 +7520,93 @@ function mockInvoke(cmd, args) {
         }
       }
     }
+    // 票 2.3：contributes.selection 投影（与 Rust 同语义：selection:add 门控 + 逐项校验）。
+    var selection = [];
+    var selectionList = Array.isArray(contributes.selection)
+      ? contributes.selection
+      : [];
+    if (selectionList.length > 0) {
+      if (permissions.indexOf("selection:add") < 0) {
+        warnings.push(
+          base + ": 缺少 selection:add 权限，已跳过 selection 贡献",
+        );
+      } else {
+        var selPrefix = "plugin:" + base + ":";
+        var selRejected = 0;
+        var selFirst = "";
+        selectionList.forEach(function (entry) {
+          if (!entry || typeof entry !== "object") {
+            selRejected += 1;
+            if (!selFirst) selFirst = "选区项必须是对象";
+            return;
+          }
+          var entselId = typeof entry.id === "string" ? entry.id : "";
+          var entselExec =
+            typeof entry.execution === "string" ? entry.execution : "";
+          var entselCtx = Array.isArray(entry.contexts) ? entry.contexts : [];
+          var entselHost =
+            typeof entry.hostCommand === "string" ? entry.hostCommand : "";
+          var entselHostOk =
+            entselExec !== "host" ||
+            (entselHost.length > 0 &&
+              BUILTIN_COMMAND_CATALOG.some(function (c) {
+                return c && c.id === entselHost;
+              }));
+          var entselOk =
+            entselId.indexOf(selPrefix) === 0 &&
+            typeof entry.title === "string" &&
+            entry.title.length > 0 &&
+            (entselExec === "host" || entselExec === "skill") &&
+            entselHostOk &&
+            entselCtx.every(function (c) {
+              return (
+                c === "document" ||
+                c === "selection" ||
+                c === "editor" ||
+                c === "workspace" ||
+                c === "browser" ||
+                c === "always"
+              );
+            });
+          if (!entselOk) {
+            selRejected += 1;
+            if (!selFirst)
+              selFirst = "选区项 " + (entselId || "(缺 id)") + " 非法";
+            return;
+          }
+          selection.push({
+            id: entselId,
+            label: entry.title,
+            icon: typeof entry.icon === "string" ? entry.icon : "sparkle",
+            keywords: Array.isArray(entry.keywords)
+              ? entry.keywords.filter(function (k) {
+                  return typeof k === "string";
+                })
+              : [],
+            contexts: entselCtx,
+            pluginId: base,
+            pluginName: typeof meta.name === "string" ? meta.name : base,
+            permissions: permissions.slice(),
+            execution: entselExec,
+            hostCommand: entselHost || undefined,
+            skillName:
+              typeof entry.skillName === "string" && entry.skillName.length > 0
+                ? entry.skillName
+                : undefined,
+          });
+        });
+        if (selRejected > 0) {
+          warnings.push(
+            base +
+              ": selection 贡献有 " +
+              selRejected +
+              " 项被拒（" +
+              selFirst +
+              "）",
+          );
+        }
+      }
+    }
     // 票 2.2：v4 skills 槽投影（与 Rust 同语义：commands:declare 门控 + 逐项校验 +
     // 包内 SKILL.md 文本，截断 8000 字）。
     var skills = [];
@@ -7583,6 +7684,7 @@ function mockInvoke(cmd, args) {
           skill: "# " + base + "\n\n用户导入的扩展。",
           commands: commands,
           slash: slash,
+          selection: selection,
           skills: skills,
           priority: typeof meta.priority === "number" ? meta.priority : 0,
         };

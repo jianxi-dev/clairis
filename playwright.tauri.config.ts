@@ -14,6 +14,7 @@ export default defineConfig({
     "**/pane-toggles.spec.ts",
     "**/command-palette.spec.ts",
     "**/agent-skill-catalog.spec.ts",
+    "**/selection-capsule-contribution.spec.ts",
   ],
   timeout: 30000,
   retries: 1,
