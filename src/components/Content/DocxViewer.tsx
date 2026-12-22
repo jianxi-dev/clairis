@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchAssetBytes, isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import {
+  applyDocxAnchors,
+  applyDocxTableInfo,
   buildDocxOutline,
   renderDocxSlice,
   renderDocxToContainer,
@@ -155,6 +157,8 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
   const mountedRef = useRef<Set<number>>(new Set());
   /** 滚动命中的视口片：插到队首且不受交互暂停门禁限制（挂出即清）。 */
   const prioritySliceRef = useRef<number | null>(null);
+  /** 结构单元（锚点/表格版面/大纲）晚到时就地补齐已挂载片；由 backfillStructure 同步。 */
+  const backfillStructureRef = useRef<() => void>(() => {});
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
     useViewerZoom(sessionKey);
   const setBodyNode = useCallback(
@@ -176,6 +180,47 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
       setOutline([]);
     }
   }, []);
+
+  // 把已就绪的结构单元应用到某一片（锚点 + 表格版面）；units 未就绪时无操作。
+  const applyUnitsToSliceElement = useCallback(
+    (el: HTMLElement, index: number): void => {
+      const manifest = manifestRef.current;
+      const units = unitsRef.current;
+      if (!manifest || units.length === 0) return;
+      const slice = manifest.slices[index];
+      if (!slice) return;
+      const sliceUnits = unitsForSlice(units, slice);
+      applyDocxTableInfo(el, sliceUnits);
+      applyDocxAnchors(el, sliceUnits);
+    },
+    [],
+  );
+
+  // 结构单元可能晚于首帧到达：给已挂载的各片补锚点 / 表格版面 / 大纲。
+  // 幂等：先到先补、后到再补都不重复出错；仅当片 0 已挂载后生效。
+  const backfillStructure = useCallback(() => {
+    const container = containerRef.current;
+    const manifest = manifestRef.current;
+    const units = unitsRef.current;
+    if (!container || !manifest || units.length === 0) return;
+    if (!mountedRef.current.has(0)) return;
+    for (const slice of manifest.slices) {
+      if (!mountedRef.current.has(slice.index)) continue;
+      const el =
+        slice.index === 0
+          ? container
+          : container.querySelector<HTMLElement>(
+              `.docx-slice[data-slice="${slice.index}"]`,
+            );
+      if (!el) continue;
+      applyUnitsToSliceElement(el, slice.index);
+    }
+    rebuildOutline(container);
+  }, [applyUnitsToSliceElement, rebuildOutline]);
+
+  useEffect(() => {
+    backfillStructureRef.current = backfillStructure;
+  }, [backfillStructure]);
 
   const mountSlice = useCallback(
     async (index: number) => {
@@ -204,12 +249,15 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
         host.className = "docx-slice";
         insertSliceHost(container, host, index);
         const sliceUnits = unitsForSlice(unitsRef.current, slice);
+        const renderedWithUnits = sliceUnits.length > 0;
         await renderDocxSlice(bytes, host, styleContainer, sliceUnits, index);
         if (token !== renderToken.current) {
           host.remove();
           return;
         }
         mountedRef.current.add(index);
+        // 仅当渲染时结构单元尚未就绪、渲染完成时已到达，才补锚点/表格版面。
+        if (!renderedWithUnits && host) applyUnitsToSliceElement(host, index);
         rebuildOutline(container);
       } catch (e: unknown) {
         // 渲染到一半失败：移除半成品片容器，避免空白 / 残缺区块残留。
@@ -222,7 +270,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
         if (token === renderToken.current) sliceMountingRef.current = false;
       }
     },
-    [filePath, rebuildOutline],
+    [applyUnitsToSliceElement, filePath, rebuildOutline],
   );
 
   const pumpSliceQueueRef = useRef<() => void>(() => {});
@@ -278,6 +326,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     pendingBytes.current = null;
     const token = renderToken.current;
     const unitsForRender = slice0UnitsRef.current ?? unitsRef.current;
+    const renderHadUnits = unitsForRender.length > 0;
     const isSlice = slice0UnitsRef.current !== null;
     const task = renderChain.current.then(async () => {
       if (token !== renderToken.current) return;
@@ -306,11 +355,14 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
         styleContainer.replaceChildren();
         return;
       }
+      if (isSlice && !renderHadUnits && unitsRef.current.length > 0) {
+        applyUnitsToSliceElement(container, 0);
+      }
       rebuildOutline(container);
       if (isSlice) startSliceProgression();
     });
     renderChain.current = task;
-  }, [rebuildOutline, startSliceProgression]);
+  }, [applyUnitsToSliceElement, rebuildOutline, startSliceProgression]);
 
   // 第一阶段：取字节 + 结构（只读命令，无副作用）。容器此时可能尚未挂载
   // （error 态不渲染内容容器），故结果先入 ref，容器就位后由 renderTick 触发第二阶段。
@@ -374,23 +426,17 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
         );
         return;
       }
-      const [bytes, structure] = await Promise.all([
-        fetchAssetBytes(filePath),
-        invoke<DocxStructureUnit[]>("read_docx_structure_document", {
-          path: filePath,
-        }),
-      ]);
-      if (cancelled) return;
-      const nextUnits = structure ?? [];
-      unitsRef.current = nextUnits;
+      // 结构解析（全量 units：锚点 / 表格版面 / 大纲 / 后续片区间）与流式首帧并行，
+      // 首帧不等它；就绪后由 backfillStructure 给已挂载片补锚点等。
+      const structurePromise = invoke<DocxStructureUnit[]>(
+        "read_docx_structure_document",
+        { path: filePath },
+      ).then((s) => s ?? []);
 
-      // 流式首帧（viewer-stream-open #3087）：先取轻量 manifest，成功则取片 0
-      // 独立 zip 字节，片 0 走既有 renderDocxToContainer 管线即首帧（全保真）。
-      // manifest 或片 0 任一失败 → 回退既有全量路径（bytes 已在手，行为与现状
-      // 一致），不重试切片；损坏文件仍走既有错误态。
-      let firstBytes = bytes;
+      // 流式首帧（viewer-stream-open #3087/#3116）：先取轻量 manifest → 片 0 独立
+      // zip 字节即首帧；不先取整份文件字节（只有回退全量时才需要）。
       let manifest: DocxStreamManifest | null = null;
-      let slice0Units: DocxStructureUnit[] | null = null;
+      let slice0Bytes: Uint8Array | null = null;
       try {
         manifest = await invoke<DocxStreamManifest>("docx_stream_manifest", {
           path: filePath,
@@ -403,20 +449,60 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
           blockIndexStart: slice0.blockIndexStart,
           blockCount: slice0.blockCount,
         });
-        firstBytes = new Uint8Array(slice);
-        slice0Units = unitsForSlice(nextUnits, slice0);
+        if (cancelled) return;
+        slice0Bytes = new Uint8Array(slice);
       } catch (e: unknown) {
         log.warn("DocxViewer", "docx 流式切片不可用，回退全量渲染", e);
         manifest = null;
-        slice0Units = null;
+        slice0Bytes = null;
       }
       if (cancelled) return;
 
-      slice0UnitsRef.current = slice0Units;
+      if (!manifest || !slice0Bytes) {
+        // 回退既有全量路径：此时才读整份字节 + 等结构解析（行为与现状一致）。
+        const [bytes, nextUnits] = await Promise.all([
+          fetchAssetBytes(filePath),
+          structurePromise,
+        ]);
+        if (cancelled) return;
+        unitsRef.current = nextUnits;
+        slice0UnitsRef.current = null;
+        manifestRef.current = null;
+        cacheDocx(filePath, { bytes, units: nextUnits, manifest: null });
+        pendingBytes.current = bytes;
+        setRenderTick((t) => t + 1);
+        return;
+      }
+
+      // 流式路径：片 0 立即渲染（slice0UnitsRef 先置空数组=片模式、暂不锚点）；
+      // 结构晚到后补 units、锚点、表格版面与大纲，并刷新缓存（重开可命中完整 units）。
+      slice0UnitsRef.current = [];
       manifestRef.current = manifest;
-      cacheDocx(filePath, { bytes: firstBytes, units: nextUnits, manifest });
-      pendingBytes.current = firstBytes;
+      cacheDocx(filePath, { bytes: slice0Bytes, units: [], manifest });
+      pendingBytes.current = slice0Bytes;
       setRenderTick((t) => t + 1);
+
+      const loadedManifest = manifest;
+      const loadedSlice0 = slice0Bytes;
+      void structurePromise
+        .then((nextUnits) => {
+          if (cancelled) return;
+          unitsRef.current = nextUnits;
+          slice0UnitsRef.current = unitsForSlice(
+            nextUnits,
+            loadedManifest.slices[0],
+          );
+          cacheDocx(filePath, {
+            bytes: loadedSlice0,
+            units: nextUnits,
+            manifest: loadedManifest,
+          });
+          backfillStructureRef.current();
+        })
+        .catch((e: unknown) => {
+          if (cancelled) return;
+          log.warn("DocxViewer", "docx 结构解析失败，跳过锚点/表格版面", e);
+        });
     })().catch((e: unknown) => {
       if (cancelled) return;
       log.warn("DocxViewer", "渲染 docx 失败", e);

@@ -884,3 +884,74 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     ).toBeNull();
   });
 });
+
+describe("DocxViewer 首帧不等结构解析（#3116）", () => {
+  it("流式首帧不等 read_docx_structure_document：片 0 先呈现，结构就绪后补锚点/大纲", async () => {
+    let releaseStructure: (v: DocxStructureUnit[]) => void = () => {};
+    const structureGate = new Promise<DocxStructureUnit[]>((resolve) => {
+      releaseStructure = resolve;
+    });
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: structure.length, blockIndexStart: 0 },
+          ]),
+        ),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () => structureGate,
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/fast.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    // 首帧已呈现：片 0 容器在、流式成功路径不拉整份字节、锚点尚未写入（结构未到）。
+    expect(container.querySelector('[data-slice="0"]')).not.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
+
+    // 结构到达：补锚点（跨全量 units 对位）+ 刷新缓存 units。
+    releaseStructure(structure);
+    await waitFor(() => {
+      expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(
+        structure.length,
+      );
+    });
+    const keys = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
+    ).map((el) => el.getAttribute("data-biaoyue-anchor"));
+    expect(keys).toEqual(structure.map((u) => u.blockKey));
+    await waitFor(() => {
+      expect(
+        __docxTestHooks.getCacheEntry("/tmp/fast.docx")?.units,
+      ).toHaveLength(structure.length);
+    });
+  });
+
+  it("结构解析失败不阻断流式首帧：渲染成功、无错误态、无锚点", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: structure.length, blockIndexStart: 0 },
+          ]),
+        ),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () =>
+        Promise.reject(new Error("结构解析失败")),
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/no-struct.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("docx 结构解析失败"),
+      );
+    });
+    expect(container.querySelector(".docx-error")).toBeNull();
+    expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
+    warn.mockRestore();
+  });
+});
