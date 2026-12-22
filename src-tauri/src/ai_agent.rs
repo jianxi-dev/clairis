@@ -1351,26 +1351,280 @@ pub fn browser_action_plan(
     })
 }
 
-/// `browser_action` 桌面执行入口（design D1 / D2 / D8）：低风险动作直接执行；
-/// 确认档返回 `confirmation_required`（未确认前零执行）。
+/// 待确认动作卡展示字段（纯函数输出，供单测）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfirmPreview {
+    pub page_url: String,
+    pub target_text: String,
+    pub target_url: String,
+    pub payload_summary: String,
+    pub fields: Option<Value>,
+}
+
+/// 由 probe 结果组装确认卡字段（browser-agent-actions-6b D4）：
+/// click → 目标文本 + selector → 目标 URL；type → 将向 selector（字段类型）输入 N 字：前 20 字预览。
+pub fn build_confirm_preview(
+    action: &str,
+    selector: &str,
+    text: Option<&str>,
+    probe: &Value,
+) -> ConfirmPreview {
+    let page_url = probe
+        .get("pageUrl")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let target_text = probe
+        .get("targetText")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let target_url = probe
+        .get("targetUrl")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| page_url.clone());
+    let field_type = probe
+        .get("fieldType")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("input");
+    match action {
+        "type" => {
+            let t = text.unwrap_or("");
+            let n = t.chars().count();
+            let preview_text: String = t.chars().take(20).collect();
+            let summary = format!("将向 {selector}（{field_type}）输入 {n} 字：{preview_text}");
+            let fields = json!([{
+                "selector": selector,
+                "fieldType": field_type,
+                "summary": format!("输入 {n} 字"),
+            }]);
+            ConfirmPreview {
+                page_url,
+                target_text,
+                target_url,
+                payload_summary: summary,
+                fields: Some(fields),
+            }
+        }
+        _ => {
+            let summary = format!("点击目标「{target_text}」（{selector}）→ {target_url}");
+            ConfirmPreview {
+                page_url,
+                target_text,
+                target_url,
+                payload_summary: summary,
+                fields: None,
+            }
+        }
+    }
+}
+
+fn confirmation_required_json(id: &str, action: &str, summary: &str) -> String {
+    json!({
+        "ok": false,
+        "error": {
+            "kind": "confirmation_required",
+            "message": summary,
+            "confirmationId": id,
+            "action": action,
+            "summary": summary,
+        }
+    })
+    .to_string()
+}
+
+fn suggested_download_name(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.path().rsplit('/').next().map(str::to_string))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "download".to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn audit_decision(
+    base: &Path,
+    action: &str,
+    tab_id: Option<&str>,
+    tier: &str,
+    decision: crate::commands::browser_action_cmd::AuditDecision,
+    status: &str,
+    selector: Option<&str>,
+    url: Option<&str>,
+    confirmation_id: Option<&str>,
+) {
+    use crate::commands::browser_action_cmd::{record_audit_at, AuditLine};
+    let _ = record_audit_at(
+        base,
+        &AuditLine {
+            action,
+            tab_id,
+            tier,
+            decision,
+            status,
+            selector,
+            url,
+            confirmation_id,
+        },
+    );
+}
+
+/// `browser_action` 桌面执行入口（design D1 / D2 / D3 / D8）：低风险动作直接执行
+/// 并写审计 `executed`；确认档（click / type / download）先 probe 组装确认卡字段，
+/// 落待确认记录并返回 `confirmation_required`（未确认前零执行），写审计
+/// `confirmation_required`；参数 / 授权拒绝写审计 `denied`。
 pub fn dispatch_browser_action(
     app: &tauri::AppHandle,
+    base: &Path,
     args: &Value,
     scope: &SessionSourceScope,
 ) -> Result<String, AgentError> {
+    use crate::commands::browser_action_cmd::{
+        create_pending_action, AuditDecision, PendingActionInput,
+    };
     let plan = match browser_action_plan(args, scope) {
         Ok(plan) => plan,
-        Err(err) => return Ok(err),
+        Err(err) => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+            let tier = browser_action_tier(action).unwrap_or("unknown");
+            audit_decision(
+                base,
+                action,
+                args.get("tabId").and_then(Value::as_str),
+                tier,
+                AuditDecision::Denied,
+                "error",
+                args.get("selector").and_then(Value::as_str),
+                args.get("url").and_then(Value::as_str),
+                None,
+            );
+            return Ok(err);
+        }
     };
     if plan.tier == "confirm" {
-        return Ok(tool_error(
-            "confirmation_required",
-            format!(
-                "动作 `{}` 需要用户在确认卡确认后才会执行（未确认前不执行）",
-                plan.action
-            ),
-        ));
+        let turn_id = args.get("turnId").and_then(Value::as_str).unwrap_or("");
+        match plan.action.as_str() {
+            "click" | "type" => {
+                let tab = plan.tab_id.clone().unwrap_or_default();
+                let selector = plan.selector.clone().unwrap_or_default();
+                let probe = match tauri::async_runtime::block_on(
+                    crate::commands::browser_cmd::browser_action_probe(
+                        tab.clone(),
+                        selector.clone(),
+                    ),
+                ) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        audit_decision(
+                            base,
+                            &plan.action,
+                            Some(&tab),
+                            "confirm",
+                            AuditDecision::Denied,
+                            "error",
+                            Some(&selector),
+                            None,
+                            None,
+                        );
+                        return Ok(tool_error("browser_action_failed", e.to_string()));
+                    }
+                };
+                let preview =
+                    build_confirm_preview(&plan.action, &selector, plan.text.as_deref(), &probe);
+                let input = PendingActionInput {
+                    turn_id,
+                    action: &plan.action,
+                    tab_id: Some(&tab),
+                    page_url: &preview.page_url,
+                    selector: Some(&selector),
+                    target_text: Some(&preview.target_text),
+                    target_url: Some(&preview.target_url),
+                    payload_summary: &preview.payload_summary,
+                    text: plan.text.as_deref(),
+                    fields: preview.fields.clone(),
+                    url: None,
+                    suggested_name: None,
+                };
+                let record = match create_pending_action(base, &input) {
+                    Ok(r) => r,
+                    Err(e) => return Ok(tool_error("browser_action_failed", e.to_string())),
+                };
+                let id = record["id"].as_str().unwrap_or("").to_string();
+                let summary = preview.payload_summary.clone();
+                audit_decision(
+                    base,
+                    &plan.action,
+                    Some(&tab),
+                    "confirm",
+                    AuditDecision::ConfirmationRequired,
+                    "pending",
+                    Some(&selector),
+                    plan.url.as_deref(),
+                    Some(&id),
+                );
+                return Ok(confirmation_required_json(&id, &plan.action, &summary));
+            }
+            "download" => {
+                let url = plan.url.clone().unwrap_or_default();
+                let name = suggested_download_name(&url);
+                let summary = format!("下载 {name}（{url}）；目的地由下方选择（默认下载目录）");
+                let page_url = scope
+                    .browser
+                    .active_tab_id
+                    .as_deref()
+                    .and_then(|id| {
+                        scope
+                            .browser
+                            .tabs
+                            .iter()
+                            .find(|t| t.tab_id.trim() == id.trim())
+                    })
+                    .map(|t| t.url.clone())
+                    .unwrap_or_default();
+                let input = PendingActionInput {
+                    turn_id,
+                    action: "download",
+                    tab_id: scope.browser.active_tab_id.as_deref(),
+                    page_url: &page_url,
+                    selector: None,
+                    target_text: Some(&name),
+                    target_url: Some(&url),
+                    payload_summary: &summary,
+                    text: None,
+                    fields: None,
+                    url: Some(&url),
+                    suggested_name: Some(&name),
+                };
+                let record = match create_pending_action(base, &input) {
+                    Ok(r) => r,
+                    Err(e) => return Ok(tool_error("browser_action_failed", e.to_string())),
+                };
+                let id = record["id"].as_str().unwrap_or("").to_string();
+                audit_decision(
+                    base,
+                    "download",
+                    scope.browser.active_tab_id.as_deref(),
+                    "confirm",
+                    AuditDecision::ConfirmationRequired,
+                    "pending",
+                    None,
+                    Some(&url),
+                    Some(&id),
+                );
+                return Ok(confirmation_required_json(&id, "download", &summary));
+            }
+            other => {
+                return Ok(tool_error(
+                    "confirmation_required",
+                    format!("动作 `{other}` 需要确认后执行"),
+                ));
+            }
+        }
     }
+    let tab_for_audit = plan.tab_id.clone();
     let result: Result<Value, String> = match plan.action.as_str() {
         "navigate" => {
             let tab = plan.tab_id.clone().unwrap_or_default();
@@ -1433,6 +1687,21 @@ pub fn dispatch_browser_action(
         }
         other => Err(format!("不支持的动作: {other}")),
     };
+    let (status, message) = match &result {
+        Ok(_) => ("ok", String::new()),
+        Err(msg) => ("error", msg.clone()),
+    };
+    audit_decision(
+        base,
+        &plan.action,
+        tab_for_audit.as_deref(),
+        plan.tier,
+        AuditDecision::Executed,
+        status,
+        plan.selector.as_deref(),
+        plan.url.as_deref(),
+        None,
+    );
     match result {
         Ok(value) => Ok(tool_ok(value)),
         Err(message) => Ok(tool_error("browser_action_failed", message)),
@@ -3411,6 +3680,13 @@ async fn run_loop_inner(
             let name = call.name.clone();
             let args_summary = summarize_args(&call.arguments);
             let mut args = call.arguments.clone();
+            if call.name == "browser_action" {
+                if let Some(obj) = args.as_object_mut() {
+                    if !obj.contains_key("turnId") {
+                        obj.insert("turnId".into(), json!(turn_id));
+                    }
+                }
+            }
             if matches!(
                 call.name.as_str(),
                 "doc_outline" | "doc_read_units" | "suggestion_create" | "suggestion_list"
@@ -8211,5 +8487,48 @@ mod tests {
         assert_eq!(value["kind"], json!("cancelled"));
         assert_eq!(value["turnId"], json!("turn-x"));
         assert_eq!(err.to_string(), "已取消（turn-x）");
+    }
+    #[test]
+    fn confirm_preview_click_与_type_文案() {
+        let probe = json!({
+            "found": true,
+            "targetText": "立即购买",
+            "targetUrl": "https://example.com/checkout",
+            "fieldType": "tag",
+            "pageUrl": "https://example.com/page",
+            "selector": "#buy"
+        });
+        let click = build_confirm_preview("click", "#buy", None, &probe);
+        assert_eq!(click.target_text, "立即购买");
+        assert_eq!(click.target_url, "https://example.com/checkout");
+        assert!(click.payload_summary.contains("立即购买"), "{}", click.payload_summary);
+        assert!(click.payload_summary.contains("#buy"));
+        assert!(click.payload_summary.contains("https://example.com/checkout"));
+        assert!(click.fields.is_none());
+
+        let probe_input = json!({
+            "found": true,
+            "targetText": "邮箱",
+            "targetUrl": "https://example.com/page",
+            "fieldType": "input",
+            "pageUrl": "https://example.com/page"
+        });
+        let field = build_confirm_preview("type", "#email", Some("me@example.com"), &probe_input);
+        assert!(field.payload_summary.contains("将向 #email（input）输入 14 字：me@example.com"), "{}", field.payload_summary);
+        let fields = field.fields.unwrap();
+        assert_eq!(fields[0]["selector"], json!("#email"));
+        assert_eq!(fields[0]["fieldType"], json!("input"));
+        assert_eq!(fields[0]["summary"], json!("输入 14 字"));
+
+        let long_text = "a".repeat(30);
+        let field = build_confirm_preview("type", "#bio", Some(&long_text), &probe_input);
+        assert!(field.payload_summary.contains("输入 30 字：aaaaaaaaaaaaaaaaaaaa"), "{}", field.payload_summary);
+        assert!(!field.payload_summary.contains(&long_text));
+    }
+
+    #[test]
+    fn suggested_download_name_from_url() {
+        assert_eq!(suggested_download_name("https://example.com/a/b.xlsx"), "b.xlsx");
+        assert_eq!(suggested_download_name("https://example.com/"), "download");
     }
 }
